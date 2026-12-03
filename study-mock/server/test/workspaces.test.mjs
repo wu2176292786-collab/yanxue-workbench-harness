@@ -258,6 +258,25 @@ test('invite → accept: B joins the team space and sees shared assets; C gets 4
   assert.equal(cFile.statusCode, 404);
   const bFile = await f.req('GET', `/api/files/uploads-assets/${asset.id}.png`, undefined, b.token);
   assert.equal(bFile.statusCode, 200);
+
+  // Team asset images are loaded by <img>, which cannot send Authorization:
+  // the same-site `study_token` cookie must authenticate the file request too.
+  const bCookieFile = await f.req(
+    'GET',
+    `/api/files/uploads-assets/${asset.id}.png`,
+    undefined,
+    undefined,
+    { cookie: `other=1; study_token=${b.token}` },
+  );
+  assert.equal(bCookieFile.statusCode, 200);
+  const cCookieFile = await f.req(
+    'GET',
+    `/api/files/uploads-assets/${asset.id}.png`,
+    undefined,
+    undefined,
+    { cookie: `study_token=${c.token}` },
+  );
+  assert.equal(cCookieFile.statusCode, 404);
 });
 
 test('role matrix: viewer is read-only, editors cannot manage members, owner is protected', async () => {

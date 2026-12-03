@@ -114,6 +114,34 @@ const loginSchema = {
   additionalProperties: true,
 } as const;
 
+/**
+ * Session token from either channel:
+ *  - `Authorization: Bearer <token>` — every API call from the client;
+ *  - same-site cookie `study_token` — only for <img>/<a> file requests, which
+ *    the browser cannot attach an Authorization header to. The harness proxy
+ *    forwards the cookie verbatim (see plugins/study-material-design/src/index.ts).
+ * The cookie is set by the team page after login and cleared on logout.
+ */
+function sessionTokenOf(req: FastifyRequest): string | null {
+  const header = req.headers.authorization;
+  if (typeof header === 'string' && header.startsWith('Bearer ')) return header.slice(7).trim() || null;
+  const raw = req.headers.cookie;
+  if (typeof raw !== 'string' || !raw) return null;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() !== 'study_token') continue;
+    const value = part.slice(eq + 1).trim();
+    if (!value) return null;
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+  return null;
+}
+
 export function buildApp(deps: AppDeps): FastifyInstance {
   const { storage, authStore, smsSender, drivers } = deps;
 
@@ -205,8 +233,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.decorateRequest('user', null);
   app.decorateRequest('sessionToken', null);
   app.addHook('preHandler', async (req) => {
-    const header = req.headers.authorization;
-    const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : null;
+    const token = sessionTokenOf(req);
     req.sessionToken = token;
     req.user = token ? await resolveSession(authStore, token) : null;
     if (config.auth.required && PROTECTED_RE.test(req.url) && !req.user) {

@@ -407,6 +407,77 @@
 .as-share-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 
 /* ==========================================================================
+   登录卡片 / 登录态 / 我的邀请（P15I 集成补齐）
+   ========================================================================== */
+.cl-session {
+  display: inline-flex; align-items: center; gap: 8px; flex: none;
+  padding: 5px 8px 5px 6px; border-radius: 999px;
+  background: rgba(255, 255, 255, .72); border: 1px solid var(--cl-line);
+  box-shadow: var(--cl-shadow-sm);
+}
+.cl-session-ic {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; color: #1F5FBC; background: var(--cl-soft);
+}
+.cl-session-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.cl-session .cl-text-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
+
+.cl-auth {
+  display: flex; flex-direction: column; gap: 18px;
+  max-width: 620px; padding: 26px 28px; border-radius: 24px;
+  background: var(--cl-glass); border: 1px solid var(--cl-edge);
+  box-shadow: var(--cl-shadow), var(--cl-hi);
+  backdrop-filter: blur(18px);
+}
+.cl-auth-head { display: flex; align-items: flex-start; gap: 14px; }
+.cl-auth-ic {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px;
+  color: var(--cl-accent-deep); background: var(--cl-soft); border: 1px solid rgba(143, 180, 232, .45);
+}
+.cl-auth h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.cl-auth-head p { margin-top: 6px; font-size: 13px; line-height: 1.6; color: var(--cl-sub); }
+.cl-auth-form { display: flex; flex-direction: column; gap: 14px; }
+.cl-auth-field { display: flex; flex-direction: column; gap: 7px; }
+.cl-auth-field > span { font-size: 12.5px; font-weight: 600; color: var(--cl-sub); }
+.cl-auth-field input {
+  width: 100%; height: 42px; padding: 0 13px; border-radius: 12px;
+  border: 1px solid var(--cl-line); background: rgba(255, 255, 255, .9);
+  font-size: 14px; color: var(--cl-ink); outline: none;
+}
+.cl-auth-field input:focus-visible { border-color: #8FB4E8; box-shadow: 0 0 0 3px rgba(143, 180, 232, .28); }
+.cl-auth-code-row { display: flex; gap: 10px; }
+.cl-auth-code-row input { flex: 1 1 auto; min-width: 0; }
+.cl-auth-code-row .mini-btn { flex: none; min-width: 118px; justify-content: center; }
+.cl-auth-dev {
+  display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: 12px;
+  font-size: 12.5px; line-height: 1.55; color: #7A5514;
+  background: #FDF6E7; border: 1px solid rgba(228, 195, 123, .6);
+}
+.cl-auth-dev b { letter-spacing: .08em; }
+.cl-auth-error { font-size: 13px; color: #B83447; }
+.cl-auth-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.cl-auth-hint { font-size: 12px; color: var(--cl-sub); }
+
+.cl-myinvites {
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 18px 20px; border-radius: 20px;
+  background: linear-gradient(180deg, rgba(236, 245, 255, .95), rgba(255, 255, 255, .72));
+  border: 1px solid rgba(143, 180, 232, .5); box-shadow: var(--cl-shadow-sm);
+}
+.cl-myinvites header b { font-size: 15px; }
+.cl-myinvites header p { margin-top: 4px; font-size: 12.5px; color: var(--cl-sub); }
+.cl-myinvites ul { display: flex; flex-direction: column; gap: 8px; }
+.cl-myinvites li {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .82);
+  border: 1px solid var(--cl-line);
+}
+.cl-myinvite-id { display: flex; flex-direction: column; gap: 3px; min-width: 200px; flex: 1 1 240px; }
+.cl-myinvite-id b { font-size: 14px; }
+.cl-myinvite-id span { font-size: 12px; color: var(--cl-sub); }
+.cl-myinvites li .mini-btn { margin-left: auto; }
+
+/* ==========================================================================
    响应式
    ========================================================================== */
 @media (max-width: 1100px) {

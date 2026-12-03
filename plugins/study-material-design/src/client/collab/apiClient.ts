@@ -48,14 +48,13 @@ import {
 /* ------------------------------------------------------------------ switch --- */
 
 /**
- * 唯一开关。开发期默认 true：页面展示按契约构造的演示数据，并在 UI 顶部
- * 明确标注「演示数据」。后端就绪后改成 false 即走真实 /api/workspaces。
- *
- * 也支持运行时覆盖（便于本地联调）：
- *   window.__STUDY_COLLAB_FIXTURE__ = false
+ * 唯一开关。P15I 起默认 false：走真实 /api/workspaces（后端已上线）。
+ * 需要看演示数据 / 六态时仍可在启动前覆盖：
+ *   window.__STUDY_COLLAB_FIXTURE__ = true
+ * 或在页面 URL 加 ?collab=ready|empty|…（仅 fixture 模式生效）。
  */
 const runtimeSwitch = (globalThis as { __STUDY_COLLAB_FIXTURE__?: boolean }).__STUDY_COLLAB_FIXTURE__
-export const USE_FIXTURE: boolean = typeof runtimeSwitch === 'boolean' ? runtimeSwitch : true
+export const USE_FIXTURE: boolean = typeof runtimeSwitch === 'boolean' ? runtimeSwitch : false
 
 const FIXTURE_LATENCY = 240
 
@@ -67,6 +66,39 @@ const FIXTURE_LATENCY = 240
  * 未登录时页面会进入「登录已过期」态（401）。
  */
 const TOKEN_KEY = 'study.auth.token'
+const USER_KEY = 'study.auth.user'
+
+/**
+ * 团队素材图片由 <img> 直接请求 /study/files/...，浏览器无法给 <img> 加
+ * Authorization。登录后同时写一个同站 cookie，宿主代理会把 cookie 原样
+ * 转发给 8896，后端据此识别成员身份（见 P15-API-CONTRACT §5 的说明）。
+ */
+const AUTH_COOKIE = 'study_token'
+
+export interface AuthUser {
+  id: string
+  phone: string
+  name: string
+  org: string
+}
+
+export interface SendCodeResult {
+  expiresInMinutes: number
+  /** 仅开发模式返回。 */
+  devCode?: string
+}
+
+export interface LoginResult {
+  token: string
+  user: AuthUser
+  isNewUser: boolean
+  personalWorkspace?: {
+    id: string
+    created: boolean
+    backfilled: { projects: number; assets: number; templates: number }
+    adopted: { projects: number; assets: number; templates: number }
+  }
+}
 
 export function getAuthToken(): string | null {
   try {
@@ -76,6 +108,28 @@ export function getAuthToken(): string | null {
   }
 }
 
+export function getAuthUser(): AuthUser | null {
+  try {
+    const raw = window.localStorage.getItem(USER_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<AuthUser>
+    return typeof parsed?.id === 'string' && typeof parsed?.phone === 'string' ? (parsed as AuthUser) : null
+  } catch {
+    return null
+  }
+}
+
+export function hasAuthToken(): boolean {
+  return !!getAuthToken()
+}
+
+function writeAuthCookie(token: string | null): void {
+  if (typeof document === 'undefined') return
+  const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; secure' : ''
+  const value = token ? encodeURIComponent(token) : ''
+  document.cookie = `${AUTH_COOKIE}=${value}; path=/; max-age=${token ? 30 * 24 * 3600 : 0}; samesite=lax${secure}`
+}
+
 export function setAuthToken(token: string | null): void {
   try {
     if (token) window.localStorage.setItem(TOKEN_KEY, token)
@@ -83,6 +137,28 @@ export function setAuthToken(token: string | null): void {
   } catch {
     /* 隐私模式：仅本次会话不可持久化 */
   }
+  writeAuthCookie(token)
+}
+
+function setAuthUser(user: AuthUser | null): void {
+  try {
+    if (user) window.localStorage.setItem(USER_KEY, JSON.stringify(user))
+    else window.localStorage.removeItem(USER_KEY)
+  } catch {
+    /* 同上 */
+  }
+}
+
+/** 清空登录态（本地 + cookie）。 */
+export function clearAuthSession(): void {
+  setAuthToken(null)
+  setAuthUser(null)
+}
+
+// 老会话（只有 token、没有 cookie）在页面加载时补一次 cookie，保证 <img> 能带凭证。
+if (typeof window !== 'undefined') {
+  const existing = getAuthToken()
+  if (existing) writeAuthCookie(existing)
 }
 
 /* --------------------------------------------------------------- scenario --- */
@@ -269,6 +345,40 @@ export const collabApi = {
   async shareAsset(assetId: string, workspaceId: string | null): Promise<ShareResult> {
     if (USE_FIXTURE) return fixture(() => fixtureShareAsset(assetId, workspaceId))
     return call<ShareResult>(`/api/assets/${encodeURIComponent(assetId)}/share`, json({ workspaceId }))
+  },
+}
+
+/* --------------------------------------------------------------- auth api --- */
+
+/**
+ * 登录接缝。P15F 交付不含登录 UI，P15I 在团队页补了手机号验证码入口；
+ * 所有认证调用仍然只出现在这一层。
+ */
+export const authApi = {
+  /** POST /api/auth/send-code —— 开发模式会在响应里带 devCode。 */
+  async requestCode(phone: string): Promise<SendCodeResult> {
+    if (USE_FIXTURE) throw new CollabError(400, 'fixture_mode', '演示模式无需登录')
+    return call<SendCodeResult>('/api/auth/send-code', json({ phone: phone.trim() }))
+  },
+
+  /** POST /api/auth/login —— 成功后写入 token、用户资料与图片用的同站 cookie。 */
+  async login(phone: string, code: string, name?: string): Promise<LoginResult> {
+    if (USE_FIXTURE) throw new CollabError(400, 'fixture_mode', '演示模式无需登录')
+    const body: Record<string, string> = { phone: phone.trim(), code: code.trim() }
+    if (name?.trim()) body.name = name.trim()
+    const result = await call<LoginResult>('/api/auth/login', json(body))
+    setAuthToken(result.token)
+    setAuthUser(result.user)
+    return result
+  },
+
+  /** POST /api/auth/logout —— 服务端会话作废；本地无论成败都清空。 */
+  async logout(): Promise<void> {
+    try {
+      if (!USE_FIXTURE) await call<{ ok: true }>('/api/auth/logout', { method: 'POST' })
+    } finally {
+      clearAuthSession()
+    }
   },
 }
 

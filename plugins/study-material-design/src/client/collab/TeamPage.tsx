@@ -1,11 +1,13 @@
 /** 团队协作 · 空间首页：成员、邀请、共享素材、团队模板（诚实空态）。 */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowRight,
+  Check,
   FolderOpen,
   Image as ImageIcon,
   LayoutTemplate,
   LoaderCircle,
+  LogOut,
   Plus,
   RefreshCw,
   UserMinus,
@@ -13,10 +15,21 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { PageFrame, toast } from '../pages/kit.tsx'
+import { fileUrl } from '../pages/api.ts'
 import { DataFailure, EmptyState, ListSkeleton, Skeleton, StaleBanner } from '../workspace/States.tsx'
 import { CreateWorkspaceDialog, InviteDialog, RemoveMemberDialog, RoleChangeDialog } from './dialogs.tsx'
-import { ASSIGNABLE_ROLES, ROLE_META, ROLE_ORDER, type Member, type Role, type Workspace } from './types.ts'
+import {
+  ASSIGNABLE_ROLES,
+  ROLE_META,
+  ROLE_ORDER,
+  type Member,
+  type MyInvite,
+  type Role,
+  type Workspace,
+} from './types.ts'
 import { useCollab } from './useCollab.ts'
+import { authApi, collabApi, collabErrorMessage, getAuthUser, hasAuthToken, USE_FIXTURE } from './apiClient.ts'
+import { AuthPanel } from './AuthPanel.tsx'
 import { Avatar, DemoBanner, KindBadge, MemberStack, PlanBadge, RoleBadge, formatDay, formatExpiry, formatSize } from './ui.tsx'
 
 type Tab = 'assets' | 'templates'
@@ -36,6 +49,11 @@ export function TeamPage({ select }: TeamPageProps) {
   const [createOpen, setCreateOpen] = useState(false)
   const [roleTarget, setRoleTarget] = useState<{ member: Member; role: Exclude<Role, 'owner'> } | null>(null)
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null)
+  const [myInvites, setMyInvites] = useState<MyInvite[]>([])
+  const [accepting, setAccepting] = useState<string | null>(null)
+
+  const user = getAuthUser()
+  const signedIn = hasAuthToken()
 
   const { active, members, invites, assets, status, error, lastSuccessAt, detailLoading } = collab
   const me = members.find(m => m.isMe) ?? null
@@ -78,13 +96,54 @@ export function TeamPage({ select }: TeamPageProps) {
     return collab.invite(phone, role)
   }
 
+  // 被邀请人视角：登录后拉取「发给我的待接受邀请」。未登录 / 网络失败时静默降级。
+  useEffect(() => {
+    if (!signedIn) { setMyInvites([]); return }
+    let alive = true
+    collabApi.listMyInvites()
+      .then(list => { if (alive) setMyInvites(list) })
+      .catch(() => { /* 401/网络失败不打断空间主页 */ })
+    return () => { alive = false }
+  }, [signedIn, status])
+
+  const acceptInvite = async (invite: MyInvite) => {
+    if (accepting) return
+    setAccepting(invite.id)
+    try {
+      const res = await collabApi.acceptInvite(invite.id)
+      setMyInvites(prev => prev.filter(i => i.id !== invite.id))
+      toast(`已加入「${res.workspace.name}」`, { tone: 'success' })
+      // 接受后直接切到新空间：先记下目标 id，再刷新空间列表（load 会按该 id 取数）。
+      collab.selectWorkspace(res.workspace.id)
+      collab.reload()
+    } catch (err) {
+      toast(collabErrorMessage(err), { tone: 'error' })
+    } finally {
+      setAccepting(null)
+    }
+  }
+
+  const signOut = async () => {
+    await authApi.logout()
+    window.location.reload()
+  }
+
   /* ------------------------------------------------------------- states --- */
 
   if (initialLoading) return <TeamSkeleton />
 
-  if (locked || (hardFail && collab.workspaces.length === 0)) {
+  // 真实模式下的 401（未登录 / 登录过期）不能只给一个「重新登录」按钮：
+  // 这里直接给出手机号验证码入口，登录后刷新页面重新取数。
+  if (status === 'expired' && !USE_FIXTURE) {
     return <div className="cl-page">
       <TeamHeading active={null} />
+      <AuthPanel expired={signedIn} />
+    </div>
+  }
+
+  if (locked || (hardFail && collab.workspaces.length === 0)) {
+    return <div className="cl-page">
+      <TeamHeading active={null} user={signedIn ? user : null} onSignOut={signOut} />
       <DataFailure status={status} message={error} onRetry={collab.reload} subject="团队协作" />
     </div>
   }
@@ -107,10 +166,12 @@ export function TeamPage({ select }: TeamPageProps) {
   }
 
   return <div className="cl-page">
-    <TeamHeading active={active} />
+    <TeamHeading active={active} user={signedIn ? user : null} onSignOut={signOut} />
 
     <DemoBanner />
     <StaleBanner status={status} lastSuccessAt={lastSuccessAt} onRetry={collab.reload} />
+
+    {myInvites.length > 0 && <MyInvitesPanel invites={myInvites} accepting={accepting} onAccept={acceptInvite} />}
 
     <WorkspaceBar
       workspaces={collab.workspaces}
@@ -252,7 +313,11 @@ export function TeamPage({ select }: TeamPageProps) {
 
 /* --------------------------------------------------------------- pieces --- */
 
-function TeamHeading({ active }: { active: Workspace | null }) {
+function TeamHeading({ active, user, onSignOut }: {
+  active: Workspace | null
+  user?: { name: string; phone: string } | null
+  onSignOut?: () => void
+}) {
   return <header className="cl-head">
     <div className="cl-head-copy">
       <span className="cl-eyebrow">团队协作</span>
@@ -265,7 +330,45 @@ function TeamHeading({ active }: { active: Workspace | null }) {
         ? '个人空间只有你自己。创建团队空间后，可以邀请成员并共享素材。'
         : '把素材和项目放进同一个空间，团队成员按角色协作。'}</p>
     </div>
+    {user && <div className="cl-session">
+      <span className="cl-session-ic" aria-hidden>{(user.name || user.phone).trim().slice(0, 1) || '我'}</span>
+      <span className="cl-session-name" title={user.phone}>{user.name || '已登录'}</span>
+      {onSignOut && <button type="button" className="cl-text-btn" onClick={onSignOut}>
+        <LogOut size={13} aria-hidden />退出登录
+      </button>}
+    </div>}
   </header>
+}
+
+function MyInvitesPanel({ invites, accepting, onAccept }: {
+  invites: MyInvite[]
+  accepting: string | null
+  onAccept: (invite: MyInvite) => void
+}) {
+  return <section className="cl-myinvites" aria-label="我的邀请">
+    <header>
+      <div>
+        <b>你收到 {invites.length} 个团队邀请</b>
+        <p>接受后，这个空间会出现在空间切换里，成员和共享素材按角色可见。</p>
+      </div>
+    </header>
+    <ul>
+      {invites.map(invite => <li key={invite.id}>
+        <div className="cl-myinvite-id">
+          <b>{invite.workspaceName}</b>
+          <span>邀请你以「{ROLE_META[invite.role].label}」身份加入 · {formatExpiry(invite.expiresAt)}</span>
+        </div>
+        <RoleBadge role={invite.role} />
+        <button type="button" className="mini-btn pj-primary" disabled={!!accepting}
+          onClick={() => onAccept(invite)}>
+          {accepting === invite.id
+            ? <LoaderCircle size={14} className="cl-spin" aria-hidden />
+            : <Check size={14} aria-hidden />}
+          {accepting === invite.id ? '正在加入…' : '接受邀请'}
+        </button>
+      </li>)}
+    </ul>
+  </section>
 }
 
 function WorkspaceBar({ workspaces, activeId, onSelect, onCreate }: {
@@ -307,8 +410,8 @@ function SharedAssetsPanel({ assets, loading, onOpenAssets }: {
       <button type="button" className="cl-text-btn" onClick={onOpenAssets}>在素材中心管理<ArrowRight size={13} aria-hidden /></button>
     </div>
     <div className="cl-asset-grid">
-      {assets.map(a => <a key={a.id} className="cl-asset" href={a.url} target="_blank" rel="noreferrer" title={`${a.filename} · 打开原图`}>
-        <span className="cl-asset-thumb"><img src={a.url} alt={a.filename} loading="lazy" /></span>
+      {assets.map(a => <a key={a.id} className="cl-asset" href={fileUrl(a.url)} target="_blank" rel="noreferrer" title={`${a.filename} · 打开原图`}>
+        <span className="cl-asset-thumb"><img src={fileUrl(a.url)} alt={a.filename} loading="lazy" /></span>
         <span className="cl-asset-meta">
           <b title={a.filename}>{a.filename}</b>
           <span>{a.width} × {a.height} · {formatSize(a.size)}</span>
