@@ -124,7 +124,18 @@ export const SHELL_CSS = `
 .st-brand-mark svg { width:30px; height:30px }
 .st-plugbar-label { flex:1; min-width:0; font-size:13.5px; font-weight:600; display:flex; flex-direction:column; gap:2px; white-space:nowrap }
 .st-plugbar-label small { font-weight:400; font-size:12px; color:var(--st-sub); white-space:nowrap }
-.st-plug { display:flex; align-items:center; gap:10px; height:38px; padding:0 10px 0 20px; font-size:13.5px; color:var(--st-text) }
+.st-plugwrap { display:flex; flex-direction:column }
+.st-plug { all:unset; box-sizing:border-box; width:100%; display:flex; align-items:center; gap:10px; height:38px; padding:0 10px 0 20px; font-size:13.5px; color:var(--st-text); cursor:pointer; border-radius:10px; transition:background-color .15s }
+.st-plug:hover { background:rgba(29,29,31,.045) }
+.st-plug:focus-visible { outline:2px solid var(--st-accent-text); outline-offset:-2px }
+.st-plugdetail { margin:2px 10px 8px 20px; padding:10px 12px; border-radius:12px; background:var(--st-glass-fill-soft); border:1px solid var(--st-glass-edge); font-size:12.5px; color:var(--st-text) }
+.st-plugdetail p { margin:0 0 8px; line-height:1.6; color:var(--st-text) }
+.st-plugdetail dl { margin:0 0 8px; display:flex; flex-direction:column; gap:4px }
+.st-plugdetail dl div { display:flex; gap:8px }
+.st-plugdetail dt { flex:none; width:34px; color:var(--st-sub) }
+.st-plugdetail dd { margin:0; min-width:0; word-break:break-all; color:var(--st-sub) }
+.st-plugmanage { all:unset; cursor:pointer; color:var(--st-accent-text); font-size:12.5px; font-weight:600 }
+.st-plugmanage:hover { text-decoration:underline }
 .st-plug i { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; font-style:normal; font-size:13px; color:var(--st-accent-text); border:1px solid rgba(255,255,255,.9); box-shadow:0 1px 2px rgba(56,84,130,.08), inset 0 1px 0 rgba(255,255,255,.9) }
 .st-plug i svg { width:17px; height:17px }
 .st-plug span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }

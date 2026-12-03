@@ -118,6 +118,15 @@ const PLUGIN_LABEL: Record<string, { label: string; icon: string; tint: string }
   '@deepseek-ai/dsh-web-app': { label: 'Harness Web 应用', icon: 'W', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
   '@deepseek-ai/dsh-base': { label: 'Harness 基础能力', icon: 'H', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
 }
+const PLUGIN_DESC: Record<string, string> = {
+  'dsh-study-material-design': '研学业务核心：项目、物料清单、模板与素材数据工具，以及研学设计助手的对话预设。',
+  'dsh-study-agui-bridge': '连接微信小程序端，把研学项目与生成结果同步给小程序。',
+  'dsh-image-gen': 'AI 图像生成能力，走 OpenAI 兼容接口，负责海报、条幅等物料的出图。',
+  'dsh-study-execution-canvas': '执行画布：把 Agent 的工作步骤可视化成流程图，可查看每一步的状态。',
+  'dsh-study-manual': '研学手册编写技能：按模板生成可打印的研学手册 PDF/DOCX。',
+  '@deepseek-ai/dsh-web-app': 'Harness Web 应用本体：对话、会话管理、设置等宿主功能。',
+  '@deepseek-ai/dsh-base': 'Harness 基础能力：模型接入、联网搜索、网页抓取、技能加载等。',
+}
 const pg = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
 const PLUGIN_GLYPH: Record<string, ReactNode> = {
   'dsh-study-material-design': <Mountain size={16} />,
@@ -142,6 +151,7 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
   const active = usePanelInfo(info => info.activePanelId)
   const [plugins, setPlugins] = useState<{ name: string; version: string }[] | null>(null)
   const [pluginsOpen, setPluginsOpen] = useState(false)
+  const [expandedPlugin, setExpandedPlugin] = useState<string | null>(null)
   const [, setRelease] = useState('')
   useEffect(() => { api<{ plugins: { name: string; version: string }[]; harness: string }>('plugins').then(r => { setPlugins(r.plugins); setRelease(r.harness) }, () => setPlugins([])) }, [])
   if (collapsed) return null
@@ -167,7 +177,22 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
       </button>
       {pluginsOpen && plugins !== null && plugins.map(pl => {
         const meta = PLUGIN_LABEL[pl.name] ?? { label: pl.name, icon: '插', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' }
-        return <div key={pl.name} className="st-plug" title={pl.name}><i style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? meta.icon}</i><span>{meta.label}</span><em>v{pl.version}</em><span className="st-dot" aria-label="运行中" style={{ flex: 'none' }} /></div>
+        const expanded = expandedPlugin === pl.name
+        return <div key={pl.name} className="st-plugwrap">
+          <button type="button" className="st-plug" title={pl.name} aria-expanded={expanded}
+            onClick={() => setExpandedPlugin(expanded ? null : pl.name)}>
+            <i style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? meta.icon}</i><span>{meta.label}</span><em>v{pl.version}</em><span className="st-dot" aria-label="运行中" style={{ flex: 'none' }} />
+          </button>
+          {expanded && <div className="st-plugdetail">
+            <p>{PLUGIN_DESC[pl.name] ?? '该插件没有填写简介。'}</p>
+            <dl>
+              <div><dt>包名</dt><dd>{pl.name}</dd></div>
+              <div><dt>版本</dt><dd>v{pl.version}</dd></div>
+              <div><dt>状态</dt><dd>运行中</dd></div>
+            </dl>
+            <button type="button" className="st-plugmanage" onClick={openPlugins}>在插件页中管理 →</button>
+          </div>}
+        </div>
       })}
       {pluginsOpen && <button type="button" className="st-nav" style={{ height: 38, fontSize: 14 }} onClick={openPlugins}>{Icon.plus}更多插件…</button>}
     </div>
