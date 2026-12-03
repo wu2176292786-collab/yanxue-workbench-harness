@@ -198,6 +198,8 @@ export interface OverviewOptions {
   userId?: string | null;
   /** Workspaces the viewer belongs to; their projects join the overview. */
   workspaceIds?: string[];
+  /** Tenant credential scope; when set it is the only isolation key. */
+  tenantId?: string | null;
   now?: Date;
 }
 
@@ -207,6 +209,7 @@ export async function buildWorkspaceOverview(store: ProjectStore, options: Overv
     limit: 100,
     userId: options.userId,
     workspaceIds: options.workspaceIds ?? [],
+    tenantId: options.tenantId,
   });
 
   const projects: WorkspaceProject[] = [];

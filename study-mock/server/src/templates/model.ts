@@ -60,6 +60,8 @@ export interface TemplateRecord {
   previewTaskId?: string | null;
   /** Owning user; null for seed templates and (dev-mode) anonymous creates. */
   userId: string | null;
+  /** 租户归属（JWT sub）；seed 与 legacy 数据为 null。 */
+  tenantId: string | null;
   /** Owning workspace; null = personal / official seed. Team template library is P16. */
   workspaceId: string | null;
   /** Anonymous browser key captured at create; consumed once at login adoption. */
@@ -81,6 +83,8 @@ export interface TemplateListFilter {
   viewerUserId?: string | null;
   /** Workspaces the viewer belongs to; their templates are readable too. */
   workspaceIds?: string[];
+  /** 租户凭据范围；设置时只按 tenant_id 过滤（seed 仍公开）。 */
+  tenantId?: string | null;
   limit?: number;
   offset?: number;
 }
@@ -200,6 +204,7 @@ export function normalizeTemplateRecord(raw: unknown): TemplateRecord | null {
     schemaVersion: Math.max(version, TEMPLATE_SCHEMA_VERSION),
     previewTaskId,
     userId: typeof r.userId === 'string' && r.userId ? r.userId : null,
+    tenantId: typeof r.tenantId === 'string' && r.tenantId ? r.tenantId : null,
     workspaceId: typeof r.workspaceId === 'string' && r.workspaceId ? r.workspaceId : null,
     anonKey: typeof r.anonKey === 'string' && r.anonKey ? r.anonKey : null,
     createdAt,
@@ -277,7 +282,7 @@ function validateSlots(raw: unknown): TemplateTextSlot[] {
 export function validateTemplateCreate(
   body: unknown,
   userId: string | null,
-  opts: { anonKey?: string | null } = {},
+  opts: { anonKey?: string | null; tenantId?: string | null } = {},
 ): TemplateRecord {
   const b = requireBody(body);
   rejectMultiMaterial(b, '创建模板');
@@ -320,6 +325,7 @@ export function validateTemplateCreate(
     schemaVersion: TEMPLATE_SCHEMA_VERSION,
     previewTaskId,
     userId,
+    tenantId: opts.tenantId ?? null,
     workspaceId: null,
     anonKey: opts.anonKey ?? null,
     createdAt: now,

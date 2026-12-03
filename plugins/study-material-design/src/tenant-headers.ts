@@ -1,0 +1,60 @@
+/**
+ * 租户凭据的读取与请求头构造（TASK-5.2 / 契约 3 §5）。
+ *
+ * 单独成模块：没有 @deepseek-ai 依赖，便于用真实 Node 直接做端到端回归
+ * （见 study-mock/scripts/m5-tenant-e2e.mjs）。
+ */
+import { existsSync, readFileSync } from 'node:fs'
+
+export interface HeaderBag {
+  authorization?: string | string[]
+  cookie?: string | string[]
+}
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value
+}
+
+/**
+ * 读取 Spawner 注入的租户凭据：
+ *   YX_TENANT_TOKEN        直接注入的 JWT（Spawner 当前做法）
+ *   YX_TENANT_TOKEN_FILE   0400 文件（备选分发方式）
+ *
+ * 两者都没有时：
+ * - 单机版（无 YX_TENANT_ID）→ null，保持 legacy 行为；
+ * - 已运行在租户实例里（有 YX_TENANT_ID）或显式 YX_TENANT_REQUIRED=true
+ *   → 抛错（不打印凭据值），避免带着缺失凭据静默跑成「公开后端」。
+ */
+export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  const inline = env.YX_TENANT_TOKEN?.trim()
+  if (inline) return inline
+  const tokenFile = env.YX_TENANT_TOKEN_FILE?.trim()
+  if (tokenFile) {
+    if (!existsSync(tokenFile)) {
+      throw new Error('dsh-study-material-design: YX_TENANT_TOKEN_FILE 指向的文件不存在')
+    }
+    const value = readFileSync(tokenFile, 'utf8').trim()
+    if (value) return value
+    throw new Error('dsh-study-material-design: YX_TENANT_TOKEN_FILE 为空')
+  }
+  if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') {
+    throw new Error('dsh-study-material-design: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
+  }
+  return null
+}
+
+/**
+ * 发往研学后端的请求头。
+ * - 租户模式：只带 Spawner 签发的 JWT，**删除**浏览器带来的 authorization
+ *   （避免用户伪造/覆盖），也不转发 legacy cookie（两套凭据不得混用）。
+ * - 单机版：沿用 legacy 行为，转发浏览器的 Authorization 与同站 cookie。
+ */
+export function buildBackendHeaders(headers: HeaderBag, tenantToken: string | null): Record<string, string> {
+  if (tenantToken) return { authorization: `Bearer ${tenantToken}` }
+  const out: Record<string, string> = {}
+  const authorization = firstHeader(headers.authorization)
+  if (authorization) out.authorization = authorization
+  const cookie = firstHeader(headers.cookie)
+  if (cookie) out.cookie = cookie
+  return out
+}

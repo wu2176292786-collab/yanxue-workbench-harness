@@ -43,6 +43,8 @@ export interface TemplateRouteCtx {
   workspaceStore?: WorkspaceStore;
   /** userId scoping helper: undefined = no scoping (dev), null = anonymous scoped, string = user. */
   scopeToUser: (req: FastifyRequest) => string | null | undefined;
+  /** 已验签的 tenantId；null = 非租户请求。 */
+  tenantIdOf: (req: FastifyRequest) => string | null;
 }
 
 export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteCtx): void {
@@ -60,6 +62,8 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
    * "everything".
    */
   const viewerOf = (req: FastifyRequest): string | null | undefined => {
+    // 租户请求的可见性由 tenantId 决定，legacy userId 规则不参与。
+    if (ctx.tenantIdOf(req)) return null;
     const scoped = ctx.scopeToUser(req);
     if (scoped !== undefined) return scoped;
     return config.auth.required ? null : undefined;
@@ -67,7 +71,7 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
 
   /** Writes/fill are session-gated whenever the server enforces auth (like projects). */
   const writerOf = (req: FastifyRequest): string | null => {
-    if (config.auth.required && !req.user) {
+    if (config.auth.required && !req.user && !ctx.tenantIdOf(req)) {
       throw new HttpError(401, 'auth_required', '请先登录');
     }
     return req.user?.id ?? null;
@@ -82,7 +86,8 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
   const loadVisible = async (req: FastifyRequest, id: string) => {
     const store = requireStore();
     const template = await store.get(id);
-    if (!template || !visibleTo(template, viewerOf(req), await workspaceIdsOf(req))) {
+    const tenantId = ctx.tenantIdOf(req);
+    if (!template || !visibleTo(template, viewerOf(req), await workspaceIdsOf(req), tenantId)) {
       throw new HttpError(404, 'template_not_found', `找不到模板 ${id}`);
     }
     return { store, template };
@@ -112,6 +117,7 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
       ...(origin ? { origin } : {}),
       viewerUserId: viewerOf(req),
       workspaceIds: await workspaceIdsOf(req),
+      tenantId: ctx.tenantIdOf(req),
       limit: Number.isFinite(limit) ? limit : 50,
       offset: Number.isFinite(offset) ? offset : 0,
     });
@@ -131,7 +137,11 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
   app.post('/api/templates', async (req, reply) => {
     const store = requireStore();
     const userId = writerOf(req);
-    const record = validateTemplateCreate(req.body, userId, { anonKey: userId ? null : anonKeyOf(req) });
+    const tenantId = ctx.tenantIdOf(req);
+    const record = validateTemplateCreate(req.body, userId, {
+      anonKey: userId || tenantId ? null : anonKeyOf(req),
+      tenantId,
+    });
     await store.put(record);
     void reply.status(201);
     return { template: record };

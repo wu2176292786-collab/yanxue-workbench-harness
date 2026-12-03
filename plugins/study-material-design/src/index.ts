@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
+import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
 
 export const name = 'dsh-study-material-design'
 export const inject = ['tools', 'webServer', 'skills', 'systemPrompt']
@@ -76,17 +77,11 @@ async function readRaw(req: IncomingMessage, limit = 40 * 1024 * 1024): Promise<
 const PASSTHROUGH_PREFIX = /^\/study\/api\/(templates|assets|projects|library|plans|workspace|workspaces|auth|health)(\/|$)/
 
 /**
- * 把浏览器的登录凭证转发给数据后端。
- * - P15 的 /api/workspaces* 即使 AUTH_REQUIRED=false 也要求登录；
- * - 团队素材图片由 <img> 直接请求，无法自带 Authorization，只能靠同站 cookie；
- *   两者都转发，后端用哪个都能接。
+ * 租户凭据读取与请求头构造在 tenant-headers.ts：
+ * 该模块无 @deepseek-ai 依赖，端到端回归可以直接用真实 Node 载入。
  */
-function authHeaders(req: IncomingMessage): Record<string, string> {
-  const out: Record<string, string> = {}
-  if (typeof req.headers.authorization === 'string') out.authorization = req.headers.authorization
-  if (typeof req.headers.cookie === 'string') out.cookie = req.headers.cookie
-  return out
-}
+const authHeaders = (req: IncomingMessage, tenantToken: string | null): Record<string, string> =>
+  buildBackendHeaders(req.headers, tenantToken)
 
 const MATERIAL_ROW_SCHEMA = {
   type: 'array',
@@ -136,7 +131,8 @@ function unknownSlotError(template: any, unknown: string[]): Error {
 
 export function apply(ctx: Context, config: Config): void {
   if (!config?.studyApiBase) throw new Error('dsh-study-material-design: config.studyApiBase is required')
-  const api = new StudyApi({ baseUrl: config.studyApiBase })
+  const tenantToken = resolveTenantToken()
+  const api = new StudyApi({ baseUrl: config.studyApiBase, ...(tenantToken ? { tenantToken } : {}) })
 
   const stateFile = config.stateFile ?? join(here, '..', '.workspace-state.json')
   const readState = (): WorkspaceState => {
@@ -479,7 +475,7 @@ export function apply(ctx: Context, config: Config): void {
           return
         }
         if (url.pathname.startsWith('/study/files/api/files/')) {
-          const upstream = await api.file(url.pathname.slice('/study/files'.length), undefined, authHeaders(req))
+          const upstream = await api.file(url.pathname.slice('/study/files'.length), undefined, authHeaders(req, tenantToken))
           res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'private, max-age=300' })
           res.end(Buffer.from(await upstream.arrayBuffer()))
           return
@@ -492,7 +488,7 @@ export function apply(ctx: Context, config: Config): void {
           // Path prefix /study/api -> /api.
           const method = (req.method ?? 'GET').toUpperCase()
           const upstreamPath = `${url.pathname.slice('/study'.length)}${url.search}`
-          const headers: Record<string, string> = authHeaders(req)
+          const headers: Record<string, string> = authHeaders(req, tenantToken)
           if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type'])
           if (req.headers.accept) headers.accept = String(req.headers.accept)
           const body = method === 'GET' || method === 'HEAD' ? undefined : await readRaw(req)

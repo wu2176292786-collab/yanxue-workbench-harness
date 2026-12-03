@@ -79,8 +79,11 @@ async function main(): Promise<void> {
 
   console.log(`yanxue-data-server listening on http://${config.host}:${config.port}`);
   console.log(
-    `storage=${storage.id}${cosConfigured() ? '' : ' (COS not configured)'} · auth=${authDriverName} · authRequired=${config.auth.required} · authDevMode=${config.auth.devMode} · imageGen=external:dsh-image-gen`,
+    `storage=${storage.id}${cosConfigured() ? '' : ' (COS not configured)'} · auth=${authDriverName} · authRequired=${config.auth.required} · authDevMode=${config.auth.devMode} · tenantAuth=${config.tenantAuth.mode} · imageGen=external:dsh-image-gen`,
   );
+  if (config.tenantAuth.mode === 'optional' && !config.tenantAuth.secret) {
+    console.warn('[tenant] TENANT_AUTH_MODE=optional 但未配置 TENANT_TOKEN_SECRET——携带租户 JWT 的请求会返回 503');
+  }
 
   const shutdown = async (): Promise<void> => {
     try {

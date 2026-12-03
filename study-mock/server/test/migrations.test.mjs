@@ -29,7 +29,7 @@ after(async () => {
 
 describe('migrations: first run applies every migration file in order and records them', async () => {
   const result = await runMigrations(pool, migrationsDir);
-  const expected = ['001_initial.sql', '003_wechat.sql', '004_projects.sql', '008_templates.sql', '009_assets.sql', '010_workspaces.sql'];
+  const expected = ['001_initial.sql', '003_wechat.sql', '004_projects.sql', '008_templates.sql', '009_assets.sql', '010_workspaces.sql', '011_tenants.sql'];
   assert.deepEqual(result.applied, expected);
   const { rows } = await pool.query('SELECT name FROM schema_migrations');
   assert.deepEqual(rows.map((r) => r.name), expected);
@@ -49,7 +49,7 @@ describe('migrations: expected tables exist', async () => {
 describe('migrations: re-running is a no-op (forward-only, idempotent)', async () => {
   const result = await runMigrations(pool, migrationsDir);
   assert.deepEqual(result.applied, []);
-  assert.equal(result.alreadyApplied, 6);
+  assert.equal(result.alreadyApplied, 7);
 });
 
 describe('migrations: 010_workspaces — ownership columns and one personal space per user', async () => {
@@ -85,6 +85,26 @@ describe('migrations: 010_workspaces — ownership columns and one personal spac
     undefined,
     'unknown roles must violate the CHECK constraint',
   );
+});
+
+describe('migrations: 011_tenants — tenant columns on projects/templates/assets', async () => {
+  const cols = async (table) =>
+    (await pool.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_name = $1`,
+      [table],
+    )).rows.map((r) => r.column_name);
+  assert.ok((await cols('projects')).includes('tenant_id'));
+  assert.ok((await cols('templates')).includes('tenant_id'));
+  assert.ok((await cols('assets')).includes('tenant_id'));
+  assert.ok((await cols('asset_folders')).includes('tenant_id'));
+
+  // assets.tenant_id is a generated column over the JSONB record.
+  await pool.query(
+    `INSERT INTO assets (record) VALUES ($1::jsonb)`,
+    [JSON.stringify({ id: 'a_tenant_probe', kind: 'upload', tags: [], tenantId: 't_mig_probe', createdAt: '2026-01-01T00:00:00Z' })],
+  );
+  const { rows } = await pool.query('SELECT tenant_id FROM assets WHERE id = $1', ['a_tenant_probe']);
+  assert.equal(rows[0].tenant_id, 't_mig_probe');
 });
 
 describe('migrations: users.phone is unique', async () => {

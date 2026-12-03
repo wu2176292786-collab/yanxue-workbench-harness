@@ -57,6 +57,14 @@ import type { WorkspaceStore } from './workspaces/store.ts';
 import { ensurePersonalWorkspace } from './workspaces/service.ts';
 import { can, type WorkspaceRole } from './workspaces/model.ts';
 import { anonKeyOf } from './anon.ts';
+import {
+  bearerTokenOf,
+  hasScope,
+  looksLikeJwt,
+  verifyTenantToken,
+  TenantRateLimiter,
+  type TenantClaims,
+} from './tenant/auth.ts';
 
 // Re-exported for callers/tests that imported HttpError from the app module.
 export { HttpError };
@@ -65,7 +73,21 @@ declare module 'fastify' {
   interface FastifyRequest {
     user: AuthUser | null;
     sessionToken: string | null;
+    /** 已验签的租户凭据 claims；null = 未携带或租户模式关闭。 */
+    tenant: TenantClaims | null;
   }
+}
+
+/**
+ * 无需租户凭据的公开面（契约 §6.6）：
+ * 健康检查、物料目录、认证端点、公共种子文件。
+ */
+export function tenantPublicPath(url: string): boolean {
+  const path = (url.split('?')[0] ?? '').replace(/\/+$/, '') || '/';
+  if (path === '/api/health' || path === '/api/materials') return true;
+  if (path === '/api/auth' || path.startsWith('/api/auth/')) return true;
+  if (path === '/api/files/public' || path.startsWith('/api/files/public/')) return true;
+  return false;
 }
 
 export interface AppDeps {
@@ -232,14 +254,65 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const PROTECTED_RE = /^\/api\/(projects|plans)(\/|$)/;
   app.decorateRequest('user', null);
   app.decorateRequest('sessionToken', null);
+  app.decorateRequest('tenant', null);
+  const tenantMode = config.tenantAuth.mode;
+  const tenantLimiter = new TenantRateLimiter(config.tenantAuth.rateLimitRpm);
+
   app.addHook('preHandler', async (req) => {
+    // ---- 租户凭据（契约 3 §4.1）------------------------------------------
+    // 只认 Authorization: Bearer <jwt>。legacy 会话 token 是 32 字节十六进制，
+    // 与三段式 JWT 形状可区分，因此 optional 模式可以把两者并存。
+    const authHeader = req.headers.authorization;
+    const bearer = bearerTokenOf(authHeader);
+    let tenant: TenantClaims | null = null;
+    if (tenantMode !== 'off' && bearer.ok && bearer.token && looksLikeJwt(bearer.token)) {
+      const verified = verifyTenantToken(bearer.token, config.tenantAuth);
+      if (!verified.ok) {
+        const status = verified.error === 'tenant_auth_not_configured' ? 503 : 401;
+        throw new HttpError(status, verified.error, verified.message);
+      }
+      const needed = req.method === 'GET' || req.method === 'HEAD' ? 'study:read' : 'study:write';
+      if (!hasScope(verified.claims, needed)) {
+        throw new HttpError(403, 'tenant_scope_forbidden', '租户凭据的权限范围不足');
+      }
+      tenant = verified.claims;
+    }
+    req.tenant = tenant;
+
+    // ---- legacy 会话（单机版 / 小程序路径）---------------------------------
+    // 租户 JWT 不是 legacy 会话；resolveSession 查不到就保持匿名。
     const token = sessionTokenOf(req);
     req.sessionToken = token;
     req.user = token ? await resolveSession(authStore, token) : null;
-    if (config.auth.required && PROTECTED_RE.test(req.url) && !req.user) {
+
+    if (tenantMode === 'required' && req.method !== 'OPTIONS' && !tenantPublicPath(req.url)) {
+      if (authHeader === undefined) {
+        throw new HttpError(401, 'tenant_auth_required', '缺少租户凭据，请重新进入工作台');
+      }
+      // 结构非法、重复头、legacy 会话 token、非 JWT Bearer 一律按无效凭据处理，
+      // 不能回落到 legacy 会话（契约 §9 required 行）。
+      if (!bearer.ok || !tenant) {
+        throw new HttpError(401, 'tenant_credential_invalid', '租户凭据无效或不是 Spawner 签发的凭据');
+      }
+    }
+
+    // legacy 门只在没有租户凭据时生效；租户 JWT 已由上面的规则独立鉴权。
+    if (config.auth.required && PROTECTED_RE.test(req.url) && !req.user && !tenant) {
       throw new AuthError(401, 'auth_required', '请先登录');
     }
   });
+
+  /** 当前请求的 tenantId；null = 非租户模式/未携带凭据。 */
+  const tenantIdOf = (req: FastifyRequest): string | null => req.tenant?.sub ?? null;
+
+  /** LLM 成本型端点：租户模式下按租户限流（契约 §6.4 第 20/30 行）。 */
+  const enforceTenantRate = (req: FastifyRequest): void => {
+    const tenantId = tenantIdOf(req);
+    if (!tenantId) return;
+    if (!tenantLimiter.take(tenantId)) {
+      throw new HttpError(429, 'tenant_rate_limited', '请求过于频繁，请稍后再试');
+    }
+  };
 
   const scopeToUser = (req: FastifyRequest): string | null | undefined =>
     config.auth.required ? req.user?.id : undefined;
@@ -294,6 +367,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       authStore: drivers.authStore,
     },
     auth: { required: config.auth.required, devMode: config.auth.devMode, wechat: wechatConfigured() || config.wechat.devMode },
+    // 只暴露模式与 keyId；绝不返回密钥（契约 §6.1 第 1 行）。
+    tenantAuth: {
+      mode: config.tenantAuth.mode,
+      keyId: config.tenantAuth.keyId,
+      issuer: config.tenantAuth.issuer,
+      audience: config.tenantAuth.audience,
+    },
   }));
 
   app.get('/api/materials', async () => ({
@@ -425,12 +505,15 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
     const ext = /png/i.test(file.contentType) || /\.png$/i.test(file.filename) ? '.png' : '.jpg';
     const filename = `ref_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
-    const stageDir = join(FILES_DIR, 'uploads');
+    // 租户模式：文件落到 tenants/<tenantId>/uploads/；无租户凭据保持旧目录。
+    const tenantId = tenantIdOf(req);
+    const relDir = tenantId ? `tenants/${tenantId}/uploads` : 'uploads';
+    const stageDir = join(FILES_DIR, relDir);
     mkdirSync(stageDir, { recursive: true });
     writeFileSync(join(stageDir, filename), file.data);
     void reply.status(201).send({
       uploadId: filename.slice(0, filename.length - ext.length),
-      url: `/api/files/uploads/${filename}`,
+      url: `/api/files/${relDir}/${filename}`,
       size: file.data.length,
       contentType: ext === '.png' ? 'image/png' : 'image/jpeg',
     });
@@ -458,6 +541,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const projectStore = requireProjectStore();
     const project = await projectStore.getProject(projectId);
     if (!project) throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
+    // 租户边界优先且唯一：跨租户与不存在返回同一个 404（契约 §1 核心原则 2）。
+    const tenantId = tenantIdOf(req);
+    if (tenantId) {
+      if ((project.tenantId ?? null) !== tenantId) {
+        throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
+      }
+      return { projectStore, project };
+    }
     if (project.workspaceId) {
       const workspaceIds = await workspaceIdsOf(req);
       if (!workspaceIds.includes(project.workspaceId)) {
@@ -471,6 +562,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   /** Workspace projects need editor+ for every mutation; personal rows keep the owner rule. */
   const assertProjectWrite = async (req: FastifyRequest, project: { workspaceId: string | null }) => {
+    // 租户内没有 legacy 成员角色可查；租户凭据已经是写权限边界。
+    if (tenantIdOf(req)) return;
     if (!project.workspaceId) return;
     const role = await roleInWorkspace(req, project.workspaceId);
     if (!role) throw new HttpError(404, 'project_not_found', '找不到项目');
@@ -480,6 +573,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const PARSE_TEXT_CAP = 20_000;
 
   app.post('/api/plans/parse', { bodyLimit: 10 * 1024 * 1024 }, async (req) => {
+    // 解析会调用 LLM（成本外溢），租户模式下按租户限流；不写库。
+    enforceTenantRate(req);
     const contentType = String(req.headers['content-type'] ?? '');
     let sourceText: string | null = null;
     let partialText = false;
@@ -572,16 +667,19 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return await buildWorkspaceOverview(projectStore, {
       userId: scopeToUser(req),
       workspaceIds: await workspaceIdsOf(req),
+      tenantId: tenantIdOf(req),
     });
   });
 
   app.post('/api/projects', async (req, reply) => {
     const projectStore = requireProjectStore();
+    const tenantId = tenantIdOf(req);
     const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
     const requestedWorkspace =
       typeof body.workspaceId === 'string' && body.workspaceId.trim() ? body.workspaceId.trim() : null;
     let workspaceId: string | null = null;
-    if (requestedWorkspace) {
+    // 租户模式下项目只归属租户；legacy 工作空间不属于任何租户，忽略该字段。
+    if (requestedWorkspace && !tenantId) {
       if (!req.user) throw new HttpError(401, 'auth_required', '请先登录后再往团队空间创建项目');
       const role = await roleInWorkspace(req, requestedWorkspace);
       if (!role) throw new HttpError(404, 'workspace_not_found', '找不到该工作空间');
@@ -591,6 +689,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const record = validateProjectCreate(body, req.user?.id ?? null, {
       workspaceId,
       anonKey: req.user ? null : anonKeyOf(req),
+      tenantId,
     });
     await projectStore.createProject(record);
     void reply.status(201);
@@ -609,6 +708,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       offset: Number.isFinite(offset) ? offset : 0,
       userId: scopeToUser(req),
       workspaceIds,
+      tenantId: tenantIdOf(req),
       ...(status ? { status } : {}),
     });
     const items = [];
@@ -674,7 +774,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const { projectStore, project } = await loadProject(req, id);
     await assertProjectWrite(req, project);
     const sourceRows = await projectStore.listMaterials(id);
-    const { project: copy, materials } = buildProjectCopy(project, sourceRows, req.user?.id ?? null);
+    const { project: copy, materials } = buildProjectCopy(
+      project,
+      sourceRows,
+      req.user?.id ?? null,
+      Date.now(),
+      tenantIdOf(req),
+    );
     await projectStore.createProject(copy, materials);
     void reply.status(201);
     return { project: copy, materials: materials.map(materialViewOf) };
@@ -690,7 +796,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
    */
   app.post('/api/projects/:id/adopt', async (req) => {
     const user = req.user;
-    if (!user) throw new HttpError(401, 'auth_required', '请先登录再认领项目');
+    const tenantId = tenantIdOf(req);
+    if (!user && !tenantId) throw new HttpError(401, 'auth_required', '请先登录再认领项目');
     const projectStore = requireProjectStore();
     const { id } = req.params as { id: string };
     const project = await projectStore.getProject(id);
@@ -698,21 +805,38 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (project.workspaceId) {
       throw new HttpError(409, 'project_owned', '团队空间中的项目不能通过认领转为个人项目');
     }
+    if (tenantId) {
+      // 租户认领：只允许「无租户」或 legacy 项目；已被其他租户拥有 → 409。
+      const owner = project.tenantId ?? null;
+      if (owner && owner !== 'legacy') {
+        if (owner === tenantId) return { ok: true, adopted: 0, project };
+        throw new HttpError(409, 'project_owned', '该项目已归属其他租户，不能认领');
+      }
+      const claimed = await projectStore.adoptProject(id, user?.id ?? null, tenantId);
+      if (!claimed) {
+        const current = await projectStore.getProject(id);
+        if (!current) throw new HttpError(404, 'project_not_found', `找不到项目 ${id}`);
+        if ((current.tenantId ?? null) === tenantId) return { ok: true, adopted: 0, project: current };
+        throw new HttpError(409, 'adopt_conflict', '项目刚被其他租户认领，请刷新后重试');
+      }
+      return { ok: true, adopted: 1, project: await projectStore.getProject(id) };
+    }
     if (project.userId) {
-      if (project.userId === user.id) return { ok: true, adopted: 0, project };
+      if (project.userId === user!.id) return { ok: true, adopted: 0, project };
       throw new HttpError(409, 'project_owned', '该项目已归属其他账号，不能认领');
     }
-    const claimed = await projectStore.adoptProject(id, user.id);
+    const claimed = await projectStore.adoptProject(id, user!.id);
     if (!claimed) {
       const current = await projectStore.getProject(id);
       if (!current) throw new HttpError(404, 'project_not_found', `找不到项目 ${id}`);
-      if (current.userId === user.id) return { ok: true, adopted: 0, project: current };
+      if (current.userId === user!.id) return { ok: true, adopted: 0, project: current };
       throw new HttpError(409, 'adopt_conflict', '项目刚被其他账号认领，请刷新后重试');
     }
     return { ok: true, adopted: 1, project: await projectStore.getProject(id) };
   });
 
   app.post('/api/projects/:id/materials/suggest', async (req) => {
+    enforceTenantRate(req);
     const { id } = req.params as { id: string };
     const { project } = await loadProject(req, id);
     const b = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
@@ -824,12 +948,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     templateStore: deps.templateStore,
     workspaceStore: deps.workspaceStore,
     scopeToUser,
+    tenantIdOf,
   });
   registerAssetRoutes(app, {
     assetStore: deps.assetStore,
     workspaceStore: deps.workspaceStore,
     storage,
     scopeToUser,
+    tenantIdOf,
   });
   registerWorkspaceRoutes(app, {
     workspaceStore: deps.workspaceStore,
@@ -850,6 +976,21 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
     const filePath = join(FILES_DIR, normalized);
     if (!filePath.startsWith(FILES_DIR)) {
+      void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
+      return;
+    }
+
+    // ---- 租户文件隔离（契约 §8）------------------------------------------
+    // tenants/<tenantId>/… 必须携带与该段一致的租户凭据；猜中别人的路径也只得到 404。
+    // 租户凭据读不到单机版的旧 uploads/ 文件。
+    const tenantId = tenantIdOf(req);
+    if (normalized.startsWith('tenants/')) {
+      const segment = normalized.split('/')[1] ?? '';
+      if (!tenantId || segment !== tenantId) {
+        void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
+        return;
+      }
+    } else if (tenantId && !normalized.startsWith('public/')) {
       void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
       return;
     }

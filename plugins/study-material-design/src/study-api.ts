@@ -6,6 +6,11 @@
 export interface StudyApiConfig {
   /** Base URL of the 研学 backend, e.g. http://127.0.0.1:8896 */
   baseUrl: string
+  /**
+   * Spawner 签发的租户 JWT（契约 3 §3）。存在时每个请求都带
+   * `Authorization: Bearer <token>`；不得写日志、不得转给模型/生图网关。
+   */
+  tenantToken?: string
 }
 
 export interface MaterialInfo {
@@ -97,21 +102,36 @@ export interface ProjectDetail {
 }
 
 export class StudyApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  readonly status: number
+  readonly code: string
+
+  constructor(status: number, code: string, message: string) {
     super(message)
     this.name = 'StudyApiError'
+    this.status = status
+    this.code = code
   }
 }
 
 export class StudyApi {
   private materialCache: MaterialInfo[] | undefined
+  private readonly config: StudyApiConfig
 
-  constructor(private readonly config: StudyApiConfig) {}
+  constructor(config: StudyApiConfig) {
+    this.config = config
+  }
+
+  private headers(json: boolean): Record<string, string> {
+    const headers: Record<string, string> = {}
+    if (json) headers['content-type'] = 'application/json'
+    if (this.config.tenantToken) headers.authorization = `Bearer ${this.config.tenantToken}`
+    return headers
+  }
 
   private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await fetch(new URL(path, this.config.baseUrl), {
       method,
-      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      headers: this.headers(body !== undefined),
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     })
@@ -181,6 +201,8 @@ export class StudyApi {
   /** Stream a backend file (`/api/files/...`) so the browser never talks to the backend directly. */
   async file(path: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
     if (!path.startsWith('/api/files/')) throw new StudyApiError(400, 'bad_file_path', 'only /api/files/ is proxied')
-    return await fetch(new URL(path, this.config.baseUrl), { signal, headers })
+    // 租户凭据优先；legacy 模式沿用调用方带来的 cookie/authorization。
+    const merged = { ...(headers ?? {}), ...(this.config.tenantToken ? { authorization: `Bearer ${this.config.tenantToken}` } : {}) }
+    return await fetch(new URL(path, this.config.baseUrl), { signal, headers: merged })
   }
 }

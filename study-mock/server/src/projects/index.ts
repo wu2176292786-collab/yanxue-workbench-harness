@@ -99,15 +99,16 @@ function validateBrandColor(v: unknown): string | null {
   return v.trim();
 }
 
-function validateLogoUploadId(v: unknown): string | null {
+function validateLogoUploadId(v: unknown, tenantId?: string | null): string | null {
   if (v === null || v === undefined) return null;
   if (typeof v !== 'string' || !v.trim()) throw new ProjectError(400, 'invalid_field', 'logoUploadId must be a string or null');
   const id = v.trim();
-  // Uploads are stored as ref_<id>.<ext> under data/files/uploads/.
+  // Uploads are stored as ref_<id>.<ext> under data/files/uploads/ (or the
+  // tenant-prefixed uploads directory in multi-tenant mode).
   if (!/^ref_[A-Za-z0-9_]+$/.test(id)) {
     throw new ProjectError(400, 'invalid_field', 'logoUploadId must be an uploadId returned by POST /api/uploads (ref_ prefix)');
   }
-  const dir = join(FILES_DIR, 'uploads');
+  const dir = tenantId ? join(FILES_DIR, 'tenants', tenantId, 'uploads') : join(FILES_DIR, 'uploads');
   const found = ['.png', '.jpg'].some((ext) => existsSync(join(dir, `${id}${ext}`)));
   if (!found) throw new ProjectError(400, 'logo_not_found', 'logoUploadId 对应的文件不存在——请先通过 /api/uploads 上传 Logo');
   return id;
@@ -124,7 +125,7 @@ function validateExtra(v: unknown): Record<string, unknown> {
 export function validateProjectCreate(
   body: unknown,
   userId: string | null,
-  opts: { workspaceId?: string | null; anonKey?: string | null } = {},
+  opts: { workspaceId?: string | null; anonKey?: string | null; tenantId?: string | null } = {},
 ): ProjectRecord {
   if (typeof body !== 'object' || body === null) {
     throw new ProjectError(400, 'invalid_body', 'request body must be a JSON object');
@@ -140,6 +141,7 @@ export function validateProjectCreate(
   return {
     projectId: newProjectId(),
     userId,
+    tenantId: opts.tenantId ?? null,
     workspaceId: opts.workspaceId ?? null,
     anonKey: opts.anonKey ?? null,
     name: validateStr(b.name, 'name', STR_LIMITS.name!, { required: true })!,
@@ -150,7 +152,7 @@ export function validateProjectCreate(
     audience: validateStr(b.audience, 'audience', STR_LIMITS.audience!),
     headcount: validateHeadcount(b.headcount),
     courses: validateCourses(b.courses),
-    logoUploadId: validateLogoUploadId(b.logoUploadId),
+    logoUploadId: validateLogoUploadId(b.logoUploadId, opts.tenantId),
     brandColor: validateBrandColor(b.brandColor),
     extra: validateExtra(b.extra),
     status: 'active',
@@ -211,11 +213,13 @@ export function buildProjectCopy(
   sourceRows: MaterialRow[],
   userId: string | null,
   now = Date.now(),
+  tenantId?: string | null,
 ): { project: ProjectRecord; materials: MaterialRow[] } {
   const project: ProjectRecord = {
     ...structuredClone(source),
     projectId: newProjectId(),
     userId,
+    tenantId: tenantId ?? source.tenantId ?? null,
     workspaceId: source.workspaceId ?? null,
     anonKey: null,
     name: duplicateProjectName(source.name),

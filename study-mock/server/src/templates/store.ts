@@ -62,8 +62,11 @@ export function visibleTo(
   record: TemplateRecord,
   viewerUserId: string | null | undefined,
   workspaceIds: string[] = [],
+  tenantId?: string | null,
 ): boolean {
   if (record.origin === 'seed') return true;
+  // 租户凭据：只按 tenant_id 判断，legacy userId/workspace 规则不参与。
+  if (tenantId !== undefined && tenantId !== null) return (record.tenantId ?? null) === tenantId;
   if (record.workspaceId) return workspaceIds.includes(record.workspaceId);
   if (viewerUserId === undefined) return true;
   return (record.userId ?? null) === (viewerUserId ?? null);
@@ -73,7 +76,7 @@ function matchesFilter(record: TemplateRecord, filter: TemplateListFilter): bool
   if (filter.material && record.materialId !== filter.material) return false;
   if (filter.theme && record.theme !== filter.theme) return false;
   if (filter.origin && record.origin !== filter.origin) return false;
-  return visibleTo(record, filter.viewerUserId, filter.workspaceIds);
+  return visibleTo(record, filter.viewerUserId, filter.workspaceIds, filter.tenantId);
 }
 
 function clampLimit(limit: number | undefined): number {
@@ -238,6 +241,7 @@ interface PgTemplateRow {
   schema_version: number;
   preview_task_id: string | null;
   user_id: string | null;
+  tenant_id: string | null;
   workspace_id: string | null;
   anon_key: string | null;
   created_at: Date | string;
@@ -257,6 +261,7 @@ function rowToTemplate(row: PgTemplateRow): TemplateRecord | null {
     schemaVersion: row.schema_version,
     previewTaskId: row.preview_task_id,
     userId: row.user_id,
+    tenantId: row.tenant_id ?? null,
     workspaceId: row.workspace_id ?? null,
     anonKey: row.anon_key ?? null,
     createdAt: new Date(row.created_at).getTime(),
@@ -279,8 +284,8 @@ export class PostgresTemplateStore implements TemplateStore {
       await this.pool.query(
         `INSERT INTO templates
            (id, title, material_id, theme, style, composition_notes, text_slots, origin, schema_version,
-            preview_task_id, user_id, workspace_id, anon_key, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,to_timestamp($14 / 1000.0),to_timestamp($15 / 1000.0))
+            preview_task_id, user_id, tenant_id, workspace_id, anon_key, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,to_timestamp($15 / 1000.0),to_timestamp($16 / 1000.0))
          ON CONFLICT (id) DO UPDATE SET
            title = EXCLUDED.title,
            material_id = EXCLUDED.material_id,
@@ -304,6 +309,7 @@ export class PostgresTemplateStore implements TemplateStore {
           seed.schemaVersion,
           seed.previewTaskId ?? null,
           seed.userId,
+          seed.tenantId ?? null,
           seed.workspaceId ?? null,
           seed.anonKey ?? null,
           seed.createdAt,
@@ -317,8 +323,8 @@ export class PostgresTemplateStore implements TemplateStore {
     await this.pool.query(
       `INSERT INTO templates
          (id, title, material_id, theme, style, composition_notes, text_slots, origin, schema_version,
-          preview_task_id, user_id, workspace_id, anon_key, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,to_timestamp($14 / 1000.0),to_timestamp($15 / 1000.0))
+          preview_task_id, user_id, tenant_id, workspace_id, anon_key, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,to_timestamp($15 / 1000.0),to_timestamp($16 / 1000.0))
        ON CONFLICT (id) DO UPDATE SET
          title = EXCLUDED.title,
          material_id = EXCLUDED.material_id,
@@ -341,6 +347,7 @@ export class PostgresTemplateStore implements TemplateStore {
         record.schemaVersion,
         record.previewTaskId ?? null,
         record.userId,
+        record.tenantId ?? null,
         record.workspaceId ?? null,
         record.anonKey ?? null,
         record.createdAt,
@@ -369,7 +376,11 @@ export class PostgresTemplateStore implements TemplateStore {
       args.push(filter.origin);
       conds.push(`origin = $${args.length}`);
     }
-    {
+    if (filter.tenantId !== undefined && filter.tenantId !== null) {
+      // 租户凭据：种子公开，其余只按 tenant_id 过滤。
+      args.push(filter.tenantId);
+      conds.push(`(origin = 'seed' OR tenant_id = $${args.length})`);
+    } else {
       // Visibility: seeds are public; workspace rows need membership; personal
       // rows follow the legacy userId rule (omitted when unscoped dev).
       args.push(filter.workspaceIds ?? []);

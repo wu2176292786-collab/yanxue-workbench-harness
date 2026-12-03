@@ -214,6 +214,7 @@ function buildSeed(spec: SeedSpec): TemplateRecord {
     schemaVersion: TEMPLATE_SCHEMA_VERSION,
     previewTaskId: null,
     userId: null,
+    tenantId: null,
     workspaceId: null,
     anonKey: null,
     createdAt: SEED_TIMESTAMP,

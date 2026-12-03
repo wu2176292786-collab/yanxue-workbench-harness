@@ -20,7 +20,7 @@
 
 import { spawn, execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 const DSH_HOME = process.env.DSH_HOME || '/data/dsh-home'
 const DATA_DIR = '/data'
@@ -115,10 +115,12 @@ if (!existsSync(homePatch)) {
   writeFileSync(homePatch, `# 由容器入口脚本首次启动生成；界面语言默认值。\n- id: locale\n  config:\n    preference: ${locale}\n`, { mode: 0o600 })
 }
 
-// 租户凭据（TASK-5.2 接线前不强制）：只写文件，不打印。
+// 租户凭据（TASK-5.2）：只写 0400 文件，不打印。插件优先读 YX_TENANT_TOKEN，
+// 文件是备选分发方式；父目录可能尚未创建，这里显式 mkdir。
 const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
 if (tenantToken) {
   const target = (process.env.YX_TENANT_TOKEN_FILE ?? '/data/tenant/token').trim()
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
   writeFileSync(target, tenantToken, { mode: 0o400 })
   chmodSync(target, 0o400)
 }

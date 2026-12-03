@@ -22,9 +22,12 @@
   "version": "0.3.0",
   "pipeline": "external:dsh-image-gen",
   "drivers": { "storage": "local", "authStore": "memory" },
-  "auth": { "required": false, "devMode": true, "wechat": false }
+  "auth": { "required": false, "devMode": true, "wechat": false },
+  "tenantAuth": { "mode": "off", "keyId": null, "issuer": "yanxue-spawner", "audience": "yanxue-study-backend" }
 }
 ```
+
+`tenantAuth` 只暴露模式与标识，不返回密钥。
 
 ### `GET /api/materials`
 
@@ -41,6 +44,22 @@
 | `POST /api/auth/wechat-login` | `{ code, name?, org? }` | 微信小程序登录；dev 模式支持 `dev-<openid>` |
 
 `AUTH_REQUIRED=false`（默认）时登录可选；为 `true` 时受保护前缀 `/api/projects/*`、`/api/plans/*` 匿名返回 **401 `auth_required`**。项目/模板/素材的可见范围按 `userId` 隔离，跨用户访问统一 **404**（不泄露存在性）。模板列表与物料目录保持公开。
+
+### 租户凭据（多租户部署，`TENANT_AUTH_MODE`）
+
+契约见 `docs/deploy/contracts/instance-backend.md`。Spawner 为每个实例签发 JWT（HS256），实例内插件放入 `Authorization: Bearer <jwt>`；后端只信任验签后的 `sub`（tenantId），忽略 body/query 里的 `tenantId`/`userId`。
+
+| 模式 | 行为 |
+|---|---|
+| `off`（默认） | 不校验租户 JWT，单机版旧行为完全不变 |
+| `optional` | 带 JWT → 按租户隔离；不带 → 回落 legacy 会话/公开行为 |
+| `required` | 除 `/api/health`、`/api/materials`、`/api/auth/*`、`/api/files/public/*` 外全部要求有效 JWT；legacy 会话不被接受；缺密钥启动失败 |
+
+环境变量：`TENANT_TOKEN_SECRET`（必填于 required，≥32 字符）、`TENANT_TOKEN_SECRET_PREVIOUS`、`TENANT_TOKEN_KEY_ID` / `TENANT_TOKEN_PREVIOUS_KEY_ID`、`TENANT_TOKEN_ISSUER`（默认 `yanxue-spawner`）、`TENANT_TOKEN_AUDIENCE`（默认 `yanxue-study-backend`）、`TENANT_TOKEN_CLOCK_SKEW_SECONDS`（默认 60）、`TENANT_RATE_LIMIT_RPM`（LLM 端点每租户每分钟，默认 60，0 关闭）。
+
+数据隔离：projects/templates/assets/assets_folders 增加 `tenantId`；列表先按租户过滤再分页；跨租户一律 **404**（`adopt` 例外：已被其他租户拥有 → **409 `project_owned`**）。文件写入 `data/files/tenants/<tenantId>/`，路径租户段与凭据不一致即 404；租户凭据读不到单机版旧 `uploads/` 文件。
+
+新增错误码：`tenant_auth_required`(401)、`tenant_credential_invalid`(401)、`tenant_credential_expired`(401)、`tenant_scope_forbidden`(403)、`tenant_rate_limited`(429)、`tenant_auth_not_configured`(503)。
 
 ### `POST /api/uploads`
 
@@ -240,6 +259,8 @@ Body：
 ## 5. 错误码汇总
 
 通用：`invalid_body` `invalid_field` `missing_name` `missing_title` `readonly_field` `invalid_material` `invalid_text_slots` `unknown_text_slot` `invalid_text_slot` `prompt_too_long` `missing_input` `unsupported_format` `empty_document` `docx_invalid`（400/422）；`auth_required`(401)；`seed_template_readonly`(403)；`project_not_found` `template_not_found` `asset_not_found` `folder_not_found` `material_not_found` `not_found`(404)；`project_owned` `adopt_conflict` `asset_not_trashed` `folder_cycle` `folder_not_empty`(409)；`file_too_large`(413)；`unsupported_image`(415)；`parse_upstream`(502)；`_store_unavailable` / `parse_not_configured` / `suggest_not_configured`(503)。
+
+租户：`tenant_auth_required` `tenant_credential_invalid` `tenant_credential_expired`(401)；`tenant_scope_forbidden`(403)；`tenant_rate_limited`(429)；`tenant_auth_not_configured`(503)。
 
 ---
 

@@ -10,6 +10,8 @@ export interface Folder {
   name: string;
   parentId: string | null;
   ownerUserId: string | null;
+  /** 租户归属（JWT sub）；legacy 数据为 null/缺省。 */
+  tenantId?: string | null;
   createdAt: string;
 }
 export interface Asset {
@@ -23,6 +25,8 @@ export interface Asset {
   folderId: string | null;
   tags: string[];
   ownerUserId: string | null;
+  /** 租户归属（JWT sub）；legacy 数据为 null/缺省。 */
+  tenantId?: string | null;
   /** Team library owners; null = personal asset (visibility by ownerUserId). */
   workspaceId: string | null;
   /** Anonymous browser key captured at upload; consumed once at login adoption. */
@@ -41,6 +45,8 @@ export interface Filters {
   workspaceId?: string;
   /** Workspaces the viewer belongs to (shared assets become visible). */
   workspaceIds?: string[];
+  /** 租户凭据范围；设置时只按 tenantId 过滤。 */
+  tenantId?: string | null;
 }
 interface Catalog {
   asset(id: string): Promise<StoredAsset | undefined>;
@@ -58,21 +64,30 @@ interface Catalog {
  * members, even when the server runs with AUTH_REQUIRED=false.
  */
 function visible(
-  row: { ownerUserId: string | null; workspaceId?: string | null } | undefined,
+  row: { ownerUserId: string | null; workspaceId?: string | null; tenantId?: string | null } | undefined,
   scope: Scope,
   workspaceIds: string[] = [],
+  tenantId?: string | null,
 ) {
   if (!row) return false;
+  // 租户凭据：唯一隔离依据；legacy/NULL 行对租户不可见。
+  if (tenantId !== undefined && tenantId !== null) return (row.tenantId ?? null) === tenantId;
   if (row.workspaceId) return workspaceIds.includes(row.workspaceId);
   return scope === undefined || row.ownerUserId === scope;
 }
-async function getFolder(c: Catalog, id: string, scope: Scope) {
+async function getFolder(c: Catalog, id: string, scope: Scope, tenantId?: string | null) {
   const folder = await c.folder(id);
-  if (!folder || !visible(folder, scope)) throw new HttpError(404, 'folder_not_found', '找不到文件夹');
+  if (!folder || !visible(folder, scope, [], tenantId)) throw new HttpError(404, 'folder_not_found', '找不到文件夹');
   return folder;
 }
-function checkAsset(asset: StoredAsset | undefined, scope: Scope, allowPurging = false, workspaceIds: string[] = []) {
-  if (!asset || !visible(asset, scope, workspaceIds) || (asset.purging && !allowPurging)) {
+function checkAsset(
+  asset: StoredAsset | undefined,
+  scope: Scope,
+  allowPurging = false,
+  workspaceIds: string[] = [],
+  tenantId?: string | null,
+) {
+  if (!asset || !visible(asset, scope, workspaceIds, tenantId) || (asset.purging && !allowPurging)) {
     throw new HttpError(404, 'asset_not_found', '找不到素材');
   }
   return asset;
@@ -84,7 +99,7 @@ export abstract class AssetStore {
   protected abstract catalog: Catalog;
   protected abstract write<T>(fn: (c: Catalog) => Promise<T>): Promise<T>;
   abstract list(scope: Scope, filters: Filters): Promise<Asset[]>;
-  abstract folders(scope: Scope): Promise<Folder[]>;
+  abstract folders(scope: Scope, tenantId?: string | null): Promise<Folder[]>;
   /** Count the assets shared into one workspace. */
   abstract countWorkspace(workspaceId: string): Promise<number>;
   /** Move the uploader's legacy personal assets into a workspace; returns rows moved. */
@@ -92,12 +107,12 @@ export abstract class AssetStore {
   /** Claim anonymous uploads created with this anonKey; returns rows claimed. */
   abstract adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number>;
 
-  async read(id: string, scope: Scope, workspaceIds: string[] = []) {
-    return checkAsset(await this.catalog.asset(id), scope, false, workspaceIds);
+  async read(id: string, scope: Scope, workspaceIds: string[] = [], tenantId?: string | null) {
+    return checkAsset(await this.catalog.asset(id), scope, false, workspaceIds, tenantId);
   }
   create(asset: Asset) {
     return this.write(async (c) => {
-      if (asset.folderId) await getFolder(c, asset.folderId, asset.ownerUserId);
+      if (asset.folderId) await getFolder(c, asset.folderId, asset.ownerUserId, asset.tenantId);
       await c.saveAsset(asset);
       return asset;
     });
@@ -107,18 +122,19 @@ export abstract class AssetStore {
     scope: Scope,
     patch: Partial<Pick<Asset, 'filename' | 'folderId' | 'tags'>>,
     workspaceIds: string[] = [],
+    tenantId?: string | null,
   ) {
     return this.write(async (c) => {
-      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds);
-      if (patch.folderId) await getFolder(c, patch.folderId, asset.ownerUserId);
+      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds, tenantId);
+      if (patch.folderId) await getFolder(c, patch.folderId, asset.ownerUserId, asset.tenantId);
       const changed = { ...asset, ...patch, updatedAt: new Date().toISOString() };
       await c.saveAsset(changed);
       return changed;
     });
   }
-  trash(id: string, scope: Scope, trashed: boolean, workspaceIds: string[] = []) {
+  trash(id: string, scope: Scope, trashed: boolean, workspaceIds: string[] = [], tenantId?: string | null) {
     return this.write(async (c) => {
-      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds);
+      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds, tenantId);
       if (Boolean(asset.trashedAt) === trashed) return asset;
       const now = new Date().toISOString();
       const changed = { ...asset, trashedAt: trashed ? now : null, updatedAt: now };
@@ -127,9 +143,15 @@ export abstract class AssetStore {
     });
   }
   /** Move an asset between personal (null) and a team library. */
-  setWorkspace(id: string, scope: Scope, workspaceId: string | null, workspaceIds: string[] = []) {
+  setWorkspace(
+    id: string,
+    scope: Scope,
+    workspaceId: string | null,
+    workspaceIds: string[] = [],
+    tenantId?: string | null,
+  ) {
     return this.write(async (c) => {
-      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds);
+      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds, tenantId);
       if ((asset.workspaceId ?? null) === workspaceId) return asset;
       const changed: StoredAsset = {
         ...asset,
@@ -143,10 +165,16 @@ export abstract class AssetStore {
       return changed;
     });
   }
-  async purge(id: string, scope: Scope, unlink: (a: Asset) => Promise<void>, workspaceIds: string[] = []) {
+  async purge(
+    id: string,
+    scope: Scope,
+    unlink: (a: Asset) => Promise<void>,
+    workspaceIds: string[] = [],
+    tenantId?: string | null,
+  ) {
     // Durable intent prevents a concurrent restore or process restart from exposing missing bytes.
     const asset = await this.write(async (c) => {
-      const row = checkAsset(await c.asset(id), scope, true, workspaceIds);
+      const row = checkAsset(await c.asset(id), scope, true, workspaceIds, tenantId);
       if (!row.trashedAt) throw new HttpError(409, 'asset_not_trashed', '请先将素材移入回收站');
       if (!row.purging) await c.saveAsset({ ...row, purging: true });
       return row;
@@ -156,27 +184,32 @@ export abstract class AssetStore {
   }
   createFolder(folder: Folder) {
     return this.write(async (c) => {
-      if (folder.parentId) await getFolder(c, folder.parentId, folder.ownerUserId);
+      if (folder.parentId) await getFolder(c, folder.parentId, folder.ownerUserId, folder.tenantId);
       await c.saveFolder(folder);
       return folder;
     });
   }
-  patchFolder(id: string, scope: Scope, patch: Partial<Pick<Folder, 'name' | 'parentId'>>) {
+  patchFolder(
+    id: string,
+    scope: Scope,
+    patch: Partial<Pick<Folder, 'name' | 'parentId'>>,
+    tenantId?: string | null,
+  ) {
     return this.write(async (c) => {
-      const folder = await getFolder(c, id, scope);
+      const folder = await getFolder(c, id, scope, tenantId);
       let parent = patch.parentId;
       while (parent) {
         if (parent === id) throw new HttpError(409, 'folder_cycle', '不能移入自身或子文件夹');
-        parent = (await getFolder(c, parent, folder.ownerUserId)).parentId;
+        parent = (await getFolder(c, parent, folder.ownerUserId, folder.tenantId)).parentId;
       }
       const changed = { ...folder, ...patch };
       await c.saveFolder(changed);
       return changed;
     });
   }
-  deleteFolder(id: string, scope: Scope) {
+  deleteFolder(id: string, scope: Scope, tenantId?: string | null) {
     return this.write(async (c) => {
-      await getFolder(c, id, scope);
+      await getFolder(c, id, scope, tenantId);
       if (await c.occupied(id)) throw new HttpError(409, 'folder_not_empty', '文件夹中仍有素材或子文件夹');
       await c.removeFolder(id);
     });
@@ -229,7 +262,7 @@ export class JsonlAssetStore extends AssetStore {
     return [...this.assets.values()]
       .filter(
         (a) =>
-          visible(a, scope, f.workspaceIds) &&
+          visible(a, scope, f.workspaceIds, f.tenantId) &&
           !a.purging &&
           Boolean(a.trashedAt) === Boolean(f.trashed) &&
           (f.workspaceId === undefined || a.workspaceId === f.workspaceId) &&
@@ -239,9 +272,9 @@ export class JsonlAssetStore extends AssetStore {
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   }
-  async folders(scope: Scope) {
+  async folders(scope: Scope, tenantId?: string | null) {
     return [...this.directories.values()]
-      .filter((f) => visible(f, scope))
+      .filter((f) => visible(f, scope, [], tenantId))
       .sort((a, b) => a.id.localeCompare(b.id));
   }
   async countWorkspace(workspaceId: string): Promise<number> {
@@ -346,13 +379,18 @@ export class PostgresAssetStore extends AssetStore {
       "record->>'purging' IS DISTINCT FROM 'true'",
     ];
     const param = (value: unknown) => `$${args.push(value)}`;
-    const workspaceIds = f.workspaceIds ?? [];
-    const shared = workspaceIds.length ? `workspace_id = ANY(${param(workspaceIds)}::text[])` : 'FALSE';
-    if (scope !== undefined) {
-      conditions.push(`((workspace_id IS NOT NULL AND ${shared}) OR (workspace_id IS NULL AND owner_user_id IS NOT DISTINCT FROM ${param(scope)}))`);
+    if (f.tenantId !== undefined && f.tenantId !== null) {
+      // 租户凭据：唯一隔离依据；legacy/NULL 行不可见。
+      conditions.push(`COALESCE(record->>'tenantId', '') = ${param(f.tenantId)}`);
     } else {
-      // Dev/unscoped: legacy personal rows stay visible, team rows never leak.
-      conditions.push(`(workspace_id IS NULL OR ${shared})`);
+      const workspaceIds = f.workspaceIds ?? [];
+      const shared = workspaceIds.length ? `workspace_id = ANY(${param(workspaceIds)}::text[])` : 'FALSE';
+      if (scope !== undefined) {
+        conditions.push(`((workspace_id IS NOT NULL AND ${shared}) OR (workspace_id IS NULL AND owner_user_id IS NOT DISTINCT FROM ${param(scope)}))`);
+      } else {
+        // Dev/unscoped: legacy personal rows stay visible, team rows never leak.
+        conditions.push(`(workspace_id IS NULL OR ${shared})`);
+      }
     }
     if (f.workspaceId !== undefined) conditions.push(`workspace_id = ${param(f.workspaceId)}`);
     if (f.folderId !== undefined) conditions.push(`folder_id IS NOT DISTINCT FROM ${param(f.folderId)}`);
@@ -369,7 +407,14 @@ export class PostgresAssetStore extends AssetStore {
     );
     return rows.map((r) => r.record);
   }
-  async folders(scope: Scope): Promise<Folder[]> {
+  async folders(scope: Scope, tenantId?: string | null): Promise<Folder[]> {
+    if (tenantId !== undefined && tenantId !== null) {
+      const { rows } = await this.pool.query(
+        "SELECT record FROM asset_folders WHERE COALESCE(record->>'tenantId', '') = $1 ORDER BY id",
+        [tenantId],
+      );
+      return rows.map((r) => r.record);
+    }
     const { rows } = await this.pool.query(
       'SELECT record FROM asset_folders ' +
         (scope === undefined ? '' : 'WHERE owner_user_id IS NOT DISTINCT FROM $1 ') +

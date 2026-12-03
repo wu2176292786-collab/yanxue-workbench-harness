@@ -29,6 +29,8 @@ export interface MaterialRow {
 export interface ProjectRecord {
   projectId: string;
   userId: string | null;
+  /** 租户归属（JWT sub）。null/'legacy' = 单机版旧数据，租户凭据不可见。 */
+  tenantId: string | null;
   /** Owning workspace; null = personal/legacy data (visibility stays by userId). */
   workspaceId: string | null;
   /** Anonymous browser key captured at create time; used once for login adoption. */
@@ -65,8 +67,11 @@ export interface ProjectStore {
   /**
    * Atomically claim an ownerless project for `userId`. Returns false when the
    * project no longer exists or already has an owner (lost race / not eligible).
+   *
+   * 租户模式：传入 `tenantId` 时按租户认领——只接受 tenant_id 为 NULL/'legacy'
+   * 的记录，并把 tenant_id 写成当前租户；`userId` 可为 null（租户实例通常无 legacy 登录）。
    */
-  adoptProject(projectId: string, userId: string): Promise<boolean>;
+  adoptProject(projectId: string, userId: string | null, tenantId?: string | null): Promise<boolean>;
   getProject(projectId: string): Promise<ProjectRecord | null>;
   listProjects(opts?: {
     limit?: number;
@@ -75,6 +80,8 @@ export interface ProjectStore {
     status?: ProjectStatus;
     /** Workspaces the viewer belongs to: their projects are visible too. */
     workspaceIds?: string[];
+    /** 租户凭据范围：传入时只按 tenant_id 过滤（忽略 userId）。 */
+    tenantId?: string | null;
   }): Promise<{ projects: ProjectRecord[]; total: number }>;
   /** Move the user's legacy (workspaceId=null) rows into a workspace. Returns rows moved. */
   assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number>;
@@ -96,7 +103,10 @@ export interface ProjectStore {
 }
 
 function normalizeProject(p: ProjectRecord): ProjectRecord {
-  return structuredClone(p);
+  const copy = structuredClone(p);
+  // 旧 JSONL 记录没有 tenantId —— 视为 legacy，租户凭据看不到。
+  copy.tenantId = copy.tenantId ?? null;
+  return copy;
 }
 
 // ---------------------------------------------------------------- jsonl
@@ -188,12 +198,24 @@ export class JsonlProjectStore implements ProjectStore {
     this.append({ kind: 'patch', projectId, at: Date.now(), patch });
   }
 
-  async adoptProject(projectId: string, userId: string): Promise<boolean> {
+  async adoptProject(projectId: string, userId: string | null, tenantId?: string | null): Promise<boolean> {
     // Check + append are synchronous, so two in-process callers cannot both
-    // observe `userId === null` before either write lands.
+    // observe the pre-claim state before either write lands.
     const rec = this.projects.get(projectId);
-    if (!rec || rec.userId !== null) return false;
+    if (!rec) return false;
     const now = Date.now();
+    if (tenantId) {
+      const owner = rec.tenantId ?? null;
+      if (owner && owner !== 'legacy') return false;
+      this.append({
+        kind: 'patch',
+        projectId,
+        at: now,
+        patch: { tenantId, ...(userId ? { userId } : {}), updatedAt: now },
+      });
+      return true;
+    }
+    if (rec.userId !== null) return false;
     this.append({ kind: 'patch', projectId, at: now, patch: { userId, updatedAt: now } });
     return true;
   }
@@ -210,12 +232,17 @@ export class JsonlProjectStore implements ProjectStore {
       userId?: string | null;
       status?: ProjectStatus;
       workspaceIds?: string[];
+      tenantId?: string | null;
     } = {},
   ): Promise<{ projects: ProjectRecord[]; total: number }> {
     const limit = Math.min(opts.limit ?? 50, 100);
     const offset = opts.offset ?? 0;
     let ids = [...this.order].reverse();
-    if (opts.userId !== undefined && opts.userId !== null) {
+    if (opts.tenantId !== undefined && opts.tenantId !== null) {
+      // 租户是唯一隔离依据：先按 tenant_id 过滤，再分页/搜索（契约 §6.6）。
+      const tenantId = opts.tenantId;
+      ids = ids.filter((id) => (this.projects.get(id)?.tenantId ?? null) === tenantId);
+    } else if (opts.userId !== undefined && opts.userId !== null) {
       const userId = opts.userId;
       const workspaceIds = new Set(opts.workspaceIds ?? []);
       ids = ids.filter((id) => {
@@ -292,6 +319,7 @@ export class JsonlProjectStore implements ProjectStore {
 interface PgProjectRow {
   id: string;
   user_id: string | null;
+  tenant_id: string | null;
   workspace_id: string | null;
   anon_key: string | null;
   name: string;
@@ -314,6 +342,7 @@ function rowToProject(r: PgProjectRow): ProjectRecord {
   return {
     projectId: r.id,
     userId: r.user_id,
+    tenantId: r.tenant_id ?? null,
     workspaceId: r.workspace_id ?? null,
     anonKey: r.anon_key ?? null,
     name: r.name,
@@ -366,11 +395,12 @@ export class PostgresProjectStore implements ProjectStore {
   }
 
   async createProject(record: ProjectRecord, materials: MaterialRow[] = []): Promise<void> {
-    const projectSql = `INSERT INTO projects (id, user_id, workspace_id, anon_key, name, school, theme, activity_date, location, audience, headcount, courses, logo_upload_id, brand_color, extra, status, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, NOW(), NOW())`;
+    const projectSql = `INSERT INTO projects (id, user_id, tenant_id, workspace_id, anon_key, name, school, theme, activity_date, location, audience, headcount, courses, logo_upload_id, brand_color, extra, status, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, NOW(), NOW())`;
     const projectArgs: unknown[] = [
       record.projectId,
       record.userId,
+      record.tenantId ?? null,
       record.workspaceId ?? null,
       record.anonKey ?? null,
       record.name,
@@ -411,9 +441,19 @@ export class PostgresProjectStore implements ProjectStore {
     }
   }
 
-  async adoptProject(projectId: string, userId: string): Promise<boolean> {
-    // The WHERE clause re-checks ownerlessness atomically — two racing accounts
-    // can never both claim the same project.
+  async adoptProject(projectId: string, userId: string | null, tenantId?: string | null): Promise<boolean> {
+    // The WHERE clause re-checks eligibility atomically — race-free.
+    if (tenantId) {
+      const result = await this.pool.query(
+        `UPDATE projects
+            SET tenant_id = $1,
+                user_id = COALESCE($2::text, user_id),
+                updated_at = NOW()
+          WHERE id = $3 AND (tenant_id IS NULL OR tenant_id = 'legacy')`,
+        [tenantId, userId, projectId],
+      );
+      return (result.rowCount ?? 0) > 0;
+    }
     const result = await this.pool.query(
       'UPDATE projects SET user_id = $1, updated_at = NOW() WHERE id = $2 AND user_id IS NULL',
       [userId, projectId],
@@ -436,6 +476,7 @@ export class PostgresProjectStore implements ProjectStore {
       extra: 'extra',
       status: 'status',
       userId: 'user_id',
+      tenantId: 'tenant_id',
       workspaceId: 'workspace_id',
       anonKey: 'anon_key',
     };
@@ -466,6 +507,7 @@ export class PostgresProjectStore implements ProjectStore {
       userId?: string | null;
       status?: ProjectStatus;
       workspaceIds?: string[];
+      tenantId?: string | null;
     } = {},
   ): Promise<{ projects: ProjectRecord[]; total: number }> {
     const limit = Math.min(opts.limit ?? 50, 100);
@@ -473,7 +515,12 @@ export class PostgresProjectStore implements ProjectStore {
     const conds: string[] = [];
     const args: unknown[] = [];
     let i = 1;
-    if (opts.userId !== undefined && opts.userId !== null) {
+    if (opts.tenantId !== undefined && opts.tenantId !== null) {
+      // 租户是唯一隔离依据；legacy/NULL 行对租户不可见。
+      conds.push(`tenant_id = $${i}`);
+      args.push(opts.tenantId);
+      i++;
+    } else if (opts.userId !== undefined && opts.userId !== null) {
       const workspaceIds = opts.workspaceIds ?? [];
       args.push(opts.userId);
       const ownerClause = `user_id = $${i}`;

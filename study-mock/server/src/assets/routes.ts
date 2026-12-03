@@ -18,6 +18,8 @@ export interface AssetRouteCtx {
   workspaceStore?: WorkspaceStore;
   storage: StorageDriver;
   scopeToUser: (req: FastifyRequest) => Scope;
+  /** 已验签的 tenantId；null = 非租户请求。 */
+  tenantIdOf: (req: FastifyRequest) => string | null;
 }
 
 const fileLimit = 32 * 1024 * 1024;
@@ -49,7 +51,9 @@ function body(req: FastifyRequest, allowed: string[]) {
   return obj as Record<string, unknown>;
 }
 function key(a: Asset) {
-  return `uploads-assets/${a.id}.${a.contentType === 'image/png' ? 'png' : 'jpg'}`;
+  // 租户素材写到 tenants/<tenantId>/assets/；legacy 素材保持旧前缀。
+  const dir = a.tenantId ? `tenants/${a.tenantId}/assets` : 'uploads-assets';
+  return `${dir}/${a.id}.${a.contentType === 'image/png' ? 'png' : 'jpg'}`;
 }
 function assetView(a: Asset) {
   return { ...a, url: `/api/files/${key(a)}` };
@@ -70,12 +74,20 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
     return member?.status === 'active' ? member.role : null;
   };
   async function access(req: FastifyRequest) {
-    if (config.auth.required && !req.user) throw new HttpError(401, 'auth_required', '请先登录');
+    const tenantId = ctx.tenantIdOf(req);
+    if (config.auth.required && !req.user && !tenantId) throw new HttpError(401, 'auth_required', '请先登录');
     if (!ctx.assetStore) throw new HttpError(503, 'asset_store_unavailable', '素材存储未配置');
-    return { store: ctx.assetStore, scope: ctx.scopeToUser(req), workspaceIds: await workspaceIdsOf(req) };
+    return {
+      store: ctx.assetStore,
+      scope: ctx.scopeToUser(req),
+      workspaceIds: await workspaceIdsOf(req),
+      tenantId,
+    };
   }
   /** Team assets are editable by editor+ only; personal assets by their owner. */
   const assertMutable = async (req: FastifyRequest, asset: Asset) => {
+    // 租户凭据已通过 tenantId 匹配（store.read 已校验），租户内不再叠加 legacy 角色。
+    if (ctx.tenantIdOf(req)) return;
     if (!asset.workspaceId) {
       if (ctx.scopeToUser(req) !== undefined && asset.ownerUserId !== req.user?.id) {
         throw new HttpError(404, 'asset_not_found', '找不到素材');
@@ -94,11 +106,20 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
     const rel = normalize(decodeURIComponent(wildcard))
       .replace(/^(\.\.[/\\])+/, '')
       .replace(/^\/+/, '');
-    if (rel.split('/')[0]?.toLowerCase() !== 'uploads-assets') return;
-    const { store, scope, workspaceIds } = await access(req);
-    const match = /^uploads-assets\/(a_[0-9a-f-]+)\.(png|jpg)$/.exec(rel);
-    if (!match) throw new HttpError(404, 'asset_not_found', '找不到素材');
-    const asset = await store.read(match[1]!, scope, workspaceIds);
+    const first = rel.split('/')[0]?.toLowerCase();
+    // tenants/<id>/uploads 是普通上传，交给通用 /api/files 路由；这里只管素材文件。
+    if (first !== 'uploads-assets' && first !== 'tenants') return;
+    if (first === 'tenants' && !/^tenants\/[^/]+\/assets\//.test(rel)) return;
+    const { store, scope, workspaceIds, tenantId } = await access(req);
+    const tenantMatch = /^tenants\/([^/]+)\/assets\/(a_[0-9a-f-]+)\.(png|jpg)$/.exec(rel);
+    const legacyMatch = tenantMatch ? null : /^uploads-assets\/(a_[0-9a-f-]+)\.(png|jpg)$/.exec(rel);
+    if (!tenantMatch && !legacyMatch) throw new HttpError(404, 'asset_not_found', '找不到素材');
+    const tenantSegment = tenantMatch ? tenantMatch[1]! : null;
+    const assetId = tenantMatch ? tenantMatch[2]! : legacyMatch![1]!;
+    if (tenantSegment && (!tenantId || tenantSegment !== tenantId)) {
+      throw new HttpError(404, 'asset_not_found', '找不到素材');
+    }
+    const asset = await store.read(assetId, scope, workspaceIds, tenantId);
     if (asset.trashedAt || rel !== key(asset)) throw new HttpError(404, 'asset_not_found', '找不到素材');
     return reply.type(asset.contentType).send(createReadStream(join(FILES_DIR, rel)));
   });
@@ -115,7 +136,7 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
       },
     },
     async (req, reply) => {
-      const { store, scope } = await access(req);
+      const { store, scope, tenantId } = await access(req);
       const type = req.headers['content-type'] ?? '';
       if (!type.startsWith('multipart/form-data') || !Buffer.isBuffer(req.body)) invalid('multipart');
       let form;
@@ -170,6 +191,7 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
         // Record the uploader when a session exists, even in dev mode; isolation itself
         // still follows scopeToUser (shared when auth is optional), same as projects.
         ownerUserId: req.user?.id ?? scope ?? null,
+        tenantId: tenantId ?? null,
         // New uploads start personal; sharing to a team is an explicit action.
         workspaceId: null,
         anonKey: req.user ? null : anonKeyOf(req),
@@ -190,11 +212,11 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
     },
   );
   app.get('/api/assets', async (req) => {
-    const { store, scope, workspaceIds } = await access(req);
+    const { store, scope, workspaceIds, tenantId } = await access(req);
     const q = req.query as Record<string, unknown>;
     if (q.trashed !== undefined && q.trashed !== 'false' && q.trashed !== 'true') invalid('trashed');
     let workspaceId: string | undefined;
-    if (q.workspaceId !== undefined && q.workspaceId !== '') {
+    if (q.workspaceId !== undefined && q.workspaceId !== '' && !tenantId) {
       workspaceId = text(q.workspaceId, 'workspaceId');
       // Filtering by a space you do not belong to must not confirm it exists.
       if (!workspaceIds.includes(workspaceId)) {
@@ -207,14 +229,15 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
       q: q.q ? text(q.q, 'q').toLowerCase() : undefined,
       trashed: q.trashed === 'true',
       workspaceIds,
+      tenantId,
       ...(workspaceId ? { workspaceId } : {}),
     });
     return { assets: assets.map(assetView), total: assets.length };
   });
   app.patch('/api/assets/:id', async (req) => {
-    const { store, scope, workspaceIds } = await access(req);
+    const { store, scope, workspaceIds, tenantId } = await access(req);
     const b = body(req, ['filename', 'folderId', 'tags']);
-    const current = await store.read(id(req), scope, workspaceIds);
+    const current = await store.read(id(req), scope, workspaceIds, tenantId);
     await assertMutable(req, current);
     const asset = await store.patch(
       id(req),
@@ -225,21 +248,22 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
         ...('tags' in b && { tags: tags(b.tags) }),
       },
       workspaceIds,
+      tenantId,
     );
     return { asset: assetView(asset) };
   });
   for (const verb of ['trash', 'restore'])
     app.post(`/api/assets/:id/${verb}`, async (req) => {
-      const { store, scope, workspaceIds } = await access(req);
-      const current = await store.read(id(req), scope, workspaceIds);
+      const { store, scope, workspaceIds, tenantId } = await access(req);
+      const current = await store.read(id(req), scope, workspaceIds, tenantId);
       await assertMutable(req, current);
-      return { asset: assetView(await store.trash(id(req), scope, verb === 'trash', workspaceIds)) };
+      return { asset: assetView(await store.trash(id(req), scope, verb === 'trash', workspaceIds, tenantId)) };
     });
   app.delete('/api/assets/:id', async (req) => {
-    const { store, scope, workspaceIds } = await access(req);
-    const current = await store.read(id(req), scope, workspaceIds);
+    const { store, scope, workspaceIds, tenantId } = await access(req);
+    const current = await store.read(id(req), scope, workspaceIds, tenantId);
     await assertMutable(req, current);
-    await store.purge(id(req), scope, (asset) => rm(join(FILES_DIR, key(asset)), { force: true }), workspaceIds);
+    await store.purge(id(req), scope, (asset) => rm(join(FILES_DIR, key(asset)), { force: true }), workspaceIds, tenantId);
     return { ok: true };
   });
   /**
@@ -248,14 +272,15 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
    * team space the caller can write to.
    */
   app.post('/api/assets/:id/share', async (req) => {
-    const { store, scope, workspaceIds } = await access(req);
+    const { store, scope, workspaceIds, tenantId } = await access(req);
     const user = req.user;
+    // 团队空间属于 legacy 登录体系；租户实例（单用户）不提供共享。
     if (!user) throw new HttpError(401, 'auth_required', '请先登录后再共享素材');
     if (!ctx.workspaceStore) throw new HttpError(503, 'workspace_store_unavailable', '工作空间存储未配置');
     const b = body(req, ['workspaceId']);
     const target =
       b.workspaceId === null || b.workspaceId === '' ? null : text(b.workspaceId, 'workspaceId');
-    const asset = await store.read(id(req), scope, workspaceIds);
+    const asset = await store.read(id(req), scope, workspaceIds, tenantId);
     await assertMutable(req, asset);
 
     let sharedTo: { id: string; name: string } | null = null;
@@ -273,39 +298,40 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
       }
       sharedTo = { id: workspace.id, name: workspace.name };
     }
-    const changed = await store.setWorkspace(id(req), scope, target, workspaceIds);
+    const changed = await store.setWorkspace(id(req), scope, target, workspaceIds, tenantId);
     return { asset: assetView(changed), sharedTo };
   });
 
   app.post('/api/assets/folders', async (req, reply) => {
-    const { store, scope } = await access(req);
+    const { store, scope, tenantId } = await access(req);
     const b = body(req, ['name', 'parentId']);
     const folder: Folder = {
       id: `f_${randomUUID()}`,
       name: text(b.name, 'name'),
       parentId: folderRef(b.parentId ?? null, 'parentId'),
       ownerUserId: req.user?.id ?? scope ?? null,
+      tenantId: tenantId ?? null,
       createdAt: new Date().toISOString(),
     };
     return reply.code(201).send({ folder: await store.createFolder(folder) });
   });
   app.get('/api/assets/folders', async (req) => {
-    const { store, scope } = await access(req);
-    return { folders: await store.folders(scope) };
+    const { store, scope, tenantId } = await access(req);
+    return { folders: await store.folders(scope, tenantId) };
   });
   app.patch('/api/assets/folders/:id', async (req) => {
-    const { store, scope } = await access(req);
+    const { store, scope, tenantId } = await access(req);
     const b = body(req, ['name', 'parentId']);
     return {
       folder: await store.patchFolder(id(req), scope, {
         ...('name' in b && { name: text(b.name, 'name') }),
         ...('parentId' in b && { parentId: folderRef(b.parentId, 'parentId') }),
-      }),
+      }, tenantId),
     };
   });
   app.delete('/api/assets/folders/:id', async (req) => {
-    const { store, scope } = await access(req);
-    await store.deleteFolder(id(req), scope);
+    const { store, scope, tenantId } = await access(req);
+    await store.deleteFolder(id(req), scope, tenantId);
     return { ok: true };
   });
 }

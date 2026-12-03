@@ -49,6 +49,18 @@ export interface LocalConfig {
     /** Dev mode: code 'dev-<openid>' skips the real jscode2session exchange. */
     devMode?: boolean;
   };
+  /** 多租户凭据（契约 3 §9）；默认 off，保持单机版旧行为。 */
+  tenantAuth?: {
+    mode?: 'off' | 'optional' | 'required';
+    secret?: string;
+    previousSecret?: string;
+    keyId?: string;
+    previousKeyId?: string;
+    issuer?: string;
+    audience?: string;
+    clockSkewSeconds?: number;
+    rateLimitRpm?: number;
+  };
 }
 
 function readLocalConfig(): LocalConfig {
@@ -65,6 +77,35 @@ const local = readLocalConfig();
 
 function bool(v: string | undefined): boolean {
   return v === 'true' || v === '1' || v === 'yes';
+}
+
+function tenantModeOf(value: string | undefined): 'off' | 'optional' | 'required' {
+  const normalized = (value ?? '').trim().toLowerCase();
+  if (normalized === 'optional' || normalized === 'required' || normalized === 'off') return normalized;
+  if (normalized) {
+    throw new Error(`TENANT_AUTH_MODE 只能是 off / optional / required（当前 ${value}）`);
+  }
+  return 'off';
+}
+
+function intOf(value: string | number | undefined, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
+}
+
+const tenantMode = tenantModeOf(process.env.TENANT_AUTH_MODE ?? local.tenantAuth?.mode);
+const tenantSecret = process.env.TENANT_TOKEN_SECRET ?? local.tenantAuth?.secret ?? null;
+const tenantPreviousSecret =
+  process.env.TENANT_TOKEN_SECRET_PREVIOUS ?? local.tenantAuth?.previousSecret ?? null;
+
+if (tenantMode === 'required') {
+  if (!tenantSecret) {
+    // Fail fast: a deployment that requires tenant auth must never boot open.
+    throw new Error('TENANT_AUTH_MODE=required 但未配置 TENANT_TOKEN_SECRET');
+  }
+  if (tenantSecret.length < 32) {
+    throw new Error('TENANT_TOKEN_SECRET 至少需要 32 个字符（HS256 密钥）');
+  }
 }
 
 export const config = {
@@ -110,6 +151,27 @@ export const config = {
     secret: process.env.WECHAT_SECRET || local.wechat?.secret || null,
     /** Dev mode: {code: 'dev-<openid>'} skips the real exchange. Never enable in production. */
     devMode: process.env.WECHAT_DEV_MODE !== undefined ? bool(process.env.WECHAT_DEV_MODE) : (local.wechat?.devMode ?? false),
+  },
+  /**
+   * 租户鉴权（契约 3 §9）。
+   *   off      — 单机版/本地开发；完全不校验租户 JWT，旧行为不变。
+   *   optional — 兼容期：带 JWT 就按租户隔离，不带就回落 legacy 会话/公开行为。
+   *   required — 部署模式：除 health/materials/认证/公开文件外全部要求有效 JWT。
+   */
+  tenantAuth: {
+    mode: tenantMode,
+    secret: tenantSecret,
+    previousSecret: tenantPreviousSecret,
+    keyId: process.env.TENANT_TOKEN_KEY_ID || local.tenantAuth?.keyId || null,
+    previousKeyId: process.env.TENANT_TOKEN_PREVIOUS_KEY_ID || local.tenantAuth?.previousKeyId || null,
+    issuer: process.env.TENANT_TOKEN_ISSUER || local.tenantAuth?.issuer || 'yanxue-spawner',
+    audience: process.env.TENANT_TOKEN_AUDIENCE || local.tenantAuth?.audience || 'yanxue-study-backend',
+    clockSkewSeconds: intOf(
+      process.env.TENANT_TOKEN_CLOCK_SKEW_SECONDS ?? local.tenantAuth?.clockSkewSeconds,
+      60,
+    ),
+    /** 每租户每分钟请求上限（仅 LLM 端点）；0 = 关闭。 */
+    rateLimitRpm: intOf(process.env.TENANT_RATE_LIMIT_RPM ?? local.tenantAuth?.rateLimitRpm, 60),
   },
 } as const;
 
