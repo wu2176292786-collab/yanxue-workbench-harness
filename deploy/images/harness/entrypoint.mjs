@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+/**
+ * 用户 Harness 实例入口（TASK-1.2）。
+ *
+ * 职责：
+ *   1. 校验 Spawner 注入的环境变量，拒绝真实上游密钥；
+ *   2. 从环境变量派生运行配置（模型/生图虚拟密钥、界面语言、profile 符号链接）；
+ *   3. 以固定参数启动 `dsh study-lite`（端口 3180，绑定容器主网卡 IP）；
+ *   4. 从 stdout 捕获 launch token，写入 $DSH_HOME/run/launch-token（0400），
+ *      并把 stdout 里的 token 替换为 [redacted]（SPIKE-02：token 无法固定指定）；
+ *   5. 收到 SIGTERM/SIGINT 时转发给子进程，10 秒后强杀；退出时清理 token 文件。
+ *
+ * 约定的 Spawner 读取位置（容器内）：
+ *   /data/dsh-home/run/launch-token   0400，launch token 明文（每次启动变化）
+ *   /data/dsh-home/run/bind-host      实例监听的具体 IP
+ *   /data/dsh-home/run/ready          就绪后写入（内容为 ISO 时间）
+ *
+ * 禁止把 token 写进普通日志或数据库；本脚本只写 /data 下的 0400 文件。
+ */
+
+import { spawn, execFileSync } from 'node:child_process'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+const DSH_HOME = process.env.DSH_HOME || '/data/dsh-home'
+const DATA_DIR = '/data'
+const RUN_DIR = join(DSH_HOME, 'run')
+const TOKEN_FILE = join(RUN_DIR, 'launch-token')
+const HOST_FILE = join(RUN_DIR, 'bind-host')
+const READY_FILE = join(RUN_DIR, 'ready')
+const PROFILE_NAME = 'study-lite'
+const PROFILE_LINK = join(DSH_HOME, 'profiles', PROFILE_NAME)
+const IMAGE_PROFILE = '/opt/harness/deploy/profiles/study-lite'
+const DSH_BIN = '/opt/harness/runtime/node_modules/.bin/dsh'
+const PORT = '3180'
+
+const REQUIRED = [
+  'YX_GATEWAY_BASE_URL',
+  'YX_IMAGE_GATEWAY_BASE_URL',
+  'YX_STUDY_API_BASE',
+]
+
+const FORBIDDEN = [
+  'MINIMAX_API_KEY', // 真实上游密钥只能存在网关
+  'LITELLM_MASTER_KEY',
+  'TENANT_TOKEN_SECRET',
+  'OPENAI_API_KEY',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'ALIYUN_ACCESS_KEY_ID',
+  'ALIYUN_ACCESS_KEY_SECRET',
+  'COS_SECRET_ID',
+  'COS_SECRET_KEY',
+]
+
+function fail(message) {
+  process.stderr.write(`[entrypoint] ${message}\n`)
+  process.exit(78) // EX_CONFIG
+}
+
+// ── 1. 环境校验 ──────────────────────────────────────────────────────────────
+const forbiddenSeen = FORBIDDEN.filter((name) => (process.env[name] ?? '').trim() !== '')
+if (forbiddenSeen.length > 0) {
+  fail(`检测到禁止进入实例的真实密钥变量：${forbiddenSeen.join(', ')}（值不打印）。请只注入网关虚拟密钥。`)
+}
+
+const missing = REQUIRED.filter((name) => (process.env[name] ?? '').trim() === '')
+const virtualKey = (process.env.YX_GATEWAY_VIRTUAL_KEY ?? '').trim()
+const modelKey = (process.env.MINIMAX_CN_API_KEY ?? '').trim()
+const imageKey = (process.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY ?? '').trim()
+if (!virtualKey && !modelKey) missing.push('YX_GATEWAY_VIRTUAL_KEY（或 MINIMAX_CN_API_KEY）')
+if (!virtualKey && !imageKey) missing.push('YX_GATEWAY_VIRTUAL_KEY（或 DSH_IMAGE_GEN_OPENAI_COMPAT_KEY）')
+if (missing.length > 0) fail(`缺少必填环境变量：${missing.join(', ')}（值不打印）。`)
+
+// study-lite 的 pi-ai 路由与 dsh-image-gen 都只认各自固定的变量名，
+// 统一映射到同一个用户虚拟密钥。
+const effectiveModelKey = virtualKey || modelKey
+const effectiveImageKey = virtualKey || imageKey
+process.env.MINIMAX_CN_API_KEY = effectiveModelKey
+process.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY = effectiveImageKey
+
+// ── 2. 目录与 profile 链接 ───────────────────────────────────────────────────
+for (const dir of [DATA_DIR, DSH_HOME, RUN_DIR, join(DSH_HOME, 'profiles'), '/data/workspace', '/data/home', '/data/manual', '/data/tenant']) {
+  mkdirSync(dir, { recursive: true })
+  try { chmodSync(dir, 0o700) } catch { /* 卷根或已存在目录无法 chmod 时忽略 */ }
+}
+
+if (!existsSync(IMAGE_PROFILE)) fail(`镜像内缺少 profile：${IMAGE_PROFILE}`)
+
+// profile 由镜像提供，但 dsh 每次启动都会重写 <profile>/cordis.yml（Loader 的
+// include 根），所以 profile 目录本身必须可写，不能整体指向只读 /opt。
+// 另外 dsh 的模块路由按「真实路径在 profile 目录内」判定 profile 作用域；如果把
+// node_modules 做成指向 /opt 的符号链接，dsh-image-gen 的真实路径跑到作用域外，
+// 它对 @deepseek-ai/cordis 的导入就不会被重定向到运行时副本。因此把整个 profile
+// （含 node_modules，约 40 MB）复制进 /data，每次启动重建；link: 插件目录再改成
+// 指向 /opt 的绝对链接（它们本来就属安装作用域）。
+try { rmSync(PROFILE_LINK, { recursive: true, force: true }) } catch { /* ignore */ }
+cpSync(IMAGE_PROFILE, PROFILE_LINK, { recursive: true })
+
+const profileManifest = JSON.parse(readFileSync(join(PROFILE_LINK, 'package.json'), 'utf8'))
+for (const [name, spec] of Object.entries(profileManifest.dependencies ?? {})) {
+  if (typeof spec !== 'string' || !spec.startsWith('link:')) continue
+  const target = resolve(IMAGE_PROFILE, spec.slice('link:'.length))
+  const destination = join(PROFILE_LINK, 'node_modules', name)
+  if (!existsSync(target)) fail(`profile 依赖指向的插件不存在：${target}`)
+  rmSync(destination, { recursive: true, force: true })
+  symlinkSync(target, destination, 'dir')
+}
+
+// 默认语言写入 home 层（优先级高于 profile 层）。已有文件说明用户改过设置，
+// 不覆盖，避免重启重置用户选择。
+const homePatch = join(DSH_HOME, 'cordis.patch.yml')
+if (!existsSync(homePatch)) {
+  const locale = (process.env.YX_DEFAULT_LOCALE ?? 'zh').trim() || 'zh'
+  writeFileSync(homePatch, `# 由容器入口脚本首次启动生成；界面语言默认值。\n- id: locale\n  config:\n    preference: ${locale}\n`, { mode: 0o600 })
+}
+
+// 租户凭据（TASK-5.2 接线前不强制）：只写文件，不打印。
+const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
+if (tenantToken) {
+  const target = (process.env.YX_TENANT_TOKEN_FILE ?? '/data/tenant/token').trim()
+  writeFileSync(target, tenantToken, { mode: 0o400 })
+  chmodSync(target, 0o400)
+}
+
+// ── 3. 监听地址 ──────────────────────────────────────────────────────────────
+function resolveBindHost() {
+  try {
+    const first = execFileSync('hostname', ['-i'], { encoding: 'utf8' }).trim().split(/\s+/)[0]
+    if (first && first !== '127.0.0.1') return first
+  } catch { /* fall through */ }
+  return '127.0.0.1'
+}
+const bindHost = resolveBindHost()
+writeFileSync(HOST_FILE, `${bindHost}\n`, { mode: 0o600 })
+
+// ── 4. 启动与 token 捕获 ─────────────────────────────────────────────────────
+rmSync(READY_FILE, { force: true })
+rmSync(TOKEN_FILE, { force: true })
+
+const childEnv = {
+  ...process.env,
+  NODE_ENV: process.env.NODE_ENV || 'production',
+  DSH_HOME,
+  HOME: process.env.HOME || '/data/home',
+  TMPDIR: process.env.TMPDIR || '/tmp',
+  TZ: process.env.TZ || 'Asia/Shanghai',
+  LANG: process.env.LANG || 'C.UTF-8',
+  LC_ALL: process.env.LC_ALL || 'C.UTF-8',
+  YX_MANUAL_PYTHON: process.env.YX_MANUAL_PYTHON || '/opt/harness/.tools/office-venv/bin/python',
+  YX_MANUAL_HOST_RUNTIME: process.env.YX_MANUAL_HOST_RUNTIME || '/opt/harness/runtime',
+  YX_MANUAL_OUTPUT_DIR: process.env.YX_MANUAL_OUTPUT_DIR || '/data/manual',
+}
+
+const child = spawn(
+  process.execPath,
+  [DSH_BIN, PROFILE_NAME, '--host', bindHost, '--port', PORT, '--no-open'],
+  { cwd: '/data/workspace', env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] },
+)
+
+let launchToken = ''
+let readyTimer = null
+
+function recordToken(line) {
+  const match = line.match(/[?&]token=([^\s&"']+)/)
+  if (!match || launchToken) return
+  launchToken = match[1]
+  writeFileSync(TOKEN_FILE, `${launchToken}\n`, { mode: 0o400 })
+  chmodSync(TOKEN_FILE, 0o400)
+  verifyReadiness()
+}
+
+async function verifyReadiness() {
+  const base = `http://${bindHost}:${PORT}`
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    try {
+      const exchanged = await fetch(`${base}/?token=${encodeURIComponent(launchToken)}`, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(3000),
+      })
+      if (exchanged.status === 303) {
+        const cookie = exchanged.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ')
+        const page = await fetch(`${base}/`, {
+          redirect: 'manual',
+          headers: cookie ? { cookie } : {},
+          signal: AbortSignal.timeout(3000),
+        })
+        if (page.status === 200 && (page.headers.get('content-type') ?? '').includes('text/html')) {
+          writeFileSync(READY_FILE, `${new Date().toISOString()}\n`, { mode: 0o600 })
+          process.stdout.write('[entrypoint] instance ready\n')
+          return
+        }
+      }
+    } catch { /* retry until deadline */ }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  process.stderr.write('[entrypoint] readiness check timed out (healthcheck will keep probing)\n')
+}
+
+function pipeLines(stream, sink) {
+  let buffer = ''
+  stream.setEncoding('utf8')
+  stream.on('data', (chunk) => {
+    buffer += chunk
+    let index
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index)
+      buffer = buffer.slice(index + 1)
+      recordToken(line)
+      const masked = launchToken ? line.split(launchToken).join('[redacted]') : line
+      sink.write(`${masked}\n`)
+    }
+  })
+  stream.on('end', () => {
+    if (buffer) {
+      const masked = launchToken ? buffer.split(launchToken).join('[redacted]') : buffer
+      sink.write(masked)
+    }
+  })
+}
+
+pipeLines(child.stdout, process.stdout)
+pipeLines(child.stderr, process.stderr)
+
+function shutdown(signal) {
+  if (!child.killed) child.kill(signal)
+  setTimeout(() => { try { child.kill('SIGKILL') } catch { /* already gone */ } }, 10_000).unref()
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))
+
+child.on('exit', (code, signal) => {
+  if (readyTimer) clearTimeout(readyTimer)
+  for (const file of [TOKEN_FILE, READY_FILE, HOST_FILE]) {
+    try { unlinkSync(file) } catch { /* ignore */ }
+  }
+  process.stdout.write(`[entrypoint] dsh exited code=${code ?? 'null'} signal=${signal ?? 'none'}\n`)
+  process.exit(code ?? (signal ? 128 : 1))
+})
+
+child.on('error', (error) => {
+  process.stderr.write(`[entrypoint] failed to start dsh: ${String(error)}\n`)
+  process.exit(70)
+})

@@ -1,0 +1,166 @@
+# 不使用自定义 syntax 前端（本机对 registry-1.docker.io 间歇性 EOF；
+# 构建所需的 BuildKit 特性都是内置的）。
+#
+# 用户 Harness 实例镜像（TASK-1.2）
+#
+# 结构：
+#   build  —— Node 24 + 编译工具，安装 runtime 依赖、构建 4 个研学插件、安装 profile 依赖
+#   export —— 只挑运行时需要的文件，扔掉构建期 node_modules/src
+#   runtime—— node:24-bookworm-slim，非 root、只读根文件系统可运行、/data 唯一可写目录
+#
+# 构建（macOS arm64 上显式声明目标平台）：
+#   docker buildx build --platform linux/arm64 \
+#     -f deploy/images/harness/Dockerfile -t yx-harness:dev --load .
+#
+# 运行：
+#   docker run --rm -p 127.0.0.1:3181:3180 \
+#     -e YX_GATEWAY_VIRTUAL_KEY=sk-yx-example-not-a-real-key \
+#     -e YX_GATEWAY_BASE_URL=http://gateway:4000 \
+#     -e YX_IMAGE_GATEWAY_BASE_URL=http://gateway:4000/v1 \
+#     -e YX_STUDY_API_BASE=http://study-backend:8896 \
+#     -v yx-instance-data:/data --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+#     yx-harness:dev
+
+ARG NODE_IMAGE=node:24-bookworm-slim
+ARG DSH_VERSION=0.2.3-alpha.3
+
+# ───────────────────────────────── build ─────────────────────────────────────
+FROM ${NODE_IMAGE} AS build
+
+# 构建网络可切换的 Debian 镜像（默认阿里云；海外构建可传 --build-arg APT_MIRROR=deb.debian.org）
+ARG APT_MIRROR=mirrors.aliyun.com
+ENV DEBIAN_FRONTEND=noninteractive
+# 本机 Docker 出网经代理，对 deb.debian.org 有间歇性 EOF（SPIKE-04 同类问题）。
+# 换阿里云镜像并做整轮重试，避免单次 InRelease 失败就让构建挂掉。
+RUN set -eux; \
+    if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi; \
+    apt_ok=0; \
+    for attempt in $(seq 1 20); do \
+      if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update \
+         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends \
+              python3 make g++ ca-certificates; then apt_ok=1; break; fi; \
+      echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; \
+    done; \
+    [ "$apt_ok" = "1" ]; \
+    rm -rf /var/lib/apt/lists/*
+
+# pnpm 用于安装 profile 的 link: 依赖（与仓库本机版本一致）。
+RUN npm install -g pnpm@12.14.0 --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000
+
+WORKDIR /src
+
+# 1) Harness 运行时依赖（最大的层，单独复制以便命中缓存）。
+COPY runtime/package.json runtime/package-lock.json ./runtime/
+RUN cd runtime && npm ci --omit=dev --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000
+
+# 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
+COPY plugins ./plugins
+RUN set -eux; \
+    for p in study-material-design study-agui-bridge study-manual study-execution-canvas; do \
+      cd "/src/plugins/$p"; \
+      npm ci --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000; \
+      npm run build; \
+    done
+
+# 3) 插件 lib 在运行时 import 的两个宿主包。放在 plugins/ 根，
+#    让 4 个插件共用一份，避免把各自的 dev node_modules 带进镜像。
+# 前置 FROM 的 ARG 在 RUN 里不可见，必须在阶段内重新声明（否则版本为空 → 装到 latest）。
+ARG DSH_VERSION=0.2.3-alpha.3
+RUN mkdir -p /export/plugins \
+  && printf '{"name":"harness-plugin-host-deps","private":true}\n' > /export/plugins/package.json \
+  && test -n "${DSH_VERSION}" \
+  && npm install --prefix /export/plugins --no-save --no-audit --no-fund \
+       "@deepseek-ai/dsh-tools@${DSH_VERSION}" "@deepseek-ai/dsh-llm@${DSH_VERSION}" \
+  && node -e "for (const p of ['dsh-tools','dsh-llm']) { const v = require('/export/plugins/node_modules/@deepseek-ai/' + p + '/package.json').version; if (v !== process.env.DSH_VERSION) { console.error(p + ' 版本不符：' + v + ' != ' + process.env.DSH_VERSION); process.exit(1) } }"
+
+# 4) profile 依赖（dsh-image-gen + 4 个 link: 插件）。
+COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
+# pnpm 写的 .pnpm-workspace-state 是 0600；入口脚本要以非 root 复制整个
+# profile 到 /data，必须让运行用户可读。
+RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfile \
+  && chmod -R a+rX node_modules
+
+# ───────────────────────────────── export ────────────────────────────────────
+# 只带走运行时需要的文件；构建期的 node_modules/src 留在被丢弃的层里。
+FROM build AS export
+
+RUN set -eux; \
+    for p in study-material-design study-agui-bridge study-manual study-execution-canvas; do \
+      mkdir -p "/export/plugins/$p"; \
+      cd "/src/plugins/$p"; \
+      cp -a package.json cordis.patch.yml lib /export/plugins/$p/; \
+      for extra in vendor references skills; do \
+        if [ -d "$extra" ]; then cp -a "$extra" "/export/plugins/$p/"; fi; \
+      done; \
+    done
+
+# ───────────────────────────────── runtime ───────────────────────────────────
+FROM ${NODE_IMAGE} AS runtime
+
+ARG APT_MIRROR=mirrors.aliyun.com
+ENV DEBIAN_FRONTEND=noninteractive
+# bubblewrap/util-linux：Harness 沙箱在容器内的降级路径（SPIKE-03）；
+# python3-venv + 纯 Python 依赖：study-manual 的 DOCX 生成。
+RUN set -eux; \
+    if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi; \
+    apt_ok=0; \
+    for attempt in $(seq 1 20); do \
+      if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update \
+         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends \
+              bubblewrap util-linux python3 python3-venv ca-certificates; then apt_ok=1; break; fi; \
+      echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; \
+    done; \
+    [ "$apt_ok" = "1" ]; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=export /src/plugins/study-manual/vendor/python/requirements.txt /tmp/requirements.txt
+RUN python3 -m venv /opt/harness/.tools/office-venv \
+  && /opt/harness/.tools/office-venv/bin/pip install --no-cache-dir --disable-pip-version-check -r /tmp/requirements.txt \
+  && rm -f /tmp/requirements.txt
+
+COPY --from=export /src/runtime /opt/harness/runtime
+COPY --from=export /export/plugins /opt/harness/plugins
+COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/study-lite
+COPY deploy/images/harness/entrypoint.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
+
+# 非 root 运行用户；/data 是唯一可写目录（命名卷首次挂载会继承此处的属主）。
+RUN mkdir -p /data \
+  && useradd --uid 10001 --user-group --create-home --home-dir /data/home --shell /usr/sbin/nologin harness \
+  && mkdir -p /data/dsh-home /data/workspace /data/manual /data/tenant \
+  && chown -R harness:harness /data \
+  && chmod 0700 /data /data/dsh-home /data/workspace /data/manual /data/tenant \
+  && chmod 0755 /opt/harness/bin/*.mjs
+
+# /tmp 是 noexec 的 tmpfs；loader 默认把 .node 复制到 $TMPDIR 再 dlopen，
+# 会报 “failed to map segment”。禁止缓存，直接从只读的 /opt 加载。
+ENV NODE_ENV=production \
+    TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TMPDIR=/tmp \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    NODE_OPTIONS=--max-old-space-size=512 \
+    NARB_DISABLE_NATIVE_CACHE=1 \
+    DSH_HOME=/data/dsh-home \
+    HOME=/data/home \
+    YX_WORKSPACE_DIR=/data/workspace \
+    YX_MANUAL_PYTHON=/opt/harness/.tools/office-venv/bin/python \
+    YX_MANUAL_HOST_RUNTIME=/opt/harness/runtime \
+    YX_MANUAL_OUTPUT_DIR=/data/manual
+
+USER harness
+WORKDIR /data/workspace
+
+# 实例端口只在 tenant-net 内可达，不 publish 到宿主机（生产）。
+EXPOSE 3180
+
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=8s --start-period=60s --retries=3 \
+  CMD ["node", "/opt/harness/bin/healthcheck.mjs"]
+
+ENTRYPOINT ["node", "/opt/harness/bin/entrypoint.mjs"]

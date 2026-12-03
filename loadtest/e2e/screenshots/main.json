@@ -1,0 +1,26 @@
+{
+  "phase": "main",
+  "url": "http://127.0.0.1:3182/?token=[redacted]",
+  "steps": {
+    "loaded": true,
+    "htmlLang": "zh-CN",
+    "newSession": true,
+    "recommended": true,
+    "imageGenerated": true,
+    "reviewClick": {
+      "clicked": true
+    },
+    "delivered": true,
+    "hasProject": true,
+    "ok": true
+  },
+  "consoleErrors": [],
+  "failedRequests": [],
+  "badResponses": [],
+  "screenshots": [
+    "/Users/wuliang/orca/workspaces/yanxue-workbench/m1-container/loadtest/e2e/screenshots/01-material-recommendation.png",
+    "/Users/wuliang/orca/workspaces/yanxue-workbench/m1-container/loadtest/e2e/screenshots/02-image-generated.png",
+    "/Users/wuliang/orca/workspaces/yanxue-workbench/m1-container/loadtest/e2e/screenshots/03-delivered.png"
+  ],
+  "ok": true
+}

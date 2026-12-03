@@ -41,13 +41,29 @@
             input:
               - text
               - image
+        # 线上：baseURL 指向 LiteLLM 网关（Anthropic Messages 形态，SDK 自行追加 /v1/messages，
+        # 因此网关基址不要带 /v1）。apiKeyEnv 由 entrypoint 映射为每用户虚拟密钥。
+        # 未设置时退回 pi-ai 目录默认端点，仅用于本机调试；生产 entrypoint 会将此变量列为必填。
+        baseURL: !!js "process.env.YX_GATEWAY_BASE_URL || 'https://api.minimaxi.com/anthropic'"
         apiKeyEnv: MINIMAX_CN_API_KEY
+        # 重试上限：默认 normal 模式 5 次对按量计费的用户实例偏高，
+        # 收紧到 2 次（500ms 起、8s 封顶、10% 抖动）。
+        retryPolicy:
+          mode: normal
+          maxRetries: 2
+          backoff:
+            initialDelayMs: 500
+            maxDelayMs: 8000
+            jitterRatio: 0.1
 - id: image-gen
   name: dsh-image-gen
   config:
     provider: openai-compat
     openaiCompatLabel: OpenAI 兼容
-    openaiCompatBaseURL: https://creative.tokenfree.dev
+    # 线上：生图基址指向网关（dsh-image-gen 会在其后追加 /images/generations、
+    # /images/edits，因此网关基址应带 /v1）。密钥变量名由插件硬编码为
+    # DSH_IMAGE_GEN_OPENAI_COMPAT_KEY，entrypoint 用虚拟密钥填充。
+    openaiCompatBaseURL: !!js "process.env.YX_IMAGE_GATEWAY_BASE_URL || 'https://creative.tokenfree.dev'"
     openaiCompatModel: gpt-image-2.6-sunburst
     openaiCompatModels:
       - gpt-image-2.6-flare
@@ -84,9 +100,37 @@
   config:
     provider: minimax-cn
     model: MiniMax-M3.1-Flash
+# 界面默认中文。语言偏好是 volatile 设置，用户仍可在「设置 → 通用」切换；
+# 用户选择写入 $DSH_HOME/cordis.patch.yml（home 层），优先级高于本层。
+- id: locale
+  config:
+    preference: zh
+# 首启默认工作区。上游从 OS 的 Documents 目录派生（<Documents>/deepseek-harness/
+# default-workspace）；Linux 容器里没有 XDG Documents，取不到时上游直接抛错，
+# 新实例会停在「选择工作区」页、输入框不可编辑。这里显式给出可写目录：
+# 镜像内用 /data/workspace，本机裸跑仍回退到 ~/Documents（与上游默认一致）。
+- id: workspace-controller
+  name: "@deepseek-ai/dsh-api-workspace-controller"
+  config:
+    documentsDirectory: !!js "process.env.YX_WORKSPACE_DIR || (process.env.HOME || '') + '/Documents'"
+# 研学后端基址：由 Spawner 按部署注入（契约 1 §4.4）。本机裸跑时回退到 mock 8896。
+- id: dsh-study-material-design
+  config:
+    studyApiBase: !!js "process.env.YX_STUDY_API_BASE || 'http://127.0.0.1:8896'"
+    # 插件默认把「当前项目」状态写到自身安装目录的上一级；镜像里 /opt 只读，
+    # 会让 /study/api/workspace 与 study_create_project 写状态时 500。
+    # 显式落到 DSH_HOME（镜像内 /data/dsh-home，可写）。
+    stateFile: !!js "process.env.YX_STUDY_STATE_FILE || ((process.env.DSH_HOME || ((process.env.HOME || '') + '/.dsh')) + '/study-workspace-state.json')"
+# 手册生成：镜像内固定路径；本机调试可用 YX_MANUAL_* 覆盖。
+# 镜像内 python 带 python-docx，hostRuntime 指向 /opt/harness/runtime（含 libreoffice-kit）。
+- id: dsh-study-manual
+  config:
+    pythonPath: !!js "process.env.YX_MANUAL_PYTHON || '/opt/harness/.tools/office-venv/bin/python'"
+    hostRuntime: !!js "process.env.YX_MANUAL_HOST_RUNTIME || '/opt/harness/runtime'"
+    outputDir: !!js "process.env.YX_MANUAL_OUTPUT_DIR || '/data/manual'"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# study-lite 裁剪层（SPIKE-01 草案）
+# study-lite 裁剪层（SPIKE-01）
 #
 # 目标：多用户部署时每个用户一个 Harness 实例，去掉研学场景用不到的产品面。
 # 原则：
