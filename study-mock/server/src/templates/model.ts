@@ -60,6 +60,10 @@ export interface TemplateRecord {
   previewTaskId?: string | null;
   /** Owning user; null for seed templates and (dev-mode) anonymous creates. */
   userId: string | null;
+  /** Owning workspace; null = personal / official seed. Team template library is P16. */
+  workspaceId: string | null;
+  /** Anonymous browser key captured at create; consumed once at login adoption. */
+  anonKey?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -75,6 +79,8 @@ export interface TemplateListFilter {
    *   string    — seeds + this user's templates
    */
   viewerUserId?: string | null;
+  /** Workspaces the viewer belongs to; their templates are readable too. */
+  workspaceIds?: string[];
   limit?: number;
   offset?: number;
 }
@@ -194,6 +200,8 @@ export function normalizeTemplateRecord(raw: unknown): TemplateRecord | null {
     schemaVersion: Math.max(version, TEMPLATE_SCHEMA_VERSION),
     previewTaskId,
     userId: typeof r.userId === 'string' && r.userId ? r.userId : null,
+    workspaceId: typeof r.workspaceId === 'string' && r.workspaceId ? r.workspaceId : null,
+    anonKey: typeof r.anonKey === 'string' && r.anonKey ? r.anonKey : null,
     createdAt,
     updatedAt,
   };
@@ -266,7 +274,11 @@ function validateSlots(raw: unknown): TemplateTextSlot[] {
  * Validate POST /api/templates into a fresh record. `origin` is always 'user'
  * (seeds are server-owned), and the server allocates the id.
  */
-export function validateTemplateCreate(body: unknown, userId: string | null): TemplateRecord {
+export function validateTemplateCreate(
+  body: unknown,
+  userId: string | null,
+  opts: { anonKey?: string | null } = {},
+): TemplateRecord {
   const b = requireBody(body);
   rejectMultiMaterial(b, '创建模板');
 
@@ -308,6 +320,8 @@ export function validateTemplateCreate(body: unknown, userId: string | null): Te
     schemaVersion: TEMPLATE_SCHEMA_VERSION,
     previewTaskId,
     userId,
+    workspaceId: null,
+    anonKey: opts.anonKey ?? null,
     createdAt: now,
     updatedAt: now,
   };

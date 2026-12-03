@@ -121,7 +121,11 @@ function validateExtra(v: unknown): Record<string, unknown> {
 }
 
 /** Validate a full create body into a fresh record (id/timestamps stamped). */
-export function validateProjectCreate(body: unknown, userId: string | null): ProjectRecord {
+export function validateProjectCreate(
+  body: unknown,
+  userId: string | null,
+  opts: { workspaceId?: string | null; anonKey?: string | null } = {},
+): ProjectRecord {
   if (typeof body !== 'object' || body === null) {
     throw new ProjectError(400, 'invalid_body', 'request body must be a JSON object');
   }
@@ -136,6 +140,8 @@ export function validateProjectCreate(body: unknown, userId: string | null): Pro
   return {
     projectId: newProjectId(),
     userId,
+    workspaceId: opts.workspaceId ?? null,
+    anonKey: opts.anonKey ?? null,
     name: validateStr(b.name, 'name', STR_LIMITS.name!, { required: true })!,
     school: validateStr(b.school, 'school', STR_LIMITS.school!),
     theme: validateStr(b.theme, 'theme', STR_LIMITS.theme!),
@@ -210,6 +216,8 @@ export function buildProjectCopy(
     ...structuredClone(source),
     projectId: newProjectId(),
     userId,
+    workspaceId: source.workspaceId ?? null,
+    anonKey: null,
     name: duplicateProjectName(source.name),
     status: 'active',
     createdAt: now,

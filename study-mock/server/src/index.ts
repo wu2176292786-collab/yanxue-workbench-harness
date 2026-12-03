@@ -18,6 +18,7 @@ import { createPool, runMigrations, type PgPool } from './db/pool.ts';
 import { JsonlProjectStore, PostgresProjectStore, type ProjectStore } from './projects/store.ts';
 import { JsonlTemplateStore, PostgresTemplateStore, type TemplateStore } from './templates/store.ts';
 import { JsonlAssetStore, PostgresAssetStore, type AssetStore } from './assets/store.ts';
+import { JsonlWorkspaceStore, PostgresWorkspaceStore, type WorkspaceStore } from './workspaces/store.ts';
 import { PgAuthStore, MemoryAuthStore, type AuthStore } from './auth/store.ts';
 import { selectSmsSender } from './auth/sms.ts';
 import { selectStorageDriver } from './storage/index.ts';
@@ -31,6 +32,7 @@ async function main(): Promise<void> {
   let projectStore: ProjectStore;
   let templateStore: TemplateStore;
   let assetStore: AssetStore;
+  let workspaceStore: WorkspaceStore;
   let authDriverName: string;
 
   if (config.databaseUrl) {
@@ -45,6 +47,7 @@ async function main(): Promise<void> {
     projectStore = new PostgresProjectStore(pool);
     templateStore = new PostgresTemplateStore(pool);
     assetStore = new PostgresAssetStore(pool);
+    workspaceStore = new PostgresWorkspaceStore(pool);
     authDriverName = 'postgres';
   } else {
     console.warn('[db] DATABASE_URL not set — JSONL stores + in-memory auth (dev mode; auth data lost on restart)');
@@ -52,6 +55,7 @@ async function main(): Promise<void> {
     projectStore = new JsonlProjectStore(join(DATA_DIR, 'projects.jsonl'));
     templateStore = new JsonlTemplateStore(join(DATA_DIR, 'templates.jsonl'));
     assetStore = new JsonlAssetStore(join(DATA_DIR, 'assets.jsonl'));
+    workspaceStore = new JsonlWorkspaceStore(join(DATA_DIR, 'workspaces.jsonl'));
     authDriverName = 'memory';
   }
   if (templateStore.init) await templateStore.init();
@@ -68,6 +72,7 @@ async function main(): Promise<void> {
     projectStore,
     templateStore,
     assetStore,
+    workspaceStore,
   });
 
   await app.listen({ port: config.port, host: config.host });

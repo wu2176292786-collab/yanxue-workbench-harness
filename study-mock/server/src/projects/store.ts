@@ -29,6 +29,10 @@ export interface MaterialRow {
 export interface ProjectRecord {
   projectId: string;
   userId: string | null;
+  /** Owning workspace; null = personal/legacy data (visibility stays by userId). */
+  workspaceId: string | null;
+  /** Anonymous browser key captured at create time; used once for login adoption. */
+  anonKey?: string | null;
   name: string;
   school: string | null;
   theme: string | null;
@@ -69,7 +73,15 @@ export interface ProjectStore {
     offset?: number;
     userId?: string | null;
     status?: ProjectStatus;
+    /** Workspaces the viewer belongs to: their projects are visible too. */
+    workspaceIds?: string[];
   }): Promise<{ projects: ProjectRecord[]; total: number }>;
+  /** Move the user's legacy (workspaceId=null) rows into a workspace. Returns rows moved. */
+  assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number>;
+  /** Claim anonymous rows created with this anonKey. Returns rows claimed. */
+  adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number>;
+  /** Count projects owned by a workspace. */
+  countWorkspace(workspaceId: string): Promise<number>;
   addMaterials(projectId: string, rows: MaterialRow[]): Promise<void>;
   patchMaterial(projectId: string, rowId: string, patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId'>>): Promise<void>;
   deleteMaterial(projectId: string, rowId: string): Promise<void>;
@@ -192,13 +204,24 @@ export class JsonlProjectStore implements ProjectStore {
   }
 
   async listProjects(
-    opts: { limit?: number; offset?: number; userId?: string | null; status?: ProjectStatus } = {},
+    opts: {
+      limit?: number;
+      offset?: number;
+      userId?: string | null;
+      status?: ProjectStatus;
+      workspaceIds?: string[];
+    } = {},
   ): Promise<{ projects: ProjectRecord[]; total: number }> {
     const limit = Math.min(opts.limit ?? 50, 100);
     const offset = opts.offset ?? 0;
     let ids = [...this.order].reverse();
     if (opts.userId !== undefined && opts.userId !== null) {
-      ids = ids.filter((id) => this.projects.get(id)?.userId === opts.userId);
+      const userId = opts.userId;
+      const workspaceIds = new Set(opts.workspaceIds ?? []);
+      ids = ids.filter((id) => {
+        const rec = this.projects.get(id);
+        return !!rec && (rec.userId === userId || (!!rec.workspaceId && workspaceIds.has(rec.workspaceId)));
+      });
     }
     if (opts.status) {
       ids = ids.filter((id) => this.projects.get(id)?.status === opts.status);
@@ -229,6 +252,36 @@ export class JsonlProjectStore implements ProjectStore {
     return structuredClone(this.materials.get(projectId) ?? []);
   }
 
+  async assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number> {
+    const now = Date.now();
+    let moved = 0;
+    for (const [id, rec] of this.projects) {
+      if (rec.userId === userId && !rec.workspaceId) {
+        this.append({ kind: 'patch', projectId: id, at: now, patch: { workspaceId, updatedAt: now } });
+        moved += 1;
+      }
+    }
+    return moved;
+  }
+
+  async adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number> {
+    const now = Date.now();
+    let moved = 0;
+    for (const [id, rec] of this.projects) {
+      if (!rec.userId && rec.anonKey === anonKey) {
+        this.append({ kind: 'patch', projectId: id, at: now, patch: { userId, workspaceId, updatedAt: now } });
+        moved += 1;
+      }
+    }
+    return moved;
+  }
+
+  async countWorkspace(workspaceId: string): Promise<number> {
+    let count = 0;
+    for (const rec of this.projects.values()) if (rec.workspaceId === workspaceId) count += 1;
+    return count;
+  }
+
   async deleteProject(projectId: string): Promise<void> {
     this.append({ kind: 'delete', projectId, at: Date.now() });
   }
@@ -239,6 +292,8 @@ export class JsonlProjectStore implements ProjectStore {
 interface PgProjectRow {
   id: string;
   user_id: string | null;
+  workspace_id: string | null;
+  anon_key: string | null;
   name: string;
   school: string | null;
   theme: string | null;
@@ -259,6 +314,8 @@ function rowToProject(r: PgProjectRow): ProjectRecord {
   return {
     projectId: r.id,
     userId: r.user_id,
+    workspaceId: r.workspace_id ?? null,
+    anonKey: r.anon_key ?? null,
     name: r.name,
     school: r.school,
     theme: r.theme,
@@ -309,11 +366,13 @@ export class PostgresProjectStore implements ProjectStore {
   }
 
   async createProject(record: ProjectRecord, materials: MaterialRow[] = []): Promise<void> {
-    const projectSql = `INSERT INTO projects (id, user_id, name, school, theme, activity_date, location, audience, headcount, courses, logo_upload_id, brand_color, extra, status, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, NOW(), NOW())`;
+    const projectSql = `INSERT INTO projects (id, user_id, workspace_id, anon_key, name, school, theme, activity_date, location, audience, headcount, courses, logo_upload_id, brand_color, extra, status, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, NOW(), NOW())`;
     const projectArgs: unknown[] = [
       record.projectId,
       record.userId,
+      record.workspaceId ?? null,
+      record.anonKey ?? null,
       record.name,
       record.school,
       record.theme,
@@ -377,6 +436,8 @@ export class PostgresProjectStore implements ProjectStore {
       extra: 'extra',
       status: 'status',
       userId: 'user_id',
+      workspaceId: 'workspace_id',
+      anonKey: 'anon_key',
     };
     const sets: string[] = [];
     const args: unknown[] = [];
@@ -399,7 +460,13 @@ export class PostgresProjectStore implements ProjectStore {
   }
 
   async listProjects(
-    opts: { limit?: number; offset?: number; userId?: string | null; status?: ProjectStatus } = {},
+    opts: {
+      limit?: number;
+      offset?: number;
+      userId?: string | null;
+      status?: ProjectStatus;
+      workspaceIds?: string[];
+    } = {},
   ): Promise<{ projects: ProjectRecord[]; total: number }> {
     const limit = Math.min(opts.limit ?? 50, 100);
     const offset = opts.offset ?? 0;
@@ -407,9 +474,17 @@ export class PostgresProjectStore implements ProjectStore {
     const args: unknown[] = [];
     let i = 1;
     if (opts.userId !== undefined && opts.userId !== null) {
-      conds.push(`user_id = $${i}`);
+      const workspaceIds = opts.workspaceIds ?? [];
       args.push(opts.userId);
+      const ownerClause = `user_id = $${i}`;
       i++;
+      if (workspaceIds.length) {
+        args.push(workspaceIds);
+        conds.push(`(${ownerClause} OR workspace_id = ANY($${i}::text[]))`);
+        i++;
+      } else {
+        conds.push(ownerClause);
+      }
     }
     if (opts.status) {
       conds.push(`status = $${i}`);
@@ -484,5 +559,30 @@ export class PostgresProjectStore implements ProjectStore {
   async deleteProject(projectId: string): Promise<void> {
     // project_materials has ON DELETE CASCADE (migration 004), so the rows go too.
     await this.pool.query('DELETE FROM projects WHERE id = $1', [projectId]);
+  }
+
+  async assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number> {
+    const result = await this.pool.query(
+      'UPDATE projects SET workspace_id = $2, updated_at = NOW() WHERE user_id = $1 AND workspace_id IS NULL',
+      [userId, workspaceId],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number> {
+    const result = await this.pool.query(
+      `UPDATE projects SET user_id = $2, workspace_id = $3, updated_at = NOW()
+        WHERE user_id IS NULL AND workspace_id IS NULL AND anon_key = $1`,
+      [anonKey, userId, workspaceId],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async countWorkspace(workspaceId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      'SELECT COUNT(*) AS count FROM projects WHERE workspace_id = $1',
+      [workspaceId],
+    );
+    return Number(rows[0]?.count ?? 0);
   }
 }

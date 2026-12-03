@@ -45,12 +45,27 @@ export interface TemplateStore {
   list(filter?: TemplateListFilter): Promise<TemplateListResult>;
   /** Returns true when a row was removed. */
   delete(id: string): Promise<boolean>;
+  /** Move the user's legacy (workspaceId=null) templates into a workspace; returns rows moved. */
+  assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number>;
+  /** Claim anonymous templates created with this anonKey; returns rows claimed. */
+  adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number>;
+  /** Count templates owned by a workspace. */
+  countWorkspace(workspaceId: string): Promise<number>;
 }
 
-/** Whether `viewer` may read `record`. Seed rows are public. */
-export function visibleTo(record: TemplateRecord, viewerUserId: string | null | undefined): boolean {
-  if (viewerUserId === undefined) return true;
+/**
+ * Whether `viewer` may read `record`. Seed rows are public. Workspace templates
+ * are readable by active members only (workspaceIds is that member's list);
+ * legacy personal rows keep the userId rule.
+ */
+export function visibleTo(
+  record: TemplateRecord,
+  viewerUserId: string | null | undefined,
+  workspaceIds: string[] = [],
+): boolean {
   if (record.origin === 'seed') return true;
+  if (record.workspaceId) return workspaceIds.includes(record.workspaceId);
+  if (viewerUserId === undefined) return true;
   return (record.userId ?? null) === (viewerUserId ?? null);
 }
 
@@ -58,7 +73,7 @@ function matchesFilter(record: TemplateRecord, filter: TemplateListFilter): bool
   if (filter.material && record.materialId !== filter.material) return false;
   if (filter.theme && record.theme !== filter.theme) return false;
   if (filter.origin && record.origin !== filter.origin) return false;
-  return visibleTo(record, filter.viewerUserId);
+  return visibleTo(record, filter.viewerUserId, filter.workspaceIds);
 }
 
 function clampLimit(limit: number | undefined): number {
@@ -169,6 +184,44 @@ export class JsonlTemplateStore implements TemplateStore {
     this.append({ kind: 'delete', id, at: Date.now() });
     return true;
   }
+
+  async assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number> {
+    let moved = 0;
+    for (const record of [...this.records.values()]) {
+      if (record.userId === userId && !record.workspaceId && record.origin !== 'seed') {
+        this.append({
+          kind: 'put',
+          id: record.id,
+          at: Date.now(),
+          record: { ...record, workspaceId, updatedAt: Date.now() },
+        });
+        moved += 1;
+      }
+    }
+    return moved;
+  }
+
+  async adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number> {
+    let moved = 0;
+    for (const record of [...this.records.values()]) {
+      if (!record.userId && record.anonKey === anonKey && record.origin !== 'seed') {
+        this.append({
+          kind: 'put',
+          id: record.id,
+          at: Date.now(),
+          record: { ...record, userId, workspaceId, anonKey: null, updatedAt: Date.now() },
+        });
+        moved += 1;
+      }
+    }
+    return moved;
+  }
+
+  async countWorkspace(workspaceId: string): Promise<number> {
+    let count = 0;
+    for (const record of this.records.values()) if (record.workspaceId === workspaceId) count += 1;
+    return count;
+  }
 }
 
 // ---------------------------------------------------------------- postgres
@@ -185,6 +238,8 @@ interface PgTemplateRow {
   schema_version: number;
   preview_task_id: string | null;
   user_id: string | null;
+  workspace_id: string | null;
+  anon_key: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -202,6 +257,8 @@ function rowToTemplate(row: PgTemplateRow): TemplateRecord | null {
     schemaVersion: row.schema_version,
     previewTaskId: row.preview_task_id,
     userId: row.user_id,
+    workspaceId: row.workspace_id ?? null,
+    anonKey: row.anon_key ?? null,
     createdAt: new Date(row.created_at).getTime(),
     updatedAt: new Date(row.updated_at).getTime(),
   });
@@ -222,8 +279,8 @@ export class PostgresTemplateStore implements TemplateStore {
       await this.pool.query(
         `INSERT INTO templates
            (id, title, material_id, theme, style, composition_notes, text_slots, origin, schema_version,
-            preview_task_id, user_id, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,to_timestamp($12 / 1000.0),to_timestamp($13 / 1000.0))
+            preview_task_id, user_id, workspace_id, anon_key, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,to_timestamp($14 / 1000.0),to_timestamp($15 / 1000.0))
          ON CONFLICT (id) DO UPDATE SET
            title = EXCLUDED.title,
            material_id = EXCLUDED.material_id,
@@ -247,6 +304,8 @@ export class PostgresTemplateStore implements TemplateStore {
           seed.schemaVersion,
           seed.previewTaskId ?? null,
           seed.userId,
+          seed.workspaceId ?? null,
+          seed.anonKey ?? null,
           seed.createdAt,
           seed.updatedAt,
         ],
@@ -258,8 +317,8 @@ export class PostgresTemplateStore implements TemplateStore {
     await this.pool.query(
       `INSERT INTO templates
          (id, title, material_id, theme, style, composition_notes, text_slots, origin, schema_version,
-          preview_task_id, user_id, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,to_timestamp($12 / 1000.0),to_timestamp($13 / 1000.0))
+          preview_task_id, user_id, workspace_id, anon_key, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,to_timestamp($14 / 1000.0),to_timestamp($15 / 1000.0))
        ON CONFLICT (id) DO UPDATE SET
          title = EXCLUDED.title,
          material_id = EXCLUDED.material_id,
@@ -282,6 +341,8 @@ export class PostgresTemplateStore implements TemplateStore {
         record.schemaVersion,
         record.previewTaskId ?? null,
         record.userId,
+        record.workspaceId ?? null,
+        record.anonKey ?? null,
         record.createdAt,
         record.updatedAt,
       ],
@@ -308,9 +369,19 @@ export class PostgresTemplateStore implements TemplateStore {
       args.push(filter.origin);
       conds.push(`origin = $${args.length}`);
     }
-    if (filter.viewerUserId !== undefined) {
-      args.push(filter.viewerUserId);
-      conds.push(`(origin = 'seed' OR user_id IS NOT DISTINCT FROM $${args.length}::text)`);
+    {
+      // Visibility: seeds are public; workspace rows need membership; personal
+      // rows follow the legacy userId rule (omitted when unscoped dev).
+      args.push(filter.workspaceIds ?? []);
+      const wsArg = `$${args.length}::text[]`;
+      if (filter.viewerUserId !== undefined) {
+        args.push(filter.viewerUserId);
+        conds.push(
+          `(origin = 'seed' OR (workspace_id IS NOT NULL AND workspace_id = ANY(${wsArg})) OR (workspace_id IS NULL AND user_id IS NOT DISTINCT FROM $${args.length}::text))`,
+        );
+      } else {
+        conds.push(`(origin = 'seed' OR (workspace_id IS NOT NULL AND workspace_id = ANY(${wsArg})))`);
+      }
     }
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const countResult = await this.pool.query<{ count: string }>(
@@ -334,5 +405,30 @@ export class PostgresTemplateStore implements TemplateStore {
   async delete(id: string): Promise<boolean> {
     const result = await this.pool.query('DELETE FROM templates WHERE id = $1', [id]);
     return (result.rowCount ?? 0) > 0;
+  }
+
+  async assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number> {
+    const result = await this.pool.query(
+      "UPDATE templates SET workspace_id = $2, updated_at = NOW() WHERE user_id = $1 AND workspace_id IS NULL AND origin = 'user'",
+      [userId, workspaceId],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number> {
+    const result = await this.pool.query(
+      `UPDATE templates SET user_id = $2, workspace_id = $3, anon_key = NULL, updated_at = NOW()
+        WHERE user_id IS NULL AND workspace_id IS NULL AND anon_key = $1 AND origin = 'user'`,
+      [anonKey, userId, workspaceId],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async countWorkspace(workspaceId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      'SELECT COUNT(*) AS count FROM templates WHERE workspace_id = $1',
+      [workspaceId],
+    );
+    return Number(rows[0]?.count ?? 0);
   }
 }

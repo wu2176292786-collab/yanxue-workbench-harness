@@ -196,12 +196,18 @@ function projectTodo(record: ProjectRecord, counts: WorkspaceProject['materialCo
 export interface OverviewOptions {
   /** Restrict to a user's projects when auth scoping is on. */
   userId?: string | null;
+  /** Workspaces the viewer belongs to; their projects join the overview. */
+  workspaceIds?: string[];
   now?: Date;
 }
 
 export async function buildWorkspaceOverview(store: ProjectStore, options: OverviewOptions = {}): Promise<WorkspaceOverview> {
   const now = options.now ?? new Date();
-  const { projects: records } = await store.listProjects({ limit: 100, userId: options.userId });
+  const { projects: records } = await store.listProjects({
+    limit: 100,
+    userId: options.userId,
+    workspaceIds: options.workspaceIds ?? [],
+  });
 
   const projects: WorkspaceProject[] = [];
   const todos: WorkspaceTodo[] = [];

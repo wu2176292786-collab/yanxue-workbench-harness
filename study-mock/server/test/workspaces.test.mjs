@@ -1,0 +1,360 @@
+/**
+ * Team collaboration v1 tests (JSONL driver): personal-space bootstrap,
+ * anonymous adoption, phone invitations, role matrix, cross-space 404s and
+ * asset sharing.
+ *
+ * DEV_MODE makes send-code return the code, so the real SMS login flow runs.
+ */
+process.env.AUTH_DEV_MODE = 'true';
+import './suite-env.mjs';
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+const { buildApp } = await import('../src/app.ts');
+const { JsonlProjectStore } = await import('../src/projects/store.ts');
+const { JsonlTemplateStore } = await import('../src/templates/store.ts');
+const { JsonlAssetStore } = await import('../src/assets/store.ts');
+const { JsonlWorkspaceStore } = await import('../src/workspaces/store.ts');
+const { MemoryAuthStore } = await import('../src/auth/store.ts');
+const { LocalStorageDriver } = await import('../src/storage/index.ts');
+const { LogSmsSender } = await import('../src/auth/sms.ts');
+const { hashCode } = await import('../src/auth/service.ts');
+
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=',
+  'base64',
+);
+
+async function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'yxws-team-'));
+  const projectStore = new JsonlProjectStore(join(dir, 'projects.jsonl'));
+  const templateStore = new JsonlTemplateStore(join(dir, 'templates.jsonl'));
+  const assetStore = new JsonlAssetStore(join(dir, 'assets.jsonl'));
+  const workspaceStore = new JsonlWorkspaceStore(join(dir, 'workspaces.jsonl'));
+  const authStore = new MemoryAuthStore();
+  await templateStore.init();
+  const app = buildApp({
+    storage: new LocalStorageDriver(),
+    authStore,
+    smsSender: new LogSmsSender(),
+    drivers: { storage: 'local', authStore: 'memory' },
+    projectStore,
+    templateStore,
+    assetStore,
+    workspaceStore,
+  });
+
+  const req = (method, url, payload, token, headers = {}) =>
+    app.inject({
+      method,
+      url,
+      ...(payload !== undefined ? { payload } : {}),
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+    });
+
+  const login = async (phone, extra = {}) => {
+    const send = await req('POST', '/api/auth/send-code', { phone });
+    assert.equal(send.statusCode, 200, send.body);
+    const code = send.json().devCode;
+    const res = await req('POST', '/api/auth/login', { phone, code, ...extra });
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json();
+  };
+
+  /** Second login for the same phone inside a minute: inject the code directly (SMS is rate-limited). */
+  const loginDirect = async (phone, extra = {}) => {
+    await authStore.createVerificationCode({
+      phone,
+      codeHash: hashCode(phone, '123456'),
+      expiresAt: Date.now() + 60_000,
+    });
+    const res = await req('POST', '/api/auth/login', { phone, code: '123456', ...extra });
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json();
+  };
+
+  const upload = async (token, headers = {}) => {
+    const form = new FormData();
+    form.set('file', new Blob([png], { type: 'image/png' }), '共享素材.png');
+    const request = new Request('http://localhost', { method: 'POST', body: form });
+    return req('POST', '/api/assets/upload', Buffer.from(await request.arrayBuffer()), token, {
+      'content-type': request.headers.get('content-type'),
+      ...headers,
+    });
+  };
+
+  const checked = (response, status) => {
+    assert.equal(response.statusCode, status, response.body);
+    return response.json();
+  };
+
+  return { app, req, login, loginDirect, upload, checked, projectStore, templateStore, assetStore, workspaceStore, authStore };
+}
+
+test('first login creates a personal workspace and backfills legacy user rows', async () => {
+  const f = await fixture();
+  const phone = '13800001001';
+  const first = await f.login(phone, { name: '王老师' });
+  assert.ok(first.personalWorkspace?.id, 'login must bootstrap a personal workspace');
+  assert.equal(first.personalWorkspace.created, true);
+  assert.equal(first.personalWorkspace.backfilled.projects, 0);
+
+  const token = first.token;
+  const userId = first.user.id;
+  // Simulate a row created before the workspace feature existed.
+  await f.projectStore.createProject({
+    projectId: 'p_legacy000000000000001',
+    userId,
+    workspaceId: null,
+    anonKey: null,
+    name: '历史研学项目',
+    school: null,
+    theme: null,
+    activityDate: null,
+    location: null,
+    audience: null,
+    headcount: null,
+    courses: [],
+    logoUploadId: null,
+    brandColor: null,
+    extra: {},
+    status: 'active',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  const second = await f.loginDirect(phone);
+  assert.equal(second.personalWorkspace.created, false);
+  assert.equal(second.personalWorkspace.backfilled.projects, 1);
+
+  const list = f.checked(await f.req('GET', '/api/projects', undefined, second.token), 200);
+  assert.equal(list.projects.length, 1);
+  assert.equal(list.projects[0].workspaceId, first.personalWorkspace.id);
+
+  const personal = f.checked(await f.req('GET', '/api/workspaces', undefined, token), 200).workspaces[0];
+  assert.equal(personal.kind, 'personal');
+  assert.equal(personal.permissions.canDeleteWorkspace, true);
+});
+
+test('anonymous rows created with the same anonKey are adopted at login', async () => {
+  const f = await fixture();
+  const anonKey = 'anon-key-tester-0001';
+  const headers = { 'x-anon-key': anonKey };
+
+  const project = f.checked(
+    await f.req('POST', '/api/projects', { name: '匿名筹备的项目' }, undefined, headers),
+    201,
+  ).project;
+  const template = f.checked(
+    await f.req(
+      'POST',
+      '/api/templates',
+      { title: '匿名模板', materialId: 'poster', textSlots: [{ key: 'title', label: '标题', maxChars: 20 }] },
+      undefined,
+      headers,
+    ),
+    201,
+  ).template;
+  const asset = f.checked(await f.upload(undefined, headers), 201).asset;
+
+  const login = await f.login('13800001002', { name: '李老师', anonKey });
+  assert.deepEqual(login.personalWorkspace.adopted, { projects: 1, assets: 1, templates: 1 });
+
+  const token = login.token;
+  const detail = f.checked(await f.req('GET', `/api/projects/${project.projectId}`, undefined, token), 200);
+  assert.equal(detail.project.userId, login.user.id);
+  assert.equal(detail.project.workspaceId, login.personalWorkspace.id);
+
+  const assets = f.checked(await f.req('GET', '/api/assets', undefined, token), 200);
+  assert.equal(assets.assets.find((a) => a.id === asset.id)?.workspaceId, login.personalWorkspace.id);
+
+  const templates = f.checked(await f.req('GET', '/api/templates', undefined, token), 200);
+  assert.equal(templates.templates.find((t) => t.id === template.id)?.workspaceId, login.personalWorkspace.id);
+});
+
+test('invite → accept: B joins the team space and sees shared assets; C gets 404', async () => {
+  const f = await fixture();
+  const a = await f.login('13800002001', { name: '空间所有者' });
+  const team = f.checked(
+    await f.req('POST', '/api/workspaces', { name: '阳光研学团队' }, a.token),
+    201,
+  ).workspace;
+  assert.equal(team.kind, 'team');
+  assert.equal(team.permissions.canManageMembers, true);
+
+  // Personal spaces are not shareable.
+  const personalId = a.personalWorkspace.id;
+  const personalInvite = await f.req(
+    'POST',
+    `/api/workspaces/${personalId}/invites`,
+    { phone: '13800002002', role: 'editor' },
+    a.token,
+  );
+  assert.equal(personalInvite.statusCode, 409);
+
+  const invite = f.checked(
+    await f.req('POST', `/api/workspaces/${team.id}/invites`, { phone: '13800002002', role: 'editor' }, a.token),
+    201,
+  );
+  assert.match(invite.token, /^[0-9a-f]{48}$/);
+  // The server persists only a hash, never the plaintext token.
+  const pendingRows = await f.workspaceStore.listPendingInvites(team.id);
+  assert.equal(pendingRows.length, 1);
+  assert.notEqual(pendingRows[0].tokenHash, invite.token);
+  assert.match(pendingRows[0].tokenHash, /^[0-9a-f]{64}$/);
+
+  // Duplicate pending invite is rejected.
+  const dup = await f.req('POST', `/api/workspaces/${team.id}/invites`, { phone: '13800002002', role: 'viewer' }, a.token);
+  assert.equal(dup.statusCode, 409);
+  assert.equal(dup.json().error, 'invite_exists');
+
+  // B logs in with the invited phone and sees the pending invite.
+  const b = await f.login('13800002002', { name: '成员乙' });
+  const pending = f.checked(await f.req('GET', '/api/workspaces/invites', undefined, b.token), 200).invites;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].workspaceId, team.id);
+
+  // Wrong token and wrong phone are both refused.
+  const badToken = await f.req('POST', '/api/workspaces/invites/deadbeef/accept', {}, b.token);
+  assert.equal(badToken.statusCode, 404);
+  const c = await f.login('13800002003', { name: '非成员丙' });
+  const wrongPhone = await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, c.token);
+  assert.equal(wrongPhone.statusCode, 403);
+  assert.equal(wrongPhone.json().error, 'invite_phone_mismatch');
+
+  const accepted = f.checked(
+    await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, b.token),
+    200,
+  );
+  assert.equal(accepted.member.role, 'editor');
+  assert.equal(accepted.workspace.id, team.id);
+
+  // Single-use token.
+  const reused = await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, c.token);
+  assert.equal(reused.statusCode, 404);
+
+  // A shares an asset; B sees it, C does not even know the workspace exists.
+  const asset = f.checked(await f.upload(a.token), 201).asset;
+  const shared = f.checked(
+    await f.req('POST', `/api/assets/${asset.id}/share`, { workspaceId: team.id }, a.token),
+    200,
+  );
+  assert.equal(shared.asset.workspaceId, team.id);
+  assert.equal(shared.sharedTo.name, '阳光研学团队');
+
+  const bAssets = f.checked(await f.req('GET', `/api/assets?workspaceId=${team.id}`, undefined, b.token), 200);
+  assert.deepEqual(bAssets.assets.map((x) => x.id), [asset.id]);
+
+  const cWorkspace = await f.req('GET', `/api/workspaces/${team.id}`, undefined, c.token);
+  assert.equal(cWorkspace.statusCode, 404);
+  const cMembers = await f.req('GET', `/api/workspaces/${team.id}/members`, undefined, c.token);
+  assert.equal(cMembers.statusCode, 404);
+  const cAssets = await f.req('GET', `/api/assets?workspaceId=${team.id}`, undefined, c.token);
+  assert.equal(cAssets.statusCode, 404);
+  const cFile = await f.req('GET', `/api/files/uploads-assets/${asset.id}.png`, undefined, c.token);
+  assert.equal(cFile.statusCode, 404);
+  const bFile = await f.req('GET', `/api/files/uploads-assets/${asset.id}.png`, undefined, b.token);
+  assert.equal(bFile.statusCode, 200);
+});
+
+test('role matrix: viewer is read-only, editors cannot manage members, owner is protected', async () => {
+  const f = await fixture();
+  const a = await f.login('13800003001', { name: '管理员甲' });
+  const team = f.checked(await f.req('POST', '/api/workspaces', { name: '只读测试团队' }, a.token), 201).workspace;
+  const invite = f.checked(
+    await f.req('POST', `/api/workspaces/${team.id}/invites`, { phone: '13800003002', role: 'viewer' }, a.token),
+    201,
+  );
+  const b = await f.login('13800003002', { name: '只读乙' });
+  f.checked(await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, b.token), 200);
+
+  // Viewer can read but not write.
+  const project = f.checked(
+    await f.req('POST', '/api/projects', { name: '团队项目', workspaceId: team.id }, a.token),
+    201,
+  ).project;
+  assert.equal(project.workspaceId, team.id);
+  f.checked(await f.req('GET', `/api/projects/${project.projectId}`, undefined, b.token), 200);
+  const denied = await f.req('PATCH', `/api/projects/${project.projectId}`, { name: '改名' }, b.token);
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().error, 'role_not_permitted');
+
+  // Viewer cannot invite.
+  const viewerInvite = await f.req(
+    'POST',
+    `/api/workspaces/${team.id}/invites`,
+    { phone: '13800003003', role: 'viewer' },
+    b.token,
+  );
+  assert.equal(viewerInvite.statusCode, 403);
+
+  // Owner promotes B to admin; B then cannot touch the owner.
+  f.checked(
+    await f.req('PATCH', `/api/workspaces/${team.id}/members/${b.user.id}`, { role: 'admin' }, a.token),
+    200,
+  );
+  const demoteOwner = await f.req(
+    'PATCH',
+    `/api/workspaces/${team.id}/members/${a.user.id}`,
+    { role: 'viewer' },
+    b.token,
+  );
+  assert.equal(demoteOwner.statusCode, 409);
+  assert.equal(demoteOwner.json().error, 'cannot_change_owner');
+
+  // Admin cannot create another admin (owner-only elevation).
+  const adminInvite = await f.req(
+    'POST',
+    `/api/workspaces/${team.id}/invites`,
+    { phone: '13800003004', role: 'admin' },
+    b.token,
+  );
+  assert.equal(adminInvite.statusCode, 403);
+
+  // Removing B revokes access immediately.
+  f.checked(await f.req('DELETE', `/api/workspaces/${team.id}/members/${b.user.id}`, undefined, a.token), 200);
+  const afterRemoval = await f.req('GET', `/api/workspaces/${team.id}`, undefined, b.token);
+  assert.equal(afterRemoval.statusCode, 404);
+});
+
+test('invite rate limit: 20 per hour', async () => {
+  const f = await fixture();
+  const a = await f.login('13800004001', { name: '群发测试' });
+  const team = f.checked(await f.req('POST', '/api/workspaces', { name: '限流团队' }, a.token), 201).workspace;
+  for (let i = 0; i < 20; i += 1) {
+    const phone = `1390000${String(1000 + i)}`;
+    const res = await f.req('POST', `/api/workspaces/${team.id}/invites`, { phone, role: 'viewer' }, a.token);
+    assert.equal(res.statusCode, 201, res.body);
+  }
+  const blocked = await f.req(
+    'POST',
+    `/api/workspaces/${team.id}/invites`,
+    { phone: '13900009999', role: 'viewer' },
+    a.token,
+  );
+  assert.equal(blocked.statusCode, 429);
+  assert.equal(blocked.json().error, 'invite_rate_limited');
+});
+
+test('workspace routes require a session even when AUTH_REQUIRED=false', async () => {
+  const f = await fixture();
+  const anon = await f.req('GET', '/api/workspaces');
+  assert.equal(anon.statusCode, 401);
+  const create = await f.req('POST', '/api/workspaces', { name: '匿名团队' });
+  assert.equal(create.statusCode, 401);
+});
+
+test('deleting a team workspace requires owner; personal space is protected', async () => {
+  const f = await fixture();
+  const a = await f.login('13800005001', { name: '所有者' });
+  const team = f.checked(await f.req('POST', '/api/workspaces', { name: '待删除团队' }, a.token), 201).workspace;
+  const personal = a.personalWorkspace.id;
+  const personalDelete = await f.req('DELETE', `/api/workspaces/${personal}`, undefined, a.token);
+  assert.equal(personalDelete.statusCode, 409);
+  f.checked(await f.req('DELETE', `/api/workspaces/${team.id}`, undefined, a.token), 200);
+  const gone = await f.req('GET', `/api/workspaces/${team.id}`, undefined, a.token);
+  assert.equal(gone.statusCode, 404);
+});

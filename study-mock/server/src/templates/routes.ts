@@ -33,10 +33,14 @@ import {
   type TemplateOrigin,
 } from './model.ts';
 import { visibleTo, type TemplateStore } from './store.ts';
+import type { WorkspaceStore } from '../workspaces/store.ts';
+import { anonKeyOf } from '../anon.ts';
 
 export interface TemplateRouteCtx {
   /** Absent in legacy harnesses — answer 503 template_store_unavailable like project does. */
   templateStore?: TemplateStore;
+  /** Optional workspace membership lookup for team-template visibility (P16). */
+  workspaceStore?: WorkspaceStore;
   /** userId scoping helper: undefined = no scoping (dev), null = anonymous scoped, string = user. */
   scopeToUser: (req: FastifyRequest) => string | null | undefined;
 }
@@ -69,10 +73,16 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
     return req.user?.id ?? null;
   };
 
+  const workspaceIdsOf = async (req: FastifyRequest): Promise<string[]> => {
+    if (!ctx.workspaceStore || !req.user) return [];
+    const memberships = await ctx.workspaceStore.listActiveForUser(req.user.id);
+    return memberships.map((m) => m.workspace.id);
+  };
+
   const loadVisible = async (req: FastifyRequest, id: string) => {
     const store = requireStore();
     const template = await store.get(id);
-    if (!template || !visibleTo(template, viewerOf(req))) {
+    if (!template || !visibleTo(template, viewerOf(req), await workspaceIdsOf(req))) {
       throw new HttpError(404, 'template_not_found', `找不到模板 ${id}`);
     }
     return { store, template };
@@ -101,6 +111,7 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
       ...(theme ? { theme } : {}),
       ...(origin ? { origin } : {}),
       viewerUserId: viewerOf(req),
+      workspaceIds: await workspaceIdsOf(req),
       limit: Number.isFinite(limit) ? limit : 50,
       offset: Number.isFinite(offset) ? offset : 0,
     });
@@ -120,7 +131,7 @@ export function registerTemplateRoutes(app: FastifyInstance, ctx: TemplateRouteC
   app.post('/api/templates', async (req, reply) => {
     const store = requireStore();
     const userId = writerOf(req);
-    const record = validateTemplateCreate(req.body, userId);
+    const record = validateTemplateCreate(req.body, userId, { anonKey: userId ? null : anonKeyOf(req) });
     await store.put(record);
     void reply.status(201);
     return { template: record };

@@ -23,6 +23,10 @@ export interface Asset {
   folderId: string | null;
   tags: string[];
   ownerUserId: string | null;
+  /** Team library owners; null = personal asset (visibility by ownerUserId). */
+  workspaceId: string | null;
+  /** Anonymous browser key captured at upload; consumed once at login adoption. */
+  anonKey?: string | null;
   createdAt: string;
   updatedAt: string;
   trashedAt: string | null;
@@ -33,6 +37,10 @@ export interface Filters {
   tag?: string;
   q?: string;
   trashed?: boolean;
+  /** Restrict to one workspace's shared library. */
+  workspaceId?: string;
+  /** Workspaces the viewer belongs to (shared assets become visible). */
+  workspaceIds?: string[];
 }
 interface Catalog {
   asset(id: string): Promise<StoredAsset | undefined>;
@@ -44,16 +52,27 @@ interface Catalog {
   removeFolder(id: string): Promise<void>;
 }
 
-function visible(row: { ownerUserId: string | null } | undefined, scope: Scope) {
-  return row && (scope === undefined || row.ownerUserId === scope);
+/**
+ * Personal rows follow the existing scope rule (undefined = unscoped dev).
+ * Workspace rows are never unscoped: a team asset is visible only to active
+ * members, even when the server runs with AUTH_REQUIRED=false.
+ */
+function visible(
+  row: { ownerUserId: string | null; workspaceId?: string | null } | undefined,
+  scope: Scope,
+  workspaceIds: string[] = [],
+) {
+  if (!row) return false;
+  if (row.workspaceId) return workspaceIds.includes(row.workspaceId);
+  return scope === undefined || row.ownerUserId === scope;
 }
 async function getFolder(c: Catalog, id: string, scope: Scope) {
   const folder = await c.folder(id);
   if (!folder || !visible(folder, scope)) throw new HttpError(404, 'folder_not_found', '找不到文件夹');
   return folder;
 }
-function checkAsset(asset: StoredAsset | undefined, scope: Scope, allowPurging = false) {
-  if (!asset || !visible(asset, scope) || (asset.purging && !allowPurging)) {
+function checkAsset(asset: StoredAsset | undefined, scope: Scope, allowPurging = false, workspaceIds: string[] = []) {
+  if (!asset || !visible(asset, scope, workspaceIds) || (asset.purging && !allowPurging)) {
     throw new HttpError(404, 'asset_not_found', '找不到素材');
   }
   return asset;
@@ -66,8 +85,15 @@ export abstract class AssetStore {
   protected abstract write<T>(fn: (c: Catalog) => Promise<T>): Promise<T>;
   abstract list(scope: Scope, filters: Filters): Promise<Asset[]>;
   abstract folders(scope: Scope): Promise<Folder[]>;
-  async read(id: string, scope: Scope) {
-    return checkAsset(await this.catalog.asset(id), scope);
+  /** Count the assets shared into one workspace. */
+  abstract countWorkspace(workspaceId: string): Promise<number>;
+  /** Move the uploader's legacy personal assets into a workspace; returns rows moved. */
+  abstract assignWorkspaceForUser(ownerUserId: string, workspaceId: string): Promise<number>;
+  /** Claim anonymous uploads created with this anonKey; returns rows claimed. */
+  abstract adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number>;
+
+  async read(id: string, scope: Scope, workspaceIds: string[] = []) {
+    return checkAsset(await this.catalog.asset(id), scope, false, workspaceIds);
   }
   create(asset: Asset) {
     return this.write(async (c) => {
@@ -76,18 +102,23 @@ export abstract class AssetStore {
       return asset;
     });
   }
-  patch(id: string, scope: Scope, patch: Partial<Pick<Asset, 'filename' | 'folderId' | 'tags'>>) {
+  patch(
+    id: string,
+    scope: Scope,
+    patch: Partial<Pick<Asset, 'filename' | 'folderId' | 'tags'>>,
+    workspaceIds: string[] = [],
+  ) {
     return this.write(async (c) => {
-      const asset = checkAsset(await c.asset(id), scope);
+      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds);
       if (patch.folderId) await getFolder(c, patch.folderId, asset.ownerUserId);
       const changed = { ...asset, ...patch, updatedAt: new Date().toISOString() };
       await c.saveAsset(changed);
       return changed;
     });
   }
-  trash(id: string, scope: Scope, trashed: boolean) {
+  trash(id: string, scope: Scope, trashed: boolean, workspaceIds: string[] = []) {
     return this.write(async (c) => {
-      const asset = checkAsset(await c.asset(id), scope);
+      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds);
       if (Boolean(asset.trashedAt) === trashed) return asset;
       const now = new Date().toISOString();
       const changed = { ...asset, trashedAt: trashed ? now : null, updatedAt: now };
@@ -95,10 +126,27 @@ export abstract class AssetStore {
       return changed;
     });
   }
-  async purge(id: string, scope: Scope, unlink: (a: Asset) => Promise<void>) {
+  /** Move an asset between personal (null) and a team library. */
+  setWorkspace(id: string, scope: Scope, workspaceId: string | null, workspaceIds: string[] = []) {
+    return this.write(async (c) => {
+      const asset = checkAsset(await c.asset(id), scope, false, workspaceIds);
+      if ((asset.workspaceId ?? null) === workspaceId) return asset;
+      const changed: StoredAsset = {
+        ...asset,
+        workspaceId,
+        // Folders are personal containers; a shared asset must not dangle in
+        // someone else's folder tree.
+        folderId: workspaceId ? null : asset.folderId,
+        updatedAt: new Date().toISOString(),
+      };
+      await c.saveAsset(changed);
+      return changed;
+    });
+  }
+  async purge(id: string, scope: Scope, unlink: (a: Asset) => Promise<void>, workspaceIds: string[] = []) {
     // Durable intent prevents a concurrent restore or process restart from exposing missing bytes.
     const asset = await this.write(async (c) => {
-      const row = checkAsset(await c.asset(id), scope, true);
+      const row = checkAsset(await c.asset(id), scope, true, workspaceIds);
       if (!row.trashedAt) throw new HttpError(409, 'asset_not_trashed', '请先将素材移入回收站');
       if (!row.purging) await c.saveAsset({ ...row, purging: true });
       return row;
@@ -181,9 +229,10 @@ export class JsonlAssetStore extends AssetStore {
     return [...this.assets.values()]
       .filter(
         (a) =>
-          visible(a, scope) &&
+          visible(a, scope, f.workspaceIds) &&
           !a.purging &&
           Boolean(a.trashedAt) === Boolean(f.trashed) &&
+          (f.workspaceId === undefined || a.workspaceId === f.workspaceId) &&
           (f.folderId === undefined || a.folderId === f.folderId) &&
           (!f.tag || a.tags.includes(f.tag)) &&
           (!f.q || [a.filename, ...a.tags].some((s) => s.toLowerCase().includes(f.q!))),
@@ -194,6 +243,39 @@ export class JsonlAssetStore extends AssetStore {
     return [...this.directories.values()]
       .filter((f) => visible(f, scope))
       .sort((a, b) => a.id.localeCompare(b.id));
+  }
+  async countWorkspace(workspaceId: string): Promise<number> {
+    let count = 0;
+    for (const a of this.assets.values()) if (a.workspaceId === workspaceId && !a.purging) count += 1;
+    return count;
+  }
+  async assignWorkspaceForUser(ownerUserId: string, workspaceId: string): Promise<number> {
+    let moved = 0;
+    for (const a of [...this.assets.values()]) {
+      if (a.ownerUserId === ownerUserId && !a.workspaceId) {
+        this.append({ asset: { ...a, workspaceId, updatedAt: new Date().toISOString() } });
+        moved += 1;
+      }
+    }
+    return moved;
+  }
+  async adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number> {
+    let moved = 0;
+    for (const a of [...this.assets.values()]) {
+      if (!a.ownerUserId && a.anonKey === anonKey) {
+        this.append({
+          asset: {
+            ...a,
+            ownerUserId: userId,
+            workspaceId,
+            anonKey: null,
+            updatedAt: new Date().toISOString(),
+          },
+        });
+        moved += 1;
+      }
+    }
+    return moved;
   }
 }
 
@@ -264,7 +346,15 @@ export class PostgresAssetStore extends AssetStore {
       "record->>'purging' IS DISTINCT FROM 'true'",
     ];
     const param = (value: unknown) => `$${args.push(value)}`;
-    if (scope !== undefined) conditions.push(`owner_user_id IS NOT DISTINCT FROM ${param(scope)}`);
+    const workspaceIds = f.workspaceIds ?? [];
+    const shared = workspaceIds.length ? `workspace_id = ANY(${param(workspaceIds)}::text[])` : 'FALSE';
+    if (scope !== undefined) {
+      conditions.push(`((workspace_id IS NOT NULL AND ${shared}) OR (workspace_id IS NULL AND owner_user_id IS NOT DISTINCT FROM ${param(scope)}))`);
+    } else {
+      // Dev/unscoped: legacy personal rows stay visible, team rows never leak.
+      conditions.push(`(workspace_id IS NULL OR ${shared})`);
+    }
+    if (f.workspaceId !== undefined) conditions.push(`workspace_id = ${param(f.workspaceId)}`);
     if (f.folderId !== undefined) conditions.push(`folder_id IS NOT DISTINCT FROM ${param(f.folderId)}`);
     if (f.tag) conditions.push(`(record->'tags') ? ${param(f.tag)}`);
     if (f.q) {
@@ -287,5 +377,44 @@ export class PostgresAssetStore extends AssetStore {
       scope === undefined ? [] : [scope],
     );
     return rows.map((r) => r.record);
+  }
+
+  async countWorkspace(workspaceId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      "SELECT COUNT(*) AS count FROM assets WHERE workspace_id = $1 AND record->>'purging' IS DISTINCT FROM 'true'",
+      [workspaceId],
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  async assignWorkspaceForUser(ownerUserId: string, workspaceId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ record: Asset }>(
+      'SELECT record FROM assets WHERE owner_user_id = $1 AND workspace_id IS NULL',
+      [ownerUserId],
+    );
+    for (const row of rows) {
+      await this.pool.query(
+        'UPDATE assets SET record = $2::jsonb WHERE id = $1',
+        [row.record.id, JSON.stringify({ ...row.record, workspaceId })],
+      );
+    }
+    return rows.length;
+  }
+
+  async adoptAnonymous(anonKey: string, userId: string, workspaceId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ record: Asset }>(
+      'SELECT record FROM assets WHERE anon_key = $1 AND workspace_id IS NULL',
+      [anonKey],
+    );
+    let moved = 0;
+    for (const row of rows) {
+      if (row.record.ownerUserId) continue;
+      await this.pool.query('UPDATE assets SET record = $2::jsonb WHERE id = $1', [
+        row.record.id,
+        JSON.stringify({ ...row.record, ownerUserId: userId, workspaceId, anonKey: null }),
+      ]);
+      moved += 1;
+    }
+    return moved;
   }
 }

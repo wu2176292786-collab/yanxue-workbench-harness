@@ -52,6 +52,11 @@ import { registerTemplateRoutes } from './templates/routes.ts';
 import type { TemplateStore } from './templates/store.ts';
 import { registerAssetRoutes } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
+import { registerWorkspaceRoutes } from './workspaces/routes.ts';
+import type { WorkspaceStore } from './workspaces/store.ts';
+import { ensurePersonalWorkspace } from './workspaces/service.ts';
+import { can, type WorkspaceRole } from './workspaces/model.ts';
+import { anonKeyOf } from './anon.ts';
 
 // Re-exported for callers/tests that imported HttpError from the app module.
 export { HttpError };
@@ -74,6 +79,8 @@ export interface AppDeps {
   templateStore?: TemplateStore;
   /** Asset-center bookkeeping; when absent, /api/assets answers 503. */
   assetStore?: AssetStore;
+  /** Workspace/membership bookkeeping; when absent, team routes answer 503. */
+  workspaceStore?: WorkspaceStore;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -210,6 +217,42 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const scopeToUser = (req: FastifyRequest): string | null | undefined =>
     config.auth.required ? req.user?.id : undefined;
 
+  /** Active workspace ids for the caller; [] when anonymous or workspace store absent. */
+  const workspaceIdsOf = async (req: FastifyRequest): Promise<string[]> => {
+    if (!deps.workspaceStore || !req.user) return [];
+    const memberships = await deps.workspaceStore.listActiveForUser(req.user.id);
+    return memberships.map((m) => m.workspace.id);
+  };
+
+  const roleInWorkspace = async (req: FastifyRequest, workspaceId: string): Promise<WorkspaceRole | null> => {
+    if (!deps.workspaceStore || !req.user) return null;
+    const member = await deps.workspaceStore.getMember(workspaceId, req.user.id);
+    return member?.status === 'active' ? member.role : null;
+  };
+
+  /**
+   * First login: create the personal space and move legacy/anonymous rows into
+   * it. Failure is logged but must not block authentication.
+   */
+  const bootstrapWorkspace = async (user: AuthUser, anonKey: string | null) => {
+    if (!deps.workspaceStore) return null;
+    try {
+      return await ensurePersonalWorkspace(
+        {
+          workspaceStore: deps.workspaceStore,
+          projectStore: deps.projectStore,
+          assetStore: deps.assetStore,
+          templateStore: deps.templateStore,
+        },
+        user,
+        { anonKey },
+      );
+    } catch (err) {
+      console.error('[workspace] personal workspace bootstrap failed:', err);
+      return null;
+    }
+  };
+
   // =========================================================================
   // routes
   // =========================================================================
@@ -253,11 +296,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.post('/api/auth/login', { schema: { body: loginSchema } }, async (req) => {
-    const body = req.body as { phone: string; code: string; name?: string; org?: string };
+    const body = req.body as { phone: string; code: string; name?: string; org?: string; anonKey?: string };
     if (!isValidPhone(body.phone)) {
       throw new HttpError(400, 'invalid_phone', '手机号格式不正确');
     }
     const result = await loginWithCode(authStore, body.phone, body.code, { name: body.name, org: body.org });
+    const anonKey =
+      typeof body.anonKey === 'string' && body.anonKey.trim() ? body.anonKey.trim().slice(0, 128) : anonKeyOf(req);
+    const bootstrap = await bootstrapWorkspace(result.user, anonKey ?? null);
     return {
       token: result.token,
       user: {
@@ -267,6 +313,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         org: result.user.org,
       },
       isNewUser: result.isNewUser,
+      ...(bootstrap
+        ? {
+            personalWorkspace: {
+              id: bootstrap.workspace.id,
+              created: bootstrap.created,
+              backfilled: bootstrap.backfilled,
+              adopted: bootstrap.adopted,
+            },
+          }
+        : {}),
     };
   });
 
@@ -301,6 +357,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
     const body = req.body as { code: string; nickname?: string; org?: string };
     const result = await loginWithWechat(authStore, body.code, { nickname: body.nickname, org: body.org });
+    await bootstrapWorkspace(result.user, anonKeyOf(req));
     return {
       token: result.token,
       user: {
@@ -364,15 +421,33 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return deps.projectStore;
   };
 
-  /** Ownership gate mirroring templates/assets: valid sessions never see others' projects. */
+  /**
+   * Ownership gate mirroring templates/assets: valid sessions never see others'
+   * projects. Workspace projects are stricter than legacy ones — they require
+   * an active membership even when AUTH_REQUIRED=false, because a team space is
+   * never part of the anonymous single-user pool.
+   */
   const loadProject = async (req: FastifyRequest, projectId: string) => {
     const projectStore = requireProjectStore();
     const project = await projectStore.getProject(projectId);
     if (!project) throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
-    if (scopeToUser(req) !== undefined && project.userId && project.userId !== req.user?.id) {
+    if (project.workspaceId) {
+      const workspaceIds = await workspaceIdsOf(req);
+      if (!workspaceIds.includes(project.workspaceId)) {
+        throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
+      }
+    } else if (scopeToUser(req) !== undefined && project.userId && project.userId !== req.user?.id) {
       throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
     }
     return { projectStore, project };
+  };
+
+  /** Workspace projects need editor+ for every mutation; personal rows keep the owner rule. */
+  const assertProjectWrite = async (req: FastifyRequest, project: { workspaceId: string | null }) => {
+    if (!project.workspaceId) return;
+    const role = await roleInWorkspace(req, project.workspaceId);
+    if (!role) throw new HttpError(404, 'project_not_found', '找不到项目');
+    if (!can(role, 'write')) throw new HttpError(403, 'role_not_permitted', '只读成员不能修改团队项目');
   };
 
   const PARSE_TEXT_CAP = 20_000;
@@ -467,12 +542,29 @@ export function buildApp(deps: AppDeps): FastifyInstance {
    */
   app.get('/api/workspace/overview', async (req) => {
     const projectStore = requireProjectStore();
-    return await buildWorkspaceOverview(projectStore, { userId: scopeToUser(req) });
+    return await buildWorkspaceOverview(projectStore, {
+      userId: scopeToUser(req),
+      workspaceIds: await workspaceIdsOf(req),
+    });
   });
 
   app.post('/api/projects', async (req, reply) => {
     const projectStore = requireProjectStore();
-    const record = validateProjectCreate(req.body, req.user?.id ?? null);
+    const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
+    const requestedWorkspace =
+      typeof body.workspaceId === 'string' && body.workspaceId.trim() ? body.workspaceId.trim() : null;
+    let workspaceId: string | null = null;
+    if (requestedWorkspace) {
+      if (!req.user) throw new HttpError(401, 'auth_required', '请先登录后再往团队空间创建项目');
+      const role = await roleInWorkspace(req, requestedWorkspace);
+      if (!role) throw new HttpError(404, 'workspace_not_found', '找不到该工作空间');
+      if (!can(role, 'write')) throw new HttpError(403, 'role_not_permitted', '只读成员不能创建项目');
+      workspaceId = requestedWorkspace;
+    }
+    const record = validateProjectCreate(body, req.user?.id ?? null, {
+      workspaceId,
+      anonKey: req.user ? null : anonKeyOf(req),
+    });
     await projectStore.createProject(record);
     void reply.status(201);
     return { project: record };
@@ -484,10 +576,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const limit = Number(query.limit ?? 50);
     const offset = Number(query.offset ?? 0);
     const status = query.status === 'active' || query.status === 'archived' ? query.status : undefined;
+    const workspaceIds = await workspaceIdsOf(req);
     const { projects, total } = await projectStore.listProjects({
       limit: Number.isFinite(limit) ? limit : 50,
       offset: Number.isFinite(offset) ? offset : 0,
       userId: scopeToUser(req),
+      workspaceIds,
       ...(status ? { status } : {}),
     });
     const items = [];
@@ -508,7 +602,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.patch('/api/projects/:id', async (req) => {
     const { id } = req.params as { id: string };
-    const { projectStore } = await loadProject(req, id);
+    const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     const patch = validateProjectPatch(req.body);
     if (Object.keys(patch).length) {
       await projectStore.patchProject(id, patch);
@@ -519,6 +614,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.post('/api/projects/:id/archive', async (req) => {
     const { id } = req.params as { id: string };
     const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     if (project.status !== 'archived') {
       await projectStore.patchProject(id, { status: 'archived', updatedAt: Date.now() });
     }
@@ -529,6 +625,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.post('/api/projects/:id/unarchive', async (req) => {
     const { id } = req.params as { id: string };
     const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     if (project.status !== 'active') {
       await projectStore.patchProject(id, { status: 'active', updatedAt: Date.now() });
     }
@@ -538,7 +635,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   /** Permanently delete a project and its material checklist rows. */
   app.delete('/api/projects/:id', async (req) => {
     const { id } = req.params as { id: string };
-    const { projectStore } = await loadProject(req, id);
+    const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     await projectStore.deleteProject(id);
     return { ok: true, deleted: id };
   });
@@ -547,6 +645,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.post('/api/projects/:id/duplicate', async (req, reply) => {
     const { id } = req.params as { id: string };
     const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     const sourceRows = await projectStore.listMaterials(id);
     const { project: copy, materials } = buildProjectCopy(project, sourceRows, req.user?.id ?? null);
     await projectStore.createProject(copy, materials);
@@ -569,6 +668,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const { id } = req.params as { id: string };
     const project = await projectStore.getProject(id);
     if (!project) throw new HttpError(404, 'project_not_found', `找不到项目 ${id}`);
+    if (project.workspaceId) {
+      throw new HttpError(409, 'project_owned', '团队空间中的项目不能通过认领转为个人项目');
+    }
     if (project.userId) {
       if (project.userId === user.id) return { ok: true, adopted: 0, project };
       throw new HttpError(409, 'project_owned', '该项目已归属其他账号，不能认领');
@@ -638,7 +740,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.post('/api/projects/:id/materials', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const { projectStore } = await loadProject(req, id);
+    const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     const input = validateMaterialRows(req.body);
     const rows = materialRowsFromInput(input);
     await projectStore.addMaterials(id, rows);
@@ -648,7 +751,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.patch('/api/projects/:id/materials/:materialRowId', async (req) => {
     const { id, materialRowId } = req.params as { id: string; materialRowId: string };
-    const { projectStore } = await loadProject(req, id);
+    const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     const rows = await projectStore.listMaterials(id);
     const row = rows.find((r) => r.id === materialRowId);
     if (!row) throw new HttpError(404, 'material_not_found', '找不到该物料行');
@@ -677,7 +781,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.delete('/api/projects/:id/materials/:materialRowId', async (req) => {
     const { id, materialRowId } = req.params as { id: string; materialRowId: string };
-    const { projectStore } = await loadProject(req, id);
+    const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
     const rows = await projectStore.listMaterials(id);
     const row = rows.find((r) => r.id === materialRowId);
     if (!row) throw new HttpError(404, 'material_not_found', '找不到该物料行');
@@ -688,8 +793,24 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // ---- 入口后端：模板中心 + 素材中心 (docs/backend-entries-plan.md) ----------------
   // Seam registration — modules own their routes. Template fill now returns a
   // prompt package; no generation engine is passed anywhere.
-  registerTemplateRoutes(app, { templateStore: deps.templateStore, scopeToUser });
-  registerAssetRoutes(app, { assetStore: deps.assetStore, storage, scopeToUser });
+  registerTemplateRoutes(app, {
+    templateStore: deps.templateStore,
+    workspaceStore: deps.workspaceStore,
+    scopeToUser,
+  });
+  registerAssetRoutes(app, {
+    assetStore: deps.assetStore,
+    workspaceStore: deps.workspaceStore,
+    storage,
+    scopeToUser,
+  });
+  registerWorkspaceRoutes(app, {
+    workspaceStore: deps.workspaceStore,
+    authStore,
+    projectStore: deps.projectStore,
+    assetStore: deps.assetStore,
+    templateStore: deps.templateStore,
+  });
 
   // ---- static files -------------------------------------------------------------
   app.get('/api/files/*', async (req, reply) => {

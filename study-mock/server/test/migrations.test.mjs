@@ -20,7 +20,7 @@ before(async () => {
   if (!TEST_URL) return;
   pool = new pg.Pool({ connectionString: TEST_URL, max: 2 });
   // Clean slate: drop everything the migration creates (test database only).
-  await pool.query('DROP TABLE IF EXISTS schema_migrations, sessions, users, verification_codes, projects, project_materials, templates, asset_folders, assets CASCADE');
+  await pool.query('DROP TABLE IF EXISTS schema_migrations, sessions, users, verification_codes, projects, project_materials, templates, asset_folders, assets, workspace_invites, workspace_members, workspaces CASCADE');
 });
 
 after(async () => {
@@ -29,9 +29,10 @@ after(async () => {
 
 describe('migrations: first run applies every migration file in order and records them', async () => {
   const result = await runMigrations(pool, migrationsDir);
-  assert.deepEqual(result.applied, ['001_initial.sql', '003_wechat.sql', '004_projects.sql', '008_templates.sql', '009_assets.sql']);
+  const expected = ['001_initial.sql', '003_wechat.sql', '004_projects.sql', '008_templates.sql', '009_assets.sql', '010_workspaces.sql'];
+  assert.deepEqual(result.applied, expected);
   const { rows } = await pool.query('SELECT name FROM schema_migrations');
-  assert.deepEqual(rows.map((r) => r.name), ['001_initial.sql', '003_wechat.sql', '004_projects.sql', '008_templates.sql', '009_assets.sql']);
+  assert.deepEqual(rows.map((r) => r.name), expected);
 });
 
 describe('migrations: expected tables exist', async () => {
@@ -40,7 +41,7 @@ describe('migrations: expected tables exist', async () => {
      WHERE table_schema = 'public' ORDER BY table_name`,
   );
   const names = rows.map((r) => r.table_name);
-  for (const expected of ['schema_migrations', 'users', 'sessions', 'verification_codes', 'projects', 'project_materials', 'templates', 'asset_folders', 'assets']) {
+  for (const expected of ['schema_migrations', 'users', 'sessions', 'verification_codes', 'projects', 'project_materials', 'templates', 'asset_folders', 'assets', 'workspaces', 'workspace_members', 'workspace_invites']) {
     assert.ok(names.includes(expected), `missing table ${expected}`);
   }
 });
@@ -48,7 +49,42 @@ describe('migrations: expected tables exist', async () => {
 describe('migrations: re-running is a no-op (forward-only, idempotent)', async () => {
   const result = await runMigrations(pool, migrationsDir);
   assert.deepEqual(result.applied, []);
-  assert.equal(result.alreadyApplied, 5);
+  assert.equal(result.alreadyApplied, 6);
+});
+
+describe('migrations: 010_workspaces — ownership columns and one personal space per user', async () => {
+  const cols = async (table) =>
+    (await pool.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_name = $1`,
+      [table],
+    )).rows.map((r) => r.column_name);
+  assert.ok((await cols('projects')).includes('workspace_id'));
+  assert.ok((await cols('templates')).includes('workspace_id'));
+  assert.ok((await cols('assets')).includes('workspace_id'));
+  assert.ok((await cols('projects')).includes('anon_key'));
+
+  await pool.query(`INSERT INTO users (id, phone) VALUES ('u_ws1', '13800000101'), ('u_ws2', '13800000102')`);
+  await pool.query(
+    `INSERT INTO workspaces (id, name, owner_user_id, kind) VALUES ('ws_a', '个人', 'u_ws1', 'personal')`,
+  );
+  await assert.rejects(
+    () =>
+      pool.query(
+        `INSERT INTO workspaces (id, name, owner_user_id, kind) VALUES ('ws_b', '第二个个人空间', 'u_ws1', 'personal')`,
+      ),
+    undefined,
+    'a user may only have one personal workspace',
+  );
+  // Team spaces are unlimited.
+  await pool.query(`INSERT INTO workspaces (id, name, owner_user_id, kind) VALUES ('ws_t', '团队', 'u_ws1', 'team')`);
+  await assert.rejects(
+    () =>
+      pool.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('ws_t', 'u_ws2', 'superuser')`,
+      ),
+    undefined,
+    'unknown roles must violate the CHECK constraint',
+  );
 });
 
 describe('migrations: users.phone is unique', async () => {
