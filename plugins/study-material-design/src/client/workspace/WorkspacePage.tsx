@@ -1,0 +1,112 @@
+/**
+ * Mission Control workspace (首页工作台).
+ *
+ * Reads one aggregate endpoint and renders status, entry points, resumable
+ * projects, todos, live agent activity and the project calendar. All deep work
+ * routes back into the existing conversation / project / template workspace.
+ */
+import { useProjectIndex } from '../shell.tsx'
+import { toast, ToastHost } from '../pages/kit.tsx'
+import { useOverview, usePluginCaps, useStarredProjects } from './data.ts'
+import { AgentActivity } from './AgentActivity.tsx'
+import { OverviewCards } from './OverviewCards.tsx'
+import { ProjectCalendar } from './ProjectCalendar.tsx'
+import { QuickActions, type QuickActionKey } from './QuickActions.tsx'
+import { RecentProjects } from './RecentProjects.tsx'
+import { DataFailure, StaleBanner } from './States.tsx'
+import { TodoPanel } from './TodoPanel.tsx'
+import { WelcomeBanner } from './WelcomeBanner.tsx'
+import { WorkspaceTopBar } from './WorkspaceTopBar.tsx'
+
+interface SessionMeta { title?: string; updatedAt: number; blank: boolean; running: boolean; parentSessionId?: string }
+interface SessionList { ids: string[]; byId: Record<string, SessionMeta> }
+type SessionListHook = <T>(select: (list: SessionList) => T) => T
+
+export interface WorkspacePageProps {
+  useSessionList: SessionListHook
+  openProject: (projectId: string, name: string, sessionId?: string) => void
+  openSession: (sessionId: string) => void
+  newSession: () => void
+  startPrompt: (prompt: string) => void
+  select: (panelId: string | null) => void
+}
+
+const PROMPTS: Partial<Record<QuickActionKey, string>> = {
+  plan: '帮我策划一次研学活动：请先问我学校、年级、人数、主题和日期，再给出活动方案与物料清单。',
+  batch: '我要批量生成研学物料：请先读取当前项目的物料清单，再按清单逐项用模板展开提示词并生成图片；生成前先和我确认费用。',
+  manual: '请帮我编写本次研学活动的研学手册：先读取项目事实与课程安排，再按手册模板生成。',
+}
+
+export function WorkspacePage({ useSessionList, openProject, openSession, newSession, startPrompt, select }: WorkspacePageProps) {
+  const overview = useOverview()
+  const caps = usePluginCaps()
+  const { starred, toggle } = useStarredProjects()
+  const { sessionsOf } = useProjectIndex(useSessionList, true)
+  const sessions = useSessionList(list => list)
+  const runningCount = sessions.ids.filter(id => {
+    const meta = sessions.byId[id]
+    return meta !== undefined && meta.running && !meta.parentSessionId && !meta.blank
+  }).length
+
+  const openConversation = (sessionId: string) => { select(null); openSession(sessionId) }
+  const openWithSession = (projectId: string, name: string) => openProject(projectId, name, sessionsOf(projectId)[0])
+  const hardFailure = overview.data === null && (overview.status === 'error' || overview.status === 'forbidden')
+
+  const onQuick = (key: QuickActionKey) => {
+    if (key === 'design') { select('study-templates'); return }
+    if (key === 'more') { select('study-tools'); return }
+    if (key === 'schedule') return
+    const prompt = PROMPTS[key]
+    if (prompt) startPrompt(prompt)
+  }
+
+  const onSearchNote = () => toast('全局搜索即将上线：现在请到「研学项目」「模板中心」「素材中心」里查找。', { tone: 'info' })
+
+  return <div className="study-page-host ws-host" data-study-pages="" data-study-page="workspace">
+    <div className="ws-shell">
+      <WorkspaceTopBar onSearchNote={onSearchNote} />
+
+      <StaleBanner status={overview.status} lastSuccessAt={overview.lastSuccessAt} onRetry={overview.reload} />
+      {hardFailure && <DataFailure status={overview.status} message={overview.error} onRetry={overview.reload} />}
+
+      <div className="ws-grid">
+        <main className="ws-main">
+          <WelcomeBanner />
+          <OverviewCards state={overview} runningCount={runningCount} />
+          <QuickActions caps={caps} onAction={onQuick} />
+          <RecentProjects
+            state={overview}
+            sessionsOf={sessionsOf}
+            onOpenProject={openProject}
+            onAllProjects={() => select('study-projects')}
+            onStartConversation={() => newSession()}
+            starred={starred}
+            onToggleStar={toggle}
+          />
+        </main>
+        <aside className="ws-side" aria-label="动态与日程">
+          <TodoPanel
+            status={overview.status}
+            todos={overview.data?.todos ?? null}
+            sessionsOf={sessionsOf}
+            onOpenProject={openProject}
+            onAllProjects={() => select('study-projects')}
+            onStartConversation={() => newSession()}
+          />
+          <AgentActivity useSessionList={useSessionList} onOpenSession={openConversation} />
+          <ProjectCalendar
+            status={overview.status}
+            items={overview.data?.schedule.items ?? null}
+            onOpenProject={openWithSession}
+          />
+        </aside>
+      </div>
+
+      <footer className="ws-foot">
+        <span>{overview.data?.dataNote ?? '统计只来自你的项目与物料状态；没有数据来源的模块会明确留空。'}</span>
+        {overview.lastSuccessAt !== null && <span className="ws-foot-time">每 30 秒刷新 · 最近刷新 {new Date(overview.lastSuccessAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
+      </footer>
+    </div>
+    <ToastHost />
+  </div>
+}

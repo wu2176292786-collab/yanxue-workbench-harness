@@ -1,6 +1,7 @@
 /** 研学实践宝 Client 插件：研学外壳（左栏、顶栏页签、右侧项目数据面板）、品牌主题与数据页面。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { api, BrandMark, BrandName, ProjectsIcon, ProjectsPage } from './ui.tsx'
+import { api, BrandMark, BrandName, ProjectsIcon } from './ui.tsx'
+import { WorkspacePage } from './workspace/WorkspacePage.tsx'
 import { ComingSoon, NAV, PlanPage, StudySidebar, StudyTopBar, StudyWorkspace, ToolsPage, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
 import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
 import { PAGE_CSS } from './page-css.ts'
@@ -50,8 +51,12 @@ export function apply(ctx: Context): void {
 
   const select = (panelId: string | null) => c.layout.selectPanel(panelId)
   const openSession = (sessionId: string) => { rememberStudySession(sessionId); c.uiWorkspace.openSession(sessionId) }
+  /** 从工作台面板进入会话：先退出面板，再打开已有会话（恢复 sessionId，不新建）。 */
+  const openConversation = (sessionId: string) => { select(null); openSession(sessionId) }
   /** 新建对话：宿主原生空白会话（会回到该空白会话未发送的草稿）。 */
   const newSession = () => { select(null); c.uiWorkspace.startSession() }
+  /** 快速创作：新建对话并把一段可编辑的指令预置到输入框，用户确认后才发送。 */
+  const startPrompt = (prompt: string) => { select(null); c.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'replace' }) }
 
   /**
    * 模板中心 → 回到对话：把提示词写进当前会话的输入框，用户确认后再发送。
@@ -88,11 +93,17 @@ export function apply(ctx: Context): void {
   }
   /** 新建给某个项目的对话：在顶栏挂上新对话时补记关联。from 是新建前显示的对话，不认领它。 */
   let pending: { projectId: string; from: string | undefined } | undefined
+  /**
+   * 从项目行恢复会话时，项目与会话的链接可能因历史回填同时在多个项目下出现。
+   * 用户是从某个项目点进来的，这一跳必须以该项目为准，不能让 syncSession
+   * 根据 links 的第一条记录把当前项目改回另一个项目。
+   */
+  let pinnedSession: { projectId: string; sessionId: string } | undefined
   const openProject: OpenProject = (projectId, name, sessionId) => {
     const from = currentStudySession()
     void focusProject(projectId, sessionId).catch(error => console.warn('study: focus project failed', error))
     select(null)
-    if (sessionId) { pending = undefined; openSession(sessionId); return }
+    if (sessionId) { pending = undefined; pinnedSession = { projectId, sessionId }; openSession(sessionId); return }
     pending = { projectId, from }
     c.uiWorkspace.startSession(undefined, {
       prompt: `继续研学项目「${name}」（${projectId}）：请先用 study_get_project 读取项目事实和物料清单，再告诉我目前进度和下一步建议。`,
@@ -101,6 +112,7 @@ export function apply(ctx: Context): void {
   }
   /** 当前项目跟随对话：对话关联过某个项目时，切到那个项目。 */
   const syncSession = (sessionId: string) => {
+    if (pinnedSession?.sessionId === sessionId) { pinnedSession = undefined; return }
     if (pending) {
       if (sessionId === pending.from) return
       const { projectId } = pending
@@ -159,7 +171,13 @@ export function apply(ctx: Context): void {
 
   // 主区页面。生成工作台与批量生成页已下线：一切生图在对话里用 image-gen 完成。
   const page = (key: string, component: unknown, extra: Record<string, unknown> = {}) => c.slots.inject('main', () => c.slots.register({ name: 'main', key, inject: () => ({ select, ...extra }) }, component))
-  page('study-dashboard', ProjectsPage, { hooks: { sessionList: c.sessions.list }, openProject })
+  page('study-dashboard', WorkspacePage, {
+    hooks: { sessionList: c.sessions.list },
+    openProject,
+    openSession: openConversation,
+    newSession,
+    startPrompt,
+  })
   page('study-projects', StudyProjectsPage)
   // 模板中心需要注入能力：把提示词包写回当前会话的输入框。
   c.slots.inject('main', () => c.slots.register({
