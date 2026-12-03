@@ -3,6 +3,7 @@ import { ChevronRight, Columns2, Download, Ellipsis, ExternalLink, Maximize2, Mi
 import { Fragment, memo, useEffect, useRef, useState } from 'react'
 import { toolFigure, toolMeta } from '../shared/catalog.ts'
 import type { CallRecord } from '../shared/types.ts'
+import { GatewayErrorText } from './GatewayError.tsx'
 import { Figure, StatusGlyph, Tile } from './icons.tsx'
 import { approvalText, fileUrl, formatClock, formatDuration, STAGE_STATUS_TEXT, type Stage, type TimelineItem, type ToolCard } from './model.ts'
 
@@ -107,7 +108,7 @@ export const AgentActivityTimeline = memo(({ items, selectedCall, onSelect }: { 
             <span style={{ display: 'block', minWidth: 0 }}>
               <b>{item.label}</b>
               {item.summary && <span>{item.summary}</span>}
-              {item.error && <span className="xc-err">{item.error}</span>}
+              {item.error && <GatewayErrorText error={item.error} />}
             </span>
             <em>{item.status === 'running' ? '进行中' : item.status === 'waiting' ? '等待中' : formatDuration(item.durationMs)}</em>
           </button>
@@ -185,7 +186,7 @@ function CallBlock({ call, onFocus, materialName }: { call: CallRecord; onFocus:
       <dt>输出摘要</dt><dd>{call.output ?? '—'}</dd>
       {call.materialIds.length > 0 && <><dt>物料</dt><dd>{call.materialIds.map(materialName).join('、')}</dd></>}
       {call.approval && <><dt>费用审批</dt><dd>{call.approval.reason} · {approvalText(call.approval.outcome)}{call.approval.decidedAt ? `（等待 ${formatDuration(call.approval.decidedAt - call.approval.askedAt)}）` : ''}</dd></>}
-      {call.error && <><dt>错误</dt><dd className="xc-err">{call.error}</dd></>}
+      {call.error && <><dt>错误</dt><dd><GatewayErrorText error={call.error} block /></dd></>}
       {call.retryOf && <><dt>重试自</dt><dd className="xc-mono">{call.retryOf}</dd></>}
       <dt>调用 ID</dt><dd className="xc-mono">{call.callId}</dd>
     </dl>

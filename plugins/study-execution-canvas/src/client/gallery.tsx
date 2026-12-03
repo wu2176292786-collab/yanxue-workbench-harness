@@ -3,6 +3,7 @@ import { Download, FileText, GitCompare, Image as ImageIcon, PenLine, RotateCcw,
 import { memo, useState } from 'react'
 import { ratioOf, shapeKind, specLabel, type MaterialInfo } from '../shared/catalog.ts'
 import type { ExecutionState } from '../shared/types.ts'
+import { GatewayErrorText } from './GatewayError.tsx'
 import { StatusGlyph } from './icons.tsx'
 import { fileUrl, formatClock, TASK_STATE_TEXT, type Artifact } from './model.ts'
 
@@ -78,6 +79,7 @@ function PieceCard({ piece, catalog, exec, urls, strip, canAct, onFocusArtifact,
       {piece.versions.length > 1 && <small>· {piece.versions.length} 版</small>}
       {reviewed && status === 'done' && <span className="xc-pill" data-s="done" title="整套成果已在对话卡片中审核通过">已审核</span>}
     </div>
+    {shown?.state === 'failed' && shown.task?.error && <div style={{ padding: '0 2px' }}><GatewayErrorText error={shown.task.error} /></div>}
     {!strip && <>
       <div className="xc-piece-actions">
         {img && <a className="xc-btn" href={shown!.task?.imageUrl ? fileUrl(shown!.task.imageUrl) : img} target="_blank" rel="noopener" title="查看原图（效果图）"><ImageIcon />原图</a>}
