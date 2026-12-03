@@ -97,7 +97,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   const generate = async (input: unknown, filename?: string): Promise<ManualRecord> => {
-    const { manual, stats } = validateManual(input)
+    const { manual, stats, warnings: validationWarnings } = validateManual(input)
     const title = manual.meta.title
     const id = `${stamp()}-${slugify(filename ?? title)}`
     const workDir = join(outputDir, id)
@@ -108,7 +108,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     writeFileSync(join(workDir, 'manual.json'), JSON.stringify(manual, null, 2))
 
     const converted = await runtime.convertToPdf({ projectRoot: workDir, docxName: created.relativePath })
-    const warnings: string[] = []
+    const warnings: string[] = [...validationWarnings]
     if (!converted.ok) warnings.push(`PDF 未生成：${converted.reason}（DOCX 仍可下载）`)
     if (converted.ok && converted.missingFonts.length) warnings.push(`渲染缺少字体：${converted.missingFonts.join('、')}`)
 
@@ -130,16 +130,16 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: TOOL_NAME,
-    description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。章节可以缺省，缺的章节不会渲染。',
+    description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。章节可以缺省，缺的章节不会渲染。必须遵守的结构：manual.meta 是必需对象且 meta.title 非空；十章 cover/intro/destinations/schedule/daily/tasks/safety/packing/evaluation/appendix 与 meta 平级放在 manual 顶层，不要嵌进 intro.objectives；evaluation.selfCheck 必须是对象数组 [{"item":"…","levels":["优秀","合格","待提升"]}]，不能写成字符串或 [["…",[…]]] 简写。',
     parameters: {
-      manual: { type: 'json', required: true, description: '完整手册 JSON：{meta:{title,...}, cover, intro, destinations, schedule, daily, tasks, safety, packing, evaluation, appendix}，结构见 yanxue-manual-writing 技能。' },
+      manual: { type: 'json', required: true, description: '完整手册 JSON，最小合法结构 {"meta":{"title":"…"}}。顶层字段：meta, cover, intro, destinations, schedule, daily, tasks, safety, packing, evaluation, appendix；完整示例见 yanxue-manual-writing 技能。' },
       filename: { type: 'string', description: '文件名（不含扩展名），例如「探秘喀斯特-地质研学3日」；缺省用 meta.title。' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value: any) => [{
         type: 'text',
-        text: `《${value.title}》已生成：${value.pageCount ? `${value.pageCount} 页，` : ''}约 ${value.wordCount} 字。\nDOCX：${value.docxUrl}\n${value.pdfUrl ? `PDF：${value.pdfUrl}` : 'PDF 未生成，可下载 DOCX。'}`,
+        text: `《${value.title}》已生成：${value.pageCount ? `${value.pageCount} 页，` : ''}约 ${value.wordCount} 字。\nDOCX：${value.docxUrl}\n${value.pdfUrl ? `PDF：${value.pdfUrl}` : 'PDF 未生成，可下载 DOCX。'}${value.warnings?.length ? `\n注意：${value.warnings.join(' ')}` : ''}`,
       }],
       presentationMeta: (_args, value) => value,
     },

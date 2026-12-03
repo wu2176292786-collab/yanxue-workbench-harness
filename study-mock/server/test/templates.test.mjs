@@ -290,6 +290,7 @@ test('templates: fill validation — unknown/oversized slots, cross-material, au
   const unknown = await app.inject({ method: 'POST', url, headers, payload: { textSlots: { nope: 'x' } } });
   assert.equal(unknown.statusCode, 400);
   assert.equal(unknown.json().error, 'unknown_text_slot');
+  assert.match(unknown.json().message, /可用槽位：title（标题）/, 'error names the keys the caller may use');
 
   const tooLong = await app.inject({
     method: 'POST',

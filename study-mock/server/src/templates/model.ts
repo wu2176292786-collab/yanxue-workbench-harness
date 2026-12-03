@@ -348,9 +348,16 @@ export function validateFillInput(body: unknown, template: TemplateRecord): Fill
   }
 
   const known = new Set(template.textSlots.map((s) => s.key));
+  // Name the usable keys in the error: callers (especially the Agent) can then
+  // correct the payload instead of guessing another generic slot name.
+  const available = template.textSlots.length
+    ? template.textSlots.map((s) => `${s.key}（${s.label}）`).join('、')
+    : '该模板没有文案槽位';
   const values: Record<string, string> = {};
   for (const [key, raw] of Object.entries(rawValues)) {
-    if (!known.has(key)) bad(400, 'unknown_text_slot', `模板没有槽位「${key}」`);
+    if (!known.has(key)) {
+      bad(400, 'unknown_text_slot', `模板没有槽位「${key}」，可用槽位：${available}`);
+    }
     if (typeof raw !== 'string') bad(400, 'invalid_text_slot', `槽位「${key}」的填充值必须是字符串`);
     const slot = template.textSlots.find((s) => s.key === key)!;
     const value = raw.trim();

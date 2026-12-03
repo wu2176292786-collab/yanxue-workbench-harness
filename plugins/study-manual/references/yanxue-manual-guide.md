@@ -7,6 +7,29 @@ description: 研学手册写作规范：十章骨架、三维课程目标、日�
 
 研学手册不是旅游攻略，也不是机构宣传册。它是一份**有课程目标、有任务引导、有评价标准的学习工具**，同时要被学生、带队教师、家长和学校四方看懂。写内容时始终用这个标准检查：学生拿着它，能不能知道今天学什么、怎么做、做到什么程度算好。
 
+## 零、最小骨架（生成前先对照）
+
+`study_generate_manual` 的参数 `manual` 只认下面这个顶层结构。**meta 和十章都是 `manual` 的直接字段，互相平级**：
+
+```json
+{
+  "manual": {
+    "meta": { "title": "必填，非空" },
+    "cover": {}, "intro": {}, "destinations": [], "schedule": [],
+    "daily": [], "tasks": [], "safety": {}, "packing": {},
+    "evaluation": {}, "appendix": {}
+  }
+}
+```
+
+三个最常见的错误，出现任何一个都会生成失败或得到一份只有几页的空壳：
+
+1. **漏掉 meta**：只有 `cover.slogan` 没有 `meta.title`，手册没有名字，直接报错。`meta` 与 `title` 都必须有。也不要把 `title`、`organization`、`dateRange` 等直接摊在 `manual` 顶层——它们必须包在 `meta` 里。
+2. **selfCheck 写成简写**：必须是对象数组——
+   `"selfCheck": [{ "item": "课前准备", "levels": ["优秀：…", "合格：…", "待提升：…"] }]`；
+   不要写成 `[["课前准备", [...]]]`，也不要写成 `["课前准备", "现场观察"]`。
+3. **章节嵌套错位置**：`schedule`、`daily`、`tasks` 等必须放在 `manual` 顶层；放进 `intro.objectives` 里会被当成课程目标的一部分而丢失。`intro.objectives` 里只放 `knowledge`、`process`、`attitude` 三段。
+
 ## 一、十章骨架
 
 | 章节 | JSON 字段 | 必须写清楚的内容 |

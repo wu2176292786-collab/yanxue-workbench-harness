@@ -158,16 +158,40 @@ export interface Manual {
 export interface Issue {
   path: string
   message: string
+  /** How to write this field correctly — carried into the model-facing error. */
+  hint?: string
 }
 
 export class ManualValidationError extends Error {
   readonly issues: Issue[]
   readonly code = 'invalid_manual'
   constructor(issues: Issue[]) {
-    super(`手册内容校验未通过：${issues.slice(0, 8).map(i => `${i.path} ${i.message}`).join('；')}${issues.length > 8 ? ` 等 ${issues.length} 项` : ''}`)
+    super(`手册内容校验未通过：${issues.slice(0, 8).map(i => `${i.path} ${i.message}${i.hint ? `——${i.hint}` : ''}`).join('；')}${issues.length > 8 ? ` 等 ${issues.length} 项` : ''}`)
     this.name = 'ManualValidationError'
     this.issues = issues
   }
+}
+
+/**
+ * Field-level repair guidance. A bare "不能为空" makes the model guess again;
+ * naming the expected shape lets it fix the payload on the next call.
+ */
+function hintFor(path: string): string | undefined {
+  if (path === 'meta') return 'manual.meta 是必需对象，最小写法 {"meta":{"title":"…"}}；meta 和十类章节都必须是 manual 的顶层字段'
+  if (path === 'meta.title') return '在 meta 里写非空 title，例如 {"title":"探秘喀斯特·地质研学 3 日"}'
+  if (path === 'manual') return '完整手册至少包含 meta 和若干章节；只传了 meta 说明内容被截断了，请继续补全 cover、intro、schedule、daily、tasks 等章节'
+  if (/^evaluation\.selfCheck\[\d+\]\.item$/.test(path)) return 'selfCheck 是对象数组：[{"item":"课前准备","levels":["优秀","合格","待提升"]}]，每项都要有非空 item'
+  if (/^destinations\[\d+\]\.name$/.test(path)) return '每个目的地写成 {"name":"小七孔景区","summary":"…"}，name 必填'
+  if (/^tasks\[\d+\]\.title$/.test(path)) return '每张任务卡写成 {"id":"T1","title":"…","question":"…"}，title 必填'
+  if (/^schedule\[\d+\]\.rows\[\d+\]$/.test(path)) return '每行写成 {"time":"上午","content":"…","place":"…","lead":"…"}，time 与 content 必填'
+  if (/^daily\[\d+\]\.segments\[\d+\]$/.test(path)) return '每段写成 {"time":"上午","title":"…","content":"…"}，time 与 content 必填'
+  if (/^safety\.emergency\.contacts\[\d+\]\.role$/.test(path)) return '每个联系人写成 {"role":"带队教师","name":"待填","phone":"待填"}，role 必填'
+  return undefined
+}
+
+function issueWithHint(path: string, message: string): Issue {
+  const hint = hintFor(path)
+  return hint ? { path, message, hint } : { path, message }
 }
 
 export interface ManualStats {
@@ -198,7 +222,7 @@ class Ctx {
   }
 
   issue(path: string, message: string): void {
-    if (this.issues.length < 200) this.issues.push({ path, message })
+    if (this.issues.length < 200) this.issues.push(issueWithHint(path, message))
   }
 
   /** 缺省返回 undefined；非字符串或空串记一条问题。 */
@@ -283,8 +307,56 @@ function numberIn(source: Record<string, unknown>, key: string): number | undefi
   return undefined
 }
 
+/** Fields that belong under `meta`; models sometimes place them at the root. */
+const META_FIELDS = ['title', 'subtitle', 'organization', 'dateRange', 'location', 'audience', 'headcount', 'theme', 'version'] as const
+
+/**
+ * Models occasionally flatten `meta` and write title/organization/… directly
+ * on `manual`. The intent is unambiguous — collect them under meta instead of
+ * rejecting the whole manual and forcing a full regeneration.
+ */
+function liftLooseMeta(root: Record<string, unknown>, warnings: string[]): void {
+  const meta = root.meta
+  const hasMeta = meta !== null && typeof meta === 'object' && !Array.isArray(meta)
+  if (hasMeta) return
+  const loose = META_FIELDS.filter(key => root[key] !== undefined)
+  if (!loose.length) return
+  const collected: Record<string, unknown> = {}
+  for (const key of loose) {
+    collected[key] = root[key]
+    delete root[key]
+  }
+  root.meta = collected
+  warnings.push(`检测到 ${loose.join('、')} 写在 manual 顶层，已归入 manual.meta；正确结构是 {"meta":{"title":"…"}}。`)
+}
+
+/**
+ * Repair the one nesting mistake models actually make: chapters written inside
+ * `intro.objectives` instead of at the top level. Without this the extra keys
+ * are silently ignored and the manual renders as a 3-page shell.
+ */
+function liftMisnestedChapters(root: Record<string, unknown>, warnings: string[]): void {
+  const intro = root.intro
+  if (intro === null || typeof intro !== 'object' || Array.isArray(intro)) return
+  const objectives = (intro as Record<string, unknown>).objectives
+  if (objectives === null || typeof objectives !== 'object' || Array.isArray(objectives)) return
+  const lifted: string[] = []
+  for (const chapter of CHAPTERS) {
+    if (root[chapter] !== undefined) continue
+    const value = (objectives as Record<string, unknown>)[chapter]
+    if (value === undefined) continue
+    root[chapter] = value
+    lifted.push(chapter)
+  }
+  if (!lifted.length) return
+  const objectivesCopy = { ...(objectives as Record<string, unknown>) }
+  for (const chapter of lifted) delete objectivesCopy[chapter]
+  root.intro = { ...(intro as Record<string, unknown>), objectives: objectivesCopy }
+  warnings.push(`检测到 ${lifted.join('、')} 被错误嵌套在 intro.objectives 里，已自动提升为手册顶层章节；正确结构是 meta 与各章节平级。`)
+}
+
 /** 校验并归一化手册 JSON；失败抛出 ManualValidationError。 */
-export function validateManual(input: unknown): { manual: Manual; stats: ManualStats } {
+export function validateManual(input: unknown): { manual: Manual; stats: ManualStats; warnings: string[] } {
   // 模型偶尔会把对象再 JSON 字符串化一次；在这里解一层，比让它重写整份手册便宜。
   if (typeof input === 'string') {
     try { input = JSON.parse(input) } catch {
@@ -294,7 +366,13 @@ export function validateManual(input: unknown): { manual: Manual; stats: ManualS
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
     throw new ManualValidationError([{ path: '$', message: '手册应为 JSON 对象' }])
   }
-  const root = input as Record<string, unknown>
+  const warnings: string[] = []
+  const root: Record<string, unknown> = { ...(input as Record<string, unknown>) }
+  liftLooseMeta(root, warnings)
+  liftMisnestedChapters(root, warnings)
+  const knownTop = new Set<string>(['meta', ...CHAPTERS])
+  const unknownTop = Object.keys(root).filter(key => !knownTop.has(key))
+  if (unknownTop.length) warnings.push(`忽略了未知顶层字段：${unknownTop.join('、')}；手册顶层只认 meta 与 ${CHAPTERS.join('、')}。`)
   const ctx = new Ctx(root)
   const metaSource = objectIn(root, 'meta')
   if (!metaSource) ctx.issue('meta', '缺少 meta 对象')
@@ -437,12 +515,27 @@ export function validateManual(input: unknown): { manual: Manual; stats: ManualS
   let evaluation: ManualEvaluation | undefined
   if (evaluationSource) {
     const selfCheck: { item: string; levels?: string[] }[] = []
+    let compactSelfCheck = 0
     for (const [index, item] of (Array.isArray(evaluationSource.selfCheck) ? evaluationSource.selfCheck as unknown[] : []).entries()) {
-      const row = recordAt(item)
+      // Models often write "评价项" or ["评价项", ["优秀", …]] instead of the
+      // documented object. Both carry the same information; normalize them
+      // rather than making the model regenerate the whole manual.
+      let row: Record<string, unknown>
+      if (typeof item === 'string') {
+        row = { item }
+        compactSelfCheck += 1
+      } else if (Array.isArray(item)) {
+        const [label, levels] = item as unknown[]
+        row = { item: label, levels }
+        compactSelfCheck += 1
+      } else {
+        row = recordAt(item)
+      }
       const label = textIn(row, 'item', 200)
       if (!label) { ctx.issue(`evaluation.selfCheck[${index}].item`, '不能为空'); continue }
       selfCheck.push({ item: label, ...optional({ levels: listIn(row, 'levels', 8) }) })
     }
+    if (compactSelfCheck) warnings.push(`evaluation.selfCheck 有 ${compactSelfCheck} 项写成了字符串或 [评价项, 等级] 简写，已归一化为 {"item","levels"}；标准写法是对象数组。`)
     const reflectionSource = objectIn(evaluationSource, 'reflection')
     const groupSource = objectIn(evaluationSource, 'groupReport')
     evaluation = optional({
@@ -458,6 +551,19 @@ export function validateManual(input: unknown): { manual: Manual; stats: ManualS
     notes: listIn(appendixSource, 'notes', 30), disclaimers: listIn(appendixSource, 'disclaimers', 30), contact: textIn(appendixSource, 'contact', 600),
   }) : undefined
 
+  // A meta-only payload is a truncated generation, not a valid manual. Without
+  // this guard the tool would happily produce an empty 1-page document.
+  const hasContent = Boolean(cover && Object.keys(cover).length)
+    || Boolean(intro && Object.keys(intro).length)
+    || destinations.length > 0 || schedule.length > 0 || daily.length > 0 || tasks.length > 0
+    || Boolean(safety && Object.keys(safety).length)
+    || Boolean(packing && Object.keys(packing).length)
+    || Boolean(evaluation && Object.keys(evaluation).length)
+    || Boolean(appendix && Object.keys(appendix).length)
+  if (!hasContent) {
+    ctx.issue('manual', '除 meta 外没有任何章节内容，至少要写 cover / intro / destinations / schedule / daily / tasks / safety / packing / evaluation / appendix 中的若干章节')
+  }
+
   if (ctx.issues.length) throw new ManualValidationError(ctx.issues)
 
   const manual: Manual = {
@@ -471,7 +577,15 @@ export function validateManual(input: unknown): { manual: Manual; stats: ManualS
     if (chapter === 'cover') return Boolean(cover && Object.keys(cover).length)
     return Boolean(manual[chapter as Exclude<Chapter, 'cover'>])
   })
-  return { manual, stats: { chapters, ...measure(manual) } }
+  const stats: ManualStats = { chapters, ...measure(manual) }
+  if (stats.wordCount < 5000) {
+    warnings.push(`正文约 ${stats.wordCount} 字，少于规范的 5000–12000 字；请检查是否漏写日程、任务卡、安全、行前、评价等章节。`)
+  }
+  const missingCore = (['tasks', 'safety', 'evaluation'] as const).filter(chapter => !chapters.includes(chapter))
+  if (missingCore.length) {
+    warnings.push(`缺少核心章节：${missingCore.join('、')}；正式手册通常需要任务卡、安全须知和评价页。`)
+  }
+  return { manual, stats, warnings }
 }
 
 function optional<T extends Record<string, unknown>>(source: T): { [K in keyof T]?: Exclude<T[K], undefined> } {

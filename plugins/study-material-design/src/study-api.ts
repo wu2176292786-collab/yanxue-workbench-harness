@@ -169,6 +169,11 @@ export class StudyApi {
     return await this.call('POST', `/api/templates/${encodeURIComponent(id)}/fill`, body, signal)
   }
 
+  /** One template with its slot list — used to reject invented slot keys before fill. */
+  async template(id: string, signal?: AbortSignal): Promise<{ template: TemplateRecord }> {
+    return await this.call('GET', `/api/templates/${encodeURIComponent(id)}`, undefined, signal)
+  }
+
   async listAssets(limit = 30, signal?: AbortSignal): Promise<unknown> {
     return await this.call('GET', `/api/assets?limit=${limit}`, undefined, signal)
   }

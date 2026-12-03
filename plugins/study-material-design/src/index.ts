@@ -98,6 +98,29 @@ const IMAGE_ROUTING_CONTEXT = [
   '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',
 ].join('\n')
 
+/**
+ * Slot list as the MODEL sees it. The render callback is the only tool content
+ * the model reads, so keys must appear here — the JSON value alone is not
+ * enough. `key` is what fill accepts; `label` is only the UI caption.
+ */
+function slotLines(template: any): string {
+  const slots = Array.isArray(template?.textSlots) ? template.textSlots : []
+  if (!slots.length) return '  槽位：无（只能用 prompt 补充画面要求，不要传 textSlots）'
+  return `  槽位：${slots.map((slot: any) => {
+    const fallback = slot.defaultText ? `默认「${slot.defaultText}」` : '可留空'
+    return `${slot.key}「${slot.label}」${fallback}，≤${slot.maxChars} 字`
+  }).join('；')}`
+}
+
+/** Self-healing message: name the real keys instead of only rejecting the wrong one. */
+function unknownSlotError(template: any, unknown: string[]): Error {
+  const slots = Array.isArray(template?.textSlots) ? template.textSlots : []
+  const available = slots.length
+    ? slots.map((slot: any) => `${slot.key}（${slot.label}）`).join('、')
+    : '该模板没有文案槽位'
+  return new Error(`模板「${template?.title ?? template?.id}」没有槽位「${unknown.join('、')}」。可用槽位：${available}。textSlots 只能用这些英文 key，不能用界面标签或臆造名称；请按可用槽位重新调用 study_fill_template。`)
+}
+
 export function apply(ctx: Context, config: Config): void {
   if (!config?.studyApiBase) throw new Error('dsh-study-material-design: config.studyApiBase is required')
   const api = new StudyApi({ baseUrl: config.studyApiBase })
@@ -212,7 +235,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'study_list_templates',
-    description: '列出模板中心的生成配方（标题、物料、主题、风格、文案槽位）。要生成某种物料时，先找有没有合适模板。',
+    description: '列出模板中心的生成配方，并逐个给出可用文案槽位（key、名称、默认值、字数上限）。要生成某种物料时先找模板；填模板前必须先看这里的槽位清单，study_fill_template 的 textSlots 只能用返回的英文 key，禁止臆造（模板没有 slogan 就不要传 slogan）。',
     parameters: {
       material: { type: 'string', description: '按物料 id 过滤，例如 poster' },
       theme: { type: 'string', description: '按主题过滤，例如 自然探索' },
@@ -220,7 +243,10 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value: any) => [{ type: 'text', text: `共 ${value.total} 个模板：\n${value.templates.map((t: any) => `- ${t.id} · ${t.title}（${t.materialId} · ${t.theme || '无主题'} / ${t.style || '无风格'}）`).join('\n')}` }],
+      render: (_args, value: any) => [{
+        type: 'text',
+        text: `共 ${value.total} 个模板（textSlots 只能用下面列出的英文 key）：\n${value.templates.map((t: any) => `- ${t.id} · ${t.title}（${t.materialId} · ${t.theme || '无主题'} / ${t.style || '无风格'}）\n${slotLines(t)}`).join('\n')}`,
+      }],
     },
     async execute(args, exec) {
       const result = await api.templates({ ...(args.material ? { material: args.material } : {}), ...(args.theme ? { theme: args.theme } : {}), limit: args.limit ?? 20 }, exec.signal)
@@ -230,10 +256,10 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'study_fill_template',
-    description: '把选中的模板和用户文案展开成完整的生图提示词包（prompt、negativePrompt、画幅建议、物料尺寸、校字提醒）。不创建任何后端任务，也不生图。拿到 promptPackage.imageGenArgs 后再调用 dsh-image-gen 的 generate_image。',
+    description: '把选中的模板和用户文案展开成完整的生图提示词包（prompt、negativePrompt、画幅建议、物料尺寸、校字提醒）。不创建任何后端任务，也不生图。textSlots 的 key 必须来自 study_list_templates 对该模板返回的槽位清单，禁止臆造；未传的槽位沿用模板默认文案。拿到 promptPackage.imageGenArgs 后再调用 dsh-image-gen 的 generate_image。',
     parameters: {
       templateId: { type: 'string', required: true, description: '模板 id，来自 study_list_templates' },
-      textSlots: { type: 'object', additionalProperties: true, description: '槽位 key → 文案；缺省用模板默认文案' },
+      textSlots: { type: 'object', additionalProperties: true, description: '槽位 key → 文案。key 必须来自该模板的槽位清单（例如 title / subtitle / org / date），不是界面标签，也不是 slogan 之类的通用猜测；缺省或未列的槽位用模板默认文案' },
       prompt: { type: 'string', description: '补充画面要求，最多 500 字' },
     },
     output: {
@@ -241,6 +267,15 @@ export function apply(ctx: Context, config: Config): void {
       render: (_args, value: any) => [{ type: 'text', text: `已展开「${value.promptPackage.title}」的生图提示词。把以下参数传给 generate_image：\n${JSON.stringify(value.promptPackage.imageGenArgs, null, 2)}\n负面词：${value.promptPackage.negativePrompt}\n注意：${value.promptPackage.notes.join(' ')}` }],
     },
     async execute(args, exec) {
+      // Check slot keys against the template ourselves so the error names the
+      // real keys (with the template title) before any fill request. This also
+      // keeps self-healing working against a backend that predates the same fix.
+      const { template } = await api.template(args.templateId, exec.signal)
+      if (args.textSlots) {
+        const known = new Set((template.textSlots ?? []).map(slot => slot.key))
+        const unknown = Object.keys(args.textSlots).filter(key => !known.has(key))
+        if (unknown.length) throw unknownSlotError(template, unknown)
+      }
       const result = await api.fillTemplate(args.templateId, {
         ...(args.textSlots ? { textSlots: args.textSlots as Record<string, string> } : {}),
         ...(args.prompt ? { prompt: args.prompt } : {}),
@@ -298,8 +333,15 @@ export function apply(ctx: Context, config: Config): void {
     description: '列出最近的研学项目（名称、学校、主题、物料数量）。用户问「之前那个项目」或要确认上下文时调用。',
     parameters: { limit: { type: 'integer', description: '最多返回多少个，默认 10' } },
     output: {
-      schema: { type: 'array', items: { type: 'object', additionalProperties: true } },
-      render: (_args, value: any) => [{ type: 'text', text: value.projects.length ? value.projects.map((p: any) => `- ${p.projectId} · ${p.name}（${p.school ?? '未填学校'} · ${p.status}）`).join('\n') : '还没有研学项目。' }],
+      // The tool returns { projects, total }; declaring an array here made the
+      // host reject every call with "value must be an array".
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{
+        type: 'text',
+        text: value.projects.length
+          ? `共 ${value.total} 个项目：\n${value.projects.map((p: any) => `- ${p.projectId} · ${p.name}（${p.school ?? '未填学校'} · ${p.status}${p.theme ? ` · ${p.theme}` : ''}）· 物料 ${p.materialCounts?.total ?? 0} 项`).join('\n')}`
+          : '还没有研学项目。',
+      }],
     },
     async execute(args, exec) {
       return await api.listProjects(args.limit ?? 10, exec.signal) as any
