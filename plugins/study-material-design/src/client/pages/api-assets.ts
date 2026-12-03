@@ -14,6 +14,10 @@ export interface Asset {
   folderId: string | null;
   tags: string[];
   ownerUserId: string | null;
+  /** P15：null = 个人素材；非 null = 已共享到该团队空间。 */
+  workspaceId?: string | null;
+  /** P15：匿名归属键（前端只读）。 */
+  anonKey?: string | null;
   createdAt: string;
   updatedAt: string;
   trashedAt: string | null;

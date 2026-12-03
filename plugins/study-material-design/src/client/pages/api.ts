@@ -95,6 +95,8 @@ export const planApi = {
 
 /** Files are served by the backend; with the vite proxy the same relative path works in dev. */
 export function fileUrl(path: string): string {
+  // 内联预览（fixture 的 data URI、本地 blob）直接返回，不要加 /study 前缀。
+  if (path.startsWith('data:') || path.startsWith('blob:')) return path;
   // 后端文件路径形如 /api/files/...，走插件 host 的文件代理 /study/files/...
   return path.startsWith('/api/files/') ? `/study/files${path}` : `/study${path}`;
 }

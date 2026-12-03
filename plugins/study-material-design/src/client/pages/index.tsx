@@ -8,8 +8,8 @@ export function StudyTemplatesPage({ onHandoff }: { onHandoff?: (prompt: string)
   return <PageFrame id="templates"><TemplatesPage onHandoff={onHandoff} /></PageFrame>
 }
 
-export function StudyAssetsPage() {
-  return <PageFrame id="assets"><AssetsPage /></PageFrame>
+export function StudyAssetsPage({ select }: { select?: (id: string | null) => void }) {
+  return <PageFrame id="assets"><AssetsPage select={select} /></PageFrame>
 }
 
 export function StudyProjectsPage() {

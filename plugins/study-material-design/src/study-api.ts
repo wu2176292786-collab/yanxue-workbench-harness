@@ -179,8 +179,8 @@ export class StudyApi {
   }
 
   /** Stream a backend file (`/api/files/...`) so the browser never talks to the backend directly. */
-  async file(path: string, signal?: AbortSignal): Promise<Response> {
+  async file(path: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
     if (!path.startsWith('/api/files/')) throw new StudyApiError(400, 'bad_file_path', 'only /api/files/ is proxied')
-    return await fetch(new URL(path, this.config.baseUrl), { signal })
+    return await fetch(new URL(path, this.config.baseUrl), { signal, headers })
   }
 }

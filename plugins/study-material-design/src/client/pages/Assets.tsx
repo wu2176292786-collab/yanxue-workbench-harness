@@ -14,12 +14,18 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Share2,
   Tags,
   Trash2,
   Upload,
+  UserRound,
+  UserRoundX,
+  UsersRound,
   X,
 } from 'lucide-react';
 import { ApiError, fileUrl } from './api.ts';
+import { collabApi, decorateAssets, USE_FIXTURE } from '../collab/apiClient.ts';
+import type { Workspace } from '../collab/types.ts';
 import {
   createFolder,
   deleteFolder,
@@ -33,7 +39,7 @@ import {
   uploadAsset,
 } from './api-assets.ts';
 import type { Asset, Folder } from './api-assets.ts';
-import { toast } from './kit.tsx';
+import { Modal as GlassModal, toast } from './kit.tsx';
 
 const ACCEPT = 'image/png,image/jpeg';
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -82,7 +88,7 @@ function errorMessage(err: unknown): string {
 }
 
 /** 素材中心 — asset library with folders, tags, search, upload and a VEED-style selection bar. */
-export function AssetsPage() {
+export function AssetsPage({ select }: { select?: (id: string | null) => void } = {}) {
   const [view, setView] = useState<View>('library');
   const [folderSel, setFolderSel] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -124,6 +130,13 @@ export function AssetsPage() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
 
+  /* P15 团队共享：可写团队空间、共享确认层、正在提交的素材 */
+  const [teams, setTeams] = useState<Workspace[]>([]);
+  const [shareTarget, setShareTarget] = useState<Asset | null>(null);
+  const [shareTeamId, setShareTeamId] = useState<string>('');
+  const [sharing, setSharing] = useState(false);
+  const [demoShared, setDemoShared] = useState<Set<string>>(new Set());
+
   const listEpoch = useRef(0);
 
   /* ---------- data loading ---------- */
@@ -145,7 +158,17 @@ export function AssetsPage() {
         trashed: view === 'trash',
       });
       if (listEpoch.current !== epoch) return;
-      setAssets(res.assets);
+      // P15：真实模式原样返回（后端已带 workspaceId）；fixture 模式给部分素材
+      // 打上团队归属，让「个人/团队」徽标与共享交互在没有后端时可见。
+      const decorated = view === 'library' ? decorateAssets(res.assets) : { assets: res.assets, demoIds: new Set<string>() };
+      setAssets(decorated.assets);
+      if (decorated.demoIds.size) {
+        setDemoShared((prev) => {
+          const next = new Set(prev);
+          for (const id of decorated.demoIds) next.add(id);
+          return next;
+        });
+      }
       setTotal(res.total);
     } catch (err) {
       if (listEpoch.current !== epoch) return;
@@ -179,6 +202,20 @@ export function AssetsPage() {
   useEffect(() => {
     void loadMeta();
   }, [loadMeta]);
+
+  // P15：可写的团队空间（共享目标）。失败时静默降级为「没有团队空间」。
+  useEffect(() => {
+    let alive = true;
+    collabApi.listWorkspaces()
+      .then((list) => {
+        if (!alive) return;
+        const writable = list.filter((w) => w.kind === 'team' && w.permissions.canWrite);
+        setTeams(writable);
+        setShareTeamId((prev) => (prev && writable.some((w) => w.id === prev) ? prev : writable[0]?.id ?? ''));
+      })
+      .catch(() => { if (alive) setTeams([]); });
+    return () => { alive = false; };
+  }, []);
 
   // Keep the selection limited to cards that are currently on screen.
   useEffect(() => {
@@ -593,6 +630,46 @@ export function AssetsPage() {
     if (files.length) addFiles(files);
   };
 
+  /* ---------- P15 团队共享 ---------- */
+
+  const openShare = (asset: Asset) => {
+    setShareTarget(asset);
+    if (!asset.workspaceId && teams.length > 0) {
+      setShareTeamId((prev) => (teams.some((t) => t.id === prev) ? prev : teams[0]!.id));
+    }
+  };
+
+  const runShare = async () => {
+    const target = shareTarget;
+    if (!target || sharing) return;
+    const unshare = !!target.workspaceId;
+    const workspaceId = unshare ? null : (shareTeamId || teams[0]?.id || null);
+    if (!unshare && !workspaceId) return;
+    setSharing(true);
+    try {
+      const res = await collabApi.shareAsset(target.id, workspaceId);
+      setAssets((prev) => prev.map((a) => (a.id === res.asset.id
+        ? { ...a, workspaceId: res.asset.workspaceId ?? null, folderId: res.asset.folderId ?? null }
+        : a)));
+      setDemoShared((prev) => {
+        const next = new Set(prev);
+        if (res.asset.workspaceId) next.add(res.asset.id);
+        else next.delete(res.asset.id);
+        return next;
+      });
+      const demoNote = USE_FIXTURE ? '（演示模式，仅本地生效）' : '';
+      toast(res.asset.workspaceId
+        ? `已共享到「${res.sharedTo?.name ?? '团队'}」${demoNote}`
+        : `已取消共享，素材回到个人素材库${demoNote}`, { tone: 'success' });
+      setShareTarget(null);
+      void loadMeta();
+    } catch (err) {
+      toast(errorMessage(err), { tone: 'error' });
+    } finally {
+      setSharing(false);
+    }
+  };
+
   /* ---------- render ---------- */
 
   return (
@@ -828,6 +905,12 @@ export function AssetsPage() {
             </span>
           </div>
 
+          {USE_FIXTURE && view === 'library' && (
+            <p className="as-demo-note" role="note">
+              演示数据：团队徽标与「共享到团队」在本地模拟，未写入服务器。
+            </p>
+          )}
+
           {view === 'library' && tags.length > 0 && (
             <div className="as-tagrow">
               <span className="as-tagrow-label">
@@ -922,9 +1005,15 @@ export function AssetsPage() {
                   asset={asset}
                   selected={selection.has(asset.id)}
                   trashed={view === 'trash'}
+                  teamName={teams.find((t) => t.id === asset.workspaceId)?.name ?? '团队空间'}
+                  demo={demoShared.has(asset.id)}
+                  shareBlocked={asset.workspaceId
+                    ? (teams.some((t) => t.id === asset.workspaceId) ? undefined : '当前角色不能取消共享')
+                    : (teams.length === 0 ? '还没有可写的团队空间' : undefined)}
                   onToggle={toggleSelect}
                   onTrash={(id) => void trashMany([id])}
                   onRestore={(id) => void restoreMany([id])}
+                  onShare={openShare}
                 />
               ))}
             </div>
@@ -1318,6 +1407,73 @@ export function AssetsPage() {
           </Modal>,
           document.body,
         )}
+
+      {shareTarget && (
+        <GlassModal
+          open
+          onClose={() => { if (!sharing) setShareTarget(null); }}
+          width={480}
+          title={shareTarget.workspaceId ? '取消共享？' : '共享到团队？'}
+          subtitle={`素材「${shareTarget.filename}」`}
+        >
+          {shareTarget.workspaceId ? (
+            <div className="as-share-form">
+              <p className="as-share-lead">
+                取消后，团队成员将看不到此素材；素材会回到你的个人素材库。已在使用它的项目不受影响。
+              </p>
+              <div className="as-share-actions">
+                <button type="button" className="mini-btn" onClick={() => setShareTarget(null)} disabled={sharing}>
+                  保留共享
+                </button>
+                <button type="button" className="mini-btn cl-danger-btn" onClick={() => void runShare()} disabled={sharing}>
+                  {sharing && <LoaderCircle size={15} className="as-spin" aria-hidden />}
+                  {sharing ? '正在取消…' : '取消共享'}
+                </button>
+              </div>
+            </div>
+          ) : teams.length === 0 ? (
+            <div className="as-share-form">
+              <p className="as-share-lead">
+                你还没有可写的团队空间。先创建或加入一个团队，才能把素材共享给同事。
+              </p>
+              <div className="as-share-actions">
+                <button type="button" className="mini-btn" onClick={() => setShareTarget(null)}>取消</button>
+                {select && (
+                  <button type="button" className="mini-btn pj-primary" onClick={() => { setShareTarget(null); select('study-team'); }}>
+                    去团队协作
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="as-share-form">
+              <div className="as-share-team">
+                <UsersRound size={17} aria-hidden />
+                <div>
+                  <b>{teams.find((t) => t.id === shareTeamId)?.name ?? teams[0]!.name}</b>
+                  <span>{teams.find((t) => t.id === shareTeamId)?.memberCount ?? teams[0]!.memberCount} 位成员可见</span>
+                </div>
+                {teams.length > 1 && (
+                  <select value={shareTeamId || teams[0]!.id} onChange={(e) => setShareTeamId(e.target.value)} aria-label="选择共享到的团队">
+                    {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                )}
+              </div>
+              <div className="cl-warn">
+                <Share2 size={16} aria-hidden />
+                <span>共享后，团队成员将能看到并使用此素材。素材会离开个人文件夹（文件夹是个人容器），原文件仍保留。</span>
+              </div>
+              <div className="as-share-actions">
+                <button type="button" className="mini-btn" onClick={() => setShareTarget(null)} disabled={sharing}>取消</button>
+                <button type="button" className="mini-btn pj-primary" onClick={() => void runShare()} disabled={sharing}>
+                  {sharing && <LoaderCircle size={15} className="as-spin" aria-hidden />}
+                  {sharing ? '正在共享…' : `共享到「${teams.find((t) => t.id === shareTeamId)?.name ?? teams[0]!.name}」`}
+                </button>
+              </div>
+            </div>
+          )}
+        </GlassModal>
+      )}
     </div>
   );
 }
@@ -1328,12 +1484,20 @@ interface AssetCardProps {
   asset: Asset;
   selected: boolean;
   trashed: boolean;
+  /** 已共享时的团队空间名称。 */
+  teamName?: string;
+  /** fixture 模式下该团队归属是本地模拟的。 */
+  demo?: boolean;
+  /** 非空时共享/取消共享不可用，值作为原因提示。 */
+  shareBlocked?: string;
   onToggle: (id: string) => void;
   onTrash: (id: string) => void;
   onRestore: (id: string) => void;
+  onShare: (asset: Asset) => void;
 }
 
-function AssetCard({ asset, selected, trashed, onToggle, onTrash, onRestore }: AssetCardProps) {
+function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onToggle, onTrash, onRestore, onShare }: AssetCardProps) {
+  const inTeam = !!asset.workspaceId;
   return (
     <article
       className={`as-card${selected ? ' on' : ''}${trashed ? ' trashed' : ''}`}
@@ -1372,6 +1536,16 @@ function AssetCard({ asset, selected, trashed, onToggle, onTrash, onRestore }: A
         <span className="as-check" aria-hidden>
           {selected && <Check size={13} />}
         </span>
+        {!trashed && (
+          <span
+            className={`as-share-badge${inTeam ? ' is-team' : ''}`}
+            title={inTeam ? `已共享到「${teamName ?? '团队空间'}」` : '个人素材，仅自己可见'}
+          >
+            {inTeam ? <UsersRound size={11} aria-hidden /> : <UserRound size={11} aria-hidden />}
+            {inTeam ? '团队' : '个人'}
+            {demo && inTeam && <i>演示</i>}
+          </span>
+        )}
         <div className="as-thumb-actions">
           {trashed ? (
             <button
@@ -1387,6 +1561,19 @@ function AssetCard({ asset, selected, trashed, onToggle, onTrash, onRestore }: A
             </button>
           ) : (
             <>
+              <button
+                type="button"
+                className={inTeam ? 'share is-on' : 'share'}
+                disabled={!!shareBlocked}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!shareBlocked) onShare(asset);
+                }}
+                aria-label={inTeam ? `取消共享 ${asset.filename}` : `共享 ${asset.filename} 到团队`}
+                title={shareBlocked ?? (inTeam ? '取消共享' : '共享到团队')}
+              >
+                {inTeam ? <UserRoundX size={14} aria-hidden /> : <Share2 size={14} aria-hidden />}
+              </button>
               <a
                 href={fileUrl(asset.url)}
                 target="_blank"
