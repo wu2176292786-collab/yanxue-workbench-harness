@@ -93,6 +93,7 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' npm test   # 含数据库集成
 - 会话 token 32 字节随机，数据库只存 SHA-256；Cookie `HttpOnly; Secure; SameSite=Lax; Path=/`。
 - 生产环境强制 HTTPS + Secure Cookie，否则拒绝启动。
 - 账号 5 次失败 / 15 分钟、IP 30 次失败 / 15 分钟；未知用户名只计 IP，避免锁死他人。
+- 注册失败按 IP 限流（默认 20 次 / 15 分钟），防止邀请码枚举。
 - 邀请码一次性、可过期、可撤销，事务内 `FOR UPDATE` 消费，数据库只存摘要。
 - POST 同源校验 + SameSite（纵深防御）；CSP 禁止脚本；所有输入参数化查询。
 - 不记录密码、Cookie、会话 token、邀请码明文、租户 JWT、虚拟密钥。

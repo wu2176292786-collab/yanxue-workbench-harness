@@ -330,6 +330,43 @@ describeDb("auth HTTP integration", () => {
     }
   });
 
+  test("rate-limits registration attempts per IP (invite guessing)", async () => {
+    const rlConfig = loadConfig({
+      YX_DATABASE_URL: TEST_DB,
+      YX_PUBLIC_BASE_URL: "http://127.0.0.1:1",
+      YX_SESSION_SECRET: SECRET,
+      YX_COOKIE_SECURE: "false",
+      YX_REGISTER_IP_MAX_FAILURES: "3",
+      YX_REGISTER_IP_WINDOW_SECONDS: "900",
+    });
+    const rlApp = createApp({ config: rlConfig, pool });
+    await new Promise((resolve) => rlApp.server.listen(0, "127.0.0.1", resolve));
+    const rlBase = `http://127.0.0.1:${rlApp.server.address().port}`;
+    const attempt = (index) =>
+      fetch(`${rlBase}/api/auth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          inviteCode: "YX-AAAA-AAAA-AAAA",
+          username: `rluser${index}`,
+          password: "longrandomphrase123456",
+        }),
+      });
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        const response = await attempt(i);
+        assert.equal(response.status, 400);
+        assert.equal((await response.json()).error.code, "invite_invalid");
+      }
+      const blocked = await attempt(9);
+      assert.equal(blocked.status, 429);
+      assert.equal((await blocked.json()).error.code, "rate_limited");
+      assert.ok(Number(blocked.headers.get("retry-after")) > 0);
+    } finally {
+      await rlApp.close();
+    }
+  });
+
   test("does not echo SQL-ish usernames and rejects them as invalid", async () => {
     const res = await call("/api/auth/register", {
       method: "POST",

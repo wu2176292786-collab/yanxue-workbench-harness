@@ -49,6 +49,8 @@ export interface SpawnerConfig {
   trustProxy: boolean;
   passwordMinLength: number;
   loginRateLimit: LoginRateLimitConfig;
+  /** 注册失败按 IP 限流，防止邀请码枚举。 */
+  registrationRateLimit: { ipMaxFailures: number; ipWindowMs: number };
   bodyLimitBytes: number;
 }
 
@@ -215,6 +217,10 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
       parseInteger(env, "YX_LOGIN_ACCOUNT_WINDOW_SECONDS", 900, { add }, 10, 86_400) * 1000,
   };
   const bodyLimitBytes = parseInteger(env, "YX_BODY_LIMIT_BYTES", 16 * 1024, { add }, 1_024, 1_048_576);
+  const registrationRateLimit = {
+    ipMaxFailures: parseInteger(env, "YX_REGISTER_IP_MAX_FAILURES", 20, { add }, 1, 10_000),
+    ipWindowMs: parseInteger(env, "YX_REGISTER_IP_WINDOW_SECONDS", 900, { add }, 10, 86_400) * 1000,
+  };
 
   if (issues.length > 0) throw new ConfigError(issues);
 
@@ -231,6 +237,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     trustProxy,
     passwordMinLength,
     loginRateLimit,
+    registrationRateLimit,
     bodyLimitBytes,
   };
 }

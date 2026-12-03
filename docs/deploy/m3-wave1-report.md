@@ -17,7 +17,7 @@
 | 表结构与迁移 | `migrations/001_init.sql`、`src/migrate.ts` | users / invites / sessions / instances / audit_log；advisory lock + checksum |
 | 迁移 CLI | `src/migrate-cli.ts` | `npm run migrate` |
 | 本地 PG | `docker-compose.yml` | PostgreSQL 17，只绑 `127.0.0.1:55432`，开发专用 |
-| 单元/集成测试 | `test/` | 39 个无 DB 测试；+14 个 DB 集成测试（共 53） |
+| 单元/集成测试 | `test/` | 39 个无 DB 测试；+15 个 DB 集成测试（共 54） |
 | 类型检查 | `tsconfig.json` | `tsc --noEmit` 通过 |
 | 邀请码 CLI | `src/cli/invite.ts` | TASK-3.5 管理页之前的过渡工具 |
 | 文档 | `services/spawner/README.md`、本报告 | 运行、验证、安全约定、后续接缝 |
@@ -89,10 +89,10 @@ $ npm test                                   # 无数据库：集成测试跳过
 ℹ tests 39  ℹ pass 39  ℹ fail 0
 
 $ YX_TEST_DATABASE_URL='postgres://…/yx_spawner' npm test
-ℹ tests 53  ℹ pass 53  ℹ fail 0
+ℹ tests 54  ℹ pass 54  ℹ fail 0
 ```
 
-集成测试覆盖：迁移幂等、健康检查、页面隐私提示与无脚本、注册成功与 Cookie 属性、邀请码重放、用户名重复、弱密码不消耗邀请码、登录/`me`/登出撤销、无 JS 表单登录、**5 次失败后第 6 次返回 429 且正确密码在锁定期同样被拒**、审计行、跨源 POST 403、停用账号不泄露状态、SQL 风格用户名被拒、生产 Secure/HSTS。
+集成测试覆盖：迁移幂等、健康检查、页面隐私提示与无脚本、注册成功与 Cookie 属性、邀请码重放、用户名重复、弱密码不消耗邀请码、登录/`me`/登出撤销、无 JS 表单登录、**5 次失败后第 6 次返回 429 且正确密码在锁定期同样被拒**、审计行、跨源 POST 403、停用账号不泄露状态、SQL 风格用户名被拒、生产 Secure/HSTS、注册失败 IP 限流（第 4 次 429）。
 
 ### 2.4 手动端到端（真实 HTTP）
 
@@ -182,13 +182,13 @@ $ curl -b cookie /api/auth/me
 | 10 | 邀请码泄露/重放 | 只存摘要；一次性默认；事务锁消费；可撤销/过期 | 集成测试重放返回 `invite_exhausted` |
 | 11 | 日志泄露凭据 | 启动日志只打非敏感字段；错误只打动作名/类名；审计元数据受限 | 代码评审 + 测试夹具非真实凭据 |
 | 12 | 请求体/慢速攻击 | 16KB body 上限、30s 请求超时、10s header 超时、`Cache-Control: no-store` | 代码检查 |
-| 13 | 邀请码暴力枚举 | 60 bit 熵 + IP 失败计数；注册失败也限流（IP 维度） | 设计 + 单测 |
+| 13 | 邀请码暴力枚举 | 60 bit 熵 + 注册失败按 IP 限流（默认 20 次/15 分钟）+ 无效码预检不消耗 argon2 | 集成测试第 4 次注册尝试返回 429 |
 | 14 | 点击劫持 / MIME 嗅探 | `X-Frame-Options: DENY`、`nosniff`、`frame-ancestors 'none'` | 页面响应头（可 curl 复核） |
 | 15 | 依赖供应链 | 仅 `pg` + `@node-rs/argon2`；无 Web 框架；提交 `package-lock.json` | `npm audit`：0 vulnerabilities（安装时） |
 
 ### 4.2 残余风险（如实列出）
 
-1. **限流是进程内内存**：Spawner 重启会清零；多副本部署时各副本独立计数。生产必须由 Caddy 做 IP 限流，且 Spawner 保持单副本或改 Redis/DB 计数（M6/M7 前处理）。
+1. **限流是进程内内存**（登录与注册各一个计数器）：Spawner 重启会清零；多副本部署时各副本独立计数。生产必须由 Caddy 做 IP 限流，且 Spawner 保持单副本或改 Redis/DB 计数（M6/M7 前处理）。
 2. **账号锁定可被用于短时 DoS**：攻击者对一个已知用户名连续输错 5 次可将该账号锁定 15 分钟（这是限流的固有代价）。缓解：IP 维度限制、管理员可清理；未做「按设备指纹」或验证码。
 3. **无 MFA、无邮箱/手机验证、无找回密码**：内测邀请制下的已知缺口；用户忘记密码只能由管理员重置（重置流程未实现）。
 4. **无邮箱/短信通道**：邀请码需管理员线下私发，容易出现在群聊；CLI 只打印一次，管理员需自行安全传递。

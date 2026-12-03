@@ -21,6 +21,7 @@ import {
   verifyPassword,
 } from "./password.ts";
 import {
+  findUsableInvite,
   lockUsableInvite,
   markInviteUsed,
 } from "./invites.ts";
@@ -88,6 +89,7 @@ export class AuthService {
   private readonly config: SpawnerConfig;
   private readonly sessions: SessionStore;
   readonly limiter: LoginRateLimiter;
+  private readonly registerLimiter: LoginRateLimiter;
 
   constructor(pool: Pool, config: SpawnerConfig, limiter?: LoginRateLimiter) {
     this.pool = pool;
@@ -101,6 +103,13 @@ export class AuthService {
         accountMaxFailures: config.loginRateLimit.accountMaxFailures,
         accountWindowMs: config.loginRateLimit.accountWindowMs,
       });
+    // 注册失败只按 IP 计数；账号维度用极大值使其实际不生效。
+    this.registerLimiter = new LoginRateLimiter({
+      ipMaxFailures: config.registrationRateLimit.ipMaxFailures,
+      ipWindowMs: config.registrationRateLimit.ipWindowMs,
+      accountMaxFailures: Number.MAX_SAFE_INTEGER,
+      accountWindowMs: config.registrationRateLimit.ipWindowMs,
+    });
   }
 
   get sessionStore(): SessionStore {
@@ -108,19 +117,33 @@ export class AuthService {
   }
 
   async register(input: RegisterInput, meta: RequestMeta): Promise<CreatedSession> {
-    const username = normalizeAndValidateUsername(input.username);
-    const displayName = normalizeDisplayName(input.displayName);
-    const plainPassword = validatePassword(input.password, {
-      minLength: this.config.passwordMinLength,
-      username,
-    });
-    if (typeof input.inviteCode !== "string" || input.inviteCode.trim() === "") {
-      throw new AppError("invite_invalid");
+    const decision = this.registerLimiter.check({ ip: meta.ip, username: "__register__" });
+    if (!decision.allowed) {
+      await writeAuditBestEffort(this.pool, {
+        actorIp: meta.ip,
+        action: "auth.register_failed",
+        metadata: { reason: "rate_limited", retryAfterSeconds: decision.retryAfterSeconds ?? null },
+      });
+      throw new AppError("rate_limited", {
+        details: { retryAfterSeconds: decision.retryAfterSeconds ?? 60, scope: "ip" },
+      });
     }
 
-    const passwordHash = await hashPassword(plainPassword);
-
     try {
+      const username = normalizeAndValidateUsername(input.username);
+      const displayName = normalizeDisplayName(input.displayName);
+      const plainPassword = validatePassword(input.password, {
+        minLength: this.config.passwordMinLength,
+        username,
+      });
+      if (typeof input.inviteCode !== "string" || input.inviteCode.trim() === "") {
+        throw new AppError("invite_invalid");
+      }
+
+      // 先做一次只读预检，无效邀请码不消耗 argon2 计算。
+      await findUsableInvite(this.pool, input.inviteCode);
+      const passwordHash = await hashPassword(plainPassword);
+
       return await withTransaction(this.pool, async (client) => {
         const invite = await lockUsableInvite(client, input.inviteCode);
 
@@ -148,6 +171,12 @@ export class AuthService {
         return this.sessions.createIn(client, toSessionUser(user), meta);
       });
     } catch (error) {
+      if (error instanceof AppError || isUniqueViolation(error)) {
+        this.registerLimiter.recordFailure(
+          { ip: meta.ip, username: "__register__" },
+          { countAccount: false },
+        );
+      }
       if (isUniqueViolation(error)) {
         await writeAuditBestEffort(this.pool, {
           actorIp: meta.ip,
