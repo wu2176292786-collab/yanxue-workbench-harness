@@ -1,0 +1,118 @@
+# M1 本地开发编排：一个 Harness 实例 + mock 研学后端 + mock-llm（文本 + 生图）。
+#
+#   docker compose -f deploy/compose/docker-compose.dev.yml up -d
+#   打开 http://127.0.0.1:3181/?token=<run/launch-token 的内容>
+#
+# 特点：
+#   - 不连接任何真实模型 / 生图 / 研学后端，不产生费用；
+#   - 实例沿用 TASK-1.2 的镜像（只读根文件系统、非 root、/data 命名卷），
+#     所以「profile 可写 / node_modules 实体复制 / /tmp noexec / pnpm 权限 /
+#     默认工作区」五个坑在 compose 形态下不会回头；
+#   - mock 服务复用同一镜像的 Node 运行时，避免额外拉取 node 镜像。
+#
+# 首次运行前先构建实例镜像（或让 compose 自动构建）：
+#   docker buildx build --platform linux/arm64 \
+#     -f deploy/images/harness/Dockerfile -t yx-harness:m1 --load .
+#
+# 环境变量（都有安全的开发默认值）：
+#   YX_INSTANCE_PORT       实例发布到宿主机的端口，默认 3181（不碰 3180）
+#   YX_HARNESS_IMAGE       实例镜像，默认 yx-harness:m1
+#   YX_GATEWAY_VIRTUAL_KEY 实例使用的虚拟密钥，默认 dev-virtual-key（仅本地 mock）
+
+name: ${COMPOSE_PROJECT_NAME:-yx-m1-dev}
+
+services:
+  mock-llm:
+    image: ${YX_HARNESS_IMAGE:-yx-harness:m1}
+    build:
+      context: ../..
+      dockerfile: deploy/images/harness/Dockerfile
+      args:
+        DSH_VERSION: 0.2.3-alpha.3
+    entrypoint: ["node"]
+    command: ["/opt/harness/mocks/mock-llm.mjs", "8899"]
+    environment:
+      MOCK_LLM_HOST: 0.0.0.0
+      MOCK_LLM_PORT: "8899"
+    volumes:
+      - ../../docs/deploy/m1:/opt/harness/mocks:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8899/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  mock-study:
+    image: ${YX_HARNESS_IMAGE:-yx-harness:m1}
+    build:
+      context: ../..
+      dockerfile: deploy/images/harness/Dockerfile
+      args:
+        DSH_VERSION: 0.2.3-alpha.3
+    entrypoint: ["node"]
+    command: ["/opt/harness/mocks/mock-study-api.mjs", "8896"]
+    environment:
+      MOCK_STUDY_HOST: 0.0.0.0
+      MOCK_STUDY_PORT: "8896"
+    volumes:
+      - ../../docs/deploy/m1:/opt/harness/mocks:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8896/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  instance:
+    image: ${YX_HARNESS_IMAGE:-yx-harness:m1}
+    build:
+      context: ../..
+      dockerfile: deploy/images/harness/Dockerfile
+      args:
+        DSH_VERSION: 0.2.3-alpha.3
+    depends_on:
+      mock-llm:
+        condition: service_healthy
+      mock-study:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${YX_INSTANCE_PORT:-3181}:3180"
+    environment:
+      YX_GATEWAY_VIRTUAL_KEY: ${YX_GATEWAY_VIRTUAL_KEY:-dev-virtual-key}
+      # 文本网关基址不带 /v1（Anthropic SDK 自己追加 /v1/messages）
+      YX_GATEWAY_BASE_URL: http://mock-llm:8899
+      # 生图基址带 /v1（dsh-image-gen 追加 /images/generations）
+      YX_IMAGE_GATEWAY_BASE_URL: http://mock-llm:8899/v1
+      YX_STUDY_API_BASE: http://mock-study:8896
+      YX_WORKSPACE_DIR: /data/workspace
+      YX_DEFAULT_LOCALE: zh
+    volumes:
+      - instance-data:/data
+    read_only: true
+    tmpfs:
+      # /tmp 必须 noexec：镜像已用 NARB_DISABLE_NATIVE_CACHE=1 直接加载 native 模块
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    # 与镜像 HEALTHCHECK 相同的契约；首启要把 profile 复制到 /data（约 40 MB），
+    # 给足 start_period。
+    healthcheck:
+      test: ["CMD", "node", "/opt/harness/bin/healthcheck.mjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+
+volumes:
+  instance-data:

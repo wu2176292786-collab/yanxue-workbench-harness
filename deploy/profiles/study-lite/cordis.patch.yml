@@ -117,6 +117,10 @@
 - id: dsh-study-material-design
   config:
     studyApiBase: !!js "process.env.YX_STUDY_API_BASE || 'http://127.0.0.1:8896'"
+    # 插件默认把「当前项目」状态写到自身安装目录的上一级；镜像里 /opt 只读，
+    # 会让 /study/api/workspace 与 study_create_project 写状态时 500。
+    # 显式落到 DSH_HOME（镜像内 /data/dsh-home，可写）。
+    stateFile: !!js "process.env.YX_STUDY_STATE_FILE || ((process.env.DSH_HOME || ((process.env.HOME || '') + '/.dsh')) + '/study-workspace-state.json')"
 # 手册生成：镜像内固定路径；本机调试可用 YX_MANUAL_* 覆盖。
 # 镜像内 python 带 python-docx，hostRuntime 指向 /opt/harness/runtime（含 libreoffice-kit）。
 - id: dsh-study-manual

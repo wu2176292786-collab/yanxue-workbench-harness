@@ -1,0 +1,21 @@
+{
+  "phase": "recover",
+  "url": "http://127.0.0.1:3182/?token=[redacted]",
+  "steps": {
+    "loaded": true,
+    "htmlLang": "zh-CN",
+    "recentEntryFound": true,
+    "sessionRestored": true,
+    "deliveredStillVisible": true,
+    "projectStillVisible": true,
+    "reviewStillRecorded": true,
+    "ok": true
+  },
+  "consoleErrors": [],
+  "failedRequests": [],
+  "badResponses": [],
+  "screenshots": [
+    "/Users/wuliang/orca/workspaces/yanxue-workbench/m1-container/loadtest/e2e/screenshots/04-after-restart.png"
+  ],
+  "ok": true
+}

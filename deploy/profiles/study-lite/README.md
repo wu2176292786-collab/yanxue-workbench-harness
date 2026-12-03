@@ -28,6 +28,7 @@
 | `DSH_IMAGE_GEN_OPENAI_COMPAT_KEY` | 是 | `dsh-image-gen` 硬编码的密钥变量名；值同为虚拟密钥 |
 | `YX_STUDY_API_BASE` | 是 | 研学后端基址（契约 1 §4.4）。本机裸跑缺省回退 `http://127.0.0.1:8896` |
 | `YX_WORKSPACE_DIR` | 否 | 首启默认工作区的 Documents 基址；镜像内为 `/data/workspace`，本机回退 `$HOME/Documents` |
+| `YX_STUDY_STATE_FILE` | 否 | 研学「当前项目」状态文件；缺省为 `$DSH_HOME/study-workspace-state.json`（镜像内 `/data/dsh-home/…`）。不要指到只读的 `/opt`，否则 `/study/api/workspace` 会 500 |
 | `YX_MANUAL_PYTHON` | 否 | 手册生成用 Python 绝对路径（镜像内默认 `/opt/harness/.tools/office-venv/bin/python`） |
 | `YX_MANUAL_HOST_RUNTIME` | 否 | 含 `@deepseek-ai/libreoffice-kit` 的 runtime 目录（镜像内默认 `/opt/harness/runtime`） |
 | `YX_MANUAL_OUTPUT_DIR` | 否 | 手册输出目录（镜像内默认 `/data/manual`） |
