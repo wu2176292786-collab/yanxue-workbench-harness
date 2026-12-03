@@ -196,6 +196,8 @@
 .pj-confirm { padding: 2px 24px 22px; display: flex; flex-direction: column; gap: 18px }
 .pj-confirm-note { font-size: 13px; line-height: 21px; color: var(--sub) }
 .pj-confirm-actions { display: flex; justify-content: flex-end; gap: 8px }
+.mini-btn.pj-danger { color: #fff; background: var(--red); border-color: transparent; box-shadow: none }
+.mini-btn.pj-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 88%, #000); color: #fff }
 
 /* ---------- create modal ---------- */
 .pj-form { padding: 4px 24px 20px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; flex: 1; min-height: 0; scrollbar-width: thin }

@@ -292,3 +292,108 @@ cd plugins/study-material-design && node scripts/build-page-css.mjs && npm run b
   - `a6e5c11` feat(workspace): Mission Control 首页工作台 UI
   - 本次收尾提交：报告 + 状态/响应式/文案修正（见 `git log`）
 - 未纳入提交的既有改动：`deploy/profile/*`、`dsh-home/profiles/study/cordis.patch.yml`、`plugins/study-manual/*`、`plugins/study-material-design/cordis.patch.yml`、`shell.css.ts`、`shell.tsx` 等（任务开始前已存在）。
+
+---
+
+# 附录：增量 1（欢迎区插画替换）与增量 2（项目删除）
+
+- 任务：`task_fd3aaf0aafaf` / dispatch `ctx_91c80f510e22`
+- 分支：`task/workspace-v1`
+- 日期：2026-12-03
+
+## A1 欢迎区 3D 品牌插画
+
+### A1.1 素材与零成本裁切
+
+参考图 `docs/design-refs/workspace-v1/banner-target.png`（1860×845）。左 2/3 的 baked 标题「你好，开启新的研学工作…」不能入镜。
+
+- 裁切区域：`x 1080–1860, y 165–705`（780×540），只含右侧纸飞机、橙/深色环绕弧线、浅蓝波浪底与倒影。
+- 先用 `x=1040` 试裁，右缘残留标题句号的一个笔画，因此起点右移到 `1080`；终稿逐像素检查无文字残留。
+- 缩放为 566×392，四周加 20px 透明留白后输出 606×432 RGBA WebP（27.5 KB）。留白是为了让右缘的环绕弧线在羽化时不被削掉。
+- 未使用生图：本次没有任何 image-gen 调用，成本为 0。
+
+### A1.2 与欢迎区底色的融合
+
+直接裁切会留下可见的浅色矩形。处理步骤：
+
+1. **频率分离**：高斯模糊半径 28 提取低频背景，按饱和度/暗度生成蒙版，把低饱和背景统一到欢迎卡片的冷白色阶（约 `rgb(235,243,254) → rgb(238,243,251)`）；纸飞机、弧线、波浪保持原色。
+2. **边缘羽化**：20px 透明留白内侧再做 14px alpha 渐隐，矩形边界消失；右缘弧线因留白而完整。
+3. 页面侧只保留一层很淡的 `drop-shadow(0 14px 26px rgba(46,78,130,.10))`，让图形落在卡片上而不是“贴”在卡片上。
+4. 嵌入方式：`banner-asset.ts` 导出内联 `data:image/webp;base64`，dsh 插件 bundle 不需要额外的静态资源路由；`banner-plane.webp` 作为可复现的源文件一并保留。
+
+### A1.3 布局与响应式
+
+HTML 文字层未改：`h1` 仍是「你好，开启新的研学工作。」，副标题、`aria-labelledby` 原样保留；新插画是 `img alt="" aria-hidden="true"`，不参与读屏。
+
+| 视口 | 插画高度 | 定位 | 实测结果 |
+| --- | --- | --- | --- |
+| ≥1360（含 1920/1440） | 212px | `right:-8px; bottom:-34px` | 完整显示，底部倒影落在卡片下沿 |
+| ≤1360（1280） | 164px | `right:0; bottom:-6px` | h1 右缘 634px，插画左缘 666px，无重叠 |
+| ≤1024 | 152px | `right:-6px; bottom:-6px` | h1 右缘 628px，插画左缘 799px，无重叠 |
+| ≤860 | 136px，`opacity:.55` | `bottom:-4px` | 弱化退到文案之后，正文可读 |
+
+四档下 `document.documentElement.scrollWidth === innerWidth`，无横向溢出。1280 起 `h1` 为 28px，保证单行不与插画相撞。
+
+### A1.4 截图
+
+`shots/workspace-v1/`（`shots/` 在 `.gitignore` 中，不入库）：
+
+- `banner-before-1920x1080.png`（替换前 CSS 山景）
+- `workspace-1920x1080.png`、`banner-welcome-1920x1080.png`
+- `workspace-1440x900.png`、`banner-welcome-1440x900.png`
+- `workspace-1280x800-banner.png`、`banner-welcome-1280x800.png`
+- `workspace-1024x768-banner.png`、`banner-welcome-1024x768.png`
+
+## A2 项目空间删除项目
+
+### A2.1 审计结论
+
+删除入口原本已存在且可用，不是残缺占位：
+
+- 卡片右上角 `.pj-del` 垃圾桶，默认 `opacity:0`，`hover` / `focus-visible` 显现；卡片菜单里也有「删除项目」。
+- 点击后进入玻璃二次确认层（`Modal` + `.pj-confirm`），确认调用 `DELETE /api/projects/:id`，成功后本地过滤列表并 Toast。
+- 本次补的三处：确认文案的影响范围、确认按钮的危险态、删除后向服务端重新同步列表（`void load()`），避免本地状态与服务端短暂不一致。
+
+### A2.2 后端真实行为（文案依据）
+
+- `study-mock/server/src/app.ts`：`app.delete('/api/projects/:id')` → `projectStore.deleteProject(id)`，返回 `{ ok: true, deleted: id }`。
+- `projects/store.ts`：JSONL 追加 `{kind:'delete', projectId}`，`apply` 时移除项目记录与该项目全部物料行；PG 分支 `DELETE FROM projects` 由 `project_materials` 级联删除。
+- 不删除：已生成的图片素材、关联对话、任务记录。
+
+因此确认文案写为：
+
+> 确定要删除「{项目名}」吗？项目档案及其 {N} 行物料清单会被永久删除，且不可撤销。已生成的图片素材、关联对话和任务记录会保留；若只想收起项目，请使用「归档项目」。
+
+确认按钮改为 `.mini-btn.pj-danger`（红底白字），与滚动的普通次要按钮区分。
+
+### A2.3 实测（Playwright，3180 真实环境）
+
+1. 通过 API 建了一个一次性项目 `p_e4f2c38cf7db4301b9bd`（含 1 行物料），未触碰任何真实项目。
+2. 项目列表 hover → 垃圾桶显现；点击 → 玻璃确认层，文案含项目名、物料行数、保留范围。
+3. 确认删除 → 卡片消失，列表从 12 条变 11 条；`GET /api/projects/p_e4f2c38cf7db4301b9bd` 返回 404。
+4. 刷新页面 → 项目仍不存在，统计回到 11 / 11 / 0；服务端 `GET /api/projects` 返回 11 条且不含测试项目。
+
+截图：`projects-delete-hover-1920x1080.png`、`projects-delete-confirm-1920x1080.png`、`projects-delete-after-reload-1920x1080.png`。
+
+### A2.4 验证命令
+
+```bash
+cd plugins/study-material-design && npx tsc --noEmit      # clean
+cd plugins/study-material-design && npm run build         # ok（lib/client.js 1.25 MB）
+cd study-mock/server && node --test test/workspace.test.mjs  # 8/8 pass
+```
+
+### A2.5 3180 运行状态
+
+**本次未重启 3180**。进程 49965 启动于 07:30:46；插画与删除改动构建后，仅刷新浏览器即生效（`/plugins/...client.js?rev=...` 每次请求按当前文件返回）。刷新后欢迎区图片 `naturalWidth=606` 正常加载，控制台无报错。8896 业务后端全程未停。
+
+### A2.6 本次改动文件
+
+- `plugins/study-material-design/src/client/workspace/banner-asset.ts`（新增，内联 WebP）
+- `plugins/study-material-design/src/client/workspace/banner-plane.webp`（新增，源素材）
+- `plugins/study-material-design/src/client/workspace/WelcomeBanner.tsx`
+- `plugins/study-material-design/src/client/pages/styles/workspace.css`
+- `plugins/study-material-design/src/client/page-css.ts`（由 `scripts/build-page-css.mjs` 重新生成）
+- `plugins/study-material-design/src/client/pages/Projects.tsx`
+- `plugins/study-material-design/src/client/pages/styles/page-projects.css`
+- `WORKSPACE-V1-REPORT.md`（本附录）

@@ -195,10 +195,10 @@
 }
 .ws-welcome p { margin: 10px 0 0; font-size: 14.5px; color: var(--ws-sub); letter-spacing: -.1px; }
 .ws-welcome-art {
-  position: absolute; right: -6px; top: -4px; width: min(56%, 540px); height: 196px;
-  pointer-events: none; opacity: .95;
-  -webkit-mask-image: linear-gradient(to left, #000 62%, transparent 100%);
-  mask-image: linear-gradient(to left, #000 62%, transparent 100%);
+  position: absolute; right: -8px; bottom: -34px;
+  height: 212px; width: auto; max-width: none;
+  pointer-events: none; user-select: none;
+  filter: drop-shadow(0 14px 26px rgba(46, 78, 130, .10));
 }
 
 /* ---------------- overview cards ---------------- */
@@ -514,6 +514,8 @@
   .ws-proj-meta .ws-chip, .ws-members, .ws-progress-track { display: none; }
   .ws-quick { padding: 12px 6px 10px; }
   .ws-quick-art { width: 44px; height: 44px; }
+  .ws-welcome h1 { font-size: 28px; }
+  .ws-welcome-art { height: 164px; right: 0; bottom: -6px; }
 }
 @media (max-width: 1240px) {
   .ws-grid { grid-template-columns: minmax(0, 1fr); }
@@ -525,7 +527,7 @@
   .ws-top { margin: 0 -18px; padding: 11px 18px; }
   .ws-welcome { min-height: 148px; }
   .ws-welcome h1 { font-size: 28px; }
-  .ws-welcome-art { width: 52%; }
+  .ws-welcome-art { height: 152px; width: auto; right: -6px; bottom: -6px; }
   .ws-ov-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ws-quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ws-search { flex: 1; }
@@ -537,7 +539,7 @@
   .ws-side > .ws-cal { grid-column: auto; }
   .ws-account-text { display: none; }
   .ws-section-head { flex-wrap: wrap; }
-  .ws-welcome-art { opacity: .5; }
+  .ws-welcome-art { opacity: .55; height: 136px; bottom: -4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ws-ov-card, .ws-quick, .ws-proj, .ws-btn, .ws-progress-fill { transition: none; }

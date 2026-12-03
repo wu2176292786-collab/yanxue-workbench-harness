@@ -272,6 +272,7 @@ function ProjectDashboard() {
       setProjects((list) => (list ? list.filter((p) => p.projectId !== deleteTarget.projectId) : list));
       toast(`已删除「${deleteTarget.name}」`);
       setDeleteTarget(null);
+      void load();
     } catch (err) {
       toast(errText(err), { tone: 'error' });
     } finally {
@@ -433,14 +434,14 @@ function ProjectDashboard() {
         {deleteTarget && (
           <div className="pj-confirm">
             <p className="pj-confirm-note">
-              确定要删除「{deleteTarget.name}」吗？项目及其 {deleteTarget.materialCounts.total} 行物料清单会被永久删除。
-              此操作不可撤销——若只想收进归档，请使用「归档项目」。
+              确定要删除「{deleteTarget.name}」吗？项目档案及其 {deleteTarget.materialCounts.total} 行物料清单会被永久删除，且不可撤销。
+              已生成的图片素材、关联对话和任务记录会保留；若只想收起项目，请使用「归档项目」。
             </p>
             <div className="pj-confirm-actions">
               <button type="button" className="mini-btn" onClick={() => setDeleteTarget(null)} disabled={deleting}>
                 取消
               </button>
-              <button type="button" className="mini-btn" onClick={() => void confirmDelete()} disabled={deleting}>
+              <button type="button" className="mini-btn pj-danger" onClick={() => void confirmDelete()} disabled={deleting}>
                 {deleting && <Loader2 size={14} className="pj-spin" aria-hidden />}
                 确认删除
               </button>
