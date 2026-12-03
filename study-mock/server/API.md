@@ -28,7 +28,7 @@
 
 ### `GET /api/materials`
 
-物料 ID 闭集（海报、条幅、背景板、手举牌、胸牌、证书、手册、行程单、手牌、易拉宝、朋友圈图、邀请函等），每项含 `id`、`name`、`aspectLabel`、`physicalMm`、`bleedMm`、`safeZone`、`negativeSpaceHint`。前端与 Agent 推荐物料时必须使用这里的 id。
+物料 ID 闭集（海报、条幅、背景板、队旗、手举牌、胸牌、手册、证书、分队手环、奖状、桌牌、行程单、任务卡、易拉宝、朋友圈图等），每项含 `id`、`name`、`aspectLabel`、`physicalMm`、`bleedMm`、`safeZone`、`negativeSpaceHint`。前端与 Agent 推荐物料时必须使用这里的 id。**邀请函（`invitation`）已由「分队手环」（`wristband`）替换**，`CORE_MATERIAL_IDS` 是面向运营人员的 15 类闭集。
 
 ### 认证
 

@@ -50,7 +50,7 @@ export function useWorkspace(): { ws: Workspace | null; error: string; reload: (
 
 const SIZE_LABEL: Record<string, string> = {
   poster: '3:4 竖版', banner: '600 × 70 cm', backdrop: '6 × 3 m', flag: '90 × 60 cm', badge: '80 × 120 mm', certificate: 'A4 横版',
-  handbook: 'A5 封面', itinerary: 'A4 竖版', sign: '手举牌', rollup: '80 × 200 cm', social: '朋友圈 3:4', invitation: '邀请函',
+  handbook: 'A5 封面', itinerary: 'A4 竖版', sign: '手举牌', rollup: '80 × 200 cm', social: '朋友圈 3:4', wristband: '202 × 25 mm',
 }
 
 export function materialRows(ws: Workspace) {

@@ -67,7 +67,7 @@ test('templates: seeds are injected idempotently and readable anonymously', asyn
   const first = await app.inject({ method: 'GET', url: '/api/templates' });
   assert.equal(first.statusCode, 200);
   const body = first.json();
-  assert.equal(body.total, 12);
+  assert.equal(body.total, 13);
   assert.ok(body.templates.every((t) => t.origin === 'seed'));
   assert.equal(body.templates[0].schemaVersion, 1);
   assert.ok(body.templates.every((t) => t.userId === null));
@@ -79,7 +79,7 @@ test('templates: seeds are injected idempotently and readable anonymously', asyn
   assert.equal(again, lineCount, 're-running init must not append duplicate seed lines');
 
   const after = await app.inject({ method: 'GET', url: '/api/templates' });
-  assert.equal(after.json().total, 12);
+  assert.equal(after.json().total, 13);
   await app.close();
 });
 
@@ -189,15 +189,15 @@ test('templates: ownership isolation — own visible, others 404, seeds public',
 
   const aliceList = await app.inject({ method: 'GET', url: '/api/templates', headers: authHeaders(alice) });
   assert.ok(aliceList.json().templates.some((t) => t.id === id), 'owner sees own template');
-  assert.equal(aliceList.json().total, 13, 'owner sees 12 seeds + own');
+  assert.equal(aliceList.json().total, 14, 'owner sees 13 seeds + own');
 
   const bobList = await app.inject({ method: 'GET', url: '/api/templates', headers: authHeaders(bob) });
   assert.ok(!bobList.json().templates.some((t) => t.id === id), 'other user must not see it');
-  assert.equal(bobList.json().total, 12);
+  assert.equal(bobList.json().total, 13);
 
   const anonList = await app.inject({ method: 'GET', url: '/api/templates' });
   assert.ok(!anonList.json().templates.some((t) => t.id === id), 'anonymous must not see user templates');
-  assert.equal(anonList.json().total, 12);
+  assert.equal(anonList.json().total, 13);
 
   const bobGet = await app.inject({ method: 'GET', url: `/api/templates/${id}`, headers: authHeaders(bob) });
   assert.equal(bobGet.statusCode, 404);
@@ -283,7 +283,7 @@ test('templates: every seed fill targets a channel-reachable aspect and states t
   const alice = await loginUser(app, '13800000033', '庚');
   const headers = authHeaders(alice);
   const list = await app.inject({ method: 'GET', url: '/api/templates?origin=seed' });
-  assert.equal(list.json().total, 12);
+  assert.equal(list.json().total, 13);
 
   // The deployed openai-compat channel has an empty openaiCompatSizes table, so
   // dsh-image-gen falls back to LEGACY_OPENAI_TABLE: 1:1, 3:2, 2:3 only.
@@ -301,6 +301,7 @@ test('templates: every seed fill targets a channel-reachable aspect and states t
     'tpl_seed_wetland-banner': '3:2',
     'tpl_seed_robot-flag': '3:2',
     'tpl_seed_farm-badge': '2:3',
+    'tpl_seed_team-wristband': '3:2',
   };
 
   for (const template of list.json().templates) {

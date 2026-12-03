@@ -60,7 +60,7 @@ export type ShapeKind = 'portrait' | 'wide' | 'ultrawide' | 'flag' | 'badge' | '
 
 const SHAPE: Record<string, ShapeKind> = {
   poster: 'portrait', banner: 'ultrawide', backdrop: 'wide', flag: 'flag', badge: 'badge', handbook: 'book',
-  certificate: 'document', itinerary: 'document', sign: 'sign',
+  certificate: 'document', itinerary: 'document', sign: 'sign', wristband: 'wide', rollup: 'portrait',
 }
 
 export function shapeKind(materialId: string): ShapeKind {
@@ -73,6 +73,7 @@ export interface MaterialInfo { id: string; name: string; aspectLabel: string | 
 export const MATERIAL_ALIASES: Record<string, string[]> = {
   banner: ['条幅', '横幅'], poster: ['海报'], backdrop: ['背景板'], flag: ['队旗', '营旗'], badge: ['胸牌', '工作证'],
   handbook: ['手册'], certificate: ['证书'], itinerary: ['行程单'], sign: ['手举牌'],
+  wristband: ['手环', '腕带', '硅胶手环', '织唛手环', '手带'],
 }
 
 export function specLabel(m: MaterialInfo | undefined): string {

@@ -8,12 +8,12 @@
  * be ignored by the model, so extraction results are additionally checked for
  * verbatim-ish provenance of the highest-value fields.
  */
-import { MATERIALS } from '../materials.ts';
+import { CORE_MATERIAL_IDS, MATERIALS } from '../materials.ts';
 import { callTextLlm, salvageJson, textLlmConfigured, TextLlmError } from './llm.ts';
 
 export { textLlmConfigured, TextLlmError };
 
-const MATERIAL_IDS = Object.keys(MATERIALS).filter((id) => id !== 'more');
+const MATERIAL_IDS = CORE_MATERIAL_IDS;
 
 const PARSE_SYSTEM = `你是研学活动策划方案的信息提取助手。用户会给你一份研学活动方案全文，你要提取结构化信息。
 

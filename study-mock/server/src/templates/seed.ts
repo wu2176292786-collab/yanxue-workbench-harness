@@ -11,7 +11,7 @@
  * id is left untouched (ids are server-allocated, so this is only defence in
  * depth against restored backups).
  */
-import { MATERIALS, type MaterialId } from '../materials.ts';
+import type { MaterialId } from '../materials.ts';
 import { TEMPLATE_SCHEMA_VERSION, type TemplateRecord, type TemplateTextSlot } from './model.ts';
 
 /** Fixed timestamp: seeds must be byte-identical across boots so upserts no-op. */
@@ -172,6 +172,19 @@ const SEED_SPECS: SeedSpec[] = [
     ],
   },
   {
+    id: 'tpl_seed_team-wristband',
+    title: '赤焰小队手环',
+    materialId: 'wristband',
+    theme: '冬夏令营',
+    style: '多巴胺几何',
+    notes: '手环是展开的 202×25mm 长条：队名与口号集中在中部，左右两端各留净色区给搭接/扣件；用高饱和分队色和大字，避免细线和小字。',
+    slots: [
+      slot('team_name', '队名', '赤焰小队', 10),
+      slot('slogan', '口号', '向野而生', 16),
+      slot('date', '日期', '', 20),
+    ],
+  },
+  {
     id: 'tpl_seed_farm-badge',
     title: '小小农场主',
     materialId: 'badge',
@@ -187,14 +200,15 @@ const SEED_SPECS: SeedSpec[] = [
 ];
 
 function buildSeed(spec: SeedSpec): TemplateRecord {
-  const material = MATERIALS[spec.materialId];
   return {
     id: spec.id,
     title: spec.title,
     materialId: spec.materialId,
     theme: spec.theme,
     style: spec.style,
-    compositionNotes: `${material.negativeSpaceHint}。${spec.notes}`,
+    // Keep the user-facing 构图约束 Chinese-only: buildPromptPackage already
+    // appends the material's English negative-space hint as a separate 留白要求.
+    compositionNotes: spec.notes,
     textSlots: spec.slots,
     origin: 'seed',
     schemaVersion: TEMPLATE_SCHEMA_VERSION,

@@ -26,7 +26,6 @@ export type MaterialId =
   | 'checkin'
   | 'rollup'
   | 'social'
-  | 'invitation'
   | 'brochure'
   | 'course-card'
   | 'wechat-cover'
@@ -81,7 +80,8 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
     id: 'banner',
     name: '研学条幅',
     physicalMm: { width: 4000, height: 1000 },
-    bleedMm: 3,
+    // 布类条幅需要折边 + 打扣，四周留 30mm 工艺余量（不是小胶印的 3mm 出血）。
+    bleedMm: 30,
     safeZone: { x: 0.12, y: 0.18, width: 0.76, height: 0.64 },
     negativeSpaceHint: 'center band must be visually calm for one large slogan line; keep energy at the two ends',
     aspectLabel: '4:1',
@@ -101,7 +101,8 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
     id: 'backdrop',
     name: '活动背景板',
     physicalMm: { width: 6000, height: 3000 },
-    bleedMm: 3,
+    // 大型喷绘/桁架画面：四周各留 10cm，包住桁架与包边。
+    bleedMm: 100,
     safeZone: { x: 0.1, y: 0.12, width: 0.8, height: 0.66 },
     negativeSpaceHint: 'center-upper area calm for event title; bottom third calm (people stand in front of it)',
     aspectLabel: '2:1',
@@ -111,7 +112,8 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
     id: 'flag',
     name: '队旗/营旗',
     physicalMm: { width: 1500, height: 1000 },
-    bleedMm: 3,
+    // 旗帜包边/缝份，四周留 15mm。
+    bleedMm: 15,
     safeZone: { x: 0.18, y: 0.22, width: 0.64, height: 0.56 },
     negativeSpaceHint: 'center emblem area calm; left edge near the pole sleeve must stay simple',
     aspectLabel: '3:2',
@@ -140,7 +142,8 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
   handbook: {
     id: 'handbook',
     name: '研学手册',
-    physicalMm: { width: 210, height: 297 },
+    // 研学手册以 A5 竖版最常用；内容多的机构版可另开 A4。
+    physicalMm: { width: 148, height: 210 },
     bleedMm: 3,
     safeZone: { x: 0.1, y: 0.1, width: 0.8, height: 0.75 },
     negativeSpaceHint: 'upper half calm for cover title, bottom strip for org line',
@@ -162,10 +165,11 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
     name: '分队手环',
     physicalMm: { width: 202, height: 25 },
     bleedMm: 2,
+    // 展开长条：中部 40% 放队名/口号，两端各留 20% 净色区给搭接/扣件。
     safeZone: { x: 0.3, y: 0.1, width: 0.4, height: 0.8 },
-    negativeSpaceHint: 'central band calm for team name, motifs concentrated at the two ends',
+    negativeSpaceHint: 'central band calm for team name and slogan; keep both ends clean for the clasp/overlap',
     aspectLabel: '8:1',
-    hasTemplate: false,
+    hasTemplate: true,
   },
   award: {
     id: 'award',
@@ -211,9 +215,10 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
     id: 'rollup',
     name: '易拉宝',
     physicalMm: { width: 800, height: 2000 },
-    bleedMm: 3,
+    // 易拉宝 10mm 出血；上下还需额外留卷入/夹头余量，见 negativeSpaceHint。
+    bleedMm: 10,
     safeZone: { x: 0.08, y: 0.05, width: 0.84, height: 0.85 },
-    negativeSpaceHint: 'top quarter calm for headline; bottom 15cm hidden by the base so keep it simple',
+    negativeSpaceHint: 'top quarter calm for headline; leave 3-5cm clear at the top and bottom for the rail, and the lowest 15cm is hidden by the base',
     aspectLabel: '2:5',
     hasTemplate: false,
   },
@@ -225,16 +230,6 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
     safeZone: { x: 0.08, y: 0.06, width: 0.84, height: 0.82 },
     negativeSpaceHint: 'digital-only material; upper area calm for title, bottom calm for QR/org',
     aspectLabel: '9:16',
-    hasTemplate: false,
-  },
-  invitation: {
-    id: 'invitation',
-    name: '活动邀请函',
-    physicalMm: { width: 210, height: 148 },
-    bleedMm: 3,
-    safeZone: { x: 0.08, y: 0.1, width: 0.84, height: 0.8 },
-    negativeSpaceHint: 'upper area calm for the greeting line; bottom band calm for time and venue',
-    aspectLabel: '1.414:1',
     hasTemplate: false,
   },
   brochure: {
@@ -340,6 +335,29 @@ export const MATERIALS: Record<MaterialId, MaterialSpec> = {
 };
 
 export const MATERIAL_IDS: readonly MaterialId[] = Object.keys(MATERIALS) as MaterialId[];
+
+/**
+ * The 15 materials the product UI and the plan-suggestion prompt expose.
+ * The catalogue keeps extra ids for legacy/user data, but the Agent should
+ * only recommend this closed set (邀请函 has been replaced by 分队手环).
+ */
+export const CORE_MATERIAL_IDS: readonly MaterialId[] = [
+  'banner',
+  'poster',
+  'backdrop',
+  'flag',
+  'sign',
+  'badge',
+  'handbook',
+  'certificate',
+  'wristband',
+  'award',
+  'tent-card',
+  'itinerary',
+  'checkin',
+  'rollup',
+  'social',
+];
 
 export const MM_PER_INCH = 25.4;
 /** DPI used for the AI-generated background bitmap. */

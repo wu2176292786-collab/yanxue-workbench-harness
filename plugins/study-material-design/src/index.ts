@@ -12,7 +12,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
 import { zstdDecompressSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
@@ -447,6 +447,24 @@ export function apply(ctx: Context, config: Config): void {
     handler: async (req: IncomingMessage, res: ServerResponse) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
       try {
+        // 模板中心灵感参考图（P14）：直接读仓库根目录 template-refs/，不经过数据后端。
+        if (url.pathname.startsWith('/study/template-refs/')) {
+          const rel = decodeURIComponent(url.pathname.slice('/study/template-refs/'.length))
+          const roots = [join(here, '..', '..', '..', 'template-refs'), join(process.cwd(), 'template-refs')]
+          const root = roots.find((dir) => existsSync(dir))
+          const mediaTypes: Record<string, string> = {
+            '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+          }
+          const ext = rel.includes('.') ? rel.slice(rel.lastIndexOf('.')).toLowerCase() : ''
+          const file = root ? resolve(root, rel) : ''
+          if (!root || !file.startsWith(resolve(root) + sep) || !mediaTypes[ext] || !existsSync(file) || !statSync(file).isFile()) {
+            json(res, 404, { error: 'not_found', message: '参考图不存在' })
+            return
+          }
+          res.writeHead(200, { 'content-type': mediaTypes[ext], 'cache-control': 'public, max-age=86400' })
+          res.end(readFileSync(file))
+          return
+        }
         if (url.pathname.startsWith('/study/files/api/files/')) {
           const upstream = await api.file(url.pathname.slice('/study/files'.length))
           res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'private, max-age=300' })

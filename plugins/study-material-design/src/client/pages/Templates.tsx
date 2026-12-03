@@ -6,6 +6,7 @@ import {
   type TemplateRecord,
 } from './api-templates.ts';
 import { getMaterial, materialAspect, type MaterialId } from './materials.ts';
+import { inspirationFor } from './templateRefs.ts';
 import { toast } from './kit.tsx';
 
 type OriginFilter = 'all' | 'seed' | 'user';
@@ -272,7 +273,9 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
         </div>
       ) : visible.length ? (
         <div className="tp-grid">
-          {visible.map((t) => (
+          {visible.map((t) => {
+            const refs = inspirationFor(t.materialId);
+            return (
             <button
               key={t.id}
               type="button"
@@ -281,10 +284,20 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
               aria-label={`使用模板：${t.title}（${materialName(t.materialId)} · ${t.theme} · ${t.style}）`}
             >
               <span className="tp-thumb">
-                <span className={`tp-art ${toneOf(t.theme || t.id)}`}>
-                  <ArtTile template={t} />
+                <span className={`tp-art ${refs.length ? '' : toneOf(t.theme || t.id)}`}>
+                  {refs.length ? (
+                    <img
+                      className="tp-art-img"
+                      src={refs[0]}
+                      alt={`${materialName(t.materialId)} 设计参考`}
+                      loading="lazy"
+                    />
+                  ) : (
+                    <ArtTile template={t} />
+                  )}
                 </span>
                 <span className={`tp-origin ${t.origin}`}>{originLabel(t.origin)}</span>
+                {refs.length > 0 && <span className="tp-ref-badge">灵感参考</span>}
               </span>
               <span className="tp-card-body">
                 <span className="tp-card-title">{t.title}</span>
@@ -299,7 +312,8 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
                 </span>
               </span>
             </button>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <div className="tp-state">
@@ -348,6 +362,21 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
                 <b>构图约束</b>
                 <p>{active.compositionNotes}</p>
               </div>
+            )}
+
+            {inspirationFor(active.materialId).length > 0 && (
+              <section className="tp-inspiration">
+                <b>
+                  灵感参考 <em>仅作设计参考，成品由 AI 重新生成</em>
+                </b>
+                <div className="tp-insp-grid">
+                  {inspirationFor(active.materialId).map((src, i) => (
+                    <a key={src} href={src} target="_blank" rel="noreferrer" title="查看原图">
+                      <img src={src} alt={`${materialName(active.materialId)} 灵感参考 ${i + 1}`} loading="lazy" />
+                    </a>
+                  ))}
+                </div>
+              </section>
             )}
 
             <form

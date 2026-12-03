@@ -15,7 +15,6 @@ export type MaterialId =
   | 'checkin'
   | 'rollup'
   | 'social'
-  | 'invitation'
   | 'brochure'
   | 'course-card'
   | 'wechat-cover'
@@ -53,7 +52,7 @@ export const materialAspect: Record<MaterialId, [number, number]> = {
   flag: [1500, 1000],
   sign: [400, 300],
   badge: [90, 120],
-  handbook: [210, 297],
+  handbook: [148, 210],
   more: [210, 297],
   certificate: [297, 210],
   wristband: [202, 25],
@@ -63,7 +62,6 @@ export const materialAspect: Record<MaterialId, [number, number]> = {
   checkin: [100, 140],
   rollup: [800, 2000],
   social: [91.4, 162.6],
-  invitation: [210, 148],
   brochure: [210, 297],
   'course-card': [105, 148],
   'wechat-cover': [235, 100],
@@ -119,8 +117,8 @@ export const materials: Material[] = [
     desc: '行前须知、任务记录',
   },
   {
-    id: 'invitation', name: '活动邀请函', short: '邀请函', featured: false, accent: '#C8362B',
-    sizes: ['A5 横版'], prompt: '设计一张研学活动邀请函，活动：', desc: '致家长与嘉宾的正式邀请',
+    id: 'wristband', name: '分队手环', short: '手环', featured: false, accent: '#12B5A5',
+    sizes: ['202 × 25mm 硅胶'], prompt: '设计一条研学分队手环的展开图案，小队主题：', desc: '小队分组、营地识别',
   },
   {
     id: 'brochure', name: '招生简章', short: '简章', featured: false, accent: '#2F62DE',
@@ -168,10 +166,6 @@ export const materials: Material[] = [
   {
     id: 'certificate', name: '研学证书', short: '证书', featured: false, accent: '#C8362B',
     sizes: ['A4 横版'], prompt: '设计一张研学结业证书，活动：', desc: '结业认证、荣誉证明',
-  },
-  {
-    id: 'wristband', name: '分队手环', short: '手环', featured: false, accent: '#12B5A5',
-    sizes: ['202 × 25mm'], prompt: '设计一条研学分队手环的展开图案，小队主题：', desc: '小队分组、营地识别',
   },
   {
     id: 'award', name: '结营奖状', short: '奖状', featured: false, accent: '#8FB4E8',
