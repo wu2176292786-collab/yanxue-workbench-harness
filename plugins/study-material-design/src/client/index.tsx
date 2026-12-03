@@ -6,6 +6,8 @@ import { ComingSoon, NAV, PlanPage, StudySidebar, StudyTopBar, StudyWorkspace, T
 import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
 import { PAGE_CSS } from './page-css.ts'
 import { StudyAssetsPage, StudyProjectsPage, StudyTemplatesPage } from './pages/index.tsx'
+import { StudyTeamPage } from './collab/TeamPage.tsx'
+import { StudyOrgPage } from './collab/OrgPage.tsx'
 import { currentStudySession, rememberStudySession } from './session-focus.ts'
 
 const NS = 'studyMaterialDesign'
@@ -185,10 +187,13 @@ export function apply(ctx: Context): void {
     inject: () => ({ select, onHandoff: injectPrompt }),
   }, StudyTemplatesPage))
   page('study-assets', StudyAssetsPage)
+  // P15 团队协作 / 企业空间：真实页面替换 ComingSoon 占位。
+  page('study-team', StudyTeamPage)
+  page('study-org', StudyOrgPage)
   page('study-plan', PlanPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
   page('study-tools', ToolsPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
   for (const item of NAV) {
-    if (item.id && !['study-dashboard', 'study-projects', 'study-templates', 'study-assets'].includes(item.id)) {
+    if (item.id && !['study-dashboard', 'study-projects', 'study-templates', 'study-assets', 'study-team', 'study-org'].includes(item.id)) {
       page(item.id, (props: { select: (id: string | null) => void }) => ComingSoon({ title: item.label, select: props.select }))
     }
   }
