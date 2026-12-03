@@ -3,6 +3,7 @@
 > 日期：2026-12-03｜分支：`task/m3-spawner`（基于 `main`）｜工作目录：`services/spawner/`
 > 范围：只做 TASK-3.1 与 TASK-3.2；TASK-3.3–3.6 仅留接缝，未实现。
 > 约束遵守：未改 `upstream/`；未调用任何真实付费 API；未触碰 3180/8896；未改 M2 的 `src/gateway/`。
+> 提交：`8bdfc0c`（主体）、`324a035`（注册 IP 限流补强）。
 
 ---
 
