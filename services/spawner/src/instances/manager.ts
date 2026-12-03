@@ -393,6 +393,56 @@ export class InstanceManager {
     });
   }
 
+  /**
+   * TASK-3.6：删除用户前的数据处置。销毁实例、删除全部数据卷、吊销虚拟密钥，
+   * 并用运行时的真实状态复核；任何一步没完成都抛错，调用方不得继续删用户。
+   */
+  async deleteUserData(userId: string): Promise<{
+    instanceDestroyed: boolean;
+    volumeRemoved: boolean;
+    keyRevoked: boolean;
+    keyId: string | null;
+  }> {
+    const rows = await this.repo.listByUser(userId, 100);
+    const keyId = rows.find((row) => row.gateway_key_id)?.gateway_key_id ?? null;
+    const live = rows.find((row) => row.status !== "destroyed");
+    let instanceDestroyed = false;
+    if (live) {
+      instanceDestroyed = await this.destroyInstance(userId);
+      const stillLive = await this.repo.findLatestByUser(userId);
+      if (stillLive) {
+        throw new AppError("service_unavailable", {
+          message: "实例还没有完全销毁，请稍后重试。",
+        });
+      }
+    }
+
+    // 包括历史 destroyed 行遗留的卷名；以运行时实际状态为准。
+    for (const row of rows) {
+      if (!row.volume_name) continue;
+      if (await this.runtime.volumeExists(row.volume_name)) {
+        await this.runtime.removeVolume(row.volume_name);
+      }
+      if (await this.runtime.volumeExists(row.volume_name)) {
+        throw new AppError("service_unavailable", {
+          message: "数据卷还没有删除完成，请稍后重试。",
+        });
+      }
+    }
+
+    try {
+      // 真实实现按 alias 吊销，keyId 只用于 mock 精确定位；都为 null 时 mock 会吊销该用户全部密钥。
+      await this.keys.revoke(userId, keyId);
+    } catch (error) {
+      this.logger(`吊销用户 ${userId} 虚拟密钥失败：${safeErrorText(error)}`);
+      throw new AppError("service_unavailable", {
+        message: "密钥吊销没有完成，请稍后重试。",
+      });
+    }
+
+    return { instanceDestroyed, volumeRemoved: true, keyRevoked: true, keyId };
+  }
+
   // ── 闲置回收 / 统计 ─────────────────────────────────────────────
 
   /** 停止闲置实例；返回本次停止的数量。测试可直接注入 now。 */

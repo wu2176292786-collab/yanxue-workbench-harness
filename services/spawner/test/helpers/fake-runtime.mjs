@@ -105,6 +105,10 @@ export class FakeRuntime {
     this.volumes.add(name);
   }
 
+  async volumeExists(name) {
+    return this.volumes.has(name);
+  }
+
   async removeVolume(name) {
     this.volumes.delete(name);
     this.removedVolumes.push(name);

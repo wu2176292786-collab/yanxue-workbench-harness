@@ -30,6 +30,14 @@ import { AuthService } from "../auth/service.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { InstanceManager } from "../instances/manager.ts";
 import type { InstanceProxy } from "../proxy/instance-proxy.ts";
+import type { AdminService } from "../admin/service.ts";
+import {
+  adminFlash,
+  renderAccountDeletedPage,
+  renderAdminForbidden,
+  renderAdminPage,
+  renderDeleteConfirmPage,
+} from "./admin-pages.ts";
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
   applySecurityHeaders,
@@ -56,6 +64,8 @@ export interface AppDeps {
   instances?: InstanceManager | null;
   /** TASK-3.4：实例子域名反向代理；可不注入（纯 Spawner 路由）。 */
   proxy?: InstanceProxy | null;
+  /** TASK-3.5/3.6：管理台与用户数据删除；认证相关单测可不注入。 */
+  admin?: AdminService | null;
 }
 
 export interface SpawnerApp {
@@ -63,6 +73,7 @@ export interface SpawnerApp {
   auth: AuthService;
   instances: InstanceManager | null;
   proxy: InstanceProxy | null;
+  admin: AdminService | null;
   close(): Promise<void>;
 }
 
@@ -72,6 +83,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const { config, pool } = deps;
   const instances = deps.instances ?? null;
   const proxy = deps.proxy ?? null;
+  const admin = deps.admin ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const routes = new Map<string, Handler>();
 
@@ -125,6 +137,23 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return { "retry-after": String(Math.max(1, Math.ceil(seconds))) };
     }
     return {};
+  }
+
+  function requireAdmin(): AdminService {
+    if (!admin) {
+      throw new AppError("service_unavailable", { message: "管理台尚未启用，请检查部署配置。" });
+    }
+    return admin;
+  }
+
+  function sendAdminHtml(res: ServerResponse, status: number, html: string, extra: Record<string, string> = {}): void {
+    sendHtml(res, status, html, { "cache-control": "no-store", ...extra });
+  }
+
+  async function adminUser(req: IncomingMessage): Promise<SessionUser> {
+    const user = await requireUser(req);
+    if (user.role !== "admin") throw new AppError("forbidden");
+    return user;
   }
 
   async function requireUser(req: IncomingMessage): Promise<SessionUser> {
@@ -335,6 +364,114 @@ export function createApp(deps: AppDeps): SpawnerApp {
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
 
+  // ---- 管理台 / 账号删除（TASK-3.5 / 3.6） ----
+  async function handleAdmin(req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<boolean> {
+    if (path !== "/admin" && !path.startsWith("/admin/") && path !== "/account/delete") return false;
+    const method = req.method ?? "GET";
+
+    if (path === "/admin" && method === "GET") {
+      const user = await adminUser(req);
+      const service = requireAdmin();
+      const [users, summary] = await Promise.all([service.listUsers(200), service.summary()]);
+      const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
+      sendAdminHtml(res, 200, renderAdminPage({ users, ...summary, flash }));
+      return true;
+    }
+
+    if (path === "/admin/invites" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requireAdmin();
+      const form = await readForm(req, config.bodyLimitBytes);
+      const rawUses = (form.get("maxUses") ?? "").trim();
+      const rawDays = (form.get("expiresDays") ?? "").trim();
+      try {
+        const invite = await service.createInvite(
+          user,
+          {
+            note: form.get("note") ?? null,
+            maxUses: rawUses === "" ? 1 : Number(rawUses),
+            expiresDays: rawDays === "" ? 7 : Number(rawDays),
+          },
+          requestContext(req, config).ip,
+        );
+        const [users, summary] = await Promise.all([service.listUsers(200), service.summary()]);
+        sendAdminHtml(res, 200, renderAdminPage({ users, ...summary, invite, flash: adminFlash("invite") }));
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    const confirmMatch = /^\/admin\/users\/([A-Za-z0-9_-]+)\/delete$/.exec(path);
+    if (confirmMatch && method === "GET") {
+      await adminUser(req);
+      const service = requireAdmin();
+      const target = await service.getUser(confirmMatch[1]!);
+      if (!target) {
+        sendAdminHtml(res, 404, renderSimplePage("账号不存在", "这个账号已经不存在或已被删除。"));
+      } else if (target.role === "admin") {
+        sendAdminHtml(res, 403, renderAdminForbidden());
+      } else {
+        sendAdminHtml(res, 200, renderDeleteConfirmPage({
+          target: { id: target.id, username: target.username, displayName: target.displayName },
+          self: false,
+        }));
+      }
+      return true;
+    }
+
+    const actionMatch = /^\/admin\/users\/([A-Za-z0-9_-]+)\/(disable|enable|delete)$/.exec(path);
+    if (actionMatch && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requireAdmin();
+      const [, targetId, action] = actionMatch;
+      try {
+        if (action === "delete") {
+          await service.deleteUser(user, targetId!, "admin", requestContext(req, config).ip);
+          redirect(res, "/admin?ok=deleted");
+        } else {
+          await service.setDisabled(user, targetId!, action === "disable", requestContext(req, config).ip);
+          redirect(res, `/admin?ok=${action === "disable" ? "disabled" : "enabled"}`);
+        }
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    if (path === "/account/delete" && method === "GET") {
+      const user = await requireUser(req);
+      sendAdminHtml(res, 200, renderDeleteConfirmPage({
+        target: { id: user.userId, username: user.username, displayName: user.displayName },
+        self: true,
+      }));
+      return true;
+    }
+
+    if (path === "/account/delete" && method === "POST") {
+      const user = await requireUser(req);
+      assertSameOrigin(req, config);
+      const service = requireAdmin();
+      try {
+        await service.deleteUser(user, user.userId, "self", requestContext(req, config).ip);
+        sendAdminHtml(res, 200, renderAccountDeletedPage(), { "set-cookie": clearSessionCookie(config) });
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        sendAdminHtml(res, code === "forbidden" ? 403 : 503, renderSimplePage(
+          "删除没有完成",
+          "数据仍保留在系统中，请稍后重试或联系管理员。",
+        ));
+      }
+      return true;
+    }
+
+    return false;
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://local");
     const path = url.pathname;
@@ -344,6 +481,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
         await proxy.handleHttp(req, res);
         return;
       }
+      if (await handleAdmin(req, res, path, url)) return;
       const handler = routes.get(`${req.method ?? "GET"} ${path}`);
       if (handler) {
         await handler(req, res);
@@ -374,6 +512,10 @@ export function createApp(deps: AppDeps): SpawnerApp {
       }
       if (path.startsWith("/api/")) {
         sendJson(res, appError.status, errorBody(appError), retryAfterHeader(appError));
+      } else if (appError.code === "unauthenticated") {
+        redirect(res, "/login");
+      } else if (path.startsWith("/admin") && appError.code === "forbidden") {
+        sendAdminHtml(res, 403, renderAdminForbidden());
       } else {
         const title = appError.status === 429 ? "请稍后再试" : "操作没有完成";
         sendHtml(res, appError.status, renderSimplePage(title, friendlyError(appError.code) ?? appError.message), retryAfterHeader(appError));
@@ -385,7 +527,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  return { server, auth, instances, proxy, close };
+  return { server, auth, instances, proxy, admin, close };
 }
 
 function publicUser(user: SessionUser): {

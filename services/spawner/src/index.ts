@@ -20,12 +20,24 @@ import {
 } from "./instances/key-issuer.ts";
 import { GatewayAdminClient } from "./gateway/client.ts";
 import { loadGatewayConfig } from "./gateway/config.ts";
+import { AdminService } from "./admin/service.ts";
+import { GatewayUsageReader, MockUsageReader } from "./admin/usage.ts";
 
-function createKeyIssuer(config: SpawnerConfig): VirtualKeyIssuer {
+interface GatewayWiring {
+  keys: VirtualKeyIssuer;
+  usage: MockUsageReader | GatewayUsageReader;
+}
+
+function createGatewayWiring(config: SpawnerConfig): GatewayWiring {
   if (config.instances.gatewayMode === "real") {
-    return new GatewayVirtualKeyIssuer(new GatewayAdminClient(loadGatewayConfig()));
+    const gatewayConfig = loadGatewayConfig();
+    const client = new GatewayAdminClient(gatewayConfig);
+    return {
+      keys: new GatewayVirtualKeyIssuer(client),
+      usage: new GatewayUsageReader(client, gatewayConfig.usdPerCny),
+    };
   }
-  return new MockVirtualKeyIssuer();
+  return { keys: new MockVirtualKeyIssuer(), usage: new MockUsageReader() };
 }
 
 async function main(): Promise<void> {
@@ -33,6 +45,7 @@ async function main(): Promise<void> {
   const pool = createPool(config);
   const schemaVersion = await requireMigratedSchema(pool);
 
+  const gateway = createGatewayWiring(config);
   const instances = new InstanceManager({
     config,
     pool,
@@ -43,13 +56,14 @@ async function main(): Promise<void> {
       memoryMb: config.instances.memoryMb,
       pidsLimit: config.instances.pidsLimit,
     }),
-    keys: createKeyIssuer(config),
+    keys: gateway.keys,
   });
   await instances.start();
 
   const auth = new AuthService(pool, config);
   const proxy = new InstanceProxy({ config, pool, auth, manager: instances });
-  const app = createApp({ config, pool, auth, instances, proxy });
+  const admin = new AdminService({ pool, manager: instances, usage: gateway.usage });
+  const app = createApp({ config, pool, auth, instances, proxy, admin });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);

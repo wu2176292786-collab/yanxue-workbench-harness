@@ -46,9 +46,15 @@ export class MockVirtualKeyIssuer implements VirtualKeyIssuer {
   }
 
   async revoke(userId: string, keyId: string | null): Promise<void> {
-    if (!keyId) return;
-    const entry = this.issued.get(keyId);
-    if (entry && entry.userId === userId) entry.revoked = true;
+    if (keyId) {
+      const entry = this.issued.get(keyId);
+      if (entry && entry.userId === userId) entry.revoked = true;
+      return;
+    }
+    // 与真实网关按 alias 吊销对齐：keyId 丢失时吊销该用户全部 mock 密钥。
+    for (const entry of this.issued.values()) {
+      if (entry.userId === userId) entry.revoked = true;
+    }
   }
 
   /** 测试断言用。 */

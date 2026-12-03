@@ -39,6 +39,8 @@ export interface ContainerInfo {
 export interface ContainerRuntime {
   ensureVolume(name: string): Promise<void>;
   removeVolume(name: string): Promise<void>;
+  /** 数据卷是否仍然存在（TASK-3.6 删除验收用，必须查运行时而不是缓存）。 */
+  volumeExists(name: string): Promise<boolean>;
   create(spec: ContainerSpec): Promise<CreatedContainer>;
   start(containerId: string): Promise<void>;
   stop(containerId: string, graceSeconds: number): Promise<void>;

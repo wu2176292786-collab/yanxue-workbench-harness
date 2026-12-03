@@ -6,7 +6,6 @@
  * - 校验与消费在注册事务里完成，`SELECT ... FOR UPDATE` 防止并发抢同一个码。
  */
 
-import type { Pool } from "pg";
 import type { Queryable } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { generateInviteCode, normalizeInviteCode, randomToken, sha256Hex } from "./tokens.ts";
@@ -47,7 +46,7 @@ export function inviteCodeHint(code: string): string {
   return code.slice(-4);
 }
 
-export async function createInvite(pool: Pool, options: CreateInviteOptions = {}): Promise<CreatedInvite> {
+export async function createInvite(pool: Queryable, options: CreateInviteOptions = {}): Promise<CreatedInvite> {
   const code = generateInviteCode();
   const id = `inv_${randomToken(12)}`;
   const maxUses = options.maxUses ?? 1;

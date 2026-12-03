@@ -179,15 +179,19 @@ export function renderHomePage(user: SessionUser): string {
     `<main class="wide">
       <div class="card">
         <h1>你好，${escapeHtml(user.displayName || user.username)}</h1>
-        <p class="lead">账号已登录。工作台实例正在接入中（调度模块 TASK-3.3），完成后这里会自动进入你的专属工作台。</p>
+        <p class="lead">账号已登录。管理员可在这里进入管理台；如需删除账号与全部数据，请使用下方的删除入口。</p>
         <dl class="meta">
           <dt>用户名</dt><dd>${escapeHtml(user.username)}</dd>
           <dt>租户编号</dt><dd>${escapeHtml(user.tenantId)}</dd>
           <dt>账号角色</dt><dd>${user.role === "admin" ? "管理员" : "普通用户"}</dd>
         </dl>
-        <form class="inline-form" method="post" action="/logout">
-          <button class="link-button" type="submit">退出登录</button>
-        </form>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          ${user.role === "admin" ? `<a href="/admin"><button class="link-button" type="button">打开管理台</button></a>` : ""}
+          <form class="inline-form" method="post" action="/logout">
+            <button class="link-button" type="submit">退出登录</button>
+          </form>
+          <a href="/account/delete" style="font-size:13px;color:var(--muted)">申请删除账号与数据</a>
+        </div>
       </div>
       <div class="notice" style="max-width:760px">
         <strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}

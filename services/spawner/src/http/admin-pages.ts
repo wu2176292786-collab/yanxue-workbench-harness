@@ -1,0 +1,298 @@
+/**
+ * 管理台页面（TASK-3.5）。纯服务端渲染、无脚本；视觉沿用
+ * plugins/study-material-design 的 Liquid Glass tokens（玻璃卡片 / 柔和玻璃蓝 /
+ * 24px 圆角 / 蓝灰分层投影），不引入前端框架。
+ */
+
+import type { SessionUser } from "../auth/sessions.ts";
+import type { AdminUserView } from "../admin/service.ts";
+import type { CreatedInvite } from "../auth/invites.ts";
+import { escapeHtml } from "./pages.ts";
+
+/** 与 study-material-design `[data-study-shell]` 对齐的关键 token。 */
+const GLASS_CSS = `
+  :root {
+    --st-accent:#a8c5ee; --st-accent-strong:#8fb4e8; --st-accent-deep:#6a9be0;
+    --st-accent-soft:#eaf1fb; --st-accent-text:#4a6fa5; --st-accent-ink:#1d1d1f;
+    --st-glass-fill:linear-gradient(180deg, rgba(255,255,255,.84), rgba(255,255,255,.58));
+    --st-glass-fill-soft:linear-gradient(180deg, rgba(255,255,255,.74), rgba(255,255,255,.46));
+    --st-glass-edge:rgba(255,255,255,.85); --st-glass-border:rgba(31,45,70,.08);
+    --st-glass-hi:inset 0 1px 0 rgba(255,255,255,.92);
+    --st-glass-lo:inset 0 -1px 0 rgba(84,116,166,.12);
+    --st-shadow-sm:0 1px 2px rgba(56,84,130,.08), 0 8px 20px -14px rgba(70,110,170,.28);
+    --st-shadow:0 1px 2px rgba(56,84,130,.12), 0 10px 24px -12px rgba(70,110,170,.26), 0 20px 40px -28px rgba(90,130,190,.36);
+    --st-text:#1d1d1f; --st-sub:#6e6e73; --st-line:#e3e6ec; --st-green:#1d8a4e; --st-green-soft:#e9f8ef;
+    --st-red:#a3301a; --st-red-soft:#fff3f0;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; min-height:100vh; color:var(--st-text);
+    font-family:"PingFang SC","SF Pro SC","HarmonyOS Sans SC","Source Han Sans SC","Microsoft YaHei",system-ui,sans-serif;
+    background:
+      radial-gradient(120% 60% at 12% 0%, rgba(168,197,238,.34), transparent 62%),
+      radial-gradient(90% 50% at 100% 10%, rgba(143,180,232,.18), transparent 60%),
+      linear-gradient(180deg,#f8fafd 0%,#eef2f9 58%,#e9eef6 100%);
+    background-attachment:fixed;
+  }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 22px 56px; }
+  header.top { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }
+  .brand { display:flex; align-items:baseline; gap:10px; }
+  .brand b { font-size:21px; letter-spacing:-.4px; }
+  .brand span { color:var(--st-sub); font-size:13px; }
+  .who { display:flex; align-items:center; gap:12px; color:var(--st-sub); font-size:13px; }
+  .glass {
+    background:var(--st-glass-fill); border:1px solid var(--st-glass-edge); border-radius:24px;
+    box-shadow:var(--st-shadow), var(--st-glass-hi), var(--st-glass-lo);
+    -webkit-backdrop-filter:blur(18px) saturate(1.3); backdrop-filter:blur(18px) saturate(1.3);
+  }
+  .card { padding:22px; }
+  h1 { font-size:23px; letter-spacing:-.5px; margin:0 0 6px; }
+  h2 { font-size:16px; letter-spacing:-.2px; margin:0 0 12px; }
+  .muted { color:var(--st-sub); font-size:13px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:18px 0; }
+  .stat { padding:16px 18px; border-radius:20px; }
+  .stat b { display:block; font-size:26px; letter-spacing:-.6px; margin-top:4px; }
+  .grid { display:grid; grid-template-columns:340px 1fr; gap:18px; align-items:start; }
+  label { display:block; font-size:12.5px; font-weight:600; margin:12px 0 5px; color:#3c3c43; }
+  input {
+    width:100%; padding:10px 12px; font-size:14px; color:var(--st-text);
+    border:1px solid var(--st-glass-border); border-radius:11px; background:rgba(255,255,255,.72);
+    box-shadow:inset 0 1px 2px rgba(45,65,100,.06);
+  }
+  input:focus { outline:2px solid rgba(143,180,232,.72); outline-offset:1px; border-color:transparent; }
+  button {
+    font:inherit; cursor:pointer; border-radius:12px; border:1px solid var(--st-glass-border);
+    padding:9px 15px; font-size:13.5px; font-weight:600; color:var(--st-text);
+    background:var(--st-glass-fill-soft); box-shadow:var(--st-glass-hi);
+  }
+  button:hover { border-color:rgba(143,180,232,.55); box-shadow:var(--st-shadow-sm), var(--st-glass-hi); }
+  button.primary {
+    color:var(--st-accent-ink); border-color:rgba(255,255,255,.62);
+    background:linear-gradient(180deg,#c6daf5 0%,#a8c5ee 52%,#9abcea 100%);
+  }
+  button.danger { color:var(--st-red); background:var(--st-red-soft); border-color:#f3c4b8; }
+  button.small { padding:6px 11px; font-size:12.5px; border-radius:10px; }
+  .inline { display:inline; }
+  .invite-code {
+    margin-top:14px; padding:14px; border-radius:14px; background:var(--st-accent-soft);
+    border:1px solid rgba(143,180,232,.35); word-break:break-all;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:15px; font-weight:700;
+  }
+  .flash { margin:0 0 16px; padding:11px 14px; border-radius:12px; font-size:13.5px; }
+  .flash.ok { background:var(--st-green-soft); color:var(--st-green); border:1px solid #bfe6cd; }
+  .flash.err { background:var(--st-red-soft); color:var(--st-red); border:1px solid #f3c4b8; }
+  table { width:100%; border-collapse:separate; border-spacing:0 8px; }
+  th { text-align:left; font-size:12px; font-weight:600; color:var(--st-sub); padding:0 12px 2px; }
+  td { padding:12px; background:rgba(255,255,255,.62); border-top:1px solid rgba(255,255,255,.8);
+       border-bottom:1px solid rgba(31,45,70,.05); font-size:13.5px; vertical-align:middle; }
+  tr td:first-child { border-radius:14px 0 0 14px; border-left:1px solid rgba(255,255,255,.8); }
+  tr td:last-child { border-radius:0 14px 14px 0; border-right:1px solid rgba(255,255,255,.8); }
+  .uname { font-weight:600; }
+  .sub { display:block; color:var(--st-sub); font-size:12px; margin-top:2px; }
+  .t-time { white-space:nowrap; }
+  .pill { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .pill.ok { background:var(--st-green-soft); color:var(--st-green); }
+  .pill.off { background:#f1f2f5; color:#6e6e73; }
+  .pill.mock { background:var(--st-accent-soft); color:var(--st-accent-text); font-weight:500; }
+  .pill.warn { background:#fff6e5; color:#8a5a00; }
+  .row-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+  .warnbox { padding:16px 18px; border-radius:16px; background:var(--st-red-soft); border:1px solid #f3c4b8; color:#7d2a18; font-size:14px; line-height:1.7; }
+  .confirm-actions { display:flex; gap:10px; margin-top:18px; }
+  a { color:var(--st-accent-deep); }
+  a.linkish { display:inline-block; padding:9px 15px; border-radius:12px; text-decoration:none;
+    font-size:13.5px; font-weight:600; color:var(--st-text); background:var(--st-glass-fill-soft);
+    border:1px solid var(--st-glass-border); box-shadow:var(--st-glass-hi); }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } .stats { grid-template-columns:1fr; } }
+  @media (max-width:720px) {
+    .wrap { padding:18px 14px 40px; }
+    table, thead, tbody, tr, td, th { display:block; }
+    thead { display:none; }
+    tr { margin-bottom:12px; }
+    td { border-radius:14px !important; border:1px solid rgba(255,255,255,.8); }
+    .row-actions { justify-content:flex-start; }
+  }
+`;
+
+function layout(title: string, body: string): string {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>${escapeHtml(title)} · 研学实践宝</title>
+<style>${GLASS_CSS}</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><b>研学实践宝</b><span>管理台</span></div>
+    <div class="who">
+      <span>管理员</span>
+      <a href="/">返回账号页</a>
+      <form class="inline" method="post" action="/logout"><button class="small" type="submit">退出登录</button></form>
+    </div>
+  </header>
+  ${body}
+</div>
+</body>
+</html>`;
+}
+
+function fmtTime(value: Date | null): string {
+  if (!value) return "—";
+  return value.toISOString().slice(0, 16).replace("T", " ");
+}
+
+function usageCell(view: AdminUserView): string {
+  const usage = view.usage;
+  if (usage.spendCny === null) return `<span class="pill warn">读取失败</span>`;
+  const tag = usage.source === "mock" ? ` <span class="pill mock">示例</span>` : "";
+  return `¥${usage.spendCny.toFixed(2)}${tag}`;
+}
+
+function instanceCell(view: AdminUserView): string {
+  if (!view.instanceStatus) return `<span class="muted">未创建</span>`;
+  const running = view.instanceStatus === "ready" || view.instanceStatus === "idle";
+  return `<span class="pill ${running ? "ok" : "off"}">${escapeHtml(view.instanceStatus)}</span>`;
+}
+
+function userRows(users: AdminUserView[]): string {
+  return users
+    .map((view) => {
+      const isAdmin = view.role === "admin";
+      const actions = isAdmin
+        ? `<span class="muted">管理员账号</span>`
+        : `<div class="row-actions">
+             <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/${view.status === "active" ? "disable" : "enable"}">
+               <button class="small" type="submit">${view.status === "active" ? "停用" : "恢复"}</button>
+             </form>
+             <a href="/admin/users/${encodeURIComponent(view.id)}/delete"><button class="small danger" type="button">删除数据</button></a>
+           </div>`;
+      return `<tr>
+        <td><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "未填写称呼")} · ${escapeHtml(view.id)}</span></td>
+        <td><span class="pill ${view.status === "active" ? "ok" : "off"}">${view.status === "active" ? "启用" : "已停用"}</span></td>
+        <td>${instanceCell(view)}</td>
+        <td>${usageCell(view)}</td>
+        <td><span class="sub t-time">注册 ${fmtTime(view.createdAt)}<br>最近登录 ${fmtTime(view.lastLoginAt)}</span></td>
+        <td>${actions}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+export interface AdminPageOptions {
+  users: AdminUserView[];
+  invite?: CreatedInvite | null;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+  totalUsers: number;
+  liveInstances: number;
+}
+
+export function renderAdminPage(options: AdminPageOptions): string {
+  const spend = options.users.reduce((sum, view) => sum + (view.usage.spendCny ?? 0), 0);
+  const anyMock = options.users.some((view) => view.usage.source === "mock");
+  return layout(
+    "管理台",
+    `<h1>管理台</h1>
+     <p class="muted">账号、邀请码、实例状态与当日用量。所有变更都会写入审计记录。</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     <div class="stats">
+       <div class="stat glass"><span class="muted">账号总数</span><b>${options.totalUsers}</b></div>
+       <div class="stat glass"><span class="muted">运行中的实例</span><b>${options.liveInstances}</b></div>
+       <div class="stat glass"><span class="muted">今日消费合计${anyMock ? "（含示例数据）" : ""}</span><b>¥${spend.toFixed(2)}</b></div>
+     </div>
+     <div class="grid">
+       <section class="glass card">
+         <h2>生成邀请码</h2>
+         <p class="muted">邀请码只在生成后显示一次，请立刻记录。留空备注不会写入审计。</p>
+         <form method="post" action="/admin/invites">
+           <label for="note">备注（仅自己看，可不填）</label>
+           <input id="note" name="note" maxlength="120" autocomplete="off">
+           <label for="maxUses">可用次数</label>
+           <input id="maxUses" name="maxUses" type="number" min="1" max="50" value="1">
+           <label for="expiresDays">有效期（天）</label>
+           <input id="expiresDays" name="expiresDays" type="number" min="1" max="365" value="7">
+           <button class="primary" type="submit" style="margin-top:16px;width:100%">生成</button>
+         </form>
+         ${options.invite ? `<div class="invite-code">${escapeHtml(options.invite.code)}</div>
+           <p class="muted" style="margin-top:8px">可用 ${options.invite.maxUses} 次 · 到期 ${options.invite.expiresAt ? fmtTime(options.invite.expiresAt) : "不限"}</p>` : ""}
+       </section>
+       <section class="glass card">
+         <h2>用户与实例</h2>
+         <p class="muted">用量在 mock 网关模式下为按账号派生的示例值，页面已标注“示例”。删除会移除数据卷、吊销密钥并保留脱敏审计。</p>
+         <table>
+           <thead><tr><th>用户</th><th>账号</th><th>实例</th><th>今日用量</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+           <tbody>${userRows(options.users)}</tbody>
+         </table>
+       </section>
+     </div>`,
+  );
+}
+
+export function renderDeleteConfirmPage(options: {
+  target: { id: string; username: string; displayName: string | null };
+  self: boolean;
+}): string {
+  const action = options.self
+    ? "/account/delete"
+    : `/admin/users/${encodeURIComponent(options.target.id)}/delete`;
+  return layout(
+    "删除数据",
+    `<div class="glass card" style="max-width:620px;margin:40px auto">
+      <h1>删除账号与数据</h1>
+      <p class="muted">你正在删除 <strong>${escapeHtml(options.target.username)}</strong>${options.target.displayName ? `（${escapeHtml(options.target.displayName)}）` : ""} 的账号与数据。</p>
+      <div class="warnbox">
+        删除后不可恢复：工作台实例、全部数据卷、虚拟密钥与会话都会被清除；
+        审计记录会保留，但只包含动作与计数，不含用户名、昵称、租户编号或 IP。
+      </div>
+      <form method="post" action="${action}">
+        <div class="confirm-actions">
+          <button class="danger" type="submit">确认删除</button>
+          <a class="linkish" href="${options.self ? "/" : "/admin"}">取消</a>
+        </div>
+      </form>
+    </div>`,
+  );
+}
+
+export function renderAdminForbidden(): string {
+  return layout(
+    "无权访问",
+    `<div class="glass card" style="max-width:520px;margin:48px auto;text-align:center">
+      <h1>只有管理员可以打开管理台</h1>
+      <p class="muted">当前账号没有管理权限。如需协助，请联系管理员。</p>
+      <p><a href="/">返回我的账号</a></p>
+    </div>`,
+  );
+}
+
+export function renderAccountDeletedPage(): string {
+  return layout(
+    "账号已删除",
+    `<div class="glass card" style="max-width:520px;margin:48px auto;text-align:center">
+      <h1>账号与数据已删除</h1>
+      <p class="muted">数据卷与密钥已清除，审计记录已脱敏保留。如需再次使用，请向管理员索取新的邀请码。</p>
+      <p><a href="/login">返回登录</a></p>
+    </div>`,
+  );
+}
+
+export function adminFlash(code: string | null): { kind: "ok" | "err"; text: string } | null {
+  if (!code) return null;
+  const ok: Record<string, string> = {
+    invite: "邀请码已生成，请立刻记录。",
+    disabled: "账号已停用，现有会话已失效。",
+    enabled: "账号已恢复使用。",
+    deleted: "账号与数据已删除，审计记录已脱敏保留。",
+  };
+  const err: Record<string, string> = {
+    invalid_request: "填写的内容不符合要求，请检查后重试。",
+    forbidden: "没有权限执行这个操作。",
+    not_found: "账号不存在或已被删除。",
+    service_unavailable: "删除没有完成，数据仍保留；请稍后重试。",
+  };
+  if (ok[code]) return { kind: "ok", text: ok[code]! };
+  if (err[code]) return { kind: "err", text: err[code]! };
+  return null;
+}

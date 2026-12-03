@@ -8,7 +8,8 @@ M3 的 Spawner 骨架与认证模块。当前状态：
 | TASK-3.2 | ✅ | 邀请码注册、登录、登出、HttpOnly+Secure+SameSite Cookie、argon2id、登录限流、隐私提示 |
 | TASK-3.3 | ✅ | 按需创建实例（数据卷/虚拟密钥/租户 JWT）、契约 v0.2 健康检查、闲置停机、预热池、全局上限与排队 |
 | TASK-3.4 | ✅ | HTTP/WS 反向代理、服务端代认证、双实例隔离、SSE 流式、长连接与断线重连 |
-| TASK-3.5–3.6 | ⏳ | 管理页 / 数据删除 |
+| TASK-3.5 | ✅ | 管理台：用户列表、邀请码生成、实例状态、当日用量（mock 标注）、停用/恢复、审计 |
+| TASK-3.6 | ✅ | 用户数据删除：实例/数据卷/虚拟密钥处置 + 脱敏审计留存，自服务与管理员两条入口 |
 
 > 网关虚拟密钥客户端在 `src/gateway/`（M2 TASK-2.2，所有权不同，本波未改动）。
 > 本服务读取 Harness launch token（secret 文件）但只放内存，不落库、不打日志。
@@ -102,6 +103,11 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' YX_SPAWNER_DOCKER_TESTS=1 \
 | POST | `/api/instances/stop` | 停止实例（保留数据卷与密钥） |
 | POST | `/api/instances/destroy` | 销毁实例、数据卷并吊销虚拟密钥 |
 | GET | `/api/instances/stats` | 实例池统计（仅管理员） |
+| GET | `/admin` | 管理台（仅管理员，非管理员 403） |
+| POST | `/admin/invites` | 生成邀请码（明文只显示一次） |
+| POST | `/admin/users/:id/disable` `/enable` | 停用/恢复用户；停用立即撤销会话 |
+| GET/POST | `/admin/users/:id/delete` | 删除确认页 / 执行删除 |
+| GET/POST | `/account/delete` | 用户自服务删除账号与全部数据 |
 | * | `https://i-<id>.<YX_INSTANCE_DOMAIN>/**` | 反向代理到本人实例（HTTP + WebSocket，TASK-3.4） |
 
 ### 实例子域名代理（TASK-3.4）
@@ -133,6 +139,17 @@ node scripts/d13-longrun.mjs          # 默认 31 分钟，可加 D13_DURATION_S
 证据写入 `docs/deploy/evidence/d13-*.json`。不调用模型、不产生费用；真实容器
 结束后销毁。Docker 不可用时该段标记 skipped，不影响其余段。
 
+管理员账号用 SQL 指定（没有自助提权入口）：
+
+```sql
+UPDATE users SET role = 'admin' WHERE lower(username) = lower('你的用户名');
+```
+
+管理台的「今日用量」在 `YX_GATEWAY_MODE=mock` 下是按账号派生的示例值，页面
+标注「示例」；真实模式通过 M2 网关 `/key/info` 读取并换算人民币。删除用户会先
+销毁实例、删除数据卷、吊销虚拟密钥，任一步未完成都不会删除用户，审计只保留
+动作与计数（无用户名、昵称、租户编号、IP）。
+
 错误统一为 `{ "error": { "code": "...", "message": "中文提示" } }`。
 登录限流命中返回 `429` + `Retry-After`。
 
@@ -152,5 +169,7 @@ node scripts/d13-longrun.mjs          # 默认 31 分钟，可加 D13_DURATION_S
 - **TASK-3.3（已完成）**：`InstanceManager.getRuntimeSession(instanceId)` 是给 3.4 的内存接缝，返回 endpoint 与页面 Cookie；不要把它写入数据库或日志。
 - **TASK-3.4（已完成）**：`src/proxy/instance-proxy.ts`；代认证、双实例隔离、
   WS/SSE 流式与 D13 证据见 `docs/deploy/m3-wave3-report.md`。
-- **TASK-3.5**：管理页复用 `audit_log`、`invites`、`instances` 表；管理员角色已由 `users.role` 预留。
-- **TASK-3.6**：删除用户时删除实例与卷、吊销网关密钥；`audit_log.actor_user_id` 不设外键，脱敏记录保留。
+- **TASK-3.5（已完成）**：`src/admin/` + `src/http/admin-pages.ts`；管理台与审计见
+  `docs/deploy/m3-wave4-report.md`。
+- **TASK-3.6（已完成）**：`InstanceManager.deleteUserData` 严格复核卷与密钥；
+  `audit_log.actor_user_id` 不设外键，脱敏记录保留。

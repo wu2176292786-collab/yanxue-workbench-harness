@@ -144,6 +144,16 @@ export class DockerRuntime implements ContainerRuntime {
     }
   }
 
+  async volumeExists(name: string): Promise<boolean> {
+    try {
+      await this.run(["volume", "inspect", name], 10_000);
+      return true;
+    } catch (error) {
+      if (isNotFound(error)) return false;
+      throw safeError(`检查数据卷 ${name}`, error);
+    }
+  }
+
   async removeVolume(name: string): Promise<void> {
     try {
       await this.run(["volume", "rm", "-f", name], 20_000);
