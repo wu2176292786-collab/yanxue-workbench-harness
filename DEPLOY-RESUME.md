@@ -11,7 +11,7 @@
 | TASK-0.2 接口契约 | ✅ 成型未评审 | `docs/deploy/contracts/`（3 份+README） | v0.1 可评审状态；字段表/错误码/边界情况齐全；**未经 Devin 评审、未联调** |
 | SPIKE-02 harness 认证 | ✅ 完成 | `docs/deploy/spike-02-report.md` + `spike-02-demo/` | 见下面第 2 节——**这是最关键的技术解锁** |
 | SPIKE-03 gVisor | ⚠️ 未完成 | `docs/deploy/spike-03/`（probe 脚本+Dockerfile） | worker 还在搭建 Linux VM（已下载 952MB ubuntu cloud img，未入库）即被暂停。**无结论**。续作选项：a) 本机 lima/UTM 继续 b) 直接等云服务器开通后在云上实测（推荐，省时） |
-| SPIKE-04 LiteLLM | ✅ 完成（有保留） | `docs/deploy/spike-04-report.md` + `mock-openai-upstream.py` | 见下面第 3 节 |
+| SPIKE-04 LiteLLM | ✅ 完成（含容器实测） | `docs/deploy/spike-04-report.md` + `mock-openai-upstream.py` + `deploy/gateway/` | 见下面第 3 节；官方镜像因网络 EOF 拉不动，已用同版本 PyPI 构建完成 7/7 端到端验证 |
 | SPIKE-01 精简 profile | ⬜ 未启动 | — | 任务卡在 DEPLOY-PLAN 5.2 节，未写 spec |
 | M1-M7 | ⬜ 未启动 | — | 等 M0 收尾 |
 
@@ -23,12 +23,13 @@
 4. **多实例必须每实例一个子域名**（或至少不同 authority）——Cookie 名按 authority 派生、Path=/，同域路径隔离会互相覆盖。⚠️ 这直接影响 Caddy/Spawner 设计
 5. 遗留：路径前缀剥离方案被明确否决；生产代理建议用方式 B（服务端换 Cookie）；30 分钟长连接稳定性未测
 
-## 3. SPIKE-04 关键结论（配置/源码级，未经容器实测）
+## 3. SPIKE-04 关键结论（配置/源码级 + 容器实测，7/7 通过）
 
-1. **MiniMax 文本**：可代理（openai 兼容映射），mock 上游已验证请求形态；但 **LiteLLM docker 镜像本机拉取多次 EOF 失败**（registry/CloudFront 网络问题），容器内端到端未实测——续作第一件事
-2. **生图**：`/images/generations` 可走 LiteLLM 原生路由；`/images/edits`（multipart）建议用 pass-through endpoint 原样转发或写适配器
-3. **限额**：虚拟密钥原生支持 max_budget/budget_duration/RPM/TPM；**按"生图张数"限额不原生支持**，需 hook 计数（报告里有方案）
-4. 未调用任何真实付费 API
+1. **MiniMax 文本**：容器实测通过——`minimax-text` 映射为 `openai/MiniMax-Text-01`，请求经 LiteLLM 转发到 mock 上游并返回标准 completion
+2. **生图**：`/images/generations` 原样通过；`/images/edits`（multipart）**pass-through 不可用**（路径被原生路由占用），改用 `mode: image_edit` 的模型条目走原生路由，multipart 会透传（单图字段 `image` 被改写为 `image[]`）
+3. **限额**：虚拟密钥 RPM 超限返回 429 `throttling_error`；预算超限返回 **422** `budget_exceeded`；**按"生图张数"限额不原生支持**，需 hook 计数（报告里有方案）
+4. 官方 LiteLLM 镜像本机拉取多次 EOF 失败；已用 PyPI 同版本 1.112.1 本地构建完成验证，`deploy/gateway/` 含可重复执行的 `verify-spike04.sh`
+5. 未调用任何真实付费 API；真实 provider 联调留给 M2
 
 ## 4. TASK-0.2 契约要点
 
@@ -44,7 +45,7 @@
 
 ## 6. 下次续作第一步（按序）
 
-1. **补完 SPIKE-04 容器实测**：解决 litellm 镜像拉取（换 mirror 或海外构建），mock 上游接真实 LiteLLM 容器端到端过一次
+1. ~~补完 SPIKE-04 容器实测~~ — 已完成（7/7 通过；官方镜像拉不动，改用 PyPI 同版本构建，见第 3 节）
 2. **SPIKE-03 决策**：建议直接在云服务器实测（反正 M7 要上云），本机 VM 路线放弃
 3. **SPIKE-01 精简 profile** 启动（M1 输入）
 4. TASK-0.2 契约送 Devin 评审 → 定稿

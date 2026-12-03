@@ -1,0 +1,41 @@
+# SPIKE-04 fallback image.
+#
+# The official ghcr.io/berriai/litellm image could not be pulled in this
+# environment (repeated mid-layer EOF at ~540 KB/s; see the report). This
+# builds the same LiteLLM proxy release from PyPI on top of a locally
+# available Python 3.12 image, in an isolated venv.
+#
+# It is a verification vehicle only, not a production image.
+
+FROM narratoai:latest
+USER root
+RUN python3 -m venv /opt/litellm-venv \
+    && /opt/litellm-venv/bin/pip install --no-cache-dir \
+       -i https://mirrors.aliyun.com/pypi/simple/ \
+       "litellm[proxy,extra_proxy]==1.112.1"
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Node (installed by the Prisma bootstrap below) links libatomic.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Bake the Prisma Node toolchain into the image. At runtime LiteLLM would
+# bootstrap it on first boot and can exceed the startup window on slow links.
+ENV npm_config_registry=https://registry.npmmirror.com
+RUN /opt/litellm-venv/bin/prisma --version
+
+# LiteLLM imports the generated Python client; the official image ships it.
+RUN PATH=/opt/litellm-venv/bin:$PATH \
+    DATABASE_URL=postgresql://placeholder@localhost:5432/placeholder \
+    prisma generate --schema=/opt/litellm-venv/lib/python3.12/site-packages/litellm/proxy/schema.prisma
+
+# LiteLLM imports the public module name prisma.builder; PyPI prisma 0.15.0
+# ships the same symbols as prisma._builder. The official image carries this
+# alias; add it for the PyPI install.
+RUN printf 'from prisma._builder import *  # noqa: F401,F403\n' \
+    > /opt/litellm-venv/lib/python3.12/site-packages/prisma/builder.py
+
+ENTRYPOINT ["/opt/litellm-venv/bin/litellm"]
+CMD ["--config", "/app/config.yaml", "--port", "4000"]
