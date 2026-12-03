@@ -47,6 +47,7 @@ import type { ProjectStore } from './projects/store.ts';
 import { extractDocxText, DocxError } from './extract/docx.ts';
 import { extractPdfText } from './extract/pdf.ts';
 import { parsePlanText, suggestMaterials, fallbackSuggest, textLlmConfigured, TextLlmError } from './plans/parse.ts';
+import { buildWorkspaceOverview } from './workspace/overview.ts';
 import { registerTemplateRoutes } from './templates/routes.ts';
 import type { TemplateStore } from './templates/store.ts';
 import { registerAssetRoutes } from './assets/routes.ts';
@@ -457,6 +458,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }
       throw err;
     }
+  });
+
+  /**
+   * Mission Control aggregate. Derived from projects + material statuses;
+   * no counters are invented. Kept outside /api/projects so it is read-only
+   * and available without a project id.
+   */
+  app.get('/api/workspace/overview', async (req) => {
+    const projectStore = requireProjectStore();
+    return await buildWorkspaceOverview(projectStore, { userId: scopeToUser(req) });
   });
 
   app.post('/api/projects', async (req, reply) => {

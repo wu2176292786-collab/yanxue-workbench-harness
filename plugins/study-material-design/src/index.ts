@@ -73,7 +73,7 @@ async function readRaw(req: IncomingMessage, limit = 40 * 1024 * 1024): Promise<
  * Data domains forwarded verbatim (method, path, query, body, content-type)
  * to the study backend. Generation endpoints are deliberately absent.
  */
-const PASSTHROUGH_PREFIX = /^\/study\/api\/(templates|assets|projects|library|plans|health)(\/|$)/
+const PASSTHROUGH_PREFIX = /^\/study\/api\/(templates|assets|projects|library|plans|workspace|health)(\/|$)/
 
 const MATERIAL_ROW_SCHEMA = {
   type: 'array',
