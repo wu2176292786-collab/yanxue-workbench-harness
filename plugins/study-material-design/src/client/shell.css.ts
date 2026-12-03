@@ -174,6 +174,15 @@ export const SHELL_CSS = `
 .st-avatar { display:flex; align-items:center; gap:8px; font-size:14.5px; white-space:nowrap }
 .st-avatar i { width:32px; height:32px; border-radius:50%; background:var(--st-accent-soft); display:grid; place-items:center; font-style:normal; color:var(--st-accent-text); font-weight:700;
   border:1px solid rgba(255,255,255,.7); box-shadow:var(--st-shadow-sm), inset 0 1px 0 rgba(255,255,255,.85) }
+/* 会话面板（环境 / 工作目录）：本布局的 end reserve 上限不足面板要求的最小
+   348px，宿主的 dock probe 永远是 0 宽，面板永远不会出现。这里把 probe 当作
+   1px 有空间（宿主 ResizeObserver 据此判定可 dock），桌面端才强制。 */
+@media (min-width: 900px) {
+  [data-session-panel-probe] { width:1px !important; height:1px !important }
+}
+/* 顶栏「会话面板」开关：隐藏时同时收回宿主为面板预留的右侧留白。 */
+html.st-session-panel-hidden [data-session-panel] { display:none !important }
+html.st-session-panel-hidden [data-conversation-content]:has([data-session-panel-probe][data-session-panel-reserve]) { --dsh-chat-end-reserve:0px }
 /* 页签：白色栏 + 玻璃分段轨道 + 淡蓝玻璃滑块 */
 .st-tabbar { container-type:inline-size; display:flex; align-items:center; gap:12px; padding:4px 24px 14px; background:linear-gradient(180deg, rgba(255,255,255,.80), rgba(250,252,255,.64)); box-shadow:0 10px 24px -22px rgba(70,110,170,.35); -webkit-backdrop-filter:blur(22px) saturate(1.4); backdrop-filter:blur(22px) saturate(1.4) }
 .st-tabbar--dense { padding-left:14px; padding-right:14px; gap:8px }

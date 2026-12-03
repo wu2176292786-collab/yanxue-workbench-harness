@@ -5,6 +5,17 @@ import { createPortal } from 'react-dom'
 import { api } from './ui.tsx'
 import { currentStudySession, rememberStudySession } from './session-focus.ts'
 
+// 加载即自愈（见下方 SESSION_PANEL_* 注释）：旧版收起过会话面板的浏览器，
+// 宿主 pinned 偏好停在 false，面板从此不会挂载。
+try {
+  if (window.localStorage.getItem('dsh.sessionPanel.pinned') === 'false') {
+    window.localStorage.setItem('dsh.sessionPanel.pinned', 'true')
+  }
+  if (window.localStorage.getItem('study.sessionPanel.hidden') === '1') {
+    document.documentElement.classList.add('st-session-panel-hidden')
+  }
+} catch { /* localStorage 不可用（隐私模式）时保持宿主默认 */ }
+
 // ---- shared data ---------------------------------------------------------------------
 
 export interface WorkspaceMaterial { materialId: string; quantity: number; name?: string; note?: string }
@@ -373,6 +384,28 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage }: 
   </>
 }
 
+/**
+ * 右侧「会话面板」（环境 / 工作目录）的开关。
+ *
+ * 宿主把面板开关放在 `conversation.session.header.utilities`、把右侧栏展开按钮
+ * 放在 `conversation.session.header.corner`，而本插件整体替换了
+ * `conversation.session.header`。插槽的子插槽只能由一个注册者声明（宿主已声明），
+ * 替换者无法再声明/渲染它们 —— 所以这两个宿主入口随顶栏替换一起消失。
+ *
+ * 这里在顶栏自建开关：面板可见时用 CSS 隐藏/显示（宿主状态保持 pinned），
+ * 若旧版收起过（localStorage pinned=false，面板根本没挂载），先恢复偏好再重载。
+ */
+const SESSION_PANEL_HIDDEN_KEY = 'study.sessionPanel.hidden'
+const SESSION_PANEL_PINNED_KEY = 'dsh.sessionPanel.pinned'
+
+function readSessionPanelHidden(): boolean {
+  try { return window.localStorage.getItem(SESSION_PANEL_HIDDEN_KEY) === '1' } catch { return false }
+}
+function writeSessionPanelHidden(hidden: boolean): void {
+  try { window.localStorage.setItem(SESSION_PANEL_HIDDEN_KEY, hidden ? '1' : '0') } catch { /* 隐私模式 */ }
+  document.documentElement.classList.toggle('st-session-panel-hidden', hidden)
+}
+
 export interface TopBarProps {
   select: (panelId: string | null) => void
   activePanel: string | null
@@ -389,6 +422,19 @@ export interface TopBarProps {
 }
 
 export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessionList, openSession, newSession, sessionId, openProject, syncSession }: TopBarProps) {
+  const [sessionPanelHidden, setSessionPanelHidden] = useState(readSessionPanelHidden)
+  useEffect(() => { writeSessionPanelHidden(sessionPanelHidden) }, [sessionPanelHidden])
+  const toggleSessionPanel = () => {
+    // 宿主偏好为 false 时面板不会挂载：先恢复偏好再重载，让面板回到页面。
+    if (document.querySelector('[data-session-panel]') === null) {
+      if (!sessionId) return
+      try { window.localStorage.setItem(SESSION_PANEL_PINNED_KEY, 'true') } catch { /* 隐私模式 */ }
+      writeSessionPanelHidden(false)
+      window.location.reload()
+      return
+    }
+    setSessionPanelHidden(hidden => !hidden)
+  }
   const { ws } = useWorkspace()
   // 记住当前会话：模板中心「回到对话」要把提示词写回这里。
   useEffect(() => { rememberStudySession(sessionId) }, [sessionId])
@@ -403,6 +449,8 @@ export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessi
       <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onManage={() => select('study-dashboard')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
       <span style={{ flex: 1 }} />
+      <button type="button" className="st-btn" aria-pressed={!sessionPanelHidden} title={sessionPanelHidden ? '显示右侧会话面板（环境 / 工作目录）' : '收起右侧会话面板'} onClick={toggleSessionPanel}>{Icon.layers}<span className="st-lbl">会话面板</span></button>
+      <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={openWorkspace}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
       <button type="button" className="st-btn" disabled title="分享功能即将上线">{Icon.share}<span className="st-lbl">分享</span></button>
       <button type="button" className="st-btn" disabled title="成员管理即将上线">{Icon.users}<span className="st-lbl">成员 (1)</span></button>
       <button type="button" className="st-iconbtn" aria-label="通知" disabled title="通知即将上线">{Icon.bell}</button>
