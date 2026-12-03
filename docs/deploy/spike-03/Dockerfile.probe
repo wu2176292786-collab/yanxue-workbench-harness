@@ -1,0 +1,11 @@
+FROM node:24-bookworm-slim
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends bubblewrap util-linux python3 make g++ ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/spike03
+COPY package.json ./
+RUN npm install --omit=dev
+COPY probe-runtime.mjs ./
+RUN mkdir -p /work
+WORKDIR /work
+CMD ["node", "/opt/spike03/probe-runtime.mjs"]

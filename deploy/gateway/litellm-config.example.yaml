@@ -1,0 +1,17 @@
+model_list:
+  - model_name: minimax-text
+    litellm_params:
+      model: openai/MiniMax-Text-01
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+
+# Per-key fields are created through /key/generate, for example:
+# {"models":["minimax-text"],"max_budget":5,"budget_duration":"24h",
+#  "rpm_limit":30,"tpm_limit":100000}
+# LiteLLM budgets count currency spend and rate limits count requests/tokens.
+# Image-count quotas require a custom auth/pre-request hook or a small quota
+# service in front of LiteLLM. See spike-04-report.md.
