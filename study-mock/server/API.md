@@ -1,0 +1,251 @@
+# 研学实践宝数据后端 API（P3：生图管线已下线）
+
+> **2026-12-02 P3 破坏性变更**：自建生图管线已整体删除。
+> **一切图像生成（创意图、物料成品图、改图、放大）都由 dsh-image-gen 插件完成**（`generate_image` / `generate_images` / `edit_image`），后端不再有生图任务、任务队列、套图、超分、提示词引擎、内容审核门或 mock provider。
+>
+> 已删除且现在返回 **404**：`POST /api/generate`、`POST /api/edits`、`POST /api/tasks/:id/composite`、`POST /api/compose`、`POST /api/upscale`、`GET/POST /api/suites*`、`GET /api/tasks*`、`GET /api/library`、`POST /api/prompt-preview`、`POST /api/router/preview`、`POST /api/tasks/:id/review|hide|rename|versions`。
+>
+> 本服务保留**数据域**：认证、项目、物料清单、模板（生成配方）、素材、文件、方案解析。模板 `fill` 不再创建任务，而是把配方和文案展开成**完整提示词包**交给 Agent。
+
+本文档描述当前实际路由；服务入口 `src/index.ts`，错误统一为 `{ "error": "<code>", "message": "<中文说明>" }`。
+
+---
+
+## 1. 基础
+
+### `GET /api/health`
+
+```json
+{
+  "ok": true,
+  "service": "yanxue-data-server",
+  "version": "0.3.0",
+  "pipeline": "external:dsh-image-gen",
+  "drivers": { "storage": "local", "authStore": "memory" },
+  "auth": { "required": false, "devMode": true, "wechat": false }
+}
+```
+
+### `GET /api/materials`
+
+物料 ID 闭集（海报、条幅、背景板、手举牌、胸牌、证书、手册、行程单、手牌、易拉宝、朋友圈图、邀请函等），每项含 `id`、`name`、`aspectLabel`、`physicalMm`、`bleedMm`、`safeZone`、`negativeSpaceHint`。前端与 Agent 推荐物料时必须使用这里的 id。
+
+### 认证
+
+| 端点 | Body | 说明 |
+|---|---|---|
+| `POST /api/auth/send-code` | `{ phone }` | 发送 6 位验证码；dev 模式响应带 `devCode` |
+| `POST /api/auth/login` | `{ phone, code, name?, org? }` | 返回 `{ token, user, isNewUser }` |
+| `GET /api/auth/me` | — | Bearer 令牌 → `{ user }` |
+| `POST /api/auth/logout` | — | 注销当前会话 |
+| `POST /api/auth/wechat-login` | `{ code, name?, org? }` | 微信小程序登录；dev 模式支持 `dev-<openid>` |
+
+`AUTH_REQUIRED=false`（默认）时登录可选；为 `true` 时受保护前缀 `/api/projects/*`、`/api/plans/*` 匿名返回 **401 `auth_required`**。项目/模板/素材的可见范围按 `userId` 隔离，跨用户访问统一 **404**（不泄露存在性）。模板列表与物料目录保持公开。
+
+### `POST /api/uploads`
+
+`multipart/form-data`，字段 `file`（PNG/JPEG），≤32MB。只保存参考图/Logo 字节，返回 `{ uploadId, url }`。**不创建任务、不产生费用。**
+
+### `GET /api/files/*`
+
+读取上传文件、素材文件和保留的旧产物。路径归一化后派发；不存在或已进回收站返回 404。
+
+---
+
+## 2. 项目层
+
+一个项目 = 一次研学活动的共享信息；物料清单是待生成列表，**不再绑定生成任务**。行上的 `taskId` / `status` 仅为旧数据兼容字段，新行 `taskId: null`、`status: "pending"`。
+
+### 项目对象
+
+```json
+{
+  "projectId": "p_8f3a2b1c4d5e6f708192",
+  "userId": "u_xxx 或 null",
+  "name": "湿地观鸟自然探索研学营",
+  "school": "阳光实验小学",
+  "theme": "湿地生态与候鸟观察",
+  "activityDate": "2026年4月12日",
+  "location": "崇明东滩湿地公园",
+  "audience": "小学四年级",
+  "headcount": 120,
+  "courses": ["湿地生态导览", "候鸟望远镜观察"],
+  "logoUploadId": "ref_… 或 null",
+  "brandColor": "#2E7D32 或 null",
+  "extra": {},
+  "status": "active",
+  "createdAt": 1764000000000,
+  "updatedAt": 1764000000000
+}
+```
+
+字段约束（超出即 400 `invalid_field`）：`name` 必填 1–60 字；`school` ≤80；`theme` ≤80；`activityDate` ≤40（原样字符串）；`location` ≤100；`audience` ≤60；`headcount` 正整数 ≤100000；`courses` ≤20 项、每项 ≤60 字；`brandColor` 为 `#RRGGBB`；`extra` 序列化 ≤4KB。`status` 只能经 archive/unarchive 变更。
+
+### 端点
+
+| 端点 | 说明 |
+|---|---|
+| `POST /api/plans/parse` | 解析方案（multipart `file`：docx/pdf/txt/md ≤10MB，或 JSON `{ text }` ≤20000 字）。返回 `{ parsed, confidence, partialText, textTruncated, rawExcerpt, model, durationMs, billed:false }`。不写库、不建任务。缺失字段为 `null`，confidence ∈ `high/medium/low/none`。错误：`missing_input` `unsupported_format` `empty_document` `docx_invalid` `parse_upstream`(502) `parse_not_configured`(503)。 |
+| `POST /api/projects` | 创建项目。201 `{ project }`。错误 `missing_name` / `invalid_field` / `logo_not_found`。 |
+| `GET /api/projects` | Query `limit`(≤100, 默认 50) `offset` `status`。200 `{ projects, total }`，每项附 `materialCounts { total, pending, generating, done, failed }`（新数据中 generating/done/failed 恒为 0）。 |
+| `GET /api/projects/:id` | 200 `{ project, materials }`；不可见 404 `project_not_found`。 |
+| `PATCH /api/projects/:id` | 部分更新；缺省字段保持，显式 `null` 清空；只读字段 400 `readonly_field`。 |
+| `POST /api/projects/:id/archive` | 归档，幂等。 |
+| `POST /api/projects/:id/unarchive` | 取消归档，幂等。 |
+| `DELETE /api/projects/:id` | 永久删除项目及其物料行。200 `{ ok:true, deleted }`。 |
+| `POST /api/projects/:id/duplicate` | 复制项目与物料行（新 id、`taskId:null`、`status:"pending"`，归当前调用者）。201。 |
+| `POST /api/projects/:id/adopt` | 登录用户认领匿名项目；已归属他人 409 `project_owned`；幂等。 |
+| `POST /api/projects/:id/materials/suggest` | 文本模型建议物料清单；未配置 503，上游故障降级为固定业务清单并带 `fallback:true`。响应 `{ materials, model, durationMs, billed:false }`。**只是建议，不写库。** |
+| `POST /api/projects/:id/materials` | Body `{ materials: [{ materialId, quantity, specs? }] }`，原子校验；201 `{ materials }`。 |
+| `PATCH /api/projects/:id/materials/:rowId` | `{ quantity?, specs? }`。200 `{ material }`。 |
+| `DELETE /api/projects/:id/materials/:rowId` | 200 `{ ok:true, deleted }`。 |
+
+物料行形状：
+
+```json
+{
+  "id": "pm_…",
+  "materialId": "badge",
+  "quantity": 120,
+  "specs": {},
+  "status": "pending",
+  "taskId": null,
+  "createdAt": 1764000000000,
+  "updatedAt": 1764000000000
+}
+```
+
+---
+
+## 3. 模板中心（生成配方，不建任务）
+
+模板 = **物料 + 主题/风格 + 构图要求 + 文案槽位**。它是提示词配方，不是生产线。种子模板 12 个，`origin:"seed"` 只读；用户模板 `origin:"user"` 按 `userId` 隔离。
+
+常量：`textSlots` ≤6 个，`key` 为小写 snake_case，`maxChars` 1..200；`compositionNotes` ≤600；`title` ≤60。
+
+### `GET /api/templates`
+
+Query：`material`（别名 `materialId`）、`theme`、`origin`(`seed`|`user`)、`limit`(默认 50，上限 100)、`offset`。匿名只看到种子与匿名模板。200 `{ templates, total }`。
+
+### `GET /api/templates/:id`
+
+200 `{ template }`；不可见 404 `template_not_found`。
+
+### `POST /api/templates`
+
+Body `{ title, materialId, theme?, style?, compositionNotes?, textSlots? }`。只读字段 `id/origin/schemaVersion/createdAt/updatedAt/userId` 不可设置（400 `readonly_field`）。`previewTaskId` 属于已删除管线：请求中出现会被忽略，记录中恒为 `null`。多物料 payload 422 `cross_material_template_unsupported`。201 `{ template }`。
+
+### `POST /api/templates/:id/fill` —— 展开提示词包（同步，200）
+
+Body：
+
+```json
+{
+  "textSlots": { "title": "森林课堂", "org": "阳光实验小学" },
+  "prompt": "画面加入晨雾和远山"
+}
+```
+
+- `textSlots`：`{ key: value }`；缺省键回落到 `defaultText`，空字符串视为未填。
+- `prompt`：补充画面要求，≤500 字。
+- 不接受 `materialId` / `materials` / `materialIds`，出现即 422 `cross_material_template_unsupported`。
+
+响应 **200**：
+
+```json
+{
+  "promptPackage": {
+    "templateId": "tpl_seed_naturalist",
+    "title": "山野课堂",
+    "materialId": "poster",
+    "material": {
+      "id": "poster",
+      "name": "宣传海报",
+      "aspectLabel": "2:3",
+      "physicalMm": { "width": 600, "height": 900 },
+      "bleedMm": 3,
+      "safeZone": { "x": 0.08, "y": 0.06, "width": 0.84, "height": 0.88 },
+      "negativeSpaceHint": "upper third calm for title, bottom band calm for org/date block"
+    },
+    "prompt": "为海报设计一张研学活动物料画面（实际印刷尺寸 …）。主题方向：…。视觉风格：…。构图约束：…。留白要求：…。画面中需要出现的文字…。补充要求：…。避免：…。画幅建议：…",
+    "negativePrompt": "错别字、乱码、变形汉字、多余文字、水印、二维码、模糊、低分辨率、过曝、杂乱背景、主体被裁切、图文边框、拼贴感",
+    "aspectRatio": "2:3",
+    "printSizeMm": { "width": 600, "height": 900 },
+    "copy": [
+      { "key": "title", "label": "标题", "value": "森林课堂" },
+      { "key": "subtitle", "label": "副标题", "value": "把课堂搬进森林" },
+      { "key": "org", "label": "主办单位", "value": "阳光实验小学" }
+    ],
+    "notes": [
+      "中文校名、日期等硬信息由图像模型直接渲染时可能出错，生成后请逐字校对；出现错字可重试或改用后期排版覆盖。",
+      "dsh-image-gen 计划按 2:3 生成；印刷前按物料实际比例裁切，并保留 3mm 出血。"
+    ],
+    "imageGenArgs": { "prompt": "…", "aspect_ratio": "2:3" }
+  },
+  "guidance": "把 promptPackage.imageGenArgs 传给 dsh-image-gen 的 generate_image 工具；negativePrompt 可并入 prompt 或作为负向提示词。"
+}
+```
+
+**Agent 用法**：把 `promptPackage.imageGenArgs` 原样传给 `generate_image`；`negativePrompt` 并入提示词或作为负向提示；`notes` 原话转告用户（中文校对、按实物比例裁切、保留出血）。本端点**不创建任务、不扣费、不返回 taskId**。
+
+画幅建议：物料物理比例不在 image-gen 支持集（1:1、5:4、4:3、3:2、16:9、21:9、4:5、3:4、2:3、9:16）时，吸附到最接近的比例，并在 `notes` 中说明真实印刷比例。
+
+错误：`template_not_found`(404)、`unknown_text_slot` `invalid_text_slot` `invalid_text_slots` `prompt_too_long` `cross_material_template_unsupported`(400/422)。
+
+### `DELETE /api/templates/:id`
+
+种子模板 403 `seed_template_readonly`；成功 204。
+
+---
+
+## 4. 素材中心
+
+素材是已上传图片的元数据记录（区别于裸 `/api/uploads`）。
+
+```json
+{
+  "id": "a_…",
+  "kind": "upload",
+  "filename": "验收湿地.png",
+  "contentType": "image/png",
+  "size": 70,
+  "width": 1,
+  "height": 1,
+  "folderId": null,
+  "tags": ["camp", "湿地"],
+  "ownerUserId": "u_…",
+  "createdAt": "2026-12-02T09:00:00.000Z",
+  "updatedAt": "2026-12-02T09:00:00.000Z",
+  "trashedAt": null,
+  "url": "/api/files/uploads-assets/a_….png"
+}
+```
+
+| 端点 | 说明 |
+|---|---|
+| `POST /api/assets/upload` | multipart，单个 `file`；字段 `filename`(≤255) `tags`(JSON 数组或逗号分隔) `folderId`。按字节校验 PNG/JPEG，不符 415 `unsupported_image`；≤32MiB。201 `{ asset }`。 |
+| `GET /api/assets` | Query `folderId`（空 = 根目录）、`tag`、`q`（文件名/标签子串）、`trashed`。200 `{ assets, total }`。 |
+| `PATCH /api/assets/:id` | `{ filename?, folderId?, tags? }`；`folderId:null` 回根目录。 |
+| `POST /api/assets/:id/trash` / `restore` | 幂等进出回收站；回收站素材 URL 404。 |
+| `DELETE /api/assets/:id` | 仅回收站中可彻底删除，否则 409 `asset_not_trashed`。 |
+| `POST /api/assets/folders` | `{ name, parentId? }` → 201 `{ folder }`。 |
+| `GET /api/assets/folders` | 200 `{ folders }`。 |
+| `PATCH /api/assets/folders/:id` | `{ name?, parentId? }`；成环 409 `folder_cycle`。 |
+| `DELETE /api/assets/folders/:id` | 非空 409 `folder_not_empty`。 |
+
+`AUTH_REQUIRED=true` 时素材端点要求登录，按 `ownerUserId` 隔离，跨用户 404。
+
+---
+
+## 5. 错误码汇总
+
+通用：`invalid_body` `invalid_field` `missing_name` `missing_title` `readonly_field` `invalid_material` `invalid_text_slots` `unknown_text_slot` `invalid_text_slot` `prompt_too_long` `missing_input` `unsupported_format` `empty_document` `docx_invalid`（400/422）；`auth_required`(401)；`seed_template_readonly`(403)；`project_not_found` `template_not_found` `asset_not_found` `folder_not_found` `material_not_found` `not_found`(404)；`project_owned` `adopt_conflict` `asset_not_trashed` `folder_cycle` `folder_not_empty`(409)；`file_too_large`(413)；`unsupported_image`(415)；`parse_upstream`(502)；`_store_unavailable` / `parse_not_configured` / `suggest_not_configured`(503)。
+
+---
+
+## 6. 给前端/Agent 的约定
+
+1. 模板 fill 的返回值是**提示词包**，不是任务。UI 展示 `prompt`、`negativePrompt`、`copy`、`notes`，提供复制与「回到对话交给 Agent」，不要轮询任务。
+2. 项目页只展示已确认数据；不要在 UI 里放「生成 / 批量生成 / 重试」按钮。生图入口统一是对话中的 image-gen 工具。
+3. 物料行没有生成状态机；`status`/`taskId` 是旧数据兼容字段，新行恒为 `pending`/`null`。
+4. 中文校名、日期等硬信息生成后必须人工校对；image-gen 只输出位图，不产出印刷 PDF。

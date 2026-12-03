@@ -1,0 +1,12 @@
+{
+  "compileType": "miniprogram",
+  "appid": "touristappid",
+  "projectname": "study-agui-bridge-poc",
+  "libVersion": "3.8.0",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "minified": false,
+    "minifyWXML": true
+  }
+}

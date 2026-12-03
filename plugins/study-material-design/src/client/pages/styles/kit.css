@@ -1,0 +1,147 @@
+/* 四个移植页面的共用基座 — Liquid Glass：
+   中性浅灰 #F2F3F6 底、白玻璃卡片、深色正文 #1D1D1F、柔和玻璃蓝交互色。
+   交互色区间 pastel #A8C5EE / strong #8FB4E8 / deep #6A9BE0；实心蓝控件用 #1D1D1F 深字。
+   按钮与控件带顶部高光、细高光描边与蓝灰分层柔和投影；整体仍保持 Apple 系克制。 */
+[data-study-pages] {
+  --bg: #F2F3F6;
+  --panel: #FFFFFF;
+  --text: #1D1D1F;
+  --sub: #6E6E73;
+  --line: #E3E6EC;
+  --hairline: #D3D8E2;
+  --glass: #F2F3F6;
+  --accent: #A8C5EE;
+  --accent-strong: #8FB4E8;
+  --accent-deep: #6A9BE0;
+  --accent-soft: #EAF1FB;
+  --accent-text: #4A6FA5;
+  --accent-ink: #1D1D1F;
+  --accent-tint: rgba(143, 180, 232, .18);
+  /* 兼容层：P7 的橙色 token 名保留为蓝色别名，页面旧规则不需要逐条改名 */
+  --orange: var(--accent);
+  --orange-hover: var(--accent-deep);
+  --orange-active: var(--accent-deep);
+  --orange-soft: var(--accent-soft);
+  --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, .84), rgba(255, 255, 255, .58));
+  --glass-fill-soft: linear-gradient(180deg, rgba(255, 255, 255, .74), rgba(255, 255, 255, .46));
+  --glass-blue: linear-gradient(180deg, #C6DAF5 0%, #A8C5EE 52%, #9ABCEA 100%);
+  --glass-blue-hover: linear-gradient(180deg, #BCD3F2 0%, #9CBCEB 52%, #8FB4E8 100%);
+  --glass-blue-active: linear-gradient(180deg, #B0CAF0 0%, #93B6E8 52%, #86ACE4 100%);
+  --glass-track: linear-gradient(180deg, rgba(231, 235, 242, .92), rgba(224, 229, 238, .92));
+  --glass-edge: rgba(255, 255, 255, .85);
+  --glass-border: rgba(31, 45, 70, .08);
+  --glass-hi: inset 0 1px 0 rgba(255, 255, 255, .92);
+  --glass-lo: inset 0 -1px 0 rgba(84, 116, 166, .12);
+  --glass-shadow-sm: 0 1px 2px rgba(56, 84, 130, .08), 0 8px 20px -14px rgba(70, 110, 170, .28);
+  --glass-shadow: 0 1px 2px rgba(56, 84, 130, .12), 0 10px 24px -12px rgba(70, 110, 170, .26), 0 20px 40px -28px rgba(90, 130, 190, .36);
+  --glass-shadow-blue: 0 1px 2px rgba(70, 105, 160, .20), 0 8px 18px -8px rgba(100, 140, 200, .38), 0 18px 38px -24px rgba(110, 150, 210, .46);
+  --glass-inset: inset 0 1px 2px rgba(45, 65, 100, .09), inset 0 0 0 1px rgba(31, 45, 70, .045), 0 1px 0 rgba(255, 255, 255, .75);
+  --red: #D70015;
+  --success: #1D8A4E;
+  --r-card: 24px;
+  --sh-soft: var(--glass-shadow-sm);
+  --sh-lift: var(--glass-shadow);
+  --sh-pop: var(--glass-shadow);
+  --muted: #86868B;
+  --icon: #6E6E73;
+  --glass-panel: #FFFFFF;
+  --glass-on: #F2F3F6;
+  --focus: 0 0 0 3px rgba(143, 180, 232, .30);
+  --font: "PingFang SC", "SF Pro SC", "HarmonyOS Sans SC", "Source Han Sans SC", "Noto Sans SC", "Helvetica Neue", system-ui, sans-serif;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 17px;
+  line-height: 1.5;
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
+}
+[data-study-pages] *, [data-study-pages] *::before, [data-study-pages] *::after { box-sizing: border-box }
+[data-study-pages] h1, [data-study-pages] h2, [data-study-pages] h3, [data-study-pages] h4,
+[data-study-pages] p, [data-study-pages] ul, [data-study-pages] li, [data-study-pages] figure { margin: 0; padding: 0 }
+[data-study-pages] h1, [data-study-pages] h2, [data-study-pages] h3, [data-study-pages] h4 { letter-spacing: -0.37px; line-height: 1.15 }
+[data-study-pages] ul { list-style: none }
+[data-study-pages] button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: inherit }
+[data-study-pages] button:disabled { cursor: not-allowed }
+[data-study-pages] a { color: inherit }
+[data-study-pages] input, [data-study-pages] textarea, [data-study-pages] select { font: inherit; color: inherit }
+[data-study-pages] svg { display: block }
+[data-study-pages] :focus { outline: none }
+[data-study-pages] :focus-visible { outline: 2px solid rgba(143, 180, 232, .75); outline-offset: 2px }
+
+/* 页面外壳 */
+.study-page-host { height: 100%; width: 100%; box-sizing: border-box; overflow-y: auto; background: radial-gradient(120% 70% at 100% 0%, rgba(168, 197, 238, .10), transparent 62%), radial-gradient(90% 60% at 0% 0%, rgba(196, 216, 246, .12), transparent 58%), var(--bg); color: var(--text); font-family: var(--font); padding: 28px 40px 64px }
+.study-page-inner { max-width: 1280px; margin: 0 auto }
+.study-page-host .pit-page { min-height: calc(100vh - 170px) }
+
+/* ---------- 通用按钮：胶囊玻璃，主按钮淡蓝玻璃 + 深字，次按钮白玻璃 ---------- */
+.mini-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 40px; padding: 0 20px;
+  border-radius: 99999px; font-size: 15px; font-weight: 500; color: var(--text); text-decoration: none;
+  background: var(--glass-fill); border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow), var(--glass-hi), var(--glass-lo);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25); backdrop-filter: blur(12px) saturate(1.25);
+  transition: background-color .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease), box-shadow .16s var(--ease);
+}
+.mini-btn:hover:not(:disabled) { border-color: rgba(143, 180, 232, .55); color: var(--accent-text); background: linear-gradient(180deg, rgba(255, 255, 255, .98), rgba(244, 248, 254, .82)) }
+.mini-btn:active:not(:disabled) { background: var(--accent-soft); color: var(--text); box-shadow: var(--glass-inset) }
+.mini-btn:disabled { opacity: .45 }
+.wb-primary,
+.mini-btn.pj-primary {
+  background: var(--glass-blue); color: var(--accent-ink); border-color: rgba(255, 255, 255, .62);
+  font-weight: 600; box-shadow: var(--glass-shadow-blue), var(--glass-hi), inset 0 -1px 0 rgba(106, 155, 224, .22);
+}
+.wb-primary:hover:not(:disabled),
+.mini-btn.pj-primary:hover:not(:disabled) { background: var(--glass-blue-hover); color: var(--accent-ink); border-color: rgba(255, 255, 255, .68) }
+.wb-primary:active:not(:disabled),
+.mini-btn.pj-primary:active:not(:disabled) { background: var(--glass-blue-active); color: var(--accent-ink); box-shadow: var(--glass-shadow-blue), inset 0 1px 2px rgba(60, 95, 150, .18) }
+
+/* ---------- Modal ---------- */
+.modal-wrap { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: center; align-items: center; padding: 40px;
+  background: rgba(24, 32, 46, .22); -webkit-backdrop-filter: blur(10px) saturate(1.1); backdrop-filter: blur(10px) saturate(1.1); animation: st-fade-in .18s var(--ease) }
+.modal { max-width: 100%; max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--glass-fill); border-radius: 26px;
+  border: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow), var(--glass-hi); animation: st-modal-in .22s var(--ease); overflow: hidden }
+.modal-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px 24px 16px 28px; flex: none }
+.modal-h h3 { font-size: 21px; font-weight: 600; letter-spacing: -0.37px }
+.modal-h p { margin-top: 6px; font-size: 15px; color: var(--sub) }
+.modal-x { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--sub); font-size: 20px; line-height: 1; flex: none }
+.modal-x:hover { background: var(--bg); color: var(--text) }
+.modal-body { overflow-y: auto; padding: 0 28px 28px }
+@keyframes st-fade-in { from { opacity: 0 } }
+@keyframes st-modal-in { from { opacity: 0; transform: translateY(8px) scale(.985) } }
+
+/* ---------- 浮层 / 菜单 / 下拉：白玻璃面板 + 细高光边 + 柔和投影 ---------- */
+.pop-over { position: fixed; z-index: 70; padding: 6px; border-radius: 20px; min-width: 168px;
+  background: var(--glass-fill); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow), var(--glass-hi); animation: st-pop-in .16s var(--ease) }
+@keyframes st-pop-in { from { opacity: 0; transform: translateY(-4px) scale(.98) } }
+.pop-title { padding: 8px 12px; font-size: 13px; color: var(--muted) }
+.dd-list { display: flex; flex-direction: column; max-height: min(360px, 60vh); overflow-y: auto; scrollbar-width: thin }
+.dd-opt { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 10px; font-size: 15px; color: var(--text); cursor: pointer; user-select: none; transition: background-color .12s }
+.dd-opt:hover, .dd-opt:focus-visible { background: var(--bg); outline: none }
+.dd-opt[aria-selected="true"] { color: var(--text); font-weight: 600; background: var(--accent-soft); box-shadow: inset 0 0 0 1px rgba(143, 180, 232, .28) }
+.dd-lb { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.menu-item { width: 100%; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 10px; font-size: 15px; color: var(--text); transition: background-color .12s }
+.menu-item:hover, .menu-item:focus-visible { background: var(--bg); color: var(--text); outline: none }
+.menu-ic { color: var(--icon); display: grid }
+.menu-item.danger { color: var(--red) }
+.menu-item.danger .menu-ic { color: var(--red) }
+.menu-item.danger:hover, .menu-item.danger:focus-visible { background: color-mix(in srgb, var(--red) 8%, var(--panel)) }
+.menu-div { height: 1px; background: var(--line); margin: 4px 8px }
+
+/* ---------- Toast ---------- */
+.toasts { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px 0 16px; border-radius: 99999px; font-size: 15px; color: var(--text);
+  background: var(--glass-fill); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow), var(--glass-hi); animation: st-toast-in .26s var(--ease) }
+.toast.is-err { color: var(--red) }
+.toast:not(:has(.toast-act)) { padding-right: 18px }
+.toast-act { height: 30px; padding: 0 12px; border-radius: 99999px; font-size: 14px; font-weight: 600; color: var(--accent-text); background: var(--accent-soft); transition: background-color .15s }
+.toast-act:hover { background: #DFEAF9 }
+@keyframes st-toast-in { from { opacity: 0; transform: translateY(10px) scale(.97) } }
+
+/* 模板 fill 后的任务反馈条 */
+.study-result-banner { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: var(--r-card);
+  background: var(--glass-fill); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow-sm), var(--glass-hi) }
+.study-result-banner img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; background: var(--bg); flex: none }
+.study-result-banner div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px }
+.study-result-banner b { font-size: 17px; font-weight: 600 }
+.study-result-banner span { font-size: 14px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

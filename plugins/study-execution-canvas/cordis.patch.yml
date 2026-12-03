@@ -1,0 +1,6 @@
+# 研学执行画布 bundle 层：插入 Host 插件（会话投影 + 工具清单/续跑路由）。Client 由 package.json 的 dsh.client 自动发现。
+- insert:
+    - id: dsh-study-execution-canvas
+      name: dsh-study-execution-canvas
+      config:
+        followupMaxChars: 500

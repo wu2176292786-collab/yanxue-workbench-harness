@@ -1,0 +1,50 @@
+# 研学实践宝 bundle 层：插入研学业务插件与研学预设，替换官方品牌，隐藏面向程序员的界面。
+# 机器相关配置（研学后端地址、provider）放在 profile 自己的 cordis.patch.yml。
+- insert:
+    - id: dsh-study-material-design
+      name: dsh-study-material-design
+      config:
+        studyApiBase: http://127.0.0.1:8896
+    # 研学设计预设：不含 shell、文件读写、终端等编程工具；研学数据工具在根作用域注册，所有预设可见。
+    # 生图由 dsh-image-gen 提供（profile 里安装），本插件只负责数据与提示词配方。
+    - id: preset-study
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: study
+        name: 研学设计助手
+        description: 面向研学机构运营人员：整理方案、确认物料、生成设计、审核交付。
+        order: 0
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                你是「研学实践宝」的研学物料设计助手，用户是研学机构的运营、销售或老师，不懂设计软件也不懂编程。
+                用中文、短句、先结论后细节回答。不要提及工具名、接口、JSON 等技术词。
+                做研学物料设计时先加载 yanxue-material-design 技能并严格按它的流程执行。
+              complete: true
+              includeRuntimeContext: false
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+# 新会话默认用研学预设。
+- id: agent-preset-registry
+  config:
+    default: study
+# 品牌：由本插件的 Client 占据品牌 slot。
+- id: ui-brand-official
+  disabled: true
+# 隐藏普通研学用户用不到的编程界面。
+- id: ui-sidebar-terminal
+  disabled: true
+- id: ui-sidebar-files
+  disabled: true

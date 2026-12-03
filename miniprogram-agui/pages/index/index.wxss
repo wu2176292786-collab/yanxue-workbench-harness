@@ -1,0 +1,2 @@
+.page { padding: 24rpx; } .field { border: 1px solid #ddd; padding: 12rpx; margin-bottom: 16rpx; border-radius: 8rpx; }
+.status { margin: 20rpx 0; color: #ff9418; } .event { font-size: 24rpx; color: #666; } .reply { margin-bottom: 16rpx; }

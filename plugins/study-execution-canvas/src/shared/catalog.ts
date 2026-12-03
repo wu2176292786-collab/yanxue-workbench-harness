@@ -1,0 +1,87 @@
+/**
+ * Display metadata for the study tools and materials. Tool names here only label
+ * records that the Harness Tool Registry and Session log actually contain; an entry
+ * never makes a tool appear on the canvas by itself.
+ */
+
+export type StageId = 'parse' | 'plan' | 'generate' | 'qa' | 'review' | 'deliver'
+
+export interface ToolMeta { label: string; verb: string; icon: string; hue: [string, string]; stage: StageId }
+
+const VIOLET: [string, string] = ['#8b7cf6', '#6d5ce8']
+const BLUE: [string, string] = ['#5aa9ff', '#2f7cf6']
+const ORANGE: [string, string] = ['#ffb547', '#ff8a1f']
+const GREEN: [string, string] = ['#36c68f', '#159a6a']
+const TEAL: [string, string] = ['#5ccfd6', '#1d9aa6']
+const CORAL: [string, string] = ['#ff8a6a', '#f2553a']
+const SLATE: [string, string] = ['#7fb3c9', '#4f8aa6']
+
+export const TOOL_META: Record<string, ToolMeta> = {
+  skill: { label: '研学技能加载', verb: '加载研学物料设计流程', icon: 'book', hue: VIOLET, stage: 'parse' },
+  study_list_materials: { label: '物料目录', verb: '读取可制作的物料类型与尺寸', icon: 'list', hue: BLUE, stage: 'parse' },
+  study_list_projects: { label: '项目查询', verb: '查找已有研学项目', icon: 'folder', hue: BLUE, stage: 'parse' },
+  study_get_project: { label: '项目读取', verb: '读取项目事实与物料清单', icon: 'folder', hue: BLUE, stage: 'parse' },
+  study_create_project: { label: '项目记录', verb: '记录项目事实与物料清单', icon: 'clipboard', hue: ORANGE, stage: 'parse' },
+  study_confirm_plan: { label: '方案整理与确认', verb: '整理方案事实并生成物料清单', icon: 'clipboard', hue: ORANGE, stage: 'parse' },
+  study_list_templates: { label: '模板检索', verb: '查找合适的设计模板', icon: 'layout', hue: TEAL, stage: 'plan' },
+  study_fill_template: { label: '提示词配方', verb: '用模板展开生图提示词', icon: 'wand', hue: TEAL, stage: 'plan' },
+  study_list_assets: { label: '素材查询', verb: '查找参考图与 Logo 素材', icon: 'images', hue: TEAL, stage: 'plan' },
+  find_inspiration: { label: '灵感检索', verb: '检索风格与排版灵感', icon: 'sparkle', hue: VIOLET, stage: 'plan' },
+  generate_image: { label: '图像生成', verb: '调用生图模型生成设计', icon: 'image', hue: GREEN, stage: 'generate' },
+  generate_images: { label: '批量生图', verb: '调用生图模型批量生成', icon: 'image', hue: GREEN, stage: 'generate' },
+  edit_image: { label: '改图', verb: '按参考图修改设计', icon: 'pen', hue: GREEN, stage: 'generate' },
+  decompose_image_layers: { label: '图层拆分', verb: '把设计拆成可编辑图层', icon: 'layers', hue: GREEN, stage: 'generate' },
+  study_generate_designs: { label: '图像生成', verb: '调用生图服务生成设计', icon: 'image', hue: GREEN, stage: 'generate' },
+  study_task_status: { label: '任务进度查询', verb: '查询生成任务进度', icon: 'activity', hue: SLATE, stage: 'generate' },
+  study_generate_manual: { label: '研学手册生成', verb: '排版生成研学手册 DOCX/PDF', icon: 'book', hue: CORAL, stage: 'generate' },
+  view_canvas: { label: '画布查看', verb: '查看画布上的设计', icon: 'scan', hue: ['#ffcf5a', '#f5a524'], stage: 'qa' },
+  canvas_state: { label: '画布状态', verb: '读取画布状态', icon: 'scan', hue: ['#ffcf5a', '#f5a524'], stage: 'qa' },
+  study_request_review: { label: '人工审核', verb: '提交设计成果等待人工审核', icon: 'shield', hue: CORAL, stage: 'review' },
+}
+
+/** Miniature object per tool for the tool-invocation cards. */
+export const TOOL_FIGURE: Record<string, string> = {
+  skill: '📖', study_list_materials: '🗂️', study_list_projects: '🗄️', study_get_project: '📂',
+  study_create_project: '📁', study_confirm_plan: '📋', study_list_templates: '🔍', study_fill_template: '🧪',
+  study_list_assets: '🏞️', find_inspiration: '💡', generate_image: '🖨️', generate_images: '🖨️',
+  edit_image: '🖌️', decompose_image_layers: '🧩', study_generate_designs: '🖨️', study_task_status: '📈',
+  study_generate_manual: '📒', view_canvas: '🖼️', canvas_state: '📐', study_request_review: '🛡️',
+}
+export function toolFigure(name: string): string { return TOOL_FIGURE[name] ?? '🧰' }
+
+export const IMAGE_TOOLS = new Set(['generate_image', 'generate_images', 'edit_image'])
+
+export function toolMeta(name: string): ToolMeta {
+  return TOOL_META[name] ?? { label: name, verb: `调用 ${name}`, icon: 'wrench', hue: ['#a3aab6', '#7c8594'], stage: 'generate' }
+}
+
+/** Preview container per material; sizes come from the study backend's material catalog. */
+export type ShapeKind = 'portrait' | 'wide' | 'ultrawide' | 'flag' | 'badge' | 'book' | 'document' | 'sign'
+
+const SHAPE: Record<string, ShapeKind> = {
+  poster: 'portrait', banner: 'ultrawide', backdrop: 'wide', flag: 'flag', badge: 'badge', handbook: 'book',
+  certificate: 'document', itinerary: 'document', sign: 'sign',
+}
+
+export function shapeKind(materialId: string): ShapeKind {
+  return SHAPE[materialId] ?? 'portrait'
+}
+
+export interface MaterialInfo { id: string; name: string; aspectLabel: string | null; widthMm: number | null; heightMm: number | null }
+
+/** Words that name a material in prompts, besides its catalog name. */
+export const MATERIAL_ALIASES: Record<string, string[]> = {
+  banner: ['条幅', '横幅'], poster: ['海报'], backdrop: ['背景板'], flag: ['队旗', '营旗'], badge: ['胸牌', '工作证'],
+  handbook: ['手册'], certificate: ['证书'], itinerary: ['行程单'], sign: ['手举牌'],
+}
+
+export function specLabel(m: MaterialInfo | undefined): string {
+  if (!m?.widthMm || !m.heightMm) return m?.aspectLabel ?? ''
+  const cm = m.widthMm >= 1000 || m.heightMm >= 1000
+  const f = (v: number) => cm ? `${+(v / 10).toFixed(1)}` : `${v}`
+  return `${f(m.widthMm)} × ${f(m.heightMm)} ${cm ? 'cm' : 'mm'}`
+}
+
+export function ratioOf(m: MaterialInfo | undefined): number | null {
+  return m?.widthMm && m.heightMm ? m.widthMm / m.heightMm : null
+}

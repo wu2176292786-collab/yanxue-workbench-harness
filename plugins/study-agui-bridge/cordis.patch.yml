@@ -1,0 +1,6 @@
+- insert:
+    - id: dsh-study-agui-bridge
+      name: dsh-study-agui-bridge
+      config:
+        # 验证用的固定令牌；生产必须换成按租户签发的短期凭据。
+        bridgeToken: study-agui-poc-token

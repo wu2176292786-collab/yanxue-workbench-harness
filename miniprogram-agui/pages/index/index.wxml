@@ -1,0 +1,8 @@
+<view class="page">
+  <input class="field" placeholder="对话 id（session-...）" value="{{threadId}}" bindinput="onThread" />
+  <input class="field" value="{{input}}" bindinput="onInput" />
+  <button type="primary" bindtap="run">发送</button>
+  <view class="status">状态：{{status}}</view>
+  <view class="reply" wx:if="{{reply}}">{{reply}}</view>
+  <view wx:for="{{events}}" wx:key="index" class="event">{{item}}</view>
+</view>

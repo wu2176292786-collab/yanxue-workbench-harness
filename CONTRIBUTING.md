@@ -1,0 +1,85 @@
+# CONTRIBUTING
+
+本仓库是「研学实践宝」多用户云端部署 POC 的工作仓库。规划见 [DEPLOY-PLAN.md](DEPLOY-PLAN.md)，任务卡见 [docs/deploy/taskspecs/](docs/deploy/taskspecs/)。
+
+## 1. 分支约定
+
+- `main`：主干，始终保持可运行。禁止直接向 `main` 推送，所有改动走 PR。
+- `task/<ID>-<简述>`：每个任务一个分支，例如 `task/0.1-git-init`、`task/3.3-instance-lifecycle`。
+- 一个任务 = 一个 worktree = 一个分支。任务完成后提 PR，合并前由评审智能体交叉评审。
+
+## 2. 提交规范
+
+提交信息用 `type(scope): 摘要`，例如：
+
+```
+feat(deploy): 新增 harness 用户实例镜像
+fix(study-mock): 修正模板分页越界
+docs(deploy): 补充 SPIKE-03 结论
+```
+
+常用 type：`feat` / `fix` / `docs` / `refactor` / `test` / `chore`。
+
+## 3. 目录所有权（DEPLOY-PLAN 第 7 节摘要）
+
+- 一个任务只改第 4 节分配给它的目录。需要改别人的目录时，先在 `docs/deploy/contracts/` 提接口契约变更，由该目录负责人实现。
+- **禁止修改**：`upstream/`（上游只读副本）、他人正在进行中的分支、`dsh-home/sessions/` 等运行数据。
+- 目录规划（摘自 DEPLOY-PLAN 第 4 节）：
+
+```
+upstream/                     # 只读，不修改，不入库（获取方式见 docs/deploy/upstream.md）
+plugins/                      # 研学插件
+dsh-home/profiles/study/      # 本机开发 profile（只提交配置结构）
+deploy/                       # 部署：镜像 / profile / gateway / caddy / compose / security / ops
+services/                     # spawner / mock-llm / image-queue
+study-mock/                   # 研学 mock 后端
+loadtest/                     # k6 场景脚本与报告
+docs/deploy/                  # 契约、决策记录、测试记录、任务报告
+```
+
+## 4. 密钥禁令（强制）
+
+1. 任何智能体都不得把真实密钥写入代码、配置、日志或提交。
+2. 密钥只放 `.env`（已被 `.gitignore` 忽略）或本机 `dsh-home/.credentials.yaml`（已忽略）。需要示例时提交 `.env.example`。
+3. 提交前必须扫描：
+
+   ```sh
+   gitleaks git --staged --no-banner --redact
+   # 或对整个历史：
+   gitleaks git --no-banner --redact
+   ```
+
+   零发现才允许提交。若误提交，用 `git filter-repo` 移出历史并立即轮换该密钥。
+4. `dsh-home/sessions/`、`dsh-home/cache/`、`dsh-home/logs/`、`dsh-home/storages/`、`dsh-home/attachments/`、`dsh-home/.credentials.yaml` 均为运行态数据，**绝不入库**。只提交 `dsh-home/profiles/study/` 下的 profile 结构（`cordis.yml`、`cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`）。
+
+## 5. 本地开发
+
+```sh
+# 1) 拉取上游只读副本（不入库）
+sh scripts/fetch-upstream.sh
+
+# 2) 启动隔离的研学 Harness（DSH_HOME=dsh-home，端口 3180）
+./start-harness.sh
+
+# 3) 启动研学数据后端（端口 8896）
+./start-mock.sh
+```
+
+依赖安装：各 `plugins/*`、`study-mock/server`、`mp-automation` 均为独立 npm 工程，进入目录执行 `npm ci`（或 `pnpm install`）。`plugins/*/lib/` 是构建产物，克隆后需 `npm run build`。
+
+## 6. PR 交付标准（DEPLOY-PLAN 第 7 节第 7 条）
+
+PR 说明必须包含：
+
+1. 改了什么；
+2. 怎么验证（可重复运行的命令）；
+3. 验证结果；
+4. 未完成事项。
+
+## 7. 付费操作
+
+涉及真实生图或大量模型调用的验证，先向项目方确认；压测一律使用 `services/mock-llm`。
+
+## 8. 合并顺序与评审
+
+契约 → 被依赖模块 → 依赖方。评审方的底层模型必须与实现方不同（DeepSeek 组 / GPT 组 / Devin 三组交叉评审，组内不互评）。

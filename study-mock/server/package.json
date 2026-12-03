@@ -1,0 +1,27 @@
+{
+  "name": "yanxue-data-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "研学实践宝 data backend: projects, templates (prompt packs), assets, auth. Image generation is delegated to dsh-image-gen.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "start:prod": "node dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1"
+  }
+}

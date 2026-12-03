@@ -1,0 +1,88 @@
+/**
+ * Shared text-LLM client for the plan-parsing / material-suggestion layer.
+ * Same endpoint shape as enhance.ts (MiniMax /text/chatcompletion_v2 or
+ * OpenAI-compatible /chat/completions) but factored so both plan endpoints
+ * share one implementation, and tests stub globalThis.fetch.
+ */
+import { config } from '../config.ts';
+
+export class TextLlmError extends Error {
+  readonly kind: 'config' | 'upstream' | 'empty';
+  constructor(message: string, kind: 'config' | 'upstream' | 'empty') {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+export function textLlmConfigured(): boolean {
+  return Boolean(config.enhance?.apiKey);
+}
+
+export interface TextLlmResult {
+  content: string;
+  model: string;
+  durationMs: number;
+}
+
+export async function callTextLlm(opts: {
+  system: string;
+  user: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<TextLlmResult> {
+  const cfg = config.enhance;
+  if (!cfg?.apiKey) throw new TextLlmError('文本模型服务未配置', 'config');
+  const baseUrl = cfg.baseUrl.replace(/\/$/, '');
+  const chatUrl = /minimax/i.test(baseUrl) ? `${baseUrl}/text/chatcompletion_v2` : `${baseUrl}/chat/completions`;
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 30_000);
+  let resp: Response;
+  try {
+    resp = await fetch(chatUrl, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [
+          { role: 'system', content: opts.system },
+          { role: 'user', content: opts.user },
+        ],
+        max_tokens: opts.maxTokens ?? 1500,
+        temperature: opts.temperature ?? 0.2,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    throw new TextLlmError(`文本模型服务连接失败：${(err as Error).message}`, 'upstream');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!resp.ok) {
+    const text = (await resp.text().catch(() => '')).slice(0, 160);
+    throw new TextLlmError(`文本模型服务返回 ${resp.status}：${text}`, 'upstream');
+  }
+  const data = (await resp.json().catch(() => null)) as { choices?: { message?: { content?: string } }[] } | null;
+  const content = data?.choices?.[0]?.message?.content?.trim() ?? '';
+  if (!content) throw new TextLlmError('文本模型服务返回了空内容', 'upstream');
+  return { content, model: cfg.model, durationMs: Date.now() - started };
+}
+
+/** Extract the first JSON object from model output — tolerates prose wrapping and code fences. */
+export function salvageJson(content: string): unknown {
+  const stripped = content.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    const m = stripped.match(/\{[\s\S]*\}/);
+    if (m) {
+      try {
+        return JSON.parse(m[0]);
+      } catch {
+        /* fall through */
+      }
+    }
+  }
+  return null;
+}

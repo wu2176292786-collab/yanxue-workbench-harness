@@ -1,0 +1,385 @@
+/**
+ * 研学物料设计 Host 插件。
+ *
+ * P3 change (2026-12-02): the self-built generation pipeline is gone. This
+ * plugin is now a DATA layer only:
+ * - Tools：物料目录、项目查询/记录、模板查询、模板 → 提示词包、素材查询。
+ * - HTTP：/study/api/* 代理给研学数据后端（templates/assets/projects/plans）。
+ * - System prompt context：明确所有生图必须走 dsh-image-gen 插件工具。
+ *
+ * The 模板 fill endpoint returns an expanded prompt package; it never creates a
+ * backend task. The Agent passes that package to generate_image.
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
+
+export const name = 'dsh-study-material-design'
+export const inject = ['tools', 'webServer', 'skills', 'systemPrompt']
+
+export interface Config {
+  /** 研学数据后端地址 */
+  studyApiBase: string
+  /** 当前研学项目缓存文件（页面工作区用；Agent 工具也可写入） */
+  stateFile?: string
+}
+
+interface WorkspaceState {
+  projectId: string | null
+}
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(body))
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, any>> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > 256 * 1024) throw new StudyApiError(413, 'body_too_large', '请求体过大')
+    chunks.push(chunk as Buffer)
+  }
+  const text = Buffer.concat(chunks).toString('utf8')
+  return text ? JSON.parse(text) as Record<string, any> : {}
+}
+
+/** Raw body reader for proxied uploads (assets accept multipart up to 32MB). */
+async function readRaw(req: IncomingMessage, limit = 40 * 1024 * 1024): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > limit) throw new StudyApiError(413, 'body_too_large', '请求体过大')
+    chunks.push(chunk as Buffer)
+  }
+  return Buffer.concat(chunks)
+}
+
+/**
+ * Data domains forwarded verbatim (method, path, query, body, content-type)
+ * to the study backend. Generation endpoints are deliberately absent.
+ */
+const PASSTHROUGH_PREFIX = /^\/study\/api\/(templates|assets|projects|library|plans|health)(\/|$)/
+
+const MATERIAL_ROW_SCHEMA = {
+  type: 'array',
+  description: '建议物料，materialId 必须来自 study_list_materials',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      materialId: { type: 'string', required: true },
+      quantity: { type: 'integer', required: true, description: '印刷份数' },
+      note: { type: 'string', description: '推荐理由或用途' },
+    },
+  },
+} as const
+
+const IMAGE_ROUTING_CONTEXT = [
+  '【研学工作台 · 生图路由】',
+  '本工作台的一切图像生成（创意图、物料成品图、改图、放大）只能使用 dsh-image-gen 插件提供的工具：generate_image、generate_images、edit_image。',
+  '后端生图接口 /api/generate、/api/upscale、/api/edits 以及旧工具 study_generate_designs / study_task_status / study_request_review 均已废弃，不要调用。',
+  '模板中心不是生产线：study_fill_template 只把「物料规格 + 文案 + 负面词 + 画幅建议」展开成完整提示词包，拿到 promptPackage.imageGenArgs 后交给 generate_image。',
+  '物料事实用 study_list_materials / study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
+  '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',
+].join('\n')
+
+export function apply(ctx: Context, config: Config): void {
+  if (!config?.studyApiBase) throw new Error('dsh-study-material-design: config.studyApiBase is required')
+  const api = new StudyApi({ baseUrl: config.studyApiBase })
+
+  const stateFile = config.stateFile ?? join(here, '..', '.workspace-state.json')
+  const readState = (): WorkspaceState => {
+    if (!existsSync(stateFile)) return { projectId: null }
+    try { return JSON.parse(readFileSync(stateFile, 'utf8')) as WorkspaceState } catch { return { projectId: null } }
+  }
+  const saveState = (next: WorkspaceState) => { writeFileSync(stateFile, JSON.stringify(next, null, 2)) }
+
+  // ---- dsh-image-gen 0.12.5 兼容垫片 -------------------------------------------------
+  // dsh-image-gen 是针对 @deepseek-ai/dsh-attachment 0.1.7-rc.2 构建的：它的
+  // /plugins/dsh-image-gen/thumb 和 /preview 路由把 ImageRequestTarget 传成
+  // { width, height, maxBytes }。0.2.3-alpha.3 的契约要求 maxImageBytes +
+  // imageTargetBytes，宿主因此抛 INVALID_ATTACHMENT_REF，插件把任何异常都映射成
+  // 404（thumbnail-unavailable / preview-unavailable），画廊缩略图全部加载失败。
+  // 不改插件包：在宿主服务边界把旧字段翻译成新契约，thumb/preview 即恢复。
+  ctx.inject(['attachments'], (scope) => {
+    const attachments = (scope as any).attachments
+    if (attachments === undefined || typeof attachments.readImageRequest !== 'function') return
+    if (attachments.readImageRequest.__studyLegacyTarget === true) return
+    const original = attachments.readImageRequest.bind(attachments)
+    const patched = (ref: any, target: any, signal?: AbortSignal) => {
+      const legacy = target !== null && typeof target === 'object'
+        && target.maxImageBytes === undefined && typeof target.maxBytes === 'number'
+      const next = legacy
+        ? {
+            width: target.width,
+            height: target.height,
+            maxImageBytes: target.maxBytes,
+            imageTargetBytes: typeof target.imageTargetBytes === 'number' ? target.imageTargetBytes : target.maxBytes,
+          }
+        : target
+      return original(ref, next, signal)
+    }
+    ;(patched as any).__studyLegacyTarget = true
+    attachments.readImageRequest = patched
+    console.log('[study] attachments.readImageRequest: legacy maxBytes target shim installed (dsh-image-gen 0.12.5 × dsh 0.2.3-alpha.3)')
+    return () => { attachments.readImageRequest = original }
+  })
+
+  // ---- System prompt routing --------------------------------------------------------
+
+  ctx.effect(() => ctx.systemPrompt.context({
+    name: 'study:image-routing',
+    order: 58,
+    text: IMAGE_ROUTING_CONTEXT,
+  }), 'study: image routing context')
+
+  // ---- Agent tools (data only) ------------------------------------------------------
+
+  ctx.tools.register(defineTool({
+    name: 'study_list_materials',
+    description: '列出研学实践宝支持的全部物料类型（条幅、海报、胸牌、手册等）及其 id、实际尺寸、安全区和留白建议。推荐物料清单或拼提示词前先调用。',
+    parameters: {},
+    output: {
+      schema: { type: 'array', items: { type: 'object', additionalProperties: true } },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(_args, exec) {
+      return await api.materials(exec.signal) as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_list_templates',
+    description: '列出模板中心的生成配方（标题、物料、主题、风格、文案槽位）。要生成某种物料时，先找有没有合适模板。',
+    parameters: {
+      material: { type: 'string', description: '按物料 id 过滤，例如 poster' },
+      theme: { type: 'string', description: '按主题过滤，例如 自然探索' },
+      limit: { type: 'integer', description: '最多返回多少个，默认 20' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{ type: 'text', text: `共 ${value.total} 个模板：\n${value.templates.map((t: any) => `- ${t.id} · ${t.title}（${t.materialId} · ${t.theme || '无主题'} / ${t.style || '无风格'}）`).join('\n')}` }],
+    },
+    async execute(args, exec) {
+      const result = await api.templates({ ...(args.material ? { material: args.material } : {}), ...(args.theme ? { theme: args.theme } : {}), limit: args.limit ?? 20 }, exec.signal)
+      return result as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_fill_template',
+    description: '把选中的模板和用户文案展开成完整的生图提示词包（prompt、negativePrompt、画幅建议、物料尺寸、校字提醒）。不创建任何后端任务，也不生图。拿到 promptPackage.imageGenArgs 后再调用 dsh-image-gen 的 generate_image。',
+    parameters: {
+      templateId: { type: 'string', required: true, description: '模板 id，来自 study_list_templates' },
+      textSlots: { type: 'object', additionalProperties: true, description: '槽位 key → 文案；缺省用模板默认文案' },
+      prompt: { type: 'string', description: '补充画面要求，最多 500 字' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{ type: 'text', text: `已展开「${value.promptPackage.title}」的生图提示词。把以下参数传给 generate_image：\n${JSON.stringify(value.promptPackage.imageGenArgs, null, 2)}\n负面词：${value.promptPackage.negativePrompt}\n注意：${value.promptPackage.notes.join(' ')}` }],
+    },
+    async execute(args, exec) {
+      const result = await api.fillTemplate(args.templateId, {
+        ...(args.textSlots ? { textSlots: args.textSlots as Record<string, string> } : {}),
+        ...(args.prompt ? { prompt: args.prompt } : {}),
+      }, exec.signal)
+      return result as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_create_project',
+    description: '把从用户方案中整理出的项目事实和建议物料清单记入研学项目（只写数据，不生图、不展示确认卡）。事实只能来自用户提供的内容，缺失字段不要编造。写入后告诉用户项目已保存，并在生成前复述一遍物料清单。',
+    parameters: {
+      name: { type: 'string', required: true, description: '项目名称' },
+      school: { type: 'string', description: '学校或客户名称' },
+      theme: { type: 'string', description: '研学主题' },
+      activityDate: { type: 'string', description: '活动日期' },
+      location: { type: 'string', description: '活动地点' },
+      audience: { type: 'string', description: '参与对象，例如「初中二年级学生」' },
+      headcount: { type: 'integer', description: '人数' },
+      materials: MATERIAL_ROW_SCHEMA,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{ type: 'text', text: `已保存项目「${value.facts.name}」（${value.projectId}），物料 ${value.materials.length} 项：${value.materials.map((m: any) => `${m.name}×${m.quantity}`).join('，')}。` }],
+    },
+    async execute(args, exec) {
+      const known = new Set((await api.materials(exec.signal)).map(m => m.id))
+      const rows = Array.isArray(args.materials) ? args.materials as MaterialRowInput[] : []
+      const unknown = rows.filter(m => !known.has(m.materialId)).map(m => m.materialId)
+      if (unknown.length) throw new Error(`未知物料：${unknown.join('、')}，请先调用 study_list_materials`)
+      const facts: PlanFacts = {
+        name: args.name,
+        ...(args.school ? { school: args.school } : {}),
+        ...(args.theme ? { theme: args.theme } : {}),
+        ...(args.activityDate ? { activityDate: args.activityDate } : {}),
+        ...(args.location ? { location: args.location } : {}),
+        ...(args.audience ? { audience: args.audience } : {}),
+        ...(typeof args.headcount === 'number' ? { headcount: args.headcount } : {}),
+      }
+      const { projectId } = await api.createProject(facts, exec.signal)
+      if (rows.length) await api.addMaterials(projectId, rows, exec.signal)
+      saveState({ projectId })
+      const names = Object.fromEntries((await api.materials(exec.signal)).map(m => [m.id, m.name]))
+      return {
+        projectId,
+        facts,
+        materials: rows.map(m => ({ ...m, name: names[m.materialId] ?? m.materialId })),
+      } as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_list_projects',
+    description: '列出最近的研学项目（名称、学校、主题、物料数量）。用户问「之前那个项目」或要确认上下文时调用。',
+    parameters: { limit: { type: 'integer', description: '最多返回多少个，默认 10' } },
+    output: {
+      schema: { type: 'array', items: { type: 'object', additionalProperties: true } },
+      render: (_args, value: any) => [{ type: 'text', text: value.projects.length ? value.projects.map((p: any) => `- ${p.projectId} · ${p.name}（${p.school ?? '未填学校'} · ${p.status}）`).join('\n') : '还没有研学项目。' }],
+    },
+    async execute(args, exec) {
+      return await api.listProjects(args.limit ?? 10, exec.signal) as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_get_project',
+    description: '读取一个研学项目的完整事实和物料清单。生成前先读一遍，确保按已确认的物料和份数执行。',
+    parameters: { projectId: { type: 'string', required: true, description: '项目 id' } },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{ type: 'text', text: `${value.project.name}：${value.materials.map((m: any) => `${m.materialId}×${m.quantity}`).join('，') || '物料清单为空'}` }],
+    },
+    async execute(args, exec) {
+      return await api.project(args.projectId, exec.signal) as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_list_assets',
+    description: '列出素材中心最近上传的图片素材（文件名、尺寸、文件夹）。需要参考图或 Logo 时调用。',
+    parameters: { limit: { type: 'integer', description: '最多返回多少个，默认 20' } },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args, exec) {
+      return await api.listAssets(args.limit ?? 20, exec.signal) as any
+    },
+  }))
+
+  // ---- Skill -----------------------------------------------------------------------
+
+  const skillPath = join(here, '..', 'skills', 'yanxue-material-design', 'SKILL.md')
+  ctx.effect(() => (ctx as any).skills.register({
+    name: 'yanxue-material-design',
+    description: '研学实践宝物料设计流程：整理方案事实 → 记录项目与物料 → 选模板展开提示词 → 用 image-gen 生成 → 校对交付。',
+    content: readFileSync(skillPath, 'utf8'),
+    source: 'runtime',
+  }))
+
+  // ---- HTTP routes for pages --------------------------------------------------------
+
+  const routes: Record<string, (req: IncomingMessage, url: URL) => Promise<unknown>> = {
+    'GET materials': async () => ({ materials: await api.materials() }),
+    'GET plugins': async () => {
+      const profile = (ctx as any).get?.('profileContext')?.name ?? 'study'
+      const home = process.env.DSH_HOME ?? join(process.env.HOME ?? '', '.dsh')
+      const dir = join(home, 'profiles', String(profile))
+      const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dsh?: { profile?: { bundles?: string[] } } }
+      const req = createRequire(join(dir, 'package.json'))
+      const versionOf = (name: string) => { try { return String(JSON.parse(readFileSync(req.resolve(`${name}/package.json`), 'utf8')).version) } catch { return '?' } }
+      const bundles = manifest.dsh?.profile?.bundles ?? []
+      return { plugins: bundles.map(name => ({ name, version: versionOf(name) })).reverse(), harness: versionOf('@deepseek-ai/dsh-base') }
+    },
+    /**
+     * 右侧工作区数据：当前项目（state 文件优先，否则最近一个 active 项目）+ 物料清单。
+     * 没有生成任务了，所以这里只有数据域字段。
+     */
+    'GET workspace': async () => {
+      const state = readState()
+      let detail: any = null
+      if (state.projectId) {
+        try { detail = await api.project(state.projectId) } catch { detail = null }
+      }
+      if (!detail) {
+        const list = await api.listProjects(20) as { projects: any[] }
+        const latest = list.projects.find(p => p.status === 'active') ?? list.projects[0]
+        if (latest) {
+          detail = await api.project(latest.projectId)
+          saveState({ projectId: latest.projectId })
+        }
+      }
+      if (!detail) return { projectId: null, facts: null, materials: [], materialNames: {}, total: 0 }
+      const names = Object.fromEntries((await api.materials()).map(m => [m.id, m.name]))
+      return {
+        projectId: detail.project.projectId,
+        facts: detail.project,
+        materials: detail.materials.map((m: any) => ({ materialId: m.materialId, quantity: m.quantity, name: names[m.materialId] ?? m.materialId, note: m.specs?.note })),
+        materialNames: names,
+        total: detail.materials.length,
+      }
+    },
+    /** 页面切换当前项目（只改本地 state 文件）。 */
+    'POST workspace-focus': async req => {
+      const body = await readJson(req)
+      saveState({ projectId: String(body.projectId) })
+      return { ok: true }
+    },
+  }
+
+  ctx.effect(() => (ctx as any).webServer.register({
+    kind: 'prefix',
+    path: '/study',
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      try {
+        if (url.pathname.startsWith('/study/files/api/files/')) {
+          const upstream = await api.file(url.pathname.slice('/study/files'.length))
+          res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'private, max-age=300' })
+          res.end(Buffer.from(await upstream.arrayBuffer()))
+          return
+        }
+        const routeKey = `${req.method} ${url.pathname.replace(/^\/study\/api\//, '')}`
+        const route = routes[routeKey]
+        if (!route && PASSTHROUGH_PREFIX.test(url.pathname)) {
+          // Copy the request as-is to the backend: the study pages need the
+          // whole template/asset/project surface, not a hand-written subset.
+          // Path prefix /study/api -> /api.
+          const method = (req.method ?? 'GET').toUpperCase()
+          const upstreamPath = `${url.pathname.slice('/study'.length)}${url.search}`
+          const headers: Record<string, string> = {}
+          if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type'])
+          if (req.headers.accept) headers.accept = String(req.headers.accept)
+          const body = method === 'GET' || method === 'HEAD' ? undefined : await readRaw(req)
+          const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
+          const payload = Buffer.from(await upstream.arrayBuffer())
+          const responseHeaders: Record<string, string> = {
+            'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream',
+          }
+          const disposition = upstream.headers.get('content-disposition')
+          if (disposition) responseHeaders['content-disposition'] = disposition
+          res.writeHead(upstream.status, responseHeaders)
+          res.end(payload)
+          return
+        }
+        if (!route) { json(res, 404, { error: 'not_found', message: '没有这个操作' }); return }
+        json(res, 200, await route(req, url))
+      } catch (error) {
+        const e = error as StudyApiError
+        json(res, typeof e.status === 'number' ? e.status : 500, { error: e.code ?? 'internal', message: e.message })
+      }
+    },
+  }))
+}

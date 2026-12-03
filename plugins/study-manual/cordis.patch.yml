@@ -1,0 +1,9 @@
+# study-manual 薄层：手册 JSON → DOCX（vendored python-docx）→ PDF（宿主 LibreOffice Kit）。
+# pythonPath 必须是绝对路径；hostRuntime 指向装了 @deepseek-ai/libreoffice-kit 的宿主 runtime。
+- insert:
+    - id: dsh-study-manual
+      name: dsh-study-manual
+      config:
+        pythonPath: /Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/.tools/office-venv/bin/python
+        hostRuntime: /Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/runtime
+        outputDir: /Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/manual-demo

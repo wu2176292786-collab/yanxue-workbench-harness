@@ -1,0 +1,24 @@
+{
+  "name": "dsh-profile-study",
+  "private": true,
+  "dependencies": {
+    "dsh-image-gen": "0.12.5",
+    "dsh-study-agui-bridge": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-agui-bridge",
+    "dsh-study-execution-canvas": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-execution-canvas",
+    "dsh-study-manual": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-manual",
+    "dsh-study-material-design": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-material-design"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "dsh-study-material-design",
+        "dsh-study-agui-bridge",
+        "dsh-study-manual",
+        "dsh-image-gen",
+        "dsh-study-execution-canvas"
+      ]
+    }
+  }
+}

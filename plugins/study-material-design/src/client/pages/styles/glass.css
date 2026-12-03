@@ -1,0 +1,283 @@
+/* ==========================================================================
+   Liquid Glass 视觉层（最后加载，覆盖前面所有文件）：
+   - 交互色统一为柔和玻璃蓝（pastel #A8C5EE / strong #8FB4E8 / deep #6A9BE0）；
+   - 实心蓝按钮用深色字 #1D1D1F，配顶部高光与蓝灰分层柔和投影；
+   - 次按钮 / 搜索框 / 卡片为半透明白玻璃；
+   - 分段控件（页签、来源切换、类型切换、状态筛选）统一玻璃轨道 + 淡蓝玻璃滑块；
+   - 开关（.st-switch）按图还原立体旋钮，样式定义在 SHELL_CSS，可在页面内直接使用。
+   此文件由 scripts/build-page-css.mjs 追加编译进 page-css.ts。
+   ========================================================================== */
+
+/* ---------- 搜索框 / 输入框：胶囊玻璃 + 内侧凹陷 + 细高光 ---------- */
+.tp-search,
+.as-search {
+  background: var(--glass-fill-soft);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-inset);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+}
+.tp-search:focus-within,
+.as-search:focus-within {
+  border-color: rgba(143, 180, 232, .62);
+  box-shadow: var(--glass-inset), 0 0 0 3px rgba(143, 180, 232, .18);
+  outline: none;
+}
+.tp-search-clear { background: rgba(255, 255, 255, .72); box-shadow: var(--glass-shadow-sm), var(--glass-hi) }
+
+.tp-field input,
+.pj-input,
+.as-field input[type='text'],
+.as-field select,
+.as-folder-rename input,
+.as-newfolder-form input {
+  border-radius: 99999px;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-fill-soft);
+  box-shadow: var(--glass-inset);
+}
+.tp-textarea {
+  border-radius: 16px;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-fill-soft);
+  box-shadow: var(--glass-inset);
+}
+.tp-field input:focus,
+.pj-input:focus,
+.as-field select:focus,
+.as-field input[type='text']:focus,
+.as-folder-rename input:focus,
+.as-newfolder-form input:focus,
+.tp-textarea:focus {
+  border-color: rgba(143, 180, 232, .62);
+  box-shadow: var(--glass-inset), 0 0 0 3px rgba(143, 180, 232, .18);
+  outline: none;
+}
+
+/* ---------- 卡片：白玻璃、大圆角、细高光边、极轻外影 ---------- */
+.tp-toolbar,
+.tp-card,
+.tp-state,
+.tp-sheet,
+.tp-modal,
+.prompt-pack,
+.as-rail,
+.as-card,
+.as-state,
+.as-modal,
+.as-selbar,
+.pj-card,
+.pj-stat,
+.pj-table-wrap,
+.pj-new,
+.pj-empty-card,
+.pj-error,
+.pj-adopt {
+  background: var(--glass-fill-soft);
+  border: 1px solid var(--glass-edge);
+  border-radius: 24px;
+  box-shadow: var(--glass-shadow-sm), var(--glass-hi);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  backdrop-filter: blur(20px) saturate(1.35);
+}
+.tp-toolbar,
+.as-rail,
+.pj-adopt { border-radius: 22px }
+.as-modal,
+.tp-modal { border-radius: 26px }
+.tp-card:hover,
+.as-card:hover,
+.pj-card:hover {
+  transform: none;
+  border-color: rgba(143, 180, 232, .55);
+  box-shadow: var(--glass-shadow), var(--glass-hi);
+}
+.tp-card:focus-visible,
+.as-card:focus-visible {
+  outline: 2px solid rgba(143, 180, 232, .72);
+  outline-offset: 2px;
+  box-shadow: var(--glass-shadow), var(--glass-hi);
+}
+.pj-table-wrap { overflow: hidden }
+.pj-table th { background: rgba(255, 255, 255, .42); border-bottom-color: var(--line) }
+.pj-table tbody tr:hover { background: rgba(234, 241, 251, .55) }
+.pj-cover { background: linear-gradient(180deg, #F3F6FB, #E9EFF7); border-bottom: 1px solid rgba(255,255,255,.7) }
+.pj-ring { background: conic-gradient(var(--accent-strong) 0 var(--p), var(--line) var(--p) 100%) }
+.pj-card.is-archived .pj-ring { background: conic-gradient(var(--muted) 0 var(--p), var(--line) var(--p) 100%) }
+.as-thumb { background: linear-gradient(180deg, #F1F4F9, #E9EEF6); border-bottom: 1px solid rgba(255,255,255,.7) }
+.as-upload-card { background: var(--glass-fill-soft); border-color: rgba(143, 180, 232, .38) }
+.as-upload-card:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .96), rgba(234, 241, 251, .78)); border-color: rgba(143, 180, 232, .62) }
+.as-upload-plus { background: var(--glass-fill); color: var(--accent-text); outline: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow-sm), var(--glass-hi) }
+.as-upload-card:hover .as-upload-plus { outline-color: rgba(143, 180, 232, .6) }
+.as-upload-btn { background: var(--glass-blue) !important; color: var(--accent-ink) !important; border-color: rgba(255, 255, 255, .62) !important; box-shadow: var(--glass-shadow-blue), var(--glass-hi), inset 0 -1px 0 rgba(106, 155, 224, .22) !important }
+.as-upload-btn:hover { filter: none; background: var(--glass-blue-hover) !important }
+.pj-new { border: 1.5px dashed rgba(143, 180, 232, .45); background: rgba(255, 255, 255, .42) }
+.pj-new:hover { transform: none; background: var(--glass-fill-soft); border-color: rgba(143, 180, 232, .68); box-shadow: var(--glass-shadow-sm), var(--glass-hi) }
+.pj-new-plus { background: var(--glass-fill); color: var(--accent-text); box-shadow: var(--glass-shadow-sm), var(--glass-hi); outline: 1px solid var(--glass-edge) }
+.pj-new:hover .pj-new-plus { transform: none }
+
+/* ---------- 分段控件：玻璃轨道 + 淡蓝玻璃滑块 ---------- */
+.tp-tabs,
+.as-tabs,
+.pj-tabs,
+.as-types,
+.tp-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 99999px;
+  background: var(--glass-track);
+  border: 1px solid rgba(255, 255, 255, .66);
+  box-shadow: inset 0 1px 2px rgba(45, 65, 100, .10), 0 1px 0 rgba(255, 255, 255, .85);
+}
+.tp-tabs { flex-wrap: wrap }
+.as-tabs { margin-top: 24px; border-bottom: 0 }
+.pj-tabs { background: var(--glass-track) }
+.tp-tab,
+.as-tab,
+.pj-tab,
+.as-type,
+.tp-seg button {
+  border-radius: 99999px;
+  color: var(--sub);
+  transition: background .16s var(--ease), color .16s var(--ease), box-shadow .16s var(--ease);
+}
+.tp-tab:hover,
+.as-tab:hover,
+.pj-tab:hover,
+.as-type:hover,
+.tp-seg button:hover { background: rgba(255, 255, 255, .55); color: var(--text) }
+.as-tab { height: 36px; margin-bottom: 0; border-bottom: 0; padding: 0 16px; font-size: 14px }
+.pj-tab { height: 34px }
+.tp-tab.on,
+.as-tab.on,
+.pj-tab[aria-selected="true"],
+.as-type.on,
+.tp-seg button.on {
+  color: var(--accent-ink);
+  font-weight: 600;
+  background: var(--glass-blue);
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(70, 105, 160, .16), 0 4px 10px -6px rgba(70, 105, 160, .32), var(--glass-hi);
+}
+.as-tab.on svg { color: var(--accent-text) }
+.as-tab-count,
+.tp-tab-num {
+  background: rgba(255, 255, 255, .60);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5);
+}
+.tp-tab.on .tp-tab-num,
+.pj-tab[aria-selected="true"] b {
+  background: rgba(255, 255, 255, .55);
+  color: var(--accent-text);
+}
+.pj-tab[aria-selected="true"] b { background: transparent }
+
+/* ---------- chips / 状态胶囊 ---------- */
+.tp-chip,
+.as-chip {
+  background: var(--glass-fill);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow-sm), var(--glass-hi);
+}
+.tp-chip:hover,
+.as-chip:hover { border-color: rgba(143, 180, 232, .55); color: var(--accent-text); background: rgba(255, 255, 255, .95) }
+.tp-chip.on,
+.as-chip.on {
+  background: var(--accent-soft);
+  border-color: rgba(143, 180, 232, .62);
+  color: var(--accent-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8);
+}
+.pj-badge.anon,
+.pj-anon,
+.pj-stat.tone-run b,
+.pj-status.st-generating,
+.pj-conf.medium,
+.pj-alert { color: var(--accent-text) }
+.pj-status.st-generating,
+.pj-conf.medium { background: rgba(143, 180, 232, .16) }
+.pj-alert { background: rgba(143, 180, 232, .12); border-color: rgba(143, 180, 232, .28) }
+.tp-tag.style { color: var(--accent-text); background: var(--accent-soft) }
+.tp-card:hover .tp-use,
+.tp-use:hover { color: var(--accent-text) }
+.as-folder-btn.on,
+.as-folder-row.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px rgba(143, 180, 232, .25) }
+.as-folder-btn.on svg,
+.as-folder-row.on .as-folder-btn svg,
+.as-move-item.on svg { color: var(--accent-text) }
+.as-move-item.on { border-color: rgba(143, 180, 232, .6); background: var(--accent-soft) }
+.as-thumb-actions > * { background: rgba(255, 255, 255, .86); border-color: var(--glass-edge); box-shadow: var(--glass-shadow-sm), var(--glass-hi) }
+.as-thumb-actions > *:hover { color: var(--accent-text) }
+.as-check { background: rgba(255, 255, 255, .82); border-color: var(--glass-edge); box-shadow: var(--glass-shadow-sm), var(--glass-hi) }
+.as-card.on { border-color: rgba(143, 180, 232, .72); outline: 2px solid rgba(143, 180, 232, .55); outline-offset: -2px; box-shadow: var(--glass-shadow-sm), var(--glass-hi) }
+.as-card.on .as-check { background: var(--accent-deep); border-color: var(--accent-deep); color: #fff }
+
+/* ---------- 次按钮 / 主按钮 / 小控件 ---------- */
+.pj-sort-btn,
+.pj-adopt-btn,
+.pj-more,
+.pj-del,
+.pj-btn-sm,
+.as-btn,
+.as-newfolder-ok,
+.pj-adopt-x {
+  background: var(--glass-fill);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow-sm), var(--glass-hi);
+}
+.pj-sort-btn:hover,
+.pj-adopt-btn:hover:not(:disabled),
+.pj-more:hover,
+.pj-more[aria-expanded="true"],
+.pj-btn-sm:hover:not(:disabled),
+.as-btn:hover:not(:disabled) {
+  border-color: rgba(143, 180, 232, .58);
+  color: var(--accent-text);
+  background: rgba(255, 255, 255, .96);
+  box-shadow: var(--glass-shadow), var(--glass-hi);
+  outline: none;
+}
+.wb-primary,
+.mini-btn.pj-primary,
+.as-btn.primary,
+.pj-btn-sm.primary,
+.as-newfolder-ok {
+  background: var(--glass-blue);
+  border-color: rgba(255, 255, 255, .62);
+  color: var(--accent-ink);
+  box-shadow: var(--glass-shadow-blue), var(--glass-hi), inset 0 -1px 0 rgba(106, 155, 224, .22);
+}
+.wb-primary:hover:not(:disabled),
+.mini-btn.pj-primary:hover:not(:disabled),
+.as-btn.primary:hover:not(:disabled),
+.pj-btn-sm.primary:hover:not(:disabled) {
+  background: var(--glass-blue-hover);
+  color: var(--accent-ink);
+  box-shadow: var(--glass-shadow-blue), var(--glass-hi);
+}
+.pj-sort-btn[aria-expanded="true"] { border-color: rgba(143, 180, 232, .58); box-shadow: var(--glass-shadow-sm), var(--glass-hi), 0 0 0 3px rgba(143, 180, 232, .16) }
+.pj-check input { accent-color: var(--accent-deep) }
+
+/* ---------- 说明块 / 代码块 / 抽屉等浅底容器 ---------- */
+.tp-notes,
+.prompt-pack-body,
+.pj-plan-box,
+.pj-modal-foot,
+.as-modal footer { background: rgba(234, 241, 251, .55) }
+.tp-close { background: var(--glass-fill); border: 1px solid var(--glass-edge); box-shadow: var(--glass-hi) }
+.as-dropveil { border-color: rgba(143, 180, 232, .55); background: rgba(234, 241, 251, .85); color: var(--accent-text) }
+.as-dropveil svg,
+.as-suggest svg,
+.as-folder-btn.on svg { color: var(--accent-text) }
+.as-updrop:hover,
+.as-updrop.is-dragging { border-color: rgba(143, 180, 232, .55); background: rgba(234, 241, 251, .4) }
+.as-upitem.done .as-upbar i,
+.as-upbar i { background: var(--accent-strong) }
+.as-upitem.done .as-upstate { color: var(--accent-text) }
+.as-spin,
+.pj-spin { border-top-color: var(--accent-strong) }
+.pj-pickable:hover { border-color: rgba(143, 180, 232, .55) }
+.as-tab.on { box-shadow: 0 1px 2px rgba(70, 105, 160, .16), 0 4px 10px -6px rgba(70, 105, 160, .32), var(--glass-hi) }

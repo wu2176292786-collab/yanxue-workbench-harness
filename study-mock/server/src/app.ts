@@ -1,0 +1,722 @@
+/**
+ * Fastify application for the 研学 data backend.
+ *
+ * P3 change (2026-12-02): the self-built generation pipeline was retired.
+ * Image generation now belongs to the dsh-image-gen plugin, so this server
+ * keeps only the data domains the front-end pages use:
+ *
+ *   auth · materials catalog · projects + material checklists · templates
+ *   (CRUD + prompt-package fill) · assets · plan parsing · file serving.
+ *
+ * Removed with the pipeline: /api/generate, /api/edits, /api/upscale,
+ * /api/composite, /api/compose, /api/suites, /api/tasks/*, /api/library,
+ * /api/prompt-preview, /api/router/preview, /api/enhance, /api/extract-textspec,
+ * project produce/reproduce, and the legacy agent/workflow control plane.
+ */
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
+import { config, FILES_DIR, cosConfigured } from './config.ts';
+import { HttpError } from './errors.ts';
+import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
+import type { StorageDriver, CosStorageDriver } from './storage/index.ts';
+import type { AuthStore, AuthUser } from './auth/store.ts';
+import {
+  AuthError,
+  issueVerificationCode,
+  loginWithCode,
+  resolveSession,
+  logout,
+  isValidPhone,
+} from './auth/service.ts';
+import { loginWithWechat, wechatConfigured } from './auth/wechat.ts';
+import type { SmsSender } from './auth/sms.ts';
+import { parseMultipart } from './multipart.ts';
+import {
+  ProjectError,
+  validateProjectCreate,
+  validateProjectPatch,
+  validateMaterialRows,
+  materialRowsFromInput,
+  aggregateMaterials,
+  countMaterials,
+  materialViewOf,
+  buildProjectCopy,
+} from './projects/index.ts';
+import type { ProjectStore } from './projects/store.ts';
+import { extractDocxText, DocxError } from './extract/docx.ts';
+import { extractPdfText } from './extract/pdf.ts';
+import { parsePlanText, suggestMaterials, fallbackSuggest, textLlmConfigured, TextLlmError } from './plans/parse.ts';
+import { registerTemplateRoutes } from './templates/routes.ts';
+import type { TemplateStore } from './templates/store.ts';
+import { registerAssetRoutes } from './assets/routes.ts';
+import type { AssetStore } from './assets/store.ts';
+
+// Re-exported for callers/tests that imported HttpError from the app module.
+export { HttpError };
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    user: AuthUser | null;
+    sessionToken: string | null;
+  }
+}
+
+export interface AppDeps {
+  storage: StorageDriver;
+  authStore: AuthStore;
+  smsSender: SmsSender;
+  drivers: { storage: string; authStore: string };
+  /** Project-layer bookkeeping; when absent, project/plan endpoints answer 503. */
+  projectStore?: ProjectStore;
+  /** Template-center bookkeeping; when absent, /api/templates answers 503. */
+  templateStore?: TemplateStore;
+  /** Asset-center bookkeeping; when absent, /api/assets answers 503. */
+  assetStore?: AssetStore;
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.pdf': 'application/pdf',
+  '.html': 'text/html; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+};
+
+const phoneSchema = {
+  type: 'object',
+  required: ['phone'],
+  properties: {
+    phone: { type: 'string' },
+  },
+  additionalProperties: true,
+} as const;
+
+const loginSchema = {
+  type: 'object',
+  required: ['phone', 'code'],
+  properties: {
+    phone: { type: 'string' },
+    code: { type: 'string' },
+    name: { type: 'string', maxLength: 100 },
+    org: { type: 'string', maxLength: 200 },
+  },
+  additionalProperties: true,
+} as const;
+
+export function buildApp(deps: AppDeps): FastifyInstance {
+  const { storage, authStore, smsSender, drivers } = deps;
+
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 512 * 1024,
+  });
+
+  // The legacy contract treats a JSON POST without a body as {} (e.g. cancel
+  // carries no payload). Parse empty bodies accordingly.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = typeof body === 'string' ? body : body.toString('utf8');
+    if (!text.trim()) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(text));
+    } catch {
+      const err = new Error('request body is not valid JSON') as Error & { statusCode: number; code: string };
+      err.statusCode = 400;
+      err.code = 'FST_ERR_CTP_INVALID_JSON';
+      done(err);
+    }
+  });
+
+  // Multipart bodies (logo/reference upload, plan-parse document) arrive as a
+  // raw buffer; the routes parse them with the minimal parser in multipart.ts.
+  app.addContentTypeParser('multipart/form-data', { parseAs: 'buffer' }, (_req, body, done) => {
+    done(null, body);
+  });
+
+  // ---- error shape: every failure answers { error, message } ---------------
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof HttpError || err instanceof AuthError || err instanceof ProjectError) {
+      void reply.status(err.status).send({ error: err.code, message: err.message });
+      return;
+    }
+    const fastifyErr = err as { statusCode?: number; code?: string; message?: string };
+    if (fastifyErr.code === 'FST_ERR_CTP_EMPTY_JSON_BODY') {
+      void reply.status(400).send({ error: 'invalid_json', message: 'request body is empty' });
+      return;
+    }
+    if (fastifyErr.statusCode === 400 && fastifyErr.code === 'FST_ERR_CTP_INVALID_JSON') {
+      void reply.status(400).send({ error: 'invalid_json', message: 'request body is not valid JSON' });
+      return;
+    }
+    if (fastifyErr.statusCode === 413) {
+      void reply.status(413).send({ error: 'body_too_large', message: 'request body exceeds 512KB' });
+      return;
+    }
+    if (fastifyErr.statusCode === 400 && typeof fastifyErr.code === 'string' && fastifyErr.code.startsWith('FST_ERR_VALIDATION')) {
+      void reply.status(400).send({ error: 'invalid_body', message: fastifyErr.message ?? 'request validation failed' });
+      return;
+    }
+    console.error('[server] unhandled error:', err);
+    void reply.status(500).send({ error: 'internal_error', message: fastifyErr.message ?? 'internal error' });
+  });
+
+  app.setNotFoundHandler((_req, reply) => {
+    void reply.status(404).send({ error: 'not_found', message: 'no such route' });
+  });
+
+  // ---- CORS: off unless configured ------------------------------------------
+  const corsOrigin = config.corsOrigin;
+  if (corsOrigin) {
+    const originValue = corsOrigin === true ? '*' : String(corsOrigin);
+    app.addHook('onRequest', async (req, reply) => {
+      void reply.header('access-control-allow-origin', originValue);
+      void reply.header('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+      void reply.header('access-control-allow-headers', 'content-type, authorization');
+      if (req.method === 'OPTIONS') {
+        void reply.status(204).send();
+      }
+    });
+  }
+
+  // ---- no-store on API responses ---------------------------------------------
+  app.addHook('onSend', async (_req, reply) => {
+    if (!reply.getHeader('cache-control')) {
+      void reply.header('cache-control', 'no-store');
+    }
+  });
+
+  // ---- auth hook: resolve bearer token, enforce when required -----------------
+  // Generation/task endpoints are gone; the remaining protected surfaces are
+  // project + plan writes. Templates and assets gate themselves.
+  const PROTECTED_RE = /^\/api\/(projects|plans)(\/|$)/;
+  app.decorateRequest('user', null);
+  app.decorateRequest('sessionToken', null);
+  app.addHook('preHandler', async (req) => {
+    const header = req.headers.authorization;
+    const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : null;
+    req.sessionToken = token;
+    req.user = token ? await resolveSession(authStore, token) : null;
+    if (config.auth.required && PROTECTED_RE.test(req.url) && !req.user) {
+      throw new AuthError(401, 'auth_required', '请先登录');
+    }
+  });
+
+  const scopeToUser = (req: FastifyRequest): string | null | undefined =>
+    config.auth.required ? req.user?.id : undefined;
+
+  // =========================================================================
+  // routes
+  // =========================================================================
+
+  app.get('/api/health', async () => ({
+    ok: true,
+    service: 'yanxue-data-server',
+    version: '0.3.0',
+    pipeline: 'external:dsh-image-gen',
+    drivers: {
+      storage: drivers.storage,
+      authStore: drivers.authStore,
+    },
+    auth: { required: config.auth.required, devMode: config.auth.devMode, wechat: wechatConfigured() || config.wechat.devMode },
+  }));
+
+  app.get('/api/materials', async () => ({
+    materials: Object.values(MATERIALS).map((m) => ({
+      id: m.id,
+      name: m.name,
+      physicalMm: m.physicalMm,
+      bleedMm: m.bleedMm,
+      safeZone: m.safeZone,
+      negativeSpaceHint: m.negativeSpaceHint,
+      aspectLabel: m.aspectLabel,
+      hasTemplate: m.hasTemplate,
+      generationPx: generationPixelsFor(m),
+      printPx: printPixelsFor(m),
+    })),
+  }));
+
+  // ---- auth endpoints ---------------------------------------------------------
+
+  app.post('/api/auth/send-code', { schema: { body: phoneSchema } }, async (req) => {
+    const body = req.body as { phone: string };
+    if (!isValidPhone(body.phone)) {
+      throw new HttpError(400, 'invalid_phone', '手机号格式不正确');
+    }
+    const result = await issueVerificationCode(authStore, body.phone, (phone, code) => smsSender.send(phone, code));
+    return { ok: true, expiresInMinutes: result.expiresInMinutes, ...(result.devCode ? { devCode: result.devCode } : {}) };
+  });
+
+  app.post('/api/auth/login', { schema: { body: loginSchema } }, async (req) => {
+    const body = req.body as { phone: string; code: string; name?: string; org?: string };
+    if (!isValidPhone(body.phone)) {
+      throw new HttpError(400, 'invalid_phone', '手机号格式不正确');
+    }
+    const result = await loginWithCode(authStore, body.phone, body.code, { name: body.name, org: body.org });
+    return {
+      token: result.token,
+      user: {
+        id: result.user.id,
+        phone: result.user.phone,
+        name: result.user.name,
+        org: result.user.org,
+      },
+      isNewUser: result.isNewUser,
+    };
+  });
+
+  app.get('/api/auth/me', async (req) => {
+    if (!req.user) throw new AuthError(401, 'auth_required', '请先登录');
+    return {
+      user: { id: req.user.id, phone: req.user.phone, name: req.user.name, org: req.user.org },
+    };
+  });
+
+  app.post('/api/auth/logout', async (req) => {
+    await logout(authStore, req.sessionToken ?? undefined);
+    return { ok: true };
+  });
+
+  // ---- wechat mini-program login ------------------------------------------------
+
+  const wechatLoginSchema = {
+    type: 'object',
+    required: ['code'],
+    properties: {
+      code: { type: 'string', maxLength: 256 },
+      nickname: { type: 'string', maxLength: 100 },
+      org: { type: 'string', maxLength: 200 },
+    },
+    additionalProperties: true,
+  } as const;
+
+  app.post('/api/auth/wechat-login', { schema: { body: wechatLoginSchema } }, async (req) => {
+    if (!wechatConfigured() && !config.wechat.devMode) {
+      throw new HttpError(503, 'wechat_not_configured', '微信登录未配置（服务端缺少 WECHAT_APPID/WECHAT_SECRET）');
+    }
+    const body = req.body as { code: string; nickname?: string; org?: string };
+    const result = await loginWithWechat(authStore, body.code, { nickname: body.nickname, org: body.org });
+    return {
+      token: result.token,
+      user: {
+        id: result.user.id,
+        phone: result.user.phone,
+        name: result.user.name,
+        org: result.user.org,
+        ...(result.user.wechatOpenId ? { wechatOpenId: result.user.wechatOpenId } : {}),
+      },
+      isNewUser: result.isNewUser,
+    };
+  });
+
+  // ---- uploads (Logo / reference image) -----------------------------------------
+  //
+  // Stores one PNG/JPEG under data/files/uploads/ with a `ref_` prefix. No task
+  // is created; the returned uploadId can be attached to a project as a logo.
+  app.post('/api/uploads', { bodyLimit: 32 * 1024 * 1024 }, async (req, reply) => {
+    const contentType = String(req.headers['content-type'] ?? '');
+    if (!contentType.startsWith('multipart/form-data')) {
+      throw new HttpError(400, 'invalid_multipart', '仅接受 multipart/form-data 上传');
+    }
+    let parsed;
+    try {
+      parsed = parseMultipart(req.body as Buffer, contentType);
+    } catch (err) {
+      throw new HttpError(400, 'invalid_multipart', (err as Error).message);
+    }
+    const file = parsed.files.find((f) => f.fieldName === 'file') ?? parsed.files[0];
+    if (!file) {
+      throw new HttpError(400, 'missing_file', 'multipart 中需要 file 字段（PNG/JPEG 图片）');
+    }
+    if (file.data.length === 0) {
+      throw new HttpError(400, 'missing_file', '上传的文件为空');
+    }
+    if (!/png|jpe?g/i.test(file.contentType) && !/\.(png|jpe?g)$/i.test(file.filename)) {
+      throw new HttpError(400, 'unsupported_format', '仅支持 PNG / JPEG 输入');
+    }
+    const ext = /png/i.test(file.contentType) || /\.png$/i.test(file.filename) ? '.png' : '.jpg';
+    const filename = `ref_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
+    const stageDir = join(FILES_DIR, 'uploads');
+    mkdirSync(stageDir, { recursive: true });
+    writeFileSync(join(stageDir, filename), file.data);
+    void reply.status(201).send({
+      uploadId: filename.slice(0, filename.length - ext.length),
+      url: `/api/files/uploads/${filename}`,
+      size: file.data.length,
+      contentType: ext === '.png' ? 'image/png' : 'image/jpeg',
+    });
+  });
+
+  // ---- 项目层：研学项目 + 方案解析 (API.md §4) ------------------------------------
+  //
+  // 导入方案 → 确认信息 → 选择物料. Production is no longer triggered here:
+  // the Agent turns the confirmed checklist into dsh-image-gen calls.
+
+  const requireProjectStore = (): ProjectStore => {
+    if (!deps.projectStore) {
+      throw new HttpError(503, 'project_store_unavailable', 'project storage is not configured on this server');
+    }
+    return deps.projectStore;
+  };
+
+  /** Ownership gate mirroring templates/assets: valid sessions never see others' projects. */
+  const loadProject = async (req: FastifyRequest, projectId: string) => {
+    const projectStore = requireProjectStore();
+    const project = await projectStore.getProject(projectId);
+    if (!project) throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
+    if (scopeToUser(req) !== undefined && project.userId && project.userId !== req.user?.id) {
+      throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
+    }
+    return { projectStore, project };
+  };
+
+  const PARSE_TEXT_CAP = 20_000;
+
+  app.post('/api/plans/parse', { bodyLimit: 10 * 1024 * 1024 }, async (req) => {
+    const contentType = String(req.headers['content-type'] ?? '');
+    let sourceText: string | null = null;
+    let partialText = false;
+
+    if (contentType.startsWith('multipart/form-data')) {
+      let parsed;
+      try {
+        parsed = parseMultipart(req.body as Buffer, contentType);
+      } catch (err) {
+        throw new HttpError(400, 'invalid_multipart', (err as Error).message);
+      }
+      const file = parsed.files.find((f) => f.fieldName === 'file') ?? parsed.files[0];
+      if (!file || file.data.length === 0) {
+        throw new HttpError(400, 'missing_input', 'multipart 中需要 file 字段（.docx/.pdf/.txt 方案文件）');
+      }
+      if (file.data.length > 10 * 1024 * 1024) {
+        throw new HttpError(400, 'file_too_large', '方案文件不能超过 10MB');
+      }
+      const ext = (file.filename.match(/\.([a-z0-9]+)$/i)?.[1] ?? '').toLowerCase();
+      if (ext === 'docx') {
+        try {
+          sourceText = extractDocxText(file.data);
+        } catch (err) {
+          if (err instanceof DocxError) throw new HttpError(422, 'docx_invalid', err.message);
+          throw err;
+        }
+      } else if (ext === 'pdf') {
+        const result = extractPdfText(file.data);
+        sourceText = result.text;
+        partialText = result.partial;
+      } else if (ext === 'txt' || ext === 'md' || ext === '') {
+        sourceText = file.data.toString('utf8');
+      } else {
+        throw new HttpError(400, 'unsupported_format', `不支持的文件类型 .${ext}——仅支持 .docx / .pdf / .txt`);
+      }
+    } else if (typeof req.body === 'object' && req.body !== null) {
+      const b = req.body as Record<string, unknown>;
+      if (typeof b.text !== 'string' || !b.text.trim()) {
+        throw new HttpError(400, 'missing_input', '需要 multipart 文件或 JSON {text}');
+      }
+      sourceText = b.text;
+    } else {
+      throw new HttpError(400, 'missing_input', '需要 multipart 文件或 JSON {text}');
+    }
+
+    if (!sourceText || !sourceText.trim()) {
+      throw new HttpError(
+        422,
+        'empty_document',
+        partialText
+          ? '未能从该文件中提取到任何文字——扫描件/图片型 PDF 无法解析，请改用文字版方案或直接粘贴文本'
+          : '方案内容为空，请检查文件或文本',
+      );
+    }
+
+    const truncated = sourceText.length > PARSE_TEXT_CAP;
+    const effective = sourceText.slice(0, PARSE_TEXT_CAP);
+
+    if (!textLlmConfigured()) {
+      throw new HttpError(503, 'parse_not_configured', '文本解析服务未配置——你仍可手动填写项目信息');
+    }
+    try {
+      const result = await parsePlanText(effective);
+      return {
+        parsed: result.parsed,
+        confidence: result.confidence,
+        partialText,
+        textTruncated: truncated,
+        rawExcerpt: effective.replace(/\s+/g, ' ').slice(0, 300) || effective.slice(0, 300),
+        model: result.model,
+        durationMs: result.durationMs,
+        billed: false,
+      };
+    } catch (err) {
+      if (err instanceof TextLlmError) {
+        if (err.kind === 'config') throw new HttpError(503, 'parse_not_configured', err.message);
+        throw new HttpError(502, 'parse_upstream', `${err.message}——你仍可手动填写项目信息`);
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/projects', async (req, reply) => {
+    const projectStore = requireProjectStore();
+    const record = validateProjectCreate(req.body, req.user?.id ?? null);
+    await projectStore.createProject(record);
+    void reply.status(201);
+    return { project: record };
+  });
+
+  app.get('/api/projects', async (req) => {
+    const projectStore = requireProjectStore();
+    const query = req.query as { limit?: string; offset?: string; status?: string };
+    const limit = Number(query.limit ?? 50);
+    const offset = Number(query.offset ?? 0);
+    const status = query.status === 'active' || query.status === 'archived' ? query.status : undefined;
+    const { projects, total } = await projectStore.listProjects({
+      limit: Number.isFinite(limit) ? limit : 50,
+      offset: Number.isFinite(offset) ? offset : 0,
+      userId: scopeToUser(req),
+      ...(status ? { status } : {}),
+    });
+    const items = [];
+    for (const project of projects) {
+      const rows = await projectStore.listMaterials(project.projectId);
+      const views = aggregateMaterials(rows);
+      items.push({ ...project, materialCounts: countMaterials(views) });
+    }
+    return { projects: items, total };
+  });
+
+  app.get('/api/projects/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const { projectStore, project } = await loadProject(req, id);
+    const rows = await projectStore.listMaterials(id);
+    return { project, materials: aggregateMaterials(rows) };
+  });
+
+  app.patch('/api/projects/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const { projectStore } = await loadProject(req, id);
+    const patch = validateProjectPatch(req.body);
+    if (Object.keys(patch).length) {
+      await projectStore.patchProject(id, patch);
+    }
+    return { project: await projectStore.getProject(id) };
+  });
+
+  app.post('/api/projects/:id/archive', async (req) => {
+    const { id } = req.params as { id: string };
+    const { projectStore, project } = await loadProject(req, id);
+    if (project.status !== 'archived') {
+      await projectStore.patchProject(id, { status: 'archived', updatedAt: Date.now() });
+    }
+    return { project: await projectStore.getProject(id) };
+  });
+
+  /** Archive is a reversible organization state — never a one-way door. */
+  app.post('/api/projects/:id/unarchive', async (req) => {
+    const { id } = req.params as { id: string };
+    const { projectStore, project } = await loadProject(req, id);
+    if (project.status !== 'active') {
+      await projectStore.patchProject(id, { status: 'active', updatedAt: Date.now() });
+    }
+    return { project: await projectStore.getProject(id) };
+  });
+
+  /** Permanently delete a project and its material checklist rows. */
+  app.delete('/api/projects/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const { projectStore } = await loadProject(req, id);
+    await projectStore.deleteProject(id);
+    return { ok: true, deleted: id };
+  });
+
+  /** Duplicate a project and its material checklist (fresh ids, no lineage). */
+  app.post('/api/projects/:id/duplicate', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { projectStore, project } = await loadProject(req, id);
+    const sourceRows = await projectStore.listMaterials(id);
+    const { project: copy, materials } = buildProjectCopy(project, sourceRows, req.user?.id ?? null);
+    await projectStore.createProject(copy, materials);
+    void reply.status(201);
+    return { project: copy, materials: materials.map(materialViewOf) };
+  });
+
+  /**
+   * Claim ONE anonymous project (userId null) into the signed-in account.
+   *  - no session            → 401 auth_required
+   *  - unknown id            → 404 project_not_found
+   *  - already mine          → 200 { ok: true, adopted: 0 } (idempotent)
+   *  - owned by someone else → 409 project_owned
+   *  - claimed in a race     → 409 adopt_conflict
+   */
+  app.post('/api/projects/:id/adopt', async (req) => {
+    const user = req.user;
+    if (!user) throw new HttpError(401, 'auth_required', '请先登录再认领项目');
+    const projectStore = requireProjectStore();
+    const { id } = req.params as { id: string };
+    const project = await projectStore.getProject(id);
+    if (!project) throw new HttpError(404, 'project_not_found', `找不到项目 ${id}`);
+    if (project.userId) {
+      if (project.userId === user.id) return { ok: true, adopted: 0, project };
+      throw new HttpError(409, 'project_owned', '该项目已归属其他账号，不能认领');
+    }
+    const claimed = await projectStore.adoptProject(id, user.id);
+    if (!claimed) {
+      const current = await projectStore.getProject(id);
+      if (!current) throw new HttpError(404, 'project_not_found', `找不到项目 ${id}`);
+      if (current.userId === user.id) return { ok: true, adopted: 0, project: current };
+      throw new HttpError(409, 'adopt_conflict', '项目刚被其他账号认领，请刷新后重试');
+    }
+    return { ok: true, adopted: 1, project: await projectStore.getProject(id) };
+  });
+
+  app.post('/api/projects/:id/materials/suggest', async (req) => {
+    const { id } = req.params as { id: string };
+    const { project } = await loadProject(req, id);
+    const b = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
+    let headcountOverride: number | null = null;
+    if (b.headcount !== undefined && b.headcount !== null) {
+      if (typeof b.headcount !== 'number' || !Number.isInteger(b.headcount) || b.headcount < 1 || b.headcount > 100000) {
+        throw new HttpError(400, 'invalid_field', 'headcount must be an integer within 1..100000');
+      }
+      headcountOverride = b.headcount;
+    }
+    const notes = typeof b.notes === 'string' && b.notes.trim() ? b.notes.trim().slice(0, 200) : null;
+
+    if (!textLlmConfigured()) {
+      throw new HttpError(503, 'suggest_not_configured', '文本建议服务未配置');
+    }
+    const input = {
+      name: project.name,
+      school: project.school,
+      theme: project.theme,
+      activityDate: project.activityDate,
+      location: project.location,
+      audience: project.audience,
+      headcount: project.headcount,
+      courses: project.courses,
+      notes,
+      headcountOverride,
+    };
+    try {
+      const result = await suggestMaterials(input);
+      return {
+        materials: result.materials.map((m) => ({ ...m, specs: {} })),
+        model: result.model,
+        durationMs: result.durationMs,
+        billed: false,
+      };
+    } catch (err) {
+      if (err instanceof TextLlmError && err.kind !== 'config') {
+        // Honest degradation: the fixed business-rule checklist, flagged so the
+        // UI can disclose it is not AI-personalized.
+        return {
+          materials: fallbackSuggest(input).map((m) => ({ ...m, specs: {} })),
+          fallback: true,
+          model: null,
+          durationMs: 0,
+          billed: false,
+        };
+      }
+      if (err instanceof TextLlmError) throw new HttpError(503, 'suggest_not_configured', err.message);
+      throw err;
+    }
+  });
+
+  app.post('/api/projects/:id/materials', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { projectStore } = await loadProject(req, id);
+    const input = validateMaterialRows(req.body);
+    const rows = materialRowsFromInput(input);
+    await projectStore.addMaterials(id, rows);
+    void reply.status(201);
+    return { materials: rows.map(materialViewOf) };
+  });
+
+  app.patch('/api/projects/:id/materials/:materialRowId', async (req) => {
+    const { id, materialRowId } = req.params as { id: string; materialRowId: string };
+    const { projectStore } = await loadProject(req, id);
+    const rows = await projectStore.listMaterials(id);
+    const row = rows.find((r) => r.id === materialRowId);
+    if (!row) throw new HttpError(404, 'material_not_found', '找不到该物料行');
+
+    const b = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
+    const patch: { quantity?: number; specs?: Record<string, unknown> } = {};
+    if ('quantity' in b) {
+      if (typeof b.quantity !== 'number' || !Number.isInteger(b.quantity) || b.quantity < 1 || b.quantity > 10000) {
+        throw new HttpError(400, 'invalid_field', 'quantity must be an integer within 1..10000');
+      }
+      patch.quantity = b.quantity;
+    }
+    if ('specs' in b) {
+      if (typeof b.specs !== 'object' || b.specs === null || Array.isArray(b.specs)) {
+        throw new HttpError(400, 'invalid_field', 'specs must be an object');
+      }
+      if (JSON.stringify(b.specs).length > 2048) throw new HttpError(400, 'invalid_field', 'specs must serialize to at most 2KB');
+      patch.specs = b.specs as Record<string, unknown>;
+    }
+    if (Object.keys(patch).length) {
+      await projectStore.patchMaterial(id, materialRowId, patch);
+    }
+    const fresh = (await projectStore.listMaterials(id)).find((r) => r.id === materialRowId)!;
+    return { material: materialViewOf(fresh) };
+  });
+
+  app.delete('/api/projects/:id/materials/:materialRowId', async (req) => {
+    const { id, materialRowId } = req.params as { id: string; materialRowId: string };
+    const { projectStore } = await loadProject(req, id);
+    const rows = await projectStore.listMaterials(id);
+    const row = rows.find((r) => r.id === materialRowId);
+    if (!row) throw new HttpError(404, 'material_not_found', '找不到该物料行');
+    await projectStore.deleteMaterial(id, materialRowId);
+    return { ok: true, deleted: materialRowId };
+  });
+
+  // ---- 入口后端：模板中心 + 素材中心 (docs/backend-entries-plan.md) ----------------
+  // Seam registration — modules own their routes. Template fill now returns a
+  // prompt package; no generation engine is passed anywhere.
+  registerTemplateRoutes(app, { templateStore: deps.templateStore, scopeToUser });
+  registerAssetRoutes(app, { assetStore: deps.assetStore, storage, scopeToUser });
+
+  // ---- static files -------------------------------------------------------------
+  app.get('/api/files/*', async (req, reply) => {
+    const wildcard = (req.params as Record<string, string>)['*'] ?? '';
+    const rel = decodeURIComponent(wildcard);
+    const normalized = normalize(rel).replace(/^(\.\.[/\\])+/, '');
+    if (normalized.includes('..')) {
+      void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
+      return;
+    }
+    const filePath = join(FILES_DIR, normalized);
+    if (!filePath.startsWith(FILES_DIR)) {
+      void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
+      return;
+    }
+
+    // COS mode: prefer redirecting to a pre-signed URL when the object exists
+    // remotely; fall back to the local copy (covers upload-failure gaps).
+    if (cosConfigured()) {
+      const cos = storage as CosStorageDriver & { hasRemote?: (key: string) => Promise<boolean> };
+      const remote = typeof cos.hasRemote === 'function' ? await cos.hasRemote(normalized).catch(() => false) : true;
+      if (remote) {
+        void reply.redirect(cos.signedGetUrl(normalized));
+        return;
+      }
+    }
+
+    if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+      void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
+      return;
+    }
+    const type = CONTENT_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+    void reply
+      .header('content-type', type)
+      .header('content-length', statSync(filePath).size)
+      .header('cache-control', 'no-store');
+    return reply.send(createReadStream(filePath));
+  });
+
+  return app;
+}

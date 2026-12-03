@@ -1,0 +1,64 @@
+# ── 依赖与构建产物 ────────────────────────────────────────────────
+node_modules
+runtime/node_modules
+runtime-a2/node_modules
+plugins/*/lib/
+plugins/*/dist/
+plugins/*/.workspace-state.json
+dist/
+coverage/
+*.tsbuildinfo
+
+# ── 本地工具链（下载的 node / python venv，不入库）────────────────
+.tools/
+
+# ── upstream：三个上游仓库副本（含各自 .git，体积 2.9G）────────────
+# 获取方式见 docs/deploy/upstream.md（按固定 commit 克隆）
+upstream/
+
+# ── 运行态 dsh home（sessions / 缓存 / 日志 / 凭据）──────────────
+# 仅保留 dsh-home/profiles/study 的 profile 结构
+dsh-home/sessions/
+dsh-home/cache/
+dsh-home/logs/
+dsh-home/attachments/
+dsh-home/storages/
+dsh-home/image-gen/
+dsh-home/.credentials.yaml
+dsh-home/.anonymous-user-id
+dsh-home/profiles/study/node_modules/
+dsh-home/profiles/study/.plugin-manager/
+dsh-home/profiles/study/*.log
+
+# 第二个本地 home（A2 对比实验用，纯运行态）
+dsh-home-a2/
+
+# ── 运行时数据与生成物 ────────────────────────────────────────────
+study-mock/data/
+study-mock/server/data/
+study-mock/server/config.local.json
+shots/
+manual-demo/
+.playwright-cli/
+*.log
+logs/
+tmp/
+.tmp/
+*.tmp
+
+# ── 密钥与环境变量（.env.example 可入库）──────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.yaml
+credentials*.yml
+
+# ── 系统与编辑器垃圾 ──────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

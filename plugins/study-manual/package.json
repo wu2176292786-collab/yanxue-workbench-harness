@@ -1,0 +1,52 @@
+{
+  "name": "dsh-study-manual",
+  "version": "0.1.0",
+  "private": true,
+  "description": "研学手册生成薄层：结构化手册 JSON → 真 DOCX（python-docx）→ PDF（宿主 LibreOffice Kit），并提供手册写作技能与下载路由。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "vendor",
+    "references"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-tool"
+      ]
+    },
+    "manifestVersion": 1
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
+    "@types/node": "^24.19.4",
+    "@types/react": "19.3.3",
+    "react": "19.3.1",
+    "tsdown": "0.22.14",
+    "typescript": "6.0.3"
+  }
+}

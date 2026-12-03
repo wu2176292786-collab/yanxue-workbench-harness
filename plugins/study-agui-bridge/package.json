@@ -1,0 +1,36 @@
+{
+  "name": "dsh-study-agui-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "研学实践宝 AG-UI 桥（验证用）：把 Harness 会话事件转换成 AG-UI 事件流，供微信小程序等非浏览器 React 客户端使用。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "manifestVersion": 1
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "node --test tests/translate.test.ts"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2"
+  },
+  "devDependencies": {
+    "@ag-ui/core": "1.0.5",
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
+    "tsdown": "0.22.14",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,11 @@
+const automator = require('miniprogram-automator')
+;(async () => {
+  const mp = await automator.connect({ wsEndpoint: 'ws://127.0.0.1:9420' })
+  const page = await mp.reLaunch('/pages/index/index')
+  await page.setData({ threadId: 'session-8cf92f64-44dd-4f5a-ae3e-5d2185a7882e', input: '小程序发来的测试消息：研学实践宝' })
+  await page.callMethod('run')
+  await page.waitFor(8000)
+  const data = await page.data()
+  console.log(JSON.stringify({ status: data.status, events: data.events }))
+  await mp.disconnect()
+})().catch(e => { console.error('ERR', e && e.message); process.exit(1) })

@@ -1,0 +1,57 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: false
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      dsh-image-gen:
+        specifier: 0.12.5
+        version: 0.12.5
+      dsh-study-agui-bridge:
+        specifier: link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-agui-bridge
+        version: link:../../../plugins/study-agui-bridge
+      dsh-study-execution-canvas:
+        specifier: link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-execution-canvas
+        version: link:../../../plugins/study-execution-canvas
+      dsh-study-manual:
+        specifier: link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-manual
+        version: link:../../../plugins/study-manual
+      dsh-study-material-design:
+        specifier: link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-material-design
+        version: link:../../../plugins/study-material-design
+
+packages:
+
+  dsh-image-gen@0.12.5:
+    resolution: {integrity: sha512-Zz96lLulh9dsJZErI1yqtV0XUo+VS6MNBh5ManeF6VRKZecz8WutjRrkjBrHDO8lA7TTnWnJ3k3MJnFpcco69w==}
+    engines: {node: ^22.19.0 || >=24.0.0}
+    peerDependencies:
+      '@deepseek-ai/cordis': '>=4.0.0 <5'
+      '@deepseek-ai/schemastery': '>=3.18.4 <4'
+      react: '>=18.2.0 <20'
+      react-dom: '>=18.2.0 <20'
+    peerDependenciesMeta:
+      '@deepseek-ai/cordis':
+        optional: true
+      '@deepseek-ai/schemastery':
+        optional: true
+      react:
+        optional: true
+      react-dom:
+        optional: true
+
+  undici@8.13.1:
+    resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==}
+    engines: {node: '>=22.19.0'}
+
+snapshots:
+
+  dsh-image-gen@0.12.5:
+    dependencies:
+      undici: 8.13.1
+
+  undici@8.13.1: {}

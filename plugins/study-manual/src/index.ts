@@ -1,0 +1,231 @@
+/**
+ * 研学手册 Host 插件（薄层）。
+ *
+ * 管线：手册 JSON → 校验 → artifact-services Office spec → python-docx DOCX
+ * → OOXML 校验 → 宿主 LibreOffice Kit 转 PDF → /study-manual/files 预览下载。
+ * 同时注册 `yanxue-manual-writing` 技能，把文体规范交给 Agent。
+ */
+import { createReadStream, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { ManualValidationError, validateManual, type Manual } from './manual-schema.ts'
+import { buildOfficeSpec } from './render-spec.ts'
+import { OfficeRuntime, OfficeRuntimeError, readJsonFile, sanitizeFileName } from './office-runtime.ts'
+
+export const name = 'dsh-study-manual'
+export const inject = ['tools', 'webServer', 'skills']
+
+export interface Config {
+  /** Python 解释器绝对路径；缺省读 DSH_OFFICE_PYTHON，再探测 PATH 中的 python3。 */
+  pythonPath?: string
+  /** 宿主 runtime 目录（含 @deepseek-ai/libreoffice-kit），用于 PDF 转换。 */
+  hostRuntime?: string
+  /** 显式指定 LibreOffice Kit CLI（优先于 hostRuntime 推导）。 */
+  libreofficeKitCli?: string
+  /** 产物根目录；缺省 harness-poc/manual-demo。 */
+  outputDir?: string
+  /** 中文正文字体；缺省 PingFang SC（macOS）。Linux/Windows 部署时改成 Noto Sans CJK SC / 微软雅黑。 */
+  fontFamily?: string
+}
+
+const here = dirname(fileURLToPath(import.meta.url))
+const pluginRoot = resolve(here, '..')
+const defaultOutputDir = resolve(here, '..', '..', '..', 'manual-demo')
+const TOOL_NAME = 'study_generate_manual'
+
+interface ManualRecord {
+  id: string
+  title: string
+  createdAt: string
+  docx: string
+  pdf: string | null
+  docxUrl: string
+  pdfUrl: string | null
+  pageCount: number | null
+  chapters: string[]
+  wordCount: number
+  tableCount: number
+  dayCount: number
+  taskCount: number
+  warnings: string[]
+}
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(body))
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, any>> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > 4 * 1024 * 1024) throw new OfficeRuntimeError('body_too_large', '请求体过大')
+    chunks.push(chunk as Buffer)
+  }
+  const text = Buffer.concat(chunks).toString('utf8')
+  return text ? JSON.parse(text) as Record<string, any> : {}
+}
+
+function slugify(value: string): string {
+  const slug = value.replace(/[\\/:*?"<>|\0\s]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)
+  return slug || 'manual'
+}
+
+function stamp(date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+}
+
+export function apply(ctx: Context, config: Config = {}): void {
+  const outputDir = resolve(config.outputDir ?? defaultOutputDir)
+  const runtime = new OfficeRuntime({ pythonPath: config.pythonPath, hostRuntime: config.hostRuntime, libreofficeKitCli: config.libreofficeKitCli })
+
+  const listManuals = (): ManualRecord[] => {
+    if (!existsSync(outputDir)) return []
+    const records: ManualRecord[] = []
+    for (const entry of readdirSync(outputDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const resultPath = join(outputDir, entry.name, 'result.json')
+      if (!existsSync(resultPath)) continue
+      try { records.push(readJsonFile<ManualRecord>(resultPath)) } catch { /* skip damaged entry */ }
+    }
+    return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+
+  const generate = async (input: unknown, filename?: string): Promise<ManualRecord> => {
+    const { manual, stats } = validateManual(input)
+    const title = manual.meta.title
+    const id = `${stamp()}-${slugify(filename ?? title)}`
+    const workDir = join(outputDir, id)
+    const docxName = sanitizeFileName(filename ?? title, '.docx')
+
+    const spec = buildOfficeSpec(manual, { eastAsiaFont: config.fontFamily }) as unknown as Record<string, unknown>
+    const created = await runtime.createDocument({ projectRoot: workDir, outputName: docxName, spec })
+    writeFileSync(join(workDir, 'manual.json'), JSON.stringify(manual, null, 2))
+
+    const converted = await runtime.convertToPdf({ projectRoot: workDir, docxName: created.relativePath })
+    const warnings: string[] = []
+    if (!converted.ok) warnings.push(`PDF 未生成：${converted.reason}（DOCX 仍可下载）`)
+    if (converted.ok && converted.missingFonts.length) warnings.push(`渲染缺少字体：${converted.missingFonts.join('、')}`)
+
+    const record: ManualRecord = {
+      id, title, createdAt: new Date().toISOString(),
+      docx: join(workDir, created.relativePath),
+      pdf: converted.ok ? converted.absolutePath : null,
+      docxUrl: `/study-manual/files/${encodeURIComponent(id)}/${encodeURIComponent(created.relativePath)}`,
+      pdfUrl: converted.ok ? `/study-manual/files/${encodeURIComponent(id)}/${encodeURIComponent(converted.relativePath)}` : null,
+      pageCount: converted.ok ? converted.pageCount ?? null : null,
+      chapters: stats.chapters, wordCount: stats.wordCount, tableCount: stats.tableCount,
+      dayCount: stats.dayCount, taskCount: stats.taskCount, warnings,
+    }
+    writeFileSync(join(workDir, 'result.json'), JSON.stringify(record, null, 2))
+    return record
+  }
+
+  // ---- Agent tool -------------------------------------------------------------------
+
+  ctx.tools.register(defineTool({
+    name: TOOL_NAME,
+    description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。章节可以缺省，缺的章节不会渲染。',
+    parameters: {
+      manual: { type: 'json', required: true, description: '完整手册 JSON：{meta:{title,...}, cover, intro, destinations, schedule, daily, tasks, safety, packing, evaluation, appendix}，结构见 yanxue-manual-writing 技能。' },
+      filename: { type: 'string', description: '文件名（不含扩展名），例如「探秘喀斯特-地质研学3日」；缺省用 meta.title。' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{
+        type: 'text',
+        text: `《${value.title}》已生成：${value.pageCount ? `${value.pageCount} 页，` : ''}约 ${value.wordCount} 字。\nDOCX：${value.docxUrl}\n${value.pdfUrl ? `PDF：${value.pdfUrl}` : 'PDF 未生成，可下载 DOCX。'}`,
+      }],
+      presentationMeta: (_args, value) => value,
+    },
+    async execute(args: { manual: unknown; filename?: string }) {
+      const record = await generate(args.manual, args.filename)
+      return record as any
+    },
+  }))
+
+  // ---- Skill ------------------------------------------------------------------------
+
+  const guidePath = join(pluginRoot, 'references', 'yanxue-manual-guide.md')
+  ctx.effect(() => (ctx as any).skills.register({
+    name: 'yanxue-manual-writing',
+    description: '研学手册写作规范：十章骨架、三维课程目标、日程负责人列、任务卡与评价页写法、合规声明，以及 study_generate_manual 的 JSON 结构。',
+    content: readFileSync(guidePath, 'utf8'),
+    source: 'runtime',
+  }))
+
+  // ---- HTTP routes ------------------------------------------------------------------
+
+  ctx.effect(() => (ctx as any).webServer.register({
+    kind: 'prefix',
+    path: '/study-manual',
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      try {
+        if (req.method === 'GET' && url.pathname.startsWith('/study-manual/files/')) {
+          const rest = decodeURIComponent(url.pathname.slice('/study-manual/files/'.length))
+          const [manualId, ...nameParts] = rest.split('/')
+          const fileName = nameParts.join('/')
+          if (!manualId || !fileName || fileName.includes('..') || manualId.includes('..')) {
+            json(res, 400, { error: 'invalid_path', message: '文件路径无效' }); return
+          }
+          const filePath = resolve(outputDir, manualId, fileName)
+          if (!filePath.startsWith(resolve(outputDir, manualId) + '/') || !existsSync(filePath) || !statSync(filePath).isFile()) {
+            json(res, 404, { error: 'not_found', message: '文件不存在' }); return
+          }
+          const type = fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf'
+            : fileName.toLowerCase().endsWith('.docx') ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            : fileName.toLowerCase().endsWith('.png') ? 'image/png' : 'application/octet-stream'
+          res.writeHead(200, {
+            'content-type': type,
+            'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+            'cache-control': 'private, max-age=60',
+          })
+          createReadStream(filePath).pipe(res)
+          return
+        }
+        if (req.method === 'GET' && url.pathname === '/study-manual/api/health') {
+          let toolRegistered = false
+          try { toolRegistered = Boolean((ctx as any).tools.get?.(TOOL_NAME)) } catch { /* not exposed */ }
+          let skillRegistered = false
+          try {
+            const listed = await (ctx as any).skills.list()
+            const candidates = Array.isArray(listed) ? listed : listed?.candidates ?? []
+            skillRegistered = candidates.some((candidate: any) => candidate?.name === 'yanxue-manual-writing')
+          } catch { /* not exposed */ }
+          json(res, 200, {
+            ok: true, outputDir, tool: TOOL_NAME, toolRegistered,
+            skill: 'yanxue-manual-writing', skillRegistered,
+            pythonPath: config.pythonPath ?? process.env.DSH_OFFICE_PYTHON ?? null, pdf: true,
+          })
+          return
+        }
+        if (req.method === 'GET' && url.pathname === '/study-manual/api/manuals') {
+          json(res, 200, { manuals: listManuals() })
+          return
+        }
+        if (req.method === 'POST' && url.pathname === '/study-manual/api/generate') {
+          const body = await readJson(req)
+          const record = await generate(body.manual, typeof body.filename === 'string' ? body.filename : undefined)
+          json(res, 200, record)
+          return
+        }
+        json(res, 404, { error: 'not_found', message: '没有这个操作' })
+      } catch (error) {
+        const status = error instanceof ManualValidationError ? 400 : error instanceof OfficeRuntimeError ? 500 : 500
+        json(res, status, {
+          error: (error as any)?.code ?? 'internal',
+          message: (error as Error).message,
+          ...(error instanceof ManualValidationError ? { issues: error.issues } : {}),
+        })
+      }
+    },
+  }))
+}
+
+export type { Manual }
