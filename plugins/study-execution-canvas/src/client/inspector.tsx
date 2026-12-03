@@ -2,6 +2,7 @@
 import { memo, useEffect, useState } from 'react'
 import { IMAGE_TOOLS, ratioOf, specLabel, toolMeta, type MaterialInfo } from '../shared/catalog.ts'
 import type { CallRecord, ExecutionState } from '../shared/types.ts'
+import { GatewayErrorText } from './GatewayError.tsx'
 import { StatusGlyph, Tile } from './icons.tsx'
 import type { ProjectInfo } from './data.ts'
 import { approvalText, formatClock, formatDuration, TASK_STATE_TEXT, type Artifact, type QualityResult } from './model.ts'
@@ -53,7 +54,7 @@ function CallSummary({ call }: { call: CallRecord }) {
     <dt>输入</dt><dd>{call.input || '—'}</dd>
     <dt>输出</dt><dd>{call.output ?? '—'}</dd>
     {call.approval && <><dt>审批</dt><dd>{call.approval.reason} · {approvalText(call.approval.outcome)}</dd></>}
-    {call.error && <><dt>错误</dt><dd className="xc-err">{call.error}</dd></>}
+    {call.error && <><dt>错误</dt><dd><GatewayErrorText error={call.error} block /></dd></>}
   </dl>
 }
 
@@ -72,7 +73,7 @@ function TemplateDetail({ call }: { call: CallRecord }) {
   return <>
     <dl className="xc-kv"><dt>模板</dt><dd className="xc-mono">{call.refs.templateId ?? '—'}</dd><dt>时间</dt><dd>{formatClock(call.startedAt)} · {formatDuration(call.endedAt ? call.endedAt - call.startedAt : null)}</dd></dl>
     <div className="xc-prompt" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}><div><h5>模板展开的提示词包</h5><p>{call.output ?? '—'}</p></div></div>
-    {call.error && <span className="xc-err">{call.error}</span>}
+    {call.error && <GatewayErrorText error={call.error} block />}
   </>
 }
 
@@ -88,7 +89,7 @@ function GenerationCall({ call, artifacts, catalog, onFocusArtifact }: { call: C
       {Object.keys(call.refs).length > 0 && <><dt>参数</dt><dd className="xc-mono">{Object.entries(call.refs).map(([k, v]) => `${k}=${v}`).join(' · ')}</dd></>}
       {call.approval && <><dt>费用审批</dt><dd>{call.approval.reason} · {approvalText(call.approval.outcome)}</dd></>}
       <dt>时间</dt><dd>{formatClock(call.startedAt)} → {formatClock(call.endedAt)}</dd>
-      {call.error && <><dt>失败原因</dt><dd className="xc-err">{call.error}</dd></>}
+      {call.error && <><dt>失败原因</dt><dd><GatewayErrorText error={call.error} block /></dd></>}
       {call.retryOf && <><dt>重试自</dt><dd className="xc-mono">{call.retryOf}</dd></>}
     </dl>
     {call.status === 'running' && !mine.length && <div className="xc-notice">生图模型正在出图，结果返回后会出现在这里。</div>}
@@ -118,7 +119,7 @@ function ArtifactDetail({ artifact: a, urls, catalog, exec, expectedRatio }: { a
         {t?.theme && <><dt>任务书</dt><dd>{t.theme}</dd></>}
         {a.attachment?.savedTo && <><dt>工作区文件</dt><dd className="xc-mono">{a.attachment.savedTo}</dd></>}
         <dt>生成时间</dt><dd>{formatClock(a.createdAt)}{call?.endedAt ? ` · 用时 ${formatDuration(call.endedAt - call.startedAt)}` : ''}</dd>
-        {t?.error && <><dt>失败原因</dt><dd className="xc-err">{t.error}</dd></>}
+        {t?.error && <><dt>失败原因</dt><dd><GatewayErrorText error={t.error} block /></dd></>}
         {t?.retry && <><dt>重试记录</dt><dd className="xc-mono">{t.retry}</dd></>}
         <dt>来源调用</dt><dd className="xc-mono">{call ? `${call.name} · ${call.callId}` : a.callId}</dd>
       </dl>

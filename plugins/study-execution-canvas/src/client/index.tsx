@@ -5,6 +5,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { ExecutionWorkspace, type WorkspaceProps } from './ExecutionWorkspace.tsx'
 import { InspirationPanel } from './inspiration.tsx'
+import { registerConversation } from './conversation.tsx'
+import { GATEWAY_DICT, GATEWAY_NAMESPACE } from '../shared/i18n.ts'
 import type { ArtifactRecord } from '../shared/types.ts'
 import { CANVAS_CSS } from './styles.ts'
 import { XYFLOW_CSS } from './xyflow-css.ts'
@@ -25,6 +27,15 @@ export function apply(ctx: Context): void {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study-canvas: stylesheet')
+
+  // 网关错误文案词典（zh 为基线，en 已备好；缺键回退中文）。
+  ctx.effect(() => {
+    const locale = c.get?.('locale') ?? c.locale
+    return locale?.register?.(GATEWAY_NAMESPACE, GATEWAY_DICT)
+  }, 'study-canvas: gateway dictionary')
+
+  // 对话区：轮次失败文案 + 输入框上方的额度/排队状态。
+  registerConversation(c)
 
   /** Same path as the composer's stop button: the Session-scoped conversation service cancels the running turn. */
   const cancelTurn = async (sessionId: string) => {

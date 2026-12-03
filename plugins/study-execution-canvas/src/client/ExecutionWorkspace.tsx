@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ratioOf, toolMeta } from '../shared/catalog.ts'
 import type { ExecutionState } from '../shared/types.ts'
 import { AgentExecutionGraph } from './AgentExecutionGraph.tsx'
+import { GatewayNoticeBanner, gatewayErrorLine } from './GatewayError.tsx'
+import { latestGatewayIssue } from './gateway-state.ts'
 import { postJson, useArtifactImages, useMaterialCatalog, useProject, useQuality, useRegisteredTools, useTasks, useTemplateMaterials, type ReadAttachment } from './data.ts'
 import { MaterialGallery } from './gallery.tsx'
 import { buildGraph, type GraphNodeData } from './graph.ts'
@@ -57,6 +59,8 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
   const graph = useMemo(() => buildGraph(exec, derived, catalog), [exec, derived, catalog])
   const items = useMemo(() => timeline(exec), [exec])
   const cards = useMemo(() => toolCards(exec, registered.names), [exec, registered.names])
+  // 当前挡住执行的网关错误（额度/排队）；只来自真实事件，过期的历史错误不展示。
+  const gatewayIssue = useMemo(() => latestGatewayIssue(exec), [exec])
 
   const activeCall = (exec?.calls ?? []).findLast(c => c.status === 'running' || c.status === 'awaiting_approval')
   useEffect(() => { if (activeCall) setUserFocus(null) }, [activeCall?.callId])
@@ -127,6 +131,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
       onResume={() => void act(() => followup({ action: 'resume' }), '已让 Agent 继续')}
       onToggleLayout={() => setCompact(v => !v)} onRefresh={() => setRefresh(n => n + 1)} onShowLog={() => setTab('log')} />
     <WorkflowStepper stages={derived.stages} />
+    <GatewayNoticeBanner issue={gatewayIssue} />
     {(notice || taskError) && <div className="xc-notice" role="status">{notice || `研学后端读取失败：${taskError}（会自动重试）`}</div>}
     <div className="xc-tabs" role="tablist" aria-label="工作区视图">
       {([['exec', 'AI 执行过程'], ['gallery', `设计成果 (${downloads.length})`], ['tools', '工具调用'], ['log', '运行日志'], ['prompts', '提示词（优化后）']] as [Tab, string][]).map(([id, label]) =>
@@ -196,7 +201,7 @@ function EventLog({ exec, materialName }: { exec: ExecutionState | null | undefi
       <tbody>{[...events].reverse().map(e => <tr key={e.eventId}>
         <td className="xc-mono">{e.sequence}</td><td>{formatClock(e.timestamp)}</td><td className="xc-mono">{e.type}</td>
         <td className="xc-mono">{e.toolName ?? '—'}</td><td>{e.status}</td>
-        <td>{[e.inputSummary, e.outputSummary, e.materialIds.length ? e.materialIds.map(materialName).join('、') : null, e.error].filter(Boolean).join(' · ') || '—'}</td>
+        <td>{[e.inputSummary, e.outputSummary, e.materialIds.length ? e.materialIds.map(materialName).join('、') : null, gatewayErrorLine(e.error)].filter(Boolean).join(' · ') || '—'}</td>
       </tr>)}</tbody>
     </table></div>
   </section>

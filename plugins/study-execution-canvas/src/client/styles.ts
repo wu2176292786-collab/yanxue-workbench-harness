@@ -352,4 +352,17 @@ a.xc-btn { text-decoration: none; color: inherit }
 .insp-spin { animation: insp-rot 1s linear infinite }
 @keyframes insp-rot { to { transform: rotate(360deg) } }
 .insp .xc-btn[data-on="true"] { border-color: var(--xc-brand); color: var(--xc-brand); background: var(--xc-brand-soft) }
+
+/* Gateway quota / queue state (TASK-2.4). No progress is drawn here. */
+.xc-gw { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--xc-bad); font-size: 11.5px }
+.xc-gw[data-block] { display: flex; flex-direction: column; align-items: flex-start; gap: 2px }
+.xc-gw-title { font-weight: 650 }
+.xc-gw-detail { color: var(--xc-ink-2) }
+.xc-gw-code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; color: var(--xc-ink-3); background: rgba(28,25,23,.05); border-radius: 5px; padding: 0 4px }
+.xc-gw[data-tone="queue"] { color: #a15c00 }
+.xc-gw[data-tone="busy"] { color: #a15c00 }
+.xc-gw-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; font-size: 12px; padding: 8px 11px; border-radius: 10px;
+  background: var(--xc-bad-soft); color: #8c2f33; border: 1px solid rgba(229,72,77,.22) }
+.xc-gw-banner[data-tone="queue"], .xc-gw-banner[data-tone="busy"] { background: var(--xc-warn-soft); color: #8a5300; border-color: rgba(245,165,36,.3) }
+.xc-gw-banner[data-tone="unknown"] { background: rgba(28,25,23,.05); color: var(--xc-ink-2); border-color: var(--xc-line-2) }
 `
