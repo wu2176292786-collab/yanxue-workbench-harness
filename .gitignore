@@ -8,6 +8,8 @@ plugins/*/.workspace-state.json
 dist/
 coverage/
 *.tsbuildinfo
+__pycache__/
+*.py[cod]
 
 # ── 本地工具链（下载的 node / python venv，不入库）────────────────
 .tools/
@@ -24,6 +26,8 @@ dsh-home/logs/
 dsh-home/attachments/
 dsh-home/storages/
 dsh-home/image-gen/
+# DeepSeek 文件附件缓存（运行时记录，含临时 fileId / 过期时间）
+dsh-home/llm-deepseek/
 dsh-home/.credentials.yaml
 dsh-home/.anonymous-user-id
 dsh-home/profiles/study/node_modules/
