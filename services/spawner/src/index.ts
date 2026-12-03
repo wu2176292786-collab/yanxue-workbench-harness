@@ -5,16 +5,47 @@
  * 确认迁移已执行 → 监听端口。任何一步失败都以非 0 退出，不进入半可用状态。
  */
 
-import { ConfigError, describeConfig, loadConfig } from "./config.ts";
+import { ConfigError, describeConfig, loadConfig, type SpawnerConfig } from "./config.ts";
 import { createPool } from "./db.ts";
 import { requireMigratedSchema } from "./migrate.ts";
 import { createApp } from "./http/app.ts";
+import { DockerRuntime } from "./instances/docker-runtime.ts";
+import { InstanceManager } from "./instances/manager.ts";
+import {
+  GatewayVirtualKeyIssuer,
+  MockVirtualKeyIssuer,
+  type VirtualKeyIssuer,
+} from "./instances/key-issuer.ts";
+import { GatewayAdminClient } from "./gateway/client.ts";
+import { loadGatewayConfig } from "./gateway/config.ts";
+
+function createKeyIssuer(config: SpawnerConfig): VirtualKeyIssuer {
+  if (config.instances.gatewayMode === "real") {
+    return new GatewayVirtualKeyIssuer(new GatewayAdminClient(loadGatewayConfig()));
+  }
+  return new MockVirtualKeyIssuer();
+}
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const pool = createPool(config);
   const schemaVersion = await requireMigratedSchema(pool);
-  const app = createApp({ config, pool });
+
+  const instances = new InstanceManager({
+    config,
+    pool,
+    runtime: new DockerRuntime({
+      endpointMode: config.instances.endpointMode,
+      network: config.instances.network,
+      publishHost: config.instances.publishHost,
+      memoryMb: config.instances.memoryMb,
+      pidsLimit: config.instances.pidsLimit,
+    }),
+    keys: createKeyIssuer(config),
+  });
+  await instances.start();
+
+  const app = createApp({ config, pool, instances });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);
@@ -29,6 +60,7 @@ async function main(): Promise<void> {
     timer.unref();
     try {
       await app.close();
+      await instances.shutdown();
       await pool.end();
       clearTimeout(timer);
       process.exit(0);

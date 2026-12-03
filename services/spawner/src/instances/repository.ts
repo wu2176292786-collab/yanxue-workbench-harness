@@ -17,12 +17,14 @@ import type { InstanceStatus } from "./status.ts";
 
 export interface InstanceRow {
   id: string;
-  user_id: string;
-  tenant_id: string;
+  /** 预热实例尚未绑定租户，这两列为空。 */
+  user_id: string | null;
+  tenant_id: string | null;
   status: InstanceStatus;
   host: string | null;
   container_id: string | null;
   container_ip: string | null;
+  host_port: number | null;
   volume_name: string | null;
   gateway_key_id: string | null;
   last_active_at: Date | null;
@@ -34,8 +36,8 @@ export interface InstanceRow {
 
 export interface NewInstance {
   id: string;
-  userId: string;
-  tenantId: string;
+  userId: string | null;
+  tenantId: string | null;
   host: string;
 }
 
@@ -81,6 +83,79 @@ export class InstancesRepository {
     return rows[0] ?? null;
   }
 
+  /** 最近一行（含 stopped / failed），用于复用 host 与数据卷；destroyed 除外。 */
+  async findLatestByUser(userId: string): Promise<InstanceRow | null> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances
+        WHERE user_id = $1 AND status <> 'destroyed'
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async findLatestByTenant(tenantId: string): Promise<InstanceRow | null> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances
+        WHERE tenant_id = $1 AND status <> 'destroyed'
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [tenantId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async listByStatuses(statuses: InstanceStatus[], limit = 1_000): Promise<InstanceRow[]> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances
+        WHERE status = ANY($1::text[])
+        ORDER BY created_at ASC
+        LIMIT $2`,
+      [statuses, limit],
+    );
+    return rows;
+  }
+
+  async oldestPrewarmed(): Promise<InstanceRow | null> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances WHERE status = 'prewarmed' ORDER BY created_at ASC LIMIT 1`,
+    );
+    return rows[0] ?? null;
+  }
+
+  async countPrewarmed(): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM instances WHERE status = 'prewarmed'`,
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** 占用容器/槽位的实例数（含 failed：容器保留待排障，仍然占资源）。 */
+  async countHolding(): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM instances
+        WHERE status IN ('requested','creating','booting','ready','idle','stopping','starting','failed','destroying','prewarmed')`,
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  async listAll(limit = 100): Promise<InstanceRow[]> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances ORDER BY created_at DESC LIMIT $1`,
+      [limit],
+    );
+    return rows;
+  }
+
+  /** 只更新网关 key id，不改变状态（密钥轮换时使用）。 */
+  async setGatewayKeyId(id: string, keyId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE instances SET gateway_key_id = $2, updated_at = now() WHERE id = $1`,
+      [id, keyId],
+    );
+  }
+
   async listByUser(userId: string, limit = 20): Promise<InstanceRow[]> {
     const { rows } = await this.pool.query<InstanceRow>(
       `SELECT * FROM instances WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
@@ -97,7 +172,10 @@ export class InstancesRepository {
     id: string,
     status: InstanceStatus,
     patch: Partial<
-      Pick<InstanceRow, "container_id" | "container_ip" | "volume_name" | "gateway_key_id" | "error" | "idle_stop_at">
+      Pick<
+        InstanceRow,
+        "container_id" | "container_ip" | "host_port" | "volume_name" | "gateway_key_id" | "error" | "idle_stop_at"
+      >
     > & { clearError?: boolean } = {},
     db: Queryable = this.pool,
   ): Promise<InstanceRow | null> {
@@ -106,10 +184,11 @@ export class InstancesRepository {
           SET status = $2,
               container_id = COALESCE($3, container_id),
               container_ip = COALESCE($4, container_ip),
-              volume_name = COALESCE($5, volume_name),
-              gateway_key_id = COALESCE($6, gateway_key_id),
-              error = CASE WHEN $7 THEN NULL ELSE COALESCE($8, error) END,
-              idle_stop_at = COALESCE($9, idle_stop_at),
+              host_port = COALESCE($5, host_port),
+              volume_name = COALESCE($6, volume_name),
+              gateway_key_id = COALESCE($7, gateway_key_id),
+              error = CASE WHEN $8 THEN NULL ELSE COALESCE($9, error) END,
+              idle_stop_at = COALESCE($10, idle_stop_at),
               updated_at = now()
         WHERE id = $1
         RETURNING *`,
@@ -118,6 +197,7 @@ export class InstancesRepository {
         status,
         patch.container_id ?? null,
         patch.container_ip ?? null,
+        patch.host_port ?? null,
         patch.volume_name ?? null,
         patch.gateway_key_id ?? null,
         patch.clearError === true,

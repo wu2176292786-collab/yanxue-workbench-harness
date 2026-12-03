@@ -93,11 +93,15 @@ Spawner 应读取 `/data/dsh-home/run/launch-token`（同容器内或挂载卷�
 
 ```sh
 node /opt/harness/runtime/node_modules/.bin/dsh study-lite \
-  --host <容器主网卡 IPv4> --port 3180 --no-open
+  --host <容器主网卡 IPv4> --port 3180 --no-open \
+  [--trusted-host <YX_INSTANCE_HOST>]
 ```
 
-`--host` 必须是具体 IP（`dsh-host-webserver` 拒绝 `0.0.0.0`/`::`）；
-未使用 `--trusted-host` / TLS——TLS 在 Caddy/Spawner 终止。
+`--host` 必须是具体 IP（`dsh-host-webserver` 拒绝 `0.0.0.0`/`::`）。
+Spawner 注入 `YX_INSTANCE_HOST`（每实例随机子域名）时，入口脚本把它声明为
+`--trusted-host`：否则 dsh 的 Host/Origin 栅栏会对反向代理带来的 Host 返回
+403，契约 v0.2 的 `GET /` 无凭据 401 健康检查无法通过（TASK-3.3 实测发现）。
+未启用 TLS——TLS 在 Caddy/Spawner 终止。
 
 ## 只读根文件系统下的两个约束
 

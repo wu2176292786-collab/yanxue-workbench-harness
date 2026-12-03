@@ -32,6 +32,41 @@ export interface LoginRateLimitConfig {
   accountWindowMs: number;
 }
 
+/** 实例生命周期与运行时（TASK-3.3）。 */
+export interface InstanceConfig {
+  /** M1 镜像，默认 yx-harness:m1。 */
+  image: string;
+  /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
+  network: string;
+  /**
+   * D12：实例地址获取方式必须可替换。
+   * container-ip：生产 Linux，直接访问 tenant-net 内的容器 IP；
+   * published：本机 macOS / 测试，映射到 127.0.0.1 的随机端口。
+   */
+  endpointMode: "container-ip" | "published";
+  publishHost: string;
+  memoryMb: number;
+  pidsLimit: number;
+  startTimeoutMs: number;
+  healthPollMs: number;
+  stopGraceSeconds: number;
+  idleStopMs: number;
+  maxInstances: number;
+  prewarmSize: number;
+  queueWaitMs: number;
+  queueCapacity: number;
+  hostDomain: string;
+  gatewayMode: "mock" | "real";
+  gatewayBaseUrl: string;
+  imageGatewayBaseUrl: string;
+  studyApiBase: string;
+  studyTenantHeader: string;
+  tenantTokenSecret: string;
+  tenantTokenTtlSeconds: number;
+  tenantTokenIssuer: string;
+  tenantTokenAudience: string;
+}
+
 export interface SpawnerConfig {
   env: AppEnv;
   port: number;
@@ -52,6 +87,7 @@ export interface SpawnerConfig {
   /** 注册失败按 IP 限流，防止邀请码枚举。 */
   registrationRateLimit: { ipMaxFailures: number; ipWindowMs: number };
   bodyLimitBytes: number;
+  instances: InstanceConfig;
 }
 
 export type ConfigEnv = Record<string, string | undefined>;
@@ -222,6 +258,83 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     ipWindowMs: parseInteger(env, "YX_REGISTER_IP_WINDOW_SECONDS", 900, { add }, 10, 86_400) * 1000,
   };
 
+  // ── 实例生命周期 ────────────────────────────────────────────────
+  const tenantTokenSecret = env.YX_TENANT_TOKEN_SECRET?.trim() ?? "";
+  if (!tenantTokenSecret) {
+    add("缺少 YX_TENANT_TOKEN_SECRET（至少 32 个随机字符，Spawner 与研学后端共享）");
+  } else if (tenantTokenSecret.length < 32) {
+    add("YX_TENANT_TOKEN_SECRET 太短，至少 32 个字符");
+  } else if (
+    PLACEHOLDER_SECRETS.has(tenantTokenSecret.toLowerCase()) ||
+    /(change-me|replace-me|changeme)/i.test(tenantTokenSecret)
+  ) {
+    add("YX_TENANT_TOKEN_SECRET 仍是占位符，拒绝启动");
+  }
+
+  const endpointModeRaw = env.YX_INSTANCE_ENDPOINT_MODE?.trim().toLowerCase();
+  let endpointMode: InstanceConfig["endpointMode"];
+  if (endpointModeRaw === "container-ip" || endpointModeRaw === "published") {
+    endpointMode = endpointModeRaw;
+  } else if (endpointModeRaw) {
+    add("YX_INSTANCE_ENDPOINT_MODE 只能是 container-ip 或 published");
+    endpointMode = "container-ip";
+  } else {
+    // macOS 的 Docker Desktop 无法从宿主机直连容器 IP，本地默认用映射端口。
+    endpointMode = process.platform === "darwin" ? "published" : "container-ip";
+  }
+
+  const gatewayModeRaw = env.YX_GATEWAY_MODE?.trim().toLowerCase() ?? "mock";
+  let gatewayMode: InstanceConfig["gatewayMode"];
+  if (gatewayModeRaw === "mock" || gatewayModeRaw === "real") gatewayMode = gatewayModeRaw;
+  else {
+    add("YX_GATEWAY_MODE 只能是 mock 或 real");
+    gatewayMode = "mock";
+  }
+  if (appEnv === "production" && gatewayMode === "mock") {
+    add("生产环境 YX_GATEWAY_MODE 不能是 mock（必须调用 M2 网关签发虚拟密钥）");
+  }
+
+  const hostDomain = (env.YX_INSTANCE_DOMAIN?.trim() || "instances.localhost").toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(hostDomain) || hostDomain.includes("..")) {
+    add("YX_INSTANCE_DOMAIN 必须是合法的小写域名，例如 instances.example.com");
+  }
+
+  const maxInstances = parseInteger(env, "YX_MAX_INSTANCES", 40, { add }, 1, 10_000);
+  const prewarmSize = parseInteger(env, "YX_PREWARM_SIZE", 2, { add }, 0, 1_000);
+  if (prewarmSize > maxInstances) {
+    add("YX_PREWARM_SIZE 不能大于 YX_MAX_INSTANCES");
+  }
+
+  const instanceImage = env.YX_INSTANCE_IMAGE?.trim() || "yx-harness:m1";
+  if (!instanceImage) add("YX_INSTANCE_IMAGE 不能为空");
+
+  const instances: InstanceConfig = {
+    image: instanceImage,
+    network: env.YX_INSTANCE_NETWORK?.trim() ?? "",
+    endpointMode,
+    publishHost: env.YX_INSTANCE_PUBLISH_HOST?.trim() || "127.0.0.1",
+    memoryMb: parseInteger(env, "YX_INSTANCE_MEMORY_MB", 768, { add }, 128, 65_536),
+    pidsLimit: parseInteger(env, "YX_INSTANCE_PIDS_LIMIT", 256, { add }, 16, 65_536),
+    startTimeoutMs: parseInteger(env, "YX_INSTANCE_START_TIMEOUT_MS", 15_000, { add }, 1_000, 300_000),
+    healthPollMs: parseInteger(env, "YX_INSTANCE_HEALTH_POLL_MS", 250, { add }, 50, 10_000),
+    stopGraceSeconds: parseInteger(env, "YX_INSTANCE_STOP_GRACE_SECONDS", 10, { add }, 1, 120),
+    idleStopMs: parseInteger(env, "YX_IDLE_STOP_SECONDS", 1_800, { add }, 1, 86_400) * 1000,
+    maxInstances,
+    prewarmSize,
+    queueWaitMs: parseInteger(env, "YX_INSTANCE_QUEUE_WAIT_SECONDS", 30, { add }, 1, 600) * 1000,
+    queueCapacity: parseInteger(env, "YX_INSTANCE_QUEUE_CAPACITY", 100, { add }, 1, 10_000),
+    hostDomain,
+    gatewayMode,
+    gatewayBaseUrl: (env.YX_INSTANCE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000").replace(/\/+$/, ""),
+    imageGatewayBaseUrl: (env.YX_INSTANCE_IMAGE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000/v1").replace(/\/+$/, ""),
+    studyApiBase: (env.YX_INSTANCE_STUDY_API_BASE?.trim() || "http://study-backend:8896").replace(/\/+$/, ""),
+    studyTenantHeader: env.YX_STUDY_TENANT_HEADER?.trim() || "authorization",
+    tenantTokenSecret,
+    tenantTokenTtlSeconds: parseInteger(env, "YX_TENANT_TOKEN_TTL_SECONDS", 86_400, { add }, 300, 2_592_000),
+    tenantTokenIssuer: env.YX_TENANT_TOKEN_ISSUER?.trim() || "yanxue-spawner",
+    tenantTokenAudience: env.YX_TENANT_TOKEN_AUDIENCE?.trim() || "yanxue-study-backend",
+  };
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   return {
@@ -239,6 +352,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     loginRateLimit,
     registrationRateLimit,
     bodyLimitBytes,
+    instances,
   };
 }
 
@@ -250,5 +364,8 @@ export function describeConfig(config: SpawnerConfig): string {
     `publicBaseUrl=${config.publicBaseUrl}`,
     `cookieSecure=${config.cookieSecure}`,
     `trustProxy=${config.trustProxy}`,
+    `instances=${config.instances.maxInstances}/prewarm=${config.instances.prewarmSize}`,
+    `endpoint=${config.instances.endpointMode}`,
+    `gateway=${config.instances.gatewayMode}`,
   ].join(" ");
 }

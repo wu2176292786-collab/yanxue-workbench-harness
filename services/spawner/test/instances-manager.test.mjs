@@ -1,0 +1,421 @@
+/**
+ * TASK-3.3 集成测试：实例生命周期（真实 PostgreSQL + 替身容器运行时）。
+ *
+ * 覆盖验收要求：冷启动 / 复用 / 闲置回收 / 全局上限排队 / 预热池，
+ * 以及租户凭据与虚拟密钥注入、健康检查失败、销毁清理、重启对账。
+ *
+ * 容器与实例内 HTTP 全部是 test/helpers/fake-runtime.mjs 的替身：
+ * 真实 Docker 编排见 scripts/smoke-instance.mjs（opt-in，不在此测试中跑）。
+ * 需要 YX_TEST_DATABASE_URL；未设置时整组跳过，且不产生任何费用。
+ */
+
+import { test, describe, before, beforeEach, after } from "node:test";
+import assert from "node:assert/strict";
+
+const { loadConfig } = await import("../src/config.ts");
+const { createPool } = await import("../src/db.ts");
+const { runMigrations } = await import("../src/migrate.ts");
+const { createApp } = await import("../src/http/app.ts");
+const { InstanceManager } = await import("../src/instances/manager.ts");
+const { MockVirtualKeyIssuer } = await import("../src/instances/key-issuer.ts");
+const { verifyTenantToken } = await import("../src/tenant-token.ts");
+const { FakeRuntime, sleep } = await import("./helpers/fake-runtime.mjs");
+
+const TEST_DB = process.env.YX_TEST_DATABASE_URL;
+const describeDb = TEST_DB ? describe : describe.skip;
+
+const SECRET = "m".repeat(48); // 测试夹具，不是凭据
+const TENANT_SECRET = "n".repeat(48); // 测试夹具，不是凭据
+
+function makeConfig(overrides = {}) {
+  return loadConfig({
+    YX_DATABASE_URL: TEST_DB,
+    YX_PUBLIC_BASE_URL: "http://127.0.0.1:1",
+    YX_SESSION_SECRET: SECRET,
+    YX_TENANT_TOKEN_SECRET: TENANT_SECRET,
+    YX_COOKIE_SECURE: "false",
+    YX_GATEWAY_MODE: "mock",
+    YX_INSTANCE_ENDPOINT_MODE: "published",
+    YX_MAX_INSTANCES: "10",
+    YX_PREWARM_SIZE: "0",
+    YX_INSTANCE_START_TIMEOUT_MS: "3000",
+    YX_INSTANCE_HEALTH_POLL_MS: "50",
+    YX_INSTANCE_QUEUE_WAIT_SECONDS: "5",
+    ...overrides,
+  });
+}
+
+describeDb("instance lifecycle (fake runtime)", () => {
+  let pool;
+  const cleanups = [];
+
+  before(async () => {
+    pool = createPool(makeConfig());
+    await runMigrations(pool);
+    await pool.query(
+      "TRUNCATE audit_log, sessions, invites, instances, users RESTART IDENTITY CASCADE",
+    );
+  });
+
+  // 每个用例只看到自己的实例：否则闲置回收 / 预热池 / 上限会被前一个用例的行污染。
+  beforeEach(async () => {
+    await pool.query("TRUNCATE audit_log, instances");
+  });
+
+  after(async () => {
+    for (const cleanup of cleanups.splice(0)) {
+      await cleanup().catch(() => undefined);
+    }
+    await pool.end();
+  });
+
+  async function makeUser(key, role = "user") {
+    const userId = `u_${key}`;
+    const tenantId = `t_${key}`;
+    await pool.query(
+      `INSERT INTO users (id, tenant_id, username, password_hash, role)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [userId, tenantId, `user_${key}`, "test-hash", role],
+    );
+    return { userId, tenantId };
+  }
+
+  async function makeManager(configOverrides = {}, runtimeOptions = {}) {
+    const config = makeConfig(configOverrides);
+    const runtime = new FakeRuntime(runtimeOptions);
+    const keys = new MockVirtualKeyIssuer();
+    const manager = new InstanceManager({
+      config,
+      pool,
+      runtime,
+      keys,
+      autoReaper: false,
+      logger: () => undefined,
+    });
+    await manager.start();
+    cleanups.push(async () => {
+      await manager.shutdown();
+      await runtime.shutdown();
+    });
+    return { manager, runtime, keys, config };
+  }
+
+  test("cold start injects tenant JWT, virtual key and mounts the tenant volume", async () => {
+    const { manager, runtime, keys, config } = await makeManager();
+    const user = await makeUser("cold");
+
+    const outcome = await manager.ensureInstance(user);
+    assert.equal(outcome.created, true);
+    assert.equal(outcome.instance.status, "ready");
+    assert.equal(outcome.instance.ready, true);
+    assert.match(outcome.instance.host, /^i-[0-9a-f]{10}\.instances\.localhost$/);
+
+    const creates = runtime.createsForTenant(user.tenantId);
+    assert.equal(creates.length, 1);
+    const spec = creates[0].spec;
+    assert.equal(spec.volumeName, `yx-tenant-${user.tenantId}-data`);
+    assert.equal(spec.publicHost, outcome.instance.host);
+    assert.equal(spec.env.YX_TENANT_ID, user.tenantId);
+    assert.match(spec.env.YX_GATEWAY_VIRTUAL_KEY, /^sk-yx-mock-/);
+    assert.equal(spec.env.YX_GATEWAY_BASE_URL, "http://gateway:4000");
+    assert.equal(spec.env.YX_STUDY_API_BASE, "http://study-backend:8896");
+
+    const claims = verifyTenantToken(spec.env.YX_TENANT_TOKEN, config.instances);
+    assert.ok(claims, "租户 JWT 必须能用共享密钥校验");
+    assert.equal(claims.sub, user.tenantId);
+    assert.equal(claims.inst, outcome.instance.id);
+    assert.equal(claims.scope, "study:read study:write");
+
+    const row = await pool.query("SELECT * FROM instances WHERE id = $1", [outcome.instance.id]);
+    assert.equal(row.rows[0].status, "ready");
+    assert.equal(row.rows[0].gateway_key_id, keys.count() > 0 ? row.rows[0].gateway_key_id : null);
+    assert.ok(row.rows[0].gateway_key_id, "数据库必须记录 keyId");
+    assert.equal(row.rows[0].container_id, creates[0].id);
+
+    const session = manager.getRuntimeSession(outcome.instance.id);
+    assert.ok(session?.launchToken, "launch token 只保存在内存");
+    assert.ok(session?.pageCookie, "页面 Cookie 只保存在内存");
+  });
+
+  test("reuses a ready instance for the same user", async () => {
+    const { manager, runtime } = await makeManager();
+    const user = await makeUser("reuse");
+
+    const first = await manager.ensureInstance(user);
+    const second = await manager.ensureInstance(user);
+
+    assert.equal(second.created, false);
+    assert.equal(second.instance.id, first.instance.id);
+    assert.equal(second.instance.host, first.instance.host);
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
+    assert.equal(runtime.activeContainers().length, 1);
+  });
+
+  test("concurrent ensure calls for one user create exactly one container", async () => {
+    const { manager, runtime } = await makeManager();
+    const user = await makeUser("concurrent");
+
+    const [a, b] = await Promise.all([manager.ensureInstance(user), manager.ensureInstance(user)]);
+    assert.equal(a.instance.id, b.instance.id);
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
+  });
+
+  test("idle sweep stops the container but keeps the data volume, and restart reuses it", async () => {
+    const { manager, runtime } = await makeManager({ YX_IDLE_STOP_SECONDS: "60" });
+    const user = await makeUser("idle");
+
+    const first = await manager.ensureInstance(user);
+    const volume = `yx-tenant-${user.tenantId}-data`;
+    assert.ok(runtime.volumes.has(volume));
+
+    const stoppedCount = await manager.sweepIdle(Date.now() + 61_000);
+    assert.equal(stoppedCount, 1);
+
+    const stopped = await manager.getInstance(user.userId);
+    assert.equal(stopped.status, "stopped");
+    assert.equal(runtime.activeContainers().length, 0);
+    assert.ok(runtime.volumes.has(volume), "闲置停机不得删除用户数据卷");
+    assert.equal(manager.getRuntimeSession(first.instance.id), null);
+
+    const restarted = await manager.ensureInstance(user);
+    assert.equal(restarted.created, true);
+    assert.equal(restarted.instance.id, first.instance.id, "复用同一实例行");
+    assert.equal(restarted.instance.host, first.instance.host, "子域名保持稳定");
+    assert.equal(restarted.instance.status, "ready");
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 2);
+    const secondSpec = runtime.createsForTenant(user.tenantId)[1].spec;
+    assert.equal(secondSpec.volumeName, volume);
+  });
+
+  test("global cap queues the next user until a slot frees", async () => {
+    const { manager, runtime } = await makeManager({ YX_MAX_INSTANCES: "1" });
+    const alice = await makeUser("cap_alice");
+    const bob = await makeUser("cap_bob");
+
+    await manager.ensureInstance(alice);
+    let bobSettled = false;
+    const bobPromise = manager.ensureInstance(bob).then((value) => {
+      bobSettled = true;
+      return value;
+    });
+
+    await sleep(200);
+    assert.equal(bobSettled, false, "上限为 1 时第二个用户必须排队");
+    assert.equal(runtime.activeContainers().length, 1);
+
+    await manager.stopInstance(alice.userId, "test_free_slot");
+    const bobOutcome = await bobPromise;
+    assert.equal(bobOutcome.instance.status, "ready");
+    assert.equal(bobOutcome.instance.id.startsWith("inst_"), true);
+    assert.equal(runtime.activeContainers().length, 1, "同一时刻不超过全局上限");
+    const stats = await manager.stats();
+    assert.equal(stats.maxInstances, 1);
+  });
+
+  test("queue wait timeout is reported honestly as service_unavailable", async () => {
+    const { manager } = await makeManager({
+      YX_MAX_INSTANCES: "1",
+      YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    });
+    const alice = await makeUser("timeout_alice");
+    const bob = await makeUser("timeout_bob");
+
+    await manager.ensureInstance(alice);
+    await assert.rejects(manager.ensureInstance(bob), (error) => {
+      assert.equal(error.code, "service_unavailable");
+      return true;
+    });
+  });
+
+  test("prewarm pool fills to 2 and is evicted to make room for a tenant", async () => {
+    const { manager, runtime } = await makeManager({
+      YX_MAX_INSTANCES: "2",
+      YX_PREWARM_SIZE: "2",
+    });
+    const user = await makeUser("prewarm");
+
+    const created = await manager.prewarmNow();
+    assert.ok(created >= 0);
+    const prewarmedRows = await pool.query(
+      "SELECT * FROM instances WHERE status = 'prewarmed'",
+    );
+    assert.equal(prewarmedRows.rowCount, 2);
+    assert.equal(runtime.activeContainers().length, 2);
+
+    const outcome = await manager.ensureInstance(user);
+    assert.equal(outcome.instance.status, "ready");
+
+    const afterRows = await pool.query(
+      "SELECT status, count(*)::int AS count FROM instances GROUP BY status",
+    );
+    const counts = Object.fromEntries(afterRows.rows.map((row) => [row.status, row.count]));
+    assert.equal(counts.ready, 1);
+    assert.equal(counts.prewarmed, 1);
+    assert.equal(counts.destroyed, 1, "腾槽位时销毁一个预热实例");
+    assert.equal(runtime.activeContainers().length, 2, "全局上限始终成立");
+  });
+
+  test("health check failure marks the instance failed and returns 503", async () => {
+    const { manager, runtime } = await makeManager(
+      { YX_INSTANCE_START_TIMEOUT_MS: "1000", YX_INSTANCE_HEALTH_POLL_MS: "50" },
+      { healthy: false },
+    );
+    const user = await makeUser("unhealthy");
+
+    await assert.rejects(manager.ensureInstance(user), (error) => {
+      assert.equal(error.code, "service_unavailable");
+      return true;
+    });
+
+    const row = await pool.query(
+      "SELECT status, error FROM instances WHERE user_id = $1",
+      [user.userId],
+    );
+    assert.equal(row.rows[0].status, "failed");
+    assert.match(row.rows[0].error, /exchange_failed|page_failed/);
+    assert.equal(runtime.activeContainers().length, 1, "失败容器保留以便排障，但计入上限");
+  });
+
+  test("destroy removes the volume, revokes the virtual key and keeps audit history", async () => {
+    const { manager, runtime, keys } = await makeManager();
+    const user = await makeUser("destroy");
+
+    const outcome = await manager.ensureInstance(user);
+    const row = await pool.query("SELECT gateway_key_id FROM instances WHERE id = $1", [
+      outcome.instance.id,
+    ]);
+    const keyId = row.rows[0].gateway_key_id;
+
+    const destroyed = await manager.destroyInstance(user.userId);
+    assert.equal(destroyed, true);
+    assert.equal(runtime.activeContainers().length, 0);
+    assert.ok(runtime.removedVolumes.includes(`yx-tenant-${user.tenantId}-data`));
+    assert.equal(keys.isRevoked(keyId), true);
+
+    const after = await pool.query("SELECT status FROM instances WHERE id = $1", [
+      outcome.instance.id,
+    ]);
+    assert.equal(after.rows[0].status, "destroyed");
+    const audit = await pool.query(
+      "SELECT action FROM audit_log WHERE target_id = $1 ORDER BY id",
+      [outcome.instance.id],
+    );
+    assert.deepEqual(
+      audit.rows.map((entry) => entry.action),
+      ["instance.started", "instance.stopped", "instance.destroyed"],
+    );
+  });
+
+  test("a restarted manager reconnects running instances (reconcile)", async () => {
+    const config = makeConfig();
+    const runtime = new FakeRuntime();
+    const keys = new MockVirtualKeyIssuer();
+    const first = new InstanceManager({
+      config,
+      pool,
+      runtime,
+      keys,
+      autoReaper: false,
+      logger: () => undefined,
+    });
+    await first.start();
+    const user = await makeUser("reconcile");
+    const outcome = await first.ensureInstance(user);
+    await first.shutdown();
+
+    const second = new InstanceManager({
+      config,
+      pool,
+      runtime,
+      keys,
+      autoReaper: false,
+      logger: () => undefined,
+    });
+    await second.start();
+    cleanups.push(async () => {
+      await second.shutdown();
+      await runtime.shutdown();
+    });
+
+    const view = await second.getInstance(user.userId);
+    assert.equal(view.status, "ready");
+    assert.ok(second.getRuntimeSession(outcome.instance.id)?.pageCookie,);
+    const reused = await second.ensureInstance(user);
+    assert.equal(reused.created, false);
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
+  });
+
+  const DOCKER_TESTS = process.env.YX_SPAWNER_DOCKER_TESTS === "1";
+  (DOCKER_TESTS ? test : test.skip)(
+    "real Docker: M1 image reaches ready and cleans up (opt-in)",
+    async () => {
+      const { DockerRuntime } = await import("../src/instances/docker-runtime.ts");
+      const config = makeConfig({
+        YX_MAX_INSTANCES: "1",
+        YX_INSTANCE_START_TIMEOUT_MS: "120000",
+        YX_INSTANCE_HEALTH_POLL_MS: "500",
+      });
+      const runtime = new DockerRuntime({
+        endpointMode: "published",
+        network: "",
+        publishHost: "127.0.0.1",
+        memoryMb: 768,
+        pidsLimit: 256,
+      });
+      await runtime.ping();
+      const keys = new MockVirtualKeyIssuer();
+      const manager = new InstanceManager({
+        config,
+        pool,
+        runtime,
+        keys,
+        autoReaper: false,
+        logger: () => undefined,
+      });
+      await manager.start();
+      const user = await makeUser("docker");
+      try {
+        const startedAt = Date.now();
+        const outcome = await manager.ensureInstance(user);
+        const elapsed = Date.now() - startedAt;
+        assert.equal(outcome.instance.status, "ready");
+        assert.ok(elapsed > 0);
+        console.log(`# real docker cold start: ${elapsed}ms`);
+
+        const row = await pool.query("SELECT container_id FROM instances WHERE id = $1", [
+          outcome.instance.id,
+        ]);
+        const containerId = row.rows[0].container_id;
+        const info = await runtime.inspect(containerId);
+        assert.equal(info?.running, true);
+        assert.ok(info?.endpoint?.port > 0);
+
+        await manager.stopInstance(user.userId, "docker_test");
+        assert.equal((await manager.getInstance(user.userId)).status, "stopped");
+      } finally {
+        await manager.destroyInstance(user.userId).catch(() => undefined);
+        await manager.shutdown();
+        for (const leftover of await runtime.listManaged().catch(() => [])) {
+          await runtime.remove(leftover.id).catch(() => undefined);
+        }
+      }
+    },
+  );
+
+  test("instance routes require a session (no token can leak unauthenticated)", async () => {
+    const app = createApp({ config: makeConfig(), pool });
+    await new Promise((resolve) => app.server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+    try {
+      for (const path of ["/api/instances/me", "/api/instances/stats"]) {
+        const response = await fetch(`${base}${path}`);
+        assert.equal(response.status, 401);
+        const body = await response.json();
+        assert.equal(body.error.code, "unauthenticated");
+      }
+    } finally {
+      await app.close();
+    }
+  });
+});

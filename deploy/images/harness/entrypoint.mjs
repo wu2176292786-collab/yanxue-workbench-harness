@@ -152,9 +152,15 @@ const childEnv = {
   YX_MANUAL_OUTPUT_DIR: process.env.YX_MANUAL_OUTPUT_DIR || '/data/manual',
 }
 
+// 每实例随机子域名由 Spawner 注入（D2）；dsh 默认只信任回环/绑定 IP，
+// 不声明 --trusted-host 时反向代理带来的 Host 会得到 403，健康检查无法按
+// 契约 v0.2 观察到 401。这里把公开 authority 声明为受信主机。
+const publicHost = (process.env.YX_INSTANCE_HOST ?? '').trim()
+const trustedHostArgs = publicHost ? ['--trusted-host', publicHost] : []
+
 const child = spawn(
   process.execPath,
-  [DSH_BIN, PROFILE_NAME, '--host', bindHost, '--port', PORT, '--no-open'],
+  [DSH_BIN, PROFILE_NAME, '--host', bindHost, '--port', PORT, '--no-open', ...trustedHostArgs],
   { cwd: '/data/workspace', env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] },
 )
 

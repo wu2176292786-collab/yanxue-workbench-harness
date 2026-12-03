@@ -41,6 +41,7 @@ describeDb("auth HTTP integration", () => {
       YX_DATABASE_URL: TEST_DB,
       YX_PUBLIC_BASE_URL: "http://127.0.0.1:1",
       YX_SESSION_SECRET: SECRET,
+      YX_TENANT_TOKEN_SECRET: "h".repeat(48), // 测试夹具，不是凭据
       YX_COOKIE_SECURE: "false",
       YX_LOGIN_ACCOUNT_MAX_FAILURES: "5",
       YX_LOGIN_IP_MAX_FAILURES: "30",
@@ -302,8 +303,10 @@ describeDb("auth HTTP integration", () => {
       YX_DATABASE_URL: TEST_DB,
       YX_PUBLIC_BASE_URL: "https://spawner.example.com",
       YX_SESSION_SECRET: SECRET,
+      YX_TENANT_TOKEN_SECRET: "h".repeat(48), // 测试夹具，不是凭据
       YX_COOKIE_SECURE: "true",
       NODE_ENV: "production",
+      YX_GATEWAY_MODE: "real",
     });
     const secureApp = createApp({ config: secureConfig, pool });
     await new Promise((resolve) => secureApp.server.listen(0, "127.0.0.1", resolve));
@@ -335,6 +338,7 @@ describeDb("auth HTTP integration", () => {
       YX_DATABASE_URL: TEST_DB,
       YX_PUBLIC_BASE_URL: "http://127.0.0.1:1",
       YX_SESSION_SECRET: SECRET,
+      YX_TENANT_TOKEN_SECRET: "h".repeat(48), // 测试夹具，不是凭据
       YX_COOKIE_SECURE: "false",
       YX_REGISTER_IP_MAX_FAILURES: "3",
       YX_REGISTER_IP_WINDOW_SECONDS: "900",

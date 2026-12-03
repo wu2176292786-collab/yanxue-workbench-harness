@@ -11,7 +11,14 @@
  *   POST /api/auth/register        JSON 注册
  *   POST /api/auth/logout          JSON 登出
  *
- * 反向代理到用户实例的路由留给 TASK-3.4；本文件不接触实例 token。
+ *   GET  /api/instances/me        当前用户实例状态（不返回 token / endpoint）
+ *   POST /api/instances/ensure    按需创建或复用实例（登录态）
+ *   POST /api/instances/stop      停止实例（保留数据卷）
+ *   POST /api/instances/destroy   销毁实例与数据卷、吊销虚拟密钥
+ *   GET  /api/instances/stats     实例池统计（仅管理员）
+ *
+ * 反向代理到用户实例的路由留给 TASK-3.4；本文件不接触实例 token，
+ * token / 页面 Cookie 只存在 InstanceManager 内存里。
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -21,6 +28,7 @@ import { pingDatabase } from "../db.ts";
 import { AppError, errorBody, isAppError } from "../errors.ts";
 import { AuthService } from "../auth/service.ts";
 import type { SessionUser } from "../auth/sessions.ts";
+import type { InstanceManager } from "../instances/manager.ts";
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
   applySecurityHeaders,
@@ -43,11 +51,14 @@ export interface AppDeps {
   config: SpawnerConfig;
   pool: Pool;
   auth?: AuthService;
+  /** TASK-3.3：实例生命周期；认证相关单测可不注入。 */
+  instances?: InstanceManager | null;
 }
 
 export interface SpawnerApp {
   server: Server;
   auth: AuthService;
+  instances: InstanceManager | null;
   close(): Promise<void>;
 }
 
@@ -55,6 +66,7 @@ type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
 export function createApp(deps: AppDeps): SpawnerApp {
   const { config, pool } = deps;
+  const instances = deps.instances ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const routes = new Map<string, Handler>();
 
@@ -114,6 +126,13 @@ export function createApp(deps: AppDeps): SpawnerApp {
     const user = await auth.currentUser(sessionToken(req));
     if (!user) throw new AppError("unauthenticated");
     return user;
+  }
+
+  function requireInstances(): InstanceManager {
+    if (!instances) {
+      throw new AppError("service_unavailable", { message: "实例服务尚未启用，请检查部署配置。" });
+    }
+    return instances;
   }
 
   // ---- 健康检查 ----
@@ -257,11 +276,50 @@ export function createApp(deps: AppDeps): SpawnerApp {
     sendJson(res, 200, { ok: true }, { "set-cookie": clearSessionCookie(config) });
   });
 
+  // ---- 实例生命周期（TASK-3.3） ----
+  route("GET", "/api/instances/me", async (req, res) => {
+    const user = await requireUser(req);
+    const instance = await requireInstances().getInstance(user.userId);
+    sendJson(res, 200, { instance });
+  });
+
+  route("POST", "/api/instances/ensure", async (req, res) => {
+    assertSameOrigin(req, config);
+    const user = await requireUser(req);
+    const outcome = await requireInstances().ensureInstance({
+      userId: user.userId,
+      tenantId: user.tenantId,
+    });
+    sendJson(res, 200, outcome);
+  });
+
+  route("POST", "/api/instances/stop", async (req, res) => {
+    assertSameOrigin(req, config);
+    const user = await requireUser(req);
+    const instance = await requireInstances().stopInstance(user.userId, "user_requested");
+    sendJson(res, 200, { instance });
+  });
+
+  route("POST", "/api/instances/destroy", async (req, res) => {
+    assertSameOrigin(req, config);
+    const user = await requireUser(req);
+    const destroyed = await requireInstances().destroyInstance(user.userId);
+    sendJson(res, 200, { destroyed });
+  });
+
+  route("GET", "/api/instances/stats", async (req, res) => {
+    const user = await requireUser(req);
+    if (user.role !== "admin") throw new AppError("forbidden");
+    const stats = await requireInstances().stats();
+    sendJson(res, 200, stats);
+  });
+
   // ---- 分发 ----
   const server = createServer((req, res) => {
     void handle(req, res);
   });
-  server.requestTimeout = 30_000;
+  // 实例 ensure 可能先排队（默认最多 30s）再冷启动（默认 15s），给足余量。
+  server.requestTimeout = 120_000;
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
 
@@ -310,7 +368,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  return { server, auth, close };
+  return { server, auth, instances, close };
 }
 
 function publicUser(user: SessionUser): {

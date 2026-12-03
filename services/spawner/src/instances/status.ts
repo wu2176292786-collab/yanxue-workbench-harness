@@ -26,12 +26,16 @@ export type InstanceStatus = (typeof INSTANCE_STATUSES)[number];
 export const ALLOWED_TRANSITIONS: Readonly<Record<InstanceStatus, readonly InstanceStatus[]>> = {
   requested: ["creating"],
   creating: ["booting", "failed"],
-  booting: ["ready", "failed"],
+  // 预热实例创建路径：booting 探活通过后进入 prewarmed（契约未单列，属于
+  // TASK-3.3 对 §9.2 的必要补充，已在报告中注明）。
+  booting: ["ready", "failed", "prewarmed"],
   ready: ["idle", "stopping"],
   idle: ["ready", "stopping"],
   stopping: ["stopped"],
   stopped: ["starting", "destroying"],
-  starting: ["booting"],
+  // 启动阶段（建卷/取密钥）也可能失败；契约只列 starting→booting，这里补 failed
+  // 以免异常路径留下无法收敛的状态。
+  starting: ["booting", "failed"],
   failed: ["starting", "stopped", "destroying"],
   destroying: ["destroyed"],
   destroyed: [],
@@ -40,6 +44,7 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<InstanceStatus, readonly Insta
 
 /** 占用容器的状态（用于上限与对账）。 */
 export const CONTAINER_HOLDING_STATUSES: readonly InstanceStatus[] = [
+  "requested",
   "creating",
   "booting",
   "ready",
@@ -48,6 +53,9 @@ export const CONTAINER_HOLDING_STATUSES: readonly InstanceStatus[] = [
   "starting",
   "destroying",
   "prewarmed",
+  // failed 按契约「视情况」保留容器与日志供排障，因此也计入全局上限，
+  // 避免失败容器无限堆积；管理员/后续重试走 failed→starting 或 destroying。
+  "failed",
 ];
 
 /** 同一用户只能有一个运行中实例的状态集合（迁移文件里有对应部分唯一索引）。 */

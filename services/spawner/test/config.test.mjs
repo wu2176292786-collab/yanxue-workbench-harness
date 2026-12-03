@@ -12,6 +12,7 @@ const BASE = {
   YX_DATABASE_URL: "postgres://yx:dev@127.0.0.1:55432/yx_spawner",
   YX_PUBLIC_BASE_URL: "http://127.0.0.1:8080",
   YX_SESSION_SECRET: SECRET,
+  YX_TENANT_TOKEN_SECRET: "h".repeat(48), // 测试夹具，不是凭据
   YX_COOKIE_SECURE: "false",
 };
 
@@ -77,6 +78,7 @@ describe("loadConfig", () => {
       NODE_ENV: "production",
       YX_PUBLIC_BASE_URL: "https://spawner.example.com/",
       YX_COOKIE_SECURE: "true",
+      YX_GATEWAY_MODE: "real",
     });
     assert.equal(ok.publicBaseUrl, "https://spawner.example.com");
     assert.equal(ok.cookieSecure, true);
@@ -88,6 +90,36 @@ describe("loadConfig", () => {
     assert.throws(
       () => loadConfig({ ...BASE, YX_PUBLIC_BASE_URL: "http://127.0.0.1:8080/spawner" }),
       /不得带路径/,
+    );
+  });
+
+  test("production refuses the mock key issuer", () => {
+    assert.throws(
+      () =>
+        loadConfig({
+          ...BASE,
+          NODE_ENV: "production",
+          YX_PUBLIC_BASE_URL: "https://spawner.example.com",
+          YX_COOKIE_SECURE: "true",
+          YX_GATEWAY_MODE: "mock",
+        }),
+      /YX_GATEWAY_MODE/,
+    );
+  });
+
+  test("parses instance lifecycle defaults (idle 30min / prewarm 2)", () => {
+    const config = loadConfig({ ...BASE, YX_INSTANCE_ENDPOINT_MODE: "container-ip" });
+    assert.equal(config.instances.idleStopMs, 30 * 60 * 1000);
+    assert.equal(config.instances.prewarmSize, 2);
+    assert.equal(config.instances.maxInstances, 40);
+    assert.equal(config.instances.endpointMode, "container-ip");
+    assert.equal(config.instances.hostDomain, "instances.localhost");
+  });
+
+  test("rejects prewarm pool larger than the global cap", () => {
+    assert.throws(
+      () => loadConfig({ ...BASE, YX_MAX_INSTANCES: "2", YX_PREWARM_SIZE: "3" }),
+      /YX_PREWARM_SIZE/,
     );
   });
 

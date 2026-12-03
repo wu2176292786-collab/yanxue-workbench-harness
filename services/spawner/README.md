@@ -6,10 +6,12 @@ M3 的 Spawner 骨架与认证模块。当前状态：
 |---|---|---|
 | TASK-3.1 | ✅ | 配置校验、PostgreSQL 表结构与迁移、模块骨架、单元测试、类型检查 |
 | TASK-3.2 | ✅ | 邀请码注册、登录、登出、HttpOnly+Secure+SameSite Cookie、argon2id、登录限流、隐私提示 |
-| TASK-3.3–3.6 | ⏳ | 实例生命周期 / 反向代理 / 管理页 / 数据删除：本目录已留接缝，未实现 |
+| TASK-3.3 | ✅ | 按需创建实例（数据卷/虚拟密钥/租户 JWT）、契约 v0.2 健康检查、闲置停机、预热池、全局上限与排队 |
+| TASK-3.4–3.6 | ⏳ | 反向代理 / 管理页 / 数据删除：生命周期接缝已实现，代理未实现 |
 
 > 网关虚拟密钥客户端在 `src/gateway/`（M2 TASK-2.2，所有权不同，本波未改动）。
-> 本服务不接触 Harness launch token，也不代理实例；那是 TASK-3.3/3.4。
+> 本服务读取 Harness launch token（secret 文件）但只放内存；反向代理见 TASK-3.4。
+> 本波验证与真实/mock 边界见 `docs/deploy/m3-wave2-report.md`。
 
 ## 目录
 
@@ -38,7 +40,13 @@ services/spawner/
 │   │   └── pages.ts        登录/注册/隐私/账户页（纯服务端渲染）
 │   ├── instances/
 │   │   ├── status.ts       实例状态机（契约 §9 迁移表）
-│   │   └── repository.ts   实例表访问接缝（3.3–3.6 使用）
+│   │   ├── repository.ts   实例表访问（状态迁移、按用户/状态查询、上限统计）
+│   │   ├── manager.ts      生命周期：创建/复用/停机/销毁/预热/排队/对账
+│   │   ├── docker-runtime.ts  Docker CLI 编排 + 可替换 EndpointResolver（D12）
+│   │   ├── runtime.ts      容器运行时接口（测试替身实现它）
+│   │   ├── health.ts       契约 v0.2 三层探针（401 / 303 / 200）
+│   │   ├── key-issuer.ts   虚拟密钥签发（mock / M2 网关真实实现）
+│   │   └── tenant-token.ts 租户 JWT（HS256）签发与测试侧校验
 │   ├── cli/invite.ts       邀请码生成 CLI（3.5 管理页之前的过渡）
 │   └── gateway/            M2 网关客户端（未改动）
 ├── migrations/001_init.sql users / invites / sessions / instances / audit_log
@@ -70,6 +78,11 @@ cd services/spawner
 npx tsc -p tsconfig.json --noEmit                 # 类型检查
 npm test                                          # 无数据库时集成测试自动跳过
 YX_TEST_DATABASE_URL='postgres://.../yx_spawner' npm test   # 含数据库集成测试
+
+# 真实 Docker（可选，本机 M1 镜像；创建/删除真实容器与数据卷，不产生模型费用）
+node scripts/smoke-instance.mjs
+YX_TEST_DATABASE_URL='postgres://.../yx_spawner' YX_SPAWNER_DOCKER_TESTS=1 \
+  node --test --test-name-pattern 'real Docker' test/instances-manager.test.mjs
 ```
 
 ## HTTP 接口
@@ -83,6 +96,11 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' npm test   # 含数据库集成
 | POST | `/api/auth/login` | JSON 登录 |
 | POST | `/api/auth/register` | JSON 注册（邀请码） |
 | POST | `/api/auth/logout` | JSON 登出 |
+| GET | `/api/instances/me` | 当前用户实例状态（不含 token/endpoint） |
+| POST | `/api/instances/ensure` | 按需创建/复用实例；上限满时排队 |
+| POST | `/api/instances/stop` | 停止实例（保留数据卷与密钥） |
+| POST | `/api/instances/destroy` | 销毁实例、数据卷并吊销虚拟密钥 |
+| GET | `/api/instances/stats` | 实例池统计（仅管理员） |
 
 错误统一为 `{ "error": { "code": "...", "message": "中文提示" } }`。
 登录限流命中返回 `429` + `Retry-After`。
@@ -100,7 +118,7 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' npm test   # 含数据库集成
 
 ## 给后续任务留的接缝
 
-- **TASK-3.3**：`src/instances/repository.ts` + `status.ts`；创建实例时调用 `src/gateway/client.ts` 签发虚拟密钥，只把 `keyId` 写入 `instances.gateway_key_id`。
+- **TASK-3.3（已完成）**：`InstanceManager.getRuntimeSession(instanceId)` 是给 3.4 的内存接缝，返回 endpoint 与页面 Cookie；不要把它写入数据库或日志。
 - **TASK-3.4**：代理层只认 `sessions` 表解析出的用户；按 `instances.host` 找实例；launch token / Cookie 只放内存。
 - **TASK-3.5**：管理页复用 `audit_log`、`invites`、`instances` 表；管理员角色已由 `users.role` 预留。
 - **TASK-3.6**：删除用户时删除实例与卷、吊销网关密钥；`audit_log.actor_user_id` 不设外键，脱敏记录保留。
