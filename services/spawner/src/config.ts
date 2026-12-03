@@ -39,6 +39,11 @@ export interface InstanceConfig {
   /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
   network: string;
   /**
+   * 容器运行时（TASK-4.1）：生产用 runsc（gVisor），开发/测试默认 runc
+   * （Linux 开发机未必安装 runsc）。生产环境强制 runsc。
+   */
+  runtime: string;
+  /**
    * D12：实例地址获取方式必须可替换。
    * container-ip：生产 Linux，直接访问 tenant-net 内的容器 IP；
    * published：本机 macOS / 测试，映射到 127.0.0.1 的随机端口。
@@ -293,6 +298,21 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     endpointMode = process.platform === "darwin" ? "published" : "container-ip";
   }
 
+  const runtimeRaw = env.YX_INSTANCE_RUNTIME?.trim().toLowerCase();
+  let runtime: string;
+  if (!runtimeRaw) {
+    // 生产默认必须是 gVisor；开发/测试默认 runc（Linux 开发机未必装了 runsc）。
+    runtime = appEnv === "production" ? "runsc" : "runc";
+  } else if (runtimeRaw === "runc" || runtimeRaw === "runsc") {
+    runtime = runtimeRaw;
+  } else {
+    add("YX_INSTANCE_RUNTIME 只能是 runc 或 runsc");
+    runtime = appEnv === "production" ? "runsc" : "runc";
+  }
+  if (appEnv === "production" && runtime !== "runsc") {
+    add("生产环境 YX_INSTANCE_RUNTIME 必须是 runsc（gVisor）；runc 只允许本机开发/测试");
+  }
+
   const gatewayModeRaw = env.YX_GATEWAY_MODE?.trim().toLowerCase() ?? "mock";
   let gatewayMode: InstanceConfig["gatewayMode"];
   if (gatewayModeRaw === "mock" || gatewayModeRaw === "real") gatewayMode = gatewayModeRaw;
@@ -340,9 +360,15 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   const instanceImage = env.YX_INSTANCE_IMAGE?.trim() || "yx-harness:m1";
   if (!instanceImage) add("YX_INSTANCE_IMAGE 不能为空");
 
+  const instanceNetwork = env.YX_INSTANCE_NETWORK?.trim() ?? "";
+  if (appEnv === "production" && !instanceNetwork) {
+    add("生产环境必须设置 YX_INSTANCE_NETWORK（实例隔离网络，通常为 tenant-net）；空网络只允许本机调试");
+  }
+
   const instances: InstanceConfig = {
     image: instanceImage,
-    network: env.YX_INSTANCE_NETWORK?.trim() ?? "",
+    network: instanceNetwork,
+    runtime,
     endpointMode,
     publishHost: env.YX_INSTANCE_PUBLISH_HOST?.trim() || "127.0.0.1",
     memoryMb: parseInteger(env, "YX_INSTANCE_MEMORY_MB", 768, { add }, 128, 65_536),
@@ -399,6 +425,7 @@ export function describeConfig(config: SpawnerConfig): string {
     `cookieSecure=${config.cookieSecure}`,
     `trustProxy=${config.trustProxy}`,
     `instances=${config.instances.maxInstances}/prewarm=${config.instances.prewarmSize}`,
+    `runtime=${config.instances.runtime}`,
     `endpoint=${config.instances.endpointMode}`,
     `instancePort=${config.instances.publicPort ?? "(default)"}`,
     `cookieDomain=${config.sessionCookieDomain ?? "(host-only)"}`,

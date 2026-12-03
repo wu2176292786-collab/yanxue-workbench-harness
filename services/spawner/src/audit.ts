@@ -6,6 +6,7 @@
  * 用户删除后审计保留（actor_user_id 不设外键），满足 TASK-3.6 的脱敏留存要求。
  */
 
+import { redactText } from "../../shared/log-redact.ts";
 import type { Queryable } from "./db.ts";
 
 export type AuditAction =
@@ -58,6 +59,6 @@ export async function writeAuditBestEffort(db: Queryable, entry: AuditEntry): Pr
     await writeAudit(db, entry);
   } catch (error) {
     const kind = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[audit] 写入失败 action=${entry.action} error=${kind}`);
+    console.error(redactText(`[audit] 写入失败 action=${entry.action} error=${kind}`));
   }
 }

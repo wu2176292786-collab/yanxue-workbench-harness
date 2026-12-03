@@ -1,0 +1,13 @@
+# TASK-4.1 容器加固本机实测（macOS arm64, Docker 29.4.3, 2026-12-03）
+# 命令：deploy/security/verify-container-limits.sh
+
+== 容器加固验证：image=yx-harness:m1 runtime=default ==
+PASS  非 root：id -u = 10001
+PASS  只读 rootfs
+PASS  cap-drop ALL：CapEff = 0
+PASS  内存上限：300MB 在 768m 内可分配
+PASS  内存上限：1GB 被 OOM kill（exit 137）
+PASS  pids 上限：16 时 fork 被拒绝
+== 失败项：0 ==
+
+# exit=0

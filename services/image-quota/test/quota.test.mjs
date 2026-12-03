@@ -236,3 +236,56 @@ test("natural day rollover resets the count without a cron job", async (t) => {
   assert.equal(fresh.used, 1);
   assert.equal(fresh.remaining, 1);
 });
+
+test("quota lifecycle logs are redacted (TASK-4.3)", async () => {
+  const lines = [];
+  const rawIdem = `idem-${"110101199003071234"}-${"13812345678"}`;
+  const fakeStore = {
+    async reserve(input) {
+      return {
+        status: "reserved",
+        reservation: {
+          userKeyHash: input.userKeyHash,
+          idempotencyKey: input.idempotencyKey,
+          day: input.day,
+          reserved: input.count,
+        },
+        used: 1,
+        limit: 5,
+        remaining: 4,
+      };
+    },
+    async settle(input) {
+      return { applied: true, used: 1, limit: 5, remaining: 4, actual: input.actual };
+    },
+    async release() {
+      return { applied: true, used: 0, limit: 5, remaining: 5 };
+    },
+    async markUnknown() {
+      return true;
+    },
+  };
+  const q = new ImageQuota({
+    dailyLimit: 5,
+    store: fakeStore,
+    logger: (line) => lines.push(line),
+  });
+  const reserved = await q.reserve({
+    userKeyHash: "a".repeat(64),
+    idempotencyKey: rawIdem,
+    count: 1,
+  });
+  await q.settle({ reservation: reserved.reservation, actual: 1 });
+  await q.markUnknown({
+    reservation: reserved.reservation,
+    detail: `upstream echoed cookie=yx_session=abc123 phone=13812345678`,
+  });
+
+  const joined = lines.join("\n");
+  assert.match(joined, /"event":"image_quota_reserve"/);
+  assert.match(joined, /"event":"image_quota_settle"/);
+  assert.match(joined, /"event":"image_quota_mark_unknown"/);
+  assert.equal(joined.includes(rawIdem), false, "幂等键原文不得进日志");
+  assert.equal(joined.includes("13812345678"), false, "手机号原文不得进日志");
+  assert.equal(joined.includes("110101199003071234"), false, "身份证号原文不得进日志");
+});

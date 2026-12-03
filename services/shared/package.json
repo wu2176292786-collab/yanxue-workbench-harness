@@ -1,0 +1,7 @@
+{
+  "name": "@yanxue/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "交叉服务共享的纯函数（日志脱敏 TASK-4.3）。由三个服务以相对路径引用，无运行时依赖。",
+  "type": "module"
+}

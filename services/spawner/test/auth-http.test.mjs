@@ -307,6 +307,7 @@ describeDb("auth HTTP integration", () => {
       YX_COOKIE_SECURE: "true",
       NODE_ENV: "production",
       YX_GATEWAY_MODE: "real",
+      YX_INSTANCE_NETWORK: "tenant-net",
     });
     const secureApp = createApp({ config: secureConfig, pool });
     await new Promise((resolve) => secureApp.server.listen(0, "127.0.0.1", resolve));

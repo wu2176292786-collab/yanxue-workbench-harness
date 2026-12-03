@@ -26,6 +26,7 @@ import type { Pool } from "pg";
 import type { SpawnerConfig } from "../config.ts";
 import { pingDatabase } from "../db.ts";
 import { AppError, errorBody, isAppError } from "../errors.ts";
+import { createSafeLogger, redactUrl, type LogSink } from "../../../shared/log-redact.ts";
 import { AuthService } from "../auth/service.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { InstanceManager } from "../instances/manager.ts";
@@ -66,6 +67,11 @@ export interface AppDeps {
   proxy?: InstanceProxy | null;
   /** TASK-3.5/3.6：管理台与用户数据删除；认证相关单测可不注入。 */
   admin?: AdminService | null;
+  /**
+   * TASK-4.3：日志出口。默认 stdout，写入前统一脱敏——请求路径、错误消息、
+   * 代理与实例日志里的密钥 / Cookie / 手机号 / 身份证号不会落原文。
+   */
+  logger?: LogSink;
 }
 
 export interface SpawnerApp {
@@ -85,6 +91,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const proxy = deps.proxy ?? null;
   const admin = deps.admin ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
+  const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
   const routes = new Map<string, Handler>();
 
   function route(method: string, path: string, handler: Handler): void {
@@ -475,6 +482,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://local");
     const path = url.pathname;
+    const startedAt = Date.now();
     try {
       // 实例子域名的所有路径都交给代理；Spawner 自己的路由不受影响。
       if (proxy?.matchesHost(req.headers.host)) {
@@ -504,7 +512,8 @@ export function createApp(deps: AppDeps): SpawnerApp {
       const appError = isAppError(error) ? error : new AppError("internal_error");
       if (!isAppError(error)) {
         const kind = error instanceof Error ? error.name : "UnknownError";
-        console.error(`[http] ${req.method ?? "GET"} ${path} 未处理异常 kind=${kind}`);
+        // 错误消息可能带上游返回内容；只记类名，且整行仍过脱敏。
+        logger(`[http] ${req.method ?? "GET"} ${redactUrl(req.url)} 未处理异常 kind=${kind}`);
       }
       if (res.headersSent) {
         res.end();
@@ -520,6 +529,16 @@ export function createApp(deps: AppDeps): SpawnerApp {
         const title = appError.status === 429 ? "请稍后再试" : "操作没有完成";
         sendHtml(res, appError.status, renderSimplePage(title, friendlyError(appError.code) ?? appError.message), retryAfterHeader(appError));
       }
+    } finally {
+      // 访问日志：只写方法、脱敏路径、状态与耗时；请求头/请求体不落盘。
+      logger.event({
+        event: "spawner_request",
+        method: req.method ?? "GET",
+        path: redactUrl(req.url),
+        status: res.headersSent ? res.statusCode : 0,
+        duration_ms: Date.now() - startedAt,
+        kind: proxy?.matchesHost(req.headers.host) ? "instance" : "spawner",
+      });
     }
   }
 

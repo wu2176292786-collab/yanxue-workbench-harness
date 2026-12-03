@@ -6,6 +6,7 @@
 FROM node:24-slim
 
 WORKDIR /app
+COPY shared ./shared
 COPY image-quota ./image-quota
 COPY gateway-front ./gateway-front
 

@@ -72,6 +72,8 @@ export const defaultEndpointResolver: EndpointResolver = (details, context) => {
 
 export interface DockerRuntimeOptions {
   dockerBin?: string;
+  /** TASK-4.1：runsc（gVisor，生产）/ runc（本机开发）。缺省沿用 Docker 默认。 */
+  runtime?: string;
   endpointMode: "container-ip" | "published";
   network: string;
   publishHost: string;
@@ -175,6 +177,7 @@ export class DockerRuntime implements ContainerRuntime {
       "create",
       "--name", spec.name,
       ...labels.flatMap((label) => ["--label", label]),
+      ...(this.options.runtime ? ["--runtime", this.options.runtime] : []),
       "--read-only",
       "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
       "--cap-drop", "ALL",

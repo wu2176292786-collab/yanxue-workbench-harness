@@ -19,5 +19,5 @@
     // typecheck-only. dist/ is not produced.
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "../image-quota/src/**/*.ts"]
+  "include": ["src/**/*.ts", "../image-quota/src/**/*.ts", "../shared/**/*.ts"]
 }

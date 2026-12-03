@@ -1,0 +1,41 @@
+# TASK-4.2 网络拓扑示例（片段，合并进生产 compose）。
+#
+# 要点：
+#   1. tenant-net 设 internal: true —— 实例容器没有默认路由，公网 / 宿主机 /
+#      云元数据全部不可达；
+#   2. gateway 与 study-backend 同时接入 tenant-net（被实例访问）；
+#      gateway 另接 egress-net 才能访问上游模型；
+#   3. 容器之间互访由 deploy/security/nftables/tenant-egress.nft.template
+#      在宿主机 forward 链上拦截（Docker 自定义网络默认允许互访）。
+#
+# 生产静止 IP：容器重建后 IP 变化会让 nft 白名单失配，建议给 gateway /
+# study-backend 固定 ipv4_address，并让 apply-tenant-egress.sh 重跑。
+
+services:
+  gateway:
+    networks:
+      tenant-net:
+        ipv4_address: 172.28.0.10
+      egress-net: {}
+
+  study-backend:
+    networks:
+      tenant-net:
+        ipv4_address: 172.28.0.11
+
+  spawner:
+    networks:
+      tenant-net:
+        ipv4_address: 172.28.0.2
+      edge-net: {}
+
+networks:
+  tenant-net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+  egress-net:
+    driver: bridge
+  edge-net:
+    driver: bridge

@@ -79,9 +79,45 @@ describe("loadConfig", () => {
       YX_PUBLIC_BASE_URL: "https://spawner.example.com/",
       YX_COOKIE_SECURE: "true",
       YX_GATEWAY_MODE: "real",
+      YX_INSTANCE_NETWORK: "tenant-net",
     });
     assert.equal(ok.publicBaseUrl, "https://spawner.example.com");
     assert.equal(ok.cookieSecure, true);
+    // TASK-4.1：生产未显式配置时默认 gVisor。
+    assert.equal(ok.instances.runtime, "runsc");
+  });
+
+  test("production refuses runc; development allows it", () => {
+    assert.throws(
+      () =>
+        loadConfig({
+          ...BASE,
+          NODE_ENV: "production",
+          YX_PUBLIC_BASE_URL: "https://spawner.example.com",
+          YX_COOKIE_SECURE: "true",
+          YX_GATEWAY_MODE: "real",
+          YX_INSTANCE_RUNTIME: "runc",
+        }),
+      /YX_INSTANCE_RUNTIME 必须是 runsc/,
+    );
+    assert.equal(loadConfig({ ...BASE, YX_INSTANCE_RUNTIME: "runc" }).instances.runtime, "runc");
+    assert.equal(loadConfig({ ...BASE, YX_INSTANCE_RUNTIME: "runsc" }).instances.runtime, "runsc");
+    assert.throws(
+      () => loadConfig({ ...BASE, YX_INSTANCE_RUNTIME: "kata" }),
+      /只能是 runc 或 runsc/,
+    );
+    // TASK-4.2：生产必须显式指定隔离网络。
+    assert.throws(
+      () =>
+        loadConfig({
+          ...BASE,
+          NODE_ENV: "production",
+          YX_PUBLIC_BASE_URL: "https://spawner.example.com",
+          YX_COOKIE_SECURE: "true",
+          YX_GATEWAY_MODE: "real",
+        }),
+      /YX_INSTANCE_NETWORK/,
+    );
   });
 
   test("rejects malformed database and public URLs", () => {

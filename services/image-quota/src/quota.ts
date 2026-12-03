@@ -28,6 +28,7 @@ import {
   shanghaiDayKey,
   shanghaiResetAt,
 } from "./day.ts";
+import { createSafeLogger, type LogSink } from "../../shared/log-redact.ts";
 import type { RedisClient, RedisReply } from "./redis.ts";
 
 export interface QuotaReservation {
@@ -340,6 +341,11 @@ export interface ImageQuotaOptions {
   prefix?: string;
   /** Test seam: deterministic clock for the natural-day window. */
   now?: () => Date;
+  /**
+   * 配额生命周期日志（TASK-4.3）。日志只含日、张数与结果，不含用户密钥、
+   * 幂等键原文；写入前仍统一走 shared/log-redact。
+   */
+  logger?: LogSink;
 }
 
 /**
@@ -352,6 +358,7 @@ export class ImageQuota {
   readonly #store: QuotaStore;
   readonly #prefix: string;
   readonly #now: () => Date;
+  readonly #logger: ReturnType<typeof createSafeLogger>;
 
   constructor(options: ImageQuotaOptions) {
     if (!Number.isInteger(options.dailyLimit) || options.dailyLimit < 1) {
@@ -361,6 +368,7 @@ export class ImageQuota {
     this.#store = options.store;
     this.#prefix = options.prefix ?? "yx:imgq";
     this.#now = options.now ?? (() => new Date());
+    this.#logger = createSafeLogger(options.logger ?? (() => undefined));
   }
 
   get limit(): number {
@@ -384,22 +392,33 @@ export class ImageQuota {
     idempotencyKey: string;
     count: number;
   }): Promise<ReserveOutcome> {
-    return this.#store.reserve({
+    const day = this.day();
+    const outcome = await this.#store.reserve({
       prefix: this.#prefix,
       userKeyHash: input.userKeyHash,
-      day: this.day(),
+      day,
       idempotencyKey: input.idempotencyKey,
       count: input.count,
       limit: this.#limit,
       ttlSeconds: quotaTtlSeconds(this.#now()),
     });
+    // 只记结果和张数；userKeyHash 已是哈希，幂等键原文不进日志。
+    this.#logger.event({
+      event: "image_quota_reserve",
+      day,
+      outcome: outcome.status,
+      requested: input.count,
+      used: outcome.used,
+      limit: outcome.limit,
+    });
+    return outcome;
   }
 
   async settle(input: {
     reservation: QuotaReservation;
     actual: number;
   }): Promise<SettleOutcome> {
-    return this.#store.settle({
+    const outcome = await this.#store.settle({
       prefix: this.#prefix,
       userKeyHash: input.reservation.userKeyHash,
       day: input.reservation.day,
@@ -407,23 +426,40 @@ export class ImageQuota {
       actual: input.actual,
       limit: this.#limit,
     });
+    this.#logger.event({
+      event: "image_quota_settle",
+      day: input.reservation.day,
+      applied: outcome.applied,
+      actual: outcome.actual,
+      used: outcome.used,
+      limit: outcome.limit,
+    });
+    return outcome;
   }
 
   async release(input: { reservation: QuotaReservation }): Promise<ReleaseOutcome> {
-    return this.#store.release({
+    const outcome = await this.#store.release({
       prefix: this.#prefix,
       userKeyHash: input.reservation.userKeyHash,
       day: input.reservation.day,
       idempotencyKey: input.reservation.idempotencyKey,
       limit: this.#limit,
     });
+    this.#logger.event({
+      event: "image_quota_release",
+      day: input.reservation.day,
+      applied: outcome.applied,
+      used: outcome.used,
+      limit: outcome.limit,
+    });
+    return outcome;
   }
 
   async markUnknown(input: {
     reservation: QuotaReservation;
     detail: string;
   }): Promise<boolean> {
-    return this.#store.markUnknown({
+    const applied = await this.#store.markUnknown({
       prefix: this.#prefix,
       userKeyHash: input.reservation.userKeyHash,
       day: input.reservation.day,
@@ -432,5 +468,13 @@ export class ImageQuota {
       detail: input.detail,
       ttlSeconds: quotaTtlSeconds(this.#now()),
     });
+    this.#logger.event({
+      event: "image_quota_mark_unknown",
+      day: input.reservation.day,
+      applied,
+      reserved: input.reservation.reserved,
+      detail: input.detail,
+    });
+    return applied;
   }
 }

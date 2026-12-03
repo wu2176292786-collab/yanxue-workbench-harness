@@ -15,6 +15,7 @@
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Pool } from "pg";
+import { createRedactingLogger } from "../../../shared/log-redact.ts";
 import type { SpawnerConfig } from "../config.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { SessionUser } from "../auth/sessions.ts";
@@ -108,7 +109,7 @@ export class InstanceProxy {
     this.auth = deps.auth;
     this.manager = deps.manager;
     this.repo = deps.repo ?? new InstancesRepository(deps.pool);
-    this.logger = deps.logger ?? ((line) => console.log(`[proxy] ${line}`));
+    this.logger = deps.logger ?? createRedactingLogger((line) => console.log(`[proxy] ${line}`));
   }
 
   /** 是否是实例子域名（Spawner 自身域名不进入代理）。 */

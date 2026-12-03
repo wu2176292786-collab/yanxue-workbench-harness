@@ -1,0 +1,61 @@
+# TASK-4.3 日志脱敏验收证据（2026-12-03）
+
+## shared / gateway-front
+$ cd services/gateway-front && node --test test/log-redact.test.mjs
+▶ shared log redaction
+  ✔ redacts bearer keys, cookies, phone and ID in free text (0.801333ms)
+  ✔ redacts sensitive object fields structurally and keeps safe fields (0.137042ms)
+  ✔ redactUrl keeps the route and masks sensitive query values (0.115666ms)
+  ✔ fingerprint is stable and does not contain the key (0.185ms)
+  ✔ redactValue handles cycles and errors (0.07925ms)
+✔ shared log redaction (1.649542ms)
+▶ gateway-front request logging
+  ✔ a request carrying secrets does not put them in the log (13.033833ms)
+  ✔ quota error messages are redacted end to end (1.717334ms)
+✔ gateway-front request logging (19.718083ms)
+ℹ tests 7
+ℹ suites 2
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 110.551792
+
+## spawner
+$ cd services/spawner && node --test test/log-redact.test.mjs
+▶ spawner request logging
+  ✔ sensitive query, cookie and authorization never appear in the log (8.359417ms)
+  ✔ unhandled-error lines are redacted (0.325833ms)
+✔ spawner request logging (12.234417ms)
+ℹ tests 2
+ℹ suites 1
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 100.430666
+
+## image-quota
+$ cd services/image-quota && node --test test/quota.test.mjs  # 含 quota lifecycle log 用例
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 82.757459
+
+## gateway-front 容器镜像冒烟（证明 shared 模块被正确打包）
+
+$ docker build -f services/gateway-front/Dockerfile -t yx-gateway-front:m4 services/
+# → success
+
+$ docker run -d --rm -p 127.0.0.1:4020:4010 -e YX_LITELLM_URL=http://127.0.0.1:9 yx-gateway-front:m4
+$ curl -X POST http://127.0.0.1:4020/v1/chat/completions -H 'authorization: Bearer <测试密钥>' ...
+# → HTTP 403 model_not_allowed（白名单生效）
+# 容器日志：
+# {"event":"gateway_request","request_id":"...","method":"POST","path":"/v1/chat/completions","route":"text","status":403,"duration_ms":13,"key_fingerprint":"e1f18f179f3c"}
+# 日志只有密钥指纹，没有 Bearer 原文。

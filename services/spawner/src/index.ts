@@ -6,6 +6,7 @@
  */
 
 import { ConfigError, describeConfig, loadConfig, type SpawnerConfig } from "./config.ts";
+import { redactText } from "../../shared/log-redact.ts";
 import { createPool } from "./db.ts";
 import { requireMigratedSchema } from "./migrate.ts";
 import { createApp } from "./http/app.ts";
@@ -50,6 +51,7 @@ async function main(): Promise<void> {
     config,
     pool,
     runtime: new DockerRuntime({
+      runtime: config.instances.runtime,
       endpointMode: config.instances.endpointMode,
       network: config.instances.network,
       publishHost: config.instances.publishHost,
@@ -93,10 +95,10 @@ async function main(): Promise<void> {
 
 main().catch((error: unknown) => {
   if (error instanceof ConfigError) {
-    console.error(error.message);
+    console.error(redactText(error.message));
   } else {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(`[spawner] 启动失败：${message}`);
+    console.error(redactText(`[spawner] 启动失败：${message}`));
   }
   process.exitCode = 1;
 });

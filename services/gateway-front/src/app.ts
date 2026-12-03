@@ -12,6 +12,12 @@ import { Readable } from "node:stream";
 
 import type { FrontConfig } from "./config.ts";
 import {
+  createSafeLogger,
+  fingerprint,
+  redactUrl,
+  type LogSink,
+} from "../../shared/log-redact.ts";
+import {
   errorResponse,
   normalizeUpstreamError,
   requestId,
@@ -267,7 +273,18 @@ async function writeChunk(res: ServerResponse, chunk: Uint8Array): Promise<void>
   await new Promise<void>((resolve) => res.once("drain", resolve));
 }
 
-export function createGatewayFront(config: FrontConfig): GatewayFront {
+export interface GatewayFrontDeps {
+  /**
+   * 日志出口（TASK-4.3）。默认 stdout；测试注入捕获器。任何一条日志都会
+   * 先经过 shared/log-redact，密钥 / Cookie / 手机号 / 身份证号不会落原文。
+   */
+  logger?: LogSink;
+}
+
+export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps = {}): GatewayFront {
+  const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
+  const quotaLogger: LogSink = (line) => logger(line);
+
   // Keep the client so shutdown closes the socket (tests inject a store and
   // create no client).
   let quotaRedis: RedisClient | null = null;
@@ -277,7 +294,7 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
     quotaStore = new RedisQuotaStore(quotaRedis);
   }
   const quota: ImageQuota | null = config.quota && quotaStore
-    ? new ImageQuota({ dailyLimit: config.quota.dailyLimit, store: quotaStore })
+    ? new ImageQuota({ dailyLimit: config.quota.dailyLimit, store: quotaStore, logger: quotaLogger })
     : null;
   const quotaSettings = config.quota;
 
@@ -294,11 +311,13 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
     const path = url.pathname;
     const id = requestId(headerValue(req, "x-request-id"));
     const kind = routeKind(path);
+    const startedAt = Date.now();
 
     let admission: Admission | null = null;
     let closed = false;
     let reservation: QuotaReservation | null = null;
     let proxyStarted = false;
+    let keyFingerprint: string | null = null;
 
     try {
       if (kind === "other") {
@@ -314,6 +333,8 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
         sendError(res, { status: 401, code: "invalid_api_key", details: {} }, id);
         return;
       }
+      // 只记录指纹，不记录密钥本身；同一密钥在日志里仍可关联。
+      keyFingerprint = fingerprint(key);
 
       const body = await readBody(req, config.maxBodyBytes);
       const model = kind === "image_edit" ? multipartModel(body) : jsonModel(body);
@@ -357,11 +378,11 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
         try {
           outcome = await quota.reserve({ userKeyHash: keyHash, idempotencyKey, count: requested });
         } catch (error) {
-          console.error(JSON.stringify({
+          logger.event({
             event: "image_quota_unavailable",
             request_id: id,
-            message: error instanceof Error ? error.message : String(error),
-          }));
+            error,
+          });
           sendError(res, {
             status: 500,
             code: "internal_error",
@@ -433,6 +454,17 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
       }
     } finally {
       admission?.release();
+      // 访问日志只写路由、状态、耗时与密钥指纹；请求体、请求头一律不落盘。
+      logger.event({
+        event: "gateway_request",
+        request_id: id,
+        method: req.method ?? "GET",
+        path: redactUrl(req.url),
+        route: kind,
+        status: res.headersSent ? res.statusCode : 0,
+        duration_ms: Date.now() - startedAt,
+        key_fingerprint: keyFingerprint,
+      });
     }
   });
 
@@ -464,21 +496,21 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
     try {
       const result = await quota.release({ reservation });
       if (!result.applied) {
-        console.error(JSON.stringify({
+        logger.event({
           event: "image_quota_release_skipped",
           reason,
           day: reservation.day,
           detail: "reservation was not in state reserved",
-        }));
+        });
       }
     } catch (error) {
       // Fail safe: the reservation stays counted. Reconciliation handles it.
-      console.error(JSON.stringify({
+      logger.event({
         event: "image_quota_release_failed",
         reason,
         day: reservation.day,
-        message: error instanceof Error ? error.message : String(error),
-      }));
+        error,
+      });
     }
   }
 
@@ -491,12 +523,12 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
       return await quota.settle({ reservation, actual });
     } catch (error) {
       // The image was produced; keep the reservation counted and tell ops.
-      console.error(JSON.stringify({
+      logger.event({
         event: "image_quota_settle_failed",
         day: reservation.day,
         actual,
-        message: error instanceof Error ? error.message : String(error),
-      }));
+        error,
+      });
       return null;
     }
   }
@@ -508,18 +540,18 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
     if (!quota || !reservation) return;
     try {
       await quota.markUnknown({ reservation, detail: `reason=${reason}` });
-      console.error(JSON.stringify({
+      logger.event({
         event: "image_quota_unknown",
         reason,
         day: reservation.day,
         reserved: reservation.reserved,
-      }));
+      });
     } catch (error) {
-      console.error(JSON.stringify({
+      logger.event({
         event: "image_quota_unknown_failed",
         reason,
-        message: error instanceof Error ? error.message : String(error),
-      }));
+        error,
+      });
     }
   }
 

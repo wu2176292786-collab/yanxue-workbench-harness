@@ -21,6 +21,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { Pool } from "pg";
+import { createRedactingLogger } from "../../../shared/log-redact.ts";
 import type { SpawnerConfig } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { writeAuditBestEffort, type AuditAction } from "../audit.ts";
@@ -215,7 +216,7 @@ export class InstanceManager {
     this.runtime = deps.runtime;
     this.keys = deps.keys;
     this.repo = deps.repo ?? new InstancesRepository(deps.pool);
-    this.logger = deps.logger ?? ((line) => console.log(`[instances] ${line}`));
+    this.logger = deps.logger ?? createRedactingLogger((line) => console.log(`[instances] ${line}`));
     this.autoReaper = deps.autoReaper ?? true;
   }
 
