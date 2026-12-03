@@ -176,6 +176,9 @@ export function QualityInspection({ artifacts, urls, quality, catalog, onFocusAr
     q.pdfOk === false && '印刷 PDF 无法下载',
     q.ratioOk === false && `画面比例与要求不符（实际 ${q.width}×${q.height}，要求 ${expected?.toFixed(3)}:1）`,
   ].filter(Boolean) as string[] : []
+  const advice = q?.ratioOk === false
+    ? `建议：回到对话让 Agent 按 ${expected ? `${expected.toFixed(2)}:1` : '物料比例'} 的正确画幅重新生成，或在成果展台点「重新生成」。`
+    : '建议：在成果展台对该物料点「重新生成」。'
   return <>
     <div className="xc-subtabs">{done.map(x => <button key={x.id} type="button" className="xc-chip" aria-pressed={x.id === a.id} onClick={() => setPick(x.id)}>{nameOf(catalog, x.materialId)}</button>)}</div>
     <div className="xc-insp-grid">
@@ -193,7 +196,7 @@ export function QualityInspection({ artifacts, urls, quality, catalog, onFocusAr
           <CheckRow ok={null} label="主视觉一致性" detail="未检查：没有接入视觉相似度检测" by="" />
         </ul>
         {defects.length > 0
-          ? <div className="xc-notice"><b>发现的问题</b><br />{defects.join('；')}<br />建议：在成果展台对该物料点「重新生成」。</div>
+          ? <div className="xc-notice"><b>发现的问题</b><br />{defects.join('；')}<br />{advice}</div>
           : q && q.fileOk !== null && <span className="xc-muted" style={{ fontSize: 11.5 }}>已执行的自动检查没有发现问题；标为「未检查」的项目需要人工审核。</span>}
       </div>
     </div>

@@ -378,37 +378,62 @@ export function validateFillInput(body: unknown, template: TemplateRecord): Fill
 }
 
 /**
- * Aspect ratios dsh-image-gen accepts. Material aspects (4:1 banner, 2:5
- * rollup) are not in that set, so we snap to the nearest supported ratio and
- * state the real print aspect in the prompt.
+ * The ratios the DEPLOYED image channel can actually produce.
+ *
+ * dsh-image-gen's generate_image enum is wider (1:1 … 21:9), but the study
+ * profile runs `provider: openai-compat` with `openaiCompatSizes: {}`
+ * (dsh-home/profiles/study/cordis.patch.yml). The plugin then falls back to
+ * its LEGACY_OPENAI_TABLE — 1:1, 3:2, 2:3 only — and `openAIRequestSize`
+ * silently maps every other ratio to 1536x1024 or 1024x1536. Asking for 21:9
+ * therefore returns a 3:2 image while the call still claims 21:9, which is
+ * exactly what makes the canvas ratio check fail forever.
+ *
+ * Only these labels are honest inputs for imageGenArgs on this channel. Keep
+ * in sync with the profile's openaiCompatSizes and dsh-image-gen's
+ * LEGACY_OPENAI_TABLE when either changes.
  */
-const IMAGE_GEN_ASPECTS: { label: string; ratio: number }[] = [
-  { label: '1:1', ratio: 1 },
-  { label: '5:4', ratio: 5 / 4 },
-  { label: '4:3', ratio: 4 / 3 },
-  { label: '3:2', ratio: 3 / 2 },
-  { label: '16:9', ratio: 16 / 9 },
-  { label: '21:9', ratio: 21 / 9 },
-  { label: '4:5', ratio: 4 / 5 },
-  { label: '3:4', ratio: 3 / 4 },
-  { label: '2:3', ratio: 2 / 3 },
-  { label: '9:16', ratio: 9 / 16 },
+const CHANNEL_ASPECTS: ReadonlyArray<{ label: string; ratio: number; size: string }> = [
+  { label: '1:1', ratio: 1, size: '1024x1024' },
+  { label: '3:2', ratio: 3 / 2, size: '1536x1024' },
+  { label: '2:3', ratio: 2 / 3, size: '1024x1536' },
 ];
 
-export function imageGenAspectFor(materialId: string): string {
+/** Nearest channel-reachable aspect for a material's print ratio (log distance). */
+export function channelAspectFor(materialId: string): { label: string; ratio: number; size: string } {
   const material = MATERIALS[materialId as keyof typeof MATERIALS];
-  if (!material) return '1:1';
+  if (!material) return CHANNEL_ASPECTS[0]!;
   const ratio = material.physicalMm.width / material.physicalMm.height;
-  let best = IMAGE_GEN_ASPECTS[0]!;
+  let best = CHANNEL_ASPECTS[0]!;
   let bestDistance = Infinity;
-  for (const candidate of IMAGE_GEN_ASPECTS) {
+  for (const candidate of CHANNEL_ASPECTS) {
     const distance = Math.abs(Math.log(candidate.ratio) - Math.log(ratio));
     if (distance < bestDistance) {
       best = candidate;
       bestDistance = distance;
     }
   }
-  return best.label;
+  return best;
+}
+
+export function imageGenAspectFor(materialId: string): string {
+  return channelAspectFor(materialId).label;
+}
+
+/**
+ * How a generated frame becomes the print frame when their ratios differ.
+ * `keepPercent` is the share of the generated dimension that survives cropping.
+ */
+function cropFor(
+  printRatio: number,
+  genRatio: number,
+): { direction: 'top-bottom' | 'left-right'; text: string; keepPercent: number } | null {
+  if (Math.abs(printRatio - genRatio) / printRatio < 0.01) return null;
+  if (genRatio < printRatio) {
+    const keepPercent = Math.round((genRatio / printRatio) * 100);
+    return { direction: 'top-bottom', keepPercent, text: `裁掉上下，保留约 ${keepPercent}% 画面高度` };
+  }
+  const keepPercent = Math.round((printRatio / genRatio) * 100);
+  return { direction: 'left-right', keepPercent, text: `裁掉左右，保留约 ${keepPercent}% 画面宽度` };
 }
 
 /**
@@ -448,7 +473,10 @@ export interface TemplatePromptPackage {
   prompt: string;
   /** Avoidances — append to providers that support a negative prompt. */
   negativePrompt: string;
-  /** Nearest dsh-image-gen aspect ratio enum value. */
+  /**
+   * Aspect ratio actually reachable on the configured channel (1:1 / 3:2 / 2:3),
+   * nearest to the material's print ratio.
+   */
   aspectRatio: string;
   /** Real print size in millimetres. */
   printSizeMm: { width: number; height: number };
@@ -473,14 +501,17 @@ export function buildPromptPackage(
 ): TemplatePromptPackage {
   const material = MATERIALS[template.materialId as keyof typeof MATERIALS];
   if (!material) bad(400, 'invalid_material', `模板物料「${template.materialId}」不在物料目录中`);
-  const aspectRatio = imageGenAspectFor(template.materialId);
+  const channelAspect = channelAspectFor(template.materialId);
+  const aspectRatio = channelAspect.label;
+  const printRatio = material.physicalMm.width / material.physicalMm.height;
+  const crop = cropFor(printRatio, channelAspect.ratio);
   const copy = template.textSlots
     .map((slot) => ({ key: slot.key, label: slot.label, value: resolved[slot.key] ?? '' }))
     .filter((item) => item.value);
 
   const sentence = (text: string) => text.replace(/[。；;,\s]+$/, '');
   const parts: string[] = [
-    `为${material.name}设计一张研学活动物料画面（实际印刷尺寸 ${material.physicalMm.width} × ${material.physicalMm.height} mm，画幅 ${material.aspectLabel}）。`,
+    `为${material.name}设计一张研学活动物料画面（实际印刷尺寸 ${material.physicalMm.width} × ${material.physicalMm.height} mm，印刷画幅 ${material.aspectLabel}）。`,
   ];
   if (template.theme) parts.push(`主题方向：${sentence(template.theme)}。`);
   if (template.style) parts.push(`视觉风格：${sentence(template.style)}。`);
@@ -493,16 +524,35 @@ export function buildPromptPackage(
   }
   if (supplement) parts.push(`补充要求：${sentence(supplement)}。`);
   parts.push(`避免：${NEGATIVE_BASE.join('、')}。`);
-  parts.push(
-    `画幅建议：生成时使用 ${aspectRatio}，最终按 ${material.aspectLabel} 印刷比例裁切；所有文字放在画面中央安全区内，四周留出 ${material.bleedMm}mm 出血余量。`,
-  );
+  if (crop) {
+    const band = crop.direction === 'top-bottom' ? '中央横向带' : '中央画面';
+    parts.push(
+      `画幅要求：生图通道只支持 ${CHANNEL_ASPECTS.map((a) => a.label).join('、')}，与印刷画幅 ${material.aspectLabel} 最接近的是 ${aspectRatio}（${channelAspect.size} px），请按 ${aspectRatio} 生成；交付前按 ${material.aspectLabel} 裁切（${crop.text}），不要整体拉伸，主体、留白和文字请集中在${band}，为裁切留出余量。所有文字放在画面中央安全区内，四周留出 ${material.bleedMm}mm 出血余量。`,
+    );
+    if (crop.keepPercent < 60) {
+      parts.push(
+        `注意：${material.aspectLabel} 与 ${aspectRatio} 差距较大，单次生成无法直接得到成品比例；生成图只作为主视觉底图，成品需按 ${material.aspectLabel} 重新排版或延展，不要直接拉伸变形。`,
+      );
+    }
+  } else {
+    parts.push(
+      `画幅要求：按 ${aspectRatio}（${channelAspect.size} px）生成，与印刷画幅一致；所有文字放在画面中央安全区内，四周留出 ${material.bleedMm}mm 出血余量。`,
+    );
+  }
   const prompt = parts.join('');
   if (prompt.length > 3000) bad(400, 'prompt_too_long', '组装后的提示词超过 3000 个字符——请缩短补充说明或槽位文案');
 
   const notes = [
     '中文校名、日期等硬信息由图像模型直接渲染时可能出错，生成后请逐字校对；出现错字可重试或改用后期排版覆盖。',
-    `dsh-image-gen 计划按 ${aspectRatio} 生成；印刷前按物料实际比例裁切，并保留 ${material.bleedMm}mm 出血。`,
+    crop
+      ? `生图通道不支持 ${material.aspectLabel}，将按最接近的 ${aspectRatio}（${channelAspect.size}）生成；印刷前需按 ${material.aspectLabel} ${crop.text}，或由设计按实物比例重排。`
+      : `生图通道按 ${aspectRatio}（${channelAspect.size}）生成，与印刷画幅一致；印刷前保留 ${material.bleedMm}mm 出血。`,
   ];
+  if (crop && crop.keepPercent < 60) {
+    notes.push(
+      `${material.name}的 ${material.aspectLabel} 画幅超出单次生图能力：${aspectRatio} 底图只能保留约 ${crop.keepPercent}% 的${crop.direction === 'top-bottom' ? '高度' : '宽度'}，成品需重新延展或排版。`,
+    );
+  }
 
   return {
     templateId: template.id,

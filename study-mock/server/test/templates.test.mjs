@@ -259,7 +259,7 @@ test('templates: fill expands the recipe into a prompt package, creates no task'
   assert.ok(pkg.prompt.includes('晨雾'), 'user supplement enters the prompt');
   assert.ok(pkg.prompt.includes('留白'), 'negative-space hint enters the prompt');
   assert.ok(pkg.negativePrompt.includes('错别字'), 'negative words cover Chinese typos');
-  assert.equal(pkg.aspectRatio, '2:3', 'poster snaps to the nearest image-gen ratio');
+  assert.equal(pkg.aspectRatio, '2:3', 'poster already matches the channel ratio');
   assert.ok(pkg.printSizeMm && pkg.printSizeMm.width > 0 && pkg.printSizeMm.height > 0);
   assert.deepEqual(pkg.copy, [
     { key: 'title', label: '标题', value: '森林课堂' },
@@ -275,6 +275,61 @@ test('templates: fill expands the recipe into a prompt package, creates no task'
   const defaults = await app.inject({ method: 'POST', url: '/api/templates/tpl_seed_naturalist/fill', headers: authHeaders(alice), payload: {} });
   assert.equal(defaults.statusCode, 200);
   assert.ok(defaults.json().promptPackage.copy.some((c) => c.key === 'title' && c.value === '山野课堂'));
+  await app.close();
+});
+
+test('templates: every seed fill targets a channel-reachable aspect and states the print/crop contract', async () => {
+  const { app } = await freshApp('ratio');
+  const alice = await loginUser(app, '13800000033', '庚');
+  const headers = authHeaders(alice);
+  const list = await app.inject({ method: 'GET', url: '/api/templates?origin=seed' });
+  assert.equal(list.json().total, 12);
+
+  // The deployed openai-compat channel has an empty openaiCompatSizes table, so
+  // dsh-image-gen falls back to LEGACY_OPENAI_TABLE: 1:1, 3:2, 2:3 only.
+  const reachable = new Set(['1:1', '3:2', '2:3']);
+  const expected = {
+    tpl_seed_naturalist: '2:3',
+    tpl_seed_oriental: '3:2',
+    'tpl_seed_swiss-tech': '2:3',
+    'tpl_seed_retro-camp': '3:2',
+    'tpl_seed_dopamine-labor': '3:2',
+    'tpl_seed_ai-lab': '3:2',
+    'tpl_seed_long-march': '3:2',
+    'tpl_seed_camp-badge': '2:3',
+    'tpl_seed_red-poster': '2:3',
+    'tpl_seed_wetland-banner': '3:2',
+    'tpl_seed_robot-flag': '3:2',
+    'tpl_seed_farm-badge': '2:3',
+  };
+
+  for (const template of list.json().templates) {
+    const resp = await app.inject({ method: 'POST', url: `/api/templates/${template.id}/fill`, headers, payload: {} });
+    assert.equal(resp.statusCode, 200, `${template.id} fill`);
+    const pkg = resp.json().promptPackage;
+    assert.ok(reachable.has(pkg.aspectRatio), `${template.id}: ${pkg.aspectRatio} is not a channel-reachable ratio`);
+    assert.equal(pkg.imageGenArgs.aspect_ratio, pkg.aspectRatio, `${template.id}: imageGenArgs must equal aspectRatio`);
+    assert.equal(pkg.aspectRatio, expected[template.id], `${template.id}: unexpected snapped ratio`);
+    assert.ok(pkg.prompt.includes(`印刷画幅 ${pkg.material.aspectLabel}`), `${template.id}: prompt must name the print aspect`);
+    assert.ok(
+      pkg.prompt.includes(`请按 ${pkg.aspectRatio} 生成`) || pkg.prompt.includes(`按 ${pkg.aspectRatio}（`),
+      `${template.id}: prompt must name the generated aspect`,
+    );
+
+    if (pkg.aspectRatio === pkg.material.aspectLabel) {
+      assert.ok(pkg.prompt.includes('与印刷画幅一致'), `${template.id}: exact match must be stated`);
+    } else {
+      assert.ok(pkg.prompt.includes(`交付前按 ${pkg.material.aspectLabel} 裁切`), `${template.id}: crop contract must be stated`);
+      assert.ok(pkg.notes.some((note) => note.includes(`不支持 ${pkg.material.aspectLabel}`)), `${template.id}: notes must explain the snap`);
+    }
+  }
+
+  const banner = await app.inject({ method: 'POST', url: '/api/templates/tpl_seed_long-march/fill', headers, payload: {} });
+  const pack = banner.json().promptPackage;
+  assert.equal(pack.aspectRatio, '3:2', 'banner uses the widest reachable ratio');
+  assert.ok(pack.prompt.includes('保留约 38% 画面高度'), 'banner states how much of the frame survives the 4:1 crop');
+  assert.ok(pack.notes.some((note) => note.includes('只能保留约 38% 的高度')), 'banner notes call out the large crop');
+  assert.ok(pack.notes.some((note) => note.includes('成品需重新延展或排版')), 'banner notes say the frame is source art, not a finished print file');
   await app.close();
 });
 

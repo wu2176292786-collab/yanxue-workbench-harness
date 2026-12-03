@@ -167,7 +167,7 @@ Body：
       "safeZone": { "x": 0.08, "y": 0.06, "width": 0.84, "height": 0.88 },
       "negativeSpaceHint": "upper third calm for title, bottom band calm for org/date block"
     },
-    "prompt": "为海报设计一张研学活动物料画面（实际印刷尺寸 …）。主题方向：…。视觉风格：…。构图约束：…。留白要求：…。画面中需要出现的文字…。补充要求：…。避免：…。画幅建议：…",
+    "prompt": "为海报设计一张研学活动物料画面（实际印刷尺寸 …，印刷画幅 2:3）。主题方向：…。视觉风格：…。构图约束：…。留白要求：…。画面中需要出现的文字…。补充要求：…。避免：…。画幅要求：按 2:3（1024x1536 px）生成，与印刷画幅一致…",
     "negativePrompt": "错别字、乱码、变形汉字、多余文字、水印、二维码、模糊、低分辨率、过曝、杂乱背景、主体被裁切、图文边框、拼贴感",
     "aspectRatio": "2:3",
     "printSizeMm": { "width": 600, "height": 900 },
@@ -178,7 +178,7 @@ Body：
     ],
     "notes": [
       "中文校名、日期等硬信息由图像模型直接渲染时可能出错，生成后请逐字校对；出现错字可重试或改用后期排版覆盖。",
-      "dsh-image-gen 计划按 2:3 生成；印刷前按物料实际比例裁切，并保留 3mm 出血。"
+      "生图通道按 2:3（1024x1536）生成，与印刷画幅一致；印刷前保留 3mm 出血。"
     ],
     "imageGenArgs": { "prompt": "…", "aspect_ratio": "2:3" }
   },
@@ -188,7 +188,7 @@ Body：
 
 **Agent 用法**：把 `promptPackage.imageGenArgs` 原样传给 `generate_image`；`negativePrompt` 并入提示词或作为负向提示；`notes` 原话转告用户（中文校对、按实物比例裁切、保留出血）。本端点**不创建任务、不扣费、不返回 taskId**。
 
-画幅建议：物料物理比例不在 image-gen 支持集（1:1、5:4、4:3、3:2、16:9、21:9、4:5、3:4、2:3、9:16）时，吸附到最接近的比例，并在 `notes` 中说明真实印刷比例。
+画幅建议：`imageGenArgs.aspect_ratio` 只取当前部署通道真正能产出的比例。研学 profile 使用 `openai-compat` 且 `openaiCompatSizes` 为空，dsh-image-gen 回退到 `LEGACY_OPENAI_TABLE`（1:1、3:2、2:3）；工具枚举里的 21:9、16:9、4:3 等会被插件静默改成 1536x1024 或 1024x1536，导致画布比例检查必然失败。因此物料物理比例不在 1:1 / 3:2 / 2:3 时，吸附到最接近者，并在 `prompt` 和 `notes` 中同时写明印刷画幅、实际生成画幅、裁切方向与保留比例；差距过大（如条幅 4:1）会明确说明生成图只作主视觉底图，成品需重新延展或排版。
 
 错误：`template_not_found`(404)、`unknown_text_slot` `invalid_text_slot` `invalid_text_slots` `prompt_too_long` `cross_material_template_unsupported`(400/422)。
 

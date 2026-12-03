@@ -221,7 +221,14 @@ export function derive(exec: ExecutionState | null | undefined, artifacts: Artif
   const checked = finished.filter(a => quality[a.id] && quality[a.id]!.fileOk !== null)
   const qFailed = checked.some(a => quality[a.id]!.fileOk === false || quality[a.id]!.pdfOk === false || quality[a.id]!.ratioOk === false)
   status.qa = gate(status.generate!, () => !finished.length ? 'pending' : checked.length < finished.length ? 'running' : qFailed ? 'failed' : 'done')
-  note.qa = finished.length ? `已自动检查 ${checked.length}/${finished.length} 张` : artifacts.length && artifacts.every(a => a.state === 'unavailable') ? '成果记录已不可用，无法检查' : ''
+  const ratioFailed = checked.filter(a => quality[a.id]!.fileOk === true && quality[a.id]!.ratioOk === false).length
+  note.qa = finished.length
+    ? ratioFailed
+      ? `已自动检查 ${checked.length}/${finished.length} 张，有 ${ratioFailed} 张画面比例与要求不符——可回到对话让 Agent 按物料比例重新生成`
+      : qFailed
+        ? `已自动检查 ${checked.length}/${finished.length} 张，有文件未通过检查——可在成果展台重新生成`
+        : `已自动检查 ${checked.length}/${finished.length} 张`
+    : artifacts.length && artifacts.every(a => a.state === 'unavailable') ? '成果记录已不可用，无法检查' : ''
 
   const reviewCall = calls.findLast(c => c.name === 'study_request_review')
   status.review = decisions?.review?.decision === 'approve' ? 'done' : decisions?.review?.decision === 'revise' ? 'failed'
