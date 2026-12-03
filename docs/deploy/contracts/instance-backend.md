@@ -1,9 +1,10 @@
 # 契约 3/3：用户实例 ↔ 研学后端
 
-> 版本：v0.1（M0 草案）｜状态：待评审（TASK-0.2 评审方：Devin）｜日期：2026-12-03
+> 版本：v0.2（SPIKE 核对后，待评审）｜状态：待评审（TASK-0.2 评审方：Devin）｜日期：2026-12-03
 > 契约所有者：TASK-0.2｜实现方：TASK-5.1（study-mock 租户隔离）、TASK-5.2（插件携带凭据）；消费方：M5、M6
-> 依据：`DEPLOY-PLAN.md` §2.3/§5.2；`study-mock/server` 源码与 `API.md`；`plugins/study-material-design` 源码；TBD-6（继续用 mock 后端，已确认）
+> 依据：`DEPLOY-PLAN.md` §2.3/§5.2；`study-mock/server` 源码与 `API.md`；`plugins/study-material-design` 源码；TBD-6（继续用 mock 后端，已确认）；SPIKE-02/04 报告（核对结论：不影响本契约方案）
 > 规范用语：**必须**（MUST）、**应当**（SHOULD）、**可以**（MAY）。
+> 评审配套材料：[REVIEW-NOTES.md](REVIEW-NOTES.md)（给主控 Devin 的决策清单）。
 
 ---
 
@@ -27,6 +28,14 @@ Spawner ──签发 JWT──▶ 实例环境变量 ──插件读取并附加
 2. 跨租户访问统一返回 **404**，不泄露资源是否存在（沿用现有 `project_not_found` / `template_not_found` / `asset_not_found` 语义）。
 3. 凭据只放在 HTTP 头；**禁止**放 URL query（会进日志/Referer）。
 4. 后端不得把凭据、手机号、身份证号写入日志。
+
+> **〔SPIKE-02 回填〕两套认证不要混用。** SPIKE-02 验证的是 Harness 自身的 launch token + HMAC 签名 Cookie（浏览器 ↔ 实例），与本文的租户 JWT（实例 ↔ 研学后端）完全独立：
+>
+> - Harness token/Cookie 由 Spawner 持有，浏览器不接触（契约 1 §8）；
+> - 租户 JWT 由实例内插件放入 `Authorization: Bearer`，只发给研学后端；
+> - 不得把 Harness Cookie 当租户凭据，也不得把租户 JWT 交给 Harness 登录流程。
+>
+> SPIKE-04 只涉及模型网关，对本契约无影响。三份 spike/调研材料核对后，本契约的 JWT HS256 方案与 38 个端点清单均无需修改。
 
 ---
 
@@ -458,3 +467,4 @@ CREATE INDEX IF NOT EXISTS idx_asset_folders_tenant
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v0.1 | 2026-12-03 | 初稿：JWT HS256 结论、claims、校验、插件改造、API 清单、DDL、文件隔离、边界情况 |
+| v0.2 | 2026-12-03 | **SPIKE-02/04 核对回填**：补充「Harness launch token/HMAC Cookie 与租户 JWT 相互独立、不得混用」的边界说明；方案与端点清单经核对无实质变更 |

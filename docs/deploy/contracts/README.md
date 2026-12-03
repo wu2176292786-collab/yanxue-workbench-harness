@@ -4,9 +4,11 @@
 
 | 契约 | 连接 | 主要实现任务 | 主要消费任务 | 状态 |
 |---|---|---|---|---|
-| [spawner-instance.md](spawner-instance.md) | Spawner ↔ 用户实例 | TASK-1.1、1.2、3.3、3.4、4.1、4.2 | M1、M3、M4、M6 | v0.1 待评审 |
-| [instance-gateway.md](instance-gateway.md) | 实例 ↔ 模型网关 | TASK-2.1、2.2、2.3、2.5 | M1、M2、M5、M6 | v0.1 待评审 |
-| [instance-backend.md](instance-backend.md) | 实例 ↔ 研学后端 | TASK-5.1、5.2 | M5、M6 | v0.1 待评审 |
+| [spawner-instance.md](spawner-instance.md) | Spawner ↔ 用户实例 | TASK-1.1、1.2、3.3、3.4、4.1、4.2 | M1、M3、M4、M6 | v0.2 已回填 SPIKE-01/02，待评审 |
+| [instance-gateway.md](instance-gateway.md) | 实例 ↔ 模型网关 | TASK-2.1、2.2、2.3、2.5 | M1、M2、M5、M6 | v0.2 已回填 SPIKE-04 容器实测，待评审 |
+| [instance-backend.md](instance-backend.md) | 实例 ↔ 研学后端 | TASK-5.1、5.2 | M5、M6 | v0.2 已核对 SPIKE，待评审 |
+
+> 评审入口：[REVIEW-NOTES.md](REVIEW-NOTES.md) —— 逐条列出契约现状、实测依据与需要主控拍板的决策项。
 
 ## 契约之间的交叉点
 
@@ -23,7 +25,8 @@
 
 - 评审方：Devin（TASK-0.2 指定）；三份契约一并评审。实现方可请对应模块的实现方做交叉复核，但评审结论以 Devin 为准。
 - 评审通过前，实现方可以按契约开工，但必须在 PR 中列出依赖的 `[待验证]` 条目。
-- SPIKE-02 报告产出后，必须回填 [spawner-instance.md](spawner-instance.md) §8.4；SPIKE-04 的后续实测回填 [instance-gateway.md](instance-gateway.md) §11。
+- SPIKE-01/02/04 的回填已于 2026-12-03 完成：spawner-instance 的 token/authority/健康检查按 SPIKE-02，资源假设按 SPIKE-01；instance-gateway 的错误码/生图编辑按 SPIKE-04 容器实测；instance-backend 经核对无需改方案。
+- 尚未解决的风险与决策集中在 [REVIEW-NOTES.md](REVIEW-NOTES.md)：其中「待主控拍板」项确认前，对应实现不得自行选型。
 
 ## 变更流程
 
