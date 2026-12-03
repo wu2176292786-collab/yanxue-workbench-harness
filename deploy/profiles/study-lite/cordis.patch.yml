@@ -1,0 +1,271 @@
+# Your patch layer for this dsh profile, applied after every bundle layer:
+# a top-level YAML array of loader patch entries (id-targeted config
+# overrides, disables, and insert lists; `!!js` expressions allowed).
+- id: ui-settings-general
+  name: "@deepseek-ai/dsh-client-ui-settings-general"
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+- id: ui-theme
+  name: "@deepseek-ai/dsh-client-ui-theme"
+  config:
+    preference: light
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      minimax-cn:
+        models:
+          - id: MiniMax-M2.7
+            name: MiniMax-M2.7
+            contextWindow: 204800
+            maxTokens: 131072
+            input:
+              - text
+          - id: MiniMax-M2.7-highspeed
+            name: MiniMax-M2.7-highspeed
+            contextWindow: 204800
+            maxTokens: 131072
+            input:
+              - text
+          - id: MiniMax-M3
+            name: MiniMax-M3
+            contextWindow: 1000000
+            maxTokens: 524288
+            input:
+              - text
+              - image
+          - id: MiniMax-M3.1-Flash
+            name: MiniMax-M3.1-Flash
+            contextWindow: 1000000
+            maxTokens: 524288
+            input:
+              - text
+              - image
+        # 线上：baseURL 指向 LiteLLM 网关（Anthropic Messages 形态，SDK 自行追加 /v1/messages，
+        # 因此网关基址不要带 /v1）。apiKeyEnv 由 entrypoint 映射为每用户虚拟密钥。
+        # 未设置时退回 pi-ai 目录默认端点，仅用于本机调试；生产 entrypoint 会将此变量列为必填。
+        baseURL: !!js "process.env.YX_GATEWAY_BASE_URL || 'https://api.minimaxi.com/anthropic'"
+        apiKeyEnv: MINIMAX_CN_API_KEY
+        # 重试上限：默认 normal 模式 5 次对按量计费的用户实例偏高，
+        # 收紧到 2 次（500ms 起、8s 封顶、10% 抖动）。
+        retryPolicy:
+          mode: normal
+          maxRetries: 2
+          backoff:
+            initialDelayMs: 500
+            maxDelayMs: 8000
+            jitterRatio: 0.1
+- id: image-gen
+  name: dsh-image-gen
+  config:
+    provider: openai-compat
+    openaiCompatLabel: OpenAI 兼容
+    # 线上：生图基址指向网关（dsh-image-gen 会在其后追加 /images/generations、
+    # /images/edits，因此网关基址应带 /v1）。密钥变量名由插件硬编码为
+    # DSH_IMAGE_GEN_OPENAI_COMPAT_KEY，entrypoint 用虚拟密钥填充。
+    openaiCompatBaseURL: !!js "process.env.YX_IMAGE_GATEWAY_BASE_URL || 'https://creative.tokenfree.dev'"
+    openaiCompatModel: gpt-image-2.6-sunburst
+    openaiCompatModels:
+      - gpt-image-2.6-flare
+      - gpt-image-2.6-sunburst
+    openaiCompatActiveChannel: default
+    openaiCompatSupportsGif: false
+    openaiCompatEditModel: gpt-image-2.6-sunburst
+    openaiCompatQuality: ""
+    openaiCompatQualityOptions:
+      - auto
+      - low
+      - medium
+      - high
+    openaiCompatExtraBody: {}
+    openaiCompatEditSizeMode: auto
+    openaiCompatEditFormat: multipart
+    openaiCompatEditExtra: {}
+    openaiCompatSizes: {}
+    showProviderPill: true
+# web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
+# - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；
+#   凭据自动用凭据库里的 DEEPSEEK_API_KEY，端点默认 https://api.deepseek.com/v1/tools/search。
+#   ⚠️ 不要改用 deepseek-official（旧版 Messages 搜索，慢且费 token），
+#   也不要给 web-search-deepseek 配 baseURL——错误值会拼出不存在的 /messages 端点导致 404。
+# - 抓取 pin 到 http：免费本地直连抓取，不经过 DeepSeek 服务器，零费用。
+#   ⚠️ 不要用 deepseek-fetch-api（服务器端抓取，部分网址在服务端抓不下来，且计费）。
+- id: web
+  name: "@deepseek-ai/dsh-web"
+  config:
+    searchProvider: deepseek-search-api
+    fetchProvider: http
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: minimax-cn
+    model: MiniMax-M3.1-Flash
+# 界面默认中文。语言偏好是 volatile 设置，用户仍可在「设置 → 通用」切换；
+# 用户选择写入 $DSH_HOME/cordis.patch.yml（home 层），优先级高于本层。
+- id: locale
+  config:
+    preference: zh
+# 首启默认工作区。上游从 OS 的 Documents 目录派生（<Documents>/deepseek-harness/
+# default-workspace）；Linux 容器里没有 XDG Documents，取不到时上游直接抛错，
+# 新实例会停在「选择工作区」页、输入框不可编辑。这里显式给出可写目录：
+# 镜像内用 /data/workspace，本机裸跑仍回退到 ~/Documents（与上游默认一致）。
+- id: workspace-controller
+  name: "@deepseek-ai/dsh-api-workspace-controller"
+  config:
+    documentsDirectory: !!js "process.env.YX_WORKSPACE_DIR || (process.env.HOME || '') + '/Documents'"
+# 研学后端基址：由 Spawner 按部署注入（契约 1 §4.4）。本机裸跑时回退到 mock 8896。
+- id: dsh-study-material-design
+  config:
+    studyApiBase: !!js "process.env.YX_STUDY_API_BASE || 'http://127.0.0.1:8896'"
+# 手册生成：镜像内固定路径；本机调试可用 YX_MANUAL_* 覆盖。
+# 镜像内 python 带 python-docx，hostRuntime 指向 /opt/harness/runtime（含 libreoffice-kit）。
+- id: dsh-study-manual
+  config:
+    pythonPath: !!js "process.env.YX_MANUAL_PYTHON || '/opt/harness/.tools/office-venv/bin/python'"
+    hostRuntime: !!js "process.env.YX_MANUAL_HOST_RUNTIME || '/opt/harness/runtime'"
+    outputDir: !!js "process.env.YX_MANUAL_OUTPUT_DIR || '/data/manual'"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# study-lite 裁剪层（SPIKE-01）
+#
+# 目标：多用户部署时每个用户一个 Harness 实例，去掉研学场景用不到的产品面。
+# 原则：
+#   1. 只关闭「研学对话 + 方案/物料/生图/手册」链路之外的入口；
+#   2. 保留全部研学插件、模型路由（pi-ai）、生图、web 搜索/抓取、会话与投影；
+#   3. 每个关闭项都在 docs/deploy/spike-01-report.md 的风险表里有对应说明。
+# 回滚：删掉本段（或整份文件）即恢复 study profile 原状。
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── 插件管理 / Cordis 开发者界面：研学用户不需要装插件、看插件树 ──────────────
+- id: plugin-manager
+  disabled: true
+- id: ui-plugin-manager
+  disabled: true
+- id: plugin-inventory
+  disabled: true
+- id: harness-dev-context
+  disabled: true
+- id: cordis-host-runner
+  disabled: true
+- id: cordis-client-runner
+  disabled: true
+- id: ui-cordis
+  disabled: true
+
+# ── MCP：本 deployment 不使用任何 MCP server / connector ──────────────────────
+- id: mcp-resources
+  disabled: true
+- id: mcp-manager
+  disabled: true
+- id: mcp-account
+  disabled: true
+- id: ui-connector-account
+  disabled: true
+
+# ── 定时任务：研学流程不依赖 Schedule ─────────────────────────────────────────
+- id: schedule
+  disabled: true
+- id: ui-schedule
+  disabled: true
+
+# ── Goal / 计划 / 子代理 / Workflow：study 预设没有这些工具 ───────────────────
+- id: goal
+  disabled: true
+- id: goal-round-driver
+  disabled: true
+- id: subagent
+  disabled: true
+- id: agent-team
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: subagent-spawn-in-process
+  disabled: true
+- id: subagent-fork-in-process
+  disabled: true
+- id: subagent-model-selection-settings
+  disabled: true
+- id: ptc-runtime
+  disabled: true
+- id: ui-agent-team
+  disabled: true
+- id: ui-subagent
+  disabled: true
+- id: ui-workflow-run
+  disabled: true
+- id: ui-goal
+  disabled: true
+- id: ui-plan
+  disabled: true
+- id: ui-trajectory
+  disabled: true
+
+# ── 终端 / 打开本机应用 / 文件操作菜单：Web 端研学用户用不到 ─────────────────
+- id: terminal-controller
+  disabled: true
+- id: open-in-app
+  disabled: true
+- id: ui-open-in-app
+  disabled: true
+- id: ui-file-actions
+  disabled: true
+- id: shared-texture
+  disabled: true
+# 注意：ui-context-menu 与 directory-picker 必须保留。ui-workspace 注入
+# `contextMenus` 和 `remote.directoryPicker`，关掉会导致 uiWorkspace 不激活，
+# 进而 ui-sidebar（required）启动失败、整个 Web 界面打不开。
+
+# ── Office Kit：手册走 study-manual 自带的 LibreOffice Kit，不经过该行 ────────
+# 若 TASK-1.1 需要右侧文档预览直接渲染 Office 文件，把这两行改回 enabled。
+- id: office-kit
+  disabled: true
+- id: skill-office
+  disabled: true
+
+# ── 遥测 / 产品分析：用户实例不向外部上报 ────────────────────────────────────
+- id: otel
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+
+# ── 推荐 / 行动卡 / 反馈：与研学主流程无关的社交产品面 ───────────────────────
+- id: action-cards
+  disabled: true
+- id: client-ui-action-cards
+  disabled: true
+- id: creation-recommendations
+  disabled: true
+- id: client-ui-creation-recommendations
+  disabled: true
+- id: plugin-recommendations
+  disabled: true
+- id: client-ui-plugin-recommendations
+  disabled: true
+- id: message-feedback
+  disabled: true
+- id: ui-message-feedback
+  disabled: true
+
+# ── 未使用的设置页 / 入口定制 ────────────────────────────────────────────────
+- id: ui-settings-shell
+  disabled: true
+- id: ui-settings-agent-loop
+  disabled: true
+- id: ui-settings-subagent
+  disabled: true
+- id: ui-settings-web-search
+  disabled: true
+- id: ui-settings-session-log
+  disabled: true
+- id: entry-customization
+  disabled: true
+
+# ── 只保留 study 预设：标准 / PTC / minimal / cordis 预设都不需要 ─────────────
+- id: preset-standard
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-cordis
+  disabled: true

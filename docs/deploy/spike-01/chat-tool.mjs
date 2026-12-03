@@ -1,0 +1,27 @@
+import { chromium } from '/Users/wuliang/node_modules/playwright/index.mjs';
+import fs from 'node:fs';
+const logPath = process.argv[2];
+const shot = process.argv[3];
+const prompt = process.argv[4] || '请帮我查看有哪些研学模板可用';
+const log = fs.readFileSync(logPath, 'utf8');
+const m = log.match(/dsh web: (http:\/\/[^\s]+)/);
+if (!m) throw new Error('no url');
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+page.on('console', (msg) => { if (msg.type() === 'error') console.log('[console error]', msg.text().slice(0, 300)); });
+await page.goto(m[1], { waitUntil: 'domcontentloaded' });
+await page.waitForTimeout(6000);
+const newChat = page.getByText('新建对话', { exact: false }).first();
+if (await newChat.count()) { await newChat.click().catch(() => {}); await page.waitForTimeout(1500); }
+const composer = page.locator('[contenteditable="true"]').first();
+await composer.click();
+await composer.fill(prompt);
+await page.waitForTimeout(400);
+await page.keyboard.press('Enter');
+console.log('sent:', prompt);
+await page.waitForTimeout(20000);
+const text = await page.evaluate(() => document.body.innerText);
+console.log('--- TAIL ---');
+console.log(text.slice(-1800));
+await page.screenshot({ path: shot, fullPage: false });
+await browser.close();

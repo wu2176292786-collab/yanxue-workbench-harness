@@ -1,0 +1,22 @@
+# 构建上下文只保留镜像需要的内容：runtime/、plugins/、deploy/profiles/study-lite/
+# （BuildKit 会优先使用与 Dockerfile 同名的 <Dockerfile>.dockerignore）
+.git
+.gitignore
+.upstream/
+upstream/
+app/
+miniprogram/
+miniprogram-agui/
+mp-automation/
+study-mock/
+template-refs/
+docs/
+dsh-home/
+dsh-home-*/
+runtime-a2/
+.tools/
+manual-demo/
+**/node_modules
+**/.DS_Store
+**/*.log
+*-REPORT.md
