@@ -1,0 +1,49 @@
+# LiteLLM gateway — production skeleton (M2 TASK-2.1 input).
+#
+# Nothing here is runnable as-is: every credential comes from the environment.
+# Copy deploy/gateway/.env.example to .env (never commit it) and fill the
+# values, then:
+#   docker compose up -d
+#
+# For the SPIKE-04 verification harness (mock upstream, no real provider) use
+# docker-compose.spike.yml instead.
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-litellm}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-litellm} -d ${POSTGRES_DB:-litellm}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - litellm-pgdata:/var/lib/postgresql/data
+    # Do not publish the database port; only LiteLLM needs it.
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-litellm}
+      MINIMAX_API_BASE: ${MINIMAX_API_BASE:-https://api.minimax.chat/v1}
+      MINIMAX_API_KEY: ${MINIMAX_API_KEY:?set MINIMAX_API_KEY}
+      IMAGE_API_BASE: ${IMAGE_API_BASE:?set IMAGE_API_BASE}
+      IMAGE_API_KEY: ${IMAGE_API_KEY:?set IMAGE_API_KEY}
+      IMAGE_MODEL: ${IMAGE_MODEL:?set IMAGE_MODEL}
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./litellm-config.example.yaml:/app/config.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  litellm-pgdata:

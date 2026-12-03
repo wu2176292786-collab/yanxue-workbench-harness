@@ -1,17 +1,53 @@
+# LiteLLM gateway config — production skeleton (M2 TASK-2.1 input).
+#
+# Placeholders only: every credential is read from the environment (see
+# deploy/gateway/.env.example). Nothing here is a real key.
+#
+# Shape verified end-to-end against a mock upstream in SPIKE-04; see
+# docs/deploy/spike-04-report.md. The image model id must be replaced with the
+# provider confirmed in M2.
+
 model_list:
+  # MiniMax's OpenAI-compatible text surface.
   - model_name: minimax-text
     litellm_params:
       model: openai/MiniMax-Text-01
       api_base: os.environ/MINIMAX_API_BASE
       api_key: os.environ/MINIMAX_API_KEY
 
+  # OpenAI-compatible image generation (/v1/images/generations).
+  - model_name: image-generation
+    litellm_params:
+      model: openai/REPLACE_IMAGE_MODEL
+      api_base: os.environ/IMAGE_API_BASE
+      api_key: os.environ/IMAGE_API_KEY
+
+  # OpenAI-compatible multipart edit (/v1/images/edits). LiteLLM's native
+  # route forwards the multipart body; no pass-through endpoint is needed.
+  - model_name: image-edit
+    litellm_params:
+      model: openai/REPLACE_IMAGE_MODEL
+      api_base: os.environ/IMAGE_API_BASE
+      api_key: os.environ/IMAGE_API_KEY
+    model_info:
+      mode: image_edit
+
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
 
-# Per-key fields are created through /key/generate, for example:
-# {"models":["minimax-text"],"max_budget":5,"budget_duration":"24h",
-#  "rpm_limit":30,"tpm_limit":100000}
-# LiteLLM budgets count currency spend and rate limits count requests/tokens.
-# Image-count quotas require a custom auth/pre-request hook or a small quota
-# service in front of LiteLLM. See spike-04-report.md.
+  # Do NOT declare a pass-through endpoint at /v1/images/edits: LiteLLM's
+  # native image-edit route owns that path and pass-through routes are only
+  # registered for free paths. Verified in SPIKE-04.
+
+litellm_settings:
+  drop_params: true
+  num_retries: 0
+
+# Per-tenant virtual key example (create at runtime, not in this file):
+#   POST /key/generate
+#   {"models":["minimax-text","image-generation"],"max_budget":5,
+#    "budget_duration":"24h","rpm_limit":30,"tpm_limit":100000}
+#
+# Currency budget, RPM and TPM are native. "Images generated per day" is not:
+# that needs a pre-request hook or a quota service. See the report.
