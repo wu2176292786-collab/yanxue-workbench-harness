@@ -1,3 +1,21 @@
+import type { QuotaStore } from "../../image-quota/src/index.ts";
+
+/**
+ * Image-count quota (TASK-2.5 / D7). Only the two image routes are counted;
+ * text keeps using LiteLLM's native budget/RPM.
+ */
+export interface QuotaSettings {
+  /** Successful images per virtual key per Asia/Shanghai natural day. */
+  dailyLimit: number;
+  /** Largest `n` accepted in one generation request. */
+  maxPerRequest: number;
+  /** Do not buffer a success body larger than this to count `data[]`. */
+  maxSettleBytes: number;
+  redisUrl: string;
+  /** Test seam: inject a store instead of opening a Redis connection. */
+  store?: QuotaStore;
+}
+
 export interface FrontConfig {
   port: number;
   upstreamBase: string;
@@ -12,6 +30,8 @@ export interface FrontConfig {
   queueMaxWaitMs: number;
   queueCapacity: number;
   maxBodyBytes: number;
+  /** null disables image counting (tests / non-production embedders). */
+  quota: QuotaSettings | null;
 }
 
 function num(env: Record<string, string | undefined>, name: string, fallback: number): number {
@@ -43,5 +63,17 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
     queueMaxWaitMs: num(env, "YX_QUEUE_MAX_WAIT_MS", 30_000),
     queueCapacity: num(env, "YX_QUEUE_CAPACITY", 200),
     maxBodyBytes: num(env, "YX_MAX_BODY_BYTES", 32 * 1024 * 1024),
+    quota: quotaSettings(env),
+  };
+}
+
+function quotaSettings(env: Record<string, string | undefined>): QuotaSettings | null {
+  const flag = env.YX_IMAGE_QUOTA_ENABLED?.trim().toLowerCase();
+  if (flag === "0" || flag === "false" || flag === "off") return null;
+  return {
+    dailyLimit: num(env, "YX_IMAGE_DAILY_LIMIT", 10),
+    maxPerRequest: num(env, "YX_IMAGE_MAX_PER_REQUEST", 10),
+    maxSettleBytes: num(env, "YX_IMAGE_SETTLE_MAX_BYTES", 32 * 1024 * 1024),
+    redisUrl: env.YX_REDIS_URL?.trim() || "redis://127.0.0.1:6379/0",
   };
 }

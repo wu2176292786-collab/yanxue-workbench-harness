@@ -39,7 +39,11 @@
 ## 与 study profile 的差异
 
 1. **模型**：`minimax-cn` 路由的 `baseURL` 改读 `YX_GATEWAY_BASE_URL`（缺省值仅用于本机调试）。
-2. **生图**：`openaiCompatBaseURL` 改读 `YX_IMAGE_GATEWAY_BASE_URL`。
+2. **生图**：`openaiCompatBaseURL` 改读 `YX_IMAGE_GATEWAY_BASE_URL`，缺省直接指向
+   网关 `http://gateway:4000/v1`；**已删除公网 provider 回退**（TASK-2.5：没有网关
+   就明确失败，不能绕过配额走真实付费链路）。每日张数由网关前置 quota service 按
+   虚拟 key 统计（默认 10 张/自然日，Asia/Shanghai），第 11 张返回 422
+   `image_quota_exhausted`。
 3. **重试**：`retryPolicy` 从默认 5 次收紧为 normal 模式 2 次（500ms 起、8s 封顶、10% 抖动）。
 4. **界面**：`ui-theme.preference: light` + `locale.preference: zh`。
 5. **研学后端**：`dsh-study-material-design.studyApiBase` 改读 `YX_STUDY_API_BASE`。

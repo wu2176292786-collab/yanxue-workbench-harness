@@ -51,12 +51,29 @@ services:
       postgres:
         condition: service_healthy
 
+  # Image-count quota store (TASK-2.5 / D7). Holds only per-day counters and
+  # idempotency records; the natural-day window is encoded in the keys, so no
+  # cron job is needed for image counts.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published: only gateway-front talks to it.
+    volumes:
+      - image-quota-redis:/data
+
   # Contract §6 envelope + §5 whitelist on every tenant path + TASK-2.3
-  # per-user concurrency gate. Tenants must only reach this service.
+  # per-user concurrency gate + TASK-2.5 image quota. Tenants must only reach
+  # this service.
   gateway-front:
     build:
-      context: ../../services/gateway-front
-      dockerfile: Dockerfile
+      context: ../../services
+      dockerfile: gateway-front/Dockerfile
     restart: unless-stopped
     environment:
       YX_FRONT_PORT: "4000"
@@ -69,10 +86,17 @@ services:
       YX_MAX_CONCURRENT: ${YX_MAX_CONCURRENT:-1}
       YX_GLOBAL_CONCURRENCY: ${YX_GLOBAL_CONCURRENCY:-8}
       YX_QUEUE_MAX_WAIT_MS: ${YX_QUEUE_MAX_WAIT_MS:-30000}
+      # TASK-2.5 image-count quota (D7/D15).
+      YX_REDIS_URL: redis://redis:6379/0
+      YX_IMAGE_DAILY_LIMIT: ${YX_IMAGE_DAILY_LIMIT:-10}
+      YX_IMAGE_MAX_PER_REQUEST: ${YX_IMAGE_MAX_PER_REQUEST:-10}
+      YX_IMAGE_SETTLE_MAX_BYTES: ${YX_IMAGE_SETTLE_MAX_BYTES:-33554432}
     ports:
       - "4000:4000"
     depends_on:
       - litellm
+      - redis
 
 volumes:
   litellm-pgdata:
+  image-quota-redis:

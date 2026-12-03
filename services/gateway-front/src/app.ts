@@ -18,6 +18,14 @@ import {
   type YxError,
 } from "./errors.ts";
 import { AdmissionQueue, QueueFullError, QueueTimeoutError, type Admission } from "./queue.ts";
+import {
+  ImageQuota,
+  RedisClient,
+  RedisQuotaStore,
+  type QuotaReservation,
+  type ReserveOutcome,
+  type SettleOutcome,
+} from "../../image-quota/src/index.ts";
 
 type RouteKind = "text" | "image_generation" | "image_edit" | "other";
 
@@ -229,7 +237,50 @@ export interface GatewayFront {
   close(): Promise<void>;
 }
 
+/** `n` from a generation body; edits always reserve one (contract §7.3 #3). */
+function generationImageCount(body: Buffer): number | null {
+  try {
+    const parsed = JSON.parse(body.toString("utf8")) as { n?: unknown };
+    if (parsed === null || typeof parsed !== "object") return null;
+    if (parsed.n === undefined || parsed.n === null) return 1;
+    if (typeof parsed.n !== "number" || !Number.isInteger(parsed.n) || parsed.n < 1) return null;
+    return parsed.n;
+  } catch {
+    return null;
+  }
+}
+
+/** Number of images in a success body, or null when the shape is unexpected. */
+function imageDataCount(payload: Buffer): number | null {
+  try {
+    const parsed = JSON.parse(payload.toString("utf8")) as { data?: unknown };
+    if (parsed === null || typeof parsed !== "object") return null;
+    if (!Array.isArray(parsed.data)) return null;
+    return parsed.data.length;
+  } catch {
+    return null;
+  }
+}
+
+async function writeChunk(res: ServerResponse, chunk: Uint8Array): Promise<void> {
+  if (res.write(chunk)) return;
+  await new Promise<void>((resolve) => res.once("drain", resolve));
+}
+
 export function createGatewayFront(config: FrontConfig): GatewayFront {
+  // Keep the client so shutdown closes the socket (tests inject a store and
+  // create no client).
+  let quotaRedis: RedisClient | null = null;
+  let quotaStore = config.quota?.store ?? null;
+  if (config.quota && !quotaStore) {
+    quotaRedis = new RedisClient({ url: config.quota.redisUrl });
+    quotaStore = new RedisQuotaStore(quotaRedis);
+  }
+  const quota: ImageQuota | null = config.quota && quotaStore
+    ? new ImageQuota({ dailyLimit: config.quota.dailyLimit, store: quotaStore })
+    : null;
+  const quotaSettings = config.quota;
+
   const queue = new AdmissionQueue({
     perUser: config.perUserConcurrency,
     global: config.globalConcurrency,
@@ -246,6 +297,8 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
 
     let admission: Admission | null = null;
     let closed = false;
+    let reservation: QuotaReservation | null = null;
+    let proxyStarted = false;
 
     try {
       if (kind === "other") {
@@ -271,6 +324,71 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
         return;
       }
 
+      const isImage = kind === "image_generation" || kind === "image_edit";
+      const keyHash = createHash("sha256").update(key).digest("hex");
+
+      // §7.1 order: auth -> whitelist -> (budget, LiteLLM-side) -> image count
+      // -> concurrency queue -> upstream. The count is reserved before the
+      // queue so a queued request cannot bypass the daily limit; every queue
+      // failure releases it.
+      if (isImage && quota && quotaSettings && key !== config.masterKey) {
+        const requested = kind === "image_edit" ? 1 : generationImageCount(body);
+        if (requested === null) {
+          sendError(res, {
+            status: 400,
+            code: "invalid_request",
+            details: { scope: "image_count" },
+          }, id);
+          return;
+        }
+        if (requested > quotaSettings.maxPerRequest) {
+          sendError(res, {
+            status: 400,
+            code: "invalid_request",
+            details: { scope: "image_count", max_per_request: quotaSettings.maxPerRequest },
+          }, id);
+          return;
+        }
+
+        // A client-supplied idempotency key wins; otherwise the gateway's own
+        // per-request id (already unique) keeps retries from double counting.
+        const idempotencyKey = headerValue(req, "idempotency-key")?.trim() || id;
+        let outcome: ReserveOutcome;
+        try {
+          outcome = await quota.reserve({ userKeyHash: keyHash, idempotencyKey, count: requested });
+        } catch (error) {
+          console.error(JSON.stringify({
+            event: "image_quota_unavailable",
+            request_id: id,
+            message: error instanceof Error ? error.message : String(error),
+          }));
+          sendError(res, {
+            status: 500,
+            code: "internal_error",
+            details: { scope: "image_quota", retry_after_seconds: 5 },
+          }, id);
+          return;
+        }
+
+        if (outcome.status === "exhausted") {
+          sendError(res, imageQuotaError(quota, outcome, requested), id);
+          return;
+        }
+        if (outcome.status === "duplicate") {
+          sendError(res, {
+            status: 429,
+            code: "concurrency_limited",
+            details: {
+              scope: "duplicate_idempotency_key",
+              state: outcome.state,
+              retry_after_seconds: 1,
+            },
+          }, id);
+          return;
+        }
+        reservation = outcome.reservation;
+      }
+
       if (key !== config.masterKey) {
         const controller = new AbortController();
         const onClose = () => {
@@ -283,6 +401,7 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
         try {
           admission = await queue.acquire(key, controller.signal);
         } catch (error) {
+          await releaseReservation(reservation, "queue_unavailable");
           if (error instanceof QueueFullError || error instanceof QueueTimeoutError) {
             sendError(res, queueError(error), id);
             return;
@@ -293,8 +412,19 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
         }
       }
 
-      await proxy(req, res, id, body, admission, key);
+      proxyStarted = true;
+      if (isImage) {
+        await proxyImage(req, res, id, body, admission, key, reservation);
+      } else {
+        await proxy(req, res, id, body, admission, key);
+      }
     } catch (error) {
+      // Never reached the upstream: the reservation is unused and must go back.
+      // If proxyImage threw mid-flight it handles its own accounting; a
+      // reservation left in `reserved` is the conservative outcome.
+      if (reservation && !proxyStarted) {
+        await releaseReservation(reservation, "handler_error");
+      }
       const tooLarge = error as YxError;
       if (typeof tooLarge === "object" && tooLarge !== null && "status" in tooLarge && "code" in tooLarge) {
         sendError(res, tooLarge, id);
@@ -305,6 +435,270 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
       admission?.release();
     }
   });
+
+  function imageQuotaError(
+    instance: ImageQuota,
+    outcome: Extract<ReserveOutcome, { status: "exhausted" }>,
+    requested: number,
+  ): YxError {
+    return {
+      status: 422,
+      code: "image_quota_exhausted",
+      details: {
+        scope: "user_daily_image_quota",
+        limit: outcome.limit,
+        used: outcome.used,
+        remaining: outcome.remaining,
+        requested,
+        reset_at: instance.resetAt(),
+        retry_after_seconds: instance.secondsToReset(),
+      },
+    };
+  }
+
+  async function releaseReservation(
+    reservation: QuotaReservation | null,
+    reason: string,
+  ): Promise<void> {
+    if (!quota || !reservation) return;
+    try {
+      const result = await quota.release({ reservation });
+      if (!result.applied) {
+        console.error(JSON.stringify({
+          event: "image_quota_release_skipped",
+          reason,
+          day: reservation.day,
+          detail: "reservation was not in state reserved",
+        }));
+      }
+    } catch (error) {
+      // Fail safe: the reservation stays counted. Reconciliation handles it.
+      console.error(JSON.stringify({
+        event: "image_quota_release_failed",
+        reason,
+        day: reservation.day,
+        message: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }
+
+  async function settleReservation(
+    reservation: QuotaReservation | null,
+    actual: number,
+  ): Promise<SettleOutcome | null> {
+    if (!quota || !reservation) return null;
+    try {
+      return await quota.settle({ reservation, actual });
+    } catch (error) {
+      // The image was produced; keep the reservation counted and tell ops.
+      console.error(JSON.stringify({
+        event: "image_quota_settle_failed",
+        day: reservation.day,
+        actual,
+        message: error instanceof Error ? error.message : String(error),
+      }));
+      return null;
+    }
+  }
+
+  async function keepUnknownReservation(
+    reservation: QuotaReservation | null,
+    reason: string,
+  ): Promise<void> {
+    if (!quota || !reservation) return;
+    try {
+      await quota.markUnknown({ reservation, detail: `reason=${reason}` });
+      console.error(JSON.stringify({
+        event: "image_quota_unknown",
+        reason,
+        day: reservation.day,
+        reserved: reservation.reserved,
+      }));
+    } catch (error) {
+      console.error(JSON.stringify({
+        event: "image_quota_unknown_failed",
+        reason,
+        message: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }
+
+  function queueHeaders(admission: Admission | null): Record<string, string> {
+    if (admission?.queued) {
+      return {
+        "x-yanxue-queue-wait-ms": String(admission.waitMs),
+        "x-yanxue-queue-position": "1",
+      };
+    }
+    return { "x-yanxue-queue-wait-ms": "0" };
+  }
+
+  async function proxyImage(
+    req: IncomingMessage,
+    res: ServerResponse,
+    id: string,
+    body: Buffer,
+    admission: Admission | null,
+    key: string,
+    reservation: QuotaReservation | null,
+  ): Promise<void> {
+    const upstreamUrl = `${config.upstreamBase}${req.url ?? "/"}`;
+    let upstream: Response;
+    try {
+      upstream = await fetch(upstreamUrl, {
+        method: req.method,
+        headers: forwardedHeaders(req, id),
+        body: body.length > 0 ? body : undefined,
+      });
+    } catch {
+      // Connection failed: the provider may still have generated the image.
+      // Contract §7.3 #6 keeps the reservation rather than risking a free image.
+      await keepUnknownReservation(reservation, "upstream_connect_error");
+      sendError(res, {
+        status: 504,
+        code: "upstream_timeout",
+        details: {
+          scope: "image_generation",
+          outcome: "unknown",
+          retry_after_seconds: null,
+        },
+      }, id);
+      return;
+    }
+
+    if (upstream.status >= 400) {
+      const text = await upstream.text().catch(() => "");
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = { error: { message: text.slice(0, 500) } };
+      }
+      const normalized = normalizeUpstreamError(
+        upstream.status,
+        parsed,
+        upstream.headers.get("retry-after"),
+      );
+      if (normalized.code === "upstream_timeout") {
+        await keepUnknownReservation(reservation, "upstream_timeout");
+      } else {
+        // An explicit upstream error means no image was delivered.
+        await releaseReservation(reservation, `upstream_${upstream.status}`);
+      }
+      sendError(res, normalized, id);
+      return;
+    }
+
+    const headersOut = responseHeaders(upstream, id);
+    Object.assign(headersOut, queueHeaders(admission));
+    if (key) {
+      budgets.observeSpend(key, upstream.headers.get("x-litellm-key-spend"));
+      const budgetRemaining = await budgets.remainingHeader(key);
+      if (budgetRemaining !== null) headersOut["x-yanxue-budget-remaining-cny"] = budgetRemaining;
+    }
+
+    const settleCap = quotaSettings?.maxSettleBytes ?? 32 * 1024 * 1024;
+    const declared = Number(upstream.headers.get("content-length") ?? "");
+    const tooLargeToInspect = Number.isFinite(declared) && declared > settleCap;
+
+    if (tooLargeToInspect || !upstream.body) {
+      // Body too large to buffer safely: settle at the reserved count (never
+      // under-counts) and forward as-is.
+      if (reservation) {
+        const settled = await settleReservation(reservation, reservation.reserved);
+        if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+      }
+      res.writeHead(upstream.status, headersOut);
+      if (upstream.body) {
+        const stream = Readable.fromWeb(upstream.body as never);
+        stream.on("error", () => res.destroy());
+        stream.pipe(res);
+        await new Promise<void>((resolve) => {
+          res.on("close", resolve);
+          res.on("finish", resolve);
+        });
+      } else {
+        res.end();
+      }
+      return;
+    }
+
+    const reader = upstream.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    let overflow = false;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        chunks.push(value);
+        size += value.length;
+        if (size > settleCap) {
+          overflow = true;
+          break;
+        }
+      }
+    } catch {
+      // The body broke mid-stream: the outcome is unknown, keep the reservation.
+      await keepUnknownReservation(reservation, "response_stream_error");
+      sendError(res, {
+        status: 504,
+        code: "upstream_timeout",
+        details: { scope: "image_generation", outcome: "unknown", retry_after_seconds: null },
+      }, id);
+      return;
+    }
+
+    if (overflow) {
+      if (reservation) {
+        const settled = await settleReservation(reservation, reservation.reserved);
+        if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+      }
+      res.writeHead(upstream.status, headersOut);
+      try {
+        for (const chunk of chunks) await writeChunk(res, chunk);
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) await writeChunk(res, value);
+        }
+        res.end();
+      } catch {
+        await keepUnknownReservation(reservation, "response_stream_error");
+        res.destroy();
+      }
+      return;
+    }
+
+    const payload = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+    const actual = imageDataCount(payload);
+
+    if (actual === 0) {
+      // D15: an empty data array is an upstream error, never a delivered image.
+      await releaseReservation(reservation, "empty_image_data");
+      sendError(res, {
+        status: 502,
+        code: "upstream_error",
+        details: { scope: "image_generation", reason: "empty_image_data" },
+      }, id);
+      return;
+    }
+
+    if (actual === null) {
+      // Unparseable success body: conservative — keep the reservation counted
+      // and pass the body through so the client sees the same failure.
+      await keepUnknownReservation(reservation, "unparseable_image_body");
+      res.writeHead(upstream.status, headersOut);
+      res.end(payload);
+      return;
+    }
+
+    const settled = await settleReservation(reservation, actual);
+    if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+    res.writeHead(upstream.status, headersOut);
+    res.end(payload);
+  }
 
   async function proxy(
     req: IncomingMessage,
@@ -372,8 +766,8 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
   return {
     server,
     queue,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async () => {
+      await new Promise<void>((resolve, reject) => {
         const forceTimer = setTimeout(() => server.closeAllConnections(), 3000);
         forceTimer.unref();
         server.close((error) => {
@@ -382,6 +776,8 @@ export function createGatewayFront(config: FrontConfig): GatewayFront {
           else resolve();
         });
         server.closeIdleConnections();
-      }),
+      });
+      await quotaRedis?.close().catch(() => undefined);
+    },
   };
 }

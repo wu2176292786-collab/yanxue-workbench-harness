@@ -18,7 +18,9 @@
 #   image generation + multipart edit still work through the front
 #
 # Not covered here (documented in docs/deploy/m2-gateway-report.md):
-#   G-4 image-count quota (TASK-2.5), G-7 real provider, G-8 long-lived SSE.
+#   G-4 image-count quota (TASK-2.5 — see verify-quota.sh), G-7 real provider,
+#   G-8 long-lived SSE. YX_IMAGE_QUOTA_ENABLED=0 keeps this script's baseline
+#   independent of Redis; the quota has its own end-to-end harness.
 #
 # Usage: ./verify-m2.sh            # full run, tears down
 #        KEEP_UP=1 ./verify-m2.sh  # keep containers/front for debugging
@@ -107,6 +109,7 @@ LITELLM_MASTER_KEY="$MASTER_KEY" \
 YX_TEXT_MODEL_IDS="MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed" \
 YX_IMAGE_MODEL_IDS="gpt-image-2.6-flare,gpt-image-2.6-sunburst" \
 YX_USD_PER_CNY="0.139" \
+YX_IMAGE_QUOTA_ENABLED=0 \
 node "$ROOT/services/gateway-front/src/main.ts" >"$OUT_DIR/front.log" 2>&1 &
 front_pid=$!
 if ! wait_for "${BASE}/health/liveliness" 30; then

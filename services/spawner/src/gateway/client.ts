@@ -57,7 +57,6 @@ const NATIVE_TYPE_MAP: Record<string, string> = {
 
 function statusFallback(status: number): string {
   if (status === 401) return "invalid_api_key";
-  if (status === 402) return "image_quota_exhausted";
   if (status === 403) return "model_not_allowed";
   if (status === 413) return "image_too_large";
   if (status === 415) return "unsupported_media";

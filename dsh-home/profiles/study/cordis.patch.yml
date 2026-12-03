@@ -42,12 +42,21 @@
               - text
               - image
         apiKeyEnv: MINIMAX_CN_API_KEY
+# 生图走网关（TASK-2.5 / 契约 §8.2）：
+# - baseURL 指向网关的 OpenAI 兼容根（带 /v1）；插件会追加
+#   images/generations 与 images/edits，不能再重复 /v1。
+# - 插件只持有一个虚拟密钥，硬编码从环境变量
+#   DSH_IMAGE_GEN_OPENAI_COMPAT_KEY 读取（openaiCompatActiveChannel=default）；
+#   真实上游密钥只在网关侧，实例里没有。
+# - 每日张数配额由网关的前置 quota service 按虚拟 key 统计（默认 10 张/自然日，
+#   Asia/Shanghai），第 11 张返回 422 image_quota_exhausted。
+# - 本地未起网关时不要用这个 profile 生图；没有回退到公网 provider 的配置。
 - id: image-gen
   name: dsh-image-gen
   config:
     provider: openai-compat
     openaiCompatLabel: OpenAI 兼容
-    openaiCompatBaseURL: https://creative.tokenfree.dev
+    openaiCompatBaseURL: http://gateway:4000/v1
     openaiCompatModel: gpt-image-2.6-sunburst
     openaiCompatModels:
       - gpt-image-2.6-flare
@@ -66,7 +75,7 @@
     openaiCompatEditFormat: multipart
     openaiCompatEditExtra: {}
     openaiCompatSizes: {}
-    showProviderPill: true
+    showProviderPill: false
 # web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
 # - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；
 #   凭据自动用凭据库里的 DEEPSEEK_API_KEY，端点默认 https://api.deepseek.com/v1/tools/search。

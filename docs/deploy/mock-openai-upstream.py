@@ -153,12 +153,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": {"message": "invalid json"}})
                 return
             n = int(req.get("n") or 1)
+            prompt = str(req.get("prompt") or "")
             record["summary"] = {
                 "model": req.get("model"), "n": n, "size": req.get("size"),
-                "prompt_len": len(req.get("prompt") or ""),
+                "prompt_len": len(prompt),
                 "response_format": req.get("response_format"),
             }
             log_record(record)
+            # Failure hooks for the TASK-2.5 quota harness. Prompts are the only
+            # knob the gateway forwards untouched, so they select the shape.
+            if "FAIL500" in prompt:
+                self._send_json(500, {"error": {
+                    "message": "mock upstream failure", "type": "server_error"}})
+                return
+            if "EMPTYDATA" in prompt:
+                self._send_json(200, {
+                    "created": int(time.time()), "data": [], "usage": MOCK_IMAGE_USAGE})
+                return
             self._send_json(200, {
                 "created": int(time.time()),
                 "data": [{"url": f"http://mock.local/generated-{i}.png",
@@ -171,11 +182,24 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path in ("/v1/images/edits", "/images/edits"):
             fields, parts = parse_multipart(ctype, body)
+            prompt = next(
+                (content.decode("utf-8", "replace") for name, _, content in parts
+                 if name == "prompt"),
+                "",
+            )
             record["summary"] = {
                 "multipart_fields": fields,
                 "image_part_count": sum(1 for n, _, _ in parts if "image" in n),
             }
             log_record(record)
+            if "FAIL500" in prompt:
+                self._send_json(500, {"error": {
+                    "message": "mock upstream failure", "type": "server_error"}})
+                return
+            if "EMPTYDATA" in prompt:
+                self._send_json(200, {
+                    "created": int(time.time()), "data": [], "usage": MOCK_IMAGE_USAGE})
+                return
             self._send_json(200, {
                 "created": int(time.time()),
                 "data": [{"url": "http://mock.local/edited-0.png",

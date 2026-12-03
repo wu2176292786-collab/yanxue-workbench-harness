@@ -6,6 +6,13 @@
  * entirely (measured in M2). This module owns the single wire shape.
  */
 
+import {
+  secondsUntilShanghaiMidnight,
+  shanghaiResetAt,
+} from "../../image-quota/src/day.ts";
+
+export { secondsUntilShanghaiMidnight, shanghaiResetAt };
+
 export type ErrorCode =
   | "invalid_request"
   | "invalid_api_key"
@@ -31,7 +38,8 @@ export interface ErrorDetails {
   used?: number;
   remaining?: number;
   reset_at?: string;
-  retry_after_seconds?: number;
+  /** `null` suppresses the Retry-After header (e.g. image result unknown). */
+  retry_after_seconds?: number | null;
   queue_position?: number;
   [key: string]: unknown;
 }
@@ -103,23 +111,6 @@ export function isErrorCode(value: string): value is ErrorCode {
   return ENUM.has(value);
 }
 
-export function secondsUntilShanghaiMidnight(now = new Date()): number {
-  const shanghaiMs = now.getTime() + 8 * 3600_000;
-  const shanghai = new Date(shanghaiMs);
-  const nextMidnightUtc = Date.UTC(
-    shanghai.getUTCFullYear(),
-    shanghai.getUTCMonth(),
-    shanghai.getUTCDate() + 1,
-  );
-  const nextMidnight = new Date(nextMidnightUtc - 8 * 3600_000);
-  return Math.max(1, Math.ceil((nextMidnight.getTime() - now.getTime()) / 1000));
-}
-
-export function shanghaiResetAt(now = new Date()): string {
-  const seconds = secondsUntilShanghaiMidnight(now);
-  return new Date(now.getTime() + seconds * 1000).toISOString();
-}
-
 function nativeMessage(body: unknown): string {
   if (body && typeof body === "object") {
     const error = (body as { error?: unknown }).error;
@@ -146,7 +137,6 @@ function nativeType(body: unknown): string {
 
 function statusFallback(status: number): ErrorCode {
   if (status === 401) return "invalid_api_key";
-  if (status === 402) return "image_quota_exhausted";
   if (status === 403) return "model_not_allowed";
   if (status === 413) return "image_too_large";
   if (status === 415) return "unsupported_media";
@@ -163,7 +153,9 @@ export function contractStatus(code: ErrorCode): number {
     case "model_not_allowed": return 403;
     case "budget_exhausted": return 422;
     case "global_budget_exhausted": return 422;
-    case "image_quota_exhausted": return 402;
+    // D5: budget-class refusals share 422 (image count included). Clients must
+    // read error.code: 422 is also content_policy.
+    case "image_quota_exhausted": return 422;
     case "rate_limited": return 429;
     case "concurrency_limited": return 429;
     case "queue_full": return 429;
@@ -243,7 +235,10 @@ export function errorResponse(
   err: YxError,
   id: string,
 ): { status: number; headers: Record<string, string>; body: string } {
-  const retry = err.details.retry_after_seconds ?? RETRYABLE[err.code];
+  const explicitRetry = err.details.retry_after_seconds;
+  const retry = explicitRetry === null
+    ? undefined
+    : (explicitRetry ?? RETRYABLE[err.code]);
   const headers: Record<string, string> = {
     "content-type": "application/json; charset=utf-8",
     "x-yanxue-error-code": err.code,

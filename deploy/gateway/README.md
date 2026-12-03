@@ -37,6 +37,26 @@ KEEP_UP=1 ./verify-m2.sh    # 保留容器便于排查
 mock 上游 `18899`，Postgres 只在 compose 网络内。生产栈用
 `docker-compose.yml`（gateway-front 暴露 4000，LiteLLM 绑 `127.0.0.1:4001`）。
 
+## 生图张数配额（TASK-2.5）
+
+`gateway-front` 内嵌 `services/image-quota`（D7：只代理图片路由）。每个虚拟 key
+每个 Asia/Shanghai 自然日成功出图 10 张；第 11 张返回 **422**
+`image_quota_exhausted`（D5，消息带 `[YX:]` 前缀，`details` 含 `limit/used/
+remaining/reset_at`）。计数在 Redis 用 Lua 原子预扣，成功按响应 `data[]` 实际张数
+结算，明确的 4xx/5xx 释放，超时/连接中断保守保留并记入对账集合；空 `data[]` 视为
+上游错误、不扣张数（D15）。自然日编码在 Redis key 上并带 TTL，**图片配额不需要
+cron**。文本请求不经过配额。
+
+```bash
+cd deploy/gateway
+./verify-quota.sh              # 独立起 mock 上游 + 临时 Redis + 网关，跑 13 组断言
+KEEP_UP=1 ./verify-quota.sh    # 保留现场
+```
+
+调度说明：LiteLLM 的**货币预算**仍是滚动窗口，自然日清零依赖
+`reset-daily-spend.sh` 在每天 00:00（Asia/Shanghai）执行（见 DEPLOY-PLAN 运维项）；
+图片张数配额与它无关，由 key 上的日期与 TTL 自动翻篇。
+
 ## 本地验证（SPIKE-04，保留）
 
 ```bash

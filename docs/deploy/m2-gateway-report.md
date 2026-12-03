@@ -243,7 +243,7 @@ node --test services/gateway-front/test/front.test.mjs        # 15
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| G-4 生图张数额度（10 张/天，TASK-2.5） | **未实现** | LiteLLM 没有「张数」维度；需要计数服务或前端按请求里的 `n` 累加，预算与张数分开记账 |
+| G-4 生图张数额度（10 张/天，TASK-2.5） | **已完成**（2026-12-03） | 前置 quota service 内嵌 gateway-front，Redis Lua 原子预扣/结算；第 11 张 422 `image_quota_exhausted`。见 `docs/deploy/m2-quota-report.md` 与 `deploy/gateway/verify-quota.sh` |
 | G-7 真实 provider 联调 | **未做** | 本任务禁止调用真实付费 API；模型 ID、单价、`usage` 字段、`image[]` 兼容性都待联调 |
 | G-8 长连接 SSE | **未验证** | mock 响应很短；前端是流式透传，但未压测长流、断连与超时 |
 | TBD-2 全局月预算 | 未定 | 契约要求，参数未确认 |

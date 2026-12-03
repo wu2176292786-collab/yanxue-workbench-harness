@@ -60,10 +60,13 @@
   config:
     provider: openai-compat
     openaiCompatLabel: OpenAI 兼容
-    # 线上：生图基址指向网关（dsh-image-gen 会在其后追加 /images/generations、
+    # 生图基址必须指向网关（dsh-image-gen 会在其后追加 /images/generations、
     # /images/edits，因此网关基址应带 /v1）。密钥变量名由插件硬编码为
     # DSH_IMAGE_GEN_OPENAI_COMPAT_KEY，entrypoint 用虚拟密钥填充。
-    openaiCompatBaseURL: !!js "process.env.YX_IMAGE_GATEWAY_BASE_URL || 'https://creative.tokenfree.dev'"
+    # TASK-2.5：已删除公网 provider 回退——没有网关就明确失败，不走真实付费链路。
+    # 每日张数配额由网关前置 quota service 按虚拟 key 统计（默认 10 张/自然日，
+    # Asia/Shanghai），第 11 张返回 422 image_quota_exhausted。
+    openaiCompatBaseURL: !!js "process.env.YX_IMAGE_GATEWAY_BASE_URL || 'http://gateway:4000/v1'"
     openaiCompatModel: gpt-image-2.6-sunburst
     openaiCompatModels:
       - gpt-image-2.6-flare
@@ -82,7 +85,7 @@
     openaiCompatEditFormat: multipart
     openaiCompatEditExtra: {}
     openaiCompatSizes: {}
-    showProviderPill: true
+    showProviderPill: false
 # web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
 # - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；
 #   凭据自动用凭据库里的 DEEPSEEK_API_KEY，端点默认 https://api.deepseek.com/v1/tools/search。

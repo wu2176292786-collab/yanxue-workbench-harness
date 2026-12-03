@@ -227,7 +227,7 @@
 | `model_not_allowed` | 403 | 模型不在白名单 | 否 | — | `gateway.model_not_allowed` |
 | `budget_exhausted` | **422** | 用户当日预算耗尽（对齐 LiteLLM 原生 `budget_exceeded`） | 否 | 到次日 00:00 的秒数 | `gateway.budget_exhausted` |
 | `global_budget_exhausted` | **422** | 全站月预算耗尽，进入只读（自定义门，状态码与预算类统一） | 否 | 到月初的秒数 | `gateway.global_budget_exhausted` |
-| `image_quota_exhausted` | 402 | 用户当日生图张数耗尽（自定义配额，非 LiteLLM 原生；状态码待主控确认，见 REVIEW-NOTES D5） | 否 | 到次日 00:00 的秒数 | `gateway.image_quota_exhausted` |
+| `image_quota_exhausted` | **422** | 用户当日生图张数耗尽（自定义配额，非 LiteLLM 原生；D5 已定：预算类统一 422） | 否 | 到次日 00:00 的秒数 | `gateway.image_quota_exhausted` |
 | `rate_limited` | 429 | 超过 RPM/TPM（对齐 LiteLLM 原生 `throttling_error`） | 是 | ≥1 | `gateway.rate_limited` |
 | `concurrency_limited` | 429 | 超过每用户并发（1） | 是 | 1–5 | `gateway.concurrency_limited` |
 | `queue_full` | 429 | 全局排队已满，无法接纳 | 是 | 5–30 | `gateway.queue_full` |
@@ -244,7 +244,7 @@
 
 1. 优先读结构化 `error.code`（若响应可解析）。
 2. 否则从 `Error.message` 中用正则 `/\[YX:([a-z_]+)\]/` 提取。
-3. 若都取不到，按 HTTP 状态归类：401/402/403/422/429/5xx。**〔SPIKE-04 回填〕** 422 既可能是 `content_policy` 也可能是 `budget_exhausted`，因此 422 必须优先读 `error.code`，不能只按状态码猜。
+3. 若都取不到，按 HTTP 状态归类：401/403/422/429/5xx。**〔SPIKE-04 回填〕** 422 既可能是 `content_policy` 也可能是 `budget_exhausted`，因此 422 必须优先读 `error.code`，不能只按状态码猜。
 4. 不得把网关错误显示成「生成中」或任何假进度；排队必须显示真实位置或「正在排队」。
 
 ### 6.3 流式响应中途出错
@@ -283,7 +283,7 @@
 2. 模型白名单 → 否则 `403 model_not_allowed`（必须在转发前本地判断，不能依赖 LiteLLM 原生 400）。
 3. 全局预算 → `422 global_budget_exhausted`。
 4. 用户日预算 → `422 budget_exhausted`。
-5. 生图张数（仅图片路由）→ `402 image_quota_exhausted`。
+5. 生图张数（仅图片路由）→ `422 image_quota_exhausted`（D5）。
 6. 并发闸门 → 排队或 `429 concurrency_limited`。
 7. RPM/TPM → `429 rate_limited`。
 8. 转发上游 → 上游错误映射（§6.2/§6.4）。
@@ -371,7 +371,7 @@
 ## 9. 边界情况
 
 1. **预算刚好耗尽**：已授权的流式请求允许完成；下一个请求返回 422（`budget_exhausted`）。
-2. **并发抢最后一张图**：Redis 原子预扣，只有一个成功，另一个 402。
+2. **并发抢最后一张图**：Redis 原子预扣，只有一个成功，另一个 422 `image_quota_exhausted`。
 3. **密钥在流式过程中被吊销**：当前流允许完成；后续请求 401。
 4. **非白名单模型但上游认识**：必须本地拒绝，不能透传。
 5. **`n` > 剩余张数**：整单拒绝（不做部分生成），`details.remaining` 说明余量。
@@ -397,7 +397,7 @@
 | G-1 | 用虚拟密钥调用文本 | 成功；响应头带剩余预算 |
 | G-2 | 用非白名单模型 | `403 model_not_allowed`；消息含 `[YX:model_not_allowed]` |
 | G-3 | 当日预算耗尽 | **`422 budget_exhausted`**（对齐实测）；`details.reset_at` 正确；消息含 `[YX:budget_exhausted]` |
-| G-4 | 第 11 张图 | `402 image_quota_exhausted`（自定义配额，状态码见 REVIEW-NOTES D5） |
+| G-4 | 第 11 张图 | `422 image_quota_exhausted`（自定义配额；D5 已统一为 422，客户端必须读 `error.code`） |
 | G-5 | 并发 2 个请求 | 一个执行、一个排队或 `concurrency_limited`；无假进度 |
 | G-6 | RPM 超限 | `429 rate_limited` + `Retry-After` |
 | G-7 | 生图编辑 multipart 端到端 | 成功出图（需项目方确认费用） |
@@ -421,7 +421,7 @@
 | GW-6 | 上游返回 URL 时实例的可达性 | M2 | Codex |
 | GW-7 | 生图「结果未知」的对账策略 | TASK-2.5 / TASK-5.3 | Codex |
 | GW-8 | 错误规范化层：LiteLLM 失败钩子是否够用，还是加前置适配器 | M2 / REVIEW-NOTES D4 | Codex + Devin |
-| GW-9 | 按张数配额实现位置（custom hook vs 前置 quota service）与 402/422 状态码 | TASK-2.5 / REVIEW-NOTES D5/D7 | Codex + Devin |
+| ~~GW-9~~ | ~~按张数配额实现位置与 402/422 状态码~~ **已定**：前置 quota service（gateway-front 内嵌，仅图片路由），422；见 D7/D5 与 `docs/deploy/m2-quota-report.md` | TASK-2.5 | 已关闭 |
 | GW-10 | 官方 LiteLLM 镜像不可达时的生产镜像策略 | M2 / M7 | Devin |
 
 ---
@@ -432,3 +432,4 @@
 |---|---|---|
 | v0.1 | 2026-12-03 | 初稿：虚拟密钥、双文本形态、生图/编辑端点、错误码枚举、排队与计量、边界情况 |
 | v0.2 | 2026-12-03 | **SPIKE-04 容器实测回填**：预算错误码 402→422、RPM 429 对齐原生 `throttling_error`；新增 §6.4 原生错误形状与映射；`/v1/images/edits` 的 pass-through 结论修正为不可用，改用 `mode: image_edit` 原生路由并标注 `image[]` 改写风险；补充模型计价必填、按张数非原生支持、响应字段被规范化等实测约束；更新验收点与待验证表 |
+| v0.3 | 2026-12-03 | **TASK-2.5 回填**：`image_quota_exhausted` 402→**422**（D5 预算类统一）；GW-9 关闭——前置 quota service 内嵌于 gateway-front、只代理图片路由，Redis Lua 原子预扣/结算，失败释放、结果未知保守保留，自然日窗口按 Asia/Shanghai 编码在 key 上。实测见 `docs/deploy/m2-quota-report.md`。 |
