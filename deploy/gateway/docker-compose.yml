@@ -37,13 +37,42 @@ services:
       IMAGE_API_BASE: ${IMAGE_API_BASE:?set IMAGE_API_BASE}
       IMAGE_API_KEY: ${IMAGE_API_KEY:?set IMAGE_API_KEY}
       IMAGE_MODEL: ${IMAGE_MODEL:?set IMAGE_MODEL}
+      YX_TEXT_MODEL_IDS: ${YX_TEXT_MODEL_IDS:-MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed}
+      YX_IMAGE_MODEL_IDS: ${YX_IMAGE_MODEL_IDS:-gpt-image-2.6-flare,gpt-image-2.6-sunburst}
+      YX_USD_PER_CNY: ${YX_USD_PER_CNY:?set YX_USD_PER_CNY}
+      PYTHONPATH: /app/hooks
     ports:
-      - "127.0.0.1:4000:4000"
+      # Host-only admin surface; tenants talk to gateway-front:4000.
+      - "127.0.0.1:4001:4000"
     volumes:
       - ./litellm-config.example.yaml:/app/config.yaml:ro
+      - ./hooks:/app/hooks:ro
     depends_on:
       postgres:
         condition: service_healthy
+
+  # Contract §6 envelope + §5 whitelist on every tenant path + TASK-2.3
+  # per-user concurrency gate. Tenants must only reach this service.
+  gateway-front:
+    build:
+      context: ../../services/gateway-front
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      YX_FRONT_PORT: "4000"
+      YX_LITELLM_URL: http://litellm:4000
+      # Needed only for the advisory x-yanxue-budget-remaining-cny header.
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}
+      YX_TEXT_MODEL_IDS: ${YX_TEXT_MODEL_IDS:-MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed}
+      YX_IMAGE_MODEL_IDS: ${YX_IMAGE_MODEL_IDS:-gpt-image-2.6-flare,gpt-image-2.6-sunburst}
+      YX_USD_PER_CNY: ${YX_USD_PER_CNY:?set YX_USD_PER_CNY}
+      YX_MAX_CONCURRENT: ${YX_MAX_CONCURRENT:-1}
+      YX_GLOBAL_CONCURRENCY: ${YX_GLOBAL_CONCURRENCY:-8}
+      YX_QUEUE_MAX_WAIT_MS: ${YX_QUEUE_MAX_WAIT_MS:-30000}
+    ports:
+      - "4000:4000"
+    depends_on:
+      - litellm
 
 volumes:
   litellm-pgdata:

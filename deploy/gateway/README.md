@@ -1,6 +1,12 @@
 # LLM Gateway (LiteLLM) — 骨架与验证
 
-SPIKE-04 的产出，作为 M2 TASK-2.1 的输入。**不含任何真实密钥**。
+SPIKE-04 的产出，M2 在此之上补齐了模型白名单、PostgreSQL 持久化、契约错误封装
+和并发闸门。**不含任何真实密钥**。
+
+> M2 的实测结论、未覆盖项和运维约定见 `docs/deploy/m2-gateway-report.md`。
+> 一句话：LiteLLM 的 hook 只能改写错误消息/状态码，无法生成契约 §6 的完整
+> `error.code` / `details` / `request_id`，所以租户流量必须经过
+> `services/gateway-front` 这层薄适配器；LiteLLM 的 4011 只绑本机。
 
 ## 文件
 
@@ -12,9 +18,26 @@ SPIKE-04 的产出，作为 M2 TASK-2.1 的输入。**不含任何真实密钥**
 | `docker-compose.spike.yml` | SPIKE-04 实测用：LiteLLM + Postgres + 宿主机 mock 上游，不连真实 provider |
 | `litellm-config.spike.yaml` | 实测用配置，指向 mock 上游 |
 | `Dockerfile.spike` | 官方镜像拉不动时的替代构建（PyPI 同版本 LiteLLM） |
-| `verify-spike04.sh` | 可重复执行的端到端验证脚本 |
+| `verify-spike04.sh` | SPIKE-04 的端到端验证脚本 |
+| `docker-compose.mock.yml` | M2 验收栈：LiteLLM + Postgres + mock 上游 + gateway-front |
+| `litellm-config.mock.yaml` | M2 验收配置，六个白名单模型全部指向 mock |
+| `hooks/yanxue_guard.py` | 模型白名单 + 错误归一化 hook（尽力而为，见 D4） |
+| `verify-m2.sh` | M2 验收脚本（G-1..G-11 可测部分 + spawner 实调） |
+| `reset-daily-spend.sh` | 每日 00:00（Asia/Shanghai）清零所有 key 的 spend，把滚动窗口变成自然日 |
 
-## 本地验证（不调真实付费 API）
+## M2 验收（不调真实付费 API）
+
+```bash
+cd deploy/gateway
+./verify-m2.sh              # 拉起 mock 上游 + compose + 前端，跑完整断言后清理
+KEEP_UP=1 ./verify-m2.sh    # 保留容器便于排查
+```
+
+端口：LiteLLM 管理面 `127.0.0.1:4011`（仅本机），gateway-front `4010`，
+mock 上游 `18899`，Postgres 只在 compose 网络内。生产栈用
+`docker-compose.yml`（gateway-front 暴露 4000，LiteLLM 绑 `127.0.0.1:4001`）。
+
+## 本地验证（SPIKE-04，保留）
 
 ```bash
 cd deploy/gateway

@@ -1,0 +1,289 @@
+/**
+ * TASK-2.2 unit tests — virtual key lifecycle client.
+ * The gateway is a local fake HTTP server; no network, no real provider, no key.
+ * Every value below is an obvious test fixture, not a credential.
+ */
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+
+const { loadGatewayConfig } = await import("../src/gateway/config.ts");
+const { GatewayAdminClient, redactKey } = await import("../src/gateway/client.ts");
+const { GatewayConfigError, GatewayError } = await import("../src/gateway/types.ts");
+
+const MASTER = "sk-test-master-000";
+const KEY_A = "sk_test_fixture_alpha";
+const HASH_A = "fixture-hash-alpha";
+const KEY_B = "sk_test_fixture_bravo";
+const KEY_C = "sk_test_fixture_charlie";
+const KEY_D = "sk_test_fixture_delta";
+
+const ENV = {
+  LITELLM_MASTER_KEY: MASTER,
+  YX_GATEWAY_BASE_URL: "http://127.0.0.1:0",
+  YX_DAILY_BUDGET_CNY: "5",
+  YX_USD_PER_CNY: "0.139",
+  YX_RPM_LIMIT: "20",
+  YX_TPM_LIMIT: "100000",
+  YX_MAX_CONCURRENT: "1",
+};
+
+let server;
+let baseUrl;
+let requests = [];
+const routes = new Map();
+
+function json(res, status, payload, headers = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body), ...headers });
+  res.end(body);
+}
+
+before(async () => {
+  server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      const url = new URL(req.url, "http://x");
+      let body = null;
+      if (raw) {
+        try { body = JSON.parse(raw); } catch { body = raw; }
+      }
+      const record = {
+        method: req.method,
+        path: url.pathname,
+        query: Object.fromEntries(url.searchParams),
+        auth: req.headers.authorization,
+        body,
+      };
+      requests.push(record);
+      const handler = routes.get(`${req.method} ${url.pathname}`);
+      if (!handler) return json(res, 404, { error: { message: "no route", type: "not_found" } });
+      handler(req, res, record);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+function client() {
+  return new GatewayAdminClient(loadGatewayConfig({ ...ENV, YX_GATEWAY_BASE_URL: baseUrl }));
+}
+
+describe("loadGatewayConfig", () => {
+  test("derives the USD budget from 5 CNY x rate (D8)", () => {
+    const config = loadGatewayConfig({ ...ENV, YX_GATEWAY_BASE_URL: "http://gw" });
+    assert.equal(config.dailyBudgetCny, 5);
+    assert.equal(config.usdPerCny, 0.139);
+    assert.equal(config.dailyBudgetUsd, 0.695);
+    assert.deepEqual(config.textModels, [
+      "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
+    ]);
+    assert.deepEqual(config.imageModels, ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"]);
+  });
+
+  test("fails loudly on a missing master key", () => {
+    assert.throws(() => loadGatewayConfig({ ...ENV, LITELLM_MASTER_KEY: "" }), GatewayConfigError);
+    assert.throws(() => loadGatewayConfig({ ...ENV, LITELLM_MASTER_KEY: "replace-me" }), GatewayConfigError);
+  });
+
+  test("rejects an inverted exchange rate instead of silently under-budgeting", () => {
+    assert.throws(() => loadGatewayConfig({ ...ENV, YX_USD_PER_CNY: "7.19" }), GatewayConfigError);
+    assert.throws(() => loadGatewayConfig({ ...ENV, YX_USD_PER_CNY: "0" }), GatewayConfigError);
+  });
+});
+
+describe("createUserKey", () => {
+  test("sends contract defaults and returns the plaintext key once", async () => {
+    requests = [];
+    routes.set("POST /key/generate", (_req, res) =>
+      json(res, 200, { key: KEY_A, token: HASH_A, key_alias: "yx-user-u1" }));
+
+    const issued = await client().createUserKey({ userId: "u1" });
+    assert.equal(issued.key, KEY_A);
+    assert.equal(issued.keyId, HASH_A);
+    assert.equal(issued.maxBudgetUsd, 0.695);
+    assert.equal(issued.dailyBudgetCny, 5);
+
+    const sent = requests[0];
+    assert.equal(sent.path, "/key/generate");
+    assert.equal(sent.auth, `Bearer ${MASTER}`);
+    assert.equal(sent.body.max_budget, 0.695);
+    assert.equal(sent.body.rpm_limit, 20);
+    assert.equal(sent.body.tpm_limit, 100000);
+    assert.equal(sent.body.max_parallel_requests, 1);
+    assert.deepEqual(sent.body.models, [
+      "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
+      "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
+    ]);
+    assert.equal(sent.body.metadata.daily_budget_cny, 5);
+    assert.equal(sent.body.metadata.usd_per_cny, 0.139);
+    assert.equal(sent.body.metadata.budget_currency, "USD");
+  });
+
+  test("per-user overrides are honoured", async () => {
+    requests = [];
+    routes.set("POST /key/generate", (_req, res) => json(res, 200, { key: KEY_B, token: "hash_test_fixture" }));
+    await client().createUserKey({ userId: "u2", dailyBudgetCny: 10, rpmLimit: 5, maxConcurrent: 2 });
+    assert.equal(requests[0].body.max_budget, 1.39);
+    assert.equal(requests[0].body.rpm_limit, 5);
+    assert.equal(requests[0].body.max_parallel_requests, 2);
+  });
+
+  test("rejects a missing key in the response rather than pretending success", async () => {
+    routes.set("POST /key/generate", (_req, res) => json(res, 200, { token: "hash_test_fixture" }));
+    await assert.rejects(() => client().createUserKey({ userId: "u3" }), (error) => {
+      assert.ok(error instanceof GatewayError);
+      assert.equal(error.code, "upstream_error");
+      return true;
+    });
+  });
+});
+
+describe("revokeUserKey / rotateUserKey", () => {
+  test("revokes by alias without needing the plaintext", async () => {
+    requests = [];
+    routes.set("POST /key/delete", (_req, res) => json(res, 200, { deleted_keys: ["yx-user-u1"] }));
+    await client().revokeUserKey({ alias: "yx-user-u1" });
+    assert.deepEqual(requests[0].body, { key_aliases: ["yx-user-u1"] });
+  });
+
+  test("revokes by plaintext when available", async () => {
+    requests = [];
+    routes.set("POST /key/delete", (_req, res) => json(res, 200, { deleted_keys: [KEY_A] }));
+    await client().revokeUserKey({ key: KEY_A });
+    assert.deepEqual(requests[0].body, { keys: [KEY_A] });
+  });
+
+  test("rotation creates the new key first, then revokes the old alias", async () => {
+    requests = [];
+    routes.set("POST /key/generate", (_req, res) => json(res, 200, { key: KEY_C, token: "hash_test_fixture" }));
+    routes.set("POST /key/delete", (_req, res) => json(res, 200, { deleted_keys: ["yx-user-u1"] }));
+
+    const result = await client().rotateUserKey({ userId: "u1" }, { alias: "yx-user-u1" });
+    assert.equal(result.revokedOldKey, true);
+    assert.equal(result.issued.key, KEY_C);
+    assert.deepEqual(requests.map((r) => r.path), ["/key/generate", "/key/delete"]);
+  });
+
+  test("reports a failed old-key revocation instead of hiding it", async () => {
+    routes.set("POST /key/generate", (_req, res) => json(res, 200, { key: KEY_D, token: "hash_test_fixture" }));
+    routes.set("POST /key/delete", (_req, res) =>
+      json(res, 500, { error: { message: "db down", type: "internal_server_error", code: "500" } }));
+
+    const result = await client().rotateUserKey({ userId: "u1" }, { alias: "yx-user-u1" });
+    assert.equal(result.revokedOldKey, false);
+    assert.equal(result.issued.key, KEY_D);
+    assert.match(result.revokeError, /\[YX:/);
+  });
+});
+
+describe("getKeyInfo", () => {
+  test("looks up by the stored hash, keeping the plaintext out of the URL", async () => {
+    requests = [];
+    routes.set("GET /key/info", (_req, res) => json(res, 200, {
+      key: HASH_A,
+      info: {
+        token: HASH_A, key_alias: "yx-user-u1", user_id: "u1", spend: 0.12,
+        max_budget: 0.695, rpm_limit: 20, tpm_limit: 100000,
+        models: ["MiniMax-M3.1-Flash"], blocked: false,
+      },
+    }));
+    const info = await client().getKeyInfo({ keyId: HASH_A });
+    assert.equal(requests[0].query.key, HASH_A);
+    assert.equal(info.spendUsd, 0.12);
+    assert.equal(info.maxBudgetUsd, 0.695);
+    assert.equal(info.blocked, false);
+  });
+});
+
+describe("verifyModelPricing", () => {
+  test("flags whitelisted models that have no usable price (contract 9.17)", async () => {
+    routes.set("GET /model/info", (_req, res) => json(res, 200, {
+      data: [
+        { model_name: "MiniMax-M3.1-Flash", model_info: { input_cost_per_token: 2e-7, output_cost_per_token: 8e-7 } },
+        { model_name: "MiniMax-M3", model_info: { input_cost_per_token: 2e-7 } },
+        { model_name: "gpt-image-2.6-flare", model_info: { output_cost_per_image: 0.02 } },
+      ],
+    }));
+    const missing = await client().verifyModelPricing();
+    assert.deepEqual(missing, [
+      "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "gpt-image-2.6-sunburst",
+    ]);
+  });
+});
+
+describe("error normalization", () => {
+  test("native budget 422 maps to budget_exhausted with reset_at", async () => {
+    routes.set("POST /key/generate", (_req, res) => json(res, 422, {
+      error: {
+        message: "Budget has been exceeded! Key=u1 (sk-...1234) Current cost: 0.7, Max budget: 0.695",
+        type: "budget_exceeded", param: null, code: "422",
+      },
+    }));
+    await assert.rejects(() => client().createUserKey({ userId: "u1" }), (error) => {
+      assert.ok(error instanceof GatewayError);
+      assert.equal(error.status, 422);
+      assert.equal(error.code, "budget_exhausted");
+      assert.equal(error.message.startsWith("[YX:budget_exhausted]"), true);
+      assert.equal(error.details.scope, "user_daily_budget");
+      assert.ok(error.details.reset_at);
+      assert.equal(error.message.includes("sk-"), false, "must not leak key material");
+      return true;
+    });
+  });
+
+  test("contract envelope is preserved, including details", async () => {
+    routes.set("POST /key/generate", (_req, res) => json(res, 422, {
+      error: {
+        message: "[YX:budget_exhausted] 今日额度已用完，明日 00:00 重置",
+        type: "yanxue_gateway_error", code: "budget_exhausted", param: null,
+        request_id: "req_ABCDEF",
+        details: { scope: "user_daily_budget", limit: 5, used: 5.02, remaining: 0 },
+      },
+    }, { "x-request-id": "req_ABCDEF", "retry-after": "3600" }));
+    await assert.rejects(() => client().createUserKey({ userId: "u1" }), (error) => {
+      assert.equal(error.code, "budget_exhausted");
+      assert.equal(error.requestId, "req_ABCDEF");
+      assert.equal(error.details.limit, 5);
+      assert.equal(error.details.used, 5.02);
+      assert.equal(error.retryAfterSeconds, 3600);
+      return true;
+    });
+  });
+
+  test("native RPM 429 maps to rate_limited and keeps Retry-After", async () => {
+    routes.set("POST /key/generate", (_req, res) =>
+      json(res, 429, { error: { message: "Rate limit exceeded", type: "throttling_error", code: "429" } }, { "retry-after": "60" }));
+    await assert.rejects(() => client().createUserKey({ userId: "u1" }), (error) => {
+      assert.equal(error.code, "rate_limited");
+      assert.equal(error.status, 429);
+      assert.equal(error.retryAfterSeconds, 60);
+      return true;
+    });
+  });
+
+  test("an unknown invalid key stays invalid_api_key", async () => {
+    routes.set("POST /key/generate", (_req, res) =>
+      json(res, 401, { error: { message: "Invalid API key provided", type: "token_not_found_in_db", code: "401" } }));
+    await assert.rejects(() => client().createUserKey({ userId: "u1" }), (error) => {
+      assert.equal(error.code, "invalid_api_key");
+      return true;
+    });
+  });
+});
+
+describe("redactKey", () => {
+  test("never returns a usable key", () => {
+    const sample = "sk_test_abcdefghijklmnop0123456789";
+    const shown = redactKey(sample);
+    assert.equal(shown.includes(sample), false);
+    assert.equal(shown.includes("0123456789"), false);
+    assert.ok(shown.includes("\u2026"));
+    assert.equal(redactKey("short"), "sk-***");
+  });
+});

@@ -1,0 +1,60 @@
+# M2 mock harness: LiteLLM + Postgres + YX hooks + host-side mock upstream.
+# Mirrors docker-compose.yml, but points at docs/deploy/mock-openai-upstream.py
+# and publishes non-production ports. No real provider is contacted.
+#
+#   MOCK_PORT=18899 python3 ../../docs/deploy/mock-openai-upstream.py &
+#   docker compose -f docker-compose.mock.yml up -d --wait
+#   ./verify-m2.sh
+#   docker compose -f docker-compose.mock.yml down -v
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_DB: litellm
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "127.0.0.1:54331:5432"
+    volumes:
+      - litellm-m2-pgdata:/var/lib/postgresql/data
+
+  litellm:
+    build:
+      context: .
+      dockerfile: Dockerfile.spike
+    image: litellm-spike:local
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    healthcheck:
+      disable: true
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-spike-master-key}
+      DATABASE_URL: postgresql://litellm@postgres:5432/litellm
+      MINIMAX_API_BASE: http://host.docker.internal:18899/v1
+      MINIMAX_API_KEY: ${UPSTREAM_KEY:-mockkey}
+      IMAGE_API_BASE: http://host.docker.internal:18899/v1
+      IMAGE_API_KEY: ${UPSTREAM_KEY:-mockkey}
+      YX_TEXT_MODEL_IDS: MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
+      YX_IMAGE_MODEL_IDS: gpt-image-2.6-flare,gpt-image-2.6-sunburst
+      # USD per CNY (D8 placeholder for local runs; production sets the figure
+      # the operator confirms).
+      YX_USD_PER_CNY: "0.1390"
+      PYTHONPATH: /app/hooks
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:4011:4000"
+    volumes:
+      - ./litellm-config.mock.yaml:/app/config.yaml:ro
+      - ./hooks:/app/hooks:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  litellm-m2-pgdata:

@@ -1,34 +1,73 @@
-# LiteLLM gateway config — production skeleton (M2 TASK-2.1 input).
+# LiteLLM gateway config — production skeleton (M2 TASK-2.1).
 #
 # Placeholders only: every credential is read from the environment (see
 # deploy/gateway/.env.example). Nothing here is a real key.
 #
-# Shape verified end-to-end against a mock upstream in SPIKE-04; see
-# docs/deploy/spike-04-report.md. The image model id must be replaced with the
-# provider confirmed in M2.
+# Model ids are the PUBLIC ids from contract §5.1/§5.2. The upstream mapping
+# (right-hand `model:`) is still D14 — the project must confirm the provider's
+# ids and unit prices before go-live. Prices below are placeholders: contract
+# §2/§9.17 says a model without a price never spends, so max_budget never fires.
+#
+# The model whitelist itself is enforced by hooks/yanxue_guard.py using
+# YX_TEXT_MODEL_IDS / YX_IMAGE_MODEL_IDS. Keep the two lists in sync with this
+# file; deploy/gateway/verify-m2.sh checks that every listed model has a price.
 
 model_list:
-  # MiniMax's OpenAI-compatible text surface.
-  - model_name: minimax-text
+  # ---- text: contract §5.1 ----
+  - model_name: MiniMax-M3.1-Flash
     litellm_params:
-      model: openai/MiniMax-Text-01
+      model: openai/MiniMax-M3.1-Flash
       api_base: os.environ/MINIMAX_API_BASE
       api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000002
+      output_cost_per_token: 0.0000008
 
-  # OpenAI-compatible image generation (/v1/images/generations).
-  - model_name: image-generation
+  - model_name: MiniMax-M3
     litellm_params:
-      model: openai/REPLACE_IMAGE_MODEL
+      model: openai/MiniMax-M3
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000002
+      output_cost_per_token: 0.0000008
+
+  - model_name: MiniMax-M2.7
+    litellm_params:
+      model: openai/MiniMax-M2.7
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000002
+      output_cost_per_token: 0.0000008
+
+  - model_name: MiniMax-M2.7-highspeed
+    litellm_params:
+      model: openai/MiniMax-M2.7-highspeed
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000002
+      output_cost_per_token: 0.0000008
+
+  # ---- images: contract §5.2 ----
+  # gpt-image models are token-priced in LiteLLM 1.112; output_cost_per_image
+  # is the fallback when the provider returns no usage.
+  - model_name: gpt-image-2.6-flare
+    litellm_params:
+      model: openai/gpt-image-2.6-flare
       api_base: os.environ/IMAGE_API_BASE
       api_key: os.environ/IMAGE_API_KEY
+      input_cost_per_token: 0.000005
+      output_cost_per_token: 0.00004
+      output_cost_per_image: 0.02
 
-  # OpenAI-compatible multipart edit (/v1/images/edits). LiteLLM's native
-  # route forwards the multipart body; no pass-through endpoint is needed.
-  - model_name: image-edit
+  # Edit route (/v1/images/edits): mode image_edit lets LiteLLM's native
+  # multipart route own the model. Pass-through is NOT usable (SPIKE-04).
+  - model_name: gpt-image-2.6-sunburst
     litellm_params:
-      model: openai/REPLACE_IMAGE_MODEL
+      model: openai/gpt-image-2.6-sunburst
       api_base: os.environ/IMAGE_API_BASE
       api_key: os.environ/IMAGE_API_KEY
+      input_cost_per_token: 0.000005
+      output_cost_per_token: 0.00004
+      output_cost_per_image: 0.02
     model_info:
       mode: image_edit
 
@@ -36,18 +75,19 @@ general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
 
-  # Do NOT declare a pass-through endpoint at /v1/images/edits: LiteLLM's
-  # native image-edit route owns that path and pass-through routes are only
-  # registered for free paths. Verified in SPIKE-04.
-
 litellm_settings:
+  # Model whitelist + failure normalization. The front service
+  # (services/gateway-front) owns the exact §6.1 envelope; this hook blocks
+  # non-whitelisted models before any upstream call.
+  callbacks: yanxue_guard.proxy_handler_instance
   drop_params: true
+  # No silent retries: an image retry can be billed twice (contract §7.4).
   num_retries: 0
 
-# Per-tenant virtual key example (create at runtime, not in this file):
-#   POST /key/generate
-#   {"models":["minimax-text","image-generation"],"max_budget":5,
-#    "budget_duration":"24h","rpm_limit":30,"tpm_limit":100000}
-#
-# Currency budget, RPM and TPM are native. "Images generated per day" is not:
-# that needs a pre-request hook or a quota service. See the report.
+# Per-tenant virtual key (created by the Spawner via POST /key/generate):
+#   {"models":[<YX_TEXT_MODEL_IDS>,<YX_IMAGE_MODEL_IDS>],
+#    "max_budget": <¥5 × YX_USD_PER_CNY>, "rpm_limit":20, "tpm_limit":100000,
+#    "max_parallel_requests":1}
+# "Images generated per day" is not a LiteLLM native dimension (contract §7.3);
+# TASK-2.5 owns it. Natural-day alignment uses POST /global/spend/reset at
+# 00:00 Asia/Shanghai (deploy/gateway/reset-daily-spend.sh).

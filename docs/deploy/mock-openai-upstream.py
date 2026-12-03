@@ -25,6 +25,15 @@ LOG_PATH = os.environ.get("MOCK_LOG", "/tmp/spike04/mock-upstream.jsonl")
 HOST = os.environ.get("MOCK_HOST", "0.0.0.0")
 PORT = int(os.environ.get("MOCK_PORT", "8899"))
 
+# Shaped like a real gpt-image response so token-priced image budgets can be
+# exercised. Values are arbitrary but fixed.
+MOCK_IMAGE_USAGE = {
+    "input_tokens": 12,
+    "input_tokens_details": {"image_tokens": 0, "text_tokens": 12},
+    "output_tokens": 100,
+    "total_tokens": 112,
+}
+
 
 def log_record(record):
     os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
@@ -154,6 +163,9 @@ class Handler(BaseHTTPRequestHandler):
                 "created": int(time.time()),
                 "data": [{"url": f"http://mock.local/generated-{i}.png",
                           "revised_prompt": req.get("prompt")} for i in range(n)],
+                # Real gpt-image providers return token usage; LiteLLM prices
+                # image models from it. Fixed values keep budget tests stable.
+                "usage": MOCK_IMAGE_USAGE,
             })
             return
 
@@ -168,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                 "created": int(time.time()),
                 "data": [{"url": "http://mock.local/edited-0.png",
                           "revised_prompt": "mock-edit"}],
+                "usage": MOCK_IMAGE_USAGE,
                 "mock_received": {
                     "fields": sorted(fields.keys()),
                     "image_part_count": record["summary"]["image_part_count"],

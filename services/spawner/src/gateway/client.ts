@@ -1,0 +1,380 @@
+/**
+ * Virtual-key lifecycle client for the LiteLLM gateway (M2 TASK-2.2).
+ *
+ * Lifecycle (contract §2):
+ *   createUser   -> createUserKey()        (plaintext returned once)
+ *   deleteUser   -> revokeUserKey()
+ *   rotate       -> rotateUserKey()
+ *
+ * Plaintext keys are returned to the caller and never logged or stored here.
+ * Only LiteLLM's hashed `token` id is exposed as `keyId` for storage.
+ */
+
+import type { GatewayConfig } from "./config.ts";
+import {
+  GatewayError,
+  type GatewayErrorDetails,
+  type IssuedKey,
+  type KeyInfo,
+} from "./types.ts";
+
+const ERROR_CODES = new Set([
+  "invalid_request",
+  "invalid_api_key",
+  "model_not_allowed",
+  "budget_exhausted",
+  "global_budget_exhausted",
+  "image_quota_exhausted",
+  "rate_limited",
+  "concurrency_limited",
+  "queue_full",
+  "queue_timeout",
+  "upstream_rate_limited",
+  "upstream_error",
+  "upstream_timeout",
+  "image_too_large",
+  "unsupported_media",
+  "content_policy",
+  "internal_error",
+]);
+
+/** Mapping from native LiteLLM error.type / HTTP status to a §6.2 code. */
+const NATIVE_TYPE_MAP: Record<string, string> = {
+  budget_exceeded: "budget_exhausted",
+  throttling_error: "rate_limited",
+  rate_limit_error: "rate_limited",
+  token_not_found_in_db: "invalid_api_key",
+  authentication_error: "invalid_api_key",
+  invalid_api_key: "invalid_api_key",
+  model_not_found: "model_not_allowed",
+  content_policy_violation: "content_policy",
+  context_window_exceeded: "invalid_request",
+  timeout: "upstream_timeout",
+  api_connection_error: "upstream_error",
+  service_unavailable_error: "upstream_error",
+  internal_server_error: "upstream_error",
+};
+
+function statusFallback(status: number): string {
+  if (status === 401) return "invalid_api_key";
+  if (status === 402) return "image_quota_exhausted";
+  if (status === 403) return "model_not_allowed";
+  if (status === 413) return "image_too_large";
+  if (status === 415) return "unsupported_media";
+  if (status === 429) return "rate_limited";
+  if (status >= 500) return "upstream_error";
+  return "invalid_request";
+}
+
+function extractCode(body: unknown, status: number): string {
+  if (body && typeof body === "object") {
+    const error = (body as { error?: unknown }).error;
+    if (error && typeof error === "object") {
+      const record = error as Record<string, unknown>;
+      const rawCode = record.code;
+      if (typeof rawCode === "string" && ERROR_CODES.has(rawCode)) return rawCode;
+
+      const rawType = record.type;
+      if (typeof rawType === "string" && NATIVE_TYPE_MAP[rawType]) {
+        return NATIVE_TYPE_MAP[rawType]!;
+      }
+
+      const rawMessage = record.message;
+      if (typeof rawMessage === "string") {
+        const tagged = /\[YX:([a-z_]+)\]/.exec(rawMessage);
+        if (tagged && ERROR_CODES.has(tagged[1]!)) return tagged[1]!;
+      }
+    }
+  }
+  return statusFallback(status);
+}
+
+function parseResetAt(): string {
+  // Natural day, Asia/Shanghai (UTC+8), no DST.
+  const now = new Date();
+  const shanghai = new Date(now.getTime() + 8 * 3600_000);
+  const next = Date.UTC(
+    shanghai.getUTCFullYear(),
+    shanghai.getUTCMonth(),
+    shanghai.getUTCDate() + 1,
+  );
+  return new Date(next - 8 * 3600_000).toISOString();
+}
+
+function parseDetails(body: unknown, code: string): GatewayErrorDetails {
+  const details: GatewayErrorDetails = {};
+  if (body && typeof body === "object") {
+    const error = (body as { error?: unknown }).error;
+    if (error && typeof error === "object") {
+      const rawDetails = (error as Record<string, unknown>).details;
+      if (rawDetails && typeof rawDetails === "object") {
+        Object.assign(details, rawDetails as GatewayErrorDetails);
+      }
+    }
+  }
+
+  if (code === "budget_exhausted") {
+    details.scope ??= "user_daily_budget";
+    details.remaining ??= 0;
+  }
+  if (code === "budget_exhausted" || code === "image_quota_exhausted") {
+    details.reset_at ??= parseResetAt();
+  }
+  return details;
+}
+
+function friendly(code: string): string {
+  const table: Record<string, string> = {
+    budget_exhausted: "今日额度已用完，明日 00:00 重置",
+    invalid_api_key: "登录凭据已失效，请重新登录",
+    model_not_allowed: "当前账号没有使用该模型的权限",
+    rate_limited: "请求太频繁，请稍后再试",
+  };
+  return table[code] ?? "网关请求失败";
+}
+
+async function readBody(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return { error: { message: text.slice(0, 500) } };
+  }
+}
+
+export interface CreateKeyParams {
+  userId: string;
+  /** Optional override; defaults to config.dailyBudgetCny. */
+  dailyBudgetCny?: number;
+  rpmLimit?: number;
+  tpmLimit?: number;
+  maxConcurrent?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface KeySelector {
+  key?: string;
+  keyId?: string;
+  alias?: string;
+}
+
+export class GatewayAdminClient {
+  readonly #config: GatewayConfig;
+
+  constructor(config: GatewayConfig) {
+    this.#config = config;
+  }
+
+  get config(): GatewayConfig {
+    return this.#config;
+  }
+
+  async createUserKey(params: CreateKeyParams): Promise<IssuedKey> {
+    const dailyBudgetCny = params.dailyBudgetCny ?? this.#config.dailyBudgetCny;
+    if (!Number.isFinite(dailyBudgetCny) || dailyBudgetCny <= 0) {
+      throw new GatewayError({
+        message: "每日预算必须是正数",
+        status: 0,
+        code: "invalid_request",
+      });
+    }
+    const maxBudgetUsd = Number((dailyBudgetCny * this.#config.usdPerCny).toFixed(6));
+    const alias = `${this.#config.aliasPrefix}${params.userId}`;
+
+    const body = {
+      key_alias: alias,
+      user_id: params.userId,
+      models: [...this.#config.textModels, ...this.#config.imageModels],
+      max_budget: maxBudgetUsd,
+      rpm_limit: params.rpmLimit ?? this.#config.rpmLimit,
+      tpm_limit: params.tpmLimit ?? this.#config.tpmLimit,
+      max_parallel_requests: params.maxConcurrent ?? this.#config.maxConcurrent,
+      metadata: {
+        // Currency provenance: the ledger is USD, the product budget is CNY (D8).
+        yanxue_user_id: params.userId,
+        daily_budget_cny: dailyBudgetCny,
+        usd_per_cny: this.#config.usdPerCny,
+        budget_currency: "USD",
+        ...params.metadata,
+      },
+    };
+
+    const payload = await this.#request("POST", "/key/generate", body);
+    const key = typeof payload.key === "string" ? payload.key : "";
+    if (!key) {
+      throw new GatewayError({
+        message: "网关未返回虚拟密钥",
+        status: 502,
+        code: "upstream_error",
+      });
+    }
+
+    return {
+      key,
+      keyId: typeof payload.token === "string" ? payload.token : "",
+      alias,
+      userId: params.userId,
+      maxBudgetUsd,
+      dailyBudgetCny,
+      usdPerCny: this.#config.usdPerCny,
+      rpmLimit: params.rpmLimit ?? this.#config.rpmLimit,
+      tpmLimit: params.tpmLimit ?? this.#config.tpmLimit,
+      maxConcurrent: params.maxConcurrent ?? this.#config.maxConcurrent,
+      models: body.models,
+    };
+  }
+
+  /**
+   * Revokes a key immediately. Prefers the alias (stable, no secret), which
+   * LiteLLM resolves through `key_aliases`; plaintext is accepted when the
+   * caller still has it in memory.
+   */
+  async revokeUserKey(selector: KeySelector): Promise<void> {
+    if (selector.key) {
+      await this.#request("POST", "/key/delete", { keys: [selector.key] });
+      return;
+    }
+    if (selector.alias) {
+      await this.#request("POST", "/key/delete", { key_aliases: [selector.alias] });
+      return;
+    }
+    throw new GatewayError({
+      message: "吊销需要密钥明文或别名",
+      status: 0,
+      code: "invalid_request",
+    });
+  }
+
+  /**
+   * Rotates a tenant key: create the replacement first, then delete the old one.
+   * If deletion fails the new key is still returned, with `revokedOldKey:false`
+   * and the error surfaced — the caller must retry the revocation and must not
+   * treat the old key as dead.
+   */
+  async rotateUserKey(
+    params: CreateKeyParams,
+    oldKey: KeySelector,
+  ): Promise<{ issued: IssuedKey; revokedOldKey: boolean; revokeError?: string }> {
+    const issued = await this.createUserKey(params);
+    try {
+      await this.revokeUserKey(oldKey);
+      return { issued, revokedOldKey: true };
+    } catch (error) {
+      return {
+        issued,
+        revokedOldKey: false,
+        revokeError: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async getKeyInfo(selector: KeySelector): Promise<KeyInfo> {
+    // Prefer the stored hash (`keyId`): /key/info?key= accepts it and keeps the
+    // plaintext out of URLs (LiteLLM documents this explicitly).
+    const target = selector.keyId ?? selector.key;
+    if (!target) {
+      throw new GatewayError({
+        message: "查询密钥信息需要 keyId 或密钥明文（不接受别名）",
+        status: 0,
+        code: "invalid_request",
+      });
+    }
+    const payload = await this.#request("GET", `/key/info?key=${encodeURIComponent(target)}`);
+    const info = (payload.info ?? payload) as Record<string, unknown>;
+    return {
+      keyId: typeof info.token === "string" ? info.token : null,
+      alias: typeof info.key_alias === "string" ? info.key_alias : null,
+      userId: typeof info.user_id === "string" ? info.user_id : null,
+      spendUsd: typeof info.spend === "number" ? info.spend : null,
+      maxBudgetUsd: typeof info.max_budget === "number" ? info.max_budget : null,
+      rpmLimit: typeof info.rpm_limit === "number" ? info.rpm_limit : null,
+      tpmLimit: typeof info.tpm_limit === "number" ? info.tpm_limit : null,
+      models: Array.isArray(info.models) ? (info.models as string[]) : [],
+      blocked: info.blocked === true,
+    };
+  }
+
+  /**
+   * Resets every key's spend to zero. LiteLLM's `budget_duration` is a rolling
+   * window; TBD-1 requires a natural day. Run this at 00:00 Asia/Shanghai
+   * (deploy/gateway/reset-daily-spend.sh). Admin-only and global by design —
+   * documented as GW-3 in docs/deploy/m2-gateway-report.md.
+   */
+  async resetAllDailySpend(): Promise<void> {
+    await this.#request("POST", "/global/spend/reset", {});
+  }
+
+  /**
+   * Contract §9.17 / §2: a whitelisted model without a price never spends and
+   * never hits max_budget. Returns the models missing a usable price.
+   */
+  async verifyModelPricing(): Promise<string[]> {
+    const payload = await this.#request("GET", "/model/info");
+    const rows = Array.isArray(payload.data) ? (payload.data as Record<string, unknown>[]) : [];
+    const priced = new Set<string>();
+
+    for (const row of rows) {
+      const name = typeof row.model_name === "string" ? row.model_name : "";
+      const info = (row.model_info ?? {}) as Record<string, unknown>;
+      const hasTextPrice =
+        typeof info.input_cost_per_token === "number" &&
+        typeof info.output_cost_per_token === "number";
+      const hasImagePrice =
+        typeof info.output_cost_per_image === "number" ||
+        typeof info.output_cost_per_image_token === "number";
+      if (name && (hasTextPrice || hasImagePrice)) priced.add(name);
+    }
+
+    const required = [...this.#config.textModels, ...this.#config.imageModels];
+    return required.filter((name) => !priced.has(name));
+  }
+
+  async #request(
+    method: "GET" | "POST",
+    path: string,
+    body?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    let res: Response;
+    try {
+      res = await fetch(`${this.#config.baseUrl}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.#config.masterKey}`,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(this.#config.timeoutMs),
+      });
+    } catch (error) {
+      throw new GatewayError({
+        message: `无法连接网关：${error instanceof Error ? error.name : "network error"}`,
+        status: 0,
+        code: "upstream_error",
+      });
+    }
+
+    const payload = await readBody(res);
+    if (!res.ok) {
+      const code = extractCode(payload, res.status);
+      const details = parseDetails(payload, code);
+      const retryAfter = Number(res.headers.get("retry-after") ?? "");
+      throw new GatewayError({
+        message: `[YX:${code}] ${friendly(code)}`,
+        status: res.status,
+        code,
+        requestId: res.headers.get("x-request-id"),
+        details,
+        retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+      });
+    }
+
+    return (payload ?? {}) as Record<string, unknown>;
+  }
+}
+
+/** Safe for logs: never emits a usable key. */
+export function redactKey(key: string): string {
+  if (key.length <= 8) return "sk-***";
+  return `${key.slice(0, 6)}…${key.slice(-4)}`;
+}
