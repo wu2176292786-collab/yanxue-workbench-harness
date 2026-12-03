@@ -42,18 +42,13 @@
               - text
               - image
         apiKeyEnv: MINIMAX_CN_API_KEY
-- id: agent-default-model
-  name: "@deepseek-ai/dsh-agent-default-model"
-  config:
-    provider: minimax-cn
-    model: MiniMax-M3.1-Flash
 - id: image-gen
   name: dsh-image-gen
   config:
     provider: openai-compat
     openaiCompatLabel: OpenAI 兼容
     openaiCompatBaseURL: https://creative.tokenfree.dev
-    openaiCompatModel: gpt-image-2.6-flare
+    openaiCompatModel: gpt-image-2.6-sunburst
     openaiCompatModels:
       - gpt-image-2.6-flare
       - gpt-image-2.6-sunburst
@@ -72,14 +67,20 @@
     openaiCompatEditExtra: {}
     openaiCompatSizes: {}
     showProviderPill: true
-- id: web-search-deepseek
-  name: "@deepseek-ai/dsh-web-search-deepseek"
-  config:
-    apiKeyEnv: DEEPSEEK_API_KEY
-    baseURL: https://api.deepseek.com
-    maxUses: 6
+# web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
+# - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；
+#   凭据自动用凭据库里的 DEEPSEEK_API_KEY，端点默认 https://api.deepseek.com/v1/tools/search。
+#   ⚠️ 不要改用 deepseek-official（旧版 Messages 搜索，慢且费 token），
+#   也不要给 web-search-deepseek 配 baseURL——错误值会拼出不存在的 /messages 端点导致 404。
+# - 抓取 pin 到 http：免费本地直连抓取，不经过 DeepSeek 服务器，零费用。
+#   ⚠️ 不要用 deepseek-fetch-api（服务器端抓取，部分网址在服务端抓不下来，且计费）。
 - id: web
   name: "@deepseek-ai/dsh-web"
   config:
-    fetchProvider: deepseek-fetch-api
-    searchProvider: deepseek-official
+    searchProvider: deepseek-search-api
+    fetchProvider: http
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: minimax-cn
+    model: MiniMax-M3.1-Flash

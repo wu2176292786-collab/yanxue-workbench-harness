@@ -28,6 +28,15 @@
             name: '@deepseek-ai/dsh-time-context'
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
+          # 联网搜索/网页抓取：web-app bundle 在根作用域禁用了 tool-web，
+          # 每个预设必须自行组合（参照上游 standard.patch.yml）。
+          # 用哪个搜索/抓取后端由 profile 的 cordis.patch.yml 里 web 插件的
+          # searchProvider/fetchProvider 决定，此处只负责把工具暴露给模型。
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
           - id: compaction
             name: cordis:group
             group: true
