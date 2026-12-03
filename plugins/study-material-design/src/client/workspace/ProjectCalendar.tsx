@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import { isoOfDate, todayIso } from './data.ts'
 import { EmptyState, Skeleton } from './States.tsx'
@@ -49,10 +49,24 @@ export function ProjectCalendar({ status, items, onOpenProject }: Props) {
   const [view, setView] = useState<'month' | 'week'>('month')
   const [cursor, setCursor] = useState<Date>(() => startOfDay(new Date()))
   const [selected, setSelected] = useState<string>(today)
+  const [picked, setPicked] = useState(false)
 
   const list = items ?? []
-  const loading = items === null && status !== 'error' && status !== 'forbidden'
-  const failed = items === null && (status === 'error' || status === 'forbidden')
+
+  // 首次收到日程时，若有本月未结束的安排，就选中最近的一条，让示例有内容；
+  // 用户点过任意日期后不再自动改选择。
+  useEffect(() => {
+    if (picked || list.length === 0) return
+    const month = isoOfDate(cursor).slice(0, 7)
+    const inMonth = list
+      .filter(item => item.end >= today && item.start.slice(0, 7) <= month && item.end.slice(0, 7) >= month)
+      .sort((a, b) => a.start.localeCompare(b.start))
+    const next = inMonth[0]
+    if (!next) return
+    setSelected(next.start < today ? today : next.start)
+  }, [list, picked, cursor, today])
+  const loading = items === null && status !== 'error' && status !== 'forbidden' && status !== 'expired'
+  const failed = items === null && (status === 'error' || status === 'forbidden' || status === 'expired')
 
   const monthCells = useMemo(() => {
     const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1)
@@ -72,6 +86,13 @@ export function ProjectCalendar({ status, items, onOpenProject }: Props) {
     return { from, to, events: eventsBetween(list, from, to) }
   }, [view, selected, list, weekDays])
 
+  /** 切换视图时以当前选中日期为准，避免周视图与选中日不在同一周。 */
+  const showView = (next: 'month' | 'week') => {
+    const [y, m, d] = selected.split('-').map(Number)
+    setCursor(next === 'week' ? new Date(y!, m! - 1, d!) : new Date(y!, m! - 1, 1))
+    setView(next)
+  }
+
   const move = (delta: number) => {
     setCursor(current => view === 'month'
       ? new Date(current.getFullYear(), current.getMonth() + delta, 1)
@@ -80,6 +101,7 @@ export function ProjectCalendar({ status, items, onOpenProject }: Props) {
 
   const reset = () => {
     const now = startOfDay(new Date())
+    setPicked(true)
     setCursor(now)
     setSelected(isoOfDate(now))
   }
@@ -99,8 +121,8 @@ export function ProjectCalendar({ status, items, onOpenProject }: Props) {
         <button type="button" className="ws-icon-btn" aria-label="下一段" onClick={() => move(1)}><ChevronRight size={15} /></button>
       </div>
       <div className="ws-seg" role="tablist" aria-label="日历视图">
-        <button type="button" role="tab" aria-selected={view === 'month'} className={view === 'month' ? 'on' : ''} onClick={() => setView('month')}>月</button>
-        <button type="button" role="tab" aria-selected={view === 'week'} className={view === 'week' ? 'on' : ''} onClick={() => setView('week')}>周</button>
+        <button type="button" role="tab" aria-selected={view === 'month'} className={view === 'month' ? 'on' : ''} onClick={() => showView('month')}>月</button>
+        <button type="button" role="tab" aria-selected={view === 'week'} className={view === 'week' ? 'on' : ''} onClick={() => showView('week')}>周</button>
       </div>
     </header>
     <div className="ws-cal-month">{monthMoving}</div>
@@ -133,7 +155,7 @@ export function ProjectCalendar({ status, items, onOpenProject }: Props) {
                 aria-selected={iso === selected}
                 aria-label={`${day.getMonth() + 1} 月 ${day.getDate()} 日${count ? `，${count} 个安排` : ''}`}
                 className={`ws-cal-day${outside ? ' is-out' : ''}${iso === today ? ' is-today' : ''}${iso === selected ? ' is-sel' : ''}${count ? ' has-ev' : ''}`}
-                onClick={() => setSelected(iso)}
+                onClick={() => { setPicked(true); setSelected(iso) }}
               >
                 <span>{day.getDate()}</span>
                 {count > 0 && <i className="ws-cal-dot" aria-hidden />}
@@ -149,7 +171,7 @@ export function ProjectCalendar({ status, items, onOpenProject }: Props) {
               key={iso}
               type="button"
               className={`ws-cal-wday${iso === today ? ' is-today' : ''}${iso === selected ? ' is-sel' : ''}`}
-              onClick={() => setSelected(iso)}
+              onClick={() => { setPicked(true); setSelected(iso) }}
               aria-label={`${day.getMonth() + 1} 月 ${day.getDate()} 日，${events.length} 个安排`}
             >
               <span className="ws-cal-wd-label">周{WEEKDAYS[(day.getDay() + 6) % 7]}</span>

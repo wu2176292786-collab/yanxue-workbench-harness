@@ -26,8 +26,8 @@ interface Props {
 }
 
 export function TodoPanel({ status, todos, sessionsOf, onOpenProject, onAllProjects, onStartConversation }: Props) {
-  const loading = status === 'loading' || (todos === null && status !== 'error' && status !== 'forbidden')
-  const failed = todos === null && (status === 'error' || status === 'forbidden')
+  const loading = status === 'loading' || (todos === null && status !== 'error' && status !== 'forbidden' && status !== 'expired')
+  const failed = todos === null && (status === 'error' || status === 'forbidden' || status === 'expired')
   const rows = (todos ?? []).slice(0, 5)
   return <section className="ws-card ws-panel" aria-labelledby="ws-todo-title">
     <header className="ws-panel-head">

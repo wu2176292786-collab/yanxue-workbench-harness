@@ -66,7 +66,7 @@ export interface WorkspaceOverview {
  * Data lifecycle shown by the panels. `ready` with an empty list is a valid
  * business state and gets its own empty copy inside each panel.
  */
-export type LoadStatus = 'loading' | 'ready' | 'error' | 'forbidden' | 'offline' | 'stale';
+export type LoadStatus = 'loading' | 'ready' | 'error' | 'forbidden' | 'expired' | 'offline' | 'stale';
 
 export interface OverviewState {
   status: LoadStatus;

@@ -68,16 +68,14 @@ function ProjectRow({ project, sessionId, starred, onStar, onOpen }: {
           {dateRange(project.activityStart, project.activityEnd)}
           {project.dateAssumedYear ? '（年份未注明）' : ''}
         </span>
-        <span className="ws-proj-sep" aria-hidden>·</span>
         {pct === null
           ? <span className="ws-proj-empty">物料清单待确认</span>
           : <span className="ws-progress" aria-label={`物料完成 ${counts.done} / ${counts.total}`}>
             <span className="ws-progress-track"><span className={`ws-progress-fill${pct === 100 ? ' is-done' : ''}`} style={{ width: `${pct}%` }} /></span>
             <em>{counts.done}/{counts.total}</em>
           </span>}
-        <span className="ws-proj-sep" aria-hidden>·</span>
-        <span className="ws-members" title="成员数据尚未接入，当前仅显示本机账号">
-          <i aria-hidden>研</i><span>1 人</span>
+        <span className="ws-members" title="成员数据尚未接入，这里只代表当前本机账号">
+          <i aria-hidden>研</i><span>本机</span>
         </span>
       </div>
     </div>
@@ -99,7 +97,7 @@ export function RecentProjects({ state, sessionsOf, onOpenProject, onAllProjects
   const data = state.data
   const projects = data?.projects ?? []
   const loading = !data && (state.status === 'loading' || state.status === 'offline' || state.status === 'stale')
-  const failed = !data && (state.status === 'error' || state.status === 'forbidden')
+  const failed = !data && (state.status === 'error' || state.status === 'forbidden' || state.status === 'expired')
   const sorted = [...projects].sort((a, b) => b.updatedAt - a.updatedAt)
   const visible = tab === 'starred' ? sorted.filter(p => starred.has(p.projectId)) : tab === 'mine' ? sorted : []
   const rows = visible.slice(0, 6)

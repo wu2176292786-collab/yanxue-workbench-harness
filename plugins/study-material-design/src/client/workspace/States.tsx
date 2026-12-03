@@ -52,14 +52,25 @@ export function DataFailure({ status, message, onRetry }: {
   onRetry: () => void
 }) {
   const forbidden = status === 'forbidden'
-  return <div className={`ws-fail${forbidden ? ' is-locked' : ''}`} role="alert">
-    <span className="ws-fail-ic" aria-hidden>{forbidden ? <Lock size={18} /> : <AlertTriangle size={18} />}</span>
+  const expired = status === 'expired'
+  const locked = forbidden || expired
+  const title = expired ? '登录状态已过期' : forbidden ? '没有权限查看工作台数据' : '工作台数据暂时不可用'
+  const body = expired
+    ? '当前登录已失效，请重新登录后再查看工作台数据。'
+    : forbidden ? '当前登录状态没有访问这些项目的权限，请确认登录账号或空间。' : message || '请求失败，请稍后重试。'
+  return <div className={`ws-fail${locked ? ' is-locked' : ''}`} role="alert">
+    <span className="ws-fail-ic" aria-hidden>{locked ? <Lock size={18} /> : <AlertTriangle size={18} />}</span>
     <div>
-      <b>{forbidden ? '没有权限查看工作台数据' : '工作台数据暂时不可用'}</b>
-      <p>{forbidden ? '当前登录状态没有访问这些项目的权限，请确认登录账号或空间。' : message || '请求失败，请稍后重试。'}</p>
+      <b>{title}</b>
+      <p>{body}</p>
     </div>
-    <button type="button" className="ws-btn ws-btn-ghost" onClick={onRetry} disabled={forbidden}>
-      <RefreshCw size={14} aria-hidden />重试
+    <button
+      type="button"
+      className="ws-btn ws-btn-ghost"
+      onClick={expired ? () => window.location.reload() : onRetry}
+      disabled={forbidden}
+    >
+      <RefreshCw size={14} aria-hidden />{expired ? '重新登录' : '重试'}
     </button>
   </div>
 }

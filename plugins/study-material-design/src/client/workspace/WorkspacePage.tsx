@@ -50,7 +50,7 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
 
   const openConversation = (sessionId: string) => { select(null); openSession(sessionId) }
   const openWithSession = (projectId: string, name: string) => openProject(projectId, name, sessionsOf(projectId)[0])
-  const hardFailure = overview.data === null && (overview.status === 'error' || overview.status === 'forbidden')
+  const hardFailure = overview.data === null && (overview.status === 'error' || overview.status === 'forbidden' || overview.status === 'expired')
 
   const onQuick = (key: QuickActionKey) => {
     if (key === 'design') { select('study-templates'); return }

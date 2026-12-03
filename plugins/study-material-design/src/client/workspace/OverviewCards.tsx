@@ -10,14 +10,16 @@ interface Props {
 
 export function OverviewCards({ state, runningCount }: Props) {
   const data = state.data
-  if (!data) return <CardsSkeleton />
+  const failed = state.status === 'error' || state.status === 'forbidden' || state.status === 'expired'
+  if (!data && !failed) return <CardsSkeleton />
+  const stats = data?.stats
   const cards = [
-    { key: 'active', label: '进行中项目', value: data.stats.activeProjects, tone: 'blue', icon: <FolderOpen size={21} aria-hidden /> },
-    { key: 'todo', label: '待我确认', value: data.stats.pendingConfirmation, tone: 'amber', icon: <ClipboardCheck size={21} aria-hidden /> },
+    { key: 'active', label: '进行中项目', value: stats?.activeProjects ?? '—', tone: 'blue', icon: <FolderOpen size={21} aria-hidden /> },
+    { key: 'todo', label: '待我确认', value: stats?.pendingConfirmation ?? '—', tone: 'amber', icon: <ClipboardCheck size={21} aria-hidden /> },
     { key: 'agent', label: 'Agent 执行中', value: runningCount ?? '—', tone: 'violet', icon: <Bot size={21} aria-hidden /> },
-    { key: 'done', label: '今日已完成', value: data.stats.doneToday, tone: 'green', icon: <CheckCircle2 size={21} aria-hidden /> },
+    { key: 'done', label: '今日已完成', value: stats?.doneToday ?? '—', tone: 'green', icon: <CheckCircle2 size={21} aria-hidden /> },
   ]
-  return <section className="ws-ov-grid" aria-label="工作概览">
+  return <section className="ws-ov-grid" aria-label="工作概览" data-state={failed ? 'unavailable' : 'ready'}>
     {cards.map(card => <div
       className={`ws-ov-card tone-${card.tone}`}
       key={card.key}

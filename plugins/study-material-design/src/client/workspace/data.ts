@@ -9,9 +9,13 @@ const REFRESH_MS = 30_000
 const RETRY_MS = 5_000
 
 function messageOf(err: unknown): string {
-  if (err instanceof ApiError) return err.message
-  if (err instanceof ApiUnreachable) return '无法连接研学数据服务'
-  return err instanceof Error ? err.message : '未知错误'
+  if (err instanceof ApiError) {
+    // 5xx 的 body 可能是代理层的技术错误（fetch failed 等），不直接展示给运营人员。
+    if (err.status >= 500) return '工作台数据服务暂时不可用，请稍后重试。'
+    return err.message
+  }
+  if (err instanceof ApiUnreachable) return '无法连接研学数据服务，请检查网络后重试。'
+  return '工作台数据暂时不可用，请稍后重试。'
 }
 
 /**
@@ -56,7 +60,12 @@ export function useOverview(): OverviewState {
       if (!alive.current || my !== requestSeq.current) return
       const message = messageOf(err)
       setError(message)
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      if (err instanceof ApiError && err.status === 401) {
+        setStatus('expired')
+        schedule(REFRESH_MS)
+        return
+      }
+      if (err instanceof ApiError && err.status === 403) {
         setStatus('forbidden')
         schedule(REFRESH_MS)
         return
