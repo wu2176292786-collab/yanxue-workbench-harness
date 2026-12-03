@@ -10,10 +10,11 @@
  * The 模板 fill endpoint returns an expanded prompt package; it never creates a
  * backend task. The Agent passes that package to generate_image.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
+import { zstdDecompressSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -31,7 +32,11 @@ export interface Config {
 
 interface WorkspaceState {
   projectId: string | null
+  /** 项目 → 关联的对话 id（最近使用的在前）。由研学工具调用时记录。 */
+  links?: Record<string, string[]>
 }
+
+const PROJECT_ID = /p_[0-9a-f]{20}/g
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -102,7 +107,54 @@ export function apply(ctx: Context, config: Config): void {
     if (!existsSync(stateFile)) return { projectId: null }
     try { return JSON.parse(readFileSync(stateFile, 'utf8')) as WorkspaceState } catch { return { projectId: null } }
   }
-  const saveState = (next: WorkspaceState) => { writeFileSync(stateFile, JSON.stringify(next, null, 2)) }
+  /** 合并写入：只改传入的字段，保留项目与对话的关联。 */
+  const saveState = (patch: Partial<WorkspaceState>) => { writeFileSync(stateFile, JSON.stringify({ ...readState(), ...patch }, null, 2)) }
+  /** 记录「这个对话在处理这个项目」，最近的排在最前。 */
+  const linkSession = (projectId: string, sessionId: string | undefined) => {
+    if (!sessionId) return
+    const links = { ...readState().links }
+    links[projectId] = [sessionId, ...(links[projectId] ?? []).filter(id => id !== sessionId)].slice(0, 10)
+    saveState({ links })
+  }
+
+  /**
+   * 历史对话回填：在记录关联之前创建的项目，从会话日志里找提到它的对话。
+   * 只读 DSH_HOME/sessions 下的日志，按文件修改时间缓存，不改动任何会话数据。
+   */
+  const scanned = new Map<string, { mtime: number; ids: string[] }>()
+  const scanSessionLogs = (): Record<string, string[]> => {
+    const root = join(process.env.DSH_HOME ?? join(process.env.HOME ?? '', '.dsh'), 'sessions')
+    const found: { sessionId: string; mtime: number; ids: string[] }[] = []
+    let workspaces: string[] = []
+    try { workspaces = readdirSync(root) } catch { return {} } // No sessions directory yet means no history to backfill.
+    for (const ws of workspaces) {
+      let sessions: string[] = []
+      try { sessions = readdirSync(join(root, ws)).filter(name => name.startsWith('session-')) } catch { continue } // A stray file next to workspace folders is not a session.
+      for (const sessionId of sessions) {
+        const file = join(root, ws, sessionId, 'session.v4.jsonl.zstd')
+        let mtime = 0
+        try { mtime = statSync(file).mtimeMs } catch { continue } // Sessions in other log formats are skipped.
+        let entry = scanned.get(file)
+        if (!entry || entry.mtime !== mtime) {
+          let text = ''
+          try { text = zstdDecompressSync(readFileSync(file)).toString('utf8') } catch { continue } // A log being appended can be momentarily truncated; retry on the next scan.
+          entry = { mtime, ids: [...new Set(text.match(PROJECT_ID) ?? [])] }
+          scanned.set(file, entry)
+        }
+        found.push({ sessionId, mtime, ids: entry.ids })
+      }
+    }
+    const links: Record<string, string[]> = {}
+    for (const row of found.sort((a, b) => b.mtime - a.mtime)) for (const id of row.ids) (links[id] ??= []).push(row.sessionId)
+    return links
+  }
+  const allLinks = (): Record<string, string[]> => {
+    const recorded = readState().links ?? {}
+    const history = scanSessionLogs()
+    const merged: Record<string, string[]> = {}
+    for (const id of new Set([...Object.keys(recorded), ...Object.keys(history)])) merged[id] = [...new Set([...(recorded[id] ?? []), ...(history[id] ?? [])])]
+    return merged
+  }
 
   // ---- dsh-image-gen 0.12.5 兼容垫片 -------------------------------------------------
   // dsh-image-gen 是针对 @deepseek-ai/dsh-attachment 0.1.7-rc.2 构建的：它的
@@ -231,6 +283,7 @@ export function apply(ctx: Context, config: Config): void {
       const { projectId } = await api.createProject(facts, exec.signal)
       if (rows.length) await api.addMaterials(projectId, rows, exec.signal)
       saveState({ projectId })
+      linkSession(projectId, exec.agent?.session.id)
       const names = Object.fromEntries((await api.materials(exec.signal)).map(m => [m.id, m.name]))
       return {
         projectId,
@@ -262,7 +315,9 @@ export function apply(ctx: Context, config: Config): void {
       render: (_args, value: any) => [{ type: 'text', text: `${value.project.name}：${value.materials.map((m: any) => `${m.materialId}×${m.quantity}`).join('，') || '物料清单为空'}` }],
     },
     async execute(args, exec) {
-      return await api.project(args.projectId, exec.signal) as any
+      const detail = await api.project(args.projectId, exec.signal)
+      linkSession(args.projectId, exec.agent?.session.id)
+      return detail as any
     },
   }))
 
@@ -331,12 +386,17 @@ export function apply(ctx: Context, config: Config): void {
         total: detail.materials.length,
       }
     },
-    /** 页面切换当前项目（只改本地 state 文件）。 */
+    /** 页面切换当前项目（只改本地 state 文件）；带 sessionId 时同时记下这个对话属于该项目。 */
     'POST workspace-focus': async req => {
       const body = await readJson(req)
-      saveState({ projectId: String(body.projectId) })
+      const projectId = String(body.projectId ?? '')
+      if (!/^p_[A-Za-z0-9]+$/.test(projectId)) throw Object.assign(new Error('项目 id 不正确'), { status: 400, code: 'bad_project' })
+      saveState({ projectId })
+      if (typeof body.sessionId === 'string') linkSession(projectId, body.sessionId)
       return { ok: true }
     },
+    /** 每个项目关联的对话（工具调用时记录 + 历史会话日志回填）。 */
+    'GET project-sessions': async () => ({ links: allLinks() }),
   }
 
   ctx.effect(() => (ctx as any).webServer.register({

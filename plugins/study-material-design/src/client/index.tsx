@@ -1,7 +1,7 @@
 /** 研学实践宝 Client 插件：研学外壳（左栏、顶栏页签、右侧项目数据面板）、品牌主题与数据页面。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { BrandMark, BrandName, ProjectsIcon, ProjectsPage } from './ui.tsx'
-import { ComingSoon, NAV, PlanPage, StudySidebar, StudyTopBar, StudyWorkspace, ToolsPage } from './shell.tsx'
+import { api, BrandMark, BrandName, ProjectsIcon, ProjectsPage } from './ui.tsx'
+import { ComingSoon, NAV, PlanPage, StudySidebar, StudyTopBar, StudyWorkspace, ToolsPage, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
 import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
 import { PAGE_CSS } from './page-css.ts'
 import { StudyAssetsPage, StudyProjectsPage, StudyTemplatesPage } from './pages/index.tsx'
@@ -78,6 +78,44 @@ export function apply(ctx: Context): void {
     return 'new'
   }
 
+  /**
+   * 进入项目：先把它设为当前项目，再打开它最近的对话；没有对话时新建一个，
+   * 并预填一句续做指令（用户确认后发送），Agent 读取项目后这个对话即与项目关联。
+   */
+  const focusProject = async (projectId: string, sessionId?: string) => {
+    await api('workspace-focus', sessionId ? { projectId, sessionId } : { projectId })
+    window.dispatchEvent(new Event(WORKSPACE_CHANGED))
+  }
+  /** 新建给某个项目的对话：在顶栏挂上新对话时补记关联。from 是新建前显示的对话，不认领它。 */
+  let pending: { projectId: string; from: string | undefined } | undefined
+  const openProject: OpenProject = (projectId, name, sessionId) => {
+    const from = currentStudySession()
+    void focusProject(projectId, sessionId).catch(error => console.warn('study: focus project failed', error))
+    select(null)
+    if (sessionId) { pending = undefined; openSession(sessionId); return }
+    pending = { projectId, from }
+    c.uiWorkspace.startSession(undefined, {
+      prompt: `继续研学项目「${name}」（${projectId}）：请先用 study_get_project 读取项目事实和物料清单，再告诉我目前进度和下一步建议。`,
+      whenDraftExists: 'replace',
+    })
+  }
+  /** 当前项目跟随对话：对话关联过某个项目时，切到那个项目。 */
+  const syncSession = (sessionId: string) => {
+    if (pending) {
+      if (sessionId === pending.from) return
+      const { projectId } = pending
+      pending = undefined
+      void focusProject(projectId, sessionId).catch(error => console.warn('study: link session failed', error))
+      return
+    }
+    void (async () => {
+      const [{ links }, ws] = await Promise.all([api<{ links: Record<string, string[]> }>('project-sessions'), api<{ projectId: string | null }>('workspace')])
+      const ids = Object.keys(links)
+      const owner = ids.find(id => links[id]![0] === sessionId) ?? ids.find(id => links[id]!.includes(sessionId))
+      if (owner && owner !== ws.projectId) await focusProject(owner)
+    })().catch(error => console.warn('study: session project sync failed', error))
+  }
+
   // 左栏：整栏替换。「设置」时临时恢复原生侧栏（设置面板挂在原生侧栏里），原生侧栏里有「返回研学导航」。
   let disposeStudySidebar: (() => void) | undefined
   const openSettings = () => {
@@ -109,7 +147,7 @@ export function apply(ctx: Context): void {
   // 顶栏 + 页签：替换会话头部。
   c.slots.inject('conversation.session.header', () => c.slots.register({
     name: 'conversation.session.header', priority: SHADOW,
-    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, activePanel: null, back: () => select('study-dashboard'), openWorkspace, openSession, newSession }),
+    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, activePanel: null, back: () => select('study-dashboard'), openWorkspace, openSession, newSession, openProject, syncSession }),
   }, StudyTopBar))
 
   // 品牌（会话首页与侧栏折叠时使用）。
@@ -121,7 +159,7 @@ export function apply(ctx: Context): void {
 
   // 主区页面。生成工作台与批量生成页已下线：一切生图在对话里用 image-gen 完成。
   const page = (key: string, component: unknown, extra: Record<string, unknown> = {}) => c.slots.inject('main', () => c.slots.register({ name: 'main', key, inject: () => ({ select, ...extra }) }, component))
-  page('study-dashboard', ProjectsPage)
+  page('study-dashboard', ProjectsPage, { hooks: { sessionList: c.sessions.list }, openProject })
   page('study-projects', StudyProjectsPage)
   // 模板中心需要注入能力：把提示词包写回当前会话的输入框。
   c.slots.inject('main', () => c.slots.register({

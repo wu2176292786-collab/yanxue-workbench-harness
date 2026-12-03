@@ -72,3 +72,14 @@
     openaiCompatEditExtra: {}
     openaiCompatSizes: {}
     showProviderPill: true
+- id: web-search-deepseek
+  name: "@deepseek-ai/dsh-web-search-deepseek"
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com
+    maxUses: 6
+- id: web
+  name: "@deepseek-ai/dsh-web"
+  config:
+    fetchProvider: deepseek-fetch-api
+    searchProvider: deepseek-official

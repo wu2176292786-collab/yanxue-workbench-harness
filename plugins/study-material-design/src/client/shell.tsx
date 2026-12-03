@@ -16,10 +16,18 @@ export interface Workspace {
   total: number
 }
 
+/** 切换当前项目后广播：顶栏、右侧面板、计划页的 useWorkspace 立即重读，不等下一次轮询。 */
+export const WORKSPACE_CHANGED = 'study:workspace-changed'
+
 export function useWorkspace(): { ws: Workspace | null; error: string; reload: () => void } {
   const [ws, setWs] = useState<Workspace | null>(null)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const onChange = () => setTick(n => n + 1)
+    window.addEventListener(WORKSPACE_CHANGED, onChange)
+    return () => window.removeEventListener(WORKSPACE_CHANGED, onChange)
+  }, [])
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -268,6 +276,78 @@ export function RecentSessionsMenu({ useSessionList, onOpen, currentId }: {
   </div>
 }
 
+// ---- project switcher (top bar title) --------------------------------------------------
+
+export interface ProjectRow { projectId: string; name: string; school?: string | null; activityDate?: string | null; status?: string }
+/** 进入一个项目：sessionId 为该项目已有的对话；没有时新建对话并预填续做指令。 */
+export type OpenProject = (projectId: string, name: string, sessionId?: string) => void
+
+/** 项目列表 + 每个项目仍然存在的关联对话（最近的在前）。 */
+export function useProjectIndex(useSessionList: SessionListHook, enabled: boolean) {
+  const [projects, setProjects] = useState<ProjectRow[] | null>(null)
+  const [links, setLinks] = useState<Record<string, string[]>>({})
+  const [error, setError] = useState('')
+  const existing = useSessionList(list => list)
+  useEffect(() => {
+    if (!enabled) return
+    let stopped = false
+    Promise.all([api<{ projects: ProjectRow[] }>('projects'), api<{ links: Record<string, string[]> }>('project-sessions')]).then(
+      ([p, l]) => { if (!stopped) { setProjects(p.projects); setLinks(l.links); setError('') } },
+      e => { if (!stopped) setError((e as Error).message) },
+    )
+    return () => { stopped = true }
+  }, [enabled])
+  const sessionsOf = (projectId: string) => (links[projectId] ?? []).filter(id => existing.byId[id] && !existing.byId[id]!.parentSessionId)
+  return { projects, error, sessionsOf }
+}
+
+function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage }: {
+  currentId: string | null
+  name: string
+  useSessionList: SessionListHook
+  onPick: OpenProject
+  onManage: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+  const { projects, error, sessionsOf } = useProjectIndex(useSessionList, open)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => { const t = e.target as Node; if (!btnRef.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', onDown); document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [open])
+  const toggle = () => {
+    const rect = btnRef.current?.getBoundingClientRect()
+    if (rect) setAnchor({ top: rect.bottom + 8, left: rect.left })
+    setOpen(v => !v)
+  }
+  return <>
+    <button ref={btnRef} type="button" className="st-projswitch" aria-haspopup="dialog" aria-expanded={open} title="切换研学项目" onClick={toggle}>
+      <span className="st-title">{name}</span><span className="st-chev">{Icon.chevron}</span>
+    </button>
+    {open && anchor && createPortal(<div ref={popRef} className="st-recent-pop st-proj-pop" role="dialog" aria-label="切换研学项目" style={{ top: anchor.top, left: anchor.left }}>
+      <div className="st-recent-pop-head"><b>切换项目</b><span>{projects ? `${projects.length} 个项目` : error ? '读取失败' : '读取中…'}</span></div>
+      <div className="st-recent-pop-list">
+        {error && <div className="st-recent-pop-empty"><span>{error}</span></div>}
+        {projects?.map(p => {
+          const sessions = sessionsOf(p.projectId)
+          return <button key={p.projectId} type="button" className={`st-recent-item${p.projectId === currentId ? ' on' : ''}`}
+            onClick={() => { setOpen(false); onPick(p.projectId, p.name, sessions[0]) }}>
+            <span className="st-recent-item-main"><i className={`st-recent-dot${p.projectId === currentId ? ' run' : ''}`} aria-hidden /> <b>{p.name}</b></span>
+            <small>{[p.school, p.activityDate].filter(Boolean).join(' · ') || '未填学校和日期'}{' · '}{sessions.length ? `${sessions.length} 个对话` : '还没有对话，将新建'}</small>
+          </button>
+        })}
+        {projects?.length === 0 && <div className="st-recent-pop-empty"><b>还没有项目</b><span>把策划方案发给研学 Agent，确认后项目会出现在这里。</span></div>}
+      </div>
+      <button type="button" className="st-proj-pop-foot" onClick={() => { setOpen(false); onManage() }}>在工作台查看全部项目 ›</button>
+    </div>, document.body)}
+  </>
+}
+
 export interface TopBarProps {
   select: (panelId: string | null) => void
   activePanel: string | null
@@ -278,12 +358,16 @@ export interface TopBarProps {
   newSession: () => void
   /** 会话作用域插槽注入的标准属性：当前会话 id。 */
   sessionId?: string
+  openProject: OpenProject
+  /** 当前对话变化时调用：让「当前项目」跟随对话所属的项目。 */
+  syncSession: (sessionId: string) => void
 }
 
-export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessionList, openSession, newSession, sessionId }: TopBarProps) {
+export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessionList, openSession, newSession, sessionId, openProject, syncSession }: TopBarProps) {
   const { ws } = useWorkspace()
   // 记住当前会话：模板中心「回到对话」要把提示词写回这里。
   useEffect(() => { rememberStudySession(sessionId) }, [sessionId])
+  useEffect(() => { if (sessionId) syncSession(sessionId) }, [sessionId, syncSession])
   useEffect(() => { try { openWorkspace() } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace])
   const name = String(ws?.facts?.name ?? '新的研学项目')
   const status = !ws?.projectId ? '待开始' : '已立项'
@@ -291,7 +375,7 @@ export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessi
     <div className="st-top">
       <button type="button" className="st-iconbtn" aria-label="返回工作台" onClick={back}>{Icon.back}</button>
       <span className="st-proj" aria-hidden>{Icon.folder}</span>
-      <span className="st-title">{name}</span>
+      <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onManage={() => select('study-dashboard')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
       <span style={{ flex: 1 }} />
       <button type="button" className="st-btn" disabled title="分享功能即将上线">{Icon.share}<span className="st-lbl">分享</span></button>
