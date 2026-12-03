@@ -1,0 +1,19 @@
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      mock:
+        displayName: Mock
+        api: openai-completions
+        baseURL: http://127.0.0.1:8899/v1
+        apiKeyEnv: MOCK_API_KEY
+        models:
+          - id: mock-model
+            name: Mock Model
+            contextWindow: 128000
+            maxTokens: 4096
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: mock
+    model: mock-model
