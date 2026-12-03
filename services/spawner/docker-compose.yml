@@ -1,0 +1,34 @@
+# 本地开发/迁移实测用 PostgreSQL（TASK-3.1）。
+#
+#   cd services/spawner
+#   docker compose up -d
+#   cp .env.example .env   # 按需修改 YX_DATABASE_URL 的端口/密码
+#   npm run migrate
+#
+# 只用于本机开发：密码是公开的开发口令，生产必须用 secret 管理注入。
+# 不发布到 0.0.0.0，只绑定 127.0.0.1；端口默认 55432，避开本机其他 PG。
+
+name: ${COMPOSE_PROJECT_NAME:-yx-spawner-dev}
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: yx
+      POSTGRES_PASSWORD: ${YX_PG_PASSWORD:-yx_dev_only_credential}
+      POSTGRES_DB: ${YX_PG_DATABASE:-yx_spawner}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:${YX_SPAWNER_PG_PORT:-55432}:5432"
+    volumes:
+      - spawner-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yx -d ${YX_PG_DATABASE:-yx_spawner}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  spawner-pg-data:

@@ -1,0 +1,99 @@
+/**
+ * TASK-3.1 配置校验测试。不连数据库、不发网络请求。
+ */
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+
+const { loadConfig, ConfigError } = await import("../src/config.ts");
+
+const SECRET = "t".repeat(48); // 测试夹具，不是凭据
+
+const BASE = {
+  YX_DATABASE_URL: "postgres://yx:dev@127.0.0.1:55432/yx_spawner",
+  YX_PUBLIC_BASE_URL: "http://127.0.0.1:8080",
+  YX_SESSION_SECRET: SECRET,
+  YX_COOKIE_SECURE: "false",
+};
+
+describe("loadConfig", () => {
+  test("accepts a complete development configuration", () => {
+    const config = loadConfig(BASE);
+    assert.equal(config.env, "development");
+    assert.equal(config.port, 8080);
+    assert.equal(config.publicBaseUrl, "http://127.0.0.1:8080");
+    assert.equal(config.cookieSecure, false);
+    assert.equal(config.cookieSameSite, "Lax");
+    assert.equal(config.sessionTtlSeconds, 168 * 3600);
+    assert.equal(config.loginRateLimit.accountMaxFailures, 5);
+    assert.equal(config.passwordMinLength, 10);
+  });
+
+  test("reports every missing required variable at once", () => {
+    assert.throws(
+      () => loadConfig({}),
+      (error) => {
+        assert.ok(error instanceof ConfigError);
+        const text = error.message;
+        assert.match(text, /YX_DATABASE_URL/);
+        assert.match(text, /YX_PUBLIC_BASE_URL/);
+        assert.match(text, /YX_SESSION_SECRET/);
+        return true;
+      },
+    );
+  });
+
+  test("rejects a short or placeholder session secret", () => {
+    assert.throws(
+      () => loadConfig({ ...BASE, YX_SESSION_SECRET: "short" }),
+      /YX_SESSION_SECRET 太短/,
+    );
+    assert.throws(
+      () => loadConfig({ ...BASE, YX_SESSION_SECRET: "changeme" }),
+      /YX_SESSION_SECRET/,
+    );
+    assert.throws(
+      () => loadConfig({ ...BASE, YX_SESSION_SECRET: "replace-me-with-openssl-rand-hex-32" }),
+      /占位符/,
+    );
+  });
+
+  test("production requires https and Secure cookies", () => {
+    assert.throws(
+      () => loadConfig({ ...BASE, NODE_ENV: "production" }),
+      /https/,
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          ...BASE,
+          NODE_ENV: "production",
+          YX_PUBLIC_BASE_URL: "https://spawner.example.com",
+          YX_COOKIE_SECURE: "false",
+        }),
+      /Secure/,
+    );
+    const ok = loadConfig({
+      ...BASE,
+      NODE_ENV: "production",
+      YX_PUBLIC_BASE_URL: "https://spawner.example.com/",
+      YX_COOKIE_SECURE: "true",
+    });
+    assert.equal(ok.publicBaseUrl, "https://spawner.example.com");
+    assert.equal(ok.cookieSecure, true);
+  });
+
+  test("rejects malformed database and public URLs", () => {
+    assert.throws(() => loadConfig({ ...BASE, YX_DATABASE_URL: "mysql://x/y" }), /postgres/);
+    assert.throws(() => loadConfig({ ...BASE, YX_DATABASE_URL: "not a url" }), /YX_DATABASE_URL/);
+    assert.throws(
+      () => loadConfig({ ...BASE, YX_PUBLIC_BASE_URL: "http://127.0.0.1:8080/spawner" }),
+      /不得带路径/,
+    );
+  });
+
+  test("rejects SameSite=None and invalid numbers", () => {
+    assert.throws(() => loadConfig({ ...BASE, YX_COOKIE_SAMESITE: "none" }), /SameSite|YX_COOKIE_SAMESITE/);
+    assert.throws(() => loadConfig({ ...BASE, YX_SPAWNER_PORT: "0" }), /YX_SPAWNER_PORT/);
+    assert.throws(() => loadConfig({ ...BASE, YX_SESSION_TTL_HOURS: "0" }), /YX_SESSION_TTL_HOURS/);
+  });
+});

@@ -1,0 +1,207 @@
+/**
+ * 登录 / 注册 / 账户页（TASK-3.2）。
+ *
+ * 约束：
+ * - 纯服务端渲染，无 JavaScript；表单 POST 到本域，CSP 禁止脚本；
+ * - 所有用户输入输出前转义；
+ * - 登录与注册页都展示隐私提示：不上传真实学生信息（对齐 runbook 口径）；
+ * - 文案面向研学机构运营人员，不出现「token」「哈希」「数据库」等术语。
+ */
+
+import type { SessionUser } from "../auth/sessions.ts";
+
+export const PRIVACY_NOTICE_SHORT =
+  "请勿上传真实学生信息（姓名、身份证号、手机号、家庭住址、照片等）。" +
+  "如需演示，请使用虚构信息。";
+
+export const PRIVACY_NOTICE_FULL = [
+  "本系统用于研学课程方案与物料制作的内部测试。",
+  "一、请勿上传真实学生信息。包括但不限于：学生姓名、身份证号、手机号、家庭住址、家长联系方式、学生照片或视频。需要示例时，请使用虚构信息。",
+  "二、你填写的课程内容与生图提示，可能会发送给模型服务商处理。请勿在其中放入任何个人敏感信息。",
+  "三、账号信息（用户名、密码摘要、登录时间、登录 IP）保存在本项目服务器，用于登录与安全审计，不用于其他用途。密码只保存不可逆摘要，管理员也无法查看原密码。",
+  "四、测试期间的数据可能被管理员清理。如需删除账号及相关数据，请联系管理员。",
+  "五、如发现误传了真实学生信息，请立即联系管理员处理。",
+].join("\n");
+
+const ERROR_MESSAGES: Record<string, string> = {
+  invalid_request: "填写的内容不完整或格式不正确，请检查后重试。",
+  invalid_credentials: "账号或密码不正确。",
+  rate_limited: "尝试次数过多，请稍后再试。",
+  account_disabled: "该账号已被停用，请联系管理员。",
+  invite_invalid: "邀请码无效，请确认后重试。",
+  invite_expired: "邀请码已过期，请联系管理员重新获取。",
+  invite_exhausted: "邀请码已被使用，请联系管理员重新获取。",
+  username_taken: "该用户名已被使用，请换一个。",
+  password_weak: "密码强度不足，请换一个更长的密码。",
+  forbidden: "请求来源不受信任，请刷新页面后重试。",
+  payload_too_large: "提交的内容过大。",
+};
+
+export function friendlyError(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return ERROR_MESSAGES[code] ?? "操作没有完成，请稍后再试。";
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function layout(title: string, body: string): string {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>${escapeHtml(title)} · 研学实践宝</title>
+<style>
+  :root { color-scheme: light; --ink:#1f2328; --muted:#59636e; --line:#d8dee4; --brand:#d9691c; --bg:#f6f4ef; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; flex-direction:column; align-items:center;
+         font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+         color:var(--ink); background:var(--bg); }
+  header { width:100%; max-width:760px; padding:28px 20px 8px; display:flex; align-items:baseline; gap:10px; }
+  header .brand { font-size:20px; font-weight:700; }
+  header .sub { color:var(--muted); font-size:13px; }
+  main { width:100%; max-width:420px; padding:8px 20px 40px; }
+  main.wide { max-width:760px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:24px; box-shadow:0 8px 24px rgba(31,35,40,.06); }
+  h1 { font-size:22px; margin:6px 0 6px; }
+  p.lead { color:var(--muted); font-size:14px; line-height:1.6; margin:0 0 18px; }
+  label { display:block; font-size:13px; font-weight:600; margin:14px 0 6px; }
+  input { width:100%; padding:11px 12px; font-size:15px; border:1px solid var(--line); border-radius:9px; background:#fff; }
+  input:focus { outline:2px solid rgba(217,105,28,.35); border-color:var(--brand); }
+  button { width:100%; margin-top:20px; padding:12px; font-size:15px; font-weight:600; color:#fff;
+           background:var(--brand); border:0; border-radius:9px; cursor:pointer; }
+  button:hover { filter:brightness(.95); }
+  .error { background:#fff3f0; border:1px solid #f3c4b8; color:#a3301a; padding:10px 12px;
+           border-radius:9px; font-size:14px; margin:0 0 16px; }
+  .notice { margin-top:18px; padding:12px 14px; background:#fbf7ee; border:1px solid #eadfc7;
+            border-radius:9px; color:#6b5a35; font-size:13px; line-height:1.65; }
+  .notice strong { color:#4d3f22; }
+  .foot { margin-top:16px; font-size:13px; color:var(--muted); text-align:center; }
+  .foot a, .notice a { color:var(--brand); }
+  .meta { display:grid; grid-template-columns:auto 1fr; gap:8px 18px; font-size:14px; margin:16px 0 22px; }
+  .meta dt { color:var(--muted); }
+  .meta dd { margin:0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break:break-all; }
+  .inline-form { display:inline; }
+  .link-button { width:auto; margin:0; padding:9px 16px; font-size:14px; background:#fff; color:var(--ink);
+                 border:1px solid var(--line); }
+  pre.policy { white-space:pre-wrap; font-family:inherit; font-size:14px; line-height:1.8; margin:0; }
+  @media (max-width:480px) { .card { padding:20px 16px; } }
+</style>
+</head>
+<body>
+<header><span class="brand">研学实践宝</span><span class="sub">邀请制内测</span></header>
+${body}
+</body>
+</html>`;
+}
+
+function privacyBlock(): string {
+  return `<div class="notice"><strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}
+    <a href="/privacy">查看完整说明</a></div>`;
+}
+
+export function renderLoginPage(options: { errorCode?: string | null } = {}): string {
+  const error = friendlyError(options.errorCode);
+  return layout(
+    "登录",
+    `<main>
+      <div class="card">
+        <h1>登录</h1>
+        <p class="lead">使用管理员发给你的账号登录。</p>
+        ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}
+        <form method="post" action="/login" autocomplete="on">
+          <label for="username">用户名</label>
+          <input id="username" name="username" type="text" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
+          <button type="submit">登录</button>
+        </form>
+        ${privacyBlock()}
+        <p class="foot">还没有账号？请向管理员索取邀请码，然后 <a href="/register">注册</a>。</p>
+      </div>
+    </main>`,
+  );
+}
+
+export function renderRegisterPage(options: { errorCode?: string | null } = {}): string {
+  const error = friendlyError(options.errorCode);
+  return layout(
+    "注册",
+    `<main>
+      <div class="card">
+        <h1>注册</h1>
+        <p class="lead">注册需要管理员发放的邀请码。每个邀请码通常只能使用一次。</p>
+        ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}
+        <form method="post" action="/register" autocomplete="on">
+          <label for="inviteCode">邀请码</label>
+          <input id="inviteCode" name="inviteCode" type="text" required maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="YX-XXXX-XXXX-XXXX">
+          <label for="username">用户名</label>
+          <input id="username" name="username" type="text" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <label for="displayName">怎么称呼你（可不填）</label>
+          <input id="displayName" name="displayName" type="text" maxlength="64" autocomplete="nickname">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" required maxlength="128" autocomplete="new-password">
+          <p class="foot" style="text-align:left;margin-top:8px">至少 10 位，不要使用姓名、生日或常见密码。</p>
+          <button type="submit">创建账号</button>
+        </form>
+        ${privacyBlock()}
+        <p class="foot">已有账号？<a href="/login">去登录</a></p>
+      </div>
+    </main>`,
+  );
+}
+
+export function renderPrivacyPage(): string {
+  return layout(
+    "隐私说明",
+    `<main class="wide">
+      <div class="card">
+        <h1>隐私说明</h1>
+        <p class="lead">内测阶段的数据使用说明。请在使用前阅读。</p>
+        <pre class="policy">${escapeHtml(PRIVACY_NOTICE_FULL)}</pre>
+        <p class="foot"><a href="/login">返回登录</a></p>
+      </div>
+    </main>`,
+  );
+}
+
+export function renderHomePage(user: SessionUser): string {
+  return layout(
+    "我的账号",
+    `<main class="wide">
+      <div class="card">
+        <h1>你好，${escapeHtml(user.displayName || user.username)}</h1>
+        <p class="lead">账号已登录。工作台实例正在接入中（调度模块 TASK-3.3），完成后这里会自动进入你的专属工作台。</p>
+        <dl class="meta">
+          <dt>用户名</dt><dd>${escapeHtml(user.username)}</dd>
+          <dt>租户编号</dt><dd>${escapeHtml(user.tenantId)}</dd>
+          <dt>账号角色</dt><dd>${user.role === "admin" ? "管理员" : "普通用户"}</dd>
+        </dl>
+        <form class="inline-form" method="post" action="/logout">
+          <button class="link-button" type="submit">退出登录</button>
+        </form>
+      </div>
+      <div class="notice" style="max-width:760px">
+        <strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}
+        <a href="/privacy">查看完整说明</a>
+      </div>
+    </main>`,
+  );
+}
+
+export function renderSimplePage(title: string, message: string): string {
+  return layout(
+    title,
+    `<main><div class="card"><h1>${escapeHtml(title)}</h1>
+      <p class="lead">${escapeHtml(message)}</p>
+      <p class="foot"><a href="/login">返回登录</a></p></div></main>`,
+  );
+}

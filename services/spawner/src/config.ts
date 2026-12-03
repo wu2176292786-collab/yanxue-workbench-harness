@@ -1,0 +1,247 @@
+/**
+ * Spawner 运行时配置（TASK-3.1）。
+ *
+ * 设计原则：
+ * - 启动即校验：缺配置、占位符、明显不安全的组合一律抛 ConfigError，由 index.ts
+ *   打印到 stderr 后以非 0 退出；绝不带着半截配置启动。
+ * - 错误信息只点名变量，不回显变量值（避免密钥进日志）。
+ * - 生产环境强制 HTTPS 公开地址 + Secure Cookie；开发环境才允许明文 HTTP。
+ *
+ * 变量命名沿用 M2 网关客户端的 YX_ 前缀；本文件只负责 Spawner 自身，
+ * 网关密钥托管配置见 src/gateway/config.ts（M2 所有权，本任务不改）。
+ */
+
+export class ConfigError extends Error {
+  readonly issues: string[];
+
+  constructor(issues: string[]) {
+    super(`配置校验失败：\n- ${issues.join("\n- ")}`);
+    this.name = "ConfigError";
+    this.issues = issues;
+  }
+}
+
+export type AppEnv = "development" | "production" | "test";
+
+export interface LoginRateLimitConfig {
+  /** 同一 IP 在窗口内允许的失败次数。 */
+  ipMaxFailures: number;
+  ipWindowMs: number;
+  /** 同一账号在窗口内允许的失败次数；达到后锁定。 */
+  accountMaxFailures: number;
+  accountWindowMs: number;
+}
+
+export interface SpawnerConfig {
+  env: AppEnv;
+  port: number;
+  /** PostgreSQL 连接串（含密码），只允许来自环境变量/secret。 */
+  databaseUrl: string;
+  /** 对外公开基址，例如 https://spawner.example.com；无尾部斜杠。 */
+  publicBaseUrl: string;
+  /** 会话 Cookie 的 HMAC/摘要密钥；>= 32 字符，不入库。 */
+  sessionSecret: string;
+  sessionTtlSeconds: number;
+  cookieName: string;
+  cookieSecure: boolean;
+  cookieSameSite: "Lax" | "Strict";
+  /** 部署在 Caddy 之后时为 true，才信任 X-Forwarded-For 首段。 */
+  trustProxy: boolean;
+  passwordMinLength: number;
+  loginRateLimit: LoginRateLimitConfig;
+  bodyLimitBytes: number;
+}
+
+export type ConfigEnv = Record<string, string | undefined>;
+
+interface IssueList {
+  add(message: string): void;
+}
+
+function parseInteger(
+  env: ConfigEnv,
+  name: string,
+  fallback: number,
+  issues: IssueList,
+  min: number,
+  max: number,
+): number {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    issues.add(`${name} 必须是 ${min}–${max} 之间的整数`);
+    return fallback;
+  }
+  return value;
+}
+
+function parseBoolean(
+  env: ConfigEnv,
+  name: string,
+  fallback: boolean,
+  issues: IssueList,
+): boolean {
+  const raw = env[name]?.trim().toLowerCase();
+  if (!raw) return fallback;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  issues.add(`${name} 只能是 true/false（或 1/0）`);
+  return fallback;
+}
+
+function parseAppEnv(env: ConfigEnv, issues: IssueList): AppEnv {
+  const raw = env.NODE_ENV?.trim().toLowerCase();
+  if (!raw) return "development";
+  if (raw === "development" || raw === "production" || raw === "test") return raw;
+  issues.add("NODE_ENV 只能是 development / production / test");
+  return "development";
+}
+
+function parsePublicBaseUrl(raw: string, issues: IssueList): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    issues.add("YX_PUBLIC_BASE_URL 必须是完整 URL，例如 https://spawner.example.com");
+    return "";
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    issues.add("YX_PUBLIC_BASE_URL 只支持 http/https");
+    return "";
+  }
+  if (url.username || url.password) {
+    issues.add("YX_PUBLIC_BASE_URL 不得包含用户名或密码");
+    return "";
+  }
+  if (url.pathname !== "/" && url.pathname !== "") {
+    issues.add("YX_PUBLIC_BASE_URL 不得带路径（子域名方案由 TASK-3.4 处理）");
+    return "";
+  }
+  if (url.search || url.hash) {
+    issues.add("YX_PUBLIC_BASE_URL 不得带查询串或锚点");
+    return "";
+  }
+  return url.origin;
+}
+
+function parseDatabaseUrl(raw: string, issues: IssueList): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    issues.add("YX_DATABASE_URL 不是合法 URL（需形如 postgres://user:pass@host:5432/db）");
+    return "";
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
+    issues.add("YX_DATABASE_URL 必须以 postgres:// 或 postgresql:// 开头");
+    return "";
+  }
+  return raw;
+}
+
+const PLACEHOLDER_SECRETS = new Set([
+  "change-me",
+  "changeme",
+  "replace-me",
+  "secret",
+  "development-secret",
+  "test-secret",
+]);
+
+/**
+ * 读取并校验配置。任何问题汇总后一次性抛出，便于运维一次改完。
+ * `env` 可注入，测试不依赖真实进程环境。
+ */
+export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
+  const issues: string[] = [];
+  const add = (message: string) => issues.push(message);
+
+  const appEnv = parseAppEnv(env, { add });
+
+  const rawDatabaseUrl = env.YX_DATABASE_URL?.trim();
+  const databaseUrl = rawDatabaseUrl ? parseDatabaseUrl(rawDatabaseUrl, { add }) : "";
+  if (!rawDatabaseUrl) add("缺少 YX_DATABASE_URL");
+
+  const rawPublicBaseUrl = env.YX_PUBLIC_BASE_URL?.trim();
+  const publicBaseUrl = rawPublicBaseUrl ? parsePublicBaseUrl(rawPublicBaseUrl, { add }) : "";
+  if (!rawPublicBaseUrl) add("缺少 YX_PUBLIC_BASE_URL");
+
+  const sessionSecret = env.YX_SESSION_SECRET?.trim() ?? "";
+  if (!sessionSecret) {
+    add("缺少 YX_SESSION_SECRET（至少 32 个随机字符）");
+  } else if (sessionSecret.length < 32) {
+    add("YX_SESSION_SECRET 太短，至少 32 个字符");
+  } else if (
+    PLACEHOLDER_SECRETS.has(sessionSecret.toLowerCase()) ||
+    /(change-me|replace-me|changeme)/i.test(sessionSecret)
+  ) {
+    add("YX_SESSION_SECRET 仍是占位符，拒绝启动");
+  }
+
+  const port = parseInteger(env, "YX_SPAWNER_PORT", 8080, { add }, 1, 65_535);
+
+  const cookieSecure = parseBoolean(
+    env,
+    "YX_COOKIE_SECURE",
+    appEnv === "production",
+    { add },
+  );
+
+  if (appEnv === "production" && publicBaseUrl && !publicBaseUrl.startsWith("https://")) {
+    add("生产环境 YX_PUBLIC_BASE_URL 必须是 https:// 地址");
+  }
+  if (appEnv === "production" && !cookieSecure) {
+    add("生产环境 Cookie 必须带 Secure（YX_COOKIE_SECURE 不能为 false）");
+  }
+
+  const sameSiteRaw = env.YX_COOKIE_SAMESITE?.trim().toLowerCase() ?? "lax";
+  let cookieSameSite: "Lax" | "Strict";
+  if (sameSiteRaw === "lax") cookieSameSite = "Lax";
+  else if (sameSiteRaw === "strict") cookieSameSite = "Strict";
+  else {
+    add("YX_COOKIE_SAMESITE 只能是 lax 或 strict（不使用 None）");
+    cookieSameSite = "Lax";
+  }
+
+  const sessionTtlHours = parseInteger(env, "YX_SESSION_TTL_HOURS", 168, { add }, 1, 720);
+  const trustProxy = parseBoolean(env, "YX_TRUST_PROXY", false, { add });
+  const passwordMinLength = parseInteger(env, "YX_PASSWORD_MIN_LENGTH", 10, { add }, 8, 128);
+  const loginRateLimit: LoginRateLimitConfig = {
+    ipMaxFailures: parseInteger(env, "YX_LOGIN_IP_MAX_FAILURES", 30, { add }, 1, 10_000),
+    ipWindowMs: parseInteger(env, "YX_LOGIN_IP_WINDOW_SECONDS", 900, { add }, 10, 86_400) * 1000,
+    accountMaxFailures: parseInteger(env, "YX_LOGIN_ACCOUNT_MAX_FAILURES", 5, { add }, 1, 1_000),
+    accountWindowMs:
+      parseInteger(env, "YX_LOGIN_ACCOUNT_WINDOW_SECONDS", 900, { add }, 10, 86_400) * 1000,
+  };
+  const bodyLimitBytes = parseInteger(env, "YX_BODY_LIMIT_BYTES", 16 * 1024, { add }, 1_024, 1_048_576);
+
+  if (issues.length > 0) throw new ConfigError(issues);
+
+  return {
+    env: appEnv,
+    port,
+    databaseUrl,
+    publicBaseUrl,
+    sessionSecret,
+    sessionTtlSeconds: sessionTtlHours * 3600,
+    cookieName: env.YX_SESSION_COOKIE_NAME?.trim() || "yx_session",
+    cookieSecure,
+    cookieSameSite,
+    trustProxy,
+    passwordMinLength,
+    loginRateLimit,
+    bodyLimitBytes,
+  };
+}
+
+/** 供 index.ts 启动日志使用：只输出非敏感字段。 */
+export function describeConfig(config: SpawnerConfig): string {
+  return [
+    `env=${config.env}`,
+    `port=${config.port}`,
+    `publicBaseUrl=${config.publicBaseUrl}`,
+    `cookieSecure=${config.cookieSecure}`,
+    `trustProxy=${config.trustProxy}`,
+  ].join(" ");
+}

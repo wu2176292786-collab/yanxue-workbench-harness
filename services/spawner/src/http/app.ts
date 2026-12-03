@@ -1,0 +1,330 @@
+/**
+ * Spawner HTTP 入口（TASK-3.1/3.2）。
+ *
+ * 路由清单（其余路径返回 404）：
+ *   GET  /healthz                 存活 + 数据库连通性（不泄露细节）
+ *   GET  /                        已登录 → 账户页；否则 303 /login
+ *   GET  /login /register /privacy  纯 HTML 页面（无脚本）
+ *   POST /login /register /logout   无 JavaScript 的表单流程（303 重定向）
+ *   GET  /api/auth/me             当前会话用户
+ *   POST /api/auth/login           JSON 登录
+ *   POST /api/auth/register        JSON 注册
+ *   POST /api/auth/logout          JSON 登出
+ *
+ * 反向代理到用户实例的路由留给 TASK-3.4；本文件不接触实例 token。
+ */
+
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Pool } from "pg";
+import type { SpawnerConfig } from "../config.ts";
+import { pingDatabase } from "../db.ts";
+import { AppError, errorBody, isAppError } from "../errors.ts";
+import { AuthService } from "../auth/service.ts";
+import type { SessionUser } from "../auth/sessions.ts";
+import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
+import {
+  applySecurityHeaders,
+  assertSameOrigin,
+  HTML_CSP,
+  readForm,
+  readJson,
+  requestContext,
+} from "./request.ts";
+import {
+  friendlyError,
+  renderHomePage,
+  renderLoginPage,
+  renderPrivacyPage,
+  renderRegisterPage,
+  renderSimplePage,
+} from "./pages.ts";
+
+export interface AppDeps {
+  config: SpawnerConfig;
+  pool: Pool;
+  auth?: AuthService;
+}
+
+export interface SpawnerApp {
+  server: Server;
+  auth: AuthService;
+  close(): Promise<void>;
+}
+
+type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+
+export function createApp(deps: AppDeps): SpawnerApp {
+  const { config, pool } = deps;
+  const auth = deps.auth ?? new AuthService(pool, config);
+  const routes = new Map<string, Handler>();
+
+  function route(method: string, path: string, handler: Handler): void {
+    routes.set(`${method} ${path}`, handler);
+  }
+
+  function sendHtml(res: ServerResponse, status: number, html: string, extraHeaders: Record<string, string> = {}): void {
+    const headers: Record<string, string> = {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": HTML_CSP,
+      ...extraHeaders,
+    };
+    applySecurityHeaders(headers, config);
+    res.writeHead(status, headers);
+    res.end(html);
+  }
+
+  function sendJson(res: ServerResponse, status: number, payload: unknown, extraHeaders: Record<string, string> = {}): void {
+    const body = JSON.stringify(payload);
+    const headers: Record<string, string> = {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": String(Buffer.byteLength(body)),
+      ...extraHeaders,
+    };
+    applySecurityHeaders(headers, config);
+    res.writeHead(status, headers);
+    res.end(body);
+  }
+
+  function redirect(res: ServerResponse, location: string, extraHeaders: Record<string, string> = {}): void {
+    const headers: Record<string, string> = { location, ...extraHeaders };
+    applySecurityHeaders(headers, config);
+    res.writeHead(303, headers);
+    res.end();
+  }
+
+  function withCookie(user: SessionUser | null, token: string | null, maxAge: number): Record<string, string> {
+    if (!user || !token) return {};
+    return { "set-cookie": sessionCookie(config, token, maxAge) };
+  }
+
+  function sessionToken(req: IncomingMessage): string | null {
+    const cookies = parseCookies(req.headers.cookie);
+    return cookies[config.cookieName] ?? null;
+  }
+
+  function retryAfterHeader(error: AppError): Record<string, string> {
+    const seconds = error.details["retryAfterSeconds"];
+    if (typeof seconds === "number" && Number.isFinite(seconds)) {
+      return { "retry-after": String(Math.max(1, Math.ceil(seconds))) };
+    }
+    return {};
+  }
+
+  async function requireUser(req: IncomingMessage): Promise<SessionUser> {
+    const user = await auth.currentUser(sessionToken(req));
+    if (!user) throw new AppError("unauthenticated");
+    return user;
+  }
+
+  // ---- 健康检查 ----
+  route("GET", "/healthz", async (_req, res) => {
+    const databaseUp = await pingDatabase(pool);
+    sendJson(res, databaseUp ? 200 : 503, {
+      status: databaseUp ? "ok" : "degraded",
+      database: databaseUp ? "up" : "down",
+    });
+  });
+
+  // ---- 页面 ----
+  route("GET", "/login", async (req, res) => {
+    const url = new URL(req.url ?? "/login", "http://local");
+    const user = await auth.currentUser(sessionToken(req));
+    if (user) return redirect(res, "/");
+    sendHtml(res, 200, renderLoginPage({ errorCode: url.searchParams.get("error") }));
+  });
+
+  route("GET", "/register", async (req, res) => {
+    const url = new URL(req.url ?? "/register", "http://local");
+    const user = await auth.currentUser(sessionToken(req));
+    if (user) return redirect(res, "/");
+    sendHtml(res, 200, renderRegisterPage({ errorCode: url.searchParams.get("error") }));
+  });
+
+  route("GET", "/privacy", async (_req, res) => {
+    sendHtml(res, 200, renderPrivacyPage());
+  });
+
+  route("GET", "/", async (req, res) => {
+    const user = await auth.currentUser(sessionToken(req));
+    if (!user) return redirect(res, "/login");
+    sendHtml(res, 200, renderHomePage(user));
+  });
+
+  // ---- 表单流程 ----
+  route("POST", "/login", async (req, res) => {
+    assertSameOrigin(req, config);
+    let form: URLSearchParams;
+    try {
+      form = await readForm(req, config.bodyLimitBytes);
+    } catch (error) {
+      const code = isAppError(error) ? error.code : "invalid_request";
+      return redirect(res, `/login?error=${encodeURIComponent(code)}`);
+    }
+    try {
+      const session = await auth.login(
+        {
+          username: form.get("username") ?? "",
+          password: form.get("password") ?? "",
+        },
+        requestContext(req, config),
+      );
+      redirect(res, "/", withCookie(session.user, session.token, config.sessionTtlSeconds));
+    } catch (error) {
+      const appError = isAppError(error) ? error : new AppError("internal_error");
+      redirect(res, `/login?error=${encodeURIComponent(appError.code)}`);
+    }
+  });
+
+  route("POST", "/register", async (req, res) => {
+    assertSameOrigin(req, config);
+    let form: URLSearchParams;
+    try {
+      form = await readForm(req, config.bodyLimitBytes);
+    } catch (error) {
+      const code = isAppError(error) ? error.code : "invalid_request";
+      return redirect(res, `/register?error=${encodeURIComponent(code)}`);
+    }
+    try {
+      const session = await auth.register(
+        {
+          inviteCode: form.get("inviteCode") ?? "",
+          username: form.get("username") ?? "",
+          password: form.get("password") ?? "",
+          displayName: form.get("displayName") ?? undefined,
+        },
+        requestContext(req, config),
+      );
+      redirect(res, "/", withCookie(session.user, session.token, config.sessionTtlSeconds));
+    } catch (error) {
+      const appError = isAppError(error) ? error : new AppError("internal_error");
+      redirect(res, `/register?error=${encodeURIComponent(appError.code)}`);
+    }
+  });
+
+  route("POST", "/logout", async (req, res) => {
+    assertSameOrigin(req, config);
+    await auth.logout(sessionToken(req), requestContext(req, config));
+    redirect(res, "/login", { "set-cookie": clearSessionCookie(config) });
+  });
+
+  // ---- JSON API ----
+  route("GET", "/api/auth/me", async (req, res) => {
+    const user = await requireUser(req);
+    sendJson(res, 200, { user: publicUser(user) });
+  });
+
+  route("POST", "/api/auth/login", async (req, res) => {
+    assertSameOrigin(req, config);
+    const body = await readJson(req, config.bodyLimitBytes);
+    const session = await auth.login(
+      {
+        username: typeof body.username === "string" ? body.username : "",
+        password: typeof body.password === "string" ? body.password : "",
+      },
+      requestContext(req, config),
+    );
+    sendJson(
+      res,
+      200,
+      { user: publicUser(session.user), expiresAt: session.expiresAt.toISOString() },
+      withCookie(session.user, session.token, config.sessionTtlSeconds),
+    );
+  });
+
+  route("POST", "/api/auth/register", async (req, res) => {
+    assertSameOrigin(req, config);
+    const body = await readJson(req, config.bodyLimitBytes);
+    const session = await auth.register(
+      {
+        inviteCode: typeof body.inviteCode === "string" ? body.inviteCode : "",
+        username: typeof body.username === "string" ? body.username : "",
+        password: typeof body.password === "string" ? body.password : "",
+        displayName: typeof body.displayName === "string" ? body.displayName : undefined,
+      },
+      requestContext(req, config),
+    );
+    sendJson(
+      res,
+      201,
+      { user: publicUser(session.user), expiresAt: session.expiresAt.toISOString() },
+      withCookie(session.user, session.token, config.sessionTtlSeconds),
+    );
+  });
+
+  route("POST", "/api/auth/logout", async (req, res) => {
+    assertSameOrigin(req, config);
+    await auth.logout(sessionToken(req), requestContext(req, config));
+    sendJson(res, 200, { ok: true }, { "set-cookie": clearSessionCookie(config) });
+  });
+
+  // ---- 分发 ----
+  const server = createServer((req, res) => {
+    void handle(req, res);
+  });
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://local");
+    const path = url.pathname;
+    try {
+      const handler = routes.get(`${req.method ?? "GET"} ${path}`);
+      if (handler) {
+        await handler(req, res);
+        return;
+      }
+      // HEAD 与 GET 同语义（Node 会丢弃 body）。
+      if (req.method === "HEAD") {
+        const getHandler = routes.get(`GET ${path}`);
+        if (getHandler) {
+          await getHandler(req, res);
+          return;
+        }
+      }
+      if (path.startsWith("/api/")) {
+        sendJson(res, 404, errorBody(new AppError("not_found")));
+      } else {
+        sendHtml(res, 404, renderSimplePage("页面不存在", "你访问的页面不存在或已移动。"), {});
+      }
+    } catch (error) {
+      const appError = isAppError(error) ? error : new AppError("internal_error");
+      if (!isAppError(error)) {
+        const kind = error instanceof Error ? error.name : "UnknownError";
+        console.error(`[http] ${req.method ?? "GET"} ${path} 未处理异常 kind=${kind}`);
+      }
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      if (path.startsWith("/api/")) {
+        sendJson(res, appError.status, errorBody(appError), retryAfterHeader(appError));
+      } else {
+        const title = appError.status === 429 ? "请稍后再试" : "操作没有完成";
+        sendHtml(res, appError.status, renderSimplePage(title, friendlyError(appError.code) ?? appError.message), retryAfterHeader(appError));
+      }
+    }
+  }
+
+  async function close(): Promise<void> {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  return { server, auth, close };
+}
+
+function publicUser(user: SessionUser): {
+  id: string;
+  tenantId: string;
+  username: string;
+  displayName: string | null;
+  role: "user" | "admin";
+} {
+  return {
+    id: user.userId,
+    tenantId: user.tenantId,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+  };
+}

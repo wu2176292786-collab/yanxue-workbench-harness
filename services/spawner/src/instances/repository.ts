@@ -1,0 +1,146 @@
+/**
+ * 实例表访问骨架（TASK-3.1）。
+ *
+ * 只提供 3.3–3.6 需要的查询/状态写入接缝，不包含 Docker、探活、代理逻辑：
+ * - TASK-3.3 生命周期：createRequested / claimStarting / updateStatus / markActive / findLiveByUser
+ * - TASK-3.4 反向代理：findByHost（Host → 实例）、记录代理目标 IP
+ * - TASK-3.5 管理页：listAll、countByStatus
+ * - TASK-3.6 删除：markDestroying / deleteRow，吊销密钥由生命周期层调用 gateway 客户端
+ *
+ * 任何情况下都不在此存 launch token、Cookie、租户 JWT、虚拟密钥明文；
+ * `gateway_key_id` 只存可安全展示的 key id。
+ */
+
+import type { Pool } from "pg";
+import type { Queryable } from "../db.ts";
+import type { InstanceStatus } from "./status.ts";
+
+export interface InstanceRow {
+  id: string;
+  user_id: string;
+  tenant_id: string;
+  status: InstanceStatus;
+  host: string | null;
+  container_id: string | null;
+  container_ip: string | null;
+  volume_name: string | null;
+  gateway_key_id: string | null;
+  last_active_at: Date | null;
+  idle_stop_at: Date | null;
+  error: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface NewInstance {
+  id: string;
+  userId: string;
+  tenantId: string;
+  host: string;
+}
+
+export class InstancesRepository {
+  private readonly pool: Pool;
+
+  constructor(pool: Pool) {
+    this.pool = pool;
+  }
+
+  async createRequested(input: NewInstance, db: Queryable = this.pool): Promise<InstanceRow> {
+    const { rows } = await db.query<InstanceRow>(
+      `INSERT INTO instances (id, user_id, tenant_id, status, host)
+       VALUES ($1, $2, $3, 'requested', $4)
+       RETURNING *`,
+      [input.id, input.userId, input.tenantId, input.host],
+    );
+    return rows[0]!;
+  }
+
+  async findById(id: string): Promise<InstanceRow | null> {
+    const { rows } = await this.pool.query<InstanceRow>(`SELECT * FROM instances WHERE id = $1`, [id]);
+    return rows[0] ?? null;
+  }
+
+  async findByHost(host: string): Promise<InstanceRow | null> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances WHERE host = $1 AND status NOT IN ('destroyed')`,
+      [host],
+    );
+    return rows[0] ?? null;
+  }
+
+  async findLiveByUser(userId: string): Promise<InstanceRow | null> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances
+        WHERE user_id = $1
+          AND status IN ('requested','creating','booting','ready','idle','stopping','starting','failed','prewarmed')
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async listByUser(userId: string, limit = 20): Promise<InstanceRow[]> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `SELECT * FROM instances WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [userId, limit],
+    );
+    return rows;
+  }
+
+  /**
+   * 状态写入。调用方负责先用 canTransition 校验；数据库只校验枚举合法。
+   * 返回 null 表示行不存在。
+   */
+  async updateStatus(
+    id: string,
+    status: InstanceStatus,
+    patch: Partial<
+      Pick<InstanceRow, "container_id" | "container_ip" | "volume_name" | "gateway_key_id" | "error" | "idle_stop_at">
+    > & { clearError?: boolean } = {},
+    db: Queryable = this.pool,
+  ): Promise<InstanceRow | null> {
+    const { rows } = await db.query<InstanceRow>(
+      `UPDATE instances
+          SET status = $2,
+              container_id = COALESCE($3, container_id),
+              container_ip = COALESCE($4, container_ip),
+              volume_name = COALESCE($5, volume_name),
+              gateway_key_id = COALESCE($6, gateway_key_id),
+              error = CASE WHEN $7 THEN NULL ELSE COALESCE($8, error) END,
+              idle_stop_at = COALESCE($9, idle_stop_at),
+              updated_at = now()
+        WHERE id = $1
+        RETURNING *`,
+      [
+        id,
+        status,
+        patch.container_id ?? null,
+        patch.container_ip ?? null,
+        patch.volume_name ?? null,
+        patch.gateway_key_id ?? null,
+        patch.clearError === true,
+        patch.error ?? null,
+        patch.idle_stop_at ?? null,
+      ],
+    );
+    return rows[0] ?? null;
+  }
+
+  async markActive(id: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE instances SET last_active_at = now(), idle_stop_at = NULL, updated_at = now() WHERE id = $1`,
+      [id],
+    );
+  }
+
+  async countByStatus(): Promise<Record<string, number>> {
+    const { rows } = await this.pool.query<{ status: string; count: string }>(
+      `SELECT status, count(*)::text AS count FROM instances GROUP BY status`,
+    );
+    const out: Record<string, number> = {};
+    for (const row of rows) out[row.status] = Number(row.count);
+    return out;
+  }
+}
