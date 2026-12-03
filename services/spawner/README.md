@@ -7,11 +7,12 @@ M3 的 Spawner 骨架与认证模块。当前状态：
 | TASK-3.1 | ✅ | 配置校验、PostgreSQL 表结构与迁移、模块骨架、单元测试、类型检查 |
 | TASK-3.2 | ✅ | 邀请码注册、登录、登出、HttpOnly+Secure+SameSite Cookie、argon2id、登录限流、隐私提示 |
 | TASK-3.3 | ✅ | 按需创建实例（数据卷/虚拟密钥/租户 JWT）、契约 v0.2 健康检查、闲置停机、预热池、全局上限与排队 |
-| TASK-3.4–3.6 | ⏳ | 反向代理 / 管理页 / 数据删除：生命周期接缝已实现，代理未实现 |
+| TASK-3.4 | ✅ | HTTP/WS 反向代理、服务端代认证、双实例隔离、SSE 流式、长连接与断线重连 |
+| TASK-3.5–3.6 | ⏳ | 管理页 / 数据删除 |
 
 > 网关虚拟密钥客户端在 `src/gateway/`（M2 TASK-2.2，所有权不同，本波未改动）。
-> 本服务读取 Harness launch token（secret 文件）但只放内存；反向代理见 TASK-3.4。
-> 本波验证与真实/mock 边界见 `docs/deploy/m3-wave2-report.md`。
+> 本服务读取 Harness launch token（secret 文件）但只放内存，不落库、不打日志。
+> 各波验证与真实/mock 边界见 `docs/deploy/m3-wave2-report.md`、`m3-wave3-report.md`。
 
 ## 目录
 
@@ -101,6 +102,36 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' YX_SPAWNER_DOCKER_TESTS=1 \
 | POST | `/api/instances/stop` | 停止实例（保留数据卷与密钥） |
 | POST | `/api/instances/destroy` | 销毁实例、数据卷并吊销虚拟密钥 |
 | GET | `/api/instances/stats` | 实例池统计（仅管理员） |
+| * | `https://i-<id>.<YX_INSTANCE_DOMAIN>/**` | 反向代理到本人实例（HTTP + WebSocket，TASK-3.4） |
+
+### 实例子域名代理（TASK-3.4）
+
+- 只认 `instances.host` 对应的实例，且必须属于当前登录用户；他人域名一律 `403`。
+- 浏览器只携带 Spawner 的会话 Cookie。Harness 页面 Cookie 与每条 WebSocket 的
+  API Cookie 都由 Spawner 在服务端用 launch token 换取后注入，`Set-Cookie` 与
+  浏览器同名 Cookie 均被剥离；token / Cookie 只在内存，不落库、不写日志。
+- 普通 HTTP 走 pageCookie；每个 `/api/remote.mux` 升级单独 `/connect` 换 v2
+  Cookie（一条连接一个槽位），断线重连自动换新。
+- SSE / chunked 边收边发（`flushHeaders` + pipe）；WS 双向直通，长连接期间禁止
+  闲置回收。上游 401 时会重换页面会话并重试一次 GET/HEAD。
+- 本地模拟泛解析：macOS 的 `*.localhost` 已由系统解析到 `::1`/`127.0.0.1`，
+  因此本机默认 `YX_INSTANCE_DOMAIN=instances.localhost`。`/etc/hosts` 不支持
+  `*` 通配，生产必须用泛解析 DNS（如 `*.instances.example.com`）+ Caddy。
+- 非 443 本地端口需设 `YX_INSTANCE_PUBLIC_PORT`（与 Spawner 端口一致）；
+  跨子域共享登录态需设 `YX_SESSION_COOKIE_DOMAIN` 为父域（本地留空时可用
+  `Host` 子域 + 手工 Cookie 验证）。
+
+### D13 长跑证据
+
+```sh
+YX_DATABASE_URL='postgres://...' \
+YX_SESSION_SECRET=... YX_TENANT_TOKEN_SECRET=... \
+node scripts/d13-longrun.mjs          # 默认 31 分钟，可加 D13_DURATION_SECONDS
+```
+
+同时跑：契约替身 WS + SSE、真实 M1 容器 WS，逐事件/逐心跳记录到达时间，
+证据写入 `docs/deploy/evidence/d13-*.json`。不调用模型、不产生费用；真实容器
+结束后销毁。Docker 不可用时该段标记 skipped，不影响其余段。
 
 错误统一为 `{ "error": { "code": "...", "message": "中文提示" } }`。
 登录限流命中返回 `429` + `Retry-After`。
@@ -119,6 +150,7 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' YX_SPAWNER_DOCKER_TESTS=1 \
 ## 给后续任务留的接缝
 
 - **TASK-3.3（已完成）**：`InstanceManager.getRuntimeSession(instanceId)` 是给 3.4 的内存接缝，返回 endpoint 与页面 Cookie；不要把它写入数据库或日志。
-- **TASK-3.4**：代理层只认 `sessions` 表解析出的用户；按 `instances.host` 找实例；launch token / Cookie 只放内存。
+- **TASK-3.4（已完成）**：`src/proxy/instance-proxy.ts`；代认证、双实例隔离、
+  WS/SSE 流式与 D13 证据见 `docs/deploy/m3-wave3-report.md`。
 - **TASK-3.5**：管理页复用 `audit_log`、`invites`、`instances` 表；管理员角色已由 `users.role` 预留。
 - **TASK-3.6**：删除用户时删除实例与卷、吊销网关密钥；`audit_log.actor_user_id` 不设外键，脱敏记录保留。

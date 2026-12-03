@@ -17,8 +17,8 @@
  *   POST /api/instances/destroy   销毁实例与数据卷、吊销虚拟密钥
  *   GET  /api/instances/stats     实例池统计（仅管理员）
  *
- * 反向代理到用户实例的路由留给 TASK-3.4；本文件不接触实例 token，
- * token / 页面 Cookie 只存在 InstanceManager 内存里。
+ * 实例子域名的所有请求（含 WebSocket 升级）在路由前交给 InstanceProxy；
+ * 本文件不接触实例 token，token / 页面 Cookie 只存在 InstanceManager 内存里。
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -29,6 +29,7 @@ import { AppError, errorBody, isAppError } from "../errors.ts";
 import { AuthService } from "../auth/service.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { InstanceManager } from "../instances/manager.ts";
+import type { InstanceProxy } from "../proxy/instance-proxy.ts";
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
   applySecurityHeaders,
@@ -53,12 +54,15 @@ export interface AppDeps {
   auth?: AuthService;
   /** TASK-3.3：实例生命周期；认证相关单测可不注入。 */
   instances?: InstanceManager | null;
+  /** TASK-3.4：实例子域名反向代理；可不注入（纯 Spawner 路由）。 */
+  proxy?: InstanceProxy | null;
 }
 
 export interface SpawnerApp {
   server: Server;
   auth: AuthService;
   instances: InstanceManager | null;
+  proxy: InstanceProxy | null;
   close(): Promise<void>;
 }
 
@@ -67,6 +71,7 @@ type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 export function createApp(deps: AppDeps): SpawnerApp {
   const { config, pool } = deps;
   const instances = deps.instances ?? null;
+  const proxy = deps.proxy ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const routes = new Map<string, Handler>();
 
@@ -318,6 +323,13 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const server = createServer((req, res) => {
     void handle(req, res);
   });
+  server.on("upgrade", (req, socket, head) => {
+    if (proxy?.matchesHost(req.headers.host)) {
+      void proxy.handleUpgrade(req, socket, head);
+      return;
+    }
+    socket.destroy();
+  });
   // 实例 ensure 可能先排队（默认最多 30s）再冷启动（默认 15s），给足余量。
   server.requestTimeout = 120_000;
   server.headersTimeout = 10_000;
@@ -327,6 +339,11 @@ export function createApp(deps: AppDeps): SpawnerApp {
     const url = new URL(req.url ?? "/", "http://local");
     const path = url.pathname;
     try {
+      // 实例子域名的所有路径都交给代理；Spawner 自己的路由不受影响。
+      if (proxy?.matchesHost(req.headers.host)) {
+        await proxy.handleHttp(req, res);
+        return;
+      }
       const handler = routes.get(`${req.method ?? "GET"} ${path}`);
       if (handler) {
         await handler(req, res);
@@ -368,7 +385,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  return { server, auth, instances, close };
+  return { server, auth, instances, proxy, close };
 }
 
 function publicUser(user: SessionUser): {

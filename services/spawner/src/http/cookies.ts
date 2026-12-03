@@ -26,6 +26,7 @@ export function sessionCookie(config: SpawnerConfig, token: string, maxAgeSecond
     secure: config.cookieSecure,
     sameSite: config.cookieSameSite,
     httpOnly: true,
+    domain: config.sessionCookieDomain,
   });
 }
 
@@ -35,6 +36,7 @@ export function clearSessionCookie(config: SpawnerConfig): string {
     secure: config.cookieSecure,
     sameSite: config.cookieSameSite,
     httpOnly: true,
+    domain: config.sessionCookieDomain,
   });
 }
 
@@ -43,6 +45,8 @@ interface CookieOptions {
   secure: boolean;
   sameSite: "Lax" | "Strict";
   httpOnly: boolean;
+  /** 例如 example.com；设置后浏览器会把会话带到实例子域名。 */
+  domain?: string | null;
 }
 
 export function serializeCookie(name: string, value: string, options: CookieOptions): string {
@@ -52,6 +56,7 @@ export function serializeCookie(name: string, value: string, options: CookieOpti
     `Max-Age=${Math.max(0, Math.floor(options.maxAgeSeconds))}`,
   ];
   if (options.maxAgeSeconds <= 0) parts.push("Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+  if (options.domain) parts.push(`Domain=${options.domain}`);
   if (options.httpOnly) parts.push("HttpOnly");
   if (options.secure) parts.push("Secure");
   parts.push(`SameSite=${options.sameSite}`);

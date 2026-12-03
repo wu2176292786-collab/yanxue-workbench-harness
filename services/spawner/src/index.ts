@@ -9,6 +9,8 @@ import { ConfigError, describeConfig, loadConfig, type SpawnerConfig } from "./c
 import { createPool } from "./db.ts";
 import { requireMigratedSchema } from "./migrate.ts";
 import { createApp } from "./http/app.ts";
+import { AuthService } from "./auth/service.ts";
+import { InstanceProxy } from "./proxy/instance-proxy.ts";
 import { DockerRuntime } from "./instances/docker-runtime.ts";
 import { InstanceManager } from "./instances/manager.ts";
 import {
@@ -45,7 +47,9 @@ async function main(): Promise<void> {
   });
   await instances.start();
 
-  const app = createApp({ config, pool, instances });
+  const auth = new AuthService(pool, config);
+  const proxy = new InstanceProxy({ config, pool, auth, manager: instances });
+  const app = createApp({ config, pool, auth, instances, proxy });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);

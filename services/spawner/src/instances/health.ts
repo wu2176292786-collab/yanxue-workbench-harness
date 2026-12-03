@@ -110,6 +110,31 @@ export async function establishPageSession(
   return { pageCookie: cookie };
 }
 
+/**
+ * 为一条 WebSocket 连接申请独立的 API Cookie（契约 §8.2 第 3 步）。
+ * 必须显式 `interactions=answer`，否则研学 UI 的确认事件会被上游拒绝。
+ * 每次调用都会创建新的 API Peer；一个 Cookie 只能配一条 Socket。
+ */
+export async function establishApiSession(
+  endpoint: ContainerEndpoint,
+  host: string,
+  launchToken: string,
+): Promise<{ apiCookie: string }> {
+  const exchanged = await httpGet(
+    endpoint,
+    `/connect?token=${encodeURIComponent(launchToken)}&interactions=answer`,
+    { hostHeader: host, timeoutMs: 3_000 },
+  );
+  if (exchanged.status !== 302 && exchanged.status !== 303) {
+    throw new InstanceHealthError("exchange_failed", `API Cookie 交换期望 302，实际 ${exchanged.status}`);
+  }
+  const cookie = firstSetCookie(exchanged.headers);
+  if (!cookie) {
+    throw new InstanceHealthError("exchange_failed", "API Cookie 交换未返回 Set-Cookie");
+  }
+  return { apiCookie: cookie };
+}
+
 export async function checkReadyPage(
   endpoint: ContainerEndpoint,
   host: string,

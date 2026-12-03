@@ -1,23 +1,88 @@
 /**
- * TASK-3.3 测试替身：模拟 Docker 容器运行时 + 实例内的 Harness HTTP 服务。
+ * TASK-3.3/3.4 测试替身：模拟 Docker 容器运行时 + 实例内的 Harness HTTP/WS 服务。
  *
  * 每个「容器」是一个真实的 node:http 服务（127.0.0.1 随机端口），按契约 v0.2
  * 实现三层探针：
  *   GET /                      无凭据        → 401
  *   GET /?token=<launch token>                → 303 + Set-Cookie
  *   GET /（带页面 Cookie）                     → 200 text/html
- * 并校验 Host 必须是该实例的公开 authority（随机子域名）。
+ * 并校验 Host 必须是该实例的公开 authority（随机子域名）。TASK-3.4 增加：
+ * `/connect` 每次签发独立 v2 API Cookie、`/events` 流式 SSE、真实 WebSocket
+ * 升级（Host/Origin/Cookie 校验、ping/pong、echo、关闭）。
  *
  * 容器未 start 前一律 503，start 后按 startupDelayMs 生成 token 文件，用于
  * 覆盖「token 尚未出现」的轮询路径。不访问网络、不产生费用。
  */
 
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
 const TOKEN_PATH = "/data/dsh-home/run/launch-token";
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sha256(input) {
+  return createHash("sha256").update(input).digest("hex");
+}
+
+function wsAccept(key) {
+  return createHash("sha1").update(`${key}${WS_GUID}`).digest("base64");
+}
+
+/** 最小 WebSocket 帧编解码：只需 text/ping/pong/close。 */
+function encodeFrame(opcode, payload) {
+  const body = Buffer.from(payload);
+  let header;
+  if (body.length < 126) {
+    header = Buffer.from([0x80 | opcode, body.length]);
+  } else if (body.length < 65_536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(body.length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(body.length), 2);
+  }
+  return Buffer.concat([header, body]);
+}
+
+function decodeFrames(buffer) {
+  const frames = [];
+  let offset = 0;
+  while (buffer.length - offset >= 2) {
+    const first = buffer[offset];
+    const second = buffer[offset + 1];
+    const opcode = first & 0x0f;
+    const masked = (second & 0x80) !== 0;
+    let length = second & 0x7f;
+    let cursor = offset + 2;
+    if (length === 126) {
+      if (buffer.length - cursor < 2) break;
+      length = buffer.readUInt16BE(cursor);
+      cursor += 2;
+    } else if (length === 127) {
+      if (buffer.length - cursor < 8) break;
+      length = Number(buffer.readBigUInt64BE(cursor));
+      cursor += 8;
+    }
+    const maskOffset = cursor;
+    if (masked) cursor += 4;
+    if (buffer.length - cursor < length) break;
+    let payload = buffer.subarray(cursor, cursor + length);
+    if (masked) {
+      const mask = buffer.subarray(maskOffset, maskOffset + 4);
+      payload = Buffer.from(payload.map((byte, index) => byte ^ mask[index % 4]));
+    }
+    frames.push({ opcode, payload });
+    offset = cursor + length;
+  }
+  return { frames, rest: buffer.subarray(offset) };
 }
 
 export class FakeRuntime {
@@ -54,7 +119,9 @@ export class FakeRuntime {
     this.seq += 1;
     const id = `fake-${String(this.seq).padStart(4, "0")}`;
     const launchToken = `lt_fake_${id}`;
-    const pageCookie = `yx_page=${id}`;
+    const cookieName = `dsh-auth-${sha256(spec.publicHost).slice(0, 10)}`;
+    const pageCookie = `${cookieName}=page-${id}`;
+    const apiCookies = new Set();
     const container = {
       id,
       spec,
@@ -62,12 +129,30 @@ export class FakeRuntime {
       removed: false,
       tokenReady: false,
       launchToken,
+      cookieName,
       pageCookie,
+      apiCookies,
+      requests: [],
+      wsCount: 0,
       server: null,
       endpoint: null,
     };
 
+    function cookieValue(header, name) {
+      for (const part of String(header ?? "").split(";")) {
+        const index = part.indexOf("=");
+        if (index <= 0) continue;
+        if (part.slice(0, index).trim() === name) return part.slice(index + 1).trim();
+      }
+      return null;
+    }
+
     const server = createServer((req, res) => {
+      container.requests.push({
+        method: req.method ?? "GET",
+        url: req.url ?? "/",
+        headers: { ...req.headers },
+      });
       if (req.headers.host !== spec.publicHost) {
         res.writeHead(421, { "content-type": "text/plain" });
         res.end("misdirected request");
@@ -79,8 +164,54 @@ export class FakeRuntime {
         return;
       }
       const url = new URL(req.url ?? "/", `http://${spec.publicHost}`);
-      const cookies = String(req.headers.cookie ?? "");
-      const hasCookie = cookies.split(";").map((item) => item.trim()).includes(container.pageCookie);
+      const cookie = cookieValue(req.headers.cookie, container.cookieName);
+      const isPage = cookie !== null && container.pageCookie.endsWith(`=${cookie}`);
+      const isApi = cookie !== null && container.apiCookies.has(cookie);
+
+      if (url.pathname === "/connect") {
+        if (url.searchParams.get("token") !== launchToken) {
+          res.writeHead(401, { "content-type": "text/plain" });
+          res.end("unauthorized");
+          return;
+        }
+        if (!this.healthy) {
+          res.writeHead(500, { "content-type": "text/plain" });
+          res.end("internal error");
+          return;
+        }
+        const apiValue = `api-${id}-${container.apiCookies.size + 1}`;
+        container.apiCookies.add(apiValue);
+        res.writeHead(302, {
+          location: "./api/remote.mux",
+          "set-cookie": `${container.cookieName}=${apiValue}; Path=/; HttpOnly; SameSite=Lax`,
+        });
+        res.end();
+        return;
+      }
+
+      if (url.pathname === "/events") {
+        // SSE：默认 1 秒一条，允许 ?interval=<ms>&count=<n>；不写 content-length。
+        const interval = Number(url.searchParams.get("interval") ?? 1000);
+        const count = Number(url.searchParams.get("count") ?? 0);
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        });
+        res.flushHeaders?.();
+        let sent = 0;
+        const timer = setInterval(() => {
+          sent += 1;
+          res.write(`id: ${sent}\ndata: ${JSON.stringify({ instanceId: spec.instanceId, seq: sent, at: Date.now() })}\n\n`);
+          if (count > 0 && sent >= count) {
+            clearInterval(timer);
+            res.end();
+          }
+        }, Math.max(10, interval));
+        timer.unref();
+        req.on("close", () => clearInterval(timer));
+        return;
+      }
 
       if (url.searchParams.get("token") === launchToken) {
         if (!this.healthy) {
@@ -95,13 +226,78 @@ export class FakeRuntime {
         res.end();
         return;
       }
-      if (hasCookie) {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      if (isPage || isApi) {
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "x-fake-instance": spec.instanceId,
+          "set-cookie": "fake-upstream-cookie=must-not-leak; Path=/",
+        });
         res.end(`<!doctype html><title>研学工作台</title><p>${spec.instanceId}</p>`);
         return;
       }
       res.writeHead(401, { "content-type": "text/plain" });
       res.end("unauthorized");
+    });
+
+    server.on("upgrade", (req, socket) => {
+      container.requests.push({
+        method: "UPGRADE",
+        url: req.url ?? "/",
+        headers: { ...req.headers },
+      });
+      if (req.headers.host !== spec.publicHost || !container.running || container.removed) {
+        socket.end("HTTP/1.1 421 Misdirected Request\r\nConnection: close\r\n\r\n");
+        return;
+      }
+      const origin = req.headers.origin;
+      if (origin) {
+        let originHost;
+        try {
+          originHost = new URL(origin).host;
+        } catch {
+          originHost = "";
+        }
+        if (originHost !== spec.publicHost) {
+          socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+          return;
+        }
+      }
+      const cookie = cookieValue(req.headers.cookie, container.cookieName);
+      if (!cookie || !container.apiCookies.has(cookie)) {
+        socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        return;
+      }
+      const key = req.headers["sec-websocket-key"];
+      if (typeof key !== "string") {
+        socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        return;
+      }
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${wsAccept(key)}\r\n\r\n`,
+      );
+      container.wsCount += 1;
+      let buffer = Buffer.alloc(0);
+      const heartbeat = setInterval(() => {
+        if (!socket.destroyed) {
+          socket.write(encodeFrame(0x1, `hb:${spec.instanceId}:${Date.now()}`));
+        }
+      }, 2000);
+      heartbeat.unref();
+      socket.on("data", (chunk) => {
+        buffer = Buffer.concat([buffer, chunk]);
+        const { frames, rest } = decodeFrames(buffer);
+        buffer = rest;
+        for (const frame of frames) {
+          if (frame.opcode === 0x9) socket.write(encodeFrame(0xa, frame.payload));
+          else if (frame.opcode === 0x1) {
+            socket.write(encodeFrame(0x1, `echo:${frame.payload.toString("utf8")}`));
+          } else if (frame.opcode === 0x8) {
+            socket.end(encodeFrame(0x8, frame.payload));
+          }
+        }
+      });
+      socket.on("close", () => clearInterval(heartbeat));
+      socket.on("error", () => clearInterval(heartbeat));
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();

@@ -56,6 +56,11 @@ export interface InstanceConfig {
   queueWaitMs: number;
   queueCapacity: number;
   hostDomain: string;
+  /**
+   * 本机/非 443 部署时公开 authority 需要带端口（例如本地 :8080），
+   * 否则 Harness Cookie 的 authority 与浏览器 Host 不一致。生产 443 留空。
+   */
+  publicPort: number | null;
   gatewayMode: "mock" | "real";
   gatewayBaseUrl: string;
   imageGatewayBaseUrl: string;
@@ -80,6 +85,11 @@ export interface SpawnerConfig {
   cookieName: string;
   cookieSecure: boolean;
   cookieSameSite: "Lax" | "Strict";
+  /**
+   * 例如 `.example.com`。生产给实例子域名共用登录态时需要；
+   * 留空表示 host-only（Spawner 与实例不同域时浏览器不会把会话带给实例）。
+   */
+  sessionCookieDomain: string | null;
   /** 部署在 Caddy 之后时为 true，才信任 X-Forwarded-For 首段。 */
   trustProxy: boolean;
   passwordMinLength: number;
@@ -299,6 +309,28 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     add("YX_INSTANCE_DOMAIN 必须是合法的小写域名，例如 instances.example.com");
   }
 
+  const publicPortRaw = env.YX_INSTANCE_PUBLIC_PORT?.trim();
+  let publicPort: number | null = null;
+  if (publicPortRaw) {
+    const value = Number(publicPortRaw);
+    if (!Number.isInteger(value) || value < 1 || value > 65_535) {
+      add("YX_INSTANCE_PUBLIC_PORT 必须是 1–65535 之间的整数");
+    } else {
+      publicPort = value;
+    }
+  }
+
+  const rawCookieDomain = env.YX_SESSION_COOKIE_DOMAIN?.trim();
+  let sessionCookieDomain: string | null = null;
+  if (rawCookieDomain) {
+    const domain = rawCookieDomain.replace(/^\./, "").toLowerCase();
+    if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(domain) || domain.includes("..")) {
+      add("YX_SESSION_COOKIE_DOMAIN 必须是合法域名，例如 example.com（可带前导点）");
+    } else {
+      sessionCookieDomain = domain;
+    }
+  }
+
   const maxInstances = parseInteger(env, "YX_MAX_INSTANCES", 40, { add }, 1, 10_000);
   const prewarmSize = parseInteger(env, "YX_PREWARM_SIZE", 2, { add }, 0, 1_000);
   if (prewarmSize > maxInstances) {
@@ -324,6 +356,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     queueWaitMs: parseInteger(env, "YX_INSTANCE_QUEUE_WAIT_SECONDS", 30, { add }, 1, 600) * 1000,
     queueCapacity: parseInteger(env, "YX_INSTANCE_QUEUE_CAPACITY", 100, { add }, 1, 10_000),
     hostDomain,
+    publicPort,
     gatewayMode,
     gatewayBaseUrl: (env.YX_INSTANCE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000").replace(/\/+$/, ""),
     imageGatewayBaseUrl: (env.YX_INSTANCE_IMAGE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000/v1").replace(/\/+$/, ""),
@@ -347,6 +380,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     cookieName: env.YX_SESSION_COOKIE_NAME?.trim() || "yx_session",
     cookieSecure,
     cookieSameSite,
+    sessionCookieDomain,
     trustProxy,
     passwordMinLength,
     loginRateLimit,
@@ -366,6 +400,8 @@ export function describeConfig(config: SpawnerConfig): string {
     `trustProxy=${config.trustProxy}`,
     `instances=${config.instances.maxInstances}/prewarm=${config.instances.prewarmSize}`,
     `endpoint=${config.instances.endpointMode}`,
+    `instancePort=${config.instances.publicPort ?? "(default)"}`,
+    `cookieDomain=${config.sessionCookieDomain ?? "(host-only)"}`,
     `gateway=${config.instances.gatewayMode}`,
   ].join(" ");
 }

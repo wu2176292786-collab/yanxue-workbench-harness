@@ -116,6 +116,21 @@ describe("loadConfig", () => {
     assert.equal(config.instances.hostDomain, "instances.localhost");
   });
 
+  test("parses public instance port and shared cookie domain (TASK-3.4)", () => {
+    const config = loadConfig({
+      ...BASE,
+      YX_INSTANCE_PUBLIC_PORT: "8080",
+      YX_SESSION_COOKIE_DOMAIN: ".example.com",
+    });
+    assert.equal(config.instances.publicPort, 8080);
+    assert.equal(config.sessionCookieDomain, "example.com");
+    const defaults = loadConfig(BASE);
+    assert.equal(defaults.instances.publicPort, null);
+    assert.equal(defaults.sessionCookieDomain, null);
+    assert.throws(() => loadConfig({ ...BASE, YX_INSTANCE_PUBLIC_PORT: "70000" }), /YX_INSTANCE_PUBLIC_PORT/);
+    assert.throws(() => loadConfig({ ...BASE, YX_SESSION_COOKIE_DOMAIN: "bad domain" }), /YX_SESSION_COOKIE_DOMAIN/);
+  });
+
   test("rejects prewarm pool larger than the global cap", () => {
     assert.throws(
       () => loadConfig({ ...BASE, YX_MAX_INSTANCES: "2", YX_PREWARM_SIZE: "3" }),

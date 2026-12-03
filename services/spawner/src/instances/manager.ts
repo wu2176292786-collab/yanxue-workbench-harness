@@ -38,6 +38,7 @@ import {
 import {
   checkLiveness,
   checkReadyPage,
+  establishApiSession,
   establishPageSession,
   waitForReady,
 } from "./health.ts";
@@ -74,11 +75,19 @@ export interface ManagerStats {
   reserved: number;
 }
 
+export type RuntimeSessionView = Readonly<RuntimeSession>;
+
 interface RuntimeSession {
   instanceId: string;
   containerId: string;
   endpoint: ContainerEndpoint;
+  /** 普通 Host（不含端口），用于 YX_INSTANCE_HOST / 数据库。 */
   publicHost: string;
+  /**
+   * 转发与 Cookie 交换使用的公开 authority（可能含端口）。
+   * 必须与浏览器 Host、①`--trusted-host` 及 Cookie 名派生用的 authority 一致。
+   */
+  publicAuthority: string;
   launchToken: string;
   pageCookie: string;
 }
@@ -185,6 +194,8 @@ export class InstanceManager {
   private readonly autoReaper: boolean;
 
   private readonly states = new Map<string, RuntimeSession>();
+  private readonly activeConnections = new Map<string, number>();
+  private readonly lastTouched = new Map<string, number>();
   private readonly keysByUser = new Map<string, IssuedVirtualKey>();
   private readonly userLocks = new Map<string, Promise<unknown>>();
   private readonly queue: Waiter[] = [];
@@ -390,6 +401,7 @@ export class InstanceManager {
     let stopped = 0;
     for (const row of rows) {
       if (row.user_id && this.userLocks.has(row.user_id)) continue;
+      if (this.activeConnectionCount(row.id) > 0) continue;
       const last = (row.last_active_at ?? row.created_at).getTime();
       if (nowMs - last < this.instances.idleStopMs) continue;
       try {
@@ -427,6 +439,89 @@ export class InstanceManager {
   /** 仅供 TASK-3.4 反向代理使用：内存中的 endpoint / 页面 Cookie。 */
   getRuntimeSession(instanceId: string): Readonly<RuntimeSession> | null {
     return this.states.get(instanceId) ?? null;
+  }
+
+  /** 实例的公开 authority（可能含端口），必须与浏览器 Host 一致。 */
+  publicAuthority(host: string): string {
+    return this.instances.publicPort ? `${host}:${this.instances.publicPort}` : host;
+  }
+
+  /**
+   * 为一条 WebSocket 连接申请独立 API Cookie；遇到 401/进程重启时重新
+   * 读取 secret 文件并重换页面 Cookie，再重试一次。
+   * 明文 Cookie 只返回给代理，不进入日志或数据库。
+   */
+  async issueApiCookie(instanceId: string): Promise<{ apiCookie: string } | null> {
+    let session = this.states.get(instanceId) ?? null;
+    if (!session) {
+      const row = await this.repo.findById(instanceId);
+      if (!row || row.status === "destroyed") return null;
+      try {
+        session = await this.rehydrate(row);
+      } catch (error) {
+        this.logger(`实例 ${instanceId} 会话不可用：${safeErrorText(error)}`);
+        return null;
+      }
+    }
+    try {
+      return await establishApiSession(session.endpoint, session.publicAuthority, session.launchToken);
+    } catch (error) {
+      this.logger(`实例 ${instanceId} API Cookie 交换失败，重换会话后重试：${safeErrorText(error)}`);
+      const refreshed = await this.refreshSession(instanceId);
+      if (!refreshed) return null;
+      try {
+        return await establishApiSession(
+          refreshed.endpoint,
+          refreshed.publicAuthority,
+          refreshed.launchToken,
+        );
+      } catch (retryError) {
+        this.logger(`实例 ${instanceId} API Cookie 重试失败：${safeErrorText(retryError)}`);
+        return null;
+      }
+    }
+  }
+
+  /** 重新读取 secret 文件并重换页面 Cookie；实例已重启时 token 会变化。 */
+  async refreshSession(instanceId: string): Promise<Readonly<RuntimeSession> | null> {
+    const row = await this.repo.findById(instanceId);
+    if (!row || row.status === "destroyed") return null;
+    try {
+      return await this.rehydrate(row);
+    } catch (error) {
+      this.logger(`实例 ${instanceId} 刷新会话失败：${safeErrorText(error)}`);
+      return null;
+    }
+  }
+
+  /** 代理观察到硬失败（容器退出/重连失败）时重建实例。 */
+  async recoverInstance(user: InstanceUser): Promise<EnsureOutcome> {
+    await this.stopInstance(user.userId, "proxy_recover");
+    return this.ensureInstance(user);
+  }
+
+  /** 记录最近活跃（30 秒节流，避免每个静态资源都写库）。 */
+  touch(instanceId: string): void {
+    const now = Date.now();
+    const last = this.lastTouched.get(instanceId) ?? 0;
+    if (now - last < 30_000) return;
+    this.lastTouched.set(instanceId, now);
+    void this.repo.markActive(instanceId).catch(() => undefined);
+  }
+
+  /** 长连接（WS/SSE）存活期间禁止闲置回收。 */
+  beginConnection(instanceId: string): void {
+    this.activeConnections.set(instanceId, (this.activeConnections.get(instanceId) ?? 0) + 1);
+  }
+
+  endConnection(instanceId: string): void {
+    const next = (this.activeConnections.get(instanceId) ?? 1) - 1;
+    if (next <= 0) this.activeConnections.delete(instanceId);
+    else this.activeConnections.set(instanceId, next);
+  }
+
+  activeConnectionCount(instanceId: string): number {
+    return this.activeConnections.get(instanceId) ?? 0;
   }
 
   // ── 创建与启动 ──────────────────────────────────────────────────
@@ -493,6 +588,7 @@ export class InstanceManager {
       }
 
       const host = current.host ?? generateHost("i", this.instances.hostDomain);
+      const authority = this.publicAuthority(host);
       await this.runtime.ensureVolume(volume);
       const key = await this.getKey(user.userId, current);
       const { token: tenantToken } = signTenantToken({
@@ -507,7 +603,7 @@ export class InstanceManager {
         instanceId: current.id,
         tenantId: user.tenantId,
         volumeName: volume,
-        publicHost: host,
+        publicHost: authority,
         env: this.buildTenantEnv(current.id, host, user.tenantId, tenantToken, key.key),
       });
 
@@ -533,7 +629,7 @@ export class InstanceManager {
         runtime: this.runtime,
         containerId: container.id,
         endpoint,
-        host,
+        host: authority,
         timeoutMs: this.instances.startTimeoutMs,
         pollMs: this.instances.healthPollMs,
         tokenPath: LAUNCH_TOKEN_PATH,
@@ -553,6 +649,7 @@ export class InstanceManager {
         containerId: container.id,
         endpoint: session.endpoint,
         publicHost: host,
+        publicAuthority: authority,
         launchToken: session.launchToken,
         pageCookie: session.pageCookie,
       });
@@ -669,14 +766,16 @@ export class InstanceManager {
     if (!info?.running || !info.endpoint) throw new Error("容器不在运行");
     const token = await this.runtime.readFile(row.container_id, LAUNCH_TOKEN_PATH);
     if (!token) throw new Error("未读到 launch-token");
-    await checkLiveness(info.endpoint, row.host);
-    const { pageCookie } = await establishPageSession(info.endpoint, row.host, token);
-    await checkReadyPage(info.endpoint, row.host, pageCookie);
+    const authority = this.publicAuthority(row.host);
+    await checkLiveness(info.endpoint, authority);
+    const { pageCookie } = await establishPageSession(info.endpoint, authority, token);
+    await checkReadyPage(info.endpoint, authority, pageCookie);
     const session: RuntimeSession = {
       instanceId: row.id,
       containerId: row.container_id,
       endpoint: info.endpoint,
       publicHost: row.host,
+      publicAuthority: authority,
       launchToken: token,
       pageCookie,
     };
@@ -708,6 +807,7 @@ export class InstanceManager {
   private async createPrewarmOnce(): Promise<boolean> {
     const id = generateInstanceId();
     const host = generateHost("p", this.instances.hostDomain);
+    const authority = this.publicAuthority(host);
     const volume = prewarmVolumeName(id);
     let row: InstanceRow;
     try {
@@ -733,7 +833,7 @@ export class InstanceManager {
         instanceId: current.id,
         tenantId: null,
         volumeName: volume,
-        publicHost: host,
+        publicHost: authority,
         env: {
           ...DSH_RUN_ENV,
           YX_INSTANCE_ID: current.id,
@@ -760,7 +860,7 @@ export class InstanceManager {
         runtime: this.runtime,
         containerId: container.id,
         endpoint,
-        host,
+        host: authority,
         timeoutMs: this.instances.startTimeoutMs,
         pollMs: this.instances.healthPollMs,
         tokenPath: LAUNCH_TOKEN_PATH,
