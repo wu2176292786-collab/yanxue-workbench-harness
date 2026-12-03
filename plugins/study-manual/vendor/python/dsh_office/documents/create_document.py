@@ -37,7 +37,7 @@ def configure_defaults(document: Any, spec: Any, docx: Any) -> dict[str, Any]:
         spec = {}
     if not isinstance(spec, dict):
         raise SkillError("invalid_defaults", "defaults must be an object.")
-    reject_unknown(spec, {"font", "east_asia_font", "font_size_pt", "heading_color"}, label="defaults")
+    reject_unknown(spec, {"font", "east_asia_font", "font_size_pt", "heading_color", "heading_east_asia_font"}, label="defaults")
     font = non_empty_text(spec.get("font", "Aptos"), label="defaults.font", maximum=100)
     east_asia = non_empty_text(spec.get("east_asia_font", "微软雅黑"), label="defaults.east_asia_font", maximum=100)
     size = finite_number(spec.get("font_size_pt", 11), label="defaults.font_size_pt", minimum=6, maximum=72)
@@ -45,6 +45,7 @@ def configure_defaults(document: Any, spec: Any, docx: Any) -> dict[str, Any]:
     # stock Word theme blue, and roomier body leading for a handbook students
     # write in. Both stay inside the same validated `defaults` object.
     heading_color = non_empty_text(spec.get("heading_color", "1F3A2E"), label="defaults.heading_color", maximum=6)
+    heading_east_asia = non_empty_text(spec.get("heading_east_asia_font", east_asia), label="defaults.heading_east_asia_font", maximum=100)
     if not all(character in "0123456789abcdefABCDEF" for character in heading_color):
         raise SkillError("invalid_heading_color", "defaults.heading_color must be a six-digit RGB hex value.")
     styles = [document.styles["Normal"]]
@@ -57,7 +58,7 @@ def configure_defaults(document: Any, spec: Any, docx: Any) -> dict[str, Any]:
         style.font.name = font
         style._element.get_or_add_rPr().rFonts.set(docx.oxml.ns.qn("w:eastAsia"), east_asia)
     document.styles["Normal"].font.size = docx.shared.Pt(size)
-    document.styles["Normal"].paragraph_format.line_spacing = 1.35
+    document.styles["Normal"].paragraph_format.line_spacing = 1.5
     document.styles["Normal"].paragraph_format.space_after = docx.shared.Pt(4)
     for style_name in ("Title", "Heading 1", "Heading 2", "Heading 3"):
         try:
@@ -65,6 +66,7 @@ def configure_defaults(document: Any, spec: Any, docx: Any) -> dict[str, Any]:
         except KeyError:
             continue
         style.font.color.rgb = docx.shared.RGBColor.from_string(heading_color.upper())
+        style._element.get_or_add_rPr().rFonts.set(docx.oxml.ns.qn("w:eastAsia"), heading_east_asia)
     return {"font": font, "east_asia_font": east_asia, "font_size_pt": size, "heading_color": heading_color}
 
 

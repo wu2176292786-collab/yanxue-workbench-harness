@@ -355,8 +355,64 @@ function liftMisnestedChapters(root: Record<string, unknown>, warnings: string[]
   warnings.push(`检测到 ${lifted.join('、')} 被错误嵌套在 intro.objectives 里，已自动提升为手册顶层章节；正确结构是 meta 与各章节平级。`)
 }
 
-/** 校验并归一化手册 JSON；失败抛出 ManualValidationError。 */
-export function validateManual(input: unknown): { manual: Manual; stats: ManualStats; warnings: string[] } {
+/**
+ * meta written inside `intro` or `intro.objectives` instead of at the top level:
+ * same nesting mistake as the chapters, but meta is the one mandatory object.
+ */
+function liftNestedMeta(root: Record<string, unknown>, warnings: string[]): void {
+  const existing = root.meta
+  if (existing !== null && typeof existing === 'object' && !Array.isArray(existing)) return
+  const intro = root.intro
+  if (intro === null || typeof intro !== 'object' || Array.isArray(intro)) return
+  const introRecord = intro as Record<string, unknown>
+  const objectives = introRecord.objectives
+  const objectivesRecord = objectives !== null && typeof objectives === 'object' && !Array.isArray(objectives)
+    ? objectives as Record<string, unknown> : undefined
+  const nested = introRecord.meta ?? objectivesRecord?.meta
+  if (nested === null || typeof nested !== 'object' || Array.isArray(nested)) return
+  root.meta = nested
+  if (introRecord.meta !== undefined) {
+    const introCopy = { ...introRecord }
+    delete introCopy.meta
+    root.intro = introCopy
+  }
+  if (objectivesRecord?.meta !== undefined) {
+    const objectivesCopy = { ...objectivesRecord }
+    delete objectivesCopy.meta
+    root.intro = { ...(root.intro as Record<string, unknown>), objectives: objectivesCopy }
+  }
+  warnings.push('检测到 meta 被错误嵌套在 intro 里，已自动提升为手册顶层字段；正确结构是 {"meta":{"title":"…"}} 与各章节平级。')
+}
+
+/**
+ * intro scalar/list fields (`overview`、`policyBasis`、`significance`、`background`)
+ * models write into `intro.objectives`; the schema reads them from `intro` itself,
+ * so without hoisting the content is silently dropped.
+ */
+function liftMisplacedIntroFields(root: Record<string, unknown>, warnings: string[]): void {
+  const intro = root.intro
+  if (intro === null || typeof intro !== 'object' || Array.isArray(intro)) return
+  const introRecord = intro as Record<string, unknown>
+  const objectives = introRecord.objectives
+  if (objectives === null || typeof objectives !== 'object' || Array.isArray(objectives)) return
+  const objectivesRecord = objectives as Record<string, unknown>
+  const lifted: string[] = []
+  const introCopy = { ...introRecord }
+  const objectivesCopy = { ...objectivesRecord }
+  for (const field of ['background', 'significance', 'overview', 'policyBasis']) {
+    if (introCopy[field] !== undefined) continue
+    if (objectivesCopy[field] === undefined) continue
+    introCopy[field] = objectivesCopy[field]
+    delete objectivesCopy[field]
+    lifted.push(field)
+  }
+  if (!lifted.length) return
+  root.intro = { ...introCopy, objectives: objectivesCopy }
+  warnings.push(`检测到 ${lifted.join('、')} 被错误写进 intro.objectives，已自动归位到 intro；正确结构是这些字段与 objectives 平级。`)
+}
+
+/** 校验并归一化手册 JSON；失败抛出 ManualValidationError。fallbackTitle 用于在 meta 完全缺失或 title 为空时合成最小 meta。 */
+export function validateManual(input: unknown, fallbackTitle?: string): { manual: Manual; stats: ManualStats; warnings: string[] } {
   // 模型偶尔会把对象再 JSON 字符串化一次；在这里解一层，比让它重写整份手册便宜。
   if (typeof input === 'string') {
     try { input = JSON.parse(input) } catch {
@@ -368,8 +424,26 @@ export function validateManual(input: unknown): { manual: Manual; stats: ManualS
   }
   const warnings: string[] = []
   const root: Record<string, unknown> = { ...(input as Record<string, unknown>) }
+  liftNestedMeta(root, warnings)
   liftLooseMeta(root, warnings)
   liftMisnestedChapters(root, warnings)
+  liftMisplacedIntroFields(root, warnings)
+  // meta 完全缺失或 title 为空时，用文件名兜底合成，比让模型重写整份手册便宜。
+  if (fallbackTitle) {
+    const metaValue = root.meta
+    if (metaValue === null || typeof metaValue !== 'object' || Array.isArray(metaValue)) {
+      if (metaValue === undefined) {
+        root.meta = { title: fallbackTitle }
+        warnings.push(`meta 完全缺失，已用文件名合成最小 meta {"title":"${fallbackTitle}"}；正确结构要求 manual.meta 为必需对象。`)
+      }
+    } else {
+      const metaRecord = metaValue as Record<string, unknown>
+      if (typeof metaRecord.title !== 'string' || !metaRecord.title.trim()) {
+        metaRecord.title = fallbackTitle
+        warnings.push(`meta.title 为空，已用文件名兜底为 "${fallbackTitle}"；正确写法是在 meta 里写非空 title。`)
+      }
+    }
+  }
   const knownTop = new Set<string>(['meta', ...CHAPTERS])
   const unknownTop = Object.keys(root).filter(key => !knownTop.has(key))
   if (unknownTop.length) warnings.push(`忽略了未知顶层字段：${unknownTop.join('、')}；手册顶层只认 meta 与 ${CHAPTERS.join('、')}。`)

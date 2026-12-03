@@ -20,13 +20,13 @@ export type Block =
 
 export interface OfficeSpec {
   properties: Record<string, string>
-  defaults: { font: string; east_asia_font: string; font_size_pt: number; heading_color: string }
+  defaults: { font: string; east_asia_font: string; font_size_pt: number; heading_color: string; heading_east_asia_font?: string }
   page: { orientation: 'portrait'; margins_cm: { top: number; right: number; bottom: number; left: number } }
   page_numbers: boolean
   blocks: Block[]
 }
 
-export const FONT = { latin: 'Aptos', eastAsia: 'PingFang SC', headingColor: '1F3A2E' }
+export const FONT = { latin: 'Times New Roman', eastAsia: '宋体', headingEastAsia: '黑体', headingColor: '1F3A2E' }
 
 const CHAPTER_TITLES: Record<string, string> = {
   cover: '封面',
@@ -261,7 +261,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
       ...(manual.meta.theme ? { subject: manual.meta.theme } : {}),
       keywords: '研学手册,研学实践,课程手册',
     },
-    defaults: { font: FONT.latin, east_asia_font: options.eastAsiaFont?.trim() || FONT.eastAsia, font_size_pt: 10.5, heading_color: FONT.headingColor },
+    defaults: { font: FONT.latin, east_asia_font: options.eastAsiaFont?.trim() || FONT.eastAsia, font_size_pt: 12, heading_color: FONT.headingColor, heading_east_asia_font: FONT.headingEastAsia },
     page: { orientation: 'portrait', margins_cm: { top: 2.2, right: 2.0, bottom: 2.2, left: 2.2 } },
     page_numbers: true,
     blocks,
