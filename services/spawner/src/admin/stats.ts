@@ -27,16 +27,23 @@ import { RedisClient } from "../../../image-quota/src/redis.ts";
 import { shanghaiDayKey } from "../../../image-quota/src/day.ts";
 
 export interface UserUsageRow {
-  /** 当日花费（人民币）；null = 数据源不可用。 */
+  /** 当日上游成本（人民币）；null = 数据源不可用。 */
   todaySpendCny: number | null;
   /** 当日文本 token 总量；null = 不可用。 */
   todayTokens: number | null;
   /** 当日生图张数；null = 不可用。 */
   todayImages: number | null;
-  /** 累计花费（人民币）；null = 不可用。 */
+  /** 累计上游成本（人民币）；null = 不可用。 */
   totalSpendCny: number | null;
   totalTokens: number | null;
   totalImages: number | null;
+  /** 当日用户价（积分）——仅积分账本口径提供。 */
+  todayPriceCredits?: number | null;
+  /** 累计用户价（积分）。 */
+  totalPriceCredits?: number | null;
+  /** 当日消费事件数。 */
+  todayEvents?: number | null;
+  totalEvents?: number | null;
 }
 
 export interface UsageStatsReader {
@@ -295,4 +302,115 @@ export class GatewayUsageStatsReader implements UsageStatsReader {
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+function round6(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+export interface LedgerUsageResult {
+  rows: Map<string, UserUsageRow>;
+  totals: UserUsageRow;
+}
+
+/**
+ * 用量面板的权威口径：直接读积分账本（credit_ledger）。
+ *
+ * 为什么不再按 LiteLLM 的 api_key 现算归属：密钥每次实例启动都会轮换，
+ * LiteLLM 的历史 SpendLogs 仍指向已删除的旧 token，而 instances 只保留
+ * 当前 token、user_key_hashes 也只保留签发时那一条 —— 轮换后昨天的消费
+ * 就谁都归不上，面板显示 ¥0.00，与积分账本（记账那一刻已落 user_id）矛盾。
+ * 积分账本就是按用户、按自然日固化的事实，因此面板与「积分与定价」同源；
+ * 模型网关原始账本只在页面标注里作为「含技术测试流量」的旁证。
+ *
+ * 失败（表不存在/连接失败）返回 null，页面显示「不可用」，绝不冒充 0。
+ */
+export async function readLedgerUsage(
+  pool: PgPool,
+  options: { day: string },
+): Promise<LedgerUsageResult | null> {
+  const day = options.day;
+  try {
+    const { rows } = await pool.query<{
+      user_id: string;
+      today_price: string;
+      today_cost: string;
+      today_tokens: string;
+      today_images: string;
+      today_events: string;
+      total_price: string;
+      total_cost: string;
+      total_tokens: string;
+      total_images: string;
+      total_events: string;
+    }>(
+      `SELECT user_id,
+              coalesce(sum(price_credits) FILTER (WHERE kind = 'consume' AND day = $1), 0)::text AS today_price,
+              coalesce(sum(cost_cny) FILTER (WHERE kind = 'consume' AND day = $1), 0)::text AS today_cost,
+              coalesce(sum(coalesce(input_tokens,0) + coalesce(output_tokens,0))
+                       FILTER (WHERE kind = 'consume' AND day = $1), 0)::text AS today_tokens,
+              coalesce(sum(coalesce(image_count,0))
+                       FILTER (WHERE kind = 'consume' AND day = $1), 0)::text AS today_images,
+              count(*) FILTER (WHERE kind = 'consume' AND day = $1)::text AS today_events,
+              coalesce(sum(price_credits) FILTER (WHERE kind = 'consume'), 0)::text AS total_price,
+              coalesce(sum(cost_cny) FILTER (WHERE kind = 'consume'), 0)::text AS total_cost,
+              coalesce(sum(coalesce(input_tokens,0) + coalesce(output_tokens,0))
+                       FILTER (WHERE kind = 'consume'), 0)::text AS total_tokens,
+              coalesce(sum(coalesce(image_count,0)) FILTER (WHERE kind = 'consume'), 0)::text AS total_images,
+              count(*) FILTER (WHERE kind = 'consume')::text AS total_events
+         FROM credit_ledger
+        GROUP BY user_id`,
+      [day],
+    );
+    const map = new Map<string, UserUsageRow>();
+    const totals: UserUsageRow = {
+      todaySpendCny: 0,
+      todayTokens: 0,
+      todayImages: 0,
+      totalSpendCny: 0,
+      totalTokens: 0,
+      totalImages: 0,
+      todayPriceCredits: 0,
+      totalPriceCredits: 0,
+      todayEvents: 0,
+      totalEvents: 0,
+    };
+    for (const row of rows) {
+      const todaySpend = round6(Number(row.today_cost));
+      const todayTokens = Number(row.today_tokens);
+      const todayImages = Number(row.today_images);
+      const totalSpend = round6(Number(row.total_cost));
+      const totalTokens = Number(row.total_tokens);
+      const totalImages = Number(row.total_images);
+      const todayPrice = round6(Number(row.today_price));
+      const totalPrice = round6(Number(row.total_price));
+      const todayEvents = Number(row.today_events);
+      const totalEvents = Number(row.total_events);
+      map.set(row.user_id, {
+        todaySpendCny: todaySpend,
+        todayTokens,
+        todayImages,
+        totalSpendCny: totalSpend,
+        totalTokens,
+        totalImages,
+        todayPriceCredits: todayPrice,
+        totalPriceCredits: totalPrice,
+        todayEvents,
+        totalEvents,
+      });
+      totals.todaySpendCny = round6((totals.todaySpendCny ?? 0) + todaySpend);
+      totals.todayTokens = (totals.todayTokens ?? 0) + todayTokens;
+      totals.todayImages = (totals.todayImages ?? 0) + todayImages;
+      totals.totalSpendCny = round6((totals.totalSpendCny ?? 0) + totalSpend);
+      totals.totalTokens = (totals.totalTokens ?? 0) + totalTokens;
+      totals.totalImages = (totals.totalImages ?? 0) + totalImages;
+      totals.todayPriceCredits = round6((totals.todayPriceCredits ?? 0) + todayPrice);
+      totals.totalPriceCredits = round6((totals.totalPriceCredits ?? 0) + totalPrice);
+      totals.todayEvents = (totals.todayEvents ?? 0) + todayEvents;
+      totals.totalEvents = (totals.totalEvents ?? 0) + totalEvents;
+    }
+    return { rows: map, totals };
+  } catch {
+    return null;
+  }
 }

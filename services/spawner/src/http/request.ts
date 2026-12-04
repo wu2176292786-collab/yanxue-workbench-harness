@@ -129,3 +129,10 @@ export const HTML_CSP =
  */
 export const ACCOUNT_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/**
+ * 管理台专用 CSP：复制邀请语句、二次确认、定价预览需要一小段内联脚本，
+ * 因此与账号页同样只放开内联脚本和同源连接（无外部源、无 eval）。
+ */
+export const ADMIN_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";

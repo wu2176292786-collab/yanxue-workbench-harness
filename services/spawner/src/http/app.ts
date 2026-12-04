@@ -54,6 +54,7 @@ import {
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
   ACCOUNT_CSP,
+  ADMIN_CSP,
   applySecurityHeaders,
   assertSameOrigin,
   HTML_CSP,
@@ -114,6 +115,10 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const auth = deps.auth ?? new AuthService(pool, config);
   const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
   const routes = new Map<string, Handler>();
+  /** 邀请语句里给老师打开的注册地址；未配置公网域名时不硬编码。 */
+  const registerUrl = config.publicBaseUrl
+    ? `${config.publicBaseUrl.replace(/\/+$/, "")}/register`
+    : null;
 
   function route(method: string, path: string, handler: Handler): void {
     routes.set(`${method} ${path}`, handler);
@@ -182,7 +187,13 @@ export function createApp(deps: AppDeps): SpawnerApp {
   }
 
   function sendAdminHtml(res: ServerResponse, status: number, html: string, extra: Record<string, string> = {}): void {
-    sendHtml(res, status, html, { "cache-control": "no-store", ...extra });
+    // 管理台的内联脚本（复制邀请语句 / 二次确认 / 定价预览）需要放宽的 CSP；
+    // 与账号页一致，只允许内联脚本与同源连接，仍无外部源、无 eval。
+    sendHtml(res, status, html, {
+      "cache-control": "no-store",
+      "content-security-policy": ADMIN_CSP,
+      ...extra,
+    });
   }
 
   async function adminUser(req: IncomingMessage): Promise<SessionUser> {
@@ -397,11 +408,15 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return redirect(res, `/register?error=${encodeURIComponent(code)}`);
     }
     try {
+      const password = form.get("password") ?? "";
+      if ((form.get("passwordConfirm") ?? "") !== password) {
+        return redirect(res, `/register?error=${encodeURIComponent("password_mismatch")}`);
+      }
       const session = await auth.register(
         {
           inviteCode: form.get("inviteCode") ?? "",
           username: form.get("username") ?? "",
-          password: form.get("password") ?? "",
+          password: password,
           displayName: form.get("displayName") ?? undefined,
         },
         requestContext(req, config),
@@ -584,7 +599,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
       const service = requireAdmin();
       const invites = await service.listInvites(200);
       const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
-      sendAdminHtml(res, 200, renderAdminInvitesPage({ invites, flash }));
+      sendAdminHtml(res, 200, renderAdminInvitesPage({ invites, flash, registerUrl }));
       return true;
     }
 
@@ -606,7 +621,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
           requestContext(req, config).ip,
         );
         const invites = await service.listInvites(200);
-        sendAdminHtml(res, 200, renderAdminInvitesPage({ invites, invite, flash: adminFlash("invite") }));
+        sendAdminHtml(res, 200, renderAdminInvitesPage({ invites, invite, flash: adminFlash("invite"), registerUrl }));
       } catch (error) {
         const code = isAppError(error) ? error.code : "internal_error";
         redirect(res, `/admin/invites?error=${encodeURIComponent(code)}`);
@@ -662,11 +677,18 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (path === "/admin/usage" && method === "GET") {
       await adminUser(req);
       const service = requireAdmin();
-      const dashboard = await service.usageDashboard(500);
+      // 只接受 YYYY-MM-DD；非法值回落到今天，不把任意字符串带进 SQL。
+      const requestedDay = url.searchParams.get("day") ?? "";
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) ? requestedDay : undefined;
+      const [dashboard, creditSettings] = await Promise.all([
+        service.usageDashboard(500, day),
+        credits ? credits.settings() : Promise.resolve(null),
+      ]);
       const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
       sendAdminHtml(res, 200, renderAdminUsagePage({
         rows: dashboard.rows,
         totals: dashboard.totals,
+        cnyPerCredit: creditSettings?.cnyPerCredit ?? null,
         litellmUiUrl: config.usage.litellmUiUrl || null,
         flash,
       }));
@@ -677,11 +699,16 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (path === "/admin/models" && method === "GET") {
       await adminUser(req);
       const service = requirePlatform();
-      const models = await service.listModels(true);
+      const [models, summary] = await Promise.all([
+        service.listModels(true),
+        // 发布确认要说清会重启多少个在线工作台；读不到就显示通用文案。
+        admin ? admin.summary().catch(() => null) : Promise.resolve(null),
+      ]);
       sendAdminHtml(res, 200, renderAdminModelsPage({
         models,
         builtinText: service.builtinText(),
         builtinImage: service.builtinImage(),
+        liveInstances: summary?.liveInstances ?? null,
         flash: adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error")),
       }));
       return true;

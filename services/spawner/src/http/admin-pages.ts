@@ -26,6 +26,13 @@ import type {
   RedemptionView,
 } from "../credits/service.ts";
 import { escapeHtml } from "./pages.ts";
+import {
+  instanceStatusLabel,
+  ledgerKindLabel,
+  ledgerSourceLabel,
+  SYNC_STATUS_LABELS,
+  USER_STATUS_LABELS,
+} from "./labels.ts";
 
 /** 与 study-material-design `[data-study-shell]` 对齐的关键 token。 */
 const GLASS_CSS = `
@@ -107,6 +114,13 @@ const GLASS_CSS = `
     border:1px solid rgba(143,180,232,.35); word-break:break-all;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:15px; font-weight:700;
   }
+  .invite-sentence {
+    margin-top:6px; padding:12px 14px; border-radius:12px; background:rgba(255,255,255,.6);
+    border:1px solid var(--st-glass-border); font-size:13.5px; line-height:1.7; color:var(--st-text);
+    word-break:break-all;
+  }
+  details summary { cursor:pointer; color:var(--st-sub); font-size:13px; }
+  details[open] > summary { margin-bottom:8px; }
   .flash { margin:0 0 16px; padding:11px 14px; border-radius:12px; font-size:13.5px; }
   .flash.ok { background:var(--st-green-soft); color:var(--st-green); border:1px solid #bfe6cd; }
   .flash.err { background:var(--st-red-soft); color:var(--st-red); border:1px solid #f3c4b8; }
@@ -146,7 +160,116 @@ const GLASS_CSS = `
 
 export type AdminTab = "users" | "invites" | "instances" | "usage" | "credits" | "models" | "plugins" | "none";
 
-function layout(title: string, body: string, tab: AdminTab = "none"): string {
+/**
+ * 管理台的少量内联交互（复制邀请语句、危险动作确认、列表筛选、改价预览）。
+ * 都是纯静态字符串，不含任何用户输入插值；CSP 由 ADMIN_CSP 放行内联脚本。
+ */
+const ADMIN_SCRIPT = `<script>
+(function () {
+  function copyText(text, button) {
+    function done() {
+      if (!button) return;
+      var old = button.textContent;
+      button.textContent = "已复制";
+      setTimeout(function () { button.textContent = old; }, 1600);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallback(text, done); });
+    } else {
+      fallback(text, done);
+    }
+  }
+  function fallback(text, done) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    try { document.execCommand("copy"); done(); } catch (e) { /* 让用户手动选择 */ }
+    document.body.removeChild(area);
+  }
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    var copy = target.closest("[data-copy-target]");
+    if (copy) {
+      var id = copy.getAttribute("data-copy-target");
+      var source = id ? document.getElementById(id) : null;
+      if (source) {
+        event.preventDefault();
+        copyText(source.textContent || source.value || "", copy);
+      }
+      return;
+    }
+    var filter = target.closest("[data-invite-filter]");
+    if (filter) {
+      event.preventDefault();
+      var state = filter.getAttribute("data-invite-filter") || "all";
+      document.querySelectorAll("[data-invite-row]").forEach(function (row) {
+        row.hidden = state !== "all" && row.getAttribute("data-state") !== state;
+      });
+      document.querySelectorAll("[data-invite-filter]").forEach(function (button) {
+        button.classList.toggle("primary", button === filter);
+      });
+    }
+  });
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    var message = form.getAttribute("data-confirm");
+    if (message && !window.confirm(message)) event.preventDefault();
+  });
+  /* 必填项折叠在 <details> 里时，浏览器无法把焦点移到错误的字段；
+     收到 invalid 事件先把所在的折叠区展开，避免「点了保存没反应」。 */
+  document.addEventListener("invalid", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    var details = target.closest("details");
+    if (details) details.open = true;
+  }, true);
+
+  /* 改价预览：成本输入变化时，用当前的「1 积分 = ¥」与加价倍率算出用户要付多少。 */
+  function trimMoney(value) {
+    return String(value).replace(/\\.00$/, "");
+  }
+  function refreshPricing() {
+    var cnyPerCredit = Number((document.getElementById("cnyPerCredit") || {}).value || 0);
+    var markup = Number((document.getElementById("textMarkup") || {}).value || 0);
+    document.querySelectorAll("[data-price-row]").forEach(function (row) {
+      var costIn = Number((row.querySelector("[data-cost-input]") || {}).value || 0);
+      var costOut = Number((row.querySelector("[data-cost-output]") || {}).value || 0);
+      var inCell = row.querySelector("[data-preview-input]");
+      var outCell = row.querySelector("[data-preview-output]");
+      if (inCell && cnyPerCredit > 0) inCell.textContent = trimMoney((costIn * markup / cnyPerCredit).toFixed(2));
+      if (outCell && cnyPerCredit > 0) outCell.textContent = trimMoney((costOut * markup / cnyPerCredit).toFixed(2));
+    });
+    document.querySelectorAll("[data-image-row]").forEach(function (row) {
+      var credits = Number((row.querySelector("[data-image-credits]") || {}).value || 0);
+      var cost = Number((row.querySelector("[data-image-cost]") || {}).value || 0);
+      var userYuan = row.querySelector("[data-image-user-yuan]");
+      var costYuan = row.querySelector("[data-image-cost-yuan]");
+      if (userYuan && cnyPerCredit > 0) userYuan.textContent = "¥" + (credits * cnyPerCredit).toFixed(2);
+      if (costYuan) costYuan.textContent = "¥" + cost.toFixed(4).replace(/0+$/, "").replace(/\\.$/, "");
+    });
+  }
+  document.addEventListener("input", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.matches("[data-cost-input],[data-cost-output],[data-image-credits],[data-image-cost],#cnyPerCredit,#textMarkup")) refreshPricing();
+  });
+  refreshPricing();
+})();
+</script>`;
+
+function layout(
+  title: string,
+  body: string,
+  tab: AdminTab = "none",
+  section = "管理台",
+  chrome: "admin" | "account" = "admin",
+): string {
   const tabs: Array<[AdminTab, string, string]> = [
     ["users", "用户", "/admin"],
     ["invites", "邀请码", "/admin/invites"],
@@ -171,16 +294,17 @@ function layout(title: string, body: string, tab: AdminTab = "none"): string {
 <body>
 <div class="wrap">
   <header class="top">
-    <div class="brand"><b>研学实践宝</b><span>管理台</span></div>
+    <div class="brand"><b>研学实践宝</b>${section ? `<span>${escapeHtml(section)}</span>` : ""}</div>
     <div class="who">
-      <span>管理员</span>
-      <a href="/">返回账号页</a>
+      <span>${chrome === "admin" ? "管理员" : "我的账号"}</span>
+      <a href="/">${chrome === "admin" ? "返回账号页" : "返回我的账号"}</a>
       <form class="inline" method="post" action="/logout"><button class="small" type="submit">退出登录</button></form>
     </div>
   </header>
   ${nav}
   ${body}
 </div>
+${ADMIN_SCRIPT}
 </body>
 </html>`;
 }
@@ -229,9 +353,9 @@ function usageCell(view: AdminUserView): string {
 }
 
 function instanceCell(view: AdminUserView): string {
-  if (!view.instanceStatus) return `<span class="muted">未创建</span>`;
+  if (!view.instanceStatus) return `<span class="muted">未创建工作台</span>`;
   const running = view.instanceStatus === "ready" || view.instanceStatus === "idle";
-  return `<span class="pill ${running ? "ok" : "off"}">${escapeHtml(view.instanceStatus)}</span>`;
+  return `<span class="pill ${running ? "ok" : "off"}" title="${escapeHtml(view.instanceStatus)}">${escapeHtml(instanceStatusLabel(view.instanceStatus))}</span>`;
 }
 
 function userRows(users: AdminUserView[]): string {
@@ -241,15 +365,16 @@ function userRows(users: AdminUserView[]): string {
       const actions = isAdmin
         ? `<span class="muted">管理员账号</span>`
         : `<div class="row-actions">
-             <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/${view.status === "active" ? "disable" : "enable"}">
-               <button class="small" type="submit">${view.status === "active" ? "停用" : "恢复"}</button>
+             <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/${view.status === "active" ? "disable" : "enable"}"
+                   data-confirm="${view.status === "active" ? "停用后该账号会立即被踢下线，工作台也会停止（数据保留）。确定停用？" : "恢复后该账号可以重新登录。确定恢复？"}">
+               <button class="small" type="submit">${view.status === "active" ? "停用账号" : "恢复账号"}</button>
              </form>
              <a href="/admin/users/${encodeURIComponent(view.id)}/delete"><button class="small danger" type="button">删除数据</button></a>
            </div>`;
       return `<tr>
         <td><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "未填写称呼")}</span></td>
-        <td><span class="pill ${isAdmin ? "warn" : "off"}">${isAdmin ? "管理员" : "用户"}</span><span class="sub">${escapeHtml(view.tenantId ?? "—")}</span></td>
-        <td><span class="pill ${view.status === "active" ? "ok" : "off"}">${view.status === "active" ? "启用" : "已停用"}</span></td>
+        <td><span class="pill ${isAdmin ? "warn" : "off"}">${isAdmin ? "管理员" : "用户"}</span></td>
+        <td><span class="pill ${view.status === "active" ? "ok" : "off"}">${escapeHtml(USER_STATUS_LABELS[view.status] ?? view.status)}</span></td>
         <td>${instanceCell(view)}</td>
         <td>${usageCell(view)}</td>
         <td><span class="sub t-time">注册 ${fmtTime(view.createdAt)}<br>最近登录 ${fmtTime(view.lastLoginAt)}</span></td>
@@ -311,15 +436,16 @@ function inviteRows(invites: AdminInviteView[]): string {
   return invites
     .map((view) => {
       const revoke = view.state === "active"
-        ? `<form class="inline" method="post" action="/admin/invites/${encodeURIComponent(view.id)}/revoke">
+        ? `<form class="inline" method="post" action="/admin/invites/${encodeURIComponent(view.id)}/revoke"
+               data-confirm="撤销后，这个码还没用掉的名额会立即作废；已经注册的老师不受影响。确定撤销？">
              <button class="small danger" type="submit">撤销</button>
            </form>`
         : `<span class="muted">—</span>`;
-      return `<tr>
-        <td><span class="uname">尾号 ${escapeHtml(view.codeHint)}</span><span class="sub">${escapeHtml(view.note ?? "无备注")}</span></td>
+      return `<tr data-invite-row data-state="${view.state}">
+        <td><span class="uname">${escapeHtml(view.note ?? "无备注")} · 末 4 位 ${escapeHtml(view.codeHint)}</span><span class="sub">${view.usedByUsername ? `最近使用：${escapeHtml(view.usedByUsername)}` : "尚未使用"}</span></td>
         <td><span class="num">${view.usedCount} / ${view.maxUses}</span></td>
         <td>${inviteStatePill(view)}</td>
-        <td><span class="sub">${view.usedByUsername ? `最近使用：${escapeHtml(view.usedByUsername)}` : "尚未使用"}</span></td>
+        <td><span class="sub">可注册 ${Math.max(0, view.maxUses - view.usedCount)} 人</span></td>
         <td><span class="sub t-time">创建 ${fmtTime(view.createdAt)}<br>到期 ${fmtTime(view.expiresAt)}</span></td>
         <td style="text-align:right">${revoke}</td>
       </tr>`;
@@ -330,37 +456,57 @@ function inviteRows(invites: AdminInviteView[]): string {
 export interface AdminInvitesPageOptions {
   invites: AdminInviteView[];
   invite?: CreatedInvite | null;
+  /** 注册地址（例如 https://app.anxinban.art:9500/register），用于生成邀请语句。 */
+  registerUrl?: string | null;
   flash?: { kind: "ok" | "err"; text: string } | null;
 }
 
 export function renderAdminInvitesPage(options: AdminInvitesPageOptions): string {
+  const registerUrl = options.registerUrl ?? "";
+  const inviteSentence = options.invite
+    ? `你好，请用浏览器打开 ${registerUrl || "注册页"} ，邀请码 ${options.invite.code}，填写用户名和密码即可。注册后点「创建工作台」。`
+    : "";
+  const shown = options.invites.slice(0, 30);
   return layout(
     "邀请码",
     `<h1>邀请码</h1>
-     <p class="muted">邀请码只在生成后显示一次，请立刻记录。撤销立即生效，已用掉的名额不受影响。</p>
+     <p class="muted">邀请码只在生成后显示一次：现在复制发给老师，离开这页就看不到了。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
          <h2>生成邀请码</h2>
-         <p class="muted">留空备注不会写入审计。</p>
+         <p class="muted">一句话发给老师即可；备注只给自己看，留空不会写入审计。</p>
          <form method="post" action="/admin/invites">
-           <label for="note">备注（仅自己看，可不填）</label>
+           <label for="note">备注（例如「王老师」「12 月自然探索营」）</label>
            <input id="note" name="note" maxlength="120" autocomplete="off">
-           <label for="maxUses">可用次数</label>
+           <label for="maxUses">可注册人数（每人只能注册一次）</label>
            <input id="maxUses" name="maxUses" type="number" min="1" max="50" value="1">
            <label for="expiresDays">有效期（天）</label>
            <input id="expiresDays" name="expiresDays" type="number" min="1" max="365" value="7">
            <button class="primary" type="submit" style="margin-top:16px;width:100%">生成</button>
          </form>
-         ${options.invite ? `<div class="invite-code">${escapeHtml(options.invite.code)}</div>
-           <p class="muted" style="margin-top:8px">可用 ${options.invite.maxUses} 次 · 到期 ${options.invite.expiresAt ? fmtTime(options.invite.expiresAt) : "不限"}</p>` : ""}
+         ${options.invite ? `<div class="invite-code" id="invite-code">${escapeHtml(options.invite.code)}</div>
+           <p class="muted" style="margin-top:8px">可让 ${options.invite.maxUses} 位老师注册 · 到期 ${options.invite.expiresAt ? fmtTime(options.invite.expiresAt) : "不限"}</p>
+           <p class="sub" style="margin-top:10px">复制下面这段话发给老师：</p>
+           <div class="invite-sentence" id="invite-sentence">${escapeHtml(inviteSentence)}</div>
+           <div class="row-actions" style="justify-content:flex-start;margin-top:8px">
+             <button class="small primary" type="button" data-copy-target="invite-sentence">复制邀请语句</button>
+             <button class="small" type="button" data-copy-target="invite-code">只复制邀请码</button>
+           </div>` : ""}
        </section>
        <section class="glass card">
-         <h2>邀请码列表</h2>
+         <h2>邀请码列表（最近 ${shown.length} 个）</h2>
+         <div class="row-actions" style="justify-content:flex-start;margin-bottom:8px">
+           <button class="small primary" type="button" data-invite-filter="all">全部</button>
+           <button class="small" type="button" data-invite-filter="active">可使用</button>
+           <button class="small" type="button" data-invite-filter="exhausted">已用完</button>
+           <button class="small" type="button" data-invite-filter="expired">已过期</button>
+           <button class="small" type="button" data-invite-filter="revoked">已撤销</button>
+         </div>
          <div class="table-scroll">
          <table>
-           <thead><tr><th>邀请码</th><th>已用/次数</th><th>状态</th><th>使用</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
-           <tbody>${inviteRows(options.invites)}</tbody>
+           <thead><tr><th>备注 · 末 4 位</th><th>已用 / 人数</th><th>状态</th><th>剩余名额</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+           <tbody>${inviteRows(shown)}</tbody>
          </table>
          </div>
        </section>
@@ -378,19 +524,20 @@ function instanceRows(instances: AdminInstanceView[]): string {
   return instances
     .map((view) => {
       const who = view.prewarm
-        ? `<span class="pill mock">预热池</span>`
+        ? `<span class="pill mock">平台备用实例</span>`
         : `<span class="uname">${escapeHtml(view.username ?? "未知用户")}</span><span class="sub">${escapeHtml(view.tenantId ?? "")}</span>`;
       const running = view.status === "ready" || view.status === "idle";
       return `<tr>
         <td>${who}</td>
-        <td><span class="pill ${running ? "ok" : "off"}">${escapeHtml(view.status)}</span><span class="sub">${escapeHtml(view.host ?? "")}</span></td>
+        <td><span class="pill ${running ? "ok" : "off"}" title="${escapeHtml(view.status)}">${escapeHtml(instanceStatusLabel(view.status))}</span><span class="sub">${escapeHtml(view.host ?? "")}</span></td>
         <td><span class="sub t-time">${fmtTime(view.createdAt)}</span></td>
         <td><span class="num">${fmtIdle(view.idleMs)}</span>${view.activeConnections > 0 ? `<span class="sub">${view.activeConnections} 个活跃连接</span>` : ""}</td>
         <td><span class="num">${fmtBytes(view.memoryBytes)}</span></td>
         <td><span class="sub">${escapeHtml(view.id)}</span></td>
         <td style="text-align:right">
-          <form class="inline" method="post" action="/admin/instances/${encodeURIComponent(view.id)}/reclaim">
-            <button class="small danger" type="submit">${view.prewarm ? "销毁" : "强制回收"}</button>
+          <form class="inline" method="post" action="/admin/instances/${encodeURIComponent(view.id)}/reclaim"
+                data-confirm="${view.prewarm ? "移除这个平台备用实例后系统会自动补回来。确定移除？" : "立即停止这个工作台（文件和数据保留，下次访问自动重启）。确定停止？"}">
+            <button class="small danger" type="submit">${view.prewarm ? "移除备用实例" : "立即停止（数据保留）"}</button>
           </form>
         </td>
       </tr>`;
@@ -405,7 +552,7 @@ export function renderAdminInstancesPage(options: {
   return layout(
     "实例监控",
     `<h1>实例监控</h1>
-     <p class="muted">运行中的工作台实例。强制回收立即停止实例并释放内存，用户数据保留——下次访问自动重启。预热池实例销毁后自动补齐。</p>
+     <p class="muted">运行中的工作台实例。「立即停止（数据保留）」会释放内存，老师下次访问会自动重启，文件不丢；平台备用实例移除后会自动补回来。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <section class="glass card">
        <h2>运行中的实例（${options.instances.length}）</h2>
@@ -423,9 +570,10 @@ export function renderAdminInstancesPage(options: {
 // ── 用量面板 ────────────────────────────────────────────────────
 
 function usageStat(row: UserUsageRow | null, key: keyof UserUsageRow, mock: boolean): string {
-  if (!row || row[key] === null) return `<span class="pill warn">不可用</span>`;
-  const value = row[key]!;
-  if (key === "todaySpendCny" || key === "totalSpendCny") return fmtCny(value, mock);
+  if (!row || row[key] === null || row[key] === undefined) return `<span class="pill warn">不可用</span>`;
+  const value = row[key]! as number;
+  if (key.endsWith("SpendCny")) return fmtCny(value, mock);
+  if (key.endsWith("Credits")) return `<span class="num">${fmtCredits(value)}</span>`;
   return fmtInt(value);
 }
 
@@ -433,12 +581,12 @@ function usageRows(rows: AdminUserView[], mock: boolean): string {
   return rows
     .map((view) => `<tr>
       <td><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "")}</span></td>
+      <td>${usageStat(view.stats, "todayPriceCredits", mock)}</td>
       <td>${usageStat(view.stats, "todaySpendCny", mock)}</td>
+      <td>${usageStat(view.stats, "todayEvents", mock)}</td>
       <td>${usageStat(view.stats, "todayTokens", mock)}</td>
       <td>${usageStat(view.stats, "todayImages", mock)}</td>
-      <td>${usageStat(view.stats, "totalSpendCny", mock)}</td>
-      <td>${usageStat(view.stats, "totalTokens", mock)}</td>
-      <td>${usageStat(view.stats, "totalImages", mock)}</td>
+      <td>${usageStat(view.stats, "totalPriceCredits", mock)}</td>
     </tr>`)
     .join("");
 }
@@ -446,42 +594,68 @@ function usageRows(rows: AdminUserView[], mock: boolean): string {
 export function renderAdminUsagePage(options: {
   rows: AdminUserView[];
   totals: UsageTotals;
+  /** 1 积分折合人民币，用于把「今日消耗积分」换算成老板能读的钱。 */
+  cnyPerCredit?: number | null;
   /** LiteLLM 原生 Dashboard 的地址（管理员会话门后）；空则不展示入口。 */
   litellmUiUrl?: string | null;
   flash?: { kind: "ok" | "err"; text: string } | null;
 }): string {
   const totals = options.totals;
   const mock = totals.mock;
+  const day = totals.day;
+  const cnyPerCredit = options.cnyPerCredit ?? null;
+  const approxYuan = totals.todayPriceCredits === null || cnyPerCredit === null
+    ? null
+    : totals.todayPriceCredits * cnyPerCredit;
+  const sourceNote = totals.source === "ledger"
+    ? `<p class="muted">本页与「积分与定价」同源：每次文本对话 / 生图记账时就写下了用户和自然日，不依赖会轮换的网关密钥。模型网关后台可能还包含技术测试流量，只作为原始旁证。</p>`
+    : totals.source === "unavailable"
+      ? `<p class="muted">积分账本暂时读不到（连接失败或尚未迁移）。这不是「今天没花钱」，请稍后刷新或查看「积分与定价」。</p>`
+      : `<p class="muted">当前按模型网关账本统计；密钥轮换后历史归属可能不完整，建议启用积分账本口径。</p>`;
   const partialNote = totals.partial
     ? `<p class="muted">标记「不可用」的列是该数据源读不到（未配置或连接失败），不是 0；汇总是可用部分的如实相加。</p>`
     : "";
   const mockNote = mock
     ? `<p class="muted">当前是 mock 网关模式，数字为按账号派生的确定性示例值（标「示例」），不是真实账单。</p>`
     : "";
-  const uiLink = options.litellmUiUrl
-    ? `<p><a href="${escapeHtml(options.litellmUiUrl)}" target="_blank" rel="noopener noreferrer"><button class="small" type="button">打开模型网关 Dashboard ↗</button></a>
-       <span class="muted" style="margin-left:10px">模型接入、密钥、消耗曲线与延迟（需管理员登录，另有一次模型网关自身登录）。</span></p>`
+  // LiteLLM 根地址会落到英文 Swagger；真正的后台在 /ui/。
+  const uiUrl = options.litellmUiUrl
+    ? options.litellmUiUrl.replace(/\/+$/, "") + "/ui/"
+    : null;
+  const uiLink = uiUrl
+    ? `<p><a href="${escapeHtml(uiUrl)}" target="_blank" rel="noopener noreferrer"><button class="small" type="button">查看模型网关后台（英文技术后台）↗</button></a>
+       <span class="muted" style="margin-left:10px">里面的 $ 是美元，统计口径与本页不同；今天的中文口径以上面这排数字为准。</span></p>`
     : "";
+  const dayLinks = totals.days
+    .map((d) => `<a class="day-chip${d === day ? " on" : ""}" href="/admin/usage?day=${encodeURIComponent(d)}">${d === day ? "所选" : ""}${d.slice(5)}</a>`)
+    .join("");
+  const card = (label: string, value: string, hint = "") =>
+    `<div class="stat glass"><span class="muted">${label}</span><b>${value}</b>${hint ? `<span class="sub">${hint}</span>` : ""}</div>`;
   return layout(
     "用量面板",
     `<h1>用量面板</h1>
-     <p class="muted">文本 token 来自 LiteLLM 账本，生图张数来自生图配额计数；当日按北京时间自然日切分。花费按固定汇率折算人民币。</p>
+     <p class="muted">今天谁花了多少：按老师的积分消耗统计，和「积分与定价」「我的积分」是同一本账。自然日按北京时间切分。</p>
+     ${sourceNote}
      ${uiLink}
      ${mockNote}${partialNote}
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     <div class="row-actions" style="justify-content:flex-start;margin:6px 0 12px" aria-label="选择日期">
+       <span class="muted" style="align-self:center">查看日期：</span>${dayLinks}
+     </div>
      <div class="stats six">
-       <div class="stat glass"><span class="muted">今日花费合计</span><b>${totals.todaySpendCny === null ? "—" : `¥${totals.todaySpendCny.toFixed(2)}`}</b></div>
-       <div class="stat glass"><span class="muted">今日文本 token</span><b>${totals.todayTokens === null ? "—" : totals.todayTokens.toLocaleString("en-US")}</b></div>
-       <div class="stat glass"><span class="muted">今日生图张数</span><b>${totals.todayImages === null ? "—" : totals.todayImages}</b></div>
-       <div class="stat glass"><span class="muted">累计花费</span><b>${totals.totalSpendCny === null ? "—" : `¥${totals.totalSpendCny.toFixed(2)}`}</b></div>
-       <div class="stat glass"><span class="muted">累计文本 token</span><b>${totals.totalTokens === null ? "—" : totals.totalTokens.toLocaleString("en-US")}</b></div>
-       <div class="stat glass"><span class="muted">累计生图张数</span><b>${totals.totalImages === null ? "—" : totals.totalImages}</b></div>
+       ${card("当日消耗（积分）", totals.todayPriceCredits === null ? "—" : fmtCredits(totals.todayPriceCredits),
+         approxYuan === null ? "" : `约 ¥${approxYuan.toFixed(2)}`)}
+       ${card("当日平台成本", totals.todaySpendCny === null ? "—" : fmtCnyExact(totals.todaySpendCny), "上游实际支出")}
+       ${card("当日对话次数", totals.todayEvents === null ? "—" : totals.todayEvents.toLocaleString("en-US"), "文本 + 生图记账条数")}
+       ${card("当日文本 token", totals.todayTokens === null ? "—" : totals.todayTokens.toLocaleString("en-US"))}
+       ${card("当日生图张数", totals.todayImages === null ? "—" : String(totals.todayImages))}
+       ${card("累计消耗（积分）", totals.totalPriceCredits === null ? "—" : fmtCredits(totals.totalPriceCredits))}
      </div>
      <section class="glass card">
-       <h2>每用户用量</h2>
+       <h2>每位老师的用量（${escapeHtml(day)}）</h2>
        <div class="table-scroll">
        <table>
-         <thead><tr><th>用户</th><th>今日花费</th><th>今日 token</th><th>今日生图</th><th>累计花费</th><th>累计 token</th><th>累计生图</th></tr></thead>
+         <thead><tr><th>用户</th><th>当日消耗（积分）</th><th>当日成本</th><th>当日次数</th><th>当日 token</th><th>当日生图</th><th>累计消耗（积分）</th></tr></thead>
          <tbody>${usageRows(options.rows, mock)}</tbody>
        </table>
        </div>
@@ -496,6 +670,8 @@ export function renderAdminModelsPage(options: {
   models: PlatformModelRow[];
   builtinText: string[];
   builtinImage: string[];
+  /** 当前在线的工作台数量；发布会让它们重启，确认框要说清影响面。 */
+  liveInstances?: number | null;
   /** 最近一次发布/刷新实例的结果，如实展示。 */
   publishNote?: string | null;
   flash?: { kind: "ok" | "err"; text: string } | null;
@@ -509,7 +685,7 @@ export function renderAdminModelsPage(options: {
         <td><span class="uname">${escapeHtml(row.id)}</span></td>
         <td><span class="pill off">${row.kind}</span></td>
         <td><span class="pill ok">内置</span></td>
-        <td><span class="muted">镜像网关配置（deploy/gateway/litellm-config.yaml）</span></td>
+        <td><span class="muted">由部署配置提供</span></td>
         <td></td>
       </tr>`,
     )
@@ -521,9 +697,11 @@ export function renderAdminModelsPage(options: {
         <td><span class="uname">${escapeHtml(row.model_name)}</span><span class="sub">上游 ${escapeHtml(row.upstream_model)}</span></td>
         <td><span class="pill ${row.kind === "image" ? "warn" : "off"}">${row.kind === "image" ? "生图" : "文本"}</span></td>
         <td><span class="pill ${row.enabled ? "ok" : "off"}">${row.enabled ? "已启用" : "已停用"}</span></td>
-        <td><span class="sub">¥${row.display_price_cny}${row.display_price_unit === "per_image" ? " / 张" : " / 百万 token"}</span><span class="sub">${escapeHtml(row.api_base)}</span></td>
+        <td><span class="sub">¥${row.display_price_cny}${row.display_price_unit === "per_image" ? " / 张" : " / 百万字"}</span>
+            <details><summary>连接信息（技术）</summary><span class="sub">${escapeHtml(row.api_base)}</span></details></td>
         <td><div class="row-actions">
-          <form class="inline" method="post" action="/admin/models/${encodeURIComponent(row.id)}/delete">
+          <form class="inline" method="post" action="/admin/models/${encodeURIComponent(row.id)}/delete"
+                data-confirm="删除后老师的工作台里将不再出现「${escapeHtml(row.model_name)}」。已经开始的对话不受影响。继续删除？">
             <button class="small danger" type="submit">删除</button>
           </form>
         </div></td>
@@ -531,47 +709,58 @@ export function renderAdminModelsPage(options: {
     )
     .join("");
 
+  const live = options.liveInstances;
+  const publishConfirm =
+    live === null || live === undefined
+      ? "发布后会让当前在线的工作台各自重启一次（约 10 秒），新模型才会出现在老师的下拉框里。继续？"
+      : `发布后会重启当前在线的 ${live} 个工作台（每个约 10 秒，期间老师可能看到一次重新连接）。继续？`;
   return layout(
     "模型管理",
     `<h1>模型管理</h1>
-     <p class="muted">在这里添加的模型会写进模型网关（无需重启），并同步到所有用户工作台的模型下拉框。用户不能自己配置模型。密钥只保存在服务器 /etc/yx 下的 0400 文件里，不进数据库明文、不进浏览器。</p>
+     <p class="muted">老师的工作台里只能选你在这里发布的模型和价格，不能自己填密钥或删模型。连接信息由技术同事提供，运营只需要填写「老师看到的名字」和「能做什么」。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
          <h2>添加模型</h2>
-         <form method="post" action="/admin/models">
-           <label for="modelName">模型名（用户看到的名字）</label>
-           <input id="modelName" name="modelName" required placeholder="例如 yx-gpt-4o-mini">
-           <label for="kind">类型</label>
+         <form method="post" action="/admin/models" data-confirm="${escapeHtml(publishConfirm)}">
+           <label for="modelName">老师在列表里看到的名字</label>
+           <input id="modelName" name="modelName" required placeholder="例如 豆包·写作（快速）">
+           <label for="kind">这个模型用来做什么</label>
            <select id="kind" name="kind" style="width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--st-glass-border);background:rgba(255,255,255,.72)">
-             <option value="text">文本（对话）</option>
-             <option value="image">生图</option>
+             <option value="text">文字对话（写方案、改文案）</option>
+             <option value="image">生图（做海报、插图）</option>
            </select>
-           <label for="upstreamModel">上游模型名（渠道实际模型，留空等于模型名）</label>
-           <input id="upstreamModel" name="upstreamModel" placeholder="例如 gpt-4o-mini">
-           <label for="apiBase">渠道地址 baseURL</label>
-           <input id="apiBase" name="apiBase" required placeholder="https://api.example.com/v1">
-           <label for="apiKey">渠道密钥（只写入服务器 0400 文件）</label>
-           <input id="apiKey" name="apiKey" type="password" required autocomplete="new-password">
-           <label for="displayPrice">单价（文本：元/百万 token，取输入输出同价；生图：元/张）</label>
-           <input id="displayPrice" name="displayPrice" required inputmode="decimal" placeholder="例如 1.00">
-           <label for="inputPrice">文本输入单价（元/百万 token，可选，填了覆盖上面的同价）</label>
-           <input id="inputPrice" name="inputPrice" inputmode="decimal" placeholder="可选">
-           <label for="outputPrice">文本输出单价（元/百万 token，可选）</label>
-           <input id="outputPrice" name="outputPrice" inputmode="decimal" placeholder="可选">
-           <label for="contextWindow">上下文窗口（token，可选）</label>
-           <input id="contextWindow" name="contextWindow" inputmode="numeric" placeholder="默认 128000">
-           <label for="maxTokens">最大输出（token，可选）</label>
-           <input id="maxTokens" name="maxTokens" inputmode="numeric" placeholder="默认 8192">
-           <p class="muted">保存后会立即写入模型网关，并滚动重启当前在线的工作台实例，让新模型出现在所有用户的下拉框里。</p>
+           <details style="margin-top:14px">
+             <summary>由技术同事提供连接信息</summary>
+             <p class="muted">下面几项只有技术同事知道。填错不会损坏已有模型，发布失败会回到本页提示原因。</p>
+             <label for="apiBase">渠道地址</label>
+             <input id="apiBase" name="apiBase" required placeholder="技术同事给的链接，通常以 https:// 开头">
+             <label for="apiKey">渠道密钥</label>
+             <input id="apiKey" name="apiKey" type="password" required autocomplete="new-password" placeholder="技术同事给的密码；保存后不再显示">
+             <label for="upstreamModel">渠道里的模型名（可选，留空等于上面的名字）</label>
+             <input id="upstreamModel" name="upstreamModel" placeholder="例如 doubao-pro-32k">
+             <label for="displayPrice">单价（问技术同事；这会影响你能收多少钱）</label>
+             <input id="displayPrice" name="displayPrice" required inputmode="decimal" placeholder="文字：元/百万字；生图：元/张">
+             <label for="inputPrice">文字输入单价（元/百万字，可选）</label>
+             <input id="inputPrice" name="inputPrice" inputmode="decimal" placeholder="填了就覆盖上面的统一单价">
+             <label for="outputPrice">文字输出单价（元/百万字，可选）</label>
+             <input id="outputPrice" name="outputPrice" inputmode="decimal" placeholder="可选">
+             <label for="contextWindow">一次能读多少字（token，可选）</label>
+             <input id="contextWindow" name="contextWindow" inputmode="numeric" placeholder="默认 128000">
+             <label for="maxTokens">一次最多写多少字（token，可选）</label>
+             <input id="maxTokens" name="maxTokens" inputmode="numeric" placeholder="默认 8192">
+             <p class="muted">密钥只保存在服务器上，不进数据库明文、不进浏览器。暂无「测试连接」按钮：它需要真实调用一次上游并产生费用，本次未开放。</p>
+           </details>
+           <p class="muted">发布会把新模型写进模型网关，并重启当前在线的工作台，让老师在下拉框里看到它。</p>
            <button class="primary" type="submit">添加并发布</button>
          </form>
        </section>
        <section class="glass card">
          <h2>全部模型</h2>
-         <form method="post" action="/admin/models/republish" style="margin:0 0 10px">
-           <button class="small" type="submit">重新发布配置（重试同步密钥与实例）</button>
+         <form method="post" action="/admin/models/republish" style="margin:0 0 10px"
+               data-confirm="${escapeHtml(publishConfirm)}">
+           <button class="small" type="submit">重新发布（同步密钥并重启在线工作台）</button>
          </form>
          <div class="table-scroll">
          <table>
@@ -599,10 +788,12 @@ export function renderAdminPluginsPage(options: {
         <td><span class="pill ${row.enabled ? "ok" : "off"}">${row.enabled ? "已启用" : "已停用"}</span></td>
         <td><span class="sub t-time">${fmtTime(row.created_at)}</span></td>
         <td><div class="row-actions">
-          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/${row.enabled ? "disable" : "enable"}">
+          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/${row.enabled ? "disable" : "enable"}"
+                data-confirm="${row.enabled ? "停用后所有老师的工作台会立即失去这个功能。确定停用？" : "启用后这个功能会分发到所有在线工作台。确定启用？"}">
             <button class="small" type="submit">${row.enabled ? "停用" : "启用"}</button>
           </form>
-          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/delete">
+          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/delete"
+                data-confirm="删除插件包后无法恢复，已启用的话会先从所有工作台移除。确定删除？">
             <button class="small danger" type="submit">删除</button>
           </form>
         </div></td>
@@ -611,17 +802,21 @@ export function renderAdminPluginsPage(options: {
     .join("");
   return layout(
     "插件管理",
-    `<h1>插件管理</h1>
-     <p class="muted">插件包沿用 dsh 插件体系（<code>npm pack</code> 生成的 .tgz，包内 package.json 需带 dsh.bundle）。上传并启用后会分发到所有用户实例，用户不能自己安装或卸载插件。</p>
+    `<h1>功能插件</h1>
+     <p class="muted">这一页给技术同事用，运营不用操作。上传并启用后，功能会出现在所有老师的工作台里；老师不能自己安装或停用插件。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
-         <h2>上传插件</h2>
-         <form method="post" action="/admin/plugins" enctype="multipart/form-data">
+         <h2>上传插件（技术同事）</h2>
+         <form method="post" action="/admin/plugins" enctype="multipart/form-data"
+               data-confirm="上传并启用后，所有在线工作台会收到这个功能。确认继续？">
            <label for="package">插件包（.tgz）</label>
            <input id="package" name="package" type="file" accept=".tgz,.tar.gz,application/gzip" required>
-           <p class="muted">包名与版本从包内 package.json 读取；同名插件请先删除旧版本。单个包不超过 20 MB。</p>
+           <p class="muted">包名和版本从插件包里读取；同名插件请先删除旧版本。单个包不超过 20 MB。</p>
+           <details><summary>插件包格式（技术细节）</summary>
+             <p class="muted">由 <code>npm pack</code> 生成，包内 package.json 需带 dsh.bundle 字段。</p>
+           </details>
            <button class="primary" type="submit">上传并发布</button>
          </form>
        </section>
@@ -649,14 +844,15 @@ function fmtCnyExact(value: number): string {
 }
 
 function syncBadge(settings: CreditSettingsView): string {
-  const map: Record<string, [string, string]> = {
-    not_configured: ["off", "未配置双写"],
-    staged: ["warn", "待写入"],
-    written: ["warn", "已写入磁盘，待重启生效"],
-    applied: ["ok", "网关已应用"],
-    failed: ["off", "同步失败"],
+  const kindMap: Record<string, string> = {
+    not_configured: "off",
+    staged: "warn",
+    written: "warn",
+    applied: "ok",
+    failed: "off",
   };
-  const [kind, label] = map[settings.litellmSyncStatus] ?? ["off", settings.litellmSyncStatus];
+  const kind = kindMap[settings.litellmSyncStatus] ?? "off";
+  const label = SYNC_STATUS_LABELS[settings.litellmSyncStatus] ?? settings.litellmSyncStatus;
   return `<span class="pill ${kind}">${escapeHtml(label)}</span>`;
 }
 
@@ -682,7 +878,7 @@ function adminLedgerRows(entries: LedgerEntryView[]): string {
   return entries
     .map((entry) => `<tr>
       <td><span class="sub t-time">${fmtTime(entry.createdAt)}</span></td>
-      <td>${escapeHtml(entry.kind)}<span class="sub">${escapeHtml(entry.source)}</span></td>
+      <td>${escapeHtml(ledgerKindLabel(entry.kind))}<span class="sub">${escapeHtml(ledgerSourceLabel(entry.source))}</span></td>
       <td class="num">${fmtCredits(entry.priceCredits)}</td>
       <td class="num">${fmtCnyExact(entry.costCny ?? 0)}</td>
       <td class="num">${fmtCredits(entry.freeCredits)}</td>
@@ -722,26 +918,31 @@ function redemptionRows(rows: RedemptionView[]): string {
 function pricingInputs(rows: CreditPricingView[]): string {
   const textRows = rows.filter((row) => row.kind === "text");
   const imageRows = rows.filter((row) => row.kind === "image");
-  return `<div class="table-scroll">
+  return `<h2>文字：每百万字收多少积分</h2>
+  <p class="muted">左边填技术同事给的成本，右边「用户付」会立刻变。用户价 = 成本 × 加价倍率 ÷ 1 积分折合的钱。</p>
+  <div class="table-scroll">
     <table>
-      <thead><tr><th>文本模型</th><th>上游成本 ¥/M 输入</th><th>上游成本 ¥/M 输出</th><th>用户价 积分/M 输入</th><th>用户价 积分/M 输出</th></tr></thead>
-      <tbody>${textRows.map((row, index) => `<tr>
+      <thead><tr><th>模型</th><th>成本：每百万字输入（¥，问技术）</th><th>成本：每百万字输出（¥，问技术）</th><th>用户付：输入（积分/百万字）</th><th>用户付：输出（积分/百万字）</th></tr></thead>
+      <tbody>${textRows.map((row, index) => `<tr data-price-row>
         <td><span class="uname">${escapeHtml(row.model)}</span><input type="hidden" name="text_model_${index}" value="${escapeHtml(row.model)}"></td>
-        <td><input name="text_cost_input_${index}" type="number" min="0" step="0.0001" value="${row.costInputCnyPerMtok ?? 0}" style="min-width:120px"></td>
-        <td><input name="text_cost_output_${index}" type="number" min="0" step="0.0001" value="${row.costOutputCnyPerMtok ?? 0}" style="min-width:120px"></td>
-        <td class="num">${fmtCredits(row.inputCreditsPerMtok ?? 0)}</td>
-        <td class="num">${fmtCredits(row.outputCreditsPerMtok ?? 0)}</td>
+        <td><input data-cost-input name="text_cost_input_${index}" type="number" min="0" step="0.0001" value="${row.costInputCnyPerMtok ?? 0}" style="min-width:120px"></td>
+        <td><input data-cost-output name="text_cost_output_${index}" type="number" min="0" step="0.0001" value="${row.costOutputCnyPerMtok ?? 0}" style="min-width:120px"></td>
+        <td class="num"><b data-preview-input>${fmtCredits(row.inputCreditsPerMtok ?? 0)}</b></td>
+        <td class="num"><b data-preview-output>${fmtCredits(row.outputCreditsPerMtok ?? 0)}</b></td>
       </tr>`).join("")}</tbody>
     </table>
   </div>
-  <h2 style="margin-top:20px">生图定价</h2>
+  <h2 style="margin-top:20px">生图：每张收多少积分</h2>
+  <p class="muted">「用户付」按 1 积分折合的钱自动换算成人民币，方便当场判断一张海报收多少。</p>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>生图模型</th><th>单张成本 ¥</th><th>单张售价（积分）</th></tr></thead>
-      <tbody>${imageRows.map((row, index) => `<tr>
+      <thead><tr><th>模型</th><th>成本：单张（¥，问技术）</th><th>用户付：单张（积分）</th><th>用户实付</th></tr></thead>
+      <tbody>${imageRows.map((row, index) => `<tr data-image-row>
         <td><span class="uname">${escapeHtml(row.model)}</span><input type="hidden" name="image_model_${index}" value="${escapeHtml(row.model)}"></td>
-        <td><input name="image_cost_${index}" type="number" min="0" step="0.0001" value="${row.costImageCny ?? 0}" style="min-width:120px"></td>
-        <td><input name="image_credits_${index}" type="number" min="0.0001" step="0.1" value="${row.imageCredits ?? 10}" style="min-width:120px"></td>
+        <td><input data-image-cost name="image_cost_${index}" type="number" min="0" step="0.0001" value="${row.costImageCny ?? 0}" style="min-width:120px">
+            <span class="sub">成本 <b data-image-cost-yuan>¥${(row.costImageCny ?? 0).toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}</b></span></td>
+        <td><input data-image-credits name="image_credits_${index}" type="number" min="0.0001" step="0.1" value="${row.imageCredits ?? 10}" style="min-width:120px"></td>
+        <td class="num"><b data-image-user-yuan>—</b></td>
       </tr>`).join("")}</tbody>
     </table>
   </div>`;
@@ -763,29 +964,75 @@ export function renderAdminCreditsPage(options: {
   const mismatchNote = options.mismatches.length > 0
     ? `<div class="warnbox" style="margin-bottom:16px">对账不一致 ${options.mismatches.length} 个钱包：余额与流水之和不相等，或免费额度等式不成立。流水不可改，请先排查再人工调整；详情见服务端日志。</div>`
     : "";
+  const firstImage = options.pricing.find((row) => row.kind === "image");
+  const firstText = options.pricing.find((row) => row.kind === "text");
+  const imageCredits = firstImage?.imageCredits ?? null;
+  const textInputCredits = firstText?.inputCreditsPerMtok ?? null;
+  const imageUserYuan = imageCredits === null ? null : imageCredits * s.cnyPerCredit;
   const restartForm = options.canRestartGateway
-    ? `<form method="post" action="/admin/credits/apply-gateway" style="margin-top:10px">
+    ? `<form method="post" action="/admin/credits/apply-gateway" style="margin-top:10px"
+             data-confirm="应用期间模型网关会重启约 10–20 秒，老师可能看到一两次连接中断。确认现在应用？">
          <label style="display:flex;gap:8px;align-items:center;font-weight:500">
            <input type="checkbox" name="confirmRestart" value="on" required style="width:auto">
-           我已了解：重启模型网关会造成约 10–20 秒不可用
+           我知道应用期间老师可能中断一两次
          </label>
-         <button class="danger" type="submit" style="margin-top:10px">重启网关使成本配置生效</button>
+         <button class="danger" type="submit" style="margin-top:10px">应用到模型网关（约 10–20 秒）</button>
        </form>`
-    : `<p class="muted" style="margin-top:8px">未配置网关容器，双写只更新积分库；成本配置需运维在云上应用。</p>`;
+    : `<p class="muted" style="margin-top:8px">当前部署没有可自动重启的网关容器；成本配置需运维在云上应用。</p>`;
+  const card = (label: string, value: string, hint = "") =>
+    `<div class="stat glass"><span class="muted">${label}</span><b>${value}</b>${hint ? `<span class="sub">${hint}</span>` : ""}</div>`;
   return layout(
     "积分与定价",
     `<h1>积分与定价</h1>
-     <p class="muted">1 积分 = ¥${fmtCredits(s.cnyPerCredit)}；文本用户价 = 上游成本 × ${fmtCredits(s.textMarkup)} 折积分；生图按张固定价。流水只增不改，余额不足记欠费、不会出现负余额。</p>
+     <p class="muted">这一页决定老师用一次要付多少积分。改动会记进流水，老师端「我的积分」按同一本账显示。流水只增不改，余额不足记欠费、不会出现负余额。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      ${mismatchNote}
      <div class="stats six">
-       <div class="stat glass"><span class="muted">今日用户价合计</span><b>${fmtCredits(options.totals.todayPriceCredits)} <small>积分</small></b></div>
-       <div class="stat glass"><span class="muted">今日上游成本</span><b>${fmtCnyExact(options.totals.todayCostCny)}</b></div>
-       <div class="stat glass"><span class="muted">今日欠费</span><b>${fmtCredits(options.totals.todayUncoveredCredits)} <small>积分</small></b></div>
-       <div class="stat glass"><span class="muted">累计用户价</span><b>${fmtCredits(options.totals.totalPriceCredits)} <small>积分</small></b></div>
-       <div class="stat glass"><span class="muted">累计上游成本</span><b>${fmtCnyExact(options.totals.totalCostCny)}</b></div>
-       <div class="stat glass"><span class="muted">累计消费事件</span><b>${options.totals.consumeEventsTotal}</b></div>
+       ${card("每日免费", `${fmtCredits(s.dailyFreeCredits)} 积分`, `约 ¥${(s.dailyFreeCredits * s.cnyPerCredit).toFixed(2)}，每天自动发放`)}
+       ${card("1 积分折合成本", `¥${fmtCredits(s.cnyPerCredit)}`, "用户充值的计价基础")}
+       ${card("生图每张", imageCredits === null ? "未配置" : `${fmtCredits(imageCredits)} 积分`,
+         imageCredits === null ? "先在下方定价表添加" : `用户约 ¥${(imageUserYuan ?? 0).toFixed(2)} · 上游 ${fmtCnyExact(firstImage?.costImageCny ?? 0)}`)}
+       ${card("文字每百万字", textInputCredits === null ? "未配置" : `${fmtCredits(textInputCredits)} 积分`,
+         firstText ? `${escapeHtml(firstText.model)} · 输出 ${fmtCredits(firstText.outputCreditsPerMtok ?? 0)} 积分` : "先在下方定价表添加")}
+       ${card("今日已收", `${fmtCredits(options.totals.todayPriceCredits)} 积分`, `上游成本 ${fmtCnyExact(options.totals.todayCostCny)}`)}
+       ${card("今日欠费", `${fmtCredits(options.totals.todayUncoveredCredits)} 积分`, options.totals.todayUncoveredCredits > 0 ? "余额不足仍在用的部分" : "没有欠费")}
      </div>
+
+     <section class="glass card" style="margin-top:18px">
+       <h2>改价格</h2>
+       <p class="muted">改完点「保存价格」，老师下一句话就按新价扣积分；已经发生的消费不改。只有需要更新网关自己的成本显示时，才动下面的「技术同事」区。</p>
+       <form method="post" action="/admin/credits/pricing">
+         <input type="hidden" name="confirmDualWrite" value="on">
+         <div class="grid" style="grid-template-columns:repeat(3,1fr);gap:14px">
+           <div><label for="cnyPerCredit">1 积分折合成本（¥）</label><input id="cnyPerCredit" name="cnyPerCredit" type="number" min="0.0001" step="0.0001" value="${s.cnyPerCredit}" required></div>
+           <div><label for="textMarkup">文字加价倍率</label><input id="textMarkup" name="textMarkup" type="number" min="1" step="0.01" value="${s.textMarkup}" required></div>
+           <div><label for="dailyFreeCredits">每日免费积分</label><input id="dailyFreeCredits" name="dailyFreeCredits" type="number" min="0" step="0.01" value="${s.dailyFreeCredits}" required></div>
+         </div>
+         <div style="margin-top:18px">${pricingInputs(options.pricing)}</div>
+         <details style="margin-top:16px">
+           <summary>技术同事：同时写入模型网关的成本配置（可选）</summary>
+           <p class="muted">勾选后保存时会把成本写进网关的 YAML；写完还需要在下面点「应用到模型网关」才会生效。不勾选只改积分库，老师端的扣费不受影响。</p>
+           <label style="display:flex;gap:8px;align-items:center;font-weight:500">
+             <input type="checkbox" name="syncLitellm" value="on" style="width:auto"> 保存时同时写入网关成本配置
+           </label>
+           <p class="muted">网关成本配置状态：${syncBadge(s)}${s.litellmSyncDetail ? `<span class="muted" style="margin-left:8px">${escapeHtml(s.litellmSyncDetail)}</span>` : ""}</p>
+           ${restartForm}
+         </details>
+         <button class="primary" type="submit" style="margin-top:16px">保存价格</button>
+       </form>
+     </section>
+
+     <section class="glass card" style="margin-top:18px">
+       <h2>累计与今日</h2>
+       <div class="stats six">
+         <div class="stat glass"><span class="muted">今日用户价合计</span><b>${fmtCredits(options.totals.todayPriceCredits)} <small>积分</small></b></div>
+         <div class="stat glass"><span class="muted">今日上游成本</span><b>${fmtCnyExact(options.totals.todayCostCny)}</b></div>
+         <div class="stat glass"><span class="muted">累计用户价</span><b>${fmtCredits(options.totals.totalPriceCredits)} <small>积分</small></b></div>
+         <div class="stat glass"><span class="muted">累计上游成本</span><b>${fmtCnyExact(options.totals.totalCostCny)}</b></div>
+         <div class="stat glass"><span class="muted">累计消费事件</span><b>${options.totals.consumeEventsTotal}</b></div>
+         <div class="stat glass"><span class="muted">今日欠费</span><b>${fmtCredits(options.totals.todayUncoveredCredits)} <small>积分</small></b></div>
+       </div>
+     </section>
 
      <div class="grid">
        <section class="glass card">
@@ -821,29 +1068,6 @@ export function renderAdminCreditsPage(options: {
            <p class="muted" style="margin-top:8px">共 ${options.created.count} 个 · 每个 ${fmtCredits(options.created.credits)} 积分</p>` : ""}
        </section>
      </div>
-
-     <section class="glass card" style="margin-top:18px">
-       <h2>倍率与定价表</h2>
-       <p class="muted">保存会同时更新积分库和 LiteLLM 成本配置（云上 YAML）。双写不是原子的：若文件写入失败，状态会显示「同步失败」，请按提示人工处理。</p>
-       <p>网关成本配置状态：${syncBadge(s)}${s.litellmSyncDetail ? `<span class="muted" style="margin-left:8px">${escapeHtml(s.litellmSyncDetail)}</span>` : ""}</p>
-       ${restartForm}
-       <form method="post" action="/admin/credits/pricing" style="margin-top:16px">
-         <div class="grid" style="grid-template-columns:repeat(3,1fr);gap:14px">
-           <div><label for="cnyPerCredit">1 积分 = ¥</label><input id="cnyPerCredit" name="cnyPerCredit" type="number" min="0.0001" step="0.0001" value="${s.cnyPerCredit}" required></div>
-           <div><label for="textMarkup">文本加价倍率</label><input id="textMarkup" name="textMarkup" type="number" min="1" step="0.01" value="${s.textMarkup}" required></div>
-           <div><label for="dailyFreeCredits">每日免费积分</label><input id="dailyFreeCredits" name="dailyFreeCredits" type="number" min="0" step="0.01" value="${s.dailyFreeCredits}" required></div>
-         </div>
-         <div style="margin-top:18px">${pricingInputs(options.pricing)}</div>
-         <label style="display:flex;gap:8px;align-items:center;font-weight:500;margin-top:16px">
-           <input type="checkbox" name="syncLitellm" value="on" checked style="width:auto"> 同时写入 LiteLLM 成本配置（推荐）
-         </label>
-         <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;margin-top:12px;color:#7d2a18">
-           <input type="checkbox" name="confirmDualWrite" value="on" required style="width:auto;margin-top:3px">
-           <span>我已了解双写一致性风险：积分库会立即生效；LiteLLM 配置需重启网关才生效，两步之间可能出现短暂的价格不一致。</span>
-         </label>
-         <button class="primary" type="submit" style="margin-top:16px">保存定价</button>
-       </form>
-     </section>
 
      <section class="glass card" style="margin-top:18px">
        <h2>用户钱包（${options.wallets.length}）</h2>
@@ -882,21 +1106,29 @@ export function renderDeleteConfirmPage(options: {
     ? "/account/delete"
     : `/admin/users/${encodeURIComponent(options.target.id)}/delete`;
   return layout(
-    "删除数据",
+    options.self ? "删除我的账号" : "删除账号与数据",
     `<div class="glass card" style="max-width:620px;margin:40px auto">
-      <h1>删除账号与数据</h1>
-      <p class="muted">你正在删除 <strong>${escapeHtml(options.target.username)}</strong>${options.target.displayName ? `（${escapeHtml(options.target.displayName)}）` : ""} 的账号与数据。</p>
+      <h1>${options.self ? "删除我的账号" : "删除账号与数据"}</h1>
+      <p class="muted">${options.self
+        ? "你正在删除自己的账号，以及工作台里的全部文件和记录。"
+        : `你正在删除 <strong>${escapeHtml(options.target.username)}</strong>${options.target.displayName ? `（${escapeHtml(options.target.displayName)}）` : ""} 的账号与数据。`}</p>
       <div class="warnbox">
-        删除后不可恢复：工作台实例、全部数据卷、虚拟密钥与会话都会被清除；
-        审计记录会保留，但只包含动作与计数，不含用户名、昵称、租户编号或 IP。
+        删除后，工作台、文件、账号都会消失，不能恢复。我们会保留一条不带个人信息的操作记录（只有动作和时间，没有用户名、昵称、机构编号或 IP）。
       </div>
-      <form method="post" action="${action}">
+      <form method="post" action="${action}" data-confirm="删除会立即执行且不能恢复。确认现在删除？">
+        <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;margin:12px 0;color:#7d2a18">
+          <input type="checkbox" required style="width:auto;margin-top:3px">
+          <span>我知道这是立即永久删除，不能恢复。</span>
+        </label>
         <div class="confirm-actions">
-          <button class="danger" type="submit">确认删除</button>
+          <button class="danger" type="submit">${options.self ? "立即永久删除" : "确认删除"}</button>
           <a class="linkish" href="${options.self ? "/" : "/admin"}">取消</a>
         </div>
       </form>
     </div>`,
+    "none",
+    options.self ? "" : "管理台",
+    options.self ? "account" : "admin",
   );
 }
 
@@ -908,6 +1140,9 @@ export function renderAdminForbidden(): string {
       <p class="muted">当前账号没有管理权限。如需协助，请联系管理员。</p>
       <p><a href="/">返回我的账号</a></p>
     </div>`,
+    "none",
+    "",
+    "account",
   );
 }
 
@@ -919,6 +1154,9 @@ export function renderAccountDeletedPage(): string {
       <p class="muted">数据卷与密钥已清除，审计记录已脱敏保留。如需再次使用，请向管理员索取新的邀请码。</p>
       <p><a href="/login">返回登录</a></p>
     </div>`,
+    "none",
+    "",
+    "account",
   );
 }
 
@@ -942,8 +1180,8 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     credits_adjusted: "余额调整已记账并写入审计。",
     redemption_batch: "兑换码已生成，请立刻复制；页面刷新后不再显示明文。",
     redemption_revoked: "兑换码已撤销。",
-    pricing_saved: "定价已保存到积分库；LiteLLM 配置状态见页面顶部。",
-    gateway_applied: "网关已重启并通过健康检查，成本配置已生效。",
+    pricing_saved: "已保存。新的文字价格从下一句话开始；生图价格从下一张开始。已经发生的消费不变。",
+    gateway_applied: "已应用到模型网关并通过健康检查；网关自己的成本显示从下一笔开始按新配置。",
   };
   const err: Record<string, string> = {
     invalid_request: "填写的内容不符合要求，请检查后重试。",

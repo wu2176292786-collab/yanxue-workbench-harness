@@ -10,6 +10,7 @@
 
 import type { SessionUser } from "../auth/sessions.ts";
 import type { CreditWalletSummary, LedgerEntryView } from "../credits/service.ts";
+import { instanceStatusLabel, ledgerKindLabel, ledgerSourceLabel } from "./labels.ts";
 
 export const PRIVACY_NOTICE_SHORT =
   "请勿上传真实学生信息（姓名、身份证号、手机号、家庭住址、照片等）。" +
@@ -34,6 +35,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   invite_exhausted: "邀请码已被使用，请联系管理员重新获取。",
   username_taken: "该用户名已被使用，请换一个。",
   password_weak: "密码强度不足，请换一个更长的密码。",
+  password_mismatch: "两次输入的密码不一致，请重新输入。",
+  username_invalid: "用户名不符合要求：请使用 3–32 位字母、数字、下划线或短横线。",
   forbidden: "请求来源不受信任，请刷新页面后重试。",
   payload_too_large: "提交的内容过大。",
 };
@@ -366,6 +369,7 @@ export function renderLoginPage(options: { errorCode?: string | null } = {}): st
           <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
           <button class="btn" type="submit">登录</button>
         </form>
+        <p class="foot" style="text-align:left;margin-top:10px">忘记密码？请联系管理员重置（内测期不开放自助找回）。</p>
         ${privacyBlock()}
         <p class="foot">还没有账号？请向管理员索取邀请码，然后 <a href="/register">注册</a>。</p>
       </div>
@@ -386,12 +390,14 @@ export function renderRegisterPage(options: { errorCode?: string | null } = {}):
           <label for="inviteCode">邀请码</label>
           <input id="inviteCode" name="inviteCode" type="text" required maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="YX-XXXX-XXXX-XXXX">
           <label for="username">用户名</label>
-          <input id="username" name="username" type="text" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <input id="username" name="username" type="text" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="3–32 位字母、数字、下划线或短横线">
           <label for="displayName">怎么称呼你（可不填）</label>
           <input id="displayName" name="displayName" type="text" maxlength="64" autocomplete="nickname">
           <label for="password">密码</label>
           <input id="password" name="password" type="password" required maxlength="128" autocomplete="new-password">
-          <p class="foot" style="text-align:left;margin-top:8px">至少 10 位，不要使用姓名、生日或常见密码。</p>
+          <label for="passwordConfirm">再输一次密码</label>
+          <input id="passwordConfirm" name="passwordConfirm" type="password" required maxlength="128" autocomplete="new-password">
+          <p class="foot" style="text-align:left;margin-top:8px">至少 10 位，不要使用姓名、生日或常见密码。内测期没有自助找回，请确认后再提交。</p>
           <button class="btn" type="submit">创建账号</button>
         </form>
         ${privacyBlock()}
@@ -427,43 +433,40 @@ export interface HomeInstanceView {
 }
 
 function instancePanel(instance: HomeInstanceView): string {
-  const statusText: Record<string, string> = {
-    none: "尚未创建",
-    ready: "运行中",
-    idle: "运行中",
-    stopped: "已停止（数据保留）",
-    failed: "上次启动未完成",
-    creating: "正在创建",
-    booting: "正在启动",
-    starting: "正在启动",
-    requested: "排队中",
-  };
-  const statusLabel = statusText[instance.status] ?? instance.status;
-  const running = instance.status === "ready" || instance.status === "idle";
-  const inProgress = ["creating", "booting", "starting", "requested"].includes(instance.status);
+  const status = instance.status || "none";
+  const statusLabel = instanceStatusLabel(status);
+  const running = status === "ready" || status === "idle";
+  const inProgress = ["creating", "booting", "starting", "requested", "stopping"].includes(status);
+  const canStart = status === "none" || status === "stopped" || status === "failed";
+  const startLabel = status === "none" ? "创建工作台" : status === "failed" ? "重试启动" : "启动工作台";
 
   const enterButton = running && instance.url
     ? `<a href="${escapeHtml(instance.url)}" id="enter-workbench"><button class="btn btn-compact" type="button">进入工作台</button></a>`
     : "";
-  const startButton = running
-    ? ""
-    : `<button class="btn btn-compact${inProgress ? " is-loading" : ""}" type="button" id="start-instance" ${inProgress ? "disabled" : ""}>${instance.status === "none" ? "创建工作台" : "启动工作台"}</button>
-       <form class="inline-form" method="post" action="/instance/ensure" id="start-fallback" style="display:none">
-         <button class="btn btn-compact" type="submit">${instance.status === "none" ? "创建工作台" : "启动工作台"}</button>
-       </form>`;
+  // 表单本身就是无脚本兜底：没有 JavaScript 时直接 POST /instance/ensure；
+  // 有脚本时拦截提交显示等待态，不会把按钮永久禁用。
+  const startButton = canStart
+    ? `<form class="inline-form" method="post" action="/instance/ensure" id="start-form">
+         <button class="btn btn-compact" type="submit" id="start-instance">${startLabel}</button>
+       </form>`
+    : "";
   const waiting = `<p class="lead" id="instance-waiting" style="display:${inProgress ? "block" : "none"};margin-top:14px">
-      <span id="instance-progress-dot">⏳</span> 工作台正在准备，通常需要几秒钟到一分钟，请不要关闭页面……</p>`;
+      <span id="instance-progress-dot">⏳</span> 正在搭建你的工作台，通常需要 5–30 秒；可以先去泡杯茶，页面会自动刷新。</p>`;
   const hint = running
-    ? `<p class="lead" style="margin-top:14px">工作台正在运行。一段时间不用会自动休眠，数据不会丢失。</p>`
-    : instance.status === "none"
-      ? `<p class="lead" style="margin-top:14px">你的专属工作台还没创建。点击按钮创建，首次需要几秒钟。</p>`
-      : "";
+    ? `<p class="lead" style="margin-top:14px">工作台正在运行。点「进入工作台」开始做物料。</p>`
+    : status === "none"
+      ? `<p class="lead" style="margin-top:14px">你的专属工作台还没创建。点「创建工作台」，约 10 秒。</p>`
+      : status === "failed"
+        ? `<p class="lead" style="margin-top:14px">上次启动没有完成。可以再试一次；如果多次失败，把这一屏发给管理员。</p>`
+        : status === "stopped"
+          ? `<p class="lead" style="margin-top:14px">工作台已休眠，文件和数据都还在。点「启动工作台」唤醒。</p>`
+          : "";
 
   return `<div class="card" style="margin-bottom:18px">
     <h1 style="font-size:19px;letter-spacing:-.3px">我的工作台</h1>
     <dl class="meta" style="margin-bottom:8px">
-      <dt>状态</dt><dd id="instance-status">${escapeHtml(statusLabel)}</dd>
-      ${instance.host ? `<dt>地址</dt><dd id="instance-host">${escapeHtml(instance.host)}</dd>` : ""}
+      <dt>状态</dt><dd id="instance-status" data-status="${escapeHtml(status)}" title="${escapeHtml(status)}">${escapeHtml(statusLabel)}</dd>
+      ${instance.host ? `<dt>工作台</dt><dd id="instance-host">${escapeHtml(instance.host)}</dd>` : ""}
     </dl>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       ${enterButton}${startButton}
@@ -476,27 +479,24 @@ function instancePanel(instance: HomeInstanceView): string {
 /** 内联脚本轮询同源实例 API；该页面使用放宽的 ACCOUNT_CSP。 */
 const HOME_SCRIPT = `<script>
 (function () {
-  var startBtn = document.getElementById("start-instance");
-  var fallback = document.getElementById("start-fallback");
-  var waiting = document.getElementById("instance-waiting");
   var statusEl = document.getElementById("instance-status");
+  var form = document.getElementById("start-form");
+  var waiting = document.getElementById("instance-waiting");
   var errorEl = document.getElementById("instance-error");
-  var polling = false;
+  var status = statusEl ? (statusEl.getAttribute("data-status") || "") : "";
+  var inProgress = ["creating", "booting", "starting", "requested", "stopping"].indexOf(status) >= 0;
 
   function showError(text) {
-    if (errorEl) { errorEl.textContent = text; errorEl.style.display = "block"; }
+    if (!errorEl) return;
+    errorEl.textContent = text;
+    errorEl.style.display = "block";
+    if (waiting) waiting.style.display = "none";
   }
-  function setBusy() {
+  function showWaiting() {
     if (waiting) waiting.style.display = "block";
-    if (startBtn) { startBtn.disabled = true; startBtn.classList.add("is-loading"); }
-  }
-  function refreshSoon() {
-    setTimeout(function () { window.location.reload(); }, 1500);
+    if (errorEl) errorEl.style.display = "none";
   }
   function poll() {
-    if (polling) return;
-    polling = true;
-    setBusy();
     var attempts = 0;
     var timer = setInterval(function () {
       attempts += 1;
@@ -507,60 +507,29 @@ const HOME_SCRIPT = `<script>
           if (inst && (inst.status === "ready" || inst.status === "idle")) {
             clearInterval(timer);
             window.location.reload();
-          } else if (attempts > 60) {
+          } else if (inst && inst.status === "failed") {
             clearInterval(timer);
-            showError("等待超时，请刷新页面重试。");
-            polling = false;
+            showError("启动没有成功。刷新页面可以重试；如果多次失败，把这一屏发给管理员。");
+          } else if (attempts > 90) {
+            clearInterval(timer);
+            showError("等了比较久还没好。刷新页面重试；如果一直这样，把这一屏发给管理员。");
           }
         })
         .catch(function () { /* 网络抖动，下一轮重试 */ });
     }, 2000);
   }
 
-  if (startBtn) {
-    startBtn.addEventListener("click", function () {
-      showError("");
-      setBusy();
-      fetch("/api/instances/ensure", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      })
-        .then(function (res) {
-          if (!res.ok) throw new Error("ensure failed");
-          return res.json();
-        })
-        .then(function () { window.location.reload(); })
-        .catch(function () {
-          showError("启动没有完成，正在继续等待；若长时间没有反应请刷新页面。");
-          poll();
-        });
+  if (form) {
+    form.addEventListener("submit", function () {
+      // 不阻止提交：POST 完成会自动回到本页；这里只给即时反馈。
+      // 也不禁用按钮，失败时用户可以直接再点一次。
+      showWaiting();
     });
   }
-  var initialStatus = statusEl ? statusEl.textContent : "";
-  if (/排队|创建|启动/.test(initialStatus)) poll();
+  // 只有服务端状态确实是「进行中」才轮询；不再用界面文字正则猜状态。
+  if (inProgress) poll();
 })();
 </script>`;
-
-const KIND_LABELS: Record<string, string> = {
-  consume: "消耗",
-  grant_free: "每日免费额度",
-  grant_paid: "兑换到账",
-  adjust: "管理员调整",
-  refund: "退款",
-  expire: "额度过期",
-};
-
-const SOURCE_LABELS: Record<string, string> = {
-  text_token: "文本对话",
-  image_count: "生图",
-  daily: "每日额度",
-  redemption: "兑换码",
-  admin: "管理员",
-  refund: "退款",
-  reconcile: "对账",
-};
 
 function fmtCredit(value: number): string {
   const rounded = Math.round(value * 100) / 100;
@@ -578,8 +547,8 @@ function creditLedgerRows(entries: LedgerEntryView[]): string {
   }
   return entries
     .map((entry) => {
-      const label = KIND_LABELS[entry.kind] ?? entry.kind;
-      const source = SOURCE_LABELS[entry.source] ?? entry.source;
+      const label = ledgerKindLabel(entry.kind);
+      const source = ledgerSourceLabel(entry.source);
       const detailParts = [source];
       if (entry.model) detailParts.push(entry.model);
       if (entry.imageCount) detailParts.push(`${entry.imageCount} 张`);
@@ -610,7 +579,7 @@ function creditPanel(
   flash: string | null,
 ): string {
   return `<div class="card" style="margin-bottom:18px">
-    <h1 style="font-size:19px;letter-spacing:-.3px">我的消耗</h1>
+    <h1 style="font-size:19px;letter-spacing:-.3px">我的积分</h1>
     <p class="lead" style="margin:4px 0 0">积分用于文本对话与生图。每天 00:00 免费额度补满 ${fmtCredit(summary.dailyFreeCredits)} 积分，当天有效；免费额度用完后扣付费余额。</p>
     ${flash ? `<div class="error" style="margin-top:12px" role="alert">${escapeHtml(flash)}</div>` : ""}
     <div class="credit-grid">
@@ -650,16 +619,20 @@ export function renderHomePage(
         <h1>你好，${escapeHtml(user.displayName || user.username)}</h1>
         <dl class="meta">
           <dt>用户名</dt><dd>${escapeHtml(user.username)}</dd>
-          <dt>租户编号</dt><dd>${escapeHtml(user.tenantId)}</dd>
           <dt>账号角色</dt><dd>${user.role === "admin" ? "管理员" : "普通用户"}</dd>
         </dl>
+        <p class="lead" style="margin:0 0 14px">密码由管理员维护；忘记密码请联系管理员重置（内测期不开放自助找回）。</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           ${user.role === "admin" ? `<a href="/admin"><button class="link-button" type="button">打开管理台</button></a>` : ""}
           <form class="inline-form" method="post" action="/logout">
             <button class="link-button" type="submit">退出登录</button>
           </form>
-          <a href="/account/delete" style="font-size:13px;color:var(--muted)">申请删除账号与数据</a>
+          <a href="/account/delete" style="font-size:13px;color:var(--muted)">删除我的账号与数据（不可恢复）</a>
         </div>
+        <details style="margin-top:12px">
+          <summary style="font-size:12.5px;color:var(--muted);cursor:pointer">机构编号（排查问题时给管理员）</summary>
+          <p class="meta" style="margin:8px 0 0"><dd id="tenant-id" style="font-family:var(--mono);font-size:12.5px;color:var(--muted)">${escapeHtml(user.tenantId)}</dd></p>
+        </details>
       </div>
       ${instancePanel(instance)}
       ${credits ? creditPanel(credits.summary, credits.entries, credits.flash ?? null) : ""}

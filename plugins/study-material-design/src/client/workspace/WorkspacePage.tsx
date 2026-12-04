@@ -6,7 +6,7 @@
  * routes back into the existing conversation / project / template workspace.
  */
 import { useProjectIndex } from '../shell.tsx'
-import { toast, ToastHost } from '../pages/kit.tsx'
+import { ToastHost } from '../pages/kit.tsx'
 import { useOverview, usePluginCaps, useStarredProjects } from './data.ts'
 import { AgentActivity } from './AgentActivity.tsx'
 import { OverviewCards } from './OverviewCards.tsx'
@@ -30,6 +30,8 @@ export interface WorkspacePageProps {
   startPrompt: (prompt: string) => void
   select: (panelId: string | null) => void
 }
+
+const START_PROMPT = '帮我为 12 月 12 日的自然探索活动做一套物料（海报和胸牌）：先问我学校、年级、人数、场地和风格，再列出物料清单与预计费用，我确认后再生成。'
 
 const PROMPTS: Partial<Record<QuickActionKey, string>> = {
   plan: '帮我策划一次研学活动：请先问我学校、年级、人数、主题和日期，再给出活动方案与物料清单。',
@@ -60,18 +62,16 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
     if (prompt) startPrompt(prompt)
   }
 
-  const onSearchNote = () => toast('全局搜索即将上线：现在请到「研学项目」「模板中心」「素材中心」里查找。', { tone: 'info' })
-
   return <div className="study-page-host ws-host" data-study-pages="" data-study-page="workspace">
     <div className="ws-shell">
-      <WorkspaceTopBar onSearchNote={onSearchNote} />
+      <WorkspaceTopBar />
 
       <StaleBanner status={overview.status} lastSuccessAt={overview.lastSuccessAt} onRetry={overview.reload} />
       {hardFailure && <DataFailure status={overview.status} message={overview.error} onRetry={overview.reload} />}
 
       <div className="ws-grid">
         <main className="ws-main">
-          <WelcomeBanner />
+          <WelcomeBanner onStart={() => startPrompt(START_PROMPT)} />
           <OverviewCards state={overview} runningCount={runningCount} />
           <QuickActions caps={caps} onAction={onQuick} />
           <RecentProjects

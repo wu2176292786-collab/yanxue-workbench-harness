@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell, ChevronDown, Search } from 'lucide-react'
+import { Bell, ChevronDown } from 'lucide-react'
 
-export function WorkspaceTopBar({ onSearchNote }: { onSearchNote: () => void }) {
+export function WorkspaceTopBar() {
   const [spaceOpen, setSpaceOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
 
@@ -20,18 +20,9 @@ export function WorkspaceTopBar({ onSearchNote }: { onSearchNote: () => void }) 
   }, [spaceOpen])
 
   return <header className="ws-top">
-    <div className="ws-search">
-      <Search size={17} aria-hidden />
-      <input
-        type="text"
-        readOnly
-        aria-label="全局搜索，功能即将上线"
-        placeholder="搜索项目、物料、模板或提问…"
-        onClick={onSearchNote}
-        onFocus={onSearchNote}
-      />
-      <span className="ws-search-state">即将上线</span>
-    </div>
+    <p className="ws-search-note" style={{ margin: 0, color: '#6E6E73', fontSize: 13 }}>
+      搜索暂未开放，先用左侧导航查找。
+    </p>
     <div className="ws-top-right">
       <button type="button" className="ws-icon-btn" disabled title="通知中心即将上线" aria-label="通知，功能即将上线">
         <Bell size={18} aria-hidden />

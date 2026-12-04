@@ -427,7 +427,7 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
                 <span className="tp-counter">{supplement.length} / 500</span>
               </section>
 
-              <p className="tp-cost">提交后只展开提示词，不创建任务、不产生生图费用；确认后交给 image-gen 生成。</p>
+              <p className="tp-cost">下一步只整理画面和提示词，不生成、不扣积分；看到画面说明后，你再决定是否交给 Agent 生成（生成前会确认费用）。</p>
               {fillError && <p className="tp-error">{fillError}</p>}
 
               <footer className="tp-modal-foot">
@@ -435,7 +435,7 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
                   取消
                 </button>
                 <button type="submit" className="mini-btn wb-primary" disabled={submitting}>
-                  {submitting ? '正在展开…' : '展开提示词'}
+                  {submitting ? '正在整理画面…' : '下一步：确认画面'}
                 </button>
               </footer>
             </form>
@@ -489,19 +489,25 @@ function PromptPack({ pack, onClose, onHandoff }: { pack: TemplatePromptPackage;
   return (
     <div className="study-result-banner prompt-pack" role="status">
       <div className="prompt-pack-head">
-        <b>「{pack.title}」提示词已展开</b>
+        <b>「{pack.title}」画面已确认</b>
         <span>
           {pack.material.name} · 印刷 {pack.printSizeMm.width}×{pack.printSizeMm.height}mm · 建议画幅 {pack.aspectRatio}
         </span>
       </div>
-      <pre className="prompt-pack-body">{pack.prompt}</pre>
-      <div className="prompt-pack-meta">
-        <span>负面词：{pack.negativePrompt}</span>
-        {pack.notes.map((note) => <span key={note}>{note}</span>)}
-      </div>
+      <p style={{ margin: '8px 0', color: '#6E6E73', fontSize: 13 }}>
+        下一步交给 Agent 生成：它会先告诉你生成几张、预计花多少积分，你确认后才扣费。
+      </p>
+      <details>
+        <summary style={{ cursor: 'pointer', color: '#6E6E73', fontSize: 13 }}>给技术同事看：完整提示词</summary>
+        <pre className="prompt-pack-body">{pack.prompt}</pre>
+        <div className="prompt-pack-meta">
+          <span>负面词：{pack.negativePrompt}</span>
+          {pack.notes.map((note) => <span key={note}>{note}</span>)}
+        </div>
+      </details>
       <div className="prompt-pack-actions">
-        <button type="button" className="mini-btn wb-primary" onClick={() => void copy()}>{copied ? '已复制' : '复制提示词'}</button>
-        <button type="button" className="mini-btn" onClick={handoff}>回到对话，交给 Agent</button>
+        <button type="button" className="mini-btn wb-primary" onClick={handoff}>交给 Agent 生成</button>
+        <button type="button" className="mini-btn" onClick={() => void copy()}>{copied ? '已复制' : '复制提示词'}</button>
         <button type="button" className="mini-btn" onClick={onClose}>关闭</button>
       </div>
     </div>

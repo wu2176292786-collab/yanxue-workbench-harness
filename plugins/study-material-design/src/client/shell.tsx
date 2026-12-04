@@ -171,7 +171,7 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
     {NAV.map(item => <button key={item.label} type="button" className="st-nav" aria-current={active === item.id ? 'page' : undefined} onClick={() => select(item.id)}>
       {Icon[item.icon]}{item.label}
     </button>)}
-    <button type="button" className="st-nav st-settings" onClick={openSettings} title="模型（含 OpenAI 兼容接口）、主题等设置">{Icon.org}<span>设置与模型</span></button>
+    <button type="button" className="st-nav st-settings" onClick={openSettings} title="主题、语言等设置（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>
     <div className="st-plugsec">
       <div className="st-sec">插件（基于 Harness）</div>
       <button type="button" className="st-plugbar" aria-expanded={pluginsOpen} onClick={() => setPluginsOpen(o => !o)}

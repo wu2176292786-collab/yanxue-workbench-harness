@@ -72,11 +72,11 @@ export function AuthPanel({ expired = false }: { expired?: boolean }) {
     <div className="cl-auth-head">
       <span className="cl-auth-ic" aria-hidden><Smartphone size={20} /></span>
       <div>
-        <h2 id="cl-auth-title">{expired ? '登录已过期，请重新验证' : '登录后使用团队协作'}</h2>
+        <h2 id="cl-auth-title">{expired ? '团队验证已过期，请重新验证' : '团队协作需要单独验证手机号'}</h2>
         <p>
           {expired
-            ? '重新用手机号接收验证码即可继续；空间、成员和共享素材都绑定在这个账号上。'
-            : '用手机号接收验证码登录。登录后可以创建团队空间、邀请同事、共享素材。'}
+            ? '重新用手机号接收验证码即可继续；空间、成员和共享素材都绑定在这个团队账号上。'
+            : '团队空间目前使用独立的手机号账号，还没有和工作台登录打通。验证后可以创建空间、邀请同事、共享素材；工作台里的项目和素材不受影响。'}
         </p>
       </div>
     </div>
@@ -137,7 +137,7 @@ export function AuthPanel({ expired = false }: { expired?: boolean }) {
       {error && <p className="cl-auth-error" role="alert">{error}</p>}
 
       <div className="cl-auth-actions">
-        <span className="cl-auth-hint">验证码登录会自动创建账号，无需单独注册。</span>
+        <span className="cl-auth-hint">已验证过的手机会直接进入原团队账号；新手机号会自动建一个团队账号，不需要另填注册表。</span>
         <button type="submit" className="mini-btn pj-primary" disabled={busy || !phoneOk || code.length !== 6}>
           {busy ? <LoaderCircle size={15} className="cl-spin" aria-hidden /> : <LogIn size={15} aria-hidden />}
           {busy ? '正在登录…' : '登录'}

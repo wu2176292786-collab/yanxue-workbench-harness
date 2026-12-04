@@ -267,6 +267,17 @@
 - id: entry-customization
   disabled: true
 
+# ── 模型设置与远程连接：研学用户不能自己配 provider / 填密钥 ─────────────────
+# P1-5：模型和价格只能由管理台统一发布；用户实例里保留「设置 → 模型」会让
+# 老师填自己的 API key、删除平台 provider，既与「用户不能自己配置」矛盾，
+# 也会绕过积分计费。整块移除（不是隐藏），设置里只剩主题/语言等安全项。
+- id: ui-settings-models
+  disabled: true
+# P1-15：远程连接会显示容器内网 IP 和长期 token，研学用户用不到；
+# 需要远程协作时再做「公开域名 + 一次性配对码」，不要先暴露内网入口。
+- id: remote-connection
+  disabled: true
+
 # ── 只保留 study 预设：标准 / PTC / minimal / cordis 预设都不需要 ─────────────
 - id: preset-standard
   disabled: true

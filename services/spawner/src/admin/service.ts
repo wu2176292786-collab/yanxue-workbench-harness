@@ -20,7 +20,8 @@ import { withTransaction } from "../db.ts";
 import { writeAudit } from "../audit.ts";
 import { createInvite, revokeInvite, type CreatedInvite } from "../auth/invites.ts";
 import type { UsageReader, UsageSnapshot } from "./usage.ts";
-import type { UsageStatsReader, UserUsageRow } from "./stats.ts";
+import { readLedgerUsage, type UsageStatsReader, type UserUsageRow } from "./stats.ts";
+import { shanghaiDayKey } from "../../../image-quota/src/day.ts";
 
 /** 无密钥/无实例记录的账号：数据源可用时用量确定为 0。 */
 const ZERO_USAGE_ROW: UserUsageRow = {
@@ -103,9 +104,20 @@ export interface UsageTotals {
   totalSpendCny: number | null;
   totalTokens: number | null;
   totalImages: number | null;
+  /** 当日用户价（积分）——与「积分与定价」页同源。 */
+  todayPriceCredits: number | null;
+  totalPriceCredits: number | null;
+  todayEvents: number | null;
+  totalEvents: number | null;
   /** 有任一用户的任一列不可用时为 true（页面要标注口径）。 */
   partial: boolean;
   mock: boolean;
+  /** 统计所属的北京时间自然日（YYYY-MM-DD）。 */
+  day: string;
+  /** 当前可选的最近 7 天（含所选日），用于切换查看。 */
+  days: string[];
+  /** 统计口径：积分账本 / 模型网关示例值。 */
+  source: "ledger" | "gateway" | "mock" | "unavailable";
 }
 
 export interface CreateInviteInput {
@@ -129,12 +141,24 @@ const ZERO_STATS: UserUsageRow = {
   totalImages: 0,
 };
 
+/** 以 day（YYYY-MM-DD，北京时间自然日）为终点，向前取 N 天，新的在前。 */
+function recentDays(day: string, count: number): string[] {
+  const base = new Date(`${day}T00:00:00+08:00`).getTime();
+  const days: string[] = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    days.push(shanghaiDayKey(new Date(base - offset * 86_400_000)));
+  }
+  return days;
+}
+
 export class AdminService {
   private readonly pool: Pool;
   private readonly manager: InstanceManager;
   private readonly usage: UsageReader;
   private readonly statsReader: UsageStatsReader | null;
   private readonly imageModels: string[];
+  /** true = 用量面板从积分账本读取（与积分页同源，推荐）。 */
+  private readonly usageFromLedger: boolean;
 
   constructor(deps: {
     pool: Pool;
@@ -142,12 +166,14 @@ export class AdminService {
     usage: UsageReader;
     stats?: UsageStatsReader | null;
     imageModels?: string[];
+    usageFromLedger?: boolean;
   }) {
     this.pool = deps.pool;
     this.manager = deps.manager;
     this.usage = deps.usage;
     this.statsReader = deps.stats ?? null;
     this.imageModels = deps.imageModels ?? [];
+    this.usageFromLedger = deps.usageFromLedger ?? false;
   }
 
   /** 删除确认页只需要最小身份信息，不返回用量或会话。 */
@@ -215,13 +241,18 @@ export class AdminService {
     return { keyTokens, keyHashes };
   }
 
-  private async readStats(): Promise<Map<string, UserUsageRow> | null> {
+  private async readStats(day: string): Promise<Map<string, UserUsageRow> | null> {
+    // 积分账本口径：记账那一刻就把 user_id / 自然日固化下来，不依赖
+    // 会轮换的网关 key token，因此面板与「积分与定价」始终一致。
+    if (this.usageFromLedger) {
+      return (await readLedgerUsage(this.pool, { day }))?.rows ?? null;
+    }
     if (!this.statsReader) return null;
     const attribution = await this.usageAttribution();
     return this.statsReader.batch({ ...attribution, imageModels: this.imageModels });
   }
 
-  async listUsers(limit = 100): Promise<AdminUserView[]> {
+  async listUsers(limit = 100, day: string = shanghaiDayKey()): Promise<AdminUserView[]> {
     const { rows } = await this.pool.query<UserRow>(
       `SELECT u.id, u.username, u.display_name, u.role, u.tenant_id, u.status,
               u.created_at, u.last_login_at,
@@ -239,7 +270,7 @@ export class AdminService {
       [Math.max(1, Math.min(500, limit))],
     );
 
-    const stats = await this.readStats().catch(() => null);
+    const stats = await this.readStats(day).catch(() => null);
     return Promise.all(
       rows.map(async (row) => ({
         id: row.id,
@@ -263,8 +294,11 @@ export class AdminService {
   }
 
   /** 用量面板：每用户行 + 全局汇总。汇总以「可用的列」如实相加。 */
-  async usageDashboard(limit = 500): Promise<{ rows: AdminUserView[]; totals: UsageTotals }> {
-    const rows = await this.listUsers(limit);
+  async usageDashboard(
+    limit = 500,
+    day: string = shanghaiDayKey(),
+  ): Promise<{ rows: AdminUserView[]; totals: UsageTotals }> {
+    const rows = await this.listUsers(limit, day);
     const totals: UsageTotals = {
       users: rows.length,
       todaySpendCny: 0,
@@ -273,9 +307,42 @@ export class AdminService {
       totalSpendCny: 0,
       totalTokens: 0,
       totalImages: 0,
+      todayPriceCredits: 0,
+      totalPriceCredits: 0,
+      todayEvents: 0,
+      totalEvents: 0,
       partial: false,
       mock: rows.some((row) => row.usage.source === "mock"),
+      day,
+      days: recentDays(day, 7),
+      source: this.usageFromLedger ? "ledger" : this.statsReader ? "gateway" : "unavailable",
     };
+
+    if (this.usageFromLedger) {
+      // 账本口径的汇总要包含已删除用户的消费（他们不再出现在用户列表里），
+      // 因此用全表聚合，而不是把列出来的用户相加。
+      const ledger = await readLedgerUsage(this.pool, { day }).catch(() => null);
+      if (!ledger) {
+        for (const key of [
+          "todaySpendCny",
+          "todayTokens",
+          "todayImages",
+          "totalSpendCny",
+          "totalTokens",
+          "totalImages",
+          "todayPriceCredits",
+          "totalPriceCredits",
+          "todayEvents",
+          "totalEvents",
+        ] as const) totals[key] = null;
+        totals.source = "unavailable";
+        return { rows, totals };
+      }
+      Object.assign(totals, ledger.totals);
+      totals.partial = rows.some((row) => row.stats === null);
+      return { rows, totals };
+    }
+
     let sawAny = false;
     for (const row of rows) {
       const stats = row.stats;
@@ -308,6 +375,11 @@ export class AdminService {
     }
     if (totals.todaySpendCny !== null) totals.todaySpendCny = Math.round(totals.todaySpendCny * 100) / 100;
     if (totals.totalSpendCny !== null) totals.totalSpendCny = Math.round(totals.totalSpendCny * 100) / 100;
+    // 网关口径没有积分数据；如实标 null，页面显示「不可用」。
+    totals.todayPriceCredits = null;
+    totals.totalPriceCredits = null;
+    totals.todayEvents = null;
+    totals.totalEvents = null;
     return { rows, totals };
   }
 

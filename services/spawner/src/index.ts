@@ -167,6 +167,9 @@ async function main(): Promise<void> {
     usage: gateway.usage,
     stats: gateway.stats,
     imageModels: gateway.imageModels,
+    // 薄积分层启用时，用量面板直接读积分账本：与「积分与定价」同源，
+    // 不再依赖会随密钥轮换而丢失归属的 LiteLLM api_key。
+    usageFromLedger: config.credits.enabled,
   });
   const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits });
 
