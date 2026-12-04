@@ -221,13 +221,16 @@ services:
       YX_GATEWAY_MODE: real
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
       YX_GATEWAY_BASE_URL: http://172.32.40.10:4000
-      # 真实链路实测标定（2026-12-04 联调，详见 deploy/gateway/PRICING.md 与 README）：
-      # 研学单轮（大 system+17 工具 schema，~65KB）真实输入约 16k-20k token，
-      # TPM 预扣不含 max_tokens（实测 max_tokens 8192 不放大预扣）、
-      # 串行完成即释放，200k TPM 允许约 10 轮/分钟的连续对话，单轮绝无误伤；
-      # RPM 20 按契约 §2。wave2 的 5M/500 放宽是 mock 链 usage 失真所致，真实链不适用。
-      YX_RPM_LIMIT: "20"
-      YX_TPM_LIMIT: "200000"
+      # 真实链路标定 v2（2026-12-04 返工，首轮标定误伤线上用户后修正）：
+      # 【RPM 60】实测 agentic 串行步速 ~31 req/min（15 请求/32.6s 与 25 请求/48.8s
+      #   两组独立测量一致）；工具调用链一轮用户操作可达数倍，60 = 峰值×2 余量。
+      #   原 20 RPM 在活跃操作时必触发 429 scope=rpm——契约 §2 的「至少 20」是最低线不是上限。
+      # 【TPM 2M】LiteLLM v3 预扣 = 输入 + 请求 max_tokens（harness 显式发 131072，
+      #   且并行请求重叠期预扣叠加：2 个 151k 重叠即超原 200k）。实测真实输出
+      #   p95≈600 token——预扣虚高 ~200 倍是 v3 已知形态，运营手段只有放大窗口。
+      #   2M 允许 ~13 个 151k 预扣重叠，并发×分钟边界最恶劣情况仍有余量。
+      YX_RPM_LIMIT: "60"
+      YX_TPM_LIMIT: "2000000"
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
       YX_DAILY_BUDGET_CNY: "5"
       YX_INSTANCE_DOMAIN: i.anxinban.art
