@@ -19,7 +19,7 @@ docker buildx build --platform linux/arm64 \
 |---|---|
 | `build` | `npm ci` 安装 runtime 依赖；对 4 个研学插件 `npm ci && npm run build`；`pnpm install` 安装 profile 依赖；在 `plugins/` 根安装插件共用的 `@deepseek-ai/dsh-tools` / `dsh-llm` |
 | `export` | 只保留插件运行时文件（`lib/`、`vendor/`、`references/`、`skills/`、`cordis.patch.yml`、`package.json`），丢弃构建期 node_modules/src（不会进入最终镜像层） |
-| `runtime` | `node:24-bookworm-slim` + bubblewrap/util-linux + Python venv（python-docx 等）；复制 runtime、插件、profile、入口脚本；建非 root 用户与 `/data` |
+| `runtime` | `node:24-bookworm-slim` + bubblewrap/util-linux + Python venv（python-docx 等）；复制 runtime、插件、profile、入口脚本、平台参考图（`template-refs/` → `/opt/harness/template-refs`）；建非 root 用户与 `/data` |
 
 ## 运行
 
