@@ -571,6 +571,38 @@ export class InstanceManager {
     return true;
   }
 
+  /**
+   * 平台配置发布后滚动重建在线实例（2026-12-04）。
+   *
+   * 实例配置是「启动时拉取」模型：容器 env 与入口脚本在创建时固定，所以
+   * 让存量实例拿到新模型/插件只能重建容器（数据卷保留，会话不丢）。逐个
+   * 用户加锁、先停后建，避免和用户自己的 ensure 抢同一个实例行。
+   * 预热实例不在这里重建：它们被认领时本来就销毁重建。
+   */
+  async refreshLiveInstances(): Promise<{ total: number; refreshed: number; failed: number }> {
+    const rows = (await this.repo.listByStatuses(["ready", "idle"])).filter(
+      (row) => row.user_id && row.tenant_id,
+    );
+    let refreshed = 0;
+    let failed = 0;
+    for (const row of rows) {
+      const userId = row.user_id!;
+      try {
+        await this.withUserLock(userId, async () => {
+          const latest = await this.repo.findLiveByUser(userId);
+          if (!latest || (latest.status !== "ready" && latest.status !== "idle")) return;
+          await this.stopRow(latest, "platform_refresh");
+          await this.bootRow(latest, { userId, tenantId: latest.tenant_id! });
+        });
+        refreshed += 1;
+      } catch (error) {
+        failed += 1;
+        this.logger(`实例 ${row.id} 平台配置刷新失败：${safeErrorText(error)}`);
+      }
+    }
+    return { total: rows.length, refreshed, failed };
+  }
+
   /** 记录最近活跃（30 秒节流，避免每个静态资源都写库）。 */
   touch(instanceId: string): void {
     const now = Date.now();
@@ -760,6 +792,14 @@ export class InstanceManager {
       YX_IMAGE_GATEWAY_BASE_URL: this.instances.imageGatewayBaseUrl,
       YX_STUDY_API_BASE: this.instances.studyApiBase,
       YX_STUDY_TENANT_HEADER: this.instances.studyTenantHeader,
+      // 平台级模型/插件分发（2026-12-04）：实例启动时拉取 catalog.json，
+      // 真实密钥永远不在这条通道里。未配置时留空，实例端口回落镜像内置模型。
+      ...(this.instances.platformConfigUrl
+        ? {
+            YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
+            YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
+          }
+        : {}),
     };
   }
 
@@ -926,6 +966,12 @@ export class InstanceManager {
           YX_IMAGE_GATEWAY_BASE_URL: this.instances.imageGatewayBaseUrl,
           YX_STUDY_API_BASE: this.instances.studyApiBase,
           YX_STUDY_TENANT_HEADER: this.instances.studyTenantHeader,
+          ...(this.instances.platformConfigUrl
+            ? {
+                YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
+                YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
+              }
+            : {}),
         },
       });
       current = (await this.repo.updateStatus(current.id, "booting", {

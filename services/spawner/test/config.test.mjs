@@ -82,6 +82,7 @@ describe("loadConfig", () => {
       YX_INSTANCE_NETWORK: "tenant-net",
       YX_REDIS_URL: "redis://redis:6379/0",
       YX_LITELLM_DATABASE_URL: "postgres://litellm@litellm-pg:5432/litellm",
+      YX_PLATFORM_CONFIG_TOKEN: "p".repeat(64), // 测试夹具
     });
     assert.equal(ok.publicBaseUrl, "https://spawner.example.com");
     assert.equal(ok.cookieSecure, true);

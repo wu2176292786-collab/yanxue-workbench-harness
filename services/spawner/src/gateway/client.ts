@@ -150,6 +150,11 @@ export interface CreateKeyParams {
   tpmLimit?: number;
   maxConcurrent?: number;
   metadata?: Record<string, unknown>;
+  /**
+   * 2026-12-04：当前平台目录里的模型白名单。实例重启轮换密钥时由
+   * catalog.json 提供，避免管理台新增模型在重启后丢失。
+   */
+  models?: string[];
 }
 
 export interface KeySelector {
@@ -184,7 +189,9 @@ export class GatewayAdminClient {
     const body = {
       key_alias: alias,
       user_id: params.userId,
-      models: [...this.#config.textModels, ...this.#config.imageModels],
+      models: params.models && params.models.length > 0
+        ? params.models
+        : [...this.#config.textModels, ...this.#config.imageModels],
       max_budget: maxBudgetUsd,
       rpm_limit: params.rpmLimit ?? this.#config.rpmLimit,
       tpm_limit: params.tpmLimit ?? this.#config.tpmLimit,
@@ -311,6 +318,83 @@ export class GatewayAdminClient {
       models: Array.isArray(info.models) ? (info.models as string[]) : [],
       blocked: info.blocked === true,
     };
+  }
+
+  /**
+   * 动态添加模型（2026-12-04 全局模型管理台）。
+   *
+   * LiteLLM 需要 `STORE_MODEL_IN_DB=True`；密钥在写库前由 LiteLLM 用
+   * LITELLM_SALT_KEY（未设时等于 master key）加密，库里不是明文。
+   * 返回的 model_id 用于后续删除。
+   */
+  async addModel(input: {
+    modelName: string;
+    upstreamModel: string;
+    apiBase: string;
+    apiKey: string;
+    inputCostPerToken: number;
+    outputCostPerToken: number;
+    kind: "text" | "image";
+  }): Promise<{ modelId: string | null }> {
+    const payload = await this.#request("POST", "/model/new", {
+      model_name: input.modelName,
+      litellm_params: {
+        model: `openai/${input.upstreamModel}`,
+        api_base: input.apiBase,
+        api_key: input.apiKey,
+        input_cost_per_token: input.inputCostPerToken,
+        output_cost_per_token: input.outputCostPerToken,
+      },
+      model_info: { yx_kind: input.kind, yx_admin: true },
+    });
+    const info = (payload.model_info ?? {}) as Record<string, unknown>;
+    const modelId =
+      (typeof payload.model_id === "string" && payload.model_id) ||
+      (typeof info.id === "string" && info.id) ||
+      null;
+    return { modelId };
+  }
+
+  /** 删除动态添加的模型（按 LiteLLM 的 model_id）。 */
+  async deleteModel(modelId: string): Promise<void> {
+    await this.#request("POST", "/model/delete", { id: modelId });
+  }
+
+  /**
+   * 把当前平台的完整模型白名单同步到所有存量虚拟密钥。
+   *
+   * LiteLLM 的 key 自带 models 限制；管理台新增模型后，旧 key 不放行会让
+   * 用户拿到 403。这里逐把 key 合并成「当前目录的全部模型」，与删除模型
+   * 也保持一致。只处理显式设置了 models 的 key（models=null 表示不限制，
+   * 保持不动，免得意外把备份渠道放开）。
+   */
+  async syncKeyModels(models: string[]): Promise<number> {
+    const desired = [...models].sort();
+    let updated = 0;
+    let page = 1;
+    for (;;) {
+      const payload = await this.#request("GET", `/key/list?page=${page}&size=100&return_full_object=true`);
+      const keys = Array.isArray(payload.keys) ? payload.keys : [];
+      if (keys.length === 0) break;
+      for (const entry of keys) {
+        const record = (typeof entry === "string" ? { token: entry } : entry) as Record<string, unknown>;
+        const token = typeof record.token === "string" ? record.token : "";
+        if (!token) continue;
+        const current = Array.isArray(record.models)
+          ? (record.models as string[]).slice().sort()
+          : null;
+        if (!current) continue; // 不限制的 key 不动
+        if (current.length === desired.length && current.every((value, index) => value === desired[index])) {
+          continue;
+        }
+        await this.#request("POST", "/key/update", { key: token, models: desired });
+        updated += 1;
+      }
+      const totalPages = Number(payload.total_pages ?? 1);
+      if (!Number.isFinite(totalPages) || page >= totalPages) break;
+      page += 1;
+    }
+    return updated;
   }
 
   /**

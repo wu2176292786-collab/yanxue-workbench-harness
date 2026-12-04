@@ -11,6 +11,7 @@
  */
 
 import type { SessionUser } from "../auth/sessions.ts";
+import type { PlatformModelRow, PlatformPluginRow } from "../platform/types.ts";
 import type { AdminInstanceView, AdminInviteView, AdminUserView, UsageTotals } from "../admin/service.ts";
 import type { CreatedInvite } from "../auth/invites.ts";
 import type { UserUsageRow } from "../admin/stats.ts";
@@ -133,7 +134,7 @@ const GLASS_CSS = `
   }
 `;
 
-export type AdminTab = "users" | "invites" | "instances" | "usage" | "none";
+export type AdminTab = "users" | "invites" | "instances" | "usage" | "models" | "plugins" | "none";
 
 function layout(title: string, body: string, tab: AdminTab = "none"): string {
   const tabs: Array<[AdminTab, string, string]> = [
@@ -141,6 +142,8 @@ function layout(title: string, body: string, tab: AdminTab = "none"): string {
     ["invites", "邀请码", "/admin/invites"],
     ["instances", "实例", "/admin/instances"],
     ["usage", "用量", "/admin/usage"],
+    ["models", "模型", "/admin/models"],
+    ["plugins", "插件", "/admin/plugins"],
   ];
   const nav = tab === "none" ? "" : `<nav class="tabs">${tabs
     .map(([key, label, href]) => `<a href="${href}" class="${key === tab ? "active" : ""}">${label}</a>`)
@@ -476,6 +479,153 @@ export function renderAdminUsagePage(options: {
   );
 }
 
+// ── 模型管理（2026-12-04） ───────────────────────────────────────
+
+export function renderAdminModelsPage(options: {
+  models: PlatformModelRow[];
+  builtinText: string[];
+  builtinImage: string[];
+  /** 最近一次发布/刷新实例的结果，如实展示。 */
+  publishNote?: string | null;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  const builtins = [
+    ...options.builtinText.map((id) => ({ id, kind: "文本" })),
+    ...options.builtinImage.map((id) => ({ id, kind: "生图" })),
+  ]
+    .map(
+      (row) => `<tr>
+        <td><span class="uname">${escapeHtml(row.id)}</span></td>
+        <td><span class="pill off">${row.kind}</span></td>
+        <td><span class="pill ok">内置</span></td>
+        <td><span class="muted">镜像网关配置（deploy/gateway/litellm-config.yaml）</span></td>
+        <td></td>
+      </tr>`,
+    )
+    .join("");
+
+  const added = options.models
+    .map(
+      (row) => `<tr>
+        <td><span class="uname">${escapeHtml(row.model_name)}</span><span class="sub">上游 ${escapeHtml(row.upstream_model)}</span></td>
+        <td><span class="pill ${row.kind === "image" ? "warn" : "off"}">${row.kind === "image" ? "生图" : "文本"}</span></td>
+        <td><span class="pill ${row.enabled ? "ok" : "off"}">${row.enabled ? "已启用" : "已停用"}</span></td>
+        <td><span class="sub">¥${row.display_price_cny}${row.display_price_unit === "per_image" ? " / 张" : " / 百万 token"}</span><span class="sub">${escapeHtml(row.api_base)}</span></td>
+        <td><div class="row-actions">
+          <form class="inline" method="post" action="/admin/models/${encodeURIComponent(row.id)}/delete">
+            <button class="small danger" type="submit">删除</button>
+          </form>
+        </div></td>
+      </tr>`,
+    )
+    .join("");
+
+  return layout(
+    "模型管理",
+    `<h1>模型管理</h1>
+     <p class="muted">在这里添加的模型会写进模型网关（无需重启），并同步到所有用户工作台的模型下拉框。用户不能自己配置模型。密钥只保存在服务器 /etc/yx 下的 0400 文件里，不进数据库明文、不进浏览器。</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
+     <div class="grid">
+       <section class="glass card">
+         <h2>添加模型</h2>
+         <form method="post" action="/admin/models">
+           <label for="modelName">模型名（用户看到的名字）</label>
+           <input id="modelName" name="modelName" required placeholder="例如 yx-gpt-4o-mini">
+           <label for="kind">类型</label>
+           <select id="kind" name="kind" style="width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--st-glass-border);background:rgba(255,255,255,.72)">
+             <option value="text">文本（对话）</option>
+             <option value="image">生图</option>
+           </select>
+           <label for="upstreamModel">上游模型名（渠道实际模型，留空等于模型名）</label>
+           <input id="upstreamModel" name="upstreamModel" placeholder="例如 gpt-4o-mini">
+           <label for="apiBase">渠道地址 baseURL</label>
+           <input id="apiBase" name="apiBase" required placeholder="https://api.example.com/v1">
+           <label for="apiKey">渠道密钥（只写入服务器 0400 文件）</label>
+           <input id="apiKey" name="apiKey" type="password" required autocomplete="new-password">
+           <label for="displayPrice">单价（文本：元/百万 token，取输入输出同价；生图：元/张）</label>
+           <input id="displayPrice" name="displayPrice" required inputmode="decimal" placeholder="例如 1.00">
+           <label for="inputPrice">文本输入单价（元/百万 token，可选，填了覆盖上面的同价）</label>
+           <input id="inputPrice" name="inputPrice" inputmode="decimal" placeholder="可选">
+           <label for="outputPrice">文本输出单价（元/百万 token，可选）</label>
+           <input id="outputPrice" name="outputPrice" inputmode="decimal" placeholder="可选">
+           <label for="contextWindow">上下文窗口（token，可选）</label>
+           <input id="contextWindow" name="contextWindow" inputmode="numeric" placeholder="默认 128000">
+           <label for="maxTokens">最大输出（token，可选）</label>
+           <input id="maxTokens" name="maxTokens" inputmode="numeric" placeholder="默认 8192">
+           <p class="muted">保存后会立即写入模型网关，并滚动重启当前在线的工作台实例，让新模型出现在所有用户的下拉框里。</p>
+           <button class="primary" type="submit">添加并发布</button>
+         </form>
+       </section>
+       <section class="glass card">
+         <h2>全部模型</h2>
+         <form method="post" action="/admin/models/republish" style="margin:0 0 10px">
+           <button class="small" type="submit">重新发布配置（重试同步密钥与实例）</button>
+         </form>
+         <div class="table-scroll">
+         <table>
+           <thead><tr><th>模型</th><th>类型</th><th>来源</th><th>说明</th><th style="text-align:right">操作</th></tr></thead>
+           <tbody>${builtins}${added}</tbody>
+         </table>
+         </div>
+       </section>
+     </div>`,
+    "models",
+  );
+}
+
+// ── 插件管理（2026-12-04） ───────────────────────────────────────
+
+export function renderAdminPluginsPage(options: {
+  plugins: PlatformPluginRow[];
+  flash?: { kind: "ok" | "err"; text: string } | null;
+  publishNote?: string | null;
+}): string {
+  const rows = options.plugins
+    .map(
+      (row) => `<tr>
+        <td><span class="uname">${escapeHtml(row.package_name)}</span><span class="sub">${escapeHtml(row.version)}</span></td>
+        <td><span class="pill ${row.enabled ? "ok" : "off"}">${row.enabled ? "已启用" : "已停用"}</span></td>
+        <td><span class="sub t-time">${fmtTime(row.created_at)}</span></td>
+        <td><div class="row-actions">
+          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/${row.enabled ? "disable" : "enable"}">
+            <button class="small" type="submit">${row.enabled ? "停用" : "启用"}</button>
+          </form>
+          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/delete">
+            <button class="small danger" type="submit">删除</button>
+          </form>
+        </div></td>
+      </tr>`,
+    )
+    .join("");
+  return layout(
+    "插件管理",
+    `<h1>插件管理</h1>
+     <p class="muted">插件包沿用 dsh 插件体系（<code>npm pack</code> 生成的 .tgz，包内 package.json 需带 dsh.bundle）。上传并启用后会分发到所有用户实例，用户不能自己安装或卸载插件。</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
+     <div class="grid">
+       <section class="glass card">
+         <h2>上传插件</h2>
+         <form method="post" action="/admin/plugins" enctype="multipart/form-data">
+           <label for="package">插件包（.tgz）</label>
+           <input id="package" name="package" type="file" accept=".tgz,.tar.gz,application/gzip" required>
+           <p class="muted">包名与版本从包内 package.json 读取；同名插件请先删除旧版本。单个包不超过 20 MB。</p>
+           <button class="primary" type="submit">上传并发布</button>
+         </form>
+       </section>
+       <section class="glass card">
+         <h2>已上传插件（${options.plugins.length}）</h2>
+         ${options.plugins.length === 0 ? `<p class="muted">还没有上传插件。</p>` : `<div class="table-scroll"><table>
+           <thead><tr><th>插件</th><th>状态</th><th>上传时间</th><th style="text-align:right">操作</th></tr></thead>
+           <tbody>${rows}</tbody>
+         </table></div>`}
+       </section>
+     </div>`,
+    "plugins",
+  );
+}
+
 // ── 删除确认与错误页（TASK-3.5/3.6 既有） ─────────────────────────
 
 export function renderDeleteConfirmPage(options: {
@@ -536,6 +686,13 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     deleted: "账号与数据已删除，审计记录已脱敏保留。",
     reclaimed: "实例已强制回收，用户数据保留，下次访问自动重启。",
     prewarm_destroyed: "预热实例已销毁，预热池会自动补齐。",
+    model_added: "模型已添加并发布：模型网关已生效，在线实例正在刷新。",
+    model_deleted: "模型已删除并发布。",
+    plugin_added: "插件已上传并发布。",
+    plugin_enabled: "插件已启用并发布。",
+    plugin_disabled: "插件已停用并发布。",
+    plugin_deleted: "插件已删除并发布。",
+    republished: "配置已重新发布：目录、密钥与在线实例均已刷新。",
   };
   const err: Record<string, string> = {
     invalid_request: "填写的内容不符合要求，请检查后重试。",
@@ -543,6 +700,10 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     not_found: "对象不存在或已被删除。",
     not_live: "实例当前不在运行状态，无需回收。",
     service_unavailable: "操作没有完成，数据仍保留；请稍后重试。",
+    platform_disabled: "当前部署没有接入模型网关，暂不能管理模型。",
+    invalid_model: "模型信息不符合要求，或写入模型网关失败；请检查名称、地址、密钥与价格后重试。",
+    plugin_invalid: "插件包不合法：需要 npm pack 生成的 .tgz，且包内 package.json 带 dsh 字段。",
+    key_sync_failed: "配置已保存，但同步现有用户密钥时网关没有响应；请点「重新发布配置」重试。",
   };
   if (ok[code]) return { kind: "ok", text: ok[code]! };
   if (err[code]) return { kind: "err", text: err[code]! };

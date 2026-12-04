@@ -1,4 +1,5 @@
 import type { QuotaStore } from "../../image-quota/src/index.ts";
+import { createCatalogReader, type ModelLists } from "./catalog.ts";
 
 /**
  * Image-count quota (TASK-2.5 / D7). Only the two image routes are counted;
@@ -23,6 +24,11 @@ export interface FrontConfig {
   masterKey: string | null;
   textModels: string[];
   imageModels: string[];
+  /**
+   * 动态目录（管理台添加的模型）。返回 null 时回落到上面的环境变量白名单。
+   * 未配置 YX_PLATFORM_CATALOG_PATH 时为 undefined。
+   */
+  catalog?: (() => ModelLists | null) | null;
   /** USD per CNY (D8), same convention as the spawner client. */
   usdPerCny: number;
   perUserConcurrency: number;
@@ -49,6 +55,7 @@ function csv(value: string): string[] {
 }
 
 export function loadFrontConfig(env: Record<string, string | undefined> = process.env): FrontConfig {
+  const catalogPath = env.YX_PLATFORM_CATALOG_PATH?.trim();
   return {
     port: num(env, "YX_FRONT_PORT", 4010),
     upstreamBase: (env.YX_LITELLM_URL?.trim() || "http://127.0.0.1:4011").replace(/\/+$/, ""),
@@ -57,6 +64,7 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
       "MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed"),
     imageModels: csv(env.YX_IMAGE_MODEL_IDS ??
       "gpt-image-2.6-flare,gpt-image-2.6-sunburst"),
+    catalog: catalogPath ? createCatalogReader(catalogPath) : null,
     usdPerCny: num(env, "YX_USD_PER_CNY", 0.139),
     perUserConcurrency: num(env, "YX_MAX_CONCURRENT", 1),
     globalConcurrency: num(env, "YX_GLOBAL_CONCURRENCY", 8),

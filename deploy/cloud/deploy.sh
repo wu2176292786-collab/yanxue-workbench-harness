@@ -103,6 +103,22 @@ EOF
   echo "  账号已生成：ops-admin（密码只在 /etc/yx/litellm-ui.env）"
 fi
 
+# ── 1.4 全局模型 / 插件管理台的宿主目录与分发令牌 ────────────────────────
+# 目录：catalog.json 由 Spawner 物化（不含密钥）；keys/ 下是管理台添加的
+# 渠道密钥（0400）；plugins/ 是插件包（0400）。LiteLLM / gateway-front 只读挂载。
+# 令牌：实例内网拉取 catalog/插件包时校验；只追加一次，轮换时手动改 .env。
+step "1.4/8 准备 /etc/yx/agent-config 与分发令牌"
+mkdir -p /etc/yx/agent-config/keys /etc/yx/agent-config/plugins
+chmod 0750 /etc/yx/agent-config /etc/yx/agent-config/keys /etc/yx/agent-config/plugins
+if grep -q '^YX_PLATFORM_CONFIG_TOKEN=' .env; then
+  echo "  分发令牌已存在，跳过"
+else
+  PLATFORM_TOKEN="$(openssl rand -hex 32)"
+  printf '\nYX_PLATFORM_CONFIG_TOKEN=%s\n' "$PLATFORM_TOKEN" >> .env
+  chmod 0600 .env
+  echo "  已生成分发令牌并追加到 deploy/cloud/.env（不进 git/日志）"
+fi
+
 # ── 1.5 自签通配证书（内测形态；生产换 DNS-01 真证书，见 README）────────────
 step "1.5/8 自签通配证书 *.anxinban.art"
 mkdir -p caddy/certs
@@ -180,10 +196,12 @@ $COMPOSE up -d gateway-front study-backend spawner caddy
 
 # ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
 step "5/7 Spawner 数据库迁移"
-# 直接在运行中的 spawner 容器内执行：compose 的完整 environment（含必填的
-# YX_PUBLIC_BASE_URL/YX_GATEWAY_MODE/YX_INSTANCE_NETWORK）天然就位，
-# 避免 docker run 手工拼 env 与 compose 漂移（wave2 实测踩过）。
-docker exec yx-cloud-spawner-1 node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
+# 用 compose run 起一次性容器执行：完整 environment（含必填的
+# YX_PUBLIC_BASE_URL/YX_GATEWAY_MODE/YX_INSTANCE_NETWORK/平台分发令牌）天然就位，
+# 也不依赖「spawner 已成功启动」——新增迁移时旧容器会因 schema 未迁移退出。
+$COMPOSE run --rm --no-deps -T spawner node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
+# 迁移完成后确保 spawner 用新镜像/新 schema 起来。
+$COMPOSE up -d spawner || fail "spawner 启动失败"
 
 # ── 6. nftables 出站白名单 ────────────────────────────────────────────────
 step "6/7 应用 nftables 租户隔离规则"

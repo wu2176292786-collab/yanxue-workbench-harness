@@ -81,9 +81,20 @@ export class MockVirtualKeyIssuer implements VirtualKeyIssuer {
  */
 export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
   private readonly client: GatewayAdminClient;
+  private readonly modelsProvider: (() => string[] | null) | null;
 
-  constructor(client: GatewayAdminClient) {
+  /**
+   * modelsProvider 返回平台目录里的当前模型；返回 null 时用网关启动配置。
+   * 实例重启会轮换密钥，这一步保证轮换出的新钥也包含管理台新增的模型。
+   */
+  constructor(client: GatewayAdminClient, modelsProvider?: () => string[] | null) {
     this.client = client;
+    this.modelsProvider = modelsProvider ?? null;
+  }
+
+  private models(): string[] | undefined {
+    const models = this.modelsProvider?.() ?? null;
+    return models && models.length > 0 ? models : undefined;
   }
 
   private alias(userId: string): string {
@@ -91,14 +102,14 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
   }
 
   async issue(userId: string): Promise<IssuedVirtualKey> {
-    const issued = await this.client.createUserKey({ userId });
+    const issued = await this.client.createUserKey({ userId, models: this.models() });
     return { key: issued.key, keyId: issued.keyId };
   }
 
   async rotate(userId: string, oldKeyId: string | null): Promise<IssuedVirtualKey> {
     const alias = this.alias(userId);
     const result = await this.client.rotateUserKey(
-      { userId },
+      { userId, models: this.models() },
       oldKeyId ? { keyId: oldKeyId, alias } : { alias },
     );
     if (!result.revokedOldKey) {

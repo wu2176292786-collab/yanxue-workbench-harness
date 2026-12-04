@@ -21,6 +21,7 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const DSH_HOME = process.env.DSH_HOME || '/data/dsh-home'
 const DATA_DIR = '/data'
@@ -107,6 +108,204 @@ for (const [name, spec] of Object.entries(profileManifest.dependencies ?? {})) {
   symlinkSync(target, destination, 'dir')
 }
 
+// ── 2b. 平台级模型 / 插件分发（2026-12-04）──────────────────────────────
+//
+// 老板在管理台加的模型和插件放在 Spawner 的 catalog 里，实例启动时经内网
+// 拉取（不依赖公网，也不含真实上游密钥）。拉取失败时退回镜像内置配置，
+// 绝不能因为分发服务抖动让用户的工作台起不来。
+const PLATFORM_CONFIG_URL = (process.env.YX_PLATFORM_CONFIG_URL ?? '').trim()
+const PLATFORM_CONFIG_TOKEN = (process.env.YX_PLATFORM_CONFIG_TOKEN ?? '').trim()
+const PLATFORM_DIR = join(DSH_HOME, 'platform')
+const PLATFORM_PATCH = join(PLATFORM_DIR, 'models.patch.yml')
+const PLATFORM_PLUGIN_DIR = join(PLATFORM_DIR, 'plugins')
+const FALLBACK_GATEWAY_BASE = 'https://api.minimaxi.com/anthropic'
+const FALLBACK_IMAGE_BASE = 'http://gateway:4000/v1'
+
+function platformLog(message) {
+  process.stderr.write(`[entrypoint] ${message}\n`)
+}
+
+async function fetchCatalog() {
+  if (!PLATFORM_CONFIG_URL || !PLATFORM_CONFIG_TOKEN) return null
+  try {
+    const response = await fetch(PLATFORM_CONFIG_URL, {
+      headers: { authorization: `Bearer ${PLATFORM_CONFIG_TOKEN}` },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const catalog = await response.json()
+    if (!catalog || !Array.isArray(catalog.models)) throw new Error('目录格式不正确')
+    return catalog
+  } catch (error) {
+    platformLog(`平台配置拉取失败，使用镜像内置模型：${String(error?.message ?? error)}`)
+    return null
+  }
+}
+
+function buildModelPatch(catalog) {
+  const textModels = catalog.models.filter((model) => model?.kind === 'text' && model.id)
+  const imageModels = catalog.models.filter((model) => model?.kind === 'image' && model.id)
+  if (textModels.length === 0) return null
+  const gatewayBase = (process.env.YX_GATEWAY_BASE_URL ?? '').trim() || FALLBACK_GATEWAY_BASE
+  const imageBase = (process.env.YX_IMAGE_GATEWAY_BASE_URL ?? '').trim() || FALLBACK_IMAGE_BASE
+  const entries = [
+    {
+      id: 'llm-pi-ai',
+      config: {
+        providers: {
+          'minimax-cn': {
+            models: textModels.map((model) => ({
+              id: model.id,
+              name: model.name ?? model.id,
+              contextWindow: model.contextWindow ?? 128000,
+              maxTokens: model.maxTokens ?? 8192,
+              input: Array.isArray(model.input) && model.input.length ? model.input : ['text'],
+            })),
+            baseURL: gatewayBase,
+            apiKeyEnv: 'MINIMAX_CN_API_KEY',
+            retryPolicy: {
+              mode: 'normal',
+              maxRetries: 2,
+              backoff: { initialDelayMs: 500, maxDelayMs: 8000, jitterRatio: 0.1 },
+            },
+          },
+        },
+      },
+    },
+  ]
+  if (imageModels.length > 0) {
+    const ids = imageModels.map((model) => model.id)
+    const editModel = catalog.imageEditModel && ids.includes(catalog.imageEditModel)
+      ? catalog.imageEditModel
+      : ids[ids.length - 1]
+    // 注意：patch 对同一 id 的 config 是整体替换，必须把镜像 profile 里的
+    // 全部 image-gen 字段原样带上，否则会丢配置。
+    entries.push({
+      id: 'image-gen',
+      config: {
+        provider: 'openai-compat',
+        openaiCompatLabel: 'OpenAI 兼容',
+        openaiCompatBaseURL: imageBase,
+        openaiCompatModel: ids[0],
+        openaiCompatModels: ids,
+        openaiCompatActiveChannel: 'default',
+        openaiCompatSupportsGif: false,
+        openaiCompatEditModel: editModel,
+        openaiCompatQuality: '',
+        openaiCompatQualityOptions: ['auto', 'low', 'medium', 'high'],
+        openaiCompatExtraBody: {},
+        openaiCompatEditSizeMode: 'auto',
+        openaiCompatEditFormat: 'multipart',
+        openaiCompatEditExtra: {},
+        openaiCompatSizes: {},
+        showProviderPill: false,
+      },
+    })
+  }
+  return JSON.stringify(entries, null, 2)
+}
+
+function safeTarEntries(archive) {
+  const listing = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8', timeout: 20000 })
+  const entries = listing.split('\n').map((line) => line.trim()).filter(Boolean)
+  for (const entry of entries) {
+    if (entry.startsWith('/') || entry.split('/').some((segment) => segment === '..')) return null
+  }
+  return entries
+}
+
+async function installPlugins(catalog) {
+  const wanted = Array.isArray(catalog.plugins) ? catalog.plugins : []
+  rmSync(PLATFORM_PLUGIN_DIR, { recursive: true, force: true })
+  mkdirSync(PLATFORM_PLUGIN_DIR, { recursive: true, mode: 0o700 })
+  if (wanted.length === 0) return 0
+
+  // 分发插件通常只带自身代码；@deepseek-ai/* 等由镜像里的共享依赖提供，
+  // 与内置 study 插件同一套解析路径。
+  const sharedModules = '/opt/harness/plugins/node_modules'
+  if (existsSync(sharedModules)) {
+    try { symlinkSync(sharedModules, join(PLATFORM_PLUGIN_DIR, 'node_modules'), 'dir') } catch { /* ignore */ }
+  }
+
+  const profilePackagePath = join(PROFILE_LINK, 'package.json')
+  const profilePackage = JSON.parse(readFileSync(profilePackagePath, 'utf8'))
+  profilePackage.dependencies ??= {}
+  profilePackage.dsh ??= {}
+  profilePackage.dsh.profile ??= {}
+  profilePackage.dsh.profile.bundles ??= []
+
+  let installed = 0
+  for (const plugin of wanted) {
+    const name = typeof plugin?.name === 'string' ? plugin.name : ''
+    if (!name || !/^[A-Za-z0-9@][A-Za-z0-9._:@/-]{0,127}$/.test(name)) continue
+    const archive = join(tmpdir(), `yx-plugin-${process.pid}-${installed}.tgz`)
+    try {
+      const response = await fetch(plugin.url, {
+        headers: { authorization: `Bearer ${PLATFORM_CONFIG_TOKEN}` },
+        signal: AbortSignal.timeout(15000),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const buffer = Buffer.from(await response.arrayBuffer())
+      if (buffer.length === 0 || buffer.length > 20 * 1024 * 1024) throw new Error('包大小异常')
+      writeFileSync(archive, buffer, { mode: 0o600 })
+      const entries = safeTarEntries(archive)
+      if (!entries) throw new Error('包内路径不安全')
+
+      const destination = join(PLATFORM_PLUGIN_DIR, name.replace(/[@/]/g, '_'))
+      mkdirSync(destination, { recursive: true, mode: 0o700 })
+      const strip = entries.every((entry) => entry === 'package' || entry.startsWith('package/'))
+      const args = ['-xzf', archive, '-C', destination, '--no-same-owner', '--no-same-permissions']
+      if (strip) args.push('--strip-components=1')
+      execFileSync('tar', args, { timeout: 30000 })
+
+      const manifestPath = join(destination, 'package.json')
+      if (!existsSync(manifestPath)) throw new Error('包内缺少 package.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      if (manifest.name !== name) throw new Error('包名与目录声明不一致')
+
+      profilePackage.dependencies[name] = `link:${destination}`
+      if (!profilePackage.dsh.profile.bundles.includes(name)) {
+        profilePackage.dsh.profile.bundles.push(name)
+      }
+      const link = join(PROFILE_LINK, 'node_modules', name)
+      mkdirSync(dirname(link), { recursive: true })
+      rmSync(link, { recursive: true, force: true })
+      symlinkSync(destination, link, 'dir')
+      installed += 1
+      platformLog(`已安装分发插件 ${name}@${manifest.version ?? plugin.version ?? ''}`)
+    } catch (error) {
+      platformLog(`分发插件 ${name} 安装失败：${String(error?.message ?? error)}`)
+    } finally {
+      rmSync(archive, { force: true })
+    }
+  }
+  writeFileSync(profilePackagePath, `${JSON.stringify(profilePackage, null, 2)}\n`, { mode: 0o600 })
+  return installed
+}
+
+async function applyPlatformConfig() {
+  const catalog = await fetchCatalog()
+  if (!catalog) return null
+  try {
+    mkdirSync(PLATFORM_DIR, { recursive: true, mode: 0o700 })
+    const patch = buildModelPatch(catalog)
+    if (patch) {
+      const temporary = `${PLATFORM_PATCH}.tmp.${process.pid}`
+      writeFileSync(temporary, `${patch}\n`, { mode: 0o600 })
+      renameSync(temporary, PLATFORM_PATCH)
+      platformLog(`模型目录 r${catalog.revision ?? '?'}：${catalog.models.length} 个模型`)
+    }
+    const plugins = await installPlugins(catalog)
+    platformLog(`平台配置已应用：插件 ${plugins} 个`)
+    return patch ? PLATFORM_PATCH : null
+  } catch (error) {
+    platformLog(`平台配置应用失败，使用镜像内置配置：${String(error?.message ?? error)}`)
+    return null
+  }
+}
+
+const platformPatch = await applyPlatformConfig()
+
 // 默认语言写入 home 层（优先级高于 profile 层）。已有文件说明用户改过设置，
 // 不覆盖，避免重启重置用户选择。
 const homePatch = join(DSH_HOME, 'cordis.patch.yml')
@@ -176,9 +375,10 @@ const childEnv = {
 const publicHost = (process.env.YX_INSTANCE_HOST ?? '').trim()
 const trustedHostArgs = publicHost ? ['--trusted-host', publicHost] : []
 
+const patchArgs = platformPatch ? ['--patch', platformPatch] : []
 const child = spawn(
   process.execPath,
-  [DSH_BIN, PROFILE_NAME, '--host', bindHost, '--port', PORT, '--no-open', ...trustedHostArgs],
+  [DSH_BIN, PROFILE_NAME, ...patchArgs, '--host', bindHost, '--port', PORT, '--no-open', ...trustedHostArgs],
   { cwd: '/data/workspace', env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] },
 )
 

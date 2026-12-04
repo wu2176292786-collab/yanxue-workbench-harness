@@ -1,0 +1,83 @@
+/** 全局模型/插件分发的基础设施单测（不连数据库、不发网络请求）。 */
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { boundaryFrom, parseMultipart } = await import("../src/platform/multipart.ts");
+const { inspectPluginTarball } = await import("../src/platform/plugin-package.ts");
+
+function multipartBody(boundary, parts) {
+  const chunks = [];
+  for (const part of parts) {
+    chunks.push(Buffer.from(`--${boundary}\r\n`));
+    const disposition = `form-data; name="${part.name}"${part.filename ? `; filename="${part.filename}"` : ""}`;
+    chunks.push(Buffer.from(`Content-Disposition: ${disposition}\r\n`));
+    if (part.contentType) chunks.push(Buffer.from(`Content-Type: ${part.contentType}\r\n`));
+    chunks.push(Buffer.from("\r\n"));
+    chunks.push(Buffer.isBuffer(part.data) ? part.data : Buffer.from(part.data));
+    chunks.push(Buffer.from("\r\n"));
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return Buffer.concat(chunks);
+}
+
+describe("multipart", () => {
+  test("extracts text fields and one file", () => {
+    const boundary = "----yx-test-boundary";
+    const body = multipartBody(boundary, [
+      { name: "note", data: "hello" },
+      { name: "package", filename: "pkg.tgz", contentType: "application/gzip", data: Buffer.from([1, 2, 3]) },
+    ]);
+    const form = parseMultipart(body, boundary);
+    assert.equal(form.fields.get("note"), "hello");
+    assert.equal(form.files.length, 1);
+    assert.equal(form.files[0].filename, "pkg.tgz");
+    assert.deepEqual([...form.files[0].data], [1, 2, 3]);
+  });
+
+  test("reads boundary from content-type", () => {
+    assert.equal(boundaryFrom('multipart/form-data; boundary="abc"'), "abc");
+    assert.equal(boundaryFrom("multipart/form-data; boundary=abc"), "abc");
+    assert.equal(boundaryFrom("application/json"), null);
+  });
+});
+
+describe("plugin package", () => {
+  test("accepts an npm pack style dsh plugin", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "yx-plugin-test-"));
+    try {
+      const pkgDir = join(workdir, "package");
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(join(pkgDir, "package.json"), JSON.stringify({
+        name: "dsh-test-plugin",
+        version: "0.0.1",
+        dsh: { manifestVersion: 1 },
+      }));
+      writeFileSync(join(pkgDir, "index.js"), "export const name = 'dsh-test-plugin'\n");
+      const tarballPath = join(workdir, "pkg.tgz");
+      execFileSync("tar", ["-czf", tarballPath, "-C", workdir, "package"]);
+      const info = inspectPluginTarball(readFileSync(tarballPath));
+      assert.equal(info.packageName, "dsh-test-plugin");
+      assert.equal(info.version, "0.0.1");
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects a package without the dsh field", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "yx-plugin-test-"));
+    try {
+      const pkgDir = join(workdir, "package");
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "plain", version: "1.0.0" }));
+      const tarballPath = join(workdir, "pkg.tgz");
+      execFileSync("tar", ["-czf", tarballPath, "-C", workdir, "package"]);
+      assert.throws(() => inspectPluginTarball(readFileSync(tarballPath)), /dsh 字段/);
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+});

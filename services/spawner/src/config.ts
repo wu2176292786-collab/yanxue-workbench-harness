@@ -81,6 +81,12 @@ export interface InstanceConfig {
   tenantTokenTtlSeconds: number;
   tenantTokenIssuer: string;
   tenantTokenAudience: string;
+  /**
+   * 平台级模型/插件分发（2026-12-04）：实例启动时从这里拉 catalog.json。
+   * 地址与令牌通过环境变量注入容器；未配置时实例退回镜像内置模型。
+   */
+  platformConfigUrl: string;
+  platformConfigToken: string;
 }
 
 /** 运营控制台 v1：用量统计的数据源（admin 用量面板）。 */
@@ -98,12 +104,23 @@ export interface UsageConfig {
   litellmUiUrl: string;
 }
 
+/** 全局模型 / 插件管理台（2026-12-04）。 */
+export interface PlatformConfig {
+  /** /etc/yx/agent-config（Spawner 可写、LiteLLM/gateway-front 只读挂载）。 */
+  dir: string;
+  /** 分发给实例子进程的内网基址，例如 http://172.32.40.2:8080。 */
+  internalBaseUrl: string;
+  /** 实例拉取 catalog/插件时的 Bearer 令牌；空串表示关闭分发。 */
+  token: string;
+}
+
 export interface SpawnerConfig {
   env: AppEnv;
   port: number;
   /** PostgreSQL 连接串（含密码），只允许来自环境变量/secret。 */
   databaseUrl: string;
   usage: UsageConfig;
+  platform: PlatformConfig;
   /** 对外公开基址，例如 https://spawner.example.com；无尾部斜杠。 */
   publicBaseUrl: string;
   /** 会话 Cookie 的 HMAC/摘要密钥；>= 32 字符，不入库。 */
@@ -393,6 +410,28 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     add("生产环境必须设置 YX_INSTANCE_NETWORK（实例隔离网络，通常为 tenant-net）；空网络只允许本机调试");
   }
 
+  // ── 平台级模型/插件分发（2026-12-04）───────────────────────────
+  const platformDir = env.YX_PLATFORM_DIR?.trim() || "/etc/yx/agent-config";
+  if (!platformDir.startsWith("/")) {
+    add("YX_PLATFORM_DIR 必须是绝对路径（Spawner 要在这里写 catalog 与密钥文件）");
+  }
+  const platformInternalBase = (
+    env.YX_PLATFORM_INTERNAL_BASE_URL?.trim() || "http://172.32.40.2:8080"
+  ).replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(platformInternalBase)) {
+    add("YX_PLATFORM_INTERNAL_BASE_URL 必须是 http(s):// 开头的地址");
+  }
+  const platformToken = env.YX_PLATFORM_CONFIG_TOKEN?.trim() || "";
+  if (appEnv === "production" && gatewayMode === "real" && !platformToken) {
+    add("生产真实网关模式缺少 YX_PLATFORM_CONFIG_TOKEN（实例拉取模型/插件目录需要）");
+  }
+
+  const platform: PlatformConfig = {
+    dir: platformDir,
+    internalBaseUrl: platformInternalBase,
+    token: platformToken,
+  };
+
   const instances: InstanceConfig = {
     image: instanceImage,
     network: instanceNetwork,
@@ -421,6 +460,10 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     tenantTokenTtlSeconds: parseInteger(env, "YX_TENANT_TOKEN_TTL_SECONDS", 86_400, { add }, 300, 2_592_000),
     tenantTokenIssuer: env.YX_TENANT_TOKEN_ISSUER?.trim() || "yanxue-spawner",
     tenantTokenAudience: env.YX_TENANT_TOKEN_AUDIENCE?.trim() || "yanxue-study-backend",
+    platformConfigUrl: platformToken
+      ? `${platform.internalBaseUrl}/internal/instance-config`
+      : "",
+    platformConfigToken: platformToken,
   };
 
   // 用量数据源都是可选的：mock 网关模式下没有意义，生产在 compose 里注入。
@@ -455,6 +498,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     port,
     databaseUrl,
     usage,
+    platform,
     publicBaseUrl,
     sessionSecret,
     sessionTtlSeconds: sessionTtlHours * 3600,

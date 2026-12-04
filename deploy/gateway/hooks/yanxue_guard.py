@@ -23,6 +23,7 @@ Both lists come from the environment so the same image can run dev and prod:
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import datetime, time as dtime, timedelta, timezone
@@ -96,6 +97,42 @@ def _csv_env(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
 
 TEXT_MODELS = _csv_env("YX_TEXT_MODEL_IDS", DEFAULT_TEXT_MODELS)
 IMAGE_MODELS = _csv_env("YX_IMAGE_MODEL_IDS", DEFAULT_IMAGE_MODELS)
+
+# 平台级模型目录（2026-12-04）：管理台加模型后，Spawner 更新 catalog.json；
+# 这里按 mtime 缓存读取，网关不重启即可放行新模型名。读不到时回落到 env。
+_CATALOG_PATH = os.environ.get("YX_PLATFORM_CATALOG_PATH", "").strip()
+_catalog_cache: dict[str, object] = {"mtime": None, "text": TEXT_MODELS, "image": IMAGE_MODELS}
+
+
+def _model_lists() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if not _CATALOG_PATH:
+        return TEXT_MODELS, IMAGE_MODELS
+    try:
+        mtime = os.stat(_CATALOG_PATH).st_mtime_ns
+        if _catalog_cache["mtime"] != mtime:
+            with open(_CATALOG_PATH, "r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+            text: list[str] = []
+            image: list[str] = []
+            for item in payload.get("models", []):
+                model_id = item.get("id")
+                if not isinstance(model_id, str) or not model_id:
+                    continue
+                if item.get("kind") == "image":
+                    image.append(model_id)
+                elif item.get("kind") == "text":
+                    text.append(model_id)
+            if text or image:
+                _catalog_cache["text"] = tuple(text)
+                _catalog_cache["image"] = tuple(image)
+            _catalog_cache["mtime"] = mtime
+    except Exception:
+        # 目录文件缺失/损坏不能影响既有白名单。
+        pass
+    return (
+        _catalog_cache["text"],  # type: ignore[return-value]
+        _catalog_cache["image"],  # type: ignore[return-value]
+    )
 
 
 def _seconds_until_midnight_cn() -> int:
@@ -190,11 +227,12 @@ class YanxueGuard(CustomLogger):
         if not isinstance(model, str) or not model:
             return data
 
+        text_models, image_models = _model_lists()
         if "image" in str(call_type):
-            allowed = IMAGE_MODELS
+            allowed = image_models
             category = "生图"
         elif str(call_type) in TEXT_CALL_TYPES:
-            allowed = TEXT_MODELS
+            allowed = text_models
             category = "文本"
         else:
             # Unsupported call type (embeddings, audio, ...): reject explicitly
@@ -202,7 +240,7 @@ class YanxueGuard(CustomLogger):
             return _proxy_error(400, "invalid_request", data, f"不支持的调用类型：{call_type}")
 
         if model not in allowed:
-            other = IMAGE_MODELS if category == "文本" else TEXT_MODELS
+            other = image_models if category == "文本" else text_models
             if model in other:
                 # Contract §5.3: endpoint/model category mismatch is a 400,
                 # not a whitelist denial.

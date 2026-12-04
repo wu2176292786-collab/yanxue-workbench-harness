@@ -22,6 +22,9 @@ import {
 import { GatewayAdminClient } from "./gateway/client.ts";
 import { loadGatewayConfig } from "./gateway/config.ts";
 import { AdminService } from "./admin/service.ts";
+import { PlatformService } from "./platform/service.ts";
+import { createModelListReader } from "./platform/catalog-file.ts";
+import { join } from "node:path";
 import { GatewayUsageReader, MockUsageReader } from "./admin/usage.ts";
 import { GatewayUsageStatsReader, MockUsageStatsReader, type UsageStatsReader } from "./admin/stats.ts";
 
@@ -30,14 +33,20 @@ interface GatewayWiring {
   usage: MockUsageReader | GatewayUsageReader;
   stats: UsageStatsReader;
   imageModels: string[];
+  /** 管理台动态加模型需要直接写 LiteLLM；mock 模式下为 null。 */
+  client: GatewayAdminClient | null;
+  textModels: string[];
+  usdPerCny: number;
+  imageEditModel: string;
 }
 
 function createGatewayWiring(config: SpawnerConfig): GatewayWiring {
   if (config.instances.gatewayMode === "real") {
     const gatewayConfig = loadGatewayConfig();
     const client = new GatewayAdminClient(gatewayConfig);
+    const models = createModelListReader(join(config.platform.dir, "catalog.json"));
     return {
-      keys: new GatewayVirtualKeyIssuer(client),
+      keys: new GatewayVirtualKeyIssuer(client, models),
       usage: new GatewayUsageReader(client, gatewayConfig.usdPerCny),
       stats: new GatewayUsageStatsReader({
         litellmDatabaseUrl: config.usage.litellmDatabaseUrl || undefined,
@@ -46,6 +55,10 @@ function createGatewayWiring(config: SpawnerConfig): GatewayWiring {
         usdPerCny: gatewayConfig.usdPerCny,
       }),
       imageModels: gatewayConfig.imageModels,
+      client,
+      textModels: gatewayConfig.textModels,
+      usdPerCny: gatewayConfig.usdPerCny,
+      imageEditModel: gatewayConfig.imageModels[1] ?? gatewayConfig.imageModels[0] ?? "",
     };
   }
   return {
@@ -53,6 +66,10 @@ function createGatewayWiring(config: SpawnerConfig): GatewayWiring {
     usage: new MockUsageReader(),
     stats: new MockUsageStatsReader(),
     imageModels: [],
+    client: null,
+    textModels: [],
+    usdPerCny: 0.139,
+    imageEditModel: "",
   };
 }
 
@@ -78,6 +95,24 @@ async function main(): Promise<void> {
   });
   await instances.start();
 
+  // 平台级模型/插件分发：gateway 客户端只在真实网关模式下存在；mock 模式
+  // 下管理台仍可打开但「加模型」会明确失败，不伪造成功。
+  const platform = gateway.client
+    ? new PlatformService({
+        pool,
+        gateway: gateway.client,
+        dir: config.platform.dir,
+        internalBaseUrl: config.platform.internalBaseUrl,
+        builtinTextModels: gateway.textModels,
+        builtinImageModels: gateway.imageModels,
+        imageEditModel: gateway.imageEditModel,
+        usdPerCny: gateway.usdPerCny,
+        logger: (line) => console.log(line),
+        refreshInstances: () => instances.refreshLiveInstances(),
+      })
+    : null;
+  await platform?.init();
+
   const auth = new AuthService(pool, config);
   const proxy = new InstanceProxy({ config, pool, auth, manager: instances });
   const admin = new AdminService({
@@ -87,7 +122,7 @@ async function main(): Promise<void> {
     stats: gateway.stats,
     imageModels: gateway.imageModels,
   });
-  const app = createApp({ config, pool, auth, instances, proxy, admin });
+  const app = createApp({ config, pool, auth, instances, proxy, admin, platform });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);

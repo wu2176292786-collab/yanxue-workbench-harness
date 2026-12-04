@@ -111,8 +111,13 @@ function whitelistError(
     return { status: 400, code: "invalid_request", details: { scope: "model" } };
   }
   const isImage = kind === "image_generation" || kind === "image_edit";
-  const allowed = isImage ? config.imageModels : config.textModels;
-  const other = isImage ? config.textModels : config.imageModels;
+  // 管理台新增模型后无需重启：catalog 按 mtime 缓存读取，读不到才回落
+  // 启动时的环境变量白名单。
+  const dynamic = config.catalog?.() ?? null;
+  const textModels = dynamic?.text ?? config.textModels;
+  const imageModels = dynamic?.image ?? config.imageModels;
+  const allowed = isImage ? imageModels : textModels;
+  const other = isImage ? textModels : imageModels;
 
   if (allowed.includes(model)) return null;
   if (other.includes(model)) {

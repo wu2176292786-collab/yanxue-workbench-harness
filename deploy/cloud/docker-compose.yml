@@ -107,11 +107,17 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       PYTHONPATH: /app/hooks
+      # 全局模型管理台（2026-12-04）：允许 /model/new 动态写库（不重启）；
+      # 密钥由 LiteLLM 用自己的 salt key 加密后入库，不是明文。
+      STORE_MODEL_IN_DB: "True"
+      # 管理台添加的模型目录；白名单 hook 按 mtime 读取，无需重启。
+      YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
     ports:
       - "127.0.0.1:9511:4000"
     volumes:
       - ../gateway/litellm-config.yaml:/app/config.yaml:ro
       - ../gateway/hooks:/app/hooks:ro
+      - /etc/yx/agent-config:/etc/yx/agent-config:ro
     networks:
       - egress-net
     depends_on:
@@ -157,6 +163,10 @@ services:
       YX_REDIS_URL: redis://redis:6379/0
       YX_IMAGE_DAILY_LIMIT: "10"
       YX_IMAGE_MAX_PER_REQUEST: "10"
+      # 全局模型管理台：白名单按 catalog 文件动态生效（mtime 缓存，无需重启）。
+      YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
+    volumes:
+      - /etc/yx/agent-config:/etc/yx/agent-config:ro
     networks:
       tenant-net:
         ipv4_address: 172.32.40.10
@@ -261,6 +271,11 @@ services:
       # LiteLLM 原生 Dashboard 入口（Caddy 反向代理到 litellm:4000，前置
       # 管理员会话校验）；用量页渲染「打开模型网关 Dashboard」按钮。
       YX_LITELLM_UI_URL: ${YX_LITELLM_UI_URL:-https://litellm.i.anxinban.art:9500}
+      # 全局模型/插件分发（2026-12-04）：catalog 与密钥文件都在宿主机
+      # /etc/yx/agent-config（密钥 0400）；实例经内网 GET /internal/* 拉取。
+      YX_PLATFORM_DIR: /etc/yx/agent-config
+      YX_PLATFORM_INTERNAL_BASE_URL: http://172.32.40.2:8080
+      YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
     # 不再直接对外：Caddy 在 9500 终止 TLS 后回源到这里（egress-net 内部可达）
     expose:
       - "8080"
@@ -269,6 +284,9 @@ services:
       # seccomp profile 由 docker CLI 在客户端侧（即本容器内）读取，
       # 所以宿主机的 /etc/yx 必须挂进来（R3 §6.1 落地细节）。
       - /etc/yx:/etc/yx:ro
+      # 全局模型/插件管理台需要写 catalog 与密钥文件；只放开这一个子目录，
+      # 其余密钥文件（minimax.env 等）仍保持只读。密钥文件以 0400 落盘。
+      - /etc/yx/agent-config:/etc/yx/agent-config:rw
     networks:
       tenant-net:
         ipv4_address: 172.32.40.2

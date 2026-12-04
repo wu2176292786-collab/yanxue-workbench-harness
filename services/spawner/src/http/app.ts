@@ -22,6 +22,8 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createReadStream, statSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 import type { Pool } from "pg";
 import type { SpawnerConfig } from "../config.ts";
 import { pingDatabase } from "../db.ts";
@@ -32,13 +34,18 @@ import type { SessionUser } from "../auth/sessions.ts";
 import type { InstanceManager } from "../instances/manager.ts";
 import type { InstanceProxy } from "../proxy/instance-proxy.ts";
 import type { AdminService } from "../admin/service.ts";
+import type { PlatformService } from "../platform/service.ts";
+import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
+import { inspectPluginTarball } from "../platform/plugin-package.ts";
 import {
   adminFlash,
   renderAccountDeletedPage,
   renderAdminForbidden,
   renderAdminInstancesPage,
   renderAdminInvitesPage,
+  renderAdminModelsPage,
   renderAdminPage,
+  renderAdminPluginsPage,
   renderAdminUsagePage,
   renderDeleteConfirmPage,
 } from "./admin-pages.ts";
@@ -48,6 +55,7 @@ import {
   applySecurityHeaders,
   assertSameOrigin,
   HTML_CSP,
+  readBody,
   readForm,
   readJson,
   requestContext,
@@ -71,6 +79,8 @@ export interface AppDeps {
   proxy?: InstanceProxy | null;
   /** TASK-3.5/3.6：管理台与用户数据删除；认证相关单测可不注入。 */
   admin?: AdminService | null;
+  /** 2026-12-04：全局模型 / 插件分发；mock 模式下为 null。 */
+  platform?: PlatformService | null;
   /**
    * TASK-4.3：日志出口。默认 stdout，写入前统一脱敏——请求路径、错误消息、
    * 代理与实例日志里的密钥 / Cookie / 手机号 / 身份证号不会落原文。
@@ -94,6 +104,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const instances = deps.instances ?? null;
   const proxy = deps.proxy ?? null;
   const admin = deps.admin ?? null;
+  const platform = deps.platform ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
   const routes = new Map<string, Handler>();
@@ -155,6 +166,13 @@ export function createApp(deps: AppDeps): SpawnerApp {
       throw new AppError("service_unavailable", { message: "管理台尚未启用，请检查部署配置。" });
     }
     return admin;
+  }
+
+  function requirePlatform(): PlatformService {
+    if (!platform) {
+      throw new AppError("service_unavailable", { message: "当前部署没有接入模型网关，暂不能管理模型。" });
+    }
+    return platform;
   }
 
   function sendAdminHtml(res: ServerResponse, status: number, html: string, extra: Record<string, string> = {}): void {
@@ -521,6 +539,146 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
+    // ── 模型管理（2026-12-04）─────────────────────────────────────
+    if (path === "/admin/models" && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const models = await service.listModels(true);
+      sendAdminHtml(res, 200, renderAdminModelsPage({
+        models,
+        builtinText: service.builtinText(),
+        builtinImage: service.builtinImage(),
+        flash: adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error")),
+      }));
+      return true;
+    }
+
+    if (path === "/admin/models" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const form = await readForm(req, config.bodyLimitBytes);
+      const kind = form.get("kind") === "image" ? "image" : "text";
+      try {
+        const displayPrice = parseMoneyField(form.get("displayPrice"));
+        await service.addModel({
+          modelName: (form.get("modelName") ?? "").trim(),
+          kind,
+          upstreamModel: (form.get("upstreamModel") ?? "").trim(),
+          apiBase: (form.get("apiBase") ?? "").trim(),
+          apiKey: (form.get("apiKey") ?? "").trim(),
+          displayPriceCny: displayPrice ?? 0,
+          inputPriceCny: parseMoneyField(form.get("inputPrice")),
+          outputPriceCny: parseMoneyField(form.get("outputPrice")),
+          contextWindow: parseIntField(form.get("contextWindow")),
+          maxTokens: parseIntField(form.get("maxTokens")),
+          supportsImage: kind === "image",
+        }, user.userId);
+        redirect(res, "/admin/models?ok=model_added");
+      } catch (error) {
+        const code = isAppError(error)
+          ? (error.code === "invalid_request" ? "invalid_model" : error.code)
+          : "key_sync_failed";
+        redirect(res, `/admin/models?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    // 发布失败（例如同步存量密钥时网关抖动）后的重试入口：模型已入库，
+    // 只需重新物化 + 刷新实例 + 对齐密钥。
+    if (path === "/admin/models/republish" && method === "POST") {
+      await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      try {
+        await service.publish();
+        redirect(res, "/admin/models?ok=republished");
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "key_sync_failed";
+        redirect(res, `/admin/models?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    const deleteModelMatch = /^\/admin\/models\/([^/]+)\/delete$/.exec(path);
+    if (deleteModelMatch && method === "POST") {
+      await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      try {
+        await service.deleteModel(decodeURIComponent(deleteModelMatch[1]!));
+        redirect(res, "/admin/models?ok=model_deleted");
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/models?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    // ── 插件管理（2026-12-04）─────────────────────────────────────
+    if (path === "/admin/plugins" && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const plugins = await service.listPlugins(true);
+      sendAdminHtml(res, 200, renderAdminPluginsPage({
+        plugins,
+        flash: adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error")),
+      }));
+      return true;
+    }
+
+    if (path === "/admin/plugins" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const boundary = boundaryFrom(req.headers["content-type"]);
+      if (!boundary) {
+        redirect(res, "/admin/plugins?error=plugin_invalid");
+        return true;
+      }
+      try {
+        const body = await readBody(req, 21 * 1024 * 1024);
+        const form = parseMultipart(body, boundary);
+        const file = form.files.find((part) => part.name === "package");
+        if (!file) throw new AppError("invalid_request", { message: "请选择插件包。" });
+        const info = inspectPluginTarball(file.data);
+        await service.addPlugin({
+          packageName: info.packageName,
+          version: info.version,
+          tarball: file.data,
+          originalFilename: file.filename ?? "package.tgz",
+        }, user.userId);
+        redirect(res, "/admin/plugins?ok=plugin_added");
+      } catch (error) {
+        const code = isAppError(error) && error.code !== "invalid_request"
+          ? error.code
+          : "plugin_invalid";
+        redirect(res, `/admin/plugins?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    const pluginActionMatch = /^\/admin\/plugins\/(pp_[0-9a-f]{16})\/(enable|disable|delete)$/.exec(path);
+    if (pluginActionMatch && method === "POST") {
+      await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const [, pluginId, action] = pluginActionMatch;
+      try {
+        if (action === "delete") {
+          await service.deletePlugin(pluginId!);
+          redirect(res, "/admin/plugins?ok=plugin_deleted");
+        } else {
+          await service.setPluginEnabled(pluginId!, action === "enable");
+          redirect(res, `/admin/plugins?ok=${action === "enable" ? "plugin_enabled" : "plugin_disabled"}`);
+        }
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/plugins?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
     const confirmMatch = /^\/admin\/users\/([A-Za-z0-9_-]+)\/delete$/.exec(path);
     if (confirmMatch && method === "GET") {
       await adminUser(req);
@@ -589,6 +747,64 @@ export function createApp(deps: AppDeps): SpawnerApp {
     return false;
   }
 
+  /**
+   * 内网分发接口（2026-12-04）：实例启动时拉 catalog、下载插件包。
+   * 只认 Bearer 分发令牌；未配置令牌时整段 404，不暴露任何内容。
+   */
+  function distributionAuthorized(req: IncomingMessage): boolean {
+    const expected = config.platform.token;
+    if (!expected) return false;
+    const header = req.headers.authorization ?? "";
+    const supplied = header.startsWith("Bearer ") ? header.slice(7) : "";
+    const a = Buffer.from(supplied);
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  async function handleInternal(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+  ): Promise<boolean> {
+    if (!path.startsWith("/internal/")) return false;
+    if (!distributionAuthorized(req)) {
+      sendJson(res, 404, errorBody(new AppError("not_found")));
+      return true;
+    }
+    if (!platform) {
+      sendJson(res, 503, errorBody(new AppError("service_unavailable")));
+      return true;
+    }
+    const method = req.method ?? "GET";
+    if (path === "/internal/instance-config" && method === "GET") {
+      const catalog = platform.readCatalog() ?? (await platform.materialize());
+      sendJson(res, 200, catalog);
+      return true;
+    }
+    const pluginMatch = /^\/internal\/plugins\/(pp_[0-9a-f]{16})\.tgz$/.exec(path);
+    if (pluginMatch && method === "GET") {
+      const row = await platform.findPlugin(pluginMatch[1]!);
+      const file = row ? platform.pluginTarballPath(row.tarball_file) : null;
+      if (!row || !file) {
+        sendJson(res, 404, errorBody(new AppError("not_found")));
+        return true;
+      }
+      const stat = statSync(file);
+      const headers: Record<string, string> = {
+        "content-type": "application/gzip",
+        "content-length": String(stat.size),
+        "content-disposition": `attachment; filename="${row.package_name}-${row.version}.tgz"`,
+        "cache-control": "no-store",
+      };
+      applySecurityHeaders(headers, config);
+      res.writeHead(200, headers);
+      createReadStream(file).pipe(res);
+      return true;
+    }
+    sendJson(res, 404, errorBody(new AppError("not_found")));
+    return true;
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://local");
     const path = url.pathname;
@@ -599,6 +815,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
         await proxy.handleHttp(req, res);
         return;
       }
+      if (await handleInternal(req, res, path)) return;
       if (await handleAdmin(req, res, path, url)) return;
       const handler = routes.get(`${req.method ?? "GET"} ${path}`);
       if (handler) {
@@ -657,6 +874,26 @@ export function createApp(deps: AppDeps): SpawnerApp {
   }
 
   return { server, auth, instances, proxy, admin, close };
+}
+
+function parseMoneyField(raw: string | null | undefined): number | undefined {
+  const value = (raw ?? "").trim();
+  if (!value) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new AppError("invalid_request", { message: "单价必须是非负数字。" });
+  }
+  return parsed;
+}
+
+function parseIntField(raw: string | null | undefined): number | undefined {
+  const value = (raw ?? "").trim();
+  if (!value) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new AppError("invalid_request", { message: "上下文窗口/最大输出必须是正整数。" });
+  }
+  return parsed;
 }
 
 function publicUser(user: SessionUser): {
