@@ -272,26 +272,20 @@ export class GatewayAdminClient {
   }
 
   /**
-   * Rotates a tenant key: create the replacement first, then delete the old one.
-   * If deletion fails the new key is still returned, with `revokedOldKey:false`
-   * and the error surfaced — the caller must retry the revocation and must not
-   * treat the old key as dead.
+   * Rotates a tenant key: revoke the old key first, then create the replacement.
+   *
+   * 顺序不能反：LiteLLM 要求 key_alias 全局唯一，同一 alias 还存在时
+   * `/key/generate` 直接 400（"Key with alias ... already exists"，云上实测
+   * 2026-12-04）。旧钥先删是安全的——轮换只发生在实例停止/启动阶段，
+   * 此时没有实例在用旧钥；万一新建失败，下次启动会重新走一遍。
    */
   async rotateUserKey(
     params: CreateKeyParams,
     oldKey: KeySelector,
-  ): Promise<{ issued: IssuedKey; revokedOldKey: boolean; revokeError?: string }> {
+  ): Promise<{ issued: IssuedKey; revokedOldKey: boolean }> {
+    await this.revokeUserKey(oldKey);
     const issued = await this.createUserKey(params);
-    try {
-      await this.revokeUserKey(oldKey);
-      return { issued, revokedOldKey: true };
-    } catch (error) {
-      return {
-        issued,
-        revokedOldKey: false,
-        revokeError: error instanceof Error ? error.message : String(error),
-      };
-    }
+    return { issued, revokedOldKey: true };
   }
 
   async getKeyInfo(selector: KeySelector): Promise<KeyInfo> {

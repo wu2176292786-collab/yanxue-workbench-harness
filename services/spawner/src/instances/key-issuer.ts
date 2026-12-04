@@ -108,14 +108,12 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
 
   async rotate(userId: string, oldKeyId: string | null): Promise<IssuedVirtualKey> {
     const alias = this.alias(userId);
+    // rotateUserKey 先删旧钥再签新钥（LiteLLM alias 唯一）：删除失败会抛错，
+    // 上层必须让本次启动失败并重试，不能带着旧钥假装轮换成功。
     const result = await this.client.rotateUserKey(
       { userId, models: this.models() },
       oldKeyId ? { keyId: oldKeyId, alias } : { alias },
     );
-    if (!result.revokedOldKey) {
-      // 新钥已签发但旧钥未删；宁可失败让上层重试，也不能假装轮换成功。
-      throw new Error(`网关旧密钥吊销失败：${result.revokeError ?? "unknown"}`);
-    }
     return { key: result.issued.key, keyId: result.issued.keyId };
   }
 

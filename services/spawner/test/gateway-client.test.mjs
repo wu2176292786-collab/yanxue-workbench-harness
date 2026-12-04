@@ -159,7 +159,7 @@ describe("revokeUserKey / rotateUserKey", () => {
     assert.deepEqual(requests[0].body, { keys: [KEY_A] });
   });
 
-  test("rotation creates the new key first, then revokes the old alias", async () => {
+  test("rotation revokes the old alias first, then creates the new key", async () => {
     requests = [];
     routes.set("POST /key/generate", (_req, res) => json(res, 200, { key: KEY_C, token: "hash_test_fixture" }));
     routes.set("POST /key/delete", (_req, res) => json(res, 200, { deleted_keys: ["yx-user-u1"] }));
@@ -167,18 +167,21 @@ describe("revokeUserKey / rotateUserKey", () => {
     const result = await client().rotateUserKey({ userId: "u1" }, { alias: "yx-user-u1" });
     assert.equal(result.revokedOldKey, true);
     assert.equal(result.issued.key, KEY_C);
-    assert.deepEqual(requests.map((r) => r.path), ["/key/generate", "/key/delete"]);
+    // LiteLLM 的 alias 全局唯一：必须先删旧钥，否则 /key/generate 400。
+    assert.deepEqual(requests.map((r) => r.path), ["/key/delete", "/key/generate"]);
   });
 
-  test("reports a failed old-key revocation instead of hiding it", async () => {
+  test("a failed old-key revocation aborts rotation instead of creating a duplicate", async () => {
+    requests = [];
     routes.set("POST /key/generate", (_req, res) => json(res, 200, { key: KEY_D, token: "hash_test_fixture" }));
     routes.set("POST /key/delete", (_req, res) =>
       json(res, 500, { error: { message: "db down", type: "internal_server_error", code: "500" } }));
 
-    const result = await client().rotateUserKey({ userId: "u1" }, { alias: "yx-user-u1" });
-    assert.equal(result.revokedOldKey, false);
-    assert.equal(result.issued.key, KEY_D);
-    assert.match(result.revokeError, /\[YX:/);
+    await assert.rejects(
+      () => client().rotateUserKey({ userId: "u1" }, { alias: "yx-user-u1" }),
+      (error) => error instanceof GatewayError && /\[YX:/.test(error.message),
+    );
+    assert.deepEqual(requests.map((r) => r.path), ["/key/delete"]);
   });
 });
 
