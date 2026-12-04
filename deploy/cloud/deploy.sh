@@ -29,6 +29,22 @@ mkdir -p /etc/yx
 install -m 0644 -o root -g root "$REPO_ROOT/deploy/security/seccomp-bwrap.json" /etc/yx/seccomp-bwrap.json
 echo "  /etc/yx/seccomp-bwrap.json installed"
 
+# ── 1.5 自签通配证书（内测形态；生产换 DNS-01 真证书，见 README）────────────
+step "1.5/8 自签通配证书 *.anxinban.art"
+mkdir -p caddy/certs
+if [ ! -s caddy/certs/wildcard.crt ] || [ ! -s caddy/certs/wildcard.key ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout caddy/certs/wildcard.key -out caddy/certs/wildcard.crt \
+    -days 825 -subj "/CN=anxinban.art" \
+    -addext "subjectAltName=DNS:anxinban.art,DNS:*.anxinban.art" 2>/dev/null \
+    || fail "openssl 证书生成失败"
+  chmod 0644 caddy/certs/wildcard.crt
+  chmod 0600 caddy/certs/wildcard.key
+  echo "  证书已生成（825 天；浏览器首访需点一次「继续」）"
+else
+  echo "  已存在，跳过（强制重签：rm caddy/certs/wildcard.* 后重跑）"
+fi
+
 # ── 2. runsc 检查 ─────────────────────────────────────────────────────────
 step "2/7 检查 gVisor runsc"
 if ! docker info 2>/dev/null | grep -q runsc; then
@@ -62,6 +78,19 @@ $COMPOSE build spawner study-backend gateway-front || fail "服务镜像构建�
 rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
 $COMPOSE up -d --wait litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
   $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
+# litellm 镜像：ghcr 官方优先；云上拉不动时用 PyPI 本地构建的 yx-litellm:cloud
+if docker image inspect ghcr.io/berriai/litellm:main-stable >/dev/null 2>&1; then
+  echo "  litellm: ghcr 官方镜像"
+elif docker image inspect yx-litellm:cloud >/dev/null 2>&1; then
+  echo "  litellm: yx-litellm:cloud（PyPI 构建兜底）"
+  sed -i 's|image: ghcr.io/berriai/litellm:main-stable|image: yx-litellm:cloud|' docker-compose.yml
+elif docker pull ghcr.io/berriai/litellm:main-stable; then
+  echo "  litellm: ghcr 拉取完成"
+elif docker build -f "$REPO_ROOT/deploy/gateway/Dockerfile.cloud" -t yx-litellm:cloud "$REPO_ROOT/deploy/gateway"; then
+  sed -i 's|image: ghcr.io/berriai/litellm:main-stable|image: yx-litellm:cloud|' docker-compose.yml
+else
+  fail "litellm 镜像既拉不到也构建失败"
+fi
 # litellm 官方镜像缺 healthcheck 定义，单独等
 $COMPOSE up -d litellm
 echo "  等待 litellm 就绪…"
@@ -73,13 +102,14 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs yx-cloud-litellm-1）"
   sleep 2
 done
-$COMPOSE up -d gateway-front study-backend spawner
+$COMPOSE up -d gateway-front study-backend spawner caddy
 
 # ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
 step "5/7 Spawner 数据库迁移"
-docker run --rm --network yx-cloud_spawner-net --env-file .env \
-  -e YX_DATABASE_URL="postgres://yx:$(grep -E '^YX_SPAWNER_PG_' .env | tail -1 | cut -d= -f2)@spawner-pg:5432/yx_spawner" \
-  yx-spawner:wave2 node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
+# 直接在运行中的 spawner 容器内执行：compose 的完整 environment（含必填的
+# YX_PUBLIC_BASE_URL/YX_GATEWAY_MODE/YX_INSTANCE_NETWORK）天然就位，
+# 避免 docker run 手工拼 env 与 compose 漂移（wave2 实测踩过）。
+docker exec yx-cloud-spawner-1 node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
 
 # ── 6. nftables 出站白名单 ────────────────────────────────────────────────
 step "6/7 应用 nftables 租户隔离规则"

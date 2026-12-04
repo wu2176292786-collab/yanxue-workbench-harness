@@ -223,13 +223,13 @@ export class DockerRuntime implements ContainerRuntime {
 
       const info = await this.inspect(containerId);
       if (!info?.endpoint) {
-        if (this.options.endpointMode === "published") {
-          // Docker 在 `create` 阶段还不分配随机宿主机端口，start 之后才能解析。
-          // 上层（InstanceManager）会在 start 后重新 inspect 取得真实端口。
-          return { id: containerId, endpoint: { host: this.options.publishHost, port: 0 } };
-        }
-        await this.remove(containerId).catch(() => undefined);
-        throw new ContainerRuntimeError("create", "无法解析容器访问地址（端口/IP 为空）");
+        // Docker 在 `create` 阶段不分配地址：published 模式缺随机端口，
+        // container-ip 模式缺 IP（云上 Docker 29 实测）。两者都在 start 之后
+        // 才能解析；上层（InstanceManager.resolveStartedEndpoint）会重新 inspect。
+        // port=0 标记「待解析」，waitForReady 之前一定会被真实值替换。
+        const placeholderHost =
+          this.options.endpointMode === "published" ? this.options.publishHost : "0.0.0.0";
+        return { id: containerId, endpoint: { host: placeholderHost, port: 0 } };
       }
       return { id: containerId, endpoint: info.endpoint };
     } finally {

@@ -1,0 +1,217 @@
+# Wave2 云上部署手册（内测，10 实例目标）
+
+> 目标机：`root@211.159.186.39`（腾讯云 Rocky Linux 9.4，4 核 15GB）
+> 本目录是全部云上操作的唯一入口。三套手册：**部署 / 回滚 / 清理**。
+> 红线：全部上游为 mock，**不产生任何真实费用**；不碰宿主机既有生产
+> （14 个容器、22/80/443 端口、nginx、mysql 等）；所有资源 `yx-` 前缀。
+
+## 架构一览（2025-12-04 HTTPS 终态）
+
+```
+浏览器（内测用户）
+  │  https://app.anxinban.art:9500            （注册/登录/管理台）
+  │  https://i-<随机>.i.anxinban.art:9500     （实例反代，D2 随机子域）
+  ▼  TLS（Let's Encrypt 真证书，DNS-01 签发）
+yx-cloud-caddy-1 :9500（唯一对外端口）──► yx-cloud-spawner-1 :8080
+                                           │ docker.sock
+                                           ▼
+                                yx-tenant-net（internal，无外网路由）
+                                  172.32.40.2   spawner
+                                  172.32.40.10  gateway-front
+                                  172.32.40.11  study-backend（研学 mock，JSONL）
+                                  172.32.40.x   实例容器（runsc + 自定义 seccomp + 全套加固）
+                                           │
+yx-egress-net（普通 bridge）:  litellm（管理面 127.0.0.1:9511）──► mock-upstream（唯一上游）
+                                litellm-pg / redis / spawner-pg（spawner-pg 在 yx-spawner-net internal）
+```
+
+- 实例出公网：不可达（internal 网络）+ nftables 二层白名单双保险。
+- 实例互访：nftables `bridge yx_tenant` 拒绝；只允许 实例↔网关/研学后端、Spawner→实例 3180。
+- runsc 下 Docker 内嵌 DNS 不可用（R3 §5.8-6），实例用**静态 IP** 访问网关与研学后端。
+
+## ⚠️ EdgeOne 拦截实测（2025-12-04，决定了 HTTPS 形态）
+
+国内网络环境的硬约束，逐项实测（`curl --noproxy` 排除本地代理）：
+
+| 访问形态 | 结果 |
+|---|---|
+| 域名 + HTTP GET（**任何**非标准端口，9500/9501/9520/9599 全测） | **302 → dnspod.qcloud.com/webblock，全灭** |
+| 域名 + HTTP GET + `/etc/hosts` 绕过 DNS | 同样被拦（拦截看传输中 Host 头，不看 DNS 解析） |
+| 域名 + HTTP POST 带 body | 穿透（401 到达真实服务器）——但浏览器形态不可用 |
+| 裸 IP + HTTP | 正常（200） |
+| 域名 + **HTTPS**（哪怕自签证书，含任意子域 SNI） | **正常（200），完全不被拦** |
+| nip.io 泛解析域名 | 与用户自有域名一视同仁，同样被拦 |
+
+结论：**备案完成前，「域名 + HTTP」这条路在大陆腾讯云上不存在**（与端口
+无关）。HTTPS 后 HTTP 层不可见，拦截不触发。SNI 明文可见但目前未触发拦
+截——这是内测期的观察事实，不是承诺；若日后 SNI 也被纳入，唯一出路是
+ICP 备案。
+
+## 一、部署
+
+### 前置（已就绪，重装机器才需要）
+
+1. gVisor runsc 已安装并注册到 Docker（wave1 留下的，未重启过 Docker）。
+2. 仓库副本在 `/root/yx-workbench-cloud/`（rsync 自本机 harness-poc）。
+3. DNSPod API Token 在 `/etc/yx/dnspod_token.env`（0400 root only，
+   格式 `DP_Id='...'` / `DP_Key='...'`）——只用于证书签发，不签证书可以没有。
+
+### DNS 配置指引（域名服务商侧，用户操作）
+
+需要在 DNSPod（anxinban.art 的权威 DNS 已确认在 DNSPod：
+`belle/catta.dnspod.net`）加 **2 条 A 记录**：
+
+| 主机记录 | 记录类型 | 记录值 | 说明 |
+|---|---|---|---|
+| `app` | A | `211.159.186.39` | 入口站（注册/登录/管理台） |
+| `*.i` | A | `211.159.186.39` | 实例泛解析（每个用户实例一个随机子域） |
+
+TTL 默认 600 即可。apex（`@`）A 记录可选，不影响系统运行。
+
+**DNSPod 控制台路径**：console.dnspod.cn → 我的域名 → anxinban.art →
+添加记录 → 主机记录填 `app`（再重复一次填 `*.i`）→ 类型 A → 值填 IP → 保存。
+
+**阿里云万网控制台路径**（若域名在万网）：控制台 → 域名 → 解析 →
+添加记录 → 主机记录 `app` / `*.i` → 类型 A → 记录值 IP。注意：若域名
+NS 在 DNSPod 而你在万网加记录，**不会生效**——记录必须加在权威 DNS
+服务商一侧。查权威：`dig NS anxinban.art +short`。
+
+验证生效（约 1-10 分钟）：
+```sh
+dig +short app.anxinban.art @8.8.8.8        # 应返回 211.159.186.39
+dig +short anything123.i.anxinban.art @8.8.8.8   # 泛解析任意子域都应返回同 IP
+```
+
+⚠️ 公网验证通过后再继续：腾讯云 EdgeOne 对「域名+HTTP GET」的拦截
+（见上表）意味着浏览器必须走 `https://`，**http:// 形态的入口链接不要
+发给用户**。
+
+### 步骤
+
+```sh
+ssh root@211.159.186.39
+cd /root/yx-workbench-cloud/deploy/cloud
+cp .env.example .env      # 首次；填写密钥（openssl rand -hex 32）
+./deploy.sh
+```
+
+`deploy.sh` 做的事（幂等，可重跑）：
+
+1. 安装 `/etc/yx/seccomp-bwrap.json`（Path B 自定义 seccomp）；
+2. **生成自签通配证书**（caddy/certs/，占位用，下一步被真证书覆盖）；
+3. 检查 runsc 注册；
+4. 缺失才构建实例镜像 `yx-harness:cloud-amd64`（amd64 原生约 7 分钟）；
+5. 构建 spawner/study-backend/gateway-front 并起 compose 栈（含 caddy）；
+6. 跑 Spawner 数据库迁移（在运行中的 spawner 容器内执行）；
+7. 应用 nftables 租户隔离规则；
+8. 打印状态。
+
+### 签发真实证书（DNS-01，不依赖 A 记录）
+
+```sh
+./issue-cert.sh            # 生产证书（Let's Encrypt，浏览器信任）
+./issue-cert.sh --staging  # 只验证流程时用 staging（不受信）
+```
+
+- Token 从 `/etc/yx/dnspod_token.env` 读入容器环境，**不进命令行/日志/git**。
+- 签发约 1-2 分钟；成功后覆盖 caddy/certs/ 并自动重启 caddy。
+- 证书 90 天。续期：再跑一遍 `./issue-cert.sh`（幂等，临期才真续）；
+  或每周 cron：`0 3 * * 1 cd /root/yx-workbench-cloud/deploy/cloud && ./issue-cert.sh >>/var/log/yx-issue-cert.log 2>&1`。
+- LE 有速率限制（同域名每周 5 张），不要拿生产模式反复试错；调试用 `--staging`。
+
+### 首次冒烟
+
+```sh
+./smoke.sh            # 全链路：注册×2→登录→实例创建→代理→隔离矩阵（云上本地跑，--resolve 本机）
+YX_SMOKE_RESOLVE=off ./smoke.sh   # 公网形态（走真实 DNS，需要先加好 A 记录）
+./smoke.sh --quick    # 只验网关链+研学后端（不起实例）
+```
+
+### 邀请内测用户
+
+```sh
+./invite.sh --note "张三 研学A机构" --days 7
+# 输出形如：YX-XXXX-XXXX-XXXX（只显示一次，逐个私发）
+```
+
+把入口 **`https://app.anxinban.art:9500`** 和邀请码发给用户即可。
+首访有证书警告说明证书链没配好（真证书签发后不应再有）——按排障速查处理。
+
+管理员（查看用户/停用/删除）：注册一个账号后执行——
+
+```sql
+docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
+  -c "UPDATE users SET role='admin' WHERE lower(username)=lower('你的用户名');"
+```
+
+然后访问 `https://app.anxinban.art:9500/admin`。
+
+## 二、回滚
+
+| 粒度 | 操作 | 数据 |
+|---|---|---|
+| 重启栈 | `docker compose -f docker-compose.yml --env-file .env restart` | 保留 |
+| 重建某服务 | `docker compose ... up -d --build <service>` | 保留 |
+| 撤栈保数据 | `./teardown.sh` | 全部保留（卷不删） |
+| 完全回滚 | `./teardown.sh --full` | **用户/实例/研学数据全部删除** |
+
+`teardown.sh` 额外做：销毁所有 `yx.spawner.managed` 实例容器与数据卷、
+删除 nftables `bridge yx_tenant` 表、复核网络残留。**不卸载 runsc、不恢复
+daemon.json、不删 DNSPod token、不删 caddy/certs**。如需彻底清除再手动：
+
+```sh
+rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后）
+# runsc 卸载见 wave1 文档；daemon.json 改前必须备份
+```
+
+## 三、清理（日常维护）
+
+- **实例闲置回收**：Spawner 自动做（`YX_IDLE_STOP_SECONDS=1800`）。
+- **孤儿实例卷**：`docker volume ls --filter label=yx.spawner.managed=true`。
+- **测试用户清理**：`cleanup-smoke.mjs` 删 `smk/smoke/debug/pub` 开头的用户。
+  ⚠️ 已知限制：必须在 spawner **进程内**走 admin API 才有用（out-of-process
+  跑这个脚本拿不到进程内密钥缓存，且 destroy 状态会卡住）。正确姿势：
+  用管理员账号登录后逐个点删除，或参考 wave2 报告的「清理实操」一节。
+- **每日文本预算清零**（D8/cron）：`deploy/gateway/reset-daily-spend.sh`，内测按需手动。
+- **mock 上游日志**：`docker logs yx-cloud-mock-upstream-1`。
+- **证书续期**：`./issue-cert.sh`（见上）。
+
+## 四、与生产的差异（如实清单）
+
+| 项 | 内测现状 | 生产应有 |
+|---|---|---|
+| 上游 | mock（文本+生图都是替身，零费用） | 真实 MiniMax / 生图 provider |
+| TLS | **有**：Caddy 9500 + Let's Encrypt（DNS-01/DNSPod） | 备案后迁 443（80/443 现为其他生产占用），证书同法 |
+| 域名 | anxinban.art 未备案（HTTPS 绕过 EdgeOne 拦截） | **ICP 备案**（未备案 HTTPS 是观察性事实，随时可能失效） |
+| 端口 | 非标准 9500 | 备案后 443 |
+| 速率限制 | tpm/rpm 放宽（5M/500）——mock 链 token 记账失真（详见差异注） | 真实模型下重新标定（默认 100k/20） |
+| 实例上限 | 10（`YX_MAX_INSTANCES`） | 按 M6 容量实测 |
+| spawner 容器 | root 运行（docker.sock 所需） | rootless 或 socket proxy |
+| 数据库备份 | 无 | TASK-7.4 |
+| 多副本 | 不支持（进程内队列/限流，M3 R5） | DB 租约/Redis |
+| 汇率 | 0.1390 占位 | 运营确认固定值（D8） |
+| 预算模型 | 单价是占位（D14 未定） | 真实单价表 |
+| study-backend | JSONL 单机存储，tenant auth optional | PG + required |
+| 日志外送 | 无 | M7.5 监控告警 |
+
+**速率限制放宽的成因（真实产品发现）**：`/v1/messages` 流式路径上
+LiteLLM 的 TPM 预扣远大于实际用量——研学对话的大 system+17 个工具
+schema 形状下，即使 500k TPM 也会出现「Remaining 499996 但 429」的
+预扣超限；mock 上游 usage 只有 4 token，投影却按 max_tokens+输入估算。
+内测放宽到 5M/500 绕过；**生产接真实模型前必须实测标定**，否则研学
+对话在默认值下单轮就会被误伤（UI 表现为「请求太频繁」死循环重试）。
+
+## 五、排障速查
+
+| 症状 | 查 |
+|---|---|
+| 用户打不开入口/被跳转到 dnspod 拦截页 | 走了 `http://`！入口必须 `https://`。浏览器地址栏检查 scheme |
+| 证书警告 | 真证书没签上：`openssl x509 -in caddy/certs/wildcard.crt -noout -issuer` 应是 Let's Encrypt；重跑 `./issue-cert.sh` |
+| 证书签发失败 | `docker logs`（acme 容器输出在 issue-cert.sh 尾部）；DNSPod token 权限需含「域名解析」；域名 NS 必须在 DNSPod |
+| 注册收不到回应 | `docker logs yx-cloud-spawner-1`；`curl -k --resolve app.anxinban.art:9500:127.0.0.1 https://app.anxinban.art:9500/healthz` |
+| 实例创建失败 | spawner 日志 `docker create` stderr；`docker images \| grep yx-harness` |
+| 对话「请求太频繁」死循环 | LiteLLM TPM 预扣问题（见差异表注）：`docker logs yx-cloud-litellm-1 \| grep 429` |
+| 实例互访没被挡 | `nft list table bridge yx_tenant` 计数器；容器 IP 变了必须重跑 `apply-tenant-egress.sh` |
+| 实例 DNS 解析失败 | 正常现象：runsc 无内嵌 DNS + internal 网络；实例只用 IP 通信 |
+| 内存紧张 | `docker stats --no-stream`；`YX_MAX_INSTANCES` 调低；实例 768MB×N 是主项 |
+| 用户删除报 service_unavailable | 密钥吊销幂等性已修（wave2）；旧版本残留用管理员重试即可 |

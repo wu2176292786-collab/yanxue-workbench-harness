@@ -213,6 +213,69 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if self.path in ("/v1/responses", "/responses"):
+            # OpenAI Responses API — LiteLLM 把 Anthropic /v1/messages 翻译成这个
+            # 形状再发给 openai/ 上游（云上联调实测，wave2）。最小实现：
+            # 非流式返回完整 response 对象；流式发 output_text delta 事件。
+            try:
+                req = json.loads(body or b"{}")
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": {"message": "invalid json"}})
+                return
+            record["summary"] = {"model": req.get("model"), "stream": req.get("stream", False), "api": "responses"}
+            log_record(record)
+            text = "mock-ok"
+            response_obj = {
+                "id": "resp-mock-1",
+                "object": "response",
+                "created_at": int(time.time()),
+                "status": "completed",
+                "model": req.get("model"),
+                "output": [{
+                    "type": "message",
+                    "id": "msg-mock-1",
+                    "status": "completed",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": text, "annotations": []}],
+                }],
+                "usage": {"input_tokens": 3, "output_tokens": 1, "total_tokens": 4},
+            }
+            if req.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                created = {
+                    "type": "response.created",
+                    "response": dict(response_obj, status="in_progress", output=[]),
+                    "sequence_number": 0,
+                }
+                self.wfile.write(b"event: response.created\ndata: " + json.dumps(created).encode() + b"\n\n")
+                self.wfile.flush()
+                for i, piece in enumerate(("mock", "-ok")):
+                    delta = {
+                        "type": "response.output_text.delta",
+                        "item_id": "msg-mock-1",
+                        "output_index": 0,
+                        "content_index": 0,
+                        "delta": piece,
+                        "sequence_number": i + 1,
+                    }
+                    self.wfile.write(b"event: response.output_text.delta\ndata: " + json.dumps(delta).encode() + b"\n\n")
+                    self.wfile.flush()
+                done = {
+                    "type": "response.completed",
+                    "response": response_obj,
+                    "sequence_number": 99,
+                }
+                self.wfile.write(b"event: response.completed\ndata: " + json.dumps(done).encode() + b"\n\n")
+                self.wfile.flush()
+                self.close_connection = True
+                return
+            self._send_json(200, response_obj)
+            return
+
         record["summary"] = {"unhandled": True}
         log_record(record)
         self._send_json(404, {"error": {"message": "not found", "path": self.path}})

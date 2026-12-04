@@ -1,0 +1,29 @@
+# Wave2 内测 TLS 终止层。
+#
+# 为什么需要它（2025-12-04 实测，详见 README「EdgeOne 拦截实测」）：
+#   腾讯云 EdgeOne 在传输层拦截「指向大陆未备案 IP 的域名 + HTTP GET」——
+#   302 到 dnspod.qcloud.com/webblock，9500 段所有端口、nip.io 与用户域名
+#   一视同仁；/etc/hosts 绕过无效（拦截看传输中的 Host 头而非 DNS 结果）。
+#   但 HTTPS（哪怕自签证书）完全不被拦（SNI 可见但未触发拦截）。所以内测
+#   必须全站 HTTPS。
+#
+# 证书形态（内测）：
+#   自签通配证书 *.anxinban.art + apex，由 deploy.sh 用 openssl 生成，
+#   覆盖 app.anxinban.art 与全部实例子域 i-<hex>.anxinban.art（D2 随机
+#   子域决议：实例域名 = i-<随机>.<实例域>，YX_INSTANCE_DOMAIN=anxinban.art，
+#   单层子域一张通配证书全覆盖）。浏览器首访有证书警告，点「继续」即可。
+#   生产：备案后换 DNS-01（DNSPod API）泛域名真证书，见 README。
+
+{
+	auto_https disable_redirects
+}
+
+# 唯一对外端口 9500：全部域名 TLS 终止后回源 spawner。
+# spawner 按 Host 头分流（入口站 vs 实例反代），Caddy 无需区分。
+:9500 {
+	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
+	reverse_proxy spawner:8080 {
+		header_up X-Forwarded-Proto https
+		header_up X-Real-IP {remote_host}
+	}
+}

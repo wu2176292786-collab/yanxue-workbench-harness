@@ -19,7 +19,7 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: 172.31.40.0/24
+        - subnet: 172.32.40.0/24
   egress-net:
     name: yx-egress-net
     driver: bridge
@@ -148,7 +148,7 @@ services:
       YX_IMAGE_MAX_PER_REQUEST: "10"
     networks:
       tenant-net:
-        ipv4_address: 172.31.40.10
+        ipv4_address: 172.32.40.10
       egress-net: {}
     depends_on:
       - litellm
@@ -173,7 +173,23 @@ services:
       - study-data:/data
     networks:
       tenant-net:
-        ipv4_address: 172.31.40.11
+        ipv4_address: 172.32.40.11
+
+  # ── Caddy（TLS 终止；唯一对外端口 9500；内测自签 on-demand）────────────
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/certs:/etc/caddy/certs:ro
+      - caddy-data:/data
+    ports:
+      - "9500:9500"
+    networks:
+      - egress-net
+    depends_on:
+      - spawner
 
   # ── Spawner（注册/登录/实例调度/反代；唯一对外端口）─────────────────────
   spawner:
@@ -183,11 +199,11 @@ services:
     image: yx-spawner:wave2
     restart: unless-stopped
     environment:
-      NODE_ENV: development   # 见 README「与生产的差异」：内测 HTTP，生产必须 production+HTTPS
+      NODE_ENV: production
       YX_SPAWNER_PORT: "8080"
       YX_DATABASE_URL: postgres://yx:${YX_SPAWNER_PG_PASSWORD}@spawner-pg:5432/yx_spawner
-      YX_PUBLIC_BASE_URL: ${YX_PUBLIC_BASE_URL:-http://211.159.186.39.nip.io:9500}
-      YX_COOKIE_SECURE: "false"
+      YX_PUBLIC_BASE_URL: ${YX_PUBLIC_BASE_URL:-https://app.anxinban.art:9500}
+      YX_COOKIE_SECURE: "true"
       YX_COOKIE_SAMESITE: lax
       YX_SESSION_SECRET: ${YX_SESSION_SECRET:?set in .env}
       YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
@@ -198,12 +214,18 @@ services:
       YX_INSTANCE_SECCOMP_PROFILE: /etc/yx/seccomp-bwrap.json
       YX_GATEWAY_MODE: real
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
-      YX_GATEWAY_BASE_URL: http://172.31.40.10:4000
+      YX_GATEWAY_BASE_URL: http://172.32.40.10:4000
+      # 内测 mock 链：/v1/messages 流式路径的 TPM 预估远大于实际用量
+      # （mock 上游 usage 只有 4 token，投影却按 max_tokens+输入计），
+      # 默认 100k TPM/20 RPM 会在研学对话的大 system+17 tools 形状下误伤。
+      # 生产接真实模型前必须重新评估这两个值（见 README 差异表）。
+      YX_RPM_LIMIT: "500"
+      YX_TPM_LIMIT: "5000000"
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
       YX_DAILY_BUDGET_CNY: "5"
-      YX_INSTANCE_DOMAIN: 211.159.186.39.nip.io
+      YX_INSTANCE_DOMAIN: i.anxinban.art
       YX_INSTANCE_PUBLIC_PORT: "9500"
-      YX_SESSION_COOKIE_DOMAIN: 211.159.186.39.nip.io
+      YX_SESSION_COOKIE_DOMAIN: anxinban.art
       YX_INSTANCE_ENDPOINT_MODE: container-ip
       YX_INSTANCE_NETWORK: yx-tenant-net
       YX_INSTANCE_MEMORY_MB: "768"
@@ -212,16 +234,20 @@ services:
       YX_PREWARM_SIZE: "1"
       YX_IDLE_STOP_SECONDS: "1800"
       # 实例内直连静态 IP（runsc 无内嵌 DNS）
-      YX_INSTANCE_GATEWAY_BASE_URL: http://172.31.40.10:4000
-      YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.31.40.10:4000/v1
-      YX_INSTANCE_STUDY_API_BASE: http://172.31.40.11:8896
-    ports:
-      - "9500:8080"
+      YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
+      YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
+      YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
+    # 不再直接对外：Caddy 在 9500 终止 TLS 后回源到这里（egress-net 内部可达）
+    expose:
+      - "8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # seccomp profile 由 docker CLI 在客户端侧（即本容器内）读取，
+      # 所以宿主机的 /etc/yx 必须挂进来（R3 §6.1 落地细节）。
+      - /etc/yx:/etc/yx:ro
     networks:
       tenant-net:
-        ipv4_address: 172.31.40.2
+        ipv4_address: 172.32.40.2
       egress-net: {}
       spawner-net: {}
     depends_on:
@@ -231,6 +257,7 @@ services:
         condition: service_started
 
 volumes:
+  caddy-data:
   spawner-pgdata:
   litellm-pgdata:
   image-quota-redis:

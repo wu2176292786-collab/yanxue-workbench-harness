@@ -9,7 +9,15 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-BASE_URL="${YX_SMOKE_BASE_URL:-http://127.0.0.1:9500}"
+# 内测 HTTPS+自签证书：curl 全部加 -k。云上本地跑时域名不通（DNS 记录靠用户加），
+# 用 --resolve 把域名单独映射到 127.0.0.1（见 proxy_probe）。
+BASE_URL="${YX_SMOKE_BASE_URL:-https://app.anxinban.art:9500}"
+CURL="curl -k"
+# 云上本地直连：app 域映射到 127.0.0.1；公网验证时设 YX_SMOKE_RESOLVE=off
+SMOKE_RESOLVE="${YX_SMOKE_RESOLVE:-app.anxinban.art:9500:127.0.0.1}"
+if [ "$SMOKE_RESOLVE" != "off" ]; then
+  CURL="curl -k --resolve $SMOKE_RESOLVE"
+fi
 PASS=0; FAIL=0
 RESULTS=()
 
@@ -21,29 +29,29 @@ step() { echo; echo "── $1"; }
 jg() { python3 -c "import sys,json;d=json.load(sys.stdin);print(eval('d'+sys.argv[1]))" "$2" <<<"$1" 2>/dev/null; }
 
 step "0 栈健康"
-SPAWNER_HEALTH=$(curl -fsS --max-time 5 "$BASE_URL/healthz" 2>/dev/null) \
-  && ok "spawner /healthz" || bad "spawner /healthz" "$(curl -sS --max-time 5 "$BASE_URL/healthz" 2>&1 | head -c 200)"
+SPAWNER_HEALTH=$($CURL -fsS --max-time 5 "$BASE_URL/healthz" 2>/dev/null) \
+  && ok "spawner /healthz" || bad "spawner /healthz" "$($CURL -sS --max-time 5 "$BASE_URL/healthz" 2>&1 | head -c 200)"
 
 # 网关链：宿主 → gateway-front 不通（只在 tenant 网），但从 spawner 容器内验证 GW 链
 MASTER_KEY="$(grep -E '^LITELLM_MASTER_KEY=' .env | tail -1 | cut -d= -f2)"
 GW_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
 const key = process.env.K;
 (async () => {
-  const gen = await fetch("http://172.31.40.10:4000/key/generate", {
+  const gen = await fetch("http://172.32.40.10:4000/key/generate", {
     method: "POST",
     headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     body: JSON.stringify({key_alias: "smoke-probe-" + Date.now(), max_budget: 0.01})
   });
   if (!gen.ok) { console.log("GEN_FAIL:" + gen.status); process.exit(1) }
   const {key: vk} = await gen.json();
-  const chat = await fetch("http://172.31.40.10:4000/v1/chat/completions", {
+  const chat = await fetch("http://172.32.40.10:4000/v1/chat/completions", {
     method: "POST",
     headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
     body: JSON.stringify({model: "MiniMax-M3.1-Flash", messages: [{role: "user", content: "ping"}], max_tokens: 8})
   });
   const chatBody = await chat.text();
   if (!chat.ok) { console.log("CHAT_FAIL:" + chat.status + ":" + chatBody.slice(0, 200)); process.exit(1) }
-  const img = await fetch("http://172.31.40.10:4000/v1/images/generations", {
+  const img = await fetch("http://172.32.40.10:4000/v1/images/generations", {
     method: "POST",
     headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
     body: JSON.stringify({model: "gpt-image-2.6-flare", prompt: "smoke", n: 1, size: "1024x1024"})
@@ -52,7 +60,7 @@ const key = process.env.K;
   if (!img.ok) { console.log("IMG_FAIL:" + img.status + ":" + imgBody.slice(0, 200)); process.exit(1) }
   if (!imgBody.includes("b64_json") && !imgBody.includes("url")) { console.log("IMG_SHAPE:" + imgBody.slice(0, 200)); process.exit(1) }
   // 用完即吊销，不留垃圾密钥
-  await fetch("http://172.31.40.10:4000/key/delete", {
+  await fetch("http://172.32.40.10:4000/key/delete", {
     method: "POST",
     headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     body: JSON.stringify({keys: [vk]})
@@ -68,7 +76,7 @@ fi
 
 # 研学后端：实例视角（tenant 网内的容器里 curl study-backend）
 STUDY_TEST=$(docker exec yx-cloud-spawner-1 node -e '
-fetch("http://172.31.40.11:8896/api/materials").then(r => r.json()).then(j => {
+fetch("http://172.32.40.11:8896/api/materials").then(r => r.json()).then(j => {
   const n = Array.isArray(j) ? j.length : (j.materials || j.items || []).length;
   console.log(n > 0 ? "STUDY_OK materials=" + n : "STUDY_EMPTY");
   process.exit(0)
@@ -92,17 +100,17 @@ run_user_flow() {
   [ -n "$INVITE_RAW" ] || { echo "INVITE_FAIL"; return 1; }
 
   local RESP COOKIE
-  RESP=$(curl -fsS --max-time 10 -c /tmp/yx-smoke-cookie-$USERNAME.txt \
+  RESP=$($CURL -fsS --max-time 10 -c /tmp/yx-smoke-cookie-$USERNAME.txt \
     -H "Content-Type: application/json" \
-    -d "{\"inviteCode\":\"$INVITE_RAW\",\"username\":\"$USERNAME\",\"password\":\"smoke-pass-$USERNAME-9x\",\"displayName\":\"冒烟$USERNAME\"}" \
+    -d "{\"inviteCode\":\"$INVITE_RAW\",\"username\":\"$USERNAME\",\"password\":\"CloudSm0ke!Passw0rd-Zx9\",\"displayName\":\"冒烟$USERNAME\"}" \
     "$BASE_URL/api/auth/register" 2>&1) || { echo "REGISTER_FAIL: $RESP"; return 1; }
 
-  curl -fsS --max-time 10 -b /tmp/yx-smoke-cookie-$USERNAME.txt -c /tmp/yx-smoke-cookie-$USERNAME.txt \
+  $CURL -fsS --max-time 10 -b /tmp/yx-smoke-cookie-$USERNAME.txt -c /tmp/yx-smoke-cookie-$USERNAME.txt \
     -H "Content-Type: application/json" \
-    -d "{\"username\":\"$USERNAME\",\"password\":\"smoke-pass-$USERNAME-9x\"}" \
+    -d "{\"username\":\"$USERNAME\",\"password\":\"CloudSm0ke!Passw0rd-Zx9\"}" \
     "$BASE_URL/api/auth/login" >/dev/null 2>&1 || true
 
-  RESP=$(curl -fsS --max-time 60 -b /tmp/yx-smoke-cookie-$USERNAME.txt \
+  RESP=$($CURL -fsS --max-time 60 -b /tmp/yx-smoke-cookie-$USERNAME.txt \
     -X POST -H "Content-Type: application/json" -d '{}' \
     "$BASE_URL/api/instances/ensure" 2>&1) || { echo "ENSURE_FAIL: $(echo "$RESP" | head -c 200)"; return 1; }
   echo "$RESP" | python3 -c "
@@ -113,8 +121,12 @@ print('INSTANCE', inst.get('id', '?'), inst.get('status', '?'), inst.get('host',
 "
 }
 
-U1_OUT=$(run_user_flow smokealpha)
-U2_OUT=$(run_user_flow smokebeta)
+# 用户名加时间戳后缀：冒烟重复跑/账号残留不会撞名。
+RUN_TAG=$(date +%m%d%H%M)
+UA="smka${RUN_TAG}"
+UB="smkb${RUN_TAG}"
+U1_OUT=$(run_user_flow "$UA")
+U2_OUT=$(run_user_flow "$UB")
 echo "  user1: $U1_OUT"
 echo "  user2: $U2_OUT"
 
@@ -129,23 +141,34 @@ H1=$(echo "$U1_OUT" | awk '{print $4}')
 H2=$(echo "$U2_OUT" | awk '{print $4}')
 
 step "2 代理访问（本人实例经子域）"
-# nip.io 泛解析：i-<id>.211.159.186.39.nip.io → 云机 IP；在宿主机上用 --resolve 不可靠（nip 已解析），直接请求。
 proxy_probe() {
   local HOST="$1" CK="$2"
-  curl -sS --max-time 15 -b "$CK" -o /dev/null -w "%{http_code}" \
-    "http://${HOST}:9500/" 2>&1
+  # 实例子域在 DNS 里还没有泛解析记录（用户未加）时，--resolve 映射本机；
+  # 公网验证期把 YX_SMOKE_RESOLVE=off 时会走真实 DNS。
+  if [ "$SMOKE_RESOLVE" = "off" ]; then
+    curl -ksS --max-time 15 -b "$CK" -o /dev/null -w "%{http_code}" \
+      "https://${HOST}:9500/" 2>&1
+  else
+    curl -ksS --max-time 15 -b "$CK" -o /dev/null -w "%{http_code}" \
+      --resolve "${HOST}:9500:127.0.0.1" \
+      "https://${HOST}:9500/" 2>&1
+  fi
 }
-P1=$(proxy_probe "$H1" /tmp/yx-smoke-cookie-smokealpha.txt)
-P2=$(proxy_probe "$H2" /tmp/yx-smoke-cookie-smokebeta.txt)
+P1=$(proxy_probe "$H1" /tmp/yx-smoke-cookie-$UA.txt)
+P2=$(proxy_probe "$H2" /tmp/yx-smoke-cookie-$UB.txt)
 [ "$P1" = "200" ] && ok "user1 经子域代理访问本人实例（HTTP $P1）" || bad "user1 代理访问" "HTTP $P1 host=$H1"
 [ "$P2" = "200" ] && ok "user2 经子域代理访问本人实例（HTTP $P2）" || bad "user2 代理访问" "HTTP $P2 host=$H2"
 
 step "3 多实例隔离矩阵（M3 云上复验）"
-X1=$(proxy_probe "$H2" /tmp/yx-smoke-cookie-smokealpha.txt)
+X1=$(proxy_probe "$H2" /tmp/yx-smoke-cookie-$UA.txt)
 [ "$X1" = "403" ] && ok "user1 访问 user2 实例被拒（403）" || bad "跨用户隔离" "user1→user2 实例 HTTP $X1（应为 403）"
-X2=$(proxy_probe "$H1" /tmp/yx-smoke-cookie-smokebeta.txt)
+X2=$(proxy_probe "$H1" /tmp/yx-smoke-cookie-$UB.txt)
 [ "$X2" = "403" ] && ok "user2 访问 user1 实例被拒（403）" || bad "跨用户隔离" "user2→user1 实例 HTTP $X2（应为 403）"
-X3=$(curl -sS --max-time 10 -o /dev/null -w "%{http_code}" "http://${H1}:9500/" 2>&1)
+if [ "$SMOKE_RESOLVE" = "off" ]; then
+  X3=$(curl -ksS --max-time 10 -o /dev/null -w "%{http_code}" "https://${H1}:9500/" 2>&1)
+else
+  X3=$(curl -ksS --max-time 10 -o /dev/null -w "%{http_code}" --resolve "${H1}:9500:127.0.0.1" "https://${H1}:9500/" 2>&1)
+fi
 { [ "$X3" = "401" ] || [ "$X3" = "403" ] || [ "$X3" = "303" ] || [ "$X3" = "302" ]; } \
   && ok "未登录访问实例被拒/跳转（HTTP $X3）" || bad "未登录访问" "HTTP $X3"
 
@@ -175,7 +198,7 @@ fetch('https://1.1.1.1/', {signal: ctl.signal})
 
   # 实例→网关：必须可达（任何 HTTP 状态都算连通）
   GW_IN=$(docker exec "$INST1" node -e "
-fetch('http://172.31.40.10:4000/v1/models').then(r => { console.log('REACHABLE:' + r.status); process.exit(0) })
+fetch('http://172.32.40.10:4000/v1/models').then(r => { console.log('REACHABLE:' + r.status); process.exit(0) })
   .catch(e => { console.log('BLOCKED:' + e.message.slice(0,80)); process.exit(0) })
 " 2>/dev/null)
   echo "$GW_IN" | grep -q REACHABLE && ok "实例→网关前端可达" || bad "实例→网关" "$GW_IN"

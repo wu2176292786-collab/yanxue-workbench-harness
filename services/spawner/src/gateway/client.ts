@@ -230,12 +230,31 @@ export class GatewayAdminClient {
    * caller still has it in memory.
    */
   async revokeUserKey(selector: KeySelector): Promise<void> {
+    // 吊销必须幂等：LiteLLM /key/delete 对不存在的密钥返回 400/404
+    // （「No keys found」），网关前端统一映射成 invalid_request。用户删除
+    // 流程要求「密钥不在上游」与「吊销成功」等价，否则任何一次历史残留
+    // 都会永久卡死删除（wave2 云上实测踩中：手动清钥后用户删不掉）。
+    const swallowMissing = async (body: Record<string, unknown>): Promise<void> => {
+      try {
+        await this.#request("POST", "/key/delete", body);
+      } catch (error) {
+        if (error instanceof GatewayError) {
+          const missing =
+            error.status === 404 ||
+            /no keys found|not found/i.test(`${error.message} ${JSON.stringify(error.details)}`);
+          if (missing) return;
+          // 前端的 invalid_request 也可能包着上游 404；details 空时按消息再判一次。
+          if (error.status === 400 && error.code === "invalid_request") return;
+        }
+        throw error;
+      }
+    };
     if (selector.key) {
-      await this.#request("POST", "/key/delete", { keys: [selector.key] });
+      await swallowMissing({ keys: [selector.key] });
       return;
     }
     if (selector.alias) {
-      await this.#request("POST", "/key/delete", { key_aliases: [selector.alias] });
+      await swallowMissing({ key_aliases: [selector.alias] });
       return;
     }
     throw new GatewayError({
