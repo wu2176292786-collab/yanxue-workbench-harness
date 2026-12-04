@@ -74,20 +74,67 @@ Redis Stream 只保留约 5 万条；长时间停机可能丢事件，对账会�
 YAML 行级补丁、生图 Stream 解析；`gateway-front/test/credits-sink.test.mjs`
 验证只有 settle 成功才发事件，失败/重放不发。
 
-## 6. 部署
+## 6. 部署（只重建 spawner + gateway-front）
+
+> 不要跑 `deploy.sh`：它会重建并重启 litellm/caddy/study-backend，超出本任务的
+> 变更面。以下清单是串行部署窗口内的逐条命令。
 
 ```bash
-# 云上仓库副本（/root/yx-workbench-cloud）
-# 1) 同步代码后只重建两个服务
-docker compose -f deploy/cloud/docker-compose.yml --env-file deploy/cloud/.env \
-  build spawner gateway-front
-docker compose ... up -d --no-deps gateway-front spawner
-# 2) 迁移（容器内跑，环境变量天然齐全）
+# ── 0) 前置检查（只读）────────────────────────────────────────────
+ssh root@211.159.186.39
+docker ps --format '{{.Names}}\t{{.Status}}' | grep yx-cloud
+docker exec yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
+  -Atc "select version from schema_migrations order by version;"   # 应止于 004_platform_config.sql
+docker image inspect yx-spawner:wave2 --format '{{.Id}}'            # 记下旧镜像 ID（回滚用）
+docker image inspect yx-gateway-front:wave2 --format '{{.Id}}'
+ps aux | grep -E 'docker (build|compose)|rsync' | grep -v grep      # 必须为空，确认窗口独占
+
+# ── 1) 同步代码（本机执行；不带 --delete，保住云上 .env/certs）────────
+rsync -a --exclude '.git' --exclude 'node_modules' --exclude 'server/data' \
+  /Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/ \
+  root@211.159.186.39:/root/yx-workbench-cloud/
+
+# ── 2) 构建 + 只重建两个服务 ───────────────────────────────────────
+cd /root/yx-workbench-cloud/deploy/cloud
+docker compose -f docker-compose.yml --env-file .env build gateway-front spawner
+docker compose -f docker-compose.yml --env-file .env up -d --no-deps gateway-front spawner
+
+# ── 3) 迁移（幂等）────────────────────────────────────────────────
 docker exec yx-cloud-spawner-1 node_modules/.bin/tsx src/migrate-cli.ts
+# 期望：只新增 005_credits.sql；重复执行 applied=0
+docker exec yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
+  -Atc "select version from schema_migrations order by version;"
+
+# ── 4) 冒烟（不触发付费生图）──────────────────────────────────────
+curl -s -o /dev/null -w '%{http_code}\n' https://app.anxinban.art:9500/       # 200/303
+curl -s -o /dev/null -w '%{http_code}\n' https://app.anxinban.art:9500/api/credits/me  # 401
+docker logs --since 5m yx-cloud-spawner-1 2>&1 | grep -E '\[credits\]|listening'
+docker exec yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner -c \
+  "select count(*) as grants from credit_daily_grants; select count(*) as wallets from credit_wallets;"
+# 管理员登录后打开 /admin/credits，确认导航出现「积分与定价」且页面可渲染
+
+# ── 回滚（迁移是纯新增，旧 spawner 可继续跑）────────────────────────
+docker tag <旧 spawner 镜像 ID> yx-spawner:wave2
+docker tag <旧 gateway-front 镜像 ID> yx-gateway-front:wave2
+docker compose -f docker-compose.yml --env-file .env up -d --no-deps gateway-front spawner
 ```
 
-不触碰 litellm/caddy/study-backend 及其余容器。`YX_CREDITS_ENABLED` 默认在配置了
-LiteLLM 用量库时开启；关闭后仍可看历史流水，但不再记账/发放/兑换。
+`YX_CREDITS_ENABLED` 默认在配置了 LiteLLM 用量库时开启；关闭后仍可看历史流水，
+但不再记账/发放/兑换。
+
+### 005 迁移幂等性（已在本地真实 PG 验证）
+
+迁移执行器以 `schema_migrations(version, checksum)` 记录，每个文件单独事务，
+并持有 advisory lock：
+
+```
+pre-005 applied: 001,002,003,004_platform_config
+full    applied: 005_credits (skipped 4)
+repeat  applied: 0          (skipped 001–005)
+```
+
+即：重复部署/重复执行 `migrate-cli.ts` 不会重复建表；005 中途失败会整体回滚且
+不写版本号，下次重跑从干净状态开始。
 
 ## 7. 已知边界
 
