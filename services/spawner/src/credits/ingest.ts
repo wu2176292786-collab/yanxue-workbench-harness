@@ -242,9 +242,10 @@ export class CreditIngest {
       reply = await this.#deps.redis.command([
         "XRANGE",
         this.#deps.config.imageStreamKey,
-        // 首次读取用 "-"（最小 id）；有游标时才用 "(" 表示开区间。
-        // 写成 "(-" 会被 Redis 判为非法 id（首轮实测 RedisReplyError）。
-        cursor ? `(${cursor})` : "-",
+        // 首次读取用 "-"（最小 id）；有游标时用 "(" 前缀表示开区间。
+        // 注意 Redis 语法是 "(id" 而不是 "(id)"；"(-" 与 "(id)" 都是非法 id
+        // （云上两轮实测均报 RedisReplyError）。
+        cursor ? `(${cursor}` : "-",
         "+",
         "COUNT",
         200,

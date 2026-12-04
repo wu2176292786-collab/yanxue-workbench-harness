@@ -260,7 +260,8 @@ describe("image stream cursor", () => {
 
     cursor = "1700000000000-0";
     await ingest.ingestImages();
-    assert.equal(commands[1][2], "(1700000000000-0)", "有游标时用开区间避免重复消费");
+    // Redis 的开区间语法是 "(id"，没有右括号；写成 "(id)" 会被判非法。
+    assert.equal(commands[1][2], "(1700000000000-0", "有游标时用开区间避免重复消费");
   });
 });
 
