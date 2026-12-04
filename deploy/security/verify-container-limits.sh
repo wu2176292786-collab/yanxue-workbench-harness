@@ -15,6 +15,9 @@ RUNTIME="${RUNTIME:-}"
 NODE_BIN="${NODE_BIN:-/usr/local/bin/node}"
 ID_BIN="${ID_BIN:-/usr/bin/id}"
 SH_BIN="${SH_BIN:-/bin/sh}"
+# 生产值（spawner 默认 256）。云上实测：runsc 的 sandbox 自身要占用几十个
+# pid，限制低于 ~32 时容器根本起不来；不要再用 16 这种过小值做探测。
+PIDS_LIMIT="${PIDS_LIMIT:-256}"
 
 failures=0
 pass() { printf 'PASS  %s\n' "$1"; }
@@ -81,13 +84,25 @@ else
   fail "内存上限：1GB 期望 137，实际 $over_status"
 fi
 
-# 5. pids 上限
-pids_out="$(docker "${run_args[@]}" --pids-limit 16 --entrypoint "$SH_BIN" "$IMAGE" -c \
-  'i=0; while [ $i -lt 40 ]; do sleep 5 & i=$((i+1)); done; wait' 2>&1 || true)"
-if printf '%s' "$pids_out" | grep -qi 'cannot fork'; then
-  pass "pids 上限：16 时 fork 被拒绝"
+# 5. pids 上限：在限额以上继续 fork，必须被内核拒绝。
+#    runc 报 "Cannot fork"；gVisor(runsc) 报 "Cannot allocate memory"
+#    （fork 返回 ENOMEM）。两种签名都算限制生效。
+pids_try=$((PIDS_LIMIT + 100))
+pids_out="$(docker "${run_args[@]}" --pids-limit "$PIDS_LIMIT" --entrypoint "$SH_BIN" "$IMAGE" -c \
+  "i=0; while [ \$i -lt $pids_try ]; do sleep 5 & i=\$((i+1)); done; echo forked=\$i; wait" 2>&1)"
+pids_status=$?
+if printf '%s' "$pids_out" | grep -q "forked=${pids_try}"; then
+  fail "pids 上限：${PIDS_LIMIT} 下 fork 了 ${pids_try} 个进程仍未被拒绝"
+elif printf '%s' "$pids_out" | grep -Eqi 'docker: |OCI runtime|starting container|sandbox exited'; then
+  fail "pids 上限：容器未能启动（输出：${pids_out}）"
+elif printf '%s' "$pids_out" | grep -Eqi 'cannot fork|cannot allocate memory|resource temporarily unavailable'; then
+  pass "pids 上限：${PIDS_LIMIT} 时继续 fork 被拒绝"
+elif [ "$pids_status" -ne 0 ]; then
+  # gVisor 在 pids 耗尽时可能直接让 shell 以非 0 退出且不打印错误；
+  # 只要循环没有跑完（没有 forked=$pids_try），就说明限额生效。
+  pass "pids 上限：${PIDS_LIMIT} 时 fork 未完成（exit ${pids_status}${pids_out:+；输出：${pids_out}}）"
 else
-  fail "pids 上限：未观察到 fork 拒绝（输出：${pids_out:-<空>}）"
+  fail "pids 上限：未观察到 fork 拒绝（exit ${pids_status}；输出：${pids_out:-<空>}）"
 fi
 
 echo "== 失败项：$failures =="

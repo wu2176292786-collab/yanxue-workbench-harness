@@ -6,7 +6,8 @@
 #   2. gateway 与 study-backend 同时接入 tenant-net（被实例访问）；
 #      gateway 另接 egress-net 才能访问上游模型；
 #   3. 容器之间互访由 deploy/security/nftables/tenant-egress.nft.template
-#      在宿主机 forward 链上拦截（Docker 自定义网络默认允许互访）。
+#      在宿主机 bridge family 的 forward 钩子上拦截（Docker 自定义网络默认
+#      允许互访；同网桥二层转发不经过 inet forward，云上实测见 tenant-egress.md）。
 #
 # 生产静止 IP：容器重建后 IP 变化会让 nft 白名单失配，建议给 gateway /
 # study-backend 固定 ipv4_address，并让 apply-tenant-egress.sh 重跑。

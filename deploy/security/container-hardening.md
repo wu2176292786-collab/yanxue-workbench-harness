@@ -19,9 +19,9 @@
 | 禁止提权 | `--security-opt no-new-privileges:true` | ✅ 参数单测覆盖 |
 | 内存上限 768 MB | `--memory 768m`（`YX_INSTANCE_MEMORY_MB`，默认 768） | ✅ 本机实测（300 MB 成功 / 1 GB 被 OOM 杀，exit 137） |
 | pids 上限 256 | `--pids-limit 256`（`YX_INSTANCE_PIDS_LIMIT`） | ✅ 本机实测（`--pids-limit 16` 时 fork 失败） |
-| gVisor 运行时 | `--runtime runsc`（`YX_INSTANCE_RUNTIME`，生产默认/强制 runsc） | ⏳ 待云上验证（macOS 无 runsc） |
+| gVisor 运行时 | `--runtime runsc`（`YX_INSTANCE_RUNTIME`，生产默认/强制 runsc） | ✅ 云上实测（2026-12-04，见 §5） |
 | 无特权 / 不挂 docker.sock | 未传 `--privileged`、未挂 socket；仅挂 `/data` 数据卷 | ✅ 参数单测覆盖 |
-| 出站白名单 | 独立任务 TASK-4.2，见 `tenant-egress.md` | ⏳ 待云上验证 |
+| 出站白名单 | 独立任务 TASK-4.2，见 `tenant-egress.md` | ✅ 云上实测（修订模板，见 tenant-egress.md §5） |
 
 ## 2. runsc 行为差异（必须云上复测）
 
@@ -32,7 +32,7 @@ SPIKE-03 / M3 遗留问题 R2 要求复测：
 3. 只读 rootfs + `/data` 卷在 runsc 下是否行为一致；
 4. 容器内 `id -u`、`CapEff`、OOM 行为是否与 runc 一致。
 
-复测脚本见 `verify-container-limits.sh`，云上执行时 `YX_INSTANCE_RUNTIME=runsc`。
+复测脚本见 `verify-container-limits.sh`，云上执行时 `RUNTIME=runsc IMAGE=... ./verify-container-limits.sh`。
 
 ## 3. 本机实测记录（2026-12-03，Docker 29.4.3，macOS arm64）
 
@@ -104,3 +104,96 @@ docker run --rm --runtime=runsc yx-harness:m1 /usr/bin/id -u
 注册后把 `RUNTIME=runsc` 传给 `verify-container-limits.sh` 复测全部六项。
 若 `runsc` 未注册，Spawner 启动不会失败（配置层只做取值校验），但创建实例会
 在 `docker create` 阶段报错；M7 部署检查清单应包含这一步。
+
+## 5. 云上实测结论（2026-12-04）
+
+环境：腾讯云 Rocky Linux 9.4 / 内核 5.14.0-570.58.1.el9_6.x86_64 / Docker 29.5.2 /
+gVisor `release-20261130.0`（官方 `gvisor.tar.bz2`，sha512 已校验）。宿主机上还运行着
+用户的其他生产容器；注册 runsc 时**没有重启 Docker**，而是合并 `/etc/docker/daemon.json`
+后 `systemctl reload docker`（SIGHUP 支持 runtimes 热加载），全部既有容器保持 Up。
+
+### 5.1 六项加固检查：runc 6/6、runsc 6/6
+
+镜像 `yx-harness:cloud-amd64`（amd64 原生构建）。同一份脚本、同一镜像：
+
+| 检查 | runc | runsc |
+|---|---|---|
+| 非 root（id -u = 10001） | PASS | PASS |
+| 只读 rootfs（touch / → READONLY） | PASS | PASS |
+| cap-drop ALL（CapEff = 0） | PASS | PASS |
+| 768m 下 300MB 可分配 | PASS | PASS |
+| 768m 下 1GB 被 OOM kill（137） | PASS | PASS |
+| pids 256 下继续 fork 被拒绝 | PASS | PASS |
+
+> 脚本已改为按生产值 `PIDS_LIMIT=256` 探测，并同时接受 runc 的 `Cannot fork` 与
+> gVisor 的 `Cannot allocate memory`（或在耗尽时 shell 直接非 0 退出）。
+
+### 5.2 gVisor 的 pids 下限（新发现）
+
+runsc 的 sandbox 自身需要几十个 pid。实测 `--pids-limit`：
+
+| 限额 | 结果 |
+|---|---|
+| 16 | 容器起不来（sandbox 在 SetNetworkArgs 阶段退出） |
+| 24 | 容器起不来（`creating process: out of memory`） |
+| 32 / 48 / 64 / 128 / 192 / 256 | 正常启动 |
+
+生产默认 256 有充足余量；**不要**照搬早期脚本里的 16。gVisor 下 pid 耗尽的报错
+是 fork 返回 ENOMEM（`sleep: Cannot allocate memory`），与 runc 的 `Cannot fork` 不同。
+
+### 5.3 只读 rootfs + `/data` 卷在 runsc 下行为一致
+
+- `/` 与 `/opt` 不可写；`/data` 卷可写（profile 复制、launch token、工作区均正常）。
+- `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m` 生效：把 `/bin/true` 复制到 `/tmp`
+  执行得到 `Permission denied`。
+- 完整加固组合（runsc + read-only + tmpfs + cap-drop ALL + no-new-privileges +
+  768m + pids 256 + 非 root）下实例启动成功，三层健康探针全部通过
+  （liveness 401 / readiness 303+Set-Cookie / 页面 200 text/html）。
+
+### 5.4 重要降级：gVisor 下应用层沙箱不可用
+
+容器内实测（同一镜像、同一加固参数，仅运行时不同）：
+
+| 探测 | runc | runsc |
+|---|---|---|
+| bwrap read-only profile | FAIL（容器内无 user namespace 权限） | FAIL（同上） |
+| landlock-run probe | **PASS（full）** | **FAIL（unusable）** |
+| `LocalSandboxProvider.confine()` | 成功，enforcement=full | 抛 `SandboxUnavailableError` / `SANDBOX_UNAVAILABLE` |
+| node-pty | PASS | PASS |
+| fs.watch（/tmp、/data 卷） | PASS | PASS |
+| child_process.spawnSync | PASS | PASS |
+
+原因：内核未加载 `br_netfilter` 与本项无关；这里是两件事——
+1. bwrap 需要 user namespace，容器内默认不允许（runc/runsc 都一样）；
+2. gVisor 不实现 Landlock，`landlock-run` 的 probe 返回 `unusable`。
+
+dsh 的 Linux 沙箱链是 `bwrap → landlock`，两者都不可用时按设计 **fail closed**：
+`workspace-write`（默认）或 `read-only` 模式下，bash/终端等受沙箱约束的操作会直接
+报错，不会退化成无沙箱执行。也就是说：**gVisor 下 Agent 的 shell 工具默认不可用**。
+
+**降级方案（需产品确认）**：既然 gVisor 本身已是隔离边界，可把实例的
+`DSH_PERMISSION_MODE` 设为 `danger-full-access`，让 dsh 跳过应用层沙箱；此时
+隔离仍由 gVisor + 非 root + 只读 rootfs + cap-drop ALL + no-new-privileges 提供，
+可写面只剩 `/data` 卷。已实测该模式启动健康（runsc，`DSH_PERMISSION_MODE=danger-full-access`，
+三层探针通过）。代价是该模式下 approval preset 变为 `never`（命令不再逐条询问）。
+
+落地位置：`services/spawner/src/instances/manager.ts` 的 `DSH_RUN_ENV`（约 150 行）
+增加 `DSH_PERMISSION_MODE`，取值随 `config.instances.runtime`（runsc → danger-full-access，
+runc → 保持 workspace-write）。若产品不接受关闭应用层沙箱，备选是生产改用 runc
+（保留 landlock 全量约束），但会失去 gVisor 的系统调用隔离——与 DEPLOY-PLAN 的
+L3 威胁模型冲突，需要显式决策。
+
+### 5.5 清理 runsc（如需回滚）
+
+```sh
+# 1) 还原 daemon.json（保留原 registry-mirrors，去掉 runtimes.runsc）
+cp /root/yx-cloud-val/daemon.json.orig.<ts> /etc/docker/daemon.json   # 或手工删除 runtimes.runsc
+systemctl reload docker
+# 2) 删除二进制（安装时只动了 /usr/local/bin，未改内核模块）
+rm -f /usr/local/bin/runsc /usr/local/bin/containerd-shim-runsc-v1
+rm -rf /usr/local/bin/gvisor-bin
+```
+
+本次验证保留了 runsc 安装（M7 部署需要），并保留了 `/root/yx-cloud-val/` 下的
+小体积证据（日志/输出/原始 daemon.json 备份）；测试容器、镜像、网络、卷与 nft
+规则均已删除。Docker build cache 未清理（全局共享，避免影响其他构建）。

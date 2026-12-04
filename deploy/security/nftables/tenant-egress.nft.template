@@ -1,49 +1,58 @@
 #!/usr/sbin/nft -f
-# TASK-4.2 实例出站白名单模板。
+# TASK-4.2 实例互访/出站白名单模板（2026-12-04 云上实测修订）。
 #
 # 不要直接 `nft -f` 这个文件：__PLACEHOLDER__ 必须先由
 # deploy/security/scripts/apply-tenant-egress.sh 用真实值替换。
 #
-# 作用：过滤从 tenant 网桥进入 forward 链的流量。
-#   - 实例之间只允许 Spawner → 实例 3180；
-#   - 实例出站只允许 gateway:4000 与 study-backend:8896；
-#   - 云元数据、链路本地、宿主机地址默认被最后一条 drop 覆盖。
+# ── 为什么是 bridge family，而不是最初备稿的 inet forward ──────────────────
+# 云上实测（Rocky Linux 9.4 / 内核 5.14 / Docker 29.5.2）发现：
+#   同一 Docker 网桥内的容器互访是二层转发。宿主机没有加载 br_netfilter
+#   （/proc/sys/net/bridge 不存在）时，这类流量不会进入 inet/ip 的 forward
+#   钩子——备稿规则里的计数器始终为 0，实例之间实际仍可互访。
+#   把规则挂到 bridge family 的 forward 钩子（用 meta ibrname 识别网桥）
+#   后，二层转发可见：实测实例互访被拒绝、白名单放行、计数器正常增长。
 #
-# 只在 Linux 生效；macOS 无法加载 nftables（见 tenant-egress.md）。
+# ── 两层防线 ──────────────────────────────────────────────────────────────
+#   第一层：tenant-net 设 internal: true。容器没有默认路由，公网、宿主机、
+#           云元数据全部不可达（routed 流量不经过本表）。
+#   第二层：本表只处理租户网桥上的二层转发：
+#           - 实例 ↔ 网关上/研学后端：双向放行；
+#           - Spawner → 实例 3180 及其回包：放行（反向代理必需）；
+#           - 实例 ↔ 实例：拒绝；
+#           - 其余二层 IPv4（含 169.254.0.0/16 元数据地址）：拒绝。
+#
+# 仅 Linux 生效；macOS 无法加载 nftables（见 tenant-egress.md）。
+# 租户网络按 IPv4 设计；IPv6 未启用，最终 drop 会一并丢弃非 ARP 帧。
 
 define TENANT_BRIDGE = "__TENANT_BRIDGE__"
 define SPAWNER_IP = __SPAWNER_IP__
 define GATEWAY_IP = __GATEWAY_IP__
 define STUDY_IP = __STUDY_IP__
 
-table inet yx_tenant {
-  set allowed_services {
-    type ipv4_addr . inet_service
-    flags interval
-    elements = {
-      $GATEWAY_IP . 4000,
-      $STUDY_IP . 8896
-    }
-  }
-
+table bridge yx_tenant {
   chain forward {
     type filter hook forward priority filter; policy accept;
 
-    # 已建立的连接与回包放行（避免破坏正常 TCP 握手/SSE）。
-    ct state established,related accept
+    # 只处理从租户网桥进入的帧；宿主机其他网桥/容器完全不受影响。
+    meta ibrname != $TENANT_BRIDGE return
 
-    # 只处理从 tenant 网桥进入的流量；宿主机其他转发不受影响。
-    iifname != $TENANT_BRIDGE return
-
-    # 容器之间：只允许 Spawner 访问实例端口，其余互访一律拒绝。
-    oifname $TENANT_BRIDGE ip saddr $SPAWNER_IP tcp dport 3180 accept
-    oifname $TENANT_BRIDGE drop
+    # ARP 必须放行，否则同网段邻居解析失败（表现为“全部不可达”）。
+    ether type arp accept
 
     # 云元数据 / 链路本地地址：显式拒绝（即使未来白名单被放宽也不放开）。
-    ip daddr 169.254.0.0/16 drop
+    ether type ip ip daddr 169.254.0.0/16 drop
 
-    # 出站白名单：只允许两个共享服务。
-    ip daddr . tcp dport @allowed_services accept
+    # 共享服务：网关与研学后端双向放行（实例访问它们、它们回包）。
+    ether type ip ip saddr $GATEWAY_IP accept
+    ether type ip ip daddr $GATEWAY_IP accept
+    ether type ip ip saddr $STUDY_IP accept
+    ether type ip ip daddr $STUDY_IP accept
+
+    # Spawner → 实例 3180，以及实例返回给 Spawner 的 3180 回包。
+    ether type ip ip saddr $SPAWNER_IP tcp dport 3180 accept
+    ether type ip ip daddr $SPAWNER_IP tcp sport 3180 accept
+
+    # 其余二层流量（实例互访、公网、宿主机、未知容器）一律拒绝。
     drop
   }
 }

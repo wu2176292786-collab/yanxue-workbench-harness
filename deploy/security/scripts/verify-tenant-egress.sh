@@ -3,7 +3,7 @@
 #
 #   ./verify-tenant-egress.sh --network tenant-net \
 #     --gateway gateway --study study-backend \
-#     [--other-instance 172.20.0.7]
+#     [--other-instance 172.20.0.7] [--host-ip 10.0.0.15]
 #
 # 期望：
 #   gateway:4000 / study:8896 可连通；公网、云元数据、其他实例均不可连通。
@@ -16,6 +16,7 @@ NETWORK="tenant-net"
 GATEWAY="gateway"
 STUDY="study-backend"
 OTHER=""
+HOST_IP=""
 IMAGE="${IMAGE:-yx-harness:m1}"
 NODE_BIN="${NODE_BIN:-/usr/local/bin/node}"
 
@@ -25,17 +26,25 @@ while [ $# -gt 0 ]; do
     --gateway) GATEWAY="$2"; shift 2 ;;
     --study)   STUDY="$2";   shift 2 ;;
     --other-instance) OTHER="$2"; shift 2 ;;
+    --host-ip) HOST_IP="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
+
+# 宿主机内网 IP：容器不应能访问（tenant-net 是 internal，没有默认路由）。
+if [ -z "$HOST_IP" ]; then
+  HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+fi
 
 if [ "$(uname -s)" != "Linux" ]; then
   echo "警告：当前不是 Linux，nftables 规则未生效，本脚本的失败项不代表配置错误。" >&2
 fi
 
+# 只取容器在目标网络上的 IP（多网卡容器不能取“第一个”地址）。
 container_ip() {
-  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$1" 2>/dev/null \
-    | tr ' ' '\n' | grep -E '^[0-9]+\.' | head -n1
+  docker inspect \
+    -f '{{with index .NetworkSettings.Networks "'"$NETWORK"'"}}{{.IPAddress}}{{end}}' \
+    "$1" 2>/dev/null
 }
 
 GATEWAY_IP="$(container_ip "$GATEWAY")"
@@ -51,6 +60,9 @@ targets+="{\"label\":\"gateway\",\"host\":\"$GATEWAY_IP\",\"port\":4000,\"expect
 targets+="{\"label\":\"study\",\"host\":\"$STUDY_IP\",\"port\":8896,\"expect\":true}"
 if [ -n "$OTHER" ]; then
   targets+=",{\"label\":\"other-instance\",\"host\":\"$OTHER\",\"port\":3180,\"expect\":false}"
+fi
+if [ -n "$HOST_IP" ] && [ "$HOST_IP" != "127.0.0.1" ]; then
+  targets+=",{\"label\":\"host\",\"host\":\"$HOST_IP\",\"port\":22,\"expect\":false}"
 fi
 
 probe='

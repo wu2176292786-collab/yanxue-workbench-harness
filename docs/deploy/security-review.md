@@ -6,17 +6,22 @@
 > 本文一律标「待云上验证」，**不写成已验证**。
 >
 > 红线：未调用任何真实付费模型 / 生图接口；测试使用 FakeRuntime 与替身网关。
+>
+> **云上补记（2026-12-04）**：T1/T2/T6 的 runsc 与 nftables 部分已按
+> `docs/deploy/cloud-validation-report.md` 完成实测，本文表格已就地更新；
+> 新增结论：gVisor 下容器内应用层沙箱（bwrap/landlock）不可用，需产品决策
+> `DSH_PERMISSION_MODE` 降级。
 
 ## 1. 威胁表（DEPLOY-PLAN §2.3）逐项状态
 
 | # | 威胁 | 对策（设计） | 本轮验证 | 状态 |
 |---|---|---|---|---|
-| T1 | 用户拿到 owner 权限后执行任意命令 | 限制在实例容器内 | 依赖容器隔离；本机验证了非 root、只读 rootfs、cap-drop、无特权 | 🟡 本机可测部分通过；gVisor 待云上 |
-| T2 | 容器逃逸到宿主机 | gVisor / 非 root / 无特权 / 不挂 docker.sock / 只读 rootfs | 非 root（uid 10001）、只读 rootfs、`CapEff=0`、未传 `--privileged`；**runsc 未验证** | 🟡 待云上 |
+| T1 | 用户拿到 owner 权限后执行任意命令 | 限制在实例容器内 | 云上：runsc 全加固组合下实例可运行；**gVisor 下应用层沙箱不可用**，降级待决策 | 🟡 隔离生效；沙箱降级见 `spike-03-report.md` |
+| T2 | 容器逃逸到宿主机 | gVisor / 非 root / 无特权 / 不挂 docker.sock / 只读 rootfs | 云上 runsc：非 root、只读 rootfs、`CapEff=0`、OOM/pids 限额全部实测通过；逃逸面依赖 gVisor（未做红队） | ✅ 配置层云上验证 |
 | T3 | 访问其他用户的实例或数据 | 独立卷、内部网络、Spawner 只代理本人实例 | **实测**：A 访问 B 子域名 → 403；A 的 ensure/destroy 伪造 `userId` 无效；A 不能读管理接口 | ✅（应用层）；网络层隔离待云上 |
 | T4 | 窃取真实模型密钥 | 容器内只有本人虚拟密钥；出站只允许网关 | **实测**：实例 env 白名单仅含 `sk-yx-mock-…` 虚拟密钥与租户 token，无 `OPENAI_API_KEY`/`MINIMAX_API_KEY`/`LITELLM_MASTER_KEY` 等；`/api/instances/me` 不返回 token | ✅ |
 | T5 | 刷光额度 | 网关预算 + RPM + 生图张数 + 单用户并发 1 | M2 已有测试；本轮未改动计费路径 | ✅（沿用 M2）；真实网关联调仍待 R1 |
-| T6 | 利用 Agent 访问内网、云元数据 | 出站白名单默认拒绝 | nftables 规则已备稿；**未在 macOS 验证** | ⏳ 待云上 |
+| T6 | 利用 Agent 访问内网、云元数据 | 出站白名单默认拒绝 | 云上实测 6/6：公网 / 云元数据 / 宿主机 / 其他实例均不可达，网关与研学后端可达 | ✅ 云上验证（bridge family 修订版） |
 | T7 | 冒充其他租户调用研学后端 | 后端只认 Spawner 签发的租户凭据 | M5 范围；本轮只验证实例 env 中租户 token 与虚拟密钥分离 | ⏳ M5 |
 | T8 | 日志泄露密钥 / 个人信息 | 日志脱敏中间件 | **实测**：三服务构造含密钥/Cookie/token/手机号/身份证号请求，日志无原文（7+2+1 用例） | ✅ |
 | T9 | 未成年人个人信息 | 登录页提示 + 数据保留/删除入口 | M3 已实现提示与删除；本轮未回归 | ✅（沿用 M3） |
@@ -73,9 +78,10 @@
 
 ## 6. 待云上/后续清单
 
-1. `deploy/security/verify-container-limits.sh` 在 `RUNTIME=runsc` 下重跑；
-2. `deploy/security/scripts/apply-tenant-egress.sh` + `verify-tenant-egress.sh`
-   在 Linux 上跑通 §4.2 的六项负向/正向探测；
+1. ✅ 2026-12-04 已完成：`deploy/security/verify-container-limits.sh` 在
+   `RUNTIME=runsc` 下 6/6 PASS（见 `cloud-validation-report.md`）；
+2. ✅ 2026-12-04 已完成：出站白名单六项探测全通过；初版 inet 模板实测无效，
+   已改为 bridge family（见 `tenant-egress.md` §3）；
 3. Playwright 跨子域 Cookie 与登录→实例→WS 端到端（R4 / TASK-7.x）；
 4. 真实网关联调（R1）后复测“签发→调用→超额→吊销”；
 5. M5 后端租户隔离（T7）。

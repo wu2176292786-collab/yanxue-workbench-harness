@@ -20,6 +20,12 @@
 - **TASK-4.4 完成可移植项**：实例 env 爆炸半径（提示词注入）与越权访问矩阵
   真实测试通过；高危项在可测范围内为零；runsc/nftables/HTTPS 相关项明确待云上。
 
+> **云上补记（2026-12-04）**：4.1 的 runsc 与 4.2 的 nftables 已在 Linux 云上实测。
+> 加固脚本 runc/runsc 均 6/6 PASS；出站白名单初版 inet 模板因宿主机未加载
+> `br_netfilter` 实测无效，已改为 bridge family 并 6/6 通过。gVisor 下应用层
+> 沙箱（bwrap/landlock）不可用，需产品决策 `DSH_PERMISSION_MODE` 降级。
+> 详见 `docs/deploy/cloud-validation-report.md`、`docs/deploy/spike-03-report.md`。
+
 ---
 
 ## 2. 交付与状态
@@ -27,8 +33,8 @@
 | 任务 | 交付 | 状态 | 关键证据 |
 |---|---|---|---|
 | **4.3** 日志脱敏 | `services/shared/log-redact.ts`；三服务接入 | ✅ 完成 | 10 个脱敏用例全过（gateway 7 / spawner 2 / image-quota 1），请求日志与配额错误日志均无原文 |
-| **4.1** 容器加固 | `docker-runtime.ts` 增加 `--runtime`；config 生产强制 runsc；`deploy/security/` | 🟡 本机部分完成 | `verify-container-limits.sh` 6/6 PASS；runsc 待云上 |
-| **4.2** 出站白名单 | `deploy/security/tenant-egress.md`、nft 模板、apply/verify 脚本、compose 示例 | 🟡 配置备稿 | macOS 无法加载 nftables；规则与探测脚本已就绪，待 Linux 执行 |
+| **4.1** 容器加固 | `docker-runtime.ts` 增加 `--runtime`；config 生产强制 runsc；`deploy/security/` | ✅ 云上验证完成（2026-12-04） | `verify-container-limits.sh` runc 6/6、runsc 6/6；gVisor 沙箱降级待产品决策 |
+| **4.2** 出站白名单 | `deploy/security/tenant-egress.md`、nft 模板、apply/verify 脚本、compose 示例 | ✅ 云上验证完成（2026-12-04，模板已修订） | 6/6 探测通过；初版 inet 模板实测无效，改 bridge family |
 | **4.4** 安全评审 | `docs/deploy/security-review.md`；`security-review.test.mjs` | 🟡 可移植部分完成 | 3 个用例全过：env 白名单、越权矩阵、跨用户销毁 |
 
 ---
@@ -145,10 +151,10 @@ PASS  pids 上限：16 时 fork 被拒绝
 
 ## 5. 明确未验证（不得当成已完成）
 
-1. **gVisor / runsc**：macOS 无法安装，`--runtime runsc` 只验证了参数生成；
-   生产方式选择、只读 rootfs / bubblewrap / node-pty / OOM 行为待 Linux 云上复测。
-2. **nftables 出站白名单**：规则模板与脚本已就绪，但未在 macOS 加载；
-   `internal: true` 与规则的实际拦截效果、回包/SSE/WS 影响待 Linux 验证。
+1. **gVisor / runsc**：✅ 2026-12-04 已云上复测（只读 rootfs / node-pty / OOM 全部通过；
+   bwrap 与 landlock 不可用，降级方案见 `spike-03-report.md`）。
+2. **nftables 出站白名单**：✅ 2026-12-04 已云上实测并修订模板（初版 inet 无效；
+   bridge family 6/6 通过，见 `tenant-egress.md` §3）。
 3. **真实网关联调**（M3 R1）：仍无预算/审批环境，虚拟密钥签发→调用→超额→吊销闭环未做。
 4. **浏览器 E2E / HTTPS / 泛解析**（M3 R3/R4）：未在本轮范围。
 5. **M5 租户隔离**：本轮只验证了实例 env 中租户 token 存在且与虚拟密钥分离，

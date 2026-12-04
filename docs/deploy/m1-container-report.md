@@ -17,7 +17,8 @@
    `/` 与 `/opt` 不可写；token 由入口脚本写入 `/data/dsh-home/run/launch-token`（0400）并从
    stdout 遮蔽；容器内跑通同一套研学前置流程。
 3. **未验证项**：linux/amd64 构建、gVisor（runsc）、真实网关（LiteLLM）与真实生图。
-   详见第七节。
+   详见第七节。其中 amd64 构建与 runsc 已于 2026-12-04 云上验证，
+   见 `docs/deploy/cloud-validation-report.md` 与 `docs/deploy/spike-03-report.md`。
 
 ## 二、交付物
 
@@ -238,8 +239,8 @@ ALL CHECKS PASSED
 |---|---|---|
 | 真实 LiteLLM 网关联调 | SPIKE-04 已记录本机拉取 LiteLLM 镜像失败；本机验收用 Anthropic Messages 协议替身 | TASK-2.1 部署网关后，把 `YX_GATEWAY_BASE_URL` 指过去，重跑 `run-profile-test.sh` 即可回归 |
 | 真实生图 | 任务红线（不真付费） | TASK-2.5 / SPIKE-04 后续，用极小成本验收 |
-| linux/amd64 构建 | 本机是 arm64；QEMU 下 npm 原生模块与 700MB 依赖构建成本高 | 在 amd64 构建机（或 CI）跑同一条 buildx 命令并做同样验收 |
-| gVisor（runsc） | 属 M4 / SPIKE-03 | 在 runsc 下复测 bubblewrap、node-pty、只读 rootfs |
+| linux/amd64 构建 | 本机是 arm64；QEMU 下 npm 原生模块与 700MB 依赖构建成本高 | ✅ 2026-12-04 已在云上 amd64 原生构建并验收，见 `cloud-validation-report.md` |
+| gVisor（runsc） | 属 M4 / SPIKE-03 | ✅ 2026-12-04 已云上复测 bubblewrap、node-pty、只读 rootfs，见 `spike-03-report.md` |
 | 手册生成（DOCX/PDF） | 验收流程停在生图前，未触发 | 镜像已装 python-docx 与 libreoffice-kit；TASK-1.4 端到端时验证 |
 | 长会话/多会话内存 | 属 M6 | 压测补样本 |
 
@@ -356,8 +357,11 @@ docker inspect --format '{{.State.Health.Status}}' <name>
 2. **TASK-2.1 之后**：用真实 LiteLLM 网关替换 `mock-gateway.mjs` 回归 profile；验证
    `retryPolicy` 在真实 429/5xx 下的行为。
 3. **M4**：只读 rootfs + 出站白名单 + runsc 下复测；决定 web 搜索的处置。
+   （2026-12-04 已完成云上复测，见 `cloud-validation-report.md`；遗留产品决策：
+   gVisor 下是否启用 `DSH_PERMISSION_MODE=danger-full-access`。）
 4. **TASK-5.2**：插件租户凭据，替换 `study-agui-bridge` 的静态 token。
-5. **构建**：在 amd64 机器上复跑镜像构建与验收；补 `pnpm-lock.yaml` 以固定传递依赖。
+5. **构建**：在 amd64 机器上复跑镜像构建与验收（2026-12-04 已通过，见
+   `cloud-validation-report.md`）；补 `pnpm-lock.yaml` 以固定传递依赖。
 6. **上游反馈**：§5.3 的运行期假设（profile 目录可写、Linux Documents、native 缓存依赖
    tmpdir、模块路由按真实路径判作用域）都适合回写给 Harness；镜像侧的绕行方案可作为
    上游修复前的临时解。

@@ -42,10 +42,14 @@ if ! command -v nft >/dev/null 2>&1; then
   exit 3
 fi
 
+# 只取容器在目标网络上的 IP。多网卡容器（gateway 同时接 tenant-net 与
+# egress-net）用 `range .Networks` 会先命中哪张网卡并不确定；云上实测曾把
+# egress-net 的地址写进白名单，导致实例访问网关被拒。
 container_ip() {
   local name="$1"
-  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$name" 2>/dev/null \
-    | tr ' ' '\n' | grep -E '^[0-9]+\.' | head -n1
+  docker inspect \
+    -f '{{with index .NetworkSettings.Networks "'"$NETWORK"'"}}{{.IPAddress}}{{end}}' \
+    "$name" 2>/dev/null
 }
 
 BRIDGE_ID="$(docker network inspect "$NETWORK" -f '{{.Id}}')"
@@ -72,7 +76,10 @@ sed \
   "$TEMPLATE" > "$rendered"
 
 echo "应用规则：bridge=$TENANT_BRIDGE spawner=$SPAWNER_IP gateway=$GATEWAY_IP study=$STUDY_IP"
+# 可重复执行：先删旧表。inet 表是初版备稿留下的（云上实测无效），一并清理。
+nft delete table bridge yx_tenant 2>/dev/null || true
+nft delete table inet yx_tenant 2>/dev/null || true
 nft -f "$rendered"
-nft list table inet yx_tenant
+nft list table bridge yx_tenant
 
 echo "完成。验证：sudo ./verify-tenant-egress.sh --network $NETWORK"
