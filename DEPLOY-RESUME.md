@@ -67,6 +67,21 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
   即时生效，新实例直接带图。
 - 云上副本必须包含 `template-refs/`（旧副本曾漏同步）。
 
+### 云上落地实测（2026-12-04）
+
+| 项 | 结果 |
+|---|---|
+| study-backend 重建 | `docker compose up -d --build study-backend`；仅该容器重启，litellm/caddy/spawner/实例未动（litellm uptime 保持 44 分钟） |
+| 后端参考图 | 容器内 `GET /api/template-refs/manifest` → `total:44`、15 个物料；`banner/01.jpg` → 200 / 52356 bytes |
+| 实例镜像 | `yx-harness:0.1.0` 重建（sha256:56a2720b…），镜像内 `/opt/harness/template-refs` 15 目录；新实例直接命中 |
+| 存量实例 | admin / 测试 / 预热 3 个实例 `docker cp` 44 图到 `/data/workspace/template-refs`，旧插件即时生效，无需重启 |
+| 非 admin 实测 | 新建的普通账号（role=user，非管理员）登录 → `i-a42a50e705.i.anxinban.art` → 模板中心「全部 13 / 官方 13 / 我的 0」，13 张卡片参考图 `naturalWidth>0`、0 张破图 |
+| 内网通道实测 | 临时在平台目录放 `banner/99-proxy-test.jpg`（实例镜像内没有），实例 `/study/template-refs/...` 经插件回落后端返回 200 / 52356 bytes；验证后已删除 |
+| 断线影响 | 模板中心短时（study-backend 重建数秒）；其他服务零重启 |
+
+遗留：镜像 tag 仍是 `yx-harness:0.1.0`（与既有约定一致，未换 tag）；存量旧实例的参考图是运行时复制，
+容器被回收重建后会改用新镜像内的只读副本，行为不变。测试账号保留在云上供复验（role=user）。
+
 ## 云端现状
 
 - 云服务器 211.159.186.39；仓库副本 `/root/yx-workbench-cloud/`（rsync 自本机 harness-poc）
