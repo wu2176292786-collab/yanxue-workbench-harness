@@ -46,8 +46,12 @@ if [ "${1:-}" = "--mock" ] || [ ! -f /etc/yx/tokenfree.env ] || [ ! -f /etc/yx/m
   cat > /etc/yx/provider-upstream.env <<'EOF'
 MINIMAX_API_BASE=http://mock-upstream:18899/v1
 MINIMAX_API_KEY=mock-upstream-key
+MINIMAX_BACKUP_API_BASE=http://mock-upstream:18899/v1
+MINIMAX_BACKUP_API_KEY=mock-upstream-key
 IMAGE_API_BASE=http://mock-upstream:18899/v1
 IMAGE_API_KEY=mock-upstream-key
+IMAGE_BACKUP_API_BASE=http://mock-upstream:18899/v1
+IMAGE_BACKUP_API_KEY=mock-upstream-key
 EOF
 else
   # shellcheck disable=SC1091
@@ -60,13 +64,26 @@ else
   [ -n "${TOKENFREE_BASE_URL:-}" ] && [ -n "${TOKENFREE_API_KEY:-}" ] \
     || fail "/etc/yx/tokenfree.env 缺 TOKENFREE_BASE_URL/API_KEY"
   [ -n "$MM_KEY" ] || fail "/etc/yx/minimax.env 缺 MINIMAX_CN_API_KEY 或 MINIMAX_API_KEY"
+  # 备用渠道（fallback）：默认与主渠道同源，保证 fallback 机制立即可用；
+  # 渠道方提供独立灾备端点时，在 /etc/yx/minimax.env 或 tokenfree.env 里加
+  #   MINIMAX_CN_BACKUP_BASE_URL / MINIMAX_CN_BACKUP_API_KEY
+  #   TOKENFREE_BACKUP_BASE_URL / TOKENFREE_BACKUP_API_KEY
+  # 即可让备用真正落在另一条链路上（deploy.sh 重跑后生效）。
+  MM_BACKUP_BASE="${MINIMAX_CN_BACKUP_BASE_URL:-$MM_BASE}"
+  MM_BACKUP_KEY="${MINIMAX_CN_BACKUP_API_KEY:-$MM_KEY}"
+  IMG_BACKUP_BASE="${TOKENFREE_BACKUP_BASE_URL:-$TOKENFREE_BASE_URL}"
+  IMG_BACKUP_KEY="${TOKENFREE_BACKUP_API_KEY:-$TOKENFREE_API_KEY}"
   cat > /etc/yx/provider-upstream.env <<EOF
 MINIMAX_API_BASE=${MM_BASE}
 MINIMAX_API_KEY=${MM_KEY}
+MINIMAX_BACKUP_API_BASE=${MM_BACKUP_BASE}
+MINIMAX_BACKUP_API_KEY=${MM_BACKUP_KEY}
 IMAGE_API_BASE=${TOKENFREE_BASE_URL}
 IMAGE_API_KEY=${TOKENFREE_API_KEY}
+IMAGE_BACKUP_API_BASE=${IMG_BACKUP_BASE}
+IMAGE_BACKUP_API_KEY=${IMG_BACKUP_KEY}
 EOF
-  echo "  真实上游已合成（MiniMax + tokenfree）"
+  echo "  真实上游已合成（MiniMax + tokenfree；fallback 备用渠道已写入）"
 fi
 chmod 0400 /etc/yx/provider-upstream.env
 

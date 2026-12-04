@@ -91,6 +91,11 @@ export interface UsageConfig {
   redisPrefix: string;
   /** LiteLLM 用量库的只读连接串；空串表示未配置（面板文本列显示不可用）。 */
   litellmDatabaseUrl: string;
+  /**
+   * LiteLLM 原生 Dashboard 的对外地址（管理员会话门后的子域）。
+   * 空串表示不展示入口；管理台用量页据此渲染「打开模型网关 Dashboard」。
+   */
+  litellmUiUrl: string;
 }
 
 export interface SpawnerConfig {
@@ -423,6 +428,10 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   // 不要等到管理员发现面板空白才来查。
   const redisUrl = env.YX_REDIS_URL?.trim() ?? "";
   const litellmDatabaseUrl = env.YX_LITELLM_DATABASE_URL?.trim() ?? "";
+  const litellmUiUrl = env.YX_LITELLM_UI_URL?.trim() ?? "";
+  if (litellmUiUrl && !/^https?:\/\//.test(litellmUiUrl)) {
+    add("YX_LITELLM_UI_URL 必须是 http(s):// 开头的完整地址（留空表示不展示入口）");
+  }
   if (appEnv === "production" && gatewayMode === "real") {
     if (!redisUrl) add("生产真实网关模式缺少 YX_REDIS_URL（生图用量统计需要）");
     if (!litellmDatabaseUrl) {
@@ -436,6 +445,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     redisUrl,
     redisPrefix: env.YX_IMAGE_QUOTA_PREFIX?.trim() || "yx:imgq",
     litellmDatabaseUrl,
+    litellmUiUrl,
   };
 
   if (issues.length > 0) throw new ConfigError(issues);

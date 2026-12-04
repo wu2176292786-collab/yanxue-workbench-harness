@@ -20,10 +20,28 @@
 
 # 唯一对外端口 9500：全部域名 TLS 终止后回源 spawner。
 # spawner 按 Host 头分流（入口站 vs 实例反代），Caddy 无需区分。
+#
+# 例外：litellm.i.anxinban.art 是 LiteLLM 原生 Dashboard。它不直连公网，
+# 每个请求先由 Caddy forward_auth 回问 spawner：/admin/litellm-auth 只在
+# 「已登录且 role=admin」时返回 2xx，否则 401 直接回给浏览器。子域在
+# *.i 泛解析与 *.i.anxinban.art 通配证书覆盖范围内，无需新增 DNS。
+# LiteLLM 自身还有一次登录（模型网关账号，见 docs/deploy/litellm-advanced.md），
+# 两层门是刻意设计：spawner 会话门挡住非管理员，网关登录门挡住直连 API。
 :9500 {
 	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
-	reverse_proxy spawner:8080 {
-		header_up X-Forwarded-Proto https
-		header_up X-Real-IP {remote_host}
+
+	@litellm host litellm.i.anxinban.art
+	handle @litellm {
+		forward_auth spawner:8080 {
+			uri /admin/litellm-auth
+		}
+		reverse_proxy litellm:4000
+	}
+
+	handle {
+		reverse_proxy spawner:8080 {
+			header_up X-Forwarded-Proto https
+			header_up X-Real-IP {remote_host}
+		}
 	}
 }

@@ -432,6 +432,8 @@ function usageRows(rows: AdminUserView[], mock: boolean): string {
 export function renderAdminUsagePage(options: {
   rows: AdminUserView[];
   totals: UsageTotals;
+  /** LiteLLM 原生 Dashboard 的地址（管理员会话门后）；空则不展示入口。 */
+  litellmUiUrl?: string | null;
   flash?: { kind: "ok" | "err"; text: string } | null;
 }): string {
   const totals = options.totals;
@@ -442,10 +444,15 @@ export function renderAdminUsagePage(options: {
   const mockNote = mock
     ? `<p class="muted">当前是 mock 网关模式，数字为按账号派生的确定性示例值（标「示例」），不是真实账单。</p>`
     : "";
+  const uiLink = options.litellmUiUrl
+    ? `<p><a href="${escapeHtml(options.litellmUiUrl)}" target="_blank" rel="noopener noreferrer"><button class="small" type="button">打开模型网关 Dashboard ↗</button></a>
+       <span class="muted" style="margin-left:10px">模型接入、密钥、消耗曲线与延迟（需管理员登录，另有一次模型网关自身登录）。</span></p>`
+    : "";
   return layout(
     "用量面板",
     `<h1>用量面板</h1>
      <p class="muted">文本 token 来自 LiteLLM 账本，生图张数来自生图配额计数；当日按北京时间自然日切分。花费按固定汇率折算人民币。</p>
+     ${uiLink}
      ${mockNote}${partialNote}
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <div class="stats six">

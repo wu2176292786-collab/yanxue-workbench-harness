@@ -403,6 +403,21 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (path !== "/admin" && !path.startsWith("/admin/") && path !== "/account/delete") return false;
     const method = req.method ?? "GET";
 
+    // Caddy forward_auth 子请求：只有管理员会话能通过，LiteLLM 原生
+    // Dashboard 的整条反向代理（子域）挂在这个门后面。这里只回状态码，
+    // 不回任何用户信息，避免经由网关日志泄露账号。
+    if (path === "/admin/litellm-auth" && method === "GET") {
+      const user = await auth.currentUser(sessionToken(req));
+      if (!user || user.role !== "admin") {
+        res.writeHead(401, { "cache-control": "no-store", "content-length": "0" });
+        res.end();
+        return true;
+      }
+      res.writeHead(204, { "cache-control": "no-store" });
+      res.end();
+      return true;
+    }
+
     if (path === "/admin" && method === "GET") {
       const user = await adminUser(req);
       const service = requireAdmin();
@@ -497,7 +512,12 @@ export function createApp(deps: AppDeps): SpawnerApp {
       const service = requireAdmin();
       const dashboard = await service.usageDashboard(500);
       const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
-      sendAdminHtml(res, 200, renderAdminUsagePage({ rows: dashboard.rows, totals: dashboard.totals, flash }));
+      sendAdminHtml(res, 200, renderAdminUsagePage({
+        rows: dashboard.rows,
+        totals: dashboard.totals,
+        litellmUiUrl: config.usage.litellmUiUrl || null,
+        flash,
+      }));
       return true;
     }
 

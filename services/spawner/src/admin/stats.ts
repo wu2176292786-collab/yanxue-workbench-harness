@@ -7,7 +7,13 @@
  *   的旧 key 通过「曾经出现在该用户任一实例行」的 token 归并。
  *   当日窗口按 Asia/Shanghai 自然日切分。
  * - 生图张数：image-quota 的 Redis 计数（`yx:imgq:<day>:<sha256(明文key)>:count`
- *   当日 + `yx:imgq:total:<hash>` 永久累计），按 user_key_hashes 的指纹归属。
+ *   当日 + `yx:imgq:total:<hash>` 永久累计），按密钥指纹归属。
+ *   指纹有两个等价来源：user_key_hashes（v1 起新签发的密钥会登记）和
+ *   instances.gateway_key_id（LiteLLM 的 key token）。生产网关里 LiteLLM
+ *   的 token 就是 `sha256(明文 key)`（gateway-front 也用同一算法做配额
+ *   指纹，见 services/gateway-front/src/app.ts），所以 key token 本身
+ *   可以直接当 Redis 指纹用——这样存量实例（v1 上线前创建、没登记
+ *   user_key_hashes）的生图计数也能归属到用户，面板不再显示「不可用」。
  *   当日计数超过午夜后过期，所以「当日」只在当天有效；累计是永久键。
  * - 任何一端读不到（未配置/连接失败）返回 null，页面标注「不可用」，
  *   绝不拿 mock 数字冒充真实数据。mock 网关模式（本机开发）才允许示例值，
@@ -154,16 +160,6 @@ export class GatewayUsageStatsReader implements UsageStatsReader {
     }
     if (allTokens.length === 0) return;
 
-    // 数据源可用：先把相关列归零，「无消费记录」是 0 而不是 null。
-    for (const userId of input.keyTokens.keys()) {
-      const row = rows.get(userId);
-      if (!row) continue;
-      row.todaySpendCny ??= 0;
-      row.totalSpendCny ??= 0;
-      row.todayTokens ??= 0;
-      row.totalTokens ??= 0;
-    }
-
     // 当日 UTC 边界（Asia/Shanghai 自然日）。
     const dayKey = shanghaiDayKey();
     const dayStartUtc = new Date(`${dayKey}T00:00:00+08:00`);
@@ -206,6 +202,17 @@ export class GatewayUsageStatsReader implements UsageStatsReader {
       params,
     );
 
+    // 查询成功后才把相关列归零：「无消费记录」是 0；查询失败时保持
+    // null，页面如实标「不可用」，不把故障冒充成 0。
+    for (const userId of input.keyTokens.keys()) {
+      const row = rows.get(userId);
+      if (!row) continue;
+      row.todaySpendCny ??= 0;
+      row.totalSpendCny ??= 0;
+      row.todayTokens ??= 0;
+      row.totalTokens ??= 0;
+    }
+
     for (const row of spent) {
       const userId = tokenToUser.get(row.api_key);
       if (!userId) continue;
@@ -222,32 +229,35 @@ export class GatewayUsageStatsReader implements UsageStatsReader {
     }
   }
 
-  /** image-quota Redis：当日计数键（有过期时间）+ 永久累计键。 */
+  /**
+   * image-quota Redis：当日计数键（有过期时间）+ 永久累计键。
+   *
+   * 指纹取两个来源的并集（见文件头注释）：
+   * - user_key_hashes.key_hash：v1 之后签发的密钥，按明文 sha256 登记；
+   * - instances.gateway_key_id / user_key_hashes.key_id：LiteLLM key token，
+   *   生产网关里与明文 sha256 相同，也就能匹配网关写入 Redis 的键。
+   */
   private async fillImages(
     rows: Map<string, UserUsageRow>,
-    input: { keyHashes: Map<string, string[]> },
+    input: { keyTokens: Map<string, string[]>; keyHashes: Map<string, string[]> },
   ): Promise<void> {
     if (!this.#redis) return;
     const day = shanghaiDayKey();
     const hashToUser = new Map<string, string>();
     const allHashes: string[] = [];
-    for (const [userId, hashes] of input.keyHashes) {
-      for (const hash of hashes) {
-        if (!hashToUser.has(hash)) {
-          hashToUser.set(hash, userId);
-          allHashes.push(hash);
+    const addFingerprints = (map: Map<string, string[]>): void => {
+      for (const [userId, hashes] of map) {
+        for (const hash of hashes) {
+          if (!hashToUser.has(hash)) {
+            hashToUser.set(hash, userId);
+            allHashes.push(hash);
+          }
         }
       }
-    }
+    };
+    addFingerprints(input.keyHashes);
+    addFingerprints(input.keyTokens);
     if (allHashes.length === 0) return;
-
-    // 数据源可用：先把相关列归零，「没生过图」是 0 而不是 null。
-    for (const userId of input.keyHashes.keys()) {
-      const row = rows.get(userId);
-      if (!row) continue;
-      row.todayImages ??= 0;
-      row.totalImages ??= 0;
-    }
 
     // MGET 当日键与累计键，同一连接顺序流水线（RedisClient 按序配对回复）。
     const dayKeys = allHashes.map((hash) => `${this.#prefix}:${day}:${hash}:count`);
@@ -258,6 +268,15 @@ export class GatewayUsageStatsReader implements UsageStatsReader {
     ]);
     const dayList = Array.isArray(dayCounts) ? dayCounts : [];
     const totalList = Array.isArray(totalCounts) ? totalCounts : [];
+
+    // 读取成功后才把相关列归零：「没生过图」是 0；Redis 故障时保持 null，
+    // 页面如实标「不可用」。
+    for (const userId of new Set([...input.keyHashes.keys(), ...input.keyTokens.keys()])) {
+      const row = rows.get(userId);
+      if (!row) continue;
+      row.todayImages ??= 0;
+      row.totalImages ??= 0;
+    }
 
     for (let index = 0; index < allHashes.length; index += 1) {
       const userId = hashToUser.get(allHashes[index]!);

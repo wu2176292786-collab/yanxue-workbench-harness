@@ -59,6 +59,7 @@ describeDb("admin console v1", () => {
       YX_TENANT_TOKEN_SECRET: TENANT_SECRET,
       YX_COOKIE_SECURE: "false",
       YX_GATEWAY_MODE: "mock",
+      YX_LITELLM_UI_URL: "https://litellm.example.test",
       YX_INSTANCE_ENDPOINT_MODE: "published",
       YX_INSTANCE_DOMAIN: "instances.localhost",
       YX_INSTANCE_PUBLIC_PORT: String(port),
@@ -357,5 +358,29 @@ describeDb("admin console v1", () => {
     const html = await home.text();
     assert.ok(!html.includes("打开管理台"), "普通用户不应看到管理台入口");
     assert.match(html, /我的工作台/);
+  });
+
+  test("LiteLLM dashboard 门：只有管理员会话通过", async () => {
+    const anonymous = await fetch(`${baseUrl}/admin/litellm-auth`);
+    assert.equal(anonymous.status, 401, "未登录必须 401（Caddy forward_auth 拒绝）");
+
+    const normal = await fetch(`${baseUrl}/admin/litellm-auth`, {
+      headers: { cookie: target.cookie },
+    });
+    assert.equal(normal.status, 401, "普通用户必须 401，不能进模型网关 Dashboard");
+
+    const adminResponse = await fetch(`${baseUrl}/admin/litellm-auth`, {
+      headers: { cookie: admin.cookie },
+    });
+    assert.equal(adminResponse.status, 204, "管理员会话放行");
+    assert.equal(await adminResponse.text(), "", "认证端点不回任何用户信息");
+  });
+
+  test("用量页展示模型网关 Dashboard 入口", async () => {
+    const usage = await fetch(`${baseUrl}/admin/usage`, { headers: { cookie: admin.cookie } });
+    assert.equal(usage.status, 200);
+    const html = await usage.text();
+    assert.match(html, /打开模型网关 Dashboard/);
+    assert.ok(html.includes("https://litellm.example.test"));
   });
 });

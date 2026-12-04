@@ -22,6 +22,16 @@ import { createInvite, revokeInvite, type CreatedInvite } from "../auth/invites.
 import type { UsageReader, UsageSnapshot } from "./usage.ts";
 import type { UsageStatsReader, UserUsageRow } from "./stats.ts";
 
+/** 无密钥/无实例记录的账号：数据源可用时用量确定为 0。 */
+const ZERO_USAGE_ROW: UserUsageRow = {
+  todaySpendCny: 0,
+  todayTokens: 0,
+  todayImages: 0,
+  totalSpendCny: 0,
+  totalTokens: 0,
+  totalImages: 0,
+};
+
 export interface AdminUserView {
   id: string;
   username: string;
@@ -244,7 +254,10 @@ export class AdminService {
         host: row.host,
         lastActiveAt: row.last_active_at,
         usage: await this.usage.snapshot(row.id, row.gateway_key_id),
-        stats: stats?.get(row.id) ?? null,
+        // 统计读取成功时，没有任何密钥/实例记录的账号用量就是 0（不是
+        // 「数据源不可用」）。只有 stats 整体为 null（未配置/读取失败）
+        // 才保留 null，让页面如实标注不可用。
+        stats: stats ? { ...stats.get(row.id) ?? ZERO_USAGE_ROW } : null,
       })),
     );
   }

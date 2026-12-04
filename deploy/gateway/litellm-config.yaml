@@ -76,6 +76,83 @@ model_list:
     model_info:
       mode: image_edit
 
+  # ---- 备用渠道（fallback 目标，不对用户直接开放）-------------------------
+  # 用户请求的 model_name 仍只有上面那些；下面这些 *-backup 是 LiteLLM 路由
+  # 内部用的别名，网关白名单（YX_TEXT_MODEL_IDS / YX_IMAGE_MODEL_IDS）里没有
+  # 它们，所以租户永远请求不到，只能由 fallbacks 触发。
+  # 备用地址/密钥来自 /etc/yx/*.env；没配独立备用渠道时 deploy.sh 会把
+  # 它与主渠道写成同一份（机制可演练，真实跨渠道容灾需要渠道方提供备用端点）。
+  - model_name: MiniMax-M3.1-Flash-backup
+    litellm_params:
+      model: openai/MiniMax-M3.1-Flash
+      api_base: os.environ/MINIMAX_BACKUP_API_BASE
+      api_key: os.environ/MINIMAX_BACKUP_API_KEY
+      input_cost_per_token: 0.000000139
+      output_cost_per_token: 0.000000556
+
+  - model_name: MiniMax-M3-backup
+    litellm_params:
+      model: openai/MiniMax-M3
+      api_base: os.environ/MINIMAX_BACKUP_API_BASE
+      api_key: os.environ/MINIMAX_BACKUP_API_KEY
+      input_cost_per_token: 0.0000002919
+      output_cost_per_token: 0.0000011676
+
+  - model_name: MiniMax-M2.7-backup
+    litellm_params:
+      model: openai/MiniMax-M2.7
+      api_base: os.environ/MINIMAX_BACKUP_API_BASE
+      api_key: os.environ/MINIMAX_BACKUP_API_KEY
+      input_cost_per_token: 0.0000002919
+      output_cost_per_token: 0.0000011676
+
+  - model_name: MiniMax-M2.7-highspeed-backup
+    litellm_params:
+      model: openai/MiniMax-M2.7-highspeed
+      api_base: os.environ/MINIMAX_BACKUP_API_BASE
+      api_key: os.environ/MINIMAX_BACKUP_API_KEY
+      input_cost_per_token: 0.0000005838
+      output_cost_per_token: 0.0000023352
+
+  - model_name: gpt-image-2.6-flare-backup
+    litellm_params:
+      model: openai/gpt-image-2.6-flare
+      api_base: os.environ/IMAGE_BACKUP_API_BASE
+      api_key: os.environ/IMAGE_BACKUP_API_KEY
+      input_cost_per_token: 0.000005
+      output_cost_per_token: 0.00003
+
+  - model_name: gpt-image-2.6-sunburst-backup
+    litellm_params:
+      model: openai/gpt-image-2.6-sunburst
+      api_base: os.environ/IMAGE_BACKUP_API_BASE
+      api_key: os.environ/IMAGE_BACKUP_API_KEY
+      input_cost_per_token: 0.000005
+      output_cost_per_token: 0.00003
+    model_info:
+      mode: image_edit
+
+  # ---- 成本路由示例组（内部，不对用户开放）--------------------------------
+  # 同一个 model_name 下的多个 deployment 构成路由组；全局
+  # routing_strategy=cost-based-routing 时会选「每 token 价格最低」的成员。
+  # 机制验证用：yx-text-auto 里放 M3.1-Flash（¥1/M）与 M3（¥2.1/M），
+  # 观察实际被选中的 deployment。真要按业务成本分流时，往组里加模型即可。
+  - model_name: yx-text-auto
+    litellm_params:
+      model: openai/MiniMax-M3.1-Flash
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.000000139
+      output_cost_per_token: 0.000000556
+
+  - model_name: yx-text-auto
+    litellm_params:
+      model: openai/MiniMax-M3
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000002919
+      output_cost_per_token: 0.0000011676
+
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
@@ -84,4 +161,40 @@ litellm_settings:
   callbacks: yanxue_guard.proxy_handler_instance
   drop_params: true
   # No silent retries: an image retry can be billed twice (contract §7.4).
+  # 注意：num_retries 与 fallbacks 是两件事——不重试同一渠道，只在主渠道
+  # 报错时切到备用 deployment（见 router_settings.fallbacks）。
   num_retries: 0
+
+  # ── 响应缓存（Redis，复用既有 yx-cloud-redis）─────────────────────────
+  # 只缓存文本补全：相同模型 + 相同 messages 在 TTL 内直接返回，第二次调用
+  # 不再产生上游费用，延迟降到毫秒级。生图不做缓存（按张计费且结果带随机
+  # 性，缓存会让用户拿到旧图，也绕不开「每日张数」的产品语义）。
+  cache: true
+  cache_params:
+    type: redis
+    host: os.environ/REDIS_HOST
+    port: os.environ/REDIS_PORT
+    db: 1
+    ttl: 3600
+    supported_call_types:
+      - completion
+      - acompletion
+
+router_settings:
+  # 成本路由：同一 model_name 下有多 deployment 时，优先选单位 token 价格
+  # 最低的（当前用户可见的每个模型组只有 1 个 deployment，行为不变；
+  # 内部验证组 yx-text-auto 有 2 个，见 model_list）。
+  routing_strategy: cost-based-routing
+  # 主渠道故障 → 备用渠道（同一 model 的 -backup 别名）。用户请求的模型名
+  # 不变，失败切换对调用方透明。图片同样配置：主渠道 4xx/5xx/超时即切备用。
+  fallbacks: [
+    { "MiniMax-M3.1-Flash": ["MiniMax-M3.1-Flash-backup"] },
+    { "MiniMax-M3": ["MiniMax-M3-backup"] },
+    { "MiniMax-M2.7": ["MiniMax-M2.7-backup"] },
+    { "MiniMax-M2.7-highspeed": ["MiniMax-M2.7-highspeed-backup"] },
+    { "gpt-image-2.6-flare": ["gpt-image-2.6-flare-backup"] },
+    { "gpt-image-2.6-sunburst": ["gpt-image-2.6-sunburst-backup"] },
+  ]
+  # 一次失败就切，不在坏渠道上反复试；冷却 30 秒后重新探测主渠道。
+  allowed_fails: 1
+  cooldown_time: 30

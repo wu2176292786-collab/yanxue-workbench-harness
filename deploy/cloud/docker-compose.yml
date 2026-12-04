@@ -100,6 +100,9 @@ services:
       YX_TEXT_MODEL_IDS: MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
       YX_IMAGE_MODEL_IDS: gpt-image-2.6-flare,gpt-image-2.6-sunburst
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
+      # 响应缓存：复用同一 Redis 的 db 1（db 0 是生图配额），密钥不进配置。
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
       PYTHONPATH: /app/hooks
     ports:
       - "127.0.0.1:9511:4000"
@@ -113,6 +116,8 @@ services:
         condition: service_healthy
       mock-upstream:
         condition: service_started
+      redis:
+        condition: service_healthy
 
   # ── 生图张数配额存储 ─────────────────────────────────────────────────────
   redis:
@@ -250,6 +255,9 @@ services:
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
       YX_REDIS_URL: redis://redis:6379/0
       YX_LITELLM_DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm
+      # LiteLLM 原生 Dashboard 入口（Caddy 反向代理到 litellm:4000，前置
+      # 管理员会话校验）；用量页渲染「打开模型网关 Dashboard」按钮。
+      YX_LITELLM_UI_URL: ${YX_LITELLM_UI_URL:-https://litellm.i.anxinban.art:9500}
     # 不再直接对外：Caddy 在 9500 终止 TLS 后回源到这里（egress-net 内部可达）
     expose:
       - "8080"
