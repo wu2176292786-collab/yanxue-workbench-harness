@@ -18,6 +18,8 @@
 #   第二层：本表只处理租户网桥上的二层转发：
 #           - 实例 ↔ 网关上/研学后端：双向放行；
 #           - Spawner → 实例 3180 及其回包：放行（反向代理必需）；
+#           - 实例 → Spawner 8080 及其回包：放行（启动时拉取平台模型/插件目录，
+#             只认分发令牌；2026-12-04 全局模型/插件管理台上线时新增）；
 #           - 实例 ↔ 实例：拒绝；
 #           - 其余二层 IPv4（含 169.254.0.0/16 元数据地址）：拒绝。
 #
@@ -51,6 +53,11 @@ table bridge yx_tenant {
     # Spawner → 实例 3180，以及实例返回给 Spawner 的 3180 回包。
     ether type ip ip saddr $SPAWNER_IP tcp dport 3180 accept
     ether type ip ip daddr $SPAWNER_IP tcp sport 3180 accept
+
+    # 实例 → Spawner 8080：启动时拉取平台配置目录与插件包（Bearer 分发令牌）。
+    # 只放行分发端口；管理端仍要求管理员会话，实例拿不到管理能力。
+    ether type ip ip daddr $SPAWNER_IP tcp dport 8080 accept
+    ether type ip ip saddr $SPAWNER_IP tcp sport 8080 accept
 
     # 其余二层流量（实例互访、公网、宿主机、未知容器）一律拒绝。
     drop
