@@ -197,3 +197,87 @@ burst 与 4×151k 重叠预扣实测零误伤。详细依据见 deploy/cloud/REA
    已按「重建前先看实况、只重建 litellm 容器」串行执行；spawner/caddy/实例未受影响。
 6. 验证用临时管理员会话已从 DB 删除；ego 浏览器里清理了 `yx_session` Cookie，
    该浏览器中的测试账号需要重新登录一次（服务端会话未吊销）。
+
+## 全局模型 / 插件管理台（2026-12-04）
+
+老板在管理台加模型、上传插件，所有用户实例（存量 + 新开）自动获得；
+普通用户没有任何自行配置模型/插件的入口。commit `64e5816` 起，
+后续修复 `1f38286`、`2297b5c`、`a24edfb`、`75bc506`。
+
+### 老板操作路径
+
+1. 登录 `https://app.anxinban.art:9500`（admin 账号）→ 顶栏「模型」/「插件」。
+2. 模型：填模型名（用户看到的名字）、类型（文本/生图）、上游模型名、渠道
+   baseURL、渠道密钥、单价 →「添加并发布」。密钥只写服务器
+   `/etc/yx/agent-config/keys/` 下 0400 文件，不进数据库明文、不进浏览器。
+3. 插件：上传 `npm pack` 生成的 .tgz（包内 package.json 需带 `dsh.bundle`）→
+   「上传并发布」。同名插件需先删旧版。
+4. 发布动作：写 LiteLLM `/model/new`（不重启网关）→ 物化目录 → 滚动重建
+   在线实例 → 同步存量虚拟密钥白名单。任何一步失败都会在页面上报错并提供
+   「重新发布配置」。
+
+### 分发管道
+
+```
+管理台 ──写──> PostgreSQL(platform_models / platform_plugins / config_revision)
+                     │ PlatformService.materialize()
+                     ▼
+        /etc/yx/agent-config/catalog.json（不含密钥）
+                     │ 内网 http://172.32.40.2:8080，Bearer 分发令牌
+                     ▼
+   实例 entrypoint 启动时拉取 ──> dsh --patch models.patch.yml
+                              └─> 解包插件到 /data/dsh-home/platform/plugins
+```
+
+- 存量实例：发布时按用户加锁「停 → 启」，数据卷保留；新实例开箱即用。
+- 预热池实例不参与滚动刷新，部署后需销毁重建一次（见下）。
+- 白名单读取：litellm 守卫与 gateway-front 都按 mtime 缓存读 catalog，
+  加/删模型无需重启这两个服务。
+- 插件一期只做「分发 + 启用」；插件运行期依赖需镜像内共享
+  `/opt/harness/plugins/node_modules` 已有，否则需要把依赖打进插件包。
+
+### 本次云上落地与实测证据
+
+| 项 | 结果 |
+|---|---|
+| 迁移 | `004_platform_config.sql` applied；catalog r1 = 6 内置模型 / 0 插件 |
+| 管理台加模型 | 加 `yx-test-echo`（上游 MiniMax-M3.1-Flash，¥1/¥4 每百万 token）→ catalog r2 含该模型；LiteLLM `/model/info` 可见；存量密钥 3 把同步 |
+| 实例内可选 | 非 admin 新账号实例 `inst_d250…`（14.1s 就绪）内 `/data/dsh-home/platform/models.patch.yml` 含 `yx-test-echo`；`dsh study-lite --patch … --dump-config` 的 llm-pi-ai 模型列表含该项（下拉框数据源） |
+| 真实调用 | 实例内用用户虚拟密钥调网关 `model=yx-test-echo` → HTTP 200，usage 203+8 tokens；LiteLLM SpendLogs `openai/MiniMax-M3.1-Flash` spend **$0.0000327（≈¥0.0000045）** |
+| 管理台上传插件 | `dsh-platform-hello@0.1.0` → catalog r3；在线实例滚动重建后插件文件、profile dependency/bundles、node_modules 软链齐全；`GET /platform/hello` → 200 `{"ok":true,"plugin":"dsh-platform-hello","version":"0.1.0"}` |
+| 删除传播 | 删模型+插件 → catalog r5 只剩 6 内置模型、0 插件；LiteLLM 模型已删；实例重启后读到 r5 |
+| 权限边界 | 非 admin：`/admin`、`/admin/models`、`/admin/plugins`、`/admin/instances` 全 403，POST 加模型 403；`/internal/instance-config` 无 token / 错 token 均 404；实例内 `plugin-manager`、`ui-plugin-manager`、`plugin-inventory`、`cordis-host-runner` 均 disabled |
+| 预热池 | 旧镜像预热实例销毁后自动补建 `inst_d1c9…`（新镜像），启动日志显示拉取 catalog 200 |
+
+测试账号/模型/插件均已删除，最终库只剩 owner admin + 1 个普通测试账号。
+
+### 本次踩到并修掉的三个坑（都已进代码）
+
+1. **固定 IP 冲突**：`compose run` 迁移容器与运行中的 spawner 同时要占
+   tenant-net `172.32.40.2` → `Address already in use`。迁移前先停 spawner，
+   跑完再 `up -d`。（`2297b5c`）
+2. **catalog 目录权限**：`/etc/yx/agent-config` 原为 0750 root:root，
+   gateway-front（uid 1000）与 litellm（uid 65532）读不到 catalog，
+   表现为「管理台加了模型，调用仍 403 model_not_allowed」。父目录改 0755，
+   keys/plugins 保持 0700。（`75bc506`）
+3. **虚拟密钥轮换顺序**：LiteLLM 要求 key_alias 全局唯一，旧钥未删时
+   `/key/generate` 直接 400（`Key with alias … already exists`），导致
+   spawner 重启后首次启动实例、发布模型触发的滚动刷新全部失败。改为先删
+   旧钥再签新钥；删除失败则让本次启动失败并重试。（`a24edfb`）
+
+另外 nftables 白名单补了「实例 → Spawner 8080」双向放行（原先只放行
+Spawner → 实例 3180），否则实例拉 catalog 超时并静默回退内置模型。
+
+### 遗留（如实）
+
+1. 首次发布（修复前）滚动刷新失败，owner 的旧实例停在 `stopped`；下次登录
+   访问会自动按新镜像启动，用户数据卷未动。
+2. 发布是同步动作：滚动重建 1 个实例约 4s，实例多时管理台请求会变长；
+   目前只有「重新发布配置」作为失败重试入口。
+3. 插件运行期依赖目前只共享镜像内已有的 `@deepseek-ai/dsh-tools`、
+   `dsh-llm`；更复杂的插件需要把依赖打进 tarball。
+4. 分发令牌（`YX_PLATFORM_CONFIG_TOKEN`）只支持手动轮换：改 `.env` 后需
+   重建 spawner 并重启全部实例。
+5. 预热池不会随发布自动换镜像；改了实例镜像后要销毁一次预热实例让池子补齐。
+6. 宿主机还有 2 个历史预热卷（`yx-prewarm-inst_0d48…`、`…9955…`）未清理，
+   属早期销毁实例的残留，不影响运行。
