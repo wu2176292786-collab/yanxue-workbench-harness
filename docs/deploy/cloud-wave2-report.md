@@ -117,11 +117,13 @@ caddy ~20MB，pg×2+redis+mock 合计 ~150MB）；实例每个 175-200MB，
 
 ## 五、遗留事项（如实清单）
 
-1. **冒烟测试用户清理**：admin API 删除 19 个用户时全部 303 但为
-   error=service_unavailable 重定向——根因即「产品发现 2」。修复已提交
-   并重建 spawner（见 git log）；修复后重删待执行（本报告完成时正在
-   重建，随后补记）。残留：~19 用户、6 个孤儿 tenant 卷、~10 个孤儿
-   yx-user 虚拟密钥。
+1. ~~冒烟测试用户清理~~ **已完成**（2025-12-04 收尾）：吊销幂等修复
+   随新镜像部署后，20 个测试用户经 admin API 正式删除路径全部清除
+   （销毁实例→删卷→吊销密钥→删用户+审计），孤儿 tenant 卷手动复核后
+   移除。最终态：仅保留产品 owner's admin 账号（wuliang）+ 1 个预热
+   实例，零测试用户/零孤儿卷/零孤儿虚拟密钥。实操备忘：smokealpha
+   临时提 admin → 重置密码哈希 → admin API 逐删 → 降回 user → 自助
+   删除（/account/delete 禁止删 admin，设计如此）。
 2. **证书续期 cron**：README 给了 cron 行，未实际安装（建议运营确认后装）。
 3. **实例 URL 分发**：无 UI 入口（产品发现 3），内测靠人工。
 4. **SNI 拦截风险**：观察性事实，备案前无法根除。
@@ -131,6 +133,8 @@ caddy ~20MB，pg×2+redis+mock 合计 ~150MB）；实例每个 175-200MB，
 6. **staging 证书闹剧**：`./issue-cert.sh --staging` 实测签出了生产证书
    （acme.sh `--server letsencrypt` 覆盖 `--staging`）——因祸得福，
    但脚本参数语义不准确，已在使用时注意；如需严格 staging 去掉 --server。
+7. **smoke.sh 自污染**：每次全量跑会创建 2 个 smk 用户+实例。本次已
+   清理；日常维护按 README 三.3 的清理路径处理。
 
 ## 六、交付物清单
 
