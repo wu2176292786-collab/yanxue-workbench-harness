@@ -13,6 +13,15 @@ const serverRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SERVER_ROOT = serverRoot;
 export const DATA_DIR = process.env.YX_DATA_DIR || join(serverRoot, 'data');
 export const FILES_DIR = join(DATA_DIR, 'files');
+/**
+ * 平台级模板参考图目录（只读共享层，见 docs/deploy/platform-templates.md）。
+ *
+ * - 本机/测试：默认取仓库根 `template-refs/`（serverRoot 是 study-mock/server）。
+ * - 云上后端容器：由 compose 把仓库根 template-refs/ 只读挂到 /opt/template-refs。
+ * 目录里的 44 张图属于平台内容，不属于任何租户；实例通过内网研学后端读取。
+ */
+export const TEMPLATE_REFS_DIR =
+  process.env.YX_TEMPLATE_REFS_DIR || join(serverRoot, '..', '..', 'template-refs');
 export const MIGRATIONS_DIR = join(serverRoot, 'migrations');
 
 export interface LocalConfig {

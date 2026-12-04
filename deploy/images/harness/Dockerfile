@@ -125,6 +125,10 @@ RUN python3 -m venv /opt/harness/.tools/office-venv \
 COPY --from=export /src/runtime /opt/harness/runtime
 COPY --from=export /export/plugins /opt/harness/plugins
 COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/study-lite
+# 平台级模板参考图（44 张，只读）：插件静态路由优先读 /opt/harness/template-refs。
+# 云上共享后端也通过 /api/template-refs/* 提供同一份内容（便于不重建镜像地更新）；
+# 镜像内副本保证实例与后端短暂断连时模板卡片仍能渲染。
+COPY template-refs /opt/harness/template-refs
 COPY deploy/images/harness/entrypoint.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
 
 # 非 root 运行用户；/data 是唯一可写目录（命名卷首次挂载会继承此处的属主）。

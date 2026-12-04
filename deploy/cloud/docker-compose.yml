@@ -172,8 +172,11 @@ services:
       TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
       TENANT_TOKEN_ISSUER: yanxue-spawner
       TENANT_TOKEN_AUDIENCE: yanxue-study-backend
+      # 平台级模板参考图（44 张）只读挂载；实例经内网 GET /api/template-refs/* 读取。
+      YX_TEMPLATE_REFS_DIR: /opt/template-refs
     volumes:
       - study-data:/data
+      - ../../template-refs:/opt/template-refs:ro
     networks:
       tenant-net:
         ipv4_address: 172.32.40.11

@@ -222,7 +222,20 @@ test('B-7/B-8 模板：种子公开，用户模板按租户隔离', async () => 
   await withApp(async (app) => {
     const seeds = await app.inject({ method: 'GET', url: '/api/templates?origin=seed', headers: bearer(TENANT_A) });
     assert.equal(seeds.statusCode, 200);
-    assert.ok(seeds.json().total > 0, '种子模板对所有租户公开');
+    assert.equal(seeds.json().total, 13, '13 个官方模板对所有租户公开');
+    const seedsB = await app.inject({ method: 'GET', url: '/api/templates?origin=seed', headers: bearer(TENANT_B) });
+    assert.equal(seedsB.json().total, 13, '另一个租户看到同一份官方模板');
+
+    // 平台参考图同样是全局只读资源；租户模式下必须携带实例 JWT。
+    const refsAnon = await app.inject({ method: 'GET', url: '/api/template-refs/manifest' });
+    assert.equal(refsAnon.statusCode, 401);
+    const refs = await app.inject({
+      method: 'GET',
+      url: '/api/template-refs/manifest',
+      headers: bearer(TENANT_B),
+    });
+    assert.equal(refs.statusCode, 200);
+    assert.ok(refs.json().total >= 13, '平台参考图清单对租户可见');
 
     const created = await app.inject({
       method: 'POST',

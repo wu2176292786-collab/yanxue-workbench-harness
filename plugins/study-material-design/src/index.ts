@@ -456,9 +456,13 @@ export function apply(ctx: Context, config: Config): void {
     handler: async (req: IncomingMessage, res: ServerResponse) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
       try {
-        // 模板中心灵感参考图（P14）：直接读仓库根目录 template-refs/，不经过数据后端。
+        // 模板中心灵感参考图（P14 + 平台共享层）：
+        // 本地开发优先读仓库根 template-refs/；用户实例镜像不携带这些图，
+        // 回落到共享研学后端的 /api/template-refs/*（内网可达、只读、全租户一致）。
         if (url.pathname.startsWith('/study/template-refs/')) {
-          const rel = decodeURIComponent(url.pathname.slice('/study/template-refs/'.length))
+          const encodedRel = url.pathname.slice('/study/template-refs/'.length)
+          let rel = ''
+          try { rel = decodeURIComponent(encodedRel) } catch { rel = '' }
           const roots = [join(here, '..', '..', '..', 'template-refs'), join(process.cwd(), 'template-refs')]
           const root = roots.find((dir) => existsSync(dir))
           const mediaTypes: Record<string, string> = {
@@ -466,12 +470,27 @@ export function apply(ctx: Context, config: Config): void {
           }
           const ext = rel.includes('.') ? rel.slice(rel.lastIndexOf('.')).toLowerCase() : ''
           const file = root ? resolve(root, rel) : ''
-          if (!root || !file.startsWith(resolve(root) + sep) || !mediaTypes[ext] || !existsSync(file) || !statSync(file).isFile()) {
-            json(res, 404, { error: 'not_found', message: '参考图不存在' })
+          if (root && file.startsWith(resolve(root) + sep) && mediaTypes[ext] && existsSync(file) && statSync(file).isFile()) {
+            res.writeHead(200, { 'content-type': mediaTypes[ext], 'cache-control': 'public, max-age=86400' })
+            res.end(readFileSync(file))
             return
           }
-          res.writeHead(200, { 'content-type': mediaTypes[ext], 'cache-control': 'public, max-age=86400' })
-          res.end(readFileSync(file))
+          const upstream = await fetch(new URL(`/api/template-refs/${encodedRel}`, config.studyApiBase), {
+            headers: authHeaders(req, tenantToken),
+          }).catch(() => null)
+          if (!upstream || !upstream.ok) {
+            const status = upstream?.status === 404 ? 404 : 502
+            json(res, status, {
+              error: status === 404 ? 'not_found' : 'template_ref_upstream_unavailable',
+              message: status === 404 ? '参考图不存在' : '平台参考图通道暂时不可用',
+            })
+            return
+          }
+          res.writeHead(200, {
+            'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream',
+            'cache-control': 'public, max-age=86400',
+          })
+          res.end(Buffer.from(await upstream.arrayBuffer()))
           return
         }
         if (url.pathname.startsWith('/study/files/api/files/')) {

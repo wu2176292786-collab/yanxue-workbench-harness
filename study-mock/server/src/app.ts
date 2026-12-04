@@ -16,7 +16,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
-import { config, FILES_DIR, cosConfigured } from './config.ts';
+import { config, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
 import { HttpError } from './errors.ts';
 import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
 import type { StorageDriver, CosStorageDriver } from './storage/index.ts';
@@ -49,6 +49,7 @@ import { extractPdfText } from './extract/pdf.ts';
 import { parsePlanText, suggestMaterials, fallbackSuggest, textLlmConfigured, TextLlmError } from './plans/parse.ts';
 import { buildWorkspaceOverview } from './workspace/overview.ts';
 import { registerTemplateRoutes } from './templates/routes.ts';
+import { registerTemplateRefRoutes } from './templates/refs.ts';
 import type { TemplateStore } from './templates/store.ts';
 import { registerAssetRoutes } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
@@ -950,6 +951,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     scopeToUser,
     tenantIdOf,
   });
+  // 平台级参考图：所有租户共享的只读内容，由内网研学后端统一提供。
+  registerTemplateRefRoutes(app, TEMPLATE_REFS_DIR);
   registerAssetRoutes(app, {
     assetStore: deps.assetStore,
     workspaceStore: deps.workspaceStore,

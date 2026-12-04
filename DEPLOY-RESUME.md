@@ -51,6 +51,22 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
 （`docker build -f deploy/images/harness/Dockerfile -t yx-harness:cloud-amd64 .`，amd64 约 7 分钟，
 多数层有缓存时更快）。compose 栈不含它，光跑 deploy.sh 不会重建（除非 BUILD_HARNESS=1）。
 
+## 平台级模板共享层（2026-12-04）
+
+模板中心的 **13 个官方模板 + 44 张参考图** 已改为平台级全局只读共享层，所有租户可见；
+用户自建模板仍按 `tenant_id` 租户私有（M5 隔离不破）。设计、迁移清单、部署与验收见
+`docs/deploy/platform-templates.md`。
+
+- 模板层：沿用 `origin='seed'` + `tenant_id=NULL`（不建新表、不复制数据），启动幂等 upsert。
+- 参考图层：44 图权威副本由共享研学后端 `GET /api/template-refs/*` 提供；compose 把仓库根
+  `template-refs/` 只读挂到 `study-backend:/opt/template-refs`。实例镜像同时内置只读副本
+  `/opt/harness/template-refs`，插件本地优先、缺失时回落内网后端（实例 → 172.32.40.11:8896
+  是既有白名单）。
+- 部署影响：重建 `yx-cloud-study-backend-1` + 实例镜像 `yx-harness:0.1.0`（BUILD_HARNESS=1）；
+  不碰 caddy/spawner/宿主机既有生产；存量实例可通过 `docker cp template-refs /data/workspace/`
+  即时生效，新实例直接带图。
+- 云上副本必须包含 `template-refs/`（旧副本曾漏同步）。
+
 ## 云端现状
 
 - 云服务器 211.159.186.39；仓库副本 `/root/yx-workbench-cloud/`（rsync 自本机 harness-poc）

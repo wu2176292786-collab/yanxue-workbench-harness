@@ -138,7 +138,7 @@
 
 ## 3. 模板中心（生成配方，不建任务）
 
-模板 = **物料 + 主题/风格 + 构图要求 + 文案槽位**。它是提示词配方，不是生产线。种子模板 12 个，`origin:"seed"` 只读；用户模板 `origin:"user"` 按 `userId` 隔离。
+模板 = **物料 + 主题/风格 + 构图要求 + 文案槽位**。它是提示词配方，不是生产线。官方模板 13 个，`origin:"seed"`、`tenantId:null`，是**平台级全局只读共享层**，所有租户可见；用户模板 `origin:"user"` 按 `tenant_id`（租户模式）或 `userId`（单机模式）隔离。设计说明见 `docs/deploy/platform-templates.md`。
 
 常量：`textSlots` ≤6 个，`key` 为小写 snake_case，`maxChars` 1..200；`compositionNotes` ≤600；`title` ≤60。
 
@@ -213,7 +213,18 @@ Body：
 
 ### `DELETE /api/templates/:id`
 
-种子模板 403 `seed_template_readonly`；成功 204。
+官方模板 403 `seed_template_readonly`；成功 204。
+
+### 平台参考图（共享只读）
+
+44 张灵感参考图属于平台内容，由共享研学后端统一提供，实例经内网读取，不依赖实例镜像内文件：
+
+| 端点 | 说明 |
+|---|---|
+| `GET /api/template-refs/manifest` | 200 `{ version:1, total, materials: { <materialId>: [文件名…] } }`；目录未同步时返回空清单而不是 500。 |
+| `GET /api/template-refs/:material/:file` | 200 图片字节（`image/jpeg`/`png`/`webp`），`cache-control: public, max-age=86400`，`x-platform-asset: template-refs`；非法扩展名/路径穿越/不存在 404 `template_ref_not_found`。 |
+
+租户 `required` 模式下这两个端点与其他后端端点一样要求实例 JWT；内容不做 `tenant_id` 过滤，所有租户一致。
 
 ---
 
