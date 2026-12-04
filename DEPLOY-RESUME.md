@@ -15,6 +15,7 @@
 | M5 租户隔离 | ✅ 5.1/5.2 | 38 端点覆盖表；108 测试 0 fail；双模式兼容（m5-tenant-report） |
 | 云端上线 | ✅ | app.anxinban.art:9500（Caddy TLS 真证书）+ i-\*.i.anxinban.art 实例域 |
 | 运营控制台 v1 | ✅ | commit a4b6405 + bca7bc0 + 34b0132；云上全功能实测通过 |
+| 薄积分层 v1 | ✅ 已部署 | migration 005 + spawner/gateway-front 重建；文本/生图记账云端实测 |
 
 ## 运营控制台 v1（2026-12-04 上线）
 
@@ -285,15 +286,33 @@ Spawner → 实例 3180），否则实例拉 catalog 超时并静默回退内置
 
 # 薄积分层 v1（2026-12-04）
 
-## 状态：已实现并合并 main，等待部署窗口
+## 状态：已部署云上并通过端到端记账实测（2026-12-04 15:13 UTC）
 
 设计与运维细节见 **`docs/deploy/credits-v1.md`**；价格口径见 `deploy/gateway/PRICING.md`。
 
 - 代码：rebase 到 main@64e5816 之上，migration 为 `005_credits.sql`（管理台保留
   `004_platform_config.sql`，编号不再冲突）。
-- 测试：spawner 131 tests / 129 pass / 0 fail / 2 skipped（真实 PG 隔离库
-  `yx_credits_test`）；gateway-front 34/34；image-quota 14/14；两端 `tsc --noEmit` 通过。
+- 测试：spawner 133 tests / 131 pass / 0 fail / 2 skipped（真实 PG 隔离库
+  `yx_credits_test`）；gateway-front 34/34；image-quota 14/14；各服务 `tsc --noEmit` 通过。
 - 攻击面实测：并发超花、幂等键重放、兑换码并发抢兑、负数余额、账本 UPDATE/DELETE
   六类用例全部通过（见 `credits-attack.test.mjs`）。
-- 云上部署**尚未执行**：管理台 worker 正在独占部署窗口，等主控放行后只重建
-  `spawner` + `gateway-front` 并执行 005 迁移，不碰 litellm/caddy 及其余容器。
+- 部署：只重建 `spawner` + `gateway-front`（`--no-deps`），未重启 litellm/caddy/
+  study-backend；`schema_migrations` 止于 `005_credits.sql`；spawner 启动日志
+  `credits=on schema=005_credits.sql`，两个容器 `RestartCount=0`。
+- 端到端实测（真实付费，最小量）：
+  - 生图 2 张 → 账本 2 行 `image_count`，各 10 积分 / 成本 ¥0.0589，
+    幂等键 `image:<stream_id>`；Stream 游标推进到 `1796397347319-0`。
+  - 文本 1 笔（203 输入 + 1 输出 token）→ `text_token` 0.002484 积分 /
+    成本 ¥0.000207；另回填 27 笔部署前历史 SpendLogs（2.5306 积分 / ¥0.2109）。
+  - 游标 `litellm_text=2026-12-04 15:15:30.511`、`image_stream=1796397347319-0`、
+    `litellm_budget_reset=2026-12-04`。
+  - 对账：两个钱包 `balance_credits = Σ流水 = 0`，`free_remaining` 与应发-已用
+    完全一致（47.469356 / 29.997516），无欠费。
+  - `/admin/credits` 未登录返回 `303 → /login`（路由存在且按管理员鉴权）。
+- 本次新增真实花费：生图 2 张 ≈ **$0.0164**（¥0.1178）+ 文本 ≈ **$0.00003**
+  （¥0.000207）；历史回填部分为部署前已发生的 $0.0293，不是本次新增支出。
+- 云端修掉两个生产 bug（均已补回归测试）：
+  1. Redis `XRANGE` 开区间语法写成 `(-` / `(id)` 均非法，正确是 `(id`（无右括号）；
+  2. 文本游标窗口锚在 `cursor - 1 hour`，无新事件时每分钟重扫同一批、游标永不前进；
+     改为严格 `startTime > cursor`，并把幂等命中计入 `skipped`。
+- 验证用临时 LiteLLM key 与 `user_key_hashes` 临时行已清理，未在账本留测试假数据。

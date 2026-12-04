@@ -76,6 +76,11 @@ YAML 行级补丁、生图 Stream 解析；`gateway-front/test/credits-sink.test
 
 ## 6. 部署（只重建 spawner + gateway-front）
 
+**2026-12-04 15:13 UTC 已按本清单部署并实测通过**：只重建 `spawner` 与
+`gateway-front`（`--no-deps`），litellm / caddy / study-backend 均未重启
+（uptime 保持）。`schema_migrations` 追加 `005_credits.sql`；spawner 启动日志
+`credits=on schema=005_credits.sql`，`RestartCount=0`。真实链路证据见 §6.2。
+
 > 不要跑 `deploy.sh`：它会重建并重启 litellm/caddy/study-backend，超出本任务的
 > 变更面。以下清单是串行部署窗口内的逐条命令。
 
@@ -84,7 +89,7 @@ YAML 行级补丁、生图 Stream 解析；`gateway-front/test/credits-sink.test
 ssh root@211.159.186.39
 docker ps --format '{{.Names}}\t{{.Status}}' | grep yx-cloud
 docker exec yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
-  -Atc "select version from schema_migrations order by version;"   # 应止于 004_platform_config.sql
+  -Atc "select version from schema_migrations order by version;"   # 部署前止于 004；本次已到 005
 docker image inspect yx-spawner:wave2 --format '{{.Id}}'            # 记下旧镜像 ID（回滚用）
 docker image inspect yx-gateway-front:wave2 --format '{{.Id}}'
 ps aux | grep -E 'docker (build|compose)|rsync' | grep -v grep      # 必须为空，确认窗口独占
@@ -138,7 +143,30 @@ repeat  applied: 0          (skipped 001–005)
 ```
 
 即：重复部署/重复执行 `migrate-cli.ts` 不会重复建表；005 中途失败会整体回滚且
-不写版本号，下次重跑从干净状态开始。
+不写版本号，下次重跑从干净状态开始。云上同样验证：首次 `applied 005`，重复执行
+`applied 0`。
+
+### 6.2 部署后端到端实测（2026-12-04）
+
+| 环节 | 证据 |
+|---|---|
+| 文本记账 | 真实请求 203 输入 + 1 输出 token → 账本 `text_token` 0.002484 积分 / 成本 ¥0.000207 / 幂等键 `litellm:07620c11…` |
+| 历史回填 | 部署前 27 笔 SpendLogs 一次补齐（2.5306 积分 / ¥0.2109），未重复计费 |
+| 生图记账 | 2 张 → 2 行 `image_count`，各 10 积分 / ¥0.0589，幂等键 `image:1796396714504-0`、`image:1796397347319-0` |
+| 游标 | `litellm_text=2026-12-04 15:15:30.511`、`image_stream=1796397347319-0`、`litellm_budget_reset=2026-12-04` |
+| 对账 | 两个钱包 `balance_credits = Σ流水 = 0`；`free_remaining` 与「应发 − 已用」一致（47.469356 / 29.997516），无欠费 |
+| 管理台 | 未登录 `GET /admin/credits` → `303 /login`（路由存在、鉴权生效） |
+
+实测中修掉两个只在云端暴露的 bug，均已补回归测试：
+
+1. **Redis `XRANGE` 开区间**：`(-` 与 `(id)` 都是非法 stream id，正确写法是
+   `(id`（左括号开头、无右括号）。首轮仍用 `-`。
+2. **文本游标冻结**：原窗口是 `startTime > cursor - 1 hour`，没有新事件时同一批
+   记录每分钟被重扫、游标永不前进；改为严格 `startTime > cursor`，幂等命中计入
+   `skipped`。
+
+本次新增真实花费：生图 2 张 ≈ $0.0164 + 文本 ≈ $0.00003；历史回填的 $0.0293
+是部署前已发生的上游消费，不是本次新增。
 
 ## 7. 已知边界
 
