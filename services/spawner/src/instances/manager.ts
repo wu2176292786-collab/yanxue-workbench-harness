@@ -43,7 +43,7 @@ import {
   establishPageSession,
   waitForReady,
 } from "./health.ts";
-import type { IssuedVirtualKey, VirtualKeyIssuer } from "./key-issuer.ts";
+import { keyPlaintextHash, type IssuedVirtualKey, type VirtualKeyIssuer } from "./key-issuer.ts";
 
 export interface InstanceUser {
   userId: string;
@@ -551,6 +551,23 @@ export class InstanceManager {
     return this.ensureInstance(user);
   }
 
+  /** 运营控制台 v1：容器实时资源占用；运行时不支持或容器不在运行返回 null。 */
+  async containerStats(containerId: string): Promise<{ memoryBytes: number | null; cpuPercent: number | null } | null> {
+    if (!this.runtime.stats) return null;
+    return this.runtime.stats(containerId).catch(() => null);
+  }
+
+  /**
+   * 运营控制台 v1：销毁一个预热实例（管理员强制回收）。
+   * 预热实例不属于任何租户，没有可保留的数据卷；销毁后预热池自动补齐。
+   */
+  async destroyPrewarmInstance(instanceId: string): Promise<boolean> {
+    const row = await this.repo.findById(instanceId);
+    if (!row || row.user_id !== null || row.status === "destroyed") return false;
+    await this.disposePrewarmRow(instanceId);
+    return true;
+  }
+
   /** 记录最近活跃（30 秒节流，避免每个静态资源都写库）。 */
   touch(instanceId: string): void {
     const now = Date.now();
@@ -767,6 +784,15 @@ export class InstanceManager {
     if (row.gateway_key_id !== issued.keyId) {
       await this.repo.setGatewayKeyId(row.id, issued.keyId);
     }
+    // 运营控制台 v1：记录明文指纹与用户的归属，后台按它聚合生图 Redis 计数。
+    // 指纹不可逆推明文；写失败不阻塞实例启动（只影响面板生图列的归属完整性）。
+    await this.pool.query(
+      `INSERT INTO user_key_hashes (key_hash, user_id, key_id) VALUES ($1, $2, $3)
+       ON CONFLICT (key_hash) DO NOTHING`,
+      [keyPlaintextHash(issued.key), userId, issued.keyId],
+    ).catch((error) => {
+      this.logger(`记录密钥指纹失败（不影响启动）：${safeErrorText(error)}`);
+    });
     return issued;
   }
 

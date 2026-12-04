@@ -36,6 +36,12 @@ export interface ContainerInfo {
   labels: Record<string, string>;
 }
 
+export interface ContainerStats {
+  /** 容器当前内存占用（字节）；只统计正在运行的容器。 */
+  memoryBytes: number | null;
+  cpuPercent: number | null;
+}
+
 export interface ContainerRuntime {
   ensureVolume(name: string): Promise<void>;
   removeVolume(name: string): Promise<void>;
@@ -52,6 +58,8 @@ export interface ContainerRuntime {
   listManaged(): Promise<ContainerInfo[]>;
   /** 可选：启动时检查 Docker 可用性。 */
   ping?(): Promise<void>;
+  /** 可选：容器实时资源占用（运营控制台实例监控）。不支持时缺省返回 null。 */
+  stats?(containerId: string): Promise<ContainerStats | null>;
 }
 
 /** 实例内 token 文件路径（D3：entrypoint 写 secret 文件）。 */

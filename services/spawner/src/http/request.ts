@@ -121,3 +121,11 @@ export function applySecurityHeaders(headers: Record<string, string>, config: Pi
 /** HTML 页面专用 CSP：不允许任何脚本，样式只允许内联（页面无 JS）。 */
 export const HTML_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/**
+ * 账号页专用 CSP（运营控制台 v1）：工作台冷启动需要等待/加载态，
+ * 页面内联一小段脚本轮询同源实例 API。只允许内联脚本与同源连接——
+ * 无外部源、无 eval；其余页面仍然是无脚本 CSP。
+ */
+export const ACCOUNT_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";

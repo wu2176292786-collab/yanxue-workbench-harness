@@ -83,11 +83,22 @@ export interface InstanceConfig {
   tenantTokenAudience: string;
 }
 
+/** 运营控制台 v1：用量统计的数据源（admin 用量面板）。 */
+export interface UsageConfig {
+  /** 生图张数计数的 Redis；空串表示未配置（面板生图列显示不可用）。 */
+  redisUrl: string;
+  /** image-quota 的 key 前缀，与网关一致（默认 yx:imgq）。 */
+  redisPrefix: string;
+  /** LiteLLM 用量库的只读连接串；空串表示未配置（面板文本列显示不可用）。 */
+  litellmDatabaseUrl: string;
+}
+
 export interface SpawnerConfig {
   env: AppEnv;
   port: number;
   /** PostgreSQL 连接串（含密码），只允许来自环境变量/secret。 */
   databaseUrl: string;
+  usage: UsageConfig;
   /** 对外公开基址，例如 https://spawner.example.com；无尾部斜杠。 */
   publicBaseUrl: string;
   /** 会话 Cookie 的 HMAC/摘要密钥；>= 32 字符，不入库。 */
@@ -184,16 +195,16 @@ function parsePublicBaseUrl(raw: string, issues: IssueList): string {
   return url.origin;
 }
 
-function parseDatabaseUrl(raw: string, issues: IssueList): string {
+function parseDatabaseUrl(raw: string, issues: IssueList, label = "YX_DATABASE_URL"): string {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    issues.add("YX_DATABASE_URL 不是合法 URL（需形如 postgres://user:pass@host:5432/db）");
+    issues.add(`${label} 不是合法 URL（需形如 postgres://user:pass@host:5432/db）`);
     return "";
   }
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
-    issues.add("YX_DATABASE_URL 必须以 postgres:// 或 postgresql:// 开头");
+    issues.add(`${label} 必须以 postgres:// 或 postgresql:// 开头`);
     return "";
   }
   return raw;
@@ -407,12 +418,33 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     tenantTokenAudience: env.YX_TENANT_TOKEN_AUDIENCE?.trim() || "yanxue-study-backend",
   };
 
+  // 用量数据源都是可选的：mock 网关模式下没有意义，生产在 compose 里注入。
+  // 生产+真实网关模式下必须齐全，否则后台面板永远不可用——启动期暴露，
+  // 不要等到管理员发现面板空白才来查。
+  const redisUrl = env.YX_REDIS_URL?.trim() ?? "";
+  const litellmDatabaseUrl = env.YX_LITELLM_DATABASE_URL?.trim() ?? "";
+  if (appEnv === "production" && gatewayMode === "real") {
+    if (!redisUrl) add("生产真实网关模式缺少 YX_REDIS_URL（生图用量统计需要）");
+    if (!litellmDatabaseUrl) {
+      add("生产真实网关模式缺少 YX_LITELLM_DATABASE_URL（文本用量统计需要）");
+    } else {
+      parseDatabaseUrl(litellmDatabaseUrl, { add }, "YX_LITELLM_DATABASE_URL");
+    }
+  }
+
+  const usage: UsageConfig = {
+    redisUrl,
+    redisPrefix: env.YX_IMAGE_QUOTA_PREFIX?.trim() || "yx:imgq",
+    litellmDatabaseUrl,
+  };
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   return {
     env: appEnv,
     port,
     databaseUrl,
+    usage,
     publicBaseUrl,
     sessionSecret,
     sessionTtlSeconds: sessionTtlHours * 3600,

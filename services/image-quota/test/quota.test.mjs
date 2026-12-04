@@ -289,3 +289,37 @@ test("quota lifecycle logs are redacted (TASK-4.3)", async () => {
   assert.equal(joined.includes("13812345678"), false, "手机号原文不得进日志");
   assert.equal(joined.includes("110101199003071234"), false, "身份证号原文不得进日志");
 });
+
+test("admin console ledger: settle increments the persistent total key exactly once", async (t) => {
+  if (skipReason) { t.skip(skipReason); return; }
+  const userKeyHash = newUser();
+  const q = quota({ limit: 10 });
+  const totalKey = `${prefix}:total:${userKeyHash}`;
+  const readTotal = async () => Number((await redis.command(["GET", totalKey])) ?? 0);
+
+  assert.equal(await readTotal(), 0);
+  const first = await q.reserve({ userKeyHash, idempotencyKey: randomUUID(), count: 2 });
+  assert.equal(first.status, "reserved");
+  const settled = await q.settle({ reservation: first.reservation, actual: 2 });
+  assert.equal(settled.applied, true);
+  assert.equal(await readTotal(), 2, "settle 应按实际张数累计");
+
+  const again = await q.settle({ reservation: first.reservation, actual: 2 });
+  assert.equal(again.applied, false);
+  assert.equal(await readTotal(), 2, "重复 settle 不能二次计数");
+
+  const second = await q.reserve({ userKeyHash, idempotencyKey: randomUUID(), count: 1 });
+  assert.equal(second.status, "reserved");
+  await q.settle({ reservation: second.reservation, actual: 1 });
+  assert.equal(await readTotal(), 3);
+
+  // 失败的请求 release 后不计入累计。
+  const third = await q.reserve({ userKeyHash, idempotencyKey: randomUUID(), count: 1 });
+  assert.equal(third.status, "reserved");
+  await q.release({ reservation: third.reservation });
+  assert.equal(await readTotal(), 3, "release 不影响累计");
+
+  // 永久键不能有 TTL（自然日键有过期时间，累计键必须活下来）。
+  const ttl = await redis.command(["TTL", totalKey]);
+  assert.equal(Number(ttl), -1, "累计键必须无 TTL");
+});

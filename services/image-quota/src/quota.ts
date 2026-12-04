@@ -152,6 +152,11 @@ redis.call('SET', KEYS[1], newUsed)
 local ttl = redis.call('TTL', KEYS[2])
 if ttl > 0 then redis.call('EXPIRE', KEYS[1], ttl) end
 redis.call('HSET', KEYS[2], 'state', 'committed', 'actual', actual)
+-- 运营控制台 v1：永久累计键（无 TTL）。只在状态迁移成功这一刻累加一次，
+-- 与幂等性一致：重复 settle 不会二次计数。管理员后台按指纹聚合这张表。
+if actual > 0 then
+  redis.call('INCRBY', KEYS[3], actual)
+end
 return {1, newUsed, actual}
 `.trim();
 
@@ -281,8 +286,9 @@ export class RedisQuotaStore implements QuotaStore {
     limit: number;
   }): Promise<SettleOutcome> {
     const keys = quotaKeys(input.prefix, input.day, input.userKeyHash, input.idempotencyKey);
+    const totalKey = `${input.prefix}:total:${input.userKeyHash}`;
     const reply = await this.#redis.command([
-      "EVAL", SETTLE_SCRIPT, "2", keys.counter, keys.idem, input.actual,
+      "EVAL", SETTLE_SCRIPT, "3", keys.counter, keys.idem, totalKey, input.actual,
     ]);
     const used = intAt(reply, 1);
     return {

@@ -80,6 +80,8 @@ describe("loadConfig", () => {
       YX_COOKIE_SECURE: "true",
       YX_GATEWAY_MODE: "real",
       YX_INSTANCE_NETWORK: "tenant-net",
+      YX_REDIS_URL: "redis://redis:6379/0",
+      YX_LITELLM_DATABASE_URL: "postgres://litellm@litellm-pg:5432/litellm",
     });
     assert.equal(ok.publicBaseUrl, "https://spawner.example.com");
     assert.equal(ok.cookieSecure, true);

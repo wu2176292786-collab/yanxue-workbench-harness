@@ -173,13 +173,139 @@ export function renderPrivacyPage(): string {
   );
 }
 
-export function renderHomePage(user: SessionUser): string {
+/** 账号页实例区域（运营控制台 v1）：创建/启动/进入工作台。 */
+export interface HomeInstanceView {
+  /** none=从未创建；否则为实例状态。 */
+  status: "none" | string;
+  ready: boolean;
+  /** 实例对外完整 URL（含端口），仅 ready 时有意义。 */
+  url: string | null;
+  host: string | null;
+}
+
+function instancePanel(instance: HomeInstanceView): string {
+  const statusText: Record<string, string> = {
+    none: "尚未创建",
+    ready: "运行中",
+    idle: "运行中",
+    stopped: "已停止（数据保留）",
+    failed: "上次启动未完成",
+    creating: "正在创建",
+    booting: "正在启动",
+    starting: "正在启动",
+    requested: "排队中",
+  };
+  const statusLabel = statusText[instance.status] ?? instance.status;
+  const running = instance.status === "ready" || instance.status === "idle";
+  const inProgress = ["creating", "booting", "starting", "requested"].includes(instance.status);
+
+  const enterButton = running && instance.url
+    ? `<a href="${escapeHtml(instance.url)}" id="enter-workbench"><button type="button" style="width:auto;margin-top:0;padding:11px 26px">进入工作台</button></a>`
+    : "";
+  const startButton = running
+    ? ""
+    : `<button type="button" id="start-instance" style="width:auto;margin-top:0;padding:11px 26px" ${inProgress ? "disabled" : ""}>${instance.status === "none" ? "创建工作台" : "启动工作台"}</button>
+       <form class="inline-form" method="post" action="/instance/ensure" id="start-fallback" style="display:none">
+         <button type="submit" style="width:auto;margin-top:0;padding:11px 26px">${instance.status === "none" ? "创建工作台" : "启动工作台"}</button>
+       </form>`;
+  const waiting = `<p class="lead" id="instance-waiting" style="display:${inProgress ? "block" : "none"};margin-top:14px">
+      <span id="instance-progress-dot">⏳</span> 工作台正在准备，通常需要几秒钟到一分钟，请不要关闭页面……</p>`;
+  const hint = running
+    ? `<p class="lead" style="margin-top:14px">工作台正在运行。一段时间不用会自动休眠，数据不会丢失。</p>`
+    : instance.status === "none"
+      ? `<p class="lead" style="margin-top:14px">你的专属工作台还没创建。点击按钮创建，首次需要几秒钟。</p>`
+      : "";
+
+  return `<div class="card" style="margin-bottom:18px">
+    <h1 style="font-size:18px">我的工作台</h1>
+    <dl class="meta" style="margin-bottom:8px">
+      <dt>状态</dt><dd id="instance-status">${escapeHtml(statusLabel)}</dd>
+      ${instance.host ? `<dt>地址</dt><dd id="instance-host">${escapeHtml(instance.host)}</dd>` : ""}
+    </dl>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      ${enterButton}${startButton}
+    </div>
+    ${waiting}${hint}
+    <p class="lead" id="instance-error" style="display:none;color:#a3301a;margin-top:14px"></p>
+  </div>`;
+}
+
+/** 内联脚本轮询同源实例 API；该页面使用放宽的 ACCOUNT_CSP。 */
+const HOME_SCRIPT = `<script>
+(function () {
+  var startBtn = document.getElementById("start-instance");
+  var fallback = document.getElementById("start-fallback");
+  var waiting = document.getElementById("instance-waiting");
+  var statusEl = document.getElementById("instance-status");
+  var errorEl = document.getElementById("instance-error");
+  var polling = false;
+
+  function showError(text) {
+    if (errorEl) { errorEl.textContent = text; errorEl.style.display = "block"; }
+  }
+  function setBusy() {
+    if (waiting) waiting.style.display = "block";
+    if (startBtn) startBtn.disabled = true;
+  }
+  function refreshSoon() {
+    setTimeout(function () { window.location.reload(); }, 1500);
+  }
+  function poll() {
+    if (polling) return;
+    polling = true;
+    setBusy();
+    var attempts = 0;
+    var timer = setInterval(function () {
+      attempts += 1;
+      fetch("/api/instances/me", { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (body) {
+          var inst = body && body.instance;
+          if (inst && (inst.status === "ready" || inst.status === "idle")) {
+            clearInterval(timer);
+            window.location.reload();
+          } else if (attempts > 60) {
+            clearInterval(timer);
+            showError("等待超时，请刷新页面重试。");
+            polling = false;
+          }
+        })
+        .catch(function () { /* 网络抖动，下一轮重试 */ });
+    }, 2000);
+  }
+
+  if (startBtn) {
+    startBtn.addEventListener("click", function () {
+      showError("");
+      setBusy();
+      fetch("/api/instances/ensure", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error("ensure failed");
+          return res.json();
+        })
+        .then(function () { window.location.reload(); })
+        .catch(function () {
+          showError("启动没有完成，正在继续等待；若长时间没有反应请刷新页面。");
+          poll();
+        });
+    });
+  }
+  var initialStatus = statusEl ? statusEl.textContent : "";
+  if (/排队|创建|启动/.test(initialStatus)) poll();
+})();
+</script>`;
+
+export function renderHomePage(user: SessionUser, instance: HomeInstanceView): string {
   return layout(
     "我的账号",
     `<main class="wide">
-      <div class="card">
+      <div class="card" style="margin-bottom:18px">
         <h1>你好，${escapeHtml(user.displayName || user.username)}</h1>
-        <p class="lead">账号已登录。管理员可在这里进入管理台；如需删除账号与全部数据，请使用下方的删除入口。</p>
         <dl class="meta">
           <dt>用户名</dt><dd>${escapeHtml(user.username)}</dd>
           <dt>租户编号</dt><dd>${escapeHtml(user.tenantId)}</dd>
@@ -193,11 +319,13 @@ export function renderHomePage(user: SessionUser): string {
           <a href="/account/delete" style="font-size:13px;color:var(--muted)">申请删除账号与数据</a>
         </div>
       </div>
+      ${instancePanel(instance)}
       <div class="notice" style="max-width:760px">
         <strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}
         <a href="/privacy">查看完整说明</a>
       </div>
-    </main>`,
+    </main>
+    ${HOME_SCRIPT}`,
   );
 }
 

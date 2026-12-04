@@ -1,12 +1,19 @@
 /**
- * 管理台页面（TASK-3.5）。纯服务端渲染、无脚本；视觉沿用
+ * 管理台页面（TASK-3.5 / 运营控制台 v1）。纯服务端渲染、无脚本；视觉沿用
  * plugins/study-material-design 的 Liquid Glass tokens（玻璃卡片 / 柔和玻璃蓝 /
  * 24px 圆角 / 蓝灰分层投影），不引入前端框架。
+ *
+ * v1 结构：四个板块共用一套导航——
+ *   /admin            用户管理（列表/停用/启用/删除）
+ *   /admin/invites    邀请码（生成/列表/撤销）
+ *   /admin/instances  实例监控（运行中实例/内存/闲置/强制回收）
+ *   /admin/usage      用量面板（每用户当日+累计，全局汇总）
  */
 
 import type { SessionUser } from "../auth/sessions.ts";
-import type { AdminUserView } from "../admin/service.ts";
+import type { AdminInstanceView, AdminInviteView, AdminUserView, UsageTotals } from "../admin/service.ts";
 import type { CreatedInvite } from "../auth/invites.ts";
+import type { UserUsageRow } from "../admin/stats.ts";
 import { escapeHtml } from "./pages.ts";
 
 /** 与 study-material-design `[data-study-shell]` 对齐的关键 token。 */
@@ -35,11 +42,20 @@ const GLASS_CSS = `
     background-attachment:fixed;
   }
   .wrap { max-width:1120px; margin:0 auto; padding:28px 22px 56px; }
-  header.top { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }
+  header.top { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:14px; }
   .brand { display:flex; align-items:baseline; gap:10px; }
   .brand b { font-size:21px; letter-spacing:-.4px; }
   .brand span { color:var(--st-sub); font-size:13px; }
   .who { display:flex; align-items:center; gap:12px; color:var(--st-sub); font-size:13px; }
+  nav.tabs { display:flex; gap:8px; margin:0 0 18px; flex-wrap:wrap; }
+  nav.tabs a {
+    padding:8px 16px; border-radius:999px; font-size:13.5px; font-weight:600; text-decoration:none;
+    color:var(--st-sub); background:rgba(255,255,255,.5); border:1px solid var(--st-glass-border);
+  }
+  nav.tabs a.active {
+    color:var(--st-accent-ink); background:linear-gradient(180deg,#c6daf5 0%,#a8c5ee 52%,#9abcea 100%);
+    border-color:rgba(255,255,255,.62); box-shadow:var(--st-shadow-sm), var(--st-glass-hi);
+  }
   .glass {
     background:var(--st-glass-fill); border:1px solid var(--st-glass-edge); border-radius:24px;
     box-shadow:var(--st-shadow), var(--st-glass-hi), var(--st-glass-lo);
@@ -50,8 +66,10 @@ const GLASS_CSS = `
   h2 { font-size:16px; letter-spacing:-.2px; margin:0 0 12px; }
   .muted { color:var(--st-sub); font-size:13px; }
   .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:18px 0; }
+  .stats.six { grid-template-columns:repeat(3,1fr); }
   .stat { padding:16px 18px; border-radius:20px; }
   .stat b { display:block; font-size:26px; letter-spacing:-.6px; margin-top:4px; }
+  .stat b small { font-size:13px; font-weight:500; color:var(--st-sub); letter-spacing:0; }
   .grid { display:grid; grid-template-columns:340px 1fr; gap:18px; align-items:start; }
   label { display:block; font-size:12.5px; font-weight:600; margin:12px 0 5px; color:#3c3c43; }
   input {
@@ -82,7 +100,7 @@ const GLASS_CSS = `
   .flash.ok { background:var(--st-green-soft); color:var(--st-green); border:1px solid #bfe6cd; }
   .flash.err { background:var(--st-red-soft); color:var(--st-red); border:1px solid #f3c4b8; }
   table { width:100%; border-collapse:separate; border-spacing:0 8px; }
-  th { text-align:left; font-size:12px; font-weight:600; color:var(--st-sub); padding:0 12px 2px; }
+  th { text-align:left; font-size:12px; font-weight:600; color:var(--st-sub); padding:0 12px 2px; white-space:nowrap; }
   td { padding:12px; background:rgba(255,255,255,.62); border-top:1px solid rgba(255,255,255,.8);
        border-bottom:1px solid rgba(31,45,70,.05); font-size:13.5px; vertical-align:middle; }
   tr td:first-child { border-radius:14px 0 0 14px; border-left:1px solid rgba(255,255,255,.8); }
@@ -90,6 +108,7 @@ const GLASS_CSS = `
   .uname { font-weight:600; }
   .sub { display:block; color:var(--st-sub); font-size:12px; margin-top:2px; }
   .t-time { white-space:nowrap; }
+  .num { font-variant-numeric:tabular-nums; white-space:nowrap; }
   .pill { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; }
   .pill.ok { background:var(--st-green-soft); color:var(--st-green); }
   .pill.off { background:#f1f2f5; color:#6e6e73; }
@@ -102,7 +121,8 @@ const GLASS_CSS = `
   a.linkish { display:inline-block; padding:9px 15px; border-radius:12px; text-decoration:none;
     font-size:13.5px; font-weight:600; color:var(--st-text); background:var(--st-glass-fill-soft);
     border:1px solid var(--st-glass-border); box-shadow:var(--st-glass-hi); }
-  @media (max-width:900px) { .grid { grid-template-columns:1fr; } .stats { grid-template-columns:1fr; } }
+  .table-scroll { overflow-x:auto; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } .stats, .stats.six { grid-template-columns:1fr; } }
   @media (max-width:720px) {
     .wrap { padding:18px 14px 40px; }
     table, thead, tbody, tr, td, th { display:block; }
@@ -113,7 +133,18 @@ const GLASS_CSS = `
   }
 `;
 
-function layout(title: string, body: string): string {
+export type AdminTab = "users" | "invites" | "instances" | "usage" | "none";
+
+function layout(title: string, body: string, tab: AdminTab = "none"): string {
+  const tabs: Array<[AdminTab, string, string]> = [
+    ["users", "用户", "/admin"],
+    ["invites", "邀请码", "/admin/invites"],
+    ["instances", "实例", "/admin/instances"],
+    ["usage", "用量", "/admin/usage"],
+  ];
+  const nav = tab === "none" ? "" : `<nav class="tabs">${tabs
+    .map(([key, label, href]) => `<a href="${href}" class="${key === tab ? "active" : ""}">${label}</a>`)
+    .join("")}</nav>`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -133,6 +164,7 @@ function layout(title: string, body: string): string {
       <form class="inline" method="post" action="/logout"><button class="small" type="submit">退出登录</button></form>
     </div>
   </header>
+  ${nav}
   ${body}
 </div>
 </body>
@@ -144,9 +176,40 @@ function fmtTime(value: Date | null): string {
   return value.toISOString().slice(0, 16).replace("T", " ");
 }
 
+function fmtBytes(bytes: number | null): string {
+  if (bytes === null) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(0)} KiB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MiB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+}
+
+function fmtIdle(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "刚刚活跃";
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时 ${minutes % 60} 分`;
+  return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+}
+
+function fmtInt(value: number | null): string {
+  if (value === null) return `<span class="pill warn">不可用</span>`;
+  return `<span class="num">${value.toLocaleString("en-US")}</span>`;
+}
+
+function fmtCny(value: number | null, mock: boolean): string {
+  if (value === null) return `<span class="pill warn">不可用</span>`;
+  const tag = mock ? ` <span class="pill mock">示例</span>` : "";
+  return `<span class="num">¥${value.toFixed(2)}</span>${tag}`;
+}
+
 function usageCell(view: AdminUserView): string {
+  if (view.stats && view.stats.todaySpendCny !== null) {
+    return fmtCny(view.stats.todaySpendCny, view.usage.source === "mock");
+  }
   const usage = view.usage;
-  if (usage.spendCny === null) return `<span class="pill warn">读取失败</span>`;
+  if (usage.spendCny === null) return `<span class="pill warn">不可用</span>`;
   const tag = usage.source === "mock" ? ` <span class="pill mock">示例</span>` : "";
   return `¥${usage.spendCny.toFixed(2)}${tag}`;
 }
@@ -170,7 +233,8 @@ function userRows(users: AdminUserView[]): string {
              <a href="/admin/users/${encodeURIComponent(view.id)}/delete"><button class="small danger" type="button">删除数据</button></a>
            </div>`;
       return `<tr>
-        <td><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "未填写称呼")} · ${escapeHtml(view.id)}</span></td>
+        <td><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "未填写称呼")}</span></td>
+        <td><span class="pill ${isAdmin ? "warn" : "off"}">${isAdmin ? "管理员" : "用户"}</span><span class="sub">${escapeHtml(view.tenantId ?? "—")}</span></td>
         <td><span class="pill ${view.status === "active" ? "ok" : "off"}">${view.status === "active" ? "启用" : "已停用"}</span></td>
         <td>${instanceCell(view)}</td>
         <td>${usageCell(view)}</td>
@@ -183,29 +247,88 @@ function userRows(users: AdminUserView[]): string {
 
 export interface AdminPageOptions {
   users: AdminUserView[];
-  invite?: CreatedInvite | null;
   flash?: { kind: "ok" | "err"; text: string } | null;
   totalUsers: number;
   liveInstances: number;
 }
 
+/** /admin 用户管理主页。 */
 export function renderAdminPage(options: AdminPageOptions): string {
-  const spend = options.users.reduce((sum, view) => sum + (view.usage.spendCny ?? 0), 0);
-  const anyMock = options.users.some((view) => view.usage.source === "mock");
   return layout(
     "管理台",
-    `<h1>管理台</h1>
-     <p class="muted">账号、邀请码、实例状态与当日用量。所有变更都会写入审计记录。</p>
+    `<h1>用户管理</h1>
+     <p class="muted">账号、实例状态与当日花费。停用立即踢下线并停止实例；删除会移除数据卷、吊销密钥并保留脱敏审计。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <div class="stats">
        <div class="stat glass"><span class="muted">账号总数</span><b>${options.totalUsers}</b></div>
        <div class="stat glass"><span class="muted">运行中的实例</span><b>${options.liveInstances}</b></div>
-       <div class="stat glass"><span class="muted">今日消费合计${anyMock ? "（含示例数据）" : ""}</span><b>¥${spend.toFixed(2)}</b></div>
+       <div class="stat glass"><span class="muted">邀请码与用量</span><b><small><a href="/admin/invites">邀请码</a> · <a href="/admin/usage">用量面板</a></small></b></div>
      </div>
+     <section class="glass card">
+       <h2>用户列表</h2>
+       <div class="table-scroll">
+       <table>
+         <thead><tr><th>用户</th><th>角色 / 租户</th><th>账号</th><th>实例</th><th>今日花费</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+         <tbody>${userRows(options.users)}</tbody>
+       </table>
+       </div>
+     </section>`,
+    "users",
+  );
+}
+
+// ── 邀请码 ──────────────────────────────────────────────────────
+
+function inviteStatePill(view: AdminInviteView): string {
+  const map: Record<AdminInviteView["state"], [string, string]> = {
+    active: ["ok", "可使用"],
+    exhausted: ["off", "已用完"],
+    expired: ["off", "已过期"],
+    revoked: ["off", "已撤销"],
+  };
+  const [kind, label] = map[view.state];
+  return `<span class="pill ${kind}">${label}</span>`;
+}
+
+function inviteRows(invites: AdminInviteView[]): string {
+  if (invites.length === 0) {
+    return `<tr><td colspan="6"><span class="muted">还没有生成过邀请码。</span></td></tr>`;
+  }
+  return invites
+    .map((view) => {
+      const revoke = view.state === "active"
+        ? `<form class="inline" method="post" action="/admin/invites/${encodeURIComponent(view.id)}/revoke">
+             <button class="small danger" type="submit">撤销</button>
+           </form>`
+        : `<span class="muted">—</span>`;
+      return `<tr>
+        <td><span class="uname">尾号 ${escapeHtml(view.codeHint)}</span><span class="sub">${escapeHtml(view.note ?? "无备注")}</span></td>
+        <td><span class="num">${view.usedCount} / ${view.maxUses}</span></td>
+        <td>${inviteStatePill(view)}</td>
+        <td><span class="sub">${view.usedByUsername ? `最近使用：${escapeHtml(view.usedByUsername)}` : "尚未使用"}</span></td>
+        <td><span class="sub t-time">创建 ${fmtTime(view.createdAt)}<br>到期 ${fmtTime(view.expiresAt)}</span></td>
+        <td style="text-align:right">${revoke}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+export interface AdminInvitesPageOptions {
+  invites: AdminInviteView[];
+  invite?: CreatedInvite | null;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}
+
+export function renderAdminInvitesPage(options: AdminInvitesPageOptions): string {
+  return layout(
+    "邀请码",
+    `<h1>邀请码</h1>
+     <p class="muted">邀请码只在生成后显示一次，请立刻记录。撤销立即生效，已用掉的名额不受影响。</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
          <h2>生成邀请码</h2>
-         <p class="muted">邀请码只在生成后显示一次，请立刻记录。留空备注不会写入审计。</p>
+         <p class="muted">留空备注不会写入审计。</p>
          <form method="post" action="/admin/invites">
            <label for="note">备注（仅自己看，可不填）</label>
            <input id="note" name="note" maxlength="120" autocomplete="off">
@@ -219,16 +342,134 @@ export function renderAdminPage(options: AdminPageOptions): string {
            <p class="muted" style="margin-top:8px">可用 ${options.invite.maxUses} 次 · 到期 ${options.invite.expiresAt ? fmtTime(options.invite.expiresAt) : "不限"}</p>` : ""}
        </section>
        <section class="glass card">
-         <h2>用户与实例</h2>
-         <p class="muted">用量在 mock 网关模式下为按账号派生的示例值，页面已标注“示例”。删除会移除数据卷、吊销密钥并保留脱敏审计。</p>
+         <h2>邀请码列表</h2>
+         <div class="table-scroll">
          <table>
-           <thead><tr><th>用户</th><th>账号</th><th>实例</th><th>今日用量</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
-           <tbody>${userRows(options.users)}</tbody>
+           <thead><tr><th>邀请码</th><th>已用/次数</th><th>状态</th><th>使用</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+           <tbody>${inviteRows(options.invites)}</tbody>
          </table>
+         </div>
        </section>
      </div>`,
+    "invites",
   );
 }
+
+// ── 实例监控 ────────────────────────────────────────────────────
+
+function instanceRows(instances: AdminInstanceView[]): string {
+  if (instances.length === 0) {
+    return `<tr><td colspan="7"><span class="muted">当前没有运行中的实例。</span></td></tr>`;
+  }
+  return instances
+    .map((view) => {
+      const who = view.prewarm
+        ? `<span class="pill mock">预热池</span>`
+        : `<span class="uname">${escapeHtml(view.username ?? "未知用户")}</span><span class="sub">${escapeHtml(view.tenantId ?? "")}</span>`;
+      const running = view.status === "ready" || view.status === "idle";
+      return `<tr>
+        <td>${who}</td>
+        <td><span class="pill ${running ? "ok" : "off"}">${escapeHtml(view.status)}</span><span class="sub">${escapeHtml(view.host ?? "")}</span></td>
+        <td><span class="sub t-time">${fmtTime(view.createdAt)}</span></td>
+        <td><span class="num">${fmtIdle(view.idleMs)}</span>${view.activeConnections > 0 ? `<span class="sub">${view.activeConnections} 个活跃连接</span>` : ""}</td>
+        <td><span class="num">${fmtBytes(view.memoryBytes)}</span></td>
+        <td><span class="sub">${escapeHtml(view.id)}</span></td>
+        <td style="text-align:right">
+          <form class="inline" method="post" action="/admin/instances/${encodeURIComponent(view.id)}/reclaim">
+            <button class="small danger" type="submit">${view.prewarm ? "销毁" : "强制回收"}</button>
+          </form>
+        </td>
+      </tr>`;
+    })
+    .join("");
+}
+
+export function renderAdminInstancesPage(options: {
+  instances: AdminInstanceView[];
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  return layout(
+    "实例监控",
+    `<h1>实例监控</h1>
+     <p class="muted">运行中的工作台实例。强制回收立即停止实例并释放内存，用户数据保留——下次访问自动重启。预热池实例销毁后自动补齐。</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     <section class="glass card">
+       <h2>运行中的实例（${options.instances.length}）</h2>
+       <div class="table-scroll">
+       <table>
+         <thead><tr><th>用户</th><th>状态 / 地址</th><th>创建时间</th><th>闲置时长</th><th>内存占用</th><th>实例编号</th><th style="text-align:right">操作</th></tr></thead>
+         <tbody>${instanceRows(options.instances)}</tbody>
+       </table>
+       </div>
+     </section>`,
+    "instances",
+  );
+}
+
+// ── 用量面板 ────────────────────────────────────────────────────
+
+function usageStat(row: UserUsageRow | null, key: keyof UserUsageRow, mock: boolean): string {
+  if (!row || row[key] === null) return `<span class="pill warn">不可用</span>`;
+  const value = row[key]!;
+  if (key === "todaySpendCny" || key === "totalSpendCny") return fmtCny(value, mock);
+  return fmtInt(value);
+}
+
+function usageRows(rows: AdminUserView[], mock: boolean): string {
+  return rows
+    .map((view) => `<tr>
+      <td><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "")}</span></td>
+      <td>${usageStat(view.stats, "todaySpendCny", mock)}</td>
+      <td>${usageStat(view.stats, "todayTokens", mock)}</td>
+      <td>${usageStat(view.stats, "todayImages", mock)}</td>
+      <td>${usageStat(view.stats, "totalSpendCny", mock)}</td>
+      <td>${usageStat(view.stats, "totalTokens", mock)}</td>
+      <td>${usageStat(view.stats, "totalImages", mock)}</td>
+    </tr>`)
+    .join("");
+}
+
+export function renderAdminUsagePage(options: {
+  rows: AdminUserView[];
+  totals: UsageTotals;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  const totals = options.totals;
+  const mock = totals.mock;
+  const partialNote = totals.partial
+    ? `<p class="muted">标记「不可用」的列是该数据源读不到（未配置或连接失败），不是 0；汇总是可用部分的如实相加。</p>`
+    : "";
+  const mockNote = mock
+    ? `<p class="muted">当前是 mock 网关模式，数字为按账号派生的确定性示例值（标「示例」），不是真实账单。</p>`
+    : "";
+  return layout(
+    "用量面板",
+    `<h1>用量面板</h1>
+     <p class="muted">文本 token 来自 LiteLLM 账本，生图张数来自生图配额计数；当日按北京时间自然日切分。花费按固定汇率折算人民币。</p>
+     ${mockNote}${partialNote}
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     <div class="stats six">
+       <div class="stat glass"><span class="muted">今日花费合计</span><b>${totals.todaySpendCny === null ? "—" : `¥${totals.todaySpendCny.toFixed(2)}`}</b></div>
+       <div class="stat glass"><span class="muted">今日文本 token</span><b>${totals.todayTokens === null ? "—" : totals.todayTokens.toLocaleString("en-US")}</b></div>
+       <div class="stat glass"><span class="muted">今日生图张数</span><b>${totals.todayImages === null ? "—" : totals.todayImages}</b></div>
+       <div class="stat glass"><span class="muted">累计花费</span><b>${totals.totalSpendCny === null ? "—" : `¥${totals.totalSpendCny.toFixed(2)}`}</b></div>
+       <div class="stat glass"><span class="muted">累计文本 token</span><b>${totals.totalTokens === null ? "—" : totals.totalTokens.toLocaleString("en-US")}</b></div>
+       <div class="stat glass"><span class="muted">累计生图张数</span><b>${totals.totalImages === null ? "—" : totals.totalImages}</b></div>
+     </div>
+     <section class="glass card">
+       <h2>每用户用量</h2>
+       <div class="table-scroll">
+       <table>
+         <thead><tr><th>用户</th><th>今日花费</th><th>今日 token</th><th>今日生图</th><th>累计花费</th><th>累计 token</th><th>累计生图</th></tr></thead>
+         <tbody>${usageRows(options.rows, mock)}</tbody>
+       </table>
+       </div>
+     </section>`,
+    "usage",
+  );
+}
+
+// ── 删除确认与错误页（TASK-3.5/3.6 既有） ─────────────────────────
 
 export function renderDeleteConfirmPage(options: {
   target: { id: string; username: string; displayName: string | null };
@@ -282,15 +523,19 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
   if (!code) return null;
   const ok: Record<string, string> = {
     invite: "邀请码已生成，请立刻记录。",
+    invite_revoked: "邀请码已撤销，不能再用于注册。",
     disabled: "账号已停用，现有会话已失效。",
     enabled: "账号已恢复使用。",
     deleted: "账号与数据已删除，审计记录已脱敏保留。",
+    reclaimed: "实例已强制回收，用户数据保留，下次访问自动重启。",
+    prewarm_destroyed: "预热实例已销毁，预热池会自动补齐。",
   };
   const err: Record<string, string> = {
     invalid_request: "填写的内容不符合要求，请检查后重试。",
     forbidden: "没有权限执行这个操作。",
-    not_found: "账号不存在或已被删除。",
-    service_unavailable: "删除没有完成，数据仍保留；请稍后重试。",
+    not_found: "对象不存在或已被删除。",
+    not_live: "实例当前不在运行状态，无需回收。",
+    service_unavailable: "操作没有完成，数据仍保留；请稍后重试。",
   };
   if (ok[code]) return { kind: "ok", text: ok[code]! };
   if (err[code]) return { kind: "err", text: err[code]! };

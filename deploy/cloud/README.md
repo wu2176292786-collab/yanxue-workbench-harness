@@ -144,7 +144,22 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
   -c "UPDATE users SET role='admin' WHERE lower(username)=lower('你的用户名');"
 ```
 
-然后访问 `https://app.anxinban.art:9500/admin`。
+然后访问 `https://app.anxinban.art:9500/admin`（运营控制台 v1）：
+
+| 板块 | 路径 | 内容 |
+|---|---|---|
+| 用户 | `/admin` | 列表（角色/租户/实例/今日花费）、停用（踢下线+停实例）、删除（含审计） |
+| 邀请码 | `/admin/invites` | 生成（次数/天数/备注）、列表（使用状态）、撤销 |
+| 实例 | `/admin/instances` | 运行中实例（闲置时长/内存/活跃连接）、强制回收（保留数据） |
+| 用量 | `/admin/usage` | 每用户当日+累计：文本 token（LiteLLM 账本）、生图张数（Redis 计数）、花费；全局汇总 |
+
+用量面板数据源：spawner 直连 litellm-pg（只读）与 image-quota Redis
+（`YX_REDIS_URL` / `YX_LITELLM_DATABASE_URL`，compose 已注入）。
+生图「累计」从 v1 部署起开始计数（新增永久累计键），此前历史没有留存，如实显示。
+
+用户侧账号页（`/`）：工作台入口——实例状态、创建/启动按钮（含等待加载态）、
+「进入工作台」跳转实例子域。该页面是唯一放宽 CSP（`script-src 'unsafe-inline'`
++ `connect-src 'self'`）的页面，用于同源轮询实例 API；登录/注册/管理页仍是无脚本 CSP。
 
 ## 二、回滚
 

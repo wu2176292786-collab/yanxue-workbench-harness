@@ -7,8 +7,16 @@
  * - 进程重启后内存丢失，用 keyId/alias 轮换出新密钥，旧钥立即吊销。
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { GatewayAdminClient } from "../gateway/client.ts";
+
+/**
+ * 生图张数配额的计数键指纹（image-quota D7）：网关按密钥明文的 SHA-256
+ * 记账。后台用量面板按这个指纹聚合 Redis 计数；指纹不可逆推明文。
+ */
+export function keyPlaintextHash(plaintextKey: string): string {
+  return createHash("sha256").update(plaintextKey).digest("hex");
+}
 
 export interface IssuedVirtualKey {
   /** 明文密钥，只进实例环境变量。 */

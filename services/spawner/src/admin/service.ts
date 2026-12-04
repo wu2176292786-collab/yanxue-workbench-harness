@@ -1,24 +1,33 @@
 /**
- * 管理页与用户数据删除（TASK-3.5 / TASK-3.6）。
+ * 管理页与用户数据删除（TASK-3.5 / TASK-3.6）+ 运营控制台 v1。
  *
  * 权限在 HTTP 层和这里双重校验；所有变更都写 audit_log，metadata 只放
  * 计数与动作，不放用户名、昵称、租户编号、IP 等可识别信息（删除审计亦然）。
+ *
+ * v1 新增：
+ * - 邀请码列表（含使用状态）与撤销；
+ * - 实例监控列表（闲置时长 / 内存占用）与强制回收；
+ * - 用量面板：每用户当日+累计的文本 token（LiteLLM 账本）、
+ *   花费、生图张数（image-quota Redis 计数），以及全局汇总。
  */
 
 import type { Pool } from "pg";
 import type { InstanceManager } from "../instances/manager.ts";
+import type { InstanceStatus } from "../instances/status.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { AppError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
 import { writeAudit } from "../audit.ts";
-import { createInvite, type CreatedInvite } from "../auth/invites.ts";
+import { createInvite, revokeInvite, type CreatedInvite } from "../auth/invites.ts";
 import type { UsageReader, UsageSnapshot } from "./usage.ts";
+import type { UsageStatsReader, UserUsageRow } from "./stats.ts";
 
 export interface AdminUserView {
   id: string;
   username: string;
   displayName: string | null;
   role: "user" | "admin";
+  tenantId: string | null;
   status: "active" | "disabled";
   createdAt: Date;
   lastLoginAt: Date | null;
@@ -26,6 +35,7 @@ export interface AdminUserView {
   host: string | null;
   lastActiveAt: Date | null;
   usage: UsageSnapshot;
+  stats: UserUsageRow | null;
 }
 
 interface UserRow {
@@ -33,6 +43,7 @@ interface UserRow {
   username: string;
   display_name: string | null;
   role: "user" | "admin";
+  tenant_id: string | null;
   status: "active" | "disabled";
   created_at: Date;
   last_login_at: Date | null;
@@ -40,6 +51,51 @@ interface UserRow {
   host: string | null;
   last_active_at: Date | null;
   gateway_key_id: string | null;
+}
+
+export interface AdminInviteView {
+  id: string;
+  codeHint: string;
+  note: string | null;
+  maxUses: number;
+  usedCount: number;
+  usedByUsername: string | null;
+  usedAt: Date | null;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
+  createdAt: Date;
+  /** 展示状态：active / exhausted / expired / revoked。 */
+  state: "active" | "exhausted" | "expired" | "revoked";
+}
+
+export interface AdminInstanceView {
+  id: string;
+  userId: string | null;
+  username: string | null;
+  tenantId: string | null;
+  status: InstanceStatus;
+  host: string | null;
+  createdAt: Date;
+  lastActiveAt: Date | null;
+  /** 距最近一次活跃的毫秒数；从未活跃按创建时间计。 */
+  idleMs: number;
+  /** 容器实时内存占用（字节）；容器不在运行或读不到为 null。 */
+  memoryBytes: number | null;
+  activeConnections: number;
+  prewarm: boolean;
+}
+
+export interface UsageTotals {
+  users: number;
+  todaySpendCny: number | null;
+  todayTokens: number | null;
+  todayImages: number | null;
+  totalSpendCny: number | null;
+  totalTokens: number | null;
+  totalImages: number | null;
+  /** 有任一用户的任一列不可用时为 true（页面要标注口径）。 */
+  partial: boolean;
+  mock: boolean;
 }
 
 export interface CreateInviteInput {
@@ -54,15 +110,34 @@ export interface DeleteUserResult {
   keyRevoked: boolean;
 }
 
+const ZERO_STATS: UserUsageRow = {
+  todaySpendCny: 0,
+  todayTokens: 0,
+  todayImages: 0,
+  totalSpendCny: 0,
+  totalTokens: 0,
+  totalImages: 0,
+};
+
 export class AdminService {
   private readonly pool: Pool;
   private readonly manager: InstanceManager;
   private readonly usage: UsageReader;
+  private readonly statsReader: UsageStatsReader | null;
+  private readonly imageModels: string[];
 
-  constructor(deps: { pool: Pool; manager: InstanceManager; usage: UsageReader }) {
+  constructor(deps: {
+    pool: Pool;
+    manager: InstanceManager;
+    usage: UsageReader;
+    stats?: UsageStatsReader | null;
+    imageModels?: string[];
+  }) {
     this.pool = deps.pool;
     this.manager = deps.manager;
     this.usage = deps.usage;
+    this.statsReader = deps.stats ?? null;
+    this.imageModels = deps.imageModels ?? [];
   }
 
   /** 删除确认页只需要最小身份信息，不返回用量或会话。 */
@@ -89,9 +164,49 @@ export class AdminService {
     return { totalUsers: Number(users.rows[0]?.count ?? 0), liveInstances: Number(live.rows[0]?.count ?? 0) };
   }
 
+  // ── 用量聚合 ────────────────────────────────────────────────────
+
+  /**
+   * 归集每个用户的全部 key token（LiteLLM 账本口径）与明文指纹（Redis 口径）。
+   * key token 可能因轮换出现在同一用户的多条实例行上，全部归入该用户。
+   */
+  private async usageAttribution(): Promise<{
+    keyTokens: Map<string, string[]>;
+    keyHashes: Map<string, string[]>;
+  }> {
+    const keyTokens = new Map<string, string[]>();
+    const keyHashes = new Map<string, string[]>();
+    const [{ rows: instanceRows }, { rows: hashRows }] = await Promise.all([
+      this.pool.query<{ user_id: string; gateway_key_id: string }>(
+        `SELECT DISTINCT user_id, gateway_key_id FROM instances
+          WHERE user_id IS NOT NULL AND gateway_key_id IS NOT NULL`,
+      ),
+      this.pool.query<{ user_id: string; key_hash: string }>(
+        `SELECT user_id, key_hash FROM user_key_hashes`,
+      ),
+    ]);
+    for (const row of instanceRows) {
+      const list = keyTokens.get(row.user_id) ?? [];
+      if (!list.includes(row.gateway_key_id)) list.push(row.gateway_key_id);
+      keyTokens.set(row.user_id, list);
+    }
+    for (const row of hashRows) {
+      const list = keyHashes.get(row.user_id) ?? [];
+      if (!list.includes(row.key_hash)) list.push(row.key_hash);
+      keyHashes.set(row.user_id, list);
+    }
+    return { keyTokens, keyHashes };
+  }
+
+  private async readStats(): Promise<Map<string, UserUsageRow> | null> {
+    if (!this.statsReader) return null;
+    const attribution = await this.usageAttribution();
+    return this.statsReader.batch({ ...attribution, imageModels: this.imageModels });
+  }
+
   async listUsers(limit = 100): Promise<AdminUserView[]> {
     const { rows } = await this.pool.query<UserRow>(
-      `SELECT u.id, u.username, u.display_name, u.role, u.status,
+      `SELECT u.id, u.username, u.display_name, u.role, u.tenant_id, u.status,
               u.created_at, u.last_login_at,
               i.status AS instance_status, i.host, i.last_active_at, i.gateway_key_id
          FROM users u
@@ -107,12 +222,14 @@ export class AdminService {
       [Math.max(1, Math.min(500, limit))],
     );
 
+    const stats = await this.readStats().catch(() => null);
     return Promise.all(
       rows.map(async (row) => ({
         id: row.id,
         username: row.username,
         displayName: row.display_name,
         role: row.role,
+        tenantId: row.tenant_id,
         status: row.status,
         createdAt: row.created_at,
         lastLoginAt: row.last_login_at,
@@ -120,8 +237,105 @@ export class AdminService {
         host: row.host,
         lastActiveAt: row.last_active_at,
         usage: await this.usage.snapshot(row.id, row.gateway_key_id),
+        stats: stats?.get(row.id) ?? null,
       })),
     );
+  }
+
+  /** 用量面板：每用户行 + 全局汇总。汇总以「可用的列」如实相加。 */
+  async usageDashboard(limit = 500): Promise<{ rows: AdminUserView[]; totals: UsageTotals }> {
+    const rows = await this.listUsers(limit);
+    const totals: UsageTotals = {
+      users: rows.length,
+      todaySpendCny: 0,
+      todayTokens: 0,
+      todayImages: 0,
+      totalSpendCny: 0,
+      totalTokens: 0,
+      totalImages: 0,
+      partial: false,
+      mock: rows.some((row) => row.usage.source === "mock"),
+    };
+    let sawAny = false;
+    for (const row of rows) {
+      const stats = row.stats;
+      // 从未有过实例/密钥的用户没有统计记录，用量就是 0，不算缺失；
+      // 有记录但某列是 null 才是数据源不可用（面板按列标注）。
+      if (!stats) continue;
+      sawAny = true;
+      for (const key of [
+        "todaySpendCny",
+        "todayTokens",
+        "todayImages",
+        "totalSpendCny",
+        "totalTokens",
+        "totalImages",
+      ] as const) {
+        const value = stats[key];
+        if (value === null) totals.partial = true;
+        else totals[key] = (totals[key] ?? 0) + value;
+      }
+    }
+    if (!sawAny) {
+      for (const key of [
+        "todaySpendCny",
+        "todayTokens",
+        "todayImages",
+        "totalSpendCny",
+        "totalTokens",
+        "totalImages",
+      ] as const) totals[key] = null;
+    }
+    if (totals.todaySpendCny !== null) totals.todaySpendCny = Math.round(totals.todaySpendCny * 100) / 100;
+    if (totals.totalSpendCny !== null) totals.totalSpendCny = Math.round(totals.totalSpendCny * 100) / 100;
+    return { rows, totals };
+  }
+
+  // ── 邀请码 ──────────────────────────────────────────────────────
+
+  async listInvites(limit = 200): Promise<AdminInviteView[]> {
+    const { rows } = await this.pool.query<{
+      id: string;
+      code_hint: string;
+      note: string | null;
+      max_uses: number;
+      used_count: number;
+      used_by_user_id: string | null;
+      used_at: Date | null;
+      expires_at: Date | null;
+      revoked_at: Date | null;
+      created_at: Date;
+      used_by_username: string | null;
+    }>(
+      `SELECT i.id, i.code_hint, i.note, i.max_uses, i.used_count, i.used_by_user_id,
+              i.used_at, i.expires_at, i.revoked_at, i.created_at,
+              u.username AS used_by_username
+         FROM invites i
+         LEFT JOIN users u ON u.id = i.used_by_user_id
+        ORDER BY i.created_at DESC
+        LIMIT $1`,
+      [Math.max(1, Math.min(500, limit))],
+    );
+    const now = Date.now();
+    return rows.map((row) => {
+      let state: AdminInviteView["state"] = "active";
+      if (row.revoked_at) state = "revoked";
+      else if (row.expires_at && row.expires_at.getTime() <= now) state = "expired";
+      else if (row.used_count >= row.max_uses) state = "exhausted";
+      return {
+        id: row.id,
+        codeHint: row.code_hint,
+        note: row.note,
+        maxUses: row.max_uses,
+        usedCount: row.used_count,
+        usedByUsername: row.used_by_username,
+        usedAt: row.used_at,
+        expiresAt: row.expires_at,
+        revokedAt: row.revoked_at,
+        createdAt: row.created_at,
+        state,
+      };
+    });
   }
 
   async createInvite(
@@ -160,6 +374,141 @@ export class AdminService {
       return invite;
     });
   }
+
+  /** 撤销邀请码：立即作废（已用掉的名额不受影响）。幂等：重复撤销不算错误。 */
+  async revokeInvite(actor: SessionUser, inviteId: string, ip: string): Promise<"revoked" | "already" | "missing"> {
+    this.assertAdmin(actor);
+    return withTransaction(this.pool, async (client) => {
+      const { rows } = await client.query<{ id: string; revoked_at: Date | null }>(
+        `SELECT id, revoked_at FROM invites WHERE id = $1`,
+        [inviteId],
+      );
+      const row = rows[0];
+      if (!row) return "missing";
+      if (row.revoked_at) return "already";
+      const revoked = await revokeInvite(client, inviteId);
+      if (!revoked) return "already";
+      await writeAudit(client, {
+        actorUserId: actor.userId,
+        actorIp: ip,
+        action: "invite.revoked",
+        targetType: "invite",
+        targetId: inviteId,
+        metadata: {},
+      });
+      return "revoked";
+    });
+  }
+
+  // ── 实例监控 ────────────────────────────────────────────────────
+
+  /**
+   * 运行中实例列表（含 idle 与预热池）。内存占用逐个问运行时；
+   * 读不到的实例显示 null（面板显示「—」），绝不编造。
+   */
+  async listInstances(nowMs: number = Date.now()): Promise<AdminInstanceView[]> {
+    const { rows } = await this.pool.query<{
+      id: string;
+      user_id: string | null;
+      tenant_id: string | null;
+      status: InstanceStatus;
+      host: string | null;
+      container_id: string | null;
+      created_at: Date;
+      last_active_at: Date | null;
+      username: string | null;
+    }>(
+      `SELECT i.id, i.user_id, i.tenant_id, i.status, i.host, i.container_id,
+              i.created_at, i.last_active_at, u.username
+         FROM instances i
+         LEFT JOIN users u ON u.id = i.user_id
+        WHERE i.status IN ('ready', 'idle', 'booting', 'creating', 'starting', 'prewarmed')
+        ORDER BY i.created_at ASC
+        LIMIT 200`,
+    );
+    return Promise.all(
+      rows.map(async (row) => {
+        let memoryBytes: number | null = null;
+        if (row.container_id) {
+          memoryBytes = await this.manager
+            .containerStats(row.container_id)
+            .then((stats) => stats?.memoryBytes ?? null)
+            .catch(() => null);
+        }
+        const lastMs = (row.last_active_at ?? row.created_at).getTime();
+        return {
+          id: row.id,
+          userId: row.user_id,
+          username: row.username,
+          tenantId: row.tenant_id,
+          status: row.status,
+          host: row.host,
+          createdAt: row.created_at,
+          lastActiveAt: row.last_active_at,
+          idleMs: Math.max(0, nowMs - lastMs),
+          memoryBytes,
+          activeConnections: this.manager.activeConnectionCount(row.id),
+          prewarm: row.user_id === null,
+        };
+      }),
+    );
+  }
+
+  /**
+   * 强制回收：立即停止实例、保留数据卷与密钥（用户下次访问自动重启）。
+   * 预热池实例没有 user_id，销毁而不是停止（它没有可保留的租户数据）。
+   */
+  async forceReclaimInstance(
+    actor: SessionUser,
+    instanceId: string,
+    ip: string,
+  ): Promise<"stopped" | "destroyed" | "not_found" | "not_live"> {
+    this.assertAdmin(actor);
+    const { rows } = await this.pool.query<{
+      id: string;
+      user_id: string | null;
+      status: InstanceStatus;
+    }>(`SELECT id, user_id, status FROM instances WHERE id = $1`, [instanceId]);
+    const row = rows[0];
+    if (!row) return "not_found";
+    const liveStatuses: string[] = ["ready", "idle", "booting", "creating", "starting", "prewarmed"];
+    if (!liveStatuses.includes(row.status)) return "not_live";
+
+    if (!row.user_id) {
+      // 预热实例：销毁容器与卷，置为 destroyed；预热池会自动补齐。
+      await this.manager.destroyPrewarmInstance(row.id);
+      await writeAudit(this.pool, {
+        actorUserId: actor.userId,
+        actorIp: ip,
+        action: "instance.reclaimed",
+        targetType: "instance",
+        targetId: row.id,
+        metadata: { prewarm: true, outcome: "destroyed" },
+      });
+      return "destroyed";
+    }
+
+    await this.manager.stopInstance(row.user_id, "admin_reclaim");
+    const after = await this.pool.query<{ status: string }>(
+      `SELECT status FROM instances WHERE id = $1`,
+      [instanceId],
+    );
+    const stopped = after.rows[0]?.status === "stopped";
+    if (!stopped) {
+      throw new AppError("service_unavailable", { message: "实例还没有停下来，请稍后重试。" });
+    }
+    await writeAudit(this.pool, {
+      actorUserId: actor.userId,
+      actorIp: ip,
+      action: "instance.reclaimed",
+      targetType: "instance",
+      targetId: row.id,
+      metadata: { prewarm: false, outcome: "stopped" },
+    });
+    return "stopped";
+  }
+
+  // ── 停用 / 删除（TASK-3.5/3.6 既有能力） ─────────────────────────
 
   async setDisabled(
     actor: SessionUser,

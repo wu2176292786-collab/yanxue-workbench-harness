@@ -23,10 +23,13 @@ import { GatewayAdminClient } from "./gateway/client.ts";
 import { loadGatewayConfig } from "./gateway/config.ts";
 import { AdminService } from "./admin/service.ts";
 import { GatewayUsageReader, MockUsageReader } from "./admin/usage.ts";
+import { GatewayUsageStatsReader, MockUsageStatsReader, type UsageStatsReader } from "./admin/stats.ts";
 
 interface GatewayWiring {
   keys: VirtualKeyIssuer;
   usage: MockUsageReader | GatewayUsageReader;
+  stats: UsageStatsReader;
+  imageModels: string[];
 }
 
 function createGatewayWiring(config: SpawnerConfig): GatewayWiring {
@@ -36,9 +39,21 @@ function createGatewayWiring(config: SpawnerConfig): GatewayWiring {
     return {
       keys: new GatewayVirtualKeyIssuer(client),
       usage: new GatewayUsageReader(client, gatewayConfig.usdPerCny),
+      stats: new GatewayUsageStatsReader({
+        litellmDatabaseUrl: config.usage.litellmDatabaseUrl || undefined,
+        redisUrl: config.usage.redisUrl || undefined,
+        redisPrefix: config.usage.redisPrefix,
+        usdPerCny: gatewayConfig.usdPerCny,
+      }),
+      imageModels: gatewayConfig.imageModels,
     };
   }
-  return { keys: new MockVirtualKeyIssuer(), usage: new MockUsageReader() };
+  return {
+    keys: new MockVirtualKeyIssuer(),
+    usage: new MockUsageReader(),
+    stats: new MockUsageStatsReader(),
+    imageModels: [],
+  };
 }
 
 async function main(): Promise<void> {
@@ -65,7 +80,13 @@ async function main(): Promise<void> {
 
   const auth = new AuthService(pool, config);
   const proxy = new InstanceProxy({ config, pool, auth, manager: instances });
-  const admin = new AdminService({ pool, manager: instances, usage: gateway.usage });
+  const admin = new AdminService({
+    pool,
+    manager: instances,
+    usage: gateway.usage,
+    stats: gateway.stats,
+    imageModels: gateway.imageModels,
+  });
   const app = createApp({ config, pool, auth, instances, proxy, admin });
 
   app.server.listen(config.port, "0.0.0.0", () => {

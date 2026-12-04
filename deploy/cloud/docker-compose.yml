@@ -237,6 +237,9 @@ services:
       YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
       YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
       YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
+      # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
+      YX_REDIS_URL: redis://redis:6379/0
+      YX_LITELLM_DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm
     # 不再直接对外：Caddy 在 9500 终止 TLS 后回源到这里（egress-net 内部可达）
     expose:
       - "8080"

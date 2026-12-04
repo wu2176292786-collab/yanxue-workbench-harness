@@ -22,6 +22,7 @@ import {
   type ContainerInfo,
   type ContainerRuntime,
   type ContainerSpec,
+  type ContainerStats,
   type CreatedContainer,
 } from "./runtime.ts";
 
@@ -291,6 +292,38 @@ export class DockerRuntime implements ContainerRuntime {
     }
   }
 
+  /**
+   * `docker stats --no-stream` 单次快照。容器已停/不存在返回 null；
+   * runsc 下 cgroup 读数偶尔为空，此时字段为 null 而不是报错（面板显示「—」）。
+   */
+  async stats(containerId: string): Promise<ContainerStats | null> {
+    let stdout: string;
+    try {
+      const result = await this.run(
+        ["stats", "--no-stream", "--format", "{{json .}}", containerId],
+        15_000,
+      );
+      stdout = result.stdout.trim();
+    } catch (error) {
+      if (isNotFound(error)) return null;
+      throw safeError("读取容器资源占用", error);
+    }
+    const line = stdout.split("\n").find((item) => item.trim().length > 0);
+    if (!line) return null;
+    let parsed: { MemUsage?: string; CPUPerc?: string };
+    try {
+      parsed = JSON.parse(line) as { MemUsage?: string; CPUPerc?: string };
+    } catch {
+      return null;
+    }
+    // MemUsage 形如 "176.5MiB / 768MiB"，只取使用量部分。
+    const usedText = (parsed.MemUsage ?? "").split("/")[0]?.trim() ?? "";
+    const memoryBytes = parseMemoryBytes(usedText);
+    const cpuText = (parsed.CPUPerc ?? "").replace(/%$/, "");
+    const cpuPercent = Number.isFinite(Number(cpuText)) ? Number(cpuText) : null;
+    return { memoryBytes, cpuPercent };
+  }
+
   async listManaged(): Promise<ContainerInfo[]> {
     let ids: string[];
     try {
@@ -309,4 +342,25 @@ export class DockerRuntime implements ContainerRuntime {
     }
     return infos;
   }
+}
+
+/** "176.5MiB" / "1.2GiB" / "512KiB" / "128B" → 字节数；无法解析返回 null。 */
+function parseMemoryBytes(text: string): number | null {
+  const match = /^([\d.]+)\s*(B|KiB|MiB|GiB|kB|KB|MB|GB)?$/i.exec(text);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value)) return null;
+  const unit = (match[2] ?? "B").toLowerCase();
+  const factor: Record<string, number> = {
+    b: 1,
+    kib: 1024,
+    mib: 1024 ** 2,
+    gib: 1024 ** 3,
+    kb: 1000,
+    mb: 1000 ** 2,
+    gb: 1000 ** 3,
+  };
+  const multiplier = factor[unit];
+  if (!multiplier) return null;
+  return Math.round(value * multiplier);
 }

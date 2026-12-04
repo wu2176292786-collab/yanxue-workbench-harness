@@ -26,9 +26,11 @@ WORKDIR /app/spawner
 COPY spawner/package.json spawner/package-lock.json ./
 RUN npm ci --no-audit --no-fund --fetch-retries=8 --fetch-timeout=120000
 
-# 共享模块（../shared 相对 import）。
+# 共享模块（../shared 相对 import）与生图配额模块（admin 用量面板读 Redis
+# 复用其 RESP 客户端与自然日口径；导入路径 ../../image-quota）。
 WORKDIR /app
 COPY shared ./shared
+COPY image-quota ./image-quota
 COPY spawner ./spawner
 
 # 二进制不入库也不该留在镜像层以外的上下文里；构建完成后由 deploy.sh 删除。

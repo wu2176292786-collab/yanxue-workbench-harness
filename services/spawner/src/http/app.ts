@@ -36,11 +36,15 @@ import {
   adminFlash,
   renderAccountDeletedPage,
   renderAdminForbidden,
+  renderAdminInstancesPage,
+  renderAdminInvitesPage,
   renderAdminPage,
+  renderAdminUsagePage,
   renderDeleteConfirmPage,
 } from "./admin-pages.ts";
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
+  ACCOUNT_CSP,
   applySecurityHeaders,
   assertSameOrigin,
   HTML_CSP,
@@ -204,10 +208,33 @@ export function createApp(deps: AppDeps): SpawnerApp {
     sendHtml(res, 200, renderPrivacyPage());
   });
 
+  async function homeInstanceView(user: SessionUser): Promise<import("./pages.ts").HomeInstanceView> {
+    if (!instances) return { status: "none", ready: false, url: null, host: null };
+    const instance = await instances.getInstance(user.userId);
+    if (!instance) return { status: "none", ready: false, url: null, host: null };
+    const running = instance.status === "ready" || instance.status === "idle";
+    const scheme = config.publicBaseUrl.startsWith("https://") ? "https" : "http";
+    const url = running && instance.host
+      ? `${scheme}://${instances.publicAuthority(instance.host)}`
+      : null;
+    return { status: instance.status, ready: running, url, host: instance.host };
+  }
+
   route("GET", "/", async (req, res) => {
     const user = await auth.currentUser(sessionToken(req));
     if (!user) return redirect(res, "/login");
-    sendHtml(res, 200, renderHomePage(user));
+    const view = await homeInstanceView(user);
+    // 账号页是唯一允许内联脚本的页面（等待/加载态轮询同源 API），
+    // 用放宽的 ACCOUNT_CSP；其余页面仍是严格无脚本 CSP。
+    sendHtml(res, 200, renderHomePage(user, view), { "content-security-policy": ACCOUNT_CSP });
+  });
+
+  // 无 JavaScript 环境下的表单兜底：同步创建/复用实例后回到账号页。
+  route("POST", "/instance/ensure", async (req, res) => {
+    assertSameOrigin(req, config);
+    const user = await requireUser(req);
+    await requireInstances().ensureInstance({ userId: user.userId, tenantId: user.tenantId });
+    redirect(res, "/");
   });
 
   // ---- 表单流程 ----
@@ -385,6 +412,15 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
+    if (path === "/admin/invites" && method === "GET") {
+      await adminUser(req);
+      const service = requireAdmin();
+      const invites = await service.listInvites(200);
+      const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
+      sendAdminHtml(res, 200, renderAdminInvitesPage({ invites, flash }));
+      return true;
+    }
+
     if (path === "/admin/invites" && method === "POST") {
       const user = await adminUser(req);
       assertSameOrigin(req, config);
@@ -402,12 +438,66 @@ export function createApp(deps: AppDeps): SpawnerApp {
           },
           requestContext(req, config).ip,
         );
-        const [users, summary] = await Promise.all([service.listUsers(200), service.summary()]);
-        sendAdminHtml(res, 200, renderAdminPage({ users, ...summary, invite, flash: adminFlash("invite") }));
+        const invites = await service.listInvites(200);
+        sendAdminHtml(res, 200, renderAdminInvitesPage({ invites, invite, flash: adminFlash("invite") }));
       } catch (error) {
         const code = isAppError(error) ? error.code : "internal_error";
-        redirect(res, `/admin?error=${encodeURIComponent(code)}`);
+        redirect(res, `/admin/invites?error=${encodeURIComponent(code)}`);
       }
+      return true;
+    }
+
+    const revokeMatch = /^\/admin\/invites\/([A-Za-z0-9_-]+)\/revoke$/.exec(path);
+    if (revokeMatch && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requireAdmin();
+      try {
+        const outcome = await service.revokeInvite(user, revokeMatch[1]!, requestContext(req, config).ip);
+        redirect(res, `/admin/invites?ok=${outcome === "revoked" ? "invite_revoked" : "invite_revoked"}`);
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/invites?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    if (path === "/admin/instances" && method === "GET") {
+      await adminUser(req);
+      const service = requireAdmin();
+      const list = await service.listInstances();
+      const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
+      sendAdminHtml(res, 200, renderAdminInstancesPage({ instances: list, flash }));
+      return true;
+    }
+
+    const reclaimMatch = /^\/admin\/instances\/([A-Za-z0-9_-]+)\/reclaim$/.exec(path);
+    if (reclaimMatch && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requireAdmin();
+      try {
+        const outcome = await service.forceReclaimInstance(user, reclaimMatch[1]!, requestContext(req, config).ip);
+        if (outcome === "not_found") {
+          redirect(res, "/admin/instances?error=not_found");
+        } else if (outcome === "not_live") {
+          redirect(res, "/admin/instances?error=not_live");
+        } else {
+          redirect(res, `/admin/instances?ok=${outcome === "destroyed" ? "prewarm_destroyed" : "reclaimed"}`);
+        }
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/instances?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    if (path === "/admin/usage" && method === "GET") {
+      await adminUser(req);
+      const service = requireAdmin();
+      const dashboard = await service.usageDashboard(500);
+      const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
+      sendAdminHtml(res, 200, renderAdminUsagePage({ rows: dashboard.rows, totals: dashboard.totals, flash }));
       return true;
     }
 
