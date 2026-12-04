@@ -19,7 +19,7 @@
  */
 
 import { spawn, execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const DSH_HOME = process.env.DSH_HOME || '/data/dsh-home'
@@ -115,14 +115,30 @@ if (!existsSync(homePatch)) {
   writeFileSync(homePatch, `# 由容器入口脚本首次启动生成；界面语言默认值。\n- id: locale\n  config:\n    preference: ${locale}\n`, { mode: 0o600 })
 }
 
+/**
+ * 写只读文件（0400）：先写临时文件再原子改名覆盖。
+ * 直接 writeFileSync 覆盖已存在的 0400 文件会 EACCES（文件无写位，
+ * mode 参数只在新建时生效）——实例重启时数据卷里躺着上一次启动写的
+ * token，直接写必然失败。临时文件 + rename 既绕开权限问题又保证原子性，
+ * 读者要么看到旧内容要么看到新内容，不会看到半截文件。
+ */
+function writeReadOnlyFile(target, content) {
+  const temporary = `${target}.tmp.${process.pid}`
+  try {
+    writeFileSync(temporary, content, { mode: 0o400 })
+    renameSync(temporary, target)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
 // 租户凭据（TASK-5.2）：只写 0400 文件，不打印。插件优先读 YX_TENANT_TOKEN，
 // 文件是备选分发方式；父目录可能尚未创建，这里显式 mkdir。
 const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
 if (tenantToken) {
   const target = (process.env.YX_TENANT_TOKEN_FILE ?? '/data/tenant/token').trim()
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
-  writeFileSync(target, tenantToken, { mode: 0o400 })
-  chmodSync(target, 0o400)
+  writeReadOnlyFile(target, tenantToken)
 }
 
 // ── 3. 监听地址 ──────────────────────────────────────────────────────────────
@@ -173,8 +189,7 @@ function recordToken(line) {
   const match = line.match(/[?&]token=([^\s&"']+)/)
   if (!match || launchToken) return
   launchToken = match[1]
-  writeFileSync(TOKEN_FILE, `${launchToken}\n`, { mode: 0o400 })
-  chmodSync(TOKEN_FILE, 0o400)
+  writeReadOnlyFile(TOKEN_FILE, `${launchToken}\n`)
   verifyReadiness()
 }
 
