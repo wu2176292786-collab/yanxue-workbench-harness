@@ -281,3 +281,19 @@ Spawner → 实例 3180），否则实例拉 catalog 超时并静默回退内置
 5. 预热池不会随发布自动换镜像；改了实例镜像后要销毁一次预热实例让池子补齐。
 6. 宿主机还有 2 个历史预热卷（`yx-prewarm-inst_0d48…`、`…9955…`）未清理，
    属早期销毁实例的残留，不影响运行。
+---
+
+# 薄积分层 v1（2026-12-04）
+
+## 状态：已实现并合并 main，等待部署窗口
+
+设计与运维细节见 **`docs/deploy/credits-v1.md`**；价格口径见 `deploy/gateway/PRICING.md`。
+
+- 代码：rebase 到 main@64e5816 之上，migration 为 `005_credits.sql`（管理台保留
+  `004_platform_config.sql`，编号不再冲突）。
+- 测试：spawner 131 tests / 129 pass / 0 fail / 2 skipped（真实 PG 隔离库
+  `yx_credits_test`）；gateway-front 34/34；image-quota 14/14；两端 `tsc --noEmit` 通过。
+- 攻击面实测：并发超花、幂等键重放、兑换码并发抢兑、负数余额、账本 UPDATE/DELETE
+  六类用例全部通过（见 `credits-attack.test.mjs`）。
+- 云上部署**尚未执行**：管理台 worker 正在独占部署窗口，等主控放行后只重建
+  `spawner` + `gateway-front` 并执行 005 迁移，不碰 litellm/caddy 及其余容器。

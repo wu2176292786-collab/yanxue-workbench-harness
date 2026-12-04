@@ -1,0 +1,98 @@
+# 薄积分层 v1（2026-12-04）
+
+钱包 / 不可变流水 / 兑换码 / 每日免费额度 / 定价双写。范围按
+`R4-BILLING-REFS.md` 一期；不含支付收款、订阅、OpenMeter。
+
+## 1. 数据模型（migration `005_credits.sql`）
+
+| 表 | 作用 | 关键约束 |
+|---|---|---|
+| `credit_wallets` | 每用户钱包（1 user = 1 tenant） | `balance_credits >= 0`、`free_remaining >= 0`、`arrears_credits >= 0` |
+| `credit_ledger` | 只增不改的财务流水 | `idempotency_key UNIQUE`；触发器拒绝 `UPDATE`/`DELETE` |
+| `credit_daily_grants` | 每日免费额度发放记录 | 主键 `(user_id, day)`，天然每天只发一次 |
+| `credit_redemptions` | 兑换码 | 只存 `sha256(code)` 与尾号；CAS 条件更新 |
+| `credit_pricing` | 模型成本（¥/M 或 ¥/张）与用户价（积分） | 文本/生图分 `kind`；`credits_overridden` 预留 |
+| `credit_settings` | 单行全局参数 + LiteLLM 双写状态 | 1 积分=¥0.1、×1.2、每日 50 积分、汇率 0.139 |
+| `credit_ingest_state` | 记账游标 | 文本 `litellm_text`、生图 `image_stream`、预算 `litellm_budget_reset` |
+
+流水 `amount_credits` 只表示**付费余额**的有符号增量；`price_credits` 是本次用户价，
+`cost_cny` 是上游成本，`free_credits` / `paid_credits` / `uncovered_credits` 拆分明细。
+余额不足不压成负数，差额记 `uncovered_credits`（欠费）。
+
+## 2. 记账链路
+
+```
+文本：LiteLLM_SpendLogs（只读 PG）
+        └─ api_key → instances.gateway_key_id / user_key_hashes → user_id
+        └─ price = 定价表 token 价；缺行时 cost_cny × 1.2 ÷ 0.1
+        └─ 幂等键 litellm:<request_id>
+
+生图：gateway-front settle 成功（Redis Stream yx:credits:image）
+        └─ sha256(key) → user_key_hashes.key_hash → user_id
+        └─ price = 10 积分 × 张数（按 pricing 表可改）
+        └─ 幂等键 image:<stream_id>
+```
+
+Spawner 内嵌 `CreditsScheduler`，默认每 60 秒一轮：补发当日额度 → 文本增量 →
+生图增量 → 每日 LiteLLM `/global/spend/reset`（替代手工 cron）→ 每日对账。
+Redis Stream 只保留约 5 万条；长时间停机可能丢事件，对账会暴露差异但不会自动补账。
+
+## 3. 用户侧
+
+- `GET /api/credits/me`：余额、当日免费额度剩余、今日消耗、欠费、重置时间。
+- `GET /api/credits/transactions?limit=50`：本人流水（不含成本价）。
+- `POST /api/credits/redeem`：兑换码（同源校验）。
+- 账号页 `/` 的「我的消耗」卡片：余额/今日消耗/免费额度 + 最近流水 + 兑换表单。
+
+## 4. 管理台「积分与定价」`/admin/credits`
+
+- 全局消耗：今日/累计用户价、成本、欠费、消费笔数；钱包列表按欠费优先。
+- 余额调整：正负均可，必须填原因；调整后不能为负；写审计 `credits.adjusted`。
+- 兑换码：一次最多 50 个、面额/有效期/备注；明文只在生成响应出现一次；
+  可撤销未兑换的码；兑换写审计。
+- 定价表：改倍率/每日额度/各模型成本；保存必须勾选「我已了解双写一致性风险」。
+  保存时先提交积分库，再按管理员勾选把文本成本写进 LiteLLM `config.yaml`
+  （备份 + 临时文件 rename），状态落在 `credit_settings.litellm_sync_status`。
+- 「应用并重启网关」：单独确认后通过 Docker API 重启 `yx-cloud-litellm-1`，
+  轮询 `/health/liveliness` 45 秒；失败如实显示，需人工确认。
+  配置型模型无法走 LiteLLM 管理 API 更新，这是唯一生效路径。
+
+## 5. 攻击面与验证
+
+`services/spawner/test/credits-attack.test.mjs`（真实 PostgreSQL，独立测试库）：
+
+| 用例 | 断言 |
+|---|---|
+| 20 并发 × 10 积分，余额 100 | 实付合计 100、欠费 100、余额 0，绝不出现负数 |
+| 同一幂等键 10 并发 | 恰好 1 次 applied、9 次 duplicate、只 1 行流水 |
+| 同一兑换码 10 用户并发 | 恰好 1 人成功，其余拒绝；重放同码也拒绝 |
+| 管理员扣减越过 0 | 拒绝并保持原余额；扣到 0 允许 |
+| 零余额消费 | 记欠费，`amount_credits = 0`，钱包非负 |
+| 直接 UPDATE/DELETE 流水 | 数据库触发器报 `append-only` |
+
+`credits-core.test.mjs` 覆盖定价公式（1 积分=¥0.1、×1.2 → 12/48 积分/M）、
+YAML 行级补丁、生图 Stream 解析；`gateway-front/test/credits-sink.test.mjs`
+验证只有 settle 成功才发事件，失败/重放不发。
+
+## 6. 部署
+
+```bash
+# 云上仓库副本（/root/yx-workbench-cloud）
+# 1) 同步代码后只重建两个服务
+docker compose -f deploy/cloud/docker-compose.yml --env-file deploy/cloud/.env \
+  build spawner gateway-front
+docker compose ... up -d --no-deps gateway-front spawner
+# 2) 迁移（容器内跑，环境变量天然齐全）
+docker exec yx-cloud-spawner-1 node_modules/.bin/tsx src/migrate-cli.ts
+```
+
+不触碰 litellm/caddy/study-backend 及其余容器。`YX_CREDITS_ENABLED` 默认在配置了
+LiteLLM 用量库时开启；关闭后仍可看历史流水，但不再记账/发放/兑换。
+
+## 7. 已知边界
+
+- 文本定价按 LiteLLM 的单一 input/output 价：缓存命中会多记，M3 >512K 会少记。
+- 生图成本按实测 `$0.00819/张 ÷ 0.139 ≈ ¥0.0589/张` 估算，渠道实际单价仍 TBD；
+  用户价固定 10 积分/张，与成本脱钩。
+- 双写不是原子的：积分库先提交、文件后写；任何失败都留在同步状态里，不静默。
+- 兑换码明文不入库；管理员丢失明文只能重新生成。
