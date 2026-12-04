@@ -1,6 +1,6 @@
 # DEPLOY-PLAN 续作指南（2026-12-04 更新）
 
-> 状态：**M0-M5 + 云端上线 + 运营控制台 v1 全部完成**
+> 状态：**M0-M5 + 云端上线 + 运营控制台 v1 + 薄积分层 v1 全部完成**
 > 本文件替代旧版暂停存档；旧 spike 细节见各报告
 
 ## 里程碑终态
@@ -290,10 +290,11 @@ Spawner → 实例 3180），否则实例拉 catalog 超时并静默回退内置
 
 设计与运维细节见 **`docs/deploy/credits-v1.md`**；价格口径见 `deploy/gateway/PRICING.md`。
 
-- 代码：rebase 到 main@64e5816 之上，migration 为 `005_credits.sql`（管理台保留
-  `004_platform_config.sql`，编号不再冲突）。
+- 代码：已 rebase 到 main@f157fef（含管理台全部修复）之上，migration 为
+  `005_credits.sql`（管理台保留 `004_platform_config.sql`，编号不冲突）；云端镜像
+  已按合并后代码重建，管理台修复与积分层同时生效。
 - 测试：spawner 133 tests / 131 pass / 0 fail / 2 skipped（真实 PG 隔离库
-  `yx_credits_test`）；gateway-front 34/34；image-quota 14/14；各服务 `tsc --noEmit` 通过。
+  `yx_credits_test`）；gateway-front 34/34；image-quota 14/14；spawner `npm run typecheck` 通过（gateway-front 无独立 tsc 配置）。
 - 攻击面实测：并发超花、幂等键重放、兑换码并发抢兑、负数余额、账本 UPDATE/DELETE
   六类用例全部通过（见 `credits-attack.test.mjs`）。
 - 部署：只重建 `spawner` + `gateway-front`（`--no-deps`），未重启 litellm/caddy/

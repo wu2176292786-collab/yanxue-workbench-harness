@@ -81,6 +81,10 @@ YAML 行级补丁、生图 Stream 解析；`gateway-front/test/credits-sink.test
 （uptime 保持）。`schema_migrations` 追加 `005_credits.sql`；spawner 启动日志
 `credits=on schema=005_credits.sql`，`RestartCount=0`。真实链路证据见 §6.2。
 
+15:35 UTC 又把分支 rebase 到 main@f157fef（含管理台的三个修复）后重建了
+`spawner`：key 轮换顺序、catalog 目录权限、迁移前停 spawner 的修复与积分层
+同时在线上生效；重建后账本行数/游标/对账结果均未变化，`RestartCount=0`。
+
 > 不要跑 `deploy.sh`：它会重建并重启 litellm/caddy/study-backend，超出本任务的
 > 变更面。以下清单是串行部署窗口内的逐条命令。
 
