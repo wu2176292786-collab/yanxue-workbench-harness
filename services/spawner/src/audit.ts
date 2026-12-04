@@ -26,7 +26,14 @@ export type AuditAction =
   | "instance.stopped"
   | "instance.destroyed"
   /** 运营控制台 v1：管理员强制回收实例。 */
-  | "instance.reclaimed";
+  | "instance.reclaimed"
+  /** 薄积分层 v1。 */
+  | "credits.adjusted"
+  | "credits.redeemed"
+  | "credits.redemption_created"
+  | "credits.redemption_revoked"
+  | "credits.pricing_updated"
+  | "credits.gateway_restarted";
 
 export interface AuditEntry {
   actorUserId?: string | null;

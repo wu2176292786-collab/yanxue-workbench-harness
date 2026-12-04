@@ -27,6 +27,12 @@ import { createModelListReader } from "./platform/catalog-file.ts";
 import { join } from "node:path";
 import { GatewayUsageReader, MockUsageReader } from "./admin/usage.ts";
 import { GatewayUsageStatsReader, MockUsageStatsReader, type UsageStatsReader } from "./admin/stats.ts";
+import { Pool } from "pg";
+import { RedisClient } from "../../image-quota/src/redis.ts";
+import { CreditsService } from "./credits/service.ts";
+import { CreditIngest } from "./credits/ingest.ts";
+import { CreditsScheduler } from "./credits/scheduler.ts";
+import { LitellmConfigPricingSync } from "./credits/litellm-config.ts";
 
 interface GatewayWiring {
   keys: VirtualKeyIssuer;
@@ -115,6 +121,46 @@ async function main(): Promise<void> {
 
   const auth = new AuthService(pool, config);
   const proxy = new InstanceProxy({ config, pool, auth, manager: instances });
+
+  // 薄积分层：服务对象一直可用（管理台可查历史），记账调度只在启用时启动。
+  const pricingSync = new LitellmConfigPricingSync({
+    configPath: config.credits.litellmConfigPath,
+    containerName: config.credits.litellmContainer,
+    adminUrl: config.credits.litellmAdminUrl,
+  });
+  const credits = new CreditsService({
+    pool,
+    config: config.credits,
+    pricingSync,
+    logger: (line) => console.log(line),
+  });
+  let creditsLitellmPool: Pool | null = null;
+  let creditsRedis: RedisClient | null = null;
+  let creditsScheduler: CreditsScheduler | null = null;
+  if (config.credits.enabled) {
+    creditsLitellmPool = new Pool({
+      connectionString: config.usage.litellmDatabaseUrl,
+      max: 2,
+      application_name: "yx-credits",
+    });
+    creditsRedis = config.usage.redisUrl ? new RedisClient({ url: config.usage.redisUrl }) : null;
+    const ingest = new CreditIngest({
+      pool,
+      litellmPool: creditsLitellmPool,
+      redis: creditsRedis,
+      credits,
+      config: config.credits,
+      logger: (line) => console.log(line),
+    });
+    creditsScheduler = new CreditsScheduler({
+      credits,
+      ingest,
+      config: config.credits,
+      logger: (line) => console.log(line),
+    });
+    creditsScheduler.start();
+  }
+
   const admin = new AdminService({
     pool,
     manager: instances,
@@ -122,7 +168,7 @@ async function main(): Promise<void> {
     stats: gateway.stats,
     imageModels: gateway.imageModels,
   });
-  const app = createApp({ config, pool, auth, instances, proxy, admin, platform });
+  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);
@@ -136,8 +182,11 @@ async function main(): Promise<void> {
     const timer = setTimeout(() => process.exit(1), 10_000);
     timer.unref();
     try {
+      creditsScheduler?.stop();
       await app.close();
       await instances.shutdown();
+      await creditsLitellmPool?.end().catch(() => undefined);
+      await creditsRedis?.close().catch(() => undefined);
       await pool.end();
       clearTimeout(timer);
       process.exit(0);

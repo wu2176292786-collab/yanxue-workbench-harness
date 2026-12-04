@@ -278,12 +278,67 @@ async function writeChunk(res: ServerResponse, chunk: Uint8Array): Promise<void>
   await new Promise<void>((resolve) => res.once("drain", resolve));
 }
 
+/**
+ * 薄积分层 v1：生图结算成功后的记账事件出口。
+ * 只写「明文密钥 SHA-256 + 张数 + 自然日」，不写密钥明文与提示词。
+ */
+export interface CreditEventSink {
+  recordImage(input: {
+    keyHash: string;
+    count: number;
+    day: string;
+    idempotencyKey: string;
+  }): Promise<void>;
+  close?(): Promise<void>;
+}
+
+export class RedisCreditEventSink implements CreditEventSink {
+  readonly #redis: RedisClient;
+  readonly #streamKey: string;
+
+  constructor(redis: RedisClient, streamKey: string) {
+    this.#redis = redis;
+    this.#streamKey = streamKey;
+  }
+
+  async recordImage(input: {
+    keyHash: string;
+    count: number;
+    day: string;
+    idempotencyKey: string;
+  }): Promise<void> {
+    await this.#redis.command([
+      "XADD",
+      this.#streamKey,
+      "MAXLEN",
+      "~",
+      "50000",
+      "*",
+      "hash",
+      input.keyHash,
+      "count",
+      String(input.count),
+      "day",
+      input.day,
+      // 幂等键本身可能是用户提供的，做一次摘要再入流，避免把任意文本写进事件。
+      "idem",
+      createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 32),
+    ]);
+  }
+
+  async close(): Promise<void> {
+    await this.#redis.close().catch(() => undefined);
+  }
+}
+
 export interface GatewayFrontDeps {
   /**
    * 日志出口（TASK-4.3）。默认 stdout；测试注入捕获器。任何一条日志都会
    * 先经过 shared/log-redact，密钥 / Cookie / 手机号 / 身份证号不会落原文。
    */
   logger?: LogSink;
+  /** 测试可注入假 sink；生产由 config.creditEvents 自动创建。 */
+  creditSink?: CreditEventSink | null;
 }
 
 export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps = {}): GatewayFront {
@@ -302,6 +357,14 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     ? new ImageQuota({ dailyLimit: config.quota.dailyLimit, store: quotaStore, logger: quotaLogger })
     : null;
   const quotaSettings = config.quota;
+
+  // 生图记账事件出口：与配额共用 Redis；测试可注入。
+  let creditSink: CreditEventSink | null = deps.creditSink ?? null;
+  let creditRedis: RedisClient | null = null;
+  if (!creditSink && config.creditEvents) {
+    creditRedis = new RedisClient({ url: config.creditEvents.redisUrl });
+    creditSink = new RedisCreditEventSink(creditRedis, config.creditEvents.streamKey);
+  }
 
   const queue = new AdmissionQueue({
     perUser: config.perUserConcurrency,
@@ -525,7 +588,22 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
   ): Promise<SettleOutcome | null> {
     if (!quota || !reservation) return null;
     try {
-      return await quota.settle({ reservation, actual });
+      const outcome = await quota.settle({ reservation, actual });
+      // 记账事件只在状态真正从 reserved → committed 时发一次；
+      // 重复 settle 不会重复扣费（Spawner 侧还有幂等键兜底）。
+      if (outcome.applied && creditSink && outcome.actual > 0) {
+        void creditSink
+          .recordImage({
+            keyHash: reservation.userKeyHash,
+            count: outcome.actual,
+            day: reservation.day,
+            idempotencyKey: reservation.idempotencyKey,
+          })
+          .catch((error: unknown) => {
+            logger.event({ event: "credits_image_event_failed", error });
+          });
+      }
+      return outcome;
     } catch (error) {
       // The image was produced; keep the reservation counted and tell ops.
       logger.event({
@@ -815,6 +893,8 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         server.closeIdleConnections();
       });
       await quotaRedis?.close().catch(() => undefined);
+      if (creditRedis) await creditRedis.close().catch(() => undefined);
+      else await creditSink?.close?.().catch(() => undefined);
     },
   };
 }

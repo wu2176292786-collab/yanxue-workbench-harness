@@ -15,6 +15,16 @@ import type { PlatformModelRow, PlatformPluginRow } from "../platform/types.ts";
 import type { AdminInstanceView, AdminInviteView, AdminUserView, UsageTotals } from "../admin/service.ts";
 import type { CreatedInvite } from "../auth/invites.ts";
 import type { UserUsageRow } from "../admin/stats.ts";
+import type {
+  AdminCreditWalletView,
+  CreditPricingView,
+  CreditSettingsView,
+  CreditTotals,
+  CreatedRedemptionBatch,
+  LedgerEntryView,
+  ReconcileMismatch,
+  RedemptionView,
+} from "../credits/service.ts";
 import { escapeHtml } from "./pages.ts";
 
 /** 与 study-material-design `[data-study-shell]` 对齐的关键 token。 */
@@ -134,7 +144,7 @@ const GLASS_CSS = `
   }
 `;
 
-export type AdminTab = "users" | "invites" | "instances" | "usage" | "models" | "plugins" | "none";
+export type AdminTab = "users" | "invites" | "instances" | "usage" | "credits" | "models" | "plugins" | "none";
 
 function layout(title: string, body: string, tab: AdminTab = "none"): string {
   const tabs: Array<[AdminTab, string, string]> = [
@@ -142,6 +152,7 @@ function layout(title: string, body: string, tab: AdminTab = "none"): string {
     ["invites", "邀请码", "/admin/invites"],
     ["instances", "实例", "/admin/instances"],
     ["usage", "用量", "/admin/usage"],
+    ["credits", "积分与定价", "/admin/credits"],
     ["models", "模型", "/admin/models"],
     ["plugins", "插件", "/admin/plugins"],
   ];
@@ -626,6 +637,241 @@ export function renderAdminPluginsPage(options: {
   );
 }
 
+// ── 积分与定价（薄积分层 v1） ───────────────────────────────────
+
+function fmtCredits(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function fmtCnyExact(value: number): string {
+  return `¥${value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`;
+}
+
+function syncBadge(settings: CreditSettingsView): string {
+  const map: Record<string, [string, string]> = {
+    not_configured: ["off", "未配置双写"],
+    staged: ["warn", "待写入"],
+    written: ["warn", "已写入磁盘，待重启生效"],
+    applied: ["ok", "网关已应用"],
+    failed: ["off", "同步失败"],
+  };
+  const [kind, label] = map[settings.litellmSyncStatus] ?? ["off", settings.litellmSyncStatus];
+  return `<span class="pill ${kind}">${escapeHtml(label)}</span>`;
+}
+
+function walletTable(wallets: AdminCreditWalletView[]): string {
+  if (wallets.length === 0) {
+    return `<tr><td colspan="7"><span class="muted">还没有用户钱包（每日任务会自动创建）。</span></td></tr>`;
+  }
+  return wallets
+    .map((wallet) => `<tr>
+      <td><span class="uname">${escapeHtml(wallet.username ?? "已删除用户")}</span><span class="sub">${escapeHtml(wallet.displayName ?? "")}</span></td>
+      <td class="num">${fmtCredits(wallet.availableCredits)}</td>
+      <td class="num">${fmtCredits(wallet.balanceCredits)}</td>
+      <td class="num">${fmtCredits(wallet.freeRemaining)}</td>
+      <td class="num">${wallet.arrearsCredits > 0 ? `<span class="pill warn">欠费 ${fmtCredits(wallet.arrearsCredits)}</span>` : "0"}</td>
+      <td class="num">${fmtCredits(wallet.todayConsumedCredits)}</td>
+      <td class="num">${fmtCnyExact(wallet.todayCostCny)}</td>
+    </tr>`)
+    .join("");
+}
+
+function adminLedgerRows(entries: LedgerEntryView[]): string {
+  if (entries.length === 0) return `<tr><td colspan="8"><span class="muted">还没有流水。</span></td></tr>`;
+  return entries
+    .map((entry) => `<tr>
+      <td><span class="sub t-time">${fmtTime(entry.createdAt)}</span></td>
+      <td>${escapeHtml(entry.kind)}<span class="sub">${escapeHtml(entry.source)}</span></td>
+      <td class="num">${fmtCredits(entry.priceCredits)}</td>
+      <td class="num">${fmtCnyExact(entry.costCny ?? 0)}</td>
+      <td class="num">${fmtCredits(entry.freeCredits)}</td>
+      <td class="num">${fmtCredits(entry.paidCredits)}</td>
+      <td class="num">${entry.uncoveredCredits > 0 ? `<span class="pill warn">${fmtCredits(entry.uncoveredCredits)}</span>` : "0"}</td>
+      <td><span class="sub">${escapeHtml(entry.model ?? "—")}${entry.imageCount ? ` · ${entry.imageCount} 张` : ""}${entry.inputTokens || entry.outputTokens ? ` · ${(entry.inputTokens ?? 0) + (entry.outputTokens ?? 0)} tok` : ""}</span></td>
+    </tr>`)
+    .join("");
+}
+
+function redemptionRows(rows: RedemptionView[]): string {
+  if (rows.length === 0) return `<tr><td colspan="6"><span class="muted">还没有兑换码。</span></td></tr>`;
+  return rows
+    .map((row) => {
+      const stateMap: Record<RedemptionView["state"], [string, string]> = {
+        active: ["ok", "可使用"],
+        redeemed: ["off", "已兑换"],
+        revoked: ["off", "已撤销"],
+        expired: ["off", "已过期"],
+      };
+      const [kind, label] = stateMap[row.state];
+      const revoke = row.state === "active"
+        ? `<form class="inline" method="post" action="/admin/credits/redemptions/${encodeURIComponent(row.id)}/revoke"><button class="small danger" type="submit">撤销</button></form>`
+        : `<span class="muted">—</span>`;
+      return `<tr>
+        <td><span class="uname">尾号 ${escapeHtml(row.codeHint)}</span><span class="sub">${escapeHtml(row.note ?? "无备注")}</span></td>
+        <td class="num">${fmtCredits(row.credits)}</td>
+        <td><span class="pill ${kind}">${label}</span></td>
+        <td><span class="sub">${row.redeemedByUsername ? escapeHtml(row.redeemedByUsername) : "—"}</span></td>
+        <td><span class="sub t-time">创建 ${fmtTime(row.createdAt)}<br>到期 ${fmtTime(row.expiresAt)}</span></td>
+        <td style="text-align:right">${revoke}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function pricingInputs(rows: CreditPricingView[]): string {
+  const textRows = rows.filter((row) => row.kind === "text");
+  const imageRows = rows.filter((row) => row.kind === "image");
+  return `<div class="table-scroll">
+    <table>
+      <thead><tr><th>文本模型</th><th>上游成本 ¥/M 输入</th><th>上游成本 ¥/M 输出</th><th>用户价 积分/M 输入</th><th>用户价 积分/M 输出</th></tr></thead>
+      <tbody>${textRows.map((row, index) => `<tr>
+        <td><span class="uname">${escapeHtml(row.model)}</span><input type="hidden" name="text_model_${index}" value="${escapeHtml(row.model)}"></td>
+        <td><input name="text_cost_input_${index}" type="number" min="0" step="0.0001" value="${row.costInputCnyPerMtok ?? 0}" style="min-width:120px"></td>
+        <td><input name="text_cost_output_${index}" type="number" min="0" step="0.0001" value="${row.costOutputCnyPerMtok ?? 0}" style="min-width:120px"></td>
+        <td class="num">${fmtCredits(row.inputCreditsPerMtok ?? 0)}</td>
+        <td class="num">${fmtCredits(row.outputCreditsPerMtok ?? 0)}</td>
+      </tr>`).join("")}</tbody>
+    </table>
+  </div>
+  <h2 style="margin-top:20px">生图定价</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>生图模型</th><th>单张成本 ¥</th><th>单张售价（积分）</th></tr></thead>
+      <tbody>${imageRows.map((row, index) => `<tr>
+        <td><span class="uname">${escapeHtml(row.model)}</span><input type="hidden" name="image_model_${index}" value="${escapeHtml(row.model)}"></td>
+        <td><input name="image_cost_${index}" type="number" min="0" step="0.0001" value="${row.costImageCny ?? 0}" style="min-width:120px"></td>
+        <td><input name="image_credits_${index}" type="number" min="0.0001" step="0.1" value="${row.imageCredits ?? 10}" style="min-width:120px"></td>
+      </tr>`).join("")}</tbody>
+    </table>
+  </div>`;
+}
+
+export function renderAdminCreditsPage(options: {
+  settings: CreditSettingsView;
+  totals: CreditTotals;
+  wallets: AdminCreditWalletView[];
+  recentLedger: LedgerEntryView[];
+  redemptions: RedemptionView[];
+  mismatches: ReconcileMismatch[];
+  pricing: CreditPricingView[];
+  created?: CreatedRedemptionBatch | null;
+  canRestartGateway: boolean;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  const s = options.settings;
+  const mismatchNote = options.mismatches.length > 0
+    ? `<div class="warnbox" style="margin-bottom:16px">对账不一致 ${options.mismatches.length} 个钱包：余额与流水之和不相等，或免费额度等式不成立。流水不可改，请先排查再人工调整；详情见服务端日志。</div>`
+    : "";
+  const restartForm = options.canRestartGateway
+    ? `<form method="post" action="/admin/credits/apply-gateway" style="margin-top:10px">
+         <label style="display:flex;gap:8px;align-items:center;font-weight:500">
+           <input type="checkbox" name="confirmRestart" value="on" required style="width:auto">
+           我已了解：重启模型网关会造成约 10–20 秒不可用
+         </label>
+         <button class="danger" type="submit" style="margin-top:10px">重启网关使成本配置生效</button>
+       </form>`
+    : `<p class="muted" style="margin-top:8px">未配置网关容器，双写只更新积分库；成本配置需运维在云上应用。</p>`;
+  return layout(
+    "积分与定价",
+    `<h1>积分与定价</h1>
+     <p class="muted">1 积分 = ¥${fmtCredits(s.cnyPerCredit)}；文本用户价 = 上游成本 × ${fmtCredits(s.textMarkup)} 折积分；生图按张固定价。流水只增不改，余额不足记欠费、不会出现负余额。</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     ${mismatchNote}
+     <div class="stats six">
+       <div class="stat glass"><span class="muted">今日用户价合计</span><b>${fmtCredits(options.totals.todayPriceCredits)} <small>积分</small></b></div>
+       <div class="stat glass"><span class="muted">今日上游成本</span><b>${fmtCnyExact(options.totals.todayCostCny)}</b></div>
+       <div class="stat glass"><span class="muted">今日欠费</span><b>${fmtCredits(options.totals.todayUncoveredCredits)} <small>积分</small></b></div>
+       <div class="stat glass"><span class="muted">累计用户价</span><b>${fmtCredits(options.totals.totalPriceCredits)} <small>积分</small></b></div>
+       <div class="stat glass"><span class="muted">累计上游成本</span><b>${fmtCnyExact(options.totals.totalCostCny)}</b></div>
+       <div class="stat glass"><span class="muted">累计消费事件</span><b>${options.totals.consumeEventsTotal}</b></div>
+     </div>
+
+     <div class="grid">
+       <section class="glass card">
+         <h2>余额调整（带审计）</h2>
+         <p class="muted">正数加分、负数扣分；扣到负数会被拒绝。原因会写入审计。</p>
+         <form method="post" action="/admin/credits/adjust">
+           <label for="userId">用户</label>
+           <select id="userId" name="userId" style="width:100%;padding:10px;border-radius:11px;border:1px solid var(--st-glass-border);background:rgba(255,255,255,.72)">
+             ${options.wallets.map((wallet) => `<option value="${escapeHtml(wallet.userId)}">${escapeHtml(wallet.username ?? wallet.userId)}（可用 ${fmtCredits(wallet.availableCredits)}）</option>`).join("")}
+           </select>
+           <label for="deltaCredits">调整积分</label>
+           <input id="deltaCredits" name="deltaCredits" type="number" step="0.01" required placeholder="例如 100 或 -50">
+           <label for="reason">原因</label>
+           <input id="reason" name="reason" maxlength="200" required placeholder="例如：内测补偿 / 退款">
+           <button class="primary" type="submit" style="margin-top:16px;width:100%">提交调整</button>
+         </form>
+       </section>
+       <section class="glass card">
+         <h2>生成兑换码</h2>
+         <p class="muted">兑换码只在生成后显示一次，请立刻复制。每个码只能使用一次。</p>
+         <form method="post" action="/admin/credits/redemptions">
+           <label for="redeemCredits">每个码的积分</label>
+           <input id="redeemCredits" name="credits" type="number" min="0.01" step="0.01" value="50" required>
+           <label for="redeemCount">数量（1–50）</label>
+           <input id="redeemCount" name="count" type="number" min="1" max="50" value="1" required>
+           <label for="redeemNote">备注（仅自己看）</label>
+           <input id="redeemNote" name="note" maxlength="120" autocomplete="off">
+           <label for="redeemDays">有效期（天，留空不限）</label>
+           <input id="redeemDays" name="expiresDays" type="number" min="1" max="365">
+           <button class="primary" type="submit" style="margin-top:16px;width:100%">生成</button>
+         </form>
+         ${options.created ? `<div class="invite-code">${options.created.codes.map((code) => escapeHtml(code)).join("<br>")}</div>
+           <p class="muted" style="margin-top:8px">共 ${options.created.count} 个 · 每个 ${fmtCredits(options.created.credits)} 积分</p>` : ""}
+       </section>
+     </div>
+
+     <section class="glass card" style="margin-top:18px">
+       <h2>倍率与定价表</h2>
+       <p class="muted">保存会同时更新积分库和 LiteLLM 成本配置（云上 YAML）。双写不是原子的：若文件写入失败，状态会显示「同步失败」，请按提示人工处理。</p>
+       <p>网关成本配置状态：${syncBadge(s)}${s.litellmSyncDetail ? `<span class="muted" style="margin-left:8px">${escapeHtml(s.litellmSyncDetail)}</span>` : ""}</p>
+       ${restartForm}
+       <form method="post" action="/admin/credits/pricing" style="margin-top:16px">
+         <div class="grid" style="grid-template-columns:repeat(3,1fr);gap:14px">
+           <div><label for="cnyPerCredit">1 积分 = ¥</label><input id="cnyPerCredit" name="cnyPerCredit" type="number" min="0.0001" step="0.0001" value="${s.cnyPerCredit}" required></div>
+           <div><label for="textMarkup">文本加价倍率</label><input id="textMarkup" name="textMarkup" type="number" min="1" step="0.01" value="${s.textMarkup}" required></div>
+           <div><label for="dailyFreeCredits">每日免费积分</label><input id="dailyFreeCredits" name="dailyFreeCredits" type="number" min="0" step="0.01" value="${s.dailyFreeCredits}" required></div>
+         </div>
+         <div style="margin-top:18px">${pricingInputs(options.pricing)}</div>
+         <label style="display:flex;gap:8px;align-items:center;font-weight:500;margin-top:16px">
+           <input type="checkbox" name="syncLitellm" value="on" checked style="width:auto"> 同时写入 LiteLLM 成本配置（推荐）
+         </label>
+         <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;margin-top:12px;color:#7d2a18">
+           <input type="checkbox" name="confirmDualWrite" value="on" required style="width:auto;margin-top:3px">
+           <span>我已了解双写一致性风险：积分库会立即生效；LiteLLM 配置需重启网关才生效，两步之间可能出现短暂的价格不一致。</span>
+         </label>
+         <button class="primary" type="submit" style="margin-top:16px">保存定价</button>
+       </form>
+     </section>
+
+     <section class="glass card" style="margin-top:18px">
+       <h2>用户钱包（${options.wallets.length}）</h2>
+       <div class="table-scroll"><table>
+         <thead><tr><th>用户</th><th>可用积分</th><th>付费余额</th><th>免费剩余</th><th>欠费</th><th>今日消耗</th><th>今日成本</th></tr></thead>
+         <tbody>${walletTable(options.wallets)}</tbody>
+       </table></div>
+     </section>
+
+     <section class="glass card" style="margin-top:18px">
+       <h2>兑换码（最近 100 个）</h2>
+       <div class="table-scroll"><table>
+         <thead><tr><th>兑换码</th><th>积分</th><th>状态</th><th>兑换人</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+         <tbody>${redemptionRows(options.redemptions)}</tbody>
+       </table></div>
+     </section>
+
+     <section class="glass card" style="margin-top:18px">
+       <h2>最近流水（成本 / 售价分离）</h2>
+       <div class="table-scroll"><table>
+         <thead><tr><th>时间</th><th>类型</th><th>用户价</th><th>成本</th><th>免费</th><th>付费</th><th>欠费</th><th>明细</th></tr></thead>
+         <tbody>${adminLedgerRows(options.recentLedger)}</tbody>
+       </table></div>
+     </section>`,
+    "credits",
+  );
+}
+
 // ── 删除确认与错误页（TASK-3.5/3.6 既有） ─────────────────────────
 
 export function renderDeleteConfirmPage(options: {
@@ -693,6 +939,11 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     plugin_disabled: "插件已停用并发布。",
     plugin_deleted: "插件已删除并发布。",
     republished: "配置已重新发布：目录、密钥与在线实例均已刷新。",
+    credits_adjusted: "余额调整已记账并写入审计。",
+    redemption_batch: "兑换码已生成，请立刻复制；页面刷新后不再显示明文。",
+    redemption_revoked: "兑换码已撤销。",
+    pricing_saved: "定价已保存到积分库；LiteLLM 配置状态见页面顶部。",
+    gateway_applied: "网关已重启并通过健康检查，成本配置已生效。",
   };
   const err: Record<string, string> = {
     invalid_request: "填写的内容不符合要求，请检查后重试。",
@@ -704,6 +955,9 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     invalid_model: "模型信息不符合要求，或写入模型网关失败；请检查名称、地址、密钥与价格后重试。",
     plugin_invalid: "插件包不合法：需要 npm pack 生成的 .tgz，且包内 package.json 带 dsh 字段。",
     key_sync_failed: "配置已保存，但同步现有用户密钥时网关没有响应；请点「重新发布配置」重试。",
+    credits_negative: "调整后余额不能为负数。",
+    gateway_failed: "网关重启未通过健康检查，请人工确认。",
+    pricing_sync_failed: "积分库已保存，但 LiteLLM 成本配置写入失败；请查看同步状态。",
   };
   if (ok[code]) return { kind: "ok", text: ok[code]! };
   if (err[code]) return { kind: "err", text: err[code]! };

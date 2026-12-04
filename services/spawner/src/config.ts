@@ -114,6 +114,34 @@ export interface PlatformConfig {
   token: string;
 }
 
+/** 薄积分层 v1（钱包 / 流水 / 兑换码 / 每日免费额度 / 定价双写）。 */
+export interface CreditsConfig {
+  /** 关闭后管理台仍可看历史流水，但不再记账/发放/兑换。 */
+  enabled: boolean;
+  /** 1 积分的人民币价值（默认 0.1）。 */
+  cnyPerCredit: number;
+  /** 文本用户价相对上游成本的加价倍率（默认 1.2）。 */
+  textMarkup: number;
+  /** 每个活跃用户每天补满的免费积分（内测 ¥5/天 = 50 积分）。 */
+  dailyFreeCredits: number;
+  /** 固定记账汇率（USD per CNY），与网关预算口径一致。 */
+  usdPerCny: number;
+  /** LiteLLM 管理面地址（每日 spend 清零、可选模型管理 API）。 */
+  litellmAdminUrl: string;
+  /** LiteLLM master key；只在内存/请求头里用，不落日志。 */
+  litellmMasterKey: string;
+  /** 允许通过 Docker API 重启的网关容器名；空串表示不提供「应用并重启」。 */
+  litellmContainer: string;
+  /** 云上 LiteLLM 配置文件的绝对路径（双写目标）；空串表示仅写积分库。 */
+  litellmConfigPath: string;
+  /** 生图记账事件 Redis Stream；与 gateway-front 约定一致。 */
+  imageStreamKey: string;
+  /** 记账轮询间隔（毫秒）。 */
+  syncIntervalMs: number;
+  /** 生图模型白名单（LiteLLM 账本排除口径）。 */
+  imageModels: string[];
+}
+
 export interface SpawnerConfig {
   env: AppEnv;
   port: number;
@@ -121,6 +149,7 @@ export interface SpawnerConfig {
   databaseUrl: string;
   usage: UsageConfig;
   platform: PlatformConfig;
+  credits: CreditsConfig;
   /** 对外公开基址，例如 https://spawner.example.com；无尾部斜杠。 */
   publicBaseUrl: string;
   /** 会话 Cookie 的 HMAC/摘要密钥；>= 32 字符，不入库。 */
@@ -163,6 +192,24 @@ function parseInteger(
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) {
     issues.add(`${name} 必须是 ${min}–${max} 之间的整数`);
+    return fallback;
+  }
+  return value;
+}
+
+function parseDecimal(
+  env: ConfigEnv,
+  name: string,
+  fallback: number,
+  issues: IssueList,
+  min: number,
+  max: number,
+): number {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    issues.add(`${name} 必须是 ${min}–${max} 之间的数字`);
     return fallback;
   }
   return value;
@@ -491,6 +538,42 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     litellmUiUrl,
   };
 
+  // 薄积分层：默认在「有 LiteLLM 用量库」的环境启用；本机 mock 模式不启用，
+  // 避免把示例数字写进真实账本。显式 YX_CREDITS_ENABLED 可覆盖。
+  const creditsEnabled = parseBoolean(
+    env,
+    "YX_CREDITS_ENABLED",
+    Boolean(litellmDatabaseUrl),
+    { add },
+  );
+  const imageModels = (env.YX_IMAGE_MODEL_IDS ??
+    "gpt-image-2.6-flare,gpt-image-2.6-sunburst")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  const credits: CreditsConfig = {
+    enabled: creditsEnabled,
+    cnyPerCredit: parseDecimal(env, "YX_CREDIT_CNY_PER_CREDIT", 0.1, { add }, 0.0001, 10_000),
+    textMarkup: parseDecimal(env, "YX_CREDIT_TEXT_MARKUP", 1.2, { add }, 1, 100),
+    dailyFreeCredits: parseDecimal(env, "YX_CREDIT_DAILY_FREE_CREDITS", 50, { add }, 0, 1_000_000),
+    usdPerCny: parseDecimal(env, "YX_USD_PER_CNY", 0.139, { add }, 0.0001, 1),
+    litellmAdminUrl: (env.YX_LITELLM_ADMIN_URL?.trim() || "http://litellm:4000").replace(/\/+$/, ""),
+    litellmMasterKey: env.LITELLM_MASTER_KEY?.trim() ?? "",
+    litellmContainer: env.YX_LITELLM_CONTAINER?.trim() ?? "",
+    litellmConfigPath: env.YX_LITELLM_CONFIG_PATH?.trim() ?? "",
+    imageStreamKey: env.YX_CREDITS_IMAGE_STREAM?.trim() || "yx:credits:image",
+    syncIntervalMs: parseInteger(env, "YX_CREDITS_SYNC_INTERVAL_MS", 60_000, { add }, 5_000, 3_600_000),
+    imageModels,
+  };
+  if (credits.enabled) {
+    if (!redisUrl) add("积分记账需要 YX_REDIS_URL（生图事件与配额对账）");
+    if (!litellmDatabaseUrl) add("积分记账需要 YX_LITELLM_DATABASE_URL（文本 spend 读取）");
+    if (!credits.litellmMasterKey) add("积分每日预算清零需要 LITELLM_MASTER_KEY");
+    if (credits.litellmContainer && !credits.litellmConfigPath) {
+      add("配置了 YX_LITELLM_CONTAINER 但没有 YX_LITELLM_CONFIG_PATH（无处双写成本配置）");
+    }
+  }
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   return {
@@ -499,6 +582,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     databaseUrl,
     usage,
     platform,
+    credits,
     publicBaseUrl,
     sessionSecret,
     sessionTtlSeconds: sessionTtlHours * 3600,
@@ -529,5 +613,6 @@ export function describeConfig(config: SpawnerConfig): string {
     `instancePort=${config.instances.publicPort ?? "(default)"}`,
     `cookieDomain=${config.sessionCookieDomain ?? "(host-only)"}`,
     `gateway=${config.instances.gatewayMode}`,
+    `credits=${config.credits.enabled ? "on" : "off"}`,
   ].join(" ");
 }

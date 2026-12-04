@@ -37,9 +37,11 @@ import type { AdminService } from "../admin/service.ts";
 import type { PlatformService } from "../platform/service.ts";
 import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
 import { inspectPluginTarball } from "../platform/plugin-package.ts";
+import type { CreditsService, PricingUpdateInput } from "../credits/service.ts";
 import {
   adminFlash,
   renderAccountDeletedPage,
+  renderAdminCreditsPage,
   renderAdminForbidden,
   renderAdminInstancesPage,
   renderAdminInvitesPage,
@@ -81,6 +83,8 @@ export interface AppDeps {
   admin?: AdminService | null;
   /** 2026-12-04：全局模型 / 插件分发；mock 模式下为 null。 */
   platform?: PlatformService | null;
+  /** 薄积分层 v1：钱包/流水/兑换码/定价；可不注入（认证单测）。 */
+  credits?: CreditsService | null;
   /**
    * TASK-4.3：日志出口。默认 stdout，写入前统一脱敏——请求路径、错误消息、
    * 代理与实例日志里的密钥 / Cookie / 手机号 / 身份证号不会落原文。
@@ -94,6 +98,7 @@ export interface SpawnerApp {
   instances: InstanceManager | null;
   proxy: InstanceProxy | null;
   admin: AdminService | null;
+  credits: CreditsService | null;
   close(): Promise<void>;
 }
 
@@ -105,6 +110,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const proxy = deps.proxy ?? null;
   const admin = deps.admin ?? null;
   const platform = deps.platform ?? null;
+  const credits = deps.credits ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
   const routes = new Map<string, Handler>();
@@ -191,6 +197,72 @@ export function createApp(deps: AppDeps): SpawnerApp {
     return user;
   }
 
+  function requireCredits(): CreditsService {
+    if (!credits) {
+      throw new AppError("service_unavailable", { message: "积分功能尚未启用，请检查部署配置。" });
+    }
+    return credits;
+  }
+
+  /** 从 admin 表单解析定价更新（字段名由 admin-pages 生成）。 */
+  function parsePricingForm(form: URLSearchParams): PricingUpdateInput {
+    const textModels: PricingUpdateInput["textModels"] = [];
+    const imageModels: PricingUpdateInput["imageModels"] = [];
+    for (const key of form.keys()) {
+      const textMatch = /^text_model_(\d+)$/.exec(key);
+      if (textMatch) {
+        const suffix = textMatch[1]!;
+        const model = form.get(`text_model_${suffix}`)?.trim() ?? "";
+        if (!model) continue;
+        textModels.push({
+          model,
+          costInputCnyPerMtok: Number(form.get(`text_cost_input_${suffix}`) ?? 0),
+          costOutputCnyPerMtok: Number(form.get(`text_cost_output_${suffix}`) ?? 0),
+        });
+        continue;
+      }
+      const imageMatch = /^image_model_(\d+)$/.exec(key);
+      if (imageMatch) {
+        const suffix = imageMatch[1]!;
+        const model = form.get(`image_model_${suffix}`)?.trim() ?? "";
+        if (!model) continue;
+        imageModels.push({
+          model,
+          costImageCny: Number(form.get(`image_cost_${suffix}`) ?? 0),
+          imageCredits: Number(form.get(`image_credits_${suffix}`) ?? 0),
+        });
+      }
+    }
+    return {
+      confirmDualWrite: form.get("confirmDualWrite") === "on",
+      syncLitellm: form.get("syncLitellm") === "on",
+      settings: {
+        cnyPerCredit: Number(form.get("cnyPerCredit") ?? 0),
+        textMarkup: Number(form.get("textMarkup") ?? 0),
+        dailyFreeCredits: Number(form.get("dailyFreeCredits") ?? 0),
+      },
+      textModels,
+      imageModels,
+    };
+  }
+
+  async function renderCreditsAdmin(res: ServerResponse, flash: { kind: "ok" | "err"; text: string } | null, created?: import("../credits/service.ts").CreatedRedemptionBatch | null): Promise<void> {
+    const service = requireCredits();
+    const [overview, pricing] = await Promise.all([service.adminOverview(200), service.pricingRows()]);
+    sendAdminHtml(res, 200, renderAdminCreditsPage({
+      settings: overview.settings,
+      totals: overview.totals,
+      wallets: overview.wallets,
+      recentLedger: overview.recentLedger,
+      redemptions: overview.redemptions,
+      mismatches: overview.mismatches,
+      pricing,
+      created: created ?? null,
+      canRestartGateway: Boolean(service.config.litellmContainer),
+      flash,
+    }));
+  }
+
   function requireInstances(): InstanceManager {
     if (!instances) {
       throw new AppError("service_unavailable", { message: "实例服务尚未启用，请检查部署配置。" });
@@ -242,9 +314,44 @@ export function createApp(deps: AppDeps): SpawnerApp {
     const user = await auth.currentUser(sessionToken(req));
     if (!user) return redirect(res, "/login");
     const view = await homeInstanceView(user);
+    const url = new URL(req.url ?? "/", "http://local");
+    let creditsView: { summary: import("../credits/service.ts").CreditWalletSummary; entries: import("../credits/service.ts").LedgerEntryView[]; flash: string | null } | null = null;
+    if (credits?.enabled) {
+      const summary = await credits.summary(user.userId);
+      const entries = await credits.ledger(user.userId, 10);
+      const ok = url.searchParams.get("credits_ok");
+      const error = url.searchParams.get("credits_error");
+      const flash = ok === "redeemed"
+        ? "兑换成功，积分已到账。"
+        : error === "redeem_failed"
+          ? "兑换码无效、已使用或已过期。"
+          : error === "invalid_request"
+            ? "兑换码格式不正确，请检查后重试。"
+            : null;
+      creditsView = { summary, entries, flash };
+    }
     // 账号页是唯一允许内联脚本的页面（等待/加载态轮询同源 API），
     // 用放宽的 ACCOUNT_CSP；其余页面仍是严格无脚本 CSP。
-    sendHtml(res, 200, renderHomePage(user, view), { "content-security-policy": ACCOUNT_CSP });
+    sendHtml(res, 200, renderHomePage(user, view, creditsView), { "content-security-policy": ACCOUNT_CSP });
+  });
+
+  // 无 JavaScript 兜底：账号页兑换码表单直接 POST。
+  route("POST", "/credits/redeem", async (req, res) => {
+    assertSameOrigin(req, config);
+    const user = await requireUser(req);
+    let form: URLSearchParams;
+    try {
+      form = await readForm(req, config.bodyLimitBytes);
+    } catch {
+      return redirect(res, "/?credits_error=invalid_request");
+    }
+    try {
+      await requireCredits().redeem(user, form.get("code") ?? "", requestContext(req, config).ip);
+      redirect(res, "/?credits_ok=redeemed");
+    } catch (error) {
+      const code = isAppError(error) ? error.code : "redeem_failed";
+      redirect(res, `/?credits_error=${encodeURIComponent(code === "invalid_request" ? "redeem_failed" : code)}`);
+    }
   });
 
   // 无 JavaScript 环境下的表单兜底：同步创建/复用实例后回到账号页。
@@ -360,6 +467,33 @@ export function createApp(deps: AppDeps): SpawnerApp {
     assertSameOrigin(req, config);
     await auth.logout(sessionToken(req), requestContext(req, config));
     sendJson(res, 200, { ok: true }, { "set-cookie": clearSessionCookie(config) });
+  });
+
+  // ---- 积分只读 API（我的消耗） ----
+  route("GET", "/api/credits/me", async (req, res) => {
+    const user = await requireUser(req);
+    const summary = await requireCredits().summary(user.userId);
+    sendJson(res, 200, { summary });
+  });
+
+  route("GET", "/api/credits/transactions", async (req, res) => {
+    const user = await requireUser(req);
+    const url = new URL(req.url ?? "/", "http://local");
+    const limit = Number(url.searchParams.get("limit") ?? 50);
+    const entries = await requireCredits().ledger(user.userId, Number.isFinite(limit) ? limit : 50);
+    sendJson(res, 200, { entries });
+  });
+
+  route("POST", "/api/credits/redeem", async (req, res) => {
+    assertSameOrigin(req, config);
+    const user = await requireUser(req);
+    const body = await readJson(req, config.bodyLimitBytes);
+    const outcome = await requireCredits().redeem(
+      user,
+      typeof body.code === "string" ? body.code : "",
+      requestContext(req, config).ip,
+    );
+    sendJson(res, 200, { credits: outcome.credits, summary: outcome.summary });
   });
 
   // ---- 实例生命周期（TASK-3.3） ----
@@ -615,6 +749,38 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
+    // ---- 积分与定价（薄积分层 v1） ----
+    if (path === "/admin/credits" && method === "GET") {
+      await adminUser(req);
+      const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
+      await renderCreditsAdmin(res, flash);
+      return true;
+    }
+
+    if (path === "/admin/credits/adjust" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const form = await readForm(req, config.bodyLimitBytes);
+      try {
+        await requireCredits().adjust(
+          user,
+          {
+            userId: form.get("userId") ?? "",
+            deltaCredits: Number(form.get("deltaCredits") ?? 0),
+            reason: form.get("reason") ?? "",
+          },
+          requestContext(req, config).ip,
+        );
+        redirect(res, "/admin/credits?ok=credits_adjusted");
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        const message = isAppError(error) ? error.message : "";
+        const flashCode = /负数/.test(message) ? "credits_negative" : code;
+        redirect(res, `/admin/credits?error=${encodeURIComponent(flashCode)}`);
+      }
+      return true;
+    }
+
     // ── 插件管理（2026-12-04）─────────────────────────────────────
     if (path === "/admin/plugins" && method === "GET") {
       await adminUser(req);
@@ -658,6 +824,30 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
+    if (path === "/admin/credits/redemptions" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const form = await readForm(req, config.bodyLimitBytes);
+      const rawDays = (form.get("expiresDays") ?? "").trim();
+      try {
+        const created = await requireCredits().createRedemptionCodes(
+          user,
+          {
+            credits: Number(form.get("credits") ?? 0),
+            count: Number(form.get("count") ?? 1),
+            note: form.get("note") ?? null,
+            expiresDays: rawDays === "" ? null : Number(rawDays),
+          },
+          requestContext(req, config).ip,
+        );
+        await renderCreditsAdmin(res, adminFlash("redemption_batch"), created);
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/credits?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
     const pluginActionMatch = /^\/admin\/plugins\/(pp_[0-9a-f]{16})\/(enable|disable|delete)$/.exec(path);
     if (pluginActionMatch && method === "POST") {
       await adminUser(req);
@@ -675,6 +865,60 @@ export function createApp(deps: AppDeps): SpawnerApp {
       } catch (error) {
         const code = isAppError(error) ? error.code : "internal_error";
         redirect(res, `/admin/plugins?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    const revokeRedemptionMatch = /^\/admin\/credits\/redemptions\/([A-Za-z0-9_-]+)\/revoke$/.exec(path);
+    if (revokeRedemptionMatch && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      try {
+        await requireCredits().revokeRedemption(user, revokeRedemptionMatch[1]!, requestContext(req, config).ip);
+        redirect(res, "/admin/credits?ok=redemption_revoked");
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/credits?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    if (path === "/admin/credits/pricing" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const form = await readForm(req, config.bodyLimitBytes);
+      try {
+        const result = await requireCredits().updatePricing(
+          user,
+          parsePricingForm(form),
+          requestContext(req, config).ip,
+        );
+        if (result.sync && result.sync.status === "failed") {
+          redirect(res, "/admin/credits?error=pricing_sync_failed");
+        } else {
+          redirect(res, "/admin/credits?ok=pricing_saved");
+        }
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/credits?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    if (path === "/admin/credits/apply-gateway" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const form = await readForm(req, config.bodyLimitBytes);
+      if (form.get("confirmRestart") !== "on") {
+        redirect(res, "/admin/credits?error=invalid_request");
+        return true;
+      }
+      try {
+        const result = await requireCredits().applyGatewayConfig(user, requestContext(req, config).ip);
+        redirect(res, `/admin/credits?${result.ok ? "ok=gateway_applied" : "error=gateway_failed"}`);
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
+        redirect(res, `/admin/credits?error=${encodeURIComponent(code)}`);
       }
       return true;
     }
@@ -873,7 +1117,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  return { server, auth, instances, proxy, admin, close };
+  return { server, auth, instances, proxy, admin, credits, close };
 }
 
 function parseMoneyField(raw: string | null | undefined): number | undefined {

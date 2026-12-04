@@ -9,6 +9,7 @@
  */
 
 import type { SessionUser } from "../auth/sessions.ts";
+import type { CreditWalletSummary, LedgerEntryView } from "../credits/service.ts";
 
 export const PRIVACY_NOTICE_SHORT =
   "请勿上传真实学生信息（姓名、身份证号、手机号、家庭住址、照片等）。" +
@@ -93,7 +94,20 @@ function layout(title: string, body: string): string {
   .link-button { width:auto; margin:0; padding:9px 16px; font-size:14px; background:#fff; color:var(--ink);
                  border:1px solid var(--line); }
   pre.policy { white-space:pre-wrap; font-family:inherit; font-size:14px; line-height:1.8; margin:0; }
-  @media (max-width:480px) { .card { padding:20px 16px; } }
+  .credit-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:14px 0 6px; }
+  .credit-grid .cell { background:#fbf7ee; border:1px solid #eadfc7; border-radius:10px; padding:12px 14px; }
+  .credit-grid .cell span { display:block; color:var(--muted); font-size:12.5px; }
+  .credit-grid .cell b { display:block; margin-top:4px; font-size:22px; letter-spacing:-.4px; }
+  .credit-table { width:100%; border-collapse:collapse; margin-top:12px; font-size:13px; }
+  .credit-table th { text-align:left; color:var(--muted); font-weight:600; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .credit-table td { padding:7px 8px; border-bottom:1px solid #eee9df; vertical-align:top; }
+  .credit-table .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .credit-pos { color:#1d8a4e; }
+  .credit-neg { color:#a3301a; }
+  .redeem-row { display:flex; gap:8px; margin-top:10px; }
+  .redeem-row input { flex:1; }
+  .redeem-row button { width:auto; margin-top:0; padding:11px 18px; }
+  @media (max-width:480px) { .card { padding:20px 16px; } .credit-grid { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
@@ -300,7 +314,104 @@ const HOME_SCRIPT = `<script>
 })();
 </script>`;
 
-export function renderHomePage(user: SessionUser, instance: HomeInstanceView): string {
+const KIND_LABELS: Record<string, string> = {
+  consume: "消耗",
+  grant_free: "每日免费额度",
+  grant_paid: "兑换到账",
+  adjust: "管理员调整",
+  refund: "退款",
+  expire: "额度过期",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  text_token: "文本对话",
+  image_count: "生图",
+  daily: "每日额度",
+  redemption: "兑换码",
+  admin: "管理员",
+  refund: "退款",
+  reconcile: "对账",
+};
+
+function fmtCredit(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function fmtCreditTime(value: Date): string {
+  const shifted = new Date(value.getTime() + 8 * 3600_000);
+  return shifted.toISOString().slice(5, 16).replace("T", " ");
+}
+
+function creditLedgerRows(entries: LedgerEntryView[]): string {
+  if (entries.length === 0) {
+    return `<tr><td colspan="4" style="color:var(--muted)">还没有消耗记录。</td></tr>`;
+  }
+  return entries
+    .map((entry) => {
+      const label = KIND_LABELS[entry.kind] ?? entry.kind;
+      const source = SOURCE_LABELS[entry.source] ?? entry.source;
+      const detailParts = [source];
+      if (entry.model) detailParts.push(entry.model);
+      if (entry.imageCount) detailParts.push(`${entry.imageCount} 张`);
+      if (entry.inputTokens || entry.outputTokens) {
+        detailParts.push(`${(entry.inputTokens ?? 0) + (entry.outputTokens ?? 0)} tokens`);
+      }
+      // 消费显示用户价（正数带负号）；发放/调整显示实际入账（付费余额增量）。
+      const delta = entry.kind === "consume"
+        ? -entry.priceCredits
+        : entry.kind === "grant_free"
+          ? entry.freeCredits
+          : entry.amountCredits;
+      const cls = delta >= 0 ? "credit-pos" : "credit-neg";
+      const sign = delta > 0 ? "+" : "";
+      return `<tr>
+        <td><span>${escapeHtml(label)}</span><span style="display:block;color:var(--muted);font-size:11.5px">${escapeHtml(fmtCreditTime(entry.createdAt))}</span></td>
+        <td>${escapeHtml(detailParts.join(" · "))}</td>
+        <td class="num ${cls}">${sign}${fmtCredit(delta)}</td>
+        <td class="num">${entry.kind === "consume" ? `${fmtCredit(entry.freeCredits)} / ${fmtCredit(entry.paidCredits)}` : ""}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function creditPanel(
+  summary: CreditWalletSummary,
+  entries: LedgerEntryView[],
+  flash: string | null,
+): string {
+  return `<div class="card" style="margin-bottom:18px">
+    <h1 style="font-size:18px">我的消耗</h1>
+    <p class="lead" style="margin:4px 0 0">积分用于文本对话与生图。每天 00:00 免费额度补满 ${fmtCredit(summary.dailyFreeCredits)} 积分，当天有效；免费额度用完后扣付费余额。</p>
+    ${flash ? `<div class="error" style="margin-top:12px" role="alert">${escapeHtml(flash)}</div>` : ""}
+    <div class="credit-grid">
+      <div class="cell"><span>可用积分</span><b>${fmtCredit(summary.availableCredits)}</b></div>
+      <div class="cell"><span>今日已用</span><b>${fmtCredit(summary.todayConsumedCredits)}</b></div>
+      <div class="cell"><span>今日免费额度剩余</span><b>${fmtCredit(summary.freeRemaining)}</b></div>
+    </div>
+    <p class="lead" style="margin:8px 0 0">
+      付费余额 ${fmtCredit(summary.balanceCredits)} 积分${summary.arrearsCredits > 0 ? `；欠费 ${fmtCredit(summary.arrearsCredits)} 积分，请补充后继续使用` : ""}。
+      额度将在北京时间 ${escapeHtml(fmtCreditTime(new Date(summary.resetAt)))} 重置。
+    </p>
+    <form method="post" action="/credits/redeem" style="margin-top:12px">
+      <label for="redeemCode">兑换码</label>
+      <div class="redeem-row">
+        <input id="redeemCode" name="code" maxlength="64" autocomplete="off" autocapitalize="characters" placeholder="YXP-XXXX-XXXX-XXXX-XXXX">
+        <button type="submit">兑换</button>
+      </div>
+    </form>
+    <table class="credit-table">
+      <thead><tr><th>记录</th><th>类型</th><th class="num">积分变化</th><th class="num">免费 / 付费</th></tr></thead>
+      <tbody>${creditLedgerRows(entries)}</tbody>
+    </table>
+  </div>`;
+}
+
+export function renderHomePage(
+  user: SessionUser,
+  instance: HomeInstanceView,
+  credits?: { summary: CreditWalletSummary; entries: LedgerEntryView[]; flash?: string | null } | null,
+): string {
   return layout(
     "我的账号",
     `<main class="wide">
@@ -320,6 +431,7 @@ export function renderHomePage(user: SessionUser, instance: HomeInstanceView): s
         </div>
       </div>
       ${instancePanel(instance)}
+      ${credits ? creditPanel(credits.summary, credits.entries, credits.flash ?? null) : ""}
       <div class="notice" style="max-width:760px">
         <strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}
         <a href="/privacy">查看完整说明</a>

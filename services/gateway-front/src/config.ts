@@ -17,6 +17,12 @@ export interface QuotaSettings {
   store?: QuotaStore;
 }
 
+/** 薄积分层 v1：生图结算成功后把事件写进 Redis Stream，由 Spawner 记账。 */
+export interface CreditEventSettings {
+  redisUrl: string;
+  streamKey: string;
+}
+
 export interface FrontConfig {
   port: number;
   upstreamBase: string;
@@ -38,6 +44,8 @@ export interface FrontConfig {
   maxBodyBytes: number;
   /** null disables image counting (tests / non-production embedders). */
   quota: QuotaSettings | null;
+  /** null disables credit event emission (tests / non-production embedders). */
+  creditEvents?: CreditEventSettings | null;
 }
 
 function num(env: Record<string, string | undefined>, name: string, fallback: number): number {
@@ -72,6 +80,20 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
     queueCapacity: num(env, "YX_QUEUE_CAPACITY", 200),
     maxBodyBytes: num(env, "YX_MAX_BODY_BYTES", 32 * 1024 * 1024),
     quota: quotaSettings(env),
+    creditEvents: creditEventSettings(env),
+  };
+}
+
+function creditEventSettings(
+  env: Record<string, string | undefined>,
+): CreditEventSettings | null {
+  const flag = env.YX_CREDITS_EVENTS_ENABLED?.trim().toLowerCase();
+  if (flag === "0" || flag === "false" || flag === "off") return null;
+  const streamKey = env.YX_CREDITS_IMAGE_STREAM?.trim();
+  if (!streamKey) return null;
+  return {
+    redisUrl: env.YX_REDIS_URL?.trim() || "redis://127.0.0.1:6379/0",
+    streamKey,
   };
 }
 

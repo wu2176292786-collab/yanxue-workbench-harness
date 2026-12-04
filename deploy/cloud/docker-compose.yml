@@ -165,6 +165,8 @@ services:
       YX_IMAGE_MAX_PER_REQUEST: "10"
       # 全局模型管理台：白名单按 catalog 文件动态生效（mtime 缓存，无需重启）。
       YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
+      # 薄积分层 v1：生图结算成功后写 Redis Stream，由 Spawner 消费记账。
+      YX_CREDITS_IMAGE_STREAM: yx:credits:image
     volumes:
       - /etc/yx/agent-config:/etc/yx/agent-config:ro
     networks:
@@ -276,6 +278,18 @@ services:
       YX_PLATFORM_DIR: /etc/yx/agent-config
       YX_PLATFORM_INTERNAL_BASE_URL: http://172.32.40.2:8080
       YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+      # ── 薄积分层 v1 ────────────────────────────────────────────────
+      YX_CREDITS_ENABLED: "true"
+      YX_CREDIT_CNY_PER_CREDIT: "0.1"
+      YX_CREDIT_TEXT_MARKUP: "1.2"
+      YX_CREDIT_DAILY_FREE_CREDITS: "50"
+      # 每日预算清零直接打 LiteLLM 管理面（spawner 与 litellm 同在 egress-net）。
+      YX_LITELLM_ADMIN_URL: http://litellm:4000
+      # 定价双写：写入云上配置副本，再由管理员在页面确认重启网关生效。
+      YX_LITELLM_CONTAINER: yx-cloud-litellm-1
+      YX_LITELLM_CONFIG_PATH: /app/deploy-gateway/litellm-config.yaml
+      YX_CREDITS_IMAGE_STREAM: yx:credits:image
+      YX_CREDITS_SYNC_INTERVAL_MS: "60000"
     # 不再直接对外：Caddy 在 9500 终止 TLS 后回源到这里（egress-net 内部可达）
     expose:
       - "8080"
@@ -287,6 +301,9 @@ services:
       # 全局模型/插件管理台需要写 catalog 与密钥文件；只放开这一个子目录，
       # 其余密钥文件（minimax.env 等）仍保持只读。密钥文件以 0400 落盘。
       - /etc/yx/agent-config:/etc/yx/agent-config:rw
+      # 薄积分层定价双写目标：LiteLLM 成本配置（YAML）。spawner 已有
+      # docker.sock（root 等价），此处只多给一个配置文件目录的写权限。
+      - ../gateway:/app/deploy-gateway:rw
     networks:
       tenant-net:
         ipv4_address: 172.32.40.2
