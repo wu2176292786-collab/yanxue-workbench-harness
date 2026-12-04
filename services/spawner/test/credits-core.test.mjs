@@ -223,6 +223,47 @@ describe("image credit event stream parsing", () => {
   });
 });
 
+describe("image stream cursor", () => {
+  test("first read uses -, later reads use an exclusive (cursor id", async () => {
+    const { CreditIngest } = await import("../src/credits/ingest.ts");
+    const commands = [];
+    let cursor = null;
+    const pool = {
+      async query(sql) {
+        if (/from credit_ingest_state/i.test(sql)) {
+          return { rows: cursor ? [{ cursor }] : [] };
+        }
+        return { rows: [] };
+      },
+    };
+    const redis = {
+      async command(args) {
+        commands.push(args);
+        return [];
+      },
+    };
+    const credits = {
+      async pricingMap() { return new Map(); },
+      async charge() { throw new Error("no attribution, must not charge"); },
+    };
+    const ingest = new CreditIngest({
+      pool,
+      litellmPool: { async query() { return { rows: [] }; } },
+      redis,
+      credits,
+      config: { enabled: true, imageStreamKey: "yx:credits:image", imageModels: [] },
+      logger: () => undefined,
+    });
+
+    await ingest.ingestImages();
+    assert.equal(commands[0][2], "-", "首轮必须是合法的最小 id");
+
+    cursor = "1700000000000-0";
+    await ingest.ingestImages();
+    assert.equal(commands[1][2], "(1700000000000-0)", "有游标时用开区间避免重复消费");
+  });
+});
+
 describe("redemption codes", () => {
   test("normalization is case- and separator-insensitive", () => {
     assert.equal(

@@ -232,13 +232,14 @@ export class CreditIngest {
       return { events: 0, images: 0, skipped: 0 };
     }
     const cursor = await this.#getCursor("image_stream");
-    const start = cursor ?? "-";
     let reply: RedisReply;
     try {
       reply = await this.#deps.redis.command([
         "XRANGE",
         this.#deps.config.imageStreamKey,
-        `(${start}`,
+        // 首次读取用 "-"（最小 id）；有游标时才用 "(" 表示开区间。
+        // 写成 "(-" 会被 Redis 判为非法 id（首轮实测 RedisReplyError）。
+        cursor ? `(${cursor})` : "-",
         "+",
         "COUNT",
         200,

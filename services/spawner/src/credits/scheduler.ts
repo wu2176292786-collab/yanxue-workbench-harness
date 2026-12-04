@@ -94,7 +94,7 @@ export class CreditsScheduler {
       const code = (error as { code?: string } | null)?.code;
       if (code === "42P01") {
         if (!this.#schemaWarned) {
-          this.#logger("[credits] schema not ready (migration 004 pending); will retry");
+          this.#logger("[credits] schema not ready (credits migration pending); will retry");
           this.#schemaWarned = true;
         }
         this.#schemaReady = false;
@@ -114,7 +114,7 @@ export class CreditsScheduler {
       const code = (error as { code?: string } | null)?.code;
       if (code === "42P01") {
         if (!this.#schemaWarned) {
-          this.#logger("[credits] schema not ready (migration 004 pending); will retry");
+          this.#logger("[credits] schema not ready (credits migration pending); will retry");
           this.#schemaWarned = true;
         }
         return false;
