@@ -96,7 +96,11 @@ rsync -a --exclude '.git' --exclude 'node_modules' --exclude 'server/data' \
 
 # ── 2) 构建 + 只重建两个服务 ───────────────────────────────────────
 cd /root/yx-workbench-cloud/deploy/cloud
+# spawner 镜像需要宿主机 docker CLI（Dockerfile 会 COPY 并执行 docker --version）；
+# deploy.sh 平时会自动做，这里手动补上，构建后立即删除。
+cp "$(command -v docker)" /root/yx-workbench-cloud/services/spawner/docker-cli-binary
 docker compose -f docker-compose.yml --env-file .env build gateway-front spawner
+rm -f /root/yx-workbench-cloud/services/spawner/docker-cli-binary
 docker compose -f docker-compose.yml --env-file .env up -d --no-deps gateway-front spawner
 
 # ── 3) 迁移（幂等）────────────────────────────────────────────────
