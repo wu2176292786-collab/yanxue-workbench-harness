@@ -201,7 +201,7 @@ rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后
 | TLS | **有**：Caddy 9500 + Let's Encrypt（DNS-01/DNSPod） | 备案后迁 443（80/443 现为其他生产占用），证书同法 |
 | 域名 | anxinban.art 未备案（HTTPS 绕过 EdgeOne 拦截） | **ICP 备案**（未备案 HTTPS 是观察性事实，随时可能失效） |
 | 端口 | 非标准 9500 | 备案后 443 |
-| 速率限制 | **已重标定**：200k TPM / 20 RPM（2026-12-04 真实链实测，见下注） | 按 M6 容量实测再调 |
+| 速率限制 | **标定 v2**：2M TPM / 60 RPM（2026-12-04 返工；首轮 200k/20 误伤已修正，见下注） | 按 M6 容量实测再调 |
 | 实例上限 | 10（`YX_MAX_INSTANCES`） | 按 M6 容量实测 |
 | spawner 容器 | root 运行（docker.sock 所需） | rootless 或 socket proxy |
 | 数据库备份 | 无 | TASK-7.4 |
@@ -211,13 +211,26 @@ rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后
 | study-backend | JSONL 单机存储，tenant auth optional | PG + required |
 | 日志外送 | 无 | M7.5 监控告警 |
 
-**速率限制标定结论（2026-12-04 真实链实测，替代 wave2 的 mock 放宽）**：
-wave2 观察到的「TPM 预扣失真」是 mock 链特有（usage 仅 4 token）。真实链上：
-研学单轮（大 system+17 工具 schema，~65KB）真实输入 **16k-20k tokens**；
-TPM 预扣**不含 max_tokens**（实测 max_tokens=8192 在 tpm=10k 下不触发 429）；
-串行请求完成即释放额度。200k TPM / 20 RPM 下单轮对话零误伤，
-且真实限流在 RPM 维度实测精确拦截（rpm=2 时第 3/4 请求 429）。
-若日后再次出现「请求太频繁」死循环，先查 `docker logs yx-cloud-litellm-1` 的 429 维度。
+**速率限制标定结论 v2（2026-12-04 返工修正，首轮 200k/20 误伤线上用户）**：
+
+首轮标定只测了「单轮 token 量」，漏了 agentic 工作负载的两个真实形态，上线即误伤：
+
+1. **RPM 60（原 20）**：实测 agentic 串行步速 **~31 req/min**（两组独立测量：
+   15 请求/32.6s、25 请求/48.8s）——harness 一轮用户操作是一串工具调用链，
+   每链多次 API 请求。20 RPM 在活跃操作时必触发 `[YX:rate_limited] scope=rpm`。
+   契约 §2「至少 20 RPM」是最低线不是目标值。60 = 实测峰值 ×2 余量。
+2. **TPM 2M（原 200k）**：LiteLLM v3 预扣 = **输入 + 请求 max_tokens**，
+   且 harness 显式发 `max_tokens: 131072`——单轮预扣即 ~151k。
+   并行/重叠请求预扣叠加，2 个重叠即超原 200k（实测复现：3 重叠 2×429，
+   报错形态与线上 `Limit type: tokens. Remaining: 200000` 完全一致——
+   剩余额度在拒绝时接近满额正是预扣模型的特征）。实测真实输出 p95 ≈ 600
+   token，预扣虚高 ~200 倍是 v3 已知形态，无 per-key 真实输出估算配置，
+   运营手段只有放大窗口：2M 允许 ~13 个 151k 预扣重叠。
+   wave2 观察到的「预扣失真」在真实链同样成立，只是触发阈值更高。
+
+验证（2026-12-04 真实链）：实例内 20 连发 agentic burst 零 429；
+重叠 4×151k 预扣 @2M 全部 200。
+若日后再出现「请求太频繁」死循环，先查 `docker logs yx-cloud-litellm-1` 的 429 维度。
 
 ## 五、排障速查
 

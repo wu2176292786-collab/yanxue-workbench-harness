@@ -135,3 +135,14 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
 4. M4 新型号未接入（老板工作台当前用 M3.1-Flash；M4 定价待官方页确认后可加白名单）。
 5. 积分系统（钱包/流水/1.2 倍售价结算）不在本期，是薄积分层独立任务。
 6. 每日预算清零 cron（reset-daily-spend.sh）内测期仍按需手动，未装 cron。
+
+---
+
+# 返工记录（2026-12-04 晚）：RPM/TPM 标定修正
+
+首轮标定（200k TPM/20 RPM）上线即误伤老板真实使用（`[YX:rate_limited] scope=rpm`）。
+根因两条：agentic 串行步速实测 ~31 req/min 超 20 RPM 上限；LiteLLM v3 预扣
+= 输入+max_tokens（harness 显式发 131k），重叠请求叠加超 200k TPM。
+修正为 **2M TPM / 60 RPM**，云上密钥与 compose 均已生效，实例内 20 连发
+burst 与 4×151k 重叠预扣实测零误伤。详细依据见 deploy/cloud/README.md
+「速率限制标定结论 v2」。
