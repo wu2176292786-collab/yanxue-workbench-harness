@@ -156,6 +156,13 @@ model_list:
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
+  # 租户虚拟密钥只授权了用户可见模型名（YX_TEXT/IMAGE_MODEL_IDS），而 fallback
+  # 目标是 *-backup 别名。LiteLLM 默认会拿「这把 key 能否直接调用 fallback
+  # 目标」再校验一次，于是备用渠道永远被跳过（实测日志：caller is not
+  # authorized to call it）。关掉的是「fallback 目标的 key 授权检查」，
+  # 不放开租户直连：用户请求仍要过 yanxue_guard 白名单与 key 自身的模型
+  # 权限，*-backup 不在任何白名单里。
+  enforce_fallback_model_access: false
 
 litellm_settings:
   callbacks: yanxue_guard.proxy_handler_instance

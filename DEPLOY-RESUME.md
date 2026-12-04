@@ -146,3 +146,54 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
 修正为 **2M TPM / 60 RPM**，云上密钥与 compose 均已生效，实例内 20 连发
 burst 与 4×151k 重叠预扣实测零误伤。详细依据见 deploy/cloud/README.md
 「速率限制标定结论 v2」。
+
+---
+
+# LiteLLM 高级能力接入（2026-12-04）
+
+## 状态：五项全部落地，云上真实链路实测
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 原生 Dashboard 安全接入 | ✅ | `https://litellm.i.anxinban.art:9500/ui/`；匿名 401、管理员会话 200（curl 双门实测）；ego-browser 用 `ops-admin` 登录后完整可用（Home：201 请求 / $0.52 / 938.9K tokens），截图 `/tmp/yx-litellm-dashboard.png` |
+| 模型路由 + fallback | ✅ 演练通过 | 文本：主渠道密钥故意改错 → 经实例网关请求 200、内容正常（fallback 生效）；生图：主渠道密钥改错 → 生图仍 200、耗时 30.8s、账本 $0.03177 |
+| 响应缓存 | ✅ 实测命中 | 同一研学 prompt 两次：1.743s → 0.0277s；第二次 SpendLogs spend=0，响应带 `x-litellm-cache-key`；Redis db1 有键 |
+| 成本路由 | ✅ 机制验证 | `routing_strategy: cost-based-routing`；验证组 `yx-text-auto`（M3.1-Flash ¥1/M vs M3 ¥2.1/M）实调命中 **MiniMax-M3.1-Flash**（便宜者），usage 207+8 tokens |
+| 生图计数面板 | ✅ 修复并实测 | 修复前该账号 `todayImages: null`（显示「不可用」）；真实生图后管理台 今日生图 3 / 累计生图 3，每行数字正常 |
+
+## 关键实现
+
+- Dashboard：Caddy 独立 site 块 + `forward_auth spawner:8080 /admin/litellm-auth`
+  （`header_up Host spawner:8080`，避免被 spawner 当实例子域反代）；LiteLLM 自身
+  登录为第二道门。账号在 `/etc/yx/litellm-ui.env`（0400），deploy.sh §1.3 首次
+  部署自动生成（本次补上，避免新环境 compose 因缺 env_file 启动失败）。
+- fallback：每个用户可见模型配 `*-backup` deployment（不在网关白名单，租户请求不到）；
+  `enforce_fallback_model_access: false` 否则 LiteLLM 会以「key 无权调用备用模型名」
+  跳过 fallback（实测日志 `caller is not authorized to call it`）。`num_retries: 0` 不变。
+- 缓存：Redis db1，TTL 3600s，只缓存 completion/acompletion；生图不缓存。
+- 成本路由：同一 `model_name` 多 deployment 时选单价最低；当前用户可见模型组各只有
+  1 个 deployment，线上行为不变；`yx-text-auto` 仅为内部验证组。
+- 生图归属：指纹取 `user_key_hashes.key_hash` 与 LiteLLM key token 的并集
+  （生产 token == sha256(明文 key)），修复控制台 v1 之前创建的存量实例计数丢失。
+
+## 本次真实花费
+
+- 生图 1 张（fallback 演练）：$0.03177（1074 tokens）
+- 文本 fallback 演练 + 缓存两次 + 成本路由一次：合计 < $0.0002
+- **账本合计约 $0.032（≈¥0.23）**；上游实际扣费以渠道后台为准
+
+## 遗留（如实）
+
+1. 备用渠道默认与主渠道同源（deploy.sh 未配置独立灾备端点时）——fallback 机制
+   已真实演练，但「跨渠道容灾」要等渠道方提供备用地址后在 `/etc/yx/*.env` 补
+   `*_BACKUP_*`，重跑 deploy.sh 生效。
+2. 控制台 v1 之前的历史 Redis 计数键若无法对应到当前任何 key 指纹，仍不会出现在
+   面板（只影响存量、且只少不多）；新计数全部可归属。
+3. 成本路由的 `yx-text-auto` 是验证组，不在租户白名单；真要按业务分流需把候选
+   模型加入同一 model_name 组并加入 `YX_TEXT_MODEL_IDS`。
+4. LiteLLM Dashboard 顶部提示「Environment-credential login is enabled」：当前用
+   env 账号（`/etc/yx/litellm-ui.env`）登录，属预期；后续可改 DB 用户体系。
+5. 部署窗口：本次改 litellm 配置时检测到并行 worker 的 RPM 标定也在动 LiteLLM，
+   已按「重建前先看实况、只重建 litellm 容器」串行执行；spawner/caddy/实例未受影响。
+6. 验证用临时管理员会话已从 DB 删除；ego 浏览器里清理了 `yx_session` Cookie，
+   该浏览器中的测试账号需要重新登录一次（服务端会话未吊销）。

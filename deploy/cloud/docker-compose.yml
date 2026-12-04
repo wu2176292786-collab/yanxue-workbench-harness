@@ -94,6 +94,9 @@ services:
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     env_file:
       - /etc/yx/provider-upstream.env
+      # LiteLLM 原生 Dashboard 的登录账号（UI_USERNAME/UI_PASSWORD，
+      # 0400 root）；deploy.sh 首次部署时生成，密码不进 git/日志。
+      - /etc/yx/litellm-ui.env
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
       DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm

@@ -87,6 +87,22 @@ EOF
 fi
 chmod 0400 /etc/yx/provider-upstream.env
 
+# ── 1.3 LiteLLM 原生 Dashboard 登录账号（第二道门）───────────────────────
+# compose 的 litellm 服务把本文件列为 env_file；缺失会导致 compose 启动失败，
+# 所以首次部署必须生成。改密码：删除本文件后重跑 deploy.sh 并重建 litellm。
+step "1.3/8 生成 /etc/yx/litellm-ui.env（Dashboard 登录账号）"
+if [ -s /etc/yx/litellm-ui.env ]; then
+  echo "  已存在，跳过（密码见该文件；不进 git/日志）"
+else
+  UI_PASS="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
+  cat > /etc/yx/litellm-ui.env <<EOF
+UI_USERNAME=ops-admin
+UI_PASSWORD=${UI_PASS}
+EOF
+  chmod 0400 /etc/yx/litellm-ui.env
+  echo "  账号已生成：ops-admin（密码只在 /etc/yx/litellm-ui.env）"
+fi
+
 # ── 1.5 自签通配证书（内测形态；生产换 DNS-01 真证书，见 README）────────────
 step "1.5/8 自签通配证书 *.anxinban.art"
 mkdir -p caddy/certs

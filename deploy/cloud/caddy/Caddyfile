@@ -27,21 +27,24 @@
 # *.i 泛解析与 *.i.anxinban.art 通配证书覆盖范围内，无需新增 DNS。
 # LiteLLM 自身还有一次登录（模型网关账号，见 docs/deploy/litellm-advanced.md），
 # 两层门是刻意设计：spawner 会话门挡住非管理员，网关登录门挡住直连 API。
+# LiteLLM 原生 Dashboard：独立 site 块（同一监听端口，按 Host 分流）。
+# 每个请求先 forward_auth 回问 spawner；非管理员 401，管理员才见到登录页。
+litellm.i.anxinban.art:9500 {
+	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
+	# 注意：本域名以 .i.anxinban.art 结尾，spawner 会把它当实例子域；
+	# 认证子请求把 Host 改成容器地址，确保命中管理端路由而不是实例反代。
+	forward_auth spawner:8080 {
+		uri /admin/litellm-auth
+		header_up Host spawner:8080
+	}
+	reverse_proxy litellm:4000
+}
+
+# 其余域名（入口站 app.* 与实例子域 i-*.*）TLS 终止后回源 spawner。
 :9500 {
 	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
-
-	@litellm host litellm.i.anxinban.art
-	handle @litellm {
-		forward_auth spawner:8080 {
-			uri /admin/litellm-auth
-		}
-		reverse_proxy litellm:4000
-	}
-
-	handle {
-		reverse_proxy spawner:8080 {
-			header_up X-Forwarded-Proto https
-			header_up X-Real-IP {remote_host}
-		}
+	reverse_proxy spawner:8080 {
+		header_up X-Forwarded-Proto https
+		header_up X-Real-IP {remote_host}
 	}
 }
