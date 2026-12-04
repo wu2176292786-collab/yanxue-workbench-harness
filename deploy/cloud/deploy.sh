@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Wave2 云上部署（在云服务器的仓库副本里执行）。
+#
+#   cd /root/yx-workbench-cloud/deploy/cloud
+#   cp .env.example .env   # 填写密钥
+#   ./deploy.sh
+#
+# 幂等：可重复执行。每一步失败即停并打印原因。
+# 不触碰任何非 yx- 资源；不写 22/80/443 端口；不重启 Docker。
+
+set -euo pipefail
+
+CLOUD_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$CLOUD_DIR/../.." && pwd)"
+cd "$CLOUD_DIR"
+
+COMPOSE="docker compose -f docker-compose.yml --env-file .env"
+
+fail() { echo "[deploy] FAIL: $*" >&2; exit 1; }
+step() { echo; echo "==[deploy]== $*"; }
+
+[ -f .env ] || fail ".env 不存在：cp .env.example .env 并填写密钥"
+[ "$(uname -s)" = "Linux" ] || fail "本脚本只能在云服务器（Linux）上执行"
+[ "$(id -u)" -eq 0 ] || fail "需要 root（seccomp 安装 / nftables）"
+
+# ── 1. seccomp profile（Path B，R3 §6.1）─────────────────────────────────
+step "1/7 安装 seccomp profile 到 /etc/yx/"
+mkdir -p /etc/yx
+install -m 0644 -o root -g root "$REPO_ROOT/deploy/security/seccomp-bwrap.json" /etc/yx/seccomp-bwrap.json
+echo "  /etc/yx/seccomp-bwrap.json installed"
+
+# ── 2. runsc 检查 ─────────────────────────────────────────────────────────
+step "2/7 检查 gVisor runsc"
+if ! docker info 2>/dev/null | grep -q runsc; then
+  fail "runsc 未注册到 Docker（见 docs/deploy/spike-03-report.md 的安装步骤）"
+fi
+echo "  runsc registered"
+
+# ── 3. 实例镜像（amd64，缺失才构建；构建约 7 分钟）────────────────────────
+INSTANCE_IMAGE="$(grep -E '^YX_INSTANCE_IMAGE=' .env | tail -1 | cut -d= -f2)"
+INSTANCE_IMAGE="${INSTANCE_IMAGE:-yx-harness:cloud-amd64}"
+step "3/7 实例镜像 $INSTANCE_IMAGE"
+if docker image inspect "$INSTANCE_IMAGE" >/dev/null 2>&1; then
+  echo "  已存在，跳过构建（强制重建：BUILD_HARNESS=1 ./deploy.sh）"
+else
+  echo "  构建中（首次约 7 分钟）…"
+  docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" "$REPO_ROOT" \
+    || fail "实例镜像构建失败"
+fi
+if [ "${BUILD_HARNESS:-0}" = "1" ]; then
+  docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" "$REPO_ROOT" \
+    || fail "实例镜像构建失败"
+fi
+
+# ── 4. 构建服务镜像并起栈 ────────────────────────────────────────────────
+step "4/7 构建并启动 compose 栈"
+# spawner 镜像需要宿主机 docker CLI 二进制（客户端版本与 daemon 一致；
+# download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
+cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
+trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
+$COMPOSE build spawner study-backend gateway-front || fail "服务镜像构建失败"
+rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
+$COMPOSE up -d --wait litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
+  $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
+# litellm 官方镜像缺 healthcheck 定义，单独等
+$COMPOSE up -d litellm
+echo "  等待 litellm 就绪…"
+for i in $(seq 1 90); do
+  if curl -fsS -o /dev/null -H "Authorization: Bearer $(grep -E '^LITELLM_MASTER_KEY=' .env | tail -1 | cut -d= -f2)" \
+      http://127.0.0.1:9511/health/readiness 2>/dev/null; then
+    echo "  litellm ready"; break
+  fi
+  [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs yx-cloud-litellm-1）"
+  sleep 2
+done
+$COMPOSE up -d gateway-front study-backend spawner
+
+# ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
+step "5/7 Spawner 数据库迁移"
+docker run --rm --network yx-cloud_spawner-net --env-file .env \
+  -e YX_DATABASE_URL="postgres://yx:$(grep -E '^YX_SPAWNER_PG_' .env | tail -1 | cut -d= -f2)@spawner-pg:5432/yx_spawner" \
+  yx-spawner:wave2 node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
+
+# ── 6. nftables 出站白名单 ────────────────────────────────────────────────
+step "6/7 应用 nftables 租户隔离规则"
+"$REPO_ROOT/deploy/security/scripts/apply-tenant-egress.sh" \
+  --network yx-tenant-net \
+  --spawner yx-cloud-spawner-1 \
+  --gateway yx-cloud-gateway-front-1 \
+  --study yx-cloud-study-backend-1 || fail "nftables 应用失败"
+
+# ── 7. 状态汇报 ───────────────────────────────────────────────────────────
+step "7/7 状态"
+docker ps --filter "name=yx-cloud" --format "  {{.Names}}\t{{.Status}}"
+echo
+echo "  入口:  $(grep -E '^YX_PUBLIC_BASE_URL=' .env | tail -1 | cut -d= -f2)"
+echo "  下一步: ./smoke.sh  （全链路冒烟）"
+echo "  生成邀请码: ./invite.sh --note 张三 --days 7"

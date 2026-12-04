@@ -74,6 +74,11 @@ export interface DockerRuntimeOptions {
   dockerBin?: string;
   /** TASK-4.1：runsc（gVisor，生产）/ runc（本机开发）。缺省沿用 Docker 默认。 */
   runtime?: string;
+  /**
+   * Path B（R3 §6.1）：宿主机上的自定义 seccomp profile 绝对路径。
+   * 非空时加 `--security-opt seccomp=<path>`；空串/未设置则用 Docker 默认 profile。
+   */
+  seccompProfile?: string;
   endpointMode: "container-ip" | "published";
   network: string;
   publishHost: string;
@@ -182,6 +187,9 @@ export class DockerRuntime implements ContainerRuntime {
       "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
       "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges:true",
+      ...(this.options.seccompProfile
+        ? ["--security-opt", `seccomp=${this.options.seccompProfile}`]
+        : []),
       "--memory", `${this.options.memoryMb}m`,
       "--pids-limit", String(this.options.pidsLimit),
       "--restart", "no",

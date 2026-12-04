@@ -1,0 +1,42 @@
+# Spawner 镜像（Wave2 云上部署）。
+#
+# 需要 Docker CLI 在容器里创建/管理实例容器（挂载宿主 /var/run/docker.sock）。
+# 构建上下文必须是 services/ 目录：spawner 依赖 ../shared/log-redact.ts。
+#
+# 构建前必须先把宿主机的 docker CLI 二进制复制到 services/spawner/docker-cli-binary
+# （deploy/cloud/deploy.sh 的 build 步骤自动做这件事）：
+#   cp "$(command -v docker)" services/spawner/docker-cli-binary
+#   docker build -f services/spawner/Dockerfile -t yx-spawner:wave2 services/
+# 复制宿主机二进制的原因：客户端版本与宿主机 daemon 完全一致；云上访问
+# download.docker.com 不稳定。
+#
+# 运行依赖（环境注入，镜像内不含任何密钥）：详见 deploy/cloud/.env.example。
+# 启动前必须先迁移：
+#   docker run --rm --network <spawner-net> --env-file .env yx-spawner:wave2 \
+#     node_modules/.bin/tsx src/migrate-cli.ts
+
+FROM node:24-bookworm-slim
+
+COPY spawner/docker-cli-binary /usr/local/bin/docker
+RUN chmod +x /usr/local/bin/docker && docker --version
+
+WORKDIR /app/spawner
+
+# 依赖层单独复制以命中缓存。
+COPY spawner/package.json spawner/package-lock.json ./
+RUN npm ci --no-audit --no-fund --fetch-retries=8 --fetch-timeout=120000
+
+# 共享模块（../shared 相对 import）。
+WORKDIR /app
+COPY shared ./shared
+COPY spawner ./spawner
+
+# 二进制不入库也不该留在镜像层以外的上下文里；构建完成后由 deploy.sh 删除。
+RUN rm -f /app/spawner/docker-cli-binary
+
+WORKDIR /app/spawner
+ENV NODE_ENV=production
+EXPOSE 8080
+# 以 root 运行：docker.sock 的属主组在容器里不可预知，内测阶段不处理
+# group 映射；实例容器本身仍然是完整加固。风险已写入 deploy/cloud/README.md。
+CMD ["node_modules/.bin/tsx", "src/index.ts"]

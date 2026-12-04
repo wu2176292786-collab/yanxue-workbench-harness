@@ -52,6 +52,7 @@ async function main(): Promise<void> {
     pool,
     runtime: new DockerRuntime({
       runtime: config.instances.runtime,
+      seccompProfile: config.instances.seccompProfile,
       endpointMode: config.instances.endpointMode,
       network: config.instances.network,
       publishHost: config.instances.publishHost,

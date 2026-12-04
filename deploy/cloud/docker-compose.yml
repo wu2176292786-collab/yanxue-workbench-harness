@@ -1,0 +1,237 @@
+# Wave2 云上内测编排（deploy/cloud/）。全部容器/卷/镜像由 compose 自动带
+# yx-cloud 项目前缀；网络显式命名 yx-。
+#
+# 网络拓扑：
+#   yx-tenant-net  internal，实例与实例可达的服务（网关前端/研学后端/Spawner）。
+#                  实例由 Spawner 动态创建并加入此网络；static IP 供实例直连
+#                  （runsc 下 Docker 内嵌 DNS 不可用，R3 §5.8-6）。
+#   yx-egress-net  普通 bridge，需要出公网的成员（litellm→mock 上游、compose 拉镜像）。
+#   yx-spawner-net Spawner ↔ 自己的 PostgreSQL 的私有网段。
+#
+# 端口：只有 Spawner 9500 对外开放；LiteLLM 管理面绑 127.0.0.1:9511（排障用）。
+# 上游永远是 mock（docs/deploy/mock-openai-upstream.py），不产生任何费用。
+
+name: yx-cloud
+
+networks:
+  tenant-net:
+    name: yx-tenant-net
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.40.0/24
+  egress-net:
+    name: yx-egress-net
+    driver: bridge
+  spawner-net:
+    name: yx-spawner-net
+    driver: bridge
+    internal: true
+
+services:
+  # ── Spawner 的 PostgreSQL ────────────────────────────────────────────────
+  spawner-pg:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: yx
+      POSTGRES_PASSWORD: ${YX_SPAWNER_PG_PASSWORD:?set in .env}
+      POSTGRES_DB: yx_spawner
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yx -d yx_spawner"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - spawner-pgdata:/var/lib/postgresql/data
+    networks:
+      - spawner-net
+
+  # ── LiteLLM 的 PostgreSQL（密钥账本）────────────────────────────────────
+  litellm-pg:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_DB: litellm
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - litellm-pgdata:/var/lib/postgresql/data
+    networks:
+      - egress-net
+
+  # ── mock 上游（唯一上游；文本+生图都不产生费用）────────────────────────
+  mock-upstream:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    command: ["python3", "/opt/mock-openai-upstream.py"]
+    environment:
+      MOCK_PORT: "18899"
+    volumes:
+      - ../../docs/deploy/mock-openai-upstream.py:/opt/mock-openai-upstream.py:ro
+    networks:
+      - egress-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:18899/health',timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ── LiteLLM（模型网关；租户流量不直连，管理面只绑 127.0.0.1）────────────
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
+      DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm
+      MINIMAX_API_BASE: http://mock-upstream:18899/v1
+      MINIMAX_API_KEY: mock-upstream-key
+      IMAGE_API_BASE: http://mock-upstream:18899/v1
+      IMAGE_API_KEY: mock-upstream-key
+      YX_TEXT_MODEL_IDS: MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
+      YX_IMAGE_MODEL_IDS: gpt-image-2.6-flare,gpt-image-2.6-sunburst
+      YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
+      PYTHONPATH: /app/hooks
+    ports:
+      - "127.0.0.1:9511:4000"
+    volumes:
+      - ../gateway/litellm-config.mock.yaml:/app/config.yaml:ro
+      - ../gateway/hooks:/app/hooks:ro
+    networks:
+      - egress-net
+    depends_on:
+      litellm-pg:
+        condition: service_healthy
+      mock-upstream:
+        condition: service_started
+
+  # ── 生图张数配额存储 ─────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - image-quota-redis:/data
+    networks:
+      - egress-net
+
+  # ── 网关前端（契约信封/白名单/并发闸/生图配额；实例访问的网关入口）────
+  gateway-front:
+    build:
+      context: ../../services
+      dockerfile: gateway-front/Dockerfile
+    image: yx-gateway-front:wave2
+    restart: unless-stopped
+    environment:
+      YX_FRONT_PORT: "4000"
+      YX_LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
+      YX_TEXT_MODEL_IDS: MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
+      YX_IMAGE_MODEL_IDS: gpt-image-2.6-flare,gpt-image-2.6-sunburst
+      YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
+      YX_MAX_CONCURRENT: "1"
+      YX_GLOBAL_CONCURRENCY: "8"
+      YX_QUEUE_MAX_WAIT_MS: "30000"
+      YX_REDIS_URL: redis://redis:6379/0
+      YX_IMAGE_DAILY_LIMIT: "10"
+      YX_IMAGE_MAX_PER_REQUEST: "10"
+    networks:
+      tenant-net:
+        ipv4_address: 172.31.40.10
+      egress-net: {}
+    depends_on:
+      - litellm
+      - redis
+
+  # ── 研学数据后端（mock 单机版，JSONL 存储，tenant auth optional）────────
+  study-backend:
+    build:
+      context: ../../study-mock
+      dockerfile: server/Dockerfile
+    image: yx-study-backend:wave2
+    restart: unless-stopped
+    environment:
+      PORT: "8896"
+      HOST: 0.0.0.0
+      YX_DATA_DIR: /data
+      TENANT_AUTH_MODE: optional
+      TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
+      TENANT_TOKEN_ISSUER: yanxue-spawner
+      TENANT_TOKEN_AUDIENCE: yanxue-study-backend
+    volumes:
+      - study-data:/data
+    networks:
+      tenant-net:
+        ipv4_address: 172.31.40.11
+
+  # ── Spawner（注册/登录/实例调度/反代；唯一对外端口）─────────────────────
+  spawner:
+    build:
+      context: ../../services
+      dockerfile: spawner/Dockerfile
+    image: yx-spawner:wave2
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development   # 见 README「与生产的差异」：内测 HTTP，生产必须 production+HTTPS
+      YX_SPAWNER_PORT: "8080"
+      YX_DATABASE_URL: postgres://yx:${YX_SPAWNER_PG_PASSWORD}@spawner-pg:5432/yx_spawner
+      YX_PUBLIC_BASE_URL: ${YX_PUBLIC_BASE_URL:-http://211.159.186.39.nip.io:9500}
+      YX_COOKIE_SECURE: "false"
+      YX_COOKIE_SAMESITE: lax
+      YX_SESSION_SECRET: ${YX_SESSION_SECRET:?set in .env}
+      YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
+      YX_TENANT_TOKEN_ISSUER: yanxue-spawner
+      YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
+      YX_INSTANCE_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:cloud-amd64}
+      YX_INSTANCE_RUNTIME: runsc
+      YX_INSTANCE_SECCOMP_PROFILE: /etc/yx/seccomp-bwrap.json
+      YX_GATEWAY_MODE: real
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
+      YX_GATEWAY_BASE_URL: http://172.31.40.10:4000
+      YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
+      YX_DAILY_BUDGET_CNY: "5"
+      YX_INSTANCE_DOMAIN: 211.159.186.39.nip.io
+      YX_INSTANCE_PUBLIC_PORT: "9500"
+      YX_SESSION_COOKIE_DOMAIN: 211.159.186.39.nip.io
+      YX_INSTANCE_ENDPOINT_MODE: container-ip
+      YX_INSTANCE_NETWORK: yx-tenant-net
+      YX_INSTANCE_MEMORY_MB: "768"
+      YX_INSTANCE_PIDS_LIMIT: "256"
+      YX_MAX_INSTANCES: "10"
+      YX_PREWARM_SIZE: "1"
+      YX_IDLE_STOP_SECONDS: "1800"
+      # 实例内直连静态 IP（runsc 无内嵌 DNS）
+      YX_INSTANCE_GATEWAY_BASE_URL: http://172.31.40.10:4000
+      YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.31.40.10:4000/v1
+      YX_INSTANCE_STUDY_API_BASE: http://172.31.40.11:8896
+    ports:
+      - "9500:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      tenant-net:
+        ipv4_address: 172.31.40.2
+      egress-net: {}
+      spawner-net: {}
+    depends_on:
+      spawner-pg:
+        condition: service_healthy
+      gateway-front:
+        condition: service_started
+
+volumes:
+  spawner-pgdata:
+  litellm-pgdata:
+  image-quota-redis:
+  study-data:

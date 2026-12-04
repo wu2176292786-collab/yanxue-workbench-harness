@@ -44,6 +44,12 @@ export interface InstanceConfig {
    */
   runtime: string;
   /**
+   * Path B（R3 §6.1）：自定义 seccomp 在宿主机上的绝对路径，传入容器的
+   * `--security-opt seccomp=<path>`，恢复 runsc/runc 下 bwrap 所需的命名空间
+   * syscall。空串表示用 Docker 默认 profile（仅本机调试）。
+   */
+  seccompProfile: string;
+  /**
    * D12：实例地址获取方式必须可替换。
    * container-ip：生产 Linux，直接访问 tenant-net 内的容器 IP；
    * published：本机 macOS / 测试，映射到 127.0.0.1 的随机端口。
@@ -313,6 +319,12 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     add("生产环境 YX_INSTANCE_RUNTIME 必须是 runsc（gVisor）；runc 只允许本机开发/测试");
   }
 
+  // Path B（R3 §6.1）：默认指向宿主机固定路径的自定义 seccomp；空串显式关闭。
+  const seccompProfile =
+    env.YX_INSTANCE_SECCOMP_PROFILE === undefined || env.YX_INSTANCE_SECCOMP_PROFILE === null
+      ? "/etc/yx/seccomp-bwrap.json"
+      : env.YX_INSTANCE_SECCOMP_PROFILE.trim();
+
   const gatewayModeRaw = env.YX_GATEWAY_MODE?.trim().toLowerCase() ?? "mock";
   let gatewayMode: InstanceConfig["gatewayMode"];
   if (gatewayModeRaw === "mock" || gatewayModeRaw === "real") gatewayMode = gatewayModeRaw;
@@ -369,6 +381,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     image: instanceImage,
     network: instanceNetwork,
     runtime,
+    seccompProfile,
     endpointMode,
     publishHost: env.YX_INSTANCE_PUBLISH_HOST?.trim() || "127.0.0.1",
     memoryMb: parseInteger(env, "YX_INSTANCE_MEMORY_MB", 768, { add }, 128, 65_536),
