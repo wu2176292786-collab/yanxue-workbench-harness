@@ -1,6 +1,6 @@
 # R3 调研：容器内 Agent 命令执行沙箱的业界方案
 
-> 日期：2026-12-03～04｜分支：`task/r3-sandbox-research`｜任务：`task_b0e55160d8ec` / `ctx_0b43027a5b6b`
+> 日期：2026-12-03～04｜分支：`task/r3-sandbox-research`｜任务：`task_b0e55160d8ec` / `ctx_0b43027a5b6b`（收尾：`task_c15fe52905f3` / `ctx_8ffa71cf54cf`）
 > 性质：纯调研 + 本机/云上小验证，**不改产品代码**。
 > 云主机：`root@211.159.186.39`（腾讯云 Rocky Linux 9.4，4 核，内核 `5.14.0-570.58.1.el9_6.x86_64`，Docker 29.5.2，gVisor `release-20261130.0`）。
 > 红线：未调用真实付费模型/生图；测试资源全部 `yx-r3-*` 前缀、端口 9500–9599，**用完已清理**并复核生产容器全部 Up；Coder 为 AGPL-3.0，**只读其文档与行为，未复制代码**。
@@ -12,7 +12,7 @@
 | # | 问题 | 结论 |
 |---|---|---|
 | 1 | 业界主流是“修嵌套沙箱”还是“接受容器边界即沙箱”？比例？ | **取决于谁拥有外层边界，而不是取决于是否容器化。** 托管多租户平台（OpenHands、E2B、Modal、Fly、Coder、Gitpod/OpenVSCode）**6/6 不修**：每个租户一个容器/VM，外层就是沙箱，容器内不再套。本地 Agent harness（Codex、Claude Code/srt、dsh）**3/3 默认修**：本机没有外层边界，必须在 OS 层套一层。我们的形态是“托管平台里跑本地 harness”，业界的共同答案是：**要么明确接受外层边界并降级，要么把容器的 seccomp 放宽到让现有 bwrap 能跑**；没有人在 gVisor 里重新实现一套完整的内层沙箱。 |
-| 2 | 如果要修，runsc 容器里哪条路真的可行？ | **修好的 bwrap 可行，且已云上实测。** 根因不是 gVisor 不支持 user namespace，而是 **Docker 默认 seccomp 在 `--cap-drop ALL` 下拒绝了 `clone`/`clone3`/`unshare`/`mount`**。给容器换一份“Docker 默认 profile + 允许命名空间相关 syscall”的自定义 seccomp 后，dsh 的**精确** bwrap profile（`--ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent`）在 runsc 下通过：`/etc/nope` 写被拒、`/work/ok` 写成功、`Pid: 2`。**不改 dsh 一行代码。** |
+| 2 | 如果要修，runsc 容器里哪条路真的可行？ | **修好的 bwrap 可行，且已云上实测。** 根因不是 gVisor 不支持 user namespace，而是 **Docker 默认 seccomp 在 `--cap-drop ALL` 下拒绝了 `clone`/`clone3`/`unshare`/`mount`**。给容器换一份“Docker 默认 profile + 允许命名空间相关 syscall”的自定义 seccomp 后，dsh 的**精确** bwrap profile（`--ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent`）在 runsc 下通过：`/etc/nope` 写被拒、`/work/ok` 写成功、`Pid: 2`。**不改 dsh 一行代码。** 生产 `yx-harness` 真实镜像也已复跑，`LocalSandboxProvider.confine()` 返回 `enforcement: full` / `argv0: bwrap`（§5.8）。 |
 | 3 | 不修的话，业界用什么补偿控制？覆盖如何？ | 外层容器/VM + 非 root + `cap-drop ALL` + `no-new-privileges` + 只读 rootfs + 唯一可写卷 + 内存/pids 限额 + 出站白名单 + 环境变量白名单/虚拟密钥。覆盖：**容器逃逸、提权、资源耗尽、出站访问、真实密钥泄露**都覆盖得不错；**文件读隔离**和**同容器内进程互操作**覆盖较弱——bwrap 本身也不做读隔离（`--ro-bind / /` 仍可读全盘），它真正加的是**写收敛到工作区**和**PID 命名空间**。 |
 | 4 | `danger-full-access` 是业界常态吗？OpenHands 真实选择是什么？ | **托管平台里是常态，本地 harness 里不是。** OpenHands 开源自托管的真实选择是：**Docker 容器即沙箱，容器内不再套沙箱，agent 用户有 `NOPASSWD:ALL` sudo**；`docker run` 只有 `--rm`、`--ulimit nofile`、127.0.0.1 端口绑定，没有 `--read-only`/`--cap-drop`/`--security-opt`/内存/pids 限制。也就是说，它比我们现在的加固松得多。我们的 `danger-full-access`（如果选 A）仍然是在 gVisor + 非 root + cap-drop + 只读 rootfs + 出站白名单之内，安全姿态高于 OpenHands 自托管。 |
 | 5 | 决策矩阵与推荐？ | **推荐 B：保留 gVisor，给容器加自定义 seccomp，恢复 bwrap，继续 `workspace-write`。** 成本是一个 JSON + 一个 `--security-opt`，对 harness 零侵入，隔离强度最高。**兜底 A：** 如果安全不接受放宽 seccomp，再设 `DSH_PERMISSION_MODE=danger-full-access`，并把“容器边界是唯一边界”写进部署清单。**不推荐：** 生产改 runc（丢 gVisor）、容器内换 nsjail（重复且要改 provider）、firejail（容器内直接拒绝嵌套）。 |
@@ -56,9 +56,11 @@ SPIKE-03 的结论是“gVisor 下应用层沙箱不可用，建议 `danger-full
 - 但 dsh 的链是 `bwrap → landlock`，**bwrap 是第一级**；bwrap 恢复后不会再走到 Landlock。所以“Landlock 在 gVisor 下不可用”不再构成阻塞。
 - 如果 bwrap 也失败，dsh 仍然会 fail closed，不会静默降级；这个安全设计是对的，应保留。
 
-### 1.4 需要更正的既有文档（本任务未改，等结论被接受后再改）
+### 1.4 需要更正的既有文档（2026-12-04 已回写，均带“R3 修正”标注）
 
-| 文档 | 现在的说法 | 应改为 |
+四份文档已按本报告结论就地修改，并在每处修正处标注了覆写的原章节：
+
+| 文档 | 原来的说法 | 已改为 |
 |---|---|---|
 | `docs/deploy/spike-03-report.md` §3.4、§6 | “bwrap 在容器内不可用，与运行时无关”“不可行：在 gVisor 内修好 bwrap” | “bwrap 在**默认 seccomp + cap-drop ALL** 下不可用；放宽命名空间相关 seccomp 后，runsc 下可用，已用 dsh 精确 profile 实测” |
 | `docs/deploy/cloud-validation-report.md` §4、§8 | 推荐 `danger-full-access` | 先评估 Path B；Path B 通过则保持 `workspace-write` |
@@ -518,6 +520,151 @@ open-passwd=ok (seccomp cannot filter paths)
 4. runc 下 `--proc /proc` 需要 `systempaths=unconfined` 或改成 `--bind /proc /proc`；生产是 runsc，不受影响。
 5. nsjail 能跑但要缩 flags、换 provider，不划算；firejail 直接不可用；应用层 seccomp 不能替代文件隔离。
 
+### 5.8 真实 `yx-harness` 镜像终证（2026-12-04）
+
+§5.1–5.7 用的是 Alpine 测试镜像（bubblewrap 0.12.0）。为避免“Alpine 环境变量”被当成终证，本节用生产 Dockerfile 构建的真实镜像复跑。**这是本任务最关键的一组证据。**
+
+**镜像**：`deploy/images/harness/Dockerfile` 云上原生构建（amd64），tag `yx-r3-harness:real`，1.7 GB / 内容 387 MB，image ID `d4644dc95790`。运行时为 Debian bookworm 的 **bubblewrap 0.8.0**（与 Alpine 的 0.12.0 不同，结论不依赖具体版本），Node v24.23.0，uid 10001。
+
+**容器参数**（生产加固 + Path B）：
+
+```sh
+docker run -d --name yx-r3-real \
+  --runtime=runsc \
+  --user 10001:10001 \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --security-opt seccomp=/root/yx-r3-seccomp/seccomp-userns.json \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+  --memory 768m --memory-swap 768m --pids-limit 256 \
+  -v yx-r3-real-data:/data \
+  yx-r3-harness:real
+```
+
+#### （1）默认 seccomp 对照：仍然 FAIL
+
+同一真实镜像、同样 `--cap-drop ALL`，只去掉自定义 seccomp：
+
+```
+bwrap: No permissions to create new namespace, likely because the kernel does not
+allow non-privileged user namespaces.
+unshare: unshare failed: Operation not permitted
+```
+
+这证明 Alpine 上看到的“默认 FAIL”不是 Alpine 的变量，生产镜像同样如此；也再次说明根因是 seccomp 而不是 gVisor。
+
+#### （2）自定义 seccomp 下，dsh 精确 profile 通过
+
+read-only（`bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent`）：
+
+```
+bwrap-ro-ok
+etc-write-denied
+container-pid-ns=pid:[5]
+bwrap-pid=2
+bwrap-pid-ns=pid:[18]
+```
+
+workspace-write（追加 `--tmpfs /tmp --bind /data/workspace /data/workspace`）：
+
+```
+bwrap-ww-ok
+workspace-writable
+tmp-writable
+etc-write-denied
+```
+
+写入面正确：`/etc` 拒绝、工作区与 `/tmp` 可写；PID namespace 确实新建（`pid:[18]` ≠ 容器 `pid:[5]`），bwrap 内第一个用户进程是 PID 2（bwrap 自身为 1）。
+
+#### （3）dsh 自己的探测与 `confine()`：bwrap 被选中
+
+`harness-sandbox-probe.mjs`（真实镜像、真实容器内）：
+
+```json
+{
+  "bwrap": { "status": 0, "stderr": "" },
+  "landlock": { "probe": "unusable" },
+  "nodePty": { "exitCode": 0, "output": "pty-ok" },
+  "fsWatch": ["rename:a.txt", "change:a.txt"],
+  "spawn": "spawn-ok",
+  "uid": 10001,
+  "node": "v24.23.0"
+}
+```
+
+`LocalSandboxProvider.confine()`（read-only 与生产默认的 workspace-write 各一次）：
+
+```json
+// read-only
+{ "ok": true, "enforcement": "full", "argv0": "bwrap", "status": 0, "stdout": "confined-ok" }
+
+// workspace-write
+{ "ok": true, "enforcement": "full", "argv0": "bwrap", "status": 0,
+  "stdout": "ww-ok;ws=write;tmp=write;etc=deny" }
+```
+
+`enforcement: full` + `argv0: bwrap` 是决定性证据：dsh 的沙箱链第一级选中 bwrap 并真正生效，不是“探测能跑、实际降级”。Landlock 在 runsc 下仍 `unusable`，但 bwrap 已在第一级接管，不再咨询 Landlock。
+
+#### （4）真实启动链路与三层健康探针
+
+容器用镜像自带 entrypoint 启动 `dsh study-lite --host <容器IP> --port 3180 --no-open`，`docker inspect` 为 `healthy`，entrypoint 日志：
+
+```
+dsh web: listening on 172.30.0.3 over plain HTTP
+[study] attachments.readImageRequest: legacy maxBytes target shim installed
+dsh web: http://172.30.0.3:3180/?token=[redacted]
+[entrypoint] instance ready
+```
+
+三层探针（容器内发起）：
+
+| 探测 | 结果 |
+|---|---|
+| `GET /connect`（无 token） | 401 |
+| `GET /?token=<launch token>` | 303 + Set-Cookie |
+| 带 Cookie `GET /` | 200 `text/html; charset=utf-8` |
+
+#### （5）研学流程冒烟（mock，不真付费）
+
+另起一个 `study-mock/server`（Node 24 + Fastify）容器在同一私有网络，`YX_DATA_DIR` 指向容器内临时目录（**未使用任何真实业务数据**），harness 的 `YX_STUDY_API_BASE` 指向它。经 harness 的 `/study/api/*` 反代访问：
+
+```json
+{
+  "studyMaterials": {
+    "status": 200,
+    "count": 25,
+    "firstId": "banner",
+    "firstAspect": "4:1"
+  },
+  "studyHealth": { "status": 200, "service": "yanxue-data-server" }
+}
+```
+
+说明：dsh 启动、study-lite 插件加载、`study-material-design` 的 `/study/api` 反代、后端连接全部打通。`POST /agui/run` 无令牌返回 401（桥已加载且鉴权生效）。**未覆盖**：真实模型 turn / 工具调用 / 生图；本次 `YX_GATEWAY_BASE_URL` 是占位地址，按红线没有调用任何付费模型或生图接口。
+
+#### （6）新发现：runsc 下 Docker 内嵌 DNS 不可用（部署必须知道）
+
+第一次冒烟时 `/study/api/*` 返回 `{"error":"internal","message":"fetch failed"}`。定位结果：
+
+| 测试 | runc（同镜像同加固） | runsc（同镜像同加固） |
+|---|---|---|
+| `dns.lookup("yx-r3-study")` | `172.30.0.2` | `EAI_AGAIN` |
+| `resolve4` via `127.0.0.11` | — | `ECONNREFUSED` |
+| `resolve4` via `8.8.8.8` | — | 正常 |
+| `--add-host yx-r3-study:172.30.0.2` 后 | — | 正常，fetch 成功 |
+
+结论：**gVisor（runsc）下 Docker 的嵌入式 DNS（127.0.0.11:53）不可用，容器名无法解析；外网 DNS 正常。**这不是 seccomp 造成的（同一 profile 在 runc 下正常），是 runsc 与 Docker embedded DNS 的交互问题。
+
+部署含义：Path B 上线时，Spawner 注入的 `YX_GATEWAY_BASE_URL` / `YX_IMAGE_GATEWAY_BASE_URL` / `YX_STUDY_API_BASE` 如果写服务名，在 runsc 实例里会解析失败。**必须用容器 IP，或给实例加 `--add-host <name>:<ip>`**（实测 `--add-host` 后解析与 fetch 均正常）。这条应写进 M7 部署清单，并加一个启动自检。
+
+#### （7）本节结论
+
+- 真实 `yx-harness` 镜像 + runsc + 自定义 seccomp + 全套加固下，bwrap 被 dsh 选中并 `enforcement: full`；Alpine 结论成立，不是环境巧合。
+- 启动链路与三层健康探针通过；study 插件的数据路径用 mock 后端冒烟通过。
+- 新增一条部署约束：runsc 下用 `--add-host` 或容器 IP，不能依赖 Docker 内嵌 DNS。
+- 未验证：真实模型 turn、真实网关、生图（红线）；容器逃逸红队（不变）。
+
 ---
 
 ## 6. 对“我们的四层模型”的建议
@@ -586,7 +733,8 @@ open-passwd=ok (seccomp cannot filter paths)
 
 | # | 项 | 状态 | 影响/下一步 |
 |---|---|---|---|
-| 1 | 生产镜像内 bwrap 版本与精确 profile | **未验证** | 本次用 Alpine + bwrap 0.12.0；需在生产 `yx-harness` 镜像内复跑一次 |
+| 1 | 生产镜像内 bwrap 版本与精确 profile | **已验证**（2026-12-04，§5.8） | 真实 `yx-harness:real`（Debian，bwrap 0.8.0）+ runsc + 自定义 seccomp：精确 profile PASS、`confine()` = full、启动与冒烟通过 |
+| 1b | runsc 下 Docker 内嵌 DNS | **已验证不可用**（§5.8-6） | 容器名 `EAI_AGAIN`，`127.0.0.11:53` 拒绝；用容器 IP 或 `--add-host`。M7 清单必须写 |
 | 2 | AppArmor / SELinux | **未验证** | 云主机 SELinux disabled；AppArmor 未在本次环境启用。若生产启用，需自定义 profile，不能直接 unconfined |
 | 3 | rootless Docker / userns-remap / Kubernetes | **未验证** | uid 映射可能变化；K8s 下用 `securityContext.seccompProfile: Localhost` 加载同一 profile |
 | 4 | gVisor 的 userns 攻击面 | **未红队** | 放宽 seccomp 后，容器内可创建 userns；runsc 下由 Sentry 承担，runc 下是宿主内核。方案与 gVisor 绑定 |
@@ -639,6 +787,49 @@ bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent \
     touch /etc/nope; echo etc=$?
     touch /work/ok;  echo work=$?
     echo Pid: $$'
+
+# 5) 真实 yx-harness 镜像（§5.8）
+#    构建上下文 = runtime/ + plugins/ + deploy/（排除 node_modules）
+docker build -f deploy/images/harness/Dockerfile -t yx-r3-harness:real .
+
+#    默认 seccomp 对照（应 FAIL）
+docker run --rm --runtime=runsc --user 10001:10001 --cap-drop ALL --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+  --entrypoint /usr/bin/bwrap yx-r3-harness:real \
+  --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- /bin/true
+
+#    自定义 seccomp（应 PASS）
+docker run --rm --runtime=runsc --user 10001:10001 --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --security-opt seccomp=/root/yx-r3-seccomp/seccomp-userns.json \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+  -v yx-r3-real-data:/data \
+  --entrypoint /usr/bin/bwrap yx-r3-harness:real \
+  --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent \
+  --tmpfs /tmp --bind /data/workspace /data/workspace -- /bin/sh -c '
+    touch /data/workspace/ok && echo workspace-writable
+    touch /tmp/t && echo tmp-writable
+    touch /etc/nope 2>/dev/null || echo etc-write-denied'
+
+#    dsh 自己的探测（脚本用 docker cp 放进 /data，因 rootfs 只读）
+docker cp docs/deploy/spike-03/harness-sandbox-probe.mjs yx-r3-real:/data/
+docker cp docs/deploy/spike-03/confine-probe.mjs yx-r3-real:/data/
+docker exec -w /data yx-r3-real node /data/harness-sandbox-probe.mjs
+docker exec -w /data yx-r3-real node /data/confine-probe.mjs
+
+#    启动真实 entrypoint（需三个 URL + 虚拟密钥）
+docker run -d --name yx-r3-real --runtime=runsc --network yx-r3-net \
+  --add-host yx-r3-study:<mock-ip> \
+  --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
+  --security-opt seccomp=/root/yx-r3-seccomp/seccomp-userns.json \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+  --memory 768m --pids-limit 256 \
+  -e YX_GATEWAY_BASE_URL=http://127.0.0.1:1 \
+  -e YX_IMAGE_GATEWAY_BASE_URL=http://127.0.0.1:1 \
+  -e YX_STUDY_API_BASE=http://yx-r3-study:9586 \
+  -e YX_GATEWAY_VIRTUAL_KEY=<placeholder> \
+  -v yx-r3-real-data:/data \
+  yx-r3-harness:real
 ```
 
 ### 8.3 清理复核
