@@ -175,6 +175,8 @@ function buildModelPatch(catalog) {
   ]
   if (imageModels.length > 0) {
     const ids = imageModels.map((model) => model.id)
+    // 默认模型保持网关配置里的既有默认（imageEditModel），不能因为目录顺序
+    // 变化把用户默认生图模型悄悄换掉；管理台新增的生图模型只进可选列表。
     const editModel = catalog.imageEditModel && ids.includes(catalog.imageEditModel)
       ? catalog.imageEditModel
       : ids[ids.length - 1]
@@ -186,7 +188,7 @@ function buildModelPatch(catalog) {
         provider: 'openai-compat',
         openaiCompatLabel: 'OpenAI 兼容',
         openaiCompatBaseURL: imageBase,
-        openaiCompatModel: ids[0],
+        openaiCompatModel: editModel,
         openaiCompatModels: ids,
         openaiCompatActiveChannel: 'default',
         openaiCompatSupportsGif: false,
