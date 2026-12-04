@@ -264,6 +264,62 @@ describe("image stream cursor", () => {
   });
 });
 
+describe("text spend ingest cursor", () => {
+  test("queries strictly after the cursor (no frozen 1-hour rescan) and counts duplicates as skipped", async () => {
+    const { CreditIngest } = await import("../src/credits/ingest.ts");
+    let spendSql = "";
+    const pool = {
+      async query(sql) {
+        if (/from instances/i.test(sql)) {
+          return { rows: [{ user_id: "u1", gateway_key_id: "tok_1" }] };
+        }
+        if (/from user_key_hashes/i.test(sql)) return { rows: [] };
+        if (/from credit_ingest_state/i.test(sql)) return { rows: [] };
+        return { rows: [] };
+      },
+    };
+    const litellmPool = {
+      async query(sql) {
+        spendSql = sql;
+        return {
+          rows: [{
+            request_id: "req_dup",
+            api_key: "tok_1",
+            model: "openai/MiniMax-M3.1-Flash",
+            spend: 0.001,
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            total_tokens: 15,
+            startTime: "2026-12-04 10:00:00",
+            cache_hit: null,
+          }],
+        };
+      },
+    };
+    const credits = {
+      async pricingMap() { return new Map(); },
+      async settings() { return { textMarkup: 1.2, cnyPerCredit: 0.1 }; },
+      async charge() {
+        return { applied: false, duplicate: true, priceCredits: 0.01, freeUsed: 0, paidUsed: 0, uncovered: 0 };
+      },
+    };
+    const ingest = new CreditIngest({
+      pool,
+      litellmPool,
+      redis: null,
+      credits,
+      config: { enabled: true, imageStreamKey: "k", imageModels: [], usdPerCny: 0.139 },
+      logger: () => undefined,
+    });
+
+    const result = await ingest.ingestText();
+    assert.equal(result.processed, 0);
+    assert.equal(result.skipped, 1);
+    assert.doesNotMatch(spendSql, /interval '1 hour'/, "不能再把窗口锚在 cursor 前一小时");
+    assert.match(spendSql, /"startTime" > \$2::timestamp/);
+  });
+});
+
 describe("redemption codes", () => {
   test("normalization is case- and separator-insensitive", () => {
     assert.equal(

@@ -143,7 +143,10 @@ export class CreditIngest {
                 total_tokens, "startTime"::text AS "startTime", cache_hit
            FROM "LiteLLM_SpendLogs"
           WHERE api_key = ANY($1::text[])
-            AND "startTime" > ($2::timestamp - interval '1 hour')
+            -- 只取游标之后的记录。旧版用 (cursor - 1 hour) 做迟到容错，但窗口
+            -- 锚在游标上：没有新事件时同一批记录会被每分钟重扫，游标永不前进。
+            -- LiteLLM 的 SpendLogs 在请求结束时同步落库，按严格 > 游标即可。
+            AND "startTime" > $2::timestamp
             AND "startTime" <= now()
           ORDER BY "startTime" ASC, request_id ASC
           LIMIT 1000`,
@@ -193,7 +196,7 @@ export class CreditIngest {
       const priceCredits = tokenPrice ??
         costBasedCredits(costCny, settings.textMarkup, settings.cnyPerCredit);
       try {
-        await this.#deps.credits.charge({
+        const outcome = await this.#deps.credits.charge({
           userId,
           kind: "consume",
           source: "text_token",
@@ -211,7 +214,9 @@ export class CreditIngest {
             pricedBy: tokenPrice === null ? "cost_fallback" : "pricing_table",
           },
         });
-        processed += 1;
+        // 幂等命中不是「处理了一笔」，日志里要和真正入账区分开。
+        if (outcome.applied) processed += 1;
+        else skipped += 1;
       } catch (error) {
         skipped += 1;
         this.#logger(
