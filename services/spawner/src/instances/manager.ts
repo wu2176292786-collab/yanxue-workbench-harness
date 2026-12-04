@@ -565,6 +565,9 @@ export class InstanceManager {
     const row = await this.repo.findById(instanceId);
     if (!row || row.user_id !== null || row.status === "destroyed") return false;
     await this.disposePrewarmRow(instanceId);
+    // 补齐预热池：否则池子被管理员抽空后要等到下一次实例认领/进程重启才回填，
+    // 期间每个用户都吃完整冷启动。
+    void this.replenishPrewarm().catch((error) => this.logger(`预热补齐失败：${safeErrorText(error)}`));
     return true;
   }
 
