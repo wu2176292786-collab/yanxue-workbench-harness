@@ -29,6 +29,47 @@ mkdir -p /etc/yx
 install -m 0644 -o root -g root "$REPO_ROOT/deploy/security/seccomp-bwrap.json" /etc/yx/seccomp-bwrap.json
 echo "  /etc/yx/seccomp-bwrap.json installed"
 
+# ── 1.2 上游 provider 密钥合成（真实上游 / mock 回退）─────────────────────
+# 输入文件（均 0400 root，密钥永不进 git/日志）：
+#   /etc/yx/tokenfree.env   TOKENFREE_BASE_URL / TOKENFREE_API_KEY（生图）
+#   /etc/yx/minimax.env     MINIMAX_CN_BASE_URL / MINIMAX_CN_API_KEY（文本）
+# 输出 /etc/yx/provider-upstream.env 供 litellm 容器 env_file 注入。
+# `./deploy.sh --mock` 写 mock 值，一键切回零费用链。
+step "1.2/8 合成 /etc/yx/provider-upstream.env"
+umask 077
+if [ "${1:-}" = "--mock" ] || [ ! -f /etc/yx/tokenfree.env ] || [ ! -f /etc/yx/minimax.env ]; then
+  if [ "${1:-}" != "--mock" ]; then
+    echo "  注意：/etc/yx/tokenfree.env 或 minimax.env 缺失，回退 mock 上游（零费用）"
+  else
+    echo "  --mock：写入 mock 上游（零费用）"
+  fi
+  cat > /etc/yx/provider-upstream.env <<'EOF'
+MINIMAX_API_BASE=http://mock-upstream:18899/v1
+MINIMAX_API_KEY=mock-upstream-key
+IMAGE_API_BASE=http://mock-upstream:18899/v1
+IMAGE_API_KEY=mock-upstream-key
+EOF
+else
+  # shellcheck disable=SC1091
+  . /etc/yx/tokenfree.env
+  # shellcheck disable=SC1091
+  . /etc/yx/minimax.env
+  # 兼容两种形态：MINIMAX_CN_* 全套，或裸 MINIMAX_API_KEY（base 用官方默认）
+  MM_KEY="${MINIMAX_CN_API_KEY:-${MINIMAX_API_KEY:-}}"
+  MM_BASE="${MINIMAX_CN_BASE_URL:-https://api.minimaxi.com/v1}"
+  [ -n "${TOKENFREE_BASE_URL:-}" ] && [ -n "${TOKENFREE_API_KEY:-}" ] \
+    || fail "/etc/yx/tokenfree.env 缺 TOKENFREE_BASE_URL/API_KEY"
+  [ -n "$MM_KEY" ] || fail "/etc/yx/minimax.env 缺 MINIMAX_CN_API_KEY 或 MINIMAX_API_KEY"
+  cat > /etc/yx/provider-upstream.env <<EOF
+MINIMAX_API_BASE=${MM_BASE}
+MINIMAX_API_KEY=${MM_KEY}
+IMAGE_API_BASE=${TOKENFREE_BASE_URL}
+IMAGE_API_KEY=${TOKENFREE_API_KEY}
+EOF
+  echo "  真实上游已合成（MiniMax + tokenfree）"
+fi
+chmod 0400 /etc/yx/provider-upstream.env
+
 # ── 1.5 自签通配证书（内测形态；生产换 DNS-01 真证书，见 README）────────────
 step "1.5/8 自签通配证书 *.anxinban.art"
 mkdir -p caddy/certs

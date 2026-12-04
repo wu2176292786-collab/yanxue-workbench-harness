@@ -71,3 +71,36 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
 - 决议权威文件：docs/deploy/contracts/DECISIONS-v0.2.md
 - 各里程碑报告：docs/deploy/m1-* 到 m5-*-report.md
 - 云端部署操作手册：deploy/cloud/README.md
+
+---
+
+# 收官更新（2026-12-04）：真实 provider 联调完成
+
+## 状态：✅ mock 已解除，云上跑真实 MiniMax + tokenfree 生图
+
+| 事项 | 状态 | 证据/位置 |
+|---|---|---|
+| 文本上游 MiniMax | ✅ 真实链路通 | 实例内 `/v1/chat/completions` + 流式 `/v1/messages`（研学 65KB 大形状）均 200，usage 真实记账；密钥在云上 `/etc/yx/minimax.env`（0400，不进 git） |
+| 生图上游 tokenfree | ✅ 真实链路通 | 实例内 `/v1/images/generations` 200，272 output tokens/张；密钥在 `/etc/yx/tokenfree.env` |
+| mock 回退开关 | ✅ | `deploy.sh --mock` 或编辑 `/etc/yx/provider-upstream.env` 后重建 litellm 容器；密钥合成逻辑在 deploy.sh §1.2 |
+| TPM/RPM 重标定 | ✅ | 200k TPM / 20 RPM。实测：研学单轮真实输入 ~16-20k tokens；TPM 预扣**不含** max_tokens（max_tokens=8192 不放大预扣）、串行完成即释放、单轮绝不误伤；RPM 限流实测精确拦截。wave2 的 5M/500 系 mock usage 失真，已回退 |
+| 定价表落库 | ✅ | `deploy/gateway/PRICING.md`：MiniMax 官方人民币价（M3.1-Flash ¥1/¥4/M token 等）×0.139 折 USD 入 LiteLLM；gpt-image 按官方 $5/$30/M token 记账。用户价规则已定：文本=成本×1.2 折积分（1 积分=¥0.1）、生图 10 积分/张——**积分系统本身是薄积分层独立任务，本期未实现** |
+| ¥5/天预算护栏 | ✅ 实测 | 测试密钥 max_budget $0.05 耗尽后请求 422 `budget_exhausted` 拦截（x-yanxue 信封正确） |
+| 10 张/天生图护栏 | ✅ 实测 | 计数预置 9 后：第 10 张放行（remaining:0），第 11 张 422 `image_quota_exhausted` 拦截；实例内真实 key 头 `x-yanxue-image-remaining` 正确递减 |
+| 计费精度校准 | ✅ 实测 | 生图 token 记账修正（曾踩坑：output_cost_per_image 兜底会覆盖 usage 精确账，spend 0.02 vs 实账 0.0082，已从配置移除，理由写在配置注释） |
+| 断线影响 | 最小 | 只重建 litellm 容器（网关 10-20 秒级重启×3 次），spawner/caddy/实例零重启，无用户可感知断线 |
+
+## 本次联调真实花费（2026-12-04）
+
+- 文本：355k tokens（多轮 TPM 标定实验），账本 $0.0499
+- 生图：5 张（1391 tokens），账本 $0.0645（其中 2 张按修正前的按张价虚高记账 $0.04）
+- **合计账本 $0.114 ≈ ¥0.82**；上游实际扣费以 MiniMax/tokenfree 后台为准，可能更低
+
+## 遗留问题（如实清单）
+
+1. **tokenfree 渠道实际单价未知**：站点无公开定价（403/需登录）。账本按 OpenAI 官方价记，若渠道加价，预算护栏会**少记成本**（护栏偏松方向）。需要老板向渠道方确认单价后回填 PRICING.md。
+2. MiniMax 缓存命中读价（1/10）与 M3 >512K 翻倍价无法用 LiteLLM 单一 input 价表达：缓存命中**多记**（偏保守不超支）、>512K **少记**（研学对话远低于 512K，实际不触发）。
+3. 生图无 usage 时（上游异常返回）按 $0 记账——不收费方向，可接受。
+4. M4 新型号未接入（老板工作台当前用 M3.1-Flash；M4 定价待官方页确认后可加白名单）。
+5. 积分系统（钱包/流水/1.2 倍售价结算）不在本期，是薄积分层独立任务。
+6. 每日预算清零 cron（reset-daily-spend.sh）内测期仍按需手动，未装 cron。

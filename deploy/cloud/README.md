@@ -2,8 +2,10 @@
 
 > 目标机：`root@211.159.186.39`（腾讯云 Rocky Linux 9.4，4 核 15GB）
 > 本目录是全部云上操作的唯一入口。三套手册：**部署 / 回滚 / 清理**。
-> 红线：全部上游为 mock，**不产生任何真实费用**；不碰宿主机既有生产
-> （14 个容器、22/80/443 端口、nginx、mysql 等）；所有资源 `yx-` 前缀。
+> 红线：不碰宿主机既有生产（14 个容器、22/80/443 端口、nginx、mysql 等）；
+> 所有资源 `yx-` 前缀。**2026-12-04 起上游为真实 provider**（MiniMax 文本 +
+> tokenfree 生图，会产生真实费用，密钥在 `/etc/yx/` 0400 文件）；
+> 切回零费用 mock：`./deploy.sh --mock`（详见 deploy.sh §1.2 与 PRICING.md）。
 
 ## 架构一览（2025-12-04 HTTPS 终态）
 
@@ -195,11 +197,11 @@ rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后
 
 | 项 | 内测现状 | 生产应有 |
 |---|---|---|
-| 上游 | mock（文本+生图都是替身，零费用） | 真实 MiniMax / 生图 provider |
+| 上游 | **真实**：MiniMax（api.minimaxi.com）+ creative.tokenfree.dev（2026-12-04 接入）；mock 可用 `./deploy.sh --mock` 切回 | 同左；tokenfree 渠道实际单价待确认（PRICING.md 遗留 1） |
 | TLS | **有**：Caddy 9500 + Let's Encrypt（DNS-01/DNSPod） | 备案后迁 443（80/443 现为其他生产占用），证书同法 |
 | 域名 | anxinban.art 未备案（HTTPS 绕过 EdgeOne 拦截） | **ICP 备案**（未备案 HTTPS 是观察性事实，随时可能失效） |
 | 端口 | 非标准 9500 | 备案后 443 |
-| 速率限制 | tpm/rpm 放宽（5M/500）——mock 链 token 记账失真（详见差异注） | 真实模型下重新标定（默认 100k/20） |
+| 速率限制 | **已重标定**：200k TPM / 20 RPM（2026-12-04 真实链实测，见下注） | 按 M6 容量实测再调 |
 | 实例上限 | 10（`YX_MAX_INSTANCES`） | 按 M6 容量实测 |
 | spawner 容器 | root 运行（docker.sock 所需） | rootless 或 socket proxy |
 | 数据库备份 | 无 | TASK-7.4 |
@@ -209,12 +211,13 @@ rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后
 | study-backend | JSONL 单机存储，tenant auth optional | PG + required |
 | 日志外送 | 无 | M7.5 监控告警 |
 
-**速率限制放宽的成因（真实产品发现）**：`/v1/messages` 流式路径上
-LiteLLM 的 TPM 预扣远大于实际用量——研学对话的大 system+17 个工具
-schema 形状下，即使 500k TPM 也会出现「Remaining 499996 但 429」的
-预扣超限；mock 上游 usage 只有 4 token，投影却按 max_tokens+输入估算。
-内测放宽到 5M/500 绕过；**生产接真实模型前必须实测标定**，否则研学
-对话在默认值下单轮就会被误伤（UI 表现为「请求太频繁」死循环重试）。
+**速率限制标定结论（2026-12-04 真实链实测，替代 wave2 的 mock 放宽）**：
+wave2 观察到的「TPM 预扣失真」是 mock 链特有（usage 仅 4 token）。真实链上：
+研学单轮（大 system+17 工具 schema，~65KB）真实输入 **16k-20k tokens**；
+TPM 预扣**不含 max_tokens**（实测 max_tokens=8192 在 tpm=10k 下不触发 429）；
+串行请求完成即释放额度。200k TPM / 20 RPM 下单轮对话零误伤，
+且真实限流在 RPM 维度实测精确拦截（rpm=2 时第 3/4 请求 429）。
+若日后再次出现「请求太频繁」死循环，先查 `docker logs yx-cloud-litellm-1` 的 429 维度。
 
 ## 五、排障速查
 

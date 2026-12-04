@@ -83,17 +83,20 @@ services:
       retries: 20
 
   # ── LiteLLM（模型网关；租户流量不直连，管理面只绑 127.0.0.1）────────────
+  # 上游密钥不进 compose 文件/命令行/日志：deploy.sh 把 /etc/yx/tokenfree.env
+  # 与 MiniMax 密钥合成 /etc/yx/provider-upstream.env（0400 root），
+  # 通过 env_file 注入容器。切回 mock：编辑 /etc/yx/provider-upstream.env
+  # 把四个变量指回 http://mock-upstream:18899/v1 / mock-upstream-key 后
+  # `docker compose ... up -d litellm`（deploy.sh --mock 一键完成）。
   litellm:
     image: ghcr.io/berriai/litellm:main-stable
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]
+    env_file:
+      - /etc/yx/provider-upstream.env
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
       DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm
-      MINIMAX_API_BASE: http://mock-upstream:18899/v1
-      MINIMAX_API_KEY: mock-upstream-key
-      IMAGE_API_BASE: http://mock-upstream:18899/v1
-      IMAGE_API_KEY: mock-upstream-key
       YX_TEXT_MODEL_IDS: MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
       YX_IMAGE_MODEL_IDS: gpt-image-2.6-flare,gpt-image-2.6-sunburst
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
@@ -101,7 +104,7 @@ services:
     ports:
       - "127.0.0.1:9511:4000"
     volumes:
-      - ../gateway/litellm-config.mock.yaml:/app/config.yaml:ro
+      - ../gateway/litellm-config.yaml:/app/config.yaml:ro
       - ../gateway/hooks:/app/hooks:ro
     networks:
       - egress-net
@@ -215,12 +218,13 @@ services:
       YX_GATEWAY_MODE: real
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
       YX_GATEWAY_BASE_URL: http://172.32.40.10:4000
-      # 内测 mock 链：/v1/messages 流式路径的 TPM 预估远大于实际用量
-      # （mock 上游 usage 只有 4 token，投影却按 max_tokens+输入计），
-      # 默认 100k TPM/20 RPM 会在研学对话的大 system+17 tools 形状下误伤。
-      # 生产接真实模型前必须重新评估这两个值（见 README 差异表）。
-      YX_RPM_LIMIT: "500"
-      YX_TPM_LIMIT: "5000000"
+      # 真实链路实测标定（2026-12-04 联调，详见 deploy/gateway/PRICING.md 与 README）：
+      # 研学单轮（大 system+17 工具 schema，~65KB）真实输入约 16k-20k token，
+      # TPM 预扣不含 max_tokens（实测 max_tokens 8192 不放大预扣）、
+      # 串行完成即释放，200k TPM 允许约 10 轮/分钟的连续对话，单轮绝无误伤；
+      # RPM 20 按契约 §2。wave2 的 5M/500 放宽是 mock 链 usage 失真所致，真实链不适用。
+      YX_RPM_LIMIT: "20"
+      YX_TPM_LIMIT: "200000"
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
       YX_DAILY_BUDGET_CNY: "5"
       YX_INSTANCE_DOMAIN: i.anxinban.art

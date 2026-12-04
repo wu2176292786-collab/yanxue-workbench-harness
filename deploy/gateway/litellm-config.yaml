@@ -1,0 +1,87 @@
+# Wave2+ 云上生产形态 LiteLLM 配置（真实上游 + mock 可切回）。
+#
+# 上游切换完全由环境变量控制，本文件不含任何密钥：
+#   MINIMAX_API_BASE / MINIMAX_API_KEY     文本（MiniMax 官方或 mock）
+#   IMAGE_API_BASE / IMAGE_API_KEY         生图（creative.tokenfree.dev 或 mock）
+# mock 回退：把四个变量指回 http://mock-upstream:18899/v1 / mock-upstream-key
+# 即可（deploy.sh 的 /etc/yx/provider-upstream.env mock 段已备好）。
+#
+# 价格表（2026-12-04 调研，详见 deploy/gateway/PRICING.md）：
+#   文本：MiniMax 官方人民币定价，按 YX_USD_PER_CNY=0.1390 折成 LiteLLM 的
+#   USD 账本——usd_per_token = cny_per_token × 0.1390。
+#   注意：LiteLLM 单一 input 价不区分缓存命中（命中读价约 1/10），
+#   预算护栏按未命中价记，偏保守、不超支——可接受，记入遗留。
+#   生图：tokenfree 渠道无公开定价（TBD）；usage 按 token 返回，
+#   按 OpenAI 官方 gpt-image-2.x 价（文本输入 $5/M、图片输出 $30/M）记账，
+#   渠道实际扣费以 tokenfree 后台为准。注意：**故意不设** output_cost_per_image
+#   兜底——实测（2026-12-04）上游 usage 精确拆分文本/图片 token，token 记账
+#   准确（272 输出 token ×$30/M ≈ $0.0082/张）；而 per-image 兜底会优先于
+#   usage 按张记账且 LiteLLM 成本表对该兜底命中 $0.02，严重偏离 token 账。
+
+model_list:
+  # ---- 文本：contract §5.1 ----
+  # M3.1-Flash：¥1.00/¥4.00 每 M token（输入/输出）
+  - model_name: MiniMax-M3.1-Flash
+    litellm_params:
+      model: openai/MiniMax-M3.1-Flash
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.000000139
+      output_cost_per_token: 0.000000556
+
+  # M3：¥2.10/¥8.40（≤512K 输入；>512K 翻倍，护栏按低档记偏宽松，见 PRICING.md）
+  - model_name: MiniMax-M3
+    litellm_params:
+      model: openai/MiniMax-M3
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000002919
+      output_cost_per_token: 0.0000011676
+
+  # M2.7：官方已下线定价页；按 M3 同档历史价 ¥2.10/¥8.40 记（护栏用途）
+  - model_name: MiniMax-M2.7
+    litellm_params:
+      model: openai/MiniMax-M2.7
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000002919
+      output_cost_per_token: 0.0000011676
+
+  # M2.7-highspeed：历史价 ¥4.20/¥16.80
+  - model_name: MiniMax-M2.7-highspeed
+    litellm_params:
+      model: openai/MiniMax-M2.7-highspeed
+      api_base: os.environ/MINIMAX_API_BASE
+      api_key: os.environ/MINIMAX_API_KEY
+      input_cost_per_token: 0.0000005838
+      output_cost_per_token: 0.0000023352
+
+  # ---- 生图：contract §5.2 ----
+  # 文本输入 $5/M + 图片输出 $30/M（OpenAI 官方 gpt-image-2.x 价，渠道价 TBD）
+  - model_name: gpt-image-2.6-flare
+    litellm_params:
+      model: openai/gpt-image-2.6-flare
+      api_base: os.environ/IMAGE_API_BASE
+      api_key: os.environ/IMAGE_API_KEY
+      input_cost_per_token: 0.000005
+      output_cost_per_token: 0.00003
+
+  - model_name: gpt-image-2.6-sunburst
+    litellm_params:
+      model: openai/gpt-image-2.6-sunburst
+      api_base: os.environ/IMAGE_API_BASE
+      api_key: os.environ/IMAGE_API_KEY
+      input_cost_per_token: 0.000005
+      output_cost_per_token: 0.00003
+    model_info:
+      mode: image_edit
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+
+litellm_settings:
+  callbacks: yanxue_guard.proxy_handler_instance
+  drop_params: true
+  # No silent retries: an image retry can be billed twice (contract §7.4).
+  num_retries: 0
