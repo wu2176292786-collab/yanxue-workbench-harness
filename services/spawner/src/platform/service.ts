@@ -94,9 +94,13 @@ export class PlatformService {
 
   /** 启动时确保目录存在并把当前数据库状态物化到磁盘。 */
   async init(): Promise<void> {
-    for (const dir of [this.deps.dir, this.keysDir(), this.pluginsDir()]) {
-      mkdirSync(dir, { recursive: true, mode: 0o750 });
-      try { chmodSync(dir, 0o750); } catch { /* 宿主卷可能不允许 */ }
+    // catalog.json 由非 root 的 gateway-front / litellm 只读消费，父目录必须
+    // 可进入（0755）；keys/ 与 plugins/ 里有密钥/包，保持 0700 仅 root 可读。
+    mkdirSync(this.deps.dir, { recursive: true, mode: 0o755 });
+    try { chmodSync(this.deps.dir, 0o755); } catch { /* 宿主卷可能不允许 */ }
+    for (const dir of [this.keysDir(), this.pluginsDir()]) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      try { chmodSync(dir, 0o700); } catch { /* 宿主卷可能不允许 */ }
     }
     await this.materialize();
   }

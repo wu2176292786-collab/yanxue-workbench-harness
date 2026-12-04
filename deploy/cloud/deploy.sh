@@ -109,7 +109,12 @@ fi
 # 令牌：实例内网拉取 catalog/插件包时校验；只追加一次，轮换时手动改 .env。
 step "1.4/8 准备 /etc/yx/agent-config 与分发令牌"
 mkdir -p /etc/yx/agent-config/keys /etc/yx/agent-config/plugins
-chmod 0750 /etc/yx/agent-config /etc/yx/agent-config/keys /etc/yx/agent-config/plugins
+# 父目录 0755：catalog.json 要被非 root 的 gateway-front（uid 1000）与
+# litellm（uid 65532）只读消费（云上实测 0750 会 Permission denied，
+# 表现为管理台加了模型但调用仍 403 model_not_allowed）。
+# keys/plugins 保持 0700，仅 root（Spawner）可读。
+chmod 0755 /etc/yx/agent-config
+chmod 0700 /etc/yx/agent-config/keys /etc/yx/agent-config/plugins
 if grep -q '^YX_PLATFORM_CONFIG_TOKEN=' .env; then
   echo "  分发令牌已存在，跳过"
 else
