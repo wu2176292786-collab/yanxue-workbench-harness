@@ -198,7 +198,10 @@ $COMPOSE up -d gateway-front study-backend spawner caddy
 step "5/7 Spawner 数据库迁移"
 # 用 compose run 起一次性容器执行：完整 environment（含必填的
 # YX_PUBLIC_BASE_URL/YX_GATEWAY_MODE/YX_INSTANCE_NETWORK/平台分发令牌）天然就位，
-# 也不依赖「spawner 已成功启动」——新增迁移时旧容器会因 schema 未迁移退出。
+# 也不依赖「spawner 已成功启动」——新代码可能依赖新表，启动时会直接退出。
+# ⚠️ spawner 在 tenant-net 上有固定 IP（172.32.40.2），一次性容器不能再占同一
+# 地址（实测 "Address already in use"）；迁移本身不需要 spawner 进程，先停它。
+$COMPOSE stop -t 10 spawner >/dev/null 2>&1 || true
 $COMPOSE run --rm --no-deps -T spawner node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
 # 迁移完成后确保 spawner 用新镜像/新 schema 起来。
 $COMPOSE up -d spawner || fail "spawner 启动失败"
