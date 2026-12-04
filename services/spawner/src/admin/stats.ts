@@ -168,7 +168,22 @@ export class GatewayUsageStatsReader implements UsageStatsReader {
     const dayKey = shanghaiDayKey();
     const dayStartUtc = new Date(`${dayKey}T00:00:00+08:00`);
 
+    // LiteLLM 账本里的 model 常带 provider 前缀（openai/gpt-image-2.6-flare），
+    // 排除规则：精确相等或以「/模型名」结尾，都视为生图模型，不计入文本 token。
+    // 花费（spend）不分模型全部计入。
     const imageModels = input.imageModels;
+    let imageExclusion = "";
+    const params: unknown[] = [allTokens, dayStartUtc];
+    if (imageModels.length > 0) {
+      const clauses = imageModels.map((model) => {
+        params.push(model);
+        const exact = `model = $${params.length}`;
+        params.push(`%/${model}`);
+        const suffixed = `model LIKE $${params.length}`;
+        return `(${exact} OR ${suffixed})`;
+      });
+      imageExclusion = `AND NOT (${clauses.join(" OR ")})`;
+    }
     const { rows: spent } = await this.#pool.query<{
       api_key: string;
       today_spend: string;
@@ -180,15 +195,15 @@ export class GatewayUsageStatsReader implements UsageStatsReader {
               coalesce(sum(spend) FILTER (WHERE "startTime" >= $2), 0)::text AS today_spend,
               coalesce(sum(spend), 0)::text AS total_spend,
               coalesce(sum(total_tokens) FILTER (
-                WHERE "startTime" >= $2 AND NOT (model = ANY($3::text[]))
+                WHERE "startTime" >= $2 ${imageExclusion}
               ), 0)::text AS today_tokens,
               coalesce(sum(total_tokens) FILTER (
-                WHERE NOT (model = ANY($3::text[]))
+                WHERE "startTime" IS NOT NULL ${imageExclusion}
               ), 0)::text AS total_tokens
          FROM "LiteLLM_SpendLogs"
         WHERE api_key = ANY($1::text[])
         GROUP BY api_key`,
-      [allTokens, dayStartUtc, imageModels],
+      params,
     );
 
     for (const row of spent) {

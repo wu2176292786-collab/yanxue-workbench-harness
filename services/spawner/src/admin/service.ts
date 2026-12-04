@@ -181,8 +181,8 @@ export class AdminService {
         `SELECT DISTINCT user_id, gateway_key_id FROM instances
           WHERE user_id IS NOT NULL AND gateway_key_id IS NOT NULL`,
       ),
-      this.pool.query<{ user_id: string; key_hash: string }>(
-        `SELECT user_id, key_hash FROM user_key_hashes`,
+      this.pool.query<{ user_id: string; key_hash: string; key_id: string | null }>(
+        `SELECT user_id, key_hash, key_id FROM user_key_hashes`,
       ),
     ]);
     for (const row of instanceRows) {
@@ -194,6 +194,13 @@ export class AdminService {
       const list = keyHashes.get(row.user_id) ?? [];
       if (!list.includes(row.key_hash)) list.push(row.key_hash);
       keyHashes.set(row.user_id, list);
+      // 密钥轮换会覆盖实例行的 gateway_key_id，历史 key 的 LiteLLM 账本
+      // 通过指纹表的 key_id 继续归属到该用户。
+      if (row.key_id) {
+        const tokens = keyTokens.get(row.user_id) ?? [];
+        if (!tokens.includes(row.key_id)) tokens.push(row.key_id);
+        keyTokens.set(row.user_id, tokens);
+      }
     }
     return { keyTokens, keyHashes };
   }
