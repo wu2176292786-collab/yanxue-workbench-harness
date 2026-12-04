@@ -8,6 +8,20 @@ Docker 29.5.2 / gVisor `release-20261130.0`
 红线遵守：未调用真实付费 API；未触碰宿主机既有容器/端口；测试资源全部 `yx-` 前缀，
 测完已清理（runsc 安装保留，清理步骤见 `deploy/security/container-hardening.md` §5.5）。
 
+> ## R3 修正（2026-12-04，覆写 §3.4 与 §6 的结论）
+>
+> 本文 §3.4 / §6 的“bwrap 在容器内不可用，与运行时无关”“不可行：在 gVisor 内修好 bwrap”
+> 已被 R3 云上复测推翻。根因不是 gVisor 不支持 user namespace，而是 **Docker 默认 seccomp
+> 在 `--cap-drop ALL` 下拒绝了 `clone`/`clone3`/`unshare`/`mount`**。给容器换一份允许
+> 命名空间相关 syscall 的自定义 seccomp 后，dsh 的精确 bwrap profile 在 runsc 下通过
+> （`/etc` 写被拒、`/work` 可写、`Pid=2`）。Landlock 在 runsc 下仍不可用，但 bwrap 是
+> 沙箱链第一级，bwrap 恢复后不再咨询 Landlock。
+>
+> 结论改为：**Path B（自定义 seccomp + 保留 bwrap + `workspace-write`）优先；
+> `danger-full-access`（Path A）仅在安全否决 seccomp 放宽时兜底。**
+> 证据、六组矩阵与复现命令见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+> 真实 `yx-harness` 镜像的复测结果见该报告 §5.8 / 本文 §3.4 的 R3 补记。
+
 ## 一、结论摘要
 
 | 探测项 | runc | runsc (gVisor) | 结论 |
@@ -16,7 +30,7 @@ Docker 29.5.2 / gVisor `release-20261130.0`
 | node-pty（分配 PTY、读写、退出） | PASS | PASS | **PASS** |
 | `fs.watch`（inotify，/tmp 与 /data 卷） | PASS | PASS | **PASS** |
 | chokidar（/tmp 与 /data 卷） | PASS | PASS | **PASS** |
-| bubblewrap 沙箱 | FAIL | FAIL | **FAIL**（容器内无 user namespace；两种运行时都一样） |
+| bubblewrap 沙箱 | 默认 FAIL；自定义 seccomp + `systempaths=unconfined` PASS（R3 修正） | 默认 FAIL；**自定义 seccomp PASS**（R3 修正） | **可用性取决于容器 seccomp，不是 gVisor**；见文首 R3 修正 |
 | Landlock（landlock-run） | PASS（full） | FAIL（unusable） | **runsc 下 FAIL** |
 | `LocalSandboxProvider.confine()`（默认沙箱模式） | PASS（enforcement=full） | `SANDBOX_UNAVAILABLE` | **runsc 下 FAIL（fail closed）** |
 | 非 root / 只读 rootfs / cap-drop ALL / OOM / pids | PASS | PASS | **PASS** |
@@ -87,7 +101,12 @@ chokidar /tmp  — add:created.txt
 chokidar /work — add:created.txt
 ```
 
-### 3.4 bubblewrap（FAIL，两种运行时一致）
+### 3.4 bubblewrap（原文 FAIL；R3 修正：默认 seccomp 下 FAIL，自定义 seccomp 下 PASS）
+
+> **R3 修正（2026-12-04）**：下面的失败日志原文保留；结论已覆写。失败原因是
+> Docker 默认 seccomp 在 `--cap-drop ALL` 下拒绝命名空间 syscall，不是 gVisor
+> 不支持 user namespace。自定义 seccomp 后 runsc 下 bwrap 精确 profile PASS，
+> 见文首 R3 修正与 `R3-SANDBOX-REFS.md` §5.4。
 
 ```
 bwrap: Creating new namespace failed: Operation not permitted
@@ -95,7 +114,12 @@ bwrap: Creating new namespace failed: Operation not permitted
 
 容器内没有创建 user namespace 的权限（Docker 默认 seccomp/权限模型下如此，
 与 gVisor 无关）。`unshare --user --pid` 同样返回 `Operation not permitted`。
-结论：**不能把 bwrap 作为容器内的沙箱实现**，无论 runc 还是 runsc。
+
+~~结论：不能把 bwrap 作为容器内的沙箱实现，无论 runc 还是 runsc。~~
+
+**R3 结论：bwrap 可以作为容器内沙箱实现；前提是容器 seccomp 允许命名空间
+syscall（`clone`/`clone3`/`unshare`/`mount`/`umount2`/`pivot_root` 等）。**
+真实 `yx-harness` 镜像的复测结果见 `R3-SANDBOX-REFS.md` §5.8（本节末尾补记）。
 
 ### 3.5 Landlock（runc PASS / runsc FAIL）
 
@@ -175,7 +199,11 @@ dsh 的 Linux 链是 `bwrap → landlock`（`dsh-sandbox-local` 的 `PLATFORM_CH
 
 ## 六、降级方案（需要产品决策）
 
-**推荐：gVisor + `DSH_PERMISSION_MODE=danger-full-access`**
+> **R3 修正（2026-12-04）**：本节的推荐顺序已覆写。**Path B（自定义 seccomp +
+> 保留 bwrap + `workspace-write`）优先**；下面的 `danger-full-access` 降级改为
+> Path A 兜底。理由与实测见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+
+**~~推荐~~ 兜底（Path A）：gVisor + `DSH_PERMISSION_MODE=danger-full-access`**
 
 - 应用层沙箱关闭，但隔离由以下已实测的边界提供：gVisor 用户态内核、非 root
   （uid 10001）、只读 rootfs、cap-drop ALL、no-new-privileges、无特权、不挂
@@ -193,18 +221,29 @@ dsh 的 Linux 链是 `bwrap → landlock`（`dsh-sandbox-local` 的 `PLATFORM_CH
 - 保留 landlock 全量约束（实测 full），应用层沙箱可用；但失去 gVisor 的系统
   调用隔离，与 DEPLOY-PLAN 的 L3 威胁模型冲突，不建议作为默认。
 
-**不可行：在 gVisor 内修好 bwrap/landlock**
+**~~不可行：在 gVisor 内修好 bwrap/landlock~~（R3 修正：bwrap 可行）**
 
-- bwrap 依赖 user namespace，gVisor 不支持；Landlock 在 gVisor 中未实现。
-  没有配置开关能绕过。
+> **R3 修正（2026-12-04）**：原结论已覆写。bwrap 不依赖 gVisor 的 Landlock；
+> 它只需要容器 seccomp 放行 `clone`/`clone3`/`unshare`/`mount` 等命名空间
+> syscall。自定义 seccomp 后，dsh 精确 bwrap profile 在 runsc 下 PASS。
+> Landlock 在 gVisor 下仍不可用，但 bwrap 是沙箱链第一级，不再需要 Landlock。
+
+- ~~bwrap 依赖 user namespace，gVisor 不支持；Landlock 在 gVisor 中未实现。
+  没有配置开关能绕过。~~
+- **R3 结论：Path B（自定义 seccomp + bwrap + `workspace-write`）可行且优先；
+  Path A（`danger-full-access`）仅作安全否决时的兜底。**
 
 ## 七、遗留与后续
 
-1. **产品决策**：是否接受 `danger-full-access`（推荐）或改回 runc。
-2. 若接受：在 spawner 注入 `DSH_PERMISSION_MODE`，并在 M7 部署清单中写明
-   「gVisor 实例不提供应用层沙箱」。
+1. **产品决策（R3 修正）**：优先实施方案 B（自定义 seccomp + 保留 bwrap）；
+   仅在安全否决 seccomp 放宽时接受 `danger-full-access`（Path A）；不改回 runc。
+2. 若实施方案 B：在 spawner 的 `docker run` 加 `--security-opt seccomp=...`，
+   保持默认 `workspace-write`，不注入 `DSH_PERMISSION_MODE`。
+   若走 Path A：注入 `DSH_PERMISSION_MODE=danger-full-access`，并在 M7 部署清单
+   写明「gVisor 实例不提供应用层沙箱」。
 3. 若未来 gVisor 实现 Landlock（或 dsh 增加“显式信任外层容器”的沙箱模式），
-   可重新评估；`harness-sandbox-probe.mjs` 可直接复跑。
+   可重新评估；`harness-sandbox-probe.mjs` 可直接复跑。R3 的真实镜像复测命令
+   见 `R3-SANDBOX-REFS.md` §5.8。
 4. 原生模块：`koffi`、`node-pty` 在 runsc 下加载正常；`@node-rs/argon2` 不在
    harness 运行时依赖中，未涉及。
 
@@ -226,3 +265,7 @@ confine-probe.mjs             # SandboxUnavailableError 证明脚本（副本）
 
 仓库内脚本：`docs/deploy/spike-03/harness-sandbox-probe.mjs`、
 `docs/deploy/spike-03/confine-probe.mjs`、`deploy/security/verify-container-limits.sh`。
+
+R3 复测（2026-12-04）：`R3-SANDBOX-REFS.md`（六组矩阵、dsh 精确 profile、
+真实 `yx-harness` 镜像结果）；云上证据在 `/root/yx-r3-harness-build/`
+（构建日志、真实镜像探针输出），用完清理。

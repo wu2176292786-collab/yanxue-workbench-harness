@@ -27,7 +27,7 @@
 
 SPIKE-03 / M3 遗留问题 R2 要求复测：
 
-1. `bubblewrap` 在 gVisor 下是否仍能建立用户命名空间（Harness 沙箱降级路径）；
+1. `bubblewrap` 在 gVisor 下是否仍能建立用户命名空间（Harness 沙箱降级路径）——**R3 已答：默认 seccomp 下不能；自定义 seccomp 下能，见 §5.4**；
 2. `node-pty` 是否仍能分配伪终端（终端类工具）；
 3. 只读 rootfs + `/data` 卷在 runsc 下是否行为一致；
 4. 容器内 `id -u`、`CapEff`、OOM 行为是否与 runc 一致。
@@ -150,38 +150,68 @@ runsc 的 sandbox 自身需要几十个 pid。实测 `--pids-limit`：
   768m + pids 256 + 非 root）下实例启动成功，三层健康探针全部通过
   （liveness 401 / readiness 303+Set-Cookie / 页面 200 text/html）。
 
-### 5.4 重要降级：gVisor 下应用层沙箱不可用
+### 5.4 ~~重要降级：gVisor 下应用层沙箱不可用~~（R3 修正：默认 seccomp 下不可用；自定义 seccomp 下 bwrap 可用）
+
+> **R3 修正（2026-12-04，覆写本节原结论）**：下表 bwrap 的 FAIL 只对
+> **Docker 默认 seccomp + `--cap-drop ALL`** 成立。根因是默认 seccomp 拒绝
+> `clone`/`clone3`/`unshare`/`mount`，不是 gVisor 不支持 user namespace。
+> 给容器加自定义 seccomp（允许上述 syscall）后，dsh 精确 bwrap profile 在
+> runsc 下通过：`/etc` 写被拒、`/work` 可写、`Pid=2`。Landlock 在 runsc 下
+> 仍不可用，但 bwrap 是沙箱链第一级，不再需要它。
+>
+> **优先 Path B**：`--security-opt seccomp=/etc/yx/seccomp-bwrap.json` +
+> 保留 `workspace-write`；**Path A**（`danger-full-access`）仅在安全否决
+> seccomp 放宽时兜底。详见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+>
+> **真实镜像已复测（R3 §5.8，2026-12-04）**：用生产 Dockerfile 构建的
+> `yx-harness:real`（Debian，bubblewrap 0.8.0）在 runsc + 自定义 seccomp +
+> 本节全部加固参数下，dsh 精确 bwrap profile 通过，`LocalSandboxProvider.confine()`
+> 返回 `enforcement: full` / `argv0: bwrap`；启动链路与三层健康探针通过。
+> 另发现一条部署约束：**runsc 下 Docker 内嵌 DNS（127.0.0.11:53）不可用**，
+> spawner 注入的网关/研学后端地址必须用容器 IP 或 `--add-host`，不能依赖
+> 容器名解析。
 
 容器内实测（同一镜像、同一加固参数，仅运行时不同）：
 
 | 探测 | runc | runsc |
 |---|---|---|
-| bwrap read-only profile | FAIL（容器内无 user namespace 权限） | FAIL（同上） |
+| bwrap read-only profile | 默认 FAIL；自定义 seccomp + `systempaths=unconfined` PASS（R3 修正） | 默认 FAIL；**自定义 seccomp PASS**（R3 修正） |
 | landlock-run probe | **PASS（full）** | **FAIL（unusable）** |
 | `LocalSandboxProvider.confine()` | 成功，enforcement=full | 抛 `SandboxUnavailableError` / `SANDBOX_UNAVAILABLE` |
 | node-pty | PASS | PASS |
 | fs.watch（/tmp、/data 卷） | PASS | PASS |
 | child_process.spawnSync | PASS | PASS |
 
-原因：内核未加载 `br_netfilter` 与本项无关；这里是两件事——
-1. bwrap 需要 user namespace，容器内默认不允许（runc/runsc 都一样）；
-2. gVisor 不实现 Landlock，`landlock-run` 的 probe 返回 `unusable`。
+原因（R3 修正）：内核未加载 `br_netfilter` 与本项无关；这里是两件事——
+1. ~~bwrap 需要 user namespace，容器内默认不允许（runc/runsc 都一样）~~ →
+   **默认 seccomp 在 `--cap-drop ALL` 下拒绝命名空间 syscall；放行后 runc/runsc
+   都能建 user namespace（runsc 需自定义 seccomp；runc 另需 `systempaths=unconfined`
+   或把 `--proc /proc` 换成 `--bind /proc /proc`）**；
+2. gVisor 不实现 Landlock，`landlock-run` 的 probe 返回 `unusable`（这条仍成立）。
 
 dsh 的 Linux 沙箱链是 `bwrap → landlock`，两者都不可用时按设计 **fail closed**：
 `workspace-write`（默认）或 `read-only` 模式下，bash/终端等受沙箱约束的操作会直接
 报错，不会退化成无沙箱执行。也就是说：**gVisor 下 Agent 的 shell 工具默认不可用**。
 
-**降级方案（需产品确认）**：既然 gVisor 本身已是隔离边界，可把实例的
-`DSH_PERMISSION_MODE` 设为 `danger-full-access`，让 dsh 跳过应用层沙箱；此时
-隔离仍由 gVisor + 非 root + 只读 rootfs + cap-drop ALL + no-new-privileges 提供，
-可写面只剩 `/data` 卷。已实测该模式启动健康（runsc，`DSH_PERMISSION_MODE=danger-full-access`，
-三层探针通过）。代价是该模式下 approval preset 变为 `never`（命令不再逐条询问）。
+**降级方案（R3 修正：Path B 优先，Path A 兜底）**：
 
-落地位置：`services/spawner/src/instances/manager.ts` 的 `DSH_RUN_ENV`（约 150 行）
-增加 `DSH_PERMISSION_MODE`，取值随 `config.instances.runtime`（runsc → danger-full-access，
-runc → 保持 workspace-write）。若产品不接受关闭应用层沙箱，备选是生产改用 runc
-（保留 landlock 全量约束），但会失去 gVisor 的系统调用隔离——与 DEPLOY-PLAN 的
-L3 威胁模型冲突，需要显式决策。
+- **Path B（推荐）**：在 spawner 的 `docker run` 加
+  `--security-opt seccomp=/etc/yx/seccomp-bwrap.json`，保留 dsh 默认
+  `workspace-write`，不注入 `DSH_PERMISSION_MODE`。bwrap 恢复后，写收敛到
+  工作区 + `/tmp`，PID namespace 隐藏 harness 进程。零 dsh 代码改动。
+  同时给实例加 `--add-host <网关/研学后端名>:<ip>`（或直接用 IP）——runsc 下
+  Docker 内嵌 DNS 不可用，实测 `--add-host` 可恢复解析（R3 §5.8-6）。
+- **Path A（兜底，需产品确认）**：若安全评审否决 seccomp 放宽，才把实例的
+  `DSH_PERMISSION_MODE` 设为 `danger-full-access`，让 dsh 跳过应用层沙箱；此时
+  隔离仍由 gVisor + 非 root + 只读 rootfs + cap-drop ALL + no-new-privileges 提供，
+  可写面只剩 `/data` 卷。已实测该模式启动健康（runsc，`DSH_PERMISSION_MODE=danger-full-access`，
+  三层探针通过）。代价是该模式下 approval preset 变为 `never`（命令不再逐条询问）。
+
+落地位置：Path B 改 `services/spawner/src/instances/docker-runtime.ts` 的
+`docker run` 参数；Path A 改 `services/spawner/src/instances/manager.ts` 的
+`DSH_RUN_ENV`（约 150 行）。若两条都不接受，备选是生产改用 runc（保留 landlock
+全量约束），但会失去 gVisor 的系统调用隔离——与 DEPLOY-PLAN 的 L3 威胁模型冲突，
+需要显式决策。
 
 ### 5.5 清理 runsc（如需回滚）
 
