@@ -17,6 +17,19 @@
 | 运营控制台 v1 | ✅ | commit a4b6405 + bca7bc0 + 34b0132；云上全功能实测通过 |
 | 薄积分层 v1 | ✅ 已部署 | migration 005 + spawner/gateway-front 重建；文本/生图记账云端实测 |
 
+## 认证链路视觉统一（2026-12-04 已部署）
+
+登录 / 注册 / 隐私 / 账号页从米色纸面风改为与管理台、工作台一致的 Apple 玻璃拟态，
+纯视觉改动（`services/spawner/src/http/pages.ts`，文案/信息架构/功能不变）。详细验收见
+`AUTH-GLASS-REPORT.md`，前后截图在 `shots/auth-glass/`。
+
+- 部署：只同步 `pages.ts` → 构建 `yx-spawner:wave2` → `up -d --no-deps spawner`；
+  仅 `yx-cloud-spawner-1` 重建，其余 8 个容器 uptime 未变（2026-12-04 16:28 UTC）。
+- 回滚：`/root/yx-workbench-cloud/services/spawner/src/http/pages.ts.bak-39689f6`
+  覆盖回源文件后重跑同一构建命令。
+- 实测：`/healthz` 200；登录/注册/隐私 200 且 CSP 仍为严格无脚本；真实浏览器截图 +
+  管理员真实登录账号页正常。
+
 ## 运营控制台 v1（2026-12-04 上线）
 
 四板块全部在 `/admin` 之下，云上实测通过：
