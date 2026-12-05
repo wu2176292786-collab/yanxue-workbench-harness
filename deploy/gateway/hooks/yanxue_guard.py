@@ -142,11 +142,26 @@ async def _budget_call(path: str, payload: dict) -> dict:
     return await asyncio.to_thread(request)
 
 def _budget_user(key: object) -> str:
-    if isinstance(key, dict):
-        for name in ("user_id", "user", "tenant_id"):
+    # LiteLLM 传的是 UserAPIKeyAuth（pydantic 对象）而非 dict——
+    # isinstance(dict) 永远为假曾导致全量流量 401（2026-12-06 仿真实测）。
+    # 属性与字典两路都试，并兜底 metadata.yanxue_user_id（铸key时双重携带）。
+    for name in ("user_id", "user", "tenant_id"):
+        value = None
+        if isinstance(key, dict):
             value = key.get(name)
-            if isinstance(value, str) and value:
-                return value
+        if value is None:
+            value = getattr(key, name, None)
+        if isinstance(value, str) and value:
+            return value
+    metadata = None
+    if isinstance(key, dict):
+        metadata = key.get("metadata")
+    if metadata is None:
+        metadata = getattr(key, "metadata", None)
+    if isinstance(metadata, dict):
+        value = metadata.get("yanxue_user_id")
+        if isinstance(value, str) and value:
+            return value
     return ""
 
 
