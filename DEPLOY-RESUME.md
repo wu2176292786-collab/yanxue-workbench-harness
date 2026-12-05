@@ -1,5 +1,44 @@
 # DEPLOY-PLAN 续作指南（2026-12-05 更新）
 
+## 无限画布补落修复（2026-12-05 已部署）
+
+用户症状：生成成功、图片在图库/预览里可见，但「无限画布」空白，手动点一次
+「无限画布」才出现。根因是 dsh-image-gen 0.12.5 的三段时序叠加：
+
+1. `pushTlLandingsLive` 只在画布已挂载时入队，图库页展开（StudioView 卸载）
+   时完成的结果被整批丢弃；
+2. 最后一个画布卸载时清理逻辑删除 `fromConversation/onlyWhileCanvasOpen`
+   待落项，切页即丢图；
+3. `canvasSurface !== "infinite"` 时 tldraw 整块卸载，生成在预览界面完成时
+   消费者不存在，只能等手动切回重挂载。
+
+修法（`deploy/images/harness/patch-image-gen.mjs`，不改宿主/不 fork）：
+
+- `yx-landing-keep-v1`：始终入队；卸载不删待落项，队列只由「清空画布」清空；
+- `yx-canvas-keepalive-v2`：StudioView 挂载期间 tldraw 常驻，预览界面下
+  `position:absolute; inset:0; visibility:hidden; pointer-events:none`，
+  切回时复用同一编辑器；
+- `yx-canvas-column-pos-v1`：画布列补 `position:relative`；
+- `yx-canvas-camera-guard-v1`：零尺寸隐藏视口跳过 fit，避免相机被压到 5%。
+
+实测：本地 3180 用页面内 mock 生图（未调真实 provider）跑通 A 正常生成、
+B 图库展开期间生成、C 生成在预览界面完成、D 落地中切页四个场景，`shapes`
+与图片数量均正确；C 切回后 `sameNode:true`、缩放 86%。第一版 `display:none`
+会把缩放压到 5%，已回退并加相机守卫。详见
+`docs/deploy/canvas-landing-report.md`，截图 `docs/deploy/canvas-landing-shots/`。
+
+云上部署：构建 `yx-harness:canvasfix-20261205`，重建两个在线实例
+（`inst_01ef…`/`inst_0cee…`）与预热实例；数据卷保留、实例 `ready`。三个容器
+内 `client.js` 4,987,592 字节、五个标记全部命中；浏览器实测工作台/图像工作台
+正常，切预览后画布 `visibility:hidden` 但 tldraw 仍在，切回 `sameNode:true`。
+**云上没有触发生图**（避免付费）。
+
+⚠️ 镜像标签坑：`docker build` 后 `yx-harness:0.1.0` 出现旧/新镜像重复条目，
+`docker create` 仍解析到旧镜像（手工 `docker run` 却是新镜像）。本次改用显式
+标签 `canvasfix-20261205`，云上 `deploy/cloud/.env` 的 `YX_INSTANCE_IMAGE`
+已指到它；后续构建建议每次用新的显式标签。旧 `.env` 备份在
+`deploy/cloud/.env.bak-20261205`。
+
 ## 生图工作台实测 + 模型选择持久化（2026-12-05 已部署）
 
 浏览器级真实实测（普通账号 `imgtest01`，非 admin）走完「图像工作台 → 文生图 →
@@ -29,9 +68,9 @@
 - 真实花费（本次新增）：生图 3 张 = **30 积分 / ¥3.00**（上游成本 ¥0.1767）；
   当日该账号累计 4 张 = 40 积分 / ¥4.00（其中 1 张为当天更早的旧账）。
   积分钱包 `free_remaining` 50→10，与 4×10 完全一致；网关图片日配额 used=3/10。
-- UI 层坑（如实）：在「最近生成」图库展开时生成，tldraw 画布可能已卸载，图片
-  先进入待落地队列，收起图库后仍不显示；切换一次「无限画布」重挂载即补落。
-  对用户表现为「生成成功但画布空白」，建议后续在插件侧加提示或自动重挂载。
+- UI 层坑（已在 2026-12-05 修复，见上节）：图库展开时画布已卸载，图片只留在
+  待落地队列；切换一次「无限画布」重挂载才补落。现改为始终入队 + 画布常驻，
+  不再需要手动切换。
 - 已知边界：`/admin/usage` 只按用户聚合（张数/积分/成本），模型级归因在
   `credit_ledger.model` 与 `/admin/credits` 的定价表；本次以账本 SQL 核验。
 

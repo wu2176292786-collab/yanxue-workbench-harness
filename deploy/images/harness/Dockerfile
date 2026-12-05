@@ -82,9 +82,12 @@ COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
 RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfile \
   && chmod -R a+rX node_modules
 
-# 4.1) dsh-image-gen 构建期补丁：生图工作台的模型选择持久化。
-#      插件 0.12.5 只把模型放在 React state，刷新即回默认；补丁让选择写入
-#      localStorage，并在候选列表（平台 catalog 下发）内恢复。
+# 4.1) dsh-image-gen 构建期补丁：
+#      a. 模型选择持久化（localStorage，候选列表内恢复）；
+#      b. 无限画布补落（无画布时也入队、卸载不丢待落项）；
+#      c. StudioView 挂载期间 tldraw 常驻（预览界面隐藏但不卸载），
+#         生成完成即落地，不依赖手动切一次「无限画布」。
+#      详见 docs/deploy/canvas-landing-report.md。
 COPY deploy/images/harness/patch-image-gen.mjs /tmp/patch-image-gen.mjs
 RUN node /tmp/patch-image-gen.mjs \
       /src/deploy/profiles/study-lite/node_modules/dsh-image-gen/lib/client.js \

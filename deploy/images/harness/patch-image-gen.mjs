@@ -1,20 +1,25 @@
 #!/usr/bin/env node
 /**
- * 构建期补丁：dsh-image-gen 0.12.5 的生图工作台记住用户选的模型。
+ * 构建期补丁：dsh-image-gen 0.12.5 的三处行为修复（不 fork npm 包、不改宿主源码）。
  *
- * 背景（2026-12-05）：插件自带的 Model 下拉只写 React state，刷新/重开工作台
- * 就回到 profile 默认模型（实测 sunburst → flare → 刷新又回 sunburst）。
- * 用户已获准在两个模型间自由切换，要求切换状态持久（刷新不丢）。
+ * 1) 生图工作台记住用户选的模型（2026-12-05）
+ *    插件自带的 Model 下拉只写 React state，刷新/重开工作台就回到 profile 默认模型。
+ *    这里把选择存进 localStorage（dsh-ig:studio:model），刷新后在平台下发的候选列表内恢复。
  *
- * 这里只在构建镜像时改插件产物的两处逻辑，不 fork npm 包、不改宿主源码：
- *   1) useState 初值从 localStorage 恢复（dsh-ig:studio:model）；
- *   2) applyProvider 不再无条件覆盖成 profile 默认——已选模型仍在候选列表里就保留；
- *   3) 新增一个 effect，把每次选择写回 localStorage。
- * 候选列表来自平台下发的 catalog（openaiCompatModels），因此管理台新增/撤销模型
- * 后，恢复时校验自动跟随，不会恢复到未获准的模型。
+ * 2) 无限画布补落：生图完成后图片不再依赖「手动切一次无限画布」（2026-12-05）
+ *    - 对话里的生图结果（pushTlLandingsLive）原来只在画布已挂载时入队，画布没开就整张丢掉；
+ *      改为始终入队，下一次画布挂载时补落。
+ *    - 最后一个画布卸载时原来会删掉 fromConversation / onlyWhileCanvasOpen 的待落项，
+ *      导致「发送到画布」后立刻切页丢图；改为保留队列，只由「清空画布」清空。
+ *
+ * 3) 画布常驻：StudioView 挂载期间 tldraw 不再随「预览/无限画布」切换而卸载
+ *    - 原来 canvasSurface !== "infinite" 时整块画布卸载，落地消费者随之消失；生成在
+ *      preview 界面完成时图片只能留在队列里，用户必须手动切回无限画布才补落。
+ *    - 现在画布始终挂载（预览界面下 display:none 隐藏），消费者一直在；切到无限画布
+ *      时同一编辑器直接显示，不再重挂载、不再依赖持久化落盘时序。
  *
  * 用法：node patch-image-gen.mjs <path/to/dsh-image-gen/lib/client.js>
- * 版本不匹配或锚点缺失时构建失败，禁止静默产出没有持久化的镜像。
+ * 版本不匹配或锚点缺失时构建失败，禁止静默产出没有修复的镜像。
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 
@@ -24,39 +29,149 @@ if (!target) {
   process.exit(2)
 }
 
-const MARK = 'dsh-ig:studio:model'
+const MARK_MODEL = 'dsh-ig:studio:model'
+const MARK_LANDING = 'yx-landing-keep-v1'
+const MARK_CANVAS = 'yx-canvas-keepalive-v2'
+const MARK_COLUMN = 'yx-canvas-column-pos-v1'
+const MARK_CAMERA = 'yx-canvas-camera-guard-v1'
+
 const source = readFileSync(target, 'utf8')
-if (source.includes(MARK)) {
+let patched = source
+const applied = []
+
+function uniqueIndex(haystack, needle, label) {
+  const first = haystack.indexOf(needle)
+  const last = haystack.lastIndexOf(needle)
+  if (first < 0) {
+    console.error(`[patch-image-gen] anchor missing (${label}): ${needle.slice(0, 80)}`)
+    process.exit(1)
+  }
+  if (first !== last) {
+    console.error(`[patch-image-gen] anchor not unique (${label}): ${needle.slice(0, 80)}`)
+    process.exit(1)
+  }
+  return first
+}
+
+// ---- 1) Model selection persistence -------------------------------------------------------
+if (patched.includes(MARK_MODEL)) {
+  applied.push('model: already present')
+} else {
+  const useStateAnchor = 'const [model, setModel] = (0, react.useState)("");'
+  const applyAnchor = 'setModel(profile.model);'
+  for (const [anchor, label] of [[useStateAnchor, 'model:useState'], [applyAnchor, 'model:apply']]) {
+    uniqueIndex(patched, anchor, label)
+  }
+  const useStatePatch =
+    'const [model, setModel] = (0, react.useState)(() => { try { return window.localStorage.getItem("' +
+    MARK_MODEL +
+    '") || ""; } catch { return ""; } });\n' +
+    '\t\t\t(0, react.useEffect)(() => { try { if (model) window.localStorage.setItem("' +
+    MARK_MODEL +
+    '", model); } catch {} }, [model]);'
+  const applyPatch =
+    'setModel((prev) => studioModelOptionsForMode(profile, "generate").some((option) => option.value === prev) ? prev : profile.model);'
+  patched = patched.split(useStateAnchor).join(useStatePatch).split(applyAnchor).join(applyPatch)
+  applied.push('model')
+}
+
+// ---- 2) Landing queue survives an unmounted canvas ----------------------------------------
+if (patched.includes(MARK_LANDING)) {
+  applied.push('landing: already present')
+} else {
+  const liveAnchor = 'if (consumers.size > 0) pushTlLandings(items);'
+  uniqueIndex(patched, liveAnchor, 'landing:pushLive')
+  patched = patched.replace(
+    liveAnchor,
+    '/* ' + MARK_LANDING + ': queue even without a mounted canvas */ pushTlLandings(items);',
+  )
+
+  const dropAnchor =
+    'for (const [id, item] of pending$1) if (item.fromConversation || item.onlyWhileCanvasOpen) pending$1.delete(id);'
+  uniqueIndex(patched, dropAnchor, 'landing:dropOnUnmount')
+  patched = patched.replace(dropAnchor, '/* ' + MARK_LANDING + ': keep pending until a canvas lands it */')
+  applied.push('landing')
+}
+
+// ---- 3) Keep the tldraw canvas mounted while the Studio is open --------------------------
+if (patched.includes(MARK_CANVAS)) {
+  applied.push('canvas: already present')
+} else {
+  const canvasStart = 'canvasSurface === "infinite" ? (0, react_jsx_runtime.jsx)(StudioCanvasGate, {'
+  const canvasEnd = '}) : (0, react_jsx_runtime.jsx)("div", {'
+  const start = uniqueIndex(patched, canvasStart, 'canvas:start')
+  const end = patched.indexOf(canvasEnd, start + canvasStart.length)
+  if (end < 0) {
+    console.error('[patch-image-gen] anchor missing (canvas:end)')
+    process.exit(1)
+  }
+  // A display:none canvas has a zero-size viewport: tldraw then clamps its camera
+  // (observed 5% zoom) and landing fits become meaningless. Keep a real layout size
+  // while hidden instead: absolute inside the canvas column, invisible, no input.
+  const replacement =
+    '(0, react_jsx_runtime.jsx)("div", {\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t"data-yx-canvas-keepalive": "' + MARK_CANVAS + '",\n' +
+    '\t\t\t\t\t\t\t\t\t\t\tstyle: canvasSurface === "infinite" ? { display: "flex", flexDirection: "column", flex: "1 1 0", minHeight: 0, height: 0, position: "relative" } : { display: "flex", flexDirection: "column", position: "absolute", inset: 0, visibility: "hidden", pointerEvents: "none" },\n' +
+    '\t\t\t\t\t\t\t\t\t\t\tchildren: (0, react_jsx_runtime.jsx)(StudioCanvasGate, {\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t\tstate: canvasLicenseState,\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t\tloadingLabel: t("canvasLoading"),\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t\tchildren: (0, react_jsx_runtime.jsx)(StudioTlCanvas, {\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t\t\tlang,\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t\t\tlicenseKey: config?.tldrawLicenseKey\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t\t})\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t})\n' +
+    '\t\t\t\t\t\t\t\t\t\t}), canvasSurface === "preview" && (0, react_jsx_runtime.jsx)("div", {'
+  patched = patched.slice(0, start) + replacement + patched.slice(end + canvasEnd.length)
+  applied.push('canvas')
+}
+
+// ---- 3b) Anchor the hidden canvas inside the canvas column --------------------------------
+// The absolute keep-alive wrapper needs a positioned parent that is exactly the canvas
+// column, otherwise inset:0 would size it to the whole workbench.
+if (patched.includes(MARK_COLUMN)) {
+  applied.push('column: already present')
+} else {
+  const columnAnchor = 'className: "dsh-ig-canvas-column",'
+  uniqueIndex(patched, columnAnchor, 'column:main')
+  patched = patched.replace(
+    columnAnchor,
+    columnAnchor + ' /* ' + MARK_COLUMN + ' */ style: { position: "relative" },',
+  )
+  applied.push('column')
+}
+
+// ---- 4) Do not touch the camera while the canvas is hidden --------------------------------
+// The keep-alive canvas has a zero-size viewport while the preview surface is showing.
+// Fit/zoom calls made against that viewport leave the visible canvas at a tiny zoom
+// (observed 5%) after switching back. Shapes are still placed around the camera centre,
+// which is stable while hidden, so only the fit step needs to be skipped.
+if (patched.includes(MARK_CAMERA)) {
+  applied.push('camera: already present')
+} else {
+  const cameraAnchor =
+    'if (!(originX >= viewport.minX && originY >= viewport.minY && originX + blockWidth <= viewport.maxX && originY + blockHeight <= viewport.maxY)) {'
+  uniqueIndex(patched, cameraAnchor, 'camera:fit')
+  patched = patched.replace(
+    cameraAnchor,
+    '/* ' + MARK_CAMERA + ': skip fits against a zero-size hidden viewport */ ' +
+      'if (viewport.w > 0 && viewport.h > 0 && !(originX >= viewport.minX && originY >= viewport.minY && originX + blockWidth <= viewport.maxX && originY + blockHeight <= viewport.maxY)) {',
+  )
+  applied.push('camera')
+}
+
+// ---- verify -------------------------------------------------------------------------------
+for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera']]) {
+  if (!patched.includes(mark)) {
+    console.error(`[patch-image-gen] ${label} patch did not apply`)
+    process.exit(1)
+  }
+}
+if (patched === source) {
   console.log(`[patch-image-gen] already patched: ${target}`)
   process.exit(0)
 }
 
-const useStateAnchor = 'const [model, setModel] = (0, react.useState)("");'
-const applyAnchor = 'setModel(profile.model);'
-for (const anchor of [useStateAnchor, applyAnchor]) {
-  const count = source.split(anchor).length - 1
-  if (count !== 1) {
-    console.error(`[patch-image-gen] anchor not unique (${count}): ${anchor}`)
-    process.exit(1)
-  }
-}
-
-const useStatePatch =
-  'const [model, setModel] = (0, react.useState)(() => { try { return window.localStorage.getItem("' +
-  MARK +
-  '") || ""; } catch { return ""; } });\n' +
-  '\t\t\t(0, react.useEffect)(() => { try { if (model) window.localStorage.setItem("' +
-  MARK +
-  '", model); } catch {} }, [model]);'
-
-const applyPatch =
-  'setModel((prev) => studioModelOptionsForMode(profile, "generate").some((option) => option.value === prev) ? prev : profile.model);'
-
-const patched = source.split(useStateAnchor).join(useStatePatch).split(applyAnchor).join(applyPatch)
-if (!patched.includes(MARK) || patched === source) {
-  console.error('[patch-image-gen] patch did not apply')
-  process.exit(1)
-}
-
 writeFileSync(target, patched, 'utf8')
-console.log(`[patch-image-gen] patched ${target} (${source.length} → ${patched.length} bytes)`)
+console.log(
+  `[patch-image-gen] patched ${target} (${source.length} → ${patched.length} bytes; ${applied.join(', ')})`,
+)
