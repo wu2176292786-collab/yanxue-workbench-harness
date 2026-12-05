@@ -1,5 +1,22 @@
 # DEPLOY-PLAN 续作指南（2026-12-05 更新）
 
+## 集成波：W3 素材登记 + W1 persona 上线（2026-12-05 已部署）
+
+- 实例镜像：`yx-harness:integrate-20261205`（`sha256:2f7e8230…`，1.9GB），
+  云上 `.env` 的 `YX_INSTANCE_IMAGE` 已指向它；备份
+  `deploy/cloud/.env.bak-integrate-20261205-*`。
+- study-backend：`yx-study-backend:wave2` 重建（`sha256:ae4d02d7…`），云上仍是
+  JSONL 存储，**不需要**执行迁移 013（PG 分支已在临时库验证 001→013 全部应用）。
+- 三实例（wuliang / ceshi01 / ceshi02）已按安全路径 stop→ensure 滚动到新镜像，
+  无 `docker rm`；`integrate-20261205` 与 `fonts-20261205` 的差别是 W3 写工具与
+  W1 persona 纪律（抓不到/验证墙后必须收尾说人话）。
+- 终验：P0-3（手册→素材 `a_f18a45af…`→物料 done）✅；P1-2（14.6s / 3 工具 /
+  人话建议）✅；P0-2（PDF 内嵌 Noto CJK）✅。完整证据与遗留见
+  `docs/deploy/fix-integration-20261205.md`。
+- ⚠️ 新发现：Agent 在长手册 JSON 上会反复重生成（成功后仍自行“纠错”跑飞），
+  属模型行为；单轮 P0-3 未闭环，已用同账号另一会话完成归档。后续建议加
+  「同错误两次即停 / 成功后禁止再生成」护栏。
+
 ## 实例抓取改走内网代理：直连 provider 误用修复（2026-12-05 已部署）
 
 实例 Agent 抓 `mp.weixin.qq.com` 时报 `EAI_AGAIN`，错误串来自
