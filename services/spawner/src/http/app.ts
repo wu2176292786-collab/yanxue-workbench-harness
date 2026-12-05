@@ -4,7 +4,8 @@
  * 路由清单（其余路径返回 404）：
  *   GET  /healthz                 存活 + 数据库连通性（不泄露细节）
  *   GET  /                        已登录 → 账户页；否则 303 /login
- *   GET  /login /register /privacy  纯 HTML 页面（无脚本）
+ *   GET  /login /register           服务端渲染页面；密码「眼睛」切换用 nonce 脚本
+ *   GET  /privacy                   纯 HTML 页面（无脚本）
  *   POST /login /register /logout   无 JavaScript 的表单流程（303 重定向）
  *   GET  /api/auth/me             当前会话用户
  *   POST /api/auth/login           JSON 登录
@@ -23,7 +24,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createReadStream, statSync } from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Pool } from "pg";
 import type { SpawnerConfig } from "../config.ts";
 import { pingDatabase } from "../db.ts";
@@ -57,6 +58,7 @@ import {
   ADMIN_CSP,
   applySecurityHeaders,
   assertSameOrigin,
+  authCsp,
   HTML_CSP,
   readBody,
   readForm,
@@ -122,6 +124,11 @@ export function createApp(deps: AppDeps): SpawnerApp {
 
   function route(method: string, path: string, handler: Handler): void {
     routes.set(`${method} ${path}`, handler);
+  }
+
+  /** CSP nonce：每次页面响应重新生成，只用于同一次响应的内联脚本。 */
+  function newNonce(): string {
+    return randomBytes(16).toString("hex");
   }
 
   function sendHtml(res: ServerResponse, status: number, html: string, extraHeaders: Record<string, string> = {}): void {
@@ -295,14 +302,20 @@ export function createApp(deps: AppDeps): SpawnerApp {
     const url = new URL(req.url ?? "/login", "http://local");
     const user = await auth.currentUser(sessionToken(req));
     if (user) return redirect(res, "/");
-    sendHtml(res, 200, renderLoginPage({ errorCode: url.searchParams.get("error") }));
+    const nonce = newNonce();
+    sendHtml(res, 200, renderLoginPage({ errorCode: url.searchParams.get("error"), nonce }), {
+      "content-security-policy": authCsp(nonce),
+    });
   });
 
   route("GET", "/register", async (req, res) => {
     const url = new URL(req.url ?? "/register", "http://local");
     const user = await auth.currentUser(sessionToken(req));
     if (user) return redirect(res, "/");
-    sendHtml(res, 200, renderRegisterPage({ errorCode: url.searchParams.get("error") }));
+    const nonce = newNonce();
+    sendHtml(res, 200, renderRegisterPage({ errorCode: url.searchParams.get("error"), nonce }), {
+      "content-security-policy": authCsp(nonce),
+    });
   });
 
   route("GET", "/privacy", async (_req, res) => {

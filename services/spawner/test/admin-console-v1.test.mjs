@@ -328,10 +328,12 @@ describeDb("admin console v1", () => {
     assert.match(csp, /connect-src 'self'/, "账号页必须允许同源连接");
     assert.match(csp, /frame-ancestors 'none'/, "其余防护不得放松");
 
-    // 登录页的 CSP 仍然是严格无脚本
+    // 登录页只放行本次响应的 nonce 脚本（密码「眼睛」切换），不得使用 unsafe-inline
     const login = await fetch(`${baseUrl}/login`, { redirect: "manual" });
     const loginCsp = login.headers.get("content-security-policy") ?? "";
-    assert.ok(!loginCsp.includes("script-src"), "登录页必须保持无脚本 CSP");
+    assert.match(loginCsp, /script-src 'nonce-[a-f0-9]+'/, "登录页只允许 nonce 脚本");
+    assert.doesNotMatch(loginCsp, /script-src[^;]*'unsafe-inline'/, "登录页不得回退到 unsafe-inline");
+    assert.match(loginCsp, /default-src 'none'/);
 
     // 表单兜底（无 JS 路径）：POST /instance/ensure 后实例恢复运行
     const ensure = await form("/instance/ensure", target);

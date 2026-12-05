@@ -26,7 +26,7 @@ describe("loadConfig", () => {
     assert.equal(config.cookieSameSite, "Lax");
     assert.equal(config.sessionTtlSeconds, 168 * 3600);
     assert.equal(config.loginRateLimit.accountMaxFailures, 5);
-    assert.equal(config.passwordMinLength, 10);
+    assert.equal(config.passwordMinLength, 6);
   });
 
   test("reports every missing required variable at once", () => {

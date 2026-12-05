@@ -123,6 +123,15 @@ export const HTML_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /**
+ * 登录 / 注册页 CSP：密码框「眼睛」切换需要一小段脚本，但只放行本次响应
+ * 带 nonce 的内联脚本——不用 'unsafe-inline'、不引入外部源、禁止 eval。
+ * nonce 每次请求随机生成，响应头与页面 script 标签必须一致。
+ */
+export function authCsp(nonce: string): string {
+  return `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+}
+
+/**
  * 账号页专用 CSP（运营控制台 v1）：工作台冷启动需要等待/加载态，
  * 页面内联一小段脚本轮询同源实例 API。只允许内联脚本与同源连接——
  * 无外部源、无 eval；其余页面仍然是无脚本 CSP。

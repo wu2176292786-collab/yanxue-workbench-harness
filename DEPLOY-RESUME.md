@@ -1,5 +1,65 @@
 # DEPLOY-PLAN 续作指南（2026-12-05 更新）
 
+## 注册密码策略放宽 + 眼睛切换（2026-12-05 已部署）
+
+内测用户被「密码强度不足」拦住且看不懂原因，老板拍板放宽，并顺手给密码框加了
+「眼睛」切换。只重建 `yx-cloud-spawner-1`，其余 8 个容器 uptime 未变。
+
+### 新规则全文（services/spawner/src/auth/policy.ts）
+
+- 最短长度：默认 **6 位**（`YX_PASSWORD_MIN_LENGTH` 仍可调高，允许范围 6–128）；
+- 弱口令黑名单只保留真正高危的 10 个（小写比较）：
+  `123456`、`12345678`、`123456789`、`1234567890`、`qwerty`、`password`、
+  `111111`、`000000`、`abc123`、`iloveyou`；
+- 密码不能包含自己的用户名；
+- 密码不能是同一个字符重复输入；
+- 错误码与提示按原因拆分，不再笼统返回「强度不足」：
+  - `password_too_short` →「密码太短了，请至少输入 6 位。」
+  - `password_too_long` →「密码太长了，请控制在 128 位以内。」
+  - `password_too_common` →「这个密码太常见了，换一个不容易被猜到的吧。」
+  - `password_contains_username` →「密码里不能包含你的用户名，换一个吧。」
+  - `password_repeated` →「密码不能是同一个字符重复输入。」
+  - 旧的 `password_weak` 保留在错误码联合类型里兼容老调用方，新代码不再抛出。
+- 注册页静态文案：「密码至少 6 位，别用 123456 这类一眼能猜到的，也别包含自己的用户名。
+  内测期没有自助找回，请确认后再提交。」两个密码框都加 `minlength="6"`。
+
+### 真实注册实测（云上 https://app.anxinban.art:9500，2026-12-05）
+
+| 场景 | 请求 | 结果 |
+|---|---|---|
+| 6 位简单但非黑名单 | `pwtest6` / `yx2026` | **201**，用户创建成功 |
+| 123456 | `pwtest7` / `123456` | **400** `password_too_common`，提示「这个密码太常见了…」 |
+| 含用户名 | `pwtest8` / `pwtest8ok` | **400** `password_contains_username`，提示「密码里不能包含你的用户名…」 |
+| 仅 5 位 | `pwtest9` / `abc12` | **400** `password_too_short`，提示「至少输入 6 位」 |
+| 表单流（123456） | POST `/register` | 303 到 `/register?error=password_too_common`，页面显示「这个密码太常见了…」 |
+
+测试数据已清理：用户/会话/两条邀请码（`pwpolicy-*`）与对应审计行均已删除，
+`pwtest%` 用户数 0、`pwpolicy-%` 邀请码数 0。
+
+### 密码「眼睛」切换（登录 + 注册）
+
+- 纯前端 `type` 在 `password` / `text` 间切换，默认隐藏；登录页 1 个、
+  注册页 2 个（含「再输一次密码」），玻璃风描边按钮，`aria-pressed`/`aria-label` 同步；
+- CSP **没有回退到 `unsafe-inline`**：`/login`、`/register` 每次响应生成随机 nonce，
+  响应头 `script-src 'nonce-…'` 与页面 `<script nonce="…">` 一致；`/privacy` 仍完全无脚本。
+  代价是登录/注册页从「零脚本 CSP」变成「单 nonce 脚本 CSP」——只放行本页内联脚本，
+  无外部源、无 eval，安全姿态仍比账号页/管理台的 `unsafe-inline` 更严格；
+- 浏览器实测（ego lite，经 SSH 隧道直连 spawner，避免占用当前登录态）：
+  注册页默认 `type=password` → 点击后 `type=text` 且 `aria-pressed=true` →
+  再点恢复隐藏；确认密码框同样可切换。截图
+  `docs/deploy/pw-eye-shots/register-hidden.png`、`register-visible.png`、
+  `login-hidden.png`、`login-visible.png`。
+- 测试：`auth-core` / `auth-http` / `config` 共 **39/39 通过**（含新增 4 个注册场景与
+  nonce CSP 断言）；全量 `npm test` 127/136，7 个失败全部在 admin 页面（邀请码展示、
+  租户编号、用量页文案、实例状态依赖），与本次改动无关，属既有测试与页面文案/环境漂移。
+
+### 部署与回滚
+
+- 同步：`rsync` 到 `/root/yx-workbench-cloud/`；构建 `yx-spawner:wave2`；
+  `docker compose up -d --no-deps spawner`；`/register` 200，页面已含新文案与眼睛按钮。
+- 回滚镜像（本次改动前）：`sha256:9f703f0779ac1aa9812a32c816f76cdc9b7381dbdb78f28e36bec5dceffddce6`
+  → `docker tag 9f703f… yx-spawner:wave2 && up -d --no-deps spawner`。
+
 ## 无限画布补落修复（2026-12-05 已部署）
 
 用户症状：生成成功、图片在图库/预览里可见，但「无限画布」空白，手动点一次

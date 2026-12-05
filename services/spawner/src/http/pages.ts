@@ -34,7 +34,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   invite_expired: "邀请码已过期，请联系管理员重新获取。",
   invite_exhausted: "邀请码已被使用，请联系管理员重新获取。",
   username_taken: "该用户名已被使用，请换一个。",
-  password_weak: "密码强度不足，请换一个更长的密码。",
+  password_weak: "密码不符合要求，请检查长度、是否太常见、是否包含用户名。",
+  password_too_short: "密码太短了，请至少输入 6 位。",
+  password_too_long: "密码太长了，请控制在 128 位以内。",
+  password_too_common: "这个密码太常见了，换一个不容易被猜到的吧。",
+  password_contains_username: "密码里不能包含你的用户名，换一个吧。",
+  password_repeated: "密码不能是同一个字符重复输入。",
   password_mismatch: "两次输入的密码不一致，请重新输入。",
   username_invalid: "用户名不符合要求：请使用 3–32 位字母、数字、下划线或短横线。",
   forbidden: "请求来源不受信任，请刷新页面后重试。",
@@ -330,7 +335,61 @@ const AUTH_CSS = `
   }
 `;
 
-function layout(title: string, body: string, wide = false): string {
+/**
+ * 密码可见性切换的样式：把「眼睛」按钮叠在输入框右侧，沿用玻璃风配色。
+ * 只在注入 nonce 脚本的登录 / 注册页生效，不影响其余无脚本页面。
+ */
+const AUTH_TOGGLE_CSS = `
+  .pw-wrap { position:relative; }
+  .pw-wrap input { padding-right:46px; }
+  .pw-eye {
+    position:absolute; right:6px; top:50%; transform:translateY(-50%);
+    width:34px; height:34px; padding:0; border:0; border-radius:9px;
+    display:inline-flex; align-items:center; justify-content:center;
+    background:transparent; box-shadow:none; color:#6e6e73; cursor:pointer;
+  }
+  .pw-eye:hover { color:#4a6fa5; background:rgba(143,180,232,.14); }
+  .pw-eye:focus-visible { outline:2px solid rgba(143,180,232,.72); outline-offset:1px; }
+  .pw-eye svg { width:20px; height:20px; display:block; }
+  .pw-eye .eye-off { display:none; }
+  .pw-eye.is-on .eye-on { display:none; }
+  .pw-eye.is-on .eye-off { display:block; }
+`;
+
+/**
+ * 密码可见性切换脚本（CSP nonce 放行）：只做 type 在 password / text 之间
+ * 的切换，不改表单值、不发请求；默认保持隐藏态。
+ */
+const AUTH_TOGGLE_JS = `(function () {
+  var eyes = document.querySelectorAll("button.pw-eye");
+  for (var i = 0; i < eyes.length; i += 1) {
+    eyes[i].addEventListener("click", function () {
+      var field = document.getElementById(this.getAttribute("data-target"));
+      if (!field) return;
+      var show = field.type === "password";
+      field.type = show ? "text" : "password";
+      this.setAttribute("aria-pressed", show ? "true" : "false");
+      this.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+      this.setAttribute("title", show ? "隐藏密码" : "显示密码");
+      this.classList.toggle("is-on", show);
+      field.focus();
+    });
+  }
+})();`;
+
+/** 密码框右侧的「眼睛」按钮；targetId 指向同一表单里的密码输入框。 */
+function passwordEyeButton(targetId: string): string {
+  return `<button type="button" class="pw-eye" data-target="${escapeHtml(targetId)}" aria-label="显示密码" aria-pressed="false" title="显示密码">
+          <svg class="eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+          <svg class="eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 6.2A10.9 10.9 0 0 1 12 6c6.4 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.8"/><path d="M6.3 7.4C3.8 8.9 2 12 2 12s3.6 6 10 6c1.4 0 2.7-.3 3.9-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+        </button>`;
+}
+
+function layout(title: string, body: string, wide = false, nonce: string | null = null): string {
+  const toggle = nonce
+    ? `<style>${AUTH_TOGGLE_CSS}</style>
+<script nonce="${escapeHtml(nonce)}">${AUTH_TOGGLE_JS}</script>`
+    : "";
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -344,6 +403,7 @@ function layout(title: string, body: string, wide = false): string {
 <body>
 <header class="${wide ? "wide" : "narrow"}"><span class="brand">研学实践宝</span><span class="sub">邀请制内测</span></header>
 ${body}
+${toggle}
 </body>
 </html>`;
 }
@@ -353,7 +413,9 @@ function privacyBlock(): string {
     <a href="/privacy">查看完整说明</a></div>`;
 }
 
-export function renderLoginPage(options: { errorCode?: string | null } = {}): string {
+export function renderLoginPage(
+  options: { errorCode?: string | null; nonce?: string | null } = {},
+): string {
   const error = friendlyError(options.errorCode);
   return layout(
     "登录",
@@ -366,7 +428,10 @@ export function renderLoginPage(options: { errorCode?: string | null } = {}): st
           <label for="username">用户名</label>
           <input id="username" name="username" type="text" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
           <label for="password">密码</label>
-          <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
+          <div class="pw-wrap">
+            <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
+            ${passwordEyeButton("password")}
+          </div>
           <button class="btn" type="submit">登录</button>
         </form>
         <p class="foot" style="text-align:left;margin-top:10px">忘记密码？请联系管理员重置（内测期不开放自助找回）。</p>
@@ -374,10 +439,14 @@ export function renderLoginPage(options: { errorCode?: string | null } = {}): st
         <p class="foot">还没有账号？请向管理员索取邀请码，然后 <a href="/register">注册</a>。</p>
       </div>
     </main>`,
+    false,
+    options.nonce ?? null,
   );
 }
 
-export function renderRegisterPage(options: { errorCode?: string | null } = {}): string {
+export function renderRegisterPage(
+  options: { errorCode?: string | null; nonce?: string | null } = {},
+): string {
   const error = friendlyError(options.errorCode);
   return layout(
     "注册",
@@ -394,16 +463,24 @@ export function renderRegisterPage(options: { errorCode?: string | null } = {}):
           <label for="displayName">怎么称呼你（可不填）</label>
           <input id="displayName" name="displayName" type="text" maxlength="64" autocomplete="nickname">
           <label for="password">密码</label>
-          <input id="password" name="password" type="password" required maxlength="128" autocomplete="new-password">
+          <div class="pw-wrap">
+            <input id="password" name="password" type="password" required minlength="6" maxlength="128" autocomplete="new-password">
+            ${passwordEyeButton("password")}
+          </div>
           <label for="passwordConfirm">再输一次密码</label>
-          <input id="passwordConfirm" name="passwordConfirm" type="password" required maxlength="128" autocomplete="new-password">
-          <p class="foot" style="text-align:left;margin-top:8px">至少 10 位，不要使用姓名、生日或常见密码。内测期没有自助找回，请确认后再提交。</p>
+          <div class="pw-wrap">
+            <input id="passwordConfirm" name="passwordConfirm" type="password" required minlength="6" maxlength="128" autocomplete="new-password">
+            ${passwordEyeButton("passwordConfirm")}
+          </div>
+          <p class="foot" style="text-align:left;margin-top:8px">密码至少 6 位，别用 123456 这类一眼能猜到的，也别包含自己的用户名。内测期没有自助找回，请确认后再提交。</p>
           <button class="btn" type="submit">创建账号</button>
         </form>
         ${privacyBlock()}
         <p class="foot">已有账号？<a href="/login">去登录</a></p>
       </div>
     </main>`,
+    false,
+    options.nonce ?? null,
   );
 }
 

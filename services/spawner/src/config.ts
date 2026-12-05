@@ -345,7 +345,8 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
 
   const sessionTtlHours = parseInteger(env, "YX_SESSION_TTL_HOURS", 168, { add }, 1, 720);
   const trustProxy = parseBoolean(env, "YX_TRUST_PROXY", false, { add });
-  const passwordMinLength = parseInteger(env, "YX_PASSWORD_MIN_LENGTH", 10, { add }, 8, 128);
+  // 内测放宽：默认最短 6 位；允许运营用环境变量调高，但不允许低于 6。
+  const passwordMinLength = parseInteger(env, "YX_PASSWORD_MIN_LENGTH", 6, { add }, 6, 128);
   const loginRateLimit: LoginRateLimitConfig = {
     ipMaxFailures: parseInteger(env, "YX_LOGIN_IP_MAX_FAILURES", 30, { add }, 1, 10_000),
     ipWindowMs: parseInteger(env, "YX_LOGIN_IP_WINDOW_SECONDS", 900, { add }, 10, 86_400) * 1000,

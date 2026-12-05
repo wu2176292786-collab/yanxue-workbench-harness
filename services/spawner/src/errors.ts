@@ -18,6 +18,11 @@ export type ErrorCode =
   | "invite_exhausted"
   | "username_taken"
   | "password_weak"
+  | "password_too_short"
+  | "password_too_long"
+  | "password_too_common"
+  | "password_contains_username"
+  | "password_repeated"
   | "payload_too_large"
   | "unsupported_media_type"
   | "service_unavailable"
@@ -36,6 +41,11 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   invite_exhausted: 400,
   username_taken: 409,
   password_weak: 400,
+  password_too_short: 400,
+  password_too_long: 400,
+  password_too_common: 400,
+  password_contains_username: 400,
+  password_repeated: 400,
   payload_too_large: 413,
   unsupported_media_type: 415,
   service_unavailable: 503,
@@ -55,6 +65,11 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   invite_exhausted: "邀请码已被使用，请联系管理员重新获取。",
   username_taken: "该用户名已被使用，请换一个。",
   password_weak: "密码强度不足，请换一个更长的密码。",
+  password_too_short: "密码太短了，请至少输入 6 位。",
+  password_too_long: "密码太长了，请控制在 128 位以内。",
+  password_too_common: "这个密码太常见了，换一个不容易被猜到的吧。",
+  password_contains_username: "密码里不能包含你的用户名，换一个吧。",
+  password_repeated: "密码不能是同一个字符重复输入。",
   payload_too_large: "提交的内容过大。",
   unsupported_media_type: "提交的数据格式不受支持。",
   service_unavailable: "服务暂时不可用，请稍后再试。",

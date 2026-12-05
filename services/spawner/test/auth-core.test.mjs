@@ -36,12 +36,28 @@ describe("username and password policy", () => {
   });
 
   test("enforces length, common passwords and username containment", () => {
+    const reasonOf = (fn) => {
+      try {
+        fn();
+      } catch (error) {
+        return error.code;
+      }
+      assert.fail("expected the password to be rejected");
+    };
+
+    // 放宽后：6 位、不在黑名单、不含用户名的普通密码应通过。
+    assert.equal(validatePassword("yx2026", { minLength: 6 }), "yx2026");
     assert.equal(validatePassword("a-good-passphrase", { minLength: 10 }), "a-good-passphrase");
-    assert.throws(() => validatePassword("short", { minLength: 10 }));
-    assert.throws(() => validatePassword("password", { minLength: 10 }));
-    assert.throws(() => validatePassword("password1", { minLength: 10 }));
-    assert.throws(() => validatePassword("aliceisgreat", { minLength: 10, username: "alice" }));
-    assert.throws(() => validatePassword("aaaaaaaaaa", { minLength: 10 }));
+
+    // 每种拒绝都要有具体原因，而不是笼统的 password_weak。
+    assert.equal(reasonOf(() => validatePassword("abc12", { minLength: 6 })), "password_too_short");
+    assert.equal(reasonOf(() => validatePassword("123456", { minLength: 6 })), "password_too_common");
+    assert.equal(
+      reasonOf(() => validatePassword("alice2026", { minLength: 6, username: "alice" })),
+      "password_contains_username",
+    );
+    assert.equal(reasonOf(() => validatePassword("xxxxxxxx", { minLength: 6 })), "password_repeated");
+    assert.equal(reasonOf(() => validatePassword("x".repeat(129), { minLength: 6 })), "password_too_long");
   });
 
   test("display names drop control characters and cap length", () => {

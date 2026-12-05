@@ -116,14 +116,27 @@ describeDb("auth HTTP integration", () => {
     assert.deepEqual(res.json, { status: "ok", database: "up" });
   });
 
-  test("login and register pages include the privacy notice and no script", async () => {
+  test("auth pages keep a strict CSP and expose a nonce-scoped password eye toggle", async () => {
     for (const path of ["/login", "/register", "/privacy"]) {
       const res = await call(path);
       assert.equal(res.status, 200);
       assert.match(res.headers.get("content-type"), /text\/html/);
       assert.match(res.text, /请勿上传真实学生信息/);
-      assert.doesNotMatch(res.text, /<script/i);
-      assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
+      const csp = res.headers.get("content-security-policy") ?? "";
+      assert.match(csp, /default-src 'none'/);
+      const nonce = /script-src 'nonce-([a-f0-9]+)'/.exec(csp)?.[1] ?? null;
+      if (path === "/privacy") {
+        assert.equal(nonce, null);
+        assert.doesNotMatch(res.text, /<script/i);
+        continue;
+      }
+      assert.ok(nonce, "登录/注册页应使用 nonce 放行内联脚本");
+      assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/, "脚本不得回退到 unsafe-inline");
+      assert.match(res.text, new RegExp(`<script nonce="${nonce}">`));
+      assert.doesNotMatch(res.text, /eval\(/);
+      const eyes = res.text.match(/class="pw-eye"/g) ?? [];
+      assert.equal(eyes.length, path === "/register" ? 2 : 1);
+      assert.match(res.text, /aria-pressed="false"/);
     }
   });
 
@@ -183,16 +196,51 @@ describeDb("auth HTTP integration", () => {
     assert.equal(res.json.error.code, "username_taken");
   });
 
-  test("rejects a weak password and does not consume the invite", async () => {
-    const invite = await createInvite(pool, { note: "weak" });
+  test("accepts a 6-character simple password that is not on the blacklist", async () => {
+    const invite = await createInvite(pool, { note: "six-char" });
     const res = await call("/api/auth/register", {
       method: "POST",
-      json: { inviteCode: invite.code, username: "weakuser", password: "password1" },
+      json: { inviteCode: invite.code, username: "sixchar", password: "yx2026" },
+    });
+    assert.equal(res.status, 201);
+    assert.equal(res.json.user.username, "sixchar");
+  });
+
+  test("rejects a too-short password with the specific reason", async () => {
+    const invite = await createInvite(pool, { note: "short" });
+    const res = await call("/api/auth/register", {
+      method: "POST",
+      json: { inviteCode: invite.code, username: "shortpw", password: "abc12" },
     });
     assert.equal(res.status, 400);
-    assert.equal(res.json.error.code, "password_weak");
+    assert.equal(res.json.error.code, "password_too_short");
+    assert.match(res.json.error.message, /至少输入 6 位/);
     const row = await pool.query("SELECT used_count FROM invites WHERE id = $1", [invite.id]);
     assert.equal(row.rows[0].used_count, 0);
+  });
+
+  test("rejects a common password with the specific reason", async () => {
+    const invite = await createInvite(pool, { note: "common" });
+    const res = await call("/api/auth/register", {
+      method: "POST",
+      json: { inviteCode: invite.code, username: "weakuser", password: "123456" },
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error.code, "password_too_common");
+    assert.match(res.json.error.message, /太常见/);
+    const row = await pool.query("SELECT used_count FROM invites WHERE id = $1", [invite.id]);
+    assert.equal(row.rows[0].used_count, 0);
+  });
+
+  test("rejects a password containing the username with the specific reason", async () => {
+    const invite = await createInvite(pool, { note: "username-in-password" });
+    const res = await call("/api/auth/register", {
+      method: "POST",
+      json: { inviteCode: invite.code, username: "bobpw", password: "bobpw2026" },
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error.code, "password_contains_username");
+    assert.match(res.json.error.message, /用户名/);
   });
 
   test("logs in with the right password, serves /me and revokes on logout", async () => {
