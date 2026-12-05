@@ -45,8 +45,9 @@
 | 请求结束 5 秒后 | **57.75 MiB** | 回落到空闲水平 |
 
 实测命令与原始输出见 `docs/deploy/evidence-browser-20261205/memory.txt`。
-每次请求结束会按 `--user-data-dir` 标记清理残留 Chromium 子进程；修复后一次
-请求的 `/proc` 进程数约 9（修复前多次请求会累积到 40+）。
+每次请求结束会按 `--user-data-dir` 标记清理残留 Chromium 子进程；容器用
+`init: true`（docker-init 作 PID 1）回收僵尸。实测连续 3 次请求后
+`/proc` 6 项、僵尸 0、PIDs 12、内存 50.3 MiB。
 
 ### 2.3 并发上限依据
 
@@ -158,7 +159,8 @@ profile 的 `bundles` 增加该插件即可；本次不引入，避免多一次�
 - `shm_size: 256m` + `--disable-dev-shm-usage`；
 - `tmpfs /tmp`（noexec,nosuid,nodev,256m）；无 GPU、无宿主目录挂载；
 - 每请求独立 Chromium，提取正文后立即 `close()`；30 秒硬超时 + 兜底
-  `SIGKILL`；容器 `restart: unless-stopped`，OOM 后自动恢复；
+  `SIGKILL`；容器 `init: true` 回收僵尸子进程；`restart: unless-stopped`，
+  OOM 后自动恢复；
 - `--no-sandbox` **必要性**：容器以非 root + `cap_drop: ALL` +
   `no-new-privileges` 运行，Chromium 的 setuid/namespace sandbox 不可用，
   不加 `--no-sandbox` 会直接启动失败（实测记录见

@@ -27,5 +27,7 @@ t6 57.69MiB / 1.5GiB 0.07%
 - 空闲约 45–55 MiB（Node 服务，无 Chromium）。
 - 单页峰值约 257 MiB；2 并发峰值约 454 MiB；结束后回落到 58–70 MiB。
 - 容器限额 1536 MiB，2 并发时仍有约 1 GiB 余量；pids 峰值 < 50。
-- 每请求独立 Chromium，close 后按 --user-data-dir 标记清理残留子进程；
-  实测一次请求后 /proc 进程数从 43（修复前多次请求累积）降到 9。
+- 每请求独立 Chromium，close 后按 --user-data-dir 标记清理残留子进程。
+- Chromium 子进程会以僵尸形式挂到容器 PID 1；compose 已加 `init: true`
+  （docker-init 作为 PID 1 回收）。实测连续 3 次请求后：/proc 6 项、
+  僵尸 0、PIDs 12、内存 50.3 MiB（修复前 3 次请求累积 37 项 / 43 PIDs）。

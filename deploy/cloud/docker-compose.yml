@@ -236,6 +236,9 @@ services:
       dockerfile: browser/Dockerfile
     image: yx-browser:20261205
     restart: unless-stopped
+    # tini 作为 PID 1，回收 Chromium 退出后遗留的僵尸子进程（否则约 80 次
+    # 请求就会占满 pids_limit 512）。
+    init: true
     environment:
       YX_BROWSER_PORT: "8097"
       YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}

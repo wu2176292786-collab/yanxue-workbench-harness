@@ -41,8 +41,9 @@
    `ERR_NO_SUPPORTED_PROXIES`。现在用容器内 `127.0.0.1` 本地转发器补
    `Proxy-Authorization`（`services/browser/src/local-proxy.ts`）。
 2. **Chromium 子进程不随 close 退出**：多次请求会累积 crashpad/zygote，
-   占 pids。现在按每请求唯一的 `--user-data-dir` 清理残留进程；实测一次
-   请求后 `/proc` 进程数约 9。
+   并以僵尸形式挂到 PID 1，占 pids。现在按每请求唯一的 `--user-data-dir`
+   清理残留进程，并给容器加 `init: true` 回收僵尸；实测连续 3 次请求后
+   `/proc` 6 项、僵尸 0、PIDs 12。
 
 ### 回滚
 
