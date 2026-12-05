@@ -1,0 +1,10 @@
+== local HEAD ==
+a8becbe fix(web-proxy): 验证墙识别覆盖镜像绕路与短页面，补云上实测证据
+e4fa9ee fix(gateway): P0-1 回退别名放行 + P1-3 人话错误映射 + P1-2 验证墙收尾
+becf13f fix(study-manual): PDF 中文白纸 — 镜像装 Noto CJK + 渲染后字体自检拦截 (P0-2)
+9fca661 feat(study): 生成物可登记进素材中心并完成项目物料 (P0-3)
+3592149 docs(deploy): 云上研学 Agent 真实使用压测报告（2026-12-05）
+98724f7 feat(templates): official templates carry curated real design references
+
+== date ==
+Sat Dec  5 13:25:02 UTC 2026

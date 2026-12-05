@@ -1,0 +1,5 @@
+fc-list Noto CJK count:
+30
+plugin tool counts:
+7
+1

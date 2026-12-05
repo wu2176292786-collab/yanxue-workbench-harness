@@ -1,0 +1,16 @@
+name                                 type              encoding         emb sub uni object ID
+------------------------------------ ----------------- ---------------- --- --- --- ---------
+BAAAAA+LiberationSerif               TrueType          WinAnsi          yes yes yes    130  0
+CAAAAA+NotoSansCJKjp-Regular         Type 1            Builtin          yes yes yes    125  0
+DAAAAA+NotoSerifCJKsc-Regular        Type 1            Builtin          yes yes yes    100  0
+EAAAAA+LiberationSerif               TrueType          WinAnsi          yes yes yes    140  0
+FAAAAA+NotoSerifCJKsc-Regular        Type 1            Builtin          yes yes yes     75  0
+GAAAAA+NotoSerifCJKsc-Regular        Type 1            Builtin          yes yes yes     95  0
+HAAAAA+LiberationSerif               TrueType          WinAnsi          yes yes yes    135  0
+IAAAAA+NotoSansCJKjp-Regular         Type 1            Builtin          yes yes yes    115  0
+JAAAAA+OpenSymbol                    TrueType          WinAnsi          yes yes yes    105  0
+KAAAAA+NotoSansCJKjp-Regular         Type 1            Builtin          yes yes yes    120  0
+LAAAAA+NotoSerifCJKsc-Regular        Type 1            Builtin          yes yes yes     80  0
+MAAAAA+NotoSansCJKjp-Regular         Type 1            Builtin          yes yes yes    110  0
+NAAAAA+NotoSerifCJKsc-Regular        Type 1            Builtin          yes yes yes     85  0
+OAAAAA+NotoSerifCJKsc-Regular        Type 1            Builtin          yes yes yes     90  0

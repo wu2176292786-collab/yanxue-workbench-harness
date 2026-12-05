@@ -1,0 +1,37 @@
+# 迁移 013 在 PG 环境的隔离验证（云上生产是 JSONL，未触发迁移）
+
+## 生产（云上）实际状态
+$ docker logs yx-cloud-study-backend-1
+[db] DATABASE_URL not set — JSONL stores + in-memory auth (dev mode; auth data lost on restart)
+yanxue-data-server listening on http://0.0.0.0:8896
+=> 无 DATABASE_URL，不走迁移器；云上不需要执行 013。
+
+## 隔离 PG 验证（临时容器，验证后已删除）
+$ docker run -d --name yx-migtest-pg --network yx-migtest-net \
+    -e POSTGRES_USER=yx -e POSTGRES_PASSWORD=*** -e POSTGRES_DB=yx_study_test postgres:17-bookworm
+$ docker run -d --name yx-migtest-app --network yx-migtest-net \
+    -e DATABASE_URL=postgres://yx:***@yx-migtest-pg:5432/yx_study_test yx-study-backend:wave2
+
+$ docker logs yx-migtest-app
+[db] migrations applied: 001_initial.sql, 003_wechat.sql, 004_projects.sql, 008_templates.sql,
+                          009_assets.sql, 010_workspaces.sql, 011_tenants.sql,
+                          012_template_reference_images.sql, 013_material_assets.sql
+yanxue-data-server listening on http://0.0.0.0:8896
+
+$ schema_migrations
+001_initial.sql
+003_wechat.sql
+004_projects.sql
+008_templates.sql
+009_assets.sql
+010_workspaces.sql
+011_tenants.sql
+012_template_reference_images.sql
+013_material_assets.sql
+
+$ information_schema.columns (project_materials.asset_id)
+asset_id text
+
+## 清理
+$ docker rm -f yx-migtest-app yx-migtest-pg
+$ docker network rm yx-migtest-net

@@ -1,0 +1,17 @@
+== persona ==
+1521:          prefix: 你是「研学实践宝」的研学物料设计助手，用户是研学机构的运营、销售或老师，不懂设计软件也不懂编程。
+1524:            网页打不开、被要求人机验证或内容为空时，最多换一个来源再试一次；仍不行就立刻停下，告诉用户「该来源有反爬验证，建议换来源或手动粘贴正文」，不要反复重试同一个链接，也不要换成别的链接继续试。
+== preset-study ==
+1510:- id: preset-study
+1511-  name: '@deepseek-ai/dsh-agent-preset'
+1512-  config:
+1513-    id: study
+1514-    name: 研学设计助手
+== web-fetch-http ==
+460:- id: web-fetch-http
+461-  name: '@deepseek-ai/dsh-web-fetch-http'
+462-  disabled: true
+463-# == @deepseek-ai/dsh-base, patched by @deepseek-ai/dsh-web-app
+== web providers ==
+444:    searchProvider: deepseek-search-api
+445:    fetchProvider: deepseek-fetch-api

@@ -1,0 +1,24 @@
+== images ==
+yx-harness:integrate-20261205 sha256:2f7e82306dbf49c97b29fc871f377586d3dd4b28e8eae28d3ebff176c09ec7aa 2026-12-05 21:20:21 +0800 CST
+yx-study-backend:wave2 sha256:ae4d02d76b474545e727d76c69057e907e0f3c00b510c69c6b8d57fb981cc764 2026-12-05 21:18:19 +0800 CST
+
+== containers ==
+/yx-inst-inst_0cee9339c411d003 image=sha256:2f7e82306dbf49c97b29fc871f377586d3dd4b28e8eae28d3ebff176c09ec7aa created=2026-12-05T13:21:36.075257229Z ip=172.32.40.3 status=healthy
+/yx-inst-inst_0756b77c90ca3a2c image=sha256:2f7e82306dbf49c97b29fc871f377586d3dd4b28e8eae28d3ebff176c09ec7aa created=2026-12-05T13:21:43.078933515Z ip=172.32.40.4 status=healthy
+/yx-inst-inst_04ec8cdc98f7a2a4 image=sha256:2f7e82306dbf49c97b29fc871f377586d3dd4b28e8eae28d3ebff176c09ec7aa created=2026-12-05T13:21:47.92725609Z ip=172.32.40.5 status=healthy
+
+== spawner ==
+yx-harness:integrate-20261205
+created=2026-12-05T13:21:02.13472988Z started=2026-12-05T13:21:12.624304639Z
+
+== study backend ==
+image=sha256:ae4d02d76b474545e727d76c69057e907e0f3c00b510c69c6b8d57fb981cc764 created=2026-12-05T13:18:26.069124153Z started=2026-12-05T13:18:26.521726187Z
+total 60
+drwxr-xr-x 3 root root  4096 Dec  5 04:46 .
+drwxr-xr-x 1 root root  4096 Dec  5 13:18 ..
+drwxr-xr-x 2 root root  4096 Dec  4 02:57 files
+-rw-r--r-- 1 root root  6168 Dec  5 13:23 projects.jsonl
+-rw-r--r-- 1 root root 38639 Dec  5 08:59 templates.jsonl
+
+== date ==
+Sat Dec  5 01:25:07 PM UTC 2026

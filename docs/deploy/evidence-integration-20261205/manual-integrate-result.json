@@ -1,0 +1,32 @@
+{
+  "id": "20261205-212539-良渚古城研学手册-三年级",
+  "title": "探秘良渚·五千年文明寻源一日研学手册",
+  "createdAt": "2026-12-05T13:25:42.521Z",
+  "docx": "/data/manual/20261205-212539-良渚古城研学手册-三年级/良渚古城研学手册-三年级.docx",
+  "pdf": "/data/manual/20261205-212539-良渚古城研学手册-三年级/良渚古城研学手册-三年级.pdf",
+  "docxUrl": "/study-manual/files/20261205-212539-%E8%89%AF%E6%B8%9A%E5%8F%A4%E5%9F%8E%E7%A0%94%E5%AD%A6%E6%89%8B%E5%86%8C-%E4%B8%89%E5%B9%B4%E7%BA%A7/%E8%89%AF%E6%B8%9A%E5%8F%A4%E5%9F%8E%E7%A0%94%E5%AD%A6%E6%89%8B%E5%86%8C-%E4%B8%89%E5%B9%B4%E7%BA%A7.docx",
+  "pdfUrl": "/study-manual/files/20261205-212539-%E8%89%AF%E6%B8%9A%E5%8F%A4%E5%9F%8E%E7%A0%94%E5%AD%A6%E6%89%8B%E5%86%8C-%E4%B8%89%E5%B9%B4%E7%BA%A7/%E8%89%AF%E6%B8%9A%E5%8F%A4%E5%9F%8E%E7%A0%94%E5%AD%A6%E6%89%8B%E5%86%8C-%E4%B8%89%E5%B9%B4%E7%BA%A7.pdf",
+  "pageCount": 23,
+  "chapters": [
+    "cover",
+    "intro",
+    "destinations",
+    "schedule",
+    "daily",
+    "tasks",
+    "safety",
+    "packing",
+    "evaluation",
+    "appendix"
+  ],
+  "wordCount": 4470,
+  "tableCount": 8,
+  "dayCount": 1,
+  "taskCount": 3,
+  "warnings": [
+    "正文约 4470 字，少于规范的 5000–12000 字；请检查是否漏写日程、任务卡、安全、行前、评价等章节。",
+    "PDF 已用替代字体渲染（文档声明但本机未安装：Times New Roman、宋体、黑体、Courier），版面可能与 Word 略有差异。"
+  ],
+  "pdfUsable": true,
+  "pdfBlockedReason": null
+}

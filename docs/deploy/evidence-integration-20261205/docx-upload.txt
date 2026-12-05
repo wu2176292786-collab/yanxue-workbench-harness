@@ -1,0 +1,15 @@
+# 云上素材中心接受 DOCX（直传端点验证，非 Agent）
+
+POST /api/assets/upload  (Authorization: Bearer <实例租户 JWT>)
+multipart: file=良渚古城研学手册-三年级.docx
+           type=application/vnd.openxmlformats-officedocument.wordprocessingml.document
+
+响应:
+{"id":"a_6e77d1f9-6816-4729-9767-29eca8ef0e30",
+ "filename":"manual-integrate.docx",
+ "contentType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+ "mediaKind":"document","size":47330}
+
+GET /api/assets 总数 2，均为 document：
+- manual-integrate.docx  → application/vnd.openxmlformats-officedocument.wordprocessingml.document
+- 良渚古城研学手册-三年级 → application/pdf
