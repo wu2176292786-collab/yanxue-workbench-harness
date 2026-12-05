@@ -1,0 +1,16 @@
+会话 JSONL 中的真实错误（ceshi01，emoji 探针 session-67f416f1-4650-448d-9446-927a0e4b69c4）
+
+403 {"error":{"message":"[YX:model_not_allowed] 当前账号没有使用该模型的权限",
+"type":"yanxue_gateway_error","code":"model_not_allowed",
+"request_id":"req_NXSJLWMQMZFWG2WRLGGEN6LTN8",
+"details":{"scope":"model_whitelist"}}}
+
+随后一行的补充说明：
+MiniMax-M3.1-Flash-backup 不属于可用的文本模型
+
+上游主模型 500 原文（未回退时）：
+litellm.InternalServerError: InternalServerError: OpenAIException - Internal
+server error. Please retry your request.
+
+对应 UI：本轮执行失败 / AUTH / 请稍后再试；
+SSE：{"type":"RUN_ERROR","message":"本轮执行失败（error）","code":"error"}

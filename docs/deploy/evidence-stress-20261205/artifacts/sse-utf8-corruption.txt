@@ -1,0 +1,11 @@
+SSE UTF-8 损坏证据（ceshi01，两用户并行测试期间）
+
+原始行（已按 UTF-8 with replacement 解码，U+FFFD 显示为 �）：
+
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"c1-m1","delta":"我先去查一下良渚古城适合小学三���级的研学点位。","timestamp":1796471273527}
+
+同一响应后续片段中“三年级”正常，说明不是模型输出问题，而是流式分块在
+多字节 UTF-8 码点中间被截断后逐块解码造成。
+
+- 源文件：测试机 /tmp/two-c1.sse（ceshi01 的 AGUI SSE 流）
+- 统计：该文件中 U+FFFD 共 3 个；ceshi02 的对应流 /tmp/two-c2.sse 为 0 个。

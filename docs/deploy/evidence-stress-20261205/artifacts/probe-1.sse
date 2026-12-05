@@ -1,0 +1,8 @@
+data: {"type":"RUN_STARTED","threadId":"session-bd84a777-9943-4cc8-9b37-70907ead32f3","runId":"probe-1","timestamp":1796471223479}
+
+data: {"type":"STEP_STARTED","stepName":"step-1-1","timestamp":1796471223491}
+
+data: {"type":"STEP_FINISHED","stepName":"step-1-1","timestamp":1796471223573}
+
+data: {"type":"RUN_ERROR","message":"本轮执行失败（error）","code":"error","timestamp":1796471223574}
+
