@@ -177,6 +177,37 @@ services:
       - litellm
       - redis
 
+  # ── 内网 web 代理（搜索 + 抓取；2026-12-05）────────────────────────────
+  # 实例无外网、无上游密钥。实例内 web-deepseek-api 插件把搜索/抓取请求
+  # 发到本服务（tenant-net .12）；本服务同时接 egress-net，持有 /etc/yx/
+  # search-upstream.env 里的 DEEPSEEK_API_KEY 并出公网。
+  # 上游 DeepSeek Search / Fetch API 按调用计费（2026-12-05 实测约
+  # ¥0.008/次，见 docs/deploy/web-search-proxy.md §5）；已加按 IP 限流、
+  # 条数上限和审计。审计日志写 named volume（谁、搜了什么词/抓了什么 URL，
+  # 不记正文）。
+  web-proxy:
+    build:
+      context: ../../services
+      dockerfile: web-proxy/Dockerfile
+    image: yx-web-proxy:search-20261205
+    restart: unless-stopped
+    env_file:
+      - /etc/yx/search-upstream.env
+    environment:
+      YX_WEB_PROXY_PORT: "8099"
+      # 与实例共用的平台统一令牌；实例侧只拿这一个值。
+      YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+      YX_SEARCH_UPSTREAM_BASE: ${YX_SEARCH_UPSTREAM_BASE:-https://api.deepseek.com/v1/tools}
+      YX_WEB_PROXY_AUDIT_PATH: /var/log/yx-web-proxy/audit.jsonl
+      YX_WEB_PROXY_RPM: "120"
+      YX_WEB_PROXY_CONCURRENCY: "16"
+    volumes:
+      - web-proxy-log:/var/log/yx-web-proxy
+    networks:
+      tenant-net:
+        ipv4_address: 172.32.40.12
+      egress-net: {}
+
   # ── 研学数据后端（mock 单机版，JSONL 存储，tenant auth optional）────────
   study-backend:
     build:
@@ -267,6 +298,8 @@ services:
       YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
       YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
       YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
+      # 内网 web 代理（2026-12-05）：实例搜索/抓取走 .12；令牌复用平台分发令牌。
+      YX_INSTANCE_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
       YX_REDIS_URL: redis://redis:6379/0
       YX_LITELLM_DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm
@@ -321,3 +354,4 @@ volumes:
   litellm-pgdata:
   image-quota-redis:
   study-data:
+  web-proxy-log:

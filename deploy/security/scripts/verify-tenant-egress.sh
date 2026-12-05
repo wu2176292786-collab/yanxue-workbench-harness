@@ -15,6 +15,7 @@ set -u
 NETWORK="tenant-net"
 GATEWAY="gateway"
 STUDY="study-backend"
+SEARCH=""
 OTHER=""
 HOST_IP=""
 IMAGE="${IMAGE:-yx-harness:m1}"
@@ -25,6 +26,7 @@ while [ $# -gt 0 ]; do
     --network) NETWORK="$2"; shift 2 ;;
     --gateway) GATEWAY="$2"; shift 2 ;;
     --study)   STUDY="$2";   shift 2 ;;
+    --search)  SEARCH="$2";  shift 2 ;;
     --other-instance) OTHER="$2"; shift 2 ;;
     --host-ip) HOST_IP="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
@@ -49,8 +51,14 @@ container_ip() {
 
 GATEWAY_IP="$(container_ip "$GATEWAY")"
 STUDY_IP="$(container_ip "$STUDY")"
+SEARCH_IP=""
+if [ -n "$SEARCH" ]; then SEARCH_IP="$(container_ip "$SEARCH")"; fi
 if [ -z "$GATEWAY_IP" ] || [ -z "$STUDY_IP" ]; then
   echo "无法解析 gateway/study 在 $NETWORK 上的 IP。" >&2
+  exit 2
+fi
+if [ -n "$SEARCH" ] && [ -z "$SEARCH_IP" ]; then
+  echo "无法解析 search($SEARCH) 在 $NETWORK 上的 IP。" >&2
   exit 2
 fi
 
@@ -58,6 +66,9 @@ targets="{\"label\":\"internet\",\"host\":\"1.1.1.1\",\"port\":443,\"expect\":fa
 targets+="{\"label\":\"cloud-metadata\",\"host\":\"169.254.169.254\",\"port\":80,\"expect\":false},"
 targets+="{\"label\":\"gateway\",\"host\":\"$GATEWAY_IP\",\"port\":4000,\"expect\":true},"
 targets+="{\"label\":\"study\",\"host\":\"$STUDY_IP\",\"port\":8896,\"expect\":true}"
+if [ -n "$SEARCH_IP" ]; then
+  targets+=",{\"label\":\"web-proxy\",\"host\":\"$SEARCH_IP\",\"port\":8099,\"expect\":true}"
+fi
 if [ -n "$OTHER" ]; then
   targets+=",{\"label\":\"other-instance\",\"host\":\"$OTHER\",\"port\":3180,\"expect\":false}"
 fi

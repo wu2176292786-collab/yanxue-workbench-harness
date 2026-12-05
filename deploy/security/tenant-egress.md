@@ -125,11 +125,15 @@ IMAGE=yx-harness:cloud-amd64 deploy/security/scripts/verify-tenant-egress.sh \
 
 ## 4. Harness web 搜索工具的处置（M3 遗留问题 4.2）
 
-出站白名单后，Harness 直连目标站点的 web 搜索工具将不可用。三选一：
+出站白名单后，Harness 直连目标站点的 web 搜索工具不可用。三选一：
 
-1. 从 study-lite profile 移除该工具（最安全，推荐先做）；
+1. 从 study-lite profile 移除该工具（最安全）；
 2. 通过网关提供受控搜索代理（需要新增上游与配额）；
 3. 单独给搜索容器开口子（不推荐，扩大攻击面）。
 
-M4 阶段不实现搜索代理；线上 profile 若含浏览器/搜索类插件，应在
-`deploy/profiles/study-lite` 中显式关闭。
+**2026-12-05 采用方案 2 并已上线**：新增 `yx-cloud-web-proxy-1`
+（tenant-net `172.32.40.12:8099` + egress-net），实例的搜索/抓取插件
+只访问该代理，代理持有 `DEEPSEEK_API_KEY` 并出公网。nftables 在
+`bridge yx_tenant` 白名单里新增 `$SEARCH_IP` 双向放行；实例仍然没有
+默认路由，直连公网、元数据地址、实例互访照旧被拒（见第 3 节矩阵）。
+代理的鉴权、审计、SSRF 与协议细节见 `docs/deploy/web-search-proxy.md`。

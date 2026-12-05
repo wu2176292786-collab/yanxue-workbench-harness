@@ -16,6 +16,7 @@ NETWORK="tenant-net"
 SPAWNER="spawner"
 GATEWAY="gateway"
 STUDY="study-backend"
+SEARCH="web-proxy"
 TEMPLATE="$(cd "$(dirname "$0")/.." && pwd)/nftables/tenant-egress.nft.template"
 
 while [ $# -gt 0 ]; do
@@ -24,6 +25,7 @@ while [ $# -gt 0 ]; do
     --spawner) SPAWNER="$2"; shift 2 ;;
     --gateway) GATEWAY="$2"; shift 2 ;;
     --study)   STUDY="$2";   shift 2 ;;
+    --search)  SEARCH="$2";  shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -57,8 +59,9 @@ TENANT_BRIDGE="br-${BRIDGE_ID:0:12}"
 SPAWNER_IP="$(container_ip "$SPAWNER")"
 GATEWAY_IP="$(container_ip "$GATEWAY")"
 STUDY_IP="$(container_ip "$STUDY")"
+SEARCH_IP="$(container_ip "$SEARCH")"
 
-for pair in "spawner:$SPAWNER_IP" "gateway:$GATEWAY_IP" "study:$STUDY_IP"; do
+for pair in "spawner:$SPAWNER_IP" "gateway:$GATEWAY_IP" "study:$STUDY_IP" "search:$SEARCH_IP"; do
   name="${pair%%:*}"; ip="${pair#*:}"
   if [ -z "$ip" ]; then
     echo "无法解析 $name 在 $NETWORK 上的 IP；确认容器已启动且接入该网络。" >&2
@@ -73,9 +76,10 @@ sed \
   -e "s/__SPAWNER_IP__/${SPAWNER_IP}/g" \
   -e "s/__GATEWAY_IP__/${GATEWAY_IP}/g" \
   -e "s/__STUDY_IP__/${STUDY_IP}/g" \
+  -e "s/__SEARCH_IP__/${SEARCH_IP}/g" \
   "$TEMPLATE" > "$rendered"
 
-echo "应用规则：bridge=$TENANT_BRIDGE spawner=$SPAWNER_IP gateway=$GATEWAY_IP study=$STUDY_IP"
+echo "应用规则：bridge=$TENANT_BRIDGE spawner=$SPAWNER_IP gateway=$GATEWAY_IP study=$STUDY_IP search=$SEARCH_IP"
 # 可重复执行：先删旧表。inet 表是初版备稿留下的（云上实测无效），一并清理。
 nft delete table bridge yx_tenant 2>/dev/null || true
 nft delete table inet yx_tenant 2>/dev/null || true

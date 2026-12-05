@@ -16,7 +16,7 @@
 #   第一层：tenant-net 设 internal: true。容器没有默认路由，公网、宿主机、
 #           云元数据全部不可达（routed 流量不经过本表）。
 #   第二层：本表只处理租户网桥上的二层转发：
-#           - 实例 ↔ 网关上/研学后端：双向放行；
+#           - 实例 ↔ 网关 / 研学后端 / 内网 web 代理：双向放行；
 #           - Spawner → 实例 3180 及其回包：放行（反向代理必需）；
 #           - 实例 → Spawner 8080 及其回包：放行（启动时拉取平台模型/插件目录，
 #             只认分发令牌；2026-12-04 全局模型/插件管理台上线时新增）；
@@ -30,6 +30,7 @@ define TENANT_BRIDGE = "__TENANT_BRIDGE__"
 define SPAWNER_IP = __SPAWNER_IP__
 define GATEWAY_IP = __GATEWAY_IP__
 define STUDY_IP = __STUDY_IP__
+define SEARCH_IP = __SEARCH_IP__
 
 table bridge yx_tenant {
   chain forward {
@@ -44,11 +45,13 @@ table bridge yx_tenant {
     # 云元数据 / 链路本地地址：显式拒绝（即使未来白名单被放宽也不放开）。
     ether type ip ip daddr 169.254.0.0/16 drop
 
-    # 共享服务：网关与研学后端双向放行（实例访问它们、它们回包）。
+    # 共享服务：网关、研学后端与内网 web 代理双向放行（实例访问它们、它们回包）。
     ether type ip ip saddr $GATEWAY_IP accept
     ether type ip ip daddr $GATEWAY_IP accept
     ether type ip ip saddr $STUDY_IP accept
     ether type ip ip daddr $STUDY_IP accept
+    ether type ip ip saddr $SEARCH_IP accept
+    ether type ip ip daddr $SEARCH_IP accept
 
     # Spawner → 实例 3180，以及实例返回给 Spawner 的 3180 回包。
     ether type ip ip saddr $SPAWNER_IP tcp dport 3180 accept

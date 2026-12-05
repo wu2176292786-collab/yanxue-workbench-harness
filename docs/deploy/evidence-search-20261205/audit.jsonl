@@ -1,0 +1,10 @@
+{"ts":"2026-12-05T05:38:52.048Z","client":"172.32.40.2","op":"search","query":"北京研学实践","count":2,"status":200,"ms":634}
+{"ts":"2026-12-05T05:39:01.688Z","client":"172.32.40.2","op":"fetch","url":"https://baike.baidu.com/item/%E6%95%85%E5%AE%AB","status":200,"ms":9636}
+{"ts":"2026-12-05T05:39:30.642Z","client":"172.32.40.3","op":"search","query":"北京研学","count":1,"status":200,"ms":386}
+{"ts":"2026-12-05T05:58:10.077Z","client":"172.32.40.6","op":"fetch","url":"https://baike.baidu.com/item/%E6%95%85%E5%AE%AB","status":200,"ms":249}
+{"ts":"2026-12-05T05:58:10.139Z","client":"172.32.40.6","op":"search","query":"北京故宫博物院 开放时间","count":10,"status":200,"ms":326}
+{"ts":"2026-12-05T06:01:57.631Z","client":"172.32.40.6","op":"fetch","status":400,"ms":1,"errorCode":"blocked_url"}
+{"ts":"2026-12-05T06:01:57.643Z","client":"172.32.40.6","op":"fetch","status":400,"ms":0,"errorCode":"blocked_url"}
+{"ts":"2026-12-05T06:01:57.647Z","client":"172.32.40.6","op":"fetch","status":400,"ms":0,"errorCode":"blocked_url"}
+{"ts":"2026-12-05T06:01:57.651Z","client":"172.32.40.6","op":"fetch","status":400,"ms":1,"errorCode":"blocked_url"}
+{"ts":"2026-12-05T06:01:57.654Z","client":"172.32.40.6","op":"fetch","status":400,"ms":0,"errorCode":"blocked_url"}

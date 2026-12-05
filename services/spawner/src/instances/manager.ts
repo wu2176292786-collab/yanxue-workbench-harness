@@ -792,6 +792,10 @@ export class InstanceManager {
       YX_IMAGE_GATEWAY_BASE_URL: this.instances.imageGatewayBaseUrl,
       YX_STUDY_API_BASE: this.instances.studyApiBase,
       YX_STUDY_TENANT_HEADER: this.instances.studyTenantHeader,
+      // 内网 web 代理（2026-12-05）：实例的搜索/抓取只认平台统一令牌；
+      // 上游密钥留在网关侧，实例 env 里永远没有 DEEPSEEK_API_KEY。
+      YX_WEB_PROXY_BASE: this.instances.webProxyBaseUrl,
+      ...(this.instances.webProxyToken ? { YX_WEB_PROXY_TOKEN: this.instances.webProxyToken } : {}),
       // 平台级模型/插件分发（2026-12-04）：实例启动时拉取 catalog.json，
       // 真实密钥永远不在这条通道里。未配置时留空，实例端口回落镜像内置模型。
       ...(this.instances.platformConfigUrl
@@ -966,6 +970,8 @@ export class InstanceManager {
           YX_IMAGE_GATEWAY_BASE_URL: this.instances.imageGatewayBaseUrl,
           YX_STUDY_API_BASE: this.instances.studyApiBase,
           YX_STUDY_TENANT_HEADER: this.instances.studyTenantHeader,
+          YX_WEB_PROXY_BASE: this.instances.webProxyBaseUrl,
+          ...(this.instances.webProxyToken ? { YX_WEB_PROXY_TOKEN: this.instances.webProxyToken } : {}),
           ...(this.instances.platformConfigUrl
             ? {
                 YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,

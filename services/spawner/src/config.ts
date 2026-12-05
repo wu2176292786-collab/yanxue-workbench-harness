@@ -87,6 +87,12 @@ export interface InstanceConfig {
    */
   platformConfigUrl: string;
   platformConfigToken: string;
+  /**
+   * 内网 web 代理（2026-12-05）：实例的搜索/抓取插件指向这里。
+   * 代理持有上游密钥并出公网；实例只拿平台统一令牌。
+   */
+  webProxyBaseUrl: string;
+  webProxyToken: string;
 }
 
 /** 运营控制台 v1：用量统计的数据源（admin 用量面板）。 */
@@ -480,6 +486,16 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     token: platformToken,
   };
 
+  // ── 内网 web 代理（2026-12-05）──────────────────────────────────
+  // 默认复用平台统一令牌；代理与 Spawner 从同一个 .env 变量取值。
+  const webProxyBaseUrl = (
+    env.YX_INSTANCE_WEB_PROXY_BASE?.trim() || "http://172.32.40.12:8099/v1/tools"
+  ).replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(webProxyBaseUrl)) {
+    add("YX_INSTANCE_WEB_PROXY_BASE 必须是 http(s):// 开头的地址");
+  }
+  const webProxyToken = env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim() || platformToken;
+
   const instances: InstanceConfig = {
     image: instanceImage,
     network: instanceNetwork,
@@ -512,6 +528,8 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
       ? `${platform.internalBaseUrl}/internal/instance-config`
       : "",
     platformConfigToken: platformToken,
+    webProxyBaseUrl,
+    webProxyToken,
   };
 
   // 用量数据源都是可选的：mock 网关模式下没有意义，生产在 compose 里注入。

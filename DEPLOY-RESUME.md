@@ -1,5 +1,90 @@
 # DEPLOY-PLAN 续作指南（2026-12-05 更新）
 
+## 实例联网搜索/抓取上线（2026-12-05 已部署）
+
+实例里现在可以真实搜索和抓取网页，实例本身仍然零外网、零上游密钥。做法是
+把本机 magpie 模式搬到网关层：实例的 `web-deepseek-api` 插件指向内网
+`yx-cloud-web-proxy-1`（tenant-net `172.32.40.12:8099`），代理持有
+`DEEPSEEK_API_KEY` 并出公网。设计与协议见
+**`docs/deploy/web-search-proxy.md`**，nftables 见
+**`deploy/security/tenant-egress.md` §4**。
+
+### 本次上线内容
+
+- 新增 `services/web-proxy/`：`POST /v1/tools/search`、`POST /v1/tools/fetch`、
+  `POST /v1/messages`（Anthropic 兼容），Bearer 鉴权、按实例 IP 限流、
+  JSONL 审计（只记 query/url，不记正文与令牌）、SSRF 防护。
+- 实例镜像 `yx-harness:search2-20261205`；代理镜像
+  `yx-web-proxy:search-20261205`；compose 增加 `web-proxy` 服务与
+  `web-proxy-log` 卷；Spawner 注入 `YX_WEB_PROXY_BASE` 与平台统一令牌。
+- nftables `bridge yx_tenant` 白名单新增 `172.32.40.12` 双向放行。
+
+### 两个必须记住的坑（都已修）
+
+1. **配置字段名**：`dsh-web-deepseek-api` 0.2.x 必须用
+   `searchBaseURL/searchApiKeyEnv/fetchBaseURL/fetchApiKeyEnv`；旧的
+   `baseURL/apiKeyEnv` 能加载但不生效，provider 在该模型路由上被判定为
+   「无凭据」，`tool-web` 会把联网工具整个从模型请求里撤下（现象：会话里
+   根本没有搜索工具）。profile 已改用新字段。
+2. **工具名撞 LiteLLM 保留名**：LiteLLM 的 `/v1/messages → Responses API`
+   桥接把 `web_search`/`web_fetch` 当 hosted web tools；两者同时出现时上游
+   MiniMax 收到重复 `web_fetch` 并 400 `duplicate tool name "web_fetch"`。
+   镜像构建期用 `deploy/images/harness/patch-tool-web.mjs` 把模型侧工具名
+   改成 `yx_web_search`/`yx_web_fetch`；执行、审计、UI 不变。
+
+### 端到端实测证据（2026-12-05 05:58 UTC）
+
+- 测试用户 `searchtest1205e` → 实例 `inst_94b04988694f3c5c`
+  （tenant-net `172.32.40.6`，host `i-5443b0ce06.i.anxinban.art`）。
+- 真实对话（study 预设 + MiniMax-M3.1-Flash）：
+  - `yx_web_search({"queries":["北京故宫博物院 开放时间"]})` → 200，
+    10 条结果（故宫博物院官网、Trip.com 等）；
+  - `yx_web_fetch({"url":"https://baike.baidu.com/item/故宫"})` → 200，
+    返回「北京故宫 / 第一批全国重点文物保护单位、世界文化遗产 /
+    景山前街4号」正文；
+  - 模型给出完整中文回答（标题列表 + 正文第一句 + 开放时间摘要）。
+- 代理审计（`web-proxy-log` 卷）对应两行：
+  `client=172.32.40.6 op=search query=北京故宫博物院 开放时间 status=200`
+  与 `op=fetch url=https://baike.baidu.com/item/%E6%95%85%E5%AE%AB status=200`。
+- 证据文件：`docs/deploy/evidence-search-20261205/`（截图、审计、最终回答）。
+- 安全回归（同一实例内）：
+  - `https://1.1.1.1/` → `ENETUNREACH`；
+  - `http://169.254.169.254/latest/meta-data/` → `ENETUNREACH`；
+  - `https://baike.baidu.com/...` 直连 → `EAI_AGAIN`（无 DNS/无路由）；
+  - `http://172.32.40.12:8099/healthz` → 200。
+- SSRF 实测（经代理）：
+  - `169.254.169.254`、`127.0.0.1:8099`、`10.0.0.1` → 400 `blocked_url`
+    「该地址属于内网/保留地址」；
+  - `localhost` → 400「本机/内网保留域名」；
+  - `file:///etc/passwd` → 400「只允许 http/https 地址」。
+
+### 花费（如实）
+
+DeepSeek 余额 2026-12-05 从 **¥9.57 → ¥9.53**，新增约 **¥0.04**。当天代理
+共成功转发 3 次搜索 + 2 次抓取（另有 5 次 SSRF 拦截未出网）；控制台没有
+单次账单可拆，按调用次数估算约 **¥0.008/次**。模型对话走 MiniMax 虚拟
+密钥，不计入 DeepSeek 余额。
+
+### 回滚
+
+- 只停联网：`docker compose ... stop web-proxy`，实例的搜索/抓取立即失败，
+  对话/生图不受影响。
+- 只回滚插件：profile 去掉 `web-deepseek-api` 段、`fetchProvider` 改回
+  `http`，重建实例镜像。
+- 镜像回滚：上一个可用实例镜像 `yx-harness:canvasfix-20261205`（无联网
+  工具）；`yx-harness:search-20261205` 是本次中间版本，配置字段名不对，
+  不要回滚到它。
+- nftables：重新执行 `apply-tenant-egress.sh`（不带 `--search` 时默认仍会
+  解析 `web-proxy`；容器已删时用旧模板/旧脚本）。
+
+### 遗留
+
+- 测试用户 `searchtest1205c`（实例 `inst_58200fe2198b7a55`）和
+  `searchtest1205e`（实例 `inst_94b04988694f3c5c`）尚未删除；两者都是
+  内测测试数据，闲置回收会停实例，数据卷保留。需要清理时用管理台删用户。
+- 代理只按来源 IP 限流，审计里没有租户/用户 ID；正式多租户前应把实例
+  标识带进请求并接积分体系。
+
 ## 注册密码策略放宽 + 眼睛切换（2026-12-05 已部署）
 
 内测用户被「密码强度不足」拦住且看不懂原因，老板拍板放宽，并顺手给密码框加了

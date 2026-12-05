@@ -135,6 +135,13 @@ RUN python3 -m venv /opt/harness/.tools/office-venv \
   && rm -f /tmp/requirements.txt
 
 COPY --from=export /src/runtime /opt/harness/runtime
+# dsh-tool-web 的工具名 web_search/web_fetch 与 LiteLLM 的 hosted web tools
+# 重名：两者同时出现时上游收到重复工具名并 400。构建期改成 yx_ 前缀，
+# 工具执行链路不变（详见 docs/deploy/web-search-proxy.md §2.1）。
+COPY deploy/images/harness/patch-tool-web.mjs /tmp/patch-tool-web.mjs
+RUN node /tmp/patch-tool-web.mjs \
+      /opt/harness/runtime/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js \
+  && rm -f /tmp/patch-tool-web.mjs
 COPY --from=export /export/plugins /opt/harness/plugins
 COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/study-lite
 # 平台级模板参考图（44 张，只读）：插件静态路由优先读 /opt/harness/template-refs。

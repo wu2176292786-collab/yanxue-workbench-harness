@@ -1,0 +1,20 @@
+{
+  "name": "@yanxue/web-proxy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Internal web search/fetch proxy for tenant Harness instances (holds the upstream key at the gateway layer).",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "start": "node src/main.ts",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}

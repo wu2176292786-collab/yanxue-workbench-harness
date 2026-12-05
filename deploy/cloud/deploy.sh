@@ -87,6 +87,28 @@ EOF
 fi
 chmod 0400 /etc/yx/provider-upstream.env
 
+# ── 1.2b 搜索代理上游密钥（2026-12-05）───────────────────────────────────
+# /etc/yx/deepseek.env 形态：DEEPSEEK_API_KEY=sk-...
+# 密钥只进 web-proxy 容器；实例侧永远只有平台统一令牌。
+# 缺失时不阻断整栈启动：web-proxy 起来但搜索接口返回 503，便于先排其他问题。
+step "1.2b/8 准备 /etc/yx/search-upstream.env"
+umask 077
+if [ -s /etc/yx/deepseek.env ]; then
+  # shellcheck disable=SC1091
+  . /etc/yx/deepseek.env
+  if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
+    printf 'DEEPSEEK_API_KEY=%s\n' "$DEEPSEEK_API_KEY" > /etc/yx/search-upstream.env
+    echo "  搜索上游密钥已注入（值不打印）"
+  else
+    printf 'DEEPSEEK_API_KEY=\n' > /etc/yx/search-upstream.env
+    echo "  警告：/etc/yx/deepseek.env 缺少 DEEPSEEK_API_KEY，搜索代理将返回 503"
+  fi
+else
+  printf 'DEEPSEEK_API_KEY=\n' > /etc/yx/search-upstream.env
+  echo "  警告：/etc/yx/deepseek.env 不存在，搜索代理将返回 503（创建后重跑 deploy.sh）"
+fi
+chmod 0400 /etc/yx/search-upstream.env
+
 # ── 1.3 LiteLLM 原生 Dashboard 登录账号（第二道门）───────────────────────
 # compose 的 litellm 服务把本文件列为 env_file；缺失会导致 compose 启动失败，
 # 所以首次部署必须生成。改密码：删除本文件后重跑 deploy.sh 并重建 litellm。
@@ -169,7 +191,7 @@ step "4/7 构建并启动 compose 栈"
 # download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
 cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
 trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
-$COMPOSE build spawner study-backend gateway-front || fail "服务镜像构建失败"
+$COMPOSE build spawner study-backend gateway-front web-proxy || fail "服务镜像构建失败"
 rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
 $COMPOSE up -d --wait litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
   $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
@@ -197,7 +219,7 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs yx-cloud-litellm-1）"
   sleep 2
 done
-$COMPOSE up -d gateway-front study-backend spawner caddy
+$COMPOSE up -d gateway-front study-backend web-proxy spawner caddy
 
 # ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
 step "5/7 Spawner 数据库迁移"
@@ -217,7 +239,8 @@ step "6/7 应用 nftables 租户隔离规则"
   --network yx-tenant-net \
   --spawner yx-cloud-spawner-1 \
   --gateway yx-cloud-gateway-front-1 \
-  --study yx-cloud-study-backend-1 || fail "nftables 应用失败"
+  --study yx-cloud-study-backend-1 \
+  --search yx-cloud-web-proxy-1 || fail "nftables 应用失败"
 
 # ── 7. 状态汇报 ───────────────────────────────────────────────────────────
 step "7/7 状态"

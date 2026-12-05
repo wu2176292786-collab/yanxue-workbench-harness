@@ -16,18 +16,30 @@
 # 「更高层覆盖」拒绝；bundle 层低于用户层，切换才能写进本文件并生效。
 # 拉取失败时 entrypoint 用镜像内置的 fallback 目录，实例仍可对话/生图。
 
-# web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
-# - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；
-#   凭据自动用凭据库里的 DEEPSEEK_API_KEY，端点默认 https://api.deepseek.com/v1/tools/search。
-#   ⚠️ 不要改用 deepseek-official（旧版 Messages 搜索，慢且费 token），
-#   也不要给 web-search-deepseek 配 baseURL——错误值会拼出不存在的 /messages 端点导致 404。
-# - 抓取 pin 到 http：免费本地直连抓取，不经过 DeepSeek 服务器，零费用。
-#   ⚠️ 不要用 deepseek-fetch-api（服务器端抓取，部分网址在服务端抓不下来，且计费）。
+# web 搜索/抓取（2026-12-05 起走网关内网代理）：
+# 实例没有外网、也没有上游密钥。搜索和抓取都指向网关层的 yx-web-proxy
+# （tenant-net 172.32.40.12:8099），由它持有 DEEPSEEK_API_KEY 并出公网。
+#   - 搜索 deepseek-search-api：POST /v1/tools/search，一次请求出结果；
+#   - 抓取 deepseek-fetch-api：POST /v1/tools/fetch，服务端抓取 + SSRF 防护；
+#   - 令牌用平台统一令牌的值，由 Spawner 注入为环境变量
+#     YX_WEB_PROXY_TOKEN（不落盘；代理侧与 YX_PLATFORM_CONFIG_TOKEN 比较）。
+# 地址用 !!js 读环境变量；未注入时回退到 tenant-net 固定地址。
+# 注意字段名：0.2.x 起必须用 searchBaseURL/searchApiKeyEnv 与
+# fetchBaseURL/fetchApiKeyEnv；旧的 baseURL/apiKeyEnv 会静默失效，
+# 导致 provider 在该路由上无凭据、tool-web 把两个工具整个撤下。
 - id: web
   name: "@deepseek-ai/dsh-web"
   config:
     searchProvider: deepseek-search-api
-    fetchProvider: http
+    fetchProvider: deepseek-fetch-api
+- id: web-deepseek-api
+  name: "@deepseek-ai/dsh-web-deepseek-api"
+  config:
+    searchBaseURL: !!js "process.env.YX_WEB_PROXY_BASE || 'http://172.32.40.12:8099/v1/tools'"
+    searchApiKeyEnv: YX_WEB_PROXY_TOKEN
+    fetchBaseURL: !!js "process.env.YX_WEB_PROXY_BASE || 'http://172.32.40.12:8099/v1/tools'"
+    fetchApiKeyEnv: YX_WEB_PROXY_TOKEN
+    count: 10
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
