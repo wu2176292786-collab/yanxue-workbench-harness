@@ -157,8 +157,8 @@ services:
       YX_TEXT_MODEL_IDS: MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
       YX_IMAGE_MODEL_IDS: gpt-image-2.6-flare,gpt-image-2.6-sunburst
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
-      YX_MAX_CONCURRENT: "1"
-      YX_GLOBAL_CONCURRENCY: "8"
+      YX_MAX_CONCURRENT: "4"
+      YX_GLOBAL_CONCURRENCY: "16"
       YX_QUEUE_MAX_WAIT_MS: "30000"
       YX_REDIS_URL: redis://redis:6379/0
       YX_IMAGE_DAILY_LIMIT: "10"
