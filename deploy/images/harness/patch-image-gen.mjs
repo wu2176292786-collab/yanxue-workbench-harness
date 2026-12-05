@@ -18,6 +18,12 @@
  *    - 现在画布始终挂载（预览界面下 display:none 隐藏），消费者一直在；切到无限画布
  *      时同一编辑器直接显示，不再重挂载、不再依赖持久化落盘时序。
  *
+ * 4) 主输入栏生图切换器的中文标签（2026-12-05）
+ *    - 插件把 `conversation.input.right` 插槽里的 provider pill 标成「OpenAI 兼容」，
+ *      对运营人员是技术黑话；本部署只有网关内两个生图模型，胶囊实际是生图模型
+ *      切换器。中文标签改为「生图」，与用户「在输入框那行切 flare/sunburst」的
+ *      使用记忆一致；菜单标题仍是「生图模型」，英文界面不变。
+ *
  * 用法：node patch-image-gen.mjs <path/to/dsh-image-gen/lib/client.js>
  * 版本不匹配或锚点缺失时构建失败，禁止静默产出没有修复的镜像。
  */
@@ -34,6 +40,7 @@ const MARK_LANDING = 'yx-landing-keep-v1'
 const MARK_CANVAS = 'yx-canvas-keepalive-v2'
 const MARK_COLUMN = 'yx-canvas-column-pos-v1'
 const MARK_CAMERA = 'yx-canvas-camera-guard-v1'
+const MARK_PILL = 'yx-pill-label-v1'
 
 const source = readFileSync(target, 'utf8')
 let patched = source
@@ -159,8 +166,27 @@ if (patched.includes(MARK_CAMERA)) {
   applied.push('camera')
 }
 
+// ---- 5) Composer pill reads as an image-model switcher, not "OpenAI compatible" -----------
+// The deployment has exactly one image provider (the gateway) with two models, so the
+// provider name is jargon in a pill that operators read as the flare/sunburst switcher.
+if (patched.includes(MARK_PILL)) {
+  applied.push('pill: already present')
+} else {
+  const pillAnchor =
+    'children: pillButtonLabel(current, PILL_PROVIDER_LABELS[lang][current], snapshot.value, currentChannel === void 0 ? void 0 : localizeChannelLabel(currentChannel.label, lang))'
+  uniqueIndex(patched, pillAnchor, 'pill:buttonLabel')
+  patched = patched.replace(
+    pillAnchor,
+    'children: current === "openai-compat" ? t("pillLabel") /* ' +
+      MARK_PILL +
+      ': operator-facing label */ : ' +
+      pillAnchor.slice('children: '.length),
+  )
+  applied.push('pill')
+}
+
 // ---- verify -------------------------------------------------------------------------------
-for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera']]) {
+for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill']]) {
   if (!patched.includes(mark)) {
     console.error(`[patch-image-gen] ${label} patch did not apply`)
     process.exit(1)

@@ -9,83 +9,13 @@
   name: "@deepseek-ai/dsh-client-ui-theme"
   config:
     preference: light
-- id: llm-pi-ai
-  name: "@deepseek-ai/dsh-llm-pi-ai"
-  config:
-    providers:
-      minimax-cn:
-        models:
-          - id: MiniMax-M2.7
-            name: MiniMax-M2.7
-            contextWindow: 204800
-            maxTokens: 131072
-            input:
-              - text
-          - id: MiniMax-M2.7-highspeed
-            name: MiniMax-M2.7-highspeed
-            contextWindow: 204800
-            maxTokens: 131072
-            input:
-              - text
-          - id: MiniMax-M3
-            name: MiniMax-M3
-            contextWindow: 1000000
-            maxTokens: 524288
-            input:
-              - text
-              - image
-          - id: MiniMax-M3.1-Flash
-            name: MiniMax-M3.1-Flash
-            contextWindow: 1000000
-            maxTokens: 524288
-            input:
-              - text
-              - image
-        # 线上：baseURL 指向 LiteLLM 网关（Anthropic Messages 形态，SDK 自行追加 /v1/messages，
-        # 因此网关基址不要带 /v1）。apiKeyEnv 由 entrypoint 映射为每用户虚拟密钥。
-        # 未设置时退回 pi-ai 目录默认端点，仅用于本机调试；生产 entrypoint 会将此变量列为必填。
-        baseURL: !!js "process.env.YX_GATEWAY_BASE_URL || 'https://api.minimaxi.com/anthropic'"
-        apiKeyEnv: MINIMAX_CN_API_KEY
-        # 重试上限：默认 normal 模式 5 次对按量计费的用户实例偏高，
-        # 收紧到 2 次（500ms 起、8s 封顶、10% 抖动）。
-        retryPolicy:
-          mode: normal
-          maxRetries: 2
-          backoff:
-            initialDelayMs: 500
-            maxDelayMs: 8000
-            jitterRatio: 0.1
-- id: image-gen
-  name: dsh-image-gen
-  config:
-    provider: openai-compat
-    openaiCompatLabel: OpenAI 兼容
-    # 生图基址必须指向网关（dsh-image-gen 会在其后追加 /images/generations、
-    # /images/edits，因此网关基址应带 /v1）。密钥变量名由插件硬编码为
-    # DSH_IMAGE_GEN_OPENAI_COMPAT_KEY，entrypoint 用虚拟密钥填充。
-    # TASK-2.5：已删除公网 provider 回退——没有网关就明确失败，不走真实付费链路。
-    # 每日张数配额由网关前置 quota service 按虚拟 key 统计（默认 10 张/自然日，
-    # Asia/Shanghai），第 11 张返回 422 image_quota_exhausted。
-    openaiCompatBaseURL: !!js "process.env.YX_IMAGE_GATEWAY_BASE_URL || 'http://gateway:4000/v1'"
-    openaiCompatModel: gpt-image-2.6-sunburst
-    openaiCompatModels:
-      - gpt-image-2.6-flare
-      - gpt-image-2.6-sunburst
-    openaiCompatActiveChannel: default
-    openaiCompatSupportsGif: false
-    openaiCompatEditModel: gpt-image-2.6-sunburst
-    openaiCompatQuality: ""
-    openaiCompatQualityOptions:
-      - auto
-      - low
-      - medium
-      - high
-    openaiCompatExtraBody: {}
-    openaiCompatEditSizeMode: auto
-    openaiCompatEditFormat: multipart
-    openaiCompatEditExtra: {}
-    openaiCompatSizes: {}
-    showProviderPill: false
+
+# 模型与生图 provider 配置由 entrypoint 从管理台目录生成到
+# $DSH_HOME/platform/bundle（bundle 层，见 deploy/images/harness/entrypoint.mjs）：
+# overlay 层（--patch）优先级高于本文件，会让用户在界面里切换生图模型时被
+# 「更高层覆盖」拒绝；bundle 层低于用户层，切换才能写进本文件并生效。
+# 拉取失败时 entrypoint 用镜像内置的 fallback 目录，实例仍可对话/生图。
+
 # web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
 # - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；
 #   凭据自动用凭据库里的 DEEPSEEK_API_KEY，端点默认 https://api.deepseek.com/v1/tools/search。

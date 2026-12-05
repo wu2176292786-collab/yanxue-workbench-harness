@@ -37,7 +37,7 @@
                                               │ Bearer 分发令牌
                                               ▼
                               实例 entrypoint 启动时拉取
-                                ├─ 生成 models.patch.yml（dsh --patch）
+                                ├─ 生成 yx-platform-config bundle（profile bundle 层）
                                 └─ 解包插件、写 profile dependencies/bundles
 ```
 
@@ -53,7 +53,22 @@
 - `/admin/models`、`/admin/plugins` 及所有发布/删除动作要求 `role=admin`。
 - `/internal/instance-config` 与插件包只认 Bearer 分发令牌，无/错令牌 404。
 - 实例 profile 关闭 plugin-manager / plugin-inventory / cordis 等入口，
-  用户看不到也装不了插件；模型列表由平台 patch 决定，用户不可编辑。
+  用户看不到也装不了插件；**模型清单**由平台目录决定，用户只能在清单内切换
+  默认生图模型（不能增删 provider/填 key）。
+
+### 2026-12-05 修正：平台目录改为 bundle 层
+
+原实现用 `dsh --patch models.patch.yml` 下发模型目录。overlay 优先级高于 profile
+用户层，导致主输入栏生图胶囊切换时，settings 写入被 ConfigEditor 以「更高层覆盖」
+拒绝（界面报「切换失败：设置未保存，请重试」）。现改为：
+
+- entrypoint 生成 `$DSH_HOME/platform/bundle`（`package.json` + `cordis.patch.yml`），
+  软链进 profile `node_modules` 并追加到 `dsh.profile.bundles` 最后；不再传 `--patch`。
+- 从 `deploy/profiles/study-lite/cordis.patch.yml` 移除重复的 `llm-pi-ai` / `image-gen`
+  条目，避免用户层覆盖平台 bundle。
+- profile 每次启动仍从镜像重建，但入口脚本会保留上一次的 `cordis.patch.yml` 并接在
+  镜像默认层之后；平台目录 revision 变化时剔除受管条目（image-gen / llm-pi-ai），
+  让管理台新增/下线的模型生效。
 
 ## 云上实测（2026-12-04）
 

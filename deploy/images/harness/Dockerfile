@@ -86,7 +86,8 @@ RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfi
 #      a. 模型选择持久化（localStorage，候选列表内恢复）；
 #      b. 无限画布补落（无画布时也入队、卸载不丢待落项）；
 #      c. StudioView 挂载期间 tldraw 常驻（预览界面隐藏但不卸载），
-#         生成完成即落地，不依赖手动切一次「无限画布」。
+#         生成完成即落地，不依赖手动切一次「无限画布」；
+#      d. 主输入栏生图胶囊中文标签改为「生图」（原「OpenAI 兼容」）。
 #      详见 docs/deploy/canvas-landing-report.md。
 COPY deploy/images/harness/patch-image-gen.mjs /tmp/patch-image-gen.mjs
 RUN node /tmp/patch-image-gen.mjs \

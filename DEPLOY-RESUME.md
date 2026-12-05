@@ -187,6 +187,27 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
 遗留：镜像 tag 仍是 `yx-harness:0.1.0`（与既有约定一致，未换 tag）；存量旧实例的参考图是运行时复制，
 容器被回收重建后会改用新镜像内的只读副本，行为不变。测试账号保留在云上供复验（role=user）。
 
+## 主输入栏生图切换器修复（2026-12-05）
+
+镜像 `yx-harness:pill3-20261205`，云上 `.env` 已切到该 tag（备份
+`deploy/cloud/.env.bak-pill3-20261205`），spawner 已重建，实例容器按需重建。
+
+- **根因**：平台模型目录原来用 `dsh --patch models.patch.yml` 下发，overlay 层
+  高于 profile 用户层；主输入栏胶囊写设置时被 ConfigEditor 以「更高层覆盖」拒绝，
+  界面报「切换失败：设置未保存，请重试」。
+- **修复**：entrypoint 改为生成 `yx-platform-config` profile bundle，追加在
+  `dsh.profile.bundles` 最后（高于内置 bundle、低于用户层）；不再传 `--patch`；
+  `deploy/profiles/study-lite/cordis.patch.yml` 移除重复的 `llm-pi-ai` / `image-gen`。
+- **用户层保留**：profile 每次启动从镜像重建，入口脚本保留上一次的
+  `cordis.patch.yml` 接在默认层后；catalog revision 变化时剔除受管条目，让管理台
+  新增/下线模型生效。
+- **实测**：主输入栏出现「生图」胶囊，菜单列出 flare / sunburst；两个方向切换
+  都成功并写入实例 `cordis.patch.yml`，`settings/describe` 同步变化；重启实例后
+  选择仍在；未触发生图。截图 `docs/deploy/pill-switch-shots/`，细节见
+  `docs/deploy/image-model-switch-entry-report.md`。
+- **布局代价**：输入栏进入 compact 后文本模型标签收成图标（title/aria 仍完整），
+  隐藏工作台快捷图标也无法避免；胶囊保持可见。
+
 ## 云端现状
 
 - 云服务器 211.159.186.39；仓库副本 `/root/yx-workbench-cloud/`（rsync 自本机 harness-poc）
@@ -330,7 +351,7 @@ burst 与 4×151k 重叠预扣实测零误伤。详细依据见 deploy/cloud/REA
         /etc/yx/agent-config/catalog.json（不含密钥）
                      │ 内网 http://172.32.40.2:8080，Bearer 分发令牌
                      ▼
-   实例 entrypoint 启动时拉取 ──> dsh --patch models.patch.yml
+   实例 entrypoint 启动时拉取 ──> 生成 yx-platform-config profile bundle
                               └─> 解包插件到 /data/dsh-home/platform/plugins
 ```
 

@@ -88,6 +88,13 @@ for (const dir of [DATA_DIR, DSH_HOME, RUN_DIR, join(DSH_HOME, 'profiles'), '/da
 
 if (!existsSync(IMAGE_PROFILE)) fail(`镜像内缺少 profile：${IMAGE_PROFILE}`)
 
+// 必须在重建 profile 之前读取：用户层（cordis.patch.yml）在下一次启动会被
+// 镜像内容覆盖，先留一份，稍后由 applyPlatformConfig 接到新 profile 后面。
+let savedUserPatch = ''
+try {
+  savedUserPatch = readFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), 'utf8')
+} catch { /* 首次启动 */ }
+
 // profile 由镜像提供，但 dsh 每次启动都会重写 <profile>/cordis.yml（Loader 的
 // include 根），所以 profile 目录本身必须可写，不能整体指向只读 /opt。
 // 另外 dsh 的模块路由按「真实路径在 profile 目录内」判定 profile 作用域；如果把
@@ -116,10 +123,31 @@ for (const [name, spec] of Object.entries(profileManifest.dependencies ?? {})) {
 const PLATFORM_CONFIG_URL = (process.env.YX_PLATFORM_CONFIG_URL ?? '').trim()
 const PLATFORM_CONFIG_TOKEN = (process.env.YX_PLATFORM_CONFIG_TOKEN ?? '').trim()
 const PLATFORM_DIR = join(DSH_HOME, 'platform')
-const PLATFORM_PATCH = join(PLATFORM_DIR, 'models.patch.yml')
+// 平台模型配置以「profile bundle」层下发，不能用 `--patch` overlay：
+// overlay 优先级高于 profile 自己的 cordis.patch.yml，用户在主输入栏切换
+// 生图模型时，dsh 的 settings 写入会因「更高层覆盖了该配置」被拒绝。
+// bundle 层低于 profile 用户层，既保留管理台目录的下发，又允许用户在界面里改。
+const PLATFORM_BUNDLE_NAME = 'yx-platform-config'
+const PLATFORM_BUNDLE_DIR = join(PLATFORM_DIR, 'bundle')
+const PLATFORM_BUNDLE_PATCH = join(PLATFORM_BUNDLE_DIR, 'cordis.patch.yml')
+const PLATFORM_BUNDLE_MANIFEST = join(PLATFORM_BUNDLE_DIR, 'package.json')
+const PLATFORM_REVISION_FILE = join(PLATFORM_DIR, 'catalog-revision')
 const PLATFORM_PLUGIN_DIR = join(PLATFORM_DIR, 'plugins')
 const FALLBACK_GATEWAY_BASE = 'https://api.minimaxi.com/anthropic'
 const FALLBACK_IMAGE_BASE = 'http://gateway:4000/v1'
+// 拉取失败时仍要能生图/对话，所以镜像里留一份与初始 catalog 等价的最小目录。
+const FALLBACK_CATALOG = {
+  revision: 'fallback',
+  imageEditModel: 'gpt-image-2.6-sunburst',
+  models: [
+    { kind: 'text', id: 'MiniMax-M2.7', name: 'MiniMax-M2.7', contextWindow: 204800, maxTokens: 131072, input: ['text'] },
+    { kind: 'text', id: 'MiniMax-M2.7-highspeed', name: 'MiniMax-M2.7-highspeed', contextWindow: 204800, maxTokens: 131072, input: ['text'] },
+    { kind: 'text', id: 'MiniMax-M3', name: 'MiniMax-M3', contextWindow: 1000000, maxTokens: 524288, input: ['text', 'image'] },
+    { kind: 'text', id: 'MiniMax-M3.1-Flash', name: 'MiniMax-M3.1-Flash', contextWindow: 1000000, maxTokens: 524288, input: ['text', 'image'] },
+    { kind: 'image', id: 'gpt-image-2.6-flare', name: 'GPT Image 2.6 Flare' },
+    { kind: 'image', id: 'gpt-image-2.6-sunburst', name: 'GPT Image 2.6 Sunburst' },
+  ],
+}
 
 function platformLog(message) {
   process.stderr.write(`[entrypoint] ${message}\n`)
@@ -200,11 +228,47 @@ function buildModelPatch(catalog) {
         openaiCompatEditFormat: 'multipart',
         openaiCompatEditExtra: {},
         openaiCompatSizes: {},
-        showProviderPill: false,
+        // 主输入栏显示生图胶囊 + 图像工作台图标：用户在输入框那行切换
+        // flare/sunburst 是既定使用习惯；胶囊中文标签已由构建期补丁改为「生图」，
+        // 菜单只列已配置的网关模型，不暴露未配置的直连 provider。
+        showProviderPill: true,
       },
     })
   }
   return JSON.stringify(entries, null, 2)
+}
+
+/** 去掉用户层里由平台目录管理的条目（image-gen / llm-pi-ai）。目录 revision
+ * 变了就调用：让管理台新增/下线的模型生效，而不是被用户上次保存的整段
+ * 配置挡住。 */
+function stripManagedEntries(text) {
+  const managed = new Set(['image-gen', 'llm-pi-ai'])
+  const output = []
+  let skipping = false
+  for (const line of text.split('\n')) {
+    if (/^-\s/.test(line)) {
+      const match = line.match(/^- id:\s*['"]?([^'"\s]+)['"]?\s*$/)
+      skipping = match !== null && managed.has(match[1])
+    }
+    if (!skipping) output.push(line)
+  }
+  return output.join('\n')
+}
+
+/** 把上一次运行的用户层接在当前镜像 profile patch 之后：同 id 的条目后者覆盖
+ * 前者，正好是「镜像/平台默认 + 用户选择」的语义。 */
+function restoreUserPatch(catalog) {
+  if (!savedUserPatch.trim()) return
+  let previousRevision = ''
+  try { previousRevision = readFileSync(PLATFORM_REVISION_FILE, 'utf8').trim() } catch { /* 未知 */ }
+  const revision = catalog === null ? undefined : String(catalog.revision ?? '')
+  // 目录拉取失败或没有 revision 时保留用户选择；拿到新 revision 才按平台目录刷新。
+  const userPatch = revision === undefined || revision === '' || revision === previousRevision
+    ? savedUserPatch
+    : stripManagedEntries(savedUserPatch)
+  if (!userPatch.trim()) return
+  const base = readFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), 'utf8').trimEnd()
+  writeFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), `${base}\n\n${userPatch.trim()}\n`, { mode: 0o600 })
 }
 
 function safeTarEntries(archive) {
@@ -286,27 +350,56 @@ async function installPlugins(catalog) {
 }
 
 async function applyPlatformConfig() {
-  const catalog = await fetchCatalog()
-  if (!catalog) return null
+  const fetched = await fetchCatalog()
+  const catalog = fetched ?? FALLBACK_CATALOG
   try {
     mkdirSync(PLATFORM_DIR, { recursive: true, mode: 0o700 })
-    const patch = buildModelPatch(catalog)
-    if (patch) {
-      const temporary = `${PLATFORM_PATCH}.tmp.${process.pid}`
-      writeFileSync(temporary, `${patch}\n`, { mode: 0o600 })
-      renameSync(temporary, PLATFORM_PATCH)
-      platformLog(`模型目录 r${catalog.revision ?? '?'}：${catalog.models.length} 个模型`)
-    }
+    mkdirSync(PLATFORM_BUNDLE_DIR, { recursive: true, mode: 0o700 })
+    const patch = buildModelPatch(catalog) ?? buildModelPatch(FALLBACK_CATALOG)
+    if (!patch) throw new Error('模型目录为空')
+    const temporary = `${PLATFORM_BUNDLE_PATCH}.tmp.${process.pid}`
+    writeFileSync(temporary, `${patch}\n`, { mode: 0o600 })
+    renameSync(temporary, PLATFORM_BUNDLE_PATCH)
+    writeFileSync(PLATFORM_BUNDLE_MANIFEST, `${JSON.stringify({
+      name: PLATFORM_BUNDLE_NAME,
+      version: '1.0.0',
+      private: true,
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }, null, 2)}\n`, { mode: 0o600 })
+
     const plugins = await installPlugins(catalog)
+
+    // 追加为最后一个 bundle：优先级高于内置 bundle（覆盖 image-gen / llm-pi-ai
+    // 的默认行），但仍低于 profile 的 cordis.patch.yml，界面里的模型切换才能写进去。
+    const manifestPath = join(PROFILE_LINK, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.dsh ??= {}
+    manifest.dsh.profile ??= {}
+    manifest.dsh.profile.bundles = Array.isArray(manifest.dsh.profile.bundles) ? manifest.dsh.profile.bundles : []
+    manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => name !== PLATFORM_BUNDLE_NAME)
+    manifest.dsh.profile.bundles.push(PLATFORM_BUNDLE_NAME)
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 })
+
+    const bundleLink = join(PROFILE_LINK, 'node_modules', PLATFORM_BUNDLE_NAME)
+    mkdirSync(dirname(bundleLink), { recursive: true })
+    rmSync(bundleLink, { recursive: true, force: true })
+    symlinkSync(PLATFORM_BUNDLE_DIR, bundleLink, 'dir')
+
+    restoreUserPatch(fetched)
+    if (fetched !== null && fetched.revision !== undefined) {
+      writeFileSync(PLATFORM_REVISION_FILE, `${String(fetched.revision)}\n`, { mode: 0o600 })
+    }
+    platformLog(`模型目录 r${catalog.revision ?? '?'}：${catalog.models.length} 个模型（bundle 层）`)
     platformLog(`平台配置已应用：插件 ${plugins} 个`)
-    return patch ? PLATFORM_PATCH : null
+    return true
   } catch (error) {
     platformLog(`平台配置应用失败，使用镜像内置配置：${String(error?.message ?? error)}`)
-    return null
+    restoreUserPatch(null)
+    return false
   }
 }
 
-const platformPatch = await applyPlatformConfig()
+await applyPlatformConfig()
 
 // 默认语言写入 home 层（优先级高于 profile 层）。已有文件说明用户改过设置，
 // 不覆盖，避免重启重置用户选择。
@@ -377,10 +470,9 @@ const childEnv = {
 const publicHost = (process.env.YX_INSTANCE_HOST ?? '').trim()
 const trustedHostArgs = publicHost ? ['--trusted-host', publicHost] : []
 
-const patchArgs = platformPatch ? ['--patch', platformPatch] : []
 const child = spawn(
   process.execPath,
-  [DSH_BIN, PROFILE_NAME, ...patchArgs, '--host', bindHost, '--port', PORT, '--no-open', ...trustedHostArgs],
+  [DSH_BIN, PROFILE_NAME, '--host', bindHost, '--port', PORT, '--no-open', ...trustedHostArgs],
   { cwd: '/data/workspace', env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] },
 )
 

@@ -75,7 +75,7 @@
     openaiCompatEditFormat: multipart
     openaiCompatEditExtra: {}
     openaiCompatSizes: {}
-    showProviderPill: false
+    showProviderPill: true
 # web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
 # - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；
 #   凭据自动用凭据库里的 DEEPSEEK_API_KEY，端点默认 https://api.deepseek.com/v1/tools/search。

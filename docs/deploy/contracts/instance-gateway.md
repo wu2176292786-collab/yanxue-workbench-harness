@@ -351,7 +351,12 @@
 | `openaiCompatActiveChannel` | `default` | 决定 key 环境变量名 |
 | API key 环境变量 | `DSH_IMAGE_GEN_OPENAI_COMPAT_KEY` | **硬编码**，不可改名 |
 | `openaiCompatSupportsGif` | `false` | 工作台只要位图 |
-| `showProviderPill` | `false`（建议） | 不向用户暴露技术 provider 名 |
+| `showProviderPill` | `true` | 主输入栏显示生图模型胶囊（构建期补丁把中文标签改为「生图」，只列已配置的网关模型）与图像工作台图标；画布面板内的入口保留 |
+
+平台目录（文本/生图模型列表）由 entrypoint 生成为 profile bundle 层
+（`$DSH_HOME/platform/bundle`，追加在 `dsh.profile.bundles` 最后），**不能**再用
+`dsh --patch models.patch.yml`：overlay 层优先级高于 profile 用户层，用户在胶囊里
+切模型时 settings 写入会因「更高层覆盖」被拒绝（表现为「切换失败：设置未保存」）。
 
 ### 8.3 错误传播链（重要）
 
