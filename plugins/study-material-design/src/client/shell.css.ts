@@ -160,6 +160,9 @@ export const SHELL_CSS = `
 .st-proj-pop-foot { display:block; width:100%; border:0; border-top:1px solid rgba(0,0,0,.06); background:transparent; margin-top:4px; padding:11px 12px; border-radius:0 0 12px 12px; text-align:left; font:inherit; font-size:13px; color:#4a6fa5; cursor:pointer }
 .st-proj-pop-foot:hover { background:rgba(120,140,170,.08) }
 @container (max-width: 620px) { .st-top .st-lbl { display:none } .st-top .st-btn { padding:0 10px } .st-avatar .st-lbl { display:none } }
+/* 顶栏加入积分胶囊后，给账户区和「充值」留出空间：窄容器先收起次要工具。 */
+@container (max-width: 900px) { .st-top { gap:8px } .st-top .st-btn.st-opt { display:none } }
+@container (max-width: 780px) { .st-top .st-avatar { display:none } }
 .st-chip { font-size:13px; padding:3px 10px; border-radius:99999px; background:var(--st-accent-soft); color:var(--st-accent-text); font-weight:600; white-space:nowrap; box-shadow:inset 0 1px 0 rgba(255,255,255,.8) }
 .st-chip.done { background:var(--st-green-soft); color:var(--st-green) }
 /* 次按钮：白玻璃；主按钮：淡蓝玻璃 + 深字 */

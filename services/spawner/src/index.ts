@@ -120,7 +120,6 @@ async function main(): Promise<void> {
   await platform?.init();
 
   const auth = new AuthService(pool, config);
-  const proxy = new InstanceProxy({ config, pool, auth, manager: instances });
 
   // 薄积分层：服务对象一直可用（管理台可查历史），记账调度只在启用时启动。
   const pricingSync = new LitellmConfigPricingSync({
@@ -134,6 +133,8 @@ async function main(): Promise<void> {
     pricingSync,
     logger: (line) => console.log(line),
   });
+  // 实例子域的 /__yx/credits/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。
+  const proxy = new InstanceProxy({ config, pool, auth, manager: instances, credits });
   let creditsLitellmPool: Pool | null = null;
   let creditsRedis: RedisClient | null = null;
   let creditsScheduler: CreditsScheduler | null = null;

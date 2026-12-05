@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell, ChevronDown } from 'lucide-react'
+import { CreditsPill } from '../credits/CreditsPill.tsx'
 
 export function WorkspaceTopBar() {
   const [spaceOpen, setSpaceOpen] = useState(false)
@@ -24,6 +25,7 @@ export function WorkspaceTopBar() {
       搜索暂未开放，先用左侧导航查找。
     </p>
     <div className="ws-top-right">
+      <CreditsPill />
       <button type="button" className="ws-icon-btn" disabled title="通知中心即将上线" aria-label="通知，功能即将上线">
         <Bell size={18} aria-hidden />
       </button>

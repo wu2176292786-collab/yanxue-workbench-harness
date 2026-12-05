@@ -53,7 +53,24 @@ export interface CreditWalletSummary {
   todayConsumedCredits: number;
   todayFreeUsedCredits: number;
   todayCostCny: number;
+  /** 本月（Asia/Shanghai 自然月）已消耗的用户价合计。 */
+  monthConsumedCredits: number;
   resetAt: string;
+}
+
+/**
+ * 用户可见的计费口径：只给售价与免费额度，**不含上游成本**。
+ * 工作台「计费规则」与工具定价标注都读这一个结构。
+ */
+export interface UserPricingView {
+  cnyPerCredit: number;
+  dailyFreeCredits: number;
+  imageModels: Array<{ model: string; creditsPerImage: number }>;
+  textModels: Array<{
+    model: string;
+    inputCreditsPerMtok: number;
+    outputCreditsPerMtok: number;
+  }>;
 }
 
 export interface LedgerEntryView {
@@ -566,6 +583,7 @@ export class CreditsService {
 
   async summary(userId: string): Promise<CreditWalletSummary> {
     const day = this.day();
+    const monthStart = `${day.slice(0, 7)}-01`;
     const settings = await this.settings();
     const { rows } = await this.#pool.query(
       `SELECT w.balance_credits, w.free_remaining, w.free_day, w.arrears_credits,
@@ -574,9 +592,11 @@ export class CreditsService {
               coalesce((SELECT sum(l.free_credits) FROM credit_ledger l
                          WHERE l.user_id = w.user_id AND l.day = $2 AND l.kind = 'consume'), 0) AS today_free,
               coalesce((SELECT sum(l.cost_cny) FROM credit_ledger l
-                         WHERE l.user_id = w.user_id AND l.day = $2 AND l.kind = 'consume'), 0) AS today_cost
+                         WHERE l.user_id = w.user_id AND l.day = $2 AND l.kind = 'consume'), 0) AS today_cost,
+              coalesce((SELECT sum(l.price_credits) FROM credit_ledger l
+                         WHERE l.user_id = w.user_id AND l.day >= $3 AND l.kind = 'consume'), 0) AS month_price
          FROM credit_wallets w WHERE w.user_id = $1`,
-      [userId, day],
+      [userId, day, monthStart],
     );
     const row = rows[0];
     const balance = money(row?.balance_credits ?? 0);
@@ -592,7 +612,28 @@ export class CreditsService {
       todayConsumedCredits: money(row?.today_price ?? 0),
       todayFreeUsedCredits: money(row?.today_free ?? 0),
       todayCostCny: money(row?.today_cost ?? 0),
+      monthConsumedCredits: money(row?.month_price ?? 0),
       resetAt: this.resetAt(),
+    };
+  }
+
+  /** 用户可见定价：售价与免费额度；上游成本永远不进入这个视图。 */
+  async userPricing(): Promise<UserPricingView> {
+    const settings = await this.settings();
+    const rows = await this.pricingRows();
+    return {
+      cnyPerCredit: settings.cnyPerCredit,
+      dailyFreeCredits: settings.dailyFreeCredits,
+      imageModels: rows
+        .filter((row) => row.kind === "image")
+        .map((row) => ({ model: row.model, creditsPerImage: row.imageCredits ?? 0 })),
+      textModels: rows
+        .filter((row) => row.kind === "text")
+        .map((row) => ({
+          model: row.model,
+          inputCreditsPerMtok: row.inputCreditsPerMtok ?? 0,
+          outputCreditsPerMtok: row.outputCreditsPerMtok ?? 0,
+        })),
     };
   }
 

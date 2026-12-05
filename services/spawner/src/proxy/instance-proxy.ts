@@ -45,12 +45,43 @@ const REQUEST_SKIP = new Set([
 
 const RESPONSE_SKIP = new Set([...HOP_BY_HOP, "set-cookie"]);
 
+/**
+ * 控制面 → 工作台的只读积分桥（设计稿「积分胶囊 / 我的积分」）。
+ *
+ * 浏览器在实例子域上同源请求这几个固定路径；Spawner 在**解析实例之前**
+ * 直接用平台会话应答，请求不会进入容器。好处：
+ *   - 实例零配置、不持有任何控制面凭据；
+ *   - 用户身份只来自 Spawner 自己的 HttpOnly 会话 Cookie（Domain=平台域）；
+ *   - 只开放三条只读路径，其余 /__yx/* 一律照常转发，控制面其他接口不可达。
+ * 实现在 InstanceProxy 而不是实例插件里，避免给实例增加内网出口。
+ */
+export const CREDITS_BRIDGE_PREFIX = "/__yx/credits/";
+export type CreditsBridgeRoute = "summary" | "transactions" | "pricing";
+
+/** 纯函数：只认三条精确路径，方法只认 GET。 */
+export function matchCreditsBridge(method: string, pathname: string): CreditsBridgeRoute | null {
+  if (method !== "GET") return null;
+  if (pathname === `${CREDITS_BRIDGE_PREFIX}summary`) return "summary";
+  if (pathname === `${CREDITS_BRIDGE_PREFIX}transactions`) return "transactions";
+  if (pathname === `${CREDITS_BRIDGE_PREFIX}pricing`) return "pricing";
+  return null;
+}
+
+/** 积分桥只需要这三个只读方法，便于测试注入替身。 */
+export interface CreditsBridgeSource {
+  summary(userId: string): Promise<unknown>;
+  ledger(userId: string, limit?: number): Promise<unknown>;
+  userPricing(): Promise<unknown>;
+}
+
 export interface InstanceProxyDeps {
   config: SpawnerConfig;
   pool: Pool;
   auth: AuthService;
   manager: InstanceManager;
   repo?: InstancesRepository;
+  /** 薄积分层；mock 模式可为 null，此时积分桥返回 503。 */
+  credits?: CreditsBridgeSource | null;
   logger?: (line: string) => void;
 }
 
@@ -97,11 +128,24 @@ function writePlain(res: ServerResponse, status: number, body: string, extra: Re
   res.end(payload);
 }
 
+function writeJson(res: ServerResponse, status: number, payload: unknown): void {
+  const body = Buffer.from(JSON.stringify(payload), "utf8");
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": String(body.length),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin",
+  });
+  res.end(body);
+}
+
 export class InstanceProxy {
   private readonly config: SpawnerConfig;
   private readonly auth: AuthService;
   private readonly manager: InstanceManager;
   private readonly repo: InstancesRepository;
+  private readonly credits: CreditsBridgeSource | null;
   private readonly logger: (line: string) => void;
 
   constructor(deps: InstanceProxyDeps) {
@@ -109,6 +153,7 @@ export class InstanceProxy {
     this.auth = deps.auth;
     this.manager = deps.manager;
     this.repo = deps.repo ?? new InstancesRepository(deps.pool);
+    this.credits = deps.credits ?? null;
     this.logger = deps.logger ?? createRedactingLogger((line) => console.log(`[proxy] ${line}`));
   }
 
@@ -128,6 +173,13 @@ export class InstanceProxy {
       // 浏览器在实例子域上没有会话时，回到 Spawner 登录；不透露实例信息。
       res.writeHead(303, { location: `${this.config.publicBaseUrl}/login`, "cache-control": "no-store" });
       res.end();
+      return;
+    }
+
+    // 积分桥：在解析实例之前应答，不把请求送进容器。
+    const creditsRoute = matchCreditsBridge(req.method ?? "GET", new URL(req.url ?? "/", "http://local").pathname);
+    if (creditsRoute) {
+      await this.serveCreditsBridge(creditsRoute, user, req, res);
       return;
     }
 
@@ -384,6 +436,53 @@ export class InstanceProxy {
   private async currentUser(req: IncomingMessage): Promise<SessionUser | null> {
     const cookies = parseCookies(req.headers.cookie);
     return this.auth.currentUser(cookies[this.config.cookieName] ?? null);
+  }
+
+  /**
+   * 积分桥。身份只认当前浏览器带来的平台会话；用户 A 只能读到自己的钱包。
+   * 三条路径都是只读 GET，不接请求体，不转发，不做任何跨用户查找。
+   */
+  private async serveCreditsBridge(
+    route: CreditsBridgeRoute,
+    user: SessionUser,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (!this.sameDocumentOrigin(req)) return writeJson(res, 403, { error: "forbidden" });
+    const credits = this.credits;
+    if (!credits) return writeJson(res, 503, { error: "credits_unavailable" });
+
+    try {
+      if (route === "summary") {
+        const summary = await credits.summary(user.userId);
+        const base = this.config.publicBaseUrl.replace(/\/+$/, "");
+        writeJson(res, 200, { summary, links: { accountUrl: base ? `${base}/` : null } });
+        return;
+      }
+      if (route === "transactions") {
+        const url = new URL(req.url ?? "/", "http://local");
+        const requested = Number(url.searchParams.get("limit") ?? 20);
+        const limit = Number.isFinite(requested) ? Math.max(1, Math.min(100, Math.trunc(requested))) : 20;
+        writeJson(res, 200, { entries: await credits.ledger(user.userId, limit) });
+        return;
+      }
+      writeJson(res, 200, { pricing: await credits.userPricing() });
+    } catch (error) {
+      // 数据库暂时不可用时给出可重试的诚实状态，不回传内部错误详情。
+      this.logger(`积分桥失败 path=${route} kind=${error instanceof Error ? error.name : "unknown"}`);
+      writeJson(res, 503, { error: "credits_unavailable" });
+    }
+  }
+
+  /** 积分桥是浏览器的同源读取：有 Origin 时必须与当前实例 authority 一致。 */
+  private sameDocumentOrigin(req: IncomingMessage): boolean {
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    try {
+      return normalizeAuthority(new URL(origin).host) === normalizeAuthority(req.headers.host ?? "");
+    } catch {
+      return false;
+    }
   }
 
   private sameOrigin(req: IncomingMessage, session: RuntimeSessionView): boolean {

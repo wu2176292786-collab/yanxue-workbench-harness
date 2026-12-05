@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './ui.tsx'
 import { currentStudySession, rememberStudySession } from './session-focus.ts'
+import { CreditsPill } from './credits/CreditsPill.tsx'
+import { CreditsPricingCard } from './credits/PricingCard.tsx'
 
 // 加载即自愈（见下方 SESSION_PANEL_* 注释）：旧版收起过会话面板的浏览器，
 // 宿主 pinned 偏好停在 false，面板从此不会挂载。
@@ -451,9 +453,10 @@ export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessi
       <span style={{ flex: 1 }} />
       <button type="button" className="st-btn" aria-pressed={!sessionPanelHidden} title={sessionPanelHidden ? '显示右侧会话面板（环境 / 工作目录）' : '收起右侧会话面板'} onClick={toggleSessionPanel}>{Icon.layers}<span className="st-lbl">会话面板</span></button>
       <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={openWorkspace}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
-      <button type="button" className="st-btn" disabled title="分享功能即将上线">{Icon.share}<span className="st-lbl">分享</span></button>
-      <button type="button" className="st-btn" disabled title="成员管理即将上线">{Icon.users}<span className="st-lbl">成员 (1)</span></button>
+      <button type="button" className="st-btn st-opt" disabled title="分享功能即将上线">{Icon.share}<span className="st-lbl">分享</span></button>
+      <button type="button" className="st-btn st-opt" disabled title="成员管理即将上线">{Icon.users}<span className="st-lbl">成员 (1)</span></button>
       <button type="button" className="st-iconbtn" aria-label="通知" disabled title="通知即将上线">{Icon.bell}</button>
+      <CreditsPill />
       <span className="st-avatar"><i>研</i><span className="st-lbl">研学运营部</span></span>
     </div>
     <div className="st-tabbar st-tabbar--dense">
@@ -481,6 +484,7 @@ export function PageTabs({ active, select, useSessionList, openSession, newSessi
       {TABS.map(tab => <button key={tab.label} type="button" role="tab" className="st-tab" aria-selected={tab.id === active} title={tab.label} onClick={() => select(tab.id)}><span className="st-tab-full">{tab.label}</span><span className="st-tab-short">{tab.short}</span></button>)}
     </div>
     <div className="st-tab-actions">
+      <CreditsPill />
       <NewChatButton onCreate={newSession} />
       <RecentSessionsMenu useSessionList={useSessionList} currentId={currentStudySession()} onOpen={id => { select(null); openSession(id) }} />
     </div>
@@ -586,9 +590,12 @@ export function ToolsPage({ select, useSessionList, openSession, newSession }: {
   ]
   return <div data-study-shell="" style={pageStyle}>
     <PageTabs active="study-tools" select={select} useSessionList={useSessionList} openSession={openSession} newSession={newSession} />
-    <div style={{ padding: 18 }}><div className="st-card"><h3 style={{ margin: '0 0 12px' }}>Agent 可用的工具</h3>
-      <div className="st-checklist">{tools.map(([name, desc]) => <div className="st-checkrow" key={name}><span className="n">✓</span><span className="t">{name}</span><span className="s">{desc}</span></div>)}</div>
-    </div></div>
+    <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <CreditsPricingCard />
+      <div className="st-card"><h3 style={{ margin: '0 0 12px' }}>Agent 可用的工具</h3>
+        <div className="st-checklist">{tools.map(([name, desc]) => <div className="st-checkrow" key={name}><span className="n">✓</span><span className="t">{name}</span><span className="s">{desc}</span></div>)}</div>
+      </div>
+    </div>
   </div>
 }
 

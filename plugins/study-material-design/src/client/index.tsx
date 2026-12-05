@@ -4,6 +4,8 @@ import { api, BrandMark, BrandName, ProjectsIcon } from './ui.tsx'
 import { WorkspacePage } from './workspace/WorkspacePage.tsx'
 import { ComingSoon, NAV, PlanPage, StudySidebar, StudyTopBar, StudyWorkspace, ToolsPage, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
 import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
+import { CREDITS_CSS } from './credits/credits.css.ts'
+import { CreditsPill } from './credits/CreditsPill.tsx'
 import { PAGE_CSS } from './page-css.ts'
 import { StudyAssetsPage, StudyProjectsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
@@ -31,7 +33,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.studyShellCss = ''
-    style.textContent = SHELL_CSS + PAGE_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS
+    style.textContent = SHELL_CSS + PAGE_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')
@@ -163,6 +165,12 @@ export function apply(ctx: Context): void {
     name: 'conversation.session.header', priority: SHADOW,
     inject: () => ({ hooks: { sessionList: c.sessions.list }, select, activePanel: null, back: () => select('study-dashboard'), openWorkspace, openSession, newSession, openProject, syncSession }),
   }, StudyTopBar))
+
+  // 输入框底栏：与宿主的轮次/速度状态栏同一行，补上「今日已用积分」。
+  // 不做「本次预计」——现有流水没有工具级/轮次级归因，写预估就是编数。
+  c.slots.inject('conversation.composer.dock', () => c.slots.register({
+    name: 'conversation.composer.dock', id: 'study-credits', order: 2,
+  }, () => CreditsPill({ variant: 'dock' })))
 
   // 品牌（会话首页与侧栏折叠时使用）。
   c.slots.inject('sidebar.brand.mark', () => c.slots.inject('sidebar.brand.name', function* () {
