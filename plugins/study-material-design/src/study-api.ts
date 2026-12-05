@@ -84,6 +84,39 @@ export interface ProjectMaterial {
   quantity: number
   specs: Record<string, unknown>
   status: string
+  /** 素材中心登记后的 asset id；null = 尚未归档。 */
+  assetId?: string | null
+}
+
+/** One asset-center row returned by the backend. */
+export interface AssetRecord {
+  id: string
+  filename: string
+  contentType: string
+  mediaKind?: 'image' | 'document'
+  size: number
+  width: number
+  height: number
+  tags: string[]
+  projectId?: string | null
+  materialId?: string | null
+  materialRowId?: string | null
+  attachmentId?: string | null
+  source?: string | null
+  url: string
+  createdAt: string
+}
+
+export interface AssetUploadInput {
+  filename: string
+  contentType: string
+  data: Uint8Array
+  tags?: string[]
+  projectId?: string
+  materialId?: string
+  materialRowId?: string
+  attachmentId?: string
+  source?: string
 }
 
 export interface ProjectDetail {
@@ -196,6 +229,46 @@ export class StudyApi {
 
   async listAssets(limit = 30, signal?: AbortSignal): Promise<unknown> {
     return await this.call('GET', `/api/assets?limit=${limit}`, undefined, signal)
+  }
+
+  /**
+   * 把生成物（图片 / PDF / DOCX）登记进素材中心。后端按字节校验类型，
+   * 返回的 asset.id 是「已归档」的唯一凭据。
+   */
+  async uploadAsset(input: AssetUploadInput, signal?: AbortSignal): Promise<{ asset: AssetRecord }> {
+    const form = new FormData()
+    const bytes = Uint8Array.from(input.data)
+    form.set('file', new Blob([bytes], { type: input.contentType }), input.filename)
+    form.set('filename', input.filename)
+    if (input.tags?.length) form.set('tags', JSON.stringify(input.tags))
+    const fields: [string, string | undefined][] = [
+      ['projectId', input.projectId],
+      ['materialId', input.materialId],
+      ['materialRowId', input.materialRowId],
+      ['attachmentId', input.attachmentId],
+      ['source', input.source],
+    ]
+    for (const [name, value] of fields) if (value) form.set(name, value)
+    const headers: Record<string, string> = {}
+    if (this.config.tenantToken) headers.authorization = `Bearer ${this.config.tenantToken}`
+    const response = await fetch(new URL('/api/assets/upload', this.config.baseUrl), {
+      method: 'POST',
+      headers,
+      body: form,
+      signal,
+    })
+    const text = await response.text()
+    let json: Record<string, unknown> = {}
+    try { json = text ? JSON.parse(text) as Record<string, unknown> : {} } catch { json = {} }
+    if (!response.ok) {
+      throw new StudyApiError(response.status, String(json.error ?? 'asset_upload_failed'), String(json.message ?? `素材登记失败（${response.status}）`))
+    }
+    return json as unknown as { asset: AssetRecord }
+  }
+
+  /** 物料 pending→done 并写入 assetId——只有后端确认后才有“已归档”这回事。 */
+  async completeMaterial(projectId: string, rowId: string, assetId: string, signal?: AbortSignal): Promise<{ material: ProjectMaterial; assetId: string }> {
+    return await this.call('POST', `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}/complete`, { assetId }, signal)
   }
 
   /** Stream a backend file (`/api/files/...`) so the browser never talks to the backend directly. */

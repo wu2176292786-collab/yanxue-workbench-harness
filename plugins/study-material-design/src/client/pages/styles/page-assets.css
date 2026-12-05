@@ -416,6 +416,22 @@
   color: var(--muted);
   background: var(--bg);
 }
+/* 生成的手册（PDF/DOCX）没有可渲染的位图：用文档图标代替缩略图。 */
+.as-thumb-doc {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  color: var(--sub);
+  background: linear-gradient(160deg, var(--bg), color-mix(in srgb, var(--panel) 88%, var(--bg)));
+}
+.as-thumb-doc em {
+  font-size: 11px;
+  font-style: normal;
+  letter-spacing: .08em;
+  color: var(--muted);
+}
 
 .as-check {
   position: absolute;

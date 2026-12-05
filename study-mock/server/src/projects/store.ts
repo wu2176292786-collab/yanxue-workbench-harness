@@ -22,6 +22,8 @@ export interface MaterialRow {
   /** Stored authoring status; the API derives live state from the task — see projects/index.ts. */
   status: MaterialRowStatus;
   taskId: string | null;
+  /** 素材中心登记后的真实 asset id；null = 尚未归档。 */
+  assetId: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -90,7 +92,7 @@ export interface ProjectStore {
   /** Count projects owned by a workspace. */
   countWorkspace(workspaceId: string): Promise<number>;
   addMaterials(projectId: string, rows: MaterialRow[]): Promise<void>;
-  patchMaterial(projectId: string, rowId: string, patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId'>>): Promise<void>;
+  patchMaterial(projectId: string, rowId: string, patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>): Promise<void>;
   deleteMaterial(projectId: string, rowId: string): Promise<void>;
   listMaterials(projectId: string): Promise<MaterialRow[]>;
   /**
@@ -266,7 +268,7 @@ export class JsonlProjectStore implements ProjectStore {
   async patchMaterial(
     projectId: string,
     rowId: string,
-    patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId'>>,
+    patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>,
   ): Promise<void> {
     this.append({ kind: 'patch', projectId, at: Date.now(), materialPatch: { rowId, patch: patch as Partial<MaterialRow> } });
   }
@@ -276,7 +278,8 @@ export class JsonlProjectStore implements ProjectStore {
   }
 
   async listMaterials(projectId: string): Promise<MaterialRow[]> {
-    return structuredClone(this.materials.get(projectId) ?? []);
+    // Old log entries have no assetId — expose null instead of an absent key.
+    return structuredClone(this.materials.get(projectId) ?? []).map((row) => ({ ...row, assetId: row.assetId ?? null }));
   }
 
   async assignWorkspaceForUser(userId: string, workspaceId: string): Promise<number> {
@@ -370,6 +373,7 @@ interface PgMaterialRow {
   specs: Record<string, unknown>;
   status: MaterialRowStatus;
   task_id: string | null;
+  asset_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -382,6 +386,7 @@ function rowToMaterial(r: PgMaterialRow): MaterialRow {
     specs: r.specs ?? {},
     status: r.status,
     taskId: r.task_id,
+    assetId: r.asset_id ?? null,
     createdAt: new Date(r.created_at).getTime(),
     updatedAt: new Date(r.updated_at).getTime(),
   };
@@ -427,9 +432,9 @@ export class PostgresProjectStore implements ProjectStore {
       await client.query(projectSql, projectArgs);
       for (const row of materials) {
         await client.query(
-          `INSERT INTO project_materials (id, project_id, material_id, quantity, specs, status, task_id, created_at, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7, NOW(), NOW())`,
-          [row.id, record.projectId, row.materialId, row.quantity, JSON.stringify(row.specs), row.status, row.taskId],
+          `INSERT INTO project_materials (id, project_id, material_id, quantity, specs, status, task_id, asset_id, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8, NOW(), NOW())`,
+          [row.id, record.projectId, row.materialId, row.quantity, JSON.stringify(row.specs), row.status, row.taskId, row.assetId ?? null],
         );
       }
       await client.query('COMMIT');
@@ -553,9 +558,9 @@ export class PostgresProjectStore implements ProjectStore {
       await client.query('BEGIN');
       for (const row of rows) {
         await client.query(
-          `INSERT INTO project_materials (id, project_id, material_id, quantity, specs, status, task_id, created_at, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7, NOW(), NOW())`,
-          [row.id, projectId, row.materialId, row.quantity, JSON.stringify(row.specs), row.status, row.taskId],
+          `INSERT INTO project_materials (id, project_id, material_id, quantity, specs, status, task_id, asset_id, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8, NOW(), NOW())`,
+          [row.id, projectId, row.materialId, row.quantity, JSON.stringify(row.specs), row.status, row.taskId, row.assetId ?? null],
         );
       }
       await client.query('COMMIT');
@@ -570,9 +575,15 @@ export class PostgresProjectStore implements ProjectStore {
   async patchMaterial(
     projectId: string,
     rowId: string,
-    patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId'>>,
+    patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>,
   ): Promise<void> {
-    const colMap: Record<string, string> = { quantity: 'quantity', specs: 'specs', status: 'status', taskId: 'task_id' };
+    const colMap: Record<string, string> = {
+      quantity: 'quantity',
+      specs: 'specs',
+      status: 'status',
+      taskId: 'task_id',
+      assetId: 'asset_id',
+    };
     const sets: string[] = [];
     const args: unknown[] = [];
     let i = 1;

@@ -1,19 +1,30 @@
 /* Typed client for the asset center (server/API.md §7) — assets, folders and multipart upload. */
 import { ApiError, ApiUnreachable, request } from './api.ts';
 
-export type AssetContentType = 'image/png' | 'image/jpeg';
+export type AssetContentType =
+  | 'image/png'
+  | 'image/jpeg'
+  | 'application/pdf'
+  | 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 export interface Asset {
   id: string;
   kind: 'upload';
   filename: string;
   contentType: AssetContentType;
+  /** image = 图片；document = 手册 PDF/DOCX。旧数据缺省时按 contentType 推断。 */
+  mediaKind?: 'image' | 'document';
   size: number;
   width: number;
   height: number;
   folderId: string | null;
   tags: string[];
   ownerUserId: string | null;
+  /** Agent 生成物登记后带回的项目/物料归属。 */
+  projectId?: string | null;
+  materialId?: string | null;
+  materialRowId?: string | null;
+  source?: string | null;
   /** P15：null = 个人素材；非 null = 已共享到该团队空间。 */
   workspaceId?: string | null;
   /** P15：匿名归属键（前端只读）。 */

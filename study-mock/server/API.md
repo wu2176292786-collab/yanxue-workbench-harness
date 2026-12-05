@@ -117,6 +117,7 @@
 | `POST /api/projects/:id/materials/suggest` | 文本模型建议物料清单；未配置 503，上游故障降级为固定业务清单并带 `fallback:true`。响应 `{ materials, model, durationMs, billed:false }`。**只是建议，不写库。** |
 | `POST /api/projects/:id/materials` | Body `{ materials: [{ materialId, quantity, specs? }] }`，原子校验；201 `{ materials }`。 |
 | `PATCH /api/projects/:id/materials/:rowId` | `{ quantity?, specs? }`。200 `{ material }`。 |
+| `POST /api/projects/:id/materials/:rowId/complete` | Body `{ assetId }`：把物料 `status` 置为 `done` 并写入 `assetId`（素材中心真实返回的 `a_…`）。素材必须可见、未在回收站、项目/物料行匹配，否则 409；未知素材 404。200 `{ material, assetId }`。**这是 Agent 可以说“已归档”的唯一系统事实。** |
 | `DELETE /api/projects/:id/materials/:rowId` | 200 `{ ok:true, deleted }`。 |
 
 物料行形状：
@@ -129,6 +130,7 @@
   "specs": {},
   "status": "pending",
   "taskId": null,
+  "assetId": null,
   "createdAt": 1764000000000,
   "updatedAt": 1764000000000
 }
@@ -247,13 +249,14 @@ Body：
   "createdAt": "2026-12-02T09:00:00.000Z",
   "updatedAt": "2026-12-02T09:00:00.000Z",
   "trashedAt": null,
+  "mediaKind": "image",
   "url": "/api/files/uploads-assets/a_….png"
 }
 ```
 
 | 端点 | 说明 |
 |---|---|
-| `POST /api/assets/upload` | multipart，单个 `file`；字段 `filename`(≤255) `tags`(JSON 数组或逗号分隔) `folderId`。按字节校验 PNG/JPEG，不符 415 `unsupported_image`；≤32MiB。201 `{ asset }`。 |
+| `POST /api/assets/upload` | multipart，单个 `file`；字段 `filename`(≤255) `tags`(JSON 数组或逗号分隔) `folderId`，生成物登记可另带 `projectId` `materialId` `materialRowId` `attachmentId` `source`。按字节校验 PNG/JPEG/PDF/DOCX（文档 `width:0,height:0,mediaKind:"document"`），不符 415 `unsupported_file`；≤32MiB。201 `{ asset }`。 |
 | `GET /api/assets` | Query `folderId`（空 = 根目录）、`tag`、`q`（文件名/标签子串）、`trashed`。200 `{ assets, total }`。 |
 | `PATCH /api/assets/:id` | `{ filename?, folderId?, tags? }`；`folderId:null` 回根目录。 |
 | `POST /api/assets/:id/trash` / `restore` | 幂等进出回收站；回收站素材 URL 404。 |

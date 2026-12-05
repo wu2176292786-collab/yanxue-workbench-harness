@@ -50,13 +50,23 @@ function body(req: FastifyRequest, allowed: string[]) {
     invalid('body');
   return obj as Record<string, unknown>;
 }
+const EXT_OF: Record<Asset['contentType'], string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+};
 function key(a: Asset) {
   // 租户素材写到 tenants/<tenantId>/assets/；legacy 素材保持旧前缀。
   const dir = a.tenantId ? `tenants/${a.tenantId}/assets` : 'uploads-assets';
-  return `${dir}/${a.id}.${a.contentType === 'image/png' ? 'png' : 'jpg'}`;
+  return `${dir}/${a.id}.${EXT_OF[a.contentType] ?? 'bin'}`;
 }
 function assetView(a: Asset) {
-  return { ...a, url: `/api/files/${key(a)}` };
+  return {
+    ...a,
+    mediaKind: a.mediaKind ?? (a.contentType.startsWith('image/') ? 'image' : 'document'),
+    url: `/api/files/${key(a)}`,
+  };
 }
 function id(req: FastifyRequest) {
   return (req.params as { id: string }).id;
@@ -111,8 +121,8 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
     if (first !== 'uploads-assets' && first !== 'tenants') return;
     if (first === 'tenants' && !/^tenants\/[^/]+\/assets\//.test(rel)) return;
     const { store, scope, workspaceIds, tenantId } = await access(req);
-    const tenantMatch = /^tenants\/([^/]+)\/assets\/(a_[0-9a-f-]+)\.(png|jpg)$/.exec(rel);
-    const legacyMatch = tenantMatch ? null : /^uploads-assets\/(a_[0-9a-f-]+)\.(png|jpg)$/.exec(rel);
+    const tenantMatch = /^tenants\/([^/]+)\/assets\/(a_[0-9a-f-]+)\.(png|jpg|pdf|docx)$/.exec(rel);
+    const legacyMatch = tenantMatch ? null : /^uploads-assets\/(a_[0-9a-f-]+)\.(png|jpg|pdf|docx)$/.exec(rel);
     if (!tenantMatch && !legacyMatch) throw new HttpError(404, 'asset_not_found', '找不到素材');
     const tenantSegment = tenantMatch ? tenantMatch[1]! : null;
     const assetId = tenantMatch ? tenantMatch[2]! : legacyMatch![1]!;
@@ -149,18 +159,28 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
       if (form.files.length !== 1 || file?.fieldName !== 'file')
         throw new HttpError(400, 'missing_file', '需要单个 file 图片字段');
       if (file.data.length > fileLimit) throw new HttpError(413, 'file_too_large', '文件上限为 32 MiB');
+      const declared = (file.contentType === 'image/jpg' ? 'image/jpeg' : file.contentType) as Asset['contentType'];
       const png =
-        file.contentType === 'image/png' &&
+        declared === 'image/png' &&
         file.data.length >= 33 &&
         file.data.readUInt32BE(8) === 13 &&
         file.data.toString('latin1', 12, 16) === 'IHDR';
+      const jpeg = declared === 'image/jpeg' && isJpeg(file.data);
+      // 文档登记：PDF 认 %PDF- 头；DOCX 是 ZIP 容器，认 PK 签名。
+      const pdf = declared === 'application/pdf' && file.data.toString('latin1', 0, 5) === '%PDF-';
+      const docx =
+        declared === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' &&
+        file.data.length >= 4 &&
+        file.data.toString('latin1', 0, 2) === 'PK';
       const dims = png
         ? pngDimensions(file.data)
-        : file.contentType === 'image/jpeg' && isJpeg(file.data)
+        : jpeg
           ? jpegDimensions(file.data)
-          : null;
-      if (!dims?.width || !dims.height)
-        throw new HttpError(415, 'unsupported_image', '图片内容必须与声明的 PNG/JPEG 类型一致');
+          : pdf || docx
+            ? { width: 0, height: 0 }
+            : null;
+      if (!dims)
+        throw new HttpError(415, 'unsupported_file', '文件内容必须与声明的 PNG / JPEG / PDF / DOCX 类型一致');
       let rawTags: unknown = [];
       if (form.fields.tags) {
         if (form.fields.tags.trimStart().startsWith('[')) {
@@ -178,16 +198,34 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
       } catch {
         /* legacy Latin-1 filenames */
       }
+      const projectId = form.fields.projectId?.trim() ? text(form.fields.projectId, 'projectId') : null;
+      if (projectId !== null && !/^p_[0-9a-zA-Z]+$/.test(projectId)) invalid('projectId');
+      const materialRowId = form.fields.materialRowId?.trim() ? text(form.fields.materialRowId, 'materialRowId') : null;
+      if (materialRowId !== null && !/^pm_[0-9a-zA-Z]+$/.test(materialRowId)) invalid('materialRowId');
+      const materialId = form.fields.materialId?.trim() ? text(form.fields.materialId, 'materialId').slice(0, 60) : null;
+      const attachmentId = form.fields.attachmentId?.trim() ? text(form.fields.attachmentId, 'attachmentId', 200) : null;
       const now = new Date().toISOString();
       const asset: Asset = {
         id: `a_${randomUUID()}`,
         kind: 'upload',
         filename: text(form.fields.filename ?? basename(filename.replaceAll('\\', '/')), 'filename'),
-        contentType: png ? 'image/png' : 'image/jpeg',
+        contentType: png
+          ? 'image/png'
+          : jpeg
+            ? 'image/jpeg'
+            : pdf
+              ? 'application/pdf'
+              : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        mediaKind: png || jpeg ? 'image' : 'document',
         size: file.data.length,
         ...dims,
         tags: tags(rawTags),
         folderId: folderRef(form.fields.folderId ?? null, 'folderId'),
+        projectId,
+        materialId,
+        materialRowId,
+        attachmentId,
+        source: form.fields.source?.trim() ? text(form.fields.source, 'source', 40) : 'upload',
         // Record the uploader when a session exists, even in dev mode; isolation itself
         // still follows scopeToUser (shared when auth is optional), same as projects.
         ownerUserId: req.user?.id ?? scope ?? null,

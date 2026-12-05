@@ -14,17 +14,37 @@ export interface Folder {
   tenantId?: string | null;
   createdAt: string;
 }
+/** Media types the asset center can store. Documents are first-class: the
+ *  Agent registers generated handbooks (PDF/DOCX) next to posters (images). */
+export type AssetContentType =
+  | 'image/png'
+  | 'image/jpeg'
+  | 'application/pdf'
+  | 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export type AssetMediaKind = 'image' | 'document';
+
 export interface Asset {
   id: string;
   kind: 'upload';
   filename: string;
-  contentType: 'image/png' | 'image/jpeg';
+  contentType: AssetContentType;
+  /** Derived view field; older JSONL rows lack it and fall back to contentType. */
+  mediaKind?: AssetMediaKind;
   size: number;
+  /** Image pixel size; 0×0 for documents. */
   width: number;
   height: number;
   folderId: string | null;
   tags: string[];
   ownerUserId: string | null;
+  /** Provenance when the asset was registered from an Agent generation. */
+  projectId?: string | null;
+  materialId?: string | null;
+  materialRowId?: string | null;
+  /** dsh attachment id for images, when known. */
+  attachmentId?: string | null;
+  /** `agent` for registered generations, `upload` for browser uploads. */
+  source?: string | null;
   /** 租户归属（JWT sub）；legacy 数据为 null/缺省。 */
   tenantId?: string | null;
   /** Team library owners; null = personal asset (visibility by ownerUserId). */
@@ -120,7 +140,12 @@ export abstract class AssetStore {
   patch(
     id: string,
     scope: Scope,
-    patch: Partial<Pick<Asset, 'filename' | 'folderId' | 'tags'>>,
+    patch: Partial<
+      Pick<
+        Asset,
+        'filename' | 'folderId' | 'tags' | 'projectId' | 'materialId' | 'materialRowId' | 'attachmentId' | 'source'
+      >
+    >,
     workspaceIds: string[] = [],
     tenantId?: string | null,
   ) {

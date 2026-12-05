@@ -47,6 +47,8 @@ export interface ProjectMaterial {
   status: ProjectMaterialStatus;
   /** Legacy task link from the retired pipeline; always null for new rows. */
   taskId: string | null;
+  /** 素材中心登记后的 asset id；null = 尚未归档。 */
+  assetId?: string | null;
   createdAt: number;
   updatedAt: number;
 }

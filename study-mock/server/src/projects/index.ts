@@ -234,6 +234,7 @@ export function buildProjectCopy(
     specs: structuredClone(row.specs),
     status: 'pending',
     taskId: null,
+    assetId: null,
     createdAt: now,
     updatedAt: now,
   }));
@@ -300,6 +301,7 @@ export function materialRowsFromInput(input: MaterialInputRow[]): MaterialRow[] 
     specs: m.specs,
     status: 'pending',
     taskId: null,
+    assetId: null,
     createdAt: now,
     updatedAt: now,
   }));
@@ -315,6 +317,8 @@ export interface MaterialView {
   status: MaterialRow['status'];
   /** Legacy task link from the retired pipeline; always null for new rows. */
   taskId: string | null;
+  /** 素材中心登记后的 asset id；null = 尚未归档。 */
+  assetId: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -327,6 +331,7 @@ export function materialViewOf(row: MaterialRow): MaterialView {
     specs: row.specs,
     status: row.status,
     taskId: row.taskId,
+    assetId: row.assetId ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

@@ -931,6 +931,58 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return { material: materialViewOf(fresh) };
   });
 
+  /**
+   * 归档一个物料：把素材中心真实登记过的 assetId 写回项目物料行，
+   * status 从 pending 变为 done。这是 Agent 只能说“已归档”的唯一系统事实。
+   */
+  app.post('/api/projects/:id/materials/:materialRowId/complete', async (req) => {
+    const { id, materialRowId } = req.params as { id: string; materialRowId: string };
+    if (!deps.assetStore) {
+      throw new HttpError(503, 'asset_store_unavailable', '素材存储未配置，暂时不能归档物料');
+    }
+    const { projectStore, project } = await loadProject(req, id);
+    await assertProjectWrite(req, project);
+    const rows = await projectStore.listMaterials(id);
+    const row = rows.find((r) => r.id === materialRowId);
+    if (!row) throw new HttpError(404, 'material_not_found', '找不到该物料行');
+
+    const b = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>;
+    const assetId = typeof b.assetId === 'string' ? b.assetId.trim() : '';
+    if (!/^a_[0-9a-f-]+$/.test(assetId)) {
+      throw new HttpError(400, 'invalid_field', 'assetId 必须是素材中心返回的 a_ 开头 id');
+    }
+    const scope = scopeToUser(req);
+    const workspaceIds = await workspaceIdsOf(req);
+    const tenantId = tenantIdOf(req);
+    const asset = await deps.assetStore.read(assetId, scope, workspaceIds, tenantId);
+    if (asset.trashedAt) throw new HttpError(409, 'asset_trashed', '该素材在回收站中，请先恢复再归档');
+    if (asset.projectId && asset.projectId !== id) {
+      throw new HttpError(409, 'asset_project_mismatch', '该素材已归属其他项目，不能挂到本项目');
+    }
+    if (asset.materialRowId && asset.materialRowId !== materialRowId) {
+      throw new HttpError(409, 'asset_material_mismatch', '该素材已关联其他物料行');
+    }
+    if (asset.materialId && asset.materialId !== row.materialId) {
+      throw new HttpError(409, 'asset_material_mismatch', '该素材的物料类型与这一行不一致');
+    }
+
+    await projectStore.patchMaterial(id, materialRowId, { status: 'done', assetId, taskId: null });
+    // Backfill provenance so 素材中心能反查到项目与物料行（不覆盖已有归属）。
+    const provenance: Partial<{
+      projectId: string;
+      materialId: string;
+      materialRowId: string;
+    }> = {};
+    if (!asset.projectId) provenance.projectId = id;
+    if (!asset.materialId) provenance.materialId = row.materialId;
+    if (!asset.materialRowId) provenance.materialRowId = materialRowId;
+    if (Object.keys(provenance).length) {
+      await deps.assetStore.patch(assetId, scope, provenance, workspaceIds, tenantId);
+    }
+    const fresh = (await projectStore.listMaterials(id)).find((r) => r.id === materialRowId)!;
+    return { material: materialViewOf(fresh), assetId };
+  });
+
   app.delete('/api/projects/:id/materials/:materialRowId', async (req) => {
     const { id, materialRowId } = req.params as { id: string; materialRowId: string };
     const { projectStore, project } = await loadProject(req, id);

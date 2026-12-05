@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
+import { readGeneratedFile, resolveManualFileUrl } from './asset-file.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
 
 export const name = 'dsh-study-material-design'
@@ -104,6 +105,18 @@ const IMAGE_ROUTING_CONTEXT = [
   '模板中心不是生产线：study_fill_template 只把「物料规格 + 文案 + 负面词 + 画幅建议」展开成完整提示词包，拿到 promptPackage.imageGenArgs 后交给 generate_image。',
   '物料事实用 study_list_materials / study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
   '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',
+].join('\n')
+
+/**
+ * 归档纪律：系统事实与 Agent 自由文本严格分开。只有 study_register_asset
+ * 真正返回 assetId，才允许说“已归档/已入库”。
+ */
+const ARCHIVE_DISCIPLINE = [
+  '【研学工作台 · 归档纪律】',
+  '生成物（海报图片、手册 PDF/DOCX）在素材中心可见的唯一方式：调用 study_register_asset。图片传 generate_image 返回的 savedTo（filePath）；手册传 study_generate_manual 返回的 PDF（或 DOCX）链接（fileUrl），不要把链接交给 web_fetch。',
+  '只有 study_register_asset 成功返回 assetId，才可以说“已归档 / 已入库 / 已放进素材中心”，并引用这个 assetId。',
+  '没有调用该工具、调用失败、或只拿到会话工作区里的文件路径时，必须如实告诉用户：“文件还在本次会话的工作区，尚未归档到素材中心”，并说明下一步（例如“需要我现在归档吗”）。禁止用“已归档”描述没有 assetId 的结果。',
+  '项目物料的完成状态也以系统为准：调用 study_register_asset 时带 projectId 与 materialRowId（或 materialId），后端把物料从 pending 改为 done 后才算完成；之前只能说“已生成”。',
 ].join('\n')
 
 /**
@@ -226,6 +239,12 @@ export function apply(ctx: Context, config: Config): void {
     order: 58,
     text: IMAGE_ROUTING_CONTEXT,
   }), 'study: image routing context')
+
+  ctx.effect(() => ctx.systemPrompt.context({
+    name: 'study:archive-discipline',
+    order: 59,
+    text: ARCHIVE_DISCIPLINE,
+  }), 'study: archive discipline context')
 
   // ---- Agent tools (data only) ------------------------------------------------------
 
@@ -374,7 +393,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'study_list_assets',
-    description: '列出素材中心最近上传的图片素材（文件名、尺寸、文件夹）。需要参考图或 Logo 时调用。',
+    description: '列出素材中心最近的素材：上传的参考图/Logo，以及已归档的生成物（海报图片、手册 PDF/DOCX；文档的 width/height 为 0，mediaKind=document）。需要参考图或确认某个文件是否已归档时调用。',
     parameters: { limit: { type: 'integer', description: '最多返回多少个，默认 20' } },
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -382,6 +401,103 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       return await api.listAssets(args.limit ?? 20, exec.signal) as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_register_asset',
+    description: '把已生成的成品（海报 PNG/JPEG、手册 PDF/DOCX）登记进素材中心，返回真实 assetId——这是“已归档”的唯一依据。图片传生成工具返回的 savedTo（filePath），手册传 study_generate_manual 返回的 PDF/DOCX 链接（fileUrl）。带 projectId 且能匹配到物料行时，同时把该项目物料 pending→done。只有本工具成功返回 assetId 才可以说“已归档/已入库”；失败时必须如实说文件仍在会话工作区、尚未归档。',
+    parameters: {
+      filePath: { type: 'string', description: '生成物的绝对文件路径：generate_image/generate_images/edit_image 返回的 savedTo。与 fileUrl 二选一' },
+      fileUrl: { type: 'string', description: 'study_generate_manual 返回的 PDF/DOCX 链接（/study-manual/files/…）。手册用这个，图片用 filePath' },
+      projectId: { type: 'string', description: '可选：要归档到哪个研学项目（p_ 开头）。同时会把对应物料标记为已完成' },
+      materialRowId: { type: 'string', description: '可选：项目里的物料行 id（pm_ 开头）。比 materialId 更精确，优先使用' },
+      materialId: { type: 'string', description: '可选：物料类型 id（如 poster、handbook）。没有 materialRowId 时用它找第一个未完成的物料行' },
+      name: { type: 'string', description: '素材显示名，例如「良渚-招生海报」。缺省用文件名' },
+      tags: { type: 'array', items: { type: 'string' }, description: '可选标签，例如 ["海报","良渚"]' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => {
+        const media = value.asset.mediaKind === 'document' ? '文档' : '图片'
+        const lines = [`已登记进素材中心（${media}，assetId：${value.asset.id}，文件名：${value.asset.filename}）。`]
+        if (value.material) {
+          lines.push(`项目物料已更新为「已完成」（${value.material.materialId} × ${value.material.quantity}）。`)
+        } else if (value.projectId && value.linkWarning) {
+          lines.push(`注意：${value.linkWarning}`)
+        }
+        lines.push(`这就是系统事实：只有返回了 assetId 才代表已归档。回答用户时可以引用 assetId「${value.asset.id}」；不要在没有 assetId 时使用“已归档”这个说法。`)
+        return [{ type: 'text', text: lines.join('\n') }]
+      },
+    },
+    async execute(args, exec) {
+      if (!args.filePath && !args.fileUrl) throw new Error('请提供 filePath（图片的 savedTo）或 fileUrl（手册的 PDF/DOCX 链接）')
+      const file = readGeneratedFile(args.filePath ?? resolveManualFileUrl(args.fileUrl!))
+      const { asset } = await api.uploadAsset({
+        data: file.data,
+        filename: args.name?.trim() || file.filename,
+        contentType: file.contentType,
+        ...(Array.isArray(args.tags) ? { tags: args.tags.map(String) } : {}),
+        ...(args.projectId ? { projectId: args.projectId } : {}),
+        ...(args.materialId ? { materialId: args.materialId } : {}),
+        ...(args.materialRowId ? { materialRowId: args.materialRowId } : {}),
+        source: 'agent',
+      }, exec.signal)
+
+      let material: any = null
+      let linkWarning: string | null = null
+      if (args.projectId) {
+        linkSession(args.projectId, exec.agent?.session.id)
+        try {
+          const detail = await api.project(args.projectId, exec.signal)
+          const row = args.materialRowId
+            ? detail.materials.find(m => m.id === args.materialRowId)
+            : args.materialId
+              ? detail.materials.find(m => m.materialId === args.materialId && m.status !== 'done')
+              : undefined
+          if (!row) {
+            linkWarning = args.materialId
+              ? `项目里没有找到待完成的「${args.materialId}」物料行，素材已入库但没有标记物料完成。`
+              : '没有指定 materialRowId 或 materialId，素材已入库但没有标记物料完成。'
+          } else {
+            const done = await api.completeMaterial(args.projectId, row.id, asset.id, exec.signal)
+            material = done.material
+          }
+        } catch (error) {
+          linkWarning = `素材已入库，但关联项目物料失败：${(error as Error).message}。请把这句话如实告诉用户。`
+        }
+      }
+      return {
+        asset,
+        projectId: args.projectId ?? null,
+        material,
+        ...(linkWarning ? { linkWarning } : {}),
+      } as any
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'study_complete_material',
+    description: '把一个项目物料标记为已完成并关联素材中心的 assetId。assetId 必须来自 study_register_asset 的真实返回；不要臆造。适合素材已登记、但项目物料还没完成的补救场景。',
+    parameters: {
+      projectId: { type: 'string', required: true, description: '项目 id（p_ 开头）' },
+      assetId: { type: 'string', required: true, description: '素材中心返回的 asset id（a_ 开头）' },
+      materialRowId: { type: 'string', description: '物料行 id（pm_ 开头）；没有时用 materialId 查找' },
+      materialId: { type: 'string', description: '物料类型 id，例如 poster、handbook' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{ type: 'text', text: `项目物料已标记为已完成：${value.material.materialId} × ${value.material.quantity}，关联素材 ${value.material.assetId}。` }],
+    },
+    async execute(args, exec) {
+      const detail = await api.project(args.projectId, exec.signal)
+      const row = args.materialRowId
+        ? detail.materials.find(m => m.id === args.materialRowId)
+        : args.materialId
+          ? detail.materials.find(m => m.materialId === args.materialId && m.status !== 'done')
+          : undefined
+      if (!row) throw new Error(args.materialId ? `项目里没有找到待完成的「${args.materialId}」物料行` : '请提供 materialRowId 或 materialId 来指定项目物料')
+      return await api.completeMaterial(args.projectId, row.id, args.assetId, exec.signal) as any
     },
   }))
 

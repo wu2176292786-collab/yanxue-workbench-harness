@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Check,
   Download,
+  FileText,
   Folder as FolderIcon,
   FolderInput,
   FolderPlus,
@@ -46,7 +47,7 @@ const MAX_BYTES = 32 * 1024 * 1024;
 const SKELETONS = Array.from({ length: 8 }, (_, i) => i);
 
 type View = 'library' | 'trash';
-type TypeFilter = 'all' | 'png' | 'jpeg';
+type TypeFilter = 'all' | 'png' | 'jpeg' | 'doc';
 type UploadStatus = 'queued' | 'uploading' | 'done' | 'error';
 type ConfirmState = { kind: 'purge'; ids: string[] } | { kind: 'folder-delete'; folder: Folder };
 
@@ -241,7 +242,11 @@ export function AssetsPage({ select }: { select?: (id: string | null) => void } 
   /* ---------- derived data ---------- */
 
   const visible = useMemo(
-    () => (typeFilter === 'all' ? assets : assets.filter((a) => a.contentType === `image/${typeFilter}`)),
+    () => {
+      if (typeFilter === 'all') return assets;
+      if (typeFilter === 'doc') return assets.filter((a) => a.contentType !== 'image/png' && a.contentType !== 'image/jpeg');
+      return assets.filter((a) => a.contentType === `image/${typeFilter}`);
+    },
     [assets, typeFilter],
   );
 
@@ -880,6 +885,7 @@ export function AssetsPage({ select }: { select?: (id: string | null) => void } 
                   ['all', '全部'],
                   ['png', 'PNG'],
                   ['jpeg', 'JPEG'],
+                  ['doc', 'PDF / DOCX'],
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -1498,6 +1504,8 @@ interface AssetCardProps {
 
 function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onToggle, onTrash, onRestore, onShare }: AssetCardProps) {
   const inTeam = !!asset.workspaceId;
+  const isImage = asset.mediaKind ? asset.mediaKind === 'image' : asset.contentType === 'image/png' || asset.contentType === 'image/jpeg';
+  const docLabel = asset.contentType === 'application/pdf' ? 'PDF' : asset.contentType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ? 'DOCX' : '文档';
   return (
     <article
       className={`as-card${selected ? ' on' : ''}${trashed ? ' trashed' : ''}`}
@@ -1523,7 +1531,7 @@ function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onT
           <span className="as-thumb-gone">
             <ImageIcon size={26} aria-hidden />
           </span>
-        ) : (
+        ) : isImage ? (
           <img
             src={fileUrl(asset.url)}
             alt={asset.filename}
@@ -1532,6 +1540,11 @@ function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onT
               e.currentTarget.style.visibility = 'hidden';
             }}
           />
+        ) : (
+          <span className="as-thumb-doc" title={`${docLabel} 文档，双击打开`}>
+            <FileText size={30} aria-hidden />
+            <em>{docLabel}</em>
+          </span>
         )}
         <span className="as-check" aria-hidden>
           {selected && <Check size={13} />}
@@ -1604,7 +1617,8 @@ function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onT
       <div className="as-card-meta">
         <b title={asset.filename}>{asset.filename}</b>
         <span>
-          {asset.width} × {asset.height} · {formatSize(asset.size)}
+          {isImage ? `${asset.width} × ${asset.height} · ` : `${docLabel} · `}
+          {formatSize(asset.size)}
         </span>
         {asset.tags.length > 0 && (
           <div className="as-card-tags">
