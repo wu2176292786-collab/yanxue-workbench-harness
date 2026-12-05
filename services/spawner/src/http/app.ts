@@ -39,6 +39,7 @@ import type { PlatformService } from "../platform/service.ts";
 import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
 import { inspectPluginTarball } from "../platform/plugin-package.ts";
 import type { CreditsService, PricingUpdateInput } from "../credits/service.ts";
+import { BudgetError, type CreditBudgetService } from "../credits/budget.ts";
 import {
   adminFlash,
   renderAccountDeletedPage,
@@ -88,6 +89,7 @@ export interface AppDeps {
   platform?: PlatformService | null;
   /** 薄积分层 v1：钱包/流水/兑换码/定价；可不注入（认证单测）。 */
   credits?: CreditsService | null;
+  budget?: CreditBudgetService | null;
   /**
    * TASK-4.3：日志出口。默认 stdout，写入前统一脱敏——请求路径、错误消息、
    * 代理与实例日志里的密钥 / Cookie / 手机号 / 身份证号不会落原文。
@@ -114,6 +116,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const admin = deps.admin ?? null;
   const platform = deps.platform ?? null;
   const credits = deps.credits ?? null;
+  const budget = deps.budget ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
   const routes = new Map<string, Handler>();
@@ -220,6 +223,16 @@ export function createApp(deps: AppDeps): SpawnerApp {
       throw new AppError("service_unavailable", { message: "积分功能尚未启用，请检查部署配置。" });
     }
     return credits;
+  }
+
+  function requireBudget(): CreditBudgetService {
+    if (!budget) throw new AppError("service_unavailable", { message: "预算控制尚未启用。" });
+    return budget;
+  }
+
+  function checkBudgetToken(req: IncomingMessage): void {
+    const expected = process.env.YX_BUDGET_TOKEN;
+    if (!expected || req.headers["x-yx-budget-token"] !== expected) throw new AppError("forbidden");
   }
 
   /** 从 admin 表单解析定价更新（字段名由 admin-pages 生成）。 */
@@ -406,7 +419,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
       );
       redirect(res, "/", withCookie(session.user, session.token, config.sessionTtlSeconds));
     } catch (error) {
-      const appError = isAppError(error) ? error : new AppError("internal_error");
+      const appError = isAppError(error) ? error : error instanceof BudgetError
+        ? new AppError(error.code === "insufficient_credits" ? "budget_insufficient" : "reservation_not_found")
+        : new AppError("internal_error");
       redirect(res, `/login?error=${encodeURIComponent(appError.code)}`);
     }
   });
@@ -502,6 +517,20 @@ export function createApp(deps: AppDeps): SpawnerApp {
     const user = await requireUser(req);
     const summary = await requireCredits().summary(user.userId);
     sendJson(res, 200, { summary });
+  });
+
+  route("POST", "/internal/credits/reserve", async (req, res) => {
+    checkBudgetToken(req); const body = await readJson(req, config.bodyLimitBytes);
+    const result = await requireBudget().reserve({ userId: String(body.userId ?? ""), tenantId: String(body.tenantId ?? ""), amountCredits: Number(body.amountCredits), idempotencyKey: String(body.idempotencyKey ?? "") });
+    sendJson(res, 201, result);
+  });
+  route("POST", "/internal/credits/settle", async (req, res) => {
+    checkBudgetToken(req); const body = await readJson(req, config.bodyLimitBytes);
+    sendJson(res, 200, await requireBudget().settle(String(body.reservationId ?? ""), Number(body.actualCredits)));
+  });
+  route("POST", "/internal/credits/release", async (req, res) => {
+    checkBudgetToken(req); const body = await readJson(req, config.bodyLimitBytes);
+    sendJson(res, 200, await requireBudget().release(String(body.reservationId ?? "")));
   });
 
   route("GET", "/api/credits/transactions", async (req, res) => {

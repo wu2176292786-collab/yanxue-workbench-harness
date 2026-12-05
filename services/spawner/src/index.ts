@@ -30,6 +30,7 @@ import { GatewayUsageStatsReader, MockUsageStatsReader, type UsageStatsReader } 
 import { Pool } from "pg";
 import { RedisClient } from "../../image-quota/src/redis.ts";
 import { CreditsService } from "./credits/service.ts";
+import { CreditBudgetService } from "./credits/budget.ts";
 import { CreditIngest } from "./credits/ingest.ts";
 import { CreditsScheduler } from "./credits/scheduler.ts";
 import { LitellmConfigPricingSync } from "./credits/litellm-config.ts";
@@ -133,6 +134,7 @@ async function main(): Promise<void> {
     pricingSync,
     logger: (line) => console.log(line),
   });
+  const budget = new CreditBudgetService(pool);
   // 实例子域的 /__yx/credits/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。
   const proxy = new InstanceProxy({ config, pool, auth, manager: instances, credits });
   let creditsLitellmPool: Pool | null = null;
@@ -172,7 +174,7 @@ async function main(): Promise<void> {
     // 不再依赖会随密钥轮换而丢失归属的 LiteLLM api_key。
     usageFromLedger: config.credits.enabled,
   });
-  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits });
+  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits, budget });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);

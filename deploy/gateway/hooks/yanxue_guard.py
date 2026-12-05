@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import uuid
+import asyncio
 from datetime import datetime, time as dtime, timedelta, timezone
 from typing import Optional
 
@@ -125,6 +126,28 @@ RETRYABLE = {
     "upstream_timeout": 5,
     "internal_error": 5,
 }
+
+def _budget_enabled() -> bool:
+    return bool(os.environ.get("YX_BUDGET_URL", "").strip() and os.environ.get("YX_BUDGET_TOKEN", "").strip())
+
+async def _budget_call(path: str, payload: dict) -> dict:
+    """Small stdlib client kept outside LiteLLM's accounting path. A reserve failure fails closed."""
+    import urllib.request
+    url = os.environ["YX_BUDGET_URL"].rstrip("/") + path
+    body = json.dumps(payload).encode("utf-8")
+    def request() -> dict:
+        req = urllib.request.Request(url, body, {"content-type": "application/json", "x-yx-budget-token": os.environ["YX_BUDGET_TOKEN"]}, method="POST")
+        with urllib.request.urlopen(req, timeout=3) as response:
+            return json.loads(response.read().decode("utf-8"))
+    return await asyncio.to_thread(request)
+
+def _budget_user(key: object) -> str:
+    if isinstance(key, dict):
+        for name in ("user_id", "user", "tenant_id"):
+            value = key.get(name)
+            if isinstance(value, str) and value:
+                return value
+    return ""
 
 
 def _csv_env(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
@@ -285,6 +308,21 @@ class YanxueGuard(CustomLogger):
         if not isinstance(model, str) or not model:
             return data
 
+        # LiteLLM invokes this hook for every router attempt, including fallback
+        # attempts. Each attempt gets its own idempotent reservation.
+        if _budget_enabled():
+            user_id = _budget_user(user_api_key_dict)
+            if not user_id:
+                return _proxy_error(401, "invalid_api_key", data)
+            request_id = _request_id(data)
+            estimate = float(os.environ.get("YX_BUDGET_RESERVE_CREDITS", "50"))
+            try:
+                reservation = await _budget_call("/internal/credits/reserve", {"userId": user_id, "tenantId": user_id, "amountCredits": estimate, "idempotencyKey": f"gateway:{request_id}:{model}"})
+                data["yx_budget_reservation_id"] = reservation.get("id")
+            except Exception as exc:
+                logger.warning("budget reserve rejected request_id=%s kind=%s", request_id, type(exc).__name__)
+                return _proxy_error(409, "budget_exhausted", data)
+
         text_models, image_models = _model_lists()
         if "image" in str(call_type):
             allowed_base = image_models
@@ -311,30 +349,30 @@ class YanxueGuard(CustomLogger):
 
         return data
 
-    async def async_post_call_failure_hook(
-        self,
-        request_data: dict,
-        original_exception: Exception,
-        user_api_key_dict,
-        traceback_str: Optional[str] = None,
-    ) -> Optional[ProxyException]:
+    async def async_post_call_success_hook(self, data, user_api_key_dict, response, **kwargs):
+        reservation_id = data.get("yx_budget_reservation_id") if isinstance(data, dict) else None
+        if _budget_enabled() and isinstance(reservation_id, str):
+            usage = getattr(response, "usage", None) or (response.get("usage") if isinstance(response, dict) else {}) or {}
+            prompt = usage.get("prompt_tokens", usage.get("input_tokens", 0)) if isinstance(usage, dict) else 0
+            completion = usage.get("completion_tokens", usage.get("output_tokens", 0)) if isinstance(usage, dict) else 0
+            # Gateway pricing can be replaced by the authoritative model price
+            # later. This value is deliberately configurable for mock tests.
+            actual = (float(prompt) + float(completion)) / 1_000_000 * float(os.environ.get("YX_BUDGET_CREDITS_PER_MTOK", "50"))
+            try:
+                await _budget_call("/internal/credits/settle", {"reservationId": reservation_id, "actualCredits": actual})
+            except Exception as exc:
+                logger.error("budget settle failed reservation_id=%s kind=%s", reservation_id, type(exc).__name__)
+
+    async def async_post_call_failure_hook(self, request_data, original_exception, user_api_key_dict, traceback_str=None):
+        reservation_id = request_data.get("yx_budget_reservation_id") if isinstance(request_data, dict) else None
+        if _budget_enabled() and isinstance(reservation_id, str):
+            try:
+                await _budget_call("/internal/credits/release", {"reservationId": reservation_id})
+            except Exception as exc:
+                logger.error("budget release failed reservation_id=%s kind=%s", reservation_id, type(exc).__name__)
         status, code = classify_exception(original_exception)
-        # 可观测性（P1-3）：原始异常类型与报错文本只进日志，不返回给用户。
-        # 用户侧仍是 `[YX:<code>] 人话`；日志里保留完整错误码，便于 grep 与客服
-        # 按 request_id 定位。报错文本截断，避免日志被超长上游响应撑爆。
         request_id = _request_id(request_data)
-        raw_message = str(getattr(original_exception, "message", "") or original_exception)
-        logger.warning(
-            "gateway_upstream_error request_id=%s yx_code=%s http_status=%s "
-            "original_type=%s original_message=%s",
-            request_id,
-            code,
-            status,
-            type(original_exception).__name__,
-            raw_message[:500].replace("\n", " "),
-        )
-        # Never pass upstream text through verbatim: it can contain the real
-        # upstream key alias or provider internals (contract §1 hard rule 3).
+        logger.warning("gateway_upstream_error request_id=%s yx_code=%s http_status=%s original_type=%s original_message=%s", request_id, code, status, type(original_exception).__name__, str(getattr(original_exception, "message", "") or original_exception)[:500].replace("\n", " "))
         return _proxy_error(status, code, request_data)
 
     async def async_post_call_response_headers_hook(
