@@ -10,7 +10,7 @@
 |---|---|
 | 配置合并 | ✅ persona / time-context / tool-skill / tool-web / compaction 与定稿逐字段一致（prefix 逐字节相同） |
 | 未误删 | ✅ study 插件注册、预设元信息、默认预设、品牌/侧栏禁用项结构比对 IDENTICAL |
-| YAML 语法 | ✅ `yaml` 库解析通过，127 行替换（+119 / −8） |
+| YAML 语法 | ✅ `yaml` 库解析通过，改动 127 行（+119 / −8） |
 | 本地提交 | ✅ `d07069a`（分支 `task/cloud-wave2`） |
 | 同步服务器 | ✅ `cordis.patch.yml` md5 本地 = 服务器 = 镜像内 = `05b7abe56ea5317c3c59d9f3961bc36d` |
 | 实例镜像 | ✅ `yx-harness:persona-20261205`（`sha256:5fc9b9834608…`，1.9GB），基于线上 credits 代码 + 本次配置 |
@@ -85,7 +85,7 @@ cd /root/yx-workbench-cloud
 docker build -f deploy/images/harness/Dockerfile -t yx-harness:persona-20261205 .
 ```
 
-- 构建日志 `/tmp/build-harness-persona.log`（1124 步），结束
+- 构建日志 `/tmp/build-harness-persona.log`（1124 行），结束
   `naming to docker.io/library/yx-harness:persona-20261205 done`。
 - 镜像 `sha256:5fc9b9834608921bf5f0f372f2b617e0b3a32310c8ca47477798f932be6d4cd9`，
   created `2026-12-05T23:48:09+08:00`，1.9GB；内容 = 线上 credits-20261205 代码 +
