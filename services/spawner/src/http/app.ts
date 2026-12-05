@@ -1080,6 +1080,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
     path: string,
   ): Promise<boolean> {
     if (!path.startsWith("/internal/")) return false;
+    // /internal/credits/*（预算 reserve/settle/release）走主路由表，
+    // 由 x-yx-budget-token 独立鉴权——与平台分发令牌是两套语义，此处放行。
+    if (path.startsWith("/internal/credits/")) return false;
     if (!distributionAuthorized(req)) {
       sendJson(res, 404, errorBody(new AppError("not_found")));
       return true;
