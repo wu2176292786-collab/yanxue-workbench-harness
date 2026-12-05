@@ -2,6 +2,14 @@
 
 用户的 **dsh（DeepSeek Harness）Agent 工作台**（3180 端口），是后续所有开发的主战场。兄弟项目 `../主体/`（5178 研学实践宝）已停止开发，进入维护态。
 
+## ⚠️ 重大发现（2025-12-03）：腾讯云部署
+
+研学Agent工作台**已部署在腾讯云 root@211.159.186.39**（用户确认：ssh 免密直连）：
+- docker 容器 `yx-inst-inst_*` 多个实例暴露 3180/tcp（dsh harness）
+- `~/dsh-superagent-prototype/` 含 cordis 配置+DNT研学经营报告
+- 机上有 cloudflared——本地 3180 可能是 cloudflare tunnel 到云服务器的映射，本地 harness-poc 是开发副本
+- 下会话必查：本地 3180 与云端实例的关系（tunnel? 双活?）、docker compose 位置、云端是否也有 GPU/超分项目
+
 ## 关键事实
 
 - 研学领域知识的单一事实源**暂时**在 `../主体/server/agent-knowledge/`（`plugins/study-manual` 运行时直读，见 src/index.ts 的 KNOWLEDGE_DIR）——**待办：迁入本仓库**
@@ -10,6 +18,12 @@
 - 完整项目状态与待办队列：`../主体/AGENT-V2.md`（战略转向记录在最顶部）
 
 ## 待办（按优先级）
+
+-2. **用 obscura 排查图片上传链**（用户需求 2025-12-03）：调查生成的图片是否上传到云服务器（腾讯云 211.159.186.39）、是否进入了模板仓库的「官方模板」。要查清：①生成图的存储路径（本地?云端?对象存储?）；②模板中心的官方模板图片来源和同步机制；③云端 docker 实例里的存储卷映射。工具：obscura（用户指定）
+
+-1. **大图超分能力（条幅/易拉宝场景，用户需求 2025-12-03）**：生成图原生分辨率（gpt-image 约 1024-2048px）不够印刷级大尺寸（易拉宝 80×200cm@150dpi≈4700×11800px，条幅更长）。需要超分管线达到 8K+。⚠️用户明确：在云服务器上跑，不在本地 Mac；用户怀疑云服务器上已下载过开源超分项目（2025-12-03 已核实：ssh config 里 `vps`=67.216.194.47 可连但机器空且无 GPU；107.149.65.89:63352 可连但是代理服务器（wireguard/xui），也没有超分项目和 GPU；known_hosts 其余 IP（211.159/43.139/207.57）root 默认端口均拒。结论：已核实腾讯云 root@211.159.186.39 可连（用户确认的腾讯云服务器，机器上有大量项目：CowAgent/hermes-agent/metabot/dsh-superagent-prototype 等），但 home 顶层无 Real-ESRGAN/超分类项目、无 GPU 痕迹（nvidia-smi 无响应）——项目可能在子目录深处或其他用户目录。下会话深入排查：`ssh root@211.159.186.39` 后 `find / -maxdepth 4 -iname "*esrgan*" -o -iname "*swinir*" 2>/dev/null` 全盘扫一遍，并 `ls /home/` 看其他用户。若无果则走新购 GPU 实例或云 API 路线。开场先与用户确认：是否有其他服务器/或需要新购 GPU 云主机（Real-ESRGAN 必须 GPU 才实用，CPU 单张 8K 要数分钟））。方案调研要点：①Real-ESRGAN 本地开源免费（4x 放大，可多次串联，macOS 可跑，是首选基线）；②商用 API（Magnific/Clarity 类，效果好但按张计费——费用红线需审批）；③可分块放大避免显存/内存爆掉；④印刷场景注意：文字类物料超分会糊，最好矢量重排文字层。参考代码：主体/server/src/upscale/（已废弃但有 engine/resize/png 模块可参考）。落点：做成 harness 插件或接入 study-material-design 流程
+
+0. **侧栏积分余额显示**（用户最新需求 2025-12-03）：在产品侧栏底部「插件（基于Harness）已安装插件」卡片下方显示积分余额。需先调研：①余额数据源——image-gen 走 creative.tokenfree.dev（openai-compat），查该平台有无余额 API，或 harness/dsh 是否有统一积分体系；②侧栏 UI 在哪个插件/客户端渲染（dsh-client-ui-sidebar 或 study 系插件）；③余额不足时的提示态。参考截图：侧栏含 工作台/研学Agent/研学项目/模板中心/素材中心/团队协作/企业空间/设置
 
 1. **知识对齐+手册质量门**——详见 `../主体/AGENT-V2.md` 待办段（五维度质量门 + 12模块vs十章分工 + 排版欠账）
 2. **知识文件迁入本仓库**——迁移后改 study-manual 的 KNOWLEDGE_DIR

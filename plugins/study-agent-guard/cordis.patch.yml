@@ -1,0 +1,9 @@
+- insert:
+    - id: dsh-study-agent-guard
+      name: dsh-study-agent-guard
+      config:
+        maxToolCalls: 80
+        maxFailures: 5
+        repeatThreshold: 3
+        taskTimeoutMs: 900000
+        paidTools: [dsh-image-gen, image_generate, study_generate_manual]

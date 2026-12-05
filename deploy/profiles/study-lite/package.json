@@ -5,6 +5,7 @@
     "dsh-image-gen": "0.12.5",
     "dsh-study-agui-bridge": "link:../../../plugins/study-agui-bridge",
     "dsh-study-execution-canvas": "link:../../../plugins/study-execution-canvas",
+    "dsh-study-agent-guard": "link:../../../plugins/study-agent-guard",
     "dsh-study-manual": "link:../../../plugins/study-manual",
     "dsh-study-material-design": "link:../../../plugins/study-material-design"
   },
@@ -17,7 +18,8 @@
         "dsh-study-agui-bridge",
         "dsh-study-manual",
         "dsh-image-gen",
-        "dsh-study-execution-canvas"
+        "dsh-study-execution-canvas",
+        "dsh-study-agent-guard"
       ]
     }
   }
