@@ -1,5 +1,67 @@
 # DEPLOY-PLAN 续作指南（2026-12-05 更新）
 
+## 实例浏览器调研上线（2026-12-05 已部署）
+
+实例里的 Agent 现在能打开 JS 渲染页（`yx_web_fetch` 自动降级），实例仍零
+外网、零上游密钥。设计与选型见 **`docs/deploy/web-browser-proxy.md`**。
+
+### 本次上线内容
+
+- 新增 `services/browser/`：内网 Chromium 156 + `puppeteer-core`，令牌鉴权、
+  并发 2/排队 4、单页 30 秒、每请求独立实例、JSONL 审计。
+- 新增 `services/web-proxy/src/egress-proxy.ts`：浏览器专用 CONNECT 代理
+  `:8098`（Basic 认证、DNS 后 SSRF、端口白名单、域名级审计）。
+- `services/shared/ssrf.ts`：从 web-proxy 抽出，web-proxy 与浏览器共用。
+- web-proxy `POST /v1/tools/fetch` 增加 `engine`（auto/http/browser）；
+  新增 `POST /v1/tools/browse`；内容薄/抓取失败自动降级浏览器。
+- compose 增加 `browser` 服务（tenant-net `172.32.40.13:8097`，不接
+  egress-net，1.5 GB 限额、cap_drop ALL、no-new-privileges、tmpfs /tmp）。
+- nftables 增加浏览器规则：浏览器↔web-proxy、实例→浏览器 8097 放行，
+  浏览器→其余 tenant 流量拒绝。
+- `deploy.sh` 生成 `YX_BROWSER_TOKEN` / `YX_BROWSER_PROXY_TOKEN`，构建
+  `yx-browser:20261205`。
+
+### 实测证据（2026-12-05 07:01 UTC）
+
+- 实例 `inst_b961d4c16377c8d7`（`172.32.40.4`）内真实 Agent：
+  `yx_web_fetch("https://todomvc.com/examples/react/dist/")` → 200，
+  审计 `engine=browser, fallback=true, bytes=657`；Agent 正确读出
+  “Double-click to edit a todo”“Created by the TodoMVC Team”。
+- 内存：空闲 53.3 MiB；单页峰值 257.3 MiB；2 并发峰值 453.7 MiB；
+  结束后 57.75 MiB（限额 1.5 GiB）。
+- 安全：实例/浏览器直连公网与元数据均不可达；浏览器→网关/研学/其他实例
+  超时；CONNECT 无认证 407、私网 403、非白名单端口 403；
+  `verify-tenant-egress.sh` 全 PASS。
+- 证据目录：`docs/deploy/evidence-browser-20261205/`。
+
+### 两个必须记住的坑（都已修）
+
+1. **headless Chromium 不支持代理认证**：`page.authenticate` 会报
+   `ERR_PROXY_AUTH_UNSUPPORTED`；`--proxy-server` 里带用户名密码会报
+   `ERR_NO_SUPPORTED_PROXIES`。现在用容器内 `127.0.0.1` 本地转发器补
+   `Proxy-Authorization`（`services/browser/src/local-proxy.ts`）。
+2. **Chromium 子进程不随 close 退出**：多次请求会累积 crashpad/zygote，
+   占 pids。现在按每请求唯一的 `--user-data-dir` 清理残留进程；实测一次
+   请求后 `/proc` 进程数约 9。
+
+### 回滚
+
+- 只停浏览器：`docker compose ... stop browser`；auto 退回纯 DeepSeek
+  Fetch，`engine:"browser"` 返回 503。
+- 关自动降级：`YX_BROWSER_ENABLED=0` 后重启 web-proxy。
+- nftables：重新执行 `apply-tenant-egress.sh`（带 `--browser`；容器已删时
+  先恢复旧模板/脚本）。
+- 镜像：删 `yx-browser:20261205`；web-proxy 上一版
+  `yx-web-proxy:search-20261205` 不含浏览器逻辑，需同时回滚代码。
+
+### 清理与断线标注
+
+- 测试用户 `brw1205x` / 实例 `inst_b961d4c16377c8d7` 已在取证后自助删除，
+  容器已不在 `docker ps -a` 中。
+- 验证期间 SSH 到云主机出现数次 `Connection reset by peer` / `kex_exchange`
+  断线，重连后继续；未执行中的变更、未丢失数据。部署与取证命令均已重跑
+  确认。
+
 ## 实例联网搜索/抓取上线（2026-12-05 已部署）
 
 实例里现在可以真实搜索和抓取网页，实例本身仍然零外网、零上游密钥。做法是

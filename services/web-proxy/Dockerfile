@@ -3,6 +3,7 @@
 FROM node:24-slim
 
 WORKDIR /app
+COPY shared ./shared
 COPY web-proxy ./web-proxy
 
 RUN mkdir -p /var/log/yx-web-proxy && chown -R node:node /var/log/yx-web-proxy

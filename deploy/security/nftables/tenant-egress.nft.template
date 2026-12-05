@@ -31,6 +31,7 @@ define SPAWNER_IP = __SPAWNER_IP__
 define GATEWAY_IP = __GATEWAY_IP__
 define STUDY_IP = __STUDY_IP__
 define SEARCH_IP = __SEARCH_IP__
+define BROWSER_IP = __BROWSER_IP__
 
 table bridge yx_tenant {
   chain forward {
@@ -44,6 +45,19 @@ table bridge yx_tenant {
 
     # 云元数据 / 链路本地地址：显式拒绝（即使未来白名单被放宽也不放开）。
     ether type ip ip daddr 169.254.0.0/16 drop
+
+    # 浏览器容器（Chromium，2026-12-05）：它没有默认路由，页面流量只能经
+    # web-proxy 的 8098 CONNECT 代理出网。这里把它的二层流量收窄为：
+    #   - 浏览器 ↔ web-proxy：放行（调用 /browse 与 CONNECT 代理）；
+    #   - 实例 → 浏览器 8097：放行（令牌保护；正常路径仍走 web-proxy）；
+    #   - 浏览器 → 实例 8097 回包：放行；
+    #   - 其余浏览器发起的流量（网关/研学/其他实例）一律拒绝，
+    #     防止页面 JS 把浏览器当成内网跳板。
+    ether type ip ip saddr $BROWSER_IP ip daddr $SEARCH_IP accept
+    ether type ip ip saddr $SEARCH_IP ip daddr $BROWSER_IP accept
+    ether type ip ip daddr $BROWSER_IP tcp dport 8097 accept
+    ether type ip ip saddr $BROWSER_IP tcp sport 8097 accept
+    ether type ip ip saddr $BROWSER_IP drop
 
     # 共享服务：网关、研学后端与内网 web 代理双向放行（实例访问它们、它们回包）。
     ether type ip ip saddr $GATEWAY_IP accept

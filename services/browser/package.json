@@ -1,0 +1,23 @@
+{
+  "name": "@yanxue/browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Headless Chromium browse service for tenant Harness instances. No direct egress: all page traffic goes through the web-proxy CONNECT proxy.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "start": "node src/main.ts",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "puppeteer-core": "^24.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}

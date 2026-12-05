@@ -14,10 +14,15 @@
     │  Bearer <平台统一令牌>
     ▼
 yx-cloud-web-proxy-1   172.32.40.12:8099   （tenant-net + egress-net）
-    │  Bearer <DEEPSEEK_API_KEY>（只在容器 env，来自 /etc/yx/）
-    ▼
-DeepSeek Search / Fetch API  https://api.deepseek.com/v1/tools/*
+    ├─ 搜索/轻量抓取：Bearer <DEEPSEEK_API_KEY>（只在容器 env，来自 /etc/yx/）
+    │    ▼
+    │  DeepSeek Search / Fetch API  https://api.deepseek.com/v1/tools/*
+    └─ JS 页面兜底：POST /browse → yx-cloud-browser-1:8097（内网 Chromium）
+         浏览器无默认路由，页面流量经 web-proxy:8098 CONNECT 代理出网
 ```
+
+JS 渲染页的兜底、浏览器服务的选型/内存/安全见
+**`docs/deploy/web-browser-proxy.md`**。
 
 - 实例侧：`YX_WEB_PROXY_BASE` + `YX_WEB_PROXY_TOKEN` 由 Spawner 注入；
   令牌与平台模型/插件分发令牌同一个值（`YX_PLATFORM_CONFIG_TOKEN`），
@@ -35,7 +40,12 @@ DeepSeek Search / Fetch API  https://api.deepseek.com/v1/tools/*
 | 操作 | 方法/路径 | 请求体 | 响应 |
 |---|---|---|---|
 | 搜索 | `POST /v1/tools/search` | `{query, count, need_content:false, ori_question?}` | `{results:[{url,title,snippet,summary?,date}]}` |
-| 抓取 | `POST /v1/tools/fetch` | `{url}` | `{content}` |
+| 抓取 | `POST /v1/tools/fetch` | `{url, engine?: "auto"\|"http"\|"browser"}` | `{content, engine?, fallback?, title?, finalUrl?}` |
+| 强制浏览器 | `POST /v1/tools/browse` | `{url, timeoutMs?}` | `{content, title, finalUrl, engine:"browser"}` |
+
+抓取的 `engine` 默认 `auto`：先走 DeepSeek Fetch；正文少于 300 字符或命中
+JS 壳特征时自动改走浏览器，并在响应/审计里标 `engine:"browser"`、
+`fallback:true`。实例插件当前只传 `{url}`，所以 Agent 无需改工具参数。
 
 另外实现了 `POST /v1/messages`（Anthropic Messages + 原生
 `web_search_20250305` server tool），与 `web-search-deepseek` 插件的
@@ -65,6 +75,19 @@ LiteLLM 把 `web_search` / `web_fetch` 视为 **hosted web tools**；当请求�
 模型路由上被认为没有凭据，`tool-web` 随后把两个工具从模型请求里撤下
 （表现为“会话里根本没有联网搜索”）。profile 已改用新字段名。
 
+## 2.2 与浏览器的分工
+
+| 场景 | 走哪条 | 说明 |
+|---|---|---|
+| 搜索关键词 | `/v1/tools/search` → DeepSeek Search | 不经过浏览器 |
+| 普通静态页/正文 | `/v1/tools/fetch` auto → DeepSeek Fetch | 快、便宜（约 ¥0.008/次） |
+| JS 渲染页/薄内容 | 同一接口，自动降级到 Chromium | Agent 无感；审计 `engine=browser` |
+| 明确知道是 JS 页 | `/v1/tools/fetch` 传 `engine:"browser"` 或 `/v1/tools/browse` | 跳过轻量抓取 |
+| 登录态/反爬站点 | 仍可能失败 | 浏览器不带 cookie/账号 |
+
+原则：能轻量抓就不开浏览器；浏览器是重页面兜底，不承担搜索。浏览器自身
+不产生上游 API 费用，但占内存/CPU；DeepSeek Fetch 反之。
+
 ## 3. 认证与审计
 
 - 认证：`Authorization: Bearer <token>` 或 `x-api-key: <token>`，
@@ -72,14 +95,16 @@ LiteLLM 把 `web_search` / `web_fetch` 视为 **hosted web tools**；当请求�
   返回 503，`/healthz` 除外。
 - 审计：stdout + `/var/log/yx-web-proxy/audit.jsonl`（named volume），
   每行字段：`ts / client(来源 IP) / op / query 或 url / count / status /
-  ms / upstreamStatus / errorCode`。**不记录响应正文、请求头、令牌**；
+  ms / upstreamStatus / errorCode`；抓取另有
+  `engine(deepseek|browser) / fallback / bytes / title / finalUrl`。
+  **不记录响应正文、请求头、令牌**；
   搜索词截 512 字符、URL 截 2048 字符。
 - 实例身份：代理只看到 tenant-net 来源 IP；需要定位到具体实例时，用
   Spawner 数据库里 `instances.container_ip` 反查。
 
 ## 4. SSRF / 滥用防护
 
-抓取目标在转发上游前做一遍检查（`services/web-proxy/src/ssrf.ts`）：
+抓取目标在转发上游前做一遍检查（`services/shared/ssrf.ts`）：
 
 - 只允许 `http` / `https`，URL ≤ 2048，禁止 URL 内嵌账号密码；
 - 拒绝 `localhost`、`*.localhost`、`*.local`、`*.internal`、

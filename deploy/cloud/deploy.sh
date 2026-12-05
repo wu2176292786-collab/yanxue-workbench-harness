@@ -145,6 +145,19 @@ else
   chmod 0600 .env
   echo "  已生成分发令牌并追加到 deploy/cloud/.env（不进 git/日志）"
 fi
+# 浏览器服务令牌（2026-12-05）：
+#   YX_BROWSER_TOKEN        web-proxy → yx-browser 的调用令牌
+#   YX_BROWSER_PROXY_TOKEN  浏览器 Chromium → web-proxy:8098 的 CONNECT 认证
+# 两者都不进实例；实例只拿平台统一令牌。
+for token_name in YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN; do
+  if grep -q "^${token_name}=" .env; then
+    echo "  ${token_name} 已存在，跳过"
+  else
+    printf '\n%s=%s\n' "$token_name" "$(openssl rand -hex 32)" >> .env
+    chmod 0600 .env
+    echo "  已生成 ${token_name} 并追加到 deploy/cloud/.env（不进 git/日志）"
+  fi
+done
 
 # ── 1.5 自签通配证书（内测形态；生产换 DNS-01 真证书，见 README）────────────
 step "1.5/8 自签通配证书 *.anxinban.art"
@@ -185,8 +198,19 @@ if [ "${BUILD_HARNESS:-0}" = "1" ]; then
     || fail "实例镜像构建失败"
 fi
 
+# ── 3.1 浏览器镜像（Chromium；首次构建约 5–10 分钟）──────────────────────
+BROWSER_IMAGE="yx-browser:20261205"
+step "3.1/8 浏览器镜像 $BROWSER_IMAGE"
+if docker image inspect "$BROWSER_IMAGE" >/dev/null 2>&1 && [ "${BUILD_BROWSER:-0}" != "1" ]; then
+  echo "  已存在，跳过构建（强制重建：BUILD_BROWSER=1 ./deploy.sh）"
+else
+  echo "  构建中（Debian Chromium + puppeteer-core）…"
+  docker build -f "$REPO_ROOT/services/browser/Dockerfile" -t "$BROWSER_IMAGE" "$REPO_ROOT/services" \
+    || fail "浏览器镜像构建失败"
+fi
+
 # ── 4. 构建服务镜像并起栈 ────────────────────────────────────────────────
-step "4/7 构建并启动 compose 栈"
+step "4/8 构建并启动 compose 栈"
 # spawner 镜像需要宿主机 docker CLI 二进制（客户端版本与 daemon 一致；
 # download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
 cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
@@ -219,10 +243,10 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs yx-cloud-litellm-1）"
   sleep 2
 done
-$COMPOSE up -d gateway-front study-backend web-proxy spawner caddy
+$COMPOSE up -d gateway-front study-backend browser web-proxy spawner caddy
 
 # ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
-step "5/7 Spawner 数据库迁移"
+step "5/8 Spawner 数据库迁移"
 # 用 compose run 起一次性容器执行：完整 environment（含必填的
 # YX_PUBLIC_BASE_URL/YX_GATEWAY_MODE/YX_INSTANCE_NETWORK/平台分发令牌）天然就位，
 # 也不依赖「spawner 已成功启动」——新代码可能依赖新表，启动时会直接退出。
@@ -234,16 +258,17 @@ $COMPOSE run --rm --no-deps -T spawner node_modules/.bin/tsx src/migrate-cli.ts 
 $COMPOSE up -d spawner || fail "spawner 启动失败"
 
 # ── 6. nftables 出站白名单 ────────────────────────────────────────────────
-step "6/7 应用 nftables 租户隔离规则"
+step "6/8 应用 nftables 租户隔离规则"
 "$REPO_ROOT/deploy/security/scripts/apply-tenant-egress.sh" \
   --network yx-tenant-net \
   --spawner yx-cloud-spawner-1 \
   --gateway yx-cloud-gateway-front-1 \
   --study yx-cloud-study-backend-1 \
-  --search yx-cloud-web-proxy-1 || fail "nftables 应用失败"
+  --search yx-cloud-web-proxy-1 \
+  --browser yx-cloud-browser-1 || fail "nftables 应用失败"
 
 # ── 7. 状态汇报 ───────────────────────────────────────────────────────────
-step "7/7 状态"
+step "7/8 状态"
 docker ps --filter "name=yx-cloud" --format "  {{.Names}}\t{{.Status}}"
 echo
 echo "  入口:  $(grep -E '^YX_PUBLIC_BASE_URL=' .env | tail -1 | cut -d= -f2)"

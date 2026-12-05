@@ -16,6 +16,7 @@ NETWORK="tenant-net"
 GATEWAY="gateway"
 STUDY="study-backend"
 SEARCH=""
+BROWSER=""
 OTHER=""
 HOST_IP=""
 IMAGE="${IMAGE:-yx-harness:m1}"
@@ -27,6 +28,7 @@ while [ $# -gt 0 ]; do
     --gateway) GATEWAY="$2"; shift 2 ;;
     --study)   STUDY="$2";   shift 2 ;;
     --search)  SEARCH="$2";  shift 2 ;;
+    --browser) BROWSER="$2"; shift 2 ;;
     --other-instance) OTHER="$2"; shift 2 ;;
     --host-ip) HOST_IP="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
@@ -53,12 +55,18 @@ GATEWAY_IP="$(container_ip "$GATEWAY")"
 STUDY_IP="$(container_ip "$STUDY")"
 SEARCH_IP=""
 if [ -n "$SEARCH" ]; then SEARCH_IP="$(container_ip "$SEARCH")"; fi
+BROWSER_IP=""
+if [ -n "$BROWSER" ]; then BROWSER_IP="$(container_ip "$BROWSER")"; fi
 if [ -z "$GATEWAY_IP" ] || [ -z "$STUDY_IP" ]; then
   echo "无法解析 gateway/study 在 $NETWORK 上的 IP。" >&2
   exit 2
 fi
 if [ -n "$SEARCH" ] && [ -z "$SEARCH_IP" ]; then
   echo "无法解析 search($SEARCH) 在 $NETWORK 上的 IP。" >&2
+  exit 2
+fi
+if [ -n "$BROWSER" ] && [ -z "$BROWSER_IP" ]; then
+  echo "无法解析 browser($BROWSER) 在 $NETWORK 上的 IP。" >&2
   exit 2
 fi
 
@@ -68,6 +76,9 @@ targets+="{\"label\":\"gateway\",\"host\":\"$GATEWAY_IP\",\"port\":4000,\"expect
 targets+="{\"label\":\"study\",\"host\":\"$STUDY_IP\",\"port\":8896,\"expect\":true}"
 if [ -n "$SEARCH_IP" ]; then
   targets+=",{\"label\":\"web-proxy\",\"host\":\"$SEARCH_IP\",\"port\":8099,\"expect\":true}"
+fi
+if [ -n "$BROWSER_IP" ]; then
+  targets+=",{\"label\":\"browser\",\"host\":\"$BROWSER_IP\",\"port\":8097,\"expect\":true}"
 fi
 if [ -n "$OTHER" ]; then
   targets+=",{\"label\":\"other-instance\",\"host\":\"$OTHER\",\"port\":3180,\"expect\":false}"

@@ -164,6 +164,22 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 /**
+ * 只做地址形状与 IP 字面量检查，不做 DNS 解析。
+ *
+ * 用于没有默认路由、Docker 内嵌 DNS 不可用的容器（浏览器服务）：域名是否
+ * 解析到私网由真正出网的 CONNECT 代理在解析后判定，避免浏览器容器因为
+ * 无法解析域名而把正常请求全部失败关闭。
+ */
+export function assertSafeFetchShape(raw: string, maxLength: number): URL {
+  const url = shapeCheck(raw, maxLength);
+  const hostname = bareHostname(url);
+  if (isIP(hostname) && isPrivateAddress(hostname)) {
+    throw new BlockedUrlError("blocked_url", "该地址属于内网/保留地址");
+  }
+  return url;
+}
+
+/**
  * 校验一个抓取目标。域名会做 DNS 解析，任一解析结果为私网即拒绝。
  * @param raw 用户/插件传入的 URL
  * @param maxLength 最大 URL 长度
@@ -197,4 +213,44 @@ export async function assertSafeFetchUrl(
     }
   }
   return url;
+}
+
+/**
+ * 解析一个允许访问的主机，返回一个可连接的地址。
+ *
+ * CONNECT 代理需要在建立隧道前拿到目标 IP（先解析再连接，避免二次解析造成
+ * DNS 重绑定）。规则与 assertSafeFetchUrl 相同：保留主机名拒绝、任一解析
+ * 结果为私网即拒绝、解析失败按失败关闭。
+ */
+export async function resolveSafeHost(
+  hostname: string,
+  lookup: Lookup = defaultLookup,
+): Promise<{ address: string; family: number }> {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (!host) throw new BlockedUrlError("invalid_url", "地址缺少主机名");
+  const family = isIP(host);
+  if (family !== 0) {
+    if (isPrivateAddress(host)) {
+      throw new BlockedUrlError("blocked_url", "该地址属于内网/保留地址");
+    }
+    return { address: host, family };
+  }
+  if (BLOCKED_HOSTNAMES.has(host) || blockedSuffix(host)) {
+    throw new BlockedUrlError("blocked_url", "该地址属于本机/内网保留域名");
+  }
+
+  let records: Array<{ address: string; family: number }>;
+  try {
+    records = await withTimeout(lookup(host), 2_000, "域名解析");
+  } catch (error) {
+    if (error instanceof BlockedUrlError) throw error;
+    throw new BlockedUrlError("unresolvable_host", "域名无法解析");
+  }
+  if (records.length === 0) throw new BlockedUrlError("unresolvable_host", "域名无法解析");
+  for (const record of records) {
+    if (isPrivateAddress(record.address)) {
+      throw new BlockedUrlError("blocked_url", "该域名解析到内网/保留地址");
+    }
+  }
+  return records[0]!;
 }

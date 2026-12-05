@@ -1,0 +1,31 @@
+浏览器容器内存实测（云上，2026-12-05 UTC）
+容器：yx-cloud-browser-1，限额 1536 MiB，并发 2
+命令：docker stats --no-stream --format "{{.Name}} {{.MemUsage}} {{.CPUPerc}}" yx-cloud-browser-1
+
+== 空闲（服务已起，无请求）==
+yx-cloud-browser-1 53.3MiB / 1.5GiB 0.00%
+
+== 单个 JS 页面（https://quotes.toscrape.com/js/）==
+t1 238.8MiB / 1.5GiB
+t2 257.3MiB / 1.5GiB   ← 峰值
+t3 69.59MiB / 1.5GiB
+t4 69.56MiB / 1.5GiB
+t5 69.56MiB / 1.5GiB
+
+== 两个并发 JS 页面（同一 URL，两个 /browse）==
+t1 414.3MiB / 1.5GiB 201.97%
+t2 431.7MiB / 1.5GiB 18.57%
+t3 434.2MiB / 1.5GiB 18.74%
+t4 453.7MiB / 1.5GiB 39.87%   ← 峰值
+t5 57.69MiB / 1.5GiB 0.04%
+t6 57.69MiB / 1.5GiB 0.07%
+
+== 请求结束 5 秒后 ==
+57.75MiB / 1.5GiB 0.00%
+
+结论：
+- 空闲约 45–55 MiB（Node 服务，无 Chromium）。
+- 单页峰值约 257 MiB；2 并发峰值约 454 MiB；结束后回落到 58–70 MiB。
+- 容器限额 1536 MiB，2 并发时仍有约 1 GiB 余量；pids 峰值 < 50。
+- 每请求独立 Chromium，close 后按 --user-data-dir 标记清理残留子进程；
+  实测一次请求后 /proc 进程数从 43（修复前多次请求累积）降到 9。

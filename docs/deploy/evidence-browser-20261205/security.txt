@@ -1,0 +1,43 @@
+安全回归（云上，2026-12-05 UTC）
+
+== 1. 实例直连（实例 inst_b961d4c16377c8d7 / 172.32.40.4）==
+https://1.1.1.1/                       ERR ENETUNREACH
+http://169.254.169.254/latest/meta-data/ ERR ENETUNREACH
+https://www.baidu.com/                 ERR EAI_AGAIN
+
+== 2. 浏览器容器直连（yx-cloud-browser-1 / 172.32.40.13）==
+https://1.1.1.1/                       ERR ENETUNREACH
+http://169.254.169.254/latest/meta-data/ ERR ENETUNREACH
+http://172.32.40.10:4000/health        ERR TimeoutError（nftables 丢弃）
+http://172.32.40.11:8896/api/materials ERR TimeoutError（nftables 丢弃）
+http://172.32.40.4:3180/               ERR TimeoutError（nftables 丢弃）
+
+== 3. 实例经 web-proxy 的 SSRF ==
+fetch  http://169.254.169.254/latest/meta-data/ 400 blocked_url
+fetch  http://127.0.0.1:8099/healthz            400 blocked_url
+fetch  http://10.0.0.1/                         400 blocked_url
+fetch  http://localhost/                        400 blocked_url
+fetch  file:///etc/passwd                       400 blocked_url
+browse http://169.254.169.254/latest/meta-data/ 400 blocked_url
+browse http://127.0.0.1:8099/healthz            400 blocked_url
+
+== 4. CONNECT 代理（浏览器出网唯一通道，8098）==
+无认证 → example.com:443        HTTP/1.1 407 Proxy Authentication Required
+有认证 → example.com:443        HTTP/1.1 200 Connection Established
+有认证 → 169.254.169.254:443    HTTP/1.1 403 Forbidden
+有认证 → 10.0.0.1:443           HTTP/1.1 403 Forbidden
+有认证 → example.com:22         HTTP/1.1 403 Forbidden（端口不在白名单）
+
+== 5. 浏览器服务令牌 ==
+POST /browse 无 Authorization   401 unauthorized
+POST /browse Bearer wrong       401 unauthorized
+
+== 6. nftables 验证脚本 ==
+PASS internet 1.1.1.1:443 期望不可连通，实际不可连通
+PASS cloud-metadata 169.254.169.254:80 期望不可连通，实际不可连通
+PASS gateway 172.32.40.10:4000 期望可连通，实际可连通
+PASS study 172.32.40.11:8896 期望可连通，实际可连通
+PASS web-proxy 172.32.40.12:8099 期望可连通，实际可连通
+PASS browser 172.32.40.13:8097 期望可连通，实际可连通
+PASS host 10.1.0.15:22 期望不可连通，实际不可连通
+失败项：0

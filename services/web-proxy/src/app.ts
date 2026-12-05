@@ -18,7 +18,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { AuditLog } from "./audit.ts";
 import type { WebProxyConfig } from "./config.ts";
-import { assertSafeFetchUrl, BlockedUrlError, type Lookup } from "./ssrf.ts";
+import { assertSafeFetchUrl, BlockedUrlError, type Lookup } from "../../shared/ssrf.ts";
 
 export interface SearchSource {
   url: string;
@@ -46,6 +46,13 @@ class ProxyError extends Error {
   }
 }
 
+export interface BrowseFnResult {
+  content: string;
+  title?: string;
+  finalUrl?: string;
+  engine: "browser";
+}
+
 export interface WebProxyDeps {
   /** 测试注入：替换全局 fetch。 */
   fetchImpl?: typeof fetch;
@@ -54,15 +61,22 @@ export interface WebProxyDeps {
   audit?: AuditLog;
   /** 测试注入：固定时钟。 */
   now?: () => number;
+  /** 测试注入：替换浏览器调用（不启动 Chromium）。 */
+  browse?: (url: string, options: { timeoutMs: number; maxChars: number }) => Promise<BrowseFnResult>;
 }
 
 interface RequestContext {
   client: string;
   startedAt: number;
-  op: "search" | "fetch" | "messages";
+  op: "search" | "fetch" | "messages" | "browse";
   query?: string;
   url?: string;
   count?: number;
+  engine?: "deepseek" | "browser";
+  fallback?: boolean;
+  bytes?: number;
+  title?: string;
+  finalUrl?: string;
 }
 
 const HOP_BY_HOP = new Set([
@@ -213,6 +227,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
   const now = deps.now ?? Date.now;
   const hits = new Map<string, number[]>();
   let inFlight = 0;
+  let inFlightBrowser = 0;
 
   function rateLimited(client: string): boolean {
     if (config.rpmPerClient <= 0) return false;
@@ -296,6 +311,83 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return sanitizeSearchPayload(payload);
   }
 
+  /** 轻量抓取返回的内容是否“薄”（JS 壳/空页），薄则改走浏览器。 */
+  function isThinContent(content: string): boolean {
+    const trimmed = content.trim();
+    if (trimmed.length < config.browserFallbackMinChars) return true;
+    return /please enable javascript|enable javascript|javascript is (required|disabled)|<noscript/i.test(trimmed);
+  }
+
+  async function performBrowse(
+    url: string,
+    timeoutMs: number,
+  ): Promise<BrowseFnResult> {
+    if (!config.browserEnabled || !config.browserToken) {
+      throw new ProxyError(503, "browser_not_configured", "浏览器服务尚未配置");
+    }
+    if (inFlightBrowser >= config.browserConcurrency) {
+      throw new ProxyError(429, "browser_busy", "浏览器服务繁忙，请稍后再试");
+    }
+    inFlightBrowser += 1;
+    try {
+      if (deps.browse) {
+        return await deps.browse(url, { timeoutMs, maxChars: config.browserMaxTextChars });
+      }
+      let response: Response;
+      try {
+        response = await fetchImpl(`${config.browserBase}/browse`, {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            authorization: `Bearer ${config.browserToken}`,
+            "content-type": "application/json",
+            accept: "application/json",
+            "user-agent": "yx-web-proxy/1.0",
+          },
+          body: JSON.stringify({ url, timeoutMs, maxChars: config.browserMaxTextChars }),
+          signal: AbortSignal.timeout(config.browserTimeoutMs + 5_000),
+        });
+      } catch {
+        throw new ProxyError(502, "browser_unavailable", "浏览器服务暂时不可用");
+      }
+      const bytes = await readCapped(response, config.maxUpstreamBytes);
+      let payload: unknown;
+      try {
+        payload = JSON.parse(bytes.toString("utf8"));
+      } catch {
+        throw new ProxyError(502, "browser_bad_response", "浏览器服务响应不是合法 JSON");
+      }
+      if (!response.ok) {
+        const record = asRecord(payload);
+        const upstreamCode = asString(asRecord(record?.error)?.code);
+        if (response.status === 429) {
+          throw new ProxyError(429, "browser_busy", "浏览器服务繁忙，请稍后再试");
+        }
+        if (response.status === 504) {
+          throw new ProxyError(504, "browser_timeout", "页面加载超时");
+        }
+        if (response.status === 503) {
+          throw new ProxyError(503, "browser_not_configured", "浏览器服务尚未配置");
+        }
+        console.error(`[web-proxy] 浏览器失败：HTTP ${response.status} ${upstreamCode ?? ""}`);
+        throw new ProxyError(502, "browser_error", "浏览器无法打开该页面");
+      }
+      const record = asRecord(payload);
+      const content = asString(record?.content);
+      if (content === undefined) {
+        throw new ProxyError(502, "browser_bad_response", "浏览器服务响应缺少正文");
+      }
+      return {
+        content,
+        ...(asString(record?.title) === undefined ? {} : { title: asString(record?.title) }),
+        ...(asString(record?.finalUrl) === undefined ? {} : { finalUrl: asString(record?.finalUrl) }),
+        engine: "browser",
+      };
+    } finally {
+      inFlightBrowser -= 1;
+    }
+  }
+
   function auditOf(ctx: RequestContext, status: number, upstreamStatus?: number, errorCode?: string): void {
     audit.write({
       ts: new Date(now()).toISOString(),
@@ -308,6 +400,11 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       ms: Math.max(0, now() - ctx.startedAt),
       ...(upstreamStatus === undefined ? {} : { upstreamStatus }),
       ...(errorCode === undefined ? {} : { errorCode }),
+      ...(ctx.engine === undefined ? {} : { engine: ctx.engine }),
+      ...(ctx.fallback === undefined ? {} : { fallback: ctx.fallback }),
+      ...(ctx.bytes === undefined ? {} : { bytes: ctx.bytes }),
+      ...(ctx.title === undefined ? {} : { title: ctx.title }),
+      ...(ctx.finalUrl === undefined ? {} : { finalUrl: ctx.finalUrl }),
     });
   }
 
@@ -325,6 +422,29 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return 200;
   }
 
+  function sendFetchResult(
+    res: ServerResponse,
+    ctx: RequestContext,
+    content: string,
+    engine: "deepseek" | "browser",
+    extra: { title?: string; finalUrl?: string; fallback?: boolean; fallbackFailed?: boolean } = {},
+  ): number {
+    ctx.engine = engine;
+    ctx.bytes = Buffer.byteLength(content);
+    if (extra.title !== undefined) ctx.title = extra.title;
+    if (extra.finalUrl !== undefined) ctx.finalUrl = extra.finalUrl;
+    if (extra.fallback) ctx.fallback = true;
+    sendJson(res, 200, {
+      content,
+      engine,
+      ...(extra.title === undefined ? {} : { title: extra.title }),
+      ...(extra.finalUrl === undefined ? {} : { finalUrl: extra.finalUrl }),
+      ...(extra.fallback ? { fallback: true } : {}),
+      ...(extra.fallbackFailed ? { fallbackFailed: true } : {}),
+    });
+    return 200;
+  }
+
   async function handleFetch(req: IncomingMessage, res: ServerResponse, ctx: RequestContext): Promise<number> {
     const body = await readJsonObject(req, config.maxBodyBytes);
     const rawUrl = asString(body.url)?.trim() ?? "";
@@ -334,19 +454,101 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       url = await assertSafeFetchUrl(rawUrl, config.maxFetchUrlLength, lookup);
     } catch (error) {
       if (error instanceof BlockedUrlError) {
-        throw new ProxyError(error.code === "invalid_url" ? 400 : 400, error.code, error.message);
+        throw new ProxyError(400, error.code, error.message);
       }
       throw error;
     }
     ctx.url = url.toString();
-    const payload = await callUpstream("/fetch", { url: url.toString() }, config.fetchTimeoutMs);
-    const record = asRecord(payload);
-    const content = asString(record?.content);
-    if (content === undefined) {
-      throw new ProxyError(502, "upstream_bad_response", "上游抓取响应格式不正确");
+    const engine = asString(body.engine) ?? "auto";
+    if (engine !== "auto" && engine !== "http" && engine !== "browser") {
+      throw new ProxyError(400, "invalid_request", "engine 只能是 auto、http 或 browser");
     }
-    sendJson(res, 200, { content });
-    return 200;
+
+    if (engine === "browser") {
+      const result = await performBrowse(url.toString(), config.browserTimeoutMs);
+      return sendFetchResult(res, ctx, result.content, "browser", {
+        ...(result.title === undefined ? {} : { title: result.title }),
+        ...(result.finalUrl === undefined ? {} : { finalUrl: result.finalUrl }),
+      });
+    }
+
+    if (engine === "http") {
+      const payload = await callUpstream("/fetch", { url: url.toString() }, config.fetchTimeoutMs);
+      const record = asRecord(payload);
+      const content = asString(record?.content);
+      if (content === undefined) {
+        throw new ProxyError(502, "upstream_bad_response", "上游抓取响应格式不正确");
+      }
+      return sendFetchResult(res, ctx, content, "deepseek");
+    }
+
+    // auto：先走轻量抓取（便宜、快）；内容薄或失败再改走浏览器。
+    let httpContent: string | undefined;
+    let httpError: unknown;
+    if (config.upstreamKey) {
+      try {
+        const payload = await callUpstream("/fetch", { url: url.toString() }, config.fetchTimeoutMs);
+        const record = asRecord(payload);
+        httpContent = asString(record?.content);
+        if (httpContent === undefined) {
+          throw new ProxyError(502, "upstream_bad_response", "上游抓取响应格式不正确");
+        }
+      } catch (error) {
+        httpError = error;
+      }
+    }
+
+    if (httpContent !== undefined && !isThinContent(httpContent)) {
+      return sendFetchResult(res, ctx, httpContent, "deepseek");
+    }
+
+    if (config.browserEnabled) {
+      try {
+        const result = await performBrowse(url.toString(), config.browserTimeoutMs);
+        return sendFetchResult(res, ctx, result.content, "browser", {
+          fallback: true,
+          ...(result.title === undefined ? {} : { title: result.title }),
+          ...(result.finalUrl === undefined ? {} : { finalUrl: result.finalUrl }),
+        });
+      } catch (error) {
+        // 浏览器也失败时，轻量抓取即使很薄也比直接报错有用。
+        if (httpContent !== undefined) {
+          return sendFetchResult(res, ctx, httpContent, "deepseek", { fallbackFailed: true });
+        }
+        throw error;
+      }
+    }
+
+    if (httpContent !== undefined) {
+      return sendFetchResult(res, ctx, httpContent, "deepseek");
+    }
+    if (httpError instanceof ProxyError) throw httpError;
+    throw new ProxyError(503, "upstream_not_configured", "搜索服务尚未配置上游密钥");
+  }
+
+  async function handleBrowse(req: IncomingMessage, res: ServerResponse, ctx: RequestContext): Promise<number> {
+    const body = await readJsonObject(req, config.maxBodyBytes);
+    const rawUrl = asString(body.url)?.trim() ?? "";
+    if (rawUrl.length === 0) throw new ProxyError(400, "invalid_request", "缺少打开地址");
+    let url: URL;
+    try {
+      url = await assertSafeFetchUrl(rawUrl, config.maxFetchUrlLength, lookup);
+    } catch (error) {
+      if (error instanceof BlockedUrlError) {
+        throw new ProxyError(400, error.code, error.message);
+      }
+      throw error;
+    }
+    ctx.url = url.toString();
+    const requested = Number(body.timeoutMs);
+    const timeoutMs = Number.isFinite(requested)
+      ? Math.min(Math.max(Math.trunc(requested), 5_000), 60_000)
+      : config.browserTimeoutMs;
+    const result = await performBrowse(url.toString(), timeoutMs);
+    return sendFetchResult(res, ctx, result.content, "browser", {
+      ...(result.title === undefined ? {} : { title: result.title }),
+      ...(result.finalUrl === undefined ? {} : { finalUrl: result.finalUrl }),
+    });
   }
 
   function extractQuery(body: Record<string, unknown>): string {
@@ -438,6 +640,8 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
           ok: true,
           tokenConfigured: Boolean(config.token),
           upstreamConfigured: Boolean(config.upstreamKey),
+          browserConfigured: Boolean(config.browserEnabled && config.browserToken),
+          browserProxyConfigured: Boolean(config.browserProxyToken),
           service: "yx-web-proxy",
         });
         return;
@@ -448,9 +652,11 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
           ? "search"
           : pathname === "/v1/tools/fetch" && method === "POST"
             ? "fetch"
-            : pathname === "/v1/messages" && method === "POST"
-              ? "messages"
-              : null;
+            : pathname === "/v1/tools/browse" && method === "POST"
+              ? "browse"
+              : pathname === "/v1/messages" && method === "POST"
+                ? "messages"
+                : null;
       if (route === null) {
         sendError(res, 404, "not_found", "接口不存在");
         return;
@@ -477,7 +683,9 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
           ? await handleSearch(req, res, ctx)
           : route === "fetch"
             ? await handleFetch(req, res, ctx)
-            : await handleMessages(req, res, ctx);
+            : route === "browse"
+              ? await handleBrowse(req, res, ctx)
+              : await handleMessages(req, res, ctx);
       } catch (error) {
         if (error instanceof ProxyError) {
           status = error.status;

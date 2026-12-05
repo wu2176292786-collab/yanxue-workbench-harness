@@ -1,5 +1,5 @@
 /**
- * 审计日志：谁（来源 IP）在什么时候搜了什么词 / 抓了什么地址。
+ * 审计日志：谁（来源 IP）在什么时候搜了什么词 / 抓了什么地址 / 用哪个引擎。
  *
  * 不记录响应正文、请求头或令牌；搜索词与抓取 URL 是审计对象本身，
  * 分别截断到 512 / 2048 字符。同时写 stdout 与 JSONL 文件（可配置关闭文件）。
@@ -11,7 +11,7 @@ import { dirname } from "node:path";
 export interface AuditRecord {
   ts: string;
   client: string;
-  op: "search" | "fetch" | "messages";
+  op: "search" | "fetch" | "messages" | "browse" | "browser-proxy";
   query?: string;
   url?: string;
   count?: number;
@@ -19,6 +19,13 @@ export interface AuditRecord {
   ms: number;
   upstreamStatus?: number;
   errorCode?: string;
+  /** 实际使用的抓取引擎：deepseek（轻量）/ browser（Chromium）。 */
+  engine?: "deepseek" | "browser";
+  /** 自动降级时标记：轻量抓取内容不足，改走浏览器。 */
+  fallback?: boolean;
+  bytes?: number;
+  title?: string;
+  finalUrl?: string;
 }
 
 export class AuditLog {
@@ -40,6 +47,8 @@ export class AuditLog {
       ...record,
       query: record.query === undefined ? undefined : record.query.slice(0, 512),
       url: record.url === undefined ? undefined : record.url.slice(0, 2_048),
+      title: record.title === undefined ? undefined : record.title.slice(0, 200),
+      finalUrl: record.finalUrl === undefined ? undefined : record.finalUrl.slice(0, 2_048),
     };
     const line = JSON.stringify(safe);
     console.log(`[audit] ${line}`);

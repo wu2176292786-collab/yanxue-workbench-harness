@@ -201,12 +201,76 @@ services:
       YX_WEB_PROXY_AUDIT_PATH: /var/log/yx-web-proxy/audit.jsonl
       YX_WEB_PROXY_RPM: "120"
       YX_WEB_PROXY_CONCURRENCY: "16"
+      # 浏览器引擎（2026-12-05）：轻量抓取内容过薄时自动降级到 Chromium。
+      # 浏览器容器没有默认路由；它只经本服务的 8098 CONNECT 代理出网。
+      YX_BROWSER_ENABLED: "true"
+      YX_BROWSER_BASE: http://172.32.40.13:8097
+      YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
+      YX_BROWSER_PROXY_PORT: "8098"
+      YX_BROWSER_PROXY_USER: yx
+      YX_BROWSER_PROXY_TOKEN: ${YX_BROWSER_PROXY_TOKEN:?set in .env}
+      YX_BROWSER_CONCURRENCY: "2"
+      YX_BROWSER_TIMEOUT_MS: "30000"
+      YX_BROWSER_FALLBACK_MIN_CHARS: "300"
+      YX_BROWSER_MAX_TEXT_CHARS: "200000"
+      YX_BROWSER_ALLOWED_PORTS: "80,443,8080,8443"
+      YX_BROWSER_MAX_TUNNELS: "64"
     volumes:
       - web-proxy-log:/var/log/yx-web-proxy
     networks:
       tenant-net:
         ipv4_address: 172.32.40.12
       egress-net: {}
+    depends_on:
+      - browser
+
+  # ── 内网浏览器服务（Chromium；2026-12-05）──────────────────────────────
+  # 只接 tenant-net（internal），没有默认路由；Chromium 的 --proxy-server
+  # 指向 web-proxy:8098，页面与子资源全部经 CONNECT 代理出网。
+  # 每请求一个独立 Chromium，提取正文后关闭；并发 2、排队 4、单页 30s。
+  # 内存上限 1.5GB：实测单实例约 300–600MB，2 并发 + 系统余量在 15GB 机器上
+  # 可承受（见 docs/deploy/web-browser-proxy.md §2）。
+  browser:
+    build:
+      context: ../../services
+      dockerfile: browser/Dockerfile
+    image: yx-browser:20261205
+    restart: unless-stopped
+    environment:
+      YX_BROWSER_PORT: "8097"
+      YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
+      YX_CHROMIUM_PATH: /usr/bin/chromium
+      YX_BROWSER_PROXY_URL: http://172.32.40.12:8098
+      YX_BROWSER_PROXY_USER: yx
+      YX_BROWSER_PROXY_PASS: ${YX_BROWSER_PROXY_TOKEN:?set in .env}
+      YX_BROWSER_TIMEOUT_MS: "30000"
+      YX_BROWSER_CONCURRENCY: "2"
+      YX_BROWSER_MAX_QUEUE: "4"
+      YX_BROWSER_QUEUE_WAIT_MS: "5000"
+      YX_BROWSER_MAX_TEXT_CHARS: "200000"
+      YX_BROWSER_AUDIT_PATH: /var/log/yx-browser/audit.jsonl
+    volumes:
+      - browser-log:/var/log/yx-browser
+    shm_size: "256m"
+    mem_limit: "1536m"
+    memswap_limit: "1536m"
+    pids_limit: 512
+    cpus: 2.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    networks:
+      tenant-net:
+        ipv4_address: 172.32.40.13
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8097/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
 
   # ── 研学数据后端（mock 单机版，JSONL 存储，tenant auth optional）────────
   study-backend:
@@ -355,3 +419,4 @@ volumes:
   image-quota-redis:
   study-data:
   web-proxy-log:
+  browser-log:

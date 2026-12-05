@@ -137,3 +137,32 @@ IMAGE=yx-harness:cloud-amd64 deploy/security/scripts/verify-tenant-egress.sh \
 `bridge yx_tenant` 白名单里新增 `$SEARCH_IP` 双向放行；实例仍然没有
 默认路由，直连公网、元数据地址、实例互访照旧被拒（见第 3 节矩阵）。
 代理的鉴权、审计、SSRF 与协议细节见 `docs/deploy/web-search-proxy.md`。
+
+### 4.1 JS 渲染页：内网浏览器（2026-12-05 上线）
+
+新增 `yx-cloud-browser-1`（tenant-net `172.32.40.13:8097`，**不接**
+egress-net）。nftables 在 `bridge yx_tenant` 白名单里增加：
+
+```
+浏览器 ↔ web-proxy          放行（/browse 调用 + 8098 CONNECT 代理）
+实例 → 浏览器 8097           放行（令牌保护；正常路径仍走 web-proxy）
+浏览器 → 实例 8097 回包      放行
+浏览器 → 其余 tenant 流量    拒绝
+```
+
+浏览器容器没有默认路由，Chromium 只通过 web-proxy 的 CONNECT 代理出网；
+页面 JS 无法直连公网、宿主、云元数据、网关、研学后端或其他实例。实测：
+
+- 浏览器容器内 `https://1.1.1.1/`、`169.254.169.254` → `ENETUNREACH`；
+- 浏览器容器内 `172.32.40.10:4000`、`172.32.40.11:8896`、
+  `172.32.40.4:3180` → 超时（nftables 丢弃）；
+- CONNECT 代理无认证 → 407，有认证访问私网 → 403，非白名单端口 → 403。
+
+设计与回滚见 `docs/deploy/web-browser-proxy.md`；验证脚本：
+
+```sh
+sudo IMAGE=yx-harness:search2-20261205 ./verify-tenant-egress.sh \
+  --network yx-tenant-net --gateway yx-cloud-gateway-front-1 \
+  --study yx-cloud-study-backend-1 --search yx-cloud-web-proxy-1 \
+  --browser yx-cloud-browser-1
+```

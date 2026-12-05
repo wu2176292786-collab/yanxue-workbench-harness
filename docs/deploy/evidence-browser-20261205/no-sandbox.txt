@@ -1,0 +1,27 @@
+--no-sandbox 必要性实测（云上容器内，2026-12-05 UTC）
+
+容器配置：非 root（USER node）、cap_drop: ALL、no-new-privileges:true、
+pids_limit 512、mem_limit 1536m。
+
+命令（故意去掉 --no-sandbox）：
+  docker exec yx-cloud-browser-1 sh -lc \
+    'chromium --headless=new --disable-gpu --dump-dom about:blank'
+
+输出：
+  exit=1
+  [ERROR:zygote_host_impl_linux.cc:130] No usable sandbox! If this is a Debian
+  system, please install the chromium-sandbox package to solve this problem.
+  If you are running on Ubuntu 23.10+ or another Linux distro that has disabled
+  unprivileged user namespaces with AppArmor, see ... If you want to live
+  dangerously and need an immediate workaround, you can try using --no-sandbox.
+  0 bytes DOM
+
+结论：
+- 在当前容器加固配置下，Chromium 的 setuid/namespace sandbox 不可用，不加
+  --no-sandbox 无法启动。
+- 启用 Chromium sandbox 需要安装 setuid helper 并放宽 no-new-privileges /
+  cap_drop，反而削弱容器隔离；本项目选择「容器级隔离替代 Chromium 沙箱」：
+  独立容器、只接 internal 网络、无默认路由、cap_drop ALL、no-new-privileges、
+  资源限额、专用 CONNECT 代理、每请求独立实例、30 秒超时。
+- 这是明确取舍，不是遗漏；如未来要启用 Chromium sandbox，需要单独评估
+  setuid/namespace 的权限模型。

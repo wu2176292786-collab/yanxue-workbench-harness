@@ -31,6 +31,18 @@ function baseConfig(overrides = {}) {
     rpmPerClient: 1_000,
     globalConcurrency: 8,
     auditPath: null,
+    browserEnabled: false,
+    browserBase: "http://browser.invalid",
+    browserToken: "",
+    browserProxyPort: 0,
+    browserProxyUser: "yx",
+    browserProxyToken: "",
+    browserConcurrency: 2,
+    browserTimeoutMs: 3_000,
+    browserFallbackMinChars: 300,
+    browserMaxTextChars: 200_000,
+    browserAllowedPorts: [80, 443],
+    browserMaxTunnels: 8,
     ...overrides,
   };
 }
@@ -269,6 +281,100 @@ describe("web-proxy", () => {
     assert.equal(second.status, 429);
     assert.equal(second.json.error.code, "rate_limited");
     await limited.proxy.close();
+  });
+
+  test("显式 engine=browser 直接走浏览器并返回正文/标题", async () => {
+    const calls = [];
+    const browserProxy = await startProxy(upstream, {
+      browserEnabled: true,
+      browserToken: "browser-token",
+    }, {
+      browse: async (url, options) => {
+        calls.push({ url, options });
+        return { content: "浏览器渲染后的正文", title: "渲染标题", finalUrl: url, engine: "browser" };
+      },
+    });
+    try {
+      const result = await call(browserProxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/js-page", engine: "browser" },
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.json.engine, "browser");
+      assert.equal(result.json.content, "浏览器渲染后的正文");
+      assert.equal(result.json.title, "渲染标题");
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, "https://93.184.216.34/js-page");
+    } finally {
+      await browserProxy.proxy.close();
+    }
+  });
+
+  test("auto：轻量抓取内容过薄时自动降级到浏览器", async () => {
+    const calls = [];
+    const browserProxy = await startProxy(upstream, {
+      browserEnabled: true,
+      browserToken: "browser-token",
+      browserFallbackMinChars: 50,
+    }, {
+      browse: async (url) => {
+        calls.push(url);
+        return { content: "浏览器补全的长正文".repeat(20), title: "JS 页面", finalUrl: url, engine: "browser" };
+      },
+    });
+    try {
+      const result = await call(browserProxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/thin" },
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.json.engine, "browser");
+      assert.equal(result.json.fallback, true);
+      assert.equal(calls.length, 1);
+    } finally {
+      await browserProxy.proxy.close();
+    }
+  });
+
+  test("auto：轻量抓取内容足够时不启动浏览器", async () => {
+    let browserCalls = 0;
+    const browserProxy = await startProxy(upstream, {
+      browserEnabled: true,
+      browserToken: "browser-token",
+      browserFallbackMinChars: 1,
+    }, {
+      browse: async (url) => {
+        browserCalls += 1;
+        return { content: "不应调用", finalUrl: url, engine: "browser" };
+      },
+    });
+    try {
+      const result = await call(browserProxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/page" },
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.json.engine, "deepseek");
+      assert.equal(result.json.content, "# fetched https://93.184.216.34/page");
+      assert.equal(browserCalls, 0);
+    } finally {
+      await browserProxy.proxy.close();
+    }
+  });
+
+  test("显式 /v1/tools/browse 也做 SSRF 拦截", async () => {
+    const browserProxy = await startProxy(upstream, {
+      browserEnabled: true,
+      browserToken: "browser-token",
+    }, {
+      browse: async (url) => ({ content: "不应调用", finalUrl: url, engine: "browser" }),
+    });
+    try {
+      const result = await call(browserProxy.base, "/v1/tools/browse", {
+        body: { url: "http://169.254.169.254/latest/meta-data/" },
+      });
+      assert.equal(result.status, 400);
+      assert.equal(result.json.error.code, "blocked_url");
+    } finally {
+      await browserProxy.proxy.close();
+    }
   });
 
   test("审计日志只记录来源/操作/搜索词/URL/状态，不含响应正文与令牌", async () => {
