@@ -273,6 +273,99 @@ function imageDataCount(payload: Buffer): number | null {
   }
 }
 
+/**
+ * 实例出站白名单只放行网关，公网图片 URL 在实例内必然取不到（实测
+ * `getaddrinfo EAI_AGAIN d.tokenfree.dev`）。上游返回 `data[].url` 时由
+ * 网关（可出公网）下载并内联成 `b64_json`，实例只认标准 data[] 字段。
+ * 下载失败时保留原 URL，行为与旧版一致，不额外失败。
+ */
+const INLINE_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
+const INLINE_IMAGE_TIMEOUT_MS = 15_000;
+
+function isPrivateImageHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!v4) return false;
+  const [a, b] = [Number(v4[1]), Number(v4[2])];
+  return a === 127 || a === 10 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+async function inlineImageUrls(
+  payload: Buffer,
+  logger: ReturnType<typeof createSafeLogger>,
+  requestIdValue: string,
+): Promise<{ payload: Buffer; inlined: number; failed: number } | null> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object") return null;
+  const data = (parsed as { data?: unknown }).data;
+  if (!Array.isArray(data) || data.length === 0) return null;
+
+  let inlined = 0;
+  let failed = 0;
+  let bytesIn = 0;
+  await Promise.all(data.map(async (entry) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return;
+    const item = entry as Record<string, unknown>;
+    const url = typeof item.url === "string" ? item.url.trim() : "";
+    if (!url || url.startsWith("data:")) return;
+    let target: URL;
+    try {
+      target = new URL(url);
+    } catch {
+      return;
+    }
+    if (target.protocol !== "http:" && target.protocol !== "https:") return;
+    // 防 SSRF：上游返回的 URL 不能指向内网。测试用本地图片服务时显式放行。
+    if (isPrivateImageHost(target.hostname) && process.env.YX_IMAGE_INLINE_ALLOW_PRIVATE !== "1") {
+      logger.event({ event: "image_url_inline_blocked", request_id: requestIdValue, host: target.host });
+      return;
+    }
+    try {
+      const response = await fetch(target, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(INLINE_IMAGE_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const declared = Number(response.headers.get("content-length") ?? "");
+      if (Number.isFinite(declared) && declared > INLINE_IMAGE_MAX_BYTES) throw new Error("image too large");
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length === 0) throw new Error("empty image body");
+      if (bytes.length > INLINE_IMAGE_MAX_BYTES) throw new Error("image too large");
+      const mediaType = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      item.b64_json = bytes.toString("base64");
+      if (mediaType.startsWith("image/")) item.mime_type = mediaType;
+      delete item.url;
+      inlined += 1;
+      bytesIn += bytes.length;
+    } catch (error) {
+      failed += 1;
+      logger.event({
+        event: "image_url_inline_failed",
+        request_id: requestIdValue,
+        host: target.host,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }));
+
+  if (inlined === 0) return { payload, inlined, failed };
+  logger.event({
+    event: "image_url_inlined",
+    request_id: requestIdValue,
+    inlined,
+    failed,
+    bytes: bytesIn,
+  });
+  return { payload: Buffer.from(JSON.stringify(parsed)), inlined, failed };
+}
+
 async function writeChunk(res: ServerResponse, chunk: Uint8Array): Promise<void> {
   if (res.write(chunk)) return;
   await new Promise<void>((resolve) => res.once("drain", resolve));
@@ -288,6 +381,8 @@ export interface CreditEventSink {
     count: number;
     day: string;
     idempotencyKey: string;
+    /** 用户请求的生图模型 id；Spawner 按它归因到对应定价行。 */
+    model?: string | null;
   }): Promise<void>;
   close?(): Promise<void>;
 }
@@ -306,14 +401,9 @@ export class RedisCreditEventSink implements CreditEventSink {
     count: number;
     day: string;
     idempotencyKey: string;
+    model?: string | null;
   }): Promise<void> {
-    await this.#redis.command([
-      "XADD",
-      this.#streamKey,
-      "MAXLEN",
-      "~",
-      "50000",
-      "*",
+    const fields = [
       "hash",
       input.keyHash,
       "count",
@@ -323,6 +413,16 @@ export class RedisCreditEventSink implements CreditEventSink {
       // 幂等键本身可能是用户提供的，做一次摘要再入流，避免把任意文本写进事件。
       "idem",
       createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 32),
+    ];
+    if (input.model) fields.push("model", input.model);
+    await this.#redis.command([
+      "XADD",
+      this.#streamKey,
+      "MAXLEN",
+      "~",
+      "50000",
+      "*",
+      ...fields,
     ]);
   }
 
@@ -503,7 +603,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
       proxyStarted = true;
       if (isImage) {
-        await proxyImage(req, res, id, body, admission, key, reservation);
+        await proxyImage(req, res, id, body, admission, key, reservation, model);
       } else {
         await proxy(req, res, id, body, admission, key);
       }
@@ -585,6 +685,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
   async function settleReservation(
     reservation: QuotaReservation | null,
     actual: number,
+    model: string | null = null,
   ): Promise<SettleOutcome | null> {
     if (!quota || !reservation) return null;
     try {
@@ -598,6 +699,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
             count: outcome.actual,
             day: reservation.day,
             idempotencyKey: reservation.idempotencyKey,
+            model,
           })
           .catch((error: unknown) => {
             logger.event({ event: "credits_image_event_failed", error });
@@ -656,6 +758,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     admission: Admission | null,
     key: string,
     reservation: QuotaReservation | null,
+    model: string | null,
   ): Promise<void> {
     const upstreamUrl = `${config.upstreamBase}${req.url ?? "/"}`;
     let upstream: Response;
@@ -720,7 +823,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       // Body too large to buffer safely: settle at the reserved count (never
       // under-counts) and forward as-is.
       if (reservation) {
-        const settled = await settleReservation(reservation, reservation.reserved);
+        const settled = await settleReservation(reservation, reservation.reserved, model);
         if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
       }
       res.writeHead(upstream.status, headersOut);
@@ -767,7 +870,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
     if (overflow) {
       if (reservation) {
-        const settled = await settleReservation(reservation, reservation.reserved);
+        const settled = await settleReservation(reservation, reservation.reserved, model);
         if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
       }
       res.writeHead(upstream.status, headersOut);
@@ -787,7 +890,14 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     }
 
     const payload = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
-    const actual = imageDataCount(payload);
+    // 实例无公网出口：上游若只给 URL，网关先下载并内联成 b64_json。
+    const inlined = await inlineImageUrls(payload, logger, id);
+    const outbound = inlined !== null && inlined.inlined > 0 ? inlined.payload : payload;
+    if (outbound !== payload) {
+      delete headersOut["content-length"];
+      delete headersOut["content-encoding"];
+    }
+    const actual = imageDataCount(outbound);
 
     if (actual === 0) {
       // D15: an empty data array is an upstream error, never a delivered image.
@@ -809,10 +919,10 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
-    const settled = await settleReservation(reservation, actual);
+    const settled = await settleReservation(reservation, actual, model);
     if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
     res.writeHead(upstream.status, headersOut);
-    res.end(payload);
+    res.end(outbound);
   }
 
   async function proxy(

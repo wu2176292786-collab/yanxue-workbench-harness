@@ -82,6 +82,20 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-graph { position: relative; overflow: hidden }
 .xc-graph-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0 }
 .xc-graph-body { height: 280px; position: relative }
+/* 流程底图：蓝白网栅格。react-flow 默认 background 走 light-dark()，
+   macOS/Windows 深色模式下会变成近黑色（#141414）；这里锁定亮色方案并覆盖。 */
+.xc-graph .react-flow {
+  color-scheme: light;
+  background-color: #f4f7fe;
+  background-image:
+    radial-gradient(120% 90% at 100% 0%, rgba(116,161,255,.20), rgba(255,255,255,0) 55%),
+    radial-gradient(90% 70% at 0% 100%, rgba(198,221,255,.38), rgba(255,255,255,0) 60%),
+    linear-gradient(rgba(86,132,214,.15) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(86,132,214,.15) 1px, transparent 1px),
+    linear-gradient(rgba(86,132,214,.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(86,132,214,.07) 1px, transparent 1px);
+  background-size: auto, auto, 36px 36px, 36px 36px, 12px 12px, 12px 12px;
+}
 .xc-root[data-maximized] .xc-graph-body, .xc-graph[data-expanded="true"] .xc-graph-body { height: min(62vh, 560px) }
 .xc-graph .react-flow__pane { cursor: grab }
 .xc-graph .react-flow__attribution { display: none }

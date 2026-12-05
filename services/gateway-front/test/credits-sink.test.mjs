@@ -145,7 +145,7 @@ beforeEach(() => {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({
       created: 1,
-      data: Array.from({ length: n }, (_, i) => ({ url: `http://mock.local/${i}.png` })),
+      data: Array.from({ length: n }, (_, i) => ({ b64_json: "aGVsbG8=" })),
     }));
   };
 });
@@ -172,6 +172,7 @@ describe("image credit events", () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].keyHash, KEY_HASH);
     assert.equal(calls[0].count, 2);
+    assert.equal(calls[0].model, "gpt-image-2.6-flare", "记账事件要带真实请求模型，管理台才能按模型归因");
     assert.equal(calls[0].idempotencyKey, "idem_CREDITS001");
     assert.match(calls[0].day, /^\d{4}-\d{2}-\d{2}$/);
 

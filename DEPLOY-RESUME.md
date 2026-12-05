@@ -1,4 +1,39 @@
-# DEPLOY-PLAN 续作指南（2026-12-04 更新）
+# DEPLOY-PLAN 续作指南（2026-12-05 更新）
+
+## 生图工作台实测 + 模型选择持久化（2026-12-05 已部署）
+
+浏览器级真实实测（普通账号 `imgtest01`，非 admin）走完「图像工作台 → 文生图 →
+出图 → 扣积分 → 管理台归因」全流程，并修掉三个生产问题：
+
+1. **实例拿不到上游图片 URL**：provider 返回 `url` 时，实例在内部租户网无外网，
+   `openai-compat image download failed … EAI_AGAIN`。gateway-front 新增
+   `inlineImageUrls()`：在网关侧下载上游图片并改写为 `b64_json`（16MB 上限、
+   15s 超时、拒绝私网地址；`YX_IMAGE_INLINE_ALLOW_PRIVATE=1` 仅测试用）。
+2. **积分归因错模型**：gateway-front 记账事件补 `model` 字段，spawner 不再回退到
+   「第一条生图定价」。账本 43/44 行为 flare、45 行为 sunburst，与请求模型一致。
+3. **模型选择刷新丢失**：构建期补丁 `deploy/images/harness/patch-image-gen.mjs`
+   改 dsh-image-gen 0.12.5 产物：选择写入 `localStorage["dsh-ig:studio:model"]`，
+   刷新/重开工作台后在平台下发的候选列表内恢复；候选列表仍来自 catalog，
+   管理台增删模型会自动跟随。不改宿主源码、不 fork npm 包。
+
+视觉追加：「Agent 执行流程」面板黑底改蓝白网栅格（`study-execution-canvas`
+插件 CSS 覆盖 `color-scheme: light dark` 的 `#141414`），蓝白渐变 + 36/12px 网格，
+与玻璃风一致；宿主包未改。前后截图 `/tmp/yx-agent-panel-before.png`、
+`/tmp/yx-agent-panel-after.png`。
+
+- 部署：构建 `yx-gateway-front:wave2` 与 `yx-harness:0.1.0`；只重建
+  `yx-cloud-gateway-front-1`，并删除测试实例容器后 `POST /api/instances/ensure`
+  按新镜像重建（`created:true`）。其余容器未动。
+- 验证：gateway-front 35/35、`tsc --noEmit` 通过；实例内 `models.patch.yml`
+  含双模型、`client.js` 含持久化标记。
+- 真实花费（本次新增）：生图 3 张 = **30 积分 / ¥3.00**（上游成本 ¥0.1767）；
+  当日该账号累计 4 张 = 40 积分 / ¥4.00（其中 1 张为当天更早的旧账）。
+  积分钱包 `free_remaining` 50→10，与 4×10 完全一致；网关图片日配额 used=3/10。
+- UI 层坑（如实）：在「最近生成」图库展开时生成，tldraw 画布可能已卸载，图片
+  先进入待落地队列，收起图库后仍不显示；切换一次「无限画布」重挂载即补落。
+  对用户表现为「生成成功但画布空白」，建议后续在插件侧加提示或自动重挂载。
+- 已知边界：`/admin/usage` 只按用户聚合（张数/积分/成本），模型级归因在
+  `credit_ledger.model` 与 `/admin/credits` 的定价表；本次以账本 SQL 核验。
 
 ## UX 信息气味修复（2026-12-04 已部署）
 

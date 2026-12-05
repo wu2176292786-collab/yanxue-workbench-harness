@@ -149,7 +149,7 @@ beforeEach(() => {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({
       created: 1,
-      data: Array.from({ length: n }, (_, i) => ({ url: `http://mock.local/${i}.png` })),
+      data: Array.from({ length: n }, (_, i) => ({ b64_json: "aGVsbG8=" })),
     }));
   };
 });
@@ -223,7 +223,7 @@ describe("image count quota", () => {
 
     upstreamHandler = (_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ data: [{ url: "http://mock.local/ok.png" }] }));
+      res.end(JSON.stringify({ data: [{ b64_json: "aGVsbG8=" }] }));
     };
     const ok = await generate({ prompt: "works" }, { "x-request-id": "req_F0002" });
     assert.equal(ok.status, 200);
@@ -244,7 +244,7 @@ describe("image count quota", () => {
 
     upstreamHandler = (_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ data: [{ url: "http://mock.local/ok.png" }] }));
+      res.end(JSON.stringify({ data: [{ b64_json: "aGVsbG8=" }] }));
     };
     const ok = await generate({ prompt: "after empty" }, { "x-request-id": "req_E0002" });
     assert.equal(ok.status, 200);
@@ -255,7 +255,7 @@ describe("image count quota", () => {
   test("edits reserve one and settle on the returned count", async () => {
     upstreamHandler = (_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ data: [{ url: "http://mock.local/edit.png" }] }));
+      res.end(JSON.stringify({ data: [{ b64_json: "aGVsbG8=" }] }));
     };
     const form = new FormData();
     form.append("model", "gpt-image-2.6-sunburst");
@@ -269,6 +269,36 @@ describe("image count quota", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("x-yanxue-image-remaining"), "9");
     await res.text();
+  });
+
+  test("an upstream image URL is downloaded and inlined as b64_json for the instance", async () => {
+    // 1×1 PNG（固定字节，只验证内联路径，不做图像解码）。
+    const png = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489" +
+        "0000000d49444154789c6360000000020001e221bc330000000049454e44ae426082",
+      "hex",
+    );
+    process.env.YX_IMAGE_INLINE_ALLOW_PRIVATE = "1";
+    try {
+      upstreamHandler = (req, res) => {
+        if (req.url === "/test-image.png") {
+          res.writeHead(200, { "content-type": "image/png", "content-length": String(png.length) });
+          res.end(png);
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ created: 1, data: [{ url: `${upstreamBase}/test-image.png` }] }));
+      };
+      const res = await generate({ model: "gpt-image-2.6-sunburst" });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-length"), null, "重写响应不能沿用上游 content-length");
+      const body = await res.json();
+      assert.equal(body.data[0].url, undefined);
+      assert.equal(body.data[0].mime_type, "image/png");
+      assert.equal(Buffer.from(body.data[0].b64_json, "base64").equals(png), true);
+    } finally {
+      delete process.env.YX_IMAGE_INLINE_ALLOW_PRIVATE;
+    }
   });
 
   test("text requests never consume image quota", async () => {

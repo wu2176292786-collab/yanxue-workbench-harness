@@ -82,6 +82,14 @@ COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
 RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfile \
   && chmod -R a+rX node_modules
 
+# 4.1) dsh-image-gen 构建期补丁：生图工作台的模型选择持久化。
+#      插件 0.12.5 只把模型放在 React state，刷新即回默认；补丁让选择写入
+#      localStorage，并在候选列表（平台 catalog 下发）内恢复。
+COPY deploy/images/harness/patch-image-gen.mjs /tmp/patch-image-gen.mjs
+RUN node /tmp/patch-image-gen.mjs \
+      /src/deploy/profiles/study-lite/node_modules/dsh-image-gen/lib/client.js \
+  && rm -f /tmp/patch-image-gen.mjs
+
 # ───────────────────────────────── export ────────────────────────────────────
 # 只带走运行时需要的文件；构建期的 node_modules/src 留在被丢弃的层里。
 FROM build AS export
