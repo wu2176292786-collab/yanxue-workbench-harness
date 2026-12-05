@@ -1,5 +1,63 @@
 # DEPLOY-PLAN 续作指南（2026-12-05 更新）
 
+## 实例抓取改走内网代理：直连 provider 误用修复（2026-12-05 已部署）
+
+实例 Agent 抓 `mp.weixin.qq.com` 时报 `EAI_AGAIN`，错误串来自
+`@deepseek-ai/dsh-web-fetch-http`（匿名直连 provider），而不是 pin 的
+`deepseek-fetch-api`（内网 web-proxy）。证据、逐项复测见
+**`docs/deploy/evidence-proxyfix-20261205/`**。
+
+### 根因
+
+`deploy/images/harness/entrypoint.mjs` 的 `restoreUserPatch()` 每次启动把
+「上一次的整个 `profiles/study-lite/cordis.patch.yml`」原样接到新 profile
+后面。这个文件本身已经是「镜像默认 + 上次追加」，于是每重启一次整份复制
+一次。镜像把默认抓取从 `http` 改成 `deepseek-fetch-api` 后，实例里的旧副本
+（`fetchProvider: http`）仍排在最后；补丁同 id 后者覆盖，代理配置被压回去，
+`web-fetch-http` 又可用，Agent 就静默走了零外网实例上的直连。
+复现时实例 profile 为 662 行、含 3 份完整文件（第 1/232/454 行各一个模板首行）。
+
+`!!js` 标签不是原因；修复后 `!!js` 正常求值（代理审计返回 200）。
+
+### 修法
+
+1. 新增 `deploy/images/harness/user-layer.mjs`：用标记区分「镜像默认」与
+   「用户层」，每次只保留标记之后的内容；历史整份副本/无法归属的文件
+   丢弃并备份到 `$DSH_HOME/profile-legacy-backups/`。单测
+   `node --test deploy/images/harness/user-layer.test.mjs`（9/9）。
+2. `deploy/profiles/study-lite/cordis.patch.yml`：`web-fetch-http`
+   `disabled: true` —— 直连路径物理不存在；代理 provider 不可用时工具显式
+   报错（实测 `configured web provider "http" is not registered`）。
+3. 代理侧浏览器降级（`engine: auto`）保持不变。
+
+### 实测（2026-12-05 07:49–07:50 UTC，实例 `inst_10045d0be2a536f2` / `172.32.40.5`）
+
+真实 Agent（`dsh --profile headless`，**不传** `web-headless.yml` 覆盖层）：
+
+| 目标 | 结果 | 代理审计 |
+|---|---|---|
+| 百度百科「故宫」 | HTTP 200，正文正常 | `engine=deepseek, status=200` |
+| TodoMVC React（JS 页） | HTTP 200，读到 `Double-click to edit a todo` | `engine=browser, fallback=true, bytes=657` |
+| 公众号文章链接 | HTTP 200，正文是「环境异常…去验证」 | `engine=browser, fallback=true, bytes=82, finalUrl=…captcha` |
+
+安全回归：实例内直连 `baike` → `EAI_AGAIN`、`1.1.1.1` 与
+`169.254.169.254` → `ENETUNREACH`、`172.32.40.12:8099/healthz` → 200。
+历史损坏文件自愈实测：662 行损坏文件重启后变 239 行、备份写入
+`$DSH_HOME/profile-legacy-backups/`；标记用户层（`ui-theme: dark`）跨重启保留。
+
+### 上线与回滚
+
+- 新镜像 `yx-harness:proxyfix-20261205`；云上 `.env` 的
+  `YX_INSTANCE_IMAGE` 已指向它，`yx-cloud-spawner-1` 已重启接管。
+- 存量容器不会热换镜像：闲置 30 分钟被停掉后，下次访问用新镜像重建容器
+  （数据卷保留），入口脚本自动清掉损坏 profile；要立即生效可在管理台
+  「实例监控 → 强制回收」。
+- 回滚：`.env` 改回 `yx-harness:search2-20261205` 并重启 spawner；但那份
+  镜像含本 bug，只在必须回退时用。回滚用户层逻辑可把 `user-layer.mjs`
+  的调用换回旧 `restoreUserPatch()`（不建议，会复活累积问题）。
+- 微信「环境异常」是上游反爬，不是 bug；建议产品识别为「需验证页面」并
+  引导用户换来源，不做验证码绕过。
+
 ## 实例浏览器调研上线（2026-12-05 已部署）
 
 实例里的 Agent 现在能打开 JS 渲染页（`yx_web_fetch` 自动降级），实例仍零

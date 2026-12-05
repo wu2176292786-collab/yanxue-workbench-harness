@@ -40,6 +40,14 @@
     fetchBaseURL: !!js "process.env.YX_WEB_PROXY_BASE || 'http://172.32.40.12:8099/v1/tools'"
     fetchApiKeyEnv: YX_WEB_PROXY_TOKEN
     count: 10
+# 抓取的直连路径必须物理不存在（2026-12-05）：
+# web-fetch-http 是匿名直连 provider，实例没有外网/DNS，一旦它被选中，
+# Agent 只会拿到 EAI_AGAIN，而且看起来像是「抓取坏了」。之前一次 profile
+# 用户层累积事故就把它重新选回来了。这里直接关掉该插件——抓取只能走
+# web-deepseek-api（内网代理），代理不可用时工具显式报错，绝不静默直连。
+# 浏览器降级在代理侧（web-proxy engine=auto），不受这里影响。
+- id: web-fetch-http
+  disabled: true
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:

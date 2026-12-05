@@ -22,6 +22,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { composeProfilePatch, extractUserLayer } from './user-layer.mjs'
 
 const DSH_HOME = process.env.DSH_HOME || '/data/dsh-home'
 const DATA_DIR = '/data'
@@ -90,10 +91,20 @@ if (!existsSync(IMAGE_PROFILE)) fail(`镜像内缺少 profile：${IMAGE_PROFILE}
 
 // 必须在重建 profile 之前读取：用户层（cordis.patch.yml）在下一次启动会被
 // 镜像内容覆盖，先留一份，稍后由 applyPlatformConfig 接到新 profile 后面。
-let savedUserPatch = ''
+// 注意留的是「上次的整个文件」，必须经 extractUserLayer 只取真正的用户层：
+// 早期实现把整份文件接回去，导致每次重启整份复制、旧镜像默认值排在最后，
+// 把新默认值（如抓取代理）覆盖回旧值。判定逻辑见 ./user-layer.mjs。
+let savedProfilePatch = ''
 try {
-  savedUserPatch = readFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), 'utf8')
+  savedProfilePatch = readFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), 'utf8')
 } catch { /* 首次启动 */ }
+
+let imageProfilePatch = ''
+try {
+  imageProfilePatch = readFileSync(join(IMAGE_PROFILE, 'cordis.patch.yml'), 'utf8')
+} catch { /* 下面按空处理；profile 缺失已在上面 fail */ }
+const extractedUserLayer = extractUserLayer(savedProfilePatch, imageProfilePatch)
+let savedUserPatch = extractedUserLayer.userLayer
 
 // profile 由镜像提供，但 dsh 每次启动都会重写 <profile>/cordis.yml（Loader 的
 // include 根），所以 profile 目录本身必须可写，不能整体指向只读 /opt。
@@ -255,9 +266,21 @@ function stripManagedEntries(text) {
   return output.join('\n')
 }
 
-/** 把上一次运行的用户层接在当前镜像 profile patch 之后：同 id 的条目后者覆盖
- * 前者，正好是「镜像/平台默认 + 用户选择」的语义。 */
+/** 把提取出的用户层接在当前镜像 profile patch 之后：同 id 的条目后者覆盖
+ * 前者，正好是「镜像/平台默认 + 用户选择」的语义。历史损坏文件会被丢弃并
+ * 留一份备份，绝不把旧的镜像副本当成用户选择复活。 */
 function restoreUserPatch(catalog) {
+  const legacy = extractedUserLayer.reason === 'legacy-duplicated' || extractedUserLayer.reason === 'legacy-unknown'
+  if (legacy) {
+    // profile 目录每次启动都会被镜像内容覆盖，备份必须放到 $DSH_HOME 下才留得住。
+    const backupDir = join(DSH_HOME, 'profile-legacy-backups')
+    const backup = join(backupDir, `cordis.patch.yml.${new Date().toISOString().replace(/[:.]/gu, '-')}.bak`)
+    try {
+      mkdirSync(backupDir, { recursive: true, mode: 0o700 })
+      writeFileSync(backup, savedProfilePatch, { mode: 0o600 })
+      platformLog(`检测到旧版整份复制的 profile patch（${extractedUserLayer.reason}），已丢弃并备份到 ${backup}`)
+    } catch { /* 备份失败不阻断启动 */ }
+  }
   if (!savedUserPatch.trim()) return
   let previousRevision = ''
   try { previousRevision = readFileSync(PLATFORM_REVISION_FILE, 'utf8').trim() } catch { /* 未知 */ }
@@ -267,8 +290,8 @@ function restoreUserPatch(catalog) {
     ? savedUserPatch
     : stripManagedEntries(savedUserPatch)
   if (!userPatch.trim()) return
-  const base = readFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), 'utf8').trimEnd()
-  writeFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), `${base}\n\n${userPatch.trim()}\n`, { mode: 0o600 })
+  const base = readFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), 'utf8')
+  writeFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), composeProfilePatch(base, userPatch), { mode: 0o600 })
 }
 
 function safeTarEntries(archive) {

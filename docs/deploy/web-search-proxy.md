@@ -75,7 +75,19 @@ LiteLLM 把 `web_search` / `web_fetch` 视为 **hosted web tools**；当请求�
 模型路由上被认为没有凭据，`tool-web` 随后把两个工具从模型请求里撤下
 （表现为“会话里根本没有联网搜索”）。profile 已改用新字段名。
 
-## 2.2 与浏览器的分工
+## 2.2 直连 provider 必须物理关闭（2026-12-05）
+
+`study-lite` profile 显式 `- id: web-fetch-http disabled: true`：实例没有
+外网/DNS，匿名直连 provider 一旦被选中只会给出 `EAI_AGAIN`，看起来像
+「抓取坏了」。抓取只允许 `deepseek-fetch-api`；代理不可用时
+`tool-web` 会显式报 `configured web provider "http" is not registered`，
+不会静默回落直连。
+
+这条不是多余防线：2026-12-05 曾因入口脚本把旧 profile 整份追加、旧副本里
+`fetchProvider: http` 覆盖了新默认值，真实 Agent 静默走了直连。修复与实测
+见 `docs/deploy/evidence-proxyfix-20261205/`。
+
+## 2.3 与浏览器的分工
 
 | 场景 | 走哪条 | 说明 |
 |---|---|---|
