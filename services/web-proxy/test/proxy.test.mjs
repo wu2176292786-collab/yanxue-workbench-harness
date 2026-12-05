@@ -449,6 +449,37 @@ describe("P1-2 验证墙收尾", () => {
     }
   });
 
+  test("镜像站把原链接藏在路径或 query 里，也按同一个墙拦截", async () => {
+    const wall = await startWallUpstream(WALL);
+    const proxy = await startProxy(wall, { browserEnabled: false });
+    try {
+      const direct = await call(proxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/mirror-target", engine: "http" },
+      });
+      assert.equal(direct.status, 422);
+      // r.jina.ai 形态：目标链接在路径里。
+      const pathMirror = await call(proxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/https://93.184.216.34/mirror-target", engine: "http" },
+      });
+      assert.equal(pathMirror.status, 422);
+      assert.equal(pathMirror.json.error.code, "verification_wall");
+      // urlreader 形态：目标链接编码在 query 里。
+      const queryMirror = await call(proxy.base, "/v1/tools/fetch", {
+        body: {
+          url: "https://93.184.216.34/?url=https%3A%2F%2F93.184.216.34%2Fmirror-target",
+          engine: "http",
+        },
+      });
+      // 第三次撞墙触发暂停自动抓取的硬上限。
+      assert.equal(queryMirror.status, 429);
+      assert.equal(queryMirror.json.error.code, "verification_wall_budget");
+      assert.equal(wall.calls.length, 1, "镜像请求不应再打上游");
+    } finally {
+      await proxy.proxy.close();
+      await wall.close();
+    }
+  });
+
   test("浏览器也返回验证页时同样收尾；连续三次撞墙后暂停自动抓取", async () => {
     const wall = await startWallUpstream(WALL);
     const proxy = await startProxy(wall, {
@@ -471,6 +502,33 @@ describe("P1-2 验证墙收尾", () => {
       assert.equal(third.status, 429);
       assert.equal(third.json.error.code, "verification_wall_budget");
       assert.equal(third.json.error.retryable, false);
+    } finally {
+      await proxy.proxy.close();
+      await wall.close();
+    }
+  });
+
+  test("极短且无标题、或标题就是 Verify 的页面也按验证墙收尾", async () => {
+    const wall = await startWallUpstream("placeholder");
+    const proxy = await startProxy(wall, {
+      browserEnabled: true,
+      browserToken: "browser-token",
+    }, {
+      browse: async (url) => url.endsWith("/short")
+        ? { content: "请稍后", title: "", finalUrl: url, engine: "browser" }
+        : { content: "Verify", title: "Verify", finalUrl: url, engine: "browser" },
+    });
+    try {
+      const short = await call(proxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/short", engine: "browser" },
+      });
+      assert.equal(short.status, 422);
+      assert.equal(short.json.error.code, "verification_wall");
+      const verify = await call(proxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/verify", engine: "browser" },
+      });
+      assert.equal(verify.status, 422);
+      assert.equal(verify.json.error.code, "verification_wall");
     } finally {
       await proxy.proxy.close();
       await wall.close();

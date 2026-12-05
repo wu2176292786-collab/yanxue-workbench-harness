@@ -346,7 +346,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
   function detectVerificationWall(content: string): string | null {
     const text = content.replace(/\s+/g, " ");
     if (text.length === 0) return null;
-    const strong = /(当前环境异常|环境异常[，,。]?\s*完成验证|完成验证后即可继续访问|checking your browser before accessing|cf-browser-verification|challenge-platform|verify you are human|are you (a )?robot)/i;
+    const strong = /(环境异常|完成验证后即可继续访问|checking your browser before accessing|cf-browser-verification|challenge-platform|verify you are human|are you (a )?robot)/i;
     if (strong.test(text)) return "verification_page";
     if (text.length <= 1200) {
       const weak = /(人机验证|安全验证|滑动验证|访问验证|请输入验证码|完成下方验证|完成以下验证|please complete the security check|just a moment\.\.\.|attention required|unusual traffic)/i;
@@ -365,6 +365,59 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
   const WALL_WINDOW_MS = 10 * 60_000;
   const WALL_MAX_STRIKES = 2;
 
+  /** 链接指纹：忽略协议，host + path + 排序后的查询串。 */
+  function wallKey(raw: string): string | null {
+    try {
+      const url = new URL(raw);
+      const params = [...url.searchParams.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, v]) => `${k}=${v}`)
+        .join("&");
+      return `${url.host.toLowerCase()}${url.pathname}${params ? `?${params}` : ""}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 找出链接里藏着的目标链接（P1-2 第二道防线）。
+   *
+   * 实测模型撞墙后会改用镜像站绕路：r.jina.ai/<原链接>、
+   * proxy.corsfix.com/?<原链接>、urlreader.vercel.app/?url=<编码后的原链接>。
+   * 这些请求在代理层是「新链接」，但正文仍来自同一个被墙的地址。
+   * 所以把嵌套的 http(s) 链接也解析出来，命中已记录的墙就直接拒绝。
+   */
+  function embeddedTargets(raw: string): string[] {
+    const out = new Set<string>();
+    let current = raw;
+    for (let depth = 0; depth < 3; depth += 1) {
+      // 每个 http(s):// 起点都切一段：既得到外层链接，也得到
+      // r.jina.ai/https://目标 这种路径里嵌套的目标链接。
+      for (const start of current.matchAll(/https?:\/\//gi)) {
+        const candidate = current.slice(start.index).replace(/[),.;\s"'<>]+$/, "");
+        if (!candidate) continue;
+        out.add(candidate);
+        try {
+          const parsed = new URL(candidate);
+          for (const value of parsed.searchParams.values()) {
+            if (/^https?:\/\//i.test(value)) out.add(value);
+          }
+        } catch {
+          // 截断/转义不完整的候选，忽略。
+        }
+      }
+      let decoded = current;
+      try {
+        decoded = decodeURIComponent(current);
+      } catch {
+        break;
+      }
+      if (decoded === current) break;
+      current = decoded;
+    }
+    return [...out];
+  }
+
   function noteVerificationWall(client: string): boolean {
     const current = now();
     const entry = wallStrikes.get(client);
@@ -376,10 +429,20 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return entry.count > WALL_MAX_STRIKES;
   }
 
+  function walled(ctx: RequestContext): boolean {
+    if (ctx.url === undefined) return false;
+    const current = now();
+    for (const candidate of [ctx.url, ...embeddedTargets(ctx.url)]) {
+      const key = wallKey(candidate);
+      if (key === null) continue;
+      const expiry = walledUrls.get(key);
+      if (expiry !== undefined && expiry > current) return true;
+    }
+    return false;
+  }
+
   function refuseKnownWall(ctx: RequestContext): void {
-    if (ctx.url === undefined) return;
-    const expiry = walledUrls.get(ctx.url);
-    if (expiry === undefined || expiry <= now()) return;
+    if (!walled(ctx)) return;
     if (noteVerificationWall(ctx.client)) {
       throw new ProxyError(
         429,
@@ -392,7 +455,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     throw new ProxyError(
       422,
       "verification_wall",
-      "该来源刚被反爬验证拦截，自动抓取不会成功。请换一个来源，或把正文直接粘贴给我。",
+      "该来源刚被反爬验证拦截，改用镜像站也读不到正文。请换一个来源，或把正文直接粘贴给我。",
       undefined,
       { retryable: false, reason: "verification_wall" },
     );
@@ -513,8 +576,24 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     ctx.bytes = Buffer.byteLength(content);
     // P1-2：验证墙不当正文返回。给模型一句能收尾的话（换来源/粘贴正文），
     // 并标明 retryable=false；同时记账，重复抓同一链接会被直接挡回。
-    if (detectVerificationWall(content) !== null && ctx.url !== undefined) {
-      walledUrls.set(ctx.url, now() + WALL_URL_TTL_MS);
+    //
+    // 判定三条（都是实测抓到的形态）：
+    //   1) 正文命中验证页特征（微信「环境异常」、Cloudflare 等）；
+    //   2) 标题本身写着 Verify / 验证（微信 profile_ext 页只给 20 字节）；
+    //   3) 正文短到不可能有用（<80 字）且没有标题（镜像站转发验证页时常见）。
+    const trimmedContent = content.trim();
+    const title = extra.title ?? "";
+    const shortUnusable = trimmedContent.length < 80;
+    const titleIsVerify = /^(verify|验证|安全验证|attention required|just a moment)/i.test(title.trim());
+    const wallHit = detectVerificationWall(content) !== null
+      || titleIsVerify
+      || (engine === "browser" && shortUnusable && title.trim().length === 0);
+    if (wallHit && ctx.url !== undefined) {
+      // 记录直接链接和链接里嵌套的目标（镜像站绕路时，原站点同样失效）。
+      for (const candidate of [ctx.url, ...embeddedTargets(ctx.url)]) {
+        const key = wallKey(candidate);
+        if (key !== null) walledUrls.set(key, now() + WALL_URL_TTL_MS);
+      }
       if (noteVerificationWall(ctx.client)) {
         throw new ProxyError(
           429,

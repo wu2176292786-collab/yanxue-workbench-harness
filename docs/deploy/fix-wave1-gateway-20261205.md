@@ -3,7 +3,8 @@
 - 日期：2026-12-05
 - 范围：P0-1（网关 fallback 被白名单误杀）、P1-3（错误文案说人话）、P1-2（验证墙重试死循环）
 - 关联：[stress-test-20261205.md](stress-test-20261205.md) §2 P0-1、§5 P1-2 / P1-3
-- 部署面：litellm 容器、gateway-front、hooks（已滚动生效）。web-proxy 与 harness 镜像**未部署**（见 §5）。
+- 部署面：litellm、gateway-front、hooks、web-proxy（均已滚动生效）。harness 镜像**未动**，
+  persona 纪律待 W3 集成波（见 §5）。
 
 ---
 
@@ -145,7 +146,8 @@ HTTP 200  engine=browser  fallback=true  耗时 16.7 s  正文 30 字节
 1. `detectVerificationWall(content)`：识别微信「环境异常/完成验证后即可继续访问」、
    Cloudflare「checking your browser / cf-browser-verification / challenge-platform」、
    「verify you are human」等；常见词（人机验证/验证码/captcha）只在正文 <1200 字时
-   才判定，避免误伤讲安全的文章。
+   才判定，避免误伤讲安全的文章。另补两条实测形态：标题就是 `Verify`；浏览器引擎
+   返回 <80 字且没有标题（镜像站转发验证页时常见）。
 2. 命中即返回结构化失败，不再把墙页当正文：
 
    ```json
@@ -157,9 +159,14 @@ HTTP 200  engine=browser  fallback=true  耗时 16.7 s  正文 30 字节
 3. 工具层硬上限：
    - 命中的 URL 10 分钟内不再真正抓取，重复请求立刻返回同一结论（不再耗 16 秒、
      不再打上游）。
+   - **镜像绕路也认得**：实测模型撞墙后会改用 `r.jina.ai/<原链接>`、
+     `proxy.corsfix.com/?<原链接>`、`urlreader.vercel.app/?url=<编码原链接>`、
+     `api.allorigins.win/raw?url=...`。代理现在把路径/query 里嵌套的 http(s)
+     链接都解出来，按「host + path + 排序查询串」比对已记录的墙，命中即拒绝
+     （实测第三次镜像请求 11 ms 返回，不再出网）。
    - 同一客户端 10 分钟内第 3 次撞墙 → 429 `verification_wall_budget`：
      「已连续遇到反爬验证，自动抓取暂时停用。请直接把正文粘贴给我，或换一个能打开
-     的来源。」即「最多重试 1–2 次必须收尾」。
+     的来源。」即「最多重试 1–2 次必须收尾」。只拦被墙的链接，其他来源照常可抓。
 4. 提示词纪律（`plugins/study-material-design/cordis.patch.yml` 的 persona）：
    「网页打不开、被要求人机验证或内容为空时，最多换一个来源再试一次；仍不行就立刻
    停下，告诉用户『该来源有反爬验证，建议换来源或手动粘贴正文』，不要反复重试同一个
@@ -167,11 +174,31 @@ HTTP 200  engine=browser  fallback=true  耗时 16.7 s  正文 30 字节
 
 ### 3.3 验证
 
-- 单测 21/21 通过（新增 4 条）：HTTP 路径验证墙 422、重复链接不再打上游、
-  浏览器路径连续 3 次撞墙后 429、正常长文章不误判。
-- **云上端到端实测未完成**：web-proxy 与实例不在本 worker 的部署面内（见 §5），
-  修复代码已提交、未部署。上线后需要复测：发公众号链接 → 30 秒内结论、
-  工具调用 ≤5 次。
+- 单测 23/23 通过（新增 6 条）：HTTP 路径验证墙 422、重复链接不再打上游、
+  镜像（路径/query 嵌套）同样拦截、浏览器路径连续撞墙后 429、
+  极短无标题/标题 Verify 判定、正常长文章不误判。
+- 云上直连 web-proxy（ceshi01 实例 IP）：
+  - 修复前：`HTTP 200`、`engine=browser`、16.7 s、30 字节「环境异常」页面。
+  - 修复后：`HTTP 422 verification_wall`、2.33 s、`retryable=false`；
+    同一链接再次请求 429（4–11 ms，完全不出网）。
+- **云上真实 UI 实测（ceshi01，研学 Agent，MiniMax-M3.1-Flash）**：
+  发同一篇公众号链接，**21.1 秒结束，工具调用 5 次**（3 次 `yx_web_fetch` +
+  2 次 `yx_web_search`），不再无限换镜像重试。web-proxy 审计：
+
+```text
+13:11:57 fetch 原文链接           422 verification_wall        2331 ms
+13:11:59 fetch 原文链接           429 verification_wall_budget  2491 ms
+13:12:00 fetch r.jina.ai 镜像      429 verification_wall_budget    11 ms
+13:12:06 fetch 原文链接           429 verification_wall_budget     4 ms
+13:12:08 fetch r.jina.ai 镜像      429 verification_wall_budget     4 ms
+（另有 2 次 yx_web_search 成功）
+```
+
+- **但用户所见还不是一句结论**：当前实例镜像还是 W2（不含 §3.2-4 的 persona
+  纪律），模型在工具被拒后把 `WEB_PROVIDER_ERROR` 直接抛给界面。21 秒和 5 次
+  调用这两个硬指标已达标，最后那句「该来源有反爬验证，建议换来源或手动粘贴正文」
+  要等 persona 随 W3 集成镜像上线后复测；复测项：同样的链接，模型应直接用这句
+  话回复用户而不是显示错误。
 
 ---
 
@@ -184,11 +211,11 @@ HTTP 200  engine=browser  fallback=true  耗时 16.7 s  正文 30 字节
 | `deploy/gateway/litellm-config.yaml` | 文本模型组 `model_group_retry_policy` 重试 1 次 |
 | `services/gateway-front/src/errors.ts` | 文案、action、RETRYABLE 调整 |
 | `services/gateway-front/test/front.test.mjs` | +2 条（backup 边界、上游 5xx 信封） |
-| `services/web-proxy/src/app.ts` | 验证墙识别 + 422 + URL/客户端双重硬上限 |
-| `services/web-proxy/test/proxy.test.mjs` | +4 条验证墙用例 |
+| `services/web-proxy/src/app.ts` | 验证墙识别 + 422 + 镜像解嵌套 + URL/客户端双重硬上限 |
+| `services/web-proxy/test/proxy.test.mjs` | +6 条验证墙用例 |
 | `plugins/study-material-design/cordis.patch.yml` | persona 抓取纪律（需镜像重建才生效） |
 
-测试结果：hook 13/13、gateway-front 37/37、web-proxy 21/21。
+测试结果：hook 13/13、gateway-front 37/37、web-proxy 23/23。
 
 ## 5. 部署状态与遗留
 
@@ -200,11 +227,12 @@ HTTP 200  engine=browser  fallback=true  耗时 16.7 s  正文 30 字节
   仅重建/重启 `gateway-front` 与 `litellm`（`--no-deps`），未触碰任何实例、
   spawner、study-backend、harness 镜像。
 
-**未部署（超出本 worker 部署面）**
+- `services/web-proxy` → 镜像 `yx-web-proxy:search-20261205` 重建，
+  `yx-cloud-web-proxy-1` 已滚动重启（协调人授权；只影响搜索/抓取数秒）。
+  P1-2 服务端修复已生效。
 
-- `services/web-proxy`：P1-2 服务端修复。需重建 `yx-web-proxy` 镜像并滚动重启
-  该容器（会让所有实例的搜索/抓取短暂中断数秒）。
-- harness 镜像内的 persona 纪律：需镜像 worker 重建后生效；未改任何实例容器。
+**待集成（协调人已确认由 W3 集成波带上）**
 
-待协调人确认：是否授权本 worker 部署 web-proxy（`yx-cloud-web-proxy-1`），
-以及 persona 改动是否由正在重建镜像的 worker 一并带上。
+- `plugins/study-material-design/cordis.patch.yml` 的 persona 抓取纪律已提交，
+  本 worker 不建镜像。等 W3 重建镜像后生效，并复测「发公众号链接 → 直接给出
+  换来源/粘贴正文的结论」。未改任何实例容器。
