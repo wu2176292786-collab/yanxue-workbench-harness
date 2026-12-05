@@ -315,7 +315,12 @@ class YanxueGuard(CustomLogger):
             if not user_id:
                 return _proxy_error(401, "invalid_api_key", data)
             request_id = _request_id(data)
-            estimate = float(os.environ.get("YX_BUDGET_RESERVE_CREDITS", "50"))
+            # 按调用类型分档预留：生图单次成本高（约10积分/张），文本每次调用
+            # 实耗远低于此但需覆盖长上下文峰值。统一50会误拦余额<50的普通用户。
+            if "image" in str(call_type):
+                estimate = float(os.environ.get("YX_BUDGET_RESERVE_IMAGE", "12"))
+            else:
+                estimate = float(os.environ.get("YX_BUDGET_RESERVE_TEXT", "5"))
             try:
                 reservation = await _budget_call("/internal/credits/reserve", {"userId": user_id, "tenantId": user_id, "amountCredits": estimate, "idempotencyKey": f"gateway:{request_id}:{model}"})
                 data["yx_budget_reservation_id"] = reservation.get("id")

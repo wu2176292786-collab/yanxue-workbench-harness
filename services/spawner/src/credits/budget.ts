@@ -39,13 +39,10 @@ export class CreditBudgetService {
       const reservation = await this.lockActive(client, id);
       if (!reservation) return this.finished(client, id);
       const actual = money(actualCredits);
+      // ⚠️ settle 只释放预留、记录实结观测值，绝不扣减钱包余额——
+      // 实际扣费由既有 SpendLogs ingest 流水通道权威执行（单一记账源）。
+      // 曾在此直接扣余额，与 ingest 构成双重扣费（2026-12-06 部署波实查修复）。
       await client.query("UPDATE credit_wallets SET reserved_credits=GREATEST(0,reserved_credits-$2), updated_at=now() WHERE user_id=$1", [reservation.user_id, reservation.amount_credits]);
-      const wallet = await client.query<any>("SELECT balance_credits, free_remaining FROM credit_wallets WHERE user_id=$1 FOR UPDATE", [reservation.user_id]);
-      const free = Math.min(n(wallet.rows[0].free_remaining), actual);
-      const paid = actual - free;
-      const balance = n(wallet.rows[0].balance_credits);
-      if (paid > balance) throw new BudgetError("insufficient_credits", "实际消耗超过可用积分");
-      await client.query("UPDATE credit_wallets SET free_remaining=free_remaining-$2,balance_credits=balance_credits-$3,updated_at=now() WHERE user_id=$1", [reservation.user_id,free,paid]);
       const row = await client.query<any>("UPDATE credit_reservations SET status='settled',actual_credits=$2,finished_at=now() WHERE id=$1 RETURNING *", [id,actual]);
       return this.map(row.rows[0]);
     });
