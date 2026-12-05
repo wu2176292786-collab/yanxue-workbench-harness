@@ -180,6 +180,15 @@ async function main(): Promise<void> {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);
   });
 
+  // 预算预留 TTL 清扫：每 30 秒归还过期预留（调用方崩溃/失败未 release 的兜底）。
+  // 失败只记日志不带崩进程，下一轮重试；unref 不阻碍进程退出。
+  const budgetExpireTimer = setInterval(() => {
+    void budget.expire().catch((error: unknown) => {
+      console.log(`[budget] expire 失败：${error instanceof Error ? error.message : String(error)}`);
+    });
+  }, 30_000);
+  budgetExpireTimer.unref();
+
   let shuttingDown = false;
   async function shutdown(signal: string): Promise<void> {
     if (shuttingDown) return;

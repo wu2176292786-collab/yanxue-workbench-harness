@@ -107,6 +107,12 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       PYTHONPATH: /app/hooks
+      # 原子预算（2026-12-06）：URL 恒指向 spawner 内网；
+      # TOKEN 为空时钩子整体短路不启用（灰度开关），非空则每次调用前 reserve。
+      YX_BUDGET_URL: http://spawner:8080
+      YX_BUDGET_TOKEN: ${YX_BUDGET_TOKEN:-}
+      YX_BUDGET_RESERVE_CREDITS: ${YX_BUDGET_RESERVE_CREDITS:-50}
+      YX_BUDGET_CREDITS_PER_MTOK: ${YX_BUDGET_CREDITS_PER_MTOK:-50}
       # 全局模型管理台（2026-12-04）：允许 /model/new 动态写库（不重启）；
       # 密钥由 LiteLLM 用自己的 salt key 加密后入库，不是明文。
       STORE_MODEL_IN_DB: "True"
@@ -325,6 +331,8 @@ services:
     environment:
       NODE_ENV: production
       YX_SPAWNER_PORT: "8080"
+      # 预算内部接口令牌（与 litellm 侧成对；空值=内部接口全部 403，安全）
+      YX_BUDGET_TOKEN: ${YX_BUDGET_TOKEN:-}
       YX_DATABASE_URL: postgres://yx:${YX_SPAWNER_PG_PASSWORD}@spawner-pg:5432/yx_spawner
       YX_PUBLIC_BASE_URL: ${YX_PUBLIC_BASE_URL:-https://app.anxinban.art:9500}
       YX_COOKIE_SECURE: "true"
