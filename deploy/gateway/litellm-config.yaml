@@ -167,9 +167,10 @@ general_settings:
 litellm_settings:
   callbacks: yanxue_guard.proxy_handler_instance
   drop_params: true
-  # No silent retries: an image retry can be billed twice (contract §7.4).
-  # 注意：num_retries 与 fallbacks 是两件事——不重试同一渠道，只在主渠道
-  # 报错时切到备用 deployment（见 router_settings.fallbacks）。
+  # 全局不重试：图片重试可能重复计费（contract §7.4）。文本模型的重试在
+  # router_settings.model_group_retry_policy 里按模型组单独给（P0-1），
+  # 不经过这个全局开关。num_retries 与 fallbacks 是两件事：前者同一模型组
+  # 内再试，后者在组内仍失败时切备用 deployment（见 router_settings）。
   num_retries: 0
 
   # ── 响应缓存（Redis，复用既有 yx-cloud-redis）─────────────────────────
@@ -202,6 +203,32 @@ router_settings:
     { "gpt-image-2.6-flare": ["gpt-image-2.6-flare-backup"] },
     { "gpt-image-2.6-sunburst": ["gpt-image-2.6-sunburst-backup"] },
   ]
+  # P0-1（2026-12-05）：主模型先重试 1 次，再切备用渠道。
+  # 全局 num_retries 仍是 0（图片重试可能重复计费，见 litellm_settings），
+  # 所以只给文本模型组配 RetryPolicy；生图组不在下表里 = 保持 0 次重试。
+  # 命中条件按异常类型（LiteLLM 的 500 是 InternalServerError，流中断会被
+  # 包成 MidStreamFallbackError，`DefaultRetries` 兜底但不放宽其它错误）。
+  model_group_retry_policy:
+    MiniMax-M3.1-Flash:
+      InternalServerErrorRetries: 1
+      ServiceUnavailableErrorRetries: 1
+      TimeoutErrorRetries: 1
+      DefaultRetries: 0
+    MiniMax-M3:
+      InternalServerErrorRetries: 1
+      ServiceUnavailableErrorRetries: 1
+      TimeoutErrorRetries: 1
+      DefaultRetries: 0
+    MiniMax-M2.7:
+      InternalServerErrorRetries: 1
+      ServiceUnavailableErrorRetries: 1
+      TimeoutErrorRetries: 1
+      DefaultRetries: 0
+    MiniMax-M2.7-highspeed:
+      InternalServerErrorRetries: 1
+      ServiceUnavailableErrorRetries: 1
+      TimeoutErrorRetries: 1
+      DefaultRetries: 0
   # 一次失败就切，不在坏渠道上反复试；冷却 30 秒后重新探测主渠道。
   allowed_fails: 1
   cooldown_time: 30

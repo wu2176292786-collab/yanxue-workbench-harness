@@ -19,11 +19,21 @@ Both lists come from the environment so the same image can run dev and prod:
 
     YX_TEXT_MODEL_IDS=MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
     YX_IMAGE_MODEL_IDS=gpt-image-2.6-flare,gpt-image-2.6-sunburst
+
+P0-1 (2026-12-05): LiteLLM 的主渠道→备用渠道 fallback 会在 router 内部把请求
+改名为 ``<model>-backup`` 再调一次，这个内部请求同样会经过本 hook。旧逻辑把
+``*-backup`` 当成人可以直接请求的未知模型拒绝，于是「上游抖动」被包装成
+「账号没权限」（403 AUTH）。现在 ``<--backup>`` 别名随其主模型一起放行，
+但**租户边界不变**：租户只接触 gateway-front，租户请求在那里先按用户可见
+模型白名单拦截（gateway-front 的 whitelist 不含 *-backup），而 litellm 只绑
+127.0.0.1 与 egress-net，不经 gateway-front 无法到达。所以这里的放行只服务
+LiteLLM 的内部 fallback，不会打开任何租户直连通道；未知模型仍然 403。
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 from datetime import datetime, time as dtime, timedelta, timezone
@@ -56,25 +66,54 @@ DEFAULT_TEXT_MODELS = (
 )
 DEFAULT_IMAGE_MODELS = ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
 
+# P1-3（2026-12-05）：用户可读文案。原则是「说人话 + 给下一步」，机器码只
+# 留在 code / x-yanxue-error-code / 日志里，不要求用户理解英文缩写。
+# 注意：经 gateway-front 的租户响应由 services/gateway-front/src/errors.ts 的
+# FRIENDLY 生成，两处必须保持一致（直接访问 litellm 时才用到这里）。
 FRIENDLY_MESSAGE = {
     "invalid_request": "请求内容不完整或格式不对，请检查后重试",
-    "invalid_api_key": "登录凭据已失效，请重新登录",
-    "model_not_allowed": "当前账号没有使用该模型的权限",
+    "invalid_api_key": "登录状态已失效，请重新登录后再试",
+    "model_not_allowed": "服务临时不可用，已自动重试，请稍后再试",
     "budget_exhausted": "今日额度已用完，明日 00:00 重置",
     "global_budget_exhausted": "系统本月总额度已用完，暂时只能查看",
     "image_quota_exhausted": "今日生图张数已用完，明日 00:00 重置",
     "rate_limited": "请求太频繁，请稍后再试",
     "concurrency_limited": "还有任务正在进行，请稍后再试",
     "queue_full": "当前排队人数已满，请稍后再试",
-    "queue_timeout": "排队时间过长，请稍后再试",
-    "upstream_rate_limited": "模型服务繁忙，请稍后再试",
-    "upstream_error": "模型服务暂时不可用，请稍后再试",
-    "upstream_timeout": "模型服务响应超时，请稍后再试",
+    "queue_timeout": "当前使用人数较多，请稍候",
+    "upstream_rate_limited": "模型服务繁忙，请稍后重试",
+    "upstream_error": "模型服务繁忙，请稍后重试",
+    "upstream_timeout": "模型服务响应超时，请稍后重试",
     "image_too_large": "图片太大，请压缩后再试",
     "unsupported_media": "不支持这种图片格式",
-    "content_policy": "内容不符合模型服务的使用规范",
-    "internal_error": "服务出现异常，请稍后再试",
+    "content_policy": "内容没有通过安全审核，请调整后重试",
+    "internal_error": "服务开小差了，请稍后重试",
 }
+
+# 每个错误给一个用户可执行的动作；gateway-front 会把它放进 details.action，
+# 便于前端/客服判断是「重试」「等额度重置」还是「联系客服」。
+NEXT_ACTION = {
+    "invalid_request": "edit_and_retry",
+    "invalid_api_key": "sign_in_again",
+    "model_not_allowed": "retry",
+    "budget_exhausted": "wait_until_reset",
+    "global_budget_exhausted": "wait_until_reset",
+    "image_quota_exhausted": "wait_until_reset",
+    "rate_limited": "retry",
+    "concurrency_limited": "retry",
+    "queue_full": "retry",
+    "queue_timeout": "retry",
+    "upstream_rate_limited": "retry",
+    "upstream_error": "retry",
+    "upstream_timeout": "retry",
+    "image_too_large": "edit_and_retry",
+    "unsupported_media": "edit_and_retry",
+    "content_policy": "edit_and_retry",
+    "internal_error": "retry_or_contact_support",
+}
+
+logger = logging.getLogger("yanxue_guard")
+BACKUP_SUFFIX = "-backup"
 
 RETRYABLE = {
     "rate_limited": 1,
@@ -135,6 +174,20 @@ def _model_lists() -> tuple[tuple[str, ...], tuple[str, ...]]:
     )
 
 
+def _with_fallbacks(models: tuple[str, ...]) -> tuple[str, ...]:
+    """用户可见模型 + 它们对应的内部 fallback 别名（``<model>-backup``）。
+
+    别名只在「主模型本身被放行」时才会派生，未知模型没有任何别名；这样
+    ``evil-backup`` 之类仍然被拒绝，白名单语义没有被放宽成「任何带 backup
+    后缀的名字都行」。
+    """
+    return models + tuple(f"{model}{BACKUP_SUFFIX}" for model in models)
+
+
+def _is_backup_of(model: str, models: tuple[str, ...]) -> bool:
+    return model.endswith(BACKUP_SUFFIX) and model[: -len(BACKUP_SUFFIX)] in models
+
+
 def _seconds_until_midnight_cn() -> int:
     now = datetime.now(CN_TZ)
     tomorrow = (now + timedelta(days=1)).date()
@@ -187,6 +240,7 @@ def classify_exception(exc: Exception) -> tuple[int, str]:
     """
     exc_type = getattr(exc, "type", None) or type(exc).__name__
     exc_type = str(exc_type)
+    lowered_type = exc_type.lower()
     message = str(getattr(exc, "message", "") or exc)
     lowered = message.lower()
 
@@ -202,12 +256,16 @@ def classify_exception(exc: Exception) -> tuple[int, str]:
         return 403, "model_not_allowed"
     if exc_type in ("timeout", "timeout_error") or "timeout" in lowered:
         return 504, "upstream_timeout"
-    if exc_type in (
-        "api_connection_error",
-        "service_unavailable_error",
-        "internal_server_error",
-        "api_error",
-        "upstream_error",
+    # P1-3：LiteLLM 抛出的类名是 CamelCase（InternalServerError /
+    # MidStreamFallbackError），且流中断会被包一层。按大小写不敏感匹配，
+    # 否则上游 500 会被归成 internal_error，文案就变成不准确的「服务异常」。
+    if (
+        "internal_server" in lowered_type
+        or "midstreamfallback" in lowered_type
+        or "internal server error" in lowered
+        or "service_unavailable" in lowered_type
+        or "apiconnection" in lowered_type
+        or lowered_type in ("api_error", "upstream_error", "upstream_error_exception")
     ):
         return 502, "upstream_error"
     return 500, "internal_error"
@@ -229,19 +287,23 @@ class YanxueGuard(CustomLogger):
 
         text_models, image_models = _model_lists()
         if "image" in str(call_type):
-            allowed = image_models
+            allowed_base = image_models
+            other_base = _with_fallbacks(text_models)
             category = "生图"
         elif str(call_type) in TEXT_CALL_TYPES:
-            allowed = text_models
+            allowed_base = text_models
+            other_base = _with_fallbacks(image_models)
             category = "文本"
         else:
             # Unsupported call type (embeddings, audio, ...): reject explicitly
             # instead of silently forwarding to a provider that may bill us.
             return _proxy_error(400, "invalid_request", data, f"不支持的调用类型：{call_type}")
 
+        # 主模型被放行时，LiteLLM 内部的 <model>-backup 也放行（P0-1）。
+        allowed = _with_fallbacks(allowed_base)
+
         if model not in allowed:
-            other = image_models if category == "文本" else text_models
-            if model in other:
+            if model in other_base:
                 # Contract §5.3: endpoint/model category mismatch is a 400,
                 # not a whitelist denial.
                 return _proxy_error(400, "invalid_request", data, "模型类别与调用端点不匹配")
@@ -257,6 +319,20 @@ class YanxueGuard(CustomLogger):
         traceback_str: Optional[str] = None,
     ) -> Optional[ProxyException]:
         status, code = classify_exception(original_exception)
+        # 可观测性（P1-3）：原始异常类型与报错文本只进日志，不返回给用户。
+        # 用户侧仍是 `[YX:<code>] 人话`；日志里保留完整错误码，便于 grep 与客服
+        # 按 request_id 定位。报错文本截断，避免日志被超长上游响应撑爆。
+        request_id = _request_id(request_data)
+        raw_message = str(getattr(original_exception, "message", "") or original_exception)
+        logger.warning(
+            "gateway_upstream_error request_id=%s yx_code=%s http_status=%s "
+            "original_type=%s original_message=%s",
+            request_id,
+            code,
+            status,
+            type(original_exception).__name__,
+            raw_message[:500].replace("\n", " "),
+        )
         # Never pass upstream text through verbatim: it can contain the real
         # upstream key alias or provider internals (contract §1 hard rule 3).
         return _proxy_error(status, code, request_data)

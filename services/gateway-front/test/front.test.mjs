@@ -86,6 +86,22 @@ function parse(body) {
   return JSON.parse(body);
 }
 
+  test("upstream 5xx carries a human message and a retry action (P1-3)", async () => {
+    handler = (_req, res) => {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "boom", type: "internal_server_error" } }));
+    };
+    const res = await post("/v1/chat/completions", { model: "MiniMax-M3.1-Flash", messages: [] });
+    const body = parse(await res.text());
+    assert.equal(res.status, 502);
+    assert.equal(body.error.code, "upstream_error");
+    assert.equal(body.error.details.action, "retry");
+    assert.match(body.error.message, /\u6a21\u578b\u670d\u52a1\u7e41\u5fd9/);
+    // 可观测性：机器码仍在响应头与 body 里。
+    assert.equal(res.headers.get("x-yanxue-error-code"), "upstream_error");
+    assert.ok(body.error.request_id);
+  });
+
 describe("model whitelist", () => {
   test("unknown model is rejected locally with 403 + [YX:model_not_allowed]", async () => {
     const res = await post("/v1/chat/completions", { model: "gpt-4o", messages: [] });
@@ -97,6 +113,19 @@ describe("model whitelist", () => {
     assert.match(body.error.message, /^\[YX:model_not_allowed\] /);
     assert.equal(body.error.details.scope, "model_whitelist");
     assert.equal(seen.length, 0, "rejected requests must not reach upstream");
+  });
+
+  test("a *-backup alias stays outside the tenant boundary (P0-1)", async () => {
+    // P0-1 的放行只在 litellm 内部 fallback 生效；租户在 gateway-front 就被
+    // 拦住，不能直接点名备用渠道。这条测试锁住这个安全语义。
+    const res = await post("/v1/chat/completions", { model: "MiniMax-M3.1-Flash-backup", messages: [] });
+    const body = parse(await res.text());
+    assert.equal(res.status, 403);
+    assert.equal(body.error.code, "model_not_allowed");
+    assert.equal(body.error.details.scope, "model_whitelist");
+    assert.equal(body.error.details.action, "retry");
+    assert.match(body.error.message, /\u670d\u52a1\u4e34\u65f6\u4e0d\u53ef\u7528/);
+    assert.equal(seen.length, 0);
   });
 
   test("an image model on a text route is 400 invalid_request", async () => {

@@ -392,6 +392,107 @@ describe("web-proxy", () => {
   });
 });
 
+describe("P1-2 验证墙收尾", () => {
+  async function startWallUpstream(content) {
+    const calls = [];
+    const server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        calls.push({ url: req.url, body: raw ? JSON.parse(raw) : {} });
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ content }));
+      });
+    });
+    await listen(server);
+    const { port } = server.address();
+    return {
+      base: `http://127.0.0.1:${port}`,
+      calls,
+      close: () => new Promise((resolve) => server.close(resolve)),
+    };
+  }
+
+  const WALL = "环境异常\n\n当前环境异常，完成验证后即可继续访问。\n\n去验证";
+
+  test("轻量抓取拿到验证页时返回 422，不再当正文", async () => {
+    const wall = await startWallUpstream(WALL);
+    const proxy = await startProxy(wall, { browserEnabled: false });
+    try {
+      const result = await call(proxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/wall", engine: "http" },
+      });
+      assert.equal(result.status, 422);
+      assert.equal(result.json.error.code, "verification_wall");
+      assert.equal(result.json.error.retryable, false);
+      assert.match(result.json.error.message, /换一个来源|粘贴/);
+    } finally {
+      await proxy.proxy.close();
+      await wall.close();
+    }
+  });
+
+  test("同一链接重复抓取被工具层直接挡回，不再打上游", async () => {
+    const wall = await startWallUpstream(WALL);
+    const proxy = await startProxy(wall, { browserEnabled: false });
+    try {
+      const body = { url: "https://93.184.216.34/wall-repeat", engine: "http" };
+      const first = await call(proxy.base, "/v1/tools/fetch", { body });
+      assert.equal(first.status, 422);
+      const second = await call(proxy.base, "/v1/tools/fetch", { body });
+      assert.equal(second.status, 422);
+      assert.equal(second.json.error.code, "verification_wall");
+      assert.equal(wall.calls.length, 1, "第二次请求不应再调用上游");
+    } finally {
+      await proxy.proxy.close();
+      await wall.close();
+    }
+  });
+
+  test("浏览器也返回验证页时同样收尾；连续三次撞墙后暂停自动抓取", async () => {
+    const wall = await startWallUpstream(WALL);
+    const proxy = await startProxy(wall, {
+      browserEnabled: true,
+      browserToken: "browser-token",
+    }, {
+      browse: async (url) => ({ content: WALL, title: "Weixin Official Accounts Platform", finalUrl: url, engine: "browser" }),
+    });
+    try {
+      for (const path of ["a", "b"]) {
+        const result = await call(proxy.base, "/v1/tools/fetch", {
+          body: { url: `https://93.184.216.34/${path}`, engine: "browser" },
+        });
+        assert.equal(result.status, 422);
+        assert.equal(result.json.error.code, "verification_wall");
+      }
+      const third = await call(proxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/c", engine: "browser" },
+      });
+      assert.equal(third.status, 429);
+      assert.equal(third.json.error.code, "verification_wall_budget");
+      assert.equal(third.json.error.retryable, false);
+    } finally {
+      await proxy.proxy.close();
+      await wall.close();
+    }
+  });
+
+  test("正文里只是提到验证码的长文章不误判", async () => {
+    const article = `# 账号安全指南\n\n${"登录时可能需要输入验证码，这是正常的安全措施。".repeat(60)}`;
+    const safe = await startWallUpstream(article);
+    const proxy = await startProxy(safe, { browserEnabled: false });
+    try {
+      const result = await call(proxy.base, "/v1/tools/fetch", {
+        body: { url: "https://93.184.216.34/article", engine: "http" },
+      });
+      assert.equal(result.status, 200);
+    } finally {
+      await proxy.proxy.close();
+      await safe.close();
+    }
+  });
+});
+
 describe("AuditLog", () => {
   test("截断超长 query 与 url", () => {
     const dir = mkdtempSync(join(tmpdir(), "yx-audit-"));

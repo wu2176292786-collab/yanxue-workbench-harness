@@ -41,8 +41,21 @@ export interface ErrorDetails {
   /** `null` suppresses the Retry-After header (e.g. image result unknown). */
   retry_after_seconds?: number | null;
   queue_position?: number;
+  /** P1-3：用户可执行动作（retry / wait_until_reset / sign_in_again / ...）。 */
+  action?: NextAction;
   [key: string]: unknown;
 }
+
+/**
+ * P1-3：每个错误给一个用户可执行的动作，供前端按动作渲染按钮/文案。
+ * 这是向后兼容的新字段——旧客户端忽略它，行为不变。
+ */
+export type NextAction =
+  | "retry"
+  | "retry_or_contact_support"
+  | "wait_until_reset"
+  | "sign_in_again"
+  | "edit_and_retry";
 
 export interface YxError {
   status: number;
@@ -50,24 +63,48 @@ export interface YxError {
   details: ErrorDetails;
 }
 
+// P1-3（2026-12-05）：用户可读文案。说人话 + 给下一步；机器码只留在
+// error.code / x-yanxue-error-code / 日志里（可观测性不牺牲）。
+// 与 deploy/gateway/hooks/yanxue_guard.py 的 FRIENDLY_MESSAGE 保持一致：
+// 直接打 litellm 和管理台看到的是那份，经 gateway-front 的租户流量看到这份。
 const FRIENDLY: Record<ErrorCode, string> = {
   invalid_request: "请求内容不完整或格式不对，请检查后重试",
-  invalid_api_key: "登录凭据已失效，请重新登录",
-  model_not_allowed: "当前账号没有使用该模型的权限",
+  invalid_api_key: "登录状态已失效，请重新登录后再试",
+  model_not_allowed: "服务临时不可用，已自动重试，请稍后再试",
   budget_exhausted: "今日额度已用完，明日 00:00 重置",
   global_budget_exhausted: "系统本月总额度已用完，暂时只能查看",
   image_quota_exhausted: "今日生图张数已用完，明日 00:00 重置",
   rate_limited: "请求太频繁，请稍后再试",
   concurrency_limited: "还有任务正在进行，请稍后再试",
   queue_full: "当前排队人数已满，请稍后再试",
-  queue_timeout: "排队时间过长，请稍后再试",
-  upstream_rate_limited: "模型服务繁忙，请稍后再试",
-  upstream_error: "模型服务暂时不可用，请稍后再试",
-  upstream_timeout: "模型服务响应超时，请稍后再试",
+  queue_timeout: "当前使用人数较多，请稍候",
+  upstream_rate_limited: "模型服务繁忙，请稍后重试",
+  upstream_error: "模型服务繁忙，请稍后重试",
+  upstream_timeout: "模型服务响应超时，请稍后重试",
   image_too_large: "图片太大，请压缩后再试",
   unsupported_media: "不支持这种图片格式",
-  content_policy: "内容不符合模型服务的使用规范",
-  internal_error: "服务出现异常，请稍后再试",
+  content_policy: "内容没有通过安全审核，请调整后重试",
+  internal_error: "服务开小差了，请稍后重试",
+};
+
+const NEXT_ACTION: Record<ErrorCode, NextAction> = {
+  invalid_request: "edit_and_retry",
+  invalid_api_key: "sign_in_again",
+  model_not_allowed: "retry",
+  budget_exhausted: "wait_until_reset",
+  global_budget_exhausted: "wait_until_reset",
+  image_quota_exhausted: "wait_until_reset",
+  rate_limited: "retry",
+  concurrency_limited: "retry",
+  queue_full: "retry",
+  queue_timeout: "retry",
+  upstream_rate_limited: "retry",
+  upstream_error: "retry",
+  upstream_timeout: "retry",
+  image_too_large: "edit_and_retry",
+  unsupported_media: "edit_and_retry",
+  content_policy: "edit_and_retry",
+  internal_error: "retry_or_contact_support",
 };
 
 export const RETRYABLE: Partial<Record<ErrorCode, number>> = {
@@ -79,6 +116,9 @@ export const RETRYABLE: Partial<Record<ErrorCode, number>> = {
   upstream_error: 5,
   upstream_timeout: 5,
   internal_error: 5,
+  // P0-1 之后这意味着「主模型抖动、已重试并切过备用渠道仍失败」，值得按
+  // Retry-After 再试一次；真正的租户模型配置错误很少见，文案同样可行动。
+  model_not_allowed: 5,
 };
 
 const NATIVE_TYPES: Record<string, ErrorCode> = {
@@ -227,6 +267,9 @@ export function normalizeUpstreamError(
     const model = /model=([^\s,)]+)/.exec(message);
     if (model) details.model = model[1];
   }
+  // P1-3：所有错误都带一个用户可执行的动作；技术细节（code/scope/model/
+  // request_id）仍完整保留在 details 与响应头里，供日志与客服定位。
+  details.action = NEXT_ACTION[code];
 
   return { status: contractStatus(code), code, details };
 }
@@ -245,6 +288,8 @@ export function errorResponse(
     "x-request-id": id,
   };
   if (retry !== undefined) headers["retry-after"] = String(retry);
+  // 每条错误都带 action（直接构造的错误也补上），旧客户端忽略该字段。
+  const details: ErrorDetails = { ...err.details, action: err.details.action ?? NEXT_ACTION[err.code] };
   const body = JSON.stringify({
     error: {
       message: `[YX:${err.code}] ${FRIENDLY[err.code]}`,
@@ -252,7 +297,7 @@ export function errorResponse(
       code: err.code,
       param: null,
       request_id: id,
-      details: err.details,
+      details,
     },
   });
   return { status: err.status, headers, body };

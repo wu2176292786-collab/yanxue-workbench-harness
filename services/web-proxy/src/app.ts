@@ -36,13 +36,22 @@ class ProxyError extends Error {
   readonly status: number;
   readonly code: string;
   readonly upstreamStatus?: number;
+  /** 可选的机器可读附加字段，进到响应体 error 里（P1-2）。 */
+  readonly extra?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, upstreamStatus?: number) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    upstreamStatus?: number,
+    extra?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "ProxyError";
     this.status = status;
     this.code = code;
     this.upstreamStatus = upstreamStatus;
+    this.extra = extra;
   }
 }
 
@@ -122,8 +131,14 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(body);
 }
 
-function sendError(res: ServerResponse, status: number, code: string, message: string): void {
-  sendJson(res, status, { error: { code, message } });
+function sendError(
+  res: ServerResponse,
+  status: number,
+  code: string,
+  message: string,
+  extra?: Record<string, unknown>,
+): void {
+  sendJson(res, status, { error: { code, message, ...(extra ?? {}) } });
 }
 
 function tooLarge(): ProxyError {
@@ -318,6 +333,71 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return /please enable javascript|enable javascript|javascript is (required|disabled)|<noscript/i.test(trimmed);
   }
 
+  /**
+   * P1-2（2026-12-05）：识别验证墙/反爬拦截页。
+   *
+   * 背景：微信等站点在数据中心 IP 上会返回 HTTP 200 + 一段「当前环境异常，
+   * 完成验证后即可继续访问」的短页面。代理原先把它当成功正文交给模型，
+   * 模型看到「没有正文」就换引擎/换链接反复重试，形成死循环。
+   *
+   * 只认明确的验证页特征，且对常见词加长度门槛（<1200 字），避免把
+   * 「讲验证码的文章」误判成验证墙。
+   */
+  function detectVerificationWall(content: string): string | null {
+    const text = content.replace(/\s+/g, " ");
+    if (text.length === 0) return null;
+    const strong = /(当前环境异常|环境异常[，,。]?\s*完成验证|完成验证后即可继续访问|checking your browser before accessing|cf-browser-verification|challenge-platform|verify you are human|are you (a )?robot)/i;
+    if (strong.test(text)) return "verification_page";
+    if (text.length <= 1200) {
+      const weak = /(人机验证|安全验证|滑动验证|访问验证|请输入验证码|完成下方验证|完成以下验证|please complete the security check|just a moment\.\.\.|attention required|unusual traffic)/i;
+      if (weak.test(text)) return "verification_page";
+    }
+    return null;
+  }
+
+  // 命中的 URL 10 分钟内不再真正抓取：工具层硬上限，重试同一链接只会
+  // 立刻拿回同一个结论，不再消耗上游调用、也不再拖 16 秒。
+  const walledUrls = new Map<string, number>();
+  const WALL_URL_TTL_MS = 10 * 60_000;
+  // 同一客户端 10 分钟内连续两次撞墙后，暂停自动抓取：这是第二道硬上限，
+  // 防止模型改用「别的链接」继续试。只影响撞过墙的客户端，不影响正常用户。
+  const wallStrikes = new Map<string, { count: number; resetAt: number }>();
+  const WALL_WINDOW_MS = 10 * 60_000;
+  const WALL_MAX_STRIKES = 2;
+
+  function noteVerificationWall(client: string): boolean {
+    const current = now();
+    const entry = wallStrikes.get(client);
+    if (!entry || entry.resetAt <= current) {
+      wallStrikes.set(client, { count: 1, resetAt: current + WALL_WINDOW_MS });
+      return false;
+    }
+    entry.count += 1;
+    return entry.count > WALL_MAX_STRIKES;
+  }
+
+  function refuseKnownWall(ctx: RequestContext): void {
+    if (ctx.url === undefined) return;
+    const expiry = walledUrls.get(ctx.url);
+    if (expiry === undefined || expiry <= now()) return;
+    if (noteVerificationWall(ctx.client)) {
+      throw new ProxyError(
+        429,
+        "verification_wall_budget",
+        "已连续遇到反爬验证，自动抓取暂时停用。请直接把正文粘贴给我，或换一个能打开的来源。",
+        undefined,
+        { retryable: false, reason: "verification_wall" },
+      );
+    }
+    throw new ProxyError(
+      422,
+      "verification_wall",
+      "该来源刚被反爬验证拦截，自动抓取不会成功。请换一个来源，或把正文直接粘贴给我。",
+      undefined,
+      { retryable: false, reason: "verification_wall" },
+    );
+  }
+
   async function performBrowse(
     url: string,
     timeoutMs: number,
@@ -431,6 +511,27 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
   ): number {
     ctx.engine = engine;
     ctx.bytes = Buffer.byteLength(content);
+    // P1-2：验证墙不当正文返回。给模型一句能收尾的话（换来源/粘贴正文），
+    // 并标明 retryable=false；同时记账，重复抓同一链接会被直接挡回。
+    if (detectVerificationWall(content) !== null && ctx.url !== undefined) {
+      walledUrls.set(ctx.url, now() + WALL_URL_TTL_MS);
+      if (noteVerificationWall(ctx.client)) {
+        throw new ProxyError(
+          429,
+          "verification_wall_budget",
+          "已连续遇到反爬验证，自动抓取暂时停用。请直接把正文粘贴给我，或换一个能打开的来源。",
+          undefined,
+          { retryable: false, reason: "verification_wall" },
+        );
+      }
+      throw new ProxyError(
+        422,
+        "verification_wall",
+        "该来源有反爬验证，无法自动读取正文。不要再重试这个链接；请换一个来源，或把正文直接粘贴给我。",
+        undefined,
+        { retryable: false, reason: "verification_wall" },
+      );
+    }
     if (extra.title !== undefined) ctx.title = extra.title;
     if (extra.finalUrl !== undefined) ctx.finalUrl = extra.finalUrl;
     if (extra.fallback) ctx.fallback = true;
@@ -459,6 +560,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       throw error;
     }
     ctx.url = url.toString();
+    refuseKnownWall(ctx);
     const engine = asString(body.engine) ?? "auto";
     if (engine !== "auto" && engine !== "http" && engine !== "browser") {
       throw new ProxyError(400, "invalid_request", "engine 只能是 auto、http 或 browser");
@@ -540,6 +642,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       throw error;
     }
     ctx.url = url.toString();
+    refuseKnownWall(ctx);
     const requested = Number(body.timeoutMs);
     const timeoutMs = Number.isFinite(requested)
       ? Math.min(Math.max(Math.trunc(requested), 5_000), 60_000)
@@ -691,7 +794,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
           status = error.status;
           errorCode = error.code;
           upstreamStatus = error.upstreamStatus;
-          if (!res.headersSent) sendError(res, error.status, error.code, error.message);
+          if (!res.headersSent) sendError(res, error.status, error.code, error.message, error.extra);
         } else {
           console.error(`[web-proxy] 未处理错误：${error instanceof Error ? error.message : String(error)}`);
           status = 500;
