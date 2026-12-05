@@ -50,6 +50,7 @@ export function ManualCard(props: ToolProps) {
       {meta.taskCount ? ` · ${meta.taskCount} 张任务卡` : ''}
       {meta.dayCount ? ` · ${meta.dayCount} 天课程` : ''}
     </div>
+    {meta.pdfBlockedReason ? <div style={{ ...muted, color: 'var(--dsw-alias-state-error-primary, #e5484d)' }}>{meta.pdfBlockedReason}</div> : null}
     {meta.warnings?.length ? <div style={{ ...muted, color: 'var(--dsw-alias-state-warning-primary, #b7791f)' }}>{meta.warnings.join('；')}</div> : null}
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       {meta.pdfUrl && <a href={meta.pdfUrl} target="_blank" rel="noreferrer" style={primary}>打开 PDF</a>}

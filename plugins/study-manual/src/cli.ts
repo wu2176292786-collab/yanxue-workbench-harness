@@ -43,12 +43,24 @@ async function main(): Promise<void> {
   }
   console.log(JSON.stringify({ step: 'pdf', ok: true, path: pdf.absolutePath, pages: pdf.pageCount, backend: pdf.backend, missingFonts: pdf.missingFonts }))
 
+  const fontReport = await runtime.inspectPdfFonts(pdf.absolutePath).catch((error): any => ({ ok: false, error: String(error) }))
+  console.log(JSON.stringify({
+    step: 'fonts', ok: fontReport.ok, usable: fontReport.usable ?? null, reason: fontReport.reason ?? null,
+    hasCjkText: fontReport.hasCjkText ?? null, hasCjkFont: fontReport.hasCjkFont ?? null,
+    fonts: (fontReport.fonts ?? []).map((font: any) => font.baseFont),
+  }))
+  const pdfUsable = fontReport.ok ? fontReport.usable !== false : true
+  const warnings: string[] = []
+  if (pdf.missingFonts.length) warnings.push(`PDF 已用替代字体渲染（文档声明但本机未安装：${pdf.missingFonts.join('、')}）`)
+  if (!pdfUsable) warnings.push('PDF 字体自检失败：文档含中文但没有嵌入中文字体，PDF 不提供')
+
   const result = {
     id: 'karst-3d', title: normalized.meta.title, createdAt: new Date().toISOString(),
-    docx: created.absolutePath, pdf: pdf.absolutePath,
+    docx: created.absolutePath, pdf: pdfUsable ? pdf.absolutePath : null,
     docxUrl: `/study-manual/files/karst-3d/${encodeURIComponent(created.relativePath)}`,
-    pdfUrl: `/study-manual/files/karst-3d/${encodeURIComponent(pdf.relativePath)}`,
-    pageCount: pdf.pageCount ?? null, ...stats, warnings: pdf.missingFonts.length ? [`渲染缺少字体：${pdf.missingFonts.join('、')}`] : [],
+    pdfUrl: pdfUsable ? `/study-manual/files/karst-3d/${encodeURIComponent(pdf.relativePath)}` : null,
+    pageCount: pdf.pageCount ?? null, ...stats, warnings,
+    pdfUsable, pdfBlockedReason: pdfUsable ? null : 'PDF 没有嵌入中文字体（会渲染成白纸）',
   }
   await writeFile(join(outDir, 'result.json'), JSON.stringify(result, null, 2))
 

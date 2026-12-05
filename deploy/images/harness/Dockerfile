@@ -112,9 +112,16 @@ RUN set -eux; \
 FROM ${NODE_IMAGE} AS runtime
 
 ARG APT_MIRROR=mirrors.aliyun.com
+# 云上直连 pypi.org 实测约 15 KB/s，20 秒的 wheel 要下载几分钟，
+# 构建经常卡死在 pip 这一步。与 apt 同理切到阿里云镜像。
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
 ENV DEBIAN_FRONTEND=noninteractive
 # bubblewrap/util-linux：Harness 沙箱在容器内的降级路径（SPIKE-03）；
 # python3-venv + 纯 Python 依赖：study-manual 的 DOCX 生成。
+# fontconfig + fonts-noto-cjk + fonts-liberation（2026-12-05，P0-2）：
+#   study-manual 的 DOCX 固定写宋体/黑体/Times New Roman，镜像缺字体时
+#   LibreOffice 回退 OpenSymbol（无 CJK 字形），PDF 变成白纸。这里装可自由
+#   分发的等价字体，默认家族名即 Noto Serif/Sans CJK SC 与 Liberation。
 RUN set -eux; \
     if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
       sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
@@ -123,15 +130,22 @@ RUN set -eux; \
     for attempt in $(seq 1 20); do \
       if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update \
          && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends \
-              bubblewrap util-linux python3 python3-venv ca-certificates; then apt_ok=1; break; fi; \
+              bubblewrap util-linux python3 python3-venv ca-certificates \
+              fontconfig fonts-noto-cjk fonts-liberation; then apt_ok=1; break; fi; \
       echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; \
     done; \
     [ "$apt_ok" = "1" ]; \
     rm -rf /var/lib/apt/lists/*
 
+# 宋体→Noto Serif CJK SC、黑体→Noto Sans CJK SC、Times New Roman→Liberation Serif。
+# 系统层兜底（libreoffice-kit 自身还有 fontkit fallback，两层互补）。
+COPY deploy/images/harness/fonts.conf /etc/fonts/conf.d/99-yx-cjk.conf
+RUN fc-cache -f && fc-match '宋体' && fc-match '黑体' && fc-match 'Times New Roman'
+
 COPY --from=export /src/plugins/study-manual/vendor/python/requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/harness/.tools/office-venv \
-  && /opt/harness/.tools/office-venv/bin/pip install --no-cache-dir --disable-pip-version-check -r /tmp/requirements.txt \
+  && /opt/harness/.tools/office-venv/bin/pip install --index-url "${PIP_INDEX_URL}" \
+       --no-cache-dir --disable-pip-version-check -r /tmp/requirements.txt \
   && rm -f /tmp/requirements.txt
 
 COPY --from=export /src/runtime /opt/harness/runtime

@@ -1,0 +1,5 @@
+6:YX_INSTANCE_IMAGE=yx-harness:fonts-20261205
+-rw------- 1 root root 691 Dec  5 17:05 /root/yx-workbench-cloud/deploy/cloud/.env.bak-fonts-20261205-204312
+yx-inst-inst_04ec8cdc98f7a2a4 yx-harness:fonts-20261205 Up 3 minutes (healthy)
+yx-inst-inst_0756b77c90ca3a2c yx-harness:fonts-20261205 Up 3 minutes (healthy)
+yx-inst-inst_0cee9339c411d003 yx-harness:fonts-20261205 Up 3 minutes (healthy)

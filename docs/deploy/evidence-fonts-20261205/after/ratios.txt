@@ -1,0 +1,11 @@
+暗像素占比（灰度<128，110dpi，A4 910x1287）
+before karst p-01.png    0.164%
+before karst p-02.png    0.039%
+before karst p-03.png    0.410%
+after karst  p-01.png    0.814%
+after karst  p-02.png    0.521%
+after karst  p-03.png    3.066%
+after karst  p-04.png    2.592%
+after letter p-01.png    0.823%
+after letter p-02.png    0.374%
+after letter p-03.png    2.057%

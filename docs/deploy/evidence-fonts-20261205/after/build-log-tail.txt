@@ -1,0 +1,30 @@
+#14 [runtime 10/15] COPY --from=export /export/plugins /opt/harness/plugins
+#14 DONE 0.9s
+
+#15 [runtime 11/15] COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/study-lite
+#15 DONE 0.4s
+
+#16 [runtime 12/15] COPY template-refs /opt/harness/template-refs
+#16 DONE 0.2s
+
+#17 [runtime 13/15] COPY deploy/images/harness/entrypoint.mjs deploy/images/harness/user-layer.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
+#17 DONE 0.1s
+
+#18 [runtime 14/15] RUN mkdir -p /data   && useradd --uid 10001 --user-group --create-home --home-dir /data/home --shell /usr/sbin/nologin harness   && mkdir -p /data/dsh-home /data/workspace /data/manual /data/tenant   && chown -R harness:harness /data   && chmod 0700 /data /data/dsh-home /data/workspace /data/manual /data/tenant   && chmod 0755 /opt/harness/bin/*.mjs
+#18 DONE 0.3s
+
+#19 [runtime 15/15] WORKDIR /data/workspace
+#19 DONE 0.1s
+
+#20 exporting to image
+#20 exporting layers
+#20 exporting layers 24.1s done
+#20 exporting manifest sha256:0dd6ca58c24f34c5c4493e727f46e834d999eec499978678f74fb23496f590bc 0.0s done
+#20 exporting config sha256:ce1c7d6fdc9e85b30e3bed8915e0d959ef9aee481158c4bc8b8a3f37ac0e7799 0.0s done
+#20 exporting attestation manifest sha256:9fd30e2d7887cfddb7ec6de332fcd1b39ff3d9803daeff602d492c35128ef69f 0.0s done
+#20 exporting manifest list sha256:c39b0efeba43cb1919c7791efb69e99e0d72560dc0dfafee63ac4cdcd4a9c603
+#20 exporting manifest list sha256:c39b0efeba43cb1919c7791efb69e99e0d72560dc0dfafee63ac4cdcd4a9c603 0.0s done
+#20 naming to docker.io/library/yx-harness:fonts-20261205 done
+#20 unpacking to docker.io/library/yx-harness:fonts-20261205
+#20 unpacking to docker.io/library/yx-harness:fonts-20261205 16.3s done
+#20 DONE 40.6s

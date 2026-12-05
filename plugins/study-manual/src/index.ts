@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ManualValidationError, validateManual, type Manual } from './manual-schema.ts'
 import { buildOfficeSpec } from './render-spec.ts'
-import { OfficeRuntime, OfficeRuntimeError, readJsonFile, sanitizeFileName } from './office-runtime.ts'
+import { OfficeRuntime, OfficeRuntimeError, readJsonFile, sanitizeFileName, type PdfFontReport } from './office-runtime.ts'
 
 export const name = 'dsh-study-manual'
 export const inject = ['tools', 'webServer', 'skills']
@@ -51,6 +51,34 @@ interface ManualRecord {
   dayCount: number
   taskCount: number
   warnings: string[]
+  /** PDF 是否通过字体自检；null 表示未检查（转换失败或自检脚本不可用）。 */
+  pdfUsable?: boolean | null
+  /** PDF 被拦下时给用户看的明确原因（缺中文字体会渲染成白纸）。 */
+  pdfBlockedReason?: string | null
+}
+
+/** 把字体自检结果翻译成运营人员能看懂、有下一步的提示。 */
+function describePdfFontProblem(report: PdfFontReport): string {
+  const names = [...new Set((report.fonts ?? [])
+    .filter(font => font.embedded)
+    .map(font => font.baseFont.replace(/^[A-Z]{6}\+/, ''))
+    .filter(Boolean))]
+  const detected = names.length ? `检测到：${names.slice(0, 4).join('、')}` : '没有检测到任何已嵌入字体'
+  if (report.reason === 'cjk_text_without_cjk_font') {
+    return `PDF 没有嵌入中文字体（${detected}），打开会是一张白纸，所以这次不提供 PDF。DOCX 的中文是正常的，请先下载 DOCX。`
+  }
+  return `PDF 没有嵌入可显示正文的字体（${detected}），打开可能是空白，所以这次不提供 PDF。DOCX 的中文是正常的，请先下载 DOCX。`
+}
+
+/** 工具结果的文字摘要：PDF 被字体自检拦下时，绝不能继续引导用户打开 PDF。 */
+function renderToolText(value: any): string {
+  const pdfLine = value.pdfUrl
+    ? `PDF：${value.pdfUrl}`
+    : `PDF 未生成${value.pdfBlockedReason ? `：${value.pdfBlockedReason}` : '，可下载 DOCX。'}`
+  const delivery = value.pdfUrl
+    ? '交付说明：此结果卡片上已自动渲染「打开 PDF」「下载 DOCX」按钮，用户点「打开 PDF」即可在浏览器预览，这就是唯一的预览方式。你无法读取文件内容，不要用 web_fetch 抓这些链接或本地路径（抓不到），也不要试图贴出文件正文充当预览；用户要预览时指引他点按钮即可。'
+    : '交付说明：结果卡片上只有「下载 DOCX」按钮，DOCX 的中文是正常的。本轮没有可用的 PDF，不要引导用户打开 PDF，也不要用 web_fetch 抓链接或本地路径；请告诉用户先下载 DOCX，或稍后重新生成。'
+  return `《${value.title}》已生成：${value.pageCount ? `${value.pageCount} 页，` : ''}约 ${value.wordCount} 字。\nDOCX：${value.docxUrl}\n${pdfLine}${value.warnings?.length ? `\n注意：${value.warnings.join(' ')}` : ''}\n${delivery}`
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -109,18 +137,46 @@ export function apply(ctx: Context, config: Config = {}): void {
 
     const converted = await runtime.convertToPdf({ projectRoot: workDir, docxName: created.relativePath })
     const warnings: string[] = [...validationWarnings]
-    if (!converted.ok) warnings.push(`PDF 未生成：${converted.reason}（DOCX 仍可下载）`)
-    if (converted.ok && converted.missingFonts.length) warnings.push(`渲染缺少字体：${converted.missingFonts.join('、')}`)
+    let pdfAbsolute: string | null = null
+    let pdfRelative: string | null = null
+    let pageCount: number | null = null
+    let pdfUsable: boolean | null = null
+    let pdfBlockedReason: string | null = null
+
+    if (!converted.ok) {
+      warnings.push(`PDF 未生成：${converted.reason}（DOCX 仍可下载）`)
+    } else {
+      // missingFonts 只说明「DOCX 声明的字体没装」；字体被成功替换时 PDF 仍然
+      // 正常。直接检查渲染出来的 PDF：文档含中文却没有任何 CJK 字体时（典型是
+      // 只剩 OpenSymbol），不再把白纸 PDF 交给用户。
+      const fontReport = await runtime.inspectPdfFonts(converted.absolutePath)
+        .catch((error): PdfFontReport => ({ ok: false, error: String(error) }))
+      pdfUsable = fontReport.ok ? fontReport.usable ?? true : null
+      if (fontReport.ok && fontReport.usable === false) {
+        pdfBlockedReason = describePdfFontProblem(fontReport)
+      } else {
+        pdfAbsolute = converted.absolutePath
+        pdfRelative = converted.relativePath
+        pageCount = converted.pageCount ?? null
+        if (converted.missingFonts.length) {
+          warnings.push(`PDF 已用替代字体渲染（文档声明但本机未安装：${converted.missingFonts.join('、')}），版面可能与 Word 略有差异。`)
+        }
+        if (!fontReport.ok) {
+          warnings.push('PDF 已生成，但字体自检没完成，无法确认中文是否可见；如打开为空白请下载 DOCX。')
+        }
+      }
+    }
 
     const record: ManualRecord = {
       id, title, createdAt: new Date().toISOString(),
       docx: join(workDir, created.relativePath),
-      pdf: converted.ok ? converted.absolutePath : null,
+      pdf: pdfAbsolute,
       docxUrl: `/study-manual/files/${encodeURIComponent(id)}/${encodeURIComponent(created.relativePath)}`,
-      pdfUrl: converted.ok ? `/study-manual/files/${encodeURIComponent(id)}/${encodeURIComponent(converted.relativePath)}` : null,
-      pageCount: converted.ok ? converted.pageCount ?? null : null,
+      pdfUrl: pdfRelative ? `/study-manual/files/${encodeURIComponent(id)}/${encodeURIComponent(pdfRelative)}` : null,
+      pageCount,
       chapters: stats.chapters, wordCount: stats.wordCount, tableCount: stats.tableCount,
       dayCount: stats.dayCount, taskCount: stats.taskCount, warnings,
+      pdfUsable, pdfBlockedReason,
     }
     writeFileSync(join(workDir, 'result.json'), JSON.stringify(record, null, 2))
     return record
@@ -139,7 +195,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value: any) => [{
         type: 'text',
-        text: `《${value.title}》已生成：${value.pageCount ? `${value.pageCount} 页，` : ''}约 ${value.wordCount} 字。\nDOCX：${value.docxUrl}\n${value.pdfUrl ? `PDF：${value.pdfUrl}` : 'PDF 未生成，可下载 DOCX。'}${value.warnings?.length ? `\n注意：${value.warnings.join(' ')}` : ''}\n交付说明：此结果卡片上已自动渲染「打开 PDF」「下载 DOCX」按钮，用户点「打开 PDF」即可在浏览器预览，这就是唯一的预览方式。你无法读取文件内容，不要用 web_fetch 抓这些链接或本地路径（抓不到），也不要试图贴出文件正文充当预览；用户要预览时指引他点按钮即可。`,
+        text: renderToolText(value),
       }],
       presentationMeta: (_args, value) => value,
     },

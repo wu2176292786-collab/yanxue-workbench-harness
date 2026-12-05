@@ -34,6 +34,20 @@ export class OfficeRuntimeError extends Error {
   }
 }
 
+/** PDF 字体自检结果（见 vendor/python/.../inspect_pdf_fonts.py）。 */
+export interface PdfFontReport {
+  ok: boolean
+  pageCount?: number
+  fonts?: { baseFont: string; subtype?: string; embedded: boolean; cjk: boolean; symbol: boolean }[]
+  sampleChars?: number
+  hasCjkText?: boolean
+  hasNonSymbolFont?: boolean
+  hasCjkFont?: boolean
+  usable?: boolean
+  reason?: string
+  error?: string
+}
+
 export interface RuntimeConfig {
   /** 绝对路径的 Python 解释器；缺省读 DSH_OFFICE_PYTHON，再尝试 PATH 里的 python3。 */
   pythonPath?: string
@@ -181,6 +195,22 @@ export class OfficeRuntime {
     } catch (error) {
       return { ok: false, reason: error instanceof OfficeRuntimeError ? error.message : String(error) }
     }
+  }
+
+  /**
+   * 检查渲染后的 PDF 是否真的有可用字体（P0-2 白纸问题）。
+   *
+   * `missingFonts` 只说明 DOCX 声明的字体没装，不等于渲染一定坏了——字体替换
+   * 成功时 PDF 仍然正常。这里直接看 PDF 里嵌入了什么字体：文档含中文但没有任何
+   * CJK 字体（典型是只剩 OpenSymbol）就判定不可用，避免把白纸交给用户。
+   */
+  async inspectPdfFonts(pdfPath: string): Promise<PdfFontReport> {
+    const python = await this.pythonPath()
+    const { stdout } = await execFile(python, [
+      '-I', '-B', '-X', 'utf8', runnerPath, 'documents.inspect_pdf_fonts',
+      '--input', pdfPath,
+    ], { timeout: 30_000 })
+    return parseReport(stdout) as unknown as PdfFontReport
   }
 
   /** 只做 PDF → PNG 预览（证据用，不在工具主路径里）。 */

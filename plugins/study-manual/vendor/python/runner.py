@@ -10,7 +10,7 @@ from pathlib import Path
 
 module = sys.argv.pop(1)
 allowed = {
-    "documents": {"create_document", "inspect_document", "validate_document"},
+    "documents": {"create_document", "inspect_document", "validate_document", "inspect_pdf_fonts"},
 }
 kind, _, command = module.partition(".")
 if command not in allowed.get(kind, set()):

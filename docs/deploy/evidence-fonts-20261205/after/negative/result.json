@@ -1,0 +1,32 @@
+{
+  "id": "karst-3d",
+  "title": "探秘喀斯特·地质研学 3 日",
+  "createdAt": "2026-12-05T12:43:06.928Z",
+  "docx": "/data/out/探秘喀斯特·地质研学 3 日.docx",
+  "pdf": null,
+  "docxUrl": "/study-manual/files/karst-3d/%E6%8E%A2%E7%A7%98%E5%96%80%E6%96%AF%E7%89%B9%C2%B7%E5%9C%B0%E8%B4%A8%E7%A0%94%E5%AD%A6%203%20%E6%97%A5.docx",
+  "pdfUrl": null,
+  "pageCount": 17,
+  "chapters": [
+    "cover",
+    "intro",
+    "destinations",
+    "schedule",
+    "daily",
+    "tasks",
+    "safety",
+    "packing",
+    "evaluation",
+    "appendix"
+  ],
+  "wordCount": 6189,
+  "tableCount": 11,
+  "dayCount": 3,
+  "taskCount": 4,
+  "warnings": [
+    "PDF 已用替代字体渲染（文档声明但本机未安装：Times New Roman、宋体、黑体、Courier）",
+    "PDF 字体自检失败：文档含中文但没有嵌入中文字体，PDF 不提供"
+  ],
+  "pdfUsable": false,
+  "pdfBlockedReason": "PDF 没有嵌入中文字体（会渲染成白纸）"
+}
