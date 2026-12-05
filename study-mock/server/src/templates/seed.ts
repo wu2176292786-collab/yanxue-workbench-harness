@@ -12,7 +12,12 @@
  * depth against restored backups).
  */
 import type { MaterialId } from '../materials.ts';
-import { TEMPLATE_SCHEMA_VERSION, type TemplateRecord, type TemplateTextSlot } from './model.ts';
+import {
+  TEMPLATE_SCHEMA_VERSION,
+  type TemplateRecord,
+  type TemplateReferenceImage,
+  type TemplateTextSlot,
+} from './model.ts';
 
 /** Fixed timestamp: seeds must be byte-identical across boots so upserts no-op. */
 const SEED_TIMESTAMP = Date.UTC(2026, 0, 1, 0, 0, 0);
@@ -199,6 +204,118 @@ const SEED_SPECS: SeedSpec[] = [
   },
 ];
 
+/** Capture date shared by this curation round (full provenance lives in SOURCES.md). */
+const REF_CAPTURED_AT = '2026-12-05';
+
+function ref(
+  material: string,
+  file: string,
+  sourceUrl: string,
+  author: string,
+  sourceName: string,
+  note: string,
+): TemplateReferenceImage {
+  return {
+    src: `/study/template-refs/${material}/${file}`,
+    sourceUrl,
+    author,
+    sourceName,
+    capturedAt: REF_CAPTURED_AT,
+    note,
+  };
+}
+
+/**
+ * Curated real-world design references, keyed by official template id.
+ *
+ * Every entry is a real designer's published work collected from a design
+ * platform (站酷). References are matched to the template's material + theme +
+ * style, and the images are stored under `template-refs/<material>/` so the
+ * platform can keep serving them after the seed is baked into an instance.
+ * Attribution (author + source page) is mandatory in the record; SOURCES.md
+ * carries the same table for reviewers.
+ */
+const SEED_REFERENCE_IMAGES: Record<string, TemplateReferenceImage[]> = {
+  // 山野课堂 · 自然探索 / 自然编辑插画
+  'tpl_seed_naturalist': [
+    ref('poster', 'seed-naturalist-01.jpg', 'https://www.zcool.com.cn/work/ZNzAzMDkzNjQ=.html', '鹿寻光', '站酷', '再见，夏天'),
+    ref('poster', 'seed-naturalist-02.jpg', 'https://www.zcool.com.cn/work/ZNjA2MDYxNjA=.html', '中电金信视觉', '站酷', '蚂蚁森林×上海自然博物馆联合生态海报'),
+    ref('poster', 'seed-naturalist-03.jpg', 'https://www.zcool.com.cn/work/ZNzA5NDY1MDA=.html', '杏仁儿Jess.X.', '站酷', '捡四季｜四季芳华，自然万物'),
+  ],
+  // 寻迹古韵 · 传统文化 / 现代东方
+  'tpl_seed_oriental': [
+    ref('backdrop', 'seed-oriental-01.jpg', 'https://www.zcool.com.cn/work/ZNTEyNTEyNzI=.html', 'LOGOUU', '站酷', '线下活动中式展览 东方美学生活'),
+    ref('backdrop', 'seed-oriental-02.jpg', 'https://www.zcool.com.cn/work/ZMTY4NDcwNzY=.html', '星空麦田文化', '站酷', '不争河山，只此一院'),
+    ref('backdrop', 'seed-oriental-03.jpg', 'https://www.zcool.com.cn/work/ZNTE5NTY0NzY=.html', '老寒头儿', '站酷', '天工追梦——郑州古代科技文物展'),
+  ],
+  // 26 科技研学 · 科技研学 / 瑞士平面
+  'tpl_seed_swiss-tech': [
+    ref('poster', 'seed-swiss-tech-01.jpg', 'https://www.zcool.com.cn/work/ZMzE1Mzk0Njg=.html', 'Fxckdown', '站酷', '近期字型与海报 Some Type & Poster'),
+    ref('poster', 'seed-swiss-tech-02.jpg', 'https://www.zcool.com.cn/work/ZNTkxMzQyMzI=.html', 'UUNN优势互动', '站酷', '水木未来科技品牌视觉'),
+    ref('poster', 'seed-swiss-tech-03.jpg', 'https://www.zcool.com.cn/work/ZNTI1NDI3ODA=.html', 'LxU以乘', '站酷', '极客公园×抖音 IF 2021 创新大会'),
+  ],
+  // 野外探索营 · 冬夏令营 / 复古户外
+  'tpl_seed_retro-camp': [
+    ref('flag', 'seed-retro-camp-01.jpg', 'https://www.zcool.com.cn/work/ZMjAyNzczMzI=.html', 'mrxuhome', '站酷', '一年一次的拓展队旗'),
+    ref('flag', 'seed-retro-camp-02.jpg', 'https://www.zcool.com.cn/work/ZMTc0OTIwOTY=.html', '木心林夕', '站酷', '校媒精英汇未来新闻人队旗'),
+    ref('flag', 'seed-retro-camp-03.jpg', 'https://www.zcool.com.cn/work/ZNjE1OTY2ODA=.html', '皮皮代王', '站酷', '折旅·网易雷火游戏创造夏令营'),
+  ],
+  // 劳动最光荣 · 劳动教育 / 多巴胺几何
+  'tpl_seed_dopamine-labor': [
+    ref('sign', 'seed-dopamine-labor-01.jpg', 'https://www.zcool.com.cn/work/ZNzA3NzIzMTI=.html', 'ke品牌活动设计', '站酷', '校招开学季美陈市集露营活动'),
+    ref('sign', 'seed-dopamine-labor-02.jpg', 'https://www.zcool.com.cn/work/ZNjc2NDA4NTI=.html', 'ke品牌活动设计', '站酷', '运动会海报美陈与活动物料'),
+    ref('sign', 'seed-dopamine-labor-03.jpg', 'https://www.zcool.com.cn/work/ZNzA2NzY2MDQ=.html', '今日待办ToDoList', '站酷', '糖巢·青年创想文化周'),
+  ],
+  // AI 未来实验室 · 科技研学 / 科技展览
+  'tpl_seed_ai-lab': [
+    ref('backdrop', 'seed-ai-lab-01.jpg', 'https://www.zcool.com.cn/work/ZNjI5NzczNDg=.html', 'CarrollSong', '站酷', '右脑科技 RightBrain AI 品牌设计'),
+    ref('backdrop', 'seed-ai-lab-02.jpg', 'https://www.zcool.com.cn/work/ZMjg3OTA4NDg=.html', '青藤文化', '站酷', '追一科技——走向更美好 AI 世界'),
+    ref('backdrop', 'seed-ai-lab-03.jpg', 'https://www.zcool.com.cn/work/ZNTI3Mzk4MjQ=.html', '阿盛as', '站酷', '南昌科技展厅'),
+  ],
+  // 重走长征路 · 红色教育 / 现代东方
+  'tpl_seed_long-march': [
+    ref('banner', 'seed-long-march-01.jpg', 'https://www.zcool.com.cn/work/ZNDU2NjIxNjA=.html', 'd阿玉', '站酷', '红色纪念馆布展（内黄）'),
+    ref('banner', 'seed-long-march-02.jpg', 'https://www.zcool.com.cn/work/ZNTIwODkxODg=.html', '时差设计', '站酷', '红色火车头党建工作站'),
+    ref('banner', 'seed-long-march-03.jpg', 'https://www.zcool.com.cn/work/ZNTc5ODY3MDg=.html', '3wtouch罗体', '站酷', '燎然长征文旅红色文创'),
+  ],
+  // 星空营学员证 · 冬夏令营 / 多巴胺几何
+  'tpl_seed_camp-badge': [
+    ref('badge', 'seed-camp-badge-01.jpg', 'https://www.zcool.com.cn/work/ZMzc0NDA5Mjg=.html', 'EG00000', '站酷', '夏令营整套物料'),
+    ref('badge', 'seed-camp-badge-02.jpg', 'https://www.zcool.com.cn/work/ZMjA4OTI3Ng==.html', 'XIHUI', '站酷', '高饱和彩色胸卡设计'),
+    ref('badge', 'seed-camp-badge-03.jpg', 'https://www.zcool.com.cn/work/ZMjU5NzMwNTY=.html', '守望者的音符', '站酷', '德国名校夏令营手册与胸牌'),
+  ],
+  // 星火少年 · 红色教育 / 复古户外
+  'tpl_seed_red-poster': [
+    ref('poster', 'seed-red-poster-01.jpg', 'https://www.zcool.com.cn/work/ZNjUyMDM5MTI=.html', '忘江', '站酷', '版画风格延安系列插画'),
+    ref('poster', 'seed-red-poster-02.jpg', 'https://www.zcool.com.cn/work/ZNTMyNjk2NDQ=.html', '影可洛夫斯基', '站酷', '红色革命系列水彩插画'),
+    ref('poster', 'seed-red-poster-03.jpg', 'https://www.zcool.com.cn/work/ZMzIzNzA0MzY=.html', '酸汽水设计实验室', '站酷', '延安宝塔区城市品牌推广'),
+  ],
+  // 湿地观鸟 · 自然探索 / 自然编辑插画
+  'tpl_seed_wetland-banner': [
+    ref('banner', 'seed-wetland-banner-01.jpg', 'https://www.zcool.com.cn/work/ZNzM0MzcxNzI=.html', '月皿原创工作室', '站酷', '当身体成为自然的容器 环保艺术展'),
+    ref('banner', 'seed-wetland-banner-02.jpg', 'https://www.zcool.com.cn/work/ZNTYzMTI2ODg=.html', '春和绘', '站酷', '环保之美，自然之美'),
+    ref('banner', 'seed-wetland-banner-03.jpg', 'https://www.zcool.com.cn/work/ZNDQ3MDM5MzI=.html', '王猛涛Tee', '站酷', '竹上清风·自然造物'),
+  ],
+  // 机器人战队 · 科技研学 / 科技展览
+  'tpl_seed_robot-flag': [
+    ref('flag', 'seed-robot-flag-01.jpg', 'https://www.zcool.com.cn/work/ZMzY2MTkzMTY=.html', '曦阳栖下', '站酷', '乐高主题夏令营 AI 机械时代'),
+    ref('flag', 'seed-robot-flag-02.jpg', 'https://www.zcool.com.cn/work/ZMjQxMDgyNzI=.html', '看山不是山1', '站酷', '致昌战狼队旗'),
+    ref('flag', 'seed-robot-flag-03.jpg', 'https://www.zcool.com.cn/work/ZMzc2NzkwMDA=.html', '小瑞砸', '站酷', '银河护卫队徽记'),
+  ],
+  // 赤焰小队手环 · 冬夏令营 / 多巴胺几何
+  'tpl_seed_team-wristband': [
+    ref('wristband', 'seed-team-wristband-01.jpg', 'https://www.zcool.com.cn/work/ZNjA1NzU0NzY=.html', '与你设计研究所', '站酷', 'nono IP 手环样机'),
+    ref('wristband', 'seed-team-wristband-02.jpg', 'https://www.zcool.com.cn/work/ZNjI4NjExODQ=.html', 'itschloe', '站酷', '活动手环设计'),
+    ref('wristband', 'seed-team-wristband-03.jpg', 'https://www.zcool.com.cn/work/ZNjUxNzA4ODg=.html', 'Adam34', '站酷', '趣野品牌活动主视觉'),
+  ],
+  // 小小农场主 · 劳动教育 / 自然编辑插画
+  'tpl_seed_farm-badge': [
+    ref('badge', 'seed-farm-badge-01.jpg', 'https://www.zcool.com.cn/work/ZMjMxODU4NTI=.html', '阿妮puls', '站酷', '手绘插画胸卡'),
+    ref('badge', 'seed-farm-badge-02.jpg', 'https://www.zcool.com.cn/work/ZNjc1NjY4ODQ=.html', '软木鼠ruanmushu', '站酷', '喜乐园野公园生日会视觉'),
+    ref('badge', 'seed-farm-badge-03.jpg', 'https://www.zcool.com.cn/work/ZNTcyNjgxMzI=.html', '澄艺设', '站酷', '新霆农场品牌全案'),
+  ],
+};
+
 function buildSeed(spec: SeedSpec): TemplateRecord {
   return {
     id: spec.id,
@@ -210,6 +327,7 @@ function buildSeed(spec: SeedSpec): TemplateRecord {
     // appends the material's English negative-space hint as a separate 留白要求.
     compositionNotes: spec.notes,
     textSlots: spec.slots,
+    referenceImages: SEED_REFERENCE_IMAGES[spec.id] ?? [],
     origin: 'seed',
     schemaVersion: TEMPLATE_SCHEMA_VERSION,
     previewTaskId: null,

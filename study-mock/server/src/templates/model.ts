@@ -44,6 +44,30 @@ export interface TemplateTextSlot {
   maxChars: number;
 }
 
+/**
+ * A curated real-world design reference attached to one official template.
+ *
+ * References are platform content (like the seed recipes), never user input:
+ * the image is served read-only from `/study/template-refs/<material>/…`, and
+ * the source fields keep attribution to the original designer/platform. The
+ * product only uses them as inspiration — generated artwork is always a fresh
+ * AI render, never a copy of the reference.
+ */
+export interface TemplateReferenceImage {
+  /** Shared static route under `/study/template-refs/`. */
+  src: string;
+  /** Original work page (attribution link). */
+  sourceUrl: string;
+  /** Designer / studio that made the work. */
+  author: string;
+  /** Source platform label, e.g. 站酷 / Behance. */
+  sourceName: string;
+  /** Capture date, `YYYY-MM-DD`. */
+  capturedAt: string;
+  /** Why this work is a good reference for the template (short Chinese line). */
+  note: string;
+}
+
 export interface TemplateRecord {
   id: string;
   title: string;
@@ -54,6 +78,8 @@ export interface TemplateRecord {
   /** Composition constraints in natural language (negative space, text zone…). */
   compositionNotes: string;
   textSlots: TemplateTextSlot[];
+  /** Curated real design references for this template (seeds only; may be empty). */
+  referenceImages: TemplateReferenceImage[];
   origin: TemplateOrigin;
   schemaVersion: number;
   /** Optional task whose successful output previews this template. */
@@ -155,6 +181,47 @@ function normalizeSlot(raw: unknown): TemplateTextSlot | null {
 }
 
 /**
+ * Path a reference image may use: one material directory + a safe filename.
+ * Mirrors the server-side guard in templates/refs.ts so a stored record can
+ * never point outside the platform reference directory.
+ */
+const REFERENCE_SRC_RE = /^\/study\/template-refs\/[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9._-]*\.(?:jpe?g|png|webp)$/;
+
+function referenceImageOf(raw: unknown): TemplateReferenceImage | null {
+  if (!isRecord(raw)) return null;
+  const src = stringOf(raw.src).trim();
+  if (!REFERENCE_SRC_RE.test(src)) return null;
+  const sourceUrl = stringOf(raw.sourceUrl).trim();
+  // Attribution is mandatory: without a source page the reference is uncredited.
+  if (!/^https?:\/\//.test(sourceUrl)) return null;
+  const author = stringOf(raw.author).trim();
+  if (!author) return null;
+  return {
+    src,
+    sourceUrl,
+    author: author.slice(0, 80),
+    sourceName: (stringOf(raw.sourceName).trim() || '设计原作').slice(0, 40),
+    capturedAt: stringOf(raw.capturedAt).trim().slice(0, 10),
+    note: stringOf(raw.note).trim().slice(0, 120),
+  };
+}
+
+/** Curated references, capped; entries that fail validation are dropped. */
+export function normalizeReferenceImages(raw: unknown): TemplateReferenceImage[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TemplateReferenceImage[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const ref = referenceImageOf(item);
+    if (!ref || seen.has(ref.src)) continue;
+    seen.add(ref.src);
+    out.push(ref);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+/**
  * Coerce a stored record into the current shape. Returns null when the record
  * is structurally unusable (no id / not an object) — callers treat that as a
  * missing row rather than crashing a list request.
@@ -200,6 +267,7 @@ export function normalizeTemplateRecord(raw: unknown): TemplateRecord | null {
     style: stringOf(r.style).slice(0, 40),
     compositionNotes: stringOf(r.compositionNotes).slice(0, 600),
     textSlots: slots,
+    referenceImages: normalizeReferenceImages(r.referenceImages),
     origin: r.origin === 'seed' ? 'seed' : 'user',
     schemaVersion: Math.max(version, TEMPLATE_SCHEMA_VERSION),
     previewTaskId,
@@ -214,7 +282,7 @@ export function normalizeTemplateRecord(raw: unknown): TemplateRecord | null {
 
 // ---------------------------------------------------------------- create validation
 
-const READONLY_FIELDS = new Set(['id', 'origin', 'schemaVersion', 'createdAt', 'updatedAt', 'userId']);
+const READONLY_FIELDS = new Set(['id', 'origin', 'schemaVersion', 'createdAt', 'updatedAt', 'userId', 'referenceImages']);
 
 function bad(status: number, code: string, message: string): never {
   throw new HttpError(status, code, message);
@@ -321,6 +389,8 @@ export function validateTemplateCreate(
     style,
     compositionNotes,
     textSlots,
+    // References are curated platform content; user templates never add them.
+    referenceImages: [],
     origin: 'user',
     schemaVersion: TEMPLATE_SCHEMA_VERSION,
     previewTaskId,

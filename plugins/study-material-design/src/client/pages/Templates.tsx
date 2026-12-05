@@ -6,7 +6,7 @@ import {
   type TemplateRecord,
 } from './api-templates.ts';
 import { getMaterial, materialAspect, type MaterialId } from './materials.ts';
-import { inspirationFor } from './templateRefs.ts';
+import { refsForTemplate } from './templateRefs.ts';
 import { toast } from './kit.tsx';
 
 type OriginFilter = 'all' | 'seed' | 'user';
@@ -274,7 +274,7 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
       ) : visible.length ? (
         <div className="tp-grid">
           {visible.map((t) => {
-            const refs = inspirationFor(t.materialId);
+            const refs = refsForTemplate(t);
             return (
             <button
               key={t.id}
@@ -288,7 +288,7 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
                   {refs.length ? (
                     <img
                       className="tp-art-img"
-                      src={refs[0]}
+                      src={refs[0].src}
                       alt={`${materialName(t.materialId)} 设计参考`}
                       loading="lazy"
                     />
@@ -364,20 +364,42 @@ export function TemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => v
               </div>
             )}
 
-            {inspirationFor(active.materialId).length > 0 && (
-              <section className="tp-inspiration">
-                <b>
-                  灵感参考 <em>仅作设计参考，成品由 AI 重新生成</em>
-                </b>
-                <div className="tp-insp-grid">
-                  {inspirationFor(active.materialId).map((src, i) => (
-                    <a key={src} href={src} target="_blank" rel="noreferrer" title="查看原图">
-                      <img src={src} alt={`${materialName(active.materialId)} 灵感参考 ${i + 1}`} loading="lazy" />
-                    </a>
-                  ))}
-                </div>
-              </section>
-            )}
+            {(() => {
+              const refs = refsForTemplate(active);
+              if (!refs.length) return null;
+              return (
+                <section className="tp-inspiration">
+                  <b>
+                    灵感参考 <em>真实设计原作 · 仅作参考，成品由 AI 重新生成</em>
+                  </b>
+                  <div className="tp-insp-grid">
+                    {refs.map((ref, i) => (
+                      <figure className="tp-insp-item" key={ref.src}>
+                        <a
+                          href={ref.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={ref.sourceUrl ? '查看原作' : '查看原图'}
+                        >
+                          <img
+                            src={ref.src}
+                            alt={`${materialName(active.materialId)} 灵感参考 ${i + 1}${ref.author ? `（${ref.author}）` : ''}`}
+                            loading="lazy"
+                          />
+                        </a>
+                        {(ref.author || ref.sourceName) && (
+                          <figcaption>
+                            {ref.author}
+                            {ref.author && ref.sourceName ? ' · ' : ''}
+                            {ref.sourceName}
+                          </figcaption>
+                        )}
+                      </figure>
+                    ))}
+                  </div>
+                </section>
+              );
+            })()}
 
             <form
               className="tp-form"

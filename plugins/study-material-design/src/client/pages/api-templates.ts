@@ -15,6 +15,18 @@ export interface TemplateTextSlot {
   maxChars: number;
 }
 
+/** Curated real design reference attached to an official template. */
+export interface TemplateReferenceImage {
+  /** Shared static route: /study/template-refs/<material>/<file>. */
+  src: string;
+  /** Original work page (attribution link). */
+  sourceUrl: string;
+  author: string;
+  sourceName: string;
+  capturedAt: string;
+  note: string;
+}
+
 export interface TemplateRecord {
   id: string;
   title: string;
@@ -24,6 +36,8 @@ export interface TemplateRecord {
   style: string;
   compositionNotes: string;
   textSlots: TemplateTextSlot[];
+  /** Seeds carry curated real references; user templates have an empty array. */
+  referenceImages?: TemplateReferenceImage[];
   origin: TemplateOrigin;
   schemaVersion: number;
   previewTaskId: string | null;

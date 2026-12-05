@@ -90,6 +90,8 @@ test('templates: seed detail + filters by material/theme/origin', async () => {
   assert.equal(detail.json().template.title, '山野课堂');
   assert.equal(detail.json().template.materialId, 'poster');
   assert.ok(detail.json().template.textSlots.length >= 2);
+  assert.equal(detail.json().template.referenceImages.length, 3, 'seed carries curated refs');
+  assert.ok(detail.json().template.referenceImages.every((r) => r.author && r.sourceUrl.startsWith('https://')));
 
   const posters = await app.inject({ method: 'GET', url: '/api/templates?material=poster' });
   assert.equal(posters.json().total, 3);
@@ -147,6 +149,7 @@ test('templates: create validation rejects bad shapes with contract codes', asyn
     [{ ...USER_TEMPLATE, materialId: 'spaceship' }, 400, 'invalid_material'],
     [{ ...USER_TEMPLATE, id: 'tpl_hijack' }, 400, 'readonly_field'],
     [{ ...USER_TEMPLATE, origin: 'seed' }, 400, 'readonly_field'],
+    [{ ...USER_TEMPLATE, referenceImages: [{ src: '/study/template-refs/poster/01.jpg', sourceUrl: 'https://example.com' }] }, 400, 'readonly_field'],
     [{ ...USER_TEMPLATE, textSlots: [{ key: 'Bad-Key', label: 'x' }] }, 400, 'invalid_text_slots'],
     [{ ...USER_TEMPLATE, textSlots: [{ key: 'title', label: 'a' }, { key: 'title', label: 'b' }] }, 400, 'invalid_text_slots'],
     [{ ...USER_TEMPLATE, textSlots: Array.from({ length: 7 }, (_, i) => ({ key: `k${i}`, label: 'x' })) }, 400, 'invalid_text_slots'],

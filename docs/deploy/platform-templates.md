@@ -1,6 +1,6 @@
 # 平台级模板共享层（2026-12-04）
 
-> 目标：模板中心的 **13 个官方模板 + 44 张策展参考图** 成为平台级全局只读内容，
+> 目标：模板中心的 **13 个官方模板 + 83 张策展参考图（44 张物料级 + 39 张模板专属）** 成为平台级全局只读内容，
 > 所有租户实例可见；用户自建模板仍然租户私有，M5 隔离不破。
 
 ## 1. 分层语义（复用现有 origin / tenant_id / workspace 规则，不建新表）
@@ -17,7 +17,7 @@
 
 ## 2. 参考图共享通道
 
-44 张图不属于任何租户。权威副本放在唯一的共享研学后端，实例镜像内再保留一份只读
+参考图不属于任何租户（官方模板自身的 `referenceImages` 记录走 templates 表，图片文件走同一通道）。权威副本放在唯一的共享研学后端，实例镜像内再保留一份只读
 副本作为断连兜底（Docker 分层，宿主机上仍只有一份，不随实例数复制）：
 
 ```
@@ -33,7 +33,7 @@
 挂到 `study-backend:/opt/template-refs:ro`，路由见 `server/src/templates/refs.ts`。
 
 - 只允许 `material/file.(jpg|jpeg|png|webp)`，做 `resolve()` 越界校验；
-- `GET /api/template-refs/manifest` 返回文件清单（`total=44`）；
+- `GET /api/template-refs/manifest` 返回文件清单（`total=83`）；
 - 目录未同步时 manifest 为空、单图为 404，不会 500；
 - 实例无外网、实例之间互访被 nftables 拒绝，但实例 → 研学后端 8896 是既有白名单，
   不需要新增网络规则；
@@ -45,7 +45,7 @@
 | 内容 | 权威位置 | 云上落点 | 分发方式 |
 |---|---|---|---|
 | 13 个官方模板 | `study-mock/server/src/templates/seed.ts`（代码）；`study-mock/data/templates.jsonl`（空卷种子） | study-backend 的 `/data/templates.jsonl` + 每次启动 upsert | 镜像构建时复制；启动注入；全租户共享 |
-| 44 张参考图 | 仓库根 `template-refs/<material>/<n>.jpg` | ① 云服务器仓库副本 `<repo>/template-refs/`，只读挂到 `study-backend:/opt/template-refs`；② 实例镜像 `/opt/harness/template-refs` | 后端 `GET /api/template-refs/*`（内网）+ 实例镜像只读副本兜底 |
+| 83 张参考图 | 仓库根 `template-refs/<material>/<n>.jpg` | ① 云服务器仓库副本 `<repo>/template-refs/`，只读挂到 `study-backend:/opt/template-refs`；② 实例镜像 `/opt/harness/template-refs` | 后端 `GET /api/template-refs/*`（内网）+ 实例镜像只读副本兜底 |
 | 图片版权说明 | 仓库根 `SOURCES.md` | 不随运行时分发（仅内部参考） | — |
 
 ## 4. 部署步骤（只动 study-backend）
@@ -63,7 +63,7 @@ docker compose --env-file .env up -d --build study-backend
 
 # 3) 验证
 docker exec yx-cloud-study-backend-1 wget -qO- \
-  http://127.0.0.1:8896/api/template-refs/manifest   # 期望 total=44
+  http://127.0.0.1:8896/api/template-refs/manifest   # 期望 total=83
 ```
 
 断线影响：仅 study-backend 容器重建（秒级），实例与网关不重启；模板/项目数据在

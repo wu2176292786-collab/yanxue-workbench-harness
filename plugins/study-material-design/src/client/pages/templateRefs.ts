@@ -6,6 +6,8 @@
  * 这些图只作为设计参考展示，模板产出的设计仍由 AI 按提示词重新生成，
  * 不会复制原图。
  */
+import type { TemplateReferenceImage } from './api-templates.ts';
+
 export const templateRefs: Record<string, string[]> = {
   banner: [
     '/study/template-refs/banner/01.jpg',
@@ -86,4 +88,28 @@ export const templateRefs: Record<string, string[]> = {
 /** Reference images for a material; empty when we have no curated refs. */
 export function inspirationFor(materialId: string): string[] {
   return templateRefs[materialId] ?? []
+}
+
+/**
+ * References to show for one template.
+ *
+ * Official templates carry their own hand-curated references matched to the
+ * template's direction (theme + style), including attribution. Older seeds and
+ * user templates have none, so fall back to the material-level inspiration set
+ * that shipped with the template center — the same images, just without a
+ * per-work credit line.
+ */
+export function refsForTemplate(t: {
+  materialId: string
+  referenceImages?: TemplateReferenceImage[] | null
+}): TemplateReferenceImage[] {
+  if (t.referenceImages?.length) return t.referenceImages
+  return inspirationFor(t.materialId).map((src) => ({
+    src,
+    sourceUrl: src,
+    author: '',
+    sourceName: '',
+    capturedAt: '',
+    note: '',
+  }))
 }

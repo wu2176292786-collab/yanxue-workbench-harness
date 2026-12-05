@@ -1,7 +1,7 @@
 /**
  * 平台级模板参考图（shared platform assets）。
  *
- * 13 个官方模板是代码内置的只读配方（`origin='seed'`）；44 张灵感参考图则是
+ * 13 个官方模板是代码内置的只读配方（`origin='seed'`）；平台策展参考图（物料级 + 官方模板专属）则是
  * 平台内容，不属于任何租户。云上实例没有外网，也不保证镜像里带仓库根目录，
  * 因此这些图由**共享研学后端**统一提供：
  *
@@ -31,7 +31,7 @@ const MEDIA_TYPES: Record<string, string> = {
 const SAFE_REL = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9._-]*\.(?:jpe?g|png|webp)$/;
 
 export interface TemplateRefsManifest {
-  /** 参考图总数（当前 44）。 */
+  /** 参考图总数（物料级 44 + 官方模板专属 39）。 */
   total: number;
   /** materialId → 相对路径列表（`banner/01.jpg`）。 */
   materials: Record<string, string[]>;

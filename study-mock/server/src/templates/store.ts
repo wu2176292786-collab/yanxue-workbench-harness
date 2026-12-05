@@ -237,6 +237,7 @@ interface PgTemplateRow {
   style: string;
   composition_notes: string;
   text_slots: unknown;
+  reference_images: unknown;
   origin: TemplateOrigin;
   schema_version: number;
   preview_task_id: string | null;
@@ -257,6 +258,7 @@ function rowToTemplate(row: PgTemplateRow): TemplateRecord | null {
     style: row.style,
     compositionNotes: row.composition_notes,
     textSlots: row.text_slots,
+    referenceImages: row.reference_images,
     origin: row.origin,
     schemaVersion: row.schema_version,
     previewTaskId: row.preview_task_id,
@@ -284,8 +286,8 @@ export class PostgresTemplateStore implements TemplateStore {
       await this.pool.query(
         `INSERT INTO templates
            (id, title, material_id, theme, style, composition_notes, text_slots, origin, schema_version,
-            preview_task_id, user_id, tenant_id, workspace_id, anon_key, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,to_timestamp($15 / 1000.0),to_timestamp($16 / 1000.0))
+            preview_task_id, user_id, tenant_id, workspace_id, anon_key, created_at, updated_at, reference_images)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,to_timestamp($15 / 1000.0),to_timestamp($16 / 1000.0),$17::jsonb)
          ON CONFLICT (id) DO UPDATE SET
            title = EXCLUDED.title,
            material_id = EXCLUDED.material_id,
@@ -293,6 +295,7 @@ export class PostgresTemplateStore implements TemplateStore {
            style = EXCLUDED.style,
            composition_notes = EXCLUDED.composition_notes,
            text_slots = EXCLUDED.text_slots,
+           reference_images = EXCLUDED.reference_images,
            schema_version = EXCLUDED.schema_version,
            preview_task_id = EXCLUDED.preview_task_id,
            updated_at = EXCLUDED.updated_at
@@ -314,6 +317,7 @@ export class PostgresTemplateStore implements TemplateStore {
           seed.anonKey ?? null,
           seed.createdAt,
           seed.updatedAt,
+          JSON.stringify(seed.referenceImages),
         ],
       );
     }
@@ -323,8 +327,8 @@ export class PostgresTemplateStore implements TemplateStore {
     await this.pool.query(
       `INSERT INTO templates
          (id, title, material_id, theme, style, composition_notes, text_slots, origin, schema_version,
-          preview_task_id, user_id, tenant_id, workspace_id, anon_key, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,to_timestamp($15 / 1000.0),to_timestamp($16 / 1000.0))
+          preview_task_id, user_id, tenant_id, workspace_id, anon_key, created_at, updated_at, reference_images)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,to_timestamp($15 / 1000.0),to_timestamp($16 / 1000.0),$17::jsonb)
        ON CONFLICT (id) DO UPDATE SET
          title = EXCLUDED.title,
          material_id = EXCLUDED.material_id,
@@ -332,6 +336,7 @@ export class PostgresTemplateStore implements TemplateStore {
          style = EXCLUDED.style,
          composition_notes = EXCLUDED.composition_notes,
          text_slots = EXCLUDED.text_slots,
+         reference_images = EXCLUDED.reference_images,
          schema_version = EXCLUDED.schema_version,
          preview_task_id = EXCLUDED.preview_task_id,
          updated_at = EXCLUDED.updated_at`,
@@ -352,6 +357,7 @@ export class PostgresTemplateStore implements TemplateStore {
         record.anonKey ?? null,
         record.createdAt,
         record.updatedAt,
+        JSON.stringify(record.referenceImages),
       ],
     );
   }
