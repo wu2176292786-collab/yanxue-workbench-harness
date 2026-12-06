@@ -173,9 +173,9 @@
 # 进而 ui-sidebar（required）启动失败、整个 Web 界面打不开。
 
 # ── Office Kit：手册走 study-manual 自带的 LibreOffice Kit，不经过该行 ────────
-# 若 TASK-1.1 需要右侧文档预览直接渲染 Office 文件，把这两行改回 enabled。
+# 2026-12-06：用户需要右侧文档预览，office-kit 已启用（skill-office 仍禁用——
+# 那是 Agent 文档编辑工具集，预览不依赖它，按需再开）。
 - id: office-kit
-  disabled: true
 - id: skill-office
   disabled: true
 
