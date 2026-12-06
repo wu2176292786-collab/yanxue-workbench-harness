@@ -33,6 +33,8 @@ export interface WebProxyConfig {
   auditPath: string | null;
   /** 浏览器服务是否启用（web-proxy 调用 yx-browser）。 */
   browserEnabled: boolean;
+  /** 验证墙冷却的 Redis（redis://host:6379/2）；空串=进程内存态（降级）。 */
+  redisUrl: string;
   /** 浏览器服务基址（tenant-net 固定地址）。 */
   browserBase: string;
   /** 调用浏览器服务的令牌；只在本进程环境。 */
@@ -92,6 +94,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     globalConcurrency: num(env, "YX_WEB_PROXY_CONCURRENCY", 16, 1, 1_000),
     auditPath: env.YX_WEB_PROXY_AUDIT_PATH === "" ? null : str(env, "YX_WEB_PROXY_AUDIT_PATH", "/var/log/yx-web-proxy/audit.jsonl"),
     browserEnabled: env.YX_BROWSER_ENABLED === "1" || env.YX_BROWSER_ENABLED === "true",
+    redisUrl: env.YX_REDIS_URL?.trim() ?? "",
     browserBase: str(env, "YX_BROWSER_BASE", "http://172.32.40.13:8097").replace(/\/+$/, ""),
     browserToken: env.YX_BROWSER_TOKEN?.trim() ?? "",
     browserProxyPort: num(env, "YX_BROWSER_PROXY_PORT", 8098, 0, 65_535),

@@ -10,6 +10,7 @@
  * 两个入口都是增量或等价替换；不接管图片工具的成果卡片。
  */
 import type { ExecutionState } from '../shared/types.ts'
+import { backstopExecutionState } from '../shared/fold.ts'
 import { GATEWAY_NAMESPACE, tr } from '../shared/i18n.ts'
 import { parseGatewayError } from '../shared/gateway.ts'
 import { latestGatewayIssue } from './gateway-state.ts'
@@ -52,7 +53,8 @@ export function GatewayTurnError(props: SlotComponentProps) {
 export function GatewayStatusDock(props: SlotComponentProps) {
   const useProjection = props?.useProjection
   // list 槽位的会话作用域 runtime 会提供 useProjection；没有它时安静地不渲染。
-  const exec = typeof useProjection === 'function' ? useProjection('studyExecution') as ExecutionState | null | undefined : undefined
+  const execRaw = typeof useProjection === 'function' ? useProjection('studyExecution') as ExecutionState | null | undefined : undefined
+  const exec = execRaw ? backstopExecutionState(execRaw, Date.now()) : execRaw
   const issue = latestGatewayIssue(exec)
   if (!issue) return null
   const notice = issue.notice

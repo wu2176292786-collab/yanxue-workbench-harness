@@ -289,3 +289,34 @@ export function foldAll(sessionId: string, events: Iterable<FoldEvent>): Executi
   for (const event of events) state = foldEvent(state, event)
   return state
 }
+
+/**
+ * 超时兜底（P-D 保险2，2026-12-06）：纯推导、不写回。
+ *
+ * turn/call 的状态由事件流折叠而来；事件流中断（崩溃/断网/插件崩）时
+ * 不会产生新事件，状态永远卡在 running——前端永远转圈。
+ * 这里在读取侧补救：running 且心跳（最近事件时间或 turn 开始时间，取较新者）
+ * 距今超过阈值，即推导为 interrupted。真活着的任务有心跳事件不会误伤。
+ * 阈值 = guard 任务超时（15min）+ 1 分钟余量。
+ */
+export const RUN_TIMEOUT_BACKSTOP_MS = 16 * 60_000
+
+export function backstopExecutionState<S extends ExecutionState>(state: S, nowMs: number): S {
+  const beatCandidates: number[] = []
+  for (const turn of state.turns) if (turn.startedAt) beatCandidates.push(turn.startedAt)
+  for (const event of state.events) if (event.timestamp) beatCandidates.push(event.timestamp)
+  const lastBeat = beatCandidates.length ? Math.max(...beatCandidates) : 0
+  if (!lastBeat || nowMs - lastBeat < RUN_TIMEOUT_BACKSTOP_MS) return state
+  let changed = false
+  const turns = state.turns.map(t => {
+    if (t.status !== 'running') return t
+    changed = true
+    return { ...t, status: 'interrupted' as const }
+  })
+  const calls = state.calls.map(c => {
+    if (c.status !== 'running' && c.status !== 'awaiting_approval') return c
+    changed = true
+    return { ...c, status: 'interrupted' as const }
+  })
+  return changed ? { ...state, turns, calls, activeTurn: null } : state
+}

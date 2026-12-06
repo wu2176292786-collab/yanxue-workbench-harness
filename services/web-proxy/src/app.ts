@@ -18,6 +18,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { AuditLog } from "./audit.ts";
 import type { WebProxyConfig } from "./config.ts";
+import { RedisClient } from "./redis.ts";
+import { MemoryWallStore, ResilientWallStore, type WallStore } from "./wall-store.ts";
 import { assertSafeFetchUrl, BlockedUrlError, type Lookup } from "../../shared/ssrf.ts";
 
 export interface SearchSource {
@@ -355,13 +357,14 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return null;
   }
 
-  // 命中的 URL 10 分钟内不再真正抓取：工具层硬上限，重试同一链接只会
+    // 命中的 URL 10 分钟内不再真正抓取：工具层硬上限，重试同一链接只会
   // 立刻拿回同一个结论，不再消耗上游调用、也不再拖 16 秒。
-  const walledUrls = new Map<string, number>();
+  const wallStore: WallStore = config.redisUrl
+    ? new ResilientWallStore(new RedisClient({ url: config.redisUrl }))
+    : new MemoryWallStore();
   const WALL_URL_TTL_MS = 10 * 60_000;
   // 同一客户端 10 分钟内连续两次撞墙后，暂停自动抓取：这是第二道硬上限，
   // 防止模型改用「别的链接」继续试。只影响撞过墙的客户端，不影响正常用户。
-  const wallStrikes = new Map<string, { count: number; resetAt: number }>();
   const WALL_WINDOW_MS = 10 * 60_000;
   const WALL_MAX_STRIKES = 2;
 
@@ -418,32 +421,24 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return [...out];
   }
 
-  function noteVerificationWall(client: string): boolean {
-    const current = now();
-    const entry = wallStrikes.get(client);
-    if (!entry || entry.resetAt <= current) {
-      wallStrikes.set(client, { count: 1, resetAt: current + WALL_WINDOW_MS });
-      return false;
-    }
-    entry.count += 1;
-    return entry.count > WALL_MAX_STRIKES;
+  async function noteVerificationWall(client: string): Promise<boolean> {
+    const count = await wallStore.strike(client, WALL_WINDOW_MS);
+    return count > WALL_MAX_STRIKES;
   }
 
-  function walled(ctx: RequestContext): boolean {
+  async function walled(ctx: RequestContext): Promise<boolean> {
     if (ctx.url === undefined) return false;
-    const current = now();
+    const keys: string[] = [];
     for (const candidate of [ctx.url, ...embeddedTargets(ctx.url)]) {
       const key = wallKey(candidate);
-      if (key === null) continue;
-      const expiry = walledUrls.get(key);
-      if (expiry !== undefined && expiry > current) return true;
+      if (key !== null) keys.push(key);
     }
-    return false;
+    return keys.length > 0 ? wallStore.isWalled(keys) : false;
   }
 
-  function refuseKnownWall(ctx: RequestContext): void {
-    if (!walled(ctx)) return;
-    if (noteVerificationWall(ctx.client)) {
+  async function refuseKnownWall(ctx: RequestContext): Promise<void> {
+    if (!(await walled(ctx))) return;
+    if (await noteVerificationWall(ctx.client)) {
       throw new ProxyError(
         429,
         "verification_wall_budget",
@@ -565,13 +560,13 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return 200;
   }
 
-  function sendFetchResult(
+  async function sendFetchResult(
     res: ServerResponse,
     ctx: RequestContext,
     content: string,
     engine: "deepseek" | "browser",
     extra: { title?: string; finalUrl?: string; fallback?: boolean; fallbackFailed?: boolean } = {},
-  ): number {
+  ): Promise<number> {
     ctx.engine = engine;
     ctx.bytes = Buffer.byteLength(content);
     // P1-2：验证墙不当正文返回。给模型一句能收尾的话（换来源/粘贴正文），
@@ -590,11 +585,13 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       || (engine === "browser" && shortUnusable && title.trim().length === 0);
     if (wallHit && ctx.url !== undefined) {
       // 记录直接链接和链接里嵌套的目标（镜像站绕路时，原站点同样失效）。
+      const hitKeys: string[] = [];
       for (const candidate of [ctx.url, ...embeddedTargets(ctx.url)]) {
         const key = wallKey(candidate);
-        if (key !== null) walledUrls.set(key, now() + WALL_URL_TTL_MS);
+        if (key !== null) hitKeys.push(key);
       }
-      if (noteVerificationWall(ctx.client)) {
+      if (hitKeys.length > 0) await wallStore.noteWalled(hitKeys, WALL_URL_TTL_MS);
+      if (await noteVerificationWall(ctx.client)) {
         throw new ProxyError(
           429,
           "verification_wall_budget",
@@ -639,7 +636,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       throw error;
     }
     ctx.url = url.toString();
-    refuseKnownWall(ctx);
+    await refuseKnownWall(ctx);
     const engine = asString(body.engine) ?? "auto";
     if (engine !== "auto" && engine !== "http" && engine !== "browser") {
       throw new ProxyError(400, "invalid_request", "engine 只能是 auto、http 或 browser");
@@ -647,7 +644,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
 
     if (engine === "browser") {
       const result = await performBrowse(url.toString(), config.browserTimeoutMs);
-      return sendFetchResult(res, ctx, result.content, "browser", {
+      return await sendFetchResult(res, ctx, result.content, "browser", {
         ...(result.title === undefined ? {} : { title: result.title }),
         ...(result.finalUrl === undefined ? {} : { finalUrl: result.finalUrl }),
       });
@@ -660,7 +657,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       if (content === undefined) {
         throw new ProxyError(502, "upstream_bad_response", "上游抓取响应格式不正确");
       }
-      return sendFetchResult(res, ctx, content, "deepseek");
+      return await sendFetchResult(res, ctx, content, "deepseek");
     }
 
     // auto：先走轻量抓取（便宜、快）；内容薄或失败再改走浏览器。
@@ -680,13 +677,13 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     }
 
     if (httpContent !== undefined && !isThinContent(httpContent)) {
-      return sendFetchResult(res, ctx, httpContent, "deepseek");
+      return await sendFetchResult(res, ctx, httpContent, "deepseek");
     }
 
     if (config.browserEnabled) {
       try {
         const result = await performBrowse(url.toString(), config.browserTimeoutMs);
-        return sendFetchResult(res, ctx, result.content, "browser", {
+        return await sendFetchResult(res, ctx, result.content, "browser", {
           fallback: true,
           ...(result.title === undefined ? {} : { title: result.title }),
           ...(result.finalUrl === undefined ? {} : { finalUrl: result.finalUrl }),
@@ -694,14 +691,14 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       } catch (error) {
         // 浏览器也失败时，轻量抓取即使很薄也比直接报错有用。
         if (httpContent !== undefined) {
-          return sendFetchResult(res, ctx, httpContent, "deepseek", { fallbackFailed: true });
+          return await sendFetchResult(res, ctx, httpContent, "deepseek", { fallbackFailed: true });
         }
         throw error;
       }
     }
 
     if (httpContent !== undefined) {
-      return sendFetchResult(res, ctx, httpContent, "deepseek");
+      return await sendFetchResult(res, ctx, httpContent, "deepseek");
     }
     if (httpError instanceof ProxyError) throw httpError;
     throw new ProxyError(503, "upstream_not_configured", "搜索服务尚未配置上游密钥");
@@ -721,13 +718,13 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
       throw error;
     }
     ctx.url = url.toString();
-    refuseKnownWall(ctx);
+    await refuseKnownWall(ctx);
     const requested = Number(body.timeoutMs);
     const timeoutMs = Number.isFinite(requested)
       ? Math.min(Math.max(Math.trunc(requested), 5_000), 60_000)
       : config.browserTimeoutMs;
     const result = await performBrowse(url.toString(), timeoutMs);
-    return sendFetchResult(res, ctx, result.content, "browser", {
+    return await sendFetchResult(res, ctx, result.content, "browser", {
       ...(result.title === undefined ? {} : { title: result.title }),
       ...(result.finalUrl === undefined ? {} : { finalUrl: result.finalUrl }),
     });

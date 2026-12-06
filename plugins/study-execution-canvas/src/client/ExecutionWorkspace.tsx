@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ratioOf, toolMeta } from '../shared/catalog.ts'
 import type { ExecutionState } from '../shared/types.ts'
+import { backstopExecutionState } from '../shared/fold.ts'
 import { AgentExecutionGraph } from './AgentExecutionGraph.tsx'
 import { GatewayNoticeBanner, gatewayErrorLine } from './GatewayError.tsx'
 import { latestGatewayIssue } from './gateway-state.ts'
@@ -24,7 +25,8 @@ export interface WorkspaceProps {
 type Tab = 'exec' | 'gallery' | 'tools' | 'log' | 'prompts'
 
 export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readAttachment }: WorkspaceProps) {
-  const exec = useProjection(PROJECTION_KEY) as ExecutionState | null | undefined
+  const execRaw = useProjection(PROJECTION_KEY) as ExecutionState | null | undefined
+  const exec = execRaw ? backstopExecutionState(execRaw, Date.now()) : execRaw
   const rootRef = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<Tab>('exec')
   const [compact, setCompact] = useState(false)
