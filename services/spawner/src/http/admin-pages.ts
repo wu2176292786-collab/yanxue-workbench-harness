@@ -140,6 +140,29 @@ const GLASS_CSS = `
   .pill.mock { background:var(--st-accent-soft); color:var(--st-accent-text); font-weight:500; }
   .pill.warn { background:#fff6e5; color:#8a5a00; }
   .row-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+  /* 日期选择周条（2026-12-06 重制）：大触控目标，星期+日期双行可读。 */
+  .day-strip { display:flex; gap:8px; flex-wrap:wrap; margin:4px 0 14px; }
+  .day-chip {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    min-width:72px; min-height:58px; padding:8px 14px; border-radius:16px;
+    text-decoration:none; color:var(--st-text);
+    background:var(--st-glass-fill-soft); border:1px solid var(--st-glass-border);
+    box-shadow:var(--st-glass-hi); transition:transform .12s ease, box-shadow .12s ease;
+  }
+  .day-chip:hover { border-color:rgba(143,180,232,.55); box-shadow:var(--st-shadow-sm), var(--st-glass-hi); transform:translateY(-1px); }
+  .day-chip .wd { font-size:14.5px; font-weight:700; line-height:1.3; }
+  .day-chip .dt { font-size:11.5px; color:var(--st-sub); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .day-chip.on {
+    color:var(--st-accent-ink); border-color:rgba(255,255,255,.62);
+    background:linear-gradient(180deg,#c6daf5 0%,#a8c5ee 52%,#9abcea 100%);
+    box-shadow:var(--st-shadow-sm), inset 0 1px 0 rgba(255,255,255,.7);
+  }
+  .day-chip.on .dt { color:var(--st-accent-ink); opacity:.75; }
+  .day-chip.today:not(.on) .wd { color:var(--st-accent-deep); }
+  @media (max-width:720px) {
+    .day-strip { gap:6px; }
+    .day-chip { min-width:calc(25% - 5px); flex:1 0 auto; padding:8px 6px; }
+  }
   .warnbox { padding:16px 18px; border-radius:16px; background:var(--st-red-soft); border:1px solid #f3c4b8; color:#7d2a18; font-size:14px; line-height:1.7; }
   .confirm-actions { display:flex; gap:10px; margin-top:18px; }
   a { color:var(--st-accent-deep); }
@@ -626,8 +649,15 @@ export function renderAdminUsagePage(options: {
     ? `<p><a href="${escapeHtml(uiUrl)}" target="_blank" rel="noopener noreferrer"><button class="small" type="button">查看模型网关后台（英文技术后台）↗</button></a>
        <span class="muted" style="margin-left:10px">里面的 $ 是美元，统计口径与本页不同；今天的中文口径以上面这排数字为准。</span></p>`
     : "";
+  // 周条：星期几为主读数（今天/昨天直译），日期为辅；选中态交给 CSS，不再用「所选」文字。
+  const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const todayKey = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const yesterdayKey = new Date(Date.now() + 8 * 3600_000 - 24 * 3600_000).toISOString().slice(0, 10);
   const dayLinks = totals.days
-    .map((d) => `<a class="day-chip${d === day ? " on" : ""}" href="/admin/usage?day=${encodeURIComponent(d)}">${d === day ? "所选" : ""}${d.slice(5)}</a>`)
+    .map((d) => {
+      const wd = d === todayKey ? "今天" : d === yesterdayKey ? "昨天" : weekdays[new Date(`${d}T00:00:00+08:00`).getDay()];
+      return `<a class="day-chip${d === day ? " on" : ""}${d === todayKey ? " today" : ""}" href="/admin/usage?day=${encodeURIComponent(d)}"><span class="wd">${wd}</span><span class="dt">${d.slice(5)}</span></a>`;
+    })
     .join("");
   const card = (label: string, value: string, hint = "") =>
     `<div class="stat glass"><span class="muted">${label}</span><b>${value}</b>${hint ? `<span class="sub">${hint}</span>` : ""}</div>`;
@@ -639,9 +669,7 @@ export function renderAdminUsagePage(options: {
      ${uiLink}
      ${mockNote}${partialNote}
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
-     <div class="row-actions" style="justify-content:flex-start;margin:6px 0 12px" aria-label="选择日期">
-       <span class="muted" style="align-self:center">查看日期：</span>${dayLinks}
-     </div>
+     <div class="day-strip" role="group" aria-label="选择日期">${dayLinks}</div>
      <div class="stats six">
        ${card("当日消耗（积分）", totals.todayPriceCredits === null ? "—" : fmtCredits(totals.todayPriceCredits),
          approxYuan === null ? "" : `约 ¥${approxYuan.toFixed(2)}`)}
