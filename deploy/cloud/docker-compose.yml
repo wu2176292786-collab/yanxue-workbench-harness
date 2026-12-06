@@ -205,6 +205,9 @@ services:
       YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
       YX_SEARCH_UPSTREAM_BASE: ${YX_SEARCH_UPSTREAM_BASE:-https://api.deepseek.com/v1/tools}
       YX_WEB_PROXY_AUDIT_PATH: /var/log/yx-web-proxy/audit.jsonl
+      # 验证墙冷却持久化（P-C 2026-12-06）：db2 TTL键，重启不再破防；
+      # Redis 不可达时进程内自动降级内存态。
+      YX_REDIS_URL: redis://redis:6379/2
       YX_WEB_PROXY_RPM: "120"
       YX_WEB_PROXY_CONCURRENCY: "16"
       # 浏览器引擎（2026-12-05）：轻量抓取内容过薄时自动降级到 Chromium。
