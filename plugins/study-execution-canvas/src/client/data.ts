@@ -69,15 +69,19 @@ export function useMaterialCatalog(): Record<string, MaterialInfo> {
   return catalog
 }
 
-export interface ProjectInfo { facts: Record<string, unknown>; materials: { materialId: string; quantity: number }[] }
+export interface ProjectMaterialStatus { materialId: string; quantity: number; status?: string; assetId?: string | null }
+export interface ProjectAsset { id: string; contentType: string; url: string; filename: string }
+export interface ProjectInfo { facts: Record<string, unknown>; materials: ProjectMaterialStatus[]; assets: ProjectAsset[] }
 
 export function useProject(projectId: string | null, refreshKey: unknown): ProjectInfo | null {
   const [project, setProject] = useState<ProjectInfo | null>(null)
   useEffect(() => {
     if (!projectId) { setProject(null); return }
     let stopped = false
-    getJson<{ project?: Record<string, unknown>; materials?: ProjectInfo['materials'] }>(`/study/api/projects/${encodeURIComponent(projectId)}`)
-      .then(r => { if (!stopped) setProject({ facts: r.project ?? {}, materials: r.materials ?? [] }) }, () => { if (!stopped) setProject(null) })
+    Promise.all([
+      getJson<{ project?: Record<string, unknown>; materials?: ProjectInfo['materials'] }>(`/study/api/projects/${encodeURIComponent(projectId)}`),
+      getJson<{ assets?: ProjectAsset[] }>('/study/api/assets?limit=200'),
+    ]).then(([r, assets]) => { if (!stopped) setProject({ facts: r.project ?? {}, materials: r.materials ?? [], assets: (assets.assets ?? []).filter(a => (a as any).projectId === projectId) }) }, () => { if (!stopped) setProject(null) })
     return () => { stopped = true }
   }, [projectId, refreshKey])
   return project

@@ -119,7 +119,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
   const focusArtifact = (id: string) => { setUserFocus({ kind: 'artifact', id }); setTab('exec') }
   const inspectorProps = { exec, artifacts, urls, quality, catalog, project, expectedRatio, onFocusArtifact: focusArtifact }
 
-  const gallery = (strip: boolean) => <MaterialGallery exec={exec} artifacts={artifacts} urls={urls} catalog={catalog} plannedMaterials={planned} strip={strip} canAct={Boolean(sessionId)}
+  const gallery = (strip: boolean) => <MaterialGallery exec={exec} artifacts={artifacts} urls={urls} catalog={catalog} plannedMaterials={planned} projectMaterials={project?.materials ?? []} projectAssets={project?.assets ?? []} strip={strip} canAct={Boolean(sessionId)}
     onFocusArtifact={focusArtifact} onOpenCalls={name => setDrawer(name)}
     onFollowup={(action, materialId, instruction) => followup({ action, materialId, materialName: materialName(materialId), instruction })} />
 

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { foldAll, foldEvent, initialState } from '../src/shared/fold.ts'
 import { artifactsOf, derive, timeline, toolCards } from '../src/client/model.ts'
 import { buildGraph } from '../src/client/graph.ts'
+import { piecesOf } from '../src/client/gallery-model.ts'
 
 const SESSION = 'session-766d7923-60c0-4f39-9849-737165fc32fb'
 const events = readFileSync(new URL('./fixtures/winter-ski-session.jsonl', import.meta.url), 'utf8').trim().split('\n').map(l => JSON.parse(l))
@@ -43,4 +44,10 @@ test('pending tool shows waiting; image failures collapse with a retry edge', ()
   assert.deepEqual(d.stages.map(x => x.status), ['pending', 'skipped', 'done', 'done', 'waiting_human', 'blocked'])
   assert.equal(timeline(s).filter(i => i.status === 'failed').length, 3)
   assert.equal(toolCards(s, ['generate_image', 'study_list_templates']).find(c => c.name === 'study_list_templates')!.status, 'idle')
+})
+
+test('已归档手册物料行会在画布中显示完成态并保留文档资产', () => {
+  const pieces = piecesOf(null, [], ['handbook'], [{ materialId: 'handbook', quantity: 1, status: 'done', assetId: 'a_manual' }], [{ id: 'a_manual', contentType: 'application/pdf', filename: '手册.pdf', url: '/api/files/uploads-assets/a_manual.pdf' }])
+  assert.equal(pieces[0]!.material?.assetId, 'a_manual')
+  assert.equal(pieces[0]!.asset?.contentType, 'application/pdf')
 })

@@ -6,6 +6,8 @@ import type { ExecutionState } from '../shared/types.ts'
 import { GatewayErrorText } from './GatewayError.tsx'
 import { StatusGlyph } from './icons.tsx'
 import { fileUrl, formatClock, TASK_STATE_TEXT, type Artifact } from './model.ts'
+import type { ProjectAsset, ProjectMaterialStatus } from './data.ts'
+import { piecesOf, type Piece } from './gallery-model.ts'
 
 export interface GalleryProps {
   exec: ExecutionState | null | undefined
@@ -13,6 +15,8 @@ export interface GalleryProps {
   urls: Record<string, string>
   catalog: Record<string, MaterialInfo>
   plannedMaterials: string[]
+  projectMaterials: ProjectMaterialStatus[]
+  projectAssets: ProjectAsset[]
   strip?: boolean
   canAct: boolean
   onFocusArtifact: (id: string) => void
@@ -20,26 +24,9 @@ export interface GalleryProps {
   onFollowup: (action: 'regenerate' | 'revise', materialId: string, instruction?: string) => Promise<void>
 }
 
-interface Piece { key: string; materialId: string | null; versions: Artifact[]; shown: Artifact | null }
-
-export function piecesOf(exec: ExecutionState | null | undefined, artifacts: Artifact[], planned: string[]): Piece[] {
-  const byMaterial = new Map<string, Artifact[]>()
-  const loose: Artifact[] = []
-  for (const a of artifacts) {
-    if (a.materialId) byMaterial.set(a.materialId, [...byMaterial.get(a.materialId) ?? [], a])
-    else loose.push(a)
-  }
-  const kv = exec?.decisions.keyVisual?.taskId
-  const pick = (versions: Artifact[]) => versions.find(v => v.id === kv) ?? versions.filter(v => v.state === 'succeeded').at(-1) ?? versions.at(-1) ?? null
-  const order = [...new Set([...planned, ...byMaterial.keys()])]
-  return [
-    ...order.map(materialId => { const versions = byMaterial.get(materialId) ?? []; return { key: materialId, materialId, versions, shown: pick(versions) } }),
-    ...loose.map(a => ({ key: a.id, materialId: null, versions: [a], shown: a })),
-  ]
-}
 
 export const MaterialGallery = memo((p: GalleryProps) => {
-  const pieces = piecesOf(p.exec, p.artifacts, p.plannedMaterials)
+  const pieces = piecesOf(p.exec, p.artifacts, p.plannedMaterials, p.projectMaterials, p.projectAssets)
   if (!pieces.length) return <div className="xc-empty"><span>确认物料清单并生成后，设计成果会陈列在这里。</span></div>
   return <div className={`xc-gallery${p.strip ? ' strip' : ''}`}>
     {pieces.map(piece => <PieceCard key={piece.key} piece={piece} {...p} />)}
@@ -55,13 +42,14 @@ function PieceCard({ piece, catalog, exec, urls, strip, canAct, onFocusArtifact,
   const info = piece.materialId ? catalog[piece.materialId] : undefined
   const kind = shapeKind(piece.materialId ?? '')
   const shown = piece.versions.find(v => v.id === shownId) ?? piece.shown
+  const documentAsset = piece.asset
   const img = shown?.state === 'succeeded' ? urls[shown.id] : undefined
   const ratio = shown?.width && shown.height ? shown.width / shown.height : ratioOf(info) ?? 0.75
   const title = info?.name ?? (piece.materialId || '设计稿')
   const pdf = shown?.task?.state === 'succeeded' ? shown.task.printPdfUrl : null
   const toolName = shown ? exec?.calls.find(c => c.callId === shown.callId)?.name ?? 'generate_image' : 'generate_image'
   const reviewed = exec?.decisions.review?.decision === 'approve'
-  const status = !shown ? 'pending' : shown.state === 'succeeded' ? 'done' : shown.state === 'failed' ? 'failed' : 'running'
+  const status = documentAsset ? 'done' : !shown ? 'pending' : shown.state === 'succeeded' ? 'done' : shown.state === 'failed' ? 'failed' : 'running'
   const run = async (action: 'regenerate' | 'revise') => {
     setBusy(true); setMessage('')
     try { await onFollowup(action, piece.materialId ?? title, instruction); setMessage('已作为你的消息发给 Agent。'); setPanel(null); setInstruction('') }
@@ -69,7 +57,7 @@ function PieceCard({ piece, catalog, exec, urls, strip, canAct, onFocusArtifact,
   }
   return <article className="xc-piece" data-wide={!strip && (kind === 'ultrawide' || kind === 'wide')}>
     <button type="button" className="xc-stage" onClick={() => shown && onFocusArtifact(shown.id)} disabled={!shown} aria-label={`查看${title}的生成详情`}>
-      {img ? <div className="xc-frame" data-k={kind} style={{ '--r': String(ratio), backgroundImage: `url("${img}")` } as React.CSSProperties} />
+      {documentAsset ? <div className="xc-frame" data-k={kind} style={{ '--r': String(ratio), backgroundImage: documentAsset.contentType.startsWith('image/') ? `url("/study${documentAsset.url}")` : undefined } as React.CSSProperties}>{documentAsset.contentType.startsWith('image/') ? null : '手册已归档'}</div> : img ? <div className="xc-frame" data-k={kind} style={{ '--r': String(ratio), backgroundImage: `url("${img}")` } as React.CSSProperties} />
         : <div className="xc-frame empty" data-k={kind} style={{ '--r': String(ratio) } as React.CSSProperties}>{shown ? TASK_STATE_TEXT[shown.state] ?? shown.state : '待生成'}</div>}
     </button>
     <div className="xc-piece-meta">
@@ -82,6 +70,7 @@ function PieceCard({ piece, catalog, exec, urls, strip, canAct, onFocusArtifact,
     {shown?.state === 'failed' && shown.task?.error && <div style={{ padding: '0 2px' }}><GatewayErrorText error={shown.task.error} /></div>}
     {!strip && <>
       <div className="xc-piece-actions">
+        {documentAsset && <a className="xc-btn" href={`/study${documentAsset.url}`} target="_blank" rel="noopener" download title="下载已归档手册"><Download />下载手册</a>}
         {img && <a className="xc-btn" href={shown!.task?.imageUrl ? fileUrl(shown!.task.imageUrl) : img} target="_blank" rel="noopener" title="查看原图（效果图）"><ImageIcon />原图</a>}
         {pdf && <a className="xc-btn" href={fileUrl(pdf)} target="_blank" rel="noopener" download title="下载交付用印刷 PDF"><Download />交付 PDF</a>}
         {img && !pdf && <a className="xc-btn" href={img} download={`${title}.png`} title="下载生成的图片（不含印刷排版）"><Download />下载图片</a>}
