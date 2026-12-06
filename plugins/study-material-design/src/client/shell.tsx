@@ -130,6 +130,9 @@ const PLUGIN_LABEL: Record<string, { label: string; icon: string; tint: string }
   'dsh-study-manual': { label: '使用手册插件', icon: '册', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
   '@deepseek-ai/dsh-web-app': { label: 'Harness Web 应用', icon: 'W', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
   '@deepseek-ai/dsh-base': { label: 'Harness 基础能力', icon: 'H', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
+  'dsh-study-agent-guard': { label: '安全守护插件', icon: '护', tint: 'linear-gradient(180deg, #f3fbf5, #e2f3e7)' },
+  'dsh-study-trip-workflow': { label: '研学流程插件', icon: '流', tint: 'linear-gradient(180deg, #fdf7ee, #f8ecd9)' },
+  'yx-platform-config': { label: '平台配置插件', icon: '配', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
 }
 const PLUGIN_DESC: Record<string, string> = {
   'dsh-study-material-design': '研学业务核心：项目、物料清单、模板与素材数据工具，以及研学设计助手的对话预设。',
@@ -139,8 +142,12 @@ const PLUGIN_DESC: Record<string, string> = {
   'dsh-study-manual': '研学手册编写技能：按模板生成可打印的研学手册 PDF/DOCX。',
   '@deepseek-ai/dsh-web-app': 'Harness Web 应用本体：对话、会话管理、设置等宿主功能。',
   '@deepseek-ai/dsh-base': 'Harness 基础能力：模型接入、联网搜索、网页抓取、技能加载等。',
+  'dsh-study-agent-guard': '安全护栏：防止 Agent 陷入循环跑飞，拦截异常的重复调用。',
+  'dsh-study-trip-workflow': '研学物料流水线：海报、任务卡、研学手册的批量生成与进度跟踪。',
+  'yx-platform-config': '平台级配置注入：实例的模型目录与运行参数，由平台自动管理。',
 }
 const pg = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
+const FALLBACK_GLYPH = <svg viewBox="0 0 24 24" {...pg}><path d="M9 4h6v5h5v6h-5v5H9v-5H4V9h5z" /></svg>
 const PLUGIN_GLYPH: Record<string, ReactNode> = {
   'dsh-study-material-design': <Mountain size={16} />,
   'dsh-study-agui-bridge': <svg viewBox="0 0 24 24" {...pg}><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" /></svg>,
@@ -149,6 +156,9 @@ const PLUGIN_GLYPH: Record<string, ReactNode> = {
   'dsh-study-manual': <svg viewBox="0 0 24 24" {...pg}><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h9M9 8h5" /></svg>,
   '@deepseek-ai/dsh-web-app': <svg viewBox="0 0 24 24" {...pg}><circle cx="12" cy="12" r="8" /><path d="M4 12h16M12 4a13 13 0 0 1 0 16M12 4a13 13 0 0 0 0 16" /></svg>,
   '@deepseek-ai/dsh-base': <svg viewBox="0 0 24 24" {...pg}><rect x="4" y="4" width="7" height="7" rx="2" /><rect x="13" y="4" width="7" height="7" rx="2" /><rect x="4" y="13" width="7" height="7" rx="2" /><rect x="13" y="13" width="7" height="7" rx="2" /></svg>,
+  'dsh-study-agent-guard': <svg viewBox="0 0 24 24" {...pg}><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z" /><path d="m9.5 11.8 1.8 1.8 3.4-3.6" /></svg>,
+  'dsh-study-trip-workflow': <svg viewBox="0 0 24 24" {...pg}><circle cx="5.5" cy="6" r="2" /><circle cx="18.5" cy="6" r="2" /><circle cx="12" cy="18" r="2" /><path d="M7.5 6h9M5.9 7.8 10.6 16M18.1 7.8 13.4 16" /></svg>,
+  'yx-platform-config': <svg viewBox="0 0 24 24" {...pg}><circle cx="12" cy="12" r="3" /><path d="M12 4v2.2M12 17.8V20M4 12h2.2M17.8 12H20M6.3 6.3l1.6 1.6M16.1 16.1l1.6 1.6M17.7 6.3l-1.6 1.6M7.9 16.1l-1.6 1.6" /></svg>,
 }
 
 export interface SidebarProps {
@@ -180,8 +190,8 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
         title={plugins?.map(pl => pl.name).join('\n') ?? ''}>
         <span className="st-plugstack" aria-hidden>
           {(plugins ?? []).slice(0, 4).map(pl => {
-            const meta = PLUGIN_LABEL[pl.name] ?? { label: pl.name, icon: '插', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' }
-            return <i key={pl.name} style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? meta.icon}</i>
+            const meta = PLUGIN_LABEL[pl.name] ?? { label: pl.name.replace(/^dsh-|^yx-/, '').replace(/-/g, ' '), icon: '', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' }
+            return <i key={pl.name} style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? (meta.icon || FALLBACK_GLYPH)}</i>
           })}
         </span>
         <span className="st-plugbar-label">已安装插件<small>{plugins === null ? '读取中…' : `${plugins.length} 个 · 全部运行中`}</small></span>
@@ -189,12 +199,12 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" style={{ transform: pluginsOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s', color: '#9aa0aa' }}><path d="m6 9 6 6 6-6" /></svg>
       </button>
       {pluginsOpen && plugins !== null && plugins.map(pl => {
-        const meta = PLUGIN_LABEL[pl.name] ?? { label: pl.name, icon: '插', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' }
+        const meta = PLUGIN_LABEL[pl.name] ?? { label: pl.name.replace(/^dsh-|^yx-/, '').replace(/-/g, ' '), icon: '', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' }
         const expanded = expandedPlugin === pl.name
         return <div key={pl.name} className="st-plugwrap">
           <button type="button" className="st-plug" title={pl.name} aria-expanded={expanded}
             onClick={() => setExpandedPlugin(expanded ? null : pl.name)}>
-            <i style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? meta.icon}</i><span>{meta.label}</span><em>v{pl.version}</em><span className="st-dot" aria-label="运行中" style={{ flex: 'none' }} />
+            <i style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? (meta.icon || FALLBACK_GLYPH)}</i><span>{meta.label}</span><em>v{pl.version}</em><span className="st-dot" aria-label="运行中" style={{ flex: 'none' }} />
           </button>
           {expanded && <div className="st-plugdetail">
             <p>{PLUGIN_DESC[pl.name] ?? '该插件没有填写简介。'}</p>
