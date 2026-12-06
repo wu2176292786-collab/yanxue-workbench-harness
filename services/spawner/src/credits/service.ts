@@ -673,11 +673,13 @@ export class CreditsService {
     await withTransaction(this.#pool, async (client) => {
       for (const code of codes) {
         const hint = code.slice(-4);
+        // 每码独立行 id（修复：历史上整批共用 batchId，count>=2 必主键冲突回滚）。
+        const rowId = `red_${randomBytes(8).toString("hex")}`;
         await client.query(
           `INSERT INTO credit_redemptions
              (id, code_hash, code_hint, credits, note, created_by, expires_at, code_plain)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [batchId, sha256Hex(code), hint, numeric6(credits), note, actor.userId, expiresAt, code],
+          [rowId, sha256Hex(code), hint, numeric6(credits), note, actor.userId, expiresAt, code],
         );
       }
       // 审计只记批次、张数与面额。明文自 007 起入库（用户决策：运营需要事后查看完整码）。
