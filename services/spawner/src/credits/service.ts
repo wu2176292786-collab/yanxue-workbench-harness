@@ -147,6 +147,8 @@ export interface CreditTotals {
 export interface RedemptionView {
   id: string;
   codeHint: string;
+  /** 明文完整码；007 迁移前的历史行没有，为 null（界面显示尾号+标注）。 */
+  codePlain: string | null;
   credits: number;
   note: string | null;
   state: "active" | "redeemed" | "revoked" | "expired";
@@ -673,12 +675,12 @@ export class CreditsService {
         const hint = code.slice(-4);
         await client.query(
           `INSERT INTO credit_redemptions
-             (id, code_hash, code_hint, credits, note, created_by, expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [batchId, sha256Hex(code), hint, numeric6(credits), note, actor.userId, expiresAt],
+             (id, code_hash, code_hint, credits, note, created_by, expires_at, code_plain)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [batchId, sha256Hex(code), hint, numeric6(credits), note, actor.userId, expiresAt, code],
         );
       }
-      // 审计只记批次、张数与面额；兑换码明文只在此刻返回给管理员。
+      // 审计只记批次、张数与面额。明文自 007 起入库（用户决策：运营需要事后查看完整码）。
       await writeAudit(client, {
         actorUserId: actor.userId,
         actorIp: ip,
@@ -709,6 +711,7 @@ export class CreditsService {
       return {
         id: String(row.id),
         codeHint: String(row.code_hint),
+        codePlain: (row.code_plain as string | null) ?? null,
         credits: money(row.credits),
         note: (row.note as string | null) ?? null,
         state,

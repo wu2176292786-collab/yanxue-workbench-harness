@@ -109,6 +109,21 @@ const GLASS_CSS = `
   button.danger { color:var(--st-red); background:var(--st-red-soft); border-color:#f3c4b8; }
   button.small { padding:6px 11px; font-size:12.5px; border-radius:10px; }
   .inline { display:inline; }
+  .redbanner {
+    margin:0 0 18px; padding:18px 20px; border-radius:14px;
+    background:linear-gradient(135deg,#e8f7ee,#f2fbf5); border:2px solid #35a457;
+  }
+  .redbanner-title { font-size:17px; font-weight:700; color:#1e7a3c; margin-bottom:10px; }
+  .redbanner-codes {
+    white-space:pre-wrap; word-break:break-all; line-height:1.9;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:16px; font-weight:700;
+    user-select:all; cursor:text;
+  }
+  .redbanner-meta { margin-top:10px; font-size:12px; color:#5a7a64; }
+  .redcode {
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; font-weight:600;
+    user-select:all; cursor:text;
+  }
   .invite-code {
     margin-top:14px; padding:14px; border-radius:14px; background:var(--st-accent-soft);
     border:1px solid rgba(143,180,232,.35); word-break:break-all;
@@ -932,7 +947,9 @@ function redemptionRows(rows: RedemptionView[]): string {
         ? `<form class="inline" method="post" action="/admin/credits/redemptions/${encodeURIComponent(row.id)}/revoke"><button class="small danger" type="submit">撤销</button></form>`
         : `<span class="muted">—</span>`;
       return `<tr>
-        <td><span class="uname">尾号 ${escapeHtml(row.codeHint)}</span><span class="sub">${escapeHtml(row.note ?? "无备注")}</span></td>
+        <td>${row.codePlain
+          ? `<code class="redcode">${escapeHtml(row.codePlain)}</code>`
+          : `<span class="uname">尾号 ${escapeHtml(row.codeHint)}</span>`}<span class="sub">${escapeHtml(row.note ?? "无备注")}</span></td>
         <td class="num">${fmtCredits(row.credits)}</td>
         <td><span class="pill ${kind}">${label}</span></td>
         <td><span class="sub">${row.redeemedByUsername ? escapeHtml(row.redeemedByUsername) : "—"}</span></td>
@@ -1014,6 +1031,7 @@ export function renderAdminCreditsPage(options: {
     `<h1>积分与定价</h1>
      <p class="muted">这一页决定老师用一次要付多少积分。改动会记进流水，老师端「我的积分」按同一本账显示。流水只增不改，余额不足记欠费、不会出现负余额。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     ${options.created ? `<div class="redbanner"><div class="redbanner-title">兑换码已生成——请立即复制发给用户</div><div class="redbanner-codes">${options.created.codes.map((code) => escapeHtml(code)).join("\n")}</div><div class="redbanner-meta">共 ${options.created.count} 个 · 每个 ${fmtCredits(options.created.credits)} 积分 · 完整码同时已存入下方列表，之后可随时回来查看</div></div>` : ""}
      ${mismatchNote}
      <div class="stats six">
        ${card("每日免费", `${fmtCredits(s.dailyFreeCredits)} 积分`, `约 ¥${(s.dailyFreeCredits * s.cnyPerCredit).toFixed(2)}，每天自动发放`)}
@@ -1080,7 +1098,7 @@ export function renderAdminCreditsPage(options: {
        </section>
        <section class="glass card">
          <h2>生成兑换码</h2>
-         <p class="muted">兑换码只在生成后显示一次，请立刻复制。每个码只能使用一次。</p>
+         <p class="muted">生成后完整码会显示在页面顶部，也会留在下方列表里。每个码只能使用一次。</p>
          <form method="post" action="/admin/credits/redemptions">
            <label for="redeemCredits">每个码的积分</label>
            <input id="redeemCredits" name="credits" type="number" min="0.01" step="0.01" value="50" required>
@@ -1092,8 +1110,7 @@ export function renderAdminCreditsPage(options: {
            <input id="redeemDays" name="expiresDays" type="number" min="1" max="365">
            <button class="primary" type="submit" style="margin-top:16px;width:100%">生成</button>
          </form>
-         ${options.created ? `<div class="invite-code">${options.created.codes.map((code) => escapeHtml(code)).join("<br>")}</div>
-           <p class="muted" style="margin-top:8px">共 ${options.created.count} 个 · 每个 ${fmtCredits(options.created.credits)} 积分</p>` : ""}
+
        </section>
      </div>
 
