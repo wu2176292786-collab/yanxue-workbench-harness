@@ -1223,7 +1223,7 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     plugin_deleted: "插件已删除并发布。",
     republished: "配置已重新发布：目录、密钥与在线实例均已刷新。",
     credits_adjusted: "余额调整已记账并写入审计。",
-    redemption_batch: "兑换码已生成，请立刻复制；页面刷新后不再显示明文。",
+    redemption_batch: "兑换码已生成。",
     redemption_revoked: "兑换码已撤销。",
     pricing_saved: "已保存。新的文字价格从下一句话开始；生图价格从下一张开始。已经发生的消费不变。",
     gateway_applied: "已应用到模型网关并通过健康检查；网关自己的成本显示从下一笔开始按新配置。",
