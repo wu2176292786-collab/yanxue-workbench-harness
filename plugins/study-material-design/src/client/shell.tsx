@@ -213,11 +213,11 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
               <div><dt>版本</dt><dd>v{pl.version}</dd></div>
               <div><dt>状态</dt><dd>运行中</dd></div>
             </dl>
-            <button type="button" className="st-plugmanage" onClick={openPlugins}>在插件页中管理 →</button>
+
           </div>}
         </div>
       })}
-      {pluginsOpen && <button type="button" className="st-nav" style={{ height: 38, fontSize: 14 }} onClick={openPlugins}>{Icon.plus}更多插件…</button>}
+
     </div>
   </aside>
 }
