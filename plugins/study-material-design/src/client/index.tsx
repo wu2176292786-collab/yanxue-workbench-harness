@@ -150,7 +150,7 @@ export function apply(ctx: Context): void {
   }
   // 平台账号接管：宿主账号菜单的「登录」走 DeepSeek 账号体系，本部署没有该后端、
   // 点击必然失败。这里把菜单里文本恰为「登录」的项改标为「退出登录」，
-  // 点击改为平台登出（POST /logout 清会话并回登录页）。用户在此界面必然已登录平台，
+  // 点击改为平台登出（POST /__yx/logout 代理桥清会话并回登录页；工作台在实例子域下，主站 /logout 够不到）。用户在此界面必然已登录平台，
   // 因此不存在需要 harness 账号登录的场景。
   ctx.effect(() => {
     const SIGNIN_LABEL = '登录'
@@ -165,7 +165,7 @@ export function apply(ctx: Context): void {
     const logout = () => {
       const form = document.createElement('form')
       form.method = 'POST'
-      form.action = '/logout'
+      form.action = '/__yx/logout'
       form.style.display = 'none'
       document.body.appendChild(form)
       form.submit()

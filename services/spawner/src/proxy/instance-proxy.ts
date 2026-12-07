@@ -20,7 +20,7 @@ import type { SpawnerConfig } from "../config.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { AppError, isAppError } from "../errors.ts";
-import { parseCookies } from "../http/cookies.ts";
+import { clearSessionCookie, parseCookies } from "../http/cookies.ts";
 import { InstancesRepository, type InstanceRow } from "../instances/repository.ts";
 import type { InstanceManager, RuntimeSessionView } from "../instances/manager.ts";
 
@@ -180,6 +180,20 @@ export class InstanceProxy {
     const creditsRoute = matchCreditsBridge(req.method ?? "GET", new URL(req.url ?? "/", "http://local").pathname);
     if (creditsRoute) {
       await this.serveCreditsBridge(creditsRoute, user, req, res);
+      return;
+    }
+
+    // 平台登出桥：实例子域的所有路径本来都会转发进容器，浏览器够不到主站 /logout；
+    // 借代理桥在同源下完成登出——吊销会话、清 cookie、回主站登录页。
+    if (req.method === "POST" && new URL(req.url ?? "/", "http://local").pathname === "/__yx/logout") {
+      const token = parseCookies(req.headers.cookie)[this.config.cookieName] ?? null;
+      await this.auth.logout(token, { ip: req.socket.remoteAddress ?? "" });
+      res.writeHead(303, {
+        location: `${this.config.publicBaseUrl}/login`,
+        "set-cookie": clearSessionCookie(this.config),
+        "cache-control": "no-store",
+      });
+      res.end();
       return;
     }
 
