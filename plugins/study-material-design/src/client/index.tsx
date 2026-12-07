@@ -242,7 +242,8 @@ export function apply(ctx: Context): void {
   page('study-plan', PlanPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
   page('study-tools', ToolsPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
   for (const item of NAV) {
-    if (item.id && !['study-dashboard', 'study-projects', 'study-templates', 'study-assets', 'study-team', 'study-org'].includes(item.id)) {
+    // 'requires' 项的页面由对应插件注册，这里不放占位页。
+    if (item.id && !('requires' in item) && !['study-dashboard', 'study-projects', 'study-templates', 'study-assets', 'study-team', 'study-org'].includes(item.id)) {
       page(item.id, (props: { select: (id: string | null) => void }) => ComingSoon({ title: item.label, select: props.select }))
     }
   }

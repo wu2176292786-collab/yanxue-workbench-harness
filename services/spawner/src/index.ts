@@ -34,6 +34,9 @@ import { CreditBudgetService } from "./credits/budget.ts";
 import { CreditIngest } from "./credits/ingest.ts";
 import { CreditsScheduler } from "./credits/scheduler.ts";
 import { LitellmConfigPricingSync } from "./credits/litellm-config.ts";
+import { RadarEngine } from "./radar/engine.ts";
+import { RadarService } from "./radar/service.ts";
+import { createProvider } from "./radar/provider.ts";
 
 interface GatewayWiring {
   keys: VirtualKeyIssuer;
@@ -135,8 +138,18 @@ async function main(): Promise<void> {
     logger: (line) => console.log(line),
   });
   const budget = new CreditBudgetService(pool);
-  // 实例子域的 /__yx/credits/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。
-  const proxy = new InstanceProxy({ config, pool, auth, manager: instances, credits });
+  // 商机雷达：平台后台定时监测（不在用户实例里，也不走模型循环）。
+  const radarEngine = new RadarEngine({
+    pool,
+    provider: createProvider({ kind: config.radar.providerKind }),
+    config: config.radar,
+    logger: (line) => console.log(line),
+  });
+  const radar = new RadarService(pool, radarEngine);
+  radarEngine.start();
+
+  // 实例子域的 /__yx/credits/* 与 /__yx/radar/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。
+  const proxy = new InstanceProxy({ config, pool, auth, manager: instances, credits, radar });
   let creditsLitellmPool: Pool | null = null;
   let creditsRedis: RedisClient | null = null;
   let creditsScheduler: CreditsScheduler | null = null;
@@ -174,7 +187,7 @@ async function main(): Promise<void> {
     // 不再依赖会随密钥轮换而丢失归属的 LiteLLM api_key。
     usageFromLedger: config.credits.enabled,
   });
-  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits, budget });
+  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits, budget, radar });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);
@@ -198,6 +211,7 @@ async function main(): Promise<void> {
     timer.unref();
     try {
       creditsScheduler?.stop();
+      radarEngine.stop();
       await app.close();
       await instances.shutdown();
       await creditsLitellmPool?.end().catch(() => undefined);

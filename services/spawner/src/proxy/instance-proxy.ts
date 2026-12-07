@@ -24,6 +24,8 @@ import type { SessionUser } from "../auth/sessions.ts";
 import { AppError, isAppError } from "../errors.ts";
 import { clearSessionCookie, parseCookies } from "../http/cookies.ts";
 import { InstancesRepository, type InstanceRow } from "../instances/repository.ts";
+import { RADAR_BRIDGE_PREFIX, serveRadarBridge } from "../radar/bridge.ts";
+import type { RadarService } from "../radar/service.ts";
 import type { InstanceManager, RuntimeSessionView } from "../instances/manager.ts";
 
 const HOP_BY_HOP = new Set([
@@ -101,6 +103,8 @@ export interface InstanceProxyDeps {
   repo?: InstancesRepository;
   /** 薄积分层；mock 模式可为 null，此时积分桥返回 503。 */
   credits?: CreditsBridgeSource | null;
+  /** 商机雷达；未启用时为 null，桥返回 503。 */
+  radar?: RadarService | null;
   logger?: (line: string) => void;
 }
 
@@ -181,6 +185,7 @@ export class InstanceProxy {
   private readonly manager: InstanceManager;
   private readonly repo: InstancesRepository;
   private readonly credits: CreditsBridgeSource | null;
+  private readonly radar: RadarService | null;
   private readonly logger: (line: string) => void;
 
   constructor(deps: InstanceProxyDeps) {
@@ -189,6 +194,7 @@ export class InstanceProxy {
     this.manager = deps.manager;
     this.repo = deps.repo ?? new InstancesRepository(deps.pool);
     this.credits = deps.credits ?? null;
+    this.radar = deps.radar ?? null;
     this.logger = deps.logger ?? createRedactingLogger((line) => console.log(`[proxy] ${line}`));
   }
 
@@ -215,6 +221,18 @@ export class InstanceProxy {
     const creditsRoute = matchCreditsBridge(req.method ?? "GET", new URL(req.url ?? "/", "http://local").pathname);
     if (creditsRoute) {
       await this.serveCreditsBridge(creditsRoute, user, req, res);
+      return;
+    }
+
+    // 商机雷达桥：同积分桥，在解析实例之前应答；写操作要求同源 Origin。
+    if (new URL(req.url ?? "/", "http://local").pathname.startsWith(RADAR_BRIDGE_PREFIX)) {
+      const origin = req.headers.origin;
+      if (!this.sameDocumentOrigin(req)) return writeJson(res, 403, { error: "forbidden" });
+      await serveRadarBridge(this.radar, {
+        user,
+        ip: req.socket.remoteAddress ?? "",
+        originVerified: Boolean(origin) && this.sameDocumentOrigin(req),
+      }, req, res, this.logger);
       return;
     }
 

@@ -52,7 +52,9 @@ import {
   renderAdminPluginsPage,
   renderAdminUsagePage,
   renderDeleteConfirmPage,
+  renderAdminRadarPage,
 } from "./admin-pages.ts";
+import type { RadarService } from "../radar/service.ts";
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
   ACCOUNT_CSP,
@@ -90,6 +92,8 @@ export interface AppDeps {
   /** 薄积分层 v1：钱包/流水/兑换码/定价；可不注入（认证单测）。 */
   credits?: CreditsService | null;
   budget?: CreditBudgetService | null;
+  /** 商机雷达：管理台「商机服务管理」读这里；可不注入。 */
+  radar?: RadarService | null;
   /**
    * TASK-4.3：日志出口。默认 stdout，写入前统一脱敏——请求路径、错误消息、
    * 代理与实例日志里的密钥 / Cookie / 手机号 / 身份证号不会落原文。
@@ -117,6 +121,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const platform = deps.platform ?? null;
   const credits = deps.credits ?? null;
   const budget = deps.budget ?? null;
+  const radar = deps.radar ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
   const routes = new Map<string, Handler>();
@@ -815,6 +820,14 @@ export function createApp(deps: AppDeps): SpawnerApp {
         const code = isAppError(error) ? error.code : "internal_error";
         redirect(res, `/admin/models?error=${encodeURIComponent(code)}`);
       }
+      return true;
+    }
+
+    // ---- 商机服务管理 ----
+    if (path === "/admin/radar" && method === "GET") {
+      await adminUser(req);
+      const view = radar ? await radar.adminSummary().catch(() => null) : null;
+      sendAdminHtml(res, 200, renderAdminRadarPage(view));
       return true;
     }
 

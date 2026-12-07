@@ -712,6 +712,10 @@ export class AdminService {
 
     await withTransaction(this.pool, async (client) => {
       await client.query(`DELETE FROM users WHERE id = $1`, [target.id]);
+      // 商机雷达的租户数据（规则→执行记录/匹配级联、收藏、站内消息）随账号删除；共享公告库不动。
+      await client.query(`DELETE FROM radar_rules WHERE owner_id = $1`, [target.id]);
+      await client.query(`DELETE FROM radar_followups WHERE owner_id = $1`, [target.id]);
+      await client.query(`DELETE FROM radar_notifications WHERE recipient_id = $1`, [target.id]);
       // 脱敏：只有动作与计数，不含用户名、昵称、租户编号、IP 或任何密钥。
       await writeAudit(client, {
         actorUserId: actor.userId,

@@ -88,6 +88,7 @@ export const Icon: Record<string, ReactNode> = {
   template: <svg viewBox="0 0 24 24" {...p}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 10h16M10 10v10" /></svg>,
   assets: <svg viewBox="0 0 24 24" {...p}><path d="M4 8 12 4l8 4-8 4zM4 8v8l8 4 8-4V8" /></svg>,
   team: <svg viewBox="0 0 24 24" {...p}><circle cx="9" cy="9" r="3" /><path d="M3 19a6 6 0 0 1 12 0M16 6a3 3 0 0 1 0 6M18 19a5 5 0 0 0-3-4.6" /></svg>,
+  radar: <svg viewBox="0 0 24 24" {...p}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="1" fill="currentColor" /><path d="M12 12l5.5-5.5" /></svg>,
   org: <svg viewBox="0 0 24 24" {...p}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 8h2M14 8h2M8 12h2M14 12h2M10 20v-4h4v4" /></svg>,
   back: <svg viewBox="0 0 24 24" width="18" height="18" {...p}><path d="M15 6l-6 6 6 6" /></svg>,
   share: <svg viewBox="0 0 24 24" width="15" height="15" {...p}><circle cx="17" cy="6" r="2.5" /><circle cx="7" cy="12" r="2.5" /><circle cx="17" cy="18" r="2.5" /><path d="m9.2 10.8 5.6-3.4M9.2 13.2l5.6 3.4" /></svg>,
@@ -117,6 +118,8 @@ export function Mountain({ size = 40 }: { size?: number }) {
 export const NAV = [
   { id: 'study-dashboard', label: '工作台', icon: 'home' },
   { id: null, label: '研学 Agent', icon: 'agent' },
+  // 由 dsh-study-radar 插件提供页面；未安装该插件时不显示入口（不做死按钮）。
+  { id: 'study-radar', label: '商机雷达', icon: 'radar', requires: 'dsh-study-radar' },
   { id: 'study-projects', label: '研学项目', icon: 'folder' },
   { id: 'study-templates', label: '模板中心', icon: 'template' },
   { id: 'study-assets', label: '素材中心', icon: 'assets' },
@@ -135,6 +138,7 @@ const PLUGIN_LABEL: Record<string, { label: string; icon: string; tint: string }
   'dsh-study-agent-guard': { label: '安全守护插件', icon: '护', tint: 'linear-gradient(180deg, #f3fbf5, #e2f3e7)' },
   'dsh-study-trip-workflow': { label: '研学流程插件', icon: '流', tint: 'linear-gradient(180deg, #fdf7ee, #f8ecd9)' },
   'yx-platform-config': { label: '平台配置插件', icon: '配', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
+  'dsh-study-radar': { label: '商机雷达插件', icon: '雷', tint: 'linear-gradient(180deg, #f2f7fe, #dfeaf9)' },
 }
 const PLUGIN_DESC: Record<string, string> = {
   'dsh-study-material-design': '研学业务核心：项目、物料清单、模板与素材数据工具，以及研学设计助手的对话预设。',
@@ -147,6 +151,7 @@ const PLUGIN_DESC: Record<string, string> = {
   'dsh-study-agent-guard': '安全护栏：防止 Agent 陷入循环跑飞，拦截异常的重复调用。',
   'dsh-study-trip-workflow': '研学物料流水线：海报、任务卡、研学手册的批量生成与进度跟踪。',
   'yx-platform-config': '平台级配置注入：实例的模型目录与运行参数，由平台自动管理。',
+  'dsh-study-radar': '商机雷达：按地区和关键词定时监测招投标公告，筛选、去重后站内推送；监测在平台后台运行。',
 }
 const pg = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
 const FALLBACK_GLYPH = <svg viewBox="0 0 24 24" {...pg}><path d="M9 4h6v5h5v6h-5v5H9v-5H4V9h5z" /></svg>
@@ -182,7 +187,7 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
   if (collapsed) return null
   return <aside className="st-side" data-study-shell="" aria-label="研学实践宝导航">
     <div className="st-brand"><span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span><div className="st-brand-text"><img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" /><small>AI 研学设计与运营平台</small></div></div>
-    {NAV.map(item => <button key={item.label} type="button" className="st-nav" aria-current={active === item.id ? 'page' : undefined} onClick={() => select(item.id)}>
+    {NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires)).map(item => <button key={item.label} type="button" className="st-nav" aria-current={active === item.id ? 'page' : undefined} onClick={() => select(item.id)}>
       {Icon[item.icon]}{item.label}
     </button>)}
     <button type="button" className="st-nav st-settings" onClick={openSettings} title="主题、语言等设置（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>

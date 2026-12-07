@@ -1,0 +1,5 @@
+# 商机雷达 bundle 层：插入一个空 Host 插件（定时监测在平台 Spawner，不在实例里运行）。
+# Client 由 package.json 的 dsh.client 自动发现；数据走同源 /__yx/radar/* 平台桥。
+- insert:
+    - id: dsh-study-radar
+      name: dsh-study-radar

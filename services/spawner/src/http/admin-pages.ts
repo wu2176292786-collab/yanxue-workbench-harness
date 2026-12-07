@@ -182,6 +182,7 @@ const ADMIN_CSS = `
   .pill.off { background:#F1F2F5; color:var(--admin-muted); }
   .pill.mock { background:var(--admin-primary-soft); color:var(--admin-info); font-weight:500; }
   .pill.warn { background:var(--admin-warning-soft); color:var(--admin-warning); }
+  .pill.err { background:#FDECEC; color:#C62828; }
   .row-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }
   details.row-menu { position:relative; display:inline-block; }
   details.row-menu summary {
@@ -244,7 +245,7 @@ const ADMIN_CSS = `
   }
 `;
 
-export type AdminTab = "users" | "invites" | "instances" | "usage" | "credits" | "models" | "plugins" | "none";
+export type AdminTab = "users" | "invites" | "instances" | "usage" | "credits" | "models" | "plugins" | "radar" | "none";
 
 /**
  * 管理台的少量内联交互（复制邀请语句、危险动作确认、列表筛选、改价预览）。
@@ -377,6 +378,7 @@ function adminNavigation(activeTab: AdminTab): string {
       ["instances", "工作台实例", "/admin/instances"],
       ["models", "模型管理", "/admin/models"],
       ["plugins", "插件管理", "/admin/plugins"],
+      ["radar", "商机服务管理", "/admin/radar"],
     ]],
   ];
   return groups
@@ -970,6 +972,89 @@ export function renderAdminPluginsPage(options: {
        </section>
      </div>`,
     "plugins",
+  );
+}
+
+// ── 商机服务管理（Study-Radar §12） ────────────────────────────
+
+const RUN_STATUS: Record<string, [string, string]> = {
+  succeeded: ["ok", "成功"],
+  partial: ["warn", "部分完成"],
+  failed: ["err", "失败"],
+  skipped: ["off", "跳过"],
+  running: ["warn", "执行中"],
+};
+
+export interface AdminRadarView {
+  provider: { id: string; label: string; configured: boolean; demo: boolean };
+  schedulerEnabled: boolean;
+  lastSuccessAt: Date | null;
+  pendingCursors: number;
+  limits: { tickMs: number; maxRulesPerUser: number; minIntervalHours: number; manualRunsPerDay: number; platformDailyCallLimit: number; maxPagesPerRun: number; minFetchGapMinutes: number };
+  rules: number; enabledRules: number; owners: number; notices: number;
+  callsToday: number; runsToday: number; failedToday: number; notificationsToday: number; running: number;
+  recentRuns: Array<Record<string, any>>;
+}
+
+export function renderAdminRadarPage(view: AdminRadarView | null): string {
+  if (!view) {
+    return layout("商机服务管理", `<h1>商机服务管理</h1><div class="flash err">商机雷达服务当前未启用或数据库不可用。</div>`, "radar");
+  }
+  const provider = view.provider.configured
+    ? `<span class="pill ${view.provider.demo ? "mock" : "ok"}">${escapeHtml(view.provider.label)}${view.provider.demo ? "（演示数据）" : ""}</span>`
+    : `<span class="pill warn">未配置</span>`;
+  const runs = view.recentRuns.map((r) => {
+    const [cls, label] = RUN_STATUS[r.status] ?? ["off", String(r.status)];
+    return `<tr>
+      <td><span class="uname">${escapeHtml(String(r.name ?? ""))}</span><span class="sub">${escapeHtml(String(r.username ?? "已删除用户"))} · ${r.trigger === "manual" ? "手动" : "定时"}</span></td>
+      <td><span class="pill ${cls}">${label}</span></td>
+      <td><span class="num">${Number(r.api_calls ?? 0)}</span> / <span class="num">${Number(r.fetched ?? 0)}</span> / <span class="num">${Number(r.new_matches ?? 0)}</span></td>
+      <td><span class="sub">${escapeHtml(String(r.error_summary ?? "—"))}</span></td>
+      <td><span class="sub t-time">${fmtTime(r.started_at ?? null)}</span></td>
+    </tr>`;
+  }).join("");
+  const l = view.limits;
+  return layout(
+    "商机服务管理",
+    `<h1>商机服务管理</h1>
+     <p class="muted">商机雷达的平台后台：招投标数据源、定时监测调度、调用量与失败任务。监测在控制面运行，与老师的工作台是否在线无关。</p>
+     ${view.provider.configured ? "" : `<div class="flash err">招投标数据源尚未配置：监测任务会照常排期，但每次执行都会以「数据源未配置」跳过，不产生费用，也不会生成任何公告。</div>`}
+     <div class="stats">
+       <div class="stat glass"><span class="muted">数据源</span><b style="font-size:16px">${provider}</b></div>
+       <div class="stat glass"><span class="muted">调度器</span><b style="font-size:16px"><span class="pill ${view.schedulerEnabled ? "ok" : "off"}">${view.schedulerEnabled ? "运行中" : "已停用"}</span></b></div>
+       <div class="stat glass"><span class="muted">最后成功同步</span><b style="font-size:16px">${view.lastSuccessAt ? fmtTime(view.lastSuccessAt) : "暂无"}</b></div>
+       <div class="stat glass"><span class="muted">今日数据源调用</span><b>${view.callsToday}<small class="muted" style="font-size:13px"> / ${l.platformDailyCallLimit}</small></b></div>
+     </div>
+     <div class="stats">
+       <div class="stat glass"><span class="muted">监测规则（启用 / 全部）</span><b>${view.enabledRules} / ${view.rules}</b></div>
+       <div class="stat glass"><span class="muted">使用用户</span><b>${view.owners}</b></div>
+       <div class="stat glass"><span class="muted">公告库</span><b>${view.notices}</b></div>
+       <div class="stat glass"><span class="muted">今日执行 / 失败</span><b>${view.runsToday} / ${view.failedToday}</b></div>
+       <div class="stat glass"><span class="muted">今日站内推送</span><b>${view.notificationsToday}</b></div>
+       <div class="stat glass"><span class="muted">执行中 / 续抓游标</span><b>${view.running} / ${view.pendingCursors}</b></div>
+     </div>
+     <section class="glass card">
+       <h2>平台与租户额度</h2>
+       <div class="table-scroll"><table>
+         <tbody>
+           <tr><td>每位用户最多监测任务</td><td><span class="num">${l.maxRulesPerUser}</span> 条</td></tr>
+           <tr><td>最快执行频率</td><td>每 <span class="num">${l.minIntervalHours}</span> 小时</td></tr>
+           <tr><td>每位用户每日手动执行</td><td><span class="num">${l.manualRunsPerDay}</span> 次</td></tr>
+           <tr><td>平台每日数据源调用上限</td><td><span class="num">${l.platformDailyCallLimit}</span> 次（达到后当日剩余执行自动跳过）</td></tr>
+           <tr><td>单次执行最多抓取页数</td><td><span class="num">${l.maxPagesPerRun}</span> 页（超出部分下次续抓）</td></tr>
+           <tr><td>相同查询的最小抓取间隔</td><td><span class="num">${l.minFetchGapMinutes}</span> 分钟（多条相同条件规则共享一次请求）</td></tr>
+         </tbody>
+       </table></div>
+       <p class="muted">额度由 Spawner 环境变量 <code>YX_RADAR_*</code> 配置；数据源密钥只存在服务端，本页不回显。</p>
+     </section>
+     <section class="glass card">
+       <h2>最近执行记录（30）</h2>
+       ${view.recentRuns.length === 0 ? `<p class="muted">还没有执行记录。</p>` : `<div class="table-scroll"><table>
+         <thead><tr><th>监测任务</th><th>结果</th><th>调用 / 抓取 / 新命中</th><th>说明</th><th>开始时间（UTC）</th></tr></thead>
+         <tbody>${runs}</tbody>
+       </table></div>`}
+     </section>`,
+    "radar",
   );
 }
 

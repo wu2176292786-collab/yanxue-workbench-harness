@@ -35,7 +35,14 @@ export type AuditAction =
   | "credits.redemption_created"
   | "credits.redemption_revoked"
   | "credits.pricing_updated"
-  | "credits.gateway_restarted";
+  | "credits.gateway_restarted"
+  /** 商机雷达：用户规则变更与手动执行。 */
+  | "radar.rule_created"
+  | "radar.rule_updated"
+  | "radar.rule_deleted"
+  | "radar.rule_paused"
+  | "radar.rule_resumed"
+  | "radar.rule_run";
 
 export interface AuditEntry {
   actorUserId?: string | null;

@@ -11,6 +11,8 @@
  * 网关密钥托管配置见 src/gateway/config.ts（M2 所有权，本任务不改）。
  */
 
+import { DEFAULT_RADAR_CONFIG, type RadarConfig } from "./radar/engine.ts";
+
 export class ConfigError extends Error {
   readonly issues: string[];
 
@@ -158,6 +160,8 @@ export interface SpawnerConfig {
   usage: UsageConfig;
   platform: PlatformConfig;
   credits: CreditsConfig;
+  /** 商机雷达后台监测（Study-Radar）。 */
+  radar: RadarConfig;
   /** 对外公开基址，例如 https://spawner.example.com；无尾部斜杠。 */
   publicBaseUrl: string;
   /** 会话 Cookie 的 HMAC/摘要密钥；>= 32 字符，不入库。 */
@@ -595,6 +599,25 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     }
   }
 
+  const providerRaw = env.YX_RADAR_PROVIDER?.trim() || "none";
+  if (providerRaw !== "none" && providerRaw !== "fixture") add("YX_RADAR_PROVIDER 只支持 none / fixture（真实数据源接入后再扩展）");
+  if (providerRaw === "fixture" && appEnv === "production") add("生产环境禁止 YX_RADAR_PROVIDER=fixture（演示数据不能冒充真实公告）");
+  const radar: RadarConfig = {
+    enabled: parseBoolean(env, "YX_RADAR_ENABLED", DEFAULT_RADAR_CONFIG.enabled, { add }),
+    providerKind: providerRaw === "fixture" ? "fixture" : "none",
+    tickMs: parseInteger(env, "YX_RADAR_TICK_MS", DEFAULT_RADAR_CONFIG.tickMs, { add }, 1_000, 3_600_000),
+    leaseMs: parseInteger(env, "YX_RADAR_LEASE_MS", DEFAULT_RADAR_CONFIG.leaseMs, { add }, 10_000, 3_600_000),
+    maxRulesPerUser: parseInteger(env, "YX_RADAR_MAX_RULES_PER_USER", DEFAULT_RADAR_CONFIG.maxRulesPerUser, { add }, 1, 100),
+    minIntervalHours: parseInteger(env, "YX_RADAR_MIN_INTERVAL_HOURS", DEFAULT_RADAR_CONFIG.minIntervalHours, { add }, 1, 168),
+    manualRunsPerDay: parseInteger(env, "YX_RADAR_MANUAL_RUNS_PER_DAY", DEFAULT_RADAR_CONFIG.manualRunsPerDay, { add }, 0, 1000),
+    platformDailyCallLimit: parseInteger(env, "YX_RADAR_DAILY_CALL_LIMIT", DEFAULT_RADAR_CONFIG.platformDailyCallLimit, { add }, 0, 10_000_000),
+    maxPagesPerRun: parseInteger(env, "YX_RADAR_MAX_PAGES_PER_RUN", DEFAULT_RADAR_CONFIG.maxPagesPerRun, { add }, 1, 100),
+    overlapMinutes: parseInteger(env, "YX_RADAR_OVERLAP_MINUTES", DEFAULT_RADAR_CONFIG.overlapMinutes, { add }, 0, 1440),
+    initialLookbackDays: parseInteger(env, "YX_RADAR_LOOKBACK_DAYS", DEFAULT_RADAR_CONFIG.initialLookbackDays, { add }, 1, 90),
+    minFetchGapMinutes: parseInteger(env, "YX_RADAR_MIN_FETCH_GAP_MINUTES", DEFAULT_RADAR_CONFIG.minFetchGapMinutes, { add }, 0, 1440),
+    maxRetries: parseInteger(env, "YX_RADAR_MAX_RETRIES", DEFAULT_RADAR_CONFIG.maxRetries, { add }, 0, 5),
+  };
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   return {
@@ -605,6 +628,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     usage,
     platform,
     credits,
+    radar,
     publicBaseUrl,
     sessionSecret,
     sessionTtlSeconds: sessionTtlHours * 3600,
@@ -636,5 +660,6 @@ export function describeConfig(config: SpawnerConfig): string {
     `cookieDomain=${config.sessionCookieDomain ?? "(host-only)"}`,
     `gateway=${config.instances.gatewayMode}`,
     `credits=${config.credits.enabled ? "on" : "off"}`,
+    `radar=${config.radar.enabled ? config.radar.providerKind : "off"}`,
   ].join(" ");
 }
