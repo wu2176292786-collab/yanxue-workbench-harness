@@ -369,8 +369,6 @@ services:
       INSPIRATION_MIRROR_DIR: /inspiration-mirror
       YX_INSTANCE_ENDPOINT_MODE: container-ip
       YX_INSTANCE_NETWORK: yx-tenant-net
-    volumes:
-      - /root/yx-workbench-cloud/data/inspiration-mirror:/inspiration-mirror:ro
       YX_INSTANCE_MEMORY_MB: "768"
       YX_INSTANCE_PIDS_LIMIT: "256"
       YX_MAX_INSTANCES: "10"
@@ -410,6 +408,8 @@ services:
       - "8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # 灵感图镜像（2026-12-07）：公开案例库整库镜像，控制面代实例发图。
+      - /root/yx-workbench-cloud/data/inspiration-mirror:/inspiration-mirror:ro
       # seccomp profile 由 docker CLI 在客户端侧（即本容器内）读取，
       # 所以宿主机的 /etc/yx 必须挂进来（R3 §6.1 落地细节）。
       - /etc/yx:/etc/yx:ro
