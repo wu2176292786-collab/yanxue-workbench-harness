@@ -27,6 +27,7 @@ export type ErrorCode =
   | "unsupported_media_type"
   | "service_unavailable"
   | "quota_exceeded"
+  | "insufficient_credits"
   | "internal_error"
   | "budget_insufficient"
   | "reservation_not_found";
@@ -53,6 +54,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   unsupported_media_type: 415,
   service_unavailable: 503,
   quota_exceeded: 429,
+  insufficient_credits: 402,
   internal_error: 500,
   budget_insufficient: 409,
   reservation_not_found: 404,
@@ -80,6 +82,7 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   unsupported_media_type: "提交的数据格式不受支持。",
   service_unavailable: "服务暂时不可用，请稍后再试。",
   quota_exceeded: "已超出当日额度，请明天再试。",
+  insufficient_credits: "积分不足，请先充值。",
   internal_error: "服务出现异常，请稍后再试。",
   budget_insufficient: "积分余额不足，请减少本次任务规模后重试。",
   reservation_not_found: "预算预留已失效，请重新发起任务。",

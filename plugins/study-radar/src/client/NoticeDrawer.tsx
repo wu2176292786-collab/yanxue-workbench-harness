@@ -50,7 +50,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
 
   const adoptFromDrawer = async () => {
     if (!detail) return
-    const cost = detail.notice.demo ? '（演示数据源，不产生真实费用）' : '首次获取约消耗 100 剑鱼币（平台账户），之后免费再看。'
+    const cost = detail.notice.demo ? '（演示数据源，不产生真实费用）' : '首次消耗 80 积分，之后免费再看。'
     if (!window.confirm(`采用这条公告并获取完整内容？${cost}`)) return
     setBusy(true)
     try {
@@ -111,7 +111,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
           {full && <FullContent full={full} />}
           {!n.adoptedAt && !n.demo && <div className="rd-section rd-adopt-hint">
             <h3>完整内容</h3>
-            <p className="rd-muted">预算金额、报名/投标截止时间、公告全文和原文链接只在数据源详情接口里。点击列表或下方的「采用」按钮获取（首次约消耗 100 剑鱼币，之后免费再看）。</p>
+            <p className="rd-muted">预算金额、报名/投标截止时间、公告全文和原文链接只在数据源详情接口里。点击列表或下方的「采用」按钮获取（首次消耗 80 积分，之后免费再看）。</p>
           </div>}
           <div className="rd-section"><h3>命中原因</h3>
             <ReasonList reason={n.reason} budgetCny={n.budgetCny} />

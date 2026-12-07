@@ -147,7 +147,7 @@ async function main(): Promise<void> {
     config: config.radar,
     logger: (line) => console.log(line),
   });
-  const radar = new RadarService(pool, radarEngine);
+  const radar = new RadarService(pool, radarEngine, credits);
   radarEngine.start();
 
   // 实例子域的 /__yx/credits/* 与 /__yx/radar/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。

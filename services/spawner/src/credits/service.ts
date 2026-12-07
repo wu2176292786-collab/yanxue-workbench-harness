@@ -96,7 +96,7 @@ export interface LedgerEntryView {
 export interface ChargeInput {
   userId: string;
   kind: "consume";
-  source: "text_token" | "image_count" | "reconcile";
+  source: "text_token" | "image_count" | "reconcile" | "radar_detail";
   priceCredits: number;
   costCny: number;
   model?: string | null;

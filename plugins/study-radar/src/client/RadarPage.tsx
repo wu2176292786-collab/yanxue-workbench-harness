@@ -104,7 +104,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   }
 
   const adopt = async (item: Opportunity) => {
-    const cost = item.demo ? '（演示数据源，不产生真实费用）' : '首次获取约消耗 100 剑鱼币（平台账户）。采用后你和平台上的其他用户再看这条都不再扣费。'
+    const cost = item.demo ? '（演示数据源，不产生真实费用）' : '首次消耗 80 积分，之后你随时免费再看。'
     if (!window.confirm(`采用「${item.title.slice(0, 40)}」？\n\n采用后可以看到这条公告的完整内容（预算、报名/投标截止、公告全文、原文链接）。${cost}`)) return
     try {
       await radarApi(`notices/${encodeURIComponent(item.noticeId)}/adopt`, {})

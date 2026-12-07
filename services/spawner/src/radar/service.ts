@@ -13,12 +13,15 @@ import { writeAudit } from "../audit.ts";
 import { withTransaction } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { SessionUser } from "../auth/sessions.ts";
+import type { CreditsService } from "../credits/service.ts";
 import { newId, shanghaiDayStart, type RadarEngine, type RuleRow } from "./engine.ts";
 import { NOTICE_TYPES, nextRunAt, parseRuleInput, remainingDays, type RuleInput } from "./spec.ts";
 import { RULE_TEMPLATES, KEYWORD_LIBRARY } from "./templates.ts";
 
 export const FOLLOWUP_STATUSES = ["none", "following", "bidding", "won", "lost", "dropped"] as const;
 type FollowupStatus = (typeof FOLLOWUP_STATUSES)[number];
+
+export const ADOPT_DETAIL_PRICE = 80;
 
 const iso = (value: Date | null | undefined) => (value ? new Date(value).toISOString() : null);
 
@@ -78,9 +81,12 @@ export class RadarService {
   readonly #pool: Pool;
   readonly #engine: RadarEngine;
 
-  constructor(pool: Pool, engine: RadarEngine) {
+  #credits: CreditsService | null = null;
+
+  constructor(pool: Pool, engine: RadarEngine, credits?: CreditsService | null) {
     this.#pool = pool;
     this.#engine = engine;
+    this.#credits = credits ?? null;
   }
 
   get engine(): RadarEngine {
@@ -283,6 +289,19 @@ export class RadarService {
     );
     if (followup.rows[0]?.adopted_at) return this.getNoticeDetail(user, noticeId);
 
+    // 解锁原文扣 80 积分（2026-12-07 用户拍板：每人每条首次都扣，与平台
+    // 缓存命中无关；余额不足硬拦截）。演示数据源不产生真实费用，豁免扣费。
+    const demo = Boolean((notice as { demo?: boolean }).demo);
+    const chargeable = this.#credits !== null && !demo;
+    if (chargeable && this.#credits) {
+      const wallet = await this.#credits.summary(user.userId);
+      if (wallet.availableCredits < ADOPT_DETAIL_PRICE) {
+        throw new AppError("insufficient_credits", {
+          message: `解锁原文需要 ${ADOPT_DETAIL_PRICE} 积分，你当前可用 ${Math.floor(wallet.availableCredits)} 积分。请先到工作台右上角「充值」兑换积分，再回来解锁。`,
+        });
+      }
+    }
+
     const cached = await this.#pool.query(`SELECT 1 FROM radar_notice_details WHERE notice_id = $1`, [noticeId]);
     if (cached.rows.length === 0) {
       const provider = this.#engine.provider;
@@ -303,6 +322,22 @@ export class RadarService {
         `INSERT INTO radar_notice_details (notice_id, detail) VALUES ($1, $2) ON CONFLICT (notice_id) DO NOTHING`,
         [noticeId, JSON.stringify(detail)],
       );
+    }
+
+    // 详情已确保可用才扣费：抓取失败不扣。幂等键按用户+公告——重复点击/
+    // 网络重试不会重复扣费；扣费成功而采用行写入失败的极端情况下，
+    // 用户重试时命中幂等不再扣，采用行自愈。
+    if (chargeable && this.#credits) {
+      await this.#credits.charge({
+        userId: user.userId,
+        kind: "consume",
+        source: "radar_detail",
+        priceCredits: ADOPT_DETAIL_PRICE,
+        costCny: 0,
+        refId: noticeId,
+        detail: { noticeId, cacheHit: cached.rows.length > 0 },
+        idempotencyKey: `radar_detail:${user.userId}:${noticeId}`,
+      });
     }
     await this.#pool.query(
       `INSERT INTO radar_followups (owner_id, tenant_id, notice_id, adopted_at, followup_status)
