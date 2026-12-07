@@ -537,13 +537,15 @@ function AvatarMenu() {
     setOpen(false)
     if (accountUrl) window.open(accountUrl, '_blank', 'noopener,noreferrer')
   }
-  const logout = () => {
-    // 平台登出桥：同源 POST 后浏览器跟随 303 回主站登录页。
-    const form = document.createElement('form')
-    form.method = 'post'
-    form.action = '/__yx/logout'
-    document.body.appendChild(form)
-    form.submit()
+  const logout = async () => {
+    setOpen(false)
+    // 动态 form 导航会被宿主 CSP 的 form-action 拦死（点了毫无反应的根因）；
+    // fetch 走 connect-src（积分桥已实证同源可用）。桥在响应里吊销会话+清 cookie，
+    // 之后 reload 撞代理未登录分流，自动 303 回主站登录页。
+    try {
+      await fetch('/__yx/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual' })
+    } catch { /* 即使请求失败也 reload，代理分流会兜底 */ }
+    window.location.reload()
   }
 
   return <span ref={ref} className={`st-avatar st-avatar--menu${open ? ' open' : ''}`}>
