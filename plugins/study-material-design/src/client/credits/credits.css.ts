@@ -166,4 +166,17 @@ export const CREDITS_CSS = `
   .stcr-pill { height:30px }
   .stcr-topup { height:30px; padding:0 10px; font-size:12.5px }
 }
+.stcr-redeem-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--stcr-line);
+  border-radius: 10px;
+  font-size: 14px;
+  font-family: inherit;
+  letter-spacing: 0.4px;
+  outline: none;
+  background: #fff;
+  color: var(--stcr-text);
+}
+.stcr-redeem-input:focus { border-color: var(--stcr-accent); box-shadow: 0 0 0 3px var(--stcr-soft) }
 `

@@ -56,10 +56,11 @@ const RESPONSE_SKIP = new Set([...HOP_BY_HOP, "set-cookie"]);
  * 实现在 InstanceProxy 而不是实例插件里，避免给实例增加内网出口。
  */
 export const CREDITS_BRIDGE_PREFIX = "/__yx/credits/";
-export type CreditsBridgeRoute = "summary" | "transactions" | "pricing";
+export type CreditsBridgeRoute = "summary" | "transactions" | "pricing" | "redeem";
 
 /** 纯函数：只认三条精确路径，方法只认 GET。 */
 export function matchCreditsBridge(method: string, pathname: string): CreditsBridgeRoute | null {
+  if (method === "POST" && pathname === `${CREDITS_BRIDGE_PREFIX}redeem`) return "redeem";
   if (method !== "GET") return null;
   if (pathname === `${CREDITS_BRIDGE_PREFIX}summary`) return "summary";
   if (pathname === `${CREDITS_BRIDGE_PREFIX}transactions`) return "transactions";
@@ -72,6 +73,7 @@ export interface CreditsBridgeSource {
   summary(userId: string): Promise<unknown>;
   ledger(userId: string, limit?: number): Promise<unknown>;
   userPricing(): Promise<unknown>;
+  redeem(user: SessionUser, code: string, ip: string): Promise<{ credits: number; summary: unknown }>;
 }
 
 export interface InstanceProxyDeps {
@@ -126,6 +128,22 @@ function writePlain(res: ServerResponse, status: number, body: string, extra: Re
     ...extra,
   });
   res.end(payload);
+}
+
+async function readJsonBody(req: IncomingMessage, limit = 4096): Promise<Record<string, unknown> | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) return null;
+    chunks.push(chunk as Buffer);
+  }
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
 }
 
 function writeJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -478,6 +496,23 @@ export class InstanceProxy {
         const requested = Number(url.searchParams.get("limit") ?? 20);
         const limit = Number.isFinite(requested) ? Math.max(1, Math.min(100, Math.trunc(requested))) : 20;
         writeJson(res, 200, { entries: await credits.ledger(user.userId, limit) });
+        return;
+      }
+      if (route === "redeem") {
+        // 兑换是唯一的写操作：同源校验在上面已做；体只认 { code }，其余字段忽略。
+        const body = await readJsonBody(req);
+        const code = typeof body?.code === "string" ? body.code.trim() : "";
+        if (!code) return writeJson(res, 400, { error: "invalid_request", message: "请输入兑换码。" });
+        try {
+          const result = await credits.redeem(user, code, req.socket.remoteAddress ?? "");
+          writeJson(res, 200, { credits: result.credits, summary: result.summary });
+        } catch (error) {
+          if (isAppError(error) && error.code !== "internal_error") {
+            writeJson(res, 400, { error: error.code, message: error.message });
+          } else {
+            throw error;
+          }
+        }
         return;
       }
       writeJson(res, 200, { pricing: await credits.userPricing() });

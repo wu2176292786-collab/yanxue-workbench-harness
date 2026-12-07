@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  redeemCreditCode,
   formatCreditDelta,
   formatCredits,
   formatLedgerTime,
@@ -26,7 +27,7 @@ import {
   useCreditsAutoRefresh,
 } from './store.ts'
 
-type View = 'overview' | 'detail' | 'rules'
+type View = 'overview' | 'detail' | 'rules' | 'redeem'
 
 const p = {
   fill: 'none',
@@ -126,8 +127,7 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
   }, [open, view])
 
   const topUp = () => {
-    if (accountUrl) window.open(accountUrl, '_blank', 'noopener,noreferrer')
-    else openPanel('rules')
+    openPanel('redeem')
   }
 
   const pillLabel = variant === 'dock'
@@ -157,7 +157,7 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); openPanel('rules') } }}
       >{IconInfo}</span>}
     </button>
-    {variant === 'top' && <button type="button" className="stcr-topup" onClick={topUp} title={accountUrl ? '在主站账户页用兑换码充值' : '在线充值暂未开放'}>充值</button>}
+    {variant === 'top' && <button type="button" className="stcr-topup" onClick={topUp} title="用兑换码充值">充值</button>}
 
     {open && anchor && createPortal(<div data-st-credits="" data-st-credits-portal="">
       <div
@@ -180,6 +180,7 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
         />}
         {view === 'detail' && <Detail onBack={() => setView('overview')} />}
         {view === 'rules' && <Rules onBack={() => setView('overview')} />}
+        {view === 'redeem' && <Redeem onBack={() => setView('overview')} onDone={() => { void refreshCredits(); setView('overview') }} />}
       </div>
     </div>, document.body)}
   </div>
@@ -203,7 +204,7 @@ function Overview({ status, error, summary, accountUrl, onDetail, onRules, onTop
         ? <span className="stcr-balance-num">{formatCredits(summary.availableCredits)}<small>积分</small></span>
         : <span className="stcr-balance-num stcr-balance-num--empty">—</span>}
       <span style={{ flex: 1 }} />
-      <button type="button" className="stcr-chip-btn" onClick={onTopUp} title={accountUrl ? '在主站账户页用兑换码充值' : '在线充值暂未开放'}>充值</button>
+      <button type="button" className="stcr-chip-btn" onClick={onTopUp} title="用兑换码充值">充值</button>
     </div>
     {summary && <p className="stcr-balance-sub">{usableBalanceText(summary)}{summary.arrearsCredits > 0 ? ` · 欠费 ${formatCredits(summary.arrearsCredits)} 积分` : ''}</p>}
 
@@ -249,8 +250,64 @@ function Overview({ status, error, summary, accountUrl, onDetail, onRules, onTop
     <div className="stcr-foot-links">
       <button type="button" className="stcr-textbtn" onClick={onRules}>计费规则</button>
       <span aria-hidden>·</span>
-      <span>充值使用兑换码，在主站账户页完成</span>
+      <span>兑换码请向管理员索取；也可以点上方「充值」直接兑换</span>
     </div>
+  </>
+}
+
+function Redeem({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState<number | null>(null)
+
+  const submit = async () => {
+    const trimmed = code.trim()
+    if (!trimmed || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await redeemCreditCode(trimmed)
+      setSuccess(result.credits)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '兑换失败，请检查兑换码后重试')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <>
+    <div className="stcr-panel-head stcr-panel-head--sub">
+      <button type="button" className="stcr-back" onClick={onBack} aria-label="返回我的积分">{IconBack}</button>
+      <b>兑换积分</b>
+    </div>
+    {success !== null ? <div className="stcr-empty">
+      <b>兑换成功</b>
+      <span>已到账 {formatCredits(success)} 积分，余额已自动更新。</span>
+      <div className="stcr-empty-actions">
+        <button type="button" className="stcr-linkbtn" onClick={onDone}>完成</button>
+      </div>
+    </div> : <div style={{ padding: '4px 2px' }}>
+      <p className="stcr-foot-note" style={{ margin: '0 0 10px' }}>输入管理员发给你的兑换码，立即到账。</p>
+      <input
+        className="stcr-redeem-input"
+        value={code}
+        onChange={event => setCode(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') void submit() }}
+        placeholder="YXP-XXXX-XXXX-XXXX-XXXX"
+        autoCapitalize="characters"
+        autoCorrect="off"
+        spellCheck={false}
+        maxLength={64}
+        aria-label="兑换码"
+      />
+      {error && <p className="stcr-foot-note" style={{ color: '#c0362c', margin: '8px 0 0' }} role="alert">{error}</p>}
+      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        <button type="button" className="stcr-chip-btn" disabled={busy || !code.trim()} onClick={() => void submit()}>
+          {busy ? '兑换中…' : '确认兑换'}
+        </button>
+      </div>
+    </div>}
   </>
 }
 

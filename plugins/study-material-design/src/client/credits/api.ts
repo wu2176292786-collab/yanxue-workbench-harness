@@ -115,6 +115,39 @@ export function fetchCreditPricing(signal?: AbortSignal): Promise<CreditPricing>
   return request<{ pricing: CreditPricing }>('/pricing', signal).then(payload => payload.pricing)
 }
 
+export interface RedeemResult {
+  credits: number
+  summary: CreditSummary
+}
+
+/**
+ * 兑换码充值：POST 到积分桥，同源携带平台会话。
+ * 失败抛 CreditsRequestError，message 是服务端给的人话，可直接展示。
+ */
+export async function redeemCreditCode(code: string): Promise<RedeemResult> {
+  let response: Response
+  try {
+    response = await fetch(`${CREDITS_API_BASE}/redeem`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ code }),
+    })
+  } catch {
+    throw new CreditsRequestError(0, 'network', '网络暂时不可用，请稍后再试')
+  }
+  const payload = await response.json().catch(() => ({})) as Record<string, any>
+  if (!response.ok) {
+    throw new CreditsRequestError(
+      response.status,
+      String(payload.error ?? `http_${response.status}`),
+      String(payload.message ?? '兑换失败，请检查兑换码后重试'),
+    )
+  }
+  return payload as RedeemResult
+}
+
 // ---- 展示格式 ----------------------------------------------------------------------
 
 /**
