@@ -42,7 +42,10 @@ export type AuditAction =
   | "radar.rule_deleted"
   | "radar.rule_paused"
   | "radar.rule_resumed"
-  | "radar.rule_run";
+  | "radar.rule_run"
+  | "radar.provider_key_saved"
+  | "radar.provider_enabled"
+  | "radar.provider_disabled";
 
 export interface AuditEntry {
   actorUserId?: string | null;

@@ -996,7 +996,54 @@ export interface AdminRadarView {
   recentRuns: Array<Record<string, any>>;
 }
 
-export function renderAdminRadarPage(view: AdminRadarView | null): string {
+export interface AdminRadarProviderView {
+  kind: "jianyu" | "fixture" | "none";
+  hasKey: boolean;
+  keyHint: string | null;
+  enabled: boolean;
+  adapterReady: boolean;
+  updatedAt: string | null;
+  lastTest: { at: string; ok: boolean; message: string } | null;
+}
+
+function radarProviderSection(p: AdminRadarProviderView | null, detail: string | null): string {
+  if (!p) return "";
+  if (p.kind === "fixture") return `<section class="glass card"><h2>数据源配置</h2><p class="muted">当前为演示数据源（YX_RADAR_PROVIDER=fixture，仅限非生产环境）。</p></section>`;
+  const state = !p.hasKey ? `<span class="pill warn">未填写密钥</span>`
+    : p.enabled ? `<span class="pill ok">监测已启用</span>` : `<span class="pill off">已保存密钥 · 未启用</span>`;
+  const test = p.lastTest
+    ? `<span class="pill ${p.lastTest.ok ? "ok" : "err"}">${p.lastTest.ok ? "连接正常" : "连接失败"}</span> <span class="sub t-time">${escapeHtml(p.lastTest.at.slice(0, 16).replace("T", " "))} UTC</span>`
+    : `<span class="muted">未测试</span>`;
+  return `<section class="glass card">
+    <h2>数据源配置 · 剑鱼标讯 AI 开放平台</h2>
+    <p class="muted">密钥在 <a href="https://www.jianyu360.cn/page_workDesktop/work-bench/app/big/ai/platform/console" target="_blank" rel="noopener noreferrer">剑鱼 AI 开放平台控制台</a> 获取。保存后只显示尾号；存放在服务端平台配置目录（0600），不进浏览器、不进工作台实例、不写日志。</p>
+    ${detail ? `<div class="flash ${p.lastTest?.ok ? "ok" : "err"}" style="white-space:pre-wrap">${escapeHtml(detail)}</div>` : ""}
+    <div class="table-scroll"><table><tbody>
+      <tr><td>状态</td><td>${state}</td></tr>
+      <tr><td>密钥</td><td>${p.hasKey ? `已配置 <span class="num">${escapeHtml(p.keyHint ?? "")}</span>` : "—"}</td></tr>
+      <tr><td>连接测试（免费，查询剑鱼币余额）</td><td>${test}</td></tr>
+      <tr><td>检索适配器</td><td>${p.adapterReady ? `<span class="pill ok">已联调</span>` : `<span class="pill warn">待联调</span> <span class="sub">需用真实密钥确认返回格式后才可启用付费检索</span>`}</td></tr>
+    </tbody></table></div>
+    <form method="post" action="/admin/radar/provider" style="margin-top:12px" data-confirm="保存新密钥后监测会回到「未启用」，需要重新测试连接。确定保存？">
+      <label for="apiKey">${p.hasKey ? "更换密钥" : "剑鱼 API Key"}</label>
+      <input id="apiKey" name="apiKey" type="password" autocomplete="off" spellcheck="false" required minlength="8" maxlength="512" placeholder="粘贴剑鱼 AI 开放平台的 API Key" style="max-width:460px">
+      <button class="primary" type="submit">保存密钥</button>
+    </form>
+    <div class="row-actions" style="justify-content:flex-start;margin-top:10px">
+      <form class="inline" method="post" action="/admin/radar/provider/test"><button class="small" type="submit" ${p.hasKey ? "" : "disabled"}>测试连接（免费）</button></form>
+      ${p.enabled
+        ? `<form class="inline" method="post" action="/admin/radar/provider/disable" data-confirm="停用后所有监测任务会以「数据源未配置」跳过，不再消耗剑鱼币。确定停用？"><button class="small danger" type="submit">停用监测</button></form>`
+        : `<form class="inline" method="post" action="/admin/radar/provider/enable" data-confirm="启用后所有用户的监测任务会按周期调用剑鱼检索，每次调用消耗剑鱼币（受平台每日调用上限约束）。确定启用？"><button class="small" type="submit" ${p.hasKey && p.adapterReady && p.lastTest?.ok ? "" : "disabled"}>启用监测（开始计费）</button></form>`}
+    </div>
+  </section>`;
+}
+
+export function renderAdminRadarPage(
+  view: AdminRadarView | null,
+  providerConfig: AdminRadarProviderView | null = null,
+  flash: { kind: "ok" | "err"; text: string } | null = null,
+  detail: string | null = null,
+): string {
   if (!view) {
     return layout("商机服务管理", `<h1>商机服务管理</h1><div class="flash err">商机雷达服务当前未启用或数据库不可用。</div>`, "radar");
   }
@@ -1018,7 +1065,8 @@ export function renderAdminRadarPage(view: AdminRadarView | null): string {
     "商机服务管理",
     `<h1>商机服务管理</h1>
      <p class="muted">商机雷达的平台后台：招投标数据源、定时监测调度、调用量与失败任务。监测在控制面运行，与老师的工作台是否在线无关。</p>
-     ${view.provider.configured ? "" : `<div class="flash err">招投标数据源尚未配置：监测任务会照常排期，但每次执行都会以「数据源未配置」跳过，不产生费用，也不会生成任何公告。</div>`}
+     ${flash ? `<div class="flash ${flash.kind}">${escapeHtml(flash.text)}</div>` : ""}
+     ${view.provider.configured ? "" : `<div class="flash err">招投标数据源尚未启用：监测任务会照常排期，但每次执行都会以「数据源未配置」跳过，不产生费用，也不会生成任何公告。</div>`}
      <div class="stats">
        <div class="stat glass"><span class="muted">数据源</span><b style="font-size:16px">${provider}</b></div>
        <div class="stat glass"><span class="muted">调度器</span><b style="font-size:16px"><span class="pill ${view.schedulerEnabled ? "ok" : "off"}">${view.schedulerEnabled ? "运行中" : "已停用"}</span></b></div>
@@ -1033,6 +1081,7 @@ export function renderAdminRadarPage(view: AdminRadarView | null): string {
        <div class="stat glass"><span class="muted">今日站内推送</span><b>${view.notificationsToday}</b></div>
        <div class="stat glass"><span class="muted">执行中 / 续抓游标</span><b>${view.running} / ${view.pendingCursors}</b></div>
      </div>
+     ${radarProviderSection(providerConfig, detail)}
      <section class="glass card">
        <h2>平台与租户额度</h2>
        <div class="table-scroll"><table>
@@ -1412,6 +1461,10 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     redemption_revoked: "兑换码已撤销。",
     pricing_saved: "已保存。新的文字价格从下一句话开始；生图价格从下一张开始。已经发生的消费不变。",
     gateway_applied: "已应用到模型网关并通过健康检查；网关自己的成本显示从下一笔开始按新配置。",
+    radar_key_saved: "剑鱼密钥已保存（只显示尾号）。请点「测试连接」确认可用。",
+    radar_test_ok: "连接成功，以下是剑鱼返回的余额信息。",
+    radar_enabled: "已启用：监测任务将按周期调用剑鱼检索。",
+    radar_disabled: "已停用：监测任务不再调用剑鱼，不再消耗剑鱼币。",
   };
   const err: Record<string, string> = {
     invalid_request: "填写的内容不符合要求，请检查后重试。",
@@ -1426,6 +1479,8 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     credits_negative: "调整后余额不能为负数。",
     gateway_failed: "网关重启未通过健康检查，请人工确认。",
     pricing_sync_failed: "积分库已保存，但 LiteLLM 成本配置写入失败；请查看同步状态。",
+    radar_test_failed: "连接测试失败。",
+    radar_provider_failed: "操作没有完成。",
   };
   if (ok[code]) return { kind: "ok", text: ok[code]! };
   if (err[code]) return { kind: "err", text: err[code]! };

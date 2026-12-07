@@ -55,6 +55,8 @@ import {
   renderAdminRadarPage,
 } from "./admin-pages.ts";
 import type { RadarService } from "../radar/service.ts";
+import type { RadarProviderHolder } from "../radar/provider-store.ts";
+import { writeAudit } from "../audit.ts";
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
   ACCOUNT_CSP,
@@ -94,6 +96,7 @@ export interface AppDeps {
   budget?: CreditBudgetService | null;
   /** 商机雷达：管理台「商机服务管理」读这里；可不注入。 */
   radar?: RadarService | null;
+  radarProvider?: RadarProviderHolder | null;
   /**
    * TASK-4.3：日志出口。默认 stdout，写入前统一脱敏——请求路径、错误消息、
    * 代理与实例日志里的密钥 / Cookie / 手机号 / 身份证号不会落原文。
@@ -122,6 +125,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
   const credits = deps.credits ?? null;
   const budget = deps.budget ?? null;
   const radar = deps.radar ?? null;
+  const radarProvider = deps.radarProvider ?? null;
   const auth = deps.auth ?? new AuthService(pool, config);
   const logger = createSafeLogger(deps.logger ?? ((line) => console.log(line)));
   const routes = new Map<string, Handler>();
@@ -827,7 +831,41 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (path === "/admin/radar" && method === "GET") {
       await adminUser(req);
       const view = radar ? await radar.adminSummary().catch(() => null) : null;
-      sendAdminHtml(res, 200, renderAdminRadarPage(view));
+      const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
+      const detail = url.searchParams.get("msg");
+      sendAdminHtml(res, 200, renderAdminRadarPage(view, radarProvider?.status() ?? null, flash, detail ? detail.slice(0, 600) : null));
+      return true;
+    }
+
+    // 数据源密钥 / 测试 / 启停：管理员 + 同源；密钥只写不读，审计不含密钥。
+    const providerAction = /^\/admin\/radar\/provider(?:\/(test|enable|disable))?$/.exec(path);
+    if (providerAction && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      if (!radarProvider) {
+        redirect(res, "/admin/radar?error=service_unavailable");
+        return true;
+      }
+      const action = providerAction[1] ?? "save";
+      const ip = requestContext(req, config).ip;
+      try {
+        if (action === "save") {
+          const form = await readForm(req, config.bodyLimitBytes);
+          radarProvider.saveKey(form.get("apiKey") ?? "", user.userId);
+          await writeAudit(pool, { actorUserId: user.userId, actorIp: ip, action: "radar.provider_key_saved", targetType: "radar_provider", targetId: "jianyu" });
+          redirect(res, "/admin/radar?ok=radar_key_saved");
+        } else if (action === "test") {
+          const outcome = await radarProvider.test();
+          redirect(res, `/admin/radar?${outcome.ok ? "ok=radar_test_ok" : "error=radar_test_failed"}&msg=${encodeURIComponent(outcome.message.slice(0, 600))}`);
+        } else {
+          radarProvider.setEnabled(action === "enable", user.userId);
+          await writeAudit(pool, { actorUserId: user.userId, actorIp: ip, action: action === "enable" ? "radar.provider_enabled" : "radar.provider_disabled", targetType: "radar_provider", targetId: "jianyu" });
+          redirect(res, `/admin/radar?ok=${action === "enable" ? "radar_enabled" : "radar_disabled"}`);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "操作失败";
+        redirect(res, `/admin/radar?error=radar_provider_failed&msg=${encodeURIComponent(message.slice(0, 200))}`);
+      }
       return true;
     }
 

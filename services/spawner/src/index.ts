@@ -36,7 +36,7 @@ import { CreditsScheduler } from "./credits/scheduler.ts";
 import { LitellmConfigPricingSync } from "./credits/litellm-config.ts";
 import { RadarEngine } from "./radar/engine.ts";
 import { RadarService } from "./radar/service.ts";
-import { createProvider } from "./radar/provider.ts";
+import { RadarProviderHolder } from "./radar/provider-store.ts";
 
 interface GatewayWiring {
   keys: VirtualKeyIssuer;
@@ -139,9 +139,11 @@ async function main(): Promise<void> {
   });
   const budget = new CreditBudgetService(pool);
   // 商机雷达：平台后台定时监测（不在用户实例里，也不走模型循环）。
+  // 数据源由管理台配置（密钥存 platform.dir/radar-provider.json，0600），运行中可切换。
+  const radarProvider = new RadarProviderHolder({ dir: config.platform.dir, fixture: config.radar.providerKind === "fixture" });
   const radarEngine = new RadarEngine({
     pool,
-    provider: createProvider({ kind: config.radar.providerKind }),
+    provider: radarProvider,
     config: config.radar,
     logger: (line) => console.log(line),
   });
@@ -187,7 +189,7 @@ async function main(): Promise<void> {
     // 不再依赖会随密钥轮换而丢失归属的 LiteLLM api_key。
     usageFromLedger: config.credits.enabled,
   });
-  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits, budget, radar });
+  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits, budget, radar, radarProvider });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);
