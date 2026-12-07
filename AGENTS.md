@@ -41,3 +41,8 @@
 - 插件：`plugins/study-radar`（只有 Client；Host 为空），已烘进实例镜像 `yx-harness:radar-20261207`；左侧导航入口在 study-material-design 的 `NAV`（`requires: 'dsh-study-radar'`，未安装时不显示）。
 - 数据源：`YX_RADAR_PROVIDER=none`（生产默认，执行会以「数据源未配置」跳过，不产生费用、不造数据）；`fixture` 只允许非生产。真实聚合 API 接入时在 `radar/provider.ts` 加 Adapter。额度变量 `YX_RADAR_*` 见 `config.ts`。
 - 测试：`YX_TEST_DATABASE_URL=... node --test test/radar-*.test.mjs`（本机 PG：`COMPOSE_PROJECT_NAME=yx-radar-test YX_SPAWNER_PG_PORT=55433 docker compose up -d`）。spawner 全量测试有 9 个与本功能无关的既有失败（管理页文案断言过期，HEAD 上同样失败）。
+
+## 云端滚动实例的正确姿势（2026-12-07 实证）
+
+- **禁止直接 `docker stop` 实例容器**——管理器在 DB 里追踪状态，绕过它会让行卡在 ready 导致 ensure 短路。正确流程：重建镜像 → 改 .env 的 YX_INSTANCE_IMAGE → `docker compose up -d spawner` → 用用户会话调 `POST /api/instances/stop` 再 `POST /api/instances/ensure`（bootRow 会用当前镜像重建容器，数据卷保留）
+- 会话铸造（调试用）：sessions 表存 `token_hash`=sha256hex(token)，users 表按 username 查 id
