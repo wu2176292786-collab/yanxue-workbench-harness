@@ -1139,8 +1139,11 @@ export class CreditsService {
       const ledgerSum = money(row.ledger_sum);
       const freeRemaining = money(row.free_remaining);
       const grant = row.today_grant === null ? settings.dailyFreeCredits : money(row.today_grant);
-      const expectedFree = row.free_day === day ? round6(grant - money(row.free_used)) : grant;
-      if (Math.abs(balance - ledgerSum) > 0.000001 || Math.abs(freeRemaining - expectedFree) > 0.000001) {
+      // 免费等式只在 free_day 已是今天时校验：额度是惰性重置的，
+      // 用户当天首次消费前钱包仍保留昨日余量——那是设计好的待重置状态，不是腐败。
+      const freeCheckable = row.free_day === day;
+      const expectedFree = freeCheckable ? round6(grant - money(row.free_used)) : freeRemaining;
+      if (Math.abs(balance - ledgerSum) > 0.000001 || (freeCheckable && Math.abs(freeRemaining - expectedFree) > 0.000001)) {
         mismatches.push({
           userId: String(row.user_id),
           balanceCredits: balance,
