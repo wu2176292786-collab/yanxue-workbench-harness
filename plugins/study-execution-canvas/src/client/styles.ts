@@ -282,7 +282,7 @@ a.xc-btn { text-decoration: none; color: inherit }
 }
 
 /* ---- inspiration library ---- */
-.insp { display: flex; flex-direction: column; gap: 12px; padding: 2px; max-height: calc(100vh - 150px); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin }
+.insp { display: flex; flex-direction: column; gap: 12px; padding: 2px; height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin }
 .insp-hero { position: relative; overflow: hidden; border-radius: 18px; padding: 20px 18px;
   background: linear-gradient(120deg, #fff3e2 0%, #ffe4c8 45%, #ffd9b8 100%);
   border: 1px solid rgba(255,138,31,.18); box-shadow: 0 8px 24px -12px rgba(255,122,26,.35), inset 0 1px 0 rgba(255,255,255,.8) }
