@@ -33,3 +33,11 @@
 - 诚实优先：失败如实报告，不伪造状态
 - 用户是研学机构运营人员：最终交付物面向学校/家长，排版和内容标准按中文印刷惯例
 - 费用红线：image-gen 连真实付费 provider，测试不生图
+
+## 商机雷达（Study Radar，2026-12-07 上线）
+
+- 设计包：`~/Downloads/Study-Radar-完整设计包/Study-Radar.md`（含 UI 图）。名称定为「商机雷达」。
+- 后台在 Spawner：`services/spawner/src/radar/`（spec 匹配 / engine 调度+版本+Outbox / service / bridge），迁移 `008_radar.sql`，管理台 `/admin/radar`。浏览器经实例子域同源桥 `/__yx/radar/*` 访问（同积分桥，身份只认平台会话）。
+- 插件：`plugins/study-radar`（只有 Client；Host 为空），已烘进实例镜像 `yx-harness:radar-20261207`；左侧导航入口在 study-material-design 的 `NAV`（`requires: 'dsh-study-radar'`，未安装时不显示）。
+- 数据源：`YX_RADAR_PROVIDER=none`（生产默认，执行会以「数据源未配置」跳过，不产生费用、不造数据）；`fixture` 只允许非生产。真实聚合 API 接入时在 `radar/provider.ts` 加 Adapter。额度变量 `YX_RADAR_*` 见 `config.ts`。
+- 测试：`YX_TEST_DATABASE_URL=... node --test test/radar-*.test.mjs`（本机 PG：`COMPOSE_PROJECT_NAME=yx-radar-test YX_SPAWNER_PG_PORT=55433 docker compose up -d`）。spawner 全量测试有 9 个与本功能无关的既有失败（管理页文案断言过期，HEAD 上同样失败）。
