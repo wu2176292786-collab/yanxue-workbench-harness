@@ -148,6 +148,47 @@ export function apply(ctx: Context): void {
       inject: () => ({ hooks: { panelInfo: c.layout.panelInfo }, select, openSession, openPlugins: () => select('plugins'), openSettings }),
     }, StudySidebar))
   }
+  // 平台账号接管：宿主账号菜单的「登录」走 DeepSeek 账号体系，本部署没有该后端、
+  // 点击必然失败。这里把菜单里文本恰为「登录」的项改标为「退出登录」，
+  // 点击改为平台登出（POST /logout 清会话并回登录页）。用户在此界面必然已登录平台，
+  // 因此不存在需要 harness 账号登录的场景。
+  ctx.effect(() => {
+    const SIGNIN_LABEL = '登录'
+    const SIGNOUT_LABEL = '退出登录'
+    const hit = (node: unknown): HTMLElement | null => {
+      const el = (node as HTMLElement | null)?.closest?.('[role="menuitem"], button') as HTMLElement | null
+      if (!el) return null
+      // 两个标签都匹配：未被改标时命中原文「登录」，已改标后命中「退出登录」。
+      const text = el.textContent?.trim()
+      return text === SIGNIN_LABEL || text === SIGNOUT_LABEL ? el : null
+    }
+    const logout = () => {
+      const form = document.createElement('form')
+      form.method = 'POST'
+      form.action = '/logout'
+      form.style.display = 'none'
+      document.body.appendChild(form)
+      form.submit()
+    }
+    const onClick = (ev: MouseEvent) => {
+      if (!hit(ev.target)) return
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+      logout()
+    }
+    const relabel = () => {
+      for (const el of document.querySelectorAll<HTMLElement>('[role="menuitem"], button')) {
+        if (el.textContent?.trim() !== SIGNIN_LABEL) continue
+        const leaf = el.querySelector('span, label') ?? el
+        if (leaf.textContent?.trim() === SIGNIN_LABEL) leaf.textContent = SIGNOUT_LABEL
+        el.dataset.studyPlatformLogout = '1'
+      }
+    }
+    const observer = new MutationObserver(relabel)
+    observer.observe(document.body, { childList: true, subtree: true })
+    document.addEventListener('click', onClick, true)
+    return () => { observer.disconnect(); document.removeEventListener('click', onClick, true) }
+  }, 'study: platform logout takeover')
   mountStudySidebar()
   ctx.effect(() => () => { disposeStudySidebar?.() }, 'study: sidebar lifetime')
   c.slots.inject('sidebar.panellist', () => c.slots.register({ name: 'sidebar.panellist', id: 'study-back', order: 0, label: () => '返回研学导航', locale: NS }, ProjectsIcon))
