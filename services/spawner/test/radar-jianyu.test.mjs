@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 const { RadarProviderHolder } = await import("../src/radar/provider-store.ts");
 const { callTool, parseRpcBody, classifyMessage, mcpCall } = await import("../src/radar/jianyu.ts");
-const { buildSearchArgs, provinceOf, JianyuProvider } = await import("../src/radar/jianyu-provider.ts");
+const { buildSearchArgs, provinceOf, parseSearchResult, JianyuProvider } = await import("../src/radar/jianyu-provider.ts");
 
 const KEY = "jy_test_key_1234567890abcd"; // 测试夹具，不是凭据
 
@@ -104,10 +104,72 @@ describe("search args", () => {
     assert.equal(buildSearchArgs({ ...base, regions: ["河北石家庄"] }).area, "河北");
   });
 
-  test("maps a single notice type and pages from the cursor", () => {
-    const args = buildSearchArgs({ ...base, noticeTypes: ["采购意向"], cursor: "3" });
-    assert.equal(args.info_type, "采购意向");
-    assert.equal(args.page, 3);
+  test("passes info_type only when every selected type maps to one value", () => {
+    assert.equal(buildSearchArgs({ ...base, noticeTypes: ["采购意向"] }).info_type, "采购意向");
+    assert.equal(buildSearchArgs({ ...base, noticeTypes: ["竞争性磋商", "竞争性谈判"], cursor: "3" }).info_type, "竞谈");
+    assert.equal(buildSearchArgs({ ...base, noticeTypes: ["竞争性磋商", "竞争性谈判"], cursor: "3" }).page, 3);
+    // 招标公告对应的剑鱼二级名与一级重名、语义不明，不传
+    assert.equal(buildSearchArgs({ ...base, noticeTypes: ["招标公告"] }).info_type, undefined);
     assert.equal(buildSearchArgs({ ...base, noticeTypes: ["采购意向", "招标公告"] }).info_type, undefined);
+    // 金额不传给剑鱼（列表无预算字段，服务端过滤会误杀「未公布预算」）
+    assert.equal(buildSearchArgs(base).min_amount, undefined);
+  });
+});
+
+describe("search result parsing", () => {
+  const SAMPLE = `========================================
+       招标采购信息搜索结果
+========================================
+关键词: 研学
+时间范围: 2026-12-05至2026-12-07
+共找到 2 页，当前第 1 页
+
+【1】某县红军东征研学项目监理成交候选人公示
+    ID: aa11bb22cc33
+    发布时间: 2026-12-07 17:55:33
+    地区: 山西 吕梁市 石楼县
+    类型: 结果 / 中标
+    采购单位: 某县委员会宣传部
+    摘要: 委托，于2026年12月7日进行询比采购，现将成交候选人公示如下...
+
+【2】某小学研学活动采购项目公告
+    ID: dd44ee55ff66
+    发布时间: 2026-12-07 09:01:02
+    地区: 新疆 乌鲁木齐市
+    类型: 招标 / 竞谈
+    采购单位: 某小学
+    摘要: 预算金额：150...
+
+========================================
+提示：使用 get_bidding_detail 工具，传入标讯ID查看完整详情
+
+---
+本次消耗 20 剑鱼币，今日累计 40 剑鱼币。`;
+
+  test("parses items, Beijing time, region join and pagination", () => {
+    const page = parseSearchResult(SAMPLE, 1);
+    assert.equal(page.items.length, 2);
+    assert.equal(page.nextCursor, "2");
+    assert.equal(parseSearchResult(SAMPLE, 2).nextCursor, null);
+    const [a, b] = page.items;
+    assert.equal(a.sourceNoticeId, "jy-aa11bb22cc33");
+    assert.equal(a.noticeType, "中标成交");
+    assert.equal(a.regionName, "山西吕梁市石楼县");
+    assert.equal(a.publishedAt.toISOString(), "2026-12-07T09:55:33.000Z");
+    assert.equal(a.budgetCny, null);
+    assert.equal(a.deadlineDate, null);
+    assert.equal(a.sourceUrl, null);
+    assert.equal(b.noticeType, "竞争性磋商");
+    assert.equal(b.regionName, "新疆乌鲁木齐市");
+  });
+
+  test("unmapped types stay null rather than guessing", () => {
+    const text = SAMPLE.replace("结果 / 中标", "招标信用信息 / 合同");
+    assert.equal(parseSearchResult(text, 1).items[0].noticeType, null);
+  });
+
+  test("auth-confirmation prompts and unrecognized formats throw, never silently yield zero", () => {
+    assert.throws(() => parseSearchResult("【调用未执行】需授权后继续 _auth_token=xyz", 1), (e) => e.kind === "auth");
+    assert.throws(() => parseSearchResult(" completely unexpected output ", 1), (e) => e.kind === "format");
   });
 });
