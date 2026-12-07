@@ -5,6 +5,8 @@ import { createPortal } from 'react-dom'
 import { api } from './ui.tsx'
 import { currentStudySession, rememberStudySession } from './session-focus.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
+import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
+import { formatCredits } from './credits/api.ts'
 import { CreditsPricingCard } from './credits/PricingCard.tsx'
 
 // 加载即自愈（见下方 SESSION_PANEL_* 注释）：旧版收起过会话面板的浏览器，
@@ -467,7 +469,7 @@ export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessi
       <button type="button" className="st-btn st-opt" disabled title="成员管理即将上线">{Icon.users}<span className="st-lbl">成员 (1)</span></button>
       <button type="button" className="st-iconbtn" aria-label="通知" disabled title="通知即将上线">{Icon.bell}</button>
       <CreditsPill />
-      <span className="st-avatar"><i>研</i><span className="st-lbl">研学运营部</span></span>
+      <AvatarMenu />
     </div>
     <div className="st-tabbar st-tabbar--dense">
       <div className="st-tabs" role="tablist" aria-label="项目视图">
@@ -499,6 +501,65 @@ export function PageTabs({ active, select, useSessionList, openSession, newSessi
       <RecentSessionsMenu useSessionList={useSessionList} currentId={currentStudySession()} onOpen={id => { select(null); openSession(id) }} />
     </div>
   </div>
+}
+
+/** 右上角头像菜单：只放有真实落点的功能——积分/账号安全/退出登录。
+ *  空间管理、系统设置、帮助与反馈在宿主侧尚无真实页面，不做死按钮。 */
+function AvatarMenu() {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLSpanElement>(null)
+  const credits = useCredits()
+  useCreditsAutoRefresh()
+  const summary = credits.bundle?.summary ?? null
+  const accountUrl = credits.bundle?.links.accountUrl ?? null
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const openCredits = () => {
+    setOpen(false)
+    // 积分面板由 CreditsPill 持有：菜单点击转译为胶囊点击，单一数据源。
+    setTimeout(() => { (document.querySelector('.stcr-wrap--top .stcr-pill') as HTMLButtonElement | null)?.click() }, 30)
+  }
+  const openAccount = () => {
+    setOpen(false)
+    if (accountUrl) window.open(accountUrl, '_blank', 'noopener,noreferrer')
+  }
+  const logout = () => {
+    // 平台登出桥：同源 POST 后浏览器跟随 303 回主站登录页。
+    const form = document.createElement('form')
+    form.method = 'post'
+    form.action = '/__yx/logout'
+    document.body.appendChild(form)
+    form.submit()
+  }
+
+  return <span ref={ref} className={`st-avatar st-avatar--menu${open ? ' open' : ''}`}>
+    <button type="button" className="st-avatar-btn" aria-haspopup="menu" aria-expanded={open} aria-label="账号菜单" onClick={() => setOpen(v => !v)}>
+      <i>研</i><span className="st-lbl">研学运营部</span>
+    </button>
+    {open && <span className="st-avatar-pop" role="menu">
+      <span className="st-avatar-head"><i>研</i><span><b>研学运营部</b><small>默认空间</small></span></span>
+      <button type="button" role="menuitem" onClick={openCredits}>
+        <span>我的积分</span>
+        <em>{summary ? `${formatCredits(summary.availableCredits)} 积分` : '—'}</em>
+      </button>
+      {accountUrl && <button type="button" role="menuitem" onClick={openAccount}><span>账号与安全</span></button>}
+      <span className="st-avatar-sep" aria-hidden />
+      <button type="button" role="menuitem" className="danger" onClick={logout}><span>退出登录</span></button>
+    </span>}
+  </span>
 }
 
 // ---- right data workspace (rightbar) ----------------------------------------------------

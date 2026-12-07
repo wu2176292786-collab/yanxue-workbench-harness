@@ -378,9 +378,7 @@ function Rules({ onBack }: { onBack: () => void }) {
       <div className="stcr-rule">
         <b>文本对话与文档生成</b>
         <span>{text.length ? '按 token 计费' : '定价读取中…'}</span>
-        <small>{text.length
-          ? text.slice(0, 3).map(row => `${row.model}：输入 ${formatCredits(row.inputCreditsPerMtok)}、输出 ${formatCredits(row.outputCreditsPerMtok)} 积分/百万 token`).join('\n')
-          : '文本按模型输入/输出 token 用量计费。'}</small>
+        <small>按实际使用量扣费，对话越短扣得越少；具体扣费以积分明细为准。</small>
       </div>
       <div className="stcr-rule">
         <b>每日免费额度</b>

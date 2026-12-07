@@ -513,4 +513,18 @@ export const EXECUTION_CANVAS_CSS = `
 .st-brand-text { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
 .st-brand-word { height: 22px; width: auto; object-fit: contain; mix-blend-mode: multiply; filter: grayscale(1) contrast(1.06) }
 .st-brand-text small { color: var(--st-sub); font-size: 12px; letter-spacing: 0 }
+.st-avatar--menu { position: relative }
+.st-avatar-btn { display: flex; align-items: center; gap: 7px; background: none; border: 0; cursor: pointer; padding: 3px 6px; border-radius: 9px; font: inherit; color: inherit }
+.st-avatar-btn:hover { background: rgba(30,60,120,.07) }
+.st-avatar-btn i { width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(160deg,#3b7dff,#6aa1ff); color: #fff; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 13px; font-weight: 600 }
+.st-avatar-pop { position: absolute; right: 0; top: calc(100% + 8px); min-width: 208px; background: #fff; border: 1px solid rgba(20,40,80,.09); border-radius: 14px; box-shadow: 0 10px 34px rgba(20,40,80,.16); padding: 6px; z-index: 320; display: flex; flex-direction: column }
+.st-avatar-head { display: flex; align-items: center; gap: 9px; padding: 9px 10px 10px }
+.st-avatar-head i { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(160deg,#3b7dff,#6aa1ff); color: #fff; display: flex; align-items: center; justify-content: center; font-style: normal; font-weight: 600 }
+.st-avatar-head b { display: block; font-size: 13.5px }
+.st-avatar-head small { display: block; font-size: 11.5px; color: #8a97ad }
+.st-avatar-pop button[role="menuitem"] { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; padding: 9px 10px; border: 0; background: none; border-radius: 9px; font-size: 13.5px; color: #22304a; cursor: pointer }
+.st-avatar-pop button[role="menuitem"]:hover { background: #f2f6fc }
+.st-avatar-pop button[role="menuitem"] em { font-style: normal; font-size: 12px; color: #7b61ff; font-weight: 600 }
+.st-avatar-pop button[role="menuitem"].danger { color: #c0362c }
+.st-avatar-sep { height: 1px; background: rgba(20,40,80,.08); margin: 4px 8px }
 `
