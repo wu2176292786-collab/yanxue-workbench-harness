@@ -46,3 +46,14 @@
 
 - **禁止直接 `docker stop` 实例容器**——管理器在 DB 里追踪状态，绕过它会让行卡在 ready 导致 ensure 短路。正确流程：重建镜像 → 改 .env 的 YX_INSTANCE_IMAGE → `docker compose up -d spawner` → 用用户会话调 `POST /api/instances/stop` 再 `POST /api/instances/ensure`（bootRow 会用当前镜像重建容器，数据卷保留）
 - 会话铸造（调试用）：sessions 表存 `token_hash`=sha256hex(token)，users 表按 username 查 id
+
+## rsync 部署的生死线（2026-12-07 事故实证）
+
+- **禁止裸 `rsync --delete` 同步仓库根到云端**——云端树里有仓库外数据：
+  `data/inspiration-mirror/`（908 张灵感案例图+两个 git 克隆）。本次事故中
+  --delete 删光镜像文件，靠 `.git` 被 exclude 保护才捡回来。
+- 正确姿势：`rsync -az --delete --exclude data/ --exclude .env --exclude .git ...`，
+  或不用 --delete。
+- 灵感镜像重建：`scripts/sync-inspiration-mirror.sh`（已入库，幂等）。
+  关键事实：awesome/handraw 目录是公开仓库的 git 克隆，工作树可删、
+  `.git` 在就能 `git checkout -- .` 全量恢复。
