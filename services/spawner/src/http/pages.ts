@@ -694,13 +694,7 @@ function creditPanel(
       <div class="cell"><span>付费余额</span><b>${fmtCredit(summary.balanceCredits)}</b><small>免费额度用完后才扣这里，永久有效${summary.arrearsCredits > 0 ? `；<b style="font-size:12px;color:#a3301a">欠费 ${fmtCredit(summary.arrearsCredits)}，请兑换补充</b>` : ""}</small></div>
     </div>
     <p class="lead" style="margin:8px 0 0">今日已用 ${fmtCredit(summary.todayConsumedCredits)} 积分。</p>
-    <form method="post" action="/credits/redeem" style="margin-top:12px">
-      <label for="redeemCode">兑换码</label>
-      <div class="redeem-row">
-        <input id="redeemCode" name="code" maxlength="64" autocomplete="off" autocapitalize="characters" placeholder="YXP-XXXX-XXXX-XXXX-XXXX">
-        <button class="btn btn-compact" type="submit">兑换</button>
-      </div>
-    </form>
+    <p class="lead" style="margin:10px 0 0;font-size:13px">有兑换码？进入工作台后点右上角积分旁的「充值」即可兑换，无需回到这里。</p>
     <div class="table-scroll">
       <table class="credit-table">
         <thead><tr><th>记录</th><th>类型</th><th class="num">积分变化</th><th class="num">免费 / 付费</th></tr></thead>
