@@ -45,6 +45,10 @@ export const RADAR_CSS = String.raw`
 .rd-btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--rd-blue-text); }
 .rd-btn.danger { color: var(--rd-red); }
 .rd-btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
+.rd-btn.primary-ghost { background: var(--rd-glass-blue); border-color: rgba(143,180,232,.9); font-weight: 600; }
+.rd-fulltext { white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.8; background: rgba(248,250,253,.8); border: 1px solid rgba(214,222,234,.6); border-radius: 10px; padding: 14px 16px; max-height: 420px; overflow: auto; }
+.rd-full h4 { margin: 14px 0 6px; font-size: 13.5px; }
+.rd-adopt-hint { border: 1px dashed rgba(143,180,232,.9); border-radius: 10px; padding: 12px 14px; }
 .rd-iconbtn { width: 32px; height: 32px; border-radius: 10px; border: 0; background: transparent; display: inline-grid; place-items: center; color: var(--rd-sub); }
 .rd-iconbtn:hover { background: var(--rd-blue-soft); color: var(--rd-blue-deep); }
 .rd-iconbtn.on { color: var(--rd-blue-deep); }

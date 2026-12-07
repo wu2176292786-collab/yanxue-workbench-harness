@@ -41,6 +41,23 @@ export interface ProviderPage {
   nextCursor: string | null;
 }
 
+/** 公告详情（付费接口）；列表没有的字段在这里补齐。未知一律 null，不猜。 */
+export interface NoticeDetail {
+  projectName: string | null;
+  projectScope: string | null;
+  sourceUrl: string | null;
+  budgetCny: number | null;
+  winAmountCny: number | null;
+  signupDeadlineAt: string | null;
+  bidDeadlineAt: string | null;
+  openAt: string | null;
+  contractAt: string | null;
+  buyerType: string | null;
+  buyerAddress: string | null;
+  /** 公告全文（HTML 已转纯文本）。 */
+  contentText: string;
+}
+
 export interface TenderProvider {
   readonly id: string;
   /** 界面展示的数据源名称。 */
@@ -49,6 +66,8 @@ export interface TenderProvider {
   /** 是否为演示/测试数据（界面必须明示，不能冒充真实公告）。 */
   readonly demo: boolean;
   search(query: ProviderQuery, signal?: AbortSignal): Promise<ProviderPage>;
+  /** 付费详情；没有详情能力的数据源不实现此方法。 */
+  detail?(sourceNoticeId: string, signal?: AbortSignal): Promise<NoticeDetail>;
 }
 
 export class UnconfiguredProvider implements TenderProvider {
@@ -78,6 +97,24 @@ export class FixtureProvider implements TenderProvider {
   constructor(notices: NormalizedNotice[] = [], pageSize = 20) {
     this.notices = notices;
     this.pageSize = pageSize;
+  }
+
+  async detail(sourceNoticeId: string): Promise<NoticeDetail> {
+    const notice = this.notices.find((n) => n.sourceNoticeId === sourceNoticeId) ?? this.notices[0];
+    return {
+      projectName: notice?.title ?? null,
+      projectScope: "演示项目范围（演示数据）",
+      sourceUrl: null,
+      budgetCny: notice?.budgetCny ?? null,
+      winAmountCny: null,
+      signupDeadlineAt: null,
+      bidDeadlineAt: null,
+      openAt: null,
+      contractAt: null,
+      buyerType: "演示单位类型",
+      buyerAddress: null,
+      contentText: `【演示】${notice?.title ?? sourceNoticeId} 的公告全文（演示数据，非真实公告）。`,
+    };
   }
 
   async search(query: ProviderQuery): Promise<ProviderPage> {

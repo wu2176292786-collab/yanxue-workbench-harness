@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 const { RadarProviderHolder } = await import("../src/radar/provider-store.ts");
 const { callTool, parseRpcBody, classifyMessage, mcpCall } = await import("../src/radar/jianyu.ts");
-const { buildSearchArgs, provinceOf, parseSearchResult, JianyuProvider } = await import("../src/radar/jianyu-provider.ts");
+const { buildSearchArgs, provinceOf, parseSearchResult, parseDetailResult, htmlToText, JianyuProvider } = await import("../src/radar/jianyu-provider.ts");
 
 const KEY = "jy_test_key_1234567890abcd"; // 测试夹具，不是凭据
 
@@ -171,5 +171,77 @@ describe("search result parsing", () => {
   test("auth-confirmation prompts and unrecognized formats throw, never silently yield zero", () => {
     assert.throws(() => parseSearchResult("【调用未执行】需授权后继续 _auth_token=xyz", 1), (e) => e.kind === "auth");
     assert.throws(() => parseSearchResult(" completely unexpected output ", 1), (e) => e.kind === "format");
+  });
+});
+
+
+describe("detail result parsing", () => {
+  const DETAIL = `========================================
+       招标采购信息详情（高级字段包）
+========================================
+
+【基本信息】
+  标讯ID:     abc123
+  标题:       某小学租车服务项目公开遴选公告
+  项目名称:   某小学租车服务项目
+  发布时间:   2026-12-05 09:09:05
+  信息类型:   招标（一级）/ 招标（二级）
+  地区:       天津 天津市 滨海新区
+  项目范围:   为师生公务出行、研学实践提供租车服务。
+  剑鱼链接:   https://www.jianyu360.cn/article/content/ABC%2FD.html
+
+【金额信息】
+  预算金额:   98000.00 元
+  中标金额:   - 元
+
+【关键时间节点】
+  报名截止:   2026-12-10 00:00:00
+  投标截止:   -
+  开标日期:   2026-12-20 09:30:00
+  合同签订:   -
+
+【采购单位】
+  单位名称:   某小学
+  单位类型:   学校
+  联系人:     请前往剑鱼标讯官网查看具体信息
+  联系电话:   请前往剑鱼标讯官网查看具体信息
+  单位地址:   
+
+
+【公告内容】
+遴选公告<br/>   第一条 内容含授权委托等法律用语<br/>   第二条<br/># END #
+
+========================================
+
+---
+本次消耗 100 剑鱼币，今日累计 200 剑鱼币。`;
+
+  test("parses sections, amounts, Beijing times and content; '-' stays null", () => {
+    const d = parseDetailResult(DETAIL);
+    assert.equal(d.projectName, "某小学租车服务项目");
+    assert.equal(d.budgetCny, 98000);
+    assert.equal(d.winAmountCny, null);
+    assert.equal(d.signupDeadlineAt, "2026-12-09T16:00:00.000Z");
+    assert.equal(d.bidDeadlineAt, null);
+    assert.equal(d.openAt, "2026-12-20T01:30:00.000Z");
+    assert.equal(d.buyerType, "学校");
+    assert.equal(d.buyerAddress, null, "空值地址不串行到下一节");
+    assert.ok(d.sourceUrl?.startsWith("https://www.jianyu360.cn/"));
+    assert.ok(d.contentText.includes("遴选公告"));
+    assert.ok(!d.contentText.includes("END"), "正文去掉收尾标记");
+    assert.ok(!d.contentText.includes("<br"), "HTML 已转文本");
+  });
+
+  test("legal boilerplate containing 授权 does not trip the auth detector", () => {
+    assert.doesNotThrow(() => parseDetailResult(DETAIL));
+  });
+
+  test("unrecognized formats throw instead of silent empties", () => {
+    assert.throws(() => parseDetailResult("随便什么返回"), (e) => e.kind === "format");
+    assert.throws(() => parseDetailResult("【调用未执行】需授权后继续 _auth_token=x"), (e) => e.kind === "auth");
+  });
+
+  test("htmlToText unescapes entities and collapses whitespace", () => {
+    assert.equal(htmlToText("a<br/>b&amp;c&nbsp;d"), "a\nb&c d");
   });
 });

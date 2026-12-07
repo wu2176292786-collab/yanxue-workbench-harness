@@ -103,6 +103,18 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
     } catch (e) { showToast(errText(e)) }
   }
 
+  const adopt = async (item: Opportunity) => {
+    const cost = item.demo ? '（演示数据源，不产生真实费用）' : '首次获取约消耗 100 剑鱼币（平台账户）。采用后你和平台上的其他用户再看这条都不再扣费。'
+    if (!window.confirm(`采用「${item.title.slice(0, 40)}」？\n\n采用后可以看到这条公告的完整内容（预算、报名/投标截止、公告全文、原文链接）。${cost}`)) return
+    try {
+      await radarApi(`notices/${encodeURIComponent(item.noticeId)}/adopt`, {})
+      patchItem({ ...item, adoptedAt: new Date().toISOString() })
+      showToast('已采用，完整内容已可查看')
+      setOpenNotice(item.noticeId)
+      void overview.reload()
+    } catch (e) { showToast(errText(e)) }
+  }
+
   const ruleAction = async (rule: Rule, action: 'pause' | 'resume' | 'run' | 'delete') => {
     if (action === 'delete' && !window.confirm(`删除监测「${rule.name}」？已发现的商机、收藏和消息会保留。`)) return
     try {
@@ -186,6 +198,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
             providerConfigured={ov?.provider.configured ?? true}
             onOpen={setOpenNotice}
             onStar={item => void toggleStar(item)}
+            onAdopt={item => void adopt(item)}
             onCreate={() => setEditing('new')}
             onRetry={() => void list.reload()}
           />
@@ -253,9 +266,9 @@ function StatCard({ icon, label, value, tone, red, pressed, onClick }: {
   </button>
 }
 
-function OpportunityTable({ page, loading, error, hasRules, filtered, providerConfigured, onOpen, onStar, onCreate, onRetry }: {
+function OpportunityTable({ page, loading, error, hasRules, filtered, providerConfigured, onOpen, onStar, onAdopt, onCreate, onRetry }: {
   page: OpportunityPage | null; loading: boolean; error: string; hasRules: boolean; filtered: boolean; providerConfigured: boolean
-  onOpen: (id: string) => void; onStar: (item: Opportunity) => void; onCreate: () => void; onRetry: () => void
+  onOpen: (id: string) => void; onStar: (item: Opportunity) => void; onAdopt: (item: Opportunity) => void; onCreate: () => void; onRetry: () => void
 }) {
   if (error && !page) return <div className="rd-empty"><span className="rd-empty-ic"><TriangleAlert size={24} /></span><h3>商机列表暂不可用</h3><p>{error}</p><button type="button" className="rd-btn" onClick={onRetry}>重试</button></div>
   if (!page) return <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>{[0, 1, 2, 3].map(i => <div key={i} className="rd-skeleton" style={{ height: 40 }} />)}</div>
@@ -289,6 +302,9 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
             <td onClick={e => e.stopPropagation()}><div className="rd-ops">
               <button type="button" className={`rd-iconbtn${item.starred ? ' on' : ''}`} aria-label={item.starred ? '取消收藏' : '收藏'} aria-pressed={item.starred} onClick={() => onStar(item)}>
                 {item.starred ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button>
+              {item.adoptedAt
+                ? <span className="rd-tag green" title="已采用，完整内容免费查看">已采用</span>
+                : <button type="button" className="rd-btn small primary-ghost" onClick={() => onAdopt(item)}>采用</button>}
               <button type="button" className="rd-btn small" onClick={() => onOpen(item.noticeId)}>查看公告</button>
             </div></td>
           </tr>

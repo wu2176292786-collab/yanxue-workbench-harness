@@ -376,9 +376,12 @@ export class RadarEngine {
     return rows[0]?.ok === true;
   }
 
+  /** 今日数据源调用数 = 监测检索（radar_runs.api_calls）+ 付费详情抓取（radar_notice_details）。
+      详情每次约 100 剑鱼币、检索每页 20，合并计数共用一个日上限，防止两条路径各自打满。 */
   async callsToday(): Promise<number> {
     const { rows } = await this.pool.query<{ n: string | null }>(
-      `SELECT COALESCE(SUM(api_calls), 0) AS n FROM radar_runs WHERE started_at >= $1`,
+      `SELECT (SELECT COALESCE(SUM(api_calls), 0) FROM radar_runs WHERE started_at >= $1)
+            + (SELECT count(*) FROM radar_notice_details WHERE fetched_at >= $1) AS n`,
       [shanghaiDayStart(this.#now())],
     );
     return Number(rows[0]?.n ?? 0);

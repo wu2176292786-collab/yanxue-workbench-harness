@@ -72,6 +72,8 @@ export async function serveRadarBridge(
       if (path === "rules") return writeJson(res, 200, await service.listRules(ctx.user));
       if (path === "runs") return writeJson(res, 200, await service.listRuns(ctx.user, url.searchParams.get("ruleId"), Number(url.searchParams.get("limit") ?? 20)));
       if (path === "notifications") return writeJson(res, 200, await service.listNotifications(ctx.user, Number(url.searchParams.get("limit") ?? 20)));
+      const detailGet = new RegExp(`^notices/${ID}/detail$`).exec(path);
+      if (detailGet) return writeJson(res, 200, await service.getNoticeDetail(ctx.user, detailGet[1]!));
       const notice = /^notices\/([^/]+)$/.exec(path);
       if (notice) {
         let id = "";
@@ -87,6 +89,8 @@ export async function serveRadarBridge(
     if (path === "rules") return writeJson(res, 200, { rule: await service.createRule(ctx.user, body, ctx.ip) });
     if (path === "followup") return writeJson(res, 200, await service.setFollowup(ctx.user, body));
     if (path === "notifications/read") return writeJson(res, 200, await service.markRead(ctx.user, body));
+    const adopt = new RegExp(`^notices/${ID}/adopt$`).exec(path);
+    if (adopt) return writeJson(res, 200, await service.adoptNotice(ctx.user, adopt[1]!));
     const rule = new RegExp(`^rules/${ID}(?:/(pause|resume|run|delete))?$`).exec(path);
     if (rule) {
       const ruleId = rule[1]!;

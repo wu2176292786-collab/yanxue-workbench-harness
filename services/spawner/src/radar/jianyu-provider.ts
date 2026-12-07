@@ -10,7 +10,7 @@
  *    确认前 ready=false，管理台不允许启用付费检索。
  */
 
-import { ProviderError, type ProviderPage, type ProviderQuery, type TenderProvider } from "./provider.ts";
+import { ProviderError, type NoticeDetail, type ProviderPage, type ProviderQuery, type TenderProvider } from "./provider.ts";
 import type { NormalizedNotice } from "./spec.ts";
 import { callTool } from "./jianyu.ts";
 
@@ -89,6 +89,84 @@ export class JianyuProvider implements TenderProvider {
     const result = await callTool(this.#apiKey, "search_bidding", buildSearchArgs(query), { signal });
     return parseSearchResult(result.text, query.cursor ? Number(query.cursor) : 1);
   }
+
+  /** 付费详情（每次约 100 剑鱼币，是检索的 5 倍）——调用方必须先查缓存与平台日限。 */
+  async detail(sourceNoticeId: string, signal?: AbortSignal): Promise<NoticeDetail> {
+    const id = sourceNoticeId.replace(/^jy-/, "");
+    const result = await callTool(this.#apiKey, "get_bidding_detail", { id }, { signal });
+    return parseDetailResult(result.text);
+  }
+}
+
+/** 金额形如「98000.00 元」/「- 元」/可能带「万」；解析不了一律 null，不猜。 */
+function parseAmount(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const m = /([\d,]+(?:\.\d+)?)\s*(万)?\s*元?/.exec(raw);
+  if (!m) return null;
+  const n = Number(m[1]!.replace(/,/g, ""));
+  if (!Number.isFinite(n)) return null;
+  return m[2] ? n * 10_000 : n;
+}
+
+/** 「YYYY-MM-DD HH:mm:ss」按北京时间转 ISO；「-」或不可解析为 null。 */
+function parseTime(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const m = /(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}:\d{2}))?/.exec(raw.trim());
+  if (!m) return null;
+  return new Date(`${m[1]}T${m[2] ?? "00:00:00"}+08:00`).toISOString();
+}
+
+/** 公告正文的 HTML 转纯文本：<br/> 换行、去标签、解常见实体。 */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * 解析 get_bidding_detail 的文本返回（2026-12-07 实测：分区【基本信息】【金额信息】
+ * 【关键时间节点】【采购单位】【公告内容】，字段「名: 值」对齐，正文以 # END # 收尾）。
+ * 联系人/电话是「请前往剑鱼标讯官网查看」的脱敏占位，不解析、不展示。
+ */
+export function parseDetailResult(text: string): NoticeDetail {
+  if (/调用未执行|_auth_token/.test(text)) throw new ProviderError("auth", "剑鱼接口要求额外的调用授权，请联系平台管理员");
+  if (!text.includes("【基本信息】")) throw new ProviderError("format", "剑鱼详情返回格式无法识别");
+  const field = (name: string): string | undefined => {
+    const m = new RegExp(`^\\s{2}${name}[:：][ \\t]*(.+)$`, "m").exec(text);
+    const v = m?.[1]?.trim();
+    return v && v !== "-" ? v : undefined;
+  };
+  const contentStart = text.indexOf("【公告内容】");
+  let contentText = "";
+  if (contentStart >= 0) {
+    contentText = htmlToText(
+      text.slice(contentStart + "【公告内容】".length)
+        .replace(/# END #[\s\S]*$/, "")
+        .replace(/={5,}[\s\S]*$/, ""),
+    );
+  }
+  return {
+    projectName: field("项目名称") ?? null,
+    projectScope: field("项目范围") ?? null,
+    sourceUrl: field("剑鱼链接") ?? null,
+    budgetCny: parseAmount(field("预算金额")),
+    winAmountCny: parseAmount(field("中标金额")),
+    signupDeadlineAt: parseTime(field("报名截止")),
+    bidDeadlineAt: parseTime(field("投标截止")),
+    openAt: parseTime(field("开标日期")),
+    contractAt: parseTime(field("合同签订")),
+    buyerType: field("单位类型") ?? null,
+    buyerAddress: field("单位地址") ?? null,
+    contentText,
+  };
 }
 
 /** 剑鱼二级类型 → 平台公告类型；竞谈无法区分磋商/谈判，归入竞争性磋商（剑鱼不提供更细粒度）。 */
@@ -111,7 +189,7 @@ const TYPE_FROM_JIANYU: Record<string, string> = {
  * 页眉「共找到 N 页，当前第 P 页」决定翻页；页脚消耗行与提示行不进公告。
  */
 export function parseSearchResult(text: string, page: number): ProviderPage {
-  if (/授权|_auth_token|调用未执行/.test(text)) throw new ProviderError("auth", "剑鱼接口要求额外的调用授权，请联系平台管理员");
+  if (/调用未执行|_auth_token/.test(text)) throw new ProviderError("auth", "剑鱼接口要求额外的调用授权，请联系平台管理员");
   const totalPages = Number(/共找到\s*(\d+)\s*页/.exec(text)?.[1] ?? 0);
   const items: NormalizedNotice[] = [];
   for (const match of text.matchAll(/^【(\d+)】(.+?)\n((?:^    .+\n?)+)/gm)) {

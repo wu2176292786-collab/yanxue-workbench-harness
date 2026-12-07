@@ -125,6 +125,7 @@ export interface Opportunity {
   summary: string | null
   version: number
   starred: boolean
+  adoptedAt: string | null
   followupStatus: FollowupStatus
   matchedAt: string | null
   rules: { ruleId: string; name: string }[]
@@ -135,6 +136,28 @@ export interface Opportunity {
 export interface NoticeDetail {
   notice: Opportunity
   versions: { version: number; changeKind: string; changedFields: string[]; createdAt: string }[]
+}
+
+/** 采用后可见的完整内容（平台缓存自数据源详情接口，缺失字段一律为空）。 */
+export interface FullDetail {
+  projectName: string | null
+  projectScope: string | null
+  sourceUrl: string | null
+  budgetCny: number | null
+  winAmountCny: number | null
+  signupDeadlineAt: string | null
+  bidDeadlineAt: string | null
+  openAt: string | null
+  contractAt: string | null
+  buyerType: string | null
+  buyerAddress: string | null
+  contentText: string
+}
+
+export interface AdoptedDetail extends NoticeDetail {
+  detail: FullDetail
+  detailFetchedAt: string
+  adoptedAt: string
 }
 
 export interface Overview {

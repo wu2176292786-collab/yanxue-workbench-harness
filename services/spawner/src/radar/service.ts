@@ -7,6 +7,8 @@
  */
 
 import type { Pool } from "pg";
+import { ProviderError } from "./provider.ts";
+import { providerMessage } from "./engine.ts";
 import { writeAudit } from "../audit.ts";
 import { withTransaction } from "../db.ts";
 import { AppError } from "../errors.ts";
@@ -182,7 +184,7 @@ export class RadarService {
            AND NOT EXISTS (SELECT 1 FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = f.notice_id)
       )
       SELECT n.*, mine.matched_at, mine.first_matched_at, mine.rule_ids, mine.reason,
-             COALESCE(f.starred, false) AS starred, COALESCE(f.followup_status, 'none') AS followup_status
+             COALESCE(f.starred, false) AS starred, COALESCE(f.followup_status, 'none') AS followup_status, f.adopted_at
         FROM mine JOIN radar_notices n ON n.notice_id = mine.notice_id
         LEFT JOIN radar_followups f ON f.owner_id = $1 AND f.notice_id = n.notice_id`;
     const filtered = where.length ? `${base} WHERE ${where.join(" AND ")}` : base;
@@ -219,6 +221,7 @@ export class RadarService {
     const deadlineDate = row.deadline_date ?? null;
     return {
       noticeId: row.notice_id,
+      sourceNoticeId: row.source_notice_id,
       provider: row.provider,
       demo: row.provider === "fixture",
       projectNo: row.project_no,
@@ -235,6 +238,7 @@ export class RadarService {
       summary: row.summary,
       version: row.version,
       starred: Boolean(row.starred),
+      adoptedAt: row.adopted_at ? iso(row.adopted_at) : null,
       followupStatus: row.followup_status ?? "none",
       matchedAt: iso(row.matched_at),
       rules: ((row.rule_ids ?? []) as string[]).map((id) => ({ ruleId: id, name: ruleNames.get(id) ?? "已删除的监测" })),
@@ -245,7 +249,7 @@ export class RadarService {
   async getNotice(user: SessionUser, noticeId: string) {
     const now = this.now();
     const { rows } = await this.#pool.query(
-      `SELECT n.*, COALESCE(f.starred,false) AS starred, COALESCE(f.followup_status,'none') AS followup_status, f.note,
+      `SELECT n.*, COALESCE(f.starred,false) AS starred, COALESCE(f.followup_status,'none') AS followup_status, f.note, f.adopted_at,
               (SELECT array_agg(DISTINCT rule_id) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id) AS rule_ids,
               (SELECT reason FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id ORDER BY created_at DESC LIMIT 1) AS reason,
               (SELECT max(created_at) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id) AS matched_at
@@ -264,6 +268,72 @@ export class RadarService {
     return {
       notice: { ...this.noticeView(row, now, new Map(rules.rows.map((r) => [r.rule_id, r.name]))), note: row.note ?? null },
       versions: versions.rows.map((v) => ({ version: v.version, changeKind: v.change_kind, changedFields: v.changed_fields, createdAt: iso(v.created_at) })),
+    };
+  }
+
+  /**
+   * 采用公告：首次采用触发付费详情抓取（平台级缓存，之后全平台免费再看）。
+   * 费用纪律：先查缓存、再查平台每日上限，成功落库后才标记采用；失败不扣额度不标记。
+   */
+  async adoptNotice(user: SessionUser, noticeId: string) {
+    const { notice } = await this.getNotice(user, noticeId);
+    const followup = await this.#pool.query<{ adopted_at: Date | null }>(
+      `SELECT adopted_at FROM radar_followups WHERE owner_id = $1 AND notice_id = $2`,
+      [user.userId, noticeId],
+    );
+    if (followup.rows[0]?.adopted_at) return this.getNoticeDetail(user, noticeId);
+
+    const cached = await this.#pool.query(`SELECT 1 FROM radar_notice_details WHERE notice_id = $1`, [noticeId]);
+    if (cached.rows.length === 0) {
+      const provider = this.#engine.provider;
+      if (!provider.configured || !provider.detail) {
+        throw new AppError("service_unavailable", { message: "招投标数据源不支持查看完整内容。" });
+      }
+      if (await this.#engine.callsToday() >= this.#engine.config.platformDailyCallLimit) {
+        throw new AppError("quota_exceeded", { message: "平台当日数据源调用已达上限，完整内容明天再试。" });
+      }
+      let detail;
+      try {
+        detail = await provider.detail(notice.sourceNoticeId);
+      } catch (error) {
+        const kind = error instanceof ProviderError ? error.kind : "network";
+        throw new AppError("service_unavailable", { message: `获取完整内容失败：${providerMessage(kind)}` });
+      }
+      await this.#pool.query(
+        `INSERT INTO radar_notice_details (notice_id, detail) VALUES ($1, $2) ON CONFLICT (notice_id) DO NOTHING`,
+        [noticeId, JSON.stringify(detail)],
+      );
+    }
+    await this.#pool.query(
+      `INSERT INTO radar_followups (owner_id, tenant_id, notice_id, adopted_at, followup_status)
+       VALUES ($1, $2, $3, now(), 'following')
+       ON CONFLICT (owner_id, notice_id) DO UPDATE SET
+         adopted_at = COALESCE(radar_followups.adopted_at, now()),
+         followup_status = CASE WHEN radar_followups.followup_status = 'none' THEN 'following' ELSE radar_followups.followup_status END,
+         updated_at = now()`,
+      [user.userId, user.tenantId, noticeId],
+    );
+    return this.getNoticeDetail(user, noticeId);
+  }
+
+  /** 完整内容：仅已采用的用户可见；缓存命中不再产生任何费用。 */
+  async getNoticeDetail(user: SessionUser, noticeId: string) {
+    const { rows } = await this.#pool.query<{ adopted_at: Date | null }>(
+      `SELECT adopted_at FROM radar_followups WHERE owner_id = $1 AND notice_id = $2`,
+      [user.userId, noticeId],
+    );
+    if (!rows[0]?.adopted_at) throw new AppError("forbidden", { message: "先点击「采用」才能查看完整内容。" });
+    const detail = await this.#pool.query<{ detail: unknown; fetched_at: Date }>(
+      `SELECT detail, fetched_at FROM radar_notice_details WHERE notice_id = $1`, [noticeId],
+    );
+    if (!detail.rows[0]) throw new AppError("not_found", { message: "完整内容尚未获取，请重新点击「采用」。" });
+    const { notice, versions } = await this.getNotice(user, noticeId);
+    return {
+      notice,
+      versions,
+      detail: detail.rows[0].detail,
+      detailFetchedAt: detail.rows[0].fetched_at.toISOString(),
+      adoptedAt: rows[0].adopted_at!.toISOString(),
     };
   }
 
