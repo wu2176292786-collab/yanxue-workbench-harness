@@ -10,6 +10,8 @@
  *   DEEPSEEK_API_KEY              上游密钥；只存在 /etc/yx/，绝不进实例
  *   YX_SEARCH_UPSTREAM_BASE       上游基址（默认 https://api.deepseek.com/v1/tools）
  *   YX_WEB_PROXY_AUDIT_PATH       审计 JSONL（默认 /var/log/yx-web-proxy/audit.jsonl）
+ *   YX_MAP_AMAP_KEY               高德 Web 服务密钥；只存在 /etc/yx/，绝不进实例。空 = 地图接口返回 503
+ *   YX_MAP_UPSTREAM_BASE          地图上游基址（默认 https://restapi.amap.com）
  */
 export interface WebProxyConfig {
   port: number;
@@ -56,6 +58,12 @@ export interface WebProxyConfig {
   browserAllowedPorts: number[];
   /** 同时打开的 CONNECT 隧道上限。 */
   browserMaxTunnels: number;
+  /** 高德 Web 服务密钥；空串表示未配置，地图请求返回 503。 */
+  mapAmapKey: string;
+  mapUpstreamBase: string;
+  mapTimeoutMs: number;
+  /** 一次路线查询最多几个地点。 */
+  mapMaxStops: number;
 }
 
 function num(env: Record<string, string | undefined>, name: string, fallback: number, min: number, max: number): number {
@@ -77,6 +85,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const upstreamBase = str(env, "YX_SEARCH_UPSTREAM_BASE", "https://api.deepseek.com/v1/tools").replace(/\/+$/, "");
   if (!/^https?:\/\//.test(upstreamBase)) {
     throw new Error("YX_SEARCH_UPSTREAM_BASE 必须是 http(s):// 开头的地址");
+  }
+  const mapUpstreamBase = str(env, "YX_MAP_UPSTREAM_BASE", "https://restapi.amap.com").replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(mapUpstreamBase)) {
+    throw new Error("YX_MAP_UPSTREAM_BASE 必须是 http(s):// 开头的地址");
   }
   return {
     port: num(env, "YX_WEB_PROXY_PORT", 8099, 1, 65_535),
@@ -109,5 +121,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       .map((item) => Number(item.trim()))
       .filter((item) => Number.isInteger(item) && item > 0 && item <= 65_535),
     browserMaxTunnels: num(env, "YX_BROWSER_MAX_TUNNELS", 64, 1, 1_024),
+    mapAmapKey: env.YX_MAP_AMAP_KEY?.trim() ?? "",
+    mapUpstreamBase,
+    mapTimeoutMs: num(env, "YX_MAP_TIMEOUT_MS", 8_000, 1_000, 60_000),
+    mapMaxStops: num(env, "YX_MAP_MAX_STOPS", 10, 2, 20),
   };
 }

@@ -1,0 +1,59 @@
+@font-face { font-family: "Noto Serif SC"; src: url("fonts/NotoSerifSC-VF.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Noto Sans SC"; src: url("fonts/NotoSansSC-VF.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root { --ink: #0f1b3d; --cobalt: #2147b8; --peach: #ff9a63; --serif: "Noto Serif SC", "Songti SC", serif; --sans: "Noto Sans SC", "PingFang SC", sans-serif; }
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; }
+body { font-family: var(--sans); color: #fff; line-height: 1.75; -webkit-font-smoothing: antialiased;
+  background: linear-gradient(180deg, #0b1648 0%, #14308f 45%, #2147b8 100%); background-attachment: fixed; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--peach); outline-offset: 3px; border-radius: 6px; }
+
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+.scrim { position: fixed; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(90deg, rgba(8, 16, 60, .86) 0%, rgba(8, 16, 60, .62) 30%, rgba(8, 16, 60, 0) 64%); }
+
+.nav { position: fixed; z-index: 3; left: 0; right: 0; top: 0; padding: 20px clamp(20px, 5vw, 64px); display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 600 20px/1 var(--serif); margin-right: auto; }
+.brand__mark { width: 30px; height: 30px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 18px; border-radius: 10px; font: 500 14px/1 var(--sans); text-decoration: none; white-space: nowrap; transition: transform .15s ease; }
+.btn:hover { transform: translateY(-1px); }
+.btn--white { background: #fff; color: var(--ink); box-shadow: 0 8px 24px rgba(5, 12, 60, .35); }
+.btn--ghost { color: #fff; }
+.btn--lg { height: 52px; padding: 0 30px; font-size: 16px; }
+
+main { position: relative; z-index: 2; }
+.beat { min-height: 130vh; display: flex; align-items: center; padding: 0 clamp(20px, 5vw, 64px); }
+.beat:first-child { min-height: 100vh; }
+.beat__text { width: min(600px, 100%); }
+h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.02em; line-height: 1.2; font-size: clamp(38px, 4.8vw, 68px); text-shadow: 0 4px 40px rgba(5, 12, 60, .6); }
+.beat__text > p { margin-top: 24px; font-size: 17px; color: rgba(255, 255, 255, .9); max-width: 27em; text-shadow: 0 1px 14px rgba(5, 12, 60, .7); }
+.hint { margin-top: 56px !important; font-size: 14px !important; color: rgba(255, 255, 255, .7) !important; padding-left: 34px; position: relative; }
+.hint::before { content: ""; position: absolute; left: 4px; top: 2px; width: 1px; height: 22px; background: #fff; transform-origin: top; animation: drop 1.8s ease-in-out infinite; }
+@keyframes drop { 0% { transform: scaleY(0); opacity: 1; } 60% { transform: scaleY(1); opacity: 1; } 100% { transform: scaleY(1); opacity: 0; } }
+
+blockquote { margin-top: 32px; width: fit-content; max-width: 100%; padding: 16px 22px; border-radius: 20px 20px 20px 6px; color: var(--ink); font: 500 18px/1.6 var(--serif);
+  background: rgba(255, 255, 255, .92); box-shadow: 0 24px 60px rgba(5, 12, 60, .45); }
+
+/* liquid-glass dock: the canvas is larger than the pill so the bead can bulge past it */
+.dock { position: relative; display: block; width: min(500px, 100%); aspect-ratio: 500 / 150; margin: -39px 0 -39px -20px; text-decoration: none; border-radius: 40px; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+.dock canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.dock__plain { position: absolute; left: 4%; right: 4%; top: 26%; bottom: 26%; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: #fff; color: #000; font: 600 19px/1 var(--sans); box-shadow: 0 10px 26px rgba(5, 12, 60, .38); }
+.dock.is-live canvas { display: block; }
+.dock.is-live .dock__plain { opacity: 0; }
+
+.review { margin-top: 32px; display: inline-flex; gap: 10px; padding: 10px; border-radius: 16px; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .35); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.review span { padding: 10px 18px; border-radius: 10px; font-size: 15px; color: rgba(255, 255, 255, .85); }
+.review .is-ok { background: #fff; color: var(--ink); font-weight: 500; }
+
+.beat--end { min-height: 100vh; }
+.cta { margin-top: 34px; display: flex; flex-direction: column; align-items: flex-start; gap: 22px; }
+.cta__alt { font-size: 15px; text-underline-offset: 4px; }
+.legal { margin-top: 72px !important; font-size: 13px !important; color: rgba(255, 255, 255, .72) !important; }
+
+@media (max-width: 760px) {
+  .scrim { background: linear-gradient(0deg, rgba(8, 16, 60, .88) 0%, rgba(8, 16, 60, .55) 42%, rgba(8, 16, 60, 0) 72%); }
+  .beat { align-items: flex-end; padding-bottom: 12vh; }
+  .btn--ghost { display: none; }
+  .dock { margin-left: -4%; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .hint::before { animation: none; } .btn { transition: none; } }

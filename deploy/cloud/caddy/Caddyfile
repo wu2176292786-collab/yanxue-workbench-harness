@@ -43,8 +43,47 @@ litellm.i.anxinban.art:9500 {
 # 其余域名（入口站 app.* 与实例子域 i-*.*）TLS 终止后回源 spawner。
 :9500 {
 	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
-	reverse_proxy spawner:8080 {
-		header_up X-Forwarded-Proto https
-		header_up X-Real-IP {remote_host}
+
+	# 入口站落地页（2026-12-06）：纯静态文件，由 Caddy 直接送出，不经过 spawner。
+	#   /welcome/*  落地页的样式、脚本和字体；
+	#   /           仅当「入口站 + 没有会话 Cookie」时给落地页；带 yx_session 的
+	#               请求照旧回源 spawner（已登录进账户页，会话失效则被重定向到 /login）。
+	# 实例子域（i-*.i.anxinban.art）不匹配 host，行为完全不变。
+	# 回滚：删掉下面两个 handle 块与 compose 里的 ./landing 挂载，重建 caddy。
+	@landing_assets {
+		host app.anxinban.art
+		path /welcome/*
+	}
+	handle @landing_assets {
+		root * /srv/landing
+		uri strip_prefix /welcome
+		encode zstd gzip
+		header Cache-Control "public, max-age=300"
+		header X-Content-Type-Options nosniff
+		file_server
+	}
+
+	@landing_home {
+		host app.anxinban.art
+		path /
+		method GET HEAD
+		not header Cookie *yx_session=*
+	}
+	handle @landing_home {
+		root * /srv/landing
+		rewrite * /index.html
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		header X-Content-Type-Options nosniff
+		header X-Frame-Options DENY
+		header Referrer-Policy strict-origin-when-cross-origin
+		file_server
+	}
+
+	handle {
+		reverse_proxy spawner:8080 {
+			header_up X-Forwarded-Proto https
+			header_up X-Real-IP {remote_host}
+		}
 	}
 }

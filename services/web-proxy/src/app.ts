@@ -19,6 +19,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AuditLog } from "./audit.ts";
 import type { WebProxyConfig } from "./config.ts";
 import { RedisClient } from "./redis.ts";
+import { createMapService, MapError } from "./map.ts";
 import { MemoryWallStore, ResilientWallStore, type WallStore } from "./wall-store.ts";
 import { assertSafeFetchUrl, BlockedUrlError, type Lookup } from "../../shared/ssrf.ts";
 
@@ -79,7 +80,7 @@ export interface WebProxyDeps {
 interface RequestContext {
   client: string;
   startedAt: number;
-  op: "search" | "fetch" | "messages" | "browse";
+  op: "search" | "fetch" | "messages" | "browse" | "map";
   query?: string;
   url?: string;
   count?: number;
@@ -802,6 +803,36 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return 200;
   }
 
+  const mapService = createMapService({
+    amapKey: config.mapAmapKey,
+    upstreamBase: config.mapUpstreamBase,
+    timeoutMs: config.mapTimeoutMs,
+    maxStops: config.mapMaxStops,
+  }, fetchImpl);
+
+  /** 地图查询：密钥只在本进程；审计记录查询内容，不记录响应。 */
+  async function handleMap(req: IncomingMessage, res: ServerResponse, ctx: RequestContext): Promise<number> {
+    const body = await readJsonObject(req, config.maxBodyBytes);
+    if (inFlight >= config.globalConcurrency) {
+      throw new ProxyError(429, "too_many_requests", "当前请求较多，请稍后再试");
+    }
+    inFlight += 1;
+    try {
+      const { audit: auditText, ...result } = await mapService.handle(body);
+      ctx.query = auditText;
+      sendJson(res, 200, result);
+      return 200;
+    } catch (error) {
+      if (error instanceof MapError) {
+        ctx.query = typeof body.op === "string" ? body.op : undefined;
+        throw new ProxyError(error.status, error.code, error.message, error.upstreamStatus);
+      }
+      throw error;
+    } finally {
+      inFlight -= 1;
+    }
+  }
+
   const server = createServer((req, res) => {
     void (async () => {
       res.setHeader("x-content-type-options", "nosniff");
@@ -821,6 +852,7 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
           upstreamConfigured: Boolean(config.upstreamKey),
           browserConfigured: Boolean(config.browserEnabled && config.browserToken),
           browserProxyConfigured: Boolean(config.browserProxyToken),
+          mapConfigured: mapService.configured,
           service: "yx-web-proxy",
         });
         return;
@@ -835,7 +867,9 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
               ? "browse"
               : pathname === "/v1/messages" && method === "POST"
                 ? "messages"
-                : null;
+                : pathname === "/v1/tools/map" && method === "POST"
+                  ? "map"
+                  : null;
       if (route === null) {
         sendError(res, 404, "not_found", "接口不存在");
         return;
@@ -864,7 +898,9 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
             ? await handleFetch(req, res, ctx)
             : route === "browse"
               ? await handleBrowse(req, res, ctx)
-              : await handleMessages(req, res, ctx);
+              : route === "map"
+                ? await handleMap(req, res, ctx)
+                : await handleMessages(req, res, ctx);
       } catch (error) {
         if (error instanceof ProxyError) {
           status = error.status;

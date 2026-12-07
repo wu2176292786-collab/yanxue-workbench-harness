@@ -11,7 +11,7 @@ import { dirname } from "node:path";
 export interface AuditRecord {
   ts: string;
   client: string;
-  op: "search" | "fetch" | "messages" | "browse" | "browser-proxy";
+  op: "search" | "fetch" | "messages" | "browse" | "browser-proxy" | "map";
   query?: string;
   url?: string;
   count?: number;

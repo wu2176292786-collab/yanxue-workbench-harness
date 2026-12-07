@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>研学实践宝｜一场活动，几十样物料，一句话排好队</title>
+<meta name="description" content="说清活动，确认清单，生成海报、胸牌、条幅和研学手册。研学实践宝，AI 研学设计与运营平台。">
+<link rel="stylesheet" href="/welcome/style.css">
+</head>
+<body>
+
+<canvas id="stage" aria-hidden="true"></canvas>
+<div class="scrim" aria-hidden="true"></div>
+
+<nav class="nav" aria-label="主导航">
+  <a class="brand" href="#s0" aria-label="研学实践宝">
+    <svg class="brand__mark" viewBox="0 0 200 200" aria-hidden="true">
+      <circle cx="100" cy="100" r="62" fill="none" stroke="currentColor" stroke-width="15" stroke-dasharray="82.3 15.1" transform="rotate(7 100 100)"/>
+      <polygon points="100,4 92,20 108,20" fill="currentColor"/><polygon points="196,100 180,92 180,108" fill="currentColor"/>
+      <polygon points="100,196 92,180 108,180" fill="currentColor"/><polygon points="4,100 20,92 20,108" fill="currentColor"/>
+      <path d="M58 98 L50 136 L92 112 Z" fill="currentColor"/>
+      <polygon points="154,44 56,98 98,110" fill="currentColor" opacity=".7"/><polygon points="154,44 98,110 112,140" fill="currentColor" opacity=".45"/>
+    </svg>
+    <span>研学实践宝</span>
+  </a>
+  <a class="btn btn--ghost" href="/login">登录</a>
+  <a class="btn btn--white" href="/register">用邀请码注册</a>
+</nav>
+
+<main>
+  <section class="beat" id="s0">
+    <div class="beat__text">
+      <h1>一场活动，<br>几十样物料</h1>
+      <p>海报、条幅、胸牌、手举牌、任务卡、手册。每次出发前，它们都像这样满天飞。</p>
+      <p class="hint" aria-hidden="true">往下滚，让它们停下来</p>
+    </div>
+  </section>
+
+  <section class="beat" id="s1">
+    <div class="beat__text">
+      <h2>说一句话，<br>它们自己排好队</h2>
+      <p>告诉它是哪天、去哪里、带哪个年级。它把要做的物料、尺寸和数量列成一张清单，每一项都写明为什么需要。你改到满意为止。</p>
+      <blockquote>为 12 月 12 日的自然探索活动做一套海报和胸牌</blockquote>
+    </div>
+  </section>
+
+  <section class="beat" id="s2">
+    <div class="beat__text">
+      <h2>确认清单，<br>纸上就有了画</h2>
+      <p>物料按清单生成，动手前先告诉你预计花多少积分。也可以从模板中心挑一份配方，填上活动文案就出同一个调性的整套。</p>
+    </div>
+  </section>
+
+  <section class="beat" id="s3">
+    <div class="beat__text">
+      <h2>你只需要，<br>审一遍</h2>
+      <p>解析方案、规划物料、生成设计、质量检查，这四步它自己走，走到哪一步你都看得见。然后停下来等你：退回修改，或者审核通过。</p>
+      <div class="review" aria-label="人工审核">
+        <span>退回修改</span><span class="is-ok">审核通过</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="beat beat--end" id="s4">
+    <div class="beat__text">
+      <h2>下一场活动，<br>换你来说那一句话</h2>
+      <p>邀请制内测中，每天有 50 积分免费额度，够出 5 张图。</p>
+      <div class="cta">
+        <a class="dock" href="/register" aria-label="用邀请码注册" data-label="用邀请码注册">
+          <canvas aria-hidden="true"></canvas>
+          <span class="dock__plain">用邀请码注册</span>
+        </a>
+        <a class="cta__alt" href="/login">已有账号，直接登录</a>
+      </div>
+      <p class="legal">请勿上传真实学生信息，包括姓名、身份证号、手机号、家庭住址和照片。<br>研学实践宝　AI 研学设计与运营平台</p>
+    </div>
+  </section>
+</main>
+
+<script src="/welcome/app.js"></script>
+</body>
+</html>

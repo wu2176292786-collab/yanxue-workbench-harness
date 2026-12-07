@@ -316,6 +316,7 @@ services:
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/certs:/etc/caddy/certs:ro
+      - ./landing:/srv/landing:ro
       - caddy-data:/data
     ports:
       - "9500:9500"

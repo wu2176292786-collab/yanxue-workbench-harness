@@ -1,0 +1,8 @@
+# 研学团单工作流 bundle 层：插入 Host 插件（团单状态机 + 文件质量门 + 下载路由 + 行业技能）。
+- insert:
+    - id: dsh-study-trip-workflow
+      name: dsh-study-trip-workflow
+      config:
+        # ask：锁定团单 / 修改已锁团单 / 审核定稿 走 Harness 审批弹窗；
+        # none：不弹窗（仅用于没有审批界面的环境）。
+        confirmMode: ask
