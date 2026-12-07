@@ -831,7 +831,7 @@ export function renderAdminModelsPage(options: {
         <td><div class="row-actions">
           <form class="inline" method="post" action="/admin/models/${encodeURIComponent(row.id)}/delete"
                 data-confirm="删除后老师的工作台里将不再出现「${escapeHtml(row.model_name)}」。已经开始的对话不受影响。继续删除？">
-            <button class="small danger" type="submit">删除</button>
+            <button class="small danger" type="submit">删除模型</button>
           </form>
         </div></td>
       </tr>`,
@@ -846,22 +846,22 @@ export function renderAdminModelsPage(options: {
   return layout(
     "模型管理",
     `<h1>模型管理</h1>
-     <p class="muted">老师的工作台里只能选你在这里发布的模型和价格，不能自己填密钥或删模型。连接信息由技术同事提供，运营只需要填写「老师看到的名字」和「能做什么」。</p>
+     <p class="muted">配置老师可以使用的文字和生图模型。连接信息由技术同事维护。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
          <h2>添加模型</h2>
          <form method="post" action="/admin/models" data-confirm="${escapeHtml(publishConfirm)}">
-           <label for="modelName">老师在列表里看到的名字</label>
+           <label for="modelName">老师看到的名字</label>
            <input id="modelName" name="modelName" required placeholder="例如 豆包·写作（快速）">
-           <label for="kind">这个模型用来做什么</label>
-           <select id="kind" name="kind" style="width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--st-glass-border);background:rgba(255,255,255,.72)">
+           <label for="kind">模型用途</label>
+           <select id="kind" name="kind">
              <option value="text">文字对话（写方案、改文案）</option>
              <option value="image">生图（做海报、插图）</option>
            </select>
            <details style="margin-top:14px">
-             <summary>由技术同事提供连接信息</summary>
+             <summary>技术同事填写的连接信息</summary>
              <p class="muted">下面几项只有技术同事知道。填错不会损坏已有模型，发布失败会回到本页提示原因。</p>
              <label for="apiBase">渠道地址</label>
              <input id="apiBase" name="apiBase" required placeholder="技术同事给的链接，通常以 https:// 开头">
@@ -869,7 +869,7 @@ export function renderAdminModelsPage(options: {
              <input id="apiKey" name="apiKey" type="password" required autocomplete="new-password" placeholder="技术同事给的密码；保存后不再显示">
              <label for="upstreamModel">渠道里的模型名（可选，留空等于上面的名字）</label>
              <input id="upstreamModel" name="upstreamModel" placeholder="例如 doubao-pro-32k">
-             <label for="displayPrice">单价（问技术同事；这会影响你能收多少钱）</label>
+             <label for="displayPrice">显示价格</label>
              <input id="displayPrice" name="displayPrice" required inputmode="decimal" placeholder="文字：元/百万字；生图：元/张">
              <label for="inputPrice">文字输入单价（元/百万字，可选）</label>
              <input id="inputPrice" name="inputPrice" inputmode="decimal" placeholder="填了就覆盖上面的统一单价">
@@ -882,14 +882,14 @@ export function renderAdminModelsPage(options: {
              <p class="muted">密钥只保存在服务器上，不进数据库明文、不进浏览器。暂无「测试连接」按钮：它需要真实调用一次上游并产生费用，本次未开放。</p>
            </details>
            <p class="muted">发布会把新模型写进模型网关，并重启当前在线的工作台，让老师在下拉框里看到它。</p>
-           <button class="primary" type="submit">添加并发布</button>
+           <button class="primary" type="submit">添加并发布模型</button>
          </form>
        </section>
        <section class="glass card">
-         <h2>全部模型</h2>
+         <h2>已配置模型</h2>
          <form method="post" action="/admin/models/republish" style="margin:0 0 10px"
                data-confirm="${escapeHtml(publishConfirm)}">
-           <button class="small" type="submit">重新发布（同步密钥并重启在线工作台）</button>
+           <button class="small" type="submit">重新发布配置</button>
          </form>
          <div class="table-scroll">
          <table>
@@ -919,11 +919,11 @@ export function renderAdminPluginsPage(options: {
         <td><div class="row-actions">
           <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/${row.enabled ? "disable" : "enable"}"
                 data-confirm="${row.enabled ? "停用后所有老师的工作台会立即失去这个功能。确定停用？" : "启用后这个功能会分发到所有在线工作台。确定启用？"}">
-            <button class="small" type="submit">${row.enabled ? "停用" : "启用"}</button>
+            <button class="small" type="submit">${row.enabled ? "停用插件" : "启用插件"}</button>
           </form>
           <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/delete"
                 data-confirm="删除插件包后无法恢复，已启用的话会先从所有工作台移除。确定删除？">
-            <button class="small danger" type="submit">删除</button>
+            <button class="small danger" type="submit">删除插件</button>
           </form>
         </div></td>
       </tr>`,
@@ -931,22 +931,22 @@ export function renderAdminPluginsPage(options: {
     .join("");
   return layout(
     "插件管理",
-    `<h1>功能插件</h1>
-     <p class="muted">这一页给技术同事用，运营不用操作。上传并启用后，功能会出现在所有老师的工作台里；老师不能自己安装或停用插件。</p>
+    `<h1>插件管理</h1>
+     <p class="muted">为所有工作台上传、启用或停用插件。上传并发布后，在线工作台会收到这个功能。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
-         <h2>上传插件（技术同事）</h2>
+         <h2>上传插件</h2>
          <form method="post" action="/admin/plugins" enctype="multipart/form-data"
                data-confirm="上传并启用后，所有在线工作台会收到这个功能。确认继续？">
            <label for="package">插件包（.tgz）</label>
            <input id="package" name="package" type="file" accept=".tgz,.tar.gz,application/gzip" required>
-           <p class="muted">包名和版本从插件包里读取；同名插件请先删除旧版本。单个包不超过 20 MB。</p>
+           <p class="muted">单个包不超过 20 MB。包名和版本会从插件包中读取。同名插件请先删除旧版本。</p>
            <details><summary>插件包格式（技术细节）</summary>
              <p class="muted">由 <code>npm pack</code> 生成，包内 package.json 需带 dsh.bundle 字段。</p>
            </details>
-           <button class="primary" type="submit">上传并发布</button>
+           <button class="primary" type="submit">上传并发布插件</button>
          </form>
        </section>
        <section class="glass card">
@@ -1030,7 +1030,7 @@ function redemptionRows(rows: RedemptionView[]): string {
       };
       const [kind, label] = stateMap[row.state];
       const revoke = row.state === "active"
-        ? `<form class="inline" method="post" action="/admin/credits/redemptions/${encodeURIComponent(row.id)}/revoke"><button class="small danger" type="submit">撤销</button></form>`
+        ? `<form class="inline" method="post" action="/admin/credits/redemptions/${encodeURIComponent(row.id)}/revoke" data-confirm="撤销后该兑换码不能再使用。确定撤销？"><button class="small danger" type="submit">撤销兑换码</button></form>`
         : `<span class="muted">—</span>`;
       return `<tr>
         <td>${row.codePlain
@@ -1093,7 +1093,7 @@ export function renderAdminCreditsPage(options: {
 }): string {
   const s = options.settings;
   const mismatchNote = options.mismatches.length > 0
-    ? `<div class="warnbox" style="margin-bottom:16px">对账不一致 ${options.mismatches.length} 个钱包：余额与流水之和不相等，或免费额度等式不成立。流水不可改，请先排查再人工调整；详情见服务端日志。</div>`
+    ? `<div class="warnbox" style="margin-bottom:16px">发现 ${options.mismatches.length} 个钱包对账不一致。流水不可修改，请先排查原因，再进行人工调整。</div>`
     : "";
   const firstImage = options.pricing.find((row) => row.kind === "image");
   const firstText = options.pricing.find((row) => row.kind === "text");
@@ -1190,11 +1190,11 @@ export function renderAdminCreditsPage(options: {
            <input id="redeemCredits" name="credits" type="number" min="0.01" step="0.01" value="50" required>
            <label for="redeemCount">数量（1–50）</label>
            <input id="redeemCount" name="count" type="number" min="1" max="50" value="1" required>
-           <label for="redeemNote">备注（仅自己看）</label>
+           <label for="redeemNote">备注（仅管理员可见）</label>
            <input id="redeemNote" name="note" maxlength="120" autocomplete="off">
-           <label for="redeemDays">有效期（天，留空不限）</label>
+           <label for="redeemDays">有效期（天，留空表示不限）</label>
            <input id="redeemDays" name="expiresDays" type="number" min="1" max="365">
-           <button class="primary" type="submit" style="margin-top:16px;width:100%">生成</button>
+           <button class="primary" type="submit" style="margin-top:16px;width:100%">生成兑换码</button>
          </form>
 
        </section>
