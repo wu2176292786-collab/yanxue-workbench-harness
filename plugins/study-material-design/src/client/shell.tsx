@@ -463,11 +463,7 @@ export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessi
       <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onManage={() => select('study-dashboard')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
       <span style={{ flex: 1 }} />
-      <button type="button" className="st-btn" aria-pressed={!sessionPanelHidden} title={sessionPanelHidden ? '显示右侧会话面板（环境 / 工作目录）' : '收起右侧会话面板'} onClick={toggleSessionPanel}>{Icon.layers}<span className="st-lbl">会话面板</span></button>
       <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={openWorkspace}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
-      <button type="button" className="st-btn st-opt" disabled title="分享功能即将上线">{Icon.share}<span className="st-lbl">分享</span></button>
-      <button type="button" className="st-btn st-opt" disabled title="成员管理即将上线">{Icon.users}<span className="st-lbl">成员 (1)</span></button>
-      <button type="button" className="st-iconbtn" aria-label="通知" disabled title="通知即将上线">{Icon.bell}</button>
       <CreditsPill />
       <AvatarMenu />
     </div>
