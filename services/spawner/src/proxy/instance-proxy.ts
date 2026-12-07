@@ -13,6 +13,8 @@
  */
 
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { join, normalize } from "node:path";
 import type { Duplex } from "node:stream";
 import type { Pool } from "pg";
 import { createRedactingLogger } from "../../../shared/log-redact.ts";
@@ -59,6 +61,21 @@ export const CREDITS_BRIDGE_PREFIX = "/__yx/credits/";
 export type CreditsBridgeRoute = "summary" | "transactions" | "pricing" | "redeem";
 
 /** 纯函数：只认三条精确路径，方法只认 GET。 */
+/**
+ * 镜像解析：awesome 库每案例一张 case<id>.jpg；handraw 的清单 manifest.json
+ * 由镜像同步脚本生成（caseId → 文件名），桥启动后按请求懒读，磁盘上没有就当 404。
+ */
+export function resolveInspirationImage(root: string, sourceId: string, caseId: string): string | null {
+  if (!/^[A-Za-z0-9-]{1,40}$/.test(sourceId) || !/^[A-Za-z0-9-]{1,40}$/.test(caseId)) return null;
+  const base = normalize(join(root, sourceId));
+  if (!base.startsWith(normalize(root))) return null;
+  if (sourceId === "awesome-gpt-image-2" && /^\d{1,5}$/.test(caseId)) {
+    return join(base, `case${Number(caseId)}.jpg`);
+  }
+  // handraw-style 及其它源：走 manifest.json 之外的直接文件同名映射（同步脚本已拍平）
+  return join(base, `${caseId}.webp`);
+}
+
 export function matchCreditsBridge(method: string, pathname: string): CreditsBridgeRoute | null {
   if (method === "POST" && pathname === `${CREDITS_BRIDGE_PREFIX}redeem`) return "redeem";
   if (method !== "GET") return null;
@@ -199,6 +216,17 @@ export class InstanceProxy {
     if (creditsRoute) {
       await this.serveCreditsBridge(creditsRoute, user, req, res);
       return;
+    }
+
+    // 灵感图镜像桥：实例在隔离网络无外网，插件直连 GitHub 取图必然 502；
+    // 控制面把两个公开案例库的图整库镜像在本机，同源直接发本地文件。
+    {
+      const pathname = new URL(req.url ?? "/", "http://local").pathname;
+      const m = /^\/__yx\/inspiration-image\/([^/]+)\/([^/]+)$/.exec(pathname);
+      if (m && req.method === "GET") {
+        await this.serveInspirationImage(m[1] ?? "", m[2] ?? "", req, res);
+        return;
+      }
     }
 
     // 平台登出桥：实例子域的所有路径本来都会转发进容器，浏览器够不到主站 /logout；
@@ -468,6 +496,36 @@ export class InstanceProxy {
   private async currentUser(req: IncomingMessage): Promise<SessionUser | null> {
     const cookies = parseCookies(req.headers.cookie);
     return this.auth.currentUser(cookies[this.config.cookieName] ?? null);
+  }
+
+  /**
+   * 灵感图镜像：只认白名单两个源；文件名严格限定字母数字与连字符，
+   * 拼出来的路径必须仍在镜像根内（防穿越）。mime 按扩展名，缓存一年——
+   * 上游仓库按 commit 固化，内容不会变。
+   */
+  private async serveInspirationImage(
+    sourceId: string,
+    caseId: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (!this.sameDocumentOrigin(req)) return writeJson(res, 403, { error: "forbidden" });
+    const root = this.config.inspirationMirrorDir;
+    const file = root ? resolveInspirationImage(root, sourceId, caseId) : null;
+    if (!file) return writeJson(res, 404, { error: "inspiration_image_not_found" });
+    try {
+      const data = await readFile(file);
+      const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
+      const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "application/octet-stream";
+      res.writeHead(200, {
+        "content-type": mime,
+        "content-length": data.length,
+        "cache-control": "public, max-age=86400",
+      });
+      res.end(data);
+    } catch {
+      writeJson(res, 404, { error: "inspiration_image_not_found" });
+    }
   }
 
   /**

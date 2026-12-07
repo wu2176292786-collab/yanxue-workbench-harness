@@ -366,8 +366,11 @@ services:
       YX_INSTANCE_DOMAIN: i.anxinban.art
       YX_INSTANCE_PUBLIC_PORT: "9500"
       YX_SESSION_COOKIE_DOMAIN: anxinban.art
+      INSPIRATION_MIRROR_DIR: /inspiration-mirror
       YX_INSTANCE_ENDPOINT_MODE: container-ip
       YX_INSTANCE_NETWORK: yx-tenant-net
+    volumes:
+      - /root/yx-workbench-cloud/data/inspiration-mirror:/inspiration-mirror:ro
       YX_INSTANCE_MEMORY_MB: "768"
       YX_INSTANCE_PIDS_LIMIT: "256"
       YX_MAX_INSTANCES: "10"

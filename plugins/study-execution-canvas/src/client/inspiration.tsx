@@ -32,7 +32,9 @@ export interface InspSource {
 
 interface Catalog { sources: InspSource[] }
 
-const imageUrl = (sourceId: string, caseId: string) => `${API}/image/${encodeURIComponent(sourceId)}/${encodeURIComponent(caseId)}`
+// 实例无外网（yx-tenant-net 故意隔离），插件直连 GitHub 取图永远 502；
+// 改走控制面镜像桥：spawner 从云端本地镜像发图，浏览器同源可达。
+const imageUrl = (sourceId: string, caseId: string) => `/__yx/inspiration-image/${encodeURIComponent(sourceId)}/${encodeURIComponent(caseId)}`
 
 const FAV_KEY = 'xc-insp-favs'
 const loadFavs = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(FAV_KEY) ?? '[]') as string[]) } catch { return new Set() } }

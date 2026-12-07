@@ -153,6 +153,8 @@ export interface SpawnerConfig {
   port: number;
   /** PostgreSQL 连接串（含密码），只允许来自环境变量/secret。 */
   databaseUrl: string;
+  /** 灵感图镜像根目录（控制面本机）。空 = 未配置，镜像桥一律 404。 */
+  inspirationMirrorDir: string | null;
   usage: UsageConfig;
   platform: PlatformConfig;
   credits: CreditsConfig;
@@ -599,6 +601,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     env: appEnv,
     port,
     databaseUrl,
+    inspirationMirrorDir: env.INSPIRATION_MIRROR_DIR?.trim() || null,
     usage,
     platform,
     credits,
