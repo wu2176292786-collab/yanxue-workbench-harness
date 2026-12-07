@@ -335,7 +335,7 @@ const AUTH_CSS = `
   }
 
 /* ── 账号菜单 / 工作台门户（设计：高频显性、低频收纳、技术隐藏、危险隔离）── */
-header{position:relative}
+header{position:relative;z-index:200}
 .user-menu{margin-left:auto;position:relative}
 .user-menu summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:999px;border:1px solid var(--line,rgba(15,35,66,.12));background:rgba(255,255,255,.6);font-size:13.5px;font-weight:550;color:#1c2b45}
 .user-menu summary::-webkit-details-marker{display:none}
