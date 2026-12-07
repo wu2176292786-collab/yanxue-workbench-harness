@@ -333,6 +333,34 @@ const AUTH_CSS = `
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration:.01ms !important; animation-duration:.01ms !important; }
   }
+
+/* ── 账号菜单 / 工作台门户（设计：高频显性、低频收纳、技术隐藏、危险隔离）── */
+header{position:relative}
+.user-menu{margin-left:auto;position:relative}
+.user-menu summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:999px;border:1px solid var(--line,rgba(15,35,66,.12));background:rgba(255,255,255,.6);font-size:13.5px;font-weight:550;color:#1c2b45}
+.user-menu summary::-webkit-details-marker{display:none}
+.user-menu summary:hover{background:#fff}
+.user-menu .avatar{width:24px;height:24px;border-radius:50%;background:#2f6bff;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.user-menu[open] summary{background:#fff;box-shadow:0 2px 10px rgba(15,35,66,.08)}
+.user-menu .menu-pop{position:absolute;right:0;top:calc(100% + 6px);min-width:180px;background:#fff;border:1px solid rgba(15,35,66,.1);border-radius:12px;box-shadow:0 8px 30px rgba(15,35,66,.12);padding:6px;z-index:50}
+.user-menu .menu-pop a,.user-menu .menu-pop button{display:block;width:100%;text-align:left;padding:9px 12px;border-radius:8px;font-size:13.5px;color:#1c2b45;text-decoration:none;border:0;background:none;cursor:pointer}
+.user-menu .menu-pop a:hover,.user-menu .menu-pop button:hover{background:#f2f5fa}
+.user-menu .menu-pop .menu-sep{height:1px;background:rgba(15,35,66,.08);margin:5px 8px}
+.hero-card{background:linear-gradient(135deg,#f7faff 0%,#eef4ff 100%);border:1px solid rgba(47,107,255,.14)}
+.hero-card h1{font-size:22px;letter-spacing:-.4px;margin-bottom:4px}
+.hero-enter{display:inline-flex;align-items:center;gap:8px;background:#2f6bff;color:#fff;font-size:16px;font-weight:600;padding:13px 30px;border-radius:12px;text-decoration:none;border:0;cursor:pointer;box-shadow:0 4px 14px rgba(47,107,255,.28);transition:transform .12s ease,box-shadow .12s ease}
+.hero-enter:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(47,107,255,.34)}
+.hero-start{background:#2f6bff;color:#fff;font-size:15px;font-weight:600;padding:12px 26px;border-radius:12px;border:0;cursor:pointer;box-shadow:0 4px 14px rgba(47,107,255,.24)}
+.status-pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:550;padding:4px 12px;border-radius:999px;background:rgba(20,160,90,.1);color:#12805a}
+.status-pill.off{background:rgba(15,35,66,.07);color:#5a6b8a}
+.credit-split{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.credit-split .cell{border:1px solid rgba(15,35,66,.1);border-radius:12px;padding:14px 16px;background:#fff}
+.credit-split .cell span{display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px}
+.credit-split .cell b{font-size:24px;letter-spacing:-.5px}
+.credit-split .cell small{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+.danger-zone{margin:26px auto 8px;max-width:760px;text-align:center}
+.danger-zone a{font-size:12.5px;color:#9aa7bd;text-decoration:none}
+.danger-zone a:hover{color:#a3301a;text-decoration:underline}
 `;
 
 /**
@@ -385,7 +413,7 @@ function passwordEyeButton(targetId: string): string {
         </button>`;
 }
 
-function layout(title: string, body: string, wide = false, nonce: string | null = null): string {
+function layout(title: string, body: string, wide = false, nonce: string | null = null, headerRight = ""): string {
   const toggle = nonce
     ? `<style>${AUTH_TOGGLE_CSS}</style>
 <script nonce="${escapeHtml(nonce)}">${AUTH_TOGGLE_JS}</script>`
@@ -401,7 +429,7 @@ function layout(title: string, body: string, wide = false, nonce: string | null 
 <style>${AUTH_CSS}</style>
 </head>
 <body>
-<header class="${wide ? "wide" : "narrow"}"><span class="brand">研学实践宝</span><span class="sub">邀请制内测</span></header>
+<header class="${wide ? "wide" : "narrow"}"><span class="brand">研学实践宝</span><span class="sub">邀请制内测</span>${headerRight}</header>
 ${body}
 ${toggle}
 </body>
@@ -518,13 +546,13 @@ function instancePanel(instance: HomeInstanceView): string {
   const startLabel = status === "none" ? "创建工作台" : status === "failed" ? "重试启动" : "启动工作台";
 
   const enterButton = running && instance.url
-    ? `<a href="${escapeHtml(instance.url)}" id="enter-workbench"><button class="btn btn-compact" type="button">进入工作台</button></a>`
+    ? `<a href="${escapeHtml(instance.url)}" id="enter-workbench" style="text-decoration:none"><button class="hero-enter" type="button">进入工作台 →</button></a>`
     : "";
   // 表单本身就是无脚本兜底：没有 JavaScript 时直接 POST /instance/ensure；
   // 有脚本时拦截提交显示等待态，不会把按钮永久禁用。
   const startButton = canStart
     ? `<form class="inline-form" method="post" action="/instance/ensure" id="start-form">
-         <button class="btn btn-compact" type="submit" id="start-instance">${startLabel}</button>
+         <button class="hero-start" type="submit" id="start-instance">${startLabel}</button>
        </form>`
     : "";
   const waiting = `<p class="lead" id="instance-waiting" style="display:${inProgress ? "block" : "none"};margin-top:14px">
@@ -539,17 +567,19 @@ function instancePanel(instance: HomeInstanceView): string {
           ? `<p class="lead" style="margin-top:14px">工作台已休眠，文件和数据都还在。点「启动工作台」唤醒。</p>`
           : "";
 
-  return `<div class="card" style="margin-bottom:18px">
-    <h1 style="font-size:19px;letter-spacing:-.3px">我的工作台</h1>
-    <dl class="meta" style="margin-bottom:8px">
-      <dt>状态</dt><dd id="instance-status" data-status="${escapeHtml(status)}" title="${escapeHtml(status)}">${escapeHtml(statusLabel)}</dd>
-      ${instance.host ? `<dt>工作台</dt><dd id="instance-host">${escapeHtml(instance.host)}</dd>` : ""}
-    </dl>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+  const statusPill = `<span class="status-pill${running ? "" : " off"}" id="instance-status" data-status="${escapeHtml(status)}" title="${escapeHtml(status)}">${running ? "●" : "○"} ${escapeHtml(statusLabel)}</span>`;
+  return `<div class="card hero-card" style="margin-bottom:18px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+      <h1>我的 AI 工作台</h1>
+      ${statusPill}
+    </div>
+    ${hint}
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px">
       ${enterButton}${startButton}
     </div>
-    ${waiting}${hint}
+    ${waiting}
     <p class="lead" id="instance-error" style="display:none;color:#a3301a;margin-top:14px"></p>
+    ${instance.host ? `<details style="margin-top:14px"><summary style="font-size:12.5px;color:var(--muted);cursor:pointer">技术信息（排查问题时给管理员）</summary><p style="margin:8px 0 0"><span id="instance-host" style="font-family:var(--mono);font-size:12.5px;color:var(--muted)">${escapeHtml(instance.host)}</span></p></details>` : `<span id="instance-host" style="display:none"></span>`}
   </div>`;
 }
 
@@ -657,17 +687,13 @@ function creditPanel(
 ): string {
   return `<div class="card" style="margin-bottom:18px">
     <h1 style="font-size:19px;letter-spacing:-.3px">我的积分</h1>
-    <p class="lead" style="margin:4px 0 0">积分用于文本对话与生图。每天 00:00 免费额度补满 ${fmtCredit(summary.dailyFreeCredits)} 积分，当天有效；免费额度用完后扣付费余额。</p>
+    <p class="lead" style="margin:4px 0 0">积分用于文本对话与生图。</p>
     ${flash ? `<div class="error" style="margin-top:12px" role="alert">${escapeHtml(flash)}</div>` : ""}
-    <div class="credit-grid">
-      <div class="cell"><span>可用积分</span><b>${fmtCredit(summary.availableCredits)}</b></div>
-      <div class="cell"><span>今日已用</span><b>${fmtCredit(summary.todayConsumedCredits)}</b></div>
-      <div class="cell"><span>今日免费额度剩余</span><b>${fmtCredit(summary.freeRemaining)}</b></div>
+    <div class="credit-split">
+      <div class="cell"><span>今日免费额度剩余</span><b>${fmtCredit(summary.freeRemaining)}</b><small>每天 00:00 补满 ${fmtCredit(summary.dailyFreeCredits)}，当天有效；北京时间 ${escapeHtml(fmtCreditTime(new Date(summary.resetAt)))} 重置</small></div>
+      <div class="cell"><span>付费余额</span><b>${fmtCredit(summary.balanceCredits)}</b><small>免费额度用完后才扣这里，永久有效${summary.arrearsCredits > 0 ? `；<b style="font-size:12px;color:#a3301a">欠费 ${fmtCredit(summary.arrearsCredits)}，请兑换补充</b>` : ""}</small></div>
     </div>
-    <p class="lead" style="margin:8px 0 0">
-      付费余额 ${fmtCredit(summary.balanceCredits)} 积分${summary.arrearsCredits > 0 ? `；欠费 ${fmtCredit(summary.arrearsCredits)} 积分，请补充后继续使用` : ""}。
-      额度将在北京时间 ${escapeHtml(fmtCreditTime(new Date(summary.resetAt)))} 重置。
-    </p>
+    <p class="lead" style="margin:8px 0 0">今日已用 ${fmtCredit(summary.todayConsumedCredits)} 积分。</p>
     <form method="post" action="/credits/redeem" style="margin-top:12px">
       <label for="redeemCode">兑换码</label>
       <div class="redeem-row">
@@ -689,37 +715,49 @@ export function renderHomePage(
   instance: HomeInstanceView,
   credits?: { summary: CreditWalletSummary; entries: LedgerEntryView[]; flash?: string | null } | null,
 ): string {
+  const name = user.displayName || user.username;
+  const menu = `<details class="user-menu">
+    <summary><span class="avatar">${escapeHtml(name.slice(0, 1).toUpperCase())}</span>${escapeHtml(name)}</summary>
+    <div class="menu-pop">
+      ${user.role === "admin" ? `<a href="/admin">平台管理后台</a><div class="menu-sep"></div>` : ""}
+      <a href="/privacy">隐私说明</a>
+      <form class="inline-form" method="post" action="/logout" style="margin:0">
+        <button type="submit">退出登录</button>
+      </form>
+    </div>
+  </details>`;
   return layout(
-    "我的账号",
+    "我的工作台",
     `<main class="wide">
-      <div class="card" style="margin-bottom:18px">
-        <h1>你好，${escapeHtml(user.displayName || user.username)}</h1>
-        <dl class="meta">
-          <dt>用户名</dt><dd>${escapeHtml(user.username)}</dd>
-          <dt>账号角色</dt><dd>${user.role === "admin" ? "管理员" : "普通用户"}</dd>
-        </dl>
-        <p class="lead" style="margin:0 0 14px">密码由管理员维护；忘记密码请联系管理员重置（内测期不开放自助找回）。</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          ${user.role === "admin" ? `<a href="/admin"><button class="link-button" type="button">打开管理台</button></a>` : ""}
-          <form class="inline-form" method="post" action="/logout">
-            <button class="link-button" type="submit">退出登录</button>
-          </form>
-          <a href="/account/delete" style="font-size:13px;color:var(--muted)">删除我的账号与数据（不可恢复）</a>
-        </div>
-        <details style="margin-top:12px">
-          <summary style="font-size:12.5px;color:var(--muted);cursor:pointer">机构编号（排查问题时给管理员）</summary>
-          <p class="meta" style="margin:8px 0 0"><dd id="tenant-id" style="font-family:var(--mono);font-size:12.5px;color:var(--muted)">${escapeHtml(user.tenantId)}</dd></p>
-        </details>
-      </div>
+      <p style="margin:2px 0 14px;font-size:20px;font-weight:600;letter-spacing:-.3px">你好，${escapeHtml(name)}</p>
       ${instancePanel(instance)}
       ${credits ? creditPanel(credits.summary, credits.entries, credits.flash ?? null) : ""}
+      <details style="max-width:760px;margin-bottom:14px">
+        <summary style="font-size:12.5px;color:var(--muted);cursor:pointer">账号与安全</summary>
+        <div class="card" style="margin-top:8px">
+          <dl class="meta">
+            <dt>用户名</dt><dd>${escapeHtml(user.username)}</dd>
+            <dt>账号角色</dt><dd>${user.role === "admin" ? "管理员" : "普通用户"}</dd>
+          </dl>
+          <p class="lead" style="margin:0">密码由管理员维护；忘记密码请联系管理员重置（内测期不开放自助找回）。</p>
+          <details style="margin-top:10px">
+            <summary style="font-size:12.5px;color:var(--muted);cursor:pointer">机构编号（排查问题时给管理员）</summary>
+            <p class="meta" style="margin:8px 0 0"><dd id="tenant-id" style="font-family:var(--mono);font-size:12.5px;color:var(--muted)">${escapeHtml(user.tenantId)}</dd></p>
+          </details>
+        </div>
+      </details>
       <div class="notice" style="max-width:760px">
         <strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}
         <a href="/privacy">查看完整说明</a>
       </div>
+      <div class="danger-zone">
+        <a href="/account/delete">删除我的账号与数据（不可恢复）</a>
+      </div>
     </main>
     ${HOME_SCRIPT}`,
     true,
+    null,
+    menu,
   );
 }
 
