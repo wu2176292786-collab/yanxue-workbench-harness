@@ -19,6 +19,8 @@ export type AuditAction =
   | "invite.created"
   | "invite.revoked"
   | "user.disabled"
+  | "user.promoted"
+  | "user.demoted"
   | "user.enabled"
   | "user.deleted"
   | "instance.created"

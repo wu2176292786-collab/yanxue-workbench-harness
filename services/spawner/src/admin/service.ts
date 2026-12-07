@@ -647,6 +647,50 @@ export class AdminService {
   }
 
   /**
+   * 设置/取消管理员。管理员可打开管理后台，权力等同操作者本人，
+   * 因此两条硬保护：不能改自己的角色；不能把最后一位管理员降级。
+   * 角色按请求实时从 users 表读取，无需吊销会话。
+   */
+  async setRole(
+    actor: SessionUser,
+    targetId: string,
+    role: "user" | "admin",
+    ip: string,
+  ): Promise<void> {
+    this.assertAdmin(actor);
+    const target = await this.loadUser(targetId);
+    if (!target) throw new AppError("not_found");
+    if (target.id === actor.userId) {
+      throw new AppError("invalid_request", { message: "不能修改自己的角色。" });
+    }
+    if (target.role === role) return;
+
+    await withTransaction(this.pool, async (client) => {
+      if (role === "user") {
+        const admins = await client.query<{ count: string }>(
+          `SELECT count(*) AS count FROM users WHERE role = 'admin' AND id <> $1`,
+          [target.id],
+        );
+        if (Number(admins.rows[0]?.count ?? 0) === 0) {
+          throw new AppError("forbidden", { message: "这是最后一位管理员，不能取消。请先让另一位用户成为管理员。" });
+        }
+      }
+      await client.query(
+        `UPDATE users SET role = $2, updated_at = now() WHERE id = $1`,
+        [target.id, role],
+      );
+      await writeAudit(client, {
+        actorUserId: actor.userId,
+        actorIp: ip,
+        action: role === "admin" ? "user.promoted" : "user.demoted",
+        targetType: "user",
+        targetId: target.id,
+        metadata: { from: target.role, to: role },
+      });
+    });
+  }
+
+  /**
    * TASK-3.6：先处置数据（实例/卷/密钥），全部成功后才删用户；最后写脱敏审计。
    */
   async deleteUser(

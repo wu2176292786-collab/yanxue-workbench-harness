@@ -1010,7 +1010,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
-    const actionMatch = /^\/admin\/users\/([A-Za-z0-9_-]+)\/(disable|enable|delete)$/.exec(path);
+    const actionMatch = /^\/admin\/users\/([A-Za-z0-9_-]+)\/(disable|enable|delete|promote|demote)$/.exec(path);
     if (actionMatch && method === "POST") {
       const user = await adminUser(req);
       assertSameOrigin(req, config);
@@ -1020,6 +1020,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
         if (action === "delete") {
           await service.deleteUser(user, targetId!, "admin", requestContext(req, config).ip);
           redirect(res, "/admin?ok=deleted");
+        } else if (action === "promote" || action === "demote") {
+          await service.setRole(user, targetId!, action === "promote" ? "admin" : "user", requestContext(req, config).ip);
+          redirect(res, `/admin?ok=${action === "promote" ? "promoted" : "demoted"}`);
         } else {
           await service.setDisabled(user, targetId!, action === "disable", requestContext(req, config).ip);
           redirect(res, `/admin?ok=${action === "disable" ? "disabled" : "enabled"}`);

@@ -484,10 +484,22 @@ function userRows(users: AdminUserView[]): string {
     .map((view) => {
       const isAdmin = view.role === "admin";
       const actions = isAdmin
-        ? `<span class="muted">管理员账号</span>`
+        ? `<details class="row-menu">
+             <summary>更多操作</summary>
+             <div class="menu">
+               <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/demote"
+                     data-confirm="取消管理员后，该账号将不能再打开管理后台。确定取消？">
+                 <button class="small" type="submit">取消管理员</button>
+               </form>
+             </div>
+           </details>`
         : `<details class="row-menu">
              <summary>更多操作</summary>
              <div class="menu">
+               <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/promote"
+                     data-confirm="设为管理员后，该账号可以打开管理后台，拥有和你相同的全部管理权力（包括调整积分、停用账号）。确定设置？">
+                 <button class="small" type="submit">设为管理员</button>
+               </form>
                <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/${view.status === "active" ? "disable" : "enable"}"
                      data-confirm="${view.status === "active" ? "停用后该账号会立即被踢下线，工作台也会停止（数据保留）。确定停用？" : "恢复后该账号可以重新登录。确定恢复？"}">
                  <button class="small" type="submit">${view.status === "active" ? "停用账号" : "恢复账号"}</button>
@@ -1299,6 +1311,8 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     disabled: "账号已停用，现有会话已失效。",
     enabled: "账号已恢复使用。",
     deleted: "账号与数据已删除，审计记录已脱敏保留。",
+    promoted: "已设为管理员，该账号现在可以打开管理后台。",
+    demoted: "已取消管理员，该账号不能再打开管理后台。",
     reclaimed: "实例已强制回收，用户数据保留，下次访问自动重启。",
     prewarm_destroyed: "预热实例已销毁，预热池会自动补齐。",
     model_added: "模型已添加并发布：模型网关已生效，在线实例正在刷新。",
