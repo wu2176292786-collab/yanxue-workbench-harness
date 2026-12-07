@@ -344,6 +344,19 @@ const ADMIN_SCRIPT = `<script>
     var target = event.target;
     if (!(target instanceof Element)) return;
     if (target.matches("[data-cost-input],[data-cost-output],[data-image-credits],[data-image-cost],#cnyPerCredit,#textMarkup")) refreshPricing();
+    /* 用户列表客户端搜索：只过滤当前已渲染行（规格 §4.1，不宣称服务端全量搜索）。 */
+    if (target.id === "user-search") {
+      var keyword = target.value.trim().toLowerCase();
+      var visible = 0;
+      document.querySelectorAll("[data-user-row]").forEach(function (row) {
+        var hay = ((row.querySelector("[data-user-search]") || {}).getAttribute ? row.querySelector("[data-user-search]").getAttribute("data-user-search") : "") || "";
+        var hit = !keyword || hay.toLowerCase().indexOf(keyword) !== -1;
+        row.hidden = !hit;
+        if (hit) visible += 1;
+      });
+      var empty = document.getElementById("user-search-empty");
+      if (empty) empty.hidden = visible !== 0;
+    }
   });
   refreshPricing();
 })();
@@ -472,15 +485,18 @@ function userRows(users: AdminUserView[]): string {
       const isAdmin = view.role === "admin";
       const actions = isAdmin
         ? `<span class="muted">管理员账号</span>`
-        : `<div class="row-actions">
-             <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/${view.status === "active" ? "disable" : "enable"}"
-                   data-confirm="${view.status === "active" ? "停用后该账号会立即被踢下线，工作台也会停止（数据保留）。确定停用？" : "恢复后该账号可以重新登录。确定恢复？"}">
-               <button class="small" type="submit">${view.status === "active" ? "停用账号" : "恢复账号"}</button>
-             </form>
-             <a href="/admin/users/${encodeURIComponent(view.id)}/delete"><button class="small danger" type="button">删除数据</button></a>
-           </div>`;
-      return `<tr>
-        <td><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "未填写称呼")}</span></td>
+        : `<details class="row-menu">
+             <summary>更多操作</summary>
+             <div class="menu">
+               <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/${view.status === "active" ? "disable" : "enable"}"
+                     data-confirm="${view.status === "active" ? "停用后该账号会立即被踢下线，工作台也会停止（数据保留）。确定停用？" : "恢复后该账号可以重新登录。确定恢复？"}">
+                 <button class="small" type="submit">${view.status === "active" ? "停用账号" : "恢复账号"}</button>
+               </form>
+               <a href="/admin/users/${encodeURIComponent(view.id)}/delete"><button class="small danger" type="button">删除数据</button></a>
+             </div>
+           </details>`;
+      return `<tr data-user-row>
+        <td data-user-search="${escapeHtml(view.username)} ${escapeHtml(view.displayName ?? "")}"><span class="uname">${escapeHtml(view.username)}</span><span class="sub">${escapeHtml(view.displayName ?? "未填写称呼")}</span></td>
         <td><span class="pill ${isAdmin ? "warn" : "off"}">${isAdmin ? "管理员" : "用户"}</span></td>
         <td><span class="pill ${view.status === "active" ? "ok" : "off"}">${escapeHtml(USER_STATUS_LABELS[view.status] ?? view.status)}</span></td>
         <td>${instanceCell(view)}</td>
@@ -504,21 +520,22 @@ export function renderAdminPage(options: AdminPageOptions): string {
   return layout(
     "管理台",
     `<h1>用户管理</h1>
-     <p class="muted">账号、实例状态与当日花费。停用立即踢下线并停止实例；删除会移除数据卷、吊销密钥并保留脱敏审计。</p>
+     <p class="muted">管理平台用户、工作台状态和当日使用情况。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <div class="stats">
        <div class="stat glass"><span class="muted">账号总数</span><b>${options.totalUsers}</b></div>
-       <div class="stat glass"><span class="muted">运行中的实例</span><b>${options.liveInstances}</b></div>
-       <div class="stat glass"><span class="muted">邀请码与用量</span><b><small><a href="/admin/invites">邀请码</a> · <a href="/admin/usage">用量面板</a></small></b></div>
+       <div class="stat glass"><span class="muted">运行中的工作台</span><b>${options.liveInstances}</b></div>
      </div>
      <section class="glass card">
        <h2>用户列表</h2>
+       <input id="user-search" type="search" placeholder="搜索用户名或称呼" style="max-width:320px;margin-bottom:12px" autocomplete="off">
        <div class="table-scroll">
        <table>
-         <thead><tr><th>用户</th><th>角色 / 租户</th><th>账号</th><th>实例</th><th>今日花费</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+         <thead><tr><th>用户</th><th>角色 / 租户</th><th>账号状态</th><th>工作台状态</th><th>今日花费</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
          <tbody>${userRows(options.users)}</tbody>
        </table>
        </div>
+       <p class="muted" id="user-search-empty" hidden>没有匹配的用户。</p>
      </section>`,
     "users",
   );
@@ -546,7 +563,7 @@ function inviteRows(invites: AdminInviteView[]): string {
       const revoke = view.state === "active"
         ? `<form class="inline" method="post" action="/admin/invites/${encodeURIComponent(view.id)}/revoke"
                data-confirm="撤销后，这个码还没用掉的名额会立即作废；已经注册的老师不受影响。确定撤销？">
-             <button class="small danger" type="submit">撤销</button>
+             <button class="small danger" type="submit">撤销邀请码</button>
            </form>`
         : `<span class="muted">—</span>`;
       return `<tr data-invite-row data-state="${view.state}">
@@ -577,23 +594,22 @@ export function renderAdminInvitesPage(options: AdminInvitesPageOptions): string
   const shown = options.invites.slice(0, 30);
   return layout(
     "邀请码",
-    `<h1>邀请码</h1>
-     <p class="muted">邀请码只在生成后显示一次：现在复制发给老师，离开这页就看不到了。</p>
+    `<h1>邀请码管理</h1>
+     <p class="muted">创建邀请码并追踪使用情况，邀请码只在生成后显示一次。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
-         <h2>生成邀请码</h2>
-         <p class="muted">一句话发给老师即可；备注只给自己看，留空不会写入审计。</p>
+         <h2>创建邀请码</h2>
          <form method="post" action="/admin/invites">
-           <label for="note">备注（例如「王老师」「12 月自然探索营」）</label>
+           <label for="note">备注（仅管理员可见）</label>
            <input id="note" name="note" maxlength="120" autocomplete="off">
            <label for="maxUses">可注册人数（每人只能注册一次）</label>
            <input id="maxUses" name="maxUses" type="number" min="1" max="50" value="1">
            <label for="expiresDays">有效期（天）</label>
            <input id="expiresDays" name="expiresDays" type="number" min="1" max="365" value="7">
-           <button class="primary" type="submit" style="margin-top:16px;width:100%">生成</button>
+           <button class="primary" type="submit" style="margin-top:16px;width:100%">生成邀请码</button>
          </form>
-         ${options.invite ? `<div class="invite-code" id="invite-code">${escapeHtml(options.invite.code)}</div>
+         ${options.invite ? `<p class="flash ok" style="margin-top:14px">邀请码已生成，请立即复制并发给老师。</p><div class="invite-code" id="invite-code">${escapeHtml(options.invite.code)}</div>
            <p class="muted" style="margin-top:8px">可让 ${options.invite.maxUses} 位老师注册 · 到期 ${options.invite.expiresAt ? fmtTime(options.invite.expiresAt) : "不限"}</p>
            <p class="sub" style="margin-top:10px">复制下面这段话发给老师：</p>
            <div class="invite-sentence" id="invite-sentence">${escapeHtml(inviteSentence)}</div>
@@ -632,7 +648,7 @@ function instanceRows(instances: AdminInstanceView[]): string {
   return instances
     .map((view) => {
       const who = view.prewarm
-        ? `<span class="pill mock">平台备用实例</span>`
+        ? `<span class="pill mock">平台备用工作台</span>`
         : `<span class="uname">${escapeHtml(view.username ?? "未知用户")}</span><span class="sub">${escapeHtml(view.tenantId ?? "")}</span>`;
       const running = view.status === "ready" || view.status === "idle";
       return `<tr>
@@ -645,7 +661,7 @@ function instanceRows(instances: AdminInstanceView[]): string {
         <td style="text-align:right">
           <form class="inline" method="post" action="/admin/instances/${encodeURIComponent(view.id)}/reclaim"
                 data-confirm="${view.prewarm ? "移除这个平台备用实例后系统会自动补回来。确定移除？" : "立即停止这个工作台（文件和数据保留，下次访问自动重启）。确定停止？"}">
-            <button class="small danger" type="submit">${view.prewarm ? "移除备用实例" : "立即停止（数据保留）"}</button>
+            <button class="small danger" type="submit">${view.prewarm ? "移除备用工作台" : "停止工作台（数据保留）"}</button>
           </form>
         </td>
       </tr>`;
@@ -659,11 +675,11 @@ export function renderAdminInstancesPage(options: {
 }): string {
   return layout(
     "实例监控",
-    `<h1>实例监控</h1>
-     <p class="muted">运行中的工作台实例。「立即停止（数据保留）」会释放内存，老师下次访问会自动重启，文件不丢；平台备用实例移除后会自动补回来。</p>
+    `<h1>工作台实例</h1>
+     <p class="muted">查看正在运行的工作台。停止后会释放内存，文件和数据保留，老师下次访问时自动重启。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      <section class="glass card">
-       <h2>运行中的实例（${options.instances.length}）</h2>
+       <h2>运行中的工作台（${options.instances.length}）</h2>
        <div class="table-scroll">
        <table>
          <thead><tr><th>用户</th><th>状态 / 地址</th><th>创建时间</th><th>闲置时长</th><th>内存占用</th><th>实例编号</th><th style="text-align:right">操作</th></tr></thead>
@@ -731,8 +747,8 @@ export function renderAdminUsagePage(options: {
     ? options.litellmUiUrl.replace(/\/+$/, "") + "/ui/"
     : null;
   const uiLink = uiUrl
-    ? `<p><a href="${escapeHtml(uiUrl)}" target="_blank" rel="noopener noreferrer"><button class="small" type="button">查看模型网关后台（英文技术后台）↗</button></a>
-       <span class="muted" style="margin-left:10px">里面的 $ 是美元，统计口径与本页不同；今天的中文口径以上面这排数字为准。</span></p>`
+    ? `<p><a href="${escapeHtml(uiUrl)}" target="_blank" rel="noopener noreferrer"><button class="small" type="button">查看模型网关后台（技术页面）↗</button></a>
+       <span class="muted" style="margin-left:10px">该页面使用美元且统计口径不同，本页中文数据为运营口径。</span></p>`
     : "";
   // 周条：星期几为主读数（今天/昨天直译），日期为辅；选中态交给 CSS，不再用「所选」文字。
   const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -748,8 +764,8 @@ export function renderAdminUsagePage(options: {
     `<div class="stat glass"><span class="muted">${label}</span><b>${value}</b>${hint ? `<span class="sub">${hint}</span>` : ""}</div>`;
   return layout(
     "用量面板",
-    `<h1>用量面板</h1>
-     <p class="muted">今天谁花了多少：按老师的积分消耗统计，和「积分与定价」「我的积分」是同一本账。自然日按北京时间切分。</p>
+    `<h1>用量与成本</h1>
+     <p class="muted">按北京时间查看老师的积分消耗、平台成本和使用次数。</p>
      ${sourceNote}
      ${uiLink}
      ${mockNote}${partialNote}
