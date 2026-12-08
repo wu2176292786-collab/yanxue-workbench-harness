@@ -57,6 +57,7 @@ const MARK_CAMERA = 'yx-canvas-camera-guard-v1'
 const MARK_PILL = 'yx-pill-label-v1'
 const MARK_MATERIALS = 'yx-material-studio-v1'
 const MARK_TOOLBAR = 'yx-canvas-toolbar-overlap-v1'
+const MARK_DELETE = 'yx-gallery-delete-fast-v1'
 
 const source = readFileSync(target, 'utf8')
 let patched = source
@@ -307,8 +308,41 @@ if (patched.includes(MARK_TOOLBAR)) {
   applied.push('toolbar')
 }
 
+
+// ---- 7) Gallery deletion waits only for IndexedDB; disk cleanup in the background ----------
+// 上游删除是串行的：先 await 磁盘文件删除 POST（一个云端网络往返，实测 0.4-0.6s），
+// 再 await 全量 IndexedDB 读取，最后才做本地删除并关闭弹窗；磁盘清理失败还会中止整个删除。
+// 改为：磁盘清理后台并行、失败只警告不回滚；vault 剩余引用统计也在删除后后台计算。
+// 弹窗实际只等一个本地 IndexedDB 事务（毫秒级）。
+if (patched.includes(MARK_DELETE)) {
+  applied.push('delete: already present')
+} else {
+  const delStartAnchor = 'let deletedFiles = 0;'
+  const delIdbAnchor = '\t\t\t\ttry {\n\t\t\t\t\tconst deletedVaultKeys = vaultKeysOf(itemsToDelete);'
+  const delStart = uniqueIndex(patched, delStartAnchor, 'delete:diskStart')
+  const delIdb = uniqueIndex(patched, delIdbAnchor, 'delete:idbStart')
+  if (delIdb < delStart) {
+    console.error('[patch-image-gen] delete anchors out of order')
+    process.exit(1)
+  }
+  patched = patched.slice(0, delStart) + '/* yx-gallery-delete-fast-v1: disk cleanup runs in background; the modal only waits for IndexedDB */\n\t\t\t\tconst yxDiskCleanup = deleteWorkspaceFiles && pathsToDelete.length > 0 ? fetch(DELETE_ROUTE, {\n\t\t\t\t\tmethod: "POST",\n\t\t\t\t\theaders: { "content-type": "application/json" },\n\t\t\t\t\tbody: JSON.stringify({ paths: pathsToDelete })\n\t\t\t\t}).then(async (res) => {\n\t\t\t\t\tconst data = await res.json().catch(() => null);\n\t\t\t\t\treturn {\n\t\t\t\t\t\tok: res.ok && data !== null && data.ok !== false && !(Array.isArray(data.failedFiles) && data.failedFiles.length > 0),\n\t\t\t\t\t\tcount: data?.deletedCount ?? 0,\n\t\t\t\t\t\tstatus: res.status\n\t\t\t\t\t};\n\t\t\t\t}).catch(() => ({ ok: false, count: 0, status: 0 })) : Promise.resolve({ ok: true, count: 0, skipped: true });\n\t\t\t\t' + patched.slice(delIdb)
+
+  const delVaultRead = '\t\t\t\t\tconst remainingVaultKeys = vaultKeysOf((await getGalleryItemsStrict()).filter((item) => !idsToDelete.includes(item.id)));\n\t\t\t\t\tawait bulkDeleteGalleryItems(idsToDelete);'
+  uniqueIndex(patched, delVaultRead, 'delete:vaultRead')
+  patched = patched.replace(delVaultRead, '\t\t\t\t\tawait bulkDeleteGalleryItems(idsToDelete);')
+
+  const delVaultCall = '\t\t\t\t\tdeleteVaultOriginals(deletedVaultKeys, remainingVaultKeys);'
+  uniqueIndex(patched, delVaultCall, 'delete:vaultCall')
+  patched = patched.replace(delVaultCall, '\t\t\t\t\tgetGalleryItemsStrict().then((yxAll) => deleteVaultOriginals(deletedVaultKeys, vaultKeysOf(yxAll.filter((item) => !idsToDelete.includes(item.id))))).catch(() => {});')
+
+  const delToast = '\t\t\t\tif (deletedFiles > 0) showToast(t("batchDeletedWithFilesToast", {\n\t\t\t\t\tcount: String(idsToDelete.length),\n\t\t\t\t\tfiles: String(deletedFiles)\n\t\t\t\t}));\n\t\t\t\telse showToast(t("batchDeletedToast", { count: String(idsToDelete.length) }));'
+  uniqueIndex(patched, delToast, 'delete:toast')
+  patched = patched.replace(delToast, '\t\t\t\tshowToast(t("batchDeletedToast", { count: String(idsToDelete.length) }));\n\t\t\t\tyxDiskCleanup.then((yxR) => {\n\t\t\t\t\tif (!yxR || yxR.skipped) return;\n\t\t\t\t\tif (!yxR.ok) showToast("画廊已删除，但工作区磁盘文件清理失败" + (yxR.status ? " (" + String(yxR.status) + ")" : ""));\n\t\t\t\t\telse if (yxR.count > 0) showToast(t("batchDeletedWithFilesToast", {\n\t\t\t\t\t\tcount: String(idsToDelete.length),\n\t\t\t\t\t\tfiles: String(yxR.count)\n\t\t\t\t\t}));\n\t\t\t\t});')
+  applied.push('delete')
+}
+
 // ---- verify -------------------------------------------------------------------------------
-for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar']]) {
+for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar'], [MARK_DELETE, 'delete']]) {
   if (!patched.includes(mark)) {
     console.error(`[patch-image-gen] ${label} patch did not apply`)
     process.exit(1)
