@@ -192,39 +192,6 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
     </button>)}
     <button type="button" className="st-nav st-settings" onClick={openSettings} title="主题、语言等设置（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>
     <div className="st-plugsec">
-      <div className="st-sec">插件（基于 Harness）</div>
-      <button type="button" className="st-plugbar" aria-expanded={pluginsOpen} onClick={() => setPluginsOpen(o => !o)}
-        title={plugins?.map(pl => pl.name).join('\n') ?? ''}>
-        <span className="st-plugstack" aria-hidden>
-          {(plugins ?? []).slice(0, 4).map(pl => {
-            const meta = PLUGIN_LABEL[pl.name] ?? { label: pl.name.replace(/^dsh-|^yx-/, '').replace(/-/g, ' '), icon: '', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' }
-            return <i key={pl.name} style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? (meta.icon || FALLBACK_GLYPH)}</i>
-          })}
-        </span>
-        <span className="st-plugbar-label">已安装插件<small>{plugins === null ? '读取中…' : `${plugins.length} 个 · 全部运行中`}</small></span>
-        <span className="st-dot" aria-label="运行中" style={{ flex: 'none' }} />
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" style={{ transform: pluginsOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s', color: '#9aa0aa' }}><path d="m6 9 6 6 6-6" /></svg>
-      </button>
-      {pluginsOpen && plugins !== null && plugins.map(pl => {
-        const meta = PLUGIN_LABEL[pl.name] ?? { label: pl.name.replace(/^dsh-|^yx-/, '').replace(/-/g, ' '), icon: '', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' }
-        const expanded = expandedPlugin === pl.name
-        return <div key={pl.name} className="st-plugwrap">
-          <button type="button" className="st-plug" title={pl.name} aria-expanded={expanded}
-            onClick={() => setExpandedPlugin(expanded ? null : pl.name)}>
-            <i style={{ background: meta.tint }}>{PLUGIN_GLYPH[pl.name] ?? (meta.icon || FALLBACK_GLYPH)}</i><span>{meta.label}</span><em>v{pl.version}</em><span className="st-dot" aria-label="运行中" style={{ flex: 'none' }} />
-          </button>
-          {expanded && <div className="st-plugdetail">
-            <p>{PLUGIN_DESC[pl.name] ?? '该插件没有填写简介。'}</p>
-            <dl>
-              <div><dt>包名</dt><dd>{pl.name}</dd></div>
-              <div><dt>版本</dt><dd>v{pl.version}</dd></div>
-              <div><dt>状态</dt><dd>运行中</dd></div>
-            </dl>
-
-          </div>}
-        </div>
-      })}
-
     </div>
   </aside>
 }
