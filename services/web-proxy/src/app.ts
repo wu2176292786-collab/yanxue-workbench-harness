@@ -80,7 +80,7 @@ export interface WebProxyDeps {
 interface RequestContext {
   client: string;
   startedAt: number;
-  op: "search" | "fetch" | "messages" | "browse" | "map";
+  op: "search" | "fetch" | "messages" | "browse" | "map" | "rag";
   query?: string;
   url?: string;
   count?: number;
@@ -623,6 +623,33 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
     return 200;
   }
 
+  // 研学智库 RAG 检索：转发到用户自部署的 PageIndex 知识库。
+  // 上游地址固定由平台环境配置，实例不能控制目标主机——无 SSRF 面，无需 assertSafeFetchUrl。
+  async function handleRag(req: IncomingMessage, res: ServerResponse, ctx: RequestContext): Promise<number> {
+    const body = await readJsonObject(req, config.maxBodyBytes);
+    const query = asString(body.query)?.trim() ?? "";
+    if (query.length === 0) throw new ProxyError(400, "invalid_request", "缺少检索问题");
+    if (query.length > 2000) throw new ProxyError(400, "invalid_request", "检索问题过长");
+    ctx.query = query;
+    let upstream: Response;
+    try {
+      upstream = await fetchImpl(`${config.ragBase}/api/query`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch {
+      throw new ProxyError(502, "upstream_unreachable", "研学智库暂时连不上，请稍后再试");
+    }
+    const text = await upstream.text();
+    if (!upstream.ok) throw new ProxyError(502, "upstream_error", "研学智库返回错误", upstream.status);
+    ctx.bytes = Buffer.byteLength(text);
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(text);
+    return 200;
+  }
+
   async function handleFetch(req: IncomingMessage, res: ServerResponse, ctx: RequestContext): Promise<number> {
     const body = await readJsonObject(req, config.maxBodyBytes);
     const rawUrl = asString(body.url)?.trim() ?? "";
@@ -868,7 +895,9 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
               : pathname === "/v1/messages" && method === "POST"
                 ? "messages"
                 : pathname === "/v1/tools/map" && method === "POST"
-                  ? "map"
+                ? "map"
+                : pathname === "/v1/tools/rag" && method === "POST"
+                  ? "rag"
                   : null;
       if (route === null) {
         sendError(res, 404, "not_found", "接口不存在");
@@ -899,7 +928,9 @@ export function createWebProxy(config: WebProxyConfig, deps: WebProxyDeps = {}):
             : route === "browse"
               ? await handleBrowse(req, res, ctx)
               : route === "map"
-                ? await handleMap(req, res, ctx)
+              ? await handleMap(req, res, ctx)
+              : route === "rag"
+                ? await handleRag(req, res, ctx)
                 : await handleMessages(req, res, ctx);
       } catch (error) {
         if (error instanceof ProxyError) {

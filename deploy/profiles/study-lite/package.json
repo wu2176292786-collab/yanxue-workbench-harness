@@ -6,6 +6,7 @@
     "dsh-study-agui-bridge": "link:../../../plugins/study-agui-bridge",
     "dsh-study-execution-canvas": "link:../../../plugins/study-execution-canvas",
     "dsh-study-agent-guard": "link:../../../plugins/study-agent-guard",
+    "dsh-study-rag": "link:../../../plugins/study-rag",
     "dsh-study-manual": "link:../../../plugins/study-manual",
     "dsh-study-material-design": "link:../../../plugins/study-material-design",
     "dsh-study-radar": "link:../../../plugins/study-radar",
@@ -22,6 +23,7 @@
         "dsh-image-gen",
         "dsh-study-execution-canvas",
         "dsh-study-agent-guard",
+        "dsh-study-rag",
         "dsh-study-radar",
         "dsh-study-planning"
       ]

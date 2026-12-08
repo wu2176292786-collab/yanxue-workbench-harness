@@ -18,6 +18,7 @@ export interface WebProxyConfig {
   /** 平台统一令牌；空串表示拒绝所有业务请求（仅 /healthz 可用）。 */
   token: string;
   upstreamBase: string;
+  ragBase: string;
   /** 上游密钥；空串表示未配置，业务请求返回 503。 */
   upstreamKey: string;
   searchTimeoutMs: number;
@@ -94,6 +95,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: num(env, "YX_WEB_PROXY_PORT", 8099, 1, 65_535),
     token,
     upstreamBase,
+  ragBase: str(env, "YX_RAG_UPSTREAM_BASE", "https://rag.dntai.online").replace(/\/+$/, ""),
     upstreamKey: env.DEEPSEEK_API_KEY?.trim() ?? "",
     searchTimeoutMs: num(env, "YX_WEB_PROXY_SEARCH_TIMEOUT_MS", 15_000, 1_000, 120_000),
     fetchTimeoutMs: num(env, "YX_WEB_PROXY_FETCH_TIMEOUT_MS", 30_000, 1_000, 120_000),

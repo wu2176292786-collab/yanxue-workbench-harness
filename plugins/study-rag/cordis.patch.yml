@@ -1,0 +1,7 @@
+- insert:
+    - id: dsh-study-rag
+      name: dsh-study-rag
+      config:
+        # 平台 web 代理的 RAG 端点；实例内经静态 IP 网关面访问，令牌由实例 env 注入
+        proxyPath: /v1/tools/rag
+        timeoutMs: 95000
