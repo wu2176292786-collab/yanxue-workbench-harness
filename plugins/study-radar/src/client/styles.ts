@@ -73,6 +73,13 @@ export const RADAR_CSS = String.raw`
 .rd-btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .rd-btn.primary-ghost { background: var(--rd-glass-blue); border-color: rgba(143,180,232,.9); font-weight: 600; }
 .rd-fulltext { white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.8; background: rgba(248,250,253,.8); border: 1px solid rgba(214,222,234,.6); border-radius: 10px; padding: 14px 16px; max-height: 420px; overflow: auto; }
+.rd-fullhtml { font-size: 13.5px; line-height: 1.85; background: rgba(248,250,253,.8); border: 1px solid rgba(214,222,234,.6); border-radius: 10px; padding: 14px 16px; max-height: 520px; overflow: auto; word-break: break-word; }
+.rd-fullhtml p, .rd-fullhtml div { margin: 0 0 8px; }
+.rd-fullhtml h1, .rd-fullhtml h2, .rd-fullhtml h3, .rd-fullhtml h4, .rd-fullhtml h5, .rd-fullhtml h6 { margin: 12px 0 6px; font-size: 14px; font-weight: 700; }
+.rd-fullhtml ul, .rd-fullhtml ol { margin: 6px 0; padding-left: 22px; }
+.rd-fullhtml table { border-collapse: collapse; margin: 8px 0; font-size: 12.5px; background: #fff; }
+.rd-fullhtml th, .rd-fullhtml td { border: 1px solid #C9D3E0; padding: 5px 8px; vertical-align: top; text-align: left; }
+.rd-fullhtml th { background: #EAF0F8; font-weight: 600; }
 .rd-full h4 { margin: 14px 0 6px; font-size: 13.5px; }
 .rd-adopt-hint { border: 1px dashed rgba(143,180,232,.9); border-radius: 10px; padding: 12px 14px; }
 .rd-iconbtn { width: 32px; height: 32px; border-radius: 10px; border: 0; background: transparent; display: inline-grid; place-items: center; color: var(--rd-sub); }

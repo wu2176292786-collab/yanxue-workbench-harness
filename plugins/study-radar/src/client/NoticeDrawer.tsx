@@ -156,7 +156,40 @@ function FullContent({ full }: { full: AdoptedDetail }) {
       {d.sourceUrl && <><dt>原文链接</dt><dd><a href={d.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="rd-link">在剑鱼标讯查看 <ExternalLink size={13} /></a></dd></>}
     </dl>
     {d.projectScope && <><h4>项目范围</h4><p>{d.projectScope}</p></>}
-    {d.contentText && <><h4>公告全文</h4><pre className="rd-fulltext">{d.contentText}</pre></>}
+    {(d.contentHtml || d.contentText) && <><h4>公告全文</h4><NoticeBody html={d.contentHtml} text={d.contentText} /></>}
     <small className="rd-muted">联系方式由数据源脱敏，需到原文页面查看。完整内容为获取时刻的快照，公告后续变更以原公告为准。</small>
   </div>
+}
+
+
+const BODY_TAGS = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'DIV', 'BLOCKQUOTE', 'HR'])
+
+/**
+ * 浏览器这一侧再清洗一遍（后端已经清洗过，这里是第二道）：
+ * 用不会执行脚本的 DOMParser 解析，只重建白名单标签，属性只留单元格的 colspan/rowspan。
+ */
+function cleanNoticeHtml(html: string): string {
+  const parsed = new DOMParser().parseFromString(html, 'text/html')
+  const out = document.createElement('div')
+  const copy = (from: Node, to: HTMLElement) => {
+    for (const node of Array.from(from.childNodes)) {
+      if (node.nodeType === Node.TEXT_NODE) { to.appendChild(document.createTextNode(node.textContent ?? '')); continue }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue
+      const el = node as HTMLElement
+      if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED'].includes(el.tagName)) continue
+      if (!BODY_TAGS.has(el.tagName)) { copy(el, to); continue }
+      const next = document.createElement(el.tagName.toLowerCase())
+      for (const span of ['colspan', 'rowspan']) { const value = el.getAttribute(span); if (value && /^\d{1,2}$/.test(value)) next.setAttribute(span, value) }
+      copy(el, next)
+      to.appendChild(next)
+    }
+  }
+  copy(parsed.body, out)
+  return out.innerHTML
+}
+
+/** 公告全文：有排版版本就按原公告的段落、表格、加粗显示；没有（较早采用的）就按换行分段显示文字。 */
+function NoticeBody({ html, text }: { html?: string; text: string }) {
+  if (html && html.trim()) return <div className="rd-fullhtml" dangerouslySetInnerHTML={{ __html: cleanNoticeHtml(html) }} />
+  return <div className="rd-fullhtml">{text.split(/\n+/).map(line => line.trim()).filter(Boolean).map((line, i) => <p key={i}>{line}</p>)}</div>
 }

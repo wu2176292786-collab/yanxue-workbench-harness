@@ -152,6 +152,8 @@ export interface FullDetail {
   buyerType: string | null
   buyerAddress: string | null
   contentText: string
+  /** 保留原公告排版的版本（后端已清洗）；较早采用的公告没有。 */
+  contentHtml?: string
 }
 
 export interface AdoptedDetail extends NoticeDetail {

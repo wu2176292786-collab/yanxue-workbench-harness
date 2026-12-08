@@ -117,6 +117,39 @@ function parseTime(raw: string | undefined): string | null {
 }
 
 /** 公告正文的 HTML 转纯文本：<br/> 换行、去标签、解常见实体。 */
+const NOTICE_TAGS = new Set(["p", "br", "b", "strong", "i", "em", "u", "table", "thead", "tbody", "tr", "td", "th", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "div", "blockquote", "hr"]);
+
+/**
+ * 把公告正文的 HTML 清洗成可以安全展示的排版：
+ * 白名单之外的标签一律去掉（内容保留），script/style 连内容一起去掉，
+ * 所有属性都丢弃（只给单元格保留数字的 colspan/rowspan），文字全部转义。
+ * 输出里不可能出现事件处理器、链接、图片、样式或脚本。
+ */
+export function sanitizeNoticeHtml(html: string): string {
+  const source = html.replace(/<(script|style|iframe|object|embed)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
+  const text = (raw: string) => raw
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  let out = "";
+  let last = 0;
+  for (const match of source.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g)) {
+    out += text(source.slice(last, match.index));
+    last = match.index + match[0].length;
+    const tag = match[2]!.toLowerCase();
+    if (!NOTICE_TAGS.has(tag)) continue;
+    if (match[1]) { if (tag !== "br" && tag !== "hr") out += `</${tag}>`; continue; }
+    let attrs = "";
+    if (tag === "td" || tag === "th") {
+      for (const span of ["colspan", "rowspan"]) {
+        const value = new RegExp(`\\b${span}\\s*=\\s*["']?(\\d{1,2})`, "i").exec(match[3] ?? "")?.[1];
+        if (value) attrs += ` ${span}="${value}"`;
+      }
+    }
+    out += `<${tag}${attrs}>`;
+  }
+  return (out + text(source.slice(last))).trim();
+}
+
 export function htmlToText(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, "\n")
@@ -166,6 +199,7 @@ export function parseDetailResult(text: string): NoticeDetail {
     buyerType: field("单位类型") ?? null,
     buyerAddress: field("单位地址") ?? null,
     contentText,
+    contentHtml: contentStart >= 0 ? sanitizeNoticeHtml(text.slice(contentStart + "【公告内容】".length).replace(/# END #[\s\S]*$/, "").replace(/={5,}[\s\S]*$/, "")) : "",
   };
 }
 

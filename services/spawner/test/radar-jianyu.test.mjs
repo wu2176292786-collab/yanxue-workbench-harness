@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 const { RadarProviderHolder } = await import("../src/radar/provider-store.ts");
 const { callTool, parseRpcBody, classifyMessage, mcpCall } = await import("../src/radar/jianyu.ts");
-const { buildSearchArgs, provinceOf, parseSearchResult, parseDetailResult, htmlToText, JianyuProvider } = await import("../src/radar/jianyu-provider.ts");
+const { buildSearchArgs, provinceOf, parseSearchResult, parseDetailResult, htmlToText, sanitizeNoticeHtml, JianyuProvider } = await import("../src/radar/jianyu-provider.ts");
 
 const KEY = "jy_test_key_1234567890abcd"; // 测试夹具，不是凭据
 
@@ -249,5 +249,13 @@ describe("detail result parsing", () => {
 
   test("htmlToText unescapes entities and collapses whitespace", () => {
     assert.equal(htmlToText("a<br/>b&amp;c&nbsp;d"), "a\nb&c d");
+  });
+});
+
+describe("notice html sanitizing", () => {
+  test("keeps paragraphs, bold, lists and tables; drops scripts, attributes, links and images", () => {
+    const out = sanitizeNoticeHtml('<p onclick="x()">段 <b>粗</b> &amp; <a href="javascript:1">链</a></p><script>alert(1)</script><table border=1><tr><td colspan="2" style="x">头</td></tr><tr><td>A<img src=x onerror=1></td></tr></table>1 < 2<br/>完');
+    assert.equal(out, '<p>段 <b>粗</b> &amp; 链</p><table><tr><td colspan="2">头</td></tr><tr><td>A</td></tr></table>1 &lt; 2<br>完');
+    assert.equal(/script|onclick|onerror|javascript|href|style|<img|<a/i.test(out), false);
   });
 });

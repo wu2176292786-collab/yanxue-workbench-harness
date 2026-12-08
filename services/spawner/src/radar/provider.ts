@@ -56,6 +56,8 @@ export interface NoticeDetail {
   buyerAddress: string | null;
   /** 公告全文（HTML 已转纯文本）。 */
   contentText: string;
+  /** 公告全文的排版版本：只保留段落、换行、加粗、列表、表格等白名单标签，没有任何属性和脚本。旧缓存没有这个字段。 */
+  contentHtml?: string;
 }
 
 export interface TenderProvider {
