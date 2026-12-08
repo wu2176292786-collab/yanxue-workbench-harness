@@ -32,6 +32,12 @@
  *      它通过 window.__yxStudioSlots = { Left, Right } 注册两个组件；没注册时工作台和原来完全一样。
  *    - 生成仍然走插件自己的 submit()：模型、积分、画布落图、历史记录都是原有路径。
  *
+ * 6) 预览工具栏先紧凑、绝不重叠（2026-12-08）
+ *    - 上游固定 520px 才进入紧凑模式，但全标签工具栏实际约需 800px；在 Retina/窄侧栏
+ *      宽度下，右侧「新建生成」会压住中间的放大按钮。
+ *    - 这里把紧凑阈值提高到 820px，并让 compact 按钮真正只剩图标（fit 的文字是裸文本节点，
+ *      原来的 button>span 规则藏不掉）。grid 轨道允许收缩，极端窄宽时宁可裁剪也不互相压住。
+ *
  * 用法：node patch-image-gen.mjs <path/to/dsh-image-gen/lib/client.js>
  * 版本不匹配或锚点缺失时构建失败，禁止静默产出没有修复的镜像。
  */
@@ -50,6 +56,7 @@ const MARK_COLUMN = 'yx-canvas-column-pos-v1'
 const MARK_CAMERA = 'yx-canvas-camera-guard-v1'
 const MARK_PILL = 'yx-pill-label-v1'
 const MARK_MATERIALS = 'yx-material-studio-v1'
+const MARK_TOOLBAR = 'yx-canvas-toolbar-overlap-v1'
 
 const source = readFileSync(target, 'utf8')
 let patched = source
@@ -259,8 +266,49 @@ if (patched.includes(MARK_MATERIALS)) {
   applied.push('materials')
 }
 
+// ---- 6) Compact the preview toolbar before its controls overlap --------------------------
+if (patched.includes(MARK_TOOLBAR)) {
+  applied.push('toolbar: already present')
+} else {
+  const thresholdAnchor = 'const CANVAS_TOOLBAR_COMPACT_WIDTH = 520;'
+  uniqueIndex(patched, thresholdAnchor, 'toolbar:threshold')
+  patched = patched.replace(
+    thresholdAnchor,
+    '/* ' + MARK_TOOLBAR + ': full labels need about 800px; compact before overlap */ const CANVAS_TOOLBAR_COMPACT_WIDTH = 820;',
+  )
+
+  const gridCssAnchor = '.dsh-ig-canvas-toolbar{height:46px;flex:0 0 46px;display:grid;grid-template-columns:1fr auto 1fr;'
+  uniqueIndex(patched, gridCssAnchor, 'toolbar:gridCss')
+  patched = patched.replace(
+    gridCssAnchor,
+    '.dsh-ig-canvas-toolbar{height:46px;flex:0 0 46px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) minmax(0,1fr);',
+  )
+
+  const sideCssAnchor = '.dsh-ig-canvas-toolbar-left,.dsh-ig-canvas-toolbar-right{display:flex;align-items:center;gap:6px;min-width:0}'
+  uniqueIndex(patched, sideCssAnchor, 'toolbar:sideCss')
+  patched = patched.replace(
+    sideCssAnchor,
+    '.dsh-ig-canvas-toolbar-left,.dsh-ig-canvas-toolbar-right{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}',
+  )
+
+  const centerCssAnchor = '.dsh-ig-canvas-toolbar-center{display:flex;align-items:center;justify-self:center;gap:6px;min-width:0}'
+  uniqueIndex(patched, centerCssAnchor, 'toolbar:centerCss')
+  patched = patched.replace(
+    centerCssAnchor,
+    '.dsh-ig-canvas-toolbar-center{display:flex;align-items:center;justify-self:center;gap:6px;min-width:0;overflow:hidden}',
+  )
+
+  const compactCssAnchor = '.dsh-ig-canvas-toolbar.is-compact{padding:0 8px;gap:6px}'
+  uniqueIndex(patched, compactCssAnchor, 'toolbar:compactCss')
+  patched = patched.replace(
+    compactCssAnchor,
+    compactCssAnchor + '.dsh-ig-canvas-toolbar.is-compact button{font-size:0;width:30px;padding:0}',
+  )
+  applied.push('toolbar')
+}
+
 // ---- verify -------------------------------------------------------------------------------
-for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials']]) {
+for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar']]) {
   if (!patched.includes(mark)) {
     console.error(`[patch-image-gen] ${label} patch did not apply`)
     process.exit(1)
