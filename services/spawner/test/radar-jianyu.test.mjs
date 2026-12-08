@@ -161,6 +161,12 @@ describe("search result parsing", () => {
     assert.equal(a.sourceUrl, null);
     assert.equal(b.noticeType, "竞争性磋商");
     assert.equal(b.regionName, "新疆乌鲁木齐市");
+    // 市名含省名前缀时弃省段，不拼出「天津天津市」
+    const tj = parseSearchResult(SAMPLE.replace("山西 吕梁市 石楼县", "天津 天津市 滨海新区"), 1);
+    assert.equal(tj.items[0].regionName, "天津市滨海新区");
+    // 无前缀关系时保持原样拼接
+    const hn = parseSearchResult(SAMPLE.replace("山西 吕梁市 石楼县", "河南省 郑州市 金水区"), 1);
+    assert.equal(hn.items[0].regionName, "河南省郑州市金水区");
   });
 
   test("unmapped types stay null rather than guessing", () => {

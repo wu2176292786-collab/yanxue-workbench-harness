@@ -134,7 +134,13 @@ export const RADAR_CSS = String.raw`
 
 /* 表格（实色） */
 .rd-table-wrap { padding: 0 8px 8px; overflow-x: auto; }
-.rd-table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 860px; }
+.rd-table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 860px; table-layout: fixed; }
+.rd-table th:nth-child(1) { width: 27%; }
+.rd-table th:nth-child(2) { width: 17%; }
+.rd-table th:nth-child(3) { width: 9%; }
+.rd-table th:nth-child(4) { width: 11%; }
+.rd-table th:nth-child(5) { width: 24%; }
+.rd-table th:nth-child(6) { width: 12%; }
 .rd-table th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--rd-sub); padding: 10px 12px; background: #F7F8FB; border-bottom: 1px solid var(--rd-line-soft); white-space: nowrap; }
 .rd-table th:first-child { border-top-left-radius: 12px; }
 .rd-table th:last-child { border-top-right-radius: 12px; }
