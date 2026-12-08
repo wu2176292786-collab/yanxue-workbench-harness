@@ -7,7 +7,7 @@
 - 后端：`study-mock/server/src/context/`（新模块），挂到 `app.ts`；存储双驱动（JSONL / PG 迁移 `015_context_hub.sql`），照搬 `planning/store.ts` 的模式。
 - 前端：新插件 `plugins/study-context-hub`（Client：企业空间页面；Host：Agent 只读工具 + 技能）；`study-material-design` 改代理前缀/导航/项目空间入口卡片；`study-planning` 资源计调阶段接入企业库。
 - **租户**：作用域 `scope` 只由服务端决定：`tenantIdOf(req)` → 否则 `AUTH_REQUIRED=true` 时 `user:<req.user.id>`（未登录 401）→ 否则 `'local'`（本机单用户开发池）。请求体/查询里的任何 tenantId 一律忽略。跨作用域访问一律 **404**（和不存在同一响应）。
-- **Agent 只读**：请求头 `x-yx-actor: agent` 时，所有 `/api/context/*` 写操作返回 `403 user_only`。Agent 读到的供应商**不含电话、地址**（`contact.phone`/`contact.address` 置 null，`contactRedacted: true`）。界面（actor=user）可见完整联系方式。
+- **Agent 只读**：请求头 `x-yx-actor: agent` 时，所有 `/api/context/*` 写操作返回 `403 user_only`。唯一例外是 `POST /api/context/imports/:batchId/proposal`（只给导入批次提「表头行 + 列对应」建议，不碰企业库；导入仍由用户确认）。Agent 读到的供应商**不含电话、地址**（`contact.phone`/`contact.address` 置 null，`contactRedacted: true`）；Agent 读到的导入批次**不含原表和原始单元格**（`sheet` 去掉、`raw` 为空），只给脱敏的结构预览 `GET /imports/:batchId/sheet`（连续 4 位以上的数字、10 位以上的编号隐去，长文本只留开头 8 个字）。界面（actor=user）可见完整联系方式。
 - 金额：整数分（`amountMinor`），数量千分之一（与 planning 一致）；无价格 ≠ 0。
 - 写操作：实体写入带 `expectedRevision`（新建时省略），对不上 `409 revision_conflict`；导入提交按 `batchId` 幂等（只能提交一次，重复提交返回首次结果 `replayed: true`）。
 - 错误体统一 `{ error: code, message: 中文人话 }`（沿用 `HttpError`）。
@@ -110,7 +110,9 @@ interface SupplierQuote {
 - `GET /api/context/imports/template` → 标准模板 `.xlsx`（content-disposition 附件，文件名「供应商导入模板.xlsx」），一行 = 供应商 + 服务 + 价格。列（顺序即模板顺序）：
   `供应商名称* | 类别* | 所在地 | 合作状态 | 联系人 | 电话 | 地址 | 服务区域 | 服务名称 | 计价单位 | 学生价 | 教师价 | 团队价 | 淡旺季 | 接待上限 | 时长(分钟) | 适用学段 | 价格来源 | 询价日期 | 有效期至 | 优惠政策 | 付款方式 | 取消政策 | 资质 | 资质有效期 | 备注`
   模板第 2 行为说明/示例行（标注「示例，导入时会跳过」）。
-- `POST /api/context/imports`（multipart，字段 `file`，≤5MB，.xlsx/.csv；CSV 支持 UTF-8 与 GBK? —— V1 只支持 UTF-8/UTF-8 BOM，GBK 报人话错误）→ `ImportBatch`（status `previewed`）
+- `POST /api/context/imports`（multipart，字段 `file`，≤5MB，.xlsx/.csv；CSV 支持 UTF-8 与 GBK? —— V1 只支持 UTF-8/UTF-8 BOM，GBK 报人话错误）→ `ImportBatch`（status `previewed`）。第一行认不出「供应商名称」时**不拒绝**：`columns`/`mapping`/`rows` 为空，`sheet` 保留原表，等 Agent 或用户指定表头行；必填列（供应商名称、类别）没对应全时也保留 `sheet`。
+- `GET /api/context/imports/:batchId/sheet?from=1&rows=12` → `{ batchId, fileName, sheetName, columnCount, totalRows, rows: { rowNo, cells }[], stats: { letter, nonEmpty, maxLength, numeric }[], fields: { key, label, required }[], notice }`（已脱敏；`sheet` 不存在时 409 `import_analysis_closed`）
+- `POST /api/context/imports/:batchId/proposal` body `{ headerRow: number, mapping?: Record<列字母, 字段键|null>, notes?: string[] }` → 重算后的 `ImportBatch`。Agent 可调用。`mapping` 省略时按表头自动对应；给了就以它为准，没提到的列不导入；同一字段不能对应两列；表头行是空行 / 列字母或字段键不对 → 400 `invalid_context`；`sheet` 不存在 → 409；提交过 → 409。必填列都对应上后删除 `sheet`。
 - `PATCH /api/context/imports/:batchId` body `{ mapping?: Record<列名, 字段键|null>, rowDecisions?: Record<rowNo, 'create'|'update'|'skip'> }` → 重新校验后的 `ImportBatch`
 - `POST /api/context/imports/:batchId/commit` → `ImportBatch`（status `committed`，含 rowResults 最终结果）；重复提交 `replayed: true`
 - `GET /api/context/imports?limit=20` → 批次列表（不含 rows）；`GET /api/context/imports/:batchId` → 含 rows
@@ -127,6 +129,8 @@ interface ImportBatch {
   mapping: Record<string, string | null>   // 表头 → 字段键（见下），自动猜测，可改
   rows: ImportRow[]             // 最多 2000 行，超出 400
   summary: { total: number; valid: number; warnings: number; errors: number; duplicates: number; created: number; updated: number; skipped: number; failed: number }
+  sheet?: { rows: { rowNo: number; cells: string[]; formulas: number[] }[] }   // 原表；仅在表头没定 / 必填列没对应全时保留，Agent 视图里没有
+  proposal?: { headerRow: number; notes: string[]; proposedAt: number; by: 'agent' | 'user' }   // 最近一次生效的表头建议
   replayed?: boolean
 }
 interface ImportRow {
@@ -206,7 +210,7 @@ interface EnterpriseProfile {
 - `POST /api/projects/:id/planning/hub-refresh` `{ expectedRevision, itemId, idempotencyKey? }` → 用最新报价更新该成本项与快照；**user only**；locked（阶段已确认或价格来源 confirmed/contract/actual）时 409 `snapshot_locked`「这一项已确认，不会自动改价；如需改价请先重新打开资源计调阶段」。
 - planning 质量门（quality.ts）新增确定性检查：成本项快照已过期 → warning；企业库报价已有新版本 → warning。
 
-## 3. Agent 工具（`plugins/study-context-hub` Host，只读 + 一个经后端规则的写）
+## 3. Agent 工具（`plugins/study-context-hub` Host，只读 + 两个经后端规则的写）
 
 | 工具 | 调用 |
 |---|---|
@@ -220,6 +224,8 @@ interface EnterpriseProfile {
 | `study_get_enterprise_profile` {} | GET profile |
 | `study_planning_add_supplier_resource` {projectId, expectedRevision, serviceId, quoteId?, quantity} | POST planning/hub-select |
 | `study_check_dependencies` {projectId} | GET planning/hub-status |
+| `study_import_sheet` {batchId, fromRow?, rows?} | GET imports/:batchId/sheet（脱敏结构预览） |
+| `study_import_propose_mapping` {batchId, headerRow, mapping, notes?} | POST imports/:batchId/proposal（只提建议，导入由用户确认） |
 
 后端补一条：`GET /api/context/match?category=&region=&headcount=&ageGroup=&limit=` → `{ items: { supplier, service, quotes, fit: { capacity: 'ok'|'insufficient'|'unknown', region: 'ok'|'unknown'|'mismatch', ageGroup: 'ok'|'unknown'|'mismatch' } }[] }`。
 所有工具输出都附一句：「企业库登记的容量和报价不代表活动日期有档期，也不代表已询价/已预订。」工具不得编造供应商、价格、资质；查不到就如实说查不到。

@@ -219,4 +219,10 @@ export const CONTEXT_CSS = String.raw`
 @media (prefers-reduced-motion: reduce) {
   .cx-drawer, .cx-skeleton { animation: none; }
 }
+
+/* 导入：等 Agent 分析 / 自己指定表头行 / 原表前几行 */
+.cx-fix { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.cx-notes { margin: 6px 0 0; padding-left: 18px; }
+.cx-peek td { max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-peek td:first-child { max-width: none; color: var(--cx-sub); }
 `

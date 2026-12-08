@@ -7,7 +7,7 @@ import {
   AGE_GROUP_LABEL, BILLING_UNIT_LABEL, BUILTIN_CATEGORIES, SEASON_LABEL, SUPPLIER_STATUS_LABEL,
   parsePriceText, type AgeGroup, type Audience, type BillingUnit, type PriceState, type QuotePriceSource, type Season, type SupplierStatus,
 } from './model.ts';
-import { csvLine, excelSerialDate, type Sheet } from './xlsx.ts';
+import { csvLine, excelSerialDate, type Sheet, type SheetRow } from './xlsx.ts';
 
 export const TEMPLATE_COLUMNS = [
   '供应商名称*', '类别*', '所在地', '合作状态', '联系人', '电话', '地址', '服务区域', '服务名称', '计价单位', '学生价', '教师价', '团队价', '淡旺季',
@@ -115,6 +115,15 @@ export interface ImportRow {
   result?: { outcome: 'created' | 'updated' | 'skipped' | 'failed'; message?: string; supplierId?: string; serviceId?: string; quoteIds?: string[] };
 }
 export interface ImportSummary { total: number; valid: number; warnings: number; errors: number; duplicates: number; created: number; updated: number; skipped: number; failed: number }
+/** 表头定下来之后记下是谁、在什么时候定的，以及给用户的话。 */
+export interface ImportProposal {
+  /** 表头所在的行号（Excel 行号，从 1 开始）。 */
+  headerRow: number;
+  /** 给用户的话：哪些列没有导入、为什么。 */
+  notes: string[];
+  proposedAt: number;
+  by: 'agent' | 'user';
+}
 export interface ImportBatch {
   batchId: string;
   fileName: string;
@@ -128,17 +137,24 @@ export interface ImportBatch {
   mapping: Record<string, string | null>;
   rows: ImportRow[];
   summary: ImportSummary;
+  /** 系统没认出必填列时保留的原表，等 Agent 或用户指定表头行；必填列都对应上之后删除。 */
+  sheet?: { rows: SheetRow[] };
+  /** 最近一次生效的表头建议。 */
+  proposal?: ImportProposal;
   replayed?: boolean;
 }
 
 export const MAX_ROWS = 2000;
 export const EXAMPLE_MARK = '示例，导入时会跳过';
 
-/** 把表格变成导入行：第一行非空行是表头；空行和模板示例行跳过。 */
-export function sheetToRows(sheet: Sheet): { columns: string[]; rows: ImportRow[] } | { error: string } {
+/**
+ * 把表格变成导入行：表头是指定的那一行（不指定就是第一行非空行）；表头之前的行、之后的空行和模板示例行都跳过。
+ * 表头行里空的格子叫「第N列」，重名的加 (2)。
+ */
+export function sheetToRows(sheet: Sheet, headerRowNo?: number): { columns: string[]; rows: ImportRow[]; headerRow: number } | { error: string } {
   const nonEmpty = sheet.rows.filter((r) => r.cells.some((c) => c.trim() !== ''));
-  const header = nonEmpty[0];
-  if (!header) return { error: '表格是空的，没有找到表头' };
+  const header = headerRowNo === undefined ? nonEmpty[0] : nonEmpty.find((r) => r.rowNo === headerRowNo);
+  if (!header) return { error: headerRowNo === undefined ? '表格是空的，没有找到表头' : `第 ${headerRowNo} 行是空行，不能作为表头` };
   const columns: string[] = [];
   const seen = new Map<string, number>();
   header.cells.forEach((cell, i) => {
@@ -149,14 +165,94 @@ export function sheetToRows(sheet: Sheet): { columns: string[]; rows: ImportRow[
     columns.push(name);
   });
   const rows: ImportRow[] = [];
-  for (const r of nonEmpty.slice(1)) {
+  for (const r of nonEmpty) {
+    if (r.rowNo <= header.rowNo) continue;
     if (r.cells.some((c) => c.includes(EXAMPLE_MARK))) continue;
     const raw: Record<string, string> = {};
     columns.forEach((column, i) => { raw[column] = (r.cells[i] ?? '').trim(); });
     rows.push({ rowNo: r.rowNo, raw, formulaColumns: r.formulas.map((i) => columns[i]).filter((c): c is string => Boolean(c)), parsed: null, issues: [], duplicate: null, decision: 'create' });
   }
   if (rows.length > MAX_ROWS) return { error: `一次最多导入 ${MAX_ROWS} 行，这个文件有 ${rows.length} 行。请拆成几个文件分批导入` };
-  return { columns, rows };
+  return { columns, rows, headerRow: header.rowNo };
+}
+
+/** 列下标 → Excel 列字母（0 → A，25 → Z，26 → AA）。 */
+export function columnLetter(index: number): string {
+  return index < 26 ? String.fromCharCode(65 + index) : columnLetter(Math.floor(index / 26) - 1) + String.fromCharCode(65 + (index % 26));
+}
+/** Excel 列字母 → 列下标；不是 A–ZZ 的返回 -1。 */
+export function columnIndex(letter: string): number {
+  if (!/^[A-Z]{1,2}$/.test(letter)) return -1;
+  let n = 0;
+  for (const ch of letter) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/**
+ * 「表头在第几行、每一列导入哪个字段」的建议（Agent 或用户给的）→ 新的列、行和映射。
+ * mapping 的键是列字母，值是字段键或 null（不导入）；没给 mapping 时按表头自动对应。
+ * 不合规则返回一句人话，由调用方转成 400。
+ */
+export function proposeTable(
+  sheet: Sheet, headerRowNo: number, mapping: Record<string, string | null> | null,
+): { columns: string[]; rows: ImportRow[]; mapping: Record<string, string | null>; headerRow: number } | { error: string } {
+  const table = sheetToRows(sheet, headerRowNo);
+  if ('error' in table) return table;
+  const result: Record<string, string | null> = {};
+  if (mapping === null) {
+    Object.assign(result, guessMapping(table.columns));
+    return { ...table, mapping: result };
+  }
+  const used = new Map<string, string>();
+  for (const [letter, key] of Object.entries(mapping)) {
+    const column = table.columns[columnIndex(letter)];
+    if (column === undefined) return { error: `第 ${headerRowNo} 行只有 ${table.columns.length} 列，没有「${letter}」列` };
+    if (key !== null && !(FIELD_KEYS as readonly string[]).includes(key)) return { error: `没有「${key}」这个字段` };
+    if (key !== null && used.has(key)) return { error: `「${FIELD_LABEL[key as FieldKey]}」不能对应两列（${used.get(key)} 和 ${letter}）` };
+    if (key !== null) used.set(key, letter);
+    result[column] = key;
+  }
+  // 建议里没提到的列一律不导入——不替用户猜。
+  for (const column of table.columns) if (!(column in result)) result[column] = null;
+  return { ...table, mapping: result };
+}
+
+/** 必填列是不是都对应上了。 */
+export const mappingComplete = (mapping: Record<string, string | null>): boolean =>
+  Object.values(mapping).includes('supplierName') && Object.values(mapping).includes('category');
+
+/**
+ * 给 Agent 看的单元格：连续 4 位以上的数字、10 位以上的字母数字编号一律隐去，长文本只留开头 8 个字。
+ * 判断表头和列的含义够用，但电话、账号、税号、详细地址不会整段交给模型。
+ */
+export function maskCell(text: string): string {
+  const masked = text.replace(/\d{4,}/g, '…').replace(/[A-Za-z0-9]{10,}/g, '…');
+  return masked.length > 8 ? `${masked.slice(0, 8)}…` : masked;
+}
+
+/** 表格结构预览：前几行（已脱敏）+ 每一列的填充情况。供 Agent 判断表头行和列的含义。 */
+export function sheetPreview(sheet: Sheet, fromRow = 1, count = 12): {
+  columnCount: number;
+  totalRows: number;
+  rows: { rowNo: number; cells: string[] }[];
+  stats: { letter: string; nonEmpty: number; maxLength: number; numeric: number }[];
+} {
+  const nonEmpty = sheet.rows.filter((r) => r.cells.some((c) => c.trim() !== ''));
+  const columnCount = nonEmpty.reduce((n, r) => Math.max(n, r.cells.length), 0);
+  const rows = nonEmpty.filter((r) => r.rowNo >= fromRow).slice(0, count).map((r) => ({
+    rowNo: r.rowNo,
+    cells: Array.from({ length: columnCount }, (_, i) => maskCell((r.cells[i] ?? '').trim())),
+  }));
+  const stats = Array.from({ length: columnCount }, (_, i) => {
+    const values = nonEmpty.map((r) => (r.cells[i] ?? '').trim()).filter(Boolean);
+    return {
+      letter: columnLetter(i),
+      nonEmpty: values.length,
+      maxLength: values.reduce((n, v) => Math.max(n, v.length), 0),
+      numeric: values.filter((v) => /\d{4,}/.test(v)).length,
+    };
+  });
+  return { columnCount, totalRows: nonEmpty.length, rows, stats };
 }
 
 const lookup = <T extends string>(labels: Record<T, string>, extra: Record<string, T>, text: string): T | null => {

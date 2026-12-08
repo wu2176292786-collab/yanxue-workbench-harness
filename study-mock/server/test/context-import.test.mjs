@@ -54,11 +54,16 @@ describe('导入模板与表头识别', () => {
     assert.equal(batch.rows[0].parsed.billingUnit, 'per_person');
   });
 
-  test('没有供应商名称列时如实拒绝；旧 xls、GBK CSV 给出人话', async () => {
-    const { app } = fresh();
+  test('认不出必填列时不拒绝：保留原表等 Agent 或用户指定表头；旧 xls、GBK CSV 给出人话', async () => {
+    const { app, call } = fresh();
     const noName = await upload(app, '/api/context/imports', await file([['x']], ['随便']));
-    assert.equal(noName.statusCode, 400);
-    assert.match(noName.json().message, /供应商名称/);
+    assert.equal(noName.statusCode, 201, noName.body);
+    assert.deepEqual(noName.json().columns, []);
+    assert.deepEqual(noName.json().mapping, {});
+    assert.deepEqual(noName.json().rows, []);
+    assert.equal(noName.json().sheet.rows.length, 2, '原表留着，等指定表头行');
+    const listed = (await call('GET', '/api/context/imports')).json();
+    assert.equal(listed.items[0].sheet, undefined, '列表里不带原表');
     const xls = await upload(app, '/api/context/imports', { name: 'a.xls', data: Buffer.from('xx') });
     assert.equal(xls.statusCode, 400);
     assert.match(xls.json().message, /另存为 \.xlsx/);
@@ -67,6 +72,135 @@ describe('导入模板与表头识别', () => {
     assert.equal(res.statusCode, 400);
     assert.equal(res.json().error, 'invalid_import_file');
     assert.match(res.json().message, /UTF-8/);
+  });
+});
+
+describe('Agent 分析表格（表头行 + 列对应建议）', () => {
+  // 第一行是合并的标题，第二行空，第三行才是表头；里面有税号和银行账号。
+  const SHEET = [
+    ['合作单位及供应商收款信息汇总表'],
+    [],
+    ['单位名称', '统一社会信用代码', '类别', '联系人', '联系方式', '开户行', '银行账号', '地址', '备注'],
+    ['示例研学基地', '91120112MA06ABC123', '基地', '王经理', '13800000001', '某某银行天津分行', '12001628401052505986', '天津市津南区某某路 1 号', '长期合作'],
+    ['示例客运公司', '91120112MA06XYZ789', '交通', '李经理', '13900000002', '某某银行北京分行', '11001628401052505987', '北京市朝阳区某某路 2 号', ''],
+  ];
+  const uploadSheet = async (app) => (await upload(app, '/api/context/imports', { name: '分类版供应商仓库.xlsx', type: XLSX, data: await buildXlsx(SHEET) })).json();
+
+  test('Agent 看到的预览不含电话、账号、税号和完整地址；看不到原表和原始单元格', async () => {
+    const { app, call } = fresh();
+    const batch = await uploadSheet(app);
+    assert.deepEqual(batch.columns, []);
+    assert.ok(batch.sheet, '认不出表头时保留原表');
+    const seen = (await call('GET', `/api/context/imports/${batch.batchId}`, undefined, AGENT)).json();
+    assert.equal(seen.sheet, undefined, 'Agent 拿不到原表');
+    assert.deepEqual(seen.rows, []);
+
+    const preview = (await call('GET', `/api/context/imports/${batch.batchId}/sheet`, undefined, AGENT)).json();
+    assert.equal(preview.totalRows, 4);
+    assert.equal(preview.columnCount, 9);
+    assert.deepEqual(preview.rows.map((r) => r.rowNo), [1, 3, 4, 5]);
+    assert.equal(preview.rows[1].cells[0], '单位名称');
+    assert.equal(preview.rows[2].cells[0], '示例研学基地');
+    assert.equal(preview.rows[2].cells[3], '王经理');
+    const text = JSON.stringify(preview);
+    for (const secret of ['13800000001', '13900000002', '12001628401052505986', '11001628401052505987', '91120112', '某某路 1 号', '某某路 2 号']) {
+      assert.ok(!text.includes(secret), `预览里不应出现 ${secret}`);
+    }
+    assert.deepEqual(preview.stats.map((s) => s.letter), ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']);
+    assert.equal(preview.stats[4].numeric, 2, '联系方式列有 2 个数字编号');
+    assert.equal(preview.stats[6].numeric, 2, '银行账号列有 2 个数字编号');
+    assert.ok(preview.fields.some((f) => f.key === 'supplierName' && f.required));
+    const paged = (await call('GET', `/api/context/imports/${batch.batchId}/sheet?from=4&rows=1`, undefined, AGENT)).json();
+    assert.deepEqual(paged.rows.map((r) => r.rowNo), [4]);
+  });
+
+  test('Agent 提交建议后重算整批预览；导入仍只能由用户确认', async () => {
+    const { app, call } = fresh();
+    const batch = await uploadSheet(app);
+    const res = await call('POST', `/api/context/imports/${batch.batchId}/proposal`, {
+      headerRow: 3,
+      mapping: { A: 'supplierName', B: null, C: 'category', D: 'contactPerson', E: 'phone', F: null, G: null, H: 'address', I: 'note' },
+      notes: ['统一社会信用代码、开户行和银行账号没有导入', '  '],
+    }, AGENT);
+    assert.equal(res.statusCode, 200, res.body);
+    const done = res.json();
+    assert.equal(done.sheet, undefined, '必填列都对应上之后不再保留原表');
+    assert.deepEqual(done.proposal, { headerRow: 3, notes: ['统一社会信用代码、开户行和银行账号没有导入'], proposedAt: done.proposal.proposedAt, by: 'agent' });
+    assert.deepEqual(done.mapping, {
+      单位名称: 'supplierName', 统一社会信用代码: null, 类别: 'category', 联系人: 'contactPerson', 联系方式: 'phone', 开户行: null, 银行账号: null, 地址: 'address', 备注: 'note',
+    });
+    assert.equal(done.summary.total, 2);
+    assert.equal(done.summary.valid, 2);
+    assert.equal(done.rows[0].rowNo, 4);
+    assert.equal(done.rows[0].parsed.category, 'base');
+    assert.equal(done.rows[0].parsed.phone, '13800000001');
+    assert.equal(done.rows[0].parsed.address, '天津市津南区某某路 1 号');
+    assert.equal(done.rows[0].parsed.note, '长期合作');
+
+    assert.equal((await call('POST', `/api/context/imports/${batch.batchId}/commit`, undefined, AGENT)).statusCode, 403, 'Agent 不能替用户导入');
+    const committed = await call('POST', `/api/context/imports/${batch.batchId}/commit`);
+    assert.equal(committed.json().summary.created, 2);
+    const suppliers = (await call('GET', '/api/context/suppliers')).json();
+    assert.deepEqual(suppliers.items.map((s) => s.name).sort(), ['示例客运公司', '示例研学基地']);
+    assert.equal((await call('POST', `/api/context/imports/${batch.batchId}/proposal`, { headerRow: 3 }, AGENT)).statusCode, 409, '提交过的批次不能再改');
+  });
+
+  test('不合规的建议被拒绝并说明原因；没对应全必填列时可以再提', async () => {
+    const { app, call } = fresh();
+    const batch = await uploadSheet(app);
+    const propose = (body, headers = AGENT) => call('POST', `/api/context/imports/${batch.batchId}/proposal`, body, headers);
+    const blank = await propose({ headerRow: 2 });
+    assert.equal(blank.statusCode, 400);
+    assert.match(blank.json().message, /第 2 行是空行/);
+    assert.equal((await propose({ headerRow: 0 })).statusCode, 400);
+    assert.equal((await propose({ headerRow: 99 })).statusCode, 400);
+    assert.match((await propose({ headerRow: 3, mapping: { Z: 'supplierName' } })).json().message, /没有「Z」列/);
+    assert.match((await propose({ headerRow: 3, mapping: { A: 'bankAccount' } })).json().message, /没有「bankAccount」这个字段/);
+    assert.match((await propose({ headerRow: 3, mapping: { A: 'supplierName', C: 'supplierName' } })).json().message, /不能对应两列/);
+    assert.match((await propose({ headerRow: 3, mapping: { A: 'supplierName', 'a': 'category' } })).json().message, /不是列字母/);
+    assert.equal((await propose({ headerRow: 3, mapping: [] })).statusCode, 400);
+
+    const partial = await propose({ headerRow: 3, mapping: { A: 'supplierName' } });
+    assert.equal(partial.statusCode, 200, partial.body);
+    assert.equal(partial.json().summary.errors, 2, '没有类别，每行都报「类别不能为空」');
+    assert.ok(partial.json().sheet, '必填列没对应全，原表留着');
+    assert.equal(partial.json().proposal.by, 'agent');
+    const again = await propose({ headerRow: 3, mapping: { A: 'supplierName', C: 'category' } });
+    assert.equal(again.statusCode, 200, again.body);
+    assert.equal(again.json().summary.valid, 2);
+    assert.equal(again.json().sheet, undefined);
+    assert.equal((await propose({ headerRow: 3 })).statusCode, 409, '表头已确认，不需要再分析');
+  });
+
+  test('用户自己指定表头行（不给对应关系）时按表头自动对应；批次按作用域隔离', async () => {
+    const { app, call } = fresh();
+    const batch = await uploadSheet(app);
+    assert.equal((await call('POST', `/api/context/imports/${batch.batchId}/proposal`, { headerRow: 3 }, B)).statusCode, 404);
+    assert.equal((await call('GET', `/api/context/imports/${batch.batchId}/sheet`, undefined, B)).statusCode, 404);
+    const res = await call('POST', `/api/context/imports/${batch.batchId}/proposal`, { headerRow: 3 });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(res.json().mapping, {
+      单位名称: 'supplierName', 统一社会信用代码: null, 类别: 'category', 联系人: 'contactPerson', 联系方式: 'phone', 开户行: null, 银行账号: null, 地址: 'address', 备注: 'note',
+    });
+    assert.equal(res.json().proposal.by, 'user');
+    assert.equal(res.json().summary.valid, 2);
+    const listed = (await call('GET', '/api/context/imports')).json();
+    assert.equal(listed.items[0].proposal.by, 'user');
+  });
+
+  test('普通批次（表头已认出）不保留原表，不能再提表头建议；用户手动补全必填列后原表删除', async () => {
+    const { app, call } = fresh();
+    const normal = (await upload(app, '/api/context/imports', await file())).json();
+    assert.equal(normal.sheet, undefined);
+    assert.equal((await call('GET', `/api/context/imports/${normal.batchId}/sheet`)).statusCode, 409);
+    assert.equal((await call('POST', `/api/context/imports/${normal.batchId}/proposal`, { headerRow: 1 })).statusCode, 409);
+
+    const noCategory = (await upload(app, '/api/context/imports', await file([['阳光农场', '北京', '农耕课']], ['供应商名称', '所在地', '服务名称']))).json();
+    assert.ok(noCategory.sheet, '缺「类别」列也是没认全');
+    const fixed = await call('PATCH', `/api/context/imports/${noCategory.batchId}`, { mapping: { 所在地: 'category' } });
+    assert.equal(fixed.statusCode, 200, fixed.body);
+    assert.equal(fixed.json().sheet, undefined);
+    assert.equal(fixed.json().rows[0].parsed.category, 'custom:北京');
   });
 });
 
@@ -212,7 +346,7 @@ describe('提交', () => {
     assert.equal(agentUpload.json().error, 'user_only');
     assert.equal((await call('POST', `/api/context/imports/${batch.batchId}/commit`, undefined, AGENT)).statusCode, 403);
     const seen = (await call('GET', `/api/context/imports/${batch.batchId}`, undefined, AGENT)).json();
-    assert.equal(seen.rows[0].raw['电话'], '');
+    assert.deepEqual(seen.rows[0].raw, {}, 'Agent 看不到原始单元格');
     assert.equal(seen.rows[0].parsed.phone, null);
     assert.equal((await call('GET', `/api/context/imports/${batch.batchId}`, undefined, A)).json().rows[0].raw['电话'], '13800000001');
   });

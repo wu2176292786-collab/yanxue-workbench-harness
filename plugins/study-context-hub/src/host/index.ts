@@ -4,7 +4,8 @@
  * 资料都在研学数据后端 `/api/context/*`（供应商资源库、方案参考库、企业经营档案），界面和这里读的是同一份。
  * - 所有请求带 `x-yx-actor: agent`：后端据此拒绝 Agent 的写操作（403），并去掉供应商的电话和地址；
  *   这个头只是标记，不是凭据，凭据是 Spawner 注入的租户令牌。
- * - 唯一的写入是 study_planning_add_supplier_resource：由后端从企业库取权威值写进策划数据，模型不报价。
+ * - 写入只有两处，都不碰企业库本身：study_planning_add_supplier_resource（后端从企业库取权威值写进策划数据，模型不报价），
+ *   以及 study_import_propose_mapping（给导入批次提「表头行 + 列对应」建议，导入仍由用户确认）。
  * - 不调用模型、不调用任何付费或外部服务。
  */
 import { createHash } from 'node:crypto'
@@ -14,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
-  DISCLAIMER, addResourceText, dependenciesText, matchText, profileText, quotesText, redactDeep, referenceText, searchText,
+  DISCLAIMER, addResourceText, dependenciesText, importSheetText, matchText, profileText, proposalText, quotesText, redactDeep, referenceText, searchText,
   servicesText, supplierDetailText, supplierListText,
 } from './format.ts'
 
@@ -59,7 +60,7 @@ export class ContextCallError extends Error {
 
 const OUTPUT = { type: 'object', additionalProperties: true } as const
 const ID = (prefix: string, what: string) => ({ type: 'string', required: true, description: `${what}编号（${prefix} 开头），从前一步工具的返回里取，不要自己编。` }) as const
-const ID_RE: Record<string, RegExp> = { sp_: /^sp_[A-Za-z0-9_-]{1,60}$/, sv_: /^sv_[A-Za-z0-9_-]{1,60}$/, qt_: /^qt_[A-Za-z0-9_-]{1,60}$/, rd_: /^rd_[A-Za-z0-9_-]{1,60}$/, p_: /^p_[A-Za-z0-9]{1,40}$/ }
+const ID_RE: Record<string, RegExp> = { sp_: /^sp_[A-Za-z0-9_-]{1,60}$/, sv_: /^sv_[A-Za-z0-9_-]{1,60}$/, qt_: /^qt_[A-Za-z0-9_-]{1,60}$/, rd_: /^rd_[A-Za-z0-9_-]{1,60}$/, p_: /^p_[A-Za-z0-9]{1,40}$/, ib_: /^ib_[A-Za-z0-9_-]{1,60}$/ }
 
 function checkId(value: unknown, prefix: keyof typeof ID_RE, what: string): string {
   if (typeof value !== 'string' || !ID_RE[prefix].test(value)) throw new Error(`${what}编号不正确，应该是 ${prefix} 开头的编号（从前一步工具的返回里取）`)
@@ -269,12 +270,70 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
   })
 
+  tool({
+    name: 'study_import_sheet',
+    description: [
+      '读取用户刚上传、但系统没认出表头的供应商表格的结构预览：前几行（带 Excel 行号和列字母 A、B、C…）、每一列的填充情况，以及可以导入的字段清单。',
+      '只在用户明确要你帮忙分析导入表格时调用。预览里的数字、编号和长文本已隐去，只用来判断表头在第几行、每列是什么。',
+    ].join(''),
+    parameters: {
+      batchId: ID('ib_', '导入批次'),
+      fromRow: { type: 'integer', description: '从第几行开始看，默认从第 1 行' },
+      rows: { type: 'integer', description: '看几行，默认 12，最多 40' },
+    },
+    async execute(args: any, exec: any) {
+      const id = checkId(args.batchId, 'ib_', '导入批次')
+      return orNotFound(async () => {
+        const res = await call('GET', `/api/context/imports/${id}/sheet${query({ from: args.fromRow, rows: args.rows })}`, undefined, exec.signal)
+        return { ...res, text: importSheetText(res) }
+      }, `找不到编号为 ${id} 的导入批次（可能已被删除）。请让用户在导入窗口里重新上传表格。`)
+    },
+  })
+
+  tool({
+    name: 'study_import_propose_mapping',
+    description: [
+      '把你对供应商表格的分析填回导入窗口：表头在第几行、每一列导入哪个字段（或不导入）。',
+      '先调用 study_import_sheet 看预览。每一列都要给出结论，拿不准的列写 null（不导入），不要猜；银行账号、税号这类不该进供应商库的列写 null 并在 notes 里说明。',
+      '这只是建议：填回后由用户在导入窗口里核对并点「确认导入」，你不能替用户导入。',
+    ].join(''),
+    parameters: {
+      batchId: ID('ib_', '导入批次'),
+      headerRow: { type: 'integer', required: true, description: '表头所在的行号（Excel 左侧的行号，从 1 开始）' },
+      mapping: { type: 'object', required: true, additionalProperties: true, description: '列字母 → 字段键，例如 { "A": "supplierName", "C": "category", "B": null }。字段键只能取自 study_import_sheet 返回的字段清单；不导入写 null。' },
+      notes: { type: 'array', items: { type: 'string' }, description: '给用户的话：哪些列没有导入、为什么（最多 8 条，每条 200 字以内）' },
+    },
+    async execute(args: any, exec: any) {
+      const id = checkId(args.batchId, 'ib_', '导入批次')
+      if (!Number.isInteger(args.headerRow) || args.headerRow < 1) throw new Error('headerRow 需要是表头所在的行号（从 1 开始的整数）')
+      const raw = args.mapping
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('mapping 需要是「列字母 → 字段键」的对象，例如 { "A": "supplierName", "B": null }')
+      const mapping: Record<string, string | null> = {}
+      for (const [column, field] of Object.entries(raw)) {
+        if (field === null || field === undefined || field === '' || field === 'null') mapping[column] = null
+        else if (typeof field === 'string') mapping[column] = field.trim()
+        else throw new Error(`「${column}」列的字段需要是字段键（字符串）或不导入（null）`)
+      }
+      const notes = Array.isArray(args.notes) ? args.notes.filter((n: unknown) => typeof n === 'string') : []
+      const body = { headerRow: args.headerRow, mapping, notes }
+      try {
+        const res = await call('POST', `/api/context/imports/${id}/proposal`, body, exec.signal)
+        return { batchId: id, mapping: res.mapping, summary: res.summary, proposal: res.proposal, text: proposalText(res) }
+      } catch (error) {
+        if (error instanceof ContextCallError && error.status === 400) throw new Error(`${error.message}。请按这句话修正后重新提交；不要原样重试。`)
+        if (error instanceof ContextCallError && error.status === 404) return { batchId: id, found: false, text: `找不到编号为 ${id} 的导入批次（可能已被删除）。请让用户在导入窗口里重新上传表格。` }
+        if (error instanceof ContextCallError && error.status === 409) return { batchId: id, alreadyApplied: true, text: `${error.message}。不需要再提交；请让用户回到导入窗口查看。` }
+        throw error
+      }
+    },
+  })
+
   // 构建后入口在 lib/，源码直接运行（测试）时在 src/host/：两种位置都找一下。
   const skillFile = [join(pluginRoot, 'skills'), join(pluginRoot, '..', 'skills')].map(dir => join(dir, 'yanxue-context-hub', 'SKILL.md')).find(file => existsSync(file))
   if (!skillFile) throw new Error('dsh-study-context-hub: 找不到技能文件 skills/yanxue-context-hub/SKILL.md')
   ctx.effect(() => (ctx as any).skills.register({
     name: 'yanxue-context-hub',
-    description: '企业空间（企业自有资料）的用法：什么时候查企业经营档案、供应商资源库、方案参考库；先查后用，不编造价格和资质；引用参考方案写出处；报价只能经 study_planning_add_supplier_resource 进入预算；利润目标不能压过安全。用户提到供应商、基地、报价、询价、往期方案、企业资质、企业规范、利润时加载。',
+    description: '企业空间（企业自有资料）的用法：什么时候查企业经营档案、供应商资源库、方案参考库；先查后用，不编造价格和资质；引用参考方案写出处；报价只能经 study_planning_add_supplier_resource 进入预算；帮用户分析要导入的供应商表格时只提建议、导入由用户确认；利润目标不能压过安全。用户提到供应商、基地、报价、询价、往期方案、企业资质、企业规范、利润、导入表格时加载。',
     content: readFileSync(skillFile, 'utf8'),
     source: 'runtime',
   }))

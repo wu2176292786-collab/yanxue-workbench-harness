@@ -1,20 +1,23 @@
 /**
  * 供应商表格导入：下载模板 → 上传 xlsx/csv → 字段对应（可改）→ 预览（错误/提醒/重复高亮，逐行决定新增/更新/跳过，重复默认跳过）
  * → 确认导入 → 结果与失败明细（可下载失败行）。以及导入记录列表。
+ * 系统认不出表头时不拒绝：可以让 Agent 分析（只提建议），也可以自己指定表头行。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Download, FileSpreadsheet, History, Upload } from 'lucide-react'
+import { CheckCircle2, Download, FileSpreadsheet, History, Sparkles, Upload } from 'lucide-react'
 import { ctxApi, type ImportBatch, type ImportRow } from './api.ts'
+import { ASK_RESULT_TEXT, type AskAgent, type AskResult } from './ask.ts'
 import {
-  DECISION, DUPLICATE_KIND, IMPORT_FIELDS, OUTCOME, decisionOptions, effectiveDecision, fileSize, fmtDateTime, importFieldLabel, missingRequiredMapping, rowPricesText,
+  DECISION, DUPLICATE_KIND, IMPORT_FIELDS, OUTCOME, columnLetter, decisionOptions, effectiveDecision, fileSize, fmtDateTime, importAnalysisPrompt, importFieldLabel,
+  missingRequiredMapping, rememberPendingImport, rowPricesText,
 } from './format.ts'
-import { Empty, ErrorBox, Modal, Skeleton, Tag, useLoad } from './parts.tsx'
+import { Empty, ErrorBox, Modal, Skeleton, Tag, useLoad, useToast } from './parts.tsx'
 
 type Decision = 'create' | 'update' | 'skip'
 type RowFilter = 'all' | 'error' | 'warning' | 'duplicate'
 const MAX_BYTES = 5 * 1024 * 1024
 
-export function ImportWizard({ batchId, onClose, onCommitted }: { batchId: string | null; onClose: () => void; onCommitted: () => void }) {
+export function ImportWizard({ batchId, onClose, onCommitted, askAgent }: { batchId: string | null; onClose: () => void; onCommitted: () => void; askAgent?: AskAgent }) {
   const [batch, setBatch] = useState<ImportBatch | null>(null)
   const [loadingBatch, setLoadingBatch] = useState(batchId !== null)
   const [error, setError] = useState<unknown>(null)
@@ -33,7 +36,7 @@ export function ImportWizard({ batchId, onClose, onCommitted }: { batchId: strin
     </div>
     {loadingBatch ? <Skeleton rows={6} />
       : step === 1 ? <UploadStep onUploaded={setBatch} initialError={error} />
-      : step === 2 ? <PreviewStep batch={batch!} onBatch={setBatch} onCommitted={b => { setBatch(b); onCommitted() }} />
+      : step === 2 ? <PreviewStep batch={batch!} onBatch={setBatch} onCommitted={b => { setBatch(b); onCommitted() }} askAgent={askAgent} />
       : <ResultStep batch={batch!} onAgain={() => setBatch(null)} onClose={onClose} />}
   </Modal>
 }
@@ -56,6 +59,7 @@ function UploadStep({ onUploaded, initialError }: { onUploaded: (b: ImportBatch)
     <div className="cx-alert info"><FileSpreadsheet size={16} /><div className="cx-alert-body">
       建议先<b>下载导入模板</b>，按模板填写：带 * 的列必填；学生价、教师价、团队价写数字（元），明确免费写「免费」，还没问价写「待询价」，不知道就留空。
       模板第 2 行是示例，导入时会自动跳过。表格里的公式只读取保存的结果，超链接和宏会被忽略。
+      <br />已有的表格也能直接上传：表头不在第 1 行、列名不常见都没关系，上传后可以让 Agent 分析，或自己指定表头在哪一行。
     </div><a className="cx-btn small" href={ctxApi.templateUrl} download="供应商导入模板.xlsx"><Download size={13} />下载导入模板</a></div>
     <div className={`cx-drop${over ? ' over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
       onDrop={e => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files?.[0]) }}>
@@ -70,13 +74,21 @@ function UploadStep({ onUploaded, initialError }: { onUploaded: (b: ImportBatch)
   </div>
 }
 
-function PreviewStep({ batch, onBatch, onCommitted }: { batch: ImportBatch; onBatch: (b: ImportBatch) => void; onCommitted: (b: ImportBatch) => void }) {
+function PreviewStep({ batch, onBatch, onCommitted, askAgent }: { batch: ImportBatch; onBatch: (b: ImportBatch) => void; onCommitted: (b: ImportBatch) => void; askAgent?: AskAgent }) {
   const [mapping, setMapping] = useState<Record<string, string | null>>(batch.mapping)
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
   const [filter, setFilter] = useState<RowFilter>('all')
-  const [busy, setBusy] = useState<'' | 'mapping' | 'commit'>('')
+  const [busy, setBusy] = useState<'' | 'mapping' | 'commit' | 'header'>('')
   const [error, setError] = useState<unknown>(null)
+  const [headerRow, setHeaderRow] = useState('')
+  const [asked, setAsked] = useState<'' | 'sending' | AskResult>('')
+  const [toast, showToast] = useToast()
   const rows = batch.rows ?? []
+  /** 原表还在：表头还没定，或必填列没对应全。 */
+  const pending = batch.sheet !== undefined
+  const noHeader = batch.columns.length === 0
+  const proposal = batch.proposal
+  const proposalAt = proposal?.proposedAt
   const mappingDirty = JSON.stringify(mapping) !== JSON.stringify(batch.mapping)
   const missing = missingRequiredMapping(mapping)
   const decisionOf = (r: ImportRow): Decision => effectiveDecision(r, decisions[String(r.rowNo)] ?? r.decision)
@@ -88,6 +100,32 @@ function PreviewStep({ batch, onBatch, onCommitted }: { batch: ImportBatch; onBa
   const shown = rows.filter(r => filter === 'all' ? true : filter === 'duplicate' ? r.duplicate : r.issues.some(i => i.level === filter))
   const plan = rows.reduce((acc, r) => { acc[decisionOf(r)]++; return acc }, { create: 0, update: 0, skip: 0 } as Record<Decision, number>)
 
+  // Agent 把建议填回来之后自动刷新：窗口开着时每 4 秒看一次；窗口关过再打开会直接读到最新结果。
+  useEffect(() => {
+    if (!pending) return
+    let alive = true
+    const timer = setInterval(() => {
+      ctxApi.importBatch(batch.batchId).then(next => {
+        if (!alive || next.proposal?.proposedAt === proposalAt) return
+        setMapping(next.mapping); setDecisions({}); setAsked(''); onBatch(next)
+        showToast(next.proposal?.by === 'agent' ? 'Agent 的建议已填好，请核对' : '表头已重新识别')
+      }).catch(() => { /* 轮询失败不打扰用户 */ })
+    }, 4000)
+    return () => { alive = false; clearInterval(timer) }
+  }, [batch.batchId, pending, proposalAt, onBatch, showToast])
+
+  const ask = async () => {
+    if (!askAgent) return
+    setAsked('sending')
+    rememberPendingImport(window.sessionStorage, batch.batchId)
+    try { setAsked(await askAgent(importAnalysisPrompt(batch))) } catch { setAsked('failed') }
+  }
+  const applyHeaderRow = async () => {
+    const n = Number(headerRow)
+    if (!Number.isInteger(n) || n < 1) { setError(new Error('请填写表头所在的行号（表格左侧的行号，从 1 开始）')); return }
+    setBusy('header'); setError(null)
+    try { const next = await ctxApi.proposeImport(batch.batchId, { headerRow: n }); setMapping(next.mapping); setDecisions({}); onBatch(next) } catch (e) { setError(e) } finally { setBusy('') }
+  }
   const applyMapping = async () => {
     setBusy('mapping'); setError(null)
     try { const next = await ctxApi.patchImport(batch.batchId, { mapping }); setDecisions({}); onBatch(next); setMapping(next.mapping) } catch (e) { setError(e) } finally { setBusy('') }
@@ -107,6 +145,31 @@ function PreviewStep({ batch, onBatch, onCommitted }: { batch: ImportBatch; onBa
   })
 
   return <div className="cx-form">
+    {proposal && <div className={`cx-alert ${proposal.by === 'agent' ? 'info' : 'ok'}`}><Sparkles size={16} /><div className="cx-alert-body">
+      <b>{proposal.by === 'agent' ? 'Agent 的建议' : '你指定的表头'}</b>：表头在第 {proposal.headerRow} 行。{proposal.by === 'agent' ? '请核对下面的对应关系和每一行，确认无误后再点「确认导入」。' : ''}
+      {proposal.notes.length > 0 && <ul className="cx-notes">{proposal.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+    </div></div>}
+    {pending && <div className="cx-alert warn"><FileSpreadsheet size={16} /><div className="cx-alert-body">
+      {noHeader
+        ? <><b>系统没能认出这份表格的表头。</b>可能是第一行是标题，或者列名不常见。可以让 Agent 分析，也可以自己指定表头在哪一行。</>
+        : <><b>系统没认出「{missing.join('、')}」这一列。</b>可以自己在下面选对应的列，也可以让 Agent 帮忙看。</>}
+      <div className="cx-fix">
+        {askAgent
+          ? <button type="button" className="cx-btn primary small" disabled={asked === 'sending'} onClick={() => void ask()}>{asked === 'sending' ? '正在交给 Agent…' : '让 Agent 分析这份表格'}</button>
+          : <span className="cx-sub">这里打不开对话，请到对话里说「帮我分析导入批次 {batch.batchId}」</span>}
+        <span className="cx-sub">Agent 只提建议，导入仍由你确认。也可以自己到对话里说「帮我分析导入批次 {batch.batchId}」</span>
+      </div>
+      {asked && asked !== 'sending' && <div className="cx-note">{ASK_RESULT_TEXT[asked]}</div>}
+      <div className="cx-fix">
+        <span>表头不在第 1 行？自己指定：表头在第</span>
+        <input className="cx-input sm" style={{ width: 72 }} type="number" min={1} inputMode="numeric" value={headerRow} onChange={e => setHeaderRow(e.target.value)} aria-label="表头所在的行号" />
+        <span>行</span>
+        <button type="button" className="cx-btn small" disabled={busy !== '' || headerRow.trim() === ''} onClick={() => void applyHeaderRow()}>{busy === 'header' ? '重新识别中…' : '按这一行重新识别'}</button>
+      </div>
+    </div></div>}
+    {pending && <SheetPeek rows={batch.sheet!.rows} />}
+
+    {!noHeader && <>
     <div className="cx-section">
       <div className="cx-section-head"><h3>表头对应</h3><span className="cx-sub">系统已按表头自动对应，可以修改；不需要的列选「不导入」</span></div>
       <div className="cx-mapping">{batch.columns.map(col => <label key={col}>
@@ -162,13 +225,34 @@ function PreviewStep({ batch, onBatch, onCommitted }: { batch: ImportBatch; onBa
           })}</tbody>
         </table>
       </div>}
+    </>}
 
     <ErrorBox error={error} />
     <div className="cx-pane-foot" style={{ margin: '0 -20px -20px' }}>
-      <span className="cx-sub">将新增 {plan.create} 行、更新 {plan.update} 行、跳过 {plan.skip} 行。更新只会给报价追加新版本，不会改写原有价格。</span>
+      <span className="cx-sub">{noHeader ? '表头确认之后才能预览和导入。' : `将新增 ${plan.create} 行、更新 ${plan.update} 行、跳过 ${plan.skip} 行。更新只会给报价追加新版本，不会改写原有价格。`}</span>
       <span className="cx-spacer" />
       <button type="button" className="cx-btn primary" disabled={busy !== '' || mappingDirty || missing.length > 0 || plan.create + plan.update === 0} onClick={commit}>
         {busy === 'commit' ? '正在导入…' : '确认导入'}</button>
+    </div>
+    {toast}
+  </div>
+}
+
+/** 原表前几行（只读）：让用户自己看出表头在哪一行。左边的数字是 Excel 行号，表头是 A、B、C… 列。 */
+function SheetPeek({ rows }: { rows: { rowNo: number; cells: string[] }[] }) {
+  const shown = rows.filter(r => r.cells.some(c => c.trim() !== '')).slice(0, 8)
+  const width = Math.min(shown.reduce((n, r) => Math.max(n, r.cells.length), 0), 12)
+  if (shown.length === 0) return null
+  return <div className="cx-section">
+    <div className="cx-section-head"><h3>表格前几行</h3><span className="cx-sub">有列名的那一行就是表头；完整内容可以横向滚动查看</span></div>
+    <div className="cx-table-wrap cx-peek" style={{ padding: 0, overflowX: 'auto' }}>
+      <table className="cx-table compact">
+        <thead><tr><th>行号</th>{Array.from({ length: width }, (_, i) => <th key={i}>{columnLetter(i)}</th>)}</tr></thead>
+        <tbody>{shown.map(r => <tr key={r.rowNo}>
+          <td>第 {r.rowNo} 行</td>
+          {Array.from({ length: width }, (_, i) => <td key={i} title={r.cells[i] ?? ''}>{r.cells[i] ?? ''}</td>)}
+        </tr>)}</tbody>
+      </table>
     </div>
   </div>
 }
@@ -225,7 +309,7 @@ export function ImportHistory({ onClose, onOpen, onNew }: { onClose: () => void;
           <td><div className="cx-name">{b.fileName}</div><div className="cx-sub">{fileSize(b.fileSize)}</div></td>
           <td>{fmtDateTime(b.createdAt)}</td>
           <td><Tag tone={b.status === 'committed' ? 'green' : b.status === 'failed' ? 'red' : 'orange'}>{BATCH_STATUS[b.status] ?? b.status}</Tag></td>
-          <td className="cx-sub">{b.status === 'committed' ? `新增 ${b.summary.created} · 更新 ${b.summary.updated} · 跳过 ${b.summary.skipped} · 失败 ${b.summary.failed}` : `共 ${b.summary.total} 行，${b.summary.errors} 行有错误`}</td>
+          <td className="cx-sub">{b.status === 'committed' ? `新增 ${b.summary.created} · 更新 ${b.summary.updated} · 跳过 ${b.summary.skipped} · 失败 ${b.summary.failed}` : b.sheet ? '还没认出表头，等 Agent 分析或自己指定' : `共 ${b.summary.total} 行，${b.summary.errors} 行有错误`}</td>
           <td><button type="button" className="cx-link">{b.status === 'previewed' ? '继续导入' : '查看结果'}</button></td>
         </tr>)}</tbody>
       </table>}

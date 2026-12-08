@@ -249,3 +249,42 @@ export function impactDeltaText(p: any): string {
   if (p?.deltaMinor === null || p?.deltaMinor === undefined) return '差额无法计算（有一边没有价格）'
   return `单价差 ${signedYuan(p.deltaMinor)}，合计差 ${signedYuan(p.deltaTotalMinor) ?? '无法计算'}`
 }
+
+/** 导入表格的结构预览 → 给模型看的文字：列字母 + 前几行（已脱敏）+ 每列填充情况 + 可选字段。 */
+export function importSheetText(res: any): string {
+  const rows: { rowNo: number; cells: string[] }[] = Array.isArray(res?.rows) ? res.rows : []
+  const stats: { letter: string; nonEmpty: number; maxLength: number; numeric: number }[] = Array.isArray(res?.stats) ? res.stats : []
+  const letters = stats.map((s) => s.letter)
+  const lines: string[] = [
+    `文件「${v(res?.fileName)}」${res?.sheetName ? `，工作表「${res.sheetName}」` : ''}：共 ${v(res?.totalRows)} 行非空，${v(res?.columnCount)} 列${letters.length ? `（${letters[0]}–${letters[letters.length - 1]}）` : ''}。`,
+    '下面是其中几行，第一列是 Excel 行号；数字、编号已隐去，长文本只留开头：',
+  ]
+  const head = `行号 | ${letters.join(' | ')}`
+  lines.push(head, '-'.repeat(head.length))
+  if (rows.length === 0) lines.push('（这个范围内没有非空行）')
+  for (const row of rows) lines.push(`${row.rowNo} | ${row.cells.map((c) => c || '（空）').join(' | ')}`)
+  lines.push('', '每一列的填充情况（统计的是整张表，不只是上面几行）：')
+  for (const s of stats) lines.push(`${s.letter}：${s.nonEmpty} 格有内容，最长 ${s.maxLength} 字${s.numeric ? `，其中 ${s.numeric} 格是数字或编号` : ''}`)
+  const fields = (Array.isArray(res?.fields) ? res.fields : []).map((f: any) => `${f.key}（${f.label}${f.required ? '，必填' : ''}）`).join('、')
+  lines.push('', `可以导入的字段：${fields}。`)
+  if (res?.notice) lines.push(res.notice)
+  lines.push('请判断表头在第几行、每一列对应哪个字段，然后用 study_import_propose_mapping 填回导入窗口。拿不准的列写 null（不导入），不要猜。')
+  return lines.join('\n')
+}
+
+/** 表头建议生效后的结果 → 给模型看的话。 */
+export function proposalText(res: any): string {
+  const s = res?.summary ?? {}
+  const entries = Object.entries(res?.mapping ?? {}) as [string, string | null][]
+  const mapped = entries.filter(([, key]) => key).map(([column, key]) => `「${column}」→ ${key}`)
+  const unmapped = entries.filter(([, key]) => !key).map(([column]) => `「${column}」`)
+  const missing = ['supplierName', 'category'].filter((key) => !entries.some(([, k]) => k === key)).map((key) => (key === 'supplierName' ? '供应商名称' : '类别'))
+  const lines = [
+    `建议已填回导入窗口：表头在第 ${v(res?.proposal?.headerRow)} 行，共 ${v(s.total)} 行数据，${v(s.valid)} 行可导入，${v(s.errors)} 行有错误，${v(s.warnings)} 行有提醒，${v(s.duplicates)} 行与库里已有资料重复。`,
+    `已对应：${mapped.join('、') || '无'}。`,
+  ]
+  if (unmapped.length) lines.push(`不导入：${unmapped.join('、')}。`)
+  if (missing.length) lines.push(`还缺必填的「${missing.join('、')}」没有对应到任何列：表格里确实没有能当它的列就如实告诉用户，不要硬凑；用户也可以在导入窗口里自己选。`)
+  lines.push('这只是建议，导入窗口里的对应关系和每一行都要由用户核对。请让用户回到「企业空间 → 供应商资源库 → 导入表格」查看，确认无误后由用户点「确认导入」；你不能替用户导入。')
+  return lines.join('\n')
+}

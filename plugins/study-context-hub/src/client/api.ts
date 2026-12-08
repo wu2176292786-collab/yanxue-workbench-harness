@@ -122,6 +122,10 @@ export interface ImportBatch {
   createdAt: number; committedAt: number | null
   columns: string[]; mapping: Record<string, string | null>; rows?: ImportRow[]
   summary: { total: number; valid: number; warnings: number; errors: number; duplicates: number; created: number; updated: number; skipped: number; failed: number }
+  /** 原表还在：表头还没定，或必填列没对应全。可以让 Agent 分析，也可以自己指定表头行。 */
+  sheet?: { rows: { rowNo: number; cells: string[]; formulas?: number[] }[] }
+  /** 最近一次生效的表头建议（Agent 或用户给的）。 */
+  proposal?: { headerRow: number; notes: string[]; proposedAt: number; by: 'agent' | 'user' }
   replayed?: boolean
 }
 
@@ -184,6 +188,8 @@ export const ctxApi = {
   templateUrl: `${BASE}/imports/template`,
   uploadImport: (file: File) => { const form = new FormData(); form.append('file', file); return request<ImportBatch>('POST', 'imports', form) },
   patchImport: (batchId: string, body: { mapping?: Record<string, string | null>; rowDecisions?: Record<string, 'create' | 'update' | 'skip'> }) => request<ImportBatch>('PATCH', `imports/${id(batchId)}`, body),
+  /** 指定表头行（可不带对应关系，由系统按表头自动对应）。 */
+  proposeImport: (batchId: string, body: { headerRow: number; mapping?: Record<string, string | null>; notes?: string[] }) => request<ImportBatch>('POST', `imports/${id(batchId)}/proposal`, body),
   commitImport: (batchId: string) => request<ImportBatch>('POST', `imports/${id(batchId)}/commit`, {}),
   imports: async () => batchList(await request<unknown>('GET', 'imports?limit=20')),
   importBatch: (batchId: string) => request<ImportBatch>('GET', `imports/${id(batchId)}`),

@@ -5,6 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { BookOpenText, Building2, Truck } from 'lucide-react'
 import { ctxApi, type Overview } from './api.ts'
+import type { AskAgent } from './ask.ts'
 import { ACTION_STORAGE_KEY, TAB_STORAGE_KEY, takeEntry, type EntryAction, type TabKey } from './format.ts'
 import { useLoad } from './parts.tsx'
 import { SuppliersTab } from './SuppliersTab.tsx'
@@ -15,7 +16,7 @@ function readEntry(): { tab: TabKey; action: EntryAction | null } {
   try { return takeEntry(window.sessionStorage) } catch { return { tab: 'suppliers', action: null } }
 }
 
-export function ContextPage() {
+export function ContextPage({ askAgent }: { askAgent?: AskAgent } = {}) {
   const [entry] = useState(readEntry)
   const [tab, setTab] = useState<TabKey>(entry.tab)
   /** 入口卡片要求直接打开的动作（导入供应商 / 上传参考资料）；对应标签执行后清掉。 */
@@ -57,7 +58,7 @@ export function ContextPage() {
         </button>)}
       </nav>
       <div role="tabpanel">
-        {tab === 'suppliers' && <SuppliersTab onChanged={overview.reload} openImport={action === 'import-suppliers'} onActionDone={() => setAction(null)} />}
+        {tab === 'suppliers' && <SuppliersTab onChanged={overview.reload} openImport={action === 'import-suppliers'} onActionDone={() => setAction(null)} askAgent={askAgent} />}
         {tab === 'references' && <ReferencesTab onChanged={overview.reload} openUpload={action === 'upload-reference'} onActionDone={() => setAction(null)} />}
         {tab === 'profile' && <ProfileTab onChanged={overview.reload} />}
       </div>

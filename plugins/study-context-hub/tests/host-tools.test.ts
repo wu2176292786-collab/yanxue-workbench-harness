@@ -26,10 +26,11 @@ function setup(respond: (url: URL, init: any) => { status: number; json: any }, 
 
 const supplier = { supplierId: 'sp_1', name: '航天基地', category: 'base', region: '北京', status: 'active', contact: { person: '王', phone: '13900001111', address: '某路' }, qualifications: [] }
 
-test('注册 10 个工具和一个技能', () => {
+test('注册 12 个工具和一个技能', () => {
   const { tools, skills } = setup(() => ({ status: 200, json: {} }))
   assert.deepEqual([...tools.keys()].sort(), [
     'study_check_dependencies', 'study_get_enterprise_profile', 'study_get_reference_plan', 'study_get_supplier_details', 'study_get_supplier_quotes',
+    'study_import_propose_mapping', 'study_import_sheet',
     'study_list_supplier_services', 'study_list_suppliers', 'study_match_suppliers', 'study_planning_add_supplier_resource', 'study_search_reference_plans',
   ])
   assert.equal(skills.length, 1)
@@ -132,6 +133,61 @@ test('依赖检查：GET hub-status', async () => {
   const res = await run('study_check_dependencies', { projectId: 'p_abc' })
   assert.equal(sent[0].url.pathname, '/api/projects/p_abc/planning/hub-status')
   assert.match(res.text, /没有来自企业供应商库的项目/)
+})
+
+test('导入表格分析：读脱敏预览（GET），提交建议（POST）；不替用户导入', async () => {
+  const preview = {
+    batchId: 'ib_1', fileName: '分类版供应商仓库.xlsx', sheetName: 'Sheet1', columnCount: 3, totalRows: 3,
+    rows: [{ rowNo: 1, cells: ['合作单位及…', '', ''] }, { rowNo: 3, cells: ['单位名称', '类别', '银行账号'] }, { rowNo: 4, cells: ['示例研学基地', '基地', '…'] }],
+    stats: [{ letter: 'A', nonEmpty: 3, maxLength: 6, numeric: 0 }, { letter: 'B', nonEmpty: 2, maxLength: 4, numeric: 0 }, { letter: 'C', nonEmpty: 2, maxLength: 19, numeric: 2 }],
+    fields: [{ key: 'supplierName', label: '供应商名称', required: true }, { key: 'category', label: '类别', required: true }, { key: 'note', label: '备注', required: false }],
+    notice: '预览只用于判断表头在第几行、每列是什么。',
+  }
+  const done = {
+    proposal: { headerRow: 3, by: 'agent' },
+    mapping: { 单位名称: 'supplierName', 类别: 'category', 银行账号: null },
+    summary: { total: 1, valid: 1, errors: 0, warnings: 0, duplicates: 0 },
+  }
+  const { sent, run } = setup(url => (url.pathname.endsWith('/sheet') ? { status: 200, json: preview } : { status: 200, json: done }))
+  const sheet = await run('study_import_sheet', { batchId: 'ib_1', fromRow: 1, rows: 12 })
+  assert.equal(sent[0].method, 'GET')
+  assert.equal(sent[0].url.pathname, '/api/context/imports/ib_1/sheet')
+  assert.equal(sent[0].url.searchParams.get('rows'), '12')
+  assert.equal(sent[0].headers['x-yx-actor'], 'agent')
+  assert.match(sheet.text, /行号 \| A \| B \| C/)
+  assert.match(sheet.text, /3 \| 单位名称 \| 类别 \| 银行账号/)
+  assert.match(sheet.text, /C：2 格有内容，最长 19 字，其中 2 格是数字或编号/)
+  assert.match(sheet.text, /supplierName（供应商名称，必填）/)
+  assert.match(sheet.text, /study_import_propose_mapping/)
+
+  const res = await run('study_import_propose_mapping', { batchId: 'ib_1', headerRow: 3, mapping: { A: 'supplierName', B: 'category', C: null, D: '' }, notes: ['银行账号没有导入'] })
+  assert.equal(sent[1].method, 'POST')
+  assert.equal(sent[1].url.pathname, '/api/context/imports/ib_1/proposal')
+  assert.equal(sent[1].headers['x-yx-actor'], 'agent')
+  assert.deepEqual(sent[1].body, { headerRow: 3, mapping: { A: 'supplierName', B: 'category', C: null, D: null }, notes: ['银行账号没有导入'] })
+  assert.match(res.text, /表头在第 3 行/)
+  assert.match(res.text, /不导入：「银行账号」/)
+  assert.match(res.text, /由用户点「确认导入」/)
+
+  await assert.rejects(run('study_import_propose_mapping', { batchId: 'ib_1', headerRow: 0, mapping: {} }), /headerRow/)
+  await assert.rejects(run('study_import_propose_mapping', { batchId: 'ib_1', headerRow: 3, mapping: ['A'] }), /mapping/)
+  await assert.rejects(run('study_import_propose_mapping', { batchId: 'ib_1', headerRow: 3, mapping: { A: 3 } }), /字段需要是字段键/)
+  // 参数按工具库声明的格式先校验一遍：notes 里混进非字符串、缺必填参数都会被拦下，不会发到后端。
+  await assert.rejects(run('study_import_propose_mapping', { batchId: 'ib_1', headerRow: 3, mapping: {}, notes: ['可以', 5] }), /notes\[1\].*must be a string/)
+  await assert.rejects(run('study_import_propose_mapping', { batchId: 'ib_1', mapping: {} }), /missing required property "headerRow"/)
+  await assert.rejects(run('study_import_sheet', { batchId: 'sp_1' }), /编号不正确/)
+  assert.equal(sent.length, 2)
+})
+
+test('导入建议被后端拒绝时把原因带给模型；已经填过时不重复提交', async () => {
+  const rejected = setup(() => ({ status: 400, json: { error: 'invalid_context', message: '第 2 行是空行，不能作为表头' } }))
+  await assert.rejects(rejected.run('study_import_propose_mapping', { batchId: 'ib_1', headerRow: 2, mapping: { A: 'supplierName' } }), /第 2 行是空行，不能作为表头。请按这句话修正/)
+  const closed = setup(() => ({ status: 409, json: { error: 'import_analysis_closed', message: '这次导入的表头已经确认，不需要再分析' } }))
+  const res = await closed.run('study_import_propose_mapping', { batchId: 'ib_1', headerRow: 1, mapping: { A: 'supplierName' } })
+  assert.equal(res.alreadyApplied, true)
+  assert.match(res.text, /不需要再提交/)
+  const gone = setup(() => ({ status: 404, json: { error: 'import_not_found', message: '找不到这次导入' } }))
+  assert.match((await gone.run('study_import_sheet', { batchId: 'ib_gone' })).text, /重新上传/)
 })
 
 test('连不上后端如实报错', async () => {

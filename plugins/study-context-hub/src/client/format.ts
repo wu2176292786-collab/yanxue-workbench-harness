@@ -151,3 +151,26 @@ export function takeEntry(storage: Pick<Storage, 'getItem' | 'removeItem'> | nul
   if (action === 'upload-reference') return { tab: 'references', action }
   return { tab, action }
 }
+
+/** 列下标 → Excel 列字母（0 → A，25 → Z，26 → AA）。 */
+export function columnLetter(index: number): string {
+  return index < 26 ? String.fromCharCode(65 + index) : columnLetter(Math.floor(index / 26) - 1) + String.fromCharCode(65 + (index % 26))
+}
+
+/** 让 Agent 分析导入表格的请求（填进对话框，由用户发送）。 */
+export function importAnalysisPrompt(batch: { batchId: string; fileName: string }): string {
+  return `我在「企业空间 → 供应商资源库 → 导入表格」上传了「${batch.fileName}」，系统没能认出表头或必填的列。请帮我分析这份表格：表头在第几行、每一列对应哪个字段，然后用工具把建议填回导入窗口（导入批次 ${batch.batchId}）。`
+}
+
+/** 交给 Agent 之后要回到这次导入：记下批次编号，回到企业空间时直接打开。 */
+export const IMPORT_PENDING_KEY = 'yx:context-import-pending'
+export function rememberPendingImport(storage: Pick<Storage, 'setItem'> | null | undefined, batchId: string): void {
+  try { storage?.setItem(IMPORT_PENDING_KEY, batchId) } catch { /* 存不了就算了，用户自己从导入记录里打开 */ }
+}
+export function takePendingImport(storage: Pick<Storage, 'getItem' | 'removeItem'> | null | undefined): string | null {
+  try {
+    const id = storage?.getItem(IMPORT_PENDING_KEY) ?? null
+    if (id) storage?.removeItem(IMPORT_PENDING_KEY)
+    return id && /^ib_[A-Za-z0-9_-]{1,60}$/.test(id) ? id : null
+  } catch { return null }
+}

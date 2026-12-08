@@ -16,7 +16,7 @@ import { parseMultipart, type MultipartFile } from '../multipart.ts';
 import { hubLocked } from '../planning/hub.ts';
 import type { PlanningDoc } from '../planning/model.ts';
 import {
-  FIELD_KEYS, failuresCsv, guessMapping, sheetToRows, summarize, templateRows, validateRow,
+  FIELD_KEYS, FIELD_LABEL, failuresCsv, guessMapping, mappingComplete, proposeTable, sheetPreview, sheetToRows, summarize, templateRows, validateRow,
   type ImportBatch, type ImportRow, type ParsedRow,
 } from './import.ts';
 import {
@@ -86,10 +86,12 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
   };
 
   // Agent 只读：企业库里的写操作都要用户本人在界面上做。
+  // 唯一的例外是给导入批次提「表头行 + 列对应」的建议（不碰企业库，导入仍由用户确认）。
+  const AGENT_WRITABLE = /^\/api\/context\/imports\/[A-Za-z0-9_-]+\/proposal$/;
   app.addHook('preHandler', async (req) => {
     if (!req.url.startsWith('/api/context/')) return;
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
-    if (actorOf(req) === 'agent') throw new HttpError(403, 'user_only', '企业资料库只能由用户本人在界面上修改，Agent 只能读取');
+    if (actorOf(req) === 'agent' && !AGENT_WRITABLE.test(req.url.split('?')[0] ?? '')) throw new HttpError(403, 'user_only', '企业资料库只能由用户本人在界面上修改，Agent 只能读取');
   });
 
   const expectRev = (value: unknown, current: number, what: string): number => {
@@ -424,14 +426,11 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
 
   const redactBatch = (req: FastifyRequest, batch: ImportBatch): ImportBatch => {
     if (actorOf(req) !== 'agent') return batch;
-    const hidden = Object.entries(batch.mapping).filter(([, key]) => key === 'phone' || key === 'address').map(([column]) => column);
+    // Agent 不需要原始单元格：原表和每一行的原值都不给，只留解析结果（电话、地址置空）和校验结论。
+    const { sheet: _sheet, ...rest } = batch;
     return {
-      ...batch,
-      rows: batch.rows.map((row) => ({
-        ...row,
-        raw: Object.fromEntries(Object.entries(row.raw).map(([k, v]) => [k, hidden.includes(k) ? '' : v])),
-        parsed: row.parsed ? { ...row.parsed, phone: null, address: null } : null,
-      })),
+      ...rest,
+      rows: batch.rows.map((row) => ({ ...row, raw: {}, parsed: row.parsed ? { ...row.parsed, phone: null, address: null } : null })),
     };
   };
   const publicBatch = (batch: ImportBatch): ImportBatch => ({ ...batch, rows: batch.rows.map(({ userDecision: _u, ...row }) => row) });
@@ -455,14 +454,68 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const table = sheetToRows(sheet);
     if ('error' in table) throw new HttpError(400, 'invalid_import_file', table.error);
     const mapping = guessMapping(table.columns);
-    if (!Object.values(mapping).includes('supplierName')) throw new HttpError(400, 'invalid_import_file', '没有找到「供应商名称」这一列。请用导入模板，或确认第一行是表头');
+    // 第一行就认得出「供应商名称」时照常出预览；认不出时不拒绝：保留原表，等 Agent 或用户指定表头行（见 /sheet 和 /proposal）。
+    // 必填列没对应全（通常是缺「类别」）时也留着原表，这样还能让 Agent 帮忙看。
+    const headerOk = Object.values(mapping).includes('supplierName');
     const batch: ImportBatch = {
       batchId: newId('ib'), fileName, fileSize: file.data.length, sheetName: sheet.sheetName, status: 'previewed', operator: 'user',
-      createdAt: now(), committedAt: null, columns: table.columns, mapping, rows: table.rows, summary: summarize([]),
+      createdAt: now(), committedAt: null, columns: headerOk ? table.columns : [], mapping: headerOk ? mapping : {}, rows: headerOk ? table.rows : [], summary: summarize([]),
     };
-    await revalidate(scope, batch);
+    if (!mappingComplete(mapping)) batch.sheet = { rows: sheet.rows };
+    if (headerOk) await revalidate(scope, batch);
     saved(await store().put(scope, 'import', batch.batchId, batch, 0), '导入批次');
     void reply.status(201);
+    return publicBatch(batch);
+  });
+
+  /** 表格结构预览（已脱敏）：给 Agent 判断表头行和列的含义，用户自己看原表。 */
+  app.get('/api/context/imports/:batchId/sheet', async (req) => {
+    const scope = ctx.scopeOf(req);
+    const batch = (await getBatch(scope, paramOf(req, 'batchId'))).record;
+    if (!batch.sheet) throw new HttpError(409, 'import_analysis_closed', '这次导入的表头已经确认，不需要再分析；如需调整对应关系请在导入窗口里修改');
+    const q = queryOf(req);
+    const from = Math.min(Math.max(Number(q.from) || 1, 1), 1_000_000);
+    const count = Math.min(Math.max(Number(q.rows) || 12, 1), 40);
+    return {
+      batchId: batch.batchId, fileName: batch.fileName, sheetName: batch.sheetName,
+      ...sheetPreview({ sheetName: batch.sheetName, rows: batch.sheet.rows }, from, count),
+      fields: FIELD_KEYS.map((key) => ({ key, label: FIELD_LABEL[key], required: key === 'supplierName' || key === 'category' })),
+      notice: '预览只用于判断表头在第几行、每列是什么：连续 4 位以上的数字、10 位以上的编号已隐去，长文本只留开头 8 个字。',
+    };
+  });
+
+  /** 表头行 + 列对应建议：Agent 或用户给；后端校验后重算整批预览。不写企业库，导入仍由用户确认。 */
+  app.post('/api/context/imports/:batchId/proposal', async (req) => {
+    const scope = ctx.scopeOf(req);
+    const row = await getBatch(scope, paramOf(req, 'batchId'));
+    const batch = row.record;
+    if (batch.status !== 'previewed') throw new HttpError(409, 'import_committed', '这次导入已经提交过了，不能再修改；如需调整请重新上传');
+    if (!batch.sheet) throw new HttpError(409, 'import_analysis_closed', '这次导入的表头已经确认，不需要再分析；如需调整对应关系请在导入窗口里修改');
+    const body = bodyOf(req);
+    const headerRow = Number(body.headerRow);
+    if (!Number.isInteger(headerRow) || headerRow < 1) return bad('headerRow 需要是表头所在的行号（从 1 开始的整数）');
+    let mapping: Record<string, string | null> | null = null;
+    if (body.mapping !== undefined && body.mapping !== null) {
+      if (!isObj(body.mapping)) return bad('mapping 需要是「列字母 → 字段键」的对象，例如 { "A": "supplierName", "B": null }');
+      mapping = {};
+      for (const [letter, key] of Object.entries(body.mapping)) {
+        if (!/^[A-Z]{1,2}$/.test(letter)) return bad(`「${letter}」不是列字母（应写 A、B、C…）`);
+        if (key !== null && !(FIELD_KEYS as readonly string[]).includes(key as string)) return bad(`没有「${String(key)}」这个字段`);
+        mapping[letter] = key as string | null;
+      }
+    }
+    const table = proposeTable({ sheetName: batch.sheetName, rows: batch.sheet.rows }, headerRow, mapping);
+    if ('error' in table) return bad(table.error);
+    batch.columns = table.columns;
+    batch.rows = table.rows;
+    batch.mapping = table.mapping;
+    await revalidate(scope, batch);
+    const notes = Array.isArray(body.notes)
+      ? body.notes.filter((n): n is string => typeof n === 'string' && n.trim() !== '').map((n) => n.trim().slice(0, 200)).slice(0, 8)
+      : [];
+    batch.proposal = { headerRow: table.headerRow, notes, proposedAt: now(), by: actorOf(req) };
+    if (mappingComplete(batch.mapping)) delete batch.sheet;
+    saved(await store().put(scope, 'import', batch.batchId, batch, row.rev), '导入批次');
     return publicBatch(batch);
   });
 
@@ -470,7 +523,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const scope = ctx.scopeOf(req);
     const limit = Math.min(Math.max(Number(queryOf(req).limit) || 20, 1), 100);
     const list = (await store().list<ImportBatch>(scope, 'import')).map((b) => b.record).sort((a, b) => b.createdAt - a.createdAt);
-    return { items: list.slice(0, limit).map(({ rows: _rows, ...rest }) => rest), total: list.length };
+    return { items: list.slice(0, limit).map(({ rows: _rows, sheet: _sheet, ...rest }) => rest), total: list.length };
   });
 
   const getBatch = async (scope: string, id: string) => {
@@ -509,6 +562,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
       }
     }
     await revalidate(scope, batch);
+    if (mappingComplete(batch.mapping)) delete batch.sheet;
     saved(await store().put(scope, 'import', batch.batchId, batch, row.rev), '导入批次');
     return publicBatch(batch);
   });

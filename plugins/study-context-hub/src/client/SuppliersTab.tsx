@@ -4,14 +4,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Download, FileSpreadsheet, History, Plus, Search, Truck, Upload } from 'lucide-react'
 import { ctxApi, type Supplier, type SupplierSummary } from './api.ts'
-import { BUILTIN_CATEGORIES, QUAL_VERIFIED, SUPPLIER_STATUS, categoryLabel, fmtDate } from './format.ts'
+import type { AskAgent } from './ask.ts'
+import { BUILTIN_CATEGORIES, QUAL_VERIFIED, SUPPLIER_STATUS, categoryLabel, fmtDate, takePendingImport } from './format.ts'
 import { Empty, ErrorBox, Field, Modal, Skeleton, Tag, orNull, useLoad, useToast } from './parts.tsx'
 import { SupplierDrawer } from './SupplierDrawer.tsx'
 import { ImportHistory, ImportWizard } from './ImportWizard.tsx'
 
 const PAGE = 50
 
-export function SuppliersTab({ onChanged, openImport, onActionDone }: { onChanged: () => void; openImport?: boolean; onActionDone?: () => void }) {
+export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: { onChanged: () => void; openImport?: boolean; onActionDone?: () => void; askAgent?: AskAgent }) {
   const [input, setInput] = useState('')
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
@@ -24,6 +25,14 @@ export function SuppliersTab({ onChanged, openImport, onActionDone }: { onChange
   const [toast, showToast] = useToast()
   // 项目空间入口卡片「导入供应商」：直接打开导入流程。
   useEffect(() => { if (openImport) { setImporting('new'); onActionDone?.() } }, [openImport, onActionDone])
+  // 交给 Agent 分析之后回到企业空间：直接打开那次导入，看 Agent 填回来的建议。
+  useEffect(() => {
+    const resume = () => { if (importing) return; const pending = takePendingImport(window.sessionStorage); if (pending) setImporting(pending) }
+    resume()
+    window.addEventListener('focus', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => { window.removeEventListener('focus', resume); document.removeEventListener('visibilitychange', resume) }
+  }, [importing])
 
   useEffect(() => { const t = setTimeout(() => { setQ(input.trim()); setOffset(0) }, 300); return () => clearTimeout(t) }, [input])
   const categories = useLoad(() => ctxApi.categories(), [])
@@ -87,7 +96,7 @@ export function SuppliersTab({ onChanged, openImport, onActionDone }: { onChange
 
     {openId && <SupplierDrawer supplierId={openId} categories={categoryOptions} onClose={() => setOpenId(null)} onChanged={refreshAll} onDeleted={() => { setOpenId(null); refreshAll(); showToast('供应商已删除') }} />}
     {creating && <SupplierForm categories={categoryOptions} onClose={() => setCreating(false)} onSaved={s => { setCreating(false); refreshAll(); setOpenId(s.supplierId); showToast('供应商已新建，可以继续添加服务和报价') }} />}
-    {importing && <ImportWizard batchId={importing === 'new' ? null : importing} onClose={() => setImporting(null)} onCommitted={refreshAll} />}
+    {importing && <ImportWizard batchId={importing === 'new' ? null : importing} onClose={() => setImporting(null)} onCommitted={refreshAll} askAgent={askAgent} />}
     {history && <ImportHistory onClose={() => setHistory(false)} onOpen={batchId => { setHistory(false); setImporting(batchId) }} onNew={() => { setHistory(false); setImporting('new') }} />}
     {toast}
   </section>

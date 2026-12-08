@@ -1,7 +1,7 @@
 /** 界面侧纯函数：导入行的有效处理方式、提交前汇总计数、默认标签与入口动作。 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { decisionOptions, effectiveDecision, takeEntry } from '../src/client/format.ts'
+import { IMPORT_PENDING_KEY, columnLetter, decisionOptions, effectiveDecision, importAnalysisPrompt, rememberPendingImport, takeEntry, takePendingImport } from '../src/client/format.ts'
 
 const row = (over: any = {}) => ({ duplicate: null, issues: [] as { level: string }[], ...over })
 const plan = (rows: any[], chosen: Record<string, any> = {}) => rows.reduce((acc, r) => { acc[effectiveDecision(r, chosen[String(r.rowNo)] ?? r.decision)]++; return acc }, { create: 0, update: 0, skip: 0 } as Record<string, number>)
@@ -50,4 +50,20 @@ test('入口卡片写下的默认标签和动作，读后删除；值不对时�
   data.set('yx:context-tab', '不存在的标签')
   assert.deepEqual(takeEntry(storage), { tab: 'suppliers', action: null })
   assert.deepEqual(takeEntry(null), { tab: 'suppliers', action: null })
+})
+
+test('交给 Agent 的请求写明文件名和批次编号；回到企业空间时能找回这次导入', () => {
+  const prompt = importAnalysisPrompt({ batchId: 'ib_abc', fileName: '分类版供应商仓库.xlsx' })
+  assert.match(prompt, /分类版供应商仓库\.xlsx/)
+  assert.match(prompt, /ib_abc/)
+  assert.match(prompt, /表头在第几行/)
+  const data = new Map<string, string>()
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v) }, removeItem: (k: string) => { data.delete(k) } } as any
+  rememberPendingImport(storage, 'ib_abc')
+  assert.equal(takePendingImport(storage), 'ib_abc')
+  assert.equal(takePendingImport(storage), null, '读后删除')
+  data.set(IMPORT_PENDING_KEY, 'not-an-id')
+  assert.equal(takePendingImport(storage), null)
+  assert.equal(takePendingImport(null), null)
+  assert.deepEqual([0, 25, 26, 27, 51, 52].map(columnLetter), ['A', 'Z', 'AA', 'AB', 'AZ', 'BA'])
 })
