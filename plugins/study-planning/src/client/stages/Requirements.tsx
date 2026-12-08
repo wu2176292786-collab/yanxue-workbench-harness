@@ -22,7 +22,7 @@ export function RequirementsStage({ ctx }: { ctx: StudioCtx }) {
   const ask = () => ctx.askAgent(`请帮我整理项目 ${snap.projectId} 的研学需求：从我们的对话和我上传的文件里提取学校、学段年级、师生人数、起止日期、出发地、目的地、课程主题、预算口径、交通住宿餐饮偏好和联系人，填进策划工作台。只填有依据的信息并写明出处，没有依据的留空，最后把还缺的问题合并问我。`)
 
   return <section>
-    <SectionHead title="需求采集" sub="每一项都标着来源。研学 Agent 填的是「待确认」，你核对后点确认；你自己改的直接算已确认。"
+    <SectionHead title="需求采集" sub="每一项都标着来源。研学 Agent 填的是「待确认」，你核对后点确认；你自己改的直接算已确认。已确认的学校、年级、人数、日期、目的地和主题会同步到「项目数据」。"
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 提取需求</button>} />
     {missing.length > 0 && <div className="sp-callout warn">还缺核心信息：{missing.join('、')}。补齐后才能确认需求。</div>}
     {pending.length > 0 && <div className="sp-callout">

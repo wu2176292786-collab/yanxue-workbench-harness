@@ -1021,6 +1021,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     planningStore: deps.planningStore,
     loadProject,
     assertProjectWrite,
+    patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
   registerWorkspaceRoutes(app, {
     workspaceStore: deps.workspaceStore,

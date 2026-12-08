@@ -352,3 +352,37 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number): 
     events: doc.events.slice(-20).reverse(),
   };
 }
+
+/**
+ * 回写项目资料（单向）：策划工作台里**已确认**的学校、年级、学生人数、日期、目的地、主题，
+ * 同步到项目记录（「项目数据」面板读的那一份），避免两份数据越走越远。
+ * 待确认的值不回写；清空的值不回写（不用空值抹掉项目资料）；反方向不同步。
+ * 返回需要更新的字段；没有差异时返回空对象。
+ */
+export function projectWriteBack(
+  doc: PlanningDoc,
+  project: { school: string | null; audience: string | null; headcount: number | null; activityDate: string | null; location: string | null; theme: string | null },
+): { patch: Record<string, string | number>; labels: string[] } {
+  const confirmed = (key: string): string | number | null => {
+    const field = doc.requirements[key];
+    return field && field.status === 'confirmed' && field.value !== null ? field.value : null;
+  };
+  const patch: Record<string, string | number> = {};
+  const labels: string[] = [];
+  const put = (target: keyof typeof project, value: string | number | null, label: string, max?: number) => {
+    if (value === null || value === project[target]) return;
+    if (typeof value === 'string' && max !== undefined && value.length > max) return; // 超出项目资料的长度限制时不回写，不截断
+    patch[target] = value;
+    labels.push(label);
+  };
+  put('school', confirmed('school'), '学校', 80);
+  put('audience', confirmed('grade'), '年级', 60);
+  put('location', confirmed('destination'), '目的地', 100);
+  put('theme', confirmed('theme'), '课程主题', 80);
+  const students = confirmed('students');
+  if (typeof students === 'number' && students >= 1) put('headcount', students, '学生人数');
+  const start = confirmed('startDate');
+  const end = confirmed('endDate');
+  if (typeof start === 'string') put('activityDate', typeof end === 'string' && end !== start ? `${start} 至 ${end}` : start, '活动日期', 40);
+  return { patch, labels };
+}

@@ -67,7 +67,8 @@
 - 规则都在后端强制：写入必须带 `expectedRevision`（对不上 409）；金额用整数分 + BigInt；没有单价是「未核算」不是 0；Agent（`x-yx-actor: agent`，只是标记不是凭据）不能确认阶段、不能改已确认的值、不能把档期/价格标成已核实。
 - 第二批（参考同事的 YanxueAgent，已获授权）：方案正文按现行 12 模块存在策划数据里（`proposal`，模块 m01–m12，各有依赖键，精准过期；用户改过的模块 Agent 覆盖要审批）；G2 审查由 Agent 做、用 `study_planning_record_review` 记录，只是建议，不参与硬门槛；导出 `export.ts`：方案 Word/Markdown、预算 Excel（JSZip 手写 SpreadsheetML，不用 xlsx 库）、ZIP。后端新增依赖 `docx@8.5.0`、`jszip@3.10.1`；插件新增 `marked`（预览时丢弃原始 HTML 和图片）。
 - 没有照搬的：他的浮点金额、质检打分与保底分、模型不可用时的套话回退、11 章结构。
-- 还没做的：PPT 导出、富文本编辑（现在是 Markdown + 预览）、手册正文入库（仍是对话里生成后登记）、供应商名录（他的名单是本公司合作单位，平台是多租户，不能做成全平台共享，需要先定归属）、策划需求回写项目资料。
-- 测试：`cd study-mock/server && node --test --test-concurrency=1 test/planning.test.mjs test/planning-proposal.test.mjs`（31 个，不连库）；`cd plugins/study-planning && npm test && npm run typecheck && npm run build`。
+- 回写项目资料（单向）：策划里**已确认**的学校、年级、学生人数、日期、目的地、主题在保存后同步到项目记录（`projectWriteBack`）；待确认和清空的值不回写；项目资料那边之后的修改不会反向进策划，且下次策划保存会按已确认值再写回。
+- 还没做的：PPT 导出、富文本编辑（现在是 Markdown + 预览）、手册正文入库（仍是对话里生成后登记）、供应商名录（他的名单是本公司合作单位，平台是多租户，不能做成全平台共享，需要先定归属）。
+- 测试：`cd study-mock/server && node --test --test-concurrency=1 test/planning.test.mjs test/planning-proposal.test.mjs`（32 个，不连库）；`cd plugins/study-planning && npm test && npm run typecheck && npm run build`。
 - 部署要点：研学后端要重建重启（`yx-study-backend`），实例镜像要重建（Dockerfile 的插件循环和 `deploy/profiles/study-lite` 已加入 study-planning）。
 

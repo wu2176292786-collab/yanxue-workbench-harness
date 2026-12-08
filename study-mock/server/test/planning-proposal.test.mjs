@@ -149,6 +149,39 @@ describe('分模块方案正文', () => {
   });
 });
 
+describe('回写项目资料（单向，只回写已确认的值）', () => {
+  test('用户确认的值写回项目；Agent 填的待确认值不写回；确认后才写回', async () => {
+    const { app, id, ok } = await fresh();
+    const project = async () => (await app.inject({ method: 'GET', url: `/api/projects/${id}`, headers: A })).json().project;
+    try {
+      // 用户改学生人数（用户改的直接算已确认）
+      const first = await ok('PATCH', '', { requirements: { students: 200, teachers: 20 } });
+      assert.deepEqual(first.projectSync, { updated: ['学生人数'], failed: false });
+      assert.equal((await project()).headcount, 200);
+      // Agent 改主题：需要用户同意才能动已确认的值，改完是待确认 → 不回写
+      const agent = await ok('PATCH', '', { overrideConfirmed: true, requirements: { theme: '航天探索', departure: '天津' } }, AGENT);
+      assert.deepEqual(agent.projectSync.updated, []);
+      assert.equal((await project()).theme, '科技探索', '待确认的值不进项目资料');
+      // 用户确认后回写
+      const confirmed = await ok('PATCH', '', { requirements: { theme: { status: 'confirmed' } } });
+      assert.deepEqual(confirmed.projectSync.updated, ['课程主题']);
+      assert.equal((await project()).theme, '航天探索');
+      // 日期：起止合成一段文字；清空的值不抹掉项目资料
+      const dates = await ok('PATCH', '', { requirements: { endDate: '2027-04-15', school: null } });
+      assert.deepEqual(dates.projectSync.updated, ['活动日期']);
+      const after = await project();
+      assert.equal(after.activityDate, '2027-04-12 至 2027-04-15');
+      assert.equal(after.school, '阳光实验小学', '清空策划里的学校不会清空项目资料');
+      // 没有差异时不写
+      const noop = await ok('PATCH', '', { requirements: { contact: '王老师' } });
+      assert.deepEqual(noop.projectSync.updated, []);
+      // 项目资料之后被别处改了，策划这边不会被反向覆盖
+      await app.inject({ method: 'PATCH', url: `/api/projects/${id}`, headers: A, payload: { location: '上海' } });
+      assert.equal((await app.inject({ method: 'GET', url: `/api/projects/${id}/planning`, headers: A })).json().requirements.destination.value, '北京');
+    } finally { await app.close(); }
+  });
+});
+
 describe('教学质量审查（G2）', () => {
   test('记录审查意见只是建议：不改变硬门槛，数据再变就标为过期', async () => {
     const { app, ok, raw, rev } = await fresh();

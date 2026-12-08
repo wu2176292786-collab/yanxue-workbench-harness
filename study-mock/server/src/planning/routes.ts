@@ -14,7 +14,7 @@ import type { ProjectRecord } from '../projects/store.ts';
 import { budgetCsv } from './budget.ts';
 import { budgetXlsx, bundleZip, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
 import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type StageKey } from './model.ts';
-import { applyPatch, beijingDay, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
+import { applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
 import { runQuality } from './quality.ts';
 import type { PlanningStore } from './store.ts';
 
@@ -22,6 +22,8 @@ export interface PlanningRouteCtx {
   planningStore?: PlanningStore;
   loadProject(req: FastifyRequest, projectId: string): Promise<{ project: ProjectRecord }>;
   assertProjectWrite(req: FastifyRequest, project: ProjectRecord): Promise<void>;
+  /** 把已确认的需求回写到项目记录；不提供时不回写。 */
+  patchProject?(projectId: string, patch: Record<string, unknown>): Promise<void>;
   /** 测试用的时钟。 */
   now?: () => number;
 }
@@ -66,7 +68,21 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (!result) return { ...snapshotOf(current, project.name, now()), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     if (!(await store().save(result.doc, expected))) throw conflict();
-    return { ...snapshotOf(result.doc, project.name, now()), changed: true, ...result.extra };
+    // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
+    let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
+    if (ctx.patchProject) {
+      const { patch, labels } = projectWriteBack(result.doc, project);
+      if (labels.length) {
+        try {
+          await ctx.patchProject(project.projectId, { ...patch, updatedAt: now() });
+          projectSync = { updated: labels, failed: false };
+        } catch (error) {
+          console.error('[planning] project write-back failed:', error instanceof Error ? error.message : 'unknown');
+          projectSync = { updated: [], failed: true };
+        }
+      }
+    }
+    return { ...snapshotOf(result.doc, project.name, now()), changed: true, projectSync, ...result.extra };
   };
 
   const userOnly = (actor: Actor, what: string) => {

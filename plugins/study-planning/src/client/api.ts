@@ -155,6 +155,8 @@ export interface Snapshot {
   events: PlanningEvent[]
   changed?: boolean
   impact?: Impact
+  /** 这次保存把哪些已确认的需求同步到了项目资料。 */
+  projectSync?: { updated: string[]; failed: boolean }
 }
 
 export class PlanningApiError extends Error {

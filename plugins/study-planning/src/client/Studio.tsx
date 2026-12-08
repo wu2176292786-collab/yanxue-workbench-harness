@@ -128,6 +128,10 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
           impact.staleArtifacts.length ? `${impact.staleArtifacts.map(a => `「${a.title}」`).join('、')}已过期` : '',
         ].filter(Boolean)
         setNotice({ tone: 'warn', text: `已保存。这次修改影响了下游：${parts.join('；')}。旧成果仍然保留，需要时再重做。` })
+      } else if (next.projectSync?.failed) {
+        setNotice({ tone: 'warn', text: '策划数据已保存，但同步到「项目数据」没有成功，下次保存时会再试。' })
+      } else if (next.projectSync?.updated.length) {
+        setNotice({ tone: 'info', text: `已保存，并把${next.projectSync.updated.join('、')}同步到「项目数据」。` })
       } else setNotice(null)
       return true
     } catch (error) {
