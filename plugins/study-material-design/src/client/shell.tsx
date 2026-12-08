@@ -181,7 +181,7 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
     {NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires)).map(item => <button key={item.label} type="button" className="st-nav" aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
       {Icon[item.icon]}{item.label}
     </button>)}
-    <button type="button" className="st-nav st-settings" onClick={openSettings} title="主题、语言等设置（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>
+    <button type="button" className="st-nav st-settings" aria-current={active === 'study-settings' ? 'page' : undefined} onClick={openSettings} title="账号、积分与使用偏好（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>
     <div className="st-plugsec">
     </div>
   </aside>

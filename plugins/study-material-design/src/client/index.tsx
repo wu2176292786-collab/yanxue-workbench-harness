@@ -1,5 +1,6 @@
 /** 研学实践宝 Client 插件：研学外壳（左栏、顶栏页签、右侧项目数据面板）、品牌主题与数据页面。 */
 import type { Context } from '@deepseek-ai/cordis'
+import { useSyncExternalStore } from 'react'
 import { api, BrandMark, BrandName, ProjectsIcon } from './ui.tsx'
 import { WorkspacePage } from './workspace/WorkspacePage.tsx'
 import { ComingSoon, NAV, PlanPage, StudySidebar, StudyTopBar, StudyWorkspace, ToolsPage, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
@@ -10,7 +11,7 @@ import { PAGE_CSS } from './page-css.ts'
 import { CONTEXT_HUB_CARDS_CSS } from './pages/context-hub.css.ts'
 import { MATERIAL_STUDIO_CSS } from './studio/studio.css.ts'
 import { registerStudioSlots } from './studio/StudioSlots.tsx'
-import { StudyAssetsPage, StudyProjectsPage, StudyTemplatesPage } from './pages/index.tsx'
+import { StudyAssetsPage, StudyProjectsPage, StudySettingsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
 import { StudyOrgPage } from './collab/OrgPage.tsx'
 import { currentStudySession, rememberStudySession } from './session-focus.ts'
@@ -138,15 +139,10 @@ export function apply(ctx: Context): void {
     })().catch(error => console.warn('study: session project sync failed', error))
   }
 
-  // 左栏：整栏替换。「设置」时临时恢复原生侧栏（设置面板挂在原生侧栏里），原生侧栏里有「返回研学导航」。
+  // 左栏：整栏替换。「设置」打开产品内设置中心（study-settings 页面），
+  // 不再跳宿主原生设置——那是 Agent 框架的开发者面板（Agent 预设），老师不需要看到。
   let disposeStudySidebar: (() => void) | undefined
-  const openSettings = () => {
-    disposeStudySidebar?.(); disposeStudySidebar = undefined
-    setTimeout(() => {
-      const mac = /Mac/.test(navigator.platform)
-      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Comma', key: ',', altKey: true, metaKey: mac, ctrlKey: !mac, bubbles: true }))
-    }, 300)
-  }
+  const openSettings = () => select('study-settings')
   const mountStudySidebar = () => {
     if (disposeStudySidebar) return
     disposeStudySidebar = c.slots.inject('sidebar', () => c.slots.register({
@@ -238,6 +234,17 @@ export function apply(ctx: Context): void {
   page('study-org', StudyOrgPage)
   page('study-plan', PlanPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
   page('study-tools', ToolsPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
+  // 产品内设置中心：字号走宿主 theme 服务（持久化）；revision 订阅让宿主快捷键改字号时界面同步。
+  const themeRevListeners = new Set<() => void>()
+  ctx.effect(() => {
+    const dispose = (ctx as unknown as { on: (event: string, cb: () => void) => () => void }).on('theme/change', () => { for (const l of themeRevListeners) l() })
+    return typeof dispose === 'function' ? dispose : () => {}
+  }, 'study: theme change forward')
+  const useThemeRevision = () => useSyncExternalStore(
+    (cb) => { themeRevListeners.add(cb); return () => { themeRevListeners.delete(cb) } },
+    () => ((c.theme.getTheme?.() as { revision?: number } | undefined)?.revision ?? 0),
+  )
+  page('study-settings', StudySettingsPage, { theme: c.theme, useThemeRevision })
   for (const item of NAV) {
     // 'requires' 项的页面由对应插件注册，这里不放占位页。
     if (item.id && !('requires' in item) && !['study-dashboard', 'study-projects', 'study-templates', 'study-assets', 'study-team', 'study-org'].includes(item.id)) {

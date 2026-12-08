@@ -3,6 +3,7 @@ import { PageFrame } from './kit.tsx'
 import { TemplatesPage } from './Templates.tsx'
 import { AssetsPage } from './Assets.tsx'
 import { ProjectsPage } from './Projects.tsx'
+import { SettingsPage, type SettingsPageProps } from './Settings.tsx'
 
 export function StudyTemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => void }) {
   return <PageFrame id="templates"><TemplatesPage onHandoff={onHandoff} /></PageFrame>
@@ -14,4 +15,8 @@ export function StudyAssetsPage({ select }: { select?: (id: string | null) => vo
 
 export function StudyProjectsPage({ select }: { select?: (id: string | null) => void }) {
   return <PageFrame id="projects"><ProjectsPage select={select} /></PageFrame>
+}
+
+export function StudySettingsPage(props: SettingsPageProps) {
+  return <PageFrame id="settings"><SettingsPage {...props} /></PageFrame>
 }

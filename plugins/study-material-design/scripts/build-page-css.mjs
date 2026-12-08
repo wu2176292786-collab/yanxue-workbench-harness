@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const styleDir = join(here, '..', 'src', 'client', 'pages', 'styles')
 const outFile = join(here, '..', 'src', 'client', 'page-css.ts')
-const FILES = ['kit.css', 'page-templates.css', 'page-assets.css', 'page-projects.css', 'glass.css', 'workspace.css', 'collab.css']
+const FILES = ['kit.css', 'page-templates.css', 'page-assets.css', 'page-projects.css', 'glass.css', 'workspace.css', 'collab.css', 'page-settings.css']
 const SCOPE = '[data-study-pages]'
 
 function matchBrace(text, open) {
