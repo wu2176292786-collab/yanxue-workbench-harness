@@ -56,10 +56,9 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-tabs button{padding:5px 0;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;font-size:12.5px;opacity:.65;cursor:pointer}
 .yx-ms-tabs button[aria-selected="true"]{opacity:1;font-weight:600;color:#35588F;border-bottom-color:#6A9BE0}
 .yx-ms-sizes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.yx-ms-sizes button,.yx-ms-styles button{min-height:30px;padding:4px 6px;border:1px solid var(--ig-line,#E3E6EC);border-radius:8px;background:none;color:inherit;font:inherit;font-size:12px;cursor:pointer}
-.yx-ms-sizes button:hover,.yx-ms-styles button:hover{border-color:#A8C5EE}
-.yx-ms-sizes button.is-active,.yx-ms-styles button.is-active{border-color:#6A9BE0;background:#EAF1FB;color:#35588F;font-weight:600}
-.yx-ms-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.yx-ms-sizes button{min-height:30px;padding:4px 6px;border:1px solid var(--ig-line,#E3E6EC);border-radius:8px;background:none;color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.yx-ms-sizes button:hover{border-color:#A8C5EE}
+.yx-ms-sizes button.is-active{border-color:#6A9BE0;background:#EAF1FB;color:#35588F;font-weight:600}
 .yx-ms-custom-size{display:flex;align-items:center;gap:6px}
 .yx-ms-custom-size input{width:0;flex:1}
 .yx-ms-custom-size input,.yx-ms-custom-size select,.yx-ms-field input,.yx-ms-field select,.yx-ms-field textarea{height:32px;padding:0 9px;border:1px solid var(--ig-line,#E3E6EC);border-radius:8px;background:var(--ig-bg,#fff);color:inherit;font:inherit;font-size:12.5px;outline:0;box-sizing:border-box}
@@ -87,4 +86,7 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-blocked{margin:0;font-size:12px;color:#8A4B0B}
 .yx-ms-error{margin:0;padding:7px 9px;border-radius:8px;background:#FDECEC;color:#A4000F;font-size:12px;line-height:1.5}
 .yx-ms-cost{margin:0;font-size:11px;line-height:1.5;opacity:.62;text-align:center}
+.dsh-ig-status-dot{width:5px;height:5px;min-width:5px;max-width:5px}
+.dsh-ig-status-dot.is-ready{box-shadow:0 0 0 1px rgba(16,185,129,.2)}
+.dsh-ig-status-dot.is-muted{box-shadow:0 0 0 1px rgba(239,68,68,.2)}
 `

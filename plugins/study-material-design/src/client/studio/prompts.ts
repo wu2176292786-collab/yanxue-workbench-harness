@@ -173,20 +173,13 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
   },
 }
 
-export interface StyleSpec { id: string; label: string; prompt: string }
-export const STYLES: StyleSpec[] = [
-  { id: 'nature', label: '自然探索', prompt: '自然探索风格：森林、山野与户外元素，清新的绿色和天空蓝，手绘插画质感，阳光明亮' },
-  { id: 'clean', label: '简约教育', prompt: '简约教育风格：干净的版面、克制的配色、几何图形与少量插画，专业可信' },
-  { id: 'vivid', label: '活力插画', prompt: '活力插画风格：饱和明快的配色、圆润的卡通插画、充满动感，适合中小学生' },
-  { id: 'chinese', label: '中国风', prompt: '中国风：国潮配色、传统纹样与水墨或工笔元素，庄重而不沉闷' },
-]
 export const ACTIVITY_TYPES = ['自然生态类', '红色研学类', '人文历史类', '科技科普类', '劳动实践类', '艺术审美类'] as const
 
 export interface PromptInput {
   materialId: string
   size: MaterialSize
   values: Record<string, string>
-  styleId: string
+  style?: string
   activityType?: string
   /** 用户补充的风格或画面描述。 */
   extra?: string
@@ -237,7 +230,7 @@ export function buildPrompt(input: PromptInput): string {
   // reserve 类里，只有「留位置」才有意义的那些（时间、地点、发证机构等）才进预留区；队色、轮廓这类设计参数已经在专属指令里。
   const reservedFromFields = filled.filter(x => x.field.strategy === 'reserve' && !DESIGN_PARAMS.has(x.field.key)).map(x => x.field.label)
   const reserved = [...reservedFromFields, ...(spec.reserved ?? [])]
-  const style = STYLES.find(s => s.id === input.styleId) ?? STYLES[0]!
+  const visualStyle = clean(input.style) || '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景'
 
   const lines = [
     '角色：你是一名具备专业平面设计、教育行业品牌设计和印刷构图经验的艺术指导。',
@@ -253,7 +246,7 @@ export function buildPrompt(input: PromptInput): string {
     exact.length
       ? `准确文字：画面中只出现下面这些文字，逐字照写，不增加、不删改、不翻译：${exact.map(x => `${x.field.label}「${x.value}」`).join('；')}。`
       : '准确文字：画面中不出现任何文字。',
-    `视觉风格：${style.prompt}；让中文艺术字与插画、色彩、造型和空间深度融合。${clean(input.extra) ? `补充要求：${clean(input.extra)}。` : ''}`,
+    `视觉风格：${visualStyle}；让中文艺术字与插画、色彩、造型和空间深度融合。${clean(input.extra) ? `补充要求：${clean(input.extra)}。` : ''}`,
     `物料专属构图规则：${fillDirective(spec.directive, input.values, ratio)}`,
     reserved.length ? `精确信息预留区：为以下内容留出干净、没有文字的区域，后续再叠加真实内容，不要自己填写：${reserved.join('、')}。` : '',
     '禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息；不绘制二维码、条形码、印章和 Logo；不出现提示词里没有给出的文字。',

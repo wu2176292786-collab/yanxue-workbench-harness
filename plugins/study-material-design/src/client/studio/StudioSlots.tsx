@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Sparkles } from 'lucide-react'
 import { MATERIAL_BY_ID, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type SizeUnit } from './materials.ts'
-import { ACTIVITY_TYPES, MATERIAL_PROMPTS, MODE_LABEL, MODE_NOTE, STYLES, buildPrompt, fieldRoles, missingFields, nearestRatio, type FieldSpec } from './prompts.ts'
+import { ACTIVITY_TYPES, MATERIAL_PROMPTS, MODE_LABEL, MODE_NOTE, buildPrompt, fieldRoles, missingFields, nearestRatio, type FieldSpec } from './prompts.ts'
 
 /** dsh-image-gen 工作台通过补丁交给我们的接口。 */
 export interface StudioApi {
@@ -32,11 +32,11 @@ interface StudioState {
   sizeIndex: Record<string, number | 'custom'>
   custom: Record<string, { w: string; h: string; unit: SizeUnit }>
   values: Record<string, Record<string, string>>
-  styleId: string
+  style: string
   activityType: string
   extra: string
 }
-let state: StudioState = { materialId: 'banner', libraryOpen: true, query: '', sizeIndex: {}, custom: {}, values: {}, styleId: 'nature', activityType: '', extra: '' }
+let state: StudioState = { materialId: 'banner', libraryOpen: true, query: '', sizeIndex: {}, custom: {}, values: {}, style: '', activityType: '', extra: '' }
 const listeners = new Set<() => void>()
 const update = (patch: Partial<StudioState>) => { state = { ...state, ...patch }; listeners.forEach(fn => fn()) }
 const useStudio = () => useSyncExternalStore(fn => { listeners.add(fn); return () => listeners.delete(fn) }, () => state)
@@ -125,7 +125,7 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   const roles = fieldRoles(id)
   const missing = missingFields(id, values)
   const model = size ? nearestRatio(size, api.ratios) : null
-  const prompt = size && missing.length === 0 ? buildPrompt({ materialId: id, size, values, styleId: s.styleId, activityType: s.activityType || undefined, extra: s.extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }) : ''
+  const prompt = size && missing.length === 0 ? buildPrompt({ materialId: id, size, values, style: s.style, activityType: s.activityType || undefined, extra: s.extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }) : ''
   const blocked = !size ? '请填写宽和高' : missing.length ? `还需要填写：${missing.join('、')}` : !api.configured ? '当前生图模型还没有配置好' : ''
 
   const fillFromProject = () => {
@@ -191,8 +191,10 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
 
       <section>
         <h4>设计风格</h4>
-        <div className="yx-ms-styles">{STYLES.map(style => <button key={style.id} type="button" aria-pressed={s.styleId === style.id}
-          className={s.styleId === style.id ? 'is-active' : ''} onClick={() => update({ styleId: style.id })}>{style.label}</button>)}</div>
+        <label className="yx-ms-field"><span>风格要求<em>{s.style.length} / 80</em></span>
+          <textarea rows={2} maxLength={80} value={s.style} placeholder="例如：国潮水墨、未来科技感、手绘自然插画；不填则由 AI 按主题判断" onChange={e => update({ style: e.target.value })} />
+        </label>
+        <p className="yx-ms-hint">这里不是固定选项。直接写想要的风格、色彩和画面感觉；留空时不会套用默认风格。</p>
       </section>
 
       <section>
