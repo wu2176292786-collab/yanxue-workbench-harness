@@ -6,6 +6,9 @@
  *   2. 浏览器只带 Spawner 自己的会话 Cookie；Harness 的页面/API Cookie 由
  *      Spawner 在服务端换取并注入，浏览器永远看不到 launch token 或实例 Cookie；
  *   3. HTTP 走 pageCookie；每条 WebSocket 升级单独 `/connect` 换一条 apiCookie；
+ *      例外：审批 / 提问的回答（POST /api/$events/result）必须和下发它的那条 WebSocket
+ *      用同一个凭据——Harness 只接受「收到事件的那个连接」的回答。所以这一个请求改用
+ *      该实例当前存活的 WebSocket 的 apiCookie 发送（见 answerRemoteEvent）；
  *   4. 删除浏览器同名 Cookie 与上游 Set-Cookie，Host/Origin 保持公开 authority；
  *   5. 流式（SSE/分块）边收边发；WS 双向 TCP 转发，不缓冲。
  *
@@ -205,6 +208,9 @@ export class InstanceProxy {
     return hostname.endsWith(`.${this.config.instances.hostDomain}`);
   }
 
+  /** 每个实例当前存活的 WebSocket 所用的 apiCookie（只在内存里，连接断开即移除）。 */
+  private readonly liveApiCookies = new Map<string, Set<string>>();
+
   async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const hostname = hostnameOf(req.headers.host);
     if (!hostname) return writePlain(res, 400, "请求地址无效。");
@@ -290,6 +296,10 @@ export class InstanceProxy {
 
     const retryable = req.method === "GET" || req.method === "HEAD";
     try {
+      if (req.method === "POST" && isRemoteEventResult(req.url)) {
+        await this.answerRemoteEvent(req, res, row.id, session);
+        return;
+      }
       const first = await this.forward(req, res, session);
       if (first.statusCode === 401 && retryable) {
         this.logger(`实例 ${row.id} 上游 401，重换会话后重试一次`);
@@ -354,6 +364,13 @@ export class InstanceProxy {
     try {
       const api = await this.manager.issueApiCookie(row.id);
       if (!api) throw new Error("无法获取 API Cookie");
+      const live = this.liveApiCookies.get(row.id) ?? new Set<string>();
+      this.liveApiCookies.set(row.id, live);
+      live.add(api.apiCookie);
+      socket.once("close", () => {
+        live.delete(api.apiCookie);
+        if (live.size === 0 && this.liveApiCookies.get(row.id) === live) this.liveApiCookies.delete(row.id);
+      });
       await this.upgrade(req, socket, head, session, api.apiCookie);
     } catch (error) {
       this.logger(`实例 ${row.id} WebSocket 代理失败 kind=${error instanceof Error ? error.name : "unknown"}`);
@@ -392,6 +409,71 @@ export class InstanceProxy {
       upstream.on("error", reject);
       req.on("aborted", () => upstream.destroy());
       req.pipe(upstream);
+    });
+  }
+
+  /**
+   * 转发「审批 / 提问的回答」。
+   *
+   * Harness 把审批请求经 WebSocket 下发，并且只接受同一个连接凭据发回的回答；
+   * 浏览器的回答走的是普通 HTTP。用页面 Cookie 转发会被判成「另一个连接的回答」而拒绝
+   * （HTTP 仍是 200，错误在响应体里），界面上就是点了「允许」之后审批框又弹回来。
+   * 这里依次用该实例存活的 WebSocket 凭据发送，直到有一个不再被判成别人的回答。
+   * 一个用户同时开多个标签页时会有多条 WebSocket，所以要逐个试。
+   */
+  private async answerRemoteEvent(
+    req: IncomingMessage,
+    res: ServerResponse,
+    instanceId: string,
+    session: RuntimeSessionView,
+  ): Promise<void> {
+    const body = await readBody(req, 64 * 1024);
+    // 新连接排前面：正在看着审批框的通常是最近打开的那个标签页。
+    const cookies = [...(this.liveApiCookies.get(instanceId) ?? [])].reverse();
+    let last: BufferedResponse | null = null;
+    for (const cookie of [...cookies, session.pageCookie]) {
+      last = await this.sendBuffered(req, session, cookie, body);
+      if (!isForeignPeerRejection(last.body)) break;
+    }
+    const answer = last!;
+    const headers: Record<string, string | string[]> = {};
+    for (const [name, value] of Object.entries(answer.headers)) {
+      if (typeof value === "undefined") continue;
+      const lower = name.toLowerCase();
+      if (RESPONSE_SKIP.has(lower) || lower === "content-length") continue;
+      headers[name] = value;
+    }
+    headers["content-length"] = String(answer.body.length);
+    res.writeHead(answer.status, headers);
+    res.end(answer.body);
+  }
+
+  private sendBuffered(
+    req: IncomingMessage,
+    session: RuntimeSessionView,
+    cookie: string,
+    body: Buffer,
+  ): Promise<BufferedResponse> {
+    return new Promise((resolve, reject) => {
+      const headers = this.requestHeaders(req, session.publicAuthority, cookie);
+      delete headers["transfer-encoding"];
+      headers["content-length"] = String(body.length);
+      const upstream = httpRequest(
+        { host: session.endpoint.host, port: session.endpoint.port, method: "POST", path: req.url, headers },
+        (upstreamRes) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          upstreamRes.on("data", (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > 256 * 1024) { upstreamRes.destroy(new Error("response too large")); return; }
+            chunks.push(chunk);
+          });
+          upstreamRes.on("end", () => resolve({ status: upstreamRes.statusCode ?? 502, headers: upstreamRes.headers, body: Buffer.concat(chunks) }));
+          upstreamRes.on("error", reject);
+        },
+      );
+      upstream.on("error", reject);
+      upstream.end(body);
     });
   }
 
@@ -648,4 +730,46 @@ export class InstanceProxy {
     if (!session) return null;
     return { row, session };
   }
+}
+
+interface BufferedResponse {
+  status: number;
+  headers: IncomingMessage["headers"];
+  body: Buffer;
+}
+
+/** `/api/$events/result`（`$` 可能被浏览器编码成 %24）。 */
+function isRemoteEventResult(url: string | undefined): boolean {
+  if (!url) return false;
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.split("?", 1)[0] ?? "");
+  } catch {
+    return false;
+  }
+  return pathname === "/api/$events/result";
+}
+
+/** Harness 表示「这个回答不属于当前连接」的两种说法；其余结果（成功或别的错误）原样返回。 */
+function isForeignPeerRejection(body: Buffer): boolean {
+  const text = body.toString("utf8");
+  return text.includes("belongs to another Peer") || text.includes("identifies no active event stream");
+}
+
+function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new AppError("invalid_request", { message: "请求内容过大。" }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
 }
