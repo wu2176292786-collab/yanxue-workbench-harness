@@ -65,6 +65,9 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
     const result = fn(current, body, actorOf(req));
+    // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
+    // 以及是不是真的需要用户同意（overrideUsed）。
+    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
     if (!result) return { ...snapshotOf(current, project.name, now()), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     if (!(await store().save(result.doc, expected))) throw conflict();
@@ -102,7 +105,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
     const result = applyPatch(doc, body, actor, now());
-    return result ? { doc: result.doc, extra: { impact: result.impact } } : null;
+    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed } } : null;
   }));
 
   app.post('/api/projects/:id/planning/stages/:stage/confirm', async (req) => mutate(req, (current, _body, actor) => {

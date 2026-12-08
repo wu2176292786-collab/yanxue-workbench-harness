@@ -27,7 +27,13 @@ function listOp(value: unknown, what: string): { upsert: unknown[]; remove: stri
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export interface PatchResult { doc: PlanningDoc; impact: Impact; changedSections: string[] }
+/** 批量写入里某一条不合格时，说清楚是第几条，方便对方只改那一条。 */
+function located(error: unknown, what: string, position: number): unknown {
+  if (error instanceof HttpError && !error.message.startsWith('第 ')) return new HttpError(error.status, error.code, `第 ${position + 1} 条${what}：${error.message}`);
+  return error;
+}
+
+export interface PatchResult { doc: PlanningDoc; impact: Impact; changedSections: string[]; /** 这次修改里有没有真的用到「用户同意覆盖」：改了已确认的需求，或覆盖了用户改过的方案模块。 */ overrideUsed: boolean }
 
 /**
  * 应用一次修改。返回新文档（revision + 1）；没有任何实际变化时返回 null。
@@ -40,6 +46,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const changed = new Set<DepKey>();
   const sections: string[] = [];
   const override = body.overrideConfirmed === true;
+  let overrideUsed = false;
 
   if (body.requirements !== undefined) {
     if (!isObj(body.requirements)) return bad('requirements 需要是对象');
@@ -55,6 +62,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null && !override) {
         throw new HttpError(409, 'confirmed_field', `「${spec.label}」已由用户确认为「${existing.value}」，不能直接改。请先向用户说明要改成什么、为什么，用户同意后再带 overrideConfirmed 提交。`);
       }
+      if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null) overrideUsed = true;
       let status = existing?.status ?? 'pending';
       if (input.status !== undefined) {
         if (input.status !== 'confirmed' && input.status !== 'pending') return bad('确认状态只能是 confirmed 或 pending');
@@ -86,12 +94,16 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       doc.itinerary = doc.itinerary.filter((item) => item.itemId !== id);
       dirty ||= doc.itinerary.length !== before;
     }
-    for (const raw of itineraryOp.upsert) {
+    for (const [position, raw] of itineraryOp.upsert.entries()) {
+      try {
       const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
       const index = id ? doc.itinerary.findIndex((item) => item.itemId === id) : -1;
       const next = normalizeItineraryItem(raw, actor, index >= 0 ? doc.itinerary[index] : undefined);
       if (index >= 0) { if (same(doc.itinerary[index], next)) continue; doc.itinerary[index] = next; } else doc.itinerary.push(next);
       dirty = true;
+      } catch (error) {
+        throw located(error, '行程', position);
+      }
     }
     if (doc.itinerary.length > LIMITS.itinerary) return bad(`行程最多 ${LIMITS.itinerary} 条`);
     doc.itinerary.sort((a, b) => a.day - b.day || a.startAt.localeCompare(b.startAt) || a.itemId.localeCompare(b.itemId));
@@ -109,7 +121,8 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
         for (const item of doc.budgetItems) if (item.resourceId === id) item.resourceId = null;
       }
     }
-    for (const raw of resourceOp.upsert) {
+    for (const [position, raw] of resourceOp.upsert.entries()) {
+      try {
       const id = isObj(raw) && typeof raw.resourceId === 'string' ? raw.resourceId : undefined;
       const index = id ? doc.resources.findIndex((r) => r.resourceId === id) : -1;
       const existing = index >= 0 ? doc.resources[index] : undefined;
@@ -119,6 +132,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       }
       if (index >= 0) { if (same(existing, next)) continue; doc.resources[index] = next; } else doc.resources.push(next);
       dirty = true;
+      } catch (error) {
+        throw located(error, '资源', position);
+      }
     }
     if (doc.resources.length > LIMITS.resources) return bad(`资源最多 ${LIMITS.resources} 个`);
     if (dirty) { changed.add('resources'); sections.push('资源'); }
@@ -132,7 +148,8 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       doc.budgetItems = doc.budgetItems.filter((item) => item.itemId !== id);
       dirty ||= doc.budgetItems.length !== before;
     }
-    for (const raw of budgetOp.upsert) {
+    for (const [position, raw] of budgetOp.upsert.entries()) {
+      try {
       const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
       const index = id ? doc.budgetItems.findIndex((item) => item.itemId === id) : -1;
       const existing = index >= 0 ? doc.budgetItems[index] : undefined;
@@ -143,6 +160,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       if (next.resourceId && !doc.resources.some((r) => r.resourceId === next.resourceId)) return bad(`成本项「${next.name}」关联的资源不存在`);
       if (index >= 0) { if (same(existing, next)) continue; doc.budgetItems[index] = next; } else doc.budgetItems.push(next);
       dirty = true;
+      } catch (error) {
+        throw located(error, '成本项', position);
+      }
     }
     if (doc.budgetItems.length > LIMITS.budgetItems) return bad(`成本项最多 ${LIMITS.budgetItems} 个`);
     if (dirty) { changed.add('costs'); sections.push('成本预算'); }
@@ -181,6 +201,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       if (actor === 'agent' && existing?.source === 'user' && !override) {
         throw new HttpError(409, 'user_edited_section', `「${module.title}」是用户亲手改过的，不能直接覆盖。请先告诉用户你想怎么改，用户同意后再带 overrideConfirmed 提交。`);
       }
+      if (actor === 'agent' && existing?.source === 'user') overrideUsed = true;
       if (content === '') delete doc.proposal[key];
       else {
         doc.proposal[key] = { content, source: actor, updatedAt: now, revision: current.revision + 1, stale: false, staleReason: null };
@@ -204,7 +225,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const staleList = [...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleSections.map((m) => `方案${m.title}`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)];
   const tail = staleList.length ? `；因此过期：${staleList.join('、')}` : '';
   appendEvent(doc, type, actor, `修改了${sections.join('、')}${tail}`, now);
-  return { doc, impact, changedSections: sections };
+  return { doc, impact, changedSections: sections, overrideUsed };
 }
 
 export function registerArtifact(current: PlanningDoc, body: Record<string, unknown>, actor: Actor, now: number): { doc: PlanningDoc; artifact: Artifact } {

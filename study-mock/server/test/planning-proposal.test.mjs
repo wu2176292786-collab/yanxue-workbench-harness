@@ -182,6 +182,28 @@ describe('回写项目资料（单向，只回写已确认的值）', () => {
   });
 });
 
+describe('试运行与错误定位', () => {
+  test('dryRun 只校验不保存，并如实报告是否需要用户同意', async () => {
+    const { app, raw } = await fresh();
+    try {
+      const dry = (body, headers = AGENT) => raw('PATCH', '', { expectedRevision: 0, dryRun: true, ...body }, headers);
+      // 填空白字段：不需要同意
+      let res = await dry({ overrideConfirmed: true, requirements: { teachers: 24 } });
+      assert.deepEqual(res.json(), { dryRun: true, wouldChange: true, overrideUsed: false, revision: 0 });
+      // 改已确认的值：需要同意
+      res = await dry({ overrideConfirmed: true, requirements: { students: 260 } });
+      assert.equal(res.json().overrideUsed, true);
+      // 没带同意标记时，改已确认的值照样被拒绝
+      assert.equal((await dry({ requirements: { students: 260 } })).statusCode, 409);
+      // 不合格的内容：试运行就报错，而且说清是第几条
+      res = await dry({ overrideConfirmed: true, requirements: { students: 260 }, itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '10:00', title: '课' }, { day: 1, startAt: '10:00', endAt: '11:00' }] } });
+      assert.equal(res.statusCode, 400);
+      assert.match(res.json().message, /^第 2 条行程：行程名称不能为空/);
+      assert.equal((await raw('GET', '')).json().revision, 0, '试运行什么都没保存');
+    } finally { await app.close(); }
+  });
+});
+
 describe('教学质量审查（G2）', () => {
   test('记录审查意见只是建议：不改变硬门槛，数据再变就标为过期', async () => {
     const { app, ok, raw, rev } = await fresh();
