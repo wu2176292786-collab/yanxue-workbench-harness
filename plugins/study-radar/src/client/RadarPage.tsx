@@ -115,6 +115,14 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
     } catch (e) { showToast(errText(e)) }
   }
 
+  const onDismiss = async (item: Opportunity) => {
+    if (!window.confirm(`从列表删除这条商机「${item.title.slice(0, 30)}」？删除后不再展示，也不影响其他用户。`)) return
+    try {
+      await radarApi(`notices/${encodeURIComponent(item.noticeId)}/dismiss`, {})
+      showToast('商机已删除')
+      void list.reload(); void overview.reload()
+    } catch (e) { showToast(errText(e)) }
+  }
   const ruleAction = async (rule: Rule, action: 'pause' | 'resume' | 'run' | 'delete') => {
     if (action === 'delete' && !window.confirm(`删除监测「${rule.name}」？已发现的商机、收藏和消息会保留。`)) return
     try {
@@ -203,6 +211,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
             onOpen={setOpenNotice}
             onStar={item => void toggleStar(item)}
             onAdopt={item => void adopt(item)}
+            onDismiss={item => void onDismiss(item)}
             onCreate={() => setEditing('new')}
             onRetry={() => void list.reload()}
           />
@@ -271,9 +280,9 @@ function StatCard({ icon, label, value, tone, red, pressed, onClick, badge }: {
   </button>
 }
 
-function OpportunityTable({ page, loading, error, hasRules, filtered, providerConfigured, onOpen, onStar, onAdopt, onCreate, onRetry }: {
+function OpportunityTable({ page, loading, error, hasRules, filtered, providerConfigured, onOpen, onStar, onAdopt, onDismiss, onCreate, onRetry }: {
   page: OpportunityPage | null; loading: boolean; error: string; hasRules: boolean; filtered: boolean; providerConfigured: boolean
-  onOpen: (id: string) => void; onStar: (item: Opportunity) => void; onAdopt: (item: Opportunity) => void; onCreate: () => void; onRetry: () => void
+  onOpen: (id: string) => void; onStar: (item: Opportunity) => void; onAdopt: (item: Opportunity) => void; onDismiss: (item: Opportunity) => void; onCreate: () => void; onRetry: () => void
 }) {
   if (error && !page) return <div className="rd-empty"><span className="rd-empty-ic"><TriangleAlert size={24} /></span><h3>商机列表暂不可用</h3><p>{error}</p><button type="button" className="rd-btn" onClick={onRetry}>重试</button></div>
   if (!page) return <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>{[0, 1, 2, 3].map(i => <div key={i} className="rd-skeleton" style={{ height: 40 }} />)}</div>
@@ -309,6 +318,7 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
               <Menu items={[
                 { label: '查看公告', onClick: () => onOpen(item.noticeId) },
                 !item.adoptedAt && { label: item.demo ? '采用（演示免费）' : '采用原文（80 积分）', onClick: () => onAdopt(item) },
+                { label: '删除商机', danger: true, onClick: () => onDismiss(item) },
               ]} />
             </div></td>
           </tr>

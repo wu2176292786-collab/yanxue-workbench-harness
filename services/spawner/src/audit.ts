@@ -39,6 +39,7 @@ export type AuditAction =
   /** 商机雷达：用户规则变更与手动执行。 */
   | "radar.rule_created"
   | "radar.rule_updated"
+  | "radar.opportunity_dismissed"
   | "radar.rule_deleted"
   | "radar.rule_paused"
   | "radar.rule_resumed"

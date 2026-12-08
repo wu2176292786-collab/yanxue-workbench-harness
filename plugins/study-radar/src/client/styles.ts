@@ -55,10 +55,10 @@ export const RADAR_CSS = String.raw`
 .rd-hero-refresh { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
   background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); color: #fff; backdrop-filter: blur(6px); }
 .rd-hero-refresh:hover { background: rgba(255,255,255,.24); }
-.rd-hero-create { height: 38px; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(10,26,60,.5);
+.rd-hero-create.rd-hero-create { height: 38px; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(10,26,60,.5);
   background: linear-gradient(180deg, #1C3A70, #14294F); color: #fff; font-size: 14px; font-weight: 600;
   display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 6px 16px rgba(10,26,60,.4), inset 0 1px 0 rgba(255,255,255,.16); }
-.rd-hero-create:hover:not(:disabled) { filter: brightness(1.15); }
+.rd-hero-create.rd-hero-create:hover:not(:disabled) { filter: brightness(1.15); }
 
 /* 按钮 */
 .rd-btn { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(214,222,234,.9); background: var(--rd-glass);

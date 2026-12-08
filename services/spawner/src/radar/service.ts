@@ -106,7 +106,7 @@ export class RadarService {
       this.#pool.query<Record<string, string>>(
         `WITH mine AS (
            SELECT DISTINCT ON (m.notice_id) m.notice_id, m.created_at, n.deadline_date, n.deadline_at
-             FROM radar_matches m JOIN radar_notices n ON n.notice_id = m.notice_id
+             FROM radar_matches m JOIN radar_notices n ON n.notice_id = m.notice_id AND m.hidden_at IS NULL
             WHERE m.owner_id = $1 ORDER BY m.notice_id, m.created_at)
          SELECT
            (SELECT count(*) FROM mine WHERE created_at >= $2) AS today_new,
@@ -182,12 +182,12 @@ export class RadarService {
         SELECT notice_id, max(created_at) AS matched_at, min(created_at) AS first_matched_at,
                array_agg(DISTINCT rule_id) AS rule_ids,
                (array_agg(reason ORDER BY created_at DESC))[1] AS reason
-          FROM radar_matches WHERE owner_id = $1 GROUP BY notice_id
+          FROM radar_matches WHERE owner_id = $1 AND hidden_at IS NULL GROUP BY notice_id
         UNION ALL
         SELECT f.notice_id, f.updated_at, f.updated_at, '{}'::text[], '{}'::jsonb
           FROM radar_followups f
          WHERE f.owner_id = $1 AND (f.starred OR f.followup_status <> 'none')
-           AND NOT EXISTS (SELECT 1 FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = f.notice_id)
+           AND NOT EXISTS (SELECT 1 FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = f.notice_id AND m.hidden_at IS NULL)
       )
       SELECT n.*, mine.matched_at, mine.first_matched_at, mine.rule_ids, mine.reason,
              COALESCE(f.starred, false) AS starred, COALESCE(f.followup_status, 'none') AS followup_status, f.adopted_at
@@ -252,17 +252,28 @@ export class RadarService {
     };
   }
 
+  async dismissOpportunity(user: SessionUser, noticeId: string, ip: string) {
+    // 软隐藏该用户此公告下的全部匹配行；行仍在，engine 幂等插入不会复活它们
+    const { rowCount } = await this.#pool.query(
+      `UPDATE radar_matches SET hidden_at = now() WHERE owner_id = $1 AND notice_id = $2 AND hidden_at IS NULL`,
+      [user.userId, noticeId],
+    );
+    if (!rowCount) throw new AppError("not_found", { message: "这条商机不存在，或已经被删除。" });
+    await writeAudit(this.#pool, { actorUserId: user.userId, actorIp: ip, action: "radar.opportunity_dismissed", targetType: "radar_notice", targetId: noticeId });
+    return { hidden: rowCount };
+  }
+
   async getNotice(user: SessionUser, noticeId: string) {
     const now = this.now();
     const { rows } = await this.#pool.query(
       `SELECT n.*, COALESCE(f.starred,false) AS starred, COALESCE(f.followup_status,'none') AS followup_status, f.note, f.adopted_at,
-              (SELECT array_agg(DISTINCT rule_id) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id) AS rule_ids,
-              (SELECT reason FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id ORDER BY created_at DESC LIMIT 1) AS reason,
-              (SELECT max(created_at) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id) AS matched_at
+              (SELECT array_agg(DISTINCT rule_id) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL) AS rule_ids,
+              (SELECT reason FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL ORDER BY created_at DESC LIMIT 1) AS reason,
+              (SELECT max(created_at) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL) AS matched_at
          FROM radar_notices n
          LEFT JOIN radar_followups f ON f.owner_id = $1 AND f.notice_id = n.notice_id
         WHERE n.notice_id = $2
-          AND (EXISTS (SELECT 1 FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id) OR f.notice_id IS NOT NULL)`,
+          AND (EXISTS (SELECT 1 FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL) OR f.notice_id IS NOT NULL)`,
       [user.userId, noticeId],
     );
     const row = rows[0];
