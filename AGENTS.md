@@ -72,3 +72,12 @@
 - 测试：`cd study-mock/server && node --test --test-concurrency=1 test/planning.test.mjs test/planning-proposal.test.mjs`（32 个，不连库）；`cd plugins/study-planning && npm test && npm run typecheck && npm run build`。
 - 部署要点：研学后端要重建重启（`yx-study-backend`），实例镜像要重建（Dockerfile 的插件循环和 `deploy/profiles/study-lite` 已加入 study-planning）。
 
+## 图像工作台里的研学物料库（2026-12-08，第一批）
+
+- 需求文档：`~/Desktop/未命名文件夹/研学实践宝-研学物料设计与印刷交付规范.md`（第 6 节界面；第 2–4 节规格与提示词）。
+- 生图插件 `dsh-image-gen` 是第三方包，不 fork。`deploy/images/harness/patch-image-gen.mjs` 第 5 段只开三个口子（左侧位置、生成面板顶部位置、`generate(prompt, ratio)`），组件通过 `window.__yxStudioSlots = { Left, Right }` 注册；没注册时工作台和原来一样。
+- 物料库和表单是正常源码：`plugins/study-material-design/src/client/studio/`（`materials.ts` 15 种规格、`prompts.ts` 字段与提示词、`StudioSlots.tsx` 两个组件）。测试 `npm test`（`tests/studio-materials.test.ts`）。
+- 生成走插件自己的 `submit()`，模型 / 积分 / 画布落图都是原路径。提示词由程序确定性拼装，不调用模型改写；精确信息（二维码、印章、姓名、联系方式）只让模型留位置。
+- 本地改完补丁要对 `dsh-home/profiles/study/node_modules/dsh-image-gen/lib/client.js` 重新跑一次补丁脚本（幂等）。
+- 已知限制：当前生图模型只有 1:1 / 3:2 / 2:3 这类比例，条幅、易拉宝等会按最接近的比例生成，提示词要求把成品画面居中留白（界面有说明）。
+- 还没做：画布上的成品比例边界和出血/安全线、底部「同类模板推荐」、统一的 3D 物料图标（现在用 emoji 占位）、名单导入与批量套版、高清输出与印前检查（第 5 节，第二批）。未部署云端。

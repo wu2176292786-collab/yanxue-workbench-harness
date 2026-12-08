@@ -24,6 +24,14 @@
  *      切换器。中文标签改为「生图」，与用户「在输入框那行切 flare/sunburst」的
  *      使用记忆一致；菜单标题仍是「生图模型」，英文界面不变。
  *
+ * 5) 研学物料工作台的挂载点（2026-12-08）
+ *    - 生图工作台（StudioView）是一个整体组件，没有给外部留位置。这里只开三个口子：
+ *      左侧一个位置、生成面板顶部一个位置，以及一个「用这段提示词和比例发起生成」的函数。
+ *    - 物料库、动态表单、15 种物料的规格和提示词都不在这里，在
+ *      plugins/study-material-design/src/client/studio/（正常源码，有测试）。
+ *      它通过 window.__yxStudioSlots = { Left, Right } 注册两个组件；没注册时工作台和原来完全一样。
+ *    - 生成仍然走插件自己的 submit()：模型、积分、画布落图、历史记录都是原有路径。
+ *
  * 用法：node patch-image-gen.mjs <path/to/dsh-image-gen/lib/client.js>
  * 版本不匹配或锚点缺失时构建失败，禁止静默产出没有修复的镜像。
  */
@@ -41,6 +49,7 @@ const MARK_CANVAS = 'yx-canvas-keepalive-v2'
 const MARK_COLUMN = 'yx-canvas-column-pos-v1'
 const MARK_CAMERA = 'yx-canvas-camera-guard-v1'
 const MARK_PILL = 'yx-pill-label-v1'
+const MARK_MATERIALS = 'yx-material-studio-v1'
 
 const source = readFileSync(target, 'utf8')
 let patched = source
@@ -185,8 +194,73 @@ if (patched.includes(MARK_PILL)) {
   applied.push('pill')
 }
 
+// ---- 5) Material studio mount points ------------------------------------------------------
+if (patched.includes(MARK_MATERIALS)) {
+  applied.push('materials: already present')
+} else {
+  // (a) bridge: state + generate(), declared right before StudioView's return
+  const returnAnchor =
+    'return (0, react_jsx_runtime.jsxs)("section", {\n\t\t\t\tref: workbenchRootRef,\n\t\t\t\tclassName: "dsh-ig-workbench",'
+  uniqueIndex(patched, returnAnchor, 'materials:return')
+  const bridge = [
+    '/* ' + MARK_MATERIALS + ': mount points for the study material library and form */',
+    'const [yxTick, setYxTick] = (0, react.useState)(0);',
+    'const yxPendingRef = (0, react.useRef)(null);',
+    '(0, react.useEffect)(() => {',
+    '\tconst bump = () => setYxTick((n) => n + 1);',
+    '\twindow.addEventListener("yx-studio-slots", bump);',
+    '\treturn () => window.removeEventListener("yx-studio-slots", bump);',
+    '}, []);',
+    '(0, react.useEffect)(() => {',
+    '\tconst pending = yxPendingRef.current;',
+    '\tif (pending === null || mode !== "generate" || prompt !== pending.prompt || pending.ratio !== void 0 && ratio !== pending.ratio) return;',
+    '\tyxPendingRef.current = null;',
+    '\tsubmit();',
+    '});',
+    'const yxSlots = typeof window === "undefined" ? void 0 : window.__yxStudioSlots;',
+    'const yxApi = {',
+    '\ttick: yxTick,',
+    '\tgenerating: isGenerating,',
+    '\tconfigured: activeProfile?.configured === true,',
+    '\tratios: (activeProfile?.ratioOptions ?? []).map((option) => option.value),',
+    '\terror,',
+    '\trecentCollapsed: sidebarCollapsed,',
+    '\tcollapseRecent: () => { railToggledByUserRef.current = true; setSidebarCollapsed(true); },',
+    '\tgenerate: (nextPrompt, nextRatio) => {',
+    '\t\tif (isGenerating) return;',
+    '\t\tyxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio };',
+    '\t\tsetError(null);',
+    '\t\tsetMode("generate");',
+    '\t\tif (nextRatio !== void 0) setRatio(nextRatio);',
+    '\t\tsetPrompt(nextPrompt);',
+    '\t\tsetYxTick((n) => n + 1);',
+    '\t}',
+    '};',
+    '',
+  ].join('\n\t\t\t')
+  patched = patched.replace(returnAnchor, bridge + returnAnchor)
+
+  // (b) left slot: first child of the workbench grid
+  const gridAnchor =
+    'className: `dsh-ig-workbench-grid ${sidebarCollapsed ? "is-sidebar-collapsed" : ""} ${generateCollapsed ? "is-generate-collapsed" : ""}`,\n\t\t\t\t\t\tchildren: [\n'
+  uniqueIndex(patched, gridAnchor, 'materials:grid')
+  patched = patched.replace(
+    gridAnchor,
+    gridAnchor + '\t\t\t\t\t\t\tyxSlots?.Left ? (0, react_jsx_runtime.jsx)(yxSlots.Left, { api: yxApi }, "yx-materials") : null,\n',
+  )
+
+  // (c) right slot: between the generate panel's title and the native form
+  const formAnchor = '}), (0, react_jsx_runtime.jsxs)("div", {\n\t\t\t\t\t\t\t\t\tclassName: "dsh-ig-generator-form",'
+  uniqueIndex(patched, formAnchor, 'materials:form')
+  patched = patched.replace(
+    formAnchor,
+    '}), yxSlots?.Right ? (0, react_jsx_runtime.jsx)(yxSlots.Right, { api: yxApi }, "yx-material-form") : null, (0, react_jsx_runtime.jsxs)("div", {\n\t\t\t\t\t\t\t\t\tclassName: "dsh-ig-generator-form",',
+  )
+  applied.push('materials')
+}
+
 // ---- verify -------------------------------------------------------------------------------
-for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill']]) {
+for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials']]) {
   if (!patched.includes(mark)) {
     console.error(`[patch-image-gen] ${label} patch did not apply`)
     process.exit(1)

@@ -7,6 +7,8 @@ import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
 import { CREDITS_CSS } from './credits/credits.css.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
 import { PAGE_CSS } from './page-css.ts'
+import { MATERIAL_STUDIO_CSS } from './studio/studio.css.ts'
+import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
 import { StudyOrgPage } from './collab/OrgPage.tsx'
@@ -34,7 +36,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.studyShellCss = ''
-    style.textContent = SHELL_CSS + PAGE_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS
+    style.textContent = SHELL_CSS + PAGE_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')
@@ -45,6 +47,8 @@ export function apply(ctx: Context): void {
     return () => {}
   }, 'study: light theme default')
   const both = (value: string) => ({ light: value, dark: value })
+  // 图像工作台里的研学物料库和物料面板（挂载点由镜像构建时的补丁提供；没有补丁时这里不起作用）。
+  ctx.effect(() => registerStudioSlots(), 'study: material studio slots')
   ctx.effect(() => c.theme.overrideTokens('dsh-study-material-design', {
     '--dsw-alias-brand-primary': both(BRAND_BLUE),
     '--dsw-alias-button-primary-fill': both(BRAND_BLUE),
