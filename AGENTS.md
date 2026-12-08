@@ -12,6 +12,7 @@
 
 ## 关键事实
 
+- Magic Patterns MCP 已接入 Devin CLI 全局（`~/.config/devin/mcp_config.json`，key 存 `~/.config/devin/magicpatterns.key` 600 权限）——编程类 Agent 会话可直接生成/读取 UI 设计稿（MagicOS 项目），适合原型设计、界面重制；生成设计消耗 Magic Patterns 积分
 - 研学领域知识的单一事实源**暂时**在 `../主体/server/agent-knowledge/`（`plugins/study-manual` 运行时直读，见 src/index.ts 的 KNOWLEDGE_DIR）——**待办：迁入本仓库**
 - 研学相关插件在 `plugins/`：study-material-design（物料）、study-manual（手册 DOCX/PDF）、study-agui-bridge、study-execution-canvas；改完插件要 `npm run build` + 重启 3180
 - profile 配置：`dsh-home/profiles/study/cordis.patch.yml`（⚠️ 内含 web 搜索/抓取的 pin 配置注释，不要改错）
@@ -81,3 +82,11 @@
 - 本地改完补丁要对 `dsh-home/profiles/study/node_modules/dsh-image-gen/lib/client.js` 重新跑一次补丁脚本（幂等）。
 - 已知限制：当前生图模型只有 1:1 / 3:2 / 2:3 这类比例，条幅、易拉宝等会按最接近的比例生成，提示词要求把成品画面居中留白（界面有说明）。
 - 还没做：画布上的成品比例边界和出血/安全线、底部「同类模板推荐」、统一的 3D 物料图标（现在用 emoji 占位）、名单导入与批量套版、高清输出与印前检查（第 5 节，第二批）。未部署云端。
+
+## 云端部署的教训（2026-12-08 事故）
+
+- **磁盘**：服务器根分区 178G，当天攒了 30 多个 1.9GB 的工作台镜像加 26GB 构建缓存，磁盘写满，Spawner 的 PostgreSQL 无法完成检查点而起不来，平台中断约 2 分钟。部署前先 `df -h /`；可用空间低于 15GB 先 `docker builder prune -a -f`，并删掉自己构建的、已被取代的镜像。
+- **只替换部分文件的镜像**：`entrypoint.mjs` 会 import 同目录的其他脚本。另一个会话给它加了新依赖（`plugin-controls.mjs`）但还没上线时，把服务器源码里的 `entrypoint.mjs` 拷进线上镜像会让实例启动即崩。要改启动脚本，从**线上镜像里**取出它自己的那份再改；替换后用 `node` 实际检查它的本地 import 都存在，`node --check` 只查语法不够。
+- **卡在 booting 的实例**：容器退出、Spawner 又在启动过程中被重启时，实例行会永远停在 `booting`，回收和进入工作台都返回「仍在准备中」。平台没有自动恢复。处理办法是把该行从 `booting` 改成 `failed`（合法迁移），再请求一次 `/api/instances/ensure`；数据卷不受影响。手工操作记在服务器 `/root/yx-backups/manual-ops.log`。
+- **生图每日张数**：每个用户每天 10 张（`YX_IMAGE_DAILY_LIMIT`），计数在 Redis `yx:imgq:<日期>:<用户密钥哈希>:count`。做真实生图测试前先算好张数。
+- 生图比例配置实际生效的位置是实例里的 `/data/dsh-home/platform/bundle/cordis.patch.yml`（每次启动由 `entrypoint.mjs` 重写）；同目录的 `models.patch.yml` 是旧机制的残留文件，不生效。
