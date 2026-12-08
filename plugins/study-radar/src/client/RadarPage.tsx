@@ -13,11 +13,11 @@ import {
 import { RUN_LABEL, fmtBudget, fmtDateTime, fmtDay, fmtRelative, ruleSummary, scheduleLabel, typeTone } from './format.ts'
 import { NoticeDrawer, agentPrompt } from './NoticeDrawer.tsx'
 import { RuleEditor } from './RuleEditor.tsx'
-import { Menu, RadarGlyph, ReasonList, useToast } from './parts.tsx'
+import { Menu, RadarGlyph, ReasonList, SatelliteDish, useToast } from './parts.tsx'
 
 type Tab = 'all' | 'starred' | 'following'
 type Sort = 'published' | 'deadline' | 'budget'
-const PAGE = 20
+const PAGE = 10
 
 export interface RadarPageProps {
   select: (panelId: string | null) => void
@@ -55,27 +55,27 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   const [query, setQuery] = useState('')
   const [q, setQ] = useState('')
   const [region, setRegion] = useState('')
-  const [limit, setLimit] = useState(PAGE)
+  const [page, setPage] = useState(1)
   const [openNotice, setOpenNotice] = useState<string | null>(null)
   const [editing, setEditing] = useState<Rule | 'new' | null>(null)
   const [runsFor, setRunsFor] = useState<Rule | null>(null)
   const [toast, showToast] = useToast()
 
   useEffect(() => { const t = setTimeout(() => setQ(query.trim()), 300); return () => clearTimeout(t) }, [query])
-  useEffect(() => { setLimit(PAGE) }, [tab, type, closing, sort, q, region])
+  useEffect(() => { setPage(1) }, [tab, type, closing, sort, q, region])
 
   const overview = useLoad(() => radarApi<Overview>('overview'), [])
   const rules = useLoad(() => radarApi<{ rules: Rule[] }>('rules'), [])
   const feed = useLoad(() => radarApi<{ notifications: Notification[]; unread: number }>('notifications?limit=6'), [])
   const templates = useLoad(() => radarApi<Templates>('templates'), [])
   const list = useLoad(() => {
-    const params = new URLSearchParams({ tab, sort, limit: String(limit) })
+    const params = new URLSearchParams({ tab, sort, limit: String(PAGE), offset: String((page - 1) * PAGE) })
     if (type) params.set('type', type)
     if (closing) params.set('closing', '1')
     if (q) params.set('q', q)
     if (region.trim()) params.set('region', region.trim())
     return radarApi<OpportunityPage>(`opportunities?${params}`)
-  }, [tab, type, closing, sort, q, region, limit])
+  }, [tab, type, closing, sort, q, region, page])
 
   const refreshAll = useCallback(() => { void overview.reload(); void rules.reload(); void feed.reload(); void list.reload() }, [overview.reload, rules.reload, feed.reload, list.reload])
 
@@ -144,16 +144,17 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
 
   return <div data-radar="">
     <div className="rd-page">
-      <header className="rd-head">
-        <span className="rd-logo"><RadarGlyph size={32} /></span>
-        <div>
+      <header className="rd-hero">
+        <div className="rd-hero-text">
           <h1>商机雷达</h1>
-          <p>持续发现适合你的研学业务机会
-            {ov && <span className="rd-updated">{ov.provider.lastSuccessAt ? `数据更新于 ${fmtDateTime(ov.provider.lastSuccessAt)}` : '数据源尚未同步'}</span>}</p>
+          <p>持续发现适合你的研学业务机会</p>
+          {ov && <span className="rd-hero-updated"><Clock3 size={13} />{ov.provider.lastSuccessAt ? `数据更新于 ${fmtDateTime(ov.provider.lastSuccessAt)}` : '数据源尚未同步'}</span>}
         </div>
-        <span className="rd-spacer" />
-        <button type="button" className="rd-iconbtn" aria-label="刷新" title="刷新" onClick={refreshAll}><RefreshCw size={17} /></button>
-        <button type="button" className="rd-btn primary big" disabled={Boolean(unavailable)} onClick={() => setEditing('new')}><Plus size={18} />新建监测</button>
+        <SatelliteDish />
+        <div className="rd-hero-actions">
+          <button type="button" className="rd-hero-refresh" aria-label="刷新" title="刷新" onClick={refreshAll}><RefreshCw size={17} /></button>
+          <button type="button" className="rd-hero-create" disabled={Boolean(unavailable)} onClick={() => setEditing('new')}><Plus size={17} />新建监测</button>
+        </div>
       </header>
 
       {unavailable && <div className="rd-banner" role="alert"><TriangleAlert size={16} /><div><b>商机雷达暂不可用。</b>{overview.error}<button type="button" className="rd-link" style={{ marginLeft: 8 }} onClick={refreshAll}>重试</button></div></div>}
@@ -163,10 +164,11 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
 
       <section className="rd-stats" aria-label="商机概览">
         <StatCard icon={<FilePlus2 size={22} />} label="今日新增" value={stat(ov?.counts.todayNew)} pressed={tab === 'all' && !closing && sort === 'published' && !type}
+          badge={ov && ov.counts.todayNew > 0 ? `+${ov.counts.todayNew}` : null}
           onClick={() => { setTab('all'); setClosing(false); setType(null); setSort('published') }} />
         <StatCard icon={<Users size={22} />} tone="orange" label="跟进中" value={stat(ov?.counts.following)} pressed={tab === 'following'} onClick={() => { setTab('following'); setClosing(false) }} />
         <StatCard icon={<Clock3 size={22} />} tone="red" label="即将截止（3 天内）" value={stat(ov?.counts.closingSoon)} red pressed={closing} onClick={() => { setTab('all'); setClosing(c => !c) }} />
-        <StatCard icon={<Bookmark size={22} />} label="已收藏" value={stat(ov?.counts.starred)} pressed={tab === 'starred'} onClick={() => { setTab('starred'); setClosing(false) }} />
+        <StatCard icon={<Bookmark size={22} />} tone="violet" label="已收藏" value={stat(ov?.counts.starred)} pressed={tab === 'starred'} onClick={() => { setTab('starred'); setClosing(false) }} />
       </section>
 
       <div className="rd-main">
@@ -183,6 +185,8 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
             <span className="rd-spacer" />
             <label className="rd-search"><Search size={14} /><input value={query} placeholder="搜索标题、采购单位、编号" aria-label="搜索商机" onChange={e => setQuery(e.target.value)} /></label>
             <label className="rd-search" style={{ minWidth: 120 }}><MapPin size={14} /><input value={region} placeholder="全部地区" aria-label="按地区筛选" onChange={e => setRegion(e.target.value)} /></label>
+          </div>
+          <div className="rd-sortrow">
             <select className="rd-select" aria-label="排序" value={sort} onChange={e => setSort(e.target.value as Sort)}>
               <option value="published">最新发布</option>
               <option value="deadline">截止时间最近</option>
@@ -202,9 +206,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
             onCreate={() => setEditing('new')}
             onRetry={() => void list.reload()}
           />
-          {list.data && list.data.items.length < list.data.total && <div className="rd-more">
-            <button type="button" className="rd-btn" disabled={list.loading} onClick={() => setLimit(l => l + PAGE)}>{list.loading ? '加载中…' : `加载更多（已显示 ${list.data.items.length} / ${list.data.total}）`}</button>
-          </div>}
+          {list.data && list.data.total > 0 && <Pager total={list.data.total} page={page} pageSize={PAGE} onPage={setPage} />}
         </section>
 
         <aside className="rd-col rd-side" aria-label="监测与推送">
@@ -241,7 +243,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
           <button type="button" className="rd-agent" onClick={() => startPrompt('我想用商机雷达里的招投标公告准备投标。请先告诉我你需要哪些信息（公告原文、企业资质、往年业绩），再帮我解读招标文件、核对资格条件并列出投标准备清单。')}>
             <span className="rd-agent-ic"><Sparkles size={22} /></span>
             <span style={{ flex: 1 }}><b>一键交给研学 Agent</b><small>解读招标文件、核对投标资格、生成投标方案与研学活动策划（对话中确认后才执行）</small></span>
-            <ChevronRight size={18} className="rd-muted" />
+            <span className="rd-agent-arrow"><ChevronRight size={18} /></span>
           </button>
         </aside>
       </div>
@@ -257,12 +259,15 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   </div>
 }
 
-function StatCard({ icon, label, value, tone, red, pressed, onClick }: {
-  icon: ReactNode; label: string; value: number | null; tone?: 'orange' | 'red'; red?: boolean; pressed: boolean; onClick: () => void
+function StatCard({ icon, label, value, tone, red, pressed, onClick, badge }: {
+  icon: ReactNode; label: string; value: number | null; tone?: 'orange' | 'red' | 'violet'; red?: boolean; pressed: boolean; onClick: () => void; badge?: string | null
 }) {
-  return <button type="button" className="rd-stat" aria-pressed={pressed} onClick={onClick}>
+  return <button type="button" className={`rd-stat tint-${tone ?? 'blue'}`} aria-pressed={pressed} onClick={onClick}>
     <span className={`rd-stat-ic${tone ? ` ${tone}` : ''}`}>{icon}</span>
-    <span><span>{label}</span>{value === null ? <b className="na">暂不可用</b> : <b className={red && value > 0 ? 'red' : ''}>{value}</b>}</span>
+    <span><span>{label}</span><span className="rd-stat-num">
+      {value === null ? <b className="na">暂不可用</b> : <b className={red && value > 0 ? 'red' : ''}>{value}</b>}
+      {badge && <em className="rd-stat-delta">↑ {badge}</em>}
+    </span></span>
   </button>
 }
 
@@ -295,22 +300,55 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
             </td>
             <td><div className="rd-meta"><span><MapPin size={13} />{item.regionName ?? '未公布'}</span><span><Building2 size={13} />{item.buyer ?? '未公布'}</span></div></td>
             <td><span className={`rd-money${item.budgetCny === null ? ' rd-muted' : ''}`}>{item.budgetCny === null ? '未公布' : `约 ${fmtBudget(item.budgetCny)}`}</span></td>
-            <td><span className={`rd-deadline${urgent ? ' urgent' : ''}`}>
-              {item.deadlineDate || item.deadlineAt ? fmtDay(item.deadlineDate ?? item.deadlineAt?.slice(0, 10) ?? null) : <span className="rd-muted">未公布</span>}
-              {item.remainingDays !== null && <small>{item.remainingDays < 0 ? '已截止' : `（剩 ${item.remainingDays} 天）`}</small>}</span></td>
+            <td><DeadlineCell item={item} urgent={urgent} /></td>
             <td><ReasonList reason={item.reason} budgetCny={item.budgetCny} /></td>
             <td onClick={e => e.stopPropagation()}><div className="rd-ops">
+              {item.adoptedAt && <span className="rd-tag green" title="已采用，完整内容免费查看">已采用</span>}
               <button type="button" className={`rd-iconbtn${item.starred ? ' on' : ''}`} aria-label={item.starred ? '取消收藏' : '收藏'} aria-pressed={item.starred} onClick={() => onStar(item)}>
                 {item.starred ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button>
-              {item.adoptedAt
-                ? <span className="rd-tag green" title="已采用，完整内容免费查看">已采用</span>
-                : <button type="button" className="rd-btn small primary-ghost" onClick={() => onAdopt(item)}>采用</button>}
-              <button type="button" className="rd-btn small" onClick={() => onOpen(item.noticeId)}>查看公告</button>
+              <Menu items={[
+                { label: '查看公告', onClick: () => onOpen(item.noticeId) },
+                !item.adoptedAt && { label: item.demo ? '采用（演示免费）' : '采用原文（80 积分）', onClick: () => onAdopt(item) },
+              ]} />
             </div></td>
           </tr>
         })}
       </tbody>
     </table>
+  </div>
+}
+
+/** 截止单元格：N 天后（≤3 天红色加急）+ 日期时刻；未公布灰显。 */
+function DeadlineCell({ item, urgent }: { item: Opportunity; urgent: boolean }) {
+  if (item.remainingDays === null && !item.deadlineDate && !item.deadlineAt) return <span className="rd-muted">未公布</span>
+  const dateStr = item.deadlineDate ?? item.deadlineAt?.slice(0, 10) ?? null
+  const timeStr = item.deadlineAt ? item.deadlineAt.slice(11, 16) : null
+  const caption = dateStr ? `（${dateStr.slice(5)}${timeStr ? ` ${timeStr}` : ''}）` : null
+  if (item.remainingDays === null) return <span className="rd-deadline">{fmtDay(dateStr)}{caption && <small>{caption}</small>}</span>
+  const lead = item.remainingDays < 0 ? '已截止' : item.remainingDays === 0 ? '今天截止' : `${item.remainingDays} 天后`
+  return <span className={`rd-deadline${urgent ? ' urgent' : ''}`}><b>{lead}</b>{caption && <small>{caption}</small>}</span>
+}
+
+/** 数字分页：页数多时中间省略。 */
+function Pager({ total, page, pageSize, onPage }: { total: number; page: number; pageSize: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / pageSize))
+  if (pages <= 1) return <div className="rd-pager"><span className="rd-muted">共 {total} 条</span></div>
+  const items: number[] = []
+  for (let i = 1; i <= pages; i += 1) {
+    if (i === 1 || i === pages || Math.abs(i - page) <= 2) items.push(i)
+  }
+  const seq: Array<number | '…'> = []
+  for (const i of items) {
+    if (seq.length && i - (seq[seq.length - 1] as number) > 1) seq.push('…')
+    seq.push(i)
+  }
+  return <div className="rd-pager">
+    <span className="rd-muted">共 {total} 条</span><span className="rd-spacer" />
+    <button type="button" aria-label="上一页" disabled={page <= 1} onClick={() => onPage(page - 1)}>‹</button>
+    {seq.map((it, idx) => it === '…'
+      ? <span key={`e${idx}`} className="rd-pager-ellipsis">…</span>
+      : <button key={it} type="button" aria-current={it === page ? 'page' : undefined} onClick={() => onPage(it)}>{it}</button>)}
+    <button type="button" aria-label="下一页" disabled={page >= pages} onClick={() => onPage(page + 1)}>›</button>
   </div>
 }
 

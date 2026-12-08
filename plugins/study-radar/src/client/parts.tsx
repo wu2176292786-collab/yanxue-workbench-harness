@@ -13,6 +13,41 @@ export function RadarGlyph({ size = 28 }: { size?: number }) {
   </svg>
 }
 
+/** 页头插画：卫星接收站（纯 SVG，无外部资源）。 */
+export function SatelliteDish() {
+  return <svg width="190" height="150" viewBox="0 0 190 150" fill="none" aria-hidden className="rd-hero-art">
+    <defs>
+      <linearGradient id="sd-dish" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stopColor="#EAF3FF" /><stop offset="1" stopColor="#9CC2F2" />
+      </linearGradient>
+      <linearGradient id="sd-mast" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#C9DEF8" /><stop offset="1" stopColor="#7EA9E4" />
+      </linearGradient>
+      <radialGradient id="sd-glow" cx=".5" cy=".5" r=".5">
+        <stop offset="0" stopColor="#BFE0FF" stopOpacity=".85" /><stop offset="1" stopColor="#BFE0FF" stopOpacity="0" />
+      </radialGradient>
+    </defs>
+    <circle cx="112" cy="62" r="58" fill="url(#sd-glow)" />
+    {/* 信号波 */}
+    <path d="M112 34a28 28 0 0 1 28 28" stroke="#D6E9FF" strokeWidth="3.5" strokeLinecap="round" opacity=".9" />
+    <path d="M112 20a42 42 0 0 1 42 42" stroke="#C2DEFF" strokeWidth="3.5" strokeLinecap="round" opacity=".6" />
+    <path d="M112 6a56 56 0 0 1 56 56" stroke="#AFD4FF" strokeWidth="3.5" strokeLinecap="round" opacity=".38" />
+    {/* 支柱与底座 */}
+    <rect x="66" y="92" width="10" height="34" rx="4" fill="url(#sd-mast)" />
+    <rect x="44" y="122" width="54" height="10" rx="5" fill="#8FB4E8" />
+    {/* 碟面（旋转的椭圆） */}
+    <g transform="rotate(-32 84 66)">
+      <ellipse cx="84" cy="66" rx="40" ry="26" fill="url(#sd-dish)" />
+      <ellipse cx="84" cy="66" rx="40" ry="26" stroke="#FFFFFF" strokeWidth="2" opacity=".7" />
+      <ellipse cx="84" cy="66" rx="26" ry="15" stroke="#FFFFFF" strokeWidth="1.6" opacity=".45" fill="none" />
+    </g>
+    {/* 馈源杆与馈源头 */}
+    <line x1="88" y1="62" x2="112" y2="40" stroke="#C9DEF8" strokeWidth="4" strokeLinecap="round" />
+    <circle cx="112" cy="40" r="6" fill="#EAF3FF" stroke="#9CC2F2" strokeWidth="2" />
+    <circle cx="112" cy="40" r="2.4" fill="#6A9BE0" />
+  </svg>
+}
+
 /** 只展示规则比对得到的事实；没有 AI 分数。预算/截止未公布时提示待核实。 */
 export function ReasonList({ reason, budgetCny }: { reason: Partial<MatchReason> | null; budgetCny: number | null }) {
   const lines: Array<{ text: string; warn?: boolean }> = []
