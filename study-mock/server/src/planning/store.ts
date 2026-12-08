@@ -15,6 +15,8 @@ export interface PlanningStore {
   /** 写入成功返回 true；版本已被别人推进返回 false（调用方回 409）。 */
   save(doc: PlanningDoc, expectedRevision: number): Promise<boolean>;
   delete(projectId: string): Promise<void>;
+  /** 某个租户的全部策划文档；tenantId = null 取非租户模式下的文档（调用方再按项目可见性过滤）。 */
+  listByTenant(tenantId: string | null): Promise<PlanningDoc[]>;
 }
 
 interface Line { kind: 'put' | 'delete'; projectId: string; doc?: PlanningDoc }
@@ -69,6 +71,10 @@ export class JsonlPlanningStore implements PlanningStore {
     return true;
   }
 
+  async listByTenant(tenantId: string | null): Promise<PlanningDoc[]> {
+    return [...this.docs.values()].filter((doc) => (doc.tenantId ?? null) === tenantId).map((doc) => structuredClone(doc));
+  }
+
   async delete(projectId: string): Promise<void> {
     if (!this.docs.has(projectId)) return;
     this.docs.delete(projectId);
@@ -103,6 +109,11 @@ export class PostgresPlanningStore implements PlanningStore {
       [doc.projectId, doc.tenantId, doc.revision, json, expectedRevision],
     );
     return result.rowCount === 1;
+  }
+
+  async listByTenant(tenantId: string | null): Promise<PlanningDoc[]> {
+    const { rows } = await this.pool.query<{ doc: PlanningDoc }>('SELECT doc FROM project_planning WHERE tenant_id IS NOT DISTINCT FROM $1', [tenantId]);
+    return rows.map((row) => row.doc);
   }
 
   async delete(projectId: string): Promise<void> {

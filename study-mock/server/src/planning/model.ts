@@ -121,6 +121,8 @@ export interface ResourceSelection {
   evidenceRef: string | null;
   note: string | null;
   source: Actor;
+  /** 来自企业供应商库（只能由 hub-select 写入，普通 PATCH 不能设置或改动）。 */
+  hubRef?: { supplierId: string; serviceId: string };
 }
 
 /** 价格来源由弱到强：参考价、人工估算、供应商报价、确认价、合同价、实际成本。 */
@@ -144,6 +146,27 @@ export interface BudgetItem {
   validUntil: string | null;
   note: string | null;
   source: Actor;
+  /** 企业供应商库快照（只能由 hub-select / hub-refresh 写入，普通 PATCH 不能设置或改动）。 */
+  hubRef?: BudgetHubRef;
+}
+
+/** 选用企业库报价时留下的快照：之后企业库再改价，项目里的数字不会跟着变。 */
+export interface BudgetHubRef {
+  supplierId: string;
+  serviceId: string;
+  quoteId: string | null;
+  quoteRevision: number | null;
+  snapshot: {
+    supplierName: string;
+    serviceName: string;
+    billingUnit: string;
+    priceState: string | null;
+    amountMinor: number | null;
+    priceSource: string | null;
+    validUntil: string | null;
+    status: 'pending' | 'confirmed' | null;
+    takenAt: number;
+  };
 }
 
 export const ARTIFACT_TYPES = ['proposal', 'student_handbook', 'teacher_handbook', 'budget_sheet', 'other'] as const;
@@ -380,6 +403,8 @@ export function normalizeResource(raw: unknown, actor: Actor, existing?: Resourc
     evidenceRef: optText(r.evidenceRef, 300, '依据'),
     note: optText(r.note, 300, '备注'),
     source: existing?.source ?? actor,
+    // 企业库关联只保留已有的那份；请求里带来的 hubRef 一律忽略（防止伪造来源）。
+    ...(existing?.hubRef ? { hubRef: existing.hubRef } : {}),
   };
 }
 
@@ -408,6 +433,8 @@ export function normalizeBudgetItem(raw: unknown, actor: Actor, existing?: Budge
     validUntil: validUntil === null || validUntil === undefined || validUntil === '' ? null : isIsoDate(validUntil) ? validUntil : bad('报价有效期需要是 YYYY-MM-DD'),
     note: optText(pick('note'), 300, '备注'),
     source: existing?.source ?? actor,
+    // 企业库快照只保留已有的那份；请求里带来的 hubRef 一律忽略（防止伪造快照）。
+    ...(existing?.hubRef ? { hubRef: existing.hubRef } : {}),
   };
 }
 

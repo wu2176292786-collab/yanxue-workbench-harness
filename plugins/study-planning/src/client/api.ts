@@ -56,6 +56,27 @@ export interface ResourceSelection {
   evidenceRef: string | null
   note: string | null
   source: Actor
+  /** 从企业供应商库加入时记下来源（docs/context-hub/CONTRACT.md §2.6）。 */
+  hubRef?: { supplierId: string; serviceId: string }
+}
+
+/** 成本项加入时的企业库快照：之后企业库改价，这里不变，由 hub-status 比对、用户决定是否采用新报价。 */
+export interface BudgetHubRef {
+  supplierId: string
+  serviceId: string
+  quoteId: string | null
+  quoteRevision: number | null
+  snapshot: {
+    supplierName: string
+    serviceName: string
+    billingUnit: string
+    priceState: 'priced' | 'free' | 'zero_unverified' | 'pending_inquiry' | 'missing' | null
+    amountMinor: number | null
+    priceSource: string | null
+    validUntil: string | null
+    status: 'pending' | 'confirmed' | null
+    takenAt: number
+  }
 }
 
 export interface BudgetItem {
@@ -70,6 +91,7 @@ export interface BudgetItem {
   validUntil: string | null
   note: string | null
   source: Actor
+  hubRef?: BudgetHubRef
 }
 
 export type ArtifactType = 'proposal' | 'student_handbook' | 'teacher_handbook' | 'budget_sheet' | 'other'

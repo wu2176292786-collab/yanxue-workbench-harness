@@ -115,17 +115,8 @@ export function Mountain({ size = 40 }: { size?: number }) {
 
 // ---- left sidebar ---------------------------------------------------------------------
 
-export const NAV = [
-  { id: 'study-dashboard', label: '工作台', icon: 'home' },
-  { id: null, label: '研学 Agent', icon: 'agent' },
-  // 由 dsh-study-radar 插件提供页面；未安装该插件时不显示入口（不做死按钮）。
-  { id: 'study-radar', label: '商机雷达', icon: 'radar', requires: 'dsh-study-radar' },
-  { id: 'study-projects', label: '研学项目', icon: 'folder' },
-  { id: 'study-templates', label: '模板中心', icon: 'template' },
-  { id: 'study-assets', label: '素材中心', icon: 'assets' },
-  { id: 'study-team', label: '团队协作', icon: 'team' },
-  { id: 'study-org', label: '企业空间', icon: 'org' },
-] as const
+export { NAV, navActive, navTarget } from './nav.ts'
+import { NAV, navActive, navTarget } from './nav.ts'
 
 const PLUGIN_LABEL: Record<string, { label: string; icon: string; tint: string }> = {
   'dsh-study-material-design': { label: '研学设计插件', icon: '研', tint: 'linear-gradient(180deg, #f2f7fe, #dfeaf9)' },
@@ -187,7 +178,7 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
   if (collapsed) return null
   return <aside className="st-side" data-study-shell="" aria-label="研学实践宝导航">
     <div className="st-brand"><span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span><div className="st-brand-text"><img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" /><small>AI 研学设计与运营平台</small></div></div>
-    {NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires)).map(item => <button key={item.label} type="button" className="st-nav" aria-current={active === item.id ? 'page' : undefined} onClick={() => select(item.id)}>
+    {NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires)).map(item => <button key={item.label} type="button" className="st-nav" aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
       {Icon[item.icon]}{item.label}
     </button>)}
     <button type="button" className="st-nav st-settings" onClick={openSettings} title="主题、语言等设置（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>

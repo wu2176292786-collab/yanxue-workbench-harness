@@ -1,0 +1,153 @@
+/** 界面用的纯函数（日期、文件大小、导入字段、默认标签等），方便单测。 */
+import { AUDIENCE, PRICE_STATE, priceText, yuan2, type PriceState } from '../shared/labels.ts'
+
+export * from '../shared/labels.ts'
+
+export type TabKey = 'suppliers' | 'references' | 'profile'
+export const TAB_STORAGE_KEY = 'yx:context-tab'
+const TABS: TabKey[] = ['suppliers', 'references', 'profile']
+
+/** 读取项目空间入口卡片写下的默认标签，读后删除；值不对时回落到供应商。 */
+export function takeInitialTab(storage: Pick<Storage, 'getItem' | 'removeItem'> | null | undefined): TabKey {
+  if (!storage) return 'suppliers'
+  let value: string | null = null
+  try {
+    value = storage.getItem(TAB_STORAGE_KEY)
+    if (value !== null) storage.removeItem(TAB_STORAGE_KEY)
+  } catch { /* 浏览器禁用存储时忽略 */ }
+  return TABS.includes(value as TabKey) ? (value as TabKey) : 'suppliers'
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/** 毫秒时间戳 → 「2026-12-08 14:30」（本机时区）。 */
+export function fmtDateTime(ms: number | null | undefined): string {
+  if (!ms) return '—'
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return '—'
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+export function fmtDate(ms: number | null | undefined): string {
+  return fmtDateTime(ms).slice(0, 10)
+}
+
+export function fileSize(bytes: number | null | undefined): string {
+  if (!bytes && bytes !== 0) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** 价格状态对应的色调。 */
+export function priceTone(state: string | null | undefined): 'green' | 'blue' | 'orange' | 'red' | 'gray' {
+  if (state === 'priced') return 'green'
+  if (state === 'free') return 'blue'
+  if (state === 'zero_unverified') return 'orange'
+  if (state === 'pending_inquiry') return 'orange'
+  return 'red'
+}
+
+/** 元（用户输入）是否合法：最多两位小数的非负数。 */
+export function validYuan(text: string): boolean {
+  return /^\d{1,10}(\.\d{1,2})?$/.test(text.trim().replace(/[,，]/g, ''))
+}
+
+/** 分 → 输入框里的元（不带单位、不带千分位）。 */
+export function minorToInput(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined) return ''
+  const s = yuan2(minor)
+  return s ? s.replace(/[, 元]/g, '') : ''
+}
+
+/** 导入字段键 → 中文名（和模板表头一致）。 */
+export const IMPORT_FIELDS: { key: string; label: string; required?: boolean }[] = [
+  { key: 'supplierName', label: '供应商名称', required: true }, { key: 'category', label: '类别', required: true },
+  { key: 'region', label: '所在地' }, { key: 'status', label: '合作状态' }, { key: 'contactPerson', label: '联系人' },
+  { key: 'phone', label: '电话' }, { key: 'address', label: '地址' }, { key: 'serviceRegions', label: '服务区域' },
+  { key: 'serviceName', label: '服务名称' }, { key: 'billingUnit', label: '计价单位' },
+  { key: 'priceStudent', label: '学生价' }, { key: 'priceTeacher', label: '教师价' }, { key: 'priceGroup', label: '团队价' },
+  { key: 'season', label: '淡旺季' }, { key: 'capacity', label: '接待上限' }, { key: 'duration', label: '时长(分钟)' },
+  { key: 'ageGroups', label: '适用学段' }, { key: 'priceSource', label: '价格来源' }, { key: 'inquiredAt', label: '询价日期' },
+  { key: 'validUntil', label: '有效期至' }, { key: 'discounts', label: '优惠政策' }, { key: 'payment', label: '付款方式' },
+  { key: 'cancellation', label: '取消政策' }, { key: 'qualification', label: '资质' }, { key: 'qualificationValidUntil', label: '资质有效期' },
+  { key: 'note', label: '备注' },
+]
+export function importFieldLabel(key: string | null | undefined): string {
+  if (!key) return '不导入'
+  return IMPORT_FIELDS.find(f => f.key === key)?.label ?? key
+}
+
+/** 必填字段有没有被映射上。 */
+export function missingRequiredMapping(mapping: Record<string, string | null>): string[] {
+  const mapped = new Set(Object.values(mapping).filter(Boolean))
+  return IMPORT_FIELDS.filter(f => f.required && !mapped.has(f.key)).map(f => f.label)
+}
+
+/** 一行导入数据可以选的处理方式：有重复只能「更新 / 跳过」，没有重复只能「新增 / 跳过」，有错误只能跳过。 */
+export function decisionOptions(row: { duplicate: unknown; issues: { level: string }[] }): ('create' | 'update' | 'skip')[] {
+  if (row.issues.some(i => i.level === 'error')) return ['skip']
+  return row.duplicate ? ['update', 'skip'] : ['create', 'skip']
+}
+/**
+ * 一行实际生效的处理方式：优先用用户选的；没选就用这一行自己的默认方式；默认方式不允许时取允许的第一项。
+ * 有错误的行后端默认仍是「新增」，但界面只允许「跳过」——这里统一成「跳过」，否则提交前的汇总会把它算进新增。
+ * 重复的行没选时保持后端默认的「跳过」，不会因为「更新」排在选项第一位而变成更新。
+ */
+export function effectiveDecision(
+  row: { duplicate: unknown; issues: { level: string }[]; decision?: 'create' | 'update' | 'skip' },
+  chosen?: 'create' | 'update' | 'skip' | null,
+): 'create' | 'update' | 'skip' {
+  const options = decisionOptions(row)
+  const wanted = chosen ?? row.decision
+  return wanted && options.includes(wanted) ? wanted : options[0]
+}
+export const DECISION: Record<string, string> = { create: '新增', update: '更新（追加新价格）', skip: '跳过' }
+export const OUTCOME: Record<string, string> = { created: '已新增', updated: '已更新', skipped: '已跳过', failed: '失败' }
+export const DUPLICATE_KIND: Record<string, string> = { supplier: '供应商已存在', service: '服务已存在', quote: '报价已存在' }
+
+export function rowPricesText(prices: { audience: string; priceState: PriceState; amountMinor: number | null }[] | undefined): string {
+  if (!prices || prices.length === 0) return '—'
+  return prices.map(p => `${(AUDIENCE[p.audience] ?? p.audience).replace(/价$/, '')} ${priceText(p)}`).join('；')
+}
+
+export function priceStateLabel(state: string | null | undefined): string {
+  return PRICE_STATE[state as PriceState] ?? '—'
+}
+
+/** 解析逗号/顿号分隔的标签：去空、去重、每个 ≤20 字、最多 20 个。 */
+export function parseTags(text: string): string[] {
+  const out: string[] = []
+  for (const raw of text.split(/[,，、;；\s]+/)) {
+    const t = raw.trim().slice(0, 20)
+    if (t && !out.includes(t)) out.push(t)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+/** 今天（北京时间）YYYY-MM-DD。 */
+export function todayBeijing(now = Date.now()): string {
+  return new Date(now + 8 * 3600_000).toISOString().slice(0, 10)
+}
+
+export type EntryAction = 'import-suppliers' | 'upload-reference'
+export const ACTION_STORAGE_KEY = 'yx:context-action'
+
+/** 读取入口卡片写下的「直接打开」动作，读后删除；值不对时返回 null。动作隐含对应的标签。 */
+export function takeEntryAction(storage: Pick<Storage, 'getItem' | 'removeItem'> | null | undefined): EntryAction | null {
+  if (!storage) return null
+  let value: string | null = null
+  try {
+    value = storage.getItem(ACTION_STORAGE_KEY)
+    if (value !== null) storage.removeItem(ACTION_STORAGE_KEY)
+  } catch { /* ignore */ }
+  return value === 'import-suppliers' || value === 'upload-reference' ? value : null
+}
+
+/** 入口卡片写下的标签和动作合在一起：有动作时以动作对应的标签为准。 */
+export function takeEntry(storage: Pick<Storage, 'getItem' | 'removeItem'> | null | undefined): { tab: TabKey; action: EntryAction | null } {
+  const tab = takeInitialTab(storage)
+  const action = takeEntryAction(storage)
+  if (action === 'import-suppliers') return { tab: 'suppliers', action }
+  if (action === 'upload-reference') return { tab: 'references', action }
+  return { tab, action }
+}

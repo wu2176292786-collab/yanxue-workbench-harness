@@ -13,7 +13,8 @@ import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { budgetCsv } from './budget.ts';
 import { budgetXlsx, bundleZip, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
-import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type StageKey } from './model.ts';
+import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, newId, parseDecimal, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type PriceSource, type StageKey } from './model.ts';
+import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
 import { applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
 import { runQuality } from './quality.ts';
 import type { PlanningStore } from './store.ts';
@@ -24,9 +25,13 @@ export interface PlanningRouteCtx {
   assertProjectWrite(req: FastifyRequest, project: ProjectRecord): Promise<void>;
   /** 把已确认的需求回写到项目记录；不提供时不回写。 */
   patchProject?(projectId: string, patch: Record<string, unknown>): Promise<void>;
+  /** 企业供应商库（企业业务上下文中心）；不提供时 hub-* 路由返回 503。 */
+  hub?: PlanningHubBridge;
   /** 测试用的时钟。 */
   now?: () => number;
 }
+
+type MutateResult = { doc: PlanningDoc; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -46,29 +51,69 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return { project, doc };
   };
 
+  // ── 企业供应商库联动 ────────────────────────────────────────
+  const hubStatuses = async (req: FastifyRequest, doc: PlanningDoc): Promise<HubItemStatus[]> => {
+    if (!ctx.hub) return [];
+    const today = beijingDay(now());
+    const out: HubItemStatus[] = [];
+    for (const item of hubItems(doc)) {
+      const found = await ctx.hub.lookup(req, { serviceId: item.hubRef.serviceId, quoteId: item.hubRef.quoteId });
+      out.push(hubItemStatus(doc, item, found, today));
+    }
+    return out;
+  };
+  /** 质量门要用的企业库状态；企业库读不到时不影响策划本身（只少两条提醒）。 */
+  const hubStatusMap = async (req: FastifyRequest, doc: PlanningDoc): Promise<Map<string, HubItemStatus> | undefined> => {
+    if (!ctx.hub || !doc.budgetItems.some((item) => item.hubRef)) return undefined;
+    try {
+      return new Map((await hubStatuses(req, doc)).map((s) => [s.itemId, s]));
+    } catch (error) {
+      console.error('[planning] hub status unavailable:', error instanceof Error ? error.message : 'unknown');
+      return undefined;
+    }
+  };
+  const hub = (): PlanningHubBridge => {
+    if (!ctx.hub) throw new HttpError(503, 'context_store_unavailable', '企业资料库没有配置');
+    return ctx.hub;
+  };
+  const snapshotFromHub = (found: HubLookup) => ({
+    supplierName: found.supplier!.name,
+    serviceName: found.service!.name,
+    billingUnit: found.service!.billingUnit,
+    priceState: found.quote?.priceState ?? null,
+    amountMinor: found.quote?.amountMinor ?? null,
+    priceSource: found.quote?.priceSource ?? null,
+    validUntil: found.quote?.validUntil ?? null,
+    status: found.quote?.status ?? null,
+    takenAt: now(),
+  });
+  const PLANNING_PRICE_SOURCES: PriceSource[] = ['reference', 'estimate', 'quote', 'confirmed', 'contract'];
+  const itemPriceSource = (found: HubLookup): PriceSource =>
+    found.quote && (PLANNING_PRICE_SOURCES as string[]).includes(found.quote.priceSource) ? found.quote.priceSource as PriceSource : 'estimate';
+
   /**
    * 写操作的统一外壳：权限 → 幂等 → 版本比较 → 应用 → 比较并写入。
    * fn 返回 null 表示这次请求没有实际变化（不推进版本）。
    */
   const mutate = async (
     req: FastifyRequest,
-    fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor) => { doc: PlanningDoc; extra?: Record<string, unknown> } | null,
+    fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor) => MutateResult | Promise<MutateResult>,
   ) => {
     const { project, doc: current } = await load(req);
     await ctx.assertProjectWrite(req, project);
     const body = bodyOf(req);
     const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
     if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
-    if (key && current.idempotency.includes(key)) return { ...snapshotOf(current, project.name, now()), changed: false, replayed: true };
+    if (key && current.idempotency.includes(key)) return { ...snapshotOf(current, project.name, now(), await hubStatusMap(req, current)), changed: false, replayed: true };
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
-    const result = fn(current, body, actorOf(req));
+    const result = await fn(current, body, actorOf(req));
     // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
     // 以及是不是真的需要用户同意（overrideUsed）。
     if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
-    if (!result) return { ...snapshotOf(current, project.name, now()), changed: false };
+    if (!result) return { ...snapshotOf(current, project.name, now(), await hubStatusMap(req, current)), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     if (!(await store().save(result.doc, expected))) throw conflict();
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
@@ -85,7 +130,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
         }
       }
     }
-    return { ...snapshotOf(result.doc, project.name, now()), changed: true, projectSync, ...result.extra };
+    return { ...snapshotOf(result.doc, project.name, now(), await hubStatusMap(req, result.doc)), changed: true, projectSync, ...result.extra };
   };
 
   const userOnly = (actor: Actor, what: string) => {
@@ -94,8 +139,82 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.get('/api/projects/:id/planning', async (req) => {
     const { project, doc } = await load(req);
-    return snapshotOf(doc, project.name, now());
+    return snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc));
   });
+
+  /**
+   * 从企业供应商库选用一项服务：服务端从企业库取名称、单位和报价（不是模型报的价），
+   * 新增一条资源和一条成本项，并在成本项上留下报价快照。档期永远是 unknown（企业库不代表有档期）。
+   */
+  app.post('/api/projects/:id/planning/hub-select', async (req) => mutate(req, async (current, body, actor) => {
+    const bridge = hub();
+    const serviceId = typeof body.serviceId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(body.serviceId) ? body.serviceId : null;
+    if (!serviceId) throw new HttpError(400, 'invalid_planning', '需要带上企业库里的服务编号 serviceId');
+    const quoteId = body.quoteId === undefined || body.quoteId === null ? null : typeof body.quoteId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(body.quoteId) ? body.quoteId : null;
+    if (body.quoteId !== undefined && body.quoteId !== null && quoteId === null) throw new HttpError(400, 'invalid_planning', 'quoteId 编号不正确');
+    if (body.quantity === undefined || body.quantity === null || body.quantity === '') throw new HttpError(400, 'invalid_planning', '需要带上数量 quantity');
+    parseDecimal(body.quantity, 3, '数量');
+    const found = await bridge.lookup(req, { serviceId, quoteId });
+    if (!found.service || !found.supplier) throw new HttpError(404, 'service_not_found', '企业库里找不到这项服务');
+    if (quoteId && !found.quote) throw new HttpError(404, 'quote_not_found', '企业库里找不到这条报价');
+    const service = found.service;
+    const resourceId = newId('rs');
+    const itemId = newId('bi');
+    const validUntil = found.quote?.validUntil && isIsoDate(found.quote.validUntil) ? found.quote.validUntil : null;
+    const patch = applyPatch(current, {
+      resources: { upsert: [{
+        resourceId, category: service.resourceCategory, name: service.name, provider: found.supplier.name,
+        capacity: service.capacityNote ?? (service.capacity !== null ? `${service.capacity} 人` : null),
+        availability: 'unknown', evidenceRef: '企业供应商库',
+      }] },
+      budget: { upsert: [{
+        itemId, category: service.resourceCategory, name: service.name, resourceId, quantity: body.quantity, unit: service.billingUnitLabel,
+        unitPriceMinor: found.quote?.amountMinor ?? null, priceSource: 'estimate', validUntil,
+        note: found.quote ? null : '企业库里这项服务还没有报价',
+      }] },
+    }, actor, now());
+    if (!patch) return null;
+    const resource = patch.doc.resources.find((r) => r.resourceId === resourceId)!;
+    resource.hubRef = { supplierId: found.supplier.supplierId, serviceId: service.serviceId };
+    const item = patch.doc.budgetItems.find((i) => i.itemId === itemId)!;
+    // 价格来源取企业库报价自己的来源：这是服务端从权威库取值，不是 Agent 自己标的。
+    item.priceSource = itemPriceSource(found);
+    item.hubRef = { supplierId: found.supplier.supplierId, serviceId: service.serviceId, quoteId: found.quote?.quoteId ?? null, quoteRevision: found.quote?.revision ?? null, snapshot: snapshotFromHub(found) };
+    return { doc: patch.doc, extra: { impact: patch.impact, resourceId, itemId } };
+  }));
+
+  app.get('/api/projects/:id/planning/hub-status', async (req) => {
+    const { doc } = await load(req);
+    hub();
+    return { items: (await hubStatuses(req, doc)).map(({ itemName: _name, ...rest }) => rest) };
+  });
+
+  /** 用企业库最新报价更新一条成本项和它的快照（只能用户操作；已确认的项不自动改）。 */
+  app.post('/api/projects/:id/planning/hub-refresh', async (req) => mutate(req, async (current, body, actor) => {
+    userOnly(actor, '按企业库更新报价');
+    const bridge = hub();
+    const item = current.budgetItems.find((i) => i.itemId === body.itemId);
+    if (!item) throw new HttpError(404, 'item_not_found', '找不到这个成本项');
+    if (!item.hubRef) throw new HttpError(409, 'not_from_hub', '这个成本项不是从企业库选的，没有可更新的报价');
+    if (hubLocked(current, item)) throw new HttpError(409, 'snapshot_locked', '这一项已确认，不会自动改价；如需改价请先重新打开资源计调阶段');
+    if (!item.hubRef.quoteId) throw new HttpError(409, 'hub_source_removed', '选用时企业库里还没有报价，请在企业库补上报价后重新选用');
+    const found = await bridge.lookup(req, { serviceId: item.hubRef.serviceId, quoteId: item.hubRef.quoteId });
+    if (!found.service || !found.supplier || !found.quote) throw new HttpError(409, 'hub_source_removed', '企业库里的这条报价已被删除，无法更新；这里保留的是当时的快照');
+    const quote = found.quote;
+    if (quote.revision === item.hubRef.quoteRevision && quote.amountMinor === item.hubRef.snapshot.amountMinor && quote.priceState === item.hubRef.snapshot.priceState) return null;
+    const patch = applyPatch(current, { budget: { upsert: [{
+      itemId: item.itemId, unitPriceMinor: quote.amountMinor, priceSource: itemPriceSource(found),
+      validUntil: quote.validUntil && isIsoDate(quote.validUntil) ? quote.validUntil : null,
+    }] } }, 'user', now());
+    const doc = patch ? patch.doc : structuredClone(current);
+    if (!patch) {
+      doc.revision += 1; doc.updatedAt = now(); doc.updatedBy = actor;
+      appendEvent(doc, 'budget', actor, `按企业库第 ${quote.revision} 版报价更新了「${item.name}」的快照（金额没变）`, now());
+    }
+    const next = doc.budgetItems.find((i) => i.itemId === item.itemId)!;
+    next.hubRef = { ...item.hubRef, quoteRevision: quote.revision, snapshot: snapshotFromHub(found) };
+    return { doc, extra: { impact: patch?.impact ?? null } };
+  }));
 
   /** 轻量轮询：界面用它判断是否有新版本，再决定要不要重新取整份数据。 */
   app.get('/api/projects/:id/planning/revision', async (req) => {

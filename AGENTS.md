@@ -90,3 +90,16 @@
 - **卡在 booting 的实例**：容器退出、Spawner 又在启动过程中被重启时，实例行会永远停在 `booting`，回收和进入工作台都返回「仍在准备中」。平台没有自动恢复。处理办法是把该行从 `booting` 改成 `failed`（合法迁移），再请求一次 `/api/instances/ensure`；数据卷不受影响。手工操作记在服务器 `/root/yx-backups/manual-ops.log`。
 - **生图每日张数**：每个用户每天 10 张（`YX_IMAGE_DAILY_LIMIT`），计数在 Redis `yx:imgq:<日期>:<用户密钥哈希>:count`。做真实生图测试前先算好张数。
 - 生图比例配置实际生效的位置是实例里的 `/data/dsh-home/platform/bundle/cordis.patch.yml`（每次启动由 `entrypoint.mjs` 重写）；同目录的 `models.patch.yml` 是旧机制的残留文件，不生效。
+
+## 企业业务上下文中心（Study Context Hub，2026-12-08，V1.0 P0，已部署云端）
+
+- 需求文档：`~/Downloads/Study-Context-Hub.md`；前后端契约：`docs/context-hub/CONTRACT.md`（改接口先改它）。
+- 范围：供应商资源库（供应商 / 服务商品 / 报价版本分离）、Excel·CSV 导入（模板 → 映射 → 预览校验 → 确认 → 失败行 CSV）、研学方案参考库（上传 + 全文检索带出处）、企业经营档案；策划工作台资源计调可从企业库选服务并保存报价快照。
+- 后端：`study-mock/server/src/context/`（model / store 双驱动 / import / xlsx / references / planning-link / routes），迁移 `015_context_hub.sql`，路由 `/api/context/*`；planning 侧 `src/planning/hub.ts` + `hub-select` / `hub-status` / `hub-refresh`。
+- 插件：`plugins/study-context-hub`（Client 企业空间页面 `study-context`；Host 10 个工具 + 技能 `yanxue-context-hub`）。`study-material-design` 代理前缀加了 `context`，项目空间有三张入口卡片（`ContextHubCards.tsx`），「企业空间」导航在本插件已安装时打开 `study-context`。
+- 规则在后端强制：作用域只由服务端定（租户凭据 → `user:<id>` → `local`），跨作用域一律 404；`x-yx-actor: agent` 写企业库一律 403，Agent 读到的供应商没有电话和地址；报价追加新版本不改旧版本；项目里的快照不会被企业库更新覆盖，只有用户点「采用新报价」才更新，已确认的项锁定。
+- 已知坑：multipart 字段值在 `src/multipart.ts` 里已按 UTF-8 解码，**不要再做一次 latin1→utf8**（只有文件名是 latin1）；参考库出处可能是「第 1–3 段」这种区间；导入预览里有错误的行，后端默认 decision 仍是 `create`，界面用 `effectiveDecision` 统一成「跳过」。
+- 测试：`cd study-mock/server && node --test --test-concurrency=1 test/planning.test.mjs test/planning-proposal.test.mjs test/context-*.test.mjs`（55 个）；全量 `test/*.test.mjs` 169 个（160 通过、9 跳过）。插件：`plugins/study-context-hub` `npm test && npm run typecheck && npm run build`（23 个）；`study-planning`（14 个）、`study-material-design`（20 个）同样三条命令。
+- 部署（2026-12-08 23:48 上云）：实例镜像 `yx-harness:contexthub-20261208`（在云端仓库根目录 `docker build -f deploy/images/harness/Dockerfile -t … .`）；数据后端重建为 `yx-study-backend:wave2`。云端没有 `DATABASE_URL`，上下文数据落 JSONL（`/data/context.jsonl`），迁移 015 不执行。切换：`cp -p .env .env.bak-<名字>` → 改 `YX_INSTANCE_IMAGE` → `docker compose up -d spawner` → 用用户会话调 `POST /api/instances/stop` 再调 `/api/instances/ensure`。只同步了上下文中心相关路径（`plugins/study-context-hub`、`plugins/study-material-design`、`plugins/study-planning`、`study-mock/server`、`docs/context-hub`、`deploy/images/harness/Dockerfile`、`deploy/profiles/study-lite/package.json`），`services/` 没动（别的会话提交的 spawner 代理修复 b144a65 仍未上云）。
+- 部署时踩到的坑：rsync 传多个源路径必须加 `-R`，否则只取基本名直接落到云端仓库根目录；`.tools/` 是本机符号链接，必须排除；`plugins/*/.workspace-state.json` 是本机状态，也要排除。云端验证：实例里用 `node:http` 带 `Host: <实例域名>:9500` 请求 `/?token=<launch-token>`（`/data/dsh-home/run/launch-token`）换页面 Cookie，再访问 `/study/api/context/*`。页面实测需要浏览器登录用户账号（ego 浏览器禁止读写 Cookie）。
+- 还没做：语义检索、报价变更的影响报告页（只有 `quotes/:id/impact` 接口和界面里的单条提示）、供应商评价与比价、历史方案回写企业库、Agent 实际对话调工具的联调（会调用模型）；`deploy/*/README.md` 里「4 个插件」的说法已过时。

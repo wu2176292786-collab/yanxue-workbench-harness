@@ -7,6 +7,7 @@
  * 由用户在对话里请研学 Agent 审查。软评分永远不能把这里的阻断项抹掉。
  */
 import { computeBudget } from './budget.ts';
+import type { HubItemStatus } from './hub.ts';
 import { ARTIFACT_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, type PlanningDoc, type StageKey } from './model.ts';
 
 export interface QualityIssue {
@@ -41,8 +42,11 @@ export function tripDays(doc: Pick<PlanningDoc, 'requirements'>): number | null 
   return days >= 1 ? days : null;
 }
 
-/** today：北京时间的自然日 YYYY-MM-DD，用来判断报价是否过期。 */
-export function runQuality(doc: PlanningDoc, today: string): QualityReport {
+/**
+ * today：北京时间的自然日 YYYY-MM-DD，用来判断报价是否过期。
+ * hub：企业库报价的当前状态（按成本项编号）；不提供时只做快照本身的检查。
+ */
+export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, HubItemStatus>): QualityReport {
   const issues: QualityIssue[] = [];
   const add = (gate: QualityIssue['gate'], severity: QualityIssue['severity'], stage: StageKey, message: string, ref: string | null = null) => {
     issues.push({ id: `${gate}-${issues.length + 1}`, gate, severity, stage, message, ref });
@@ -87,7 +91,16 @@ export function runQuality(doc: PlanningDoc, today: string): QualityReport {
   if (doc.budgetItems.length === 0) add('G1', 'blocker', 'resources', '成本预算表还是空的');
   if (budget.unpricedCount > 0) add('G1', 'blocker', 'resources', `有 ${budget.unpricedCount} 个成本项没有单价（未核算），合计不是完整成本`);
   for (const item of doc.budgetItems) {
+    const snap = item.hubRef?.snapshot;
+    if (snap?.validUntil && snap.validUntil < today) {
+      add('G1', 'warning', 'resources', `「${item.name}」用的企业库报价快照已于 ${snap.validUntil} 过期，请到企业库核对最新报价`, item.itemId);
+      if (item.validUntil === snap.validUntil) continue;
+    }
     if (item.validUntil && item.validUntil < today) add('G1', 'warning', 'resources', `「${item.name}」的报价已于 ${item.validUntil} 过期`, item.itemId);
+  }
+  for (const status of hub?.values() ?? []) {
+    if (status.removed) add('G1', 'warning', 'resources', `「${status.itemName}」引用的企业库报价已被删除，这里保留的是当时的快照`, status.itemId);
+    else if (status.changed) add('G1', 'warning', 'resources', `企业库里「${status.itemName}」的报价已有新版本（第 ${status.currentRevision} 版），这里用的是第 ${status.snapshotRevision ?? '-'} 版的快照；核对后可以选择更新`, status.itemId);
   }
   const soft = doc.budgetItems.filter((item) => item.unitPriceMinor !== null && (item.priceSource === 'reference' || item.priceSource === 'estimate')).length;
   if (soft > 0) add('G1', 'warning', 'resources', `有 ${soft} 个成本项用的是估算或参考价，签约前需要换成供应商报价`);

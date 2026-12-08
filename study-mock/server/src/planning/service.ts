@@ -6,6 +6,7 @@ import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
 import { runQuality, tripDays, type QualityReport } from './quality.ts';
+import type { HubItemStatus } from './hub.ts';
 import {
   ARTIFACT_LABEL, ARTIFACT_TYPES, DEP_LABEL, FIELD_SOURCES, LIMITS, PROPOSAL_MODULES, PROPOSAL_MODULE_BY_KEY, REQUIREMENT_FIELDS, REVIEW_LEVELS, STAGES, STAGE_LABEL,
   appendEvent, newId, normalizeBudgetItem, normalizeFieldValue, normalizeItineraryItem, normalizeResource,
@@ -358,8 +359,8 @@ export interface Snapshot {
   events: PlanningDoc['events'];
 }
 
-export function snapshotOf(doc: PlanningDoc, projectName: string, now: number): Snapshot {
-  const quality = runQuality(doc, beijingDay(now));
+export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, hub?: Map<string, HubItemStatus>): Snapshot {
+  const quality = runQuality(doc, beijingDay(now), hub);
   return {
     projectId: doc.projectId, projectName, persisted: doc.revision > 0, revision: doc.revision, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy,
     fields: REQUIREMENT_FIELDS,

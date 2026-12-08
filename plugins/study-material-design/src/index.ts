@@ -21,6 +21,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
 import { readGeneratedFile, resolveManualFileUrl } from './asset-file.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
+import { PASSTHROUGH_PREFIX } from './passthrough.ts'
 
 export const name = 'dsh-study-material-design'
 export const inject = ['tools', 'webServer', 'skills', 'systemPrompt']
@@ -71,11 +72,7 @@ async function readRaw(req: IncomingMessage, limit = 40 * 1024 * 1024): Promise<
   return Buffer.concat(chunks)
 }
 
-/**
- * Data domains forwarded verbatim (method, path, query, body, content-type)
- * to the study backend. Generation endpoints are deliberately absent.
- */
-const PASSTHROUGH_PREFIX = /^\/study\/api\/(templates|assets|projects|library|plans|workspace|workspaces|auth|health)(\/|$)/
+// PASSTHROUGH_PREFIX：透传给研学后端的数据域，定义见 passthrough.ts（无宿主依赖，便于单测）。
 
 /**
  * 租户凭据读取与请求头构造在 tenant-headers.ts：

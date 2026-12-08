@@ -32,6 +32,8 @@ export interface StudioCtx {
   askAgent: (text: string) => void
   goto: (stage: StageKey) => void
   issuesFor: (ref: string) => QualityIssue[]
+  /** 上一次 patch/post 没保存成功的原因（成功后清空）；弹层里据此给出就地提示。 */
+  lastFailure: () => { code: string; message: string } | null
 }
 
 type SaveState = 'idle' | 'saving' | 'conflict' | 'offline'
@@ -53,6 +55,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
   const [view, setView] = useState<StageKey | null>(null)
   const snapRef = useRef<Snapshot | null>(null)
   const saving = useRef(false)
+  const failure = useRef<{ code: string; message: string } | null>(null)
   snapRef.current = snap
 
   const loadSnapshot = useCallback(async (id: string, quiet = false) => {
@@ -118,6 +121,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
     setSave('saving')
     try {
       const next = await fn(current)
+      failure.current = null
       setSnap(next)
       setSave('idle')
       const impact = next.impact
@@ -135,6 +139,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       } else setNotice(null)
       return true
     } catch (error) {
+      failure.current = { code: error instanceof PlanningApiError ? error.code : 'error', message: errText(error) }
       if (error instanceof PlanningApiError && error.code === 'revision_conflict') {
         setSave('conflict')
         setNotice({ tone: 'error', text: '数据刚被更新过（研学 Agent 或另一个窗口），你这次修改没有保存。已载入最新数据——你的输入还在，核对后再保存一次。' })
@@ -168,6 +173,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
     askAgent: say,
     goto: setView,
     issuesFor: ref => snap.quality.issues.filter(i => i.ref === ref),
+    lastFailure: () => failure.current,
   }, [snap, save, run, say])
 
   const switchProject = async (id: string) => {

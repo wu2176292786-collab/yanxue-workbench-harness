@@ -34,6 +34,7 @@ import {
   type ProjectStatus,
 } from './api-projects.ts';
 import { getMaterial, type MaterialId } from './materials.ts';
+import { ContextHubCards } from './ContextHubCards.tsx';
 import { Dropdown, IconDots, Menu, Modal, toast } from './kit.tsx';
 import type { MenuItem } from './kit.tsx';
 import {
@@ -106,13 +107,13 @@ function closeProject() { setActiveId?.(null); }
 
 /* ---------------------------------------------------------------- entry */
 
-export function ProjectsPage() {
+export function ProjectsPage({ select }: { select?: (id: string | null) => void } = {}) {
   const [id, setId] = useState<string | null>(null);
   useEffect(() => {
     setActiveId = setId;
     return () => { setActiveId = null; };
   }, []);
-  return id ? <ProjectDetail id={id} /> : <ProjectDashboard />;
+  return id ? <ProjectDetail id={id} /> : <ProjectDashboard select={select} />;
 }
 
 /* ---------------------------------------------------------------- dashboard */
@@ -132,7 +133,7 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'archived', label: '已归档' },
 ];
 
-function ProjectDashboard() {
+function ProjectDashboard({ select }: { select?: (id: string | null) => void }) {
   const [projects, setProjects] = useState<ProjectListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -325,6 +326,8 @@ function ProjectDashboard() {
           </button>
         </div>
       </header>
+
+      <ContextHubCards select={select} />
 
       {anonymous.length > 0 && !adoptHidden && (
         <div className="pj-adopt" role="note">

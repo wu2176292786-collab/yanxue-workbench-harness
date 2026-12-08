@@ -177,6 +177,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     description: [
       '修改研学项目的策划数据（需求、课程行程、资源、成本预算可以一次改多项）。先加载 yanxue-planning-studio 技能，再用 study_planning_get 读到当前版本号。',
       '只写用户说过的或文件里有的事实，没有依据的不要填，更不要编供应商、档期或报价。',
+      '如果能用 study_planning_add_supplier_resource（由企业业务上下文中心 dsh-study-context-hub 提供），资源和成本项优先从企业供应商库引入：它按企业库里登记的真实报价写入并记下来源；企业库里没有的再用本工具手工录入。',
       '金额只填数量和单价（元），小计和合计由系统计算；不知道单价就把 unitPrice 留空，系统会标成未核算。',
       '你写入的需求都是「待确认」，档期只能写 unknown/pending，价格来源只能写 reference/estimate/quote——确认是用户在工作台里做的事。',
       '返回里如果说某些阶段或成果因此过期，要告诉用户。',

@@ -10,7 +10,8 @@
     "dsh-study-manual": "link:../../../plugins/study-manual",
     "dsh-study-material-design": "link:../../../plugins/study-material-design",
     "dsh-study-radar": "link:../../../plugins/study-radar",
-    "dsh-study-planning": "link:../../../plugins/study-planning"
+    "dsh-study-planning": "link:../../../plugins/study-planning",
+    "dsh-study-context-hub": "link:../../../plugins/study-context-hub"
   },
   "dsh": {
     "profile": {
@@ -25,7 +26,8 @@
         "dsh-study-agent-guard",
         "dsh-study-rag",
         "dsh-study-radar",
-        "dsh-study-planning"
+        "dsh-study-planning",
+        "dsh-study-context-hub"
       ]
     }
   }

@@ -16,7 +16,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
-import { config, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
+import { config, DATA_DIR, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
 import { HttpError } from './errors.ts';
 import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
 import type { StorageDriver, CosStorageDriver } from './storage/index.ts';
@@ -56,6 +56,9 @@ import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
 import { registerPlanningRoutes } from './planning/routes.ts';
 import type { PlanningStore } from './planning/store.ts';
+import type { ContextStore } from './context/store.ts';
+import { registerContextRoutes } from './context/routes.ts';
+import { contextHubBridge } from './context/planning-link.ts';
 import type { WorkspaceStore } from './workspaces/store.ts';
 import { ensurePersonalWorkspace } from './workspaces/service.ts';
 import { can, type WorkspaceRole } from './workspaces/model.ts';
@@ -108,6 +111,10 @@ export interface AppDeps {
   workspaceStore?: WorkspaceStore;
   /** Study Planning Studio documents; routes return 503 when absent. */
   planningStore?: PlanningStore;
+  /** 企业业务上下文中心（供应商库、参考库、企业档案）；不提供时 /api/context/* 返回 503。 */
+  contextStore?: ContextStore;
+  /** 参考库原文目录；默认 DATA_DIR/context-files（不在 /api/files 公开目录下）。 */
+  contextFilesDir?: string;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -1017,8 +1024,41 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     scopeToUser,
     tenantIdOf,
   });
+  /**
+   * 企业资料库的作用域（契约 §0）：租户凭据 → 要求登录时按用户 → 本机单用户池。
+   * 请求里带的任何 tenantId 都不看。
+   */
+  const contextScopeOf = (req: FastifyRequest): string => {
+    const tenantId = tenantIdOf(req);
+    if (tenantId) return `tenant:${tenantId}`;
+    if (config.auth.required) {
+      if (!req.user) throw new AuthError(401, 'auth_required', '请先登录');
+      return `user:${req.user.id}`;
+    }
+    return 'local';
+  };
+  const contextHub = deps.contextStore ? contextHubBridge(deps.contextStore, contextScopeOf) : undefined;
+  registerContextRoutes(app, {
+    contextStore: deps.contextStore,
+    scopeOf: contextScopeOf,
+    filesDir: deps.contextFilesDir ?? join(DATA_DIR, 'context-files'),
+    // 报价影响分析：只看当前请求能看到的项目（和项目自己的可见性规则一致）。
+    visiblePlanning: async (req) => {
+      if (!deps.planningStore || !deps.projectStore) return [];
+      contextScopeOf(req);
+      const out = [];
+      for (const doc of await deps.planningStore.listByTenant(tenantIdOf(req))) {
+        try {
+          const { project } = await loadProject(req, doc.projectId);
+          out.push({ doc, projectName: project.name });
+        } catch { /* 看不到的项目不计入 */ }
+      }
+      return out;
+    },
+  });
   registerPlanningRoutes(app, {
     planningStore: deps.planningStore,
+    hub: contextHub,
     loadProject,
     assertProjectWrite,
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },

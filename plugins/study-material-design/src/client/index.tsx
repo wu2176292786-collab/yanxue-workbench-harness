@@ -7,6 +7,7 @@ import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
 import { CREDITS_CSS } from './credits/credits.css.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
 import { PAGE_CSS } from './page-css.ts'
+import { CONTEXT_HUB_CARDS_CSS } from './pages/context-hub.css.ts'
 import { MATERIAL_STUDIO_CSS } from './studio/studio.css.ts'
 import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudyTemplatesPage } from './pages/index.tsx'
@@ -36,7 +37,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.studyShellCss = ''
-    style.textContent = SHELL_CSS + PAGE_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS
+    style.textContent = SHELL_CSS + PAGE_CSS + CONTEXT_HUB_CARDS_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')
@@ -231,6 +232,8 @@ export function apply(ctx: Context): void {
   }, StudyTemplatesPage))
   page('study-assets', StudyAssetsPage)
   // P15 团队协作 / 企业空间：真实页面替换 ComingSoon 占位。
+  // 装了 dsh-study-context-hub 时左侧「企业空间」改开它注册的 'study-context'（见 nav.ts）；
+  // 'study-org' 预览页仍注册，作为未安装时的入口。
   page('study-team', StudyTeamPage)
   page('study-org', StudyOrgPage)
   page('study-plan', PlanPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })

@@ -12,6 +12,6 @@ export function StudyAssetsPage({ select }: { select?: (id: string | null) => vo
   return <PageFrame id="assets"><AssetsPage select={select} /></PageFrame>
 }
 
-export function StudyProjectsPage() {
-  return <PageFrame id="projects"><ProjectsPage /></PageFrame>
+export function StudyProjectsPage({ select }: { select?: (id: string | null) => void }) {
+  return <PageFrame id="projects"><ProjectsPage select={select} /></PageFrame>
 }

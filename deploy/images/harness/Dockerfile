@@ -65,7 +65,7 @@ RUN cd runtime && npm ci --omit=dev --no-audit --no-fund --fetch-retries=10 --fe
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY plugins ./plugins
 RUN set -eux; \
-    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-rag; do \
+    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
       cd "/src/plugins/$p"; \
       npm ci --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000; \
       npm run build; \
@@ -108,7 +108,7 @@ RUN node /tmp/patch-image-gen.mjs \
 FROM build AS export
 
 RUN set -eux; \
-    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-rag; do \
+    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
       mkdir -p "/export/plugins/$p"; \
       cd "/src/plugins/$p"; \
       cp -a package.json cordis.patch.yml lib /export/plugins/$p/; \
