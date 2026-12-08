@@ -146,7 +146,7 @@ export const SHELL_CSS = `
 .st-foot small { display:block; font-weight:400; color:var(--st-sub); font-size:12px; margin-top:2px }
 
 /* 顶栏 + 页签 */
-.st-top { container-type:inline-size; display:flex; align-items:center; gap:10px; padding:12px 24px; background:linear-gradient(180deg, rgba(255,255,255,.86), rgba(250,252,255,.72)); -webkit-backdrop-filter:blur(22px) saturate(1.4); backdrop-filter:blur(22px) saturate(1.4) }
+.st-top { position:relative; z-index:30; container-type:inline-size; display:flex; align-items:center; gap:10px; padding:12px 24px; background:linear-gradient(180deg, rgba(255,255,255,.86), rgba(250,252,255,.72)); -webkit-backdrop-filter:blur(22px) saturate(1.4); backdrop-filter:blur(22px) saturate(1.4) }
 .st-iconbtn { all:unset; width:36px; height:36px; display:grid; place-items:center; border-radius:50%; cursor:pointer; color:var(--st-text); transition:background-color .16s }
 .st-iconbtn:hover { background:rgba(29,29,31,.05) }
 .st-proj { width:32px; height:32px; border-radius:9px; background:var(--st-glass-blue); display:grid; place-items:center; color:var(--st-accent-ink); flex:none;

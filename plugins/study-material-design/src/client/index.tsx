@@ -11,6 +11,7 @@ import { StudyAssetsPage, StudyProjectsPage, StudyTemplatesPage } from './pages/
 import { StudyTeamPage } from './collab/TeamPage.tsx'
 import { StudyOrgPage } from './collab/OrgPage.tsx'
 import { currentStudySession, rememberStudySession } from './session-focus.ts'
+import { PLATFORM_SIGNIN_LABEL, PLATFORM_SIGNOUT_LABEL, hitPlatformLogoutItem } from './platform-logout.ts'
 
 const NS = 'studyMaterialDesign'
 const TAB_ID = 'dsh-study-material-design/project-panel'
@@ -153,22 +154,11 @@ export function apply(ctx: Context): void {
   // 点击改为平台登出（POST /__yx/logout 代理桥清会话并回登录页；工作台在实例子域下，主站 /logout 够不到）。用户在此界面必然已登录平台，
   // 因此不存在需要 harness 账号登录的场景。
   ctx.effect(() => {
-    const SIGNIN_LABEL = '登录'
-    const SIGNOUT_LABEL = '退出登录'
-    const hit = (node: unknown): HTMLElement | null => {
-      const el = (node as HTMLElement | null)?.closest?.('[role="menuitem"], button') as HTMLElement | null
-      if (!el) return null
-      // 两个标签都匹配：未被改标时命中原文「登录」，已改标后命中「退出登录」。
-      const text = el.textContent?.trim()
-      return text === SIGNIN_LABEL || text === SIGNOUT_LABEL ? el : null
-    }
+    const hit = hitPlatformLogoutItem
     const logout = () => {
-      const form = document.createElement('form')
-      form.method = 'POST'
-      form.action = '/__yx/logout'
-      form.style.display = 'none'
-      document.body.appendChild(form)
-      form.submit()
+      void fetch('/__yx/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual' })
+        .catch(() => {})
+        .finally(() => window.location.reload())
     }
     const onClick = (ev: MouseEvent) => {
       if (!hit(ev.target)) return
@@ -178,9 +168,9 @@ export function apply(ctx: Context): void {
     }
     const relabel = () => {
       for (const el of document.querySelectorAll<HTMLElement>('[role="menuitem"], button')) {
-        if (el.textContent?.trim() !== SIGNIN_LABEL) continue
+        if (el.textContent?.trim() !== PLATFORM_SIGNIN_LABEL) continue
         const leaf = el.querySelector('span, label') ?? el
-        if (leaf.textContent?.trim() === SIGNIN_LABEL) leaf.textContent = SIGNOUT_LABEL
+        if (leaf.textContent?.trim() === PLATFORM_SIGNIN_LABEL) leaf.textContent = PLATFORM_SIGNOUT_LABEL
         el.dataset.studyPlatformLogout = '1'
       }
     }
