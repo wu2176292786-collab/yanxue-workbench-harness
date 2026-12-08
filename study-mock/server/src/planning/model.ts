@@ -22,7 +22,7 @@ export const STAGE_LABEL: Record<StageKey, string> = {
 };
 
 /** 变更传播用的依赖键：字段或数据块属于哪一类业务事实。 */
-export const DEP_KEYS = ['client', 'audience', 'headcount', 'dates', 'route', 'theme', 'budget', 'logistics', 'care', 'itinerary', 'resources', 'costs'] as const;
+export const DEP_KEYS = ['client', 'audience', 'headcount', 'dates', 'route', 'theme', 'budget', 'logistics', 'care', 'itinerary', 'resources', 'costs', 'proposal'] as const;
 export type DepKey = (typeof DEP_KEYS)[number];
 export const DEP_LABEL: Record<DepKey, string> = {
   client: '学校与联系人',
@@ -37,6 +37,7 @@ export const DEP_LABEL: Record<DepKey, string> = {
   itinerary: '课程行程',
   resources: '资源配置',
   costs: '成本预算表',
+  proposal: '方案正文',
 };
 
 export type FieldType = 'text' | 'int' | 'date' | 'money' | 'enum';
@@ -168,6 +169,62 @@ export interface Artifact {
   createdBy: Actor;
 }
 
+/**
+ * 研学方案的 12 个标准模块（现行课程方案规范，见 plugins/study-trip-workflow/references/course-plan-spec.md）。
+ * deps：这个模块的内容依据哪些业务事实；事实变了，只有相关模块过期。
+ */
+export const PROPOSAL_MODULES: { key: string; title: string; deps: DepKey[] }[] = [
+  { key: 'm01', title: '一、课程背景', deps: ['route', 'theme', 'audience'] },
+  { key: 'm02', title: '二、实施对象', deps: ['client', 'audience', 'headcount'] },
+  { key: 'm03', title: '三、课程主题', deps: ['theme'] },
+  { key: 'm04', title: '四、课程地点', deps: ['route', 'resources'] },
+  { key: 'm05', title: '五、课程目标', deps: ['theme', 'audience'] },
+  { key: 'm06', title: '六、课程安排', deps: ['dates', 'itinerary'] },
+  { key: 'm07', title: '七、课程亮点', deps: ['theme', 'itinerary'] },
+  { key: 'm08', title: '八、课程内容', deps: ['theme', 'itinerary'] },
+  { key: 'm09', title: '九、活动准备', deps: ['headcount', 'logistics', 'resources', 'costs', 'budget'] },
+  { key: 'm10', title: '十、安全注意事项', deps: ['headcount', 'care', 'route', 'itinerary', 'resources'] },
+  { key: 'm11', title: '十一、课程考核评价', deps: ['audience', 'itinerary'] },
+  { key: 'm12', title: '十二、附件：研学任务单', deps: ['itinerary'] },
+];
+export const PROPOSAL_MODULE_BY_KEY = new Map(PROPOSAL_MODULES.map((m) => [m.key, m]));
+
+export interface ProposalSection {
+  /** Markdown 正文。 */
+  content: string;
+  /** 最后一次是谁写的；用户改过的章节，Agent 不能不经同意就覆盖。 */
+  source: Actor;
+  updatedAt: number;
+  /** 写下这一版时的策划版本。 */
+  revision: number;
+  stale: boolean;
+  staleReason: string | null;
+}
+
+export const REVIEW_LEVELS = ['error', 'warning', 'suggestion'] as const;
+export interface ReviewIssue {
+  dimension: string;
+  level: (typeof REVIEW_LEVELS)[number];
+  location: string | null;
+  problem: string;
+  fix: string | null;
+}
+
+/**
+ * 教学质量审查（G2）的记录。这是审查者（通常是研学 Agent）的专业意见，
+ * 只作为建议展示，永远不参与硬门槛的通过判定。
+ */
+export interface QualityReview {
+  /** 审查时依据的策划版本。 */
+  inputRevision: number;
+  at: number;
+  by: Actor;
+  summary: string;
+  issues: ReviewIssue[];
+  /** 审查之后策划数据或方案正文又改过。 */
+  stale: boolean;
+}
+
 export interface StageConfirmation {
   revision: number;
   at: number;
@@ -178,7 +235,7 @@ export interface StageConfirmation {
 export interface PlanningEvent {
   seq: number;
   revision: number;
-  type: 'created' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
+  type: 'created' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
   actor: Actor;
   at: number;
   summary: string;
@@ -196,6 +253,9 @@ export interface PlanningDoc {
   resources: ResourceSelection[];
   budgetItems: BudgetItem[];
   artifacts: Artifact[];
+  /** 方案正文，按模块 key 存。没写的模块不在这里。 */
+  proposal: Record<string, ProposalSection>;
+  review: QualityReview | null;
   confirmations: Partial<Record<StageKey, StageConfirmation>>;
   /** 每类业务事实最近一次被修改时的版本号，用来判断一份成果依据的数据是否已经变了。 */
   depRevisions: Partial<Record<DepKey, number>>;
@@ -205,7 +265,7 @@ export interface PlanningDoc {
   idempotency: string[];
 }
 
-export const LIMITS = { itinerary: 200, resources: 100, budgetItems: 200, artifacts: 60, events: 100, idempotency: 30, tripDays: 60 };
+export const LIMITS = { sectionChars: 20000, reviewIssues: 40, itinerary: 200, resources: 100, budgetItems: 200, artifacts: 60, events: 100, idempotency: 30, tripDays: 60 };
 
 const bad = (message: string): never => { throw new HttpError(400, 'invalid_planning', message); };
 
@@ -392,7 +452,7 @@ export function seedDoc(project: ProjectFacts, now: number): PlanningDoc {
   put('theme', project.theme);
   return {
     projectId: project.projectId, tenantId: project.tenantId, revision: 0, createdAt: now, updatedAt: now, updatedBy: 'user',
-    requirements, itinerary: [], resources: [], budgetItems: [], artifacts: [], confirmations: {}, depRevisions: {}, events: [], eventSeq: 0, idempotency: [],
+    requirements, itinerary: [], resources: [], budgetItems: [], artifacts: [], proposal: {}, review: null, confirmations: {}, depRevisions: {}, events: [], eventSeq: 0, idempotency: [],
   };
 }
 
@@ -400,4 +460,12 @@ export function appendEvent(doc: PlanningDoc, type: PlanningEvent['type'], actor
   doc.eventSeq += 1;
   doc.events.push({ seq: doc.eventSeq, revision: doc.revision, type, actor, at: now, summary: summary.slice(0, 200) });
   if (doc.events.length > LIMITS.events) doc.events.splice(0, doc.events.length - LIMITS.events);
+}
+
+/** 旧版本存下来的文档没有后来新增的字段，读出来时补齐。 */
+export function upgradeDoc(doc: PlanningDoc): PlanningDoc {
+  doc.proposal ??= {};
+  doc.review ??= null;
+  doc.depRevisions ??= {};
+  return doc;
 }

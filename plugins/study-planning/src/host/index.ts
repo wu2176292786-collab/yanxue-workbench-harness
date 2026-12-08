@@ -1,5 +1,5 @@
 /**
- * 研学策划工作台 Host 插件：给 Agent 三个工具，读写研学数据后端里的策划数据。
+ * 研学策划工作台 Host 插件：给 Agent 四个工具，读写研学数据后端里的策划数据。
  *
  * 右侧「策划工作台」界面和这里的工具操作的是同一份数据（/api/projects/:id/planning），
  * 所以对话里改的和界面上改的互相可见。约束都在后端强制执行：
@@ -117,7 +117,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     ;(ctx as any).on('tools/pre-execute', async (exec: any, next: () => Promise<any>) => {
       const decision = await next()
       if (exec.name !== 'study_planning_update' || exec.arguments?.overrideConfirmed !== true || decision?.kind !== 'allow') return decision
-      const prompt = { zh: '助手要修改你已经确认过的需求信息。确认允许这次修改？', en: 'The assistant wants to change requirement details you already confirmed. Allow this change?' }
+      const prompt = { zh: '助手要修改你已经确认过的需求，或覆盖你亲手改过的方案章节。确认允许这次修改？', en: 'The assistant wants to change requirements you confirmed or overwrite proposal sections you edited. Allow this change?' }
       return { kind: 'ask', reason: prompt.zh, displayReason: prompt }
     })
   }
@@ -125,10 +125,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   tool({
     name: 'study_planning_get',
     description: '读取一个研学项目的策划数据：需求及其确认状态、课程行程、资源、成本预算（系统算好的金额）、已登记的成果、六个阶段的状态和检查出的问题。修改策划数据之前必须先读，拿到当前版本号。右侧「策划工作台」显示的就是这份数据。',
-    parameters: { projectId: PROJECT_ID },
+    parameters: { projectId: PROJECT_ID, includeProposal: { type: 'boolean', description: '是否同时返回方案各模块的完整正文。精修、审查方案或写手册前设为 true；只改需求、行程、预算时不需要。' } },
     async execute(args: any, exec: any) {
       const snap = await call('GET', planningPath(args.projectId), undefined, exec.signal)
-      return { ...snap, text: snapshotText(snap) }
+      return { ...snap, text: snapshotText(snap, '', { includeProposal: args.includeProposal === true }) }
     },
   })
 
@@ -147,7 +147,17 @@ export function apply(ctx: Context, config: Config = {}): void {
       requirements: { type: 'object', additionalProperties: false, properties: REQUIREMENT_PROPS, description: '要填或要改的需求字段。把某项设为空字符串可以清空。' },
       requirementSource: str('这些需求信息的出处，例如「用户在对话里说的」「招标文件第 3 页」'),
       fromDocument: { type: 'boolean', description: '这些需求是不是从用户上传的文件里提取的' },
-      overrideConfirmed: { type: 'boolean', description: '只有在用户明确同意修改他已确认过的需求时才设为 true；系统会再请用户本人确认。' },
+      overrideConfirmed: { type: 'boolean', description: '只有在用户明确同意修改他已确认过的需求、或覆盖他亲手改过的方案章节时才设为 true；系统会再请用户本人确认。' },
+      proposalSections: {
+        type: 'array', description: '要写入或重写的方案模块（现行 12 模块课程方案）。一次可以写多个；只重写需要改的模块，不要把没变的模块重发一遍。',
+        items: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            key: { type: 'string', required: true, enum: ['m01', 'm02', 'm03', 'm04', 'm05', 'm06', 'm07', 'm08', 'm09', 'm10', 'm11', 'm12'], description: 'm01 课程背景 / m02 实施对象 / m03 课程主题 / m04 课程地点 / m05 课程目标 / m06 课程安排 / m07 课程亮点 / m08 课程内容 / m09 活动准备 / m10 安全注意事项 / m11 课程考核评价 / m12 附件：研学任务单' },
+            content: { type: 'string', required: true, description: '这个模块的 Markdown 正文（不用再写模块的大标题）。行程用表格。' },
+          },
+        },
+      },
       itinerary: {
         type: 'object', additionalProperties: false, description: '课程行程的修改',
         properties: {
@@ -235,6 +245,9 @@ export function apply(ctx: Context, config: Config = {}): void {
         body.requirements = out
       }
       for (const key of ['itinerary', 'resources', 'budget'] as const) if (args[key] && typeof args[key] === 'object') body[key] = args[key]
+      if (Array.isArray(args.proposalSections) && args.proposalSections.length) {
+        body.proposal = { sections: Object.fromEntries(args.proposalSections.map((item: any) => [String(item?.key), typeof item?.content === 'string' ? item.content : ''])) }
+      }
       const snap = await call('PATCH', planningPath(args.projectId), body, exec.signal)
       const lead = snap.replayed ? '这次修改之前已经保存过，没有重复写入。' : snap.changed ? `已保存，策划数据现在是第 ${snap.revision} 版。${impactText(snap.impact)}` : '内容和现有数据一样，没有变化。'
       return { ...snap, text: snapshotText(snap, lead) }
@@ -263,6 +276,41 @@ export function apply(ctx: Context, config: Config = {}): void {
       const lead = snap.replayed ? '这份成果之前已经登记过，没有重复登记。'
         : snap.artifact?.stale ? `已登记，但它一登记就是过期状态：${snap.artifact.staleReason}。要如实告诉用户，这份成果需要按当前版本重做。`
         : '已登记到策划工作台，用户可以在对应阶段查看和审核。'
+      return { ...snap, text: snapshotText(snap, lead) }
+    },
+  })
+
+  tool({
+    name: 'study_planning_record_review',
+    description: '把你对研学方案的教学质量审查意见记录到策划工作台的「质检交付」里。只在你真的读过方案正文（study_planning_get 带 includeProposal）并逐项审查之后调用。这是你的专业意见：系统会原样展示为「审查意见」，不会当成检查通过，也不会改变系统的阻断项。没有问题就如实说没有发现问题，不要为了显得认真去凑问题，也不要打分。',
+    parameters: {
+      projectId: PROJECT_ID,
+      expectedRevision: REVISION,
+      inputRevision: { type: 'integer', description: '你审查时读到的策划版本号' },
+      summary: { type: 'string', required: true, description: '总体意见，两三句话：审了什么、主要结论。' },
+      issues: {
+        type: 'array', description: '发现的问题，同类问题合并。',
+        items: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            dimension: { type: 'string', required: true, description: '审查维度：一致性 / 预算 / 时间 / 安全 / 教育性 / 完整性 / 事实性' },
+            level: { type: 'string', required: true, enum: ['error', 'warning', 'suggestion'], description: 'error 必须改 / warning 建议改 / suggestion 可以更好' },
+            location: str('问题在哪，例如「六、课程安排」或「第 2 天下午」'),
+            problem: { type: 'string', required: true, description: '问题是什么，引用原文里的具体内容' },
+            fix: str('建议怎么改'),
+          },
+        },
+      },
+    },
+    async execute(args: any, exec: any) {
+      const snap = await call('POST', planningPath(args.projectId, '/review'), {
+        expectedRevision: args.expectedRevision, idempotencyKey: idempotencyKey('review', args), summary: args.summary,
+        issues: Array.isArray(args.issues) ? args.issues : [],
+        ...(typeof args.inputRevision === 'number' ? { inputRevision: args.inputRevision } : {}),
+      }, exec.signal)
+      const lead = snap.replayed ? '这份审查意见之前已经记录过，没有重复记录。'
+        : snap.review?.stale ? '已记录，但审查之后数据又改过，这份意见一记录就是过期状态，要如实告诉用户。'
+        : '审查意见已记录到策划工作台的「质检交付」。告诉用户这是你的审查意见，不是系统检查通过。'
       return { ...snap, text: snapshotText(snap, lead) }
     },
   })

@@ -7,7 +7,7 @@
  * 由用户在对话里请研学 Agent 审查。软评分永远不能把这里的阻断项抹掉。
  */
 import { computeBudget } from './budget.ts';
-import { ARTIFACT_LABEL, REQUIREMENT_FIELDS, type PlanningDoc, type StageKey } from './model.ts';
+import { ARTIFACT_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, type PlanningDoc, type StageKey } from './model.ts';
 
 export interface QualityIssue {
   id: string;
@@ -25,7 +25,7 @@ export interface QualityReport {
   hardPass: boolean;
   gates: {
     G1: { status: 'pass' | 'fail'; blockers: number; warnings: number };
-    G2: { status: 'not_run'; note: string };
+    G2: { status: 'not_run' | 'reviewed' | 'stale'; note: string; errors: number; warnings: number; suggestions: number };
     G3: { status: 'pass' | 'fail'; blockers: number; warnings: number };
   };
   checkedRevision: number;
@@ -102,7 +102,16 @@ export function runQuality(doc: PlanningDoc, today: string): QualityReport {
   for (const artifact of doc.artifacts) {
     if (artifact.stale) add('G1', 'blocker', artifact.type === 'proposal' ? 'proposal' : artifact.type === 'student_handbook' || artifact.type === 'teacher_handbook' ? 'handbook' : 'delivery', `${ARTIFACT_LABEL[artifact.type]}「${artifact.title}」已过期（${artifact.staleReason ?? '上游数据已修改'}），需要按当前版本重做`, artifact.artifactId);
   }
-  if (!doc.artifacts.some((a) => a.type === 'proposal')) add('G1', 'blocker', 'proposal', '还没有登记研学方案');
+  // 方案：在工作台里分模块写的，要 12 个模块齐全且都不过期；整份文件登记的（旧流程），有一份有效的即可。
+  const written = PROPOSAL_MODULES.filter((m) => doc.proposal[m.key]);
+  if (written.length > 0) {
+    const absent = PROPOSAL_MODULES.filter((m) => !doc.proposal[m.key]);
+    if (absent.length) add('G1', 'blocker', 'proposal', `方案还缺 ${absent.length} 个模块：${absent.map((m) => m.title).join('、')}`);
+    for (const m of written) {
+      const section = doc.proposal[m.key]!;
+      if (section.stale) add('G1', 'blocker', 'proposal', `方案「${m.title}」已过期（${section.staleReason ?? '上游数据已修改'}），需要核对后重写或确认`, m.key);
+    }
+  } else if (!doc.artifacts.some((a) => a.type === 'proposal')) add('G1', 'blocker', 'proposal', '还没有研学方案');
   if (!doc.artifacts.some((a) => a.type === 'student_handbook')) add('G1', 'warning', 'handbook', '还没有登记学生手册');
 
   // ── G3 安全与交付前提 ────────────────────────────────
@@ -121,7 +130,16 @@ export function runQuality(doc: PlanningDoc, today: string): QualityReport {
     hardPass: !issues.some((i) => i.severity === 'blocker'),
     gates: {
       G1: gate('G1'),
-      G2: { status: 'not_run', note: '教学质量、适龄性和内容一致性需要专业审查，这里没有执行。可以在对话里请研学 Agent 审查方案。' },
+      // G2 是审查者的意见，如实转述它的状态；无论结论如何都不影响上面的 hardPass。
+      G2: doc.review
+        ? {
+            status: doc.review.stale ? 'stale' : 'reviewed',
+            note: doc.review.stale ? `审查依据的是第 ${doc.review.inputRevision} 版，之后数据又改过，意见可能已不适用。` : `${doc.review.by === 'agent' ? '研学 Agent' : '用户'}依据第 ${doc.review.inputRevision} 版给出的审查意见，仅供参考，不是系统判定。`,
+            errors: doc.review.issues.filter((i) => i.level === 'error').length,
+            warnings: doc.review.issues.filter((i) => i.level === 'warning').length,
+            suggestions: doc.review.issues.filter((i) => i.level === 'suggestion').length,
+          }
+        : { status: 'not_run', note: '教学质量、适龄性和内容一致性需要专业审查，这里没有执行。可以在对话里请研学 Agent 审查方案。', errors: 0, warnings: 0, suggestions: 0 },
       G3: gate('G3'),
     },
     checkedRevision: doc.revision,

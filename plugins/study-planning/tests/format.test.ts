@@ -43,10 +43,34 @@ test('快照文字带上版本号、编号、未核算和过期信息', () => {
   assert.match(text, /另有 1 项未核算，这不是完整成本/)
   assert.match(text, /已过期（师生人数已修改）/)
   assert.match(text, /需求采集=已过期，需重新确认/)
-  assert.match(text, /教学质量审查（G2）系统没有执行/)
+  assert.match(text, /教学质量审查（G2）：还没有做过/)
+  assert.match(text, /【方案正文】12 个模块已写 0 个/)
+})
+
+test('方案模块状态与正文：默认只给状态，includeProposal 才带全文', () => {
+  const snap = {
+    projectId: 'p_1', projectName: 'x', revision: 3, persisted: true, tripDays: null, fields: {}, requirements: {}, itinerary: [], resources: [], budgetItems: [],
+    budget: { subtotals: {}, budgetMinor: null, missing: ['人均预算'], costMinor: 0, unpricedCount: 0, complete: true, remainingMinor: null, costPerStudentMinor: null },
+    artifacts: [], stages: [], quality: { issues: [] },
+    proposal: [
+      { key: 'm01', title: '一、课程背景', section: { content: '背景正文全文', source: 'user', stale: false, staleReason: null } },
+      { key: 'm02', title: '二、实施对象', section: { content: '对象正文', source: 'agent', stale: true, staleReason: '师生人数已修改' } },
+      { key: 'm03', title: '三、课程主题', section: null },
+    ],
+    review: { inputRevision: 2, issues: [{}, {}], stale: true },
+  }
+  const brief = snapshotText(snap)
+  assert.match(brief, /m01 一、课程背景：6 字，用户改过（覆盖前要征得同意）/)
+  assert.match(brief, /m02 二、实施对象：4 字，Agent 撰写，已过期（师生人数已修改）/)
+  assert.match(brief, /m03 三、课程主题：未撰写/)
+  assert.ok(!brief.includes('背景正文全文'))
+  assert.match(brief, /已有一份依据第 2 版的审查意见（2 条），之后数据又改过，已过期；这是审查意见，不是系统判定/)
+  const full = snapshotText(snap, '', { includeProposal: true })
+  assert.match(full, /--- m01 一、课程背景 正文 ---\n背景正文全文/)
 })
 
 test('影响说明：没有影响时不说话', () => {
   assert.equal(impactText({ staleStages: [], staleArtifacts: [] }), '')
   assert.match(impactText({ staleStages: [{ label: '资源计调' }], staleArtifacts: [{ title: '预算表' }] }), /资源计调.*「预算表」/)
+  assert.match(impactText({ staleSections: [{ title: '十、安全注意事项' }], reviewStale: true }), /十、安全注意事项.*审查意见已过期/)
 })

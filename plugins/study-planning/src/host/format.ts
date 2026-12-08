@@ -31,7 +31,7 @@ const KIND: Record<string, string> = { course: '课程', transfer: '交通', mea
 const ARTIFACT: Record<string, string> = { proposal: '研学方案', student_handbook: '学生手册', teacher_handbook: '教师带队手册', budget_sheet: '预算表', other: '其他成果' }
 
 /** 把快照写成模型能直接用的文字：带上每条数据的编号，修改和删除时要用。 */
-export function snapshotText(snap: any, lead = ''): string {
+export function snapshotText(snap: any, lead = '', options: { includeProposal?: boolean } = {}): string {
   const lines: string[] = []
   if (lead) lines.push(lead)
   lines.push(`项目「${snap.projectName}」（${snap.projectId}）策划数据：第 ${snap.revision} 版${snap.persisted ? '' : '（还没保存过，以下只是项目资料里已有的信息）'}。下次修改时 expectedRevision 填 ${snap.revision}。`)
@@ -60,13 +60,23 @@ export function snapshotText(snap: any, lead = ''): string {
   const b = snap.budget
   lines.push(`- 项目预算：${b.budgetMinor === null ? `算不出来，缺 ${b.missing.join('、')}` : yuan(b.budgetMinor)}；已核算成本：${yuan(b.costMinor)}${b.unpricedCount ? `（另有 ${b.unpricedCount} 项未核算，这不是完整成本）` : ''}；${b.remainingMinor === null ? '' : `${b.complete ? '剩余' : '暂时剩余'}：${yuan(b.remainingMinor)}；`}${b.costPerStudentMinor === null ? '' : `每名学生分摊成本：${yuan(b.costPerStudentMinor)}`}`)
 
+  const modules: any[] = snap.proposal ?? []
+  const written = modules.filter(m => m.section)
+  lines.push(`【方案正文】12 个模块已写 ${written.length} 个（写入或修改用 proposalSections，key 是 m01–m12）`)
+  for (const m of modules) {
+    const section = m.section
+    lines.push(`- ${m.key} ${m.title}：${!section ? '未撰写' : `${section.content.length} 字，${section.source === 'user' ? '用户改过（覆盖前要征得同意）' : 'Agent 撰写'}${section.stale ? `，已过期（${section.staleReason}）` : ''}`}`)
+  }
+  if (options.includeProposal) for (const m of written) lines.push(`--- ${m.key} ${m.title} 正文 ---`, m.section.content)
+
   lines.push(`【成果】${snap.artifacts.length} 份`)
   for (const a of snap.artifacts) lines.push(`- ${ARTIFACT[a.type] ?? a.type}「${a.title}」第 ${a.version} 版，依据策划第 ${a.inputRevision} 版，${a.stale ? `已过期（${a.staleReason}）` : '有效'}，${a.reviewStatus === 'approved' ? '用户已审核' : '未审核'}${a.url ? ` ${a.url}` : ''}`)
 
   lines.push(`【阶段】${snap.stages.map((s: any) => `${s.label}=${STAGE_STATUS[s.status] ?? s.status}`).join('；')}`)
   const blockers = snap.quality.issues.filter((i: any) => i.severity === 'blocker')
   const warnings = snap.quality.issues.filter((i: any) => i.severity === 'warning')
-  lines.push(`【检查】阻断 ${blockers.length} 项，提醒 ${warnings.length} 项。教学质量审查（G2）系统没有执行。`)
+  const review = snap.review
+  lines.push(`【检查】系统确定性检查：阻断 ${blockers.length} 项，提醒 ${warnings.length} 项。教学质量审查（G2）：${!review ? '还没有做过' : `已有一份依据第 ${review.inputRevision} 版的审查意见（${review.issues.length} 条）${review.stale ? '，之后数据又改过，已过期' : ''}；这是审查意见，不是系统判定`}。`)
   for (const issue of blockers) lines.push(`- 阻断：${issue.message}`)
   for (const issue of warnings.slice(0, 8)) lines.push(`- 提醒：${issue.message}`)
   return lines.join('\n')
@@ -76,6 +86,8 @@ export function impactText(impact: any): string {
   if (!impact) return ''
   const parts: string[] = []
   if (impact.staleStages?.length) parts.push(`这些阶段的确认已失效，需要用户重新确认：${impact.staleStages.map((s: any) => s.label).join('、')}`)
+  if (impact.staleSections?.length) parts.push(`方案的这些模块已过期，需要核对后重写：${impact.staleSections.map((m: any) => m.title).join('、')}`)
+  if (impact.reviewStale) parts.push('之前的教学质量审查意见已过期')
   if (impact.staleArtifacts?.length) parts.push(`这些成果已过期，需要按新版本重做：${impact.staleArtifacts.map((a: any) => `「${a.title}」`).join('、')}`)
   return parts.length ? `本次修改的影响：${parts.join('；')}。请把影响告诉用户，重做成果前先征得同意。` : ''
 }

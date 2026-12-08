@@ -7,9 +7,9 @@ import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
 import { runQuality, tripDays, type QualityReport } from './quality.ts';
 import {
-  ARTIFACT_LABEL, ARTIFACT_TYPES, DEP_LABEL, FIELD_SOURCES, LIMITS, REQUIREMENT_FIELDS, STAGES, STAGE_LABEL,
+  ARTIFACT_LABEL, ARTIFACT_TYPES, DEP_LABEL, FIELD_SOURCES, LIMITS, PROPOSAL_MODULES, PROPOSAL_MODULE_BY_KEY, REQUIREMENT_FIELDS, REVIEW_LEVELS, STAGES, STAGE_LABEL,
   appendEvent, newId, normalizeBudgetItem, normalizeFieldValue, normalizeItineraryItem, normalizeResource,
-  type Actor, type Artifact, type DepKey, type FieldSource, type PlanningDoc, type StageKey,
+  type Actor, type Artifact, type DepKey, type FieldSource, type PlanningDoc, type QualityReview, type ReviewIssue, type StageKey,
 } from './model.ts';
 
 const bad = (message: string): never => { throw new HttpError(400, 'invalid_planning', message); };
@@ -148,18 +148,61 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (dirty) { changed.add('costs'); sections.push('成本预算'); }
   }
 
+  const freshSections = new Set<string>();
+  if (body.proposal !== undefined) {
+    if (!isObj(body.proposal)) return bad('proposal 的修改格式不正确');
+    // 用户核对后认定某个过期模块的内容仍然适用：只去掉过期标记，不算改了方案正文。
+    if (body.proposal.keep !== undefined) {
+      const keep = Array.isArray(body.proposal.keep) && body.proposal.keep.every((key) => typeof key === 'string') ? body.proposal.keep as string[] : bad('proposal.keep 需要是模块编号数组');
+      if (actor === 'agent') throw new HttpError(403, 'user_only', '「内容仍然适用」需要用户本人核对后在策划工作台里确认');
+      const kept: string[] = [];
+      for (const key of keep) {
+        const section = doc.proposal[key];
+        if (!section?.stale) continue;
+        section.stale = false;
+        section.staleReason = null;
+        section.revision = current.revision + 1;
+        kept.push(PROPOSAL_MODULE_BY_KEY.get(key)?.title ?? key);
+      }
+      if (kept.length) sections.push(`方案（核对后保留 ${kept.join('、')}）`);
+    }
+    const input = body.proposal.sections === undefined ? {} : isObj(body.proposal.sections) ? body.proposal.sections : bad('proposal.sections 需要是「模块编号 → 正文」的对象');
+    const touched: string[] = [];
+    for (const [key, raw] of Object.entries(input)) {
+      const module = PROPOSAL_MODULE_BY_KEY.get(key);
+      if (!module) return bad(`没有「${key}」这个方案模块，可用：${PROPOSAL_MODULES.map((m) => `${m.key} ${m.title}`).join('；')}`);
+      const text = raw === null ? '' : isObj(raw) ? raw.content : raw;
+      if (typeof text !== 'string') return bad(`${module.title}的正文需要是文字`);
+      const content = text.replace(/\r\n/g, '\n').trim();
+      if (content.length > LIMITS.sectionChars) return bad(`${module.title}的正文不能超过 ${LIMITS.sectionChars} 个字`);
+      const existing = doc.proposal[key];
+      if ((existing?.content ?? '') === content) continue;
+      // 人工修改过的章节要保留：Agent 想覆盖，得用户同意。
+      if (actor === 'agent' && existing?.source === 'user' && !override) {
+        throw new HttpError(409, 'user_edited_section', `「${module.title}」是用户亲手改过的，不能直接覆盖。请先告诉用户你想怎么改，用户同意后再带 overrideConfirmed 提交。`);
+      }
+      if (content === '') delete doc.proposal[key];
+      else {
+        doc.proposal[key] = { content, source: actor, updatedAt: now, revision: current.revision + 1, stale: false, staleReason: null };
+        freshSections.add(key);
+      }
+      touched.push(module.title);
+    }
+    if (touched.length) { changed.add('proposal'); sections.push(`方案（${touched.join('、')}）`); }
+  }
+
   if (sections.length === 0) return null;
   computeBudget(doc); // 提前触发溢出检查，坏数据不落盘。
   doc.revision = current.revision + 1;
   doc.updatedAt = now;
   doc.updatedBy = actor;
   for (const key of changed) doc.depRevisions[key] = doc.revision;
-  const impact = propagate(doc, changed);
+  const impact = propagate(doc, changed, freshSections);
   if (current.revision === 0) appendEvent(doc, 'created', actor, '建立策划文档', now);
-  const type = sections.length > 1 ? 'requirements' : sections[0]!.startsWith('需求') ? 'requirements' : sections[0] === '课程行程' ? 'itinerary' : sections[0] === '资源' ? 'resources' : 'budget';
-  const tail = impact.staleStages.length || impact.staleArtifacts.length
-    ? `；因此过期：${[...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)].join('、')}`
-    : '';
+  const first = sections[0]!;
+  const type = first.startsWith('需求') ? 'requirements' : first === '课程行程' ? 'itinerary' : first === '资源' ? 'resources' : first.startsWith('方案') ? 'proposal' : 'budget';
+  const staleList = [...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleSections.map((m) => `方案${m.title}`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)];
+  const tail = staleList.length ? `；因此过期：${staleList.join('、')}` : '';
   appendEvent(doc, type, actor, `修改了${sections.join('、')}${tail}`, now);
   return { doc, impact, changedSections: sections };
 }
@@ -197,6 +240,40 @@ export function registerArtifact(current: PlanningDoc, body: Record<string, unkn
   return { doc, artifact };
 }
 
+const clip = (value: unknown, max: number): string | null => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null);
+
+/**
+ * 记录一次教学质量审查（G2）。审查结论只是建议：这里不算分、不判通过，
+ * 也不会改变硬门槛的结果。审查之后数据再变，记录会被标成「已过期」。
+ */
+export function recordReview(current: PlanningDoc, body: Record<string, unknown>, actor: Actor, now: number): PlanningDoc {
+  const inputRevision = body.inputRevision === undefined ? current.revision : body.inputRevision;
+  if (typeof inputRevision !== 'number' || !Number.isInteger(inputRevision) || inputRevision < 1 || inputRevision > current.revision) return bad('审查依据的策划版本不正确');
+  const summary = clip(body.summary, 600) ?? bad('审查需要一段总体意见（summary）');
+  const rawIssues = body.issues === undefined ? [] : Array.isArray(body.issues) ? body.issues : bad('issues 需要是数组');
+  if (rawIssues.length > LIMITS.reviewIssues) return bad(`一次审查最多记录 ${LIMITS.reviewIssues} 条问题，请合并同类问题`);
+  const issues: ReviewIssue[] = rawIssues.map((raw, index) => {
+    if (!isObj(raw)) return bad(`第 ${index + 1} 条问题格式不正确`);
+    const level = typeof raw.level === 'string' && (REVIEW_LEVELS as readonly string[]).includes(raw.level) ? raw.level as ReviewIssue['level'] : bad(`第 ${index + 1} 条问题的 level 只能是 ${REVIEW_LEVELS.join(' / ')}`);
+    return {
+      dimension: clip(raw.dimension, 20) ?? '其他',
+      level,
+      location: clip(raw.location, 80),
+      problem: clip(raw.problem, 400) ?? bad(`第 ${index + 1} 条问题缺少问题描述（problem）`),
+      fix: clip(raw.fix, 400),
+    };
+  });
+  const doc = structuredClone(current);
+  const changedSince = (Object.keys(current.depRevisions) as DepKey[]).filter((key) => (current.depRevisions[key] ?? 0) > inputRevision);
+  const review: QualityReview = { inputRevision, at: now, by: actor, summary, issues, stale: changedSince.length > 0 };
+  doc.review = review;
+  doc.revision = current.revision + 1;
+  doc.updatedAt = now;
+  doc.updatedBy = actor;
+  appendEvent(doc, 'review', actor, `记录了教学质量审查意见（${issues.length} 条）`, now);
+  return doc;
+}
+
 export interface StageView { key: StageKey; label: string; status: 'not_started' | 'in_progress' | 'awaiting_confirm' | 'done' | 'stale'; confirmedRevision: number | null; note: string | null }
 
 const HANDBOOK_TYPES = ['student_handbook', 'teacher_handbook'];
@@ -207,11 +284,14 @@ export function stageViews(doc: PlanningDoc, quality: QualityReport): StageView[
     requirements: Object.values(doc.requirements).some((field) => field.value !== null),
     curriculum: doc.itinerary.length > 0,
     resources: doc.resources.length > 0 || doc.budgetItems.length > 0,
-    proposal: doc.artifacts.some((a) => a.type === 'proposal'),
+    proposal: Object.keys(doc.proposal).length > 0 || doc.artifacts.some((a) => a.type === 'proposal'),
     handbook: doc.artifacts.some((a) => HANDBOOK_TYPES.includes(a.type)),
     delivery: doc.artifacts.length > 0,
   };
-  const staleArtifact = (stage: StageKey) => doc.artifacts.find((a) => a.stale && (stage === 'proposal' ? a.type === 'proposal' : stage === 'handbook' ? HANDBOOK_TYPES.includes(a.type) : false));
+  const staleSection = PROPOSAL_MODULES.map((m) => doc.proposal[m.key]).find((section) => section?.stale);
+  const staleArtifact = (stage: StageKey): { staleReason: string | null } | undefined =>
+    (stage === 'proposal' ? staleSection : undefined)
+    ?? doc.artifacts.find((a) => a.stale && (stage === 'proposal' ? a.type === 'proposal' : stage === 'handbook' ? HANDBOOK_TYPES.includes(a.type) : false));
   return STAGES.map((key) => {
     const confirmation = doc.confirmations[key];
     // 各阶段只看本阶段的结构问题（G1）；安全与交付前提（G3）只拦正式交付，不拦草案往下走。
@@ -247,6 +327,9 @@ export interface Snapshot {
   resources: PlanningDoc['resources'];
   budgetItems: PlanningDoc['budgetItems'];
   artifacts: PlanningDoc['artifacts'];
+  /** 12 个方案模块，按顺序；没写的 section 为 null。 */
+  proposal: { key: string; title: string; section: PlanningDoc['proposal'][string] | null }[];
+  review: PlanningDoc['review'];
   tripDays: number | null;
   budget: BudgetSummary;
   quality: QualityReport;
@@ -260,6 +343,8 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number): 
     projectId: doc.projectId, projectName, persisted: doc.revision > 0, revision: doc.revision, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy,
     fields: REQUIREMENT_FIELDS,
     requirements: doc.requirements, itinerary: doc.itinerary, resources: doc.resources, budgetItems: doc.budgetItems, artifacts: doc.artifacts,
+    proposal: PROPOSAL_MODULES.map((m) => ({ key: m.key, title: m.title, section: doc.proposal[m.key] ?? null })),
+    review: doc.review,
     tripDays: tripDays(doc),
     budget: computeBudget(doc),
     quality,

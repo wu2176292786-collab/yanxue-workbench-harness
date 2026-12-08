@@ -27,7 +27,7 @@ const KINDS: Record<'proposal' | 'handbook', { title: string; sub: string; kinds
     kinds: [
       {
         type: 'student_handbook', blurb: '学生随身使用的研学手册',
-        prompt: (id, rev) => `请按策划工作台里项目 ${id} 当前的数据（第 ${rev} 版）生成学生研学手册。先读取策划数据并记下版本号，按十章学生手册规范生成；内容要和课程行程一致。生成成功后登记到策划工作台。`,
+        prompt: (id, rev) => `请按策划工作台里项目 ${id} 当前的数据（第 ${rev} 版）生成学生研学手册。先读取策划数据和方案正文并记下版本号，按十章学生手册规范生成；内容要和课程行程、研学方案一致。生成成功后登记到策划工作台。`,
       },
       {
         type: 'teacher_handbook', blurb: '带队教师用的执行手册',
@@ -78,7 +78,7 @@ export function ArtifactsStage({ ctx, stage }: { ctx: StudioCtx; stage: 'proposa
   </section>
 }
 
-function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: StudioCtx }) {
+export function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: StudioCtx }) {
   const safeUrl = artifact.url && /^(\/[^/\\]|https?:\/\/)/i.test(artifact.url) ? artifact.url : null
   return <div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
     <div className="sp-artifact-main">

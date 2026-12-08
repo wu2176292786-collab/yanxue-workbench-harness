@@ -12,8 +12,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { budgetCsv } from './budget.ts';
-import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, seedDoc, type Actor, type PlanningDoc, type StageKey } from './model.ts';
-import { applyPatch, beijingDay, registerArtifact, snapshotOf, stageViews } from './service.ts';
+import { budgetXlsx, bundleZip, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
+import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type StageKey } from './model.ts';
+import { applyPatch, beijingDay, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
 import { runQuality } from './quality.ts';
 import type { PlanningStore } from './store.ts';
 
@@ -38,7 +39,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   const load = async (req: FastifyRequest): Promise<{ project: ProjectRecord; doc: PlanningDoc }> => {
     const { id } = req.params as { id: string };
     const { project } = await ctx.loadProject(req, id);
-    const doc = await store().get(id) ?? seedDoc(project, now());
+    const stored = await store().get(id);
+    const doc = stored ? upgradeDoc(stored) : seedDoc(project, now());
     return { project, doc };
   };
 
@@ -158,6 +160,62 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     appendEvent(doc, 'artifact', actor, `删除了${ARTIFACT_LABEL[artifact.type]}「${artifact.title}」的记录`, now());
     return { doc };
   }));
+
+  /** 记录教学质量审查（G2）的意见。只是建议，不改变硬门槛。 */
+  app.post('/api/projects/:id/planning/review', async (req) => mutate(req, (current, body, actor) => {
+    if (current.revision === 0) throw new HttpError(409, 'stage_blocked', '还没有保存任何策划数据，没有可审查的内容');
+    return { doc: recordReview(current, body, actor, now()) };
+  }));
+
+  app.post('/api/projects/:id/planning/review/delete', async (req) => mutate(req, (current, _body, actor) => {
+    userOnly(actor, '删除审查意见');
+    if (!current.review) return null;
+    const doc = structuredClone(current);
+    doc.review = null;
+    doc.revision += 1;
+    doc.updatedAt = now();
+    doc.updatedBy = actor;
+    appendEvent(doc, 'review', actor, '删除了教学质量审查意见', now());
+    return { doc };
+  }));
+
+  // ── 导出：全部由当前数据确定性生成，不调用模型或外部服务 ──────────
+  const attachment = (reply: { header(name: string, value: string): unknown }, type: string, ascii: string, name: string) => {
+    reply.header('content-type', type);
+    reply.header('content-disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+  };
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+  app.get('/api/projects/:id/planning/export/:file', async (req, reply) => {
+    const { project, doc } = await load(req);
+    const { file } = req.params as { file: string };
+    const meta = { projectName: project.name, generatedAt: now() };
+    const hasProposal = proposalStatus(doc).written > 0;
+    const needProposal = () => { if (!hasProposal) throw new HttpError(409, 'stage_blocked', '方案还一个模块都没写，没有可导出的内容'); };
+    const needBudget = () => { if (doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '成本预算表还是空的，没有可导出的内容'); };
+    if (file === 'proposal.docx') {
+      needProposal();
+      attachment(reply, DOCX, 'proposal.docx', `${project.name}-研学方案-v${doc.revision}.docx`);
+      return proposalDocx(doc, meta);
+    }
+    if (file === 'proposal.md') {
+      needProposal();
+      attachment(reply, 'text/markdown; charset=utf-8', 'proposal.md', `${project.name}-研学方案-v${doc.revision}.md`);
+      return proposalMarkdown(doc, meta);
+    }
+    if (file === 'budget.xlsx') {
+      needBudget();
+      attachment(reply, XLSX, 'budget.xlsx', `${project.name}-成本预算表-v${doc.revision}.xlsx`);
+      return budgetXlsx(doc, meta);
+    }
+    if (file === 'all.zip') {
+      if (!hasProposal && doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '方案和预算表都还是空的，没有可打包的内容');
+      attachment(reply, 'application/zip', 'planning.zip', `${project.name}-策划成果包-v${doc.revision}.zip`);
+      return bundleZip(doc, meta, runQuality(doc, beijingDay(now())));
+    }
+    throw new HttpError(404, 'export_not_found', '没有这种导出文件');
+  });
 
   /** 预算表导出：确定性生成的 CSV，不调用任何模型或外部服务。 */
   app.get('/api/projects/:id/planning/budget.csv', async (req, reply) => {

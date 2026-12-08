@@ -110,11 +110,16 @@ export interface QualityIssue {
   ref: string | null
 }
 
+export interface ProposalSection { content: string; source: Actor; updatedAt: number; revision: number; stale: boolean; staleReason: string | null }
+export interface ProposalModule { key: string; title: string; section: ProposalSection | null }
+export interface ReviewIssue { dimension: string; level: 'error' | 'warning' | 'suggestion'; location: string | null; problem: string; fix: string | null }
+export interface QualityReview { inputRevision: number; at: number; by: Actor; summary: string; issues: ReviewIssue[]; stale: boolean }
+
 export interface GateResult { status: 'pass' | 'fail'; blockers: number; warnings: number }
 export interface QualityReport {
   issues: QualityIssue[]
   hardPass: boolean
-  gates: { G1: GateResult; G2: { status: 'not_run'; note: string }; G3: GateResult }
+  gates: { G1: GateResult; G2: { status: 'not_run' | 'reviewed' | 'stale'; note: string; errors: number; warnings: number; suggestions: number }; G3: GateResult }
 }
 
 export interface StageView { key: StageKey; label: string; status: StageStatus; confirmedRevision: number | null; note: string | null }
@@ -124,6 +129,8 @@ export interface Impact {
   changed: { key: string; label: string }[]
   staleStages: { stage: StageKey; label: string }[]
   staleArtifacts: { artifactId: string; title: string }[]
+  staleSections: { key: string; title: string }[]
+  reviewStale: boolean
 }
 
 export interface Snapshot {
@@ -139,6 +146,8 @@ export interface Snapshot {
   resources: ResourceSelection[]
   budgetItems: BudgetItem[]
   artifacts: Artifact[]
+  proposal: ProposalModule[]
+  review: QualityReview | null
   tripDays: number | null
   budget: BudgetSummary
   quality: QualityReport
@@ -193,6 +202,8 @@ export const planningApi = {
   post: (projectId: string, path: string, body: Record<string, unknown>) => request<Snapshot>('POST', `projects/${encodeURIComponent(projectId)}/planning/${path}`, body),
   patchArtifact: (projectId: string, artifactId: string, body: Record<string, unknown>) => request<Snapshot>('PATCH', `projects/${encodeURIComponent(projectId)}/planning/artifacts/${encodeURIComponent(artifactId)}`, body),
   budgetCsvUrl: (projectId: string) => `${BASE}/projects/${encodeURIComponent(projectId)}/planning/budget.csv`,
+  /** 导出文件：proposal.docx / proposal.md / budget.xlsx / all.zip，由后端按当前数据生成。 */
+  exportUrl: (projectId: string, file: 'proposal.docx' | 'proposal.md' | 'budget.xlsx' | 'all.zip') => `${BASE}/projects/${encodeURIComponent(projectId)}/planning/export/${file}`,
 }
 
 export const errText = (error: unknown) => (error instanceof Error ? error.message : '未知错误')

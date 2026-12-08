@@ -162,6 +162,41 @@ textarea.sp-input { resize: vertical; }
 .sp-artifact-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; font-size: 12px; }
 .sp-stale-reason { color: var(--sp-orange); font-size: 12.5px; margin-top: 4px !important; }
 
+/* 方案分模块编辑 */
+.sp-modules { display: flex; flex-direction: column; gap: 8px; }
+.sp-module { background: var(--sp-card); border: 1px solid var(--sp-line); border-radius: 14px; padding: 10px 12px; }
+.sp-module.empty { background: rgba(255,255,255,.55); border-style: dashed; }
+.sp-module.stale { border-color: rgba(168,98,26,.45); }
+.sp-module.editing { border-color: rgba(73,124,184,.7); box-shadow: 0 0 0 3px rgba(73,124,184,.12); }
+.sp-module-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sp-module-toggle { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 2px 4px 2px 0; cursor: pointer; font-size: 14px; border-radius: 6px; }
+.sp-module-excerpt { color: var(--sp-muted); font-size: 12.5px; margin-top: 6px !important; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sp-module-stale { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 8px; padding: 7px 10px; border-radius: 10px; background: var(--sp-orange-soft); color: #7A4610; font-size: 12.5px; }
+.sp-module-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 12px; }
+.sp-editor { min-height: 260px; margin-top: 8px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; line-height: 1.6; }
+.sp-md { margin-top: 8px; padding: 10px 14px; border-radius: 10px; background: #FBFCFE; border: 1px solid rgba(160,180,206,.35); overflow-x: auto; font-size: 13.5px; line-height: 1.7; }
+.sp-md > :first-child { margin-top: 0; }
+.sp-md > :last-child { margin-bottom: 0; }
+.sp-md h1, .sp-md h2, .sp-md h3, .sp-md h4 { margin: 14px 0 6px; font-weight: 700; }
+.sp-md h1 { font-size: 16px; } .sp-md h2 { font-size: 15px; } .sp-md h3 { font-size: 14px; } .sp-md h4 { font-size: 13.5px; }
+.sp-md p { margin: 6px 0; }
+.sp-md ul, .sp-md ol { margin: 6px 0; padding-left: 22px; }
+.sp-md blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid rgba(73,124,184,.5); color: var(--sp-muted); }
+.sp-md table { border-collapse: collapse; margin: 8px 0; font-size: 12.5px; min-width: 100%; }
+.sp-md th { background: #E6EDF7; color: #3F566F; text-align: left; white-space: nowrap; }
+.sp-md th, .sp-md td { border: 1px solid #D5DEEA; padding: 5px 8px; vertical-align: top; }
+.sp-md a { color: var(--sp-accent); }
+.sp-md code { background: #EEF2F8; padding: 1px 4px; border-radius: 4px; font-size: 12px; }
+
+/* 教学质量审查意见 */
+.sp-review-summary { font-size: 13.5px; margin-bottom: 8px !important; }
+.sp-review { list-style: none; margin: 0; padding: 0; }
+.sp-review li { padding: 9px 0; border-top: 1px solid rgba(160,180,206,.3); }
+.sp-review li > div { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 3px; }
+.sp-review li p { font-size: 13px; }
+.sp-review-stale { opacity: .82; }
+.sp-gate.advisory { border-color: rgba(73,124,184,.5); background: #F4F8FE; color: var(--sp-accent); }
+
 /* 质检 */
 .sp-gates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .sp-gate { display: flex; gap: 8px; align-items: flex-start; padding: 12px; border-radius: 14px; background: var(--sp-card); border: 1px solid var(--sp-line); flex-wrap: wrap; }

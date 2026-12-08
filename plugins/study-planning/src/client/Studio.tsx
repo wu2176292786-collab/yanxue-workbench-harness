@@ -16,6 +16,7 @@ import { RequirementsStage } from './stages/Requirements.tsx'
 import { CurriculumStage } from './stages/Curriculum.tsx'
 import { ResourcesStage } from './stages/Resources.tsx'
 import { ArtifactsStage } from './stages/Artifacts.tsx'
+import { ProposalStage } from './stages/Proposal.tsx'
 import { DeliveryStage } from './stages/Delivery.tsx'
 
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
@@ -120,9 +121,10 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       setSnap(next)
       setSave('idle')
       const impact = next.impact
-      if (impact && (impact.staleStages.length || impact.staleArtifacts.length)) {
+      if (impact && (impact.staleStages.length || impact.staleArtifacts.length || impact.staleSections.length)) {
         const parts = [
           impact.staleStages.length ? `${impact.staleStages.map(s => s.label).join('、')}的确认已失效` : '',
+          impact.staleSections.length ? `方案的${impact.staleSections.map(m => m.title).join('、')}需要核对` : '',
           impact.staleArtifacts.length ? `${impact.staleArtifacts.map(a => `「${a.title}」`).join('、')}已过期` : '',
         ].filter(Boolean)
         setNotice({ tone: 'warn', text: `已保存。这次修改影响了下游：${parts.join('；')}。旧成果仍然保留，需要时再重做。` })
@@ -223,7 +225,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       {view === 'requirements' && <RequirementsStage ctx={ctx} />}
       {view === 'curriculum' && <CurriculumStage ctx={ctx} />}
       {view === 'resources' && <ResourcesStage ctx={ctx} />}
-      {view === 'proposal' && <ArtifactsStage ctx={ctx} stage="proposal" />}
+      {view === 'proposal' && <ProposalStage ctx={ctx} />}
       {view === 'handbook' && <ArtifactsStage ctx={ctx} stage="handbook" />}
       {view === 'delivery' && <DeliveryStage ctx={ctx} />}
     </main>

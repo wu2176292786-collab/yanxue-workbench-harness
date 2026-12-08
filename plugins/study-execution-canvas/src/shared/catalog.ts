@@ -24,6 +24,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   study_create_project: { label: '项目记录', verb: '记录项目事实与物料清单', icon: 'clipboard', hue: ORANGE, stage: 'parse' },
   study_planning_get: { label: '策划读取', verb: '读取策划工作台的数据与版本', icon: 'clipboard', hue: BLUE, stage: 'parse' },
   study_planning_update: { label: '策划修改', verb: '修改需求、行程、资源或预算', icon: 'clipboard', hue: ORANGE, stage: 'plan' },
+  study_planning_record_review: { label: '审查记录', verb: '记录教学质量审查意见', icon: 'clipboard', hue: TEAL, stage: 'plan' },
   study_planning_record_artifact: { label: '成果登记', verb: '把成果登记到策划工作台', icon: 'clipboard', hue: TEAL, stage: 'plan' },
   study_confirm_plan: { label: '方案整理与确认', verb: '整理方案事实并生成物料清单', icon: 'clipboard', hue: ORANGE, stage: 'parse' },
   study_list_templates: { label: '模板检索', verb: '查找合适的设计模板', icon: 'layout', hue: TEAL, stage: 'plan' },
