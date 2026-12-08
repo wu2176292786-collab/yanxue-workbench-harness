@@ -271,6 +271,60 @@ describe("image count quota", () => {
     await res.text();
   });
 
+  test("a slow or failing image download is retried; if it still fails the user gets a clear error and the image is not counted", async () => {
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082", "hex");
+    process.env.YX_IMAGE_INLINE_ALLOW_PRIVATE = "1";
+    process.env.YX_IMAGE_INLINE_TIMEOUT_MS = "300";
+    try {
+      // 第一次下载失败，第二次成功 → 用户照常拿到图
+      let hits = 0;
+      upstreamHandler = (req, res) => {
+        if (req.url === "/flaky.png") {
+          hits += 1;
+          if (hits === 1) { res.writeHead(503); res.end(); return; }
+          res.writeHead(200, { "content-type": "image/png" });
+          res.end(png);
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ created: 1, data: [{ url: `${upstreamBase}/flaky.png` }] }));
+      };
+      const ok = await generate({ model: "gpt-image-2.6-sunburst" });
+      assert.equal(ok.status, 200);
+      assert.equal(hits, 2);
+      const remainingAfterOk = Number(ok.headers.get("x-yanxue-image-remaining"));
+      assert.equal(Buffer.from((await ok.json()).data[0].b64_json, "base64").equals(png), true);
+
+      // 一直超时 → 重试 3 次后报错；不把 URL 交给实例，也不计入张数
+      let slowHits = 0;
+      upstreamHandler = (req, res) => {
+        if (req.url === "/slow.png") { slowHits += 1; return; } // 不回应，等超时
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ created: 1, data: [{ url: `${upstreamBase}/slow.png` }] }));
+      };
+      const failed = await generate({ model: "gpt-image-2.6-sunburst" });
+      assert.equal(failed.status, 502);
+      assert.equal(slowHits, 3);
+      const body = await failed.json();
+      assert.equal(body.error.code, "upstream_error");
+      assert.equal(body.error.details.reason, "image_download_failed");
+      assert.equal(JSON.stringify(body).includes("slow.png"), false, "下载链接不外泄给实例");
+
+      // 额度：失败的那次已退还
+      upstreamHandler = (req, res) => {
+        if (req.url === "/flaky.png") { res.writeHead(200, { "content-type": "image/png" }); res.end(png); return; }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ created: 1, data: [{ url: `${upstreamBase}/flaky.png` }] }));
+      };
+      const next = await generate({ model: "gpt-image-2.6-sunburst" });
+      assert.equal(next.status, 200);
+      assert.equal(Number(next.headers.get("x-yanxue-image-remaining")), remainingAfterOk - 1);
+    } finally {
+      delete process.env.YX_IMAGE_INLINE_ALLOW_PRIVATE;
+      delete process.env.YX_IMAGE_INLINE_TIMEOUT_MS;
+    }
+  });
+
   test("an upstream image URL is downloaded and inlined as b64_json for the instance", async () => {
     // 1×1 PNG（固定字节，只验证内联路径，不做图像解码）。
     const png = Buffer.from(

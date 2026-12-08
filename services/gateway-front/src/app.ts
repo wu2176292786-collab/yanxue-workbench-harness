@@ -277,10 +277,17 @@ function imageDataCount(payload: Buffer): number | null {
  * 实例出站白名单只放行网关，公网图片 URL 在实例内必然取不到（实测
  * `getaddrinfo EAI_AGAIN d.tokenfree.dev`）。上游返回 `data[].url` 时由
  * 网关（可出公网）下载并内联成 `b64_json`，实例只认标准 data[] 字段。
- * 下载失败时保留原 URL，行为与旧版一致，不额外失败。
+ * 下载会重试；仍然失败时由调用方明确报错并退还额度，不把 URL 交给实例——
+ * 实例拿到 URL 只会报一个看不懂的 DNS 错误，而这张图已经被计了数。
  */
 const INLINE_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
-const INLINE_IMAGE_TIMEOUT_MS = 15_000;
+const positiveInt = (raw: string | undefined, fallback: number) => {
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+};
+/** 单次下载时限。高画质大图从上游的图床取回来，实测会超过 15 秒。 */
+const inlineTimeoutMs = () => positiveInt(process.env.YX_IMAGE_INLINE_TIMEOUT_MS, 40_000);
+const inlineAttempts = () => positiveInt(process.env.YX_IMAGE_INLINE_ATTEMPTS, 3);
 
 function isPrivateImageHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -327,32 +334,42 @@ async function inlineImageUrls(
       logger.event({ event: "image_url_inline_blocked", request_id: requestIdValue, host: target.host });
       return;
     }
-    try {
-      const response = await fetch(target, {
-        redirect: "follow",
-        signal: AbortSignal.timeout(INLINE_IMAGE_TIMEOUT_MS),
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const declared = Number(response.headers.get("content-length") ?? "");
-      if (Number.isFinite(declared) && declared > INLINE_IMAGE_MAX_BYTES) throw new Error("image too large");
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length === 0) throw new Error("empty image body");
-      if (bytes.length > INLINE_IMAGE_MAX_BYTES) throw new Error("image too large");
-      const mediaType = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-      item.b64_json = bytes.toString("base64");
-      if (mediaType.startsWith("image/")) item.mime_type = mediaType;
-      delete item.url;
-      inlined += 1;
-      bytesIn += bytes.length;
-    } catch (error) {
-      failed += 1;
-      logger.event({
-        event: "image_url_inline_failed",
-        request_id: requestIdValue,
-        host: target.host,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    const attempts = inlineAttempts();
+    let lastError = "";
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const response = await fetch(target, {
+          redirect: "follow",
+          signal: AbortSignal.timeout(inlineTimeoutMs()),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const declared = Number(response.headers.get("content-length") ?? "");
+        if (Number.isFinite(declared) && declared > INLINE_IMAGE_MAX_BYTES) throw new Error("image too large");
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes.length === 0) throw new Error("empty image body");
+        if (bytes.length > INLINE_IMAGE_MAX_BYTES) throw new Error("image too large");
+        const mediaType = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+        item.b64_json = bytes.toString("base64");
+        if (mediaType.startsWith("image/")) item.mime_type = mediaType;
+        delete item.url;
+        inlined += 1;
+        bytesIn += bytes.length;
+        if (attempt > 1) logger.event({ event: "image_url_inline_retried", request_id: requestIdValue, host: target.host, attempt });
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        // 图片太大重试也没用。
+        if (lastError === "image too large") break;
+      }
     }
+    failed += 1;
+    logger.event({
+      event: "image_url_inline_failed",
+      request_id: requestIdValue,
+      host: target.host,
+      attempts,
+      error: lastError,
+    });
   }));
 
   if (inlined === 0) return { payload, inlined, failed };
@@ -892,6 +909,17 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const payload = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
     // 实例无公网出口：上游若只给 URL，网关先下载并内联成 b64_json。
     const inlined = await inlineImageUrls(payload, logger, id);
+    if (inlined !== null && inlined.failed > 0) {
+      // 图已经在上游生成，但取不回来：实例没有公网，URL 交给它也打不开。
+      // 明确告诉用户重试，并退还这次占用的张数。
+      await releaseReservation(reservation, "image_download_failed");
+      sendError(res, {
+        status: 502,
+        code: "upstream_error",
+        details: { scope: "image_generation", reason: "image_download_failed" },
+      }, id);
+      return;
+    }
     const outbound = inlined !== null && inlined.inlined > 0 ? inlined.payload : payload;
     if (outbound !== payload) {
       delete headersOut["content-length"];
