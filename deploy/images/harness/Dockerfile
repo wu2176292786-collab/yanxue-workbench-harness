@@ -79,7 +79,10 @@ RUN mkdir -p /export/plugins \
 COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
 # pnpm 写的 .pnpm-workspace-state 是 0600；入口脚本要以非 root 复制整个
 # profile 到 /data，必须让运行用户可读。
-RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfile \
+# npmjs 直连在国内云上仅约 50KB/s（31MB 的 dsh-image-gen 要 10 分钟以上）；
+# npmmirror CDN 实测 15MB/s。无锁文件（--no-frozen-lockfile 每次重新解析），registry 全覆盖。
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfile --registry="${NPM_REGISTRY}" \
   && chmod -R a+rX node_modules
 
 # 4.1) dsh-image-gen 构建期补丁：
