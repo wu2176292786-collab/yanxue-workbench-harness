@@ -42,7 +42,14 @@ export function apply(ctx: Context, config: Config = {}): void {
   const states = new WeakMap<object, State>()
   const get = (agent: Agent): State => { let state = states.get(agent); if (!state) { state = { started: Date.now(), calls: 0, failures: 0, repeats: 0, paid: new Map() }; states.set(agent, state) }; return state }
   const events = ctx as any
-  events.on('agent/pre-step', ({ agent, messages }: any, next: any) => { if (messages.some((m: any) => m.source?.kind === 'user')) { const s = get(agent); s.failures = 0; s.repeats = 0; s.lastKey = undefined; s.breaker = undefined } return next() })
+  events.on('agent/pre-step', ({ agent, messages }: any, next: any) => { if (messages.some((m: any) => m.source?.kind === 'user')) {
+      // 一条用户消息开启一个新任务：时限和调用次数都从这里重新计。
+      // 之前只清了失败计数，时限从整段对话的第一次工具调用算起，聊满 15 分钟后每个工具都会被永久熔断。
+      // 已执行过的付费操作编号（paid）不清：同一个操作在整段对话里都不能重复扣费。
+      const s = get(agent); s.started = Date.now(); s.calls = 0; s.failures = 0; s.repeats = 0; s.lastKey = undefined; s.breaker = undefined
+    }
+    return next()
+  })
   events.on('tools/pre-execute', async (exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> => {
     if (!exec.agent) return next()
     const state = get(exec.agent)
