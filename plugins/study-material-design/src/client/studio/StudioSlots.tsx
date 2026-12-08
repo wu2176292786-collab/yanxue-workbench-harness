@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Sparkles } from 'lucide-react'
 import { MATERIAL_BY_ID, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type SizeUnit } from './materials.ts'
-import { ACTIVITY_TYPES, MATERIAL_PROMPTS, MODE_LABEL, MODE_NOTE, STYLES, buildPrompt, missingFields, nearestRatio, type FieldSpec } from './prompts.ts'
+import { ACTIVITY_TYPES, MATERIAL_PROMPTS, MODE_LABEL, MODE_NOTE, STYLES, buildPrompt, fieldRoles, missingFields, nearestRatio, type FieldSpec } from './prompts.ts'
 
 /** dsh-image-gen 工作台通过补丁交给我们的接口。 */
 export interface StudioApi {
@@ -122,6 +122,7 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   const size: MaterialSize | null = picked === 'custom' ? customSize : material.sizes[picked] ?? material.sizes[0]!
   const setValue = (key: string, value: string) => update({ values: { ...s.values, [id]: { ...values, [key]: value } } })
 
+  const roles = fieldRoles(id)
   const missing = missingFields(id, values)
   const model = size ? nearestRatio(size, api.ratios) : null
   const prompt = size && missing.length === 0 ? buildPrompt({ materialId: id, size, values, styleId: s.styleId, activityType: s.activityType || undefined, extra: s.extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }) : ''
@@ -184,7 +185,8 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
             <option value="">不指定</option>{ACTIVITY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
-        {spec.reserved?.length ? <p className="yx-ms-hint">这些内容不会画进图里，只留出位置：{spec.reserved.join('、')}。模型画出来的二维码、印章和联系方式都是假的，需要后续用真实素材叠加。</p> : null}
+        <p className="yx-ms-hint">会画进图里：{roles.drawn.join('、')}。请填准确，AI 会照着写。</p>
+        {roles.reserved.length > 0 && <p className="yx-ms-hint">不画、只留出位置：{roles.reserved.join('、')}。这几项 AI 画出来是假的或容易出错，需要后续用真实内容叠加。</p>}
       </section>
 
       <section>

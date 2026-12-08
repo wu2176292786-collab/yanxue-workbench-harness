@@ -133,7 +133,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
   },
   handbook: {
     mode: 'ai_precise',
-    fields: [title('研学主题'), { key: 'audience', label: '年龄段 / 年级', strategy: 'reserve', max: 20, from: 'audience' }, org],
+    fields: [title('研学主题'), { key: 'audience', label: '年龄段 / 年级', strategy: 'text', max: 20, from: 'audience' }, org],
     directive: '为「{{title}}」设计研学手册的封面，主标题使用与主题融合的中文艺术字，画面适合{{audience}}学生。封面与内页是同一套色彩和绘画语言，这次只生成封面这一页。',
     craft: '竖版封面，装订边一侧留出安全距离；不生成密集正文，不出现书本透视样机。',
     reserved: ['真实 Logo'],
@@ -157,7 +157,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     fields: [title(), { key: 'subtitle', label: '活动副标题', strategy: 'text', max: 30 },
       { key: 'highlights', label: '课程亮点', strategy: 'text', max: 80, multiline: true, placeholder: '每行一条，建议不超过 3 条' },
       { key: 'date', label: '时间', strategy: 'reserve', max: 24, from: 'date' }, { key: 'place', label: '地点', strategy: 'reserve', max: 30, from: 'location' },
-      { key: 'audience', label: '招生对象', strategy: 'reserve', max: 20, from: 'audience' }],
+      { key: 'audience', label: '招生对象', strategy: 'text', max: 20, from: 'audience' }],
     directive: '生成具有专业广告设计水准的研学招生海报，主题「{{title}}」，以富有个性的中文艺术字与主题插画构成主视觉。上部品牌与主题，中部主视觉及课程卖点，下部是活动信息和报名入口区域；信息层级清晰，避免满版小字。按 {{比例}} 构图。',
     craft: '底色延伸到画面边缘（出血区）；不呈现实物样机。',
     reserved: ['报名方式', '真实报名二维码', '真实 Logo'],
@@ -193,6 +193,19 @@ export interface PromptInput {
   canvasRatio?: string
 }
 
+/** 只影响画面设计、本身不是文字内容的字段（队色、轮廓、图形主题）。 */
+const DESIGN_PARAMS = new Set(['teamColor', 'shape', 'motif'])
+
+/** 这种物料里，哪些填写项会画进图里、哪些只留位置。界面上的说明和提示词用的是同一份。 */
+export function fieldRoles(materialId: string): { drawn: string[]; reserved: string[] } {
+  const spec = MATERIAL_PROMPTS[materialId]
+  if (!spec) return { drawn: [], reserved: [] }
+  return {
+    drawn: spec.fields.filter(f => f.strategy !== 'reserve').map(f => f.label),
+    reserved: [...spec.fields.filter(f => f.strategy === 'reserve' && !DESIGN_PARAMS.has(f.key)).map(f => f.label), ...(spec.reserved ?? [])],
+  }
+}
+
 const clean = (value: string | undefined) => (value ?? '').replace(/\s+/g, ' ').trim()
 
 /** 必填但还没填的字段名称；为空表示可以生成。 */
@@ -221,7 +234,7 @@ export function buildPrompt(input: PromptInput): string {
   const filled = spec.fields.map(f => ({ field: f, value: f.multiline ? (input.values[f.key] ?? '').split('\n').map(clean).filter(Boolean).join('；') : clean(input.values[f.key]) })).filter(x => x.value)
   const exact = filled.filter(x => x.field.strategy !== 'reserve')
   // reserve 类里，只有「留位置」才有意义的那些（时间、地点、发证机构等）才进预留区；队色、轮廓这类设计参数已经在专属指令里。
-  const reservedFromFields = filled.filter(x => x.field.strategy === 'reserve' && !['teamColor', 'shape', 'motif', 'audience'].includes(x.field.key)).map(x => x.field.label)
+  const reservedFromFields = filled.filter(x => x.field.strategy === 'reserve' && !DESIGN_PARAMS.has(x.field.key)).map(x => x.field.label)
   const reserved = [...reservedFromFields, ...(spec.reserved ?? [])]
   const style = STYLES.find(s => s.id === input.styleId) ?? STYLES[0]!
 

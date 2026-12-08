@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MATERIALS, materialsByGroup, ratioLabel, sizeLabel } from '../src/client/studio/materials.ts'
-import { MATERIAL_PROMPTS, buildPrompt, missingFields, nearestRatio } from '../src/client/studio/prompts.ts'
+import { MATERIAL_PROMPTS, buildPrompt, fieldRoles, missingFields, nearestRatio } from '../src/client/studio/prompts.ts'
 
 test('十五种物料齐全，每种都有尺寸、字段和提示词；默认尺寸与规格表一致', () => {
   assert.equal(MATERIALS.length, 15)
@@ -82,4 +82,24 @@ test('模型给不出成品比例时：提示词要求把成品画面居中摆�
   const tall = buildPrompt({ materialId: 'rollup', size: MATERIALS.find(m => m.id === 'rollup')!.sizes[0]!, values: { title: '春日研学营' }, styleId: 'nature', canvasRatio: '2:3' })
   assert.match(tall, /上下撑满画布高度，左右多出来的部分留纯白空白/)
   assert.ok(!buildPrompt({ materialId: 'banner', size, values: { title: '走进自然' }, styleId: 'nature' }).includes('输出画布'))
+})
+
+test('填写项的去向：手册的年级和学校画进图里，只有 Logo 留位置；界面说明和提示词一致', () => {
+  assert.deepEqual(fieldRoles('handbook'), { drawn: ['研学主题', '年龄段 / 年级', '学校 / 机构名称'], reserved: ['真实 Logo'] })
+  const size = MATERIALS.find(m => m.id === 'handbook')!.sizes[0]!
+  const prompt = buildPrompt({ materialId: 'handbook', size, values: { title: '探秘湿地', audience: '五年级', organization: '演示实验小学' }, styleId: 'nature' })
+  assert.match(prompt, /逐字照写[^\n]*研学主题「探秘湿地」；年龄段 \/ 年级「五年级」；学校 \/ 机构名称「演示实验小学」/)
+  assert.match(prompt, /精确信息预留区：[^\n]*不要自己填写：真实 Logo。/)
+  // 海报：招生对象画进图里；时间、地点仍然只留位置
+  assert.deepEqual(fieldRoles('poster').reserved, ['时间', '地点', '报名方式', '真实报名二维码', '真实 Logo'])
+  assert.ok(fieldRoles('poster').drawn.includes('招生对象'))
+  // 队色这类设计参数两边都不列
+  const flag = fieldRoles('flag')
+  assert.ok(!flag.drawn.includes('队色') && !flag.reserved.includes('队色'))
+  // 每种物料：每个填写项要么画、要么留位置、要么是设计参数，不能填了没用
+  for (const m of MATERIALS) {
+    const spec = MATERIAL_PROMPTS[m.id]!
+    const roles = fieldRoles(m.id)
+    for (const f of spec.fields) assert.ok(roles.drawn.includes(f.label) || roles.reserved.includes(f.label) || spec.directive.includes(`{{${f.key}}}`), `${m.id} 的「${f.label}」填了没有任何作用`)
+  }
 })
