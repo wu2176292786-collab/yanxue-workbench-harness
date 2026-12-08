@@ -72,6 +72,7 @@ test('模型比例：取最接近的，并如实标出是否一致', () => {
   assert.deepEqual(nearestRatio({ w: 600, h: 300 }, deployed), { value: '2:1', exact: true })
   assert.deepEqual(nearestRatio({ w: 250, h: 19 }, deployed), { value: '7:1', exact: false })
   assert.deepEqual(nearestRatio({ w: 297, h: 210 }, deployed), { value: '3:2', exact: false })
+  assert.deepEqual(nearestRatio({ w: 297, h: 210 }, [...deployed, '7:5']), { value: '7:5', exact: true }, 'A4 横版证书')
 })
 
 test('模型给不出成品比例时：提示词要求把成品画面居中摆放并留白；比例一致时不加这句', () => {
