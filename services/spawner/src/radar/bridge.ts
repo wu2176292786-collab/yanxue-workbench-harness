@@ -61,7 +61,14 @@ export async function serveRadarBridge(
   logger: (line: string) => void,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://local");
-  const path = url.pathname.slice(RADAR_BRIDGE_PREFIX.length);
+  // 公告编号里有冒号，浏览器会编码成 %3A；先解码再匹配路由，否则 采用 / 完整内容 这类
+  // 带编号的路由匹配不上，落到最后的 404（界面上显示成「服务暂不可用」）。
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname.slice(RADAR_BRIDGE_PREFIX.length));
+  } catch {
+    return writeJson(res, 404, { error: "not_found", message: "没有这个操作。" });
+  }
   const method = req.method ?? "GET";
   if (!service) return writeJson(res, 503, { error: "radar_unavailable", message: "商机雷达服务暂不可用。" });
   try {
@@ -81,7 +88,7 @@ export async function serveRadarBridge(
         if (!new RegExp(`^${ID}$`).test(id)) return writeJson(res, 404, { error: "not_found", message: "这条商机不存在。" });
         return writeJson(res, 200, await service.getNotice(ctx.user, id));
       }
-      return writeJson(res, 404, { error: "not_found" });
+      return writeJson(res, 404, { error: "not_found", message: "没有这个操作。" });
     }
     if (method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
     if (!ctx.originVerified) return writeJson(res, 403, { error: "forbidden", message: "请求来源不被允许。" });
@@ -103,7 +110,7 @@ export async function serveRadarBridge(
       const { runId } = await service.runOnce(ctx.user, ruleId, ctx.ip);
       return writeJson(res, 202, { runId, status: "running" });
     }
-    return writeJson(res, 404, { error: "not_found" });
+    return writeJson(res, 404, { error: "not_found", message: "没有这个操作。" });
   } catch (error) {
     if (isAppError(error) && error.code !== "internal_error") {
       return writeJson(res, error.status, { error: error.code, message: error.message });

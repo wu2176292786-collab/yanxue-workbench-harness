@@ -39,6 +39,8 @@ describe("radar bridge", () => {
     async getNotice(u, id) { calls.push(["getNotice", u.userId, id]); if (id === "missing") throw new AppError("not_found", { message: "这条商机不存在" }); return { notice: { noticeId: id } }; },
     async listOpportunities(u, q) { calls.push(["list", u.userId, q.limit, q.tab]); return { items: [] }; },
     async runOnce(u, id) { calls.push(["run", u.userId, id]); return { runId: "run_1", done: Promise.resolve() }; },
+    async adoptNotice(u, id) { calls.push(["adopt", u.userId, id]); return { ok: true }; },
+    async getNoticeDetail(u, id) { calls.push(["detail", u.userId, id]); return { ok: true }; },
   };
 
   function call(path, { method = "GET", headers = {}, body } = {}) {
@@ -124,4 +126,19 @@ describe("radar bridge", () => {
     assert.equal(res.status, 303);
     assert.deepEqual(calls, []);
   });
+
+  test("notice ids arrive percent-encoded; adopt and detail routes still match", async () => {
+    radar = fake;
+    calls.length = 0;
+    const id = "jianyu:jy-045203075c0c505f";
+    const adopt = await call(`/__yx/radar/notices/${encodeURIComponent(id)}/adopt`, { method: "POST", headers: sameOrigin, body: "{}" });
+    assert.equal(adopt.status, 200);
+    const detail = await call(`/__yx/radar/notices/${encodeURIComponent(id)}/detail`, { headers: cookie });
+    assert.equal(detail.status, 200);
+    assert.deepEqual(calls, [["adopt", "u1", id], ["detail", "u1", id]]);
+    const unknown = await call("/__yx/radar/notices/x/nope", { method: "POST", headers: sameOrigin, body: "{}" });
+    assert.equal(unknown.status, 404);
+    assert.ok(unknown.json.message, "404 也带可读的说明");
+  });
 });
+
