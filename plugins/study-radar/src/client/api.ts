@@ -189,4 +189,5 @@ export interface Templates {
   templates: { id: string; name: string; description: string; filter: FilterSpec }[]
   keywords: { group: string; words: string[] }[]
   noticeTypes: string[]
+  defaultNoticeTypes?: string[]
 }

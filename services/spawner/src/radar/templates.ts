@@ -3,6 +3,8 @@
  * 只用于帮用户快速建规则，用户可以随意增删，不是平台强制过滤器。
  */
 
+import { BIDDABLE_NOTICE_TYPES } from "./spec.ts";
+
 export const KEYWORD_LIBRARY = [
   { group: "核心业务", words: ["研学旅行", "研学实践", "研学服务", "研学课程", "研学活动"] },
   { group: "关联业务", words: ["综合实践", "劳动教育", "社会实践", "校外教育", "营地教育", "国防教育"] },
@@ -26,7 +28,7 @@ export const RULE_TEMPLATES = [
       budgetMinCny: null,
       budgetMaxCny: null,
       includeUnknownBudget: true,
-      noticeTypes: ["采购意向", "招标公告", "竞争性磋商", "询价公告", "更正公告"],
+      noticeTypes: [...BIDDABLE_NOTICE_TYPES],
       minRemainingDays: 3,
       includeUnknownDeadline: true,
     },
@@ -44,7 +46,7 @@ export const RULE_TEMPLATES = [
       budgetMinCny: null,
       budgetMaxCny: null,
       includeUnknownBudget: true,
-      noticeTypes: [],
+      noticeTypes: [...BIDDABLE_NOTICE_TYPES],
       minRemainingDays: null,
       includeUnknownDeadline: true,
     },
@@ -62,7 +64,7 @@ export const RULE_TEMPLATES = [
       budgetMinCny: 100000,
       budgetMaxCny: null,
       includeUnknownBudget: true,
-      noticeTypes: [],
+      noticeTypes: [...BIDDABLE_NOTICE_TYPES],
       minRemainingDays: null,
       includeUnknownDeadline: true,
     },

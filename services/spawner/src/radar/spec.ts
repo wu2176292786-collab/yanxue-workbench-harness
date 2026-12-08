@@ -17,6 +17,10 @@ const DAY_MS = 86_400_000;
 /** 第一版支持的公告类型；实际可用类型以数据源为准，Provider 负责映射到这些名字。 */
 export const NOTICE_TYPES = ["采购意向", "招标公告", "竞争性磋商", "竞争性谈判", "询价公告", "单一来源", "更正公告", "中标成交", "终止公告"] as const;
 
+/** 新建规则与行业模板的默认类型：对投标决策有用的类型（采购意向=早期预警、更正=期限变更）。
+ *  中标成交/终止公告默认不收——成交结果对投标无用，需要竞情分析时用户在编辑器里自行勾选。 */
+export const BIDDABLE_NOTICE_TYPES: readonly string[] = ["采购意向", "招标公告", "竞争性磋商", "竞争性谈判", "询价公告", "单一来源", "更正公告"];
+
 export interface FilterSpec {
   regions: string[];
   includeAny: string[];

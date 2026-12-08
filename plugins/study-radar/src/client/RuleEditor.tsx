@@ -3,14 +3,18 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { errText, radarApi, type FilterSpec, type Rule, type RuleDraft, type Templates } from './api.ts'
 
+/** 与服务端 spec.ts 的 BIDDABLE_NOTICE_TYPES 保持一致——templates 接口下发 defaultNoticeTypes 时以服务端为准。 */
+const FALLBACK_BIDDABLE_TYPES = ['采购意向', '招标公告', '竞争性磋商', '竞争性谈判', '询价公告', '单一来源', '更正公告']
+
 const EMPTY_FILTER: FilterSpec = {
   regions: [], includeAny: [], includeAll: [], exclude: [], excludeScope: 'title',
   budgetMinCny: null, budgetMaxCny: null, includeUnknownBudget: true,
-  noticeTypes: [], minRemainingDays: null, includeUnknownDeadline: true,
+  noticeTypes: [...FALLBACK_BIDDABLE_TYPES], minRemainingDays: null, includeUnknownDeadline: true,
 }
 
-export const blankDraft = (): RuleDraft => ({
-  name: '', filter: { ...EMPTY_FILTER }, schedule: { mode: 'daily', time: '09:00' }, notification: { mode: 'instant' }, enabled: true,
+export const blankDraft = (defaultTypes?: string[]): RuleDraft => ({
+  name: '', filter: { ...EMPTY_FILTER, noticeTypes: defaultTypes?.length ? [...defaultTypes] : [...FALLBACK_BIDDABLE_TYPES] },
+  schedule: { mode: 'daily', time: '09:00' }, notification: { mode: 'instant' }, enabled: true,
 })
 
 function TagInput({ value, onChange, placeholder, tone, suggestions = [] }: {
@@ -52,7 +56,7 @@ export function RuleEditor({ rule, templates, minIntervalHours, onClose, onSaved
 }) {
   const [draft, setDraft] = useState<RuleDraft>(() => rule
     ? { name: rule.name, filter: { ...EMPTY_FILTER, ...rule.filter }, schedule: rule.schedule, notification: { mode: rule.notification.mode }, enabled: rule.enabled }
-    : blankDraft())
+    : blankDraft(templates?.defaultNoticeTypes))
   const [budgetMin, setBudgetMin] = useState(toWan(draft.filter.budgetMinCny))
   const [budgetMax, setBudgetMax] = useState(toWan(draft.filter.budgetMaxCny))
   const [picked, setPicked] = useState<string | null>(null)
@@ -129,7 +133,7 @@ export function RuleEditor({ rule, templates, minIntervalHours, onClose, onSaved
             </div>
             <label className="rd-check"><input type="checkbox" checked={f.includeUnknownBudget} onChange={e => setFilter({ includeUnknownBudget: e.target.checked })} />保留未公布预算的项目</label>
           </Field>
-          <Field label="公告类型" hint="不选表示全部类型；实际可用类型以数据源为准。">
+          <Field label="公告类型" hint="默认只收可投标的类型，不含已成交、已终止的公告（需要竞情分析可自行勾选）；全部取消勾选表示不限类型。">
             <div className="rd-suggest">{(templates?.noticeTypes ?? []).map(t => {
               const on = f.noticeTypes.includes(t)
               return <button key={t} type="button" className={on ? 'on' : ''} aria-pressed={on} style={on ? { borderStyle: 'solid', background: '#EAF1FB', fontWeight: 600 } : undefined}

@@ -15,7 +15,7 @@ import { AppError } from "../errors.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { CreditsService } from "../credits/service.ts";
 import { newId, shanghaiDayStart, type RadarEngine, type RuleRow } from "./engine.ts";
-import { NOTICE_TYPES, nextRunAt, parseRuleInput, remainingDays, type RuleInput } from "./spec.ts";
+import { BIDDABLE_NOTICE_TYPES, NOTICE_TYPES, nextRunAt, parseRuleInput, remainingDays, type RuleInput } from "./spec.ts";
 import { RULE_TEMPLATES, KEYWORD_LIBRARY } from "./templates.ts";
 
 export const FOLLOWUP_STATUSES = ["none", "following", "bidding", "won", "lost", "dropped"] as const;
@@ -154,7 +154,7 @@ export class RadarService {
   }
 
   templates() {
-    return { templates: RULE_TEMPLATES, keywords: KEYWORD_LIBRARY, noticeTypes: NOTICE_TYPES };
+    return { templates: RULE_TEMPLATES, keywords: KEYWORD_LIBRARY, noticeTypes: NOTICE_TYPES, defaultNoticeTypes: BIDDABLE_NOTICE_TYPES };
   }
 
   // ── 商机列表 / 详情 ────────────────────────────────────────────
