@@ -588,6 +588,13 @@ export class InstanceProxy {
     }
     headers.host = authority;
     headers.cookie = cookie;
+    if (!upgrade && isCrossSiteShellNavigation(req.method, req.url, headers)) {
+      // 用户从别的网站或应用里点链接打开工作台。Harness 对「来源是别的网站」的请求一律 403
+      //（页面上只有一个 forbidden），刷新也没用。这里的身份校验已经由平台会话完成，
+      // 所以只对「打开首页」这一种顶层页面跳转，把来源标成用户直接打开；
+      // 接口、WebSocket 和其他路径原样转发，仍由 Harness 拦截跨站请求。
+      headers["sec-fetch-site"] = "none";
+    }
     return headers;
   }
 
@@ -730,6 +737,27 @@ export class InstanceProxy {
     if (!session) return null;
     return { row, session };
   }
+}
+
+/**
+ * 是否是「从别的网站跳转过来、只为打开工作台首页」的顶层页面导航。
+ * 条件故意收得很紧：GET、路径正好是 /、不带查询参数、浏览器声明是整页导航到文档。
+ * 这种请求只会拿到页面外壳，不执行任何操作。
+ */
+export function isCrossSiteShellNavigation(
+  method: string | undefined,
+  url: string | undefined,
+  headers: Record<string, string | string[] | undefined>,
+): boolean {
+  const value = (name: string) => {
+    const raw = headers[name];
+    return (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase();
+  };
+  return method === "GET" && url === "/" &&
+    value("sec-fetch-site") === "cross-site" &&
+    value("sec-fetch-mode") === "navigate" &&
+    value("sec-fetch-dest") === "document" &&
+    value("origin") === undefined;
 }
 
 interface BufferedResponse {
