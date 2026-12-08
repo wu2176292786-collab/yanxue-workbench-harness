@@ -23,6 +23,9 @@
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 ARG DSH_VERSION=0.2.3-alpha.3
+# npmjs 直连在国内云上只有几十 KB/s；构建期统一切 npmmirror，并把
+# package-lock 里写死的 registry.npmjs.org 下载主机也替换掉。
+ARG NPM_REGISTRY=https://registry.npmmirror.com
 
 # ───────────────────────────────── build ─────────────────────────────────────
 FROM ${NODE_IMAGE} AS build
@@ -45,6 +48,10 @@ RUN set -eux; \
     done; \
     [ "$apt_ok" = "1" ]; \
     rm -rf /var/lib/apt/lists/*
+
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
+    NPM_CONFIG_REPLACE_REGISTRY_HOST=always
 
 # pnpm 用于安装 profile 的 link: 依赖（与仓库本机版本一致）。
 RUN npm install -g pnpm@12.14.0 --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000
@@ -81,7 +88,6 @@ COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
 # profile 到 /data，必须让运行用户可读。
 # npmjs 直连在国内云上仅约 50KB/s（31MB 的 dsh-image-gen 要 10 分钟以上）；
 # npmmirror CDN 实测 15MB/s。无锁文件（--no-frozen-lockfile 每次重新解析），registry 全覆盖。
-ARG NPM_REGISTRY=https://registry.npmmirror.com
 RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfile --registry="${NPM_REGISTRY}" \
   && chmod -R a+rX node_modules
 
