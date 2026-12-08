@@ -258,5 +258,6 @@ export function nearestRatio(size: Pick<MaterialSize, 'w' | 'h'>, supported: str
     const distance = Math.abs(Math.log(Number(match[1]) / Number(match[2])) - target)
     if (!best || distance < best.distance) best = { value, distance }
   }
-  return best ? { value: best.value, exact: best.distance < 0.01 } : null
+  // 相差 3% 以内算一致（例如 50:7 的条幅用 7:1），这点差别裁切时可以忽略。
+  return best ? { value: best.value, exact: best.distance < 0.03 } : null
 }

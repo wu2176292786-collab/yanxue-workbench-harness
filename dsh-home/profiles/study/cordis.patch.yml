@@ -74,7 +74,27 @@
     openaiCompatEditSizeMode: auto
     openaiCompatEditFormat: multipart
     openaiCompatEditExtra: {}
-    openaiCompatSizes: {}
+    # 模型实测能出的比例与像素（2026-12-08 逐个发请求验证过）。留空时插件只开放 1:1 / 3:2 / 2:3。
+    # 只写验证过的：写了模型不接受的尺寸，用户点生成会直接报错。
+    openaiCompatSizes:
+      "1:1":
+        "1K": 1024x1024
+      "3:2":
+        "1K": 1536x1024
+      "2:3":
+        "1K": 1024x1536
+      "16:9":
+        "1K": 1536x864
+      "9:16":
+        "1K": 864x1536
+      "2:1":
+        "1K": 2048x1024
+      "3:1":
+        "1K": 3072x1024
+      "7:1":
+        "1K": 3584x512
+      "4:9":
+        "1K": 1024x2304
     showProviderPill: true
 # web 搜索/抓取的确定配置（本 deployment 只用 MiniMax 模型，不存在 DeepSeek 模型路由）：
 # - 搜索 pin 到 deepseek-search-api：直连 Search API，一次请求出结果，费用极低；

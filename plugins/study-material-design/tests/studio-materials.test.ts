@@ -65,6 +65,13 @@ test('模型比例：取最接近的，并如实标出是否一致', () => {
   assert.deepEqual(nearestRatio({ w: 90, h: 60 }, supported), { value: '3:2', exact: true })
   assert.deepEqual(nearestRatio({ w: 1080, h: 1440 }, supported), { value: '3:4', exact: true })
   assert.equal(nearestRatio({ w: 1, h: 1 }, ['auto']), null)
+  // 部署里实测配置的比例：条幅、易拉宝、背景板都能直接对上
+  const deployed = ['1:1', '3:2', '2:3', '16:9', '9:16', '2:1', '3:1', '7:1', '4:9']
+  assert.deepEqual(nearestRatio({ w: 500, h: 70 }, deployed), { value: '7:1', exact: true })
+  assert.deepEqual(nearestRatio({ w: 80, h: 180 }, deployed), { value: '4:9', exact: true })
+  assert.deepEqual(nearestRatio({ w: 600, h: 300 }, deployed), { value: '2:1', exact: true })
+  assert.deepEqual(nearestRatio({ w: 250, h: 19 }, deployed), { value: '7:1', exact: false })
+  assert.deepEqual(nearestRatio({ w: 297, h: 210 }, deployed), { value: '3:2', exact: false })
 })
 
 test('模型给不出成品比例时：提示词要求把成品画面居中摆放并留白；比例一致时不加这句', () => {
