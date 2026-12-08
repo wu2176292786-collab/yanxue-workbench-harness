@@ -19,6 +19,7 @@ import { JsonlProjectStore, PostgresProjectStore, type ProjectStore } from './pr
 import { JsonlTemplateStore, PostgresTemplateStore, type TemplateStore } from './templates/store.ts';
 import { JsonlAssetStore, PostgresAssetStore, type AssetStore } from './assets/store.ts';
 import { JsonlWorkspaceStore, PostgresWorkspaceStore, type WorkspaceStore } from './workspaces/store.ts';
+import { JsonlPlanningStore, PostgresPlanningStore, type PlanningStore } from './planning/store.ts';
 import { PgAuthStore, MemoryAuthStore, type AuthStore } from './auth/store.ts';
 import { selectSmsSender } from './auth/sms.ts';
 import { selectStorageDriver } from './storage/index.ts';
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
   let templateStore: TemplateStore;
   let assetStore: AssetStore;
   let workspaceStore: WorkspaceStore;
+  let planningStore: PlanningStore;
   let authDriverName: string;
 
   if (config.databaseUrl) {
@@ -48,6 +50,7 @@ async function main(): Promise<void> {
     templateStore = new PostgresTemplateStore(pool);
     assetStore = new PostgresAssetStore(pool);
     workspaceStore = new PostgresWorkspaceStore(pool);
+    planningStore = new PostgresPlanningStore(pool);
     authDriverName = 'postgres';
   } else {
     console.warn('[db] DATABASE_URL not set — JSONL stores + in-memory auth (dev mode; auth data lost on restart)');
@@ -56,6 +59,7 @@ async function main(): Promise<void> {
     templateStore = new JsonlTemplateStore(join(DATA_DIR, 'templates.jsonl'));
     assetStore = new JsonlAssetStore(join(DATA_DIR, 'assets.jsonl'));
     workspaceStore = new JsonlWorkspaceStore(join(DATA_DIR, 'workspaces.jsonl'));
+    planningStore = new JsonlPlanningStore(join(DATA_DIR, 'planning.jsonl'));
     authDriverName = 'memory';
   }
   if (templateStore.init) await templateStore.init();
@@ -73,6 +77,7 @@ async function main(): Promise<void> {
     templateStore,
     assetStore,
     workspaceStore,
+    planningStore,
   });
 
   await app.listen({ port: config.port, host: config.host });

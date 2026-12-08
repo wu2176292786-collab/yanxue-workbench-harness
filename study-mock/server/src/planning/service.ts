@@ -1,0 +1,269 @@
+/**
+ * 策划文档的写入规则：把一次修改请求应用到文档上，算出影响并推进版本。
+ * 这里是纯函数（不碰存储、不碰 HTTP），路由负责权限和版本比较。
+ */
+import { HttpError } from '../errors.ts';
+import { computeBudget, type BudgetSummary } from './budget.ts';
+import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
+import { runQuality, tripDays, type QualityReport } from './quality.ts';
+import {
+  ARTIFACT_LABEL, ARTIFACT_TYPES, DEP_LABEL, FIELD_SOURCES, LIMITS, REQUIREMENT_FIELDS, STAGES, STAGE_LABEL,
+  appendEvent, newId, normalizeBudgetItem, normalizeFieldValue, normalizeItineraryItem, normalizeResource,
+  type Actor, type Artifact, type DepKey, type FieldSource, type PlanningDoc, type StageKey,
+} from './model.ts';
+
+const bad = (message: string): never => { throw new HttpError(400, 'invalid_planning', message); };
+const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+interface ListOp { upsert?: unknown[]; remove?: unknown[] }
+function listOp(value: unknown, what: string): { upsert: unknown[]; remove: string[] } | null {
+  if (value === undefined || value === null) return null;
+  if (!isObj(value)) return bad(`${what}的修改格式不正确`);
+  const op = value as ListOp;
+  const upsert = op.upsert === undefined ? [] : Array.isArray(op.upsert) ? op.upsert : bad(`${what}.upsert 需要是数组`);
+  const remove = op.remove === undefined ? [] : Array.isArray(op.remove) && op.remove.every((id) => typeof id === 'string') ? op.remove as string[] : bad(`${what}.remove 需要是编号数组`);
+  return { upsert, remove };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export interface PatchResult { doc: PlanningDoc; impact: Impact; changedSections: string[] }
+
+/**
+ * 应用一次修改。返回新文档（revision + 1）；没有任何实际变化时返回 null。
+ * 权限约定：
+ * - Agent 不能改掉用户已确认的需求值（除非用户在审批弹窗里同意 overrideConfirmed）；
+ * - Agent 不能把档期标成已确认，也不能把价格来源写成确认价/合同价/实际成本——它没有核实手段。
+ */
+export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, actor: Actor, now: number): PatchResult | null {
+  const doc = structuredClone(current);
+  const changed = new Set<DepKey>();
+  const sections: string[] = [];
+  const override = body.overrideConfirmed === true;
+
+  if (body.requirements !== undefined) {
+    if (!isObj(body.requirements)) return bad('requirements 需要是对象');
+    const touched: string[] = [];
+    for (const [key, raw] of Object.entries(body.requirements)) {
+      const spec = REQUIREMENT_FIELDS[key];
+      if (!spec) return bad(`没有「${key}」这个需求字段`);
+      const input = isObj(raw) ? raw : { value: raw };
+      const existing = doc.requirements[key];
+      const hasValue = 'value' in input;
+      const value = hasValue ? normalizeFieldValue(key, input.value) : existing?.value ?? null;
+      const valueChanged = hasValue && value !== (existing?.value ?? null);
+      if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null && !override) {
+        throw new HttpError(409, 'confirmed_field', `「${spec.label}」已由用户确认为「${existing.value}」，不能直接改。请先向用户说明要改成什么、为什么，用户同意后再带 overrideConfirmed 提交。`);
+      }
+      let status = existing?.status ?? 'pending';
+      if (input.status !== undefined) {
+        if (input.status !== 'confirmed' && input.status !== 'pending') return bad('确认状态只能是 confirmed 或 pending');
+        // 确认是用户的动作；Agent 写入的值一律待确认。
+        status = actor === 'agent' ? 'pending' : input.status;
+      } else if (valueChanged) {
+        status = actor === 'user' ? 'confirmed' : 'pending';
+      }
+      if (value === null) status = 'pending';
+      let source: FieldSource = existing?.source ?? actor;
+      if (valueChanged) source = actor === 'agent' && input.source === 'document' ? 'document' : actor;
+      else if (typeof input.source === 'string' && !FIELD_SOURCES.includes(input.source as FieldSource)) return bad('字段来源不正确');
+      const sourceRef = 'sourceRef' in input ? (typeof input.sourceRef === 'string' ? input.sourceRef.trim().slice(0, 200) || null : null) : valueChanged ? null : existing?.sourceRef ?? null;
+      const next = { value, source, sourceRef, status, updatedAt: now };
+      if (existing && same({ ...existing, updatedAt: 0 }, { ...next, updatedAt: 0 })) continue;
+      if (!existing && value === null) continue;
+      doc.requirements[key] = next;
+      touched.push(spec.label);
+      if (valueChanged) changed.add(spec.dep);
+    }
+    if (touched.length) sections.push(`需求（${touched.join('、')}）`);
+  }
+
+  const itineraryOp = listOp(body.itinerary, 'itinerary');
+  if (itineraryOp) {
+    let dirty = false;
+    for (const id of itineraryOp.remove) {
+      const before = doc.itinerary.length;
+      doc.itinerary = doc.itinerary.filter((item) => item.itemId !== id);
+      dirty ||= doc.itinerary.length !== before;
+    }
+    for (const raw of itineraryOp.upsert) {
+      const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
+      const index = id ? doc.itinerary.findIndex((item) => item.itemId === id) : -1;
+      const next = normalizeItineraryItem(raw, actor, index >= 0 ? doc.itinerary[index] : undefined);
+      if (index >= 0) { if (same(doc.itinerary[index], next)) continue; doc.itinerary[index] = next; } else doc.itinerary.push(next);
+      dirty = true;
+    }
+    if (doc.itinerary.length > LIMITS.itinerary) return bad(`行程最多 ${LIMITS.itinerary} 条`);
+    doc.itinerary.sort((a, b) => a.day - b.day || a.startAt.localeCompare(b.startAt) || a.itemId.localeCompare(b.itemId));
+    if (dirty) { changed.add('itinerary'); sections.push('课程行程'); }
+  }
+
+  const resourceOp = listOp(body.resources, 'resources');
+  if (resourceOp) {
+    let dirty = false;
+    for (const id of resourceOp.remove) {
+      const before = doc.resources.length;
+      doc.resources = doc.resources.filter((r) => r.resourceId !== id);
+      if (doc.resources.length !== before) {
+        dirty = true;
+        for (const item of doc.budgetItems) if (item.resourceId === id) item.resourceId = null;
+      }
+    }
+    for (const raw of resourceOp.upsert) {
+      const id = isObj(raw) && typeof raw.resourceId === 'string' ? raw.resourceId : undefined;
+      const index = id ? doc.resources.findIndex((r) => r.resourceId === id) : -1;
+      const existing = index >= 0 ? doc.resources[index] : undefined;
+      const next = normalizeResource(raw, actor, existing);
+      if (actor === 'agent' && next.availability === 'confirmed' && existing?.availability !== 'confirmed') {
+        throw new HttpError(403, 'user_only', `资源「${next.name}」的档期只能由用户在策划工作台里标记为已确认。可以先写成 pending（待确认）。`);
+      }
+      if (index >= 0) { if (same(existing, next)) continue; doc.resources[index] = next; } else doc.resources.push(next);
+      dirty = true;
+    }
+    if (doc.resources.length > LIMITS.resources) return bad(`资源最多 ${LIMITS.resources} 个`);
+    if (dirty) { changed.add('resources'); sections.push('资源'); }
+  }
+
+  const budgetOp = listOp(body.budget, 'budget');
+  if (budgetOp) {
+    let dirty = false;
+    for (const id of budgetOp.remove) {
+      const before = doc.budgetItems.length;
+      doc.budgetItems = doc.budgetItems.filter((item) => item.itemId !== id);
+      dirty ||= doc.budgetItems.length !== before;
+    }
+    for (const raw of budgetOp.upsert) {
+      const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
+      const index = id ? doc.budgetItems.findIndex((item) => item.itemId === id) : -1;
+      const existing = index >= 0 ? doc.budgetItems[index] : undefined;
+      const next = normalizeBudgetItem(raw, actor, existing);
+      if (actor === 'agent' && ['confirmed', 'contract', 'actual'].includes(next.priceSource) && existing?.priceSource !== next.priceSource) {
+        throw new HttpError(403, 'user_only', `「${next.name}」的价格来源只能由用户标记为确认价、合同价或实际成本。没有核实过的价格请写 estimate（估算）、reference（参考价）或 quote（供应商报价，并在备注里写明来源）。`);
+      }
+      if (next.resourceId && !doc.resources.some((r) => r.resourceId === next.resourceId)) return bad(`成本项「${next.name}」关联的资源不存在`);
+      if (index >= 0) { if (same(existing, next)) continue; doc.budgetItems[index] = next; } else doc.budgetItems.push(next);
+      dirty = true;
+    }
+    if (doc.budgetItems.length > LIMITS.budgetItems) return bad(`成本项最多 ${LIMITS.budgetItems} 个`);
+    if (dirty) { changed.add('costs'); sections.push('成本预算'); }
+  }
+
+  if (sections.length === 0) return null;
+  computeBudget(doc); // 提前触发溢出检查，坏数据不落盘。
+  doc.revision = current.revision + 1;
+  doc.updatedAt = now;
+  doc.updatedBy = actor;
+  for (const key of changed) doc.depRevisions[key] = doc.revision;
+  const impact = propagate(doc, changed);
+  if (current.revision === 0) appendEvent(doc, 'created', actor, '建立策划文档', now);
+  const type = sections.length > 1 ? 'requirements' : sections[0]!.startsWith('需求') ? 'requirements' : sections[0] === '课程行程' ? 'itinerary' : sections[0] === '资源' ? 'resources' : 'budget';
+  const tail = impact.staleStages.length || impact.staleArtifacts.length
+    ? `；因此过期：${[...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)].join('、')}`
+    : '';
+  appendEvent(doc, type, actor, `修改了${sections.join('、')}${tail}`, now);
+  return { doc, impact, changedSections: sections };
+}
+
+export function registerArtifact(current: PlanningDoc, body: Record<string, unknown>, actor: Actor, now: number): { doc: PlanningDoc; artifact: Artifact } {
+  const doc = structuredClone(current);
+  const type = typeof body.type === 'string' && (ARTIFACT_TYPES as readonly string[]).includes(body.type) ? body.type as Artifact['type'] : bad(`成果类型不正确，可选：${ARTIFACT_TYPES.join(' / ')}`);
+  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : bad('成果需要一个名称');
+  let url: string | null = null;
+  if (typeof body.url === 'string' && body.url.trim()) {
+    const text = body.url.trim();
+    // 只接受站内相对路径或 http(s) 链接，避免 javascript: 之类的地址进到界面里。
+    if (!/^(\/[^/\\]|https?:\/\/)/i.test(text) || text.length > 600) return bad('成果链接需要是站内路径或 http(s) 地址');
+    url = text;
+  }
+  const inputRevision = body.inputRevision === undefined ? current.revision : body.inputRevision;
+  if (typeof inputRevision !== 'number' || !Number.isInteger(inputRevision) || inputRevision < 1 || inputRevision > current.revision) return bad('成果依据的策划版本不正确');
+  const version = doc.artifacts.filter((a) => a.type === type).reduce((max, a) => Math.max(max, a.version), 0) + 1;
+  const changedSince = ARTIFACT_DEPS[type].filter((key) => (current.depRevisions[key] ?? 0) > inputRevision);
+  const artifact: Artifact = {
+    artifactId: newId('af'), type, title, url,
+    note: typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 300) : null,
+    version, inputRevision, dependsOn: ARTIFACT_DEPS[type],
+    // 生成期间它依赖的数据又被改过：登记时就如实标成过期（无关的改动不算）。
+    stale: changedSince.length > 0,
+    staleReason: changedSince.length > 0 ? `依据的是第 ${inputRevision} 版，之后${changedSince.map((key) => DEP_LABEL[key]).join('、')}又有修改` : null,
+    reviewStatus: 'draft', createdAt: now, createdBy: actor,
+  };
+  doc.artifacts.push(artifact);
+  if (doc.artifacts.length > LIMITS.artifacts) return bad(`成果最多登记 ${LIMITS.artifacts} 份，请先删除不用的旧版本`);
+  doc.revision = current.revision + 1;
+  doc.updatedAt = now;
+  doc.updatedBy = actor;
+  appendEvent(doc, 'artifact', actor, `登记了${ARTIFACT_LABEL[type]}「${title}」第 ${version} 版`, now);
+  return { doc, artifact };
+}
+
+export interface StageView { key: StageKey; label: string; status: 'not_started' | 'in_progress' | 'awaiting_confirm' | 'done' | 'stale'; confirmedRevision: number | null; note: string | null }
+
+const HANDBOOK_TYPES = ['student_handbook', 'teacher_handbook'];
+
+/** 阶段状态只由数据推导：有没有内容、有没有阻断项、确认是否仍然有效。浏览某个阶段不会改变它。 */
+export function stageViews(doc: PlanningDoc, quality: QualityReport): StageView[] {
+  const hasData: Record<StageKey, boolean> = {
+    requirements: Object.values(doc.requirements).some((field) => field.value !== null),
+    curriculum: doc.itinerary.length > 0,
+    resources: doc.resources.length > 0 || doc.budgetItems.length > 0,
+    proposal: doc.artifacts.some((a) => a.type === 'proposal'),
+    handbook: doc.artifacts.some((a) => HANDBOOK_TYPES.includes(a.type)),
+    delivery: doc.artifacts.length > 0,
+  };
+  const staleArtifact = (stage: StageKey) => doc.artifacts.find((a) => a.stale && (stage === 'proposal' ? a.type === 'proposal' : stage === 'handbook' ? HANDBOOK_TYPES.includes(a.type) : false));
+  return STAGES.map((key) => {
+    const confirmation = doc.confirmations[key];
+    // 各阶段只看本阶段的结构问题（G1）；安全与交付前提（G3）只拦正式交付，不拦草案往下走。
+    const blockers = key === 'delivery'
+      ? quality.issues.filter((i) => i.severity === 'blocker').length
+      : quality.issues.filter((i) => i.stage === key && i.gate === 'G1' && i.severity === 'blocker').length;
+    let status: StageView['status'];
+    let note: string | null = null;
+    if (confirmation && !confirmation.stale) status = 'done';
+    else if (confirmation?.stale) { status = 'stale'; note = confirmation.staleReason; }
+    else if (staleArtifact(key)) { status = 'stale'; note = staleArtifact(key)!.staleReason; }
+    else if (!hasData[key]) status = 'not_started';
+    else if (blockers > 0) { status = 'in_progress'; note = `还有 ${blockers} 个问题要处理`; }
+    else status = 'awaiting_confirm';
+    return { key, label: STAGE_LABEL[key], status, confirmedRevision: confirmation?.revision ?? null, note };
+  });
+}
+
+/** 北京时间的自然日。 */
+export const beijingDay = (now: number) => new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
+
+export interface Snapshot {
+  projectId: string;
+  projectName: string;
+  /** false = 还没有保存过，当前内容只是从项目资料带入的起点。 */
+  persisted: boolean;
+  revision: number;
+  updatedAt: number;
+  updatedBy: Actor;
+  fields: typeof REQUIREMENT_FIELDS;
+  requirements: PlanningDoc['requirements'];
+  itinerary: PlanningDoc['itinerary'];
+  resources: PlanningDoc['resources'];
+  budgetItems: PlanningDoc['budgetItems'];
+  artifacts: PlanningDoc['artifacts'];
+  tripDays: number | null;
+  budget: BudgetSummary;
+  quality: QualityReport;
+  stages: StageView[];
+  events: PlanningDoc['events'];
+}
+
+export function snapshotOf(doc: PlanningDoc, projectName: string, now: number): Snapshot {
+  const quality = runQuality(doc, beijingDay(now));
+  return {
+    projectId: doc.projectId, projectName, persisted: doc.revision > 0, revision: doc.revision, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy,
+    fields: REQUIREMENT_FIELDS,
+    requirements: doc.requirements, itinerary: doc.itinerary, resources: doc.resources, budgetItems: doc.budgetItems, artifacts: doc.artifacts,
+    tripDays: tripDays(doc),
+    budget: computeBudget(doc),
+    quality,
+    stages: stageViews(doc, quality),
+    events: doc.events.slice(-20).reverse(),
+  };
+}

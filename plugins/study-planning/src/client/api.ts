@@ -1,0 +1,198 @@
+/**
+ * 策划工作台数据层。全部走 dsh-study-material-design 已有的同源代理
+ * `/study/api/projects/:id/planning/*`（实例里由它带上租户凭据转给研学数据后端），
+ * 前端不传任何用户或租户编号。契约与 study-mock/server/src/planning 对齐。
+ */
+
+export type StageKey = 'requirements' | 'curriculum' | 'resources' | 'proposal' | 'handbook' | 'delivery'
+export type StageStatus = 'not_started' | 'in_progress' | 'awaiting_confirm' | 'done' | 'stale'
+export type Actor = 'user' | 'agent'
+
+export interface FieldSpec {
+  label: string
+  type: 'text' | 'int' | 'date' | 'money' | 'enum'
+  core?: boolean
+  max?: number
+  options?: { value: string; label: string }[]
+  hint?: string
+}
+
+export interface RequirementField {
+  value: string | number | null
+  source: 'project' | 'user' | 'agent' | 'document'
+  sourceRef: string | null
+  status: 'confirmed' | 'pending'
+  updatedAt: number
+}
+
+export interface ItineraryItem {
+  itemId: string
+  day: number
+  startAt: string
+  endAt: string
+  kind: 'course' | 'transfer' | 'meal' | 'rest' | 'other'
+  title: string
+  location: string | null
+  objective: string | null
+  activity: string | null
+  assessment: string | null
+  resourceNeeds: string | null
+  risk: string | null
+  source: Actor
+}
+
+export type Category = 'base' | 'transport' | 'lodging' | 'catering' | 'mentor' | 'insurance' | 'materials' | 'other'
+export type Availability = 'unknown' | 'pending' | 'confirmed' | 'unavailable'
+export type PriceSource = 'reference' | 'estimate' | 'quote' | 'confirmed' | 'contract' | 'actual'
+
+export interface ResourceSelection {
+  resourceId: string
+  category: Category
+  name: string
+  provider: string | null
+  capacity: string | null
+  availability: Availability
+  contact: string | null
+  evidenceRef: string | null
+  note: string | null
+  source: Actor
+}
+
+export interface BudgetItem {
+  itemId: string
+  category: Category
+  name: string
+  resourceId: string | null
+  quantityMilli: number
+  unit: string
+  unitPriceMinor: number | null
+  priceSource: PriceSource
+  validUntil: string | null
+  note: string | null
+  source: Actor
+}
+
+export type ArtifactType = 'proposal' | 'student_handbook' | 'teacher_handbook' | 'budget_sheet' | 'other'
+export interface Artifact {
+  artifactId: string
+  type: ArtifactType
+  title: string
+  url: string | null
+  note: string | null
+  version: number
+  inputRevision: number
+  stale: boolean
+  staleReason: string | null
+  reviewStatus: 'draft' | 'approved'
+  createdAt: number
+  createdBy: Actor
+}
+
+export interface BudgetSummary {
+  costMinor: number
+  unpricedCount: number
+  complete: boolean
+  chargedHeadcount: number | null
+  budgetMinor: number | null
+  remainingMinor: number | null
+  costPerStudentMinor: number | null
+  missing: string[]
+  subtotals: Record<string, number | null>
+  unconfirmedCount: number
+}
+
+export interface QualityIssue {
+  id: string
+  gate: 'G1' | 'G3'
+  severity: 'blocker' | 'warning'
+  stage: StageKey
+  message: string
+  ref: string | null
+}
+
+export interface GateResult { status: 'pass' | 'fail'; blockers: number; warnings: number }
+export interface QualityReport {
+  issues: QualityIssue[]
+  hardPass: boolean
+  gates: { G1: GateResult; G2: { status: 'not_run'; note: string }; G3: GateResult }
+}
+
+export interface StageView { key: StageKey; label: string; status: StageStatus; confirmedRevision: number | null; note: string | null }
+export interface PlanningEvent { seq: number; revision: number; type: string; actor: Actor; at: number; summary: string }
+
+export interface Impact {
+  changed: { key: string; label: string }[]
+  staleStages: { stage: StageKey; label: string }[]
+  staleArtifacts: { artifactId: string; title: string }[]
+}
+
+export interface Snapshot {
+  projectId: string
+  projectName: string
+  persisted: boolean
+  revision: number
+  updatedAt: number
+  updatedBy: Actor
+  fields: Record<string, FieldSpec>
+  requirements: Record<string, RequirementField>
+  itinerary: ItineraryItem[]
+  resources: ResourceSelection[]
+  budgetItems: BudgetItem[]
+  artifacts: Artifact[]
+  tripDays: number | null
+  budget: BudgetSummary
+  quality: QualityReport
+  stages: StageView[]
+  events: PlanningEvent[]
+  changed?: boolean
+  impact?: Impact
+}
+
+export class PlanningApiError extends Error {
+  readonly status: number
+  readonly code: string
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+const BASE = '/study/api'
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}/${path}`, {
+      method,
+      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+    })
+  } catch {
+    throw new PlanningApiError(0, 'network', '网络连接中断')
+  }
+  const json = await response.json().catch(() => null) as Record<string, unknown> | null
+  if (!response.ok || json === null) {
+    const fallback = response.status === 403 ? '没有权限操作这个项目' : response.status >= 500 || json === null ? '策划数据服务暂时不可用' : `请求失败（${response.status}）`
+    throw new PlanningApiError(response.status, String(json?.error ?? 'error'), String(json?.message ?? fallback))
+  }
+  return json as T
+}
+
+export interface ProjectOption { projectId: string; name: string; status: string }
+
+export const planningApi = {
+  /** 研学外壳当前选中的项目（和「项目数据」标签页同一个）。 */
+  currentProject: () => request<{ projectId: string | null }>('GET', 'workspace'),
+  projects: () => request<{ projects: ProjectOption[] }>('GET', 'projects?limit=50&status=active'),
+  focusProject: (projectId: string, sessionId?: string) => request<{ ok: boolean }>('POST', 'workspace-focus', sessionId ? { projectId, sessionId } : { projectId }),
+  snapshot: (projectId: string) => request<Snapshot>('GET', `projects/${encodeURIComponent(projectId)}/planning`),
+  revision: (projectId: string) => request<{ revision: number; updatedAt: number; updatedBy: Actor }>('GET', `projects/${encodeURIComponent(projectId)}/planning/revision`),
+  patch: (projectId: string, body: Record<string, unknown>) => request<Snapshot>('PATCH', `projects/${encodeURIComponent(projectId)}/planning`, body),
+  post: (projectId: string, path: string, body: Record<string, unknown>) => request<Snapshot>('POST', `projects/${encodeURIComponent(projectId)}/planning/${path}`, body),
+  patchArtifact: (projectId: string, artifactId: string, body: Record<string, unknown>) => request<Snapshot>('PATCH', `projects/${encodeURIComponent(projectId)}/planning/artifacts/${encodeURIComponent(artifactId)}`, body),
+  budgetCsvUrl: (projectId: string) => `${BASE}/projects/${encodeURIComponent(projectId)}/planning/budget.csv`,
+}
+
+export const errText = (error: unknown) => (error instanceof Error ? error.message : '未知错误')

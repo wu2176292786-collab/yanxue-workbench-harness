@@ -54,6 +54,8 @@ import type { TemplateStore } from './templates/store.ts';
 import { registerAssetRoutes } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
+import { registerPlanningRoutes } from './planning/routes.ts';
+import type { PlanningStore } from './planning/store.ts';
 import type { WorkspaceStore } from './workspaces/store.ts';
 import { ensurePersonalWorkspace } from './workspaces/service.ts';
 import { can, type WorkspaceRole } from './workspaces/model.ts';
@@ -104,6 +106,8 @@ export interface AppDeps {
   assetStore?: AssetStore;
   /** Workspace/membership bookkeeping; when absent, team routes answer 503. */
   workspaceStore?: WorkspaceStore;
+  /** Study Planning Studio documents; routes return 503 when absent. */
+  planningStore?: PlanningStore;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -766,6 +770,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const { projectStore, project } = await loadProject(req, id);
     await assertProjectWrite(req, project);
     await projectStore.deleteProject(id);
+    await deps.planningStore?.delete(id);
     return { ok: true, deleted: id };
   });
 
@@ -1011,6 +1016,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     storage,
     scopeToUser,
     tenantIdOf,
+  });
+  registerPlanningRoutes(app, {
+    planningStore: deps.planningStore,
+    loadProject,
+    assertProjectWrite,
   });
   registerWorkspaceRoutes(app, {
     workspaceStore: deps.workspaceStore,

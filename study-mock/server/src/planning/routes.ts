@@ -1,0 +1,171 @@
+/**
+ * 研学策划工作台路由，全部挂在项目下面：/api/projects/:id/planning/*。
+ *
+ * - 可见性和写权限沿用项目自己的规则（loadProject / assertProjectWrite）：
+ *   跨租户或不存在一律 404，租户身份只来自平台签发的凭据，不看请求里的任何 id。
+ * - 每个写操作都要带 expectedRevision；对不上返回 409 revision_conflict，不覆盖。
+ * - 带 idempotencyKey 的写操作重复提交只生效一次。
+ * - x-yx-actor: agent 由 Agent 工具带上，只用于记录「谁改的」和收紧 Agent 的权限
+ *   （不能确认阶段、不能改已确认的值）；它不是身份凭据，不会放宽任何权限。
+ */
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { HttpError } from '../errors.ts';
+import type { ProjectRecord } from '../projects/store.ts';
+import { budgetCsv } from './budget.ts';
+import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, seedDoc, type Actor, type PlanningDoc, type StageKey } from './model.ts';
+import { applyPatch, beijingDay, registerArtifact, snapshotOf, stageViews } from './service.ts';
+import { runQuality } from './quality.ts';
+import type { PlanningStore } from './store.ts';
+
+export interface PlanningRouteCtx {
+  planningStore?: PlanningStore;
+  loadProject(req: FastifyRequest, projectId: string): Promise<{ project: ProjectRecord }>;
+  assertProjectWrite(req: FastifyRequest, project: ProjectRecord): Promise<void>;
+  /** 测试用的时钟。 */
+  now?: () => number;
+}
+
+export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
+  const now = ctx.now ?? (() => Date.now());
+  const store = (): PlanningStore => {
+    if (!ctx.planningStore) throw new HttpError(503, 'planning_store_unavailable', '策划工作台的存储没有配置');
+    return ctx.planningStore;
+  };
+  const actorOf = (req: FastifyRequest): Actor => (req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user');
+  const bodyOf = (req: FastifyRequest): Record<string, unknown> =>
+    typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
+
+  const load = async (req: FastifyRequest): Promise<{ project: ProjectRecord; doc: PlanningDoc }> => {
+    const { id } = req.params as { id: string };
+    const { project } = await ctx.loadProject(req, id);
+    const doc = await store().get(id) ?? seedDoc(project, now());
+    return { project, doc };
+  };
+
+  /**
+   * 写操作的统一外壳：权限 → 幂等 → 版本比较 → 应用 → 比较并写入。
+   * fn 返回 null 表示这次请求没有实际变化（不推进版本）。
+   */
+  const mutate = async (
+    req: FastifyRequest,
+    fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor) => { doc: PlanningDoc; extra?: Record<string, unknown> } | null,
+  ) => {
+    const { project, doc: current } = await load(req);
+    await ctx.assertProjectWrite(req, project);
+    const body = bodyOf(req);
+    const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
+    if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
+    if (key && current.idempotency.includes(key)) return { ...snapshotOf(current, project.name, now()), changed: false, replayed: true };
+    const expected = body.expectedRevision;
+    if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
+    const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
+    if (expected !== current.revision) throw conflict();
+    const result = fn(current, body, actorOf(req));
+    if (!result) return { ...snapshotOf(current, project.name, now()), changed: false };
+    if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
+    if (!(await store().save(result.doc, expected))) throw conflict();
+    return { ...snapshotOf(result.doc, project.name, now()), changed: true, ...result.extra };
+  };
+
+  const userOnly = (actor: Actor, what: string) => {
+    if (actor === 'agent') throw new HttpError(403, 'user_only', `${what}需要用户本人在策划工作台里操作`);
+  };
+
+  app.get('/api/projects/:id/planning', async (req) => {
+    const { project, doc } = await load(req);
+    return snapshotOf(doc, project.name, now());
+  });
+
+  /** 轻量轮询：界面用它判断是否有新版本，再决定要不要重新取整份数据。 */
+  app.get('/api/projects/:id/planning/revision', async (req) => {
+    const { doc } = await load(req);
+    return { revision: doc.revision, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy };
+  });
+
+  app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
+    const result = applyPatch(doc, body, actor, now());
+    return result ? { doc: result.doc, extra: { impact: result.impact } } : null;
+  }));
+
+  app.post('/api/projects/:id/planning/stages/:stage/confirm', async (req) => mutate(req, (current, _body, actor) => {
+    userOnly(actor, '确认阶段');
+    const stage = (req.params as { stage: string }).stage as StageKey;
+    if (!STAGES.includes(stage)) throw new HttpError(404, 'stage_not_found', '没有这个阶段');
+    const quality = runQuality(current, beijingDay(now()));
+    const view = stageViews(current, quality).find((s) => s.key === stage)!;
+    if (view.status === 'done') return null;
+    if (view.status === 'not_started') throw new HttpError(409, 'stage_blocked', `「${view.label}」还没有内容，不能确认`);
+    const blockers = quality.issues.filter((i) => i.severity === 'blocker' && (stage === 'delivery' || (i.stage === stage && i.gate === 'G1')));
+    if (blockers.length) {
+      throw new HttpError(409, 'stage_blocked', `「${view.label}」还有 ${blockers.length} 个问题没处理，不能确认：${blockers.slice(0, 3).map((i) => i.message).join('；')}${blockers.length > 3 ? '……' : ''}`);
+    }
+    const doc = structuredClone(current);
+    doc.revision += 1;
+    doc.updatedAt = now();
+    doc.updatedBy = actor;
+    doc.confirmations[stage] = { revision: doc.revision, at: now(), stale: false, staleReason: null };
+    appendEvent(doc, 'stage_confirmed', actor, `确认了「${STAGE_LABEL[stage]}」`, now());
+    return { doc };
+  }));
+
+  app.post('/api/projects/:id/planning/stages/:stage/reopen', async (req) => mutate(req, (current, _body, actor) => {
+    userOnly(actor, '撤回确认');
+    const stage = (req.params as { stage: string }).stage as StageKey;
+    if (!STAGES.includes(stage)) throw new HttpError(404, 'stage_not_found', '没有这个阶段');
+    if (!current.confirmations[stage]) return null;
+    const doc = structuredClone(current);
+    doc.revision += 1;
+    doc.updatedAt = now();
+    doc.updatedBy = actor;
+    delete doc.confirmations[stage];
+    appendEvent(doc, 'stage_reopened', actor, `撤回了「${STAGE_LABEL[stage]}」的确认`, now());
+    return { doc };
+  }));
+
+  app.post('/api/projects/:id/planning/artifacts', async (req) => mutate(req, (current, body, actor) => {
+    if (current.revision === 0) throw new HttpError(409, 'stage_blocked', '还没有保存任何策划数据，不能登记成果');
+    const { doc, artifact } = registerArtifact(current, body, actor, now());
+    return { doc, extra: { artifact } };
+  }));
+
+  app.patch('/api/projects/:id/planning/artifacts/:artifactId', async (req) => mutate(req, (current, body, actor) => {
+    userOnly(actor, '审核成果');
+    const { artifactId } = req.params as { artifactId: string };
+    const doc = structuredClone(current);
+    const artifact = doc.artifacts.find((a) => a.artifactId === artifactId);
+    if (!artifact) throw new HttpError(404, 'artifact_not_found', '找不到这份成果');
+    if (body.reviewStatus !== 'approved' && body.reviewStatus !== 'draft') throw new HttpError(400, 'invalid_planning', 'reviewStatus 只能是 approved 或 draft');
+    if (body.reviewStatus === artifact.reviewStatus) return null;
+    if (body.reviewStatus === 'approved' && artifact.stale) throw new HttpError(409, 'stage_blocked', '这份成果已过期，不能通过审核；请先按当前版本重做');
+    artifact.reviewStatus = body.reviewStatus;
+    doc.revision += 1;
+    doc.updatedAt = now();
+    doc.updatedBy = actor;
+    appendEvent(doc, 'artifact', actor, `${body.reviewStatus === 'approved' ? '审核通过了' : '撤回了审核：'}${ARTIFACT_LABEL[artifact.type]}「${artifact.title}」`, now());
+    return { doc };
+  }));
+
+  app.post('/api/projects/:id/planning/artifacts/:artifactId/delete', async (req) => mutate(req, (current, _body, actor) => {
+    userOnly(actor, '删除成果记录');
+    const { artifactId } = req.params as { artifactId: string };
+    const doc = structuredClone(current);
+    const artifact = doc.artifacts.find((a) => a.artifactId === artifactId);
+    if (!artifact) throw new HttpError(404, 'artifact_not_found', '找不到这份成果');
+    doc.artifacts = doc.artifacts.filter((a) => a.artifactId !== artifactId);
+    doc.revision += 1;
+    doc.updatedAt = now();
+    doc.updatedBy = actor;
+    appendEvent(doc, 'artifact', actor, `删除了${ARTIFACT_LABEL[artifact.type]}「${artifact.title}」的记录`, now());
+    return { doc };
+  }));
+
+  /** 预算表导出：确定性生成的 CSV，不调用任何模型或外部服务。 */
+  app.get('/api/projects/:id/planning/budget.csv', async (req, reply) => {
+    const { project, doc } = await load(req);
+    if (doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '成本预算表还是空的，没有可导出的内容');
+    void reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="budget.csv"; filename*=UTF-8''${encodeURIComponent(`${project.name}-成本预算表-v${doc.revision}.csv`)}`);
+    return budgetCsv(doc, project.name);
+  });
+}

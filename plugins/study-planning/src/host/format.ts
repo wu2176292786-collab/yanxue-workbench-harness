@@ -1,0 +1,81 @@
+/**
+ * 策划数据 ↔ 给模型看的文字。纯函数，不依赖宿主，方便单测。
+ * 金额在后端是整数「分」，这里和「元」互转时只做字符串/整数运算，不经过浮点。
+ */
+
+export function yuanToMinor(input: unknown, what: string): number {
+  const text = typeof input === 'number' ? (Number.isFinite(input) ? String(input) : '') : typeof input === 'string' ? input.trim().replace(/[,，¥￥元\s]/g, '') : ''
+  const match = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(text)
+  if (!match) throw new Error(`${what}需要是金额（元），例如 1500 或 4500.50，最多两位小数`)
+  return Number(match[1]) * 100 + Number(((match[2] ?? '') + '00').slice(0, 2))
+}
+
+export function yuan(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined) return '未核算'
+  const abs = Math.abs(minor)
+  const whole = String(Math.trunc(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const cents = abs % 100
+  return `${minor < 0 ? '-' : ''}${whole}${cents ? `.${String(cents).padStart(2, '0')}` : ''} 元`
+}
+
+export function quantityText(quantityMilli: number): string {
+  const fraction = String(quantityMilli % 1000).padStart(3, '0').replace(/0+$/, '')
+  return fraction ? `${Math.trunc(quantityMilli / 1000)}.${fraction}` : String(Math.trunc(quantityMilli / 1000))
+}
+
+const STAGE_STATUS: Record<string, string> = { not_started: '未开始', in_progress: '进行中', awaiting_confirm: '待用户确认', done: '已确认', stale: '已过期，需重新确认' }
+const SOURCE: Record<string, string> = { project: '项目资料', user: '用户填写', agent: 'Agent 填写', document: '文件提取' }
+const PRICE_SOURCE: Record<string, string> = { reference: '参考价', estimate: '估算', quote: '供应商报价', confirmed: '确认价', contract: '合同价', actual: '实际成本' }
+const AVAILABILITY: Record<string, string> = { unknown: '档期未知', pending: '档期待确认', confirmed: '档期已确认', unavailable: '档期不可用' }
+const KIND: Record<string, string> = { course: '课程', transfer: '交通', meal: '用餐', rest: '休息', other: '其他' }
+const ARTIFACT: Record<string, string> = { proposal: '研学方案', student_handbook: '学生手册', teacher_handbook: '教师带队手册', budget_sheet: '预算表', other: '其他成果' }
+
+/** 把快照写成模型能直接用的文字：带上每条数据的编号，修改和删除时要用。 */
+export function snapshotText(snap: any, lead = ''): string {
+  const lines: string[] = []
+  if (lead) lines.push(lead)
+  lines.push(`项目「${snap.projectName}」（${snap.projectId}）策划数据：第 ${snap.revision} 版${snap.persisted ? '' : '（还没保存过，以下只是项目资料里已有的信息）'}。下次修改时 expectedRevision 填 ${snap.revision}。`)
+
+  lines.push('【需求】')
+  const missing: string[] = []
+  for (const [key, spec] of Object.entries(snap.fields as Record<string, any>)) {
+    const field = snap.requirements[key]
+    if (!field || field.value === null) { if (spec.core) missing.push(spec.label); continue }
+    const value = spec.type === 'money' ? yuan(field.value) : spec.type === 'enum' ? (spec.options.find((o: any) => o.value === field.value)?.label ?? field.value) : field.value
+    lines.push(`- ${spec.label}（${key}）：${value}［${field.status === 'confirmed' ? '用户已确认' : '待确认'}·${SOURCE[field.source] ?? field.source}］`)
+  }
+  if (missing.length) lines.push(`- 还缺核心信息：${missing.join('、')}`)
+
+  lines.push(`【课程行程】${snap.itinerary.length} 条${snap.tripDays ? `，活动共 ${snap.tripDays} 天` : ''}`)
+  for (const item of snap.itinerary) lines.push(`- 第 ${item.day} 天 ${item.startAt}–${item.endAt} ${KIND[item.kind] ?? item.kind}「${item.title}」${item.location ? ` @${item.location}` : ''}${item.objective ? ` 目标：${item.objective}` : ''}［${item.itemId}］`)
+
+  lines.push(`【资源】${snap.resources.length} 个`)
+  for (const r of snap.resources) lines.push(`- ${r.name}（${r.category}，${AVAILABILITY[r.availability] ?? r.availability}）${r.provider ? ` 供应方：${r.provider}` : ''}［${r.resourceId}］`)
+
+  lines.push(`【成本预算】${snap.budgetItems.length} 项（金额由系统计算，不要自己重算或改写）`)
+  for (const item of snap.budgetItems) {
+    const sub = snap.budget.subtotals[item.itemId]
+    lines.push(`- ${item.name}：${quantityText(item.quantityMilli)} ${item.unit} × ${item.unitPriceMinor === null ? '未核算' : yuan(item.unitPriceMinor)} = ${yuan(sub)}（${PRICE_SOURCE[item.priceSource] ?? item.priceSource}）［${item.itemId}］`)
+  }
+  const b = snap.budget
+  lines.push(`- 项目预算：${b.budgetMinor === null ? `算不出来，缺 ${b.missing.join('、')}` : yuan(b.budgetMinor)}；已核算成本：${yuan(b.costMinor)}${b.unpricedCount ? `（另有 ${b.unpricedCount} 项未核算，这不是完整成本）` : ''}；${b.remainingMinor === null ? '' : `${b.complete ? '剩余' : '暂时剩余'}：${yuan(b.remainingMinor)}；`}${b.costPerStudentMinor === null ? '' : `每名学生分摊成本：${yuan(b.costPerStudentMinor)}`}`)
+
+  lines.push(`【成果】${snap.artifacts.length} 份`)
+  for (const a of snap.artifacts) lines.push(`- ${ARTIFACT[a.type] ?? a.type}「${a.title}」第 ${a.version} 版，依据策划第 ${a.inputRevision} 版，${a.stale ? `已过期（${a.staleReason}）` : '有效'}，${a.reviewStatus === 'approved' ? '用户已审核' : '未审核'}${a.url ? ` ${a.url}` : ''}`)
+
+  lines.push(`【阶段】${snap.stages.map((s: any) => `${s.label}=${STAGE_STATUS[s.status] ?? s.status}`).join('；')}`)
+  const blockers = snap.quality.issues.filter((i: any) => i.severity === 'blocker')
+  const warnings = snap.quality.issues.filter((i: any) => i.severity === 'warning')
+  lines.push(`【检查】阻断 ${blockers.length} 项，提醒 ${warnings.length} 项。教学质量审查（G2）系统没有执行。`)
+  for (const issue of blockers) lines.push(`- 阻断：${issue.message}`)
+  for (const issue of warnings.slice(0, 8)) lines.push(`- 提醒：${issue.message}`)
+  return lines.join('\n')
+}
+
+export function impactText(impact: any): string {
+  if (!impact) return ''
+  const parts: string[] = []
+  if (impact.staleStages?.length) parts.push(`这些阶段的确认已失效，需要用户重新确认：${impact.staleStages.map((s: any) => s.label).join('、')}`)
+  if (impact.staleArtifacts?.length) parts.push(`这些成果已过期，需要按新版本重做：${impact.staleArtifacts.map((a: any) => `「${a.title}」`).join('、')}`)
+  return parts.length ? `本次修改的影响：${parts.join('；')}。请把影响告诉用户，重做成果前先征得同意。` : ''
+}

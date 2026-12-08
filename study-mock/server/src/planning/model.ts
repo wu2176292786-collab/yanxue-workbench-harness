@@ -1,0 +1,403 @@
+/**
+ * 研学策划工作台（Study Planning Studio）共享契约与领域模型。
+ *
+ * 一个项目一份策划文档（PlanningDoc），右侧工作台和 Agent 工具读写的是同一份：
+ * - 每次写入 revision + 1，写入方必须带 expectedRevision，旧结果不能覆盖新编辑；
+ * - 需求字段带来源与确认状态，已确认的值不会被 Agent 悄悄改掉；
+ * - 金额一律是整数「分」，数量是整数「千分之一」，不出现浮点运算；
+ * - 缺失的信息保持为空（null），不补默认值。
+ */
+import { randomUUID } from 'node:crypto';
+import { HttpError } from '../errors.ts';
+
+export const STAGES = ['requirements', 'curriculum', 'resources', 'proposal', 'handbook', 'delivery'] as const;
+export type StageKey = (typeof STAGES)[number];
+export const STAGE_LABEL: Record<StageKey, string> = {
+  requirements: '需求采集',
+  curriculum: '课程规划',
+  resources: '资源计调',
+  proposal: '研学方案',
+  handbook: '研学手册',
+  delivery: '质检交付',
+};
+
+/** 变更传播用的依赖键：字段或数据块属于哪一类业务事实。 */
+export const DEP_KEYS = ['client', 'audience', 'headcount', 'dates', 'route', 'theme', 'budget', 'logistics', 'care', 'itinerary', 'resources', 'costs'] as const;
+export type DepKey = (typeof DEP_KEYS)[number];
+export const DEP_LABEL: Record<DepKey, string> = {
+  client: '学校与联系人',
+  audience: '学段年级',
+  headcount: '师生人数',
+  dates: '活动日期',
+  route: '出发地与目的地',
+  theme: '课程主题',
+  budget: '预算口径',
+  logistics: '交通住宿餐饮偏好',
+  care: '特殊照护要求',
+  itinerary: '课程行程',
+  resources: '资源配置',
+  costs: '成本预算表',
+};
+
+export type FieldType = 'text' | 'int' | 'date' | 'money' | 'enum';
+export interface FieldSpec {
+  label: string;
+  type: FieldType;
+  dep: DepKey;
+  /** 核心字段：缺失时需求阶段不能确认。 */
+  core?: boolean;
+  max?: number;
+  options?: { value: string; label: string }[];
+  hint?: string;
+}
+
+export const REQUIREMENT_FIELDS: Record<string, FieldSpec> = {
+  school: { label: '学校', type: 'text', dep: 'client', core: true, max: 80 },
+  schoolStage: { label: '学段', type: 'enum', dep: 'audience', options: [{ value: 'primary', label: '小学' }, { value: 'junior', label: '初中' }, { value: 'senior', label: '高中' }, { value: 'other', label: '其他' }] },
+  grade: { label: '年级', type: 'text', dep: 'audience', core: true, max: 40 },
+  students: { label: '学生人数', type: 'int', dep: 'headcount', core: true },
+  teachers: { label: '教师人数', type: 'int', dep: 'headcount' },
+  startDate: { label: '开始日期', type: 'date', dep: 'dates', core: true },
+  endDate: { label: '结束日期', type: 'date', dep: 'dates', core: true },
+  departure: { label: '出发地', type: 'text', dep: 'route', max: 80 },
+  destination: { label: '目的地', type: 'text', dep: 'route', core: true, max: 100 },
+  theme: { label: '课程主题', type: 'text', dep: 'theme', core: true, max: 80 },
+  budgetPerHead: { label: '人均预算（元）', type: 'money', dep: 'budget' },
+  budgetBasis: { label: '收费口径', type: 'enum', dep: 'budget', options: [{ value: 'students', label: '按学生人数收费' }, { value: 'all', label: '按师生总人数收费' }] },
+  transportPref: { label: '交通偏好', type: 'text', dep: 'logistics', max: 200 },
+  lodgingPref: { label: '住宿偏好', type: 'text', dep: 'logistics', max: 200 },
+  mealPref: { label: '餐饮偏好', type: 'text', dep: 'logistics', max: 200 },
+  specialCare: { label: '特殊照护要求', type: 'text', dep: 'care', max: 300, hint: '只写带队必须知道的信息，不要记录学生个人健康档案' },
+  contact: { label: '项目联系人', type: 'text', dep: 'client', max: 80, hint: '校方或机构的对接人，也是应急联络人' },
+  notes: { label: '备注', type: 'text', dep: 'client', max: 500 },
+};
+
+export type FieldSource = 'project' | 'user' | 'agent' | 'document';
+export const FIELD_SOURCES: FieldSource[] = ['project', 'user', 'agent', 'document'];
+export type Actor = 'user' | 'agent';
+
+export interface RequirementField {
+  value: string | number | null;
+  source: FieldSource;
+  sourceRef: string | null;
+  status: 'confirmed' | 'pending';
+  updatedAt: number;
+}
+
+export const ITEM_KINDS = ['course', 'transfer', 'meal', 'rest', 'other'] as const;
+export interface ItineraryItem {
+  itemId: string;
+  /** 第几天，从 1 开始。 */
+  day: number;
+  startAt: string;
+  endAt: string;
+  kind: (typeof ITEM_KINDS)[number];
+  title: string;
+  location: string | null;
+  objective: string | null;
+  activity: string | null;
+  assessment: string | null;
+  resourceNeeds: string | null;
+  risk: string | null;
+  source: Actor;
+}
+
+export const RESOURCE_CATEGORIES = ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other'] as const;
+export type ResourceCategory = (typeof RESOURCE_CATEGORIES)[number];
+export const CATEGORY_LABEL: Record<ResourceCategory, string> = {
+  base: '研学基地', transport: '交通用车', lodging: '住宿', catering: '餐饮', mentor: '研学导师', insurance: '保险', materials: '物料', other: '其他',
+};
+export const AVAILABILITY = ['unknown', 'pending', 'confirmed', 'unavailable'] as const;
+
+export interface ResourceSelection {
+  resourceId: string;
+  category: ResourceCategory;
+  name: string;
+  provider: string | null;
+  capacity: string | null;
+  availability: (typeof AVAILABILITY)[number];
+  contact: string | null;
+  evidenceRef: string | null;
+  note: string | null;
+  source: Actor;
+}
+
+/** 价格来源由弱到强：参考价、人工估算、供应商报价、确认价、合同价、实际成本。 */
+export const PRICE_SOURCES = ['reference', 'estimate', 'quote', 'confirmed', 'contract', 'actual'] as const;
+export type PriceSource = (typeof PRICE_SOURCES)[number];
+export const PRICE_SOURCE_LABEL: Record<PriceSource, string> = {
+  reference: '参考价', estimate: '估算', quote: '供应商报价', confirmed: '确认价', contract: '合同价', actual: '实际成本',
+};
+
+export interface BudgetItem {
+  itemId: string;
+  category: ResourceCategory;
+  name: string;
+  resourceId: string | null;
+  /** 数量 × 1000（支持三位小数）。 */
+  quantityMilli: number;
+  unit: string;
+  /** 单价（分）；null = 还没有价格，不当作 0。 */
+  unitPriceMinor: number | null;
+  priceSource: PriceSource;
+  validUntil: string | null;
+  note: string | null;
+  source: Actor;
+}
+
+export const ARTIFACT_TYPES = ['proposal', 'student_handbook', 'teacher_handbook', 'budget_sheet', 'other'] as const;
+export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
+export const ARTIFACT_LABEL: Record<ArtifactType, string> = {
+  proposal: '研学方案', student_handbook: '学生手册', teacher_handbook: '教师带队手册', budget_sheet: '预算表', other: '其他成果',
+};
+
+export interface Artifact {
+  artifactId: string;
+  type: ArtifactType;
+  title: string;
+  url: string | null;
+  note: string | null;
+  version: number;
+  /** 生成这份成果时依据的策划版本。 */
+  inputRevision: number;
+  dependsOn: DepKey[];
+  stale: boolean;
+  staleReason: string | null;
+  reviewStatus: 'draft' | 'approved';
+  createdAt: number;
+  createdBy: Actor;
+}
+
+export interface StageConfirmation {
+  revision: number;
+  at: number;
+  stale: boolean;
+  staleReason: string | null;
+}
+
+export interface PlanningEvent {
+  seq: number;
+  revision: number;
+  type: 'created' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
+  actor: Actor;
+  at: number;
+  summary: string;
+}
+
+export interface PlanningDoc {
+  projectId: string;
+  tenantId: string | null;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+  updatedBy: Actor;
+  requirements: Record<string, RequirementField>;
+  itinerary: ItineraryItem[];
+  resources: ResourceSelection[];
+  budgetItems: BudgetItem[];
+  artifacts: Artifact[];
+  confirmations: Partial<Record<StageKey, StageConfirmation>>;
+  /** 每类业务事实最近一次被修改时的版本号，用来判断一份成果依据的数据是否已经变了。 */
+  depRevisions: Partial<Record<DepKey, number>>;
+  events: PlanningEvent[];
+  eventSeq: number;
+  /** 最近处理过的幂等键：同一个键重复提交不会再写一遍。 */
+  idempotency: string[];
+}
+
+export const LIMITS = { itinerary: 200, resources: 100, budgetItems: 200, artifacts: 60, events: 100, idempotency: 30, tripDays: 60 };
+
+const bad = (message: string): never => { throw new HttpError(400, 'invalid_planning', message); };
+
+export const newId = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+
+const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
+  const t = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === value;
+}
+
+/**
+ * 把十进制文本精确换算成整数（scale 位小数），不经过浮点乘法。
+ * 例：parseDecimal('4500.5', 2) = 450050；多余小数位、指数写法、负数都拒绝。
+ */
+export function parseDecimal(input: unknown, scale: number, what: string): number {
+  const text = typeof input === 'number' ? (Number.isFinite(input) ? String(input) : '') : typeof input === 'string' ? input.trim().replace(/,/g, '') : '';
+  const match = /^(\d{1,12})(?:\.(\d+))?$/.exec(text);
+  if (!match) return bad(`${what}需要是不带符号的数字，例如 320 或 4500.50`);
+  const fraction = match[2] ?? '';
+  if (fraction.length > scale && /[1-9]/.test(fraction.slice(scale))) return bad(`${what}最多保留 ${scale} 位小数`);
+  const value = Number(match[1]) * 10 ** scale + Number((fraction + '0'.repeat(scale)).slice(0, scale) || '0');
+  if (!Number.isSafeInteger(value)) return bad(`${what}数值过大`);
+  return value;
+}
+
+function optText(value: unknown, max: number, what: string): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') return bad(`${what}需要是文字`);
+  const text = value.trim();
+  if (!text) return null;
+  if (text.length > max) return bad(`${what}不能超过 ${max} 个字`);
+  return text;
+}
+
+function reqText(value: unknown, max: number, what: string): string {
+  return optText(value, max, what) ?? bad(`${what}不能为空`);
+}
+
+function oneOf<T extends string>(value: unknown, list: readonly T[], what: string, fallback?: T): T {
+  if ((value === undefined || value === null) && fallback !== undefined) return fallback;
+  if (typeof value === 'string' && (list as readonly string[]).includes(value)) return value as T;
+  return bad(`${what}不正确，可选：${list.join(' / ')}`);
+}
+
+function idOf(value: unknown, prefix: string, what: string): string {
+  if (value === undefined || value === null || value === '') return newId(prefix);
+  if (typeof value !== 'string' || !ID_RE.test(value)) return bad(`${what}编号不正确`);
+  return value;
+}
+
+/** 校验并规范化一个需求字段的值；null 表示清空。 */
+export function normalizeFieldValue(key: string, value: unknown): string | number | null {
+  const spec = REQUIREMENT_FIELDS[key];
+  if (!spec) return bad(`没有「${key}」这个需求字段`);
+  if (value === null || value === undefined || value === '') return null;
+  switch (spec.type) {
+    case 'text': return optText(value, spec.max ?? 200, spec.label);
+    case 'int': {
+      const n = typeof value === 'string' && /^\d{1,6}$/.test(value.trim()) ? Number(value.trim()) : value;
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 100000) return bad(`${spec.label}需要是 0–100000 的整数`);
+      return n;
+    }
+    case 'date': return isIsoDate(value) ? value : bad(`${spec.label}需要是 YYYY-MM-DD 格式的真实日期`);
+    case 'money': {
+      // 存储为整数分；接口两端都用分，界面与工具负责和「元」互转。
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100_000_000_00) return bad(`${spec.label}需要是以分为单位的非负整数`);
+      return value;
+    }
+    case 'enum': return oneOf(value, spec.options!.map((o) => o.value), spec.label);
+  }
+}
+
+export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: ItineraryItem): ItineraryItem {
+  if (typeof raw !== 'object' || raw === null) return bad('行程条目格式不正确');
+  const r = { ...existing, ...(raw as Record<string, unknown>) };
+  const day = r.day;
+  if (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > LIMITS.tripDays) return bad(`行程的天数需要是 1–${LIMITS.tripDays} 的整数`);
+  const startAt = typeof r.startAt === 'string' && TIME_RE.test(r.startAt) ? r.startAt : bad('开始时间需要是 HH:MM（24 小时制）');
+  const endAt = typeof r.endAt === 'string' && TIME_RE.test(r.endAt) ? r.endAt : bad('结束时间需要是 HH:MM（24 小时制）');
+  return {
+    itemId: idOf(r.itemId, 'it', '行程'),
+    day, startAt, endAt,
+    kind: oneOf(r.kind, ITEM_KINDS, '行程类型', 'course'),
+    title: reqText(r.title, 80, '行程名称'),
+    location: optText(r.location, 100, '地点'),
+    objective: optText(r.objective, 400, '学习目标'),
+    activity: optText(r.activity, 600, '教学活动'),
+    assessment: optText(r.assessment, 300, '学习评价'),
+    resourceNeeds: optText(r.resourceNeeds, 300, '所需资源'),
+    risk: optText(r.risk, 300, '风险提示'),
+    source: existing?.source ?? actor,
+  };
+}
+
+export function normalizeResource(raw: unknown, actor: Actor, existing?: ResourceSelection): ResourceSelection {
+  if (typeof raw !== 'object' || raw === null) return bad('资源格式不正确');
+  const r = { ...existing, ...(raw as Record<string, unknown>) };
+  return {
+    resourceId: idOf(r.resourceId, 'rs', '资源'),
+    category: oneOf(r.category, RESOURCE_CATEGORIES, '资源类别'),
+    name: reqText(r.name, 80, '资源名称'),
+    provider: optText(r.provider, 80, '供应方'),
+    capacity: optText(r.capacity, 80, '容量'),
+    // 档期只有用户能标成已确认：Agent 没有核实档期的手段。
+    availability: oneOf(r.availability, AVAILABILITY, '档期状态', 'unknown'),
+    contact: optText(r.contact, 80, '联系人'),
+    evidenceRef: optText(r.evidenceRef, 300, '依据'),
+    note: optText(r.note, 300, '备注'),
+    source: existing?.source ?? actor,
+  };
+}
+
+export function normalizeBudgetItem(raw: unknown, actor: Actor, existing?: BudgetItem): BudgetItem {
+  if (typeof raw !== 'object' || raw === null) return bad('成本项格式不正确');
+  const r = raw as Record<string, unknown>;
+  const pick = <K extends keyof BudgetItem>(key: K): unknown => (key in r ? r[key as string] : existing?.[key]);
+  let quantityMilli = existing?.quantityMilli;
+  if ('quantity' in r) quantityMilli = parseDecimal(r.quantity, 3, '数量');
+  else if ('quantityMilli' in r) quantityMilli = r.quantityMilli as number;
+  if (typeof quantityMilli !== 'number' || !Number.isInteger(quantityMilli) || quantityMilli <= 0 || quantityMilli > 1_000_000_000) return bad('数量需要大于 0，且不超过 100 万');
+  let unitPriceMinor = existing?.unitPriceMinor ?? null;
+  if ('unitPrice' in r) unitPriceMinor = r.unitPrice === null || r.unitPrice === '' ? null : parseDecimal(r.unitPrice, 2, '单价');
+  else if ('unitPriceMinor' in r) unitPriceMinor = r.unitPriceMinor as number | null;
+  if (unitPriceMinor !== null && (!Number.isInteger(unitPriceMinor) || unitPriceMinor < 0 || unitPriceMinor > 1_000_000_000)) return bad('单价需要是 0–1000 万元之间的金额');
+  const validUntil = pick('validUntil');
+  return {
+    itemId: idOf(pick('itemId'), 'bi', '成本项'),
+    category: oneOf(pick('category'), RESOURCE_CATEGORIES, '成本类别'),
+    name: reqText(pick('name'), 80, '成本项名称'),
+    resourceId: optText(pick('resourceId'), 40, '关联资源'),
+    quantityMilli,
+    unit: optText(pick('unit'), 12, '单位') ?? '项',
+    unitPriceMinor,
+    priceSource: oneOf(pick('priceSource'), PRICE_SOURCES, '价格来源', 'estimate'),
+    validUntil: validUntil === null || validUntil === undefined || validUntil === '' ? null : isIsoDate(validUntil) ? validUntil : bad('报价有效期需要是 YYYY-MM-DD'),
+    note: optText(pick('note'), 300, '备注'),
+    source: existing?.source ?? actor,
+  };
+}
+
+/** 从项目资料里的活动日期文字取出日期（「2026年4月12日」「2026-04-12 至 2026-04-14」）。取不出就留空。 */
+export function datesFromText(text: string | null | undefined): { start: string | null; end: string | null } {
+  const found: string[] = [];
+  for (const m of (text ?? '').matchAll(/(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})/g)) {
+    const iso = `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`;
+    if (isIsoDate(iso)) found.push(iso);
+  }
+  return { start: found[0] ?? null, end: found[1] ?? null };
+}
+
+export interface ProjectFacts {
+  projectId: string;
+  tenantId: string | null;
+  school: string | null;
+  theme: string | null;
+  activityDate: string | null;
+  location: string | null;
+  audience: string | null;
+  headcount: number | null;
+}
+
+/** 还没有策划文档时的起点：只带入项目资料里已有的事实，其余全部留空。 */
+export function seedDoc(project: ProjectFacts, now: number): PlanningDoc {
+  const requirements: Record<string, RequirementField> = {};
+  const put = (key: string, value: string | number | null) => {
+    if (value === null || value === '') return;
+    try {
+      const normalized = normalizeFieldValue(key, value);
+      if (normalized !== null) requirements[key] = { value: normalized, source: 'project', sourceRef: null, status: 'confirmed', updatedAt: now };
+    } catch { /* 项目资料里的旧值不符合这里的格式时不带入，留给用户补 */ }
+  };
+  const dates = datesFromText(project.activityDate);
+  put('school', project.school);
+  put('grade', project.audience);
+  put('students', project.headcount);
+  put('startDate', dates.start);
+  put('endDate', dates.end);
+  put('destination', project.location);
+  put('theme', project.theme);
+  return {
+    projectId: project.projectId, tenantId: project.tenantId, revision: 0, createdAt: now, updatedAt: now, updatedBy: 'user',
+    requirements, itinerary: [], resources: [], budgetItems: [], artifacts: [], confirmations: {}, depRevisions: {}, events: [], eventSeq: 0, idempotency: [],
+  };
+}
+
+export function appendEvent(doc: PlanningDoc, type: PlanningEvent['type'], actor: Actor, summary: string, now: number): void {
+  doc.eventSeq += 1;
+  doc.events.push({ seq: doc.eventSeq, revision: doc.revision, type, actor, at: now, summary: summary.slice(0, 200) });
+  if (doc.events.length > LIMITS.events) doc.events.splice(0, doc.events.length - LIMITS.events);
+}

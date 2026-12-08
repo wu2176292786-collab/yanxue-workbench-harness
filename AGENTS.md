@@ -57,3 +57,15 @@
 - 灵感镜像重建：`scripts/sync-inspiration-mirror.sh`（已入库，幂等）。
   关键事实：awesome/handraw 目录是公开仓库的 git 克隆，工作树可删、
   `.git` 在就能 `git checkout -- .` 全量恢复。
+
+## 研学策划工作台（Study Planning Studio，2026-12-08）
+
+- 设计包：`~/Downloads/Study-Planning-Studio/`（产品与技术设计、研发任务书、UI 参考图）。
+- 位置：研学 Agent **右侧栏**的独立标签页「策划工作台」（`sidebarRightTabs.register` + `sidebar.right.pane.tab` 槽，和灵感库同一套扩展点）；不是一级导航。
+- 数据在研学数据后端：`study-mock/server/src/planning/`（model 契约与校验 / budget 整数分预算 / dependency 变更传播 / quality 确定性质量门 / service 写入规则 / store 双驱动 / routes），路由 `/api/projects/:id/planning/*`，JSONL 文件 `planning.jsonl`，PG 迁移 `014_project_planning.sql`。浏览器经 study-material-design 已有的 `/study/api/projects/*` 代理访问，没有新通道。
+- 插件：`plugins/study-planning`（Client 六阶段界面；Host 三个工具 `study_planning_get` / `study_planning_update` / `study_planning_record_artifact` + 技能 `yanxue-planning-studio`）。依赖 study-material-design（外壳、代理、当前项目）。
+- 规则都在后端强制：写入必须带 `expectedRevision`（对不上 409）；金额用整数分 + BigInt；没有单价是「未核算」不是 0；Agent（`x-yx-actor: agent`，只是标记不是凭据）不能确认阶段、不能改已确认的值、不能把档期/价格标成已核实。
+- 没有做的：G2 教学质量审查（界面如实写「未执行」）、PPT/ZIP 导出、供应商库对接、策划需求回写项目资料。方案和手册仍由对话里的现有工具生成后登记。
+- 测试：`cd study-mock/server && node --test --test-concurrency=1 test/planning.test.mjs`（19 个，不连库）；`cd plugins/study-planning && npm test && npm run typecheck && npm run build`。
+- 部署要点：研学后端要重建重启（`yx-study-backend`），实例镜像要重建（Dockerfile 的插件循环和 `deploy/profiles/study-lite` 已加入 study-planning）。
+

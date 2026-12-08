@@ -1,0 +1,277 @@
+/**
+ * 研学策划工作台 Host 插件：给 Agent 三个工具，读写研学数据后端里的策划数据。
+ *
+ * 右侧「策划工作台」界面和这里的工具操作的是同一份数据（/api/projects/:id/planning），
+ * 所以对话里改的和界面上改的互相可见。约束都在后端强制执行：
+ * - 每次写入必须带版本号，旧结果不能覆盖新编辑；
+ * - 金额由后端用整数计算，模型不算钱；
+ * - Agent 不能确认阶段、不能把档期或价格标成已核实、不能悄悄改用户确认过的值。
+ *
+ * 这里不调用模型、不调用任何付费或外部服务。
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { impactText, snapshotText, yuanToMinor } from './format.ts'
+
+export const name = 'dsh-study-planning'
+export const inject = ['tools', 'skills']
+
+export interface Config {
+  /** 研学数据后端地址；不填用环境变量 YX_STUDY_API_BASE，再不行用本机 8896。 */
+  studyApiBase?: string
+  /** ask：修改用户已确认的需求时走审批弹窗；none：不弹（只用于没有审批界面的环境）。 */
+  confirmMode?: 'ask' | 'none'
+  fetchImpl?: typeof fetch
+}
+
+const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+/**
+ * Spawner 注入的租户凭据（和 dsh-study-material-design 的 tenant-headers.ts 同一套约定）。
+ * 租户实例里拿不到凭据时直接报错，不带着空凭据去访问后端。
+ */
+export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  const inline = env.YX_TENANT_TOKEN?.trim()
+  if (inline) return inline
+  const file = env.YX_TENANT_TOKEN_FILE?.trim()
+  if (file) {
+    if (!existsSync(file)) throw new Error('dsh-study-planning: YX_TENANT_TOKEN_FILE 指向的文件不存在')
+    const value = readFileSync(file, 'utf8').trim()
+    if (value) return value
+    throw new Error('dsh-study-planning: YX_TENANT_TOKEN_FILE 为空')
+  }
+  if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') throw new Error('dsh-study-planning: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
+  return null
+}
+
+const PROJECT_ID = { type: 'string', required: true, description: '研学项目编号（p_ 开头）。不知道就先用 study_list_projects 查。' } as const
+const REVISION = { type: 'integer', required: true, description: '你最近一次读到的策划版本号（study_planning_get 或上一次修改返回的）。对不上会被拒绝，需要重新读取。' } as const
+const OUTPUT = { type: 'object', additionalProperties: true } as const
+
+const str = (description: string) => ({ type: 'string', description }) as const
+const REQUIREMENT_PROPS = {
+  school: str('学校'),
+  schoolStage: { type: 'string', enum: ['primary', 'junior', 'senior', 'other'], description: '学段：primary 小学 / junior 初中 / senior 高中 / other 其他' },
+  grade: str('年级，例如「五年级」'),
+  students: { type: 'integer', description: '学生人数' },
+  teachers: { type: 'integer', description: '带队教师人数' },
+  startDate: str('开始日期 YYYY-MM-DD'),
+  endDate: str('结束日期 YYYY-MM-DD'),
+  departure: str('出发地'),
+  destination: str('目的地'),
+  theme: str('课程主题'),
+  budgetPerHead: str('人均预算，单位元，例如 "1500"'),
+  budgetBasis: { type: 'string', enum: ['students', 'all'], description: '收费口径：students 按学生人数 / all 按师生总人数。用户没说就不要填。' },
+  transportPref: str('交通偏好'),
+  lodgingPref: str('住宿偏好'),
+  mealPref: str('餐饮偏好'),
+  specialCare: str('特殊照护要求（只写带队必须知道的，不记录学生个人健康档案）'),
+  contact: str('项目联系人（也是应急联络人）'),
+  notes: str('备注'),
+} as const
+
+const removeList = (what: string) => ({ type: 'array', items: { type: 'string' }, description: `要删除的${what}编号` }) as const
+
+export function apply(ctx: Context, config: Config = {}): void {
+  const base = config.studyApiBase ?? process.env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896'
+  const confirmMode = config.confirmMode ?? 'ask'
+  if (confirmMode !== 'ask' && confirmMode !== 'none') throw new Error(`dsh-study-planning: confirmMode 只能是 ask 或 none，收到 ${String(confirmMode)}`)
+  const tenantToken = resolveTenantToken()
+  const doFetch = config.fetchImpl ?? fetch
+
+  /** 调研学后端。x-yx-actor 只用于标记「这是 Agent 改的」，让后端收紧权限；它不是凭据。 */
+  const call = async (method: string, path: string, body: unknown, signal?: AbortSignal): Promise<any> => {
+    const headers: Record<string, string> = { 'x-yx-actor': 'agent' }
+    if (tenantToken) headers.authorization = `Bearer ${tenantToken}`
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    let response: Response
+    try {
+      response = await doFetch(new URL(path, base), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+    } catch (error) {
+      if ((error as Error)?.name === 'AbortError') throw error
+      throw new Error('连不上研学数据后端，策划数据暂时读写不了。这不是参数问题，不要换参数重试。')
+    }
+    const text = await response.text()
+    let json: any = {}
+    try { json = text ? JSON.parse(text) : {} } catch { json = {} }
+    if (!response.ok) throw new Error(String(json.message ?? `研学数据后端返回 ${response.status}`))
+    return json
+  }
+  const planningPath = (projectId: unknown, tail = '') => {
+    if (typeof projectId !== 'string' || !/^p_[A-Za-z0-9]{1,40}$/.test(projectId)) throw new Error('projectId 不正确，应该是 p_ 开头的项目编号')
+    return `/api/projects/${projectId}/planning${tail}`
+  }
+  /** 同一组参数重复提交（比如超时后重试）只生效一次。 */
+  const idempotencyKey = (kind: string, args: unknown) => `${kind}:${createHash('sha256').update(JSON.stringify(args)).digest('hex').slice(0, 40)}`
+
+  const tool = (options: any) => (ctx as any).tools.register(defineTool({
+    ...options,
+    output: { schema: OUTPUT, render: (_args: unknown, value: any) => [{ type: 'text', text: value.text }] },
+  }))
+
+  if (confirmMode === 'ask') {
+    ;(ctx as any).on('tools/pre-execute', async (exec: any, next: () => Promise<any>) => {
+      const decision = await next()
+      if (exec.name !== 'study_planning_update' || exec.arguments?.overrideConfirmed !== true || decision?.kind !== 'allow') return decision
+      const prompt = { zh: '助手要修改你已经确认过的需求信息。确认允许这次修改？', en: 'The assistant wants to change requirement details you already confirmed. Allow this change?' }
+      return { kind: 'ask', reason: prompt.zh, displayReason: prompt }
+    })
+  }
+
+  tool({
+    name: 'study_planning_get',
+    description: '读取一个研学项目的策划数据：需求及其确认状态、课程行程、资源、成本预算（系统算好的金额）、已登记的成果、六个阶段的状态和检查出的问题。修改策划数据之前必须先读，拿到当前版本号。右侧「策划工作台」显示的就是这份数据。',
+    parameters: { projectId: PROJECT_ID },
+    async execute(args: any, exec: any) {
+      const snap = await call('GET', planningPath(args.projectId), undefined, exec.signal)
+      return { ...snap, text: snapshotText(snap) }
+    },
+  })
+
+  tool({
+    name: 'study_planning_update',
+    description: [
+      '修改研学项目的策划数据（需求、课程行程、资源、成本预算可以一次改多项）。先加载 yanxue-planning-studio 技能，再用 study_planning_get 读到当前版本号。',
+      '只写用户说过的或文件里有的事实，没有依据的不要填，更不要编供应商、档期或报价。',
+      '金额只填数量和单价（元），小计和合计由系统计算；不知道单价就把 unitPrice 留空，系统会标成未核算。',
+      '你写入的需求都是「待确认」，档期只能写 unknown/pending，价格来源只能写 reference/estimate/quote——确认是用户在工作台里做的事。',
+      '返回里如果说某些阶段或成果因此过期，要告诉用户。',
+    ].join(''),
+    parameters: {
+      projectId: PROJECT_ID,
+      expectedRevision: REVISION,
+      requirements: { type: 'object', additionalProperties: false, properties: REQUIREMENT_PROPS, description: '要填或要改的需求字段。把某项设为空字符串可以清空。' },
+      requirementSource: str('这些需求信息的出处，例如「用户在对话里说的」「招标文件第 3 页」'),
+      fromDocument: { type: 'boolean', description: '这些需求是不是从用户上传的文件里提取的' },
+      overrideConfirmed: { type: 'boolean', description: '只有在用户明确同意修改他已确认过的需求时才设为 true；系统会再请用户本人确认。' },
+      itinerary: {
+        type: 'object', additionalProperties: false, description: '课程行程的修改',
+        properties: {
+          upsert: {
+            type: 'array', description: '新增或修改的行程。带 itemId 是修改，不带是新增。',
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                itemId: str('已有行程的编号（it_ 开头）；新增时不填'),
+                day: { type: 'integer', description: '第几天，从 1 开始' },
+                startAt: str('开始时间 HH:MM'),
+                endAt: str('结束时间 HH:MM'),
+                kind: { type: 'string', enum: ['course', 'transfer', 'meal', 'rest', 'other'], description: 'course 课程 / transfer 交通 / meal 用餐 / rest 休息 / other 其他' },
+                title: str('名称'),
+                location: str('地点'),
+                objective: str('学习目标'),
+                activity: str('教学活动'),
+                assessment: str('学习评价'),
+                resourceNeeds: str('所需资源'),
+                risk: str('风险提示'),
+              },
+            },
+          },
+          remove: removeList('行程'),
+        },
+      },
+      resources: {
+        type: 'object', additionalProperties: false, description: '资源的修改',
+        properties: {
+          upsert: {
+            type: 'array', description: '新增或修改的资源。带 resourceId 是修改。',
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                resourceId: str('已有资源的编号（rs_ 开头）；新增时不填'),
+                category: { type: 'string', enum: ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other'], description: 'base 研学基地 / transport 交通 / lodging 住宿 / catering 餐饮 / mentor 导师 / insurance 保险 / materials 物料 / other 其他' },
+                name: str('资源名称'),
+                provider: str('供应方（用户提供过才填）'),
+                capacity: str('容量，例如「可接待 200 人」'),
+                availability: { type: 'string', enum: ['unknown', 'pending'], description: '档期：unknown 未知 / pending 待确认。已确认只能由用户标记。' },
+                evidenceRef: str('依据，例如信息出自哪里'),
+                note: str('备注'),
+              },
+            },
+          },
+          remove: removeList('资源'),
+        },
+      },
+      budget: {
+        type: 'object', additionalProperties: false, description: '成本预算表的修改',
+        properties: {
+          upsert: {
+            type: 'array', description: '新增或修改的成本项。带 itemId 是修改。',
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                itemId: str('已有成本项的编号（bi_ 开头）；新增时不填'),
+                category: { type: 'string', enum: ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other'], description: '成本类别，取值同资源类别' },
+                name: str('成本项名称'),
+                resourceId: str('关联的资源编号（可选）'),
+                quantity: str('数量，例如 "180" 或 "2.5"'),
+                unit: str('单位，例如 人、辆、间夜、人餐、人天'),
+                unitPrice: str('单价（元），例如 "320"。不知道就不填，系统标为未核算；不要用 0 代替。'),
+                priceSource: { type: 'string', enum: ['reference', 'estimate', 'quote'], description: 'reference 参考价 / estimate 估算 / quote 供应商报价（备注里写明出处）' },
+                validUntil: str('报价有效期 YYYY-MM-DD'),
+                note: str('备注，写明价格出处'),
+              },
+            },
+          },
+          remove: removeList('成本项'),
+        },
+      },
+    },
+    async execute(args: any, exec: any) {
+      const body: Record<string, unknown> = { expectedRevision: args.expectedRevision, idempotencyKey: idempotencyKey('update', args) }
+      if (args.overrideConfirmed === true) body.overrideConfirmed = true
+      if (args.requirements && typeof args.requirements === 'object') {
+        const sourceRef = typeof args.requirementSource === 'string' && args.requirementSource.trim() ? args.requirementSource.trim() : undefined
+        const out: Record<string, unknown> = {}
+        for (const [key, raw] of Object.entries(args.requirements as Record<string, unknown>)) {
+          const empty = raw === '' || raw === null
+          const value = empty ? null : key === 'budgetPerHead' ? yuanToMinor(raw, '人均预算') : raw
+          out[key] = { value, ...(sourceRef ? { sourceRef } : {}), ...(args.fromDocument === true ? { source: 'document' } : {}) }
+        }
+        body.requirements = out
+      }
+      for (const key of ['itinerary', 'resources', 'budget'] as const) if (args[key] && typeof args[key] === 'object') body[key] = args[key]
+      const snap = await call('PATCH', planningPath(args.projectId), body, exec.signal)
+      const lead = snap.replayed ? '这次修改之前已经保存过，没有重复写入。' : snap.changed ? `已保存，策划数据现在是第 ${snap.revision} 版。${impactText(snap.impact)}` : '内容和现有数据一样，没有变化。'
+      return { ...snap, text: snapshotText(snap, lead) }
+    },
+  })
+
+  tool({
+    name: 'study_planning_record_artifact',
+    description: '把已经做好的策划成果（研学方案、学生手册、教师带队手册、预算表）登记到策划工作台，记下它是按哪一版策划数据做的。只在成果真的生成成功、拿到了文件链接之后调用；之后策划数据再有相关修改，系统会把它标成过期。inputRevision 填你动手生成之前读到的版本号。',
+    parameters: {
+      projectId: PROJECT_ID,
+      expectedRevision: REVISION,
+      type: { type: 'string', required: true, enum: ['proposal', 'student_handbook', 'teacher_handbook', 'budget_sheet', 'other'], description: 'proposal 研学方案 / student_handbook 学生手册 / teacher_handbook 教师带队手册 / budget_sheet 预算表 / other 其他' },
+      title: { type: 'string', required: true, description: '成果名称' },
+      url: str('成果文件的链接（生成工具返回的下载地址）'),
+      inputRevision: { type: 'integer', description: '生成这份成果时依据的策划版本号；不填按当前版本算' },
+      note: str('备注'),
+    },
+    async execute(args: any, exec: any) {
+      const snap = await call('POST', planningPath(args.projectId, '/artifacts'), {
+        expectedRevision: args.expectedRevision, idempotencyKey: idempotencyKey('artifact', args),
+        type: args.type, title: args.title,
+        ...(args.url ? { url: args.url } : {}), ...(args.note ? { note: args.note } : {}),
+        ...(typeof args.inputRevision === 'number' ? { inputRevision: args.inputRevision } : {}),
+      }, exec.signal)
+      const lead = snap.replayed ? '这份成果之前已经登记过，没有重复登记。'
+        : snap.artifact?.stale ? `已登记，但它一登记就是过期状态：${snap.artifact.staleReason}。要如实告诉用户，这份成果需要按当前版本重做。`
+        : '已登记到策划工作台，用户可以在对应阶段查看和审核。'
+      return { ...snap, text: snapshotText(snap, lead) }
+    },
+  })
+
+  const skillFile = join(pluginRoot, 'skills', 'yanxue-planning-studio', 'SKILL.md')
+  ctx.effect(() => (ctx as any).skills.register({
+    name: 'yanxue-planning-studio',
+    description: '研学策划工作台的用法：怎样读写项目的策划数据（需求、课程行程、资源、成本预算），什么能填什么不能填，修改后怎样处理过期的成果。用户提到策划、需求、行程、计调、预算、方案、手册，或要求把信息填进策划工作台时加载。',
+    content: readFileSync(skillFile, 'utf8'),
+    source: 'runtime',
+  }))
+}

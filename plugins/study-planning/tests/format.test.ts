@@ -1,0 +1,52 @@
+/** Host 侧纯函数：元↔分的精确换算，以及给模型看的策划数据文字。 */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { impactText, quantityText, snapshotText, yuan, yuanToMinor } from '../src/host/format.ts'
+
+test('元 → 分：精确，不经过浮点', () => {
+  assert.equal(yuanToMinor('1500', 'x'), 150000)
+  assert.equal(yuanToMinor('19.9', 'x'), 1990)
+  assert.equal(yuanToMinor(4500.5, 'x'), 450050)
+  assert.equal(yuanToMinor('¥1,500.05 元', 'x'), 150005)
+  assert.throws(() => yuanToMinor('一千五', 'x'))
+  assert.throws(() => yuanToMinor('1.999', 'x'))
+  assert.throws(() => yuanToMinor(-1, 'x'))
+})
+
+test('分 → 文字', () => {
+  assert.equal(yuan(18110000), '181,100 元')
+  assert.equal(yuan(100611), '1,006.11 元')
+  assert.equal(yuan(null), '未核算')
+  assert.equal(quantityText(2500), '2.5')
+})
+
+test('快照文字带上版本号、编号、未核算和过期信息', () => {
+  const text = snapshotText({
+    projectId: 'p_1', projectName: '北京科技探索研学', revision: 7, persisted: true, tripDays: 3,
+    fields: { school: { label: '学校', type: 'text', core: true }, theme: { label: '课程主题', type: 'text', core: true }, budgetPerHead: { label: '人均预算（元）', type: 'money' } },
+    requirements: { school: { value: '阳光实验小学', status: 'confirmed', source: 'project' }, budgetPerHead: { value: 150000, status: 'pending', source: 'agent' } },
+    itinerary: [{ itemId: 'it_1', day: 1, startAt: '09:00', endAt: '11:30', kind: 'course', title: '科技馆探究课', location: null, objective: '理解能量转换' }],
+    resources: [{ resourceId: 'rs_1', name: '科技馆', category: 'base', availability: 'pending', provider: null }],
+    budgetItems: [{ itemId: 'bi_1', name: '大巴', quantityMilli: 5000, unit: '辆', unitPriceMinor: null, priceSource: 'estimate' }],
+    budget: { subtotals: { bi_1: null }, budgetMinor: null, missing: ['收费口径'], costMinor: 0, unpricedCount: 1, complete: false, remainingMinor: null, costPerStudentMinor: null },
+    artifacts: [{ type: 'proposal', title: '研学方案', version: 1, inputRevision: 5, stale: true, staleReason: '师生人数已修改', reviewStatus: 'draft', url: null }],
+    stages: [{ label: '需求采集', status: 'stale' }],
+    quality: { issues: [{ severity: 'blocker', message: '有 1 个成本项没有单价' }] },
+  })
+  assert.match(text, /第 7 版/)
+  assert.match(text, /expectedRevision 填 7/)
+  assert.match(text, /学校（school）：阳光实验小学［用户已确认·项目资料］/)
+  assert.match(text, /人均预算（元）（budgetPerHead）：1,500 元［待确认·Agent 填写］/)
+  assert.match(text, /还缺核心信息：课程主题/)
+  assert.match(text, /［it_1］/)
+  assert.match(text, /大巴：5 辆 × 未核算 = 未核算/)
+  assert.match(text, /另有 1 项未核算，这不是完整成本/)
+  assert.match(text, /已过期（师生人数已修改）/)
+  assert.match(text, /需求采集=已过期，需重新确认/)
+  assert.match(text, /教学质量审查（G2）系统没有执行/)
+})
+
+test('影响说明：没有影响时不说话', () => {
+  assert.equal(impactText({ staleStages: [], staleArtifacts: [] }), '')
+  assert.match(impactText({ staleStages: [{ label: '资源计调' }], staleArtifacts: [{ title: '预算表' }] }), /资源计调.*「预算表」/)
+})

@@ -1,0 +1,129 @@
+/**
+ * 质量门（确定性部分）。
+ *
+ * G1 结构与数据：必填、日期、时间冲突、金额与来源、成果版本；
+ * G3 安全与交付前提：带队教师、应急联系人、保险。
+ * G2（教学质量、适龄性等需要专业判断的审查）不在这里执行——这里如实报告「未执行」，
+ * 由用户在对话里请研学 Agent 审查。软评分永远不能把这里的阻断项抹掉。
+ */
+import { computeBudget } from './budget.ts';
+import { ARTIFACT_LABEL, REQUIREMENT_FIELDS, type PlanningDoc, type StageKey } from './model.ts';
+
+export interface QualityIssue {
+  id: string;
+  gate: 'G1' | 'G3';
+  severity: 'blocker' | 'warning';
+  stage: StageKey;
+  message: string;
+  /** 关联的条目编号（行程、成本项、成果）。 */
+  ref: string | null;
+}
+
+export interface QualityReport {
+  issues: QualityIssue[];
+  /** 没有阻断项。只代表确定性检查，不代表教学质量已审查。 */
+  hardPass: boolean;
+  gates: {
+    G1: { status: 'pass' | 'fail'; blockers: number; warnings: number };
+    G2: { status: 'not_run'; note: string };
+    G3: { status: 'pass' | 'fail'; blockers: number; warnings: number };
+  };
+  checkedRevision: number;
+}
+
+const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+export function tripDays(doc: Pick<PlanningDoc, 'requirements'>): number | null {
+  const start = doc.requirements.startDate?.value;
+  const end = doc.requirements.endDate?.value;
+  if (typeof start !== 'string' || typeof end !== 'string') return null;
+  const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1;
+  return days >= 1 ? days : null;
+}
+
+/** today：北京时间的自然日 YYYY-MM-DD，用来判断报价是否过期。 */
+export function runQuality(doc: PlanningDoc, today: string): QualityReport {
+  const issues: QualityIssue[] = [];
+  const add = (gate: QualityIssue['gate'], severity: QualityIssue['severity'], stage: StageKey, message: string, ref: string | null = null) => {
+    issues.push({ id: `${gate}-${issues.length + 1}`, gate, severity, stage, message, ref });
+  };
+  const value = (key: string) => doc.requirements[key]?.value ?? null;
+
+  // ── 需求 ─────────────────────────────────────────────
+  const missingCore = Object.entries(REQUIREMENT_FIELDS).filter(([key, spec]) => spec.core && value(key) === null).map(([, spec]) => spec.label);
+  if (missingCore.length) add('G1', 'blocker', 'requirements', `核心信息还没填：${missingCore.join('、')}`);
+  const pending = Object.entries(doc.requirements).filter(([key, field]) => field.value !== null && field.status === 'pending' && REQUIREMENT_FIELDS[key]).map(([key]) => REQUIREMENT_FIELDS[key]!.label);
+  if (pending.length) add('G1', 'warning', 'requirements', `这些信息还没有确认：${pending.join('、')}`);
+  const start = value('startDate');
+  const end = value('endDate');
+  if (typeof start === 'string' && typeof end === 'string' && end < start) add('G1', 'blocker', 'requirements', '结束日期早于开始日期');
+  if (value('students') === 0) add('G1', 'blocker', 'requirements', '学生人数不能是 0');
+
+  // ── 课程行程 ─────────────────────────────────────────
+  const days = tripDays(doc);
+  if (doc.itinerary.length === 0) add('G1', 'blocker', 'curriculum', '还没有安排任何课程行程');
+  const byDay = new Map<number, typeof doc.itinerary>();
+  for (const item of doc.itinerary) {
+    if (minutes(item.endAt) <= minutes(item.startAt)) add('G1', 'blocker', 'curriculum', `第 ${item.day} 天「${item.title}」的结束时间不晚于开始时间`, item.itemId);
+    if (days !== null && item.day > days) add('G1', 'blocker', 'curriculum', `「${item.title}」排在第 ${item.day} 天，但活动只有 ${days} 天`, item.itemId);
+    if (item.kind === 'course' && !item.objective) add('G1', 'warning', 'curriculum', `第 ${item.day} 天课程「${item.title}」还没有写学习目标`, item.itemId);
+    byDay.set(item.day, [...(byDay.get(item.day) ?? []), item]);
+  }
+  for (const [day, items] of byDay) {
+    const sorted = [...items].sort((a, b) => minutes(a.startAt) - minutes(b.startAt));
+    for (let i = 1; i < sorted.length; i += 1) {
+      const prev = sorted[i - 1]!;
+      const cur = sorted[i]!;
+      if (minutes(cur.startAt) < minutes(prev.endAt)) add('G1', 'blocker', 'curriculum', `第 ${day} 天「${prev.title}」（${prev.startAt}–${prev.endAt}）和「${cur.title}」（${cur.startAt}–${cur.endAt}）时间重叠`, cur.itemId);
+    }
+  }
+  if (days !== null && doc.itinerary.length > 0) {
+    const empty = Array.from({ length: days }, (_, i) => i + 1).filter((day) => !byDay.has(day));
+    if (empty.length) add('G1', 'warning', 'curriculum', `第 ${empty.join('、')} 天还没有安排`);
+  }
+
+  // ── 资源与预算 ───────────────────────────────────────
+  const budget = computeBudget(doc);
+  if (doc.budgetItems.length === 0) add('G1', 'blocker', 'resources', '成本预算表还是空的');
+  if (budget.unpricedCount > 0) add('G1', 'blocker', 'resources', `有 ${budget.unpricedCount} 个成本项没有单价（未核算），合计不是完整成本`);
+  for (const item of doc.budgetItems) {
+    if (item.validUntil && item.validUntil < today) add('G1', 'warning', 'resources', `「${item.name}」的报价已于 ${item.validUntil} 过期`, item.itemId);
+  }
+  const soft = doc.budgetItems.filter((item) => item.unitPriceMinor !== null && (item.priceSource === 'reference' || item.priceSource === 'estimate')).length;
+  if (soft > 0) add('G1', 'warning', 'resources', `有 ${soft} 个成本项用的是估算或参考价，签约前需要换成供应商报价`);
+  if (budget.budgetMinor === null && doc.budgetItems.length > 0) add('G1', 'warning', 'resources', `项目预算算不出来，缺：${budget.missing.join('、')}`);
+  if (budget.remainingMinor !== null && budget.remainingMinor < 0) add('G1', 'blocker', 'resources', '已核算成本超过项目预算');
+  const unsettled = doc.resources.filter((r) => r.availability === 'unknown' || r.availability === 'pending');
+  if (unsettled.length) add('G1', 'warning', 'resources', `有 ${unsettled.length} 个资源的档期还没确认：${unsettled.slice(0, 5).map((r) => r.name).join('、')}`);
+  for (const r of doc.resources.filter((r) => r.availability === 'unavailable')) add('G1', 'blocker', 'resources', `资源「${r.name}」已标记为档期不可用，需要更换`, r.resourceId);
+
+  // ── 成果 ─────────────────────────────────────────────
+  // 预算表等导出件是确认之后才生成的下游成果：过期只拦正式交付，不拦上游阶段重新确认。
+  for (const artifact of doc.artifacts) {
+    if (artifact.stale) add('G1', 'blocker', artifact.type === 'proposal' ? 'proposal' : artifact.type === 'student_handbook' || artifact.type === 'teacher_handbook' ? 'handbook' : 'delivery', `${ARTIFACT_LABEL[artifact.type]}「${artifact.title}」已过期（${artifact.staleReason ?? '上游数据已修改'}），需要按当前版本重做`, artifact.artifactId);
+  }
+  if (!doc.artifacts.some((a) => a.type === 'proposal')) add('G1', 'blocker', 'proposal', '还没有登记研学方案');
+  if (!doc.artifacts.some((a) => a.type === 'student_handbook')) add('G1', 'warning', 'handbook', '还没有登记学生手册');
+
+  // ── G3 安全与交付前提 ────────────────────────────────
+  const teachers = value('teachers');
+  if (teachers === null) add('G3', 'blocker', 'requirements', '带队教师人数还没确认，无法核对师生配比');
+  else if (teachers === 0) add('G3', 'blocker', 'requirements', '带队教师人数为 0');
+  if (value('contact') === null) add('G3', 'blocker', 'requirements', '还没有项目联系人（应急联络人）');
+  const hasInsurance = doc.budgetItems.some((i) => i.category === 'insurance') || doc.resources.some((r) => r.category === 'insurance');
+  if (!hasInsurance) add('G3', 'blocker', 'resources', '预算和资源里都没有保险，正式交付前需要核实保险保障');
+  if (doc.requirements.specialCare?.status === 'pending' && value('specialCare') !== null) add('G3', 'warning', 'requirements', '特殊照护要求还没有和校方确认');
+
+  const count = (gate: 'G1' | 'G3', severity: QualityIssue['severity']) => issues.filter((i) => i.gate === gate && i.severity === severity).length;
+  const gate = (name: 'G1' | 'G3') => ({ status: count(name, 'blocker') ? 'fail' as const : 'pass' as const, blockers: count(name, 'blocker'), warnings: count(name, 'warning') });
+  return {
+    issues,
+    hardPass: !issues.some((i) => i.severity === 'blocker'),
+    gates: {
+      G1: gate('G1'),
+      G2: { status: 'not_run', note: '教学质量、适龄性和内容一致性需要专业审查，这里没有执行。可以在对话里请研学 Agent 审查方案。' },
+      G3: gate('G3'),
+    },
+    checkedRevision: doc.revision,
+  };
+}

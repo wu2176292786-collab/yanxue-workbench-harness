@@ -1,0 +1,7 @@
+# 研学策划工作台 bundle 层：插入 Host 插件（Agent 读写策划数据的工具 + 策划技能）。
+# Client（右侧「策划工作台」标签页）由 package.json 的 dsh.client 自动发现，
+# 数据走 dsh-study-material-design 已有的 /study/api/projects/* 代理，不新增通道。
+# 研学后端地址默认读环境变量 YX_STUDY_API_BASE（实例镜像已注入），本机回落 127.0.0.1:8896。
+- insert:
+    - id: dsh-study-planning
+      name: dsh-study-planning

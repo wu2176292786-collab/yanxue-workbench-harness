@@ -1,0 +1,426 @@
+/**
+ * 研学策划工作台后端（Study Planning Studio）。
+ *
+ * 覆盖：预算示例与舍入边界、未核算不等于 0、版本冲突、幂等、租户隔离、
+ * 已确认字段保护、Agent 权限收紧、变更传播（精准失效）、阶段确认与质量门、CSV 导出。
+ * 全程 JSONL 临时目录，不连数据库、不调任何模型或外部服务。
+ */
+process.env.TENANT_AUTH_MODE = 'optional';
+process.env.TENANT_TOKEN_SECRET = 'test-tenant-secret-0123456789abcdef0123456789';
+process.env.AUTH_REQUIRED = 'false';
+
+import assert from 'node:assert/strict';
+import { test, describe } from 'node:test';
+import { createHmac } from 'node:crypto';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+process.env.YX_DATA_DIR = mkdtempSync(join(tmpdir(), 'yx-planning-'));
+
+const { buildApp } = await import('../src/app.ts');
+const { JsonlProjectStore } = await import('../src/projects/store.ts');
+const { JsonlPlanningStore } = await import('../src/planning/store.ts');
+const { MemoryAuthStore } = await import('../src/auth/store.ts');
+const { LocalStorageDriver } = await import('../src/storage/index.ts');
+const { LogSmsSender } = await import('../src/auth/sms.ts');
+const { computeBudget, divRoundHalfUp, subtotalMinor, yuan, quantityText } = await import('../src/planning/budget.ts');
+const { parseDecimal, datesFromText } = await import('../src/planning/model.ts');
+
+const SECRET = process.env.TENANT_TOKEN_SECRET;
+const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+function signToken(tenantId) {
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64url({ alg: 'HS256', typ: 'JWT' });
+  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
+  return `${head}.${payload}.${createHmac('sha256', SECRET).update(`${head}.${payload}`).digest('base64url')}`;
+}
+const A = { authorization: `Bearer ${signToken('t_aaaaaaaaaaaaaaaa')}` };
+const B = { authorization: `Bearer ${signToken('t_bbbbbbbbbbbbbbbb')}` };
+const AGENT = { ...A, 'x-yx-actor': 'agent' };
+
+async function fresh() {
+  const dir = mkdtempSync(join(tmpdir(), 'yx-planning-app-'));
+  const planningFile = join(dir, 'planning.jsonl');
+  const build = () => buildApp({
+    projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')),
+    planningStore: new JsonlPlanningStore(planningFile),
+    storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
+    drivers: { storage: 'local', authStore: 'memory' },
+  });
+  const app = build();
+  const created = await app.inject({ method: 'POST', url: '/api/projects', headers: A, payload: { name: '北京科技探索研学', school: '阳光实验小学', theme: '科技探索', activityDate: '2027年4月12日 至 2027年4月14日', location: '北京', audience: '五年级', headcount: 180 } });
+  assert.equal(created.statusCode, 201);
+  const id = created.json().project.projectId;
+  const base = `/api/projects/${id}/planning`;
+  const call = (method, path, payload, headers = A) => app.inject({ method, url: `${base}${path}`, headers, ...(payload === undefined ? {} : { payload }) });
+  return { app, build, id, base, call, planningFile };
+}
+
+/** 设计文档 §3.3 的示例预算（演示数据，不是真实报价）。 */
+const SAMPLE_ITEMS = [
+  { category: 'base', name: '基地及课程', quantity: '180', unit: '人', unitPrice: '320' },
+  { category: 'transport', name: '交通', quantity: 5, unit: '辆', unitPrice: 4500 },
+  { category: 'lodging', name: '住宿', quantity: '200', unit: '间夜', unitPrice: '180' },
+  { category: 'catering', name: '餐饮', quantity: '1000', unit: '人餐', unitPrice: '40' },
+  { category: 'mentor', name: '导师', quantity: '30', unit: '人天', unitPrice: '500' },
+  { category: 'insurance', name: '保险', quantity: '200', unit: '人', unitPrice: '15' },
+  { category: 'materials', name: '物料', quantity: '200', unit: '套', unitPrice: '35' },
+];
+
+describe('预算引擎', () => {
+  test('半数进位与精确十进制', () => {
+    assert.equal(divRoundHalfUp(5n, 10n), 1n);
+    assert.equal(divRoundHalfUp(4n, 10n), 0n);
+    assert.equal(divRoundHalfUp(15n, 10n), 2n);
+    assert.equal(parseDecimal('4500.5', 2, 'x'), 450050);
+    assert.equal(parseDecimal(0.1, 2, 'x'), 10);
+    assert.equal(parseDecimal('1,234.50', 2, 'x'), 123450);
+    assert.equal(parseDecimal('19.90', 2, 'x'), 1990, '19.9 × 100 的浮点结果是 1989.999…，这里必须精确');
+    assert.throws(() => parseDecimal('1.005', 2, 'x'), /最多保留 2 位小数/);
+    assert.throws(() => parseDecimal('-3', 2, 'x'));
+    assert.throws(() => parseDecimal('1e3', 2, 'x'));
+    // 2.5 件 × 0.33 元 = 0.825 元 → 0.83；1.5 件 × 0.01 元 = 0.015 → 0.02
+    assert.equal(subtotalMinor({ quantityMilli: 2500, unitPriceMinor: 33 }), 83);
+    assert.equal(subtotalMinor({ quantityMilli: 1500, unitPriceMinor: 1 }), 2);
+    assert.equal(subtotalMinor({ quantityMilli: 1000, unitPriceMinor: null }), null);
+    assert.equal(yuan(18110000), '181100.00');
+    assert.equal(yuan(-5), '-0.05');
+    assert.equal(quantityText(2500), '2.5');
+    assert.equal(quantityText(200000), '200');
+  });
+
+  test('没有收费口径时不猜项目预算；按全员收费要有教师人数', () => {
+    const req = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { value: v }]));
+    const none = computeBudget({ requirements: req({ students: 180, budgetPerHead: 150000 }), budgetItems: [] });
+    assert.equal(none.budgetMinor, null);
+    assert.deepEqual(none.missing, ['收费口径']);
+    const all = computeBudget({ requirements: req({ students: 180, budgetPerHead: 150000, budgetBasis: 'all' }), budgetItems: [] });
+    assert.equal(all.budgetMinor, null);
+    assert.deepEqual(all.missing, ['教师人数']);
+    const full = computeBudget({ requirements: req({ students: 180, teachers: 20, budgetPerHead: 150000, budgetBasis: 'all' }), budgetItems: [] });
+    assert.equal(full.budgetMinor, 30000000);
+    assert.equal(full.costPerStudentMinor, null, '没有成本项时不显示 0 元分摊');
+  });
+
+  test('活动日期文字只在能确定时带入', () => {
+    assert.deepEqual(datesFromText('2027年4月12日 至 2027年4月14日'), { start: '2027-04-12', end: '2027-04-14' });
+    assert.deepEqual(datesFromText('2027-04-12'), { start: '2027-04-12', end: null });
+    assert.deepEqual(datesFromText('四月中旬'), { start: null, end: null });
+    assert.deepEqual(datesFromText('2027年2月30日'), { start: null, end: null }, '不存在的日期不带入');
+  });
+});
+
+describe('策划文档 API', () => {
+  test('首次读取：只带入项目资料里已有的事实，不写库', async () => {
+    const { app, call } = await fresh();
+    try {
+      const res = await call('GET', '');
+      assert.equal(res.statusCode, 200);
+      const snap = res.json();
+      assert.equal(snap.persisted, false);
+      assert.equal(snap.revision, 0);
+      assert.equal(snap.requirements.school.value, '阳光实验小学');
+      assert.equal(snap.requirements.school.source, 'project');
+      assert.equal(snap.requirements.students.value, 180);
+      assert.equal(snap.requirements.startDate.value, '2027-04-12');
+      assert.equal(snap.requirements.endDate.value, '2027-04-14');
+      assert.equal(snap.tripDays, 3);
+      assert.equal(snap.requirements.teachers, undefined, '项目资料里没有的不补默认值');
+      assert.equal(snap.budget.budgetMinor, null);
+      assert.ok(snap.stages.every((s) => s.status !== 'done'));
+      assert.equal(snap.quality.gates.G2.status, 'not_run');
+    } finally { await app.close(); }
+  });
+
+  test('设计文档示例：成本 181,100、预算 270,000、剩余 88,900、人均分摊 1,006.11', async () => {
+    const { app, call } = await fresh();
+    try {
+      const res = await call('PATCH', '', {
+        expectedRevision: 0,
+        requirements: { teachers: 20, budgetPerHead: 150000, budgetBasis: 'students' },
+        budget: { upsert: SAMPLE_ITEMS },
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      const snap = res.json();
+      assert.equal(snap.revision, 1);
+      assert.equal(snap.budget.costMinor, 18110000);
+      assert.equal(snap.budget.budgetMinor, 27000000);
+      assert.equal(snap.budget.remainingMinor, 8890000);
+      assert.equal(snap.budget.costPerStudentMinor, 100611);
+      assert.equal(snap.budget.complete, true);
+      assert.equal(snap.budget.unconfirmedCount, 7, '全部是估算，没有一项算已确认');
+      assert.equal(snap.budgetItems[0].priceSource, 'estimate');
+    } finally { await app.close(); }
+  });
+
+  test('未知单价是「未核算」，不计为 0；有未核算项时资源阶段不能确认', async () => {
+    const { app, call } = await fresh();
+    try {
+      const res = await call('PATCH', '', { expectedRevision: 0, budget: { upsert: [SAMPLE_ITEMS[0], { category: 'transport', name: '大巴', quantity: 5, unit: '辆', unitPrice: null }] } });
+      const snap = res.json();
+      assert.equal(snap.budget.unpricedCount, 1);
+      assert.equal(snap.budget.complete, false);
+      assert.equal(snap.budget.costMinor, 5760000);
+      const bus = snap.budgetItems.find((i) => i.name === '大巴');
+      assert.equal(snap.budget.subtotals[bus.itemId], null);
+      assert.ok(snap.quality.issues.some((i) => i.severity === 'blocker' && /未核算/.test(i.message)));
+      const confirm = await call('POST', '/stages/resources/confirm', { expectedRevision: 1 });
+      assert.equal(confirm.statusCode, 409);
+      assert.equal(confirm.json().error, 'stage_blocked');
+      const csv = await call('GET', '/budget.csv');
+      assert.equal(csv.statusCode, 200);
+      assert.match(csv.body, /大巴,交通用车,5,辆,未核算,未核算/);
+      assert.match(csv.body, /已核算成本合计（不含未核算项）/);
+    } finally { await app.close(); }
+  });
+
+  test('版本冲突：旧版本的写入被拒绝，不覆盖新编辑', async () => {
+    const { app, call } = await fresh();
+    try {
+      assert.equal((await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 20 } })).statusCode, 200);
+      const stale = await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 5 } });
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().error, 'revision_conflict');
+      assert.equal((await call('GET', '')).json().requirements.teachers.value, 20);
+      assert.equal((await call('PATCH', '', { requirements: { teachers: 5 } })).statusCode, 400, '不带版本号不能写');
+    } finally { await app.close(); }
+  });
+
+  test('没有实际变化不推进版本；幂等键重复提交只生效一次', async () => {
+    const { app, call } = await fresh();
+    try {
+      const body = { expectedRevision: 0, idempotencyKey: 'tool-call-0001', budget: { upsert: [SAMPLE_ITEMS[0]] } };
+      assert.equal((await call('PATCH', '', body)).json().revision, 1);
+      const again = await call('PATCH', '', body);
+      assert.equal(again.statusCode, 200, '重放不报冲突');
+      assert.equal(again.json().replayed, true);
+      assert.equal(again.json().budgetItems.length, 1, '没有写第二条');
+      const noop = await call('PATCH', '', { expectedRevision: 1, requirements: { school: '阳光实验小学' } });
+      assert.equal(noop.json().changed, false);
+      assert.equal(noop.json().revision, 1);
+    } finally { await app.close(); }
+  });
+
+  test('租户隔离：别的租户读写一律 404，和项目不存在无法区分', async () => {
+    const { app, call } = await fresh();
+    try {
+      await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 20 } });
+      for (const [method, path, payload] of [['GET', ''], ['GET', '/revision'], ['GET', '/budget.csv'], ['PATCH', '', { expectedRevision: 1, requirements: { teachers: 1 } }], ['POST', '/stages/requirements/confirm', { expectedRevision: 1 }], ['POST', '/artifacts', { expectedRevision: 1, type: 'proposal', title: 'x' }]]) {
+        const res = await call(method, path, payload, B);
+        assert.equal(res.statusCode, 404, `${method} ${path}`);
+        assert.equal(res.json().error, 'project_not_found');
+      }
+      assert.equal((await call('GET', '')).json().requirements.teachers.value, 20);
+    } finally { await app.close(); }
+  });
+
+  test('Agent 不能改掉已确认的值、不能自己确认；用户同意后才可覆盖', async () => {
+    const { app, call } = await fresh();
+    try {
+      // Agent 填空白字段：允许，但只能是待确认
+      const filled = await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: { value: 20, status: 'confirmed' }, departure: { value: '天津', source: 'document', sourceRef: '招标文件第 3 页' } } }, AGENT);
+      assert.equal(filled.statusCode, 200, filled.body);
+      assert.equal(filled.json().requirements.teachers.status, 'pending');
+      assert.equal(filled.json().requirements.teachers.source, 'agent');
+      assert.equal(filled.json().requirements.departure.source, 'document');
+      assert.equal(filled.json().requirements.departure.sourceRef, '招标文件第 3 页');
+      // 项目资料带入的学生人数是已确认的：Agent 改不动
+      const blocked = await call('PATCH', '', { expectedRevision: 1, requirements: { students: 200 } }, AGENT);
+      assert.equal(blocked.statusCode, 409);
+      assert.equal(blocked.json().error, 'confirmed_field');
+      const overridden = await call('PATCH', '', { expectedRevision: 1, overrideConfirmed: true, requirements: { students: 200 } }, AGENT);
+      assert.equal(overridden.statusCode, 200);
+      assert.equal(overridden.json().requirements.students.value, 200);
+      assert.equal(overridden.json().requirements.students.status, 'pending', '改过之后要用户重新确认');
+      // 用户确认
+      const confirmed = await call('PATCH', '', { expectedRevision: 2, requirements: { students: { status: 'confirmed' } } });
+      assert.equal(confirmed.json().requirements.students.status, 'confirmed');
+      // Agent 不能确认阶段、不能把档期/价格标成已核实
+      assert.equal((await call('POST', '/stages/requirements/confirm', { expectedRevision: 3 }, AGENT)).statusCode, 403);
+      const res1 = await call('PATCH', '', { expectedRevision: 3, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'confirmed' }] } }, AGENT);
+      assert.equal(res1.statusCode, 403);
+      const res2 = await call('PATCH', '', { expectedRevision: 3, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'contract' }] } }, AGENT);
+      assert.equal(res2.statusCode, 403);
+      const ok = await call('PATCH', '', { expectedRevision: 3, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'pending' }] }, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'quote', note: '供应商微信报价截图' }] } }, AGENT);
+      assert.equal(ok.statusCode, 200, ok.body);
+    } finally { await app.close(); }
+  });
+
+  test('输入校验：坏日期、坏时间、负数量、未知字段、危险链接都被拒绝', async () => {
+    const { app, call } = await fresh();
+    try {
+      const bad = async (body) => { const r = await call('PATCH', '', { expectedRevision: 0, ...body }); assert.equal(r.statusCode, 400, JSON.stringify(body)); };
+      await bad({ requirements: { startDate: '2027-02-30' } });
+      await bad({ requirements: { students: -1 } });
+      await bad({ requirements: { nope: 1 } });
+      await bad({ requirements: { budgetBasis: 'vip' } });
+      await bad({ itinerary: { upsert: [{ day: 1, startAt: '25:00', endAt: '26:00', title: 'x' }] } });
+      await bad({ itinerary: { upsert: [{ day: 0, startAt: '09:00', endAt: '10:00', title: 'x' }] } });
+      await bad({ budget: { upsert: [{ category: 'base', name: 'x', quantity: 0, unitPrice: 1 }] } });
+      await bad({ budget: { upsert: [{ category: 'base', name: 'x', quantity: 1, unitPrice: '1.999' }] } });
+      await bad({ budget: { upsert: [{ category: 'base', name: 'x', quantity: 1, unitPrice: 1, resourceId: 'rs_missing' }] } });
+      assert.equal((await call('GET', '')).json().revision, 0, '坏请求不落盘');
+      await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 20 } });
+      const xss = await call('POST', '/artifacts', { expectedRevision: 1, type: 'proposal', title: 'x', url: 'javascript:alert(1)' });
+      assert.equal(xss.statusCode, 400);
+    } finally { await app.close(); }
+  });
+});
+
+describe('变更传播与质量门', () => {
+  /** 建一份走到「方案 + 两本手册 + 预算表都已登记、前三个阶段已确认」的项目。 */
+  async function prepared() {
+    const ctx = await fresh();
+    const { call } = ctx;
+    let rev = 0;
+    const ok = async (method, path, body) => {
+      const res = await call(method, path, { expectedRevision: rev, ...body });
+      assert.equal(res.statusCode, 200, `${method} ${path}: ${res.body}`);
+      rev = res.json().revision;
+      return res.json();
+    };
+    await ok('PATCH', '', {
+      requirements: { teachers: 20, budgetPerHead: 150000, budgetBasis: 'students', contact: '王老师', schoolStage: 'primary' },
+      itinerary: { upsert: [
+        { day: 1, startAt: '09:00', endAt: '11:30', title: '科技馆探究课', kind: 'course', objective: '理解能量转换' },
+        { day: 2, startAt: '09:00', endAt: '11:00', title: '航天基地参访', kind: 'course', objective: '了解航天史' },
+        { day: 3, startAt: '09:00', endAt: '10:30', title: '成果汇报', kind: 'course', objective: '表达与复盘' },
+      ] },
+      resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'confirmed' }] },
+      budget: { upsert: SAMPLE_ITEMS },
+    });
+    for (const stage of ['requirements', 'curriculum', 'resources']) await ok('POST', `/stages/${stage}/confirm`, {});
+    const inputRevision = rev;
+    for (const [type, title] of [['proposal', '研学方案'], ['student_handbook', '学生手册'], ['teacher_handbook', '教师手册'], ['budget_sheet', '预算表']]) {
+      await ok('POST', '/artifacts', { type, title, url: '/plugins/dsh-study-manual/files/x.pdf', inputRevision });
+    }
+    return { ...ctx, ok, rev: () => rev };
+  }
+
+  test('确认只是版本推进，不会让刚登记的成果过期', async () => {
+    const { app, call } = await prepared();
+    try {
+      const snap = (await call('GET', '')).json();
+      assert.equal(snap.artifacts.length, 4);
+      assert.ok(snap.artifacts.every((a) => !a.stale), '登记期间只有确认动作，成果仍然有效');
+      assert.deepEqual(snap.stages.slice(0, 5).map((s) => s.status), ['done', 'done', 'done', 'awaiting_confirm', 'awaiting_confirm']);
+      assert.equal(snap.quality.hardPass, true);
+    } finally { await app.close(); }
+  });
+
+  test('学生人数 180 → 200：预算表、方案、教师手册过期；学生手册不受影响', async () => {
+    const { app, ok } = await prepared();
+    try {
+      const snap = await ok('PATCH', '', { requirements: { students: 200 } });
+      assert.deepEqual(snap.impact.changed.map((c) => c.key), ['headcount']);
+      const stale = Object.fromEntries(snap.artifacts.map((a) => [a.type, a.stale]));
+      assert.deepEqual(stale, { proposal: true, student_handbook: false, teacher_handbook: true, budget_sheet: true });
+      assert.deepEqual(snap.impact.staleStages.map((s) => s.stage), ['requirements', 'curriculum', 'resources']);
+      assert.equal(snap.budget.budgetMinor, 30000000, '项目预算按新人数重算');
+      assert.equal(snap.budget.costMinor, 18110000, '成本项数量不自动改，交给人核对');
+      assert.equal(snap.stages.find((s) => s.key === 'resources').status, 'stale');
+      assert.equal(snap.stages.find((s) => s.key === 'proposal').status, 'stale');
+      assert.equal(snap.quality.hardPass, false, '有过期成果时硬门槛不通过');
+      assert.ok(snap.events[0].summary.includes('因此过期'));
+    } finally { await app.close(); }
+  });
+
+  test('改交通偏好只影响资源计调与方案，不动课程和手册', async () => {
+    const { app, ok } = await prepared();
+    try {
+      const snap = await ok('PATCH', '', { requirements: { transportPref: '全程大巴' } });
+      assert.deepEqual(snap.impact.staleStages.map((s) => s.stage), ['requirements', 'resources']);
+      assert.deepEqual(snap.impact.staleArtifacts.map((a) => a.title), ['研学方案']);
+    } finally { await app.close(); }
+  });
+
+  test('过期的确认要重新确认；审核不跨版本继承', async () => {
+    const { app, ok, call, rev } = await prepared();
+    try {
+      let snap = (await call('GET', '')).json();
+      const proposal = snap.artifacts.find((a) => a.type === 'proposal');
+      snap = await ok('PATCH', `/artifacts/${proposal.artifactId}`, { reviewStatus: 'approved' });
+      assert.equal(snap.artifacts.find((a) => a.type === 'proposal').reviewStatus, 'approved');
+      snap = await ok('PATCH', '', { budget: { upsert: [{ category: 'other', name: '机动费', quantity: 1, unitPrice: 2000 }] } });
+      const after = snap.artifacts.find((a) => a.type === 'proposal');
+      assert.equal(after.stale, true);
+      assert.equal(after.reviewStatus, 'draft', '依据变了，之前的审核不再算数');
+      const reapprove = await call('PATCH', `/artifacts/${proposal.artifactId}`, { expectedRevision: rev(), reviewStatus: 'approved' });
+      assert.equal(reapprove.statusCode, 409);
+      snap = await ok('POST', '/stages/resources/confirm', {});
+      assert.equal(snap.stages.find((s) => s.key === 'resources').status, 'done');
+    } finally { await app.close(); }
+  });
+
+  test('生成期间依赖的数据被改过：登记时直接标为过期', async () => {
+    const { app, ok, rev } = await prepared();
+    try {
+      const before = rev();
+      await ok('PATCH', '', { itinerary: { upsert: [{ day: 3, startAt: '14:00', endAt: '15:00', title: '返程', kind: 'transfer' }] } });
+      const snap = await ok('POST', '/artifacts', { type: 'student_handbook', title: '学生手册（旧数据）', inputRevision: before });
+      assert.equal(snap.artifact.stale, true);
+      assert.match(snap.artifact.staleReason, /课程行程/);
+      assert.equal(snap.artifact.version, 2);
+      const budgetSheet = await ok('POST', '/artifacts', { type: 'budget_sheet', title: '预算表（旧版本号但预算没变）', inputRevision: before });
+      assert.equal(budgetSheet.artifact.stale, false, '行程改动和预算表无关');
+    } finally { await app.close(); }
+  });
+
+  test('时间冲突与超出天数是确定性阻断；正式交付要过硬门槛', async () => {
+    const { app, ok, call, rev } = await prepared();
+    try {
+      let snap = await ok('PATCH', '', { itinerary: { upsert: [
+        { day: 1, startAt: '11:00', endAt: '12:00', title: '午餐', kind: 'meal' },
+        { day: 5, startAt: '09:00', endAt: '10:00', title: '加课', kind: 'course', objective: 'x' },
+      ] } });
+      const messages = snap.quality.issues.filter((i) => i.severity === 'blocker').map((i) => i.message);
+      assert.ok(messages.some((m) => /时间重叠/.test(m)), messages.join('|'));
+      assert.ok(messages.some((m) => /活动只有 3 天/.test(m)));
+      const blocked = await call('POST', '/stages/delivery/confirm', { expectedRevision: rev() });
+      assert.equal(blocked.statusCode, 409);
+      const ids = snap.itinerary.filter((i) => ['午餐', '加课'].includes(i.title)).map((i) => i.itemId);
+      snap = await ok('PATCH', '', { itinerary: { remove: ids } });
+      // 行程改过 → 方案和两本手册过期，重新登记后才能交付
+      assert.equal(snap.quality.hardPass, false);
+      for (const a of snap.artifacts.filter((x) => x.stale)) await ok('POST', '/artifacts', { type: a.type, title: `${a.title}（新版）` });
+      for (const a of snap.artifacts.filter((x) => x.stale)) await ok('POST', `/artifacts/${a.artifactId}/delete`, {});
+      snap = await ok('POST', '/stages/delivery/confirm', {});
+      assert.equal(snap.stages.find((s) => s.key === 'delivery').status, 'done');
+    } finally { await app.close(); }
+  });
+
+  test('缺安全前提（带队教师、应急联系人、保险）时不能正式交付，但不拦前面的草案', async () => {
+    const { app, call } = await fresh();
+    try {
+      const res = await call('PATCH', '', { expectedRevision: 0, itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '10:00', title: '课', objective: 'o' }] }, budget: { upsert: SAMPLE_ITEMS.filter((i) => i.category !== 'insurance') } });
+      const snap = res.json();
+      const g3 = snap.quality.issues.filter((i) => i.gate === 'G3' && i.severity === 'blocker').map((i) => i.message).join('|');
+      assert.match(g3, /带队教师/);
+      assert.match(g3, /应急联络人/);
+      assert.match(g3, /保险/);
+      assert.equal(snap.quality.gates.G3.status, 'fail');
+      assert.equal((await call('POST', '/stages/requirements/confirm', { expectedRevision: 1 })).statusCode, 200, 'G3 不拦需求阶段的确认');
+    } finally { await app.close(); }
+  });
+});
+
+describe('存储', () => {
+  test('重启后数据还在；删除项目同时删除策划文档', async () => {
+    const { app, build, id, call, planningFile } = await fresh();
+    await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 20 } });
+    await call('PATCH', '', { expectedRevision: 1, requirements: { teachers: 21 } });
+    await app.close();
+    assert.equal(readFileSync(planningFile, 'utf8').trim().split('\n').length, 2);
+    const app2 = build();
+    try {
+      const snap = (await app2.inject({ method: 'GET', url: `/api/projects/${id}/planning`, headers: A })).json();
+      assert.equal(snap.revision, 2);
+      assert.equal(snap.requirements.teachers.value, 21);
+      assert.equal((await app2.inject({ method: 'DELETE', url: `/api/projects/${id}`, headers: A })).statusCode, 200);
+      assert.equal((await app2.inject({ method: 'GET', url: `/api/projects/${id}/planning`, headers: A })).statusCode, 404);
+    } finally { await app2.close(); }
+    const { JsonlPlanningStore: Store } = await import('../src/planning/store.ts');
+    assert.equal(await new Store(planningFile).get(id), null);
+  });
+});

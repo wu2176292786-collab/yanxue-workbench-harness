@@ -22,6 +22,9 @@ export const TOOL_META: Record<string, ToolMeta> = {
   study_list_projects: { label: '项目查询', verb: '查找已有研学项目', icon: 'folder', hue: BLUE, stage: 'parse' },
   study_get_project: { label: '项目读取', verb: '读取项目事实与物料清单', icon: 'folder', hue: BLUE, stage: 'parse' },
   study_create_project: { label: '项目记录', verb: '记录项目事实与物料清单', icon: 'clipboard', hue: ORANGE, stage: 'parse' },
+  study_planning_get: { label: '策划读取', verb: '读取策划工作台的数据与版本', icon: 'clipboard', hue: BLUE, stage: 'parse' },
+  study_planning_update: { label: '策划修改', verb: '修改需求、行程、资源或预算', icon: 'clipboard', hue: ORANGE, stage: 'plan' },
+  study_planning_record_artifact: { label: '成果登记', verb: '把成果登记到策划工作台', icon: 'clipboard', hue: TEAL, stage: 'plan' },
   study_confirm_plan: { label: '方案整理与确认', verb: '整理方案事实并生成物料清单', icon: 'clipboard', hue: ORANGE, stage: 'parse' },
   study_list_templates: { label: '模板检索', verb: '查找合适的设计模板', icon: 'layout', hue: TEAL, stage: 'plan' },
   study_fill_template: { label: '提示词配方', verb: '用模板展开生图提示词', icon: 'wand', hue: TEAL, stage: 'plan' },
@@ -42,7 +45,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
 /** Miniature object per tool for the tool-invocation cards. */
 export const TOOL_FIGURE: Record<string, string> = {
   skill: '📖', study_list_materials: '🗂️', study_list_projects: '🗄️', study_get_project: '📂',
-  study_create_project: '📁', study_confirm_plan: '📋', study_list_templates: '🔍', study_fill_template: '🧪',
+  study_create_project: '📁', study_planning_get: '📋', study_planning_update: '✏️', study_planning_record_artifact: '🗃️', study_confirm_plan: '📋', study_list_templates: '🔍', study_fill_template: '🧪',
   study_list_assets: '🏞️', find_inspiration: '💡', generate_image: '🖨️', generate_images: '🖨️',
   edit_image: '🖌️', decompose_image_layers: '🧩', study_generate_designs: '🖨️', study_task_status: '📈',
   study_generate_manual: '📒', view_canvas: '🖼️', canvas_state: '📐', study_request_review: '🛡️',

@@ -7,7 +7,8 @@
     "dsh-study-execution-canvas": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-execution-canvas",
     "dsh-study-manual": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-manual",
     "dsh-study-material-design": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-material-design",
-    "dsh-study-radar": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-radar"
+    "dsh-study-radar": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-radar",
+    "dsh-study-planning": "link:/Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/plugins/study-planning"
   },
   "dsh": {
     "profile": {
@@ -19,7 +20,8 @@
         "dsh-study-manual",
         "dsh-image-gen",
         "dsh-study-execution-canvas",
-        "dsh-study-radar"
+        "dsh-study-radar",
+        "dsh-study-planning"
       ]
     }
   }
