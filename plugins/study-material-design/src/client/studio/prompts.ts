@@ -3,9 +3,10 @@
  *
  * 提示词由程序确定性拼装（第 4.2 节的通用结构 + 第 3 节的物料专属指令），不调用模型改写：
  * - 没填的可选字段整句不出现，不留占位符；
- * - 文字分三类（第 4.1 节）：art 由模型画成艺术字；text 要求模型逐字照写；
- *   reserve 是精确信息（姓名、编号、联系方式、二维码、印章等），只让模型留出位置，不让它画——
- *   模型画出来的二维码、印章、电话都是假的；
+ * - 规则只有一条：用户填了什么，提示词里就写什么，图里就画什么（art 画成艺术字，text 逐字照写）。
+ *   strategy 为 reserve 的字段只剩设计参数（队色、轮廓、图形主题），它们影响画面但不是文字；
+ * - 没有对应填写项的东西（二维码、印章、Logo、每人不同的姓名和编号）只让模型留出位置——
+ *   模型画出来的二维码、印章都是假的；
  * - 禁止模型自行编造学校、日期、联系方式和报名信息。
  */
 import { MATERIAL_BY_ID, ratioLabel, type MaterialSize, type MaterialSpec } from './materials.ts'
@@ -30,7 +31,7 @@ export const MODE_LABEL: Record<DesignMode, string> = {
 }
 export const MODE_NOTE: Record<DesignMode, string> = {
   ai_creative: '整张由 AI 生成，标题直接画成艺术字。',
-  ai_precise: 'AI 生成艺术标题和主视觉；日期、联系方式、二维码等精确信息只预留位置，需要后续排版叠加。',
+  ai_precise: 'AI 生成艺术标题和主视觉，你填写的内容都会画进图里；二维码、Logo 这类只预留位置。',
   batch_template: '这次生成的是一张母版：姓名、编号等每人不同的内容只预留位置，不会画进图里。',
 }
 
@@ -86,8 +87,8 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     mode: 'ai_precise',
     fields: [title('活动主题'), { key: 'brand', label: '品牌 / 机构', strategy: 'text', max: 24, from: 'school' },
       { key: 'highlights', label: '课程亮点', strategy: 'text', max: 80, multiline: true, placeholder: '每行一条，建议不超过 3 条' },
-      { key: 'date', label: '时间', strategy: 'reserve', max: 24, from: 'date' }, { key: 'place', label: '地点', strategy: 'reserve', max: 30, from: 'location' }],
-    directive: '设计用于研学招生或现场导视的竖长易拉宝，主题「{{title}}」，上方品牌与艺术标题、中部主题插画及课程亮点、下方保留精确报名信息区域。输出 {{比例}} 的平面画面，极长画幅按比例重新构图，不机械拉伸。',
+      { key: 'date', label: '时间', strategy: 'text', max: 24, from: 'date' }, { key: 'place', label: '地点', strategy: 'text', max: 30, from: 'location' }],
+    directive: '设计用于研学招生或现场导视的竖长易拉宝，主题「{{title}}」，上方品牌与艺术标题、中部主题插画及课程亮点、下方是活动信息和报名区域。输出 {{比例}} 的平面画面，极长画幅按比例重新构图，不机械拉伸。',
     craft: '重要文字不进入顶部夹持区和底部卷轴隐藏区；不出现支架、底座、透视或场景样机。',
     reserved: ['联系人与报名方式', '真实报名二维码'],
   },
@@ -110,16 +111,16 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
   certificate: {
     mode: 'batch_template',
     fields: [{ key: 'title', label: '证书标题', required: true, strategy: 'art', max: 16, placeholder: '例如 研学结业证书' },
-      { key: 'issuer', label: '发证机构', strategy: 'reserve', max: 30, from: 'school' }],
-    directive: '设计正式典雅的「{{title}}」横版研学证书母版，使用具有仪式感的中文艺术标题、精致边饰及统一品牌配色；中央预留获证人姓名和证书正文，下部预留颁发机构、日期及真实签章位置。整体正式、克制，有教育机构的公信力。',
+      { key: 'issuer', label: '发证机构', strategy: 'text', max: 30, from: 'school' }],
+    directive: '设计正式典雅的「{{title}}」横版研学证书母版，使用具有仪式感的中文艺术标题、精致边饰及统一品牌配色；中央预留获证人姓名和证书正文，下部是落款区，预留日期及真实签章位置。整体正式、克制，有教育机构的公信力。',
     craft: '不出现相框和桌面样机。',
     reserved: ['获证人姓名', '结业正文', '日期', '证书编号', '真实签章（不要画印章）'],
   },
   award: {
     mode: 'batch_template',
     fields: [{ key: 'title', label: '奖项名称', required: true, strategy: 'art', max: 16, placeholder: '例如 最佳探索小队' },
-      { key: 'issuer', label: '颁发机构', strategy: 'reserve', max: 30, from: 'school' }],
-    directive: '设计「{{title}}」结营奖状，以有庆祝感和荣誉感的中文艺术字、克制的徽章与边饰营造表彰氛围。主奖项名称有足够的视觉权重；预留获奖人姓名、授奖理由、机构和日期的准确排版区。',
+      { key: 'issuer', label: '颁发机构', strategy: 'text', max: 30, from: 'school' }],
+    directive: '设计「{{title}}」结营奖状，以有庆祝感和荣誉感的中文艺术字、克制的徽章与边饰营造表彰氛围。主奖项名称有足够的视觉权重；预留获奖人姓名、授奖理由和日期的准确排版区，下部是落款区。',
     craft: '完整平面设计，不出现奖框或实物场景。',
     reserved: ['获奖人 / 队伍', '授奖理由', '日期', '真实签章（不要画印章）'],
   },
@@ -156,7 +157,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     mode: 'ai_precise',
     fields: [title(), { key: 'subtitle', label: '活动副标题', strategy: 'text', max: 30 },
       { key: 'highlights', label: '课程亮点', strategy: 'text', max: 80, multiline: true, placeholder: '每行一条，建议不超过 3 条' },
-      { key: 'date', label: '时间', strategy: 'reserve', max: 24, from: 'date' }, { key: 'place', label: '地点', strategy: 'reserve', max: 30, from: 'location' },
+      { key: 'date', label: '时间', strategy: 'text', max: 24, from: 'date' }, { key: 'place', label: '地点', strategy: 'text', max: 30, from: 'location' },
       { key: 'audience', label: '招生对象', strategy: 'text', max: 20, from: 'audience' }],
     directive: '生成具有专业广告设计水准的研学招生海报，主题「{{title}}」，以富有个性的中文艺术字与主题插画构成主视觉。上部品牌与主题，中部主视觉及课程卖点，下部是活动信息和报名入口区域；信息层级清晰，避免满版小字。按 {{比例}} 构图。',
     craft: '底色延伸到画面边缘（出血区）；不呈现实物样机。',

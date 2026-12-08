@@ -42,12 +42,19 @@ test('提示词：没填的可选字段不出现，不留占位符，不让模�
   assert.match(full, /学校 \/ 机构名称「演示实验小学」；日期「2027年4月15日」/)
 })
 
-test('精确信息只预留位置：海报的时间地点、证书的姓名和印章不让模型画', () => {
+test('填了什么就画什么：海报的时间地点、证书的发证机构进提示词；二维码、印章、姓名仍然只留位置', () => {
   const poster = buildPrompt({ materialId: 'poster', size: MATERIALS.find(m => m.id === 'poster')!.sizes[0]!, values: { title: '春日研学营', date: '4月15日', place: '演示基地' }, styleId: 'vivid' })
-  assert.match(poster, /精确信息预留区：[^\n]*时间、地点、报名方式、真实报名二维码/)
-  assert.ok(!poster.includes('4月15日'), '时间不进提示词，避免模型把它画错')
-  const cert = buildPrompt({ materialId: 'certificate', size: MATERIALS.find(m => m.id === 'certificate')!.sizes[0]!, values: { title: '研学结业证书' }, styleId: 'chinese' })
-  assert.match(cert, /获证人姓名、结业正文、日期、证书编号、真实签章（不要画印章）/)
+  assert.match(poster, /逐字照写[^\n]*时间「4月15日」；地点「演示基地」/)
+  assert.match(poster, /精确信息预留区：[^\n]*不要自己填写：报名方式、真实报名二维码、真实 Logo。/)
+  const cert = buildPrompt({ materialId: 'certificate', size: MATERIALS.find(m => m.id === 'certificate')!.sizes[0]!, values: { title: '研学结业证书', issuer: '演示实验小学' }, styleId: 'chinese' })
+  assert.match(cert, /逐字照写[^\n]*发证机构「演示实验小学」/)
+  assert.match(cert, /不要自己填写：获证人姓名、结业正文、日期、证书编号、真实签章（不要画印章）。/)
+  assert.ok(!/预留颁发机构/.test(cert), '构图说明不再要求给机构留位置')
+  // 没填的不出现：不填时间地点，提示词里就没有这两项
+  const bare = buildPrompt({ materialId: 'poster', size: MATERIALS.find(m => m.id === 'poster')!.sizes[0]!, values: { title: '春日研学营' }, styleId: 'vivid' })
+  assert.ok(!bare.includes('时间「') && !bare.includes('地点「'))
+  // 现在只留位置的，全是没有填写项的东西；带填写项的要么画、要么是设计参数
+  for (const m of MATERIALS) assert.deepEqual(fieldRoles(m.id).reserved, MATERIAL_PROMPTS[m.id]!.reserved ?? [], m.id)
 })
 
 test('专属指令里用到的字段没填时，整句去掉', () => {
@@ -91,7 +98,8 @@ test('填写项的去向：手册的年级和学校画进图里，只有 Logo �
   assert.match(prompt, /逐字照写[^\n]*研学主题「探秘湿地」；年龄段 \/ 年级「五年级」；学校 \/ 机构名称「演示实验小学」/)
   assert.match(prompt, /精确信息预留区：[^\n]*不要自己填写：真实 Logo。/)
   // 海报：招生对象画进图里；时间、地点仍然只留位置
-  assert.deepEqual(fieldRoles('poster').reserved, ['时间', '地点', '报名方式', '真实报名二维码', '真实 Logo'])
+  assert.deepEqual(fieldRoles('poster').reserved, ['报名方式', '真实报名二维码', '真实 Logo'])
+  assert.deepEqual(fieldRoles('poster').drawn, ['活动主标题', '活动副标题', '课程亮点', '时间', '地点', '招生对象'])
   assert.ok(fieldRoles('poster').drawn.includes('招生对象'))
   // 队色这类设计参数两边都不列
   const flag = fieldRoles('flag')
