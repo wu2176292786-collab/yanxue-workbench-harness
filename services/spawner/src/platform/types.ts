@@ -33,6 +33,14 @@ export interface CatalogPlugin {
   url: string;
 }
 
+export interface CatalogBuiltinPlugin {
+  name: string;
+  version: string;
+  enabled: boolean;
+  status: "active" | "disabled" | "replaced";
+  replacedBy?: string;
+}
+
 export interface PlatformCatalog {
   revision: number;
   updatedAt: string;
@@ -40,6 +48,10 @@ export interface PlatformCatalog {
   /** image-gen 插件的默认编辑模型（沿用既有 profile 约定）。 */
   imageEditModel: string;
   plugins: CatalogPlugin[];
+  /** 镜像内置插件的平台级状态；只发元数据，不发源码。 */
+  builtinPlugins: CatalogBuiltinPlugin[];
+  /** 实例启动时必须从 profile 摘除的内置 bundle 名。 */
+  disabledPlugins: string[];
 }
 
 export interface PlatformModelRow {
@@ -68,8 +80,17 @@ export interface PlatformPluginRow {
   version: string;
   tarball_file: string;
   enabled: boolean;
+  /** 非空表示这个上传包用于替换同名/指定的镜像内置插件。 */
+  replaces_builtin: string | null;
   created_by: string | null;
   created_at: Date;
+}
+
+export interface PlatformBuiltinPluginOverrideRow {
+  package_name: string;
+  enabled: boolean;
+  updated_by: string | null;
+  updated_at: Date;
 }
 
 export interface AddModelInput {
@@ -92,4 +113,6 @@ export interface AddPluginInput {
   version: string;
   tarball: Buffer;
   originalFilename: string;
+  /** 指定后，这个上传包作为某个镜像内置插件的替代版本发布。 */
+  replacesBuiltin?: string | null;
 }

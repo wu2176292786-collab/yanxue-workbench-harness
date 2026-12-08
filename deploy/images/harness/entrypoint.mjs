@@ -23,6 +23,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmS
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { composeProfilePatch, extractUserLayer } from './user-layer.mjs'
+import { applyBuiltinPluginControls } from './plugin-controls.mjs'
 
 const DSH_HOME = process.env.DSH_HOME || '/data/dsh-home'
 const DATA_DIR = '/data'
@@ -319,6 +320,18 @@ function safeTarEntries(archive) {
   return entries
 }
 
+function applyBuiltinControls(catalog) {
+  const profilePackagePath = join(PROFILE_LINK, 'package.json')
+  const profilePackage = JSON.parse(readFileSync(profilePackagePath, 'utf8'))
+  const removed = applyBuiltinPluginControls(profilePackage, catalog)
+  if (removed.length === 0) return
+  for (const name of removed) {
+    rmSync(join(PROFILE_LINK, 'node_modules', name), { recursive: true, force: true })
+  }
+  writeFileSync(profilePackagePath, `${JSON.stringify(profilePackage, null, 2)}\n`, { mode: 0o600 })
+  platformLog(`内置插件已按平台目录摘除：${removed.join(', ')}`)
+}
+
 async function installPlugins(catalog) {
   const wanted = Array.isArray(catalog.plugins) ? catalog.plugins : []
   rmSync(PLATFORM_PLUGIN_DIR, { recursive: true, force: true })
@@ -406,6 +419,7 @@ async function applyPlatformConfig() {
       dsh: { bundle: { patch: './cordis.patch.yml' } },
     }, null, 2)}\n`, { mode: 0o600 })
 
+    applyBuiltinControls(catalog)
     const plugins = await installPlugins(catalog)
 
     // 追加为最后一个 bundle：优先级高于内置 bundle（覆盖 image-gen / llm-pi-ai

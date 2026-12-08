@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const { boundaryFrom, parseMultipart } = await import("../src/platform/multipart.ts");
-const { inspectPluginTarball } = await import("../src/platform/plugin-package.ts");
+const { inspectPluginTarball, inspectPluginTarballDetails } = await import("../src/platform/plugin-package.ts");
 
 function multipartBody(boundary, parts) {
   const chunks = [];
@@ -62,6 +62,32 @@ describe("plugin package", () => {
       const info = inspectPluginTarball(readFileSync(tarballPath));
       assert.equal(info.packageName, "dsh-test-plugin");
       assert.equal(info.version, "0.0.1");
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+
+  test("details expose the file tree and text file contents for admin review", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "yx-plugin-test-"));
+    try {
+      const pkgDir = join(workdir, "package");
+      mkdirSync(join(pkgDir, "src"), { recursive: true });
+      writeFileSync(join(pkgDir, "package.json"), JSON.stringify({
+        name: "dsh-review-plugin",
+        version: "2.0.0",
+        dsh: { bundle: { patch: "./cordis.patch.yml" } },
+      }));
+      writeFileSync(join(pkgDir, "cordis.patch.yml"), "- insert:\n    - id: demo\n");
+      writeFileSync(join(pkgDir, "src", "index.ts"), "export const answer = 42\n");
+      writeFileSync(join(pkgDir, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const tarballPath = join(workdir, "pkg.tgz");
+      execFileSync("tar", ["-czf", tarballPath, "-C", workdir, "package"]);
+      const details = inspectPluginTarballDetails(readFileSync(tarballPath));
+      assert.equal(details.packageName, "dsh-review-plugin");
+      assert.equal(details.files.find((file) => file.path === "src/index.ts")?.content, "export const answer = 42\n");
+      assert.equal(details.files.find((file) => file.path === "logo.png")?.kind, "binary");
+      assert.equal(details.files.find((file) => file.path === "logo.png")?.content, undefined);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }

@@ -24,13 +24,17 @@ import type {
   AddModelInput,
   AddPluginInput,
   BuiltinModelMeta,
+  CatalogBuiltinPlugin,
   CatalogModel,
   CatalogPlugin,
+  PlatformBuiltinPluginOverrideRow,
   PlatformCatalog,
   PlatformModelKind,
   PlatformModelRow,
   PlatformPluginRow,
 } from "./types.ts";
+import { builtinPluginFile as inventoryFile, loadBuiltinPluginInventory, type BuiltinPluginFile, type BuiltinPluginInventoryEntry } from "./builtin-inventory.ts";
+import { computeBuiltinPluginStates, type BuiltinPluginState } from "./builtin-state.ts";
 
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const PACKAGE_NAME = /^[A-Za-z0-9@][A-Za-z0-9._:@/-]{0,127}$/;
@@ -62,6 +66,8 @@ export interface PlatformServiceDeps {
   logger?: (line: string) => void;
   /** 发布后刷新在线实例；由 index.ts 注入 InstanceManager。 */
   refreshInstances?: () => Promise<{ total: number; refreshed: number; failed: number }>;
+  /** 测试可注入裁剪后的清单；生产缺省读取随镜像打包的 JSON。 */
+  builtinInventory?: BuiltinPluginInventoryEntry[];
 }
 
 function slugify(value: string): string {
@@ -79,9 +85,16 @@ function writeFileAtomic(path: string, data: string | Buffer, mode: number): voi
   }
 }
 
+export interface PluginCenterView {
+  builtin: BuiltinPluginState[];
+  uploaded: PlatformPluginRow[];
+}
+
 export class PlatformService {
   private readonly deps: PlatformServiceDeps;
   private readonly pool: Pool;
+  /** 单 Spawner 部署下的发布串行队列：滚动重建在线实例很慢，不能两轮发布互相穿插。 */
+  private publishQueue: Promise<void> = Promise.resolve();
   private readonly gateway: GatewayAdminClient;
 
   constructor(deps: PlatformServiceDeps) {
@@ -126,9 +139,10 @@ export class PlatformService {
 
   /** 把 DB 状态写成实例可拉取的 catalog.json（不含密钥）。 */
   async materialize(): Promise<PlatformCatalog> {
-    const [models, plugins, revision] = await Promise.all([
+    const [models, plugins, overrides, revision] = await Promise.all([
       this.listModels(true),
       this.listPlugins(true),
+      this.listBuiltinOverrides(),
       this.currentRevision(),
     ]);
     const catalogModels: CatalogModel[] = [];
@@ -176,16 +190,34 @@ export class PlatformService {
         url: `${this.deps.internalBaseUrl.replace(/\/+$/, "")}/internal/plugins/${encodeURIComponent(plugin.id)}.tgz`,
       }));
 
+    const builtinStates = computeBuiltinPluginStates({
+      inventory: this.builtinInventory(),
+      uploaded: plugins,
+      overrides,
+    });
+    const builtinPlugins: CatalogBuiltinPlugin[] = builtinStates.map((state) => ({
+      name: state.packageName,
+      version: state.version,
+      enabled: !state.disabledInInstances,
+      status: state.status,
+      ...(state.replacedBy ? { replacedBy: state.replacedBy } : {}),
+    }));
+    const disabledPlugins = builtinStates
+      .filter((state) => state.disabledInInstances)
+      .map((state) => state.packageName);
+
     const catalog: PlatformCatalog = {
       revision,
       updatedAt: new Date().toISOString(),
       models: catalogModels,
       imageEditModel: this.deps.imageEditModel,
       plugins: catalogPlugins,
+      builtinPlugins,
+      disabledPlugins,
     };
     writeFileAtomic(this.catalogPath(), `${JSON.stringify(catalog, null, 2)}\n`, 0o644);
     this.deps.logger?.(
-      `[platform] catalog r${revision}: ${catalogModels.length} 模型 / ${catalogPlugins.length} 插件`,
+      `[platform] catalog r${revision}: ${catalogModels.length} 模型 / ${catalogPlugins.length} 分发插件 / ${disabledPlugins.length} 内置停用`,
     );
     return catalog;
   }
@@ -341,6 +373,57 @@ export class PlatformService {
 
   // ── 插件 ────────────────────────────────────────────────────────
 
+  private builtinInventory(): BuiltinPluginInventoryEntry[] {
+    return this.deps.builtinInventory ?? loadBuiltinPluginInventory().plugins;
+  }
+
+  async listBuiltinOverrides(): Promise<PlatformBuiltinPluginOverrideRow[]> {
+    const { rows } = await this.pool.query<PlatformBuiltinPluginOverrideRow>(
+      `SELECT * FROM platform_builtin_plugin_overrides ORDER BY package_name ASC`,
+    );
+    return rows;
+  }
+
+  /** 管理台「已安装插件」统一视图：镜像内置 + 后台上传。 */
+  async listPluginCenter(): Promise<PluginCenterView> {
+    const [uploaded, overrides] = await Promise.all([
+      this.listPlugins(true),
+      this.listBuiltinOverrides(),
+    ]);
+    return {
+      builtin: computeBuiltinPluginStates({ inventory: this.builtinInventory(), uploaded, overrides }),
+      uploaded,
+    };
+  }
+
+  builtinPlugin(packageName: string): BuiltinPluginInventoryEntry | null {
+    return this.builtinInventory().find((plugin) => plugin.packageName === packageName) ?? null;
+  }
+
+  builtinFile(packageName: string, path: string): BuiltinPluginFile | null {
+    const plugin = this.builtinPlugin(packageName);
+    return plugin ? inventoryFile(plugin, path) : null;
+  }
+
+  private async writeBuiltinOverride(packageName: string, enabled: boolean, actorId: string): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO platform_builtin_plugin_overrides (package_name, enabled, updated_by, updated_at)
+       VALUES ($1,$2,$3,now())
+       ON CONFLICT (package_name) DO UPDATE
+         SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [packageName, enabled, actorId],
+    );
+  }
+
+  /** 内置插件不做运行时删文件；「删除」的平台语义是下一次发布起从所有实例 profile 摘除。 */
+  async setBuiltinPluginEnabled(packageName: string, enabled: boolean, actorId: string): Promise<void> {
+    if (!this.builtinPlugin(packageName)) {
+      throw new AppError("not_found", { message: "没有找到这个镜像内置插件。" });
+    }
+    await this.writeBuiltinOverride(packageName, enabled, actorId);
+    await this.publish();
+  }
+
   async listPlugins(includeDisabled = true): Promise<PlatformPluginRow[]> {
     const { rows } = await this.pool.query<PlatformPluginRow>(
       `SELECT * FROM platform_plugins ${includeDisabled ? "" : "WHERE enabled"} ORDER BY created_at ASC`,
@@ -358,20 +441,55 @@ export class PlatformService {
     if (input.tarball.length > 20 * 1024 * 1024) {
       throw new AppError("payload_too_large", { message: "插件包不能超过 20 MB。" });
     }
-    const existing = await this.pool.query(`SELECT 1 FROM platform_plugins WHERE package_name = $1`, [
-      input.packageName,
-    ]);
-    if (existing.rowCount) {
-      throw new AppError("invalid_request", { message: "这个插件已经上传过了，请先删除旧版本。" });
+
+    const replacesBuiltin = input.replacesBuiltin?.trim() || null;
+    if (replacesBuiltin && !this.builtinPlugin(replacesBuiltin)) {
+      throw new AppError("invalid_request", { message: "要替换的镜像内置插件不存在。" });
     }
+    if (replacesBuiltin) {
+      const conflict = await this.pool.query(
+        `SELECT package_name FROM platform_plugins WHERE replaces_builtin = $1 AND package_name <> $2`,
+        [replacesBuiltin, input.packageName],
+      );
+      if (conflict.rowCount) {
+        throw new AppError("invalid_request", {
+          message: `这个内置插件已经由 ${String(conflict.rows[0]?.package_name ?? "另一个上传包")} 替换；请先删除旧替代包。`,
+        });
+      }
+    }
+
+    const existing = await this.pool.query<PlatformPluginRow>(
+      `SELECT * FROM platform_plugins WHERE package_name = $1`,
+      [input.packageName],
+    );
+    const existingRow = existing.rows[0];
+    if (existingRow) {
+      if (!replacesBuiltin || existingRow.replaces_builtin !== replacesBuiltin) {
+        throw new AppError("invalid_request", { message: "这个插件已经上传过了，请先删除旧版本。" });
+      }
+      // 同一个替代包再次上传 = 替换升级。保留原行 id，实例下载 URL 不变；
+      // 内容文件先原子覆盖，再更新版本并重新发布。
+      writeFileAtomic(join(this.pluginsDir(), existingRow.tarball_file), input.tarball, 0o400);
+      const { rows } = await this.pool.query<PlatformPluginRow>(
+        `UPDATE platform_plugins
+            SET version = $2, enabled = true, replaces_builtin = $3
+          WHERE id = $1 RETURNING *`,
+        [existingRow.id, input.version, replacesBuiltin],
+      );
+      await this.writeBuiltinOverride(replacesBuiltin, true, actorId);
+      await this.publish();
+      return rows[0]!;
+    }
+
     const id = `pp_${randomBytes(8).toString("hex")}`;
     const tarballFile = `${id}.tgz`;
     writeFileAtomic(join(this.pluginsDir(), tarballFile), input.tarball, 0o400);
     const { rows } = await this.pool.query<PlatformPluginRow>(
-      `INSERT INTO platform_plugins (id, package_name, version, tarball_file, created_by)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [id, input.packageName, input.version, tarballFile, actorId],
+      `INSERT INTO platform_plugins (id, package_name, version, tarball_file, replaces_builtin, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [id, input.packageName, input.version, tarballFile, replacesBuiltin, actorId],
     );
+    if (replacesBuiltin) await this.writeBuiltinOverride(replacesBuiltin, true, actorId);
     await this.publish();
     return rows[0]!;
   }
@@ -420,6 +538,20 @@ export class PlatformService {
    * 发布成功。
    */
   async publish(): Promise<{ revision: number; keysUpdated: number; instances: { total: number; refreshed: number; failed: number } | null }> {
+    const previous = this.publishQueue;
+    let release!: () => void;
+    this.publishQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await this.publishNow();
+    } finally {
+      release();
+    }
+  }
+
+  private async publishNow(): Promise<{ revision: number; keysUpdated: number; instances: { total: number; refreshed: number; failed: number } | null }> {
     const revision = await this.bumpRevision();
     const catalog = await this.materialize();
     const models = [...new Set(catalog.models.map((model) => model.id))];

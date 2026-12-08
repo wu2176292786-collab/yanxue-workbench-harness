@@ -23,7 +23,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Pool } from "pg";
 import type { SpawnerConfig } from "../config.ts";
@@ -37,7 +37,7 @@ import type { InstanceProxy } from "../proxy/instance-proxy.ts";
 import type { AdminService } from "../admin/service.ts";
 import type { PlatformService } from "../platform/service.ts";
 import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
-import { inspectPluginTarball } from "../platform/plugin-package.ts";
+import { inspectPluginTarball, inspectPluginTarballDetails } from "../platform/plugin-package.ts";
 import type { CreditsService, PricingUpdateInput } from "../credits/service.ts";
 import { BudgetError, type CreditBudgetService } from "../credits/budget.ts";
 import {
@@ -49,7 +49,9 @@ import {
   renderAdminInvitesPage,
   renderAdminModelsPage,
   renderAdminPage,
+  renderAdminBuiltinPluginPage,
   renderAdminPluginsPage,
+  renderAdminUploadedPluginPage,
   renderAdminUsagePage,
   renderDeleteConfirmPage,
   renderAdminRadarPage,
@@ -164,6 +166,25 @@ export function createApp(deps: AppDeps): SpawnerApp {
     applySecurityHeaders(headers, config);
     res.writeHead(status, headers);
     res.end(body);
+  }
+
+  function sendText(res: ServerResponse, status: number, text: string): void {
+    const headers: Record<string, string> = {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+      "content-length": String(Buffer.byteLength(text)),
+    };
+    applySecurityHeaders(headers, config);
+    res.writeHead(status, headers);
+    res.end(text);
+  }
+
+  function decodePathPart(value: string): string {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
   }
 
   function redirect(res: ServerResponse, location: string, extraHeaders: Record<string, string> = {}): void {
@@ -905,9 +926,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (path === "/admin/plugins" && method === "GET") {
       await adminUser(req);
       const service = requirePlatform();
-      const plugins = await service.listPlugins(true);
+      const center = await service.listPluginCenter();
       sendAdminHtml(res, 200, renderAdminPluginsPage({
-        plugins,
+        center,
         flash: adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error")),
       }));
       return true;
@@ -928,17 +949,162 @@ export function createApp(deps: AppDeps): SpawnerApp {
         const file = form.files.find((part) => part.name === "package");
         if (!file) throw new AppError("invalid_request", { message: "请选择插件包。" });
         const info = inspectPluginTarball(file.data);
+        const replacesBuiltin = (form.fields.get("replacesBuiltin") ?? "").trim() || null;
         await service.addPlugin({
           packageName: info.packageName,
           version: info.version,
           tarball: file.data,
           originalFilename: file.filename ?? "package.tgz",
+          replacesBuiltin,
         }, user.userId);
-        redirect(res, "/admin/plugins?ok=plugin_added");
+        await writeAudit(pool, {
+          actorUserId: user.userId,
+          actorIp: requestContext(req, config).ip,
+          action: replacesBuiltin ? "plugin.builtin_replaced" : "plugin.uploaded",
+          targetType: replacesBuiltin ? "builtin_plugin" : "plugin",
+          targetId: replacesBuiltin || info.packageName,
+          metadata: { packageName: info.packageName, version: info.version },
+        });
+        redirect(res, replacesBuiltin ? "/admin/plugins?ok=plugin_builtin_replaced" : "/admin/plugins?ok=plugin_added");
       } catch (error) {
         const code = isAppError(error) && error.code !== "invalid_request"
           ? error.code
           : "plugin_invalid";
+        redirect(res, `/admin/plugins?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    // ── 插件内容审查与镜像内置插件控制（2026-12-08）──────────────
+    const builtinFileMatch = /^\/admin\/plugins\/builtin\/([^/]+)\/file$/.exec(path);
+    if (builtinFileMatch && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const packageName = decodePathPart(builtinFileMatch[1]!);
+      const file = service.builtinFile(packageName, url.searchParams.get("path") ?? "");
+      if (!file || file.kind !== "text" || file.content === undefined) {
+        sendJson(res, 404, errorBody(new AppError("not_found")));
+        return true;
+      }
+      sendText(res, 200, file.content);
+      return true;
+    }
+
+    const uploadedFileMatch = /^\/admin\/plugins\/uploaded\/(pp_[0-9a-f]{16})\/file$/.exec(path);
+    if (uploadedFileMatch && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const row = await service.findPlugin(uploadedFileMatch[1]!);
+      const tarball = row ? service.pluginTarballPath(row.tarball_file) : null;
+      if (!row || !tarball) {
+        sendJson(res, 404, errorBody(new AppError("not_found")));
+        return true;
+      }
+      const details = inspectPluginTarballDetails(readFileSync(tarball));
+      const file = details.files.find((item) => item.path === (url.searchParams.get("path") ?? ""));
+      if (!file || file.kind !== "text" || file.content === undefined) {
+        sendJson(res, 404, errorBody(new AppError("not_found")));
+        return true;
+      }
+      sendText(res, 200, file.content);
+      return true;
+    }
+
+    const builtinDetailMatch = /^\/admin\/plugins\/builtin\/([^/]+)$/.exec(path);
+    if (builtinDetailMatch && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const packageName = decodePathPart(builtinDetailMatch[1]!);
+      const center = await service.listPluginCenter();
+      const state = center.builtin.find((item) => item.packageName === packageName);
+      if (!state) throw new AppError("not_found", { message: "没有找到这个镜像内置插件。" });
+      const replacement = state.replacedBy
+        ? center.uploaded.find((row) => row.package_name === state.replacedBy) ?? null
+        : null;
+      sendAdminHtml(res, 200, renderAdminBuiltinPluginPage({
+        state,
+        replacement,
+        flash: adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error")),
+      }));
+      return true;
+    }
+
+    const uploadedDetailMatch = /^\/admin\/plugins\/uploaded\/(pp_[0-9a-f]{16})$/.exec(path);
+    if (uploadedDetailMatch && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const row = await service.findPlugin(uploadedDetailMatch[1]!);
+      const tarball = row ? service.pluginTarballPath(row.tarball_file) : null;
+      if (!row || !tarball) throw new AppError("not_found", { message: "没有找到这个上传插件。" });
+      const details = inspectPluginTarballDetails(readFileSync(tarball));
+      sendAdminHtml(res, 200, renderAdminUploadedPluginPage({
+        row,
+        details,
+        flash: adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error")),
+      }));
+      return true;
+    }
+
+    const builtinReplaceMatch = /^\/admin\/plugins\/builtin\/([^/]+)\/replace$/.exec(path);
+    if (builtinReplaceMatch && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const packageName = decodePathPart(builtinReplaceMatch[1]!);
+      const detailBase = `/admin/plugins/builtin/${encodeURIComponent(packageName)}`;
+      const boundary = boundaryFrom(req.headers["content-type"]);
+      if (!boundary) {
+        redirect(res, `${detailBase}?error=plugin_invalid`);
+        return true;
+      }
+      try {
+        const body = await readBody(req, 21 * 1024 * 1024);
+        const form = parseMultipart(body, boundary);
+        const file = form.files.find((part) => part.name === "package");
+        if (!file) throw new AppError("invalid_request", { message: "请选择插件包。" });
+        const info = inspectPluginTarball(file.data);
+        await service.addPlugin({
+          packageName: info.packageName,
+          version: info.version,
+          tarball: file.data,
+          originalFilename: file.filename ?? "package.tgz",
+          replacesBuiltin: packageName,
+        }, user.userId);
+        await writeAudit(pool, {
+          actorUserId: user.userId,
+          actorIp: requestContext(req, config).ip,
+          action: "plugin.builtin_replaced",
+          targetType: "builtin_plugin",
+          targetId: packageName,
+          metadata: { replacement: info.packageName, version: info.version },
+        });
+        redirect(res, `${detailBase}?ok=plugin_builtin_replaced`);
+      } catch (error) {
+        const code = isAppError(error) && error.code !== "invalid_request" ? error.code : "plugin_invalid";
+        redirect(res, `${detailBase}?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    const builtinActionMatch = /^\/admin\/plugins\/builtin\/([^/]+)\/(enable|disable)$/.exec(path);
+    if (builtinActionMatch && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const packageName = decodePathPart(builtinActionMatch[1]!);
+      const enable = builtinActionMatch[2] === "enable";
+      try {
+        await service.setBuiltinPluginEnabled(packageName, enable, user.userId);
+        await writeAudit(pool, {
+          actorUserId: user.userId,
+          actorIp: requestContext(req, config).ip,
+          action: enable ? "plugin.builtin_enabled" : "plugin.builtin_disabled",
+          targetType: "builtin_plugin",
+          targetId: packageName,
+        });
+        redirect(res, `/admin/plugins?ok=${enable ? "plugin_builtin_enabled" : "plugin_builtin_disabled"}`);
+      } catch (error) {
+        const code = isAppError(error) ? error.code : "internal_error";
         redirect(res, `/admin/plugins?error=${encodeURIComponent(code)}`);
       }
       return true;
@@ -970,16 +1136,30 @@ export function createApp(deps: AppDeps): SpawnerApp {
 
     const pluginActionMatch = /^\/admin\/plugins\/(pp_[0-9a-f]{16})\/(enable|disable|delete)$/.exec(path);
     if (pluginActionMatch && method === "POST") {
-      await adminUser(req);
+      const user = await adminUser(req);
       assertSameOrigin(req, config);
       const service = requirePlatform();
       const [, pluginId, action] = pluginActionMatch;
       try {
         if (action === "delete") {
           await service.deletePlugin(pluginId!);
+          await writeAudit(pool, {
+            actorUserId: user.userId,
+            actorIp: requestContext(req, config).ip,
+            action: "plugin.deleted",
+            targetType: "plugin",
+            targetId: pluginId!,
+          });
           redirect(res, "/admin/plugins?ok=plugin_deleted");
         } else {
           await service.setPluginEnabled(pluginId!, action === "enable");
+          await writeAudit(pool, {
+            actorUserId: user.userId,
+            actorIp: requestContext(req, config).ip,
+            action: action === "enable" ? "plugin.enabled" : "plugin.disabled",
+            targetType: "plugin",
+            targetId: pluginId!,
+          });
           redirect(res, `/admin/plugins?ok=${action === "enable" ? "plugin_enabled" : "plugin_disabled"}`);
         }
       } catch (error) {

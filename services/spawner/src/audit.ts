@@ -46,7 +46,15 @@ export type AuditAction =
   | "radar.rule_run"
   | "radar.provider_key_saved"
   | "radar.provider_enabled"
-  | "radar.provider_disabled";
+  | "radar.provider_disabled"
+  /** 插件管理：上传、启停、删除、内置插件下线/恢复/替换。 */
+  | "plugin.uploaded"
+  | "plugin.enabled"
+  | "plugin.disabled"
+  | "plugin.deleted"
+  | "plugin.builtin_enabled"
+  | "plugin.builtin_disabled"
+  | "plugin.builtin_replaced";
 
 export interface AuditEntry {
   actorUserId?: string | null;

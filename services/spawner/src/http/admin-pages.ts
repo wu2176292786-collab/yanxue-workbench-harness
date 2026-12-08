@@ -12,6 +12,8 @@
 
 import type { SessionUser } from "../auth/sessions.ts";
 import type { PlatformModelRow, PlatformPluginRow } from "../platform/types.ts";
+import type { PluginCenterView } from "../platform/service.ts";
+import type { PluginPackageDetails } from "../platform/plugin-package.ts";
 import type { AdminInstanceView, AdminInviteView, AdminUserView, UsageTotals } from "../admin/service.ts";
 import type { CreatedInvite } from "../auth/invites.ts";
 import type { UserUsageRow } from "../admin/stats.ts";
@@ -219,6 +221,20 @@ const ADMIN_CSS = `
   a.linkish { display:inline-block; padding:0 12px; height:34px; line-height:34px; border-radius:var(--admin-radius-sm); text-decoration:none;
     font-size:var(--admin-fs-sm); font-weight:600; color:var(--admin-text-2); background:var(--admin-surface);
     border:1px solid var(--admin-border-strong); }
+  .mono, code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .plugin-desc { max-width:520px; line-height:1.55; }
+  .plugin-files { font-size:var(--admin-fs-xs); }
+  .plugin-files td { padding:8px 10px; }
+  .codeblock {
+    max-height:420px; overflow:auto; margin:10px 0 0; padding:12px;
+    border-radius:var(--admin-radius-sm); background:#111827; color:#E5E7EB;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.55;
+    white-space:pre-wrap; word-break:break-word;
+  }
+  .detail-grid { display:grid; grid-template-columns:minmax(280px,380px) 1fr; gap:20px; align-items:start; }
+  .kv { display:grid; grid-template-columns:92px 1fr; gap:8px 12px; font-size:var(--admin-fs-sm); }
+  .kv dt { color:var(--admin-muted); }
+  .kv dd { margin:0; color:var(--admin-text-2); word-break:break-all; }
   /* ── 响应式：900px 以下侧栏变顶部横向区 ── */
   @media (max-width:900px) {
     .admin-shell { flex-direction:column; }
@@ -237,6 +253,7 @@ const ADMIN_CSS = `
     .admin-topbar { padding:0 16px; }
     .grid { grid-template-columns:1fr; }
     .stats, .stats.six { grid-template-columns:1fr; }
+    .detail-grid { grid-template-columns:1fr; }
   }
   @media (max-width:720px) {
     .day-strip { gap:6px; }
@@ -917,60 +934,248 @@ export function renderAdminModelsPage(options: {
   );
 }
 
-// ── 插件管理（2026-12-04） ───────────────────────────────────────
+// ── 插件管理（2026-12-04；已安装插件总览 2026-12-08） ─────────────
+
+type PluginCenterBuiltinState = PluginCenterView["builtin"][number];
+type PluginReviewFile = { path: string; size: number; kind: "text" | "binary" | "data"; content?: string };
+
+function builtinStatus(state: PluginCenterBuiltinState): string {
+  if (state.status === "disabled") return `<span class="pill off">已下线</span>`;
+  if (state.status === "replaced") {
+    const suffix = state.replacementEnabled === false ? " · 替代包已停用" : "";
+    return `<span class="pill warn">已被替换${suffix}</span>`;
+  }
+  return `<span class="pill ok">运行中</span>`;
+}
+
+function uploadedStatus(row: PlatformPluginRow): string {
+  return `<span class="pill ${row.enabled ? "ok" : "off"}">${row.enabled ? "已启用" : "已停用"}</span>`;
+}
+
+function fileRows(files: PluginReviewFile[], baseHref: string): string {
+  return files.map((file) => {
+    const href = `${baseHref}/file?path=${encodeURIComponent(file.path)}`;
+    const name = file.kind === "text"
+      ? `<a class="mono" href="${href}" target="_blank" rel="noopener noreferrer">${escapeHtml(file.path)}</a>`
+      : `<span class="mono">${escapeHtml(file.path)}</span>`;
+    const kind = file.kind === "text" ? "文本" : file.kind === "binary" ? "二进制" : "数据";
+    return `<tr><td>${name}</td><td>${kind}</td><td class="num">${fmtBytes(file.size)}</td></tr>`;
+  }).join("");
+}
+
+function keyDocumentBlocks(files: PluginReviewFile[]): string {
+  const wanted = ["package.json", "cordis.patch.yml", "README.md"];
+  return wanted.map((path) => {
+    const file = files.find((item) => item.path === path && item.kind === "text" && item.content !== undefined);
+    if (!file) return "";
+    return `<details ${path !== "README.md" ? "open" : ""}><summary>${escapeHtml(path)}</summary><pre class="codeblock">${escapeHtml(file.content ?? "")}</pre></details>`;
+  }).join("");
+}
 
 export function renderAdminPluginsPage(options: {
-  plugins: PlatformPluginRow[];
+  center: PluginCenterView;
   flash?: { kind: "ok" | "err"; text: string } | null;
   publishNote?: string | null;
 }): string {
-  const rows = options.plugins
-    .map(
-      (row) => `<tr>
-        <td><span class="uname">${escapeHtml(row.package_name)}</span><span class="sub">${escapeHtml(row.version)}</span></td>
-        <td><span class="pill ${row.enabled ? "ok" : "off"}">${row.enabled ? "已启用" : "已停用"}</span></td>
-        <td><span class="sub t-time">${fmtTime(row.created_at)}</span></td>
-        <td><div class="row-actions">
-          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/${row.enabled ? "disable" : "enable"}"
-                data-confirm="${row.enabled ? "停用后所有老师的工作台会立即失去这个功能。确定停用？" : "启用后这个功能会分发到所有在线工作台。确定启用？"}">
-            <button class="small" type="submit">${row.enabled ? "停用插件" : "启用插件"}</button>
-          </form>
-          <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/delete"
-                data-confirm="删除插件包后无法恢复，已启用的话会先从所有工作台移除。确定删除？">
-            <button class="small danger" type="submit">删除插件</button>
-          </form>
-        </div></td>
-      </tr>`,
-    )
-    .join("");
+  const activeBuiltin = options.center.builtin.filter((state) => !state.disabledInInstances).length;
+  const replacementCount = options.center.builtin.filter((state) => state.replacedBy).length;
+  const builtinRows = options.center.builtin.map((state) => {
+    const plugin = state.inventory;
+    const detailHref = `/admin/plugins/builtin/${encodeURIComponent(state.packageName)}`;
+    const disabled = state.override?.enabled === false;
+    const action = disabled
+      ? `<form class="inline" method="post" action="/admin/plugins/builtin/${encodeURIComponent(state.packageName)}/enable"
+          data-confirm="恢复后所有在线工作台会随发布重新获得这个功能。确定恢复？">
+          <button class="small" type="submit">恢复插件</button>
+        </form>`
+      : `<form class="inline" method="post" action="/admin/plugins/builtin/${encodeURIComponent(state.packageName)}/disable"
+          data-confirm="删除内置插件的平台语义是下线：发布后所有工作台都会失去这个功能；源码仍留在镜像中，之后可恢复。确定下线？">
+          <button class="small danger" type="submit">下线插件</button>
+        </form>`;
+    return `<tr>
+      <td><a href="${detailHref}" class="uname">${escapeHtml(state.packageName)}</a><span class="sub">${escapeHtml(state.version)} · 镜像内置</span></td>
+      <td><div class="plugin-desc">${escapeHtml(plugin.description)}</div>${plugin.core ? `<span class="pill mock">核心界面</span>` : ""}</td>
+      <td>${builtinStatus(state)}${state.replacedBy ? `<span class="sub">替代包：${escapeHtml(state.replacedBy)}</span>` : ""}</td>
+      <td><div class="row-actions"><a href="${detailHref}"><button class="small" type="button">查看内容</button></a>${action}</div></td>
+    </tr>`;
+  }).join("");
+
+  const uploadedRows = options.center.uploaded.map((row) => {
+    const detailHref = `/admin/plugins/uploaded/${encodeURIComponent(row.id)}`;
+    return `<tr>
+      <td><a href="${detailHref}" class="uname">${escapeHtml(row.package_name)}</a><span class="sub">${escapeHtml(row.version)} · 后台上传${row.replaces_builtin ? ` · 替换 ${escapeHtml(row.replaces_builtin)}` : ""}</span></td>
+      <td><span class="sub">上传时间：</span><span class="sub t-time">${fmtTime(row.created_at)}</span></td>
+      <td>${uploadedStatus(row)}</td>
+      <td><div class="row-actions">
+        <a href="${detailHref}"><button class="small" type="button">查看内容</button></a>
+        <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/${row.enabled ? "disable" : "enable"}"
+              data-confirm="${row.enabled ? "停用后所有老师的工作台会立即失去这个功能。确定停用？" : "启用后这个功能会分发到所有在线工作台。确定启用？"}">
+          <button class="small" type="submit">${row.enabled ? "停用插件" : "启用插件"}</button>
+        </form>
+        <form class="inline" method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/delete"
+              data-confirm="${row.replaces_builtin ? "删除这个替代包后，镜像内置版本会在下一次发布恢复。确定删除？" : "删除插件包后无法恢复，已启用的话会先从所有工作台移除。确定删除？"}">
+          <button class="small danger" type="submit">删除插件</button>
+        </form>
+      </div></td>
+    </tr>`;
+  }).join("");
+
+  const replaceOptions = options.center.builtin.map((state) =>
+    `<option value="${escapeHtml(state.packageName)}">替换：${escapeHtml(state.packageName)}</option>`,
+  ).join("");
+
   return layout(
     "插件管理",
     `<h1>插件管理</h1>
-     <p class="muted">为所有工作台上传、启用或停用插件。上传并发布后，在线工作台会收到这个功能。</p>
+     <p class="muted">这里统一查看所有工作台上安装的插件：镜像内置插件与后台上传插件。删除或替换都是一次平台发布，会让在线工作台滚动重建；不会直接在运行中的容器里改文件。</p>
+     <p class="muted" style="margin-top:-6px;font-size:12px">基础运行组件（@deepseek-ai/dsh-base、dsh-web-app）与上游生图组件 dsh-image-gen 属于工作台底座，不提供下线/替换；本页管理的是 8 个研学业务插件。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
-     <div class="grid">
+     <div class="stats">
+       <div class="stat"><div class="num">${options.center.builtin.length}</div><div class="muted">镜像内置插件</div></div>
+       <div class="stat"><div class="num">${activeBuiltin}</div><div class="muted">内置插件运行中</div></div>
+       <div class="stat"><div class="num">${options.center.uploaded.length} / ${replacementCount}</div><div class="muted">后台上传 / 替代关系</div></div>
+     </div>
+     <section class="glass card">
+       <h2>已安装插件（${options.center.builtin.length + options.center.uploaded.length}）</h2>
+       <div class="table-scroll"><table>
+         <thead><tr><th>插件</th><th>功能</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+         <tbody>${builtinRows}${uploadedRows}</tbody>
+       </table></div>
+     </section>
+     <section class="glass card">
+       <h2>上传插件</h2>
+       <form method="post" action="/admin/plugins" enctype="multipart/form-data"
+             data-confirm="上传并启用后，所有在线工作台会收到这个功能。确认继续？">
+         <label for="package">插件包（.tgz）</label>
+         <input id="package" name="package" type="file" accept=".tgz,.tar.gz,application/gzip" required>
+         <label for="replacesBuiltin">安装方式</label>
+         <select id="replacesBuiltin" name="replacesBuiltin">
+           <option value="">作为新插件安装</option>
+           ${replaceOptions}
+         </select>
+         <p class="muted">单个包不超过 20 MB。选择「替换」后，上传包会作为该内置插件的新版本发布；同名包直接覆盖运行链接，异名包会同时下线旧内置插件。每次上传都是一次全平台发布。</p>
+         <details><summary>插件包格式（技术细节）</summary>
+           <p class="muted">由 <code>npm pack</code> 生成，包内 package.json 需带 dsh.bundle 字段。</p>
+         </details>
+         <button class="primary" type="submit">上传并发布插件</button>
+       </form>
+     </section>`,
+    "plugins",
+  );
+}
+
+export function renderAdminBuiltinPluginPage(options: {
+  state: PluginCenterBuiltinState;
+  replacement: PlatformPluginRow | null;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  const { state } = options;
+  const plugin = state.inventory;
+  const baseHref = `/admin/plugins/builtin/${encodeURIComponent(state.packageName)}`;
+  const disabled = state.override?.enabled === false;
+  const toggle = disabled
+    ? `<form method="post" action="${baseHref}/enable" data-confirm="恢复后所有在线工作台会随发布重新获得这个功能。确定恢复？"><button class="small" type="submit">恢复插件</button></form>`
+    : `<form method="post" action="${baseHref}/disable" data-confirm="下线后所有工作台会失去这个功能；源码仍留在镜像中，之后可恢复。确定下线？"><button class="small danger" type="submit">下线插件</button></form>`;
+  const replacementNote = state.replacedBy
+    ? `<div class="flash ${state.replacementEnabled === false ? "err" : "ok"}">当前由上传包 <span class="mono">${escapeHtml(state.replacedBy)}</span> 替换。${state.replacementEnabled === false ? "替代包已停用，因此这个功能现在不会运行。" : "镜像内旧版本不再作为运行版本。"}</div>`
+    : "";
+  return layout(
+    `插件：${state.packageName}`,
+    `<p><a href="/admin/plugins">← 返回插件管理</a></p>
+     <h1>${escapeHtml(state.packageName)}</h1>
+     <p class="muted">${escapeHtml(plugin.description)}</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     ${replacementNote}
+     <div class="detail-grid">
        <section class="glass card">
-         <h2>上传插件</h2>
-         <form method="post" action="/admin/plugins" enctype="multipart/form-data"
-               data-confirm="上传并启用后，所有在线工作台会收到这个功能。确认继续？">
-           <label for="package">插件包（.tgz）</label>
-           <input id="package" name="package" type="file" accept=".tgz,.tar.gz,application/gzip" required>
-           <p class="muted">单个包不超过 20 MB。包名和版本会从插件包中读取。同名插件请先删除旧版本。</p>
-           <details><summary>插件包格式（技术细节）</summary>
-             <p class="muted">由 <code>npm pack</code> 生成，包内 package.json 需带 dsh.bundle 字段。</p>
-           </details>
-           <button class="primary" type="submit">上传并发布插件</button>
+         <h2>安装状态</h2>
+         <dl class="kv">
+           <dt>来源</dt><dd>实例镜像内置（${escapeHtml(plugin.sourceDir)}）</dd>
+           <dt>版本</dt><dd class="mono">${escapeHtml(state.version)}</dd>
+           <dt>状态</dt><dd>${builtinStatus(state)}</dd>
+           <dt>入口</dt><dd class="mono">${escapeHtml(plugin.entrypoints.host ?? "—")}</dd>
+           <dt>界面入口</dt><dd class="mono">${escapeHtml(plugin.entrypoints.client ?? "—")}</dd>
+           <dt>文件数</dt><dd class="num">${plugin.files.length}</dd>
+         </dl>
+         <h2 style="margin-top:18px">功能</h2>
+         <ul>${plugin.capabilities.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+         <div class="row-actions" style="justify-content:flex-start;margin-top:14px">${toggle}</div>
+       </section>
+       <section class="glass card">
+         <h2>替换插件</h2>
+         <p class="muted">上传同名包会直接替代内置运行版本；上传异名包会作为新插件运行，同时下线这个内置插件。发布会滚动重建在线工作台。</p>
+         <form method="post" action="${baseHref}/replace" enctype="multipart/form-data"
+               data-confirm="替换插件会影响所有工作台。确认上传并发布？">
+           <input name="package" type="file" accept=".tgz,.tar.gz,application/gzip" required>
+           <button class="primary" type="submit">上传替代版本并发布</button>
          </form>
+         ${options.replacement ? `<p class="muted">当前替代包：<a href="/admin/plugins/uploaded/${encodeURIComponent(options.replacement.id)}">${escapeHtml(options.replacement.package_name)} ${escapeHtml(options.replacement.version)}</a></p>` : ""}
+       </section>
+     </div>
+     <section class="glass card">
+       <h2>关键内容</h2>
+       ${keyDocumentBlocks(plugin.files)}
+     </section>
+     <section class="glass card">
+       <h2>插件自身文件（${plugin.files.length}）</h2>
+       <p class="muted">文本文件可点开查看完整内容；包含 lib/ 运行时产物，不含 node_modules 依赖。二进制资源只显示文件名、类型、大小和哈希，不在浏览器里展开。</p>
+       <div class="table-scroll"><table class="plugin-files">
+         <thead><tr><th>文件</th><th>类型</th><th>大小</th></tr></thead>
+         <tbody>${fileRows(plugin.files, baseHref)}</tbody>
+       </table></div>
+     </section>`,
+    "plugins",
+  );
+}
+
+export function renderAdminUploadedPluginPage(options: {
+  row: PlatformPluginRow;
+  details: PluginPackageDetails;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  const { row, details } = options;
+  const baseHref = `/admin/plugins/uploaded/${encodeURIComponent(row.id)}`;
+  return layout(
+    `插件：${row.package_name}`,
+    `<p><a href="/admin/plugins">← 返回插件管理</a></p>
+     <h1>${escapeHtml(row.package_name)}</h1>
+     <p class="muted">后台上传插件包。${row.replaces_builtin ? `用于替换镜像内置插件 ${escapeHtml(row.replaces_builtin)}。` : "作为新插件分发到全部工作台。"}</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     <div class="detail-grid">
+       <section class="glass card">
+         <h2>安装状态</h2>
+         <dl class="kv">
+           <dt>来源</dt><dd>后台上传</dd>
+           <dt>版本</dt><dd class="mono">${escapeHtml(row.version)}</dd>
+           <dt>状态</dt><dd>${uploadedStatus(row)}</dd>
+           <dt>上传时间</dt><dd>${fmtTime(row.created_at)}</dd>
+           <dt>替换对象</dt><dd>${row.replaces_builtin ? `<span class="mono">${escapeHtml(row.replaces_builtin)}</span>` : "—"}</dd>
+           <dt>文件数</dt><dd class="num">${details.files.length}</dd>
+         </dl>
+         <div class="row-actions" style="justify-content:flex-start;margin-top:14px">
+           <form method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/${row.enabled ? "disable" : "enable"}"
+                 data-confirm="${row.enabled ? "停用后所有老师的工作台会立即失去这个功能。确定停用？" : "启用后这个功能会分发到所有在线工作台。确定启用？"}">
+             <button class="small" type="submit">${row.enabled ? "停用插件" : "启用插件"}</button>
+           </form>
+           <form method="post" action="/admin/plugins/${encodeURIComponent(row.id)}/delete"
+                 data-confirm="${row.replaces_builtin ? "删除这个替代包后，镜像内置版本会在下一次发布恢复。确定删除？" : "删除插件包后无法恢复。确定删除？"}">
+             <button class="small danger" type="submit">删除插件</button>
+           </form>
+         </div>
        </section>
        <section class="glass card">
-         <h2>已上传插件（${options.plugins.length}）</h2>
-         ${options.plugins.length === 0 ? `<p class="muted">还没有上传插件。</p>` : `<div class="table-scroll"><table>
-           <thead><tr><th>插件</th><th>状态</th><th>上传时间</th><th style="text-align:right">操作</th></tr></thead>
-           <tbody>${rows}</tbody>
-         </table></div>`}
+         <h2>关键内容</h2>
+         ${keyDocumentBlocks(details.files)}
        </section>
-     </div>`,
+     </div>
+     <section class="glass card">
+       <h2>插件自身文件（${details.files.length}）</h2>
+       <div class="table-scroll"><table class="plugin-files">
+         <thead><tr><th>文件</th><th>类型</th><th>大小</th></tr></thead>
+         <tbody>${fileRows(details.files, baseHref)}</tbody>
+       </table></div>
+     </section>`,
     "plugins",
   );
 }
@@ -1455,6 +1660,9 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     plugin_enabled: "插件已启用并发布。",
     plugin_disabled: "插件已停用并发布。",
     plugin_deleted: "插件已删除并发布。",
+    plugin_builtin_disabled: "内置插件已下线并发布；在线工作台正在滚动重建。",
+    plugin_builtin_enabled: "内置插件已恢复并发布；在线工作台正在滚动重建。",
+    plugin_builtin_replaced: "替代插件已上传并发布；在线工作台正在滚动重建。",
     republished: "配置已重新发布：目录、密钥与在线实例均已刷新。",
     credits_adjusted: "余额调整已记账并写入审计。",
     redemption_batch: "兑换码已生成。",
