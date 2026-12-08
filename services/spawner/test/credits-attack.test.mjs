@@ -237,10 +237,14 @@ describeDb("credits attack surface", () => {
     assert.equal(ledger.rows[0].n, 1);
     assert.equal(Number(ledger.rows[0].sum), 100);
 
+    // 兑换行有独立 rowId（批次 id 只用于审计），按规范化后的 code_hash 定位
+    // 才是业务上唯一确定的查找方式——历史上按 batch.id 查永远落空。
+    const { sha256Hex, normalizeRedemptionCode } = await import("../src/credits/service.ts");
     const redemption = await pool.query(
-      `SELECT redeemed_at, redeemed_by_user_id FROM credit_redemptions WHERE id = $1`,
-      [batch.id],
+      `SELECT redeemed_at, redeemed_by_user_id FROM credit_redemptions WHERE code_hash = $1`,
+      [sha256Hex(normalizeRedemptionCode(code))],
     );
+    assert.equal(redemption.rows.length, 1);
     assert.ok(redemption.rows[0].redeemed_at);
     assert.equal(redemption.rows[0].redeemed_by_user_id, winner.userId);
   });
