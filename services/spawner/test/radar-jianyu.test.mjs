@@ -259,3 +259,12 @@ describe("notice html sanitizing", () => {
     assert.equal(/script|onclick|onerror|javascript|href|style|<img|<a/i.test(out), false);
   });
 });
+
+describe("provider holder forwards paid detail", () => {
+  test("detail reaches the active data source; absent when none is active", async () => {
+    const fixture = new RadarProviderHolder({ dir: null, fixture: true });
+    assert.equal(typeof fixture.detail, "function");
+    assert.match((await fixture.detail("demo-001")).contentText, /演示/);
+    assert.equal(new RadarProviderHolder({ dir: null }).detail, undefined);
+  });
+});

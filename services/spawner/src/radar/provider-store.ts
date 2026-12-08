@@ -52,6 +52,15 @@ export class RadarProviderHolder implements TenderProvider {
   get configured(): boolean { return this.#inner.configured; }
   get demo(): boolean { return this.#inner.demo; }
   search(query: ProviderQuery, signal?: AbortSignal): Promise<ProviderPage> { return this.#inner.search(query, signal); }
+  /**
+   * 付费详情也要转给当前的数据源。之前这里只转发了 search，
+   * 「采用」时看到的永远是「数据源不支持查看完整内容」。
+   * 用 getter：当前数据源没有详情能力（未配置 / 未启用）时仍然是 undefined。
+   */
+  get detail(): TenderProvider["detail"] {
+    const inner = this.#inner;
+    return inner.detail ? (id, signal) => inner.detail!(id, signal) : undefined;
+  }
 
   status(): ProviderStatus {
     const s = this.#stored;
