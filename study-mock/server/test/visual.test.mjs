@@ -135,6 +135,11 @@ describe('输出校验：模型写的东西先过程序这一关', () => {
     assert.deepEqual(findInventedFacts('主视觉：崇明实验小学的操场', known), ['崇明实验小学']);
     assert.deepEqual(findInventedFacts('主视觉：阳光实验小学的操场', known), [], '用户提供过的学校不算编造');
     assert.deepEqual(findInventedFacts('配色活泼，适合小学生阅读', known), [], '「适合小学生」是在说受众，不是某个学校');
+    assert.deepEqual(findInventedFacts('扁平矢量插画，适配小学四年级研学物料的缩小印刷', known), [], '「适配小学四年级」是在说受众，不是某个学校');
+    assert.deepEqual(findInventedFacts('禁用：学校或机构名称、日期与时间', known), [], '禁用元素里点名「学校」这个类别不是编造');
+    assert.deepEqual(findInventedFacts('不使用学校名称、日期和电话号码', known), [], '「不使用学校名称」是在说类别，不是某个学校');
+    assert.deepEqual(findInventedFacts('主视觉：阳光小学的操场', known), ['阳光小学'], '真正的学校名照旧拦下');
+    assert.deepEqual(findInventedFacts('主视觉：阳光小学四年级研学', known), ['阳光小学'], '学校名后面跟着年级也拦');
     assert.deepEqual(findInventedFacts('画面里写着「逐梦未来」', known), ['逐梦未来']);
     assert.deepEqual(findInventedFacts('标题围绕「湿地观鸟」展开', known), [], '用户自己填的标题可以出现在方案里');
     assert.deepEqual(findInventedFacts('日期 2026年5月1日', known), ['2026年', '5月1日'], '日期一律不写');

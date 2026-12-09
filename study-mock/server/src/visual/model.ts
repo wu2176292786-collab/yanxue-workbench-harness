@@ -113,12 +113,14 @@ export function findInventedFacts(content: string, known: string): string[] {
     const hit = pattern.exec(content);
     if (hit) found.push(hit[0]);
   }
-  // 学校、机构名称：「阳光实验小学」这种是编造；「适合小学生」这种是受众描述，不算。
+  // 学校、机构名称：「阳光实验小学」这种是编造；「适合小学生」「适配小学四年级」这种是受众描述，不算。
   const school = /([一-龥]{2,8})(小学|中学|学校|学院|大学|幼儿园|附中|附小)/g;
   for (const hit of content.matchAll(school)) {
     const [whole, prefix] = hit;
     if (known.includes(whole)) continue;
     if (GENERIC_PREFIX.test(prefix!)) continue;
+    const after = content.slice(hit.index! + whole.length, hit.index! + whole.length + 8);
+    if (AUDIENCE_FOLLOW.test(after)) continue;
     found.push(whole);
   }
   // 引号里的内容是模型想画进图里的文字：只有用户自己填过的才算数。
@@ -143,8 +145,19 @@ export function findProgramHandled(content: string): string[] {
   return [...new Set(found)];
 }
 
-/** 学校名前面是这些词时，整段是在说受众或场景，不是在说某个具体学校。 */
-const GENERIC_PREFIX = /^(适合|面向|针对|为|给|的|和|与|及|或|在|到|从|向|由|是|有|用|让|带|年级|学生|青少年|儿童|少年|孩子|小|中|大|高|初|低|各|本|该|此|其|每|全|多|少|男|女|师|老|家|校|园|班|组|队)/;
+/**
+ * 学校名前面是这些词时，整段是在说受众或场景，不是在说某个具体学校。
+ * 后半段是云上真实模型写出来的说法（2026-12-09 实测）：「适配小学四年级」「不使用学校名称」
+ * 这类被原规则当成编造的学校名，整份规范被作废，画面方案每次都退回固定模板。
+ */
+const GENERIC_PREFIX = /^(适合|适配|适宜|适于|贴合|符合|匹配|兼顾|满足|吸引|欢迎|面向|针对|服务于|适用于|用于|供|为|给|的|和|与|及|或|在|到|从|向|由|是|有|用|让|带|年级|学生|青少年|儿童|少年|孩子|小|中|大|高|初|低|各|本|该|此|其|每|全|多|少|男|女|师|老|家|校|园|班|组|队|不使用|不出现|不写|不加|不带|不含|不要|不用|不设|不放|不印|不画|不得|不能|不可|无需|无须|不需|避免|禁止|杜绝|排除|去除|去掉|取消|拒绝|切勿|严禁|慎用|少用|多用|常用|可用|使用|采用|选用)/;
+
+/**
+ * 学校类词后面紧跟着这些字时，是在说「学校名称」「学校生活」这类类别，不是某个学校。
+ * 只收跟在后面的这几种，不做泛化——「阳光小学四年级」里的「阳光小学」仍然要拦，
+ * 所以「年级」不在这里：真正在说受众的「适配小学四年级」已经由 GENERIC_PREFIX 放行。
+ */
+const AUDIENCE_FOLLOW = /^(?:生|阶段|名称|字样|标识|标志)/;
 
 const specText = (value: unknown, max: number, what: string, known: string, allowProgramHandled = false): string => {
   const cleaned = text(value, max, what);
