@@ -7,7 +7,7 @@
   "exports": { ".": "./lib/index.js", "./package.json": "./package.json" },
   "files": ["lib", "cordis.patch.yml"],
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "manifestVersion": 1 },
-  "scripts": { "build": "tsdown", "typecheck": "tsc --noEmit" },
+  "scripts": { "build": "tsdown", "test": "npm run build && node --test test/*.test.mjs", "typecheck": "tsc --noEmit" },
   "peerDependencies": { "@deepseek-ai/cordis": "~4.2.0-alpha.2" },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.2",

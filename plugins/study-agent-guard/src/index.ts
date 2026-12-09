@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { ToolExecution, ToolExecutionResult, PreToolDecision, PostToolDecision } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 export const name = 'dsh-study-agent-guard'
@@ -7,74 +8,193 @@ export interface Config {
   maxFailures?: number
   repeatThreshold?: number
   taskTimeoutMs?: number
+  repeatWarning?: number
+  deterministicFailures?: number
+  maxDeniedSteps?: number
+  pollTools?: string[]
+  ignoredFields?: Record<string, string[]>
   paidTools?: string[]
 }
-type Agent = object
-type ToolExecution = any
-type ToolExecutionResult = any
-type PreToolDecision = any
-type PostToolDecision = any
-type State = { started: number; calls: number; failures: number; lastKey?: string; repeats: number; breaker?: string; paid: Map<string, string> }
+type Chain = { tool: string; args: unknown; successes: number; failures: number; reason?: string }
+type Task = {
+  started: number; calls: number; last?: Chain; locked: Chain[]; pending: Set<Chain>
+  deniedSteps: number; denied: boolean; executed: boolean
+}
+type Admission = { task: Task; chain: Chain; dispatched: boolean; paidKey?: string }
 const source = { kind: 'study-agent-guard' as const }
 declare module '@deepseek-ai/dsh-llm' { interface MessageSourceMap { 'study-agent-guard': { kind: 'study-agent-guard' } } }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
-  if (value && typeof value === 'object') return `{${Object.keys(value as object).sort().map(k => `${JSON.stringify(k)}:${canonical((value as Record<string, unknown>)[k])}`).join(',')}}`
-  return JSON.stringify(value)
+// The host snapshots and deeply freezes JSON arguments before pre-execute.
+function equalArguments(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false
+    return left.every((value, index) => equalArguments(value, right[index]))
+  }
+  if (Array.isArray(right)) return false
+  const a = left as Record<string, unknown>, b = right as Record<string, unknown>
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length &&
+    keys.every(key => Object.hasOwn(b, key) && equalArguments(a[key], b[key]))
 }
-function failureClass(result: ToolExecutionResult): string {
-  const text = JSON.stringify(result).toLowerCase()
-  if (text.includes('dns')) return 'dns'
-  if (text.includes('timeout')) return 'network_timeout'
+
+function classify(detail: string): string | undefined {
+  const text = detail.slice(0, 1024).toLowerCase()
+  if (/quality_gate|没通过检查，未保存|invalid.argument|validation/.test(text)) return 'invalid_input'
+  if (/dns|enotfound|eai_again/.test(text)) return 'dns'
+  if (/connect(?:ion)?[ _-]timeout|connect[ _-]etimedout/.test(text)) return 'connect_timeout'
+  if (/timeout|timed[ _-]?out/.test(text)) return 'network_timeout'
+  if (/econnreset|socket hang up/.test(text)) return 'connection_lost'
+  if (/econnrefused|network unavailable/.test(text)) return 'network'
   if (text.includes('captcha')) return 'human_verification'
-  if (text.includes('permission') || text.includes('forbidden')) return 'permission'
-  if (text.includes('rate') || text.includes('429')) return 'rate_limit'
-  if (text.includes('credit') || text.includes('quota')) return 'insufficient_credits'
-  if (text.includes('unknown') || text.includes('accepted')) return 'unknown_result'
-  return 'service_error'
+  if (/permission|forbidden|eacces/.test(text)) return 'permission'
+  if (/rate[ _-]?limit|too many requests|\b429\b/.test(text)) return 'rate_limit'
+  if (/credit|quota/.test(text)) return 'insufficient_credits'
+  if (/unknown[ _-](result|outcome)|result[ _-]unknown|\baccepted\b/.test(text)) return 'unknown_result'
 }
-function blocked(reason: string): PreToolDecision { return { kind: 'deny', reason, info: { code: 'STUDY_AGENT_GUARD', message: reason } } }
+function failureClass(result: Extract<ToolExecutionResult, { isError: true }>): string {
+  return classify(result.error?.info?.code ?? '') ??
+    classify(result.error?.message ?? '') ?? 'service_error'
+}
+function uncertain(kind: string, polling: boolean): boolean {
+  return kind === 'unknown_result' || (!polling && (kind === 'network_timeout' || kind === 'connection_lost'))
+}
+
+function positive(value: number, field: string): number {
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`Invalid ${field}: ${value}`)
+  return value
+}
+
+function freshTask(): Task {
+  return { started: Date.now(), calls: 0, locked: [], pending: new Set(), deniedSteps: 0, denied: false, executed: false }
+}
+
+function deny(task: Task, reason: string): PreToolDecision {
+  task.denied = true
+  reason += ' 如无法继续，可让用户补充要求或结束本轮。'
+  return { kind: 'deny', reason, info: { name: 'StudyAgentGuard', code: 'STUDY_AGENT_GUARD', reason } }
+}
 
 export function apply(ctx: Context, config: Config = {}): void {
-  const limit = config.maxToolCalls ?? 80, maxFailures = config.maxFailures ?? 5, threshold = config.repeatThreshold ?? 3
-  const timeout = config.taskTimeoutMs ?? 900000, paidTools = new Set(config.paidTools ?? [])
-  const states = new WeakMap<object, State>()
-  const get = (agent: Agent): State => { let state = states.get(agent); if (!state) { state = { started: Date.now(), calls: 0, failures: 0, repeats: 0, paid: new Map() }; states.set(agent, state) }; return state }
-  const events = ctx as any
-  events.on('agent/pre-step', ({ agent, messages }: any, next: any) => { if (messages.some((m: any) => m.source?.kind === 'user')) {
-      // 一条用户消息开启一个新任务：时限和调用次数都从这里重新计。
-      // 之前只清了失败计数，时限从整段对话的第一次工具调用算起，聊满 15 分钟后每个工具都会被永久熔断。
-      // 已执行过的付费操作编号（paid）不清：同一个操作在整段对话里都不能重复扣费。
-      const s = get(agent); s.started = Date.now(); s.calls = 0; s.failures = 0; s.repeats = 0; s.lastKey = undefined; s.breaker = undefined
+  const limit = positive(config.maxToolCalls ?? 80, 'maxToolCalls')
+  const timeout = positive(config.taskTimeoutMs ?? 900000, 'taskTimeoutMs')
+  const repeat = positive(config.repeatThreshold ?? 8, 'repeatThreshold')
+  const warning = positive(config.repeatWarning ?? 6, 'repeatWarning')
+  const failures = positive(config.maxFailures ?? 5, 'maxFailures')
+  const deterministic = positive(config.deterministicFailures ?? 2, 'deterministicFailures')
+  const stall = positive(config.maxDeniedSteps ?? 3, 'maxDeniedSteps')
+  const polling = new Set(config.pollTools ?? ['study_trip_status', 'job_output', 'wait_agent'])
+  const ignored = new Map(Object.entries(config.ignoredFields ?? { bash: ['description'] }))
+  const paid = new Set(config.paidTools ?? [])
+  const paidKeys = new WeakMap<object, Set<string>>()
+  const tasks = new WeakMap<object, Task>()
+  const admissions = new WeakMap<ToolExecution, Admission>()
+
+  ctx.on('agent/pre-step', ({ agent, messages }, next) => {
+    const task = tasks.get(agent)
+    if (messages.some(m => m.source.kind === 'user')) tasks.set(agent, freshTask())
+    else if (task) {
+      task.deniedSteps = task.denied && !task.executed ? task.deniedSteps + 1 : 0
+      task.denied = task.executed = false
+      if (task.deniedSteps >= stall) return Promise.resolve({ kind: 'reject' as const })
     }
     return next()
   })
-  events.on('tools/pre-execute', async (exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> => {
+
+  ctx.on('tools/pre-execute', async (exec, next) => {
     if (!exec.agent) return next()
-    const state = get(exec.agent)
-    if (state.breaker) return blocked(`任务已熔断：${state.breaker}`)
-    if (Date.now() - state.started > timeout) { state.breaker = '任务超时'; return blocked('任务已熔断：超过任务时间限制') }
-    if (state.calls >= limit) { state.breaker = '工具调用次数超限'; return blocked('任务已熔断：工具调用次数已达上限') }
-    const key = `${exec.name}:${canonical(exec.arguments)}`
-    if (state.lastKey === key && ++state.repeats >= threshold) { state.breaker = `重复调用 ${exec.name}`; return blocked(`任务已熔断：检测到工具 ${exec.name} 的相同参数重复调用`) }
-    state.lastKey = key
-    if (paidTools.has(exec.name)) {
-      const operationKey = String((exec.arguments as any)?.idempotencyKey ?? (exec.arguments as any)?.operationId ?? '')
-      if (!operationKey) return blocked(`付费工具 ${exec.name} 必须提供 operationId 或 idempotencyKey`)
-      const prior = state.paid.get(operationKey)
-      if (prior) return blocked(`付费操作已执行或正在执行：${operationKey}`)
-      state.paid.set(operationKey, 'reserved')
+    let task = tasks.get(exec.agent)
+    if (!task) tasks.set(exec.agent, task = freshTask())
+    if (Date.now() - task.started > timeout || task.calls >= limit) {
+      return deny(task, '任务已达到调用或时间上限。请汇总已有结果，由用户决定是否继续。')
     }
-    state.calls++
+    let args = exec.arguments
+    const fields = ignored.get(exec.name)
+    if (fields?.length && args && typeof args === 'object' && !Array.isArray(args)) {
+      args = Object.fromEntries(Object.entries(args).filter(([key]) => !fields.includes(key)))
+    }
+    const matches = (c: Chain) => c.tool === exec.name && equalArguments(c.args, args)
+    const locked = task.locked.find(matches)
+    if (locked?.reason) return deny(task, locked.reason)
+    for (const pending of task.pending) {
+      if (matches(pending)) return deny(task, '相同操作正在处理。请等待已有调用返回或查询状态。')
+    }
+    let paidKey: string | undefined
+    if (paid.has(exec.name)) {
+      const input = exec.arguments as { idempotencyKey?: string; operationId?: string } | null
+      paidKey = input?.idempotencyKey ?? input?.operationId
+      if (!paidKey) return deny(task, '付费操作缺少操作编号，请先核对原任务。')
+      let keys = paidKeys.get(exec.agent)
+      if (!keys) paidKeys.set(exec.agent, keys = new Set())
+      if (keys.has(paidKey)) return deny(task, '该付费操作已提交或正在处理，请查询原任务状态。')
+      keys.add(paidKey)
+    }
+    const chain = task.last && matches(task.last) ? task.last : { tool: exec.name, args, successes: 0, failures: 0 }
+    task.pending.add(chain)
+    task.calls++ // Reserve before downstream approval; refund undispatched calls on tools/result.
+    admissions.set(exec, { task, chain, dispatched: false, paidKey })
     return next()
   })
-  events.on('tools/post-execute', async (exec: ToolExecution, result: ToolExecutionResult, next: () => Promise<PostToolDecision>): Promise<PostToolDecision> => {
-    if (exec.agent && result.isError) { const state = get(exec.agent); state.failures++; if (state.failures >= maxFailures) state.breaker = `连续失败达到 ${maxFailures} 次` }
-    const downstream = await next()
-    if (!exec.agent || !result.isError) return downstream
-    const kind = failureClass(result)
-    const message = kind === 'unknown_result' ? '结果未知，先查询原任务状态，禁止盲目重试。' : `工具失败分类：${kind}。请根据分类决定是否更换方案。`
-    return { ...downstream, additionalContexts: [createUserMessage({ content: [{ type: 'text', text: message }], source: { ...source, form: 'notice', summary: `guard:${kind}` } }), ...(downstream.additionalContexts ?? [])] }
+
+  ctx.on('tools/execute', (exec, next) => {
+    const admission = admissions.get(exec)
+    if (admission) {
+      admission.dispatched = true
+      admission.task.executed = true
+      admission.task.last = admission.chain
+    }
+    return next()
+  })
+
+  ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {
+    const decision = await next()
+    const admission = admissions.get(exec)
+    if (!admission?.dispatched) return decision
+    const { chain } = admission
+    let message: string, summary: string
+    if (result.isError) {
+      const kind = failureClass(result)
+      summary = `guard:${kind}`
+      if (uncertain(kind, polling.has(exec.name))) {
+        message = '操作结果未确认。请先查询原任务状态，避免重复提交。'
+      } else if (kind === 'invalid_input') message = '请按工具返回的检查结果修正文档或参数，再提交。'
+      else message = `工具失败分类：${kind}。请检查上次结果，瞬时故障可稍后重试。`
+    } else if (!polling.has(exec.name) && chain.successes + 1 === warning && warning < repeat) {
+      summary = 'guard:repeat'
+      message = '相同操作已多次成功。请使用已有结果、查询进度或汇总给用户。'
+    } else return decision
+    const notice = createUserMessage({ content: [{ type: 'text', text: message }], source: { ...source, form: 'notice', summary } })
+    return { ...decision, additionalContexts: [notice, ...(decision.additionalContexts ?? [])] }
+  })
+
+  ctx.on('tools/result', (exec, result) => {
+    const entry = admissions.get(exec)
+    if (!entry) return
+    admissions.delete(exec)
+    const { task, chain } = entry
+    task.pending.delete(chain)
+    if (!entry.dispatched) {
+      task.calls--
+      if (entry.paidKey && exec.agent) paidKeys.get(exec.agent)?.delete(entry.paidKey)
+      return
+    }
+    if (result.isError) {
+      chain.successes = 0
+      chain.failures++
+      const kind = failureClass(result)
+      const ambiguous = uncertain(kind, polling.has(exec.name))
+      const cap = ['invalid_input', 'permission', 'insufficient_credits', 'human_verification'].includes(kind) ? deterministic : failures
+      if (ambiguous) chain.reason = '上次操作结果未确认。请查询原任务状态；仍无法确认时，请用户决定是否继续。'
+      else if (chain.failures >= cap) chain.reason = '相同操作多次失败。请按原错误修正参数、查询状态或询问用户。'
+    } else {
+      chain.failures = 0
+      if (polling.has(exec.name)) {
+        if (task.last === chain) task.last = undefined
+      } else if (++chain.successes >= repeat) {
+        chain.reason = '相同操作已多次成功。请使用已有结果、查询状态或汇总给用户。'
+      }
+    }
+    if (chain.reason) task.locked.push(chain)
   })
 }
