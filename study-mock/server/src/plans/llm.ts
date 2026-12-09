@@ -79,9 +79,14 @@ export async function callTextLlm(opts: {
     const text = (await resp.text().catch(() => '')).slice(0, 160);
     throw new TextLlmError(`文本模型服务返回 ${resp.status}：${text}`, 'upstream');
   }
-  const data = (await resp.json().catch(() => null)) as { choices?: { message?: { content?: string } }[] } | null;
-  const content = data?.choices?.[0]?.message?.content?.trim() ?? '';
-  if (!content) throw new TextLlmError('文本模型服务返回了空内容', 'upstream');
+  const data = (await resp.json().catch(() => null)) as { choices?: { finish_reason?: string; message?: { content?: string } }[] } | null;
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content?.trim() ?? '';
+  if (!content) {
+    // 先推理后作答的模型撞上 max_tokens 时正文是空的；这时说「没写完」比「空内容」有用。
+    const message = choice?.finish_reason === 'length' ? '文字模型这次没写完就断了，请再试一次' : '文本模型服务返回了空内容';
+    throw new TextLlmError(message, 'upstream');
+  }
   return { content, model: cfg.model, durationMs: Date.now() - started };
 }
 

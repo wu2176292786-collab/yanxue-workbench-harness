@@ -144,9 +144,17 @@ function cap(text: string): string {
   return text.length <= VISUAL_LIMITS.brief ? text : `${text.slice(0, VISUAL_LIMITS.brief)}\n（资料较长，以上是前 ${VISUAL_LIMITS.brief} 字）`;
 }
 
+/**
+ * 云上实测（2026-12-09）：MiniMax-M3.1-Flash 默认先推理再作答，推理也算进 max_tokens。
+ * 原来给 700，真实请求里推理就用了 699，正文一个字都没轮到——线上表现为每次都退回固定模板。
+ * 答案本身只有两三百字，上限放到 3000 是给推理留余量；按量计费，上限高不等于每次都花到上限。
+ */
+const STUDIO_MAX_TOKENS = 3000
+const STUDIO_TIMEOUT_MS = 45_000
+
 export async function generateVisualSpec(facts: ProjectFacts, known: string): Promise<LlmOutcome<VisualSpecDraft>> {
   const user = cap([factsBlock(facts), '请为这个项目写一套视觉规范。'].join('\n\n'));
-  const result = await callTextLlm({ system: SPEC_SYSTEM, user, maxTokens: 700, temperature: 0.4, timeoutMs: 25_000, cfg: studioLlmConfig() });
+  const result = await callTextLlm({ system: SPEC_SYSTEM, user, maxTokens: STUDIO_MAX_TOKENS, temperature: 0.4, timeoutMs: STUDIO_TIMEOUT_MS, cfg: studioLlmConfig() });
   const raw = salvageJson(result.content);
   if (raw === null) throw new HttpError(422, 'visual_invalid_output', '文字模型没有返回可用的视觉规范');
   return { value: normalizeVisualSpec(raw, known), model: result.model, durationMs: result.durationMs };
@@ -165,7 +173,7 @@ export async function generateScenePlan(input: ScenePlanInput): Promise<LlmOutco
     ].filter(Boolean).join('\n'),
     '请写这一张图的画面方案。',
   ].filter(Boolean).join('\n\n'));
-  const result = await callTextLlm({ system: PLAN_SYSTEM, user, maxTokens: 700, temperature: 0.5, timeoutMs: 25_000, cfg: studioLlmConfig() });
+  const result = await callTextLlm({ system: PLAN_SYSTEM, user, maxTokens: STUDIO_MAX_TOKENS, temperature: 0.5, timeoutMs: STUDIO_TIMEOUT_MS, cfg: studioLlmConfig() });
   const raw = salvageJson(result.content);
   if (raw === null) throw new HttpError(422, 'visual_invalid_output', '文字模型没有返回可用的画面方案');
   return { value: normalizeScenePlan(raw, input.known), model: result.model, durationMs: result.durationMs };
