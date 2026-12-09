@@ -3,6 +3,7 @@
  * 所有数字来自平台桥的真实返回；接口失败显示「暂不可用」，不显示 0，不显示 AI 匹配分。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Bell, Bookmark, BookmarkCheck, Building2, CalendarClock, ChevronRight, Clock3, FilePlus2, Folder, History,
   MapPin, Plus, RefreshCw, Search, Sparkles, TriangleAlert, Users,
@@ -400,7 +401,7 @@ function RunsDialog({ rule, onClose }: { rule: Rule; onClose: () => void }) {
     return () => document.removeEventListener('keydown', onKey)
   }, [rule.ruleId, onClose])
   const tone = (s: Run['status']) => s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : 'mid'
-  return <div className="rd-overlay center" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+  return createPortal(<div className="rd-overlay center" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className="rd-modal narrow" role="dialog" aria-modal="true" aria-label="执行记录">
       <div className="rd-pane-head"><div style={{ flex: 1 }}><h2>执行记录</h2><small className="rd-muted">{rule.name}</small></div>
         <button type="button" className="rd-iconbtn" aria-label="关闭" onClick={onClose}>✕</button></div>
@@ -415,6 +416,6 @@ function RunsDialog({ rule, onClose }: { rule: Rule; onClose: () => void }) {
         </div>)}</div>
       </div>
     </div>
-  </div>
+  </div>, document.body)
 }
 

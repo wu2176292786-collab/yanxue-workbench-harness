@@ -1,5 +1,6 @@
 /** 商机详情抽屉：原文来源、项目编号、采购需求、预算、日期、版本历史、收藏与跟进。 */
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Bookmark, BookmarkCheck, ExternalLink, Sparkles, X } from 'lucide-react'
 import { errText, radarApi, type AdoptedDetail, type FollowupStatus, type NoticeDetail, type Opportunity } from './api.ts'
 import { CHANGE_LABEL, FOLLOWUP_LABEL, fmtBudget, fmtDateTime, fmtDay, typeTone } from './format.ts'
@@ -78,7 +79,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
   }
 
   const n = detail?.notice
-  return <div className="rd-overlay" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+  return createPortal(<div className="rd-overlay" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <aside className="rd-drawer" role="dialog" aria-modal="true" aria-label="商机详情">
       <div className="rd-pane-head">
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -135,7 +136,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
         <button type="button" className="rd-btn primary" onClick={() => onHandoff(n)} title="新建对话并预填这条商机，确认后再发送"><Sparkles size={15} />交给研学 Agent</button>
       </div>}
     </aside>
-  </div>
+  </div>, document.body)
 }
 
 

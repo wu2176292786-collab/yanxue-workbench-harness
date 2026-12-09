@@ -1,5 +1,6 @@
 /** 新建 / 编辑监测规则。校验以平台为准：服务端拒绝时原样显示中文原因，不静默修正。 */
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { errText, radarApi, type FilterSpec, type Rule, type RuleDraft, type Templates } from './api.ts'
 
@@ -97,7 +98,7 @@ export function RuleEditor({ rule, templates, minIntervalHours, onClose, onSaved
 
   const s = draft.schedule
   const intervalOptions = [2, 4, 6, 8, 12, 24].filter(h => h >= minIntervalHours)
-  return <div className="rd-overlay center" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+  return createPortal(<div className="rd-overlay center" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className="rd-modal" role="dialog" aria-modal="true" aria-label={rule ? '编辑监测' : '新建监测'}>
       <div className="rd-pane-head">
         <div style={{ flex: 1 }}><h2>{rule ? '编辑监测' : '新建监测'}</h2><small className="rd-muted">设置地区、关键词和执行周期，平台按北京时间定时检索招投标公告并推送到站内。</small></div>
@@ -183,5 +184,5 @@ export function RuleEditor({ rule, templates, minIntervalHours, onClose, onSaved
         <button type="button" className="rd-btn primary" disabled={saving} onClick={() => void save()}>{saving ? '保存中…' : rule ? '保存修改' : '创建监测'}</button>
       </div>
     </div>
-  </div>
+  </div>, document.body)
 }
