@@ -12,9 +12,9 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Sparkles, X } from 'lucide-react'
-import { fetchCreditPricing, fetchCreditSummary } from '../credits/api.ts'
+import { fetchCreditPricing } from '../credits/api.ts'
 import { MATERIALS, MATERIAL_BY_ID, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts'
-import { ACTIVITY_TYPES, MATERIAL_PROMPTS, MODE_LABEL, MODE_NOTE, buildPrompt, fieldRoles, missingFields, nearestRatio, type FieldSpec } from './prompts.ts'
+import { MATERIAL_PROMPTS, buildPrompt, nearestRatio, type FieldSpec } from './prompts.ts'
 import { applyGeneration, findGeneration, formOf, hasDraft, loadState, rememberGeneration, saveState, type StudioState } from './store.ts'
 
 interface Option { value: string; label: string }
@@ -44,6 +44,8 @@ export interface StudioApi {
   /** 画布上当前显示的那张图。 */
   selected: { id: string; prompt: string } | null
   startNew(): void
+  /** 以画布上当前这张图为底图，按一句话修改。 */
+  refine(instruction: string): void
   generate(prompt: string, ratio?: string): void
 }
 
@@ -65,8 +67,21 @@ const MATERIAL_ICON: Record<string, string> = {
   banner: '🚩', backdrop: '🖼️', flag: '🏳️', handheld: '🪧', rollup: '📜', badge: '🪪', wristband: '➰', certificate: '📃',
   award: '🏅', tentcard: '🔖', handbook: '📘', itinerary: '🗓️', taskcard: '✅', poster: '📰', socialposter: '📱',
 }
-/** 宽度小于这个值就不摆三栏。 */
+/** ≥900 三栏；560–900 上面选择框、下面「设置 | 画布」两栏；更窄才用页签。 */
 const NARROW_WIDTH = 900
+const TABS_WIDTH = 560
+type Layout = 'wide' | 'split' | 'tabs'
+const layoutFor = (width: number): Layout => (width >= NARROW_WIDTH ? 'wide' : width >= TABS_WIDTH ? 'split' : 'tabs')
+
+/** 风格选项：用户只看到一个词，发给模型的是调好的完整描述。「自动」不指定，由模型按主题判断。 */
+export const STYLE_CHOICES: { label: string; prompt: string }[] = [
+  { label: '自动', prompt: '' },
+  { label: '手绘插画', prompt: '手绘自然插画风格：清新的绿色和天空蓝，水彩与彩铅质感，阳光明亮' },
+  { label: '国潮', prompt: '国潮中国风：传统纹样与水墨或工笔元素，朱红、石青、鎏金配色，庄重而不沉闷' },
+  { label: '简约', prompt: '简约教育风格：干净的版面、克制的配色、几何图形与少量插画，专业可信' },
+  { label: '卡通', prompt: '活力卡通插画：饱和明快的配色、圆润可爱的角色、充满动感，适合中小学生' },
+  { label: '科技', prompt: '未来科技风格：深蓝与青色光效、几何线条与发光元素，简洁有未来感' },
+]
 
 /** 选物料（或自定义创建）：切到预览画布并打开设置面板，下一步就在眼前。 */
 function pickMaterial(api: StudioApi, materialId: string | null) {
@@ -89,7 +104,8 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const root = useRef<HTMLElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const [closed, setClosed] = useState<Set<string>>(new Set())
-  const [narrow, setNarrow] = useState(false)
+  const [layout, setLayout] = useState<Layout>('wide')
+  const narrow = layout !== 'wide'
   const [menu, setMenu] = useState(false)
   const sections = useMemo(() => materialsByGroup(s.query), [s.query])
   const current = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
@@ -98,7 +114,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   useLayoutEffect(() => {
     const host = root.current?.closest('.dsh-ig-workbench')
     if (!host || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(entries => setNarrow((entries[0]?.contentRect.width ?? NARROW_WIDTH) < NARROW_WIDTH))
+    const observer = new ResizeObserver(entries => setLayout(layoutFor(entries[0]?.contentRect.width ?? NARROW_WIDTH)))
     observer.observe(host)
     return () => observer.disconnect()
   }, [])
@@ -108,10 +124,11 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     const grid = root.current?.parentElement
     if (!grid) return
     grid.dataset.yxNarrow = narrow ? '1' : '0'
+    grid.dataset.yxLayout = layout
     grid.dataset.yxView = s.view
     grid.dataset.yxMode = s.materialId ? 'material' : 'custom'
-    return () => { delete grid.dataset.yxNarrow; delete grid.dataset.yxView; delete grid.dataset.yxMode }
-  }, [narrow, s.view, s.materialId])
+    return () => { delete grid.dataset.yxNarrow; delete grid.dataset.yxLayout; delete grid.dataset.yxView; delete grid.dataset.yxMode }
+  }, [narrow, layout, s.view, s.materialId])
 
   // 打开工作台：默认进预览画布并展开设置面板。用户自己切到过无限画布的，尊重他的选择。
   useEffect(() => { if (!state.preferInfinite) { api.showPreview(); api.openPanel() } }, [])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -157,7 +174,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     {hasDraft(s, m.id) && <i className="yx-ms-draft" title="填过内容" />}
   </button>
   const searchBox = <label className="yx-ms-search"><Search size={13} />
-    <input ref={search} value={s.query} placeholder="搜索物料（如：条幅、手环）" aria-label="搜索研学物料" onChange={e => update({ query: e.target.value })}
+    <input ref={search} value={s.query} placeholder="搜索" aria-label="搜索研学物料" onChange={e => update({ query: e.target.value })}
       onKeyDown={e => { if (e.key === 'Escape') { update({ query: '' }); (e.target as HTMLInputElement).blur() } }} />
     {s.query && <button type="button" className="yx-ms-clear" aria-label="清空搜索" onClick={() => update({ query: '' })}><X size={12} /></button>}
   </label>
@@ -176,7 +193,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   </>
   const customButton = (onPicked?: () => void) => <button type="button" className={`yx-ms-custom${s.materialId === null ? ' is-active' : ''}`} onClick={() => { pickMaterial(api, null); onPicked?.() }}>
     <span className="yx-ms-custom-plus"><Plus size={16} /></span>
-    <span><b>自定义创建</b><small>自由填写提示词和比例</small></span>
+    <span><b>自定义创建</b></span>
   </button>
 
   if (narrow) {
@@ -186,7 +203,9 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
         <button type="button" className="yx-ms-picker" aria-haspopup="listbox" aria-expanded={menu} onClick={() => setMenu(v => !v)}>
           <span aria-hidden="true">{current ? MATERIAL_ICON[current.id] : '＋'}</span><b>{current ? current.name : '自定义创建'}</b><ChevronDown size={14} />
         </button>
-        <div className="yx-ms-viewtabs" role="tablist" aria-label="工作区">{tab('settings', '设置')}{tab('canvas', '画布')}{tab('history', '历史')}</div>
+        {layout === 'tabs'
+          ? <div className="yx-ms-viewtabs" role="tablist" aria-label="工作区">{tab('settings', '设置')}{tab('canvas', '画布')}{tab('history', '历史')}</div>
+          : <div className="yx-ms-viewtabs"><button type="button" aria-pressed={s.view === 'history'} className={s.view === 'history' ? 'is-active' : ''} onClick={() => update({ view: s.view === 'history' ? 'canvas' : 'history' })}>历史</button></div>}
       </div>
       {menu && <>
         <div className="yx-ms-menu-backdrop" onClick={() => setMenu(false)} />
@@ -222,219 +241,189 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
 export function CanvasEmpty({ api }: { api: StudioApi }) {
   const s = useStudio()
   const material = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
-  if (!material) return <div className="yx-ms-stage"><p className="yx-ms-stage-hint">在右侧写提示词、选比例，然后点「生成」。也可以从「历史」里选一张之前的图。</p></div>
-  const size = currentSize(s, material)
-  const missing = missingFields(material.id, s.values[material.id] ?? {})
-  const wide = !size || size.w >= size.h
+  const size = material ? currentSize(s, material) : null
   return <div className="yx-ms-stage">
-    <div className={`yx-ms-artboard${wide ? ' is-wide' : ' is-tall'}`} style={size ? { aspectRatio: `${size.w} / ${size.h}` } : undefined}>
-      <span aria-hidden="true">{MATERIAL_ICON[material.id]}</span>
-      <b>{material.name}</b>
-      <small>{size ? `${size.w} × ${size.h} ${size.unit} · 比例 ${ratioLabel(size)}` : '请先填写宽和高'}</small>
+    <div className={`yx-ms-artboard${!size || size.w >= size.h ? ' is-wide' : ' is-tall'}`} style={size ? { aspectRatio: `${size.w} / ${size.h}` } : undefined}>
+      <span aria-hidden="true">{material ? MATERIAL_ICON[material.id] : '＋'}</span>
+      <b>{material ? material.name : '自定义创建'}</b>
+      {size && <small>{size.w} × {size.h} {size.unit}</small>}
     </div>
-    <p className="yx-ms-stage-hint">{missing.length ? `在设置里填写「${missing[0]}」，然后点「生成设计」。` : '内容已填好，点「生成设计」开始。'}</p>
-    {!api.panelOpen && <button type="button" className="yx-ms-stage-btn" onClick={() => api.openPanel()}>打开设置面板</button>}
+    {!api.panelOpen && <button type="button" className="yx-ms-stage-btn" onClick={() => api.openPanel()}>设置</button>}
   </div>
 }
 
 // ── 右：物料生成面板 ────────────────────────────────────────────
 const FACT_KEY: Record<NonNullable<FieldSpec['from']>, string> = { theme: 'theme', school: 'school', date: 'activityDate', location: 'location', audience: 'audience', projectName: 'name' }
+/** 本次打开页面后已经自动带入过项目资料的物料：每种只带一次，用户清空的不会被再填回去。 */
+const autofilled = new Set<string>()
 
 export function MaterialPanel({ api }: { api: StudioApi }) {
   const s = useStudio()
   const material = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
   const spec = s.materialId ? MATERIAL_PROMPTS[s.materialId] : undefined
-  const [advanced, setAdvanced] = useState(false)
+  const [more, setMore] = useState(false)
   const [showPrompt, setShowPrompt] = useState(false)
   const [facts, setFacts] = useState<Record<string, unknown> | null>(null)
-  const [factsNote, setFactsNote] = useState('')
   const [filledKeys, setFilledKeys] = useState<string[]>([])
+  const [invalid, setInvalid] = useState<string[]>([])
+  const [customStyle, setCustomStyle] = useState(() => state.style !== '' && !STYLE_CHOICES.some(c => c.prompt === state.style))
+  const [fix, setFix] = useState('')
   const [price, setPrice] = useState<Record<string, number> | null>(null)
-  const [balance, setBalance] = useState<number | null>(null)
-  const scroller = useRef<HTMLDivElement>(null)
+  const form = useRef<HTMLDivElement>(null)
   // 报错是哪种物料生成时出的：换了物料就不再显示上一种物料的错误。
   const [errorOwner, setErrorOwner] = useState<{ error: string; materialId: string | null } | null>(null)
   useEffect(() => { setErrorOwner(api.error ? { error: api.error, materialId: state.materialId } : null) }, [api.error])
 
-  // 每张消耗和积分余额：读不到就不显示数字，不猜。生成结束后刷新余额。
   useEffect(() => {
     const controller = new AbortController()
+    fetch('/study/api/workspace', { credentials: 'same-origin', signal: controller.signal }).then(r => (r.ok ? r.json() : null)).then(d => { if (d?.facts) setFacts(d.facts) }).catch(() => {})
     fetchCreditPricing(controller.signal).then(p => setPrice(Object.fromEntries(p.imageModels.map(m => [m.model, m.creditsPerImage])))).catch(() => {})
     return () => controller.abort()
   }, [])
-  useEffect(() => {
-    if (api.generating) return
-    const controller = new AbortController()
-    fetchCreditSummary(controller.signal).then(b => setBalance(b.summary.availableCredits)).catch(() => {})
-    return () => controller.abort()
-  }, [api.generating])
 
+  // 物料模式默认用最高画质：出图明显更好，代价是更慢。用户改过就不再动。
+  const qualityTouched = useRef(false)
   useEffect(() => {
-    let alive = true
-    fetch('/study/api/workspace', { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : null)).then(d => { if (alive && d?.facts) setFacts(d.facts) }).catch(() => {})
-    return () => { alive = false }
-  }, [])
+    if (!material || qualityTouched.current || api.quality === 'high' || !api.qualities.some(q => q.value === 'high')) return
+    api.setQuality('high')
+  }, [material?.id, api.quality, api.qualities.length])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 第一次进某种物料：把项目里已有的学校、主题、日期等填进空着的输入框，闪一下提示核对。
+  const id = material?.id
+  useEffect(() => {
+    if (!id || !spec || !facts || autofilled.has(id)) return
+    autofilled.add(id)
+    const next = { ...(state.values[id] ?? {}) }
+    const filled: string[] = []
+    for (const field of spec.fields) {
+      if (!field.from || (next[field.key] ?? '').trim()) continue
+      // 项目没填课程主题时，标题先用项目名称。
+      const value = facts[FACT_KEY[field.from]] ?? (field.from === 'theme' ? facts.name : undefined)
+      if (typeof value === 'string' && value.trim()) { next[field.key] = value.trim().slice(0, field.max ?? 200); filled.push(field.key) }
+    }
+    if (!filled.length) return
+    update({ values: { ...state.values, [id]: next } })
+    setFilledKeys(filled)
+    const timer = setTimeout(() => setFilledKeys([]), 1800)
+    return () => clearTimeout(timer)
+  }, [id, facts])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setInvalid([]) }, [id])
 
   // 自定义创建：不渲染我们的表单，data-mode 让样式把原来的生成面板显示出来。
-  if (!material || !spec) return <div className="yx-ms-panel" data-mode="custom"><p className="yx-ms-custom-note">自定义创建：下面是原来的生成面板，提示词、比例和参考图都由你自己填。</p></div>
+  if (!material || !spec || !id) return <div className="yx-ms-panel" data-mode="custom" />
 
-  const id = material.id
   const values = s.values[id] ?? {}
   const picked = s.sizeIndex[id] ?? 0
   const custom = s.custom[id] ?? { w: '', h: '', unit: material.sizes[0]!.unit }
   const size = currentSize(s, material)
-  const setValue = (key: string, value: string) => update({ values: { ...s.values, [id]: { ...values, [key]: value } } })
+  const setValue = (key: string, value: string) => { update({ values: { ...s.values, [id]: { ...values, [key]: value } } }); if (invalid.includes(key)) setInvalid(invalid.filter(k => k !== key)) }
 
-  const roles = fieldRoles(id)
-  const missing = missingFields(id, values)
+  const missingKeys = spec.fields.filter(f => f.required && !(values[f.key] ?? '').trim()).map(f => f.key)
   const model = size ? nearestRatio(size, api.ratios) : null
-  const prompt = size && missing.length === 0 ? buildPrompt({ materialId: id, size, values, style: s.style, activityType: s.activityType || undefined, extra: s.extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }) : ''
-  const blocked = !size ? '请填写宽和高' : missing.length ? `还需要填写：${missing.join('、')}` : !api.configured ? '当前生图模型还没有配置好' : ''
-
-  const fillFromProject = () => {
-    if (!facts) { setFactsNote('没有读到当前项目的资料。'); return }
-    const next = { ...values }
-    const filled: string[] = []
-    for (const field of spec.fields) {
-      if (!field.from || (next[field.key] ?? '').trim()) continue
-      const value = facts[FACT_KEY[field.from]]
-      if (typeof value === 'string' && value.trim()) { next[field.key] = value.trim().slice(0, field.max ?? 200); filled.push(field.label) }
-    }
-    update({ values: { ...s.values, [id]: next } })
-    // 带入的输入框闪一下，方便逐项核对。
-    setFilledKeys(spec.fields.filter(f => filled.includes(f.label)).map(f => f.key))
-    setTimeout(() => setFilledKeys([]), 1800)
-    setFactsNote(filled.length ? `已带入：${filled.join('、')}。已经填过的没有覆盖，请核对。` : '项目资料里没有可以带入的内容，或者这些项已经填过了。')
-  }
-
+  const ready = Boolean(size) && missingKeys.length === 0
+  const prompt = ready ? buildPrompt({ materialId: id, size: size!, values, style: s.style, extra: s.extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }) : ''
   const cost = price?.[api.model]
-  const canGenerate = !blocked && !api.generating && Boolean(prompt)
+
   const run = () => {
-    if (!canGenerate) return
+    if (api.generating) return
+    // 没填完：不弹说明文字，直接把没填的框标红并把光标放进去。
+    if (!ready) {
+      setInvalid(size ? missingKeys : [...missingKeys, '__size'])
+      const target = form.current?.querySelector<HTMLElement>(size ? `[data-field="${missingKeys[0]}"] input, [data-field="${missingKeys[0]}"] select, [data-field="${missingKeys[0]}"] textarea` : '[data-field="__size"] input')
+      target?.focus()
+      return
+    }
+    if (!api.configured) return
     rememberGeneration(storage(), prompt, formOf(s), Date.now())
     api.generate(prompt, model?.value)
+  }
+  const refine = () => {
+    const text = fix.trim()
+    if (!text || api.generating || !api.selected) return
+    api.refine(text)
+    setFix('')
   }
   // 画布上这张图如果是从物料面板生成的，可以把当时的填写内容载回来。
   const shown = api.selected ? findGeneration(storage(), api.selected.prompt, KNOWN) : null
   const shownDiffers = shown !== null && api.selected!.prompt !== prompt
-  const sameAsShown = api.selected !== null && api.selected.prompt === prompt
+  const hasResult = api.selected !== null
+  const ratioNote = size && model && !model.exact ? `模型没有 ${ratioLabel(size)} 这个比例，会按 ${model.value} 生成并在两侧留白` : ''
 
   return <div className="yx-ms-panel" data-mode="material" onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run() } }}>
-    <div className="yx-ms-panel-scroll" ref={scroller}>
-      {shownDiffers && <div className="yx-ms-restore">
-        <span>画布上这张图是用「{MATERIAL_BY_ID.get(shown.materialId)?.name}」的另一组内容生成的。</span>
-        <button type="button" className="yx-ms-link" onClick={() => { update(applyGeneration(state, shown)); scroller.current?.scrollTo({ top: 0 }) }}>载入那次的填写内容</button>
-      </div>}
-      <section>
-        <h4>物料类型</h4>
-        <div className="yx-ms-type"><span aria-hidden="true">{MATERIAL_ICON[id]}</span><b>{material.name}</b><small>{MODE_LABEL[spec.mode]}</small></div>
-        <p className="yx-ms-hint">{MODE_NOTE[spec.mode]}</p>
-      </section>
+    <div className="yx-ms-panel-scroll" ref={form}>
+      {shownDiffers && <button type="button" className="yx-ms-restore" onClick={() => update(applyGeneration(state, shown))}>载入这张图的内容</button>}
 
-      <section>
-        <h4>尺寸设置 <small>宽 × 高</small></h4>
-        <div className="yx-ms-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={picked !== 'custom'} onClick={() => update({ sizeIndex: { ...s.sizeIndex, [id]: 0 } })}>常用尺寸</button>
-          <button type="button" role="tab" aria-selected={picked === 'custom'} onClick={() => update({ sizeIndex: { ...s.sizeIndex, [id]: 'custom' } })}>自定义尺寸</button>
-        </div>
-        {picked !== 'custom'
-          ? <div className="yx-ms-sizes">{material.sizes.map((option, index) => <button key={index} type="button" aria-pressed={picked === index}
-              className={picked === index ? 'is-active' : ''} onClick={() => update({ sizeIndex: { ...s.sizeIndex, [id]: index } })}>{sizeLabel(option)}</button>)}</div>
-          : <div className="yx-ms-custom-size">
-              <input inputMode="decimal" aria-label="宽" placeholder="宽" value={custom.w} onChange={e => update({ custom: { ...s.custom, [id]: { ...custom, w: e.target.value.replace(/[^\d.]/g, '') } } })} />
-              <span>×</span>
-              <input inputMode="decimal" aria-label="高" placeholder="高" value={custom.h} onChange={e => update({ custom: { ...s.custom, [id]: { ...custom, h: e.target.value.replace(/[^\d.]/g, '') } } })} />
-              <select aria-label="单位" value={custom.unit} onChange={e => update({ custom: { ...s.custom, [id]: { ...custom, unit: e.target.value as SizeUnit } } })}>
-                {(material.digitalOnly ? ['px'] : ['cm', 'mm']).map(unit => <option key={unit} value={unit}>{unit}</option>)}
-              </select>
-            </div>}
-        {size && <div className="yx-ms-preview">
-          <div className="yx-ms-preview-box"><div style={{ aspectRatio: `${size.w} / ${size.h}`, ...(size.w >= size.h ? { width: '100%' } : { height: '100%' }) }} /></div>
-          <p><Info size={12} />成品 {size.w} × {size.h} {size.unit}（比例 {ratioLabel(size)}）</p>
-        </div>}
-        {size && model && !model.exact && <p className="yx-ms-warn">当前模型没有 {ratioLabel(size)} 这个比例，会按最接近的 {model.value} 生成：成品画面会居中放在画布里，多出来的地方留白，裁掉留白后比例才是对的，清晰度也会比较低。</p>}
-        {size && !model && api.ratios.length > 0 && <p className="yx-ms-warn">当前模型的比例选项无法和成品比例对应，会按模型默认比例生成。</p>}
-        {material.needsStructure && <p className="yx-ms-hint">这类物料有缝边、夹持或粘贴等结构区域，成品尺寸只是初始规格，下单前需要按厂家模板确认。</p>}
-        {material.digitalOnly && <p className="yx-ms-hint">这是手机传播用的数字图，不是印刷品。</p>}
-      </section>
-
-      <section>
-        <div className="yx-ms-section-head"><h4>内容设置</h4><button type="button" className="yx-ms-link" onClick={fillFromProject}>从当前项目带入</button></div>
-        {factsNote && <p className="yx-ms-hint">{factsNote}</p>}
-        {spec.fields.map(field => <Field key={field.key} field={field} value={values[field.key] ?? ''} flash={filledKeys.includes(field.key)} onChange={v => setValue(field.key, v)} />)}
-        <label className="yx-ms-field"><span>活动类型</span>
-          <select value={s.activityType} onChange={e => update({ activityType: e.target.value })}>
-            <option value="">不指定</option>{ACTIVITY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+      <div className={`yx-ms-field${invalid.includes('__size') ? ' is-invalid' : ''}`} data-field="__size">
+        <span>尺寸{ratioNote && <i className="yx-ms-note" title={ratioNote} aria-label={ratioNote}><Info size={12} /></i>}</span>
+        <select aria-label="尺寸" value={String(picked)} onChange={e => update({ sizeIndex: { ...s.sizeIndex, [id]: e.target.value === 'custom' ? 'custom' : Number(e.target.value) } })}>
+          {material.sizes.map((option, index) => <option key={index} value={index}>{sizeLabel(option)}</option>)}
+          <option value="custom">自定义</option>
+        </select>
+        {picked === 'custom' && <div className="yx-ms-custom-size">
+          <input inputMode="decimal" aria-label="宽" placeholder="宽" value={custom.w} onChange={e => update({ custom: { ...s.custom, [id]: { ...custom, w: e.target.value.replace(/[^\d.]/g, '') } } })} />
+          <span>×</span>
+          <input inputMode="decimal" aria-label="高" placeholder="高" value={custom.h} onChange={e => update({ custom: { ...s.custom, [id]: { ...custom, h: e.target.value.replace(/[^\d.]/g, '') } } })} />
+          <select aria-label="单位" value={custom.unit} onChange={e => update({ custom: { ...s.custom, [id]: { ...custom, unit: e.target.value as SizeUnit } } })}>
+            {(material.digitalOnly ? ['px'] : ['cm', 'mm']).map(unit => <option key={unit} value={unit}>{unit}</option>)}
           </select>
-        </label>
-        <p className="yx-ms-hint">会画进图里：{roles.drawn.join('、')}。请填准确，AI 会照着写。</p>
-        {roles.reserved.length > 0 && <p className="yx-ms-hint">不画、只留出位置：{roles.reserved.join('、')}。这几项 AI 画出来是假的或容易出错，需要后续用真实内容叠加。</p>}
-      </section>
+        </div>}
+      </div>
 
-      <section>
-        <h4>设计风格</h4>
-        <label className="yx-ms-field"><span>风格要求<em>{s.style.length} / 80</em></span>
-          <textarea rows={2} maxLength={80} value={s.style} placeholder="例如：国潮水墨、未来科技感、手绘自然插画；不填则由 AI 按主题判断" onChange={e => update({ style: e.target.value })} />
-        </label>
-        <div className="yx-ms-chips" aria-label="风格参考">{['手绘自然插画', '国潮水墨', '简约教育风', '活力卡通'].map(text =>
-          <button key={text} type="button" onClick={() => update({ style: text })}>{text}</button>)}</div>
-        <p className="yx-ms-hint">点上面的词可以直接填入，也可以自己写风格、色彩和画面感觉；留空时由 AI 按主题判断。</p>
-      </section>
+      {spec.fields.map(field => <Field key={field.key} field={field} value={values[field.key] ?? ''} flash={filledKeys.includes(field.key)} invalid={invalid.includes(field.key)} onChange={v => setValue(field.key, v)} />)}
 
-      <section>
-        <button type="button" className="yx-ms-advanced" aria-expanded={advanced} onClick={() => setAdvanced(v => !v)}>高级设置{advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
-        {advanced && <>
-          {api.models.length > 1 && <label className="yx-ms-field"><span>生图模型</span>
-            <select value={api.model} onChange={e => api.setModel(e.target.value)}>
-              {api.models.map(m => <option key={m.value} value={m.value}>{m.label}{price?.[m.value] !== undefined ? `（${price[m.value]} 积分 / 张）` : ''}</option>)}
-            </select>
-          </label>}
-          {api.qualities.length > 1 && <label className="yx-ms-field"><span>画质</span>
-            <select value={api.quality} onChange={e => api.setQuality(e.target.value)}>
-              {api.qualities.map(q => <option key={q.value} value={q.value}>{q.label}</option>)}
-            </select>
-          </label>}
-          <label className="yx-ms-field"><span>补充要求</span>
-            <textarea rows={3} maxLength={200} value={s.extra} placeholder="例如：以蓝色为主色；画面里要有帐篷和营火" onChange={e => update({ extra: e.target.value })} />
-          </label>
-          <dl className="yx-ms-specs">
-            <dt>建议有效 PPI</dt><dd>{material.ppi ?? '不适用'}</dd>
-            <dt>交付形态</dt><dd>{material.delivery}</dd>
-          </dl>
-          <p className="yx-ms-hint">高清输出、出血和印前检查还没有接入。现在生成的是设计稿，分辨率通常不够直接印刷大尺寸物料。</p>
-          <button type="button" className="yx-ms-link" disabled={!prompt} onClick={() => setShowPrompt(v => !v)}>{showPrompt ? '收起提示词' : '查看将要发送的提示词'}</button>
-          {showPrompt && prompt && <pre className="yx-ms-prompt">{prompt}</pre>}
-        </>}
-      </section>
+      <div className="yx-ms-field">
+        <span>风格</span>
+        <div className="yx-ms-chips" role="radiogroup" aria-label="风格">
+          {STYLE_CHOICES.map(choice => <button key={choice.label} type="button" role="radio" aria-checked={!customStyle && s.style === choice.prompt}
+            className={!customStyle && s.style === choice.prompt ? 'is-active' : ''} onClick={() => { setCustomStyle(false); update({ style: choice.prompt }) }}>{choice.label}</button>)}
+          <button type="button" role="radio" aria-checked={customStyle} className={customStyle ? 'is-active' : ''} onClick={() => { setCustomStyle(true); update({ style: '' }) }}>自定义</button>
+        </div>
+        {customStyle && <input aria-label="自定义风格" maxLength={80} value={s.style} placeholder="例如：水彩、暖色调" onChange={e => update({ style: e.target.value })} />}
+      </div>
+
+      <button type="button" className="yx-ms-advanced" aria-expanded={more} onClick={() => setMore(v => !v)}>更多设置{more ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
+      {more && <>
+        {api.models.length > 1 && <label className="yx-ms-field"><span>模型</span>
+          <select value={api.model} onChange={e => api.setModel(e.target.value)}>{api.models.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select>
+        </label>}
+        {api.qualities.length > 1 && <label className="yx-ms-field"><span>画质</span>
+          <select value={api.quality} onChange={e => { qualityTouched.current = true; api.setQuality(e.target.value) }}>{api.qualities.map(q => <option key={q.value} value={q.value}>{q.label}</option>)}</select>
+        </label>}
+        <label className="yx-ms-field"><span>补充要求</span>
+          <textarea rows={2} maxLength={200} value={s.extra} onChange={e => update({ extra: e.target.value })} />
+        </label>
+        <button type="button" className="yx-ms-link" disabled={!prompt} onClick={() => setShowPrompt(v => !v)}>{showPrompt ? '收起提示词' : '查看提示词'}</button>
+        {showPrompt && prompt && <pre className="yx-ms-prompt">{prompt}</pre>}
+      </>}
     </div>
 
     <div className="yx-ms-footer">
-      {api.error && errorOwner?.error === api.error && errorOwner.materialId === id && <p className="yx-ms-error" role="alert">{api.error}<br /><small>填写的内容都还在，可以直接重试。</small></p>}
-      {blocked && !api.generating && <p className="yx-ms-blocked">{blocked}</p>}
+      {api.error && errorOwner?.error === api.error && errorOwner.materialId === id && <p className="yx-ms-error" role="alert">{api.error}</p>}
+      {hasResult && !api.generating && <div className="yx-ms-fix">
+        <input aria-label="修改这张图" value={fix} maxLength={120} placeholder="改一下：标题再大一点" onChange={e => setFix(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); refine() } }} />
+        <button type="button" disabled={!fix.trim()} onClick={refine}>修改</button>
+      </div>}
       {api.generating
-        ? <button type="button" className="yx-ms-generate is-cancel" onClick={() => api.cancel()}>生成中… 点击取消</button>
-        : <button type="button" className="yx-ms-generate" disabled={!canGenerate} title="Ctrl / ⌘ + Enter" onClick={run}>
-            <Sparkles size={16} />{sameAsShown ? '再生成一张' : '生成设计'}
+        ? <button type="button" className="yx-ms-generate is-cancel" onClick={() => api.cancel()}>取消</button>
+        : <button type="button" className="yx-ms-generate" disabled={!api.configured} title="Ctrl / ⌘ + Enter" onClick={run}>
+            <Sparkles size={16} />{hasResult ? '换一版' : '生成'}{cost !== undefined && <small>{cost} 积分</small>}
           </button>}
-      <p className="yx-ms-cost">
-        {cost !== undefined ? `本次消耗 ${cost} 积分` : '生成会消耗积分'}{balance !== null ? ` · 余额 ${balance}` : ''}{cost !== undefined && balance !== null && balance < cost ? '（余额不足）' : ''}
-        <br />画面里的文字由 AI 绘制，可能有错字，请逐字核对。
-      </p>
     </div>
   </div>
 }
 
-function Field({ field, value, flash, onChange }: { field: FieldSpec; value: string; flash?: boolean; onChange(value: string): void }) {
-  const cls = `yx-ms-field${flash ? ' is-flash' : ''}`
-  const label = <span>{field.label}{field.required && <i aria-hidden="true"> *</i>}{field.max && !field.options ? <em>{value.length} / {field.max}</em> : null}</span>
-  if (field.options) return <label className={cls}>{label}
+function Field({ field, value, flash, invalid, onChange }: { field: FieldSpec; value: string; flash?: boolean; invalid?: boolean; onChange(value: string): void }) {
+  const cls = `yx-ms-field${flash ? ' is-flash' : ''}${invalid ? ' is-invalid' : ''}`
+  const label = <span>{field.label}{field.required && <i aria-hidden="true"> *</i>}</span>
+  if (field.options) return <label className={cls} data-field={field.key}>{label}
     <select value={value} onChange={e => onChange(e.target.value)}><option value="">请选择</option>{field.options.map(o => <option key={o} value={o}>{o}</option>)}</select>
   </label>
-  if (field.multiline) return <label className={cls}>{label}
-    <textarea rows={3} value={value} maxLength={field.max} placeholder={field.placeholder} onChange={e => onChange(e.target.value)} />
+  if (field.multiline) return <label className={cls} data-field={field.key}>{label}
+    <textarea rows={2} value={value} maxLength={field.max} onChange={e => onChange(e.target.value)} />
   </label>
-  return <label className={cls}>{label}
-    <input value={value} maxLength={field.max} placeholder={field.placeholder} onChange={e => onChange(e.target.value)} />
+  return <label className={cls} data-field={field.key}>{label}
+    <input value={value} maxLength={field.max} onChange={e => onChange(e.target.value)} />
   </label>
 }
 

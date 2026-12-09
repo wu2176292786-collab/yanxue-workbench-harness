@@ -150,4 +150,36 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-field.is-flash input,.yx-ms-field.is-flash textarea{border-color:#6A9BE0;background:#EAF1FB;transition:background .3s}
 .yx-ms-generate.is-cancel{background:linear-gradient(135deg,#8A93A6,#6E778B)}
 .yx-ms-error small{opacity:.8}
+
+/* ── 极简化（2026-12-09）：只留功能标签和输入框 ─────────────── */
+.yx-ms-panel-scroll{gap:12px}
+.yx-ms-field.is-invalid input,.yx-ms-field.is-invalid select,.yx-ms-field.is-invalid textarea{border-color:#D70015;box-shadow:0 0 0 3px rgba(215,0,21,.12)}
+.yx-ms-field>input,.yx-ms-field>select{width:100%}
+.yx-ms-note{display:inline-flex;margin-left:6px;color:#B26A12;cursor:help;font-style:normal}
+.yx-ms-chips button.is-active{border-color:#6A9BE0;background:#EAF1FB;color:#35588F;font-weight:600}
+.yx-ms-restore{align-self:flex-start;flex-direction:row;height:28px;padding:0 12px;border:0;border-radius:999px;background:#EAF1FB;color:#35588F;font:inherit;font-size:12px;cursor:pointer}
+.yx-ms-fix{display:flex;gap:6px}
+.yx-ms-fix input{flex:1;min-width:0;height:36px;padding:0 10px;border:1px solid var(--ig-line,#E3E6EC);border-radius:9px;background:var(--ig-bg,#fff);color:inherit;font:inherit;font-size:13px;outline:0}
+.yx-ms-fix input:focus{border-color:#8FB4E8;box-shadow:0 0 0 3px rgba(143,180,232,.25)}
+.yx-ms-fix button{height:36px;padding:0 14px;border:0;border-radius:9px;background:#EAF1FB;color:#35588F;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.yx-ms-fix button:disabled{opacity:.45;cursor:not-allowed}
+.yx-ms-generate small{margin-left:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.22);font-size:11px;font-weight:500}
+.yx-ms-footer{gap:8px}
+.yx-ms-stage{gap:12px}
+
+/* 中等宽度（右侧栏默认宽度）：上面一行选择框，下面左边设置、右边画布，填和看在同一屏 */
+.dsh-ig-workbench .dsh-ig-workbench-grid[data-yx-layout="split"]{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr)!important;grid-template-rows:auto minmax(0,1fr);height:0;flex:1 1 0}
+.dsh-ig-workbench-grid[data-yx-layout="split"]>.yx-ms-library.is-topbar{grid-column:1 / -1;grid-row:1}
+.dsh-ig-workbench-grid[data-yx-layout="split"]>.dsh-ig-generate-panel{display:flex;grid-column:1;grid-row:2;border-right:1px solid var(--ig-line,#E3E6EC)}
+.dsh-ig-workbench-grid[data-yx-layout="split"]>.dsh-ig-canvas-column{display:flex;grid-column:2;grid-row:2}
+.dsh-ig-workbench-grid[data-yx-layout="split"]>.dsh-ig-recent-panel{display:none;grid-column:2;grid-row:2}
+.dsh-ig-workbench-grid[data-yx-layout="split"][data-yx-view="history"]>.dsh-ig-recent-panel{display:flex}
+.dsh-ig-workbench-grid[data-yx-layout="split"][data-yx-view="history"]>.dsh-ig-canvas-column{display:none}
+/* 两栏时画布只有四五百像素宽：工具栏保持图标，不恢复文字 */
+.dsh-ig-workbench-grid[data-yx-layout="split"] .dsh-ig-canvas-toolbar.is-compact button{font-size:0;width:30px;padding:0}
+.dsh-ig-workbench-grid[data-yx-layout="split"] .dsh-ig-canvas-toolbar.is-compact button>span{display:none}
+.dsh-ig-workbench-grid[data-yx-layout="split"] .dsh-ig-canvas-toolbar.is-compact .dsh-ig-toolbar-divider{display:none}
+/* 物料模式下，图片下方那段完整提示词对运营没有用，收起来；下载、收藏等按钮保留 */
+.dsh-ig-workbench-grid[data-yx-mode="material"] .dsh-ig-result-actions>p,
+.dsh-ig-workbench-grid[data-yx-mode="material"] .dsh-ig-result-meta{display:none}
 `

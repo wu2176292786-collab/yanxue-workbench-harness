@@ -35,6 +35,8 @@
  *      切到预览画布、打开/收起两侧面板、取消生成、切换模型与画质、当前选中的图。
  *      物料模式用的是插件自带的「预览」画布（有生成中状态、结果操作条、缩放），
  *      无限画布仍然可以从工具栏切过去。
+ *    - v3（2026-12-09）：增加 refine(说明)——以画布上当前这张图为底图，按一句话修改。
+ *      走的是插件自己的「继续编辑（垫图）」和图生图提交，这里只是替用户点了那两下。
  *
  * 6) 预览工具栏先紧凑、绝不重叠（2026-12-08）
  *    - 上游固定 520px 才进入紧凑模式，但全标签工具栏实际约需 800px；在 Retina/窄侧栏
@@ -59,7 +61,7 @@ const MARK_CANVAS = 'yx-canvas-keepalive-v2'
 const MARK_COLUMN = 'yx-canvas-column-pos-v1'
 const MARK_CAMERA = 'yx-canvas-camera-guard-v1'
 const MARK_PILL = 'yx-pill-label-v1'
-const MARK_MATERIALS = 'yx-material-studio-v2'
+const MARK_MATERIALS = 'yx-material-studio-v3'
 const MARK_TOOLBAR = 'yx-canvas-toolbar-overlap-v1'
 const MARK_DELETE = 'yx-gallery-delete-fast-v1'
 
@@ -225,7 +227,8 @@ if (patched.includes(MARK_MATERIALS)) {
     '}, []);',
     '(0, react.useEffect)(() => {',
     '\tconst pending = yxPendingRef.current;',
-    '\tif (pending === null || mode !== "generate" || prompt !== pending.prompt || pending.ratio !== void 0 && ratio !== pending.ratio) return;',
+    '\tif (pending === null || prompt !== pending.prompt) return;',
+    '\tif (pending.edit ? mode !== "edit" || references.length === 0 : mode !== "generate" || pending.ratio !== void 0 && ratio !== pending.ratio) return;',
     '\tyxPendingRef.current = null;',
     '\tsubmit();',
     '});',
@@ -252,6 +255,15 @@ if (patched.includes(MARK_MATERIALS)) {
     '\tsetQuality: setGenerationQuality,',
     '\tselected: selected === null ? null : { id: selected.id, prompt: selected.prompt },',
     '\tstartNew,',
+    '\trefine: (instruction) => {',
+    '\t\tif (isGenerating || selected === null) return;',
+    '\t\tyxPendingRef.current = { prompt: instruction, edit: true };',
+    '\t\tsetError(null);',
+    '\t\tclearAllReferences();',
+    '\t\tif (activeProfile?.ratioOptions?.some((option) => option.value === selected.aspectRatio)) setRatio(selected.aspectRatio);',
+    '\t\tsetPrompt(instruction);',
+    '\t\tsetTimeout(() => { void continueEdit(); }, 0);',
+    '\t},',
     '\tgenerate: (nextPrompt, nextRatio) => {',
     '\t\tif (isGenerating) return;',
     '\t\tyxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio };',
