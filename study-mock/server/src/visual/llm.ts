@@ -148,9 +148,10 @@ function cap(text: string): string {
  * 云上实测（2026-12-09）：MiniMax-M3.1-Flash 默认先推理再作答，推理也算进 max_tokens。
  * 原来给 700，真实请求里推理就用了 699，正文一个字都没轮到——线上表现为每次都退回固定模板。
  * 答案本身只有两三百字，上限放到 3000 是给推理留余量；按量计费，上限高不等于每次都花到上限。
+ * 超时按实测最慢的一次（41 秒）翻倍留余量；超时了会退回固定模板，不能让用户白等太久。
  */
 const STUDIO_MAX_TOKENS = 3000
-const STUDIO_TIMEOUT_MS = 45_000
+const STUDIO_TIMEOUT_MS = 90_000
 
 export async function generateVisualSpec(facts: ProjectFacts, known: string): Promise<LlmOutcome<VisualSpecDraft>> {
   const user = cap([factsBlock(facts), '请为这个项目写一套视觉规范。'].join('\n\n'));

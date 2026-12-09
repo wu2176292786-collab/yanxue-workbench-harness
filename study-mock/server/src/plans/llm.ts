@@ -71,6 +71,8 @@ export async function callTextLlm(opts: {
       signal: controller.signal,
     });
   } catch (err) {
+    // 超时是 AbortController 主动断的，浏览器/Node 给的英文消息（This operation was aborted）不能给用户看。
+    if ((err as Error).name === 'AbortError') throw new TextLlmError('文字模型这次想得太久，超时了，请再试一次', 'upstream');
     throw new TextLlmError(`文本模型服务连接失败：${(err as Error).message}`, 'upstream');
   } finally {
     clearTimeout(timer);
