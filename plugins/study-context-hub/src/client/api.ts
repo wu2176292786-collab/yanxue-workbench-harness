@@ -179,6 +179,9 @@ export const ctxApi = {
   createSupplier: (body: Partial<Supplier>) => request<{ supplier: Supplier }>('POST', 'suppliers', body),
   patchSupplier: (supplierId: string, body: Record<string, unknown>) => request<{ supplier: Supplier }>('PATCH', `suppliers/${id(supplierId)}`, body),
   deleteSupplier: (supplierId: string, expectedRevision: number) => request<{ ok: true }>('DELETE', `suppliers/${id(supplierId)}${qs({ expectedRevision })}`),
+  /** 批量删除：每家独立结算，版本不对或已不存在的会跳过并在结果里说明。 */
+  batchDeleteSuppliers: (items: { supplierId: string; expectedRevision: number }[]) =>
+    request<{ results: { supplierId: string; outcome: 'deleted' | 'skipped'; reason?: string }[]; deleted: number; skipped: number }>('POST', 'suppliers/batch-delete', { items }),
 
   createService: (supplierId: string, body: Partial<SupplierService>) => request<{ service: SupplierService }>('POST', `suppliers/${id(supplierId)}/services`, body),
   patchService: (serviceId: string, body: Record<string, unknown>) => request<{ service: SupplierService }>('PATCH', `services/${id(serviceId)}`, body),

@@ -2,11 +2,11 @@
  * 供应商资源库：列表（搜索、分类、状态、过期/缺价徽标）、新建/编辑供应商、详情抽屉、表格导入与导入历史。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, Download, FileSpreadsheet, History, Pencil, Plus, Search, Truck, Upload } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, FileSpreadsheet, History, Pencil, Plus, Search, Trash2, Truck, Upload } from 'lucide-react'
 import { ctxApi, type Supplier, type SupplierSummary } from './api.ts'
 import type { AskAgent } from './ask.ts'
 import { AUDIENCE, BILLING_UNIT, BUILTIN_CATEGORIES, QUAL_VERIFIED, QUOTE_STATUS, SEASON, SUPPLIER_STATUS, categoryLabel, deriveRegion, fmtDate, fmtDateTime, priceText, takePendingImport } from './format.ts'
-import { Empty, ErrorBox, Field, Modal, Skeleton, Tag, orNull, useLoad, useToast } from './parts.tsx'
+import { Confirm, Empty, ErrorBox, Field, Modal, Skeleton, Tag, orNull, useLoad, useToast } from './parts.tsx'
 import { SupplierDrawer } from './SupplierDrawer.tsx'
 import { ImportHistory, ImportWizard } from './ImportWizard.tsx'
 
@@ -22,6 +22,17 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
   // 行内展开（可以同时展开多家）：点开就能看到全部信息，不用挨个进抽屉。
   const [expandedIds, setExpandedIds] = useState<string[]>([])
   const toggleExpand = (supplierId: string) => setExpandedIds(ids => (ids.includes(supplierId) ? ids.filter(x => x !== supplierId) : [...ids, supplierId]))
+  // 多选：勾几家一起删除。记下名字和版本号——翻页后选择仍然有效，删除按登记时的版本结算，
+  // 期间资料被别人改过的那家会被后端跳过并说明。
+  const [selected, setSelected] = useState<Record<string, { name: string; revision: number }>>({})
+  const [batchDeleting, setBatchDeleting] = useState(false)
+  const selectedIds = Object.keys(selected)
+  const toggleSelect = (s: SupplierSummary) => setSelected(prev => {
+    const next = { ...prev }
+    if (next[s.supplierId]) delete next[s.supplierId]
+    else next[s.supplierId] = { name: s.name, revision: s.revision }
+    return next
+  })
   const [creating, setCreating] = useState(false)
   const [importing, setImporting] = useState<string | 'new' | null>(null)
   const [history, setHistory] = useState(false)
@@ -84,10 +95,25 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
           <button type="button" className="cx-btn" onClick={() => setCreating(true)}><Plus size={14} />手动新建一家</button>
         </Empty>)
       : <>
+        {selectedIds.length > 0 && <div className="cx-batchbar">
+          <span>已选 <b>{selectedIds.length}</b> 家</span>
+          <span className="cx-spacer" />
+          <button type="button" className="cx-btn small" onClick={() => setSelected({})}>取消选择</button>
+          <button type="button" className="cx-btn small danger" onClick={() => setBatchDeleting(true)}><Trash2 size={13} />删除所选</button>
+        </div>}
         <div className="cx-table-wrap">
           <table className="cx-table clickable">
-            <thead><tr><th>供应商</th><th>类别</th><th>所在地</th><th>合作状态</th><th>服务与报价</th><th>价格提醒</th><th>资质</th><th>更新</th></tr></thead>
-            <tbody>{items.map(s => <SupplierRow key={s.supplierId} s={s} expanded={expandedIds.includes(s.supplierId)} onToggle={() => toggleExpand(s.supplierId)} onEdit={() => setOpenId(s.supplierId)} />)}</tbody>
+            <thead><tr>
+              <th className="cx-checkcol"><input type="checkbox" aria-label="全选本页" checked={items.length > 0 && items.every(s => selected[s.supplierId])}
+                onChange={e => setSelected(prev => {
+                  const next = { ...prev }
+                  if (e.target.checked) for (const s of items) next[s.supplierId] = { name: s.name, revision: s.revision }
+                  else for (const s of items) delete next[s.supplierId]
+                  return next
+                })}
+                onClick={e => e.stopPropagation()} /></th>
+              <th>供应商</th><th>类别</th><th>所在地</th><th>合作状态</th><th>服务与报价</th><th>价格提醒</th><th>资质</th><th>更新</th></tr></thead>
+            <tbody>{items.map(s => <SupplierRow key={s.supplierId} s={s} expanded={expandedIds.includes(s.supplierId)} selected={!!selected[s.supplierId]} onSelect={() => toggleSelect(s)} onToggle={() => toggleExpand(s.supplierId)} onEdit={() => setOpenId(s.supplierId)} />)}</tbody>
           </table>
         </div>
         {total > PAGE && <div className="cx-pager">
@@ -97,6 +123,18 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
         </div>}
       </>}
 
+    {batchDeleting && <Confirm title={`删除所选的 ${selectedIds.length} 家供应商？`} danger okText={`删除 ${selectedIds.length} 家`} onClose={() => setBatchDeleting(false)}
+      text={<>
+        将同时删除这些供应商名下的全部服务和报价，<b>无法恢复</b>。已经加入项目预算的价格不受影响（项目里保存的是当时的价格）。
+        <div className="cx-expand-label" style={{ marginTop: 8 }}>{Object.values(selected).map(x => x.name).slice(0, 8).join('、')}{selectedIds.length > 8 ? ` 等 ${selectedIds.length} 家` : ''}</div>
+      </>}
+      onOk={async () => {
+        const chosen = Object.entries(selected).map(([supplierId, x]) => ({ supplierId, expectedRevision: x.revision }))
+        const res = await ctxApi.batchDeleteSuppliers(chosen)
+        setSelected({})
+        refreshAll()
+        showToast(res.skipped > 0 ? `已删除 ${res.deleted} 家；${res.skipped} 家跳过（资料刚被改过或已不存在），请刷新查看` : `已删除 ${res.deleted} 家供应商`)
+      }} />}
     {openId && <SupplierDrawer supplierId={openId} categories={categoryOptions} onClose={() => setOpenId(null)} onChanged={refreshAll} onDeleted={() => { setOpenId(null); refreshAll(); showToast('供应商已删除') }} />}
     {creating && <SupplierForm categories={categoryOptions} onClose={() => setCreating(false)} onSaved={s => { setCreating(false); refreshAll(); setOpenId(s.supplierId); showToast('供应商已新建，可以继续添加服务和报价') }} />}
     {importing && <ImportWizard batchId={importing === 'new' ? null : importing} onClose={() => setImporting(null)} onCommitted={refreshAll} askAgent={askAgent} />}
@@ -105,13 +143,14 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
   </section>
 }
 
-function SupplierRow({ s, expanded, onToggle, onEdit }: { s: SupplierSummary; expanded: boolean; onToggle: () => void; onEdit: () => void }) {
+function SupplierRow({ s, expanded, selected, onSelect, onToggle, onEdit }: { s: SupplierSummary; expanded: boolean; selected: boolean; onSelect: () => void; onToggle: () => void; onEdit: () => void }) {
   const qual = s.qualifications ?? []
   const verified = qual.filter(x => x.verified === 'verified').length
   const expired = qual.filter(x => x.verified === 'expired').length
   const region = s.regionDisplay ?? deriveRegion(s.region, s.contact?.address)
   return <>
     <tr onClick={onToggle} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onToggle() }} aria-expanded={expanded}>
+      <td className="cx-checkcol" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`选择 ${s.name}`} checked={selected} onChange={onSelect} /></td>
       <td><div className="cx-name cx-name-expand">{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{s.name}</div>{s.contact?.person && <div className="cx-sub">联系人 {s.contact.person}</div>}</td>
       <td>{categoryLabel(s.category)}</td>
       <td>{region ?? <span className="cx-muted">未填</span>}{!s.region && region && <div className="cx-sub">按地址补全</div>}</td>
@@ -129,7 +168,7 @@ function SupplierRow({ s, expanded, onToggle, onEdit }: { s: SupplierSummary; ex
       </div>}</td>
       <td className="cx-sub">{fmtDate(s.updatedAt)}</td>
     </tr>
-    {expanded && <tr className="cx-expand-row"><td colSpan={8} onClick={e => e.stopPropagation()}>
+    {expanded && <tr className="cx-expand-row"><td colSpan={9} onClick={e => e.stopPropagation()}>
       <SupplierInlineDetail s={s} onEdit={onEdit} />
     </td></tr>}
   </>

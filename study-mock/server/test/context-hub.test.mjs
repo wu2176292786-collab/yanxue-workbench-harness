@@ -86,6 +86,47 @@ describe('供应商、服务与报价版本', () => {
     const filtered = (await call('GET', `/api/context/suppliers?region=${encodeURIComponent('天津市')}`)).json();
     assert.deepEqual(filtered.items.map((s) => s.name), ['滨海车队']);
   });
+
+  test('批量删除：每家独立结算，连带删掉服务和报价；版本不对的那家跳过并说明', async () => {
+    const { call } = fresh();
+    const a = await seedSupplier(call, A, { name: '阳光农场' });
+    const b = await seedSupplier(call, A, { name: '月光牧场' });
+    const c = await seedSupplier(call, A, { name: '星辰营地' });
+    // b 的资料期间被人改过一次，手里拿的是旧版本号
+    const list = (await call('GET', '/api/context/suppliers')).json();
+    const revOf = (id) => list.items.find((s) => s.supplierId === id).revision;
+
+    const res = await call('POST', '/api/context/suppliers/batch-delete', {
+      items: [
+        { supplierId: a.supplierId, expectedRevision: revOf(a.supplierId) },
+        { supplierId: b.supplierId, expectedRevision: revOf(b.supplierId) + 5 },
+        { supplierId: 'sp_0000000000000000', expectedRevision: 1 },
+        { supplierId: c.supplierId, expectedRevision: revOf(c.supplierId) },
+      ],
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().deleted, 2);
+    assert.equal(res.json().skipped, 2);
+    const outcomeOf = (id) => res.json().results.find((r) => r.supplierId === id);
+    assert.equal(outcomeOf(a.supplierId).outcome, 'deleted');
+    assert.equal(outcomeOf(c.supplierId).outcome, 'deleted');
+    assert.equal(outcomeOf(b.supplierId).outcome, 'skipped');
+    assert.match(outcomeOf(b.supplierId).reason, /刷新/);
+    assert.equal(outcomeOf('sp_0000000000000000').outcome, 'skipped');
+
+    // 删掉的供应商连带服务、报价都没了；跳过的那家原样保留
+    assert.equal((await call('GET', `/api/context/suppliers/${a.supplierId}`)).statusCode, 404);
+    assert.equal((await call('GET', `/api/context/services/${a.serviceId}`)).statusCode, 404);
+    const remaining = (await call('GET', `/api/context/suppliers/${b.supplierId}`)).json();
+    assert.equal(remaining.services.length, 1);
+    const rest = (await call('GET', '/api/context/suppliers')).json();
+    assert.equal(rest.total, 1, '只剩被跳过的月光牧场');
+    assert.equal(rest.items[0].name, '月光牧场');
+
+    // Agent 一律不能批量删
+    const denied = await call('POST', '/api/context/suppliers/batch-delete', { items: [{ supplierId: b.supplierId, expectedRevision: 2 }] }, AGENT);
+    assert.equal(denied.statusCode, 403);
+  });
 });
 
 describe('Agent 只读与联系方式', () => {

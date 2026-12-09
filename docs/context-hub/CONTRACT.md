@@ -99,6 +99,7 @@ interface SupplierQuote {
 - `POST /api/context/suppliers` body `Partial<Supplier>`（name、category 必填）→ `{ supplier }`
 - `PATCH /api/context/suppliers/:id` body `{ expectedRevision, ...fields }` → `{ supplier }`
 - `DELETE /api/context/suppliers/:id?expectedRevision=n` → `{ ok: true }`（连带删除其服务和报价；已被项目快照引用的不影响项目快照）
+- `POST /api/context/suppliers/batch-delete` body `{ items: [{ supplierId, expectedRevision }] }`（≤100 家）→ `{ results: [{ supplierId, outcome: 'deleted'|'skipped', reason? }], deleted, skipped }`；每家独立结算：版本对不上或已不存在的跳过并说明，其余按单个删除的同样规则连带删除服务和报价。
 - `POST /api/context/suppliers/:id/services` body `Partial<SupplierService>` → `{ service }`
 - `PATCH /api/context/services/:serviceId` `{ expectedRevision, ... }` → `{ service }`
 - `DELETE /api/context/services/:serviceId?expectedRevision=n`

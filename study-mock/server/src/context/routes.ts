@@ -229,6 +229,42 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     return { ok: true };
   });
 
+  /**
+   * 批量删除：body { items: [{ supplierId, expectedRevision }] }（最多 100 家）。
+   * 每家独立结算——版本对不上或已不存在的那家跳过并在结果里说明，其余照删；
+   * 连带删除服务和报价的规则和单个删除一致，项目里已存的价格快照不受影响。
+   */
+  app.post('/api/context/suppliers/batch-delete', async (req) => {
+    const scope = ctx.scopeOf(req);
+    const body = isObj(req.body) ? req.body as Record<string, unknown> : {};
+    if (!Array.isArray(body.items) || body.items.length === 0) bad('请选择要删除的供应商');
+    const items = body.items as unknown[];
+    if (items.length > 100) bad('一次最多删除 100 家供应商');
+    const { services, quotes } = await allOf(scope);
+    const results: { supplierId: string; outcome: 'deleted' | 'skipped'; reason?: string }[] = [];
+    const seen = new Set<string>();
+    for (const raw of items) {
+      if (!isObj(raw)) continue;
+      const supplierId = typeof raw.supplierId === 'string' ? raw.supplierId : '';
+      if (!ID_RE.test(supplierId) || seen.has(supplierId)) continue;
+      seen.add(supplierId);
+      const row = await store().get<Supplier>(scope, 'supplier', supplierId);
+      if (!row) {
+        results.push({ supplierId, outcome: 'skipped', reason: '这条已经不存在了（可能刚被删除）' });
+        continue;
+      }
+      if (raw.expectedRevision !== row.record.revision) {
+        results.push({ supplierId, outcome: 'skipped', reason: '资料刚被改过，请刷新后再删' });
+        continue;
+      }
+      for (const q of quotes.filter((x) => x.supplierId === supplierId)) await store().delete(scope, 'quote', q.quoteId);
+      for (const s of services.filter((x) => x.supplierId === supplierId)) await store().delete(scope, 'service', s.serviceId);
+      await store().delete(scope, 'supplier', supplierId);
+      results.push({ supplierId, outcome: 'deleted' });
+    }
+    return { results, deleted: results.filter((r) => r.outcome === 'deleted').length, skipped: results.filter((r) => r.outcome === 'skipped').length };
+  });
+
   // ── 服务 ──────────────────────────────────────────────
   const assertUniqueService = async (scope: string, supplierId: string, name: string, exceptId: string | null) => {
     const { services } = await allOf(scope);

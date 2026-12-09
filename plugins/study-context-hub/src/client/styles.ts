@@ -152,6 +152,9 @@ export const CONTEXT_CSS = String.raw`
 .cx-quote-ops { display: flex; gap: 10px; flex-wrap: wrap; }
 
 /* 行内展开详情（供应商列表：点开看到全部信息，不用进抽屉） */
+.cx-checkcol { width: 34px; padding-right: 0 !important; }
+.cx-checkcol input { width: 15px; height: 15px; accent-color: var(--cx-accent, #3B6FE0); cursor: pointer; }
+.cx-batchbar { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 8px 12px; background: #FFF7ED; border: 1px solid #FDE4C4; border-radius: 10px; font-size: 13px; }
 .cx-name-expand { display: flex; align-items: center; gap: 4px; }
 .cx-name-expand svg { flex: none; color: var(--cx-sub); }
 .cx-expand-row td { background: #F8FAFE; padding: 0 12px 14px; cursor: default; }
