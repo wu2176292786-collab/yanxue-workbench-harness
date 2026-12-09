@@ -151,7 +151,7 @@ const SPEC: VisualSpec = {
   illustrationStyle: '清新的水彩自然插画，线条柔和',
   coreElements: ['候鸟', '芦苇', '望远镜'],
   titleStyle: '圆润的手写感标题字',
-  forbiddenElements: ['不要出现印章'],
+  forbiddenElements: ['不要出现印章', '写实照片风格', '非湿地主题装饰'],
 }
 const bannerSize = MATERIALS.find(m => m.id === 'banner')!.sizes[0]!
 const bannerValues = { title: '湿地观鸟' }
@@ -177,7 +177,10 @@ test('用户选了风格词：画面方案之外，它作为风格约束出现�
 
 test('没有画面方案（退回固定模板）：有项目视觉规范就按规范来，保证同一项目是一套', () => {
   const prompt = buildPrompt({ materialId: 'poster', size: MATERIALS.find(m => m.id === 'poster')!.sizes[0]!, values: { title: '春日研学营' }, visualSpec: SPEC })
-  assert.match(prompt, /项目视觉规范：主色 湿地绿 #2E7D32；辅色 天空蓝 #7FB8E6；强调色 暖橙 #F5A623；插画风格 清新的水彩自然插画，线条柔和；核心元素 候鸟、芦苇、望远镜；标题风格 圆润的手写感标题字；禁用元素 不要出现印章。/)
+  assert.match(prompt, /项目视觉规范：主色 湿地绿 #2E7D32；辅色 天空蓝 #7FB8E6；强调色 暖橙 #F5A623；插画风格 清新的水彩自然插画，线条柔和；核心元素 候鸟、芦苇、望远镜；标题风格 圆润的手写感标题字；禁用元素 写实照片风格、非湿地主题装饰。/)
+  // 「不要出现印章」和固定禁止项重复，不进提示词——负面清单越短，生图模型的注意力越集中。
+  assert.ok(!prompt.includes('不要出现印章'))
+  assert.match(prompt, /禁止事项：/)
   assert.match(prompt, /视觉风格：按项目视觉规范：清新的水彩自然插画，线条柔和；/)
   assert.ok(!prompt.includes('根据活动主题、物料类型和受众自行选择'))
   // 画面方案 + 规范同时有：两段都在，方案在前。

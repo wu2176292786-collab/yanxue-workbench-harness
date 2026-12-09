@@ -173,6 +173,17 @@ describe('输出校验：模型写的东西先过程序这一关', () => {
     assert.throws(() => normalizeVisualSpec({ ...VALID_SPEC, coreElements: ['候鸟'] }, ''), /核心元素至少/);
     assert.throws(() => validateVisualSpecInput({ ...VALID_SPEC, primaryColor: '13800138000' }), /主色里出现了没有提供的信息/);
   });
+
+  test('视觉规范：禁用元素超过上限不再整份作废——去重后裁剪，编造信息仍然拦下', () => {
+    // 云上真实发生过的浪费：模型认真列了 11 项合理约束，整份规范被废，画面退回固定模板。
+    const many = ['荧光色渐变', '写实照片', '暗黑风格', '恐怖元素', '卡通人物', '非湿地主题装饰', '立体浮雕字', '金属质感', '水彩晕染过重', '密集小字', '水印纹样', '荧光色渐变'];
+    const spec = normalizeVisualSpec({ ...VALID_SPEC, forbiddenElements: many }, '');
+    assert.equal(spec.forbiddenElements.length, 10, '去重（荧光色渐变×2）后 11 项，裁到 10');
+    assert.deepEqual(spec.forbiddenElements[0], '荧光色渐变');
+    assert.ok(!spec.forbiddenElements.includes('水印纹样'), '第 11 项被裁掉');
+    // 编造的信息（哪怕是禁用语气）照旧拦下——宽松只针对数量和重复。
+    assert.throws(() => normalizeVisualSpec({ ...VALID_SPEC, forbiddenElements: ['崇明实验小学的名字'] }, ''), (e) => e.code === 'visual_invented_facts');
+  });
 });
 
 describe('画面方案：项目视觉规范 + 物料规则', () => {

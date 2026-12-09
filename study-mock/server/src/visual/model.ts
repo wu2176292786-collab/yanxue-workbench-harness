@@ -170,6 +170,25 @@ const GENERIC_TAIL = /[是为在的和与及或有让带像似到从向由对把
  */
 const AUDIENCE_FOLLOW = /^(?:生|阶段|名称|字样|标识|标志)/;
 
+/**
+ * 禁用元素专用的宽松规整：去重、超过上限只留前面几项——而不是像其他字段一样整份作废。
+ * 列得多不是错误：第 11 项几乎总是合理约束，因为多列一项就废掉整套规范，
+ * 是云上真实发生过的浪费（2026-12-09）。保留下来的项仍然过「没编造事实」检查。
+ *
+ * 注意这里不丢「与固定禁止项重复」的条目（学校/二维码/印章/Logo 类）：规范文档是用户可见、
+ * 可编辑的内容，用户写下的条目不该凭空消失；重复项是在拼生图提示词时才过滤的
+ * （见插件 buildPrompt），模型吃到的提示词里没有它们。
+ */
+const specListLenient = (value: unknown, max: number, count: number, what: string, known: string): string[] => {
+  if (!Array.isArray(value)) return bad(`${what}需要是列表`);
+  const items = [...new Set(value.map((item) => text(item, max, what)))];
+  return items.slice(0, count).map((item) => {
+    const invented = findInventedFacts(item, known);
+    if (invented.length) throw new HttpError(422, 'visual_invented_facts', `${what}里出现了没有提供的信息：${invented.join('、')}`);
+    return item;
+  });
+};
+
 const specText = (value: unknown, max: number, what: string, known: string, allowProgramHandled = false): string => {
   const cleaned = text(value, max, what);
   const invented = findInventedFacts(cleaned, known);
@@ -200,8 +219,8 @@ export function normalizeVisualSpec(raw: unknown, known: string): Omit<VisualSpe
     illustrationStyle: specText(r.illustrationStyle, VISUAL_LIMITS.illustrationStyle, '插画风格', known),
     coreElements,
     titleStyle: specText(r.titleStyle, VISUAL_LIMITS.titleStyle, '标题风格', known),
-    // 禁用元素本来就是在说「不要什么」，提到印章、Logo、二维码是正常的。
-    forbiddenElements: specList(r.forbiddenElements ?? [], VISUAL_LIMITS.forbidden, VISUAL_LIMITS.forbiddenElements, '禁用元素', known, true),
+    // 禁用元素走宽松规整：重复固定禁止项的丢弃、超限裁剪，不整份作废。
+    forbiddenElements: specListLenient(r.forbiddenElements ?? [], VISUAL_LIMITS.forbidden, VISUAL_LIMITS.forbiddenElements, '禁用元素', known),
   };
 }
 

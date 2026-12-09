@@ -266,6 +266,16 @@ function fillDirective(directive: string, values: Record<string, string>, ratio:
   }).join('')
 }
 
+/**
+ * 每次生图的提示词末尾，程序固定写死了「不编造学校/日期/电话/网址、不画二维码/印章/Logo」。
+ * 视觉规范的禁用元素清单里再出现这些类别是纯重复：多一条负面指令，生图模型的注意力就稀释一分，
+ * 而且图像模型对「不要画 X」的遵循本来就弱——负面清单越短越准，效果越好。
+ * 所以注入提示词时把重复类别滤掉，只留这个项目特有的禁用项。
+ * 规范文档本身原样保留全部条目（用户可见、可编辑），过滤只发生在这一刻。
+ */
+const REDUNDANT_BAN = /学校|机构|日期|时间|电话|联系方式|网址|报名|二维码|条形码|印章|logo/iu
+const promptForbidden = (items: string[]): string[] => items.filter(item => !REDUNDANT_BAN.test(item))
+
 export function buildPrompt(input: PromptInput): string {
   const material: MaterialSpec | undefined = MATERIAL_BY_ID.get(input.materialId)
   const spec = MATERIAL_PROMPTS[input.materialId]
@@ -283,8 +293,9 @@ export function buildPrompt(input: PromptInput): string {
   // 没有画面方案时退回固定模板；有项目视觉规范就按规范来，保证同一项目是一套。
   const visualStyle = chosenStyle
     || (projectSpec ? `按项目视觉规范：${projectSpec.illustrationStyle}` : '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景')
+  const specForbidden = projectSpec ? promptForbidden(projectSpec.forbiddenElements) : []
   const specLine = projectSpec
-    ? `项目视觉规范：主色 ${projectSpec.primaryColor}；辅色 ${projectSpec.secondaryColor}；强调色 ${projectSpec.accentColor}；插画风格 ${projectSpec.illustrationStyle}；核心元素 ${projectSpec.coreElements.join('、')}；标题风格 ${projectSpec.titleStyle}${projectSpec.forbiddenElements.length ? `；禁用元素 ${projectSpec.forbiddenElements.join('、')}` : ''}。`
+    ? `项目视觉规范：主色 ${projectSpec.primaryColor}；辅色 ${projectSpec.secondaryColor}；强调色 ${projectSpec.accentColor}；插画风格 ${projectSpec.illustrationStyle}；核心元素 ${projectSpec.coreElements.join('、')}；标题风格 ${projectSpec.titleStyle}${specForbidden.length ? `；禁用元素 ${specForbidden.join('、')}` : ''}。`
     : ''
   const planLine = scenePlan
     ? `画面方案：主视觉：${scenePlan.mainVisual}；核心元素：${scenePlan.coreElements.join('、')}；主色 ${scenePlan.primaryColor}，辅色 ${scenePlan.secondaryColor}；标题设计方向：${scenePlan.titleDirection}；整体氛围：${scenePlan.mood}；风格总结：${scenePlan.styleSummary}。画面方案只描述画面，不因此增加任何文字。`
