@@ -177,7 +177,7 @@ export class ManualValidationError extends Error {
  * naming the expected shape lets it fix the payload on the next call.
  */
 function hintFor(path: string): string | undefined {
-  if (path === 'meta') return 'manual.meta 是必需对象，最小写法 {"meta":{"title":"…"}}；meta 和十类章节都必须是 manual 的顶层字段'
+  if (path === 'meta') return '顶层缺少 meta 对象，最小合法结构 {"meta":{"title":"…"}}——meta 与各章节直接放在 JSON 顶层，不要包进任何外层键'
   if (path === 'meta.title') return '在 meta 里写非空 title，例如 {"title":"探秘喀斯特·地质研学 3 日"}'
   if (path === 'manual') return '完整手册至少包含 meta 和若干章节；只传了 meta 说明内容被截断了，请继续补全 cover、intro、schedule、daily、tasks 等章节'
   if (/^evaluation\.selfCheck\[\d+\]\.item$/.test(path)) return 'selfCheck 是对象数组：[{"item":"课前准备","levels":["优秀","合格","待提升"]}]，每项都要有非空 item'
@@ -307,6 +307,31 @@ function numberIn(source: Record<string, unknown>, key: string): number | undefi
   return undefined
 }
 
+/**
+ * The wrapper mistake the tool contract itself induces: the parameter is named
+ * `manual` and old guidance showed a top-level {"manual": {...}} shape, so models
+ * wrap the whole document in a `manual` key — sometimes twice. Unwrap idempotently:
+ * the content is unambiguous because a real manual never has a top-level `manual` field.
+ */
+function unwrapManualWrapper(root: Record<string, unknown>, warnings: string[]): void {
+  let layers = 0
+  while (layers < 3) {
+    const inner = root.manual
+    if (inner === null || typeof inner !== 'object' || Array.isArray(inner)) break
+    const keys = Object.keys(root).filter(k => k !== 'manual')
+    // 若 manual 与 meta/章节并存，说明 manual 键是误写的多余层，仍然以 manual 里的内容为准——
+    // 模型包层时总是把完整内容包进去，外层残留的通常是残缺草稿。
+    const innerKeys = Object.keys(inner as Record<string, unknown>)
+    const looksLikeManual = innerKeys.some(k => k === 'meta' || (CHAPTERS as readonly string[]).includes(k)) || (innerKeys.length === 1 && innerKeys[0] === 'manual')
+    if (!looksLikeManual) break
+    for (const key of keys) delete root[key]
+    delete root.manual
+    Object.assign(root, inner)
+    layers += 1
+  }
+  if (layers) warnings.push(`检测到整份手册被多包了 ${layers} 层 manual，已自动解开；正确结构顶层就是 meta 与各章节，不要再套 manual。`)
+}
+
 /** Fields that belong under `meta`; models sometimes place them at the root. */
 const META_FIELDS = ['title', 'subtitle', 'organization', 'dateRange', 'location', 'audience', 'headcount', 'theme', 'version'] as const
 
@@ -327,7 +352,7 @@ function liftLooseMeta(root: Record<string, unknown>, warnings: string[]): void 
     delete root[key]
   }
   root.meta = collected
-  warnings.push(`检测到 ${loose.join('、')} 写在 manual 顶层，已归入 manual.meta；正确结构是 {"meta":{"title":"…"}}。`)
+  warnings.push(`检测到 ${loose.join('、')} 散落在顶层，已归入 meta 对象；正确写法是 {"meta":{"title":"…","organization":"…"}}。`)
 }
 
 /**
@@ -424,6 +449,7 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
   }
   const warnings: string[] = []
   const root: Record<string, unknown> = { ...(input as Record<string, unknown>) }
+  unwrapManualWrapper(root, warnings)
   liftNestedMeta(root, warnings)
   liftLooseMeta(root, warnings)
   liftMisnestedChapters(root, warnings)
@@ -434,7 +460,7 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
     if (metaValue === null || typeof metaValue !== 'object' || Array.isArray(metaValue)) {
       if (metaValue === undefined) {
         root.meta = { title: fallbackTitle }
-        warnings.push(`meta 完全缺失，已用文件名合成最小 meta {"title":"${fallbackTitle}"}；正确结构要求 manual.meta 为必需对象。`)
+        warnings.push(`meta 完全缺失，已用文件名合成最小 meta {"title":"${fallbackTitle}"}；正确结构：顶层必须有 meta 对象且 title 非空，例如 {"meta":{"title":"手册名"}}——不要再包一层 manual。`)
       }
     } else {
       const metaRecord = metaValue as Record<string, unknown>
@@ -446,7 +472,7 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
   }
   const knownTop = new Set<string>(['meta', ...CHAPTERS])
   const unknownTop = Object.keys(root).filter(key => !knownTop.has(key))
-  if (unknownTop.length) warnings.push(`忽略了未知顶层字段：${unknownTop.join('、')}；手册顶层只认 meta 与 ${CHAPTERS.join('、')}。`)
+  if (unknownTop.length) warnings.push(`忽略了未知顶层字段：${unknownTop.join('、')}；顶层只认 meta 与 ${CHAPTERS.join('、')}——内容直接放在顶层，不要包在任何外层键里。`)
   const ctx = new Ctx(root)
   const metaSource = objectIn(root, 'meta')
   if (!metaSource) ctx.issue('meta', '缺少 meta 对象')

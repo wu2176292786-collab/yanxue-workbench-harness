@@ -186,9 +186,9 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: TOOL_NAME,
-    description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。章节可以缺省，缺的章节不会渲染。必须遵守的结构：manual.meta 是必需对象且 meta.title 非空；十章 cover/intro/destinations/schedule/daily/tasks/safety/packing/evaluation/appendix 与 meta 平级放在 manual 顶层，不要嵌进 intro.objectives；evaluation.selfCheck 必须是对象数组 [{"item":"…","levels":["优秀","合格","待提升"]}]，不能写成字符串或 [["…",[…]]] 简写。',
+    description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。章节可以缺省，缺的章节不会渲染。必须遵守的结构：manual 参数的值本身顶层就是 {"meta":{"title":"…"}, …}——meta 是必需对象且 title 非空，十章 cover/intro/destinations/schedule/daily/tasks/safety/packing/evaluation/appendix 与 meta 平级；千万不要把内容再包一层 {manual:{…}}，也不要把章节嵌进 intro.objectives；evaluation.selfCheck 必须是对象数组 [{"item":"…","levels":["优秀","合格","待提升"]}]，不能写成字符串或 [["…",[…]]] 简写。',
     parameters: {
-      manual: { type: 'json', required: true, description: '完整手册 JSON，最小合法结构 {"meta":{"title":"…"}}。顶层字段：meta, cover, intro, destinations, schedule, daily, tasks, safety, packing, evaluation, appendix；完整示例见 yanxue-manual-writing 技能。' },
+      manual: { type: 'json', required: true, description: '完整手册 JSON。它的顶层直接就是 meta 与各章节：{"meta":{"title":"…"},"cover":{…},"intro":{…},…}——不要在外层再包 manual 或任何键。顶层字段：meta, cover, intro, destinations, schedule, daily, tasks, safety, packing, evaluation, appendix；完整示例见 yanxue-manual-writing 技能。' },
       filename: { type: 'string', description: '文件名（不含扩展名），例如「探秘喀斯特-地质研学3日」；缺省用 meta.title。' },
     },
     output: {

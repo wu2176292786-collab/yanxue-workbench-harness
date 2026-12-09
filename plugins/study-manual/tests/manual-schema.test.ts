@@ -1,0 +1,41 @@
+/** manual-schema 回归：包层自动解、错误提示不再诱导包层、原有三种提升不回归。 */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { validateManual } from '../src/manual-schema.ts'
+
+const minimal = { meta: { title: '测试手册' }, tasks: [{ title: '任务卡' }], safety: { principles: ['x'] } }
+
+test('整份手册包一层 manual：自动解开，内容不丢', () => {
+  const { manual, warnings } = validateManual({ manual: minimal }, '兜底')
+  assert.equal(manual.meta.title, '测试手册')
+  assert.ok(manual.tasks?.length === 1, 'tasks 章节保留')
+  assert.ok(warnings.some(w => /多包了 1 层/.test(w)), '有解包提示')
+})
+
+test('包两层 manual：幂等解开', () => {
+  const { manual, warnings } = validateManual({ manual: { manual: minimal } }, '兜底')
+  assert.equal(manual.meta.title, '测试手册')
+  assert.ok(warnings.some(w => /多包了 2 层/.test(w)))
+})
+
+test('manual 键里不是手册（无 meta 无章节）：不解包', () => {
+  assert.throws(() => validateManual({ manual: { hello: 'world' } }), /meta/)
+})
+
+test('错误提示不再出现诱导包层的「manual.meta」点路径', () => {
+  try {
+    validateManual({ cover: {} })
+    assert.unreachable('应该抛错')
+  } catch (error) {
+    const text = JSON.stringify((error as { issues?: unknown }).issues ?? String(error))
+    assert.ok(!text.includes('manual.meta'), `提示里不该再有 manual.meta：${text}`)
+    assert.ok(text.includes('顶层'), '提示说清楚顶层结构')
+  }
+})
+
+test('原有提升不回归：meta 散落顶层 / 章节嵌进 intro.objectives', () => {
+  const flat = validateManual({ title: '扁平标题', tasks: [{ title: 't' }] }, '兜底')
+  assert.equal(flat.manual.meta.title, '扁平标题')
+  const nested = validateManual({ meta: { title: 'x' }, intro: { objectives: { tasks: [{ title: 't' }] } } }, '兜底')
+  assert.ok(nested.manual.tasks?.length === 1, 'tasks 提升到顶层')
+})
