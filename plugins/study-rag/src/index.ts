@@ -2,6 +2,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 export const name = 'dsh-study-rag'
+// 用了 ctx.tools 就必须声明 inject——cordis 只给声明过的服务，不声明就读会报
+// 「cannot get property "tools" without inject」，插件整个激活失败（rag 线此前一直卡在这里）。
+export const inject = ['tools']
 export interface Config {
   proxyPath?: string
   timeoutMs?: number
