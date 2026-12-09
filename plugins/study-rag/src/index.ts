@@ -24,7 +24,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'study_rag_query',
-    description: '检索研学智库——研学行业原始资料全文知识库（军训/研学课程方案、安全预案、基地与营地资料、活动案例等数十篇文档）。当任务涉及具体课程设计参考、安全措施细节、基地信息、行业案例素材时用它查原始资料；返回带出处的内容片段。它是资料库不是写作规范——写手册/课程的格式要求仍以 yanxue-manual-writing 等技能为准。一个问题查一次，提炼关键词再查，不要整段粘贴任务原文。',
+    description: '检索研学智库——研学行业原始资料全文知识库（军训/研学课程方案、安全预案、基地与营地资料、活动案例等数十篇文档）。当任务涉及具体课程设计参考、安全措施细节、基地信息、行业案例素材时用它查原始资料；返回带出处页码的回答。用法：①提炼 2-6 个关键词组成查询，不要整段粘贴任务原文；②每个主题只查一次——它每次要花 20-60 秒做深度重排，反复查同一主题是浪费；③如果没命中文档或答案说资料不全，如实告诉用户智库里缺这块，不要凭常识编造出处冒充智库内容；④它是资料库不是写作规范——写手册/课程的格式要求仍以 yanxue-manual-writing 等技能为准。',
     parameters: {
       query: { type: 'string', required: true, description: '检索问题或关键词组，例如「研学活动安全预案 应急处理流程」「军训 14天 训练科目安排」。2000 字以内。' },
     },
@@ -56,8 +56,22 @@ export function apply(ctx: Context, config: Config = {}): void {
         }
         const data: any = await res.json().catch(() => null)
         if (!data) return { ok: false, error: 'bad_response', text: '研学智库返回了无法解析的响应。' }
-        // PageIndex /api/query 的响应形态未知——原样透传主体，text 字段给渲染层
-        return { ok: true, ...data, text: typeof data === 'object' ? JSON.stringify(data, null, 2).slice(0, 6000) : String(data) }
+        // 上游答案是 LLM 重排后写好的带引用回答，本身就是给下游模型看的形态——直接用它；
+        // 不能把整个 JSON 硬切 6000 字符（实测有响应到 8.6k，硬切得到的是半截 JSON 乱码）。
+        // answer 之外附一份简短出处清单，节点原文不进 text（体积不可控，且答案已带页码引用）。
+        const answer = typeof data.answer === 'string' ? data.answer : ''
+        const docs = Array.isArray(data.matchedDocs) ? data.matchedDocs : []
+        const docList = docs.slice(0, 5).map((m: any, i: number) => {
+          const title = m?.doc?.title ?? m?.doc?.filename ?? '未知文档'
+          const score = typeof m?.score === 'number' ? m.score.toFixed(1) : '?'
+          return `${i + 1}. ${title}（相关度 ${score}）`
+        }).join('\n')
+        const text = [
+          answer || '智库没有返回可读的回答。',
+          docList ? `\n———\n本次检索命中的文档：\n${docList}` : '',
+          docs.length === 0 ? '\n（没有命中任何文档：这个主题可能不在智库收录范围。此时应如实告诉用户智库里没有，不要凭常识编造出处。）' : '',
+        ].join('').slice(0, 6000)
+        return { ok: true, answer, matchedDocs: docs.length, text }
       } catch (error) {
         return { ok: false, error: 'unreachable', text: `研学智库暂时连不上：${error instanceof Error ? error.message : String(error)}` }
       }
