@@ -138,6 +138,11 @@ describe('输出校验：模型写的东西先过程序这一关', () => {
     assert.deepEqual(findInventedFacts('扁平矢量插画，适配小学四年级研学物料的缩小印刷', known), [], '「适配小学四年级」是在说受众，不是某个学校');
     assert.deepEqual(findInventedFacts('禁用：学校或机构名称、日期与时间', known), [], '禁用元素里点名「学校」这个类别不是编造');
     assert.deepEqual(findInventedFacts('不使用学校名称、日期和电话号码', known), [], '「不使用学校名称」是在说类别，不是某个学校');
+    assert.deepEqual(findInventedFacts('清新明快，富有小学童趣的轻快感', known), [], '「富有小学童趣」是在说气质，不是某个学校');
+    assert.deepEqual(findInventedFacts('主视觉：一所学校的操场', known), [], '「一所学校」是泛指');
+    assert.deepEqual(findInventedFacts('主视觉：画面中心是小学教学楼', known), [], '「中心是小学」是在说场景');
+    assert.deepEqual(findInventedFacts('主视觉：背景中的学校建筑', known), [], '「背景中的学校」是在说场景');
+    assert.deepEqual(findInventedFacts('主视觉：育才小学的校门', known), ['育才小学'], '学校名照旧拦下');
     assert.deepEqual(findInventedFacts('主视觉：阳光小学的操场', known), ['阳光小学'], '真正的学校名照旧拦下');
     assert.deepEqual(findInventedFacts('主视觉：阳光小学四年级研学', known), ['阳光小学'], '学校名后面跟着年级也拦');
     assert.deepEqual(findInventedFacts('画面里写着「逐梦未来」', known), ['逐梦未来']);

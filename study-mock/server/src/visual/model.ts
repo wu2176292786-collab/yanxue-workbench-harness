@@ -119,6 +119,7 @@ export function findInventedFacts(content: string, known: string): string[] {
     const [whole, prefix] = hit;
     if (known.includes(whole)) continue;
     if (GENERIC_PREFIX.test(prefix!)) continue;
+    if (GENERIC_TAIL.test(prefix!.slice(-1))) continue;
     const after = content.slice(hit.index! + whole.length, hit.index! + whole.length + 8);
     if (AUDIENCE_FOLLOW.test(after)) continue;
     found.push(whole);
@@ -151,6 +152,16 @@ export function findProgramHandled(content: string): string[] {
  * 这类被原规则当成编造的学校名，整份规范被作废，画面方案每次都退回固定模板。
  */
 const GENERIC_PREFIX = /^(适合|适配|适宜|适于|贴合|符合|匹配|兼顾|满足|吸引|欢迎|面向|针对|服务于|适用于|用于|供|为|给|的|和|与|及|或|在|到|从|向|由|是|有|用|让|带|年级|学生|青少年|儿童|少年|孩子|小|中|大|高|初|低|各|本|该|此|其|每|全|多|少|男|女|师|老|家|校|园|班|组|队|不使用|不出现|不写|不加|不带|不含|不要|不用|不设|不放|不印|不画|不得|不能|不可|无需|无须|不需|避免|禁止|杜绝|排除|去除|去掉|取消|拒绝|切勿|严禁|慎用|少用|多用|常用|可用|使用|采用|选用)/;
+
+/**
+ * 学校类词前面紧挨着的字是这些时，整段是在说类别或受众：「适配小学」「富有小学童趣」「一所学校」
+ * 「中心是小学教学楼」。学校名在这里收尾的字（实验、育才、第一、中心、阳光、崇明……）不在其中，
+ * 所以「崇明实验小学」照旧拦下。
+ *
+ * 这条规则是兜底，不是判决：漏掉的学校名不会进图（模型被要求不写学校），而误拦的代价是
+ * 整份方案作废、画面退回固定模板——云上实测里，后者一直在发生。
+ */
+const GENERIC_TAIL = /[是为在的和与及或有让带像似到从向由对把将被给供以按据配合含加留放置写画印贴做取选采纳融结适宜符匹兼满迎欢吸引面针富充满洋溢散发彰显突出调保留添营造打描绘展现表达传递呼应烘托衬托搭入避免禁止杜绝排除去掉取消拒绝使用需应可要能会得如若比很太更最不没无非勿莫近进出所个座间名类等某他全多少级童]/;
 
 /**
  * 学校类词后面紧跟着这些字时，是在说「学校名称」「学校生活」这类类别，不是某个学校。
