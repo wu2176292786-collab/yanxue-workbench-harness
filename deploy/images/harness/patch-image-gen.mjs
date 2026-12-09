@@ -31,6 +31,10 @@
  *      plugins/study-material-design/src/client/studio/（正常源码，有测试）。
  *      它通过 window.__yxStudioSlots = { Left, Right } 注册两个组件；没注册时工作台和原来完全一样。
  *    - 生成仍然走插件自己的 submit()：模型、积分、画布落图、历史记录都是原有路径。
+ *    - v2（2026-12-09，交互重构）：多开一个画布空状态的位置（Canvas），接口里增加
+ *      切到预览画布、打开/收起两侧面板、取消生成、切换模型与画质、当前选中的图。
+ *      物料模式用的是插件自带的「预览」画布（有生成中状态、结果操作条、缩放），
+ *      无限画布仍然可以从工具栏切过去。
  *
  * 6) 预览工具栏先紧凑、绝不重叠（2026-12-08）
  *    - 上游固定 520px 才进入紧凑模式，但全标签工具栏实际约需 800px；在 Retina/窄侧栏
@@ -55,7 +59,7 @@ const MARK_CANVAS = 'yx-canvas-keepalive-v2'
 const MARK_COLUMN = 'yx-canvas-column-pos-v1'
 const MARK_CAMERA = 'yx-canvas-camera-guard-v1'
 const MARK_PILL = 'yx-pill-label-v1'
-const MARK_MATERIALS = 'yx-material-studio-v1'
+const MARK_MATERIALS = 'yx-material-studio-v2'
 const MARK_TOOLBAR = 'yx-canvas-toolbar-overlap-v1'
 const MARK_DELETE = 'yx-gallery-delete-fast-v1'
 
@@ -234,6 +238,20 @@ if (patched.includes(MARK_MATERIALS)) {
     '\terror,',
     '\trecentCollapsed: sidebarCollapsed,',
     '\tcollapseRecent: () => { railToggledByUserRef.current = true; setSidebarCollapsed(true); },',
+    '\texpandRecent: () => { railToggledByUserRef.current = true; setSidebarCollapsed(false); },',
+    '\tsurface: canvasSurface,',
+    '\tshowPreview: () => { setCanvasSurface("preview"); },',
+    '\tpanelOpen: !generateCollapsed,',
+    '\topenPanel: () => { setGenerateCollapsed(false); },',
+    '\tcancel: cancelGeneration,',
+    '\tmodel,',
+    '\tmodels: activeProfile === void 0 ? [] : studioModelOptionsForMode(activeProfile, "generate"),',
+    '\tsetModel,',
+    '\tquality: selectedGenerationQuality,',
+    '\tqualities: activeProfile?.generationQualityOptions ?? [],',
+    '\tsetQuality: setGenerationQuality,',
+    '\tselected: selected === null ? null : { id: selected.id, prompt: selected.prompt },',
+    '\tstartNew,',
     '\tgenerate: (nextPrompt, nextRatio) => {',
     '\t\tif (isGenerating) return;',
     '\t\tyxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio };',
@@ -263,6 +281,14 @@ if (patched.includes(MARK_MATERIALS)) {
   patched = patched.replace(
     formAnchor,
     '}), yxSlots?.Right ? (0, react_jsx_runtime.jsx)(yxSlots.Right, { api: yxApi }, "yx-material-form") : null, (0, react_jsx_runtime.jsxs)("div", {\n\t\t\t\t\t\t\t\t\tclassName: "dsh-ig-generator-form",',
+  )
+  // (d) canvas slot: the preview surface's empty state
+  const emptyAnchor =
+    'selected === null ? (0, react_jsx_runtime.jsxs)("div", {\n\t\t\t\t\t\t\t\t\t\t\tclassName: "dsh-ig-canvas-empty",'
+  uniqueIndex(patched, emptyAnchor, 'materials:canvasEmpty')
+  patched = patched.replace(
+    emptyAnchor,
+    'selected === null ? yxSlots?.Canvas ? (0, react_jsx_runtime.jsx)(yxSlots.Canvas, { api: yxApi }, "yx-canvas-empty") : (0, react_jsx_runtime.jsxs)("div", {\n\t\t\t\t\t\t\t\t\t\t\tclassName: "dsh-ig-canvas-empty",',
   )
   applied.push('materials')
 }

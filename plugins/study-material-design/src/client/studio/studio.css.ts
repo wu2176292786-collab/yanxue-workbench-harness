@@ -89,4 +89,65 @@ export const MATERIAL_STUDIO_CSS = `
 .dsh-ig-status-dot{width:5px;height:5px;min-width:5px;max-width:5px}
 .dsh-ig-status-dot.is-ready{box-shadow:0 0 0 1px rgba(16,185,129,.2)}
 .dsh-ig-status-dot.is-muted{box-shadow:0 0 0 1px rgba(239,68,68,.2)}
+
+/* ── 交互重构（2026-12-09） ─────────────────────────────── */
+.yx-ms-item-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.yx-ms-draft{width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:#6A9BE0}
+.yx-ms-clear{width:18px;height:18px;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(120,140,170,.18);color:inherit;cursor:pointer;padding:0}
+
+/* 窄宽度：物料库变成顶部的选择框和页签，下面一次只显示一块 */
+.dsh-ig-workbench-grid[data-yx-narrow="1"]{display:flex;flex-direction:column;height:0;flex:1 1 0}
+.dsh-ig-workbench-grid[data-yx-narrow="1"]>.yx-ms-library.is-topbar{flex:0 0 auto;position:relative;padding:8px 10px;border-right:0;border-bottom:1px solid var(--ig-line,#E3E6EC);overflow:visible;max-height:none}
+.dsh-ig-workbench-grid[data-yx-narrow="1"]>.dsh-ig-recent-panel,
+.dsh-ig-workbench-grid[data-yx-narrow="1"]>.dsh-ig-canvas-column,
+.dsh-ig-workbench-grid[data-yx-narrow="1"]>.dsh-ig-generate-panel{display:none;flex:1 1 0;min-height:0;height:auto;width:auto;border:0}
+.dsh-ig-workbench-grid[data-yx-narrow="1"][data-yx-view="settings"]>.dsh-ig-generate-panel,
+.dsh-ig-workbench-grid[data-yx-narrow="1"][data-yx-view="canvas"]>.dsh-ig-canvas-column,
+.dsh-ig-workbench-grid[data-yx-narrow="1"][data-yx-view="history"]>.dsh-ig-recent-panel{display:flex}
+/* 页签已经负责切换：两侧面板自己的标题栏和工具栏上的两个开关按钮不再需要 */
+.dsh-ig-workbench-grid[data-yx-narrow="1"]>.dsh-ig-generate-panel>.dsh-ig-panel-title,
+.dsh-ig-workbench-grid[data-yx-narrow="1"]>.dsh-ig-recent-panel .dsh-ig-collapse-btn,
+.dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar button[title="展开最近生成"],
+.dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar button[title="展开生成面板"],
+.dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar button[title="Expand recent"],
+.dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar button[title="Expand generate panel"]{display:none}
+.yx-ms-topbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.yx-ms-picker{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 10px;border:1px solid var(--ig-line,#E3E6EC);border-radius:10px;background:var(--ig-bg,#fff);color:inherit;font:inherit;font-size:13.5px;cursor:pointer;max-width:100%}
+.yx-ms-picker:hover,.yx-ms-picker[aria-expanded="true"]{border-color:#8FB4E8}
+.yx-ms-picker b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.yx-ms-viewtabs{display:inline-flex;margin-left:auto;padding:3px;border-radius:10px;background:rgba(120,140,170,.14)}
+.yx-ms-viewtabs button{height:28px;padding:0 14px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;opacity:.72;cursor:pointer}
+.yx-ms-viewtabs button.is-active{background:var(--ig-bg,#fff);opacity:1;font-weight:600;color:#35588F;box-shadow:0 1px 3px rgba(40,60,100,.14)}
+.yx-ms-menu-backdrop{position:fixed;inset:0;z-index:40}
+.yx-ms-menu{position:absolute;z-index:41;left:10px;top:calc(100% - 4px);width:min(300px,calc(100% - 20px));max-height:min(480px,70vh);display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--ig-line,#E3E6EC);border-radius:14px;background:var(--ig-bg-panel,#fff);box-shadow:0 18px 44px rgba(30,45,80,.2)}
+.yx-ms-menu-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+
+/* 物料模式下：模型在设置面板里选，工具栏上的接入状态徽标是技术信息，收起来；
+   结果条上的「继续编辑 / 再次生成」操作的是被隐藏的原生表单，也收起来（面板底部有「再生成一张」） */
+.dsh-ig-workbench-grid:has(>.yx-ms-library) .dsh-ig-status-badge-wrap{display:none}
+.dsh-ig-workbench-grid[data-yx-mode="material"] .dsh-ig-result-strip{display:none}
+/* 窄宽度下画布独占一整行，放得下文字：不退回纯图标 */
+.dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar.is-compact button{font-size:12px;width:auto;padding:0 9px}
+.dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar.is-compact button>span{display:inline}
+.dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar.is-compact .dsh-ig-toolbar-divider{display:block}
+
+/* 还没生成时的画布：成品比例的虚线框 + 一句引导 */
+.yx-ms-stage{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;cursor:default;user-select:none;min-height:0}
+.yx-ms-artboard{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:2px dashed #8FB4E8;border-radius:10px;background:rgba(234,241,251,.55);color:#35588F;text-align:center;overflow:hidden;min-width:0;min-height:0}
+.yx-ms-artboard.is-wide{width:min(100%,760px);max-height:62%}
+.yx-ms-artboard.is-tall{height:min(62%,520px);max-width:100%}
+.yx-ms-artboard span{font-size:22px;line-height:1}
+.yx-ms-artboard b{font-size:14px}
+.yx-ms-artboard small{font-size:11.5px;opacity:.8;padding:0 8px}
+.yx-ms-stage-hint{margin:0;max-width:420px;text-align:center;font-size:13px;line-height:1.6;opacity:.78}
+.yx-ms-stage-btn{height:34px;padding:0 16px;border:0;border-radius:9px;background:#EAF1FB;color:#35588F;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+
+/* 设置面板的新增部分 */
+.yx-ms-restore{display:flex;flex-direction:column;gap:4px;padding:9px 11px;border-radius:10px;background:#EAF1FB;font-size:12px;line-height:1.5}
+.yx-ms-chips{display:flex;flex-wrap:wrap;gap:6px}
+.yx-ms-chips button{height:26px;padding:0 10px;border:1px solid var(--ig-line,#E3E6EC);border-radius:999px;background:none;color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.yx-ms-chips button:hover{border-color:#8FB4E8;background:#F4F8FE}
+.yx-ms-field.is-flash input,.yx-ms-field.is-flash textarea{border-color:#6A9BE0;background:#EAF1FB;transition:background .3s}
+.yx-ms-generate.is-cancel{background:linear-gradient(135deg,#8A93A6,#6E778B)}
+.yx-ms-error small{opacity:.8}
 `
