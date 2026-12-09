@@ -301,6 +301,12 @@ services:
       TENANT_TOKEN_AUDIENCE: yanxue-study-backend
       # 平台级模板参考图（44 张）只读挂载；实例经内网 GET /api/template-refs/* 读取。
       YX_TEMPLATE_REFS_DIR: /opt/template-refs
+      # 图像工作台「画面方案 / 视觉规范」用的文字模型：走内网网关（只有 MiniMax-M3.1-Flash）。
+      # key 只存在于云上 .env（YX_STUDIO_LLM_KEY），不入库；没配 key 时后端自动退回固定模板。
+      # 预算扣在 key 绑定的那个账号的钱包上（见 deploy/cloud/README.md）。
+      STUDIO_LLM_BASE_URL: http://172.32.40.10:4000/v1
+      STUDIO_LLM_MODEL: MiniMax-M3.1-Flash
+      STUDIO_LLM_API_KEY: ${YX_STUDIO_LLM_KEY:-}
     volumes:
       - study-data:/data
       - ../../template-refs:/opt/template-refs:ro

@@ -129,6 +129,30 @@ YX_SMOKE_RESOLVE=off ./smoke.sh   # 公网形态（走真实 DNS，需要先加�
 ./smoke.sh --quick    # 只验网关链+研学后端（不起实例）
 ```
 
+### 研学后端的文字模型 key（图像工作台的画面方案 / 视觉规范）
+
+`study-backend` 用 `STUDIO_LLM_*` 三个环境变量接内网网关（`172.32.40.10:4000`），
+key 从云上 `.env` 的 `YX_STUDIO_LLM_KEY` 读入，**不进 git、不进日志**。
+没配 key 时后端自动退回固定模板，图像工作台照常能用，只是没有 AI 画面方案。
+
+key 是 LiteLLM 的虚拟 key，由 spawner 同一个 master key 签发：
+
+```sh
+curl -sS -X POST http://127.0.0.1:9511/key/generate \
+  -H "authorization: Bearer $LITELLM_MASTER_KEY" -H 'content-type: application/json' \
+  -d '{"key_alias":"study-backend-studio","user_id":"<账号id>","models":["MiniMax-M3.1-Flash"],
+       "max_budget":0.695,"budget_duration":"1d","rpm_limit":60,"max_parallel_requests":4,
+       "metadata":{"yanxue_user_id":"<账号id>","purpose":"image-studio-scene-plan"}}'
+```
+
+- 网关的预算 hook 按 `user_id` / `metadata.yanxue_user_id` 扣那个账号钱包的积分
+  （每次文字调用先冻结 5 分，按实际 token 用量结算，每百万 token 50 分）。
+  **所有用户的画面方案都会扣这个账号的钱**——
+  当前绑的是管理员账号；要换成「谁用谁付」需要每个用户各签一把 key 并由后端按请求转发。
+- `max_budget` 是这把 key 自己每天的上限（美元），用来兜底跑飞。
+- 改了 `.env` 后必须 `docker compose -f docker-compose.yml --env-file .env up -d study-backend`
+  重建容器（`restart` 不重载 `.env`）。
+
 ### 邀请内测用户
 
 ```sh
