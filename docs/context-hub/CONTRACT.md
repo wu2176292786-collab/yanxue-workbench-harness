@@ -36,6 +36,8 @@ interface Supplier {
   serviceRegions: string | null
   qualifications: { name: string; validUntil: string | null; verified: 'unverified' | 'verified' | 'expired' }[]
   commercial: { payment: string | null; prepay: string | null; cancellation: string | null }
+  registry: { taxId: string | null; bankName: string | null; bankAccount: string | null; legalPerson: string | null; otherCode: string | null }  // 收款信息台账：仅企业成员可见，Agent 视图全 null
+  purpose: string | null        // 用途/别称（如「北京地接」「教官团队」），Agent 可读，用于理解供应商角色
   discounts: string | null      // 教师免票、免餐、团体优惠、最低消费（文字）
   history: string | null        // 合作记录/服务评价（文字，V1）
   note: string | null

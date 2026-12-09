@@ -94,6 +94,10 @@ export interface Supplier {
   serviceRegions: string | null;
   qualifications: { name: string; validUntil: string | null; verified: 'unverified' | 'verified' | 'expired' }[];
   commercial: { payment: string | null; prepay: string | null; cancellation: string | null };
+  /** 收款信息台账：只有企业成员能看，Agent 一律看不到（agentSupplier 抹掉）。 */
+  registry: { taxId: string | null; bankName: string | null; bankAccount: string | null; legalPerson: string | null; otherCode: string | null };
+  /** 这家供应商是干什么用的（用户表格里的「用途/别称」，例如「北京地接」「教官团队」），Agent 可读，用于理解供应商角色。 */
+  purpose: string | null;
   discounts: string | null;
   history: string | null;
   note: string | null;
@@ -201,6 +205,8 @@ export function normalizeSupplier(raw: Record<string, unknown>, existing: Suppli
   const commercialIn = isObj(raw.commercial) ? raw.commercial : {};
   const ec = existing?.contact ?? { person: null, phone: null, address: null };
   const em = existing?.commercial ?? { payment: null, prepay: null, cancellation: null };
+  const registryIn = isObj(raw.registry) ? raw.registry : {};
+  const er = existing?.registry ?? { taxId: null, bankName: null, bankAccount: null, legalPerson: null, otherCode: null };
   const quals = pick('qualifications', existing?.qualifications ?? []);
   if (!Array.isArray(quals)) return bad('资质需要是列表');
   if (quals.length > LIMITS.qualifications) return bad(`资质最多 ${LIMITS.qualifications} 条`);
@@ -228,6 +234,14 @@ export function normalizeSupplier(raw: Record<string, unknown>, existing: Suppli
       prepay: optText('prepay' in commercialIn ? commercialIn.prepay : em.prepay, LIMITS.text, '预付要求'),
       cancellation: optText('cancellation' in commercialIn ? commercialIn.cancellation : em.cancellation, LIMITS.text, '取消政策'),
     },
+    registry: {
+      taxId: optText('taxId' in registryIn ? registryIn.taxId : er.taxId, 40, '税号/信用代码'),
+      bankName: optText('bankName' in registryIn ? registryIn.bankName : er.bankName, 80, '开户银行'),
+      bankAccount: optText('bankAccount' in registryIn ? registryIn.bankAccount : er.bankAccount, 40, '银行账号'),
+      legalPerson: optText('legalPerson' in registryIn ? registryIn.legalPerson : er.legalPerson, 40, '法定代表人'),
+      otherCode: optText('otherCode' in registryIn ? registryIn.otherCode : er.otherCode, 120, '其他编号'),
+    },
+    purpose: optText(pick('purpose', existing?.purpose), 80, '用途'),
     discounts: optText(pick('discounts', existing?.discounts), LIMITS.text, '优惠政策'),
     history: optText(pick('history', existing?.history), LIMITS.longText, '合作记录'),
     note: optText(pick('note', existing?.note), LIMITS.text, '备注'),
@@ -236,7 +250,12 @@ export function normalizeSupplier(raw: Record<string, unknown>, existing: Suppli
 
 /** Agent 看到的供应商：不含电话和地址。 */
 export function agentSupplier<T extends Supplier>(supplier: T): T {
-  return { ...supplier, contact: { person: supplier.contact.person, phone: null, address: null }, contactRedacted: true };
+  return {
+    ...supplier,
+    contact: { person: supplier.contact.person, phone: null, address: null },
+    registry: { taxId: null, bankName: null, bankAccount: null, legalPerson: null, otherCode: null },
+    contactRedacted: true,
+  };
 }
 
 // ── 服务 ─────────────────────────────────────────────────

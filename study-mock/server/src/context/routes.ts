@@ -166,7 +166,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     if (q.status) list = list.filter((s) => s.status === q.status);
     if (q.region) list = list.filter((s) => `${deriveRegion(s.region, s.contact?.address) ?? ''} ${s.serviceRegions ?? ''}`.includes(q.region!));
     if (needle) {
-      list = list.filter((s) => [s.name, s.region, deriveRegion(s.region, s.contact?.address), s.serviceRegions, s.note, s.contact.person, s.contact.phone, s.contact.address, categoryLabel(s.category), ...services.filter((v) => v.supplierId === s.supplierId).map((v) => v.name)]
+      list = list.filter((s) => [s.name, s.region, deriveRegion(s.region, s.contact?.address), s.serviceRegions, s.purpose, s.note, s.contact.person, s.contact.phone, s.contact.address, s.registry?.taxId, s.registry?.bankName, s.registry?.legalPerson, categoryLabel(s.category), ...services.filter((v) => v.supplierId === s.supplierId).map((v) => v.name)]
         .some((text) => (text ?? '').toLowerCase().includes(needle)));
     }
     list.sort((a, b) => b.updatedAt - a.updatedAt || a.supplierId.localeCompare(b.supplierId));
@@ -660,9 +660,10 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const existing = suppliers.find((s) => s.name === p.supplierName && s.category === p.category);
     if (existing) supplierRow = await store().get<Supplier>(scope, 'supplier', existing.supplierId);
     const incoming: Record<string, unknown> = {
-      name: p.supplierName, category: p.category, region: p.region, status: p.status, serviceRegions: p.serviceRegions,
+      name: p.supplierName, category: p.category, region: p.region, status: p.status, serviceRegions: p.serviceRegions, purpose: p.servicePurpose,
       contact: { person: p.contactPerson, phone: p.phone, address: p.address },
       commercial: { payment: p.payment, prepay: p.prepay, cancellation: p.cancellation }, discounts: p.discounts, note: p.note,
+      registry: { taxId: p.taxId, bankName: p.bankName, bankAccount: p.bankAccount, legalPerson: p.legalPerson, otherCode: p.otherCode },
       qualifications: p.qualification ? [{ name: p.qualification, validUntil: p.qualificationValidUntil, verified: 'unverified' }] : [],
     };
     let supplier: Supplier;
@@ -683,6 +684,14 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
         merged.commercial = { ...merged.commercial, payment: fill(merged.commercial.payment, p.payment), prepay: fill(merged.commercial.prepay, p.prepay), cancellation: fill(merged.commercial.cancellation, p.cancellation) };
         merged.discounts = fill(merged.discounts, p.discounts);
         merged.note = fill(merged.note, p.note);
+        merged.purpose = fill(merged.purpose ?? null, p.servicePurpose);
+        merged.registry = {
+          taxId: fill(merged.registry?.taxId ?? null, p.taxId),
+          bankName: fill(merged.registry?.bankName ?? null, p.bankName),
+          bankAccount: fill(merged.registry?.bankAccount ?? null, p.bankAccount),
+          legalPerson: fill(merged.registry?.legalPerson ?? null, p.legalPerson),
+          otherCode: fill(merged.registry?.otherCode ?? null, p.otherCode),
+        };
         const statusColumn = Object.keys(batch.mapping).find((c) => batch.mapping[c] === 'status');
         const statusGiven = statusColumn !== undefined && (row.raw[statusColumn] ?? '') !== '' && !row.issues.some((i) => i.field === 'status');
         if (update && statusGiven) merged.status = p.status;

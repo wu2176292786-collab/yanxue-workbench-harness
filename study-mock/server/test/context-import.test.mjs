@@ -128,7 +128,17 @@ describe('Agent 分析表格（表头行 + 列对应建议）', () => {
     assert.deepEqual(done.proposal, { headerRow: 3, notes: ['统一社会信用代码、开户行和银行账号没有导入'], proposedAt: done.proposal.proposedAt, by: 'agent' });
     assert.deepEqual(done.mapping, {
       单位名称: 'supplierName', 统一社会信用代码: null, 类别: 'category', 联系人: 'contactPerson', 联系方式: 'phone', 开户行: null, 银行账号: null, 地址: 'address', 备注: 'note',
-    });
+    }, 'Agent 明确选择不导入的列保持不导入，不替用户猜');
+    // 反过来：Agent 也可以主动建议导入收款信息列（它们是合法字段了）——另起一个批次，上个批次必填列已齐、表头已封板
+    const batch2 = await uploadSheet(app);
+    const withRegistry = await call('POST', `/api/context/imports/${batch2.batchId}/proposal`, {
+      headerRow: 3,
+      mapping: { A: 'supplierName', B: 'taxId', C: 'category', D: 'contactPerson', E: 'phone', F: 'bankName', G: 'bankAccount', H: 'address', I: 'note' },
+    }, AGENT);
+    assert.equal(withRegistry.statusCode, 200, withRegistry.body);
+    assert.equal(withRegistry.json().mapping['开户行'], 'bankName');
+    assert.equal(withRegistry.json().mapping['银行账号'], 'bankAccount');
+    assert.equal(withRegistry.json().rows[0].parsed.taxId.length > 0, true, '税号解析进 parsed');
     assert.equal(done.summary.total, 2);
     assert.equal(done.summary.valid, 2);
     assert.equal(done.rows[0].rowNo, 4);
@@ -155,7 +165,7 @@ describe('Agent 分析表格（表头行 + 列对应建议）', () => {
     assert.equal((await propose({ headerRow: 0 })).statusCode, 400);
     assert.equal((await propose({ headerRow: 99 })).statusCode, 400);
     assert.match((await propose({ headerRow: 3, mapping: { Z: 'supplierName' } })).json().message, /没有「Z」列/);
-    assert.match((await propose({ headerRow: 3, mapping: { A: 'bankAccount' } })).json().message, /没有「bankAccount」这个字段/);
+    assert.match((await propose({ headerRow: 3, mapping: { A: 'bankCardNumber' } })).json().message, /没有「bankCardNumber」这个字段/);
     assert.match((await propose({ headerRow: 3, mapping: { A: 'supplierName', C: 'supplierName' } })).json().message, /不能对应两列/);
     assert.match((await propose({ headerRow: 3, mapping: { A: 'supplierName', 'a': 'category' } })).json().message, /不是列字母/);
     assert.equal((await propose({ headerRow: 3, mapping: [] })).statusCode, 400);
@@ -180,7 +190,7 @@ describe('Agent 分析表格（表头行 + 列对应建议）', () => {
     const res = await call('POST', `/api/context/imports/${batch.batchId}/proposal`, { headerRow: 3 });
     assert.equal(res.statusCode, 200, res.body);
     assert.deepEqual(res.json().mapping, {
-      单位名称: 'supplierName', 统一社会信用代码: null, 类别: 'category', 联系人: 'contactPerson', 联系方式: 'phone', 开户行: null, 银行账号: null, 地址: 'address', 备注: 'note',
+      单位名称: 'supplierName', 统一社会信用代码: 'taxId', 类别: 'category', 联系人: 'contactPerson', 联系方式: 'phone', 开户行: 'bankName', 银行账号: 'bankAccount', 地址: 'address', 备注: 'note',
     });
     assert.equal(res.json().proposal.by, 'user');
     assert.equal(res.json().summary.valid, 2);
@@ -376,11 +386,14 @@ describe('提交', () => {
 });
 
 describe('模板 v2：通用价、新计价单位、预付要求', () => {
-  test('模板 28 列含通用价/预付要求；5 行示例全部跳过；示例行本身能过校验（去掉示例标记后）', async () => {
+  test('模板 34 列含通用价/预付要求/收款信息列；5 行示例全部跳过；示例行本身能过校验（去掉示例标记后）', async () => {
     const { app, call } = fresh();
     const res = await call('GET', '/api/context/imports/template');
     const sheet = readXlsx(res.rawPayload);
-    assert.equal(sheet.rows[0].cells.length, 28, '28 列');
+    assert.equal(sheet.rows[0].cells.length, 34, '34 列');
+    assert.ok(sheet.rows[0].cells.includes('税号/信用代码'), '有税号列');
+    assert.ok(sheet.rows[0].cells.includes('开户银行'), '有开户银行列');
+    assert.ok(sheet.rows[0].cells.includes('用途/别称'), '有用途/别称列');
     assert.ok(sheet.rows[0].cells.includes('通用价'), '有通用价列');
     assert.ok(sheet.rows[0].cells.includes('预付要求'), '有预付要求列');
     assert.equal(sheet.rows.length, 6, '表头 + 5 行示例');
@@ -444,5 +457,50 @@ describe('模板 v2：通用价、新计价单位、预付要求', () => {
     const [fleetRow, baseRow] = res.json().rows;
     assert.ok(fleetRow.issues.some((i) => i.field === 'priceAny' && /通用价/.test(i.message)), '车队填学生价被提醒');
     assert.ok(baseRow.issues.some((i) => i.field === 'priceAny' && /学生价\/教师价/.test(i.message)), '按人只填通用价被提醒');
+  });
+});
+
+describe('收款信息台账（用户真实表格形态）', () => {
+  test('联系人/电话合一列自动拆开；税号/开户银行/账号/法定代表人落库；用途/别称记为用途不建服务；Agent 看不到收款信息', async () => {
+    const { app, call } = fresh();
+    const rows = [
+      ['单位名称', '类别', '用途/别称', '税号/信用代码', '地址', '开户银行', '银行账号', '其他编号', '联系人/电话', '法定代表人', '备注'],
+      ['安和行知（北京）旅行社有限公司', '旅行社', '北京地接', '91110108MAEEH3XX', '', '中国民生银行中关村软件园支行', '650852944', '', '李珊珊 15811120397', '王法', ''],
+    ];
+    const up = await upload(app, '/api/context/imports', { name: '收款台账.xlsx', type: XLSX, data: await buildXlsx(rows) });
+    assert.equal(up.statusCode, 201, up.body);
+    const batch = up.json();
+    // 「联系人/电话」这个合一列头：别名应能认到联系人或电话其中之一；认不出时用户手动对应也能走通——两种都接受，但必须可解析
+    const r = batch.rows[0];
+    if (!r.parsed.contactPerson && !r.parsed.phone) {
+      const mapping = { ...batch.mapping, '联系人/电话': 'phone' };
+      const fixed = await call('PATCH', `/api/context/imports/${batch.batchId}`, { mapping });
+      assert.equal(fixed.statusCode, 200, fixed.body);
+    }
+    const committed = await call('POST', `/api/context/imports/${batch.batchId}/commit`, {});
+    assert.equal(committed.statusCode, 200, committed.body);
+
+    const detail = (await call('GET', '/api/context/suppliers')).json();
+    const s = detail.items.find((x) => x.name.includes('安和行知'));
+    assert.ok(s, '供应商进来了');
+    assert.equal(s.contact.person, '李珊珊', '合一列里的人名拆进了联系人');
+    assert.equal(s.contact.phone, '15811120397', '合一列里的号码拆进了电话');
+    assert.equal(s.registry.taxId, '91110108MAEEH3XX');
+    assert.equal(s.registry.bankName, '中国民生银行中关村软件园支行');
+    assert.equal(s.registry.bankAccount, '650852944');
+    assert.equal(s.registry.legalPerson, '王法');
+    assert.equal(s.purpose, '北京地接', '用途/别称记成供应商用途');
+    assert.equal(s.serviceCount, 0, '用途/别称没有生成空服务');
+    // 用户能按税号、银行、法定代表人、用途搜到
+    for (const needle of ['91110108', '民生银行', '王法', '北京地接']) {
+      const hits = (await call('GET', `/api/context/suppliers?q=${encodeURIComponent(needle)}`)).json();
+      assert.ok(hits.items.some((x) => x.supplierId === s.supplierId), `按「${needle}」能搜到`);
+    }
+    // Agent 看不到收款信息，但能看到用途（用于理解供应商角色）
+    const asAgent = (await call('GET', `/api/context/suppliers/${s.supplierId}`, undefined, AGENT)).json();
+    assert.equal(asAgent.supplier.registry.taxId, null);
+    assert.equal(asAgent.supplier.registry.bankAccount, null);
+    assert.equal(asAgent.supplier.purpose, '北京地接');
+    assert.equal(JSON.stringify(asAgent).includes('650852944'), false, 'Agent 视图里不出现银行账号');
   });
 });

@@ -79,6 +79,10 @@ export interface Supplier {
   supplierId: string; name: string; category: string; region: string | null; status: 'active' | 'paused' | 'blocked'
   contact: { person: string | null; phone: string | null; address: string | null }
   serviceRegions: string | null; qualifications: Qualification[]
+  /** 收款信息台账：只有企业成员能看，Agent 视图里全是 null。老数据可能还没有这个字段。 */
+  registry?: { taxId: string | null; bankName: string | null; bankAccount: string | null; legalPerson: string | null; otherCode: string | null } | null
+  /** 这家供应商是干什么用的（导入表格里的「用途/别称」）。 */
+  purpose?: string | null
   commercial: { payment: string | null; prepay: string | null; cancellation: string | null }
   discounts: string | null; history: string | null; note: string | null
   revision: number; createdAt: number; updatedAt: number

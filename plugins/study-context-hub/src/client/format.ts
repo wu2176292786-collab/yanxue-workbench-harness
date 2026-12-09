@@ -77,12 +77,16 @@ export const IMPORT_FIELDS: { key: string; label: string; required?: boolean }[]
   { key: 'supplierName', label: '供应商名称', required: true }, { key: 'category', label: '类别', required: true },
   { key: 'region', label: '所在地' }, { key: 'status', label: '合作状态' }, { key: 'contactPerson', label: '联系人' },
   { key: 'phone', label: '电话' }, { key: 'address', label: '地址' }, { key: 'serviceRegions', label: '服务区域' },
+  { key: 'servicePurpose', label: '用途/别称' },
   { key: 'serviceName', label: '服务名称' }, { key: 'billingUnit', label: '计价单位' },
-  { key: 'priceStudent', label: '学生价' }, { key: 'priceTeacher', label: '教师价' }, { key: 'priceGroup', label: '团队价' },
+  { key: 'priceStudent', label: '学生价' }, { key: 'priceTeacher', label: '教师价' }, { key: 'priceGroup', label: '团队价' }, { key: 'priceAny', label: '通用价' },
   { key: 'season', label: '淡旺季' }, { key: 'capacity', label: '接待上限' }, { key: 'duration', label: '时长(分钟)' },
   { key: 'ageGroups', label: '适用学段' }, { key: 'priceSource', label: '价格来源' }, { key: 'inquiredAt', label: '询价日期' },
   { key: 'validUntil', label: '有效期至' }, { key: 'discounts', label: '优惠政策' }, { key: 'payment', label: '付款方式' },
+  { key: 'prepay', label: '预付要求' },
   { key: 'cancellation', label: '取消政策' }, { key: 'qualification', label: '资质' }, { key: 'qualificationValidUntil', label: '资质有效期' },
+  { key: 'taxId', label: '税号/信用代码' }, { key: 'bankName', label: '开户银行' }, { key: 'bankAccount', label: '银行账号' },
+  { key: 'legalPerson', label: '法定代表人' }, { key: 'otherCode', label: '其他编号' },
   { key: 'note', label: '备注' },
 ]
 export function importFieldLabel(key: string | null | undefined): string {

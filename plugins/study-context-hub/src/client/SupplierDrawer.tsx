@@ -44,6 +44,12 @@ export function SupplierDrawer({ supplierId, categories, onClose, onChanged, onD
           <dt>电话</dt><dd>{s.contact?.phone ?? '—'}</dd>
           <dt>地址</dt><dd>{s.contact?.address ?? '—'}</dd>
           <dt>服务区域</dt><dd>{s.serviceRegions ?? '—'}</dd>
+          <dt>用途</dt><dd>{s.purpose ?? '—'}</dd>
+          <dt>税号/信用代码</dt><dd>{s.registry?.taxId ?? '—'}</dd>
+          <dt>开户银行</dt><dd>{s.registry?.bankName ?? '—'}</dd>
+          <dt>银行账号</dt><dd>{s.registry?.bankAccount ?? '—'}</dd>
+          <dt>法定代表人</dt><dd>{s.registry?.legalPerson ?? '—'}</dd>
+          <dt>其他编号</dt><dd>{s.registry?.otherCode ?? '—'}</dd>
           <dt>资质</dt><dd>{s.qualifications?.length ? <div className="cx-tags">{s.qualifications.map((q, i) => <Tag key={i} tone={q.verified === 'verified' ? 'green' : q.verified === 'expired' ? 'red' : 'gray'}>
             {q.name} · {QUAL_VERIFIED[q.verified] ?? q.verified}{q.validUntil ? ` · 至 ${q.validUntil}` : ''}</Tag>)}</div> : '未登记'}</dd>
           <dt>付款方式</dt><dd>{s.commercial?.payment ?? '—'}</dd>

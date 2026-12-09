@@ -10,13 +10,13 @@ import {
 import { csvLine, excelSerialDate, type Sheet, type SheetRow } from './xlsx.ts';
 
 export const TEMPLATE_COLUMNS = [
-  '供应商名称*', '类别*', '所在地', '合作状态', '联系人', '电话', '地址', '服务区域', '服务名称', '计价单位', '学生价', '教师价', '团队价', '通用价', '淡旺季',
-  '接待上限', '时长(分钟)', '适用学段', '价格来源', '询价日期', '有效期至', '优惠政策', '付款方式', '预付要求', '取消政策', '资质', '资质有效期', '备注',
+  '供应商名称*', '类别*', '所在地', '合作状态', '联系人', '电话', '地址', '服务区域', '用途/别称', '服务名称', '计价单位', '学生价', '教师价', '团队价', '通用价', '淡旺季',
+  '接待上限', '时长(分钟)', '适用学段', '价格来源', '询价日期', '有效期至', '优惠政策', '付款方式', '预付要求', '取消政策', '资质', '资质有效期', '税号/信用代码', '开户银行', '银行账号', '法定代表人', '其他编号', '备注',
 ] as const;
 
 export const FIELD_KEYS = [
-  'supplierName', 'category', 'region', 'status', 'contactPerson', 'phone', 'address', 'serviceRegions', 'serviceName', 'billingUnit', 'priceStudent', 'priceTeacher', 'priceGroup', 'priceAny', 'season',
-  'capacity', 'duration', 'ageGroups', 'priceSource', 'inquiredAt', 'validUntil', 'discounts', 'payment', 'prepay', 'cancellation', 'qualification', 'qualificationValidUntil', 'note',
+  'supplierName', 'category', 'region', 'status', 'contactPerson', 'phone', 'address', 'serviceRegions', 'servicePurpose', 'serviceName', 'billingUnit', 'priceStudent', 'priceTeacher', 'priceGroup', 'priceAny', 'season',
+  'capacity', 'duration', 'ageGroups', 'priceSource', 'inquiredAt', 'validUntil', 'discounts', 'payment', 'prepay', 'cancellation', 'qualification', 'qualificationValidUntil', 'taxId', 'bankName', 'bankAccount', 'legalPerson', 'otherCode', 'note',
 ] as const;
 export type FieldKey = (typeof FIELD_KEYS)[number];
 
@@ -29,9 +29,10 @@ const ALIASES: Record<FieldKey, string[]> = {
   region: ['所在地', '地区', '城市', '所在城市', '区域'],
   status: ['合作状态', '状态'],
   contactPerson: ['联系人', '对接人', '负责人'],
-  phone: ['电话', '联系电话', '手机', '手机号', '联系方式'],
+  phone: ['电话', '联系电话', '手机', '手机号', '联系方式', '联系人/电话', '联系人电话', '电话/联系人', '联系人及电话'],
   address: ['地址', '详细地址', '联系地址'],
   serviceRegions: ['服务区域', '服务范围', '覆盖区域'],
+  servicePurpose: ['用途/别称', '用途', '别称', '用途别称', '供应商用途'],
   serviceName: ['服务名称', '服务', '项目名称', '产品名称', '服务项目', '课程名称'],
   billingUnit: ['计价单位', '单位', '计价方式'],
   priceStudent: ['学生价', '学生单价', '学生价格', '学生价元'],
@@ -51,6 +52,11 @@ const ALIASES: Record<FieldKey, string[]> = {
   cancellation: ['取消政策', '退改政策', '取消'],
   qualification: ['资质', '资质证照', '证照'],
   qualificationValidUntil: ['资质有效期', '证照有效期'],
+  taxId: ['税号/信用代码', '税号', '信用代码', '统一社会信用代码', '纳税人识别号'],
+  bankName: ['开户银行', '开户行', '银行'],
+  bankAccount: ['银行账号', '账号', '银行账户', '收款账号', '银行卡号'],
+  legalPerson: ['法定代表人', '法人', '法人代表'],
+  otherCode: ['其他编号', '其他编码', '基本存款账户编号', '存款账户编号'],
   note: ['备注', '说明', '其他'],
 };
 
@@ -82,6 +88,7 @@ export interface ParsedRow {
   phone: string | null;
   address: string | null;
   serviceRegions: string | null;
+  servicePurpose: string | null;
   serviceName: string | null;
   billingUnit: BillingUnit | null;
   prices: ParsedPrice[];
@@ -99,6 +106,11 @@ export interface ParsedRow {
   cancellation: string | null;
   qualification: string | null;
   qualificationValidUntil: string | null;
+  taxId: string | null;
+  bankName: string | null;
+  bankAccount: string | null;
+  legalPerson: string | null;
+  otherCode: string | null;
   note: string | null;
 }
 
@@ -423,12 +435,32 @@ export function validateRow(row: ImportRow, mapping: Record<string, string | nul
   const inquiredAt = date('inquiredAt');
   const validUntil = date('validUntil');
   const qualificationValidUntil = date('qualificationValidUntil');
+  // 联系人/电话合一列（收款台账常见写法「李珊珊 15811120397」）：哪一格里同时有人名和号码就拆开，
+  // 拆出的空位不覆盖另一列已有的值；拆不出来的原样保留，让用户在预览里看到原貌。
+  const splitContact = (rawPerson: string | null, rawPhone: string | null): { person: string | null; phone: string | null } => {
+    let person = rawPerson, phone = rawPhone;
+    for (const [key, value] of [['contactPerson', rawPerson], ['phone', rawPhone]] as const) {
+      if (!value) continue;
+      const m = /(1\d{10})/.exec(value) ?? /((?:0\d{2,3}[- ]?)?\d{7,8})/.exec(value);
+      if (!m) continue;
+      const rest = value.replace(m[0], '').replace(/[\s,，、;；/]+/g, '');
+      if (!rest || rest.length > 8 || !/^[\u4e00-\u9fa5A-Za-z·]+$/.test(rest)) continue;
+      if (key === 'contactPerson') { if (!phone) phone = m[0]; person = rest; }
+      else { if (!person) person = rest; phone = m[0]; }
+    }
+    return { person, phone };
+  };
+  const contact = splitContact(text('contactPerson', 40), text('phone', 40));
+
   const parsed: ParsedRow = {
     supplierName, category, region: text('region', 60), status,
-    contactPerson: text('contactPerson', 40), phone: text('phone', 40), address: text('address', 200), serviceRegions: text('serviceRegions', 200),
+    contactPerson: contact.person, phone: contact.phone, address: text('address', 200), serviceRegions: text('serviceRegions', 200),
+    servicePurpose: text('servicePurpose', 80),
     serviceName, billingUnit, prices, season, capacity, capacityNote, durationMinutes, ageGroups, priceSource, inquiredAt, validUntil,
     discounts: text('discounts', 500), payment: text('payment', 500), prepay: text('prepay', 500), cancellation: text('cancellation', 500),
-    qualification: text('qualification', 60), qualificationValidUntil, note: text('note', 500),
+    qualification: text('qualification', 60), qualificationValidUntil,
+    taxId: text('taxId', 40), bankName: text('bankName', 80), bankAccount: text('bankAccount', 40), legalPerson: text('legalPerson', 40), otherCode: text('otherCode', 120),
+    note: text('note', 500),
   };
   return { parsed, issues };
 }
@@ -485,5 +517,20 @@ export function templateRows(): string[][] {
     '300', '180', '小学、初中', '供应商报价', '2026-11-20', '2027-06-30', '教师免票；50 人以上团体九折', '活动后 15 天内结清', '', '提前 3 天取消不收费', '营业执照', '2028-12-31',
     '价格写「免费」「待询价」或数字；写 0 会按未核算处理。按人计价填学生价/教师价（教师常免票），师生同价填团队价；按车/间夜/桌/趟/场次计价只填通用价',
   ];
-  return [[...TEMPLATE_COLUMNS], fleet1, fleet2, fleet3, hotel, base];
+  // 收款信息列（税号/开户银行/银行账号/法定代表人/其他编号）放在「备注」前面：每个供应商第一行演示填法，续行留空。
+  // 示例行是旧宽度写的（没有「用途/别称」和收款信息列），这里统一补齐：第 9 列（用途/别称）插空，备注前补 5 个收款信息格。
+  const widen = (row: string[], registryCells: string[] = ['', '', '', '', '']): string[] => {
+    const note = row[row.length - 1] ?? '';
+    const body = row.slice(0, -1);
+    const withPurpose = [...body.slice(0, 8), '', ...body.slice(8)];
+    return [...withPurpose, ...registryCells, note];
+  };
+  return [
+    [...TEMPLATE_COLUMNS],
+    widen(fleet1, ['91120112MA00000000', '中国银行股份有限公司天津葛沽支行', '000000000000', '张顺', '']),
+    widen(fleet2),
+    widen(fleet3),
+    widen(hotel, ['91120104MA00000001', '中国民生银行天津分行', '000000000001', '张经理', '']),
+    widen(base, ['91110116MA00000002', '中国农业银行北京怀柔支行', '000000000002', '王经理', '']),
+  ];
 }

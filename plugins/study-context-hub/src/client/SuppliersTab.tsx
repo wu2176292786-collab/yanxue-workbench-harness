@@ -74,7 +74,7 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
       <button type="button" className="cx-btn primary" onClick={() => setCreating(true)}><Plus size={14} />新建供应商</button>
     </div>
     <div className="cx-toolbar">
-      <label className="cx-search"><Search size={14} /><input value={input} onChange={e => setInput(e.target.value)} placeholder="搜索名称、地区、联系人、电话、地址、服务" aria-label="搜索供应商" /></label>
+      <label className="cx-search"><Search size={14} /><input value={input} onChange={e => setInput(e.target.value)} placeholder="搜索名称、地区、联系人、电话、地址、税号、用途" aria-label="搜索供应商" /></label>
       <select className="cx-select" value={category} onChange={e => { setCategory(e.target.value); setOffset(0) }} aria-label="按类别筛选">
         <option value="">全部类别</option>
         {categoryOptions.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
@@ -194,6 +194,12 @@ function SupplierInlineDetail({ s, onEdit }: { s: SupplierSummary; onEdit: () =>
       {kv('电话', s.contact?.phone)}
       {kv('地址', s.contact?.address)}
       {kv('服务区域', s.serviceRegions)}
+      {kv('用途', s.purpose)}
+      {kv('税号/信用代码', s.registry?.taxId)}
+      {kv('开户银行', s.registry?.bankName)}
+      {kv('银行账号', s.registry?.bankAccount)}
+      {kv('法定代表人', s.registry?.legalPerson)}
+      {kv('其他编号', s.registry?.otherCode)}
       {kv('付款方式', s.commercial?.payment)}
       {kv('预付要求', s.commercial?.prepay)}
       {kv('取消政策', s.commercial?.cancellation)}
@@ -236,7 +242,8 @@ export function SupplierForm({ supplier, categories, onClose, onSaved, onRefresh
     name: s?.name ?? '', category: s ? (knownCategory ? s.category : '__custom') : 'base', customCategory: s && !knownCategory ? s.category.replace(/^custom:/, '') : '',
     region: s?.region ?? '', status: s?.status ?? 'active',
     person: s?.contact?.person ?? '', phone: s?.contact?.phone ?? '', address: s?.contact?.address ?? '',
-    serviceRegions: s?.serviceRegions ?? '', payment: s?.commercial?.payment ?? '', prepay: s?.commercial?.prepay ?? '', cancellation: s?.commercial?.cancellation ?? '',
+    serviceRegions: s?.serviceRegions ?? '', purpose: s?.purpose ?? '', payment: s?.commercial?.payment ?? '', prepay: s?.commercial?.prepay ?? '', cancellation: s?.commercial?.cancellation ?? '',
+    taxId: s?.registry?.taxId ?? '', bankName: s?.registry?.bankName ?? '', bankAccount: s?.registry?.bankAccount ?? '', legalPerson: s?.registry?.legalPerson ?? '', otherCode: s?.registry?.otherCode ?? '',
     discounts: s?.discounts ?? '', history: s?.history ?? '', note: s?.note ?? '',
   })
   const [quals, setQuals] = useState(s?.qualifications?.map(q => ({ ...q, validUntil: q.validUntil ?? '' })) ?? [])
@@ -254,9 +261,10 @@ export function SupplierForm({ supplier, categories, onClose, onSaved, onRefresh
     const body: Record<string, unknown> = {
       name: f.name.trim(), category, region: orNull(f.region), status: f.status,
       contact: { person: orNull(f.person), phone: orNull(f.phone), address: orNull(f.address) },
-      serviceRegions: orNull(f.serviceRegions),
+      serviceRegions: orNull(f.serviceRegions), purpose: orNull(f.purpose),
       qualifications: quals.filter(q => q.name.trim()).map(q => ({ name: q.name.trim(), validUntil: q.validUntil || null, verified: q.verified })),
       commercial: { payment: orNull(f.payment), prepay: orNull(f.prepay), cancellation: orNull(f.cancellation) },
+      registry: { taxId: orNull(f.taxId), bankName: orNull(f.bankName), bankAccount: orNull(f.bankAccount), legalPerson: orNull(f.legalPerson), otherCode: orNull(f.otherCode) },
       discounts: orNull(f.discounts), history: orNull(f.history), note: orNull(f.note),
     }
     setBusy(true)
@@ -285,12 +293,22 @@ export function SupplierForm({ supplier, categories, onClose, onSaved, onRefresh
         {f.category === '__custom' && <Field label="合作状态"><select value={f.status} onChange={set('status')}>{Object.entries(SUPPLIER_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>}
         <Field label="所在地"><input className="cx-input" value={f.region} onChange={set('region')} placeholder="例如：北京市海淀区" /></Field>
         <Field label="服务区域"><input className="cx-input" value={f.serviceRegions} onChange={set('serviceRegions')} placeholder="例如：京津冀" /></Field>
+        <Field label="用途" hint="这家供应商是干什么用的，例如：北京地接、教官团队"><input className="cx-input" value={f.purpose} onChange={set('purpose')} maxLength={80} placeholder="例如：北京地接" /></Field>
       </div>
       <fieldset className="cx-fieldset"><legend>联系方式（仅企业成员可见，研学 Agent 看不到电话和地址）</legend>
         <div className="cx-grid three">
           <Field label="联系人"><input className="cx-input" value={f.person} onChange={set('person')} /></Field>
           <Field label="电话"><input className="cx-input" value={f.phone} onChange={set('phone')} inputMode="tel" /></Field>
           <Field label="地址"><input className="cx-input" value={f.address} onChange={set('address')} /></Field>
+        </div>
+      </fieldset>
+      <fieldset className="cx-fieldset"><legend>收款信息（仅企业成员可见，研学 Agent 看不到）</legend>
+        <div className="cx-grid three">
+          <Field label="税号/信用代码"><input className="cx-input" value={f.taxId} onChange={set('taxId')} maxLength={40} /></Field>
+          <Field label="开户银行"><input className="cx-input" value={f.bankName} onChange={set('bankName')} maxLength={80} /></Field>
+          <Field label="银行账号"><input className="cx-input" value={f.bankAccount} onChange={set('bankAccount')} inputMode="numeric" maxLength={40} /></Field>
+          <Field label="法定代表人"><input className="cx-input" value={f.legalPerson} onChange={set('legalPerson')} maxLength={40} /></Field>
+          <Field label="其他编号" hint="例如：基本存款账户编号"><input className="cx-input" value={f.otherCode} onChange={set('otherCode')} maxLength={120} /></Field>
         </div>
       </fieldset>
       <fieldset className="cx-fieldset"><legend>资质</legend>
