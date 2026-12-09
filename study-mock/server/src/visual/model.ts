@@ -1,0 +1,239 @@
+/**
+ * 图像工作台第一期的领域模型：项目视觉规范、画面方案，以及「模型输出必须过校验」这一层。
+ *
+ * 分工（规划文档 §3.2）：AI 负责创意（主视觉画什么、元素、配色、氛围、标题的设计方向），
+ * 程序负责准确（尺寸、逐字照写的文字、预留区、禁止事项）。所以模型的输出在这里被拆成
+ * 结构化字段逐项校验，任何一项不合格都整份作废——由调用方退回固定模板并在界面上说明，
+ * 不做「挑能用的部分拼进去」这种静默降级。
+ *
+ * 校验里最重要的一条是 findInventedFacts：画面方案里不许出现用户没提供的学校、日期、
+ * 电话、网址，也不许出现模型自己想画进图里的文字。画面方案只描述画面，文字由程序写入。
+ */
+import { HttpError } from '../errors.ts';
+
+export const VISUAL_SPEC_SOURCES = ['ai', 'user'] as const;
+export type VisualSpecSource = (typeof VISUAL_SPEC_SOURCES)[number];
+
+/** 项目主视觉：用户确认过、之后作为参考图随其他物料一起发给生图模型的那张图。 */
+export interface VisualHero {
+  /** 素材中心的 asset id（a_ 开头）。 */
+  assetId: string;
+  /** 素材文件地址（/api/files/...），由后端按素材记录算出来，不接受客户端传入。 */
+  url: string;
+  /** 设为项目主视觉时，视觉规范是第几版；规范改了之后它就属于「按旧规范生成」。 */
+  specRevision: number;
+  setAt: number;
+}
+
+/** 项目视觉规范：同一个项目的所有物料共用这一套（规划文档 §1.2）。 */
+export interface VisualSpec {
+  projectId: string;
+  tenantId: string | null;
+  /** 从 1 开始；每次写入 +1。 */
+  revision: number;
+  updatedAt: number;
+  /** ai = 文字模型根据项目资料生成；user = 用户改过。 */
+  source: VisualSpecSource;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  illustrationStyle: string;
+  coreElements: string[];
+  titleStyle: string;
+  forbiddenElements: string[];
+}
+
+export interface VisualDoc {
+  spec: VisualSpec | null;
+  hero: VisualHero | null;
+}
+
+/** 一张图的画面方案（规划文档 §1.1）。 */
+export interface ScenePlan {
+  /** 主视觉画什么。 */
+  mainVisual: string;
+  /** 核心元素，3 到 5 个。 */
+  coreElements: string[];
+  primaryColor: string;
+  secondaryColor: string;
+  /** 标题的设计方向（怎么设计，不写标题文字）。 */
+  titleDirection: string;
+  /** 整体氛围。 */
+  mood: string;
+  /** 一句话风格总结。 */
+  styleSummary: string;
+}
+
+export const VISUAL_LIMITS = {
+  color: 40,
+  illustrationStyle: 160,
+  element: 40,
+  coreElements: 6,
+  minCoreElements: 3,
+  titleStyle: 160,
+  forbidden: 40,
+  forbiddenElements: 10,
+  mainVisual: 240,
+  titleDirection: 160,
+  mood: 160,
+  styleSummary: 160,
+  /** 送给文字模型的项目资料与物料规则的总长度上限。 */
+  brief: 6000,
+} as const;
+
+const bad = (message: string): never => {
+  throw new HttpError(400, 'invalid_visual', message);
+};
+
+const text = (value: unknown, max: number, what: string): string => {
+  if (typeof value !== 'string') return bad(`${what}需要是文字`);
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return bad(`${what}不能为空`);
+  if (trimmed.length > max) return bad(`${what}最多 ${max} 个字`);
+  return trimmed;
+};
+
+const textList = (value: unknown, max: number, count: number, what: string): string[] => {
+  if (!Array.isArray(value)) return bad(`${what}需要是列表`);
+  const items = value.map((item) => text(item, max, what));
+  if (items.length > count) return bad(`${what}最多 ${count} 项`);
+  const unique = [...new Set(items)];
+  if (unique.length !== items.length) return bad(`${what}里有重复的项`);
+  return unique;
+};
+
+/**
+ * 「没编造事实」检查。返回违规的片段；空数组表示通过。
+ * known 是用户确实提供过的事实（项目资料 + 填写内容）。
+ */
+export function findInventedFacts(content: string, known: string): string[] {
+  const found: string[] = [];
+  // 电话、网址、日期：画面方案里永远不需要，出现就是编造或会诱导模型把字画进图里。
+  for (const pattern of [/\d{7,}/, /\d{3,4}\s*-\s*\d{7,8}/, /https?:\/\/|www\./i, /\d{4}\s*年/, /\d{1,2}\s*月\s*\d{1,2}\s*日/, /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/]) {
+    const hit = pattern.exec(content);
+    if (hit) found.push(hit[0]);
+  }
+  // 学校、机构名称：「阳光实验小学」这种是编造；「适合小学生」这种是受众描述，不算。
+  const school = /([一-龥]{2,8})(小学|中学|学校|学院|大学|幼儿园|附中|附小)/g;
+  for (const hit of content.matchAll(school)) {
+    const [whole, prefix] = hit;
+    if (known.includes(whole)) continue;
+    if (GENERIC_PREFIX.test(prefix!)) continue;
+    found.push(whole);
+  }
+  // 引号里的内容是模型想画进图里的文字：只有用户自己填过的才算数。
+  const quoted = /[「『“"]([^」』”"]{2,})[」』”"]/g;
+  for (const hit of content.matchAll(quoted)) {
+    if (!known.includes(hit[1]!)) found.push(hit[1]!);
+  }
+  return [...new Set(found)];
+}
+
+/**
+ * 由程序处理、不该出现在「画什么」里的东西：二维码、Logo、印章、报名方式、联系方式。
+ * 模型提到它们，多半是想自己画——而模型画出来的二维码、印章都是假的。
+ * 「禁用元素」这类明确在说不用的字段不查这一项。
+ */
+export function findProgramHandled(content: string): string[] {
+  const found: string[] = [];
+  for (const pattern of [/二维码/, /条形码/, /电话/, /联系方式/, /报名/, /印章/, /Logo/i]) {
+    const hit = pattern.exec(content);
+    if (hit) found.push(hit[0]);
+  }
+  return [...new Set(found)];
+}
+
+/** 学校名前面是这些词时，整段是在说受众或场景，不是在说某个具体学校。 */
+const GENERIC_PREFIX = /^(适合|面向|针对|为|给|的|和|与|及|或|在|到|从|向|由|是|有|用|让|带|年级|学生|青少年|儿童|少年|孩子|小|中|大|高|初|低|各|本|该|此|其|每|全|多|少|男|女|师|老|家|校|园|班|组|队)/;
+
+const specText = (value: unknown, max: number, what: string, known: string, allowProgramHandled = false): string => {
+  const cleaned = text(value, max, what);
+  const invented = findInventedFacts(cleaned, known);
+  if (invented.length) throw new HttpError(422, 'visual_invented_facts', `${what}里出现了没有提供的信息：${invented.join('、')}`);
+  if (!allowProgramHandled) {
+    const handled = findProgramHandled(cleaned);
+    if (handled.length) throw new HttpError(422, 'visual_program_handled', `${what}里提到了由程序处理的内容：${handled.join('、')}`);
+  }
+  return cleaned;
+};
+
+const specList = (value: unknown, max: number, count: number, what: string, known: string, allowProgramHandled = false): string[] =>
+  textList(value, max, count, what).map((item) => specText(item, max, what, known, allowProgramHandled));
+
+/**
+ * 校验并规整文字模型给出的视觉规范。字段名和结构不对、字数超限、出现编造信息，
+ * 一律抛 422——调用方据此退回固定模板并告诉用户原因。
+ */
+export function normalizeVisualSpec(raw: unknown, known: string): Omit<VisualSpec, 'projectId' | 'tenantId' | 'revision' | 'updatedAt' | 'source'> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HttpError(422, 'visual_invalid_output', '视觉规范不是一份结构化的内容');
+  const r = raw as Record<string, unknown>;
+  const coreElements = specList(r.coreElements, VISUAL_LIMITS.element, VISUAL_LIMITS.coreElements, '核心元素', known);
+  if (coreElements.length < VISUAL_LIMITS.minCoreElements) throw new HttpError(422, 'visual_invalid_output', `核心元素至少 ${VISUAL_LIMITS.minCoreElements} 个`);
+  return {
+    primaryColor: specText(r.primaryColor, VISUAL_LIMITS.color, '主色', known),
+    secondaryColor: specText(r.secondaryColor, VISUAL_LIMITS.color, '辅色', known),
+    accentColor: specText(r.accentColor, VISUAL_LIMITS.color, '强调色', known),
+    illustrationStyle: specText(r.illustrationStyle, VISUAL_LIMITS.illustrationStyle, '插画风格', known),
+    coreElements,
+    titleStyle: specText(r.titleStyle, VISUAL_LIMITS.titleStyle, '标题风格', known),
+    // 禁用元素本来就是在说「不要什么」，提到印章、Logo、二维码是正常的。
+    forbiddenElements: specList(r.forbiddenElements ?? [], VISUAL_LIMITS.forbidden, VISUAL_LIMITS.forbiddenElements, '禁用元素', known, true),
+  };
+}
+
+/** 校验并规整文字模型给出的画面方案。 */
+export function normalizeScenePlan(raw: unknown, known: string): ScenePlan {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HttpError(422, 'visual_invalid_output', '画面方案不是一份结构化的内容');
+  const r = raw as Record<string, unknown>;
+  const coreElements = specList(r.coreElements, VISUAL_LIMITS.element, 5, '核心元素', known);
+  if (coreElements.length < VISUAL_LIMITS.minCoreElements) throw new HttpError(422, 'visual_invalid_output', `核心元素需要 ${VISUAL_LIMITS.minCoreElements} 到 5 个`);
+  return {
+    mainVisual: specText(r.mainVisual, VISUAL_LIMITS.mainVisual, '主视觉', known),
+    coreElements,
+    primaryColor: specText(r.primaryColor, VISUAL_LIMITS.color, '主色', known),
+    secondaryColor: specText(r.secondaryColor, VISUAL_LIMITS.color, '辅色', known),
+    titleDirection: specText(r.titleDirection, VISUAL_LIMITS.titleDirection, '标题设计方向', known),
+    mood: specText(r.mood, VISUAL_LIMITS.mood, '整体氛围', known),
+    styleSummary: specText(r.styleSummary, VISUAL_LIMITS.styleSummary, '风格总结', known),
+  };
+}
+
+/** 用户改视觉规范：整份提交，走和模型输出同一套校验。 */
+export function validateVisualSpecInput(raw: unknown): Omit<VisualSpec, 'projectId' | 'tenantId' | 'revision' | 'updatedAt' | 'source'> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) bad('请求体需要是对象');
+  return normalizeVisualSpec(raw, '');
+}
+
+/** 项目资料里能进画面方案的事实；模型只能在这个范围内用词。 */
+export interface ProjectFacts {
+  name: string;
+  school: string | null;
+  theme: string | null;
+  activityDate: string | null;
+  location: string | null;
+  audience: string | null;
+  headcount: number | null;
+  /** 行程里的课程：名称 + 学习目标。 */
+  courses: { title: string; objective: string | null }[];
+}
+
+/** 把用户确实提供过的事实拼成一段文字，供编造检查用。 */
+export function knownFactsOf(facts: ProjectFacts, values: Record<string, string> = {}): string {
+  return [
+    facts.name, facts.school, facts.theme, facts.activityDate, facts.location, facts.audience,
+    ...facts.courses.flatMap((c) => [c.title, c.objective]),
+    ...Object.values(values),
+  ].filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(' ');
+}
+
+/** 用户填写的字段值：键是字段 key，值原样保留（最多 400 字）。 */
+export function cleanValues(raw: unknown): Record<string, string> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'string') continue;
+    const trimmed = value.replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (trimmed) out[key.slice(0, 40)] = trimmed;
+  }
+  return out;
+}

@@ -25,8 +25,13 @@ export interface StudioState extends FormState {
   view: 'settings' | 'canvas' | 'history'
   /** 用户自己切到过无限画布：下次打开不再自动切回预览。 */
   preferInfinite: boolean
+  /** 智能构思：生成前先让文字模型写这一张图的画面方案。默认开。 */
+  smart: boolean
+  /** 有项目主视觉时，生成其他物料把它作为参考图一起发给生图模型。默认开。 */
+  useHero: boolean
 }
-export interface GenerationRecord extends FormState { prompt: string; at: number }
+/** specRevision = 这张图是按第几版视觉规范做的；null = 当时没有规范（固定模板）。 */
+export interface GenerationRecord extends FormState { prompt: string; at: number; specRevision?: number | null }
 
 export interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void }
 const STATE_KEY = 'yx-ms:state:v1'
@@ -35,7 +40,7 @@ const HISTORY_LIMIT = 60
 
 export const DEFAULT_STATE: StudioState = {
   materialId: 'banner', sizeIndex: {}, custom: {}, values: {}, style: '', activityType: '', extra: '',
-  libraryOpen: true, query: '', view: 'settings', preferInfinite: false,
+  libraryOpen: true, query: '', view: 'settings', preferInfinite: false, smart: true, useHero: true,
 }
 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -61,7 +66,11 @@ export function loadState(storage: StorageLike | undefined, knownMaterials: Read
   try {
     const raw = JSON.parse(storage?.getItem(STATE_KEY) ?? 'null')
     if (!isObj(raw)) return { ...DEFAULT_STATE }
-    return { ...DEFAULT_STATE, ...reviveForm(raw, knownMaterials), libraryOpen: raw.libraryOpen !== false, preferInfinite: raw.preferInfinite === true }
+    return {
+      ...DEFAULT_STATE, ...reviveForm(raw, knownMaterials),
+      libraryOpen: raw.libraryOpen !== false, preferInfinite: raw.preferInfinite === true,
+      smart: raw.smart !== false, useHero: raw.useHero !== false,
+    }
   } catch { return { ...DEFAULT_STATE } }
 }
 
@@ -83,21 +92,21 @@ function readHistory(storage: StorageLike | undefined): GenerationRecord[] {
 }
 
 /** 记下这次生成用的填写内容。同一段提示词只留最新一条。只保留当前物料的内容，不把别的物料的草稿带进去。 */
-export function rememberGeneration(storage: StorageLike | undefined, prompt: string, form: FormState, now: number): void {
+export function rememberGeneration(storage: StorageLike | undefined, prompt: string, form: FormState, now: number, specRevision: number | null = null): void {
   const id = form.materialId
   if (!id) return
   const only = <T,>(map: Record<string, T>) => (id in map ? { [id]: map[id]! } : {})
-  const record: GenerationRecord = { ...formOf(form), sizeIndex: only(form.sizeIndex), custom: only(form.custom), values: only(form.values), prompt, at: now }
+  const record: GenerationRecord = { ...formOf(form), sizeIndex: only(form.sizeIndex), custom: only(form.custom), values: only(form.values), prompt, at: now, specRevision }
   const next = [record, ...readHistory(storage).filter(r => r.prompt !== prompt)].slice(0, HISTORY_LIMIT)
   try { storage?.setItem(HISTORY_KEY, JSON.stringify(next)) } catch { /* 同上 */ }
 }
 
 /** 这张图当时的填写内容；不是从物料面板生成的图找不到。 */
-export function findGeneration(storage: StorageLike | undefined, prompt: string, knownMaterials: ReadonlySet<string>): (Partial<FormState> & { materialId: string }) | null {
+export function findGeneration(storage: StorageLike | undefined, prompt: string, knownMaterials: ReadonlySet<string>): (Partial<FormState> & { materialId: string; specRevision: number | null }) | null {
   const hit = readHistory(storage).find(r => r.prompt === prompt)
   if (!hit) return null
   const form = reviveForm(hit, knownMaterials)
-  return typeof form.materialId === 'string' ? { ...form, materialId: form.materialId } : null
+  return typeof form.materialId === 'string' ? { ...form, materialId: form.materialId, specRevision: typeof hit.specRevision === 'number' ? hit.specRevision : null } : null
 }
 
 /** 把历史里的填写内容并回当前状态：只覆盖那一种物料，其他物料的草稿不动。 */

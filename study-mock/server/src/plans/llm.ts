@@ -14,8 +14,22 @@ export class TextLlmError extends Error {
   }
 }
 
-export function textLlmConfigured(): boolean {
-  return Boolean(config.enhance?.apiKey);
+export interface TextLlmConfig {
+  apiKey: string | null;
+  baseUrl: string;
+  model: string;
+}
+
+/**
+ * 图像工作台的画面构思默认复用这里的文字模型（同一个网关里的 MiniMax），
+ * 也可以通过 studio 配置单独指定模型——留出「之后换 DeepSeek 并用真实出图对比」的余地。
+ */
+export function studioLlmConfig(): TextLlmConfig {
+  return config.studio.apiKey ? config.studio : config.enhance;
+}
+
+export function textLlmConfigured(cfg: TextLlmConfig = config.enhance): boolean {
+  return Boolean(cfg.apiKey);
 }
 
 export interface TextLlmResult {
@@ -30,8 +44,10 @@ export async function callTextLlm(opts: {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  /** 缺省用 enhance（方案解析 / 物料建议）；画面构思传 studioLlmConfig()。 */
+  cfg?: TextLlmConfig;
 }): Promise<TextLlmResult> {
-  const cfg = config.enhance;
+  const cfg = opts.cfg ?? config.enhance;
   if (!cfg?.apiKey) throw new TextLlmError('文本模型服务未配置', 'config');
   const baseUrl = cfg.baseUrl.replace(/\/$/, '');
   const chatUrl = /minimax/i.test(baseUrl) ? `${baseUrl}/text/chatcompletion_v2` : `${baseUrl}/chat/completions`;

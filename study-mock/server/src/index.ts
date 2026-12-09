@@ -21,6 +21,7 @@ import { JsonlAssetStore, PostgresAssetStore, type AssetStore } from './assets/s
 import { JsonlWorkspaceStore, PostgresWorkspaceStore, type WorkspaceStore } from './workspaces/store.ts';
 import { JsonlPlanningStore, PostgresPlanningStore, type PlanningStore } from './planning/store.ts';
 import { JsonlContextStore, PostgresContextStore, type ContextStore } from './context/store.ts';
+import { JsonlVisualStore, PostgresVisualStore, type VisualStore } from './visual/store.ts';
 import { PgAuthStore, MemoryAuthStore, type AuthStore } from './auth/store.ts';
 import { selectSmsSender } from './auth/sms.ts';
 import { selectStorageDriver } from './storage/index.ts';
@@ -37,6 +38,7 @@ async function main(): Promise<void> {
   let workspaceStore: WorkspaceStore;
   let planningStore: PlanningStore;
   let contextStore: ContextStore;
+  let visualStore: VisualStore;
   let authDriverName: string;
 
   if (config.databaseUrl) {
@@ -54,6 +56,7 @@ async function main(): Promise<void> {
     workspaceStore = new PostgresWorkspaceStore(pool);
     planningStore = new PostgresPlanningStore(pool);
     contextStore = new PostgresContextStore(pool);
+    visualStore = new PostgresVisualStore(pool);
     authDriverName = 'postgres';
   } else {
     console.warn('[db] DATABASE_URL not set — JSONL stores + in-memory auth (dev mode; auth data lost on restart)');
@@ -64,6 +67,7 @@ async function main(): Promise<void> {
     workspaceStore = new JsonlWorkspaceStore(join(DATA_DIR, 'workspaces.jsonl'));
     planningStore = new JsonlPlanningStore(join(DATA_DIR, 'planning.jsonl'));
     contextStore = new JsonlContextStore(join(DATA_DIR, 'context.jsonl'));
+    visualStore = new JsonlVisualStore(join(DATA_DIR, 'visual.jsonl'));
     authDriverName = 'memory';
   }
   if (templateStore.init) await templateStore.init();
@@ -83,6 +87,7 @@ async function main(): Promise<void> {
     workspaceStore,
     planningStore,
     contextStore,
+    visualStore,
   });
 
   await app.listen({ port: config.port, host: config.host });

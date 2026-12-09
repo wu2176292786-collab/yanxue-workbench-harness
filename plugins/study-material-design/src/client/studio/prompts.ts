@@ -1,7 +1,9 @@
 /**
  * 物料的内容字段与生图提示词（《研学物料设计与印刷交付规范》第 3、4 节）。
  *
- * 提示词由程序确定性拼装（第 4.2 节的通用结构 + 第 3 节的物料专属指令），不调用模型改写：
+ * 提示词由程序确定性拼装（第 4.2 节的通用结构 + 第 3 节的物料专属指令）：
+ * 尺寸、逐字照写的文字、预留区、禁止事项永远由程序写入；只有「画面方案」这一段来自文字模型，
+ * 而且是结构化字段（见 ScenePlan），程序校验过才拼进来——不合格就不拼，用固定模板并告诉用户。
  * - 没填的可选字段整句不出现，不留占位符；
  * - 规则只有一条：用户填了什么，提示词里就写什么，图里就画什么（art 画成艺术字，text 逐字照写）。
  *   strategy 为 reserve 的字段只剩设计参数（队色、轮廓、图形主题），它们影响画面但不是文字；
@@ -11,7 +13,8 @@
  */
 import { MATERIAL_BY_ID, ratioLabel, type MaterialSize, type MaterialSpec } from './materials.ts'
 
-export type TextStrategy = 'art' | 'text' | 'reserve'
+/** art/text = 画进图里；reserve = 只影响画面或只留位置；context = 只作为画面依据，绝不画成文字。 */
+export type TextStrategy = 'art' | 'text' | 'reserve' | 'context'
 export interface FieldSpec {
   key: string
   label: string
@@ -52,6 +55,12 @@ const date: FieldSpec = { key: 'date', label: '日期', strategy: 'text', max: 2
 const teamColor: FieldSpec = { key: 'teamColor', label: '队色', strategy: 'reserve', max: 12, placeholder: '例如 橙色', required: true }
 
 export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
+  keyvisual: {
+    mode: 'ai_precise',
+    fields: [{ key: 'title', label: '活动主题', required: true, strategy: 'context', max: 30, from: 'theme' }],
+    directive: '为「{{title}}」这个研学项目设计一张主视觉：画面中心是项目最有代表性的一个场景或形象，主体明确、构图完整，四周留出可以向两边延展的余地。只表达主题和风格，不排版任何信息。',
+    craft: '画面中不出现任何文字、标志、二维码和印章；不出现实物样机。',
+  },
   banner: {
     mode: 'ai_creative',
     fields: [title(), { key: 'subtitle', label: '副标题 / 口号', strategy: 'text', max: 30 }, org, date],
@@ -175,6 +184,39 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
 
 export const ACTIVITY_TYPES = ['自然生态类', '红色研学类', '人文历史类', '科技科普类', '劳动实践类', '艺术审美类'] as const
 
+/** 一张图的画面方案：文字模型写、程序校验（后端 /visual/scene-plan）。 */
+export interface ScenePlan {
+  mainVisual: string
+  coreElements: string[]
+  primaryColor: string
+  secondaryColor: string
+  titleDirection: string
+  mood: string
+  styleSummary: string
+}
+/** 项目视觉规范：存在项目上，同项目的所有物料共用（后端 /visual）。 */
+export interface VisualSpec {
+  revision: number
+  source: 'ai' | 'user'
+  primaryColor: string
+  secondaryColor: string
+  accentColor: string
+  illustrationStyle: string
+  coreElements: string[]
+  titleStyle: string
+  forbiddenElements: string[]
+}
+/** 交给文字模型的「这种物料的规则」：模型只能在这个框里发挥。 */
+export interface MaterialBrief {
+  materialId: string
+  name: string
+  ratio: string
+  directive: string
+  craft: string | null
+  drawn: { label: string; value: string }[]
+  reserved: string[]
+}
+
 export interface PromptInput {
   materialId: string
   size: MaterialSize
@@ -185,6 +227,10 @@ export interface PromptInput {
   extra?: string
   /** 模型实际输出的画布比例（例如 '3:2'），和成品比例不一致时才传。 */
   canvasRatio?: string
+  /** 这次构思出来的画面方案；有它就不再用固定的风格描述。 */
+  scenePlan?: ScenePlan | null
+  /** 项目视觉规范；没有画面方案时也用它，保证同一项目的配色和插画风格一致。 */
+  visualSpec?: VisualSpec | null
 }
 
 /** 只影响画面设计、本身不是文字内容的字段（队色、轮廓、图形主题）。 */
@@ -195,7 +241,7 @@ export function fieldRoles(materialId: string): { drawn: string[]; reserved: str
   const spec = MATERIAL_PROMPTS[materialId]
   if (!spec) return { drawn: [], reserved: [] }
   return {
-    drawn: spec.fields.filter(f => f.strategy !== 'reserve').map(f => f.label),
+    drawn: spec.fields.filter(f => f.strategy === 'art' || f.strategy === 'text').map(f => f.label),
     reserved: [...spec.fields.filter(f => f.strategy === 'reserve' && !DESIGN_PARAMS.has(f.key)).map(f => f.label), ...(spec.reserved ?? [])],
   }
 }
@@ -226,11 +272,23 @@ export function buildPrompt(input: PromptInput): string {
   if (!material || !spec) throw new Error(`未知物料：${input.materialId}`)
   const ratio = ratioLabel(input.size)
   const filled = spec.fields.map(f => ({ field: f, value: f.multiline ? (input.values[f.key] ?? '').split('\n').map(clean).filter(Boolean).join('；') : clean(input.values[f.key]) })).filter(x => x.value)
-  const exact = filled.filter(x => x.field.strategy !== 'reserve')
+  const exact = filled.filter(x => x.field.strategy === 'art' || x.field.strategy === 'text')
+  const context = filled.filter(x => x.field.strategy === 'context')
   // reserve 类里，只有「留位置」才有意义的那些（时间、地点、发证机构等）才进预留区；队色、轮廓这类设计参数已经在专属指令里。
   const reservedFromFields = filled.filter(x => x.field.strategy === 'reserve' && !DESIGN_PARAMS.has(x.field.key)).map(x => x.field.label)
   const reserved = [...reservedFromFields, ...(spec.reserved ?? [])]
-  const visualStyle = clean(input.style) || '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景'
+  const scenePlan = input.scenePlan ?? null
+  const projectSpec = input.visualSpec ?? null
+  const chosenStyle = clean(input.style)
+  // 没有画面方案时退回固定模板；有项目视觉规范就按规范来，保证同一项目是一套。
+  const visualStyle = chosenStyle
+    || (projectSpec ? `按项目视觉规范：${projectSpec.illustrationStyle}` : '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景')
+  const specLine = projectSpec
+    ? `项目视觉规范：主色 ${projectSpec.primaryColor}；辅色 ${projectSpec.secondaryColor}；强调色 ${projectSpec.accentColor}；插画风格 ${projectSpec.illustrationStyle}；核心元素 ${projectSpec.coreElements.join('、')}；标题风格 ${projectSpec.titleStyle}${projectSpec.forbiddenElements.length ? `；禁用元素 ${projectSpec.forbiddenElements.join('、')}` : ''}。`
+    : ''
+  const planLine = scenePlan
+    ? `画面方案：主视觉：${scenePlan.mainVisual}；核心元素：${scenePlan.coreElements.join('、')}；主色 ${scenePlan.primaryColor}，辅色 ${scenePlan.secondaryColor}；标题设计方向：${scenePlan.titleDirection}；整体氛围：${scenePlan.mood}；风格总结：${scenePlan.styleSummary}。画面方案只描述画面，不因此增加任何文字。`
+    : ''
 
   const lines = [
     '角色：你是一名具备专业平面设计、教育行业品牌设计和印刷构图经验的艺术指导。',
@@ -246,13 +304,36 @@ export function buildPrompt(input: PromptInput): string {
     exact.length
       ? `准确文字：画面中只出现下面这些文字，逐字照写，不增加、不删改、不翻译：${exact.map(x => `${x.field.label}「${x.value}」`).join('；')}。`
       : '准确文字：画面中不出现任何文字。',
-    `视觉风格：${visualStyle}；让中文艺术字与插画、色彩、造型和空间深度融合。${clean(input.extra) ? `补充要求：${clean(input.extra)}。` : ''}`,
+    context.length ? `画面依据（只用来决定画什么，不要把这些内容画成文字）：${context.map(x => `${x.field.label}「${x.value}」`).join('；')}。` : '',
+    specLine,
+    scenePlan
+      ? `${planLine}${chosenStyle ? `风格约束：${chosenStyle}。` : ''}让中文艺术字与插画、色彩、造型和空间深度融合。`
+      : `视觉风格：${visualStyle}；让中文艺术字与插画、色彩、造型和空间深度融合。`,
+    clean(input.extra) ? `补充要求：${clean(input.extra)}。` : '',
     `物料专属构图规则：${fillDirective(spec.directive, input.values, ratio)}`,
     reserved.length ? `精确信息预留区：为以下内容留出干净、没有文字的区域，后续再叠加真实内容，不要自己填写：${reserved.join('、')}。` : '',
     '禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息；不绘制二维码、条形码、印章和 Logo；不出现提示词里没有给出的文字。',
     '交付限制：完整的正视平面设计，无透视、无展架或手机样机、无水印；重要内容不超出安全区。',
   ]
   return lines.filter(Boolean).join('\n')
+}
+
+/** 这种物料这次的规则：原样交给后端，让文字模型在这个框里写画面方案。 */
+export function materialBrief(materialId: string, size: MaterialSize, values: Record<string, string>): MaterialBrief {
+  const material = MATERIAL_BY_ID.get(materialId)
+  const spec = MATERIAL_PROMPTS[materialId]
+  if (!material || !spec) throw new Error(`未知物料：${materialId}`)
+  const ratio = ratioLabel(size)
+  const filled = spec.fields.map(f => ({ field: f, value: clean(values[f.key]) })).filter(x => x.value)
+  return {
+    materialId,
+    name: material.name,
+    ratio,
+    directive: fillDirective(spec.directive, values, ratio),
+    craft: spec.craft ?? null,
+    drawn: filled.filter(x => x.field.strategy === 'art' || x.field.strategy === 'text').map(x => ({ label: x.field.label, value: x.value })),
+    reserved: [...filled.filter(x => x.field.strategy === 'reserve' && !DESIGN_PARAMS.has(x.field.key)).map(x => x.field.label), ...(spec.reserved ?? [])],
+  }
 }
 
 /** 把成品比例换成模型支持的最接近比例；exact 表示两者一致。 */

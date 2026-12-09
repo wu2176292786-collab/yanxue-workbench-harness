@@ -3,13 +3,14 @@
  *
  * 数据来自《研学实践宝｜研学物料设计与印刷交付规范》第 2 节「十五种物料规格总表」：
  * 尺寸一律是 宽 × 高；默认尺寸排在 sizes 第一位。
+ * 另加一种不属于规格表的「项目主视觉」（图像工作台差异化第一期 1.3）。
  * 这里只有规格，不含提示词（第 3、4 节）和印前参数（第 5 节，第二批再做）。
  * 规格表注明：这些尺寸只是初始候选；手环、旗帜、易拉宝、桌牌、异形手举牌需要另外确认结构区域。
  */
 
 export type SizeUnit = 'cm' | 'mm' | 'px'
 export interface MaterialSize { w: number; h: number; unit: SizeUnit; label?: string }
-export type MaterialGroup = 'onsite' | 'identity' | 'teaching' | 'promotion'
+export type MaterialGroup = 'project' | 'onsite' | 'identity' | 'teaching' | 'promotion'
 
 export interface MaterialSpec {
   id: string
@@ -27,9 +28,9 @@ export interface MaterialSpec {
 }
 
 export const GROUP_LABEL: Record<MaterialGroup, string> = {
-  onsite: '活动现场', identity: '身份与团队', teaching: '课程教学', promotion: '招生宣传',
+  project: '项目', onsite: '活动现场', identity: '身份与团队', teaching: '课程教学', promotion: '招生宣传',
 }
-export const GROUP_ORDER: MaterialGroup[] = ['onsite', 'identity', 'teaching', 'promotion']
+export const GROUP_ORDER: MaterialGroup[] = ['project', 'onsite', 'identity', 'teaching', 'promotion']
 
 const cm = (w: number, h: number, label?: string): MaterialSize => ({ w, h, unit: 'cm', ...(label ? { label } : {}) })
 const mm = (w: number, h: number, label?: string): MaterialSize => ({ w, h, unit: 'mm', ...(label ? { label } : {}) })
@@ -42,6 +43,10 @@ const paper = (name: keyof typeof A, landscape = false): MaterialSize => {
 }
 
 export const MATERIALS: MaterialSpec[] = [
+  // 项目主视觉不是印刷品：它确认后作为参考图，让同一项目的其他物料保持视觉统一。
+  { id: 'keyvisual', name: '项目主视觉', group: 'project', ppi: null, delivery: '参考图，不直接送印', digitalOnly: true,
+    sizes: [px(1536, 1024), px(1920, 1080), px(1024, 1024)] },
+
   { id: 'banner', name: '研学条幅', group: 'onsite', ppi: '75–100', delivery: '超宽平面稿',
     sizes: [cm(500, 70), cm(300, 50), cm(400, 60), cm(600, 70), cm(800, 80), cm(1000, 100)] },
   { id: 'backdrop', name: '活动背景板', group: 'onsite', ppi: '75–100', delivery: '大幅面平面稿',

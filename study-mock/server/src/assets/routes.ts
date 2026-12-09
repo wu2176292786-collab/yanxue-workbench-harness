@@ -61,11 +61,15 @@ function key(a: Asset) {
   const dir = a.tenantId ? `tenants/${a.tenantId}/assets` : 'uploads-assets';
   return `${dir}/${a.id}.${EXT_OF[a.contentType] ?? 'bin'}`;
 }
+/** 素材文件的下载地址（/api/files/* 自己做租户隔离）。主视觉等跨模块的引用也走这里。 */
+export function assetFileUrl(a: Asset): string {
+  return `/api/files/${key(a)}`;
+}
 function assetView(a: Asset) {
   return {
     ...a,
     mediaKind: a.mediaKind ?? (a.contentType.startsWith('image/') ? 'image' : 'document'),
-    url: `/api/files/${key(a)}`,
+    url: assetFileUrl(a),
   };
 }
 function id(req: FastifyRequest) {

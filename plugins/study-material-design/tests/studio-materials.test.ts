@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MATERIALS, materialsByGroup, ratioLabel, sizeLabel } from '../src/client/studio/materials.ts'
-import { MATERIAL_PROMPTS, buildPrompt, fieldRoles, missingFields, nearestRatio } from '../src/client/studio/prompts.ts'
+import { MATERIAL_PROMPTS, buildPrompt, fieldRoles, materialBrief, missingFields, nearestRatio, type ScenePlan, type VisualSpec } from '../src/client/studio/prompts.ts'
 
-test('十五种物料齐全，每种都有尺寸、字段和提示词；默认尺寸与规格表一致', () => {
-  assert.equal(MATERIALS.length, 15)
-  assert.equal(new Set(MATERIALS.map(m => m.id)).size, 15)
+test('十五种印刷物料 + 项目主视觉齐全，每种都有尺寸、字段和提示词；默认尺寸与规格表一致', () => {
+  assert.equal(MATERIALS.length, 16)
+  assert.equal(new Set(MATERIALS.map(m => m.id)).size, 16)
+  assert.deepEqual(MATERIALS.filter(m => m.group !== 'project').map(m => m.id).sort(), ['award', 'backdrop', 'badge', 'banner', 'certificate', 'flag', 'handbook', 'handheld', 'itinerary', 'poster', 'rollup', 'socialposter', 'taskcard', 'tentcard', 'wristband'])
   for (const m of MATERIALS) {
     assert.ok(m.sizes.length >= 2, m.id)
     const spec = MATERIAL_PROMPTS[m.id]
@@ -23,7 +24,8 @@ test('十五种物料齐全，每种都有尺寸、字段和提示词；默认�
   assert.equal(first('certificate'), 'A4 横（297 × 210 mm）')
   assert.equal(first('socialposter'), '1080 × 1440 px')
   assert.equal(ratioLabel({ w: 500, h: 70 }), '50 : 7')
-  assert.deepEqual(materialsByGroup().map(s => s.items.length), [5, 5, 3, 2])
+  assert.deepEqual(materialsByGroup().map(s => s.items.length), [1, 5, 5, 3, 2])
+  assert.equal(first('keyvisual'), '1536 × 1024 px')
   assert.deepEqual(materialsByGroup('海报').flatMap(s => s.items.map(m => m.id)), ['poster', 'socialposter'])
 })
 
@@ -128,4 +130,85 @@ test('风格选项：界面上是一个词，发给模型的是完整描述；�
   assert.equal(STYLE_CHOICES[0].label, '自动')
   assert.equal(STYLE_CHOICES[0].prompt, '')
   for (const choice of STYLE_CHOICES.slice(1)) assert.ok(choice.prompt.length > choice.label.length + 10, choice.label)
+})
+
+// ── 图像工作台差异化第一期：画面方案、项目视觉规范、项目主视觉 ──────────
+const PLAN: ScenePlan = {
+  mainVisual: '一只白鹭从芦苇荡中起飞，占据画面中部',
+  coreElements: ['白鹭', '芦苇', '水面波纹'],
+  primaryColor: '湿地绿',
+  secondaryColor: '天空蓝',
+  titleDirection: '标题放在上部，字形圆润，和芦苇的弧线呼应',
+  mood: '明亮、开阔、有探索感',
+  styleSummary: '清新的水彩自然插画',
+}
+const SPEC: VisualSpec = {
+  revision: 3,
+  source: 'user',
+  primaryColor: '湿地绿 #2E7D32',
+  secondaryColor: '天空蓝 #7FB8E6',
+  accentColor: '暖橙 #F5A623',
+  illustrationStyle: '清新的水彩自然插画，线条柔和',
+  coreElements: ['候鸟', '芦苇', '望远镜'],
+  titleStyle: '圆润的手写感标题字',
+  forbiddenElements: ['不要出现印章'],
+}
+const bannerSize = MATERIALS.find(m => m.id === 'banner')!.sizes[0]!
+const bannerValues = { title: '湿地观鸟' }
+
+test('有画面方案：画面方案取代固定的风格描述；尺寸、逐字照写的文字、预留区、禁止事项仍然由程序写入', () => {
+  const prompt = buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN })
+  assert.match(prompt, /画面方案：主视觉：一只白鹭从芦苇荡中起飞[^\n]*核心元素：白鹭、芦苇、水面波纹[^\n]*标题设计方向：[^\n]*整体氛围：明亮、开阔、有探索感[^\n]*风格总结：清新的水彩自然插画。/)
+  assert.match(prompt, /画面方案只描述画面，不因此增加任何文字。/)
+  assert.ok(!prompt.includes('根据活动主题、物料类型和受众自行选择'), '不再用固定的风格描述')
+  assert.match(prompt, /成品规格：宽 500 × 高 70 cm，成品比例 50 : 7。/)
+  assert.match(prompt, /只出现下面这些文字，逐字照写[^\n]*活动主标题「湿地观鸟」。/)
+  assert.match(prompt, /精确信息预留区：[^\n]*真实 Logo/)
+  assert.match(prompt, /禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息/)
+  // 画面方案里的引号内容不会被当成要画的文字：准确文字只有程序写入的那一句
+  assert.equal(prompt.match(/准确文字：/g)?.length, 1)
+})
+
+test('用户选了风格词：画面方案之外，它作为风格约束出现在提示词里', () => {
+  const prompt = buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN, style: '国潮中国风：朱红、石青、鎏金配色' })
+  assert.match(prompt, /风格约束：国潮中国风：朱红、石青、鎏金配色。/)
+  assert.ok(!prompt.includes('视觉风格：'))
+})
+
+test('没有画面方案（退回固定模板）：有项目视觉规范就按规范来，保证同一项目是一套', () => {
+  const prompt = buildPrompt({ materialId: 'poster', size: MATERIALS.find(m => m.id === 'poster')!.sizes[0]!, values: { title: '春日研学营' }, visualSpec: SPEC })
+  assert.match(prompt, /项目视觉规范：主色 湿地绿 #2E7D32；辅色 天空蓝 #7FB8E6；强调色 暖橙 #F5A623；插画风格 清新的水彩自然插画，线条柔和；核心元素 候鸟、芦苇、望远镜；标题风格 圆润的手写感标题字；禁用元素 不要出现印章。/)
+  assert.match(prompt, /视觉风格：按项目视觉规范：清新的水彩自然插画，线条柔和；/)
+  assert.ok(!prompt.includes('根据活动主题、物料类型和受众自行选择'))
+  // 画面方案 + 规范同时有：两段都在，方案在前。
+  const both = buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN, visualSpec: SPEC })
+  assert.ok(both.indexOf('项目视觉规范：') < both.indexOf('画面方案：'))
+  // 没有规范也没有方案：和原来完全一样。
+  assert.ok(!buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues }).includes('项目视觉规范：'))
+})
+
+test('项目主视觉：主题只作为画面依据，绝不画成文字', () => {
+  const size = MATERIALS.find(m => m.id === 'keyvisual')!.sizes[0]!
+  const prompt = buildPrompt({ materialId: 'keyvisual', size, values: { title: '湿地观鸟' } })
+  assert.match(prompt, /准确文字：画面中不出现任何文字。/)
+  assert.match(prompt, /画面依据（只用来决定画什么，不要把这些内容画成文字）：活动主题「湿地观鸟」。/)
+  assert.match(prompt, /为「湿地观鸟」这个研学项目设计一张主视觉/)
+  assert.match(prompt, /画面中不出现任何文字、标志、二维码和印章/)
+  assert.deepEqual(fieldRoles('keyvisual'), { drawn: [], reserved: [] })
+  assert.deepEqual(missingFields('keyvisual', {}), ['活动主题'])
+})
+
+test('交给文字模型的物料规则：构图指令已填好字段，画什么、留什么都列清楚', () => {
+  const brief = materialBrief('banner', bannerSize, { title: '湿地观鸟', subtitle: '  ', organization: '阳光实验小学' })
+  assert.deepEqual(brief, {
+    materialId: 'banner', name: '研学条幅', ratio: '50 : 7',
+    directive: '设计一张用于集体合影的超宽研学条幅平面稿，成品比例 50 : 7，主题为「湿地观鸟」。以专业定制中文艺术字作为视觉中心，艺术字与插画、色彩、空间关系融为一体，远距离清楚可读；两端使用与活动主题相关的视觉元素，不把画面挤满，避免多行细小文字。',
+    craft: '四周保留缝边和安装安全区；不出现旗杆、挂绳、人物持旗等实体效果。',
+    drawn: [{ label: '活动主标题', value: '湿地观鸟' }, { label: '学校 / 机构名称', value: '阳光实验小学' }],
+    reserved: ['真实 Logo'],
+  })
+  const hero = materialBrief('keyvisual', MATERIALS.find(m => m.id === 'keyvisual')!.sizes[0]!, { title: '湿地观鸟' })
+  assert.deepEqual(hero.drawn, [], '主视觉没有要画进图里的文字')
+  assert.deepEqual(hero.reserved, [])
+  assert.throws(() => materialBrief('nope', bannerSize, {}), /未知物料/)
 })

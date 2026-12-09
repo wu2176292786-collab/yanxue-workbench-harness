@@ -52,6 +52,15 @@ export interface LocalConfig {
     baseUrl?: string;
     model?: string;
   };
+  /**
+   * 图像工作台画面构思用的文字模型（画面方案、项目视觉规范）。
+   * 不配置时复用 enhance——第一版就是网关里的 MiniMax；配了可以单独换模型做对比。
+   */
+  studio?: {
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+  };
   wechat?: {
     appid?: string;
     secret?: string;
@@ -153,6 +162,11 @@ export const config = {
     apiKey: process.env.ENHANCE_API_KEY || local.enhance?.apiKey || null,
     baseUrl: process.env.ENHANCE_BASE_URL || local.enhance?.baseUrl || 'https://api.openai.com/v1',
     model: process.env.ENHANCE_MODEL || local.enhance?.model || 'gpt-4o-mini',
+  },
+  studio: {
+    apiKey: process.env.STUDIO_LLM_API_KEY || local.studio?.apiKey || null,
+    baseUrl: process.env.STUDIO_LLM_BASE_URL || local.studio?.baseUrl || process.env.ENHANCE_BASE_URL || local.enhance?.baseUrl || 'https://api.openai.com/v1',
+    model: process.env.STUDIO_LLM_MODEL || local.studio?.model || process.env.ENHANCE_MODEL || local.enhance?.model || 'gpt-4o-mini',
   },
   wechat: {
     /** WeChat mini-program credentials. Absent → /api/auth/wechat-login answers 503. */

@@ -167,6 +167,31 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-footer{gap:8px}
 .yx-ms-stage{gap:12px}
 
+/* ── 项目视觉规范、画面方案、项目主视觉（图像工作台差异化第一期） ── */
+.yx-ms-project{display:flex;flex-direction:column;gap:6px;padding:9px 11px;border:1px solid var(--ig-line,#E3E6EC);border-radius:10px;background:rgba(120,140,170,.06)}
+.yx-ms-project.is-empty{border-style:dashed}
+.yx-ms-project p{margin:0;font-size:12px;line-height:1.5}
+.yx-ms-project-head{display:flex;align-items:center;gap:6px;min-width:0}
+.yx-ms-project-head b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
+.yx-ms-chip{flex:0 0 auto;padding:1px 7px;border-radius:999px;background:#EAF1FB;color:#35588F;font-size:11px}
+.yx-ms-project-spec{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;opacity:.85}
+.yx-ms-project-spec span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.yx-ms-swatch{flex:0 0 auto;width:14px;height:14px;border-radius:4px;border:1px solid rgba(0,0,0,.14);box-sizing:border-box}
+.yx-ms-swatch.is-unknown{background:repeating-linear-gradient(45deg,#D5DAE3 0 3px,#fff 3px 6px)}
+.yx-ms-spec-edit{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border:1px solid #A8C5EE;border-radius:10px;background:#F7FAFF}
+.yx-ms-row{display:flex;gap:6px}
+.yx-ms-btn{height:30px;padding:0 12px;border:1px solid var(--ig-line,#E3E6EC);border-radius:8px;background:none;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
+.yx-ms-btn.is-primary{border-color:#6A9BE0;background:#EAF1FB;color:#35588F;font-weight:600}
+.yx-ms-btn:disabled{opacity:.45;cursor:not-allowed}
+.yx-ms-check{display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer}
+.yx-ms-check input{margin:0;width:14px;height:14px}
+.yx-ms-plan{display:flex;flex-direction:column;gap:8px}
+.yx-ms-keyvisual{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.yx-ms-hero{display:flex;gap:9px;align-items:flex-start}
+.yx-ms-hero img{flex:0 0 auto;width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--ig-line,#E3E6EC);background:#fff}
+.yx-ms-hero-body{display:flex;flex-direction:column;gap:5px;min-width:0}
+.yx-ms-tag{margin:0;padding:6px 9px;border-radius:8px;background:#EEF1F6;color:#4A5568;font-size:11.5px;line-height:1.5}
+
 /* 中等宽度（右侧栏默认宽度）：上面一行选择框，下面左边设置、右边画布，填和看在同一屏 */
 .dsh-ig-workbench .dsh-ig-workbench-grid[data-yx-layout="split"]{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr)!important;grid-template-rows:auto minmax(0,1fr);height:0;flex:1 1 0}
 .dsh-ig-workbench-grid[data-yx-layout="split"]>.yx-ms-library.is-topbar{grid-column:1 / -1;grid-row:1}

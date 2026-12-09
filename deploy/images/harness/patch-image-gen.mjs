@@ -37,6 +37,11 @@
  *      无限画布仍然可以从工具栏切过去。
  *    - v3（2026-12-09）：增加 refine(说明)——以画布上当前这张图为底图，按一句话修改。
  *      走的是插件自己的「继续编辑（垫图）」和图生图提交，这里只是替用户点了那两下。
+ *    - v4（2026-12-08，图像工作台差异化 1.3）：generate 增加第三个参数 { reference: File }——
+ *      把一张指定的图（本项目的「项目主视觉」）作为参考图一起发给生图模型；同时给出
+ *      selectedBlob()（取画布上这张图的字节，用来登记为项目主视觉）和 canReference
+ *      （当前模型有没有图生图模式，没有时界面就不给「参考主视觉」开关）。
+ *      参考图通道本身没有在真实出图上验证过，界面留了开关，关掉就退回纯文字描述。
  *
  * 6) 预览工具栏先紧凑、绝不重叠（2026-12-08）
  *    - 上游固定 520px 才进入紧凑模式，但全标签工具栏实际约需 800px；在 Retina/窄侧栏
@@ -64,6 +69,7 @@ const MARK_PILL = 'yx-pill-label-v1'
 const MARK_MATERIALS = 'yx-material-studio-v3'
 const MARK_TOOLBAR = 'yx-canvas-toolbar-overlap-v1'
 const MARK_DELETE = 'yx-gallery-delete-fast-v1'
+const MARK_HERO = 'yx-hero-reference-v1'
 
 const source = readFileSync(target, 'utf8')
 let patched = source
@@ -379,8 +385,53 @@ if (patched.includes(MARK_DELETE)) {
   applied.push('delete')
 }
 
+// ---- 8) Project key visual as a reference image (studio v4) --------------------------------
+// 挂在 v3 桥接对象上追加，所以对「已经打过 v3 的镜像」和「全新构建」都适用。
+if (patched.includes(MARK_HERO)) {
+  applied.push('hero: already present')
+} else {
+  const selectedAnchor = 'selected: selected === null ? null : { id: selected.id, prompt: selected.prompt },'
+  uniqueIndex(patched, selectedAnchor, 'hero:selected')
+  patched = patched.replace(
+    selectedAnchor,
+    selectedAnchor + '\n' + [
+      '/* ' + MARK_HERO + ': canvas image bytes + whether this model has an image-to-image mode */',
+      'selectedBlob: () => selected === null ? null : fetchAttachmentBlob(selected.attachment),',
+      'canReference: activeProfile !== void 0 && studioModelOptionsForMode(activeProfile, "edit").length > 0,',
+    ].join('\n\t\t\t\t\t'),
+  )
+
+  const generateAnchor = [
+    'generate: (nextPrompt, nextRatio) => {',
+    '\t\t\t\t\tif (isGenerating) return;',
+  ].join('\n')
+  uniqueIndex(patched, generateAnchor, 'hero:generate')
+  patched = patched.replace(
+    generateAnchor,
+    [
+      'generate: (nextPrompt, nextRatio, yxOptions) => {',
+      '\t\t\t\t\tif (isGenerating) return;',
+      '\t\t\t\t\t/* ' + MARK_HERO + ': one reference image (the project key visual) goes out with the prompt */',
+      '\t\t\t\t\tif (yxOptions && yxOptions.reference) {',
+      '\t\t\t\t\t\tyxPendingRef.current = { prompt: nextPrompt, edit: true };',
+      '\t\t\t\t\t\tsetError(null);',
+      '\t\t\t\t\t\tclearAllReferences();',
+      '\t\t\t\t\t\tconst yxRefItem = { id: "yx-ref-" + Date.now(), file: yxOptions.reference, previewUrl: URL.createObjectURL(yxOptions.reference) };',
+      '\t\t\t\t\t\treferencesRef.current = [yxRefItem];',
+      '\t\t\t\t\t\tsetReferences([yxRefItem]);',
+      '\t\t\t\t\t\tsetMode("edit");',
+      '\t\t\t\t\t\tif (nextRatio !== void 0) setRatio(nextRatio);',
+      '\t\t\t\t\t\tsetPrompt(nextPrompt);',
+      '\t\t\t\t\t\tsetYxTick((n) => n + 1);',
+      '\t\t\t\t\t\treturn;',
+      '\t\t\t\t\t}',
+    ].join('\n'),
+  )
+  applied.push('hero')
+}
+
 // ---- verify -------------------------------------------------------------------------------
-for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar'], [MARK_DELETE, 'delete']]) {
+for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar'], [MARK_DELETE, 'delete'], [MARK_HERO, 'hero']]) {
   if (!patched.includes(mark)) {
     console.error(`[patch-image-gen] ${label} patch did not apply`)
     process.exit(1)

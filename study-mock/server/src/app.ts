@@ -51,12 +51,14 @@ import { buildWorkspaceOverview } from './workspace/overview.ts';
 import { registerTemplateRoutes } from './templates/routes.ts';
 import { registerTemplateRefRoutes } from './templates/refs.ts';
 import type { TemplateStore } from './templates/store.ts';
-import { registerAssetRoutes } from './assets/routes.ts';
+import { assetFileUrl, registerAssetRoutes } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
 import { registerPlanningRoutes } from './planning/routes.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
+import { registerVisualRoutes } from './visual/routes.ts';
+import type { VisualStore } from './visual/store.ts';
 import { registerContextRoutes } from './context/routes.ts';
 import { contextHubBridge } from './context/planning-link.ts';
 import type { WorkspaceStore } from './workspaces/store.ts';
@@ -115,6 +117,8 @@ export interface AppDeps {
   contextStore?: ContextStore;
   /** 参考库原文目录；默认 DATA_DIR/context-files（不在 /api/files 公开目录下）。 */
   contextFilesDir?: string;
+  /** 项目视觉规范与项目主视觉；不提供时 /api/projects/:id/visual/* 返回 503。 */
+  visualStore?: VisualStore;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -778,6 +782,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     await assertProjectWrite(req, project);
     await projectStore.deleteProject(id);
     await deps.planningStore?.delete(id);
+    await deps.visualStore?.delete(id);
     return { ok: true, deleted: id };
   });
 
@@ -1062,6 +1067,20 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     loadProject,
     assertProjectWrite,
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
+  });
+  registerVisualRoutes(app, {
+    visualStore: deps.visualStore,
+    planningStore: deps.planningStore,
+    loadProject,
+    assertProjectWrite,
+    enforceTenantRate,
+    // 主视觉必须是当前请求看得见的素材；租户边界和素材中心自己的规则在这里把关。
+    readAsset: deps.assetStore
+      ? async (req, assetId) => {
+          const asset = await deps.assetStore!.read(assetId, scopeToUser(req), await workspaceIdsOf(req), tenantIdOf(req));
+          return { id: asset.id, url: assetFileUrl(asset), trashedAt: asset.trashedAt, ...(asset.mediaKind ? { mediaKind: asset.mediaKind } : {}) };
+        }
+      : undefined,
   });
   registerWorkspaceRoutes(app, {
     workspaceStore: deps.workspaceStore,
