@@ -10,13 +10,13 @@ import {
 import { csvLine, excelSerialDate, type Sheet, type SheetRow } from './xlsx.ts';
 
 export const TEMPLATE_COLUMNS = [
-  '供应商名称*', '类别*', '所在地', '合作状态', '联系人', '电话', '地址', '服务区域', '服务名称', '计价单位', '学生价', '教师价', '团队价', '淡旺季',
-  '接待上限', '时长(分钟)', '适用学段', '价格来源', '询价日期', '有效期至', '优惠政策', '付款方式', '取消政策', '资质', '资质有效期', '备注',
+  '供应商名称*', '类别*', '所在地', '合作状态', '联系人', '电话', '地址', '服务区域', '服务名称', '计价单位', '学生价', '教师价', '团队价', '通用价', '淡旺季',
+  '接待上限', '时长(分钟)', '适用学段', '价格来源', '询价日期', '有效期至', '优惠政策', '付款方式', '预付要求', '取消政策', '资质', '资质有效期', '备注',
 ] as const;
 
 export const FIELD_KEYS = [
-  'supplierName', 'category', 'region', 'status', 'contactPerson', 'phone', 'address', 'serviceRegions', 'serviceName', 'billingUnit', 'priceStudent', 'priceTeacher', 'priceGroup', 'season',
-  'capacity', 'duration', 'ageGroups', 'priceSource', 'inquiredAt', 'validUntil', 'discounts', 'payment', 'cancellation', 'qualification', 'qualificationValidUntil', 'note',
+  'supplierName', 'category', 'region', 'status', 'contactPerson', 'phone', 'address', 'serviceRegions', 'serviceName', 'billingUnit', 'priceStudent', 'priceTeacher', 'priceGroup', 'priceAny', 'season',
+  'capacity', 'duration', 'ageGroups', 'priceSource', 'inquiredAt', 'validUntil', 'discounts', 'payment', 'prepay', 'cancellation', 'qualification', 'qualificationValidUntil', 'note',
 ] as const;
 export type FieldKey = (typeof FIELD_KEYS)[number];
 
@@ -36,7 +36,8 @@ const ALIASES: Record<FieldKey, string[]> = {
   billingUnit: ['计价单位', '单位', '计价方式'],
   priceStudent: ['学生价', '学生单价', '学生价格', '学生价元'],
   priceTeacher: ['教师价', '教师单价', '老师价', '教师价格', '教师价元'],
-  priceGroup: ['团队价', '团体价', '团队单价', '团队价格', '价格', '单价', '报价', '团队价元'],
+  priceGroup: ['团队价', '团体价', '团队单价', '团队价格', '团队价元'],
+  priceAny: ['通用价', '通用', '统一价', '一口价', '价格', '单价', '报价', '价格元'],
   season: ['淡旺季', '季节', '旺季淡季'],
   capacity: ['接待上限', '容量', '最大接待量', '接待人数', '承接人数'],
   duration: ['时长分钟', '时长', '活动时长', '课程时长'],
@@ -46,6 +47,7 @@ const ALIASES: Record<FieldKey, string[]> = {
   validUntil: ['有效期至', '有效期', '报价有效期', '截止日期'],
   discounts: ['优惠政策', '优惠', '教师免票', '团体优惠'],
   payment: ['付款方式', '结算方式', '付款'],
+  prepay: ['预付要求', '预付', '定金', '预付款', '定金要求', '预付比例'],
   cancellation: ['取消政策', '退改政策', '取消'],
   qualification: ['资质', '资质证照', '证照'],
   qualificationValidUntil: ['资质有效期', '证照有效期'],
@@ -93,6 +95,7 @@ export interface ParsedRow {
   validUntil: string | null;
   discounts: string | null;
   payment: string | null;
+  prepay: string | null;
   cancellation: string | null;
   qualification: string | null;
   qualificationValidUntil: string | null;
@@ -265,6 +268,9 @@ const UNIT_EXTRA: Record<string, BillingUnit> = {
   人: 'per_person', 元人: 'per_person', '元/人': 'per_person', 每人: 'per_person', 人次: 'per_person',
   人天: 'per_person_day', '元/人/天': 'per_person_day', '元/人天': 'per_person_day', 每人每天: 'per_person_day',
   车: 'per_vehicle', 辆: 'per_vehicle', '元/车': 'per_vehicle', '元/辆': 'per_vehicle', 按辆: 'per_vehicle', 车次: 'per_vehicle',
+  车天: 'per_vehicle_day', '元/车/天': 'per_vehicle_day', '元/车天': 'per_vehicle_day', 每车每天: 'per_vehicle_day', '车/天': 'per_vehicle_day', 车日: 'per_vehicle_day',
+  趟: 'per_trip', '元/趟': 'per_trip', 每趟: 'per_trip', 趟次: 'per_trip', 单程: 'per_trip',
+  桌: 'per_table', '元/桌': 'per_table', 每桌: 'per_table', 桌餐: 'per_table',
   间夜: 'per_room_night', '元/间夜': 'per_room_night', 间: 'per_room_night', 按间: 'per_room_night',
   场: 'per_session', 场次: 'per_session', '元/场': 'per_session', 按场: 'per_session',
   套: 'per_set', '元/套': 'per_set', 天: 'per_day', '元/天': 'per_day', 项: 'per_item', 次: 'per_item', 按次: 'per_item',
@@ -292,8 +298,11 @@ export function parseDateText(text: string): string | null | 'bad' {
 }
 
 const PRICE_FIELDS: { field: FieldKey; audience: Audience }[] = [
-  { field: 'priceStudent', audience: 'student' }, { field: 'priceTeacher', audience: 'teacher' }, { field: 'priceGroup', audience: 'group' },
+  { field: 'priceStudent', audience: 'student' }, { field: 'priceTeacher', audience: 'teacher' }, { field: 'priceGroup', audience: 'group' }, { field: 'priceAny', audience: 'any' },
 ];
+
+/** 按人计价的单位；其余单位的价格不分受众，应填在「通用价」。 */
+const PERSON_UNITS: BillingUnit[] = ['per_person', 'per_person_day'];
 
 /** 校验一行。只读取映射到的列；不改 raw。 */
 export function validateRow(row: ImportRow, mapping: Record<string, string | null>): { parsed: ParsedRow | null; issues: ImportIssue[] } {
@@ -357,6 +366,14 @@ export function validateRow(row: ImportRow, mapping: Record<string, string | nul
   const anyPrice = prices.some((p) => p.priceState !== 'missing');
   if (anyPrice && !serviceName) err('serviceName', '填了价格但没有服务名称，不知道价格属于哪项服务');
   if (serviceName && !anyPrice) warn('priceGroup', '这一行没有任何价格，导入后显示为「缺价格」');
+  const audiencePriced = prices.some((p) => p.audience !== 'any' && p.priceState !== 'missing');
+  const anyPriced = prices.some((p) => p.audience === 'any' && p.priceState !== 'missing');
+  if (billingUnit && !PERSON_UNITS.includes(billingUnit) && audiencePriced && !anyPriced) {
+    warn('priceAny', `「${BILLING_UNIT_LABEL[billingUnit]}」计价不分学生教师，价格建议填在「通用价」；填在学生/教师/团队价里策划时容易选错`);
+  }
+  if (billingUnit && PERSON_UNITS.includes(billingUnit) && anyPriced && !audiencePriced) {
+    warn('priceAny', '按人计价的服务一般分开填学生价/教师价（教师常常免票或半价）；师生同价才填通用价');
+  }
 
   let season: Season = 'any';
   const seasonText = get('season');
@@ -410,7 +427,7 @@ export function validateRow(row: ImportRow, mapping: Record<string, string | nul
     supplierName, category, region: text('region', 60), status,
     contactPerson: text('contactPerson', 40), phone: text('phone', 40), address: text('address', 200), serviceRegions: text('serviceRegions', 200),
     serviceName, billingUnit, prices, season, capacity, capacityNote, durationMinutes, ageGroups, priceSource, inquiredAt, validUntil,
-    discounts: text('discounts', 500), payment: text('payment', 500), cancellation: text('cancellation', 500),
+    discounts: text('discounts', 500), payment: text('payment', 500), prepay: text('prepay', 500), cancellation: text('cancellation', 500),
     qualification: text('qualification', 60), qualificationValidUntil, note: text('note', 500),
   };
   return { parsed, issues };
@@ -441,9 +458,32 @@ export function failuresCsv(batch: ImportBatch): string {
 }
 
 export function templateRows(): string[][] {
-  const example = [
-    `（${EXAMPLE_MARK}）阳光农场研学基地`, '研学基地', '北京市怀柔区', '合作中', '王经理', '010-00000000', '怀柔区某某路 1 号', '北京', '农耕体验课', '按人', '120', '免费', '待询价', '不分',
-    '300', '180', '小学、初中', '供应商报价', '2026-11-20', '2027-06-30', '教师免票；50 人以上团体九折', '活动后 15 天内结清', '提前 3 天取消不收费', '营业执照', '2028-12-31', '价格写「免费」「待询价」或数字；写 0 会按未核算处理',
+  // 行规则（示例本身演示）：一行 = 一项服务 × 一个季节；同一供应商写多行会自动合并成一家；
+  // 按人计价（门票/餐标/保险/导师）填学生价/教师价/团队价，按车/间夜/桌/趟/场次计价只填通用价。
+  const mark = `（${EXAMPLE_MARK}）`;
+  const fleet1 = [
+    `${mark}顺通旅游车队`, '交通用车', '天津市', '合作中', '李队长', '022-00000000', '', '天津及周边', '33 座大巴（8 小时 100 公里）', '按车天', '', '', '', '1200', '不分',
+    '', '', '', '供应商报价', '2026-11-20', '2027-06-30', '', '活动结束后 15 天内结清', '旺季预付 30% 定金', '提前 3 天取消不收费', '道路运输经营许可证', '2028-12-31',
+    '条件价写备注：超时 80 元/小时、超公里 4 元/公里、司机食宿另计。同一供应商有多项服务就写多行（像本行和下面两行），导入自动合并成一家',
   ];
-  return [[...TEMPLATE_COLUMNS], example];
+  const fleet2 = [
+    `${mark}顺通旅游车队`, '交通用车', '', '', '', '', '', '', '45 座大巴（8 小时 100 公里）', '按车天', '', '', '', '1500', '不分',
+    '', '', '', '供应商报价', '2026-11-20', '2027-06-30', '', '', '', '', '', '',
+    '续行只填服务相关列即可，供应商信息以第一行为准',
+  ];
+  const fleet3 = [
+    `${mark}顺通旅游车队`, '交通用车', '', '', '', '', '', '', '45 座大巴（8 小时 100 公里）', '按车天', '', '', '', '1800', '旺季',
+    '', '', '', '供应商报价', '2026-11-20', '2027-06-30', '', '', '', '', '', '',
+    '同一项服务旺季价格不同，就照这样再写一行、淡旺季列填「旺季」',
+  ];
+  const hotel = [
+    `${mark}某某商务酒店`, '酒店住宿', '天津市', '合作中', '张经理', '022-11111111', '', '天津', '标间', '按间夜', '', '', '', '260', '不分',
+    '', '', '', '供应商报价', '2026-11-20', '2027-06-30', '学生团队免押金', '活动结束后 15 天内结清', '旺季预付 50% 房费', '入住前 48 小时免费取消', '特种行业许可证', '2028-12-31', '',
+  ];
+  const base = [
+    `${mark}阳光农场研学基地`, '研学基地', '北京市怀柔区', '合作中', '王经理', '010-00000000', '怀柔区某某路 1 号', '北京', '农耕体验课', '按人', '120', '免费', '', '', '不分',
+    '300', '180', '小学、初中', '供应商报价', '2026-11-20', '2027-06-30', '教师免票；50 人以上团体九折', '活动后 15 天内结清', '', '提前 3 天取消不收费', '营业执照', '2028-12-31',
+    '价格写「免费」「待询价」或数字；写 0 会按未核算处理。按人计价填学生价/教师价（教师常免票），师生同价填团队价；按车/间夜/桌/趟/场次计价只填通用价',
+  ];
+  return [[...TEMPLATE_COLUMNS], fleet1, fleet2, fleet3, hotel, base];
 }

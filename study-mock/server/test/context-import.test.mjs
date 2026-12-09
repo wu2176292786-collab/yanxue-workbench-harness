@@ -374,3 +374,75 @@ describe('提交', () => {
     assert.equal(replay.json().replayed, true);
   });
 });
+
+describe('模板 v2：通用价、新计价单位、预付要求', () => {
+  test('模板 28 列含通用价/预付要求；5 行示例全部跳过；示例行本身能过校验（去掉示例标记后）', async () => {
+    const { app, call } = fresh();
+    const res = await call('GET', '/api/context/imports/template');
+    const sheet = readXlsx(res.rawPayload);
+    assert.equal(sheet.rows[0].cells.length, 28, '28 列');
+    assert.ok(sheet.rows[0].cells.includes('通用价'), '有通用价列');
+    assert.ok(sheet.rows[0].cells.includes('预付要求'), '有预付要求列');
+    assert.equal(sheet.rows.length, 6, '表头 + 5 行示例');
+    const imported = await upload(app, '/api/context/imports', { name: '供应商导入模板.xlsx', type: XLSX, data: res.rawPayload });
+    assert.equal(imported.json().summary.total, 0, '5 行示例全部跳过');
+    // 示例行去掉标记后应当能导入成真实数据：车队 1 家 2 服务 3 报价线 + 酒店 + 基地
+    const cells = sheet.rows.map((r) => r.cells.map((c) => c.replace(/（示例，导入时会跳过）/, '')));
+    const real = await upload(app, '/api/context/imports', { name: '示例转正.xlsx', type: XLSX, data: await buildXlsx(cells) });
+    assert.equal(real.statusCode, 201, real.body);
+    const batch = real.json();
+    const errors = batch.rows.flatMap((r) => r.issues.filter((i) => i.level === 'error'));
+    assert.deepEqual(errors, [], `示例行不应有错误：${JSON.stringify(errors)}`);
+    const commit = await call('POST', `/api/context/imports/${batch.batchId}/commit`, {});
+    assert.equal(commit.statusCode, 200, commit.body);
+    const suppliers = (await call('GET', '/api/context/suppliers?limit=50')).json();
+    const fleet = suppliers.items.find((it) => it.name.includes('顺通'));
+    assert.ok(fleet, '车队合并成一家');
+    const detail = (await call('GET', `/api/context/suppliers/${fleet.supplierId}`)).json();
+    assert.equal(detail.services.length, 2, '33 座 + 45 座两项服务');
+    const bus45 = detail.services.find((sv) => sv.name.includes('45'));
+    assert.equal(bus45.quotes.length, 2, '45 座：不分 + 旺季两条报价线');
+    assert.ok(bus45.quotes.every((q) => q.audience === 'any'), '车队报价都是通用价');
+    assert.equal(bus45.billingUnit, 'per_vehicle_day');
+    assert.equal(detail.supplier.commercial.prepay, '旺季预付 30% 定金', '预付要求落库');
+  });
+
+  test('「价格/单价/报价」列映射到通用价，不再错配成团队价', async () => {
+    const { app } = fresh();
+    const head = ['供应商名称*', '类别*', '服务名称', '计价单位', '价格'];
+    const rows = [['安达客运', '交通用车', '45 座大巴', '按车天', 1800]];
+    const res = await upload(app, '/api/context/imports', await file(rows, head));
+    const batch = res.json();
+    assert.equal(batch.mapping['价格'], 'priceAny');
+    assert.equal(batch.rows[0].parsed.prices[0].audience, 'any');
+    assert.equal(batch.rows[0].parsed.prices[0].amountMinor, 180000);
+  });
+
+  test('新计价单位：按车天/按趟/按桌及口语别名都能认', async () => {
+    const { app } = fresh();
+    const head = ['供应商名称*', '类别*', '服务名称', '计价单位', '通用价'];
+    const rows = [
+      ['车队', '交通用车', '大巴', '元/车/天', 1500],
+      ['车队', '交通用车', '机场接送', '趟', 400],
+      ['餐厅', '餐饮', '团餐', '每桌', 600],
+    ];
+    const res = await upload(app, '/api/context/imports', await file(rows, head));
+    const parsed = res.json().rows.map((r) => r.parsed);
+    assert.equal(parsed[0].billingUnit, 'per_vehicle_day');
+    assert.equal(parsed[1].billingUnit, 'per_trip');
+    assert.equal(parsed[2].billingUnit, 'per_table');
+  });
+
+  test('交叉校验：按车天填学生价给警告；按人只填通用价给提示', async () => {
+    const { app } = fresh();
+    const head = ['供应商名称*', '类别*', '服务名称', '计价单位', '学生价', '通用价'];
+    const rows = [
+      ['车队', '交通用车', '大巴', '按车天', 100, ''],
+      ['基地', '研学基地', '门票', '按人', '', 80],
+    ];
+    const res = await upload(app, '/api/context/imports', await file(rows, head));
+    const [fleetRow, baseRow] = res.json().rows;
+    assert.ok(fleetRow.issues.some((i) => i.field === 'priceAny' && /通用价/.test(i.message)), '车队填学生价被提醒');
+    assert.ok(baseRow.issues.some((i) => i.field === 'priceAny' && /学生价\/教师价/.test(i.message)), '按人只填通用价被提醒');
+  });
+});

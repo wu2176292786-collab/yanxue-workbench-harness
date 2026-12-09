@@ -623,7 +623,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const incoming: Record<string, unknown> = {
       name: p.supplierName, category: p.category, region: p.region, status: p.status, serviceRegions: p.serviceRegions,
       contact: { person: p.contactPerson, phone: p.phone, address: p.address },
-      commercial: { payment: p.payment, cancellation: p.cancellation }, discounts: p.discounts, note: p.note,
+      commercial: { payment: p.payment, prepay: p.prepay, cancellation: p.cancellation }, discounts: p.discounts, note: p.note,
       qualifications: p.qualification ? [{ name: p.qualification, validUntil: p.qualificationValidUntil, verified: 'unverified' }] : [],
     };
     let supplier: Supplier;
@@ -641,7 +641,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
         merged.region = fill(merged.region, p.region);
         merged.serviceRegions = fill(merged.serviceRegions, p.serviceRegions);
         merged.contact = { person: fill(merged.contact.person, p.contactPerson), phone: fill(merged.contact.phone, p.phone), address: fill(merged.contact.address, p.address) };
-        merged.commercial = { ...merged.commercial, payment: fill(merged.commercial.payment, p.payment), cancellation: fill(merged.commercial.cancellation, p.cancellation) };
+        merged.commercial = { ...merged.commercial, payment: fill(merged.commercial.payment, p.payment), prepay: fill(merged.commercial.prepay, p.prepay), cancellation: fill(merged.commercial.cancellation, p.cancellation) };
         merged.discounts = fill(merged.discounts, p.discounts);
         merged.note = fill(merged.note, p.note);
         const statusColumn = Object.keys(batch.mapping).find((c) => batch.mapping[c] === 'status');

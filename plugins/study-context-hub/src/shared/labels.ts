@@ -18,7 +18,7 @@ export const PRICE_SOURCE: Record<string, string> = {
 }
 
 export const BILLING_UNIT: Record<string, string> = {
-  per_person: '按人', per_person_day: '按人天', per_vehicle: '按车', per_room_night: '按间夜',
+  per_person: '按人', per_person_day: '按人天', per_vehicle: '按车', per_vehicle_day: '按车天', per_trip: '按趟', per_table: '按桌', per_room_night: '按间夜',
   per_session: '按场次', per_set: '按套', per_day: '按天', per_item: '按项',
 }
 

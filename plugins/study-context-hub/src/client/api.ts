@@ -70,7 +70,7 @@ const id = encodeURIComponent
 
 export type PriceState = 'priced' | 'free' | 'zero_unverified' | 'pending_inquiry' | 'missing'
 export type QuotePriceSource = 'reference' | 'estimate' | 'quote' | 'confirmed' | 'contract'
-export type BillingUnit = 'per_person' | 'per_person_day' | 'per_vehicle' | 'per_room_night' | 'per_session' | 'per_set' | 'per_day' | 'per_item'
+export type BillingUnit = 'per_person' | 'per_person_day' | 'per_vehicle' | 'per_vehicle_day' | 'per_trip' | 'per_table' | 'per_room_night' | 'per_session' | 'per_set' | 'per_day' | 'per_item'
 export type Audience = 'student' | 'teacher' | 'group' | 'any'
 export type Season = 'any' | 'peak' | 'off'
 

@@ -22,10 +22,10 @@ export const PRICE_STATE_LABEL: Record<PriceState, string> = { priced: '有报�
 export const QUOTE_PRICE_SOURCES = ['reference', 'estimate', 'quote', 'confirmed', 'contract'] as const;
 export type QuotePriceSource = (typeof QUOTE_PRICE_SOURCES)[number];
 
-export const BILLING_UNITS = ['per_person', 'per_person_day', 'per_vehicle', 'per_room_night', 'per_session', 'per_set', 'per_day', 'per_item'] as const;
+export const BILLING_UNITS = ['per_person', 'per_person_day', 'per_vehicle', 'per_vehicle_day', 'per_trip', 'per_table', 'per_room_night', 'per_session', 'per_set', 'per_day', 'per_item'] as const;
 export type BillingUnit = (typeof BILLING_UNITS)[number];
 export const BILLING_UNIT_LABEL: Record<BillingUnit, string> = {
-  per_person: '按人', per_person_day: '按人天', per_vehicle: '按车', per_room_night: '按间夜', per_session: '按场次', per_set: '按套', per_day: '按天', per_item: '按项',
+  per_person: '按人', per_person_day: '按人天', per_vehicle: '按车', per_vehicle_day: '按车天', per_trip: '按趟', per_table: '按桌', per_room_night: '按间夜', per_session: '按场次', per_set: '按套', per_day: '按天', per_item: '按项',
 };
 export const AUDIENCES = ['student', 'teacher', 'group', 'any'] as const;
 export type Audience = (typeof AUDIENCES)[number];

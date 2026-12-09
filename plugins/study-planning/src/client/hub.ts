@@ -12,7 +12,7 @@ export const CONTEXT_HUB_PLUGIN = 'dsh-study-context-hub'
 
 export type PriceState = 'priced' | 'free' | 'zero_unverified' | 'pending_inquiry' | 'missing'
 export type QuotePriceSource = 'reference' | 'estimate' | 'quote' | 'confirmed' | 'contract'
-export type BillingUnit = 'per_person' | 'per_person_day' | 'per_vehicle' | 'per_room_night' | 'per_session' | 'per_set' | 'per_day' | 'per_item'
+export type BillingUnit = 'per_person' | 'per_person_day' | 'per_vehicle' | 'per_vehicle_day' | 'per_trip' | 'per_table' | 'per_room_night' | 'per_session' | 'per_set' | 'per_day' | 'per_item'
 export type Audience = 'student' | 'teacher' | 'group' | 'any'
 export type Season = 'any' | 'peak' | 'off'
 export type SupplierStatus = 'active' | 'paused' | 'blocked'
@@ -100,7 +100,7 @@ export const QUOTE_SOURCE_LABEL: Record<QuotePriceSource, string> = {
   reference: '参考价', estimate: '估算', quote: '供应商报价', confirmed: '确认价', contract: '合同价',
 }
 export const BILLING_UNIT_LABEL: Record<BillingUnit, string> = {
-  per_person: '按人', per_person_day: '按人天', per_vehicle: '按车', per_room_night: '按间夜', per_session: '按场次', per_set: '按套', per_day: '按天', per_item: '按项',
+  per_person: '按人', per_person_day: '按人天', per_vehicle: '按车', per_vehicle_day: '按车天', per_trip: '按趟', per_table: '按桌', per_room_night: '按间夜', per_session: '按场次', per_set: '按套', per_day: '按天', per_item: '按项',
 }
 export const AUDIENCE_LABEL: Record<Audience, string> = { student: '学生价', teacher: '教师价', group: '团队价', any: '通用' }
 export const SEASON_LABEL: Record<Season, string> = { any: '', peak: '旺季', off: '淡季' }
@@ -132,7 +132,7 @@ export interface QuantitySuggestion { value: string; basis: string }
 
 /**
  * 按需求里的人数给数量建议。只在能从已填信息直接算出来时给，算不出来返回 null
- * （按车、按间夜、按场次、按套、按项都要看实际安排，不替用户猜）。建议值必须由用户确认后才提交。
+ * （按车、按趟、按桌、按间夜、按场次、按套、按项都要看实际安排，不替用户猜；按车天按 1 车给起始值并说明要乘车数）。建议值必须由用户确认后才提交。
  */
 export function suggestQuantity(unit: BillingUnit, audience: Audience | null, facts: { students: number | null; teachers: number | null; tripDays: number | null }): QuantitySuggestion | null {
   const { students, teachers, tripDays } = facts
@@ -147,6 +147,10 @@ export function suggestQuantity(unit: BillingUnit, audience: Audience | null, fa
     return { value: String(people * tripDays), basis: `${who} ${people} 人 × ${tripDays} 天` }
   }
   if (unit === 'per_day') return tripDays !== null && tripDays > 0 ? { value: String(tripDays), basis: `活动 ${tripDays} 天` } : null
+  if (unit === 'per_vehicle_day') {
+    if (tripDays === null || tripDays <= 0) return null
+    return { value: String(tripDays), basis: `按 1 辆车 × ${tripDays} 天，几辆车就把数量乘几` }
+  }
   return null
 }
 
