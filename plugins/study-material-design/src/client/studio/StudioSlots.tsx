@@ -264,6 +264,25 @@ const FACT_KEY: Record<NonNullable<FieldSpec['from']>, string> = { theme: 'theme
 /** 本次打开页面后已经自动带入过项目资料的物料：每种只带一次，用户清空的不会被再填回去。 */
 const autofilled = new Set<string>()
 
+
+/** 「复制提示词」：复制失败也不悄悄吞掉——按钮上如实说。 */
+function CopyPromptButton({ text }: { text: string }) {
+  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setState('done')
+    } catch {
+      // 剪贴板被浏览器拦住时的退路：按钮上如实说，用户全选后手动复制。
+      setState('failed')
+    }
+    setTimeout(() => setState('idle'), 1600)
+  }
+  return <button type="button" className={`yx-ms-copy${state === 'done' ? ' is-done' : ''}`} onClick={() => void copy()}>
+    {state === 'done' ? '已复制' : state === 'failed' ? '复制失败，请全选后手动复制' : '复制提示词'}
+  </button>
+}
+
 export function MaterialPanel({ api }: { api: StudioApi }) {
   const s = useStudio()
   const material = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
@@ -535,7 +554,10 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
         <label className="yx-ms-field"><span>补充要求</span>
           <textarea rows={2} maxLength={200} value={s.extra} onChange={e => update({ extra: e.target.value })} />
         </label>
-        <button type="button" className="yx-ms-link" disabled={!prompt} onClick={() => setShowPrompt(v => !v)}>{showPrompt ? '收起提示词' : '查看提示词'}</button>
+        <div className="yx-ms-prompt-bar">
+          <button type="button" className="yx-ms-link" disabled={!prompt} onClick={() => setShowPrompt(v => !v)}>{showPrompt ? '收起提示词' : '查看提示词'}</button>
+          {showPrompt && prompt && <CopyPromptButton text={prompt} />}
+        </div>
         {showPrompt && prompt && <pre className="yx-ms-prompt">{prompt}</pre>}
       </>}
     </div>

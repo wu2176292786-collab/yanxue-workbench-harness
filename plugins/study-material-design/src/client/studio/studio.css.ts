@@ -79,7 +79,11 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-specs{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12px}
 .yx-ms-specs dt{opacity:.65}
 .yx-ms-specs dd{margin:0}
-.yx-ms-prompt{margin:0;padding:9px;max-height:220px;overflow:auto;border-radius:8px;background:rgba(120,140,170,.1);font-size:11px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.yx-ms-prompt{margin:0;padding:9px;max-height:52vh;min-height:120px;overflow-y:auto;overflow-x:hidden;border-radius:8px;background:rgba(120,140,170,.1);font-size:11px;line-height:1.55;white-space:pre-wrap;word-break:break-word;overscroll-behavior:contain}
+.yx-ms-prompt-bar{display:flex;align-items:center;gap:8px}
+.yx-ms-copy{margin-left:auto;padding:2px 9px;border:1px solid var(--ig-line,#E3E6EC);border-radius:7px;background:none;color:inherit;font:inherit;font-size:11.5px;cursor:pointer}
+.yx-ms-copy:hover{background:rgba(120,140,170,.12)}
+.yx-ms-copy.is-done{color:#1a7f37;border-color:#1a7f37}
 .yx-ms-footer{flex:0 0 auto;padding:10px 15px 12px;border-top:1px solid var(--ig-line,#E3E6EC);display:flex;flex-direction:column;gap:6px}
 .yx-ms-generate{height:42px;display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:10px;background:linear-gradient(135deg,#4F7FE8,#6B5FE0);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .yx-ms-generate:disabled{opacity:.45;cursor:not-allowed}
