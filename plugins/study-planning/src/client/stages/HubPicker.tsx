@@ -5,6 +5,7 @@
  * 企业库只提供登记过的容量和报价，不代表活动日期有档期，加入后档期仍是「未知」。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowLeft, Search, X } from 'lucide-react'
 import type { Category } from '../api.ts'
 import { errText } from '../api.ts'
@@ -110,7 +111,9 @@ export function HubPicker({ ctx, initialCategory, onClose, onAdded }: {
   }
 
   const supplier = detail?.supplier
-  return <div className="sp-hub-overlay" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+  // 遮罩 portal 到 body：研学外壳满是 backdrop-filter 玻璃容器，就地渲染会被
+  // 祖先层叠上下文/包含块俘获，顶栏（z-index:30）会穿透遮罩（外壳顶栏不遮暗）。
+  return createPortal(<div className="sp-hub-overlay" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className="sp-hub" role="dialog" aria-modal="true" aria-labelledby="sp-hub-title" tabIndex={-1} ref={dialog}>
       <header className="sp-hub-head">
         {openId && <button type="button" className="sp-icon-btn" aria-label="返回供应商列表" onClick={() => setOpenId(null)}><ArrowLeft size={16} /></button>}
@@ -217,5 +220,5 @@ export function HubPicker({ ctx, initialCategory, onClose, onAdded }: {
         </div>
       </form>}
     </div>
-  </div>
+  </div>, document.body)
 }

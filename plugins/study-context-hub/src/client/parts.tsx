@@ -1,5 +1,6 @@
 /** 通用小组件：加载、错误（含版本冲突刷新）、空状态、弹窗、抽屉、二次确认、轻提示、表单字段。 */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertCircle, RefreshCw, X } from 'lucide-react'
 import { CtxError, errText, isConflict } from './api.ts'
 
@@ -64,9 +65,15 @@ function useEscape(onClose: () => void) {
   }, [onClose])
 }
 
+/** 遮罩一律 portal 到 body：研学外壳的容器带 backdrop-filter/container-type，
+ *  就地渲染的 fixed 遮罩会被祖先层叠上下文俘获，外壳顶栏（z-index:30）穿透遮罩。 */
+function layer(children: ReactNode) {
+  return createPortal(children, document.body)
+}
+
 export function Modal({ title, sub, size, onClose, foot, children }: { title: ReactNode; sub?: ReactNode; size?: 'wide' | 'narrow'; onClose: () => void; foot?: ReactNode; children: ReactNode }) {
   useEscape(onClose)
-  return <div className="cx-layer center" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+  return layer(<div className="cx-layer center" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className={`cx-modal${size ? ` ${size}` : ''}`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
       <div className="cx-pane-head">
         <div><h2>{title}</h2>{sub && <div className="cx-sub">{sub}</div>}</div>
@@ -76,12 +83,12 @@ export function Modal({ title, sub, size, onClose, foot, children }: { title: Re
       <div className="cx-pane-body">{children}</div>
       {foot && <div className="cx-pane-foot">{foot}</div>}
     </div>
-  </div>
+  </div>)
 }
 
 export function Drawer({ title, sub, onClose, foot, children }: { title: ReactNode; sub?: ReactNode; onClose: () => void; foot?: ReactNode; children: ReactNode }) {
   useEscape(onClose)
-  return <div className="cx-layer" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+  return layer(<div className="cx-layer" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <aside className="cx-drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
       <div className="cx-pane-head">
         <div><h2>{title}</h2>{sub && <div className="cx-sub">{sub}</div>}</div>
@@ -91,7 +98,7 @@ export function Drawer({ title, sub, onClose, foot, children }: { title: ReactNo
       <div className="cx-pane-body">{children}</div>
       {foot && <div className="cx-pane-foot">{foot}</div>}
     </aside>
-  </div>
+  </div>)
 }
 
 /** 二次确认：确认按钮执行异步操作，失败时就地显示原因。 */
