@@ -2,10 +2,10 @@
  * 供应商资源库：列表（搜索、分类、状态、过期/缺价徽标）、新建/编辑供应商、详情抽屉、表格导入与导入历史。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Download, FileSpreadsheet, History, Plus, Search, Truck, Upload } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, FileSpreadsheet, History, Pencil, Plus, Search, Truck, Upload } from 'lucide-react'
 import { ctxApi, type Supplier, type SupplierSummary } from './api.ts'
 import type { AskAgent } from './ask.ts'
-import { BUILTIN_CATEGORIES, QUAL_VERIFIED, SUPPLIER_STATUS, categoryLabel, fmtDate, takePendingImport } from './format.ts'
+import { AUDIENCE, BILLING_UNIT, BUILTIN_CATEGORIES, QUAL_VERIFIED, QUOTE_STATUS, SEASON, SUPPLIER_STATUS, categoryLabel, deriveRegion, fmtDate, fmtDateTime, priceText, takePendingImport } from './format.ts'
 import { Empty, ErrorBox, Field, Modal, Skeleton, Tag, orNull, useLoad, useToast } from './parts.tsx'
 import { SupplierDrawer } from './SupplierDrawer.tsx'
 import { ImportHistory, ImportWizard } from './ImportWizard.tsx'
@@ -19,6 +19,9 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
   const [status, setStatus] = useState('')
   const [offset, setOffset] = useState(0)
   const [openId, setOpenId] = useState<string | null>(null)
+  // 行内展开（可以同时展开多家）：点开就能看到全部信息，不用挨个进抽屉。
+  const [expandedIds, setExpandedIds] = useState<string[]>([])
+  const toggleExpand = (supplierId: string) => setExpandedIds(ids => (ids.includes(supplierId) ? ids.filter(x => x !== supplierId) : [...ids, supplierId]))
   const [creating, setCreating] = useState(false)
   const [importing, setImporting] = useState<string | 'new' | null>(null)
   const [history, setHistory] = useState(false)
@@ -60,7 +63,7 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
       <button type="button" className="cx-btn primary" onClick={() => setCreating(true)}><Plus size={14} />新建供应商</button>
     </div>
     <div className="cx-toolbar">
-      <label className="cx-search"><Search size={14} /><input value={input} onChange={e => setInput(e.target.value)} placeholder="搜索供应商名称、地区" aria-label="搜索供应商" /></label>
+      <label className="cx-search"><Search size={14} /><input value={input} onChange={e => setInput(e.target.value)} placeholder="搜索名称、地区、联系人、电话、地址、服务" aria-label="搜索供应商" /></label>
       <select className="cx-select" value={category} onChange={e => { setCategory(e.target.value); setOffset(0) }} aria-label="按类别筛选">
         <option value="">全部类别</option>
         {categoryOptions.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
@@ -84,7 +87,7 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
         <div className="cx-table-wrap">
           <table className="cx-table clickable">
             <thead><tr><th>供应商</th><th>类别</th><th>所在地</th><th>合作状态</th><th>服务与报价</th><th>价格提醒</th><th>资质</th><th>更新</th></tr></thead>
-            <tbody>{items.map(s => <SupplierRow key={s.supplierId} s={s} onOpen={() => setOpenId(s.supplierId)} />)}</tbody>
+            <tbody>{items.map(s => <SupplierRow key={s.supplierId} s={s} expanded={expandedIds.includes(s.supplierId)} onToggle={() => toggleExpand(s.supplierId)} onEdit={() => setOpenId(s.supplierId)} />)}</tbody>
           </table>
         </div>
         {total > PAGE && <div className="cx-pager">
@@ -102,28 +105,84 @@ export function SuppliersTab({ onChanged, openImport, onActionDone, askAgent }: 
   </section>
 }
 
-function SupplierRow({ s, onOpen }: { s: SupplierSummary; onOpen: () => void }) {
+function SupplierRow({ s, expanded, onToggle, onEdit }: { s: SupplierSummary; expanded: boolean; onToggle: () => void; onEdit: () => void }) {
   const qual = s.qualifications ?? []
   const verified = qual.filter(x => x.verified === 'verified').length
   const expired = qual.filter(x => x.verified === 'expired').length
-  return <tr onClick={onOpen} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onOpen() }}>
-    <td><div className="cx-name">{s.name}</div>{s.contact?.person && <div className="cx-sub">联系人 {s.contact.person}</div>}</td>
-    <td>{categoryLabel(s.category)}</td>
-    <td>{s.region ?? <span className="cx-muted">未填</span>}</td>
-    <td><Tag tone={s.status === 'active' ? 'green' : s.status === 'paused' ? 'orange' : 'gray'}>{SUPPLIER_STATUS[s.status] ?? s.status}</Tag></td>
-    <td>{s.serviceCount} 项服务 · {s.quoteCount} 条报价</td>
-    <td><div className="cx-tags">
-      {s.expiredQuoteCount > 0 && <Tag tone="red">{s.expiredQuoteCount} 条已过期</Tag>}
-      {s.missingPriceCount > 0 && <Tag tone="orange">{s.missingPriceCount} 条缺价</Tag>}
-      {!s.expiredQuoteCount && !s.missingPriceCount && <span className="cx-muted">—</span>}
-    </div></td>
-    <td>{qual.length === 0 ? <span className="cx-muted">未登记</span> : <div className="cx-tags">
-      {verified > 0 && <Tag tone="green">{verified} 项已核验</Tag>}
-      {expired > 0 && <Tag tone="red">{expired} 项已过期</Tag>}
-      {qual.length - verified - expired > 0 && <Tag>{qual.length - verified - expired} 项未核验</Tag>}
-    </div>}</td>
-    <td className="cx-sub">{fmtDate(s.updatedAt)}</td>
-  </tr>
+  const region = s.regionDisplay ?? deriveRegion(s.region, s.contact?.address)
+  return <>
+    <tr onClick={onToggle} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onToggle() }} aria-expanded={expanded}>
+      <td><div className="cx-name cx-name-expand">{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{s.name}</div>{s.contact?.person && <div className="cx-sub">联系人 {s.contact.person}</div>}</td>
+      <td>{categoryLabel(s.category)}</td>
+      <td>{region ?? <span className="cx-muted">未填</span>}{!s.region && region && <div className="cx-sub">按地址补全</div>}</td>
+      <td><Tag tone={s.status === 'active' ? 'green' : s.status === 'paused' ? 'orange' : 'gray'}>{SUPPLIER_STATUS[s.status] ?? s.status}</Tag></td>
+      <td>{s.serviceCount} 项服务 · {s.quoteCount} 条报价</td>
+      <td><div className="cx-tags">
+        {s.expiredQuoteCount > 0 && <Tag tone="red">{s.expiredQuoteCount} 条已过期</Tag>}
+        {s.missingPriceCount > 0 && <Tag tone="orange">{s.missingPriceCount} 条缺价</Tag>}
+        {!s.expiredQuoteCount && !s.missingPriceCount && <span className="cx-muted">—</span>}
+      </div></td>
+      <td>{qual.length === 0 ? <span className="cx-muted">未登记</span> : <div className="cx-tags">
+        {verified > 0 && <Tag tone="green">{verified} 项已核验</Tag>}
+        {expired > 0 && <Tag tone="red">{expired} 项已过期</Tag>}
+        {qual.length - verified - expired > 0 && <Tag>{qual.length - verified - expired} 项未核验</Tag>}
+      </div>}</td>
+      <td className="cx-sub">{fmtDate(s.updatedAt)}</td>
+    </tr>
+    {expanded && <tr className="cx-expand-row"><td colSpan={8} onClick={e => e.stopPropagation()}>
+      <SupplierInlineDetail s={s} onEdit={onEdit} />
+    </td></tr>}
+  </>
+}
+
+/**
+ * 行内展开的只读详情：供应商登记的所有字段 + 服务和报价一目了然。
+ * 这里不改数据——改信息、加服务、改价都进抽屉（点「编辑 / 管理报价」）。
+ */
+function SupplierInlineDetail({ s, onEdit }: { s: SupplierSummary; onEdit: () => void }) {
+  const detail = useLoad(() => ctxApi.supplier(s.supplierId), [s.supplierId])
+  const services = detail.data?.services ?? []
+  const quals = s.qualifications ?? []
+  const kv = (label: string, value: string | null | undefined) => <div key={label} className="cx-expand-kv"><span className="cx-expand-label">{label}</span><span>{value?.trim() ? value : <span className="cx-muted">未填</span>}</span></div>
+  return <div className="cx-expand">
+    <div className="cx-expand-head">
+      <span className="cx-sub">全部信息（只读）</span>
+      <span className="cx-spacer" />
+      <button type="button" className="cx-btn small primary" onClick={onEdit}><Pencil size={13} />编辑 / 管理报价</button>
+    </div>
+    <div className="cx-expand-grid">
+      {kv('联系人', s.contact?.person)}
+      {kv('电话', s.contact?.phone)}
+      {kv('地址', s.contact?.address)}
+      {kv('服务区域', s.serviceRegions)}
+      {kv('付款方式', s.commercial?.payment)}
+      {kv('预付要求', s.commercial?.prepay)}
+      {kv('取消政策', s.commercial?.cancellation)}
+      {kv('优惠政策', s.discounts)}
+      {kv('合作记录与评价', s.history)}
+      {kv('备注', s.note)}
+      <div className="cx-expand-kv"><span className="cx-expand-label">资质</span><span>{quals.length === 0 ? <span className="cx-muted">未登记</span> : <div className="cx-tags">{quals.map((x, i) => <Tag key={i} tone={x.verified === 'verified' ? 'green' : x.verified === 'expired' ? 'red' : 'gray'}>
+        {x.name} · {QUAL_VERIFIED[x.verified] ?? x.verified}{x.validUntil ? ` · 至 ${x.validUntil}` : ''}</Tag>)}</div>}</span></div>
+      {kv('登记时间', fmtDateTime(s.createdAt))}
+    </div>
+    <div className="cx-expand-services">
+      <b>服务与报价</b>
+      {detail.error ? <ErrorBox error={detail.error} onRetry={detail.reload} />
+        : detail.loading && !detail.data ? <Skeleton rows={2} />
+        : services.length === 0 ? <span className="cx-muted">还没有登记服务</span>
+        : <table className="cx-table compact">
+          <thead><tr><th>服务</th><th>计价单位</th><th>接待上限</th><th>报价</th></tr></thead>
+          <tbody>{services.map(sv => <tr key={sv.serviceId}>
+            <td><div className="cx-name">{sv.name}</div>{sv.note && <div className="cx-sub">{sv.note}</div>}</td>
+            <td>{BILLING_UNIT[sv.billingUnit] ?? sv.billingUnit}</td>
+            <td>{sv.capacity ? `${sv.capacity} 人` : <span className="cx-muted">未登记</span>}{sv.capacityNote && <div className="cx-sub">{sv.capacityNote}</div>}</td>
+            <td>{sv.quotes.length === 0 ? <span className="cx-muted">还没有报价</span> : <div className="cx-tags">{sv.quotes.map(q => <Tag key={q.quoteId} tone={q.expired ? 'red' : q.current.status === 'confirmed' ? 'green' : 'gray'}>
+              {AUDIENCE[q.audience] ?? q.audience}{q.season !== 'any' ? ` · ${SEASON[q.season] ?? q.season}` : ''}：{priceText(q.current)}{q.expired ? '（已过期）' : q.current.status === 'confirmed' ? '' : `（${QUOTE_STATUS[q.current.status] ?? '未确认'}）`}
+            </Tag>)}</div>}</td>
+          </tr>)}</tbody>
+        </table>}
+    </div>
+  </div>
 }
 
 type Opt = { key: string; label: string }

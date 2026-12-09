@@ -151,6 +151,22 @@ export const CONTEXT_CSS = String.raw`
 .cx-service-meta { color: var(--cx-sub); font-size: 12.5px; display: flex; gap: 10px; flex-wrap: wrap; }
 .cx-quote-ops { display: flex; gap: 10px; flex-wrap: wrap; }
 
+/* 行内展开详情（供应商列表：点开看到全部信息，不用进抽屉） */
+.cx-name-expand { display: flex; align-items: center; gap: 4px; }
+.cx-name-expand svg { flex: none; color: var(--cx-sub); }
+.cx-expand-row td { background: #F8FAFE; padding: 0 12px 14px; cursor: default; }
+.cx-expand { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
+.cx-expand-head { display: flex; align-items: center; gap: 8px; }
+.cx-expand-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 18px; font-size: 13px; }
+.cx-expand-kv { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cx-expand-kv > span:last-child { word-break: break-word; white-space: pre-wrap; }
+.cx-expand-label { color: var(--cx-sub); font-size: 12px; }
+.cx-expand-services { display: flex; flex-direction: column; gap: 8px; }
+.cx-expand-services .cx-table { background: #fff; border: 1px solid var(--cx-line-soft); border-radius: 10px; }
+.cx-expand-services .cx-table th { background: #FBFCFE; }
+.cx-expand-services .cx-table th:first-child { border-top-left-radius: 10px; }
+.cx-expand-services .cx-table th:last-child { border-top-right-radius: 10px; }
+
 /* 表单 */
 .cx-form { display: flex; flex-direction: column; gap: 14px; }
 .cx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }

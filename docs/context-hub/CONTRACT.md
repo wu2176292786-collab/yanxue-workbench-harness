@@ -92,7 +92,9 @@ interface SupplierQuote {
 ### 2.1 供应商
 - `GET /api/context/categories` → `{ builtin: {key,label}[], custom: string[] }`
 - `GET /api/context/suppliers?q=&category=&region=&status=&limit=50&offset=0` → `{ items: SupplierSummary[], total }`
-  `SupplierSummary = Supplier & { serviceCount: number; quoteCount: number; expiredQuoteCount: number; missingPriceCount: number }`
+  `SupplierSummary = Supplier & { serviceCount: number; quoteCount: number; expiredQuoteCount: number; missingPriceCount: number; regionDisplay: string | null }`
+  `regionDisplay`：所在地填了就是原值，没填时从联系地址推出省市（直辖市取「×市」，省+市拼成「×省×市」），推不出为 `null`；供应商原始字段不被改写。
+  `q` 覆盖：名称、所在地（含 regionDisplay）、服务区域、备注、联系人、电话、地址、类别名、各项服务名；`region` 过滤同样命中 regionDisplay 与服务区域。Agent 视图里 regionDisplay 同样可见（省市级粗粒度，region 字段本身对 Agent 可见）。
 - `GET /api/context/suppliers/:id` → `{ supplier, services: (SupplierService & { quotes: SupplierQuote[] })[] }`
 - `POST /api/context/suppliers` body `Partial<Supplier>`（name、category 必填）→ `{ supplier }`
 - `PATCH /api/context/suppliers/:id` body `{ expectedRevision, ...fields }` → `{ supplier }`

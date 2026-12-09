@@ -19,6 +19,20 @@ export function takeInitialTab(storage: Pick<Storage, 'getItem' | 'removeItem'> 
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
+/** 所在地没填时从联系地址里推出省市——和研学后端 context/model.ts 的 deriveRegion 是同一套规则，保持一致。 */
+const MUNICIPALITY = /^(北京市|天津市|上海市|重庆市)/
+const PROVINCE_CITY = /([一-龥]{2,10}(?:省|壮族自治区|回族自治区|维吾尔自治区|自治区))\s*([一-龥]{2,10}市)?/
+export function deriveRegion(region: string | null | undefined, address: string | null | undefined): string | null {
+  if (region && region.trim()) return region.trim()
+  const text = (address ?? '').trim()
+  if (!text) return null
+  const municipality = MUNICIPALITY.exec(text)
+  if (municipality) return municipality[1]!
+  const hit = PROVINCE_CITY.exec(text)
+  if (hit) return hit[2] ? `${hit[1]}${hit[2]}` : hit[1]!
+  return null
+}
+
 /** 毫秒时间戳 → 「2026-12-08 14:30」（本机时区）。 */
 export function fmtDateTime(ms: number | null | undefined): string {
   if (!ms) return '—'

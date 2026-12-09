@@ -24,7 +24,7 @@ import {
   agentSupplier, bad, beijingDay, budgetable, categoryLabel, emptyProfile, isObj, newId, newQuoteRevision, normalizeProfile,
   normalizeService, normalizeSupplier, oneOf, optInt, optText, profileFilled, quoteView, resourceCategoryOf,
   type EnterpriseProfile, type QuoteRevision, type StoredQuote, type Supplier, type SupplierQuote, type SupplierService,
-} from './model.ts';
+  deriveRegion } from './model.ts';
 import { DOC_TYPES, INDEXABLE, extOf, extractChunks, search, type ChunkSet, type ReferenceDocument } from './references.ts';
 import type { ContextStore, Stored } from './store.ts';
 import { readCsv, readXlsx, writeXlsx } from './xlsx.ts';
@@ -143,6 +143,9 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const ownQuotes = quotes.filter((q) => q.supplierId === supplier.supplierId).map((q) => quoteView(q, today()));
     return {
       ...supplier,
+      // 所在地没填时从地址里推出来（省市级），列表和检索都用这个值；Agent 视图同样可见——
+      // 它是省市级粗粒度信息（region 字段本身对 Agent 可见），不含门牌号。
+      regionDisplay: deriveRegion(supplier.region, supplier.contact?.address),
       serviceCount: own.length,
       quoteCount: ownQuotes.length,
       expiredQuoteCount: ownQuotes.filter((q) => q.expired).length,
@@ -161,9 +164,9 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     let list = suppliers;
     if (q.category) list = list.filter((s) => s.category === q.category);
     if (q.status) list = list.filter((s) => s.status === q.status);
-    if (q.region) list = list.filter((s) => `${s.region ?? ''} ${s.serviceRegions ?? ''}`.includes(q.region!));
+    if (q.region) list = list.filter((s) => `${deriveRegion(s.region, s.contact?.address) ?? ''} ${s.serviceRegions ?? ''}`.includes(q.region!));
     if (needle) {
-      list = list.filter((s) => [s.name, s.region, s.serviceRegions, s.note, s.contact.person, categoryLabel(s.category), ...services.filter((v) => v.supplierId === s.supplierId).map((v) => v.name)]
+      list = list.filter((s) => [s.name, s.region, deriveRegion(s.region, s.contact?.address), s.serviceRegions, s.note, s.contact.person, s.contact.phone, s.contact.address, categoryLabel(s.category), ...services.filter((v) => v.supplierId === s.supplierId).map((v) => v.name)]
         .some((text) => (text ?? '').toLowerCase().includes(needle)));
     }
     list.sort((a, b) => b.updatedAt - a.updatedAt || a.supplierId.localeCompare(b.supplierId));

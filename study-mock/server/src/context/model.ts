@@ -62,6 +62,25 @@ export function resourceCategoryOf(category: string): ResourceCategory {
   }
 }
 
+/**
+ * 从地址里提取「省+市」作为所在地（展示和搜索用，不写回数据）。
+ * 导入的供应商常常只填了详细地址、没填「所在地」——地址里明明写着「天津市…」，
+ * 列表却显示「未填」。只认明确带「省/市/自治区」后缀或直辖市的写法，认不出就返回 null，
+ * 宁可显示未填也不猜。
+ */
+const MUNICIPALITY = /^(北京市|天津市|上海市|重庆市)/;
+const PROVINCE_CITY = /([一-龥]{2,10}(?:省|壮族自治区|回族自治区|维吾尔自治区|自治区))\s*([一-龥]{2,10}市)?/;
+export const deriveRegion = (region: string | null | undefined, address: string | null | undefined): string | null => {
+  if (region && region.trim()) return region.trim();
+  const text = (address ?? '').trim();
+  if (!text) return null;
+  const municipality = MUNICIPALITY.exec(text);
+  if (municipality) return municipality[1]!;
+  const hit = PROVINCE_CITY.exec(text);
+  if (hit) return hit[2] ? `${hit[1]}${hit[2]}` : hit[1]!;
+  return null;
+};
+
 export const categoryLabel = (category: string) => BUILTIN_CATEGORIES.find((c) => c.key === category)?.label ?? category.replace(/^custom:/, '');
 
 export interface Supplier {

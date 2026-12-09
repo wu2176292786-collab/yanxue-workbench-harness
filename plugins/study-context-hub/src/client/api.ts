@@ -84,7 +84,11 @@ export interface Supplier {
   revision: number; createdAt: number; updatedAt: number
   source: { kind: 'manual' | 'import'; batchId: string | null }
 }
-export interface SupplierSummary extends Supplier { serviceCount: number; quoteCount: number; expiredQuoteCount: number; missingPriceCount: number }
+export interface SupplierSummary extends Supplier {
+  serviceCount: number; quoteCount: number; expiredQuoteCount: number; missingPriceCount: number
+  /** 后端算好的展示用所在地：填了所在地就是原值，没填就从地址里推出省市。后端没返回时前端用 deriveRegion 兜底。 */
+  regionDisplay?: string | null
+}
 export interface SupplierService {
   serviceId: string; supplierId: string; name: string; billingUnit: BillingUnit
   capacity: number | null; capacityNote: string | null; durationMinutes: number | null

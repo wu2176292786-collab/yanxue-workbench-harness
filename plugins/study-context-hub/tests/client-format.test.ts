@@ -1,7 +1,7 @@
 /** 界面侧纯函数：导入行的有效处理方式、提交前汇总计数、默认标签与入口动作。 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { IMPORT_PENDING_KEY, columnLetter, decisionOptions, effectiveDecision, importAnalysisPrompt, rememberPendingImport, takeEntry, takePendingImport } from '../src/client/format.ts'
+import { IMPORT_PENDING_KEY, columnLetter, decisionOptions, deriveRegion, effectiveDecision, importAnalysisPrompt, rememberPendingImport, takeEntry, takePendingImport } from '../src/client/format.ts'
 
 const row = (over: any = {}) => ({ duplicate: null, issues: [] as { level: string }[], ...over })
 const plan = (rows: any[], chosen: Record<string, any> = {}) => rows.reduce((acc, r) => { acc[effectiveDecision(r, chosen[String(r.rowNo)] ?? r.decision)]++; return acc }, { create: 0, update: 0, skip: 0 } as Record<string, number>)
@@ -66,4 +66,14 @@ test('交给 Agent 的请求写明文件名和批次编号；回到企业空间�
   assert.equal(takePendingImport(storage), null)
   assert.equal(takePendingImport(null), null)
   assert.deepEqual([0, 25, 26, 27, 51, 52].map(columnLetter), ['A', 'Z', 'AA', 'AB', 'AZ', 'BA'])
+})
+
+test('所在地没填时从地址补全：直辖市取市名，省+市拼起来，都没有就不编', () => {
+  assert.equal(deriveRegion('北京市怀柔区', '随便什么地址'), '北京市怀柔区', '填了所在地就原样用')
+  assert.equal(deriveRegion(null, '天津市滨海新区车队大院 3 号'), '天津市')
+  assert.equal(deriveRegion('', '河北省沧州市运河区解放路 8 号'), '河北省沧州市')
+  assert.equal(deriveRegion(null, '广东省深圳市南山区'), '广东省深圳市')
+  assert.equal(deriveRegion(null, '内蒙古自治区呼和浩特市'), '内蒙古自治区呼和浩特市')
+  assert.equal(deriveRegion(null, '某路 1 号'), null, '地址里没有省市就老实说没有，不瞎猜')
+  assert.equal(deriveRegion(null, null), null)
 })

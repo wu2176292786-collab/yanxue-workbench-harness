@@ -52,6 +52,40 @@ describe('供应商、服务与报价版本', () => {
     assert.equal(ok.statusCode, 200, ok.body);
     assert.equal(ok.json().supplier.revision, 2);
   });
+
+  test('检索覆盖电话、联系人、地址；所在地没填时从地址推出来（regionDisplay）', async () => {
+    const { call } = fresh();
+    await seedSupplier(call); // 阳光农场：region 北京市怀柔区，电话 13800000000，联系人王经理
+    // 再建一个所在地留空、地址写着天津的供应商
+    const bare = await call('POST', '/api/context/suppliers', { name: '滨海车队', category: 'transport', contact: { person: '李师傅', phone: '13911111111', address: '天津市滨海新区车队大院 3 号' } });
+    assert.equal(bare.statusCode, 201, bare.body);
+
+    const list = (await call('GET', '/api/context/suppliers')).json();
+    const binhai = list.items.find((s) => s.name === '滨海车队');
+    assert.equal(binhai.region ?? null, null, '原始字段保持为空，不替用户改数据');
+    assert.equal(binhai.regionDisplay, '天津市', '直辖市从地址里推出来');
+    const farm = list.items.find((s) => s.name === '阳光农场');
+    assert.equal(farm.regionDisplay, '北京市怀柔区', '填了所在地就原样用');
+
+    // 省+市的拼接
+    const cz = await call('POST', '/api/context/suppliers', { name: '沧州大巴', category: 'transport', contact: { person: '赵', phone: '13722222222', address: '河北省沧州市运河区解放路 8 号' } });
+    assert.equal(cz.statusCode, 201);
+    const items2 = (await call('GET', '/api/context/suppliers')).json().items;
+    assert.equal(items2.find((s) => s.name === '沧州大巴').regionDisplay, '河北省沧州市');
+
+    // 搜索命中电话 / 联系人 / 地址
+    for (const [needle, expectName] of [['1380000', '阳光农场'], ['王经理', '阳光农场'], ['车队大院', '滨海车队'], ['1391111', '滨海车队']]) {
+      const hits = (await call('GET', `/api/context/suppliers?q=${encodeURIComponent(needle)}`)).json();
+      assert.equal(hits.total, 1, `搜索「${needle}」`);
+      assert.equal(hits.items[0].name, expectName);
+    }
+    // 地址派生的所在地也能搜到（滨海车队本身 region 为空）
+    const byRegion = (await call('GET', `/api/context/suppliers?q=${encodeURIComponent('天津市')}`)).json();
+    assert.deepEqual(byRegion.items.map((s) => s.name), ['滨海车队']);
+    // region 过滤同样命中派生值
+    const filtered = (await call('GET', `/api/context/suppliers?region=${encodeURIComponent('天津市')}`)).json();
+    assert.deepEqual(filtered.items.map((s) => s.name), ['滨海车队']);
+  });
 });
 
 describe('Agent 只读与联系方式', () => {
