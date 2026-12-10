@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4040 505" width="4040" height="505">
+  <defs>
+    <pattern id="gold-meander" width="88" height="22" patternUnits="userSpaceOnUse">
+      <rect width="88" height="22" fill="#E8B54A"/>
+      <path d="M0 3 H18 V19 H40 V3 H62 V19 H88
+               M0 8 H13 V14 H35 V8 H57 V14 H88"
+            fill="none"
+            stroke="#C3272B"
+            stroke-width="3"
+            stroke-linejoin="miter"/>
+    </pattern>
+  </defs>
+
+  <!-- 朱砂红通铺底色 -->
+  <rect x="0" y="0" width="4040" height="505" fill="#C3272B"/>
+
+  <!-- 上沿鎏金连续回纹 -->
+  <rect x="0" y="0" width="4040" height="22" fill="url(#gold-meander)"/>
+
+  <!-- 下沿鎏金连续回纹 -->
+  <rect x="0" y="483" width="4040" height="22" fill="url(#gold-meander)"/>
+
+  <!-- 第一组文字 -->
+  <text x="240"
+        y="350"
+        font-family="Noto Serif CJK SC, Songti SC, SimSun, serif"
+        font-size="300"
+        font-weight="bold"
+        fill="#F5DC9A"
+        textLength="1050"
+        lengthAdjust="spacingAndGlyphs">六朝寻根</text>
+
+  <!-- 第一处分隔线 -->
+  <rect x="1380" y="105" width="8" height="300" fill="#E8B54A"/>
+
+  <!-- 第二组文字 -->
+  <text x="1420"
+        y="350"
+        font-family="Noto Serif CJK SC, Songti SC, SimSun, serif"
+        font-size="300"
+        font-weight="bold"
+        fill="#F5DC9A"
+        textLength="1550"
+        lengthAdjust="spacingAndGlyphs">跟着文物找根</text>
+
+  <!-- 第二处分隔线 -->
+  <rect x="3010" y="105" width="8" height="300" fill="#E8B54A"/>
+
+  <!-- 日期文字 -->
+  <text x="3100"
+        y="350"
+        font-family="Noto Serif CJK SC, Songti SC, SimSun, serif"
+        font-size="170"
+        font-weight="bold"
+        fill="#F5DC9A"
+        textLength="700"
+        lengthAdjust="spacingAndGlyphs">2026.12.26-27</text>
+</svg>

@@ -226,7 +226,7 @@ export function apply(ctx: Context): void {
     newSession,
     startPrompt,
   })
-  page('study-projects', StudyProjectsPage)
+  page('study-projects', StudyProjectsPage, { openProject, hooks: { sessionList: c.sessions.list } })
   // 模板中心需要注入能力：把提示词包写回当前会话的输入框。
   c.slots.inject('main', () => c.slots.register({
     name: 'main', key: 'study-templates',

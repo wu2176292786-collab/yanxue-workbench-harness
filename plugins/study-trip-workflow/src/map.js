@@ -41,13 +41,28 @@ export function createMapClient({ baseUrl, token, timeoutMs, busTimeFactor, fetc
     throw new TripError(String(code), `地图查询失败：${message}`)
   }
 
+  // Place and nearby results are stable within a planning step. Routes depend on live traffic.
+  const recent = new Map()
+  async function lookup(body) {
+    const key = JSON.stringify(body)
+    const cached = recent.get(key)
+    if (cached && Date.now() < cached.until) return cached.result
+    const result = await call(body)
+    if (Array.isArray(result.places)) {
+      recent.delete(key)
+      if (recent.size >= 64) recent.delete(recent.keys().next().value)
+      recent.set(key, { until: Date.now() + 120_000, result })
+    }
+    return result
+  }
+
   const placeLine = (p) => `${p.name}（${[p.city, p.district, p.address].filter(Boolean).join(' ')}）${p.openHours ? `，地图登记的开放时间：${p.openHours}` : ''}${p.tel ? `，电话：${p.tel}` : ''}`
 
   return {
     configured,
 
     async place({ query, city }) {
-      const result = await call({ op: 'place', query, ...(city ? { city } : {}) })
+      const result = await lookup({ op: 'place', query, ...(city ? { city } : {}) })
       const text = result.places.length
         ? `找到 ${result.places.length} 个地点：\n${result.places.map((p, n) => `${n + 1}. ${placeLine(p)}`).join('\n')}\n说明：开放时间和电话是地图上登记的信息，可能过时；预约规则、团队限流要向场馆确认。`
         : `地图上没有找到「${query}」${city ? `（${city}）` : ''}。换一个更完整的名称再查一次；还查不到就告诉用户。`
@@ -80,7 +95,7 @@ export function createMapClient({ baseUrl, token, timeoutMs, busTimeFactor, fetc
     },
 
     async nearby({ center, city, kind, radius }) {
-      const result = await call({ op: 'nearby', center, kind, ...(city ? { city } : {}), ...(radius ? { radius } : {}) })
+      const result = await lookup({ op: 'nearby', center, kind, ...(city ? { city } : {}), ...(radius ? { radius } : {}) })
       const label = KIND_LABEL[kind]
       const text = result.places.length
         ? `「${result.center.name}」周边 ${km(result.radius)} 内的${label}（按直线距离）：\n${result.places.map((p, n) => `${n + 1}. ${p.name}，约 ${p.distanceMeters ?? '?'} 米${p.address ? `，${p.address}` : ''}${p.tel ? `，电话：${p.tel}` : ''}`).join('\n')}\n说明：距离是直线距离，不是车程。${kind === 'hospital' ? '能否接诊儿童急诊要打电话确认。' : kind === 'parking' ? '能否停大巴要向场馆或停车场确认。' : kind === 'restaurant' ? '能否接团餐、容量和价格要打电话确认。' : ''}`

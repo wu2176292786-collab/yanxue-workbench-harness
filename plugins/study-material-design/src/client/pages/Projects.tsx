@@ -51,8 +51,6 @@ import {
   RotateCcw,
   Trash2,
   Upload,
-  UserPlus,
-  X,
 } from 'lucide-react';
 
 /* ---------------------------------------------------------------- helpers */
@@ -62,12 +60,6 @@ function errText(err: unknown): string {
   if (err instanceof ApiUnreachable) return '无法连接后端服务，请确认服务已启动';
   return err instanceof Error ? err.message : '未知错误';
 }
-
-/**
- * 认领项目需要登录态。浏览器端目前还没有登录/令牌注入（注册页的“直接登录”仍是
- * “即将上线”），后端会稳定返回 401。登录链路接好前先禁用入口，避免用户点到死路。
- */
-const ADOPT_ENABLED = false;
 
 function relTime(ts: number): string {
   const d = Date.now() - ts;
@@ -107,13 +99,15 @@ function closeProject() { setActiveId?.(null); }
 
 /* ---------------------------------------------------------------- entry */
 
-export function ProjectsPage({ select }: { select?: (id: string | null) => void } = {}) {
+type OpenChat = (id: string, name: string) => Promise<void>;
+
+export function ProjectsPage({ select, openChat }: { select?: (id: string | null) => void; openChat: OpenChat }) {
   const [id, setId] = useState<string | null>(null);
   useEffect(() => {
     setActiveId = setId;
     return () => { setActiveId = null; };
   }, []);
-  return id ? <ProjectDetail id={id} /> : <ProjectDashboard select={select} />;
+  return id ? <ProjectDetail id={id} openChat={openChat} /> : <ProjectDashboard select={select} />;
 }
 
 /* ---------------------------------------------------------------- dashboard */
@@ -142,8 +136,6 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ProjectListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [adoptHidden, setAdoptHidden] = useState(false);
-  const [adopting, setAdopting] = useState<string | null>(null);
   const sortRef = useRef<HTMLButtonElement>(null);
   const seq = useRef(0);
 
@@ -181,7 +173,6 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
     });
   }, [projects, filter, sort]);
 
-  const anonymous = useMemo(() => (projects ?? []).filter((p) => p.userId === null), [projects]);
   const sortLabel = SORTS.find((s) => s.value === sort)?.label ?? '最近更新';
 
   const updateProject = useCallback((project: Project) => {
@@ -245,23 +236,6 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
       });
     } catch (err) {
       toast(errText(err), { tone: 'error' });
-    }
-  };
-
-  const adopt = async (project: ProjectListItem) => {
-    if (!ADOPT_ENABLED) {
-      toast('登录功能即将上线，完成后即可认领项目', { tone: 'info' });
-      return;
-    }
-    setAdopting(project.projectId);
-    try {
-      const res = await projectApi.adopt(project.projectId);
-      updateProject(res.project);
-      toast(res.adopted ? `已认领「${res.project.name}」` : '该项目已在你的账号下');
-    } catch (err) {
-      toast(errText(err), { tone: 'error' });
-    } finally {
-      setAdopting(null);
     }
   };
 
@@ -329,38 +303,6 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
 
       <ContextHubCards select={select} />
 
-      {anonymous.length > 0 && !adoptHidden && (
-        <div className="pj-adopt" role="note">
-          <span className="pj-adopt-ic" aria-hidden>
-            <UserPlus size={15} />
-          </span>
-          <span>
-            有 <b>{anonymous.length}</b> 个项目尚未归属账号。登录后可认领，换设备不会丢失。
-          </span>
-          <button
-            type="button"
-            className="pj-adopt-btn"
-            disabled={!ADOPT_ENABLED || adopting !== null}
-            title={ADOPT_ENABLED ? undefined : '登录功能即将上线，完成后即可认领项目'}
-            onClick={() => void adopt(anonymous[0])}
-          >
-            {!ADOPT_ENABLED
-              ? '登录后可用'
-              : adopting === anonymous[0].projectId
-                ? '认领中…'
-                : `认领「${anonymous[0].name}」`}
-          </button>
-          <button
-            type="button"
-            className="pj-adopt-x"
-            aria-label="关闭提示"
-            onClick={() => setAdoptHidden(true)}
-          >
-            <X size={14} aria-hidden />
-          </button>
-        </div>
-      )}
-
       <div className="pj-toolbar">
         <div className="pj-tabs" role="tablist" aria-label="项目状态">
           {FILTERS.map((f) => (
@@ -405,12 +347,10 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
                 <ProjectCard
                   key={project.projectId}
                   project={project}
-                  adopting={adopting === project.projectId}
                   onOpen={() => openProject(project.projectId)}
                   onArchive={() => void archive(project)}
                   onUnarchive={() => void unarchive(project)}
                   onDuplicate={() => void duplicate(project)}
-                  onAdopt={() => void adopt(project)}
                   onDelete={() => setDeleteTarget(project)}
                 />
               ))}
@@ -460,21 +400,17 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
 
 function ProjectCard({
   project,
-  adopting,
   onOpen,
   onArchive,
   onUnarchive,
   onDuplicate,
-  onAdopt,
   onDelete,
 }: {
   project: ProjectListItem;
-  adopting: boolean;
   onOpen: () => void;
   onArchive: () => void;
   onUnarchive: () => void;
   onDuplicate: () => void;
-  onAdopt: () => void;
   onDelete: () => void;
 }) {
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -490,15 +426,6 @@ function ProjectCard({
       ? { key: 'archive', label: '归档项目', icon: <Archive size={15} />, onSelect: onArchive }
       : { key: 'unarchive', label: '恢复为进行中', icon: <RotateCcw size={15} />, onSelect: onUnarchive },
   ];
-  if (project.userId === null) {
-    items.push({
-      key: 'adopt',
-      label: !ADOPT_ENABLED ? '认领到我的账号（登录后可用）' : adopting ? '认领中…' : '认领到我的账号',
-      icon: <UserPlus size={15} />,
-      divider: true,
-      onSelect: onAdopt,
-    });
-  }
   items.push({
     key: 'delete',
     label: '删除项目',
@@ -533,12 +460,6 @@ function ProjectCard({
             <span>物料 {total} 项</span>
             <i className="pj-sep" aria-hidden />
             <span>更新于 {relTime(project.updatedAt)}</span>
-            {project.userId === null && (
-              <>
-                <i className="pj-sep" aria-hidden />
-                <span className="pj-anon">未归属</span>
-              </>
-            )}
           </p>
         </div>
       </button>
@@ -571,7 +492,7 @@ function ProjectCard({
 
 /* ---------------------------------------------------------------- detail */
 
-function ProjectDetail({ id }: { id: string }) {
+function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
   const [data, setData] = useState<{ project: Project; materials: ProjectMaterial[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -684,13 +605,18 @@ function ProjectDetail({ id }: { id: string }) {
             <span className={`pj-badge ${project.status}`}>
               {project.status === 'active' ? '进行中' : '已归档'}
             </span>
-            {project.userId === null && <span className="pj-badge anon">未归属账号</span>}
             <span>创建于 {fmtDate(project.createdAt)}</span>
             <i className="pj-sep" aria-hidden />
             <span>更新于 {relTime(project.updatedAt)}</span>
           </div>
         </div>
         <div className="pj-detail-actions">
+          <button type="button" className="mini-btn" disabled={busy !== null} onClick={async () => {
+            setBusy('chat');
+            try { await openChat(id, project.name); }
+            catch (err) { toast(errText(err)); }
+            finally { setBusy(null); }
+          }}>打开项目对话</button>
           <button type="button" className="mini-btn" disabled={busy !== null} onClick={() => void duplicate()}>
             <Copy size={14} aria-hidden />
             复制

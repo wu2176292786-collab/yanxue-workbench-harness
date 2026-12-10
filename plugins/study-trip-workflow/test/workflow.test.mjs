@@ -228,3 +228,47 @@ test('质量门：行程表必须写明车程来源，且需要人工审核', ()
   assert.equal(checkDocument(doc, BRIEF, `${table}\n\n## 车程说明\n车程来自地图查询，大巴时间为估算，以车队和踩点为准。`).ok, true)
   assert.equal(checkDocument(doc, BRIEF, `${table}\n\n## 车程说明\n车程待核实。`).ok, true)
 })
+
+test('质量门只使用正文，忽略注释和引用定义里的事实、章节和占位符', () => {
+  const doc = { facts: ['theme'], sections: [['任务卡']] }
+  const hidden = '<!--\n' + BRIEF.theme + '\n-->\n[x]: https://demo/任务卡 "TODO"'
+  const result = checkDocument(doc, BRIEF, hidden)
+  assert.equal(result.issues.length, 2)
+  assert.equal(result.stats.chars, 0)
+  assert.equal(checkDocument(doc, BRIEF, hidden + '\n任务卡 ' + BRIEF.theme).ok, true)
+})
+
+test('素材编号登记保留未核验状态及独立的历史记录', t => {
+  const store = tempStore(t)
+  const trip = store.create(BRIEF)
+  store.lock(trip)
+  for (const prefix of ['a_', '']) {
+    const ref = prefix + '12345678-1234-1234-1234-123456789abc'
+    assert.equal(store.recordExternal(trip, 'materials', ref).verified, false)
+    const saved = store.get(trip.id)
+    assert.equal(saved.docs.materials.items.at(-1).verified, false)
+    assert.equal(saved.history.at(-1).reference, ref)
+    assert.equal(saved.history.at(-1).verified, false)
+  }
+})
+
+test('自然日期和目的地主名通过，缺日期、错目的地仍拦截', () => {
+  const doc = { facts: ['startDate', 'destination', 'theme'] }
+  const brief = { startDate: '2027-03-20', destination: '西溪国家湿地公园（杭州西溪湿地）', theme: '湿地生态：水鸟多样性' }
+  const text = '2027 年 3 月 20 日 西溪国家湿地公园 水鸟多样性'
+  assert.equal(checkDocument(doc, brief, text).ok, true)
+  assert.equal(checkDocument(doc, brief, '3 月 21 日 其他湿地公园 水鸟多样性').issues.length, 2)
+  assert.equal(checkDocument(doc, brief, text.replace('水鸟多样性', '水鸟')).issues.length, 1)
+  assert.equal(checkDocument(doc, brief, text.replace('2027 年', '2026 年')).issues.length, 1)
+})
+
+test('计数跨重读、选包和不同失败原因保留，通过后清除', t => {
+  const store = tempStore(t)
+  const trip = store.lock(store.create(BRIEF))
+  assert.throws(() => store.submit(trip, 'safety-plan', '短稿'), e => e.details.consecutiveFailures === 1)
+  store.setActivePackage(store.get(trip.id), 'filing')
+  assert.throws(() => store.submit(store.get(trip.id), 'safety-plan', SAFETY_PLAN + ' TODO'), e =>
+    e.details.consecutiveFailures === 2 && e.message.startsWith('⚠️ 这份文件已连续 2 次'))
+  store.submit(store.get(trip.id), 'safety-plan', SAFETY_PLAN)
+  assert.equal(store.get(trip.id).gateFailures['safety-plan'], undefined)
+})

@@ -189,7 +189,7 @@ export function createTripStore(dataDir) {
       const n = trip.gateFailures[key]
       const base = `「${doc.title}」没通过检查，未保存。需要修改：\n- ${result.issues.join('\n- ')}`
       const message = n >= 2
-        ? `${base}\n\n⚠️ 这份文件已连续 ${n} 次没通过检查。不要再直接重新提交——先把上面这些没通过的原因逐条原样转告用户，说明你打算怎么改，问用户：1) 按修改意见再试一次；2) 提供缺失的信息；3) 放宽某条要求；4) 跳过这份文件。等用户选了再做。继续盲目重试只会浪费用户的积分。`
+        ? `⚠️ 这份文件已连续 ${n} 次没通过检查。不要再直接重新提交——先把下面这些没通过的原因逐条原样转告用户，说明你打算怎么改，问用户：1) 按修改意见再试一次；2) 提供缺失的信息；3) 放宽某条要求；4) 跳过这份文件。等用户选了再做。继续盲目重试只会浪费用户的积分。\n\n${base}`
         : base
       throw new TripError('quality_gate', message, { issues: result.issues, consecutiveFailures: n })
     }
@@ -226,11 +226,13 @@ export function createTripStore(dataDir) {
       throw new TripError('missing_evidence', `登记「${doc.title}」需要真实的下载链接或素材编号（assetId），不能只写说明文字。`)
     }
     const items = trip.docs[key]?.items ?? []
-    items.push({ reference: ref, note: note ? String(note).slice(0, 200) : null, at: new Date().toISOString() })
+    const verification = /^(?:a_[0-9a-f-]{36}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(ref) ? { verified: false } : {}
+    if (verification.verified === false) trip.history.push({ at: new Date().toISOString(), event: 'record_external', key, reference: ref, ...verification })
+    items.push({ reference: ref, ...verification, note: note ? String(note).slice(0, 200) : null, at: new Date().toISOString() })
     trip.docs[key] = { status: 'ready', revision: trip.revision, items, submittedAt: new Date().toISOString() }
     trip.activePackage = doc.pkg
     save(trip)
-    return { doc, state: trip.docs[key] }
+    return { doc, state: trip.docs[key], ...verification }
   }
 
   const setActivePackage = (trip, pkg) => {

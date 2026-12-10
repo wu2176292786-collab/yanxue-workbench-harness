@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { BRIEF_FIELDS, CLIENT_TYPES, DOC_BY_KEY, PACKAGES, documentsFor } from './catalog.js'
-import { dateVariants } from './gates.js'
+import { dateVariants, documentRules } from './gates.js'
 import { NEARBY_KINDS, createMapClient } from './map.js'
 import { renderPrintPage } from './render.js'
 import { STATUS_LABEL, TripError, createTripStore, effectiveBrief, packageProgress, tripView } from './trips.js'
@@ -108,6 +108,15 @@ export function apply(ctx, config = {}) {
   if (confirmMode === 'ask') {
     ctx.on('tools/pre-execute', async (exec, next) => {
       const decision = await next()
+      if (exec.name === 'study_trip_submit_document' && decision?.kind === 'allow') {
+        const args = exec.arguments
+        const doc = DOC_BY_KEY.get(args?.document)
+        if (doc) {
+          const trip = store.resolve(args.tripId)
+          const failures = trip.gateFailures?.[doc.key] ?? 0
+          if (failures >= 2) return { kind: 'ask', reason: `「${doc.title}」已连续 ${failures} 次未通过检查。是否允许再提交一次修改稿？` }
+        }
+      }
       const prompt = CONFIRM_TOOLS[exec.name]
       if (!prompt || decision?.kind !== 'allow') return decision
       return { kind: 'ask', reason: prompt.zh, displayReason: prompt }
@@ -192,7 +201,7 @@ export function apply(ctx, config = {}) {
       const documents = documentsFor(brief, args.package).map((doc) => ({
         key: doc.key, title: doc.title, status: STATUS_LABEL[trip.docs[doc.key]?.status ?? 'todo'],
         needsUserReview: Boolean(doc.review), producedBy: doc.external ?? 'study_trip_submit_document',
-        requirements: doc.brief,
+        requirements: doc.brief, rules: documentRules(doc),
         mustCover: (doc.sections ?? []).map((group) => group[0]),
         mustUseFacts: (doc.facts ?? []).map((f) => BRIEF_FIELDS[f].label),
         minChars: doc.minChars ?? null,
@@ -202,7 +211,7 @@ export function apply(ctx, config = {}) {
         `【${progress.title}】${progress.goal}（常见时间点：${progress.when}）`,
         '必须原样使用的团单信息：', ...facts.map((f) => `- ${f}`),
         '要出的文件：',
-        ...documents.map((d, n) => `${n + 1}. ${d.title}（${d.key}）${d.needsUserReview ? '【需用户审核】' : ''} 状态：${d.status}\n   要求：${d.requirements}${d.mustCover.length ? `\n   必须覆盖：${d.mustCover.join('、')}` : ''}${d.minChars ? `\n   不少于 ${d.minChars} 字` : ''}`),
+        ...documents.map((d, n) => `${n + 1}. ${d.title}（${d.key}）${d.needsUserReview ? '【需用户审核】' : ''} 状态：${d.status}\n   要求：${d.requirements}${d.rules.map(rule => '\n   ' + rule).join('')}`),
         `下一步：${view.next.message}`,
       ]
       return { ...view, facts, documents, text: lines.join('\n') }
@@ -248,8 +257,11 @@ export function apply(ctx, config = {}) {
     },
     async execute(args) {
       const trip = store.resolve(args.tripId)
-      const { doc } = store.recordExternal(trip, args.document, args.reference, args.note)
-      return withStatus(trip, `已登记「${doc.title}」：${args.reference}`)
+      const { doc, verified } = store.recordExternal(trip, args.document, args.reference, args.note)
+      const lead = `已登记「${doc.title}」：${args.reference}`
+      return verified === false
+        ? { ...withStatus(trip, lead + '（verified: false，素材编号尚未核实）'), verified }
+        : withStatus(trip, lead)
     },
   })
 

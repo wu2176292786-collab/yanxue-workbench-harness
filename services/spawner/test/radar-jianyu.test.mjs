@@ -268,3 +268,10 @@ describe("provider holder forwards paid detail", () => {
     assert.equal(new RadarProviderHolder({ dir: null }).detail, undefined);
   });
 });
+
+test("收货地址及摘要里的同名字段不参与项目地区归因", () => {
+  for (const [header, expected] of [["    地区: 辽宁 铁岭市\n", "辽宁铁岭市"], ["", null], ["    地区: -\n", null]]) {
+    const text = `【1】铁岭联通采购项目\n    ID: tl01\n${header}    摘要: 收货地址为天津市和平区\n    地区：天津 天津市 和平区\n`;
+    assert.equal(parseSearchResult(text, 1).items[0].regionName, expected);
+  }
+});

@@ -332,7 +332,7 @@ function unwrapManualWrapper(root: Record<string, unknown>, warnings: string[]):
     Object.assign(root, inner)
     layers += 1
   }
-  if (layers) warnings.push(`检测到整份手册被多包了 ${layers} 层 manual，已自动解开；正确结构顶层就是 meta 与各章节，不要再套 manual。`)
+  if (layers) warnings.push(`检测到整份手册被多包了 ${layers} 层 manual，已自动解开，不需要人工加层、无需重试；正确结构顶层就是 meta 与各章节，不要再套 manual。`)
 }
 
 /** Fields that belong under `meta`; models sometimes place them at the root. */

@@ -62,8 +62,15 @@ WORKDIR /src
 COPY runtime/package.json runtime/package-lock.json ./runtime/
 RUN cd runtime && npm ci --omit=dev --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000
 
+# Filter MiniMax tool markup at the assistant chat renderer (live and replay).
+COPY deploy/images/harness/patch-chat-text.mjs /tmp/patch-chat-text.mjs
+RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js
+
+
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY plugins ./plugins
+COPY deploy/images/harness/patch-tool-output.mjs ./deploy/images/harness/patch-tool-output.mjs
+RUN node deploy/images/harness/patch-tool-output.mjs runtime/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js
 RUN set -eux; \
     for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
       cd "/src/plugins/$p"; \
@@ -98,10 +105,10 @@ RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfi
 #         生成完成即落地，不依赖手动切一次「无限画布」；
 #      d. 主输入栏生图胶囊中文标签改为「生图」（原「OpenAI 兼容」）。
 #      详见 docs/deploy/canvas-landing-report.md。
-COPY deploy/images/harness/patch-image-gen.mjs /tmp/patch-image-gen.mjs
+COPY deploy/images/harness/patch-image-gen.mjs deploy/images/harness/patch-image-host.mjs deploy/images/harness/image-file-size.mjs /tmp/
 RUN node /tmp/patch-image-gen.mjs \
       /src/deploy/profiles/study-lite/node_modules/dsh-image-gen/lib/client.js \
-  && rm -f /tmp/patch-image-gen.mjs
+  && node /tmp/patch-image-host.mjs /src/deploy/profiles/study-lite/node_modules/dsh-image-gen/lib/index.js
 
 # ───────────────────────────────── export ────────────────────────────────────
 # 只带走运行时需要的文件；构建期的 node_modules/src 留在被丢弃的层里。

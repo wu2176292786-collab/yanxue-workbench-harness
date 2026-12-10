@@ -231,11 +231,15 @@ export function parseSearchResult(text: string, page: number): ProviderPage {
     const fields = new Map<string, string>();
     for (const line of match[3]!.split("\n")) {
       const kv = /^    (ID|发布时间|地区|类型|采购单位|摘要)[:：]\s*(.*)$/.exec(line);
-      if (kv) fields.set(kv[1]!, kv[2]!.trim());
+      if (!kv) continue;
+      fields.set(kv[1]!, kv[2]!.trim());
+      // 摘要是列表的最后一个字段，正文续行可能也以「地区：」开头。
+      if (kv[1] === "摘要") break;
     }
     const id = fields.get("ID");
     if (!id || !title) continue;
-    const regionParts = (fields.get("地区") ?? "").split(/\s+/).filter(Boolean)
+    const region = fields.get("地区") ?? "";
+    const regionParts = (/^(?:-|未知|未公布|暂无)$/.test(region) ? "" : region).split(/\s+/).filter(Boolean)
       // 剑鱼地区是「省 市 区」空格三段；市名常含省名前缀（天津 + 天津市），
       // 直接拼接会出「天津天津市」。前段是后段前缀时弃前段。
       .filter((part, i, all) => { const next = all[i + 1]; return !(next && next.startsWith(part)); });

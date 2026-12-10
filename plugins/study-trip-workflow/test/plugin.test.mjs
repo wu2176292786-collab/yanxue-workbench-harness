@@ -196,3 +196,43 @@ test('地图：查地点、查周边，以及找不到、额度用完、连不�
   mode = 'down'
   await assert.rejects(call('study_map_route', { stops: ['a', 'b'] }), (e) => e.code === 'map_unreachable')
 })
+
+test('包计划的模型可见正文包含逐份规则和行业要求', async t => {
+  const { call } = boot(t)
+  const { tripId } = await call('study_trip_open', BRIEF)
+  await call('study_trip_lock_brief', { tripId })
+  for (const pkg of ['win', 'filing', 'departure', 'wrapup']) {
+    const plan = await call('study_trip_package_plan', { tripId, package: pkg })
+    for (const doc of plan.documents) {
+      for (const rule of doc.rules) assert.ok(plan.text.includes(rule))
+      if (doc.minChars) assert.match(doc.rules.join(' '), /待填写、待确认、待补充、待定/)
+      if (doc.key === 'safety-plan') assert.match(doc.rules.join(' '), /配比/)
+    }
+  }
+})
+test('连续失败的文件再次提交触发人工审批，其他文件不受影响', async t => {
+  const { call, hooks } = boot(t)
+  const { tripId } = await call('study_trip_open', BRIEF)
+  await call('study_trip_lock_brief', { tripId })
+  const args = { tripId, document: 'safety-plan', markdown: '正文' }
+  for (let i = 0; i < 2; i++) await assert.rejects(call('study_trip_submit_document', args))
+  const check = document => hooks[0].fn({ name: 'study_trip_submit_document', arguments: { ...args, document } }, async () => ({ kind: 'allow' }))
+  assert.equal((await check('safety-plan')).kind, 'ask')
+  assert.equal((await check('parent-letter')).kind, 'allow')
+})
+test('同一地图客户端复用相同地点查询，城市变化时重查，错误不缓存', async t => {
+  let fail = true
+  const { calls, fetchImpl } = fakeMap(async body => {
+    if (fail) throw Error('offline')
+    return { body: { places: [place(body.query)] } }
+  })
+  process.env.TEST_MAP_TOKEN = 'sample'
+  t.after(() => { delete process.env.TEST_MAP_TOKEN })
+  const { call } = boot(t, { mapBaseUrl: 'http://proxy.local', mapTokenEnv: 'TEST_MAP_TOKEN', fetchImpl })
+  const query = city => call('study_map_place', { query: '博物馆', city })
+  await assert.rejects(query('杭州'))
+  fail = false
+  assert.deepEqual(await query('杭州'), await query('杭州'))
+  await query('宁波')
+  assert.equal(calls.length, 3)
+})
