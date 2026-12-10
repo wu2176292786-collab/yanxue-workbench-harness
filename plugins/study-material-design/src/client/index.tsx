@@ -16,6 +16,7 @@ import { StudyTeamPage } from './collab/TeamPage.tsx'
 import { StudyOrgPage } from './collab/OrgPage.tsx'
 import { currentStudySession, rememberStudySession } from './session-focus.ts'
 import { PLATFORM_SIGNIN_LABEL, PLATFORM_SIGNOUT_LABEL, hitPlatformLogoutItem } from './platform-logout.ts'
+import { installStudyLinkInterception } from './study-link-intercept.ts'
 
 const NS = 'studyMaterialDesign'
 const TAB_ID = 'dsh-study-material-design/project-panel'
@@ -180,6 +181,11 @@ export function apply(ctx: Context): void {
     document.addEventListener('click', onClick, true)
     return () => { observer.disconnect(); document.removeEventListener('click', onClick, true) }
   }, 'study: platform logout takeover')
+
+  // 手册等插件产物的对话内链接修复：宿主把 /study* HTTP 路由当工作区文件，
+  // fileMention 预览面板必然「文件不存在」。捕获阶段拦截，改浏览器原生打开。
+  ctx.effect(() => installStudyLinkInterception(), 'study: file link interception')
+
   mountStudySidebar()
   ctx.effect(() => () => { disposeStudySidebar?.() }, 'study: sidebar lifetime')
   c.slots.inject('sidebar.panellist', () => c.slots.register({ name: 'sidebar.panellist', id: 'study-back', order: 0, label: () => '返回研学导航', locale: NS }, ProjectsIcon))
