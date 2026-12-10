@@ -29,6 +29,35 @@
 1. **知识对齐+手册质量门**——详见 `../主体/AGENT-V2.md` 待办段（五维度质量门 + 12模块vs十章分工 + 排版欠账）
 2. **知识文件迁入本仓库**——迁移后改 study-manual 的 KNOWLEDGE_DIR
 
+
+## 三视图切换器已删除（2026-12-09 用户决策）
+
+- 「对话协同/任务计划/工具与资源」切换器**整体删除**：对话即产品本体，单选项的切换器无意义
+- 连带删除：PlanPage/ToolsPage/PageTabs/TABS、工作台「更多工具」快捷入口（art.tsx/QuickActions.tsx 的 'more'）
+- 定价卡 CreditsPricingCard **没有删**，挪到设置页「积分与费用」区——它是平台真实定价的诚实展示，符合铁律
+- 改动在 plugins/study-material-design（shell.tsx/index.tsx/workspace/），测试 42/42、typecheck+build 过——**仅本地，未部署云端**
+- 界面原型在 Magic Patterns 同步改版：https://www.magicpatterns.com/os/sgxZoTMMbvEbjptJ82QukW
+
+
+## 额度熔断与质量门循环修复（2026-12-09，仅本地未部署）
+
+三个关联问题的修复（起因：用户积分充足却被「今日额度已用完」拦截 + 手册提交五轮循环烧穿日预算）：
+
+1. **双闸门拆分**：网关在积分预检（reserve）失败时原来也报 budget_exhausted，误导用户「等明天」。拆出新错误码 `credits_insufficient`（HTTP 402，与雷达解锁惯例一致），文案「积分余额不足，请充值」+ action=recharge；真·成本帽 budget_exhausted 文案改为明示「与积分余额无关」。改动：`deploy/gateway/hooks/yanxue_guard.py` + `services/gateway-front/src/errors.ts` + `services/spawner/src/gateway/client.ts`（三处文案必须同步，有注释要求）
+2. **日预算默认 ¥5→¥50**（`services/spawner/src/gateway/config.ts` YX_DAILY_BUDGET_CNY）：¥5 原是免费额度成本帽（50免费积分≈¥4.2成本），付费时代它变成纯粹失控熔断。密钥在实例重启轮换时自动用新值签发，无需批量更新脚本
+3. **质量门收敛**（`plugins/study-trip-workflow/src/trips.js`）：同一文档连续打回≥2次，错误文案强制 Agent 停止重试、逐条转告用户并给出四个选项，等用户定夺。计数存 trip.gateFailures，通过即清除
+4. **手册包装认知**（`plugins/study-manual/src/manual-schema.ts`）：ManualValidationError 现在携带结构纠偏警告——Agent 曾误以为存在「参数少剥一层」bug 主动双层包装，实际校验器本就能幂等解包 3 层，它的「 workaround」才是病根
+
+验证：trip-workflow 26/26、guard python 13/13、gateway-client 17/17、gateway-front 38/38、study-manual typecheck+build、spawner tsc 全绿。**部署需要**：实例镜像重建（两个插件）+ spawner 重启（config）+ 网关重启（hook+front）+ 滚动实例（触发密钥轮换）
+
+## 部署实录（2026-12-10）：取消网关日预算+三连修复上云
+
+- 镜像 `yx-harness:nobudget-20261209`；spawner/gateway-front 重建、litellm 重启（钩子是挂载卷，compose up 不触发重建，**必须单独 restart**）。
+- ⚠️ **compose 陷阱**：`deploy/cloud/docker-compose.yml` 的 spawner environment 硬编码 `YX_DAILY_BUDGET_CNY`，会盖掉代码默认值——已改 "0"（0=不封顶，client.ts 不下发 max_budget）。
+- study-trip-workflow **不在镜像里**：走 `platform_plugins` tgz 分发（`/etc/yx/agent-config/plugins/pp_*.tgz`），macOS 打包必须用 python3 tarfile（防 xattr）。本次已重打替换。
+- 滚动：stop→ensure（wuliang）+ admin `POST /admin/instances/<id>/reclaim`（prewarm 池）。验证：新密钥 max_budget=NULL ✅，旧密钥 0.695 作废。
+- 残留：git 未提交（本地改动含 tab 删除+三修复+compose）；http8899.log 1.9G+构建缓存 7.1G 清理提议用户未回复。
+
 ## 铁律
 
 - 诚实优先：失败如实报告，不伪造状态

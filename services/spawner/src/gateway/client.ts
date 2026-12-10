@@ -124,7 +124,8 @@ function parseDetails(body: unknown, code: string): GatewayErrorDetails {
 
 function friendly(code: string): string {
   const table: Record<string, string> = {
-    budget_exhausted: "今日额度已用完，明日 00:00 重置",
+    budget_exhausted: "今日成本保护额度已用完，明日 00:00 重置（这是平台成本控制措施，与积分余额无关）",
+    credits_insufficient: "积分余额不足，请充值后继续使用",
     invalid_api_key: "登录凭据已失效，请重新登录",
     model_not_allowed: "当前账号没有使用该模型的权限",
     rate_limited: "请求太频繁，请稍后再试",
@@ -176,14 +177,15 @@ export class GatewayAdminClient {
 
   async createUserKey(params: CreateKeyParams): Promise<IssuedKey> {
     const dailyBudgetCny = params.dailyBudgetCny ?? this.#config.dailyBudgetCny;
-    if (!Number.isFinite(dailyBudgetCny) || dailyBudgetCny <= 0) {
+    if (!Number.isFinite(dailyBudgetCny) || dailyBudgetCny < 0) {
       throw new GatewayError({
-        message: "每日预算必须是正数",
+        message: "每日预算必须是非负数（0 = 不封顶）",
         status: 0,
         code: "invalid_request",
       });
     }
-    const maxBudgetUsd = Number((dailyBudgetCny * this.#config.usdPerCny).toFixed(6));
+    // 0 = 不封顶：max_budget 不下发，LiteLLM 侧不再做任何日预算拦截
+    const maxBudgetUsd = dailyBudgetCny === 0 ? 0 : Number((dailyBudgetCny * this.#config.usdPerCny).toFixed(6));
     const alias = `${this.#config.aliasPrefix}${params.userId}`;
 
     const body = {
@@ -192,7 +194,7 @@ export class GatewayAdminClient {
       models: params.models && params.models.length > 0
         ? params.models
         : [...this.#config.textModels, ...this.#config.imageModels],
-      max_budget: maxBudgetUsd,
+      ...(maxBudgetUsd > 0 ? { max_budget: maxBudgetUsd } : {}),
       rpm_limit: params.rpmLimit ?? this.#config.rpmLimit,
       tpm_limit: params.tpmLimit ?? this.#config.tpmLimit,
       max_parallel_requests: params.maxConcurrent ?? this.#config.maxConcurrent,

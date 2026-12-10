@@ -368,7 +368,7 @@ services:
       YX_RPM_LIMIT: "60"
       YX_TPM_LIMIT: "2000000"
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
-      YX_DAILY_BUDGET_CNY: "5"
+      YX_DAILY_BUDGET_CNY: "0"
       YX_INSTANCE_DOMAIN: i.anxinban.art
       YX_INSTANCE_PUBLIC_PORT: "9500"
       YX_SESSION_COOKIE_DOMAIN: anxinban.art

@@ -18,7 +18,7 @@ export interface GatewayConfig {
   baseUrl: string;
   /** Admin key. Host-only (contract §1); never injected into instances. */
   masterKey: string;
-  /** TBD-1: ¥5 per natural day for text + images combined. */
+  /** 0 = 不封顶（2026-12-09 起，用户拍板取消日预算）。>0 时按 CNY/自然日封顶；积分预检是真实超支闸门。 */
   dailyBudgetCny: number;
   /** D8: USD per CNY, operator-confirmed fixed value (e.g. 0.139). */
   usdPerCny: number;
@@ -89,7 +89,18 @@ export function loadGatewayConfig(env: GatewayEnv = process.env): GatewayConfig 
     throw new GatewayConfigError("LITELLM_MASTER_KEY 仍是占位符 replace-me，拒绝启动");
   }
 
-  const dailyBudgetCny = positiveNumber(env, "YX_DAILY_BUDGET_CNY", 5);
+  // 0 = 不封顶（2026-12-09 用户拍板取消日预算）：积分预检（reserve）已是真正的超支闸门，
+  // LiteLLM 静态帽只是防跑飞兜底；跑飞上游已被质量门收敛机制治理。
+  const dailyBudgetRaw = env.YX_DAILY_BUDGET_CNY?.trim();
+  const dailyBudgetCny = dailyBudgetRaw === undefined || dailyBudgetRaw === ""
+    ? 0
+    : (() => {
+        const value = Number(dailyBudgetRaw);
+        if (!Number.isFinite(value) || value < 0) {
+          throw new GatewayConfigError(`YX_DAILY_BUDGET_CNY 必须是非负数（0 = 不封顶），当前为 ${dailyBudgetRaw}`);
+        }
+        return value;
+      })();
   const usdPerCny = positiveNumber(env, "YX_USD_PER_CNY");
   if (usdPerCny > 1) {
     throw new GatewayConfigError(
