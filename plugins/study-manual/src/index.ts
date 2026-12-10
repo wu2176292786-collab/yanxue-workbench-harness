@@ -12,11 +12,15 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ManualValidationError, validateManual, type Manual } from './manual-schema.ts'
+import { SimpleDocValidationError, validateSimpleDoc } from './simple-doc-schema.ts'
 import { buildOfficeSpec } from './render-spec.ts'
+import { buildSimpleOfficeSpec } from './simple-doc-render.ts'
 import { OfficeRuntime, OfficeRuntimeError, readJsonFile, sanitizeFileName, type PdfFontReport } from './office-runtime.ts'
 
 export const name = 'dsh-study-manual'
 export const inject = ['tools', 'webServer', 'skills']
+
+export const SIMPLE_TOOL_NAME = 'study_generate_document'
 
 export interface Config {
   /** Python 解释器绝对路径；缺省读 DSH_OFFICE_PYTHON，再探测 PATH 中的 python3。 */
@@ -127,13 +131,47 @@ export function apply(ctx: Context, config: Config = {}): void {
   const generate = async (input: unknown, filename?: string): Promise<ManualRecord> => {
     const { manual, stats, warnings: validationWarnings } = validateManual(input, filename)
     const title = manual.meta.title
-    const id = `${stamp()}-${slugify(filename ?? title)}`
-    const workDir = join(outputDir, id)
-    const docxName = sanitizeFileName(filename ?? title, '.docx')
+    return generateFromSpec({
+      spec: buildOfficeSpec(manual, { eastAsiaFont: config.fontFamily }) as unknown as Record<string, unknown>,
+      title, filename,
+      extraWarnings: validationWarnings,
+      recordExtras: {
+        chapters: stats.chapters, wordCount: stats.wordCount, tableCount: stats.tableCount,
+        dayCount: stats.dayCount, taskCount: stats.taskCount,
+      },
+    })
+  }
 
-    const spec = buildOfficeSpec(manual, { eastAsiaFont: config.fontFamily }) as unknown as Record<string, unknown>
+  /** 通用公文文档（通知/预案等）：结构与手册无关，扁平 sections。 */
+  const generateSimple = async (input: unknown, filename?: string): Promise<ManualRecord> => {
+    const { doc, warnings: validationWarnings } = validateSimpleDoc(input)
+    const title = doc.meta.title
+    const tableCount = doc.sections.reduce((sum, s) => sum + (s.tables?.length ?? 0), 0) + (doc.attachment?.tables?.length ?? 0)
+    const wordCount = doc.sections.reduce((sum, s) => sum + (s.paragraphs ?? []).join('').length + (s.lists ?? []).flatMap(l => l.items).join('').length, 0)
+    return generateFromSpec({
+      spec: buildSimpleOfficeSpec(doc, { eastAsiaFont: config.fontFamily }) as unknown as Record<string, unknown>,
+      title, filename,
+      extraWarnings: validationWarnings,
+      recordExtras: {
+        chapters: [`${doc.sections.length} 章${doc.attachment ? '（附回执）' : ''}`],
+        wordCount, tableCount, dayCount: 0, taskCount: 0,
+      },
+    })
+  }
+
+  const generateFromSpec = async (input: {
+    spec: Record<string, unknown>; title: string; filename?: string
+    extraWarnings: string[]
+    recordExtras: { chapters: string[]; wordCount: number; tableCount: number; dayCount: number; taskCount: number }
+  }): Promise<ManualRecord> => {
+    const { title } = input
+    const validationWarnings = input.extraWarnings
+    const id = `${stamp()}-${slugify(input.filename ?? title)}`
+    const workDir = join(outputDir, id)
+    const docxName = sanitizeFileName(input.filename ?? title, '.docx')
+    const spec = input.spec
     const created = await runtime.createDocument({ projectRoot: workDir, outputName: docxName, spec })
-    writeFileSync(join(workDir, 'manual.json'), JSON.stringify(manual, null, 2))
+    writeFileSync(join(workDir, 'manual.office-spec-source.json'), JSON.stringify(spec, null, 2))
 
     const converted = await runtime.convertToPdf({ projectRoot: workDir, docxName: created.relativePath })
     const warnings: string[] = [...validationWarnings]
@@ -174,8 +212,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       docxUrl: `/study-manual/files/${encodeURIComponent(id)}/${encodeURIComponent(created.relativePath)}`,
       pdfUrl: pdfRelative ? `/study-manual/files/${encodeURIComponent(id)}/${encodeURIComponent(pdfRelative)}` : null,
       pageCount,
-      chapters: stats.chapters, wordCount: stats.wordCount, tableCount: stats.tableCount,
-      dayCount: stats.dayCount, taskCount: stats.taskCount, warnings,
+      chapters: input.recordExtras.chapters, wordCount: input.recordExtras.wordCount, tableCount: input.recordExtras.tableCount,
+      dayCount: input.recordExtras.dayCount, taskCount: input.recordExtras.taskCount, warnings,
       pdfUsable, pdfBlockedReason,
     }
     writeFileSync(join(workDir, 'result.json'), JSON.stringify(record, null, 2))
@@ -201,6 +239,32 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     async execute(args: { manual: unknown; filename?: string }) {
       const record = await generate(args.manual, args.filename)
+      return record as any
+    },
+  }))
+
+  // ---- 通用公文文档工具（2026-12-10 排版改版） --------------------------------------
+  // 行前通知/安全预案/告家长书/报价单等单件文件：扁平章节结构，公文版式
+  // （黑体标题、仿宋正文四号字、首行缩进、落款右对齐、可附裁剪回执页），
+  // 不再有手册的封面/目录/十章骨架。
+
+  ctx.tools.register(defineTool({
+    name: SIMPLE_TOOL_NAME,
+    description: '把一份单件公文类文件（行前通知/告家长书、安全应急预案、课程方案、报价单、分工安排等）生成真正的 DOCX 和 PDF（A4 公文版式：黑体标题居中、正文首行缩进、落款右对齐、可附裁剪线回执页），返回可预览/下载的链接。只用于单件文件——研学手册（学生用的学习手册，有封面目录任务卡）必须用 study_generate_manual。结构：顶层直接是 {"meta":{"title":"…"},"sections":[{"heading":"…","paragraphs":["…"],"lists":[…],"tables":[…]}]}，章节标题不要带编号（排版自动加「一、二、三」）；表格可以缺省列宽（自动均分）；需要回执时放 attachment（自动另起一页附裁剪线）；落款放 signoff（右对齐）。不要包外层 document/doc 键。',
+    parameters: {
+      document: { type: 'json', required: true, description: '完整文档 JSON。顶层直接就是 meta、sections、可选 signoff 与 attachment：{"meta":{"title":"…","subtitle":"…","organization":"…","date":"…"},"sections":[{"heading":"活动安排","paragraphs":["正文段……"],"lists":[{"ordered":true,"items":["…"]}],"tables":[{"rows":[["表头","…"],["…","…"]],"header":true}]}],"signoff":["××学校","2027 年 5 月 8 日"],"attachment":{"title":"行前通知回执","signatureLines":["学生姓名：＿＿＿　班级：＿＿＿"]}}' },
+      filename: { type: 'string', description: '文件名（不含扩展名），例如「青铜文明一日研学-行前通知」；缺省用 meta.title。' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{
+        type: 'text',
+        text: renderToolText(value),
+      }],
+      presentationMeta: (_args, value) => value,
+    },
+    async execute(args: { document: unknown; filename?: string }) {
+      const record = await generateSimple(args.document, args.filename)
       return record as any
     },
   }))
@@ -305,11 +369,11 @@ export function apply(ctx: Context, config: Config = {}): void {
         }
         json(res, 404, { error: 'not_found', message: '没有这个操作' })
       } catch (error) {
-        const status = error instanceof ManualValidationError ? 400 : error instanceof OfficeRuntimeError ? 500 : 500
+        const status = error instanceof ManualValidationError || error instanceof SimpleDocValidationError ? 400 : error instanceof OfficeRuntimeError ? 500 : 500
         json(res, status, {
           error: (error as any)?.code ?? 'internal',
           message: (error as Error).message,
-          ...(error instanceof ManualValidationError ? { issues: error.issues } : {}),
+          ...(error instanceof ManualValidationError || error instanceof SimpleDocValidationError ? { issues: error.issues } : {}),
         })
       }
     },

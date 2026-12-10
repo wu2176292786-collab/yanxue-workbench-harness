@@ -477,6 +477,46 @@ def set_cell_shading(cell: Any, fill: str, docx: Any) -> None:
     cell._tc.get_or_add_tcPr().append(shading)
 
 
+def apply_table_borders(table: Any, docx: Any, color: str = "808080", size_eighths: int = 4) -> None:
+    """公文式细灰边框：所有框线统一为浅色细线，替代 Table Grid 的粗黑感。
+
+    size_eighths 单位是 1/8 磅——4 即 0.5pt。
+    """
+    tbl_pr = table._tbl.tblPr
+    existing = tbl_pr.find(docx.oxml.ns.qn("w:tblBorders"))
+    if existing is not None:
+        tbl_pr.remove(existing)
+    borders = docx.oxml.OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        element = docx.oxml.OxmlElement(f"w:{edge}")
+        element.set(docx.oxml.ns.qn("w:val"), "single")
+        element.set(docx.oxml.ns.qn("w:sz"), str(size_eighths))
+        element.set(docx.oxml.ns.qn("w:color"), color)
+        borders.append(element)
+    tbl_pr.append(borders)
+
+
+def set_table_cell_margins(table: Any, docx: Any, *, left_cm: float = 0.15, right_cm: float = 0.15) -> None:
+    """单元格左右留白：默认文字贴着边框，公文表格都有内边距。"""
+    def dxa(cm: float) -> str:
+        return str(int(cm * 567))  # 1cm ≈ 567 twips
+    tbl_pr = table._tbl.tblPr
+    margins = docx.oxml.OxmlElement("w:tblCellMar")
+    for side, value in (("left", dxa(left_cm)), ("right", dxa(right_cm))):
+        element = docx.oxml.OxmlElement(f"w:{side}")
+        element.set(docx.oxml.ns.qn("w:w"), value)
+        element.set(docx.oxml.ns.qn("w:type"), "dxa")
+        margins.append(element)
+    tbl_pr.append(margins)
+
+
+def prevent_row_split(row: Any, docx: Any) -> None:
+    """行内禁止跨页断开：一条日程/一行联系人不被撕到两页。"""
+    tr_pr = row._tr.get_or_add_trPr()
+    cant_split = docx.oxml.OxmlElement("w:cantSplit")
+    tr_pr.append(cant_split)
+
+
 def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str = "blocks") -> dict[str, int]:
     if not isinstance(blocks, list) or not blocks:
         raise SkillError("invalid_blocks", f"{label} must be a non-empty array.")
@@ -503,10 +543,28 @@ def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str 
             paragraph = document.add_heading(non_empty_text(block.get("text"), label=f"{block_label}.text"), level=level)
             apply_alignment(paragraph, alignment(block.get("alignment"), label=f"{block_label}.alignment"), docx)
         elif kind == "paragraph":
-            reject_unknown(block, {"type", "text", "runs", "alignment"}, label=block_label)
+            reject_unknown(block, {"type", "text", "runs", "alignment", "indent_chars", "space_before_pt", "space_after_pt", "line_spacing_pt"}, label=block_label)
             paragraph = document.add_paragraph()
             add_text(paragraph, block, label=block_label, docx=docx)
             apply_alignment(paragraph, alignment(block.get("alignment"), label=f"{block_label}.alignment"), docx)
+            # study-manual patch: 中文公文正文首行缩进 2 字符（按字符数而不是固定厘米，
+            # 字号变化时缩进跟着变）。只加在显式声明的正文段落上，
+            # 标题/清单/表格单元格不走这条路。
+            indent_chars = block.get("indent_chars")
+            if indent_chars is not None:
+                chars = finite_number(indent_chars, label=f"{block_label}.indent_chars", minimum=0, maximum=8)
+                if chars > 0:
+                    indent = paragraph._p.get_or_add_pPr()
+                    ind = indent.find(docx.oxml.ns.qn("w:ind"))
+                    if ind is None:
+                        ind = docx.oxml.OxmlElement("w:ind")
+                        indent.append(ind)
+                    ind.set(docx.oxml.ns.qn("w:firstLineChars"), str(int(chars * 100)))
+            for key, attr in (("space_before_pt", "space_before"), ("space_after_pt", "space_after")):
+                if key in block:
+                    setattr(paragraph.paragraph_format, attr, docx.shared.Pt(finite_number(block[key], label=f"{block_label}.{key}", minimum=0, maximum=80)))
+            if "line_spacing_pt" in block:
+                paragraph.paragraph_format.line_spacing = docx.shared.Pt(finite_number(block["line_spacing_pt"], label=f"{block_label}.line_spacing_pt", minimum=8, maximum=96))
         elif kind == "list":
             reject_unknown(block, {"type", "ordered", "items"}, label=block_label)
             ordered = block.get("ordered", False)
@@ -548,7 +606,7 @@ def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str 
                 paragraph = document.add_paragraph(style=style)
                 add_text(paragraph, text_spec, label=item_label, docx=docx)
         elif kind == "table":
-            reject_unknown(block, {"type", "rows", "header", "column_widths_cm"}, label=block_label)
+            reject_unknown(block, {"type", "rows", "header", "column_widths_cm", "header_fill", "font_size_pt"}, label=block_label)
             rows = block.get("rows")
             if not isinstance(rows, list) or not rows or not all(isinstance(row, list) and row for row in rows):
                 raise SkillError("invalid_table", f"{block_label}.rows must be a non-empty array of non-empty rows.")
@@ -563,6 +621,18 @@ def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str 
             header = block.get("header", False)
             if not isinstance(header, bool):
                 raise SkillError("invalid_table", f"{block_label}.header must be boolean.")
+            # study-manual patch（公文式表格）：Table Grid 的全黑 0.5pt 边框过重，
+            # 表头蓝灰底纹有「AI 蓝」味。统一改成浅灰细线 + 中性灰表头，
+            # 并把表格字号收到五号（11pt）让表格密排。
+            header_fill = block.get("header_fill", "F2F2F2")
+            header_fill = non_empty_text(header_fill, label=f"{block_label}.header_fill", maximum=6)
+            table_font_pt = block.get("font_size_pt")
+            if table_font_pt is not None:
+                table_font_pt = finite_number(table_font_pt, label=f"{block_label}.font_size_pt", minimum=6, maximum=20)
+            apply_table_borders(table, docx)
+            set_table_cell_margins(table, docx, left_cm=0.15, right_cm=0.15)
+            for row in table.rows:
+                prevent_row_split(row, docx)
             for row_index, row in enumerate(rows):
                 for column_index, value in enumerate(row):
                     if value is None:
@@ -576,8 +646,14 @@ def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str 
                         )
                     cell = table.cell(row_index, column_index)
                     cell.text = text
+                    for cell_paragraph in cell.paragraphs:
+                        if table_font_pt is not None:
+                            for run in cell_paragraph.runs:
+                                run.font.size = docx.shared.Pt(table_font_pt)
+                        # 单元格内不缩进、段后无间距：表格行高靠行距撑着。
+                        cell_paragraph.paragraph_format.space_after = docx.shared.Pt(1)
                     if header and row_index == 0:
-                        set_cell_shading(cell, "E9EEF5", docx)
+                        set_cell_shading(cell, header_fill, docx)
                         for run in cell.paragraphs[0].runs:
                             run.bold = True
             widths = block.get("column_widths_cm")

@@ -7,8 +7,13 @@ export function visibleAssistantText(text, streaming) {
   const clean = value => value
     .replace(/[（(][ \t]*`?\bexpectedRevision[ \t]*=[ \t]*\d+`?[ \t]*[）)]/g, '')
     .replace(/`?\bexpectedRevision[ \t]*=[ \t]*\d+\b`?/g, '')
+    // E4b（2026-12-10 第四轮实证）：模型改用中文动词式解说内部版本控制
+    // 「expectedRevision 填 6。」逃逸了赋值式过滤。
+    .replace(/`?\bexpectedRevision`?[ \t]*(?:填|填写|填为|设为|设置为|置为|更新为|改成|改为)[ \t]*\d+\b`?[。]?/g, '')
     .replace(/行程与预算分两次写入[（(]避免整批被拒[）)][。]?/g, '')
-    .replace(/^[ \t]*正在准备调用[。…\.]*[ \t]*(?:\r?\n|$)/gm, '')
+    // 「正在准备调用」只有独立成句（行首或换行/句号开始）才是内部状态泄漏；
+    // 「正在准备调用车辆」这类正常宾语不碰。
+    .replace(/(^|[\r\n。])[ \t]*正在准备调用[。…\.]*[ \t]*(?:\r?\n|$)/gm, '$1')
   const marker = ']<]minimax[>'
   // Both spellings occur around XML tags (the extra '[' is a token delimiter).
   const opens = /\]<\]minimax\[>\[?<invoke(?=\s|>)/g

@@ -38,6 +38,19 @@ description: 研学团单工作流：围绕「一个团」把方案、预案、�
 7. **手册和物料**：手册用 `study_generate_manual` 生成后，必须用 `study_register_asset` 登记返回的 PDF `fileUrl`，没有 PDF 时登记 DOCX `fileUrl`，并传 `projectId` 与 `materialId` 或 `materialRowId`。`study_trip_record_external` 只能记录团单外部链接，不能替代素材中心归档。
 8. 每完成一步，调用 `study_trip_status` 看下一步。
 
+## 文件的 PDF 和 Word 版（排版）
+
+团单文件写完、检查通过后，如果用户要 PDF 或 Word，用 `study_generate_document` 排版——它生成公文版式的真 DOCX 和 PDF（黑体标题、首行缩进、可附回执页）。**研学手册例外**：手册是学生用的学习手册，永远用 `study_generate_manual`，不要用排版工具，也不要反过来——行前通知、安全预案、告家长书这些单件文件**禁止**用手册工具生成。
+
+排版时的规矩：
+
+- 把已经通过检查的内容**重组成排版工具的 JSON 结构**：`sections` 逐章对应原文件的章节，`paragraphs/lists/tables` 按需选用，内容照抄不改写。
+- 章节标题**不要带编号**（「一、二、三」由排版自动加）。
+- meta 里填上学校名和日期；通知类文件把落款单位与日期放 `signoff`。
+- 告家长书、行前通知附回执时，用 `attachment`——它会另起一页并自动加裁剪线。
+- 费用、电话、人名等「待确认/待填写」项照实保留，排版不改变这个事实。
+- 排版成功后把 PDF 链接（没有 PDF 时给 DOCX 链接）连同在线预览链接一起给用户，并按第 7 条用 `study_register_asset` 登记进素材中心。
+
 ## 排行程和查地点
 
 同一步中，相同地点、城市和查询条件的成功结果直接复用。不同的地点或周边类别分别查询。

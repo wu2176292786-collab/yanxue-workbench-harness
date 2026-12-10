@@ -38,6 +38,14 @@ test('只移除行内版本赋值，保留字段说明', () => {
   assert.equal(visibleAssistantText('已保存（`expectedRevision = 1`），请核对。', false), '已保存，请核对。')
   assert.equal(visibleAssistantText('expectedRevision 字段', true), 'expectedRevision 字段')
 })
+test('移除动词式版本控制解说，保留正常的修订讨论', () => {
+  assert.equal(visibleAssistantText('已保存。下次修改时 expectedRevision 填 6。请继续。', false), '已保存。下次修改时 请继续。')
+  assert.equal(visibleAssistantText('提交时把 expectedRevision 设为 2 即可。', false), '提交时把  即可。')
+  assert.equal(visibleAssistantText('`expectedRevision` 更新为 4。', false), '')
+  assert.equal(visibleAssistantText('好了。expectedRevision 填 3。文件已经保存。', false), '好了。文件已经保存。')
+  assert.equal(visibleAssistantText('文档的修订版本已经更新过了。', false), '文档的修订版本已经更新过了。')
+  assert.equal(visibleAssistantText('这个字段表示文档的修订次数。', false), '这个字段表示文档的修订次数。')
+})
 test('移除写入机制解说，保留用户操作建议', () => {
   assert.equal(visibleAssistantText('已收到。行程与预算分两次写入（避免整批被拒）。请核对。', false), '已收到。请核对。')
   assert.equal(visibleAssistantText('材料分组送审可以避免整批被拒。', false), '材料分组送审可以避免整批被拒。')

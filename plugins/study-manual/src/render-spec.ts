@@ -11,22 +11,30 @@ import type { DayPlan, Manual, TaskCard } from './manual-schema.ts'
 export type Block =
   | { type: 'title'; text: string; alignment?: 'left' | 'center' | 'right' }
   | { type: 'heading'; level: number; text: string; alignment?: 'left' | 'center' }
-  | { type: 'paragraph'; text: string; alignment?: 'left' | 'center' | 'right' | 'justify' }
-  | { type: 'paragraph'; runs: { text: string; bold?: boolean; italic?: boolean; font_size_pt?: number; color?: string }[]; alignment?: 'left' | 'center' }
+  | { type: 'paragraph'; text: string; alignment?: 'left' | 'center' | 'right' | 'justify'; indent_chars?: number; line_spacing_pt?: number; space_before_pt?: number; space_after_pt?: number }
+  | { type: 'paragraph'; runs: { text: string; bold?: boolean; italic?: boolean; font_size_pt?: number; color?: string }[]; alignment?: 'left' | 'center'; indent_chars?: number; space_before_pt?: number; space_after_pt?: number }
   | { type: 'list'; ordered?: boolean; items: string[] }
-  | { type: 'table'; rows: (string | number | null)[][]; header?: boolean; column_widths_cm?: number[] }
+  | { type: 'table'; rows: (string | number | null)[][]; header?: boolean; column_widths_cm?: number[]; font_size_pt?: number }
   | { type: 'image'; path: string; width_cm?: number; caption?: string }
   | { type: 'page_break' }
 
 export interface OfficeSpec {
   properties: Record<string, string>
-  defaults: { font: string; east_asia_font: string; font_size_pt: number; heading_color: string; heading_east_asia_font?: string }
+  defaults: {
+    font: string; east_asia_font: string; font_size_pt: number; heading_color: string; heading_east_asia_font?: string
+    line_spacing_pt?: number; space_after_pt?: number
+  }
   page: { orientation: 'portrait'; margins_cm: { top: number; right: number; bottom: number; left: number } }
   page_numbers: boolean
+  header_text?: string
   blocks: Block[]
 }
 
-export const FONT = { latin: 'Times New Roman', eastAsia: '宋体', headingEastAsia: '黑体', headingColor: '1F3A2E' }
+// 公文式排版（2026-12-10 排版改版）：标题纯黑不靠颜色分层、正文宋体小四、
+// 固定 26pt 行距而非西式 1.5 倍行距、首行缩进 2 字符。
+export const FONT = { latin: 'Times New Roman', eastAsia: '宋体', headingEastAsia: '黑体', headingColor: '000000' }
+/** A4 可用正文宽度 = 21 - 左 2.8 - 右 2.4 = 15.8cm，所有表格列宽之和以此为准。 */
+export const CONTENT_WIDTH_CM = 15.8
 
 const CHAPTER_TITLES: Record<string, string> = {
   cover: '封面',
@@ -60,10 +68,10 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
   }
   if (cover?.slogan) {
     blocks.push({ type: 'paragraph', text: ' ' })
-    blocks.push({ type: 'paragraph', runs: [{ text: cover.slogan, italic: true, font_size_pt: 12, color: '5B6B5F' }], alignment: 'center' })
+    blocks.push({ type: 'paragraph', runs: [{ text: cover.slogan, italic: true, font_size_pt: 12, color: '666666' }], alignment: 'center' })
   }
   blocks.push({ type: 'paragraph', text: ' ' })
-  blocks.push(centered('研学实践 · 学习手册', 11))
+  blocks.push({ type: 'paragraph', runs: [{ text: '研学实践 · 学习手册', font_size_pt: 10.5, color: '8C8C8C' }], alignment: 'center' })
   blocks.push({ type: 'page_break' })
 
   // ---- 目录 -------------------------------------------------------------------------
@@ -92,11 +100,11 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
     blocks.push({ type: 'heading', level: 1, text: CHAPTER_TITLES.intro })
     if (manual.intro.background) {
       section(blocks, '（一）背景与意义')
-      blocks.push({ type: 'paragraph', text: manual.intro.background })
+      blocks.push(body(manual.intro.background))
     }
     if (manual.intro.significance) {
       section(blocks, '（二）课程价值')
-      blocks.push({ type: 'paragraph', text: manual.intro.significance })
+      blocks.push(body(manual.intro.significance))
     }
     const objectives = manual.intro.objectives
     if (objectives && (objectives.knowledge?.length || objectives.process?.length || objectives.attitude?.length)) {
@@ -107,7 +115,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
         ['过程与方法', bulletText(objectives.process)],
         ['情感态度与价值观', bulletText(objectives.attitude)],
       ]
-      blocks.push({ type: 'table', header: true, rows, column_widths_cm: [3.6, 13.0] })
+      blocks.push({ type: 'table', header: true, rows, font_size_pt: 11, column_widths_cm: [3.2, 12.6] })
     }
     if (manual.intro.overview?.length) {
       section(blocks, '（四）内容概览')
@@ -116,7 +124,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
     if (manual.intro.policyBasis) {
       blocks.push({ type: 'paragraph', runs: [
         { text: '政策依据：', bold: true }, { text: manual.intro.policyBasis, italic: true },
-      ] })
+      ], indent_chars: 2 })
     }
   }
 
@@ -151,7 +159,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
         ])
       }
     }
-    blocks.push({ type: 'table', header: true, rows, column_widths_cm: [2.2, 2.2, 5.6, 3.1, 1.7, 2.0] })
+    blocks.push({ type: 'table', header: true, rows, font_size_pt: 11, column_widths_cm: [2.7, 2.1, 4.9, 2.6, 2.0, 1.5] })
   }
 
   // ---- 四、每日课程详解 --------------------------------------------------------------
@@ -187,7 +195,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
     }
     if (manual.safety.emergency?.contacts?.length) {
       section(blocks, '（四）紧急联系')
-      blocks.push({ type: 'table', header: true, column_widths_cm: [4.2, 4.0, 8.4],
+      blocks.push({ type: 'table', header: true, font_size_pt: 11, column_widths_cm: [4.0, 4.0, 7.8],
         rows: [['角色', '姓名', '联系电话'], ...manual.safety.emergency.contacts.map(contact => [contact.role, contact.name ?? '', contact.phone ?? ''])] })
     }
     if (manual.safety.emergency?.procedure?.length) {
@@ -216,16 +224,20 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
     if (evaluation.selfCheck?.length) {
       section(blocks, '（一）自我评价')
       const levels = evaluation.selfCheck.find(item => item.levels?.length)?.levels ?? ['优秀', '良好', '待提升']
-      const rows: (string | null)[][] = [['评价项', ...levels.slice(0, 4)]]
-      for (const item of evaluation.selfCheck) rows.push([item.item, ...levels.slice(0, 4).map(() => '□')])
-      blocks.push({ type: 'table', header: true, rows, column_widths_cm: [9.6, 2.3, 2.3, 2.4] })
+      const shortLevels = levels.slice(0, 4).map(level => level.split(/[：:]/, 1)[0])
+      if (levels.slice(0, 4).some((level, i) => level !== shortLevels[i])) {
+        blocks.push({ type: 'paragraph', runs: [{ text: '评价标准：', bold: true }, { text: levels.slice(0, 4).join('；') }], indent_chars: 2 })
+      }
+      const rows: (string | null)[][] = [['评价项', ...shortLevels]]
+      for (const item of evaluation.selfCheck) rows.push([item.item, ...shortLevels.map(() => '□')])
+      blocks.push({ type: 'table', header: true, rows, font_size_pt: 11, column_widths_cm: [9.2, 2.2, 2.2, 2.2] })
     }
     if (evaluation.reflection?.questions?.length) {
       section(blocks, '（二）研学感悟（学生工作页）')
       const lines = Math.max(1, Math.min(10, evaluation.reflection.linesPerQuestion ?? 4))
       for (const [index, question] of evaluation.reflection.questions.entries()) {
         blocks.push({ type: 'paragraph', runs: [{ text: `${index + 1}. ${question}`, bold: true }] })
-        for (let line = 0; line < lines; line += 1) blocks.push({ type: 'paragraph', text: '_'.repeat(72) })
+        for (let line = 0; line < lines; line += 1) blocks.push({ type: 'paragraph', text: '_'.repeat(46), line_spacing_pt: 28 })
       }
     }
     if (evaluation.groupReport) {
@@ -233,7 +245,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
       const questions = evaluation.groupReport.questions ?? ['课题名称：', '小组成员与分工：', '探究过程与主要发现：', '结论与建议：']
       for (const question of questions) {
         blocks.push({ type: 'paragraph', runs: [{ text: question, bold: true }] })
-        blocks.push({ type: 'paragraph', text: '_'.repeat(72) })
+        blocks.push({ type: 'paragraph', text: '_'.repeat(46), line_spacing_pt: 28 })
       }
     }
     if (evaluation.summary) labeled(blocks, '综合评价说明', evaluation.summary)
@@ -261,15 +273,26 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
       ...(manual.meta.theme ? { subject: manual.meta.theme } : {}),
       keywords: '研学手册,研学实践,课程手册',
     },
-    defaults: { font: FONT.latin, east_asia_font: options.eastAsiaFont?.trim() || FONT.eastAsia, font_size_pt: 12, heading_color: FONT.headingColor, heading_east_asia_font: FONT.headingEastAsia },
-    page: { orientation: 'portrait', margins_cm: { top: 2.2, right: 2.0, bottom: 2.2, left: 2.2 } },
+    defaults: {
+      font: FONT.latin, east_asia_font: options.eastAsiaFont?.trim() || FONT.eastAsia,
+      font_size_pt: 12, heading_color: FONT.headingColor, heading_east_asia_font: FONT.headingEastAsia,
+      line_spacing_pt: 26, space_after_pt: 2,
+    },
+    // 公文页边距：左侧留装订位。
+    page: { orientation: 'portrait', margins_cm: { top: 2.5, right: 2.4, bottom: 2.5, left: 2.8 } },
     page_numbers: true,
+    header_text: `${manual.meta.title}${manual.meta.organization ? `　${manual.meta.organization}` : ''}`,
     blocks,
   }
 }
 
 function page(blocks: Block[]): void {
   blocks.push({ type: 'page_break' })
+}
+
+/** 公文正文段落：两端对齐继承 Normal，首行缩进 2 字符。 */
+function body(text: string): Block {
+  return { type: 'paragraph', text, indent_chars: 2 }
 }
 
 function centered(text: string, size: number, italic = false): Block {
@@ -281,7 +304,7 @@ function section(blocks: Block[], title: string): void {
 }
 
 function labeled(blocks: Block[], label: string, text: string): void {
-  blocks.push({ type: 'paragraph', runs: [{ text: `${label}：`, bold: true }, { text }] })
+  blocks.push({ type: 'paragraph', runs: [{ text: `${label}：`, bold: true }, { text }], indent_chars: 2 })
 }
 
 function labeledList(blocks: Block[], label: string, items: string[]): void {
@@ -307,7 +330,7 @@ function dailyChapter(blocks: Block[], day: DayPlan, tasks: TaskCard[]): void {
   if (day.segments?.length) {
     const rows: (string | null)[][] = [['时间', '环节', '课程内容', '地点', '负责人']]
     for (const segment of day.segments) rows.push([segment.time, segment.title ?? '', segment.content, segment.place ?? '', segment.lead ?? ''])
-    blocks.push({ type: 'table', header: true, rows, column_widths_cm: [2.4, 3.0, 7.0, 2.8, 1.6] })
+    blocks.push({ type: 'table', header: true, rows, font_size_pt: 11, column_widths_cm: [2.2, 2.9, 5.4, 2.6, 2.7] })
   }
   if (day.taskIds?.length) {
     const titles = day.taskIds.map(id => {
@@ -319,13 +342,13 @@ function dailyChapter(blocks: Block[], day: DayPlan, tasks: TaskCard[]): void {
   const evening = day.evening
   if (evening && (evening.content || evening.questions?.length)) {
     blocks.push({ type: 'heading', level: 3, text: evening.title ?? '晚间：研学手册指导' })
-    if (evening.content) blocks.push({ type: 'paragraph', text: evening.content })
+    if (evening.content) blocks.push(body(evening.content))
     if (evening.minutes) blocks.push({ type: 'paragraph', runs: [{ text: '建议时长：', bold: true }, { text: `${evening.minutes} 分钟` }] })
     if (evening.questions?.length) blocks.push({ type: 'list', ordered: true, items: evening.questions })
   } else if (day.segments?.length) {
     // 行业标配：每晚都有辅导员指导完成手册的环节，内容模型没写时也要保留。
     blocks.push({ type: 'heading', level: 3, text: '晚间：研学手册指导' })
-    blocks.push({ type: 'paragraph', text: '辅导员组织小组复盘当天观察记录，指导完成手册对应页面，答疑解惑。建议 40 分钟。' })
+    blocks.push(body('辅导员组织小组复盘当天观察记录，指导完成手册对应页面，答疑解惑。建议 40 分钟。'))
   }
 }
 
@@ -340,7 +363,7 @@ function taskChapter(blocks: Block[], task: TaskCard): void {
   if (task.deliverable) labeled(blocks, '成果要求', task.deliverable)
   if (task.rubric?.length) {
     blocks.push({ type: 'paragraph', runs: [{ text: '评价量表：', bold: true }] })
-    blocks.push({ type: 'table', header: true, column_widths_cm: [3.2, 13.4], rows: [['等级', '标准'], ...task.rubric.map(row => [row.level, row.criteria])] })
+    blocks.push({ type: 'table', header: true, font_size_pt: 11, column_widths_cm: [2.6, 13.2], rows: [['等级', '标准'], ...task.rubric.map(row => [row.level, row.criteria])] })
   }
   if (task.note) labeled(blocks, '安全与提示', task.note)
   blocks.push({ type: 'paragraph', text: ' ' })
