@@ -180,7 +180,20 @@ export function createTripStore(dataDir) {
     const doc = requireDoc(trip, key)
     if (doc.external) throw new TripError('external_document', `「${doc.title}」不在这里写。${doc.brief}`)
     const result = checkDocument(doc, effectiveBrief(trip.brief), markdown)
-    if (!result.ok) throw new TripError('quality_gate', `「${doc.title}」没通过检查，未保存。需要修改：\n- ${result.issues.join('\n- ')}`, { issues: result.issues })
+    if (!result.ok) {
+      // 收敛机制（2026-12-09）：连续打回会烧掉大量 token（云上实测五轮烧穿日预算）。
+      // 第 2 次失败起，错误文案强制 Agent 停下来问用户，而不是继续换姿势重试。
+      trip.gateFailures = trip.gateFailures || {}
+      trip.gateFailures[key] = (trip.gateFailures[key] || 0) + 1
+      save(trip)
+      const n = trip.gateFailures[key]
+      const base = `「${doc.title}」没通过检查，未保存。需要修改：\n- ${result.issues.join('\n- ')}`
+      const message = n >= 2
+        ? `${base}\n\n⚠️ 这份文件已连续 ${n} 次没通过检查。不要再直接重新提交——先把上面这些没通过的原因逐条原样转告用户，说明你打算怎么改，问用户：1) 按修改意见再试一次；2) 提供缺失的信息；3) 放宽某条要求；4) 跳过这份文件。等用户选了再做。继续盲目重试只会浪费用户的积分。`
+        : base
+      throw new TripError('quality_gate', message, { issues: result.issues, consecutiveFailures: n })
+    }
+    if (trip.gateFailures && trip.gateFailures[key]) delete trip.gateFailures[key]
     mkdirSync(join(dataDir, trip.id, 'docs'), { recursive: true })
     writeFileSync(join(dataDir, trip.id, 'docs', `${key}.md`), String(markdown))
     trip.docs[key] = {

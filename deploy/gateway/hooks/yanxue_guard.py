@@ -75,7 +75,8 @@ FRIENDLY_MESSAGE = {
     "invalid_request": "请求内容不完整或格式不对，请检查后重试",
     "invalid_api_key": "登录状态已失效，请重新登录后再试",
     "model_not_allowed": "服务临时不可用，已自动重试，请稍后再试",
-    "budget_exhausted": "今日额度已用完，明日 00:00 重置",
+    "budget_exhausted": "今日成本保护额度已用完，明日 00:00 重置（这是平台成本控制措施，与积分余额无关）",
+    "credits_insufficient": "积分余额不足，请充值后继续使用",
     "global_budget_exhausted": "系统本月总额度已用完，暂时只能查看",
     "image_quota_exhausted": "今日生图张数已用完，明日 00:00 重置",
     "rate_limited": "请求太频繁，请稍后再试",
@@ -98,6 +99,7 @@ NEXT_ACTION = {
     "invalid_api_key": "sign_in_again",
     "model_not_allowed": "retry",
     "budget_exhausted": "wait_until_reset",
+    "credits_insufficient": "recharge",
     "global_budget_exhausted": "wait_until_reset",
     "image_quota_exhausted": "wait_until_reset",
     "rate_limited": "retry",
@@ -341,7 +343,7 @@ class YanxueGuard(CustomLogger):
                 data["yx_budget_reservation_id"] = reservation.get("id")
             except Exception as exc:
                 logger.warning("budget reserve rejected request_id=%s kind=%s", request_id, type(exc).__name__)
-                return _proxy_error(409, "budget_exhausted", data)
+                return _proxy_error(402, "credits_insufficient", data)
 
         text_models, image_models = _model_lists()
         if "image" in str(call_type):

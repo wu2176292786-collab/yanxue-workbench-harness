@@ -165,8 +165,11 @@ export interface Issue {
 export class ManualValidationError extends Error {
   readonly issues: Issue[]
   readonly code = 'invalid_manual'
-  constructor(issues: Issue[]) {
-    super(`手册内容校验未通过：${issues.slice(0, 8).map(i => `${i.path} ${i.message}${i.hint ? `——${i.hint}` : ''}`).join('；')}${issues.length > 8 ? ` 等 ${issues.length} 项` : ''}`)
+  constructor(issues: Issue[], warnings: string[] = []) {
+    // 结构纠偏警告必须随失败一起暴露：模型看不见就会再次「人工加层」对抗想象中的 bug
+    // （2026-12-09 云上实证：Agent 误以为存在参数少剥一层，主动双层包装导致校验永远失败）。
+    const warn = warnings.length ? `。结构提醒：${warnings.join('；')}` : ''
+    super(`手册内容校验未通过：${issues.slice(0, 8).map(i => `${i.path} ${i.message}${i.hint ? `——${i.hint}` : ''}`).join('；')}${issues.length > 8 ? ` 等 ${issues.length} 项` : ''}${warn}`)
     this.name = 'ManualValidationError'
     this.issues = issues
   }
@@ -664,7 +667,7 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
     ctx.issue('manual', '除 meta 外没有任何章节内容，至少要写 cover / intro / destinations / schedule / daily / tasks / safety / packing / evaluation / appendix 中的若干章节')
   }
 
-  if (ctx.issues.length) throw new ManualValidationError(ctx.issues)
+  if (ctx.issues.length) throw new ManualValidationError(ctx.issues, warnings)
 
   const manual: Manual = {
     meta,

@@ -18,6 +18,7 @@ export type ErrorCode =
   | "invalid_api_key"
   | "model_not_allowed"
   | "budget_exhausted"
+  | "credits_insufficient"
   | "global_budget_exhausted"
   | "image_quota_exhausted"
   | "rate_limited"
@@ -55,7 +56,8 @@ export type NextAction =
   | "retry_or_contact_support"
   | "wait_until_reset"
   | "sign_in_again"
-  | "edit_and_retry";
+  | "edit_and_retry"
+  | "recharge";
 
 export interface YxError {
   status: number;
@@ -71,7 +73,8 @@ const FRIENDLY: Record<ErrorCode, string> = {
   invalid_request: "请求内容不完整或格式不对，请检查后重试",
   invalid_api_key: "登录状态已失效，请重新登录后再试",
   model_not_allowed: "服务临时不可用，已自动重试，请稍后再试",
-  budget_exhausted: "今日额度已用完，明日 00:00 重置",
+  budget_exhausted: "今日成本保护额度已用完，明日 00:00 重置（这是平台成本控制措施，与积分余额无关）",
+  credits_insufficient: "积分余额不足，请充值后继续使用",
   global_budget_exhausted: "系统本月总额度已用完，暂时只能查看",
   image_quota_exhausted: "今日生图张数已用完，明日 00:00 重置",
   rate_limited: "请求太频繁，请稍后再试",
@@ -92,6 +95,7 @@ const NEXT_ACTION: Record<ErrorCode, NextAction> = {
   invalid_api_key: "sign_in_again",
   model_not_allowed: "retry",
   budget_exhausted: "wait_until_reset",
+  credits_insufficient: "recharge",
   global_budget_exhausted: "wait_until_reset",
   image_quota_exhausted: "wait_until_reset",
   rate_limited: "retry",
@@ -192,6 +196,7 @@ export function contractStatus(code: ErrorCode): number {
     case "invalid_api_key": return 401;
     case "model_not_allowed": return 403;
     case "budget_exhausted": return 422;
+    case "credits_insufficient": return 402;
     case "global_budget_exhausted": return 422;
     // D5: budget-class refusals share 422 (image count included). Clients must
     // read error.code: 422 is also content_policy.
