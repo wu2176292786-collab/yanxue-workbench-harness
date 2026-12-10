@@ -7,7 +7,6 @@ import { currentStudySession, rememberStudySession } from './session-focus.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
 import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
 import { formatCredits } from './credits/api.ts'
-import { CreditsPricingCard } from './credits/PricingCard.tsx'
 
 // 加载即自愈（见下方 SESSION_PANEL_* 注释）：旧版收起过会话面板的浏览器，
 // 宿主 pinned 偏好停在 false，面板从此不会挂载。
@@ -188,12 +187,6 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
 }
 
 // ---- top bar + tabs (conversation.session.header) -------------------------------------
-
-export const TABS = [
-  { id: null, label: '对话协同', short: '对话' },
-  { id: 'study-plan', label: '任务计划', short: '计划' },
-  { id: 'study-tools', label: '工具与资源', short: '工具' },
-] as const
 
 /** 新建对话：走宿主原生 startSession，不复制会话逻辑。 */
 function NewChatButton({ onCreate }: { onCreate: () => void }) {
@@ -431,33 +424,10 @@ export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessi
       <AvatarMenu />
     </div>
     <div className="st-tabbar st-tabbar--dense">
-      <div className="st-tabs" role="tablist" aria-label="项目视图">
-        {TABS.map(tab => <button key={tab.label} type="button" role="tab" className="st-tab" aria-selected={activePanel === tab.id} title={tab.label} onClick={() => select(tab.id)}><span className="st-tab-full">{tab.label}</span><span className="st-tab-short">{tab.short}</span></button>)}
-      </div>
       <div className="st-tab-actions">
         <NewChatButton onCreate={newSession} />
         <RecentSessionsMenu useSessionList={useSessionList} currentId={sessionId} onOpen={id => { select(null); openSession(id) }} />
       </div>
-    </div>
-  </div>
-}
-
-/** Tabs for main panels that replace the conversation (same look, rendered at the top of each page). */
-export function PageTabs({ active, select, useSessionList, openSession, newSession }: {
-  active: string
-  select: (id: string | null) => void
-  useSessionList: SessionListHook
-  openSession: (sessionId: string) => void
-  newSession: () => void
-}) {
-  return <div className="st-tabbar" data-study-shell="">
-    <div className="st-tabs" role="tablist" aria-label="项目视图">
-      {TABS.map(tab => <button key={tab.label} type="button" role="tab" className="st-tab" aria-selected={tab.id === active} title={tab.label} onClick={() => select(tab.id)}><span className="st-tab-full">{tab.label}</span><span className="st-tab-short">{tab.short}</span></button>)}
-    </div>
-    <div className="st-tab-actions">
-      <CreditsPill />
-      <NewChatButton onCreate={newSession} />
-      <RecentSessionsMenu useSessionList={useSessionList} currentId={currentStudySession()} onOpen={id => { select(null); openSession(id) }} />
     </div>
   </div>
 }
@@ -591,45 +561,6 @@ export function StudyWorkspace({ canShow, select }: { canShow: boolean; select?:
 // ---- pages behind tabs and nav ----------------------------------------------------------
 
 const pageStyle = { height: '100%', overflowY: 'auto' as const, background: '#f2f3f6' }
-
-export function PlanPage({ select, useSessionList, openSession, newSession }: { select: (id: string | null) => void; useSessionList: SessionListHook; openSession: (sessionId: string) => void; newSession: () => void }) {
-  const { ws } = useWorkspace()
-  return <div data-study-shell="" style={pageStyle}>
-    <PageTabs active="study-plan" select={select} useSessionList={useSessionList} openSession={openSession} newSession={newSession} />
-    <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {ws && <Steps ws={ws} />}
-      <div className="st-card"><h3 style={{ margin: '0 0 12px' }}>物料清单与生成计划</h3>
-        {!ws?.projectId ? <div className="st-empty">还没有项目。<button type="button" className="st-btn" onClick={() => select(null)}>回到对话开始</button></div>
-          : <div className="st-checklist">{materialRows(ws).map(r => <div className="st-checkrow" key={r.id}>
-            <span className="n">·</span><span className="t">{r.name}</span>
-            <span className="s">{r.quantity} 份</span>
-            <span className="s">在对话中生成</span>
-          </div>)}</div>}
-      </div>
-    </div>
-  </div>
-}
-
-export function ToolsPage({ select, useSessionList, openSession, newSession }: { select: (id: string | null) => void; useSessionList: SessionListHook; openSession: (sessionId: string) => void; newSession: () => void }) {
-  const tools = [
-    ['物料目录', 'study_list_materials — 列出全部物料与尺寸'],
-    ['模板配方', 'study_list_templates — 查同物料、同主题的模板'],
-    ['展开提示词', 'study_fill_template — 物料规格 + 文案 + 负面词 + 画幅建议'],
-    ['记录项目', 'study_create_project — 把方案事实和物料清单写入项目'],
-    ['查询项目', 'study_list_projects / study_get_project — 读取已确认的数据'],
-    ['素材查询', 'study_list_assets — 最近上传的参考图与 Logo'],
-    ['图像生成', 'dsh-image-gen：generate_image / generate_images / edit_image'],
-  ]
-  return <div data-study-shell="" style={pageStyle}>
-    <PageTabs active="study-tools" select={select} useSessionList={useSessionList} openSession={openSession} newSession={newSession} />
-    <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <CreditsPricingCard />
-      <div className="st-card"><h3 style={{ margin: '0 0 12px' }}>Agent 可用的工具</h3>
-        <div className="st-checklist">{tools.map(([name, desc]) => <div className="st-checkrow" key={name}><span className="n">✓</span><span className="t">{name}</span><span className="s">{desc}</span></div>)}</div>
-      </div>
-    </div>
-  </div>
-}
 
 export function ComingSoon({ title, select }: { title: string; select: (id: string | null) => void }) {
   return <div data-study-shell="" style={{ ...pageStyle, display: 'grid', placeItems: 'center' }}>

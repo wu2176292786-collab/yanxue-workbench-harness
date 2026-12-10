@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 import { formatCredits } from '../credits/api.ts'
 import { api } from '../ui.tsx'
 import { useCredits, useCreditsAutoRefresh } from '../credits/store.ts'
+import { CreditsPricingCard } from '../credits/PricingCard.tsx'
 
 /** 宿主 theme 服务的最小面：字号读写 + 快照。 */
 export interface SettingsTheme {
@@ -30,13 +31,9 @@ export interface SettingsPageProps {
   release?: string
 }
 
-const FONT_MIN = 10
-const FONT_MAX = 22
-const FONT_DEFAULT = 14
+import { clampFontSize, SETTINGS_FONT_MIN as FONT_MIN, SETTINGS_FONT_MAX as FONT_MAX } from './settings-utils.ts'
 
-export function clampFontSize(px: number): number {
-  return Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(px)))
-}
+const FONT_DEFAULT = 14
 
 function logout(): void {
   void fetch('/__yx/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual' })
@@ -110,6 +107,7 @@ export function SettingsPage({ theme, useThemeRevision }: SettingsPageProps) {
         <div className="stg-row-main"><b>明细、规则与兑换码充值</b><small>查看每笔积分去向，或用兑换码充值</small></div>
         <button type="button" className="mini-btn pj-primary" onClick={openCreditsPanel}>打开积分面板</button>
       </div>
+      <CreditsPricingCard />
     </section>
 
     <section className="stg-card" aria-label="使用偏好">

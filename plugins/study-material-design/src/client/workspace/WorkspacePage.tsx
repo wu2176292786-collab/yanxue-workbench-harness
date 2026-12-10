@@ -56,7 +56,6 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
 
   const onQuick = (key: QuickActionKey) => {
     if (key === 'design') { select('study-templates'); return }
-    if (key === 'more') { select('study-tools'); return }
     if (key === 'schedule') return
     const prompt = PROMPTS[key]
     if (prompt) startPrompt(prompt)

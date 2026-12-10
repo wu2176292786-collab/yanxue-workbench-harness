@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { useSyncExternalStore } from 'react'
 import { api, BrandMark, BrandName, ProjectsIcon } from './ui.tsx'
 import { WorkspacePage } from './workspace/WorkspacePage.tsx'
-import { ComingSoon, NAV, PlanPage, StudySidebar, StudyTopBar, StudyWorkspace, ToolsPage, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
+import { ComingSoon, NAV, StudySidebar, StudyTopBar, StudyWorkspace, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
 import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
 import { CREDITS_CSS } from './credits/credits.css.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
@@ -232,8 +232,6 @@ export function apply(ctx: Context): void {
   // 'study-org' 预览页仍注册，作为未安装时的入口。
   page('study-team', StudyTeamPage)
   page('study-org', StudyOrgPage)
-  page('study-plan', PlanPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
-  page('study-tools', ToolsPage, { hooks: { sessionList: c.sessions.list }, openSession, newSession })
   // 产品内设置中心：字号走宿主 theme 服务（持久化）；revision 订阅让宿主快捷键改字号时界面同步。
   const themeRevListeners = new Set<() => void>()
   ctx.effect(() => {

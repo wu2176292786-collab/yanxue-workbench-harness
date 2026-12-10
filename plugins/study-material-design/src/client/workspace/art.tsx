@@ -1,7 +1,7 @@
 /** Decorative SVG only — no data is encoded in these drawings. */
 import type { ReactNode } from 'react'
 
-export type QuickKind = 'plan' | 'design' | 'batch' | 'manual' | 'schedule' | 'more'
+export type QuickKind = 'plan' | 'design' | 'batch' | 'manual' | 'schedule'
 
 /** Wide, low-contrast mountain sunrise used behind the welcome copy. */
 export function MountainScene({ className }: { className?: string }) {
@@ -61,10 +61,6 @@ const TILE: Record<QuickKind, { from: string; to: string; edge: string; glyph: R
   schedule: {
     from: '#FFD49C', to: '#F0A03F', edge: '#C77A1F',
     glyph: <><rect x="15" y="19" width="30" height="26" rx="5" fill="#fff" fillOpacity=".95" /><path d="M15 27h30" stroke="#F0A03F" strokeWidth="2.4" /><path d="M23 16v6M37 16v6" stroke="#fff" strokeWidth="3" strokeLinecap="round" /><circle cx="24" cy="35" r="2.1" fill="#F0A03F" /><circle cx="31" cy="35" r="2.1" fill="#F0A03F" /><circle cx="38" cy="35" r="2.1" fill="#F0A03F" /></>,
-  },
-  more: {
-    from: '#D7DFEC', to: '#A9B8CE', edge: '#7E8EA6',
-    glyph: <><rect x="16" y="16" width="11" height="11" rx="3" fill="#fff" fillOpacity=".95" /><rect x="33" y="16" width="11" height="11" rx="3" fill="#fff" fillOpacity=".95" /><rect x="16" y="33" width="11" height="11" rx="3" fill="#fff" fillOpacity=".95" /><rect x="33" y="33" width="11" height="11" rx="3" fill="#fff" fillOpacity=".95" /></>,
   },
 }
 

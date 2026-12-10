@@ -1,7 +1,7 @@
 import { QuickGlyph, type QuickKind } from './art.tsx'
 import type { PluginCaps } from './data.ts'
 
-export type QuickActionKey = 'plan' | 'design' | 'batch' | 'manual' | 'schedule' | 'more'
+export type QuickActionKey = 'plan' | 'design' | 'batch' | 'manual' | 'schedule'
 
 interface Action {
   key: QuickActionKey
@@ -28,7 +28,6 @@ export function QuickActions({ caps, onAction }: Props) {
       key: 'schedule', kind: 'schedule', label: '活动排期', desc: '行程 / 预算 / 场地',
       available: caps.schedule, reason: '活动排期插件尚未安装', badge: '即将上线',
     },
-    { key: 'more', kind: 'more', label: '更多工具', desc: '全部已装工具', available: caps.tools },
   ]
   return <section className="ws-section" aria-labelledby="ws-quick-title">
     <header className="ws-section-head">
