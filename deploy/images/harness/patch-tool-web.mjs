@@ -20,6 +20,9 @@ export function fetchErrorMessage(message, url) {
 }
 
 export async function fetchPage(web, url, signal) {
+  if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) {
+    throw new Error('网页抓取需要完整的公网网址。工作台已生成的文件可直接引用链接，或读取本地正文。')
+  }
   try {
     return await web.fetch({ url }, signal)
   } catch (error) {

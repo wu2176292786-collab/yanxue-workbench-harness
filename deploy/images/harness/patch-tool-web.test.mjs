@@ -34,3 +34,12 @@ test('旧工具卡回放从调用参数读取目标地址，保留拒绝审批�
   assert.equal(resultText(node), `网页抓取服务暂时不可用，请稍后重试。（状态码 403）\n目标网页：${url}`)
   assert.equal(resultText({...node, error:{code:'APPROVAL_REJECTED'},content:[]}), '你已拒绝这次操作')
 })
+
+test('工作台文件和无效网址在请求前返回用途说明', async () => {
+  let calls = 0
+  const web = { fetch() { calls++ } }
+  for (const path of ['/study-trip/files/trip-1/notice.html', '/study-manual/files/notice.pdf', '../notice', '//example.org', 'file:///tmp/notice', 'https://']) {
+    await assert.rejects(fetchPage(web, path), /工作台已生成的文件可直接引用/)
+  }
+  assert.equal(calls, 0)
+})

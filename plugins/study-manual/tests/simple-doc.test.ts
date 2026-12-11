@@ -156,3 +156,22 @@ test('数组修复纯函数只处理声明位置，重复执行结果一致', as
   assert.deepEqual(normalizeArrays(normalized, documentShape), normalized)
   assert.deepEqual(input.sections.paragraphs, { item: '出发' })
 })
+
+test('章节只替换带顿号的中文序号，独立回执保留原标题', () => {
+  const headings = ['　一百、 活动信息', '十二、集合地点', '一馆三展', '知行合一', '活动安排']
+  const spec = buildSimpleOfficeSpec({ ...valid, sections: headings.map(heading => ({ heading, paragraphs: ['内容'] })),
+    attachment: { title: '一、家长回执' } })
+  assert.deepEqual(spec.blocks.flatMap(b => b.type === 'heading' ? [b.text] : []),
+    ['一、活动信息', '二、集合地点', '三、一馆三展', '四、知行合一', '五、活动安排', '一、家长回执'])
+})
+
+test('无序条目按正文缩进，有序条目保留编号及顺序', () => {
+  const spec = buildSimpleOfficeSpec({ ...valid, sections: [{ heading: '准备事项', lists: [
+    { items: ['带水壶'] }, { ordered: false, items: ['穿运动鞋', '带雨具'] }, { ordered: true, items: ['签到', '集合'] },
+  ] }] })
+  const start = spec.blocks.findIndex(block => block.type === 'heading') + 1
+  assert.deepEqual(spec.blocks.slice(start, start + 4), [
+    ...['带水壶', '穿运动鞋', '带雨具'].map(text => ({ type: 'paragraph', text, indent_chars: 2 })),
+    { type: 'list', ordered: true, items: ['签到', '集合'] },
+  ])
+})

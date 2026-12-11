@@ -67,6 +67,8 @@ COPY deploy/images/harness/patch-chat-text.mjs /tmp/patch-chat-text.mjs
 RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js \
     /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
 
+COPY deploy/images/harness/patch-composer-guard.mjs /tmp/patch-composer-guard.mjs
+RUN node /tmp/patch-composer-guard.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
 
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY plugins ./plugins

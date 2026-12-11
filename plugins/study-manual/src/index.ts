@@ -247,7 +247,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: SIMPLE_TOOL_NAME,
-    description: '把一份单件公文类文件（行前通知/告家长书、安全应急预案、课程方案、报价单、分工安排等）生成真正的 DOCX 和 PDF（A4 公文版式：黑体标题居中、正文首行缩进、落款右对齐、可附裁剪线回执页），返回可预览/下载的链接。只用于单件文件——研学手册（学生用的学习手册，有封面目录任务卡）必须用 study_generate_manual。结构：顶层直接是 {"meta":{"title":"…"},"sections":[{"heading":"…","paragraphs":["…"],"lists":[…],"tables":[…]}]}，章节标题不要带编号（排版自动加「一、二、三」）；表格可以缺省列宽（自动均分）；需要回执时放 attachment（自动另起一页附裁剪线）；落款放 signoff（右对齐）。不要包外层 document/doc 键。',
+    description: '把一份单件公文类文件（行前通知/告家长书、安全应急预案、课程方案、报价单、分工安排等）生成真正的 DOCX 和 PDF（A4 公文版式：黑体标题居中、正文首行缩进、落款右对齐、可附裁剪线回执页），返回可预览/下载的链接。只用于单件文件——研学手册（学生用的学习手册，有封面目录任务卡）必须用 study_generate_manual。结构：顶层直接是 {"meta":{"title":"…"},"sections":[{"heading":"…","paragraphs":["…"],"lists":[…],"tables":[…]}]}，章节标题不要带编号（排版自动加「一、二、三」）；正文分条优先用「1. 2. 3.」编号列表（ordered 设为 true，条目只写正文）；表格可以缺省列宽（自动均分）；需要回执时放 attachment（自动另起一页附裁剪线）；落款放 signoff（右对齐）。不要包外层 document/doc 键。',
     parameters: {
       document: { type: 'json', required: true, description: '完整文档 JSON。顶层直接就是 meta、sections、可选 signoff 与 attachment：{"meta":{"title":"…","subtitle":"…","organization":"…","date":"…"},"sections":[{"heading":"活动安排","paragraphs":["正文段……"],"lists":[{"ordered":true,"items":["…"]}],"tables":[{"rows":[["表头","…"],["…","…"]],"header":true}]}],"signoff":["××学校","2027 年 5 月 8 日"],"attachment":{"title":"行前通知回执","signatureLines":["学生姓名：＿＿＿　班级：＿＿＿"]}}' },
       filename: { type: 'string', description: '文件名（不含扩展名），例如「青铜文明一日研学-行前通知」；缺省用 meta.title。' },

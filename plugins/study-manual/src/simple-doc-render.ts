@@ -20,12 +20,17 @@ function tableBlock(table: { rows: (string | number | null)[][]; header?: boolea
 }
 
 function sectionBlocks(blocks: Block[], section: SimpleDocSection, index: number): void {
-  blocks.push({ type: 'heading', level: 2, text: `${chineseOrdinal(index)}、${section.heading}` })
+  const heading = section.heading.replace(/^\s*[一二三四五六七八九十百]+、\s*/u, '')
+  blocks.push({ type: 'heading', level: 2, text: `${chineseOrdinal(index)}、${heading}` })
   for (const paragraph of section.paragraphs ?? []) {
     blocks.push({ type: 'paragraph', text: paragraph, indent_chars: 2 })
   }
   for (const list of section.lists ?? []) {
-    blocks.push({ type: 'list', ordered: list.ordered ?? false, items: list.items })
+    if (list.ordered) {
+      blocks.push({ type: 'list', ordered: true, items: list.items })
+    } else {
+      for (const item of list.items) blocks.push({ type: 'paragraph', text: item, indent_chars: 2 })
+    }
   }
   for (const table of section.tables ?? []) {
     blocks.push(tableBlock(table))
