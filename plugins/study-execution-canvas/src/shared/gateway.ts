@@ -18,6 +18,7 @@ export const GATEWAY_CODES = [
   'global_budget_exhausted', 'image_quota_exhausted', 'rate_limited', 'concurrency_limited',
   'queue_full', 'queue_timeout', 'upstream_rate_limited', 'upstream_error', 'upstream_timeout',
   'image_too_large', 'unsupported_media', 'content_policy', 'internal_error',
+  'invalid_tool_arguments', 'upstream_quota_exceeded', 'context_window_exceeded',
 ] as const
 
 export type GatewayCode = typeof GATEWAY_CODES[number]
@@ -25,6 +26,17 @@ const KNOWN = new Set<string>(GATEWAY_CODES)
 
 /** LiteLLM 原生错误形状（契约 §6.4）→ 契约枚举。 */
 const NATIVE_CODES: Record<string, GatewayCode> = {
+  EMPTY_RESPONSE: 'upstream_error',
+  QUOTA: 'upstream_quota_exceeded',
+  CONTEXT_WINDOW_EXCEEDED: 'context_window_exceeded',
+  INVALID_TOOL_ARGUMENTS: 'invalid_tool_arguments',
+  PI_AI_ERROR: 'upstream_error',
+  SERVER: 'upstream_error',
+  TRANSPORT: 'upstream_error',
+  TIMEOUT: 'upstream_timeout',
+  RATE_LIMIT: 'upstream_rate_limited',
+  INVALID_REQUEST: 'invalid_request',
+  AUTH: 'invalid_api_key',
   budget_exceeded: 'budget_exhausted',
   throttling_error: 'rate_limited',
   rate_limit_error: 'rate_limited',
@@ -56,6 +68,8 @@ const STATUS_CODES: Record<number, GatewayCode> = {
   413: 'image_too_large',
   415: 'unsupported_media',
   429: 'rate_limited',
+  500: 'upstream_error',
+  503: 'upstream_error',
   502: 'upstream_error',
   504: 'upstream_timeout',
 }
@@ -207,11 +221,11 @@ function statusFromText(text: string): number | null {
 function knownOrNative(value: string | null): GatewayCode | null {
   if (!value) return null
   if (KNOWN.has(value)) return value as GatewayCode
-  return NATIVE_CODES[value] ?? null
+  return Object.hasOwn(NATIVE_CODES, value) ? NATIVE_CODES[value]! : null
 }
 
 function toneOf(code: GatewayCode): GatewayTone {
-  if (code === 'budget_exhausted' || code === 'global_budget_exhausted' || code === 'image_quota_exhausted') return 'quota'
+  if (code === 'upstream_quota_exceeded' || code === 'budget_exhausted' || code === 'global_budget_exhausted' || code === 'image_quota_exhausted') return 'quota'
   if (code === 'queue_full' || code === 'queue_timeout' || code === 'rate_limited' || code === 'concurrency_limited') return 'queue'
   if (code === 'upstream_rate_limited' || code === 'upstream_error' || code === 'upstream_timeout' || code === 'internal_error') return 'busy'
   return 'blocked'
@@ -259,7 +273,7 @@ export function parseGatewayError(
     // 422 可能是预算也可能是内容策略，契约要求不得只按状态码猜。
     return fallback ? buildNotice(fallback, null, status, details, locale, now) : null
   }
-  return buildNotice(code, prefixed ?? bodyCode ?? structured, status, details, locale, now)
+  return buildNotice(code, null, status, details, locale, now)
 }
 
 function buildNotice(

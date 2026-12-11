@@ -7,6 +7,7 @@ export interface Config {
   maxToolCalls?: number
   maxFailures?: number
   repeatThreshold?: number
+  softWarningMs?: number
   taskTimeoutMs?: number
   repeatWarning?: number
   deterministicFailures?: number
@@ -17,6 +18,7 @@ export interface Config {
 }
 type Chain = { tool: string; args: unknown; successes: number; failures: number; reason?: string }
 type Task = {
+  warned?: boolean; recoveryCount: number; leakedTurn?: number; invalidStep?: string
   started: number; calls: number; last?: Chain; locked: Chain[]; pending: Set<Chain>
   deniedSteps: number; denied: boolean; executed: boolean
 }
@@ -67,7 +69,7 @@ function positive(value: number, field: string): number {
 }
 
 function freshTask(): Task {
-  return { started: Date.now(), calls: 0, locked: [], pending: new Set(), deniedSteps: 0, denied: false, executed: false }
+  return { recoveryCount: 0, started: Date.now(), calls: 0, locked: [], pending: new Set(), deniedSteps: 0, denied: false, executed: false }
 }
 
 function deny(task: Task, reason: string): PreToolDecision {
@@ -76,9 +78,14 @@ function deny(task: Task, reason: string): PreToolDecision {
   return { kind: 'deny', reason, info: { name: 'StudyAgentGuard', code: 'STUDY_AGENT_GUARD', reason } }
 }
 
+function notice(summary: string, text: string) {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { ...source, form: 'notice', summary } })
+}
+
 export function apply(ctx: Context, config: Config = {}): void {
   const limit = positive(config.maxToolCalls ?? 80, 'maxToolCalls')
   const timeout = positive(config.taskTimeoutMs ?? 900000, 'taskTimeoutMs')
+  const softWarning = positive(config.softWarningMs ?? 180000, 'softWarningMs')
   const repeat = positive(config.repeatThreshold ?? 8, 'repeatThreshold')
   const warning = positive(config.repeatWarning ?? 6, 'repeatWarning')
   const failures = positive(config.maxFailures ?? 5, 'maxFailures')
@@ -102,13 +109,55 @@ export function apply(ctx: Context, config: Config = {}): void {
     return next()
   })
 
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    const task = tasks.get(agent)
+    if (!task) return
+    if (frame.type === 'start') task.leakedTurn = undefined
+    if (frame.type !== 'end' || frame.outcome.kind !== 'committed') return
+    const event = agent.session.eventAt(frame.outcome.seq)
+    if (event?.type === 'assistant/attempt') {
+      const last = event.data.stream.at(-1)
+      const reason = last?.type === 'chunk' && last.chunk.type === 'finish' ? last.chunk.reason : undefined
+      if (reason?.kind === 'error' && reason.failure.code === 'INVALID_TOOL_ARGUMENTS' &&
+          /^Tool call "study_generate_(?:manual|document)":/.test(reason.failure.message)) {
+        task.invalidStep = `${event.data.turn}/${event.data.step}`
+      }
+      return
+    }
+    if (event?.type !== 'assistant/message' || event.data.interrupted) return
+    const blocks = event.data.message.content
+    if (!blocks.some(block => block.type === 'tool-call') &&
+        blocks.some(block => block.type === 'text' && /\]<\]minimax\[>\[?<invoke(?=\s|>)/.test(block.text))) {
+      task.leakedTurn = event.data.turn
+    }
+  })
+
+  ctx.on('agent/turn-stopping', ({ agent, turn, signal }) => {
+    const task = tasks.get(agent)
+    if (!task || task.leakedTurn !== turn || signal.aborted) return
+    task.leakedTurn = undefined
+    if (task.recoveryCount >= 2 || task.calls >= limit || Date.now() - task.started >= timeout) return
+    task.recoveryCount++
+    agent.steer(notice('guard:invoke', '刚才的工具调用写在回复正文里，没有执行。请通过结构化工具调用重新提交，并根据工具结果确认文件是否生成。'))
+  })
+
+  // A same-step retry skips pre-step and rebuilds its request from the session surface.
+  ctx.on('agent/request', ({ agent, turn, step, signal }, next) => {
+    const task = tasks.get(agent)
+    if (task?.invalidStep === `${turn}/${step}` && !signal.aborted) {
+      task.invalidStep = undefined
+      agent.session.append('user/message', notice('guard:arguments', '参数被截断或不是合法 JSON，这次调用没有执行。请把文档内容精简后，重新提交一次完整的工具调用（减少章节或缩短正文）。不要拆成多次调用，每次调用都会生成一份独立文件。'), { surfaceOp: 'append' })
+    }
+    return next()
+  })
+
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (!exec.agent) return next()
     let task = tasks.get(exec.agent)
     if (!task) tasks.set(exec.agent, task = freshTask())
-    if (Date.now() - task.started > timeout || task.calls >= limit) {
-      return deny(task, '任务已达到调用或时间上限。请汇总已有结果，由用户决定是否继续。')
-    }
+    const elapsed = Date.now() - task.started
+    if (elapsed >= timeout) return deny(task, `本轮已运行约 ${Math.round(elapsed / 60000)} 分钟，达到时间上限。请汇总已有结果。`)
+    if (task.calls >= limit) return deny(task, `本轮已调用 ${task.calls} 次工具，达到次数上限。请汇总已有结果。`)
     let args = exec.arguments
     const fields = ignored.get(exec.name)
     if (fields?.length && args && typeof args === 'object' && !Array.isArray(args)) {
@@ -152,6 +201,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     const admission = admissions.get(exec)
     if (!admission?.dispatched) return decision
     const { chain } = admission
+    const contexts = [...(decision.additionalContexts ?? [])]
+    const task = admission.task
+    const remaining = timeout - (Date.now() - task.started)
+    if (!task.warned && remaining > 0 && remaining <= softWarning) {
+      task.warned = true
+      contexts.push(notice('guard:deadline', `本轮还剩约 ${Math.ceil(remaining / 60000)} 分钟，请先把已经写好的内容生成文件并保存，不要再开始新的大段写作。`))
+    }
     let message: string, summary: string
     if (result.isError) {
       const kind = failureClass(result)
@@ -163,9 +219,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     } else if (!polling.has(exec.name) && chain.successes + 1 === warning && warning < repeat) {
       summary = 'guard:repeat'
       message = '相同操作已多次成功。请使用已有结果、查询进度或汇总给用户。'
-    } else return decision
-    const notice = createUserMessage({ content: [{ type: 'text', text: message }], source: { ...source, form: 'notice', summary } })
-    return { ...decision, additionalContexts: [notice, ...(decision.additionalContexts ?? [])] }
+    } else return contexts.length ? { ...decision, additionalContexts: contexts } : decision
+    return { ...decision, additionalContexts: [notice(summary, message), ...contexts] }
   })
 
   ctx.on('tools/result', (exec, result) => {

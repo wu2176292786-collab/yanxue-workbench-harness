@@ -12,6 +12,7 @@
         ignoredFields:
           bash: [description]
         taskTimeoutMs: 900000
+        softWarningMs: 180000
         # 2026-12-06：付费幂等名单清空。原设计三重错位——手册生成是本地排版零成本
         # 却被列入；operationId 要求但所有工具 schema 均无此参数（Agent 传不了=死锁）；
         # 真付费工具 generate_image 名字不在名单反而空转。钱的防重由网关原子预算兜底，

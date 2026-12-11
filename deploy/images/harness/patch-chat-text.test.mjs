@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { patchChatText, patchConversationText, visibleAssistantText } from './patch-chat-text.mjs'
 
+const tail = 'time:end.event.time,closing,branchUnavailable:;onBranch:forkAllowed?()=>{forkAt(data.seq)}'
 const marker = ']<]minimax[>'
 const call = marker + '<invoke name="study_planning_update">' +
   marker + '[<expectedRevision>1' + marker + '[</expectedRevision>' + marker + '[</invoke>'
@@ -25,7 +26,7 @@ test('ordinary XML, Markdown and literal final brackets are preserved', () => {
 })
 
 test('bundle patch is idempotent and rejects changed or ambiguous renderer anchors', () => {
-  const source = '"message.branchUnavailable":`仅可从已完成轮次的最后一条消息分支`;MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions'
+  const source = tail + '"message.branchUnavailable":`仅可从已完成轮次的最后一条消息分支`;MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions'
   const patched = patchChatText(source)
   assert.match(patched, /text:yxVisibleAssistantText\(block.text,streaming\)/)
   assert.equal(patchChatText(patched), patched)
@@ -57,7 +58,7 @@ test('只移除独立的准备调用行', () => {
 
 test('分支按钮与回复使用相同的中文操作提示', () => {
   const raw = '仅可从已完成轮次的最后一条消息分支'
-  const patched = patchChatText(`"message.branchUnavailable":\`${raw}\`;MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions`)
+  const patched = patchChatText(tail + `"message.branchUnavailable":\`${raw}\`;MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions`)
   assert.ok(patched.includes(`"message.branchUnavailable":\`${visibleAssistantText(raw, false)}\``))
   assert.match(visibleAssistantText(raw, false), /请等回复完成/)
 })
@@ -68,4 +69,14 @@ test('工具卡与行内裸句不再显示内部调用状态，保留有宾语�
     assert.equal(visibleAssistantText(prefix + '正在准备调用', false), prefix)
     assert.equal(visibleAssistantText(prefix + '正在准备调用车辆', false), prefix + '正在准备调用车辆')
   }
+})
+
+test('upstream failed tail omits the branch callback and both inaccessible-branch hints', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const source = await readFile(new URL('../../../runtime/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js', import.meta.url), 'utf8')
+  const patched = patchChatText(source)
+  assert.equal(patchChatText(patched), patched)
+  assert.ok(patched.includes('failed:end.event.data.reason.kind===`error`'))
+  assert.ok(patched.includes('onBranch:forkAllowed&&!data.failed?()=>{forkAt(data.seq)}:void 0'))
+  assert.ok(patched.includes('onBranch!==void 0&&branchUnavailable&&'))
 })

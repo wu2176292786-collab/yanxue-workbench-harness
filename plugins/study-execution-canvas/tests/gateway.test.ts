@@ -149,3 +149,18 @@ test('a later successful call clears the banner; a stale prior-day quota does no
   s = foldEvent(s, { type: 'tool/result', seq: 5, time: now.getTime() + 1, data: { message: { toolCallId: 'c2', content: [{ type: 'text', text: '[]' }] } } })
   assert.equal(latestGatewayIssue(s, now), null, 'a later success clears the failure')
 })
+
+test('上游失败使用可读提示，已识别的技术码不进入展示数据', () => {
+  for (const [raw, expected] of Object.entries({
+    PI_AI_ERROR: 'upstream_error', SERVER: 'upstream_error', TRANSPORT: 'upstream_error',
+    TIMEOUT: 'upstream_timeout', RATE_LIMIT: 'upstream_rate_limited',
+    EMPTY_RESPONSE: 'upstream_error', INVALID_TOOL_ARGUMENTS: 'invalid_tool_arguments',
+    QUOTA: 'upstream_quota_exceeded', CONTEXT_WINDOW_EXCEEDED: 'context_window_exceeded',
+    INVALID_REQUEST: 'invalid_request', AUTH: 'invalid_api_key',
+  })) {
+    const notice = parseGatewayError({ code: raw })
+    assert.equal(notice?.code, expected)
+    assert.equal(notice.rawCode, null)
+    assert.ok(!notice.text.includes(raw))
+  }
+})

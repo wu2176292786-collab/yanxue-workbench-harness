@@ -25,9 +25,9 @@ function fixture(options = {}) {
     const outcome = stage.kind === 'dispatch' ? await pipeline.dispatch(stage.exec) : stage
     return pipeline.complete(stage.exec, outcome)
   }
-  return {ctx, executions, prepare, finish, fail(message) { problem=message },
+  return {ctx, agent, executions, prepare, finish, fail(message) { problem=message },
     async call(name,args={}) { return finish(await prepare(name,args)) },
-    step(user=false) { return ctx.waterfall('agent/pre-step',{agent, messages:user?[{source:{kind:'user'}}]:[]},async()=>({kind:'enter'})) } }
+    step(user=false) { return ctx.waterfall('agent/pre-step',{agent, messages:Array.isArray(user)?user:user?[{source:{kind:'user'}}]:[]},async()=>({kind:'enter'})) } }
 }
 const ok = result => assert.equal(result.isError,false,JSON.stringify(result.error))
 const denied = result => {assert.equal(result.error?.info?.code,'STUDY_AGENT_GUARD');assert.equal(result.additionalContexts?.length??0,0)}
@@ -88,4 +88,68 @@ test('consecutive repeat chain restarts on changed tool and parameter; object or
   for(const [tool,args] of [['read',{a:1}],['other',{}],['read',{a:1}],['read',{a:2}],
     ['read',{a:1,b:[1,2]}],['read',{b:[1,2],a:1}]])ok(await f.call(tool,args))
   denied(await f.call('read',{a:1,b:[1,2]}));ok(await f.call('read',{a:1,b:[2,1]}))
+})
+
+test('deadline notice is delivered once and does not renew the time or call budget', async t => {
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
+  const f = fixture()
+  await f.step(true)
+  const first = await f.call(status)
+  ok(first)
+  assert.equal(first.additionalContexts?.length ?? 0, 0)
+  now = 720000
+  const { additionalContexts } = await f.call(status)
+  assert.match(additionalContexts[0].content[0].text, /还剩约 3 分钟/)
+  await f.step(additionalContexts)
+  assert.equal((await f.call(status)).additionalContexts?.length ?? 0, 0)
+  now = 900000
+  assert.match((await f.call(status)).error.message, /已运行约 15 分钟，达到时间上限/)
+  const limited = fixture({ maxToolCalls: 1 })
+  ok(await limited.call(status))
+  assert.match((await limited.call(status)).error.message, /已调用 1 次工具，达到次数上限/)
+})
+
+test('committed leaked invoke steers the same turn at most twice', async t => {
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
+  const f = fixture()
+  const notices = []
+  let content = [{type:'text', text:']<]minimax[>[<invoke name="study_generate_document">'}]
+  f.agent.session = { eventAt: () => ({ type:'assistant/message', data:{ turn:1, message:{content} } }) }
+  f.agent.steer = m => notices.push(m)
+  await f.step(true)
+  now = 600000
+  const end = async () => {
+    f.ctx.emit('agent/assistant-stream', {agent:f.agent, frame:{type:'end', outcome:{kind:'committed', eventType:'assistant/message', seq:86}}})
+    await f.ctx.serial('agent/turn-stopping', {agent:f.agent, turn:1, signal:new AbortController().signal})
+  }
+  content.push({type:'tool-call'})
+  await end()
+  assert.equal(notices.length, 0)
+  content.pop()
+  for (let n = 0; n < 3; n++) {
+    await end()
+    await f.step(notices.slice(-1))
+  }
+  assert.equal(notices.length, 2)
+  assert.equal(notices[0].source.summary, 'guard:invoke')
+  now = 900000
+  assert.match((await f.call(status)).error.message, /时间上限/)
+})
+
+test('document argument failures add corrective context only to the same-step retry', async () => {
+  const f = fixture()
+  const appended = []
+  f.agent.session = { append: (...args) => appended.push(args) }
+  await f.step(true)
+  const payload = {agent:f.agent, turn:1, step:4, signal:new AbortController().signal}
+  const reason = {kind:'error', failure:{code:'INVALID_TOOL_ARGUMENTS', message:'Tool call "study_generate_document": truncated'}}
+  f.agent.session.eventAt = () => ({type:'assistant/attempt', data:{turn:1, step:4, stream:[{type:'chunk', chunk:{type:'finish',reason}}]}})
+  f.ctx.emit('agent/assistant-stream', {...payload, frame:{type:'end', outcome:{kind:'committed',seq:139}}})
+  for (let i = 0; i < 2; i++) await f.ctx.waterfall('agent/request', payload, async () => ({}))
+  assert.equal(appended.length, 1)
+  assert.equal(appended[0][0], 'user/message')
+  assert.match(appended[0][1].content[0].text, /参数被截断或不是合法 JSON，这次调用没有执行。.*精简.*重新提交一次完整的工具调用.*不要拆成多次调用，每次调用都会生成一份独立文件/)
+  assert.deepEqual(appended[0][2], {surfaceOp:'append'})
 })

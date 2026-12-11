@@ -41,6 +41,9 @@ const ZH: Record<string, string> = {
 
   // 上游
   'gateway.upstream_rate_limited.title': '模型服务繁忙，请稍后再试',
+  'gateway.invalid_tool_arguments.title': '这次工具参数不完整或格式有误，请缩短内容后重试',
+  'gateway.upstream_quota_exceeded.title': '模型服务的可用额度已用完，请联系管理员',
+  'gateway.context_window_exceeded.title': '这次对话内容过长，请缩短内容或开始新对话',
   'gateway.upstream_error.title': '模型服务暂时不可用，请稍后再试',
   'gateway.upstream_timeout.title': '模型服务响应超时，请稍后再试',
   'gateway.internal_error.title': '服务出现异常，请稍后再试',
@@ -78,6 +81,9 @@ const EN: Record<string, string> = {
   'gateway.image_too_large.title': 'The image is too large; compress it and retry',
   'gateway.unsupported_media.title': 'That image format is not supported',
   'gateway.upstream_rate_limited.title': 'The model service is busy, please try again shortly',
+  'gateway.invalid_tool_arguments.title': 'The tool arguments were incomplete or invalid. Shorten the content and try again.',
+  'gateway.upstream_quota_exceeded.title': 'The model service has exhausted its quota. Contact an administrator.',
+  'gateway.context_window_exceeded.title': 'The conversation is too long. Shorten the content or start a new conversation.',
   'gateway.upstream_error.title': 'The model service is temporarily unavailable; please retry',
   'gateway.upstream_timeout.title': 'The model service timed out; please retry',
   'gateway.internal_error.title': 'The service hit an error; please retry shortly',

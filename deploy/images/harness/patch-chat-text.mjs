@@ -54,6 +54,16 @@ export function patchConversationText(source) {
 
 export function patchChatText(source) {
   source = replaceLabel(source, 'message.branchUnavailable', '仅可从已完成轮次的最后一条消息分支', '请等回复完成，再从最后一条回复开始新对话。')
+  // turn/end with an error follows the last usable assistant text, so the tail
+  // otherwise renders a disabled branch button (tooltip and screen-reader text).
+  for (const [before, after] of [
+    ['time:end.event.time,closing,branchUnavailable:', 'time:end.event.time,closing,failed:end.event.data.reason.kind===`error`,branchUnavailable:'],
+    ['onBranch:forkAllowed?()=>{forkAt(data.seq)}', 'onBranch:forkAllowed&&!data.failed?()=>{forkAt(data.seq)}'],
+  ]) {
+    if (source.split(after).length === 2 && !source.includes(before)) continue
+    if (source.split(before).length !== 2 || source.includes(after)) throw new Error('Unexpected turn-tail branch renderer')
+    source = source.replace(before, after)
+  }
   const anchor = 'MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions'
   const replacement = anchor.replace('block.text', 'yxVisibleAssistantText(block.text,streaming)')
   const helper = visibleAssistantText.toString().replace('function visibleAssistantText', 'function yxVisibleAssistantText')
