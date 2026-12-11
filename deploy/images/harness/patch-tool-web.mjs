@@ -11,24 +11,35 @@
  * 该脚本在镜像构建期运行；找不到预期字符串就失败，避免静默漏补。
  */
 import fs from 'node:fs'
+import { pathToFileURL } from 'node:url'
 
-const target = process.argv[2]
-if (!target) {
-  console.error('usage: patch-tool-web.mjs <path-to-dsh-tool-web/lib/index.js>')
-  process.exit(2)
+// Only the requested URL and an explicit HTTP status may reach the tool result.
+export function fetchErrorMessage(message, url) {
+  const status = /(?:\bHTTP(?:\/\d(?:\.\d)?)?\s+|状态码\s*)([1-5]\d{2})\b/i.exec(message)?.[1]
+  return `网页抓取服务暂时不可用，请稍后重试。${status ? `（状态码 ${status}）` : ''}${url ? `\n目标网页：${url}` : ''}`
 }
 
-const source = fs.readFileSync(target, 'utf8')
-for (const name of ['web_search', 'web_fetch']) {
-  if (!source.includes(`name: "${name}"`)) {
-    console.error(`patch-tool-web: ${target} 缺少 name: "${name}"，运行时版本可能已变化`)
-    process.exit(1)
+export async function fetchPage(web, url, signal) {
+  try {
+    return await web.fetch({ url }, signal)
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError') throw error
+    throw new Error(fetchErrorMessage(String(error?.message ?? error), url))
   }
 }
 
-const patched = source
-  .replaceAll('web_search', 'yx_web_search')
-  .replaceAll('web_fetch', 'yx_web_fetch')
+export function patchToolWeb(source) {
+  const anchor = 'await ctx.web.fetch({ url: input.url }, exec.signal)'
+  const replacement = 'await fetchPage(ctx.web, input.url, exec.signal)'
+  if (source.includes(replacement) && source.includes(fetchPage.toString())) return source
+  if (source.split(anchor).length !== 2 || !['web_search', 'web_fetch'].every(name => source.includes(`name: "${name}"`))) {
+    throw new Error('网页工具版本与补丁不匹配')
+  }
+  return source.replaceAll('web_search', 'yx_web_search').replaceAll('web_fetch', 'yx_web_fetch')
+    .replace(anchor, replacement) + '\n' + fetchErrorMessage.toString() + '\n' + fetchPage.toString() + '\n'
+}
 
-fs.writeFileSync(target, patched)
-console.log(`patch-tool-web: ${target} -> yx_web_search / yx_web_fetch`)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const target = process.argv[2]
+  fs.writeFileSync(target, patchToolWeb(fs.readFileSync(target, 'utf8')))
+}

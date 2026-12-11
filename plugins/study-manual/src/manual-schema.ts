@@ -1,9 +1,11 @@
+import { manualShape, normalizeArrays } from './array-shape.ts'
+
 /**
  * 研学手册内容模型与校验。
  *
  * 十章骨架来自 references/yanxue-manual-guide.md（封面/简介/地点/日程/每日/
- * 任务卡/安全/行前/评价/附录）。所有章节除 `meta.title` 外都可缺省：缺失章节
- * 不渲染，不会让整份手册失败；类型错误会汇总成一条可读的校验错误。
+ * 任务卡/安全/行前/评价/附录）。任务卡、安全须知和评价页必填；其他缺失章节
+ * 不渲染，类型错误会汇总成一条可读的校验错误。
  */
 
 export interface ManualMeta {
@@ -439,6 +441,10 @@ function liftMisplacedIntroFields(root: Record<string, unknown>, warnings: strin
   warnings.push(`检测到 ${lifted.join('、')} 被错误写进 intro.objectives，已自动归位到 intro；正确结构是这些字段与 objectives 平级。`)
 }
 
+export function cleanTitle(value: string): string {
+  return value.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[>#*`\[\]]/g, '').trim()
+}
+
 /** 校验并归一化手册 JSON；失败抛出 ManualValidationError。fallbackTitle 用于在 meta 完全缺失或 title 为空时合成最小 meta。 */
 export function validateManual(input: unknown, fallbackTitle?: string): { manual: Manual; stats: ManualStats; warnings: string[] } {
   // 模型偶尔会把对象再 JSON 字符串化一次；在这里解一层，比让它重写整份手册便宜。
@@ -451,13 +457,15 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
     throw new ManualValidationError([{ path: '$', message: '手册应为 JSON 对象' }])
   }
   const warnings: string[] = []
-  const root: Record<string, unknown> = { ...(input as Record<string, unknown>) }
+  let root: Record<string, unknown> = { ...(input as Record<string, unknown>) }
   unwrapManualWrapper(root, warnings)
   liftNestedMeta(root, warnings)
   liftLooseMeta(root, warnings)
   liftMisnestedChapters(root, warnings)
   liftMisplacedIntroFields(root, warnings)
   // meta 完全缺失或 title 为空时，用文件名兜底合成，比让模型重写整份手册便宜。
+  root = normalizeArrays(root, manualShape) as Record<string, unknown>
+  fallbackTitle = cleanTitle(fallbackTitle ?? '')
   if (fallbackTitle) {
     const metaValue = root.meta
     if (metaValue === null || typeof metaValue !== 'object' || Array.isArray(metaValue)) {
@@ -467,8 +475,8 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
       }
     } else {
       const metaRecord = metaValue as Record<string, unknown>
-      if (typeof metaRecord.title !== 'string' || !metaRecord.title.trim()) {
-        metaRecord.title = fallbackTitle
+      if (typeof metaRecord.title !== 'string' || !cleanTitle(metaRecord.title)) {
+        root.meta = { ...metaRecord, title: fallbackTitle }
         warnings.push(`meta.title 为空，已用文件名兜底为 "${fallbackTitle}"；正确写法是在 meta 里写非空 title。`)
       }
     }
@@ -480,7 +488,7 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
   const metaSource = objectIn(root, 'meta')
   if (!metaSource) ctx.issue('meta', '缺少 meta 对象')
   const meta: ManualMeta = {
-    title: (metaSource && textIn(metaSource, 'title', 120)) || '',
+    title: cleanTitle((metaSource && textIn(metaSource, 'title', 120)) || ''),
     ...optional({
       subtitle: metaSource && textIn(metaSource, 'subtitle', 160),
       organization: metaSource && textIn(metaSource, 'organization', 120),
@@ -496,7 +504,7 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
 
   const coverSource = objectIn(root, 'cover')
   const cover: ManualCover | undefined = coverSource ? optional({
-    title: textIn(coverSource, 'title', 120), subtitle: textIn(coverSource, 'subtitle', 200),
+    title: cleanTitle(textIn(coverSource, 'title', 120) ?? '') || undefined, subtitle: textIn(coverSource, 'subtitle', 200),
     organization: textIn(coverSource, 'organization', 120), dateRange: textIn(coverSource, 'dateRange', 120),
     location: textIn(coverSource, 'location', 120), slogan: textIn(coverSource, 'slogan', 200),
     image: textIn(coverSource, 'image', 600),
@@ -667,6 +675,13 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
     ctx.issue('manual', '除 meta 外没有任何章节内容，至少要写 cover / intro / destinations / schedule / daily / tasks / safety / packing / evaluation / appendix 中的若干章节')
   }
 
+  if (!tasks.length) ctx.issue('任务卡', '请补写学生要完成的任务')
+  if (!(safety?.principles?.length || safety?.rules?.length || safety?.lost?.length || safety?.weather || safety?.note || safety?.emergency?.contacts?.length || safety?.emergency?.procedure?.length)) {
+    ctx.issue('安全须知', '请补写安全要求或应急安排')
+  }
+  if (!(evaluation?.selfCheck?.length || evaluation?.reflection?.questions?.length || evaluation?.groupReport?.questions?.length || evaluation?.summary)) {
+    ctx.issue('评价页', '请补写自评、反思或成果评价内容')
+  }
   if (ctx.issues.length) throw new ManualValidationError(ctx.issues, warnings)
 
   const manual: Manual = {
@@ -683,10 +698,6 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
   const stats: ManualStats = { chapters, ...measure(manual) }
   if (stats.wordCount < 5000) {
     warnings.push(`正文约 ${stats.wordCount} 字，少于规范的 5000–12000 字；请检查是否漏写日程、任务卡、安全、行前、评价等章节。`)
-  }
-  const missingCore = (['tasks', 'safety', 'evaluation'] as const).filter(chapter => !chapters.includes(chapter))
-  if (missingCore.length) {
-    warnings.push(`缺少核心章节：${missingCore.join('、')}；正式手册通常需要任务卡、安全须知和评价页。`)
   }
   return { manual, stats, warnings }
 }

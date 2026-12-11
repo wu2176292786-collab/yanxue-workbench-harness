@@ -117,3 +117,42 @@ test('手册 spec 用公文排版参数', async () => {
   assert.equal(spec.page.margins_cm.left, 2.8)
   assert.ok(spec.header_text?.includes('测试手册'))
 })
+
+test('嵌套数组按声明解包，单章节和表格保留顺序和类型', () => {
+  const source = { meta: valid.meta, sections: { item: { heading: '准备', paragraphs: { item: ['甲', '乙'] },
+    lists: { items: { item: '水壶' } }, tables: { rows: { item: [{ item: ['人数', '领队'] }, { item: [18, null] }] }, column_widths_cm: { item: [5, 8] } } } },
+    attachment: { title: '回执', signatureLines: { item: '签名' } } }
+  const original = structuredClone(source)
+  const { doc } = validateSimpleDoc(source)
+  assert.deepEqual(source, original)
+  assert.deepEqual(doc.sections[0]?.paragraphs, ['甲', '乙'])
+  assert.deepEqual(doc.sections[0]?.lists, [{ items: ['水壶'] }])
+  assert.deepEqual(doc.sections[0]?.tables, [{ rows: [['人数','领队'],[18,null]], column_widths_cm: [5,8] }])
+  assert.deepEqual(validateSimpleDoc(doc).doc, doc)
+  assert.throws(() => validateSimpleDoc({ ...source, sections: { item: { paragraphs: { item: '正文' } } } }), /heading/)
+})
+
+test('回执区过滤纯下划线，保留签名位置并缩短过长的空格', () => {
+  const spec = buildSimpleOfficeSpec({ ...valid, attachment: { title: '回执', paragraphs: ['同意参加\n＿＿＿＿'], signatureLines: ['___', '家长签字：＿＿＿＿＿＿＿＿＿＿＿＿　　　日期：＿＿＿＿年＿＿月＿＿日'] } })
+  const text = spec.blocks.flatMap(b => 'text' in b ? [b.text] : [])
+  assert.ok(text.includes('同意参加'))
+  assert.ok(text.includes('家长签字：＿＿＿　日期：＿＿＿年＿＿月＿＿日'))
+  assert.ok(!text.some(line => /[_＿]{4}|^___$/.test(line)))
+})
+
+test('政策文件名使用斜体，括号年份与连接词保持正体', async () => {
+  const { buildOfficeSpec } = await import('../src/render-spec.ts')
+  const spec = buildOfficeSpec({ meta: { title: '测试' }, intro: { policyBasis: '参见《指南》（2017年版）和《规范（试行）》' } })
+  const runs = spec.blocks.flatMap(block => 'runs' in block ? block.runs : [])
+  assert.deepEqual(runs.filter(run => run.italic).map(run => run.text), ['《指南》', '《规范', '》'])
+  assert.equal(runs.filter(run => run.text.includes('2017') || run.text === '（试行）').some(run => run.italic), false)
+})
+
+test('数组修复纯函数只处理声明位置，重复执行结果一致', async () => {
+  const { documentShape, normalizeArrays } = await import('../src/array-shape.ts')
+  const input = { meta: { item: '原样保留' }, sections: { heading: '活动', paragraphs: { item: '出发' } } }
+  const normalized = normalizeArrays(input, documentShape)
+  assert.deepEqual(normalized, { meta: input.meta, sections: [{ heading: '活动', paragraphs: ['出发'] }] })
+  assert.deepEqual(normalizeArrays(normalized, documentShape), normalized)
+  assert.deepEqual(input.sections.paragraphs, { item: '出发' })
+})

@@ -11,9 +11,8 @@ export function visibleAssistantText(text, streaming) {
     // 「expectedRevision 填 6。」逃逸了赋值式过滤。
     .replace(/`?\bexpectedRevision`?[ \t]*(?:填|填写|填为|设为|设置为|置为|更新为|改成|改为)[ \t]*\d+\b`?[。]?/g, '')
     .replace(/行程与预算分两次写入[（(]避免整批被拒[）)][。]?/g, '')
-    // 「正在准备调用」只有独立成句（行首或换行/句号开始）才是内部状态泄漏；
-    // 「正在准备调用车辆」这类正常宾语不碰。
-    .replace(/(^|[\r\n。])[ \t]*正在准备调用[。…\.]*[ \t]*(?:\r?\n|$)/gm, '$1')
+    .replaceAll('仅可从已完成轮次的最后一条消息分支', '请等回复完成，再从最后一条回复开始新对话。')
+    .replace(/正在准备调用[ \t]*(?:[。…！!.]+[ \t]*|(?=\r?$))(?:\r?\n)?/gm, '')
   const marker = ']<]minimax[>'
   // Both spellings occur around XML tags (the extra '[' is a token delimiter).
   const opens = /\]<\]minimax\[>\[?<invoke(?=\s|>)/g
@@ -41,7 +40,20 @@ export function visibleAssistantText(text, streaming) {
   return clean(visible + tail)
 }
 
+function replaceLabel(source, key, oldText, newText) {
+  const oldLabel = `"${key}":\`${oldText}\``
+  const newLabel = `"${key}":\`${newText}\``
+  if (source.split(newLabel).length === 2 && !source.includes(oldLabel)) return source
+  if (source.split(oldLabel).length !== 2 || source.includes(newLabel)) throw new Error(`Unexpected locale entry: ${key}`)
+  return source.replace(oldLabel, newLabel)
+}
+
+export function patchConversationText(source) {
+  return replaceLabel(source, 'row.preparing', '正在准备调用', '准备中')
+}
+
 export function patchChatText(source) {
+  source = replaceLabel(source, 'message.branchUnavailable', '仅可从已完成轮次的最后一条消息分支', '请等回复完成，再从最后一条回复开始新对话。')
   const anchor = 'MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions'
   const replacement = anchor.replace('block.text', 'yxVisibleAssistantText(block.text,streaming)')
   const helper = visibleAssistantText.toString().replace('function visibleAssistantText', 'function yxVisibleAssistantText')
@@ -56,8 +68,10 @@ export function patchChatText(source) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const file = process.argv[2]
-  const original = readFileSync(file, 'utf8')
-  const patched = patchChatText(original)
-  if (patched !== original) writeFileSync(file, patched)
+  for (const [index, patch] of [patchChatText, patchConversationText].entries()) {
+    const file = process.argv[index + 2]
+    const original = readFileSync(file, 'utf8')
+    const patched = patch(original)
+    if (patched !== original) writeFileSync(file, patched)
+  }
 }

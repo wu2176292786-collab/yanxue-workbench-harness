@@ -79,6 +79,11 @@ function statusText(view) {
   return lines.join('\n')
 }
 
+function normalizeStops(stops) {
+  if (Array.isArray(stops)) return stops
+  return Array.isArray(stops.item) ? stops.item : [stops.item]
+}
+
 export function apply(ctx, config = {}) {
   const dataDir = resolve(config.dataDir ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'study-trips'))
   const confirmMode = config.confirmMode ?? 'ask'
@@ -266,16 +271,24 @@ export function apply(ctx, config = {}) {
   })
 
   // ---- 地图：车程、地点、周边（经网关代理，实例里没有密钥）-----------------------
+  const stopList = { type: 'array', items: { type: 'string' } }
   const CITY = { type: 'string', description: '所在城市，例如「杭州」。同名地点很多，尽量都传。' }
   tool({
     name: 'study_map_route',
     description: '按顺序查多个地点之间的车程或步行时间（真实地图数据）。排行程表前必须用它查每一段，不要凭印象估时间。返回每段距离、小客车时间和建议的大巴时间。',
     parameters: {
-      stops: { type: 'array', required: true, items: { type: 'string' }, description: '按行进顺序排列的 2–10 个地点，写完整名称，例如 ["杭州市西溪实验小学","良渚古城遗址公园","良渚博物院"]' },
+      stops: {
+        required: true,
+        oneOf: [stopList, {
+          type: 'object', additionalProperties: false,
+          properties: { item: { required: true, oneOf: [{ type: 'string' }, stopList] } },
+        }],
+        description: '按行进顺序排列的 2–10 个地点，写完整名称，例如 ["杭州市西溪实验小学","良渚古城遗址公园","良渚博物院"]',
+      },
       city: CITY,
       mode: { type: 'string', enum: ['driving', 'walking'], description: 'driving=乘车（默认），walking=步行（同一园区内转场用）' },
     },
-    async execute(args) { return map.route(args) },
+    async execute(args) { return map.route({ ...args, stops: normalizeStops(args.stops) }) },
   })
 
   tool({

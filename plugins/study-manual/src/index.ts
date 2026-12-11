@@ -11,7 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { ManualValidationError, validateManual, type Manual } from './manual-schema.ts'
+import { cleanTitle, ManualValidationError, validateManual, type Manual } from './manual-schema.ts'
 import { SimpleDocValidationError, validateSimpleDoc } from './simple-doc-schema.ts'
 import { buildOfficeSpec } from './render-spec.ts'
 import { buildSimpleOfficeSpec } from './simple-doc-render.ts'
@@ -133,7 +133,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const title = manual.meta.title
     return generateFromSpec({
       spec: buildOfficeSpec(manual, { eastAsiaFont: config.fontFamily }) as unknown as Record<string, unknown>,
-      title, filename,
+      title, filename: cleanTitle(filename ?? '') || title,
       extraWarnings: validationWarnings,
       recordExtras: {
         chapters: stats.chapters, wordCount: stats.wordCount, tableCount: stats.tableCount,
@@ -196,9 +196,6 @@ export function apply(ctx: Context, config: Config = {}): void {
         pdfAbsolute = converted.absolutePath
         pdfRelative = converted.relativePath
         pageCount = converted.pageCount ?? null
-        if (converted.missingFonts.length) {
-          warnings.push(`PDF 已用替代字体渲染（文档声明但本机未安装：${converted.missingFonts.join('、')}），版面可能与 Word 略有差异。`)
-        }
         if (!fontReport.ok) {
           warnings.push('PDF 已生成，但字体自检没完成，无法确认中文是否可见；如打开为空白请下载 DOCX。')
         }
@@ -224,7 +221,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: TOOL_NAME,
-    description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。章节可以缺省，缺的章节不会渲染。必须遵守的结构：manual 参数的值本身顶层就是 {"meta":{"title":"…"}, …}——meta 是必需对象且 title 非空，十章 cover/intro/destinations/schedule/daily/tasks/safety/packing/evaluation/appendix 与 meta 平级；千万不要把内容再包一层 {manual:{…}}，也不要把章节嵌进 intro.objectives；evaluation.selfCheck 必须是对象数组 [{"item":"…","levels":["优秀","合格","待提升"]}]，不能写成字符串或 [["…",[…]]] 简写。',
+    description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。任务卡、安全须知和评价页必须有内容。必须遵守的结构：manual 参数的值本身顶层就是 {"meta":{"title":"…"}, …}——meta 是必需对象且 title 非空，十章 cover/intro/destinations/schedule/daily/tasks/safety/packing/evaluation/appendix 与 meta 平级；千万不要把内容再包一层 {manual:{…}}，也不要把章节嵌进 intro.objectives；evaluation.selfCheck 必须是对象数组 [{"item":"…","levels":["优秀","合格","待提升"]}]，不能写成字符串或 [["…",[…]]] 简写。',
     parameters: {
       manual: { type: 'json', required: true, description: '完整手册 JSON。它的顶层直接就是 meta 与各章节：{"meta":{"title":"…"},"cover":{…},"intro":{…},…}——不要在外层再包 manual 或任何键。顶层字段：meta, cover, intro, destinations, schedule, daily, tasks, safety, packing, evaluation, appendix；完整示例见 yanxue-manual-writing 技能。' },
       filename: { type: 'string', description: '文件名（不含扩展名），例如「探秘喀斯特-地质研学3日」；缺省用 meta.title。' },

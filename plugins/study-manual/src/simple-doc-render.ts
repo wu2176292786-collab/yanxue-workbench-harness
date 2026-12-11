@@ -32,6 +32,10 @@ function sectionBlocks(blocks: Block[], section: SimpleDocSection, index: number
   }
 }
 
+function receiptLines(lines: string[] = []): string[] {
+  return lines.flatMap(line => line.split(/\r?\n/)).filter(line => line.trim() && !/^[\s＿_]+$/.test(line))
+}
+
 export function buildSimpleOfficeSpec(doc: SimpleDoc, options: { eastAsiaFont?: string } = {}): OfficeSpec {
   const blocks: Block[] = []
 
@@ -61,18 +65,18 @@ export function buildSimpleOfficeSpec(doc: SimpleDoc, options: { eastAsiaFont?: 
   // ---- 回执/附件：另起一页，顶部裁剪线 -----------------------------------
   if (doc.attachment) {
     blocks.push({ type: 'page_break' })
-    blocks.push({ type: 'paragraph', runs: [{ text: '— — — — — — — — — — — — — — — — — — — — 沿此线裁剪 — — — — — — — — — — — — — — — — — — — —', font_size_pt: 10.5, color: '8C8C8C' }], alignment: 'center' })
+    blocks.push({ type: 'paragraph', runs: [{ text: '— — — — — — — — 沿此线裁剪 — — — — — — — —', font_size_pt: 10.5, color: '8C8C8C' }], alignment: 'center' })
     blocks.push({ type: 'paragraph', text: ' ' })
     blocks.push({ type: 'heading', level: 1, text: doc.attachment.title, alignment: 'center' })
-    for (const paragraph of doc.attachment.paragraphs ?? []) {
+    for (const paragraph of receiptLines(doc.attachment.paragraphs)) {
       blocks.push({ type: 'paragraph', text: paragraph, indent_chars: 2 })
     }
     for (const table of doc.attachment.tables ?? []) {
       blocks.push(tableBlock(table))
     }
     blocks.push({ type: 'paragraph', text: ' ' })
-    for (const line of doc.attachment.signatureLines ?? []) {
-      blocks.push({ type: 'paragraph', text: line, line_spacing_pt: 32 })
+    for (const line of receiptLines(doc.attachment.signatureLines)) {
+      blocks.push({ type: 'paragraph', text: line.replace(/[＿_]{4,}/g, '＿＿＿').replace(/　{2,}/g, '　'), line_spacing_pt: 32 })
     }
   }
 

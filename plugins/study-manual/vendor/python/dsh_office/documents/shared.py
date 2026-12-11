@@ -523,6 +523,16 @@ def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str 
     if len(blocks) > 2_000:
         raise SkillError("too_many_blocks", f"{label} must contain at most 2000 blocks.")
     counts: dict[str, int] = {}
+    # 只为实际渲染的章节建目录；页码交给排版器解析，章节跨页后仍正确。
+    bookmarks = {}
+    if any(isinstance(block, dict) and block.get("type") == "contents" for block in blocks):
+        for index, block in enumerate(blocks, start=1):
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "title":
+                bookmarks[index] = "封面"
+            elif block.get("type") == "heading" and block.get("level") == 1 and block.get("text") != "目录":
+                bookmarks[index] = block.get("text")
     for index, block in enumerate(blocks, start=1):
         block_label = f"{label}[{index}]"
         if not isinstance(block, dict):
@@ -542,6 +552,23 @@ def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str 
                 raise SkillError("invalid_heading_level", f"{block_label}.level must be an integer from 1 to 6.")
             paragraph = document.add_heading(non_empty_text(block.get("text"), label=f"{block_label}.text"), level=level)
             apply_alignment(paragraph, alignment(block.get("alignment"), label=f"{block_label}.alignment"), docx)
+        elif kind == "contents":
+            # Word 首次打开也要计算页码（PDF 转换时由 LibreOffice 计算）。
+            settings = document.settings.element
+            update = settings.find(docx.oxml.ns.qn("w:updateFields"))
+            if update is None:
+                update = docx.oxml.OxmlElement("w:updateFields")
+                settings.append(update)
+            update.set(docx.oxml.ns.qn("w:val"), "true")
+            section = document.sections[-1]
+            width = section.page_width - section.left_margin - section.right_margin
+            for target, title in bookmarks.items():
+                entry = document.add_paragraph()
+                entry.paragraph_format.tab_stops.add_tab_stop(width, docx.enum.text.WD_TAB_ALIGNMENT.RIGHT, docx.enum.text.WD_TAB_LEADER.DOTS)
+                entry.add_run(title + "\t")
+                field = docx.oxml.OxmlElement("w:fldSimple")
+                field.set(docx.oxml.ns.qn("w:instr"), f"PAGEREF chapter_{target}")
+                entry._p.append(field)
         elif kind == "paragraph":
             reject_unknown(block, {"type", "text", "runs", "alignment", "indent_chars", "space_before_pt", "space_after_pt", "line_spacing_pt"}, label=block_label)
             paragraph = document.add_paragraph()
@@ -709,6 +736,14 @@ def add_blocks(document: Any, blocks: Any, *, root: Path, docx: Any, label: str 
                 f"{block_label}.type is not supported.",
                 details={"type": kind, "supported": ["title", "heading", "paragraph", "list", "table", "image", "page_break"]},
             )
+        if index in bookmarks:
+            start = docx.oxml.OxmlElement("w:bookmarkStart")
+            end = docx.oxml.OxmlElement("w:bookmarkEnd")
+            start.set(docx.oxml.ns.qn("w:name"), f"chapter_{index}")
+            for element in (start, end):
+                element.set(docx.oxml.ns.qn("w:id"), str(index))
+            paragraph.runs[0]._r.addprevious(start)
+            paragraph._p.append(end)
         counts[kind] = counts.get(kind, 0) + 1
     return counts
 

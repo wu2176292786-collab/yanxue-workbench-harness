@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { validateManual } from '../src/manual-schema.ts'
 
-const minimal = { meta: { title: '测试手册' }, tasks: [{ title: '任务卡' }], safety: { principles: ['x'] } }
+const minimal = { meta: { title: '测试手册' }, tasks: [{ title: '任务卡' }], safety: { principles: ['随队行动'] }, evaluation: { summary: '交流观察记录' } }
 
 test('整份手册包一层 manual：自动解开，内容不丢', () => {
   const { manual, warnings } = validateManual({ manual: minimal }, '兜底')
@@ -34,8 +34,29 @@ test('错误提示不再出现诱导包层的「manual.meta」点路径', () => 
 })
 
 test('原有提升不回归：meta 散落顶层 / 章节嵌进 intro.objectives', () => {
-  const flat = validateManual({ title: '扁平标题', tasks: [{ title: 't' }] }, '兜底')
+  const flat = validateManual({ safety: minimal.safety, evaluation: minimal.evaluation, title: '扁平标题', tasks: [{ title: 't' }] }, '兜底')
   assert.equal(flat.manual.meta.title, '扁平标题')
-  const nested = validateManual({ meta: { title: 'x' }, intro: { objectives: { tasks: [{ title: 't' }] } } }, '兜底')
+  const nested = validateManual({ safety: minimal.safety, evaluation: minimal.evaluation, meta: { title: 'x' }, intro: { objectives: { tasks: [{ title: 't' }] } } }, '兜底')
   assert.ok(nested.manual.tasks?.length === 1, 'tasks 提升到顶层')
+})
+
+test('文件名兜底与手册标题清除引用、标题、强调和链接标记', () => {
+  const dirty = ' > # **[科学探索](https://example.org)**] '
+  for (const meta of [undefined, { title: dirty }, { title: '#*' }]) {
+    assert.equal(validateManual({ ...minimal, meta }, dirty).manual.meta.title, '科学探索')
+  }
+  assert.throws(() => validateManual({ ...minimal, meta: { title: '#*' } }), /不能为空/)
+})
+test('缺失或空壳核心章节在排版前打回', () => {
+  for (const [key, label, empty] of [['tasks', '任务卡', []], ['safety', '安全须知', { emergency: {} }], ['evaluation', '评价页', { reflection: {} }]] as const) {
+    for (const value of [undefined, empty]) assert.throws(() => validateManual({ ...minimal, [key]: value }), new RegExp(label))
+  }
+})
+test('手册嵌套列表恢复后照常验证和保留业务 item 字段', () => {
+  const { manual } = validateManual({ ...minimal, tasks: { title: '调查', steps: { item: '观察' } },
+    safety: { emergency: { contacts: { item: { role: '领队' } } } },
+    evaluation: { selfCheck: { item: { item: '观察', levels: { item: ['好', '较好'] } } } } })
+  assert.deepEqual(manual.tasks?.[0]?.steps, ['观察'])
+  assert.deepEqual(manual.safety?.emergency?.contacts, [{role:'领队'}])
+  assert.deepEqual(manual.evaluation?.selfCheck, [{item:'观察', levels:['好','较好']}])
 })

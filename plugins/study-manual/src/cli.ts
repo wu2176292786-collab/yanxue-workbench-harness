@@ -51,7 +51,6 @@ async function main(): Promise<void> {
   }))
   const pdfUsable = fontReport.ok ? fontReport.usable !== false : true
   const warnings: string[] = []
-  if (pdf.missingFonts.length) warnings.push(`PDF 已用替代字体渲染（文档声明但本机未安装：${pdf.missingFonts.join('、')}）`)
   if (!pdfUsable) warnings.push('PDF 字体自检失败：文档含中文但没有嵌入中文字体，PDF 不提供')
 
   const result = {

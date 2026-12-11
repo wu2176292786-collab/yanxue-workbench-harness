@@ -64,12 +64,13 @@ RUN cd runtime && npm ci --omit=dev --no-audit --no-fund --fetch-retries=10 --fe
 
 # Filter MiniMax tool markup at the assistant chat renderer (live and replay).
 COPY deploy/images/harness/patch-chat-text.mjs /tmp/patch-chat-text.mjs
-RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js
+RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js \
+    /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
 
 
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY plugins ./plugins
-COPY deploy/images/harness/patch-tool-output.mjs ./deploy/images/harness/patch-tool-output.mjs
+COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs ./deploy/images/harness/
 RUN node deploy/images/harness/patch-tool-output.mjs runtime/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js
 RUN set -eux; \
     for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \

@@ -1,3 +1,5 @@
+import { documentShape, normalizeArrays } from './array-shape.ts'
+
 /**
  * 通用公文文档（行前通知、安全预案、告家长书等）的结构 schema 与校验。
  *
@@ -105,6 +107,7 @@ export function validateSimpleDoc(input: unknown): { doc: SimpleDoc; warnings: s
     }
   }
 
+  value = normalizeArrays(value, documentShape) as Record<string, any>
   const meta = value.meta
   if (!isPlainObject(meta)) issues.push('缺少 meta 对象（至少要有 meta.title）')
   else if (!text(meta.title)) issues.push('meta.title 必填且非空')
@@ -135,6 +138,7 @@ export function validateSimpleDoc(input: unknown): { doc: SimpleDoc; warnings: s
         if (!Array.isArray(lists)) issues.push(`${label}.lists 应为数组`)
         else lists.forEach((list, listIndex) => {
           if (!isPlainObject(list) || !Array.isArray(list.items) || !list.items.length) issues.push(`${label}.lists[${listIndex + 1}] 需要非空 items 数组`)
+          else if (list.items.some(item => typeof item !== 'string' || !item.trim())) issues.push(`${label} 的列表项应为非空文字`)
           else if (list.items.length > MAX_ITEMS) issues.push(`${label}.lists[${listIndex + 1}].items 超过 ${MAX_ITEMS} 条`)
         })
       }
@@ -159,6 +163,10 @@ export function validateSimpleDoc(input: unknown): { doc: SimpleDoc; warnings: s
     if (!isPlainObject(attachment)) issues.push('attachment 应为对象')
     else {
       if (!text(attachment.title)) issues.push('attachment.title 必填（如「行前通知回执」）')
+      for (const field of ['paragraphs', 'signatureLines']) {
+        const lines = attachment[field]
+        if (lines !== undefined && (!Array.isArray(lines) || lines.some(line => typeof line !== 'string'))) issues.push('回执的段落与签名行应为文字')
+      }
       if (attachment.tables !== undefined) {
         if (!Array.isArray(attachment.tables)) issues.push('attachment.tables 应为数组')
         else attachment.tables.forEach((table, index) => checkTable(table, `attachment.tables[${index + 1}]`, issues))

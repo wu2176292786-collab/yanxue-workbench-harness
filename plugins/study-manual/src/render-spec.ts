@@ -1,8 +1,7 @@
 /**
  * 手册 JSON → artifact-services Office spec 的映射层。
  *
- * 只用 DOCX 引擎支持的 7 种 block（title/heading/paragraph/list/table/image/
- * page_break）。中文字体在 defaults.east_asia_font 里显式声明，另有
+ * 目录由排版器按实际章节计算页码。中文字体在 defaults.east_asia_font 里显式声明，另有
  * `heading_color` 补丁避免 Word 默认主题蓝；两者都由 python-docx 落到
  * w:rFonts/@w:eastAsia，不依赖渲染机器上的默认字体。
  */
@@ -13,6 +12,7 @@ export type Block =
   | { type: 'heading'; level: number; text: string; alignment?: 'left' | 'center' }
   | { type: 'paragraph'; text: string; alignment?: 'left' | 'center' | 'right' | 'justify'; indent_chars?: number; line_spacing_pt?: number; space_before_pt?: number; space_after_pt?: number }
   | { type: 'paragraph'; runs: { text: string; bold?: boolean; italic?: boolean; font_size_pt?: number; color?: string }[]; alignment?: 'left' | 'center'; indent_chars?: number; space_before_pt?: number; space_after_pt?: number }
+  | { type: 'contents' }
   | { type: 'list'; ordered?: boolean; items: string[] }
   | { type: 'table'; rows: (string | number | null)[][]; header?: boolean; column_widths_cm?: number[]; font_size_pt?: number }
   | { type: 'image'; path: string; width_cm?: number; caption?: string }
@@ -76,17 +76,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
 
   // ---- 目录 -------------------------------------------------------------------------
   blocks.push({ type: 'heading', level: 1, text: '目录' })
-  const contents: string[] = []
-  contents.push('封面')
-  for (const chapter of ['intro', 'destinations', 'schedule', 'daily', 'tasks', 'safety', 'packing', 'evaluation', 'appendix'] as const) {
-    const present = chapter === 'destinations' ? Boolean(manual.destinations?.length)
-      : chapter === 'schedule' ? Boolean(manual.schedule?.length)
-      : chapter === 'daily' ? Boolean(manual.daily?.length)
-      : chapter === 'tasks' ? Boolean(manual.tasks?.length)
-      : Boolean(manual[chapter])
-    if (present) contents.push(CHAPTER_TITLES[chapter])
-  }
-  blocks.push({ type: 'list', ordered: false, items: contents })
+  blocks.push({ type: 'contents' })
   if (manual.meta.version || manual.meta.organization) {
     blocks.push({ type: 'paragraph', runs: [
       { text: '编制：', bold: true }, { text: manual.meta.organization ?? '研学实践宝' },
@@ -123,7 +113,7 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
     }
     if (manual.intro.policyBasis) {
       blocks.push({ type: 'paragraph', runs: [
-        { text: '政策依据：', bold: true }, { text: manual.intro.policyBasis, italic: true },
+        { text: '政策依据：', bold: true }, ...policyRuns(manual.intro.policyBasis),
       ], indent_chars: 2 })
     }
   }
@@ -284,6 +274,13 @@ export function buildOfficeSpec(manual: Manual, options: { eastAsiaFont?: string
     header_text: `${manual.meta.title}${manual.meta.organization ? `　${manual.meta.organization}` : ''}`,
     blocks,
   }
+}
+
+function policyRuns(citation: string) {
+  return citation.split(/(《[^》]+》)/).filter(Boolean).flatMap(part => {
+    if (!part.startsWith('《')) return [{ text: part, italic: false }]
+    return part.split(/(（[^）]*）)/).filter(Boolean).map(text => ({ text, italic: !text.startsWith('（') }))
+  })
 }
 
 function page(blocks: Block[]): void {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { patchChatText, visibleAssistantText } from './patch-chat-text.mjs'
+import { patchChatText, patchConversationText, visibleAssistantText } from './patch-chat-text.mjs'
 
 const marker = ']<]minimax[>'
 const call = marker + '<invoke name="study_planning_update">' +
@@ -25,7 +25,7 @@ test('ordinary XML, Markdown and literal final brackets are preserved', () => {
 })
 
 test('bundle patch is idempotent and rejects changed or ambiguous renderer anchors', () => {
-  const source = 'MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions'
+  const source = '"message.branchUnavailable":`仅可从已完成轮次的最后一条消息分支`;MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions'
   const patched = patchChatText(source)
   assert.match(patched, /text:yxVisibleAssistantText\(block.text,streaming\)/)
   assert.equal(patchChatText(patched), patched)
@@ -53,4 +53,19 @@ test('移除写入机制解说，保留用户操作建议', () => {
 test('只移除独立的准备调用行', () => {
   assert.equal(visibleAssistantText('已整理。\n正在准备调用…\n请查看。', true), '已整理。\n请查看。')
   assert.equal(visibleAssistantText('系统正在准备调用车辆。', false), '系统正在准备调用车辆。')
+})
+
+test('分支按钮与回复使用相同的中文操作提示', () => {
+  const raw = '仅可从已完成轮次的最后一条消息分支'
+  const patched = patchChatText(`"message.branchUnavailable":\`${raw}\`;MarkdownText,{text:block.text,streaming,labels,fileMentions:mentions`)
+  assert.ok(patched.includes(`"message.branchUnavailable":\`${visibleAssistantText(raw, false)}\``))
+  assert.match(visibleAssistantText(raw, false), /请等回复完成/)
+})
+test('工具卡与行内裸句不再显示内部调用状态，保留有宾语的句子', () => {
+  const next = patchConversationText('"row.preparing":`正在准备调用`')
+  assert.equal(patchConversationText(next), '"row.preparing":`准备中`')
+  for (const prefix of ['study_trip_submit_document\n', '安排：']) {
+    assert.equal(visibleAssistantText(prefix + '正在准备调用', false), prefix)
+    assert.equal(visibleAssistantText(prefix + '正在准备调用车辆', false), prefix + '正在准备调用车辆')
+  }
 })

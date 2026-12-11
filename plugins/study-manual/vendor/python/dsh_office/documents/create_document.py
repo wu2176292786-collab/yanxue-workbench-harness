@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 from .shared import (
@@ -94,7 +95,11 @@ def configure_defaults(document: Any, spec: Any, docx: Any) -> dict[str, Any]:
         style.font.bold = True
         style.font.italic = False
         style.font.underline = False
-        style._element.get_or_add_rPr().rFonts.set(docx.oxml.ns.qn("w:eastAsia"), heading_east_asia)
+        heading_fonts = style._element.get_or_add_rPr().rFonts
+        # 模板的主题字体优先于显式字体。镜像内直接选择 TTC 中的简体家族。
+        heading_fonts.attrib.pop(docx.oxml.ns.qn("w:eastAsiaTheme"), None)
+        heading_face = "Noto Sans CJK SC" if sys.platform == "linux" and heading_east_asia in {"黑体", "SimHei"} else heading_east_asia
+        heading_fonts.set(docx.oxml.ns.qn("w:eastAsia"), heading_face)
         heading_format = style.paragraph_format
         heading_format.space_before = docx.shared.Pt(10 if style_name != "Title" else 0)
         heading_format.space_after = docx.shared.Pt(6)
