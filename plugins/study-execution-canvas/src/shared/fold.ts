@@ -3,6 +3,7 @@
  * Runs inside the Session projection registry: synchronous, deterministic, no I/O,
  * and returns the same state reference for events it does not consume.
  */
+import { toolErrorLabel } from './tool-error.ts'
 import type { ArtifactRecord, CallRecord, CallStatus, ExecutionEvent, ExecutionEventType, ExecutionState, TurnRecord } from './types.ts'
 
 export const MAX_CALLS = 200
@@ -121,10 +122,12 @@ function refsOf(args: any): Record<string, string> {
   return refs
 }
 
-function artifactOf(meta: any): ArtifactRecord | null {
-  const a = meta?.attachment
+function artifactOf(meta: any, id: string): ArtifactRecord | null {
+  const svg = meta?.kind === 'dsh-image-gen-svg' && typeof meta.svg === 'string' ? meta.svg : null
+  const a = svg ? { attachmentId: id, mediaType: 'image/svg+xml' } : meta?.attachment
   if (!a || typeof a.attachmentId !== 'string') return null
   return {
+    ...(svg ? { svg } : {}),
     attachmentId: a.attachmentId, mediaType: String(a.mediaType ?? ''), bytes: Number(a.bytes ?? 0), width: Number(a.width ?? 0), height: Number(a.height ?? 0),
     name: typeof a.name === 'string' ? a.name : null, provider: typeof meta.provider === 'string' ? meta.provider : null,
     model: typeof meta.model === 'string' ? meta.model : null, prompt: typeof meta.prompt === 'string' ? sanitize(meta.prompt, PROMPT_LIMIT) : null,
@@ -134,10 +137,10 @@ function artifactOf(meta: any): ArtifactRecord | null {
 }
 
 /** Images carried by a tool result's presentation data: one attachment or a batch. */
-function artifactsOf(meta: any): ArtifactRecord[] {
+function artifactsOf(meta: any, callKey: string): ArtifactRecord[] {
   if (!meta || typeof meta !== 'object') return []
-  if (Array.isArray(meta.images)) return meta.images.map(artifactOf).filter((x: ArtifactRecord | null): x is ArtifactRecord => x !== null)
-  const one = artifactOf(meta)
+  if (Array.isArray(meta.images)) return meta.images.map((image: unknown, index: number) => artifactOf(image, `${callKey}:${index}`)).filter((x: ArtifactRecord | null): x is ArtifactRecord => x !== null)
+  const one = artifactOf(meta, callKey)
   return one ? [one] : []
 }
 
@@ -228,7 +231,7 @@ export function foldEvent(state: ExecutionState, event: FoldEvent): ExecutionSta
       const allowed = outcome.startsWith('allowed')
       return withEvents({
         ...state,
-        calls: replaceCall(state.calls, call.callId, c => ({ ...c, status: allowed ? 'running' : 'denied', endedAt: allowed ? null : time, approval: { ...c.approval!, decidedAt: time, outcome } })),
+        calls: replaceCall(state.calls, call.callId, c => ({ ...c, status: allowed ? 'running' : outcome === 'cancelled' ? 'interrupted' : outcome === 'unavailable' ? 'failed' : 'denied', endedAt: allowed ? null : time, approval: { ...c.approval!, decidedAt: time, outcome } })),
       }, emit('approval.resolved', { toolCallId: call.callId, toolName: call.name, status: outcome, materialIds: call.materialIds }))
     }
     case 'tool/result': {
@@ -244,18 +247,23 @@ export function foldEvent(state: ExecutionState, event: FoldEvent): ExecutionSta
       const prompts = metaTasks.map(t => ({ taskId: String(t.taskId), materialId: String(t.materialId), role: String(t.role ?? 'suite'), prompt: sanitize(String(t.prompt ?? ''), PROMPT_LIMIT) }))
       const taskIds = uniq([...call.taskIds, ...prompts.map(p => p.taskId)])
       const materialIds = uniq([...call.materialIds, ...prompts.map(p => p.materialId)])
-      const status: CallStatus = call.status === 'denied' ? 'denied' : failed ? 'failed' : 'succeeded'
-      const artifacts = artifactsOf(meta)
-      const output = artifacts.length ? `${artifacts.length} 张图片 · ${artifacts[0]!.provider ?? ''}/${artifacts[0]!.model ?? ''}` : summarizeOutput(call.name, text)
+      const resultCode = data.error?.code ?? text.trim()
+      const code = failed && /^[A-Z][A-Z0-9_]*$/.test(resultCode) ? resultCode : null
+      const denied = call.status === 'denied' || code === 'APPROVAL_REJECTED'
+      const status: CallStatus = denied ? 'denied' : failed ? 'failed' : 'succeeded'
+      const artifacts = artifactsOf(meta, `svg:${state.sessionId}:${callId}`)
+      const error = failed && !denied ? (code ? toolErrorLabel(code) : sanitize(errorText)) : null
+      const output = denied ? toolErrorLabel('APPROVAL_REJECTED') : code ? toolErrorLabel(code)
+        : artifacts.length ? `${artifacts.length} 张图片 · ${artifacts[0]!.provider ?? ''}/${artifacts[0]!.model ?? ''}` : summarizeOutput(call.name, text)
       const projectId = typeof meta?.projectId === 'string' ? meta.projectId
         : (!failed && call.name === 'study_create_project' && /（(p_[A-Za-z0-9]+)）/.exec(text)?.[1]) || state.projectId
       const next = replaceCall(state.calls, callId, c => ({
-        ...c, status, endedAt: time, output, error: failed ? sanitize(errorText) : null, taskIds, materialIds,
+        ...c, status, endedAt: time, output, error, taskIds, materialIds,
         prompts: prompts.length ? prompts : c.prompts, provider: typeof meta?.provider === 'string' ? meta.provider : artifacts[0]?.provider ?? c.provider, artifacts,
         roles: prompts.length ? uniq(prompts.map(p => p.role)) : c.roles,
       }))
-      const events = [emit(failed ? 'tool.failed' : 'tool.completed', {
-        projectId, toolCallId: callId, toolName: call.name, runId: call.turn, status, outputSummary: output, taskIds, materialIds, error: failed ? sanitize(errorText) : null,
+      const events = [emit(status === 'denied' ? 'tool.denied' : failed ? 'tool.failed' : 'tool.completed', {
+        projectId, toolCallId: callId, toolName: call.name, runId: call.turn, status, outputSummary: output, taskIds, materialIds, error,
       })]
       if (!failed && prompts.length) events.push(emit('artifact.created', { projectId, toolCallId: callId, toolName: call.name, runId: call.turn, status: 'submitted', taskIds: prompts.map(p => p.taskId), materialIds }))
       if (!failed && artifacts.length) events.push(emit('artifact.created', { projectId, toolCallId: callId, toolName: call.name, runId: call.turn, status: 'attached', taskIds: artifacts.map(a => a.attachmentId), outputSummary: output }))

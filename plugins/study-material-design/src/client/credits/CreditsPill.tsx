@@ -67,7 +67,7 @@ function usableBalanceText(summary: { availableCredits: number; freeRemaining: n
 
 export interface CreditsPillProps {
   /** top：顶栏胶囊；dock：输入框下方状态栏（只显示今日已用）。 */
-  variant?: 'top' | 'dock'
+  variant?: 'top' | 'dock' | 'settings'
 }
 
 export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
@@ -87,7 +87,9 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
     const rect = wrapRef.current?.getBoundingClientRect()
     if (!rect) return
     const right = Math.max(12, Math.min(window.innerWidth - 12, window.innerWidth - rect.right))
-    if (variant === 'dock') setAnchor({ bottom: window.innerHeight - rect.top + 10, right })
+    if (variant === 'settings') {
+      setAnchor({ top: 12, right: Math.max(12, (window.innerWidth - 340) / 2) })
+    } else if (variant === 'dock') setAnchor({ bottom: window.innerHeight - rect.top + 10, right })
     else setAnchor({ top: rect.bottom + 10, right })
   }
 
@@ -135,7 +137,8 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
     : (summary ? formatCredits(summary.availableCredits) : '—')
 
   return <div ref={wrapRef} className={`stcr-wrap stcr-wrap--${variant}`} data-st-credits="">
-    <button
+    {variant === 'settings' ? <button type="button" className="mini-btn pj-primary"
+      aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>打开积分面板</button> : <button
       type="button"
       className={`stcr-pill${summary ? '' : ' is-muted'}`}
       aria-haspopup="dialog"
@@ -156,7 +159,7 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
         onClick={event => { event.stopPropagation(); openPanel('rules') }}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); openPanel('rules') } }}
       >{IconInfo}</span>}
-    </button>
+    </button>}
     {variant === 'top' && <button type="button" className="stcr-topup" onClick={topUp} title="用兑换码充值">充值</button>}
 
     {open && anchor && createPortal(<div data-st-credits="" data-st-credits-portal="">

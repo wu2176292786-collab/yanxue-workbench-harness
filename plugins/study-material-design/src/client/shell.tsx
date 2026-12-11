@@ -3,7 +3,7 @@ import { BRAND_MARK, BRAND_WORDMARK } from './brand-assets.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './ui.tsx'
-import { currentStudySession, rememberStudySession } from './session-focus.ts'
+import { currentStudySession, projectConversations, rememberStudySession } from './session-focus.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
 import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
 import { formatCredits } from './credits/api.ts'
@@ -303,7 +303,7 @@ export function useProjectIndex(useSessionList: SessionListHook, enabled: boolea
     )
     return () => { stopped = true }
   }, [enabled])
-  const sessionsOf = (projectId: string) => (links[projectId] ?? []).filter(id => existing.byId[id] && !existing.byId[id]!.parentSessionId)
+  const sessionsOf = (projectId: string) => projectConversations(links[projectId], existing.byId)
   return { projects, error, sessionsOf }
 }
 

@@ -31,19 +31,13 @@ export const COLUMN_WIDTH = 188
 export const ROW_HEIGHT = 72
 const MAX_ARTIFACT_NODES = 12
 
-const fromStage = (s: StageStatus): NodeStatus => s === 'waiting_human' ? 'waiting' : s === 'blocked' || s === 'skipped' ? 'pending' : s
+const fromStage = (s: StageStatus): NodeStatus => s === 'denied' ? 'cancelled' : s === 'waiting_human' ? 'waiting' : s === 'blocked' || s === 'skipped' ? 'pending' : s
 
 export const fromCall = (c: CallRecord): NodeStatus => c.status === 'awaiting_approval' ? 'waiting' : c.status === 'succeeded' ? 'done'
-  : c.status === 'interrupted' ? 'cancelled' : c.status === 'running' ? (c.retryOf ? 'retrying' : 'running') : 'failed'
+  : c.status === 'interrupted' || c.status === 'denied' ? 'cancelled' : c.status === 'running' ? (c.retryOf ? 'retrying' : 'running') : 'failed'
 
 const fromArtifact = (a: Artifact): NodeStatus => a.state === 'succeeded' ? 'done' : a.state === 'failed' || a.state === 'submission_unknown' ? 'failed'
   : a.state === 'cancelled' || a.state === 'unavailable' ? 'cancelled' : 'running'
-
-function combine(statuses: NodeStatus[]): NodeStatus {
-  if (!statuses.length) return 'pending'
-  for (const s of ['waiting', 'retrying', 'running', 'failed', 'cancelled'] as const) if (statuses.includes(s)) return s
-  return 'done'
-}
 
 export function buildGraph(exec: ExecutionState | null | undefined, derived: Derived, catalog: Record<string, MaterialInfo>): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const columns: GraphNode[][] = []
@@ -69,7 +63,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
       const mine = own.filter(c => c.name === name)
       const meta = toolMeta(name)
       return node(`tool:${name}`, name === 'skill' ? 'skill' : 'tool', {
-        label: meta.label, sub: `${name} · ${mine.length} 次`, status: combine(mine.map(fromCall)), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue,
+        label: meta.label, sub: `${name} · ${mine.length} 次`, status: fromCall(mine.at(-1)!), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue,
         badge: mine.some(c => c.retryOf) ? '重试' : null,
       })
     })
@@ -96,7 +90,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
       label: c.name === 'study_generate_designs' ? (c.roles.includes('key_visual') ? '主视觉候选生成' : '套图生产') : meta.label,
       sub: `${c.taskIds.length || c.artifacts.length || c.prompts.length || 1} 张 · ${c.provider ?? '生图服务'}`,
       status: fromCall(c), callIds: [c.callId], icon: meta.icon, hue: meta.hue,
-      badge: c.approval ? (c.approval.outcome ? (c.approval.outcome.startsWith('allowed') ? '已审批' : '已拒绝') : '待审批') : c.retryOf ? '重试' : null,
+      badge: c.status === 'denied' ? '已拒绝' : c.approval ? (c.approval.outcome ? (c.approval.outcome.startsWith('allowed') ? '已审批' : '已拒绝') : '待审批') : c.retryOf ? '重试' : null,
     })
   }
   const artifactColumn = (segment: CallRecord[]) => {
@@ -121,7 +115,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
     columns.push([node('human:kv', 'approval', { label: '人工选择主视觉', sub: picked ? '已选定' : '请在对话卡片里选择', status: picked ? 'done' : 'waiting', icon: 'user' })])
   }
   // Failed attempts without output collapse into one node; the attempt that follows keeps a retry edge from it.
-  const failedAttempts = rest.filter(c => (c.status === 'failed' || c.status === 'denied') && !c.artifacts.length && !c.taskIds.length)
+  const failedAttempts = rest.filter(c => c.status === 'failed' && !c.artifacts.length && !c.taskIds.length)
   const live = rest.filter(c => !failedAttempts.includes(c))
   const genColumn: GraphNode[] = []
   if (failedAttempts.length) {
@@ -135,7 +129,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
   for (const name of [...new Set(helpers.map(c => c.name))]) {
     const mine = helpers.filter(c => c.name === name)
     const meta = toolMeta(name)
-    genColumn.push(node(`tool:${name}`, 'tool', { label: meta.label, sub: `${name} · ${mine.length} 次`, status: combine(mine.map(fromCall)), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue }))
+    genColumn.push(node(`tool:${name}`, 'tool', { label: meta.label, sub: `${name} · ${mine.length} 次`, status: fromCall(mine.at(-1)!), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue }))
   }
   if (genColumn.length || (!kvCalls.length && !failedAttempts.length)) columns.push(genColumn.length ? genColumn : [node('stage:generate', 'tool', { label: '生成设计', sub: STAGE_TEXT[stage('generate').status], status: fromStage(stage('generate').status), icon: 'image', hue: ['#36c68f', '#159a6a'] })])
   artifactColumn(rest)
@@ -177,7 +171,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
   return { nodes, edges }
 }
 
-const STAGE_TEXT: Record<StageStatus, string> = { pending: '未开始', blocked: '等待依赖', running: '正在执行', done: '已完成', waiting_human: '等待人工确认', failed: '执行失败', retrying: '正在重试', cancelled: '已中断', skipped: '本次未执行' }
+const STAGE_TEXT: Record<StageStatus, string> = { pending: '未开始', blocked: '等待依赖', running: '正在执行', done: '已完成', waiting_human: '等待人工确认', failed: '执行失败', retrying: '正在重试', cancelled: '已中断', denied: '用户已拒绝', skipped: '本次未执行' }
 const STAGE_ICON: Record<StageId, string> = { parse: 'clipboard', plan: 'wand', generate: 'image', qa: 'scan', review: 'shield', deliver: 'package' }
 
 function edge(source: string, target: string): GraphEdge {

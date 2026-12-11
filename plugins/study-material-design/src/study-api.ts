@@ -19,7 +19,14 @@ export interface MaterialInfo {
   aspectLabel?: string
   physicalMm?: { width: number; height: number }
   safeZone?: { x: number; y: number; width: number; height: number }
+  generationAdvice?: string
   negativeSpaceHint?: string
+}
+
+export function generationAdvice(size?: MaterialInfo['physicalMm']): string | undefined {
+  if (size && size.width > 0 && size.height > 0 && Math.max(size.width, size.height) > 3 * Math.min(size.width, size.height)) {
+    return '位图生图将补边，建议直接按实物尺寸排版或生成 SVG。'
+  }
 }
 
 export interface PlanFacts {
@@ -186,6 +193,9 @@ export class StudyApi {
         physicalMm: m.physicalMm,
         safeZone: m.safeZone,
         negativeSpaceHint: m.negativeSpaceHint,
+        // dsh-tools 的快照校验把 undefined 属性值视为非 JSON，整个输出作废；
+        // 只有确有提示时才写这个键。
+        ...(generationAdvice(m.physicalMm) ? { generationAdvice: generationAdvice(m.physicalMm) } : {}),
       }))
     }
     return this.materialCache

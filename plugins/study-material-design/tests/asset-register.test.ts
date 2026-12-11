@@ -149,3 +149,14 @@ test('StudyApi: 后端失败时抛 StudyApiError，调用方据此禁止说“�
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
+
+test('物料工具目录按实际尺寸提示超宽和超高物料的生成路径', async t => {
+  const sizes = [[4000, 1000], [202, 25], [25, 202], [3, 1], [1, 3], [90, 120]]
+  const materials = sizes.map(([width, height], i) => ({ id: String(i), physicalMm: { width, height } }))
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ materials }))
+  const catalog = await new StudyApi({ baseUrl: 'http://localhost/' }).materials()
+  assert.deepEqual(catalog.map(m => Boolean(m.generationAdvice?.includes('SVG'))), [true, true, true, false, false, false])
+  // dsh-tools 的输出快照校验不允许 undefined 属性值：普通物料必须干脆没有这个键，
+  // 否则 study_list_materials 整个返回 INVALID_TOOL_OUTPUT（2026-12-10 实证回归）。
+  assert.deepEqual(catalog.map(m => 'generationAdvice' in m), [true, true, true, false, false, false])
+})

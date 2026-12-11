@@ -62,7 +62,7 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-step[data-s="waiting_human"] i { background: var(--xc-warn); color: #fff }
 .xc-step[data-s="failed"] { background: var(--xc-bad-soft); color: var(--xc-bad) }
 .xc-step[data-s="failed"] i { background: var(--xc-bad); color: #fff }
-.xc-step[data-s="cancelled"] { background: #f1eeea; color: var(--xc-ink-2) }
+.xc-step[data-s="cancelled"], .xc-step[data-s="denied"] { background: #f1eeea; color: var(--xc-ink-2) }
 .xc-step[data-s="blocked"] { color: var(--xc-ink-3) }
 .xc-step[data-s="skipped"] { color: var(--xc-ink-3) }
 .xc-step[data-s="skipped"] i { background: transparent; border: 1.5px dashed var(--xc-idle) }
@@ -108,7 +108,7 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-pill[data-s="running"], .xc-pill[data-s="retrying"] { background: var(--xc-brand-soft); color: #c2540a }
 .xc-pill[data-s="waiting"], .xc-pill[data-s="awaiting_approval"], .xc-pill[data-s="waiting_human"] { background: var(--xc-warn-soft); color: #9a5b00 }
 .xc-pill[data-s="done"], .xc-pill[data-s="succeeded"] { background: var(--xc-ok-soft); color: #137a55 }
-.xc-pill[data-s="failed"], .xc-pill[data-s="denied"] { background: var(--xc-bad-soft); color: var(--xc-bad) }
+.xc-pill[data-s="failed"] { background: var(--xc-bad-soft); color: var(--xc-bad) }
 
 /* nodes */
 .xc-node { width: 152px; min-height: 52px; padding: 8px 9px; border-radius: 13px; background: var(--xc-surface); border: 1px solid var(--xc-line-2); display: flex; gap: 8px; align-items: center; cursor: pointer; box-shadow: 0 1px 2px rgba(28,25,23,.05), 0 6px 16px -12px rgba(28,25,23,.35); transition: border-color .35s, box-shadow .35s, background .35s, opacity .35s; position: relative }
@@ -160,7 +160,7 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-dot[data-s="running"] { background: var(--xc-brand); color: #fff }
 .xc-dot[data-s="waiting"] { background: var(--xc-warn); color: #fff }
 .xc-dot[data-s="failed"] { background: var(--xc-bad); color: #fff }
-.xc-dot[data-s="interrupted"] { background: #d6d0c9; color: #fff }
+.xc-dot[data-s="interrupted"], .xc-dot[data-s="denied"] { background: #d6d0c9; color: #fff }
 .xc-tl-item b { font-size: 12.5px; font-weight: 600; display: block }
 .xc-tl-item span { font-size: 11.5px; color: var(--xc-ink-2); display: block; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
 .xc-tl-item em { font-style: normal; font-size: 11px; color: var(--xc-ink-3); white-space: nowrap }

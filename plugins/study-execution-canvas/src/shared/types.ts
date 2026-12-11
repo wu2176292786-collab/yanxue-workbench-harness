@@ -14,6 +14,7 @@ export type ExecutionEventType =
   | 'task.resumed'
   | 'tool.started'
   | 'tool.completed'
+  | 'tool.denied'
   | 'tool.failed'
   | 'approval.requested'
   | 'approval.resolved'
@@ -74,6 +75,7 @@ export interface CallRecord {
 
 export interface ArtifactRecord {
   attachmentId: string
+  svg?: string
   mediaType: string
   bytes: number
   width: number

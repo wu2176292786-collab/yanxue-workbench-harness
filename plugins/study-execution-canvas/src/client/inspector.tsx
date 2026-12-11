@@ -5,7 +5,7 @@ import type { CallRecord, ExecutionState } from '../shared/types.ts'
 import { GatewayErrorText } from './GatewayError.tsx'
 import { StatusGlyph, Tile } from './icons.tsx'
 import type { ProjectInfo } from './data.ts'
-import { approvalText, formatClock, formatDuration, TASK_STATE_TEXT, type Artifact, type QualityResult } from './model.ts'
+import { currentFinishedVersions, approvalText, formatClock, formatDuration, TASK_STATE_TEXT, type Artifact, type QualityResult } from './model.ts'
 
 export type Focus = { kind: 'call'; callId: string } | { kind: 'artifact'; id: string } | { kind: 'qa' } | null
 
@@ -165,7 +165,7 @@ function CheckRow({ ok, label, detail, by }: { ok: boolean | null; label: string
 
 /** Per-design checks: what the browser actually verified, and what nobody checked. */
 export function QualityInspection({ artifacts, urls, quality, catalog, onFocusArtifact, expectedRatio }: InspectorProps) {
-  const done = artifacts.filter(a => a.state === 'succeeded')
+  const done = currentFinishedVersions(artifacts.filter(a => a.state === 'succeeded'))
   const [pick, setPick] = useState<string | null>(null)
   useEffect(() => { if (!pick && done[0]) setPick(done[0].id) }, [pick, done])
   if (!done.length) return <div className="xc-empty"><span>还没有完成的设计稿可以检查。</span></div>

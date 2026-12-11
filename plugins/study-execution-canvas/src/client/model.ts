@@ -137,11 +137,11 @@ export function artifactsOf(exec: ExecutionState | null | undefined, tasks: Reco
 
 // ---- stages ------------------------------------------------------------------------------
 
-export type StageStatus = 'pending' | 'blocked' | 'running' | 'done' | 'waiting_human' | 'failed' | 'retrying' | 'cancelled' | 'skipped'
+export type StageStatus = 'pending' | 'blocked' | 'running' | 'done' | 'waiting_human' | 'failed' | 'retrying' | 'cancelled' | 'denied' | 'skipped'
 
 export const STAGE_STATUS_TEXT: Record<StageStatus, string> = {
   pending: '未开始', blocked: '等待依赖', running: '正在执行', done: '已完成', waiting_human: '等待人工确认',
-  failed: '执行失败', retrying: '正在重试', cancelled: '已中断', skipped: '本次未执行',
+  failed: '执行失败', retrying: '正在重试', cancelled: '已中断', denied: '用户已拒绝', skipped: '本次未执行',
 }
 
 export const STAGES: { id: StageId; label: string }[] = [
@@ -177,9 +177,17 @@ function callStageStatus(calls: CallRecord[], laterStarted: boolean, turnRunning
   if (calls.some(c => c.status === 'running')) return calls.some(c => c.status === 'running' && c.retryOf) ? 'retrying' : 'running'
   if (!calls.length) return 'pending'
   const last = calls.at(-1)!
-  if (!laterStarted && (last.status === 'failed' || last.status === 'denied')) return 'failed'
+  if (last.status === 'denied') return 'denied'
+  if (!laterStarted && last.status === 'failed') return 'failed'
   if (!laterStarted && (last.status === 'interrupted' || interrupted)) return 'cancelled'
   return laterStarted || !turnRunning ? 'done' : 'running'
+}
+
+export function currentFinishedVersions(finished: Artifact[]): Artifact[] {
+  // Artifacts arrive in call order. Keep independent outputs from the same batch.
+  const latestCall = new Map<string, string>()
+  for (const a of finished) if (a.materialId) latestCall.set(a.materialId, a.callId)
+  return finished.filter(a => !a.materialId || latestCall.get(a.materialId) === a.callId)
 }
 
 export function derive(exec: ExecutionState | null | undefined, artifacts: Artifact[], quality: Record<string, QualityResult>, projectMaterials: number | null): Derived {
@@ -218,16 +226,17 @@ export function derive(exec: ExecutionState | null | undefined, artifacts: Artif
   if (!note.generate) note.generate = artifacts.length ? `${finished.length}/${artifacts.length} 张已完成` : ''
 
   const gate = (prev: StageStatus, own: () => StageStatus): StageStatus => prev === 'done' || prev === 'skipped' ? own() : prev === 'pending' ? 'pending' : 'blocked'
-  const checked = finished.filter(a => quality[a.id] && quality[a.id]!.fileOk !== null)
+  const currentVersions = currentFinishedVersions(finished)
+  const checked = currentVersions.filter(a => quality[a.id] && quality[a.id]!.fileOk !== null)
   const qFailed = checked.some(a => quality[a.id]!.fileOk === false || quality[a.id]!.pdfOk === false || quality[a.id]!.ratioOk === false)
-  status.qa = gate(status.generate!, () => !finished.length ? 'pending' : checked.length < finished.length ? 'running' : qFailed ? 'failed' : 'done')
+  status.qa = gate(status.generate!, () => !currentVersions.length ? 'pending' : checked.length < currentVersions.length ? 'running' : qFailed ? 'failed' : 'done')
   const ratioFailed = checked.filter(a => quality[a.id]!.fileOk === true && quality[a.id]!.ratioOk === false).length
-  note.qa = finished.length
+  note.qa = currentVersions.length
     ? ratioFailed
-      ? `已自动检查 ${checked.length}/${finished.length} 张，有 ${ratioFailed} 张画面比例与要求不符——可回到对话让 Agent 按物料比例重新生成`
+      ? `已自动检查 ${checked.length}/${currentVersions.length} 张，有 ${ratioFailed} 张画面比例与要求不符——可回到对话让 Agent 按物料比例重新生成`
       : qFailed
-        ? `已自动检查 ${checked.length}/${finished.length} 张，有文件未通过检查——可在成果展台重新生成`
-        : `已自动检查 ${checked.length}/${finished.length} 张`
+        ? `已自动检查 ${checked.length}/${currentVersions.length} 张，有文件未通过检查——可在成果展台重新生成`
+        : `已自动检查 ${checked.length}/${currentVersions.length} 张`
     : artifacts.length && artifacts.every(a => a.state === 'unavailable') ? '成果记录已不可用，无法检查' : ''
 
   const reviewCall = calls.findLast(c => c.name === 'study_request_review')
@@ -246,9 +255,10 @@ export function derive(exec: ExecutionState | null | undefined, artifacts: Artif
 // ---- timeline ----------------------------------------------------------------------------
 
 export interface TimelineItem {
+  approvalResult?: string
   key: string
   label: string
-  status: 'running' | 'waiting' | 'done' | 'failed' | 'interrupted'
+  status: 'running' | 'waiting' | 'done' | 'failed' | 'denied' | 'interrupted'
   startedAt: number
   durationMs: number | null
   summary: string
@@ -262,7 +272,7 @@ export function timeline(exec: ExecutionState | null | undefined): TimelineItem[
   for (const c of exec.calls) {
     const meta = toolMeta(c.name)
     const status: TimelineItem['status'] = c.status === 'running' ? 'running' : c.status === 'awaiting_approval' ? 'waiting'
-      : c.status === 'succeeded' ? 'done' : c.status === 'interrupted' ? 'interrupted' : 'failed'
+      : c.status === 'succeeded' ? 'done' : c.status === 'denied' ? 'denied' : c.status === 'interrupted' ? 'interrupted' : 'failed'
     const last = items.at(-1)
     // Consecutive progress polls collapse into one row.
     if (c.name === 'study_task_status' && last && last.callIds.length && exec.calls.find(x => x.callId === last.callIds[0])?.name === 'study_task_status') {
@@ -281,9 +291,10 @@ export function timeline(exec: ExecutionState | null | undefined): TimelineItem[
       key: c.callId, label, status, startedAt: c.startedAt, durationMs: c.endedAt ? c.endedAt - c.startedAt : null,
       summary: c.status === 'awaiting_approval' ? `等待审批：${c.approval?.reason ?? ''}` : c.error ? c.input : c.output ?? c.input, error: c.error, callIds: [c.callId],
     })
-    if (c.approval?.decidedAt) items.push({
-      key: `${c.callId}:approval`, label: '费用审批', status: c.approval.outcome?.startsWith('allowed') ? 'done' : 'failed',
-      startedAt: c.approval.askedAt, durationMs: c.approval.decidedAt - c.approval.askedAt, summary: `${c.approval.reason} → ${approvalText(c.approval.outcome)}`, error: null, callIds: [c.callId],
+    if (c.approval) items.push({
+      key: `${c.callId}:approval`, label: '操作审批', status: c.approval.decidedAt === null ? (status === 'waiting' ? 'waiting' : 'interrupted') : c.approval.outcome?.startsWith('allowed') ? 'done' : c.approval.outcome === 'rejected' ? 'denied' : 'interrupted',
+      startedAt: c.approval.askedAt, durationMs: c.approval.decidedAt === null ? null : c.approval.decidedAt - c.approval.askedAt, summary: c.approval.reason,
+      approvalResult: c.approval.outcome ? `审批结果：${approvalText(c.approval.outcome)}` : '尚无审批结果', error: null, callIds: [c.callId],
     })
   }
   const d = exec.decisions
@@ -300,6 +311,8 @@ export function timeline(exec: ExecutionState | null | undefined): TimelineItem[
 
 export function approvalText(outcome: string | null | undefined): string {
   if (!outcome) return '待审批'
+  if (outcome === 'unavailable') return '审批通道不可用'
+  if (outcome === 'cancelled') return '审批已取消'
   if (outcome === 'allowed-once') return '允许一次'
   if (outcome.startsWith('allowed')) return '已允许'
   return '已拒绝'
@@ -330,7 +343,7 @@ export function toolCards(exec: ExecutionState | null | undefined, registered: s
       name, registered: registered ? registered.includes(name) : true, calls: own, status: (last?.status ?? 'idle') as ToolCard['status'],
       firstAt: own[0]?.startedAt ?? null, lastAt: last ? last.endedAt ?? last.startedAt : null,
       totalMs: own.reduce((sum, c) => sum + (c.endedAt ? c.endedAt - c.startedAt : 0), 0),
-      retries: own.filter(c => c.retryOf).length, failures: own.filter(c => c.status === 'failed' || c.status === 'denied').length,
+      retries: own.filter(c => c.retryOf).length, failures: own.filter(c => c.status === 'failed').length,
       materialIds: [...new Set(own.flatMap(c => c.materialIds))],
     }
   }).sort((a, b) => (a.firstAt ?? Infinity) - (b.firstAt ?? Infinity))

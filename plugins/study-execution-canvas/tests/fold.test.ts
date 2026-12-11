@@ -92,3 +92,13 @@ test('a user stop (aborted turn) pauses the run and the next turn resumes it', (
   s = foldEvent(s, { type: 'turn/start', seq: 4, time: 4, data: { turn: 7 } })
   assert.ok(s.events.some(e => e.type === 'task.resumed'))
 })
+
+test('工具结果和日志使用中文错误说明，未知代码显示操作未完成', () => {
+  for (const [code, label] of [['APPROVAL_CANCELLED', '这次审批已取消'], ['APPROVAL_UNAVAILABLE', '当前无法发起审批'], ['NEW_ERROR_CODE', '操作未完成']]) {
+    const call = foldEvent(initialState(SESSION), { type: 'tool/call', seq: 1, data: { name: 'generate_image', callId: 'c' } })
+    const result = foldEvent(call, { type: 'tool/result', seq: 2, data: { error: { code }, message: { toolCallId: 'c', isError: true } } })
+    assert.equal(result.calls[0]?.output, label)
+    assert.equal(result.calls[0]?.error, label)
+    assert.equal(result.events.at(-1)?.outputSummary, label)
+  }
+})

@@ -54,7 +54,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, any>> {
 }
 
 const ACTIONS = {
-  resume: () => '请从上次中断的地方继续执行研学物料设计流程。',
+  resume: () => '请从当前研学项目上次中断的地方继续。请核对已完成的操作，需要审批的未完成操作请重新发起审批。',
   regenerate: (b: Record<string, any>) => `请重新生成「${sanitize(String(b.materialName ?? b.materialId), 40)}」这一项设计，沿用已选主视觉风格。`,
   revise: (b: Record<string, any>) => `请修改「${sanitize(String(b.materialName ?? b.materialId), 40)}」：${String(b.instruction ?? '')}`,
   // Same wording as the study review card, so the execution projection records the decision.
@@ -73,7 +73,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await c.sessionProjections.register({
     key: PROJECTION_KEY,
     stateSchema,
-    stateVersion: 4,
+    stateVersion: 5,
     init: (header: { id: string }) => initialState(String(header.id)),
     apply: foldEvent,
     wire: { viewSchema: stateSchema, view: (state: ExecutionState) => state, summary: false },

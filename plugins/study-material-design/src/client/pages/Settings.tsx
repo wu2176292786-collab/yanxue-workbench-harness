@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 import { formatCredits } from '../credits/api.ts'
 import { api } from '../ui.tsx'
 import { useCredits, useCreditsAutoRefresh } from '../credits/store.ts'
+import { CreditsPill } from '../credits/CreditsPill.tsx'
 import { CreditsPricingCard } from '../credits/PricingCard.tsx'
 
 /** 宿主 theme 服务的最小面：字号读写 + 快照。 */
@@ -39,11 +40,6 @@ function logout(): void {
   void fetch('/__yx/logout', { method: 'POST', credentials: 'same-origin', redirect: 'manual' })
     .catch(() => {})
     .finally(() => window.location.reload())
-}
-
-/** 积分面板由 CreditsPill 持有：点击转译为胶囊点击，单一数据源（与头像菜单同一做法）。 */
-function openCreditsPanel(): void {
-  (document.querySelector('.stcr-wrap--top .stcr-pill') as HTMLButtonElement | null)?.click()
 }
 
 export function SettingsPage({ theme, useThemeRevision }: SettingsPageProps) {
@@ -105,7 +101,7 @@ export function SettingsPage({ theme, useThemeRevision }: SettingsPageProps) {
       </div>
       <div className="stg-row stg-row--action">
         <div className="stg-row-main"><b>明细、规则与兑换码充值</b><small>查看每笔积分去向，或用兑换码充值</small></div>
-        <button type="button" className="mini-btn pj-primary" onClick={openCreditsPanel}>打开积分面板</button>
+        <CreditsPill variant="settings" />
       </div>
       <CreditsPricingCard />
     </section>

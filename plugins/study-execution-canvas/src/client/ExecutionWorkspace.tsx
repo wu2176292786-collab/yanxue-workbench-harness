@@ -1,5 +1,7 @@
 /** Right-hand generation workspace: the Agent Execution Canvas for the current Session. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { StreamWarning } from './conversation.tsx'
+import { answerCurrent, liveApproval, type PendingSource } from './approval.ts'
 import { ratioOf, toolMeta } from '../shared/catalog.ts'
 import type { ExecutionState } from '../shared/types.ts'
 import { backstopExecutionState } from '../shared/fold.ts'
@@ -7,6 +9,7 @@ import { AgentExecutionGraph } from './AgentExecutionGraph.tsx'
 import { GatewayNoticeBanner, gatewayErrorLine } from './GatewayError.tsx'
 import { latestGatewayIssue } from './gateway-state.ts'
 import { postJson, useArtifactImages, useMaterialCatalog, useProject, useQuality, useRegisteredTools, useTasks, useTemplateMaterials, type ReadAttachment } from './data.ts'
+import { piecesOf } from './gallery-model.ts'
 import { MaterialGallery } from './gallery.tsx'
 import { buildGraph, type GraphNodeData } from './graph.ts'
 import { CurrentTaskInspector, PromptComparison, QualityInspection, type Focus } from './inspector.tsx'
@@ -16,6 +19,8 @@ import { AgentActivityTimeline, ToolDetailDrawer, ToolInvocationPanel, WorkflowS
 export const PROJECTION_KEY = 'studyExecution'
 
 export interface WorkspaceProps {
+  connectionState: { subscribe: PendingSource['subscribe']; getSnapshot: () => string | undefined }
+  pendingInteractions: PendingSource
   sessionId: string | undefined
   useProjection: (key: string) => unknown
   cancelTurn: (sessionId: string) => Promise<void>
@@ -24,7 +29,9 @@ export interface WorkspaceProps {
 
 type Tab = 'exec' | 'gallery' | 'tools' | 'log' | 'prompts'
 
-export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readAttachment }: WorkspaceProps) {
+export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readAttachment, pendingInteractions, connectionState }: WorkspaceProps) {
+  const requests = useSyncExternalStore(pendingInteractions.subscribe, pendingInteractions.getSnapshot)
+  const approval = liveApproval(requests, sessionId)
   const execRaw = useProjection(PROJECTION_KEY) as ExecutionState | null | undefined
   const exec = execRaw ? backstopExecutionState(execRaw, Date.now()) : execRaw
   const rootRef = useRef<HTMLDivElement>(null)
@@ -112,18 +119,29 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
     : derived.stages.at(-1)?.status === 'done' ? '全部完成，可下载交付文件' : String(facts.name ?? '等待用户发来策划方案')
   const label = (a: Artifact) => a.materialId ? catalog[a.materialId]?.name ?? a.materialId : '设计稿'
   const downloads = artifacts.filter(a => a.state === 'succeeded').flatMap(a => a.task?.printPdfUrl ? [{ label: `${label(a)} · 印刷 PDF`, url: fileUrl(a.task.printPdfUrl)!, file: undefined as string | undefined }]
-    : urls[a.id] ? [{ label: `${label(a)} · 图片`, url: urls[a.id]!, file: `${label(a)}.png` }] : [])
+    : urls[a.id] ? [{ label: `${label(a)} · 图片`, url: urls[a.id]!, file: `${label(a)}.${a.attachment?.svg ? 'svg' : 'png'}` }] : [])
   const graphSummary = activeCall ? `${toolMeta(activeCall.name).label} · 开始于 ${formatClock(activeCall.startedAt)}` : derived.current ? `${derived.current.label}` : ''
   const card = drawer ? cards.find(c => c.name === drawer) : undefined
   const materialName = (id: string) => catalog[id]?.name ?? id
   const focusArtifact = (id: string) => { setUserFocus({ kind: 'artifact', id }); setTab('exec') }
   const inspectorProps = { exec, artifacts, urls, quality, catalog, project, expectedRatio, onFocusArtifact: focusArtifact }
 
-  const gallery = (strip: boolean) => <MaterialGallery exec={exec} artifacts={artifacts} urls={urls} catalog={catalog} plannedMaterials={planned} projectMaterials={project?.materials ?? []} projectAssets={project?.assets ?? []} strip={strip} canAct={Boolean(sessionId)}
+  const pieces = piecesOf(exec, artifacts, planned, project?.materials, project?.assets)
+  const gallery = (strip: boolean) => <MaterialGallery exec={exec} pieces={pieces} urls={urls} catalog={catalog} strip={strip} canAct={Boolean(sessionId)}
     onFocusArtifact={focusArtifact} onOpenCalls={name => setDrawer(name)}
     onFollowup={(action, materialId, instruction) => followup({ action, materialId, materialName: materialName(materialId), instruction })} />
 
+  const approvalCard = approval && <section className="xc-notice" aria-label="操作审批">
+      <b>操作审批</b>
+      <p>{approval.displayReason?.zh || approval.reason || approval.toolName}</p>
+      {(['allowed-once', 'rejected'] as const).map(decision => <button key={decision} type="button" className="xc-btn" disabled={busy}
+        onClick={() => {
+          void act(() => answerCurrent(pendingInteractions, approval, decision), '已答复审批请求')
+        }}>{decision === 'allowed-once' ? '允许一次' : '拒绝'}</button>)}
+    </section>
+
   return <div className="xc-root" ref={rootRef} data-study-canvas="" data-maximized={fullscreen || undefined}>
+    <StreamWarning sessionId={sessionId} connectionState={connectionState} exec={execRaw} pending={Boolean(requests.get(sessionId ?? ''))} />
     <WorkspaceToolbar title={String(facts.name ? `${facts.name} · ${title}` : title)} subtitle={subtitle} busy={busy}
       canPause={derived.running && Boolean(sessionId)} pauseHint={derived.running ? '中断当前这一轮执行' : 'Agent 没有在执行'}
       canResume={derived.interrupted && Boolean(sessionId)} resumeHint="让 Agent 从中断处继续"
@@ -132,23 +150,24 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
       onPause={() => void act(() => cancelTurn(sessionId!), '已请求中断当前一轮')}
       onResume={() => void act(() => followup({ action: 'resume' }), '已让 Agent 继续')}
       onToggleLayout={() => setCompact(v => !v)} onRefresh={() => setRefresh(n => n + 1)} onShowLog={() => setTab('log')} />
+    {(tab !== 'exec' || compact) && approvalCard}
     <WorkflowStepper stages={derived.stages} />
     <GatewayNoticeBanner issue={gatewayIssue} />
     {(notice || taskError) && <div className="xc-notice" role="status">{notice || `研学后端读取失败：${taskError}（会自动重试）`}</div>}
     <div className="xc-tabs" role="tablist" aria-label="工作区视图">
-      {([['exec', 'AI 执行过程'], ['gallery', `设计成果 (${downloads.length})`], ['tools', '工具调用'], ['log', '运行日志'], ['prompts', '提示词（优化后）']] as [Tab, string][]).map(([id, label]) =>
+      {([['exec', 'AI 执行过程'], ['gallery', `设计成果 (${pieces.length})`], ['tools', '工具调用'], ['log', '运行日志'], ['prompts', '提示词（优化后）']] as [Tab, string][]).map(([id, label]) =>
         <button key={id} type="button" role="tab" className="xc-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
     </div>
     {exec === undefined && sessionId && <div className="xc-card xc-empty"><b>正在读取执行记录…</b></div>}
     {tab === 'exec' && <>
       <AgentExecutionGraph nodes={graph.nodes} edges={graph.edges} urls={urls} selected={focusNodeId} focusId={focusNodeId} onSelect={onSelectNode} live={derived.running} summary={graphSummary} />
       {!compact && <div className="xc-split">
-        <AgentActivityTimeline items={items} selectedCall={focus?.kind === 'call' ? focus.callId : null} onSelect={callId => setUserFocus({ kind: 'call', callId })} />
+        <AgentActivityTimeline approvalCard={approvalCard} liveCallId={approval?.callId} items={items} selectedCall={focus?.kind === 'call' ? focus.callId : null} onSelect={callId => setUserFocus({ kind: 'call', callId })} />
         <ToolInvocationPanel cards={cards} selected={drawer} onOpen={setDrawer} descriptions={registered.descriptions} />
       </div>}
       <CurrentTaskInspector focus={focus} {...inspectorProps} />
       {!compact && <section className="xc-card xc-panel" aria-label="设计成果预览">
-        <div className="xc-row" style={{ marginBottom: 8 }}><h3 className="xc-h xc-grow">设计成果预览 <small>{planned.length ? `${planned.length} 项` : ''}</small></h3>
+        <div className="xc-row" style={{ marginBottom: 8 }}><h3 className="xc-h xc-grow">设计成果预览 <small>{pieces.length ? `${pieces.length} 项` : ''}</small></h3>
           <button type="button" className="xc-btn ghost" onClick={() => setTab('gallery')}>成果展台 ›</button></div>
         {gallery(true)}
       </section>}

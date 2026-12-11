@@ -9,6 +9,8 @@
  *
  * 两个入口都是增量或等价替换；不接管图片工具的成果卡片。
  */
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { streamWatch } from './stream-watch.ts'
 import type { ExecutionState } from '../shared/types.ts'
 import { backstopExecutionState } from '../shared/fold.ts'
 import { GATEWAY_NAMESPACE, tr } from '../shared/i18n.ts'
@@ -70,6 +72,36 @@ export function GatewayStatusDock(props: SlotComponentProps) {
     </span>
     <GatewayUnknownCode notice={notice} />
   </div>
+}
+
+export function StreamWarning({ sessionId, connectionState, exec, pending }: {
+  sessionId?: string
+  connectionState: { subscribe: (listener: () => void) => () => void; getSnapshot: () => string | undefined }
+  exec?: ExecutionState | null
+  pending: boolean
+}) {
+  const status = useSyncExternalStore(connectionState.subscribe, connectionState.getSnapshot)
+  const [warn, setWarn] = useState(false)
+  const turn = exec?.activeTurn
+  const seq = exec?.lastSeq
+  useEffect(() => {
+    const watch = streamWatch()
+    const sample = () => {
+      const running = document.querySelector('[data-chat-running]:not([data-holding])')
+      const chat = running?.closest('[data-chat-following-tail]')
+      const text = Array.from(chat?.querySelectorAll('[data-streaming="true"]') ?? [], node => node.textContent).join('')
+      const disconnected = status === 'disconnected' || status === 'connecting'
+      const generating = Boolean(sessionId && (running || turn != null) && (!pending || disconnected))
+      setWarn(watch(generating, !disconnected, text, Date.now()))
+    }
+    sample()
+    const timer = setInterval(sample, 5000)
+    return () => clearInterval(timer)
+  }, [sessionId, turn, seq, status, pending])
+  return warn ? <div role="status" className="xc-notice">
+    连接可能已中断，请刷新页面后继续。已保存的内容不会丢失。
+    <button type="button" onClick={() => window.location.reload()}>刷新页面</button>
+  </div> : null
 }
 
 /** 注册对话区入口；由 client/index.tsx 调用。 */

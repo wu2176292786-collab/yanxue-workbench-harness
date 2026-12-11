@@ -18,7 +18,7 @@ import { zstdDecompressSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
+import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
 import { readGeneratedFile, resolveManualFileUrl } from './asset-file.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
@@ -289,7 +289,7 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value: any) => [{ type: 'text', text: `已展开「${value.promptPackage.title}」的生图提示词。把以下参数传给 generate_image：\n${JSON.stringify(value.promptPackage.imageGenArgs, null, 2)}\n负面词：${value.promptPackage.negativePrompt}\n注意：${value.promptPackage.notes.join(' ')}` }],
+      render: (_args, value: any) => [{ type: 'text', text: `已展开「${value.promptPackage.title}」的生图提示词。${generationAdvice(value.promptPackage.printSizeMm) ?? '把以下参数传给 generate_image。'}\n${JSON.stringify(value.promptPackage.imageGenArgs, null, 2)}\n负面词：${value.promptPackage.negativePrompt}\n注意：${value.promptPackage.notes.join(' ')}` }],
     },
     async execute(args, exec) {
       // Check slot keys against the template ourselves so the error names the
@@ -418,6 +418,7 @@ export function apply(ctx: Context, config: Config): void {
       render: (_args, value: any) => {
         const media = value.asset.mediaKind === 'document' ? '文档' : '图片'
         const lines = [`已登记进素材中心（${media}，assetId：${value.asset.id}，文件名：${value.asset.filename}）。`]
+        if (media === '图片') lines.push(`文件实测尺寸：${value.asset.width} × ${value.asset.height} px。`)
         if (value.material) {
           lines.push(`项目物料已更新为「已完成」（${value.material.materialId} × ${value.material.quantity}）。`)
         } else if (value.projectId && value.linkWarning) {

@@ -1,6 +1,6 @@
 /** Toolbar, stepper, activity timeline, tool center and tool detail drawer. */
 import { ChevronRight, Columns2, Download, Ellipsis, ExternalLink, Maximize2, Minimize2, Pause, Play, RefreshCw, Rows2 } from 'lucide-react'
-import { Fragment, memo, useEffect, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toolFigure, toolMeta } from '../shared/catalog.ts'
 import type { CallRecord } from '../shared/types.ts'
 import { GatewayErrorText } from './GatewayError.tsx'
@@ -95,14 +95,19 @@ export const WorkflowStepper = memo(({ stages }: { stages: Stage[] }) => {
 
 // ---- timeline ------------------------------------------------------------------------------
 
-export const AgentActivityTimeline = memo(({ items, selectedCall, onSelect }: { items: TimelineItem[]; selectedCall: string | null; onSelect: (callId: string) => void }) => {
+export const AgentActivityTimeline = memo(({ items, selectedCall, onSelect, approvalCard, liveCallId }: { approvalCard?: ReactNode; liveCallId?: string; items: TimelineItem[]; selectedCall: string | null; onSelect: (callId: string) => void }) => {
   const listRef = useRef<HTMLOListElement>(null)
   useEffect(() => { const el = listRef.current; if (el) el.scrollTop = el.scrollHeight }, [items.length])
   return <section className="xc-card xc-panel" aria-label="Agent 正在做什么">
     <h3 className="xc-h">Agent 正在做什么 <small>{items.length ? `${items.length} 条记录` : ''}</small></h3>
-    {items.length === 0 ? <div className="xc-empty"><span>Agent 还没有开始工作。把策划方案发到左侧对话里就会开始。</span></div>
+    {items.length === 0 && !approvalCard ? <div className="xc-empty"><span>Agent 还没有开始工作。把策划方案发到左侧对话里就会开始。</span></div>
       : <ol className="xc-tl" ref={listRef}>
-        {items.map(item => <li key={item.key}>
+        {items.map(item => approvalCard && item.approvalResult && item.status === 'waiting' && item.callIds.includes(liveCallId ?? '')
+          ? <li key={item.key}>{approvalCard}</li> : item.approvalResult ? <li key={item.key} className="xc-tl-item" style={{ cursor: 'default' }}>
+          <span className="xc-dot" data-s={item.status}><StatusGlyph status={item.status} /></span>
+          <div><b>{item.label}</b><span>{item.summary}</span><span>{item.approvalResult}</span></div>
+          <em>{formatDuration(item.durationMs)}</em>
+        </li> : <li key={item.key}>
           <button type="button" className="xc-tl-item" data-current={item.callIds.includes(selectedCall ?? '')} onClick={() => item.callIds[0] && onSelect(item.callIds[0])} disabled={!item.callIds.length}>
             <span className="xc-dot" data-s={item.status}><StatusGlyph status={item.status} /></span>
             <span style={{ display: 'block', minWidth: 0 }}>
@@ -113,6 +118,7 @@ export const AgentActivityTimeline = memo(({ items, selectedCall, onSelect }: { 
             <em>{item.status === 'running' ? '进行中' : item.status === 'waiting' ? '等待中' : formatDuration(item.durationMs)}</em>
           </button>
         </li>)}
+        {approvalCard && !items.some(item => item.approvalResult && item.status === 'waiting' && item.callIds.includes(liveCallId ?? '')) && <li>{approvalCard}</li>}
       </ol>}
   </section>
 })

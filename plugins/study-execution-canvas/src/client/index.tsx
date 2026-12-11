@@ -16,7 +16,7 @@ const TAB_ID = 'dsh-study-material-design/project-panel'
 /** Renders before the study plugin's own body for the same key. */
 const PRIORITY = -200
 
-export const inject = ['slots', 'sessions', 'uiConversation', 'sidebarRightTabs']
+export const inject = ['slots', 'sessions', 'uiConversation', 'uiSession', 'connection', 'sidebarRightTabs']
 
 export function apply(ctx: Context): void {
   const c = ctx as any
@@ -49,9 +49,8 @@ export function apply(ctx: Context): void {
     c.uiConversation.imageUrl(sessionId, { attachmentId: ref.attachmentId, mediaType: ref.mediaType, bytes: ref.bytes, width: ref.width, height: ref.height })
 
   c.slots.inject('sidebar.right.pane.tab', () => c.slots.register(
-    { name: 'sidebar.right.pane.tab', key: TAB_ID, priority: PRIORITY, inject: () => ({ cancelTurn, readAttachment }) },
-    (props: { sessionId?: string; useProjection: (key: string) => unknown; cancelTurn: WorkspaceProps['cancelTurn']; readAttachment: WorkspaceProps['readAttachment'] }) =>
-      ExecutionWorkspace({ sessionId: props.sessionId, useProjection: props.useProjection, cancelTurn: props.cancelTurn, readAttachment: props.readAttachment }),
+    { name: 'sidebar.right.pane.tab', key: TAB_ID, priority: PRIORITY, inject: () => ({ cancelTurn, readAttachment, pendingInteractions: c.uiSession.pendingInteractions, connectionState: c.get('connection').state }) },
+    (props: WorkspaceProps) => ExecutionWorkspace(props),
   ))
 
   /** 研学视觉灵感库：独立标签页，数据来自 dsh-image-gen 的 /inspiration 接口。 */

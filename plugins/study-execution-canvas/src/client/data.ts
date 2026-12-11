@@ -143,7 +143,10 @@ export function useArtifactImages(artifacts: Artifact[], sessionId: string | und
     for (const a of artifacts) {
       if (!a.attachment || owned.current.has(a.id) || pending.current.has(a.id)) continue
       pending.current.add(a.id)
-      void readAttachment(sessionId, a.attachment).then(url => {
+      const image = a.attachment.svg
+        ? Promise.resolve('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(a.attachment.svg))
+        : readAttachment(sessionId, a.attachment)
+      void image.then(url => {
         owned.current.set(a.id, url)
         setUrls(prev => ({ ...prev, [a.id]: url }))
       }, error => { pending.current.delete(a.id); console.warn('study-canvas: image read failed', a.id, error) }) // Retries on the next artifact change.
@@ -168,11 +171,16 @@ export function useQuality(artifacts: Artifact[], urls: Record<string, string>, 
       void (async () => {
         const image = await probeImage(url)
         const pdfOk = a.task ? (a.task.printPdfUrl ? await probeFile(fileUrl(a.task.printPdfUrl)!) : false) : null
-        const expected = expectedRatio(a)
-        const ratioOk = image && expected ? Math.abs(image.width / image.height - expected) / expected < 0.03 : image ? null : false
-        setResults(prev => ({ ...prev, [a.id]: { id: a.id, fileOk: Boolean(image), pdfOk, width: image?.width ?? null, height: image?.height ?? null, ratioOk } }))
+        setResults(prev => ({ ...prev, [a.id]: { id: a.id, fileOk: Boolean(image), pdfOk, width: image?.width ?? null, height: image?.height ?? null, ratioOk: null } }))
       })()
     }
   }, [artifacts, urls, expectedRatio])
-  return results
+  return Object.fromEntries(artifacts.flatMap(a => {
+    const result = results[a.id]
+    if (!result) return []
+    const expected = expectedRatio(a)
+    const ratioOk = !result.fileOk ? result.fileOk : result.width && result.height && expected
+      ? Math.abs(result.width / result.height - expected) / expected < 0.03 : null
+    return [[a.id, { ...result, ratioOk }]]
+  }))
 }

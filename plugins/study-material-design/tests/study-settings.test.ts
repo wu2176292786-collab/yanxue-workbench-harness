@@ -19,8 +19,14 @@ test('设置页只放真实控件：无 Agent 预设等开发者入口', () => {
   assert.ok(!noComments.includes('Agent 预设'), 'UI 文案不得出现 Agent 预设')
   // 退出登录走统一 fetch 路径
   assert.match(settingsSrc, /fetch\('\/__yx\/logout', \{ method: 'POST'/)
-  // 积分面板复用胶囊单一数据源
-  assert.match(settingsSrc, /stcr-wrap--top \.stcr-pill/)
+})
+
+test('设置页独立挂载积分入口，点击可通过共享组件打开概览', () => {
+  const pill = readFileSync(new URL('../src/client/credits/CreditsPill.tsx', import.meta.url), 'utf8')
+  assert.match(settingsSrc, /<CreditsPill variant="settings" \/>/)
+  assert.match(pill, /variant === 'settings' \? <button[^>]*onClick=\{toggle\}/)
+  assert.match(pill, /const toggle = [\s\S]*?openPanel\('overview'\)/)
+  assert.match(pill, /open && anchor && createPortal/)
 })
 
 test('字号控件夹在宿主允许范围内（10-22）', () => {

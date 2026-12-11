@@ -15,3 +15,8 @@ export function rememberStudySession(id: string | undefined): void {
 export function currentStudySession(): string | undefined {
   return lastSessionId
 }
+
+/** Links are ordered most-recent first; deleted sessions and subagents have no project chat entry. */
+export function projectConversations(ids: readonly string[] | undefined, existing: Record<string, { parentSessionId?: string | null } | undefined>) {
+  return (ids ?? []).filter(id => existing[id] && !existing[id]!.parentSessionId)
+}

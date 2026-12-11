@@ -5,18 +5,14 @@ import { ratioOf, shapeKind, specLabel, type MaterialInfo } from '../shared/cata
 import type { ExecutionState } from '../shared/types.ts'
 import { GatewayErrorText } from './GatewayError.tsx'
 import { StatusGlyph } from './icons.tsx'
-import { fileUrl, formatClock, TASK_STATE_TEXT, type Artifact } from './model.ts'
-import type { ProjectAsset, ProjectMaterialStatus } from './data.ts'
-import { piecesOf, type Piece } from './gallery-model.ts'
+import { fileUrl, formatClock, TASK_STATE_TEXT } from './model.ts'
+import type { Piece } from './gallery-model.ts'
 
 export interface GalleryProps {
   exec: ExecutionState | null | undefined
-  artifacts: Artifact[]
+  pieces: Piece[]
   urls: Record<string, string>
   catalog: Record<string, MaterialInfo>
-  plannedMaterials: string[]
-  projectMaterials: ProjectMaterialStatus[]
-  projectAssets: ProjectAsset[]
   strip?: boolean
   canAct: boolean
   onFocusArtifact: (id: string) => void
@@ -26,7 +22,7 @@ export interface GalleryProps {
 
 
 export const MaterialGallery = memo((p: GalleryProps) => {
-  const pieces = piecesOf(p.exec, p.artifacts, p.plannedMaterials, p.projectMaterials, p.projectAssets)
+  const { pieces } = p
   if (!pieces.length) return <div className="xc-empty"><span>确认物料清单并生成后，设计成果会陈列在这里。</span></div>
   return <div className={`xc-gallery${p.strip ? ' strip' : ''}`}>
     {pieces.map(piece => <PieceCard key={piece.key} piece={piece} {...p} />)}
@@ -57,7 +53,7 @@ function PieceCard({ piece, catalog, exec, urls, strip, canAct, onFocusArtifact,
   }
   return <article className="xc-piece" data-wide={!strip && (kind === 'ultrawide' || kind === 'wide')}>
     <button type="button" className="xc-stage" onClick={() => shown && onFocusArtifact(shown.id)} disabled={!shown} aria-label={`查看${title}的生成详情`}>
-      {documentAsset ? <div className="xc-frame" data-k={kind} style={{ '--r': String(ratio), backgroundImage: documentAsset.contentType.startsWith('image/') ? `url("/study${documentAsset.url}")` : undefined } as React.CSSProperties}>{documentAsset.contentType.startsWith('image/') ? null : '手册已归档'}</div> : img ? <div className="xc-frame" data-k={kind} style={{ '--r': String(ratio), backgroundImage: `url("${img}")` } as React.CSSProperties} />
+      {documentAsset ? <div className="xc-frame" data-k={kind} style={{ '--r': String(ratio), backgroundImage: documentAsset.contentType.startsWith('image/') ? `url("${fileUrl(documentAsset.url)}")` : undefined } as React.CSSProperties}>{documentAsset.contentType.startsWith('image/') ? null : '手册已归档'}</div> : img ? <div className="xc-frame" data-k={kind} style={{ '--r': String(ratio), backgroundImage: `url("${img}")` } as React.CSSProperties} />
         : <div className="xc-frame empty" data-k={kind} style={{ '--r': String(ratio) } as React.CSSProperties}>{shown ? TASK_STATE_TEXT[shown.state] ?? shown.state : '待生成'}</div>}
     </button>
     <div className="xc-piece-meta">
@@ -70,10 +66,10 @@ function PieceCard({ piece, catalog, exec, urls, strip, canAct, onFocusArtifact,
     {shown?.state === 'failed' && shown.task?.error && <div style={{ padding: '0 2px' }}><GatewayErrorText error={shown.task.error} /></div>}
     {!strip && <>
       <div className="xc-piece-actions">
-        {documentAsset && <a className="xc-btn" href={`/study${documentAsset.url}`} target="_blank" rel="noopener" download title="下载已归档手册"><Download />下载手册</a>}
+        {documentAsset && <a className="xc-btn" href={fileUrl(documentAsset.url)} target="_blank" rel="noopener" download title="下载已归档手册"><Download />下载手册</a>}
         {img && <a className="xc-btn" href={shown!.task?.imageUrl ? fileUrl(shown!.task.imageUrl) : img} target="_blank" rel="noopener" title="查看原图（效果图）"><ImageIcon />原图</a>}
         {pdf && <a className="xc-btn" href={fileUrl(pdf)} target="_blank" rel="noopener" download title="下载交付用印刷 PDF"><Download />交付 PDF</a>}
-        {img && !pdf && <a className="xc-btn" href={img} download={`${title}.png`} title="下载生成的图片（不含印刷排版）"><Download />下载图片</a>}
+        {img && !pdf && <a className="xc-btn" href={img} download={`${title}.${shown?.attachment?.svg ? 'svg' : 'png'}`} title="下载生成的图片（不含印刷排版）"><Download />下载图片</a>}
         {shown && <button type="button" className="xc-btn" onClick={() => onFocusArtifact(shown.id)} title="设计策略与生图提示词"><FileText />提示词</button>}
         <button type="button" className="xc-btn" onClick={() => onOpenCalls(toolName)} title="查看生图工具的调用记录">调用记录</button>
         <button type="button" className="xc-btn" aria-pressed={panel === 'spec'} onClick={() => setPanel(panel === 'spec' ? null : 'spec')}><Ruler />规格</button>
