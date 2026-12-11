@@ -1,4 +1,5 @@
 import { manualShape, normalizeArrays } from './array-shape.ts'
+import { repairTruncatedJson } from './json-repair.ts'
 
 /**
  * 研学手册内容模型与校验。
@@ -461,15 +462,26 @@ export function cleanTitle(value: string): string {
 /** 校验并归一化手册 JSON；失败抛出 ManualValidationError。fallbackTitle 用于在 meta 完全缺失或 title 为空时合成最小 meta。 */
 export function validateManual(input: unknown, fallbackTitle?: string): { manual: Manual; stats: ManualStats; warnings: string[] } {
   // 模型偶尔会把对象再 JSON 字符串化一次；在这里解一层，比让它重写整份手册便宜。
+  // W1：巨型手册双重编码字符串常在结尾缺收尾括号或中途截断——内容完好、缺的只是
+  // 收尾结构符，重写 9 次也补不齐。JSON.parse 失败时先做尾部修复，修复成功照常使用
+  // 并在 warnings 里如实记下，仍然失败才退回原文案。
+  const warnings: string[] = []
   if (typeof input === 'string') {
     try { input = JSON.parse(input) } catch {
-      throw new ManualValidationError([{ path: '$', message: '参数被截断或不是合法 JSON，这次调用没有执行。请把文档内容精简后，重新提交一次完整的工具调用（减少章节或缩短正文）。不要拆成多次调用，每次调用都会生成一份独立文件。' }])
+      const repaired = repairTruncatedJson(input as string)
+      if (!repaired) {
+        throw new ManualValidationError([{ path: '$', message: '参数被截断或不是合法 JSON，这次调用没有执行。请把文档内容精简后，重新提交一次完整的工具调用（减少章节或缩短正文）。不要拆成多次调用，每次调用都会生成一份独立文件。' }])
+      }
+      input = repaired.value
+      warnings.push(
+        `手册 JSON 尾部不完整（末尾缺收尾括号或被截断），已按最后一个完整章节内容补齐${repaired.closers ? `收尾符 ${repaired.closers}` : '结构'}生成` +
+        `${repaired.droppedChars > 0 ? `，尾部 ${repaired.droppedChars} 个未完成字符被丢弃` : ''}。请检查最后一章内容是否完整，缺失时只需补写该章。`,
+      )
     }
   }
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
     throw new ManualValidationError([{ path: '$', message: '手册应为 JSON 对象' }])
   }
-  const warnings: string[] = []
   let root: Record<string, unknown> = { ...(input as Record<string, unknown>) }
   unwrapManualWrapper(root, warnings)
   liftNestedMeta(root, warnings)

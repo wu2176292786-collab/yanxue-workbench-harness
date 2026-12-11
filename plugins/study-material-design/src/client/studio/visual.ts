@@ -121,7 +121,7 @@ export async function uploadImage(blob: Blob, filename: string, projectId: strin
 
 /** 取项目主视觉的图片内容，作为参考图交给生图模型。 */
 export async function fetchHeroBlob(hero: VisualHero, signal?: AbortSignal): Promise<Blob> {
-  const response = await call(`/study/files${hero.url}`, { credentials: 'same-origin', ...(signal ? { signal } : {}) })
+  const response = await call(hero.url.startsWith('/study/files/') ? hero.url : `/study/files${hero.url}`, { credentials: 'same-origin', ...(signal ? { signal } : {}) })
   if (!response.ok) throw new VisualApiError('项目主视觉的素材读不到（可能已被删除或移到回收站）', response.status)
   return await response.blob()
 }

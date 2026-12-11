@@ -134,7 +134,7 @@ export function HeroBlock({ hero, specRevision, useHero, canReference, onToggle,
 }) {
   const stale = specRevision !== null && hero.specRevision !== specRevision
   return <div className="yx-ms-hero">
-    <img src={`/study/files${hero.url}`} alt="项目主视觉" />
+    <img src={hero.url.startsWith('/study/files/') ? hero.url : `/study/files${hero.url}`} alt="项目主视觉" />
     <div className="yx-ms-hero-body">
       <label className="yx-ms-check">
         <input type="checkbox" checked={useHero && canReference} disabled={!canReference} onChange={e => onToggle(e.target.checked)} />

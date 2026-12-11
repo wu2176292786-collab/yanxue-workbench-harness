@@ -22,6 +22,7 @@ import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type 
 import { readGeneratedFile, resolveManualFileUrl } from './asset-file.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
+import { rewriteAssetUrls } from './passthrough-url.ts'
 
 export const name = 'dsh-study-material-design'
 export const inject = ['tools', 'webServer', 'skills', 'systemPrompt']
@@ -626,9 +627,16 @@ export function apply(ctx: Context, config: Config): void {
           if (req.headers.accept) headers.accept = String(req.headers.accept)
           const body = method === 'GET' || method === 'HEAD' ? undefined : await readRaw(req)
           const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
-          const payload = Buffer.from(await upstream.arrayBuffer())
+          let payload = Buffer.from(await upstream.arrayBuffer())
+          const upstreamType = upstream.headers.get('content-type') ?? 'application/octet-stream'
+          // T5：素材对象的 url 字段是后端内部路径 /api/files/…，浏览器与第三方
+          // 按 url 原样请求只能 404；JSON 响应里统一重写为可直接请求的
+          // /study/files 代理形式（rewriteAssetUrls 幂等，已带前缀的不重复加）。
+          if (upstreamType.includes('application/json') && payload.length) {
+            try { payload = Buffer.from(JSON.stringify(rewriteAssetUrls(JSON.parse(payload.toString('utf8'))))) } catch { /* 非 JSON 主体原样透传 */ }
+          }
           const responseHeaders: Record<string, string> = {
-            'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream',
+            'content-type': upstreamType,
           }
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition

@@ -68,7 +68,7 @@ export function taskDetailOf(raw: any): TaskDetail {
   }
 }
 
-export const fileUrl = (path: string | null | undefined) => path ? `/study/files${path}` : undefined
+export const fileUrl = (path: string | null | undefined) => path ? (path.startsWith('/study/files/') ? path : `/study/files${path}`) : undefined
 
 export const TASK_STATE_TEXT: Record<string, string> = {
   queued: '排队中', prepared: '准备中', submitting: '提交中', submitted: '生成中', generating: '生成中', composing: '排版中',

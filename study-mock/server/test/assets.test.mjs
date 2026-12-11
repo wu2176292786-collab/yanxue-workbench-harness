@@ -147,6 +147,24 @@ for (const driver of ['jsonl', 'postgres'])
     },
   );
 
+test('projectId query filters the asset list (T6 regression)', async (t) => {
+  const prior = config.auth.required;
+  config.auth.required = true;
+  t.after(() => {
+    config.auth.required = prior;
+  });
+  const { req, upload } = await fixture(t);
+  const mine = checked(await upload({ projectId: 'p_abc123' }), 201).asset;
+  checked(await upload({ projectId: 'p_other999' }), 201);
+  checked(await upload({}), 201);
+  const filtered = checked(await req('GET', '/api/assets?projectId=p_abc123'), 200);
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.assets[0].id, mine.id);
+  assert.equal(checked(await req('GET', '/api/assets?projectId=p_abc123&trashed=true'), 200).total, 0);
+  assert.equal(checked(await req('GET', '/api/assets'), 200).total, 3);
+  checked(await req('GET', '/api/assets?projectId=not-a-project'), 400);
+});
+
 test('invalid image, invalid folder and file size limit leave no new bytes', async (t) => {
   const { req, upload } = await fixture(t);
   const folderPath = join(FILES_DIR, 'uploads-assets');
