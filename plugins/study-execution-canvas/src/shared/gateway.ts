@@ -335,6 +335,16 @@ function buildNotice(
 }
 
 /**
+ * 聊天工具失败卡里的一行人话摘要：网关错误 → parseGatewayError 的单行文案；
+ * 识别不出来返回 null，调用方保留原文。被 deploy/images/harness/patch-tool-output.mjs
+ * 内联进宿主工具输出渲染器（T2：失败卡不再直出 [YX:code] 与 yanxue_gateway_error JSON）。
+ */
+export function plainGatewayErrorText(text: string | null | undefined, now: Date = new Date()): string | null {
+  const notice = parseGatewayError(text, 'zh', now)
+  return notice ? notice.text : null
+}
+
+/**
  * 一条历史错误是否已经过期，不应再作为「当前状态」展示。
  * - 额度类：跨过 Asia/Shanghai 自然日即失效（次日 00:00 重置）；
  * - 排队/限流等瞬时错误：5 分钟内有效；

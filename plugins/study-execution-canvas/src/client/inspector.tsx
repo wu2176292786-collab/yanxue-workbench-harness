@@ -178,7 +178,10 @@ export function QualityInspection({ artifacts, urls, quality, catalog, onFocusAr
     q.ratioOk === false && `画面比例与要求不符（实际 ${q.width}×${q.height}，要求 ${expected?.toFixed(3)}:1）`,
   ].filter(Boolean) as string[] : []
   const advice = q?.ratioOk === false
-    ? `建议：回到对话让 Agent 按 ${expected ? `${expected.toFixed(2)}:1` : '物料比例'} 的正确画幅重新生成，或在成果展台点「重新生成」。`
+    ? expected && expected >= 3
+      // 目标比例 ≥3:1 时超出位图模型能力（上游压回约 2.4–2.9:1），重新生成无济于事。
+      ? `注意：${expected.toFixed(2)}:1 属于超宽画幅，生图模型单次位图出不来，重新生成也会是这个结果；请让 Agent 按目标比例裁切底图或延展重排。`
+      : `建议：回到对话让 Agent 按 ${expected ? `${expected.toFixed(2)}:1` : '物料比例'} 的正确画幅重新生成，或在成果展台点「重新生成」。`
     : '建议：在成果展台对该物料点「重新生成」。'
   return <>
     <div className="xc-subtabs">{done.map(x => <button key={x.id} type="button" className="xc-chip" aria-pressed={x.id === a.id} onClick={() => setPick(x.id)}>{nameOf(catalog, x.materialId)}</button>)}</div>

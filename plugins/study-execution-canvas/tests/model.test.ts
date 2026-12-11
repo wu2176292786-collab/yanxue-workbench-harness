@@ -125,3 +125,50 @@ test('审批记录区分问题、待答和已答结果', () => {
   const row = timeline(state).at(-1)!
   assert.deepEqual([row.label, row.summary, row.approvalResult, row.durationMs], ['操作审批', '锁定团单？', '审批结果：允许一次', 2])
 })
+
+test('失败重试成功后失败节点降级为历史信息，不再与成品同屏矛盾（问题 7 回归）', () => {
+  let s = initialState(SESSION)
+  s = foldEvent(s, { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } })
+  for (let i = 0; i < 3; i++) {
+    s = foldEvent(s, { type: 'tool/call', seq: 2 + i * 2, time: 2 + i, data: { turn: 1, callId: `f${i}`, name: 'generate_image', arguments: `{"prompt":"手环 ${i}"}` } })
+    s = foldEvent(s, { type: 'tool/result', seq: 3 + i * 2, time: 3 + i, data: { error: { code: 'UPSTREAM', reason: 'upstream' }, message: { toolCallId: `f${i}`, isError: true, content: [{ type: 'text', text: 'upstream' }] } } })
+  }
+  // f2 的重试成功。
+  s = foldEvent(s, { type: 'tool/call', seq: 20, time: 20, data: { turn: 1, callId: 'r2', name: 'generate_image', arguments: '{"prompt":"手环"}', retryOf: 'f2' } })
+  s = foldEvent(s, { type: 'tool/result', seq: 21, time: 30, data: { meta: { kind: 'dsh-image-gen', attachment: { attachmentId: 'a9', mediaType: 'image/png', bytes: 1, width: 1500, height: 563 }, provider: 'p', model: 'm', output: 'png', prompt: '手环' }, message: { toolCallId: 'r2', content: [{ type: 'text', text: 'ok' }] } } })
+  s = foldEvent(s, { type: 'turn/end', seq: 22, time: 31, data: { turn: 1, reason: { kind: 'completed' } } })
+  const d = derive(s, artifactsOf(s, {}, {}), {}, null)
+  const g = buildGraph(s, d, {})
+  const failed = g.nodes.find(n => n.id === 'failed:generate')
+  assert.ok(failed)
+  assert.equal(failed!.data.status, 'done')
+  assert.match(failed!.data.label, /曾失败/)
+  assert.match(failed!.data.sub ?? '', /重试已成功/)
+})
+
+test('生成数量按物料去重：重试版本不多算（问题 7 回归）', () => {
+  let s = initialState(SESSION)
+  s = foldEvent(s, { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } })
+  // 同一物料 banner 先生成失败版（无产出），重试成功；计数应为 1/1 而不是 1/2。
+  s = foldEvent(s, { type: 'tool/call', seq: 2, time: 2, data: { turn: 1, callId: 'b0', name: 'generate_image', arguments: '{"prompt":"条幅","aspect_ratio":"3:1"}' } })
+  s = foldEvent(s, { type: 'tool/result', seq: 3, time: 3, data: { error: { code: 'UPSTREAM', reason: 'x' }, message: { toolCallId: 'b0', isError: true, content: [{ type: 'text', text: 'x' }] } } })
+  s = foldEvent(s, { type: 'tool/call', seq: 4, time: 4, data: { turn: 1, callId: 'b1', name: 'generate_image', arguments: '{"prompt":"条幅","aspect_ratio":"3:1"}', retryOf: 'b0' } })
+  s = foldEvent(s, { type: 'tool/result', seq: 5, time: 5, data: { meta: { kind: 'dsh-image-gen', attachment: { attachmentId: 'ab', mediaType: 'image/png', bytes: 1, width: 2118, height: 742 }, provider: 'p', model: 'm', output: 'png', prompt: '研学条幅 按 3:1 生成' }, message: { toolCallId: 'b1', content: [{ type: 'text', text: 'ok' }] } } })
+  s = foldEvent(s, { type: 'turn/end', seq: 6, time: 6, data: { turn: 1, reason: { kind: 'completed' } } })
+  const artifacts = artifactsOf(s, {}, {}, [{ id: 'banner', name: '研学条幅', ratio: 3 }])
+  assert.equal(artifacts.length, 1)
+  const d = derive(s, artifacts, {}, null)
+  assert.equal(d.stages.find(x => x.id === 'generate')!.note, '1/1 张已完成')
+})
+
+test('比例检查辅助：提示词比例命中则不误报，裁切指引跳过检查（问题 7 回归）', async () => {
+  const { promptRatios, promptExpectsCrop } = await import('../src/client/model.ts')
+  // f1 批量生图：提示词写 1:1 徽章，refs 是批级 3:2——成品 1:1 命中提示词。
+  assert.ok(promptRatios('做一张 1:1 的徽章草图').some(r => Math.abs(r - 1) < 0.01))
+  assert.ok(promptRatios('按 3:1（3072x1024 px）生成').some(r => Math.abs(r - 3) < 0.01))
+  assert.ok(promptRatios('按 3:1（3072x1024 px）生成').some(r => Math.abs(r - 3) < 0.03))
+  assert.equal(promptRatios('没有比例的提示词').length, 0)
+  assert.ok(promptExpectsCrop('交付前按 8:1 裁切（裁掉上下，保留约 37% 画面高度）'))
+  assert.ok(promptExpectsCrop('成品需按 10:1 重排'))
+  assert.equal(promptExpectsCrop('普通的物料提示词'), false)
+})

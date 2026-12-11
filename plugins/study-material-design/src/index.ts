@@ -362,12 +362,27 @@ export function apply(ctx: Context, config: Config): void {
       // The tool returns { projects, total }; declaring an array here made the
       // host reject every call with "value must be an array".
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value: any) => [{
-        type: 'text',
-        text: value.projects.length
-          ? `共 ${value.total} 个项目：\n${value.projects.map((p: any) => `- ${p.projectId} · ${p.name}（${p.school ?? '未填学校'} · ${p.status}${p.theme ? ` · ${p.theme}` : ''}）· 物料 ${p.materialCounts?.total ?? 0} 项`).join('\n')}`
-          : '还没有研学项目。',
-      }],
+      render: (_args, value: any) => {
+        // 同名同校的重复项目：Agent 必须提示用户选哪一份，不能自己挑（feature-test 问题 4）。
+        const groups = new Map<string, any[]>()
+        for (const p of value.projects) {
+          const key = `${String(p.name ?? '').trim()}::${String(p.school ?? '').trim()}`
+          groups.set(key, [...(groups.get(key) ?? []), p])
+        }
+        const dupKeys = new Set([...groups.entries()].filter(([, g]) => g.length > 1).map(([k]) => k))
+        const lines = value.projects.map((p: any) => {
+          const dup = dupKeys.has(`${String(p.name ?? '').trim()}::${String(p.school ?? '').trim()}`)
+          const created = typeof p.createdAt === 'number' ? new Date(p.createdAt).toISOString().slice(0, 10) : ''
+          return `- ${p.projectId} · ${p.name}（${p.school ?? '未填学校'} · ${p.status}${p.theme ? ` · ${p.theme}` : ''}${created ? ` · 创建于 ${created}` : ''}）· 物料 ${p.materialCounts?.total ?? 0} 项${dup ? ' ⚠️ 同名同校重复项目' : ''}`
+        })
+        const dupNote = dupKeys.size
+          ? `\n注意：有 ${dupKeys.size} 组同名同校的重复项目。它们的策划数据各自独立、互不同步；继续工作前必须问用户要在哪一个项目上继续，不要替用户猜，也不要把内容写进两份。`
+          : ''
+        return [{
+          type: 'text',
+          text: value.projects.length ? `共 ${value.total} 个项目：\n${lines.join('\n')}${dupNote}` : '还没有研学项目。',
+        }]
+      },
     },
     async execute(args, exec) {
       return await api.listProjects(args.limit ?? 10, exec.signal) as any

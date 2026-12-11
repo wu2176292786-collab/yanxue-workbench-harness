@@ -1,6 +1,6 @@
 /** Business data the canvas reads from the study Host routes. */
 import { useEffect, useRef, useState } from 'react'
-import { fileUrl, TERMINAL, taskDetailOf, type Artifact, type QualityResult, type TaskDetail } from './model.ts'
+import { fileUrl, promptExpectsCrop, promptRatios, TERMINAL, taskDetailOf, type Artifact, type QualityResult, type TaskDetail } from './model.ts'
 import type { ArtifactRecord } from '../shared/types.ts'
 import type { MaterialInfo } from '../shared/catalog.ts'
 
@@ -179,8 +179,24 @@ export function useQuality(artifacts: Artifact[], urls: Record<string, string>, 
     const result = results[a.id]
     if (!result) return []
     const expected = expectedRatio(a)
-    const ratioOk = !result.fileOk ? result.fileOk : result.width && result.height && expected
-      ? Math.abs(result.width / result.height - expected) / expected < 0.03 : null
+    let ratioOk: boolean | null
+    if (!result.fileOk) ratioOk = result.fileOk
+    else if (!result.width || !result.height) ratioOk = null
+    else if (promptExpectsCrop(a.prompt)) {
+      // 提示词本身要求「生成后按物料比例裁切/重排」：位图不是成品比例，
+      // 比例检查不适用，不视为缺陷（feature-test 问题 7：批量生图误报）。
+      ratioOk = null
+    } else {
+      const actual = result.width / result.height
+      const mentioned = promptRatios(a.prompt)
+      if (mentioned.length && mentioned.some(r => Math.abs(actual - r) / r < 0.03)) {
+        // 批量生图共用一组 refs：提示词为这张图明确写了别的比例且成品命中，
+        // 就不能拿批级 refs 判它「与要求不符」。
+        ratioOk = true
+      } else {
+        ratioOk = expected ? Math.abs(actual - expected) / expected < 0.03 : null
+      }
+    }
     return [[a.id, { ...result, ratioOk }]]
   }))
 }

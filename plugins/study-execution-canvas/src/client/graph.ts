@@ -119,9 +119,24 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
   const live = rest.filter(c => !failedAttempts.includes(c))
   const genColumn: GraphNode[] = []
   if (failedAttempts.length) {
+    // 失败尝试之后如有任何一次重试成功，成品已在成品列里——失败节点如实降级为
+    // 「曾失败，已重试成功」的历史信息，不再以 failed 红态与成品列同屏矛盾。
+    // 沿 retryOf 链传递查找：链上任何一次成功就算这批失败已补救。
+    const recovered = failedAttempts.some(c => {
+      let cur: string | undefined = c.callId
+      for (let depth = 0; depth < 20 && cur; depth += 1) {
+        const next = rest.find(x => x.retryOf === cur)
+        if (!next) return false
+        if (next.status === 'succeeded') return true
+        cur = next.callId
+      }
+      return false
+    })
     const tried = [...new Set(failedAttempts.map(c => c.provider ?? '默认通道'))]
     columns.push([node('failed:generate', 'tool', {
-      label: `${toolMeta(failedAttempts[0]!.name).label} · 失败 ×${failedAttempts.length}`, sub: `尝试过：${tried.join('、')}`, status: 'failed',
+      label: recovered ? `${toolMeta(failedAttempts[0]!.name).label} · 曾失败 ×${failedAttempts.length}` : `${toolMeta(failedAttempts[0]!.name).label} · 失败 ×${failedAttempts.length}`,
+      sub: recovered ? `尝试过：${tried.join('、')}；后续重试已成功` : `尝试过：${tried.join('、')}`,
+      status: recovered ? 'done' : 'failed',
       callIds: failedAttempts.map(c => c.callId), icon: 'image', hue: ['#ff8a8a', '#e5484d'],
     })])
   }
