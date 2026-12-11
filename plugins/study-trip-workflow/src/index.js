@@ -235,7 +235,7 @@ export function apply(ctx, config = {}) {
       const trip = store.resolve(args.tripId)
       const { doc, state, warnings } = store.submit(trip, args.document, args.markdown)
       const url = `/study-trip/files/${trip.id}/${doc.key}.html`
-      const lead = `「${doc.title}」已保存（约 ${state.chars} 字）。链接：${url}\n${doc.review ? '这份需要用户本人审核，现在是草稿，不要说已定稿。' : '这份已完成。'}${warnings.length ? `\n提醒：${warnings.join(' ')}` : ''}`
+      const lead = `「${doc.title}」已保存（约 ${state.chars} 字）。链接：${url}\n${doc.review ? '这份需要用户本人审核，现在是草稿，不要说已定稿。' : '这份已完成。'}\n用户要 PDF/Word 时，用 study_generate_document 排版，参数填 fromTrip={"tripId":"${trip.id}","document":"${doc.key}"}——系统直接读这份已通过检查的正文排版，不要自己再写一遍。${warnings.length ? `\n提醒：${warnings.join(' ')}` : ''}`
       return { ...withStatus(trip, lead), url, document: doc.key }
     },
   })

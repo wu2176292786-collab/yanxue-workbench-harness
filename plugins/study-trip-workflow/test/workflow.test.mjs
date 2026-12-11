@@ -272,3 +272,28 @@ test('计数跨重读、选包和不同失败原因保留，通过后清除', t 
   store.submit(store.get(trip.id), 'safety-plan', SAFETY_PLAN)
   assert.equal(store.get(trip.id).gateFailures['safety-plan'], undefined)
 })
+
+test('质量门：需要用户审核的文件，标题不能自称定稿（stress6 T1：预案标题写「定稿版」而页面横幅写「草稿」）', () => {
+  const plan = DOC_BY_KEY.get('safety-plan')
+  const claimed = checkDocument(plan, BRIEF, SAFETY_PLAN.replace('# 安全应急预案', '# 安全应急预案（定稿版）'))
+  assert.equal(claimed.ok, false)
+  assert.match(claimed.issues.join('\n'), /标题里写了「定稿」.*用户本人审核/)
+  // 正文里提到「已定稿版本」的课程依据不受影响，只查一级标题。
+  const bodyMention = checkDocument(plan, BRIEF, SAFETY_PLAN.replace('为保障师生安全制定本预案。', '课程依据为已定稿版本的课程方案，为保障师生安全制定本预案。'))
+  assert.equal(bodyMention.ok, true)
+  // 不需要审核的文件不受这条限制。
+  const notice = DOC_BY_KEY.get('pre-trip-notice')
+  assert.equal(notice.review, undefined)
+  assert.doesNotMatch(checkDocument(notice, BRIEF, '# 行前通知（最终版）').issues.join(), /标题里写了/)
+})
+
+test('行前通知必须有回执章节（stress6 T1：网页版通知没有回执签名栏）', () => {
+  const notice = DOC_BY_KEY.get('pre-trip-notice')
+  assert.ok(notice.sections.some(group => group.includes('回执')))
+  const body = (extra) => `# 行前通知与物品清单\n\n杭州市西溪实验小学 2027年3月18日 前往良渚古城遗址公园。集合：校门口 7:30。携带：水杯。着装：运动鞋。请勿携带零食。联系：班主任。${'请家长配合做好孩子的行前准备工作。'.repeat(15)}${extra}\n`
+  const missing = checkDocument(notice, BRIEF, body(''))
+  assert.equal(missing.ok, false)
+  assert.match(missing.issues.join(), /缺少「回执」相关内容/)
+  assert.equal(checkDocument(notice, BRIEF, body('\n\n## 行前通知回执\n\n学生姓名：＿＿＿\n家长签字：＿＿＿\n')).ok, true)
+  assert.match(notice.brief, /## 回执/)
+})

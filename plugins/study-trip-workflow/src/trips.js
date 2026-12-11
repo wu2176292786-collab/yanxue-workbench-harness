@@ -178,7 +178,7 @@ export function createTripStore(dataDir) {
   /** 提交一份文件：过质量门才落盘。 */
   const submit = (trip, key, markdown) => {
     const doc = requireDoc(trip, key)
-    if (doc.external) throw new TripError('external_document', `「${doc.title}」不在这里写。${doc.brief}`)
+    if (doc.external) throw new TripError('external_document', `「${doc.title}」不是文字文件，不需要提交正文。请按这份文件在文件包清单里的制作方式做好成品，再登记。`)
     const result = checkDocument(doc, effectiveBrief(trip.brief), markdown)
     if (!result.ok) {
       // 收敛机制（2026-12-09）：连续打回会烧掉大量 token（云上实测五轮烧穿日预算）。

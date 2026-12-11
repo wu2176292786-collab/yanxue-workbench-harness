@@ -176,9 +176,14 @@ test('地图：车程按段返回，大巴时间按系数放大并说明口径',
 
 test('地图：查地点、查周边，以及找不到、额度用完、连不上的提示', async (t) => {
   let mode = 'ok'
+  let quotaHits = 0
   const { fetchImpl } = fakeMap(async (body) => {
     if (mode === 'down') throw new Error('ECONNREFUSED')
-    if (mode === 'quota') return { status: 429, body: { error: { code: 'map_quota_exceeded', message: 'x' } } }
+    if (mode === 'quota' || mode === 'once') {
+      quotaHits++
+      if (mode === 'once') mode = 'ok'
+      return { status: 429, body: { error: { code: 'map_quota_exceeded', message: 'x' } } }
+    }
     if (mode === 'missing') return { status: 404, body: { error: { code: 'place_not_found', message: '地图上找不到「不存在」' } } }
     if (body.op === 'place') return { body: { op: 'place', query: body.query, city: body.city ?? '', places: body.query === '空' ? [] : [place(body.query)] } }
     return { body: { op: 'nearby', kind: body.kind, radius: body.radius ?? 3000, center: place(body.center), places: [{ ...place('余杭区第二人民医院'), distanceMeters: 1850, tel: '0571-2' }] } }
@@ -196,6 +201,11 @@ test('地图：查地点、查周边，以及找不到、额度用完、连不�
   await assert.rejects(call('study_map_route', { stops: ['a', '不存在'] }), (e) => e.code === 'place_not_found')
   mode = 'quota'
   await assert.rejects(call('study_map_route', { stops: ['a', 'b'] }), (e) => e.code === 'map_busy')
+  assert.equal(quotaHits, 2)
+  mode = 'once'
+  const recovered = await call('study_map_place', { query: '临时限流' })
+  assert.match(recovered.text, /临时限流/)
+  assert.equal(quotaHits, 3)
   mode = 'down'
   await assert.rejects(call('study_map_route', { stops: ['a', 'b'] }), (e) => e.code === 'map_unreachable')
 })

@@ -60,3 +60,11 @@ test('手册嵌套列表恢复后照常验证和保留业务 item 字段', () =>
   assert.deepEqual(manual.safety?.emergency?.contacts, [{role:'领队'}])
   assert.deepEqual(manual.evaluation?.selfCheck, [{item:'观察', levels:['好','较好']}])
 })
+
+test('截断参数和压测中放错层级的字段有具体修正位置', () => {
+  assert.throws(() => validateManual('{"meta":'), /参数被截断或不是合法 JSON，这次调用没有执行。.*精简.*重新提交一次完整的工具调用.*不要拆成多次调用，每次调用都会生成一份独立文件/)
+  const { warnings } = validateManual({...minimal, rules:['随队'], item:'观察', materialRowId:'pm_1'})
+  assert.match(warnings.join(' '), /safety\.rules/)
+  assert.match(warnings.join(' '), /evaluation\.selfCheck\[\]\.item/)
+  assert.match(warnings.join(' '), /study_register_asset/)
+})

@@ -175,3 +175,38 @@ test('无序条目按正文缩进，有序条目保留编号及顺序', () => {
     { type: 'list', ordered: true, items: ['签到', '集合'] },
   ])
 })
+
+test('页数上限在真实工具入口执行，超页和页数未知时清理本次产物', async t => {
+  const { mkdtemp, readdir, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { apply } = await import('../src/index.ts')
+  const { OfficeRuntime } = await import('../src/office-runtime.ts')
+  const outputDir = await mkdtemp(join(tmpdir(), 'document-cap-'))
+  t.after(() => rm(outputDir, { recursive: true, force: true }))
+  const tools = new Map()
+  apply({ tools: { register(tool: any) { tools.set(tool.name, tool) } }, effect() {} } as any, { outputDir })
+  const execute = tools.get('study_generate_document').execute
+  const document = { meta: {title:'简报'}, sections:[{heading:'活动', paragraphs:['学'.repeat(300)]}] }
+  const create = t.mock.method(OfficeRuntime.prototype, 'createDocument', async ({ projectRoot, outputName }) => {
+    await writeFile(join(projectRoot, outputName), 'mock')
+    return { relativePath:outputName }
+  })
+  let pageCount: number | undefined = 3
+  t.mock.method(OfficeRuntime.prototype, 'convertToPdf', async () => ({ok:true, relativePath:'简报.pdf', absolutePath:'简报.pdf', pageCount}))
+  t.mock.method(OfficeRuntime.prototype, 'inspectPdfFonts', async () => ({ok:true, usable:true}))
+  await assert.rejects(execute({document,maxPages:1.5}), /must be an integer/)
+  for (const maxPages of [-1, 0]) await assert.rejects(execute({document,maxPages}), /正整数/)
+  assert.equal(create.mock.callCount(), 0)
+  const accepted = await execute({document,maxPages:3})
+  assert.equal(accepted.pageCount, 3)
+  await assert.rejects(execute({document,maxPages:2}), /3 页，超过要求的 2 页。本次正文约 300 字，按这个结构 2 页最多约 200 字/)
+  pageCount = undefined
+  await assert.rejects(execute({document,maxPages:1}), /未能核实/)
+  assert.deepEqual(await readdir(outputDir), [accepted.id])
+})
+
+test('截断或放错层级时提示如何修正', () => {
+  assert.throws(() => validateSimpleDoc('{"meta":'), /参数被截断或不是合法 JSON，这次调用没有执行。.*精简.*重新提交一次完整的工具调用.*不要拆成多次调用，每次调用都会生成一份独立文件/)
+  assert.match(validateSimpleDoc({...valid, paragraphs:['x']}).warnings.join(' '), /sections\[\]\.paragraphs/)
+})

@@ -208,6 +208,19 @@ export interface ManualStats {
 }
 
 const CHAPTERS = ['cover', 'intro', 'destinations', 'schedule', 'daily', 'tasks', 'safety', 'packing', 'evaluation', 'appendix'] as const
+const chapterFieldLocations: Record<string, string> = {
+  background: 'intro.background', significance: 'intro.significance', objectives: 'intro.objectives',
+  knowledge: 'intro.objectives.knowledge', process: 'intro.objectives.process', attitude: 'intro.objectives.attitude',
+  overview: 'intro.overview', highlights: 'destinations[].highlights', rows: 'schedule[].rows',
+  segments: 'daily[].segments', taskIds: 'daily[].taskIds', rubric: 'tasks[].rubric', steps: 'tasks[].steps',
+  emergency: 'safety.emergency', contacts: 'safety.emergency.contacts', rules: 'safety.rules',
+  required: 'packing.required', optional: 'packing.optional', forbidden: 'packing.forbidden',
+  selfCheck: 'evaluation.selfCheck', reflection: 'evaluation.reflection', groupReport: 'evaluation.groupReport',
+  summary: 'evaluation.summary（学习总结）或 destinations[].summary（地点简介）', item: 'evaluation.selfCheck[].item（自评条目）',
+  materialId: '素材登记工具 study_register_asset 的 materialId 参数', materialRowId: '素材登记工具 study_register_asset 的 materialRowId 参数',
+  notes: 'appendix.notes', disclaimers: 'appendix.disclaimers', contact: 'appendix.contact',
+}
+
 type Chapter = typeof CHAPTERS[number]
 
 const MAX_TEXT = 20_000
@@ -450,7 +463,7 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
   // 模型偶尔会把对象再 JSON 字符串化一次；在这里解一层，比让它重写整份手册便宜。
   if (typeof input === 'string') {
     try { input = JSON.parse(input) } catch {
-      throw new ManualValidationError([{ path: '$', message: '手册应是 JSON 对象，收到的是无法解析的字符串' }])
+      throw new ManualValidationError([{ path: '$', message: '参数被截断或不是合法 JSON，这次调用没有执行。请把文档内容精简后，重新提交一次完整的工具调用（减少章节或缩短正文）。不要拆成多次调用，每次调用都会生成一份独立文件。' }])
     }
   }
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
@@ -483,7 +496,10 @@ export function validateManual(input: unknown, fallbackTitle?: string): { manual
   }
   const knownTop = new Set<string>(['meta', ...CHAPTERS])
   const unknownTop = Object.keys(root).filter(key => !knownTop.has(key))
-  if (unknownTop.length) warnings.push(`忽略了未知顶层字段：${unknownTop.join('、')}；顶层只认 meta 与 ${CHAPTERS.join('、')}——内容直接放在顶层，不要包在任何外层键里。`)
+  for (const key of unknownTop) {
+    const target = Object.hasOwn(chapterFieldLocations, key) ? chapterFieldLocations[key] : '相应章节的正文字段；补充说明可放在附录 appendix.notes'
+    warnings.push(`忽略了未知顶层字段 ${key}。请将内容放入 ${target}。`)
+  }
   const ctx = new Ctx(root)
   const metaSource = objectIn(root, 'meta')
   if (!metaSource) ctx.issue('meta', '缺少 meta 对象')

@@ -96,6 +96,12 @@ export function checkDocument(doc, brief, markdown) {
   for (const field of doc.facts ?? []) {
     if (!factPresent(field, brief, text, compact)) issues.push(`正文里没有出现团单上的「${BRIEF_FIELDS[field]?.label ?? field}」：${brief[field]}。请原样使用团单信息。`)
   }
+  // 需要用户审核的文件，标题不能自称「定稿/终稿」：状态由系统和用户决定，不是模型自己宣布的。
+  if (doc.review) {
+    const title = /^[ \t]{0,3}#[ \t]+(.+)$/m.exec(text)?.[1] ?? ''
+    const claim = /定稿|终稿|最终版|正式版/.exec(title)
+    if (claim) issues.push(`标题里写了「${claim[0]}」，但这份文件还要用户本人审核，现在只是草稿。请把标题里的「${claim[0]}」去掉，定稿由用户审核通过后由系统标记。`)
+  }
   for (const [re] of PLACEHOLDERS) {
     const hit = re.exec(text)
     if (hit) issues.push(`出现了占位内容「${hit[0]}」，请换成真实信息或删除。`)

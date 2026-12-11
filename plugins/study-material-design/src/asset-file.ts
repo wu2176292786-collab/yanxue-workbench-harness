@@ -50,7 +50,7 @@ export function readGeneratedFile(filePath: string): GeneratedFile {
  */
 export function resolveManualFileUrl(fileUrl: string): string {
   const match = /^\/study-manual\/files\/([^/]+)\/(.+)$/.exec(fileUrl)
-  if (!match) throw new Error('fileUrl 必须是 study_generate_manual 返回的 /study-manual/files/… 链接')
+  if (!match) throw new Error(`fileUrl 必须是 study_generate_manual 或 study_generate_document 返回的 /study-manual/files/… 链接，收到：${fileUrl}`)
   let id = ''
   let rest = ''
   try {

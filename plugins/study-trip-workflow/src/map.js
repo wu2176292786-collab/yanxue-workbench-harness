@@ -16,7 +16,7 @@ const clock = (mins) => (mins < 60 ? `${mins} 分钟` : `${Math.floor(mins / 60)
 export function createMapClient({ baseUrl, token, timeoutMs, busTimeFactor, fetchImpl = fetch }) {
   const configured = Boolean(baseUrl && token)
 
-  async function call(body) {
+  async function call(body, canRetry = true) {
     if (!configured) throw new TripError('map_unavailable', '地图服务没有接通，现在查不了车程和周边。行程里的车程请写「待核实」，并如实告诉用户。')
     let response
     try {
@@ -37,6 +37,10 @@ export function createMapClient({ baseUrl, token, timeoutMs, busTimeFactor, fetc
     const message = payload?.error?.message ?? payload?.message ?? '地图服务返回错误'
     if (response.status === 404) throw new TripError(String(code), `${message}`)
     if (response.status === 503) throw new TripError('map_unavailable', '地图服务还没有配置好，现在查不了。车程请写「待核实」，并如实告诉用户。')
+    if (response.status === 429 && canRetry) {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      return call(body, false)
+    }
     if (response.status === 429) throw new TripError('map_busy', '地图服务暂时用不了（额度用完或请求太频繁）。不要反复重试；车程请写「待核实」。')
     throw new TripError(String(code), `地图查询失败：${message}`)
   }

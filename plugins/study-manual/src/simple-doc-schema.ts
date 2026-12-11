@@ -95,7 +95,7 @@ export function validateSimpleDoc(input: unknown): { doc: SimpleDoc; warnings: s
   const issues: string[] = []
   let raw: unknown = input
   if (typeof raw === 'string') {
-    try { raw = JSON.parse(raw) } catch { throw new SimpleDocValidationError(['文档参数必须是 JSON 对象，不要 JSON 字符串化两次']) }
+    try { raw = JSON.parse(raw) } catch { throw new SimpleDocValidationError(['参数被截断或不是合法 JSON，这次调用没有执行。请把文档内容精简后，重新提交一次完整的工具调用（减少章节或缩短正文）。不要拆成多次调用，每次调用都会生成一份独立文件。']) }
   }
   if (!isPlainObject(raw)) throw new SimpleDocValidationError(['文档参数必须是 JSON 对象'])
   let value: Record<string, any> = raw
@@ -108,6 +108,13 @@ export function validateSimpleDoc(input: unknown): { doc: SimpleDoc; warnings: s
   }
 
   value = normalizeArrays(value, documentShape) as Record<string, any>
+  for (const key of Object.keys(value)) {
+    if (['meta', 'sections', 'attachment', 'signoff'].includes(key)) continue
+    const location = ['title', 'subtitle', 'organization', 'date'].includes(key) ? `meta.${key}`
+      : ['heading', 'paragraphs', 'lists', 'tables'].includes(key) ? `sections[].${key}`
+      : key === 'signatureLines' ? 'attachment.signatureLines' : 'sections[]，用 heading 写章名、paragraphs 写内容'
+    warnings.push(`忽略了未知顶层字段 ${key}，请将其内容放入 ${location}。`)
+  }
   const meta = value.meta
   if (!isPlainObject(meta)) issues.push('缺少 meta 对象（至少要有 meta.title）')
   else if (!text(meta.title)) issues.push('meta.title 必填且非空')
@@ -174,7 +181,7 @@ export function validateSimpleDoc(input: unknown): { doc: SimpleDoc; warnings: s
     }
   }
 
-  if (issues.length) throw new SimpleDocValidationError(issues)
+  if (issues.length) throw new SimpleDocValidationError([...issues, ...warnings])
   return { doc: value as unknown as SimpleDoc, warnings }
 }
 

@@ -5,14 +5,15 @@
  * → OOXML 校验 → 宿主 LibreOffice Kit 转 PDF → /study-manual/files 预览下载。
  * 同时注册 `yanxue-manual-writing` 技能，把文体规范交给 Agent。
  */
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { cleanTitle, ManualValidationError, validateManual, type Manual } from './manual-schema.ts'
 import { SimpleDocValidationError, validateSimpleDoc } from './simple-doc-schema.ts'
+import { readTripDocument, tripMarkdownToSimpleDoc, TripDocumentError } from './trip-markdown.ts'
 import { buildOfficeSpec } from './render-spec.ts'
 import { buildSimpleOfficeSpec } from './simple-doc-render.ts'
 import { OfficeRuntime, OfficeRuntimeError, readJsonFile, sanitizeFileName, type PdfFontReport } from './office-runtime.ts'
@@ -21,6 +22,8 @@ export const name = 'dsh-study-manual'
 export const inject = ['tools', 'webServer', 'skills']
 
 export const SIMPLE_TOOL_NAME = 'study_generate_document'
+
+function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return null } }
 
 export interface Config {
   /** Python 解释器绝对路径；缺省读 DSH_OFFICE_PYTHON，再探测 PATH 中的 python3。 */
@@ -143,37 +146,68 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   /** 通用公文文档（通知/预案等）：结构与手册无关，扁平 sections。 */
-  const generateSimple = async (input: unknown, filename?: string): Promise<ManualRecord> => {
+  const generateSimple = async (input: unknown, filename?: string, maxPages?: number): Promise<ManualRecord> => {
     const { doc, warnings: validationWarnings } = validateSimpleDoc(input)
+    if (maxPages !== undefined && (!Number.isSafeInteger(maxPages) || maxPages < 1)) {
+      throw new SimpleDocValidationError(['maxPages 必须是正整数'])
+    }
     const title = doc.meta.title
     const tableCount = doc.sections.reduce((sum, s) => sum + (s.tables?.length ?? 0), 0) + (doc.attachment?.tables?.length ?? 0)
-    const wordCount = doc.sections.reduce((sum, s) => sum + (s.paragraphs ?? []).join('').length + (s.lists ?? []).flatMap(l => l.items).join('').length, 0)
-    return generateFromSpec({
-      spec: buildSimpleOfficeSpec(doc, { eastAsiaFont: config.fontFamily }) as unknown as Record<string, unknown>,
-      title, filename,
-      extraWarnings: validationWarnings,
-      recordExtras: {
-        chapters: [`${doc.sections.length} 章${doc.attachment ? '（附回执）' : ''}`],
-        wordCount, tableCount, dayCount: 0, taskCount: 0,
-      },
-    })
+    const body = [...doc.sections, ...(doc.attachment ? [doc.attachment] : [])]
+    const wordCount = body.reduce((sum, section) => sum +
+      (section.paragraphs ?? []).join('').length +
+      (section.tables ?? []).flatMap(table => table.rows.flat()).join('').length, 0) +
+      doc.sections.flatMap(section => section.lists ?? []).flatMap(list => list.items).join('').length
+    // Only clean up directories exclusively allocated to this capped request.
+    let workDir: string | undefined
+    if (maxPages !== undefined) {
+      mkdirSync(outputDir, { recursive: true })
+      workDir = mkdtempSync(join(outputDir, `${stamp()}-${slugify(filename ?? title)}-`))
+    }
+    try {
+      return await generateFromSpec({
+        workDir, maxPages,
+        spec: buildSimpleOfficeSpec(doc, { eastAsiaFont: config.fontFamily }) as unknown as Record<string, unknown>,
+        title, filename,
+        extraWarnings: validationWarnings,
+        recordExtras: {
+          chapters: [`${doc.sections.length} 章${doc.attachment ? '（附回执）' : ''}`],
+          wordCount, tableCount, dayCount: 0, taskCount: 0,
+        },
+      })
+    } catch (error) {
+      if (workDir) rmSync(workDir, { recursive: true, force: true })
+      throw error
+    }
   }
 
   const generateFromSpec = async (input: {
     spec: Record<string, unknown>; title: string; filename?: string
+    workDir?: string; maxPages?: number
     extraWarnings: string[]
     recordExtras: { chapters: string[]; wordCount: number; tableCount: number; dayCount: number; taskCount: number }
   }): Promise<ManualRecord> => {
     const { title } = input
     const validationWarnings = input.extraWarnings
-    const id = `${stamp()}-${slugify(input.filename ?? title)}`
-    const workDir = join(outputDir, id)
+    const workDir = input.workDir ?? join(outputDir, `${stamp()}-${slugify(input.filename ?? title)}`)
+    const id = basename(workDir)
     const docxName = sanitizeFileName(input.filename ?? title, '.docx')
     const spec = input.spec
     const created = await runtime.createDocument({ projectRoot: workDir, outputName: docxName, spec })
     writeFileSync(join(workDir, 'manual.office-spec-source.json'), JSON.stringify(spec, null, 2))
 
     const converted = await runtime.convertToPdf({ projectRoot: workDir, docxName: created.relativePath })
+    if (input.maxPages !== undefined) {
+      const pages = converted.ok ? converted.pageCount : undefined
+      if (!pages || !Number.isSafeInteger(pages) || pages < 1) {
+        throw new SimpleDocValidationError(['未能核实排版页数，本次未保存文件。'])
+      }
+      if (pages > input.maxPages) {
+        const chars = input.recordExtras.wordCount
+        const target = Math.floor(chars * input.maxPages / pages)
+        throw new SimpleDocValidationError([`排版后是 ${pages} 页，超过要求的 ${input.maxPages} 页。本次正文约 ${chars} 字，按这个结构 ${input.maxPages} 页最多约 ${target} 字，请把正文删到 ${target} 字以内再试。若有另起一页的回执或多行表格，也需调整结构。`])
+      }
+    }
     const warnings: string[] = [...validationWarnings]
     let pdfAbsolute: string | null = null
     let pdfRelative: string | null = null
@@ -247,9 +281,11 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: SIMPLE_TOOL_NAME,
-    description: '把一份单件公文类文件（行前通知/告家长书、安全应急预案、课程方案、报价单、分工安排等）生成真正的 DOCX 和 PDF（A4 公文版式：黑体标题居中、正文首行缩进、落款右对齐、可附裁剪线回执页），返回可预览/下载的链接。只用于单件文件——研学手册（学生用的学习手册，有封面目录任务卡）必须用 study_generate_manual。结构：顶层直接是 {"meta":{"title":"…"},"sections":[{"heading":"…","paragraphs":["…"],"lists":[…],"tables":[…]}]}，章节标题不要带编号（排版自动加「一、二、三」）；正文分条优先用「1. 2. 3.」编号列表（ordered 设为 true，条目只写正文）；表格可以缺省列宽（自动均分）；需要回执时放 attachment（自动另起一页附裁剪线）；落款放 signoff（右对齐）。不要包外层 document/doc 键。',
+    description: '把一份单件公文类文件（行前通知/告家长书、安全应急预案、课程方案、报价单、分工安排等）生成真正的 DOCX 和 PDF（A4 公文版式：黑体标题居中、正文首行缩进、落款右对齐、可附裁剪线回执页），返回可预览/下载的链接。用户要求「一页 / 两页 / 不超过 N 页」时必须传 maxPages。只用于单件文件——研学手册（学生用的学习手册，有封面目录任务卡）必须用 study_generate_manual。结构：顶层直接是 {"meta":{"title":"…"},"sections":[{"heading":"…","paragraphs":["…"],"lists":[…],"tables":[…]}]}，章节标题不要带编号（排版自动加「一、二、三」）；正文分条优先用「1. 2. 3.」编号列表（ordered 设为 true，条目只写正文）；表格可以缺省列宽（自动均分）；需要回执时放 attachment（自动另起一页附裁剪线）；落款放 signoff（右对齐）。不要包外层 document/doc 键。',
     parameters: {
-      document: { type: 'json', required: true, description: '完整文档 JSON。顶层直接就是 meta、sections、可选 signoff 与 attachment：{"meta":{"title":"…","subtitle":"…","organization":"…","date":"…"},"sections":[{"heading":"活动安排","paragraphs":["正文段……"],"lists":[{"ordered":true,"items":["…"]}],"tables":[{"rows":[["表头","…"],["…","…"]],"header":true}]}],"signoff":["××学校","2027 年 5 月 8 日"],"attachment":{"title":"行前通知回执","signatureLines":["学生姓名：＿＿＿　班级：＿＿＿"]}}' },
+      maxPages: { type: 'integer', description: '最多允许的排版页数（正整数）。' },
+      fromTrip: { type: 'json', description: '【团单文件优先用这个】{"tripId":"团单编号","document":"文件 key，如 pre-trip-notice"}。直接读取这份文件在团单里已通过检查的正文来排版，一字不改——不要再自己写 document。填了它就不要填 document。' },
+      document: { type: 'json', description: '（没有对应团单文件时才用）完整文档 JSON。顶层直接就是 meta、sections、可选 signoff 与 attachment：{"meta":{"title":"…","subtitle":"…","organization":"…","date":"…"},"sections":[{"heading":"活动安排","paragraphs":["正文段……"],"lists":[{"ordered":true,"items":["…"]}],"tables":[{"rows":[["表头","…"],["…","…"]],"header":true}]}],"signoff":["××学校","2027 年 5 月 8 日"],"attachment":{"title":"行前通知回执","signatureLines":["学生姓名：＿＿＿　班级：＿＿＿"]}}' },
       filename: { type: 'string', description: '文件名（不含扩展名），例如「青铜文明一日研学-行前通知」；缺省用 meta.title。' },
     },
     output: {
@@ -260,8 +296,21 @@ export function apply(ctx: Context, config: Config = {}): void {
       }],
       presentationMeta: (_args, value) => value,
     },
-    async execute(args: { document: unknown; filename?: string }) {
-      const record = await generateSimple(args.document, args.filename)
+    async execute(args: { document?: unknown; fromTrip?: unknown; filename?: string; maxPages?: number }) {
+      let input = args.document
+      let filename = args.filename
+      if (args.fromTrip !== undefined && args.fromTrip !== null) {
+        if (args.document !== undefined && args.document !== null) throw new SimpleDocValidationError(['fromTrip 和 document 只能填一个：团单文件用 fromTrip，不要再自己写 document。'])
+        const ref = (typeof args.fromTrip === 'string' ? safeJson(args.fromTrip) : args.fromTrip) as { tripId?: unknown; document?: unknown } | null
+        if (!ref || typeof ref.tripId !== 'string' || typeof ref.document !== 'string') throw new SimpleDocValidationError(['fromTrip 应为 {"tripId":"团单编号","document":"文件 key"}。'])
+        try { input = tripMarkdownToSimpleDoc(readTripDocument(ref.tripId, ref.document)) } catch (error) {
+          if (error instanceof TripDocumentError) throw new SimpleDocValidationError([error.message])
+          throw error
+        }
+      } else if (input === undefined || input === null) {
+        throw new SimpleDocValidationError(['缺少内容：团单文件用 fromTrip，其他文件用 document。'])
+      }
+      const record = await generateSimple(input, filename, args.maxPages)
       return record as any
     },
   }))

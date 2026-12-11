@@ -44,10 +44,10 @@ description: 研学团单工作流：围绕「一个团」把方案、预案、�
 
 排版时的规矩：
 
-- 把已经通过检查的内容**重组成排版工具的 JSON 结构**：`sections` 逐章对应原文件的章节，`paragraphs/lists/tables` 按需选用，内容照抄不改写。
-- 章节标题**不要带编号**（「一、二、三」由排版自动加）。
-- meta 里填上学校名和日期；通知类文件把落款单位与日期放 `signoff`。
-- 告家长书、行前通知附回执时，用 `attachment`——它会另起一页并自动加裁剪线。
+- **团单里的文件一律用 `fromTrip`**：`study_generate_document` 传 `fromTrip={"tripId":"…","document":"文件 key"}`，系统直接读这份已通过检查的正文来排版，一字不改。**不要自己再写一份 `document`**——网页版和 PDF 各写一遍，内容、回执、状态都会对不上。
+- 要改内容，先改 Markdown 再 `study_trip_submit_document` 重新提交，然后再排版；不要只改 PDF 那份。
+- 行前通知、告家长书的末尾「## 回执」章节会自动转成另起一页、带裁剪线的回执页，章节标题的序号由排版自动重编。
+- 只有团单目录之外的文件（没有对应 key）才用 `document` 手写 JSON：`sections` 逐章对应，`paragraphs/lists/tables` 按需选用，章节标题不带编号，落款放 `signoff`，回执放 `attachment`。
 - 费用、电话、人名等「待确认/待填写」项照实保留，排版不改变这个事实。
 - 排版成功后把 PDF 链接（没有 PDF 时给 DOCX 链接）连同在线预览链接一起给用户，并按第 7 条用 `study_register_asset` 登记进素材中心。
 
