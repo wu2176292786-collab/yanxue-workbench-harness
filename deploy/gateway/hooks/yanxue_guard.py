@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import uuid
 import asyncio
 from datetime import datetime, time as dtime, timedelta, timezone
@@ -256,11 +257,56 @@ def _error_headers(code: str, request_data: dict) -> dict[str, str]:
     return headers
 
 
-def _proxy_error(status: int, code: str, request_data: dict, detail: str = "") -> ProxyException:
-    friendly = FRIENDLY_MESSAGE.get(code, "服务暂时不可用")
+# ── 上游 400 的原因透传（2026-12-11）──────────────────────────────────────
+# 与 services/gateway-front/src/errors.ts 的 sanitizeUpstreamMessage /
+# classifyInvalidRequest 是同一套规则：经 gateway-front 的租户流量走那份，
+# 直接打 litellm 时走这里。两处必须一起改。
+_UPSTREAM_DETAIL_MAX = 200
+
+_SIZE_REASON = re.compile(
+    r"aspect\s*ratio"
+    r"|area\s+must\s+be"
+    r"|\bsize\b[^。]{0,60}(must|invalid|unsupported|not\s+supported|between|range|exceed)"
+    r"|(invalid|unsupported|not\s+supported)[^。]{0,60}\b(size|resolution|dimensions?)\b"
+    r"|\b(size|resolution|dimensions?)\b[^。]{0,40}\d+\s*[x×]\s*\d+"
+    r"|宽高比|尺寸|分辨率",
+    re.IGNORECASE,
+)
+
+
+def _safe_upstream_detail(raw: str) -> str:
+    """上游原文里可能夹着密钥、虚拟钥、内部路径或链接：宁多遮不漏遮。"""
+    text = re.sub(r"[\r\n\t]+", " ", raw or "").strip()
+    text = re.sub(r"https?://\S+", "[链接]", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bBearer\s+\S+", "Bearer [已隐去]", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bsk-[A-Za-z0-9_-]{6,}", "[已隐去]", text)
+    text = re.sub(
+        r'((?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*)("?)[^\s",;)]+\2',
+        r"\1[已隐去]",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 32 位以上的裸串（虚拟钥、哈希、JWT 段）一律遮掉。
+    text = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "[已隐去]", text)
+    # 绝对路径（/a/b、/a/b/c/）与 Windows 路径。
+    text = re.sub(r"(?:/[A-Za-z0-9._-]+){2,}/?", "[路径]", text)
+    text = re.sub(r"\b[A-Za-z]:\\[^\s]+", "[路径]", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    return text[:_UPSTREAM_DETAIL_MAX] + ("…" if len(text) > _UPSTREAM_DETAIL_MAX else "")
+
+
+def _invalid_request_reason(message: str) -> str:
+    """上游 400 是「这个尺寸/比例不行」还是别的参数问题。"""
+    return "unsupported_image_size" if _SIZE_REASON.search(message or "") else "invalid_parameters"
+
+
+def _proxy_error(status: int, code: str, request_data: dict, detail: str = "", reason: str = "") -> ProxyException:
+    friendly = reason or FRIENDLY_MESSAGE.get(code, "服务暂时不可用")
     message = f"[YX:{code}] {friendly}"
     if detail:
-        message = f"{message}（{detail}）"
+        # 「原因」型文案用冒号直接接上游原文（原文自带括号时不会被再包一层）；
+        # 通用文案后面用括号附上游原因。
+        message = f"{message}：{detail}" if reason else f"{message}（{detail}）"
     return ProxyException(
         message=message,
         type="yanxue_gateway_error",
@@ -288,6 +334,11 @@ def classify_exception(exc: Exception) -> tuple[int, str]:
         return 422, "budget_exhausted"
     if exc_type == "content_policy_violation" or "content_policy" in lowered:
         return 422, "content_policy"
+    # 上游「请求本身不合法」（生图尺寸被拒时 MiniMax 返回的正是 400 +
+    # bad_request_error）。原来落到最后的兜底 500 internal_error，用户看到的是
+    # 「服务开小差了」，完全看不出是比例问题。
+    if lowered_type in ("bad_request_error", "invalid_request_error", "badrequesterror", "invalidrequesterror") or getattr(exc, "status_code", None) == 400:
+        return 400, "invalid_request"
     if exc_type in ("throttling_error", "rate_limit_error") or "rate limit" in lowered:
         return 429, "rate_limited"
     if exc_type in ("authentication_error", "invalid_api_key") or "invalid api key" in lowered:
@@ -395,6 +446,13 @@ class YanxueGuard(CustomLogger):
         status, code = classify_exception(original_exception)
         request_id = _request_id(request_data)
         logger.warning("gateway_upstream_error request_id=%s yx_code=%s http_status=%s original_type=%s original_message=%s", request_id, code, status, type(original_exception).__name__, str(getattr(original_exception, "message", "") or original_exception)[:500].replace("\n", " "))
+        if code == "invalid_request" and status == 400:
+            raw = str(getattr(original_exception, "message", "") or original_exception)
+            detail = _safe_upstream_detail(raw)
+            if detail:
+                if _invalid_request_reason(raw) == "unsupported_image_size":
+                    return _proxy_error(status, code, request_data, detail, reason="该模型不支持这个尺寸/比例")
+                return _proxy_error(status, code, request_data, f"上游原因：{detail}")
         return _proxy_error(status, code, request_data)
 
     async def async_post_call_response_headers_hook(

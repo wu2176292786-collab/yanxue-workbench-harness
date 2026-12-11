@@ -90,8 +90,8 @@ function jsonModel(body: Buffer): string | null {
   }
 }
 
-function multipartModel(body: Buffer): string | null {
-  const marker = Buffer.from('name="model"');
+function multipartField(body: Buffer, name: string): string | null {
+  const marker = Buffer.from(`name="${name}"`);
   const at = body.indexOf(marker);
   if (at < 0) return null;
   const headerEnd = body.indexOf(Buffer.from("\r\n\r\n"), at);
@@ -100,6 +100,26 @@ function multipartModel(body: Buffer): string | null {
   const end = body.indexOf(Buffer.from("\r\n"), start);
   if (end < 0) return null;
   return body.subarray(start, end).toString("utf8").trim() || null;
+}
+
+function multipartModel(body: Buffer): string | null {
+  return multipartField(body, "model");
+}
+
+function jsonString(body: Buffer, field: string): string | null {
+  try {
+    const parsed = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
+    const value = parsed?.[field];
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 请求里的 size（只认形状像尺寸的短串），仅用于日志；不校验、不转发。 */
+function requestedSize(body: Buffer, kind: RouteKind): string | null {
+  const raw = kind === "image_edit" ? multipartField(body, "size") : jsonString(body, "size");
+  return raw && /^[0-9]{1,6}x[0-9]{1,6}$/.test(raw) ? raw : null;
 }
 
 function whitelistError(
@@ -222,8 +242,13 @@ function responseHeaders(upstream: Response, id: string): Record<string, string>
   return headers;
 }
 
+/** 最近一次经 sendError 发出的错误码，按响应对象记；访问日志用它补 error_code。 */
+const errorCodeByResponse = new WeakMap<ServerResponse, string>();
+
 function sendError(res: ServerResponse, err: YxError, id: string): void {
   const payload = errorResponse(err, id);
+  const code = payload.headers["x-yanxue-error-code"];
+  if (code) errorCodeByResponse.set(res, code);
   if (res.headersSent) {
     res.end();
     return;
@@ -503,6 +528,10 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     let reservation: QuotaReservation | null = null;
     let proxyStarted = false;
     let keyFingerprint: string | null = null;
+    // 访问日志要能按模型 / 尺寸 / 错误码定位（生图比例问题排查）；只记这三个
+    // 字段，请求体与请求头一律不落盘。
+    let requestModel: string | null = null;
+    let requestSize: string | null = null;
 
     try {
       if (kind === "other") {
@@ -523,6 +552,8 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
       const body = await readBody(req, config.maxBodyBytes);
       const model = kind === "image_edit" ? multipartModel(body) : jsonModel(body);
+      requestModel = model;
+      if (kind === "image_generation" || kind === "image_edit") requestSize = requestedSize(body, kind);
 
       const rejected = whitelistError(model, kind, config);
       if (rejected) {
@@ -649,6 +680,9 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         status: res.headersSent ? res.statusCode : 0,
         duration_ms: Date.now() - startedAt,
         key_fingerprint: keyFingerprint,
+        model: requestModel,
+        size: requestSize,
+        error_code: errorCodeByResponse.get(res) ?? null,
       });
     }
   });

@@ -15,6 +15,8 @@ import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, S
 import { fetchCreditPricing } from '../credits/api.ts'
 import { MATERIALS, MATERIAL_BY_ID, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts'
 import { MATERIAL_PROMPTS, buildPrompt, materialBrief, nearestRatio, type FieldSpec, type ScenePlan } from './prompts.ts'
+import { caveatFor, fetchImageCapabilities, ratiosForModel, type ImageCapabilities } from './capabilities.ts'
+import { humanizeStudioError } from './errors.ts'
 import { applyGeneration, findGeneration, formOf, hasDraft, loadState, rememberGeneration, saveState, type StudioState } from './store.ts'
 import { clearHero, fetchHeroBlob, generateSpec, getVisual, requestScenePlan, saveSpec, setHero, uploadImage, type VisualDoc, type VisualSpecFields } from './visual.ts'
 import { HeroBlock, PlanEditor, ProjectHeader, SpecEditor } from './visual-ui.tsx'
@@ -309,6 +311,8 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   const [customStyle, setCustomStyle] = useState(() => state.style !== '' && !STYLE_CHOICES.some(c => c.prompt === state.style))
   const [fix, setFix] = useState('')
   const [price, setPrice] = useState<Record<string, number> | null>(null)
+  /** 生图模型能力表；读不到就是 null，按「不过滤」处理。 */
+  const [capabilities, setCapabilities] = useState<ImageCapabilities | null>(null)
   const form = useRef<HTMLDivElement>(null)
   // 报错是哪种物料生成时出的：换了物料就不再显示上一种物料的错误。
   const [errorOwner, setErrorOwner] = useState<{ error: string; materialId: string | null } | null>(null)
@@ -321,6 +325,8 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
       setProjectId(typeof d?.projectId === 'string' ? d.projectId : null)
     }).catch(() => {})
     fetchCreditPricing(controller.signal).then(p => setPrice(Object.fromEntries(p.imageModels.map(m => [m.model, m.creditsPerImage])))).catch(() => {})
+    // 哪些比例在当前模型下真的能用（7:1 在 minimax-H3 下必然被上游拒绝）。
+    fetchImageCapabilities(controller.signal).then(setCapabilities)
     return () => controller.abort()
   }, [])
 
@@ -376,7 +382,11 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   const setValue = (key: string, value: string) => { update({ values: { ...s.values, [id]: { ...values, [key]: value } } }); if (invalid.includes(key)) setInvalid(invalid.filter(k => k !== key)) }
 
   const missingKeys = spec.fields.filter(f => f.required && !(values[f.key] ?? '').trim()).map(f => f.key)
-  const model = size ? nearestRatio(size, api.ratios) : null
+  // 插件的比例表是「渠道级」的，下拉里却能换模型：先按当前模型过滤，再吸附，
+  // 免得条幅、手环这类超宽物料吸到一个会被上游 400 拒绝的比例。
+  const usableRatios = ratiosForModel(api.ratios, api.model, capabilities)
+  const model = size ? nearestRatio(size, usableRatios) : null
+  const caveat = model ? caveatFor(model.value, api.model, capabilities) : null
   const ready = Boolean(size) && missingKeys.length === 0
   const projectSpec = visual?.spec ?? null
   const hero = visual?.hero ?? null
@@ -480,7 +490,10 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   const shown = api.selected ? findGeneration(storage(), api.selected.prompt, KNOWN) : null
   const shownDiffers = shown !== null && api.selected!.prompt !== prompt
   const hasResult = api.selected !== null
-  const ratioNote = size && model && !model.exact ? `模型没有 ${ratioLabel(size)} 这个比例，会按 ${model.value} 生成并在两侧留白` : ''
+  // 成品比例和生成比例不一致时要说清楚；当前模型还会把这个比例改掉（flare 压超宽）时也说出来。
+  const ratioNote = size && model && !model.exact
+    ? `模型没有 ${ratioLabel(size)} 这个比例，会按 ${model.value} 生成并在两侧留白${caveat?.kind === 'distorts' ? `；注意：${caveat.reason}` : ''}`
+    : caveat?.kind === 'distorts' ? `注意：${caveat.reason}` : ''
   // 改了视觉规范之后，之前生成的图不自动重做，只如实标出来。
   const staleNote = shown && projectSpec && shown.specRevision !== projectSpec.revision
     ? shown.specRevision === null
@@ -563,7 +576,7 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
     </div>
 
     <div className="yx-ms-footer">
-      {api.error && errorOwner?.error === api.error && errorOwner.materialId === id && <p className="yx-ms-error" role="alert">{api.error}</p>}
+      {api.error && errorOwner?.error === api.error && errorOwner.materialId === id && <p className="yx-ms-error" role="alert">{humanizeStudioError(api.error)}</p>}
       {staleNote && <p className="yx-ms-tag">{staleNote}</p>}
       {planNote && !api.generating && <p className="yx-ms-warn" role="status">{planNote}</p>}
       {hasResult && !api.generating && <div className="yx-ms-fix">

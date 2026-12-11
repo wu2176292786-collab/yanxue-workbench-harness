@@ -8,7 +8,14 @@ app/
 miniprogram/
 miniprogram-agui/
 mp-automation/
-study-mock/
+study-mock/*
+# 例外：生图能力表（全仓库唯一的一份，入口脚本从 /opt/harness/bin 读它）。
+# 父目录一旦被整层排除就再也捞不回来，所以要一层一层放行到这一个文件。
+!study-mock/server
+study-mock/server/*
+!study-mock/server/src
+study-mock/server/src/*
+!study-mock/server/src/image-model-capabilities.json
 docs/
 dsh-home/
 dsh-home-*/

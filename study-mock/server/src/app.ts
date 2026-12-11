@@ -49,6 +49,7 @@ import { extractPdfText } from './extract/pdf.ts';
 import { parsePlanText, suggestMaterials, fallbackSuggest, textLlmConfigured, TextLlmError } from './plans/parse.ts';
 import { buildWorkspaceOverview } from './workspace/overview.ts';
 import { registerTemplateRoutes } from './templates/routes.ts';
+import { channelAspects, loadImageCapabilities } from './templates/image-capabilities.ts';
 import { registerTemplateRefRoutes } from './templates/refs.ts';
 import type { TemplateStore } from './templates/store.ts';
 import { assetFileUrl, registerAssetRoutes } from './assets/routes.ts';
@@ -88,11 +89,11 @@ declare module 'fastify' {
 
 /**
  * 无需租户凭据的公开面（契约 §6.6）：
- * 健康检查、物料目录、认证端点、公共种子文件。
+ * 健康检查、物料目录、生图能力表、认证端点、公共种子文件。
  */
 export function tenantPublicPath(url: string): boolean {
   const path = (url.split('?')[0] ?? '').replace(/\/+$/, '') || '/';
-  if (path === '/api/health' || path === '/api/materials') return true;
+  if (path === '/api/health' || path === '/api/materials' || path === '/api/image-capabilities') return true;
   if (path === '/api/auth' || path.startsWith('/api/auth/')) return true;
   if (path === '/api/files/public' || path.startsWith('/api/files/public/')) return true;
   return false;
@@ -391,6 +392,21 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       audience: config.tenantAuth.audience,
     },
   }));
+
+  // 生图模型能力表（比例 ↔ 像素 ↔ 哪些模型真的接受）。与实例入口、模板中心
+  // 读的是同一份 src/image-model-capabilities.json；物料模式用它按当前模型
+  // 过滤比例，不吸附到会被上游 400 拒绝的项。不含任何租户数据，公开可读。
+  app.get('/api/image-capabilities', async (_req, reply) => {
+    const capabilities = loadImageCapabilities();
+    void reply.header('cache-control', 'public, max-age=300');
+    return {
+      version: capabilities.version,
+      updatedAt: capabilities.updatedAt,
+      aspects: channelAspects(capabilities),
+      models: capabilities.models,
+      unknownModel: capabilities.unknownModel,
+    };
+  });
 
   app.get('/api/materials', async () => ({
     materials: Object.values(MATERIALS).map((m) => ({
