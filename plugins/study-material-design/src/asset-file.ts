@@ -37,7 +37,7 @@ const EXT_TYPE: Record<string, string> = {
  * 已实测到报告全哈希 image-<64hex>.png 而磁盘上是短哈希 image-<8hex>.png。
  * 文件不存在时，在同目录按「报告名的哈希前缀」找唯一匹配项。
  */
-function resolveExistingFile(filePath: string): string | null {
+export function resolveExistingFile(filePath: string): string | null {
   if (existsSync(filePath) && statSync(filePath).isFile()) return filePath
   const dir = dirname(filePath)
   const name = basename(filePath)

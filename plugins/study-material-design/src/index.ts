@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
-import { readGeneratedFile, resolveManualFileUrl } from './asset-file.ts'
+import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
+import { cropToRatio } from './crop-ratio.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
 import { rewriteAssetUrls } from './passthrough-url.ts'
@@ -428,6 +429,7 @@ export function apply(ctx: Context, config: Config): void {
       materialId: { type: 'string', description: '可选：物料类型 id（如 poster、handbook）。没有 materialRowId 时用它找第一个未完成的物料行' },
       name: { type: 'string', description: '素材显示名，例如「良渚-招生海报」。缺省用文件名' },
       tags: { type: 'array', items: { type: 'string' }, description: '可选标签，例如 ["海报","良渚"]' },
+      targetRatio: { type: 'number', description: '可选：物料的目标宽高比（宽÷高，如条幅 50:7 填 7.14、手环 10:1 填 10）。只对超过 3:1 的超宽物料使用：先把位图按内容带裁切到目标比例再登记成品。位图模型单次出不来这些比例，裁切是产品的既定交付方式；普通比例不要传。' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -435,6 +437,7 @@ export function apply(ctx: Context, config: Config): void {
         const media = value.asset.mediaKind === 'document' ? '文档' : '图片'
         const lines = [`已登记进素材中心（${media}，assetId：${value.asset.id}，文件名：${value.asset.filename}）。`]
         if (media === '图片') lines.push(`文件实测尺寸：${value.asset.width} × ${value.asset.height} px。`)
+        if (value.cropNote) lines.push(value.cropNote)
         if (value.material) {
           lines.push(`项目物料已更新为「已完成」（${value.material.materialId} × ${value.material.quantity}）。`)
         } else if (value.projectId && value.linkWarning) {
@@ -446,7 +449,28 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       if (!args.filePath && !args.fileUrl) throw new Error('请提供 filePath（图片的 savedTo）或 fileUrl（手册的 PDF/DOCX 链接）')
-      const file = readGeneratedFile(args.filePath ?? resolveManualFileUrl(args.fileUrl!))
+      let sourcePath = args.filePath ?? resolveManualFileUrl(args.fileUrl!)
+      // 先按真实文件解析（savedTo 全哈希 vs 磁盘短哈希、无扩展名附件），裁切要在真实路径上做。
+      sourcePath = resolveExistingFile(sourcePath) ?? sourcePath
+      let cropNote: string | null = null
+      if (args.targetRatio !== undefined && args.targetRatio !== null) {
+        if (!args.filePath) throw new Error('targetRatio 裁切只用于位图（filePath）；手册 PDF/DOCX 不需要裁切。')
+        const ratio = Number(args.targetRatio)
+        if (!Number.isFinite(ratio) || ratio <= 3) throw new Error(`targetRatio 只用于超过 3:1 的超宽物料（条幅 7.14、手环 10 等），收到 ${args.targetRatio}。普通比例的图原样登记，不要传 targetRatio。`)
+        const croppedPath = sourcePath.replace(/\.(png|jpe?g)$/i, '') + `-裁切${ratio.toFixed(2)}比1.png`
+        try {
+          const crop = await cropToRatio(sourcePath, croppedPath, ratio)
+          sourcePath = crop.outputPath
+          cropNote = `已按目标比例 ${ratio}:1 裁切（成品 ${crop.width}×${crop.height} px）。位图模型单次出不来超宽比例：底图按中央内容带裁切成品，这是既定交付方式，印刷前请核对文字是否完整。`
+        } catch (error) {
+          if ((error as Error & { code?: string }).code === 'already_wide') {
+            cropNote = '原图比例已达到目标，无需裁切，按原图登记。'
+          } else {
+            throw new Error(`${(error as Error).message}。裁切没有执行，文件也未登记；可以直接不传 targetRatio 重新登记底图，并在文件名里注明需要按目标比例重排。`)
+          }
+        }
+      }
+      const file = readGeneratedFile(sourcePath)
       const { asset } = await api.uploadAsset({
         data: file.data,
         filename: args.name?.trim() || file.filename,
@@ -485,6 +509,7 @@ export function apply(ctx: Context, config: Config): void {
         asset,
         projectId: args.projectId ?? null,
         material,
+        ...(cropNote ? { cropNote } : {}),
         ...(linkWarning ? { linkWarning } : {}),
       } as any
     },

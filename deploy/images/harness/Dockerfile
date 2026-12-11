@@ -70,6 +70,11 @@ RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-cli
 COPY deploy/images/harness/patch-composer-guard.mjs /tmp/patch-composer-guard.mjs
 RUN node /tmp/patch-composer-guard.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
 
+# Session open failure self-heals: bounded backoff retry instead of a dead
+# 'error' state that locked the composer forever (stress7 W2).
+COPY deploy/images/harness/patch-session-reopen.mjs /tmp/patch-session-reopen.mjs
+RUN node /tmp/patch-session-reopen.mjs /src/runtime/node_modules/@deepseek-ai/dsh-api-session-controller/lib/client.js
+
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY plugins ./plugins
 COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs ./deploy/images/harness/
@@ -125,7 +130,9 @@ RUN set -eux; \
       for extra in vendor references skills; do \
         if [ -d "$extra" ]; then cp -a "$extra" "/export/plugins/$p/"; fi; \
       done; \
-    done
+    done; \
+    mkdir -p /export/plugins/study-material-design/scripts; \
+    cp -a /src/plugins/study-material-design/scripts/crop-to-ratio.py /export/plugins/study-material-design/scripts/
 
 # ───────────────────────────────── runtime ───────────────────────────────────
 FROM ${NODE_IMAGE} AS runtime
