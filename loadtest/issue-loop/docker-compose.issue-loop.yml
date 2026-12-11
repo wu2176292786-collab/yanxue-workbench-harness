@@ -1,0 +1,91 @@
+# issue-loop 回归编排：实例镜像（含全部修复）+ 真实研学后端 + 场景化 mock-llm。
+#
+# 与 deploy/compose/docker-compose.dev.yml 的差异：
+#   - mock-study 换成真实 study-mock 后端（study-backend）——素材登记 / projectId
+#     过滤 / url 前缀重写这些修复必须打真后端才作数；
+#   - mock-llm 换成 loadtest/issue-loop/mock-llm-issue-loop.mjs（保留原主流程脚本，
+#     另加手册 JSON 截断、生图网关失败、超宽条幅登记等场景分支）；
+#   - study-backend 发布到宿主 8897，断言脚本直接读它核对落库结果。
+#
+# 不连接任何真实模型 / 真实生图，不产生费用。
+
+name: ${COMPOSE_PROJECT_NAME:-yx-issue-loop}
+
+services:
+  mock-llm:
+    image: ${YX_HARNESS_IMAGE:-yx-harness:issueloop-20261211}
+    entrypoint: ["node"]
+    command: ["/opt/harness/mocks/mock-llm-issue-loop.mjs", "8899"]
+    environment:
+      MOCK_LLM_HOST: 0.0.0.0
+      MOCK_LLM_PORT: "8899"
+    volumes:
+      - ./mock-llm-issue-loop.mjs:/opt/harness/mocks/mock-llm-issue-loop.mjs:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8899/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  study-backend:
+    build:
+      context: ../../study-mock
+      dockerfile: server/Dockerfile
+    image: yx-study-backend:issueloop
+    environment:
+      PORT: "8896"
+      HOST: 0.0.0.0
+      YX_DATA_DIR: /data
+      # 本地回归不开租户鉴权：实例代理不带租户 JWT 也能通，重点在业务行为
+      TENANT_AUTH_MODE: off
+    volumes:
+      - study-data:/data
+      - ../../template-refs:/opt/template-refs:ro
+    ports:
+      - "127.0.0.1:${YX_STUDY_PORT:-8897}:8896"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8896/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
+  instance:
+    image: ${YX_HARNESS_IMAGE:-yx-harness:issueloop-20261211}
+    depends_on:
+      mock-llm:
+        condition: service_healthy
+      study-backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${YX_INSTANCE_PORT:-3185}:3180"
+    environment:
+      YX_GATEWAY_VIRTUAL_KEY: ${YX_GATEWAY_VIRTUAL_KEY:-dev-virtual-key}
+      YX_GATEWAY_BASE_URL: http://mock-llm:8899
+      YX_IMAGE_GATEWAY_BASE_URL: http://mock-llm:8899/v1
+      YX_STUDY_API_BASE: http://study-backend:8896
+      YX_WORKSPACE_DIR: /data/workspace
+      YX_DEFAULT_LOCALE: zh
+    volumes:
+      - instance-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "/opt/harness/bin/healthcheck.mjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+
+volumes:
+  instance-data:
+  study-data:

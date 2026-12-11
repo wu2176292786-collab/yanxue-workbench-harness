@@ -33,7 +33,11 @@ export async function cropToRatio(inputPath: string, outputPath: string, targetR
   }
   if (!existsSync(inputPath)) throw new Error(`找不到要裁切的图：${inputPath}`)
   const script = join(here, '..', 'scripts', 'crop-to-ratio.py')
-  const python = process.env.DSH_OFFICE_PYTHON?.trim() || 'python3'
+  // 镜像里 Pillow 在 office-venv，入口脚本以 YX_MANUAL_PYTHON 暴露（与 study-manual
+  // 的 DOCX 链同一个 venv）；兼容 DSH_OFFICE_PYTHON，最后退回 PATH 里的 python3。
+  const python = process.env.DSH_OFFICE_PYTHON?.trim()
+    || process.env.YX_MANUAL_PYTHON?.trim()
+    || (existsSync('/opt/harness/.tools/office-venv/bin/python') ? '/opt/harness/.tools/office-venv/bin/python' : 'python3')
   let stdout: string
   try {
     const result = await execFileAsync(python, [script, inputPath, outputPath, String(targetRatio)], { timeout: 30_000 })

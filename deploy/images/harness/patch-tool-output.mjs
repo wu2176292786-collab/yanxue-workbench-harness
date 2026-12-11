@@ -1,10 +1,14 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { fetchErrorMessage } from './patch-tool-web.mjs'
 import { toolErrorLabel } from '../../../plugins/study-execution-canvas/src/shared/tool-error.ts'
 import { looksLikeGatewayError, plainGatewayErrorText } from './plain-gateway-error.mjs'
 
-const path = process.argv[2]
-const source = readFileSync(path, 'utf8')
+// ⚠️ 模板字符串转义纪律（2026-12-11 事故）：这个 replacement 会被插进压缩产物——
+// 里面的 `\n`/`\\` 序列在 emit 时会先按模板字面量规则求值一次。想在产物里得到
+// 两字符的 \n（字符串换行转义），源码必须写 \\n；写 \n 会在产物里变成字面换行，
+// 直接把宿主 client.js 打成语法错误（整个工作台白屏，只剩骨架）。测试
+// patch-tool-output.test.mjs 用 vm 解析产物锁住这一层。
 const anchor = 'function resultText(node,formatImage){'
 const replacement = anchor + `
   if (node.isError && ['web_fetch', 'yx_web_fetch'].includes(node.name)) {
@@ -16,7 +20,7 @@ const replacement = anchor + `
   // T2：生图等工具失败卡不能直出网关原文（[YX:upstream_error]、yanxue_gateway_error JSON、request_id）。
   // 识别为网关错误就换成一行人话；识别不出保留原文，绝不编造原因。
   if (node.isError) {
-    const raw = node.content.filter(block => block.type === 'text').map(block => block.text).join('\n') || node.error?.message || '';
+    const raw = node.content.filter(block => block.type === 'text').map(block => block.text).join('\\n') || node.error?.message || '';
     if ((${looksLikeGatewayError.toString()})(raw)) {
       const plain = (${plainGatewayErrorText.toString()})(raw);
       if (plain) return plain;
@@ -30,7 +34,14 @@ const replacement = anchor + `
     return (${toolErrorLabel.toString()})(code);
   }
 `
-if (!source.includes(replacement)) {
+
+export function patchToolOutput(source) {
+  if (source.includes(replacement)) return source
   if (source.split(anchor).length !== 2) throw new Error('Expected one Harness tool output renderer')
-  writeFileSync(path, source.replace(anchor, () => replacement))
+  return source.replace(anchor, () => replacement)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const path = process.argv[2]
+  writeFileSync(path, patchToolOutput(readFileSync(path, 'utf8')))
 }

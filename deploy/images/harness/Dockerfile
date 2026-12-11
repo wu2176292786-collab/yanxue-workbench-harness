@@ -77,7 +77,7 @@ RUN node /tmp/patch-session-reopen.mjs /src/runtime/node_modules/@deepseek-ai/ds
 
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY plugins ./plugins
-COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs ./deploy/images/harness/
+COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs deploy/images/harness/plain-gateway-error.mjs ./deploy/images/harness/
 RUN node deploy/images/harness/patch-tool-output.mjs runtime/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js
 RUN set -eux; \
     for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
