@@ -44,6 +44,14 @@ export interface ErrorDetails {
   queue_position?: number;
   /** P1-3：用户可执行动作（retry / wait_until_reset / sign_in_again / ...）。 */
   action?: NextAction;
+  /**
+   * 400 的细分原因：`unsupported_image_size` = 该模型不接受请求的尺寸/比例；
+   * `invalid_parameters` = 其它上游 400。两者都带 `upstream_message`。
+   * （app.ts 里还有 image_download_failed / empty_image_data 等既有的 reason 值。）
+   */
+  reason?: "unsupported_image_size" | "invalid_parameters" | (string & {});
+  /** 已脱敏、截断到 200 字的上游原文摘要，会出现在给用户看的 message 里。 */
+  upstream_message?: string;
   [key: string]: unknown;
 }
 
@@ -135,6 +143,11 @@ const NATIVE_TYPES: Record<string, ErrorCode> = {
   model_not_found: "model_not_allowed",
   content_policy_violation: "content_policy",
   context_window_exceeded: "invalid_request",
+  // 上游「请求本身不合法」的两种类型名（OpenAI 兼容接口与 LiteLLM 都用它们，
+  // 生图尺寸被拒时上游返回的正是 bad_request_error）。原来没有映射，400 落到
+  // statusFallback 才变成 invalid_request，上游原文在 errorResponse 里被丢掉。
+  bad_request_error: "invalid_request",
+  invalid_request_error: "invalid_request",
   timeout: "upstream_timeout",
   timeout_error: "upstream_timeout",
   api_connection_error: "upstream_error",
@@ -145,7 +158,7 @@ const NATIVE_TYPES: Record<string, ErrorCode> = {
 
 const ENUM = new Set<string>([
   "invalid_request", "invalid_api_key", "model_not_allowed", "budget_exhausted",
-  "global_budget_exhausted", "image_quota_exhausted", "rate_limited",
+  "credits_insufficient", "global_budget_exhausted", "image_quota_exhausted", "rate_limited",
   "concurrency_limited", "queue_full", "queue_timeout", "upstream_rate_limited",
   "upstream_error", "upstream_timeout", "image_too_large", "unsupported_media",
   "content_policy", "internal_error",
@@ -239,6 +252,55 @@ function parseBudgetDetails(message: string): ErrorDetails {
   return details;
 }
 
+/** 上游原文里可能夹着密钥、虚拟钥、内部路径或链接：宁多遮不漏遮。 */
+export const UPSTREAM_MESSAGE_MAX = 200;
+
+/**
+ * 把上游 400 的原文压成可以给用户看的一句摘要。
+ *
+ * 与 deploy/gateway/hooks/yanxue_guard.py 的 `_safe_upstream_detail` 是同一套
+ * 规则（直接打 litellm 时走那份），两处必须一起改。
+ */
+export function sanitizeUpstreamMessage(raw: string): string {
+  let text = raw.replace(/[\r\n\t]+/g, " ").trim();
+  text = text.replace(/https?:\/\/\S+/gi, "[链接]");
+  text = text.replace(/\bBearer\s+\S+/gi, "Bearer [已隐去]");
+  text = text.replace(/\bsk-[A-Za-z0-9_-]{6,}/g, "[已隐去]");
+  text = text.replace(
+    /((?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*)("?)[^\s",;)]+\2/gi,
+    "$1[已隐去]",
+  );
+  // 32 位以上的裸串（虚拟钥、哈希、JWT 段）一律遮掉。
+  text = text.replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[已隐去]");
+  // 绝对路径（/a/b、/a/b/c/）与 Windows 路径。
+  text = text.replace(/(?:\/[A-Za-z0-9._-]+){2,}\/?/g, "[路径]");
+  text = text.replace(/\b[A-Za-z]:\\[^\s]+/g, "[路径]");
+  text = text.replace(/\s{2,}/g, " ").trim();
+  return text.length > UPSTREAM_MESSAGE_MAX ? `${text.slice(0, UPSTREAM_MESSAGE_MAX)}…` : text;
+}
+
+/**
+ * 上游 400 是「这个尺寸/比例不行」还是别的参数问题。
+ * 命中的是 MiniMax 生图实测的两种原文：aspect ratio must be within 1:3 and 3:1、
+ * area must be between …；也覆盖其它供应商常见的尺寸措辞。
+ */
+export function classifyInvalidRequest(message: string): "unsupported_image_size" | "invalid_parameters" {
+  const sizeRelated =
+    /aspect\s*ratio|area\s+must\s+be|\bsize\b[^。]{0,60}(must|invalid|unsupported|not\s+supported|between|range|exceed)|(invalid|unsupported|not\s+supported)[^。]{0,60}\b(size|resolution|dimensions?)\b|\b(size|resolution|dimensions?)\b[^。]{0,40}\d+\s*[x×]\s*\d+|宽高比|尺寸|分辨率/i;
+  return sizeRelated.test(message) ? "unsupported_image_size" : "invalid_parameters";
+}
+
+/** 给用户看的整句：能说清是尺寸/比例被拒时直说，否则在通用文案后面附上游原因。 */
+function friendlyMessage(err: YxError): string {
+  const base = FRIENDLY[err.code];
+  const upstream = typeof err.details.upstream_message === "string" ? err.details.upstream_message : "";
+  if (!upstream) return base;
+  if (err.code === "invalid_request" && err.details.reason === "unsupported_image_size") {
+    return `该模型不支持这个尺寸/比例：${upstream}`;
+  }
+  return `${base}（上游原因：${upstream}）`;
+}
+
 /** Maps any upstream non-2xx to the contract error. */
 export function normalizeUpstreamError(
   status: number,
@@ -272,6 +334,15 @@ export function normalizeUpstreamError(
     const model = /model=([^\s,)]+)/.exec(message);
     if (model) details.model = model[1];
   }
+  // 上游 400：把被吞掉的原因带出来。带 [YX:…] 标记的是我们自己（litellm 钩子）
+  // 生成的文案，已经说过人话了，不再包一层。
+  if (code === "invalid_request" && status === 400 && !tagged) {
+    const upstream = sanitizeUpstreamMessage(message);
+    if (upstream) {
+      details.reason = classifyInvalidRequest(message);
+      details.upstream_message = upstream;
+    }
+  }
   // P1-3：所有错误都带一个用户可执行的动作；技术细节（code/scope/model/
   // request_id）仍完整保留在 details 与响应头里，供日志与客服定位。
   details.action = NEXT_ACTION[code];
@@ -297,7 +368,7 @@ export function errorResponse(
   const details: ErrorDetails = { ...err.details, action: err.details.action ?? NEXT_ACTION[err.code] };
   const body = JSON.stringify({
     error: {
-      message: `[YX:${err.code}] ${FRIENDLY[err.code]}`,
+      message: `[YX:${err.code}] ${friendlyMessage(err)}`,
       type: "yanxue_gateway_error",
       code: err.code,
       param: null,
