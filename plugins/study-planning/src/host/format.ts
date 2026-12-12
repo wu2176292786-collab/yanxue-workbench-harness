@@ -36,6 +36,10 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   if (lead) lines.push(lead)
   lines.push(`项目「${snap.projectName}」（${snap.projectId}）策划数据：第 ${snap.revision} 版${snap.persisted ? '' : '（还没保存过，以下只是项目资料里已有的信息）'}。下次修改时 expectedRevision 填 ${snap.revision}。`)
 
+  if (snap.suggestions?.length) {
+    lines.push('【待核对建议，不是已采纳事实，不能用于计算或交付】')
+    for (const row of snap.suggestions) lines.push(`- ${row.label}（${row.field ?? row.itemId}）${row.stale ? '原资料已变' : '待用户处理，请勿重复提交'}`)
+  }
   lines.push('【需求】')
   const missing: string[] = []
   for (const [key, spec] of Object.entries(snap.fields as Record<string, any>)) {
@@ -55,7 +59,7 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   lines.push(`【成本预算】${snap.budgetItems.length} 项（金额由系统计算，不要自己重算或改写）`)
   for (const item of snap.budgetItems) {
     const sub = snap.budget.subtotals[item.itemId]
-    lines.push(`- ${item.name}：${quantityText(item.quantityMilli)} ${item.unit} × ${item.unitPriceMinor === null ? '未核算' : yuan(item.unitPriceMinor)} = ${yuan(sub)}（${PRICE_SOURCE[item.priceSource] ?? item.priceSource}）［${item.itemId}］`)
+    lines.push(`- ${item.name}：${quantityText(item.quantityMilli)} ${item.unit} × ${item.unitPriceMinor === null ? '未核算' : yuan(item.unitPriceMinor)} = ${yuan(sub)}（${item.hubRef ? '企业库·' : ''}${PRICE_SOURCE[item.priceSource] ?? item.priceSource}）［${item.itemId}］`)
   }
   const b = snap.budget
   lines.push(`- 项目预算：${b.budgetMinor === null ? `算不出来，缺 ${b.missing.join('、')}` : yuan(b.budgetMinor)}；已核算成本：${yuan(b.costMinor)}${b.unpricedCount ? `（另有 ${b.unpricedCount} 项未核算，这不是完整成本）` : ''}；${b.remainingMinor === null ? '' : `${b.complete ? '剩余' : '暂时剩余'}：${yuan(b.remainingMinor)}；`}${b.costPerStudentMinor === null ? '' : `每名学生分摊成本：${yuan(b.costPerStudentMinor)}`}`)

@@ -64,6 +64,8 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
             onEdit={() => setEditing(module.key)} onWrite={() => askWrite([module])} onRefine={mode => askRefine(module, mode)} onCustom={() => askCustom(module)} />)}
     </div>
 
+    <button type="button" className="sp-btn" disabled={!snap.persisted || ctx.busy}
+      onClick={() => ctx.askAgent(`请读取项目 ${snap.projectId} 第 ${snap.revision} 版完整方案，版本不一致先停止。用现有方案演示文稿能力制作可编辑的 PPT，不生图、不覆盖旧文件。成功后按生成结果里的下载地址、标题和依据的策划版本登记方案成果。没有此能力或生成失败请如实说明，不要登记。`)}>请助手制作方案演示文稿</button>
     {files.length > 0 && <div className="sp-card">
       <h4>{ARTIFACT_LABEL.proposal}文件 <small>在对话里整份生成后登记的文件</small></h4>
       {files.map(a => <ArtifactRow key={a.artifactId} artifact={a} ctx={ctx} />)}

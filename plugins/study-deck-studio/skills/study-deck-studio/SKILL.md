@@ -2,7 +2,9 @@
 
 两件事：**把手册或策划数据做成 PPT**，以及**在已经做好的 PPT 上只改点名的那一处**。其余元素——插画、表格、字体、配色、坐标——全部原样保留。这不是重做一页，也不是把整页换成图片。
 
-## 六个工具
+## 七个工具
+
+- 已入库手册一律用 `study_generate_handbook_deck`：传 projectId、audience（student 学生 / teacher 教师）、expectedRevision（策划版本）、handbookVersion（该版手册版本）。用返回的 type、title、url、inputRevision、handbookVersion 登记对应成果。过期、缺章或拒绝时停止，不要改用手填数据绕过核对。未登记、未审核不能宣称已交付。
 
 - `study_generate_deck`：把手册 JSON 生成 PPTX。手册 JSON 的结构和 `study_generate_manual` 完全一样（顶层就是 meta 与各章节），写内容前先加载 `yanxue-manual-writing` 技能。缺省横版 16:9；要打印装订就传 `layout: "portrait_a4"`。
 - `study_generate_proposal_deck`：把一个项目的策划数据生成方案 PPTX。**只传 `projectId`**（p_ 开头），工具自己会去后端读当前版本。不要自己拼 `planning` 对象——工具结果到你这层是文本，凭记忆重建出来的数据会被拒收，或者更糟：生成一份每页都写「尚未填写」的 PPT。

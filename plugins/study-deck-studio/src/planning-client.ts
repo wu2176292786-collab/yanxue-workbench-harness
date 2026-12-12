@@ -38,6 +38,15 @@ export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string
 }
 
 export async function fetchPlanningSnapshot(projectId: unknown, config: PlanningClientConfig = {}): Promise<unknown> {
+  return fetchPlanning(projectId, '', config)
+}
+
+export async function fetchHandbookRender(projectId: string, audience: 'teacher' | 'student', config: PlanningClientConfig = {}) {
+  if (audience !== 'student' && audience !== 'teacher') throw new DeckFileError('invalid_audience', '请选择学生手册或教师带队手册。')
+  return fetchPlanning(projectId, '/handbooks/' + audience + '/render', config)
+}
+
+async function fetchPlanning(projectId: unknown, suffix: string, config: PlanningClientConfig): Promise<unknown> {
   if (typeof projectId !== 'string' || !/^p_[A-Za-z0-9]{1,40}$/.test(projectId)) {
     throw new DeckFileError('invalid_project_id', 'projectId 不正确，应该是 p_ 开头的项目编号；不知道就先调 study_list_projects。')
   }
@@ -49,7 +58,7 @@ export async function fetchPlanningSnapshot(projectId: unknown, config: Planning
 
   let response: Response
   try {
-    response = await doFetch(`${base}/api/projects/${projectId}/planning`, { headers })
+    response = await doFetch(`${base}/api/projects/${projectId}/planning${suffix}`, { headers, redirect: 'error' })
   } catch (error) {
     throw new DeckFileError('planning_unreachable', `连不上研学数据后端（${base}）：${(error as Error).message}`)
   }

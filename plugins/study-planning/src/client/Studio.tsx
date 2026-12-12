@@ -29,6 +29,7 @@ export interface StudioCtx {
   post: (path: string, body?: Record<string, unknown>) => Promise<boolean>
   patchArtifact: (artifactId: string, body: Record<string, unknown>) => Promise<boolean>
   /** 把一段话填进对话输入框，用户看过再发送；这里不会替用户发送。 */
+  refreshSnapshot: () => void
   askAgent: (text: string) => void
   goto: (stage: StageKey) => void
   issuesFor: (ref: string) => QualityIssue[]
@@ -170,11 +171,14 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
     patch: body => run(s => planningApi.patch(s.projectId, { expectedRevision: s.revision, ...body })),
     post: (path, body = {}) => run(s => planningApi.post(s.projectId, path, { expectedRevision: s.revision, ...body })),
     patchArtifact: (artifactId, body) => run(s => planningApi.patchArtifact(s.projectId, artifactId, { expectedRevision: s.revision, ...body })),
+    refreshSnapshot: () => {
+      if (snapRef.current?.projectId === snap.projectId) void loadSnapshot(snap.projectId, true)
+    },
     askAgent: say,
     goto: setView,
     issuesFor: ref => snap.quality.issues.filter(i => i.ref === ref),
     lastFailure: () => failure.current,
-  }, [snap, save, run, say])
+  }, [snap, save, run, say, loadSnapshot])
 
   const switchProject = async (id: string) => {
     try { await planningApi.focusProject(id, sessionId); setProjectId(id) } catch (error) { setNotice({ tone: 'error', text: errText(error) }) }
@@ -236,7 +240,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       {view === 'curriculum' && <CurriculumStage ctx={ctx} />}
       {view === 'resources' && <ResourcesStage ctx={ctx} />}
       {view === 'proposal' && <ProposalStage ctx={ctx} />}
-      {view === 'handbook' && <ArtifactsStage ctx={ctx} stage="handbook" />}
+      {view === 'handbook' && <ArtifactsStage ctx={ctx} />}
       {view === 'delivery' && <DeliveryStage ctx={ctx} />}
     </main>
 

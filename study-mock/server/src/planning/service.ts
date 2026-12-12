@@ -2,6 +2,7 @@
  * 策划文档的写入规则：把一次修改请求应用到文档上，算出影响并推进版本。
  * 这里是纯函数（不碰存储、不碰 HTTP），路由负责权限和版本比较。
  */
+import { artifactAudience, handbookSummaries, invalidateDelivery, verifyHandbookFile } from './handbook.ts';
 import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
@@ -242,9 +243,18 @@ export function registerArtifact(current: PlanningDoc, body: Record<string, unkn
   }
   const inputRevision = body.inputRevision === undefined ? current.revision : body.inputRevision;
   if (typeof inputRevision !== 'number' || !Number.isInteger(inputRevision) || inputRevision < 1 || inputRevision > current.revision) return bad('成果依据的策划版本不正确');
+  const handbookVersion = verifyHandbookFile(doc, type, body.handbookVersion, inputRevision, url);
+  if (handbookVersion !== undefined) {
+    invalidateDelivery(doc, '手册已重新出件，需重新审核');
+    for (const old of doc.artifacts) {
+      if (old.type !== type || old.stale || old.url?.split('.').pop()?.toLowerCase() !== url?.split('.').pop()?.toLowerCase()) continue;
+      old.stale = true; old.staleReason = '已有更新的同格式文件'; old.reviewStatus = 'draft';
+    }
+  }
   const version = doc.artifacts.filter((a) => a.type === type).reduce((max, a) => Math.max(max, a.version), 0) + 1;
   const changedSince = ARTIFACT_DEPS[type].filter((key) => (current.depRevisions[key] ?? 0) > inputRevision);
   const artifact: Artifact = {
+    ...(handbookVersion === undefined ? {} : { handbookVersion }),
     artifactId: newId('af'), type, title, url,
     note: typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 300) : null,
     version, inputRevision, dependsOn: ARTIFACT_DEPS[type],
@@ -307,13 +317,13 @@ export function stageViews(doc: PlanningDoc, quality: QualityReport): StageView[
     curriculum: doc.itinerary.length > 0,
     resources: doc.resources.length > 0 || doc.budgetItems.length > 0,
     proposal: Object.keys(doc.proposal).length > 0 || doc.artifacts.some((a) => a.type === 'proposal'),
-    handbook: doc.artifacts.some((a) => HANDBOOK_TYPES.includes(a.type)),
+    handbook: Object.keys(doc.handbooks ?? {}).length > 0 || doc.artifacts.some((a) => HANDBOOK_TYPES.includes(a.type)),
     delivery: doc.artifacts.length > 0,
   };
   const staleSection = PROPOSAL_MODULES.map((m) => doc.proposal[m.key]).find((section) => section?.stale);
   const staleArtifact = (stage: StageKey): { staleReason: string | null } | undefined =>
     (stage === 'proposal' ? staleSection : undefined)
-    ?? doc.artifacts.find((a) => a.stale && (stage === 'proposal' ? a.type === 'proposal' : stage === 'handbook' ? HANDBOOK_TYPES.includes(a.type) : false));
+    ?? doc.artifacts.find((a) => a.stale && !(artifactAudience(a.type) && doc.handbooks?.[artifactAudience(a.type)!]) && (stage === 'proposal' ? a.type === 'proposal' : stage === 'handbook' ? HANDBOOK_TYPES.includes(a.type) : false));
   return STAGES.map((key) => {
     const confirmation = doc.confirmations[key];
     // 各阶段只看本阶段的结构问题（G1）；安全与交付前提（G3）只拦正式交付，不拦草案往下走。
@@ -336,6 +346,7 @@ export function stageViews(doc: PlanningDoc, quality: QualityReport): StageView[
 export const beijingDay = (now: number) => new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
 
 export interface Snapshot {
+  handbooks: ReturnType<typeof handbookSummaries>;
   projectId: string;
   projectName: string;
   /** false = 还没有保存过，当前内容只是从项目资料带入的起点。 */
@@ -363,6 +374,7 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
   const quality = runQuality(doc, beijingDay(now), hub);
   return {
     projectId: doc.projectId, projectName, persisted: doc.revision > 0, revision: doc.revision, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy,
+    handbooks: handbookSummaries(doc),
     fields: REQUIREMENT_FIELDS,
     requirements: doc.requirements, itinerary: doc.itinerary, resources: doc.resources, budgetItems: doc.budgetItems, artifacts: doc.artifacts,
     proposal: PROPOSAL_MODULES.map((m) => ({ key: m.key, title: m.title, section: doc.proposal[m.key] ?? null })),

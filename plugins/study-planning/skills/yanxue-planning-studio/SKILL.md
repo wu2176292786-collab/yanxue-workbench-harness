@@ -1,8 +1,8 @@
 # 研学策划工作台
 
-用户在对话右侧有一个「策划工作台」标签页，分六个阶段：需求采集、课程规划、资源计调、研学方案、研学手册、质检交付。你用下面三个工具读写的，和用户在工作台上看到、编辑的是**同一份数据**。你改了，用户那边几秒内就能看到；用户改了，你下次读取也会看到。
+用户在对话右侧有一个「策划工作台」标签页，分六个阶段：需求采集、课程规划、资源计调、研学方案、研学手册、质检交付。你用下面的工具读写的，和用户在工作台上看到、编辑的是**同一份数据**。你改了，用户那边几秒内就能看到；用户改了，你下次读取也会看到。
 
-## 四个工具
+## 工作台工具
 
 - `study_planning_get`：读取策划数据和当前版本号。要看方案正文时带 `includeProposal: true`。
 - `study_planning_update`：修改需求、课程行程、资源、成本预算，以及逐模块写方案正文（`proposalSections`）。
@@ -41,7 +41,8 @@
 - **课程规划**：按天、按时段排课程和交通用餐，课程写学习目标。时间重叠、排到活动天数之外，系统会查出来并标成问题，看到就改。场馆开放时间这类外部事实没有来源就标待核实，不要当成确定的。
 - **资源计调**：把需要的资源和成本项列出来，数量和单位写清楚（180 人、5 辆、200 间夜）。有 `study_planning_add_supplier_resource`（企业供应商库，dsh-study-context-hub 提供）时，优先用 `study_match_suppliers` / `study_list_suppliers` 找企业登记过的供应商，再用它把服务和真实报价引入；企业库里没有的才用 `study_planning_update` 手工录入。企业库登记的容量和报价不代表有档期，档期仍是未知。
 - **研学方案**：方案正文直接写进策划工作台，分 12 个模块（见下一节）。
-- **研学手册**：用现有的手册能力生成（学生手册按十章规范）。**动手前先读策划数据（带方案正文），记下版本号；生成成功拿到文件后，用 `study_planning_record_artifact` 登记，`inputRevision` 填那个版本号。** 没生成成功就不要登记。
+- **研学手册**：按学生版 student / 教师带队版 teacher 分开调用 study_planning_get_handbook 读取章节和版本，study_planning_write_handbook 每次只写指定的一章，expectedRevision 使用最新 revision。不得替用户保留过期内容、改手写正文、把报价或个人信息写进学生手册。正文不齐或需核对时先停，不为补齐而编造。
+- **可编辑演示文稿**：只在用户要求后执行。手册用 study_generate_handbook_deck，传 projectId、audience、expectedRevision=revision、handbookVersion=version。方案用 study_generate_proposal_deck 传 projectId。不生图，不覆盖旧文件。无工具、版本冲突、渲染失败或未拿到真实下载地址就明确说明，不登记或伪造成功。生成成功后按返回的 type（方案为 proposal）、title、url、inputRevision 和手册的 handbookVersion 调 study_planning_record_artifact；expectedRevision 取当前策划版本，若内容已变更先停止。文件生成与登记是两件事，登记失败应保留真实链接并告知，不重复生成。
 - **质检交付**：`study_planning_get` 返回的「系统确定性检查」照实转述。教学质量审查由你来做（见「审查方案」一节）。
 
 ## 写方案正文

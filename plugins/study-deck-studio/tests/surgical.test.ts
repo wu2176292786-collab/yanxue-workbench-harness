@@ -275,6 +275,7 @@ test('工具链：看页 → 改页 → 撤销，另一页全程不动', async (
     assert.deepEqual(tools.names.sort(), [
       'study_edit_slide',
       'study_generate_deck',
+      'study_generate_handbook_deck',
       'study_generate_proposal_deck',
       'study_inspect_slide',
       'study_list_decks',
@@ -467,7 +468,7 @@ test('工具链：快照份数有上限，撤销能一路往回走', async () =>
   }
 })
 
-test('插件入口：注册六个工具与技能，缺技能文件时明确报错', () => {
+test('插件入口：注册七个工具与技能，缺技能文件时明确报错', () => {
   const tools = new Map<string, any>()
   const skills: any[] = []
   const routes: any[] = []
@@ -483,6 +484,7 @@ test('插件入口：注册六个工具与技能，缺技能文件时明确报�
   assert.deepEqual([...tools.keys()].sort(), [
     'study_edit_slide',
     'study_generate_deck',
+    'study_generate_handbook_deck',
     'study_generate_proposal_deck',
     'study_inspect_slide',
     'study_list_decks',

@@ -53,6 +53,7 @@ export interface GenerateDeckResult {
   outOfBoundsTextCount: number
 }
 
+export const handbookPrefix = /^p_[a-z0-9]{1,40}-(?:student|teacher)-v[0-9]+-r[0-9]+-/i
 function sanitizeFileName(value: string): string {
   const slug = value.replace(/[\\/:*?"<>|\0]+/g, '-').replace(/\s+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
   return slug || 'deck'
@@ -67,6 +68,7 @@ export async function buildDeckFromSource(params: {
   fontFace: string
   overwrite?: boolean
   copy: VectorPrintCopy
+  storedHandbook?: boolean
   /** 取数阶段已经产生的提醒（例如校验器给的），一并回给调用方。 */
   extraWarnings?: string[]
 }): Promise<GenerateDeckResult> {
@@ -80,7 +82,8 @@ export async function buildDeckFromSource(params: {
   }
 
   // 没给文件名就用标题；sanitizeFileName 对空串会返回占位名，所以必须先选好再清洗。
-  const fileName = `${sanitizeFileName(params.filename?.trim() || source.title)}.pptx`
+  const fileName = `${params.storedHandbook && params.filename && /^p_[A-Za-z0-9]{1,40}-(?:student|teacher)-v[0-9]{1,16}-r[0-9]{1,16}-[a-f0-9-]{36}$/.test(params.filename) ? params.filename : sanitizeFileName(params.filename?.trim() || source.title)}.pptx`
+  if (handbookPrefix.test(fileName) && !params.storedHandbook) throw new DeckFileError('handbook_reserved', '请另选文件名，项目手册需从已保存正文制作。')
   const root = path.resolve(params.deckRoot)
   const absPath = path.join(root, fileName)
   const exists = await fs

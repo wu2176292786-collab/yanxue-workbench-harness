@@ -133,7 +133,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
 
   const approvalCard = approval && <section className="xc-notice" aria-label="操作审批">
       <b>操作审批</b>
-      <p>{approval.displayReason?.zh || approval.reason || approval.toolName}</p>
+      <p>{approval.displayReason?.zh || approval.reason || `请核对：${toolMeta(approval.toolName).label}`}</p>
       {(['allowed-once', 'rejected'] as const).map(decision => <button key={decision} type="button" className="xc-btn" disabled={busy}
         onClick={() => {
           void act(() => answerCurrent(pendingInteractions, approval, decision), '已答复审批请求')
@@ -221,7 +221,7 @@ function EventLog({ exec, materialName }: { exec: ExecutionState | null | undefi
       <thead><tr><th>序号</th><th>时间</th><th>事件</th><th>工具</th><th>状态</th><th>摘要</th></tr></thead>
       <tbody>{[...events].reverse().map(e => <tr key={e.eventId}>
         <td className="xc-mono">{e.sequence}</td><td>{formatClock(e.timestamp)}</td><td className="xc-mono">{e.type}</td>
-        <td className="xc-mono">{e.toolName ?? '—'}</td><td>{e.status}</td>
+        <td className="xc-mono">{e.toolName ? toolMeta(e.toolName).label : '—'}</td><td>{e.status}</td>
         <td>{[e.inputSummary, e.outputSummary, e.materialIds.length ? e.materialIds.map(materialName).join('、') : null, gatewayErrorLine(e.error)].filter(Boolean).join(' · ') || '—'}</td>
       </tr>)}</tbody>
     </table></div>

@@ -29,7 +29,8 @@ import {
   saveDeck,
   writeSnapshot,
 } from './deck-file.ts'
-import { generateDeckFromManual, generateProposalDeck } from './deck-generate.ts'
+import { handbookPrefix, generateDeckFromManual, generateProposalDeck } from './deck-generate.ts'
+import { generateStoredHandbook } from './stored-handbook.ts'
 import { fetchPlanningSnapshot } from './planning-client.ts'
 import type { PageLayoutMode } from './kernel/pageLayout.ts'
 
@@ -123,6 +124,27 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
   const keep = config.maxSnapshotsPerSlide
   const downloadUrl = (relPath: string) =>
     `${config.fileUrlPrefix.replace(/\/+$/, '')}/${relPath.split('/').map(encodeURIComponent).join('/')}`
+
+  ctx.tools.register(
+    defineTool({
+      name: 'study_generate_handbook_deck',
+      description: '从项目已保存的最新手册制作可编辑演示文稿。学生版和教师版分别制作；缺章或过期时先补正。生成不代表已登记或审核。',
+      parameters: {
+        projectId: { type: 'string', required: true, description: '项目编号' },
+        audience: { type: 'string', required: true, enum: ['student', 'teacher'], description: '学生或带队教师' },
+        expectedRevision: { type: 'number', required: true, description: '当前策划版本' },
+        handbookVersion: { type: 'number', required: true, description: '该手册当前版本' },
+      },
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value: any) => [{ type: 'text', text: value.text }] },
+      async execute(args: Parameters<typeof generateStoredHandbook>[0]): Promise<any> {
+        try {
+          const result = await generateStoredHandbook(args, config)
+          const url = downloadUrl(result.deckPath)
+          return { ...result, url, ok: true, text: `《${result.title}》已生成，共 ${result.slideCount} 页。下载：${url}。依据策划第 ${result.inputRevision} 版、手册第 ${result.handbookVersion} 版。尚未登记或审核。${result.warnings.join(' ')}` }
+        } catch (error) { return errorResult(error) }
+      },
+    })
+  )
 
   ctx.tools.register(
     defineTool({
@@ -399,6 +421,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       }): Promise<any> {
         try {
           const deck = resolveDeckPath(deckRoot, args.deckPath)
+          if (handbookPrefix.test(deck.fileName)) throw new DeckFileError('handbook_readonly', '项目手册请先更新正文，再生成新版本，原文件保留。')
           const open = await openDeck(deck.absPath)
           const part = pickSlide(open.slides, Number(args.slideIndex))
           const origXml = await readPartText(open.zip, part.slidePath)
@@ -553,6 +576,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       async execute(args: { deckPath: string; slideIndex: number }): Promise<any> {
         try {
           const deck = resolveDeckPath(deckRoot, args.deckPath)
+          if (handbookPrefix.test(deck.fileName)) throw new DeckFileError('handbook_readonly', '项目手册请先更新正文，再生成新版本，原文件保留。')
           const slideIndex = Number(args.slideIndex)
           const snapshots = await listSnapshots(deckRoot, deck.deckKey, slideIndex)
           if (snapshots.length === 0) {

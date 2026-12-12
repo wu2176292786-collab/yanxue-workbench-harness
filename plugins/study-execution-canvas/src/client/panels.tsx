@@ -140,7 +140,7 @@ export const ToolInvocationPanel = memo(({ cards, selected, onOpen, descriptions
           <span className="xc-count">{card.calls.length ? `×${card.calls.length}` : ''}</span>
           <Figure glyph={toolFigure(card.name)} hue={meta.hue} />
           <b>{meta.label}</b>
-          <code>{card.name}</code>
+          <span className="xc-muted">{meta.verb}</span>
           <span className="xc-row xc-tool-foot">
             <span className="xc-pill" data-s={card.status}><StatusGlyph status={card.status} />{CALL_STATUS_TEXT[card.status]}</span>
             {card.retries > 0 && <span className="xc-pill" data-s="retrying">重试 {card.retries}</span>}
@@ -163,7 +163,7 @@ export function ToolDetailDrawer({ card, description, onClose, onFocusCall, mate
   return <>
     <div className="xc-drawer-backdrop" onClick={onClose} />
     <aside className="xc-drawer" role="dialog" aria-label={`${meta.label}调用详情`}>
-      <header><Figure glyph={toolFigure(card.name)} hue={meta.hue} /><div className="xc-grow"><b style={{ fontSize: 15 }}>{meta.label}</b><div className="xc-mono xc-muted">{card.name}</div></div>
+      <header><Figure glyph={toolFigure(card.name)} hue={meta.hue} /><div className="xc-grow"><b style={{ fontSize: 15 }}>{meta.label}</b><div className="xc-muted">{meta.verb}</div></div>
         <button type="button" className="xc-btn" onClick={onClose}>关闭</button></header>
       <section>
         {description && <p style={{ margin: 0, color: 'var(--xc-ink-2)', fontSize: 12 }}>{description}</p>}

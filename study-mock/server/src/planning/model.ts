@@ -195,6 +195,7 @@ export const ARTIFACT_LABEL: Record<ArtifactType, string> = {
 };
 
 export interface Artifact {
+  handbookVersion?: number;
   artifactId: string;
   type: ArtifactType;
   title: string;
@@ -277,13 +278,14 @@ export interface StageConfirmation {
 export interface PlanningEvent {
   seq: number;
   revision: number;
-  type: 'created' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
+  type: 'created' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
   actor: Actor;
   at: number;
   summary: string;
 }
 
 export interface PlanningDoc {
+  handbooks?: Partial<Record<import('./handbook.ts').Audience, import('./handbook.ts').Handbook>>;
   projectId: string;
   tenantId: string | null;
   revision: number;

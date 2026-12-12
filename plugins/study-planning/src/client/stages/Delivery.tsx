@@ -86,7 +86,7 @@ export function DeliveryStage({ ctx }: { ctx: StudioCtx }) {
           <a className="sp-btn small" href={a.url!} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>
         </li>)}
       </ul>
-      <p className="sp-muted sp-foot-note">研学手册由研学 Agent 在对话里生成后登记到这里；它们保存在工作台实例里，不在打包文件中。PPT 目前没有接入。</p>
+      <p className="sp-muted sp-foot-note">已登记的手册和演示文稿请从上方链接单独下载，不包含在打包文件中。未生成或未登记的文件不会出现在这里。</p>
     </div>
   </section>
 }

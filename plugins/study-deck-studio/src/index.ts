@@ -5,7 +5,8 @@
  * 精修：让 Agent 看着真实 PPTX 的页面元素清单，对某一页做「只动点名元素」的修改，并能撤销。
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { createReadStream, statSync } from 'node:fs'
+import { constants, realpathSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -58,14 +59,15 @@ export function apply(ctx: Context, config: Config = {}): void {
         try {
           if (req.method === 'GET' && url.pathname.startsWith(`${FILE_PREFIX}/`)) {
             const rest = decodeURIComponent(url.pathname.slice(FILE_PREFIX.length + 1))
-            if (!rest || rest.includes('\0')) {
+            if (!/^[^./\\\x00-\x1f][^/\\\x00-\x1f]*\.pptx$/i.test(rest)) {
               json(res, 400, { error: 'invalid_path', message: '文件路径无效' })
               return
             }
-            const filePath = resolve(deckRoot, rest)
-            const inRoot = filePath.startsWith(resolve(deckRoot) + '/')
-            const stat = inRoot ? statSync(filePath, { throwIfNoEntry: false }) : undefined
-            if (!stat?.isFile()) {
+            const filePath = join(realpathSync(deckRoot), rest)
+            const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
+            const stat = await handle?.stat().catch(() => null)
+            if (!handle || !stat?.isFile()) {
+              await handle?.close()
               json(res, 404, { error: 'not_found', message: '文件不存在' })
               return
             }
@@ -75,7 +77,9 @@ export function apply(ctx: Context, config: Config = {}): void {
               'content-length': String(stat.size),
               'cache-control': 'private, max-age=60',
             })
-            createReadStream(filePath).pipe(res)
+            const stream = handle.createReadStream()
+            res.once('close', () => stream.destroy())
+            stream.on('error', () => res.destroy()).pipe(res)
             return
           }
           if (req.method === 'GET' && url.pathname === '/study-deck/api/health') {
@@ -89,6 +93,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                 'study_undo_slide',
                 'study_generate_deck',
                 'study_generate_proposal_deck',
+                'study_generate_handbook_deck',
               ],
             })
             return

@@ -6,6 +6,7 @@
  * G2（教学质量、适龄性等需要专业判断的审查）不在这里执行——这里如实报告「未执行」，
  * 由用户在对话里请研学 Agent 审查。软评分永远不能把这里的阻断项抹掉。
  */
+import { artifactAudience, handbookView } from './handbook.ts';
 import { computeBudget } from './budget.ts';
 import type { HubItemStatus } from './hub.ts';
 import { ARTIFACT_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, type PlanningDoc, type StageKey } from './model.ts';
@@ -112,7 +113,18 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
 
   // ── 成果 ─────────────────────────────────────────────
   // 预算表等导出件是确认之后才生成的下游成果：过期只拦正式交付，不拦上游阶段重新确认。
+  for (const audience of ['student', 'teacher'] as const) {
+    const book = doc.handbooks?.[audience];
+    if (!book) continue;
+    const name = audience === 'student' ? '学生手册' : '教师带队手册';
+    const files = doc.artifacts.filter(a => artifactAudience(a.type) === audience && a.handbookVersion === book.version && !a.stale && a.url);
+    if (!handbookView(doc, audience).ready) add('G1','blocker','handbook', name + '正文不完整或需要重新核对');
+    if (!files.length) add('G1','blocker','handbook', name + '还没有登记当前版本的文件');
+    else if (files.some(a => a.reviewStatus !== 'approved')) add('G1','blocker','handbook', name + '当前版本的文件还没有全部人工审核通过');
+  }
   for (const artifact of doc.artifacts) {
+    const audience = artifactAudience(artifact.type);
+    if (audience && doc.handbooks?.[audience]) continue; // 旧文件只保留历史，不阻塞已重出的当前版。
     if (artifact.stale) add('G1', 'blocker', artifact.type === 'proposal' ? 'proposal' : artifact.type === 'student_handbook' || artifact.type === 'teacher_handbook' ? 'handbook' : 'delivery', `${ARTIFACT_LABEL[artifact.type]}「${artifact.title}」已过期（${artifact.staleReason ?? '上游数据已修改'}），需要按当前版本重做`, artifact.artifactId);
   }
   // 方案：在工作台里分模块写的，要 12 个模块齐全且都不过期；整份文件登记的（旧流程），有一份有效的即可。

@@ -215,7 +215,19 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export interface ProjectOption { projectId: string; name: string; status: string }
 
+export type Audience = 'student' | 'teacher'
+export interface Handbook {
+  audience: Audience
+  revision: number
+  version: number
+  ready: boolean
+  keys: string[]
+  chapters: Record<string, { content: string; source: Actor; stale: boolean; staleReason: string | null }>
+}
 export const planningApi = {
+  handbook: (id: string, audience: Audience) => request<Handbook>('GET', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`),
+  saveHandbook: (id: string, audience: Audience, body: { expectedRevision: number; chapters: Record<string, string>; keep?: string[] }) =>
+    request<Handbook>('PATCH', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`, body),
   /** 研学外壳当前选中的项目（和「项目数据」标签页同一个）。 */
   currentProject: () => request<{ projectId: string | null }>('GET', 'workspace'),
   projects: () => request<{ projects: ProjectOption[] }>('GET', 'projects?limit=50&status=active'),

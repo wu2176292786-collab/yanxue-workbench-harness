@@ -9,6 +9,7 @@
  *   （不能确认阶段、不能改已确认的值）；它不是身份凭据，不会放宽任何权限。
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { artifactAudience, audienceOf, editHandbook, handbookView, invalidateDelivery, verifyHandbookFile, type Audience } from './handbook.ts';
 import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { budgetCsv } from './budget.ts';
@@ -98,13 +99,15 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   const mutate = async (
     req: FastifyRequest,
     fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor) => MutateResult | Promise<MutateResult>,
+    audience?: Audience,
   ) => {
     const { project, doc: current } = await load(req);
     await ctx.assertProjectWrite(req, project);
     const body = bodyOf(req);
     const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
     if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
-    if (key && current.idempotency.includes(key)) return { ...snapshotOf(current, project.name, now(), await hubStatusMap(req, current)), changed: false, replayed: true };
+    const view = async (doc: PlanningDoc) => audience ? handbookView(doc, audience) : snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc));
+    if (key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
@@ -113,9 +116,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
     // 以及是不是真的需要用户同意（overrideUsed）。
     if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
-    if (!result) return { ...snapshotOf(current, project.name, now(), await hubStatusMap(req, current)), changed: false };
+    if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     if (!(await store().save(result.doc, expected))) throw conflict();
+    if (audience) return { ...handbookView(result.doc, audience), changed: true };
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
     let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
     if (ctx.patchProject) {
@@ -136,6 +140,19 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   const userOnly = (actor: Actor, what: string) => {
     if (actor === 'agent') throw new HttpError(403, 'user_only', `${what}需要用户本人在策划工作台里操作`);
   };
+
+  // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
+  const handbooks = '/api/projects/:id/planning/handbooks/:audience';
+  const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);
+  for (const suffix of ['', '/render']) app.get(handbooks + suffix, async req => {
+    const { doc } = await load(req);
+    return handbookView(doc, audienceFor(req), !!suffix);
+  });
+  app.patch(handbooks, async req => {
+    const audience = audienceFor(req);
+    const result = await mutate(req, (doc, body, actor) => editHandbook(doc, audience, body, actor, now()), audience);
+    return result;
+  });
 
   app.get('/api/projects/:id/planning', async (req) => {
     const { project, doc } = await load(req);
@@ -277,6 +294,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (body.reviewStatus !== 'approved' && body.reviewStatus !== 'draft') throw new HttpError(400, 'invalid_planning', 'reviewStatus 只能是 approved 或 draft');
     if (body.reviewStatus === artifact.reviewStatus) return null;
     if (body.reviewStatus === 'approved' && artifact.stale) throw new HttpError(409, 'stage_blocked', '这份成果已过期，不能通过审核；请先按当前版本重做');
+    if (artifactAudience(artifact.type)) {
+      if (body.reviewStatus === 'approved') verifyHandbookFile(doc, artifact.type, artifact.handbookVersion, artifact.inputRevision, artifact.url);
+      if (body.reviewStatus === 'draft') invalidateDelivery(doc, '手册审核已撤回');
+    }
     artifact.reviewStatus = body.reviewStatus;
     doc.revision += 1;
     doc.updatedAt = now();
@@ -291,6 +312,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const doc = structuredClone(current);
     const artifact = doc.artifacts.find((a) => a.artifactId === artifactId);
     if (!artifact) throw new HttpError(404, 'artifact_not_found', '找不到这份成果');
+    if (artifactAudience(artifact.type) && !artifact.stale) invalidateDelivery(doc, '手册文件已删除');
     doc.artifacts = doc.artifacts.filter((a) => a.artifactId !== artifactId);
     doc.revision += 1;
     doc.updatedAt = now();

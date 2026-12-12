@@ -49,7 +49,7 @@ export const CurrentTaskInspector = memo((p: InspectorProps) => {
 
 function CallSummary({ call }: { call: CallRecord }) {
   return <dl className="xc-kv">
-    <dt>工具</dt><dd className="xc-mono">{call.name}</dd>
+    <dt>操作</dt><dd>{toolMeta(call.name).label}</dd>
     <dt>时间</dt><dd>{formatClock(call.startedAt)} → {formatClock(call.endedAt)}</dd>
     <dt>输入</dt><dd>{call.input || '—'}</dd>
     <dt>输出</dt><dd>{call.output ?? '—'}</dd>
@@ -83,7 +83,7 @@ function GenerationCall({ call, artifacts, catalog, onFocusArtifact }: { call: C
   const mine = artifacts.filter(a => a.callId === call.callId)
   return <>
     <dl className="xc-kv">
-      <dt>工具</dt><dd className="xc-mono">{call.name}</dd>
+      <dt>操作</dt><dd>{toolMeta(call.name).label}</dd>
       {call.roles.includes('key_visual') && <><dt>用途</dt><dd>主视觉候选</dd></>}
       <dt>生图服务</dt><dd>{call.provider ?? '使用默认渠道'}{mine[0]?.model ? ` / ${mine[0].model}` : ''}</dd>
       {Object.keys(call.refs).length > 0 && <><dt>参数</dt><dd className="xc-mono">{Object.entries(call.refs).map(([k, v]) => `${k}=${v}`).join(' · ')}</dd></>}
@@ -121,7 +121,7 @@ function ArtifactDetail({ artifact: a, urls, catalog, exec, expectedRatio }: { a
         <dt>生成时间</dt><dd>{formatClock(a.createdAt)}{call?.endedAt ? ` · 用时 ${formatDuration(call.endedAt - call.startedAt)}` : ''}</dd>
         {t?.error && <><dt>失败原因</dt><dd><GatewayErrorText error={t.error} block /></dd></>}
         {t?.retry && <><dt>重试记录</dt><dd className="xc-mono">{t.retry}</dd></>}
-        <dt>来源调用</dt><dd className="xc-mono">{call ? `${call.name} · ${call.callId}` : a.callId}</dd>
+        <dt>来源操作</dt><dd>{call ? toolMeta(call.name).label : "历史记录"}</dd>
       </dl>
     </div>
     <PromptComparison artifact={a} templateOutput={template?.output ?? null} />

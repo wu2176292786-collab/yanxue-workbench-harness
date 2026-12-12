@@ -63,7 +63,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
       const mine = own.filter(c => c.name === name)
       const meta = toolMeta(name)
       return node(`tool:${name}`, name === 'skill' ? 'skill' : 'tool', {
-        label: meta.label, sub: `${name} · ${mine.length} 次`, status: fromCall(mine.at(-1)!), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue,
+        label: meta.label, sub: `${meta.verb} · ${mine.length} 次`, status: fromCall(mine.at(-1)!), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue,
         badge: mine.some(c => c.retryOf) ? '重试' : null,
       })
     })
@@ -129,7 +129,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
   for (const name of [...new Set(helpers.map(c => c.name))]) {
     const mine = helpers.filter(c => c.name === name)
     const meta = toolMeta(name)
-    genColumn.push(node(`tool:${name}`, 'tool', { label: meta.label, sub: `${name} · ${mine.length} 次`, status: fromCall(mine.at(-1)!), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue }))
+    genColumn.push(node(`tool:${name}`, 'tool', { label: meta.label, sub: `${meta.verb} · ${mine.length} 次`, status: fromCall(mine.at(-1)!), callIds: mine.map(c => c.callId), icon: meta.icon, hue: meta.hue }))
   }
   if (genColumn.length || (!kvCalls.length && !failedAttempts.length)) columns.push(genColumn.length ? genColumn : [node('stage:generate', 'tool', { label: '生成设计', sub: STAGE_TEXT[stage('generate').status], status: fromStage(stage('generate').status), icon: 'image', hue: ['#36c68f', '#159a6a'] })])
   artifactColumn(rest)
