@@ -141,7 +141,7 @@ key 是 LiteLLM 的虚拟 key，由 spawner 同一个 master key 签发：
 curl -sS -X POST http://127.0.0.1:9511/key/generate \
   -H "authorization: Bearer $LITELLM_MASTER_KEY" -H 'content-type: application/json' \
   -d '{"key_alias":"study-backend-studio","user_id":"<账号id>","models":["MiniMax-M3.1-Flash"],
-       "max_budget":0.695,"budget_duration":"1d","rpm_limit":60,"max_parallel_requests":4,
+       "rpm_limit":60,"max_parallel_requests":4,
        "metadata":{"yanxue_user_id":"<账号id>","purpose":"image-studio-scene-plan"}}'
 ```
 
@@ -149,7 +149,7 @@ curl -sS -X POST http://127.0.0.1:9511/key/generate \
   （每次文字调用先冻结 5 分，按实际 token 用量结算，每百万 token 50 分）。
   **所有用户的画面方案都会扣这个账号的钱**——
   当前绑的是管理员账号；要换成「谁用谁付」需要每个用户各签一把 key 并由后端按请求转发。
-- `max_budget` 是这把 key 自己每天的上限（美元），用来兜底跑飞。
+- 不再签发静态日预算。确认积分预留的 YX_BUDGET_TOKEN 已配置。
 - 改了 `.env` 后必须 `docker compose -f docker-compose.yml --env-file .env up -d study-backend`
   重建容器（`restart` 不重载 `.env`）。
 
@@ -213,7 +213,7 @@ rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后
   ⚠️ 已知限制：必须在 spawner **进程内**走 admin API 才有用（out-of-process
   跑这个脚本拿不到进程内密钥缓存，且 destroy 状态会卡住）。正确姿势：
   用管理员账号登录后逐个点删除，或参考 wave2 报告的「清理实操」一节。
-- **每日文本预算清零**（D8/cron）：`deploy/gateway/reset-daily-spend.sh`，内测按需手动。
+- 升级前移除旧预算重置 cron。旧密钥需核对后按正常流程轮换，升级不会修改在用密钥或历史流水。
 - **mock 上游日志**：`docker logs yx-cloud-mock-upstream-1`。
 - **证书续期**：`./issue-cert.sh`（见上）。
 

@@ -111,7 +111,8 @@ services:
       # TOKEN 为空时钩子整体短路不启用（灰度开关），非空则每次调用前 reserve。
       YX_BUDGET_URL: http://spawner:8080
       YX_BUDGET_TOKEN: ${YX_BUDGET_TOKEN:-}
-      YX_BUDGET_RESERVE_CREDITS: ${YX_BUDGET_RESERVE_CREDITS:-50}
+      YX_BUDGET_RESERVE_IMAGE: ${YX_BUDGET_RESERVE_IMAGE:-12}
+      YX_BUDGET_RESERVE_TEXT: ${YX_BUDGET_RESERVE_TEXT:-5}
       YX_BUDGET_CREDITS_PER_MTOK: ${YX_BUDGET_CREDITS_PER_MTOK:-50}
       # 全局模型管理台（2026-12-04）：允许 /model/new 动态写库（不重启）；
       # 密钥由 LiteLLM 用自己的 salt key 加密后入库，不是明文。
@@ -168,7 +169,7 @@ services:
       YX_QUEUE_MAX_WAIT_MS: "30000"
       YX_REDIS_URL: redis://redis:6379/0
       YX_IMAGE_DAILY_LIMIT: "10"
-      YX_IMAGE_QUOTA_ENABLED: "0"
+      YX_IMAGE_QUOTA_ENABLED: ${YX_IMAGE_QUOTA_ENABLED:-0}
       YX_IMAGE_MAX_PER_REQUEST: "10"
       # 全局模型管理台：白名单按 catalog 文件动态生效（mtime 缓存，无需重启）。
       YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
@@ -371,7 +372,6 @@ services:
       YX_RPM_LIMIT: "60"
       YX_TPM_LIMIT: "2000000"
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
-      YX_DAILY_BUDGET_CNY: "0"
       YX_INSTANCE_DOMAIN: i.anxinban.art
       YX_INSTANCE_PUBLIC_PORT: "9500"
       YX_SESSION_COOKIE_DOMAIN: anxinban.art
@@ -410,7 +410,7 @@ services:
       YX_CREDIT_CNY_PER_CREDIT: "0.1"
       YX_CREDIT_TEXT_MARKUP: "1.2"
       YX_CREDIT_DAILY_FREE_CREDITS: "50"
-      # 每日预算清零直接打 LiteLLM 管理面（spawner 与 litellm 同在 egress-net）。
+      # 模型价格同步使用 LiteLLM 管理面（spawner 与 litellm 同在 egress-net）。
       YX_LITELLM_ADMIN_URL: http://litellm:4000
       # 定价双写：写入云上配置副本，再由管理员在页面确认重启网关生效。
       YX_LITELLM_CONTAINER: yx-cloud-litellm-1

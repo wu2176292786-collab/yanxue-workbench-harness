@@ -23,7 +23,7 @@ SPIKE-04 的产出，M2 在此之上补齐了模型白名单、PostgreSQL 持久
 | `litellm-config.mock.yaml` | M2 验收配置，六个白名单模型全部指向 mock |
 | `hooks/yanxue_guard.py` | 模型白名单 + 错误归一化 hook（尽力而为，见 D4） |
 | `verify-m2.sh` | M2 验收脚本（G-1..G-11 可测部分 + spawner 实调） |
-| `reset-daily-spend.sh` | 每日 00:00（Asia/Shanghai）清零所有 key 的 spend，把滚动窗口变成自然日 |
+
 
 ## M2 验收（不调真实付费 API）
 
@@ -53,9 +53,8 @@ cd deploy/gateway
 KEEP_UP=1 ./verify-quota.sh    # 保留现场
 ```
 
-调度说明：LiteLLM 的**货币预算**仍是滚动窗口，自然日清零依赖
-`reset-daily-spend.sh` 在每天 00:00（Asia/Shanghai）执行（见 DEPLOY-PLAN 运维项）；
-图片张数配额与它无关，由 key 上的日期与 TTL 自动翻篇。
+云编排默认关闭每日张数上限，保留单次张数限制、幂等与积分事件。独立网关默认启用每日上限。
+Spawner 不再签发静态货币日预算或重置所有密钥的累计花费。升级时核对已有密钥，移除旧 cron 与 YX_DAILY_BUDGET_CNY。积分预留分别使用 YX_BUDGET_RESERVE_TEXT 和 YX_BUDGET_RESERVE_IMAGE，默认 5 和 12。保留对旧密钥、外部服务预算错误的解析。
 
 ## 本地验证（SPIKE-04，保留）
 

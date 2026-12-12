@@ -134,10 +134,8 @@ export interface CreditsConfig {
   dailyFreeCredits: number;
   /** 固定记账汇率（USD per CNY），与网关预算口径一致。 */
   usdPerCny: number;
-  /** LiteLLM 管理面地址（每日 spend 清零、可选模型管理 API）。 */
+  /** LiteLLM 管理面地址（模型定价同步）。 */
   litellmAdminUrl: string;
-  /** LiteLLM master key；只在内存/请求头里用，不落日志。 */
-  litellmMasterKey: string;
   /** 允许通过 Docker API 重启的网关容器名；空串表示不提供「应用并重启」。 */
   litellmContainer: string;
   /** 云上 LiteLLM 配置文件的绝对路径（双写目标）；空串表示仅写积分库。 */
@@ -583,7 +581,6 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     dailyFreeCredits: parseDecimal(env, "YX_CREDIT_DAILY_FREE_CREDITS", 50, { add }, 0, 1_000_000),
     usdPerCny: parseDecimal(env, "YX_USD_PER_CNY", 0.139, { add }, 0.0001, 1),
     litellmAdminUrl: (env.YX_LITELLM_ADMIN_URL?.trim() || "http://litellm:4000").replace(/\/+$/, ""),
-    litellmMasterKey: env.LITELLM_MASTER_KEY?.trim() ?? "",
     litellmContainer: env.YX_LITELLM_CONTAINER?.trim() ?? "",
     litellmConfigPath: env.YX_LITELLM_CONFIG_PATH?.trim() ?? "",
     imageStreamKey: env.YX_CREDITS_IMAGE_STREAM?.trim() || "yx:credits:image",
@@ -593,7 +590,6 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   if (credits.enabled) {
     if (!redisUrl) add("积分记账需要 YX_REDIS_URL（生图事件与配额对账）");
     if (!litellmDatabaseUrl) add("积分记账需要 YX_LITELLM_DATABASE_URL（文本 spend 读取）");
-    if (!credits.litellmMasterKey) add("积分每日预算清零需要 LITELLM_MASTER_KEY");
     if (credits.litellmContainer && !credits.litellmConfigPath) {
       add("配置了 YX_LITELLM_CONTAINER 但没有 YX_LITELLM_CONFIG_PATH（无处双写成本配置）");
     }

@@ -314,36 +314,6 @@ export class CreditIngest {
     return { events: processed, images, skipped };
   }
 
-  // ── 每日预算清零 ─────────────────────────────────────────────────
-
-  /**
-   * 每个 Asia/Shanghai 自然日调用一次 LiteLLM `/global/spend/reset`，
-   * 把「滚动窗口预算」变成自然日预算（替代原先未安装的手工 cron）。
-   */
-  async maybeResetDailyBudget(): Promise<boolean> {
-    const config = this.#deps.config;
-    if (!config.enabled || !config.litellmAdminUrl || !config.litellmMasterKey) return false;
-    const day = shanghaiDayKey(this.#now());
-    const cursor = await this.#getCursor("litellm_budget_reset");
-    if (cursor === day) return false;
-    try {
-      const res = await fetch(`${config.litellmAdminUrl}/global/spend/reset`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${config.litellmMasterKey}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) {
-        this.#logger(`[credits] litellm spend reset failed status=${res.status}`);
-        return false;
-      }
-      await this.#setCursor("litellm_budget_reset", day);
-      this.#logger(`[credits] litellm spend reset ok day=${day}`);
-      return true;
-    } catch (error) {
-      this.#logger(`[credits] litellm spend reset error kind=${error instanceof Error ? error.name : "unknown"}`);
-      return false;
-    }
-  }
 }
 
 /**

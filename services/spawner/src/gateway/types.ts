@@ -8,8 +8,6 @@ export interface IssuedKey {
   keyId: string;
   alias: string;
   userId: string;
-  maxBudgetUsd: number;
-  dailyBudgetCny: number;
   usdPerCny: number;
   rpmLimit: number;
   tpmLimit: number;
