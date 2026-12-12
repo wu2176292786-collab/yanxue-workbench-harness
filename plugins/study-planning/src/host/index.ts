@@ -172,11 +172,54 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
   })
 
+  const fields = ['school', 'schoolStage', 'grade', 'students', 'teachers', 'startDate', 'endDate', 'departure', 'destination', 'theme', 'transportPref', 'lodgingPref', 'mealPref']
+  tool({
+    name: 'study_planning_suggest',
+    description: '把对话或资料里的需求和供应商报价列给用户逐条核对，不改表。每次 1 到 12 条，每条要有来源和原文。缺失、有歧义或不能匹配的先问用户，不猜测，不用其他工具绕过核对。',
+    parameters: {
+      projectId: PROJECT_ID, expectedRevision: REVISION,
+      suggestions: { type: 'array', required: true, items: {
+        type: 'object', additionalProperties: false, properties: {
+          kind: { type: 'string', required: true, enum: ['requirement', 'quote'], description: '需求或报价' },
+          field: { type: 'string', enum: fields, description: '需求字段' },
+          value: str('需求内容，人数填整数字符串，日期用 YYYY-MM-DD，学段用 primary、junior、senior、other'),
+          itemId: str('已有、未核实、非企业库的成本项编号'),
+          unit: str('原报价计价单位，须和成本项一致'), unitPrice: str('单价（元），如 12.30，不能拿总价代替'),
+          quantity: { type: 'integer', description: '原文明确给出要调整的数量时才填正整数' },
+          sourceRef: { type: 'string', required: true, description: '来源，如报价单第 2 页，限 100 字' },
+          excerpt: { type: 'string', required: true, description: '能核对该项的原文，限 200 字，不含个人信息' },
+        },
+      } },
+    },
+    async execute(args: any, exec: any) {
+      if (!Array.isArray(args.suggestions) || !args.suggestions.length || args.suggestions.length > 12) throw new Error('每次请提交 1 至 12 条建议')
+      const suggestions = args.suggestions.map((row: any) => {
+        const { kind, field, unit, itemId, quantity, sourceRef, excerpt } = row ?? {}
+        if (![sourceRef, excerpt].every(v => typeof v === 'string' && v.trim())) throw new Error('需要来源和原文')
+        const common = { kind, sourceRef, excerpt }
+        if (kind === 'requirement' && fields.includes(field)) {
+          const raw = row.value
+          if (typeof raw !== 'string' || !raw.trim()) throw new Error('缺少需求内容，请先核对')
+          const count = field === 'students' || field === 'teachers'
+          if (count && !/^[0-9]{1,6}$/.test(raw.trim())) throw new Error('人数请填写整数')
+          return { ...common, field, value: count ? Number(raw) : raw.trim() }
+        }
+        if (kind !== 'quote' || !itemId || !unit || typeof row.unitPrice !== 'string' || !/^[0-9]{1,10}(?:[.][0-9]{1,2})?$/.test(row.unitPrice.trim())) throw new Error('请核对成本项、计价单位和单价（元）')
+        return { ...common, itemId, unit, unitPriceMinor: yuanToMinor(row.unitPrice, '单价'), ...(quantity === undefined ? {} : {quantity}) }
+      })
+      const body = { expectedRevision: args.expectedRevision, suggestions }
+      const snap = await call('POST', planningPath(args.projectId, '/suggestions'), {
+        ...body, idempotencyKey: idempotencyKey('suggest', body),
+      }, exec.signal)
+      return { revision: snap.revision, text: '建议已提交，请用户到需求采集或资源计调逐项核对，尚未改动表内数据。策划版本：' + snap.revision }
+    },
+  })
+
   tool({
     name: 'study_planning_update',
     description: [
       '修改研学项目的策划数据（需求、课程行程、资源、成本预算可以一次改多项）。先加载 yanxue-planning-studio 技能，再用 study_planning_get 读到当前版本号。',
-      '只写用户说过的或文件里有的事实，没有依据的不要填，更不要编供应商、档期或报价。',
+      '提取资料中的需求或报价请改用 study_planning_suggest。只写用户说过的或文件里有的事实，没有依据的不要填，更不要编供应商、档期或报价。',
       '如果能用 study_planning_add_supplier_resource（由企业业务上下文中心 dsh-study-context-hub 提供），资源和成本项优先从企业供应商库引入：它按企业库里登记的真实报价写入并记下来源；企业库里没有的再用本工具手工录入。',
       '金额只填数量和单价（元），小计和合计由系统计算；不知道单价就把 unitPrice 留空，系统会标成未核算。',
       '你写入的需求都是「待确认」，档期只能写 unknown/pending，价格来源只能写 reference/estimate/quote——确认是用户在工作台里做的事。',
@@ -363,7 +406,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           properties: {
             dimension: { type: 'string', required: true, description: '审查维度：一致性 / 预算 / 时间 / 安全 / 教育性 / 完整性 / 事实性' },
             level: { type: 'string', required: true, enum: ['error', 'warning', 'suggestion'], description: 'error 必须改 / warning 建议改 / suggestion 可以更好' },
-            location: str('问题在哪，例如「六、课程安排」或「第 2 天下午」'),
+            location: str('位置用方案模块完整标题，细节以中文冒号隔开，如「课程安排：第 2 天下午」'),
             problem: { type: 'string', required: true, description: '问题是什么，引用原文里的具体内容' },
             fix: str('建议怎么改'),
           },

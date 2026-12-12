@@ -14,7 +14,7 @@ export function DeliveryStage({ ctx }: { ctx: StudioCtx }) {
   const blockers = quality.issues.filter(i => i.severity === 'blocker')
   const warnings = quality.issues.filter(i => i.severity === 'warning')
   const label = (key: string) => snap.stages.find(s => s.key === key)?.label ?? key
-  const review = () => ctx.askAgent(`请审查策划工作台里项目 ${snap.projectId}（第 ${snap.revision} 版）的研学方案：先读取策划数据和方案正文，从一致性、预算、时间、安全、教育性、完整性、事实性七个方面逐项看，把审查意见记录到策划工作台。没发现问题的方面如实说没有，不要打分，也不要说成系统检查已通过。`)
+  const review = () => ctx.askAgent(`请审查策划工作台里项目 ${snap.projectId}（第 ${snap.revision} 版）的研学方案：先读取策划数据和方案正文，从一致性、预算、时间、安全、教育性、完整性、事实性七个方面逐项看，把审查意见记录到策划工作台。位置用返回的方案模块完整标题，细节用中文冒号隔开，跨模块问题标明涉及的位置。没发现问题的方面如实说没有，不要打分，也不要说成系统检查已通过。`)
   const current = snap.artifacts.filter(a => !a.stale)
   const g2 = quality.gates.G2
   const hasProposal = snap.proposal.some(m => m.section)

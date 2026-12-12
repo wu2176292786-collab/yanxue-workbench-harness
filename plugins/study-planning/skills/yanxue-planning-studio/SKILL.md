@@ -4,9 +4,10 @@
 
 ## 工作台工具
 
+- `study_planning_suggest`：提取对话或资料中的需求及报价时只列建议，逐项附来源、原文，不含个人信息。只匹配非企业库、未核实且单位一致的已有成本项，不能把总价当单价。缺失和冲突项一次问清，不代替用户采用或忽略，不用 update 绕过核对。
 - `study_planning_get`：读取策划数据和当前版本号。要看方案正文时带 `includeProposal: true`。
 - `study_planning_update`：修改需求、课程行程、资源、成本预算，以及逐模块写方案正文（`proposalSections`）。
-- `study_planning_record_review`：把教学质量审查意见记录到工作台。
+- `study_planning_record_review`：把教学质量审查意见记录到工作台，位置用方案模块完整标题，细节用中文冒号隔开。
 - `study_planning_record_artifact`：手册等文件做好之后登记到工作台。
 
 项目编号（`p_` 开头）从 `study_list_projects` 或 `study_get_project` 得到。用户没有项目时，先按物料设计技能的做法建项目。
@@ -37,7 +38,7 @@
 
 ## 各阶段你该做什么
 
-- **需求采集**：从对话和用户给的文件里提取事实填进去，列出还缺的核心信息。
+- **需求采集**：从对话和用户给的文件里提取事实列为建议，列出还缺的核心信息。
 - **课程规划**：按天、按时段排课程和交通用餐，课程写学习目标。时间重叠、排到活动天数之外，系统会查出来并标成问题，看到就改。场馆开放时间这类外部事实没有来源就标待核实，不要当成确定的。
 - **资源计调**：把需要的资源和成本项列出来，数量和单位写清楚（180 人、5 辆、200 间夜）。有 `study_planning_add_supplier_resource`（企业供应商库，dsh-study-context-hub 提供）时，优先用 `study_match_suppliers` / `study_list_suppliers` 找企业登记过的供应商，再用它把服务和真实报价引入；企业库里没有的才用 `study_planning_update` 手工录入。企业库登记的容量和报价不代表有档期，档期仍是未知。
 - **研学方案**：方案正文直接写进策划工作台，分 12 个模块（见下一节）。

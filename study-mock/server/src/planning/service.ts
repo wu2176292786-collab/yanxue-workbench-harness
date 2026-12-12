@@ -7,7 +7,7 @@ import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
 import { runQuality, tripDays, type QualityReport } from './quality.ts';
-import type { HubItemStatus } from './hub.ts';
+import { hubLocked, type HubItemStatus } from './hub.ts';
 import {
   ARTIFACT_LABEL, ARTIFACT_TYPES, DEP_LABEL, FIELD_SOURCES, LIMITS, PROPOSAL_MODULES, PROPOSAL_MODULE_BY_KEY, REQUIREMENT_FIELDS, REVIEW_LEVELS, STAGES, STAGE_LABEL,
   appendEvent, newId, normalizeBudgetItem, normalizeFieldValue, normalizeItineraryItem, normalizeResource,
@@ -112,10 +112,21 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (dirty) { changed.add('itinerary'); sections.push('课程行程'); }
   }
 
+  // 以写入前的快照为准：同一批请求也不能通过先删关联资源、降级价格来源再改价。
+  const lockedCosts = actor === 'agent'
+    ? current.budgetItems.filter(item => hubLocked(item.hubRef ? current : { confirmations: {} }, item))
+    : [];
+  const lockedIds = new Set(lockedCosts.map(item => item.itemId));
+  const linkedIds = new Set(lockedCosts.map(item => item.resourceId).filter(Boolean));
+  function requireUserForLockedCost() {
+    throw new HttpError(403, 'user_only', '这笔费用已经确认，只有用户本人能修改或删除费用及其关联资源。');
+  }
+
   const resourceOp = listOp(body.resources, 'resources');
   if (resourceOp) {
     let dirty = false;
     for (const id of resourceOp.remove) {
+      if (linkedIds.has(id)) requireUserForLockedCost();
       const before = doc.resources.length;
       doc.resources = doc.resources.filter((r) => r.resourceId !== id);
       if (doc.resources.length !== before) {
@@ -129,6 +140,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const index = id ? doc.resources.findIndex((r) => r.resourceId === id) : -1;
       const existing = index >= 0 ? doc.resources[index] : undefined;
       const next = normalizeResource(raw, actor, existing);
+      if (linkedIds.has(next.resourceId) && !same(existing, next)) requireUserForLockedCost();
       if (actor === 'agent' && next.availability === 'confirmed' && existing?.availability !== 'confirmed') {
         throw new HttpError(403, 'user_only', `资源「${next.name}」的档期只能由用户在策划工作台里标记为已确认。可以先写成 pending（待确认）。`);
       }
@@ -146,6 +158,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   if (budgetOp) {
     let dirty = false;
     for (const id of budgetOp.remove) {
+      if (lockedIds.has(id)) requireUserForLockedCost();
       const before = doc.budgetItems.length;
       doc.budgetItems = doc.budgetItems.filter((item) => item.itemId !== id);
       dirty ||= doc.budgetItems.length !== before;
@@ -156,6 +169,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const index = id ? doc.budgetItems.findIndex((item) => item.itemId === id) : -1;
       const existing = index >= 0 ? doc.budgetItems[index] : undefined;
       const next = normalizeBudgetItem(raw, actor, existing);
+      if (lockedIds.has(next.itemId) && !same(existing, next)) requireUserForLockedCost();
       if (actor === 'agent' && ['confirmed', 'contract', 'actual'].includes(next.priceSource) && existing?.priceSource !== next.priceSource) {
         throw new HttpError(403, 'user_only', `「${next.name}」的价格来源只能由用户标记为确认价、合同价或实际成本。没有核实过的价格请写 estimate（估算）、reference（参考价）或 quote（供应商报价，并在备注里写明来源）。`);
       }

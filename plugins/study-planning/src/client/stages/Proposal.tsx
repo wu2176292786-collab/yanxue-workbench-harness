@@ -6,6 +6,7 @@
  * 用户改过的模块 Agent 不能不经同意就覆盖；上游数据变了，只有相关模块被标成过期。
  * 分模块编辑和精修的交互参考了同事的 YanxueAgent（已获授权）。
  */
+import { moduleIssues } from '../suggestions.ts'
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, Download, Pencil, Sparkles } from 'lucide-react'
 import { planningApi, type ProposalModule } from '../api.ts'
@@ -78,8 +79,13 @@ function ModuleCard({ module, ctx, expanded, onToggle, onEdit, onWrite, onRefine
   onToggle: () => void; onEdit: () => void; onWrite: () => void; onRefine: (mode: Refine) => void; onCustom: () => void
 }) {
   const section = module.section
+  const issues = moduleIssues(ctx.snap.review, module.title)
+  const notes = issues.length > 0 && <details className="sp-callout">
+    <summary>本节审查意见 · {issues.length} 条{ctx.snap.review?.stale ? '（已过期，请重新审查）' : ''}</summary>
+    {issues.map((issue,i) => <p key={i}><b>{issue.dimension} · {issue.location}</b><br/>{issue.problem}{issue.fix && <><br/>建议：{issue.fix}</>}</p>)}
+  </details>
   if (!section) {
-    return <div className="sp-module empty">
+    return <div className="sp-module empty">{notes}
       <div className="sp-module-head">
         <b>{module.title}</b><Chip tone="gray">未撰写</Chip><span className="sp-grow" />
         <button type="button" className="sp-btn small" disabled={!ctx.snap.persisted} onClick={onEdit}><Pencil size={12} />自己写</button>
@@ -96,6 +102,7 @@ function ModuleCard({ module, ctx, expanded, onToggle, onEdit, onWrite, onRefine
       <Chip tone={section.source === 'user' ? 'blue' : 'gray'} title={section.source === 'user' ? '你亲手改过，Agent 覆盖前会征求你同意' : undefined}>{section.source === 'user' ? '已人工修改' : 'Agent 撰写'}</Chip>
       <small>{section.content.length} 字 · {timeAgo(section.updatedAt)}</small>
     </div>
+    {notes}
     {section.stale && <div className="sp-module-stale">
       <span>{section.staleReason}。请核对这一模块的内容。</span>
       <button type="button" className="sp-btn small" disabled={ctx.busy} title="我核对过了，这一模块不用改" onClick={() => void ctx.patch({ proposal: { keep: [module.key] } })}>内容仍然适用</button>

@@ -158,6 +158,7 @@ export interface Impact {
 export interface Snapshot {
   projectId: string
   projectName: string
+  suggestions?: import('./suggestions.ts').Suggestion[]
   persisted: boolean
   revision: number
   updatedAt: number

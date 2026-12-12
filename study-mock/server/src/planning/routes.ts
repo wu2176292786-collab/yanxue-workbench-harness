@@ -18,6 +18,7 @@ import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, ne
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
 import { applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
 import { runQuality } from './quality.ts';
+import { propose, decide, suggestionViews } from './suggestions.ts';
 import type { PlanningStore } from './store.ts';
 
 export interface PlanningRouteCtx {
@@ -32,7 +33,7 @@ export interface PlanningRouteCtx {
   now?: () => number;
 }
 
-type MutateResult = { doc: PlanningDoc; extra?: Record<string, unknown> } | null;
+type MutateResult = { doc: PlanningDoc; skipSync?: boolean; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -106,7 +107,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const body = bodyOf(req);
     const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
     if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
-    const view = async (doc: PlanningDoc) => audience ? handbookView(doc, audience) : snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc));
+    const view = async (doc: PlanningDoc) => audience ? handbookView(doc, audience) : { ...snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc)), suggestions: suggestionViews(doc) };
     if (key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
@@ -122,7 +123,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (audience) return { ...handbookView(result.doc, audience), changed: true };
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
     let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
-    if (ctx.patchProject) {
+    if (!result.skipSync && ctx.patchProject) {
       const { patch, labels } = projectWriteBack(result.doc, project);
       if (labels.length) {
         try {
@@ -134,7 +135,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
         }
       }
     }
-    return { ...snapshotOf(result.doc, project.name, now(), await hubStatusMap(req, result.doc)), changed: true, projectSync, ...result.extra };
+    return { ...snapshotOf(result.doc, project.name, now(), await hubStatusMap(req, result.doc)), suggestions: suggestionViews(result.doc), changed: true, projectSync, ...result.extra };
   };
 
   const userOnly = (actor: Actor, what: string) => {
@@ -154,9 +155,17 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return result;
   });
 
+  app.post('/api/projects/:id/planning/suggestions', async req =>
+    mutate(req, (doc, body, actor) => propose(doc, body, actor, now())));
+  app.post('/api/projects/:id/planning/suggestions/:suggestionId/decision', async req => {
+    userOnly(actorOf(req), '核对建议');
+    const { suggestionId } = req.params as { suggestionId: string };
+    return mutate(req, (doc, body) => decide(doc, suggestionId, body.decision, now()));
+  });
+
   app.get('/api/projects/:id/planning', async (req) => {
     const { project, doc } = await load(req);
-    return snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc));
+    return { ...snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc)), suggestions: suggestionViews(doc) };
   });
 
   /**
