@@ -70,12 +70,17 @@ RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-cli
 COPY deploy/images/harness/patch-composer-guard.mjs /tmp/patch-composer-guard.mjs
 RUN node /tmp/patch-composer-guard.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
 
+# Session open failure self-heals: bounded backoff retry instead of a dead
+# 'error' state that locked the composer forever (stress7 W2).
+COPY deploy/images/harness/patch-session-reopen.mjs /tmp/patch-session-reopen.mjs
+RUN node /tmp/patch-session-reopen.mjs /src/runtime/node_modules/@deepseek-ai/dsh-api-session-controller/lib/client.js
+
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY deploy/profiles/study-lite/package.json ./deploy/profiles/study-lite/
 COPY services/spawner/scripts/study-plugins.mjs ./services/spawner/scripts/
 RUN node services/spawner/scripts/study-plugins.mjs > /tmp/study-plugins
 COPY plugins ./plugins
-COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs ./deploy/images/harness/
+COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs deploy/images/harness/plain-gateway-error.mjs ./deploy/images/harness/
 RUN node deploy/images/harness/patch-tool-output.mjs runtime/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js
 RUN set -eux; \
     for p in $(cat /tmp/study-plugins); do \
@@ -128,7 +133,9 @@ RUN set -eux; \
       for extra in vendor references skills; do \
         if [ -d "$extra" ]; then cp -a "$extra" "/export/plugins/$p/"; fi; \
       done; \
-    done
+    done; \
+    mkdir -p /export/plugins/study-material-design/scripts; \
+    cp -a /src/plugins/study-material-design/scripts/crop-to-ratio.py /export/plugins/study-material-design/scripts/
 
 # ───────────────────────────────── runtime ───────────────────────────────────
 COPY services/spawner/scripts/generate-builtin-plugin-inventory.mjs ./services/spawner/scripts/
@@ -189,6 +196,10 @@ COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/
 # 镜像内副本保证实例与后端短暂断连时模板卡片仍能渲染。
 COPY template-refs /opt/harness/template-refs
 COPY deploy/images/harness/entrypoint.mjs deploy/images/harness/user-layer.mjs deploy/images/harness/plugin-controls.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
+# 生图能力表：全仓库唯一的一份（研学后端与模板中心读的是同一个文件），入口脚本
+# 从同目录读它来生成 openaiCompatSizes。漏了这一行实例仍能启动，但不会下发比例表。
+COPY study-mock/server/src/image-model-capabilities.json /opt/harness/bin/image-model-capabilities.json
+COPY deploy/images/harness/image-capabilities.mjs /opt/harness/bin/image-capabilities.mjs
 
 # 非 root 运行用户；/data 是唯一可写目录（命名卷首次挂载会继承此处的属主）。
 RUN mkdir -p /data \

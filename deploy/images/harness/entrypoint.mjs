@@ -24,6 +24,7 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { composeProfilePatch, extractUserLayer } from './user-layer.mjs'
 import { applyBuiltinPluginControls } from './plugin-controls.mjs'
+import { channelAspects, chooseEditModel, loadImageCapabilities, sizesTable } from './image-capabilities.mjs'
 
 const DSH_HOME = process.env.DSH_HOME || '/data/dsh-home'
 const DATA_DIR = '/data'
@@ -215,11 +216,27 @@ function buildModelPatch(catalog) {
   ]
   if (imageModels.length > 0) {
     const ids = imageModels.map((model) => model.id)
-    // 默认模型保持网关配置里的既有默认（imageEditModel），不能因为目录顺序
+    // 读不到能力表就抛：applyPlatformConfig 会记一行日志并退回镜像内置配置，
+    // 实例照常启动，但不会下发一份凭记忆写的比例表。
+    const capabilities = loadImageCapabilities()
+    // 默认生图模型保持网关配置里的既有默认（imageEditModel），不能因为目录顺序
     // 变化把用户默认生图模型悄悄换掉；管理台新增的生图模型只进可选列表。
-    const editModel = catalog.imageEditModel && ids.includes(catalog.imageEditModel)
+    const defaultModel = catalog.imageEditModel && ids.includes(catalog.imageEditModel)
       ? catalog.imageEditModel
       : ids[ids.length - 1]
+    // 图生图（「改一下」、带主视觉参考的生成）单独选：默认跟随平台目录，可用
+    // YX_IMAGE_EDIT_MODEL 按实例覆盖（sunburst 上游拥堵时切到别的模型）。
+    const edit = chooseEditModel(capabilities, ids, catalog.imageEditModel, process.env.YX_IMAGE_EDIT_MODEL)
+    if (edit.warning) platformLog(edit.warning)
+    // 比例表来自全仓库唯一的一份生图能力表（study-mock/server/src/image-model-capabilities.json，
+    // 镜像构建时拷到本脚本同目录）。插件 0.12.5 一个渠道只能有一张表，而下拉里可以在多个
+    // 模型间切换，所以这里取「目录里每个生图模型都接受」的比例：任何一项被某个模型 400 拒绝，
+    // 用户点生成就直接报错。留空时插件只开放 1:1 / 3:2 / 2:3，条幅、易拉宝就没有接近的比例可用。
+    const aspects = channelAspects(capabilities, ids)
+    const offered = new Set(aspects.map((aspect) => aspect.label))
+    const dropped = capabilities.aspects.filter((aspect) => !offered.has(aspect.label)).map((aspect) => aspect.label)
+    const unlisted = ids.filter((id) => !capabilities.models[id])
+    platformLog(`生图比例表：${aspects.map((aspect) => `${aspect.label}=${aspect.size}`).join(' ')}${dropped.length ? `；未开放 ${dropped.join('、')}` : ''}${unlisted.length ? `；能力表里没有 ${unlisted.join('、')}（只开放 1:1 / 3:2 / 2:3）` : ''}`)
     // 注意：patch 对同一 id 的 config 是整体替换，必须把镜像 profile 里的
     // 全部 image-gen 字段原样带上，否则会丢配置。
     entries.push({
@@ -228,34 +245,19 @@ function buildModelPatch(catalog) {
         provider: 'openai-compat',
         openaiCompatLabel: 'OpenAI 兼容',
         openaiCompatBaseURL: imageBase,
-        openaiCompatModel: editModel,
+        openaiCompatModel: defaultModel,
         openaiCompatModels: ids,
         openaiCompatActiveChannel: 'default',
         openaiCompatSupportsGif: false,
-        openaiCompatEditModel: editModel,
+        openaiCompatEditModel: edit.model,
         openaiCompatQuality: '',
         openaiCompatQualityOptions: ['auto', 'low', 'medium', 'high'],
         openaiCompatExtraBody: {},
         openaiCompatEditSizeMode: 'auto',
         openaiCompatEditFormat: 'multipart',
         openaiCompatEditExtra: {},
-        // 模型实测能出的比例与像素（2026-12-08 逐个发请求验证过）。留空时插件只开放 1:1 / 3:2 / 2:3，
-        // 条幅、易拉宝这类物料就没有接近的比例可用。只写验证过的：模型不接受的尺寸会让用户点生成时直接报错。
-        openaiCompatSizes: {
-          '1:1': { '1K': '1024x1024' },
-          '3:2': { '1K': '1536x1024' },
-          '7:5': { '1K': '1584x1120' }, // A4 横版（证书、奖状）
-          '4:3': { '1K': '1152x864' },  // 手举牌。实测返回的是 1448x1086：比例对，像素由上游自定
-          '3:4': { '1K': '864x1152' },  // 朋友圈海报
-          // 5:7（A4 竖版）还没验证成功，先不写
-          '2:3': { '1K': '1024x1536' },
-          '16:9': { '1K': '1536x864' },
-          '9:16': { '1K': '864x1536' },
-          '2:1': { '1K': '2048x1024' },
-          '3:1': { '1K': '3072x1024' },
-          '7:1': { '1K': '3584x512' },
-          '4:9': { '1K': '1024x2304' },
-        },
+        // 比例与像素由上面的能力表算出（sizesTable 把每个比例变成 { '1K': '宽x高' }）。
+        openaiCompatSizes: sizesTable(aspects),
         // 主输入栏显示生图胶囊 + 图像工作台图标：用户在输入框那行切换
         // flare/sunburst 是既定使用习惯；胶囊中文标签已由构建期补丁改为「生图」，
         // 菜单只列已配置的网关模型，不暴露未配置的直连 provider。

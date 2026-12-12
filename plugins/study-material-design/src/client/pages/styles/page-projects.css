@@ -333,3 +333,19 @@
 /* 主按钮：全站唯一交互色实心胶囊（覆盖本文件中早期的深色主按钮） */
 .mini-btn.pj-primary { background: var(--orange); color: #fff; border-color: transparent; box-shadow: none }
 .mini-btn.pj-primary:hover:not(:disabled) { background: var(--orange-hover); color: #fff; border-color: transparent; box-shadow: none }
+
+/* 同名同校项目提示（问题 4/6）：只提示不代操作。 */
+.pj-dup-banner {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(245, 166, 35, 0.12);
+  border: 1px solid rgba(245, 166, 35, 0.35);
+  color: #8a5a00;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.pj-dup-hint {
+  color: #b37700;
+  font-size: 12px;
+}

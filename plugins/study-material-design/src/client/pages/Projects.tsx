@@ -171,6 +171,18 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
     });
   }, [projects, filter, sort]);
 
+  // 同名同校项目：压测或重复建项会留下无法区分的成对项目（feature-test 问题 4/6）。
+  // 只提示、不代用户合并或删除。
+  const duplicateGroups = useMemo(() => {
+    const groups = new Map<string, ProjectListItem[]>();
+    for (const p of visible.filter((x) => x.status === 'active')) {
+      const key = `${p.name.trim()}::${(p.school ?? '').trim()}`;
+      groups.set(key, [...(groups.get(key) ?? []), p]);
+    }
+    return [...groups.values()].filter((g) => g.length > 1);
+  }, [visible]);
+  const duplicateIds = useMemo(() => new Set(duplicateGroups.flat().map((p) => p.projectId)), [duplicateGroups]);
+
   const sortLabel = SORTS.find((s) => s.value === sort)?.label ?? '最近更新';
 
   const updateProject = useCallback((project: Project) => {
@@ -330,6 +342,14 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
           </button>
         </div>
       ) : (
+        <>
+        {duplicateGroups.length > 0 && (
+          <div className="pj-dup-banner" role="note">
+            有 {duplicateGroups.length} 组同名同校的项目（共 {duplicateGroups.flat().length} 个）：
+            {duplicateGroups.map((g) => `「${g[0]!.name}」×${g.length}`).join('、')}。
+            它们的策划数据各自独立、互不同步——请确认要保留哪一个，其余的可以归档，避免改错项目。
+          </div>
+        )}
         <div className="pj-grid">
           <button type="button" className="pj-new" onClick={() => setCreateOpen(true)}>
             <span className="pj-new-plus" aria-hidden>
@@ -345,6 +365,7 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
                 <ProjectCard
                   key={project.projectId}
                   project={project}
+                  duplicate={duplicateIds.has(project.projectId)}
                   onOpen={() => openProject(project.projectId)}
                   onArchive={() => void archive(project)}
                   onUnarchive={() => void unarchive(project)}
@@ -365,6 +386,7 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
             </div>
           )}
         </div>
+        </>
       )}
 
       {createOpen && (
@@ -398,6 +420,7 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
 
 function ProjectCard({
   project,
+  duplicate,
   onOpen,
   onArchive,
   onUnarchive,
@@ -405,6 +428,8 @@ function ProjectCard({
   onDelete,
 }: {
   project: ProjectListItem;
+  /** 同名同校的另一项目存在：卡片需要给出可区分信息（创建时间/学校/主题）。 */
+  duplicate?: boolean;
   onOpen: () => void;
   onArchive: () => void;
   onUnarchive: () => void;
@@ -458,7 +483,19 @@ function ProjectCard({
             <span>物料 {total} 项</span>
             <i className="pj-sep" aria-hidden />
             <span>更新于 {relTime(project.updatedAt)}</span>
+            {duplicate && (
+              <>
+                <i className="pj-sep" aria-hidden />
+                <span title={project.projectId}>创建于 {fmtDate(project.createdAt)}</span>
+              </>
+            )}
           </p>
+          {duplicate && (
+            <p className="pj-meta pj-dup-hint">
+              {[project.school, project.theme].filter(Boolean).join(' · ') || '同名项目'}
+              {' · 注意区分'}
+            </p>
+          )}
         </div>
       </button>
 

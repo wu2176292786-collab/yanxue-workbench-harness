@@ -68,11 +68,31 @@ export function taskDetailOf(raw: any): TaskDetail {
   }
 }
 
-export const fileUrl = (path: string | null | undefined) => path ? `/study/files${path}` : undefined
+export const fileUrl = (path: string | null | undefined) => path ? (path.startsWith('/study/files/') ? path : `/study/files${path}`) : undefined
 
 export const TASK_STATE_TEXT: Record<string, string> = {
   queued: '排队中', prepared: '准备中', submitting: '提交中', submitted: '生成中', generating: '生成中', composing: '排版中',
   rendering: '排版中', unavailable: '记录已不可用', succeeded: '已完成', failed: '失败', cancelled: '已取消', submission_unknown: '结果未知', unknown: '读取中',
+}
+
+/** 提示词里显式写出的比例/像素尺寸（如「按 3:1 生成」「2048x1024」）。 */
+export function promptRatios(prompt: string | null): number[] {
+  if (!prompt) return []
+  const out: number[] = []
+  for (const m of prompt.matchAll(/(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)/g)) {
+    const a = Number(m[1]), b = Number(m[2])
+    if (a > 0 && b > 0 && a / b > 0.1 && a / b < 20) out.push(a / b)
+  }
+  for (const m of prompt.matchAll(/(\d{3,5})\s*[x×]\s*(\d{3,5})/gi)) {
+    const a = Number(m[1]), b = Number(m[2])
+    if (b > 0) out.push(a / b)
+  }
+  return out
+}
+
+/** 提示词里带裁切/重排指引时，位图本身不是成品比例，比例检查不适用。 */
+export function promptExpectsCrop(prompt: string | null): boolean {
+  return Boolean(prompt && /裁切|重排|延展|拼版/.test(prompt))
 }
 
 // ---- artifacts ---------------------------------------------------------------------------
@@ -145,8 +165,8 @@ export const STAGE_STATUS_TEXT: Record<StageStatus, string> = {
 }
 
 export const STAGES: { id: StageId; label: string }[] = [
-  { id: 'parse', label: '解析方案' }, { id: 'plan', label: '规划物料' }, { id: 'generate', label: '生成设计' },
-  { id: 'qa', label: '质量检查' }, { id: 'review', label: '审核确认' }, { id: 'deliver', label: '交付归档' },
+  { id: 'parse', label: '方案解析' }, { id: 'plan', label: '规划物料' }, { id: 'generate', label: '生成设计' },
+  { id: 'qa', label: '质量检查' }, { id: 'review', label: '人工审核' }, { id: 'deliver', label: '成果交付' },
 ]
 
 export interface Stage { id: StageId; label: string; status: StageStatus; note: string; calls: CallRecord[] }
@@ -223,7 +243,20 @@ export function derive(exec: ExecutionState | null | undefined, artifacts: Artif
   const kvCalls = calls.filter(c => c.name === 'study_generate_designs' && c.roles.includes('key_visual'))
   if (status.generate === 'done' && kvCalls.length && !decisions?.keyVisual && !calls.some(c => c.name === 'study_generate_designs' && c.roles.includes('suite'))) { status.generate = 'waiting_human'; note.generate = '请在对话卡片里选择主视觉' }
   const finished = artifacts.filter(a => a.state === 'succeeded')
-  if (!note.generate) note.generate = artifacts.length ? `${finished.length}/${artifacts.length} 张已完成` : ''
+  // 数量按物料去重：同一物料的重试版本只算最新一件，不带物料归属的按件数。
+  // 否则「重试 3 次后全部成功」会同时显示「执行失败 3」与「8/8 张已完成」，
+  // 而画布上实际只有 5 件成品（feature-test 问题 7 的同屏矛盾）。
+  if (!note.generate) {
+    const latest = new Map<string, Artifact>()
+    const unowned: Artifact[] = []
+    for (const a of artifacts) {
+      if (!a.materialId) { unowned.push(a); continue }
+      latest.set(a.materialId, a)
+    }
+    const currentAll = [...latest.values(), ...unowned]
+    const currentDone = currentAll.filter(a => a.state === 'succeeded').length
+    note.generate = currentAll.length ? `${currentDone}/${currentAll.length} 张已完成` : ''
+  }
 
   const gate = (prev: StageStatus, own: () => StageStatus): StageStatus => prev === 'done' || prev === 'skipped' ? own() : prev === 'pending' ? 'pending' : 'blocked'
   const currentVersions = currentFinishedVersions(finished)

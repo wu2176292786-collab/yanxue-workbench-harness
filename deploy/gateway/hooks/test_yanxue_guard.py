@@ -142,6 +142,16 @@ class ClassificationTests(unittest.TestCase):
         )
         self.assertEqual((status, code), (502, "upstream_error"))
 
+    def test_content_policy_400_stays_content_policy(self):
+        """400 的归类放在内容审核之后：带 content_policy 的 400 不能被当成参数问题。"""
+
+        class ContentPolicyViolation(Exception):
+            type = "content_policy_violation"
+            status_code = 400
+
+        status, code = guard.classify_exception(ContentPolicyViolation("content policy violation"))
+        self.assertEqual((status, code), (422, "content_policy"))
+
     def test_timeout_is_upstream_timeout(self):
         status, code = guard.classify_exception(TimeoutError("upstream timeout"))
         self.assertEqual((status, code), (504, "upstream_timeout"))
@@ -152,6 +162,89 @@ class ClassificationTests(unittest.TestCase):
 
         status, code = guard.classify_exception(BudgetExceeded("nope"))
         self.assertEqual((status, code), (422, "budget_exhausted"))
+
+
+class BadRequestPassthroughTests(unittest.TestCase):
+    """上游 400 的原因要能传到用户看得见的地方（2026-12-11 比例修复）。"""
+
+    H3_MESSAGE = "invalid params, size 1536x496: aspect ratio must be within 1:3 and 3:1 (2013)"
+
+    @staticmethod
+    def _bad_request(message: str):
+        class BadRequestError(Exception):
+            type = "bad_request_error"
+            status_code = 400
+
+            def __init__(self, text: str) -> None:
+                super().__init__(text)
+                self.message = text
+
+        return BadRequestError(message)
+
+    def _failure(self, exc):
+        hook = guard.YanxueGuard()
+        return asyncio.run(hook.async_post_call_failure_hook({}, exc, None))
+
+    def test_bad_request_is_400_invalid_request(self):
+        status, code = guard.classify_exception(self._bad_request(self.H3_MESSAGE))
+        self.assertEqual((status, code), (400, "invalid_request"))
+
+    def test_camelcase_bad_request_class_is_also_matched(self):
+        class BadRequestError(Exception):
+            pass
+
+        status, code = guard.classify_exception(BadRequestError(self.H3_MESSAGE))
+        self.assertEqual((status, code), (400, "invalid_request"))
+
+    def test_size_reason_reaches_the_user(self):
+        result = self._failure(self._bad_request(self.H3_MESSAGE))
+        self.assertEqual(result.code, 400)
+        self.assertEqual(result.headers["x-yanxue-error-code"], "invalid_request")
+        self.assertEqual(
+            result.message,
+            "[YX:invalid_request] 该模型不支持这个尺寸/比例：" + self.H3_MESSAGE,
+        )
+
+    def test_other_400_keeps_friendly_text_and_appends_reason(self):
+        result = self._failure(self._bad_request("Missing required parameter: 'prompt'"))
+        self.assertEqual(
+            result.message,
+            "[YX:invalid_request] 请求内容不完整或格式不对，请检查后重试（上游原因：Missing required parameter: 'prompt'）",
+        )
+
+    def test_secrets_paths_and_links_are_redacted(self):
+        # 假值，形状分别对应虚拟钥、Bearer 头、32 位以上裸串、内网地址、镜像内绝对路径。
+        fake_key = "sk-fakefakefake123456"
+        fake_bearer = "FAKE-BEARER-TOKEN-abcdef"
+        fake_hash = "0123456789abcdef0123456789abcdef0123456789abcdef"
+        leaky = (
+            "invalid params, size 1536x496: aspect ratio must be within 1:3 and 3:1; "
+            f"retry with api_key={fake_key}, Authorization: Bearer {fake_bearer} "
+            "at http://10.0.0.7:4000/v1/images/generations "
+            f"(config /data/dsh-home/platform/bundle/cordis.patch.yml) hash {fake_hash}"
+        )
+        result = self._failure(self._bad_request(leaky))
+        self.assertIn("aspect ratio must be within 1:3 and 3:1", result.message)
+        for secret in (fake_key, fake_bearer, fake_hash, "10.0.0.7", "/data/dsh-home", "cordis.patch.yml"):
+            self.assertNotIn(secret, result.message)
+        self.assertIn("[已隐去]", result.message)
+        self.assertIn("[路径]", result.message)
+        self.assertIn("[链接]", result.message)
+
+    def test_detail_is_truncated(self):
+        long_message = "参数错误 " * 100
+        detail = guard._safe_upstream_detail(long_message)
+        self.assertEqual(len(detail), 201)
+        self.assertTrue(detail.endswith("…"))
+        self.assertEqual(guard._safe_upstream_detail("a\r\nb\tc"), "a b c")
+
+    def test_reason_classification(self):
+        self.assertEqual(guard._invalid_request_reason(self.H3_MESSAGE), "unsupported_image_size")
+        self.assertEqual(
+            guard._invalid_request_reason("invalid params, size 1024x342: area must be between 655360 and 20000000 (2013)"),
+            "unsupported_image_size",
+        )
+        self.assertEqual(guard._invalid_request_reason("Missing required parameter: 'prompt'"), "invalid_parameters")
 
 
 class MessageTests(unittest.TestCase):

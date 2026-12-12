@@ -1,4 +1,5 @@
 import { documentShape, normalizeArrays } from './array-shape.ts'
+import { repairTruncatedJson } from './json-repair.ts'
 
 /**
  * 通用公文文档（行前通知、安全预案、告家长书等）的结构 schema 与校验。
@@ -95,7 +96,16 @@ export function validateSimpleDoc(input: unknown): { doc: SimpleDoc; warnings: s
   const issues: string[] = []
   let raw: unknown = input
   if (typeof raw === 'string') {
-    try { raw = JSON.parse(raw) } catch { throw new SimpleDocValidationError(['参数被截断或不是合法 JSON，这次调用没有执行。请把文档内容精简后，重新提交一次完整的工具调用（减少章节或缩短正文）。不要拆成多次调用，每次调用都会生成一份独立文件。']) }
+    try { raw = JSON.parse(raw) } catch {
+      // 与手册同一根因：尾部缺收尾括号/被截断时内容完好，先修复再退回原文案。
+      const repaired = repairTruncatedJson(raw as string)
+      if (!repaired) throw new SimpleDocValidationError(['参数被截断或不是合法 JSON，这次调用没有执行。请把文档内容精简后，重新提交一次完整的工具调用（减少章节或缩短正文）。不要拆成多次调用，每次调用都会生成一份独立文件。'])
+      raw = repaired.value
+      warnings.push(
+        `文档 JSON 尾部不完整（末尾缺收尾括号或被截断），已按最后一个完整部分补齐生成` +
+        `${repaired.droppedChars > 0 ? `，尾部 ${repaired.droppedChars} 个未完成字符被丢弃` : ''}。请检查最后几节内容是否完整。`,
+      )
+    }
   }
   if (!isPlainObject(raw)) throw new SimpleDocValidationError(['文档参数必须是 JSON 对象'])
   let value: Record<string, any> = raw

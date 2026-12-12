@@ -61,6 +61,8 @@ export interface Filters {
   tag?: string;
   q?: string;
   trashed?: boolean;
+  /** Restrict to assets registered into one study project. */
+  projectId?: string;
   /** Restrict to one workspace's shared library. */
   workspaceId?: string;
   /** Workspaces the viewer belongs to (shared assets become visible). */
@@ -291,6 +293,7 @@ export class JsonlAssetStore extends AssetStore {
           !a.purging &&
           Boolean(a.trashedAt) === Boolean(f.trashed) &&
           (f.workspaceId === undefined || a.workspaceId === f.workspaceId) &&
+          (f.projectId === undefined || a.projectId === f.projectId) &&
           (f.folderId === undefined || a.folderId === f.folderId) &&
           (!f.tag || a.tags.includes(f.tag)) &&
           (!f.q || [a.filename, ...a.tags].some((s) => s.toLowerCase().includes(f.q!))),
@@ -418,6 +421,7 @@ export class PostgresAssetStore extends AssetStore {
       }
     }
     if (f.workspaceId !== undefined) conditions.push(`workspace_id = ${param(f.workspaceId)}`);
+    if (f.projectId !== undefined) conditions.push(`record->>'projectId' = ${param(f.projectId)}`);
     if (f.folderId !== undefined) conditions.push(`folder_id IS NOT DISTINCT FROM ${param(f.folderId)}`);
     if (f.tag) conditions.push(`(record->'tags') ? ${param(f.tag)}`);
     if (f.q) {

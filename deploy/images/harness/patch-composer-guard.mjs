@@ -10,7 +10,7 @@ const edits = [
   ['const disabled=removed||inert||!live||blocked!==void 0;',
     'const restoring=sessionId!==void 0&&!removed&&!inert&&blocked===void 0&&!historyOpen;const disabled=restoring||removed||inert||!live||blocked!==void 0;'],
   ['const placeholderText=placeholder??(disabled?',
-    'const placeholderText=restoring?(openState===`error`?`会话加载失败，请重新打开。`:`正在加载，请稍候…`):placeholder??(disabled?'],
+    'const placeholderText=restoring?(openState===`error`?`会话加载失败，正在自动重试…`:`正在加载，请稍候…`):placeholder??(disabled?'],
   // On first mount and editor replacement, bind Enter in the same commit as
   // the Lexical root, before the browser can paint an editable textbox.
   ['(0,react.useEffect)(()=>{if(editor===null||keyboard===void 0)return;return installDraftKeymap(editor,keyboard,gate)},[editor,keyboard])',

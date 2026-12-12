@@ -102,6 +102,12 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
   useEffect(() => {
     void syncProject()
     planningApi.projects().then(r => setProjects(r.projects), () => { /* 项目列表只用于切换，取不到时仍可查看当前项目 */ })
+    // 项目空间切换当前项目时，研学外壳在同一个 window 派发 study:workspace-changed
+    // （plugins/study-material-design/src/client/shell.tsx）。此前只靠 20 秒轮询，
+    // 标签页长时间显示旧项目数据，用户可能把数据改到错误项目（feature-test 问题 2）。
+    const onWorkspaceChanged = () => void syncProject()
+    window.addEventListener('study:workspace-changed', onWorkspaceChanged)
+    return () => window.removeEventListener('study:workspace-changed', onWorkspaceChanged)
   }, [syncProject])
 
   useEffect(() => {
