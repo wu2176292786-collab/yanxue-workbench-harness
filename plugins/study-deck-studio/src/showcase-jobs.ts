@@ -36,7 +36,7 @@ type Page = {
   sourceImage?: string; candidate?: { sha: string; verdict: Verdict }; decision?: Decision; problem?: string
 }
 type Job = {
-  id: string; scope: Scope; requestId: string; sourceSha: string; style: string; pages: Page[]; madeAt: number
+  id: string; scope: Scope; requestId: string; sourceSha: string; sourceArtifact?: string; style: string; pages: Page[]; madeAt: number
   output?: { sha: string; pageShas: string[]; at: number }
 }
 export class ShowcaseError extends Error {
@@ -164,7 +164,11 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
   const service = {
     close: () => db.close(),
     status: find,
-    async start(scope: Scope, requestId: string, source: Uint8Array, style: string) {
+    byRequest(scope: Scope, requestId: string) {
+      const row = db.prepare('SELECT id FROM jobs WHERE owner=? AND project=? AND request=?').get(scope.owner,scope.project,requestId)
+      return row ? find(scope,String(row.id)) : null
+    },
+    async start(scope: Scope, requestId: string, source: Uint8Array, style: string, sourceArtifact?: string) {
       if (!scope.owner.trim() || !/^p_[A-Za-z0-9]{1,40}$/.test(scope.project) || !/^[\w-]{8,100}$/.test(requestId) || !style.trim() || style.length > 2000) {
         fail('bad_request', '项目范围、请求编号和视觉规范必须明确。')
       }
@@ -174,10 +178,10 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         const existing = db.prepare('SELECT id FROM jobs WHERE owner=? AND project=? AND request=?').get(scope.owner,scope.project,requestId)
         if (existing) {
           const job = find(scope,String(existing.id))
-          if (job.sourceSha !== sha(frozen) || job.style !== style) return fail('request_conflict', '同一请求不能混入另一份源稿或视觉规范。')
+          if (job.sourceSha !== sha(frozen) || job.style !== style || job.sourceArtifact !== sourceArtifact) return fail('request_conflict', '同一请求不能混入另一份源稿或视觉规范。')
           return job
         }
-        const job: Job = { id: randomUUID(), scope, requestId, sourceSha: put(scope,frozen), pages, style, madeAt: time() }
+        const job: Job = { id: randomUUID(), scope, requestId, sourceSha: put(scope,frozen), sourceArtifact, pages, style, madeAt: time() }
         db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?)').run(job.id,scope.owner,scope.project,requestId,JSON.stringify(job))
         return job
       })
@@ -305,3 +309,4 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
 
 export { createShowcaseOfficeRenderer } from './showcase-office.ts'
 export { compareShowcaseAmounts } from './showcase-review.ts'
+export { createLocalShowcaseOcr } from './showcase-ocr.ts'

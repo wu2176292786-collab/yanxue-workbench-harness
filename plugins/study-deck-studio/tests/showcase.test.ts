@@ -134,3 +134,14 @@ test('预算数字全部出现但项目互换，也阻断；低置信度绝不�
   assert.deepEqual(compareShowcaseAmounts(expected,[{label:'餐费',amount:'4815 元',confidence:0.99},{label:'交通',amount:'1,200.00',confidence:0.98}]),{state:'needs-review',findings:[]})
   assert.match(compareShowcaseAmounts(expected,[{label:'餐费',amount:'1,200',confidence:0.65}]).findings[0],/无法唯一/)
 })
+
+test('OCR 只接收带标签和货币符号的整行，不用相邻数字猜归属', async()=>{
+  const {amountsFromOcr}=await import('../src/showcase-ocr.ts')
+  assert.deepEqual(amountsFromOcr([
+    {text:'餐费：4,815 元',confidence:0.5},{text:'1,200 元',confidence:0.99},
+    {text:'交通：1,200 元',confidence:0.97},{text:'其他：09:30',confidence:1},
+  ]),[
+    {label:'餐费',amount:'4,815 元',confidence:0.5},
+    {label:'交通',amount:'1,200 元',confidence:0.97},
+  ])
+})

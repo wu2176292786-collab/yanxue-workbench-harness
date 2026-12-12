@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createOfflineShowcasePilot, SHOWCASE_API } from './showcase-pilot.ts'
 import { createStageAttachments } from './stage-attachments.ts'
 import { createStagePreview } from './stage-preview.ts'
 import { DeckFileError } from './deck-file.ts'
@@ -56,6 +57,15 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   const preview = createStagePreview(realpathSync(deckRoot), { base: config.studyApiBase })
 
+  // Only explicitly selected synthetic project + artifact; no paid mode in this wiring.
+  const offline = process.env.YX_PPT_SHOWCASE_MODE === 'offline-fixture' &&
+    process.env.YX_PPT_SHOWCASE_FIXTURE_PROJECT && process.env.YX_PPT_SHOWCASE_FIXTURE_ARTIFACT
+    ? createOfflineShowcasePilot({ project:process.env.YX_PPT_SHOWCASE_FIXTURE_PROJECT, artifact:process.env.YX_PPT_SHOWCASE_FIXTURE_ARTIFACT,
+        deckRoot:realpathSync(deckRoot), studyApiBase:config.studyApiBase, ocrExecutable:process.env.YX_PPT_SHOWCASE_OCR_EXE,
+        runtime:process.env.YX_PPT_HOST_RUNTIME || resolve(here,'..','..','..','runtime') })
+    : null
+  if(offline) ctx.effect(()=>()=>{void offline.close()})
+
   // 下载/预览：让生成的 PPTX 有真实链接，策划工作台登记成果时要用。
   ctx.effect(() =>
     (ctx as any).webServer.register({
@@ -64,6 +74,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const url = new URL(req.url ?? '/', 'http://localhost')
         try {
+          if (url.pathname===SHOWCASE_API || url.pathname.startsWith(SHOWCASE_API+'/')) {
+            if(offline) return offline.handler(req,res,url)
+            json(res,404,{message:'此工作台未开启放映试点。'});return
+          }
           if (req.method === 'GET' && url.pathname.startsWith(`${FILE_PREFIX}/`)) {
             const rest = decodeURIComponent(url.pathname.slice(FILE_PREFIX.length + 1))
             if (!/^[^./\\\x00-\x1f][^/\\\x00-\x1f]*\.pptx$/i.test(rest)) {
