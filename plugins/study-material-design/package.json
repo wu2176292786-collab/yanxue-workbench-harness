@@ -33,6 +33,7 @@
   },
   "scripts": {
     "build": "tsdown",
+    "build:demo": "tsdown",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts"
   },

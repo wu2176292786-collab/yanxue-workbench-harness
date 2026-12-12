@@ -17,7 +17,7 @@ import type {
   SharedAsset,
   Workspace,
   WorkspacePermissions,
-} from './types.ts'
+} from '../src/client/collab/types.ts'
 
 export const FIXTURE_NOTE = '演示数据'
 
@@ -122,7 +122,7 @@ interface Store {
   scenarios: Map<FixtureScenario, number>
 }
 
-const PERSONAL: FixtureWorkspace = makeWorkspace({
+const PERSONAL: FixtureWorkspace = /* @__PURE__ */ makeWorkspace({
   id: 'ws_demo_personal',
   name: '陈晓的个人空间',
   kind: 'personal',
@@ -135,7 +135,7 @@ const PERSONAL: FixtureWorkspace = makeWorkspace({
   templateCount: 0,
 })
 
-const TEAM_DESIGN: FixtureWorkspace = makeWorkspace({
+const TEAM_DESIGN: FixtureWorkspace = /* @__PURE__ */ makeWorkspace({
   id: 'ws_demo_design',
   name: '研学设计组',
   kind: 'team',
@@ -149,7 +149,7 @@ const TEAM_DESIGN: FixtureWorkspace = makeWorkspace({
   updatedAt: NOW - 2 * DAY,
 })
 
-const TEAM_SCHOOL: FixtureWorkspace = makeWorkspace({
+const TEAM_SCHOOL: FixtureWorkspace = /* @__PURE__ */ makeWorkspace({
   id: 'ws_demo_school',
   name: '合作校研学中心',
   kind: 'team',
@@ -163,7 +163,7 @@ const TEAM_SCHOOL: FixtureWorkspace = makeWorkspace({
   updatedAt: NOW - 5 * DAY,
 })
 
-const store: Store = {
+const store: Store = /* @__PURE__ */ (() => ({
   workspaces: [PERSONAL, TEAM_DESIGN, TEAM_SCHOOL],
   members: {
     [PERSONAL.id]: [member(ME_ID, '陈晓', '139****0001', 'owner', true)],
@@ -198,7 +198,7 @@ const store: Store = {
   assetOverrides: new Map(),
   knownAssets: new Map(),
   scenarios: new Map(),
-}
+}))()
 
 /* ------------------------------------------------------------- scenario --- */
 
@@ -253,7 +253,7 @@ export function fixtureCreateWorkspace(input: { name: string; brandColor?: strin
   member: Member
 } {
   const id = `ws_demo_${store.workspaces.length + 1}_${Date.now().toString(36)}`
-  const ws: FixtureWorkspace = makeWorkspace({
+  const ws: FixtureWorkspace = /* @__PURE__ */ makeWorkspace({
     id,
     name: input.name,
     kind: 'team',

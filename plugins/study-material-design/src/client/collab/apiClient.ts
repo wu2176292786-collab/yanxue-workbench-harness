@@ -4,11 +4,7 @@
  * 设计目标（本任务的核心交付）：workspace / member / invite / share 的全部
  * 调用只在这里出现。页面不直接 fetch，也不认识 `/api/workspaces`。
  *
- * 集成时只需要做两件事：
- *   1. 把 USE_FIXTURE 改为 false（或用 window.__STUDY_COLLAB_FIXTURE__ = false 覆盖）；
- *   2. 保证宿主代理把 Authorization 头转发给 8896（见 P15F-FRONTEND-REPORT.md
- *      「集成验收清单」）。
- *
+ * 正式构建始终访问真实接口。npm run build:demo 单独输出团队演示包。
  * 真实接口契约：P15-API-CONTRACT.md（冻结）。fixture 的形状与它逐字段一致。
  */
 import {
@@ -43,18 +39,12 @@ import {
   fixtureUpdateMemberRole,
   FixtureApiError,
   type FixtureScenario,
-} from './fixtures.ts'
+} from '../../../dev/fixtures.ts'
 
 /* ------------------------------------------------------------------ switch --- */
 
-/**
- * 唯一开关。P15I 起默认 false：走真实 /api/workspaces（后端已上线）。
- * 需要看演示数据 / 六态时仍可在启动前覆盖：
- *   window.__STUDY_COLLAB_FIXTURE__ = true
- * 或在页面 URL 加 ?collab=ready|empty|…（仅 fixture 模式生效）。
- */
-const runtimeSwitch = (globalThis as { __STUDY_COLLAB_FIXTURE__?: boolean }).__STUDY_COLLAB_FIXTURE__
-export const USE_FIXTURE: boolean = typeof runtimeSwitch === 'boolean' ? runtimeSwitch : false
+declare const __COLLAB_DEMO__: boolean
+export const USE_FIXTURE = typeof __COLLAB_DEMO__ !== 'undefined' && __COLLAB_DEMO__
 
 const FIXTURE_LATENCY = 240
 
