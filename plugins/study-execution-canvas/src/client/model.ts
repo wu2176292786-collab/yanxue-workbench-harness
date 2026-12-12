@@ -165,8 +165,8 @@ export const STAGE_STATUS_TEXT: Record<StageStatus, string> = {
 }
 
 export const STAGES: { id: StageId; label: string }[] = [
-  { id: 'parse', label: '解析方案' }, { id: 'plan', label: '规划物料' }, { id: 'generate', label: '生成设计' },
-  { id: 'qa', label: '质量检查' }, { id: 'review', label: '审核确认' }, { id: 'deliver', label: '交付归档' },
+  { id: 'parse', label: '方案解析' }, { id: 'plan', label: '规划物料' }, { id: 'generate', label: '生成设计' },
+  { id: 'qa', label: '质量检查' }, { id: 'review', label: '人工审核' }, { id: 'deliver', label: '成果交付' },
 ]
 
 export interface Stage { id: StageId; label: string; status: StageStatus; note: string; calls: CallRecord[] }

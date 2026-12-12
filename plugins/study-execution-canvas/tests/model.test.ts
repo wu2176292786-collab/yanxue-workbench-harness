@@ -15,12 +15,19 @@ test('stages of the recorded business-card session', () => {
   assert.equal(artifacts.length, 7)
   const d = derive(exec, artifacts, {}, 6)
   assert.deepEqual(d.stages.map(s => s.status), ['done', 'done', 'running', 'blocked', 'done', 'done'])
+  // Default view: only the six stage nodes on one mainline.
   const g = buildGraph(exec, d, {})
-  const ids = g.nodes.map(n => n.id)
-  assert.ok(ids.includes('human:kv') && ids.includes('human:plan'))
-  assert.equal(g.nodes.filter(n => n.type === 'material').length, 7)
-  assert.ok(g.edges.every(e => ids.includes(e.source) && ids.includes(e.target)))
-  assert.ok(g.nodes.every((a, i) => g.nodes.every((b, j) => i === j || a.position.x !== b.position.x || a.position.y !== b.position.y)), 'no overlapping nodes')
+  assert.deepEqual(g.nodes.map(n => n.id), d.stages.map(s => `stage:${s.id}`))
+  assert.equal(g.edges.length, 5)
+  // Expanding a stage reveals its human decisions and merged material nodes.
+  const parse = buildGraph(exec, d, {}, 'parse')
+  assert.ok(parse.nodes.some(n => n.id === 'human:plan'))
+  const gen = buildGraph(exec, d, {}, 'generate')
+  assert.ok(gen.nodes.some(n => n.id === 'human:kv'))
+  // 7 artifacts collapse into 6 material groups (the two poster candidates share a material).
+  assert.equal(gen.nodes.filter(n => n.type === 'material').length, 6)
+  assert.ok(gen.edges.every(e => gen.nodes.some(n => n.id === e.source) && gen.nodes.some(n => n.id === e.target)))
+  assert.ok(gen.nodes.every((a, i) => gen.nodes.every((b, j) => i === j || a.position.x !== b.position.x || a.position.y !== b.position.y)), 'no overlapping nodes')
 })
 
 test('pending tool shows waiting; image failures collapse with a retry edge', () => {
@@ -33,9 +40,13 @@ test('pending tool shows waiting; image failures collapse with a retry edge', ()
   s = foldEvent(s, { type: 'tool/call', seq: 20, time: 20, data: { turn: 1, callId: 'ok', name: 'generate_image', arguments: '{"prompt":"宣传海报","provider":"openai-compat"}' } })
   let d = derive(s, artifactsOf(s, {}, {}), {}, null)
   assert.equal(d.stages.find(x => x.id === 'generate')!.status, 'retrying')
-  let g = buildGraph(s, d, {})
-  assert.ok(g.nodes.some(n => n.id === 'failed:generate' && n.data.callIds.length === 3))
-  assert.ok(g.edges.some(e => e.source === 'failed:generate' && e.target === 'call:ok' && e.data.state === 'retry'))
+  // Stage view: the three failures and the retry merge into one tool node; retries are a badge, not an edge.
+  let g = buildGraph(s, d, {}, 'generate')
+  const merged = g.nodes.find(n => n.id === 'tool:generate_image')!
+  assert.ok(merged)
+  assert.deepEqual(merged.data.callIds.length, 4)
+  assert.match(merged.data.badge ?? '', /重试/)
+  assert.ok(!g.edges.some(e => e.data.state === 'retry'))
   s = foldEvent(s, { type: 'tool/result', seq: 21, time: 30, data: { meta: { kind: 'dsh-image-gen', attachment: { attachmentId: 'a1', mediaType: 'image/png', bytes: 1, width: 1024, height: 1536 }, provider: 'openai-compat', model: 'm', output: 'png', prompt: '宣传海报' }, message: { toolCallId: 'ok', content: [{ type: 'text', text: 'ok' }] } } })
   s = foldEvent(s, { type: 'turn/end', seq: 22, time: 31, data: { turn: 1, reason: { kind: 'completed' } } })
   const artifacts = artifactsOf(s, {}, {}, [{ id: 'poster', name: '宣传海报', ratio: 2 / 3 }, { id: 'banner', name: '研学条幅', ratio: 4 }])
@@ -98,7 +109,7 @@ test('拒绝锁团单保留中性历史，后续成功更新阶段和工具节�
     s = foldEvent(s, { type: 'tool/result', seq: 6, data: { message: { toolCallId: 'second' } } })
     const finished = derive(s, [], {}, null)
     assert.equal(finished.stages.find(x => x.id === 'parse')?.status, 'done')
-    const node = buildGraph(s, finished, {}).nodes.find(x => x.id === `tool:${name}`)!
+    const node = buildGraph(s, finished, {}, 'parse').nodes.find(x => x.id === `tool:${name}`)!
     assert.equal(node.data.status, 'done')
     assert.deepEqual(node.data.callIds, ['first', 'second'])
     assert.equal(toolCards(s, null)[0]?.failures, 0)
@@ -138,12 +149,14 @@ test('失败重试成功后失败节点降级为历史信息，不再与成品�
   s = foldEvent(s, { type: 'tool/result', seq: 21, time: 30, data: { meta: { kind: 'dsh-image-gen', attachment: { attachmentId: 'a9', mediaType: 'image/png', bytes: 1, width: 1500, height: 563 }, provider: 'p', model: 'm', output: 'png', prompt: '手环' }, message: { toolCallId: 'r2', content: [{ type: 'text', text: 'ok' }] } } })
   s = foldEvent(s, { type: 'turn/end', seq: 22, time: 31, data: { turn: 1, reason: { kind: 'completed' } } })
   const d = derive(s, artifactsOf(s, {}, {}), {}, null)
-  const g = buildGraph(s, d, {})
-  const failed = g.nodes.find(n => n.id === 'failed:generate')
-  assert.ok(failed)
-  assert.equal(failed!.data.status, 'done')
-  assert.match(failed!.data.label, /曾失败/)
-  assert.match(failed!.data.sub ?? '', /重试已成功/)
+  // Stage view: no separate failed-attempt node exists; the merged tool node ends in the
+  // retry's success and carries the retry badge, so it never contradicts the finished artifact.
+  const g = buildGraph(s, d, {}, 'generate')
+  assert.ok(!g.nodes.some(n => n.id === 'failed:generate'))
+  const merged = g.nodes.find(n => n.id === 'tool:generate_image')!
+  assert.ok(merged)
+  assert.equal(merged.data.status, 'done')
+  assert.match(merged.data.badge ?? '', /重试/)
 })
 
 test('生成数量按物料去重：重试版本不多算（问题 7 回归）', () => {

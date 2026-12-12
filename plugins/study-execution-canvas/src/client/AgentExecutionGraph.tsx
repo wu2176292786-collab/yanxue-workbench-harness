@@ -25,37 +25,56 @@ export interface GraphProps {
   edges: GraphEdge[]
   urls: Record<string, string>
   selected: string | null
+  /** Stage node the camera follows (focus changes and expand/collapse). Child clicks never move the camera. */
   focusId: string | null
+  /** Stage currently expanded, or null when everything is collapsed. */
+  expandedStageId: string | null
   onSelect: (node: GraphNodeData, id: string) => void
 }
 
 const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-function Inner({ nodes, edges, urls, selected, focusId, onSelect, expanded }: GraphProps & { expanded: boolean }) {
+function Inner({ nodes, edges, urls, selected, focusId, expandedStageId, onSelect, expanded }: GraphProps & { expanded: boolean }) {
   const flow = useReactFlow()
   const extra: NodeExtras = useMemo(() => ({ selected, urls }), [selected, urls])
   const rfNodes = useMemo(() => nodes.map(n => ({ ...n, data: { ...n.data, extra }, draggable: false, connectable: false })), [nodes, extra])
   const lastFocus = useRef<string | null>(null)
+  const lastExpanded = useRef<string | null | undefined>(undefined)
   const ready = useRef(false)
   const center = (id: string | null, duration: number) => {
     const target = id ? nodes.find(n => n.id === id) : undefined
-    if (target) void flow.setCenter(target.position.x + 76, target.position.y + 26, { zoom: expanded ? 0.95 : 0.8, duration })
+    if (target) void flow.setCenter(target.position.x + 84, target.position.y + 30, { zoom: expanded ? 0.95 : 0.8, duration })
     else void flow.fitView({ padding: 0.18, maxZoom: 0.9, duration })
   }
+  // Focus following: only stage-level changes move the camera.
   useEffect(() => {
     if (!ready.current || !focusId || focusId === lastFocus.current) return
     lastFocus.current = focusId
     const target = nodes.find(n => n.id === focusId)
     if (!target) return
-    const id = requestAnimationFrame(() => { void flow.setCenter(target.position.x + 76, target.position.y + 26, { zoom: expanded ? 0.95 : 0.78, duration: reduceMotion() ? 0 : 420 }) })
+    const id = requestAnimationFrame(() => { void flow.setCenter(target.position.x + 84, target.position.y + 30, { zoom: expanded ? 0.95 : 0.78, duration: reduceMotion() ? 0 : 420 }) })
     return () => cancelAnimationFrame(id)
   }, [focusId, nodes, flow, expanded])
+  // Expand/collapse framing: refit the whole graph so the widened children row
+  // stays visible; zooming into the stage would clip its outer children.
+  useEffect(() => {
+    if (!ready.current || expandedStageId === lastExpanded.current) return
+    lastExpanded.current = expandedStageId
+    const duration = reduceMotion() ? 0 : 420
+    const id = requestAnimationFrame(() => { void flow.fitView({ padding: 0.14, maxZoom: expanded ? 0.95 : 0.85, duration }) })
+    return () => cancelAnimationFrame(id)
+  }, [expandedStageId, nodes, flow, expanded])
   return <ReactFlow
     nodes={rfNodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
     nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
     zoomOnScroll={false} preventScrolling={false} zoomOnPinch panOnDrag minZoom={0.3} maxZoom={1.6}
     proOptions={{ hideAttribution: true }}
-    onInit={() => { ready.current = true; lastFocus.current = focusId; requestAnimationFrame(() => center(focusId, 0)) }}
+    onInit={() => {
+      ready.current = true
+      lastFocus.current = focusId
+      lastExpanded.current = expandedStageId
+      requestAnimationFrame(() => center(focusId ?? (expandedStageId ? `stage:${expandedStageId}` : null), 0))
+    }}
     onNodeClick={(_e, n) => onSelect(n.data as GraphNodeData, n.id)}
     aria-label="Agent 执行流程图"
   >
@@ -64,7 +83,7 @@ function Inner({ nodes, edges, urls, selected, focusId, onSelect, expanded }: Gr
       <button type="button" className="xc-btn icon ghost" aria-label="缩小" title="缩小" onClick={() => void flow.zoomOut({ duration: 200 })}><ZoomOut /></button>
       <button type="button" className="xc-btn icon ghost" aria-label="显示全部节点" title="显示全部节点" onClick={() => void flow.fitView({ padding: 0.18, duration: 300 })}><Scan /></button>
       <button type="button" className="xc-btn icon ghost" aria-label="定位当前节点" title="定位当前节点" disabled={!focusId}
-        onClick={() => { lastFocus.current = null; const t = nodes.find(n => n.id === focusId); if (t) void flow.setCenter(t.position.x + 76, t.position.y + 26, { zoom: 0.9, duration: 300 }) }}><Crosshair /></button>
+        onClick={() => { lastFocus.current = null; const t = nodes.find(n => n.id === focusId); if (t) void flow.setCenter(t.position.x + 84, t.position.y + 30, { zoom: 0.9, duration: 300 }) }}><Crosshair /></button>
     </div>
   </ReactFlow>
 }
