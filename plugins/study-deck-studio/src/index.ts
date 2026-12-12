@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createOfflineShowcasePilot, SHOWCASE_API } from './showcase-pilot.ts'
+import { createLiveImageGateway } from './showcase-live-gateway.ts'
+import { createLiveShowcase } from './showcase-live.ts'
 import { createStageAttachments } from './stage-attachments.ts'
 import { createStagePreview } from './stage-preview.ts'
 import { DeckFileError } from './deck-file.ts'
@@ -65,6 +67,16 @@ export function apply(ctx: Context, config: Config = {}): void {
         runtime:process.env.YX_PPT_HOST_RUNTIME || resolve(here,'..','..','..','runtime') })
     : null
   if(offline) ctx.effect(()=>()=>{void offline.close()})
+  const tenant=process.env.YX_TENANT_ID?.trim()
+  const host=process.env.YX_INSTANCE_HOST?.trim()
+  // Compatibility: a mirrored or prewarmed instance must not open a paid path.
+  const gateway=process.env.YX_PPT_SHOWCASE_MODE==='live' && tenant &&
+    tenant===process.env.YX_PPT_SHOWCASE_TENANT && host && /^[a-z0-9.-]{3,253}$/.test(host)
+    ? createLiveImageGateway(process.env) : null
+  const live=gateway&&tenant&&host ? createLiveShowcase({gateway,tenant,host,deckRoot:realpathSync(deckRoot),
+    studyApiBase:config.studyApiBase,ocrExecutable:process.env.YX_PPT_SHOWCASE_OCR_EXE,
+    runtime:process.env.YX_PPT_HOST_RUNTIME || resolve(here,'..','..','..','runtime')}) : null
+  if(live)ctx.effect(()=>()=>{void live.close()})
 
   // 下载/预览：让生成的 PPTX 有真实链接，策划工作台登记成果时要用。
   ctx.effect(() =>
@@ -75,6 +87,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const url = new URL(req.url ?? '/', 'http://localhost')
         try {
           if (url.pathname===SHOWCASE_API || url.pathname.startsWith(SHOWCASE_API+'/')) {
+            if(live) return live.handler(req,res,url)
             if(offline) return offline.handler(req,res,url)
             json(res,404,{message:'此工作台未开启放映试点。'});return
           }

@@ -25,6 +25,7 @@ export interface CreditEventSettings {
 
 export interface FrontConfig {
   isolatedShowcase?: boolean;
+  pptMeterOnly?: boolean;
   port: number;
   upstreamBase: string;
   /** Admin key for the read-only /key/info budget-header lookup. Optional. */
@@ -70,6 +71,7 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
   if (isolated !== undefined && isolated !== "1" && isolated !== "0") throw Error("Invalid isolated gateway mode");
   const config: FrontConfig = {
     isolatedShowcase: isolated === "1",
+    pptMeterOnly: env.YX_PPT_IMAGE_METER_ONLY === "1",
     port: num(env, "YX_FRONT_PORT", 4010),
     upstreamBase: (env.YX_LITELLM_URL?.trim() || "http://127.0.0.1:4011").replace(/\/+$/, ""),
     masterKey: env.LITELLM_MASTER_KEY?.trim() || null,
@@ -87,6 +89,9 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
     quota: quotaSettings(env, !!creditEvents),
     creditEvents,
   };
+  if (config.pptMeterOnly && (config.isolatedShowcase || !creditEvents || config.quota?.dailyLimit !== 0)) {
+    throw Error("Paid PPT requires uncapped image ledger and shared Redis");
+  }
   if (config.isolatedShowcase) {
     if (config.upstreamBase !== "http://showcase-litellm:4000" || config.catalog ||
         config.imageModels.join(",") !== "gpt-image-2.6-sunburst" ||

@@ -1,3 +1,4 @@
+import { verifyShowcasePng } from "./showcase-receipts.ts";
 import { normalizeShowcaseResult } from "./showcase-result.ts";
 /**
  * Gateway front: the contract §6 error envelope, the §5 model whitelist and the
@@ -529,6 +530,18 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const path = url.pathname;
     const id = requestId(headerValue(req, "x-request-id"));
     const kind = routeKind(path);
+    const pptMarker=headerValue(req,"x-yx-ppt-page")==="v1";
+    const pptPaid=config.pptMeterOnly===true && !!sharedStream;
+    if(path==="/v1/showcase/paid-status" && req.method==="GET" && pptPaid &&
+       extractKey(req) && extractKey(req)!==config.masterKey){
+      res.writeHead(200,{"cache-control":"no-store","content-type":"application/json"});
+      res.end('{"mode":"ppt-existing-credits-v1"}');
+      return;
+    }
+    if(pptMarker && (!pptPaid || kind!=="image_edit" || req.method!=="POST" ||
+       !/^[0-9a-f]{64}$/.test(headerValue(req,"idempotency-key")??""))){
+      sendError(res,{status:503,code:"upstream_error",details:{}},id);return;
+    }
     const startedAt = Date.now();
 
     let admission: Admission | null = null;
@@ -587,7 +600,8 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       // -> concurrency queue -> upstream. The count is reserved before the
       // queue so a queued request cannot bypass the daily limit; every queue
       // failure releases it.
-      if (isImage && quota && quotaSettings && key !== config.masterKey) {
+      if (pptMarker && key === config.masterKey) { sendError(res,{status:403,code:"invalid_request",details:{}},id);return; }
+      if (isImage && quota && quotaSettings && key !== config.masterKey && (!config.pptMeterOnly || pptMarker)) {
         const requested = kind === "image_edit" ? 1 : generationImageCount(body);
         if (requested === null) {
           sendError(res, {
@@ -670,7 +684,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
       proxyStarted = true;
       if (isImage) {
-        await proxyImage(req, res, id, body, admission, key, reservation, model);
+        await proxyImage(req, res, id, body, admission, key, reservation, model, pptMarker);
       } else {
         await proxy(req, res, id, body, admission, key);
       }
@@ -829,14 +843,18 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     key: string,
     reservation: QuotaReservation | null,
     model: string | null,
+    paidPpt: boolean,
   ): Promise<void> {
+    const strictImage = config.isolatedShowcase || paidPpt;
     const upstreamUrl = `${config.upstreamBase}${req.url ?? "/"}`;
+    const imageHeaders=forwardedHeaders(req,id);
+    delete imageHeaders["x-yx-ppt-page"];
     let upstream: Response;
     try {
       upstream = await fetch(upstreamUrl, {
         method: req.method,
-        ...(config.isolatedShowcase ? { redirect: "error" as const, signal: AbortSignal.timeout(290_000) } : {}),
-        headers: forwardedHeaders(req, id),
+        ...(strictImage ? { redirect: "error" as const, signal: AbortSignal.timeout(290_000) } : {}),
+        headers: imageHeaders,
         body: body.length > 0 ? body : undefined,
       });
     } catch (cause) {
@@ -866,7 +884,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         upstream_request_id: upstreamId && /^(?:req[_-][a-zA-Z0-9]{8,80}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(upstreamId) ? upstreamId : null,
       });
     }
-    if (config.isolatedShowcase && upstream.status !== 200) {
+    if (strictImage && upstream.status !== 200) {
       await upstream.body?.cancel().catch(() => {});
       await keepUnknownReservation(reservation, "isolated_upstream_failure");
       sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
@@ -907,7 +925,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const declared = Number(upstream.headers.get("content-length") ?? "");
     const tooLargeToInspect = Number.isFinite(declared) && declared > settleCap;
 
-    if (config.isolatedShowcase && (tooLargeToInspect || !upstream.body)) {
+    if (strictImage && (tooLargeToInspect || !upstream.body)) {
       await upstream.body?.cancel().catch(() => {});
       await keepUnknownReservation(reservation, "isolated_invalid_body");
       sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
@@ -962,7 +980,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
-    if (config.isolatedShowcase && overflow) {
+    if (strictImage && overflow) {
       await reader.cancel().catch(() => {});
       await keepUnknownReservation(reservation, "isolated_response_overflow");
       sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
@@ -996,7 +1014,17 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
       return;
     }
-    const inlined = config.isolatedShowcase ? null : await inlineImageUrls(payload, logger, id);
+    if (paidPpt) {
+      try {
+        const normalized=normalizeShowcaseResult(payload);
+        if(normalized.kind!=="png")throw Error("no inline PNG");
+        verifyShowcasePng(normalized.bytes);
+      } catch {
+        await keepUnknownReservation(reservation,"ppt_invalid_image");
+        sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
+      }
+    }
+    const inlined = strictImage ? null : await inlineImageUrls(payload, logger, id);
     if (inlined !== null && inlined.failed > 0) {
       // 图已经在上游生成，但取不回来：实例没有公网，URL 交给它也打不开。
       // 明确告诉用户重试，并退还这次占用的张数。
@@ -1036,6 +1064,10 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     }
 
     const settled = await settleReservation(reservation, actual, model);
+    if(paidPpt && (!settled?.applied || settled.actual!==1)){
+      sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
+    }
+    if(paidPpt)headersOut["x-yx-ppt-metered"]="1";
     if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
     res.writeHead(upstream.status, headersOut);
     res.end(outbound);
