@@ -60,13 +60,22 @@ try{
   assert.equal((await act({action:'choose',page:1,picked:'candidate',sha:state.pages[0].candidate.sha})).status,400)
   for(const page of state.pages){
     const picked=page.number===2?'source':'candidate'
-    assert.equal((await act({action:'choose',page:page.number,picked,sha:picked==='source'?page.sourceSha:page.candidate.sha,confirmReviewed:true})).status,200)
+    assert.equal((await act({action:'choose',page:page.number,picked,sha:picked==='source'?page.sourceSha:page.candidate.sha,confirmReviewed:true,expectedAttempt:page.attempt,expectedDecisionVersion:page.decisionVersion})).status,200)
   }
-  assert.equal((await act({action:'export'})).status,200)
+  const previouslyOpen=state.pages[0]
+  const replacedChoice=await act({action:'choose',page:1,picked:'source',sha:previouslyOpen.sourceSha,confirmReviewed:true,
+    expectedAttempt:previouslyOpen.attempt,expectedDecisionVersion:previouslyOpen.decisionVersion})
+  assert.equal(replacedChoice.status,400)
+  assert.match((await replacedChoice.json()).message,/刷新/)
+  const accepted=(await (await fetch(root+q)).json()).job
+  assert.equal((await act({action:'export',expectedDecisions:[0,0,0]})).status,400)
+  assert.equal((await act({action:'export',expectedDecisions:accepted.pages.map(p=>p.decisionVersion)})).status,200)
   const ppt=await fetch(root+'/download'+q)
   assert.equal(ppt.status,200)
   assert.equal(Buffer.from(await ppt.arrayBuffer()).subarray(0,2).toString(),'PK')
   assert.deepEqual(await readFile(join(dir,'sample.pptx')),source)
+  fixture.artifacts[0].stale=true
+  assert.equal((await fetch(root+'/download'+q)).status,409)
   console.log('PASS: scoped workbench HTTP start, cross-origin fence, 3 live page rasters, explicit page decisions, versioned image URLs and image-only PPTX download. No AI calls.')
 }finally{
   host?.closeAllConnections();host?.close();backend.closeAllConnections();backend.close()

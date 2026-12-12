@@ -31,13 +31,13 @@ export interface ShowcasePorts {
 type State = 'queued' | 'preparing' | 'submitted' | 'uncertain' | 'review' | 'retryable' | 'accepted'
 type Decision = { picked: 'candidate' | 'source'; sha: string; actor: string; note: string; at: number }
 type Page = {
-  number: number; expected: string[]; state: State; attempt: number; key?: string; lease?: number; lookupAfter?: number
+  number: number; expected: string[]; state: State; attempt: number; key?: string; lease?: number; lookupAfter?: number; decisionVersion?: number
   history?: { attempt: number; candidate?: { sha: string; verdict: Verdict }; problem?: string }[]
   sourceImage?: string; candidate?: { sha: string; verdict: Verdict }; decision?: Decision; problem?: string
 }
 type Job = {
   id: string; scope: Scope; requestId: string; sourceSha: string; sourceArtifact?: string; style: string; pages: Page[]; madeAt: number
-  output?: { sha: string; pageShas: string[]; at: number }
+  output?: { sha: string; pageShas: string[]; choices?: Decision['picked'][]; at: number }
 }
 export class ShowcaseError extends Error {
   readonly code: string
@@ -229,26 +229,32 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       try { result = await ports.lookup(p.key) } catch { result = { kind: 'pending' } }
       return finish(scope,id,number,p.key,result)
     },
-    retry(scope: Scope, id: string, number: number) {
+    retry(scope: Scope, id: string, number: number, expectedAttempt?:number, expectedDecisionVersion?:number) {
       return mutate(scope,id,j=>{
         const p = pageOf(j,number)
+        if ((expectedAttempt!==undefined && expectedAttempt!==p.attempt) || (expectedDecisionVersion!==undefined && expectedDecisionVersion!==(p.decisionVersion??0))) fail('stale_decision','这一页刚更新，请刷新对照。')
         if (j.output || p.attempt >= 3 || !['review','retryable'].includes(p.state)) fail('cannot_retry', '仅已结清的尝试可重做，最多三次。')
         ;(p.history ??= []).push({ attempt: p.attempt, candidate:p.candidate, problem:p.problem })
         p.state = 'queued'; p.attempt++; delete p.candidate; delete p.key; delete p.problem
       })
     },
-    decide(scope: Scope, id: string, number: number, review: { picked: 'candidate'|'source'; actor: string; sha: string; note: string }) {
+    decide(scope: Scope, id: string, number: number, review: { picked: 'candidate'|'source'; actor: string; sha: string; note: string; expectedAttempt?:number; expectedDecisionVersion?:number }) {
       return mutate(scope,id,j=>{
         const p = pageOf(j,number)
         if (j.output || !['review','retryable','accepted'].includes(p.state) || !review.actor.trim() || !review.note.trim()) {
           fail('bad_decision', '请核对当前版本并记录采用原因。')
+        }
+        if ((review.expectedAttempt!==undefined && review.expectedAttempt!==p.attempt) ||
+            (review.expectedDecisionVersion!==undefined && review.expectedDecisionVersion!==(p.decisionVersion??0))) {
+          fail('stale_decision', '这一页刚更新，请刷新对照再确认。')
         }
         if (review.picked === 'candidate') {
           if (!p.candidate || p.candidate.sha !== review.sha || p.candidate.verdict.state !== 'needs-review') {
             fail('blocked_candidate', '候选未通过事实检查或版本已变，不能采用。')
           }
         } else if (review.picked !== 'source' || p.sourceImage !== review.sha) fail('wrong_source', '找不到该页已渲染的原图。')
-        p.decision = { ...review, at: time() }; p.state = 'accepted'
+        p.decision = {picked:review.picked,sha:review.sha,actor:review.actor,note:review.note,at:time()}
+        p.decisionVersion=(p.decisionVersion??0)+1; p.state = 'accepted'
       })
     },
     /** One bounded scheduling tick. Existing uncertain submissions only get status queries. */
@@ -269,11 +275,17 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       if (!ref) return fail('missing_image', '该页还没有对应的预览。')
       return blob(scope,ref)
     },
-    async export(scope: Scope, id: string) {
+    async export(scope: Scope, id: string, expectedDecisions?:number[]) {
       const job = find(scope,id)
+      if (expectedDecisions && (expectedDecisions.length!==job.pages.length ||
+          job.pages.some((page,i)=>(page.decisionVersion??0)!==expectedDecisions[i]))){
+        return fail('stale_decision','部分页面的审核结果已经更新，请刷新后合成。')
+      }
       if (job.output) return { manifest:job.output, pptx:blob(scope,job.output.sha) }
       if (!job.pages.every(p=>p.state === 'accepted' && p.decision)) return fail('missing_decisions','仍有页面没有确认，不能合成放映版。')
       const picks = job.pages.map(p=>p.decision!.sha)
+      const decisions = job.pages.map(p=>p.decisionVersion??0)
+      const choices = job.pages.map(p=>p.decision!.picked)
       const images = picks.map(x => blob(scope,x))
       const Pptx = PptxGenJSModule as unknown as new() => {
         layout: string; title: string; addSlide(): {addImage(input: Record<string,unknown>): void}
@@ -296,10 +308,10 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       }
       const output = mutate(scope,id,latest=>{
         if (latest.output) return
-        if (latest.pages.some((p,i)=>p.state !== 'accepted' || p.decision?.sha !== picks[i])) {
+        if (latest.pages.some((p,i)=>p.state !== 'accepted' || p.decision?.sha !== picks[i] || (p.decisionVersion??0)!==decisions[i])) {
           fail('conflict','合成期间有页面发生变化。请重新核对。')
         }
-        latest.output = { sha:put(scope,pptx),pageShas:picks,at:time() }
+        latest.output = { sha:put(scope,pptx),pageShas:picks,choices,at:time() }
       }).output!
       return { manifest:output, pptx:blob(scope,output.sha) }
     },

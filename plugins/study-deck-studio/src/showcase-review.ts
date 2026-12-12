@@ -54,11 +54,15 @@ export function nativeCostFacts(xml: string, decode: (s:string)=>string):string[
       r=>Array.from(r[0].matchAll(/<a:tc(?:\s[^>]*)?>[\s\S]*?<\/a:tc>/g),
         c=>Array.from(c[0].matchAll(/<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g),t=>decode(t[1])).join('').trim()))
     if (!rows.length) continue
-    const label=rows[0].findIndex(c=>c==='成本项目')
-    const positions=rows[0].map((c,i)=>({i,c})).filter(({c})=>/^(单价|小计)[（(]元[）)]$/.test(c))
+    const dense=rows[0].map(c=>c.trim()).join('|')==='项目|数量|单价|小计'
+    const label=dense?0:rows[0].findIndex(c=>c==='成本项目')
+    const positions=rows[0].map((c,i)=>({i,c})).filter(({c})=>dense?/^(单价|小计)$/.test(c):/^(单价|小计)[（(]元[）)]$/.test(c))
     if(label<0) continue
     for (const row of rows.slice(1)) for(const {i,c} of positions) {
-      if (row[label] && row[i] && minor(row[i])!==null) facts.push(`${row[label]} · ${c.slice(0,2)}：${row[i]} 元`)
+      if (row[label] && row[i] && minor(row[i])!==null) {
+        const key=row[label]==='合计'&&c.startsWith('小计')?'合计':`${row[label]} · ${c.slice(0,2)}`
+        facts.push(`${key}：${row[i].normalize('NFKC').endsWith('元') ? row[i] : row[i]+' 元'}`)
+      }
     }
   }
   return facts

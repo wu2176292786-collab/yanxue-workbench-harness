@@ -2,7 +2,8 @@
 import Foundation
 import Vision
 
-struct Line: Encodable { let text: String; let confidence: Float }
+struct Box: Encodable { let x: Double; let y: Double; let w: Double; let h: Double }
+struct Line: Encodable { let text: String; let confidence: Float; let box: Box }
 do {
     guard CommandLine.arguments.count == 2 else {
         throw NSError(domain: "LocalOCR", code: 1)
@@ -14,7 +15,10 @@ do {
     req.usesLanguageCorrection = false
     try VNImageRequestHandler(url: input, options: [:]).perform([req])
     let lines = (req.results ?? []).compactMap { observation in
-        observation.topCandidates(1).first.map { Line(text: $0.string, confidence: $0.confidence) }
+        let b = observation.boundingBox
+        return observation.topCandidates(1).first.map {
+            Line(text: $0.string, confidence: $0.confidence, box: Box(x: b.minX, y: b.minY, w: b.width, h: b.height))
+        }
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(lines))
 } catch {

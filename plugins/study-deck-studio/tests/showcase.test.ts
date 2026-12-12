@@ -145,3 +145,19 @@ test('OCR 只接收带标签和货币符号的整行，不用相邻数字猜归�
     {label:'交通',amount:'1,200 元',confidence:0.97},
   ])
 })
+
+test('原生四列预算表按列名提事实；OCR 用几何行列而非数字集合配对',async()=>{
+  const {nativeCostFacts,compareShowcaseAmounts}=await import('../src/showcase-review.ts')
+  const {tableAmountsFromOcr}=await import('../src/showcase-ocr.ts')
+  const row=(cells:string[])=>'<a:tr h="3600">'+cells.map(t=>`<a:tc><a:p><a:r><a:t>${t}</a:t></a:r></a:p></a:tc>`).join('')+'</a:tr>'
+  const xml='<a:tbl>'+row(['项目','数量','单价','小计'])+row(['餐费','105 人','¥46','¥4,830'])+row(['交通费','3 辆','¥1,540','¥4,620'])+'</a:tbl>'
+  const expected=nativeCostFacts(xml,s=>s)
+  assert.deepEqual(expected,['餐费 · 单价：¥46 元','餐费 · 小计：¥4,830 元','交通费 · 单价：¥1,540 元','交通费 · 小计：¥4,620 元'])
+  const loc=(text:string,x:number,y:number,confidence=0.99)=>({text,confidence,box:{x,y,w:.08,h:.025}})
+  const heard=[loc('项目',.07,.80),loc('数量',.32,.80),loc('单价',.54,.80),loc('小计',.84,.80),
+    loc('餐费',.07,.69),loc('¥46',.54,.69),loc('¥4,620',.84,.69),
+    loc('交通费',.07,.58),loc('¥1,540',.54,.58),loc('¥4,830',.84,.58)]
+  assert.equal(compareShowcaseAmounts(expected,tableAmountsFromOcr(heard)).state,'blocked')
+  heard[6].confidence=.6; heard[9].confidence=.6
+  assert.equal(compareShowcaseAmounts(expected,tableAmountsFromOcr(heard)).state,'needs-review')
+})

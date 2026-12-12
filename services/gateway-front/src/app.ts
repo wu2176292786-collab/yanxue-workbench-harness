@@ -541,6 +541,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     let requestSize: string | null = null;
 
     try {
+      if (path === "/v1/showcase" || path.startsWith("/v1/showcase/") ||
+          path === "/showcase" || path.startsWith("/showcase/")) {
+        // Until the trusted control-plane adapter is mounted, this namespace is never forwarded.
+        sendError(res, { status: 503, code: "upstream_error", details: { scope: "showcase_disabled" } }, id);
+        return;
+      }
       if (kind === "other") {
         // Health, model listing, management API: forward untouched (body
         // included), no whitelist and no queue.

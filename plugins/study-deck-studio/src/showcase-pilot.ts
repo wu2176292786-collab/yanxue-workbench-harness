@@ -34,7 +34,7 @@ export function createOfflineShowcasePilot(params: {
     if (closing || active.has(id)) return
     const work = Promise.resolve().then(async ()=>{
       for(let i=0;i<3 && !closing;i++){
-        if(!db.status(scope,id).pages.some(p=>p.state==='queued' || p.state==='preparing' || p.state==='uncertain')) break
+        if(!db.status(scope,id).pages.some(p=>p.state==='queued' || p.state==='preparing' || p.state==='submitted' || p.state==='uncertain')) break
         const before = db.status(scope,id).pages.map(p=>[p.state,p.key])
         const after = await db.tick(scope,id)
         if(JSON.stringify(before)===JSON.stringify(after.pages.map(p=>[p.state,p.key]))) break
@@ -44,7 +44,7 @@ export function createOfflineShowcasePilot(params: {
   }
   const view = (job: ReturnType<typeof db.status> | null) => job ? {
     pages: job.pages.map(p=>({number:p.number,state:p.state,attempt:p.attempt,problem:p.problem,
-      sourceSha:p.sourceImage, candidate:p.candidate, decision:p.decision ? {picked:p.decision.picked} : undefined})),
+      sourceSha:p.sourceImage, candidate:p.candidate, decisionVersion:p.decisionVersion??0, decision:p.decision ? {picked:p.decision.picked} : undefined})),
     exported: !!job.output, running: active.has(job.id),
   } : null
   const send = (res: ServerResponse,status: number,body: unknown) => {
@@ -78,6 +78,7 @@ export function createOfflineShowcasePilot(params: {
       }
       try {
         const {entry,deckPath}=await getStageArtifact(params.project,params.artifact,{base:params.studyApiBase})
+        if(entry.stale) return send(res,409,{message:'源稿依据的策划已过期，请刷新并更新源稿。'})
         if(entry.type!=='proposal') return send(res,404,{message:'仅合成方案进入试点。'})
         const f=await open(join(params.deckRoot,deckPath),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
         let source:Buffer
@@ -113,14 +114,19 @@ export function createOfflineShowcasePilot(params: {
           kick(job.id)
         }else if(job&&action.action==='resume'){kick(job.id)}
         else if(job&&action.action==='retry'){
-          job=db.retry(scope,job.id,Number(action.page));kick(job.id)
+          if(!Number.isSafeInteger(action.expectedAttempt)||!Number.isSafeInteger(action.expectedDecisionVersion))
+            throw new ShowcaseError('review_required','请刷新页面再重做。')
+          job=db.retry(scope,job.id,Number(action.page),Number(action.expectedAttempt),Number(action.expectedDecisionVersion));kick(job.id)
         }else if(job&&action.action==='choose'){
           if(action.confirmReviewed!==true || (action.picked!=='source'&&action.picked!=='candidate') ||
-              typeof action.sha!=='string')throw new ShowcaseError('review_required','请确认已核对这一页。')
+              typeof action.sha!=='string'||!Number.isSafeInteger(action.expectedAttempt)||!Number.isSafeInteger(action.expectedDecisionVersion))throw new ShowcaseError('review_required','请确认已核对这一页。')
           job=db.decide(scope,job.id,Number(action.page),{picked:action.picked,sha:action.sha,actor:'offline-fixture-operator',
+            expectedAttempt:Number(action.expectedAttempt),expectedDecisionVersion:Number(action.expectedDecisionVersion),
             note:action.picked==='source'?'明确保留原页':'明确采用当前候选'})
         }else if(job&&action.action==='export'){
-          await db.export(scope,job.id);job=db.status(scope,job.id)
+          if(!Array.isArray(action.expectedDecisions)||!action.expectedDecisions.every(Number.isSafeInteger))
+            throw new ShowcaseError('review_required','请先核对当前逐页选择。')
+          await db.export(scope,job.id,action.expectedDecisions as number[]);job=db.status(scope,job.id)
         }else return send(res,400,{message:'没有此操作，请刷新试点状态。'})
         return send(res,200,{mode:'offline',job:view(job)})
       }catch(error){

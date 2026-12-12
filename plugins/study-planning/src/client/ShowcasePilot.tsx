@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 type Page = {
   number: number; state: 'queued'|'preparing'|'submitted'|'uncertain'|'review'|'retryable'|'accepted'
-  attempt: number; problem?: string; sourceSha?: string
+  attempt: number; decisionVersion: number; problem?: string; sourceSha?: string
   candidate?: {sha:string; verdict:{state:'needs-review'|'blocked';findings:string[]}}
   decision?: {picked:'source'|'candidate'}
 }
@@ -18,11 +18,18 @@ export function ShowcasePilot({project,artifact,version}:{project:string;artifac
   const [page,setPage]=useState(1)
   const [busy,setBusy]=useState(false)
   const [opened,setOpened]=useState(false)
+  const mutating=useRef(false)
+  const change=useRef(0)
+  const polling=opened&&!!data?.job?.running
   useEffect(()=>{
     const abort=new AbortController()
     const refresh=async ()=>{
+      if(mutating.current) return
+      const stamp=change.current
       try{
         const r=await fetch(query,{credentials:'same-origin',cache:'no-store',signal:abort.signal})
+        if(abort.signal.aborted||stamp!==change.current||mutating.current)return
+        if(r.status===409){set(null);setError('源稿已变，请刷新展播。');return}
         if(r.ok) {
           const result=await r.json() as Result
           if(result.mode==='offline'&&!abort.signal.aborted)set(result)
@@ -30,28 +37,28 @@ export function ShowcasePilot({project,artifact,version}:{project:string;artifac
       } catch { /* regular workbenches have no pilot route */ }
     }
     void refresh()
-    const timer=opened?window.setInterval(()=>void refresh(),1100):null
+    const timer=polling?window.setInterval(()=>void refresh(),1100):null
     return ()=>{abort.abort();if(timer!==null)window.clearInterval(timer)}
-  },[query,opened])
+  },[query,polling])
   const perform=async (action:Record<string,unknown>)=>{
-    if(busy)return
-    setBusy(true);setError('')
+    if(mutating.current)return
+    mutating.current=true;change.current++;setBusy(true);setError('')
     try{
       const r=await fetch(query,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(action)})
       const result=await r.json()
       if(!r.ok)throw Error(result.message||'试点暂不可用。')
       set(result)
     }catch(error){setError((error as Error).message)}
-    finally{setBusy(false)}
+    finally{mutating.current=false;setBusy(false)}
   }
-  if(!data)return null
+  if(!data)return error?<p role="alert">{error}</p>:null
   const job=data.job, item=job?.pages.find(p=>p.number===page)
   const approved=job?.pages.filter(p=>p.state==='accepted').length??0
   const image=(which:'source'|'candidate',sha:string)=>'/study-deck/api/showcase/page?'+params+'&page='+page+'&which='+which+'&sha='+sha
   const download='/study-deck/api/showcase/download?'+params
   const canChoose = item && !job?.exported && ['review','retryable','accepted'].includes(item.state)
   return <section className="sp-card" aria-label="生成放映版试点">
-    <div className="sp-day-head"><h4>生成放映版</h4><small>离线试点，不调用生图</small>
+    <div className="sp-day-head"><h4>生成放映版</h4><small>离线试点：候选是原页，不调用生图</small>
       <button type="button" className="sp-btn small" onClick={()=>setOpened(v=>!v)} aria-expanded={opened}>{opened?'收起':'打开放映试点'}</button>
     </div>
     {opened&&<>
@@ -64,7 +71,7 @@ export function ShowcasePilot({project,artifact,version}:{project:string;artifac
             onClick={()=>{setPage(p.number);setError('')}}>第 {p.number} 页 · {names[p.state]}</button>)}
         </div>
         {!job.running&&job.pages.some(p=>['queued','preparing','submitted','uncertain'].includes(p.state))&&
-          <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'resume'})}>继续检查任务</button>}
+          <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'resume'})}>继续未完成的离线任务</button>}
         {item&&<>
           {item.problem&&<p role="status">{item.problem}</p>}
           <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:12}}>
@@ -77,15 +84,15 @@ export function ShowcasePilot({project,artifact,version}:{project:string;artifac
           {item.decision&&<p>当前选择：{item.decision.picked==='source'?'保留原页':'采用候选'}</p>}
           <div className="sp-row-actions">
             {canChoose&&item.candidate?.verdict.state==='needs-review'&&
-              <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'choose',picked:'candidate',page,sha:item.candidate!.sha,confirmReviewed:true})}>已核对，采用候选</button>}
+              <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'choose',picked:'candidate',page,sha:item.candidate!.sha,confirmReviewed:true,expectedAttempt:item.attempt,expectedDecisionVersion:item.decisionVersion})}>已核对，采用候选</button>}
             {canChoose&&item.sourceSha&&
-              <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'choose',picked:'source',page,sha:item.sourceSha,confirmReviewed:true})}>已核对，保留原页</button>}
+              <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'choose',picked:'source',page,sha:item.sourceSha,confirmReviewed:true,expectedAttempt:item.attempt,expectedDecisionVersion:item.decisionVersion})}>已核对，保留原页</button>}
             {!job.exported&&['review','retryable'].includes(item.state)&&item.attempt<3&&
-              <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'retry',page})}>只重做这一页</button>}
+              <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void perform({action:'retry',page,expectedAttempt:item.attempt,expectedDecisionVersion:item.decisionVersion})}>只重做这一页</button>}
           </div>
         </>}
         {job.exported?<a className="sp-btn small" href={download} download>下载放映版 PPTX</a>:
-          <button type="button" className="sp-btn small" disabled={busy||approved!==job.pages.length} onClick={()=>void perform({action:'export'})}>合成放映版 PPTX</button>}
+          <button type="button" className="sp-btn small" disabled={busy||approved!==job.pages.length} onClick={()=>void perform({action:'export',expectedDecisions:job.pages.map(p=>p.decisionVersion)})}>合成放映版 PPTX</button>}
       </>}
       {error&&<p role="alert">{error}</p>}
     </>}
