@@ -7,6 +7,7 @@
  * 依赖正在运行的用户实例，也不把实例文件系统变成控制面数据来源。
  */
 
+import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 export interface BuiltinPluginFile {
@@ -48,7 +49,9 @@ let cached: BuiltinPluginInventory | null = null;
 export function loadBuiltinPluginInventory(): BuiltinPluginInventory {
   if (cached) return cached;
   const url = new URL("./builtin-plugin-inventory.json", import.meta.url);
-  const parsed = JSON.parse(readFileSync(url, "utf8")) as BuiltinPluginInventory;
+  const parsed: BuiltinPluginInventory = process.env.YX_BAKED_INVENTORY === "1"
+    ? JSON.parse(readFileSync(url, "utf8"))
+    : createRequire(import.meta.url)("../../scripts/generate-builtin-plugin-inventory.mjs").buildInventory();
   if (!Array.isArray(parsed.plugins)) throw new Error("内置插件清单格式不正确");
   cached = parsed;
   return parsed;

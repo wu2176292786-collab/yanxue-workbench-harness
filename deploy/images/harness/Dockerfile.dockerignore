@@ -19,3 +19,12 @@ manual-demo/
 **/.DS_Store
 **/*.log
 *-REPORT.md
+
+plugins/*/lib/
+plugins/*/dist/
+plugins/*/.workspace-state.json
+plugins/*/*.tgz
+**/__pycache__
+**/*.pyc
+experiments/
+deck-studio/

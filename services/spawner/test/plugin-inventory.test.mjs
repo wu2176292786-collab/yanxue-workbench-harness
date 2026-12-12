@@ -1,26 +1,21 @@
 /** 镜像内置插件清单：管理后台「已安装插件」的只读事实源。 */
 import { test, describe } from "node:test";
+import { readFileSync } from "node:fs";
+import { studyPlugins } from "../scripts/study-plugins.mjs";
 import assert from "node:assert/strict";
 
 const { loadBuiltinPluginInventory, findBuiltinPlugin, builtinPluginFile } = await import("../src/platform/builtin-inventory.ts");
 
 describe("builtin plugin inventory", () => {
-  test("lists the eight study plugins baked into the instance image", () => {
+  test("matches the study-lite profile including the context hub", () => {
     const inventory = loadBuiltinPluginInventory();
     assert.equal(inventory.inventoryVersion, 1);
-    assert.deepEqual(
-      inventory.plugins.map((plugin) => plugin.packageName),
-      [
-        "dsh-study-material-design",
-        "dsh-study-agui-bridge",
-        "dsh-study-manual",
-        "dsh-study-execution-canvas",
-        "dsh-study-agent-guard",
-        "dsh-study-rag",
-        "dsh-study-radar",
-        "dsh-study-planning",
-      ],
-    );
+    const profile = JSON.parse(readFileSync(new URL("../../../deploy/profiles/study-lite/package.json", import.meta.url)));
+    const names = profile.dsh.profile.bundles.filter(name => name.startsWith("dsh-study-"));
+    assert.ok(names.includes("dsh-study-context-hub"));
+    assert.deepEqual(inventory.plugins.map(p => p.packageName), names);
+    delete profile.dependencies["dsh-study-context-hub"];
+    assert.throws(() => studyPlugins(profile), /不一致/);
     assert.ok(inventory.plugins.every((plugin) => plugin.bundledInProfile));
   });
 

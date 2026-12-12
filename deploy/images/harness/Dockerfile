@@ -4,7 +4,7 @@
 # 用户 Harness 实例镜像（TASK-1.2）
 #
 # 结构：
-#   build  —— Node 24 + 编译工具，安装 runtime 依赖、构建 4 个研学插件、安装 profile 依赖
+#   build  —— Node 24 + 编译工具，安装 runtime 依赖、构建 profile 中的研学插件、安装 profile 依赖
 #   export —— 只挑运行时需要的文件，扔掉构建期 node_modules/src
 #   runtime—— node:24-bookworm-slim，非 root、只读根文件系统可运行、/data 唯一可写目录
 #
@@ -71,18 +71,21 @@ COPY deploy/images/harness/patch-composer-guard.mjs /tmp/patch-composer-guard.mj
 RUN node /tmp/patch-composer-guard.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
 
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
+COPY deploy/profiles/study-lite/package.json ./deploy/profiles/study-lite/
+COPY services/spawner/scripts/study-plugins.mjs ./services/spawner/scripts/
+RUN node services/spawner/scripts/study-plugins.mjs > /tmp/study-plugins
 COPY plugins ./plugins
 COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs ./deploy/images/harness/
 RUN node deploy/images/harness/patch-tool-output.mjs runtime/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js
 RUN set -eux; \
-    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
+    for p in $(cat /tmp/study-plugins); do \
       cd "/src/plugins/$p"; \
       npm ci --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000; \
       npm run build; \
     done
 
 # 3) 插件 lib 在运行时 import 的两个宿主包。放在 plugins/ 根，
-#    让 4 个插件共用一份，避免把各自的 dev node_modules 带进镜像。
+#    让 研学插件共用一份，避免把各自的 dev node_modules 带进镜像。
 # 前置 FROM 的 ARG 在 RUN 里不可见，必须在阶段内重新声明（否则版本为空 → 装到 latest）。
 ARG DSH_VERSION=0.2.3-alpha.3
 RUN mkdir -p /export/plugins \
@@ -92,7 +95,7 @@ RUN mkdir -p /export/plugins \
        "@deepseek-ai/dsh-tools@${DSH_VERSION}" "@deepseek-ai/dsh-llm@${DSH_VERSION}" \
   && node -e "for (const p of ['dsh-tools','dsh-llm']) { const v = require('/export/plugins/node_modules/@deepseek-ai/' + p + '/package.json').version; if (v !== process.env.DSH_VERSION) { console.error(p + ' 版本不符：' + v + ' != ' + process.env.DSH_VERSION); process.exit(1) } }"
 
-# 4) profile 依赖（dsh-image-gen + 4 个 link: 插件）。
+# 4) profile 依赖（dsh-image-gen + 各 link: 插件）。
 COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
 # pnpm 写的 .pnpm-workspace-state 是 0600；入口脚本要以非 root 复制整个
 # profile 到 /data，必须让运行用户可读。
@@ -118,7 +121,7 @@ RUN node /tmp/patch-image-gen.mjs \
 FROM build AS export
 
 RUN set -eux; \
-    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
+    for p in $(cat /tmp/study-plugins); do \
       mkdir -p "/export/plugins/$p"; \
       cd "/src/plugins/$p"; \
       cp -a package.json cordis.patch.yml lib /export/plugins/$p/; \
@@ -128,6 +131,9 @@ RUN set -eux; \
     done
 
 # ───────────────────────────────── runtime ───────────────────────────────────
+COPY services/spawner/scripts/generate-builtin-plugin-inventory.mjs ./services/spawner/scripts/
+RUN node services/spawner/scripts/generate-builtin-plugin-inventory.mjs /export/plugins /export/builtin-plugin-inventory.json
+
 FROM ${NODE_IMAGE} AS runtime
 
 ARG APT_MIRROR=mirrors.aliyun.com
@@ -176,6 +182,7 @@ RUN node /tmp/patch-tool-web.mjs \
       /opt/harness/runtime/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js \
   && rm -f /tmp/patch-tool-web.mjs
 COPY --from=export /export/plugins /opt/harness/plugins
+COPY --from=export --chmod=0400 /export/builtin-plugin-inventory.json /opt/harness/builtin-plugin-inventory.json
 COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/study-lite
 # 平台级模板参考图（44 张，只读）：插件静态路由优先读 /opt/harness/template-refs。
 # 云上共享后端也通过 /api/template-refs/* 提供同一份内容（便于不重建镜像地更新）；

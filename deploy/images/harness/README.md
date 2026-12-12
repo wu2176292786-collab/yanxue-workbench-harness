@@ -17,8 +17,8 @@ docker buildx build --platform linux/arm64 \
 
 | 阶段 | 作用 |
 |---|---|
-| `build` | `npm ci` 安装 runtime 依赖；对 4 个研学插件 `npm ci && npm run build`；`pnpm install` 安装 profile 依赖；在 `plugins/` 根安装插件共用的 `@deepseek-ai/dsh-tools` / `dsh-llm` |
-| `export` | 只保留插件运行时文件（`lib/`、`vendor/`、`references/`、`skills/`、`cordis.patch.yml`、`package.json`），丢弃构建期 node_modules/src（不会进入最终镜像层） |
+| `build` | `npm ci` 安装 runtime 依赖；对 study-lite 列出的研学插件 `npm ci && npm run build`；`pnpm install` 安装 profile 依赖；在 `plugins/` 根安装插件共用的 `@deepseek-ai/dsh-tools` / `dsh-llm` |
+| `export` | 只保留插件运行时文件（`lib/`、`vendor/`、`references/`、`skills/`、`cordis.patch.yml`、`package.json`），丢弃构建期依赖，源码仅供管理台的只读快照使用 |
 | `runtime` | `node:24-bookworm-slim` + bubblewrap/util-linux + Python venv（python-docx 等）；复制 runtime、插件、profile、入口脚本、平台参考图（`template-refs/` → `/opt/harness/template-refs`）；建非 root 用户与 `/data` |
 
 ## 运行
@@ -107,7 +107,7 @@ Spawner 注入 `YX_INSTANCE_HOST`（每实例随机子域名）时，入口脚�
 
 1. **profile 必须可写。** dsh 的 Loader 每次启动都会把空的 `cordis.yml` 写回
    `<profile>/`。入口脚本因此把整个 profile（含约 40 MB 的 `node_modules`）复制到
-   `/data/dsh-home/profiles/study-lite`，再把 4 个 `link:` 插件改成指向
+   `/data/dsh-home/profiles/study-lite`，再把 所有 `link:` 插件改成指向
    `/opt/harness/plugins/*` 的绝对链接。注意：dsh 的模块路由用「真实路径是否在
    profile 目录内」判定作用域，所以 `node_modules` 也不能只是符号链接。
 2. **`/tmp` 是 `noexec`。** `node-addon-native-custom-loader` 默认把
@@ -121,3 +121,9 @@ Spawner 注入 `YX_INSTANCE_HOST`（每实例随机子域名）时，入口脚�
 - 本机只验证了 `linux/arm64`（macOS arm64 原生运行）；`linux/amd64` 需要在 amd64 构建机
   或 QEMU 下复测，见 `docs/deploy/m1-container-report.md`。
 - 生产若用 gVisor（runsc），bubblewrap 的可用性需按 SPIKE-03 结论复测。
+
+## 插件清单和管理台镜像
+
+study-lite/package.json 中的 dsh-study-* bundles 决定构建与导出顺序。构建时核对 link 依赖、插件名和导出的入口文件。源码与实际导出的文件摘要一起写入镜像内仅 root 可读的 /opt/harness/builtin-plugin-inventory.json。Spawner 使用 HARNESS_IMAGE 构建参数从该镜像复制清单。两个镜像应使用同一批次的不可变标签，回滚时也要成对回滚。开发环境直接读取源码，不依赖上次的 lib 目录。
+
+从仓库根目录执行 sh deploy/images/harness/verify-inventory.sh 实例镜像标签 管理台镜像标签，逐一对比运行文件和管理台快照。该校验不启动应用。deploy/cloud/deploy.sh 已在启动服务前执行。动态上传的团单插件仍走单独的发布包，不计入镜像内置清单。

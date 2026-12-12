@@ -337,6 +337,8 @@ services:
     build:
       context: ../../services
       dockerfile: spawner/Dockerfile
+      args:
+        HARNESS_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:cloud-amd64}
     image: yx-spawner:wave2
     restart: unless-stopped
     environment:

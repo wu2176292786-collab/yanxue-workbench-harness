@@ -15,6 +15,8 @@
 #   docker run --rm --network <spawner-net> --env-file .env yx-spawner:wave2 \
 #     node_modules/.bin/tsx src/migrate-cli.ts
 
+ARG HARNESS_IMAGE=yx-harness:cloud-amd64
+FROM ${HARNESS_IMAGE} AS harness
 FROM node:24-bookworm-slim
 
 COPY spawner/docker-cli-binary /usr/local/bin/docker
@@ -32,6 +34,8 @@ WORKDIR /app
 COPY shared ./shared
 COPY image-quota ./image-quota
 COPY spawner ./spawner
+COPY --from=harness /opt/harness/builtin-plugin-inventory.json /app/spawner/src/platform/builtin-plugin-inventory.json
+ENV YX_BAKED_INVENTORY=1
 
 # 二进制不入库也不该留在镜像层以外的上下文里；构建完成后由 deploy.sh 删除。
 RUN rm -f /app/spawner/docker-cli-binary
