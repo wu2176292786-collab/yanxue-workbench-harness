@@ -15,10 +15,7 @@ SPIKE-04 的产出，M2 在此之上补齐了模型白名单、PostgreSQL 持久
 | `docker-compose.yml` | 生产骨架：LiteLLM + Postgres；所有凭据从环境变量注入 |
 | `litellm-config.example.yaml` | 生产配置骨架：文本 / 生图 / 编辑三条路由 |
 | `.env.example` | 需要填写的环境变量清单（复制为 `.env`，不要提交） |
-| `docker-compose.spike.yml` | SPIKE-04 实测用：LiteLLM + Postgres + 宿主机 mock 上游，不连真实 provider |
-| `litellm-config.spike.yaml` | 实测用配置，指向 mock 上游 |
-| `Dockerfile.spike` | 官方镜像拉不动时的替代构建（PyPI 同版本 LiteLLM） |
-| `verify-spike04.sh` | SPIKE-04 的端到端验证脚本 |
+| `Dockerfile.mock` | M2 与张数配额验证用的本地镜像 |
 | `docker-compose.mock.yml` | M2 验收栈：LiteLLM + Postgres + mock 上游 + gateway-front |
 | `litellm-config.mock.yaml` | M2 验收配置，六个白名单模型全部指向 mock |
 | `hooks/yanxue_guard.py` | 模型白名单 + 错误归一化 hook（尽力而为，见 D4） |
@@ -56,27 +53,11 @@ KEEP_UP=1 ./verify-quota.sh    # 保留现场
 云编排默认关闭每日张数上限，保留单次张数限制、幂等与积分事件。独立网关默认启用每日上限。
 Spawner 不再签发静态货币日预算或重置所有密钥的累计花费。升级时核对已有密钥，移除旧 cron 与 YX_DAILY_BUDGET_CNY。积分预留分别使用 YX_BUDGET_RESERVE_TEXT 和 YX_BUDGET_RESERVE_IMAGE，默认 5 和 12。保留对旧密钥、外部服务预算错误的解析。
 
-## 本地验证（SPIKE-04，保留）
+## 历史实验
 
-```bash
-cd deploy/gateway
-docker build -f Dockerfile.spike -t litellm-spike:local .   # 官方镜像可拉则不需要
-./verify-spike04.sh          # 自动拉起 mock 上游 + compose，跑 7 组断言，结束清理
-KEEP_UP=1 ./verify-spike04.sh  # 保留容器便于排查
-```
-
-脚本会验证：
-
-1. 网关启动与健康检查
-2. `minimax-text` 文本转发（`/v1/chat/completions`）
-3. `/v1/images/generations` 原生路由
-4. `/v1/images/edits` 原生 image-edit 路由的 multipart 透传（mock 端确认收到 image part）
-5. 虚拟 key `rpm_limit` 触发 429 `throttling_error`
-6. 虚拟 key `max_budget` 触发 422 `budget_exceeded`
-7. mock 上游同时观察到两条图片路由
-
-结果与原始响应写到 `/tmp/spike04/results/`，mock 收到的请求记录在
-`/tmp/spike04/mock-upstream.jsonl`。
+SPIKE-04 专用栈及 alpha.2 运行时清单已归档。需要比对时，从仓库根目录执行
+`python3 scripts/restore-experiments.py --legacy --dest ../legacy-snapshot`。
+历史文件只用于查阅，现行回归使用上述 M2 和张数配额验证。
 
 ## 生产注意事项
 

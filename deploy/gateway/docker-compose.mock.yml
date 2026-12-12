@@ -27,7 +27,7 @@ services:
   litellm:
     build:
       context: .
-      dockerfile: Dockerfile.spike
+      dockerfile: Dockerfile.mock
     image: litellm-spike:local
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     healthcheck:

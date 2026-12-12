@@ -1,4 +1,4 @@
-# SPIKE-04 fallback image.
+# Local M2 and image quota verification image.
 #
 # The official ghcr.io/berriai/litellm image could not be pulled in this
 # environment (repeated mid-layer EOF at ~540 KB/s; see the report). This

@@ -5,8 +5,7 @@
 # values, then:
 #   docker compose up -d
 #
-# For the SPIKE-04 verification harness (mock upstream, no real provider) use
-# docker-compose.spike.yml instead.
+# Use docker-compose.mock.yml for local verification with the mock upstream.
 
 services:
   postgres:
