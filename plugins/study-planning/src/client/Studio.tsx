@@ -1,3 +1,4 @@
+import { createProjectFence } from './project-fence.ts'
 /**
  * 策划工作台主体：读取当前项目的策划快照，展示六阶段导航和当前阶段的画布。
  *
@@ -55,32 +56,48 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
   const [notice, setNotice] = useState<Notice | null>(null)
   const [view, setView] = useState<StageKey | null>(null)
   const snapRef = useRef<Snapshot | null>(null)
-  const saving = useRef(false)
+  const saving = useRef<object | null>(null)
+  const fence = useMemo(createProjectFence, [])
+  const focus = useRef({ serial: 0, pending: false })
+  const selectProject = useCallback((id: string | null) => {
+    if (!fence.select(id)) return
+    snapRef.current = null
+    saving.current = null
+    failure.current = null
+    setProjectId(id)
+  }, [fence])
   const failure = useRef<{ code: string; message: string } | null>(null)
-  snapRef.current = snap
 
   const loadSnapshot = useCallback(async (id: string, quiet = false) => {
+    const stamp = fence.capture(id)
+    if (stamp === null) return
     try {
       const next = await planningApi.snapshot(id)
+      if (next.projectId !== id || !fence.accepts(stamp, next.revision)) return
+      snapRef.current = next
       setSnap(next)
       setLoadError('')
       setSave(s => (s === 'offline' ? 'idle' : s))
       setView(v => v ?? next.stages.find(s => s.status !== 'done')?.key ?? 'delivery')
     } catch (error) {
+      if (!fence.isCurrent(stamp)) return
       if (error instanceof PlanningApiError && error.code === 'network') { setSave('offline'); return }
       if (!quiet || !snapRef.current) setLoadError(errText(error))
     }
-  }, [])
+  }, [fence])
 
   const syncProject = useCallback(async () => {
+    if (focus.current.pending) return
+    const serial = ++focus.current.serial
     try {
       const { projectId: current } = await planningApi.currentProject()
-      setProjectId(prev => (prev === current ? prev : current))
+      if (serial !== focus.current.serial) return
+      selectProject(current)
       setLoadError('')
     } catch (error) {
-      if (snapRef.current === null) setLoadError(errText(error))
+      if (serial === focus.current.serial && snapRef.current === null) setLoadError(errText(error))
     }
-  }, [])
+  }, [selectProject])
 
   useEffect(() => {
     void syncProject()
@@ -102,27 +119,36 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       if (tick % 4 === 0) void syncProject()
       const current = snapRef.current
       if (!current) return
+      const stamp = fence.capture(current.projectId)
+      if (stamp === null) return
       planningApi.revision(current.projectId).then(r => {
+        if (!fence.isCurrent(stamp)) return
         setSave(s => (s === 'offline' ? 'idle' : s))
         if (snapRef.current && snapRef.current.projectId === current.projectId && r.revision !== snapRef.current.revision) {
           void loadSnapshot(current.projectId, true)
           if (r.updatedBy === 'agent') setNotice({ tone: 'info', text: `研学 Agent 更新了策划数据（第 ${r.revision} 版）。` })
         }
-      }, error => { if (error instanceof PlanningApiError && error.code === 'network') setSave('offline') })
+      }, error => { if (fence.isCurrent(stamp) && error instanceof PlanningApiError && error.code === 'network') setSave('offline') })
     }, 5000)
     const onVisible = () => { if (!document.hidden) void syncProject() }
     document.addEventListener('visibilitychange', onVisible)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
-  }, [loadSnapshot, syncProject])
+  }, [fence, loadSnapshot, syncProject])
 
   const run = useCallback(async (fn: (snapshot: Snapshot) => Promise<Snapshot>): Promise<boolean> => {
     const current = snapRef.current
     if (!current || saving.current) return false
-    saving.current = true
+    const stamp = fence.capture(current.projectId)
+    if (stamp === null) return false
+    const attempt = {}
+    saving.current = attempt
     setSave('saving')
     try {
       const next = await fn(current)
+      if (next.projectId !== current.projectId || !fence.isCurrent(stamp)) return false
+      if (!fence.accepts(stamp, next.revision)) { setSave('idle'); return true }
       failure.current = null
+      snapRef.current = next
       setSnap(next)
       setSave('idle')
       const impact = next.impact
@@ -140,6 +166,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       } else setNotice(null)
       return true
     } catch (error) {
+      if (!fence.isCurrent(stamp)) return false
       failure.current = { code: error instanceof PlanningApiError ? error.code : 'error', message: errText(error) }
       if (error instanceof PlanningApiError && error.code === 'revision_conflict') {
         setSave('conflict')
@@ -154,9 +181,9 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       }
       return false
     } finally {
-      saving.current = false
+      if (saving.current === attempt) saving.current = null
     }
-  }, [loadSnapshot])
+  }, [fence, loadSnapshot])
 
   const say = useCallback((text: string) => {
     const result = askAgent(text)
@@ -181,7 +208,17 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
   }, [snap, save, run, say, loadSnapshot])
 
   const switchProject = async (id: string) => {
-    try { await planningApi.focusProject(id, sessionId); setProjectId(id) } catch (error) { setNotice({ tone: 'error', text: errText(error) }) }
+    if (focus.current.pending) return
+    const serial = ++focus.current.serial
+    focus.current.pending = true
+    try {
+      await planningApi.focusProject(id, sessionId)
+      if (serial === focus.current.serial) selectProject(id)
+    } catch (error) {
+      if (serial === focus.current.serial) setNotice({ tone: 'error', text: errText(error) })
+    } finally {
+      if (serial === focus.current.serial) focus.current.pending = false
+    }
   }
 
   if (projectId === undefined && !loadError) return <div className="sp-root"><Skeleton /></div>
@@ -193,7 +230,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       策划工作台按项目保存数据。先在对话里把活动的基本情况告诉研学 Agent（学校、年级、人数、日期、目的地），它会建好项目；或者到「研学项目」里新建一个。
     </Empty></div>
   }
-  if (!snap || !ctx || !view) return <div className="sp-root"><Skeleton /></div>
+  if (!snap || snap.projectId !== projectId || !ctx || !view) return <div className="sp-root"><Skeleton /></div>
 
   const stage = snap.stages.find(s => s.key === view)!
   const index = ORDER.indexOf(view)
