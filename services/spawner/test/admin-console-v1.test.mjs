@@ -152,12 +152,12 @@ describeDb("admin console v1", () => {
 
   // ── 用户管理列表 ────────────────────────────────────────────────
 
-  test("user list shows tenant id and role", async () => {
+  test("user list shows account and role", async () => {
     const response = await fetch(`${baseUrl}/admin`, { headers: { cookie: admin.cookie } });
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, /用户管理/);
-    assert.ok(html.includes(target.tenantId), "租户编号必须出现在列表");
+    assert.ok(html.includes(target.username));
     assert.match(html, /管理员/, "角色列必须有管理员标注");
     // 四个板块导航
     assert.match(html, /href="\/admin\/invites"/);
@@ -243,7 +243,9 @@ describeDb("admin console v1", () => {
     assert.match(html, /闲置时长/);
     assert.match(html, /内存占用/);
     assert.match(html, /ready/);
-    assert.match(html, /强制回收/);
+    assert.ok(html.includes(target.tenantId), "实例列表显示租户编号");
+    assert.ok(html.includes(`/admin/instances/${instance.id}/reclaim`));
+    assert.match(html, /停止工作台（数据保留）/);
 
     // 强制回收
     const reclaim = await form(`/admin/instances/${instance.id}/reclaim`, admin);
@@ -279,17 +281,17 @@ describeDb("admin console v1", () => {
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /用量面板/);
-    assert.match(html, /今日花费合计/);
-    assert.match(html, /今日文本 token/);
-    assert.match(html, /今日生图张数/);
-    assert.match(html, /累计花费/);
-    assert.match(html, /累计文本 token/);
-    assert.match(html, /累计生图张数/);
+    assert.match(html, /当日平台成本/);
+    assert.match(html, /当日文本 token/);
+    assert.match(html, /当日生图张数/);
+    assert.match(html, /累计消耗（积分）/);
+    assert.match(html, /当日消耗（积分）/);
+    assert.match(html, /当日对话次数/);
     assert.match(html, /示例/, "mock 模式必须标注示例");
     assert.ok(html.includes("v1_target"), "每用户行必须出现");
 
     // 每用户行有 token 与生图列数字
-    assert.match(html, /今日 token/);
+    assert.match(html, /当日 token/);
   });
 
   // ── 密钥指纹记录（生图归属的基础） ──────────────────────────────
@@ -382,7 +384,7 @@ describeDb("admin console v1", () => {
     const usage = await fetch(`${baseUrl}/admin/usage`, { headers: { cookie: admin.cookie } });
     assert.equal(usage.status, 200);
     const html = await usage.text();
-    assert.match(html, /打开模型网关 Dashboard/);
+    assert.match(html, /查看模型网关后台/);
     assert.ok(html.includes("https://litellm.example.test"));
   });
 });

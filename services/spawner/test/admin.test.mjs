@@ -184,7 +184,7 @@ describeDb("admin console and user data deletion", () => {
     const response = await form("/admin/invites", admin, { note, maxUses: 2, expiresDays: 3 });
     assert.equal(response.status, 200);
     assert.match(response.body, /邀请码已生成/);
-    const code = /class="invite-code">([^<]+)</.exec(response.body)?.[1];
+    const code = /class="invite-code" id="invite-code">([^<]+)</.exec(response.body)?.[1];
     assert.ok(code && code.startsWith("YX-"), "页面必须展示一次邀请码");
 
     const invite = await pool.query(
@@ -238,7 +238,7 @@ describeDb("admin console and user data deletion", () => {
 
     const confirm = await fetch(`${baseUrl}/account/delete`, { headers: { cookie: doomed.cookie } });
     assert.equal(confirm.status, 200);
-    assert.match(await confirm.text(), /删除后不可恢复/);
+    assert.match(await confirm.text(), /删除后，工作台、文件、账号都会消失，不能恢复/);
 
     const response = await form("/account/delete", doomed);
     assert.equal(response.status, 200);
