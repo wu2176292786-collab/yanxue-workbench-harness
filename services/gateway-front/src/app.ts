@@ -1,3 +1,4 @@
+import { normalizeShowcaseResult } from "./showcase-result.ts";
 /**
  * Gateway front: the contract §6 error envelope, the §5 model whitelist and the
  * TASK-2.3 per-user concurrency gate, in front of LiteLLM.
@@ -547,6 +548,11 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         sendError(res, { status: 503, code: "upstream_error", details: { scope: "showcase_disabled" } }, id);
         return;
       }
+      if (config.isolatedShowcase && (req.method !== "POST" || req.url !== "/v1/images/edits" ||
+          !/^[a-f0-9]{64}$/.test(headerValue(req, "idempotency-key") ?? ""))) {
+        sendError(res, { status: 400, code: "invalid_request", details: {} }, id);
+        return;
+      }
       if (kind === "other") {
         // Health, model listing, management API: forward untouched (body
         // included), no whitelist and no queue.
@@ -556,7 +562,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       }
 
       const key = extractKey(req);
-      if (!key) {
+      if (!key || (config.isolatedShowcase && key === config.masterKey)) {
         sendError(res, { status: 401, code: "invalid_api_key", details: {} }, id);
         return;
       }
@@ -829,6 +835,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     try {
       upstream = await fetch(upstreamUrl, {
         method: req.method,
+        ...(config.isolatedShowcase ? { redirect: "error" as const, signal: AbortSignal.timeout(290_000) } : {}),
         headers: forwardedHeaders(req, id),
         body: body.length > 0 ? body : undefined,
       });
@@ -848,6 +855,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
+    if (config.isolatedShowcase && upstream.status !== 200) {
+      await upstream.body?.cancel().catch(() => {});
+      await keepUnknownReservation(reservation, "isolated_upstream_failure");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
     if (upstream.status >= 400) {
       const text = await upstream.text().catch(() => "");
       let parsed: unknown = null;
@@ -883,6 +896,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const declared = Number(upstream.headers.get("content-length") ?? "");
     const tooLargeToInspect = Number.isFinite(declared) && declared > settleCap;
 
+    if (config.isolatedShowcase && (tooLargeToInspect || !upstream.body)) {
+      await upstream.body?.cancel().catch(() => {});
+      await keepUnknownReservation(reservation, "isolated_invalid_body");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
     if (tooLargeToInspect || !upstream.body) {
       // Body too large to buffer safely: settle at the reserved count (never
       // under-counts) and forward as-is.
@@ -932,6 +951,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
+    if (config.isolatedShowcase && overflow) {
+      await reader.cancel().catch(() => {});
+      await keepUnknownReservation(reservation, "isolated_response_overflow");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
     if (overflow) {
       if (reservation) {
         const settled = await settleReservation(reservation, reservation.reserved, model);
@@ -955,7 +980,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
     const payload = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
     // 实例无公网出口：上游若只给 URL，网关先下载并内联成 b64_json。
-    const inlined = await inlineImageUrls(payload, logger, id);
+    if (config.isolatedShowcase && normalizeShowcaseResult(payload).kind !== "png") {
+      await keepUnknownReservation(reservation, "isolated_missing_png");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
+    const inlined = config.isolatedShowcase ? null : await inlineImageUrls(payload, logger, id);
     if (inlined !== null && inlined.failed > 0) {
       // 图已经在上游生成，但取不回来：实例没有公网，URL 交给它也打不开。
       // 明确告诉用户重试，并退还这次占用的张数。

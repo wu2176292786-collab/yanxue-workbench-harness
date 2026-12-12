@@ -50,7 +50,7 @@ const validPng=(image:Uint8Array)=>{
 };
 const receiptScope=(p:AuthenticatedShowcaseCaller, key:string, sha:string):ShowcaseReceiptScope =>
   ({tenantId:p.tenantId,instanceId:p.instanceId,requestKey:key,requestSha:sha});
-const scopeHash=(b:ShowcaseBindings)=>hash(JSON.stringify([
+export const showcaseRequestSha=(b:ShowcaseBindings)=>hash(JSON.stringify([
   b.tenantId,b.instanceId,b.actorId,b.projectId,b.sourceSha,b.imageSha,b.promptSha,b.model,b.page,b.attempt,b.requestKey,b.maxCostMinor,
 ]));
 export function createShowcaseDispatcher(deps:ShowcaseDispatchDeps) {
@@ -70,7 +70,7 @@ export function createShowcaseDispatcher(deps:ShowcaseDispatchDeps) {
         bad('showcase_not_authorized');
       }
       if(!verifyShowcaseProof(token,deps.signingSecret,binding,deps.nowSec?.()))bad('invalid_showcase_approval');
-      const requestSha=scopeHash(binding), scope=receiptScope(caller,edit.requestKey,requestSha);
+      const requestSha=showcaseRequestSha(binding), scope=receiptScope(caller,edit.requestKey,requestSha);
       const {claimed,receipt}=deps.receipts.claim(scope);
       if(!claimed) return {requestSha,receipt};
       let result:DispatchResult;

@@ -24,6 +24,7 @@ export interface CreditEventSettings {
 }
 
 export interface FrontConfig {
+  isolatedShowcase?: boolean;
   port: number;
   upstreamBase: string;
   /** Admin key for the read-only /key/info budget-header lookup. Optional. */
@@ -65,7 +66,10 @@ function csv(value: string): string[] {
 export function loadFrontConfig(env: Record<string, string | undefined> = process.env): FrontConfig {
   const creditEvents = creditEventSettings(env);
   const catalogPath = env.YX_PLATFORM_CATALOG_PATH?.trim();
-  return {
+  const isolated = env.YX_SHOWCASE_ISOLATED_FRONT;
+  if (isolated !== undefined && isolated !== "1" && isolated !== "0") throw Error("Invalid isolated gateway mode");
+  const config: FrontConfig = {
+    isolatedShowcase: isolated === "1",
     port: num(env, "YX_FRONT_PORT", 4010),
     upstreamBase: (env.YX_LITELLM_URL?.trim() || "http://127.0.0.1:4011").replace(/\/+$/, ""),
     masterKey: env.LITELLM_MASTER_KEY?.trim() || null,
@@ -83,6 +87,17 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
     quota: quotaSettings(env, !!creditEvents),
     creditEvents,
   };
+  if (config.isolatedShowcase) {
+    if (config.upstreamBase !== "http://showcase-litellm:4000" || config.catalog ||
+        config.imageModels.join(",") !== "gpt-image-2.6-sunburst" ||
+        !config.quota || !Number.isSafeInteger(config.quota.dailyLimit) ||
+        config.quota.dailyLimit < 1 || config.quota.dailyLimit > 3 || config.quota.maxPerRequest !== 1) {
+      throw Error("Isolated gateway requires a pinned model, private upstream and bounded quota");
+    }
+    config.maxBodyBytes = Math.min(config.maxBodyBytes, 9 * 1024 * 1024);
+    config.quota.maxSettleBytes = Math.min(config.quota.maxSettleBytes, 12 * 1024 * 1024);
+  }
+  return config;
 }
 
 function creditEventSettings(

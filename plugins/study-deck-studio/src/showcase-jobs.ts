@@ -322,3 +322,4 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
 export { createShowcaseOfficeRenderer } from './showcase-office.ts'
 export { compareShowcaseAmounts } from './showcase-review.ts'
 export { createLocalShowcaseOcr } from './showcase-ocr.ts'
+export { createShowcaseTransport } from './showcase-transport.ts'
