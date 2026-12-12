@@ -5,15 +5,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 const origin='http://showcase-litellm:4000'
 const master=(await readFile('/pilot-secret/master','utf8')).trim()
 if(!/^sk-[\da-f]{64}$/.test(master))throw Error('invalid disposable management credential')
-let ready=false
-for(let i=0;i<45;i++){
+let ready=false, last="not contacted"
+for(let i=0;i<95;i++){
  try {
-  const r=await fetch(origin+'/health/liveliness',{redirect:'error',signal:AbortSignal.timeout(3000)})
+  const r=await fetch(origin+'/health/liveliness',{headers:{authorization:'Bearer '+master},redirect:'error',signal:AbortSignal.timeout(3000)})
+  last='HTTP '+r.status
   if(r.ok){ready=true;break}
- } catch { /* boot */ }
+ } catch(error) { last=String(error.cause?.code || error.name || "connection failed") }
  await delay(1000)
 }
-if(!ready)throw Error('isolated LiteLLM not ready')
+if(!ready)throw Error('isolated LiteLLM not ready: '+last)
 const reply=await fetch(origin+'/key/generate',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
  headers:{authorization:'Bearer '+master,'content-type':'application/json'},
  body:JSON.stringify({models:['gpt-image-2.6-sunburst'],duration:'15m',key_alias:'synthetic-ppt-one-page-canary'})})
