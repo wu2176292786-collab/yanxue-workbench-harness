@@ -6,6 +6,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
 import { runMigrations } from '../src/db/pool.ts';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,30 +17,36 @@ const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'migra
 const describe = TEST_URL ? test : test.skip;
 
 let pool;
+let admin;
+const schema = 'migrate_test_' + randomUUID().replaceAll('-', '');
+const expected = (await readdir(migrationsDir)).filter(name => name.endsWith('.sql')).sort();
 
 before(async () => {
   if (!TEST_URL) return;
-  pool = new pg.Pool({ connectionString: TEST_URL, max: 2 });
-  // Clean slate: drop everything the migration creates (test database only).
-  await pool.query('DROP TABLE IF EXISTS schema_migrations, sessions, users, verification_codes, projects, project_materials, templates, asset_folders, assets, workspace_invites, workspace_members, workspaces CASCADE');
+  admin = new pg.Pool({ connectionString: TEST_URL, max: 1 });
+  await admin.query('CREATE SCHEMA ' + schema);
+  pool = new pg.Pool({ connectionString: TEST_URL, max: 2, options: '-c search_path=' + schema });
 });
 
 after(async () => {
   if (pool) await pool.end();
+  if (admin) {
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await admin.end();
+  }
 });
 
 describe('migrations: first run applies every migration file in order and records them', async () => {
   const result = await runMigrations(pool, migrationsDir);
-  const expected = ['001_initial.sql', '003_wechat.sql', '004_projects.sql', '008_templates.sql', '009_assets.sql', '010_workspaces.sql', '011_tenants.sql'];
   assert.deepEqual(result.applied, expected);
-  const { rows } = await pool.query('SELECT name FROM schema_migrations');
+  const { rows } = await pool.query('SELECT name FROM schema_migrations ORDER BY name');
   assert.deepEqual(rows.map((r) => r.name), expected);
 });
 
 describe('migrations: expected tables exist', async () => {
   const { rows } = await pool.query(
     `SELECT table_name FROM information_schema.tables
-     WHERE table_schema = 'public' ORDER BY table_name`,
+     WHERE table_schema = current_schema() ORDER BY table_name`,
   );
   const names = rows.map((r) => r.table_name);
   for (const expected of ['schema_migrations', 'users', 'sessions', 'verification_codes', 'projects', 'project_materials', 'templates', 'asset_folders', 'assets', 'workspaces', 'workspace_members', 'workspace_invites']) {
@@ -49,13 +57,13 @@ describe('migrations: expected tables exist', async () => {
 describe('migrations: re-running is a no-op (forward-only, idempotent)', async () => {
   const result = await runMigrations(pool, migrationsDir);
   assert.deepEqual(result.applied, []);
-  assert.equal(result.alreadyApplied, 7);
+  assert.equal(result.alreadyApplied, expected.length);
 });
 
 describe('migrations: 010_workspaces — ownership columns and one personal space per user', async () => {
   const cols = async (table) =>
     (await pool.query(
-      `SELECT column_name FROM information_schema.columns WHERE table_name = $1`,
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1`,
       [table],
     )).rows.map((r) => r.column_name);
   assert.ok((await cols('projects')).includes('workspace_id'));
@@ -90,7 +98,7 @@ describe('migrations: 010_workspaces — ownership columns and one personal spac
 describe('migrations: 011_tenants — tenant columns on projects/templates/assets', async () => {
   const cols = async (table) =>
     (await pool.query(
-      `SELECT column_name FROM information_schema.columns WHERE table_name = $1`,
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1`,
       [table],
     )).rows.map((r) => r.column_name);
   assert.ok((await cols('projects')).includes('tenant_id'));

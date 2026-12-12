@@ -9,10 +9,13 @@ import './suite-env.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import pg from 'pg';
+import { fileURLToPath } from 'node:url';
+import { runMigrations } from '../src/db/pool.ts';
+const migrationsDir = fileURLToPath(new URL('../migrations/', import.meta.url));
 
 const { buildApp } = await import('../src/app.ts');
 const { JsonlProjectStore, PostgresProjectStore } = await import('../src/projects/store.ts');
@@ -50,9 +53,7 @@ async function fixture(t, driver = 'jsonl') {
       await root.query(`DROP SCHEMA ${schema} CASCADE`);
       await root.end();
     });
-    await pool.query(await readFile(new URL('../migrations/004_projects.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../migrations/013_material_assets.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../migrations/009_assets.sql', import.meta.url), 'utf8'));
+    await runMigrations(pool, migrationsDir);
     projectStore = new PostgresProjectStore(pool);
     assetStore = new PostgresAssetStore(pool);
   }

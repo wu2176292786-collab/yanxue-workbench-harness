@@ -6,6 +6,9 @@ import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import pg from 'pg';
+import { fileURLToPath } from 'node:url';
+import { runMigrations } from '../src/db/pool.ts';
+const migrationsDir = fileURLToPath(new URL('../migrations/', import.meta.url));
 
 const { buildApp } = await import('../src/app.ts');
 const { LocalStorageDriver, CosStorageDriver } = await import('../src/storage/index.ts');
@@ -38,7 +41,7 @@ async function fixture(t, driver = 'jsonl') {
       await root.query(`DROP SCHEMA ${schema} CASCADE`);
       await root.end();
     });
-    await pool.query(await readFile(new URL('../migrations/009_assets.sql', import.meta.url), 'utf8'));
+    await runMigrations(pool, migrationsDir);
     assetStore = new PostgresAssetStore(pool);
   }
   const authStore = new MemoryAuthStore();
