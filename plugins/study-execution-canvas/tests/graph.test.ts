@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { foldEvent, initialState } from '../src/shared/fold.ts'
 import { artifactsOf, derive, type Artifact } from '../src/client/model.ts'
-import { buildGraph, stageSummary, COLUMN_WIDTH, GROUP_MAX_COLS, type GraphEdge, type GraphNode } from '../src/client/graph.ts'
+import { buildGraph, stageSummary, layoutForWidth, COLUMN_WIDTH, GROUP_MAX_COLS, STAGE_NODE_W, type GraphEdge, type GraphNode } from '../src/client/graph.ts'
 
 const SESSION = 'session-graph-test'
 
@@ -237,4 +237,101 @@ test('artifactsOf fixture 形态：未归类批次按调用成组', () => {
   const d = derive(s, artifacts, {}, null)
   const g = buildGraph(s, d, {}, 'generate')
   assert.equal(g.nodes.filter(n => n.type === 'material').length, 2)
+})
+
+// ── 窄栏自适应竖向布局（2026-12-11）────────────────────────────────────
+// 右侧栏画布宽约 610px，横向六个阶段排进去缩放只剩约 0.5，文字读不清。
+// 宽度排不下（缩放跌破 0.9）时改竖向主线，缩放保持 1，上下拖动查看。
+
+test('layoutForWidth：窄容器竖向、宽容器横向，网格列数随宽度收窄', () => {
+  // 610px 是线上右侧栏的真实画布宽：竖向 + 2 列网格。
+  assert.deepEqual(layoutForWidth(610), { orientation: 'vertical', cols: 2, laneWidth: 610 })
+  // 宽度足够放下横向主线（缩放 ≥ 0.9）：主线宽 5×196+168 = 1148 → w ≥ 1033。
+  assert.equal(layoutForWidth(1060).orientation, 'horizontal')
+  assert.equal(layoutForWidth(1060).cols, GROUP_MAX_COLS)
+  assert.equal(layoutForWidth(1034).orientation, 'horizontal')
+  assert.equal(layoutForWidth(1030).orientation, 'vertical')
+  // 更窄时子节点网格降到 1 列。
+  const slim = layoutForWidth(420)
+  assert.equal(slim.orientation, 'vertical')
+  assert.equal(slim.cols, 1)
+  // 未测量到宽度时保持横向旧行为。
+  assert.equal(layoutForWidth(undefined).orientation, 'horizontal')
+  assert.equal(layoutForWidth(0).orientation, 'horizontal')
+})
+
+test('竖向布局：六个阶段从上到下排，x 相同、y 等差递增，连线改竖直方向', () => {
+  const s = busySession()
+  const d = derive(s, artifactsOf(s, {}, {}), {}, null)
+  const g = buildGraph(s, d, {}, null, layoutForWidth(610))
+  const stages = g.nodes.filter(n => n.data.kind === 'stage')
+  assert.equal(stages.length, 6)
+  const xs = new Set(stages.map(n => n.position.x))
+  assert.equal(xs.size, 1, `stage x values differ: ${JSON.stringify([...xs])}`)
+  // x 是车道居中位置，且全部落在 610 宽的容器内。
+  const x = stages[0]!.position.x
+  assert.ok(x >= 0 && x + STAGE_NODE_W <= 610, `stage lane x ${x} outside container`)
+  const ys = stages.map(n => n.position.y)
+  for (let i = 1; i < ys.length; i++) assert.ok(ys[i]! > ys[i - 1]!, `stage ${i} not below previous`)
+  assert.ok(ys.every((y, i) => i === 0 || y - ys[i - 1]! === ys[1]! - ys[0]!), 'uniform vertical spacing')
+  // 主线五条边都从底部到顶部（竖线连接）。
+  assert.equal(g.edges.length, 5)
+  for (const e of g.edges) {
+    assert.equal(e.sourceHandle, 'b')
+    assert.equal(e.targetHandle, 't')
+  }
+  // 内容宽度不超出容器：所有节点右边界 ≤ 610。
+  for (const n of g.nodes) {
+    const w = n.width ?? (n.data.kind === 'stage' ? STAGE_NODE_W : 152)
+    assert.ok(n.position.x >= 0 && n.position.x + w <= 610, `node ${n.id} overflows horizontally`)
+  }
+})
+
+test('竖向展开：子节点放在该阶段正下方、每行最多 2 列，后面的阶段顺次下移', () => {
+  const s = busySession()
+  const d = derive(s, artifactsOf(s, {}, {}), {}, null)
+  const layout = layoutForWidth(610)
+  const g = buildGraph(s, d, {}, 'generate', layout)
+  const stages = g.nodes.filter(n => n.data.kind === 'stage')
+  const generate = stages.find(n => n.id === 'stage:generate')!
+  const qa = stages.find(n => n.id === 'stage:qa')!
+  const group = g.nodes.find(n => n.data.kind === 'group')!
+  const children = g.nodes.filter(n => n.data.kind !== 'stage' && n.data.kind !== 'group')
+  // 分组框在生成设计阶段正下方，中心对齐。
+  assert.ok(group.position.y > generate.position.y + 52, 'group below the expanded stage')
+  const stageCx = generate.position.x + STAGE_NODE_W / 2
+  assert.ok(Math.abs(group.position.x + (group.width ?? 0) / 2 - stageCx) < 1, 'group centered under the stage')
+  // 每行最多 2 列（窄栏）。
+  const rows = new Map<number, number>()
+  for (const c of children) rows.set(c.position.y, (rows.get(c.position.y) ?? 0) + 1)
+  for (const [y, count] of rows) assert.ok(count <= 2, `row at y=${y} has ${count} nodes > 2`)
+  // 后面的阶段（qa/review/deliver）在分组框下方顺次下移，不与分组重叠。
+  const groupBottom = group.position.y + (group.height ?? 0)
+  for (const id of ['stage:qa', 'stage:review', 'stage:deliver']) {
+    const n = stages.find(x => x.id === id)!
+    assert.ok(n.position.y >= groupBottom, `${id} not pushed below the group`)
+  }
+  // 前面的阶段不受影响，等差间距保持。
+  const parse = stages.find(n => n.id === 'stage:parse')!
+  const plan = stages.find(n => n.id === 'stage:plan')!
+  assert.equal(plan.position.y - parse.position.y, generate.position.y - plan.position.y)
+  void qa
+  // 所有节点横向不超出容器。
+  for (const n of g.nodes) {
+    const w = n.width ?? (n.data.kind === 'stage' ? STAGE_NODE_W : 152)
+    assert.ok(n.position.x >= 0 && n.position.x + w <= 610, `node ${n.id} overflows horizontally`)
+  }
+})
+
+test('竖向布局边数不变：主线 5 + 分组线 1，主线仍是竖线', () => {
+  const s = busySession()
+  const d = derive(s, artifactsOf(s, {}, {}), {}, null)
+  const g = buildGraph(s, d, {}, 'generate', layoutForWidth(610))
+  assert.equal(g.edges.length, 6)
+  const mainline = g.edges.filter(e => e.id.startsWith('stage:'))
+  assert.equal(mainline.length, 5)
+  assert.ok(mainline.every(e => e.sourceHandle === 'b' && e.targetHandle === 't'))
+  const grp = g.edges.filter(e => e.id.startsWith('grp:'))
+  assert.equal(grp.length, 1)
+  assert.equal(grp[0]!.sourceHandle, 'b')
 })

@@ -57,6 +57,33 @@ const GROUP_PAD_BOTTOM = 12
 const GROUP_Y = 102
 /** x offset of a stage column's horizontal center (stage node is 168 wide). */
 const STAGE_CENTER = 84
+/** 阶段节点宽 168、最小高 60（styles.ts .xc-node.stage-node）。 */
+export const STAGE_NODE_W = 168
+export const STAGE_NODE_H = 60
+/** 横向主线两端各留的可读边距，用于判断横向是否还排得下。 */
+export const FIT_PAD = 40
+/** 竖向布局行距：阶段高 60 + 竖线间隙 26。 */
+const ROW_Y = 86
+/** 竖向布局里分组框与上方阶段的间隙（比横向 102 紧凑，纵向主线不能被推太远）。 */
+const GROUP_Y_GAP = 26
+/** 横向排不下到缩放 ≥0.9 的判据：(内容宽 + 两端边距) / 容器宽 > 0.9。 */
+export const FIT_ZOOM_FLOOR = 0.9
+
+export type Orientation = 'horizontal' | 'vertical'
+export interface LayoutParams { orientation: Orientation; cols: number; laneWidth: number }
+
+/**
+ * 依据画布容器宽度选布局（窄栏自适应，2026-12-11）：
+ * 横向主线排进去后缩放会跌破 0.9（文字读不清）时改竖向主线；竖向时子节点网格
+ * 按容器宽度取 1–2 列（宽栏横向恒为 3 列）。width 未测量到时保持横向旧行为。
+ */
+export function layoutForWidth(width: number | undefined): LayoutParams {
+  if (!width) return { orientation: 'horizontal', cols: GROUP_MAX_COLS, laneWidth: 0 }
+  const contentW = (6 - 1) * COLUMN_WIDTH + STAGE_NODE_W
+  if (width / contentW >= FIT_ZOOM_FLOOR) return { orientation: 'horizontal', cols: GROUP_MAX_COLS, laneWidth: 0 }
+  const laneWidth = Math.max(STAGE_NODE_W, width)
+  return { orientation: 'vertical', cols: laneWidth - FIT_PAD * 2 >= 2 * CHILD_COL_X - (CHILD_COL_X - 152) + GROUP_PAD_X * 2 ? 2 : 1, laneWidth }
+}
 
 export const STAGE_LABEL: Record<StageId, string> = {
   parse: '方案解析', plan: '规划物料', generate: '生成设计', qa: '质量检查', review: '人工审核', deliver: '成果交付',
@@ -184,10 +211,25 @@ export function childrenOf(st: Stage, derived: Derived, catalog: Record<string, 
   return children
 }
 
-export function buildGraph(exec: ExecutionState | null | undefined, derived: Derived, catalog: Record<string, MaterialInfo>, expanded: StageId | null = null): { nodes: GraphNode[]; edges: GraphEdge[] } {
+export function buildGraph(exec: ExecutionState | null | undefined, derived: Derived, catalog: Record<string, MaterialInfo>, expanded: StageId | null = null, layout: LayoutParams = { orientation: 'horizontal', cols: GROUP_MAX_COLS, laneWidth: 0 }): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const nodes: GraphNode[] = []
   const edges: GraphEdge[] = []
   const stages = derived.stages
+  const vertical = layout.orientation === 'vertical'
+  // 竖向布局：把被展开阶段的位置提前到分组计算——后面的阶段要在分组框下面顺次下移。
+  const expandedSt = vertical && expanded ? stages.find(s => s.id === expanded) : undefined
+  const expandedChildren = expandedSt ? childrenOf(expandedSt, derived, catalog, exec) : []
+  const cols = Math.max(1, layout.cols)
+  const gridOf = (count: number) => {
+    const fc = Math.min(count, cols)
+    const w = fc ? fc * CHILD_COL_X - (CHILD_COL_X - 152) + GROUP_PAD_X * 2 : 0
+    const rs = Math.ceil(count / cols)
+    const h = rs ? GROUP_HEAD_H + rs * CHILD_NODE_H + (rs - 1) * (CHILD_ROW_Y - CHILD_NODE_H) + GROUP_PAD_BOTTOM : 0
+    return { w, h, fc }
+  }
+  const pre = gridOf(expandedChildren.length)
+  // 竖向车道居中：构图宽度取阶段列宽与分组框宽的较大者，在容器内居中。
+  const laneW = Math.max(layout.laneWidth, pre.w, STAGE_NODE_W)
 
   stages.forEach((st, i) => {
     const n = node(`stage:${st.id}`, 'stage', {
@@ -195,7 +237,15 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
       icon: STAGE_ICON[st.id], hue: STAGE_HUE[st.id],
       caret: true, expanded: expanded === st.id, callIds: st.calls.map(c => c.callId),
     })
-    n.position = { x: i * COLUMN_WIDTH, y: 0 }
+    if (!vertical) n.position = { x: i * COLUMN_WIDTH, y: 0 }
+    else {
+      let y = i * ROW_Y
+      if (expandedSt) {
+        const ei = stages.indexOf(expandedSt)
+        if (expandedChildren.length && i > ei) y = ei * ROW_Y + STAGE_NODE_H + GROUP_Y_GAP + pre.h + ROW_Y + (i - ei - 1) * ROW_Y
+      }
+      n.position = { x: (laneW - STAGE_NODE_W) / 2, y }
+    }
     nodes.push(n)
   })
   for (let i = 0; i + 1 < stages.length; i++) {
@@ -203,7 +253,7 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
     const b = stages[i + 1]!
     edges.push({
       id: `stage:${a.id}->stage:${b.id}`, source: `stage:${a.id}`, target: `stage:${b.id}`,
-      sourceHandle: 'r', targetHandle: 'l', type: 'exec',
+      sourceHandle: vertical ? 'b' : 'r', targetHandle: vertical ? 't' : 'l', type: 'exec',
       data: { state: edgeState(fromStage(a.status), fromStage(b.status)) },
     })
   }
@@ -212,19 +262,20 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
   if (st) {
     const children = childrenOf(st, derived, catalog, exec)
     if (children.length) {
-      // 多行网格：每行最多 GROUP_MAX_COLS 个，整组水平居中于被展开阶段的正下方；
-      // 不足一整行的行在组内居中。分组框包住全部子节点，阶段到框只连一条线。
-      const fullCols = Math.min(children.length, GROUP_MAX_COLS)
-      const fullRowW = fullCols * CHILD_COL_X - (CHILD_COL_X - 152) // 列距 176，末列不留 gap
-      const groupW = fullRowW + GROUP_PAD_X * 2
-      const rows = Math.ceil(children.length / GROUP_MAX_COLS)
-      const groupH = GROUP_HEAD_H + rows * CHILD_NODE_H + (rows - 1) * (CHILD_ROW_Y - CHILD_NODE_H) + GROUP_PAD_BOTTOM
-      const stageCx = stages.indexOf(st) * COLUMN_WIDTH + STAGE_CENTER
+      // 多行网格：每行最多 cols 个（横向宽栏 3、竖向窄栏 2 或 1），整组水平居中于
+      // 被展开阶段的正下方；不足一整行的行在组内居中。分组框包住全部子节点，阶段到框只连一条线。
+      const grid = gridOf(children.length)
+      const groupW = grid.w
+      const groupH = grid.h
+      const fullRowW = grid.fc * CHILD_COL_X - (CHILD_COL_X - 152)
+      const stageIdx = stages.indexOf(st)
+      const stageCx = vertical ? laneW / 2 : stageIdx * COLUMN_WIDTH + STAGE_CENTER
       const groupX = stageCx - groupW / 2
+      const groupY = vertical ? stageIdx * ROW_Y + STAGE_NODE_H + GROUP_Y_GAP : GROUP_Y
       const group = node(`group:${st.id}`, 'group', {
         label: `${STAGE_LABEL[st.id]} · ${children.length} 项`, sub: '', status: 'idle',
       })
-      group.position = { x: groupX, y: GROUP_Y }
+      group.position = { x: groupX, y: groupY }
       group.width = groupW
       group.height = groupH
       nodes.push(group)
@@ -235,11 +286,11 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
         data: { state: edgeState(stStatus, stStatus) },
       })
       children.forEach((child, i) => {
-        const row = Math.floor(i / GROUP_MAX_COLS)
-        const rowLen = Math.min(children.length - row * GROUP_MAX_COLS, GROUP_MAX_COLS)
+        const row = Math.floor(i / cols)
+        const rowLen = Math.min(children.length - row * cols, cols)
         const rowW = rowLen * CHILD_COL_X - (CHILD_COL_X - 152)
-        const x = groupX + GROUP_PAD_X + (fullRowW - rowW) / 2 + (i % GROUP_MAX_COLS) * CHILD_COL_X
-        child.position = { x, y: GROUP_Y + GROUP_HEAD_H + row * CHILD_ROW_Y }
+        const x = groupX + GROUP_PAD_X + (fullRowW - rowW) / 2 + (i % cols) * CHILD_COL_X
+        child.position = { x, y: groupY + GROUP_HEAD_H + row * CHILD_ROW_Y }
         nodes.push(child)
       })
     }

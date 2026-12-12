@@ -1,5 +1,5 @@
 /** Right-hand generation workspace: the Agent Execution Canvas for the current Session. */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { StreamWarning } from './conversation.tsx'
 import { answerCurrent, liveApproval, type PendingSource } from './approval.ts'
 import { ratioOf, toolMeta, type StageId } from '../shared/catalog.ts'
@@ -11,7 +11,7 @@ import { latestGatewayIssue } from './gateway-state.ts'
 import { postJson, useArtifactImages, useMaterialCatalog, useProject, useQuality, useRegisteredTools, useTasks, useTemplateMaterials, type ReadAttachment } from './data.ts'
 import { piecesOf } from './gallery-model.ts'
 import { MaterialGallery } from './gallery.tsx'
-import { buildGraph, type GraphNodeData } from './graph.ts'
+import { buildGraph, layoutForWidth, type GraphNodeData } from './graph.ts'
 import { CurrentTaskInspector, PromptComparison, QualityInspection, type Focus } from './inspector.tsx'
 import { artifactsOf, derive, fileUrl, formatClock, timeline, toolCards, type Artifact } from './model.ts'
 import { AgentActivityTimeline, ToolDetailDrawer, ToolInvocationPanel, WorkflowStepper, WorkspaceToolbar } from './panels.tsx'
@@ -69,7 +69,23 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
   const autoExpanded = useMemo(() => derived.stages.find(s => s.status === 'running' || s.status === 'retrying')?.id ?? null, [derived.stages])
   const [expandOverride, setExpandOverride] = useState<{ v: StageId | null } | null>(null)
   const expandedStage = expandOverride ? expandOverride.v : autoExpanded
-  const graph = useMemo(() => buildGraph(exec, derived, catalog, expandedStage), [exec, derived, catalog, expandedStage])
+  // 画布容器宽度（窄栏自适应，2026-12-11）：横向排不下六个阶段到缩放 ≥0.9 时，
+  // 布局改竖向主线 + 窄列网格。监听容器宽度变化（拖分栏、窗口缩放、全屏）重排。
+  const [laneWidth, setLaneWidth] = useState<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const update = () => setLaneWidth(w => {
+      const next = Math.round(el.clientWidth)
+      return w === next ? w : next
+    })
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const layout = useMemo(() => layoutForWidth(laneWidth), [laneWidth])
+  const graph = useMemo(() => buildGraph(exec, derived, catalog, expandedStage, layout), [exec, derived, catalog, expandedStage, layout])
   const items = useMemo(() => timeline(exec), [exec])
   const cards = useMemo(() => toolCards(exec, registered.names), [exec, registered.names])
   // 当前挡住执行的网关错误（额度/排队）；只来自真实事件，过期的历史错误不展示。
@@ -184,7 +200,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
     </div>
     {exec === undefined && sessionId && <div className="xc-card xc-empty"><b>正在读取执行记录…</b></div>}
     {tab === 'exec' && <>
-      <AgentExecutionGraph nodes={graph.nodes} edges={graph.edges} urls={urls} selected={focusNodeId} focusId={focusStageId} expandedStageId={expandedStage} onSelect={onSelectNode} live={derived.running} summary={graphSummary} />
+      <AgentExecutionGraph nodes={graph.nodes} edges={graph.edges} urls={urls} selected={focusNodeId} focusId={focusStageId} expandedStageId={expandedStage} orientation={layout.orientation} onSelect={onSelectNode} live={derived.running} summary={graphSummary} />
       {!compact && <div className="xc-split">
         <AgentActivityTimeline approvalCard={approvalCard} liveCallId={approval?.callId} items={items} selectedCall={focus?.kind === 'call' ? focus.callId : null} onSelect={callId => setUserFocus({ kind: 'call', callId })} />
         <ToolInvocationPanel cards={cards} selected={drawer} onOpen={setDrawer} descriptions={registered.descriptions} />

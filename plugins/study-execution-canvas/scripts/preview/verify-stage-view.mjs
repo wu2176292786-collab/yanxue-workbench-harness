@@ -1,12 +1,13 @@
 /**
- * 执行画布第一阶段改版的视觉验证（2026-12-11）。
+ * 执行画布第一阶段改版 + 窄栏自适应的视觉验证（2026-12-11）。
  *
  * 渲染真实会话录制（tests/fixtures/winter-ski-session.jsonl），断言画布文案，
  * 并把截图写到 docs/deploy/evidence-exec-canvas-stage-view/：
- *   01-collapsed.png      默认视图——只有六个阶段节点（用户点收起生成设计后）
- *   02-expanded.png       展开「生成设计」——分组框 + 多行网格的合并节点（整页）
- *   03-failed.png         阶段失败时——失败阶段节点一句人话原因
- *   04-expanded-zoom.png  展开态画布区域特写（自然缩放，不手动放大），证明文字可读
+ *   narrow/narrow-collapsed.png  窄栏（线上右侧栏同款约 610px 画布宽）默认视图：竖向主线，缩放 1
+ *   narrow/narrow-expanded.png   窄栏展开「生成设计」：子节点 2 列网格在阶段正下方
+ *   narrow/narrow-failed.png     窄栏阶段失败：一句人话原因 + 可读缩放
+ *   narrow/wide-collapsed.png    宽屏对照（横向主线）
+ *   01–04                        宽屏回归：横向主线 + 3 列网格（与第一轮相同断言）
  *
  * Run: node scripts/preview/build.mjs && node scripts/preview/verify-stage-view.mjs
  */
@@ -26,6 +27,7 @@ function loadPlaywright() {
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '../../../..')
 const shots = join(repo, 'docs/deploy/evidence-exec-canvas-stage-view')
+const narrowShots = join(shots, 'narrow')
 const fixture = join(here, '../../tests/fixtures/winter-ski-session.jsonl')
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' }
 // 与 preview.tsx 的 TASK_META 一致：mock 图按任务尺寸返回，质量检查不会误报比例。
@@ -35,7 +37,7 @@ const TASK_SIZES = {
   t_011ff2baadd746f6a412: [1240, 1754], t_67fc179d711b4d979ad0: [1536, 1024], t_8ebbbe8f64aa4e308b74: [1754, 1240],
 }
 
-const svgImage = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#dfe9f3"/><rect x="${w * 0.1}" y="${h * 0.1}" width="${w * 0.8}" height="${h * 0.55}" rx="8" fill="#9fc3e8"/><circle cx="${w * 0.72}" cy="${h * 0.26}" r="${h * 0.09}" fill="#f5c04e"/><rect x="${w * 0.1}" y="${h * 0.74}" width="${w * 0.5}" height="${h * 0.07}" rx="4" fill="#ffffff" opacity=".85"/><rect x="${w * 0.1}" y="${h * 0.85}" width="${w * 0.34}" height="${h * 0.05}" rx="3" fill="#ffffff" opacity=".6"/></svg>`
+const svgImage = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#dfe9f3"/><rect x="${w * 0.1}" y="${h * 0.1}" width="${w * 0.8}" height="${w * 0.55}" rx="8" fill="#9fc3e8"/><circle cx="${w * 0.72}" cy="${h * 0.26}" r="${h * 0.09}" fill="#f5c04e"/><rect x="${w * 0.1}" y="${h * 0.74}" width="${w * 0.5}" height="${h * 0.07}" rx="4" fill="#ffffff" opacity=".85"/><rect x="${w * 0.1}" y="${h * 0.85}" width="${w * 0.34}" height="${h * 0.05}" rx="3" fill="#ffffff" opacity=".6"/></svg>`
 
 const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)
@@ -66,6 +68,7 @@ let browser
 try { browser = await pw.chromium.launch({ channel: 'chrome', headless: true }) }
 catch { browser = await pw.chromium.launch({ headless: true }) }
 await mkdir(shots, { recursive: true })
+await mkdir(narrowShots, { recursive: true })
 
 let failed = 0
 const check = (name, cond, detail) => {
@@ -73,8 +76,8 @@ const check = (name, cond, detail) => {
   else { failed++; console.error(`✗ ${name}`, detail ?? '') }
 }
 
-async function openPage(mode) {
-  const page = await browser.newPage({ viewport: { width: 900, height: 1060 }, deviceScaleFactor: 2 })
+async function openPage(mode, viewport = { width: 900, height: 1060 }) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 2 })
   const errors = []
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -86,6 +89,29 @@ async function openPage(mode) {
 }
 
 const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: label }).first()
+
+/** 窄栏内容竖向超出一屏：先拖动画布把目标阶段摇进可视区（模拟用户拖动），再点它。 */
+async function panThenClick(page, label) {
+  const node = graphNode(page, label)
+  for (let i = 0; i < 8; i++) {
+    const geo = await node.evaluate(el => {
+      const pane = document.querySelector('.react-flow').getBoundingClientRect()
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, paneMidY: pane.top + pane.height / 2, inside: r.top + 20 >= pane.top && r.bottom - 20 <= pane.bottom }
+    })
+    if (geo.inside) break
+    // 拖动方向 = 把节点中心摇向画布中心的方向（拖多少内容走多少）。
+    const dy = Math.max(-220, Math.min(220, (geo.paneMidY - geo.y) * 0.8))
+    const pane = page.locator('.xc-graph-body .react-flow__pane')
+    const box = await pane.boundingBox()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + dy, { steps: 6 })
+    await page.mouse.up()
+    await page.waitForTimeout(120)
+  }
+  await node.click()
+}
 
 /** 一组元素与画布容器的边界关系：最小的四边间隙（像素，负值即被裁）。 */
 async function marginsOf(page, selector) {
@@ -105,11 +131,111 @@ async function marginsOf(page, selector) {
   }, selector)
 }
 
+/** 画布视口当前实际缩放。 */
+async function zoomOf(page) {
+  return page.locator('.react-flow__viewport').evaluate(el => {
+    const t = el.style.transform || getComputedStyle(el).transform
+    const matrix = /matrix\(([^)]+)\)/.exec(t)
+    if (matrix) return Number(matrix[1].split(',')[0])
+    const scale = /scale\(([^)]+)\)/.exec(t)
+    return scale ? Number(scale[1]) : 0
+  })
+}
+
 const fmtMargins = (m) => JSON.stringify(m, (k, v) => typeof v === 'number' ? Math.round(v * 10) / 10 : v)
+
+// ══ 窄栏（2026-12-11 自适应）：视口 1440×900，舞台宽 620 → 画布与线上一致约 610px ══
+// 断言每个节点的实际缩放 ≥ 0.9、节点不超出容器左右边界；竖向超出可上下拖动，不做上下断言。
+{
+  const { page, errors } = await openPage('stage-view@620', { width: 1440, height: 900 })
+  await page.waitForTimeout(900)
+  const collapsedText = await page.locator('.react-flow').innerText().catch(() => '')
+  for (const label of ['方案解析', '规划物料', '生成设计', '质量检查', '人工审核', '成果交付'])
+    check(`窄栏默认视图有阶段「${label}」`, collapsedText.includes(label))
+  const nodeCount = await page.locator('.react-flow__node').count()
+  check('窄栏默认视图恰好 6 个节点', nodeCount === 6, `got ${nodeCount}`)
+  // 竖向主线：所有阶段节点 x 相同、y 从上到下递增。
+  const stageBoxes = await page.locator('.react-flow__node-stage').evaluateAll(
+    els => els.map(e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) } }))
+  const xs = new Set(stageBoxes.map(b => b.x))
+  check('窄栏阶段节点竖排（x 相同）', xs.size === 1, `x values ${JSON.stringify([...xs])}`)
+  const ys = stageBoxes.map(b => b.y).sort((a, b) => a - b)
+  check('窄栏阶段节点从上到下递增', ys.every((y, i) => i === 0 || y > ys[i - 1]), JSON.stringify(ys))
+  // 可读性：缩放 ≥ 0.9（窄栏取景是缩放 1，不再缩小装全部）。
+  const zoomCollapsed = await zoomOf(page)
+  check('窄栏默认视图缩放 ≥ 0.9', zoomCollapsed >= 0.9, `zoom ${zoomCollapsed}`)
+  // 横向不裁：所有节点不超出容器左右边界（2px 圆整容差）。
+  const hm = await marginsOf(page, '.react-flow__node')
+  check('窄栏默认视图节点不超出左右边界', !!hm && hm.count === 6 && hm.left >= -2 && hm.right >= -2, fmtMargins(hm))
+  await page.screenshot({ path: join(narrowShots, 'narrow-collapsed.png') })
+
+  // ── 窄栏展开「生成设计」：子节点 2 列网格在该阶段正下方，分组框包住 ──
+  await panThenClick(page, '生成设计')
+  await page.waitForTimeout(1200)
+  const graphText = await page.locator('.react-flow').innerText().catch(() => '')
+  check('窄栏展开态出现合并的物料节点', graphText.includes('宣传海报'), graphText.slice(0, 400))
+  const groupBox = page.locator('.react-flow__node-group')
+  check('窄栏展开态恰好一个分组框', await groupBox.count() === 1, `got ${await groupBox.count()}`)
+  check('窄栏展开态边数 = 主线 5 + 分组线 1', await page.locator('.react-flow__edge').count() === 6,
+    `got ${await page.locator('.react-flow__edge').count()}`)
+  // 子节点每行最多 2 列：同一行（top 相同）最多 2 个节点。
+  const childTops = await page.locator('.react-flow__node:not(.react-flow__node-group):not(.react-flow__node-stage)').evaluateAll(
+    els => els.map(e => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), left: Math.round(r.left) } }))
+  const rowCounts = new Map()
+  for (const c of childTops) rowCounts.set(c.top, (rowCounts.get(c.top) ?? 0) + 1)
+  check('窄栏子节点每行最多 2 列', childTops.length > 0 && [...rowCounts.values()].every(n => n <= 2),
+    `row counts ${JSON.stringify([...rowCounts.values()])}`)
+  // 分组框在「生成设计」阶段下方。
+  const pos = await page.evaluate(() => {
+    const stage = [...document.querySelectorAll('.react-flow__node-stage')].find(e => e.textContent?.includes('生成设计'))
+    const group = document.querySelector('.react-flow__node-group')
+    if (!stage || !group) return null
+    return { stageY: stage.getBoundingClientRect().top, groupY: group.getBoundingClientRect().top }
+  })
+  // 阶段可能随取景滚动出视口但分组框跟随其后；只断言相对关系。
+  check('窄栏分组框在生成设计阶段下方', !!pos && pos.groupY > pos.stageY, JSON.stringify(pos))
+  const zoomExpanded = await zoomOf(page)
+  check('窄栏展开态缩放 ≥ 0.9', zoomExpanded >= 0.9, `zoom ${zoomExpanded}`)
+  const he = await marginsOf(page, '.react-flow__node')
+  check('窄栏展开态节点不超出左右边界', !!he && he.count > 6 && he.left >= -2 && he.right >= -2, fmtMargins(he))
+  await page.screenshot({ path: join(narrowShots, 'narrow-expanded.png') })
+  check('窄栏页面无 JS 错误', errors.length === 0, errors.join('\n'))
+  await page.close()
+}
+
+// ── 窄栏失败态 ──
+{
+  const { page, errors } = await openPage('stage-failed@620', { width: 1440, height: 900 })
+  await page.waitForTimeout(900)
+  const graphText = await page.locator('.react-flow').innerText().catch(() => '')
+  check('窄栏失败阶段节点显示人话原因', /执行失败：/.test(graphText) && /生图张数/.test(graphText), graphText.slice(0, 400))
+  const zoomFailed = await zoomOf(page)
+  check('窄栏失败态缩放 ≥ 0.9', zoomFailed >= 0.9, `zoom ${zoomFailed}`)
+  const hf = await marginsOf(page, '.react-flow__node')
+  check('窄栏失败态节点不超出左右边界', !!hf && hf.left >= -2 && hf.right >= -2, fmtMargins(hf))
+  // 取景对准失败（当前）阶段：生成设计在视口内可见。
+  const genVisible = await graphNode(page, '生成设计').isVisible().catch(() => false)
+  check('窄栏失败态取景对准失败阶段（生成设计可见）', genVisible)
+  await page.screenshot({ path: join(narrowShots, 'narrow-failed.png') })
+  check('窄栏失败态页面无 JS 错误', errors.length === 0, errors.join('\n'))
+  await page.close()
+}
+
+// ── 宽屏对照截图（横向主线）──
+{
+  const { page } = await openPage('stage-view', { width: 1440, height: 900 })
+  await page.waitForTimeout(900)
+  const wideZoom = await zoomOf(page)
+  check('宽屏默认视图缩放 ≥ 0.85（横向主线整图取景）', wideZoom >= 0.85, `zoom ${wideZoom}`)
+  await page.screenshot({ path: join(narrowShots, 'wide-collapsed.png') })
+  await page.close()
+}
+
+// ══ 宽屏回归（与第一轮相同断言）：横向主线 + 3 列网格 ══════════════════
 
 // ── 1. 默认视图（录制会话已执行完，所有阶段收起）─────────────────────
 {
-  const { page, errors } = await openPage('stage-view')
+  const { page, errors } = await openPage('stage-view', { width: 1440, height: 1000 })
   await page.waitForTimeout(600)
   const collapsedText = await page.locator('.react-flow').innerText().catch(() => '')
   for (const label of ['方案解析', '规划物料', '生成设计', '质量检查', '人工审核', '成果交付'])
@@ -172,13 +298,7 @@ const fmtMargins = (m) => JSON.stringify(m, (k, v) => typeof v === 'number' ? Ma
   await page.locator('.xc-graph').screenshot({ path: join(shots, '04-expanded-zoom.png') })
   // 可读性旁证：自然缩放不低于 0.6（排版收紧后容器装得下时可读性下限 0.7；
   // 装不下时允许适度缩小到仍可读，但不得裁切——上面的边距断言保证不裁）。
-  const zoomScale = await page.locator('.react-flow__viewport').evaluate(el => {
-    const t = el.style.transform || getComputedStyle(el).transform
-    const matrix = /matrix\(([^)]+)\)/.exec(t)
-    if (matrix) return Number(matrix[1].split(',')[0])
-    const scale = /scale\(([^)]+)\)/.exec(t)
-    return scale ? Number(scale[1]) : 0
-  })
+  const zoomScale = await zoomOf(page)
   check('自然状态缩放不低于 0.6（文字可读）', zoomScale >= 0.59, `zoom ${zoomScale}`)
 
   // 再点一次收起，确认展开/收起可以往返。
@@ -194,7 +314,7 @@ const fmtMargins = (m) => JSON.stringify(m, (k, v) => typeof v === 'number' ? Ma
 
 // ── 3. 阶段失败时 ────────────────────────────────────────────────────
 {
-  const { page, errors } = await openPage('stage-failed')
+  const { page, errors } = await openPage('stage-failed', { width: 1440, height: 1000 })
   await page.waitForTimeout(600)
   const graphText = await page.locator('.react-flow').innerText().catch(() => '')
   check('失败阶段节点显示人话原因', /执行失败：/.test(graphText) && /生图张数/.test(graphText), graphText.slice(0, 400))

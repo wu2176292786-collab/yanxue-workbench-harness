@@ -18,11 +18,16 @@ import { GatewayTurnError, GatewayStatusDock } from '../../src/client/conversati
 import { CANVAS_CSS } from '../../src/client/styles.ts'
 import { XYFLOW_CSS } from '../../src/client/xyflow-css.ts'
 
+// 场景宽度：`#stage-view@620` 模拟线上右侧栏约 610px 画布（窄栏自适应验证 2026-12-11）；
+// 不带宽度后缀时用 1300px——横向主线缩放到 0.9 需要 ≥1033px，宽屏回归照此走横向布局。
+const widthOverride = /@(\d+)/.exec(location.hash)
+const STAGE_W = widthOverride ? Number(widthOverride[1]) : 1300
+
 const style = document.createElement('style')
 style.textContent = XYFLOW_CSS + CANVAS_CSS + `
   html, body { margin: 0; background: #ecebe7; font-family: "PingFang SC", system-ui, sans-serif }
   #app { padding: 16px; display: flex; justify-content: center }
-  .stage { width: 820px; height: 940px; overflow: hidden; border-radius: 18px; box-shadow: 0 24px 60px -30px rgba(0,0,0,.4); background: #f7f5f2 }
+  .stage { width: ${STAGE_W}px; height: 940px; overflow: hidden; border-radius: 18px; box-shadow: 0 24px 60px -30px rgba(0,0,0,.4); background: #f7f5f2 }
   .convo { width: 720px; display: flex; flex-direction: column; gap: 10px; padding: 22px; background: #fff; border-radius: 16px;
     box-shadow: 0 24px 60px -30px rgba(0,0,0,.35) }
   .bubble { align-self: flex-end; max-width: 70%; background: #eef3fb; border-radius: 14px; padding: 9px 13px; font-size: 13px }
@@ -221,7 +226,7 @@ function ConversationCase() {
   </div>
 }
 
-const mode = location.hash.replace(/^#/, '') || 'normal'
+const mode = location.hash.replace(/^#/, '').replace(/@\d+$/, '') || 'normal'
 if (mode === 'stage-view' || mode === 'stage-failed') {
   installStudyMock()
   createRoot(document.getElementById('app')!).render(<StageCase mode={mode} />)
