@@ -61,7 +61,7 @@ test('formal route opens with zero images, clicks once per page, keeps result on
   assert.equal((await post(attempt,'https://evil.example')).status,403)
   assert.equal((await post({...attempt,expectedAttempt:2})).status,409)
   assert.equal(calls,0)
-  await post(attempt)
+  await post(attempt,origin+':9500')
   await reached.promise
   await post(attempt)
   assert.equal((await get()).pages[0].state,'submitted')

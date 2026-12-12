@@ -91,7 +91,7 @@ export function createLiveShowcase(params:Params) {
           }
         }
         if(req.method!=='POST'||url.pathname!==SHOWCASE_API)return send(res,404,{message:'没有这个操作。'})
-        if (req.headers.origin!=='https://'+params.host||req.headers['sec-fetch-site']!=='same-origin'||
+        if (!['https://'+params.host,'https://'+params.host+':9500'].includes(req.headers.origin??'')||req.headers['sec-fetch-site']!=='same-origin'||
             req.headers['x-yx-actor']==='agent'||req.headers['content-type']?.split(';')[0]!=='application/json')
           return send(res,403,{message:'请从当前策划工作台操作。'})
         let bytes=0;const chunks:Buffer[]=[]
