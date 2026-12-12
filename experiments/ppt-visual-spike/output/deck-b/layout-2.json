@@ -1,0 +1,1726 @@
+{
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "slideRect": {
+    "x": 0,
+    "y": 0,
+    "width": 1920,
+    "height": 1080
+  },
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "elements": [
+    {
+      "elementId": "eyebrow",
+      "elementType": "text",
+      "domIndex": 0,
+      "zIndex": 0,
+      "x": 96,
+      "y": 66,
+      "width": 700,
+      "height": 32,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 22,
+      "fontWeight": 500,
+      "lineHeight": 32,
+      "letterSpacing": 6,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "研学实践 · 学习手册",
+      "lines": [
+        {
+          "text": "研学实践 · 学习手册",
+          "x": 96,
+          "y": 66,
+          "width": 273.86,
+          "height": 32
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "研学实践 · 学习手册",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 22,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 6,
+              "lineHeight": 32,
+              "x": 96,
+              "y": 66,
+              "width": 273.86,
+              "height": 32
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "runhead",
+      "elementType": "text",
+      "domIndex": 1,
+      "zIndex": 1,
+      "x": 1124,
+      "y": 66,
+      "width": 700,
+      "height": 32,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 20,
+      "fontWeight": 400,
+      "lineHeight": 32,
+      "letterSpacing": 2,
+      "color": "rgb(94, 110, 101)",
+      "textAlign": "right",
+      "text": "探秘喀斯特·地质研学 3 日",
+      "lines": [
+        {
+          "text": "探秘喀斯特·地质研学 3 日",
+          "x": 1555.94,
+          "y": 67,
+          "width": 268.06,
+          "height": 29
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(94, 110, 101)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "探秘喀斯特·地质研学 3 日",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 20,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(94, 110, 101)",
+              "letterSpacing": 2,
+              "lineHeight": 32,
+              "x": 1555.94,
+              "y": 67,
+              "width": 268.06,
+              "height": 29
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "title",
+      "elementType": "text",
+      "domIndex": 2,
+      "zIndex": 2,
+      "x": 96,
+      "y": 148,
+      "width": 1728,
+      "height": 84,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 58,
+      "fontWeight": 700,
+      "lineHeight": 84,
+      "letterSpacing": 1,
+      "color": "rgb(29, 42, 36)",
+      "textAlign": "start",
+      "text": "走散与应急处置",
+      "lines": [
+        {
+          "text": "走散与应急处置",
+          "x": 96,
+          "y": 148,
+          "width": 413,
+          "height": 84
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(29, 42, 36)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "走散与应急处置",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 58,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(29, 42, 36)",
+              "letterSpacing": 1,
+              "lineHeight": 84,
+              "x": 96,
+              "y": 148,
+              "width": 413,
+              "height": 84
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "subtitle",
+      "elementType": "text",
+      "domIndex": 3,
+      "zIndex": 3,
+      "x": 96,
+      "y": 238,
+      "width": 1728,
+      "height": 36,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 24,
+      "fontWeight": 500,
+      "lineHeight": 36,
+      "letterSpacing": 1,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "Lost & Emergency｜先停下、再报告、不乱跑",
+      "lines": [
+        {
+          "text": "Lost & Emergency｜先停下、再报告、不乱跑",
+          "x": 96,
+          "y": 238,
+          "width": 514.83,
+          "height": 35
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "Lost & Emergency｜先停下、再报告、不乱跑",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 24,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 1,
+              "lineHeight": 36,
+              "x": 96,
+              "y": 238,
+              "width": 514.83,
+              "height": 35
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "lostCard",
+      "elementType": "rect",
+      "domIndex": 4,
+      "zIndex": 4,
+      "x": 96,
+      "y": 304,
+      "width": 880,
+      "height": 676,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": null,
+      "letterSpacing": 0,
+      "color": "rgb(0, 0, 0)",
+      "textAlign": "start",
+      "text": "",
+      "rect": {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderTopWidth": 1,
+        "borderRightWidth": 1,
+        "borderBottomWidth": 1,
+        "borderLeftWidth": 1,
+        "borderColor": "rgb(207, 224, 207)",
+        "borderStyle": "solid",
+        "borderRadius": 10,
+        "opacity": 1
+      }
+    },
+    {
+      "elementId": "lostLabel",
+      "elementType": "text",
+      "domIndex": 5,
+      "zIndex": 5,
+      "x": 128,
+      "y": 328,
+      "width": 400,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 500,
+      "lineHeight": 28,
+      "letterSpacing": 3,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "走散五步",
+      "lines": [
+        {
+          "text": "走散五步",
+          "x": 128,
+          "y": 328,
+          "width": 88,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "走散五步",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 3,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 328,
+              "width": 88,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "lost1",
+      "elementType": "text",
+      "domIndex": 6,
+      "zIndex": 6,
+      "x": 128,
+      "y": 372,
+      "width": 816,
+      "height": 64,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 30,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "第 1 步 原地停留，不要继续走动，更不要独自寻找队伍。",
+      "lines": [
+        {
+          "text": "第 1 步　原地停留，不要继续走动，更不要独自寻找队伍。",
+          "x": 128,
+          "y": 373,
+          "width": 508.84,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "第 1 步",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 128,
+              "y": 373,
+              "width": 60.34,
+              "height": 27
+            },
+            {
+              "text": "　原地停留，不要继续走动，更不要独自寻找队伍。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 188.34,
+              "y": 373,
+              "width": 448.5,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "lost2",
+      "elementType": "text",
+      "domIndex": 7,
+      "zIndex": 7,
+      "x": 128,
+      "y": 448,
+      "width": 816,
+      "height": 64,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 30,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "第 2 步 立即拨打带队教师电话，说明所在位置附近的标识牌、建筑或步道编号。",
+      "lines": [
+        {
+          "text": "第 2 步　立即拨打带队教师电话，说明所在位置附近的标识牌、建筑或步道编号。",
+          "x": 128,
+          "y": 449,
+          "width": 703.84,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "第 2 步",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 128,
+              "y": 449,
+              "width": 60.34,
+              "height": 27
+            },
+            {
+              "text": "　立即拨打带队教师电话，说明所在位置附近的标识牌、建筑或步道编号。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 188.34,
+              "y": 449,
+              "width": 643.5,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "lost3",
+      "elementType": "text",
+      "domIndex": 8,
+      "zIndex": 8,
+      "x": 128,
+      "y": 524,
+      "width": 816,
+      "height": 64,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 30,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "第 3 步 若电话无信号，留在明显位置等待，每隔几分钟吹一次集合哨。",
+      "lines": [
+        {
+          "text": "第 3 步　若电话无信号，留在明显位置等待，每隔几分钟吹一次集合哨。",
+          "x": 128,
+          "y": 525,
+          "width": 625.84,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "第 3 步",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 128,
+              "y": 525,
+              "width": 60.34,
+              "height": 27
+            },
+            {
+              "text": "　若电话无信号，留在明显位置等待，每隔几分钟吹一次集合哨。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 188.34,
+              "y": 525,
+              "width": 565.5,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "lost4",
+      "elementType": "text",
+      "domIndex": 9,
+      "zIndex": 9,
+      "x": 128,
+      "y": 600,
+      "width": 816,
+      "height": 64,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 30,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "第 4 步 向景区工作人员或穿制服的保护区人员求助，出示手册封底的联系方式。",
+      "lines": [
+        {
+          "text": "第 4 步　向景区工作人员或穿制服的保护区人员求助，出示手册封底的联系方式。",
+          "x": 128,
+          "y": 601,
+          "width": 703.84,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "第 4 步",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 128,
+              "y": 601,
+              "width": 60.34,
+              "height": 27
+            },
+            {
+              "text": "　向景区工作人员或穿制服的保护区人员求助，出示手册封底的联系方式。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 188.34,
+              "y": 601,
+              "width": 643.5,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "lost5",
+      "elementType": "text",
+      "domIndex": 10,
+      "zIndex": 10,
+      "x": 128,
+      "y": 676,
+      "width": 816,
+      "height": 64,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 30,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "第 5 步 归队后第一时间向带队教师报到，说明经过，不隐瞒。",
+      "lines": [
+        {
+          "text": "第 5 步　归队后第一时间向带队教师报到，说明经过，不隐瞒。",
+          "x": 128,
+          "y": 677,
+          "width": 547.84,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "第 5 步",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 128,
+              "y": 677,
+              "width": 60.34,
+              "height": 27
+            },
+            {
+              "text": "　归队后第一时间向带队教师报到，说明经过，不隐瞒。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 30,
+              "x": 188.34,
+              "y": 677,
+              "width": 487.5,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "lostRule",
+      "elementType": "rect",
+      "domIndex": 11,
+      "zIndex": 11,
+      "x": 128,
+      "y": 772,
+      "width": 816,
+      "height": 1,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": null,
+      "letterSpacing": 0,
+      "color": "rgb(0, 0, 0)",
+      "textAlign": "start",
+      "text": "",
+      "rect": {
+        "backgroundColor": "rgb(207, 224, 207)",
+        "borderTopWidth": 0,
+        "borderRightWidth": 0,
+        "borderBottomWidth": 0,
+        "borderLeftWidth": 0,
+        "borderColor": "rgb(0, 0, 0)",
+        "borderStyle": "none",
+        "borderRadius": 0,
+        "opacity": 1
+      }
+    },
+    {
+      "elementId": "noteLabel",
+      "elementType": "text",
+      "domIndex": 12,
+      "zIndex": 12,
+      "x": 128,
+      "y": 796,
+      "width": 400,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 500,
+      "lineHeight": 28,
+      "letterSpacing": 3,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "填写要求",
+      "lines": [
+        {
+          "text": "填写要求",
+          "x": 128,
+          "y": 796,
+          "width": 88,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "填写要求",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 3,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 796,
+              "width": 88,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "noteText",
+      "elementType": "text",
+      "domIndex": 13,
+      "zIndex": 13,
+      "x": 128,
+      "y": 832,
+      "width": 816,
+      "height": 120,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 17,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "本手册的联系电话由学校在出发前统一填写并核对；未填写的号码不得用于紧急联络。",
+      "lines": [
+        {
+          "text": "本手册的联系电话由学校在出发前统一填写并核对；未填写的号码不得用于紧急联络。",
+          "x": 128,
+          "y": 833,
+          "width": 665,
+          "height": 25
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "本手册的联系电话由学校在出发前统一填写并核对；未填写的号码不得用于紧急联络。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 17,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 833,
+              "width": 665,
+              "height": 25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "contactCard",
+      "elementType": "rect",
+      "domIndex": 14,
+      "zIndex": 14,
+      "x": 1010,
+      "y": 304,
+      "width": 814,
+      "height": 676,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": null,
+      "letterSpacing": 0,
+      "color": "rgb(0, 0, 0)",
+      "textAlign": "start",
+      "text": "",
+      "rect": {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderTopWidth": 1,
+        "borderRightWidth": 1,
+        "borderBottomWidth": 1,
+        "borderLeftWidth": 1,
+        "borderColor": "rgb(207, 224, 207)",
+        "borderStyle": "solid",
+        "borderRadius": 10,
+        "opacity": 1
+      }
+    },
+    {
+      "elementId": "contactLabel",
+      "elementType": "text",
+      "domIndex": 15,
+      "zIndex": 15,
+      "x": 1042,
+      "y": 328,
+      "width": 400,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 500,
+      "lineHeight": 28,
+      "letterSpacing": 3,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "应急联络表",
+      "lines": [
+        {
+          "text": "应急联络表",
+          "x": 1042,
+          "y": 328,
+          "width": 110,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "应急联络表",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 3,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 328,
+              "width": 110,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "contactTable",
+      "elementType": "table",
+      "domIndex": 16,
+      "zIndex": 16,
+      "x": 1042,
+      "y": 372,
+      "width": 750,
+      "height": 284,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": null,
+      "letterSpacing": 0,
+      "color": "rgb(0, 0, 0)",
+      "textAlign": "start",
+      "text": "角色 姓名 电话 带队教师（总协调） 待填 待填 安全员 待填 待填 校医 / 随队医护 待填 待填 景区 / 保护区值班电话 出发前填写 待填",
+      "table": {
+        "colWidths": [
+          300,
+          220,
+          230
+        ],
+        "rows": [
+          {
+            "y": 372,
+            "height": 52,
+            "isHeader": true,
+            "cells": [
+              {
+                "text": "角色",
+                "x": 1042,
+                "y": 372,
+                "width": 300,
+                "height": 52,
+                "fontSize": 19,
+                "fontWeight": 700,
+                "color": "rgb(255, 255, 255)",
+                "backgroundColor": "rgb(18, 128, 92)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "姓名",
+                "x": 1342,
+                "y": 372,
+                "width": 220,
+                "height": 52,
+                "fontSize": 19,
+                "fontWeight": 700,
+                "color": "rgb(255, 255, 255)",
+                "backgroundColor": "rgb(18, 128, 92)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "电话",
+                "x": 1562,
+                "y": 372,
+                "width": 230,
+                "height": 52,
+                "fontSize": 19,
+                "fontWeight": 700,
+                "color": "rgb(255, 255, 255)",
+                "backgroundColor": "rgb(18, 128, 92)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              }
+            ]
+          },
+          {
+            "y": 424,
+            "height": 58,
+            "isHeader": false,
+            "cells": [
+              {
+                "text": "带队教师（总协调）",
+                "x": 1042,
+                "y": 424,
+                "width": 300,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(44, 58, 51)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "待填",
+                "x": 1342,
+                "y": 424,
+                "width": 220,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "待填",
+                "x": 1562,
+                "y": 424,
+                "width": 230,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              }
+            ]
+          },
+          {
+            "y": 482,
+            "height": 58,
+            "isHeader": false,
+            "cells": [
+              {
+                "text": "安全员",
+                "x": 1042,
+                "y": 482,
+                "width": 300,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(44, 58, 51)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "待填",
+                "x": 1342,
+                "y": 482,
+                "width": 220,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "待填",
+                "x": 1562,
+                "y": 482,
+                "width": 230,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              }
+            ]
+          },
+          {
+            "y": 540,
+            "height": 58,
+            "isHeader": false,
+            "cells": [
+              {
+                "text": "校医 / 随队医护",
+                "x": 1042,
+                "y": 540,
+                "width": 300,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(44, 58, 51)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "待填",
+                "x": 1342,
+                "y": 540,
+                "width": 220,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "待填",
+                "x": 1562,
+                "y": 540,
+                "width": 230,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              }
+            ]
+          },
+          {
+            "y": 598,
+            "height": 58,
+            "isHeader": false,
+            "cells": [
+              {
+                "text": "景区 / 保护区值班电话",
+                "x": 1042,
+                "y": 598,
+                "width": 300,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(44, 58, 51)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "出发前填写",
+                "x": 1342,
+                "y": 598,
+                "width": 220,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              },
+              {
+                "text": "待填",
+                "x": 1562,
+                "y": 598,
+                "width": 230,
+                "height": 58,
+                "fontSize": 19,
+                "fontWeight": 400,
+                "color": "rgb(94, 110, 101)",
+                "backgroundColor": "rgba(0, 0, 0, 0)",
+                "textAlign": "left",
+                "paddingLeft": 14,
+                "paddingRight": 14
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "elementId": "procLabel",
+      "elementType": "text",
+      "domIndex": 17,
+      "zIndex": 17,
+      "x": 1042,
+      "y": 686,
+      "width": 400,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 500,
+      "lineHeight": 28,
+      "letterSpacing": 3,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "处置流程",
+      "lines": [
+        {
+          "text": "处置流程",
+          "x": 1042,
+          "y": 686,
+          "width": 88,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "处置流程",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 3,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 686,
+              "width": 88,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "proc1",
+      "elementType": "text",
+      "domIndex": 18,
+      "zIndex": 18,
+      "x": 1042,
+      "y": 730,
+      "width": 750,
+      "height": 40,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "1. 发现险情先保证自身安全，立即呼救并报告最近的教师。",
+      "lines": [
+        {
+          "text": "1.　发现险情先保证自身安全，立即呼救并报告最近的教师。",
+          "x": 1042,
+          "y": 731,
+          "width": 498.48,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "1.",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 731,
+              "width": 17.48,
+              "height": 26
+            },
+            {
+              "text": "　发现险情先保证自身安全，立即呼救并报告最近的教师。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1059.48,
+              "y": 731,
+              "width": 481,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "proc2",
+      "elementType": "text",
+      "domIndex": 19,
+      "zIndex": 19,
+      "x": 1042,
+      "y": 778,
+      "width": 750,
+      "height": 40,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "2. 教师到场后按「先救人、后处理」原则组织，必要时拨打 120 / 110。",
+      "lines": [
+        {
+          "text": "2.　教师到场后按「先救人、后处理」原则组织，必要时拨打 120 / 110。",
+          "x": 1042,
+          "y": 779,
+          "width": 601.08,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "2.",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 779,
+              "width": 17.48,
+              "height": 26
+            },
+            {
+              "text": "　教师到场后按「先救人、后处理」原则组织，必要时拨打 120 / 110。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1059.48,
+              "y": 779,
+              "width": 583.59,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "proc3",
+      "elementType": "text",
+      "domIndex": 20,
+      "zIndex": 20,
+      "x": 1042,
+      "y": 826,
+      "width": 750,
+      "height": 40,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "3. 同步通知学校带队负责人和家长，说明地点、伤情与已采取的措施。",
+      "lines": [
+        {
+          "text": "3.　同步通知学校带队负责人和家长，说明地点、伤情与已采取的措施。",
+          "x": 1042,
+          "y": 827,
+          "width": 590.98,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "3.",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 827,
+              "width": 17.48,
+              "height": 26
+            },
+            {
+              "text": "　同步通知学校带队负责人和家长，说明地点、伤情与已采取的措施。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1059.48,
+              "y": 827,
+              "width": 573.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "proc4",
+      "elementType": "text",
+      "domIndex": 21,
+      "zIndex": 21,
+      "x": 1042,
+      "y": 874,
+      "width": 750,
+      "height": 40,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "4. 其余学生由辅导员带至安全区域清点人数，不围观、不传播未经确认的信息。",
+      "lines": [
+        {
+          "text": "4.　其余学生由辅导员带至安全区域清点人数，不围观、不传播未经确认的信息。",
+          "x": 1042,
+          "y": 875,
+          "width": 664.98,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "4.",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 875,
+              "width": 17.48,
+              "height": 26
+            },
+            {
+              "text": "　其余学生由辅导员带至安全区域清点人数，不围观、不传播未经确认的信息。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1059.48,
+              "y": 875,
+              "width": 647.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "proc5",
+      "elementType": "text",
+      "domIndex": 22,
+      "zIndex": 22,
+      "x": 1042,
+      "y": 922,
+      "width": 750,
+      "height": 40,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "5. 事后 24 小时内完成书面记录，配合学校与景区调查。",
+      "lines": [
+        {
+          "text": "5.　事后 24 小时内完成书面记录，配合学校与景区调查。",
+          "x": 1042,
+          "y": 923,
+          "width": 473.03,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "5.",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 923,
+              "width": 17.48,
+              "height": 26
+            },
+            {
+              "text": "　事后 24 小时内完成书面记录，配合学校与景区调查。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1059.48,
+              "y": 923,
+              "width": 455.55,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "footer",
+      "elementType": "text",
+      "domIndex": 23,
+      "zIndex": 23,
+      "x": 96,
+      "y": 1000,
+      "width": 1500,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 17,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 1,
+      "color": "rgb(94, 110, 101)",
+      "textAlign": "start",
+      "text": "号码由学校在出发前统一填写并核对；空号不得用于紧急联络。",
+      "lines": [
+        {
+          "text": "号码由学校在出发前统一填写并核对；空号不得用于紧急联络。",
+          "x": 96,
+          "y": 1001,
+          "width": 504,
+          "height": 25
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(94, 110, 101)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "号码由学校在出发前统一填写并核对；空号不得用于紧急联络。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 17,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(94, 110, 101)",
+              "letterSpacing": 1,
+              "lineHeight": 28,
+              "x": 96,
+              "y": 1001,
+              "width": 504,
+              "height": 25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "pageno",
+      "elementType": "text",
+      "domIndex": 24,
+      "zIndex": 24,
+      "x": 1744,
+      "y": 1000,
+      "width": 80,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 700,
+      "lineHeight": 28,
+      "letterSpacing": 0,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "right",
+      "text": "P.02",
+      "lines": [
+        {
+          "text": "P.02",
+          "x": 1787.48,
+          "y": 1001,
+          "width": 36.52,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "P.02",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0,
+              "lineHeight": 28,
+              "x": 1787.48,
+              "y": 1001,
+              "width": 36.52,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "pageId": "p2",
+  "measurement": {
+    "fontMode": "noto-cjk"
+  },
+  "hideLayoutDrift": []
+}

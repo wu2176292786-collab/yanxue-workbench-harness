@@ -6,7 +6,8 @@
  */
 import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
-import { A, AGENT, B, XLSX, buildXlsx, fresh, upload } from './context-helpers.mjs';
+import JSZip from 'jszip';
+import { A, AGENT, B, XLSX, buildXlsx, buildXlsxSheets, createProject, fresh, upload } from './context-helpers.mjs';
 
 const { readXlsx } = await import('../src/context/xlsx.ts');
 const { TEMPLATE_COLUMNS } = await import('../src/context/import.ts');
@@ -54,7 +55,7 @@ describe('导入模板与表头识别', () => {
     assert.equal(batch.rows[0].parsed.billingUnit, 'per_person');
   });
 
-  test('认不出必填列时不拒绝：保留原表等 Agent 或用户指定表头；旧 xls、GBK CSV 给出人话', async () => {
+  test('认不出必填列时不拒绝：保留原表等 Agent 或用户指定表头；旧 xls 给出人话，GBK CSV 自动转换', async () => {
     const { app, call } = fresh();
     const noName = await upload(app, '/api/context/imports', await file([['x']], ['随便']));
     assert.equal(noName.statusCode, 201, noName.body);
@@ -64,14 +65,20 @@ describe('导入模板与表头识别', () => {
     assert.equal(noName.json().sheet.rows.length, 2, '原表留着，等指定表头行');
     const listed = (await call('GET', '/api/context/imports')).json();
     assert.equal(listed.items[0].sheet, undefined, '列表里不带原表');
+    assert.equal(listed.items[0].sheetPending, true, '但会说明原表还在');
     const xls = await upload(app, '/api/context/imports', { name: 'a.xls', data: Buffer.from('xx') });
     assert.equal(xls.statusCode, 400);
     assert.match(xls.json().message, /另存为 \.xlsx/);
-    const gbk = Buffer.from([0xb9, 0xa9, 0xd3, 0xa6, 0xc9, 0xcc, 0x2c, 0x0a]); // 「供应商,」的 GBK 字节
+    // GBK 的 CSV 自动转换并说明；两种编码都解不出来的才拒绝。
+    const gbk = Buffer.from('b9a9d3a6c9ccc3fbb3c62cc0e0b1f02cb7fecef1c3fbb3c62cbcc6bcdbb5a5cebb2ccda8d3c3bcdb0d0ab0b2b4efbfcdd4cb2cbdbbcda8d3c3b3b52c3435d7f9b4f3b0cd2cb0b4b3b5ccec2c313530300d0a', 'hex');
     const res = await upload(app, '/api/context/imports', { name: 'a.csv', type: 'text/csv', data: gbk });
-    assert.equal(res.statusCode, 400);
-    assert.equal(res.json().error, 'invalid_import_file');
-    assert.match(res.json().message, /UTF-8/);
+    assert.equal(res.statusCode, 201, res.body);
+    assert.equal(res.json().rows[0].parsed.supplierName, '安达客运');
+    assert.ok(res.json().notices.some((n) => /GBK/.test(n)));
+    const binary = await upload(app, '/api/context/imports', { name: 'b.csv', type: 'text/csv', data: Buffer.from([0x81, 0x20, 0xff, 0x41]) });
+    assert.equal(binary.statusCode, 400);
+    assert.equal(binary.json().error, 'invalid_import_file');
+    assert.match(binary.json().message, /UTF-8.*GBK/);
   });
 });
 
@@ -502,5 +509,360 @@ describe('收款信息台账（用户真实表格形态）', () => {
     assert.equal(asAgent.supplier.registry.bankAccount, null);
     assert.equal(asAgent.supplier.purpose, '北京地接');
     assert.equal(JSON.stringify(asAgent).includes('650852944'), false, 'Agent 视图里不出现银行账号');
+  });
+});
+
+
+// ── 2026-12-11 实测发现的问题（docs/deploy/import-fix-plan-20261211.md）──────────────
+describe('2026-12-11 修复：识别', () => {
+  const up = (app, file, fields = {}, headers = A) => upload(app, '/api/context/imports', file, fields, headers);
+  const xlsx = (rows, name = '台账.xlsx') => buildXlsx(rows).then((data) => ({ name, type: XLSX, data }));
+
+  test('上传被拒时按原因说人话：空文件、锁文件、加密、.xls 改名、CSV 改名、别的压缩包、半个文件', async () => {
+    const { app } = fresh();
+    const good = await buildXlsx([['供应商名称', '类别'], ['甲', '研学基地']]);
+    const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    const otherZip = await new JSZip().file('a.txt', 'hello').generateAsync({ type: 'nodebuffer' });
+    const cases = [
+      [{ name: '台账.xlsx', type: XLSX, data: Buffer.alloc(0) }, /0 字节/],
+      [{ name: '~$台账.xlsx', type: XLSX, data: good }, /锁文件/],
+      [{ name: '.~台账.xlsx', type: XLSX, data: good }, /锁文件/],
+      [{ name: 'a.xlsx', type: XLSX, data: Buffer.concat([ole, Buffer.alloc(64)]) }, /旧版 \.xls/],
+      [{ name: 'a.xlsx', type: XLSX, data: Buffer.concat([ole, Buffer.from('EncryptionInfo', 'utf16le'), Buffer.from('EncryptedPackage', 'utf16le')]) }, /加密/],
+      [{ name: 'a.xlsx', type: XLSX, data: Buffer.from('供应商名称,类别\n甲,研学基地\n', 'utf8') }, /CSV 文本文件/],
+      [{ name: 'a.xlsx', type: XLSX, data: otherZip }, /压缩包/],
+      [{ name: 'a.xlsx', type: XLSX, data: good.subarray(0, Math.floor(good.length / 2)) }, /不完整或已损坏/],
+      [{ name: 'a.csv', type: 'text/csv', data: good }, /Excel 文件/],
+    ];
+    for (const [file, pattern] of cases) {
+      const res = await up(app, file);
+      assert.equal(res.statusCode, 400, `${file.name}: ${res.body}`);
+      assert.match(res.json().message, pattern, file.name);
+    }
+  });
+
+  test('CSV：UTF-16 自动转换；分号、制表符分隔自动识别', async () => {
+    const { app } = fresh();
+    const head = '供应商名称,类别,服务名称,计价单位,通用价';
+    const row = '安达客运,交通用车,45座大巴,按车天,1500';
+    const u16 = await up(app, { name: 'u16.csv', type: 'text/csv', data: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`${head}\r\n${row}\r\n`, 'utf16le')]) });
+    assert.equal(u16.statusCode, 201, u16.body);
+    assert.equal(u16.json().rows[0].parsed.supplierName, '安达客运');
+    assert.ok(u16.json().notices.some((n) => /UTF-16/.test(n)));
+    for (const [sep, word] of [[';', '分号'], ['\t', '制表符']]) {
+      const res = await up(app, { name: 'sep.csv', type: 'text/csv', data: Buffer.from(`${head.split(',').join(sep)}\r\n${row.split(',').join(sep)}\r\n`, 'utf8') });
+      assert.equal(res.statusCode, 201, res.body);
+      assert.equal(res.json().rows[0].parsed.billingUnit, 'per_vehicle_day');
+      assert.equal(res.json().rows[0].parsed.prices[0].amountMinor, 150000);
+      assert.ok(res.json().notices.some((n) => n.includes(word)), `应说明用了${word}`);
+    }
+  });
+
+  test('多工作表：读出全部工作表并说明当前读的是哪张；可以指定读另一张', async () => {
+    const { app } = fresh();
+    const data = await buildXlsxSheets([
+      { name: '封面', rows: [['供应商台账'], ['2026 年 12 月版']] },
+      { name: '收款信息', rows: [['供应商名称', '类别', '开户银行'], ['甲基地', '研学基地', '某银行']] },
+      { name: '说明', rows: [['填写说明'], ['银行账号请按文本格式保存']] },
+    ]);
+    const first = await up(app, { name: '台账.xlsx', type: XLSX, data });
+    assert.equal(first.statusCode, 201, first.body);
+    const b = first.json();
+    assert.equal(b.sheetName, '封面');
+    assert.deepEqual(b.sheets, [{ name: '封面', rows: 2 }, { name: '收款信息', rows: 2 }, { name: '说明', rows: 2 }]);
+    assert.ok(b.sheet, '封面认不出表头，原表留着');
+    assert.ok(b.notices.some((n) => /3 张工作表都有数据/.test(n) && /封面/.test(n)), '不再一声不响地丢掉其它表');
+    const second = await up(app, { name: '台账.xlsx', type: XLSX, data }, { sheet: '收款信息' });
+    assert.equal(second.statusCode, 201, second.body);
+    assert.equal(second.json().sheetName, '收款信息');
+    assert.equal(second.json().rows[0].parsed.supplierName, '甲基地');
+    const byIndex = await up(app, { name: '台账.xlsx', type: XLSX, data }, { sheetIndex: '3' });
+    assert.equal(byIndex.json().sheetName, '说明');
+    const missing = await up(app, { name: '台账.xlsx', type: XLSX, data }, { sheet: '没有这张' });
+    assert.equal(missing.statusCode, 400);
+    assert.match(missing.json().message, /没有「没有这张」工作表/);
+  });
+
+  test('长数字：按数字录入的账号、税号在导入前就拦下，疑似丢了首位 0 的座机给提醒', async () => {
+    const { app, call } = fresh();
+    const res = await up(app, await xlsx([
+      ['供应商名称', '类别', '银行账号', '税号/信用代码', '电话'],
+      ['甲基地', '研学基地', { n: '6.22202123456789E+18' }, '91120112MA06ABC123', { n: 2212345678 }],
+      ['乙基地', '研学基地', { n: '6222021234567890000' }, { n: '911201123456789012' }, '022-12345678'],
+      ['丙基地', '研学基地', '6222021234567890123', '91120112MA06ABC123', 13800000001],
+    ]));
+    assert.equal(res.statusCode, 201, res.body);
+    const [r1, r2, r3] = res.json().rows;
+    assert.ok(r1.issues.some((i) => i.level === 'error' && i.field === 'bankAccount' && /丢掉了后面的位数/.test(i.message)));
+    assert.ok(r1.issues.some((i) => i.level === 'warning' && i.field === 'phone' && /座机/.test(i.message)));
+    assert.ok(r2.issues.some((i) => i.level === 'error' && i.field === 'bankAccount'));
+    assert.ok(r2.issues.some((i) => i.level === 'error' && i.field === 'taxId'));
+    assert.deepEqual(r3.issues.filter((i) => ['bankAccount', 'taxId', 'phone'].includes(i.field)), [], '按文本存的账号和 11 位手机号不受影响');
+    assert.equal(r3.parsed.bankAccount, '6222021234567890123');
+    const committed = (await call('POST', `/api/context/imports/${res.json().batchId}/commit`)).json();
+    assert.equal(committed.summary.failed, 2, '坏掉的两行进不去');
+    assert.equal(committed.summary.created, 1);
+    // 在窗口里直接改：重新上传同一份表，把第 3 行的税号改成正确的文本，这一行就通过了
+    const again = (await up(app, await xlsx([
+      ['供应商名称', '类别', '银行账号', '税号/信用代码', '电话'],
+      ['甲基地', '研学基地', { n: '6.22202123456789E+18' }, '91120112MA06ABC123', { n: 2212345678 }],
+      ['乙基地', '研学基地', { n: '6222021234567890000' }, { n: '911201123456789012' }, '022-12345678'],
+    ]))).json();
+    const fixed = await call('PATCH', `/api/context/imports/${again.batchId}`, { rowEdits: { 3: { 银行账号: '6222021234567890123', '税号/信用代码': '91120112345678901X' } } });
+    assert.equal(fixed.statusCode, 200, fixed.body);
+    assert.deepEqual(fixed.json().rows[1].issues.filter((i) => ['bankAccount', 'taxId'].includes(i.field)), []);
+    assert.equal(fixed.json().summary.errors, 1, '第 2 行的账号仍然是坏的');
+    const committed2 = (await call('POST', `/api/context/imports/${again.batchId}/commit`)).json();
+    assert.deepEqual([committed2.summary.created, committed2.summary.failed], [1, 1]);
+  });
+
+  test('缺「类别」列：整批统一指定类别后能导入，并且能认出库里已有的供应商', async () => {
+    const { app, call } = fresh();
+    const seed = await up(app, await xlsx([['供应商名称', '类别', '所在地'], ['甲基地', '研学基地', '天津市']]));
+    await call('POST', `/api/context/imports/${seed.json().batchId}/commit`);
+    const res = await up(app, await xlsx([['供应商名称', '所在地', '电话'], ['甲基地', '天津市', '13800000001'], ['乙车队', '北京市', '13900000002']]));
+    const batch = res.json();
+    assert.ok(batch.sheet, '缺类别，原表留着');
+    assert.ok(batch.rows[0].issues.some((i) => /类别不能为空/.test(i.message)));
+    assert.equal(batch.summary.duplicates, 0, '没有类别时认不出重复');
+    const set = await call('PATCH', `/api/context/imports/${batch.batchId}`, { defaultCategory: '研学基地' });
+    assert.equal(set.statusCode, 200, set.body);
+    const b2 = set.json();
+    assert.equal(b2.sheet, undefined, '必填项齐了');
+    assert.equal(b2.rows[0].parsed.category, 'base');
+    assert.equal(b2.rows[0].duplicate.kind, 'supplier', '按名称 + 整批类别认出库里已有');
+    assert.equal(b2.rows[0].decision, 'skip');
+    assert.equal(b2.rows[1].decision, 'create');
+    assert.ok(b2.notices.some((n) => /整批按「研学基地」导入/.test(n)));
+    await call('POST', `/api/context/imports/${batch.batchId}/commit`);
+    assert.equal((await call('GET', '/api/context/suppliers')).json().total, 2);
+
+    // 同名但类别不同：说明清楚，默认跳过；选「更新」没有意义（会另建一家），落回跳过
+    const other = await up(app, await xlsx([['供应商名称', '类别'], ['乙车队', '交通用车']]));
+    const row = other.json().rows[0];
+    assert.equal(row.duplicate.categoryDiffers, true);
+    assert.equal(row.decision, 'skip');
+    assert.ok(row.issues.some((i) => /库里已有同名供应商/.test(i.message)));
+    const forced = await call('PATCH', `/api/context/imports/${other.json().batchId}`, { rowDecisions: { 2: 'update' } });
+    assert.equal(forced.json().rows[0].decision, 'skip');
+    await call('PATCH', `/api/context/imports/${other.json().batchId}`, { rowDecisions: { 2: 'create' } });
+    await call('POST', `/api/context/imports/${other.json().batchId}/commit`);
+    assert.equal((await call('GET', '/api/context/suppliers')).json().total, 3, '只有明确选「新增」才会另建一家');
+  });
+
+  test('判重：名称首尾空格、全角连字符不再当成新供应商；所在地可以从地址推出', async () => {
+    const { app, call } = fresh();
+    const seed = await up(app, await xlsx([['供应商名称', '类别'], ['阳光－农场', '研学基地']]));
+    await call('POST', `/api/context/imports/${seed.json().batchId}/commit`);
+    const res = await up(app, await xlsx([['供应商名称', '类别', '地址'], ['阳光-农场 ', '研学基地', '天津市津南区某某路 1 号']]));
+    const row = res.json().rows[0];
+    assert.equal(row.duplicate.kind, 'supplier');
+    assert.equal(row.parsed.region, '天津市');
+    assert.ok(row.issues.some((i) => i.field === 'region' && /从地址里推出/.test(i.message)));
+  });
+
+  test('表头：零宽空格、英文表头能认出；重名列、两级表头、模板本身会提示', async () => {
+    const { app, call } = fresh();
+    const zw = await up(app, await xlsx([['供应商名称', '类别', '电话'], ['甲', '研学基地', '13800000001']]));
+    assert.equal(zw.json().mapping['电话'], 'phone');
+    const en = await up(app, await xlsx([['Supplier Name', 'Category', 'Phone', 'Price'], ['A Base', 'base', '13800000001', '120']]));
+    assert.equal(en.statusCode, 201, en.body);
+    assert.deepEqual(en.json().mapping, { 'Supplier Name': 'supplierName', Category: 'category', Phone: 'phone', Price: 'priceAny' });
+    const dup = await up(app, await xlsx([['供应商名称', '类别', '电话', '电话'], ['甲', '研学基地', '13800000001', '13900000002']]));
+    assert.equal(dup.json().mapping['电话'], 'phone');
+    assert.equal(dup.json().mapping['电话(2)'], null);
+    assert.ok(dup.json().notices.some((n) => /有两列都叫「电话」/.test(n)));
+    const two = await up(app, await xlsx([['供应商名称', '类别', '服务名称', '价格', '', ''], ['', '', '', '学生价', '教师价', '团队价'], ['甲', '研学基地', '门票', 80, 60, 500]]));
+    assert.ok(two.json().notices.some((n) => /表头可能有两行/.test(n) && /第 2 行/.test(n)));
+    const fixed = await call('POST', `/api/context/imports/${two.json().batchId}/proposal`, { headerRow: 2 });
+    assert.equal(fixed.statusCode, 200, fixed.body);
+    assert.equal(fixed.json().rows.length, 1);
+    assert.deepEqual(fixed.json().columns, ['供应商名称', '类别', '服务名称', '学生价', '教师价', '团队价'], '第二行空着的列沿用第一行的列名');
+    assert.equal(fixed.json().mapping['学生价'], 'priceStudent');
+    assert.equal(fixed.json().rows[0].parsed.prices.length, 3);
+    assert.equal(fixed.json().sheet, undefined, '表头确认后原表不再保留');
+    const tpl = await call('GET', '/api/context/imports/template');
+    const t = await up(app, { name: '供应商导入模板.xlsx', type: XLSX, data: tpl.rawPayload });
+    assert.equal(t.json().summary.total, 0);
+    assert.ok(t.json().notices.some((n) => /就是导入模板本身/.test(n)));
+  });
+
+  test('联系人一格两个号码：取第一个并提醒；公式没缓存值、错误值有提示', async () => {
+    const { app } = fresh();
+    const res = await up(app, await xlsx([
+      ['供应商名称', '类别', '联系人', '服务名称', '学生价', '教师价'],
+      ['甲基地', '研学基地', '王经理 13800000001 13900000002', '门票', { f: 'SUM(1,2)', v: '' }, { e: '#N/A' }],
+    ]));
+    const row = res.json().rows[0];
+    assert.equal(row.parsed.contactPerson, '王经理');
+    assert.equal(row.parsed.phone, '13800000001');
+    assert.ok(row.issues.some((i) => /2 个号码/.test(i.message)));
+    assert.ok(row.issues.some((i) => /没有保存计算结果/.test(i.message)));
+    assert.ok(row.issues.some((i) => /错误值/.test(i.message)));
+  });
+
+  test('价格和日期写法放宽，但每一项都带提醒；区间和有歧义的日期仍然报错', async () => {
+    const { app } = fresh();
+    const res = await up(app, await xlsx([
+      ['供应商名称', '类别', '服务名称', '计价单位', '学生价', '有效期至', '询价日期'],
+      ['甲', '研学基地', '门票', '按人', '1200元／人', '3/31/2027', '20270331'],
+      ['乙', '研学基地', '门票', '按人', '1.5万', '2027-03-31 00:00:00', '2027年3月31日'],
+      ['丙', '研学基地', '门票', '按人', '1200左右', '31/03/2027', '3/4/2027'],
+      ['丁', '研学基地', '门票', '按人', '面议', '2027.03.31', ''],
+      ['戊', '研学基地', '门票', '按人', { n: '120.00000000000001' }, '', ''],
+      ['己', '研学基地', '门票', '按人', '1200-1500', '', ''],
+    ]));
+    assert.equal(res.statusCode, 201, res.body);
+    const [a, b, c, d, e, g] = res.json().rows;
+    assert.deepEqual(a.parsed.prices[0], { audience: 'student', priceState: 'priced', amountMinor: 120000, column: '学生价' });
+    assert.equal(a.parsed.validUntil, '2027-03-31');
+    assert.equal(a.parsed.inquiredAt, '2027-03-31');
+    assert.equal(b.parsed.prices[0].amountMinor, 1500000);
+    assert.ok(b.issues.some((i) => /按「万」换算/.test(i.message)));
+    assert.equal(b.parsed.validUntil, '2027-03-31');
+    assert.equal(c.parsed.prices[0].amountMinor, 120000);
+    assert.ok(c.issues.some((i) => /只是大概数/.test(i.message)));
+    assert.equal(c.parsed.validUntil, '2027-03-31', '31/03/2027：日大于 12，不歧义');
+    assert.ok(c.issues.some((i) => i.level === 'error' && /分不清/.test(i.message)), '3/4/2027 有歧义，仍然报错');
+    assert.deepEqual([d.parsed.prices[0].priceState, d.parsed.prices[0].amountMinor], ['pending_inquiry', null]);
+    assert.ok(d.issues.some((i) => /按「待询价」导入/.test(i.message)));
+    assert.equal(e.parsed.prices[0].amountMinor, 12000);
+    assert.ok(e.issues.some((i) => /四舍五入/.test(i.message)));
+    assert.ok(g.issues.some((i) => i.level === 'error' && /价格区间/.test(i.message)));
+    assert.equal(res.json().summary.errors, 2);
+  });
+
+  test('行内直接改：改完重新校验；行号或列名不对会被拒绝', async () => {
+    const { app, call } = fresh();
+    const res = await up(app, await xlsx([['供应商名称', '类别', '有效期至'], ['甲', '研学基地', '3/4/2027']]));
+    const id = res.json().batchId;
+    assert.equal(res.json().summary.errors, 1);
+    const fixed = await call('PATCH', `/api/context/imports/${id}`, { rowEdits: { 2: { 有效期至: '2027-03-04' } } });
+    assert.equal(fixed.statusCode, 200, fixed.body);
+    assert.equal(fixed.json().summary.errors, 0);
+    assert.equal(fixed.json().rows[0].parsed.validUntil, '2027-03-04');
+    assert.equal(fixed.json().rows[0].raw['有效期至'], '2027-03-04');
+    assert.equal((await call('PATCH', `/api/context/imports/${id}`, { rowEdits: { 9: { 有效期至: '2027-03-04' } } })).statusCode, 400);
+    assert.equal((await call('PATCH', `/api/context/imports/${id}`, { rowEdits: { 2: { 没有这列: 'x' } } })).statusCode, 400);
+  });
+
+  test('导入记录：列表带「原表还在」标记；记录可以删除，不动已导入的供应商', async () => {
+    const { app, call } = fresh();
+    const pending = (await up(app, await xlsx([['随便'], ['x']]))).json();
+    const done = (await up(app, await xlsx([['供应商名称', '类别'], ['甲', '研学基地']]))).json();
+    await call('POST', `/api/context/imports/${done.batchId}/commit`);
+    const list = (await call('GET', '/api/context/imports')).json();
+    assert.equal(list.items.find((b) => b.batchId === pending.batchId).sheetPending, true);
+    assert.equal(list.items.find((b) => b.batchId === done.batchId).sheetPending, false);
+    assert.equal((await call('DELETE', `/api/context/imports/${pending.batchId}`, undefined, AGENT)).statusCode, 403);
+    assert.equal((await call('DELETE', `/api/context/imports/${pending.batchId}`, undefined, B)).statusCode, 404);
+    assert.equal((await call('DELETE', `/api/context/imports/${pending.batchId}`)).statusCode, 200);
+    assert.equal((await call('GET', `/api/context/imports/${pending.batchId}`)).statusCode, 404);
+    assert.equal((await call('GET', '/api/context/suppliers')).json().total, 1);
+  });
+});
+
+describe('2026-12-11 修复：提交语义', () => {
+  const up = async (app, rows) => upload(app, '/api/context/imports', { name: '台账.xlsx', type: XLSX, data: await buildXlsx(rows) });
+  const HEAD = ['供应商名称', '类别', '服务名称', '计价单位', '学生价', '教师价'];
+
+  test('已有供应商下的新服务、新报价默认「新增」；结果如实计数；可以整批确认报价', async () => {
+    const { app, call } = fresh();
+    const first = (await up(app, [HEAD, ['甲基地', '研学基地', '门票', '按人', 80, '']])).json();
+    await call('POST', `/api/context/imports/${first.batchId}/commit`);
+    const second = (await up(app, [
+      HEAD,
+      ['甲基地', '研学基地', '讲解', '按场次', 500, ''],
+      ['甲基地', '研学基地', '门票', '按人', 100, 60],
+    ])).json();
+    assert.deepEqual(second.rows.map((r) => [r.duplicate.kind, r.adds, r.decision]), [['supplier', 'service', 'create'], ['quote', 'quote', 'create']]);
+    const done = (await call('POST', `/api/context/imports/${second.batchId}/commit`)).json();
+    assert.deepEqual([done.summary.created, done.summary.updated, done.summary.skipped], [2, 0, 0]);
+
+    // 原样再导一遍并选「更新」：什么都没变，不能再报「新增」
+    const third = (await up(app, [
+      HEAD,
+      ['甲基地', '研学基地', '讲解', '按场次', 500, ''],
+      ['甲基地', '研学基地', '门票', '按人', 80, 60],
+    ])).json();
+    assert.deepEqual(third.rows.map((r) => r.decision), ['skip', 'skip']);
+    await call('PATCH', `/api/context/imports/${third.batchId}`, { rowDecisions: { 2: 'update', 3: 'update' } });
+    const again = (await call('POST', `/api/context/imports/${third.batchId}/commit`)).json();
+    assert.deepEqual([again.summary.created, again.summary.updated, again.summary.skipped], [0, 0, 2]);
+    assert.match(again.rows[0].result.message, /和库里一样，没有变化/);
+
+    // 只有供应商、没有服务的一行：更新后补上了电话 → 「更新」
+    const fill = (await up(app, [['供应商名称', '类别', '电话'], ['甲基地', '研学基地', '13800000001']])).json();
+    await call('PATCH', `/api/context/imports/${fill.batchId}`, { rowDecisions: { 2: 'update' } });
+    const filled = (await call('POST', `/api/context/imports/${fill.batchId}/commit`)).json();
+    assert.deepEqual([filled.summary.created, filled.summary.updated, filled.summary.skipped], [0, 1, 0]);
+
+    const supplierId = (await call('GET', '/api/context/suppliers')).json().items[0].supplierId;
+    const confirm = await call('POST', `/api/context/imports/${second.batchId}/confirm-quotes`);
+    assert.equal(confirm.statusCode, 200, confirm.body);
+    assert.deepEqual(confirm.json(), { confirmed: 2, already: 0, moved: 0 });
+    const detail = (await call('GET', `/api/context/suppliers/${supplierId}`)).json();
+    const statuses = detail.services.flatMap((s) => s.quotes.map((q) => `${s.name}/${q.audience}:${q.current.status}`)).sort();
+    assert.deepEqual(statuses, ['讲解/student:confirmed', '门票/student:pending', '门票/teacher:confirmed']);
+    assert.deepEqual((await call('POST', `/api/context/imports/${second.batchId}/confirm-quotes`)).json(), { confirmed: 0, already: 2, moved: 0 });
+    assert.equal((await call('POST', `/api/context/imports/${third.batchId}/confirm-quotes`, undefined, AGENT)).statusCode, 403);
+  });
+});
+
+describe('2026-12-11 修复：Agent 与策划衔接', () => {
+  const up = async (app, rows) => upload(app, '/api/context/imports', { name: '台账.xlsx', type: XLSX, data: await buildXlsx(rows) });
+
+  test('Agent 的建议：不能把「用途/别称」当成服务名称；可以建议整批类别', async () => {
+    const { app, call } = fresh();
+    const sheet = [['单位名称', '用途/别称', '税号/信用代码', '开户银行'], ['甲基地', '北京地接', '91110108MAEEH3XX', '某银行']];
+    const batch = (await up(app, sheet)).json();
+    assert.ok(batch.sheet, '缺类别，原表留着');
+    const wrong = await call('POST', `/api/context/imports/${batch.batchId}/proposal`, { headerRow: 1, mapping: { A: 'supplierName', B: 'serviceName', C: 'taxId', D: 'bankName' } }, AGENT);
+    assert.equal(wrong.statusCode, 400);
+    assert.match(wrong.json().message, /用途\/别称.*servicePurpose/);
+    const right = await call('POST', `/api/context/imports/${batch.batchId}/proposal`, {
+      headerRow: 1, mapping: { A: 'supplierName', B: 'servicePurpose', C: 'taxId', D: 'bankName' }, defaultCategory: 'ground', notes: ['表里没有类别列，建议整批按地接旅行社导入'],
+    }, AGENT);
+    assert.equal(right.statusCode, 200, right.body);
+    assert.equal(right.json().sheet, undefined);
+    assert.equal(right.json().rows[0].parsed.category, 'ground');
+    assert.equal(right.json().rows[0].parsed.serviceName, null, '没有凭空建服务');
+    assert.equal(right.json().rows[0].parsed.servicePurpose, '北京地接');
+    // 用户自己指定表头行不受这个限制
+    const user = await call('POST', `/api/context/imports/${(await up(app, sheet)).json().batchId}/proposal`, { headerRow: 1, mapping: { A: 'supplierName', B: 'serviceName' } });
+    assert.equal(user.statusCode, 200, user.body);
+  });
+
+  test('匹配：没给条件的维度是「未筛选」；没有服务的供应商单独计数', async () => {
+    const { app, call } = fresh();
+    await call('POST', '/api/context/suppliers', { name: '甲基地', category: 'base', region: '北京市' });
+    const { supplier } = (await call('POST', '/api/context/suppliers', { name: '乙车队', category: 'transport', region: '天津市' })).json();
+    await call('POST', `/api/context/suppliers/${supplier.supplierId}/services`, { name: '45 座大巴', billingUnit: 'per_vehicle_day', capacity: 45, ageGroups: ['primary'] });
+    const all = (await call('GET', '/api/context/match', undefined, AGENT)).json();
+    assert.equal(all.items.length, 1);
+    assert.deepEqual(all.items[0].fit, { capacity: 'not_checked', region: 'not_checked', ageGroup: 'not_checked' });
+    assert.equal(all.suppliersWithoutServices, 1);
+    const filtered = (await call('GET', '/api/context/match?region=北京&headcount=100&ageGroup=primary', undefined, AGENT)).json();
+    assert.deepEqual(filtered.items[0].fit, { capacity: 'insufficient', region: 'mismatch', ageGroup: 'ok' });
+    assert.equal(filtered.suppliersWithoutServices, 1);
+  });
+
+  test('策划：资源和成本项接受企业库的类别键，存成策划的 8 类；不认识的仍然拒绝', async () => {
+    const { app, call } = fresh();
+    const projectId = await createProject(app);
+    const res = await call('PATCH', `/api/projects/${projectId}/planning`, {
+      expectedRevision: 0,
+      resources: { upsert: [{ category: 'venue', name: '海洋馆' }, { category: 'ground', name: '北京地接' }, { category: 'custom:道具', name: '道具租赁' }] },
+      budget: { upsert: [
+        { category: 'media', name: '跟拍', quantity: '1', unit: '天', unitPrice: '800', priceSource: 'estimate' },
+        { category: 'course', name: '课程', quantity: '100', unit: '人', unitPrice: '50', priceSource: 'estimate' },
+      ] },
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    const snap = res.json();
+    assert.deepEqual(snap.resources.map((r) => r.category), ['other', 'other', 'other']);
+    assert.deepEqual(snap.budgetItems.map((i) => i.category), ['other', 'base']);
+    const bad = await call('PATCH', `/api/projects/${projectId}/planning`, { expectedRevision: snap.revision, resources: { upsert: [{ category: 'spaceship', name: 'x' }] } });
+    assert.equal(bad.statusCode, 400);
   });
 });

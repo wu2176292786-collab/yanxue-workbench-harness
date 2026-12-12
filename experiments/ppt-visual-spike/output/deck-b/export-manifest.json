@@ -1,0 +1,130 @@
+{
+  "out": "deck.pptx",
+  "fontFace": "Noto Sans CJK SC",
+  "pxPerInch": 144,
+  "wrapRiskTotal": 13,
+  "pages": [
+    {
+      "page": 1,
+      "elements": 26,
+      "text": 23,
+      "rect": 3,
+      "table": 0,
+      "wrapRisk": [
+        {
+          "id": "principle2",
+          "widestLinePx": 762.61,
+          "innerWidthPx": 816,
+          "ratio": 0.935
+        },
+        {
+          "id": "weatherText",
+          "widestLinePx": 801.52,
+          "innerWidthPx": 816,
+          "ratio": 0.982
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "elements": 25,
+      "text": 21,
+      "rect": 3,
+      "table": 1,
+      "wrapRisk": []
+    },
+    {
+      "page": 3,
+      "elements": 34,
+      "text": 31,
+      "rect": 3,
+      "table": 0,
+      "wrapRisk": [
+        {
+          "id": "opt2",
+          "widestLinePx": 333,
+          "innerWidthPx": 350,
+          "ratio": 0.951
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "elements": 30,
+      "text": 24,
+      "rect": 6,
+      "table": 0,
+      "wrapRisk": [
+        {
+          "id": "goalText",
+          "widestLinePx": 779,
+          "innerWidthPx": 816,
+          "ratio": 0.955
+        },
+        {
+          "id": "segContent1",
+          "widestLinePx": 814,
+          "innerWidthPx": 816,
+          "ratio": 0.998
+        },
+        {
+          "id": "segContent2",
+          "widestLinePx": 814,
+          "innerWidthPx": 816,
+          "ratio": 0.998
+        },
+        {
+          "id": "eveContent",
+          "widestLinePx": 740,
+          "innerWidthPx": 750,
+          "ratio": 0.987
+        }
+      ]
+    },
+    {
+      "page": 5,
+      "elements": 23,
+      "text": 18,
+      "rect": 4,
+      "table": 1,
+      "wrapRisk": [
+        {
+          "id": "note1",
+          "widestLinePx": 798.39,
+          "innerWidthPx": 816,
+          "ratio": 0.978
+        },
+        {
+          "id": "note2",
+          "widestLinePx": 798.39,
+          "innerWidthPx": 816,
+          "ratio": 0.978
+        },
+        {
+          "id": "contactText",
+          "widestLinePx": 805,
+          "innerWidthPx": 816,
+          "ratio": 0.987
+        },
+        {
+          "id": "disc1",
+          "widestLinePx": 740,
+          "innerWidthPx": 750,
+          "ratio": 0.987
+        },
+        {
+          "id": "disc2",
+          "widestLinePx": 740,
+          "innerWidthPx": 750,
+          "ratio": 0.987
+        },
+        {
+          "id": "disc3",
+          "widestLinePx": 684.5,
+          "innerWidthPx": 750,
+          "ratio": 0.913
+        }
+      ]
+    }
+  ]
+}

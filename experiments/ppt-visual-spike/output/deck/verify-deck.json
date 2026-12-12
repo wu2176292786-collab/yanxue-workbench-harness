@@ -1,0 +1,220 @@
+{
+  "summary": {
+    "pptx": "deck.pptx",
+    "pages": 6,
+    "contentMismatchPages": [],
+    "overflowPages": [
+      6
+    ],
+    "overlapPages": [],
+    "wrapChangedPages": [
+      3
+    ],
+    "orphanWordPages": [],
+    "maxLineDriftPx": 17.33,
+    "maxLineWidthDriftPx": 78.1,
+    "maxRectDriftPx": 0.01,
+    "missingByName": 0,
+    "allBackgroundsPresent": true,
+    "totalCharsChecked": 2896
+  },
+  "perPage": [
+    {
+      "page": 1,
+      "xmlNodes": 9,
+      "expectedElements": 8,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "coverTitle",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 16.36
+      },
+      "worstWidth": {
+        "id": "coverTitle",
+        "line": 0,
+        "dw": 78.1
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 16.36,
+      "maxLineWidthDriftPx": 78.1,
+      "overlaps": [],
+      "textElements": 14,
+      "totalChars": 166
+    },
+    {
+      "page": 2,
+      "xmlNodes": 47,
+      "expectedElements": 46,
+      "missingByName": 0,
+      "maxRectDriftPx": 0,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "tocDesc09",
+        "line": 0,
+        "dw": 26.6
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 26.6,
+      "overlaps": [],
+      "textElements": 36,
+      "totalChars": 282
+    },
+    {
+      "page": 3,
+      "xmlNodes": 25,
+      "expectedElements": 24,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [
+        {
+          "id": "bgBody",
+          "design": 10,
+          "rendered": 9
+        }
+      ],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "subtitle",
+        "line": 0,
+        "dw": 28.27
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 28.27,
+      "overlaps": [],
+      "textElements": 16,
+      "totalChars": 833
+    },
+    {
+      "page": 4,
+      "xmlNodes": 16,
+      "expectedElements": 15,
+      "missingByName": 0,
+      "maxRectDriftPx": 0,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "subtitle",
+        "line": 0,
+        "dw": 27.37
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 27.37,
+      "overlaps": [],
+      "textElements": 67,
+      "totalChars": 563
+    },
+    {
+      "page": 5,
+      "xmlNodes": 33,
+      "expectedElements": 32,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "stepText2",
+        "line": 1,
+        "dw": 38.83
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 38.83,
+      "overlaps": [],
+      "textElements": 30,
+      "totalChars": 516
+    },
+    {
+      "page": 6,
+      "xmlNodes": 22,
+      "expectedElements": 21,
+      "missingByName": 0,
+      "maxRectDriftPx": 0,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [
+        {
+          "id": "summaryText",
+          "px": 11,
+          "bottomPx": 0,
+          "rightPx": 10.97,
+          "topPx": 0,
+          "leftPx": 0,
+          "lastLine": "综合评价由三部分组成：手册完成度（40%）、小课",
+          "renderedLines": 3
+        }
+      ],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "summaryText",
+        "line": 2,
+        "dw": 34.57
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 34.57,
+      "overlaps": [],
+      "textElements": 44,
+      "totalChars": 536
+    }
+  ]
+}

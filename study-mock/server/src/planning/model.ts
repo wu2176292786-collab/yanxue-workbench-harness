@@ -108,6 +108,25 @@ export type ResourceCategory = (typeof RESOURCE_CATEGORIES)[number];
 export const CATEGORY_LABEL: Record<ResourceCategory, string> = {
   base: '研学基地', transport: '交通用车', lodging: '住宿', catering: '餐饮', mentor: '研学导师', insurance: '保险', materials: '物料', other: '其他',
 };
+/** 企业供应商库的类别（12 种）→ 策划的资源类别（8 种）。企业库里多出来的几种都归到「其他」。 */
+const SUPPLIER_CATEGORY_MAP: Record<string, ResourceCategory> = {
+  base: 'base', course: 'base', transport: 'transport', lodging: 'lodging', catering: 'catering', mentor: 'mentor', insurance: 'insurance', materials: 'materials',
+  venue: 'other', ground: 'other', media: 'other', other: 'other',
+};
+/**
+ * 资源 / 成本类别：除了策划自己的 8 个键，也接受企业库的类别键（Agent 从供应商库里抄类别是常事，不该因此报错重试）。
+ * 接受归接受，存下来的一律是策划的 8 类之一。
+ */
+export function coerceResourceCategory(value: unknown, what: string): ResourceCategory {
+  if (typeof value === 'string') {
+    const key = value.trim();
+    if ((RESOURCE_CATEGORIES as readonly string[]).includes(key)) return key as ResourceCategory;
+    if (key.startsWith('custom:')) return 'other';
+    const mapped = SUPPLIER_CATEGORY_MAP[key];
+    if (mapped) return mapped;
+  }
+  return oneOf(value, RESOURCE_CATEGORIES, what);
+}
 export const AVAILABILITY = ['unknown', 'pending', 'confirmed', 'unavailable'] as const;
 
 export interface ResourceSelection {
@@ -393,7 +412,7 @@ export function normalizeResource(raw: unknown, actor: Actor, existing?: Resourc
   const r = { ...existing, ...(raw as Record<string, unknown>) };
   return {
     resourceId: idOf(r.resourceId, 'rs', '资源'),
-    category: oneOf(r.category, RESOURCE_CATEGORIES, '资源类别'),
+    category: coerceResourceCategory(r.category, '资源类别'),
     name: reqText(r.name, 80, '资源名称'),
     provider: optText(r.provider, 80, '供应方'),
     capacity: optText(r.capacity, 80, '容量'),
@@ -423,7 +442,7 @@ export function normalizeBudgetItem(raw: unknown, actor: Actor, existing?: Budge
   const validUntil = pick('validUntil');
   return {
     itemId: idOf(pick('itemId'), 'bi', '成本项'),
-    category: oneOf(pick('category'), RESOURCE_CATEGORIES, '成本类别'),
+    category: coerceResourceCategory(pick('category'), '成本类别'),
     name: reqText(pick('name'), 80, '成本项名称'),
     resourceId: optText(pick('resourceId'), 40, '关联资源'),
     quantityMilli,

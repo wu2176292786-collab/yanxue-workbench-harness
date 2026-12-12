@@ -1,0 +1,31 @@
+{
+  "sample": "abnormal.pptx",
+  "boxes": [
+    "ok-box",
+    "overflow-box",
+    "overlap-a",
+    "overlap-b"
+  ],
+  "detectedOverflow": [
+    {
+      "box": "overflow-box",
+      "boxBottom": 280,
+      "lowestTextBottom": 482,
+      "overflowPx": 202,
+      "lines": 7
+    }
+  ],
+  "detectedOverlap": [
+    {
+      "a": "overlap-a",
+      "b": "overlap-b",
+      "ox": 300,
+      "oy": 40
+    }
+  ],
+  "verdict": {
+    "overflowDetected": true,
+    "overlapDetected": true,
+    "falsePositiveOnOkBox": false
+  }
+}

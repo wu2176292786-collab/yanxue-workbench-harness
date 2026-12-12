@@ -1,0 +1,2211 @@
+{
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "slideRect": {
+    "x": 0,
+    "y": 0,
+    "width": 1920,
+    "height": 1080
+  },
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "elements": [
+    {
+      "elementId": "eyebrow",
+      "elementType": "text",
+      "domIndex": 0,
+      "zIndex": 0,
+      "x": 96,
+      "y": 66,
+      "width": 700,
+      "height": 32,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 22,
+      "fontWeight": 500,
+      "lineHeight": 32,
+      "letterSpacing": 6,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "研学实践 · 学习手册",
+      "lines": [
+        {
+          "text": "研学实践 · 学习手册",
+          "x": 96,
+          "y": 66,
+          "width": 273.86,
+          "height": 32
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "研学实践 · 学习手册",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 22,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 6,
+              "lineHeight": 32,
+              "x": 96,
+              "y": 66,
+              "width": 273.86,
+              "height": 32
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "runhead",
+      "elementType": "text",
+      "domIndex": 1,
+      "zIndex": 1,
+      "x": 1124,
+      "y": 66,
+      "width": 700,
+      "height": 32,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 20,
+      "fontWeight": 400,
+      "lineHeight": 32,
+      "letterSpacing": 2,
+      "color": "rgb(94, 110, 101)",
+      "textAlign": "right",
+      "text": "探秘喀斯特·地质研学 3 日",
+      "lines": [
+        {
+          "text": "探秘喀斯特·地质研学 3 日",
+          "x": 1555.94,
+          "y": 67,
+          "width": 268.06,
+          "height": 29
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(94, 110, 101)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "探秘喀斯特·地质研学 3 日",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 20,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(94, 110, 101)",
+              "letterSpacing": 2,
+              "lineHeight": 32,
+              "x": 1555.94,
+              "y": 67,
+              "width": 268.06,
+              "height": 29
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "title",
+      "elementType": "text",
+      "domIndex": 2,
+      "zIndex": 2,
+      "x": 96,
+      "y": 148,
+      "width": 1728,
+      "height": 84,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 58,
+      "fontWeight": 700,
+      "lineHeight": 84,
+      "letterSpacing": 1,
+      "color": "rgb(29, 42, 36)",
+      "textAlign": "start",
+      "text": "行前准备",
+      "lines": [
+        {
+          "text": "行前准备",
+          "x": 96,
+          "y": 148,
+          "width": 236,
+          "height": 84
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(29, 42, 36)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "行前准备",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 58,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(29, 42, 36)",
+              "letterSpacing": 1,
+              "lineHeight": 84,
+              "x": 96,
+              "y": 148,
+              "width": 236,
+              "height": 84
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "subtitle",
+      "elementType": "text",
+      "domIndex": 3,
+      "zIndex": 3,
+      "x": 96,
+      "y": 238,
+      "width": 1728,
+      "height": 36,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 24,
+      "fontWeight": 500,
+      "lineHeight": 36,
+      "letterSpacing": 1,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "Packing｜必带 · 选带 · 禁带",
+      "lines": [
+        {
+          "text": "Packing｜必带 · 选带 · 禁带",
+          "x": 96,
+          "y": 238,
+          "width": 345.33,
+          "height": 35
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "Packing｜必带 · 选带 · 禁带",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 24,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 1,
+              "lineHeight": 36,
+              "x": 96,
+              "y": 238,
+              "width": 345.33,
+              "height": 35
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "reqCard",
+      "elementType": "rect",
+      "domIndex": 4,
+      "zIndex": 4,
+      "x": 96,
+      "y": 304,
+      "width": 880,
+      "height": 676,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": null,
+      "letterSpacing": 0,
+      "color": "rgb(0, 0, 0)",
+      "textAlign": "start",
+      "text": "",
+      "rect": {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderTopWidth": 1,
+        "borderRightWidth": 1,
+        "borderBottomWidth": 1,
+        "borderLeftWidth": 1,
+        "borderColor": "rgb(207, 224, 207)",
+        "borderStyle": "solid",
+        "borderRadius": 10,
+        "opacity": 1
+      }
+    },
+    {
+      "elementId": "reqLabel",
+      "elementType": "text",
+      "domIndex": 5,
+      "zIndex": 5,
+      "x": 128,
+      "y": 328,
+      "width": 500,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 500,
+      "lineHeight": 28,
+      "letterSpacing": 3,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "必带清单（10 项）",
+      "lines": [
+        {
+          "text": "必带清单（10 项）",
+          "x": 128,
+          "y": 328,
+          "width": 188.36,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "必带清单（10 项）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 3,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 328,
+              "width": 188.36,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req1",
+      "elementType": "text",
+      "domIndex": 6,
+      "zIndex": 6,
+      "x": 128,
+      "y": 372,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 防滑徒步鞋 1 双（已穿过、不磨脚）",
+      "lines": [
+        {
+          "text": "□　防滑徒步鞋 1 双（已穿过、不磨脚）",
+          "x": 128,
+          "y": 372,
+          "width": 352.06,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 372,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　防滑徒步鞋 1 双（已穿过、不磨脚）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 372,
+              "width": 332.56,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req2",
+      "elementType": "text",
+      "domIndex": 7,
+      "zIndex": 7,
+      "x": 128,
+      "y": 430,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 轻便雨衣 1 件（不建议一次性雨伞，步道风大）",
+      "lines": [
+        {
+          "text": "□　轻便雨衣 1 件（不建议一次性雨伞，步道风大）",
+          "x": 128,
+          "y": 430,
+          "width": 449.56,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 430,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　轻便雨衣 1 件（不建议一次性雨伞，步道风大）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 430,
+              "width": 430.06,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req3",
+      "elementType": "text",
+      "domIndex": 8,
+      "zIndex": 8,
+      "x": 128,
+      "y": 488,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 双肩包 1 个（能装下手册、水壶和外套）",
+      "lines": [
+        {
+          "text": "□　双肩包 1 个（能装下手册、水壶和外套）",
+          "x": 128,
+          "y": 488,
+          "width": 391.06,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 488,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　双肩包 1 个（能装下手册、水壶和外套）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 488,
+              "width": 371.56,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req4",
+      "elementType": "text",
+      "domIndex": 9,
+      "zIndex": 9,
+      "x": 128,
+      "y": 546,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 水壶 1 个（500ml 以上，景区有补水点）",
+      "lines": [
+        {
+          "text": "□　水壶 1 个（500ml 以上，景区有补水点）",
+          "x": 128,
+          "y": 546,
+          "width": 394.45,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 546,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　水壶 1 个（500ml 以上，景区有补水点）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 546,
+              "width": 374.95,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req5",
+      "elementType": "text",
+      "domIndex": 10,
+      "zIndex": 10,
+      "x": 128,
+      "y": 604,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 研学手册、任务卡、黑色签字笔 2 支、铅笔 1 支",
+      "lines": [
+        {
+          "text": "□　研学手册、任务卡、黑色签字笔 2 支、铅笔 1 支",
+          "x": 128,
+          "y": 604,
+          "width": 450.63,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 604,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　研学手册、任务卡、黑色签字笔 2 支、铅笔 1 支",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 604,
+              "width": 431.13,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req6",
+      "elementType": "text",
+      "domIndex": 11,
+      "zIndex": 11,
+      "x": 128,
+      "y": 662,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 放大镜 1 个、卷尺 1 把（小组共用）",
+      "lines": [
+        {
+          "text": "□　放大镜 1 个、卷尺 1 把（小组共用）",
+          "x": 128,
+          "y": 662,
+          "width": 353.13,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 662,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　放大镜 1 个、卷尺 1 把（小组共用）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 662,
+              "width": 333.63,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req7",
+      "elementType": "text",
+      "domIndex": 12,
+      "zIndex": 12,
+      "x": 128,
+      "y": 720,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 防晒帽、防晒霜（SPF30+）",
+      "lines": [
+        {
+          "text": "□　防晒帽、防晒霜（SPF30+）",
+          "x": 128,
+          "y": 720,
+          "width": 282.98,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 720,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　防晒帽、防晒霜（SPF30+）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 720,
+              "width": 263.48,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req8",
+      "elementType": "text",
+      "domIndex": 13,
+      "zIndex": 13,
+      "x": 128,
+      "y": 778,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 换洗衣物 1 套、薄外套 1 件",
+      "lines": [
+        {
+          "text": "□　换洗衣物 1 套、薄外套 1 件",
+          "x": 128,
+          "y": 778,
+          "width": 275.13,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 778,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　换洗衣物 1 套、薄外套 1 件",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 778,
+              "width": 255.63,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req9",
+      "elementType": "text",
+      "domIndex": 14,
+      "zIndex": 14,
+      "x": 128,
+      "y": 836,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 常用个人药品（晕车药、创可贴、过敏药，交带队教师登记）",
+      "lines": [
+        {
+          "text": "□　常用个人药品（晕车药、创可贴、过敏药，交带队教师登记）",
+          "x": 128,
+          "y": 836,
+          "width": 565.5,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 836,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　常用个人药品（晕车药、创可贴、过敏药，交带队教师登记）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 836,
+              "width": 546,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "req10",
+      "elementType": "text",
+      "domIndex": 15,
+      "zIndex": 15,
+      "x": 128,
+      "y": 894,
+      "width": 816,
+      "height": 48,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "□ 学生证 / 身份证件（按学校要求）",
+      "lines": [
+        {
+          "text": "□　学生证 / 身份证件（按学校要求）",
+          "x": 128,
+          "y": 894,
+          "width": 329.47,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "□",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(139, 195, 74)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 128,
+              "y": 894,
+              "width": 19.5,
+              "height": 27
+            },
+            {
+              "text": "　学生证 / 身份证件（按学校要求）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 147.5,
+              "y": 894,
+              "width": 309.97,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "optCard",
+      "elementType": "rect",
+      "domIndex": 16,
+      "zIndex": 16,
+      "x": 1010,
+      "y": 304,
+      "width": 814,
+      "height": 320,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": null,
+      "letterSpacing": 0,
+      "color": "rgb(0, 0, 0)",
+      "textAlign": "start",
+      "text": "",
+      "rect": {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderTopWidth": 1,
+        "borderRightWidth": 1,
+        "borderBottomWidth": 1,
+        "borderLeftWidth": 1,
+        "borderColor": "rgb(207, 224, 207)",
+        "borderStyle": "solid",
+        "borderRadius": 10,
+        "opacity": 1
+      }
+    },
+    {
+      "elementId": "optLabel",
+      "elementType": "text",
+      "domIndex": 17,
+      "zIndex": 17,
+      "x": 1042,
+      "y": 328,
+      "width": 400,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 500,
+      "lineHeight": 28,
+      "letterSpacing": 3,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "start",
+      "text": "选带",
+      "lines": [
+        {
+          "text": "选带",
+          "x": 1042,
+          "y": 328,
+          "width": 44,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "选带",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 3,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 328,
+              "width": 44,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "opt1",
+      "elementType": "text",
+      "domIndex": 18,
+      "zIndex": 18,
+      "x": 1042,
+      "y": 372,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 便携雨鞋套 1 双",
+      "lines": [
+        {
+          "text": "·　便携雨鞋套 1 双",
+          "x": 1042,
+          "y": 373,
+          "width": 167.56,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 373,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　便携雨鞋套 1 双",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1060.5,
+              "y": 373,
+              "width": 149.06,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "opt2",
+      "elementType": "text",
+      "domIndex": 19,
+      "zIndex": 19,
+      "x": 1422,
+      "y": 372,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 相机或手机（仅用于记录，按学校规定管理）",
+      "lines": [
+        {
+          "text": "·　相机或手机（仅用于记录，按学校规",
+          "x": 1422,
+          "y": 373,
+          "width": 333,
+          "height": 26
+        },
+        {
+          "text": "定管理）",
+          "x": 1422,
+          "y": 401,
+          "width": 74,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1422,
+              "y": 373,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　相机或手机（仅用于记录，按学校规定管理）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1440.5,
+              "y": 373,
+              "width": 314.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "opt3",
+      "elementType": "text",
+      "domIndex": 20,
+      "zIndex": 20,
+      "x": 1042,
+      "y": 456,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 小笔记本 1 本（补充记录）",
+      "lines": [
+        {
+          "text": "·　小笔记本 1 本（补充记录）",
+          "x": 1042,
+          "y": 457,
+          "width": 260.06,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 457,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　小笔记本 1 本（补充记录）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1060.5,
+              "y": 457,
+              "width": 241.56,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "opt4",
+      "elementType": "text",
+      "domIndex": 21,
+      "zIndex": 21,
+      "x": 1422,
+      "y": 456,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 驱蚊液（不含酒精喷雾）",
+      "lines": [
+        {
+          "text": "·　驱蚊液（不含酒精喷雾）",
+          "x": 1422,
+          "y": 457,
+          "width": 240.5,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1422,
+              "y": 457,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　驱蚊液（不含酒精喷雾）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1440.5,
+              "y": 457,
+              "width": 222,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "opt5",
+      "elementType": "text",
+      "domIndex": 22,
+      "zIndex": 22,
+      "x": 1042,
+      "y": 540,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 少量能量零食（巧克力、坚果）",
+      "lines": [
+        {
+          "text": "·　少量能量零食（巧克力、坚果）",
+          "x": 1042,
+          "y": 541,
+          "width": 296,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 541,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　少量能量零食（巧克力、坚果）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1060.5,
+              "y": 541,
+              "width": 277.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "opt6",
+      "elementType": "text",
+      "domIndex": 23,
+      "zIndex": 23,
+      "x": 1422,
+      "y": 540,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 塑料袋 2 个（装湿衣物与垃圾）",
+      "lines": [
+        {
+          "text": "·　塑料袋 2 个（装湿衣物与垃圾）",
+          "x": 1422,
+          "y": 541,
+          "width": 297.06,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1422,
+              "y": 541,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　塑料袋 2 个（装湿衣物与垃圾）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1440.5,
+              "y": 541,
+              "width": 278.56,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "banCard",
+      "elementType": "rect",
+      "domIndex": 24,
+      "zIndex": 24,
+      "x": 1010,
+      "y": 644,
+      "width": 814,
+      "height": 336,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": null,
+      "letterSpacing": 0,
+      "color": "rgb(0, 0, 0)",
+      "textAlign": "start",
+      "text": "",
+      "rect": {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "borderTopWidth": 1,
+        "borderRightWidth": 1,
+        "borderBottomWidth": 1,
+        "borderLeftWidth": 1,
+        "borderColor": "rgb(207, 224, 207)",
+        "borderStyle": "solid",
+        "borderRadius": 10,
+        "opacity": 1
+      }
+    },
+    {
+      "elementId": "banLabel",
+      "elementType": "text",
+      "domIndex": 25,
+      "zIndex": 25,
+      "x": 1042,
+      "y": 668,
+      "width": 400,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 19,
+      "fontWeight": 500,
+      "lineHeight": 28,
+      "letterSpacing": 3,
+      "color": "rgb(179, 38, 30)",
+      "textAlign": "start",
+      "text": "禁带",
+      "lines": [
+        {
+          "text": "禁带",
+          "x": 1042,
+          "y": 668,
+          "width": 44,
+          "height": 27
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(179, 38, 30)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "禁带",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 19,
+              "fontWeight": 500,
+              "fontStyle": "normal",
+              "color": "rgb(179, 38, 30)",
+              "letterSpacing": 3,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 668,
+              "width": 44,
+              "height": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "ban1",
+      "elementType": "text",
+      "domIndex": 26,
+      "zIndex": 26,
+      "x": 1042,
+      "y": 712,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 打火机、火柴、烟花爆竹等火种",
+      "lines": [
+        {
+          "text": "·　打火机、火柴、烟花爆竹等火种",
+          "x": 1042,
+          "y": 713,
+          "width": 296,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(179, 38, 30)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 713,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　打火机、火柴、烟花爆竹等火种",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1060.5,
+              "y": 713,
+              "width": 277.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "ban2",
+      "elementType": "text",
+      "domIndex": 27,
+      "zIndex": 27,
+      "x": 1422,
+      "y": 712,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 管制刀具、剪刀等尖锐物品",
+      "lines": [
+        {
+          "text": "·　管制刀具、剪刀等尖锐物品",
+          "x": 1422,
+          "y": 713,
+          "width": 259,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(179, 38, 30)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1422,
+              "y": 713,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　管制刀具、剪刀等尖锐物品",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1440.5,
+              "y": 713,
+              "width": 240.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "ban3",
+      "elementType": "text",
+      "domIndex": 28,
+      "zIndex": 28,
+      "x": 1042,
+      "y": 796,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 自热火锅、酒精炉等加热设备",
+      "lines": [
+        {
+          "text": "·　自热火锅、酒精炉等加热设备",
+          "x": 1042,
+          "y": 797,
+          "width": 277.5,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(179, 38, 30)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 797,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　自热火锅、酒精炉等加热设备",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1060.5,
+              "y": 797,
+              "width": 259,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "ban4",
+      "elementType": "text",
+      "domIndex": 29,
+      "zIndex": 29,
+      "x": 1422,
+      "y": 796,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 无人机（保护区未经批准禁飞）",
+      "lines": [
+        {
+          "text": "·　无人机（保护区未经批准禁飞）",
+          "x": 1422,
+          "y": 797,
+          "width": 296,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(179, 38, 30)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1422,
+              "y": 797,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　无人机（保护区未经批准禁飞）",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1440.5,
+              "y": 797,
+              "width": 277.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "ban5",
+      "elementType": "text",
+      "domIndex": 30,
+      "zIndex": 30,
+      "x": 1042,
+      "y": 880,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 大量现金与贵重首饰",
+      "lines": [
+        {
+          "text": "·　大量现金与贵重首饰",
+          "x": 1042,
+          "y": 881,
+          "width": 203.5,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(179, 38, 30)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1042,
+              "y": 881,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　大量现金与贵重首饰",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1060.5,
+              "y": 881,
+              "width": 185,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "ban6",
+      "elementType": "text",
+      "domIndex": 31,
+      "zIndex": 31,
+      "x": 1422,
+      "y": 880,
+      "width": 350,
+      "height": 72,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 0.5,
+      "color": "rgb(44, 58, 51)",
+      "textAlign": "start",
+      "text": "· 含酒精饮料与能量饮料",
+      "lines": [
+        {
+          "text": "·　含酒精饮料与能量饮料",
+          "x": 1422,
+          "y": 881,
+          "width": 222,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(44, 58, 51)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "·",
+              "tag": "b",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(179, 38, 30)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1422,
+              "y": 881,
+              "width": 18.5,
+              "height": 26
+            },
+            {
+              "text": "　含酒精饮料与能量饮料",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(44, 58, 51)",
+              "letterSpacing": 0.5,
+              "lineHeight": 28,
+              "x": 1440.5,
+              "y": 881,
+              "width": 203.5,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "footer",
+      "elementType": "text",
+      "domIndex": 32,
+      "zIndex": 32,
+      "x": 96,
+      "y": 1000,
+      "width": 1500,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 17,
+      "fontWeight": 400,
+      "lineHeight": 28,
+      "letterSpacing": 1,
+      "color": "rgb(94, 110, 101)",
+      "textAlign": "start",
+      "text": "行李以「自己背得动」为标准，总重建议不超过 6 公斤。出发前一晚按清单逐项勾选，家长签字确认。",
+      "lines": [
+        {
+          "text": "行李以「自己背得动」为标准，总重建议不超过 6 公斤。出发前一晚按清单逐项勾选，家长签字确认。",
+          "x": 96,
+          "y": 1001,
+          "width": 812.06,
+          "height": 25
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(94, 110, 101)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "行李以「自己背得动」为标准，总重建议不超过 6 公斤。出发前一晚按清单逐项勾选，家长签字确认。",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 17,
+              "fontWeight": 400,
+              "fontStyle": "normal",
+              "color": "rgb(94, 110, 101)",
+              "letterSpacing": 1,
+              "lineHeight": 28,
+              "x": 96,
+              "y": 1001,
+              "width": 812.06,
+              "height": 25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "elementId": "pageno",
+      "elementType": "text",
+      "domIndex": 33,
+      "zIndex": 33,
+      "x": 1744,
+      "y": 1000,
+      "width": 80,
+      "height": 28,
+      "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+      "fontSize": 18,
+      "fontWeight": 700,
+      "lineHeight": 28,
+      "letterSpacing": 0,
+      "color": "rgb(18, 128, 92)",
+      "textAlign": "right",
+      "text": "P.03",
+      "lines": [
+        {
+          "text": "P.03",
+          "x": 1787.48,
+          "y": 1001,
+          "width": 36.52,
+          "height": 26
+        }
+      ],
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "borderLeftWidth": 0,
+      "borderLeftColor": "rgb(18, 128, 92)",
+      "blocks": [
+        {
+          "owner": "ref: <Node>",
+          "fragments": [
+            {
+              "text": "P.03",
+              "tag": "div",
+              "fontFamily": "\"Noto Sans CJK SC\", sans-serif",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fontStyle": "normal",
+              "color": "rgb(18, 128, 92)",
+              "letterSpacing": 0,
+              "lineHeight": 28,
+              "x": 1787.48,
+              "y": 1001,
+              "width": 36.52,
+              "height": 26
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "pageId": "p3",
+  "measurement": {
+    "fontMode": "noto-cjk"
+  },
+  "hideLayoutDrift": []
+}

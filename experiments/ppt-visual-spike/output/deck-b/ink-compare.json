@@ -1,0 +1,3274 @@
+{
+  "summary": {
+    "tolPx": 5,
+    "measuredElements": 117,
+    "overTolCount": 46,
+    "maxWorstPx": 55,
+    "medianWorstPx": 4,
+    "pureCjk": {
+      "count": 30,
+      "overTol": 5,
+      "medianWorstPx": 3,
+      "maxWorstPx": 6
+    },
+    "mixedText": {
+      "count": 87,
+      "overTol": 41,
+      "medianWorstPx": 4,
+      "maxWorstPx": 55
+    }
+  },
+  "perPage": [
+    {
+      "page": 1,
+      "measured": 23,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "title",
+          "worstPx": 6,
+          "dy": 6,
+          "dx": -1
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 27,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "weatherText",
+          "worstPx": 12,
+          "dy": 4,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 27,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "安全须知",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 99,
+            "y": 164,
+            "x2": 327,
+            "y2": 221
+          },
+          "renderInk": {
+            "x": 98,
+            "y": 170,
+            "x2": 325,
+            "y2": 225
+          },
+          "dx": -1,
+          "dy": 6,
+          "dRight": -2,
+          "dBottom": 4,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "subtitle",
+          "text": "Safety｜五条原则 · 八条严禁 · 天气与着装",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 97,
+            "y": 244,
+            "x2": 596,
+            "y2": 272
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 248,
+            "x2": 623,
+            "y2": 274
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 27,
+          "dBottom": 2,
+          "worstPx": 27,
+          "over": true
+        },
+        {
+          "id": "principleLabel",
+          "text": "五条原则",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 334,
+            "x2": 212,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 336,
+            "x2": 210,
+            "y2": 354
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "principle1",
+          "text": "01 结伴而行：任何离开小组的行动必须先报告带队教师，至少两人同行。",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 128,
+            "y": 379,
+            "x2": 795,
+            "y2": 398
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 383,
+            "x2": 797,
+            "y2": 402
+          },
+          "dx": 1,
+          "dy": 4,
+          "dRight": 2,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "principle2",
+          "text": "02 边界意识：只在开放步道和指定样方内活动，不进入河道、洞穴、未开放林区。",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 128,
+            "y": 463,
+            "x2": 877,
+            "y2": 482
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 466,
+            "x2": 879,
+            "y2": 485
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 2,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "principle3",
+          "text": "03 提前报备：集合时间、地点、信号以带队教师通知为准，手机保持开机。",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 128,
+            "y": 547,
+            "x2": 816,
+            "y2": 566
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 551,
+            "x2": 817,
+            "y2": 570
+          },
+          "dx": 1,
+          "dy": 4,
+          "dRight": 1,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "principle4",
+          "text": "04 保护优先：不采摘、不捕捉、不投喂、不留下垃圾，不带走任何自然物。",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 128,
+            "y": 631,
+            "x2": 816,
+            "y2": 650
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 635,
+            "x2": 817,
+            "y2": 654
+          },
+          "dx": 1,
+          "dy": 4,
+          "dRight": 1,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "principle5",
+          "text": "05 身体第一：感到头晕、发冷、扭伤或不适，立即告诉最近的教师，不硬撑。",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 128,
+            "y": 715,
+            "x2": 836,
+            "y2": 734
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 718,
+            "x2": 838,
+            "y2": 737
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 2,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "weatherLabel",
+          "text": "天气与着装",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 830,
+            "x2": 234,
+            "y2": 848
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 832,
+            "x2": 233,
+            "y2": 850
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "weatherText",
+          "text": "4 月荔波日均气温约 18—26℃，多阵雨，山区早晚偏凉。请穿防滑徒步鞋，随身携",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 128,
+            "y": 867,
+            "x2": 928,
+            "y2": 915
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 871,
+            "x2": 940,
+            "y2": 918
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 12,
+          "dBottom": 3,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "ruleLabel",
+          "text": "八条严禁",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 334,
+            "x2": 1126,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 336,
+            "x2": 1125,
+            "y2": 354
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "rule1",
+          "text": "■ 严禁翻越护栏、下到河道或瀑布下方拍照。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 378,
+            "x2": 1439,
+            "y2": 396
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 380,
+            "x2": 1441,
+            "y2": 398
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "rule2",
+          "text": "■ 严禁在保护区内吸烟、使用明火或携带火种。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 452,
+            "x2": 1458,
+            "y2": 470
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 454,
+            "x2": 1460,
+            "y2": 472
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "rule3",
+          "text": "■ 严禁采摘植物、捕捉昆虫、捡拾钟乳石或化石。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 525,
+            "x2": 1478,
+            "y2": 544
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 528,
+            "x2": 1480,
+            "y2": 546
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "rule4",
+          "text": "■ 严禁单独离队、擅自改变路线或脱离小组活动。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 599,
+            "x2": 1478,
+            "y2": 618
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 602,
+            "x2": 1480,
+            "y2": 620
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "rule5",
+          "text": "■ 严禁在步道上追逐打闹、边走边看手机。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 673,
+            "x2": 1419,
+            "y2": 692
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 676,
+            "x2": 1421,
+            "y2": 694
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "rule6",
+          "text": "■ 严禁食用来源不明的野果、野菜和生水。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 748,
+            "x2": 1419,
+            "y2": 766
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 750,
+            "x2": 1421,
+            "y2": 768
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "rule7",
+          "text": "■ 严禁携带管制刀具、打火机等危险物品。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 822,
+            "x2": 1419,
+            "y2": 840
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 824,
+            "x2": 1421,
+            "y2": 842
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "rule8",
+          "text": "■ 严禁在村寨内未经允许拍摄人物或进入民居。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1044,
+            "y": 896,
+            "x2": 1458,
+            "y2": 914
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 898,
+            "x2": 1460,
+            "y2": 916
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "footer",
+          "text": "安全规则不是限制，是让每个人都能完整地回来。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 480,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 1010,
+            "x2": 481,
+            "y2": 1026
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "pageno",
+          "text": "P.01",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1823,
+            "y2": 1022
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1024
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "measured": 21,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "title",
+          "worstPx": 6,
+          "dy": 6,
+          "dx": -1
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 6,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "lost1",
+          "worstPx": 8,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "lost2",
+          "worstPx": 8,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "lost3",
+          "worstPx": 8,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "lost4",
+          "worstPx": 8,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "lost5",
+          "worstPx": 8,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "proc2",
+          "worstPx": 13,
+          "dy": 2,
+          "dx": 0
+        },
+        {
+          "id": "proc5",
+          "worstPx": 12,
+          "dy": 3,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 18,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "走散与应急处置",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 97,
+            "y": 164,
+            "x2": 506,
+            "y2": 221
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 170,
+            "x2": 505,
+            "y2": 226
+          },
+          "dx": -1,
+          "dy": 6,
+          "dRight": -1,
+          "dBottom": 5,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "subtitle",
+          "text": "Lost & Emergency｜先停下、再报告、不乱跑",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 98,
+            "y": 244,
+            "x2": 609,
+            "y2": 272
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 248,
+            "x2": 615,
+            "y2": 274
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 6,
+          "dBottom": 2,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "lostLabel",
+          "text": "走散五步",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 334,
+            "x2": 212,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 336,
+            "x2": 211,
+            "y2": 354
+          },
+          "dx": 1,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "lost1",
+          "text": "第 1 步 原地停留，不要继续走动，更不要独自寻找队伍。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 129,
+            "y": 378,
+            "x2": 624,
+            "y2": 397
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 382,
+            "x2": 632,
+            "y2": 400
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 8,
+          "dBottom": 3,
+          "worstPx": 8,
+          "over": true
+        },
+        {
+          "id": "lost2",
+          "text": "第 2 步 立即拨打带队教师电话，说明所在位置附近的标识牌、建筑或步道编号。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 129,
+            "y": 454,
+            "x2": 819,
+            "y2": 473
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 458,
+            "x2": 827,
+            "y2": 476
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 8,
+          "dBottom": 3,
+          "worstPx": 8,
+          "over": true
+        },
+        {
+          "id": "lost3",
+          "text": "第 3 步 若电话无信号，留在明显位置等待，每隔几分钟吹一次集合哨。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 129,
+            "y": 530,
+            "x2": 741,
+            "y2": 549
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 534,
+            "x2": 749,
+            "y2": 552
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 8,
+          "dBottom": 3,
+          "worstPx": 8,
+          "over": true
+        },
+        {
+          "id": "lost4",
+          "text": "第 4 步 向景区工作人员或穿制服的保护区人员求助，出示手册封底的联系方式。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 129,
+            "y": 606,
+            "x2": 819,
+            "y2": 625
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 610,
+            "x2": 827,
+            "y2": 628
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 8,
+          "dBottom": 3,
+          "worstPx": 8,
+          "over": true
+        },
+        {
+          "id": "lost5",
+          "text": "第 5 步 归队后第一时间向带队教师报到，说明经过，不隐瞒。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 129,
+            "y": 682,
+            "x2": 663,
+            "y2": 701
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 686,
+            "x2": 671,
+            "y2": 704
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 8,
+          "dBottom": 3,
+          "worstPx": 8,
+          "over": true
+        },
+        {
+          "id": "noteLabel",
+          "text": "填写要求",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 802,
+            "x2": 213,
+            "y2": 820
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 804,
+            "x2": 211,
+            "y2": 822
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "noteText",
+          "text": "本手册的联系电话由学校在出发前统一填写并核对；未填写的号码不得用于紧急联络。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 838,
+            "x2": 782,
+            "y2": 856
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 841,
+            "x2": 783,
+            "y2": 859
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "contactLabel",
+          "text": "应急联络表",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 333,
+            "x2": 1149,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 336,
+            "x2": 1147,
+            "y2": 354
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "procLabel",
+          "text": "处置流程",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 692,
+            "x2": 1127,
+            "y2": 710
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 694,
+            "x2": 1125,
+            "y2": 712
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "proc1",
+          "text": "1. 发现险情先保证自身安全，立即呼救并报告最近的教师。",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 736,
+            "x2": 1529,
+            "y2": 754
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 739,
+            "x2": 1532,
+            "y2": 756
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "proc2",
+          "text": "2. 教师到场后按「先救人、后处理」原则组织，必要时拨打 120 / 110。",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 784,
+            "x2": 1631,
+            "y2": 803
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 786,
+            "x2": 1644,
+            "y2": 805
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 13,
+          "dBottom": 2,
+          "worstPx": 13,
+          "over": true
+        },
+        {
+          "id": "proc3",
+          "text": "3. 同步通知学校带队负责人和家长，说明地点、伤情与已采取的措施。",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 832,
+            "x2": 1621,
+            "y2": 850
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 835,
+            "x2": 1624,
+            "y2": 852
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "proc4",
+          "text": "4. 其余学生由辅导员带至安全区域清点人数，不围观、不传播未经确认的信息。",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 880,
+            "x2": 1695,
+            "y2": 898
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 883,
+            "x2": 1698,
+            "y2": 900
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "proc5",
+          "text": "5. 事后 24 小时内完成书面记录，配合学校与景区调查。",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 928,
+            "x2": 1503,
+            "y2": 946
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 931,
+            "x2": 1515,
+            "y2": 948
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 12,
+          "dBottom": 2,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "footer",
+          "text": "号码由学校在出发前统一填写并核对；空号不得用于紧急联络。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 588,
+            "y2": 1024
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 1009,
+            "x2": 589,
+            "y2": 1027
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "pageno",
+          "text": "P.02",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1823,
+            "y2": 1022
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1024
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 3,
+      "measured": 31,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 27,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "reqLabel",
+          "worstPx": 9,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req1",
+          "worstPx": 12,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req2",
+          "worstPx": 12,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req3",
+          "worstPx": 12,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req4",
+          "worstPx": 22,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req5",
+          "worstPx": 22,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req6",
+          "worstPx": 22,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req7",
+          "worstPx": 13,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "req8",
+          "worstPx": 22,
+          "dy": 2,
+          "dx": 1
+        },
+        {
+          "id": "req10",
+          "worstPx": 13,
+          "dy": 3,
+          "dx": 1
+        },
+        {
+          "id": "opt1",
+          "worstPx": 13,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "opt3",
+          "worstPx": 12,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "opt6",
+          "worstPx": 12,
+          "dy": 2,
+          "dx": 0
+        },
+        {
+          "id": "footer",
+          "worstPx": 10,
+          "dy": 3,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 27,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "行前准备",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 96,
+            "y": 165,
+            "x2": 331,
+            "y2": 221
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 170,
+            "x2": 329,
+            "y2": 226
+          },
+          "dx": 0,
+          "dy": 5,
+          "dRight": -2,
+          "dBottom": 5,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "subtitle",
+          "text": "Packing｜必带 · 选带 · 禁带",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 98,
+            "y": 244,
+            "x2": 440,
+            "y2": 272
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 248,
+            "x2": 467,
+            "y2": 274
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 27,
+          "dBottom": 2,
+          "worstPx": 27,
+          "over": true
+        },
+        {
+          "id": "reqLabel",
+          "text": "必带清单（10 项）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 333,
+            "x2": 300,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 336,
+            "x2": 309,
+            "y2": 354
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 9,
+          "dBottom": 2,
+          "worstPx": 9,
+          "over": true
+        },
+        {
+          "id": "req1",
+          "text": "□ 防滑徒步鞋 1 双（已穿过、不磨脚）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 377,
+            "x2": 467,
+            "y2": 396
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 380,
+            "x2": 479,
+            "y2": 398
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 12,
+          "dBottom": 2,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "req2",
+          "text": "□ 轻便雨衣 1 件（不建议一次性雨伞，步道风大）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 435,
+            "x2": 564,
+            "y2": 454
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 438,
+            "x2": 576,
+            "y2": 456
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 12,
+          "dBottom": 2,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "req3",
+          "text": "□ 双肩包 1 个（能装下手册、水壶和外套）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 493,
+            "x2": 506,
+            "y2": 512
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 496,
+            "x2": 518,
+            "y2": 514
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 12,
+          "dBottom": 2,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "req4",
+          "text": "□ 水壶 1 个（500ml 以上，景区有补水点）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 551,
+            "x2": 509,
+            "y2": 570
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 554,
+            "x2": 531,
+            "y2": 572
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 22,
+          "dBottom": 2,
+          "worstPx": 22,
+          "over": true
+        },
+        {
+          "id": "req5",
+          "text": "□ 研学手册、任务卡、黑色签字笔 2 支、铅笔 1 支",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 609,
+            "x2": 577,
+            "y2": 628
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 612,
+            "x2": 599,
+            "y2": 630
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 22,
+          "dBottom": 2,
+          "worstPx": 22,
+          "over": true
+        },
+        {
+          "id": "req6",
+          "text": "□ 放大镜 1 个、卷尺 1 把（小组共用）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 667,
+            "x2": 468,
+            "y2": 686
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 670,
+            "x2": 490,
+            "y2": 688
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 22,
+          "dBottom": 2,
+          "worstPx": 22,
+          "over": true
+        },
+        {
+          "id": "req7",
+          "text": "□ 防晒帽、防晒霜（SPF30+）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 725,
+            "x2": 398,
+            "y2": 744
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 728,
+            "x2": 411,
+            "y2": 746
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 13,
+          "dBottom": 2,
+          "worstPx": 13,
+          "over": true
+        },
+        {
+          "id": "req8",
+          "text": "□ 换洗衣物 1 套、薄外套 1 件",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 784,
+            "x2": 402,
+            "y2": 802
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 786,
+            "x2": 424,
+            "y2": 804
+          },
+          "dx": 1,
+          "dy": 2,
+          "dRight": 22,
+          "dBottom": 2,
+          "worstPx": 22,
+          "over": true
+        },
+        {
+          "id": "req9",
+          "text": "□ 常用个人药品（晕车药、创可贴、过敏药，交带队教师登记）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 841,
+            "x2": 680,
+            "y2": 860
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 844,
+            "x2": 683,
+            "y2": 862
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "req10",
+          "text": "□ 学生证 / 身份证件（按学校要求）",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 899,
+            "x2": 444,
+            "y2": 920
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 902,
+            "x2": 457,
+            "y2": 922
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": 13,
+          "dBottom": 2,
+          "worstPx": 13,
+          "over": true
+        },
+        {
+          "id": "optLabel",
+          "text": "选带",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 334,
+            "x2": 1082,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 336,
+            "x2": 1081,
+            "y2": 354
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "opt1",
+          "text": "· 便携雨鞋套 1 双",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1048,
+            "y": 378,
+            "x2": 1208,
+            "y2": 396
+          },
+          "renderInk": {
+            "x": 1048,
+            "y": 381,
+            "x2": 1221,
+            "y2": 398
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 13,
+          "dBottom": 2,
+          "worstPx": 13,
+          "over": true
+        },
+        {
+          "id": "opt2",
+          "text": "· 相机或手机（仅用于记录，按学校规定管理）",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1422,
+            "y": 378,
+            "x2": 1754,
+            "y2": 424
+          },
+          "renderInk": {
+            "x": 1422,
+            "y": 380,
+            "x2": 1757,
+            "y2": 426
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "opt3",
+          "text": "· 小笔记本 1 本（补充记录）",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1048,
+            "y": 462,
+            "x2": 1289,
+            "y2": 480
+          },
+          "renderInk": {
+            "x": 1048,
+            "y": 465,
+            "x2": 1301,
+            "y2": 482
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 12,
+          "dBottom": 2,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "opt4",
+          "text": "· 驱蚊液（不含酒精喷雾）",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1428,
+            "y": 462,
+            "x2": 1650,
+            "y2": 480
+          },
+          "renderInk": {
+            "x": 1428,
+            "y": 464,
+            "x2": 1653,
+            "y2": 482
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "opt5",
+          "text": "· 少量能量零食（巧克力、坚果）",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1048,
+            "y": 546,
+            "x2": 1325,
+            "y2": 564
+          },
+          "renderInk": {
+            "x": 1048,
+            "y": 549,
+            "x2": 1328,
+            "y2": 566
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "opt6",
+          "text": "· 塑料袋 2 个（装湿衣物与垃圾）",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1428,
+            "y": 546,
+            "x2": 1706,
+            "y2": 564
+          },
+          "renderInk": {
+            "x": 1428,
+            "y": 548,
+            "x2": 1718,
+            "y2": 566
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 12,
+          "dBottom": 2,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "banLabel",
+          "text": "禁带",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 674,
+            "x2": 1082,
+            "y2": 692
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 676,
+            "x2": 1081,
+            "y2": 694
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "ban1",
+          "text": "· 打火机、火柴、烟花爆竹等火种",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1048,
+            "y": 718,
+            "x2": 1337,
+            "y2": 736
+          },
+          "renderInk": {
+            "x": 1048,
+            "y": 721,
+            "x2": 1340,
+            "y2": 738
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "ban2",
+          "text": "· 管制刀具、剪刀等尖锐物品",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1428,
+            "y": 718,
+            "x2": 1680,
+            "y2": 736
+          },
+          "renderInk": {
+            "x": 1428,
+            "y": 721,
+            "x2": 1682,
+            "y2": 738
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "ban3",
+          "text": "· 自热火锅、酒精炉等加热设备",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1048,
+            "y": 802,
+            "x2": 1319,
+            "y2": 820
+          },
+          "renderInk": {
+            "x": 1048,
+            "y": 805,
+            "x2": 1322,
+            "y2": 822
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "ban4",
+          "text": "· 无人机（保护区未经批准禁飞）",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1428,
+            "y": 802,
+            "x2": 1705,
+            "y2": 820
+          },
+          "renderInk": {
+            "x": 1428,
+            "y": 804,
+            "x2": 1709,
+            "y2": 822
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 4,
+          "dBottom": 2,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "ban5",
+          "text": "· 大量现金与贵重首饰",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1048,
+            "y": 886,
+            "x2": 1244,
+            "y2": 904
+          },
+          "renderInk": {
+            "x": 1048,
+            "y": 889,
+            "x2": 1248,
+            "y2": 906
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 4,
+          "dBottom": 2,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "ban6",
+          "text": "· 含酒精饮料与能量饮料",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1428,
+            "y": 886,
+            "x2": 1643,
+            "y2": 904
+          },
+          "renderInk": {
+            "x": 1428,
+            "y": 889,
+            "x2": 1646,
+            "y2": 906
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "footer",
+          "text": "行李以「自己背得动」为标准，总重建议不超过 6 公斤。出发前一晚按清单逐项勾选，",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 96,
+            "y": 1006,
+            "x2": 896,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 1009,
+            "x2": 906,
+            "y2": 1026
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 10,
+          "dBottom": 3,
+          "worstPx": 10,
+          "over": true
+        },
+        {
+          "id": "pageno",
+          "text": "P.03",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1823,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1025
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "measured": 24,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "title",
+          "worstPx": 55,
+          "dy": 6,
+          "dx": -1
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 39,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "segTime1",
+          "worstPx": 6,
+          "dy": 6,
+          "dx": 0
+        },
+        {
+          "id": "segTime2",
+          "worstPx": 6,
+          "dy": 6,
+          "dx": 0
+        },
+        {
+          "id": "segContent2",
+          "worstPx": 7,
+          "dy": 5,
+          "dx": 1
+        },
+        {
+          "id": "eveTitle",
+          "worstPx": 8,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "eveMeta",
+          "worstPx": 13,
+          "dy": 3,
+          "dx": -1
+        }
+      ],
+      "maxWorstPx": 55,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "第 1 天 · 初识喀斯特",
+          "mixed": true,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 98,
+            "y": 164,
+            "x2": 658,
+            "y2": 222
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 170,
+            "x2": 713,
+            "y2": 226
+          },
+          "dx": -1,
+          "dy": 6,
+          "dRight": 55,
+          "dBottom": 4,
+          "worstPx": 55,
+          "over": true
+        },
+        {
+          "id": "subtitle",
+          "text": "Daily｜4 月 10 日 · 初识喀斯特：一滴水开始工作",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 98,
+            "y": 244,
+            "x2": 655,
+            "y2": 272
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 248,
+            "x2": 694,
+            "y2": 274
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 39,
+          "dBottom": 2,
+          "worstPx": 39,
+          "over": true
+        },
+        {
+          "id": "goalLabel",
+          "text": "当日目标",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 130,
+            "y": 334,
+            "x2": 213,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 336,
+            "x2": 211,
+            "y2": 354
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "goalText",
+          "text": "能用「岩石可溶、水有酸性、裂隙引导」三句话解释响水河为什么在这里跌落成瀑布。",
+          "mixed": false,
+          "fontSize": 20,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 129,
+            "y": 374,
+            "x2": 894,
+            "y2": 393
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 379,
+            "x2": 891,
+            "y2": 398
+          },
+          "dx": 0,
+          "dy": 5,
+          "dRight": -3,
+          "dBottom": 5,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "segTime1",
+          "text": "上午",
+          "mixed": false,
+          "fontSize": 18,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 156,
+            "y": 500,
+            "x2": 194,
+            "y2": 518
+          },
+          "renderInk": {
+            "x": 156,
+            "y": 506,
+            "x2": 194,
+            "y2": 524
+          },
+          "dx": 0,
+          "dy": 6,
+          "dRight": 0,
+          "dBottom": 6,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "segTitle1",
+          "text": "开营与安全课堂",
+          "mixed": false,
+          "fontSize": 22,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 241,
+            "y": 499,
+            "x2": 399,
+            "y2": 520
+          },
+          "renderInk": {
+            "x": 240,
+            "y": 502,
+            "x2": 399,
+            "y2": 523
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 0,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "segContent1",
+          "text": "在研学中心集合分组，领取手册、任务卡、放大镜、卷尺与水质测试盒。安全员讲解保护区",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 31,
+          "designInk": {
+            "x": 128,
+            "y": 543,
+            "x2": 941,
+            "y2": 623
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 548,
+            "x2": 941,
+            "y2": 627
+          },
+          "dx": 1,
+          "dy": 5,
+          "dRight": 0,
+          "dBottom": 4,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "segMeta1",
+          "text": "地点：荔波县青少年研学实践教育中心 ｜ 负责人：带队教师、安全员",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 670,
+            "x2": 687,
+            "y2": 687
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 673,
+            "x2": 687,
+            "y2": 690
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 0,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "segTime2",
+          "text": "下午",
+          "mixed": false,
+          "fontSize": 18,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 156,
+            "y": 750,
+            "x2": 194,
+            "y2": 768
+          },
+          "renderInk": {
+            "x": 156,
+            "y": 756,
+            "x2": 194,
+            "y2": 774
+          },
+          "dx": 0,
+          "dy": 6,
+          "dRight": 0,
+          "dBottom": 6,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "segTitle2",
+          "text": "响水河地质观察",
+          "mixed": false,
+          "fontSize": 22,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 241,
+            "y": 749,
+            "x2": 400,
+            "y2": 770
+          },
+          "renderInk": {
+            "x": 240,
+            "y": 752,
+            "x2": 399,
+            "y2": 773
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": -1,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "segContent2",
+          "text": "沿景区步道依次观察 68 级跌水瀑布、拉雅瀑布与水上森林。在 3 个指定点位记录",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 31,
+          "designInk": {
+            "x": 128,
+            "y": 793,
+            "x2": 941,
+            "y2": 873
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 798,
+            "x2": 934,
+            "y2": 877
+          },
+          "dx": 1,
+          "dy": 5,
+          "dRight": -7,
+          "dBottom": 4,
+          "worstPx": 7,
+          "over": true
+        },
+        {
+          "id": "segMeta2",
+          "text": "地点：小七孔景区 ｜ 负责人：地质导师、带队教师",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 920,
+            "x2": 547,
+            "y2": 937
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 923,
+            "x2": 548,
+            "y2": 940
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "eveLabel",
+          "text": "晚间指导",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 334,
+            "x2": 1126,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 336,
+            "x2": 1125,
+            "y2": 354
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "eveTitle",
+          "text": "晚间：研学手册指导（第 1 晚）",
+          "mixed": true,
+          "fontSize": 21,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 1043,
+            "y": 375,
+            "x2": 1338,
+            "y2": 395
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 379,
+            "x2": 1346,
+            "y2": 399
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 8,
+          "dBottom": 4,
+          "worstPx": 8,
+          "over": true
+        },
+        {
+          "id": "eveContent",
+          "text": "辅导员组织小组复盘：今天看到的瀑布和课本上的「河流侵蚀」有什么不同？把观察表按点",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1042,
+            "y": 417,
+            "x2": 1781,
+            "y2": 495
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 420,
+            "x2": 1779,
+            "y2": 498
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": -2,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "eveMeta",
+          "text": "时长：40 分钟 ｜ 关联任务卡：T1",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 552,
+            "x2": 1330,
+            "y2": 569
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 555,
+            "x2": 1343,
+            "y2": 572
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 13,
+          "dBottom": 3,
+          "worstPx": 13,
+          "over": true
+        },
+        {
+          "id": "eveQLabel",
+          "text": "晚间三问",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 620,
+            "x2": 1126,
+            "y2": 638
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 622,
+            "x2": 1124,
+            "y2": 640
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "eveQ1",
+          "text": "Q1. 同一块岩石，为什么瀑布上方的表面比下方更粗糙？",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1043,
+            "y": 660,
+            "x2": 1533,
+            "y2": 680
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 664,
+            "x2": 1535,
+            "y2": 684
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 2,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "eveQ2",
+          "text": "Q2. 水上森林的树为什么能长在水里而不被冲走？",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1043,
+            "y": 756,
+            "x2": 1475,
+            "y2": 776
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 760,
+            "x2": 1477,
+            "y2": 780
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 2,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "eveQ3",
+          "text": "Q3. 如果今晚下暴雨，明天的观察计划可能需要怎样调整？",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1043,
+            "y": 852,
+            "x2": 1553,
+            "y2": 872
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 856,
+            "x2": 1555,
+            "y2": 876
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 2,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "footer",
+          "text": "本日环节与任务卡一一对应；晚间指导由辅导员组织，逐组检查记录质量。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 678,
+            "y2": 1024
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 1010,
+            "x2": 680,
+            "y2": 1027
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 2,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "pageno",
+          "text": "P.04",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1824,
+            "y2": 1022
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1024
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 5,
+      "measured": 18,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "title",
+          "worstPx": 6,
+          "dy": 6,
+          "dx": -1
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 27,
+          "dy": 4,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 27,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "附录与说明",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 100,
+            "y": 165,
+            "x2": 387,
+            "y2": 221
+          },
+          "renderInk": {
+            "x": 99,
+            "y": 171,
+            "x2": 387,
+            "y2": 226
+          },
+          "dx": -1,
+          "dy": 6,
+          "dRight": 0,
+          "dBottom": 5,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "subtitle",
+          "text": "Appendix｜注意事项 · 免责声明 · 空白记录表",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 96,
+            "y": 244,
+            "x2": 634,
+            "y2": 272
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 248,
+            "x2": 661,
+            "y2": 274
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 27,
+          "dBottom": 2,
+          "worstPx": 27,
+          "over": true
+        },
+        {
+          "id": "noteLabel",
+          "text": "注意事项",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 333,
+            "x2": 213,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 336,
+            "x2": 211,
+            "y2": 354
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "note1",
+          "text": "1. 本手册行程时间为计划安排，现场可能根据天气、客流、道路状况调整顺序或替换等",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 31,
+          "designInk": {
+            "x": 128,
+            "y": 379,
+            "x2": 926,
+            "y2": 429
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 383,
+            "x2": 928,
+            "y2": 432
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 2,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "note2",
+          "text": "2. 如遇暴雨、地质灾害预警、景区临时关闭等不可抗力，主办方将启动备用课程，已发",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 31,
+          "designInk": {
+            "x": 128,
+            "y": 480,
+            "x2": 925,
+            "y2": 529
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 483,
+            "x2": 928,
+            "y2": 532
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "note3",
+          "text": "3. 每日集合时间与地点以带队教师当晚通知为准；请保持手机畅通。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 31,
+          "designInk": {
+            "x": 128,
+            "y": 580,
+            "x2": 719,
+            "y2": 599
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 583,
+            "x2": 722,
+            "y2": 602
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "note4",
+          "text": "4. 手册中的空白页属于学生本人，可用于记录、速写和粘贴票据，请勿撕毁。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 31,
+          "designInk": {
+            "x": 128,
+            "y": 679,
+            "x2": 797,
+            "y2": 698
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 683,
+            "x2": 800,
+            "y2": 701
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 3,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "contactLabel",
+          "text": "联络方式",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 819,
+            "x2": 213,
+            "y2": 838
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 822,
+            "x2": 212,
+            "y2": 840
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "contactText",
+          "text": "研学课程咨询：荔波县青少年研学实践教育中心（电话待填）｜学校带队负责人：待填｜紧",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 856,
+            "x2": 932,
+            "y2": 901
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 859,
+            "x2": 934,
+            "y2": 904
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 2,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "discLabel",
+          "text": "免责声明",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 333,
+            "x2": 1126,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 336,
+            "x2": 1125,
+            "y2": 354
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "disc1",
+          "text": "※ 本手册为研学课程学习材料，不构成旅游合同；具体服务以学校与承办方签署的协议为",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1043,
+            "y": 379,
+            "x2": 1780,
+            "y2": 427
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 383,
+            "x2": 1784,
+            "y2": 430
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 4,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "disc2",
+          "text": "※ 行程中的地名、物种与地质现象描述基于公开资料与现场踏勘，若与现场标识不一致，",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1044,
+            "y": 471,
+            "x2": 1770,
+            "y2": 519
+          },
+          "renderInk": {
+            "x": 1043,
+            "y": 475,
+            "x2": 1773,
+            "y2": 522
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 3,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "disc3",
+          "text": "※ 未经学校与家长书面同意，学生不得将手册中的个人信息、照片用于公开发布。",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1044,
+            "y": 563,
+            "x2": 1715,
+            "y2": 581
+          },
+          "renderInk": {
+            "x": 1044,
+            "y": 567,
+            "x2": 1718,
+            "y2": 584
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 3,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "blankLabel",
+          "text": "空白观察记录表（可复印）",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 693,
+            "x2": 1290,
+            "y2": 712
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 696,
+            "x2": 1289,
+            "y2": 714
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "footer",
+          "text": "空白页属于学生本人，可用于记录、速写和粘贴票据。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 516,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 1010,
+            "x2": 517,
+            "y2": 1026
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "pageno",
+          "text": "P.05",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1823,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1025
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    }
+  ]
+}

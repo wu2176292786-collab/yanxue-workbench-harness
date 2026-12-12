@@ -228,7 +228,13 @@ const MAX_LIST = 80
 
 class Ctx {
   readonly issues: Issue[] = []
-  constructor(private readonly root: Record<string, unknown>) {}
+  // 不用参数属性：Node 直接跑 TS（node --test）时只做类型剥离，参数属性会报
+  // ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX，导致本文件和复用它的插件测试都跑不起来。
+  private readonly root: Record<string, unknown>
+
+  constructor(root: Record<string, unknown>) {
+    this.root = root
+  }
 
   at(path: string): unknown {
     let value: any = this.root

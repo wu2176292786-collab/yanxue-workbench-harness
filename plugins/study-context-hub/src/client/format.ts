@@ -94,16 +94,31 @@ export function importFieldLabel(key: string | null | undefined): string {
   return IMPORT_FIELDS.find(f => f.key === key)?.label ?? key
 }
 
-/** 必填字段有没有被映射上。 */
-export function missingRequiredMapping(mapping: Record<string, string | null>): string[] {
+/** 必填字段有没有被映射上；整批指定了类别时，「类别」不算缺。 */
+export function missingRequiredMapping(mapping: Record<string, string | null>, defaultCategory?: string | null): string[] {
   const mapped = new Set(Object.values(mapping).filter(Boolean))
-  return IMPORT_FIELDS.filter(f => f.required && !mapped.has(f.key)).map(f => f.label)
+  return IMPORT_FIELDS.filter(f => f.required && !mapped.has(f.key) && !(f.key === 'category' && defaultCategory)).map(f => f.label)
 }
 
-/** 一行导入数据可以选的处理方式：有重复只能「更新 / 跳过」，没有重复只能「新增 / 跳过」，有错误只能跳过。 */
-export function decisionOptions(row: { duplicate: unknown; issues: { level: string }[] }): ('create' | 'update' | 'skip')[] {
+export interface DecisionRow {
+  duplicate: unknown
+  issues: { level: string }[]
+  /** 这一行会新增什么（供应商 / 服务 / 报价）；库里都已有或有错误时是 null。 */
+  adds?: 'supplier' | 'service' | 'quote' | null
+}
+/**
+ * 一行导入数据可以选的处理方式：
+ * - 有错误只能跳过；
+ * - 没有重复：新增 / 跳过；
+ * - 库里已有同名但类别不同的供应商：更新会改到另一家身上，只能另建一家或跳过；
+ * - 会新增服务或报价：新增（不改动已有内容）/ 更新（补字段、追加报价版本）/ 跳过；
+ * - 库里都已有：更新 / 跳过。
+ */
+export function decisionOptions(row: DecisionRow): ('create' | 'update' | 'skip')[] {
   if (row.issues.some(i => i.level === 'error')) return ['skip']
-  return row.duplicate ? ['update', 'skip'] : ['create', 'skip']
+  if (!row.duplicate) return ['create', 'skip']
+  if ((row.duplicate as { categoryDiffers?: boolean }).categoryDiffers) return ['create', 'skip']
+  return row.adds ? ['create', 'update', 'skip'] : ['update', 'skip']
 }
 /**
  * 一行实际生效的处理方式：优先用用户选的；没选就用这一行自己的默认方式；默认方式不允许时取允许的第一项。
@@ -111,14 +126,21 @@ export function decisionOptions(row: { duplicate: unknown; issues: { level: stri
  * 重复的行没选时保持后端默认的「跳过」，不会因为「更新」排在选项第一位而变成更新。
  */
 export function effectiveDecision(
-  row: { duplicate: unknown; issues: { level: string }[]; decision?: 'create' | 'update' | 'skip' },
+  row: DecisionRow & { decision?: 'create' | 'update' | 'skip' },
   chosen?: 'create' | 'update' | 'skip' | null,
 ): 'create' | 'update' | 'skip' {
   const options = decisionOptions(row)
   const wanted = chosen ?? row.decision
   return wanted && options.includes(wanted) ? wanted : options[0]
 }
-export const DECISION: Record<string, string> = { create: '新增', update: '更新（追加新价格）', skip: '跳过' }
+export const DECISION: Record<string, string> = { create: '新增', update: '更新（补全资料、追加新价格）', skip: '跳过' }
+/** 这一行「新增」时建的是什么。 */
+export const ADDS_LABEL: Record<string, string> = { supplier: '新增供应商', service: '新增服务', quote: '新增报价' }
+/** 某一行的处理方式标签：库里已有供应商时，「新增」写清楚新增的是什么、不动已有内容。 */
+export function decisionLabel(decision: 'create' | 'update' | 'skip', row?: Pick<DecisionRow, 'duplicate' | 'adds'>): string {
+  if (decision === 'create' && row?.duplicate && row.adds) return `${ADDS_LABEL[row.adds]}（不改已有内容）`
+  return DECISION[decision] ?? decision
+}
 export const OUTCOME: Record<string, string> = { created: '已新增', updated: '已更新', skipped: '已跳过', failed: '失败' }
 export const DUPLICATE_KIND: Record<string, string> = { supplier: '供应商已存在', service: '服务已存在', quote: '报价已存在' }
 
@@ -177,7 +199,7 @@ export function columnLetter(index: number): string {
 
 /** 让 Agent 分析导入表格的请求（填进对话框，由用户发送）。 */
 export function importAnalysisPrompt(batch: { batchId: string; fileName: string }): string {
-  return `我在「企业空间 → 供应商资源库 → 导入表格」上传了「${batch.fileName}」，系统没能认出表头或必填的列。请帮我分析这份表格：表头在第几行、每一列对应哪个字段，然后用工具把建议填回导入窗口（导入批次 ${batch.batchId}）。`
+  return `我在「企业空间 → 供应商资源库 → 导入表格」上传了「${batch.fileName}」，系统没能认出表头或必填的列。请帮我分析这份表格：表头在第几行、每一列对应哪个字段，然后用工具把建议填回导入窗口（导入批次 ${batch.batchId}）。表里没有「类别」列的话，请直接建议整批归入哪个类别，不要硬凑一列当类别。`
 }
 
 /** 交给 Agent 之后要回到这次导入：记下批次编号，回到企业空间时直接打开。 */

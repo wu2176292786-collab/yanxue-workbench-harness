@@ -16,18 +16,18 @@ import { parseMultipart, type MultipartFile } from '../multipart.ts';
 import { hubLocked } from '../planning/hub.ts';
 import type { PlanningDoc } from '../planning/model.ts';
 import {
-  FIELD_KEYS, FIELD_LABEL, failuresCsv, guessMapping, mappingComplete, proposeTable, sheetPreview, sheetToRows, summarize, templateRows, validateRow,
+  FIELD_KEYS, FIELD_LABEL, aliasConflict, failuresCsv, guessMapping, mappingComplete, proposeTable, sheetPreview, sheetToRows, summarize, tableNotices, templateRows, validateRow,
   type ImportBatch, type ImportRow, type ParsedRow,
 } from './import.ts';
 import {
   AGE_GROUPS, AUDIENCES, BUILTIN_CATEGORIES, ID_RE, LIMITS, PROFILE_FIELDS, PROFILE_NOTICE, SEASONS,
-  agentSupplier, bad, beijingDay, budgetable, categoryLabel, emptyProfile, isObj, newId, newQuoteRevision, normalizeProfile,
-  normalizeService, normalizeSupplier, oneOf, optInt, optText, profileFilled, quoteView, resourceCategoryOf,
+  agentSupplier, bad, beijingDay, budgetable, categoryLabel, emptyProfile, isObj, newId, newQuoteRevision, normalizeCategory, normalizeProfile,
+  normalizeService, normalizeSupplier, normSupplierName, oneOf, optInt, optText, profileFilled, quoteView, resourceCategoryOf,
   type EnterpriseProfile, type QuoteRevision, type StoredQuote, type Supplier, type SupplierQuote, type SupplierService,
   deriveRegion } from './model.ts';
 import { DOC_TYPES, INDEXABLE, extOf, extractChunks, search, type ChunkSet, type ReferenceDocument } from './references.ts';
 import type { ContextStore, Stored } from './store.ts';
-import { readCsv, readXlsx, writeXlsx } from './xlsx.ts';
+import { readCsv, readXlsxAll, writeXlsx } from './xlsx.ts';
 
 export const HUB_NOTICE = '企业库登记的容量和报价不代表活动日期有档期，也不代表已询价/已预订。';
 
@@ -379,13 +379,16 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const limit = Math.min(Math.max(Number(q.limit) || 20, 1), 100);
     const region = (q.region ?? '').trim();
     const items = [];
+    let suppliersWithoutServices = 0;
     for (const supplier of suppliers.filter((s) => s.status === 'active')) {
       if (q.category && supplier.category !== q.category && resourceCategoryOf(supplier.category) !== q.category) continue;
+      if (!services.some((s) => s.supplierId === supplier.supplierId)) suppliersWithoutServices += 1;
       const area = `${supplier.region ?? ''} ${supplier.serviceRegions ?? ''}`.trim();
-      const regionFit = !region ? 'ok' : !area ? 'unknown' : area.includes(region) || (supplier.region !== null && region.includes(supplier.region)) ? 'ok' : 'mismatch';
+      // 没给筛选条件的维度是「未筛选」，不是「符合」——否则模型会把没核对过的事当成核对过。
+      const regionFit = !region ? 'not_checked' : !area ? 'unknown' : area.includes(region) || (supplier.region !== null && region.includes(supplier.region)) ? 'ok' : 'mismatch';
       for (const service of services.filter((s) => s.supplierId === supplier.supplierId)) {
-        const capacity = headcount === null ? 'ok' : service.capacity === null ? 'unknown' : service.capacity >= headcount ? 'ok' : 'insufficient';
-        const age = !ageGroup ? 'ok' : service.ageGroups.length === 0 ? 'unknown' : service.ageGroups.includes(ageGroup) ? 'ok' : 'mismatch';
+        const capacity = headcount === null ? 'not_checked' : service.capacity === null ? 'unknown' : service.capacity >= headcount ? 'ok' : 'insufficient';
+        const age = !ageGroup ? 'not_checked' : service.ageGroups.length === 0 ? 'unknown' : service.ageGroups.includes(ageGroup) ? 'ok' : 'mismatch';
         const reasons: string[] = [];
         if (capacity === 'unknown') reasons.push('容量未登记');
         if (capacity === 'insufficient') reasons.push(`接待上限 ${service.capacity} 人，少于 ${headcount} 人`);
@@ -400,19 +403,20 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
         });
       }
     }
-    const rank = (fit: Record<string, string>) => Object.values(fit).reduce((n, v) => n + (v === 'ok' ? 0 : v === 'unknown' ? 1 : 3), 0);
+    const rank = (fit: Record<string, string>) => Object.values(fit).reduce((n, v) => n + (v === 'ok' || v === 'not_checked' ? 0 : v === 'unknown' ? 1 : 3), 0);
     items.sort((a, b) => rank(a.fit) - rank(b.fit) || a.supplier.name.localeCompare(b.supplier.name, 'zh'));
-    return { items: items.slice(0, limit), total: items.length, notice: HUB_NOTICE };
+    return { items: items.slice(0, limit), total: items.length, suppliersWithoutServices, notice: HUB_NOTICE };
   });
 
   // ── 导入 ──────────────────────────────────────────────
-  const fileOf = (req: FastifyRequest, what: string): { file: MultipartFile; fields: Record<string, string> } => {
+  const fileOf = (req: FastifyRequest, what: string, emptyMessage?: string): { file: MultipartFile; fields: Record<string, string> } => {
     const contentType = String(req.headers['content-type'] ?? '');
     if (!contentType.startsWith('multipart/form-data')) throw new HttpError(400, 'invalid_multipart', '需要用 multipart/form-data 上传文件');
     let parsed;
     try { parsed = parseMultipart(req.body as Buffer, contentType); } catch (error) { throw new HttpError(400, 'invalid_multipart', (error as Error).message); }
     const file = parsed.files.find((f) => f.fieldName === 'file') ?? parsed.files[0];
-    if (!file || file.data.length === 0) throw new HttpError(400, 'missing_file', `需要上传${what}`);
+    if (!file) throw new HttpError(400, 'missing_file', `需要上传${what}`);
+    if (file.data.length === 0) throw new HttpError(400, 'empty_file', emptyMessage ?? `需要上传${what}`);
     return { file, fields: parsed.fields };
   };
 
@@ -420,19 +424,25 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
   const revalidate = async (scope: string, batch: ImportBatch): Promise<void> => {
     const { suppliers, services, quotes } = await allOf(scope);
     const seen = new Map<string, number>();
+    let seasonal = 0;
+    let usedDefault = 0;
+    const categoryColumn = Object.keys(batch.mapping).find((c) => batch.mapping[c] === 'category');
     for (const row of batch.rows) {
-      const { parsed, issues } = validateRow(row, batch.mapping);
+      const { parsed, issues } = validateRow(row, batch.mapping, batch.defaultCategory);
       row.parsed = parsed;
       row.issues = issues;
       row.duplicate = null;
+      row.adds = null;
       if (parsed?.supplierName && parsed.category) {
-        const supplier = suppliers.find((s) => s.name === parsed.supplierName && s.category === parsed.category);
+        const name = normSupplierName(parsed.supplierName);
+        const supplier = suppliers.find((s) => normSupplierName(s.name) === name && s.category === parsed.category);
         if (supplier) {
           row.duplicate = { kind: 'supplier', supplierId: supplier.supplierId, confirmed: false };
           const service = parsed.serviceName ? services.find((s) => s.supplierId === supplier.supplierId && s.name === parsed.serviceName) : undefined;
           if (service) {
             row.duplicate = { kind: 'service', supplierId: supplier.supplierId, serviceId: service.serviceId, confirmed: false };
-            const matched = parsed.prices.filter((p) => p.priceState !== 'missing')
+            const priced = parsed.prices.filter((p) => p.priceState !== 'missing');
+            const matched = priced
               .map((p) => quotes.find((q) => q.serviceId === service.serviceId && q.audience === p.audience && q.season === parsed.season))
               .filter((q): q is StoredQuote => Boolean(q));
             if (matched.length) {
@@ -441,6 +451,18 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
                 confirmed: matched.some((q) => q.revisions[q.revisions.length - 1]!.status === 'confirmed'),
               };
             }
+            // 这项服务库里还没有的报价：提交后是新增一条报价，不覆盖任何东西。
+            row.adds = priced.length > matched.length ? 'quote' : null;
+          } else if (parsed.serviceName) {
+            row.adds = 'service';
+          }
+        } else {
+          const sameName = suppliers.find((s) => normSupplierName(s.name) === name);
+          if (sameName) {
+            row.duplicate = { kind: 'supplier', supplierId: sameName.supplierId, confirmed: false, categoryDiffers: true };
+            row.issues.push({ level: 'warning', field: 'category', message: `库里已有同名供应商「${sameName.name}」，但类别是「${categoryLabel(sameName.category)}」，这一行是「${categoryLabel(parsed.category)}」。默认跳过；选「新增」会另建一家。` });
+          } else {
+            row.adds = 'supplier';
           }
         }
         // 同一个文件里重复的报价（同供应商、同服务、同价格对象、同季节）。
@@ -452,15 +474,22 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
             else seen.set(key, row.rowNo);
           }
         }
+        if (parsed.season !== 'any') seasonal += 1;
+        if (batch.defaultCategory && (categoryColumn === undefined || !(row.raw[categoryColumn] ?? '').trim())) usedDefault += 1;
       }
       const chosen = row.userDecision;
-      if (chosen === 'create' && row.duplicate) {
+      if (chosen === 'create' && row.duplicate && !row.adds && !row.duplicate.categoryDiffers) {
         row.issues.push({ level: 'error', field: 'supplierName', message: '库里已经有这一条了，不能重复新建；请选择「更新」或「跳过」' });
         row.decision = 'create';
-      } else if (chosen) row.decision = chosen === 'update' && !row.duplicate ? 'create' : chosen;
-      else row.decision = row.duplicate ? 'skip' : 'create'; // 有重复默认跳过，禁止默认覆盖
+      } else if (chosen) row.decision = chosen === 'update' && (!row.duplicate || row.duplicate.categoryDiffers) ? (row.duplicate ? 'skip' : 'create') : chosen;
+      // 默认：会新增服务或报价的行默认「新增」（不覆盖已有数据）；库里都有的行默认跳过，禁止默认覆盖。
+      else row.decision = row.duplicate ? (row.adds ? 'create' : 'skip') : 'create';
     }
     batch.summary = summarize(batch.rows);
+    const notices = [...(batch.tableNotes ?? [])];
+    if (usedDefault > 0 && batch.defaultCategory) notices.push(`表里没有填类别的 ${usedDefault} 行，整批按「${categoryLabel(batch.defaultCategory)}」导入。`);
+    if (seasonal > 0) notices.push(`有 ${seasonal} 行填了旺季或淡季：系统只记标签、不记日期范围，出行日期落在哪个季要人工确认。`);
+    batch.notices = notices;
   };
 
   const redactBatch = (req: FastifyRequest, batch: ImportBatch): ImportBatch => {
@@ -483,24 +512,41 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
 
   app.post('/api/context/imports', { bodyLimit: 6 * 1024 * 1024 }, async (req, reply) => {
     const scope = ctx.scopeOf(req);
-    const { file } = fileOf(req, '供应商表格（.xlsx 或 .csv）');
+    const { file, fields } = fileOf(req, '供应商表格（.xlsx 或 .csv）', '这个文件是空的（0 字节），请确认已经保存后再上传。');
     if (file.data.length > 5 * 1024 * 1024) throw new HttpError(400, 'file_too_large', '导入文件不能超过 5MB');
     const fileName = fileNameOf(file);
+    if (/^(~\$|\.~)/.test(fileName)) throw new HttpError(400, 'lock_file', '这是表格软件打开文件时留下的临时锁文件（文件名以 ~ 开头），里面没有数据。请到原文件夹里选真正的 .xlsx 文件。');
     const ext = extOf(fileName);
     if (ext === 'xls') throw new HttpError(400, 'unsupported_format', '暂不支持旧版 .xls 文件，请在 Excel 里另存为 .xlsx 再上传');
     if (ext !== 'xlsx' && ext !== 'csv') throw new HttpError(400, 'unsupported_format', '只支持 .xlsx 或 .csv 文件');
-    const sheet = ext === 'xlsx' ? readXlsx(file.data) : readCsv(file.data);
+    const sheets = ext === 'xlsx' ? readXlsxAll(file.data) : [readCsv(file.data)];
+    // 多工作表：fields.sheet 指定表名、fields.sheetIndex 指定第几张（从 1 开始）；都不给就取第一张有内容的表。
+    const wanted = (fields.sheet ?? '').trim();
+    const wantedIndex = fields.sheetIndex ? Number(fields.sheetIndex) : NaN;
+    let sheet = Number.isInteger(wantedIndex) && wantedIndex >= 1 ? sheets[wantedIndex - 1] : wanted ? sheets.find((s) => s.sheetName === wanted) : undefined;
+    if (!sheet) {
+      if (wanted || Number.isInteger(wantedIndex)) throw new HttpError(400, 'sheet_not_found', `这个文件里没有「${wanted || `第 ${wantedIndex} 张`}」工作表`);
+      sheet = sheets.find((s) => s.rows.some((r) => r.cells.some((c) => c.trim() !== ''))) ?? sheets[0]!;
+    }
     const table = sheetToRows(sheet);
     if ('error' in table) throw new HttpError(400, 'invalid_import_file', table.error);
     const mapping = guessMapping(table.columns);
     // 第一行就认得出「供应商名称」时照常出预览；认不出时不拒绝：保留原表，等 Agent 或用户指定表头行（见 /sheet 和 /proposal）。
-    // 必填列没对应全（通常是缺「类别」）时也留着原表，这样还能让 Agent 帮忙看。
+    // 必填列没对应全（通常是缺「类别」）时也留着原表，这样还能让 Agent 帮忙看，或者让用户整批指定一个类别。
     const headerOk = Object.values(mapping).includes('supplierName');
     const batch: ImportBatch = {
       batchId: newId('ib'), fileName, fileSize: file.data.length, sheetName: sheet.sheetName, status: 'previewed', operator: 'user',
       createdAt: now(), committedAt: null, columns: headerOk ? table.columns : [], mapping: headerOk ? mapping : {}, rows: headerOk ? table.rows : [], summary: summarize([]),
+      sheets: sheets.map((s) => ({ name: s.sheetName, rows: s.rows.filter((r) => r.cells.some((c) => c.trim() !== '')).length })),
+      tableNotes: tableNotices(table, sheet),
+      twoLevel: table.twoLevel,
+      ...(sheet.delimiter ? { csv: { delimiter: sheet.delimiter, encoding: sheet.encoding ?? 'utf-8' } } : {}),
     };
-    if (!mappingComplete(mapping)) batch.sheet = { rows: sheet.rows };
+    const withData = batch.sheets!.filter((s) => s.rows > 0);
+    if (withData.length > 1) batch.tableNotes!.unshift(`这个文件有 ${withData.length} 张工作表都有数据，当前读取的是「${sheet.sheetName ?? '第一张'}」；其它工作表没有导入，可以在上方切换。`);
+    batch.notices = [...batch.tableNotes!];
+    // 疑似两级表头时也留着原表：用户（或 Agent）可以把表头行改成下面那一行。
+    if (!mappingComplete(mapping) || table.twoLevel) batch.sheet = { rows: sheet.rows };
     if (headerOk) await revalidate(scope, batch);
     saved(await store().put(scope, 'import', batch.batchId, batch, 0), '导入批次');
     void reply.status(201);
@@ -543,17 +589,29 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
         mapping[letter] = key as string | null;
       }
     }
-    const table = proposeTable({ sheetName: batch.sheetName, rows: batch.sheet.rows }, headerRow, mapping);
+    // 两级表头改用第二行时，第一行里空着的列名沿用分组行的。
+    const parentRow = batch.twoLevel && headerRow === batch.twoLevel.subRow ? batch.twoLevel.headerRow : undefined;
+    const table = proposeTable({ sheetName: batch.sheetName, rows: batch.sheet.rows }, headerRow, mapping, parentRow);
     if ('error' in table) return bad(table.error);
+    // Agent 的建议不替用户硬凑：列名本身就是某个字段的列，不能对应到别的字段（比如把「用途/别称」当成服务名称）。
+    if (actorOf(req) === 'agent') {
+      const conflict = aliasConflict(table.columns, table.mapping);
+      if (conflict) return bad(conflict);
+    }
+    if ('defaultCategory' in body) {
+      batch.defaultCategory = body.defaultCategory === null || body.defaultCategory === '' ? null : normalizeCategory(body.defaultCategory);
+    }
     batch.columns = table.columns;
     batch.rows = table.rows;
     batch.mapping = table.mapping;
+    batch.tableNotes = tableNotices(table, { sheetName: batch.sheetName, rows: batch.sheet.rows, ...(batch.csv ?? {}) });
+    batch.twoLevel = table.twoLevel;
     await revalidate(scope, batch);
     const notes = Array.isArray(body.notes)
       ? body.notes.filter((n): n is string => typeof n === 'string' && n.trim() !== '').map((n) => n.trim().slice(0, 200)).slice(0, 8)
       : [];
     batch.proposal = { headerRow: table.headerRow, notes, proposedAt: now(), by: actorOf(req) };
-    if (mappingComplete(batch.mapping)) delete batch.sheet;
+    if (mappingComplete(batch.mapping, batch.defaultCategory)) delete batch.sheet;
     saved(await store().put(scope, 'import', batch.batchId, batch, row.rev), '导入批次');
     return publicBatch(batch);
   });
@@ -562,7 +620,15 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const scope = ctx.scopeOf(req);
     const limit = Math.min(Math.max(Number(queryOf(req).limit) || 20, 1), 100);
     const list = (await store().list<ImportBatch>(scope, 'import')).map((b) => b.record).sort((a, b) => b.createdAt - a.createdAt);
-    return { items: list.slice(0, limit).map(({ rows: _rows, sheet: _sheet, ...rest }) => rest), total: list.length };
+    return { items: list.slice(0, limit).map(({ rows: _rows, sheet, ...rest }) => ({ ...rest, sheetPending: sheet !== undefined })), total: list.length };
+  });
+
+  /** 删除一条导入记录（只是记录，不动已经导入的供应商）。 */
+  app.delete('/api/context/imports/:batchId', async (req) => {
+    const scope = ctx.scopeOf(req);
+    const row = await getBatch(scope, paramOf(req, 'batchId'));
+    await store().delete(scope, 'import', row.record.batchId);
+    return { ok: true };
   });
 
   const getBatch = async (scope: string, id: string) => {
@@ -592,6 +658,26 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
       const used = Object.values(batch.mapping).filter(Boolean);
       if (new Set(used).size !== used.length) return bad('同一个字段不能对应两列');
     }
+    if ('defaultCategory' in body) {
+      batch.defaultCategory = body.defaultCategory === null || body.defaultCategory === '' ? null : normalizeCategory(body.defaultCategory);
+    }
+    if (body.rowEdits !== undefined) {
+      if (!isObj(body.rowEdits)) return bad('rowEdits 需要是「行号 → { 列名: 新值 }」的对象');
+      for (const [rowNo, edits] of Object.entries(body.rowEdits)) {
+        const target = batch.rows.find((r) => r.rowNo === Number(rowNo));
+        if (!target) return bad(`没有第 ${rowNo} 行`);
+        if (!isObj(edits)) return bad(`第 ${rowNo} 行的修改格式不正确`);
+        for (const [column, value] of Object.entries(edits)) {
+          if (!batch.columns.includes(column)) return bad(`表格里没有「${column}」这一列`);
+          if (typeof value !== 'string') return bad(`「${column}」的新值需要是文字`);
+          target.raw[column] = value.trim().slice(0, 2000);
+          // 用户手填的值不再受原表里「按数字录入 / 公式 / 错误值」的影响。
+          target.numericColumns = target.numericColumns.filter((c) => c !== column);
+          target.errorColumns = target.errorColumns.filter((c) => c !== column);
+          target.formulaColumns = target.formulaColumns.filter((c) => c !== column);
+        }
+      }
+    }
     if (body.rowDecisions !== undefined) {
       if (!isObj(body.rowDecisions)) return bad('rowDecisions 需要是「行号 → create/update/skip」的对象');
       for (const [rowNo, decision] of Object.entries(body.rowDecisions)) {
@@ -601,9 +687,32 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
       }
     }
     await revalidate(scope, batch);
-    if (mappingComplete(batch.mapping)) delete batch.sheet;
+    if (mappingComplete(batch.mapping, batch.defaultCategory)) delete batch.sheet;
     saved(await store().put(scope, 'import', batch.batchId, batch, row.rev), '导入批次');
     return publicBatch(batch);
+  });
+
+  /** 把这批导入的报价标成「已确认」（只能用户本人做；导入之后又改过价的报价不动）。 */
+  app.post('/api/context/imports/:batchId/confirm-quotes', async (req) => {
+    const scope = ctx.scopeOf(req);
+    const batch = (await getBatch(scope, paramOf(req, 'batchId'))).record;
+    if (batch.status !== 'committed') throw new HttpError(409, 'import_not_committed', '这次导入还没有完成，不能确认报价');
+    let confirmed = 0;
+    let already = 0;
+    let moved = 0;
+    for (const row of batch.rows) {
+      for (const quoteId of row.result?.quoteIds ?? []) {
+        const stored = await store().get<StoredQuote>(scope, 'quote', quoteId);
+        if (!stored) { moved += 1; continue; }
+        const current = stored.record.revisions[stored.record.revisions.length - 1]!;
+        if (current.status === 'confirmed') { already += 1; continue; }
+        if (current.batchId !== batch.batchId) { moved += 1; continue; }
+        const quote: StoredQuote = { ...stored.record, revisions: [...stored.record.revisions.slice(0, -1), { ...current, status: 'confirmed' }] };
+        saved(await store().put(scope, 'quote', quoteId, quote, stored.rev), '报价');
+        confirmed += 1;
+      }
+    }
+    return { confirmed, already, moved };
   });
 
   const committing = new Set<string>();
@@ -652,12 +761,14 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     const at = now();
     const notes: string[] = [];
     let touchedExisting = false;
+    let createdAnything = false;
+    let supplierChanged = false;
     const quoteIds: string[] = [];
 
     // 供应商
     const { suppliers, services, quotes } = await allOf(scope);
     let supplierRow: Stored<Supplier> | null = null;
-    const existing = suppliers.find((s) => s.name === p.supplierName && s.category === p.category);
+    const existing = suppliers.find((s) => normSupplierName(s.name) === normSupplierName(p.supplierName) && s.category === p.category);
     if (existing) supplierRow = await store().get<Supplier>(scope, 'supplier', existing.supplierId);
     const incoming: Record<string, unknown> = {
       name: p.supplierName, category: p.category, region: p.region, status: p.status, serviceRegions: p.serviceRegions, purpose: p.servicePurpose,
@@ -671,6 +782,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
       const fields = normalizeSupplier(incoming, null);
       supplier = { supplierId: newId('sp'), ...fields, revision: 1, createdAt: at, updatedAt: at, source: { kind: 'import', batchId: batch.batchId } };
       saved(await store().put(scope, 'supplier', supplier.supplierId, supplier, 0), '供应商');
+      createdAnything = true;
     } else {
       supplier = supplierRow.record;
       const createdHere = supplier.source.kind === 'import' && supplier.source.batchId === batch.batchId;
@@ -703,11 +815,16 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
           merged.updatedAt = at;
           saved(await store().put(scope, 'supplier', merged.supplierId, merged, supplierRow.rev), '供应商');
           supplier = merged;
+          supplierChanged = true;
           if (!createdHere) touchedExisting = true;
         }
       }
     }
-    if (!p.serviceName) return { outcome: touchedExisting ? 'updated' : existing && !update ? 'skipped' : 'created', supplierId: supplier.supplierId };
+    // 结果如实计数：真的建了东西才算「新增」；只补了字段算「更新」；什么都没变算「跳过」。
+    if (!p.serviceName) {
+      const outcome = createdAnything ? 'created' : touchedExisting || supplierChanged ? 'updated' : 'skipped';
+      return { outcome, ...(outcome === 'skipped' ? { message: '和库里一样，没有变化' } : {}), supplierId: supplier.supplierId };
+    }
 
     // 服务
     let service: SupplierService | undefined = services.find((s) => s.supplierId === supplier.supplierId && s.name === p.serviceName);
@@ -716,6 +833,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
       const fields = normalizeService({ name: p.serviceName, billingUnit: p.billingUnit ?? 'per_item', capacity: p.capacity, capacityNote: p.capacityNote, durationMinutes: p.durationMinutes, ageGroups: p.ageGroups }, null);
       service = { serviceId: newId('sv'), supplierId: supplier.supplierId, ...fields, revision: 1, createdAt: at, updatedAt: at };
       saved(await store().put(scope, 'service', service.serviceId, service, 0), '服务');
+      createdAnything = true;
     } else if (update) {
       const merged: SupplierService = {
         ...service,
@@ -743,6 +861,7 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
         const quote: StoredQuote = { quoteId: newId('qt'), serviceId: service.serviceId, supplierId: supplier.supplierId, audience: price.audience, season: p.season, revisions: [{ revision: 1, ...base }] };
         saved(await store().put(scope, 'quote', quote.quoteId, quote, 0), '报价');
         quoteIds.push(quote.quoteId);
+        createdAnything = true;
         continue;
       }
       if (!update) continue;
@@ -756,7 +875,8 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
       touchedExisting = true;
       if (current.status === 'confirmed') notes.push(`${price.column}：原确认价保留为历史版本，新价格待确认`);
     }
-    const outcome = touchedExisting ? 'updated' : row.duplicate && !update ? 'skipped' : 'created';
+    const outcome = createdAnything ? 'created' : touchedExisting || supplierChanged ? 'updated' : 'skipped';
+    if (outcome === 'skipped') notes.unshift('和库里一样，没有变化');
     return { outcome, ...(notes.length ? { message: notes.join('；') } : {}), supplierId: supplier.supplierId, serviceId: service.serviceId, quoteIds };
   };
 

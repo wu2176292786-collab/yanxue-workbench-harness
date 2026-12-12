@@ -1,0 +1,131 @@
+{
+  "out": "deck.pptx",
+  "fontFace": "Noto Sans CJK SC",
+  "pxPerInch": 144,
+  "wrapRiskTotal": 12,
+  "pages": [
+    {
+      "page": 1,
+      "elements": 8,
+      "text": 6,
+      "rect": 1,
+      "table": 1,
+      "wrapRisk": []
+    },
+    {
+      "page": 2,
+      "elements": 46,
+      "text": 36,
+      "rect": 10,
+      "table": 0,
+      "wrapRisk": []
+    },
+    {
+      "page": 3,
+      "elements": 24,
+      "text": 16,
+      "rect": 8,
+      "table": 0,
+      "wrapRisk": [
+        {
+          "id": "bgBody",
+          "widestLinePx": 795.5,
+          "innerWidthPx": 810,
+          "ratio": 0.982
+        },
+        {
+          "id": "policyBody",
+          "widestLinePx": 799.5,
+          "innerWidthPx": 810,
+          "ratio": 0.987
+        },
+        {
+          "id": "objList1",
+          "widestLinePx": 743.09,
+          "innerWidthPx": 750,
+          "ratio": 0.991
+        },
+        {
+          "id": "objList2",
+          "widestLinePx": 706.09,
+          "innerWidthPx": 750,
+          "ratio": 0.941
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "elements": 15,
+      "text": 12,
+      "rect": 0,
+      "table": 3,
+      "wrapRisk": []
+    },
+    {
+      "page": 5,
+      "elements": 32,
+      "text": 22,
+      "rect": 9,
+      "table": 1,
+      "wrapRisk": [
+        {
+          "id": "questionText",
+          "widestLinePx": 810,
+          "innerWidthPx": 812,
+          "ratio": 0.998
+        },
+        {
+          "id": "stepText1",
+          "widestLinePx": 718.56,
+          "innerWidthPx": 730,
+          "ratio": 0.984
+        },
+        {
+          "id": "stepText2",
+          "widestLinePx": 715.48,
+          "innerWidthPx": 730,
+          "ratio": 0.98
+        },
+        {
+          "id": "stepText3",
+          "widestLinePx": 710.31,
+          "innerWidthPx": 730,
+          "ratio": 0.973
+        },
+        {
+          "id": "safetyText",
+          "widestLinePx": 702,
+          "innerWidthPx": 750,
+          "ratio": 0.936
+        }
+      ]
+    },
+    {
+      "page": 6,
+      "elements": 21,
+      "text": 16,
+      "rect": 4,
+      "table": 1,
+      "wrapRisk": [
+        {
+          "id": "summaryText",
+          "widestLinePx": 835.09,
+          "innerWidthPx": 836,
+          "ratio": 0.999
+        },
+        {
+          "id": "reflQ1",
+          "widestLinePx": 681.78,
+          "innerWidthPx": 690,
+          "ratio": 0.988
+        },
+        {
+          "id": "reflQ3",
+          "widestLinePx": 681.78,
+          "innerWidthPx": 690,
+          "ratio": 0.988
+        }
+      ]
+    }
+  ]
+}

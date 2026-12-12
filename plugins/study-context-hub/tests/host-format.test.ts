@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  DISCLAIMER, MARGIN_NOTE, dependenciesText, matchText, profileText, quoteLine, quotesText, redactDeep, referenceText, searchText,
+  DISCLAIMER, MARGIN_NOTE, dependenciesText, importSheetText, matchText, profileText, proposalText, quoteLine, quotesText, redactDeep, referenceText, searchText,
   supplierDetailText, supplierListText,
 } from '../src/host/format.ts'
 import { PRICE_STATE, priceText, signedYuan, yuan2 } from '../src/shared/labels.ts'
@@ -124,4 +124,32 @@ test('依赖检查：新版本、过期、已确认不自动改价', () => {
   assert.match(text, /已确认，不会自动改价/)
   assert.match(text, /报价已过期/)
   assert.match(text, /有 2 项需要用户关注/)
+})
+
+
+test('用途/别称写进详情；淡旺季报价标注起止日期未登记；不分季的报价不标', () => {
+  const detail = supplierDetailText({ supplier: { ...supplier, purpose: '北京地接' }, services: [service] })
+  assert.match(detail, /- 用途\/别称：北京地接/)
+  assert.ok(!supplierDetailText({ supplier, services: [service] }).includes('用途/别称'), '没登记就不写')
+  assert.match(quoteLine(quote()), /季节起止日期未登记/)
+  assert.ok(!quoteLine(quote({ season: 'any' })).includes('季节起止日期未登记'))
+})
+
+test('匹配：没给条件的维度是「未筛选」；没有服务的供应商单独说明', () => {
+  const item = { supplier, service, quotes: [], fit: { capacity: 'not_checked', region: 'not_checked', ageGroup: 'not_checked' } }
+  const text = matchText({ items: [item], suppliersWithoutServices: 3 }, {})
+  assert.match(text, /容量未筛选、地区未筛选、学段未筛选/)
+  assert.ok(!text.includes('容量满足'))
+  assert.match(text, /另有 3 家供应商没有登记服务/)
+  assert.ok(!matchText({ items: [item] }, {}).includes('没有登记服务'), '没有就不提')
+  assert.match(matchText({ items: [], suppliersWithoutServices: 2 }, {}), /另有 2 家/)
+})
+
+test('导入建议：整批类别写进结果；给了整批类别就不再说缺类别；预览里提醒别硬凑类别', () => {
+  const res = { summary: { total: 24, valid: 24, errors: 0, warnings: 0, duplicates: 0 }, mapping: { 单位名称: 'supplierName', 用途: 'servicePurpose' }, defaultCategory: 'ground', proposal: { headerRow: 3 } }
+  const text = proposalText(res)
+  assert.match(text, /整批类别：地接旅行社/)
+  assert.ok(!text.includes('还缺必填'))
+  assert.match(proposalText({ ...res, defaultCategory: null }), /还缺必填的「类别」/)
+  assert.match(importSheetText({ fileName: 'a.xlsx', rows: [], stats: [] }), /defaultCategory/)
 })

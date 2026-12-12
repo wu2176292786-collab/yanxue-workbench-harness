@@ -88,7 +88,7 @@ export function HubPicker({ ctx, initialCategory, onClose, onAdded }: {
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
     return { students: num(ctx.snap.requirements.students?.value), teachers: num(ctx.snap.requirements.teachers?.value), tripDays: num(ctx.snap.tripDays) }
   }, [ctx.snap])
-  const suggestion = picked ? suggestQuantity(picked.service.billingUnit, picked.quote?.audience ?? null, facts) : null
+  const suggestion = picked ? suggestQuantity(picked.service.billingUnit, picked.quote?.audience ?? null, facts, picked.service.capacity) : null
 
   const pick = (service: SupplierService, quote: SupplierQuote | null) => {
     setPicked({ service, quote }); setQuantity(''); setFormError(''); idem.current = newKey()

@@ -1,0 +1,3053 @@
+{
+  "summary": {
+    "tolPx": 5,
+    "measuredElements": 108,
+    "overTolCount": 45,
+    "maxWorstPx": 79,
+    "medianWorstPx": 5,
+    "pureCjk": {
+      "count": 35,
+      "overTol": 3,
+      "medianWorstPx": 2,
+      "maxWorstPx": 10
+    },
+    "mixedText": {
+      "count": 73,
+      "overTol": 42,
+      "medianWorstPx": 8,
+      "maxWorstPx": 79
+    }
+  },
+  "perPage": [
+    {
+      "page": 1,
+      "measured": 6,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "coverEyebrow",
+          "worstPx": 21,
+          "dy": 3,
+          "dx": -1
+        },
+        {
+          "id": "coverTitle",
+          "worstPx": 79,
+          "dy": 0,
+          "dx": 0
+        },
+        {
+          "id": "coverSlogan",
+          "worstPx": 6,
+          "dy": 6,
+          "dx": -1
+        },
+        {
+          "id": "coverCaption",
+          "worstPx": 15,
+          "dy": 3,
+          "dx": -15
+        }
+      ],
+      "maxWorstPx": 79,
+      "rows": [
+        {
+          "id": "coverEyebrow",
+          "text": "研学实践 · 学习手册 · 2026 春季版",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 97,
+            "y": 126,
+            "x2": 614,
+            "y2": 149
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 129,
+            "x2": 635,
+            "y2": 151
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 21,
+          "dBottom": 2,
+          "worstPx": 21,
+          "over": true
+        },
+        {
+          "id": "coverTitle",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 84,
+          "lineHeight": 104,
+          "designInk": {
+            "x": 98,
+            "y": 211,
+            "x2": 1122,
+            "y2": 294
+          },
+          "renderInk": {
+            "x": 98,
+            "y": 211,
+            "x2": 1201,
+            "y2": 292
+          },
+          "dx": 0,
+          "dy": 0,
+          "dRight": 79,
+          "dBottom": -2,
+          "worstPx": 79,
+          "over": true
+        },
+        {
+          "id": "coverSubtitle",
+          "text": "从一滴水的溶蚀，到一座山的生计",
+          "mixed": false,
+          "fontSize": 34,
+          "lineHeight": 52,
+          "designInk": {
+            "x": 97,
+            "y": 355,
+            "x2": 633,
+            "y2": 388
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 360,
+            "x2": 633,
+            "y2": 393
+          },
+          "dx": -1,
+          "dy": 5,
+          "dRight": 0,
+          "dBottom": 5,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "coverSlogan",
+          "text": "「把课堂搬进山水，让问题长在路上」",
+          "mixed": false,
+          "fontSize": 26,
+          "lineHeight": 44,
+          "designInk": {
+            "x": 113,
+            "y": 430,
+            "x2": 921,
+            "y2": 463
+          },
+          "renderInk": {
+            "x": 112,
+            "y": 436,
+            "x2": 916,
+            "y2": 463
+          },
+          "dx": -1,
+          "dy": 6,
+          "dRight": -5,
+          "dBottom": 0,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "coverOrg",
+          "text": "荔波县青少年研学实践教育中心",
+          "mixed": false,
+          "fontSize": 23,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 97,
+            "y": 930,
+            "x2": 1136,
+            "y2": 964
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 930,
+            "x2": 1136,
+            "y2": 964
+          },
+          "dx": -1,
+          "dy": 0,
+          "dRight": 0,
+          "dBottom": 0,
+          "worstPx": 1,
+          "over": false
+        },
+        {
+          "id": "coverCaption",
+          "text": "贵州荔波 · 小七孔 / 茂兰喀斯特森林",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1471,
+            "y": 1006,
+            "x2": 1821,
+            "y2": 1026
+          },
+          "renderInk": {
+            "x": 1456,
+            "y": 1009,
+            "x2": 1822,
+            "y2": 1027
+          },
+          "dx": -15,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 1,
+          "worstPx": 15,
+          "over": true
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "measured": 36,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 15,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "tocDesc01",
+          "worstPx": 17,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "tocDesc02",
+          "worstPx": 17,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "tocDesc03",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "tocDesc04",
+          "worstPx": 17,
+          "dy": 3,
+          "dx": -1
+        },
+        {
+          "id": "tocDesc06",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "tocDesc07",
+          "worstPx": 17,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "tocDesc08",
+          "worstPx": 8,
+          "dy": 3,
+          "dx": -1
+        },
+        {
+          "id": "tocDesc09",
+          "worstPx": 27,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "tocDesc10",
+          "worstPx": 17,
+          "dy": 3,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 27,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "手册目录",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 98,
+            "y": 165,
+            "x2": 329,
+            "y2": 221
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 170,
+            "x2": 327,
+            "y2": 226
+          },
+          "dx": -1,
+          "dy": 5,
+          "dRight": -2,
+          "dBottom": 5,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "subtitle",
+          "text": "Contents｜十章骨架 · 每章都要能回答「今天学什么、怎么做、做到什么程度",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 97,
+            "y": 244,
+            "x2": 1027,
+            "y2": 269
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 248,
+            "x2": 1042,
+            "y2": 272
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 15,
+          "dBottom": 3,
+          "worstPx": 15,
+          "over": true
+        },
+        {
+          "id": "tocNo01",
+          "text": "01",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 125,
+            "y": 346,
+            "x2": 177,
+            "y2": 383
+          },
+          "renderInk": {
+            "x": 125,
+            "y": 345,
+            "x2": 175,
+            "y2": 381
+          },
+          "dx": 0,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName01",
+          "text": "活动简介",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 223,
+            "y": 334,
+            "x2": 345,
+            "y2": 363
+          },
+          "renderInk": {
+            "x": 223,
+            "y": 335,
+            "x2": 343,
+            "y2": 364
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": -2,
+          "dBottom": 1,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc01",
+          "text": "背景意义 · 三维课程目标 · 政策依据",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 223,
+            "y": 378,
+            "x2": 562,
+            "y2": 397
+          },
+          "renderInk": {
+            "x": 223,
+            "y": 382,
+            "x2": 579,
+            "y2": 400
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 17,
+          "dBottom": 3,
+          "worstPx": 17,
+          "over": true
+        },
+        {
+          "id": "tocNo02",
+          "text": "02",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 1005,
+            "y": 346,
+            "x2": 1058,
+            "y2": 383
+          },
+          "renderInk": {
+            "x": 1004,
+            "y": 345,
+            "x2": 1056,
+            "y2": 381
+          },
+          "dx": -1,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName02",
+          "text": "研学目的地",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 1102,
+            "y": 334,
+            "x2": 1256,
+            "y2": 363
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 335,
+            "x2": 1254,
+            "y2": 364
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": -2,
+          "dBottom": 1,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc02",
+          "text": "小七孔 · 茂兰 · 尧古村寨",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1102,
+            "y": 379,
+            "x2": 1341,
+            "y2": 397
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 382,
+            "x2": 1358,
+            "y2": 400
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 17,
+          "dBottom": 3,
+          "worstPx": 17,
+          "over": true
+        },
+        {
+          "id": "tocNo03",
+          "text": "03",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 125,
+            "y": 480,
+            "x2": 177,
+            "y2": 517
+          },
+          "renderInk": {
+            "x": 125,
+            "y": 479,
+            "x2": 176,
+            "y2": 515
+          },
+          "dx": 0,
+          "dy": -1,
+          "dRight": -1,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName03",
+          "text": "日程总表",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 226,
+            "y": 468,
+            "x2": 345,
+            "y2": 497
+          },
+          "renderInk": {
+            "x": 226,
+            "y": 470,
+            "x2": 343,
+            "y2": 499
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc03",
+          "text": "三天 · 半天颗粒度 · 负责人",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 223,
+            "y": 513,
+            "x2": 481,
+            "y2": 531
+          },
+          "renderInk": {
+            "x": 223,
+            "y": 516,
+            "x2": 499,
+            "y2": 534
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 18,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "tocNo04",
+          "text": "04",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 1005,
+            "y": 480,
+            "x2": 1059,
+            "y2": 517
+          },
+          "renderInk": {
+            "x": 1004,
+            "y": 479,
+            "x2": 1057,
+            "y2": 515
+          },
+          "dx": -1,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName04",
+          "text": "每日课程详解",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 1103,
+            "y": 468,
+            "x2": 1286,
+            "y2": 497
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 470,
+            "x2": 1285,
+            "y2": 499
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc04",
+          "text": "每日主题 · 环节 · 晚间指导",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1103,
+            "y": 513,
+            "x2": 1361,
+            "y2": 531
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 516,
+            "x2": 1378,
+            "y2": 534
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 17,
+          "dBottom": 3,
+          "worstPx": 17,
+          "over": true
+        },
+        {
+          "id": "tocNo05",
+          "text": "05",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 125,
+            "y": 614,
+            "x2": 177,
+            "y2": 651
+          },
+          "renderInk": {
+            "x": 125,
+            "y": 613,
+            "x2": 176,
+            "y2": 649
+          },
+          "dx": 0,
+          "dy": -1,
+          "dRight": -1,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName05",
+          "text": "研学任务卡",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 222,
+            "y": 602,
+            "x2": 375,
+            "y2": 631
+          },
+          "renderInk": {
+            "x": 222,
+            "y": 604,
+            "x2": 374,
+            "y2": 633
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc05",
+          "text": "T1—T4 探究问题与评价量表",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 222,
+            "y": 647,
+            "x2": 474,
+            "y2": 665
+          },
+          "renderInk": {
+            "x": 222,
+            "y": 650,
+            "x2": 474,
+            "y2": 668
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 0,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "tocNo06",
+          "text": "06",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 1005,
+            "y": 614,
+            "x2": 1058,
+            "y2": 651
+          },
+          "renderInk": {
+            "x": 1004,
+            "y": 613,
+            "x2": 1056,
+            "y2": 649
+          },
+          "dx": -1,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName06",
+          "text": "安全须知",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 1103,
+            "y": 602,
+            "x2": 1223,
+            "y2": 631
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 604,
+            "x2": 1221,
+            "y2": 633
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc06",
+          "text": "规则 · 应急 · 联络",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1102,
+            "y": 647,
+            "x2": 1281,
+            "y2": 665
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 650,
+            "x2": 1299,
+            "y2": 668
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 18,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "tocNo07",
+          "text": "07",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 125,
+            "y": 748,
+            "x2": 178,
+            "y2": 785
+          },
+          "renderInk": {
+            "x": 125,
+            "y": 747,
+            "x2": 176,
+            "y2": 783
+          },
+          "dx": 0,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName07",
+          "text": "行前准备",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 222,
+            "y": 736,
+            "x2": 345,
+            "y2": 765
+          },
+          "renderInk": {
+            "x": 222,
+            "y": 737,
+            "x2": 343,
+            "y2": 766
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": -2,
+          "dBottom": 1,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc07",
+          "text": "携带物品 · 集合 · 注意事项",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 223,
+            "y": 780,
+            "x2": 482,
+            "y2": 799
+          },
+          "renderInk": {
+            "x": 223,
+            "y": 784,
+            "x2": 499,
+            "y2": 802
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 17,
+          "dBottom": 3,
+          "worstPx": 17,
+          "over": true
+        },
+        {
+          "id": "tocNo08",
+          "text": "08",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 1005,
+            "y": 748,
+            "x2": 1058,
+            "y2": 785
+          },
+          "renderInk": {
+            "x": 1004,
+            "y": 747,
+            "x2": 1056,
+            "y2": 783
+          },
+          "dx": -1,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName08",
+          "text": "自我评价",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 1106,
+            "y": 736,
+            "x2": 1225,
+            "y2": 765
+          },
+          "renderInk": {
+            "x": 1104,
+            "y": 737,
+            "x2": 1223,
+            "y2": 766
+          },
+          "dx": -2,
+          "dy": 1,
+          "dRight": -2,
+          "dBottom": 1,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc08",
+          "text": "六项自评 · 反思问题",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1103,
+            "y": 781,
+            "x2": 1291,
+            "y2": 799
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 784,
+            "x2": 1299,
+            "y2": 802
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 8,
+          "dBottom": 3,
+          "worstPx": 8,
+          "over": true
+        },
+        {
+          "id": "tocNo09",
+          "text": "09",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 125,
+            "y": 882,
+            "x2": 178,
+            "y2": 919
+          },
+          "renderInk": {
+            "x": 125,
+            "y": 881,
+            "x2": 176,
+            "y2": 917
+          },
+          "dx": 0,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName09",
+          "text": "小课题结题报告",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 222,
+            "y": 870,
+            "x2": 437,
+            "y2": 899
+          },
+          "renderInk": {
+            "x": 223,
+            "y": 872,
+            "x2": 435,
+            "y2": 901
+          },
+          "dx": 1,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocDesc09",
+          "text": "分工 · 方法 · 发现 · 结论",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 223,
+            "y": 915,
+            "x2": 472,
+            "y2": 933
+          },
+          "renderInk": {
+            "x": 223,
+            "y": 918,
+            "x2": 499,
+            "y2": 936
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 27,
+          "dBottom": 3,
+          "worstPx": 27,
+          "over": true
+        },
+        {
+          "id": "tocNo10",
+          "text": "10",
+          "mixed": true,
+          "fontSize": 46,
+          "lineHeight": 56,
+          "designInk": {
+            "x": 1007,
+            "y": 882,
+            "x2": 1058,
+            "y2": 919
+          },
+          "renderInk": {
+            "x": 1006,
+            "y": 881,
+            "x2": 1056,
+            "y2": 917
+          },
+          "dx": -1,
+          "dy": -1,
+          "dRight": -2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "tocName10",
+          "text": "附录",
+          "mixed": false,
+          "fontSize": 30,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 1104,
+            "y": 870,
+            "x2": 1162,
+            "y2": 899
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 873,
+            "x2": 1160,
+            "y2": 901
+          },
+          "dx": -2,
+          "dy": 3,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "tocDesc10",
+          "text": "观察记录表 · 样方表 · 访谈提纲",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 30,
+          "designInk": {
+            "x": 1102,
+            "y": 915,
+            "x2": 1401,
+            "y2": 933
+          },
+          "renderInk": {
+            "x": 1102,
+            "y": 918,
+            "x2": 1418,
+            "y2": 936
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 17,
+          "dBottom": 3,
+          "worstPx": 17,
+          "over": true
+        },
+        {
+          "id": "footer",
+          "text": "本手册为学习工具，不是行程单；每章内容与任务卡一一对应。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 588,
+            "y2": 1024
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 1009,
+            "x2": 589,
+            "y2": 1027
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "pageno",
+          "text": "P.02",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1823,
+            "y2": 1022
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1024
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 3,
+      "measured": 16,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "title",
+          "worstPx": 6,
+          "dy": 6,
+          "dx": -1
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 29,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "bgBody",
+          "worstPx": 48,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "objList2",
+          "worstPx": 12,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "objList3",
+          "worstPx": 6,
+          "dy": 3,
+          "dx": 0
+        },
+        {
+          "id": "footer",
+          "worstPx": 7,
+          "dy": 4,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 48,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "活动简介与课程目标",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 98,
+            "y": 164,
+            "x2": 625,
+            "y2": 220
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 170,
+            "x2": 624,
+            "y2": 226
+          },
+          "dx": -1,
+          "dy": 6,
+          "dRight": -1,
+          "dBottom": 6,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "subtitle",
+          "text": "Introduction｜三维课程目标：知识 · 过程 · 态度",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 98,
+            "y": 244,
+            "x2": 672,
+            "y2": 269
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 248,
+            "x2": 701,
+            "y2": 272
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 29,
+          "dBottom": 3,
+          "worstPx": 29,
+          "over": true
+        },
+        {
+          "id": "bgLabel",
+          "text": "背景与意义",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 335,
+            "x2": 234,
+            "y2": 354
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 338,
+            "x2": 233,
+            "y2": 356
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "bgBody",
+          "text": "荔波位于贵州南部，是「中国南方喀斯特」世界自然遗产地的核心片区之一。这里的石灰岩",
+          "mixed": true,
+          "fontSize": 21,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 128,
+            "y": 381,
+            "x2": 923,
+            "y2": 741
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 385,
+            "x2": 926,
+            "y2": 693
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 3,
+          "dBottom": -48,
+          "worstPx": 48,
+          "over": true
+        },
+        {
+          "id": "policyLabel",
+          "text": "内容概览",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 851,
+            "x2": 212,
+            "y2": 870
+          },
+          "renderInk": {
+            "x": 130,
+            "y": 854,
+            "x2": 211,
+            "y2": 872
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "policyBody",
+          "text": "第一天：开营与安全课堂，走进小七孔响水河，观察跌水瀑布、钙华与水上森林，建立「水",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 128,
+            "y": 891,
+            "x2": 926,
+            "y2": 942
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 896,
+            "x2": 923,
+            "y2": 946
+          },
+          "dx": 1,
+          "dy": 5,
+          "dRight": -3,
+          "dBottom": 4,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "objTitle1",
+          "text": "知识目标",
+          "mixed": false,
+          "fontSize": 25,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 1046,
+            "y": 326,
+            "x2": 1152,
+            "y2": 351
+          },
+          "renderInk": {
+            "x": 1046,
+            "y": 327,
+            "x2": 1150,
+            "y2": 352
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": -2,
+          "dBottom": 1,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "objList1",
+          "text": "1. 说出喀斯特地貌形成的三个必要条件（可溶性岩石、流水、二氧化碳），并解释峰丛",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1046,
+            "y": 368,
+            "x2": 1788,
+            "y2": 504
+          },
+          "renderInk": {
+            "x": 1046,
+            "y": 371,
+            "x2": 1791,
+            "y2": 500
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": -4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "objTitle2",
+          "text": "过程目标",
+          "mixed": false,
+          "fontSize": 25,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 1046,
+            "y": 554,
+            "x2": 1152,
+            "y2": 578
+          },
+          "renderInk": {
+            "x": 1046,
+            "y": 555,
+            "x2": 1150,
+            "y2": 580
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "objList2",
+          "text": "1. 使用观察记录表，在 5 个点位采集岩石、水质、植被与坡度信息，完成小组数据",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1046,
+            "y": 596,
+            "x2": 1751,
+            "y2": 678
+          },
+          "renderInk": {
+            "x": 1046,
+            "y": 599,
+            "x2": 1763,
+            "y2": 672
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 12,
+          "dBottom": -6,
+          "worstPx": 12,
+          "over": true
+        },
+        {
+          "id": "objTitle3",
+          "text": "态度目标",
+          "mixed": false,
+          "fontSize": 25,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 1047,
+            "y": 782,
+            "x2": 1152,
+            "y2": 807
+          },
+          "renderInk": {
+            "x": 1046,
+            "y": 782,
+            "x2": 1150,
+            "y2": 807
+          },
+          "dx": -1,
+          "dy": 0,
+          "dRight": -2,
+          "dBottom": 0,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "objList3",
+          "text": "1. 在保护区内完成一次无痕山林行动，说明哪些行为会破坏喀斯特脆弱生态 2. 通",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1046,
+            "y": 824,
+            "x2": 1713,
+            "y2": 906
+          },
+          "renderInk": {
+            "x": 1046,
+            "y": 827,
+            "x2": 1716,
+            "y2": 900
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 3,
+          "dBottom": -6,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "footer",
+          "text": "三维目标与任务卡一一对应：每条目标都能在 T1—T4 中找到落点。",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 623,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 1010,
+            "x2": 630,
+            "y2": 1026
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 7,
+          "dBottom": 3,
+          "worstPx": 7,
+          "over": true
+        },
+        {
+          "id": "pageno",
+          "text": "P.03",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1823,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1025
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "measured": 12,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 27,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "dayTitle1",
+          "worstPx": 26,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "dayDate1",
+          "worstPx": 15,
+          "dy": 2,
+          "dx": 0
+        },
+        {
+          "id": "dayTitle2",
+          "worstPx": 26,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "dayDate2",
+          "worstPx": 15,
+          "dy": 2,
+          "dx": 0
+        },
+        {
+          "id": "dayTitle3",
+          "worstPx": 27,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "dayDate3",
+          "worstPx": 15,
+          "dy": 2,
+          "dx": 0
+        },
+        {
+          "id": "footer",
+          "worstPx": 9,
+          "dy": 4,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 27,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "日程总表",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 104,
+            "y": 165,
+            "x2": 330,
+            "y2": 220
+          },
+          "renderInk": {
+            "x": 104,
+            "y": 170,
+            "x2": 328,
+            "y2": 225
+          },
+          "dx": 0,
+          "dy": 5,
+          "dRight": -2,
+          "dBottom": 5,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "subtitle",
+          "text": "Schedule｜三天 · 半天颗粒度 · 每段都有负责人",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 97,
+            "y": 244,
+            "x2": 657,
+            "y2": 269
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 248,
+            "x2": 684,
+            "y2": 272
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 27,
+          "dBottom": 3,
+          "worstPx": 27,
+          "over": true
+        },
+        {
+          "id": "dayTitle1",
+          "text": "第 1 天 · 初识喀斯特",
+          "mixed": true,
+          "fontSize": 28,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 97,
+            "y": 304,
+            "x2": 374,
+            "y2": 332
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 308,
+            "x2": 400,
+            "y2": 335
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 26,
+          "dBottom": 3,
+          "worstPx": 26,
+          "over": true
+        },
+        {
+          "id": "dayDate1",
+          "text": "4 月 10 日",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 430,
+            "y": 309,
+            "x2": 536,
+            "y2": 329
+          },
+          "renderInk": {
+            "x": 430,
+            "y": 311,
+            "x2": 551,
+            "y2": 331
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 15,
+          "dBottom": 2,
+          "worstPx": 15,
+          "over": true
+        },
+        {
+          "id": "dayTitle2",
+          "text": "第 2 天 · 石上森林",
+          "mixed": true,
+          "fontSize": 28,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 97,
+            "y": 550,
+            "x2": 345,
+            "y2": 578
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 554,
+            "x2": 371,
+            "y2": 581
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 26,
+          "dBottom": 3,
+          "worstPx": 26,
+          "over": true
+        },
+        {
+          "id": "dayDate2",
+          "text": "4 月 11 日",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 430,
+            "y": 555,
+            "x2": 536,
+            "y2": 575
+          },
+          "renderInk": {
+            "x": 430,
+            "y": 557,
+            "x2": 551,
+            "y2": 577
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 15,
+          "dBottom": 2,
+          "worstPx": 15,
+          "over": true
+        },
+        {
+          "id": "dayTitle3",
+          "text": "第 3 天 · 人与山",
+          "mixed": true,
+          "fontSize": 28,
+          "lineHeight": 42,
+          "designInk": {
+            "x": 97,
+            "y": 796,
+            "x2": 314,
+            "y2": 824
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 800,
+            "x2": 341,
+            "y2": 827
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 27,
+          "dBottom": 3,
+          "worstPx": 27,
+          "over": true
+        },
+        {
+          "id": "dayDate3",
+          "text": "4 月 12 日",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 430,
+            "y": 801,
+            "x2": 536,
+            "y2": 821
+          },
+          "renderInk": {
+            "x": 430,
+            "y": 803,
+            "x2": 551,
+            "y2": 823
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": 15,
+          "dBottom": 2,
+          "worstPx": 15,
+          "over": true
+        },
+        {
+          "id": "footer",
+          "text": "时间以现场为准；每晚 40 分钟辅导员指导手册填写，小组互查记录。",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 637,
+            "y2": 1024
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 1010,
+            "x2": 646,
+            "y2": 1027
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 9,
+          "dBottom": 3,
+          "worstPx": 9,
+          "over": true
+        },
+        {
+          "id": "pageno",
+          "text": "P.04",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1824,
+            "y2": 1022
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1024
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 5,
+      "measured": 22,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        },
+        {
+          "id": "title",
+          "worstPx": 27,
+          "dy": 6,
+          "dx": -1
+        },
+        {
+          "id": "subtitle",
+          "worstPx": 17,
+          "dy": 4,
+          "dx": 0
+        },
+        {
+          "id": "stepText1",
+          "worstPx": 6,
+          "dy": 5,
+          "dx": 0
+        },
+        {
+          "id": "stepText3",
+          "worstPx": 7,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "stepText4",
+          "worstPx": 7,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "deliverText",
+          "worstPx": 34,
+          "dy": 4,
+          "dx": -1
+        },
+        {
+          "id": "footer",
+          "worstPx": 10,
+          "dy": 3,
+          "dx": 0
+        }
+      ],
+      "maxWorstPx": 34,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "研学任务卡 T1｜响水河的水与石：溶蚀观察记录",
+          "mixed": true,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 97,
+            "y": 163,
+            "x2": 1360,
+            "y2": 222
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 169,
+            "x2": 1387,
+            "y2": 227
+          },
+          "dx": -1,
+          "dy": 6,
+          "dRight": 27,
+          "dBottom": 5,
+          "worstPx": 27,
+          "over": true
+        },
+        {
+          "id": "subtitle",
+          "text": "Task Card｜观察记录 + 简易实验",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 96,
+            "y": 244,
+            "x2": 464,
+            "y2": 269
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 248,
+            "x2": 481,
+            "y2": 272
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 17,
+          "dBottom": 3,
+          "worstPx": 17,
+          "over": true
+        },
+        {
+          "id": "questionLabel",
+          "text": "探究问题",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 132,
+            "y": 327,
+            "x2": 217,
+            "y2": 346
+          },
+          "renderInk": {
+            "x": 132,
+            "y": 330,
+            "x2": 215,
+            "y2": 348
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "questionText",
+          "text": "同一段响水河，为什么瀑布上方的岩石表面比下方更粗糙，而下方又能长出钙华？",
+          "mixed": false,
+          "fontSize": 22,
+          "lineHeight": 26,
+          "designInk": {
+            "x": 134,
+            "y": 356,
+            "x2": 930,
+            "y2": 377
+          },
+          "renderInk": {
+            "x": 133,
+            "y": 354,
+            "x2": 932,
+            "y2": 375
+          },
+          "dx": -1,
+          "dy": -2,
+          "dRight": 2,
+          "dBottom": -2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "stepNum1",
+          "text": "1",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 44,
+          "designInk": {
+            "x": 128,
+            "y": 430,
+            "x2": 172,
+            "y2": 474
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 430,
+            "x2": 172,
+            "y2": 474
+          },
+          "dx": 0,
+          "dy": 0,
+          "dRight": 0,
+          "dBottom": 0,
+          "worstPx": 0,
+          "over": false
+        },
+        {
+          "id": "stepText1",
+          "text": "在 3 个指定点位各取一处手掌大小的岩石表面，用放大镜观察并记录颜色、粗糙度、孔",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 190,
+            "y": 436,
+            "x2": 908,
+            "y2": 489
+          },
+          "renderInk": {
+            "x": 190,
+            "y": 441,
+            "x2": 914,
+            "y2": 493
+          },
+          "dx": 0,
+          "dy": 5,
+          "dRight": 6,
+          "dBottom": 4,
+          "worstPx": 6,
+          "over": true
+        },
+        {
+          "id": "stepNum2",
+          "text": "2",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 44,
+          "designInk": {
+            "x": 128,
+            "y": 530,
+            "x2": 172,
+            "y2": 574
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 530,
+            "x2": 172,
+            "y2": 574
+          },
+          "dx": 0,
+          "dy": 0,
+          "dRight": 0,
+          "dBottom": 0,
+          "worstPx": 0,
+          "over": false
+        },
+        {
+          "id": "stepText2",
+          "text": "用 pH 试纸测 3 个点位的水样，记录数值；同时记录水温与水流快慢（用漂浮物走",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 190,
+            "y": 536,
+            "x2": 904,
+            "y2": 589
+          },
+          "renderInk": {
+            "x": 190,
+            "y": 541,
+            "x2": 900,
+            "y2": 593
+          },
+          "dx": 0,
+          "dy": 5,
+          "dRight": -4,
+          "dBottom": 4,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "stepNum3",
+          "text": "3",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 44,
+          "designInk": {
+            "x": 128,
+            "y": 630,
+            "x2": 172,
+            "y2": 674
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 630,
+            "x2": 172,
+            "y2": 674
+          },
+          "dx": 0,
+          "dy": 0,
+          "dRight": 0,
+          "dBottom": 0,
+          "worstPx": 0,
+          "over": false
+        },
+        {
+          "id": "stepText3",
+          "text": "在每个点位画一张 10cm×10cm 的岩石表面速写，标出溶蚀孔、钙华或苔藓的位",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 191,
+            "y": 636,
+            "x2": 899,
+            "y2": 689
+          },
+          "renderInk": {
+            "x": 190,
+            "y": 640,
+            "x2": 906,
+            "y2": 693
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 7,
+          "dBottom": 4,
+          "worstPx": 7,
+          "over": true
+        },
+        {
+          "id": "stepNum4",
+          "text": "4",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 44,
+          "designInk": {
+            "x": 128,
+            "y": 730,
+            "x2": 172,
+            "y2": 774
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 730,
+            "x2": 172,
+            "y2": 774
+          },
+          "dx": 0,
+          "dy": 0,
+          "dRight": 0,
+          "dBottom": 0,
+          "worstPx": 0,
+          "over": false
+        },
+        {
+          "id": "stepText4",
+          "text": "把 3 个点位的记录整理成一张对比表，写下一句你的解释。",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 191,
+            "y": 736,
+            "x2": 711,
+            "y2": 755
+          },
+          "renderInk": {
+            "x": 190,
+            "y": 740,
+            "x2": 718,
+            "y2": 759
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 7,
+          "dBottom": 4,
+          "worstPx": 7,
+          "over": true
+        },
+        {
+          "id": "stepNum5",
+          "text": "5",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 44,
+          "designInk": {
+            "x": 128,
+            "y": 796,
+            "x2": 172,
+            "y2": 840
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 796,
+            "x2": 172,
+            "y2": 840
+          },
+          "dx": 0,
+          "dy": 0,
+          "dRight": 0,
+          "dBottom": 0,
+          "worstPx": 0,
+          "over": false
+        },
+        {
+          "id": "stepText5",
+          "text": "晚间用手册中的空白页补充：还有哪些证据能支持或推翻你的解释？",
+          "mixed": false,
+          "fontSize": 20,
+          "lineHeight": 34,
+          "designInk": {
+            "x": 191,
+            "y": 802,
+            "x2": 794,
+            "y2": 821
+          },
+          "renderInk": {
+            "x": 190,
+            "y": 806,
+            "x2": 791,
+            "y2": 825
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": -3,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "deliverLabel",
+          "text": "成果要求",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 332,
+            "x2": 1127,
+            "y2": 350
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 334,
+            "x2": 1125,
+            "y2": 352
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "deliverText",
+          "text": "一页观察表（3 个点位 × 5 项记录）+ 一张岩石表面速写 + 一句解释。",
+          "mixed": true,
+          "fontSize": 21,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 1043,
+            "y": 373,
+            "x2": 1694,
+            "y2": 393
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 377,
+            "x2": 1728,
+            "y2": 397
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 34,
+          "dBottom": 4,
+          "worstPx": 34,
+          "over": true
+        },
+        {
+          "id": "safetyLabel",
+          "text": "安全与伦理",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 817,
+            "x2": 1149,
+            "y2": 836
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 820,
+            "x2": 1147,
+            "y2": 838
+          },
+          "dx": -1,
+          "dy": 3,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "safetyText",
+          "text": "不进入河道、不敲击岩石；水样只用于试纸测试，测试后倒回河中，不留下垃圾。",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1043,
+            "y": 858,
+            "x2": 1731,
+            "y2": 877
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 862,
+            "x2": 1729,
+            "y2": 881
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": -2,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "footer",
+          "text": "先看问题，再做步骤；不确定的记录写「不确定」，比写「不知道」更有价值。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 97,
+            "y": 1006,
+            "x2": 706,
+            "y2": 1024
+          },
+          "renderInk": {
+            "x": 97,
+            "y": 1009,
+            "x2": 716,
+            "y2": 1027
+          },
+          "dx": 0,
+          "dy": 3,
+          "dRight": 10,
+          "dBottom": 3,
+          "worstPx": 10,
+          "over": true
+        },
+        {
+          "id": "pageno",
+          "text": "P.05",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1823,
+            "y2": 1023
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1025
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    },
+    {
+      "page": 6,
+      "measured": 16,
+      "skipped": 0,
+      "overTol": [
+        {
+          "id": "eyebrow",
+          "worstPx": 11,
+          "dy": 1,
+          "dx": 0
+        },
+        {
+          "id": "runhead",
+          "worstPx": 18,
+          "dy": 3,
+          "dx": -18
+        }
+      ],
+      "maxWorstPx": 18,
+      "rows": [
+        {
+          "id": "eyebrow",
+          "text": "研学实践 · 学习手册",
+          "mixed": true,
+          "fontSize": 22,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 96,
+            "y": 73,
+            "x2": 363,
+            "y2": 94
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 74,
+            "x2": 374,
+            "y2": 95
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 11,
+          "dBottom": 1,
+          "worstPx": 11,
+          "over": true
+        },
+        {
+          "id": "runhead",
+          "text": "探秘喀斯特·地质研学 3 日",
+          "mixed": true,
+          "fontSize": 20,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1557,
+            "y": 73,
+            "x2": 1819,
+            "y2": 92
+          },
+          "renderInk": {
+            "x": 1539,
+            "y": 76,
+            "x2": 1820,
+            "y2": 95
+          },
+          "dx": -18,
+          "dy": 3,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 18,
+          "over": true
+        },
+        {
+          "id": "title",
+          "text": "自我评价与反思",
+          "mixed": false,
+          "fontSize": 58,
+          "lineHeight": 84,
+          "designInk": {
+            "x": 104,
+            "y": 165,
+            "x2": 507,
+            "y2": 221
+          },
+          "renderInk": {
+            "x": 103,
+            "y": 170,
+            "x2": 506,
+            "y2": 226
+          },
+          "dx": -1,
+          "dy": 5,
+          "dRight": -1,
+          "dBottom": 5,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "subtitle",
+          "text": "Self-Check｜先自评，再互评，最后由教师与导师共同评定",
+          "mixed": true,
+          "fontSize": 24,
+          "lineHeight": 36,
+          "designInk": {
+            "x": 97,
+            "y": 244,
+            "x2": 748,
+            "y2": 269
+          },
+          "renderInk": {
+            "x": 96,
+            "y": 248,
+            "x2": 753,
+            "y2": 272
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 5,
+          "dBottom": 3,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "checkLabel",
+          "text": "六项自评",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 129,
+            "y": 334,
+            "x2": 213,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 336,
+            "x2": 211,
+            "y2": 354
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "summaryLabel",
+          "text": "综合评价",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 128,
+            "y": 861,
+            "x2": 213,
+            "y2": 880
+          },
+          "renderInk": {
+            "x": 129,
+            "y": 864,
+            "x2": 211,
+            "y2": 882
+          },
+          "dx": 1,
+          "dy": 3,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 3,
+          "over": false
+        },
+        {
+          "id": "summaryText",
+          "text": "综合评价由三部分组成：手册完成度（40%）、小课题结题报告（40%）、小组汇报与",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 24,
+          "designInk": {
+            "x": 128,
+            "y": 892,
+            "x2": 962,
+            "y2": 956
+          },
+          "renderInk": {
+            "x": 128,
+            "y": 893,
+            "x2": 964,
+            "y2": 958
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "reflLabel",
+          "text": "反思问题",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1043,
+            "y": 334,
+            "x2": 1127,
+            "y2": 352
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 336,
+            "x2": 1125,
+            "y2": 354
+          },
+          "dx": -1,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "reflQ1",
+          "text": "Q1. 三天里，哪一个瞬间让你真正理解了「水能塑造山」？请写出当时看到的现象。",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1079,
+            "y": 371,
+            "x2": 1759,
+            "y2": 422
+          },
+          "renderInk": {
+            "x": 1078,
+            "y": 376,
+            "x2": 1760,
+            "y2": 426
+          },
+          "dx": -1,
+          "dy": 5,
+          "dRight": 1,
+          "dBottom": 4,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "reflQ2",
+          "text": "Q2. 如果只能保留一张任务卡，你会保留哪一张？它让你学会了什么？",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1079,
+            "y": 488,
+            "x2": 1671,
+            "y2": 508
+          },
+          "renderInk": {
+            "x": 1078,
+            "y": 492,
+            "x2": 1674,
+            "y2": 512
+          },
+          "dx": -1,
+          "dy": 4,
+          "dRight": 3,
+          "dBottom": 4,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "reflQ3",
+          "text": "Q3. 村寨的用水方式里，哪一种做法最让你意外？它解决了什么问题，又有什么局限？",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1078,
+            "y": 603,
+            "x2": 1758,
+            "y2": 654
+          },
+          "renderInk": {
+            "x": 1078,
+            "y": 608,
+            "x2": 1760,
+            "y2": 658
+          },
+          "dx": 0,
+          "dy": 5,
+          "dRight": 2,
+          "dBottom": 4,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "reflQ4",
+          "text": "Q4. 回到学校后，你想继续追问的一个问题是什么？打算怎么找答案？",
+          "mixed": true,
+          "fontSize": 19,
+          "lineHeight": 32,
+          "designInk": {
+            "x": 1079,
+            "y": 719,
+            "x2": 1671,
+            "y2": 740
+          },
+          "renderInk": {
+            "x": 1078,
+            "y": 724,
+            "x2": 1674,
+            "y2": 744
+          },
+          "dx": -1,
+          "dy": 5,
+          "dRight": 3,
+          "dBottom": 4,
+          "worstPx": 5,
+          "over": false
+        },
+        {
+          "id": "reportLabel",
+          "text": "结题报告",
+          "mixed": false,
+          "fontSize": 19,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1042,
+            "y": 862,
+            "x2": 1126,
+            "y2": 880
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 864,
+            "x2": 1125,
+            "y2": 882
+          },
+          "dx": 0,
+          "dy": 2,
+          "dRight": -1,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        },
+        {
+          "id": "reportText",
+          "text": "小课题结题报告：课题名称： 小组成员与分工： 我们的问题与假设： …",
+          "mixed": true,
+          "fontSize": 17,
+          "lineHeight": 24,
+          "designInk": {
+            "x": 1042,
+            "y": 892,
+            "x2": 1596,
+            "y2": 909
+          },
+          "renderInk": {
+            "x": 1042,
+            "y": 893,
+            "x2": 1596,
+            "y2": 910
+          },
+          "dx": 0,
+          "dy": 1,
+          "dRight": 0,
+          "dBottom": 1,
+          "worstPx": 1,
+          "over": false
+        },
+        {
+          "id": "footer",
+          "text": "自评不是打分，是找到下一步；每一项都要写出支撑证据。",
+          "mixed": false,
+          "fontSize": 17,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 98,
+            "y": 1006,
+            "x2": 552,
+            "y2": 1024
+          },
+          "renderInk": {
+            "x": 98,
+            "y": 1010,
+            "x2": 553,
+            "y2": 1027
+          },
+          "dx": 0,
+          "dy": 4,
+          "dRight": 1,
+          "dBottom": 3,
+          "worstPx": 4,
+          "over": false
+        },
+        {
+          "id": "pageno",
+          "text": "P.06",
+          "mixed": true,
+          "fontSize": 18,
+          "lineHeight": 28,
+          "designInk": {
+            "x": 1789,
+            "y": 1008,
+            "x2": 1824,
+            "y2": 1022
+          },
+          "renderInk": {
+            "x": 1787,
+            "y": 1010,
+            "x2": 1822,
+            "y2": 1024
+          },
+          "dx": -2,
+          "dy": 2,
+          "dRight": -2,
+          "dBottom": 2,
+          "worstPx": 2,
+          "over": false
+        }
+      ]
+    }
+  ]
+}

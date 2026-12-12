@@ -131,16 +131,26 @@ export const quoteHasPrice = (rev: Pick<QuoteRevision, 'priceState'>) => rev.pri
 export interface QuantitySuggestion { value: string; basis: string }
 
 /**
- * 按需求里的人数给数量建议。只在能从已填信息直接算出来时给，算不出来返回 null
- * （按车、按趟、按桌、按间夜、按场次、按套、按项都要看实际安排，不替用户猜；按车天按 1 车给起始值并说明要乘车数）。建议值必须由用户确认后才提交。
+ * 按需求里的人数给数量建议，每条都写明估算依据；算不出来就返回 null，不替用户猜。
+ * - 按人 / 按人天 / 按天：直接按人数、天数算。
+ * - 按车 / 按趟 / 按车天：登记了接待上限（座位数）才按人数算车数；没登记时按车天只给 1 辆车的起始值。
+ * - 按桌：按每桌 10 人；按间夜：按每间 2 人、行程天数减 1 晚。
+ * - 按场次 / 按套 / 按项：先按 1，实际数量由用户按行程安排改。
+ * 建议值必须由用户确认后才提交。
  */
-export function suggestQuantity(unit: BillingUnit, audience: Audience | null, facts: { students: number | null; teachers: number | null; tripDays: number | null }): QuantitySuggestion | null {
+export function suggestQuantity(
+  unit: BillingUnit,
+  audience: Audience | null,
+  facts: { students: number | null; teachers: number | null; tripDays: number | null },
+  capacity: number | null = null,
+): QuantitySuggestion | null {
   const { students, teachers, tripDays } = facts
   const people = audience === 'student' ? students
     : audience === 'teacher' ? teachers
     : students !== null && teachers !== null ? students + teachers
     : null
   const who = audience === 'student' ? '学生人数' : audience === 'teacher' ? '教师人数' : '师生总人数'
+  const cap = typeof capacity === 'number' && Number.isFinite(capacity) && capacity > 0 ? capacity : null
   if (unit === 'per_person') return people !== null && people > 0 ? { value: String(people), basis: `按${who} ${people} 人` } : null
   if (unit === 'per_person_day') {
     if (people === null || people <= 0 || tripDays === null || tripDays <= 0) return null
@@ -149,8 +159,33 @@ export function suggestQuantity(unit: BillingUnit, audience: Audience | null, fa
   if (unit === 'per_day') return tripDays !== null && tripDays > 0 ? { value: String(tripDays), basis: `活动 ${tripDays} 天` } : null
   if (unit === 'per_vehicle_day') {
     if (tripDays === null || tripDays <= 0) return null
+    if (people !== null && people > 0 && cap !== null) {
+      const cars = Math.ceil(people / cap)
+      return { value: String(cars * tripDays), basis: `按${who} ${people} 人 ÷ 每车 ${cap} 人，约 ${cars} 辆车 × ${tripDays} 天` }
+    }
     return { value: String(tripDays), basis: `按 1 辆车 × ${tripDays} 天，几辆车就把数量乘几` }
   }
+  if (unit === 'per_vehicle' || unit === 'per_trip') {
+    if (people === null || people <= 0 || cap === null) return null
+    const n = Math.ceil(people / cap)
+    return unit === 'per_vehicle'
+      ? { value: String(n), basis: `按${who} ${people} 人 ÷ 每车 ${cap} 人，约 ${n} 辆车` }
+      : { value: String(n), basis: `按${who} ${people} 人 ÷ 每趟 ${cap} 人，约 ${n} 趟` }
+  }
+  if (unit === 'per_table') {
+    if (people === null || people <= 0) return null
+    const n = Math.ceil(people / 10)
+    return { value: String(n), basis: `按${who} ${people} 人、每桌 10 人，约 ${n} 桌；桌数按实际餐标和座位安排调整` }
+  }
+  if (unit === 'per_room_night') {
+    if (people === null || people <= 0 || tripDays === null || tripDays < 2) return null
+    const rooms = Math.ceil(people / 2)
+    const nights = tripDays - 1
+    return { value: String(rooms * nights), basis: `按${who} ${people} 人、每间 2 人，约 ${rooms} 间 × ${nights} 晚（${tripDays} 天行程按 ${nights} 晚算）；按实际住宿安排调整` }
+  }
+  if (unit === 'per_session') return { value: '1', basis: '先按 1 场填；实际几场按行程安排' }
+  if (unit === 'per_set') return { value: '1', basis: '先按 1 套填；实际几套按活动安排' }
+  if (unit === 'per_item') return { value: '1', basis: '先按 1 项填；实际几项按活动安排' }
   return null
 }
 

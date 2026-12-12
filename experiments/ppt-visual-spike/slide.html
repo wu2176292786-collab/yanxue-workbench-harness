@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>spike slide · 第一天｜响水河：水的溶蚀现场</title>
+<style>
+  /* 逻辑画布 1920×1080 → PPT 13.333×7.5in（144 px/in，1px = 0.5pt） */
+  :root {
+    --ink: #1D2A24;
+    --muted: #5E6E65;
+    --primary: #12805C;
+    --accent: #8BC34A;
+    --accent-soft: #DDF2D5;
+    --paper: #F6FAF4;
+    --line: #CFE0CF;
+    --deep: #073327;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #2b2b2b; }
+  body { font-family: "Hiragino Sans GB", "Heiti SC", sans-serif; }
+
+  #slide {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--paper);
+  }
+
+  /* ───────── 艺术层（生图参考时保留） ───────── */
+  .art { position: absolute; inset: 0; }
+  .art-bg {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(1200px 900px at 18% 12%, #FFFFFF 0%, rgba(255,255,255,0) 62%),
+      linear-gradient(100deg, #F8FBF6 0%, #EEF6EC 46%, #DDEEDD 62%, #BFDCC6 100%);
+  }
+  .art-panel {
+    position: absolute; left: 1120px; top: 0; width: 800px; height: 1080px;
+    background: linear-gradient(180deg, #BFE3E0 0%, #9FD0C6 38%, #5FA58C 68%, #0E4A39 100%);
+    overflow: hidden;
+  }
+  .art-panel svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .art-wash {
+    position: absolute; left: 0; top: 0; width: 1120px; height: 1080px;
+    background: linear-gradient(90deg, rgba(246,250,244,0) 78%, rgba(246,250,244,0.92) 100%);
+  }
+  .art-band {
+    position: absolute; left: 0; top: 0; width: 1920px; height: 14px;
+    background: linear-gradient(90deg, var(--primary) 0%, var(--accent) 58%, #0E4A39 100%);
+  }
+  .art-rule {
+    position: absolute; left: 96px; top: 126px; width: 984px; height: 2px;
+    background: linear-gradient(90deg, var(--primary) 0%, rgba(18,128,92,0.12) 100%);
+  }
+  .art-dot {
+    position: absolute; left: 1046px; top: 96px; width: 34px; height: 34px;
+    border-radius: 50%; border: 2px solid var(--accent); background: rgba(221,242,213,0.7);
+  }
+  .art-corner {
+    position: absolute; left: 96px; bottom: 44px; width: 420px; height: 2px;
+    background: linear-gradient(90deg, rgba(18,128,92,0.35), rgba(18,128,92,0));
+  }
+
+  /* ───────── 原生内容层 ───────── */
+  .native { position: absolute; }
+  h1 { margin: 0; }
+
+  #eyebrow {
+    left: 96px; top: 70px; width: 620px; height: 32px;
+    font-size: 22px; font-weight: 500; letter-spacing: 6px; color: var(--primary);
+    line-height: 32px;
+  }
+  #meta {
+    left: 720px; top: 70px; width: 310px; height: 32px;
+    font-size: 20px; font-weight: 400; letter-spacing: 2px; color: var(--muted);
+    line-height: 32px; text-align: right;
+  }
+  #title {
+    left: 96px; top: 152px; width: 984px; height: 92px;
+    font-size: 64px; font-weight: 700; letter-spacing: 1px; color: var(--ink);
+    line-height: 92px;
+  }
+  #subtitle {
+    left: 96px; top: 250px; width: 984px; height: 40px;
+    font-size: 26px; font-weight: 500; letter-spacing: 1px; color: var(--primary);
+    line-height: 40px;
+  }
+  #body {
+    left: 96px; top: 318px; width: 940px; height: 278px;
+    font-size: 25px; font-weight: 400; line-height: 46px; color: #2C3A33;
+    letter-spacing: 0.5px; text-align: left;
+  }
+  #body p { margin: 0 0 18px 0; }
+  #body p:last-child { margin-bottom: 0; }
+  #body b { font-weight: 700; color: var(--ink); }
+  #body i { font-style: italic; color: var(--primary); }
+
+  .stat {
+    left: 96px; top: 618px; width: 216px; height: 118px;
+    border-left: 4px solid var(--accent);
+    padding-left: 18px;
+  }
+  .stat .num {
+    font-size: 50px; font-weight: 700; line-height: 62px; color: var(--primary);
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .stat .unit { font-size: 22px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+  .stat .label { font-size: 19px; font-weight: 400; line-height: 30px; color: var(--muted); letter-spacing: 1px; }
+
+  #table {
+    left: 96px; top: 768px; width: 984px; height: 196px;
+  }
+  #table table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #table th, #table td {
+    height: 48px; padding: 0 14px; text-align: left; font-size: 21px; line-height: 48px;
+    border-bottom: 1px solid var(--line); color: #2C3A33; font-weight: 400;
+  }
+  #table th {
+    height: 52px; line-height: 52px; font-size: 20px; font-weight: 700;
+    color: #FFFFFF; background: var(--primary); letter-spacing: 2px;
+    border-bottom: none;
+  }
+  #table tr:last-child td { border-bottom: none; }
+  #table td.num { font-weight: 700; color: var(--primary); }
+
+  #footnote {
+    left: 96px; top: 992px; width: 880px; height: 30px;
+    font-size: 18px; font-weight: 400; color: var(--muted); line-height: 30px; letter-spacing: 1px;
+  }
+  #pageno {
+    left: 1000px; top: 992px; width: 80px; height: 30px;
+    font-size: 18px; font-weight: 700; color: var(--primary); line-height: 30px; text-align: right;
+  }
+  #art-caption {
+    left: 1180px; top: 968px; width: 640px; height: 34px;
+    font-size: 20px; font-weight: 500; color: rgba(255,255,255,0.92); line-height: 34px;
+    letter-spacing: 3px; text-align: right;
+  }
+</style>
+</head>
+<body>
+<section id="slide" data-canvas="1920x1080">
+
+  <!-- 艺术层：生图参考图保留这一层，去文字后交给生图模型 -->
+  <div class="art" data-art="true">
+    <div class="art-bg"></div>
+    <div class="art-band"></div>
+    <div class="art-panel">
+      <svg viewBox="0 0 800 1080" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#CDEAE6"/>
+            <stop offset="55%" stop-color="#A6D4CB"/>
+            <stop offset="100%" stop-color="#6DAE97"/>
+          </linearGradient>
+          <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#7FB9A6"/>
+            <stop offset="100%" stop-color="#4E8F7B"/>
+          </linearGradient>
+          <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#3F8068"/>
+            <stop offset="100%" stop-color="#1F5B47"/>
+          </linearGradient>
+          <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1D5A45"/>
+            <stop offset="100%" stop-color="#0A3527"/>
+          </linearGradient>
+          <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#E8F7F4"/>
+            <stop offset="100%" stop-color="#8CC9BE"/>
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="800" height="1080" fill="url(#sky)"/>
+        <circle cx="600" cy="180" r="86" fill="#F4FBEF" opacity="0.85"/>
+        <circle cx="600" cy="180" r="150" fill="#F4FBEF" opacity="0.28"/>
+        <!-- 远景峰丛 -->
+        <path d="M0 520 L60 420 L130 470 L200 350 L280 450 L350 380 L430 470 L520 360 L610 460 L700 390 L800 480 L800 1080 L0 1080 Z" fill="url(#far)" opacity="0.9"/>
+        <!-- 中景峰林 -->
+        <path d="M-20 700 L70 560 L150 640 L240 500 L330 640 L420 540 L500 650 L590 520 L680 640 L820 560 L820 1080 L-20 1080 Z" fill="url(#mid)"/>
+        <!-- 瀑布 -->
+        <path d="M352 560 C360 620 340 700 356 780 L392 780 C378 700 396 620 386 560 Z" fill="url(#water)" opacity="0.95"/>
+        <path d="M362 580 C368 640 352 700 364 770" stroke="#FFFFFF" stroke-width="3" fill="none" opacity="0.7"/>
+        <!-- 水潭 -->
+        <ellipse cx="380" cy="812" rx="230" ry="52" fill="#9FD3C8" opacity="0.92"/>
+        <ellipse cx="380" cy="812" rx="150" ry="30" fill="#D8F1EC" opacity="0.75"/>
+        <!-- 近景山体与树 -->
+        <path d="M-20 900 L90 780 L190 870 L300 760 L420 880 L540 770 L660 880 L820 790 L820 1080 L-20 1080 Z" fill="url(#near)"/>
+        <g fill="#0E4A39" opacity="0.95">
+          <path d="M120 820 l22 -58 l22 58 z"/>
+          <path d="M156 830 l18 -46 l18 46 z"/>
+          <path d="M600 812 l24 -64 l24 64 z"/>
+          <path d="M648 826 l18 -48 l18 48 z"/>
+          <path d="M470 838 l20 -52 l20 52 z"/>
+        </g>
+        <!-- 薄雾 -->
+        <rect x="0" y="640" width="800" height="70" fill="#FFFFFF" opacity="0.22"/>
+        <rect x="0" y="860" width="800" height="60" fill="#FFFFFF" opacity="0.14"/>
+      </svg>
+    </div>
+    <div class="art-wash"></div>
+    <div class="art-rule"></div>
+    <div class="art-dot"></div>
+    <div class="art-corner"></div>
+  </div>
+
+  <!-- 原生内容层：文字/数字/表格，生图参考时隐藏 -->
+  <div id="eyebrow" class="native" data-el="eyebrow" data-type="text">研学实践 · 学习手册</div>
+  <div id="meta" class="native" data-el="meta" data-type="text">探秘喀斯特 · 地质研学 3 日</div>
+
+  <h1 id="title" class="native" data-el="title" data-type="text">第一天｜响水河：水的溶蚀现场</h1>
+  <div id="subtitle" class="native" data-el="subtitle" data-type="text">Day 1 · Karst Hydrology Fieldwork｜观察 · 记录 · 解释</div>
+
+  <div id="body" class="native" data-el="body" data-type="text">
+    <p>今天的主线是<b>水</b>。响水河的跌水瀑布、钙华滩和<b>水上森林</b>，是同一个化学过程在三种尺度上的现场：含二氧化碳的雨水沿着石灰岩的裂隙渗下去，把岩石一点点带走（<i>dissolution</i>，溶蚀），再在水面以上重新沉淀成钙华。</p>
+    <p>请在<b>5 个点位</b>完成观察记录：岩石类型、水质 <i>pH</i>、植被与坡度，并思考「瀑布为什么会后退」。</p>
+  </div>
+
+  <div class="stat native" data-el="stat1" data-type="text" style="left:96px">
+    <div class="num">120<span class="unit">人</span></div>
+    <div class="label">八年级 · 4 个班</div>
+  </div>
+  <div class="stat native" data-el="stat2" data-type="text" style="left:352px">
+    <div class="num">5<span class="unit">个点位</span></div>
+    <div class="label">观察记录点</div>
+  </div>
+  <div class="stat native" data-el="stat3" data-type="text" style="left:608px">
+    <div class="num">1×1<span class="unit">m</span></div>
+    <div class="label">植被样方调查</div>
+  </div>
+  <div class="stat native" data-el="stat4" data-type="text" style="left:864px">
+    <div class="num">40<span class="unit">分钟</span></div>
+    <div class="label">晚间手册指导</div>
+  </div>
+
+  <div id="table" class="native" data-el="schedule" data-type="table">
+    <table>
+      <colgroup>
+        <col style="width:150px" /><col style="width:394px" /><col style="width:240px" /><col style="width:200px" />
+      </colgroup>
+      <thead>
+        <tr><th>时间</th><th>课程环节</th><th>地点</th><th>负责人</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="num">08:30</td><td>开营与安全课堂（20 分钟）</td><td>小七孔东门</td><td>带队教师</td></tr>
+        <tr><td class="num">09:20</td><td>响水河跌水瀑布观察与记录</td><td>响水河步道</td><td>辅导员 A</td></tr>
+        <tr><td class="num">14:00</td><td>水上森林样方调查（1m×1m）</td><td>石上森林</td><td>辅导员 B</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div id="footnote" class="native" data-el="footnote" data-type="text">安全提示：河岸湿滑，观察时与水面保持 1.5 m 以上距离；样方调查须在教师视线范围内进行。</div>
+  <div id="pageno" class="native" data-el="pageno" data-type="text">P.08</div>
+  <div id="art-caption" class="native" data-el="artCaption" data-type="text">响水河 · 跌水瀑布与钙华滩</div>
+
+</section>
+</body>
+</html>

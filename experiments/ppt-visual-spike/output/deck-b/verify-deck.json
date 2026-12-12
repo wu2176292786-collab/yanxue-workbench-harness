@@ -1,0 +1,169 @@
+{
+  "summary": {
+    "pptx": "deck.pptx",
+    "pages": 5,
+    "contentMismatchPages": [],
+    "overflowPages": [],
+    "overlapPages": [],
+    "wrapChangedPages": [],
+    "orphanWordPages": [],
+    "maxLineDriftPx": 17.33,
+    "maxLineWidthDriftPx": 55.28,
+    "maxRectDriftPx": 0.01,
+    "missingByName": 0,
+    "allBackgroundsPresent": true,
+    "totalCharsChecked": 2496
+  },
+  "perPage": [
+    {
+      "page": 1,
+      "xmlNodes": 27,
+      "expectedElements": 26,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "subtitle",
+        "line": 0,
+        "dw": 27.23
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 27.23,
+      "overlaps": [],
+      "textElements": 23,
+      "totalChars": 484
+    },
+    {
+      "page": 2,
+      "xmlNodes": 26,
+      "expectedElements": 25,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "runhead",
+        "line": 0,
+        "dw": 16.2
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 16.2,
+      "overlaps": [],
+      "textElements": 36,
+      "totalChars": 504
+    },
+    {
+      "page": 3,
+      "xmlNodes": 35,
+      "expectedElements": 34,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "subtitle",
+        "line": 0,
+        "dw": 27.44
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 27.44,
+      "overlaps": [],
+      "textElements": 31,
+      "totalChars": 456
+    },
+    {
+      "page": 4,
+      "xmlNodes": 31,
+      "expectedElements": 30,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "title",
+        "line": 0,
+        "dw": 55.28
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 55.28,
+      "overlaps": [],
+      "textElements": 24,
+      "totalChars": 593
+    },
+    {
+      "page": 5,
+      "xmlNodes": 24,
+      "expectedElements": 23,
+      "missingByName": 0,
+      "maxRectDriftPx": 0.01,
+      "backgroundImage": true,
+      "contentMismatch": [],
+      "mismatchDetail": [],
+      "overflow": [],
+      "wrapChanged": [],
+      "worstLine": {
+        "id": "title",
+        "line": 0,
+        "dx": -0.02,
+        "dy": 17.33
+      },
+      "worstWidth": {
+        "id": "subtitle",
+        "line": 0,
+        "dw": 27.68
+      },
+      "orphanWords": 0,
+      "orphanSample": [],
+      "maxLineDriftPx": 17.33,
+      "maxLineWidthDriftPx": 27.68,
+      "overlaps": [],
+      "textElements": 38,
+      "totalChars": 459
+    }
+  ]
+}

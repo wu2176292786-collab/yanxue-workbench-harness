@@ -1,7 +1,7 @@
 /** 界面侧纯函数：导入行的有效处理方式、提交前汇总计数、默认标签与入口动作。 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { IMPORT_PENDING_KEY, columnLetter, decisionOptions, deriveRegion, effectiveDecision, importAnalysisPrompt, rememberPendingImport, takeEntry, takePendingImport } from '../src/client/format.ts'
+import { IMPORT_PENDING_KEY, columnLetter, decisionLabel, decisionOptions, deriveRegion, effectiveDecision, importAnalysisPrompt, missingRequiredMapping, rememberPendingImport, takeEntry, takePendingImport } from '../src/client/format.ts'
 
 const row = (over: any = {}) => ({ duplicate: null, issues: [] as { level: string }[], ...over })
 const plan = (rows: any[], chosen: Record<string, any> = {}) => rows.reduce((acc, r) => { acc[effectiveDecision(r, chosen[String(r.rowNo)] ?? r.decision)]++; return acc }, { create: 0, update: 0, skip: 0 } as Record<string, number>)
@@ -76,4 +76,29 @@ test('所在地没填时从地址补全：直辖市取市名，省+市拼起来�
   assert.equal(deriveRegion(null, '内蒙古自治区呼和浩特市'), '内蒙古自治区呼和浩特市')
   assert.equal(deriveRegion(null, '某路 1 号'), null, '地址里没有省市就老实说没有，不瞎猜')
   assert.equal(deriveRegion(null, null), null)
+})
+
+
+test('会新增服务或报价的行默认「新增」；同名不同类别只能「新增 / 跳过」', () => {
+  const addsService = row({ duplicate: { kind: 'supplier' }, adds: 'service', decision: 'create' })
+  assert.deepEqual(decisionOptions(addsService), ['create', 'update', 'skip'])
+  assert.equal(effectiveDecision(addsService, undefined), 'create', '默认新增，不覆盖已有内容')
+  assert.equal(effectiveDecision(addsService, 'update'), 'update')
+  assert.equal(decisionLabel('create', addsService), '新增服务（不改已有内容）')
+  const addsQuote = row({ duplicate: { kind: 'quote' }, adds: 'quote', decision: 'create' })
+  assert.equal(decisionLabel('create', addsQuote), '新增报价（不改已有内容）')
+  const differs = row({ duplicate: { kind: 'supplier', categoryDiffers: true }, decision: 'skip' })
+  assert.deepEqual(decisionOptions(differs), ['create', 'skip'])
+  assert.equal(effectiveDecision(differs, 'update'), 'create', '「更新」不允许，回落到第一项')
+  assert.equal(effectiveDecision(differs, undefined), 'skip')
+  const same = row({ duplicate: { kind: 'quote' }, adds: null, decision: 'skip' })
+  assert.deepEqual(decisionOptions(same), ['update', 'skip'])
+  assert.equal(decisionLabel('create', row({})), '新增')
+  assert.equal(decisionLabel('update', same), '更新（补全资料、追加新价格）')
+})
+
+test('整批指定类别后，「类别」不算缺', () => {
+  assert.deepEqual(missingRequiredMapping({ 名称: 'supplierName' }), ['类别'])
+  assert.deepEqual(missingRequiredMapping({ 名称: 'supplierName' }, 'base'), [])
+  assert.deepEqual(missingRequiredMapping({}, 'base'), ['供应商名称'])
 })

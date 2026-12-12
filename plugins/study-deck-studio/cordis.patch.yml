@@ -1,0 +1,8 @@
+# 研学演示文稿：生成（手册→PPTX、策划数据→方案 PPTX）+ 手术精修（看一页/改一页/撤销一页）+ 技能。
+# deckRoot 是工具唯一能读写的目录，快照也存在它下面的 .deck-snapshots/。
+- insert:
+    - id: dsh-study-deck-studio
+      name: dsh-study-deck-studio
+      config:
+        deckRoot: /Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc/deck-studio
+        maxSnapshotsPerSlide: 5

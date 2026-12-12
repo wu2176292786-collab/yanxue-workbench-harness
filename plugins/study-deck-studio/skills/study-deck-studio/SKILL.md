@@ -1,0 +1,59 @@
+# 演示文稿：生成与手术精修
+
+两件事：**把手册或策划数据做成 PPT**，以及**在已经做好的 PPT 上只改点名的那一处**。其余元素——插画、表格、字体、配色、坐标——全部原样保留。这不是重做一页，也不是把整页换成图片。
+
+## 六个工具
+
+- `study_generate_deck`：把手册 JSON 生成 PPTX。手册 JSON 的结构和 `study_generate_manual` 完全一样（顶层就是 meta 与各章节），写内容前先加载 `yanxue-manual-writing` 技能。缺省横版 16:9；要打印装订就传 `layout: "portrait_a4"`。
+- `study_generate_proposal_deck`：把一个项目的策划数据生成方案 PPTX。**只传 `projectId`**（p_ 开头），工具自己会去后端读当前版本。不要自己拼 `planning` 对象——工具结果到你这层是文本，凭记忆重建出来的数据会被拒收，或者更糟：生成一份每页都写「尚未填写」的 PPT。
+- `study_list_decks`：演示文稿目录里有哪些 PPT。动手前先调它拿 `deckPath`，不要猜文件名。
+- `study_inspect_slide`：看某一页有哪些元素。每个元素有编号 `idx`、类型、坐标尺寸（英寸）、填充描边、文字，以及 `runCount`（这段文字里有几段样式）。
+- `study_edit_slide`：对某一页提交结构化补丁，只动补丁里点名的元素。改之前自动存一份该页快照。
+- `study_undo_slide`：把某一页撤销回上一次修改之前的样子，只回滚这一页。
+
+## 方案 PPT：只翻译，不创作
+
+- 步骤：`study_generate_proposal_deck`（传 `projectId`）→ `study_planning_record_artifact`（`type` 选 `proposal`，`url` 填下载链接，`inputRevision` 填生成结果里的 `inputRevision`）。想先了解项目现状可以调 `study_planning_get`，但**不要把它的输出再传回生成工具**。
+- 工具返回 `inputRevision` 就是它读到的那一版策划数据；登记成果时用同一个版本号。
+- PPT 里的内容全部来自策划数据：项目概况、课程行程表、行程执行要点、资源配置表、成本明细表、预算概览、已写好的方案模块、质检与交付。
+- **没写的方案模块不会出现在 PPT 里**，不要在对话里说「已经帮你补上了」。
+- 返回里 `draft: true` 表示这是草案（缺模块或有过期模块），封面会写「草案」。要如实告诉用户哪些模块还没写、哪些已过期需要核对。
+- 返回的 `warnings` 逐条读：待确认的需求、没有单价的成本项、系统检查的阻断问题都写在里面。**不要把草案说成定稿。**
+- 策划数据改了之后，PPT 不会自动跟着变：用 `study_inspect_slide` / `study_edit_slide` 改，或者重新生成一份（同名默认不覆盖，要重做才带 `overwrite: true`）。
+
+## 生成之后
+- 生成工具会自检页数和文字是否越界，警告写在返回里。**有警告就照实告诉用户**，不要只报「已生成」。
+- 同名文件默认不覆盖——那份可能已经被精修过。要重做才带 `overwrite: true`，并告诉用户旧的精修会丢。
+- 要把成果登记到策划工作台，就调用 `study_planning_record_artifact`（学生手册选 `student_handbook`），`url` 填生成工具返回的下载链接。
+- 你没有打开过文件，不要凭印象描述页面长什么样；要看内容用 `study_inspect_slide`。
+
+## 每次修改的步骤
+
+1. `study_list_decks` 确认文件。
+2. `study_inspect_slide` 看要改的那一页，找到要改的元素的 `idx`。
+3. `study_edit_slide` 提交补丁，`changeSummary` 用一句人话写清这次改了什么。
+4. 读返回的文字。返回里说「没有发生任何改动」就是没改，别告诉用户改好了。
+5. 用户说改错了，就 `study_undo_slide` 撤销，然后重新 `study_inspect_slide` 再改。
+
+## 改字的三种情况
+
+- `runCount` 为 1：直接 `updateTexts: [{idx, newText}]`。
+- `runCount` 大于 1（比如前半句加粗、后半句变色）：**必须**按段传 `newTextRuns`，长度等于 `runCount`。只传 `newText` 会把整段压平成首段样式，返回里会写「有 N 段富文本样式被压平」——这时要撤销重改，不要当作成功。
+- 只想改多段里的一段：把其它段原样再传一遍。
+
+## 挪位、删除、改色
+
+- 挪动或缩放：`moveResize: [{idx, x, y}]`（英寸），或 `deltaX` / `deltaY` 相对挪动。
+- 删除：`deleteIndices: [idx]`。删之前先确认这个元素不是别的内容的底板。
+- 改填充/描边：`updateFills: [{idx, solidHex, borderHex, borderWidthPt, removeBorder}]`。
+- 改字号颜色粗细：`updateTextStyles: [{idx, fontSizePt, colorHex, bold, align}]`。
+- 加同款元素：`duplicateElements: [{sourceIdx, x, y, w, h, newText}]`，样式跟着源元素走。
+- 加全新的文本框/矩形/勾选框：`addPrimitiveElements: [{kind, x, y, w, h, text, fontSizePt, colorHex}]`。
+
+## 规矩
+
+- **不改没点名的元素。** 觉得版面不好看，可以提，但不要顺手挪。
+- **不要整页重做。** 这个工具的全部价值就是保住原页的排版和美术。
+- **不要把文字变成图片。** 文字必须是原生文本框，改数字只改那一个数字。
+- 补丁被拒绝时文件不会改动。读清原因（哪个字段、哪一页、run 数对不对），改好再提交，不要原样重发。
+- 用户要「换成别的图」时，如实告诉他现在还做不到：图片只能挪动、缩放、删除，不能替换或重新生成。

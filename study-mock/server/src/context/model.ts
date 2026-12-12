@@ -83,6 +83,13 @@ export const deriveRegion = (region: string | null | undefined, address: string 
 
 export const categoryLabel = (category: string) => BUILTIN_CATEGORIES.find((c) => c.key === category)?.label ?? category.replace(/^custom:/, '');
 
+/**
+ * 判重用的名称规范化（不改写库里的名称）：去首尾空白、全角连字符转半角、合并多余空白、汉字之间的空格去掉。
+ * 表格里「阳光农场 」和「阳光－农场」不该被当成两家。
+ */
+export const normSupplierName = (name: string | null | undefined): string =>
+  (name ?? '').trim().replace(/[－—–−]/g, '-').replace(/\s+/g, ' ').replace(/(?<=[一-龥])\s+(?=[一-龥])/g, '');
+
 export interface Supplier {
   supplierId: string;
   name: string;
@@ -279,20 +286,35 @@ export function normalizeService(raw: Record<string, unknown>, existing: Supplie
 
 /**
  * 解析一个价格单元格（导入用，也接受接口里的元字符串）。
- * 「免费」→ free；数字 >0 → priced；0 → zero_unverified；「待询价/询价中」→ pending_inquiry；空 → missing；其它 → 看不懂。
+ * 「免费」→ free；数字 >0 → priced；0 → zero_unverified；「待询价/询价中/面议」→ pending_inquiry；空 → missing；其它 → 看不懂。
+ * 表格里常见的写法（1.5 万、1200 左右、1200元／人、小数位多了）照常识别，但会带回一句提醒（note）。
  */
-export function parsePriceText(input: unknown): { priceState: PriceState; amountMinor: number | null } | { error: string } {
+export function parsePriceText(input: unknown): { priceState: PriceState; amountMinor: number | null; note?: string } | { error: string } {
   if (input === null || input === undefined) return { priceState: 'missing', amountMinor: null };
   const text = String(input).trim();
   if (!text) return { priceState: 'missing', amountMinor: null };
   if (/^(免费|免單|免单|0元免费|free)$/i.test(text)) return { priceState: 'free', amountMinor: 0 };
   if (/^(待询价|询价中|待报价|待定价)$/.test(text)) return { priceState: 'pending_inquiry', amountMinor: null };
-  const cleaned = text.replace(/^[¥￥]/, '').replace(/\s*(元|块)?(\/[^\d]*)?$/, '').replace(/,/g, '').trim();
-  if (!/^\d{1,12}(\.\d+)?$/.test(cleaned)) return { error: '价格看不懂' };
+  if (/^(面议|电询|详询|面洽)$/.test(text)) return { priceState: 'pending_inquiry', amountMinor: null, note: `「${text}」按「待询价」导入` };
+  if (/^\d+(?:\.\d+)?\s*[-~～至到—]\s*\d+(?:\.\d+)?\s*(元|块)?$/.test(text)) return { error: '是一个价格区间，请只填一个数字（用哪个价由你定）' };
+  const notes: string[] = [];
+  let cleaned = text.replace(/[，,]/g, '').replace(/^[¥￥]\s*/, '').trim();
+  const approx = /^(?:约|大约|大概)\s*(.+)$/.exec(cleaned) ?? /^(.+?)\s*(?:左右|上下|许)$/.exec(cleaned);
+  if (approx) { cleaned = approx[1]!.trim(); notes.push('只是大概数'); }
+  cleaned = cleaned.replace(/\s*(元|块)?(?:\s*[\/／][^\d]*)?$/, '').trim();
+  const wan = /^(\d{1,9}(?:\.\d{1,4})?)\s*万$/.exec(cleaned);
+  if (wan) { cleaned = (Number(wan[1]) * 10_000).toFixed(2); notes.push('按「万」换算'); }
+  if (!/^\d{1,12}(?:\.\d+)?$/.test(cleaned)) return { error: '价格看不懂' };
+  const fraction = cleaned.split('.')[1] ?? '';
+  if (fraction.length > 2) {
+    cleaned = (Math.round(Number(cleaned) * 100) / 100).toFixed(2);
+    notes.push('小数超过两位，已四舍五入');
+  }
   let minor: number;
   try { minor = parseDecimal(cleaned, 2, '价格'); } catch (error) { return { error: error instanceof Error ? error.message : '价格看不懂' }; }
-  if (minor === 0) return { priceState: 'zero_unverified', amountMinor: 0 };
-  return { priceState: 'priced', amountMinor: minor };
+  const note = notes.length ? `「${text}」${notes.join('，')}，按 ${cleaned} 元导入` : undefined;
+  if (minor === 0) return { priceState: 'zero_unverified', amountMinor: 0, ...(note ? { note } : {}) };
+  return { priceState: 'priced', amountMinor: minor, ...(note ? { note } : {}) };
 }
 
 /** 接口里的价格输入：{ priceState?, amount? }。 */

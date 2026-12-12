@@ -71,14 +71,17 @@ const col = (i) => (i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(6
 
 /**
  * 现场生成 .xlsx：文字走 sharedStrings，数字是数值单元格；
- * cell 也可以是 { f: '公式', v: '缓存值' }（公式单元格，带缓存结果）。
+ * cell 也可以是 { f: '公式', v: '缓存值' }（公式单元格，带缓存结果）或 { n: '6.222E+18' }（数值单元格，<v> 里原样写）。
+ * buildXlsxSheets 可以生成多张工作表。
  */
-export async function buildXlsx(rows, sheetName = 'Sheet1') {
+export async function buildXlsxSheets(sheets) {
   const shared = [];
   const sIndex = (text) => { let i = shared.indexOf(text); if (i === -1) { shared.push(text); i = shared.length - 1; } return i; };
-  const body = rows.map((cells, r) => `<row r="${r + 1}">${cells.map((cell, c) => {
+  const body = (rows) => rows.map((cells, r) => `<row r="${r + 1}">${cells.map((cell, c) => {
     const ref = `${col(c)}${r + 1}`;
     if (cell === null || cell === undefined || cell === '') return '';
+    if (typeof cell === 'object' && 'n' in cell) return `<c r="${ref}"><v>${esc(cell.n)}</v></c>`;
+    if (typeof cell === 'object' && 'e' in cell) return `<c r="${ref}" t="e"><v>${esc(cell.e)}</v></c>`;
     if (typeof cell === 'object') return `<c r="${ref}"${typeof cell.v === 'string' && !/^-?\d+(\.\d+)?$/.test(cell.v) ? ' t="str"' : ''}><f>${esc(cell.f)}</f><v>${esc(cell.v)}</v></c>`;
     if (typeof cell === 'number') return `<c r="${ref}"><v>${cell}</v></c>`;
     return `<c r="${ref}" t="s"><v>${sIndex(cell)}</v></c>`;
@@ -86,11 +89,18 @@ export async function buildXlsx(rows, sheetName = 'Sheet1') {
   const zip = new JSZip();
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-  zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${esc(sheetName)}" sheetId="1" r:id="rId7"/></sheets></workbook>`);
-  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/data.xml"/></Relationships>');
+  const tags = sheets.map((sh, i) => `<sheet name="${esc(sh.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('');
+  zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${tags}</sheets></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`);
+  // 先把各表的 XML 生成出来（body 会往 shared 里登记字符串），再写 sharedStrings，否则会是空的。
+  const bodies = sheets.map((sh) => body(sh.rows));
   zip.file('xl/sharedStrings.xml', `<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${shared.map((t) => `<si><t xml:space="preserve">${esc(t)}</t></si>`).join('')}</sst>`);
-  zip.file('xl/worksheets/data.xml', `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`);
+  bodies.forEach((xml, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${xml}</sheetData></worksheet>`));
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+export async function buildXlsx(rows, sheetName = 'Sheet1') {
+  return buildXlsxSheets([{ name: sheetName, rows }]);
 }
 
 export async function buildDocx(paragraphs) {

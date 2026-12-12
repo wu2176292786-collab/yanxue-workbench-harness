@@ -133,7 +133,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   tool({
     name: 'study_get_supplier_details',
-    description: '读取一家供应商的完整登记信息：资质与核验状态、商务条款、优惠、合作记录，以及所有服务和每条报价（价格状态、来源、有效期、是否过期、是否经企业确认）。电话和地址不对助手开放。',
+    description: '读取一家供应商的完整登记信息：用途/别称、资质与核验状态、商务条款、优惠、合作记录，以及所有服务和每条报价（价格状态、来源、有效期、是否过期、是否经企业确认）。电话和地址不对助手开放。',
     parameters: { supplierId: ID('sp_', '供应商') },
     async execute(args: any, exec: any) {
       const id = checkId(args.supplierId, 'sp_', '供应商')
@@ -174,7 +174,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   tool({
     name: 'study_match_suppliers',
-    description: '按类别、地区、人数、学段在企业供应商库里确定性筛选服务，并说明每项是否满足（容量满足/不足/未登记、地区符合/不符/未登记、学段符合/不符/未登记）。这是按登记信息过滤，不是推荐打分；满足也不代表有档期。',
+    description: '按类别、地区、人数、学段在企业供应商库里确定性筛选服务，并说明每项是否满足（容量满足/不足/未登记、地区符合/不符/未登记、学段符合/不符/未登记）。没给的条件显示「未筛选」，不代表满足；没有登记服务的供应商不参与匹配，返回里会说明有几家。这是按登记信息过滤，不是推荐打分；满足也不代表有档期。',
     parameters: {
       category: { type: 'string', description: '类别键，同 study_list_suppliers' },
       region: { type: 'string', description: '活动地区' },
@@ -294,7 +294,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     name: 'study_import_propose_mapping',
     description: [
       '把你对供应商表格的分析填回导入窗口：表头在第几行、每一列导入哪个字段（或不导入）。',
-      '先调用 study_import_sheet 看预览。每一列都要给出结论，拿不准的列写 null（不导入），不要猜；银行账号、税号这类不该进供应商库的列写 null 并在 notes 里说明。',
+      '先调用 study_import_sheet 看预览。每一列都要给出结论，拿不准的列写 null（不导入），不要猜；不要把「用途/别称」当成服务名称（它是 servicePurpose），也不要把一列硬塞给「类别」。',
+      '税号/信用代码、开户银行、银行账号、法定代表人、其他编号是供应商库的正式字段，列名对得上就照常对应。',
+      '表里没有「类别」列（或类别列有空）时，用 defaultCategory 建议整批归入哪个类别。',
       '这只是建议：填回后由用户在导入窗口里核对并点「确认导入」，你不能替用户导入。',
     ].join(''),
     parameters: {
@@ -302,6 +304,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       headerRow: { type: 'integer', required: true, description: '表头所在的行号（Excel 左侧的行号，从 1 开始）' },
       mapping: { type: 'object', required: true, additionalProperties: true, description: '列字母 → 字段键，例如 { "A": "supplierName", "C": "category", "B": null }。字段键只能取自 study_import_sheet 返回的字段清单；不导入写 null。' },
       notes: { type: 'array', items: { type: 'string' }, description: '给用户的话：哪些列没有导入、为什么（最多 8 条，每条 200 字以内）' },
+      defaultCategory: { type: 'string', description: '表里没有类别列（或类别列有空）时，整批归入的类别键：base 研学基地 / transport 交通用车 / lodging 酒店住宿 / catering 餐饮服务 / course 课程资源 / mentor 研学导师 / insurance 保险服务 / materials 物料印刷 / venue 景区场馆 / ground 地接旅行社 / media 摄影摄像 / other 其他；自定义写 custom:名称' },
     },
     async execute(args: any, exec: any) {
       const id = checkId(args.batchId, 'ib_', '导入批次')
@@ -315,10 +318,11 @@ export function apply(ctx: Context, config: Config = {}): void {
         else throw new Error(`「${column}」列的字段需要是字段键（字符串）或不导入（null）`)
       }
       const notes = Array.isArray(args.notes) ? args.notes.filter((n: unknown) => typeof n === 'string') : []
-      const body = { headerRow: args.headerRow, mapping, notes }
+      const defaultCategory = args.defaultCategory === undefined || args.defaultCategory === null || args.defaultCategory === '' ? undefined : String(args.defaultCategory).trim()
+      const body = { headerRow: args.headerRow, mapping, notes, ...(defaultCategory === undefined ? {} : { defaultCategory }) }
       try {
         const res = await call('POST', `/api/context/imports/${id}/proposal`, body, exec.signal)
-        return { batchId: id, mapping: res.mapping, summary: res.summary, proposal: res.proposal, text: proposalText(res) }
+        return { batchId: id, mapping: res.mapping, defaultCategory: res.defaultCategory ?? null, summary: res.summary, proposal: res.proposal, text: proposalText(res) }
       } catch (error) {
         if (error instanceof ContextCallError && error.status === 400) throw new Error(`${error.message}。请按这句话修正后重新提交；不要原样重试。`)
         if (error instanceof ContextCallError && error.status === 404) return { batchId: id, found: false, text: `找不到编号为 ${id} 的导入批次（可能已被删除）。请让用户在导入窗口里重新上传表格。` }

@@ -39,6 +39,8 @@ export function quoteLine(quote: any): string {
   const state = cur.priceState as PriceState
   const parts = [`${label(AUDIENCE, quote?.audience)} · ${label(SEASON, quote?.season)}：${priceText(cur)}`]
   if (!countsInBudget(state)) parts.push('（预算里按未核算处理）')
+  // 淡旺季只有标签、没有起止日期：出行日期落在哪个季不能靠标签判断。
+  if (quote?.season === 'peak' || quote?.season === 'off') parts.push('［季节起止日期未登记，出行日期落在哪个季要人工确认］')
   const meta: string[] = [label(PRICE_SOURCE, cur.priceSource) || '来源未登记', label(QUOTE_STATUS, cur.status) || '待确认']
   parts.push(`［${meta.join('，')}］`)
   if (cur.validFrom || cur.validUntil) parts.push(` 有效期 ${v(cur.validFrom) || '不限'} 至 ${v(cur.validUntil) || '不限'}`)
@@ -91,6 +93,7 @@ export function supplierDetailText(res: any): string {
   const lines = [`供应商：${supplierHeader(s)}`]
   lines.push(`- 联系人：${v(s.contact?.person) || '未登记'}（电话和地址不对助手开放，需要时请用户在企业空间查看）`)
   if (s.serviceRegions) lines.push(`- 服务区域：${s.serviceRegions}`)
+  if (s.purpose) lines.push(`- 用途/别称：${s.purpose}`)
   lines.push(`- 资质：${qualificationsText(s.qualifications)}`)
   const c = s.commercial ?? {}
   if (c.payment || c.prepay || c.cancellation) lines.push(`- 商务条款：${[c.payment && `付款 ${c.payment}`, c.prepay && `预付 ${c.prepay}`, c.cancellation && `取消 ${c.cancellation}`].filter(Boolean).join('；')}`)
@@ -135,15 +138,17 @@ export function quotesText(supplier: any, service: any): string {
   return lines.join('\n')
 }
 
-const FIT_CAPACITY: Record<string, string> = { ok: '容量满足', insufficient: '容量不足', unknown: '容量未登记' }
-const FIT_REGION: Record<string, string> = { ok: '地区符合', unknown: '地区未登记', mismatch: '地区不符' }
-const FIT_AGE: Record<string, string> = { ok: '学段符合', unknown: '学段未登记', mismatch: '学段不符' }
+const FIT_CAPACITY: Record<string, string> = { ok: '容量满足', insufficient: '容量不足', unknown: '容量未登记', not_checked: '容量未筛选' }
+const FIT_REGION: Record<string, string> = { ok: '地区符合', unknown: '地区未登记', mismatch: '地区不符', not_checked: '地区未筛选' }
+const FIT_AGE: Record<string, string> = { ok: '学段符合', unknown: '学段未登记', mismatch: '学段不符', not_checked: '学段未筛选' }
 
 export function matchText(res: any, args: Record<string, unknown> = {}): string {
   const items: any[] = Array.isArray(res?.items) ? res.items : []
   const cond = [args.category && `类别 ${categoryLabel(String(args.category))}`, args.region && `地区 ${args.region}`, args.headcount && `${args.headcount} 人`, args.ageGroup && `学段 ${label(AGE_GROUP, args.ageGroup)}`].filter(Boolean).join('，')
-  if (items.length === 0) return [`企业供应商库里没有找到${cond ? `符合（${cond}）的` : ''}服务。不要编造供应商；可以请用户补充登记，或放宽条件再查。`, DISCLAIMER].join('\n')
-  const lines = [`按条件（${cond || '不限'}）在企业供应商库里筛到 ${items.length} 项服务（按登记信息确定性筛选，不是推荐打分）：`]
+  const without = Number(res?.suppliersWithoutServices) || 0
+  const withoutLine = without ? `另有 ${without} 家供应商没有登记服务，没有参与这次匹配；要看看有哪些，用 study_list_suppliers。` : ''
+  if (items.length === 0) return [`企业供应商库里没有找到${cond ? `符合（${cond}）的` : ''}服务。不要编造供应商；可以请用户补充登记，或放宽条件再查。`, withoutLine, DISCLAIMER].filter(Boolean).join('\n')
+  const lines = [`按条件（${cond || '不限'}）在企业供应商库里筛到 ${items.length} 项服务（按登记信息确定性筛选，不是推荐打分；没给条件的维度显示「未筛选」，不代表满足）：`]
   for (const item of items) {
     const fit = item?.fit ?? {}
     const fits = [label(FIT_CAPACITY, fit.capacity), label(FIT_REGION, fit.region), label(FIT_AGE, fit.ageGroup)].filter(Boolean).join('、')
@@ -153,6 +158,7 @@ export function matchText(res: any, args: Record<string, unknown> = {}): string 
     if (quotes.length === 0) lines.push('  · 没有登记报价（预算里按未核算处理）')
     for (const q of quotes) lines.push(`  · ${quoteLine(q)}`)
   }
+  if (withoutLine) lines.push(withoutLine)
   lines.push(DISCLAIMER)
   return lines.join('\n')
 }
@@ -269,6 +275,7 @@ export function importSheetText(res: any): string {
   lines.push('', `可以导入的字段：${fields}。`)
   if (res?.notice) lines.push(res.notice)
   lines.push('请判断表头在第几行、每一列对应哪个字段，然后用 study_import_propose_mapping 填回导入窗口。拿不准的列写 null（不导入），不要猜。')
+  lines.push('表里没有「类别」列时，不要硬凑一列当类别：用 defaultCategory 建议整批归入哪个类别。「用途/别称」是 servicePurpose（这家供应商是干什么用的），不是服务名称。')
   return lines.join('\n')
 }
 
@@ -278,12 +285,13 @@ export function proposalText(res: any): string {
   const entries = Object.entries(res?.mapping ?? {}) as [string, string | null][]
   const mapped = entries.filter(([, key]) => key).map(([column, key]) => `「${column}」→ ${key}`)
   const unmapped = entries.filter(([, key]) => !key).map(([column]) => `「${column}」`)
-  const missing = ['supplierName', 'category'].filter((key) => !entries.some(([, k]) => k === key)).map((key) => (key === 'supplierName' ? '供应商名称' : '类别'))
+  const missing = ['supplierName', 'category'].filter((key) => !entries.some(([, k]) => k === key) && !(key === 'category' && res?.defaultCategory)).map((key) => (key === 'supplierName' ? '供应商名称' : '类别'))
   const lines = [
     `建议已填回导入窗口：表头在第 ${v(res?.proposal?.headerRow)} 行，共 ${v(s.total)} 行数据，${v(s.valid)} 行可导入，${v(s.errors)} 行有错误，${v(s.warnings)} 行有提醒，${v(s.duplicates)} 行与库里已有资料重复。`,
     `已对应：${mapped.join('、') || '无'}。`,
   ]
   if (unmapped.length) lines.push(`不导入：${unmapped.join('、')}。`)
+  if (res?.defaultCategory) lines.push(`整批类别：${categoryLabel(res.defaultCategory)}（表里没有类别列或类别列为空时，整批按这个类别导入）。`)
   if (missing.length) lines.push(`还缺必填的「${missing.join('、')}」没有对应到任何列：表格里确实没有能当它的列就如实告诉用户，不要硬凑；用户也可以在导入窗口里自己选。`)
   lines.push('这只是建议，导入窗口里的对应关系和每一行都要由用户核对。请让用户回到「企业空间 → 供应商资源库 → 导入表格」查看，确认无误后由用户点「确认导入」；你不能替用户导入。')
   return lines.join('\n')

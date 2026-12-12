@@ -1,0 +1,120 @@
+/**
+ * 研学演示文稿插件：生成 + 手术精修。
+ *
+ * 生成：手册 JSON → PPTX、策划数据 → 方案 PPTX（都是原生可编辑元素，没有整页截图）。
+ * 精修：让 Agent 看着真实 PPTX 的页面元素清单，对某一页做「只动点名元素」的修改，并能撤销。
+ */
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { createReadStream, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { registerDeckStudioTools } from './tools.ts'
+
+export const name = 'dsh-study-deck-studio'
+export const inject = ['tools', 'skills', 'webServer']
+
+export interface Config {
+  /** 演示文稿根目录；缺省 harness-poc/deck-studio。工具只能读写这个目录里的 .pptx。 */
+  deckRoot?: string
+  /** 每页保留的撤销快照份数，缺省 5。 */
+  maxSnapshotsPerSlide?: number
+  /** 生成 PPT 的正文字体；缺省 PingFang SC（macOS）。Linux/Windows 部署改成 Noto Sans CJK SC 或微软雅黑。 */
+  fontFamily?: string
+  /** 研学数据后端地址（方案 PPT 自己读策划数据用）；缺省读 YX_STUDY_API_BASE，再不行本机 8896。 */
+  studyApiBase?: string
+}
+
+const here = dirname(fileURLToPath(import.meta.url))
+const pluginRoot = resolve(here, '..')
+const defaultDeckRoot = resolve(here, '..', '..', '..', 'deck-studio')
+const FILE_PREFIX = '/study-deck/files'
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(body))
+}
+
+export function apply(ctx: Context, config: Config = {}): void {
+  const deckRoot = resolve(config.deckRoot ?? defaultDeckRoot)
+  mkdirSync(deckRoot, { recursive: true })
+
+  registerDeckStudioTools(ctx, {
+    deckRoot,
+    maxSnapshotsPerSlide: config.maxSnapshotsPerSlide ?? 5,
+    fontFace: config.fontFamily ?? 'PingFang SC',
+    fileUrlPrefix: FILE_PREFIX,
+    studyApiBase: config.studyApiBase,
+  })
+
+  // 下载/预览：让生成的 PPTX 有真实链接，策划工作台登记成果时要用。
+  ctx.effect(() =>
+    (ctx as any).webServer.register({
+      kind: 'prefix',
+      path: '/study-deck',
+      handler: async (req: IncomingMessage, res: ServerResponse) => {
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        try {
+          if (req.method === 'GET' && url.pathname.startsWith(`${FILE_PREFIX}/`)) {
+            const rest = decodeURIComponent(url.pathname.slice(FILE_PREFIX.length + 1))
+            if (!rest || rest.includes('\0')) {
+              json(res, 400, { error: 'invalid_path', message: '文件路径无效' })
+              return
+            }
+            const filePath = resolve(deckRoot, rest)
+            const inRoot = filePath.startsWith(resolve(deckRoot) + '/')
+            const stat = inRoot ? statSync(filePath, { throwIfNoEntry: false }) : undefined
+            if (!stat?.isFile()) {
+              json(res, 404, { error: 'not_found', message: '文件不存在' })
+              return
+            }
+            res.writeHead(200, {
+              'content-type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+              'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(filePath.split('/').pop() ?? 'deck.pptx')}`,
+              'content-length': String(stat.size),
+              'cache-control': 'private, max-age=60',
+            })
+            createReadStream(filePath).pipe(res)
+            return
+          }
+          if (req.method === 'GET' && url.pathname === '/study-deck/api/health') {
+            json(res, 200, {
+              ok: true,
+              deckRoot,
+              tools: [
+                'study_list_decks',
+                'study_inspect_slide',
+                'study_edit_slide',
+                'study_undo_slide',
+                'study_generate_deck',
+                'study_generate_proposal_deck',
+              ],
+            })
+            return
+          }
+          json(res, 404, { error: 'not_found', message: '没有这个操作' })
+        } catch (error) {
+          json(res, 500, { error: 'internal', message: (error as Error).message })
+        }
+      },
+    })
+  )
+
+  // 构建后入口在 lib/，源码直接跑（测试）时在 src/：两种位置都找一下。
+  const skillFile = [join(pluginRoot, 'skills'), join(pluginRoot, '..', 'skills')]
+    .map((dir) => join(dir, 'study-deck-studio', 'SKILL.md'))
+    .find((file) => existsSync(file))
+  if (!skillFile) {
+    throw new Error('dsh-study-deck-studio: 找不到技能文件 skills/study-deck-studio/SKILL.md')
+  }
+  ctx.effect(() =>
+    (ctx as any).skills.register({
+      name: 'study-deck-studio',
+      description:
+        '做 PPT 的用法：把手册或策划数据生成 PPTX，以及在已有 PPT 上只改点名的那一处（先看一页有哪些元素，再改，最后能撤销）。用户说「把这份手册做成 PPT」「把这次策划做成方案 PPT」「把第 3 页的标题改成…」「把那个数字改成…」时加载。',
+      content: readFileSync(skillFile, 'utf8'),
+      source: 'runtime',
+    })
+  )
+}

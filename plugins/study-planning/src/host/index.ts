@@ -234,7 +234,7 @@ export function apply(ctx: Context, config: Config = {}): void {
               type: 'object', additionalProperties: false,
               properties: {
                 resourceId: str('已有资源的编号（rs_ 开头）；新增时不填'),
-                category: { type: 'string', enum: ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other'], description: 'base 研学基地 / transport 交通 / lodging 住宿 / catering 餐饮 / mentor 导师 / insurance 保险 / materials 物料 / other 其他' },
+                category: { type: 'string', enum: ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other', 'course', 'venue', 'ground', 'media'], description: 'base 研学基地 / transport 交通 / lodging 住宿 / catering 餐饮 / mentor 导师 / insurance 保险 / materials 物料 / other 其他。供应商库的类别键也可以直接用：course 课程资源（按基地记）、venue 景区场馆、ground 地接旅行社、media 摄影摄像（都按其他记）' },
                 name: str('资源名称'),
                 provider: str('供应方（用户提供过才填）'),
                 capacity: str('容量，例如「可接待 200 人」'),
@@ -256,7 +256,7 @@ export function apply(ctx: Context, config: Config = {}): void {
               type: 'object', additionalProperties: false,
               properties: {
                 itemId: str('已有成本项的编号（bi_ 开头）；新增时不填'),
-                category: { type: 'string', enum: ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other'], description: '成本类别，取值同资源类别' },
+                category: { type: 'string', enum: ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other', 'course', 'venue', 'ground', 'media'], description: '成本类别，取值同资源类别' },
                 name: str('成本项名称'),
                 resourceId: str('关联的资源编号（可选）'),
                 quantity: str('数量，例如 "180" 或 "2.5"'),

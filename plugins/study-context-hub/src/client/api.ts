@@ -118,9 +118,17 @@ export interface QuoteImpact {
 export interface ImportRow {
   rowNo: number
   raw: Record<string, string>
+  /** 这一行会新增什么：供应商 / 服务 / 报价；库里都已有（或有错误）时是 null。 */
+  adds?: 'supplier' | 'service' | 'quote' | null
+  /** 按数字录入的列：银行账号、税号、座机只有按文本存才保得住，这些列会被重点检查。 */
+  numericColumns?: string[]
+  /** 值是错误值（#N/A 等）的列。 */
+  errorColumns?: string[]
+  /** 公式列（只读取表里保存的结果）。 */
+  formulaColumns?: string[]
   parsed: { supplierName?: string; category?: string; serviceName?: string; billingUnit?: string; prices?: { audience: string; priceState: PriceState; amountMinor: number | null }[]; [k: string]: unknown } | null
   issues: { level: 'error' | 'warning'; field: string; message: string }[]
-  duplicate: null | { kind: 'supplier' | 'service' | 'quote'; supplierId: string; serviceId?: string; quoteId?: string; confirmed: boolean }
+  duplicate: null | { kind: 'supplier' | 'service' | 'quote'; supplierId: string; serviceId?: string; quoteId?: string; confirmed: boolean; categoryDiffers?: boolean }
   decision: 'create' | 'update' | 'skip'
   result?: { outcome: 'created' | 'updated' | 'skipped' | 'failed'; message?: string; supplierId?: string; serviceId?: string; quoteIds?: string[] }
 }
@@ -135,6 +143,18 @@ export interface ImportBatch {
   /** 最近一次生效的表头建议（Agent 或用户给的）。 */
   proposal?: { headerRow: number; notes: string[]; proposedAt: number; by: 'agent' | 'user' }
   replayed?: boolean
+  /** 表里没有类别列（或类别列为空）时，整批统一归入的类别（内置键或 custom:名称）。 */
+  defaultCategory?: string | null
+  /** 疑似两级表头：分组行和子表头行的行号。 */
+  twoLevel?: { headerRow: number; subRow: number } | null
+  /** 文件里的工作表清单和各表行数（CSV 只有一张）。 */
+  sheets?: { name: string | null; rows: number }[]
+  /** 和具体某一行无关的提醒：重名列、两级表头、分隔符、编码、整批类别等。 */
+  notices?: string[]
+  /** CSV 实际用的分隔符和编码。 */
+  csv?: { delimiter: ',' | ';' | '\t'; encoding: 'utf-8' | 'utf-16' | 'gbk' }
+  /** 列表里：原表还在，表头或必填列还没确认。 */
+  sheetPending?: boolean
 }
 
 export interface ReferenceDocument {
@@ -197,11 +217,29 @@ export const ctxApi = {
   quoteImpact: (quoteId: string) => request<QuoteImpact>('GET', `quotes/${id(quoteId)}/impact`),
 
   templateUrl: `${BASE}/imports/template`,
-  uploadImport: (file: File) => { const form = new FormData(); form.append('file', file); return request<ImportBatch>('POST', 'imports', form) },
-  patchImport: (batchId: string, body: { mapping?: Record<string, string | null>; rowDecisions?: Record<string, 'create' | 'update' | 'skip'> }) => request<ImportBatch>('PATCH', `imports/${id(batchId)}`, body),
+  /** 上传表格；多工作表时可以指定读哪一张（按表名或第几张，从 1 开始）。 */
+  uploadImport: (file: File, sheet?: { name?: string | null; index?: number }) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (sheet?.name) form.append('sheet', sheet.name)
+    else if (sheet?.index) form.append('sheetIndex', String(sheet.index))
+    return request<ImportBatch>('POST', 'imports', form)
+  },
+  patchImport: (batchId: string, body: {
+    mapping?: Record<string, string | null>
+    rowDecisions?: Record<string, 'create' | 'update' | 'skip'>
+    /** 整批统一归入的类别；空串或 null 表示取消。 */
+    defaultCategory?: string | null
+    /** 行内修改：行号 → { 表格列名: 新值 }。 */
+    rowEdits?: Record<string, Record<string, string>>
+  }) => request<ImportBatch>('PATCH', `imports/${id(batchId)}`, body),
   /** 指定表头行（可不带对应关系，由系统按表头自动对应）。 */
-  proposeImport: (batchId: string, body: { headerRow: number; mapping?: Record<string, string | null>; notes?: string[] }) => request<ImportBatch>('POST', `imports/${id(batchId)}/proposal`, body),
+  proposeImport: (batchId: string, body: { headerRow: number; mapping?: Record<string, string | null>; notes?: string[]; defaultCategory?: string | null }) => request<ImportBatch>('POST', `imports/${id(batchId)}/proposal`, body),
   commitImport: (batchId: string) => request<ImportBatch>('POST', `imports/${id(batchId)}/commit`, {}),
+  /** 删除一条导入记录（只是记录，不动已经导入的供应商和报价）。 */
+  deleteImport: (batchId: string) => request<{ ok: true }>('DELETE', `imports/${id(batchId)}`),
+  /** 把这批导入的报价标为「已确认」；导入之后又改过价的不会动。 */
+  confirmImportedQuotes: (batchId: string) => request<{ confirmed: number; already: number; moved: number }>('POST', `imports/${id(batchId)}/confirm-quotes`, {}),
   imports: async () => batchList(await request<unknown>('GET', 'imports?limit=20')),
   importBatch: (batchId: string) => request<ImportBatch>('GET', `imports/${id(batchId)}`),
   failuresUrl: (batchId: string) => `${BASE}/imports/${id(batchId)}/failures.csv`,

@@ -92,7 +92,12 @@ function parseReport(stdout: string): Record<string, unknown> {
 export class OfficeRuntime {
   private python: string | undefined
   private kitCli: string | undefined
-  constructor(private readonly config: RuntimeConfig = {}) {}
+  // 不用参数属性，原因同 manual-schema.ts：Node 的类型剥离模式不支持它。
+  private readonly config: RuntimeConfig
+
+  constructor(config: RuntimeConfig = {}) {
+    this.config = config
+  }
 
   async pythonPath(): Promise<string> {
     if (this.python) return this.python
