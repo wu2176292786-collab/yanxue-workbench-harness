@@ -20,11 +20,9 @@ import { shanghaiDayKey, shanghaiResetAt } from "../../../image-quota/src/day.ts
 import type { CreditsConfig } from "../config.ts";
 import {
   asNumber,
-  costBasedCredits,
   deriveCreditsPerMtok,
   numeric6,
   round6,
-  textPriceCredits,
   type PricingRow,
 } from "./pricing.ts";
 

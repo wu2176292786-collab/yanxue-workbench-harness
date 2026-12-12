@@ -132,15 +132,6 @@ export interface DeleteUserResult {
   keyRevoked: boolean;
 }
 
-const ZERO_STATS: UserUsageRow = {
-  todaySpendCny: 0,
-  todayTokens: 0,
-  todayImages: 0,
-  totalSpendCny: 0,
-  totalTokens: 0,
-  totalImages: 0,
-};
-
 /** 以 day（YYYY-MM-DD，北京时间自然日）为终点，向前取 N 天，新的在前。 */
 function recentDays(day: string, count: number): string[] {
   const base = new Date(`${day}T00:00:00+08:00`).getTime();
