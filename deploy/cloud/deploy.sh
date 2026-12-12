@@ -183,7 +183,8 @@ fi
 echo "  runsc registered"
 
 # ── 3. 实例镜像（amd64，按内容缓存；构建约 7 分钟）────────────────────────
-INSTANCE_IMAGE="$(grep -E '^YX_INSTANCE_IMAGE=' .env | tail -1 | cut -d= -f2)"
+# grep 无匹配会在 pipefail 下提前退出，导致默认标签失效。环境覆盖顺序同 Compose。
+INSTANCE_IMAGE="${YX_INSTANCE_IMAGE:-$(sed -n 's/^YX_INSTANCE_IMAGE=//p' .env | tail -1)}"
 INSTANCE_IMAGE="${INSTANCE_IMAGE:-yx-harness:cloud-amd64}"
 step "3/7 实例镜像 $INSTANCE_IMAGE"
 # 每次按内容缓存构建，确保管理清单与本次实例镜像来自同一批输出。

@@ -1,5 +1,13 @@
 # Wave2 云上部署手册（内测，10 实例目标）
 
+## 升级前核对
+
+- 部署脚本从 `YX_INSTANCE_IMAGE` 读取本次实例镜像标签，默认 `yx-harness:cloud-amd64`。每次均按缓存重建，Spawner 从该镜像复制内置插件清单。启动前逐文件核对摘要。发布前保留上一批实例和 Spawner 的镜像 ID，回滚时成对恢复。已运行实例需按正常流程重建才会切换版本。
+- 团单通过平台单独安装。插件目录执行 `npm run release`，使用仓库根目录 `dist/trip/` 下通过解包测试的 tgz。行业知识变化时要同步更新实例镜像和团单包，并保留上版包供回滚。
+- 核对积分预留令牌 `YX_BUDGET_TOKEN`，空值会关闭预留。用 `YX_BUDGET_RESERVE_TEXT`（默认 5）和 `YX_BUDGET_RESERVE_IMAGE`（默认 12）替代无效的 `YX_BUDGET_RESERVE_CREDITS`。移除旧金额预算变量 `YX_DAILY_BUDGET_CNY` 及外部重置任务，核查旧密钥是否仍需限额。不要批量清零历史支出。
+- `YX_IMAGE_QUOTA_ENABLED=0` 关闭每日张数上限。网关与 Spawner 必须指向同一 Redis 和同一图片事件流。上线后核对成功张数、流水与余额，过去缺失的事件不会自动补记。
+
+
 > 目标机：`root@211.159.186.39`（腾讯云 Rocky Linux 9.4，4 核 15GB）
 > 本目录是全部云上操作的唯一入口。三套手册：**部署 / 回滚 / 清理**。
 > 红线：不碰宿主机既有生产（14 个容器、22/80/443 端口、nginx、mysql 等）；

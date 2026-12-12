@@ -440,7 +440,7 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
 
 ⚠️ **实例镜像是 `yx-harness:cloud-amd64`，改 entrypoint 必须在云上重新构建该镜像**
 （`docker build -f deploy/images/harness/Dockerfile -t yx-harness:cloud-amd64 .`，amd64 约 7 分钟，
-多数层有缓存时更快）。compose 栈不含它，光跑 deploy.sh 不会重建（除非 BUILD_HARNESS=1）。
+多数层有缓存时更快）。当前 deploy.sh 每次都用缓存重建实例和 Spawner，并在启动前核对插件清单。
 
 ## 平台级模板共享层（2026-12-04）
 
@@ -453,7 +453,7 @@ entrypoint 退出、实例永远无法重启（强制回收后用户回不了工
   `template-refs/` 只读挂到 `study-backend:/opt/template-refs`。实例镜像同时内置只读副本
   `/opt/harness/template-refs`，插件本地优先、缺失时回落内网后端（实例 → 172.32.40.11:8896
   是既有白名单）。
-- 部署影响：重建 `yx-cloud-study-backend-1` + 实例镜像 `yx-harness:0.1.0`（BUILD_HARNESS=1）；
+- 部署影响：重建 `yx-cloud-study-backend-1` + 当时的实例镜像 `yx-harness:0.1.0`；
   不碰 caddy/spawner/宿主机既有生产；存量实例可通过 `docker cp template-refs /data/workspace/`
   即时生效，新实例直接带图。
 - 云上副本必须包含 `template-refs/`（旧副本曾漏同步）。
