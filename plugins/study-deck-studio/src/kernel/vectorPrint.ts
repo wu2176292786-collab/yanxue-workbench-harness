@@ -84,6 +84,8 @@ export interface VectorPrintParams {
   orgName?: string;
   contactPhone?: string;
   pageLayout?: PageLayoutMode;
+  /** 横版方案用于投屏；不改变手册和竖版印刷的原版式。 */
+  proposalPresentation?: boolean;
   /** 正文字体，必须是目标机器上装了的字体。 */
   fontFace: string;
   copy: VectorPrintCopy;
@@ -652,16 +654,16 @@ function estimateLines(text: string, charsPerLine: number): number {
   return Math.max(1, Math.ceil(text.length / charsPerLine));
 }
 
-function paginateBullets(items: BulletItem[], portrait: boolean): BulletItem[][] {
-  const charsPerLine = portrait ? 34 : 66;
-  const maxChars = portrait ? 96 : 150;
+function paginateBullets(items: BulletItem[], portrait: boolean, presentation = false): BulletItem[][] {
+  const charsPerLine = portrait ? 34 : presentation ? 36 : 66;
+  const maxChars = portrait ? 96 : presentation ? 72 : 150;
   const expanded: BulletItem[] = [];
   for (const item of items) {
     const parts = splitLongText(item.text, maxChars);
     parts.forEach((part, idx) => expanded.push({ ...item, text: part, continued: idx > 0 }));
   }
 
-  const capacity = portrait ? 29 : 18;
+  const capacity = portrait ? 29 : presentation ? 10.2 : 18;
   const pages: BulletItem[][] = [];
   let current: BulletItem[] = [];
   let used = 0;
@@ -688,13 +690,14 @@ function addTextFit(
   h: number,
   palette: Palette,
   portrait: boolean,
-  fontFace: string
+  fontFace: string,
+  presentation = false
 ) {
-  const fontSize = portrait ? 10.8 : 12;
-  const lineH = portrait ? 0.225 : 0.27;
+  const fontSize = portrait ? 10.8 : presentation ? 20 : 12;
+  const lineH = portrait ? 0.225 : presentation ? 0.42 : 0.27;
   let cursorY = y;
   for (const item of items) {
-    const charsPerLine = portrait ? 34 : 66;
+    const charsPerLine = portrait ? 34 : presentation ? 36 : 66;
     const lines = estimateLines(item.text, charsPerLine);
     const itemH = Math.min(h - (cursorY - y), lines * lineH + (item.isHeading ? 0.12 : 0.07));
     if (itemH <= 0.05) break;
@@ -720,7 +723,7 @@ function addTextFit(
       valign: "top",
       margin: 0,
       breakLine: true,
-      fit: "shrink",
+      ...(presentation ? {} : { fit: "shrink" }),
     });
     cursorY += itemH + (item.isHeading ? 0.08 : 0.055);
     if (cursorY > y + h) break;
@@ -743,12 +746,13 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
   } = params;
   const layoutSpec = getPageLayoutSpec(pageLayout);
   const portrait = layoutSpec.isPortrait;
+  const presentation = !portrait && params.proposalPresentation === true;
   // 内部始终使用成熟的 A4/16:9 逻辑坐标系排版；A5 仅在最终写入 PPT 对象时整体等比缩放。
   const pageW = portrait ? 8.27 : 13.33;
   const pageH = portrait ? 11.69 : 7.5;
   const marginX = portrait ? 0.56 : 0.62;
   const contentW = pageW - marginX * 2;
-  const contentTop = portrait ? 1.06 : 0.98;
+  const contentTop = portrait ? 1.06 : presentation ? 1.28 : 0.98;
   const contentBottom = pageH - (portrait ? 0.72 : 0.62);
   const contentH = contentBottom - contentTop;
   const palette = resolvePrintPalette(theme);
@@ -981,9 +985,9 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
     slide.addText(title, {
       x: marginX + (sectionNo !== undefined ? 0.68 : 0),
       y: 0.28,
-      w: pageW - marginX * 2 - (sectionNo !== undefined ? 1.1 : 0),
-      h: 0.42,
-      fontSize: portrait ? 15 : 17,
+      w: pageW - marginX * 2 - (sectionNo !== undefined ? presentation ? 0.82 : 1.1 : 0) - (presentation && orgName?.trim() ? 1.85 : 0),
+      h: presentation ? 0.68 : 0.42,
+      fontSize: portrait ? 15 : presentation ? 30 : 17,
       bold: true,
       color: palette.ink,
       fontFace: FONT,
@@ -1104,6 +1108,48 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
     });
   }
 
+  /** 行程按天展示，少拿宽表挤小字；仍是可编辑的文本和形状。 */
+  const addPresentationItinerary = (rows: string[][], sectionNo: number): void => {
+    const groups = new Map<string, string[][]>();
+    for (const row of rows) {
+      const day = row[0] || "日期待确认";
+      if (!groups.has(day)) groups.set(day, []);
+      groups.get(day)!.push(row);
+    }
+    for (const [day, entries] of groups) {
+      const details = entries.flatMap((row) => {
+        const title = splitLongText(row[3] || "安排待确认", 28);
+        const meta = [row[4] ? `地点：${row[4]}` : "", row[5] ? `学习目标：${row[5]}` : ""]
+          .filter(Boolean).flatMap((line) => splitLongText(line, 39));
+        const pieces: { time: string; title: string; meta: string[] }[] = [];
+        for (let i = 0; i < Math.max(title.length, Math.ceil(meta.length / 2), 1); i++) {
+          pieces.push({ time: i === 0 ? [row[1], row[2]].filter(Boolean).join("\n") : "续",
+            title: title[i] ?? "行程说明（续）", meta: meta.slice(i * 2, i * 2 + 2) });
+        }
+        return pieces;
+      });
+      for (let i = 0; i < details.length; i += 3) {
+        const slide = addVectorSlide();
+        const suffix = details.length > 3 ? ` · ${Math.floor(i / 3) + 1}/${Math.ceil(details.length / 3)}` : "";
+        addChrome(slide, `课程行程 · ${day}${suffix}`, sectionNo);
+        details.slice(i, i + 3).forEach((card, idx) => {
+          const y = contentTop + idx * 1.79;
+          slide.addShape(pptx.ShapeType.roundRect, { x: marginX, y, w: contentW, h: 1.59,
+            fill: { color: "FFFFFF" }, line: { color: palette.line, width: 0.8 }, rectRadius: 0.08 });
+          slide.addShape(pptx.ShapeType.rect, { x: marginX, y: y + 0.1, w: 0.06, h: 1.39,
+            fill: { color: palette.primary }, line: noLine(palette.primary) });
+          slide.addText(card.time, { x: marginX + 0.2, y: y + 0.29, w: 2.05, h: 0.95,
+            fontSize: 17, bold: true, color: palette.primary, fontFace: FONT, valign: "middle", margin: 0 });
+          slide.addText(card.title, { x: marginX + 2.38, y: y + 0.19, w: contentW - 2.67, h: 0.41,
+            fontSize: 23, bold: true, color: palette.ink, fontFace: FONT, valign: "middle", margin: 0 });
+          card.meta.forEach((line, metaIndex) => slide.addText(line, { x: marginX + 2.38,
+            y: y + 0.77 + metaIndex * 0.36, w: contentW - 2.67, h: 0.35,
+            fontSize: 17, color: palette.muted, fontFace: FONT, valign: "middle", margin: 0 }));
+        });
+      }
+    }
+  };
+
   validSections.forEach((sec, secIdx) => {
     const cleanTitle = sec.title.replace(/^#+\s*/, "");
     const { bullets, tables } = parseSectionForSlide(sec.content);
@@ -1112,6 +1158,10 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
       const table = tables[0];
       const header = table[0] || [];
       const rows = table.slice(1);
+      if (presentation && !bullets.length && rows.length && header.join("|") === "日期|时间|类型|安排|地点|学习目标") {
+        addPresentationItinerary(rows, secIdx + 1);
+        return;
+      }
       const rowsPerPage = portrait ? 11 : 6;
       const chunks = Math.max(1, Math.ceil(rows.length / rowsPerPage));
       for (let c = 0; c < chunks; c++) {
@@ -1198,7 +1248,7 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
         }
       }
     } else {
-      const pages = paginateBullets(bullets, portrait);
+      const pages = paginateBullets(bullets, portrait, presentation);
       pages.forEach((pageItems, pageIdx) => {
         const slide = addVectorSlide();
         addChrome(slide, pages.length > 1 ? `${cleanTitle}（${pageIdx + 1}/${pages.length}）` : cleanTitle, secIdx + 1);
@@ -1228,7 +1278,8 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
           contentH - 0.48,
           palette,
           portrait,
-          FONT
+          FONT,
+          presentation
         );
       });
     }

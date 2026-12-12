@@ -67,6 +67,7 @@ export async function buildDeckFromSource(params: {
   layout?: PageLayoutMode
   fontFace: string
   overwrite?: boolean
+  proposalPresentation?: boolean
   copy: VectorPrintCopy
   storedHandbook?: boolean
   /** 取数阶段已经产生的提醒（例如校验器给的），一并回给调用方。 */
@@ -108,6 +109,7 @@ export async function buildDeckFromSource(params: {
     orgName: source.orgName,
     contactPhone: source.contactPhone,
     pageLayout: layout,
+    proposalPresentation: params.proposalPresentation,
     fontFace: params.fontFace,
     copy,
   })
@@ -217,6 +219,7 @@ export async function generateProposalDeck(params: {
     fontFace: params.fontFace,
     overwrite: params.overwrite,
     copy: proposalDeckCopy(snapshot.revision),
+    proposalPresentation: true,
   })
   return {
     ...result,

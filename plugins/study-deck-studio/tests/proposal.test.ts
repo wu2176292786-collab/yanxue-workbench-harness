@@ -19,6 +19,7 @@ import {
 import { quantityText as backendQuantityText, yuan as backendYuan } from '../../../study-mock/server/src/planning/budget.ts'
 import { NOW, PROJECT_NAME, buildSnapshot } from './proposal-fixture.ts'
 import { openDeck, readPartText } from '../src/deck-file.ts'
+import { generateProposalDeck } from '../src/deck-generate.ts'
 import { quantityText, yuan } from '../src/deck-source.ts'
 import { parseSpTreeDirectElements } from '../src/kernel/pptxXmlSurgicalEditor.ts'
 import {
@@ -194,6 +195,24 @@ test('生成：真实策划数据产出可打开的 PPTX，表格是原生表格
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('横版行程按天排，标题和活动是原生大字；竖版保留打印表格', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'yx-proposal-present-'))
+  try {
+    const overview = await generateProposalDeck({ deckRoot: root, planning: buildSnapshot(), filename: '投屏', fontFace: 'Noto Sans CJK SC' })
+    const portrait = await generateProposalDeck({ deckRoot: root, planning: buildSnapshot(), filename: '打印', layout: 'portrait_a4', fontFace: 'Noto Sans CJK SC' })
+    const wide = await openDeck(join(root,overview.deckPath))
+    const print = await openDeck(join(root,portrait.deckPath))
+    const widePages = await Promise.all(wide.slides.map(slide => readPartText(wide.zip,slide.slidePath)))
+    const printPages = await Promise.all(print.slides.map(slide => readPartText(print.zip,slide.slidePath)))
+    const itinerary = widePages.filter(x=>x.includes('课程行程 · 第'))
+    assert.equal(itinerary.length,3)
+    assert.ok(itinerary.every(x=>!x.includes('<a:tbl>') && /sz="3000"/.test(x) && /sz="2300"/.test(x)))
+    assert.ok(itinerary[2].includes('成果汇报与答辩') && itinerary[2].includes('返程'))
+    assert.ok(printPages.some(x=>x.includes('课程行程') && x.includes('<a:tbl>')))
+    assert.equal(overview.outOfBoundsTextCount,0)
+  } finally { await rm(root,{recursive:true,force:true}) }
 })
 
 test('生成后可以直接手术精修并撤销（改字不需要重做整份文件）', async () => {
