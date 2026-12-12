@@ -74,3 +74,8 @@ docs/deploy/spike-03/harness-context/
 
 plugins/study-trip-workflow/*.tgz
 /services/image-quota/src/*.js
+
+# 实验快照按需恢复，见 scripts/restore-experiments.py
+/experiments/ppt-visual-spike/fonts/
+/experiments/ppt-visual-spike/output/
+/deck-studio/*.pptx

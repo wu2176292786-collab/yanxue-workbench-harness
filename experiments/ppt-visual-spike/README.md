@@ -4,6 +4,24 @@
 
 结论与数据见 [`findings.md`](./findings.md)，现状审查见 [`audit.md`](./audit.md)。
 
+## 恢复基准文件
+
+从仓库根目录运行 `python3 scripts/restore-experiments.py`。脚本从提交
+`7646e45c18918a0a67aee02b84e28da64fb43a74` 提取 5 个字体、144 个实验输出
+（含原始背景、测量结果和手术式编辑样例）及根目录下的 Deck Studio 样例。
+脚本逐文件核对 [SHA-256 清单](../baseline.sha256)，跳过相同文件，遇到改动则停止。
+可用 `--dest` 指定空目录来对照现有工作。恢复过程无需调用生图服务。
+
+浅克隆需先取得该提交，或使用 `--source` 指向离线快照的解包目录。
+在完整仓库可重新生成离线快照。
+
+```sh
+git archive --format=tar.gz -o experiments-7646e45.tar.gz 7646e45c18918a0a67aee02b84e28da64fb43a74 -- \
+  experiments/ppt-visual-spike/fonts experiments/ppt-visual-spike/output deck-studio \
+  runtime-a2 deploy/gateway/Dockerfile.spike deploy/gateway/docker-compose.spike.yml \
+  deploy/gateway/litellm-config.spike.yaml deploy/gateway/verify-spike04.sh
+```
+
 ## 目录
 
 ```text
