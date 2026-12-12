@@ -1,0 +1,307 @@
+/** Durable, per-workbench backend for whole-slide image-to-image.
+ * No public route, paid provider or permission bypass is installed by importing this module.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { chmodSync, mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import JSZip from 'jszip'
+import PptxGenJSModule from 'pptxgenjs'
+import { nativeCostFacts } from './showcase-review.ts'
+import { getOrderedSlideParts } from './kernel/pptxSlideOrder.ts'
+
+export type Scope = { owner: string; project: string }
+export type Verdict = { state: 'needs-review' | 'blocked'; findings: string[] }
+export type SubmitResult =
+  | { kind: 'complete'; png: Uint8Array }
+  | { kind: 'pending' }
+  | { kind: 'not-started'; reason: string }
+
+export interface ShowcasePorts {
+  /** All paid implementations must validate a fresh, trusted approval at submit time.
+   * Never ask an untrusted caller to supply a boolean such as approved:true.
+   */
+  submit(request: { scope: Scope; sourceSha: string; jobId: string; page: number; key: string; input: Uint8Array; style: string }): Promise<SubmitResult>
+  /** Read only. Unknown status must never cause a second submission. */
+  lookup(key: string): Promise<SubmitResult>
+  render(source: Uint8Array, page: number): Promise<Uint8Array>
+  review(candidate: Uint8Array, expected: readonly string[]): Promise<Verdict>
+}
+
+type State = 'queued' | 'preparing' | 'submitted' | 'uncertain' | 'review' | 'retryable' | 'accepted'
+type Decision = { picked: 'candidate' | 'source'; sha: string; actor: string; note: string; at: number }
+type Page = {
+  number: number; expected: string[]; state: State; attempt: number; key?: string; lease?: number; lookupAfter?: number
+  history?: { attempt: number; candidate?: { sha: string; verdict: Verdict }; problem?: string }[]
+  sourceImage?: string; candidate?: { sha: string; verdict: Verdict }; decision?: Decision; problem?: string
+}
+type Job = {
+  id: string; scope: Scope; requestId: string; sourceSha: string; style: string; pages: Page[]; madeAt: number
+  output?: { sha: string; pageShas: string[]; at: number }
+}
+export class ShowcaseError extends Error {
+  readonly code: string
+  constructor(code: string, message: string) { super(message); this.code = code }
+}
+const fail = (code: string, message: string): never => { throw new ShowcaseError(code, message) }
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const maximumInput = 25 * 1024 * 1024
+const maximumSlideImage = 8 * 1024 * 1024
+
+function pngSize(bytes: Uint8Array) {
+  const b = Buffer.from(bytes)
+  if (bytes.length < 45 || bytes.length > maximumSlideImage || b.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
+      b.toString('ascii', 12, 16) !== 'IHDR' || b.readUInt32BE(8) !== 13 ||
+      b.toString('hex', b.length - 12) !== '0000000049454e44ae426082') fail('bad_image', '页图不是受支持的 PNG。')
+  const w = b.readUInt32BE(16), h = b.readUInt32BE(20)
+  if (w < 640 || h < 360 || w * h > 16_000_000 || Math.abs(w / h - 16 / 9) > 0.008) {
+    fail('bad_image_size', '放映版需要横版 16:9 高清页图，不拉伸，不裁剪。')
+  }
+  return { w, h }
+}
+const xmlText = (s: string) => s.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[a-f\d]+);/gi, entity => {
+  const raw = entity.slice(1, -1)
+  if (raw.startsWith('#')) {
+    const n = raw[1] === 'x' ? parseInt(raw.slice(2), 16) : Number(raw.slice(1))
+    return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : entity
+  }
+  return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[raw] ?? entity
+})
+async function sourcePages(source: Uint8Array, limit: number) {
+  if (!source.byteLength || source.byteLength > maximumInput) fail('bad_source_size', '源稿超过试点大小限制。')
+  let zip: JSZip
+  try { zip = await JSZip.loadAsync(source) } catch { return fail('bad_source', '源稿不是可读的 PPTX。') }
+  const presentation = await zip.file('ppt/presentation.xml')?.async('string') ?? ''
+  const geom = /<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/.exec(presentation)
+  if (!geom || Math.abs(Number(geom[1]) / Number(geom[2]) - 16 / 9) > 0.008) fail('bad_source_aspect', '试点只支持 16:9 可编辑源稿。')
+  const ordered = await getOrderedSlideParts(zip)
+  if (!ordered.length || ordered.length > limit || ordered.some(p => !p.rId)) {
+    fail('bad_source_pages', `源稿必须有明确的放映页序，试点最多 ${limit} 页；不自动丢页。`)
+  }
+  const pages: Page[] = []
+  for (const p of ordered) {
+    const xml = await zip.file(p.slidePath)?.async('string') ?? ''
+    if (/<p:sld\b[^>]*\bshow="(?:0|false)"/.test(xml)) fail('hidden_slide', '试点不混合隐藏页和放映页，请先明确页范围。')
+    const expected = Array.from(xml.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g), m => xmlText(m[1])).filter(t => t.trim())
+    expected.push(...nativeCostFacts(xml,xmlText))
+    pages.push({ number: p.displayIndex, expected, state: 'queued', attempt: 1 })
+  }
+  return pages
+}
+
+/** Atomic SQLite transactions fence worker claims and approval. Deploy only on local instance storage. */
+export function createShowcaseBackend(filename: string, ports: ShowcasePorts, options: { limit?: number; clock?: () => number } = {}) {
+  mkdirSync(dirname(filename), { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(filename)
+  if (filename !== ':memory:') chmodSync(filename, 0o600)
+  db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, project TEXT NOT NULL, request TEXT NOT NULL,
+      doc TEXT NOT NULL, UNIQUE(owner,project,request));
+    CREATE TABLE IF NOT EXISTS blobs(owner TEXT NOT NULL, project TEXT NOT NULL, sha TEXT NOT NULL, bytes BLOB NOT NULL,
+      PRIMARY KEY(owner,project,sha));`)
+  const time = options.clock ?? Date.now
+  const maxPages = options.limit ?? 3
+  const tx = <T>(fn: () => T): T => {
+    db.exec('BEGIN IMMEDIATE')
+    try { const result = fn(); db.exec('COMMIT'); return result } catch (err) { db.exec('ROLLBACK'); throw err }
+  }
+  const find = (scope: Scope, id: string): Job => {
+    const row = db.prepare('SELECT doc FROM jobs WHERE id=? AND owner=? AND project=?').get(id, scope.owner, scope.project)
+    if (!row) return fail('not_found', '没有找到本项目的放映任务。')
+    return JSON.parse(String(row.doc)) as Job
+  }
+  const write = (job: Job) => { db.prepare('UPDATE jobs SET doc=? WHERE id=?').run(JSON.stringify(job), job.id) }
+  const pageOf = (job: Job, number: number): Page =>
+    (Number.isSafeInteger(number) && number >= 1 && job.pages[number - 1]) || fail('bad_page', '没有这页。')
+  const put = (scope: Scope, bytes: Uint8Array) => {
+    const digest = sha(bytes)
+    db.prepare('INSERT OR IGNORE INTO blobs VALUES(?,?,?,?)').run(scope.owner, scope.project, digest, bytes)
+    return digest
+  }
+  const blob = (scope: Scope, digest: string): Uint8Array => {
+    const row = db.prepare('SELECT bytes FROM blobs WHERE owner=? AND project=? AND sha=?').get(scope.owner, scope.project, digest)
+    if (!(row?.bytes instanceof Uint8Array) || sha(row.bytes) !== digest) return fail('missing_blob', '没有通过文件完整性检查。')
+    return row.bytes
+  }
+  const mutate = (scope: Scope, id: string, cb: (job: Job) => void) => tx(() => {
+    const job = find(scope, id)
+    cb(job); write(job)
+    return job
+  })
+  const finish = async (scope: Scope, id: string, number: number, key: string, result: SubmitResult) => {
+    let verdict: Verdict | undefined
+    if (result.kind === 'complete') {
+      const job = find(scope,id)
+      const page = pageOf(job,number)
+      if (page.key !== key || !['submitted','uncertain'].includes(page.state)) return job
+      try {
+        pngSize(result.png)
+        verdict = await ports.review(result.png, page.expected)
+        if (!verdict || !['blocked','needs-review'].includes(verdict.state) || !Array.isArray(verdict.findings)) {
+          fail('bad_review', '内容检查没有返回可用结果。')
+        }
+        verdict = { state: verdict.state, findings: verdict.findings.map(String).slice(0, 40).map(x=>x.slice(0,300)) }
+      } catch {
+        return mutate(scope,id,j=>{
+          const p = pageOf(j,number)
+          if (p.key === key && ['submitted','uncertain'].includes(p.state)) {
+            p.state = 'uncertain'; p.problem = '候选图或检查结果不可用。禁止自动再次提交。'
+          }
+        })
+      }
+    }
+    return mutate(scope,id,j=>{
+      const p = pageOf(j,number)
+      if (p.key !== key || !['submitted','uncertain'].includes(p.state)) return
+      if (result.kind === 'complete' && verdict) {
+        p.candidate = { sha: put(scope,result.png), verdict }
+        p.state = 'review'; delete p.problem
+      } else if (result.kind === 'not-started') {
+        p.state = 'retryable'; p.problem = result.reason.slice(0,300)
+      } else { p.state = 'uncertain'; p.problem = '等待供应方确认，不重复提交。' }
+    })
+  }
+  const service = {
+    close: () => db.close(),
+    status: find,
+    async start(scope: Scope, requestId: string, source: Uint8Array, style: string) {
+      if (!scope.owner.trim() || !/^p_[A-Za-z0-9]{1,40}$/.test(scope.project) || !/^[\w-]{8,100}$/.test(requestId) || !style.trim() || style.length > 2000) {
+        fail('bad_request', '项目范围、请求编号和视觉规范必须明确。')
+      }
+      const frozen = Buffer.from(source)
+      const pages = await sourcePages(frozen, maxPages)
+      return tx(() => {
+        const existing = db.prepare('SELECT id FROM jobs WHERE owner=? AND project=? AND request=?').get(scope.owner,scope.project,requestId)
+        if (existing) {
+          const job = find(scope,String(existing.id))
+          if (job.sourceSha !== sha(frozen) || job.style !== style) return fail('request_conflict', '同一请求不能混入另一份源稿或视觉规范。')
+          return job
+        }
+        const job: Job = { id: randomUUID(), scope, requestId, sourceSha: put(scope,frozen), pages, style, madeAt: time() }
+        db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?)').run(job.id,scope.owner,scope.project,requestId,JSON.stringify(job))
+        return job
+      })
+    },
+    async process(scope: Scope, id: string, number: number) {
+      let claim: string | undefined
+      const job = mutate(scope,id,j=>{
+        const p = pageOf(j,number)
+        if (j.output || !(p.state === 'queued' || (p.state === 'preparing' && (p.lease ?? 0) < time()))) return
+        claim = randomUUID()
+        p.key = claim; p.state = 'preparing'; p.lease = time()+90_000
+      })
+      if (!claim) return job
+      let input: Uint8Array
+      try {
+        const frozenPage = pageOf(job,number).sourceImage
+        input = frozenPage ? blob(scope,frozenPage) : await ports.render(blob(scope,job.sourceSha),number)
+        pngSize(input)
+      } catch {
+        return mutate(scope,id,j=>{
+          const p = pageOf(j,number)
+          if (p.key === claim && p.state === 'preparing') { p.state = 'retryable'; p.problem = '源稿导出失败，未请求生图。' }
+        })
+      }
+      let dispatch = false
+      const prepared = mutate(scope,id,j=>{
+        const p = pageOf(j,number)
+        if (p.key !== claim || p.state !== 'preparing' || (p.lease ?? 0) < time()) return
+        p.sourceImage = put(scope,input)
+        p.state = 'submitted' // Must become durable BEFORE the provider may see the request.
+        p.lookupAfter = time()+90_000
+        dispatch = true
+      })
+      if (!dispatch) return prepared
+      let result: SubmitResult
+      try { result = await ports.submit({scope,sourceSha:job.sourceSha,jobId:id,page:number,key:claim,input,style:job.style}) }
+      catch { result = { kind: 'pending' } }
+      return finish(scope,id,number,claim,result)
+    },
+    async reconcile(scope: Scope, id: string, number: number) {
+      const job = find(scope,id), p = pageOf(job,number)
+      if (!p.key || !['submitted','uncertain'].includes(p.state) ||
+          (p.state==='submitted' && (p.lookupAfter??0)>time())) return job
+      let result: SubmitResult
+      try { result = await ports.lookup(p.key) } catch { result = { kind: 'pending' } }
+      return finish(scope,id,number,p.key,result)
+    },
+    retry(scope: Scope, id: string, number: number) {
+      return mutate(scope,id,j=>{
+        const p = pageOf(j,number)
+        if (j.output || p.attempt >= 3 || !['review','retryable'].includes(p.state)) fail('cannot_retry', '仅已结清的尝试可重做，最多三次。')
+        ;(p.history ??= []).push({ attempt: p.attempt, candidate:p.candidate, problem:p.problem })
+        p.state = 'queued'; p.attempt++; delete p.candidate; delete p.key; delete p.problem
+      })
+    },
+    decide(scope: Scope, id: string, number: number, review: { picked: 'candidate'|'source'; actor: string; sha: string; note: string }) {
+      return mutate(scope,id,j=>{
+        const p = pageOf(j,number)
+        if (j.output || !['review','retryable','accepted'].includes(p.state) || !review.actor.trim() || !review.note.trim()) {
+          fail('bad_decision', '请核对当前版本并记录采用原因。')
+        }
+        if (review.picked === 'candidate') {
+          if (!p.candidate || p.candidate.sha !== review.sha || p.candidate.verdict.state !== 'needs-review') {
+            fail('blocked_candidate', '候选未通过事实检查或版本已变，不能采用。')
+          }
+        } else if (review.picked !== 'source' || p.sourceImage !== review.sha) fail('wrong_source', '找不到该页已渲染的原图。')
+        p.decision = { ...review, at: time() }; p.state = 'accepted'
+      })
+    },
+    /** One bounded scheduling tick. Existing uncertain submissions only get status queries. */
+    async tick(scope: Scope, id: string): Promise<Job> {
+      const work = find(scope,id).pages.filter(p=>p.state === 'queued' ||
+        (p.state === 'preparing' && (p.lease ?? 0) < time()) || (p.state === 'submitted' && (p.lookupAfter??0)<=time()) || p.state === 'uncertain')
+      // Prefer remaining pages; unknown receipts must not starve untouched pages.
+      work.sort((a,b)=>Number(['submitted','uncertain'].includes(a.state))-Number(['submitted','uncertain'].includes(b.state)))
+      for (const page of work.slice(0,2)) {
+        if (['submitted','uncertain'].includes(page.state)) await service.reconcile(scope,id,page.number)
+        else await service.process(scope,id,page.number)
+      }
+      return find(scope,id)
+    },
+    image(scope: Scope, id: string, number: number, which: 'source'|'candidate') {
+      const p = pageOf(find(scope,id),number)
+      const ref = which === 'source' ? p.sourceImage : p.candidate?.sha
+      if (!ref) return fail('missing_image', '该页还没有对应的预览。')
+      return blob(scope,ref)
+    },
+    async export(scope: Scope, id: string) {
+      const job = find(scope,id)
+      if (job.output) return { manifest:job.output, pptx:blob(scope,job.output.sha) }
+      if (!job.pages.every(p=>p.state === 'accepted' && p.decision)) return fail('missing_decisions','仍有页面没有确认，不能合成放映版。')
+      const picks = job.pages.map(p=>p.decision!.sha)
+      const images = picks.map(x => blob(scope,x))
+      const Pptx = PptxGenJSModule as unknown as new() => {
+        layout: string; title: string; addSlide(): {addImage(input: Record<string,unknown>): void}
+        write(input: {outputType:string}): Promise<Buffer>
+      }
+      const file = new Pptx(); file.layout = 'LAYOUT_WIDE'; file.title = '研学方案 · 放映版'
+      for (const png of images) {
+        pngSize(png)
+        file.addSlide().addImage({data:'image/png;base64,'+Buffer.from(png).toString('base64'),x:0,y:0,w:40/3,h:7.5})
+      }
+      const pptx = await file.write({outputType:'nodebuffer'})
+      const zip = await JSZip.loadAsync(pptx)
+      const order = await getOrderedSlideParts(zip)
+      if (order.length !== picks.length) fail('bad_export','输出页数与确认的页序不一致。')
+      for (let i=0; i<order.length; i++) {
+        const rels = await zip.file(order[i].relsPath)?.async('string') ?? ''
+        const path = /Target="\.\.\/media\/([^"/]+\.png)"/.exec(rels)?.[1]
+        const media = path ? await zip.file('ppt/media/'+path)?.async('uint8array') : undefined
+        if (!media || sha(media) !== picks[i]) fail('bad_export','放映版图片与确认页序不一致。')
+      }
+      const output = mutate(scope,id,latest=>{
+        if (latest.output) return
+        if (latest.pages.some((p,i)=>p.state !== 'accepted' || p.decision?.sha !== picks[i])) {
+          fail('conflict','合成期间有页面发生变化。请重新核对。')
+        }
+        latest.output = { sha:put(scope,pptx),pageShas:picks,at:time() }
+      }).output!
+      return { manifest:output, pptx:blob(scope,output.sha) }
+    },
+  }
+  return service
+}
+
+export { createShowcaseOfficeRenderer } from './showcase-office.ts'
+export { compareShowcaseAmounts } from './showcase-review.ts'
