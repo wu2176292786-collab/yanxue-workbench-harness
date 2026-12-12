@@ -8,14 +8,10 @@ import { CreditsPill } from './credits/CreditsPill.tsx'
 import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
 import { formatCredits } from './credits/api.ts'
 
-// 保留旧会话面板偏好：旧版收起过会话面板的浏览器，
-// 宿主 pinned 偏好停在 false，面板从此不会挂载。
+import { restoreSessionPanel } from './session-panel.ts'
+
 try {
-  if (window.localStorage.getItem('dsh.sessionPanel.pinned') === 'false') {
-    window.localStorage.setItem('dsh.sessionPanel.pinned', 'true')
-  }
-  document.documentElement.classList.toggle('st-session-panel-hidden',
-    window.localStorage.getItem('study.sessionPanel.hidden') === '1')
+  restoreSessionPanel(window.localStorage)
 } catch { /* localStorage 不可用（隐私模式）时保持宿主默认 */ }
 
 // ---- shared data ---------------------------------------------------------------------

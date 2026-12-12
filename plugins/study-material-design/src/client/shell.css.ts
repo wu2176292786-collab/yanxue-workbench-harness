@@ -155,9 +155,6 @@ export const SHELL_CSS = `
 @media (min-width: 900px) {
   [data-session-panel-probe] { width:1px !important; height:1px !important }
 }
-/* 兼容旧会话面板偏好：隐藏时同时收回宿主为面板预留的右侧留白。 */
-html.st-session-panel-hidden [data-session-panel] { display:none !important }
-html.st-session-panel-hidden [data-conversation-content]:has([data-session-panel-probe][data-session-panel-reserve]) { --dsh-chat-end-reserve:0px }
 /* 新建对话和最近会话 */
 .st-tabbar { container-type:inline-size; display:flex; align-items:center; gap:12px; padding:4px 24px 14px; background:linear-gradient(180deg, rgba(255,255,255,.80), rgba(250,252,255,.64)); box-shadow:0 10px 24px -22px rgba(70,110,170,.35); -webkit-backdrop-filter:blur(22px) saturate(1.4); backdrop-filter:blur(22px) saturate(1.4) }
 .st-tabbar--dense { padding-left:14px; padding-right:14px; gap:8px }
