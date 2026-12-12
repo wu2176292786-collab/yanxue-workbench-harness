@@ -20,6 +20,7 @@ export function resolveStageTarget(params: {
   explicitPage?: number
   stage?: unknown
   nowMs?: number
+  documentVersion?: string
 }): { slideIndex: number; source: 'explicit' | 'stage' } {
   const { deckPath, totalPages, explicitPage, nowMs = Date.now() } = params
   if (explicitPage !== undefined) {
@@ -30,6 +31,7 @@ export function resolveStageTarget(params: {
     : null
   if (
     stage?.follow !== true || stage.deckPath !== deckPath || stage.totalPages !== totalPages
+    || (stage.version !== undefined && stage.version !== params.documentVersion)
     || typeof stage.observedAt !== 'number' || !Number.isFinite(stage.observedAt)
     || stage.observedAt > nowMs || nowMs - stage.observedAt > maxAgeMs
     || typeof stage.visibleRatio !== 'number' || !Number.isFinite(stage.visibleRatio)

@@ -6,7 +6,10 @@
  *  - 内核报告 xmlChanged=false 时不写文件、不留快照，也不许诺「已改好」；
  *  - 多 run 富文本被压平时必须明说，不能用「改字成功」盖过去。
  */
-import { createHash } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import { getStageArtifact } from './stage-preview.ts'
+import { replaceEmbeddedPng } from './kernel/stage-image.ts'
 import { stageDiagnostics } from './stage-diagnostics.ts'
 import { resolveStageTarget } from './stage-target.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -50,6 +53,7 @@ export interface DeckStudioConfig {
   studyApiBase?: string
   /** 注入用（测试）；缺省全局 fetch。 */
   fetchImpl?: typeof fetch
+  readStageImage?: (attachment: string, project: string, artifact: string, version: string) => Buffer
 }
 
 /** 单个元素文字在清单里的上限；超出的部分不藏起来，会明说被截断。 */
@@ -166,6 +170,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           type: 'string',
           description: '研学项目编号（p_ 开头）。强烈建议用它：工具自己读最新策划数据，不会出现「你重建了一份空壳数据」的问题。不知道编号就先调 study_list_projects。',
         },
+        expectedRevision: { type: 'number', description: '策划工作台显示的版本。指定后，版本不一致则停止生成。' },
         planning: {
           type: 'json',
           description:
@@ -189,6 +194,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       async execute(args: {
         projectId?: string
         planning?: unknown
+        expectedRevision?: number
         filename?: string
         layout?: string
         overwrite?: boolean
@@ -203,13 +209,21 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           } else if (planning === undefined || planning === null) {
             throw new DeckFileError('missing_project', '要生成方案 PPT 就要给 projectId（p_ 开头的项目编号）；工具自己去后端读策划数据。')
           }
+          if (args.expectedRevision !== undefined && (!Number.isSafeInteger(args.expectedRevision) ||
+              (planning as { revision?: number })?.revision !== args.expectedRevision)) {
+            throw new DeckFileError('planning_revision_conflict', '策划版本已变化，请刷新策划工作台后重新制作。')
+          }
+          const managed = !!args.projectId && args.expectedRevision !== undefined
+          if (!managed && /^proposal-(?:edit|source)-/i.test(String(args.filename ?? '').trim())) {
+            throw new DeckFileError('reserved_filename', '请选择其他文件名。')
+          }
           const result = await generateProposalDeck({
             deckRoot,
             planning,
-            filename: typeof args.filename === 'string' ? args.filename : undefined,
+            filename: managed ? 'proposal-source-' + randomUUID() : typeof args.filename === 'string' ? args.filename : undefined,
             layout: (args.layout as PageLayoutMode | undefined) ?? 'landscape_16_9',
             fontFace: config.fontFace,
-            overwrite: args.overwrite === true,
+            overwrite: !managed && args.overwrite === true,
           })
           const url = downloadUrl(result.deckPath)
           const warningText = result.warnings.length ? `\n注意：${result.warnings.join(' ')}` : ''
@@ -278,6 +292,9 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
         overwrite?: boolean
       }): Promise<any> {
         try {
+          if (/^proposal-(?:edit|source)-/i.test(String(args.filename ?? '').trim())) {
+            throw new DeckFileError('reserved_filename', '请选择其他文件名。')
+          }
           const result = await generateDeckFromManual({
             deckRoot,
             manual: args.manual,
@@ -360,7 +377,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           const open = await openDeck(deck.absPath)
           const target = resolveStageTarget({
             deckPath: deck.relPath, totalPages: open.slides.length,
-            explicitPage: args.slideIndex, stage: args.stageContext,
+            explicitPage: args.slideIndex, stage: args.stageContext, documentVersion: open.version,
           })
           const part = pickSlide(open.slides, target.slideIndex)
           const slideXml = await readPartText(open.zip, part.slidePath)
@@ -423,6 +440,10 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       parameters: {
         deckPath: { type: 'string', required: true, description: '演示文稿路径（相对演示文稿目录）。' },
         slideIndex: { type: 'number', required: true, description: '从查看结果取得的具体页码；编辑时不重新跟随展播。' },
+        projectId: { type: 'string', description: '从策划工作台展播发出的请求必须原样传回项目编号。三项项目、成果、文稿版本同时传入；创建新稿，原文件保留。' },
+        artifactId: { type: 'string', description: '展播绑定的成果编号。' },
+        stageVersion: { type: 'string', description: '展播绑定的文件版本。' },
+        replacementImage: { type: 'json', description: '仅用于用户上传后要求原位换图：{idx,attachment}，idx 是已有图片编号，attachment 原样使用展播提供的一次性临时编号；不可猜或生成。与文字补丁分开执行。' },
         inspectionStamp: { type: 'string', description: '查看该页时返回的核对码。原样传回，若页面有变化则要求重新查看。' },
         patch: { type: 'json', required: true, description: '结构化手术补丁 JSON，字段见工具说明。changeSummary 必填。' },
         autoCompleteAdditions: {
@@ -440,6 +461,10 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
         slideIndex: number
         inspectionStamp?: string
         patch: unknown
+        projectId?: string
+        artifactId?: string
+        stageVersion?: string
+        replacementImage?: unknown
         autoCompleteAdditions?: boolean
       }): Promise<any> {
         try {
@@ -452,7 +477,29 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           if (args.inspectionStamp !== undefined && args.inspectionStamp !== slideStamp(part.slidePath, origXml, origRels)) {
             throw new DeckFileError('stale_slide_inspection', '这一页在查看后发生了变化，文件没改。请重新查看这一页再精修。')
           }
+          const stageEdit = [args.projectId, args.artifactId, args.stageVersion].some(v => v !== undefined)
+          let source = null
+          if (!stageEdit && /^proposal-(?:edit|source)-/i.test(deck.relPath)) throw new DeckFileError('missing_artifact_scope', '请从原项目的展播厅继续修改这份稿件。')
+          if (stageEdit) {
+            if (!args.projectId || !args.artifactId || args.stageVersion !== open.version || !args.inspectionStamp) {
+              throw new DeckFileError('stale_stage', '演示文稿版本已变化或缺少核对信息。请刷新展播、重新查看后再修改。')
+            }
+            source = await getStageArtifact(args.projectId, args.artifactId, { base: config.studyApiBase, fetchImpl: config.fetchImpl })
+            if (source.deckPath !== deck.relPath || source.entry.type !== 'proposal' || source.entry.stale || source.entry.reviewStatus === 'approved' ||
+                !Number.isInteger(source.entry.inputRevision) || !Number.isInteger(source.revision)) {
+              throw new DeckFileError('read_only_artifact', '只允许对当前项目未审核、有完整版本信息的方案另做新稿。')
+            }
+          }
           const parsed = parseSpTreeDirectElements(origXml)
+          let imageChange = null
+          if (args.replacementImage !== undefined) {
+            const replacement = args.replacementImage as { idx?: unknown; attachment?: unknown } | null
+            if (!source || !config.readStageImage || !replacement || !Number.isSafeInteger(replacement.idx) || typeof replacement.attachment !== 'string') {
+              throw new DeckFileError('missing_attachment', '请选择展播中的已上传图片，并查看要替换的元素。')
+            }
+            const bytes = config.readStageImage(replacement.attachment, args.projectId!, args.artifactId!, args.stageVersion!)
+            imageChange = await replaceEmbeddedPng(open.zip, origXml, origRels, Number(replacement.idx), bytes)
+          }
 
           const sanitized = sanitizeSurgicalPatchInput(args.patch)
           const dropped = findDroppedPatchItems(args.patch, sanitized)
@@ -478,6 +525,10 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             }
           }
           const patch = checked.data
+          if (args.replacementImage !== undefined && (args.autoCompleteAdditions ||
+              Object.entries(patch).some(([key, value]) => key !== 'changeSummary' && (Array.isArray(value) ? value.length : value != null)))) {
+            throw new DeckFileError('mixed_image_patch', '换图与其他精修请分别处理，避免改到别的元素。')
+          }
 
           const maxRight = parsed.elements.reduce(
             (max, el) => (el.hasCoords ? Math.max(max, el.xIn + el.wIn) : max),
@@ -510,7 +561,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             slideHeightIn,
           })
 
-          if (!result.xmlChanged) {
+          if (!result.xmlChanged && !imageChange) {
             return {
               ok: true,
               xmlChanged: false,
@@ -523,9 +574,10 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             }
           }
 
+          const target = source ? resolveDeckPath(deckRoot, 'proposal-edit-' + randomUUID() + '.pptx') : deck
           const snapshot = await writeSnapshot({
             deckRoot,
-            deck,
+            deck: target,
             slideIndex: part.displayIndex,
             slidePath: part.slidePath,
             slideXml: origXml,
@@ -533,8 +585,14 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             changeSummary: patch.changeSummary,
             keep,
           })
-          open.zip.file(part.slidePath, result.updatedXml)
-          await saveDeck(deck.absPath, open.zip)
+          open.zip.file(part.slidePath, imageChange ? imageChange.slideXml : result.updatedXml)
+          if (imageChange) {
+            open.zip.file(part.relsPath, imageChange.relsXml)
+            open.zip.file(imageChange.media, imageChange.png)
+            open.zip.file('[Content_Types].xml', imageChange.updatedTypes)
+          }
+          if (source) await fs.writeFile(target.absPath, await open.zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), { flag: 'wx', mode: 0o600 })
+          else await saveDeck(target.absPath, open.zip)
 
           const counts = [
             `改字 ${result.textUpdatedCount}`,
@@ -556,7 +614,10 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           return {
             ok: true,
             xmlChanged: true,
-            deckPath: deck.relPath,
+            deckPath: target.relPath,
+            imageReplaced: !!imageChange,
+            ...(source ? { url: downloadUrl(target.relPath), projectId: args.projectId, title: source.entry.title + '（精修稿）',
+              inputRevision: source.entry.inputRevision, expectedRevision: source.revision } : {}),
             slideIndex: part.displayIndex,
             totalSlides: open.slides.length,
             changeSummary: patch.changeSummary,
@@ -573,7 +634,8 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             flattenedRunCount: result.flattenedRunCount,
             autoCompletion,
             text:
-              `《${deck.relPath}》第 ${part.displayIndex} 页已改：${counts}。` +
+              `《${target.relPath}》第 ${part.displayIndex} 页已改：${counts}${imageChange ? '，替换图片 1' : ''}。` +
+              (source ? `\n原件未改。新文件：${downloadUrl(target.relPath)}。请用 study_planning_record_artifact 登记为 proposal 草稿，projectId=${args.projectId}、expectedRevision=${source.revision}、inputRevision=${source.entry.inputRevision}，标题「${source.entry.title}（精修稿）」。不要代替用户审核。` : '') +
               `\n改动说明：${patch.changeSummary}` +
               `\n已存撤销快照（${snapshot.savedAt}），要回退用 study_undo_slide。` +
               flattenWarning +
@@ -594,12 +656,15 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       parameters: {
         deckPath: { type: 'string', required: true, description: '演示文稿路径（相对演示文稿目录）。' },
         slideIndex: { type: 'number', required: true, description: '第几页，从 1 开始。' },
+        projectId: { type: 'string', description: '展播中的项目编号；和成果、稿件版本一起传，另存撤销稿。' },
+        artifactId: { type: 'string', description: '展播中的成果编号。' },
+        stageVersion: { type: 'string', description: '展播显示的稿件版本。' },
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
         render: (_args, value: any) => [{ type: 'text', text: value.text }],
       },
-      async execute(args: { deckPath: string; slideIndex: number }): Promise<any> {
+      async execute(args: { deckPath: string; slideIndex: number; projectId?: string; artifactId?: string; stageVersion?: string }): Promise<any> {
         try {
           const deck = resolveDeckPath(deckRoot, args.deckPath)
           if (handbookPrefix.test(deck.fileName)) throw new DeckFileError('handbook_readonly', '项目手册请先更新正文，再生成新版本，原文件保留。')
@@ -616,14 +681,28 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           const snap = await readSnapshot(deckRoot, deck.deckKey, slideIndex, latest.id)
           const open = await openDeck(deck.absPath)
           const part = pickSlide(open.slides, slideIndex)
+          let source = null
+          if ([args.projectId, args.artifactId, args.stageVersion].some(v => v !== undefined)) {
+            if (!args.projectId || !args.artifactId || args.stageVersion !== open.version) throw new DeckFileError('stale_stage', '文稿已变化，请刷新展播再撤销。')
+            source = await getStageArtifact(args.projectId, args.artifactId, { base: config.studyApiBase, fetchImpl: config.fetchImpl })
+            if (source.deckPath !== deck.relPath || source.entry.type !== 'proposal' || source.entry.stale || source.entry.reviewStatus === 'approved') {
+              throw new DeckFileError('read_only_artifact', '只能在当前项目未审核的方案上另做撤销稿。')
+            }
+          } else if (/^proposal-(?:edit|source)-/i.test(deck.relPath)) throw new DeckFileError('missing_artifact_scope', '请从原项目的展播厅操作。')
           open.zip.file(part.slidePath, snap.slideXml)
           if (snap.relsXml) open.zip.file(part.relsPath, snap.relsXml)
-          await saveDeck(deck.absPath, open.zip)
-          await consumeSnapshot(deckRoot, deck.deckKey, slideIndex, latest.id)
-          const remaining = snapshots.length - 1
+          const target = source ? resolveDeckPath(deckRoot, 'proposal-edit-' + randomUUID() + '.pptx') : deck
+          if (source) await fs.writeFile(target.absPath, await open.zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), { flag: 'wx', mode: 0o600 })
+          else {
+            await saveDeck(deck.absPath, open.zip)
+            await consumeSnapshot(deckRoot, deck.deckKey, slideIndex, latest.id)
+          }
+          const remaining = source ? 0 : snapshots.length - 1
           return {
             ok: true,
-            deckPath: deck.relPath,
+            deckPath: target.relPath,
+            ...(source ? { url: downloadUrl(target.relPath), projectId: args.projectId, title: source.entry.title + '（撤销稿）',
+              inputRevision: source.entry.inputRevision, expectedRevision: source.revision } : {}),
             slideIndex,
             restoredFrom: snap.meta.savedAt,
             restoredChangeSummary: snap.meta.changeSummary,
@@ -631,7 +710,8 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             text:
               `《${deck.relPath}》第 ${slideIndex} 页已撤销回 ${snap.meta.savedAt} 的状态` +
               `（撤销的是这次改动：${snap.meta.changeSummary}）。` +
-              (remaining > 0 ? `这一页还可以再撤销 ${remaining} 次。` : '这一页没有更早的快照了。'),
+              (source ? `原件未改，请登记撤销稿 ${downloadUrl(target.relPath)}，expectedRevision=${source.revision}、inputRevision=${source.entry.inputRevision}。` :
+                remaining > 0 ? `这一页还可以再撤销 ${remaining} 次。` : '这一页没有更早的快照了。'),
           }
         } catch (error) {
           return errorResult(error)

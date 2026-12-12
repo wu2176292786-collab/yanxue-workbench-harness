@@ -11,6 +11,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createStageAttachments } from './stage-attachments.ts'
+import { createStagePreview } from './stage-preview.ts'
+import { DeckFileError } from './deck-file.ts'
 import { registerDeckStudioTools } from './tools.ts'
 
 export const name = 'dsh-study-deck-studio'
@@ -41,13 +44,17 @@ export function apply(ctx: Context, config: Config = {}): void {
   const deckRoot = resolve(config.deckRoot ?? defaultDeckRoot)
   mkdirSync(deckRoot, { recursive: true })
 
+  const attachments = createStageAttachments()
   registerDeckStudioTools(ctx, {
     deckRoot,
     maxSnapshotsPerSlide: config.maxSnapshotsPerSlide ?? 5,
     fontFace: config.fontFamily ?? 'PingFang SC',
     fileUrlPrefix: FILE_PREFIX,
     studyApiBase: config.studyApiBase,
+    readStageImage: attachments.read,
   })
+
+  const preview = createStagePreview(realpathSync(deckRoot), { base: config.studyApiBase })
 
   // 下载/预览：让生成的 PPTX 有真实链接，策划工作台登记成果时要用。
   ctx.effect(() =>
@@ -80,6 +87,41 @@ export function apply(ctx: Context, config: Config = {}): void {
             const stream = handle.createReadStream()
             res.once('close', () => stream.destroy())
             stream.on('error', () => res.destroy()).pipe(res)
+            return
+          }
+          if (req.method === 'POST' && url.pathname === '/study-deck/api/stage/attachment') {
+            res.setHeader('cache-control', 'private, no-store')
+            const project = url.searchParams.get('project') ?? '', artifact = url.searchParams.get('artifact') ?? ''
+            const version = url.searchParams.get('version') ?? ''
+            if (req.headers['sec-fetch-site'] !== 'same-origin' || !/^[a-f0-9]{64}$/.test(version)) {
+              json(res, 403, { message: '请从当前项目展播添加图片。' })
+              return
+            }
+            try {
+              const info = await preview(project, artifact, undefined, version)
+              if (!info.editable) throw new DeckFileError('read_only', '这份文稿不能编辑。')
+              json(res, 201, { attachment: await attachments.add(req, { project, artifact, version }) })
+            } catch (error) {
+              json(res, 400, { message: error instanceof DeckFileError ? error.message : '图片暂时没有上传，请刷新后重试。' })
+            }
+            return
+          }
+          if (req.method === 'GET' && url.pathname === '/study-deck/api/stage') {
+            res.setHeader('cache-control', 'private, no-store')
+            const rawPage = url.searchParams.get('page')
+            try {
+              const result = await preview(url.searchParams.get('project') ?? '', url.searchParams.get('artifact') ?? '',
+                rawPage === null ? undefined : Number(rawPage), url.searchParams.get('version') ?? undefined)
+              if (result.image) {
+                res.writeHead(200, { 'content-type': 'image/png', 'x-content-type-options': 'nosniff' })
+                res.end(result.image)
+              } else json(res, 200, result)
+            } catch (error) {
+              const code = error instanceof DeckFileError ? error.code : 'preview_unavailable'
+              const status = code === 'preview_changed' ? 409 : code === 'preview_busy' || code === 'preview_unavailable' ? 503 : 404
+              json(res, status, { error: code, message: code.startsWith('preview_') && error instanceof DeckFileError
+                ? error.message : '暂时无法排版预览；你仍可以下载原始 PPTX。' })
+            }
             return
           }
           if (req.method === 'GET' && url.pathname === '/study-deck/api/health') {

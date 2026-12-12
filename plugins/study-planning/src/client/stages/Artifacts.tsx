@@ -5,6 +5,7 @@ import { planningApi, errText, PlanningApiError, type Audience, type Handbook, t
 import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
 import { Chip, EditForm, Empty, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
+import { DeckStage, isStageDeck } from '../DeckStage.tsx'
 
 const captions: Record<string, string> = {
   intro: '研学导读', packing: '行前准备', schedule: '活动日程', tasks: '探究任务', safety: '安全提示',
@@ -114,9 +115,11 @@ export function ArtifactsStage({ ctx }: { ctx: StudioCtx }) {
   </section>
 }
 
-export function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: StudioCtx }) {
+export function ArtifactRow({ artifact, ctx, autoOpen = false }: { artifact: Artifact; ctx: StudioCtx; autoOpen?: boolean }) {
+  const [stageOpen, setStageOpen] = useState(autoOpen)
+  useEffect(() => { if (autoOpen) setStageOpen(true) }, [autoOpen])
   const safeUrl = artifact.url && /^(\/[^/\\]|https?:\/\/)/i.test(artifact.url) ? artifact.url : null
-  return <div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
+  return <><div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
     <div className="sp-artifact-main">
       <b>{artifact.title}</b>
       <div className="sp-artifact-meta">
@@ -130,6 +133,7 @@ export function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: Studio
       {artifact.note && <p className="sp-muted">{artifact.note}</p>}
     </div>
     <div className="sp-row-actions">
+      {isStageDeck(safeUrl) && <button type="button" className="sp-btn small" aria-expanded={stageOpen} onClick={() => setStageOpen(v => !v)}>打开展播</button>}
       {safeUrl && <a className="sp-btn small" href={safeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>}
       {artifact.reviewStatus === 'approved'
         ? <button type="button" className="sp-btn small" disabled={ctx.busy} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'draft' })}>撤回审核</button>
@@ -138,4 +142,6 @@ export function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: Studio
         onClick={() => { if (window.confirm(`删除「${artifact.title}」的记录？文件本身不会被删除。`)) void ctx.post(`artifacts/${encodeURIComponent(artifact.artifactId)}/delete`) }}>删除记录</button>
     </div>
   </div>
+  {stageOpen && isStageDeck(safeUrl) && <DeckStage key={ctx.snap.projectId + ':' + artifact.artifactId} artifact={artifact} ctx={ctx} close={() => setStageOpen(false)} />}
+  </>
 }

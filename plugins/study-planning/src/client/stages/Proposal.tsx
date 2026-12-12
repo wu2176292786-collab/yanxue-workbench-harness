@@ -7,7 +7,7 @@
  * 分模块编辑和精修的交互参考了同事的 YanxueAgent（已获授权）。
  */
 import { moduleIssues } from '../suggestions.ts'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, Download, Pencil, Sparkles } from 'lucide-react'
 import { planningApi, type ProposalModule } from '../api.ts'
 import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
@@ -31,6 +31,14 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
   const absent = snap.proposal.filter(m => !m.section)
   const stale = written.filter(m => m.section!.stale)
   const files = snap.artifacts.filter(a => a.type === 'proposal').sort((a, b) => b.version - a.version)
+  const [waitingForDeck, setWaitingForDeck] = useState<{ project: string; before: Set<string>; at: number } | null>(null)
+  const [showNewDeck, setShowNewDeck] = useState<string | null>(null)
+  useEffect(() => {
+    if (!waitingForDeck || waitingForDeck.project !== snap.projectId || Date.now() - waitingForDeck.at > 10 * 60_000) return
+    const fresh = snap.artifacts.find(file => file.type === 'proposal' && file.createdBy === 'agent' &&
+      !waitingForDeck.before.has(file.artifactId) && file.url?.startsWith('/study-deck/files/proposal-source-'))
+    if (fresh) { setShowNewDeck(fresh.artifactId); setWaitingForDeck(null) }
+  }, [snap.projectId, snap.artifacts, waitingForDeck])
   const upstream = snap.stages.filter(s => ['requirements', 'curriculum', 'resources'].includes(s.key) && s.status !== 'done')
   const toggle = (key: string) => setOpen(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
 
@@ -66,10 +74,11 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
     </div>
 
     <button type="button" className="sp-btn" disabled={!snap.persisted || ctx.busy}
-      onClick={() => ctx.askAgent(`请读取项目 ${snap.projectId} 第 ${snap.revision} 版完整方案，版本不一致先停止。用现有方案演示文稿能力制作可编辑的 PPT，不生图、不覆盖旧文件。成功后按生成结果里的下载地址、标题和依据的策划版本登记方案成果。没有此能力或生成失败请如实说明，不要登记。`)}>请助手制作方案演示文稿</button>
+      onClick={() => { setWaitingForDeck({ project: snap.projectId, before: new Set(files.map(a => a.artifactId)), at: Date.now() })
+        ctx.askAgent(`请读取项目 ${snap.projectId} 第 ${snap.revision} 版完整方案，版本不一致先停止。使用 study_generate_proposal_deck，传 expectedRevision=${snap.revision}，制作可编辑的 PPT，不生图、不覆盖旧文件。成功后按生成结果里的下载地址、标题和依据的策划版本登记方案成果。登记后告诉我在策划工作台点「打开展播」。没有此能力或生成失败请如实说明，不要登记。`) }}>请助手制作方案演示文稿</button>
     {files.length > 0 && <div className="sp-card">
       <h4>{ARTIFACT_LABEL.proposal}文件 <small>在对话里整份生成后登记的文件</small></h4>
-      {files.map(a => <ArtifactRow key={a.artifactId} artifact={a} ctx={ctx} />)}
+      {files.map(a => <ArtifactRow key={a.artifactId} artifact={a} ctx={ctx} autoOpen={a.artifactId === showNewDeck} />)}
     </div>}
   </section>
 }

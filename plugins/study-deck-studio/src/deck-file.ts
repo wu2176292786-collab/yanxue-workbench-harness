@@ -75,6 +75,7 @@ export interface SlideSize {
 }
 
 export interface OpenDeck {
+  version: string
   zip: JSZip
   /** 按 presentation.xml 的真实放映序，displayIndex 从 1 开始。 */
   slides: OrderedSlidePart[]
@@ -112,7 +113,7 @@ export async function openDeck(absPath: string): Promise<OpenDeck> {
     throw new DeckFileError('deck_empty', `${path.basename(absPath)} 里没有任何幻灯片。`)
   }
   const presXml = (await zip.files['ppt/presentation.xml']?.async('string')) || ''
-  return { zip, slides, slideSize: readSlideSize(presXml) }
+  return { version: createHash('sha256').update(buf).digest('hex'), zip, slides, slideSize: readSlideSize(presXml) }
 }
 
 /** 1 起始的页码 → 放映序里的那一页；越界直接报错，不做静默夹取。 */
