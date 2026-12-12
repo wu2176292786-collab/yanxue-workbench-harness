@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { LiveShowcase } from './LiveShowcase.tsx'
+import { liveDeck, type LiveDeck, type DeckScope } from './showcase-live.ts'
+
 type Page = {
   number: number; state: 'queued'|'preparing'|'submitted'|'uncertain'|'review'|'retryable'|'accepted'
   attempt: number; decisionVersion: number; problem?: string; sourceSha?: string
@@ -10,9 +13,10 @@ type Result = { mode:'offline'; job: null|{pages:Page[];exported:boolean;running
 const names:Record<Page['state'],string>={queued:'等待排版',preparing:'正在排版',submitted:'正在处理',uncertain:'回执未确认',
   review:'待你确认',retryable:'可重试',accepted:'已确认'}
 
-export function ShowcasePilot({project,artifact,version}:{project:string;artifact:string;version:string}) {
+export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
   const params=new URLSearchParams({project,artifact,version})
   const query='/study-deck/api/showcase?'+params
+  const [live,setLive]=useState<LiveDeck|null>(null)
   const [data,set]=useState<Result|null>(null)
   const [error,setError]=useState('')
   const [page,setPage]=useState(1)
@@ -27,30 +31,33 @@ export function ShowcasePilot({project,artifact,version}:{project:string;artifac
       if(mutating.current) return
       const stamp=change.current
       try{
-        const r=await fetch(query,{credentials:'same-origin',cache:'no-store',signal:abort.signal})
+        const r=await fetch(query,{redirect:'error',credentials:'same-origin',cache:'no-store',signal:abort.signal})
         if(abort.signal.aborted||stamp!==change.current||mutating.current)return
         if(r.status===409){set(null);setError('源稿已变，请刷新展播。');return}
         if(r.ok) {
           const result=await r.json() as Result
-          if(result.mode==='offline'&&!abort.signal.aborted)set(result)
+          if(abort.signal.aborted||stamp!==change.current||mutating.current)return
+          if(result.mode==='offline')set(result)
+          else if (!opened) setLive(liveDeck(result,{project,artifact,version,pageCount}))
         }
       } catch { /* regular workbenches have no pilot route */ }
     }
     void refresh()
     const timer=polling?window.setInterval(()=>void refresh(),1100):null
     return ()=>{abort.abort();if(timer!==null)window.clearInterval(timer)}
-  },[query,polling])
+  },[query,polling,pageCount])
   const perform=async (action:Record<string,unknown>)=>{
-    if(mutating.current)return
+    if(live||mutating.current)return
     mutating.current=true;change.current++;setBusy(true);setError('')
     try{
       const r=await fetch(query,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(action)})
       const result=await r.json()
-      if(!r.ok)throw Error(result.message||'试点暂不可用。')
+      if(!r.ok||result.mode!=='offline')throw Error(result.message||'试点暂不可用。')
       set(result)
     }catch(error){setError((error as Error).message)}
     finally{mutating.current=false;setBusy(false)}
   }
+  if(live)return <LiveShowcase initial={live} />
   if(!data)return error?<p role="alert">{error}</p>:null
   const job=data.job, item=job?.pages.find(p=>p.number===page)
   const approved=job?.pages.filter(p=>p.state==='accepted').length??0
