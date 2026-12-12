@@ -5,6 +5,7 @@ import { planningApi, errText, PlanningApiError, type Audience, type Handbook, t
 import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
 import { Chip, EditForm, Empty, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
+import { deckFeedbackNote, type DeckFeedbackRequest } from '../deck-feedback.ts'
 import { DeckStage, isStageDeck } from '../DeckStage.tsx'
 
 const captions: Record<string, string> = {
@@ -115,9 +116,15 @@ export function ArtifactsStage({ ctx }: { ctx: StudioCtx }) {
   </section>
 }
 
-export function ArtifactRow({ artifact, ctx, autoOpen = false }: { artifact: Artifact; ctx: StudioCtx; autoOpen?: boolean }) {
+export function ArtifactRow({ artifact, ctx, autoOpen = false, returnPage, closePrevious, onFeedback }: {
+  artifact: Artifact; ctx: StudioCtx; autoOpen?: boolean; returnPage?: number; closePrevious?: boolean
+  onFeedback?: (request: DeckFeedbackRequest) => void
+}) {
   const [stageOpen, setStageOpen] = useState(autoOpen)
   useEffect(() => { if (autoOpen) setStageOpen(true) }, [autoOpen])
+  useEffect(() => { if (closePrevious) setStageOpen(false) }, [closePrevious])
+  useEffect(() => { if (returnPage) setStageOpen(true) }, [returnPage])
+  const receipt = deckFeedbackNote(artifact.note)
   const safeUrl = artifact.url && /^(\/[^/\\]|https?:\/\/)/i.test(artifact.url) ? artifact.url : null
   return <><div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
     <div className="sp-artifact-main">
@@ -130,7 +137,7 @@ export function ArtifactRow({ artifact, ctx, autoOpen = false }: { artifact: Art
         <span className="sp-muted">{artifact.createdBy === 'agent' ? '研学 Agent' : '你'}登记于{timeAgo(artifact.createdAt)}</span>
       </div>
       {artifact.stale && <p className="sp-stale-reason">{artifact.staleReason}。旧文件仍可查看，交付前需要按当前版本重做。</p>}
-      {artifact.note && <p className="sp-muted">{artifact.note}</p>}
+      {artifact.note && <p className="sp-muted">{receipt ? '第 ' + receipt.page + ' 页' + (receipt.kind === 'edit' ? '精修稿' : '撤销稿') : artifact.note}</p>}
     </div>
     <div className="sp-row-actions">
       {isStageDeck(safeUrl) && <button type="button" className="sp-btn small" aria-expanded={stageOpen} onClick={() => setStageOpen(v => !v)}>打开展播</button>}
@@ -142,6 +149,6 @@ export function ArtifactRow({ artifact, ctx, autoOpen = false }: { artifact: Art
         onClick={() => { if (window.confirm(`删除「${artifact.title}」的记录？文件本身不会被删除。`)) void ctx.post(`artifacts/${encodeURIComponent(artifact.artifactId)}/delete`) }}>删除记录</button>
     </div>
   </div>
-  {stageOpen && isStageDeck(safeUrl) && <DeckStage key={ctx.snap.projectId + ':' + artifact.artifactId} artifact={artifact} ctx={ctx} close={() => setStageOpen(false)} />}
+  {stageOpen && isStageDeck(safeUrl) && <DeckStage key={ctx.snap.projectId + ':' + artifact.artifactId} artifact={artifact} ctx={ctx} returnPage={returnPage} onFeedback={onFeedback} close={() => setStageOpen(false)} />}
   </>
 }

@@ -387,3 +387,49 @@ test('同名文件默认不覆盖，显式覆盖才重做', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('展播精修和撤销：只返回实际页的回执，不覆盖两份原文件', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deck-feedback-'))
+  try {
+    const projectId = 'p_feedback'
+    const snapshot = buildSnapshot()
+    const artifacts: any[] = []
+    const call = (() => {
+      const registered: any[] = []
+      const ctx: any = { tools: { register(tool: any) { registered.push(tool) } } }
+      registerDeckStudioTools(ctx, { deckRoot: root, studyApiBase: 'http://fake.local', maxSnapshotsPerSlide: 5, fontFace: 'PingFang SC', fileUrlPrefix: '/study-deck/files',
+        fetchImpl: (async () => Response.json({ ...snapshot, projectId, artifacts })) as typeof fetch })
+      return (name: string, args: any) => registered.find(x => x.name === name).execute(args, {})
+    })()
+    const before = await call('study_generate_proposal_deck', { projectId })
+    assert.equal(before.ok, true, before.text)
+    artifacts.push({ artifactId: 'original', url: before.url, type: 'proposal', inputRevision: 1, title: '校方稿', reviewStatus: 'draft' })
+    const deckPath = before.deckPath
+    const slideIndex = 2
+    const base = await openDeck(join(root, deckPath))
+    const seen = await call('study_inspect_slide', { deckPath, slideIndex })
+    assert.equal(seen.ok, true)
+    const element = seen.elements.find((x: any) => x.text && x.runCount === 1)
+    assert.ok(element)
+    const token = '74db52c4-249e-4e81-8827-fc85f6a8ee22'
+    const edited = await call('study_edit_slide', { deckPath, slideIndex, projectId, artifactId: 'original',
+      stageVersion: base.version, inspectionStamp: seen.inspectionStamp, feedbackRequestId: token,
+      patch: { changeSummary: '精修指定字', updateTexts: [{ idx: element.idx, newText: '精修后的标题' }] } })
+    assert.equal(edited.ok, true, edited.text)
+    assert.equal(edited.registrationNote, 'deck-feedback:v1:' + token + ':original:edit:2')
+    assert.notEqual(edited.deckPath, deckPath)
+    assert.equal((await openDeck(join(root, deckPath))).version, base.version)
+    artifacts.push({ artifactId: 'second', url: edited.url, type: 'proposal', inputRevision: 1, title: '新稿', reviewStatus: 'draft' })
+    const after = await openDeck(join(root, edited.deckPath))
+    const noSnapshot = await call('study_undo_slide', { deckPath: edited.deckPath, slideIndex: 1, projectId,
+      artifactId: 'second', stageVersion: after.version, feedbackRequestId: token })
+    assert.equal(noSnapshot.error, 'no_snapshot')
+    assert.equal(noSnapshot.registrationNote, undefined)
+    const undone = await call('study_undo_slide', { deckPath: edited.deckPath, slideIndex, projectId,
+      artifactId: 'second', stageVersion: after.version, feedbackRequestId: token })
+    assert.equal(undone.ok, true, undone.text)
+    assert.equal(undone.registrationNote, 'deck-feedback:v1:' + token + ':second:undo:2')
+    assert.deepEqual(await slideTexts(join(root, undone.deckPath)), await slideTexts(join(root, deckPath)))
+    assert.equal((await openDeck(join(root, edited.deckPath))).version, after.version)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ShowcasePilot } from './ShowcasePilot.tsx'
 import type { Artifact } from './api.ts'
+import { chooseDeckPage, deckFeedbackNote, type DeckFeedbackKind, type DeckFeedbackRequest } from './deck-feedback.ts'
 import type { StudioCtx } from './Studio.tsx'
 
 interface StageInfo { deckPath: string; pages: number; version: string; title: string; editable: boolean }
@@ -10,11 +11,17 @@ export function isStageDeck(url: string | null): boolean {
   try { return /^[^./\\?#\x00-\x1f][^/\\?#\x00-\x1f]*\.pptx$/i.test(decodeURIComponent(url.slice('/study-deck/files/'.length))) } catch { return false }
 }
 
-export function DeckStage({ artifact, ctx, close }: { artifact: Artifact; ctx: StudioCtx; close: () => void }) {
+export function DeckStage({ artifact, ctx, close, returnPage, onFeedback }: {
+  artifact: Artifact; ctx: StudioCtx; close: () => void; returnPage?: number; onFeedback?: (request: DeckFeedbackRequest) => void
+}) {
   const [info, setInfo] = useState<StageInfo | null>(null)
   const [version, setVersion] = useState(0)
-  const [page, setPage] = useState(1)
+  const [page, setPage] = useState(returnPage ?? 1)
   const [all, setAll] = useState(false)
+  const stage = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (returnPage) { setPage(returnPage); setAll(false); stage.current?.scrollIntoView?.({ block: 'nearest' }) }
+  }, [returnPage])
   const [follow, setFollow] = useState(true)
   const [err, setErr] = useState('')
   const [imgFailed, setImgFailed] = useState(false)
@@ -57,14 +64,24 @@ export function DeckStage({ artifact, ctx, close }: { artifact: Artifact; ctx: S
     const y = Math.max(0, Math.min(innerHeight, scroller?.bottom ?? innerHeight, r.bottom) - Math.max(0, scroller?.top ?? 0, r.top))
     return x * y / (r.width * r.height)
   }
+  function feedback(kind: DeckFeedbackKind) {
+    if (!onFeedback) return ''
+    const token = crypto.randomUUID()
+    onFeedback({ project: ctx.snap.projectId, source: artifact.artifactId, token, kind, at: Date.now() })
+    return ` 请把 feedbackRequestId=${token} 原样传给精修/撤销工具。只在工具成功并返回 registrationNote 时，把该值原样填到登记成果的 note，展播厅才能带我回到改过的页；不写自制回执。`
+  }
+  function undo() {
+    if (!canEdit || !info || all || imgFailed || uploading) return
+    ctx.askAgent(`请只撤销演示文稿第 ${page} 页的最近一次精修。调用 study_undo_slide，传 deckPath=${JSON.stringify(info.deckPath)}、slideIndex=${page}、projectId=${ctx.snap.projectId}、artifactId=${artifact.artifactId}、stageVersion=${info.version}。只在撤销成功时按工具返回值登记新草稿。没有快照就说明，不改文件，不生图，不替我审核。${feedback('undo')}`)
+  }
+  const canEdit = !!info?.editable && !artifact.stale && artifact.reviewStatus !== 'approved' && !err
   async function ask() {
     if (!info || !info.editable || artifact.stale || artifact.reviewStatus === 'approved' || err || !instruction.trim()) return
     const observed = !follow || document.visibilityState !== 'visible' ? [] : all
       ? Array.from(strip.current?.querySelectorAll('img[data-page]') ?? []) as HTMLImageElement[]
       : current.current ? [current.current] : []
-    const likely = observed.map(img => ({ slideIndex: Number(img.dataset.page), visibleRatio: relativeToViewport(img) }))
-      .filter(item => item.visibleRatio >= 0.5)
-    const context = likely.length === 1 ? { ...likely[0], deckPath: info.deckPath, totalPages: info.pages,
+    const likely = chooseDeckPage(observed.map(img => ({ slideIndex: Number(img.dataset.page), visibleRatio: relativeToViewport(img) })))
+    const context = likely ? { ...likely, deckPath: info.deckPath, totalPages: info.pages,
       observedAt: Date.now(), follow: true, version: info.version } : null
     const target = context ? '未明写页码时，将下面的展播信息原样传给 study_inspect_slide 的 stageContext；不能用就问页码。'
       : '没读到清楚的当前页。如果我没明写页码，先问我。'
@@ -80,10 +97,10 @@ export function DeckStage({ artifact, ctx, close }: { artifact: Artifact; ctx: S
         attachment = result.attachment
       } catch (error) { setUploadError((error as Error).message); return } finally { setUploading(false) }
     }
-    ctx.askAgent(`请精修项目 ${ctx.snap.projectId} 的演示文稿 ${JSON.stringify(info.deckPath)}，只改我点名的元素。写明了页码时优先用它。${target} 先用 study_inspect_slide 查看，再用 study_edit_slide 核对当前文稿并另存新稿；编辑时传 projectId=${ctx.snap.projectId}、artifactId=${artifact.artifactId}、stageVersion=${info.version} 和刚取得的核对码，不原地改文件。成功后登记新草稿，不替我审核。不生图。\n${context ? '展播信息：' + JSON.stringify(context) + '\n' : ''}${attachment ? '已上传用于替换的 PNG，只有明确要求替换某个已有图片时，传 replacementImage，attachment=' + attachment + '；需从查看结果选出唯一图片编号，不确定就问。\n' : ''}我的要求：${instruction.trim()}`)
+    ctx.askAgent(`请精修项目 ${ctx.snap.projectId} 的演示文稿 ${JSON.stringify(info.deckPath)}，只改我点名的元素。写明了页码时优先用它。${target} 先用 study_inspect_slide 查看，再用 study_edit_slide 核对当前文稿并另存新稿；编辑时传 projectId=${ctx.snap.projectId}、artifactId=${artifact.artifactId}、stageVersion=${info.version} 和刚取得的核对码，不原地改文件。成功后登记新草稿，不替我审核。不生图。${feedback('edit')}\n${context ? '展播信息：' + JSON.stringify(context) + '\n' : ''}${attachment ? '已上传用于替换的 PNG，只有明确要求替换某个已有图片时，传 replacementImage，attachment=' + attachment + '；需从查看结果选出唯一图片编号，不确定就问。\n' : ''}我的要求：${instruction.trim()}`)
   }
   function src(n: number) { return api + '&page=' + n + '&version=' + info!.version }
-  return <section className="sp-card" aria-label="演示文稿展播厅">
+  return <section ref={stage} className="sp-card" aria-label="演示文稿展播厅">
     <div className="sp-day-head"><h4>展播厅 · {artifact.title}</h4></div>
     <div className="sp-row-actions">
       <button type="button" className="sp-btn small" onClick={() => { setInfo(null); setVersion(v => v + 1) }}>刷新预览</button>
@@ -112,7 +129,10 @@ export function DeckStage({ artifact, ctx, close }: { artifact: Artifact; ctx: S
             style={{ display: 'block', width: '100%' }} />}
       </div>
       {imgFailed && <p role="alert">这页未加载，文稿可能已经更新。请刷新后再定位。</p>}
-      {info.editable && !artifact.stale && artifact.reviewStatus !== 'approved' ? <>
+      {canEdit ? <>
+        {returnPage && <p role="status">已回到新稿第 {returnPage} 页，原稿保留。</p>}
+        {!all && deckFeedbackNote(artifact.note)?.kind !== 'undo' && artifact.url?.startsWith('/study-deck/files/proposal-edit-') &&
+          <button type="button" className="sp-btn small" disabled={imgFailed || uploading} onClick={undo}>请助手撤销本页修改</button>}
         <label>想改哪里？<textarea className="sp-input" rows={2} value={instruction} onChange={e => setInstruction(e.target.value)}
           onPaste={e => { const file = Array.from(e.clipboardData.files)[0]; if (file) { e.preventDefault(); choose(file) } }} /></label>
         <div className="sp-row-actions">

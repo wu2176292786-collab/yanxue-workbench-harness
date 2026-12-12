@@ -136,6 +136,12 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
   const downloadUrl = (relPath: string) =>
     `${config.fileUrlPrefix.replace(/\/+$/, '')}/${relPath.split('/').map(encodeURIComponent).join('/')}`
 
+  function feedbackNote(token: string | undefined, artifactId: string | undefined, kind: 'edit' | 'undo', page: number) {
+    return token && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token) &&
+      artifactId && /^[\w-]{1,100}$/.test(artifactId) && page >= 1 && page <= 180
+      ? `deck-feedback:v1:${token}:${artifactId}:${kind}:${page}` : undefined
+  }
+
   ctx.tools.register(
     defineTool({
       name: 'study_generate_handbook_deck',
@@ -443,6 +449,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
         projectId: { type: 'string', description: '从策划工作台展播发出的请求必须原样传回项目编号。三项项目、成果、文稿版本同时传入；创建新稿，原文件保留。' },
         artifactId: { type: 'string', description: '展播绑定的成果编号。' },
         stageVersion: { type: 'string', description: '展播绑定的文件版本。' },
+        feedbackRequestId: { type: 'string', description: '展播厅提供的请求编号，原样传回。成功后的 registrationNote 用于登记。' },
         replacementImage: { type: 'json', description: '仅用于用户上传后要求原位换图：{idx,attachment}，idx 是已有图片编号，attachment 原样使用展播提供的一次性临时编号；不可猜或生成。与文字补丁分开执行。' },
         inspectionStamp: { type: 'string', description: '查看该页时返回的核对码。原样传回，若页面有变化则要求重新查看。' },
         patch: { type: 'json', required: true, description: '结构化手术补丁 JSON，字段见工具说明。changeSummary 必填。' },
@@ -464,6 +471,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
         projectId?: string
         artifactId?: string
         stageVersion?: string
+        feedbackRequestId?: string
         replacementImage?: unknown
         autoCompleteAdditions?: boolean
       }): Promise<any> {
@@ -594,6 +602,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           if (source) await fs.writeFile(target.absPath, await open.zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), { flag: 'wx', mode: 0o600 })
           else await saveDeck(target.absPath, open.zip)
 
+          const registrationNote = source ? feedbackNote(args.feedbackRequestId, args.artifactId, 'edit', part.displayIndex) : undefined
           const counts = [
             `改字 ${result.textUpdatedCount}`,
             `改样式 ${result.textStyleUpdatedCount}`,
@@ -616,6 +625,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             xmlChanged: true,
             deckPath: target.relPath,
             imageReplaced: !!imageChange,
+            ...(registrationNote ? { registrationNote } : {}),
             ...(source ? { url: downloadUrl(target.relPath), projectId: args.projectId, title: source.entry.title + '（精修稿）',
               inputRevision: source.entry.inputRevision, expectedRevision: source.revision } : {}),
             slideIndex: part.displayIndex,
@@ -636,6 +646,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             text:
               `《${target.relPath}》第 ${part.displayIndex} 页已改：${counts}${imageChange ? '，替换图片 1' : ''}。` +
               (source ? `\n原件未改。新文件：${downloadUrl(target.relPath)}。请用 study_planning_record_artifact 登记为 proposal 草稿，projectId=${args.projectId}、expectedRevision=${source.revision}、inputRevision=${source.entry.inputRevision}，标题「${source.entry.title}（精修稿）」。不要代替用户审核。` : '') +
+              (registrationNote ? `\n登记成果时请将 note 原样填写为 ${registrationNote}，以便回到第 ${part.displayIndex} 页。` : '') +
               `\n改动说明：${patch.changeSummary}` +
               `\n已存撤销快照（${snapshot.savedAt}），要回退用 study_undo_slide。` +
               flattenWarning +
@@ -659,12 +670,13 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
         projectId: { type: 'string', description: '展播中的项目编号；和成果、稿件版本一起传，另存撤销稿。' },
         artifactId: { type: 'string', description: '展播中的成果编号。' },
         stageVersion: { type: 'string', description: '展播显示的稿件版本。' },
+        feedbackRequestId: { type: 'string', description: '展播厅提供的请求编号，原样传回。成功后的 registrationNote 用于登记。' },
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
         render: (_args, value: any) => [{ type: 'text', text: value.text }],
       },
-      async execute(args: { deckPath: string; slideIndex: number; projectId?: string; artifactId?: string; stageVersion?: string }): Promise<any> {
+      async execute(args: { deckPath: string; slideIndex: number; projectId?: string; artifactId?: string; stageVersion?: string; feedbackRequestId?: string }): Promise<any> {
         try {
           const deck = resolveDeckPath(deckRoot, args.deckPath)
           if (handbookPrefix.test(deck.fileName)) throw new DeckFileError('handbook_readonly', '项目手册请先更新正文，再生成新版本，原文件保留。')
@@ -697,6 +709,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             await saveDeck(deck.absPath, open.zip)
             await consumeSnapshot(deckRoot, deck.deckKey, slideIndex, latest.id)
           }
+          const registrationNote = source ? feedbackNote(args.feedbackRequestId, args.artifactId, 'undo', slideIndex) : undefined
           const remaining = source ? 0 : snapshots.length - 1
           return {
             ok: true,
@@ -704,6 +717,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             ...(source ? { url: downloadUrl(target.relPath), projectId: args.projectId, title: source.entry.title + '（撤销稿）',
               inputRevision: source.entry.inputRevision, expectedRevision: source.revision } : {}),
             slideIndex,
+            ...(registrationNote ? { registrationNote } : {}),
             restoredFrom: snap.meta.savedAt,
             restoredChangeSummary: snap.meta.changeSummary,
             remainingSnapshots: remaining,
@@ -711,7 +725,8 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
               `《${deck.relPath}》第 ${slideIndex} 页已撤销回 ${snap.meta.savedAt} 的状态` +
               `（撤销的是这次改动：${snap.meta.changeSummary}）。` +
               (source ? `原件未改，请登记撤销稿 ${downloadUrl(target.relPath)}，expectedRevision=${source.revision}、inputRevision=${source.entry.inputRevision}。` :
-                remaining > 0 ? `这一页还可以再撤销 ${remaining} 次。` : '这一页没有更早的快照了。'),
+                remaining > 0 ? `这一页还可以再撤销 ${remaining} 次。` : '这一页没有更早的快照了。') +
+              (registrationNote ? `\n登记成果时请将 note 原样填写为 ${registrationNote}，以便回到第 ${slideIndex} 页。` : ''),
           }
         } catch (error) {
           return errorResult(error)
