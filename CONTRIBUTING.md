@@ -4,7 +4,7 @@
 
 ## 1. 分支约定
 
-- `main`：主干，始终保持可运行。禁止直接向 `main` 推送，所有改动走 PR。
+- 创建分支和 PR 前用 `git ls-remote --symref origin HEAD` 确认远端默认分支。此次审计基线为 `task/cloud-wave2` 的 `7646e45`，当时 `main` 落后 127 个提交。禁止直接向 `main` 推送，所有改动走 PR。
 - `task/<ID>-<简述>`：每个任务一个分支，例如 `task/0.1-git-init`、`task/3.3-instance-lifecycle`。
 - 一个任务 = 一个 worktree = 一个分支。任务完成后提 PR，合并前由评审智能体交叉评审。
 
@@ -83,3 +83,10 @@ PR 说明必须包含：
 ## 8. 合并顺序与评审
 
 契约 → 被依赖模块 → 依赖方。评审方的底层模型必须与实现方不同（DeepSeek 组 / GPT 组 / Devin 三组交叉评审，组内不互评）。
+
+
+## 插件交付检查
+
+- 内置插件以 `deploy/profiles/study-lite/package.json` 为准。实例镜像导出后生成管理清单，Spawner 构建时复制该清单。按[镜像说明](deploy/images/harness/README.md)核对两侧文件摘要。
+- 团单走独立分发。在 `plugins/study-trip-workflow` 下运行 `npm run release`，归档和校验文件写入仓库根目录的 `dist/trip/`。该命令会在临时目录解包并运行测试。修改 `plugins/study-manual/references/domain/` 后需同时重建两类交付物。
+- [演示数据](plugins/study-material-design/dev/README.md)和[实验快照](experiments/ppt-visual-spike/README.md)按需加载，不提交本机生成的包、字体或渲染输出。
