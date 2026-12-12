@@ -70,8 +70,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   const tenant=process.env.YX_TENANT_ID?.trim()
   const host=process.env.YX_INSTANCE_HOST?.trim()
   // Compatibility: a mirrored or prewarmed instance must not open a paid path.
+  const enabledTenant=process.env.YX_PPT_SHOWCASE_TENANT
   const gateway=process.env.YX_PPT_SHOWCASE_MODE==='live' && tenant &&
-    tenant===process.env.YX_PPT_SHOWCASE_TENANT && host && /^[a-z0-9.-]{3,253}$/.test(host)
+    (enabledTenant==='all'||tenant===enabledTenant) && host && /^[a-z0-9.-]{3,253}$/.test(host)
     ? createLiveImageGateway(process.env) : null
   const live=gateway&&tenant&&host ? createLiveShowcase({gateway,tenant,host,deckRoot:realpathSync(deckRoot),
     studyApiBase:config.studyApiBase,ocrExecutable:process.env.YX_PPT_SHOWCASE_OCR_EXE,
