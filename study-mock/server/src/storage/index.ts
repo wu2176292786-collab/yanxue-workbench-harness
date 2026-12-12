@@ -12,7 +12,7 @@
  * stay private; browsers follow the redirect transparently).
  */
 import { createHash, createHmac } from 'node:crypto';
-import { mkdirSync, existsSync, writeFileSync, statSync } from 'node:fs';
+import { mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, FILES_DIR, cosConfigured } from '../config.ts';
 

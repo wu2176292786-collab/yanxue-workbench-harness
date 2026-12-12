@@ -25,7 +25,7 @@ import {
   normalizeService, normalizeSupplier, normSupplierName, oneOf, optInt, optText, profileFilled, quoteView, resourceCategoryOf,
   type EnterpriseProfile, type QuoteRevision, type StoredQuote, type Supplier, type SupplierQuote, type SupplierService,
   deriveRegion } from './model.ts';
-import { DOC_TYPES, INDEXABLE, extOf, extractChunks, search, type ChunkSet, type ReferenceDocument } from './references.ts';
+import { DOC_TYPES, extOf, extractChunks, search, type ChunkSet, type ReferenceDocument } from './references.ts';
 import type { ContextStore, Stored } from './store.ts';
 import { readCsv, readXlsxAll, writeXlsx } from './xlsx.ts';
 

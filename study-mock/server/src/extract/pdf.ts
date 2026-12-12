@@ -292,7 +292,6 @@ function tokenize(data: Buffer): Token[] {
 }
 
 const TEXT_SHOW_OPS = new Set(['Tj', 'TJ', "'", '"']);
-const LINE_OPS = new Set(['Td', 'TD', 'T*']);
 
 function decodeAtWidth(bytes: Buffer, width: number, cmap: Map<number, string>): { text: string; mapped: number; unmapped: number } {
   let text = '';
@@ -441,9 +440,6 @@ function buildFontCMaps(
   // /Font resource associations: /Fx N 0 R entries inside any /Font << … >> dict.
   const fontCmaps = new Map<string, Map<number, string>>();
   const merged = new Map<number, string>();
-  for (const map of cmapCache.values()) {
-    // populated below after resource scan; merged is a fallback for unknown fonts
-  }
   const resourceBodies = [...allBodies.map(([, b]) => b), rawText];
   const seen = new Set<string>();
   for (const body of resourceBodies) {
@@ -497,7 +493,6 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
     let pendingNums: number[] = [];
     let lastName: string | null = null;
     let currentFont: string | null = null;
-    let fontSize = 0;
     let block = '';
     let actualText: string | null = null;
     let suppressDepth = 0;
@@ -610,7 +605,6 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
       }
       if (op === 'Tf') {
         currentFont = lastName;
-        fontSize = pendingNums[pendingNums.length - 1] ?? 0;
       } else if (TEXT_SHOW_OPS.has(op)) {
         stats.textOps++;
         // TJ arrays interleave strings with spacing adjustments; large negative

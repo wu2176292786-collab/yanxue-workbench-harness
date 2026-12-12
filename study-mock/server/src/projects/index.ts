@@ -17,7 +17,6 @@ import {
   newProjectId,
   type MaterialRow,
   type ProjectRecord,
-  type ProjectStore,
 } from './store.ts';
 
 export class ProjectError extends Error {

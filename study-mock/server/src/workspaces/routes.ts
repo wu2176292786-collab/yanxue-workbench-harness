@@ -21,7 +21,6 @@ import {
   validateBrandColor,
   validateWorkspaceName,
   type Workspace,
-  type WorkspaceInvite,
   type WorkspaceMember,
   type WorkspaceRole,
 } from './model.ts';
