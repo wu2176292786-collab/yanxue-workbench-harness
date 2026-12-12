@@ -175,15 +175,21 @@ export function apply(ctx: Context, config: Config = {}): void {
   const fields = ['school', 'schoolStage', 'grade', 'students', 'teachers', 'startDate', 'endDate', 'departure', 'destination', 'theme', 'transportPref', 'lodgingPref', 'mealPref']
   tool({
     name: 'study_planning_suggest',
-    description: '把对话或资料里的需求和供应商报价列给用户逐条核对，不改表。每次 1 到 12 条，每条要有来源和原文。缺失、有歧义或不能匹配的先问用户，不猜测，不用其他工具绕过核对。',
+    description: '把对话或资料里的需求和供应商报价列给用户逐条核对，不改表。每次 1 到 12 条，每条要有来源和原文。门票和餐费按单次每人分列，谁免收、是否免收、含税口径或总价不明确先问。更换供应商仅记录意向，在当前企业库核对唯一服务和报价，不按同名猜测。缺失、有歧义或不能匹配的先问用户，不猜测，不用其他工具绕过核对。',
     parameters: {
       projectId: PROJECT_ID, expectedRevision: REVISION,
       suggestions: { type: 'array', required: true, items: {
         type: 'object', additionalProperties: false, properties: {
-          kind: { type: 'string', required: true, enum: ['requirement', 'quote'], description: '需求或报价' },
+          kind: { type: 'string', required: true, enum: ['requirement', 'quote','teacherPolicy','supplierChange'], description: '需求、报价、教师计费或更换供应商' },
           field: { type: 'string', enum: fields, description: '需求字段' },
           value: str('需求内容，人数填整数字符串，日期用 YYYY-MM-DD，学段用 primary、junior、senior、other'),
-          itemId: str('已有、未核实、非企业库的成本项编号'),
+          itemId: str('已有费用行编号。企业库或已核实费用只能提出变更意向'),
+          fee: { type:'string', enum:['ticket','meal'], description:'门票或单餐' },
+          payer: { type:'string', enum:['supplier','institution'], description:'供应商向机构收费，或机构向教师收费' },
+          waived: { type:'boolean', description:'明确免费填是，明确收费填否，不明确先问' },
+          requestOnly: { type:'boolean', description:'若费用已锁定或来自企业库，提出改价要求时只能设为是，仅记录意向' },
+          validUntil: str('报价有效期 YYYY-MM-DD，未提供不要猜'),
+          serviceId: str('当前企业库唯一的服务编号'), quoteId: str('该项服务的报价编号'),
           unit: str('原报价计价单位，须和成本项一致'), unitPrice: str('单价（元），如 12.30，不能拿总价代替'),
           quantity: { type: 'integer', description: '原文明确给出要调整的数量时才填正整数' },
           sourceRef: { type: 'string', required: true, description: '来源，如报价单第 2 页，限 100 字' },
@@ -197,6 +203,15 @@ export function apply(ctx: Context, config: Config = {}): void {
         const { kind, field, unit, itemId, quantity, sourceRef, excerpt } = row ?? {}
         if (![sourceRef, excerpt].every(v => typeof v === 'string' && v.trim())) throw new Error('需要来源和原文')
         const common = { kind, sourceRef, excerpt }
+        if (kind === 'teacherPolicy' || kind === 'supplierChange') {
+          if (!itemId || !unit) throw new Error('请先核对费用行和单位')
+          if (kind === 'supplierChange') {
+            if (!row.serviceId || !row.quoteId) throw new Error('请在企业库核对服务和报价')
+            return { ...common, itemId, unit, serviceId:row.serviceId, quoteId:row.quoteId }
+          }
+          if (!row.fee || !row.payer || typeof row.waived !== 'boolean') throw new Error('请先明确教师费用类别和免收方')
+          return { ...common, itemId, unit, fee:row.fee, payer:row.payer, waived:row.waived }
+        }
         if (kind === 'requirement' && fields.includes(field)) {
           const raw = row.value
           if (typeof raw !== 'string' || !raw.trim()) throw new Error('缺少需求内容，请先核对')
@@ -205,7 +220,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           return { ...common, field, value: count ? Number(raw) : raw.trim() }
         }
         if (kind !== 'quote' || !itemId || !unit || typeof row.unitPrice !== 'string' || !/^[0-9]{1,10}(?:[.][0-9]{1,2})?$/.test(row.unitPrice.trim())) throw new Error('请核对成本项、计价单位和单价（元）')
-        return { ...common, itemId, unit, unitPriceMinor: yuanToMinor(row.unitPrice, '单价'), ...(quantity === undefined ? {} : {quantity}) }
+        return { ...common, itemId, unit, unitPriceMinor: yuanToMinor(row.unitPrice, '单价'), ...(quantity === undefined ? {} : {quantity}), ...(row.requestOnly === undefined ? {} : {requestOnly:row.requestOnly}), ...(row.validUntil === undefined ? {} : {validUntil:row.validUntil}) }
       })
       const body = { expectedRevision: args.expectedRevision, suggestions }
       const snap = await call('POST', planningPath(args.projectId, '/suggestions'), {
@@ -306,7 +321,8 @@ export function apply(ctx: Context, config: Config = {}): void {
                 unit: str('单位，例如 人、辆、间夜、人餐、人天'),
                 unitPrice: str('单价（元），例如 "320"。不知道就不填，系统标为未核算；不要用 0 代替。'),
                 priceSource: { type: 'string', enum: ['reference', 'estimate', 'quote'], description: 'reference 参考价 / estimate 估算 / quote 供应商报价（备注里写明出处）' },
-                validUntil: str('报价有效期 YYYY-MM-DD'),
+                requestOnly: { type:'boolean', description:'若费用已锁定或来自企业库，提出改价要求时只能设为是，仅记录意向' },
+          validUntil: str('报价有效期 YYYY-MM-DD'),
                 note: str('备注，写明价格出处'),
               },
             },

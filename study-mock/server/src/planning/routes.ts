@@ -156,7 +156,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   });
 
   app.post('/api/projects/:id/planning/suggestions', async req =>
-    mutate(req, (doc, body, actor) => propose(doc, body, actor, now())));
+    mutate(req, (doc, body, actor) => propose(doc, body, actor, now(), ref => hub().lookup(req, ref))));
   app.post('/api/projects/:id/planning/suggestions/:suggestionId/decision', async req => {
     userOnly(actorOf(req), '核对建议');
     const { suggestionId } = req.params as { suggestionId: string };

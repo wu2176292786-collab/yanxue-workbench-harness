@@ -2,7 +2,8 @@ import type { Snapshot, QualityReview } from './api.ts'
 
 export interface Suggestion {
   suggestionId: string
-  kind: 'requirement' | 'quote'
+  kind: 'requirement' | 'quote' | 'teacherPolicy' | 'supplierChange'
+  reviewOnly?: boolean
   label: string
   before: string
   after: string
@@ -20,7 +21,12 @@ export function pendingFields(snap: Pick<Snapshot, 'requirements' | 'fields' | '
     snap.fields[key] && snap.requirements[key].value !== null && snap.requirements[key].status === 'pending')
 }
 
+export function visibleSuggestions(rows: Suggestion[], kind: 'requirement'|'quote') {
+  return rows.filter(row => kind === 'quote' ? row.kind !== 'requirement' : row.kind === kind)
+}
+
 export function decisionRequest(row: Suggestion, decision: 'accept' | 'dismiss', revision: number) {
+  if (row.reviewOnly && decision === 'accept') throw new Error('请在原记录核对，不能直接采用')
   if (row.stale && decision === 'accept') throw new Error('原资料已变，请重新提取')
   if (!/^[a-zA-Z0-9_-]+$/.test(row.suggestionId)) throw new Error('找不到这条建议')
   return { path: 'suggestions/' + row.suggestionId + '/decision', body: { decision, expectedRevision: revision } }

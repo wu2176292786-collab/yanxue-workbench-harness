@@ -59,3 +59,38 @@ test('审查意见按完整标题定位，避免把相似标题串在一起',()=
   const issues=['课程：下午','课程设计','课程'].map(location=>({location,problem:'目标未写明',dimension:'教育性',level:'warning' as const,fix:null}))
   assert.deepEqual(moduleIssues({inputRevision:10,at:1,by:'agent',summary:'',issues,stale:true},'课程'),[issues[0],issues[2]])
 })
+
+test('教师费用和更换供应商出现在报价区，变更请求不能直接采用',async()=>{
+  const { visibleSuggestions } = await import('../src/client/suggestions.ts')
+  const change: Suggestion = {...row,kind:'supplierChange',reviewOnly:true}
+  const meal: Suggestion = {...row,kind:'teacherPolicy',reviewOnly:true}
+  const ticket: Suggestion = {...row,kind:'teacherPolicy',reviewOnly:false}
+  assert.deepEqual(visibleSuggestions([row,change,meal,ticket],'quote'),[change,meal,ticket])
+  for (const candidate of [change,meal]) {
+    assert.throws(()=>decisionRequest(candidate,'accept',1),/原记录/)
+    assert.equal(decisionRequest(candidate,'dismiss',1).body.decision,'dismiss')
+  }
+  assert.equal(decisionRequest(ticket,'accept',1).body.decision,'accept')
+})
+
+test('宿主保留教师餐费明确收费、唯一企业服务和改价意向，不猜免单', async () => {
+  const tools = new Map<string, any>()
+  const calls: any[] = []
+  apply({ tools: { register: (tool:any) => tools.set(tool.name,tool) }, skills:{register:()=>()=>{}}, on(){}, effect:(fn:()=>void)=>fn() } as any,
+    { studyApiBase:'http://backend.test', fetchImpl:async (_url,init) => {
+      calls.push(JSON.parse(String(init?.body)))
+      return Response.json({ revision:11 })
+    } })
+  const submit=(suggestions:any[])=>tools.get('study_planning_suggest').execute({projectId:'p_abc',expectedRevision:10,suggestions},{})
+  const meal={...evidence,kind:'teacherPolicy',fee:'meal',payer:'supplier',waived:false,itemId:'bi_1',unit:'人'}
+  const change={...evidence,kind:'supplierChange',serviceId:'sv_3',quoteId:'qt_4',itemId:'bi_2',unit:'人'}
+  const changePrice={...evidence,kind:'quote',itemId:'bi_3',unit:'人',unitPrice:'12.30',requestOnly:true,validUntil:'2099-01-03'}
+  await assert.rejects(async()=>submit([{...meal,waived:undefined}]))
+  await assert.rejects(async()=>submit([{...change,serviceId:undefined}]))
+  await submit([meal,change,changePrice])
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls[0].suggestions.slice(0,2),[meal,change])
+  assert.equal(calls[0].suggestions[2].requestOnly,true)
+  assert.equal(calls[0].suggestions[2].unitPriceMinor,1230)
+  assert.equal(calls[0].suggestions[2].validUntil,'2099-01-03')
+})
