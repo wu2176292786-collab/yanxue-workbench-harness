@@ -6,6 +6,9 @@
  *  - 内核报告 xmlChanged=false 时不写文件、不留快照，也不许诺「已改好」；
  *  - 多 run 富文本被压平时必须明说，不能用「改字成功」盖过去。
  */
+import { createHash } from 'node:crypto'
+import { stageDiagnostics } from './stage-diagnostics.ts'
+import { resolveStageTarget } from './stage-target.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import {
@@ -51,6 +54,10 @@ export interface DeckStudioConfig {
 
 /** 单个元素文字在清单里的上限；超出的部分不藏起来，会明说被截断。 */
 const OUTLINE_TEXT_LIMIT = 500
+
+function slideStamp(part: string, xml: string, rels: string): string {
+  return createHash('sha256').update(JSON.stringify([part, xml, rels])).digest('hex')
+}
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100
@@ -340,18 +347,24 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
         '读取一份 PPT 里某一页的真实元素清单：每个形状/文本框/表格/图片的编号 idx、类型、坐标尺寸（英寸）、填充描边、文字，以及该元素有几段样式（runCount）。改页之前必须先调它——补丁里的 idx 全靠这里给的编号，runCount>1 的元素改字必须按 run 传 newTextRuns 才不会丢样式。',
       parameters: {
         deckPath: { type: 'string', required: true, description: '演示文稿路径（相对演示文稿目录），例如「开营第一课.pptx」。' },
-        slideIndex: { type: 'number', required: true, description: '第几页，从 1 开始，按真实放映顺序。' },
+        slideIndex: { type: 'number', description: '用户明确指定的页码，从 1 开始，按真实放映顺序；有明确页码时优先使用。' },
+        stageContext: { type: 'json', description: '可选：宿主提供的当前展播页，只能原样使用，不能猜填。没有有效展播信息时询问页码。' },
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
         render: (_args, value: any) => [{ type: 'text', text: value.text }],
       },
-      async execute(args: { deckPath: string; slideIndex: number }): Promise<any> {
+      async execute(args: { deckPath: string; slideIndex?: number; stageContext?: unknown }): Promise<any> {
         try {
           const deck = resolveDeckPath(deckRoot, args.deckPath)
           const open = await openDeck(deck.absPath)
-          const part = pickSlide(open.slides, Number(args.slideIndex))
+          const target = resolveStageTarget({
+            deckPath: deck.relPath, totalPages: open.slides.length,
+            explicitPage: args.slideIndex, stage: args.stageContext,
+          })
+          const part = pickSlide(open.slides, target.slideIndex)
           const slideXml = await readPartText(open.zip, part.slidePath)
+          const inspectionStamp = slideStamp(part.slidePath, slideXml, await readPartText(open.zip, part.relsPath))
           const parsed = parseSpTreeDirectElements(slideXml)
           const truncated = parsed.elements.filter((el) => el.text.trim().length > OUTLINE_TEXT_LIMIT).length
           const header =
@@ -360,7 +373,12 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
               ? `，页面尺寸 ${round2(open.slideSize.widthIn)}×${round2(open.slideSize.heightIn)} 英寸`
               : '，页面尺寸读不到') +
             `，共 ${parsed.elements.length} 个元素。`
-          const body = parsed.elements.map(describeElement).join('\n')
+          const diagnostics = stageDiagnostics(parsed.elements, open.slideSize)
+          const layoutHints = new Map(diagnostics.map(item => [item.idx, item.hints]))
+          const body = parsed.elements.map((el) => {
+            const hints = layoutHints.get(el.idx)
+            return describeElement(el) + (hints ? ` ｜ 版面提示：${hints.join('、')}` : '')
+          }).join('\n')
           const footer = truncated
             ? `\n注意：有 ${truncated} 个元素的文字超过 ${OUTLINE_TEXT_LIMIT} 字，清单里只给了开头。要改它们请分段处理。`
             : ''
@@ -368,6 +386,9 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             ok: true,
             deckPath: deck.relPath,
             slideIndex: part.displayIndex,
+            pageSource: target.source,
+            inspectionStamp,
+            diagnostics,
             totalSlides: open.slides.length,
             slideSize: open.slideSize,
             elements: parsed.elements.map((el) => ({
@@ -385,7 +406,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
               text: el.text,
               runCount: el.runCount,
             })),
-            text: `${header}\n${body || '（这一页没有任何可编辑元素）'}${footer}`,
+            text: `${header}\n定位：${target.source === 'stage' ? '展播厅当前页' : '明确页码'}；本页核对码：${inspectionStamp}。精修时请原样传回。\n${body || '（这一页没有任何可编辑元素）'}${footer}`,
           }
         } catch (error) {
           return errorResult(error)
@@ -401,7 +422,8 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
         '对一份 PPT 的某一页做手术式精修：只改补丁点名的元素，其余元素（插画、表格、字体、配色、坐标）原样保留；改之前自动存一份该页快照，可撤销。补丁是结构化的 JSON：{changeSummary, updateTexts:[{idx,newText,newTextRuns?}], moveResize:[{idx,x,y,deltaX,deltaY,w,h,align}], deleteIndices:[idx], updateTextStyles:[{idx,fontSizePt,colorHex,bold,align}], updateFills:[{idx,solidHex,gradient,removeBorder,borderHex,borderWidthPt}], addGradientRects, duplicateElements, addPrimitiveElements, swapVerticalBands, shiftBands}。坐标单位是英寸。改字前先 study_inspect_slide 拿 idx 与 runCount；runCount>1 时必须传 newTextRuns（长度等于 runCount），否则会报错而不是悄悄把样式压平。补丁被拒绝时文件不会改动。',
       parameters: {
         deckPath: { type: 'string', required: true, description: '演示文稿路径（相对演示文稿目录）。' },
-        slideIndex: { type: 'number', required: true, description: '第几页，从 1 开始。' },
+        slideIndex: { type: 'number', required: true, description: '从查看结果取得的具体页码；编辑时不重新跟随展播。' },
+        inspectionStamp: { type: 'string', description: '查看该页时返回的核对码。原样传回，若页面有变化则要求重新查看。' },
         patch: { type: 'json', required: true, description: '结构化手术补丁 JSON，字段见工具说明。changeSummary 必填。' },
         autoCompleteAdditions: {
           type: 'boolean',
@@ -416,6 +438,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       async execute(args: {
         deckPath: string
         slideIndex: number
+        inspectionStamp?: string
         patch: unknown
         autoCompleteAdditions?: boolean
       }): Promise<any> {
@@ -426,6 +449,9 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           const part = pickSlide(open.slides, Number(args.slideIndex))
           const origXml = await readPartText(open.zip, part.slidePath)
           const origRels = await readPartText(open.zip, part.relsPath)
+          if (args.inspectionStamp !== undefined && args.inspectionStamp !== slideStamp(part.slidePath, origXml, origRels)) {
+            throw new DeckFileError('stale_slide_inspection', '这一页在查看后发生了变化，文件没改。请重新查看这一页再精修。')
+          }
           const parsed = parseSpTreeDirectElements(origXml)
 
           const sanitized = sanitizeSurgicalPatchInput(args.patch)

@@ -494,3 +494,30 @@ test('插件入口：注册七个工具与技能，缺技能文件时明确报�
   assert.equal(skills[0].name, 'study-deck-studio')
   assert.match(skills[0].content, /study_inspect_slide/)
 })
+
+test('展播上下文只用于选读，过期核对码不能写回', async () => {
+  const { root, deckPath } = await makeWorkspace()
+  try {
+    const tools = createTools(root)
+    const stageContext = {
+      deckPath, totalPages: 2, follow: true, slideIndex: 2, visibleRatio: 1, observedAt: Date.now(),
+    }
+    const focus = await tools.call('study_inspect_slide', { deckPath, stageContext })
+    assert.equal(focus.ok, true)
+    assert.equal(focus.slideIndex, 2)
+    assert.equal(focus.pageSource, 'stage')
+    const explicit = await tools.call('study_inspect_slide', { deckPath, stageContext, slideIndex: 1 })
+    assert.equal(explicit.slideIndex, 1)
+    assert.equal(explicit.pageSource, 'explicit')
+    const patch = { changeSummary: '改标题', updateTexts: [{ idx: 0, newText: '先保存的改动' }] }
+    const first = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, inspectionStamp: explicit.inspectionStamp, patch })
+    assert.equal(first.ok, true)
+    const digest = await fileDigest(join(root, deckPath))
+    const rejected = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, inspectionStamp: explicit.inspectionStamp,
+      patch: { ...patch, updateTexts: [{ idx: 0, newText: '不应覆盖' }] } })
+    assert.equal(rejected.error, 'stale_slide_inspection')
+    assert.equal(await fileDigest(join(root, deckPath)), digest)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
