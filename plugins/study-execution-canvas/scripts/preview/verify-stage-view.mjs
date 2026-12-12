@@ -2,10 +2,11 @@
  * 执行画布第一阶段改版的视觉验证（2026-12-11）。
  *
  * 渲染真实会话录制（tests/fixtures/winter-ski-session.jsonl），断言画布文案，
- * 并把三种状态的截图写到 docs/deploy/evidence-exec-canvas-stage-view/：
- *   01-collapsed.png   默认视图——只有六个阶段节点（用户点收起生成设计后）
- *   02-expanded.png    展开「生成设计」——合并后的工具/物料/人工节点
- *   03-failed.png      阶段失败时——失败阶段节点一句人话原因
+ * 并把截图写到 docs/deploy/evidence-exec-canvas-stage-view/：
+ *   01-collapsed.png      默认视图——只有六个阶段节点（用户点收起生成设计后）
+ *   02-expanded.png       展开「生成设计」——分组框 + 多行网格的合并节点（整页）
+ *   03-failed.png         阶段失败时——失败阶段节点一句人话原因
+ *   04-expanded-zoom.png  展开态画布区域特写（自然缩放，不手动放大），证明文字可读
  *
  * Run: node scripts/preview/build.mjs && node scripts/preview/verify-stage-view.mjs
  */
@@ -101,7 +102,7 @@ const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: 
   check('阶段节点是人话摘要', collapsedText.includes('张已完成') || collapsedText.includes('确认'), collapsedText.slice(0, 300))
   await page.screenshot({ path: join(shots, '01-collapsed.png') })
 
-  // ── 2. 展开「生成设计」→ 合并后的工具/物料/人工节点 ──────────────────
+  // ── 2. 展开「生成设计」→ 分组框 + 多行网格的合并节点 ──────────────────
   await graphNode(page, '生成设计').click()
   await page.waitForTimeout(900)
   const graphText = await page.locator('.react-flow').innerText().catch(() => '')
@@ -110,7 +111,31 @@ const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: 
   check('同物料多张合并出「2 张」', /2\s*张/.test(graphText), graphText.slice(0, 400))
   check('工具调用合并出次数', /3\s*次/.test(graphText), graphText.slice(0, 400))
   check('展开态节点数大于 6', await page.locator('.react-flow__node').count() > 6)
+  // 分组框：阶段名 + N 项；阶段到分组一条线，不再扇出。
+  const groupBox = page.locator('.react-flow__node-group')
+  check('展开态恰好一个分组框', await groupBox.count() === 1, `got ${await groupBox.count()}`)
+  const groupText = await groupBox.innerText().catch(() => '')
+  check('分组框标题为阶段名 + N 项', /生成设计\s*·\s*\d+\s*项/.test(groupText), groupText)
+  check('分组框在画面上可见', await groupBox.isVisible().catch(() => false))
+  check('展开态边数 = 主线 5 + 分组线 1', await page.locator('.react-flow__edge').count() === 6,
+    `got ${await page.locator('.react-flow__edge').count()}`)
+  // 子节点多行排布：行的 y 取值不止一个（同一行的 top 相同）。
+  const childTops = await page.locator('.react-flow__node:not(.react-flow__node-group):not(.react-flow__node-stage)').evaluateAll(
+    els => els.map(e => Math.round(e.getBoundingClientRect().top)))
+  const distinctRows = new Set(childTops).size
+  check('子节点排成多行（至少 3 行）', distinctRows >= 3, `distinct row tops: ${JSON.stringify(childTops)}`)
   await page.screenshot({ path: join(shots, '02-expanded.png') })
+  // 04：画布区域自然状态特写（不手动缩放），证明文字可读。
+  await page.locator('.xc-graph').screenshot({ path: join(shots, '04-expanded-zoom.png') })
+  // 可读性旁证：展开态 fitView 的最小缩放是 0.7，画布变换的缩放不低于它。
+  const zoomScale = await page.locator('.react-flow__viewport').evaluate(el => {
+    const t = el.style.transform || getComputedStyle(el).transform
+    const matrix = /matrix\(([^)]+)\)/.exec(t)
+    if (matrix) return Number(matrix[1].split(',')[0])
+    const scale = /scale\(([^)]+)\)/.exec(t)
+    return scale ? Number(scale[1]) : 0
+  })
+  check('自然状态缩放不低于 0.7（文字可读）', zoomScale >= 0.69, `zoom ${zoomScale}`)
 
   // 再点一次收起，确认展开/收起可以往返。
   await graphNode(page, '生成设计').click()

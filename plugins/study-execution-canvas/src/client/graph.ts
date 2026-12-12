@@ -15,7 +15,7 @@ import type { CallRecord, ExecutionState } from '../shared/types.ts'
 import { specLabel, toolMeta, type MaterialInfo, type StageId } from '../shared/catalog.ts'
 import { STAGE_STATUS_TEXT, TASK_STATE_TEXT, type Artifact, type Derived, type Stage, type StageStatus } from './model.ts'
 
-export type NodeKind = 'stage' | 'agent' | 'skill' | 'tool' | 'material' | 'approval' | 'artifact'
+export type NodeKind = 'stage' | 'agent' | 'skill' | 'tool' | 'material' | 'approval' | 'artifact' | 'group'
 export type NodeStatus = 'idle' | 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'retrying' | 'cancelled'
 
 export interface GraphNodeData {
@@ -34,7 +34,7 @@ export interface GraphNodeData {
   expanded: boolean
 }
 
-export interface GraphNode { id: string; position: { x: number; y: number }; data: GraphNodeData; type: NodeKind }
+export interface GraphNode { id: string; position: { x: number; y: number }; data: GraphNodeData; type: NodeKind; width?: number; height?: number }
 export interface GraphEdge {
   id: string; source: string; target: string
   sourceHandle?: string; targetHandle?: string
@@ -43,8 +43,16 @@ export interface GraphEdge {
 
 export const COLUMN_WIDTH = 196
 export const ROW_HEIGHT = 76
-const CHILD_WIDTH = 168
-const CHILD_Y = ROW_HEIGHT * 1.9
+/** 子节点网格：每行最多 3 个（子节点 152 宽，按 176 的列距排布）。 */
+export const GROUP_MAX_COLS = 3
+const CHILD_COL_X = 176
+const CHILD_ROW_Y = 96
+/** 子节点在分组框里的近似高度（min-height 52 + padding），用于估算分组框高度。 */
+const CHILD_NODE_H = 64
+const GROUP_PAD_X = 14
+const GROUP_HEAD_H = 34
+const GROUP_PAD_BOTTOM = 14
+const GROUP_Y = 112
 /** x offset of a stage column's horizontal center (stage node is 168 wide). */
 const STAGE_CENTER = 84
 
@@ -200,17 +208,39 @@ export function buildGraph(exec: ExecutionState | null | undefined, derived: Der
 
   const st = expanded ? stages.find(s => s.id === expanded) : undefined
   if (st) {
-    const cx = stages.indexOf(st) * COLUMN_WIDTH + STAGE_CENTER - 76 // children are 152 wide; center under the stage
     const children = childrenOf(st, derived, catalog, exec)
-    children.forEach((child, i) => {
-      child.position = { x: cx + (i - (children.length - 1) / 2) * CHILD_WIDTH, y: CHILD_Y }
-      nodes.push(child)
-      edges.push({
-        id: `grp:${child.id}`, source: `stage:${st.id}`, target: child.id,
-        sourceHandle: 'b', targetHandle: 't', type: 'exec',
-        data: { state: edgeState(fromStage(st.status), child.data.status) },
+    if (children.length) {
+      // 多行网格：每行最多 GROUP_MAX_COLS 个，整组水平居中于被展开阶段的正下方；
+      // 不足一整行的行在组内居中。分组框包住全部子节点，阶段到框只连一条线。
+      const fullCols = Math.min(children.length, GROUP_MAX_COLS)
+      const fullRowW = fullCols * CHILD_COL_X - (CHILD_COL_X - 152) // 列距 176，末列不留 gap
+      const groupW = fullRowW + GROUP_PAD_X * 2
+      const rows = Math.ceil(children.length / GROUP_MAX_COLS)
+      const groupH = GROUP_HEAD_H + rows * CHILD_NODE_H + (rows - 1) * (CHILD_ROW_Y - CHILD_NODE_H) + GROUP_PAD_BOTTOM
+      const stageCx = stages.indexOf(st) * COLUMN_WIDTH + STAGE_CENTER
+      const groupX = stageCx - groupW / 2
+      const group = node(`group:${st.id}`, 'group', {
+        label: `${STAGE_LABEL[st.id]} · ${children.length} 项`, sub: '', status: 'idle',
       })
-    })
+      group.position = { x: groupX, y: GROUP_Y }
+      group.width = groupW
+      group.height = groupH
+      nodes.push(group)
+      const stStatus = fromStage(st.status)
+      edges.push({
+        id: `grp:${st.id}`, source: `stage:${st.id}`, target: group.id,
+        sourceHandle: 'b', targetHandle: 't', type: 'exec',
+        data: { state: edgeState(stStatus, stStatus) },
+      })
+      children.forEach((child, i) => {
+        const row = Math.floor(i / GROUP_MAX_COLS)
+        const rowLen = Math.min(children.length - row * GROUP_MAX_COLS, GROUP_MAX_COLS)
+        const rowW = rowLen * CHILD_COL_X - (CHILD_COL_X - 152)
+        const x = groupX + GROUP_PAD_X + (fullRowW - rowW) / 2 + (i % GROUP_MAX_COLS) * CHILD_COL_X
+        child.position = { x, y: GROUP_Y + GROUP_HEAD_H + row * CHILD_ROW_Y }
+        nodes.push(child)
+      })
+    }
   }
   return { nodes, edges }
 }

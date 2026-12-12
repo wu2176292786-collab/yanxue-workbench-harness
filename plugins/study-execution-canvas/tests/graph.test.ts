@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { foldEvent, initialState } from '../src/shared/fold.ts'
 import { artifactsOf, derive, type Artifact } from '../src/client/model.ts'
-import { buildGraph, stageSummary, type GraphEdge, type GraphNode } from '../src/client/graph.ts'
+import { buildGraph, stageSummary, COLUMN_WIDTH, GROUP_MAX_COLS, type GraphEdge, type GraphNode } from '../src/client/graph.ts'
 
 const SESSION = 'session-graph-test'
 
@@ -114,18 +114,21 @@ test('同一物料的多张生成结果合成一个节点并显示张数', () =>
   assert.equal(materials.filter(n => n.data.label === '海报').length, 1)
 })
 
-test('边数量随阶段线性增长，不存在相邻列全连接（8 个工具展开 ≤ 5+8）', () => {
+test('展开态边数 = 主线 5 + 分组线 1：阶段到子节点不再扇出，不存在全连接', () => {
   const s = busySession()
   const d = derive(s, artifactsOf(s, {}, {}), {}, null)
   const g = buildGraph(s, d, {}, 'generate')
-  const children = g.nodes.filter(n => n.data.kind !== 'stage').length
-  assert.ok(children <= 8 + 2, `expected at most 8 merged children, got ${children}`)
-  // 5 条主线边 + 每个子节点至多一条分组线。
-  assert.ok(g.edges.length <= 5 + 8, `edge count ${g.edges.length} exceeds 5+8`)
-  // 没有子节点之间的交叉线：所有非主线边都来自展开的阶段本身。
-  const mainline = (e: (typeof g.edges)[number]) => e.id.startsWith('stage:')
-  const group = (e: (typeof g.edges)[number]) => e.id.startsWith('grp:') && e.source === 'stage:generate'
-  assert.equal(g.edges.filter(e => !mainline(e) && !group(e)).length, 0)
+  const children = g.nodes.filter(n => n.data.kind !== 'stage' && n.data.kind !== 'group')
+  assert.ok(children.length >= 8, `expected at least 8 merged children, got ${children.length}`)
+  // 5 条主线边 + 恰好一条阶段到分组框的连线。
+  assert.equal(g.edges.length, 6, `edge count ${g.edges.length} != 5+1`)
+  const groupEdges = g.edges.filter(e => e.id.startsWith('grp:'))
+  assert.equal(groupEdges.length, 1)
+  assert.equal(groupEdges[0]!.source, 'stage:generate')
+  assert.equal(groupEdges[0]!.target, 'group:generate')
+  // 没有任何边直接连到子节点：所有边的两端都不是子节点。
+  const childIds = new Set(children.map(n => n.id))
+  assert.ok(g.edges.every(e => !childIds.has(e.target)), 'no fan-out edges into children')
   // 也没有任何 retry 边。
   assert.ok(!g.edges.some(e => e.data.state === 'retry'))
 })
@@ -180,13 +183,45 @@ test('展开的阶段节点带有展开态标记，其余收起', () => {
   }
 })
 
-test('位置不重叠：子节点在主线下面一排', () => {
+test('子节点按行排布：每行最多列数上限、同行 y 相同、整组居中于展开阶段正下方', () => {
   const s = busySession()
   const d = derive(s, artifactsOf(s, {}, {}), {}, null)
   const g = buildGraph(s, d, {}, 'generate')
-  assert.ok(g.nodes.every((a, i) => g.nodes.every((b, j) => i === j || a.position.x !== b.position.x || a.position.y !== b.position.y)), 'no overlapping nodes')
+  // 位置不重叠，阶段节点在 y=0，子节点与分组框都在主线下面。
+  const group = g.nodes.find(n => n.data.kind === 'group')!
+  assert.equal(group.id, 'group:generate')
+  assert.match(group.data.label, /生成设计 · \d+ 项/)
+  const others = g.nodes.filter(n => n.id !== group.id)
+  assert.ok(others.every((a, i) => others.every((b, j) => i === j || a.position.x !== b.position.x || a.position.y !== b.position.y)), 'no overlapping nodes')
   assert.ok(g.nodes.filter(n => n.data.kind === 'stage').every(n => n.position.y === 0))
-  assert.ok(g.nodes.filter(n => n.data.kind !== 'stage').every(n => n.position.y > 0))
+  const children = g.nodes.filter(n => n.data.kind !== 'stage' && n.data.kind !== 'group')
+  assert.ok(children.every(n => n.position.y > 0))
+  // 行结构：同一行 y 完全相同，每行不超过列数上限；行间 y 固定递增。
+  const rows = new Map<number, typeof children>()
+  for (const c of children) {
+    const list = rows.get(c.position.y) ?? []
+    list.push(c)
+    rows.set(c.position.y, list)
+  }
+  const ys = [...rows.keys()].sort((a, b) => a - b)
+  assert.ok(ys.length >= 3, `expected at least 3 rows for ${children.length} children, got ${ys.length}`)
+  for (const y of ys) assert.ok(rows.get(y)!.length <= GROUP_MAX_COLS, `row at y=${y} has ${rows.get(y)!.length} nodes > ${GROUP_MAX_COLS}`)
+  assert.ok(ys.every((y, i) => i === 0 || y - ys[i - 1]! === ys[1]! - ys[0]!), 'uniform row spacing')
+  // 行内 x 单调递增，且相邻两节点列距一致。
+  for (const row of rows.values()) {
+    const xs = row.map(n => n.position.x).sort((a, b) => a - b)
+    for (let i = 1; i < xs.length; i++) assert.equal(xs[i]! - xs[i - 1]!, xs[1]! - xs[0]!)
+  }
+  // 分组框包住全部子节点，且整组水平居中于「生成设计」阶段（索引 2）正下方。
+  const stageCx = 2 * COLUMN_WIDTH + 84
+  const groupCx = group.position.x + (group.width ?? 0) / 2
+  assert.ok(Math.abs(groupCx - stageCx) < 1, `group center ${groupCx} should align with stage center ${stageCx}`)
+  for (const c of children) {
+    assert.ok(c.position.x >= group.position.x && c.position.x + 152 <= group.position.x + (group.width ?? 0), `child ${c.id} inside group horizontally`)
+    assert.ok(c.position.y >= group.position.y && c.position.y + 64 <= group.position.y + (group.height ?? 0), `child ${c.id} inside group vertically`)
+  }
+  // 分组宽度不超出主线太多：整组宽度小于主线总宽度。
+  assert.ok((group.width ?? 0) < COLUMN_WIDTH * (6 - 1), 'group not wider than the mainline span')
 })
 
 test('artifactsOf fixture 形态：未归类批次按调用成组', () => {

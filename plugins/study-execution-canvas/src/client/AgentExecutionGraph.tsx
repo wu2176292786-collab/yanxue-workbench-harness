@@ -37,14 +37,18 @@ const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(pref
 function Inner({ nodes, edges, urls, selected, focusId, expandedStageId, onSelect, expanded }: GraphProps & { expanded: boolean }) {
   const flow = useReactFlow()
   const extra: NodeExtras = useMemo(() => ({ selected, urls }), [selected, urls])
-  const rfNodes = useMemo(() => nodes.map(n => ({ ...n, data: { ...n.data, extra }, draggable: false, connectable: false })), [nodes, extra])
+  const rfNodes = useMemo(() => nodes.map(n => ({
+    ...n, data: { ...n.data, extra }, draggable: false, connectable: false,
+    // 分组框显式给出宽高并压在子节点下层；点击穿透由 CSS 保证。
+    style: n.width && n.height ? { width: n.width, height: n.height, zIndex: -1 } : undefined,
+  })), [nodes, extra])
   const lastFocus = useRef<string | null>(null)
   const lastExpanded = useRef<string | null | undefined>(undefined)
   const ready = useRef(false)
   const center = (id: string | null, duration: number) => {
     const target = id ? nodes.find(n => n.id === id) : undefined
     if (target) void flow.setCenter(target.position.x + 84, target.position.y + 30, { zoom: expanded ? 0.95 : 0.8, duration })
-    else void flow.fitView({ padding: 0.18, maxZoom: 0.9, duration })
+    else void flow.fitView({ padding: 0.18, maxZoom: 0.9, minZoom: 0.7, duration })
   }
   // Focus following: only stage-level changes move the camera.
   useEffect(() => {
@@ -55,13 +59,13 @@ function Inner({ nodes, edges, urls, selected, focusId, expandedStageId, onSelec
     const id = requestAnimationFrame(() => { void flow.setCenter(target.position.x + 84, target.position.y + 30, { zoom: expanded ? 0.95 : 0.78, duration: reduceMotion() ? 0 : 420 }) })
     return () => cancelAnimationFrame(id)
   }, [focusId, nodes, flow, expanded])
-  // Expand/collapse framing: refit the whole graph so the widened children row
-  // stays visible; zooming into the stage would clip its outer children.
+  // Expand/collapse framing: refit the whole graph so the group grid stays visible.
+  // minZoom 0.7 keeps node text readable — content wider than that is panned, not shrunk further.
   useEffect(() => {
     if (!ready.current || expandedStageId === lastExpanded.current) return
     lastExpanded.current = expandedStageId
     const duration = reduceMotion() ? 0 : 420
-    const id = requestAnimationFrame(() => { void flow.fitView({ padding: 0.14, maxZoom: expanded ? 0.95 : 0.85, duration }) })
+    const id = requestAnimationFrame(() => { void flow.fitView({ padding: 0.14, maxZoom: expanded ? 0.95 : 0.85, minZoom: 0.7, duration }) })
     return () => cancelAnimationFrame(id)
   }, [expandedStageId, nodes, flow, expanded])
   return <ReactFlow
@@ -73,7 +77,11 @@ function Inner({ nodes, edges, urls, selected, focusId, expandedStageId, onSelec
       ready.current = true
       lastFocus.current = focusId
       lastExpanded.current = expandedStageId
-      requestAnimationFrame(() => center(focusId ?? (expandedStageId ? `stage:${expandedStageId}` : null), 0))
+      // 初次进入就带着展开态时直接 fit（居中会裁掉两侧的分组），否则跟随镜头逻辑不变。
+      requestAnimationFrame(() => {
+        if (expandedStageId) void flow.fitView({ padding: 0.14, maxZoom: 0.95, minZoom: 0.7, duration: 0 })
+        else center(focusId ?? null, 0)
+      })
     }}
     onNodeClick={(_e, n) => onSelect(n.data as GraphNodeData, n.id)}
     aria-label="Agent 执行流程图"

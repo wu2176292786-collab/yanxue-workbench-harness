@@ -36,4 +36,10 @@ export const MaterialNode = memo(({ id, data }: Props) => {
   </Shell>
 })
 
-export const NODE_TYPES = { stage: StageNode, agent: AgentNode, skill: SkillNode, tool: ToolNode, approval: ApprovalNode, artifact: ArtifactNode, material: MaterialNode }
+/** 分组框：包住一个展开阶段的全部子节点，只显示标题，内部不画线。 */
+export const GroupNode = memo(({ data }: Props) => <div className="xc-group" aria-hidden>
+  <span className="xc-group-title">{data.label}</span>
+  <Handle id="t" type="target" position={Position.Top} isConnectable={false} />
+</div>)
+
+export const NODE_TYPES = { stage: StageNode, agent: AgentNode, skill: SkillNode, tool: ToolNode, approval: ApprovalNode, artifact: ArtifactNode, material: MaterialNode, group: GroupNode }

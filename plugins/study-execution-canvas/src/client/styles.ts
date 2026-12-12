@@ -138,6 +138,12 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-node[data-s="waiting"] .xc-state { background: var(--xc-warn) }
 .xc-node .react-flow__handle { opacity: 0; width: 6px; height: 6px; min-width: 0; min-height: 0; border: 0 }
 .xc-thumb { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; flex: none; background: #f1eeea }
+/* 展开阶段的分组框：浅色底包住全部子节点，只作视觉分组，点击穿透。 */
+.xc-group { width: 100%; height: 100%; border-radius: 16px; background: rgba(28,25,23,.035); border: 1px dashed var(--xc-line-2); padding: 7px 12px; box-sizing: border-box; pointer-events: none }
+.xc-group .react-flow__handle { opacity: 0; width: 6px; height: 6px; min-width: 0; min-height: 0; border: 0 }
+.xc-group-title { font-size: 11px; font-weight: 650; color: var(--xc-ink-3); letter-spacing: .02em }
+.react-flow__node-group { pointer-events: none }
+.react-flow__node-group .xc-group .react-flow__handle { pointer-events: none }
 .xc-edge-label { position: absolute; transform: translate(-50%, -50%); font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--xc-bad-soft); color: var(--xc-bad); pointer-events: none }
 
 /* 3D tool tiles */
