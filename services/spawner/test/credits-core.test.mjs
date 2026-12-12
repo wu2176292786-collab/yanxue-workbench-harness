@@ -338,3 +338,39 @@ describe("redemption codes", () => {
     assert.notEqual(a, sha256Hex("YXP-ABCD-EFGH-IJKL-MNOQ"));
   });
 });
+
+test("image cursor retries a failed charge, keeps numeric stream order and requested model", async () => {
+  const { CreditIngest } = await import("../src/credits/ingest.ts");
+  let cursor, fail = true;
+  const charges = [];
+  const ingest = new CreditIngest({
+    config: { enabled: true, imageStreamKey: "test", imageModels: [] },
+    logger() {},
+    pool: { async query(sql, params) {
+      if (/from instances/i.test(sql)) return { rows: [{ user_id: "user", gateway_key_id: "hash" }] };
+      if (/from credit_ingest_state/i.test(sql)) return { rows: [{ cursor }] };
+      if (/insert into credit_ingest_state/i.test(sql)) cursor = params[1];
+      return { rows: [] };
+    } },
+    redis: { async command(args) {
+      assert.equal(args[2], cursor ? "(123-9" : "-");
+      return (cursor ? [10,11] : [9,10,11]).map(n =>
+        ["123-" + n, ["hash","hash","count","2","model","new-model"]]);
+    } },
+    credits: {
+      async pricingMap() { return new Map([["default", { kind:"image", model:"default", imageCredits:10 }]]); },
+      async charge(input) {
+        if (fail && input.idempotencyKey === "image:123-10") { fail = false; throw new Error("retry"); }
+        charges.push(input);
+        return { applied: true };
+      },
+    },
+  });
+  assert.equal((await ingest.ingestImages()).images, 2);
+  assert.equal(cursor, "123-9");
+  assert.equal((await ingest.ingestImages()).images, 4);
+  assert.equal(cursor, "123-11");
+  assert.deepEqual(charges.map(c => c.idempotencyKey), ["image:123-9","image:123-10","image:123-11"]);
+  assert.equal(charges[0].model, "new-model");
+  assert.equal(charges[0].detail.pricingModel, "default");
+});

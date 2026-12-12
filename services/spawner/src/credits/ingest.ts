@@ -266,36 +266,48 @@ export class CreditIngest {
     let skipped = 0;
     let maxId = cursor ?? "0-0";
     for (const event of events) {
-      if (event.streamId > maxId) maxId = event.streamId;
+      // XRANGE 已按数值排序。字符串比较会把同毫秒的 -10 排在 -9 前面。
       const userId = attribution.hashToUser.get(event.keyHash);
       if (!userId) {
+        this.#logger(`[credits] unattributed image event=${event.streamId}`);
         skipped += 1;
+        maxId = event.streamId;
         continue;
       }
       const pricingRow = event.model
         ? pricing.get(normalizeModelName(event.model)) ?? null
         : null;
-      const row = pricingRow ?? defaultImage;
+      const row = pricingRow?.kind === "image" ? pricingRow : defaultImage;
+      if (event.model && pricingRow?.kind !== "image") {
+        this.#logger(`[credits] image price fallback event=${event.streamId}`);
+      }
       const unitPrice = row?.imageCredits ?? 10;
       const unitCost = row?.costImageCny ?? 0;
       try {
-        await this.#deps.credits.charge({
+        const result = await this.#deps.credits.charge({
           userId,
           kind: "consume",
           source: "image_count",
           priceCredits: round6(unitPrice * event.count),
           costCny: round6(unitCost * event.count),
-          model: row?.model ?? event.model ?? null,
+          model: event.model ?? row?.model ?? null,
           imageCount: event.count,
           day: event.day || shanghaiDayKey(this.#now()),
           idempotencyKey: `image:${event.streamId}`,
-          detail: { streamId: event.streamId, requestedModel: event.model },
+          detail: { streamId: event.streamId, requestedModel: event.model, pricingModel: row?.model ?? null },
         });
-        processed += 1;
-        images += event.count;
+        maxId = event.streamId;
+        if (result.applied) {
+          processed += 1;
+          images += event.count;
+        } else {
+          skipped += 1;
+        }
       } catch (error) {
         skipped += 1;
         this.#logger(`[credits] image charge failed event=${event.streamId} kind=${error instanceof Error ? error.name : "unknown"}`);
+        // 下轮从失败事件重试。历史去重由 image:<streamId> 保证。
+        break;
       }
     }
     if (maxId !== (cursor ?? "0-0")) await this.#setCursor("image_stream", maxId);
