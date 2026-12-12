@@ -15,7 +15,7 @@ await writeFile(fakeSoffice, `#!/bin/sh
 set -eu
 exec docker run --rm --pull=never --network=none -v "$PWD:/work" -e HOME=/tmp --entrypoint soffice ppt-spike-render:latest -env:UserInstallation=file:///tmp/yx-office --headless --convert-to pdf --outdir /work /work/deck.pptx
 `, { mode: 0o700 })
-process.env.YX_PPT_SOFFICE = fakeSoffice
+process.env.YX_PPT_SOFFICE ||= fakeSoffice
 let backend, host
 const serve = async handler => {
   const server = createServer(handler)

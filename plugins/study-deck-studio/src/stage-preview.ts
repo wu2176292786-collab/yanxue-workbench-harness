@@ -2,10 +2,11 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import JSZip from 'jszip'
 import { handbookPrefix } from './deck-generate.ts'
@@ -36,6 +37,13 @@ export async function getStageArtifact(projectId: string, artifactId: string, cl
 
 export function createStagePreview(deckRoot: string, client: PlanningClientConfig) {
   const renderer = process.env.YX_PPT_SOFFICE?.trim()
+  const inHostKit = renderer === 'office-kit'
+  const runKit = async (args: string[], cwd: string, timeout: number) => {
+    const runtime = process.env.YX_PPT_HOST_RUNTIME?.trim() || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'runtime')
+    const kitCli = createRequire(join(runtime, 'package.json')).resolve('@deepseek-ai/libreoffice-kit/cli')
+    const { stdout } = await run(process.execPath, [kitCli, ...args], { cwd, timeout, maxBuffer: 256_000 })
+    return JSON.parse(stdout) as { pageCount?: number; images?: { path: string }[] }
+  }
   const documents = new Map<string, { pdf: Buffer; pages: number }>()
   let rendering = false
   return async (projectId: string, artifactId: string, page?: number, expectedVersion?: string) => {
@@ -80,15 +88,21 @@ export function createStagePreview(deckRoot: string, client: PlanningClientConfi
           }
           const ppt = join(dir, 'deck.pptx')
           await writeFile(ppt, bytes, { mode: 0o600 })
-          await run(renderer, [
-            '-env:UserInstallation=' + pathToFileURL(join(dir, 'office')).href,
-            '--headless', '--norestore', '--convert-to',
-            'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}',
-            '--outdir', dir, ppt,
-          ], { timeout: 55_000, cwd: dir, maxBuffer: 256_000 })
           const pdfPath = join(dir, 'deck.pdf')
-          const info = await run(process.env.YX_PPT_PDFINFO || 'pdfinfo', [pdfPath], { timeout: 10_000, cwd: dir, env: { ...process.env, LC_ALL: 'C' } })
-          if (Number(info.stdout.match(/^Pages:\s+(\d+)$/m)?.[1]) !== pages) {
+          let pageCount: number | undefined
+          if (inHostKit) {
+            pageCount = (await runKit(['convert', '--input', ppt, '--output', pdfPath], dir, 55_000)).pageCount
+          } else {
+            await run(renderer, [
+              '-env:UserInstallation=' + pathToFileURL(join(dir, 'office')).href,
+              '--headless', '--norestore', '--convert-to',
+              'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}',
+              '--outdir', dir, ppt,
+            ], { timeout: 55_000, cwd: dir, maxBuffer: 256_000 })
+            const info = await run(process.env.YX_PPT_PDFINFO || 'pdfinfo', [pdfPath], { timeout: 10_000, cwd: dir, env: { ...process.env, LC_ALL: 'C' } })
+            pageCount = Number(info.stdout.match(/^Pages:\s+(\d+)$/m)?.[1])
+          }
+          if (pageCount !== pages) {
             throw new DeckFileError('preview_page_mismatch', '预览页数与原稿不一致，已停止定位，避免改错页。')
           }
           const pdf = await readFile(pdfPath)
@@ -104,6 +118,14 @@ export function createStagePreview(deckRoot: string, client: PlanningClientConfi
     const image = await temp(async dir => {
       const pdf = join(dir, 'deck.pdf'), prefix = join(dir, 'page')
       await writeFile(pdf, cached.pdf, { mode: 0o600 })
+      if (inHostKit) {
+        const outputDir = join(dir, 'raster')
+        const report = await runKit(['render', '--input', pdf, '--output-dir', outputDir, '--pages', String(page), '--dpi', '108'], dir, 15_000)
+        if (report.images?.length !== 1) throw new DeckFileError('preview_page', '没有找到该页的渲染结果。')
+        const path = await realpath(resolve(dir, report.images[0].path))
+        if (!path.startsWith((await realpath(outputDir)) + sep)) throw new DeckFileError('preview_page', '渲染结果不在本次预览内。')
+        return readFile(path)
+      }
       await run(process.env.YX_PPT_PDFTOPPM || 'pdftoppm', ['-f', String(page), '-l', String(page), '-singlefile', '-scale-to', '1440', '-png', pdf, prefix],
         { timeout: 15_000, cwd: dir, maxBuffer: 256_000 })
       return readFile(prefix + '.png')
