@@ -137,3 +137,35 @@ test('old candidate cannot be approved during retry or after a changed replaceme
   assert.deepEqual((await a.export(scope,id)).manifest.pageShas,[next])
   assert.throws(()=>a.decide(scope,id,1,old),{code:'bad_decision'})
 })
+
+test('production preparation snapshots without paid dispatch; stale pin and second attempt fail closed',async t=>{
+  const d=await mkdtemp(join(tmpdir(),'reviewed-showcase-'))
+  const f=join(d,'jobs.sqlite')
+  const call:string[]=[]
+  let renders=0, reads=0
+  const open=()=>createShowcaseBackend(f,{...offline,
+    async render(){renders++;return original},
+    async submit(){throw Error('legacy submit must not be called')},
+    async lookup(key){reads++;assert.deepEqual(call,[key]);return {kind:'complete',png:first}},
+  },{approvalWorker:{
+    async dispatchApproved(input){call.push(input.requestKey);assert.deepEqual(Buffer.from(input.input),original);throw Error('lost after dispatch')},
+  }})
+  const db=open(); let recovered:ReturnType<typeof open>|undefined
+  t.after(async()=>{try{db.close()}catch{};recovered?.close();await rm(d,{recursive:true,force:true})})
+  const {id}=await db.start(scope,'explicit-review-test',await fixture(['湿地观察']),'清新','pinned-fact-sheet')
+  await db.process(scope,id,1); await db.tick(scope,id)
+  assert.equal(renders,0)
+  const pin=await db.prepareForApproval(scope,id,1,1,0)
+  assert.equal(db.status(scope,id).pages[0]!.state,'awaiting-approval')
+  assert.deepEqual(await db.prepareForApproval(scope,id,1,1,0),pin)
+  await db.tick(scope,id)
+  await assert.rejects(()=>db.dispatchConfirmed(scope,{...pin,imageSha:'0'.repeat(64)}),{code:'stale_decision'})
+  await assert.rejects(()=>db.dispatchConfirmed({...scope,owner:'other'},pin),{code:'not_found'})
+  assert.equal(renders,1);assert.deepEqual(call,[])
+  db.close()
+  recovered=open()
+  assert.equal((await recovered.dispatchConfirmed(scope,pin)).pages[0]!.state,'uncertain')
+  await assert.rejects(()=>recovered!.dispatchConfirmed(scope,pin),{code:'stale_decision'})
+  assert.equal((await recovered.reconcile(scope,id,1)).pages[0]!.state,'review')
+  assert.equal(reads,1);assert.deepEqual(call,[pin.requestKey])
+})

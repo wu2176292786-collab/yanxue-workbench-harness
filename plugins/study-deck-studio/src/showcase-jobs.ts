@@ -28,7 +28,7 @@ export interface ShowcasePorts {
   review(candidate: Uint8Array, expected: readonly string[]): Promise<Verdict>
 }
 
-type State = 'queued' | 'preparing' | 'submitted' | 'uncertain' | 'review' | 'retryable' | 'accepted'
+type State = 'queued' | 'preparing' | 'awaiting-approval' | 'submitted' | 'uncertain' | 'review' | 'retryable' | 'accepted'
 type Decision = { picked: 'candidate' | 'source'; sha: string; actor: string; note: string; at: number }
 type Page = {
   number: number; expected: string[]; state: State; attempt: number; key?: string; lease?: number; lookupAfter?: number; decisionVersion?: number
@@ -38,6 +38,16 @@ type Page = {
 type Job = {
   id: string; scope: Scope; requestId: string; sourceSha: string; sourceArtifact?: string; style: string; pages: Page[]; madeAt: number
   output?: { sha: string; pageShas: string[]; choices?: Decision['picked'][]; at: number }
+}
+/** Server-only immutable page pin. This is NOT an approval token. */
+export type ShowcasePreparedPage = Readonly<{
+  jobId: string; page: number; attempt: number; decisionVersion: number; requestKey: string
+  sourceSha: string; imageSha: string; sourceArtifact?: string
+}>
+export interface ShowcaseApprovalWorker {
+  /** Must verify a fresh signed human approval pinned to identity, source & attempt,
+   * gate price/budget and dedupe before forwarding. No browser/Agent implementation. */
+  dispatchApproved(request: ShowcasePreparedPage & { scope: Scope; input: Uint8Array; style: string }): Promise<SubmitResult>
 }
 export class ShowcaseError extends Error {
   readonly code: string
@@ -90,7 +100,7 @@ async function sourcePages(source: Uint8Array, limit: number) {
 }
 
 /** Atomic SQLite transactions fence worker claims and approval. Deploy only on local instance storage. */
-export function createShowcaseBackend(filename: string, ports: ShowcasePorts, options: { limit?: number; clock?: () => number } = {}) {
+export function createShowcaseBackend(filename: string, ports: ShowcasePorts, options: { limit?: number; clock?: () => number; approvalWorker?: ShowcaseApprovalWorker } = {}) {
   mkdirSync(dirname(filename), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(filename)
   if (filename !== ':memory:') chmodSync(filename, 0o600)
@@ -186,7 +196,59 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         return job
       })
     },
+    /** Snapshot/render a page without any model access. Reopen-safe and idempotent. */
+    async prepareForApproval(scope: Scope, id: string, number: number, expectedAttempt: number, expectedDecisionVersion: number) {
+      if (!options.approvalWorker) return fail('approval_unavailable','这里尚未开启正式放映版。')
+      let key: string | undefined
+      let job = mutate(scope,id,j=>{
+        const page = pageOf(j,number)
+        if (page.attempt!==expectedAttempt || (page.decisionVersion??0)!==expectedDecisionVersion) {
+          fail('stale_decision','这一页刚更新，请刷新后重新确认。')
+        }
+        if (!j.output && (page.state==='queued' || (page.state==='preparing' && (page.lease??0)<time()))) {
+          key=randomUUID(); page.key=key; page.state='preparing'; page.lease=time()+90_000
+        }
+      })
+      if(key) {
+        try {
+          const frozen = pageOf(job,number).sourceImage
+          const input = frozen ? blob(scope,frozen) : await ports.render(blob(scope,job.sourceSha),number)
+          pngSize(input)
+          job=mutate(scope,id,j=>{
+            const p=pageOf(j,number)
+            if(p.key===key && p.state==='preparing' && (p.lease??0)>=time()) {
+              p.sourceImage=put(scope,input); p.state='awaiting-approval'; delete p.lease
+            }
+          })
+        } catch {
+          return fail('source_render_failed','源稿导出未完成，没有请求生图。')
+        }
+      }
+      const p=pageOf(job,number)
+      if(p.state!=='awaiting-approval' || !p.key || !p.sourceImage) return fail('approval_unavailable','当前页暂不可确认，请刷新。')
+      return {jobId:id,page:number,attempt:p.attempt,decisionVersion:p.decisionVersion??0,requestKey:p.key,
+        sourceSha:job.sourceSha,imageSha:p.sourceImage,sourceArtifact:job.sourceArtifact} satisfies ShowcasePreparedPage
+    },
+    /** Only the management worker invokes this after proven consent, never generic tick. */
+    async dispatchConfirmed(scope: Scope, pin: ShowcasePreparedPage) {
+      const worker=options.approvalWorker
+      if(!worker)return fail('approval_unavailable','这里尚未开启正式放映版。')
+      const armed=mutate(scope,pin.jobId,job=>{
+        const page=pageOf(job,pin.page)
+        if(job.output || page.state!=='awaiting-approval' || page.key!==pin.requestKey || page.attempt!==pin.attempt ||
+           (page.decisionVersion??0)!==pin.decisionVersion || page.sourceImage!==pin.imageSha || job.sourceSha!==pin.sourceSha ||
+           job.sourceArtifact!==pin.sourceArtifact) fail('stale_decision','已确认的页面或原稿已变化，请刷新。')
+        page.state='submitted';page.lookupAfter=time()+90_000
+      })
+      let result: SubmitResult
+      try { result=await worker.dispatchApproved({...pin,scope,input:blob(scope,pin.imageSha),style:armed.style}) }
+      catch { result={kind:'pending'} }
+      return finish(scope,pin.jobId,pin.page,pin.requestKey,result)
+    },
     async process(scope: Scope, id: string, number: number) {
+      // Trusted mode does not permit Agent or background status/maintenance requests to initiate dispatch.
+      if(options.approvalWorker) return find(scope,id)
+
       let claim: string | undefined
       const job = mutate(scope,id,j=>{
         const p = pageOf(j,number)
