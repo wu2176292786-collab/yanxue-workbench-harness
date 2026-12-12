@@ -16,8 +16,9 @@
 #     node_modules/.bin/tsx src/migrate-cli.ts
 
 ARG HARNESS_IMAGE=yx-harness:cloud-amd64
+ARG NODE_IMAGE=node:24-bookworm-slim
 FROM ${HARNESS_IMAGE} AS harness
-FROM node:24-bookworm-slim
+FROM ${NODE_IMAGE}
 
 COPY spawner/docker-cli-binary /usr/local/bin/docker
 RUN chmod +x /usr/local/bin/docker && docker --version

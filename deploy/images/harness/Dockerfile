@@ -36,18 +36,20 @@ ENV DEBIAN_FRONTEND=noninteractive
 # 本机 Docker 出网经代理，对 deb.debian.org 有间歇性 EOF（SPIKE-04 同类问题）。
 # 换阿里云镜像并做整轮重试，避免单次 InRelease 失败就让构建挂掉。
 RUN set -eux; \
+    printf '%s\n' "${APT_MIRROR}" | grep -Eq '^[a-z0-9][a-z0-9.-]*[a-z0-9]$'; \
+    node -e 'require("node:fs").writeFileSync("/tmp/yx-apt-ca.pem",require("node:tls").rootCertificates.join("\n")+"\n")'; \
     if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+      sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
     fi; \
     apt_ok=0; \
     for attempt in $(seq 1 20); do \
-      if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update \
-         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends \
+      if apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem update \
+         && apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem install -y --no-install-recommends \
               python3 make g++ ca-certificates; then apt_ok=1; break; fi; \
       echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; \
     done; \
     [ "$apt_ok" = "1" ]; \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*; rm -f /tmp/yx-apt-ca.pem
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
@@ -155,19 +157,21 @@ ENV DEBIAN_FRONTEND=noninteractive
 #   LibreOffice 回退 OpenSymbol（无 CJK 字形），PDF 变成白纸。这里装可自由
 #   分发的等价字体，默认家族名即 Noto Serif/Sans CJK SC 与 Liberation。
 RUN set -eux; \
+    printf '%s\n' "${APT_MIRROR}" | grep -Eq '^[a-z0-9][a-z0-9.-]*[a-z0-9]$'; \
+    node -e 'require("node:fs").writeFileSync("/tmp/yx-apt-ca.pem",require("node:tls").rootCertificates.join("\n")+"\n")'; \
     if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+      sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
     fi; \
     apt_ok=0; \
     for attempt in $(seq 1 20); do \
-      if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update \
-         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends \
+      if apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem update \
+         && apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem install -y --no-install-recommends \
               bubblewrap util-linux python3 python3-venv ca-certificates \
               fontconfig fonts-noto-cjk fonts-liberation; then apt_ok=1; break; fi; \
       echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; \
     done; \
     [ "$apt_ok" = "1" ]; \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*; rm -f /tmp/yx-apt-ca.pem
 
 # 宋体→Noto Serif CJK SC、黑体→Noto Sans CJK SC、Times New Roman→Liberation Serif。
 # 系统层兜底（libreoffice-kit 自身还有 fontkit fallback，两层互补）。
