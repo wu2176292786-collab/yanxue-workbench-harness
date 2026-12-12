@@ -71,3 +71,5 @@ Thumbs.db
 dsh-home-spike02/
 docs/deploy/spike-03/downloads/
 docs/deploy/spike-03/harness-context/
+
+plugins/study-trip-workflow/*.tgz

@@ -45,7 +45,7 @@
 
 ```sh
 npm test          # 需要 node_modules 里能解析 @deepseek-ai/dsh-tools（本地可软链 ../study-agent-guard/node_modules）
-npm pack          # 生成 tgz，在管理台「插件」页上传并发布；同名插件需先删旧版
+npm run release   # 解包并运行全部测试，通过后输出到仓库 dist/trip，名称包含版本及 SHA-256 前缀
 ```
 
 ## 已知限制
