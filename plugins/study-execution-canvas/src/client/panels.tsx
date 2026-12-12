@@ -4,7 +4,7 @@ import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'rea
 import { toolFigure, toolMeta } from '../shared/catalog.ts'
 import type { CallRecord } from '../shared/types.ts'
 import { GatewayErrorText } from './GatewayError.tsx'
-import { Figure, StatusGlyph, Tile } from './icons.tsx'
+import { Figure, StatusGlyph } from './icons.tsx'
 import { approvalText, fileUrl, formatClock, formatDuration, STAGE_STATUS_TEXT, type Stage, type TimelineItem, type ToolCard } from './model.ts'
 
 // ---- toolbar -------------------------------------------------------------------------------
