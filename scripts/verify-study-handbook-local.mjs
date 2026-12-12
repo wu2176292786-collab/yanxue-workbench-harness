@@ -1,20 +1,28 @@
 // Integration smoke test. Synthetic content, loopback backend, no AI/provider.
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createHmac, generateKeyPairSync } from 'node:crypto'
+import { createServer } from 'node:http'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 
-test('双版入库、真实 PPTX、审核由人完成，并在改稿后作废旧成果', async t => {
+test('双版入库、真实 Word/PDF/PPTX、审核由人完成，并在改稿后作废旧成果', async t => {
   const temp = mkdtempSync(join(tmpdir(), 'yx-book-loopback-'))
   process.env.TENANT_AUTH_MODE = 'required'
   process.env.TENANT_TOKEN_SECRET = 'offline-handbook-fixture-hmac-1234567890'
   process.env.YX_DATA_DIR = temp
+  const pair = generateKeyPairSync('ed25519')
+  process.env.YX_HANDBOOK_PRIVATE_KEY_FILE = join(temp,'private.pem')
+  process.env.YX_HANDBOOK_PUBLIC_KEYS_FILE = join(temp,'public.json')
+  process.env.YX_HANDBOOK_STORE_DIR = join(temp,'books')
+  writeFileSync(process.env.YX_HANDBOOK_PRIVATE_KEY_FILE,pair.privateKey.export({format:'pem',type:'pkcs8'}),{mode:0o600})
+  writeFileSync(process.env.YX_HANDBOOK_PUBLIC_KEYS_FILE,JSON.stringify({t_aaaaaaaaaaaaaaaa:{fixture:pair.publicKey.export({format:'pem',type:'spki'})}}))
   const encode = x => Buffer.from(JSON.stringify(x)).toString('base64url')
   const now = Math.floor(Date.now()/1000)
   const unsigned = encode({ alg:'HS256', typ:'JWT' }) + '.' + encode({
-    iss:'yanxue-spawner',aud:'yanxue-study-backend',sub:'t_aaaaaaaaaaaaaaaa',nbf:now,exp:now+3600,scope:'study:read study:write',
+    iss:'yanxue-spawner',aud:'yanxue-study-backend',sub:'t_aaaaaaaaaaaaaaaa',inst:'fixture',nbf:now,exp:now+3600,scope:'study:read study:write',
   })
   process.env.YX_TENANT_TOKEN = unsigned + '.' + createHmac('sha256', process.env.TENANT_TOKEN_SECRET).update(unsigned).digest('base64url')
   t.after(() => rmSync(temp, { recursive:true, force:true }))
@@ -53,12 +61,54 @@ test('双版入库、真实 PPTX、审核由人完成，并在改稿后作废旧
   assert.ok(!state.body.includes('教师专用演练'))
   const { revision,version } = state.json()
   const deckRoot = join(temp,'decks')
-  const file = await generateStoredHandbook({ projectId,audience:'student',expectedRevision:revision,handbookVersion:version },
-    { deckRoot,studyApiBase:base,fontFace:'Arial',maxSnapshotsPerSlide:5,fileUrlPrefix:'/study-deck/files' })
-  assert.equal(readFileSync(join(deckRoot,file.deckPath)).subarray(0,2).toString(),'PK')
-  assert.ok(file.slideCount > 0)
+  const { apply:office } = await import('../plugins/study-manual/src/index.ts')
+  const { apply:proxy } = await import('../plugins/study-material-design/src/index.ts')
+  const tools = new Map()
+  office({tools:{register(tool){tools.set(tool.name,tool)}},effect(){}},{outputDir:join(temp,'manual'),studyApiBase:base,fontFamily:'PingFang SC'})
+  let handler
+  proxy({ tools:{register(){}},skills:{register(){}},systemPrompt:{context(){}},inject(){},effect(f){f()},
+    webServer:{register(route){handler=route.handler}} },{studyApiBase:base,stateFile:join(temp,'proxy.json')})
+  const server = createServer(handler)
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const origin = 'http://127.0.0.1:'+server.address().port
+  let file
+  const other = (await app.inject({method:'POST',url:'/api/projects',headers,payload:{name:'另一项目'}})).json().project.projectId
+  for (const audience of ['student','teacher']) {
+    const input = {projectId,audience,expectedRevision:revision,handbookVersion:version}
+    for (const format of ['docx','pdf','pptx']) {
+      const result = format === 'pptx' ? await generateStoredHandbook(input,
+        { deckRoot,studyApiBase:base,fontFace:'Arial',maxSnapshotsPerSlide:5,fileUrlPrefix:'/study-deck/files' })
+        : await tools.get('study_make_handbook_document').execute({...input,format},{})
+      if (format === 'pptx' && audience === 'student') file = result
+      const response = await fetch(origin+result.url)
+      assert.equal(response.status,200)
+      assert.ok(response.headers.get('content-disposition').includes('attachment'))
+      const bytes = Buffer.from(await response.arrayBuffer())
+      assert.equal((await fetch(origin+result.url.replace(projectId,other))).status,404)
+      assert.equal((await fetch(origin+result.url.replace('/'+audience+'/',audience==='student'?'/teacher/':'/student/'))).status,404)
+      assert.equal((await fetch(base+result.url.slice(6))).status,401)
+      const local = join(temp,audience+'.'+format)
+      writeFileSync(local,bytes)
+      const inspect = `
+import sys,zipfile
+f=sys.argv[1]
+if f.endswith('.pdf'):
+ from pypdf import PdfReader
+ print(''.join(page.extract_text() for page in PdfReader(f).pages))
+else:
+ with zipfile.ZipFile(f) as z:
+  assert z.testzip() is None
+  print(''.join(z.read(n).decode() for n in z.namelist() if n.startswith(('word/document.xml','ppt/slides/slide'))))
+`
+      const text = execFileSync(process.env.DSH_OFFICE_PYTHON || 'python3',['-I','-c',inspect,local],{encoding:'utf8'}).replace(/\s/g,'')
+      assert.ok(text.includes(audience==='student'?'学生观察任务':'教师专用演练'),format+' 正文')
+      assert.ok(!text.includes(audience==='teacher'?'学生观察任务':'教师专用演练'))
+      t.diagnostic(audience+' '+format+' verified: '+bytes.length+' bytes')
+    }
+  }
   const registration = await request('POST','/artifacts',{expectedRevision:revision,inputRevision:file.inputRevision,handbookVersion:file.handbookVersion,
-    type:file.type,title:file.title,url:'/study-deck/files/'+encodeURIComponent(file.deckPath)},'agent')
+    type:file.type,title:file.title,url:file.url},'agent')
   assert.equal(registration.statusCode,200,registration.body)
   const got = registration.json()
   assert.equal(got.artifact.reviewStatus,'draft')
@@ -69,5 +119,6 @@ test('双版入库、真实 PPTX、审核由人完成，并在改稿后作废旧
   const edited = await request('PATCH',paths.student,{expectedRevision:approved.json().revision,chapters:{[keys.student[0]]:'改为记录两株幼苗。'}})
   assert.equal(edited.statusCode,200,edited.body)
   const final = (await request('GET','')).json()
+  assert.equal((await fetch(origin+file.url)).status,200)
   assert.equal(final.artifacts.find(a=>a.artifactId===got.artifact.artifactId).stale,true)
 })

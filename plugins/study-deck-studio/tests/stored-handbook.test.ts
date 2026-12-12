@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, readdir, symlink, writeFile } from 'node:fs/promises'
@@ -15,10 +16,20 @@ test('项目手册：按受众取已核对正文，锁版本、保留全部章�
   const tools: Record<string, any> = {}
   let payload: any
   let path = ''
+  let bytes: Uint8Array<ArrayBuffer> = new Uint8Array()
+  process.env.YX_HANDBOOK_PRIVATE_KEY_FILE = join(root,'fixture-key')
+  process.env.YX_TENANT_TOKEN = 'offline-fixture'
+  await writeFile(process.env.YX_HANDBOOK_PRIVATE_KEY_FILE,generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}))
+
   registerDeckStudioTools({ tools: { register(tool: any) { tools[tool.name] = tool } } } as any, {
     deckRoot: root, fontFace: 'PingFang SC', maxSnapshotsPerSlide: 5, fileUrlPrefix: '/study-deck/files',
     studyApiBase: 'https://test.invalid',
     fetchImpl: (async (url: string, opts: RequestInit) => {
+      if (opts.method === 'POST') {
+        bytes = new Uint8Array(Buffer.from(JSON.parse(String(opts.body)).content,'base64'))
+        return Response.json({stored:true})
+      }
+      if (url.includes('/files/')) return new Response(bytes)
       path = url
       assert.equal(new Headers(opts.headers).get('x-yx-actor'), 'agent')
       return Response.json(payload)
@@ -33,14 +44,16 @@ test('项目手册：按受众取已核对正文，锁版本、保留全部章�
     assert.equal(out.ok, true, out.text)
     assert.equal(path, 'https://test.invalid/api/projects/' + projectId + '/planning/handbooks/' + audience + '/render')
     assert.equal(out.type, audience + '_handbook')
-    assert.ok(out.url.startsWith('/study-deck/files/' + projectId + '-' + audience + '-v3-r77-'))
-    assert.match(out.url, /-[a-f0-9-]{36}\.pptx$/)
-    const deck = await openDeck(join(root, out.deckPath))
+    assert.ok(out.url.startsWith('/study/api/projects/' + projectId + '/planning/handbooks/' + audience + '/files/v3-r77-'))
+    assert.match(out.url, /[a-f0-9-]{64}\.pptx$/)
+    const deckPath = projectId + '-' + audience + '-' + out.url.split('/').slice(-2).join('-')
+    await writeFile(join(root,deckPath),bytes)
+    const deck = await openDeck(join(root, deckPath))
     const xml = (await Promise.all(deck.slides.map(s => readPartText(deck.zip, s.slidePath)))).join('')
     for (const k of keys[audience]) assert.ok(xml.includes(audience + ':' + k))
     assert.match(xml, /表格二/)
     assert.doesNotMatch(xml, /不应出现|伪造数据/)
-    const undo = await tools.study_undo_slide.execute({ deckPath: out.deckPath, slideIndex: 1 }, {})
+    const undo = await tools.study_undo_slide.execute({ deckPath, slideIndex: 1 }, {})
     assert.equal(undo.error, 'handbook_readonly')
   }
   const valid = payload
@@ -50,7 +63,7 @@ test('项目手册：按受众取已核对正文，锁版本、保留全部章�
     assert.equal((await render('teacher')).ok, false)
   }
   await assert.rejects(async () => render('invalid'), /audience/)
-  assert.equal((await readdir(root)).length, 2)
+  assert.equal((await readdir(root)).length, 3)
 })
 test('下载仅允许本目录普通演示文件，不跟随符号链接', async t => {
   const root = await mkdtemp(join(tmpdir(), 'yx-download-'))

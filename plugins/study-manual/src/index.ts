@@ -1,3 +1,4 @@
+import { storedOffice } from './stored-office.ts'
 /**
  * 研学手册 Host 插件（薄层）。
  *
@@ -26,6 +27,7 @@ export const SIMPLE_TOOL_NAME = 'study_generate_document'
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return null } }
 
 export interface Config {
+  studyApiBase?: string
   /** Python 解释器绝对路径；缺省读 DSH_OFFICE_PYTHON，再探测 PATH 中的 python3。 */
   pythonPath?: string
   /** 宿主 runtime 目录（含 @deepseek-ai/libreoffice-kit），用于 PDF 转换。 */
@@ -252,6 +254,23 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   // ---- Agent tool -------------------------------------------------------------------
+
+  ctx.tools.register(defineTool({
+    name: 'study_make_handbook_document',
+    description: '按已核对的学生或教师手册正文制作一份 Word 或 PDF。只含六章，待补内容另标。下载核验后另行登记，不能替用户审核。',
+    parameters: {
+      projectId: { type: 'string', required: true, description: '项目编号' },
+      audience: { type: 'string', required: true, enum: ['student','teacher'], description: '学生或教师' },
+      expectedRevision: { type: 'number', required: true, description: '当前策划版本' },
+      handbookVersion: { type: 'number', required: true, description: '手册版本' },
+      format: { type: 'string', required: true, enum: ['docx','pdf'], description: 'Word 或 PDF' },
+    },
+    output: { schema: { type:'object', additionalProperties:true }, render: (_args, value: any) => [{ type:'text', text:value.text }] },
+    async execute(args: Parameters<typeof storedOffice>[0]) {
+      const result = await storedOffice(args, runtime, config)
+      return { ...result, text: `《${result.title}》六章版已制作。下载：${result.url}。依据策划第 ${result.inputRevision} 版，手册第 ${result.handbookVersion} 版。未登记或审核。` }
+    },
+  }))
 
   ctx.tools.register(defineTool({
     name: TOOL_NAME,

@@ -4,8 +4,8 @@ process.env.AUTH_REQUIRED = 'false';
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createHmac } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { createHmac, generateKeyPairSync, createHash, sign } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -20,10 +20,10 @@ const { LogSmsSender } = await import('../src/auth/sms.ts');
 
 const SECRET = process.env.TENANT_TOKEN_SECRET;
 const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-function signToken(tenantId) {
+function signToken(tenantId,inst='fixture') {
   const now = Math.floor(Date.now() / 1000);
   const head = b64url({ alg: 'HS256', typ: 'JWT' });
-  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
+  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, inst, iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
   return `${head}.${payload}.${createHmac('sha256', SECRET).update(`${head}.${payload}`).digest('base64url')}`;
 }
 const A = { authorization: `Bearer ${signToken('t_aaaaaaaaaaaaaaaa')}` };
@@ -89,19 +89,47 @@ test('按受众出件、登记、重试、人工审核；只改一章不影响�
     assert.equal(view.projectId,id);
     assert.equal(view.version,1);
   }
+  const {privateKey,publicKey} = generateKeyPairSync('ed25519');
+  process.env.YX_HANDBOOK_STORE_DIR = join(process.env.YX_DATA_DIR,'books');
+  process.env.YX_HANDBOOK_PUBLIC_KEYS_FILE = join(process.env.YX_DATA_DIR,'public.json');
+  writeFileSync(process.env.YX_HANDBOOK_PUBLIC_KEYS_FILE,JSON.stringify({t_aaaaaaaaaaaaaaaa:{fixture:publicKey.export({format:'pem',type:'spki'})}}));
+  const hash = b => createHash('sha256').update(b).digest('hex');
+  async function upload(audience,version) {
+    const bytes = Buffer.from('PK\x03\x04test-'+audience);
+    const name = id+'-'+audience+'-v'+version+'-r'+rev()+'-'+'a'.repeat(32)+'-'+hash(bytes)+'.pptx';
+    const path = '/handbooks/'+audience+'/files/v'+version+'-r'+rev()+'-'+'a'.repeat(32)+'/'+hash(bytes)+'.pptx';
+    const payload = {content:bytes.toString('base64')};
+    const headers = {...A,'x-yx-handbook-signature':sign(null,Buffer.from('yx-book-v1:'+hash(A.authorization)+':'+name),privateKey).toString('base64url')};
+    assert.equal((await raw('POST',path,payload)).statusCode,403);
+    const other = 'Bearer '+signToken('t_aaaaaaaaaaaaaaaa','other-instance');
+    const wrong = sign(null,Buffer.from('yx-book-v1:'+hash(other)+':'+name),privateKey).toString('base64url');
+    assert.equal((await raw('POST',path,payload,{authorization:other,'x-yx-handbook-signature':wrong})).statusCode,403);
+    assert.equal((await raw('POST',path,{content:'abc'},headers)).statusCode,400);
+    assert.equal((await raw('POST',path,payload,headers)).statusCode,200);
+    assert.equal((await raw('GET',path,undefined,B)).statusCode,404);
+    assert.equal((await raw('GET',path.replace('/'+audience+'/',audience==='student'?'/teacher/':'/student/'))).statusCode,404);
+    assert.deepEqual((await raw('GET',path)).rawPayload,bytes);
+    return '/study/api/projects/'+id+'/planning'+path;
+  }
   const record = {type:'student_handbook',title:'学生手册',inputRevision:rev(),handbookVersion:1};
   for (const url of [undefined,'/study-manual/files/abc/teacher.pdf','https://example.com/abc.pdf','/study-deck/files/other.pptx','/study-manual/files/../test.pdf']) {
     assert.equal((await raw('POST','/artifacts',{expectedRevision:rev(),...record,url})).statusCode >= 400,true);
   }
-  const file = {...record,url:'/study-deck/files/'+id+'-student-v1-r'+rev()+'-52fba73d-6181-4ce0-9352-cad5e84f3dec.pptx',idempotencyKey:'unique-file-1'};
+  const file = {...record,url:await upload('student',1),idempotencyKey:'unique-file-1'};
+  assert.equal((await raw('POST','/artifacts',{...record,expectedRevision:rev(),url:file.url.replace('a'.repeat(32),'b'.repeat(32))})).statusCode,404);
   const first = await ok('POST','/artifacts',file);
   const retry = await ok('POST','/artifacts',file);
   assert.equal(retry.artifacts.length,1);
   assert.equal(first.artifact.reviewStatus,'draft');
   const path = '/artifacts/'+first.artifact.artifactId;
   assert.equal((await raw('PATCH',path,{expectedRevision:rev(),reviewStatus:'approved'},AGENT)).statusCode,403);
+  const disk = join(process.env.YX_HANDBOOK_STORE_DIR,id+'-student-'+file.url.split('/').slice(-2).join('-'));
+  writeFileSync(disk, 'broken fixture');
+  assert.equal((await raw('PATCH',path,{expectedRevision:rev(),reviewStatus:'approved'})).statusCode,404);
+  assert.equal((await raw('GET',file.url.split('/planning')[1])).statusCode,404);
+  writeFileSync(disk,Buffer.from('PK\x03\x04test-student'));
   await ok('PATCH',path,{reviewStatus:'approved'});
-  const teacherFile = await ok('POST','/artifacts',{type:'teacher_handbook',title:'教师手册',handbookVersion:1,url:'/study-deck/files/'+id+'-teacher-v1-r'+rev()+'-52fba73d-6181-4ce0-9352-cad5e84f3dec.pptx'});
+  const teacherFile = await ok('POST','/artifacts',{type:'teacher_handbook',title:'教师手册',handbookVersion:1,url:await upload('teacher',1)});
   await ok('PATCH','/artifacts/'+teacherFile.artifact.artifactId,{reviewStatus:'approved'});
   await ok('POST','/stages/handbook/confirm',{});
   const changed = await ok('PATCH',student,{chapters:{intro:'我们一起观察'}});
@@ -112,7 +140,7 @@ test('按受众出件、登记、重试、人工审核；只改一章不影响�
   assert.equal(snap.artifacts[1].reviewStatus,'approved');
   assert.equal((await raw('PATCH',path,{expectedRevision:rev(),reviewStatus:'approved'})).statusCode,409);
   assert.equal((await raw('POST','/artifacts',{...record,url:file.url,expectedRevision:rev()})).statusCode,409);
-  const v2 = await ok('POST','/artifacts',{...record,inputRevision:rev(),handbookVersion:2,url:'/study-deck/files/'+id+'-student-v2-r'+rev()+'-52fba73d-6181-4ce0-9352-cad5e84f3dec.pptx'});
+  const v2 = await ok('POST','/artifacts',{...record,inputRevision:rev(),handbookVersion:2,url:await upload('student',2)});
   await ok('PATCH','/artifacts/'+v2.artifact.artifactId,{reviewStatus:'approved'});
   await ok('POST','/stages/handbook/confirm',{});
 });

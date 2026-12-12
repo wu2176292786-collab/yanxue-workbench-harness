@@ -1,3 +1,4 @@
+import { registerHandbookFiles } from './handbook-files.ts';
 /**
  * 研学策划工作台路由，全部挂在项目下面：/api/projects/:id/planning/*。
  *
@@ -143,6 +144,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   };
 
   // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
+  registerHandbookFiles(app, ctx, load);
   const handbooks = '/api/projects/:id/planning/handbooks/:audience';
   const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);
   for (const suffix of ['', '/render']) app.get(handbooks + suffix, async req => {
@@ -258,6 +260,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const stage = (req.params as { stage: string }).stage as StageKey;
     if (!STAGES.includes(stage)) throw new HttpError(404, 'stage_not_found', '没有这个阶段');
     const quality = runQuality(current, beijingDay(now()));
+    if (stage === 'handbook' || stage === 'delivery') {
+      for (const file of current.artifacts) if (!file.stale && file.handbookVersion !== undefined)
+        verifyHandbookFile(current, file.type, file.handbookVersion, file.inputRevision, file.url);
+    }
     const view = stageViews(current, quality).find((s) => s.key === stage)!;
     if (view.status === 'done') return null;
     if (view.status === 'not_started') throw new HttpError(409, 'stage_blocked', `「${view.label}」还没有内容，不能确认`);

@@ -50,7 +50,7 @@ function HandbookCard({ ctx, audience }: { ctx: StudioCtx; audience: Audience })
     } finally { setSaving(false) }
   }
   return <div className="sp-card">
-    <h4>{label} <small>{book && `第 ${book.version} 版 · ${book.ready ? '可制作文件' : '待补齐或核对'}`}</small></h4>
+    <h4>{label} <small>{book && `第 ${book.version} 版 · ${book.ready ? '正文已齐' : '待补齐或核对'}`}</small></h4>
     {error ? <p role="alert">{error} <button className="sp-btn small" onClick={() => reload(n => n + 1)}>重试</button></p>
       : !book && <p>正在读取手册…</p>}
     {book && !error && <>
@@ -77,7 +77,10 @@ function HandbookCard({ ctx, audience }: { ctx: StudioCtx; audience: Audience })
           </> : chapter?.content && <details><summary>查看正文</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{chapter.content}</p></details>}
         </div>
       })}
+      <p className="sp-muted">六章版，标题取自项目主题；地点介绍、每日详案和附录待补。制作前需开通文件核验服务，未开通时仍可编辑正文和查看历史文件。</p>
       <div className="sp-row-actions">
+        {(['Word', 'PDF'] as const).map(format => <button key={format} className="sp-btn small" disabled={busy || !!draft || !book.ready}
+          onClick={() => ctx.askAgent(`请按项目 ${projectId} 策划第 ${book.revision} 版、${label}正文第 ${book.version} 版制作${format}。只从已保存的章节制作，不生图；下载核验成功后按返回链接和两个版本登记，不代我审核。失败请说明，不另编正文。`)}>请助手制作 {format}</button>)}
         <button className="sp-btn small" disabled={busy || !!draft || book.ready} onClick={() => ctx.askAgent(`请读取项目 ${projectId} 的${label}及方案，仅补齐空白章节，需核对的内容先列出，不改我手写的文字。不编造、不生图、不生成文件。`)}>请助手补齐空白章节</button>
         <button className="sp-btn small" disabled={busy || !!draft || !book.ready} onClick={() => ctx.askAgent(`请用项目 ${projectId} 策划第 ${book.revision} 版、${label}正文第 ${book.version} 版制作可编辑的手册演示文稿。版本不同即停止，不生图，不覆盖旧文件。仅在生成成功后用返回的真实链接和两个版本登记到工作台，无此能力或失败请说明原因。`)}>请助手制作演示文稿</button>
       </div>

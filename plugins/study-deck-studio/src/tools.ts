@@ -139,7 +139,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       async execute(args: Parameters<typeof generateStoredHandbook>[0]): Promise<any> {
         try {
           const result = await generateStoredHandbook(args, config)
-          const url = downloadUrl(result.deckPath)
+          const url = result.url
           return { ...result, url, ok: true, text: `《${result.title}》已生成，共 ${result.slideCount} 页。下载：${url}。依据策划第 ${result.inputRevision} 版、手册第 ${result.handbookVersion} 版。尚未登记或审核。${result.warnings.join(' ')}` }
         } catch (error) { return errorResult(error) }
       },

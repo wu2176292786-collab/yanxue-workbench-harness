@@ -1,3 +1,4 @@
+import { checkedFile } from './handbook-store.ts';
 /** 手册正文与附件分开：正文分受众、按章更新；通用策划快照只返回摘要。 */
 import { HttpError } from '../errors.ts';
 import { appendEvent, LIMITS, type Actor, type PlanningDoc, type Artifact } from './model.ts';
@@ -130,10 +131,12 @@ export function verifyHandbookFile(doc: PlanningDoc, type: Artifact['type'], ver
   if (!book || version !== book.version || inputRevision < book.revision)
     throw new HttpError(409, 'handbook_version', '手册正文已变更，请按当前版本重新出件');
   handbookView(doc, audience, true);
-  let path = '';
-  try { path = decodeURIComponent(url ?? ''); } catch { /* malformed path */ }
-  const prefix = '/study-deck/files/' + doc.projectId + '-' + audience + '-v' + book.version + '-r' + inputRevision + '-';
-  if (!path.startsWith(prefix) || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pptx$/.test(path.slice(prefix.length)))
-    throw new HttpError(409, 'handbook_file', '请提供从本项目当前手册正文生成的演示文件，核对受众和版本后再登记');
+  const prefix = '/study/api/projects/' + doc.projectId + '/planning/handbooks/' + audience + '/files/';
+  const suffix = url?.startsWith(prefix) ? url.slice(prefix.length) : '';
+  const name = /^v[1-9]\d*-r[1-9]\d*-[a-f0-9]{32}\/[a-f0-9]{64}\.(docx|pptx|pdf)$/.test(suffix)
+    ? doc.projectId + '-' + audience + '-' + suffix.replace('/', '-') : '';
+  if (!name.startsWith(doc.projectId + '-' + audience + '-v' + book.version + '-r' + inputRevision + '-'))
+    throw new HttpError(409, 'handbook_file', '请选择本项目对应版本和受众的手册文件');
+  checkedFile(name);
   return book.version;
 }
