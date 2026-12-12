@@ -10,7 +10,9 @@ import {createShowcaseCanary} from '/stage/services/spawner/src/showcase-canary.
 
 const state='/pilot-state'
 const scope={owner:'showcase-canary-tenant',project:'p_showcasecanary'}
-const actor={actorId:'showcase-canary-operator',tenantId:scope.owner,instanceId:'showcase-canary-isolated'}
+const runId=process.env.YX_CANARY_RUN_ID
+if(runId!==undefined) assert.match(runId,/^[a-f0-9]{7,16}$/)
+const actor={actorId:'showcase-canary-operator',tenantId:scope.owner,instanceId:runId?'showcase-canary-isolated-'+runId:'showcase-canary-isolated'}
 const instance={id:actor.instanceId,user_id:actor.actorId,tenant_id:actor.tenantId,status:'ready',gateway_key_id:'isolated-model-limited-key'}
 const model='gpt-image-2.6-sunburst'
 const prompt='把这张16:9湿地研学PPT整页重新排版绘制为自然科普风，深运河青、米白、右侧克制的湿地插画，增强投屏可读性。原始中文、数量、单价、金额和列关系一字不改。五项如下：餐费105人、¥46、¥4,830；交通费3辆、¥1,540、¥4,620；场馆费100人、¥42、¥4,200；课程费100人、¥48、¥4,800；保险费105人、¥6、¥630。合计¥19,080。严禁新增文字或数字。'
@@ -84,7 +86,7 @@ const openJobs=()=>{
 }
 try{
  openJobs()
- const task=await jobs.start(scope,'approved-one-live-page',source,'湿地研学费用明细 · 单页隔离试点','synthetic-budget')
+ const task=await jobs.start(scope,runId?'approved-one-live-page-'+runId:'approved-one-live-page',source,'湿地研学费用明细 · 单页隔离试点','synthetic-budget')
  const first=await jobs.process(scope,task.id,1)
  console.log('workbench_state_before_restart='+first.pages[0].state)
  if(!slot||!issued)throw Error('approval or rendering did not finish')
