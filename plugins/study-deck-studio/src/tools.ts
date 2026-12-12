@@ -90,6 +90,34 @@ function errorResult(error: unknown): { ok: false; error: string; text: string }
   return { ok: false, error: 'failed', text: `操作失败，文件未改动：${message}` }
 }
 
+// Some model adapters serialize one list entry as an object (or add an XML-style
+// item wrapper). Recover only the two text-edit fields observed in the rollout;
+// never coerce destructive operations or bypass the surgical schema.
+function normalizeTextPatchTransport(raw: unknown): unknown {
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw) } catch { return raw }
+  }
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object' && !Array.isArray(value)
+  if (!isRecord(raw)) return raw
+  const patch = { ...raw }
+  for (const [key, itemKeys] of [
+    ['updateTexts', ['idx', 'newText', 'newTextRuns']],
+    ['updateTextStyles', ['idx', 'fontFamily', 'fontSizePt', 'colorHex', 'bold', 'italic', 'underline', 'align']],
+  ] as const) {
+    const outer = patch[key]
+    if (!isRecord(outer)) continue
+    const candidate = Object.keys(outer).length === 1 && Object.hasOwn(outer, 'item') ? outer.item : outer
+    const records = Array.isArray(candidate) ? candidate : [candidate]
+    const allowed = new Set<string>(itemKeys)
+    if (records.every(item => isRecord(item) && Object.hasOwn(item, 'idx') &&
+        Object.keys(item).every(k => allowed.has(k)))) {
+      patch[key] = records
+    }
+  }
+  return patch
+}
+
 const PATCH_ARRAY_KEYS = [
   'deleteIndices',
   'updateTexts',
@@ -509,8 +537,9 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             imageChange = await replaceEmbeddedPng(open.zip, origXml, origRels, Number(replacement.idx), bytes)
           }
 
-          const sanitized = sanitizeSurgicalPatchInput(args.patch)
-          const dropped = findDroppedPatchItems(args.patch, sanitized)
+          const normalized = normalizeTextPatchTransport(args.patch)
+          const sanitized = sanitizeSurgicalPatchInput(normalized)
+          const dropped = findDroppedPatchItems(normalized, sanitized)
           if (dropped.length > 0) {
             return {
               ok: false,

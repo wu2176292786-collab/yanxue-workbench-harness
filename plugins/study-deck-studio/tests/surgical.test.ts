@@ -351,6 +351,54 @@ test('工具链：压平富文本时结果里必须写明', async () => {
   }
 })
 
+test('工具链：单项改字或改样式的传输变形，无需重试就能修改一页并撤销', async () => {
+  const cases = [
+    { patch: { changeSummary: '改标题', updateTexts: { idx: 0, newText: '单项验收标题' } }, expected: /单项验收标题/ },
+    { patch: { changeSummary: '改颜色', updateTextStyles: { item: { idx: 0, colorHex: '#583D66' } } }, expected: /583D66/ },
+    { patch: { changeSummary: '多项改色', updateTextStyles: { item: [{ idx: 0, colorHex: '#583D66' }, { idx: 1, colorHex: '#694C2A' }] } }, expected: /694C2A/ },
+    { patch: JSON.stringify({ changeSummary: '改标题', updateTexts: [{ idx: 0, newText: '字符串验收标题' }] }), expected: /字符串验收标题/ },
+  ]
+  for (const { patch, expected } of cases) {
+    const { root, deckPath } = await makeWorkspace()
+    const deckAbs = join(root, deckPath)
+    try {
+      const tools = createTools(root)
+      const before = await readSlides(deckAbs)
+      const edited = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, patch })
+      assert.equal(edited.ok, true, edited.text)
+      const after = await readSlides(deckAbs)
+      assert.match(after[0], expected)
+      assert.deepEqual(after.slice(1), before.slice(1))
+      const undone = await tools.call('study_undo_slide', { deckPath, slideIndex: 1 })
+      assert.equal(undone.ok, true, undone.text)
+      assert.deepEqual(await readSlides(deckAbs), before)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('工具链：不猜删除指令、不修复含其他键的包装、不接受不完整改字', async () => {
+  const { root, deckPath } = await makeWorkspace()
+  try {
+    const tools = createTools(root)
+    const digest = await fileDigest(join(root, deckPath))
+    for (const patch of [
+      { changeSummary: '形状不明的删除', deleteIndices: { item: 0 } },
+      { changeSummary: '含未知键的包装', updateTexts: { item: { idx: 0, newText: '不应写入' }, other: true } },
+      { changeSummary: '缺改字内容', updateTexts: { item: { idx: 0 } } },
+      { changeSummary: '空改动', updateTexts: [] },
+      { changeSummary: '字符串不是列表', updateTexts: '[]' },
+    ]) {
+      const result = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, patch })
+      assert.equal(result.ok, Array.isArray((patch as { updateTexts?: unknown }).updateTexts), result.text)
+      assert.equal(await fileDigest(join(root, deckPath)), digest)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('工具链：补丁被拒、页码越界、路径越界时文件一个字节都不动', async () => {
   const { root, deckPath } = await makeWorkspace()
   const deckAbs = join(root, deckPath)
