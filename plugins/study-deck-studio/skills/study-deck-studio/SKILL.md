@@ -7,7 +7,7 @@
 - 已入库手册一律用 `study_generate_handbook_deck`：传 projectId、audience（student 学生 / teacher 教师）、expectedRevision（策划版本）、handbookVersion（该版手册版本）。用返回的 type、title、url、inputRevision、handbookVersion 登记对应成果。过期、缺章或拒绝时停止，不要改用手填数据绕过核对。未登记、未审核不能宣称已交付。
 
 - `study_generate_deck`：把手册 JSON 生成 PPTX。手册 JSON 的结构和 `study_generate_manual` 完全一样（顶层就是 meta 与各章节），写内容前先加载 `yanxue-manual-writing` 技能。缺省横版 16:9；要打印装订就传 `layout: "portrait_a4"`。
-- `study_generate_proposal_deck`：把一个项目的策划数据生成方案 PPTX。**只传 `projectId`**（p_ 开头），工具自己会去后端读当前版本。不要自己拼 `planning` 对象——工具结果到你这层是文本，凭记忆重建出来的数据会被拒收，或者更糟：生成一份每页都写「尚未填写」的 PPT。
+- `study_generate_proposal_deck`：把一个项目的策划数据生成方案 PPTX。**传 `projectId`（p_ 开头）、当前 `expectedRevision` 和所选 `edition`**，工具自己会去后端读当前版本。不要自己拼 `planning` 对象——工具结果到你这层是文本，凭记忆重建出来的数据会被拒收，或者更糟：生成一份每页都写「尚未填写」的 PPT。
 - `study_list_decks`：演示文稿目录里有哪些 PPT。动手前先调它拿 `deckPath`，不要猜文件名。
 - `study_inspect_slide`：看某一页有哪些元素。每个元素有编号 `idx`、类型、坐标尺寸（英寸）、填充描边、文字，以及 `runCount`（这段文字里有几段样式）。
 - `study_edit_slide`：对某一页提交结构化补丁，只动补丁里点名的元素。改之前自动存一份该页快照。
@@ -15,9 +15,10 @@
 
 ## 方案 PPT：只翻译，不创作
 
-- 步骤：`study_generate_proposal_deck`（传 `projectId`）→ `study_planning_record_artifact`（`type` 选 `proposal`，`url` 填下载链接，`inputRevision` 填生成结果里的 `inputRevision`）。想先了解项目现状可以调 `study_planning_get`，但**不要把它的输出再传回生成工具**。
+- 步骤：`study_generate_proposal_deck`（传 `projectId`、`expectedRevision` 和 `edition`）→ `study_planning_record_artifact`（`type` 选 `proposal`，`url` 填下载链接，`inputRevision` 填生成结果里的 `inputRevision`）。想先了解项目现状可以调 `study_planning_get`，但**不要把它的输出再传回生成工具**。
 - 工具返回 `inputRevision` 就是它读到的那一版策划数据；登记成果时用同一个版本号。
-- PPT 里的内容全部来自策划数据：项目概况、课程行程表、行程执行要点、资源配置表、成本明细表、预算概览、已写好的方案模块、质检与交付。
+- `edition: "brief"` 用于向学校汇报或制作放映版，横版 16:9，根据项目已确认且未过期的方案模块和最新行程，提炼目标、课程、成果、评价、安全与待校方核实事项，目标 24 页，通常 20–30 页；材料不足不要重复填充，告知缺项，独立另存，始终是待核对草案，不是全稿或完整行程单。不能降级为内部全稿。放映版超过工具返回的页数上限时，另做精简版或分册，禁止直接截去后页。
+- `edition: "full"`（缺省）是内部全稿，含成本和联系方式，不能直接对外发送。内容全部来自策划数据：项目概况、课程行程表、行程执行要点、资源配置表、成本明细表、预算概览、已写好的方案模块、质检与交付。
 - **没写的方案模块不会出现在 PPT 里**，不要在对话里说「已经帮你补上了」。
 - 返回里 `draft: true` 表示这是草案（缺模块或有过期模块），封面会写「草案」。要如实告诉用户哪些模块还没写、哪些已过期需要核对。
 - 返回的 `warnings` 逐条读：待确认的需求、没有单价的成本项、系统检查的阻断问题都写在里面。**不要把草案说成定稿。**

@@ -60,3 +60,30 @@ test('逐页审核绑定图片、尝试和决定版本；事实阻断时只能�
   assert.deepEqual(localAction(accepted,1,'export'),{mode:'live',action:'export',expectedDecisions:[5]})
   assert.equal(localAction({...accepted,exported:true},1,'source'),null)
 })
+
+import { LIVE_SHOWCASE_PAGE_LIMIT, proposalDeckRequest, showcaseConflict } from '../src/client/proposal-deck.ts'
+
+test('方案入口区分两种稿件，绑定项目和版本，不自动生图或覆盖原稿', () => {
+  for (const edition of ['full', 'brief'] as const) {
+    const request = proposalDeckRequest('p_demo', 37, edition)
+    if (edition === 'brief') assert.match(request, /目标 24 页，通常 20–30 页.*不足.*不凑页/)
+    assert.match(request, /study_generate_proposal_deck/)
+    assert.match(request, /study_planning_record_artifact/)
+    assert.ok(request.includes(JSON.stringify({ projectId: 'p_demo', expectedRevision: 37, edition, layout: 'landscape_16_9' })))
+    assert.match(request, /不生图、不覆盖旧文件/)
+  }
+  assert.equal(LIVE_SHOWCASE_PAGE_LIMIT, 40)
+})
+
+test('超页、旧稿、竖版和未知冲突不共用刷新提示', () => {
+  const issue = showcaseConflict({code:'showcase_page_limit', pageCount:86, limit:40})
+  assert.match(issue, /86 页.*40 页.*校方汇报精简版/)
+  assert.doesNotMatch(issue, /刷新/)
+  assert.match(showcaseConflict({code:'source_changed'}), /刷新展播/)
+  assert.match(showcaseConflict({code:'stale_artifact'}), /策划已过期/)
+  assert.match(showcaseConflict({code:'bad_source_aspect'}), /16:9/)
+  assert.equal(showcaseConflict({message:'这份文稿超过了限制。'}), '这份文稿超过了限制。')
+  for (const bad of [null, {}, {code:'showcase_page_limit', limit:-1, pageCount:1}, {message:42}]) {
+    assert.doesNotMatch(showcaseConflict(bad), /刷新|undefined|已变/)
+  }
+})

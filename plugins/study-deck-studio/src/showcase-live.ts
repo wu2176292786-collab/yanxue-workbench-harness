@@ -8,6 +8,7 @@ import { createShowcaseBackend, createShowcaseOfficeRenderer, ShowcaseError, typ
 import { createShowcaseStyle } from './showcase-style.ts'
 import { createLiveImageGateway } from './showcase-live-gateway.ts'
 import { createLocalShowcaseOcr } from './showcase-ocr.ts'
+import { LIVE_SHOWCASE_PAGE_LIMIT } from './showcase-policy.ts'
 import { SHOWCASE_API } from './showcase-pilot.ts'
 
 const digest=(input:string|Uint8Array)=>createHash('sha256').update(input).digest('hex')
@@ -29,7 +30,7 @@ export function createLiveShowcase(params:Params) {
     async review(png,expected) {
       return ocr ? ocr(png,expected) : {state:'needs-review',findings:['请对照原页，逐项核对项目、日期和金额。'] }
     },
-  },{limit:40,approvalWorker:{
+  },{limit:LIVE_SHOWCASE_PAGE_LIMIT,approvalWorker:{
     dispatchApproved:({requestKey,page,input})=>params.gateway.submit({key:requestKey,input,
       style:style.prepare({kind:page===1?'cover':'plain',imageSha:digest(input),facts:[]}).prompt}),
   }})
@@ -55,7 +56,7 @@ export function createLiveShowcase(params:Params) {
       if (closing||!/^p_[a-z0-9]{1,40}$/i.test(project)||!isSha(version)) return send(res,404,{message:'没有可用的放映文稿。'})
       try {
         const {entry,deckPath}=await (params.artifactForTest??getStageArtifact)(project,artifact,{base:params.studyApiBase})
-        if(entry.type!=='proposal'||entry.stale)return send(res,409,{message:'策划或文稿已更新，请返回展播刷新。'})
+        if(entry.type!=='proposal'||entry.stale)return send(res,409,{code:'stale_artifact',message:'这份成果不适用或策划已过期，请先核对方案，再生成新稿。'})
         const file=await open(join(params.deckRoot,deckPath),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
         let source:Buffer
         try {
@@ -63,7 +64,7 @@ export function createLiveShowcase(params:Params) {
           if(!st.isFile()||st.size>25*1024*1024)return send(res,400,{message:'这份文稿超过可处理大小。'})
           source=await file.readFile()
         } finally {await file.close()}
-        if(digest(source)!==version)return send(res,409,{message:'文稿已经更新，请刷新展播。'})
+        if(digest(source)!==version)return send(res,409,{code:'source_changed',message:'文稿已经更新，请刷新展播。'})
         const scope={owner:scopeOwner,project}
         const request=digest(JSON.stringify([project,artifact,version,'native-live-v1']))
         let job=db.byRequest(scope,request)
@@ -146,7 +147,9 @@ export function createLiveShowcase(params:Params) {
         } else return send(res,400,{message:'没有这个操作。'})
         return send(res,200,view(q,job.pages.length,job))
       }catch(err){
-        if(err instanceof ShowcaseError)return send(res,409,{message:err.message})
+        if(err instanceof ShowcaseError)return send(res,409,{
+          code:err.pageLimit?'showcase_page_limit':err.code,...err.pageLimit,message:err.message,
+        })
         return send(res,503,{message:'放映版暂不可用，原稿未修改。'})
       }
     },

@@ -86,6 +86,8 @@ export interface VectorPrintParams {
   pageLayout?: PageLayoutMode;
   /** 横版方案用于投屏；不改变手册和竖版印刷的原版式。 */
   proposalPresentation?: boolean;
+  /** 结构化校方汇报：每个提炼好的主题独占一页，不附加目录、套话尾页。 */
+  schoolBrief?: boolean;
   /** 正文字体，必须是目标机器上装了的字体。 */
   fontFace: string;
   copy: VectorPrintCopy;
@@ -1032,6 +1034,31 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
     });
     pageNo++;
   };
+
+  if (params.schoolBrief && presentation) {
+    validSections.forEach((section, index) => {
+      const slide = addVectorSlide();
+      addChrome(slide, section.title, index + 1);
+      const lines = section.content.split("\n").map(line => line.replace(/^- /, "").trim()).filter(Boolean);
+      const gap = 0.14;
+      const rowH = (contentH - gap * (lines.length - 1)) / lines.length;
+      lines.forEach((line, i) => {
+        const y = contentTop + i * (rowH + gap);
+        const lead = i === 0 && lines.length <= 3;
+        const fill = lead ? palette.bgDeep : "FFFFFF";
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: marginX, y, w: contentW, h: rowH, rectRadius: 0.09,
+          fill: { color: fill }, line: { color: lead ? fill : palette.line, width: 0.8 },
+        });
+        slide.addText(line, {
+          x: marginX + 0.32, y: y + 0.04, w: contentW - 0.64, h: rowH - 0.08,
+          fontFace: FONT, fontSize: lines.length === 1 ? 32 : lead ? 24 : 20,
+          bold: lead, color: lead ? "FFFFFF" : palette.ink, valign: "middle", margin: 0, fit: "shrink",
+        });
+      });
+    });
+    return Buffer.from((await pptx.write({ outputType: "nodebuffer" })) as Buffer);
+  }
 
   const tocSlide = addVectorSlide();
   addChrome(tocSlide, "目录 / CONTENTS");

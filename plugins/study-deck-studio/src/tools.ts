@@ -36,6 +36,7 @@ import {
   writeSnapshot,
 } from './deck-file.ts'
 import { handbookPrefix, generateDeckFromManual, generateProposalDeck } from './deck-generate.ts'
+import { SCHOOL_PAGE_GUIDE } from './showcase-policy.ts'
 import { generateStoredHandbook } from './stored-handbook.ts'
 import { fetchPlanningSnapshot } from './planning-client.ts'
 import type { PageLayoutMode } from './kernel/pageLayout.ts'
@@ -196,7 +197,8 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       name: 'study_generate_proposal_deck',
       description:
         '把一个研学项目的策划数据生成真正的方案 PPTX（横版 16:9 或竖版 A4/A5）：封面、项目概况、课程行程表、资源配置表、成本明细表、预算概览、已写好的方案模块、质检与交付。文字、表格、图形都是可编辑的原生元素，没有整页截图。' +
-        '只传 projectId（p_ 开头的项目编号）：工具自己去后端读当前版本的策划数据，你不需要、也不要自己拼 planning 对象。' +
+        '传 projectId（p_ 开头的项目编号）和当前 expectedRevision：工具自己读策划数据，不要自己拼 planning 对象。' +
+        `默认 full 是含成本、联系方式的内部全稿。面向学校或后续制作放映版，请另选 edition=brief（从方案提炼课程、评价与安全等重点，横版，${SCHOOL_PAGE_GUIDE}，独立存稿）。` +
         'PPT 只翻译策划数据里真实存在的内容：没写的方案模块不排章节，没确认的需求标「待确认」，没有单价的成本项写「未核算」，缺模块或有过期模块时封面写「草案」。' +
         '生成完返回 inputRevision，用它调用 study_planning_record_artifact（type 选 proposal）登记成果。',
       parameters: {
@@ -205,6 +207,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           description: '研学项目编号（p_ 开头）。强烈建议用它：工具自己读最新策划数据，不会出现「你重建了一份空壳数据」的问题。不知道编号就先调 study_list_projects。',
         },
         expectedRevision: { type: 'number', description: '策划工作台显示的版本。指定后，版本不一致则停止生成。' },
+        edition: { type: 'string', enum: ['full', 'brief'], description: 'full：内部方案全稿（默认，可能超过放映页数）；brief：另做校方汇报精简版（横版，发送前须核对）。' },
         planning: {
           type: 'json',
           description:
@@ -228,6 +231,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
       async execute(args: {
         projectId?: string
         planning?: unknown
+        edition?: 'brief' | 'full'
         expectedRevision?: number
         filename?: string
         layout?: string
@@ -247,13 +251,17 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
               (planning as { revision?: number })?.revision !== args.expectedRevision)) {
             throw new DeckFileError('planning_revision_conflict', '策划版本已变化，请刷新策划工作台后重新制作。')
           }
-          const managed = !!args.projectId && args.expectedRevision !== undefined
+          if (args.edition === 'brief' && (!args.projectId?.trim() || (planning as {projectId?:string})?.projectId !== args.projectId.trim())) {
+            throw new DeckFileError('brief_project', '请指定当前项目编号，从工作台保存的策划数据制作校方汇报精简版。')
+          }
+          const managed = args.edition === 'brief' || (!!args.projectId && args.expectedRevision !== undefined)
           if (!managed && /^proposal-(?:edit|source)-/i.test(String(args.filename ?? '').trim())) {
             throw new DeckFileError('reserved_filename', '请选择其他文件名。')
           }
           const result = await generateProposalDeck({
             deckRoot,
             planning,
+            edition: args.edition,
             filename: managed ? 'proposal-source-' + randomUUID() : typeof args.filename === 'string' ? args.filename : undefined,
             layout: (args.layout as PageLayoutMode | undefined) ?? 'landscape_16_9',
             fontFace: config.fontFace,
@@ -261,7 +269,9 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
           })
           const url = downloadUrl(result.deckPath)
           const warningText = result.warnings.length ? `\n注意：${result.warnings.join(' ')}` : ''
-          const status = result.draft
+          const status = result.edition === 'brief'
+            ? '校方沟通草案，只摘录要点，非完整执行稿'
+            : result.draft
             ? `草案（方案已写 ${result.writtenModules}/${result.totalModules} 个模块，或有过期模块）`
             : `方案 12 个模块齐全（${result.writtenModules}/${result.totalModules}）`
           return {
@@ -271,6 +281,9 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             title: result.title,
             slideCount: result.slideCount,
             sections: result.sectionTitles,
+            edition: result.edition,
+            showcasePageLimit: result.showcasePageLimit,
+            withinShowcasePageLimit: result.withinShowcasePageLimit,
             inputRevision: result.inputRevision,
             draft: result.draft,
             writtenModules: result.writtenModules,
@@ -281,6 +294,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
               `《${result.title}》方案 PPT 已生成：${result.slideCount} 页，${status}。\n` +
               `文件：${result.deckPath}\n下载链接：${url}\n依据策划数据第 ${result.inputRevision} 版。` +
               warningText +
+              (result.edition === 'full' ? '\n这是内部全稿，可能含成本、联系方式，请勿直接转发校方。' : '') +
               '\n下一步：用户要改哪一处就用 study_inspect_slide 看那一页、再用 study_edit_slide 精修（改字改数都不需要重做整份文件）；' +
               `要把这份成果登记到策划工作台，就调用 study_planning_record_artifact（type 选 proposal，url 填上面的下载链接，inputRevision 填 ${result.inputRevision}）。` +
               '你没有打开过这个文件，不要凭印象描述页面长什么样。',

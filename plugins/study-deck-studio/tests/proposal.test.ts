@@ -388,6 +388,132 @@ test('同名文件默认不覆盖，显式覆盖才重做', async () => {
   }
 })
 
+test('校方汇报从项目快照另存，长行程保留五站，不泄露成本、联络或内部资源，仍可按源版本登记', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'deck-school-brief-'))
+  t.after(async () => rm(root, {recursive:true, force:true}))
+  const snapshot = parsePlanningSnapshot(buildSnapshot({ agentPending:false }))
+  snapshot.projectName = '【独立仿真】湿地研学'
+  snapshot.requirements.theme = {value:'一滴水的旅程',status:'pending'}
+  snapshot.requirements.destination = {value:'芦湾湿地（虚构）'}
+  const stations = ['水循环模拟','模拟水样过滤（不可饮用）','湿地植物观察','鸟类行为记录','生态食物网']
+  const names = ['安全与分组', ...stations, '制作生态地图','路演互评','总结与点名']
+  snapshot.itinerary = names.map((title, i) => ({
+    day:1, startAt:`${String(8+i).padStart(2,'0')}:00`, endAt:`${String(8+i).padStart(2,'0')}:30`,
+    title, kind:'course', objective:'用证据说出自己的发现',
+    activity: i === 0 ? '联系荔波文旅' : i === 1 ? '内部报价219元' : '记录：'+title,
+    assessment:'递交小组观察记录', risk: i===0 ? '电话 13800000000' : '模拟水样不可饮用',
+  }))
+  snapshot.proposal[0].section!.content = '不能擅自公开的内部文字。\n'.repeat(450)
+  snapshot.stages.find(s => s.key === 'proposal')!.status = 'done'
+  snapshot.proposal.find(s => s.key === 'm03')!.section!.content = '- 驱动性问题：湿地如何影响一滴水？'
+  snapshot.proposal.find(s => s.key === 'm05')!.section!.content =
+    '| 学习结果 | 可观察行为 | 评价证据 |\n| --- | --- | --- |\n| 能说明水循环 | 按顺序拼出路径 | 循环拼图 |'
+  snapshot.proposal.find(s => s.key === 'm07')!.section!.content =
+    '### 核心实践活动：五站轮转\n- 操作流程：分组观察后汇报\n- 成果标准：每组提交生态地图\n- 安全边界：不采摘植物；不惊扰动物\n- 备选方案：雨天改到室内\n- 分组与角色：组长与记录员轮换'
+  snapshot.proposal.find(s => s.key === 'm11')!.section!.content =
+    '### 1. 评价证据\n生态地图与记录表\n### 2. 三类主体职责\n学生自评；小组互评；教师评价\n### 3. 反馈与课程改进\n教师收集反馈'
+  snapshot.itinerary[3].assessment = '按 2 3 9 元结算'
+  snapshot.itinerary[4].risk = '找李经理，电 话：13800000000'
+  snapshot.itinerary[5].activity = '找荔 波 文 旅'
+  const registered:any[]=[]
+  registerDeckStudioTools({tools:{register(tool:any){registered.push(tool)}}} as any, {
+    deckRoot:root,maxSnapshotsPerSlide:5,fontFace:'PingFang SC',fileUrlPrefix:'/study-deck/files',
+    fetchImpl:async()=>Response.json(snapshot),
+  })
+  const generate = registered.find(tool=>tool.name==='study_generate_proposal_deck')
+  const args={projectId:snapshot.projectId,expectedRevision:snapshot.revision}
+  const full = await generate.execute(args,{})
+  assert.equal(full.ok,true)
+  assert.equal(full.edition,'full')
+  assert.ok(full.slideCount>40)
+  assert.equal(full.withinShowcasePageLimit,false)
+  assert.match(full.text,/40 页.*校方汇报精简版/)
+  const bytes=await fs.readFile(join(root,full.deckPath))
+  const brief=await generate.execute({...args,edition:'brief',filename:full.deckPath,overwrite:true},{})
+  assert.equal(brief.ok,true,brief.text)
+  assert.equal(brief.inputRevision,snapshot.revision)
+  assert.equal(brief.edition,'brief')
+  assert.equal(brief.draft,true)
+  assert.equal(brief.showcasePageLimit,40)
+  assert.ok(brief.withinShowcasePageLimit)
+  assert.equal(brief.slideCount, 24)
+  assert.match(brief.url,/^\/study-deck\/files\/proposal-source-[a-f0-9-]+\.pptx$/)
+  assert.match(brief.title,/校方汇报精简版/)
+  assert.notEqual(brief.deckPath,full.deckPath)
+  const briefDeck = await openDeck(join(root, brief.deckPath))
+  for (const [i, slide] of briefDeck.slides.entries()) {
+    const xml = await readPartText(briefDeck.zip, slide.slidePath)
+    const sizes = [...xml.matchAll(/<a:rPr\b[^>]*\bsz="(\d+)"/g)].map(match => Number(match[1]))
+    assert.ok(sizes.length > 0, 'editable text on slide ' + (i + 1))
+    assert.doesNotMatch(xml, /<a:normAutofit\b/, 'do not silently shrink school slides')
+    if (i === 0) {
+      assert.equal(sizes[1], 4800, 'project title is the largest cover text')
+      assert.match(xml, /<p:bg>[\s\S]*?<a:srgbClr val="073327"/, 'wetland projects use the nature palette')
+      assert.match(xml, /<a:t>一滴水的旅程[^<]*<\/a:t>/)
+      assert.ok(sizes.every(size => size >= 2000))
+    } else {
+      assert.equal(sizes[0], 3600, 'slide heading')
+      assert.deepEqual(sizes.slice(1,3), [1200,1200], 'footer and page number only')
+      assert.ok(sizes.slice(3).length > 0 && sizes.slice(3).every(size => size >= 2400), 'body floor')
+    }
+  }
+  assert.deepEqual(await fs.readFile(join(root,full.deckPath)),bytes)
+  const text=(await slideTexts(join(root,brief.deckPath))).flat().join('\n')
+  for(const station of stations) assert.ok(text.includes(station),station)
+  for (const keyword of ['湿地如何影响一滴水','能说明水循环','按顺序拼出路径','每组提交生态地图','教师评价','雨天改到室内','教师收集反馈']) {
+    assert.ok(text.includes(keyword),keyword)
+  }
+  assert.doesNotMatch(text,/目录 \/ CONTENTS|荔 波 文 旅|结算|校方已确认/)
+  assert.match(text,/仿真演练/)
+  assert.match(text,/待确认/)
+  assert.match(text,/芦湾湿地/)
+  assert.match(text,/档期尚未确认/)
+  assert.match(text,/总结与点名/)
+  assert.doesNotMatch(text,/荔波文旅|王老师|李经理|内部报价|13800000000|单价|毛利|预算|成本|学生晕车|不能擅自公开/)
+  assert.equal(brief.outOfBoundsTextCount,0)
+  for (const [extra,error] of [
+    [{edition:'brief',layout:'portrait_a4'},'brief_layout'],
+    [{edition:'brief',expectedRevision:snapshot.revision-1},'planning_revision_conflict'],
+  ] as const) assert.equal((await generate.execute({...args,...extra},{})).error,error)
+  assert.equal((await generate.execute({edition:'brief',planning:JSON.parse(JSON.stringify(snapshot))},{})).error,'brief_project')
+  await assert.rejects(async()=>generate.execute({...args,edition:'other'},{}), {code:'INVALID_ARGS'})
+  assert.equal((await fs.readdir(root)).length,2)
+})
+
+test('多日精简稿从整个行程中选取，不把第一天当成全部，不截断文本或悄悄丢页', async t=>{
+  const root=await mkdtemp(join(tmpdir(), 'deck-brief-long-'))
+  t.after(async()=>rm(root,{recursive:true,force:true}))
+  const snapshot=parsePlanningSnapshot(buildSnapshot({agentPending:false}))
+  snapshot.itinerary=Array.from({length:60},(_,index)=>({
+    day:index+1,startAt:'09:00',endAt:'11:00',kind:'course',title:`探究第${index+1}站`,
+    activity:'观察并绘制记录图，第'+(index+1)+'站',assessment:'小组反馈第'+(index+1)+'站',
+  }))
+  const result=await generateProposalDeck({planning:snapshot,deckRoot:root,fontFace:'PingFang SC',edition:'brief'})
+  const text=(await slideTexts(result.absPath)).flat().join('\n')
+  assert.match(text,/探究第1站/)
+  assert.match(text,/探究第60站/)
+  assert.ok(result.slideCount>=20 && result.slideCount<=30)
+  assert.match(result.warnings.join(' '),/选列 5\/60/)
+})
+
+test('校方稿不采用失效或未确认的方案段落，材料不足不凑页', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'deck-brief-gaps-'))
+  t.after(async () => rm(root, { recursive: true, force: true }))
+  const snapshot = parsePlanningSnapshot(buildSnapshot({ agentPending: false }))
+  snapshot.itinerary = [{ day: 1, startAt: '10:00', endAt: '11:00', kind: 'course', title: '水循环模拟', activity: '拼出水循环' }]
+  const stage = snapshot.stages.find(s => s.key === 'proposal')!
+  const module = snapshot.proposal.find(s => s.key === 'm07')!.section!
+  module.content = '- 安全边界：不应进入新稿的旧规则\n- 备选方案：雨天的过期路线'
+  for (const stale of [true, false]) {
+    stage.status = stale ? 'done' : 'in_progress'
+    module.stale = stale
+    const result = await generateProposalDeck({planning:snapshot, deckRoot:root, fontFace:'PingFang SC', edition:'brief', filename:String(stale)})
+    assert.ok(result.slideCount < 20)
+    assert.match(result.warnings.join(' '), /不足 20 页.*天气预案|天气预案.*不足 20 页/)
+    assert.doesNotMatch((await slideTexts(result.absPath)).flat().join(' '),/旧规则|过期路线/)
+  }
+})
+
 test('展播精修和撤销：只返回实际页的回执，不覆盖两份原文件', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deck-feedback-'))
   try {

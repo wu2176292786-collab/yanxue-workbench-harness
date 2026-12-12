@@ -15,6 +15,7 @@ import { Markdown } from '../markdown.tsx'
 import { Chip, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
 import { resolveDeckFeedback, type DeckFeedbackRequest, type DeckFeedbackResult } from '../deck-feedback.ts'
+import { LIVE_SHOWCASE_PAGE_LIMIT, SCHOOL_PAGE_GUIDE, proposalDeckRequest } from '../proposal-deck.ts'
 import { ArtifactRow } from './Artifacts.tsx'
 
 type Refine = 'rewrite' | 'expand' | 'condense'
@@ -47,6 +48,10 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
       !waitingForDeck.before.has(file.artifactId) && file.url?.startsWith('/study-deck/files/proposal-source-'))
     if (fresh) { setShowNewDeck(fresh.artifactId); setWaitingForDeck(null) }
   }, [snap.projectId, snap.artifacts, waitingForDeck])
+  const askDeck = (edition: 'full' | 'brief') => {
+    setWaitingForDeck({ project: snap.projectId, before: new Set(files.map(a => a.artifactId)), at: Date.now() })
+    ctx.askAgent(proposalDeckRequest(snap.projectId, snap.revision, edition))
+  }
   const upstream = snap.stages.filter(s => ['requirements', 'curriculum', 'resources'].includes(s.key) && s.status !== 'done')
   const toggle = (key: string) => setOpen(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
 
@@ -81,9 +86,16 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
             onEdit={() => setEditing(module.key)} onWrite={() => askWrite([module])} onRefine={mode => askRefine(module, mode)} onCustom={() => askCustom(module)} />)}
     </div>
 
-    <button type="button" className="sp-btn" disabled={!snap.persisted || ctx.busy}
-      onClick={() => { setWaitingForDeck({ project: snap.projectId, before: new Set(files.map(a => a.artifactId)), at: Date.now() })
-        ctx.askAgent(`请读取项目 ${snap.projectId} 第 ${snap.revision} 版完整方案，版本不一致先停止。使用 study_generate_proposal_deck，传 expectedRevision=${snap.revision}，制作可编辑的 PPT，不生图、不覆盖旧文件。成功后按生成结果里的下载地址、标题和依据的策划版本登记方案成果。登记后告诉我在策划工作台点「打开展播」。没有此能力或生成失败请如实说明，不要登记。`) }}>请助手制作方案演示文稿</button>
+    <div className="sp-card">
+      <h4>制作方案演示文稿</h4>
+      <p className="sp-muted">校方汇报稿{SCHOOL_PAGE_GUIDE}。另存为横版，不覆盖原稿。放映版最多 {LIVE_SHOWCASE_PAGE_LIMIT} 页。全稿含内部成本和联络信息，请勿直接转发。</p>
+      <div className="sp-row-actions">
+        <button type="button" className="sp-btn primary" disabled={!snap.persisted || ctx.busy}
+          onClick={() => askDeck('brief')}>校方汇报精简版</button>
+        <button type="button" className="sp-btn" disabled={!snap.persisted || ctx.busy}
+          onClick={() => askDeck('full')}>内部方案全稿</button>
+      </div>
+    </div>
     {files.length > 0 && <div className="sp-card">
       <h4>{ARTIFACT_LABEL.proposal}文件 <small>在对话里整份生成后登记的文件</small></h4>
       {files.map(a => <ArtifactRow key={a.artifactId} artifact={a} ctx={ctx} autoOpen={a.artifactId === showNewDeck}

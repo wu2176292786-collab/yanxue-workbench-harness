@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { showcaseConflict } from './proposal-deck.ts'
 import { LiveShowcase } from './LiveShowcase.tsx'
 import { liveDeck, type LiveDeck, type DeckScope } from './showcase-live.ts'
 
@@ -33,7 +34,11 @@ export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
       try{
         const r=await fetch(query,{redirect:'error',credentials:'same-origin',cache:'no-store',signal:abort.signal})
         if(abort.signal.aborted||stamp!==change.current||mutating.current)return
-        if(r.status===409){set(null);setError('源稿已变，请刷新展播。');return}
+        if(r.status===409){
+          const body=await r.json().catch(()=>null)
+          if(abort.signal.aborted||stamp!==change.current||mutating.current)return
+          set(null);setLive(null);setError(showcaseConflict(body));return
+        }
         if(r.ok) {
           const result=await r.json() as Result
           if(abort.signal.aborted||stamp!==change.current||mutating.current)return

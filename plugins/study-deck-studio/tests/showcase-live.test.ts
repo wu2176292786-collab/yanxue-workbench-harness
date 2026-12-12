@@ -83,3 +83,40 @@ test('formal route opens with zero images, clicks once per page, keeps result on
   const out=await fetch(api+'/download'+q+'&mode=live')
   assert.equal(out.status,200);assert.notEqual(sha(new Uint8Array(await out.arrayBuffer())),sha(source))
 })
+
+test('40 pages open without dispatch; 41 and 86 are rejected with actionable counts, not a stale-version error', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'showcase-limit-'))
+  let calls = 0
+  const live = createLiveShowcase({tenant:'tenant-test', host, deckRoot:root, runtime:'unused',
+    renderForTest:async()=>{throw Error('GET cannot render')},
+    artifactForTest:async()=>({entry:{artifactId:'demo', title:'课程', type:'proposal'},deckPath:'demo.pptx',revision:1}),
+    gateway:{model:'gpt-image-2.6-sunburst',async available(){return true},async submit(){calls++;throw Error('GET cannot charge')}},
+  })
+  const server = createServer((req,res)=>void live.handler(req,res,new URL(req.url!,'http://localhost')))
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
+  t.after(async()=>{await live.close();server.close();await rm(root,{force:true,recursive:true})})
+  const addr=server.address() as import('node:net').AddressInfo
+  const api='http://127.0.0.1:'+addr.port+'/study-deck/api/showcase?project=p_fixture&artifact=demo&version='
+  for (const count of [40,41,86]) {
+    const source = await fixture(Array.from({length:count}, (_,i)=>'第 '+(i+1)+' 页'))
+    await writeFile(join(root,'demo.pptx'),source)
+    const res = await fetch(api+sha(source))
+    const body = await res.json() as any
+    if (count === 40) {
+      assert.equal(res.status,200)
+      assert.equal(body.pages.length,40)
+      assert.equal(body.pages.at(-1).number,40)
+    } else {
+      assert.equal(res.status,409)
+      assert.equal(body.code,'showcase_page_limit')
+      assert.equal(body.pageCount,count)
+      assert.equal(body.limit,40)
+      assert.match(body.message,/校方汇报精简版/)
+      assert.doesNotMatch(body.message,/刷新/)
+    }
+    assert.equal(calls,0)
+  }
+  const stale = await fetch(api+'0'.repeat(64))
+  assert.equal(stale.status,409)
+  assert.equal((await stale.json() as any).code,'source_changed')
+})

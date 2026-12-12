@@ -7,6 +7,7 @@ import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import JSZip from 'jszip'
 import PptxGenJSModule from 'pptxgenjs'
+import { pageLimitMessage } from './showcase-policy.ts'
 import { nativeCostFacts } from './showcase-review.ts'
 import { getOrderedSlideParts } from './kernel/pptxSlideOrder.ts'
 
@@ -51,7 +52,10 @@ export interface ShowcaseApprovalWorker {
 }
 export class ShowcaseError extends Error {
   readonly code: string
-  constructor(code: string, message: string) { super(message); this.code = code }
+  readonly pageLimit?: { pageCount: number; limit: number }
+  constructor(code: string, message: string, pageLimit?: { pageCount: number; limit: number }) {
+    super(message); this.code = code; this.pageLimit = pageLimit
+  }
 }
 const fail = (code: string, message: string): never => { throw new ShowcaseError(code, message) }
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -85,8 +89,11 @@ async function sourcePages(source: Uint8Array, limit: number) {
   const geom = /<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/.exec(presentation)
   if (!geom || Math.abs(Number(geom[1]) / Number(geom[2]) - 16 / 9) > 0.008) fail('bad_source_aspect', '试点只支持 16:9 可编辑源稿。')
   const ordered = await getOrderedSlideParts(zip)
-  if (!ordered.length || ordered.length > limit || ordered.some(p => !p.rId)) {
-    fail('bad_source_pages', `源稿必须有明确的放映页序，试点最多 ${limit} 页；不自动丢页。`)
+  if (!ordered.length || ordered.some(p => !p.rId)) {
+    fail('bad_source_pages', '文稿缺少明确的放映页序，无法确定每页的位置，请重新导出。')
+  }
+  if (ordered.length > limit) {
+    throw new ShowcaseError('bad_source_pages', pageLimitMessage(ordered.length, limit), { pageCount: ordered.length, limit })
   }
   const pages: Page[] = []
   for (const p of ordered) {

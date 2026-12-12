@@ -391,7 +391,7 @@ export function parsePlanningSnapshot(raw: unknown): PlanningSnapshot {
 // ── 字段格式化 ──────────────────────────────────────────────────
 
 /** 需求值 → 显示文本；没有值返回 null（不写占位）。待确认的值如实标注。 */
-function requirementText(snapshot: PlanningSnapshot, key: string): string | null {
+export function requirementText(snapshot: PlanningSnapshot, key: string): string | null {
   const field = snapshot.requirements[key]
   const spec = snapshot.fields[key]
   if (!field || field.value === null || field.value === undefined) return null

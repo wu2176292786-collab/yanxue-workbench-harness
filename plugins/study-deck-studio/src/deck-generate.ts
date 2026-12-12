@@ -14,6 +14,8 @@ import type { PageLayoutMode } from './kernel/pageLayout.ts'
 import { parseSpTreeDirectElements } from './kernel/pptxXmlSurgicalEditor.ts'
 import { DeckFileError, openDeck, readPartText } from './deck-file.ts'
 import { TOC_LIMIT, type DeckSource } from './deck-source.ts'
+import { LIVE_SHOWCASE_PAGE_LIMIT, SCHOOL_PAGES, pageLimitMessage } from './showcase-policy.ts'
+import { schoolBrief } from './school-brief.ts'
 import { manualToDeckSource } from './manual-sections.ts'
 import { parsePlanningSnapshot, proposalToDeckSource } from './proposal-sections.ts'
 
@@ -70,6 +72,7 @@ export async function buildDeckFromSource(params: {
   proposalPresentation?: boolean
   copy: VectorPrintCopy
   storedHandbook?: boolean
+  schoolBrief?: boolean
   /** 取数阶段已经产生的提醒（例如校验器给的），一并回给调用方。 */
   extraWarnings?: string[]
 }): Promise<GenerateDeckResult> {
@@ -110,6 +113,7 @@ export async function buildDeckFromSource(params: {
     contactPhone: source.contactPhone,
     pageLayout: layout,
     proposalPresentation: params.proposalPresentation,
+    schoolBrief: params.schoolBrief,
     fontFace: params.fontFace,
     copy,
   })
@@ -118,6 +122,12 @@ export async function buildDeckFromSource(params: {
   const tmpPath = `${absPath}.tmp-${process.pid}-${Date.now()}`
   await fs.writeFile(tmpPath, buffer)
   try {
+    if (params.schoolBrief) {
+      const count = (await openDeck(tmpPath)).slides.length
+      if (count > SCHOOL_PAGES.max) {
+        throw new DeckFileError('brief_too_long', `精简稿排版后仍有 ${count} 页，校方汇报稿最多 ${SCHOOL_PAGES.max} 页。请先精简课程信息；原稿未改动。`)
+      }
+    }
     await fs.rename(tmpPath, absPath)
   } catch (error) {
     await fs.rm(tmpPath, { force: true }).catch(() => {})
@@ -145,7 +155,7 @@ export async function buildDeckFromSource(params: {
   }
 
   const warnings = [...(params.extraWarnings ?? []), ...source.warnings]
-  if (source.sections.length > TOC_LIMIT[layout]) {
+  if (!params.schoolBrief && source.sections.length > TOC_LIMIT[layout]) {
     warnings.push(
       `目录页最多列 ${TOC_LIMIT[layout]} 章，这份内容有 ${source.sections.length} 章，目录只列前 ${TOC_LIMIT[layout]} 章。`
     )
@@ -191,7 +201,11 @@ export async function generateDeckFromManual(params: {
   })
 }
 
+export type ProposalEdition = 'full' | 'brief'
 export interface GenerateProposalDeckResult extends GenerateDeckResult {
+  edition: ProposalEdition
+  showcasePageLimit: number
+  withinShowcasePageLimit: boolean
   /** 这份 PPT 依据的策划版本；登记成果时用 study_planning_record_artifact 的 inputRevision。 */
   inputRevision: number
   draft: boolean
@@ -208,21 +222,39 @@ export async function generateProposalDeck(params: {
   fontFace: string
   overwrite?: boolean
   generatedAt?: number
+  edition?: ProposalEdition
 }): Promise<GenerateProposalDeckResult> {
   const snapshot = parsePlanningSnapshot(params.planning)
-  const source = proposalToDeckSource(snapshot, params.generatedAt ?? Date.now())
+  const edition = params.edition === undefined ? 'full' : params.edition
+  if (edition !== 'full' && edition !== 'brief') throw new DeckFileError('invalid_edition', '请选择方案全稿或校方汇报精简版。')
+  const brief = edition === 'brief'
+  if (brief && params.layout !== undefined && params.layout !== 'landscape_16_9') {
+    throw new DeckFileError('brief_layout', '校方汇报精简版使用横版 16:9。')
+  }
+  const source = brief ? schoolBrief(snapshot) : proposalToDeckSource(snapshot, params.generatedAt ?? Date.now())
+  const copy = proposalDeckCopy(snapshot.revision)
   const result = await buildDeckFromSource({
     deckRoot: params.deckRoot,
     source,
     filename: params.filename,
     layout: params.layout,
     fontFace: params.fontFace,
-    overwrite: params.overwrite,
-    copy: proposalDeckCopy(snapshot.revision),
+    overwrite: !brief && params.overwrite,
+    schoolBrief: brief,
+    copy: brief ? {
+      ...copy, coverLabel: '校 方 汇 报', coverKicker: '研学课程 · 精简版', editionTag: '校方汇报 · 草案',
+      endMotto: '感谢聆听', endThanks: '完整安排请以核对后的研学方案为准',
+    } : copy,
     proposalPresentation: true,
   })
+  const withinShowcasePageLimit = result.slideCount <= LIVE_SHOWCASE_PAGE_LIMIT
+  if (brief && result.slideCount < SCHOOL_PAGES.min) {
+    result.warnings.push('可核实的材料不足 ' + SCHOOL_PAGES.min + ' 页，未补写或重复内容凑页。请核对课程、成果、评价和安全预案后再分享。')
+  }
+  if (!withinShowcasePageLimit) result.warnings.push(pageLimitMessage(result.slideCount))
+  if (params.layout && params.layout !== 'landscape_16_9') result.warnings.push('放映版只支持横版 16:9，请另做横版汇报稿。')
   return {
-    ...result,
+    ...result, edition, showcasePageLimit: LIVE_SHOWCASE_PAGE_LIMIT, withinShowcasePageLimit,
     inputRevision: source.inputRevision,
     draft: source.draft,
     writtenModules: source.writtenModules,
