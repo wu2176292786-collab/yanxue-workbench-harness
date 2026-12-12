@@ -91,10 +91,6 @@ interface RequestContext {
   finalUrl?: string;
 }
 
-const HOP_BY_HOP = new Set([
-  "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-  "te", "trailer", "transfer-encoding", "upgrade",
-]);
 
 function header(req: IncomingMessage, name: string): string | null {
   const value = req.headers[name];
