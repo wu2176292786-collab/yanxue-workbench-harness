@@ -19,6 +19,12 @@ def package():
     name = f"{manifest['name']}-{manifest['version']}"
     sources = {"package.json": PLUGIN / "package.json"}
     for entry in manifest["files"]:
+        if entry == "references":
+            domain = ROOT / "plugins/study-manual/references/domain"
+            files = ["index.json", *(item["file"] for item in json.loads((domain / "index.json").read_text()))]
+            for filename in files:
+                sources["references/domain/" + filename] = domain / filename
+            continue
         src = PLUGIN / entry
         if not src.exists():
             raise FileNotFoundError(src)

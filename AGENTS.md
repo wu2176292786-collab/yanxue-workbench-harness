@@ -13,7 +13,7 @@
 ## 关键事实
 
 - Magic Patterns MCP 已接入 Devin CLI 全局（`~/.config/devin/mcp_config.json`，key 存 `~/.config/devin/magicpatterns.key` 600 权限）——编程类 Agent 会话可直接生成/读取 UI 设计稿（MagicOS 项目），适合原型设计、界面重制；生成设计消耗 Magic Patterns 积分
-- 研学领域知识的单一事实源**暂时**在 `../主体/server/agent-knowledge/`（`plugins/study-manual` 运行时直读，见 src/index.ts 的 KNOWLEDGE_DIR）——**待办：迁入本仓库**
+- 研学领域知识统一维护在 `plugins/study-manual/references/domain/`。改动后同时重建镜像和团单发布包，后者运行 `cd plugins/study-trip-workflow && npm run release`。
 - 研学相关插件在 `plugins/`：study-material-design（物料）、study-manual（手册 DOCX/PDF）、study-agui-bridge、study-execution-canvas；改完插件要 `npm run build` + 重启 3180
 - profile 配置：`dsh-home/profiles/study/cordis.patch.yml`（⚠️ 内含 web 搜索/抓取的 pin 配置注释，不要改错）
 - 完整项目状态与待办队列：`../主体/AGENT-V2.md`（战略转向记录在最顶部）
@@ -27,7 +27,7 @@
 0. **侧栏积分余额显示**（用户最新需求 2025-12-03）：在产品侧栏底部「插件（基于Harness）已安装插件」卡片下方显示积分余额。需先调研：①余额数据源——image-gen 走 creative.tokenfree.dev（openai-compat），查该平台有无余额 API，或 harness/dsh 是否有统一积分体系；②侧栏 UI 在哪个插件/客户端渲染（dsh-client-ui-sidebar 或 study 系插件）；③余额不足时的提示态。参考截图：侧栏含 工作台/研学Agent/研学项目/模板中心/素材中心/团队协作/企业空间/设置
 
 1. **知识对齐+手册质量门**——详见 `../主体/AGENT-V2.md` 待办段（五维度质量门 + 12模块vs十章分工 + 排版欠账）
-2. **知识文件迁入本仓库**——迁移后改 study-manual 的 KNOWLEDGE_DIR
+2. 已完成知识迁移。三份规范与注册信息见 study-manual/references/domain。
 
 
 ## 三视图切换器已删除（2026-12-09 用户决策）

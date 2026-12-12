@@ -21,7 +21,7 @@
 | `src/render.js` | Markdown → 可打印 A4 网页 |
 | `src/map.js` | 地图查询客户端（调网关代理） |
 | `src/index.js` | 插件入口：13 个工具、确认钩子、技能、HTTP 路由 |
-| `skills/` `references/` | 流程技能与行业知识 |
+| `skills/` `references/` | 流程技能与行业知识。源码读取 ../study-manual/references/domain，发布时由 npm run release 写入独立副本，禁止直接 npm pack |
 
 ## 配置
 

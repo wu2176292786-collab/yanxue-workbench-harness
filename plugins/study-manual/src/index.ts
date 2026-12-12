@@ -325,30 +325,12 @@ export function apply(ctx: Context, config: Config = {}): void {
     source: 'runtime',
   }))
 
-  // ---- 研学行业决策知识（单一事实源：yanxue-workbench 主体/server/agent-knowledge/） ----
-  // 三个技能直接读工作台的权威文件，不复制——工作台改了这里自动跟进。
-  // 心智模型 + 行业工作流是决策参考；课程规范是 12 模块写作标准。
-  const KNOWLEDGE_DIR = '/Users/wuliang/orca/workspaces/yanxue-workbench/主体/server/agent-knowledge'
-  const domainSkills: { file: string; name: string; description: string }[] = [
-    {
-      file: 'mental-models.md',
-      name: 'yanxue-mental-models',
-      description: '研学行业七大心智模型：教育属性优先、Kolb 闭环、安全一票否决、逆向设计、标准化骨架+在地化血肉、轻重资产张力、合规前置闸门。回答"算不算研学/怎么回应质疑/安全配比/合规顺序"类问题时必读。',
-    },
-    {
-      file: 'industry-workflows.md',
-      name: 'yanxue-industry-workflows',
-      description: '研学行业工作流决策知识：B端校采、C端营期、课程设计、安全风控、基地选型、主题特化六条工作流（入门vs资深+失败模式）与十条"如果X则Y"决策规则。涉及流程/选型/风控问题时参考。',
-    },
-    {
-      file: 'course-plan-spec.md',
-      name: 'yanxue-course-plan-spec',
-      description: '研学课程方案 12 标准模块写作规范：每模块的目的/要点/格式/质量标准、学段适配表、Kolb 闭环要求、政策依据（教基一〔2016〕8号、LB/T 054—2025 等真实标准号）。撰写或评审课程方案时必读。',
-    },
-  ]
+  // 手册与团单的技能名称、说明和正文共用同一份发布输入。
+  const knowledgeDir = join(pluginRoot, 'references', 'domain')
+  const domainSkills: { file: string; name: string; description: string }[] =
+    JSON.parse(readFileSync(join(knowledgeDir, 'index.json'), 'utf8'))
   for (const sk of domainSkills) {
-    const p = join(KNOWLEDGE_DIR, sk.file)
-    if (!existsSync(p)) continue
+    const p = join(knowledgeDir, sk.file)
     ctx.effect(() => (ctx as any).skills.register({
       name: sk.name,
       description: sk.description,

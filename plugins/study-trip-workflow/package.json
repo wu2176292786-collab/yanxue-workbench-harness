@@ -23,7 +23,8 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "release": "python3 ../../scripts/package-trip.py"
+    "release": "python3 ../../scripts/package-trip.py",
+    "prepack": "node -e \"throw Error('Use npm run release to include domain knowledge and run archive tests')\""
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0-alpha.2"

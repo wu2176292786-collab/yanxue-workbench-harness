@@ -212,7 +212,7 @@ export interface Artifact {
 }
 
 /**
- * 研学方案的 12 个标准模块（现行课程方案规范，见 plugins/study-trip-workflow/references/course-plan-spec.md）。
+ * 研学方案的 12 个标准模块（现行课程方案规范，见 plugins/study-manual/references/domain/course-plan-spec.md）。
  * deps：这个模块的内容依据哪些业务事实；事实变了，只有相关模块过期。
  */
 export const PROPOSAL_MODULES: { key: string; title: string; deps: DepKey[] }[] = [
