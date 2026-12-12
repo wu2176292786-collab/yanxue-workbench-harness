@@ -633,7 +633,7 @@ export function apply(ctx: Context, config: Config): void {
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition
           // Versioned project handbooks are tenant-private even on an error response.
-          if (/^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+$/.test(url.pathname)) {
+          if (/^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname)) {
             responseHeaders['cache-control'] = 'private, no-store'
           }
           res.writeHead(upstream.status, responseHeaders)
