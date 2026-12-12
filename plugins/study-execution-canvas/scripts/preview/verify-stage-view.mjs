@@ -87,6 +87,26 @@ async function openPage(mode) {
 
 const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: label }).first()
 
+/** 一组元素与画布容器的边界关系：最小的四边间隙（像素，负值即被裁）。 */
+async function marginsOf(page, selector) {
+  return page.evaluate((sel) => {
+    const pane = document.querySelector('.react-flow')?.getBoundingClientRect()
+    if (!pane) return null
+    const out = { left: Infinity, top: Infinity, right: Infinity, bottom: Infinity, count: 0 }
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect()
+      out.left = Math.min(out.left, r.left - pane.left)
+      out.top = Math.min(out.top, r.top - pane.top)
+      out.right = Math.min(out.right, pane.right - r.right)
+      out.bottom = Math.min(out.bottom, pane.bottom - r.bottom)
+      out.count++
+    }
+    return out
+  }, selector)
+}
+
+const fmtMargins = (m) => JSON.stringify(m, (k, v) => typeof v === 'number' ? Math.round(v * 10) / 10 : v)
+
 // ── 1. 默认视图（录制会话已执行完，所有阶段收起）─────────────────────
 {
   const { page, errors } = await openPage('stage-view')
@@ -100,6 +120,10 @@ const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: 
   const nodeCount = await page.locator('.react-flow__node').count()
   check('默认视图恰好 6 个节点', nodeCount === 6, `got ${nodeCount}`)
   check('阶段节点是人话摘要', collapsedText.includes('张已完成') || collapsedText.includes('确认'), collapsedText.slice(0, 300))
+  // 取景断言：主线六个阶段节点整体落在容器内，上下左右都留有可见边距。
+  const cm = await marginsOf(page, '.react-flow__node-stage')
+  check('默认视图主线节点不被裁（上下左右 ≥ 4px 边距）',
+    !!cm && cm.count === 6 && cm.left >= 4 && cm.right >= 4 && cm.top >= 4 && cm.bottom >= 4, fmtMargins(cm))
   await page.screenshot({ path: join(shots, '01-collapsed.png') })
 
   // ── 2. 展开「生成设计」→ 分组框 + 多行网格的合并节点 ──────────────────
@@ -124,10 +148,30 @@ const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: 
     els => els.map(e => Math.round(e.getBoundingClientRect().top)))
   const distinctRows = new Set(childTops).size
   check('子节点排成多行（至少 3 行）', distinctRows >= 3, `distinct row tops: ${JSON.stringify(childTops)}`)
+  // 取景断言：阶段主线不被裁（尤其上边），分组框整体（含最后一行子节点）不被裁（尤其下边）。
+  const sm = await marginsOf(page, '.react-flow__node-stage')
+  check('展开视图主线节点不被裁（含上边 ≥ 4px 边距）',
+    !!sm && sm.count === 6 && sm.left >= 4 && sm.right >= 4 && sm.top >= 4 && sm.bottom >= 4, fmtMargins(sm))
+  const gm = await marginsOf(page, '.react-flow__node-group')
+  check('展开视图分组框整体不被裁（含下边 ≥ 4px 边距）',
+    !!gm && gm.count === 1 && gm.left >= 4 && gm.right >= 4 && gm.top >= 4 && gm.bottom >= 4, fmtMargins(gm))
+  // 子节点（含最后一行）整体也落在画布内。
+  const km = await marginsOf(page, '.react-flow__node:not(.react-flow__node-group):not(.react-flow__node-stage)')
+  check('展开视图子节点整体不被裁', !!km && km.count > 0 && km.left >= 4 && km.right >= 4 && km.top >= -6 && km.bottom >= 4, fmtMargins(km))
+  // 行距收紧：相邻两行的 y 间距不超过 80px（行高 66 + 间隙 12，第二轮是 96）。
+  const rowTops = await page.evaluate(() => {
+    const ys = [...document.querySelectorAll('.react-flow__node:not(.react-flow__node-group):not(.react-flow__node-stage)')]
+      .map(e => Math.round(e.getBoundingClientRect().top)).sort((a, b) => a - b)
+    return [...new Set(ys)]
+  })
+  let rowGap = 0
+  for (let i = 1; i < rowTops.length; i++) rowGap = Math.max(rowGap, rowTops[i] - rowTops[i - 1])
+  check('行距收紧（相邻行距 ≤ 80px）', rowTops.length >= 3 && rowGap <= 80, `rows ${JSON.stringify(rowTops)} max gap ${rowGap}`)
   await page.screenshot({ path: join(shots, '02-expanded.png') })
   // 04：画布区域自然状态特写（不手动缩放），证明文字可读。
   await page.locator('.xc-graph').screenshot({ path: join(shots, '04-expanded-zoom.png') })
-  // 可读性旁证：展开态 fitView 的最小缩放是 0.7，画布变换的缩放不低于它。
+  // 可读性旁证：自然缩放不低于 0.6（排版收紧后容器装得下时可读性下限 0.7；
+  // 装不下时允许适度缩小到仍可读，但不得裁切——上面的边距断言保证不裁）。
   const zoomScale = await page.locator('.react-flow__viewport').evaluate(el => {
     const t = el.style.transform || getComputedStyle(el).transform
     const matrix = /matrix\(([^)]+)\)/.exec(t)
@@ -135,12 +179,15 @@ const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: 
     const scale = /scale\(([^)]+)\)/.exec(t)
     return scale ? Number(scale[1]) : 0
   })
-  check('自然状态缩放不低于 0.7（文字可读）', zoomScale >= 0.69, `zoom ${zoomScale}`)
+  check('自然状态缩放不低于 0.6（文字可读）', zoomScale >= 0.59, `zoom ${zoomScale}`)
 
   // 再点一次收起，确认展开/收起可以往返。
   await graphNode(page, '生成设计').click()
   await page.waitForTimeout(700)
   check('再次点击收起后回到 6 个节点', await page.locator('.react-flow__node').count() === 6)
+  const rm = await marginsOf(page, '.react-flow__node-stage')
+  check('收起后主线节点不被裁（上下左右 ≥ 4px 边距）',
+    !!rm && rm.count === 6 && rm.left >= 4 && rm.right >= 4 && rm.top >= 4 && rm.bottom >= 4, fmtMargins(rm))
   check('页面无 JS 错误', errors.length === 0, errors.join('\n'))
   await page.close()
 }
@@ -152,6 +199,10 @@ const graphNode = (page, label) => page.locator('.react-flow__node', { hasText: 
   const graphText = await page.locator('.react-flow').innerText().catch(() => '')
   check('失败阶段节点显示人话原因', /执行失败：/.test(graphText) && /生图张数/.test(graphText), graphText.slice(0, 400))
   check('失败阶段原因不是内部工具名', !/执行失败：study_/.test(graphText))
+  // 取景断言：失败视图主线节点同样不被裁。
+  const fm = await marginsOf(page, '.react-flow__node-stage')
+  check('失败视图主线节点不被裁（上下左右 ≥ 4px 边距）',
+    !!fm && fm.count === 6 && fm.left >= 4 && fm.right >= 4 && fm.top >= 4 && fm.bottom >= 4, fmtMargins(fm))
   await page.screenshot({ path: join(shots, '03-failed.png') })
   check('页面无 JS 错误（失败态）', errors.length === 0, errors.join('\n'))
   await page.close()

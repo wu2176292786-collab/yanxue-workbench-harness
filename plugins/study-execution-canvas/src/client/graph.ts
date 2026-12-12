@@ -46,13 +46,15 @@ export const ROW_HEIGHT = 76
 /** 子节点网格：每行最多 3 个（子节点 152 宽，按 176 的列距排布）。 */
 export const GROUP_MAX_COLS = 3
 const CHILD_COL_X = 176
-const CHILD_ROW_Y = 96
-/** 子节点在分组框里的近似高度（min-height 52 + padding），用于估算分组框高度。 */
-const CHILD_NODE_H = 64
+/** 行距 = 子节点高 66 + 12 的紧凑均匀间隙（第二轮行距过大，整组放不进一屏）。 */
+const CHILD_ROW_Y = 78
+/** 子节点在分组框里的近似高度（min-height 52 的 border-box + 顶部徽标溢出 8），用于估算分组框高度。 */
+const CHILD_NODE_H = 66
 const GROUP_PAD_X = 14
-const GROUP_HEAD_H = 34
-const GROUP_PAD_BOTTOM = 14
-const GROUP_Y = 112
+/** 标题区高度：标题一行 14px 文字 + 上下各 6-8px。 */
+const GROUP_HEAD_H = 28
+const GROUP_PAD_BOTTOM = 12
+const GROUP_Y = 102
 /** x offset of a stage column's horizontal center (stage node is 168 wide). */
 const STAGE_CENTER = 84
 
