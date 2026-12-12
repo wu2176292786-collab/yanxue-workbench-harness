@@ -116,6 +116,75 @@ describeDb("credits attack surface", () => {
     });
   }
 
+  for (const capped of [false, true]) {
+    test(`image HTTP → Redis → ledger and replay, daily cap=${capped}`, {
+      skip: !process.env.YX_TEST_REDIS_URL && "requires isolated Redis",
+    }, async (t) => {
+      const { createServer } = await import("node:http");
+      const { createHash, randomUUID } = await import("node:crypto");
+      const { createGatewayFront } = await import("../../gateway-front/src/app.ts");
+      const { loadFrontConfig } = await import("../../gateway-front/src/config.ts");
+      const { RedisClient } = await import("../../image-quota/src/index.ts");
+      const { CreditIngest } = await import("../src/credits/ingest.ts");
+      const listen = async (server) => {
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        return "http://127.0.0.1:" + server.address().port;
+      };
+      const key = randomUUID();
+      const model = "gpt-image-2.6-flare";
+      const stream = "test:images:" + randomUUID();
+      const user = USER("images");
+      await createUser(user.userId, user.username);
+      await fund(user, 100);
+      await pool.query("INSERT INTO user_key_hashes (key_hash, user_id, key_id) VALUES ($1,$2,$3)",
+        [createHash("sha256").update(key).digest("hex"), user.userId, randomUUID()]);
+      const redis = new RedisClient({ url: process.env.YX_TEST_REDIS_URL });
+      t.after(async () => {
+        await redis.command(["DEL", stream]);
+        await redis.close();
+      });
+      let calls = 0;
+      const upstream = createServer((req, res) => {
+        calls++;
+        req.resume();
+        res.setHeader("content-type", "application/json");
+        res.end('{"data":[{"url":"mock"}]}');
+      });
+      t.after(() => upstream.close());
+      const gateway = createGatewayFront(loadFrontConfig({
+        YX_REDIS_URL: process.env.YX_TEST_REDIS_URL,
+        YX_CREDITS_IMAGE_STREAM: stream,
+        YX_IMAGE_QUOTA_ENABLED: capped ? "1" : "0",
+        YX_IMAGE_DAILY_LIMIT: "1",
+        YX_LITELLM_URL: await listen(upstream),
+      }));
+      t.after(() => gateway.close());
+      const base = await listen(gateway.server);
+      for (const [id, status] of [["request01", 200], ["request01", 429], ["request02", capped ? 422 : 200]]) {
+        const res = await fetch(base + "/v1/images/generations", {
+          method: "POST",
+          headers: { authorization: "Bearer " + key, "idempotency-key": id, "content-type": "application/json" },
+          body: JSON.stringify({ model, n: 1 }),
+        });
+        assert.equal(res.status, status, await res.text());
+      }
+      const count = capped ? 1 : 2;
+      assert.equal(calls, count);
+      const ingest = new CreditIngest({
+        pool, redis, credits, litellmPool: pool,
+        config: { enabled: true, imageStreamKey: stream, imageModels: [model] },
+      });
+      assert.equal((await ingest.ingestImages()).images, count);
+      await pool.query("DELETE FROM credit_ingest_state WHERE source='image_stream'");
+      assert.equal((await ingest.ingestImages()).events, 0, "cursor replay cannot double charge");
+      const ledger = await pool.query("SELECT model, image_count FROM credit_ledger WHERE user_id=$1 AND source='image_count'", [user.userId]);
+      assert.deepEqual(ledger.rows, Array(count).fill({ model, image_count: 1 }));
+      const unit = (await credits.pricingMap()).get(model).imageCredits;
+      assert.ok(unit > 0);
+      assert.equal(Number((await wallet(user.userId)).balance_credits), 100 - unit * count);
+    });
+  }
+
   test("daily grant refills once per day and free credits are spent first", async () => {
     const user = USER("daily");
     await createUser(user.userId, user.username);
