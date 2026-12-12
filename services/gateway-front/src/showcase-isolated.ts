@@ -82,14 +82,13 @@ export function createIsolatedShowcaseGateway(options: PilotConfig) {
       const form = new FormData()
       form.set('model',edit.model)
       form.set('size',size)
-      form.set('n','1')
       form.set('quality','high')
-      form.set('output_format','png')
+      form.set('response_format','b64_json')
       form.set('prompt',edit.prompt)
       form.set('image',new Blob([new Uint8Array(edit.image)],{type:'image/png'}),'slide.png')
       const response = await fetch(origin+'/v1/images/edits',{
         method:'POST', redirect:'error', signal:AbortSignal.timeout(300_000),
-        headers:{authorization:'Bearer '+gatewayKey,'idempotency-key':requestSha},
+        headers:{authorization:'Bearer '+gatewayKey,'idempotency-key':requestSha,'x-request-id':'req_'+requestSha.slice(0,26)},
         body:form,
       })
       return readOne(response)

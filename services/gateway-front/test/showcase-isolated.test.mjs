@@ -94,10 +94,13 @@ test('real front on loopback reserves once, fixed multipart and exact receipt; n
   assert.equal((await worker.submit(scope,base,token)).receipt.state,'completed')
   assert.deepEqual([fetches,reserves,settles],[2,1,1])
   assert.equal(received.headers.get('idempotency-key'),requestSha)
+  assert.equal(received.headers.get('x-request-id'),'req_'+requestSha.slice(0,26))
   assert.equal(received.headers.get('authorization'),'Bearer '+config.gatewayKey)
   const form=await received.formData()
-  assert.deepEqual(['model','prompt','n','quality','output_format','size'].map(k=>form.get(k)),
-    [base.model,base.prompt,'1','high','png',config.size])
+  assert.deepEqual(['model','prompt','quality','response_format','size'].map(k=>form.get(k)),
+    [base.model,base.prompt,'high','b64_json',config.size])
+  assert.equal(form.has('n'),false)
+  assert.equal(form.has('output_format'),false)
   assert.deepEqual(Buffer.from(await form.get('image').arrayBuffer()),image)
   const otherReader=create(options)
   try {

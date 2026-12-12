@@ -839,7 +839,11 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         headers: forwardedHeaders(req, id),
         body: body.length > 0 ? body : undefined,
       });
-    } catch {
+    } catch (cause) {
+      if (config.isolatedShowcase) logger.event({
+        event: "showcase_edit_upstream_transport", request_id: id,
+        failure: cause instanceof Error && cause.name === "TimeoutError" ? "timeout" : "transport_error",
+      });
       // Connection failed: the provider may still have generated the image.
       // Contract §7.3 #6 keeps the reservation rather than risking a free image.
       await keepUnknownReservation(reservation, "upstream_connect_error");
@@ -855,6 +859,13 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
+    if (config.isolatedShowcase) {
+      const upstreamId = upstream.headers.get("x-litellm-call-id") ?? upstream.headers.get("x-request-id");
+      logger.event({
+        event: "showcase_edit_upstream_response", request_id: id, http_status: upstream.status,
+        upstream_request_id: upstreamId && /^(?:req[_-][a-zA-Z0-9]{8,80}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(upstreamId) ? upstreamId : null,
+      });
+    }
     if (config.isolatedShowcase && upstream.status !== 200) {
       await upstream.body?.cancel().catch(() => {});
       await keepUnknownReservation(reservation, "isolated_upstream_failure");
