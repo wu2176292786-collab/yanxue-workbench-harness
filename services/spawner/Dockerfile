@@ -27,7 +27,8 @@ WORKDIR /app/spawner
 
 # 依赖层单独复制以命中缓存。
 COPY spawner/package.json spawner/package-lock.json ./
-RUN npm ci --no-audit --no-fund --fetch-retries=8 --fetch-timeout=120000
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN npm ci --registry="$NPM_REGISTRY" --replace-registry-host=always --no-audit --no-fund --fetch-retries=4 --fetch-timeout=30000
 
 # 共享模块（../shared 相对 import）与生图配额模块（admin 用量面板读 Redis
 # 复用其 RESP 客户端与自然日口径；导入路径 ../../image-quota）。
