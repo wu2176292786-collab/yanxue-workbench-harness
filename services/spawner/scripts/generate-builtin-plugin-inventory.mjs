@@ -74,11 +74,15 @@ function sha256(text) {
   return createHash('sha256').update(text).digest('hex')
 }
 
-function walk(root) {
+function walk(root, exported = false) {
+  // The image exports only runtime scripts (e.g. the ultra-wide crop helper).
+  // Do not publish local development scripts from the source checkout.
+  const allowed = new Set(['src','lib','package.json','cordis.patch.yml','skills','references','vendor'])
+  if (exported) allowed.add('scripts')
   const files = []
   function visit(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-      if (dir === root && !['src','lib','package.json','cordis.patch.yml','skills','references','vendor'].includes(entry.name)) continue
+      if (dir === root && !allowed.has(entry.name)) continue
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name)) visit(join(dir, entry.name))
         continue
@@ -114,7 +118,7 @@ export function buildInventory(exportRoot) {
     // Development reads current sources. Production inventories the exported tree,
     // plus a separate source snapshot from this very build.
     const files = exportRoot
-      ? [...walk(dir).filter(f => f.path.startsWith('src/')), ...walk(join(exportRoot, dirName))]
+      ? [...walk(dir).filter(f => f.path.startsWith('src/')), ...walk(join(exportRoot, dirName), true)]
       : walk(dir).filter(f => !f.path.startsWith('lib/'))
     if (exportRoot) {
       for (const key of ['package.json', 'cordis.patch.yml', manifest.main, manifest.exports?.['./client']].filter(Boolean)) {

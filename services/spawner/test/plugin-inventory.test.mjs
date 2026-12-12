@@ -1,7 +1,11 @@
 /** 镜像内置插件清单：管理后台「已安装插件」的只读事实源。 */
 import { test, describe } from "node:test";
-import { readFileSync } from "node:fs";
-import { studyPlugins } from "../scripts/study-plugins.mjs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { buildInventory } from "../scripts/generate-builtin-plugin-inventory.mjs";
+import { profileDirs, root, studyPlugins } from "../scripts/study-plugins.mjs";
 import assert from "node:assert/strict";
 
 const { loadBuiltinPluginInventory, findBuiltinPlugin, builtinPluginFile } = await import("../src/platform/builtin-inventory.ts");
@@ -40,4 +44,26 @@ describe("builtin plugin inventory", () => {
     assert.equal(builtinPluginFile(plugin, "/src/index.ts"), null);
     assert.equal(builtinPluginFile(plugin, "src/index.ts")?.path, "src/index.ts");
   });
+});
+
+test("exported material crop script is inventoried by bytes without publishing developer scripts", t => {
+  const out = mkdtempSync(join(tmpdir(), "study-builtin-export-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const put = (file, bytes) => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+  };
+  for (const plugin of profileDirs()) {
+    const manifest = JSON.parse(readFileSync(join(root, "plugins", plugin, "package.json")));
+    for (const file of ["package.json", "cordis.patch.yml", manifest.main, manifest.exports?.["./client"]].filter(Boolean))
+      put(join(out, plugin, file), "fixture");
+  }
+  const name = "study-material-design";
+  const relative = "scripts/crop-to-ratio.py";
+  const bytes = readFileSync(join(root, "plugins", name, relative));
+  put(join(out, name, relative), bytes);
+  const find = inventory => inventory.plugins.find(p => p.packageName === "dsh-" + name).files;
+  const script = find(buildInventory(out)).find(file => file.path === relative);
+  assert.equal(script?.sha256, createHash("sha256").update(bytes).digest("hex"));
+  assert.ok(!find(buildInventory()).some(file => file.path.startsWith("scripts/")));
 });
