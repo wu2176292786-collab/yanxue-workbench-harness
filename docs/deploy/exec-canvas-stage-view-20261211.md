@@ -80,3 +80,44 @@
 4. 用用户会话 `POST /api/instances/stop` 再 `POST /api/instances/ensure` 滚动重建（数据卷保留），**禁止直接 docker stop 实例容器**。
 5. 浏览器登录验证：右侧栏「Agent 执行流程」默认六个阶段节点；点开「生成设计」出现合并子节点；连线只有主线 + 扇出。
 6. 该插件只含前端画布逻辑，无后端迁移、无网关/spawner 改动，不需要重启其他服务；如需回滚，把 `YX_INSTANCE_IMAGE` 指回上一个镜像重复第 4 步即可。
+
+## 线上部署记录（2026-12-12）
+
+### 部署内容
+
+- **同步比对**：部署前逐文件 sha256 核对服务器 `/root/yx-workbench-cloud/plugins/study-execution-canvas` 与基线 `6ec86f3`——**44/44 完全一致**（无游离改动），允许覆盖。rsync 只同步该插件目录（排除 data/ .env .git .tools/ .workspace-state.json node_modules/），未动 compose、未动后端。服务器旧插件备份在 `/root/yx-backups/canvas-stage-20261212/study-execution-canvas.old`。
+- **首版验证发现真实缺陷**：`study_trip_open`、`study_register_asset`、`study_map_*`、`yx_web_search`、`study_list_suppliers`、`study_complete_material` 等 trip-workflow / context-hub 工具**从未编入画布目录**（catalog.ts），第一阶段上线后它们的原始英文名直接显示在画布节点上（违反「节点标题一律中文业务名」的设计口径；预览 fixture 里没有这些工具所以本地没暴露）。修复：catalog.ts 补 13 个工具的中文名（团单读取/素材登记/地点查询/周边查询/路线查询/知识检索/网络搜索/供应商查询/物料完成登记等），`npm test` 50/50、typecheck、build 全绿。
+- **镜像**：`yx-harness:canvas-stage-20261212`（首版）→ 修复后重建 **`yx-harness:canvas-stage-20261212b`**（生产最终版，amd64，BUILD EXIT 0；镜像内 client.js 确认含新中文目录）。
+- **滚动**：`.env` 备份 `deploy/cloud/.env.bak-canvas-stage`，只改 `YX_INSTANCE_IMAGE` → `docker compose up -d spawner` → 用户会话 `POST /api/instances/stop` + `/api/instances/ensure`；prewarm 池 admin reclaim（数据卷全部保留，无 docker stop 实例容器）。最终 5 个实例（wuliang / prewarm / ceshi01 / ceshi02 / simtest01）全部 `yx-harness:canvas-stage-20261212b` healthy。磁盘部署前后 20G → 18G 可用。
+- **保持不变**：`YX_IMAGE_QUOTA_ENABLED=0`（容器内 printenv 实测）、默认生图模型 `gpt-image-2.6-sunburst`（实例 bundle cordis.patch.yml 实测）、研学后端 `yx-study-backend:issueloop-20261211` 未动、spawner/gateway-front/litellm 镜像未动。生图验证**零消耗**（全部用既有会话取证）。
+
+### 线上验证（真实浏览器、真实会话、无新生图）
+
+Playwright 驱动 ceshi02 实例（i-b747ae3616），证据在 `docs/deploy/evidence-exec-canvas-stage-view/prod/`：
+
+- **ceshi02-01-collapsed.png / ceshi02-result.json**：默认视图六个阶段一条主线，恰好 5 条边；阶段摘要全中文（「项目里有 8 行物料」「1/1 张已完成 · 重试 20 次」「请在成果展台审核」），上下边距 127/123px 无裁切；
+- **ceshi02-02/03**：点开「生成设计」——浅色分组框「生成设计 · 5 项」包住两行网格（图像生成 22 次 · 操作未完成 · 重试 ×20 / 素材登记 2 次 / 批量生图 / 研学手册生成 / 手举牌 400×300mm 带缩略图），**全部中文名无内部工具名泄露**，边数恰好 6（主线 5 + 分组线 1），上下不裁；子节点点击检查器正常；
+- **failed-stage-redstate.png**：真实失败会话（调研故宫……，上游 502 次日出错）「生成设计」节点红态显示「执行失败：操作未完成」，后续阶段虚线等待——一句人话、无 `[YX:` 机器码；
+- 断言汇总（ceshi02-result.json 全部 true）：sixStages / edges5 / notClipped / expandedEdges6 / oneGroupBox / noInternalNames / hasMergedChildren / notClippedExpanded / inspectorClickable。
+- 平台健康：spawner / gateway-front / study-backend / litellm / caddy 全部 Up，后端 `/api/health` 200；5 实例 healthy。
+
+### 运维过程的一个弯路（如实记录）
+
+滚动中途大量 API 请求返回 401，排查约 40 分钟（怀疑过 spawner 重启、PG 网络、caddy 转发、会话失效），最后发现是**本地 zsh 里 `$TW` 变量在命令替换里没有展开**，curl 发出的是空 cookie——与平台无关。期间实例滚动本身一直正常工作。教训记录在案。
+
+### 临时资产处置
+
+- 6 个运维会话（wuliang/ceshi01/ceshi02/ceshi03/simtest01 ×2，6 小时过期）已全部 `revoked_at`（DB 确认）；
+- 本地令牌目录 `/tmp/yx-canvas-deploy/tokens/` 已删除；
+- 三个测试实例 idle_stop_at 保持平台常规回收节奏（wuliang 实例与 prewarm 池保持运行，与部署前一致）。
+
+### 回滚方法
+
+`deploy/cloud/.env` 的 `YX_INSTANCE_IMAGE` 改回 `yx-harness:issueloop-20261211b`（镜像仍在服务器）→ `docker compose up -d spawner` → 各实例 stop + ensure、prewarm reclaim。`.env` 原件在 `deploy/cloud/.env.bak-canvas-stage`。
+
+### 遗留问题
+
+1. 「操作未完成」这句兜底文案信息量低——它是 `tool-error.ts` 的 default 映射，真实原因是上游 502（模型服务繁忙）。要让阶段摘要显示「模型服务繁忙」级的原因，需要在 tool-error 映射或调用投影里透传网关人话文案，属第二阶段范围；
+2. 会话语义归属边界：trip-workflow 的工具调用现在按 catalog 的 stage 分键归入对应阶段，个别跨阶段工具（如手册生成进「生成设计」）是近似归属，如实说明；
+3. 展开态在右侧栏窄宽度（约 610px）下缩放约 0.51，文字可读但偏小——这是「不裁内容」规则的正确代价，用户可手动放大或全屏；
+4. 检查器的像素级内容未逐项断言（验证了可点击打开）。

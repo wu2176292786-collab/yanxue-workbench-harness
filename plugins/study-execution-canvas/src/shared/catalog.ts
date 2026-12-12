@@ -42,6 +42,18 @@ export const TOOL_META: Record<string, ToolMeta> = {
   view_canvas: { label: '画布查看', verb: '查看画布上的设计', icon: 'scan', hue: ['#ffcf5a', '#f5a524'], stage: 'qa' },
   canvas_state: { label: '画布状态', verb: '读取画布状态', icon: 'scan', hue: ['#ffcf5a', '#f5a524'], stage: 'qa' },
   study_request_review: { label: '人工审核', verb: '提交设计成果等待人工审核', icon: 'shield', hue: CORAL, stage: 'review' },
+  study_trip_open: { label: '团单读取', verb: '打开研学团单', icon: 'folder', hue: BLUE, stage: 'parse' },
+  study_trip_package_plan: { label: '方案打包', verb: '把方案整理成正式文档', icon: 'package', hue: TEAL, stage: 'plan' },
+  study_trip_submit_document: { label: '文档提交', verb: '把文档送质量检查', icon: 'clipboard', hue: CORAL, stage: 'qa' },
+  study_trip_record_external: { label: '文档登记', verb: '登记手工完成的文档', icon: 'clipboard', hue: TEAL, stage: 'deliver' },
+  study_map_place: { label: '地点查询', verb: '查询目的地位置信息', icon: 'scan', hue: SLATE, stage: 'plan' },
+  study_map_nearby: { label: '周边查询', verb: '查询周边医院与设施', icon: 'scan', hue: SLATE, stage: 'plan' },
+  study_map_route: { label: '路线查询', verb: '查询车程与路线', icon: 'scan', hue: SLATE, stage: 'plan' },
+  study_rag_query: { label: '知识检索', verb: '检索研学业务知识', icon: 'book', hue: VIOLET, stage: 'parse' },
+  yx_web_search: { label: '网络搜索', verb: '搜索公开资料', icon: 'scan', hue: SLATE, stage: 'plan' },
+  study_list_suppliers: { label: '供应商查询', verb: '查询企业供应商库', icon: 'list', hue: TEAL, stage: 'plan' },
+  study_complete_material: { label: '物料完成登记', verb: '把物料标记为已完成', icon: 'package', hue: GREEN, stage: 'deliver' },
+  study_register_asset: { label: '素材登记', verb: '把成品登记进素材中心', icon: 'images', hue: GREEN, stage: 'generate' },
 }
 
 /** Miniature object per tool for the tool-invocation cards. */
