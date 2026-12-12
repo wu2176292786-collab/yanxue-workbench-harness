@@ -18,7 +18,6 @@ import {
 import {
   ApiError,
   ApiUnreachable,
-  fileUrl,
   planApi,
   type PlanConfidence,
   type PlanParseResult,
@@ -45,7 +44,6 @@ import {
   FileText,
   FolderOpen,
   Loader2,
-  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -415,7 +413,7 @@ function ProjectCard({
 }) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
-  const { done, total, generating } = project.materialCounts;
+  const { done, total } = project.materialCounts;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   const ringStyle = { '--p': `${pct}%` } as CSSProperties;
 
@@ -521,7 +519,6 @@ function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
     void load();
   }, [load]);
 
-  const pendingCount = data?.materials.filter((m) => m.status === 'pending').length ?? 0;
   const archived = data?.project.status === 'archived';
 
   const setStatus = async (archivedNext: boolean) => {

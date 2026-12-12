@@ -1,22 +1,21 @@
-/** 研学外壳：左栏、顶栏 + 页签、右侧项目数据工作区。数据全部来自 /study/api。 */
+/** 研学外壳：左栏、顶栏、右侧项目数据工作区。数据全部来自 /study/api。 */
 import { BRAND_MARK, BRAND_WORDMARK } from './brand-assets.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './ui.tsx'
-import { currentStudySession, projectConversations, rememberStudySession } from './session-focus.ts'
+import { projectConversations, rememberStudySession } from './session-focus.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
 import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
 import { formatCredits } from './credits/api.ts'
 
-// 加载即自愈（见下方 SESSION_PANEL_* 注释）：旧版收起过会话面板的浏览器，
+// 保留旧会话面板偏好：旧版收起过会话面板的浏览器，
 // 宿主 pinned 偏好停在 false，面板从此不会挂载。
 try {
   if (window.localStorage.getItem('dsh.sessionPanel.pinned') === 'false') {
     window.localStorage.setItem('dsh.sessionPanel.pinned', 'true')
   }
-  if (window.localStorage.getItem('study.sessionPanel.hidden') === '1') {
-    document.documentElement.classList.add('st-session-panel-hidden')
-  }
+  document.documentElement.classList.toggle('st-session-panel-hidden',
+    window.localStorage.getItem('study.sessionPanel.hidden') === '1')
 } catch { /* localStorage 不可用（隐私模式）时保持宿主默认 */ }
 
 // ---- shared data ---------------------------------------------------------------------
@@ -117,63 +116,17 @@ export function Mountain({ size = 40 }: { size?: number }) {
 export { NAV, navActive, navTarget } from './nav.ts'
 import { NAV, navActive, navTarget } from './nav.ts'
 
-const PLUGIN_LABEL: Record<string, { label: string; icon: string; tint: string }> = {
-  'dsh-study-material-design': { label: '研学设计插件', icon: '研', tint: 'linear-gradient(180deg, #f2f7fe, #dfeaf9)' },
-  'dsh-study-agui-bridge': { label: '小程序连接插件', icon: '连', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
-  'dsh-image-gen': { label: '图像生成插件', icon: '图', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
-  'dsh-study-execution-canvas': { label: '执行画布插件', icon: '画', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
-  'dsh-study-manual': { label: '使用手册插件', icon: '册', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
-  '@deepseek-ai/dsh-web-app': { label: 'Harness Web 应用', icon: 'W', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
-  '@deepseek-ai/dsh-base': { label: 'Harness 基础能力', icon: 'H', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
-  'dsh-study-agent-guard': { label: '安全守护插件', icon: '护', tint: 'linear-gradient(180deg, #f3fbf5, #e2f3e7)' },
-  'dsh-study-trip-workflow': { label: '研学流程插件', icon: '流', tint: 'linear-gradient(180deg, #fdf7ee, #f8ecd9)' },
-  'yx-platform-config': { label: '平台配置插件', icon: '配', tint: 'linear-gradient(180deg, #fbfcfe, #eef2f8)' },
-  'dsh-study-radar': { label: '商机雷达插件', icon: '雷', tint: 'linear-gradient(180deg, #f2f7fe, #dfeaf9)' },
-}
-const PLUGIN_DESC: Record<string, string> = {
-  'dsh-study-material-design': '研学业务核心：项目、物料清单、模板与素材数据工具，以及研学设计助手的对话预设。',
-  'dsh-study-agui-bridge': '连接微信小程序端，把研学项目与生成结果同步给小程序。',
-  'dsh-image-gen': 'AI 图像生成能力，走 OpenAI 兼容接口，负责海报、条幅等物料的出图。',
-  'dsh-study-execution-canvas': '执行画布：把 Agent 的工作步骤可视化成流程图，可查看每一步的状态。',
-  'dsh-study-manual': '研学手册编写技能：按模板生成可打印的研学手册 PDF/DOCX。',
-  '@deepseek-ai/dsh-web-app': 'Harness Web 应用本体：对话、会话管理、设置等宿主功能。',
-  '@deepseek-ai/dsh-base': 'Harness 基础能力：模型接入、联网搜索、网页抓取、技能加载等。',
-  'dsh-study-agent-guard': '安全护栏：防止 Agent 陷入循环跑飞，拦截异常的重复调用。',
-  'dsh-study-trip-workflow': '研学物料流水线：海报、任务卡、研学手册的批量生成与进度跟踪。',
-  'yx-platform-config': '平台级配置注入：实例的模型目录与运行参数，由平台自动管理。',
-  'dsh-study-radar': '商机雷达：按地区和关键词定时监测招投标公告，筛选、去重后站内推送；监测在平台后台运行。',
-}
-const pg = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
-const FALLBACK_GLYPH = <svg viewBox="0 0 24 24" {...pg}><path d="M9 4h6v5h5v6h-5v5H9v-5H4V9h5z" /></svg>
-const PLUGIN_GLYPH: Record<string, ReactNode> = {
-  'dsh-study-material-design': <Mountain size={16} />,
-  'dsh-study-agui-bridge': <svg viewBox="0 0 24 24" {...pg}><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" /></svg>,
-  'dsh-image-gen': <svg viewBox="0 0 24 24" {...pg}><rect x="4" y="4" width="16" height="16" rx="3" /><circle cx="9" cy="9" r="1.6" /><path d="m5 18 5-5 4 3 3-2 3 4" /></svg>,
-  'dsh-study-execution-canvas': <svg viewBox="0 0 24 24" {...pg}><rect x="3.5" y="4" width="6.5" height="6.5" rx="1.6" /><rect x="14" y="13.5" width="6.5" height="6.5" rx="1.6" /><path d="M10 7.2h4.2a3 3 0 0 1 3 3v3.3" /></svg>,
-  'dsh-study-manual': <svg viewBox="0 0 24 24" {...pg}><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h9M9 8h5" /></svg>,
-  '@deepseek-ai/dsh-web-app': <svg viewBox="0 0 24 24" {...pg}><circle cx="12" cy="12" r="8" /><path d="M4 12h16M12 4a13 13 0 0 1 0 16M12 4a13 13 0 0 0 0 16" /></svg>,
-  '@deepseek-ai/dsh-base': <svg viewBox="0 0 24 24" {...pg}><rect x="4" y="4" width="7" height="7" rx="2" /><rect x="13" y="4" width="7" height="7" rx="2" /><rect x="4" y="13" width="7" height="7" rx="2" /><rect x="13" y="13" width="7" height="7" rx="2" /></svg>,
-  'dsh-study-agent-guard': <svg viewBox="0 0 24 24" {...pg}><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z" /><path d="m9.5 11.8 1.8 1.8 3.4-3.6" /></svg>,
-  'dsh-study-trip-workflow': <svg viewBox="0 0 24 24" {...pg}><circle cx="5.5" cy="6" r="2" /><circle cx="18.5" cy="6" r="2" /><circle cx="12" cy="18" r="2" /><path d="M7.5 6h9M5.9 7.8 10.6 16M18.1 7.8 13.4 16" /></svg>,
-  'yx-platform-config': <svg viewBox="0 0 24 24" {...pg}><circle cx="12" cy="12" r="3" /><path d="M12 4v2.2M12 17.8V20M4 12h2.2M17.8 12H20M6.3 6.3l1.6 1.6M16.1 16.1l1.6 1.6M17.7 6.3l-1.6 1.6M7.9 16.1l-1.6 1.6" /></svg>,
-}
-
 export interface SidebarProps {
   collapsed: boolean
   usePanelInfo: <T>(select: (info: { activePanelId: string | null }) => T) => T
   select: (panelId: string | null) => void
-  openSession: (sessionId: string) => void
-  openPlugins: () => void
   openSettings: () => void
 }
 
-export function StudySidebar({ collapsed, usePanelInfo, select, openSession, openPlugins, openSettings }: SidebarProps) {
+export function StudySidebar({ collapsed, usePanelInfo, select, openSettings }: SidebarProps) {
   const active = usePanelInfo(info => info.activePanelId)
   const [plugins, setPlugins] = useState<{ name: string; version: string }[] | null>(null)
-  const [pluginsOpen, setPluginsOpen] = useState(false)
-  const [expandedPlugin, setExpandedPlugin] = useState<string | null>(null)
-  const [, setRelease] = useState('')
-  useEffect(() => { api<{ plugins: { name: string; version: string }[]; harness: string }>('plugins').then(r => { setPlugins(r.plugins); setRelease(r.harness) }, () => setPlugins([])) }, [])
+  useEffect(() => { api<{ plugins: { name: string; version: string }[]; harness: string }>('plugins').then(r => { setPlugins(r.plugins) }, () => setPlugins([])) }, [])
   if (collapsed) return null
   return <aside className="st-side" data-study-shell="" aria-label="研学实践宝导航">
     <div className="st-brand"><span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span><div className="st-brand-text"><img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" /><small>AI 研学设计与运营平台</small></div></div>
@@ -186,7 +139,7 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSession, ope
   </aside>
 }
 
-// ---- top bar + tabs (conversation.session.header) -------------------------------------
+// ---- top bar (conversation.session.header) -------------------------------------
 
 /** 新建对话：走宿主原生 startSession，不复制会话逻辑。 */
 function NewChatButton({ onCreate }: { onCreate: () => void }) {
@@ -354,31 +307,8 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage }: 
   </>
 }
 
-/**
- * 右侧「会话面板」（环境 / 工作目录）的开关。
- *
- * 宿主把面板开关放在 `conversation.session.header.utilities`、把右侧栏展开按钮
- * 放在 `conversation.session.header.corner`，而本插件整体替换了
- * `conversation.session.header`。插槽的子插槽只能由一个注册者声明（宿主已声明），
- * 替换者无法再声明/渲染它们 —— 所以这两个宿主入口随顶栏替换一起消失。
- *
- * 这里在顶栏自建开关：面板可见时用 CSS 隐藏/显示（宿主状态保持 pinned），
- * 若旧版收起过（localStorage pinned=false，面板根本没挂载），先恢复偏好再重载。
- */
-const SESSION_PANEL_HIDDEN_KEY = 'study.sessionPanel.hidden'
-const SESSION_PANEL_PINNED_KEY = 'dsh.sessionPanel.pinned'
-
-function readSessionPanelHidden(): boolean {
-  try { return window.localStorage.getItem(SESSION_PANEL_HIDDEN_KEY) === '1' } catch { return false }
-}
-function writeSessionPanelHidden(hidden: boolean): void {
-  try { window.localStorage.setItem(SESSION_PANEL_HIDDEN_KEY, hidden ? '1' : '0') } catch { /* 隐私模式 */ }
-  document.documentElement.classList.toggle('st-session-panel-hidden', hidden)
-}
-
 export interface TopBarProps {
   select: (panelId: string | null) => void
-  activePanel: string | null
   back: () => void
   openWorkspace: () => void
   useSessionList: SessionListHook
@@ -391,20 +321,7 @@ export interface TopBarProps {
   syncSession: (sessionId: string) => void
 }
 
-export function StudyTopBar({ select, activePanel, back, openWorkspace, useSessionList, openSession, newSession, sessionId, openProject, syncSession }: TopBarProps) {
-  const [sessionPanelHidden, setSessionPanelHidden] = useState(readSessionPanelHidden)
-  useEffect(() => { writeSessionPanelHidden(sessionPanelHidden) }, [sessionPanelHidden])
-  const toggleSessionPanel = () => {
-    // 宿主偏好为 false 时面板不会挂载：先恢复偏好再重载，让面板回到页面。
-    if (document.querySelector('[data-session-panel]') === null) {
-      if (!sessionId) return
-      try { window.localStorage.setItem(SESSION_PANEL_PINNED_KEY, 'true') } catch { /* 隐私模式 */ }
-      writeSessionPanelHidden(false)
-      window.location.reload()
-      return
-    }
-    setSessionPanelHidden(hidden => !hidden)
-  }
+export function StudyTopBar({ select, back, openWorkspace, useSessionList, openSession, newSession, sessionId, openProject, syncSession }: TopBarProps) {
   const { ws } = useWorkspace()
   // 记住当前会话：模板中心「回到对话」要把提示词写回这里。
   useEffect(() => { rememberStudySession(sessionId) }, [sessionId])
