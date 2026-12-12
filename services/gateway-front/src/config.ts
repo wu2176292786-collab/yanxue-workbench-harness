@@ -6,7 +6,7 @@ import { createCatalogReader, type ModelLists } from "./catalog.ts";
  * text keeps using LiteLLM's native budget/RPM.
  */
 export interface QuotaSettings {
-  /** Successful images per virtual key per Asia/Shanghai natural day. */
+  /** Successful images per virtual key per Shanghai day. Zero meters without a daily cap. */
   dailyLimit: number;
   /** Largest `n` accepted in one generation request. */
   maxPerRequest: number;
@@ -63,6 +63,7 @@ function csv(value: string): string[] {
 }
 
 export function loadFrontConfig(env: Record<string, string | undefined> = process.env): FrontConfig {
+  const creditEvents = creditEventSettings(env);
   const catalogPath = env.YX_PLATFORM_CATALOG_PATH?.trim();
   return {
     port: num(env, "YX_FRONT_PORT", 4010),
@@ -79,8 +80,8 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
     queueMaxWaitMs: num(env, "YX_QUEUE_MAX_WAIT_MS", 30_000),
     queueCapacity: num(env, "YX_QUEUE_CAPACITY", 200),
     maxBodyBytes: num(env, "YX_MAX_BODY_BYTES", 32 * 1024 * 1024),
-    quota: quotaSettings(env),
-    creditEvents: creditEventSettings(env),
+    quota: quotaSettings(env, !!creditEvents),
+    creditEvents,
   };
 }
 
@@ -97,11 +98,12 @@ function creditEventSettings(
   };
 }
 
-function quotaSettings(env: Record<string, string | undefined>): QuotaSettings | null {
+function quotaSettings(env: Record<string, string | undefined>, metered: boolean): QuotaSettings | null {
   const flag = env.YX_IMAGE_QUOTA_ENABLED?.trim().toLowerCase();
-  if (flag === "0" || flag === "false" || flag === "off") return null;
+  const uncapped = flag === "0" || flag === "false" || flag === "off";
+  if (uncapped && !metered) return null;
   return {
-    dailyLimit: num(env, "YX_IMAGE_DAILY_LIMIT", 10),
+    dailyLimit: uncapped ? 0 : num(env, "YX_IMAGE_DAILY_LIMIT", 10),
     maxPerRequest: num(env, "YX_IMAGE_MAX_PER_REQUEST", 10),
     maxSettleBytes: num(env, "YX_IMAGE_SETTLE_MAX_BYTES", 32 * 1024 * 1024),
     redisUrl: env.YX_REDIS_URL?.trim() || "redis://127.0.0.1:6379/0",

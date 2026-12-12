@@ -44,3 +44,9 @@ node --test services/image-quota/test/quota.test.mjs
 # 全链路（mock 上游 + LiteLLM + gateway-front，无需真实 provider）
 deploy/gateway/verify-quota.sh
 ```
+
+## 张数上限与积分
+
+云配置的 YX_IMAGE_QUOTA_ENABLED=0 只取消每日上限。有 YX_CREDITS_IMAGE_STREAM 时，仍按请求幂等键预留和结算，保留单次请求上限，不返回剩余张数。计数和积分同库时，Redis 在同一个 Lua 脚本里完成状态迁移和事件追加。禁用上限且没有积分事件配置时，可完全离线运行网关模拟测试。
+
+设置 YX_TEST_REDIS_URL 指向隔离 Redis，执行 node --test services/gateway-front/test/credits-sink.test.mjs 和 services/image-quota/test/quota.test.mjs。测试的图片响应均来自本地模拟服务。

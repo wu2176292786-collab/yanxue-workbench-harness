@@ -465,20 +465,27 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
   // Keep the client so shutdown closes the socket (tests inject a store and
   // create no client).
   let quotaRedis: RedisClient | null = null;
+  // Keep duplicate detection and settlement even for uncapped deployments.
+  const quotaSettings = config.quota ?? (config.creditEvents ? {
+    dailyLimit: 0, maxPerRequest: 10, maxSettleBytes: 32 * 1024 * 1024,
+    redisUrl: config.creditEvents.redisUrl,
+  } : null);
   let quotaStore = config.quota?.store ?? null;
-  if (config.quota && !quotaStore) {
-    quotaRedis = new RedisClient({ url: config.quota.redisUrl });
-    quotaStore = new RedisQuotaStore(quotaRedis);
+  const sharedStream = !quotaStore && !deps.creditSink && config.creditEvents &&
+    config.creditEvents.redisUrl === quotaSettings?.redisUrl ? config.creditEvents.streamKey : undefined;
+  if (quotaSettings && !quotaStore) {
+    quotaRedis = new RedisClient({ url: quotaSettings.redisUrl });
+    quotaStore = new RedisQuotaStore(quotaRedis, sharedStream);
   }
-  const quota: ImageQuota | null = config.quota && quotaStore
-    ? new ImageQuota({ dailyLimit: config.quota.dailyLimit, store: quotaStore, logger: quotaLogger })
+  const quota: ImageQuota | null = quotaSettings && quotaStore
+    ? new ImageQuota({ dailyLimit: quotaSettings.dailyLimit, store: quotaStore, logger: quotaLogger })
     : null;
-  const quotaSettings = config.quota;
+
 
   // 生图记账事件出口：与配额共用 Redis；测试可注入。
   let creditSink: CreditEventSink | null = deps.creditSink ?? null;
   let creditRedis: RedisClient | null = null;
-  if (!creditSink && config.creditEvents) {
+  if (!sharedStream && !creditSink && config.creditEvents) {
     creditRedis = new RedisClient({ url: config.creditEvents.redisUrl });
     creditSink = new RedisCreditEventSink(creditRedis, config.creditEvents.streamKey);
   }
@@ -706,11 +713,11 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
   ): Promise<SettleOutcome | null> {
     if (!quota || !reservation) return null;
     try {
-      const outcome = await quota.settle({ reservation, actual });
+      const outcome = await quota.settle({ reservation, actual, model });
       // 记账事件只在状态真正从 reserved → committed 时发一次；
       // 重复 settle 不会重复扣费（Spawner 侧还有幂等键兜底）。
       if (outcome.applied && creditSink && outcome.actual > 0) {
-        void creditSink
+        await creditSink
           .recordImage({
             keyHash: reservation.userKeyHash,
             count: outcome.actual,
@@ -841,7 +848,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       // under-counts) and forward as-is.
       if (reservation) {
         const settled = await settleReservation(reservation, reservation.reserved, model);
-        if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+        if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
       }
       res.writeHead(upstream.status, headersOut);
       if (upstream.body) {
@@ -888,7 +895,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     if (overflow) {
       if (reservation) {
         const settled = await settleReservation(reservation, reservation.reserved, model);
-        if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+        if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
       }
       res.writeHead(upstream.status, headersOut);
       try {
@@ -948,7 +955,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     }
 
     const settled = await settleReservation(reservation, actual, model);
-    if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+    if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
     res.writeHead(upstream.status, headersOut);
     res.end(outbound);
   }

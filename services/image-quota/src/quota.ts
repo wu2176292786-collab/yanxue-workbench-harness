@@ -96,6 +96,7 @@ export interface QuotaStore {
     day: string;
     idempotencyKey: string;
     actual: number;
+    model?: string | null;
     limit: number;
   }): Promise<SettleOutcome>;
   release(input: {
@@ -128,7 +129,7 @@ if state then
           tonumber(redis.call('HGET', KEYS[2], 'actual') or '0'),
           state}
 end
-if used + count > limit then
+if limit > 0 and used + count > limit then
   return {0, used, limit, 0, 0, ''}
 end
 redis.call('INCRBY', KEYS[1], count)
@@ -146,6 +147,16 @@ if state ~= 'reserved' then
 end
 local reserved = tonumber(redis.call('HGET', KEYS[2], 'reserved') or '0')
 local actual = tonumber(ARGV[1])
+-- State and billing event share one Redis script. A replay returns above.
+-- Append before marking committed so a failed XADD cannot silently close the reservation.
+if actual > 0 and KEYS[4] then
+  local fields = {'hash', ARGV[2], 'count', actual, 'day', ARGV[3], 'idem', ARGV[4]}
+  if ARGV[5] ~= '' then
+    table.insert(fields, 'model')
+    table.insert(fields, ARGV[5])
+  end
+  redis.call('XADD', KEYS[4], 'MAXLEN', '~', '50000', '*', unpack(fields))
+end
 local newUsed = used - reserved + actual
 if newUsed < 0 then newUsed = 0 end
 redis.call('SET', KEYS[1], newUsed)
@@ -219,7 +230,9 @@ function textAt(reply: RedisReply, index: number): string {
 export class RedisQuotaStore implements QuotaStore {
   readonly #redis: RedisClient;
 
-  constructor(redis: RedisClient) {
+  readonly #stream?: string;
+  constructor(redis: RedisClient, stream?: string) {
+    this.#stream = stream;
     this.#redis = redis;
   }
 
@@ -283,12 +296,17 @@ export class RedisQuotaStore implements QuotaStore {
     day: string;
     idempotencyKey: string;
     actual: number;
+    model?: string | null;
     limit: number;
   }): Promise<SettleOutcome> {
     const keys = quotaKeys(input.prefix, input.day, input.userKeyHash, input.idempotencyKey);
     const totalKey = `${input.prefix}:total:${input.userKeyHash}`;
     const reply = await this.#redis.command([
-      "EVAL", SETTLE_SCRIPT, "3", keys.counter, keys.idem, totalKey, input.actual,
+      "EVAL", SETTLE_SCRIPT, this.#stream ? "4" : "3", keys.counter, keys.idem, totalKey,
+      ...(this.#stream ? [this.#stream] : []),
+      input.actual, input.userKeyHash, input.day,
+      createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 32),
+      input.model ?? "",
     ]);
     const used = intAt(reply, 1);
     return {
@@ -367,8 +385,8 @@ export class ImageQuota {
   readonly #logger: ReturnType<typeof createSafeLogger>;
 
   constructor(options: ImageQuotaOptions) {
-    if (!Number.isInteger(options.dailyLimit) || options.dailyLimit < 1) {
-      throw new Error("image daily limit must be a positive integer");
+    if (!Number.isInteger(options.dailyLimit) || options.dailyLimit < 0) {
+      throw new Error("image daily limit must be a non-negative integer");
     }
     this.#limit = options.dailyLimit;
     this.#store = options.store;
@@ -423,6 +441,7 @@ export class ImageQuota {
   async settle(input: {
     reservation: QuotaReservation;
     actual: number;
+    model?: string | null;
   }): Promise<SettleOutcome> {
     const outcome = await this.#store.settle({
       prefix: this.#prefix,
@@ -430,6 +449,7 @@ export class ImageQuota {
       day: input.reservation.day,
       idempotencyKey: input.reservation.idempotencyKey,
       actual: input.actual,
+      model: input.model,
       limit: this.#limit,
     });
     this.#logger.event({
