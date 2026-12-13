@@ -98,6 +98,15 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     assert.equal((await app.inject({method:'POST',url:endpoint+'/reconcile',payload:{expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover'}})).statusCode,200);
     assert.equal(dispatch,1);
     assert.equal(lookups,1);
+    const {acceptedStudentA5Assets}=await import('../src/planning/student-a5/approved-art.ts');
+    const png=Buffer.alloc(60,1), digest=createHash('sha256').update(png).digest('hex');
+    const reviewed={slot:'cover',state:'accepted',digest};
+    const reader={status:()=>[reviewed],image:()=>png};
+    assert.deepEqual(Object.keys(await acceptedStudentA5Assets(doc,reader,false)),['cover']);
+    await assert.rejects(acceptedStudentA5Assets(doc,{...reader,image:()=>Buffer.alloc(60,2)},false),{code:'student_a5_art_invalid'});
+    const waiting={...reader,status:()=>[{slot:'cover',state:'pending'}]};
+    assert.deepEqual(Object.keys(await acceptedStudentA5Assets(doc,waiting,true)),[]);
+    await assert.rejects(acceptedStudentA5Assets(doc,waiting,false),{code:'student_a5_art_unreviewed'});
   } finally { await app.close(); }
 });
 
