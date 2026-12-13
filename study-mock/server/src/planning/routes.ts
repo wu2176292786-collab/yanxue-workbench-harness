@@ -1,3 +1,4 @@
+import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
 import { registerHandbookFiles } from './handbook-files.ts';
 import { registerStudentA5AuthoringRoutes } from './student-a5/authoring-routes.ts';
 import { studentA5RenderRuntime } from './student-a5/render-runtime.ts';
@@ -60,6 +61,13 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return { project, doc };
   };
 
+  const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
+  const bookView = (doc: PlanningDoc, project: ProjectRecord, audience: Audience, render = false) => {
+    const legacy = handbookView(doc, audience, render);
+    const a5 = !render && audience === 'student' && studentA5Summary(doc, project, a5DraftTenant);
+    return a5 ? { ...legacy, studentA5Summary: a5 } : legacy;
+  };
+
   // ── 企业供应商库联动 ────────────────────────────────────────
   const hubStatuses = async (req: FastifyRequest, doc: PlanningDoc): Promise<HubItemStatus[]> => {
     if (!ctx.hub) return [];
@@ -81,6 +89,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
       return undefined;
     }
   };
+  const planningView = async (req: FastifyRequest, project: ProjectRecord, doc: PlanningDoc) => ({
+    ...snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc), studentA5Summary(doc, project, a5DraftTenant)),
+    suggestions: suggestionViews(doc),
+  });
   const hub = (): PlanningHubBridge => {
     if (!ctx.hub) throw new HttpError(503, 'context_store_unavailable', '企业资料库没有配置');
     return ctx.hub;
@@ -114,7 +126,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const body = bodyOf(req);
     const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
     if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
-    const view = async (doc: PlanningDoc) => audience ? handbookView(doc, audience) : { ...snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc)), suggestions: suggestionViews(doc) };
+    const view = async (doc: PlanningDoc) => audience ? bookView(doc, project, audience) : planningView(req, project, doc);
     if (key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
@@ -126,8 +138,9 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
     if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
+    carryStudentA5Review(current, result.doc);
     if (!(await store().save(result.doc, expected))) throw conflict();
-    if (audience) return { ...handbookView(result.doc, audience), changed: true };
+    if (audience) return { ...bookView(result.doc, project, audience), changed: true };
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
     let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
     if (!result.skipSync && ctx.patchProject) {
@@ -142,7 +155,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
         }
       }
     }
-    return { ...snapshotOf(result.doc, project.name, now(), await hubStatusMap(req, result.doc)), suggestions: suggestionViews(result.doc), changed: true, projectSync, ...result.extra };
+    return { ...await planningView(req, project, result.doc), changed: true, projectSync, ...result.extra };
   };
 
   const userOnly = (actor: Actor, what: string) => {
@@ -151,7 +164,6 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
   registerHandbookFiles(app, ctx, load);
-  const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
   const renderRuntime = studentA5RenderRuntime();
   const a5PaidRequired = process.env.YX_STUDENT_A5_PAID_PILOT_ON === '1';
   const a5Paid = a5PaidRequired && renderRuntime
@@ -180,8 +192,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   const handbooks = '/api/projects/:id/planning/handbooks/:audience';
   const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);
   for (const suffix of ['', '/render']) app.get(handbooks + suffix, async req => {
-    const { doc } = await load(req);
-    return handbookView(doc, audienceFor(req), !!suffix);
+    const { doc, project } = await load(req);
+    return bookView(doc, project, audienceFor(req), !!suffix);
   });
   app.patch(handbooks, async req => {
     const audience = audienceFor(req);
@@ -199,7 +211,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.get('/api/projects/:id/planning', async (req) => {
     const { project, doc } = await load(req);
-    return { ...snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc)), suggestions: suggestionViews(doc) };
+    return planningView(req, project, doc);
   });
 
   /**

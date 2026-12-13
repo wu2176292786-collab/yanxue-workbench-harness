@@ -3,9 +3,20 @@ type State = 'idle' | 'pending' | 'review' | 'accepted' | 'omitted'
 export const a5ArtLabels:Record<State,string> = {
   idle:'未生成',pending:'等待出图，可查询进度',review:'待核对',accepted:'已采用',omitted:'保留无图',
 }
+const rejected = {
+  envelope:'未收到完整图片', format:'图片格式不合要求', dimensions:'图片尺寸不合要求', staging:'插画未成功保存',
+}
+export function slotLabel(slot:Slot) {
+  if (slot.state==='pending') {
+    const message=slot.rejectedReason ? rejected[slot.rejectedReason]+'，本次未扣工作台积分。' : '结果尚未确认，可查询原任务。'
+    return message+(slot.skipArt?'已保留无图，可继续出件。':'可先保留无图，不会重新提交。')
+  }
+  if (slot.state==='review'&&slot.skipArt) return '已收到插画，目前保留无图。可查看后采用，无需重新生成。'
+  return a5ArtLabels[slot.state]
+}
 export interface Slot {
   slot:string; page:number; state:State; attempt:number;
-  digest?:string; canGenerate:boolean
+  digest?:string; canGenerate:boolean; skipArt?:true; rejectedReason?:keyof typeof rejected
 }
 export interface View {available:boolean; status:Slot[]}
 export function a5PriceMinor(value:unknown) {
@@ -27,9 +38,14 @@ export function decodeA5Art(value:unknown, planningRevision:number, draftRevisio
       !Number.isInteger(s.page)||s.page<1||s.page>14||
       !Object.hasOwn(a5ArtLabels,s.state)||!Number.isInteger(s.attempt)||s.attempt<0||s.attempt>3||
       typeof s.canGenerate!=='boolean'||
+      (s.state==='pending'&&(s.attempt===0||s.canGenerate))||
+      (s.state==='accepted'&&s.canGenerate)||
+      (s.skipArt!==undefined&&(s.skipArt!==true||!['pending','review'].includes(s.state)))||
+      (s.rejectedReason!==undefined&&(s.state!=='pending'||typeof s.rejectedReason!=='string'||!Object.hasOwn(rejected,s.rejectedReason)))||
       ((s.state==='review'||s.state==='accepted')&&(typeof s.digest!=='string'||!tagged.test(s.digest)))||
       result.some(a=>a.slot===s.slot))return null
     result.push({slot:s.slot,page:s.page,state:s.state,attempt:s.attempt,canGenerate:s.canGenerate,
+      ...(s.skipArt?{skipArt:true}:{}),...(s.rejectedReason?{rejectedReason:s.rejectedReason}:{}),
       ...(typeof s.digest==='string'&&tagged.test(s.digest)?{digest:s.digest}:{})})
   }
   return {available:r.available,status:result}

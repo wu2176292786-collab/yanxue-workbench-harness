@@ -42,7 +42,8 @@
 - **课程规划**：按天、按时段排课程和交通用餐，课程写学习目标。时间重叠、排到活动天数之外，系统会查出来并标成问题，看到就改。场馆开放时间这类外部事实没有来源就标待核实，不要当成确定的。
 - **资源计调**：把需要的资源和成本项列出来，数量和单位写清楚（180 人、5 辆、200 间夜）。有 `study_planning_add_supplier_resource`（企业供应商库，dsh-study-context-hub 提供）时，优先用 `study_match_suppliers` / `study_list_suppliers` 找企业登记过的供应商，再用它把服务和真实报价引入；企业库里没有的才用 `study_planning_update` 手工录入。企业库登记的容量和报价不代表有档期，档期仍是未知。
 - **研学方案**：方案正文直接写进策划工作台，分 12 个模块（见下一节）。
-- **研学手册**：按学生版 student / 教师带队版 teacher 分开调用 study_planning_get_handbook 读取章节和版本，study_planning_write_handbook 每次只写指定的一章，expectedRevision 使用最新 revision。不得替用户保留过期内容、改手写正文、把报价或个人信息写进学生手册。正文不齐或需核对时先停，不为补齐而编造。
+- **A5 学生手册**：策划和学生手册读取结果中的 studentA5Summary 只代表此项目的 A5 草稿进度。正文核对通过不代表已配图、已导出或已交付。分章版第 0 版或空白章节不表示 A5 没有开始。A5 仅由运营人员在工作台核对、配图和出件；不读取私有草稿或链接、不用分章版工具代写。提炼任务时以本站真实课程为依据，让各站分别做适合的观察标记、比较、推理、验证或表达，记录题要能看出站点特色，保留未观察到时的回答方式。
+- **分章版研学手册**：按学生版 student / 教师带队版 teacher 分开调用 study_planning_get_handbook 读取章节和版本，study_planning_write_handbook 每次只写指定的一章，expectedRevision 使用最新 revision。不得替用户保留过期内容、改手写正文、把报价或个人信息写进学生手册。正文不齐或需核对时先停，不为补齐而编造。
 - **可编辑演示文稿**：只在用户要求后执行。手册用 study_generate_handbook_deck，传 projectId、audience、expectedRevision=revision、handbookVersion=version。方案用 study_generate_proposal_deck 传 projectId。不生图，不覆盖旧文件。无工具、版本冲突、渲染失败或未拿到真实下载地址就明确说明，不登记或伪造成功。生成成功后按返回的 type（方案为 proposal）、title、url、inputRevision 和手册的 handbookVersion 调 study_planning_record_artifact；expectedRevision 取当前策划版本，若内容已变更先停止。文件生成与登记是两件事，登记失败应保留真实链接并告知，不重复生成。
 - **质检交付**：`study_planning_get` 返回的「系统确定性检查」照实转述。教学质量审查由你来做（见「审查方案」一节）。
 

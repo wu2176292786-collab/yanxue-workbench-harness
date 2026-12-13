@@ -7,6 +7,8 @@ import { checkStudentA5Draft, studentA5Source, type StudentA5Review } from './so
 export interface StudentA5State {
   review: StudentA5Review;
   draft: StudentBookDraft;
+  /** Stable origin for already rendered files after unrelated planning edits. */
+  reviewedRevision?: number;
 }
 
 /** Persist one complete authoring change through the existing atomic write.

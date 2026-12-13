@@ -62,3 +62,32 @@ test('手册界面使用同源项目接口，只有用户提交保留原文，�
   await assert.rejects(planningApi.saveHandbook('p_abc','teacher',{ expectedRevision: 8, chapters: {}, keep: ['schedule'] }), /版本冲突/)
   assert.equal(mock.mock.callCount(), 2)
 })
+
+test('助手区分 A5 进度和学生分章版 0 版，只展示允许的摘要字段', async()=>{
+  const tools=new Map<string,any>()
+  const summary={draftRevision:1,stationCount:5,stale:false,contentReady:true}
+  apply({tools:{register:(t:any)=>tools.set(t.name,t)},skills:{register:()=>()=>{}},effect:(f:()=>void)=>f(),on(){}} as any,{
+    studyApiBase:'http://backend.test',
+    fetchImpl:async(url,init)=>{
+      assert.equal(new Headers(init?.headers).get('x-yx-actor'),'agent')
+      const path=new URL(String(url)).pathname
+      if(path.endsWith('/planning')) return Response.json({
+        projectName:'模拟湿地',projectId:'p_abc',revision:4,persisted:true,fields:{},requirements:{},itinerary:[],
+        resources:[],budgetItems:[],budget:{budgetMinor:0,costMinor:0,remainingMinor:0},artifacts:[],
+        stages:[{label:'研学手册',status:'in_progress'}],quality:{issues:[]},studentA5Summary:summary,
+      })
+      return Response.json({audience:path.split('/').at(-1),revision:4,version:0,ready:false,keys:['intro'],chapters:{},
+        studentA5Summary:{...summary,pdfUrl:'private-url',review:'private-text'}})
+    },
+  })
+  const get=(name:string,audience?:string)=>tools.get('study_planning_'+name).execute({projectId:'p_abc',...(audience?{audience}:{})},{})
+  const plan=await get('get')
+  assert.match(plan.text,/研学手册=进行中/)
+  assert.match(plan.text,/A5 学生手册草稿第 1 版，5 站，正文核对通过/)
+  const student=await get('get_handbook','student')
+  assert.equal(JSON.parse(student.text).version,0)
+  assert.match(student.text,/与分章版独立/)
+  assert.doesNotMatch(JSON.stringify(student),/private-url|private-text/)
+  const teacher=await get('get_handbook','teacher')
+  assert.doesNotMatch(JSON.stringify(teacher),/studentA5Summary|private-url|private-text/)
+})

@@ -276,6 +276,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       <button type="button" className="sp-link" onClick={() => setNotice(null)}>知道了</button>
     </div>}
     {save === 'offline' && <div className="sp-notice error" role="status"><CloudOff size={15} /><span>连接中断，正在自动重试。恢复前的修改不会保存。</span></div>}
+    {stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
     {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」已过期：{stage.note ?? '上游数据已修改'}。核对后需要重新确认。</span></div>}
 
     <main className="sp-body">
@@ -304,8 +305,8 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
             </>
           : <>
               {index < ORDER.length - 1 && <button type="button" className="sp-btn" onClick={() => setView(ORDER[index + 1]!)} title="先看后面的阶段，不算完成本阶段">先看下一步</button>}
-              <button type="button" className="sp-btn primary" disabled={ctx.busy || stage.status === 'not_started'}
-                title={stage.status === 'not_started' ? '这个阶段还没有内容' : stage.status === 'in_progress' ? (stage.note ?? '还有问题没处理') : undefined}
+              <button type="button" className="sp-btn primary" disabled={ctx.busy || stage.status === 'not_started' || stage.draftOnly}
+                title={stage.draftOnly ? stage.note ?? '请先登记手册成果' : stage.status === 'not_started' ? '这个阶段还没有内容' : stage.status === 'in_progress' ? (stage.note ?? '还有问题没处理') : undefined}
                 onClick={() => void confirm()}><Check size={14} />{stage.status === 'stale' ? '重新确认' : NEXT_LABEL[view]}</button>
             </>}
       </div>

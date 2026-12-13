@@ -1,3 +1,4 @@
+import type { StudentA5Summary } from './student-a5/state.ts';
 /**
  * 策划文档的写入规则：把一次修改请求应用到文档上，算出影响并推进版本。
  * 这里是纯函数（不碰存储、不碰 HTTP），路由负责权限和版本比较。
@@ -320,12 +321,12 @@ export function recordReview(current: PlanningDoc, body: Record<string, unknown>
   return doc;
 }
 
-export interface StageView { key: StageKey; label: string; status: 'not_started' | 'in_progress' | 'awaiting_confirm' | 'done' | 'stale'; confirmedRevision: number | null; note: string | null }
+export interface StageView { key: StageKey; label: string; status: 'not_started' | 'in_progress' | 'awaiting_confirm' | 'done' | 'stale'; draftOnly?: boolean; confirmedRevision: number | null; note: string | null }
 
 const HANDBOOK_TYPES = ['student_handbook', 'teacher_handbook'];
 
 /** 阶段状态只由数据推导：有没有内容、有没有阻断项、确认是否仍然有效。浏览某个阶段不会改变它。 */
-export function stageViews(doc: PlanningDoc, quality: QualityReport): StageView[] {
+export function stageViews(doc: PlanningDoc, quality: QualityReport, a5?: StudentA5Summary): StageView[] {
   const hasData: Record<StageKey, boolean> = {
     requirements: Object.values(doc.requirements).some((field) => field.value !== null),
     curriculum: doc.itinerary.length > 0,
@@ -349,10 +350,16 @@ export function stageViews(doc: PlanningDoc, quality: QualityReport): StageView[
     if (confirmation && !confirmation.stale) status = 'done';
     else if (confirmation?.stale) { status = 'stale'; note = confirmation.staleReason; }
     else if (staleArtifact(key)) { status = 'stale'; note = staleArtifact(key)!.staleReason; }
+    // Read-only progress, never a replacement for a registered deliverable.
+    else if (key === 'handbook' && !hasData[key] && a5) {
+      status = a5.stale ? 'stale' : 'in_progress';
+      note = a5.stale ? 'A5 旧稿需按当前方案核对' : 'A5 草稿已保存，尚未登记手册成果';
+    }
     else if (!hasData[key]) status = 'not_started';
     else if (blockers > 0) { status = 'in_progress'; note = `还有 ${blockers} 个问题要处理`; }
     else status = 'awaiting_confirm';
-    return { key, label: STAGE_LABEL[key], status, confirmedRevision: confirmation?.revision ?? null, note };
+    return { key, label: STAGE_LABEL[key], status, confirmedRevision: confirmation?.revision ?? null, note,
+      ...(key === 'handbook' && !hasData[key] && a5 ? { draftOnly: true } : {}) };
   });
 }
 
@@ -360,6 +367,7 @@ export function stageViews(doc: PlanningDoc, quality: QualityReport): StageView[
 export const beijingDay = (now: number) => new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
 
 export interface Snapshot {
+  studentA5Summary?: StudentA5Summary;
   handbooks: ReturnType<typeof handbookSummaries>;
   projectId: string;
   projectName: string;
@@ -384,7 +392,7 @@ export interface Snapshot {
   events: PlanningDoc['events'];
 }
 
-export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, hub?: Map<string, HubItemStatus>): Snapshot {
+export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, hub?: Map<string, HubItemStatus>, a5?: StudentA5Summary): Snapshot {
   const quality = runQuality(doc, beijingDay(now), hub);
   return {
     projectId: doc.projectId, projectName, persisted: doc.revision > 0, revision: doc.revision, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy,
@@ -396,7 +404,8 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
     tripDays: tripDays(doc),
     budget: computeBudget(doc),
     quality,
-    stages: stageViews(doc, quality),
+    ...(a5 ? { studentA5Summary: a5 } : {}),
+    stages: stageViews(doc, quality, a5),
     events: doc.events.slice(-20).reverse(),
   };
 }

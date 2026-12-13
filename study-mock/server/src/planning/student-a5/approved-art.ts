@@ -30,7 +30,9 @@ export async function acceptedStudentA5Assets(doc:PlanningDoc,jobs:Pick<A5PaidRo
     const plan=plans.find(p=>p.slot===row.slot);
     if(!plan)throw invalid();
     seen.add(row.slot);
-    if(!proof&&(row.state==='pending'||row.state==='review'))
+    // An unresolved receipt is never success. Only its explicit no-art decision
+    // can release this slot, and it must never put bytes in the document.
+    if(!proof&&(row.state==='pending'||row.state==='review')&&row.skipArt!==true)
       throw new HttpError(409,'student_a5_art_unreviewed','还有插画要核对；请采用或保留无图后再导出正式手册');
     if(row.state!=='accepted')continue;
     if(typeof row.digest!=='string'||!tagged.test(row.digest))throw invalid();

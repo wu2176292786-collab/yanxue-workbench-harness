@@ -3,7 +3,7 @@ import type {StudioCtx} from './Studio.tsx'
 import {StudentA5Illustrations} from './StudentA5Illustrations.tsx'
 import {
   a5Base, askForQuestions, authorForm, checkForm, decodeFiles, decodeSaved, decodeView,
-  expected, fromCourse, makeWrite, proofAllowed, type A5View, type AuthorForm, type Files, type Station,
+  expected, fromCourse, makeWrite, proofAllowed, repeatedRecords, type A5View, type AuthorForm, type Files, type Station,
 } from './student-a5-draft.ts'
 
 const scope:RequestInit={credentials:'same-origin',cache:'no-store',redirect:'error'}
@@ -102,6 +102,7 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
   const approved=current&&!!v.assessment?.ready
   const canProof=current&&proofAllowed(v.assessment)
   const station=f.stations[index]
+  const repeats=repeatedRecords(f.stations)
   const courses=v.courses.map(c=>itinerary.find(row=>row.itemId===c.id&&row.startAt===c.time&&row.kind==='course')).filter(row=>!!row)
   const issueList=!dirty?v.assessment?.issues??[]:[]
   const first=f.schedule[0]
@@ -181,6 +182,7 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
         </details>}
         <div className="sp-row-actions"><button className="sp-btn" onClick={()=>setStep(1)}>下一步：选课程</button></div>
       </>}
+      {step!==0&&repeats.length>0&&<p className="sp-callout warn">第 {repeats.join('、')} 站记录题相同。建议结合各站任务，分别安排标注、比较、推理或验证。</p>}
       {step===1&&<>
         <p>选择真实课程作为站点，最多 5 站。手册顺序不改变项目行程。</p>
         {!courses.length&&<div className="sp-callout warn">请先在课程规划中添加课程。</div>}
@@ -199,7 +201,7 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
             <button className="sp-btn small" onClick={()=>{
               if(window.confirm('移除这站在手册里的题目？项目课程不变。')){edit({stations:f.stations.filter(s=>s.id!==station.id)});select(0)}
             }}>移出手册</button>
-            <button className="sp-btn small" onClick={()=>ctx.askAgent(askForQuestions(projectId,v,station))}>请助手提炼本题</button>
+            <button className="sp-btn small" onClick={()=>ctx.askAgent(askForQuestions(projectId,v,station,index))}>请助手提炼本题</button>
           </div>
           <p className="sp-muted">助手请求会先填入对话，由你发送。核对建议后填写，不放入内部报价、联系人或学生身份信息。</p>
           <div className="sp-fields">

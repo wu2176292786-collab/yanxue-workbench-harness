@@ -55,10 +55,14 @@ export function registerStudentA5RenderRoutes(app:FastifyInstance,ctx:A5RenderCo
       assets[slot]=Buffer.from(bytes);
       digests[slot]=hash(assets[slot]);
     }
-    const data=Buffer.from(JSON.stringify(draft));
+    // An unrelated planning change advances the write lock, not the rendered
+    // input. Match the last operator-reviewed draft for existing download links.
+    const sourceRevision=state.reviewedRevision??doc.revision;
+    if(!Number.isSafeInteger(sourceRevision)||sourceRevision<1||sourceRevision>doc.revision)throw stale();
+    const data=Buffer.from(JSON.stringify({...draft,sourceRevision}));
     if(data.length>512*1024)throw bad();
     const scope:A5Snapshot={tenant:ctx.pilotTenant,instance:runtime!.instance,project:doc.projectId,
-      sourceRevision:doc.revision,draftRevision:draft.draftRevision,draftSHA256:hash(data),stations,assets:digests};
+      sourceRevision,draftRevision:draft.draftRevision,draftSHA256:hash(data),stations,assets:digests};
     return {scope,input:{draft:data,assets,proof}};
   }
   let working=false;
@@ -78,7 +82,9 @@ export function registerStudentA5RenderRoutes(app:FastifyInstance,ctx:A5RenderCo
       const {scope,input}=await snapshot(doc,proof);
       const pair=await runtime.render(input);
       return await saveA5Pair(runtime.directory,scope,pair,proof,async()=>{
-        const latest=await snapshot(await current(req),proof);
+        const currentDoc=await current(req);
+        if(currentDoc.revision!==doc.revision)throw stale();
+        const latest=await snapshot(currentDoc,proof);
         if(JSON.stringify(scope)!==JSON.stringify(latest.scope))throw stale();
       });
     } finally {working=false;}

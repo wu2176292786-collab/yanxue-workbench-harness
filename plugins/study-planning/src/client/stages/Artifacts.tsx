@@ -18,7 +18,7 @@ const captions: Record<string, string> = {
 function HandbookCard({ ctx, audience }: { ctx: StudioCtx; audience: Audience }) {
   const { projectId, revision } = ctx.snap
   const type = audience === 'student' ? 'student_handbook' : 'teacher_handbook'
-  const label = ARTIFACT_LABEL[type]
+  const label = ARTIFACT_LABEL[type] + (audience === 'student' ? ' · 分章版' : '')
   const [book, setBook] = useState<Handbook | null>(null)
   const [error, setError] = useState('')
   const [refresh, reload] = useState(0)

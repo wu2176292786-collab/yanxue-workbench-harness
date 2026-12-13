@@ -152,3 +152,110 @@ test('native draft route is tenant scoped, rejects agent writes and marks upstre
     assert.equal(after.json().draftRevision,1);
   } finally { await app.close(); }
 });
+
+test('five-station pilot: scoped Agent summary is not legacy content; teacher edits retain the A5 draft without relaxing CAS', async t => {
+  const {default: fastify} = await import('fastify');
+  const {registerPlanningRoutes} = await import('../src/planning/routes.ts');
+  const {seedDoc} = await import('../src/planning/model.ts');
+  const {doc,review,selection} = fixture();
+  const project = {projectId:doc.projectId,tenantId:doc.tenantId,name:'五站湿地仿真'};
+  const book = '/api/projects/p_test/planning';
+  let stored = {...seedDoc(project, 1),...doc,revision:3,resources:[],
+    itinerary:doc.itinerary.map((v,i)=>({...v,endAt:doc.itinerary[i+1]?.startAt??'11:30'}))};
+  const oldTenant=process.env.YX_STUDENT_A5_DRAFT_TENANT;
+  process.env.YX_STUDENT_A5_DRAFT_TENANT='t_a';
+  const app=fastify();
+  t.after(async()=>{await app.close();});
+  app.setErrorHandler((e,_req,reply)=>reply.code(e.status??e.statusCode??500).send({code:e.code,message:e.message}));
+  try {
+    registerPlanningRoutes(app,{
+      loadProject:async()=>({project}),assertProjectWrite:async()=>{},now:()=>100,
+      planningStore:{get:async()=>structuredClone(stored),save:async(next,expected)=>{
+        if(stored.revision!==expected)return false;
+        stored=structuredClone(next);return true;
+      }},
+    });
+  } finally {
+    if(oldTenant===undefined)delete process.env.YX_STUDENT_A5_DRAFT_TENANT;
+    else process.env.YX_STUDENT_A5_DRAFT_TENANT=oldTenant;
+  }
+  const agent={'x-yx-actor':'agent'};
+  const get=(suffix='',headers=agent)=>app.inject({url:book+suffix,headers});
+  const draftURL=book+'/student-a5/draft';
+  const put={expectedPlanningRevision:3,expectedDraftRevision:0,
+    review:{meetingPoint:review.meetingPoint,checklist:review.checklist,safety:review.safety,
+      stationIds:review.stationIds,scheduleLabels:{}}, selection};
+  const saved=await app.inject({method:'PUT',url:draftURL,payload:put});
+  assert.equal(saved.statusCode,200,saved.body);
+  assert.equal(saved.json().assessment.ready,true);
+  const expected={draftRevision:1,stationCount:5,stale:false,contentReady:true};
+  const read=await get();
+  assert.equal(read.statusCode,200,read.body);
+  const snap=read.json();
+  assert.equal(snap.revision,4);
+  assert.equal(snap.stages.find(s=>s.key==='handbook').status,'in_progress');
+  assert.equal(snap.stages.find(s=>s.key==='handbook').draftOnly,true);
+  assert.deepEqual(snap.studentA5Summary,expected);
+  const legacy=(await get('/handbooks/student')).json();
+  assert.equal(legacy.version,0);
+  assert.deepEqual(legacy.chapters,{});
+  assert.deepEqual(legacy.studentA5Summary,expected);
+  assert.equal((await get('/handbooks/teacher')).json().studentA5Summary,undefined);
+  assert.equal((await get('/student-a5/draft')).statusCode,404);
+  assert.equal((await app.inject({url:draftURL,headers:agent,method:'PUT',payload:put})).statusCode,404);
+  for(const info of [legacy,snap]){
+    assert.equal(info.studentA5,undefined);
+    for(const hidden of ['带铅笔','哪条记录最能支持你的判断','跟紧队伍','recordPrompts','pdfUrl','illustrationBrief'])
+      assert.ok(!JSON.stringify(info).includes(hidden),hidden);
+  }
+  assert.equal((await app.inject({url:book+'/stages/handbook/confirm',method:'POST',payload:{expectedRevision:4}})).statusCode,409);
+  const teacher=await app.inject({url:book+'/handbooks/teacher',method:'PATCH',headers:agent,
+    payload:{expectedRevision:4,chapters:{staffing:'教师分组核对各站安排'}}});
+  assert.equal(teacher.statusCode,200,teacher.body);
+  assert.equal(teacher.json().revision,5);
+  const current=(await get('/student-a5/draft',{})).json();
+  assert.equal(current.stale,false);
+  assert.deepEqual(current.draft,{...saved.json().draft,sourceRevision:5});
+  assert.deepEqual((await get()).json().studentA5Summary,expected);
+  assert.equal((await app.inject({url:draftURL,method:'PUT',payload:{...put,expectedPlanningRevision:4,expectedDraftRevision:1}})).statusCode,409);
+  assert.equal((await app.inject({url:draftURL,method:'PUT',payload:{...put,expectedPlanningRevision:5,expectedDraftRevision:0}})).statusCode,409);
+  const reopened=await app.inject({url:book+'/stages/curriculum/reopen',method:'POST',payload:{expectedRevision:5}});
+  assert.equal(reopened.statusCode,200,reopened.body);
+  assert.deepEqual(reopened.json().studentA5Summary,{...expected,stale:true,contentReady:false});
+  assert.equal((await get('/student-a5/draft',{})).json().draft,null);
+  assert.equal((await get('/handbooks/student')).json().studentA5Summary.stale,true);
+});
+
+test('unrelated updates never revive prior stale drafts, mask source changes or permit private data',async()=>{
+  const {carryStudentA5Review,studentA5Summary}=await import('../src/planning/student-a5/state.ts');
+  const {doc,review,selection}=fixture();
+  const source=studentA5Source(doc,review);
+  const draft=draftFromSelection({source,expectedSourceRevision:7,expectedRevision:1,selection});
+  doc.studentA5={review,draft};
+  assert.equal(studentA5Summary(doc,doc,'t_b'),undefined);
+  assert.equal(studentA5Summary(doc,{...doc,projectId:'p_other'},'t_a'),undefined);
+  assert.equal(studentA5Summary(doc,{...doc,tenantId:'t_other'},'t_a'),undefined);
+  assert.equal(studentA5Summary(doc,doc,undefined),undefined);
+  for(const change of [
+    d=>d.requirements.destination.value='其他地方',
+    d=>d.requirements.grade.status='pending',
+    d=>d.itinerary[1].objective='学习目标有变',
+    d=>d.confirmations.proposal.stale=true,
+    d=>d.proposal={m10:{content:'安全规则已改'}},
+    d=>d.resources.push({provider:'学习站'}),
+    d=>d.tenantId='t_b',
+    d=>d.revision++,
+  ]) {
+    const copy=structuredClone(doc);copy.revision++;change(copy);
+    carryStudentA5Review(doc,copy);
+    assert.equal(copy.studentA5.review.planningRevision,7);
+    const later=structuredClone(copy);later.revision++;
+    carryStudentA5Review(copy,later);
+    assert.equal(later.studentA5.review.planningRevision,7);
+  }
+  const independent=structuredClone(doc);independent.revision++;independent.review={note:'校内备忘'};
+  carryStudentA5Review(doc,independent);
+  assert.equal(independent.studentA5.review.planningRevision,8);
+  assert.equal(independent.studentA5.draft.draftRevision,1);
+  assert.equal(doc.studentA5.review.planningRevision,7);
+});

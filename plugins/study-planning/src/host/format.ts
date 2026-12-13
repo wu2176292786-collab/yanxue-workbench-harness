@@ -30,6 +30,20 @@ const AVAILABILITY: Record<string, string> = { unknown: '档期未知', pending:
 const KIND: Record<string, string> = { course: '课程', transfer: '交通', meal: '用餐', rest: '休息', other: '其他' }
 const ARTIFACT: Record<string, string> = { proposal: '研学方案', student_handbook: '学生手册', teacher_handbook: '教师带队手册', budget_sheet: '预算表', other: '其他成果' }
 
+/** Agent gets progress only. Rebuild the allowlist even if a future backend
+ * adds fields; an A5 content check does not prove that a file was exported. */
+export function a5Progress(input: any) {
+  if (!input || !Number.isSafeInteger(input.draftRevision) || input.draftRevision < 1 ||
+      !Number.isInteger(input.stationCount) || input.stationCount < 0 || input.stationCount > 5 ||
+      typeof input.stale !== 'boolean' || typeof input.contentReady !== 'boolean') return
+  const { draftRevision, stationCount, stale } = input
+  const contentReady = !stale && input.contentReady === true
+  const status = stale ? '旧稿，需按当前方案核对' : contentReady ? '正文核对通过' : '正文待核对'
+  return { draftRevision, stationCount, stale, contentReady,
+    note: 'A5 学生手册草稿第 ' + draftRevision + ' 版，' + stationCount + ' 站，' + status +
+      '。不代表已出件。与分章版独立，助手只能查看进度，需本人在策划工作台核对、配图和导出。' }
+}
+
 /** 把快照写成模型能直接用的文字：带上每条数据的编号，修改和删除时要用。 */
 export function snapshotText(snap: any, lead = '', options: { includeProposal?: boolean } = {}): string {
   const lines: string[] = []
@@ -77,6 +91,8 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   for (const a of snap.artifacts) lines.push(`- ${ARTIFACT[a.type] ?? a.type}「${a.title}」第 ${a.version} 版，依据策划第 ${a.inputRevision} 版，${a.stale ? `已过期（${a.staleReason}）` : '有效'}，${a.reviewStatus === 'approved' ? '用户已审核' : '未审核'}${a.url ? ` ${a.url}` : ''}`)
 
   lines.push(`【阶段】${snap.stages.map((s: any) => `${s.label}=${STAGE_STATUS[s.status] ?? s.status}`).join('；')}`)
+  const a5 = a5Progress(snap.studentA5Summary)
+  if (a5) lines.push('【学生手册】' + a5.note)
   const blockers = snap.quality.issues.filter((i: any) => i.severity === 'blocker')
   const warnings = snap.quality.issues.filter((i: any) => i.severity === 'warning')
   const review = snap.review

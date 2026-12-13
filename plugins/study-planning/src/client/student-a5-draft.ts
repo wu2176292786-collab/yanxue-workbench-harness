@@ -115,7 +115,22 @@ export function checkForm(v:A5View,f:AuthorForm) {
   }
   return ''
 }
-export function askForQuestions(project:string,v:A5View,s:Station){
+const practice = ['画一处关键细节并标注位置', '用同一标准比较两项观察，写明差异或相同点',
+  '按先后顺序记录一次过程，区分观察和推测', '列一条能支持或反驳猜想的证据', '把两条线索连成解释，写下一个新问题']
+
+export function repeatedRecords(stations:Station[]) {
+  const seen = new Map<string, number>()
+  const repeats = new Set<number>()
+  for (const [i,s] of stations.entries()) {
+    const key = s.recordPrompts.map(q => q.normalize('NFKC').replace(/[\p{P}\s]/gu,'')).filter(Boolean).join('|')
+    if (!key) continue
+    const first = seen.get(key)
+    if (first === undefined) seen.set(key,i)
+    else { repeats.add(first+1); repeats.add(i+1) }
+  }
+  return [...repeats].sort((a,b)=>a-b)
+}
+export function askForQuestions(project:string,v:A5View,s:Station,index=0){
   return '请读取项目 '+project+' 策划第 '+v.planningRevision+' 版的研学方案与课程，专为课程 '+s.id+
-    ' 提炼一张学生现场任务卡。先列可验证的方案依据，再按学生年龄用短句写出：一个学习目标（42 字内）、一个现场能回答的核心问题（42 字内）、两到三个动作（每个 36 字内）、一项可记录的证据（44 字内）、一到三道记录题（每题 42 字内）、安全提示和可选无字插画说明。保留无观察结果的作答方式，不虚构路线或物种，不含内部费用、师生身份信息，不改动项目，不生图。请只在对话中提供建议，供我核对后填写。'
+    ' 提炼一张学生现场任务卡。先列可验证的方案依据，再按学生年龄用短句写出：一个学习目标（42 字内）、一个现场能回答的核心问题（42 字内）、两到三个动作（每个 36 字内）、一项可记录的证据（44 字内）、一到三道记录题（每题 42 字内）、安全提示和可选无字插画说明。记录题要点出本站特有的对象和可核对的细节，不要各站套用同一句。若符合课程，本站可尝试“'+practice[index%practice.length]+'”；不合适则按实际活动换题型。保留无观察结果的作答方式，不虚构路线或物种，不含内部费用、师生身份信息，不改动项目，不生图。请只在对话中提供建议，供我核对后填写。'
 }

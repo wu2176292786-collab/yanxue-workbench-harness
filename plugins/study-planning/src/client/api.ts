@@ -144,7 +144,7 @@ export interface QualityReport {
   gates: { G1: GateResult; G2: { status: 'not_run' | 'reviewed' | 'stale'; note: string; errors: number; warnings: number; suggestions: number }; G3: GateResult }
 }
 
-export interface StageView { key: StageKey; label: string; status: StageStatus; confirmedRevision: number | null; note: string | null }
+export interface StageView { key: StageKey; label: string; status: StageStatus; draftOnly?: boolean; confirmedRevision: number | null; note: string | null }
 export interface PlanningEvent { seq: number; revision: number; type: string; actor: Actor; at: number; summary: string }
 
 export interface Impact {

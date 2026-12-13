@@ -66,3 +66,18 @@ test('站点预览同时保留题目、操作、证据和安全提醒，插画�
   for(const label of ['叶形有什么差别','观察','比较','不采摘','画出叶片','&lt;叶片&gt;'])assert.ok(html.includes(label))
   assert.doesNotMatch(html,/画面的制作要求|内部费用|教师名单/)
 })
+
+test('五站建议使用不同练习，记录题重复时提示运营核对，不改手写正文',async()=>{
+  const {askForQuestions,repeatedRecords}=await import('../src/client/student-a5-draft.ts')
+  const stations=Array.from({length:5},(_,i)=>({...fromCourse(course),recordPrompts:[i===2?' 我看见什么?':'我看见什么？']}))
+  const before=structuredClone(stations)
+  assert.deepEqual(repeatedRecords(stations),[1,2,3,4,5])
+  const hints=stations.map((s,i)=>askForQuestions('p_demo',view,s,i))
+  assert.equal(new Set(hints).size,5)
+  for(const hint of hints) {
+    assert.match(hint,/本站特有的对象/)
+    assert.doesNotMatch(hint,/内部费用表|教师名单|非公开/)
+  }
+  assert.deepEqual(stations,before)
+  assert.deepEqual(repeatedRecords(stations.map((s,i)=>({...s,recordPrompts:['本站第'+i+'个问题']}))),[])
+})

@@ -190,3 +190,28 @@ test('no duplicate in-flight render; download rechecks bytes, manifest and curre
   await writeFile(join(dir,'manifest.json'),'{}');
   assert.equal((await r.get(docxUrl)).statusCode,404);
 });
+
+test('teacher-only edits retain published pairs, but stale exports and changed content fail closed',async t=>{
+  const {carryStudentA5Review}=await import('../src/planning/student-a5/state.ts');
+  const r=await setup(t);
+  const saved=await r.post({...base,proof:false});
+  assert.equal(saved.statusCode,200,saved.body);
+  const file=saved.json().pdfUrl;
+  for (const revision of [8,9]) {
+    const next=structuredClone(r.doc);
+    next.revision=revision;
+    next.handbooks={teacher:{version:revision}};
+    carryStudentA5Review(r.doc,next);
+    r.doc=next;
+    assert.equal((await r.get(file)).statusCode,200);
+    assert.equal((await r.post({...base,proof:false})).statusCode,409);
+    const latest=await r.post({...base,expectedPlanningRevision:revision,proof:false});
+    assert.equal(latest.statusCode,200,latest.body);
+    assert.deepEqual(latest.json(),saved.json());
+  }
+  const next=structuredClone(r.doc);next.revision++;
+  next.itinerary[1].title='修改站点名称';
+  carryStudentA5Review(r.doc,next);
+  r.doc=next;
+  assert.equal((await r.get(file)).statusCode,409);
+});
