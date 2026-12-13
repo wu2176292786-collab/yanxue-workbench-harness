@@ -8,10 +8,10 @@ import { CreditsPill } from './credits/CreditsPill.tsx'
 import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
 import { formatCredits } from './credits/api.ts'
 
-import { restoreSessionPanel } from './session-panel.ts'
+import { hideSessionPanel } from './session-panel.ts'
 
 try {
-  restoreSessionPanel(window.localStorage)
+  hideSessionPanel(window.localStorage)
 } catch { /* localStorage 不可用（隐私模式）时保持宿主默认 */ }
 
 // ---- shared data ---------------------------------------------------------------------

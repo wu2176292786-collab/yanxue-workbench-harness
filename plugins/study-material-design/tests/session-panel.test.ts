@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { restoreSessionPanel } from '../src/client/session-panel.ts'
+import { hideSessionPanel } from '../src/client/session-panel.ts'
 
-for (const [hidden, pinned] of [['1', 'false'], ['1', 'true'], [null, 'false'], [null, null]]) {
-  test(`会话面板迁移 hidden=${hidden} pinned=${pinned}，重复执行不影响其他偏好`, () => {
+for (const [hidden, pinned] of [['1', 'true'], ['1', 'false'], [null, 'true'], [null, null]]) {
+  test(`会话面板隐藏 hidden=${hidden} pinned=${pinned}，重复执行不影响其他偏好`, () => {
     const state = new Map([['projectPanel', 'closed']])
     if (hidden) state.set('study.sessionPanel.hidden', hidden)
     if (pinned) state.set('dsh.sessionPanel.pinned', pinned)
@@ -12,10 +12,10 @@ for (const [hidden, pinned] of [['1', 'false'], ['1', 'true'], [null, 'false'], 
       setItem: (key: string, value: string) => { state.set(key, value) },
       removeItem: (key: string) => { state.delete(key) },
     }
-    restoreSessionPanel(storage)
-    restoreSessionPanel(storage)
+    hideSessionPanel(storage)
+    hideSessionPanel(storage)
     assert.deepEqual(Object.fromEntries(state), {
-      projectPanel: 'closed', ...(pinned ? { 'dsh.sessionPanel.pinned': 'true' } : {}),
+      projectPanel: 'closed', 'dsh.sessionPanel.pinned': 'false',
     })
   })
 }
