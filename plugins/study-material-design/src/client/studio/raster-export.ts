@@ -53,4 +53,3 @@ export async function downloadExactPng(blob: Blob, target: RasterSize, name = 'ç
     setTimeout(() => URL.revokeObjectURL(url), 5_000)
   }
 }
-
