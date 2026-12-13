@@ -26,7 +26,7 @@ function png(){
 test('paid PPT recovers the same metered PNG after a dropped response and restart, even after key rotation', {skip:!redisUrl,timeout:12000},async t=>{
   const root=await mkdtemp(join(tmpdir(),'paid-ppt-test-'));
   const suffix=randomUUID().replaceAll('-','');
-  const pilot='u_'+suffix, original='sk-original-'+suffix, rotated='sk-rotated-'+suffix, other='sk-other-'+suffix;
+  const pilot='u_'+suffix, original='sk-original-'+suffix, rotated='sk-rotated-'+suffix, rotatedAgain='sk-rotated-again-'+suffix, other='sk-other-'+suffix;
   const stream='yx:test:paid-ppt:'+suffix;
   const redis=new RedisClient({url:redisUrl});await redis.ping();
   let release;
@@ -41,7 +41,7 @@ test('paid PPT recovers the same metered PNG after a dropped response and restar
     if(q.pathname==='/key/info'){
       assert.equal(req.headers.authorization,'Bearer test-master');
       const k=q.searchParams.get('key');
-      const who=k===sha(rotated)||(k===sha(original)&&originalActive)?pilot:k===sha(other)?'u_other':null;
+      const who=k===sha(rotated)||k===sha(rotatedAgain)||(k===sha(original)&&originalActive)?pilot:k===sha(other)?'u_other':null;
       if(!who){res.writeHead(404);res.end();return;}
       res.writeHead(200,{'content-type':'application/json'});
       res.end(JSON.stringify({info:{user_id:who,metadata:{yanxue_user_id:who}}}));return;
@@ -64,7 +64,7 @@ test('paid PPT recovers the same metered PNG after a dropped response and restar
     const keys=await redis.command(['KEYS','yx:*']);
     const attempts=[sha(suffix),sha(suffix+'x')];
     const receiptKeys=attempts.map(a=>'yx:ppt-paid:receipt:'+sha(JSON.stringify(['yx-paid-ppt-v1',sha(pilot),a])));
-    const mine=(keys??[]).filter(k=>k===stream||String(k).includes(sha(original))||String(k).includes(sha(rotated))||
+    const mine=(keys??[]).filter(k=>k===stream||String(k).includes(sha(original))||String(k).includes(sha(rotated))||String(k).includes(sha(rotatedAgain))||
       k==='yx:ppt-paid:window:'+sha(pilot)||receiptKeys.includes(k));
     if(mine.length)await redis.command(['DEL',...mine]);
     await redis.close();await rm(root,{recursive:true,force:true});
@@ -109,6 +109,14 @@ test('paid PPT recovers the same metered PNG after a dropped response and restar
   assert.equal((await after.json()).data[0].b64_json,image);
   const duplicate=await send(rotated);
   assert.equal(duplicate.status,202);await duplicate.body?.cancel();
+  assert.equal(dispatched,1);
+  assert.equal(await redis.command(['XLEN',stream]),1);
+  // Simulate a Redis crash having lost confirmation metadata while the disk marker survives.
+  const receiptKey='yx:ppt-paid:receipt:'+sha(JSON.stringify(['yx-paid-ppt-v1',sha(pilot),attempt]));
+  await redis.command(['DEL',receiptKey]);
+  assert.equal((await get(rotatedAgain)).status,202);
+  const diskFenced=await send(rotatedAgain);
+  assert.equal(diskFenced.status,202);await diskFenced.body?.cancel();
   assert.equal(dispatched,1);
   assert.equal(await redis.command(['XLEN',stream]),1);
   bad=true;
