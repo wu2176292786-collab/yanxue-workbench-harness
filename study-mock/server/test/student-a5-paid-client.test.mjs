@@ -100,3 +100,27 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     assert.equal(lookups,1);
   } finally { await app.close(); }
 });
+
+test('runtime requires all pilot inputs and reads the current virtual key after rotation',async()=>{
+  const {studentA5PaidRuntime}=await import('../src/planning/student-a5/paid-runtime.ts');
+  const cfg={YX_STUDENT_A5_DRAFT_TENANT:'t_a',YX_STUDENT_A5_PILOT_INSTANCE_ID:'inst_a',
+    YX_STUDENT_A5_BROWSER_PROOF_KEY:'a'.repeat(64),YX_STUDENT_A5_DISPATCH_SECRET:'b'.repeat(64),
+    YX_STUDENT_A5_IMAGE_GATEWAY_URL:'http://gateway-front:4000/v1',
+    YX_STUDENT_A5_VIRTUAL_KEY_FILE:'/run/secrets/student_a5_virtual_key',YX_STUDENT_A5_ART_ROOT:'/data/student-a5-art'};
+  assert.equal(studentA5PaidRuntime({}),null);
+  assert.equal(studentA5PaidRuntime({...cfg,YX_STUDENT_A5_DISPATCH_SECRET:cfg.YX_STUDENT_A5_BROWSER_PROOF_KEY}),null);
+  const headers=[];
+  let key='sk-fixture-long-identifier';
+  const runtime=studentA5PaidRuntime(cfg,()=>key,async(_url,init)=>{
+    headers.push(init.headers.authorization);
+    return new Response('{"mode":"student-a5-existing-credits-v1","model":"gpt-image-2.6-flare"}',
+      {status:200,headers:{'content-type':'application/json'}});
+  });
+  assert.ok(runtime);
+  assert.equal(await runtime.gateway.available(),true);
+  key='sk-fixture-rotated-identifier';
+  assert.equal(await runtime.gateway.available(),true);
+  assert.deepEqual(headers,['Bearer sk-fixture-long-identifier','Bearer sk-fixture-rotated-identifier']);
+  key=null;
+  assert.equal(await runtime.gateway.available(),false);
+});
