@@ -63,6 +63,17 @@ export function credits(minor:number) {
   const digits=String(minor).padStart(7,'0')
   return (digits.slice(0,-6)+'.'+digits.slice(-6)).replace(/\.?0+$/,'')
 }
+/** This pilot dispatches exactly the sunburst model; never use another price row. */
+export function batchPriceFromCatalog(raw:unknown):number|undefined {
+  const data=raw as {pricing?:{imageModels?:unknown}}
+  const rows=Array.isArray(data?.pricing?.imageModels)?data.pricing.imageModels:[]
+  const matching=rows.filter(row=>row && row.model==='gpt-image-2.6-sunburst')
+  if(matching.length!==1)return
+  const credits=matching[0]?.creditsPerImage
+  if(typeof credits!=='number'||!Number.isFinite(credits)||credits<=0)return
+  const minor=Math.round(credits*1_000_000)
+  if(Number.isSafeInteger(minor)&&minor>0&&Math.abs(credits-minor/1_000_000)<1e-8)return minor
+}
 export function batchEstimate(deck:LiveDeck):number|undefined {
   if (!deck.batch?.queued) return
   let total=0

@@ -1,3 +1,4 @@
+import { batchPriceFromCatalog } from '../src/client/showcase-live.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { credits, liveDeck, localAction, showcaseProgress, type LiveDeck, type LivePage } from '../src/client/showcase-live.ts'
@@ -181,4 +182,14 @@ test('断网后读到相同页面仍冻结生成，确认任务已受理后才�
   assert.equal(retry(structuredClone(blocked)),true)
   assert.equal(retry(batchJob('blocked',{state:'blocked',attempt:2,canRetry:true})),false)
   assert.equal(generationFence(d,1,'source'),null)
+})
+
+test('整套预估读取正式同源积分目录，不取别的模型或伪造价格',()=>{
+  const model='gpt-image-2.6-sunburst'
+  const quote=(creditsPerImage:unknown)=>({model,creditsPerImage})
+  const catalog=(...imageModels:unknown[])=>({pricing:{imageModels}})
+  assert.equal(batchPriceFromCatalog(catalog({model:'other',creditsPerImage:1},quote(10))),10_000_000)
+  for(const bad of [null,{},catalog(),catalog({model:'other',creditsPerImage:5}),catalog(quote(10),quote(5)),catalog(quote('10')),catalog(quote(-1))]){
+    assert.equal(batchPriceFromCatalog(bad),undefined)
+  }
 })

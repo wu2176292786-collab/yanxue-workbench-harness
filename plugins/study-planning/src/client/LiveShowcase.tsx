@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  batchEstimate, credits, generationFence, liveDeck, localAction, pageLabels, progressDelay,
+  batchEstimate, batchPriceFromCatalog, credits, generationFence, liveDeck, localAction, pageLabels, progressDelay,
   showcaseProgress, type LiveDeck, type LocalAction,
 } from './showcase-live.ts'
 import { showcaseConflict } from './proposal-deck.ts'
@@ -16,12 +16,16 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
   const [failures,setFailures]=useState(0)
   const [hasBatch,setHasBatch]=useState(!!initial.batch)
   const [conflict,setConflict]=useState('')
+  const [unitPrice,setUnitPrice]=useState<number|undefined>()
+  const [quoteAttempt,setQuoteAttempt]=useState(0)
+  const [quoteFailed,setQuoteFailed]=useState(false)
   const [seen,setSeen]=useState<string[]>([])
   const pending=useRef<AbortController|null>(null)
   const fence=useRef<ReturnType<typeof generationFence>>(null)
   const progress=showcaseProgress(deck)
   const batch=deck.batch
-  const estimate=batchEstimate(deck)
+  const officialEstimate=unitPrice&&batch ? unitPrice*batch.queued : undefined
+  const estimate=batchEstimate(deck)??(Number.isSafeInteger(officialEstimate)?officialEstimate:undefined)
   const p=deck.pages[page-1]
   const unconfirmed=!!fence.current
   const locked=busy || !!failures || !!conflict || unconfirmed
@@ -31,6 +35,20 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
   const delay=progressDelay(deck,failures,unconfirmed||unavailable)
 
   useEffect(()=>()=>{pending.current?.abort();pending.current=null},[])
+  const batchOn=!!batch && !deck.exported
+  useEffect(()=>{
+    if (!batchOn) return
+    const abort=new AbortController()
+    setQuoteFailed(false)
+    void fetch('/__yx/credits/pricing',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal})
+      .then(async response=>{
+        if(!response.ok)throw Error()
+        const price=batchPriceFromCatalog(await response.json())
+        if(price===undefined)throw Error()
+        if(!abort.signal.aborted)setUnitPrice(price)
+      }).catch(()=>{if(!abort.signal.aborted){setUnitPrice(undefined);setQuoteFailed(true)}})
+    return ()=>abort.abort()
+  },[batchOn,quoteAttempt])
   useEffect(()=>{
     if (busy || conflict || delay===null) return
     // The server owns the queue, even after this tab closes. Never replay a
@@ -41,7 +59,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
 
   async function update(action?:LocalAction) {
     if (pending.current || (locked && action)) return
-    if (unavailable && action==='generate') return
+    if (unavailable && action==='generate' || action==='batch' && estimate===undefined) return
     const command=action && localAction(deck,page,action)
     if (action && !command) return
     if (action) fence.current=generationFence(deck,page,action)
@@ -98,10 +116,11 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
     {!deck.exported&&<p>按成功生成的图片张数扣积分。核对后另存放映版，保留可编辑原稿。</p>}
     {batch&&localAction(deck,page,'batch')&&
       <div className="sp-callout" style={{flexWrap:'wrap'}}>
-        <span>本次逐页生成 {batch.queued} 张{estimate!==undefined?'，预计最多 '+credits(estimate)+' 积分':'，按单张生图标准计费'}。</span>
-        <button type="button" className="sp-btn primary" disabled={locked} onClick={()=>void update('batch')}>
+        <span>本次逐页生成 {batch.queued} 张{estimate!==undefined?'，按当前单价预计 '+credits(estimate)+' 积分':'，暂未取得当前单价'}。</span>
+        <button type="button" className="sp-btn primary" disabled={locked || estimate===undefined} onClick={()=>void update('batch')}>
           {batch.queued===deck.pageCount?'一键美化整套 PPT':'继续美化未生成的 '+batch.queued+' 页'}
         </button>
+        {quoteFailed&&estimate===undefined&&<button type="button" className="sp-btn small" onClick={()=>setQuoteAttempt(n=>n+1)}>重新查询积分单价</button>}
       </div>}
     {batch&&!deck.exported&&<>
       <div role="status">
