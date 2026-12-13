@@ -65,7 +65,7 @@ test('阻断页并排显示两张图及具体日期、人数和安全提示；�
   assert.match(html,/第 2 页原页/)
   assert.match(html,/第 2 页美化候选/)
   assert.match(html,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/)
-  assert.match(html,/日期与时间 · 疑似变动.*原稿：4月16日.*美化后：4月18日.*安全提示 · 未能核实.*雨天改室内标本观察/)
+  assert.match(html,/日期与时间 · 疑似变动.*原稿：4月1<mark[^>]*>6<\/mark>日.*美化后：4月1<mark[^>]*>8<\/mark>日.*安全提示 · 未能核实.*雨天改室内标本观察/)
   assert.match(html,/人数 · 识别一致.*100名学生/)
   assert.match(html,/金额 · 已沿用原稿.*219元/)
   assert.match(html,/只重做第 2 页/)
@@ -143,4 +143,12 @@ test('无法识别整页时不把提醒冒充为原稿内容',()=>{
   assert.doesNotMatch(html,/原稿：请对照原页|原稿：请查看原页/)
   assert.equal(reviewQueue(d).groups.uncertain.length,1)
   assert.equal(localAction(d,1,'export'),null)
+})
+
+test('错字高亮不改原句；多字或漏字只在实际存在的一侧标出',()=>{
+  const extra={...uncertain,status:'changed' as const,observed:'雨天改变室内标本观察'}
+  const missing={...matched,status:'changed' as const,observed:'10名学生'}
+  const html=render(deck(page([extra,missing])))
+  assert.match(html,/原稿：雨天改室内标本观察.*美化后：雨天改<mark[^>]*>变<\/mark>室内标本观察/)
+  assert.match(html,/原稿：10<mark[^>]*>0<\/mark>名学生.*美化后：10名学生/)
 })

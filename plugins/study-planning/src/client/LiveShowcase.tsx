@@ -8,16 +8,30 @@ import { showcaseConflict } from './proposal-deck.ts'
 
 const api='/study-deck/api/showcase'
 
+// Emphasize the differing span only; never fabricate a character on the
+// shorter side of an insertion or deletion. Iterate by Unicode code point.
+function highlight(text:string,other?:string) {
+  if (!other || text===other) return text
+  const a=Array.from(text),b=Array.from(other)
+  const n=Math.min(a.length,b.length)
+  let start=0,end=0
+  while(start<n&&a[start]===b[start]) start++
+  while(end<n-start&&a[a.length-end-1]===b[b.length-end-1]) end++
+  if (start+end===a.length) return text
+  return <>{a.slice(0,start).join('')}<mark style={{fontWeight:700,background:'#ffdf9c',color:'#73240c'}}>
+    {a.slice(start,a.length-end).join('')}</mark>{a.slice(a.length-end).join('')}</>
+}
+
 function CheckRows({checks}:{checks:ReviewCheck[]}) {
   return <>{checks.map((c,i)=>c.kind==='text'&&c.status==='uncertain'&&!c.expected ?
     <strong key={i}>请对照原页核实文字和版式。</strong>:
     <div key={i} style={{overflowWrap:'anywhere',paddingBlock:3}}>
-    <strong>{checkLabels[c.kind]} · {c.status==='changed'?'疑似变动':c.status==='uncertain'?'未能核实':
-      c.status==='protected'?'已沿用原稿':'识别一致'}</strong>
-    <div>原稿：{c.expected||'请查看原页'}</div>
-    {(c.status==='changed'||c.status==='uncertain')&&
-      <div>美化后：{c.observed||'未能读清，请放大核对'}</div>}
-  </div>)}</>
+      <strong>{checkLabels[c.kind]} · {c.status==='changed'?'疑似变动':c.status==='uncertain'?'未能核实':
+        c.status==='protected'?'已沿用原稿':'识别一致'}</strong>
+      <div>原稿：{c.expected ? highlight(c.expected,c.status==='changed'?c.observed:undefined) : '请查看原页'}</div>
+      {(c.status==='changed'||c.status==='uncertain')&&
+        <div>美化后：{c.observed ? highlight(c.observed,c.status==='changed'?c.expected:undefined) : '未能读清，请放大核对'}</div>}
+    </div>)}</>
 }
 
 function ReviewNotes({row}:{row:LivePage}) {
