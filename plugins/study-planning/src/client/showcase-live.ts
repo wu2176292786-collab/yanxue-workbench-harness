@@ -7,10 +7,15 @@ export const pageLabels = {
   uncertain:'结果未确认，请勿重复提交',
   blocked:'未生成，请检查本页', review:'请对照原页核对', accepted:'已确认',
 }
+export const checkLabels = { date:'日期与时间', people:'人数', safety:'安全提示', amount:'金额', text:'正文' }
+export type ReviewCheck = {
+  kind:keyof typeof checkLabels; status:'changed'|'uncertain'|'matched'|'protected'
+  expected:string; observed?:string
+}
 export type LivePage = {
   number:number; state:keyof typeof pageLabels; attempt:number; decisionVersion:number
   maxCostMinor?:number; sourceSha?:string; canRetry?:boolean; canRedo?:boolean
-  candidate?:{sha:string;verdict:{state:'blocked'|'needs-review';findings:string[]}}
+  candidate?:{sha:string;verdict:{state:'blocked'|'needs-review';findings:string[];checks?:ReviewCheck[]}}
   decision?:{picked:'source'|'candidate'}
 }
 export type LiveBatch = {
@@ -18,6 +23,47 @@ export type LiveBatch = {
   total:number; queued:number; active:number; completed:number; uncertain:number; failed:number
 }
 export type LiveDeck = DeckScope & { mode:'live'; pages:LivePage[]; exported:boolean; batch?:LiveBatch }
+
+// Evidence is advisory. A matched or locked field is not an approval of
+// the whole slide. Unknown, old-format and unverified results stay manual.
+const validCheck = (check:ReviewCheck) => !!check &&
+  typeof check.kind==='string' && Object.hasOwn(checkLabels,check.kind) &&
+  ['changed','uncertain','matched','protected'].includes(check.status) &&
+  typeof check.expected==='string' && check.expected.length<=300 &&
+  (check.observed===undefined || (typeof check.observed==='string' && check.observed.length<=300))
+
+export function reviewLevel(page:LivePage) {
+  if (page.state==='blocked') return 'failed'
+  if (page.state!=='review') return null
+  const v=page.candidate?.verdict
+  if (v?.state==='blocked' || v?.checks?.some(c=>c.status==='changed')) return 'changed'
+  if (!v?.checks?.length || v.checks.some(c=>c.status==='uncertain')) return 'uncertain'
+  return 'inspect'
+}
+export const reviewTitles = {changed:'疑似有误',uncertain:'需人工核对',failed:'生成失败',inspect:'待确认'}
+export function reviewQueue(deck:LiveDeck) {
+  const groups:Record<keyof typeof reviewTitles,LivePage[]>={changed:[],uncertain:[],failed:[],inspect:[]}
+  for(const page of deck.pages) {
+    const level=reviewLevel(page)
+    if(level)groups[level].push(page)
+  }
+  return {groups, ordered:[...groups.changed,...groups.uncertain,...groups.failed,...groups.inspect]}
+}
+export function reviewDetails(page:LivePage) {
+  const checks=page.candidate?.verdict.checks??[]
+  return {
+    warnings:[...checks.filter(c=>c.status==='changed'),...checks.filter(c=>c.status==='uncertain')],
+    protected:checks.filter(c=>c.status==='protected'),
+    matched:checks.filter(c=>c.status==='matched'),
+  }
+}
+// Never invalidate an operator's current comparison as other slides arrive.
+// Until the first deliberate navigation, surface the highest-risk ready page.
+export function reviewTarget(deck:LiveDeck,selected?:number) {
+  if (selected && deck.pages[selected-1]?.number===selected) return selected
+  return reviewQueue(deck).ordered[0]?.number ??
+    deck.pages.find(p=>p.state!=='accepted')?.number ?? 1
+}
 
 function validBatch(b:LiveBatch,pages:LivePage[]) {
   if (!b || b.enabled!==true || !['idle','running','waiting','review','done','blocked'].includes(b.state)) return false
@@ -38,6 +84,8 @@ const validPage = (p:LivePage,i:number) => {
   if (p.sourceSha!==undefined && !sha(p.sourceSha)) return false
   if (c!==undefined && (!c || !sha(c.sha) || !['needs-review','blocked'].includes(c.verdict?.state) ||
       !Array.isArray(c.verdict.findings) || !c.verdict.findings.every(f=>typeof f==='string'))) return false
+  if (c?.verdict.checks!==undefined && (!Array.isArray(c.verdict.checks) || c.verdict.checks.length>40 ||
+      !c.verdict.checks.every(validCheck))) return false
   if (p.state==='review' && (!p.sourceSha || !c)) return false
   if (p.state==='accepted') return !!p.sourceSha && (d?.picked==='source' ||
     (d?.picked==='candidate' && c?.verdict.state==='needs-review'))

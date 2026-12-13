@@ -1,12 +1,13 @@
 /** 05 手册：分受众逐章编辑，文件由对话生成后登记。 */
 import { useEffect, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { Download, ExternalLink } from 'lucide-react'
 import { planningApi, errText, PlanningApiError, type Audience, type Handbook, type Artifact } from '../api.ts'
 import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
 import { Chip, EditForm, Empty, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
 import { deckFeedbackNote, type DeckFeedbackRequest } from '../deck-feedback.ts'
-import { DeckStage, isStageDeck } from '../DeckStage.tsx'
+import { DeckStage } from '../DeckStage.tsx'
+import { isStageDeck } from '../deck-entry.ts'
 
 const captions: Record<string, string> = {
   intro: '研学导读', packing: '行前准备', schedule: '活动日程', tasks: '探究任务', safety: '安全提示',
@@ -116,17 +117,18 @@ export function ArtifactsStage({ ctx }: { ctx: StudioCtx }) {
   </section>
 }
 
-export function ArtifactRow({ artifact, ctx, autoOpen = false, returnPage, closePrevious, onFeedback }: {
-  artifact: Artifact; ctx: StudioCtx; autoOpen?: boolean; returnPage?: number; closePrevious?: boolean
+export function ArtifactRow({ artifact, ctx, entry = false, returnPage, closePrevious, onFeedback }: {
+  artifact: Artifact; ctx: StudioCtx; entry?: boolean; returnPage?: number; closePrevious?: boolean
   onFeedback?: (request: DeckFeedbackRequest) => void
 }) {
-  const [stageOpen, setStageOpen] = useState(autoOpen)
-  useEffect(() => { if (autoOpen) setStageOpen(true) }, [autoOpen])
+  const [stageOpen, setStageOpen] = useState(!!returnPage)
   useEffect(() => { if (closePrevious) setStageOpen(false) }, [closePrevious])
   useEffect(() => { if (returnPage) setStageOpen(true) }, [returnPage])
   const receipt = deckFeedbackNote(artifact.note)
   const safeUrl = artifact.url && /^(\/[^/\\]|https?:\/\/)/i.test(artifact.url) ? artifact.url : null
-  return <><div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
+  const preview = isStageDeck(safeUrl) && <button type="button" className="sp-btn small" aria-expanded={stageOpen}
+    onClick={() => setStageOpen(v => !v)}>{stageOpen ? '收起展播' : '打开展播'}</button>
+  const record = <div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
     <div className="sp-artifact-main">
       <b>{artifact.title}</b>
       <div className="sp-artifact-meta">
@@ -140,8 +142,8 @@ export function ArtifactRow({ artifact, ctx, autoOpen = false, returnPage, close
       {artifact.note && <p className="sp-muted">{receipt ? '第 ' + receipt.page + ' 页' + (receipt.kind === 'edit' ? '精修稿' : '撤销稿') : artifact.note}</p>}
     </div>
     <div className="sp-row-actions">
-      {isStageDeck(safeUrl) && <button type="button" className="sp-btn small" aria-expanded={stageOpen} onClick={() => setStageOpen(v => !v)}>打开展播</button>}
-      {safeUrl && <a className="sp-btn small" href={safeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>}
+      {!entry && preview}
+      {!entry && safeUrl && <a className="sp-btn small" href={safeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>}
       {artifact.reviewStatus === 'approved'
         ? <button type="button" className="sp-btn small" disabled={ctx.busy} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'draft' })}>撤回审核</button>
         : <button type="button" className="sp-btn small" disabled={ctx.busy || artifact.stale} title={artifact.stale ? '已过期的成果不能通过审核' : '我已看过这份成果并同意'} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'approved' })}>审核通过</button>}
@@ -149,6 +151,23 @@ export function ArtifactRow({ artifact, ctx, autoOpen = false, returnPage, close
         onClick={() => { if (window.confirm(`删除「${artifact.title}」的记录？文件本身不会被删除。`)) void ctx.post(`artifacts/${encodeURIComponent(artifact.artifactId)}/delete`) }}>删除记录</button>
     </div>
   </div>
-  {stageOpen && isStageDeck(safeUrl) && <DeckStage key={ctx.snap.projectId + ':' + artifact.artifactId} artifact={artifact} ctx={ctx} returnPage={returnPage} onFeedback={onFeedback} close={() => setStageOpen(false)} />}
+  const stage = (entry || stageOpen) && isStageDeck(safeUrl) &&
+    <DeckStage key={JSON.stringify([ctx.snap.projectId, artifact.artifactId, safeUrl])} entry={entry} open={stageOpen}
+      artifact={artifact} ctx={ctx} returnPage={returnPage} onFeedback={onFeedback} close={() => setStageOpen(false)} />
+
+  if (!entry || !safeUrl) return <>{record}{stage}</>
+  return <>
+    <div className="sp-day-head" style={{ flexWrap: 'wrap' }}>
+      <h4 style={{ overflowWrap: 'anywhere' }}>{artifact.title} <small>第 {artifact.version} 版</small></h4>
+      <div className="sp-row-actions">
+        <a className="sp-btn" href={safeUrl} download><Download size={15} />下载可编辑稿</a>
+        {preview}
+      </div>
+    </div>
+    {stage}
+    <details style={{ marginTop: 8 }}>
+      <summary className="sp-muted" style={{ cursor: 'pointer' }}>文件信息与审核</summary>
+      {record}
+    </details>
   </>
 }

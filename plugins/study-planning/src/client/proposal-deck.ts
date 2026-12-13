@@ -9,7 +9,7 @@ export function proposalDeckRequest(project: string, revision: number, edition: 
   return `请从策划工作台读取此项目第 ${revision} 版数据，版本不一致先停止。${intent}` +
     `请使用 study_generate_proposal_deck，参数 ${JSON.stringify({ projectId:project, expectedRevision:revision, edition, layout:'landscape_16_9' })}。` +
     '制作可编辑 PPT，不生图、不覆盖旧文件。成功后用 study_planning_record_artifact 登记方案成果（type=proposal），用实际返回的标题、下载地址和 inputRevision。' +
-    '请告知页数、注意事项和「打开展播」入口。工具不支持指定版本或制作失败时，请如实说明，不要登记。'
+    '请告知页数和注意事项，提醒我到「研学方案」顶部下载可编辑稿；美化由我看过预计积分后自行点击，不替我启动。工具不支持指定版本或制作失败时，请如实说明，不要登记。'
 }
 
 export function showcaseConflict(raw: unknown) {

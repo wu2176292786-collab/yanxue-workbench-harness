@@ -14,7 +14,7 @@ type Result = { mode:'offline'; job: null|{pages:Page[];exported:boolean;running
 const names:Record<Page['state'],string>={queued:'等待排版',preparing:'正在排版',submitted:'正在处理',uncertain:'回执未确认',
   review:'待你确认',retryable:'可重试',accepted:'已确认'}
 
-export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
+export function ShowcasePilot({project,artifact,version,pageCount,entry=false}:DeckScope & {entry?:boolean}) {
   const params=new URLSearchParams({project,artifact,version})
   const query='/study-deck/api/showcase?'+params
   const [live,setLive]=useState<LiveDeck|null>(null)
@@ -42,7 +42,10 @@ export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
         }
         // Unconfigured hosts intentionally return 404. Other failures must not
         // make a previously started task disappear without a way to query it.
-        if(r.status===404)return
+        if(r.status===404){
+          if(entry)setError('当前工作台还未开启整套美化，仍可下载可编辑稿。')
+          return
+        }
         if(!r.ok)throw Error()
         const result=await r.json() as Result
         if(abort.signal.aborted||stamp!==change.current||mutating.current)return
@@ -60,7 +63,7 @@ export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
     void refresh()
     const timer=polling?window.setInterval(()=>void refresh(),1100):null
     return ()=>{abort.abort();if(timer!==null)window.clearInterval(timer)}
-  },[query,polling,pageCount,recheck])
+  },[query,polling,pageCount,recheck,entry])
   const perform=async (action:Record<string,unknown>)=>{
     if(live||mutating.current)return
     mutating.current=true;change.current++;setBusy(true);setError('')
@@ -72,10 +75,10 @@ export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
     }catch(error){setError((error as Error).message)}
     finally{mutating.current=false;setBusy(false)}
   }
-  if(live)return <LiveShowcase initial={live} />
+  if(live)return <LiveShowcase key={JSON.stringify([project,artifact,version,pageCount])} initial={live} entry={entry} />
   if(!data)return error?<div className="sp-callout warn" role="alert">{error}
     <button type="button" className="sp-btn small" onClick={()=>{setError('');setRecheck(n=>n+1)}}>重新查询</button>
-  </div>:null
+  </div>:entry?<p role="status">正在查询美化进度和预计积分…</p>:null
   const job=data.job, item=job?.pages.find(p=>p.number===page)
   const approved=job?.pages.filter(p=>p.state==='accepted').length??0
   const image=(which:'source'|'candidate',sha:string)=>'/study-deck/api/showcase/page?'+params+'&page='+page+'&which='+which+'&sha='+sha

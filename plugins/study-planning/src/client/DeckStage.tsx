@@ -4,15 +4,10 @@ import type { Artifact } from './api.ts'
 import { chooseDeckPage, deckFeedbackNote, type DeckFeedbackKind, type DeckFeedbackRequest } from './deck-feedback.ts'
 import type { StudioCtx } from './Studio.tsx'
 
-interface StageInfo { deckPath: string; pages: number; version: string; title: string; editable: boolean }
+import { stageInfo, type StageInfo } from './deck-entry.ts'
 
-export function isStageDeck(url: string | null): boolean {
-  if (!url?.startsWith('/study-deck/files/')) return false
-  try { return /^[^./\\?#\x00-\x1f][^/\\?#\x00-\x1f]*\.pptx$/i.test(decodeURIComponent(url.slice('/study-deck/files/'.length))) } catch { return false }
-}
-
-export function DeckStage({ artifact, ctx, close, returnPage, onFeedback }: {
-  artifact: Artifact; ctx: StudioCtx; close: () => void; returnPage?: number; onFeedback?: (request: DeckFeedbackRequest) => void
+export function DeckStage({ artifact, ctx, close, entry = false, open = true, returnPage, onFeedback }: {
+  artifact: Artifact; ctx: StudioCtx; close: () => void; entry?: boolean; open?: boolean; returnPage?: number; onFeedback?: (request: DeckFeedbackRequest) => void
 }) {
   const [info, setInfo] = useState<StageInfo | null>(null)
   const [version, setVersion] = useState(0)
@@ -20,8 +15,8 @@ export function DeckStage({ artifact, ctx, close, returnPage, onFeedback }: {
   const [all, setAll] = useState(false)
   const stage = useRef<HTMLElement>(null)
   useEffect(() => {
-    if (returnPage) { setPage(returnPage); setAll(false); stage.current?.scrollIntoView?.({ block: 'nearest' }) }
-  }, [returnPage])
+    if (open && returnPage) { setPage(returnPage); setAll(false); stage.current?.scrollIntoView?.({ block: 'nearest' }) }
+  }, [returnPage, open])
   const [follow, setFollow] = useState(true)
   const [err, setErr] = useState('')
   const [imgFailed, setImgFailed] = useState(false)
@@ -46,16 +41,18 @@ export function DeckStage({ artifact, ctx, close, returnPage, onFeedback }: {
   useEffect(() => {
     const abort = new AbortController()
     setErr(''); setImgFailed(false)
-    fetch(api, { signal: abort.signal, credentials: 'same-origin', cache: 'no-store' })
+    fetch(api, { signal: abort.signal, redirect: 'error', credentials: 'same-origin', cache: 'no-store' })
       .then(async response => {
         const value = await response.json()
-        if (!response.ok) throw new Error(value.message || '打开展播失败。')
+        if (!response.ok) throw new Error(value?.message || '暂时无法读取文稿。')
+        const metadata = stageInfo(value, artifact.url)
+        if (!metadata) throw new Error('文稿已更新或页数未核实，请重新读取。')
         if (!abort.signal.aborted) {
-          setInfo(value); setPage(n => Math.min(n, value.pages))
+          setInfo(metadata); setPage(n => Math.min(n, metadata.pages))
         }
       }).catch(error => { if (!abort.signal.aborted) { setInfo(null); setErr(error.message) } })
     return () => abort.abort()
-  }, [api, version])
+  }, [api, version, artifact.url])
   useEffect(() => { setImgFailed(false) }, [page, all])
   const relativeToViewport = (img: HTMLImageElement) => {
     const r = img.getBoundingClientRect(), scroller = strip.current?.getBoundingClientRect()
@@ -100,11 +97,16 @@ export function DeckStage({ artifact, ctx, close, returnPage, onFeedback }: {
     ctx.askAgent(`请精修项目 ${ctx.snap.projectId} 的演示文稿 ${JSON.stringify(info.deckPath)}，只改我点名的元素。写明了页码时优先用它。${target} 先用 study_inspect_slide 查看，再用 study_edit_slide 核对当前文稿并另存新稿；编辑时传 projectId=${ctx.snap.projectId}、artifactId=${artifact.artifactId}、stageVersion=${info.version} 和刚取得的核对码，不原地改文件。成功后登记新草稿，不替我审核。不生图。${feedback('edit')}\n${context ? '展播信息：' + JSON.stringify(context) + '\n' : ''}${attachment ? '已上传用于替换的 PNG，只有明确要求替换某个已有图片时，传 replacementImage，attachment=' + attachment + '；需从查看结果选出唯一图片编号，不确定就问。\n' : ''}我的要求：${instruction.trim()}`)
   }
   function src(n: number) { return api + '&page=' + n + '&version=' + info!.version }
-  return <section ref={stage} className="sp-card" aria-label="演示文稿展播厅">
+  function refresh() { setInfo(null); setVersion(v => v + 1) }
+  return <>
+  {entry && !open && !info && (err ? <div className="sp-callout warn" role="alert">{err}
+    <button type="button" className="sp-btn small" onClick={refresh}>重新读取</button>
+  </div> : <p role="status">正在核对页数，查询美化所需积分…</p>)}
+  {open && <section ref={stage} className="sp-card" aria-label="演示文稿展播厅">
     <div className="sp-day-head"><h4>展播厅 · {artifact.title}</h4></div>
     <div className="sp-row-actions">
-      <button type="button" className="sp-btn small" onClick={() => { setInfo(null); setVersion(v => v + 1) }}>刷新预览</button>
-      {artifact.url && <a className="sp-btn small" href={artifact.url} download>下载 PPTX</a>}
+      <button type="button" className="sp-btn small" onClick={refresh}>刷新预览</button>
+      {!entry && artifact.url && <a className="sp-btn small" href={artifact.url} download>下载 PPTX</a>}
       <button type="button" className="sp-btn small" onClick={close}>关闭展播</button>
     </div>
     {err ? <p role="alert">{err}</p> : !info ? <p role="status">正在排版预览…</p> : <>
@@ -144,8 +146,11 @@ export function DeckStage({ artifact, ctx, close, returnPage, onFeedback }: {
         {uploadError && <p role="alert">{uploadError}</p>}
         <button type="button" className="sp-btn small" disabled={!instruction.trim() || imgFailed || uploading} onClick={() => void ask()}>填入对话，确认后发送</button>
       </> : <p className="sp-muted">这份文稿仅供查看。更新策划或手册正文后，可另做新版本。</p>}
-      {!artifact.stale && artifact.type==='proposal' &&
-        <ShowcasePilot key={JSON.stringify([ctx.snap.projectId,artifact.artifactId,info.version])} pageCount={info.pages} project={ctx.snap.projectId} artifact={artifact.artifactId} version={info.version} />}
     </>}
-  </section>
+  </section>}
+  {/* Opening or closing the preview must not remount a running batch. */}
+  {info && !err && !artifact.stale && artifact.type === 'proposal' &&
+    <ShowcasePilot key={JSON.stringify([ctx.snap.projectId, artifact.artifactId, info.version, info.pages])}
+      entry={entry} pageCount={info.pages} project={ctx.snap.projectId} artifact={artifact.artifactId} version={info.version} />}
+  </>
 }
