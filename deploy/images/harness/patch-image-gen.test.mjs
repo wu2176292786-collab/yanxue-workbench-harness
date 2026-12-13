@@ -39,7 +39,7 @@ function runPatch() {
 describeBundle('patch-image-gen.mjs', () => {
   test('每一段补丁都打上了，产物仍是合法的 JS', () => {
     const { first, patched } = runPatch()
-    for (const mark of ['dsh-ig:studio:model', 'yx-landing-keep-v1', 'yx-canvas-keepalive-v2', 'yx-canvas-column-pos-v1', 'yx-canvas-camera-guard-v1', 'yx-pill-label-v1', 'yx-material-studio-v3', 'yx-canvas-toolbar-overlap-v1', 'yx-gallery-delete-fast-v1', 'yx-hero-reference-v1']) {
+    for (const mark of ['dsh-ig:studio:model', 'yx-landing-keep-v1', 'yx-canvas-keepalive-v2', 'yx-canvas-column-pos-v1', 'yx-canvas-camera-guard-v1', 'yx-pill-label-v1', 'yx-material-studio-v3', 'yx-canvas-toolbar-overlap-v1', 'yx-gallery-delete-fast-v1', 'yx-hero-reference-v1', 'yx-material-scoped-submit-v1']) {
       assert.ok(patched.includes(mark), `${mark} 没有打上：${first}`)
     }
     assert.doesNotThrow(() => execFileSync(process.execPath, ['--check', script], { encoding: 'utf8' }))
@@ -52,14 +52,58 @@ describeBundle('patch-image-gen.mjs', () => {
     assert.equal(count('selectedBlob: () => selected === null ? null : fetchAttachmentBlob(selected.attachment),'), 1)
     assert.equal(count('canReference: activeProfile !== void 0 && studioModelOptionsForMode(activeProfile, "edit").length > 0,'), 1)
     // 参考图走插件自己的图生图提交：切到 edit 模式并挂上这一张图。
-    assert.equal(count('yxPendingRef.current = { prompt: nextPrompt, edit: true };'), 1)
+    assert.equal(count('yxPendingRef.current = { prompt: nextPrompt, edit: true, ratio: nextRatio,'), 1)
     assert.equal(count('referencesRef.current = [yxRefItem];'), 1)
-    const referenceBranch = patched.slice(patched.indexOf('generate: (nextPrompt, nextRatio, yxOptions) => {'), patched.indexOf('yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio };'))
+    const referenceBranch = patched.slice(patched.indexOf('generate: (nextPrompt, nextRatio, yxOptions) => {'), patched.indexOf('yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio,'))
     assert.match(referenceBranch, /setMode\("edit"\);/)
     assert.match(referenceBranch, /setReferences\(\[yxRefItem\]\);/)
     // 不带参考图时行为和 v3 完全一样。
-    assert.equal(count('yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio };'), 1)
+    assert.equal(count('yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio,'), 1)
     assert.doesNotMatch(referenceBranch, /setMode\("generate"\);/)
+  })
+
+
+  test('真实宿主提交逻辑：物料强制一张，保存历史并标注项目；自定义仍保留张数', async () => {
+    const { patched } = runPatch()
+    const start = patched.indexOf('const submit = async (yxJob) => {')
+    const end = patched.indexOf('\n\t\t\t(0, react.useEffect)(() => {\n\t\t\t\tconst outcome = sessionState.outcome;', start)
+    assert.ok(start > 0 && end > start)
+    const code = patched.slice(start, end)
+    const { default: vm } = await import('node:vm')
+    async function run({ yxJob, nativeComparison, nativeGif, storageFails }) {
+      const requests = []
+      const records = []
+      let settled
+      const ctx = {
+        AbortController, Date, isGenerating: false, activeProfile: { configured: true },
+        prompt: '仿真湿地', useGif: nativeGif, mode: 'generate', references: [],
+        frameCount: 2, frameDuration: 1000, comparisonEnabled: nativeComparison, comparisonTargets: [],
+        canvasSurfaceRef: { current: 'preview' }, session: { start: () => true, settle: (_c, value) => { settled = value } },
+        setError: () => {}, STUDIO_ROUTE: '/local-stub', provider: 'openai-compat', requestModel: 'safe-stub',
+        ratio: '16:9', selectedQuality: '1K', selectedResolution: undefined, selectedGenerationQuality: 'medium',
+        watermarkCapability: { status: 'unsupported' }, count: 4, workspace: undefined,
+        fetch: async (_url, options) => { requests.push(JSON.parse(options.body)); return { ok: true } },
+        readStudioBody: async () => ({ attachment: { attachmentId: 'fixture1' }, prompt: '仿真湿地', provider: 'safe-stub', model: 'stub', createdAt: 1 }),
+        persistGalleryRecord: async (record) => { records.push(record); return !storageFails },
+        imageVersionKey: (id) => id, hasSubscriptionRatioMismatch: () => false, t: (key) => key,
+        messageOf: (error) => error.message, yxJob,
+      }
+      await vm.runInNewContext(code + '\nsubmit(yxJob);', ctx)
+      return { requests, records, settled }
+    }
+    const material = await run({ yxJob: { yxMaterial: true, projectId: 'project-a' }, nativeComparison: true, nativeGif: true })
+    assert.equal(material.requests.length, 1)
+    assert.equal(material.requests[0].count, 1)
+    assert.ok(!Object.hasOwn(material.requests[0], 'output'))
+    assert.equal(material.records.length, 1)
+    assert.equal(material.records[0].projectId, 'project-a')
+    assert.equal(material.settled.view.selected.id, 'fixture1')
+    const unavailable = await run({ yxJob: { yxMaterial: true, projectId: 'project-a' }, storageFails: true })
+    assert.equal(unavailable.settled.notice, 'gallerySaveFailed')
+    assert.equal(unavailable.settled.view.selected.id, 'fixture1')
+    const custom = await run({})
+    assert.equal(custom.requests[0].count, 4)
+    assert.equal(custom.records.length, 0)
   })
 
   test('重复运行是幂等的', () => {

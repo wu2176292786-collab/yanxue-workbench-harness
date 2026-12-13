@@ -70,6 +70,7 @@ const MARK_MATERIALS = 'yx-material-studio-v3'
 const MARK_TOOLBAR = 'yx-canvas-toolbar-overlap-v1'
 const MARK_DELETE = 'yx-gallery-delete-fast-v1'
 const MARK_HERO = 'yx-hero-reference-v1'
+const MARK_MATERIAL_SUBMIT = 'yx-material-scoped-submit-v1'
 
 const source = readFileSync(target, 'utf8')
 let patched = source
@@ -430,8 +431,66 @@ if (patched.includes(MARK_HERO)) {
   applied.push('hero')
 }
 
+
+// ---- 9) Material submits have an explicit one-image contract and durable recent entry ----
+// Capture scoped options with the queued form inputs. Never infer the charge from the
+// last native count or comparison/GIF settings, and never force-change those settings.
+if (patched.includes(MARK_MATERIAL_SUBMIT)) {
+  applied.push('material-submit: already present')
+} else {
+  const swap = (before, after, label) => {
+    uniqueIndex(patched, before, 'material-submit:' + label)
+    patched = patched.replace(before, () => after)
+  }
+  swap('\t\t\t\tsubmit();\n\t\t\t});\n\t\t\tconst yxSlots',
+    '\t\t\t\tvoid submit(pending);\n\t\t\t});\n\t\t\tconst yxSlots', 'queued-submit')
+  swap('if (pending.edit ? mode !== "edit" || references.length === 0 : mode !== "generate" || pending.ratio !== void 0 && ratio !== pending.ratio) return;',
+    'if (pending.ratio !== void 0 && ratio !== pending.ratio) return;\n\t\t\t\tif (pending.edit ? mode !== "edit" || references.length === 0 : mode !== "generate") return;', 'queued-ratio')
+  swap('selected: selected === null ? null : { id: selected.id, prompt: selected.prompt },',
+    'selected: selected === null ? null : { id: selected.id, prompt: selected.prompt, projectId: selected.projectId, width: selected.attachment.width, height: selected.attachment.height },', 'selected')
+  swap('refine: (instruction) => {\n\t\t\t\t\tif (isGenerating || selected === null) return;',
+    'refine: (instruction, yxOptions) => {\n\t\t\t\t\tif (isGenerating || yxPendingRef.current || selected === null || (yxOptions?.count === 1 && selected.projectId !== (yxOptions.projectId ?? null))) return;', 'refine-scope')
+  swap('generate: (nextPrompt, nextRatio, yxOptions) => {\n\t\t\t\t\tif (isGenerating) return;',
+    'generate: (nextPrompt, nextRatio, yxOptions) => {\n\t\t\t\t\tif (isGenerating || yxPendingRef.current) return;', 'generate-lock')
+  const scope = '(yxOptions?.count === 1 ? { yxMaterial: true, projectId: yxOptions.projectId ?? null } : {})'
+  swap('yxPendingRef.current = { prompt: instruction, edit: true };',
+    'yxPendingRef.current = { prompt: instruction, edit: true, ...' + scope + ' };', 'refine-options')
+  swap('yxPendingRef.current = { prompt: nextPrompt, edit: true };',
+    'yxPendingRef.current = { prompt: nextPrompt, edit: true, ratio: nextRatio, ...' + scope + ' };', 'reference-options')
+  swap('yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio };',
+    'yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio, ...' + scope + ' };', 'generate-options')
+  const start = 'const submit = async () => {\n\t\t\t\tif (isGenerating || activeProfile === void 0) return;'
+  const end = '\n\t\t\t(0, react.useEffect)(() => {\n\t\t\t\tconst outcome = sessionState.outcome;'
+  const from = uniqueIndex(patched, start, 'material-submit:host-start')
+  const to = uniqueIndex(patched, end, 'material-submit:host-end')
+  let submit = patched.slice(from, to)
+  const mod = (before, after, label) => {
+    uniqueIndex(submit, before, 'material-submit:' + label)
+    submit = submit.replace(before, () => after)
+  }
+  mod(start, 'const submit = async (yxJob) => {\n\t\t\t\tif (isGenerating || activeProfile === void 0) return;\n' +
+    '\t\t\t\t/* ' + MARK_MATERIAL_SUBMIT + ' */ const yxSingle = yxJob?.yxMaterial === true;\n' +
+    '\t\t\t\tconst sendsGif = !yxSingle && useGif;\n' +
+    '\t\t\t\tconst comparesModels = !yxSingle && comparisonEnabled;\n', 'request-policy')
+  mod('if (useGif && mode === "edit" && references.length > 1)', 'if (sendsGif && mode === "edit" && references.length > 1)', 'gif-reference')
+  mod('const gifOutput = useGif ?', 'const gifOutput = sendsGif ?', 'gif-output')
+  mod('if (useGif && !gifOutput)', 'if (sendsGif && !gifOutput)', 'gif-validation')
+  mod('if (comparisonEnabled && comparisonTargets.length < 2)', 'if (comparesModels && comparisonTargets.length < 2)', 'comparison-validation')
+  mod('if (!comparisonEnabled && !activeProfile.configured)', 'if (!comparesModels && !activeProfile.configured)', 'profile-validation')
+  mod('if (comparisonEnabled) {', 'if (comparesModels) {', 'comparison-request')
+  mod('...count > 1 ? { count } : {},', '...yxSingle ? { count: 1 } : count > 1 ? { count } : {},', 'request-count')
+  mod('attachment: gen.attachment,\n\t\t\t\t\t\tprompt: payload.prompt,',
+    'attachment: gen.attachment,\n\t\t\t\t\t\t...(yxSingle ? { projectId: yxJob.projectId } : {}),\n\t\t\t\t\t\tprompt: payload.prompt,', 'project-tag')
+  mod('const view = galleryEntries.length > 1 ? {',
+    'const yxHistoryFailed = yxSingle && (await Promise.allSettled(galleryEntries.map(persistGalleryRecord))).some((result) => result.status !== "fulfilled" || !result.value);\n\t\t\t\t\tconst view = galleryEntries.length > 1 ? {', 'durable-history')
+  mod('notice: payload.failedCount && payload.failedCount > 0 ? t("partialSuccess", {',
+    'notice: yxHistoryFailed ? t("gallerySaveFailed") : payload.failedCount && payload.failedCount > 0 ? t("partialSuccess", {', 'history-error')
+  patched = patched.slice(0, from) + submit + patched.slice(to)
+  applied.push('material-submit')
+}
+
 // ---- verify -------------------------------------------------------------------------------
-for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar'], [MARK_DELETE, 'delete'], [MARK_HERO, 'hero']]) {
+for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar'], [MARK_DELETE, 'delete'], [MARK_HERO, 'hero'], [MARK_MATERIAL_SUBMIT, 'material-submit']]) {
   if (!patched.includes(mark)) {
     console.error(`[patch-image-gen] ${label} patch did not apply`)
     process.exit(1)
