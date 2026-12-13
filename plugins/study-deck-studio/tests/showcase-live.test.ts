@@ -120,3 +120,200 @@ test('40 pages open without dispatch; 41 and 86 are rejected with actionable cou
   assert.equal(stale.status,409)
   assert.equal((await stale.json() as any).code,'source_changed')
 })
+
+// Local HTTP entry with the actual gateway adapter and a synthetic provider only.
+async function batchHarness(t:import('node:test').TestContext,count:number) {
+  const root=await mkdtemp(join(tmpdir(),'showcase-batch-'))
+  const source=await fixture(Array.from({length:count},(_,i)=>'研学项目第 '+(i+1)+' 页'))
+  const path=join(root,'demo.pptx')
+  await writeFile(path,source)
+  const submissions:string[]=[], lookups:string[]=[], invalid:string[]=[]
+  const success=()=>Response.json({data:[{b64_json:candidate.toString('base64')}]},{headers:{'x-yx-ppt-metered':'1'}})
+  const pending=()=>new Response(null,{status:202})
+  const hooks={
+    pilot:true,capability:true,stale:false,
+    render:async (_page:number)=>original,
+    submit:async (_idem:string)=>success(),
+    lookup:async (_idem:string)=>pending(),
+  }
+  const broker:typeof fetch=async(raw,init)=>{
+    const url=new URL(String(raw)), hdr=new Headers(init?.headers)
+    if(hdr.get('authorization')!=='Bearer '+key||init?.redirect!=='error')invalid.push('authorization')
+    if(url.pathname==='/v1/showcase/paid-status')return Response.json({mode:'ppt-existing-credits-v1',
+      paidResult:hooks.capability && hdr.get('x-yx-ppt-receipt')==='v1'})
+    if(url.pathname==='/v1/showcase/paid-result'&&init?.method==='GET'){
+      const id=url.searchParams.get('key')!
+      lookups.push(id)
+      return hooks.lookup(id)
+    }
+    if(url.pathname!=='/v1/images/edits'||init?.method!=='POST'||hdr.get('x-yx-ppt-receipt')!=='v1'||
+      hdr.get('x-yx-ppt-page')!=='v1'||!(init.body instanceof FormData)||!init.body.has('image'))invalid.push('route')
+    const idem=hdr.get('idempotency-key')!
+    submissions.push(idem)
+    return hooks.submit(idem)
+  }
+  let live:ReturnType<typeof createLiveShowcase>|undefined
+  let server:ReturnType<typeof createServer>|undefined, api=''
+  async function close() {
+    server?.close();server=undefined
+    await live?.close();live=undefined
+  }
+  async function boot(tenant=env.YX_TENANT_ID,instance=env.YX_INSTANCE_ID) {
+    await close()
+    const gateway=createLiveImageGateway({...env,YX_TENANT_ID:tenant,YX_INSTANCE_ID:instance},broker)!
+    live=createLiveShowcase({gateway,tenant,host,deckRoot:root,runtime:'unused',batchEnabled:hooks.pilot,
+      renderForTest:async(_s,p)=>hooks.render(p),
+      artifactForTest:async()=>({entry:{artifactId:'demo',title:'课程',type:'proposal',stale:hooks.stale},deckPath:'demo.pptx',revision:1})})
+    server=createServer((req,res)=>void live!.handler(req,res,new URL(req.url!,'http://localhost')))
+    await new Promise<void>(r=>server!.listen(0,'127.0.0.1',r))
+    api='http://127.0.0.1:'+(server.address() as import('node:net').AddressInfo).port+'/study-deck/api/showcase'
+  }
+  t.after(async()=>{await close();await rm(root,{force:true,recursive:true});assert.deepEqual(invalid,[])})
+  await boot()
+  const q='?project=p_fixture&artifact=demo&version='+sha(source)
+  const get=async()=>{const r=await fetch(api+q);assert.equal(r.status,200);return await r.json() as any}
+  async function until(state:string) {
+    for(let i=0;i<200;i++){
+      const body=await get()
+      if(body.batch?.state===state)return body
+      await new Promise(r=>setTimeout(r,10))
+    }
+    assert.fail('did not reach '+state)
+  }
+  const post=(action:string,args:object={},headers:Record<string,string>={})=>fetch(api+q,{method:'POST',
+    headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json',...headers},
+    body:JSON.stringify({mode:'live',action,...args})})
+  return {get,post,until,boot,close,hooks,submissions,lookups,source,path,success,pending,
+    download:()=>fetch(api+'/download'+q+'&mode=live'),
+    page:(number:number)=>({page:number,expectedAttempt:1,expectedDecisionVersion:0})}
+}
+
+test('whole-deck entry: 24 pages, duplicate starts, two concurrent, no charge on GET, manual review before separate export',async t=>{
+  const b=await batchHarness(t,24)
+  const gate=Promise.withResolvers<void>()
+  let inflight=0,peak=0
+  b.hooks.submit=async()=>{
+    peak=Math.max(++inflight,peak)
+    await gate.promise
+    await new Promise(r=>setTimeout(r,2))
+    inflight--
+    return b.success()
+  }
+  try{
+    assert.equal((await b.get()).batch.state,'idle')
+    assert.equal(b.submissions.length,0)
+    assert.equal((await b.post('batch',{}, {'x-yx-actor':'agent'})).status,403)
+    assert.equal((await b.post('batch',{}, {origin:'https://wrong.example'})).status,403)
+    const [a,d]=await Promise.all([b.post('batch'),b.post('batch')])
+    assert.equal(a.status,202);assert.equal(d.status,202)
+    const running=await a.json() as any
+    assert.deepEqual(running.batch,{enabled:true,state:'running',total:24,queued:22,active:2,completed:0,uncertain:0,failed:0})
+    for(let i=0;i<100 && b.submissions.length<2;i++)await new Promise(r=>setTimeout(r,5))
+    assert.equal(b.submissions.length,2)
+    assert.equal((await b.post('generate',b.page(4))).status,409)
+    assert.equal((await b.post('export',{expectedDecisions:Array(24).fill(0)})).status,409)
+  }finally{gate.resolve()}
+  const result=await b.until('review')
+  assert.equal(peak,2);assert.equal(b.submissions.length,24);assert.equal(new Set(b.submissions).size,24)
+  assert.deepEqual(b.lookups,[])
+  assert.equal(result.batch.completed,24)
+  assert.equal(result.pages.every((p:any)=>p.state==='review'&&!p.canRetry&&p.sourceSha===sha(original)&&p.candidate.sha===sha(candidate)),true)
+  assert.equal((await b.post('retry',b.page(1))).status,409)
+  assert.equal((await b.post('export',{expectedDecisions:Array(24).fill(0)})).status,409)
+  for(let n=1;n<=24;n++){
+    const r=await b.post('choose',{...b.page(n),picked:n===2?'source':'candidate',confirmReviewed:true,sha:sha(n===2?original:candidate)})
+    assert.equal(r.status,200)
+  }
+  assert.equal((await b.post('export',{expectedDecisions:Array(24).fill(1)})).status,200)
+  assert.equal((await b.get()).batch.state,'done')
+  assert.equal((await b.download()).status,200)
+  assert.equal(b.submissions.length,24)
+})
+
+test('restarts: two unknown pages hold capacity, tenant isolation, same receipt after instance rotation, automatic continuation without browser',async t=>{
+  const b=await batchHarness(t,4)
+  b.hooks.submit=async()=>{throw Error('lost response')}
+  await b.get()
+  await b.post('batch')
+  const waiting=await b.until('waiting')
+  assert.equal(waiting.batch.uncertain,2)
+  assert.equal(waiting.batch.queued,2)
+  assert.equal((await b.post('retry',b.page(1))).status,409)
+  await b.post('batch')
+  await b.close()
+  assert.equal(b.submissions.length,2)
+  const saved=[...b.submissions]
+  b.lookups.length=0
+  await b.boot('other-tenant')
+  assert.equal((await b.get()).batch.state,'idle')
+  assert.deepEqual(b.lookups,[])
+  b.hooks.lookup=async()=>b.success()
+  b.hooks.submit=async()=>b.success()
+  await b.boot(env.YX_TENANT_ID,'replacement-instance')
+  for(let i=0;i<200 && b.submissions.length<4;i++)await new Promise(r=>setTimeout(r,5))
+  assert.equal(b.submissions.length,4)
+  assert.deepEqual([...b.lookups].sort(),saved.sort())
+  assert.equal((await b.until('review')).batch.completed,4)
+  assert.equal(new Set(b.submissions).size,4)
+})
+
+test('only proof of non-charge or a local render error allows an explicit retry; no auto-retry',async t=>{
+  const b=await batchHarness(t,2)
+  b.hooks.render=async n=>{if(n===1)throw Error('offline render failed');return original}
+  b.hooks.submit=async idem=>new Response(null,{status:409,headers:{'x-yx-ppt-uncharged':'1','x-yx-ppt-key':idem}})
+  await b.get();await b.post('batch')
+  const failed=await b.until('blocked')
+  assert.equal(failed.batch.failed,2)
+  assert.equal(failed.pages.every((p:any)=>p.canRetry),true)
+  assert.equal(b.submissions.length,1)
+  await b.post('batch')
+  assert.equal((await b.get()).batch.failed,2)
+  b.hooks.render=async()=>original
+  b.hooks.submit=async()=>b.success()
+  assert.equal((await b.post('retry',b.page(1))).status,202)
+  await b.until('blocked')
+  assert.equal((await b.post('retry',b.page(1))).status,409)
+  assert.equal((await b.post('retry',b.page(2))).status,202)
+  assert.equal((await b.until('review')).pages.every((p:any)=>p.attempt===2&&!p.canRetry),true)
+  assert.equal(b.submissions.length,3)
+  assert.equal(new Set(b.submissions).size,3)
+})
+
+test('pilot requires host opt-in and server capability; stale planning pauses unsubmitted work until explicit resume',async t=>{
+  const b=await batchHarness(t,3)
+  b.hooks.capability=false
+  assert.equal((await b.get()).batch,undefined)
+  assert.equal((await b.post('batch')).status,503)
+  b.hooks.capability=true;b.hooks.pilot=false
+  await b.boot()
+  assert.equal((await b.get()).batch,undefined)
+  assert.equal((await b.post('batch')).status,503)
+  b.hooks.pilot=true
+  await b.boot()
+  b.hooks.render=async()=>{b.hooks.stale=true;return original}
+  assert.equal((await b.post('batch')).status,202)
+  await b.close()
+  await b.boot()
+  await new Promise(r=>setTimeout(r,80))
+  b.hooks.stale=false
+  assert.equal((await b.until('blocked')).batch.queued,3)
+  assert.equal(b.submissions.length,0)
+  b.hooks.render=async()=>original
+  await b.post('batch')
+  assert.equal((await b.until('review')).batch.completed,3)
+  assert.equal(b.submissions.length,3)
+})
+
+test('receipt lookup does not turn plain 409, mismatched proof, unmetered body or malformed data into success/retry',async()=>{
+  const attempt='test-lookup'
+  const responses=[
+    new Response(null,{status:409}),
+    new Response(null,{status:409,headers:{'x-yx-ppt-uncharged':'1','x-yx-ppt-key':'0'.repeat(64)}}),
+    Response.json({data:[{b64_json:candidate.toString('base64')}]}),
+    Response.json({data:[{b64_json:'hello'}]},{headers:{'x-yx-ppt-metered':'1'}}),
+  ]
+  let used=0
+  const g=createLiveImageGateway(env,async()=>responses[used++])!
+  for(const _r of responses) assert.equal((await g.lookup({key:attempt})).kind,'pending')
+  assert.equal(used,responses.length)
+})

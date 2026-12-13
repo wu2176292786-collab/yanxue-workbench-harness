@@ -24,19 +24,24 @@ export interface ShowcasePorts {
    */
   submit(request: { scope: Scope; sourceSha: string; jobId: string; page: number; key: string; input: Uint8Array; style: string }): Promise<SubmitResult>
   /** Read only. Unknown status must never cause a second submission. */
-  lookup(key: string): Promise<SubmitResult>
+  lookup(key: string, receiptKey?: string): Promise<SubmitResult>
   render(source: Uint8Array, page: number): Promise<Uint8Array>
   review(candidate: Uint8Array, expected: readonly string[]): Promise<Verdict>
 }
 
 type State = 'queued' | 'preparing' | 'awaiting-approval' | 'submitted' | 'uncertain' | 'review' | 'retryable' | 'accepted'
 type Decision = { picked: 'candidate' | 'source'; sha: string; actor: string; note: string; at: number }
+// Persist a user's request per page, not as a blanket authorization for this project.
+// A receipt replaces the intent in the same transaction that claims dispatch.
+type LiveIntent = { path: string; preset: string }
 type Page = {
+  intent?: LiveIntent; receiptKey?: string
   number: number; expected: string[]; state: State; attempt: number; key?: string; lease?: number; lookupAfter?: number; decisionVersion?: number
   history?: { attempt: number; candidate?: { sha: string; verdict: Verdict }; problem?: string }[]
   sourceImage?: string; candidate?: { sha: string; verdict: Verdict }; decision?: Decision; problem?: string
 }
 type Job = {
+  batch?: boolean; liveWork?: boolean
   id: string; scope: Scope; requestId: string; sourceSha: string; sourceArtifact?: string; style: string; pages: Page[]; madeAt: number
   output?: { sha: string; pageShas: string[]; choices?: Decision['picked'][]; at: number }
 }
@@ -48,7 +53,7 @@ export type ShowcasePreparedPage = Readonly<{
 export interface ShowcaseApprovalWorker {
   /** Must verify a fresh signed human approval pinned to identity, source & attempt,
    * gate price/budget and dedupe before forwarding. No browser/Agent implementation. */
-  dispatchApproved(request: ShowcasePreparedPage & { scope: Scope; input: Uint8Array; style: string }): Promise<SubmitResult>
+  dispatchApproved(request: ShowcasePreparedPage & { receiptKey?:string; scope: Scope; input: Uint8Array; style: string }): Promise<SubmitResult>
 }
 export class ShowcaseError extends Error {
   readonly code: string
@@ -127,7 +132,14 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
     if (!row) return fail('not_found', '没有找到本项目的放映任务。')
     return JSON.parse(String(row.doc)) as Job
   }
-  const write = (job: Job) => { db.prepare('UPDATE jobs SET doc=? WHERE id=?').run(JSON.stringify(job), job.id) }
+  const liveJobs = (owner:string) => db.prepare(
+    "SELECT doc FROM jobs WHERE owner=? AND json_extract(doc,'$.liveWork')=1 ORDER BY rowid"
+  ).all(owner).map(row=>JSON.parse(String(row.doc)) as Job)
+  const write = (job: Job) => {
+    if (job.pages.some(p=>p.intent || (p.receiptKey && ['submitted','uncertain'].includes(p.state)))) job.liveWork=true
+    else delete job.liveWork
+    db.prepare('UPDATE jobs SET doc=? WHERE id=?').run(JSON.stringify(job), job.id)
+  }
   const pageOf = (job: Job, number: number): Page =>
     (Number.isSafeInteger(number) && number >= 1 && job.pages[number - 1]) || fail('bad_page', '没有这页。')
   const put = (scope: Scope, bytes: Uint8Array) => {
@@ -178,7 +190,43 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       } else { p.state = 'uncertain'; p.problem = '等待供应方确认，不重复提交。' }
     })
   }
+  function reset(p: Page) {
+    ;(p.history ??= []).push({ attempt: p.attempt, candidate:p.candidate, problem:p.problem })
+    p.state='queued'; p.attempt++
+    delete p.candidate; delete p.key; delete p.problem; delete p.receiptKey; delete p.lookupAfter
+  }
   const service = {
+    liveJobs,
+    /** Arm only untouched attempts. A refresh/GET, stored preview, failed or unknown page never grants intent. */
+    requestLive(scope:Scope,id:string,intent:LiveIntent,
+                single?:{page:number; attempt:number; decisionVersion:number; retry:boolean}) {
+      return mutate(scope,id,j=>{
+        if(!options.approvalWorker || j.output || !j.sourceArtifact) fail('not_available','文稿已合成或不可用。')
+        const arm=(p:Page)=>{
+          if(!['queued','preparing','awaiting-approval'].includes(p.state)) return
+          if(p.intent && (p.intent.path!==intent.path || p.intent.preset!==intent.preset))
+            fail('stale_decision','文稿或美化设置已变化。')
+          p.intent=intent
+        }
+        if(!single) {
+          j.batch=true
+          j.pages.forEach(arm)
+          return
+        }
+        const p=pageOf(j,single.page)
+        if (p.attempt!==single.attempt || (p.decisionVersion??0)!==single.decisionVersion)
+          fail('stale_decision','当前页已更新，请刷新。')
+        if (j.pages.some(other=>other.intent && other!==p))fail('busy','正在美化其他页面，请稍后再试。')
+        if(single.retry) {
+          if(p.state!=='retryable' || p.attempt>=3)fail('cannot_retry','仅确认未扣积分的失败页可以重试，最多三次。')
+          reset(p)
+        }
+        arm(p)
+      })
+    },
+    pauseLive(scope:Scope,id:string) {
+      return mutate(scope,id,j=>{for(const p of j.pages)delete p.intent})
+    },
     close: () => db.close(),
     status: find,
     byRequest(scope: Scope, requestId: string) {
@@ -228,6 +276,13 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
             }
           })
         } catch {
+          mutate(scope,id,j=>{
+            const p=pageOf(j,number)
+            if(p.intent && p.key===key && p.state==='preparing') {
+              p.state='retryable'; p.problem='原页排版失败，没有请求生图。'
+              delete p.lease; delete p.intent
+            }
+          })
           return fail('source_render_failed','源稿导出未完成，没有请求生图。')
         }
       }
@@ -236,8 +291,8 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       return {jobId:id,page:number,attempt:p.attempt,decisionVersion:p.decisionVersion??0,requestKey:p.key,
         sourceSha:job.sourceSha,imageSha:p.sourceImage,sourceArtifact:job.sourceArtifact} satisfies ShowcasePreparedPage
     },
-    /** Only the management worker invokes this after proven consent, never generic tick. */
-    async dispatchConfirmed(scope: Scope, pin: ShowcasePreparedPage) {
+    /** Only a trusted worker may dispatch; the generic tick cannot do it. */
+    async dispatchConfirmed(scope: Scope, pin: ShowcasePreparedPage, receipt?: LiveIntent & {key:string}) {
       const worker=options.approvalWorker
       if(!worker)return fail('approval_unavailable','这里尚未开启正式放映版。')
       const armed=mutate(scope,pin.jobId,job=>{
@@ -245,10 +300,20 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         if(job.output || page.state!=='awaiting-approval' || page.key!==pin.requestKey || page.attempt!==pin.attempt ||
            (page.decisionVersion??0)!==pin.decisionVersion || page.sourceImage!==pin.imageSha || job.sourceSha!==pin.sourceSha ||
            job.sourceArtifact!==pin.sourceArtifact) fail('stale_decision','已确认的页面或原稿已变化，请刷新。')
+        if(receipt || page.intent) {
+          if(!receipt || !page.intent || page.intent.path!==receipt.path || page.intent.preset!==receipt.preset ||
+              !/^[a-f0-9]{64}$/.test(receipt.key))return fail('stale_decision','美化任务已暂停或变更。')
+          // SQLite's write lock fences concurrent processes, including after an instance restart.
+          const unresolved=liveJobs(scope.owner).flatMap(j=>j.pages)
+            .filter(p=>p.receiptKey && ['submitted','uncertain'].includes(p.state))
+          if(unresolved.length>=2)fail('live_busy','正在等待已提交的页面返回。')
+          page.receiptKey=receipt.key
+          delete page.intent
+        }
         page.state='submitted';page.lookupAfter=time()+90_000
       })
       let result: SubmitResult
-      try { result=await worker.dispatchApproved({...pin,scope,input:blob(scope,pin.imageSha),style:armed.style}) }
+      try { result=await worker.dispatchApproved({...pin,receiptKey:receipt?.key,scope,input:blob(scope,pin.imageSha),style:armed.style}) }
       catch { result={kind:'pending'} }
       return finish(scope,pin.jobId,pin.page,pin.requestKey,result)
     },
@@ -293,18 +358,17 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
     async reconcile(scope: Scope, id: string, number: number) {
       const job = find(scope,id), p = pageOf(job,number)
       if (!p.key || !['submitted','uncertain'].includes(p.state) ||
-          (p.state==='submitted' && (p.lookupAfter??0)>time())) return job
+          (p.state==='submitted' && !p.receiptKey && (p.lookupAfter??0)>time())) return job
       let result: SubmitResult
-      try { result = await ports.lookup(p.key) } catch { result = { kind: 'pending' } }
+      try { result = await ports.lookup(p.key,p.receiptKey) } catch { result = { kind: 'pending' } }
       return finish(scope,id,number,p.key,result)
     },
     retry(scope: Scope, id: string, number: number, expectedAttempt?:number, expectedDecisionVersion?:number) {
       return mutate(scope,id,j=>{
         const p = pageOf(j,number)
         if ((expectedAttempt!==undefined && expectedAttempt!==p.attempt) || (expectedDecisionVersion!==undefined && expectedDecisionVersion!==(p.decisionVersion??0))) fail('stale_decision','这一页刚更新，请刷新对照。')
-        if (j.output || p.attempt >= 3 || !['review','retryable'].includes(p.state)) fail('cannot_retry', '仅已结清的尝试可重做，最多三次。')
-        ;(p.history ??= []).push({ attempt: p.attempt, candidate:p.candidate, problem:p.problem })
-        p.state = 'queued'; p.attempt++; delete p.candidate; delete p.key; delete p.problem
+        if (j.output || p.attempt >= 3 || (options.approvalWorker ? p.state!=='retryable' : !['review','retryable'].includes(p.state))) fail('cannot_retry', '仅已结清的尝试可重做，最多三次。')
+        reset(p)
       })
     },
     decide(scope: Scope, id: string, number: number, review: { picked: 'candidate'|'source'; actor: string; sha: string; note: string; expectedAttempt?:number; expectedDecisionVersion?:number }) {

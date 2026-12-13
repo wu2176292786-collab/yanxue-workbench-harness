@@ -75,6 +75,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     (enabledTenant==='all'||tenant===enabledTenant) && host && /^[a-z0-9.-]{3,253}$/.test(host)
     ? createLiveImageGateway(process.env) : null
   const live=gateway&&tenant&&host ? createLiveShowcase({gateway,tenant,host,deckRoot:realpathSync(deckRoot),
+    batchEnabled:process.env.YX_PPT_BATCH_ENABLED==='1',
     studyApiBase:config.studyApiBase,ocrExecutable:process.env.YX_PPT_SHOWCASE_OCR_EXE,
     runtime:process.env.YX_PPT_HOST_RUNTIME || resolve(here,'..','..','..','runtime')}) : null
   if(live)ctx.effect(()=>()=>{void live.close()})

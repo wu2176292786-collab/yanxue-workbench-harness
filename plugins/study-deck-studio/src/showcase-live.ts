@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { getStageArtifact } from './stage-preview.ts'
 import { createShowcaseBackend, createShowcaseOfficeRenderer, ShowcaseError, type ShowcasePorts } from './showcase-jobs.ts'
 import { createShowcaseStyle } from './showcase-style.ts'
+import { createLiveQueue } from './showcase-live-queue.ts'
 import { createLiveImageGateway } from './showcase-live-gateway.ts'
 import { createLocalShowcaseOcr } from './showcase-ocr.ts'
 import { LIVE_SHOWCASE_PAGE_LIMIT } from './showcase-policy.ts'
@@ -15,7 +16,7 @@ const digest=(input:string|Uint8Array)=>createHash('sha256').update(input).diges
 const isSha=(v:unknown):v is string=>typeof v==='string'&&/^[a-f\d]{64}$/.test(v)
 type Gateway=NonNullable<ReturnType<typeof createLiveImageGateway>>
 type Params={
-  gateway:Gateway; tenant:string; host:string; deckRoot:string; studyApiBase?:string; runtime:string
+  gateway:Pick<Gateway,'available'|'submit'|'model'> & Partial<Gateway>; batchEnabled?:boolean; tenant:string; host:string; deckRoot:string; studyApiBase?:string; runtime:string
   ocrExecutable?:string; renderForTest?:ShowcasePorts['render']; artifactForTest?:typeof getStageArtifact
 }
 
@@ -26,28 +27,68 @@ export function createLiveShowcase(params:Params) {
   const db=createShowcaseBackend(join(params.deckRoot,'.showcase-live','jobs.sqlite'),{
     render:params.renderForTest??createShowcaseOfficeRenderer(params.runtime),
     submit:async()=>{throw Error('live workbench needs explicit generate route')},
-    lookup:async()=>({kind:'pending'}),
+    lookup:async(key,receiptKey)=>receiptKey && params.gateway.lookup ?
+      params.gateway.lookup({key,receiptKey}):{kind:'pending'},
     async review(png,expected) {
       return ocr ? ocr(png,expected) : {state:'needs-review',findings:['请对照原页，逐项核对项目、日期和金额。'] }
     },
   },{limit:LIVE_SHOWCASE_PAGE_LIMIT,approvalWorker:{
-    dispatchApproved:({requestKey,page,input})=>params.gateway.submit({key:requestKey,input,
+    dispatchApproved:({requestKey,page,input,receiptKey})=>params.gateway.submit({key:requestKey,input,receiptKey,
       style:style.prepare({kind:page===1?'cover':'plain',imageSha:digest(input),facts:[]}).prompt}),
   }})
   const active=new Map<string,Promise<unknown>>()
   let closing=false
   type Job=ReturnType<typeof db.status>
-  const view=(q:{project:string;artifact:string;version:string},pages:number,job:Job|null)=>({...q,mode:'live',pageCount:pages,
-    pages:(job?.pages??Array.from({length:pages},(_,i)=>({number:i+1,state:'queued',attempt:1} as Job['pages'][number]))).map(p=>({
-      number:p.number,attempt:p.attempt,decisionVersion:p.decisionVersion??0,sourceSha:p.sourceImage,
-      state:job&&active.has(job.id+':'+p.number)&&!['review','accepted','uncertain','retryable'].includes(p.state)?
+  const artifactFor=params.artifactForTest??getStageArtifact
+  const requestId=(project:string,artifact:string,version:string)=>digest(JSON.stringify([project,artifact,version,'native-live-v1']))
+  async function readSource(deckPath:string) {
+    const file=await open(join(params.deckRoot,deckPath),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
+    try {
+      const st=await file.stat()
+      if(!st.isFile()||st.size>25*1024*1024)throw new ShowcaseError('bad_source_size','这份文稿超过可处理大小。')
+      return await file.readFile()
+    } finally {await file.close()}
+  }
+  async function current(job:Job,path:string) {
+    const {scope,sourceArtifact:artifact,sourceSha:version}=job
+    if(scope.owner!==scopeOwner || !artifact || job.requestId!==requestId(scope.project,artifact,version))return false
+    const after=await artifactFor(scope.project,artifact,{base:params.studyApiBase})
+    return !after.entry.stale && after.entry.type==='proposal' && after.deckPath===path &&
+      digest(await readSource(path))===version
+  }
+  const {gateway}=params
+  const permitted=async()=>!!(params.batchEnabled && gateway.receiptKey && gateway.lookup && await gateway.paidResult?.())
+  const queue=params.batchEnabled && gateway.receiptKey && gateway.lookup && gateway.paidResult ?
+    createLiveQueue(db,scopeOwner,{permitted,receiptKey:gateway.receiptKey,
+      current:async(job,p)=>p.intent?.preset===style.presetSha && await current(job,p.intent.path),
+    }):null
+
+  function view(q:{project:string;artifact:string;version:string},job:Job,enabled:boolean) {
+    const pages=job.pages.map(p=>{
+      const lock=job.id+':'+p.number
+      const state=(active.has(lock)||queue?.isActive(lock))&&!['review','accepted','uncertain','retryable'].includes(p.state)?
         'submitted':p.state==='queued'||p.state==='preparing'||p.state==='awaiting-approval'?'ready':
-        p.state==='retryable'?'blocked':p.state==='submitted'?'uncertain':p.state,
-      candidate:p.candidate,decision:p.decision?{picked:p.decision.picked}:undefined,
-    })),exported:!!job?.output})
+        p.state==='retryable'?'blocked':p.state==='submitted'?'uncertain':p.state
+      return {
+        number:p.number,attempt:p.attempt,decisionVersion:p.decisionVersion??0,sourceSha:p.sourceImage,state,
+        candidate:p.candidate,decision:p.decision?{picked:p.decision.picked}:undefined,
+        canRetry:false,
+      }
+    })
+    const result={...q,mode:'live',pageCount:pages.length,pages,exported:!!job.output}
+    if(!enabled)return result
+    const count=(state:string)=>pages.filter(p=>p.state===state).length
+    const queued=count('ready'), running=count('submitted'), completed=count('review')+count('accepted')
+    const uncertain=count('uncertain'), failed=count('blocked')
+    const state=job.output?'done':running?'running':uncertain>=2?'waiting':
+      job.pages.some(p=>p.intent)?'running':uncertain?'waiting':
+      queued?(job.batch?'blocked':'idle'):failed?'blocked':'review'
+    if(state!=='running' && state!=='waiting')for(const p of pages)p.canRetry=p.state==='blocked'&&p.attempt<3
+    return {...result,batch:{enabled:true,state,total:pages.length,queued,active:running,completed,uncertain,failed}}
+  }
   function send(r:ServerResponse,n:number,d:unknown){r.writeHead(n,{'content-type':'application/json; charset=utf-8'});r.end(JSON.stringify(d))}
   return {
-    async close(){closing=true;await Promise.allSettled(active.values());db.close()},
+    async close(){closing=true;await queue?.close();await Promise.allSettled(active.values());db.close()},
     async handler(req:IncomingMessage,res:ServerResponse,url:URL) {
       res.setHeader('cache-control','private, no-store')
       res.setHeader('x-content-type-options','nosniff')
@@ -55,27 +96,19 @@ export function createLiveShowcase(params:Params) {
       const q={project,artifact,version}
       if (closing||!/^p_[a-z0-9]{1,40}$/i.test(project)||!isSha(version)) return send(res,404,{message:'没有可用的放映文稿。'})
       try {
-        const {entry,deckPath}=await (params.artifactForTest??getStageArtifact)(project,artifact,{base:params.studyApiBase})
+        const {entry,deckPath}=await artifactFor(project,artifact,{base:params.studyApiBase})
         if(entry.type!=='proposal'||entry.stale)return send(res,409,{code:'stale_artifact',message:'这份成果不适用或策划已过期，请先核对方案，再生成新稿。'})
-        const file=await open(join(params.deckRoot,deckPath),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
-        let source:Buffer
-        try {
-          const st=await file.stat()
-          if(!st.isFile()||st.size>25*1024*1024)return send(res,400,{message:'这份文稿超过可处理大小。'})
-          source=await file.readFile()
-        } finally {await file.close()}
+        const source=await readSource(deckPath)
         if(digest(source)!==version)return send(res,409,{code:'source_changed',message:'文稿已经更新，请刷新展播。'})
         const scope={owner:scopeOwner,project}
-        const request=digest(JSON.stringify([project,artifact,version,'native-live-v1']))
+        const request=requestId(project,artifact,version)
         let job=db.byRequest(scope,request)
-        const readView=async()=>{
-          const saved=job??await db.start(scope,request,source,'仅使用原始页图，保持文字和数字',artifact)
-          return view(q,saved.pages.length,saved)
-        }
         if(req.method==='GET'&&url.pathname===SHOWCASE_API) {
           // Existing results remain readable during a gateway rollback.
-          if(!job&&!await params.gateway.available())return send(res,503,{message:'图片计费暂不可用。'})
-          return send(res,200,await readView())
+          const enabled=await permitted()
+          if(!job&&!enabled&&!await gateway.available())return send(res,503,{message:'图片计费暂不可用。'})
+          const saved=job?db.status(scope,job.id):await db.start(scope,request,source,'仅使用原始页图，保持文字和数字',artifact)
+          return send(res,200,view(q,saved,enabled))
         }
         if(req.method==='GET'&&job&&url.searchParams.get('mode')==='live'){
           if(url.pathname===SHOWCASE_API+'/page'){
@@ -104,10 +137,20 @@ export function createLiveShowcase(params:Params) {
         const a=JSON.parse(Buffer.concat(chunks).toString('utf8'))
         if(a?.mode!=='live')return send(res,400,{message:'操作范围无效。'})
         if(!job)return send(res,409,{message:'请先打开这份文稿的放映版面板。'})
-        if(a.action==='generate'){
-          if(!Number.isSafeInteger(a.page)||!Number.isSafeInteger(a.expectedAttempt)||!Number.isSafeInteger(a.expectedDecisionVersion))
+        if(a.action==='batch'||a.action==='generate'||a.action==='retry'){
+          const single=a.action!=='batch'
+          if(single && (!Number.isSafeInteger(a.page)||!Number.isSafeInteger(a.expectedAttempt)||!Number.isSafeInteger(a.expectedDecisionVersion)))
             return send(res,400,{message:'请刷新当前页。'})
-          if(!await params.gateway.available())return send(res,503,{message:'图片计费暂不可用，没有提交生成。'})
+          if(a.action!=='generate'||params.batchEnabled) {
+            if(!queue||!await permitted())return send(res,503,{code:'showcase_not_dispatched',message:'整套美化暂不可用，没有提交生成。'})
+            if(closing)return send(res,503,{code:'showcase_not_dispatched',message:'工作台正在重启，请稍后再试。'})
+            const selected=single?{page:a.page,attempt:a.expectedAttempt,decisionVersion:a.expectedDecisionVersion,retry:a.action==='retry'}:undefined
+            db.requestLive(scope,job.id,{path:deckPath,preset:style.presetSha},selected)
+            queue.pump()
+            return send(res,202,view(q,db.status(scope,job.id),true))
+          }
+          // Non-pilot instances keep the original explicit single-page path.
+          if(!await params.gateway.available())return send(res,503,{code:'showcase_not_dispatched',message:'图片计费暂不可用，没有提交生成。'})
           const p=job.pages[a.page-1]
           if(!p||p.attempt!==a.expectedAttempt||(p.decisionVersion??0)!==a.expectedDecisionVersion)
             return send(res,409,{message:'当前页已更新，请刷新。'})
@@ -118,22 +161,13 @@ export function createLiveShowcase(params:Params) {
             // Choose style and prompt before the durable dispatch claim. Never accept prompts from the browser.
             const work=(async()=>{
               const pin=await db.prepareForApproval(scope,taskId,a.page,a.expectedAttempt,a.expectedDecisionVersion)
-              const after=await (params.artifactForTest??getStageArtifact)(project,artifact,{base:params.studyApiBase})
-              if(after.entry.stale||after.entry.type!=='proposal'||after.deckPath!==deckPath)return
-              const current=await open(join(params.deckRoot,deckPath),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
-              try {
-                const st=await current.stat()
-                if(!st.isFile()||st.size>25*1024*1024||digest(await current.readFile())!==version)return
-              } finally {await current.close()}
+              if(closing||!await current(job!,deckPath))return
               await db.dispatchConfirmed(scope,pin)
             })().catch(()=>{}).finally(()=>{active.delete(lock)})
             active.set(lock,work)
           }
           // Browser may close without cancelling this worker.
-          const current=db.status(scope,taskId)
-          const currentView=view(q,current.pages.length,current)
-          if(active.has(lock)&&currentView.pages[a.page-1]?.state==='ready')currentView.pages[a.page-1]!.state='submitted'
-          return send(res,202,currentView)
+          return send(res,202,view(q,db.status(scope,taskId),false))
         }
         if(a.action==='choose'){
           if(a.confirmReviewed!==true||!isSha(a.sha)||!['source','candidate'].includes(a.picked)||
@@ -145,7 +179,8 @@ export function createLiveShowcase(params:Params) {
           if(!Array.isArray(a.expectedDecisions)||!a.expectedDecisions.every(Number.isSafeInteger))return send(res,400,{message:'请逐页核对后再合成。'})
           await db.export(scope,job.id,a.expectedDecisions);job=db.status(scope,job.id)
         } else return send(res,400,{message:'没有这个操作。'})
-        return send(res,200,view(q,job.pages.length,job))
+        const enabled=await permitted()
+        return send(res,200,view(q,db.status(scope,job.id),enabled))
       }catch(err){
         if(err instanceof ShowcaseError)return send(res,409,{
           code:err.pageLimit?'showcase_page_limit':err.code,...err.pageLimit,message:err.message,

@@ -104,10 +104,27 @@ export function schoolBrief(snapshot: PlanningSnapshot): ProposalDeckSource {
   card('怎样看出学生学会了', column('可观察行为'))
 
   const oneDay = items.every(i => i.day === 1)
+  // A confirmed station rotation can contain one group's station names as
+  // schedule shortcuts. The timetable slide must describe the entire cohort.
+  const rotationTime = new Map<string, string>()
+  const rotation = lines('m06').flatMap(line => {
+    const cols = line.split('|').slice(1, -1).map(c => c.trim())
+    const label = /^第\s*(\d+)\s*轮\s+(\d{2}:\d{2})$/.exec(cols[0] ?? '')
+    const stations = cols.slice(1)
+    return label && stations.length >= 3 && stations.length <= 8 &&
+      stations.every(x => /^S[1-8]$/.test(x)) && new Set(stations).size === stations.length
+      ? [{ no:Number(label[1]), start:label[2], stations }] : []
+  })
+  if (oneDay && rotation.length >= 3 && rotation.length === rotation[0].stations.length &&
+      rotation.every((row,i)=>row.no===i+1 && row.stations.slice().sort().join()===rotation[0].stations.slice().sort().join() &&
+        items.some(t=>t.kind==='course' && t.startAt===row.start && /^第[^：:]{1,4}轮探究[：:]/.test(t.title))) &&
+      rotation[0].stations.every((_,column)=>new Set(rotation.map(row=>row.stations[column])).size===rotation.length)) {
+    for (const row of rotation) rotationTime.set(row.start, '第 ' + row.no + ' 轮分组探究')
+  }
   const period = (item: typeof items[number]) => Number.isInteger(item.day) &&
     /^\d{2}:\d{2}$/.test(item.startAt) && /^\d{2}:\d{2}$/.test(item.endAt)
     ? (oneDay ? '' : '第 ' + item.day + ' 天 · ') + item.startAt + '–' + item.endAt : ''
-  const timed = (item: typeof items[number]) => label(period(item), text(item.title, 32)).trim()
+  const timed = (item: typeof items[number]) => label(period(item), rotationTime.get(item.startAt) || text(item.title, 32)).trim()
   const bounds = [items[0], items.at(-1)!]
   card('行程起止与学习节奏', [timed(bounds[0]), '共安排 ' + courses.length + ' 个课程环节', timed(bounds[1])])
   const schedule = items.filter(i => i.kind !== 'transfer' && /^\d{2}:\d{2}$/.test(i.startAt))
@@ -117,13 +134,13 @@ export function schoolBrief(snapshot: PlanningSnapshot): ProposalDeckSource {
   } else {
     card('多日课程选览', schedule.map(timed), 5)
   }
-  card('实践任务怎么开展', [labeled('m07', '核心实践活动'), labeled('m07', '操作流程')])
+  card('实践任务怎么开展', [rotationTime.size ? '各组从不同站点出发，按轮转表完成 '+rotationTime.size+' 站' : '', labeled('m07', '核心实践活动'), labeled('m07', '操作流程')])
 
   const roles = courses.find(c => /安全与分组|分组与安全|开营/.test(c.title))
   const wrap = courses.find(c => /总结与点名|闭营/.test(c.title))
   const main = courses.filter(c => c !== roles && c !== wrap)
   const activity = (item: typeof courses[number]) => {
-    const title = text(item.title, 32)
+    const title = text(rotationTime.has(item.startAt) ? item.title.replace(/^第[^：:]{1,4}轮探究[：:]\s*/, '') : item.title, 32)
     card(title, [
       label('学习目标', text(item.objective)), label('现场任务', text(item.activity)),
       label('成果检验', text(item.assessment)), label('安全提示', text(item.risk)),
