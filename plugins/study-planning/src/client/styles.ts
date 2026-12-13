@@ -108,6 +108,21 @@ textarea.sp-input { resize: vertical; }
 .sp-form-field > span { font-size: 12px; color: var(--sp-muted); font-weight: 600; }
 .sp-form-actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
 
+/* 学生 A5：复用策划工作台表单。窄栏预览按上下两页阅读。 */
+.sp-a5, .sp-a5-fields { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.sp-a5-fields { border: 0; padding: 0; margin: 0; }
+.sp-a5 summary { cursor: pointer; color: var(--sp-accent); }
+.sp-a5 .sp-row-actions, .sp-a5-files, .sp-a5-courses { display: flex; flex-wrap: wrap; gap: 7px; }
+.sp-a5-courses .sp-btn { white-space: normal; height: auto; min-height: 32px; padding: 5px 10px; max-width: 100%; }
+.sp-a5-courses [aria-pressed=true] { border-color: var(--sp-accent); }
+.sp-a5-paper { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); background: #E1E2D5; gap: 2px; border-radius: 12px; overflow: hidden; border: 1px solid #E1E2D5; }
+.sp-a5-paper > div { padding: 15px; display: flex; gap: 12px; flex-direction: column; color: #1D483F; background: #FFFEF9; }
+.sp-a5-paper ol { padding-inline-start: 1.5em; margin: 0; }
+.sp-a5-safety { background: #FFF0D9; color: #804B17; border-radius: 7px; padding: 8px; }
+.sp-a5-rule { height: 34px; background: repeating-linear-gradient(transparent 0 16px,#CFDAD3 16px 17px); }
+.sp-a5-sketch { border-radius: 6px; padding: 9px; color: #58716A; border: 1px dashed #BACAC2; min-height: 64px; flex: 1; }
+@container (max-width: 520px) { .sp-a5-paper { grid-template-columns: minmax(0,1fr); } }
+
 /* 课程时间轴 */
 .sp-day-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .sp-day.over { border-color: rgba(180,58,58,.4); }
