@@ -193,3 +193,47 @@ test('整套预估读取正式同源积分目录，不取别的模型或伪造�
     assert.equal(batchPriceFromCatalog(bad),undefined)
   }
 })
+
+test('付费重做只绑定当前未采纳候选；不冒充失败重试，不带积分或审批',()=>{
+  const candidate={sha:'e'.repeat(64),verdict:{state:'needs-review' as const,findings:[]}}
+  const row:Partial<LivePage>={state:'review',candidate,canRedo:true,attempt:2,decisionVersion:3}
+  const d=batchJob('review',row)
+  assert.ok(liveDeck(d,d))
+  assert.deepEqual(localAction(d,1,'redo'),{
+    mode:'live',action:'redo',page:1,expectedAttempt:2,expectedDecisionVersion:3,sha:candidate.sha,
+  })
+  assert.equal(localAction(d,1,'retry'),null)
+  assert.equal(localAction(d,1,'generate'),null)
+  // A detected text error must block adoption, not the operator's explicit redo.
+  const mismatch=batchJob('review',{...row,candidate:{...candidate,verdict:{state:'blocked',findings:['往程误写成住宿']}}})
+  assert.equal(localAction(mismatch,1,'candidate'),null)
+  assert.ok(localAction(mismatch,1,'redo'))
+  assert.ok(localAction(mismatch,1,'source'))
+})
+
+test('无重做权限、已选择、已导出、未结清、达到上限等都没有重做操作',()=>{
+  const row:Partial<LivePage>={state:'review',canRedo:true,
+    candidate:{sha:'d'.repeat(64),verdict:{state:'needs-review',findings:[]}}}
+  const d=batchJob('review',row)
+  assert.equal(liveDeck({...d,pages:[{...d.pages[0],canRedo:1}]},d),null)
+  for(const next of [{...d,batch:undefined},{...d,exported:true},
+    batchJob('review',{...row,canRedo:undefined}),batchJob('review',{...row,canRedo:false}),
+    batchJob('review',{...row,attempt:3}),batchJob('review',{...row,candidate:undefined}),
+    batchJob('review',{...row,state:'accepted',decision:{picked:'source'}}),
+    batchJob('review',{...row,state:'accepted',decision:{picked:'candidate'}}),
+    batchJob('blocked',{...row,state:'blocked',canRetry:true}),batchJob('waiting',row),
+    batchJob('running',row),batchJob('review',row,{state:'uncertain'})]){
+    assert.equal(localAction(next,1,'redo'),null)
+  }
+})
+
+test('重做断线后老候选不能再次发出，只有尝试更新才解除冻结',()=>{
+  const row:Partial<LivePage>={state:'review',canRedo:true,
+    candidate:{sha:'d'.repeat(64),verdict:{state:'needs-review',findings:[]}}}
+  const d=batchJob('review',row)
+  const pending=generationFence(d,1,'redo')!
+  assert.equal(pending(structuredClone(d)),true)
+  assert.ok(progressDelay(d,0,pending(d)))
+  assert.equal(pending(batchJob('running',{state:'submitted',attempt:2})),false)
+  assert.equal(pending(batchJob('review',{...row,attempt:2})),false)
+})

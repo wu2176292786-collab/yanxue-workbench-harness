@@ -9,7 +9,7 @@ export const pageLabels = {
 }
 export type LivePage = {
   number:number; state:keyof typeof pageLabels; attempt:number; decisionVersion:number
-  maxCostMinor?:number; sourceSha?:string; canRetry?:boolean
+  maxCostMinor?:number; sourceSha?:string; canRetry?:boolean; canRedo?:boolean
   candidate?:{sha:string;verdict:{state:'blocked'|'needs-review';findings:string[]}}
   decision?:{picked:'source'|'candidate'}
 }
@@ -32,6 +32,7 @@ const validPage = (p:LivePage,i:number) => {
       !Number.isSafeInteger(p.attempt) || p.attempt<1 || p.attempt>3 ||
       !Number.isSafeInteger(p.decisionVersion) || p.decisionVersion<0) return false
   if (p.canRetry!==undefined && typeof p.canRetry!=='boolean') return false
+  if (p.canRedo!==undefined && typeof p.canRedo!=='boolean') return false
   const {maxCostMinor,candidate:c,decision:d} = p
   if (maxCostMinor!==undefined && (!Number.isSafeInteger(maxCostMinor) || maxCostMinor<=0)) return false
   if (p.sourceSha!==undefined && !sha(p.sourceSha)) return false
@@ -94,7 +95,7 @@ export function progressDelay(deck:LiveDeck,failures:number,unconfirmed:boolean)
   return Math.min(30000,(active ? 3500 : 12000)*2**Math.min(4,failures))
 }
 
-export type LocalAction = 'batch'|'retry'|'generate'|'source'|'candidate'|'export'
+export type LocalAction = 'batch'|'retry'|'redo'|'generate'|'source'|'candidate'|'export'
 export function localAction(deck:LiveDeck,page:number,action:LocalAction) {
   const p=deck.pages[page-1]
   if (!p || deck.exported) return null
@@ -105,6 +106,11 @@ export function localAction(deck:LiveDeck,page:number,action:LocalAction) {
     ? {mode:'live',action} : null
   if (action==='retry') return b?.enabled && !paused && p.state==='blocked' && p.canRetry===true && p.attempt<3
     ? {...common,action} : null
+  // A new paid candidate is not recovery of a failed request. Bind it to
+  // the exact candidate the user saw, not just the current page number.
+  if (action==='redo') return b?.enabled && !paused && p.canRedo===true && p.state==='review' &&
+    p.attempt<3 && !p.decision && p.sourceSha && p.candidate
+    ? {...common,action,sha:p.candidate.sha} : null
   if (action==='export') return deck.pages.every(p=>p.state==='accepted')
     ? {mode:'live',action,expectedDecisions:deck.pages.map(p=>p.decisionVersion)} : null
   if (action==='generate') return !paused && p.state==='ready' ? {...common,action} : null
@@ -124,7 +130,7 @@ export function generationFence(deck:LiveDeck,page:number,action:LocalAction) {
     return (next:LiveDeck)=>next.batch?.state!=='running' && next.batch?.state!=='waiting' &&
       queued.every(p=>next.pages[p.number-1].state==='ready' && next.pages[p.number-1].attempt===p.attempt)
   }
-  if (action==='retry'||action==='generate') {
+  if (action==='retry'||action==='generate'||action==='redo') {
     const before=deck.pages[page-1]
     return (next:LiveDeck)=>{
       const now=next.pages[page-1]

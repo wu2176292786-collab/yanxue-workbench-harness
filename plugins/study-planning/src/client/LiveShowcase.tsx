@@ -16,7 +16,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
   const [failures,setFailures]=useState(0)
   const [hasBatch,setHasBatch]=useState(!!initial.batch)
   const [conflict,setConflict]=useState('')
-  const [unitPrice,setUnitPrice]=useState<number|undefined>()
+  const [quote,setQuote]=useState<{key:string;price:number}>()
   const [quoteAttempt,setQuoteAttempt]=useState(0)
   const [quoteFailed,setQuoteFailed]=useState(false)
   const [seen,setSeen]=useState<string[]>([])
@@ -24,9 +24,14 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
   const fence=useRef<ReturnType<typeof generationFence>>(null)
   const progress=showcaseProgress(deck)
   const batch=deck.batch
+  const p=deck.pages[page-1]
+  const redo=localAction(deck,page,'redo')
+  // Re-query the current price for a new candidate rather than reusing
+  // a quote from when the whole deck began rendering.
+  const quoteKey=redo ? [page,p.attempt,p.decisionVersion,p.candidate!.sha].join(':') : 'batch'
+  const unitPrice=quote?.key===quoteKey ? quote.price : undefined
   const officialEstimate=unitPrice&&batch ? unitPrice*batch.queued : undefined
   const estimate=batchEstimate(deck)??(Number.isSafeInteger(officialEstimate)?officialEstimate:undefined)
-  const p=deck.pages[page-1]
   const unconfirmed=!!fence.current
   const locked=busy || !!failures || !!conflict || unconfirmed
   // A temporarily unavailable gateway can omit batch capabilities. Do not
@@ -40,15 +45,16 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
     if (!batchOn) return
     const abort=new AbortController()
     setQuoteFailed(false)
+    setQuote(undefined)
     void fetch('/__yx/credits/pricing',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal})
       .then(async response=>{
         if(!response.ok)throw Error()
         const price=batchPriceFromCatalog(await response.json())
         if(price===undefined)throw Error()
-        if(!abort.signal.aborted)setUnitPrice(price)
-      }).catch(()=>{if(!abort.signal.aborted){setUnitPrice(undefined);setQuoteFailed(true)}})
+        if(!abort.signal.aborted)setQuote({key:quoteKey,price})
+      }).catch(()=>{if(!abort.signal.aborted)setQuoteFailed(true)})
     return ()=>abort.abort()
-  },[batchOn,quoteAttempt])
+  },[batchOn,quoteAttempt,quoteKey])
   useEffect(()=>{
     if (busy || conflict || delay===null) return
     // The server owns the queue, even after this tab closes. Never replay a
@@ -60,6 +66,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
   async function update(action?:LocalAction) {
     if (pending.current || (locked && action)) return
     if (unavailable && action==='generate' || action==='batch' && estimate===undefined) return
+    if (action==='redo' && (unitPrice===undefined || !sourceSeen || !candidateSeen)) return
     const command=action && localAction(deck,page,action)
     if (action && !command) return
     if (action) fence.current=generationFence(deck,page,action)
@@ -104,6 +111,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
       </a></figure>
   }
   const sourceSeen=p.sourceSha&&seen.includes(key('source',p.sourceSha))
+  const candidateSeen=p.candidate&&seen.includes(key('candidate',p.candidate.sha))
   const nextReview=[...deck.pages.slice(page),...deck.pages.slice(0,page-1)]
     .find(row=>row.state==='review'||row.state==='blocked')
   const edition=progress.allEnhanced?'全套美化放映版':progress.adopted?'混合放映版（含原页）':'放映版（全部保留原页）'
@@ -151,6 +159,14 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
     </div>
     {p.candidate?.verdict.state==='blocked'&&<p role="alert">候选页未通过核对，不能采用。请检查原页。</p>}
     {p.candidate?.verdict.findings.map((f,i)=><p key={i}>{f}</p>)}
+    {redo&&<div className="sp-callout" style={{flexWrap:'wrap'}}>
+      <span>文字或数字有误？按原稿重做会替换当前候选，原页保留。
+        {unitPrice!==undefined?'成功生成 1 张，按当前单价另扣 '+credits(unitPrice)+' 积分。':'成功生成另按 1 张计费，暂未取得当前单价。'}
+      </span>
+      <button type="button" className="sp-btn small" disabled={locked||unitPrice===undefined||!sourceSeen||!candidateSeen}
+        onClick={()=>void update('redo')}>只重做第 {page} 页</button>
+      {quoteFailed&&unitPrice===undefined&&<button type="button" className="sp-btn small" onClick={()=>setQuoteAttempt(n=>n+1)}>重新查询积分单价</button>}
+    </div>}
     {p.decision&&<p>当前选择：{p.decision.picked==='source'?'保留原页':'采用美化图'}</p>}
     <div className="sp-row-actions">
       {!unavailable&&localAction(deck,page,'generate')&&<button type="button" className="sp-btn small" disabled={locked}
@@ -160,7 +176,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
       {localAction(deck,page,'source')&&<button type="button" className="sp-btn small" disabled={locked||!sourceSeen}
         onClick={()=>void update('source')}>已核对，保留原页</button>}
       {localAction(deck,page,'candidate')&&<button type="button" className="sp-btn small"
-        disabled={locked||!sourceSeen||!seen.includes(key('candidate',p.candidate!.sha))}
+        disabled={locked||!sourceSeen||!candidateSeen}
         onClick={()=>void update('candidate')}>已核对，采用候选</button>}
       {deck.exported?<a className="sp-btn primary" href={api+'/download?'+params+'&mode=live'} download>下载{edition} PPTX</a>:
         <button type="button" className="sp-btn small" disabled={locked||!localAction(deck,page,'export')}
