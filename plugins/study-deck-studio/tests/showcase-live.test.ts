@@ -7,6 +7,10 @@ import {join} from 'node:path'
 import {createServer} from 'node:http'
 import {fixture,png} from './showcase.test.ts'
 import {createLiveShowcase} from '../src/showcase-live.ts'
+import {buildVectorPrintHandbookPptx} from '../src/kernel/vectorPrint.ts'
+import {readOpaquePng,writeOpaquePng} from '../src/showcase-png.ts'
+import {schoolRows,coverRows,restoreRows} from '../src/showcase-protection.ts'
+import JSZip from 'jszip'
 import {createLiveImageGateway} from '../src/showcase-live-gateway.ts'
 
 const host='i-fixture.i.example.test', origin='https://'+host
@@ -122,9 +126,9 @@ test('40 pages open without dispatch; 41 and 86 are rejected with actionable cou
 })
 
 // Local HTTP entry with the actual gateway adapter and a synthetic provider only.
-async function batchHarness(t:import('node:test').TestContext,count:number,slides?:string[]) {
+async function batchHarness(t:import('node:test').TestContext,count:number,slides?:string[]|Buffer,ocrExecutable?:string) {
   const root=await mkdtemp(join(tmpdir(),'showcase-batch-'))
-  const source=await fixture(slides??Array.from({length:count},(_,i)=>'研学项目第 '+(i+1)+' 页'))
+  const source=Buffer.isBuffer(slides)?slides:await fixture(slides??Array.from({length:count},(_,i)=>'研学项目第 '+(i+1)+' 页'))
   const path=join(root,'demo.pptx')
   await writeFile(path,source)
   const submissions:string[]=[], lookups:string[]=[], invalid:string[]=[]
@@ -161,7 +165,7 @@ async function batchHarness(t:import('node:test').TestContext,count:number,slide
   async function boot(tenant=env.YX_TENANT_ID,instance=env.YX_INSTANCE_ID) {
     await close()
     const gateway=createLiveImageGateway({...env,YX_TENANT_ID:tenant,YX_INSTANCE_ID:instance},broker)!
-    live=createLiveShowcase({gateway,tenant,host,deckRoot:root,runtime:'unused',batchEnabled:hooks.pilot,
+    live=createLiveShowcase({gateway,tenant,host,deckRoot:root,runtime:'unused',batchEnabled:hooks.pilot,ocrExecutable,
       renderForTest:async(_s,p)=>hooks.render(p),
       artifactForTest:async()=>({entry:{artifactId:'demo',title:'课程',type:'proposal',stale:hooks.stale},deckPath:'demo.pptx',revision:1})})
     server=createServer((req,res)=>void live!.handler(req,res,new URL(req.url!,'http://localhost')))
@@ -184,6 +188,7 @@ async function batchHarness(t:import('node:test').TestContext,count:number,slide
     headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json',...headers},
     body:JSON.stringify({mode:'live',action,...args})})
   return {get,post,until,boot,close,hooks,submissions,lookups,source,path,success,pending,
+    image:(number:number,which:'source'|'candidate',digest:string)=>fetch(api+'/page'+q+'&mode=live&page='+number+'&which='+which+'&sha='+digest),
     download:()=>fetch(api+'/download'+q+'&mode=live'),
     page:(number:number)=>({page:number,expectedAttempt:1,expectedDecisionVersion:0})}
 }
@@ -391,4 +396,114 @@ test('unknown paid redo cannot trigger a second automatic or explicit redo, incl
   assert.equal((await b.get()).pages[0].state,'uncertain')
   assert.equal(b.submissions.length,2)
   assert.equal(new Set(b.submissions).size,2)
+})
+
+async function schoolPage() {
+  const source=await buildVectorPrintHandbookPptx({
+    schoolBrief:true,proposalPresentation:true,fontFace:'Noto Sans CJK SC',theme:'自然',
+    doc:{title:'湿地探究',sections:[{title:'研学安排',content:'天津湿地\n2027-04-16 集合\n100 名学生、5 名教师\n安全提示：水样不可饮用\n室内观察'}]},
+    copy:{coverKicker:'',coverLabel:'',editionTag:'校方汇报',coverFootnote:'',endMotto:'',endThanks:'',endNote:''},
+  })
+  const xml=await (await JSZip.loadAsync(source)).file('ppt/slides/slide2.xml')!.async('string')
+  const rows=schoolRows(xml,s=>s)!
+  assert.equal(rows?.length,3)
+  assert.equal(schoolRows(xml.replace('<a:xfrm>','<a:xfrm rot="60">'),s=>s),undefined)
+  assert.equal(schoolRows(xml.replace('x="859536"','x="959536"'),s=>s),undefined)
+  const image=readOpaquePng(original)
+  for(const row of rows){
+    const y=Math.round(image.h*(row.top+row.bottom)/2)
+    for(let j=y-4;j<=y+4;j++)image.pixels.fill(221,(j*image.w+175)*3,(j*image.w+455)*3)
+  }
+  return {source,rows,raster:writeOpaquePng(image)}
+}
+
+test('live native slide: mask before submit, recover receipt, restore pixels, omit locked facts on redo and export exactly the reviewed raster',async t=>{
+  const {source,rows,raster}=await schoolPage()
+  const b=await batchHarness(t,2,source)
+  b.hooks.render=async n=>n===2?raster:original
+  // A pre-upgrade GET left an idle job. Merely opening it again spends nothing.
+  b.hooks.pilot=false;await b.boot();await b.get()
+  b.hooks.pilot=true;await b.boot();await b.get()
+  assert.equal(b.submissions.length,0)
+  const requests:{input:Buffer;prompt:string}[]=[]
+  const model=png(120,125,130,1280,720)
+  const response=()=>Response.json({data:[{b64_json:model.toString('base64')}]},{headers:{'x-yx-ppt-metered':'1'}})
+  b.hooks.submit=async(_id,form)=>{
+    const input=Buffer.from(await (form.get('image') as File).arrayBuffer())
+    if(sha(input)===sha(original))return b.success()
+    requests.push({input,prompt:String(form.get('prompt'))})
+    return requests.length===1?b.pending():response()
+  }
+  b.hooks.lookup=async()=>response()
+  await b.get()
+  assert.equal((await b.post('batch')).status,202)
+  const first=(await b.until('review')).pages[1]
+  assert.equal(requests.length,1)
+  assert.equal(b.lookups.length,1)
+  assert.equal(first.sourceSha,sha(raster))
+  assert.equal(first.candidate.verdict.state,'needs-review')
+  assert.deepEqual(first.candidate.verdict.checks.filter((c:any)=>c.status==='protected').map((c:any)=>c.kind),['date','people','safety'])
+  assert.ok(first.candidate.verdict.checks.some((c:any)=>c.status==='uncertain'&&c.kind==='text'))
+  const composite=restoreRows(raster,model,rows)
+  assert.equal(first.candidate.sha,sha(composite))
+  assert.notEqual(first.candidate.sha,sha(model))
+  assert.equal((await b.image(2,'candidate',sha(model))).status,409)
+  assert.deepEqual(Buffer.from(await (await b.image(2,'source',first.sourceSha)).arrayBuffer()),raster)
+  assert.deepEqual(Buffer.from(await (await b.image(2,'candidate',first.candidate.sha)).arrayBuffer()),composite)
+  assert.equal((await b.post('export',{expectedDecisions:[0,0]})).status,409)
+  await b.boot()
+  assert.equal((await b.post('redo',{...b.page(2),sha:first.candidate.sha})).status,202)
+  const second=(await b.until('review')).pages[1]
+  assert.equal(second.attempt,2)
+  assert.equal(requests.length,2)
+  for(const {input,prompt} of requests){
+    assert.deepEqual(input,coverRows(raster,rows))
+    assert.match(prompt,/系统保留区/)
+    assert.doesNotMatch(prompt,/不可饮用|100 名学生|2027-04-16/)
+    const masked=readOpaquePng(input),result=readOpaquePng(composite)
+    const pixel=(img:typeof masked,x:number,y:number)=>[...img.pixels.subarray((y*img.w+x)*3,(y*img.w+x+1)*3)]
+    for(const row of rows) {
+      const y=Math.round((row.top+row.bottom)*masked.h/2)
+      assert.deepEqual(pixel(masked,250,y),[229,237,233])
+      assert.deepEqual(pixel(result,250,y),[221,221,221])
+    }
+    assert.deepEqual(pixel(result,0,0),[120,125,130])
+  }
+  assert.match(requests[1].prompt,/天津湿地/)
+  assert.equal((await b.post('choose',{...b.page(1),picked:'source',sha:sha(original),confirmReviewed:true})).status,200)
+  assert.equal((await b.post('choose',{...b.page(2),expectedAttempt:2,picked:'candidate',sha:sha(composite),confirmReviewed:true})).status,200)
+  assert.equal((await b.post('export',{expectedDecisions:[1,1]})).status,200)
+  const zip=await JSZip.loadAsync(await (await b.download()).arrayBuffer())
+  const hashes=await Promise.all(zip.file(/^ppt\/media\/.*\.png$/).map(async f=>sha(await f.async('nodebuffer'))))
+  assert.ok(hashes.includes(sha(composite))&&hashes.includes(sha(original))&&!hashes.includes(sha(model)))
+  assert.deepEqual(await readFile(b.path),source)
+  assert.equal(b.submissions.length,3)
+})
+
+test('live: corrupt masked result blocks adoption, permits source, never silently re-submits',async t=>{
+  const {source,raster}=await schoolPage()
+  const b=await batchHarness(t,2,source)
+  b.hooks.render=async n=>n===2?raster:original
+  const bad=Buffer.from(candidate)
+  bad[35]^=1
+  b.hooks.submit=async()=>Response.json({data:[{b64_json:bad.toString('base64')}]},{headers:{'x-yx-ppt-metered':'1'}})
+  await b.get();await b.post('batch')
+  const page=(await b.until('review')).pages[1]
+  assert.equal(page.candidate.verdict.state,'blocked')
+  assert.ok(page.candidate.verdict.checks.every((c:any)=>c.status!=='protected'))
+  assert.equal((await b.post('choose',{...b.page(2),picked:'candidate',sha:sha(bad),confirmReviewed:true})).status,409)
+  assert.equal((await b.post('choose',{...b.page(2),picked:'source',sha:sha(raster),confirmReviewed:true})).status,200)
+  assert.equal(b.submissions.length,2)
+})
+
+test('live: missing OCR remains a usable, unapproved candidate with source facts, including after reload',async t=>{
+  const b=await batchHarness(t,1,['日期：4月16日，100 名学生，安全提示：严禁触摸'],'/nonexistent/yx-ocr-test')
+  await b.get();await b.post('batch')
+  const item=(await b.until('review')).pages[0]
+  assert.equal(item.candidate.verdict.state,'needs-review')
+  assert.deepEqual(item.candidate.verdict.checks.map((c:any)=>[c.kind,c.status]),[['date','uncertain'],['people','uncertain'],['safety','uncertain']])
+  await b.boot()
+  assert.deepEqual((await b.get()).pages[0].candidate,item.candidate)
+  assert.equal((await b.post('export',{expectedDecisions:[0]})).status,409)
+  assert.equal(b.submissions.length,1)
 })

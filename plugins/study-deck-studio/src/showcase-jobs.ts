@@ -9,10 +9,12 @@ import JSZip from 'jszip'
 import PptxGenJSModule from 'pptxgenjs'
 import { pageLimitMessage } from './showcase-policy.ts'
 import { nativeCostFacts } from './showcase-review.ts'
+import { manualReview, type PageCheck } from './showcase-checks.ts'
+import { schoolRows, coverRows, restoreRows, reservation, type LockedRow } from './showcase-protection.ts'
 import { getOrderedSlideParts } from './kernel/pptxSlideOrder.ts'
 
 export type Scope = { owner: string; project: string }
-export type Verdict = { state: 'needs-review' | 'blocked'; findings: string[] }
+export type Verdict = { state: 'needs-review' | 'blocked'; findings: string[]; checks?: PageCheck[] }
 export type SubmitResult =
   | { kind: 'complete'; png: Uint8Array }
   | { kind: 'pending' }
@@ -26,7 +28,7 @@ export interface ShowcasePorts {
   /** Read only. Unknown status must never cause a second submission. */
   lookup(key: string, receiptKey?: string): Promise<SubmitResult>
   render(source: Uint8Array, page: number): Promise<Uint8Array>
-  review(candidate: Uint8Array, expected: readonly string[]): Promise<Verdict>
+  review(candidate: Uint8Array, expected: readonly string[], protectedText?: readonly string[]): Promise<Verdict>
 }
 
 type State = 'queued' | 'preparing' | 'awaiting-approval' | 'submitted' | 'uncertain' | 'review' | 'retryable' | 'accepted'
@@ -37,11 +39,12 @@ type LiveIntent = { path: string; preset: string }
 type Page = {
   intent?: LiveIntent; receiptKey?: string; redoPrompt?: string
   number: number; expected: string[]; state: State; attempt: number; key?: string; lease?: number; lookupAfter?: number; decisionVersion?: number
-  history?: { attempt: number; receiptKey?:string; candidate?: { sha: string; verdict: Verdict }; problem?: string }[]
+  rows?: LockedRow[]; maskedImage?: string; providerSha?: string
+  history?: { attempt: number; receiptKey?:string; providerSha?:string; candidate?: { sha: string; verdict: Verdict }; problem?: string }[]
   sourceImage?: string; candidate?: { sha: string; verdict: Verdict }; decision?: Decision; problem?: string
 }
 type Job = {
-  batch?: boolean; liveWork?: boolean
+  batch?: boolean; liveWork?: boolean; protectionVersion?: 1
   id: string; scope: Scope; requestId: string; sourceSha: string; sourceArtifact?: string; style: string; pages: Page[]; madeAt: number
   output?: { sha: string; pageShas: string[]; choices?: Decision['picked'][]; at: number }
 }
@@ -53,7 +56,7 @@ export type ShowcasePreparedPage = Readonly<{
 export interface ShowcaseApprovalWorker {
   /** Must verify a fresh signed human approval pinned to identity, source & attempt,
    * gate price/budget and dedupe before forwarding. No browser/Agent implementation. */
-  dispatchApproved(request: ShowcasePreparedPage & { redoPrompt?:string; receiptKey?:string; scope: Scope; input: Uint8Array; style: string }): Promise<SubmitResult>
+  dispatchApproved(request: ShowcasePreparedPage & { reservation?:string; redoPrompt?:string; receiptKey?:string; scope: Scope; input: Uint8Array; style: string }): Promise<SubmitResult>
 }
 export class ShowcaseError extends Error {
   readonly code: string
@@ -115,7 +118,7 @@ export async function nativeSlideText(source:Uint8Array,number:number) {
   if(!facts.length || runs!==(xml.match(/<\/a:t>/g)??[]).length)throw Error('incomplete slide text')
   return facts
 }
-async function sourcePages(source: Uint8Array, limit: number) {
+async function sourcePages(source: Uint8Array, limit: number, protectCards=false) {
   if (!source.byteLength || source.byteLength > maximumInput) fail('bad_source_size', '源稿超过试点大小限制。')
   let zip: JSZip
   try { zip = await JSZip.loadAsync(source) } catch { return fail('bad_source', '源稿不是可读的 PPTX。') }
@@ -133,15 +136,19 @@ async function sourcePages(source: Uint8Array, limit: number) {
   for (const p of ordered) {
     const xml = await zip.file(p.slidePath)?.async('string') ?? ''
     if (/<p:sld\b[^>]*\bshow="(?:0|false)"/.test(xml)) fail('hidden_slide', '试点不混合隐藏页和放映页，请先明确页范围。')
-    const expected = Array.from(xml.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g), m => xmlText(m[1])).filter(t => t.trim())
+    const runs = Array.from(xml.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g), m => xmlText(m[1])).filter(t => t.trim())
+    const paragraphs = Array.from(xml.matchAll(/<a:p(?:\s[^>]*)?>([\s\S]*?)<\/a:p>/g), m =>
+      Array.from(m[1].matchAll(/<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g), run=>xmlText(run[1])).join('')).filter(t=>t.trim())
+    const expected = paragraphs.join('')===runs.join('')?paragraphs:runs
+    const rows=protectCards&&geom?.[1]==='12192000'&&geom[2]==='6858000'?schoolRows(xml,xmlText):undefined
     expected.push(...nativeCostFacts(xml,xmlText))
-    pages.push({ number: p.displayIndex, expected, state: 'queued', attempt: 1 })
+    pages.push({ number: p.displayIndex, expected, state: 'queued', attempt: 1, rows })
   }
   return pages
 }
 
 /** Atomic SQLite transactions fence worker claims and approval. Deploy only on local instance storage. */
-export function createShowcaseBackend(filename: string, ports: ShowcasePorts, options: { limit?: number; clock?: () => number; approvalWorker?: ShowcaseApprovalWorker } = {}) {
+export function createShowcaseBackend(filename: string, ports: ShowcasePorts, options: { limit?: number; clock?: () => number; approvalWorker?: ShowcaseApprovalWorker; protectCards?:boolean } = {}) {
   mkdirSync(dirname(filename), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(filename)
   if (filename !== ':memory:') chmodSync(filename, 0o600)
@@ -187,18 +194,36 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
     return job
   })
   const finish = async (scope: Scope, id: string, number: number, key: string, result: SubmitResult) => {
-    let verdict: Verdict | undefined
+    let verdict: Verdict | undefined, composite: Uint8Array | undefined
     if (result.kind === 'complete') {
       const job = find(scope,id)
       const page = pageOf(job,number)
       if (page.key !== key || !['submitted','uncertain'].includes(page.state)) return job
       try {
         pngSize(result.png)
-        verdict = await ports.review(result.png, page.expected)
+        if(page.maskedImage) {
+          // Reconcile uses exactly the same immutable source and mask after a restart.
+          // A paid, but unusable, result is never resent or quietly substituted.
+          try {
+            if(!page.rows?.length||!page.sourceImage)throw Error('missing source')
+            composite=restoreRows(blob(scope,page.sourceImage),result.png,page.rows)
+          } catch {
+            verdict={...manualReview(page.expected),state:'blocked',
+              findings:['无法还原预留区的原文，不能采用此图。请保留原页或单独重做。']}
+          }
+        }
+        const protectedText=composite?page.rows!.map(row=>row.text):[]
+        verdict ??= await ports.review(composite??result.png, page.expected,protectedText)
         if (!verdict || !['blocked','needs-review'].includes(verdict.state) || !Array.isArray(verdict.findings)) {
           fail('bad_review', '内容检查没有返回可用结果。')
         }
-        verdict = { state: verdict.state, findings: verdict.findings.map(String).slice(0, 40).map(x=>x.slice(0,300)) }
+        const checks=verdict.checks?.slice(0,40).map(c=>{
+          if(!['date','people','safety','amount','text'].includes(c.kind)||
+            !['changed','uncertain','matched','protected'].includes(c.status)||
+            (c.status==='protected'&&!protectedText.includes(c.expected)))throw Error('invalid check')
+          return {kind:c.kind,status:c.status,expected:c.expected.slice(0,300),observed:c.observed?.slice(0,300)}
+        })
+        verdict = { state: verdict.state, findings: verdict.findings.map(String).slice(0, 40).map(x=>x.slice(0,300)),...(checks?{checks}:{}) }
       } catch {
         return mutate(scope,id,j=>{
           const p = pageOf(j,number)
@@ -212,7 +237,8 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       const p = pageOf(j,number)
       if (p.key !== key || !['submitted','uncertain'].includes(p.state)) return
       if (result.kind === 'complete' && verdict) {
-        p.candidate = { sha: put(scope,result.png), verdict }
+        p.providerSha=sha(result.png)
+        p.candidate = { sha: put(scope,composite??result.png), verdict }
         p.state = 'review'; delete p.problem
       } else if (result.kind === 'not-started') {
         p.state = 'retryable'; p.problem = result.reason.slice(0,300)
@@ -220,12 +246,28 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
     })
   }
   function reset(p: Page) {
-    ;(p.history ??= []).push({ attempt: p.attempt, receiptKey:p.receiptKey, candidate:p.candidate, problem:p.problem })
+    ;(p.history ??= []).push({ attempt: p.attempt, receiptKey:p.receiptKey, providerSha:p.providerSha, candidate:p.candidate, problem:p.problem })
     p.state='queued'; p.attempt++
-    delete p.candidate; delete p.key; delete p.problem; delete p.receiptKey; delete p.lookupAfter
+    delete p.candidate; delete p.providerSha; delete p.key; delete p.problem; delete p.receiptKey; delete p.lookupAfter
   }
   const service = {
     liveJobs,
+    /** Before first explicit request only: an older GET may already have frozen a
+     * deck, without any page being rendered. Never reinterpret in-flight attempts. */
+    async prepareIdleProtection(scope:Scope,id:string) {
+      const untouched=(j:Job)=>!j.protectionVersion&&!j.batch&&!j.liveWork&&!j.output&&j.pages.every(p=>
+        p.state==='queued'&&p.attempt===1&&!p.key&&!p.history&&!p.intent&&!p.receiptKey&&
+        !p.sourceImage&&!p.candidate&&!p.decision&&!p.decisionVersion)
+      const job=find(scope,id)
+      if(!options.protectCards||!untouched(job))return
+      const pages=await sourcePages(blob(scope,job.sourceSha),maxPages,true)
+      tx(()=>{
+        const latest=find(scope,id)
+        if(!untouched(latest)||latest.sourceSha!==job.sourceSha||latest.pages.length!==pages.length)return
+        latest.pages=pages;latest.protectionVersion=1
+        write(latest)
+      })
+    },
     /** Arm only untouched attempts. A refresh/GET, stored preview, failed or unknown page never grants intent. */
     requestLive(scope:Scope,id:string,intent:LiveIntent,
                 single?:{page:number; attempt:number; decisionVersion:number; retry:boolean; redo?:{sha:string;prompt:string}}) {
@@ -277,7 +319,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         fail('bad_request', '项目范围、请求编号和视觉规范必须明确。')
       }
       const frozen = Buffer.from(source)
-      const pages = await sourcePages(frozen, maxPages)
+      const pages = await sourcePages(frozen, maxPages,options.protectCards)
       return tx(() => {
         const existing = db.prepare('SELECT id FROM jobs WHERE owner=? AND project=? AND request=?').get(scope.owner,scope.project,requestId)
         if (existing) {
@@ -285,7 +327,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
           if (job.sourceSha !== sha(frozen) || job.style !== style || job.sourceArtifact !== sourceArtifact) return fail('request_conflict', '同一请求不能混入另一份源稿或视觉规范。')
           return job
         }
-        const job: Job = { id: randomUUID(), scope, requestId, sourceSha: put(scope,frozen), sourceArtifact, pages, style, madeAt: time() }
+        const job: Job = { id: randomUUID(), scope, requestId, sourceSha: put(scope,frozen), sourceArtifact, pages, style, madeAt: time(), protectionVersion:options.protectCards?1:undefined }
         db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?)').run(job.id,scope.owner,scope.project,requestId,JSON.stringify(job))
         return job
       })
@@ -308,9 +350,16 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
           const frozen = pageOf(job,number).sourceImage
           const input = frozen ? blob(scope,frozen) : await ports.render(blob(scope,job.sourceSha),number)
           pngSize(input)
+          const page=pageOf(job,number)
+          let masked:Uint8Array|undefined
+          if(page.intent && page.rows?.length) {
+            if(page.maskedImage)masked=blob(scope,page.maskedImage)
+            else try { masked=coverRows(input,page.rows) } catch { /* unsupported raster: review original manually */ }
+          }
           job=mutate(scope,id,j=>{
             const p=pageOf(j,number)
             if(p.key===key && p.state==='preparing' && (p.lease??0)>=time()) {
+              if(masked)p.maskedImage=put(scope,masked)
               p.sourceImage=put(scope,input); p.state='awaiting-approval'; delete p.lease
             }
           })
@@ -328,7 +377,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       const p=pageOf(job,number)
       if(p.state!=='awaiting-approval' || !p.key || !p.sourceImage) return fail('approval_unavailable','当前页暂不可确认，请刷新。')
       return {jobId:id,page:number,attempt:p.attempt,decisionVersion:p.decisionVersion??0,requestKey:p.key,
-        sourceSha:job.sourceSha,imageSha:p.sourceImage,sourceArtifact:job.sourceArtifact} satisfies ShowcasePreparedPage
+        sourceSha:job.sourceSha,imageSha:p.maskedImage??p.sourceImage,sourceArtifact:job.sourceArtifact} satisfies ShowcasePreparedPage
     },
     /** Only a trusted worker may dispatch; the generic tick cannot do it. */
     async dispatchConfirmed(scope: Scope, pin: ShowcasePreparedPage, receipt?: LiveIntent & {key:string}) {
@@ -337,7 +386,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
       const armed=mutate(scope,pin.jobId,job=>{
         const page=pageOf(job,pin.page)
         if(job.output || page.state!=='awaiting-approval' || page.key!==pin.requestKey || page.attempt!==pin.attempt ||
-           (page.decisionVersion??0)!==pin.decisionVersion || page.sourceImage!==pin.imageSha || job.sourceSha!==pin.sourceSha ||
+           (page.decisionVersion??0)!==pin.decisionVersion || (page.maskedImage??page.sourceImage)!==pin.imageSha || job.sourceSha!==pin.sourceSha ||
            job.sourceArtifact!==pin.sourceArtifact) fail('stale_decision','已确认的页面或原稿已变化，请刷新。')
         if(receipt || page.intent || page.redoPrompt) {
           if(!receipt || !page.intent || page.intent.path!==receipt.path || page.intent.preset!==receipt.preset ||
@@ -352,7 +401,10 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         page.state='submitted';page.lookupAfter=time()+90_000
       })
       let result: SubmitResult
-      try { result=await worker.dispatchApproved({...pin,redoPrompt:pageOf(armed,pin.page).redoPrompt,receiptKey:receipt?.key,scope,input:blob(scope,pin.imageSha),style:armed.style}) }
+      const page=pageOf(armed,pin.page)
+      try { result=await worker.dispatchApproved({...pin,redoPrompt:page.redoPrompt,
+        reservation:page.maskedImage?reservation(page.rows!):undefined,
+        receiptKey:receipt?.key,scope,input:blob(scope,pin.imageSha),style:armed.style}) }
       catch { result={kind:'pending'} }
       return finish(scope,pin.jobId,pin.page,pin.requestKey,result)
     },

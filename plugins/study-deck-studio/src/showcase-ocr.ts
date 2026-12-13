@@ -5,6 +5,8 @@ import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { compareShowcaseAmounts, type ObservedAmount } from './showcase-review.ts'
 
+import { checkPage } from './showcase-checks.ts'
+
 const run = promisify(execFile)
 type Line = { text: string; confidence: number; box?: {x:number;y:number;w:number;h:number} }
 
@@ -53,7 +55,7 @@ export function tableAmountsFromOcr(lines: ReadonlyArray<Line>): ObservedAmount[
 /** Explicit local executable owned by the operator; no shell or vendor service. */
 export function createLocalShowcaseOcr(executable: string) {
   if(!isAbsolute(executable))throw Error('请选择可信的本地 OCR 程序绝对路径。')
-  return async (png:Uint8Array, expected:readonly string[])=>{
+  return async (png:Uint8Array, expected:readonly string[], protectedText:readonly string[]=[])=>{
     const d=await mkdtemp(join(tmpdir(),'yx-ppt-ocr-'))
     try{
       const source=join(d,'candidate.png')
@@ -65,7 +67,9 @@ export function createLocalShowcaseOcr(executable: string) {
         typeof row.confidence!=='number'||!Number.isFinite(row.confidence)||row.confidence<0||row.confidence>1)) {
         throw Error('本地文字识别返回结果无效。')
       }
-      return compareShowcaseAmounts(expected,[...amountsFromOcr(output as Line[]),...tableAmountsFromOcr(output as Line[])])
+      const lines=output as Line[]
+      const {state,findings}=compareShowcaseAmounts(expected,[...amountsFromOcr(lines),...tableAmountsFromOcr(lines)])
+      return {state,findings:findings.filter(s=>!s.startsWith('未找到可自动比对的标记金额')),checks:checkPage(expected,lines,protectedText)}
     }finally{await rm(d,{recursive:true,force:true})}
   }
 }

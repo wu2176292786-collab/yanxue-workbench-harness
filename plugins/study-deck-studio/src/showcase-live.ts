@@ -9,6 +9,8 @@ import { createShowcaseStyle } from './showcase-style.ts'
 import { createLiveQueue } from './showcase-live-queue.ts'
 import { createLiveImageGateway } from './showcase-live-gateway.ts'
 import { createLocalShowcaseOcr } from './showcase-ocr.ts'
+import { checkPage, manualReview } from './showcase-checks.ts'
+import { reservation } from './showcase-protection.ts'
 import { LIVE_SHOWCASE_PAGE_LIMIT } from './showcase-policy.ts'
 import { SHOWCASE_API } from './showcase-pilot.ts'
 
@@ -29,12 +31,15 @@ export function createLiveShowcase(params:Params) {
     submit:async()=>{throw Error('live workbench needs explicit generate route')},
     lookup:async(key,receiptKey)=>receiptKey && params.gateway.lookup ?
       params.gateway.lookup({key,receiptKey}):{kind:'pending'},
-    async review(png,expected) {
-      return ocr ? ocr(png,expected) : {state:'needs-review',findings:['请对照原页，逐项核对项目、日期和金额。'] }
+    async review(png,expected,protectedText) {
+      // An unavailable recognizer does not make a settled image an unknown
+      // receipt. Keep the real result, highlight its source facts, require review.
+      if(ocr)try{return await ocr(png,expected,protectedText)}catch { /* explicit manual fallback */ }
+      return manualReview(expected,protectedText)
     },
-  },{limit:LIVE_SHOWCASE_PAGE_LIMIT,approvalWorker:{
-    dispatchApproved:({requestKey,page,input,receiptKey,redoPrompt})=>params.gateway.submit({key:requestKey,input,receiptKey,
-      style:redoPrompt??style.prepare({kind:page===1?'cover':'plain',imageSha:digest(input),facts:[]}).prompt}),
+  },{limit:LIVE_SHOWCASE_PAGE_LIMIT,protectCards:params.batchEnabled,approvalWorker:{
+    dispatchApproved:({requestKey,page,input,receiptKey,redoPrompt,reservation})=>params.gateway.submit({key:requestKey,input,receiptKey,
+      style:(reservation??'')+(redoPrompt??style.prepare({kind:page===1?'cover':'plain',imageSha:digest(input),facts:[]}).prompt)}),
   }})
   const active=new Map<string,Promise<unknown>>()
   let closing=false
@@ -71,7 +76,10 @@ export function createLiveShowcase(params:Params) {
         p.state==='retryable'?'blocked':p.state==='submitted'?'uncertain':p.state
       return {
         number:p.number,attempt:p.attempt,decisionVersion:p.decisionVersion??0,sourceSha:p.sourceImage,state,
-        candidate:p.candidate,decision:p.decision?{picked:p.decision.picked}:undefined,
+        // Historical jobs do not gain a false OCR result, a new SHA or a new decision.
+        candidate:p.candidate&&!p.candidate.verdict.checks?
+          {...p.candidate,verdict:{...p.candidate.verdict,checks:checkPage(p.expected)}}:p.candidate,
+        decision:p.decision?{picked:p.decision.picked}:undefined,
         canRetry:false,canRedo:false,
       }
     })
@@ -153,13 +161,17 @@ export function createLiveShowcase(params:Params) {
                  page.attempt!==a.expectedAttempt || (page.decisionVersion??0)!==a.expectedDecisionVersion || page.attempt>=3)
                 return send(res,409,{code:'cannot_redo',message:'这页已变化或已达生成次数上限，请刷新后核对。'})
               try {
-                const facts=await nativeSlideText(source,a.page)
-                const {prompt}=style.prepare({kind:a.page===1?'cover':'plain',imageSha:page.sourceImage,facts,exactText:true})
+                const locked=page.maskedImage?page.rows:undefined
+                // Protected text must not reach the model in either the image or redo JSON.
+                const facts=(await nativeSlideText(source,a.page)).filter(t=>!locked?.some(row=>row.text===t))
+                const {prompt}=style.prepare({kind:a.page===1?'cover':'plain',imageSha:page.maskedImage??page.sourceImage,facts,exactText:true})
+                if(locked && prompt.length+reservation(locked).length>4000)throw Error('masked prompt too long')
                 redo={sha:a.sha,prompt}
               } catch {
                 return send(res,409,{code:'showcase_not_dispatched',message:'原页文字过多或无法完整读取，未提交重做。请保留原页，或调整原稿后再美化。'})
               }
             }
+            if(!job.protectionVersion&&(a.action==='batch'||a.action==='generate'))await db.prepareIdleProtection(scope,job.id)
             if(closing)return send(res,503,{code:'showcase_not_dispatched',message:'工作台正在重启，请稍后再试。'})
             const selected=single?{page:a.page,attempt:a.expectedAttempt,decisionVersion:a.expectedDecisionVersion,retry:a.action==='retry',redo}:undefined
             db.requestLive(scope,job.id,{path:deckPath,preset:style.presetSha},selected)
