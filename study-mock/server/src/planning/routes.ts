@@ -1,5 +1,10 @@
 import { registerHandbookFiles } from './handbook-files.ts';
 import { registerStudentA5AuthoringRoutes } from './student-a5/authoring-routes.ts';
+import { studentA5RenderRuntime } from './student-a5/render-runtime.ts';
+import { studentA5PaidRuntime } from './student-a5/paid-runtime.ts';
+import { createStudentA5PaidJobs } from './student-a5/paid-jobs.ts';
+import { registerStudentA5PaidRoutes } from './student-a5/paid-routes.ts';
+import { acceptedStudentA5Assets } from './student-a5/approved-art.ts';
 /**
  * 研学策划工作台路由，全部挂在项目下面：/api/projects/:id/planning/*。
  *
@@ -147,8 +152,30 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
   registerHandbookFiles(app, ctx, load);
   const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
+  const renderRuntime = studentA5RenderRuntime();
+  const a5PaidRequired = process.env.YX_STUDENT_A5_PAID_PILOT_ON === '1';
+  const a5Paid = a5PaidRequired && renderRuntime
+    ? studentA5PaidRuntime() : null;
+  const a5Jobs = a5Paid && renderRuntime && a5Paid.instance === renderRuntime.instance
+    ? createStudentA5PaidJobs({journalRoot:a5Paid.journalRoot,
+      gateway:{...a5Paid.gateway,
+        available:async()=>await renderRuntime.available() && await a5Paid.gateway.available()},
+      assertCurrent:async scope=>{
+        const actual=await store().get(scope.project);
+        if(!actual || actual.tenantId!==scope.tenant || actual.revision!==scope.planningRevision ||
+            actual.studentA5?.draft.draftRevision!==scope.draftRevision ||
+            actual.studentA5.draft.sourceRevision!==scope.planningRevision ||
+            actual.studentA5.review.planningRevision!==scope.planningRevision)
+          throw new HttpError(409,'student_a5_revision','手册已更新，请刷新核对后再试');
+      }}) : null;
   if (a5DraftTenant) registerStudentA5AuthoringRoutes(app, {
     pilotTenant:a5DraftTenant, load, assertWrite:ctx.assertProjectWrite, store, now,
+    renderRuntime:a5PaidRequired && !a5Jobs ? null : renderRuntime,
+    ...(a5Jobs?{acceptedAssets:(doc:PlanningDoc,proof:boolean)=>acceptedStudentA5Assets(doc,a5Jobs,proof)}:{}),
+  });
+  if(a5Paid && a5Jobs)registerStudentA5PaidRoutes(app,{
+    tenant:a5Paid.tenant,instance:a5Paid.instance,browserProofKey:a5Paid.browserProofKey,
+    jobs:a5Jobs, load, assertWrite:ctx.assertProjectWrite, now,
   });
   const handbooks = '/api/projects/:id/planning/handbooks/:audience';
   const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);

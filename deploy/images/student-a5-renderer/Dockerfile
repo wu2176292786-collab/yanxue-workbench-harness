@@ -13,6 +13,7 @@ RUN --network=none --mount=type=bind,from=a5_fonts,target=/font-source,readonly 
     && install -m 0644 NotoSansCJKsc-Regular.otf NotoSansCJKsc-Bold.otf /usr/share/fonts/opentype/noto/ \
     && install -D -m 0644 LICENSE /usr/share/doc/student-a5-renderer/noto-cjk-LICENSE \
     && fc-cache -f
+COPY worker.py /app/worker.py
 ENV HOME=/tmp
 USER 65532:65532
 ENTRYPOINT ["python3", "-I", "-B", "/app/layout/render.py"]

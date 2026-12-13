@@ -7,7 +7,9 @@ import type { StudentSelection } from './content.mjs';
 import { writeStudentA5Selection } from './draft-store.ts';
 import { checkStudentA5Draft, studentA5Source, type StudentA5Review } from './source.ts';
 
-interface RouteContext {
+import {canRenderStudentA5, registerStudentA5RenderRoutes, type A5RenderContext} from './render-routes.ts';
+
+interface RouteContext extends A5RenderContext {
   pilotTenant: string;
   load(req: FastifyRequest): Promise<{ project: ProjectRecord; doc: PlanningDoc }>;
   assertWrite(req: FastifyRequest, project: ProjectRecord): Promise<void>;
@@ -45,7 +47,7 @@ function parse(doc: PlanningDoc, body: unknown) {
   };
 }
 
-/** Draft-only route. Intentionally has no image submission, credit use or publication. */
+/** Draft writes never submit images, consume credit or publish documents. */
 export function registerStudentA5AuthoringRoutes(app: FastifyInstance, ctx: RouteContext) {
   const base = '/api/projects/:id/planning/student-a5/draft';
   const scoped = async (req: FastifyRequest) => {
@@ -57,6 +59,7 @@ export function registerStudentA5AuthoringRoutes(app: FastifyInstance, ctx: Rout
     await ctx.assertWrite(req, result.project);
     return result.doc;
   };
+  registerStudentA5RenderRoutes(app,ctx,scoped);
   app.get(base, async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     const doc = await scoped(req);
@@ -64,7 +67,7 @@ export function registerStudentA5AuthoringRoutes(app: FastifyInstance, ctx: Rout
     const stale = state !== undefined && state.review.planningRevision !== doc.revision;
     const source = studentA5Source(doc, stale ? null : state?.review ?? null);
     return {
-      mode: 'draft-only', planningRevision: doc.revision, draftRevision: state?.draft.draftRevision ?? 0,
+      mode: 'draft-only', canRender: await canRenderStudentA5(req,ctx), planningRevision: doc.revision, draftRevision: state?.draft.draftRevision ?? 0,
       stale, source, draft: !stale ? state?.draft ?? null : null,
       assessment: state && !stale ? checkStudentA5Draft(doc, state.review, state.draft) : null,
       courses: doc.itinerary.filter(item=>item.kind === 'course').map(item=>({id:item.itemId,time:item.startAt})),
