@@ -70,19 +70,19 @@ describeBundle('patch-image-gen.mjs', () => {
     assert.ok(start > 0 && end > start)
     const code = patched.slice(start, end)
     const { default: vm } = await import('node:vm')
-    async function run({ yxJob, nativeComparison, nativeGif, storageFails }) {
+    async function run({ yxJob, nativeComparison, nativeGif, storageFails, projectSwitched }) {
       const requests = []
       const records = []
       let settled
       const ctx = {
-        AbortController, Date, isGenerating: false, activeProfile: { configured: true },
+        AbortController, Date, yxProjectEpoch: 0, isGenerating: false, activeProfile: { configured: true },
         prompt: '仿真湿地', useGif: nativeGif, mode: 'generate', references: [],
         frameCount: 2, frameDuration: 1000, comparisonEnabled: nativeComparison, comparisonTargets: [],
         canvasSurfaceRef: { current: 'preview' }, session: { start: () => true, settle: (_c, value) => { settled = value } },
         setError: () => {}, STUDIO_ROUTE: '/local-stub', provider: 'openai-compat', requestModel: 'safe-stub',
         ratio: '16:9', selectedQuality: '1K', selectedResolution: undefined, selectedGenerationQuality: 'medium',
         watermarkCapability: { status: 'unsupported' }, count: 4, workspace: undefined,
-        fetch: async (_url, options) => { requests.push(JSON.parse(options.body)); return { ok: true } },
+        fetch: async (_url, options) => { requests.push(JSON.parse(options.body)); if (projectSwitched) ctx.yxProjectEpoch++; return { ok: true } },
         readStudioBody: async () => ({ attachment: { attachmentId: 'fixture1' }, prompt: '仿真湿地', provider: 'safe-stub', model: 'stub', createdAt: 1 }),
         persistGalleryRecord: async (record) => { records.push(record); return !storageFails },
         imageVersionKey: (id) => id, hasSubscriptionRatioMismatch: () => false, t: (key) => key,
@@ -101,6 +101,9 @@ describeBundle('patch-image-gen.mjs', () => {
     const unavailable = await run({ yxJob: { yxMaterial: true, projectId: 'project-a' }, storageFails: true })
     assert.equal(unavailable.settled.notice, 'gallerySaveFailed')
     assert.equal(unavailable.settled.view.selected.id, 'fixture1')
+    const switched = await run({ yxJob: { yxMaterial: true, projectId: "project-a" }, projectSwitched: true })
+    assert.equal(switched.settled, undefined, "late result must not populate the new canvas")
+    assert.equal(switched.records[0].projectId, "project-a", "preserve original project history")
     const custom = await run({})
     assert.equal(custom.requests[0].count, 4)
     assert.equal(custom.records.length, 0)

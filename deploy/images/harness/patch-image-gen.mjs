@@ -446,6 +446,29 @@ if (patched.includes(MARK_MATERIAL_SUBMIT)) {
     '\t\t\t\tvoid submit(pending);\n\t\t\t});\n\t\t\tconst yxSlots', 'queued-submit')
   swap('if (pending.edit ? mode !== "edit" || references.length === 0 : mode !== "generate" || pending.ratio !== void 0 && ratio !== pending.ratio) return;',
     'if (pending.ratio !== void 0 && ratio !== pending.ratio) return;\n\t\t\t\tif (pending.edit ? mode !== "edit" || references.length === 0 : mode !== "generate") return;', 'queued-ratio')
+  // A project change clears prior form state but never cancels/resubmits a paid request.
+  // Keep the epoch at module scope: a late completion from an unmounted view
+  // must not update a subsequently mounted view sharing the native session.
+  const sessionMarker = 'const sessions = /* @__PURE__ */ new Map();\n\t\t/** The session of one workbench surface, created on first use. */'
+  swap(sessionMarker, 'let yxProjectEpoch = 0;\n\t\t' + sessionMarker, 'global-epoch')
+  swap('const yxPendingRef = (0, react.useRef)(null);',
+    'const yxPendingRef = (0, react.useRef)(null);\n' +
+    '\t\t\t(0, react.useEffect)(() => {\n' +
+    '\t\t\t\tif (!window.__yxStudioSlots) return;\n' +
+    '\t\t\t\tconst clearProject = () => {\n' +
+    '\t\t\t\t\tyxProjectEpoch++;\n' +
+    '\t\t\t\t\tyxPendingRef.current = null;\n' +
+    '\t\t\t\t\tclearAllReferences();\n' +
+    '\t\t\t\t\treferencesRef.current = [];\n' +
+    '\t\t\t\t\tsetPrompt("");\n' +
+    '\t\t\t\t\tsetError(null);\n' +
+    '\t\t\t\t\tsetMode("generate");\n' +
+    '\t\t\t\t\tstartNew();\n' +
+    '\t\t\t\t\tsession.keepView(void 0);\n' +
+    '\t\t\t\t};\n' +
+    '\t\t\t\twindow.addEventListener("study:workspace-changed", clearProject);\n' +
+    '\t\t\t\treturn () => { window.removeEventListener("study:workspace-changed", clearProject); };\n' +
+    '\t\t\t}, [session, Boolean(typeof window !== "undefined" && window.__yxStudioSlots)]);', 'project-reset')
   swap('selected: selected === null ? null : { id: selected.id, prompt: selected.prompt },',
     'selected: selected === null ? null : { id: selected.id, prompt: selected.prompt, projectId: selected.projectId, width: selected.attachment.width, height: selected.attachment.height },', 'selected')
   swap('refine: (instruction) => {\n\t\t\t\t\tif (isGenerating || selected === null) return;',
@@ -459,6 +482,29 @@ if (patched.includes(MARK_MATERIAL_SUBMIT)) {
     'yxPendingRef.current = { prompt: nextPrompt, edit: true, ratio: nextRatio, ...' + scope + ' };', 'reference-options')
   swap('yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio };',
     'yxPendingRef.current = { prompt: nextPrompt, ratio: nextRatio, ...' + scope + ' };', 'generate-options')
+  const oldRefineStart = 'setTimeout(() => { void continueEdit(); }, 0);'
+  swap(oldRefineStart, [
+    'const job = yxPendingRef.current;',
+    'const picked = selected;',
+    'let timer;',
+    'const attachReference = async () => {',
+    '\ttry {',
+    '\t\tconst blob = await Promise.race([fetchAttachmentBlob(picked.attachment), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("reference timed out")), 12e3); })]);',
+    '\t\tif (yxPendingRef.current !== job) return;',
+    '\t\tconst item = { id: "yx-edit-" + Date.now(), attachment: picked.attachment, previewUrl: URL.createObjectURL(blob) };',
+    '\t\treferencesRef.current = [item];',
+    '\t\tsetReferences([item]);',
+    '\t\tsetMode("edit");',
+    '\t\tchangeProvider(picked.provider, picked.channel);',
+    '\t\tsetYxTick((n) => n + 1);',
+    '\t} catch {',
+    '\t\tif (yxPendingRef.current !== job) return;',
+    '\t\tyxPendingRef.current = null;',
+    '\t\tsetError(t("imageLoadFailed"));',
+    '\t} finally { if (timer !== void 0) clearTimeout(timer); }',
+    '};',
+    'void attachReference();',
+  ].join('\n\t\t\t\t\t'), 'refine-only-current-project')
   const start = 'const submit = async () => {\n\t\t\t\tif (isGenerating || activeProfile === void 0) return;'
   const end = '\n\t\t\t(0, react.useEffect)(() => {\n\t\t\t\tconst outcome = sessionState.outcome;'
   const from = uniqueIndex(patched, start, 'material-submit:host-start')
@@ -485,7 +531,13 @@ if (patched.includes(MARK_MATERIAL_SUBMIT)) {
     'const yxHistoryFailed = yxSingle && (await Promise.allSettled(galleryEntries.map(persistGalleryRecord))).some((result) => result.status !== "fulfilled" || !result.value);\n\t\t\t\t\tconst view = galleryEntries.length > 1 ? {', 'durable-history')
   mod('notice: payload.failedCount && payload.failedCount > 0 ? t("partialSuccess", {',
     'notice: yxHistoryFailed ? t("gallerySaveFailed") : payload.failedCount && payload.failedCount > 0 ? t("partialSuccess", {', 'history-error')
+  mod('let outcome;\n\t\t\t\ttry {', 'let outcome;\n\t\t\t\tconst yxEpoch = yxProjectEpoch;\n\t\t\t\ttry {', 'submitted-project-epoch')
+  mod('session.settle(controller, outcome);', 'session.settle(controller, yxProjectEpoch === yxEpoch && outcome !== void 0 ? { ...outcome, yxEpoch } : void 0);', 'keep-other-project-off-canvas')
+  const landing = 'if (startedOnInfinite) pushTlLandings'
+  if (submit.split(landing).length !== 3) throw Error('[patch-image-gen] material-submit: expected two canvas landing locations')
+  submit = submit.split(landing).join('if (startedOnInfinite && yxProjectEpoch === yxEpoch) pushTlLandings')
   patched = patched.slice(0, from) + submit + patched.slice(to)
+  swap('session.markDelivered(outcome.seq);\n\t\t\t\tif (outcome.view !== void 0)', 'session.markDelivered(outcome.seq);\n\t\t\t\tif (outcome.yxEpoch !== void 0 && outcome.yxEpoch !== yxProjectEpoch) return;\n\t\t\t\tif (outcome.view !== void 0)', 'do-not-deliver-former-view')
   applied.push('material-submit')
 }
 
