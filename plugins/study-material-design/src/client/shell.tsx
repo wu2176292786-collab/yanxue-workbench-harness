@@ -8,15 +8,11 @@ import { CreditsPill } from './credits/CreditsPill.tsx'
 import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
 import { formatCredits } from './credits/api.ts'
 
-// 加载即自愈（见下方 SESSION_PANEL_* 注释）：旧版收起过会话面板的浏览器，
-// 宿主 pinned 偏好停在 false，面板从此不会挂载。
+// 会话面板对本产品的运营人员只展示框架「环境/工作目录」黑话——没有任何研学插件
+// 往里注册内容。宿主语义 pinned=true 面板常驻、docked；false 则 hidden。
+// 每次加载强制 pinned=false 藏掉面板；未来有运营可用内容时再恢复。
 try {
-  if (window.localStorage.getItem('dsh.sessionPanel.pinned') === 'false') {
-    window.localStorage.setItem('dsh.sessionPanel.pinned', 'true')
-  }
-  if (window.localStorage.getItem('study.sessionPanel.hidden') === '1') {
-    document.documentElement.classList.add('st-session-panel-hidden')
-  }
+  window.localStorage.setItem('dsh.sessionPanel.pinned', 'false')
 } catch { /* localStorage 不可用（隐私模式）时保持宿主默认 */ }
 
 // ---- shared data ---------------------------------------------------------------------
