@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { getStageArtifact } from './stage-preview.ts'
-import { createShowcaseBackend, createShowcaseOfficeRenderer, ShowcaseError, type ShowcasePorts } from './showcase-jobs.ts'
+import { createShowcaseBackend, createShowcaseOfficeRenderer, nativeSlideText, ShowcaseError, type ShowcasePorts } from './showcase-jobs.ts'
 import { createShowcaseStyle } from './showcase-style.ts'
 import { createLiveQueue } from './showcase-live-queue.ts'
 import { createLiveImageGateway } from './showcase-live-gateway.ts'
@@ -33,8 +33,8 @@ export function createLiveShowcase(params:Params) {
       return ocr ? ocr(png,expected) : {state:'needs-review',findings:['请对照原页，逐项核对项目、日期和金额。'] }
     },
   },{limit:LIVE_SHOWCASE_PAGE_LIMIT,approvalWorker:{
-    dispatchApproved:({requestKey,page,input,receiptKey})=>params.gateway.submit({key:requestKey,input,receiptKey,
-      style:style.prepare({kind:page===1?'cover':'plain',imageSha:digest(input),facts:[]}).prompt}),
+    dispatchApproved:({requestKey,page,input,receiptKey,redoPrompt})=>params.gateway.submit({key:requestKey,input,receiptKey,
+      style:redoPrompt??style.prepare({kind:page===1?'cover':'plain',imageSha:digest(input),facts:[]}).prompt}),
   }})
   const active=new Map<string,Promise<unknown>>()
   let closing=false
@@ -72,7 +72,7 @@ export function createLiveShowcase(params:Params) {
       return {
         number:p.number,attempt:p.attempt,decisionVersion:p.decisionVersion??0,sourceSha:p.sourceImage,state,
         candidate:p.candidate,decision:p.decision?{picked:p.decision.picked}:undefined,
-        canRetry:false,
+        canRetry:false,canRedo:false,
       }
     })
     const result={...q,mode:'live',pageCount:pages.length,pages,exported:!!job.output}
@@ -83,7 +83,10 @@ export function createLiveShowcase(params:Params) {
     const state=job.output?'done':running?'running':uncertain>=2?'waiting':
       job.pages.some(p=>p.intent)?'running':uncertain?'waiting':
       queued?(job.batch?'blocked':'idle'):failed?'blocked':'review'
-    if(state!=='running' && state!=='waiting')for(const p of pages)p.canRetry=p.state==='blocked'&&p.attempt<3
+    if(state!=='running' && state!=='waiting')for(const p of pages) {
+      p.canRetry=p.state==='blocked'&&p.attempt<3
+      p.canRedo=p.state==='review'&&!!p.candidate&&!!p.sourceSha&&p.attempt<3&&!job.output
+    }
     return {...result,batch:{enabled:true,state,total:pages.length,queued,active:running,completed,uncertain,failed}}
   }
   function send(r:ServerResponse,n:number,d:unknown){r.writeHead(n,{'content-type':'application/json; charset=utf-8'});r.end(JSON.stringify(d))}
@@ -137,14 +140,28 @@ export function createLiveShowcase(params:Params) {
         const a=JSON.parse(Buffer.concat(chunks).toString('utf8'))
         if(a?.mode!=='live')return send(res,400,{message:'操作范围无效。'})
         if(!job)return send(res,409,{message:'请先打开这份文稿的放映版面板。'})
-        if(a.action==='batch'||a.action==='generate'||a.action==='retry'){
+        if(a.action==='batch'||a.action==='generate'||a.action==='retry'||a.action==='redo'){
           const single=a.action!=='batch'
           if(single && (!Number.isSafeInteger(a.page)||!Number.isSafeInteger(a.expectedAttempt)||!Number.isSafeInteger(a.expectedDecisionVersion)))
             return send(res,400,{message:'请刷新当前页。'})
           if(a.action!=='generate'||params.batchEnabled) {
             if(!queue||!await permitted())return send(res,503,{code:'showcase_not_dispatched',message:'整套美化暂不可用，没有提交生成。'})
+            let redo:{sha:string;prompt:string}|undefined
+            if(a.action==='redo') {
+              const page=job.pages[a.page-1]
+              if(!isSha(a.sha) || !page?.sourceImage || page.state!=='review' || page.candidate?.sha!==a.sha ||
+                 page.attempt!==a.expectedAttempt || (page.decisionVersion??0)!==a.expectedDecisionVersion || page.attempt>=3)
+                return send(res,409,{code:'cannot_redo',message:'这页已变化或已达生成次数上限，请刷新后核对。'})
+              try {
+                const facts=await nativeSlideText(source,a.page)
+                const {prompt}=style.prepare({kind:a.page===1?'cover':'plain',imageSha:page.sourceImage,facts,exactText:true})
+                redo={sha:a.sha,prompt}
+              } catch {
+                return send(res,409,{code:'showcase_not_dispatched',message:'原页文字过多或无法完整读取，未提交重做。请保留原页，或调整原稿后再美化。'})
+              }
+            }
             if(closing)return send(res,503,{code:'showcase_not_dispatched',message:'工作台正在重启，请稍后再试。'})
-            const selected=single?{page:a.page,attempt:a.expectedAttempt,decisionVersion:a.expectedDecisionVersion,retry:a.action==='retry'}:undefined
+            const selected=single?{page:a.page,attempt:a.expectedAttempt,decisionVersion:a.expectedDecisionVersion,retry:a.action==='retry',redo}:undefined
             db.requestLive(scope,job.id,{path:deckPath,preset:style.presetSha},selected)
             queue.pump()
             return send(res,202,view(q,db.status(scope,job.id),true))

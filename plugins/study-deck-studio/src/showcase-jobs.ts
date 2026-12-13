@@ -35,9 +35,9 @@ type Decision = { picked: 'candidate' | 'source'; sha: string; actor: string; no
 // A receipt replaces the intent in the same transaction that claims dispatch.
 type LiveIntent = { path: string; preset: string }
 type Page = {
-  intent?: LiveIntent; receiptKey?: string
+  intent?: LiveIntent; receiptKey?: string; redoPrompt?: string
   number: number; expected: string[]; state: State; attempt: number; key?: string; lease?: number; lookupAfter?: number; decisionVersion?: number
-  history?: { attempt: number; candidate?: { sha: string; verdict: Verdict }; problem?: string }[]
+  history?: { attempt: number; receiptKey?:string; candidate?: { sha: string; verdict: Verdict }; problem?: string }[]
   sourceImage?: string; candidate?: { sha: string; verdict: Verdict }; decision?: Decision; problem?: string
 }
 type Job = {
@@ -53,7 +53,7 @@ export type ShowcasePreparedPage = Readonly<{
 export interface ShowcaseApprovalWorker {
   /** Must verify a fresh signed human approval pinned to identity, source & attempt,
    * gate price/budget and dedupe before forwarding. No browser/Agent implementation. */
-  dispatchApproved(request: ShowcasePreparedPage & { receiptKey?:string; scope: Scope; input: Uint8Array; style: string }): Promise<SubmitResult>
+  dispatchApproved(request: ShowcasePreparedPage & { redoPrompt?:string; receiptKey?:string; scope: Scope; input: Uint8Array; style: string }): Promise<SubmitResult>
 }
 export class ShowcaseError extends Error {
   readonly code: string
@@ -86,6 +86,35 @@ const xmlText = (s: string) => s.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[a-f\d]
   }
   return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[raw] ?? entity
 })
+/** Extract only this displayed slide's native text. Never use notes, other slides,
+ * OCR from a candidate, or expected[] (it also contains derived amount labels).
+ * Existing jobs predate this feature, so read the SHA-checked original on demand. */
+export async function nativeSlideText(source:Uint8Array,number:number) {
+  const zip=await JSZip.loadAsync(source)
+  const slide=(await getOrderedSlideParts(zip))[number-1]
+  if(!slide?.rId || slide.displayIndex!==number)throw Error('missing slide')
+  const xml=await zip.file(slide.slidePath)?.async('string')
+  if(!xml || xml.length>2_000_000 || /<!\[CDATA\[|<p:cNvPr\b[^>]*\bhidden="(?:1|true)"/.test(xml))
+    throw Error('unsupported slide text')
+  const facts:string[]=[]
+  let chars=0, runs=0
+  for(const para of xml.matchAll(/<a:p(?:\s[^>]*)?>([\s\S]*?)<\/a:p>/g)){
+    let text=''
+    for(const run of para[1].matchAll(/<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>|<a:(br|tab)\b[^>]*>/g)){
+      if(run[2])text+=run[2]==='br'?'\n':'\t'
+      else {text+=xmlText(run[1]);runs++}
+      if(text.length>4000)throw Error('paragraph too long')
+    }
+    if(text.trim()) {
+      chars+=text.length
+      if(chars>4000 || facts.length>=1000)throw Error('slide too long')
+      facts.push(text)
+    }
+  }
+  // Never silently send an incomplete transcript.
+  if(!facts.length || runs!==(xml.match(/<\/a:t>/g)??[]).length)throw Error('incomplete slide text')
+  return facts
+}
 async function sourcePages(source: Uint8Array, limit: number) {
   if (!source.byteLength || source.byteLength > maximumInput) fail('bad_source_size', '源稿超过试点大小限制。')
   let zip: JSZip
@@ -191,7 +220,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
     })
   }
   function reset(p: Page) {
-    ;(p.history ??= []).push({ attempt: p.attempt, candidate:p.candidate, problem:p.problem })
+    ;(p.history ??= []).push({ attempt: p.attempt, receiptKey:p.receiptKey, candidate:p.candidate, problem:p.problem })
     p.state='queued'; p.attempt++
     delete p.candidate; delete p.key; delete p.problem; delete p.receiptKey; delete p.lookupAfter
   }
@@ -199,7 +228,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
     liveJobs,
     /** Arm only untouched attempts. A refresh/GET, stored preview, failed or unknown page never grants intent. */
     requestLive(scope:Scope,id:string,intent:LiveIntent,
-                single?:{page:number; attempt:number; decisionVersion:number; retry:boolean}) {
+                single?:{page:number; attempt:number; decisionVersion:number; retry:boolean; redo?:{sha:string;prompt:string}}) {
       return mutate(scope,id,j=>{
         if(!options.approvalWorker || j.output || !j.sourceArtifact) fail('not_available','文稿已合成或不可用。')
         const arm=(p:Page)=>{
@@ -217,7 +246,17 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         if (p.attempt!==single.attempt || (p.decisionVersion??0)!==single.decisionVersion)
           fail('stale_decision','当前页已更新，请刷新。')
         if (j.pages.some(other=>other.intent && other!==p))fail('busy','正在美化其他页面，请稍后再试。')
-        if(single.retry) {
+        if(single.redo) {
+          // Repeat these checks in the write transaction: another tab could have
+          // accepted, re-rendered or exported during asynchronous PPTX extraction.
+          if(single.retry || p.attempt>=3 || p.state!=='review' || p.decision || !p.sourceImage ||
+             !p.candidate || p.candidate.sha!==single.redo.sha ||
+             j.pages.some(other=>other.intent || ['submitted','uncertain'].includes(other.state)) ||
+             !single.redo.prompt || single.redo.prompt.length>4000)
+            fail('cannot_redo','只能重做尚未采用、已收到结果的当前页，每页最多生成三次。')
+          reset(p)
+          p.redoPrompt=single.redo.prompt
+        } else if(single.retry) {
           if(p.state!=='retryable' || p.attempt>=3)fail('cannot_retry','仅确认未扣积分的失败页可以重试，最多三次。')
           reset(p)
         }
@@ -300,7 +339,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         if(job.output || page.state!=='awaiting-approval' || page.key!==pin.requestKey || page.attempt!==pin.attempt ||
            (page.decisionVersion??0)!==pin.decisionVersion || page.sourceImage!==pin.imageSha || job.sourceSha!==pin.sourceSha ||
            job.sourceArtifact!==pin.sourceArtifact) fail('stale_decision','已确认的页面或原稿已变化，请刷新。')
-        if(receipt || page.intent) {
+        if(receipt || page.intent || page.redoPrompt) {
           if(!receipt || !page.intent || page.intent.path!==receipt.path || page.intent.preset!==receipt.preset ||
               !/^[a-f0-9]{64}$/.test(receipt.key))return fail('stale_decision','美化任务已暂停或变更。')
           // SQLite's write lock fences concurrent processes, including after an instance restart.
@@ -313,7 +352,7 @@ export function createShowcaseBackend(filename: string, ports: ShowcasePorts, op
         page.state='submitted';page.lookupAfter=time()+90_000
       })
       let result: SubmitResult
-      try { result=await worker.dispatchApproved({...pin,receiptKey:receipt?.key,scope,input:blob(scope,pin.imageSha),style:armed.style}) }
+      try { result=await worker.dispatchApproved({...pin,redoPrompt:pageOf(armed,pin.page).redoPrompt,receiptKey:receipt?.key,scope,input:blob(scope,pin.imageSha),style:armed.style}) }
       catch { result={kind:'pending'} }
       return finish(scope,pin.jobId,pin.page,pin.requestKey,result)
     },

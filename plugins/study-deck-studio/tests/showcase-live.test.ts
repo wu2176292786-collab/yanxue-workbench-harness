@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {createHash} from 'node:crypto'
-import {mkdtemp,rm,writeFile} from 'node:fs/promises'
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:http'
@@ -122,9 +122,9 @@ test('40 pages open without dispatch; 41 and 86 are rejected with actionable cou
 })
 
 // Local HTTP entry with the actual gateway adapter and a synthetic provider only.
-async function batchHarness(t:import('node:test').TestContext,count:number) {
+async function batchHarness(t:import('node:test').TestContext,count:number,slides?:string[]) {
   const root=await mkdtemp(join(tmpdir(),'showcase-batch-'))
-  const source=await fixture(Array.from({length:count},(_,i)=>'研学项目第 '+(i+1)+' 页'))
+  const source=await fixture(slides??Array.from({length:count},(_,i)=>'研学项目第 '+(i+1)+' 页'))
   const path=join(root,'demo.pptx')
   await writeFile(path,source)
   const submissions:string[]=[], lookups:string[]=[], invalid:string[]=[]
@@ -133,7 +133,7 @@ async function batchHarness(t:import('node:test').TestContext,count:number) {
   const hooks={
     pilot:true,capability:true,stale:false,
     render:async (_page:number)=>original,
-    submit:async (_idem:string)=>success(),
+    submit:async (_idem:string,_form:FormData)=>success(),
     lookup:async (_idem:string)=>pending(),
   }
   const broker:typeof fetch=async(raw,init)=>{
@@ -150,7 +150,7 @@ async function batchHarness(t:import('node:test').TestContext,count:number) {
       hdr.get('x-yx-ppt-page')!=='v1'||!(init.body instanceof FormData)||!init.body.has('image'))invalid.push('route')
     const idem=hdr.get('idempotency-key')!
     submissions.push(idem)
-    return hooks.submit(idem)
+    return hooks.submit(idem,init!.body as FormData)
   }
   let live:ReturnType<typeof createLiveShowcase>|undefined
   let server:ReturnType<typeof createServer>|undefined, api=''
@@ -316,4 +316,79 @@ test('receipt lookup does not turn plain 409, mismatched proof, unmetered body o
   const g=createLiveImageGateway(env,async()=>responses[used++])!
   for(const _r of responses) assert.equal((await g.lookup({key:attempt})).kind,'pending')
   assert.equal(used,responses.length)
+})
+
+test('redo p6 pins the reviewed candidate, original image + native text, never redraws adjacent pages or charges twice on double click',async t=>{
+  const exact='集合与往程 08:30—09:20 学校 → 科技馆 & 科学探究'
+  const b=await batchHarness(t,6,['封面','学习目标','课程重点','小组任务','其他页不可出现在重做请求中',exact])
+  await b.get();await b.post('batch')
+  const first=await b.until('review')
+  const originalCandidate=first.pages[5].candidate.sha
+  assert.equal(first.pages[5].canRedo,true)
+  const request={...b.page(6),sha:originalCandidate}
+  assert.equal((await b.post('redo',request,{'x-yx-actor':'agent'})).status,403)
+  assert.equal((await b.post('redo',{...request,sha:'0'.repeat(64)})).status,409)
+  assert.equal((await b.post('redo',{...request,expectedDecisionVersion:1})).status,409)
+  assert.equal((await b.post('retry',request)).status,409)
+  assert.equal(b.submissions.length,6)
+  const after=png(88,99,100), forms:FormData[]=[]
+  const gate=Promise.withResolvers<void>()
+  b.hooks.submit=async(_idem,form)=>{
+    forms.push(form)
+    await gate.promise
+    return Response.json({data:[{b64_json:after.toString('base64')}]},{headers:{'x-yx-ppt-metered':'1'}})
+  }
+  try {
+    const both=await Promise.all([b.post('redo',{...request,prompt:'集合与住宿',facts:['别的文字']}),b.post('redo',request)])
+    assert.deepEqual(both.map(r=>r.status).sort(),[202,409])
+    assert.equal((await b.get()).pages[5].canRedo,false)
+    assert.equal((await b.post('redo',{...request,expectedAttempt:2})).status,409)
+    assert.equal((await b.post('choose',{...request,picked:'candidate',confirmReviewed:true})).status,409)
+  }finally{gate.resolve()}
+  const second=await b.until('review')
+  assert.equal(forms.length,1)
+  const prompt=String(forms[0].get('prompt'))
+  assert.match(prompt,/禁止换词.*改变语义/)
+  assert.doesNotMatch(prompt,/住宿|别的文字|其他页不可/)
+  assert.deepEqual(JSON.parse(prompt.split('\n')[1]),{facts:[exact]})
+  assert.deepEqual(Buffer.from(await (forms[0].get('image') as Blob).arrayBuffer()),original)
+  assert.equal(second.pages[5].candidate.sha,sha(after))
+  assert.equal(second.pages[5].attempt,2)
+  assert.deepEqual(second.pages.slice(0,5),first.pages.slice(0,5))
+  assert.equal(new Set(b.submissions).size,7)
+  assert.equal((await b.post('redo',{...request,expectedAttempt:2})).status,409)
+  assert.equal((await b.post('choose',{...b.page(1),sha:sha(candidate),picked:'candidate',confirmReviewed:true})).status,200)
+  assert.equal((await b.post('redo',{...b.page(1),sha:sha(candidate),expectedDecisionVersion:1})).status,409)
+  assert.equal((await b.post('redo',{...request,expectedAttempt:2,sha:sha(after)})).status,202)
+  assert.equal((await b.until('review')).pages[5].canRedo,false)
+  assert.equal((await b.post('redo',{...request,expectedAttempt:3,sha:sha(after)})).status,409)
+  assert.equal(b.submissions.length,8)
+  assert.deepEqual(await readFile(b.path),b.source)
+})
+
+test('redo cannot truncate overlong native text; the first candidate remains selectable without a new call',async t=>{
+  const b=await batchHarness(t,1,['行程与课程'.repeat(780)])
+  await b.get();await b.post('batch')
+  const originalPage=(await b.until('review')).pages[0]
+  const r=await b.post('redo',{...b.page(1),sha:sha(candidate)})
+  assert.equal(r.status,409)
+  assert.equal((await r.json() as any).code,'showcase_not_dispatched')
+  assert.deepEqual((await b.get()).pages[0],originalPage)
+  assert.equal(b.submissions.length,1)
+})
+
+test('unknown paid redo cannot trigger a second automatic or explicit redo, including a restart',async t=>{
+  const b=await batchHarness(t,1,['集合与往程'])
+  await b.get();await b.post('batch');await b.until('review')
+  b.hooks.submit=async()=>b.pending()
+  const payload={...b.page(1),sha:sha(candidate)}
+  assert.equal((await b.post('redo',payload)).status,202)
+  assert.equal((await b.until('waiting')).pages[0].canRedo,false)
+  await b.boot()
+  assert.equal((await b.post('redo',{...payload,expectedAttempt:2})).status,409)
+  assert.equal((await b.post('retry',{...payload,expectedAttempt:2})).status,409)
+  await b.post('batch')
+  assert.equal((await b.get()).pages[0].state,'uncertain')
+  assert.equal(b.submissions.length,2)
+  assert.equal(new Set(b.submissions).size,2)
 })
