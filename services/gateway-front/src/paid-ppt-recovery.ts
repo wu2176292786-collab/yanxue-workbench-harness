@@ -24,6 +24,10 @@ export function createPaidPptRecovery(config: Config, redis: RedisClient, fetche
   const receiptId = (attempt: string) => hash(JSON.stringify(['yx-paid-ppt-v1', scope, attempt]));
   const redisKey = (attempt: string) => 'yx:ppt-paid:receipt:' + receiptId(attempt);
   const path = (attempt: string) => join(config.root, receiptId(attempt)+'.png');
+  async function syncDirectory() {
+    const dir=await open(config.root,constants.O_RDONLY|constants.O_DIRECTORY);
+    try { await dir.sync(); } finally { await dir.close(); }
+  }
   // The backing data is scoped by a trusted Spawner user ID, not a browser-supplied
   // identity or the rotating virtual key hash. Fail closed on deleted/missing keys.
   async function authorize(key: string | null): Promise<boolean> {
@@ -49,20 +53,30 @@ export function createPaidPptRecovery(config: Config, redis: RedisClient, fetche
     if (Date.now()-lastCleanup>3_600_000) {
       lastCleanup=Date.now();
       for (const entry of await readdir(config.root,{withFileTypes:true})) {
-        if (!entry.isFile() || !/^[a-f0-9]{64}\.png$/.test(entry.name)) continue;
+        if (!entry.isFile() || !/^[a-f0-9]{64}\.(?:png|claim)$/.test(entry.name)) continue;
         const file=join(config.root,entry.name);
         try {if ((await stat(file)).mtimeMs<Date.now()-(days+1)*86_400_000) await unlink(file);}
         catch(e) {if ((e as NodeJS.ErrnoException).code!=='ENOENT') throw e;}
       }
     }
-    return await redis.command(['EVAL',CLAIM,2,redisKey(attempt),'yx:ppt-paid:window:'+scope,days*86_400])===1;
+    if (await redis.command(['EVAL',CLAIM,2,redisKey(attempt),'yx:ppt-paid:window:'+scope,days*86_400])!==1) return false;
+    // Redis may lose un-snapshotted state after a crash. The exclusive, synced
+    // disk marker separately preserves the no-dispatch-twice decision.
+    try {
+      const marker=await open(join(config.root,receiptId(attempt)+'.claim'),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL,0o600);
+      try { await marker.sync(); } finally { await marker.close(); }
+      await syncDirectory();
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code==='EEXIST') return false;
+      throw e;
+    }
   }
   async function stage(attempt: string, input: Uint8Array) {
     const bytes=verifyShowcasePng(input);
     const target=await open(path(attempt),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL,0o600);
     try { await target.writeFile(bytes); await target.sync(); } finally { await target.close(); }
-    const dir=await open(config.root,constants.O_RDONLY|constants.O_DIRECTORY);
-    try { await dir.sync(); } finally { await dir.close(); }
+    await syncDirectory();
     return { key:redisKey(attempt), digest:hash(bytes) };
   }
   async function get(attempt: string): Promise<Buffer|null> {
