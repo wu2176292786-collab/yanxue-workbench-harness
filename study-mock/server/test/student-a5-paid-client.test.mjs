@@ -73,7 +73,7 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     itinerary:schedule.map((s,i)=>({itemId:i===0?'meet':stations[i-1].id,startAt:s.time,title:s.activity,day:1,kind:i===0?'other':'course'})),
     studentA5:{draft,review:{projectId:'p_test',tenantId:'t_pilot',planningRevision:7,
       meetingPoint:'校门',checklist:facts.checklist,safety:facts.safety,scheduleLabels:{},stationIds:source.stationIds}}};
-  const app=fastify();let dispatch=0, lookups=0;
+  const app=fastify();let dispatch=0, lookups=0;const decisions=[];
   const proofKey='c'.repeat(64), now=Date.now(), endpoint='/api/projects/p_test/planning/student-a5/art';
   app.addHook('preHandler',async req=>{req.tenant={sub:req.headers['x-test-tenant']??'t_pilot',inst:'inst_pilot'}});
   app.setErrorHandler((e,_req,reply)=>reply.code(e.status ?? e.statusCode ?? 500).send({code:e.code,message:e.message}));
@@ -81,7 +81,7 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     load:async()=>({doc,project:{tenantId:'t_pilot'}}),assertWrite:async()=>{},
     jobs:{
       available:async()=>true,status:()=>[],generate:()=>{dispatch++;return {state:'pending'}},
-      reconcile:()=>{lookups++;return {state:'pending'}},decide:()=>({}),image:()=>null,
+      reconcile:()=>{lookups++;return {state:'pending'}},decide:(_s,_p,d)=>{decisions.push(d);return {};},image:()=>null,
     }});
   try {
     const payload={expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover',expectedAttempt:0,expectedPriceMinor:1250000};
@@ -96,6 +96,16 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     assert.equal(good.statusCode,200,good.body);
     assert.equal((await app.inject({url:endpoint})).statusCode,200);
     assert.equal((await app.inject({method:'POST',url:endpoint+'/reconcile',payload:{expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover'}})).statusCode,200);
+    const skip={expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover',choice:'skip-pending',expectedAttempt:1};
+    const decide=(payload,headers)=>app.inject({method:'POST',url:endpoint+'/decision',payload,headers});
+    for(const patch of [{digest:'1'.repeat(64)},{expectedAttempt:0},{expectedAttempt:4},{expectedAttempt:'1'},
+      {choice:'omit'},{skipArt:true},{rejectedReason:'staging'}])
+      assert.equal((await decide({...skip,...patch})).statusCode,422);
+    assert.equal((await decide({...skip,expectedDraftRevision:0})).statusCode,409);
+    assert.equal((await decide(skip,{'x-yx-actor':'agent'})).statusCode,404);
+    assert.equal((await decide(skip,{'x-test-tenant':'other'})).statusCode,404);
+    assert.equal((await decide(skip)).statusCode,200);
+    assert.deepEqual(decisions,[{choice:'skip-pending',expectedAttempt:1}]);
     assert.equal(dispatch,1);
     assert.equal(lookups,1);
     const {acceptedStudentA5Assets}=await import('../src/planning/student-a5/approved-art.ts');
@@ -107,6 +117,11 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     const waiting={...reader,status:()=>[{slot:'cover',state:'pending'}]};
     assert.deepEqual(Object.keys(await acceptedStudentA5Assets(doc,waiting,true)),[]);
     await assert.rejects(acceptedStudentA5Assets(doc,waiting,false),{code:'student_a5_art_unreviewed'});
+    for (const state of ['pending','review']){
+      const noArt=skipArt=>({...reader,status:()=>[{slot:'cover',state,skipArt,digest}]});
+      await assert.rejects(acceptedStudentA5Assets(doc,noArt('true'),false),{code:'student_a5_art_unreviewed'});
+      assert.deepEqual(Object.keys(await acceptedStudentA5Assets(doc,noArt(true),false)),[]);
+    }
   } finally { await app.close(); }
 });
 
@@ -132,4 +147,20 @@ test('runtime requires all pilot inputs and reads the current virtual key after 
   assert.deepEqual(headers,['Bearer sk-fixture-long-identifier','Bearer sk-fixture-rotated-identifier']);
   key=null;
   assert.equal(await runtime.gateway.available(),false);
+});
+
+test('only a bounded explicit pre-settlement refusal means no Workbench charge',async()=>{
+  const config={base:'http://gateway-front:4000/v1',virtualKey:'sk-fixture-authorized-tenant',dispatchKey:'b'.repeat(64)};
+  const attempt='c'.repeat(64);
+  const response=(status,reason,metered)=>new Response('untrusted-provider-detail',{status,headers:{
+    'x-yx-a5-rejected':reason,'x-yx-a5-metered':metered}});
+  for(const reason of ['envelope','format','dimensions','staging']) {
+    const gw=createStudentA5PaidGateway(config,async()=>response(502,reason,'0'));
+    assert.deepEqual(await gw.submit(attempt,{aspect:'2:3',prompt:'封面'}),{state:'rejected',reason});
+    assert.deepEqual(await gw.lookup(attempt),{state:'rejected',reason});
+  }
+  for(const args of [[502,'unknown','0'],[502,'format','1'],[502,'dimensions',''],[503,'format','0'],[202,'format','0']]) {
+    const gw=createStudentA5PaidGateway(config,async()=>response(...args));
+    assert.deepEqual(await gw.lookup(attempt),{state:'pending'});
+  }
 });

@@ -5,8 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { HttpError } from '../../errors.ts';
 import type { IllustrationPlan } from './illustration-plan.ts';
 import type { A5PaidRoutesJobs, A5PaidScope } from './paid-routes.ts';
+import { isA5Rejection, type A5Receipt as Receipt } from './paid-gateway-client.ts';
 
-type Receipt = {state:'pending'} | {state:'ready'; png:Buffer; sha256:string};
 interface Options {
   journalRoot: string;
   gateway: {
@@ -18,7 +18,10 @@ interface Options {
   assertCurrent(scope:A5PaidScope):void|Promise<void>;
 }
 type State = 'pending'|'review'|'accepted'|'omitted';
-interface Row { intent:string; state:State; attempt:number; digest:string|null }
+interface Row {
+  intent:string; state:State; attempt:number; digest:string|null;
+  rejected:string|null; skip_basis:string|null;
+}
 const hash=(v:string|Uint8Array)=>createHash('sha256').update(v).digest('hex');
 const hex=/^[a-f0-9]{64}$/;
 const okId=(s:string)=>typeof s==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(s);
@@ -60,7 +63,12 @@ export function createStudentA5PaidJobs({journalRoot,gateway,assertCurrent}:Opti
           digest TEXT, png BLOB, UNIQUE(tenant,project,slot,basis,attempt)
         ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS one_unresolved
-          ON art(tenant,project,slot) WHERE state='pending';`);
+          ON art(tenant,project,slot) WHERE state='pending';
+        CREATE TABLE IF NOT EXISTS art_outcome(
+          intent TEXT PRIMARY KEY REFERENCES art(intent),
+          rejected TEXT CHECK(rejected IN ('envelope','format','dimensions','staging')),
+          skip_basis TEXT
+        ) STRICT;`);
       const result=body(db);
       db.exec('COMMIT');
       return result;
@@ -86,7 +94,8 @@ export function createStudentA5PaidJobs({journalRoot,gateway,assertCurrent}:Opti
   function latest(db:DatabaseSync,s:A5PaidScope,p:IllustrationPlan) {
     // A changed brief never reuses a previous decision. An unresolved receipt
     // still blocks this slot until its original request is reconciled.
-    return db.prepare(`SELECT intent,state,attempt,digest FROM art
+    return db.prepare(`SELECT intent,state,attempt,digest,rejected,skip_basis FROM art
+      LEFT JOIN art_outcome USING(intent)
       WHERE tenant=? AND project=? AND slot=? AND (basis=? OR state='pending')
       ORDER BY (state='pending') DESC,attempt DESC LIMIT 1`)
       .get(s.tenant,s.project,p.slot,p.visualBasis) as unknown as Row|undefined;
@@ -95,6 +104,8 @@ export function createStudentA5PaidJobs({journalRoot,gateway,assertCurrent}:Opti
     const r=latest(db,s,p), state=r?.state??'idle',attempt=r?.attempt??0;
     return {slot:p.slot,page:p.page,attempt,state,
       canGenerate:state!=='pending'&&state!=='accepted'&&attempt<3,
+      ...(state==='pending' && isA5Rejection(r?.rejected)?{rejectedReason:r.rejected}:{}),
+      ...((state==='pending'||state==='review') && r?.skip_basis===p.visualBasis?{skipArt:true}:{}),
       ...(r?.digest&&(state==='review'||state==='accepted')?{digest:r.digest}:{})};
   }
   function insert(db:DatabaseSync,s:A5PaidScope,p:IllustrationPlan,attempt:number,price:number) {
@@ -120,8 +131,17 @@ export function createStudentA5PaidJobs({journalRoot,gateway,assertCurrent}:Opti
     // during the request. A late response cannot revert a newer decision.
     if(reply?.state==='ready'&&pngOK(reply.png,reply.sha256)){
       const {png,sha256}=reply;
+      // A late image remains viewable and can be adopted without paying
+      // again. A deliberate no-art selection stays in force until adoption.
       transaction(db=>db.prepare(`UPDATE art SET state='review',png=?,digest=?
         WHERE intent=? AND state='pending'`).run(png,sha256,key));
+    } else if(reply?.state==='rejected' && isA5Rejection(reply.reason)) {
+      const {reason}=reply;
+      // Keep the original intent blocked. A subsequent lost response must not
+      // erase an explicit gateway refusal, and a refusal cannot demote a PNG.
+      transaction(db=>db.prepare(`INSERT INTO art_outcome(intent,rejected)
+        SELECT intent,? FROM art WHERE intent=? AND state='pending'
+        ON CONFLICT(intent) DO UPDATE SET rejected=excluded.rejected`).run(reason,key));
     }
     await assertCurrent(s);
     return transaction(db=>view(db,s,p));
@@ -149,10 +169,19 @@ export function createStudentA5PaidJobs({journalRoot,gateway,assertCurrent}:Opti
       if(!r||r.state!=='pending')return transaction(db=>view(db,s,p));
       return receive(s,p,r.intent,()=>gateway.lookup(r.intent));
     },
-    async decide(s,p,{choice,digest}) {
+    async decide(s,p,decision) {
       await check(s,[p]);
       return transaction(db=>{
         const r=latest(db,s,p);
+        if(decision.choice==='skip-pending') {
+          // No-art is a document decision for this brief, never a refund or a
+          // fresh generation attempt. Keep the original receipt queryable.
+          if(r?.state!=='pending' || r.attempt!==decision.expectedAttempt)throw conflict();
+          db.prepare(`INSERT INTO art_outcome(intent,skip_basis) VALUES(?,?)
+            ON CONFLICT(intent) DO UPDATE SET skip_basis=excluded.skip_basis`).run(r.intent,p.visualBasis);
+          return view(db,s,p);
+        }
+        const {choice,digest}=decision;
         if(r?.state==='pending')throw conflict();
         if(choice==='adopt'){
           if(!r||!digest||!asset(db,r,digest))throw conflict();

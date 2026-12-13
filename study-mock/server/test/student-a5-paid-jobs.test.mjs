@@ -195,3 +195,52 @@ test('a separate process dying inside dispatch leaves exactly one recoverable in
   assert.deepEqual(f.queries,[child.stdout]);
   assert.equal(f.calls.length,0);
 });
+
+test('no-art keeps uncertain intent queryable, bound to its brief and blocked from duplicate billing',async t=>{
+  const f=fixture(t), jobs=f.reload();
+  f.onSubmit=async()=>{throw new Error('timeout')};
+  const first=await jobs.generate(project,plan,input);
+  assert.equal(first.state,'pending');
+  assert.equal(first.rejectedReason,undefined);
+  const skip={choice:'skip-pending',expectedAttempt:1};
+  await assert.rejects(jobs.decide(project,plan,{...skip,expectedAttempt:2}),conflict);
+  const skipped=await jobs.decide(project,plan,skip);
+  assert.deepEqual(skipped,{...first,skipArt:true,canGenerate:false});
+  assert.deepEqual((await f.reload().status(project,[plan]))[0],skipped);
+  const changed={...plan,visualBasis:hash('next')};
+  assert.equal((await jobs.status(project,[changed]))[0].skipArt,undefined);
+  await assert.rejects(jobs.generate(project,changed,input),conflict);
+  await assert.rejects(jobs.generate(project,plan,{...input,expectedAttempt:1}),conflict);
+  assert.deepEqual(await f.reload().reconcile(project,plan),skipped);
+  f.onQuery=async()=>ready;
+  const late=await f.reload().reconcile(project,plan);
+  assert.equal(late.state,'review');
+  assert.equal(late.skipArt,true);
+  assert.deepEqual(await f.reload().image(project,plan,late.digest),png);
+  await assert.rejects(jobs.decide(project,plan,skip),conflict);
+  const adopted=await jobs.decide(project,plan,{choice:'adopt',digest:late.digest});
+  assert.equal(adopted.state,'accepted');
+  assert.equal(adopted.skipArt,undefined);
+  assert.deepEqual(f.queries,[f.calls[0].key,f.calls[0].key]);
+  assert.equal(f.calls.length,1);
+});
+
+test('bounded non-billing receipt survives refresh, no-art and inconclusive queries without unblocking generation',async t=>{
+  for (const direct of [true,false]) {
+    const f=fixture(t), jobs=f.reload(), rejected={state:'rejected',reason:'dimensions'};
+    f.onSubmit=async()=>direct ? rejected : pending;
+    const row=await jobs.generate(project,plan,input);
+    assert.equal(row.rejectedReason,direct?'dimensions':undefined);
+    await jobs.decide(project,plan,{choice:'skip-pending',expectedAttempt:1});
+    f.onQuery=async()=>rejected;
+    const result=await jobs.reconcile(project,plan);
+    assert.deepEqual(result,{slot:'A',page:6,attempt:1,state:'pending',canGenerate:false,skipArt:true,rejectedReason:'dimensions'});
+    f.onQuery=async()=>({state:'rejected',reason:'unknown details'});
+    assert.deepEqual(await f.reload().reconcile(project,plan),result);
+    f.onQuery=async()=>{throw Error('network error')};
+    assert.deepEqual(await f.reload().reconcile(project,plan),result);
+    await assert.rejects(jobs.generate(project,plan,{...input,expectedAttempt:1}),conflict);
+    assert.equal(f.calls.length,1);
+    assert.deepEqual(new Set(f.queries),new Set([f.calls[0].key]));
+  }
+});

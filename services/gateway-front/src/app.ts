@@ -1,7 +1,7 @@
-import { A5_GENERATE, A5_RESULT, A5_STATUS, A5_PRICE_MODEL, parseA5ImageBody, verifyA5Dispatch } from './student-a5-paid.ts';
+import { A5_GENERATE, A5_RESULT, A5_STATUS, A5_PRICE_MODEL, type A5Rejection, parseA5ImageBody, verifyA5Dispatch } from './student-a5-paid.ts';
 import { createPaidPptRecovery, paidPptKey } from './paid-ppt-recovery.ts';
 import { verifyShowcasePng } from "./showcase-receipts.ts";
-import { normalizeShowcaseResult } from "./showcase-result.ts";
+import { inspectInlinePng, normalizeShowcaseResult } from "./showcase-result.ts";
 /**
  * Gateway front: the contract §6 error envelope, the §5 model whitelist and the
  * TASK-2.3 per-user concurrency gate, in front of LiteLLM.
@@ -259,6 +259,15 @@ function sendError(res: ServerResponse, err: YxError, id: string): void {
   }
   res.writeHead(payload.status, { ...payload.headers, "content-length": Buffer.byteLength(payload.body) });
   res.end(payload.body);
+}
+
+// A generic 502, an upstream failure or a missing receipt is *not* proof
+// of non-billing. Only a committed pre-settlement rejection has these headers.
+function sendA5Rejection(res:ServerResponse,id:string,reason:A5Rejection) {
+  res.setHeader('cache-control','private, no-store');
+  res.setHeader('x-yx-a5-metered','0');
+  res.setHeader('x-yx-a5-rejected',reason);
+  sendError(res,{status:502,code:'upstream_error',details:{}},id);
 }
 
 function queueError(err: unknown): YxError {
@@ -553,6 +562,10 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       }
       try {
         const png = await a5Recovery.get(attempt!);
+        if (!png) {
+          const reason=await a5Recovery.a5Rejection(attempt!);
+          if(reason) return sendA5Rejection(res,id,reason);
+        }
         if (!png) { res.writeHead(202,{'content-type':'application/json'});res.end('{"state":"pending"}');return; }
         res.writeHead(200,{'content-type':'application/json','x-yx-a5-metered':'1','x-content-type-options':'nosniff'});
         res.end(JSON.stringify({data:[{b64_json:png.toString('base64')}]}));return;
@@ -918,6 +931,14 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     a5Size?: '1024x1536' | '1536x1024',
   ): Promise<void> {
     const strictImage = config.isolatedShowcase || paidPpt;
+    async function rejectA5(reason:A5Rejection) {
+      // The provider may have done work. Hold its quota, never issue another
+      // submission, and only assert zero Workbench charge after the CAS.
+      await keepUnknownReservation(reservation,'a5_invalid_'+reason);
+      if (reservation && recovery && await recovery.rejectA5(reservation.idempotencyKey,reason).catch(()=>false))
+        return sendA5Rejection(res,id,reason);
+      sendError(res,{status:502,code:'upstream_error',details:{}},id);
+    }
     const upstreamUrl = `${config.upstreamBase}${a5Size ? "/v1/images/generations" : req.url ?? "/"}`;
     const imageHeaders=forwardedHeaders(req,id);
     delete imageHeaders["x-yx-ppt-page"];
@@ -990,6 +1011,10 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
     const headersOut = responseHeaders(upstream, id);
     Object.assign(headersOut, queueHeaders(admission));
+    if (a5Size) {
+      delete headersOut['x-yx-a5-rejected'];
+      delete headersOut['x-yx-a5-metered'];
+    }
     if (key) {
       budgets.observeSpend(key, upstream.headers.get("x-litellm-key-spend"));
       const budgetRemaining = await budgets.remainingHeader(key);
@@ -1002,6 +1027,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
     if (strictImage && (tooLargeToInspect || !upstream.body)) {
       await upstream.body?.cancel().catch(() => {});
+      if (a5Size) return rejectA5('envelope');
       await keepUnknownReservation(reservation, "isolated_invalid_body");
       sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
       return;
@@ -1057,6 +1083,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
     if (strictImage && overflow) {
       await reader.cancel().catch(() => {});
+      if (a5Size) return rejectA5('envelope');
       await keepUnknownReservation(reservation, "isolated_response_overflow");
       sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
       return;
@@ -1090,16 +1117,23 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
     let pptReceipt: { key:string; digest:string }|undefined;
-    if (paidPpt) {
+    if (a5Size) {
+      const candidate=inspectInlinePng(payload);
+      if (candidate.kind!=='png') return rejectA5(candidate.reason);
+      const w=candidate.bytes.readUInt32BE(16), h=candidate.bytes.readUInt32BE(20);
+      const requested=a5Size==='1024x1536' ? 2/3 : 3/2;
+      if (w<640 || h<640 || w*h>16_000_000 || Math.abs((w/h)/requested-1)>.02)
+        return rejectA5('dimensions');
+      try { verifyShowcasePng(candidate.bytes,'student-a5'); }
+      catch { return rejectA5('format'); }
+      if (!reservation || !recovery) return rejectA5('staging');
+      try { pptReceipt=await recovery.stage(reservation.idempotencyKey,candidate.bytes); }
+      catch { return rejectA5('staging'); }
+    } else if (paidPpt) {
       try {
         const normalized=normalizeShowcaseResult(payload);
         if(normalized.kind!=="png")throw Error("no inline PNG");
-        verifyShowcasePng(normalized.bytes,a5Size ? "student-a5" : "ppt");
-        if (a5Size) {
-          const [w,h]=a5Size.split('x').map(Number);
-          const actualW=normalized.bytes.readUInt32BE(16), actualH=normalized.bytes.readUInt32BE(20);
-          if (!w || !h || Math.abs((actualW/actualH)/(w/h)-1) > .02) throw Error("unexpected A5 image ratio");
-        }
+        verifyShowcasePng(normalized.bytes,"ppt");
         if (recovery) pptReceipt=await recovery.stage(reservation!.idempotencyKey,normalized.bytes);
       } catch {
         await keepUnknownReservation(reservation,"ppt_invalid_image");

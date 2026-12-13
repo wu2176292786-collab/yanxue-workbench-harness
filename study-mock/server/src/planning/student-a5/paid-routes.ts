@@ -16,7 +16,7 @@ export interface A5PaidRoutesJobs {
   status(scope:A5PaidScope, plans:IllustrationPlan[]):unknown|Promise<unknown>;
   generate(scope:A5PaidScope, plan:IllustrationPlan, input:{expectedAttempt:number; expectedPriceMinor:number}):unknown|Promise<unknown>;
   reconcile(scope:A5PaidScope, plan:IllustrationPlan):unknown|Promise<unknown>;
-  decide(scope:A5PaidScope, plan:IllustrationPlan, input:{choice:'adopt'|'omit'; digest?:string}):unknown|Promise<unknown>;
+  decide(scope:A5PaidScope, plan:IllustrationPlan, input:{choice:'adopt'|'omit'; digest?:string}|{choice:'skip-pending'; expectedAttempt:number}):unknown|Promise<unknown>;
   image(scope:A5PaidScope, plan:IllustrationPlan, sha:string):Buffer|null|Promise<Buffer|null>;
 }
 interface Context {
@@ -93,9 +93,12 @@ export function registerStudentA5PaidRoutes(app:FastifyInstance,ctx:Context) {
   });
   app.post(prefix+'/decision',{bodyLimit:8192},async(req,reply)=>{
     reply.header('Cache-Control','private, no-store');
-    const body=raw(req.body);only(body,[...version,'slot','choice','digest']);
+    const body=raw(req.body);
+    only(body,[...version,'slot','choice',body.choice==='skip-pending'?'expectedAttempt':'digest']);
     const {scope,plans}=await scoped(req,body);
     const {choice,digest}=body;
+    if(choice==='skip-pending' && safe(body.expectedAttempt) && body.expectedAttempt>0 && body.expectedAttempt<=3)
+      return ctx.jobs.decide(scope,choose(plans(),body.slot),{choice,expectedAttempt:body.expectedAttempt});
     if(!(choice==='adopt'&&typeof digest==='string'&&hex.test(digest) || choice==='omit'&&digest===undefined))
       throw new HttpError(422,'student_a5_art_decision','请选择当前校样图或保留无图');
     return ctx.jobs.decide(scope,choose(plans(),body.slot),{choice,digest:digest as string|undefined});

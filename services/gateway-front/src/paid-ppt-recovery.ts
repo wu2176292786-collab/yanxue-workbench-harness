@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { open, readdir, stat, statfs, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RedisClient } from '../../image-quota/src/index.ts';
+import { isA5Rejection, type A5Rejection } from './student-a5-paid.ts';
 import { verifyShowcasePng } from './showcase-receipts.ts';
 
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -93,5 +94,23 @@ export function createPaidPptRecovery(config: Config, redis: RedisClient, fetche
       return bytes;
     } finally { await file.close(); }
   }
-  return {authorize,claim,stage,get};
+  // Only the A5 gateway can close a *pending* claim as rejected, before
+  // attempting settlement. Settlement also requires 'pending', so neither
+  // path can overwrite the other. Keep both the TTL and the disk tombstone.
+  async function rejectA5(attempt:string, reason:A5Rejection) {
+    if (namespace!=='student-a5' || !isA5Rejection(reason)) return false;
+    const reject = `
+      if redis.call('GET',KEYS[1])~='pending' then return 0 end
+      redis.call('SET',KEYS[1],ARGV[1],'KEEPTTL')
+      return 1`;
+    return await redis.command(['EVAL',reject,1,redisKey(attempt),'rejected:'+reason])===1;
+  }
+  async function a5Rejection(attempt:string) {
+    if (namespace!=='student-a5') return null;
+    const marker=await redis.command(['GET',redisKey(attempt)]);
+    if (typeof marker!=='string' || !marker.startsWith('rejected:')) return null;
+    const reason=marker.slice('rejected:'.length);
+    return isA5Rejection(reason) ? reason : null;
+  }
+  return {authorize,claim,stage,get,rejectA5,a5Rejection};
 }

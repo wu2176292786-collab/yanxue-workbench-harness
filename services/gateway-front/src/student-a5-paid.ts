@@ -5,6 +5,10 @@ export const A5_GENERATE = '/v1/handbook-a5/paid-generate';
 export const A5_RESULT = '/v1/handbook-a5/paid-result';
 export const A5_STATUS = '/v1/handbook-a5/paid-status';
 export const A5_SIZES = ['1024x1536','1536x1024'] as const;
+const rejectionReasons = ['envelope','format','dimensions','staging'] as const;
+export type A5Rejection = typeof rejectionReasons[number];
+export const isA5Rejection = (r:unknown):r is A5Rejection => rejectionReasons.some(value=>value===r);
+
 const hash = (x: string | Uint8Array) => createHash('sha256').update(x).digest('hex');
 const hexadecimal = /^[0-9a-f]{64}$/;
 
