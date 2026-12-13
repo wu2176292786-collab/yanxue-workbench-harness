@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react'
 import { api, BrandMark, BrandName, ProjectsIcon } from './ui.tsx'
 import { WorkspacePage } from './workspace/WorkspacePage.tsx'
 import { ComingSoon, NAV, StudySidebar, StudyTopBar, StudyWorkspace, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
-import { EXECUTION_CANVAS_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
+import { EXECUTION_CANVAS_CSS, FRAMEWORK_LEAK_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
 import { CREDITS_CSS } from './credits/credits.css.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
 import { PAGE_CSS } from './page-css.ts'
@@ -39,7 +39,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.studyShellCss = ''
-    style.textContent = SHELL_CSS + PAGE_CSS + CONTEXT_HUB_CARDS_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS
+    style.textContent = FRAMEWORK_LEAK_CSS + SHELL_CSS + PAGE_CSS + CONTEXT_HUB_CARDS_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')

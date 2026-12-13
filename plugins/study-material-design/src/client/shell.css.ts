@@ -483,3 +483,17 @@ export const EXECUTION_CANVAS_CSS = `
 .st-avatar-pop button[role="menuitem"].danger { color: #c0362c }
 .st-avatar-sep { height: 1px; background: rgba(20,40,80,.08); margin: 4px 8px }
 `
+
+/** 框架概念泄漏遮挡：「工作区/环境」选择器对运营人员是纯黑话（dsh 框架的执行目录概念）。
+ *  注意：宿主 uiWorkspace 服务本身必须保留——外壳的打开/新建会话都依赖它，
+ *  这里只用 CSS 藏掉触发入口，服务与数据层不受影响。
+ *  选择器用 aria-label 语义钩子（比哈希类名抗框架升级），中英文 locale 都列出；
+ *  第二组规则用 :has() 把按钮所在的整行容器一并收掉，避免留下空白条。 */
+export const FRAMEWORK_LEAK_CSS = `
+button[aria-label="选择工作区"],
+button[aria-label="Select workspace"],
+button[aria-label="Choose workspace"] { display:none !important }
+div:has(> button[aria-label="选择工作区"]),
+div:has(> button[aria-label="Select workspace"]),
+div:has(> button[aria-label="Choose workspace"]) { display:none !important }
+`
