@@ -75,6 +75,8 @@ services:
   spawner:
     image: ${YX_A5_SPAWNER_IMAGE:?set tested paired Spawner image}
     environment:
+      YX_INSTANCE_CANARY_USER_ID: ${YX_A5_PILOT_USER_ID:?set pilot user}
+      YX_INSTANCE_CANARY_IMAGE_ID: ${YX_A5_INSTANCE_IMAGE_ID:?set immutable pilot instance image ID}
       YX_STUDENT_A5_PILOT_USER_ID: ${YX_A5_PILOT_USER_ID:?set pilot user}
       YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_BROWSER_PROOF_KEY:?set independent browser proof key}
 
