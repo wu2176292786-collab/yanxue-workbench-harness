@@ -50,3 +50,53 @@ test('student A5 dispatch uses the exact model price and sufficient balance',asy
   assert.equal(currentStudentA5Quote({imageModels:[p.imageModels[1]]},{availableCredits:99}),null);
   assert.equal(currentStudentA5Quote({imageModels:[p.imageModels[0],p.imageModels[0]]},{availableCredits:99}),null);
 });
+
+test('paid route needs the scoped browser proof; refresh and recovery never dispatch',async()=>{
+  const [{default:fastify},{registerStudentA5PaidRoutes},{draftFromSelection}] = await Promise.all([
+    import('fastify'),import('../src/planning/student-a5/paid-routes.ts'),
+    import('../src/planning/student-a5/content.mjs'),
+  ]);
+  const field=value=>({value,status:'confirmed'});
+  const stations=Array.from({length:5},(_,i)=>({id:'c'+i,title:'观察站'+i,goal:'找到观察线索',
+    question:'站点'+i+'的线索是什么？',steps:['仔细看','写下记录'],evidencePrompt:'画出一个线索',
+    recordPrompts:['我的发现'],illustrationBrief:'无字观察插画'}));
+  const schedule=[{time:'08:30',activity:'校门集合'},...stations.map((s,i)=>({time:'0'+(i+9<10?i+9:'0')+':00',activity:s.title}))];
+  for(let i=1;i<schedule.length;i++)schedule[i].time=String(i+8).padStart(2,'0')+':00';
+  const facts={projectId:'p_test',sourceRevision:7,title:'湿地探索',grade:'五年级',date:'2027-04-16',venue:'湿地公园',
+    checklist:['带铅笔'],safety:['跟紧小组'],schedule,pending:[]};
+  const source={...facts,meetingPoint:'校门',stationIds:stations.map(s=>s.id),
+    confirmed:{date:true,venue:true,meetingPoint:true,safety:true}};
+  const draft={...draftFromSelection({source,expectedSourceRevision:7,expectedRevision:0,selection:{stations,reflectionPrompts:['你最想研究什么？']}}),draftRevision:1};
+  const doc={projectId:facts.projectId,tenantId:'t_pilot',revision:7,
+    requirements:{theme:field(facts.title),grade:field(facts.grade),startDate:field(facts.date),endDate:field(facts.date),destination:field(facts.venue)},
+    confirmations:{curriculum:{stale:false},proposal:{stale:false}},resources:[],budgetItems:[],
+    itinerary:schedule.map((s,i)=>({itemId:i===0?'meet':stations[i-1].id,startAt:s.time,title:s.activity,day:1,kind:i===0?'other':'course'})),
+    studentA5:{draft,review:{projectId:'p_test',tenantId:'t_pilot',planningRevision:7,
+      meetingPoint:'校门',checklist:facts.checklist,safety:facts.safety,scheduleLabels:{},stationIds:source.stationIds}}};
+  const app=fastify();let dispatch=0, lookups=0;
+  const proofKey='c'.repeat(64), now=Date.now(), endpoint='/api/projects/p_test/planning/student-a5/art';
+  app.addHook('preHandler',async req=>{req.tenant={sub:req.headers['x-test-tenant']??'t_pilot',inst:'inst_pilot'}});
+  app.setErrorHandler((e,_req,reply)=>reply.code(e.status ?? e.statusCode ?? 500).send({code:e.code,message:e.message}));
+  registerStudentA5PaidRoutes(app,{tenant:'t_pilot',instance:'inst_pilot',browserProofKey:proofKey,now:()=>now,
+    load:async()=>({doc,project:{tenantId:'t_pilot'}}),assertWrite:async()=>{},
+    jobs:{
+      available:async()=>true,status:()=>[],generate:()=>{dispatch++;return {state:'pending'}},
+      reconcile:()=>{lookups++;return {state:'pending'}},decide:()=>({}),image:()=>null,
+    }});
+  try {
+    const payload={expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover',expectedAttempt:0,expectedPriceMinor:1250000};
+    const proof=issueStudentA5BrowserProof(proofKey,'t_pilot','inst_pilot','p_test',Buffer.from(JSON.stringify(payload)),now);
+    const headers={'x-yx-a5-browser-proof':proof};
+    assert.equal((await app.inject({method:'POST',url:endpoint+'/generate',payload})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url:endpoint+'/generate',headers,payload:{...payload,slot:'c0'}})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url:endpoint+'/generate',headers:{...headers,'x-test-tenant':'other'},payload})).statusCode,404);
+    assert.equal((await app.inject({method:'POST',url:endpoint+'/generate',headers,payload:{...payload,prompt:'untrusted'}})).statusCode,422);
+    assert.equal(dispatch,0);
+    const good=await app.inject({method:'POST',url:endpoint+'/generate',headers,payload});
+    assert.equal(good.statusCode,200,good.body);
+    assert.equal((await app.inject({url:endpoint})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:endpoint+'/reconcile',payload:{expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover'}})).statusCode,200);
+    assert.equal(dispatch,1);
+    assert.equal(lookups,1);
+  } finally { await app.close(); }
+});
