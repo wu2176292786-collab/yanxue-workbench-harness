@@ -40,6 +40,12 @@ export function liveDeck(raw:unknown,scope:DeckScope):LiveDeck|null {
       (d.exported && d.pages.some(p=>p.state!=='accepted'))) return null
   return d
 }
+export function showcaseProgress(deck:LiveDeck) {
+  const adopted = deck.pages.filter(p=>p.state==='accepted' && p.decision?.picked==='candidate').length
+  const original = deck.pages.filter(p=>p.state==='accepted' && p.decision?.picked==='source').length
+  return { adopted, original, remaining:deck.pageCount-adopted-original,
+    allEnhanced:deck.pageCount>0 && adopted===deck.pageCount }
+}
 export function credits(minor:number) {
   const digits=String(minor).padStart(7,'0')
   return (digits.slice(0,-6)+'.'+digits.slice(-6)).replace(/\.?0+$/,'')

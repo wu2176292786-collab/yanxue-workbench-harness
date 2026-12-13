@@ -96,7 +96,7 @@ export function schoolBrief(snapshot: PlanningSnapshot): ProposalDeckSource {
   const label = (key: string, value: string) => value ? key + '　' + value : ''
   const pending = resources.some(r => r.availability !== 'confirmed')
   const people = [grade, count(students, ' 名学生'), count(teachers, ' 名带队教师')].filter(Boolean).join(' · ')
-  card('本次研学面向谁，在哪里开展', [people, label('地点', place), label('日期', date), pending ? '部分资源档期尚未确认' : ''], 4)
+  card('本次研学面向谁，在哪里开展', [label('学校', school), people, label('地点', place), label('日期', date), pending ? '部分资源档期尚未确认' : ''], 5)
   card('带着什么问题出发', [labeled('m03', '驱动性?问题') || labeled('m07', '驱动性?问题')])
   const goals = column('学习结果')
   if (!goals.length) goals.push(...['知识与理解','过程与方法','情感态度'].map(k => labeled('m05', k)).filter(Boolean))

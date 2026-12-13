@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { credits, liveDeck, localAction, pageLabels, type LiveDeck, type LocalAction } from './showcase-live.ts'
+import { credits, liveDeck, localAction, pageLabels, showcaseProgress, type LiveDeck, type LocalAction } from './showcase-live.ts'
 
 export function LiveShowcase({initial}:{initial:LiveDeck}) {
   const {project,artifact,version}=initial
@@ -12,6 +12,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
   const sent=useRef(new Set<string>())
   const [seen,setSeen]=useState<string[]>([])
   const pending=useRef<AbortController|null>(null)
+  const progress=showcaseProgress(deck)
   const p=deck.pages[page-1]
   const attemptKey=page+':'+p.attempt
   const unresolved=p.state==='ready' && sent.current.has(attemptKey)
@@ -53,6 +54,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
       <button type="button" className="sp-btn small" disabled={busy} onClick={()=>void update()}>只查询进度</button></div>
     {failed ? <p role="alert">无法核对最新状态。请先查询进度，不要重复提交。若稿件已更新，请刷新展播。</p> : <>
       <p>每次只生成当前页，成功出图后按现有积分标准扣费。保留原页不会另扣积分。</p>
+      <p>共 {deck.pageCount} 页：已采用模型美化 {progress.adopted} 页 · 保留原页 {progress.original} 页 · 待核对 {progress.remaining} 页</p>
       <label>核对页面 <select value={page} disabled={busy} onChange={e=>setPage(Number(e.target.value))}>
         {deck.pages.map(row=><option key={row.number} value={row.number}>第 {row.number} 页 · {row.state==='ready' && sent.current.has(row.number+':'+row.attempt)?pageLabels.uncertain:pageLabels[row.state]}</option>)}
       </select></label>
@@ -74,7 +76,7 @@ export function LiveShowcase({initial}:{initial:LiveDeck}) {
         {localAction(deck,page,'candidate')&&<button type="button" className="sp-btn small"
           disabled={busy||!sourceSeen||!seen.includes(key('candidate',p.candidate!.sha))}
           onClick={()=>void update('candidate')}>已核对，采用候选</button>}
-        {deck.exported?<a className="sp-btn small" href={api+'/download?'+params+'&mode=live'} download>下载放映版 PPTX</a>:
+        {deck.exported?<a className="sp-btn small" href={api+'/download?'+params+'&mode=live'} download>{progress.allEnhanced ? '下载全套美化放映版 PPTX' : '下载放映版 PPTX（含原页）'}</a>:
           <button type="button" className="sp-btn small" disabled={busy||!localAction(deck,page,'export')}
             onClick={()=>void update('export')}>全部核对后合成放映版</button>}
       </div>

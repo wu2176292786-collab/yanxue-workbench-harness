@@ -4,7 +4,7 @@ import { pageLimitMessage, SCHOOL_PAGE_GUIDE } from '../../../study-deck-studio/
 
 export function proposalDeckRequest(project: string, revision: number, edition: 'full' | 'brief') {
   const intent = edition === 'brief'
-    ? '另做校方汇报精简版，从方案提炼目标、课程、评价、安全与校方核对事项。' + SCHOOL_PAGE_GUIDE + '。不要改写方案，不要换成含成本的全稿。'
+    ? '另做校方汇报精简版，从方案提炼目标、课程、评价、安全与校方核对事项。' + SCHOOL_PAGE_GUIDE + '。不要改写方案，不要换成含成本的全稿。校方汇报不是学生或教师手册：不得调用 study_generate_deck 或 study_generate_handbook_deck 冒充校方汇报；不能用精简版工具就停止，不登记替代品。'
     : '制作内部方案全稿，保留完整方案。'
   return `请从策划工作台读取此项目第 ${revision} 版数据，版本不一致先停止。${intent}` +
     `请使用 study_generate_proposal_deck，参数 ${JSON.stringify({ projectId:project, expectedRevision:revision, edition, layout:'landscape_16_9' })}。` +

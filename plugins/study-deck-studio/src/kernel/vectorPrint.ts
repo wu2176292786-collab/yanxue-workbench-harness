@@ -160,6 +160,8 @@ function parseSectionForSlide(md: string): { bullets: BulletItem[]; tables: stri
   return { bullets, tables };
 }
 
+const isNatureTheme = (theme: string) => /自然|生态|湿地|水循环|观鸟|潮间带/.test(theme);
+
 function resolvePrintPalette(theme: string): Palette {
   if (theme.includes("红色")) {
     return {
@@ -187,7 +189,7 @@ function resolvePrintPalette(theme: string): Palette {
       line: "E8DCCA",
     };
   }
-  if (theme.includes("自然") || theme.includes("生态")) {
+  if (isNatureTheme(theme)) {
     return {
       bg: "0B4A3A",
       bgDeep: "073327",
@@ -216,7 +218,7 @@ function resolvePrintPalette(theme: string): Palette {
 function visualTheme(theme: string): "tech" | "red" | "culture" | "nature" {
   if (theme.includes("红色")) return "red";
   if (theme.includes("传统") || theme.includes("文化")) return "culture";
-  if (theme.includes("自然") || theme.includes("生态")) return "nature";
+  if (isNatureTheme(theme)) return "nature";
   return "tech";
 }
 
@@ -749,6 +751,7 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
   const layoutSpec = getPageLayoutSpec(pageLayout);
   const portrait = layoutSpec.isPortrait;
   const presentation = !portrait && params.proposalPresentation === true;
+  const schoolPresentation = presentation && params.schoolBrief === true;
   // 内部始终使用成熟的 A4/16:9 逻辑坐标系排版；A5 仅在最终写入 PPT 对象时整体等比缩放。
   const pageW = portrait ? 8.27 : 13.33;
   const pageH = portrait ? 11.69 : 7.5;
@@ -851,101 +854,121 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
     line: noLine(palette.accent),
   });
 
-  cover.addText(copy.coverKicker, {
-    x: marginX,
-    y: portrait ? 0.55 : 0.48,
-    w: contentW,
-    h: 0.3,
-    fontSize: portrait ? 8.5 : 9.5,
-    color: palette.accent,
-    fontFace: FONT,
-    bold: true,
-  });
-  addLine(cover, marginX, portrait ? 0.98 : 0.88, portrait ? 1.25 : 1.55, 0, palette.accent, 2.4);
-
-  cover.addText(copy.coverLabel, {
-    x: marginX,
-    y: portrait ? 1.16 : 1.05,
-    w: contentW,
-    h: portrait ? 0.82 : 0.95,
-    fontSize: portrait ? 34 : 40,
-    bold: true,
-    color: "FFFFFF",
-    fontFace: FONT,
-    margin: 0,
-  });
-  cover.addText(name || doc.title, {
-    x: marginX,
-    y: portrait ? 2.12 : 2.1,
-    w: portrait ? contentW : pageW * 0.56,
-    h: portrait ? 0.62 : 0.78,
-    fontSize: portrait ? 16 : 19,
-    bold: true,
-    color: "EAF6FF",
-    fontFace: FONT,
-    margin: 0,
-    fit: "shrink",
-  });
-  if (coverTagline) {
-    cover.addText(coverTagline, {
+  if (schoolPresentation) {
+    cover.addText("校方汇报 · 研学课程", {
+      x: marginX, y: 0.68, w: contentW, h: 0.38,
+      fontSize: 20, bold: true, color: palette.accent, fontFace: FONT, margin: 0,
+    });
+    cover.addText(name || doc.title, {
+      x: marginX, y: 1.28, w: contentW, h: 2.12,
+      fontSize: 48, bold: true, color: "FFFFFF", fontFace: FONT, margin: 0,
+      breakLine: false, valign: "middle",
+    });
+    if (coverTagline) cover.addText(coverTagline, {
+      x: marginX, y: 3.53, w: contentW, h: 0.44,
+      fontSize: 22, color: "EAF6FF", fontFace: FONT, margin: 0,
+    });
+    // Exact date and headcounts stay on the overview slide; avoid crowding the cover
+    // with mini-type fact badges. The visual scene never sits behind essential type.
+    addVectorScene(cover, pptx, marginX + 6.65, 4.06, 5.35, 2.88, palette, theme, destination);
+  } else {
+    cover.addText(copy.coverKicker, {
       x: marginX,
-      y: portrait ? 2.84 : 2.95,
-      w: portrait ? contentW : pageW * 0.54,
-      h: 0.38,
-      fontSize: portrait ? 10.5 : 12,
-      color: "B9DCEB",
+      y: portrait ? 0.55 : 0.48,
+      w: contentW,
+      h: 0.3,
+      fontSize: portrait ? 8.5 : 9.5,
+      color: palette.accent,
+      fontFace: FONT,
+      bold: true,
+    });
+    addLine(cover, marginX, portrait ? 0.98 : 0.88, portrait ? 1.25 : 1.55, 0, palette.accent, 2.4);
+
+    cover.addText(copy.coverLabel, {
+      x: marginX,
+      y: portrait ? 1.16 : 1.05,
+      w: contentW,
+      h: portrait ? 0.82 : 0.95,
+      fontSize: portrait ? 34 : 40,
+      bold: true,
+      color: "FFFFFF",
       fontFace: FONT,
       margin: 0,
     });
-  }
-
-  const metaY = portrait ? 3.55 : 3.55;
-  const metaW = portrait ? contentW : pageW * 0.45;
-  const pillW = (metaW - 0.24) / 2;
-  coverFacts.forEach(([label, value], idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const px = marginX + col * (pillW + 0.24);
-    const py = metaY + row * 0.66;
-    cover.addShape(pptx.ShapeType.roundRect, {
-      x: px,
-      y: py,
-      w: pillW,
-      h: 0.5,
-      fill: { color: "FFFFFF", transparency: 88 },
-      line: { color: "FFFFFF", transparency: 72, width: 0.8 },
-      rectRadius: 0.06,
-    });
-    cover.addText(`${label}  ${value}`, {
-      x: px + 0.12,
-      y: py + 0.08,
-      w: pillW - 0.24,
-      h: 0.32,
-      fontSize: portrait ? 8.8 : 9.4,
-      color: "FFFFFF",
+    cover.addText(name || doc.title, {
+      x: marginX,
+      y: portrait ? 2.12 : 2.1,
+      w: portrait ? contentW : pageW * 0.56,
+      h: portrait ? 0.62 : 0.78,
+      fontSize: portrait ? 16 : 19,
+      bold: true,
+      color: "EAF6FF",
       fontFace: FONT,
       margin: 0,
       fit: "shrink",
     });
-  });
+    if (coverTagline) {
+      cover.addText(coverTagline, {
+        x: marginX,
+        y: portrait ? 2.84 : 2.95,
+        w: portrait ? contentW : pageW * 0.54,
+        h: 0.38,
+        fontSize: portrait ? 10.5 : 12,
+        color: "B9DCEB",
+        fontFace: FONT,
+        margin: 0,
+      });
+    }
 
-  const sceneX = portrait ? 0.38 : pageW * 0.52;
-  const sceneY = portrait ? 5.05 : 1.0;
-  const sceneW = portrait ? pageW - 0.76 : pageW * 0.44;
-  const sceneH = portrait ? 5.7 : 5.95;
-  addVectorScene(cover, pptx, sceneX, sceneY, sceneW, sceneH, palette, theme, destination);
+    const metaY = portrait ? 3.55 : 3.55;
+    const metaW = portrait ? contentW : pageW * 0.45;
+    const pillW = (metaW - 0.24) / 2;
+    coverFacts.forEach(([label, value], idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const px = marginX + col * (pillW + 0.24);
+      const py = metaY + row * 0.66;
+      cover.addShape(pptx.ShapeType.roundRect, {
+        x: px,
+        y: py,
+        w: pillW,
+        h: 0.5,
+        fill: { color: "FFFFFF", transparency: 88 },
+        line: { color: "FFFFFF", transparency: 72, width: 0.8 },
+        rectRadius: 0.06,
+      });
+      cover.addText(`${label}  ${value}`, {
+        x: px + 0.12,
+        y: py + 0.08,
+        w: pillW - 0.24,
+        h: 0.32,
+        fontSize: portrait ? 8.8 : 9.4,
+        color: "FFFFFF",
+        fontFace: FONT,
+        margin: 0,
+        fit: "shrink",
+      });
+    });
 
-  cover.addText(copy.coverFootnote, {
-    x: marginX,
-    y: pageH - 0.48,
-    w: contentW,
-    h: 0.22,
-    fontSize: 7.8,
-    color: "A9CBDD",
-    fontFace: FONT,
-    align: portrait ? "left" : "left",
-    margin: 0,
-  });
+    const sceneX = portrait ? 0.38 : pageW * 0.52;
+    const sceneY = portrait ? 5.05 : 1.0;
+    const sceneW = portrait ? pageW - 0.76 : pageW * 0.44;
+    const sceneH = portrait ? 5.7 : 5.95;
+    addVectorScene(cover, pptx, sceneX, sceneY, sceneW, sceneH, palette, theme, destination);
+
+    cover.addText(copy.coverFootnote, {
+      x: marginX,
+      y: pageH - 0.48,
+      w: contentW,
+      h: 0.22,
+      fontSize: 7.8,
+      color: "A9CBDD",
+      fontFace: FONT,
+      align: portrait ? "left" : "left",
+      margin: 0,
+    });
+
+  }
 
   const validSections = doc.sections.filter((s) => s.content.trim().length > 0);
   let pageNo = 2;
@@ -960,7 +983,7 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
       fill: { color: palette.primary },
       line: noLine(palette.primary),
     });
-    if (sectionNo !== undefined) {
+    if (sectionNo !== undefined && !schoolPresentation) {
       slide.addShape(pptx.ShapeType.roundRect, {
         x: marginX,
         y: 0.32,
@@ -985,18 +1008,18 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
       });
     }
     slide.addText(title, {
-      x: marginX + (sectionNo !== undefined ? 0.68 : 0),
+      x: marginX + (sectionNo !== undefined && !schoolPresentation ? 0.68 : 0),
       y: 0.28,
-      w: pageW - marginX * 2 - (sectionNo !== undefined ? presentation ? 0.82 : 1.1 : 0) - (presentation && orgName?.trim() ? 1.85 : 0),
-      h: presentation ? 0.68 : 0.42,
-      fontSize: portrait ? 15 : presentation ? 30 : 17,
+      w: schoolPresentation ? contentW : pageW - marginX * 2 - (sectionNo !== undefined ? presentation ? 0.82 : 1.1 : 0) - (presentation && orgName?.trim() ? 1.85 : 0),
+      h: schoolPresentation ? 0.9 : presentation ? 0.68 : 0.42,
+      fontSize: schoolPresentation ? 36 : portrait ? 15 : presentation ? 30 : 17,
       bold: true,
       color: palette.ink,
       fontFace: FONT,
       margin: 0,
-      fit: "shrink",
+      ...(schoolPresentation ? {} : { fit: "shrink" as const }),
     });
-    if (orgName?.trim()) {
+    if (orgName?.trim() && !schoolPresentation) {
       slide.addText(orgName.trim(), {
         x: pageW - marginX - 1.65,
         y: 0.33,
@@ -1015,7 +1038,7 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
       y: pageH - 0.39,
       w: contentW - 0.7,
       h: 0.2,
-      fontSize: 7.3,
+      fontSize: schoolPresentation ? 12 : 7.3,
       color: palette.muted,
       fontFace: FONT,
       margin: 0,
@@ -1025,7 +1048,7 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
       y: pageH - 0.4,
       w: 0.38,
       h: 0.2,
-      fontSize: 8,
+      fontSize: schoolPresentation ? 12 : 8,
       bold: true,
       color: palette.primary,
       align: "right",
@@ -1035,7 +1058,7 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
     pageNo++;
   };
 
-  if (params.schoolBrief && presentation) {
+  if (schoolPresentation) {
     validSections.forEach((section, index) => {
       const slide = addVectorSlide();
       addChrome(slide, section.title, index + 1);
@@ -1052,8 +1075,8 @@ export async function buildVectorPrintHandbookPptx(params: VectorPrintParams): P
         });
         slide.addText(line, {
           x: marginX + 0.32, y: y + 0.04, w: contentW - 0.64, h: rowH - 0.08,
-          fontFace: FONT, fontSize: lines.length === 1 ? 32 : lead ? 24 : 20,
-          bold: lead, color: lead ? "FFFFFF" : palette.ink, valign: "middle", margin: 0, fit: "shrink",
+          fontFace: FONT, fontSize: lines.length === 1 ? 32 : lead ? 28 : 24,
+          bold: lead, color: lead ? "FFFFFF" : palette.ink, valign: "middle", margin: 0,
         });
       });
     });

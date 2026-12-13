@@ -310,6 +310,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
     defineTool({
       name: 'study_generate_deck',
       description:
+        '仅用于研学手册；不是校方方案汇报。用户要给校方时用 study_generate_proposal_deck 的 edition=brief，不得以手册替代。' +
         '把一份结构化研学手册 JSON 生成真正的 PPTX（横版 16:9 或竖版 A4/A5）：封面、目录、课程简介、地点、日程总表、每日详情、任务卡、安全须知、行前准备、评价、附录，文字、表格、图形都是可编辑的原生元素，没有整页截图。手册 JSON 的结构和 study_generate_manual 完全一样（顶层就是 meta 与各章节）。生成完会自检页数与文字是否越界，并返回下载链接；之后可以用 study_inspect_slide / study_edit_slide 对某一页做手术式精修。',
       parameters: {
         manual: {

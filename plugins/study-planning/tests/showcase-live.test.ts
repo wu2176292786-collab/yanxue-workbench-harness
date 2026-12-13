@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { credits, liveDeck, localAction, type LiveDeck, type LivePage } from '../src/client/showcase-live.ts'
+import { credits, liveDeck, localAction, showcaseProgress, type LiveDeck, type LivePage } from '../src/client/showcase-live.ts'
 
 const scope = {project:'p_a', artifact:'a_b', version:'a'.repeat(64), pageCount:1}
 const sourceSha='b'.repeat(64)
@@ -86,4 +86,16 @@ test('超页、旧稿、竖版和未知冲突不共用刷新提示', () => {
   for (const bad of [null, {}, {code:'showcase_page_limit', limit:-1, pageCount:1}, {message:42}]) {
     assert.doesNotMatch(showcaseConflict(bad), /刷新|undefined|已变/)
   }
+})
+
+test('放映版只有每页均采用模型结果时才算全套美化', () => {
+  const original = make({state:'accepted',decision:{picked:'source'}}).pages[0]
+  const generated = make({state:'accepted',decision:{picked:'candidate'},
+    candidate:{sha:'d'.repeat(64),verdict:{state:'needs-review',findings:[]}}}).pages[0]
+  const pending = make({state:'review',candidate:generated.candidate}).pages[0]
+  const job:LiveDeck = {...make(),pageCount:3,
+    pages:[generated,{...original,number:2},{...pending,number:3}]}
+  assert.deepEqual(showcaseProgress(job),{adopted:1,original:1,remaining:1,allEnhanced:false})
+  assert.equal(showcaseProgress({...job,pages:[generated,{...original,number:2},{...generated,number:3}]}).allEnhanced,false)
+  assert.equal(showcaseProgress({...job,pages:[generated,{...generated,number:2},{...generated,number:3}]}).allEnhanced,true)
 })

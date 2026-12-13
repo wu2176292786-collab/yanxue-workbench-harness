@@ -2,6 +2,12 @@
 
 两件事：**把手册或策划数据做成 PPT**，以及**在已经做好的 PPT 上只改点名的那一处**。其余元素——插画、表格、字体、配色、坐标——全部原样保留。这不是重做一页，也不是把整页换成图片。
 
+## 先确认要交付哪一种 PPT
+
+- 用户说「给校方」「学校汇报」「校方审议」：用已保存的项目与 `study_generate_proposal_deck` 的 `edition: "brief"`。这是校方汇报，不能用手册模板冒充。没有项目版本或生成工具不支持精简版时，说明缺什么，不生成和登记替代品。
+- 用户说「完整版」「内部方案」：用 `study_generate_proposal_deck` 的 `edition: "full"`。
+- 用户要学生或教师手册：使用对应手册工具，不把手册当成校方汇报。
+
 ## 七个工具
 
 - 已入库手册一律用 `study_generate_handbook_deck`：传 projectId、audience（student 学生 / teacher 教师）、expectedRevision（策划版本）、handbookVersion（该版手册版本）。用返回的 type、title、url、inputRevision、handbookVersion 登记对应成果。过期、缺章或拒绝时停止，不要改用手填数据绕过核对。未登记、未审核不能宣称已交付。
