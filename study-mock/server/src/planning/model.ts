@@ -285,6 +285,7 @@ export interface PlanningEvent {
 }
 
 export interface PlanningDoc {
+  studentA5?: import('./student-a5/draft-store.ts').StudentA5State;
   suggestions?: import('./suggestions.ts').Suggestion[];
   handbooks?: Partial<Record<import('./handbook.ts').Audience, import('./handbook.ts').Handbook>>;
   projectId: string;

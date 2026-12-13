@@ -28,7 +28,7 @@ export function audienceOf(value: unknown): Audience {
 export function artifactAudience(type: string): Audience | undefined {
   return type === 'student_handbook' ? 'student' : type === 'teacher_handbook' ? 'teacher' : undefined;
 }
-function sensitive(doc: PlanningDoc, value: string): boolean {
+export function studentHandbookContainsPrivate(doc: PlanningDoc, value: string): boolean {
   const compact = (text: string) => text.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g, '').toLowerCase();
   const text = compact(value);
   const privateValues = [doc.requirements.contact?.value, doc.requirements.specialCare?.value,
@@ -42,7 +42,7 @@ function factsOf(doc: PlanningDoc, audience: Audience) {
   if (audience === 'teacher') keys.push('students','teachers','contact');
   for (const key of keys) {
     const value = doc.requirements[key]?.value;
-    if (value != null && (audience === 'teacher' || !sensitive(doc, String(value)))) facts[key] = value;
+    if (value != null && (audience === 'teacher' || !studentHandbookContainsPrivate(doc, String(value)))) facts[key] = value;
   }
   return facts;
 }
@@ -53,7 +53,7 @@ export function handbookView(doc: PlanningDoc, audience: Audience, render = fals
   for (const key of keys) {
     const item = book?.chapters[key];
     if (!item) continue;
-    if (audience === 'student' && sensitive(doc, item.content)) {
+    if (audience === 'student' && studentHandbookContainsPrivate(doc, item.content)) {
       if (render) throw new HttpError(409, 'handbook_private', '学生手册含不适合公开的信息，请先修改');
       chapters[key] = { ...item, content: '', stale: true, staleReason: '含不适合公开的信息，请重写本章' };
     } else chapters[key] = item;
@@ -90,7 +90,7 @@ export function editHandbook(current: PlanningDoc, audience: Audience, body: Rec
     if (typeof key !== 'string' || !keys.includes(key) || !book.chapters[key] || Object.hasOwn(changes, key))
       throw new HttpError(400, 'invalid_chapter', '请先选择要保留的原章节');
     const c = book.chapters[key]!;
-    if (audience === 'student' && sensitive(doc, c.content)) throw new HttpError(409, 'handbook_private', '请先删除学生手册中的内部信息');
+    if (audience === 'student' && studentHandbookContainsPrivate(doc, c.content)) throw new HttpError(409, 'handbook_private', '请先删除学生手册中的内部信息');
     if (c.stale) {
       book.chapters[key] = { ...c, inputRevision: current.revision, updatedAt: now, source: actor, stale: false, staleReason: null };
       changed = true;
@@ -103,7 +103,7 @@ export function editHandbook(current: PlanningDoc, audience: Audience, body: Rec
     const content = raw.trim();
     if (content === (old?.content ?? '')) continue;
     if (actor === 'agent' && old?.source === 'user') throw new HttpError(409, 'user_edited_section', '本章已由你编辑，请本人修改');
-    if (audience === 'student' && sensitive(doc, content)) throw new HttpError(400, 'handbook_private', '学生手册不能含报价、供应商或个人联络等内部信息');
+    if (audience === 'student' && studentHandbookContainsPrivate(doc, content)) throw new HttpError(400, 'handbook_private', '学生手册不能含报价、供应商或个人联络等内部信息');
     if (!content) delete book.chapters[key];
     else book.chapters[key] = { content, source: actor, inputRevision: current.revision, updatedAt: now, stale: old?.stale ?? false, staleReason: old?.staleReason ?? null };
     changed = true;
