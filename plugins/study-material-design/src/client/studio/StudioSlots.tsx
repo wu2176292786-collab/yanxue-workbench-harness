@@ -14,10 +14,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Sparkles, X } from 'lucide-react'
 import { fetchCreditPricing } from '../credits/api.ts'
 import { MATERIALS, MATERIAL_BY_ID, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts'
-import { MATERIAL_PROMPTS, buildPrompt, materialBrief, nearestRatio, type FieldSpec, type ScenePlan } from './prompts.ts'
+import { MATERIAL_PROMPTS, buildPrompt, materialBrief, nearestRatio, paddingEdges, type FieldSpec, type ScenePlan } from './prompts.ts'
 import { caveatFor, fetchImageCapabilities, ratiosForModel, type ImageCapabilities } from './capabilities.ts'
 import { humanizeStudioError } from './errors.ts'
-import { applyGeneration, findGeneration, formOf, hasDraft, loadState, rememberGeneration, saveState, type StudioState } from './store.ts'
+import { applyGeneration, findGeneration, formOf, hasDraft, rememberGeneration, type StudioState } from './store.ts'
+import { canExportRaster, downloadExactPng, type RasterSize } from './raster-export.ts'
+import { createWorkspaceStore, type ProjectScope } from './workspace.ts'
 import { clearHero, fetchHeroBlob, generateSpec, getVisual, requestScenePlan, saveSpec, setHero, uploadImage, type VisualDoc, type VisualSpecFields } from './visual.ts'
 import { HeroBlock, PlanEditor, ProjectHeader, SpecEditor } from './visual-ui.tsx'
 
@@ -46,12 +48,12 @@ export interface StudioApi {
   qualities: Option[]
   setQuality(value: string): void
   /** 画布上当前显示的那张图。 */
-  selected: { id: string; prompt: string } | null
+  selected: { id: string; prompt: string; projectId?: string | null; width?: number; height?: number } | null
   startNew(): void
   /** 以画布上当前这张图为底图，按一句话修改。 */
-  refine(instruction: string): void
+  refine(instruction: string, options?: { count: 1; projectId: string | null }): void
   /** 发起一次生成。第三个参数带 reference 时，把这张图作为参考图一起发给生图模型（补丁 v4）。 */
-  generate(prompt: string, ratio?: string, options?: { reference?: File }): void
+  generate(prompt: string, ratio?: string, options?: { reference?: File; count: 1; projectId: string | null }): void
   /** 画布上这张图的字节（补丁 v4）；没有这个能力时为 undefined。 */
   selectedBlob?(): Promise<Blob | null>
   /** 当前生图模型有没有图生图模式（补丁 v4）；未知时按「有」处理，失败会退回纯文字。 */
@@ -60,17 +62,9 @@ export interface StudioApi {
 
 // ── 共享状态（存在浏览器本地，刷新不丢） ─────────────────────────
 const KNOWN = new Set(MATERIALS.map(m => m.id))
-const storage = () => { try { return window.localStorage } catch { return undefined } }
-let state: StudioState = typeof window === 'undefined' ? loadState(undefined, KNOWN) : loadState(storage(), KNOWN)
-const listeners = new Set<() => void>()
-let saveTimer: ReturnType<typeof setTimeout> | undefined
-const update = (patch: Partial<StudioState>) => {
-  state = { ...state, ...patch }
-  listeners.forEach(fn => fn())
-  clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => saveState(storage(), state), 300)
-}
-const useStudio = () => useSyncExternalStore(fn => { listeners.add(fn); return () => listeners.delete(fn) }, () => state)
+const workspace = createWorkspaceStore(KNOWN)
+const useStudio = () => useSyncExternalStore(workspace.subscribe, workspace.getSnapshot)
+const update = workspace.update
 
 const MATERIAL_ICON: Record<string, string> = {
   keyvisual: '🌟', banner: '🚩', backdrop: '🖼️', flag: '🏳️', handheld: '🪧', rollup: '📜', badge: '🪪', wristband: '➰', certificate: '📃',
@@ -109,7 +103,7 @@ function currentSize(s: StudioState, material: MaterialSpec): MaterialSize | nul
 
 // ── 左：物料库（窄宽度下是顶部的选择框和页签） ─────────────────────
 export function MaterialLibrary({ api }: { api: StudioApi }) {
-  const s = useStudio()
+  const { state: s, scope } = useStudio()
   const root = useRef<HTMLElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const [closed, setClosed] = useState<Set<string>>(new Set())
@@ -118,6 +112,21 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const [menu, setMenu] = useState(false)
   const sections = useMemo(() => materialsByGroup(s.query), [s.query])
   const current = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
+
+  // 切换项目时清空旧预览，不中断已发出的任务；旧任务回来的图同样不能挂到新项目。
+  const previous = useRef<string | null | undefined>(undefined)
+  const clearCanvas = useRef(false)
+  useLayoutEffect(() => {
+    if (!scope) return
+    if (previous.current !== undefined && previous.current !== scope.projectId) clearCanvas.current = true
+    previous.current = scope.projectId
+    if (api.selected && api.selected.projectId !== scope.projectId &&
+        (s.materialId !== null || api.selected.projectId !== undefined)) clearCanvas.current = true
+    if (clearCanvas.current && !api.generating) {
+      clearCanvas.current = false
+      api.startNew()
+    }
+  }, [scope, s.materialId, api.generating, api.selected?.id, api.selected?.projectId])
 
   // 量工作台的宽度，决定摆三栏还是页签。
   useLayoutEffect(() => {
@@ -140,7 +149,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   }, [narrow, layout, s.view, s.materialId])
 
   // 打开工作台：默认进预览画布并展开设置面板。用户自己切到过无限画布的，尊重他的选择。
-  useEffect(() => { if (!state.preferInfinite) { api.showPreview(); api.openPanel() } }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (scope && !s.preferInfinite) { api.showPreview(); api.openPanel() } }, [scope])  // eslint-disable-line react-hooks/exhaustive-deps
   const lastSurface = useRef(api.surface)
   useEffect(() => {
     if (lastSurface.current === 'preview' && api.surface === 'infinite') update({ preferInfinite: true })
@@ -159,7 +168,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     if (!prev.current.generating && now.generating) update({ view: 'canvas' })
     // 错误信息比「生成结束」晚一拍才到，所以看的是「出现了新的错误」，不是结束那一刻。
     else if (now.error && now.error !== prev.current.error && !now.generating) update({ view: 'settings' })
-    else if (now.selected && now.selected !== prev.current.selected && state.view === 'history') update({ view: 'canvas' })
+    else if (now.selected && now.selected !== prev.current.selected && s.view === 'history') update({ view: 'canvas' })
     prev.current = now
   }, [api.generating, api.selected?.id, api.error])
 
@@ -171,7 +180,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
       if (!root.current?.isConnected || root.current.offsetParent === null) return
       event.preventDefault()
-      if (narrow) setMenu(true); else { if (!state.libraryOpen) update({ libraryOpen: true }); requestAnimationFrame(() => search.current?.focus()) }
+      if (narrow) setMenu(true); else { if (!workspace.getSnapshot().state.libraryOpen) update({ libraryOpen: true }); requestAnimationFrame(() => search.current?.focus()) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -205,6 +214,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     <span><b>自定义创建</b></span>
   </button>
 
+  if (!scope) return <aside ref={root} className="yx-ms-library" aria-busy="true" />
   if (narrow) {
     const tab = (view: StudioState['view'], label: string) => <button type="button" role="tab" aria-selected={s.view === view} className={s.view === view ? 'is-active' : ''} onClick={() => update({ view })}>{label}</button>
     return <aside ref={root} className="yx-ms-library is-topbar" aria-label="研学物料">
@@ -248,14 +258,14 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
 
 // ── 中：还没生成时的画布 ────────────────────────────────────────
 export function CanvasEmpty({ api }: { api: StudioApi }) {
-  const s = useStudio()
+  const { state: s } = useStudio()
   const material = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
   const size = material ? currentSize(s, material) : null
   return <div className="yx-ms-stage">
     <div className={`yx-ms-artboard${!size || size.w >= size.h ? ' is-wide' : ' is-tall'}`} style={size ? { aspectRatio: `${size.w} / ${size.h}` } : undefined}>
       <span aria-hidden="true">{material ? MATERIAL_ICON[material.id] : '＋'}</span>
       <b>{material ? material.name : '自定义创建'}</b>
-      {size && <small>{size.w} × {size.h} {size.unit}</small>}
+      {size && <small>目标 {size.w} × {size.h} {size.unit}</small>}
     </div>
     {!api.panelOpen && <button type="button" className="yx-ms-stage-btn" onClick={() => api.openPanel()}>设置</button>}
   </div>
@@ -263,10 +273,6 @@ export function CanvasEmpty({ api }: { api: StudioApi }) {
 
 // ── 右：物料生成面板 ────────────────────────────────────────────
 const FACT_KEY: Record<NonNullable<FieldSpec['from']>, string> = { theme: 'theme', school: 'school', date: 'activityDate', location: 'location', audience: 'audience', projectName: 'name' }
-/** 本次打开页面后已经自动带入过项目资料的物料：每种只带一次，用户清空的不会被再填回去。 */
-const autofilled = new Set<string>()
-
-
 /** 「复制提示词」：复制失败也不悄悄吞掉——按钮上如实说。 */
 function CopyPromptButton({ text }: { text: string }) {
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')
@@ -285,14 +291,50 @@ function CopyPromptButton({ text }: { text: string }) {
   </button>
 }
 
+function PixelDownload({ read, source, target, name, signal }: {
+  read: () => Promise<Blob | null>; source: RasterSize; target: RasterSize; name: string; signal: AbortSignal
+}) {
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const attached = useRef(true)
+  useLayoutEffect(() => { attached.current = true; return () => { attached.current = false } }, [])
+  if (!canExportRaster(source, target)) return null
+  const download = async () => {
+    if (saving || signal.aborted) return
+    setSaving(true); setError('')
+    try {
+      const blob = await read()
+      if (!attached.current || signal.aborted) return
+      if (!blob) throw new Error('当前图读取失败')
+      await downloadExactPng(blob, target, name)
+    } catch {
+      setError('目标尺寸导出失败，请核对原图比例或下载原图。')
+    } finally { setSaving(false) }
+  }
+  return <>
+    <button type="button" className="yx-ms-btn" disabled={saving} onClick={download}>
+      {saving ? '正在导出…' : `下载 ${target.width}×${target.height} PNG`}
+    </button>
+    {(source.width < target.width || source.height < target.height) && <p className="yx-ms-hint">放大到目标像素，不会增加图像细节。</p>}
+    {error && <p className="yx-ms-error" role="alert">{error}</p>}
+  </>
+}
+
 export function MaterialPanel({ api }: { api: StudioApi }) {
-  const s = useStudio()
+  const { state, scope, failed } = useStudio()
+  if (!scope) return <div className="yx-ms-panel" data-mode="material" role="status">
+    {failed ? <><p>当前项目读取失败，请重试后再生成。</p><button type="button" onClick={workspace.retry}>重试</button></> : '正在读取当前项目…'}
+  </div>
+  return <ProjectPanel key={scope.epoch} api={api} scope={scope} s={state} />
+}
+
+function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; s: StudioState }) {
+  const { facts, projectId, storage, signal } = scope
+  const update = (patch: Partial<StudioState>) => workspace.update(patch, scope)
   const material = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
   const spec = s.materialId ? MATERIAL_PROMPTS[s.materialId] : undefined
   const [more, setMore] = useState(false)
   const [showPrompt, setShowPrompt] = useState(false)
-  const [facts, setFacts] = useState<Record<string, unknown> | null>(null)
-  const [projectId, setProjectId] = useState<string | null>(null)
   /** 项目视觉规范与项目主视觉；存在项目上，不存在浏览器里。 */
   const [visual, setVisual] = useState<VisualDoc | null>(null)
   const [editingSpec, setEditingSpec] = useState(false)
@@ -300,48 +342,66 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   const [specError, setSpecError] = useState<string | null>(null)
   const [heroBusy, setHeroBusy] = useState(false)
   const [heroNote, setHeroNote] = useState<{ text: string; bad: boolean } | null>(null)
-  /** 正在让文字模型构思这一张图的画面方案。 */
-  const [planning, setPlanning] = useState(false)
+  /** 准备包括构思和读参考图；同步锁要覆盖宿主接手前的间隙。 */
+  const [preparing, setPreparing] = useState(false)
+  const pending = useRef<AbortController | null>(null)
+  const [awaitingHost, setAwaitingHost] = useState(false)
+  const lock = useRef(false)
+  const busy = api.generating || preparing || awaitingHost
+  useLayoutEffect(() => {
+    if (api.generating || api.error) {
+      setAwaitingHost(false)
+      lock.current = false
+    }
+  }, [api.generating, api.error])
+  useEffect(() => {
+    if (!awaitingHost) return
+    // 兼容不回传状态的旧宿主：解除界面等待，绝不自动重提。
+    const timer = setTimeout(() => {
+      lock.current = false
+      setAwaitingHost(false)
+      setPlanNote('尚未收到提交结果，请先查看历史记录，避免重复生成。')
+    }, 15000)
+    return () => clearTimeout(timer)
+  }, [awaitingHost])
+  const [visualLoading, setVisualLoading] = useState(!!projectId)
   /** 最近一次构思出来的画面方案；key 是当时的输入，输入变了就不再适用。 */
   const [planState, setPlanState] = useState<{ key: string; plan: ScenePlan; edited: boolean } | null>(null)
   /** 构思没成功时的原因，或者这次没带参考图的原因——都要让用户看见。 */
   const [planNote, setPlanNote] = useState<string | null>(null)
   const [filledKeys, setFilledKeys] = useState<string[]>([])
   const [invalid, setInvalid] = useState<string[]>([])
-  const [customStyle, setCustomStyle] = useState(() => state.style !== '' && !STYLE_CHOICES.some(c => c.prompt === state.style))
+  const [customStyle, setCustomStyle] = useState(() => s.style !== '' && !STYLE_CHOICES.some(c => c.prompt === s.style))
   const [fix, setFix] = useState('')
   const [price, setPrice] = useState<Record<string, number> | null>(null)
   /** 生图模型能力表；读不到就是 null，按「不过滤」处理。 */
   const [capabilities, setCapabilities] = useState<ImageCapabilities | null>(null)
+  const [readingCaps, setReadingCaps] = useState(true)
   const form = useRef<HTMLDivElement>(null)
-  // 报错是哪种物料生成时出的：换了物料就不再显示上一种物料的错误。
+  // 只显示本项目、这种物料发起的任务错误，不把旧项目的错误认给当前项目。
+  const submittedMaterial = useRef<string | null>(null)
   const [errorOwner, setErrorOwner] = useState<{ error: string; materialId: string | null } | null>(null)
-  useEffect(() => { setErrorOwner(api.error ? { error: api.error, materialId: state.materialId } : null) }, [api.error])
+  useEffect(() => { setErrorOwner(api.error && submittedMaterial.current ? { error: api.error, materialId: submittedMaterial.current } : null) }, [api.error])
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch('/study/api/workspace', { credentials: 'same-origin', signal: controller.signal }).then(r => (r.ok ? r.json() : null)).then(d => {
-      if (d?.facts) setFacts(d.facts)
-      setProjectId(typeof d?.projectId === 'string' ? d.projectId : null)
-    }).catch(() => {})
     fetchCreditPricing(controller.signal).then(p => setPrice(Object.fromEntries(p.imageModels.map(m => [m.model, m.creditsPerImage])))).catch(() => {})
     // 哪些比例在当前模型下真的能用（7:1 在 minimax-H3 下必然被上游拒绝）。
-    fetchImageCapabilities(controller.signal).then(setCapabilities)
+    fetchImageCapabilities(controller.signal).then(setCapabilities).finally(() => setReadingCaps(false))
     return () => controller.abort()
   }, [])
 
-  // 换了项目：重新读这个项目的视觉规范和主视觉；上一次构思出来的画面方案不再适用。
   useEffect(() => {
-    setPlanState(null)
-    setPlanNote(null)
-    setEditingSpec(false)
-    setSpecError(null)
-    setHeroNote(null)
-    if (!projectId) { setVisual(null); return }
+    if (!projectId) return
     const controller = new AbortController()
-    getVisual(projectId, controller.signal).then(setVisual).catch(() => setVisual(null))
+    const aborted = () => signal.aborted || controller.signal.aborted
+    getVisual(projectId, controller.signal).then(result => {
+      if (!aborted()) setVisual(result)
+    }).catch(() => {
+      if (!aborted()) setPlanNote('未能读取项目主视觉与规范，本次无法自动带入。')
+    }).finally(() => { if (!aborted()) setVisualLoading(false) })
     return () => controller.abort()
-  }, [projectId])
+  }, [projectId, signal])
 
   // 物料模式默认用最高画质：出图明显更好，代价是更慢。用户改过就不再动。
   const qualityTouched = useRef(false)
@@ -353,12 +413,13 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   // 第一次进某种物料：把项目里已有的学校、主题、日期等填进空着的输入框，闪一下提示核对。
   const id = material?.id
   useEffect(() => {
-    if (!id || !spec || !facts || autofilled.has(id)) return
-    autofilled.add(id)
+    if (!id || !spec || !facts || signal.aborted) return
+    const { state } = workspace.getSnapshot()
+    if (state.materialId !== id) return
     const next = { ...(state.values[id] ?? {}) }
     const filled: string[] = []
     for (const field of spec.fields) {
-      if (!field.from || (next[field.key] ?? '').trim()) continue
+      if (!field.from || Object.hasOwn(next, field.key)) continue
       // 项目没填课程主题时，标题先用项目名称。
       const value = facts[FACT_KEY[field.from]] ?? (field.from === 'theme' ? facts.name : undefined)
       if (typeof value === 'string' && value.trim()) { next[field.key] = value.trim().slice(0, field.max ?? 200); filled.push(field.key) }
@@ -370,7 +431,15 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
     return () => clearTimeout(timer)
   }, [id, facts])  // eslint-disable-line react-hooks/exhaustive-deps
   // 换了物料：上一次生成留下的「为什么没用画面方案 / 为什么没带参考图」说的是另一种物料，不再显示。
-  useEffect(() => { setInvalid([]); setPlanNote(null) }, [id])
+  useEffect(() => { setInvalid([]); setPlanNote(null); setPlanState(null) }, [id])
+  useLayoutEffect(() => { setFix('') }, [id, api.selected?.id])
+  const extra = id ? s.extras[id] ?? '' : ''
+  const inputKey = JSON.stringify([projectId, id, id && s.sizeIndex[id], id && s.custom[id], id && s.values[id], s.style, s.activityType, extra, s.smart, s.useHero, api.model, api.quality])
+  // 输入改变后，旧构思或旧主视觉即使晚到也不能替用户提交生成。
+  useLayoutEffect(() => {
+    setPreparing(false)
+    return () => { pending.current?.abort(); pending.current = null }
+  }, [inputKey])
 
   // 自定义创建：不渲染我们的表单，data-mode 让样式把原来的生成面板显示出来。
   if (!material || !spec || !id) return <div className="yx-ms-panel" data-mode="custom" />
@@ -392,14 +461,17 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
   const hero = visual?.hero ?? null
   const canReference = api.canReference !== false
   // 画面方案只对「同样的输入」有效：换了物料、尺寸、填写内容或风格，就重新构思。
-  const inputKey = JSON.stringify([id, size, values, s.style, s.activityType, s.extra])
   const currentPlan = planState?.key === inputKey ? planState.plan : null
-  const promptInput = { materialId: id, size: size!, values, style: s.style, extra: s.extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }
+  const promptInput = { materialId: id, size: size!, values, style: s.style, extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }
   const prompt = ready ? buildPrompt({ ...promptInput, visualSpec: projectSpec, scenePlan: currentPlan }) : ''
   const cost = price?.[api.model]
 
+  // 相同提示词可能被多个项目复用，不能把相同文字当作图片归属证明。
+  const selected = api.selected?.projectId === projectId ? api.selected : null
+  const shown = selected ? findGeneration(storage, selected.prompt, KNOWN) : null
+
   const run = async () => {
-    if (api.generating || planning) return
+    if (signal.aborted || busy || pending.current || lock.current || visualLoading || heroBusy || specBusy) return
     // 没填完：不弹说明文字，直接把没填的框标红并把光标放进去。
     if (!ready) {
       setInvalid(size ? missingKeys : [...missingKeys, '__size'])
@@ -407,93 +479,129 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
       target?.focus()
       return
     }
-    if (!api.configured) return
-    // 这一步只是「构思」：模型失败、超时、输出不合格都退回固定模板，并把原因记下来给用户看。
-    const notes: string[] = []
-    let scenePlan: ScenePlan | null = null
-    let spec = projectSpec
-    if (s.smart) {
-      if (!projectId) notes.push('还没有选择项目，这次按固定模板生成。')
-      else if (planState?.key === inputKey && planState.edited) scenePlan = planState.plan
-      else {
-        setPlanning(true)
+    if (!api.configured || readingCaps || caveat?.kind === 'rejects') return
+    const controller = pending.current = new AbortController()
+    const abort = () => controller.abort()
+    signal.addEventListener('abort', abort, { once: true })
+    const current = () => !controller.signal.aborted && pending.current === controller && workspace.getSnapshot().state.materialId === id
+    setPreparing(true)
+    try {
+      // 这一步只是「构思」：模型失败、超时、输出不合格都退回固定模板，并把原因记下来给用户看。
+      const notes: string[] = []
+      let scenePlan: ScenePlan | null = null
+      let spec = projectSpec
+      if (s.smart) {
+        if (!projectId) notes.push('还没有选择项目，这次按固定模板生成。')
+        else if (planState?.key === inputKey && planState.edited) scenePlan = planState.plan
+        else {
+          try {
+            const result = await requestScenePlan(projectId, { brief: materialBrief(id, size!, values), values, style: s.style, activityType: s.activityType, extra }, controller.signal)
+            if (!current()) return
+            if (result.spec) { spec = result.spec; setVisual(current => ({ spec: result.spec!, hero: current?.hero ?? null })) }
+            if (result.plan) { scenePlan = result.plan; setPlanState({ key: inputKey, plan: result.plan, edited: false }) }
+            else notes.push(`${result.reason ?? '画面构思没有成功'}，这次按固定模板生成。`)
+          } catch (error) {
+            if (!current()) return
+            notes.push(`画面构思没有成功（${(error as Error).message}），这次按固定模板生成。`)
+          }
+        }
+      }
+      // 有项目主视觉时把它作为参考图一起发出去；读不到就退回纯文字描述，并说明。
+      let reference: File | undefined
+      if (id !== 'keyvisual' && s.useHero && hero && canReference) {
         try {
-          const result = await requestScenePlan(projectId, { brief: materialBrief(id, size!, values), values, style: s.style, activityType: s.activityType, extra: s.extra })
-          if (result.spec) { spec = result.spec; setVisual(current => ({ spec: result.spec!, hero: current?.hero ?? null })) }
-          if (result.plan) { scenePlan = result.plan; setPlanState({ key: inputKey, plan: result.plan, edited: false }) }
-          else notes.push(`${result.reason ?? '画面构思没有成功'}，这次按固定模板生成。`)
-        } catch (error) {
-          notes.push(`画面构思没有成功（${(error as Error).message}），这次按固定模板生成。`)
-        } finally { setPlanning(false) }
+          const blob = await fetchHeroBlob(hero, controller.signal)
+          reference = new File([blob], 'key-visual.png', { type: blob.type || 'image/png' })
+        } catch (error) { notes.push(`${(error as Error).message}，这次不带参考图。`) }
+      }
+      if (!current()) return
+      setPlanNote(notes.length ? notes.join(' ') : null)
+      const finalPrompt = buildPrompt({ ...promptInput, visualSpec: spec, scenePlan })
+      lock.current = true
+      setAwaitingHost(true)
+      submittedMaterial.current = id
+      api.generate(finalPrompt, model?.value, { count: 1, projectId, reference })
+      rememberGeneration(storage, finalPrompt, formOf(s), Date.now(), spec?.revision ?? null)
+    } catch {
+      lock.current = false
+      setAwaitingHost(false)
+      if (current()) setPlanNote('未能提交，请查看历史记录，确认后再试。')
+    } finally {
+      signal.removeEventListener('abort', abort)
+      if (pending.current === controller) {
+        pending.current = null
+        setPreparing(false)
       }
     }
-    // 有项目主视觉时把它作为参考图一起发出去；读不到就退回纯文字描述，并说明。
-    let reference: File | undefined
-    if (id !== 'keyvisual' && s.useHero && hero && canReference) {
-      try {
-        const blob = await fetchHeroBlob(hero)
-        reference = new File([blob], 'key-visual.png', { type: blob.type || 'image/png' })
-      } catch (error) { notes.push(`${(error as Error).message}，这次不带参考图。`) }
-    }
-    setPlanNote(notes.length ? notes.join(' ') : null)
-    const finalPrompt = buildPrompt({ ...promptInput, visualSpec: spec, scenePlan })
-    rememberGeneration(storage(), finalPrompt, formOf(s), Date.now(), spec?.revision ?? null)
-    api.generate(finalPrompt, model?.value, reference ? { reference } : undefined)
   }
   const refine = () => {
     const text = fix.trim()
-    if (!text || api.generating || !api.selected) return
-    api.refine(text)
-    setFix('')
+    if (signal.aborted || !text || busy || pending.current || lock.current || !selected || !api.configured) return
+    lock.current = true
+    setAwaitingHost(true)
+    try {
+      submittedMaterial.current = id
+      api.refine(text, { count: 1, projectId })
+      setFix('')
+    } catch {
+      lock.current = false
+      setAwaitingHost(false)
+      setPlanNote('修改未能提交，请查看历史记录，确认后再试。')
+    }
   }
   const createSpec = async () => {
-    if (!projectId || specBusy) return
+    if (signal.aborted || visualLoading || !projectId || busy || specBusy) return
     setSpecBusy(true); setSpecError(null)
     try {
-      const result = await generateSpec(projectId)
+      const result = await generateSpec(projectId, signal)
+      if (signal.aborted) return
       if (result.spec) setVisual(current => ({ spec: result.spec!, hero: current?.hero ?? null }))
       else setSpecError(result.reason ?? '视觉规范没有生成成功')
     } catch (error) { setSpecError((error as Error).message) } finally { setSpecBusy(false) }
   }
   const editSpec = async (fields: VisualSpecFields) => {
-    if (!projectId || !projectSpec || specBusy) return
+    if (signal.aborted || !projectId || !projectSpec || busy || specBusy) return
     setSpecBusy(true); setSpecError(null)
     try {
-      const { spec: saved } = await saveSpec(projectId, projectSpec.revision, fields)
+      const { spec: saved } = await saveSpec(projectId, projectSpec.revision, fields, signal)
+      if (signal.aborted) return
       setVisual(current => ({ spec: saved, hero: current?.hero ?? null }))
       setEditingSpec(false)
     } catch (error) { setSpecError((error as Error).message) } finally { setSpecBusy(false) }
   }
   const makeHero = async () => {
-    if (!projectId || !api.selectedBlob || heroBusy) return
+    if (signal.aborted || visualLoading || !projectId || !selected || !api.selectedBlob || busy || heroBusy) return
     setHeroBusy(true); setHeroNote(null)
     try {
       const blob = await api.selectedBlob()
+      if (signal.aborted) return
       if (!blob) throw new Error('画布上还没有图')
       // 素材中心按文件内容校验类型，只收 PNG / JPEG；别的格式如实说明，不悄悄转码。
       if (!/^image\/(png|jpeg)$/.test(blob.type)) throw new Error(`这张图是 ${blob.type || '未知格式'}，素材中心只收 PNG / JPEG，暂时不能设为项目主视觉`)
-      const asset = await uploadImage(blob, `项目主视觉-${Date.now()}.png`, projectId)
-      const { hero: saved } = await setHero(projectId, asset.id)
+      const asset = await uploadImage(blob, `项目主视觉-${Date.now()}.png`, projectId, signal)
+      if (signal.aborted) return
+      const { hero: saved } = await setHero(projectId, asset.id, signal)
+      if (signal.aborted) return
       setVisual(current => ({ spec: current?.spec ?? null, hero: saved }))
       setHeroNote({ text: '已设为项目主视觉。以后生成其他物料时会参考它。', bad: false })
     } catch (error) { setHeroNote({ text: (error as Error).message, bad: true }) } finally { setHeroBusy(false) }
   }
   const dropHero = async () => {
-    if (!projectId || heroBusy) return
+    if (signal.aborted || !projectId || busy || heroBusy) return
     setHeroBusy(true); setHeroNote(null)
     try {
-      await clearHero(projectId)
+      await clearHero(projectId, signal)
+      if (signal.aborted) return
       setVisual(current => ({ spec: current?.spec ?? null, hero: null }))
     } catch (error) { setHeroNote({ text: (error as Error).message, bad: true }) } finally { setHeroBusy(false) }
   }
-  // 画布上这张图如果是从物料面板生成的，可以把当时的填写内容载回来。
-  const shown = api.selected ? findGeneration(storage(), api.selected.prompt, KNOWN) : null
-  const shownDiffers = shown !== null && api.selected!.prompt !== prompt
-  const hasResult = api.selected !== null
+  // 只载入本项目这张图对应的填写内容。
+  const shownDiffers = selected && shown !== null && selected.prompt !== prompt
+  const hasResult = selected !== null
   // 成品比例和生成比例不一致时要说清楚；当前模型还会把这个比例改掉（flare 压超宽）时也说出来。
-  const ratioNote = size && model && !model.exact
-    ? `模型没有 ${ratioLabel(size)} 这个比例，会按 ${model.value} 生成并在两侧留白${caveat?.kind === 'distorts' ? `；注意：${caveat.reason}` : ''}`
-    : caveat?.kind === 'distorts' ? `注意：${caveat.reason}` : ''
+  const ratioNote = caveat?.kind === 'rejects' ? caveat.reason : size && model && !model.exact
+    ? `模型没有 ${ratioLabel(size)} 这个比例，将按 ${model.value} 请求，并要求${paddingEdges(size, model.value)}留白${caveat?.kind === 'distorts' ? `；注意：${caveat.reason}` : ''}`
+    : caveat ? `注意：${caveat.reason}` : ''
   // 改了视觉规范之后，之前生成的图不自动重做，只如实标出来。
   const staleNote = shown && projectSpec && shown.specRevision !== projectSpec.revision
     ? shown.specRevision === null
@@ -502,21 +610,35 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
     : ''
   const projectName = projectId && typeof facts?.name === 'string' ? facts.name : null
 
-  return <div className="yx-ms-panel" data-mode="material" onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void run() } }}>
+  return <div className="yx-ms-panel" data-mode="material" onKeyDown={e => {
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return
+    e.stopPropagation()
+    if (e.nativeEvent.isComposing) return
+    e.preventDefault()
+    if (!e.repeat && !e.altKey && !editingSpec && !(e.target as HTMLElement).closest('button, .yx-ms-fix')) void run()
+  }}>
     <div className="yx-ms-panel-scroll" ref={form}>
       {editingSpec && projectSpec
-        ? <SpecEditor spec={projectSpec} busy={specBusy} error={specError} onSave={editSpec} onCancel={() => { setEditingSpec(false); setSpecError(null) }} />
-        : <ProjectHeader projectName={projectName} spec={projectSpec} busy={specBusy} onEdit={() => { setSpecError(null); setEditingSpec(true) }} onCreate={createSpec} />}
+        ? <SpecEditor spec={projectSpec} busy={specBusy || busy || visualLoading} error={specError} onSave={editSpec} onCancel={() => { setEditingSpec(false); setSpecError(null) }} />
+        : <ProjectHeader projectName={projectName} spec={projectSpec} busy={specBusy || busy || visualLoading} onEdit={() => { setSpecError(null); setEditingSpec(true) }} onCreate={createSpec} />}
       {specError && !editingSpec && <p className="yx-ms-error" role="alert">{specError}</p>}
 
-      {shownDiffers && <button type="button" className="yx-ms-restore" onClick={() => update(applyGeneration(state, shown))}>载入这张图的内容</button>}
+      {shownDiffers && <button type="button" className="yx-ms-restore" onClick={() => update(applyGeneration(s, shown))}>载入这张图的内容</button>}
 
       <div className={`yx-ms-field${invalid.includes('__size') ? ' is-invalid' : ''}`} data-field="__size">
-        <span>尺寸{ratioNote && <i className="yx-ms-note" title={ratioNote} aria-label={ratioNote}><Info size={12} /></i>}</span>
+        <span>目标尺寸{ratioNote && <i className="yx-ms-note" title={ratioNote} aria-label={ratioNote}><Info size={12} /></i>}</span>
         <select aria-label="尺寸" value={String(picked)} onChange={e => update({ sizeIndex: { ...s.sizeIndex, [id]: e.target.value === 'custom' ? 'custom' : Number(e.target.value) } })}>
           {material.sizes.map((option, index) => <option key={index} value={index}>{sizeLabel(option)}</option>)}
           <option value="custom">自定义</option>
         </select>
+        {size && <p className="yx-ms-hint">{ratioNote && <>{ratioNote}。<br /></>}
+          {size.unit === 'px' ? '按目标比例构图，实际像素以出图为准。' : '按成品比例构图，送印前请核对分辨率和裁切。'}
+          {selected?.width && selected?.height ? <> 当前图：{selected.width} × {selected.height} px</> : null}
+        </p>}
+        {size?.unit === 'px' && selected?.width && selected.height && api.selectedBlob && !busy
+          ? <PixelDownload key={JSON.stringify([selected.id, id, size.w, size.h])} name={material.name} read={api.selectedBlob} signal={signal}
+              source={{ width: selected.width, height: selected.height }} target={{ width: size.w, height: size.h }} />
+          : null}
         {picked === 'custom' && <div className="yx-ms-custom-size">
           <input inputMode="decimal" aria-label="宽" placeholder="宽" value={custom.w} onChange={e => update({ custom: { ...s.custom, [id]: { ...custom, w: e.target.value.replace(/[^\d.]/g, '') } } })} />
           <span>×</span>
@@ -540,8 +662,8 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
       </div>
 
       {id === 'keyvisual' && <div className="yx-ms-keyvisual">
-        <p className="yx-ms-hint">主视觉不直接送印。满意后设为项目主视觉，之后生成其他物料时把它作为参考图。</p>
-        <button type="button" className="yx-ms-btn is-primary" disabled={!api.selected || !api.selectedBlob || !projectId || heroBusy} onClick={makeHero}>{heroBusy ? '正在设置…' : '设为项目主视觉'}</button>
+        <p className="yx-ms-hint">只画插画，不排标题。设为项目主视觉前，请确认没有误画文字；不直接送印。</p>
+        <button type="button" className="yx-ms-btn is-primary" disabled={!selected || !api.selectedBlob || !projectId || heroBusy || busy || visualLoading} onClick={makeHero}>{heroBusy ? '正在设置…' : '设为项目主视觉'}</button>
         {!projectId && <p className="yx-ms-hint">需要先在「项目」页选一个项目。</p>}
         {api.selected && !api.selectedBlob && <p className="yx-ms-hint">当前环境读不到画布上的图，暂时不能设置。</p>}
       </div>}
@@ -560,12 +682,12 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
           <span>智能构思</span>
         </label>
         <p className="yx-ms-hint">生成前先让文字模型根据项目资料和这种物料的规则写一份画面方案。每次生成会多调用一次文字模型，按平台的文字计费。关掉就按固定模板生成，只带上项目视觉规范。</p>
-        {currentPlan && <PlanEditor plan={currentPlan} edited={planState!.edited} onChange={next => setPlanState({ key: inputKey, plan: next, edited: true })} />}
+        {currentPlan && <PlanEditor noText={id === 'keyvisual'} plan={currentPlan} edited={planState!.edited} onChange={next => setPlanState({ key: inputKey, plan: next, edited: true })} />}
         {id !== 'keyvisual' && (hero
-          ? <HeroBlock hero={hero} specRevision={projectSpec?.revision ?? null} useHero={s.useHero} canReference={canReference} busy={heroBusy} onToggle={next => update({ useHero: next })} onClear={dropHero} />
+          ? <HeroBlock hero={hero} specRevision={projectSpec?.revision ?? null} useHero={s.useHero} canReference={canReference} busy={heroBusy || busy} onToggle={next => update({ useHero: next })} onClear={dropHero} />
           : <p className="yx-ms-hint">还没有项目主视觉：在「项目主视觉」里生成一张并设为项目主视觉后，其他物料会参考它。</p>)}
         <label className="yx-ms-field"><span>补充要求</span>
-          <textarea rows={2} maxLength={200} value={s.extra} onChange={e => update({ extra: e.target.value })} />
+          <textarea rows={2} maxLength={200} value={extra} onChange={e => update({ extras: { ...s.extras, [id]: e.target.value } })} />
         </label>
         <div className="yx-ms-prompt-bar">
           <button type="button" className="yx-ms-link" disabled={!prompt} onClick={() => setShowPrompt(v => !v)}>{showPrompt ? '收起提示词' : '查看提示词'}</button>
@@ -581,15 +703,21 @@ export function MaterialPanel({ api }: { api: StudioApi }) {
       {planNote && !api.generating && <p className="yx-ms-warn" role="status">{planNote}</p>}
       {hasResult && !api.generating && <div className="yx-ms-fix">
         <input aria-label="修改这张图" value={fix} maxLength={120} placeholder="改一下：标题再大一点" onChange={e => setFix(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); refine() } }} />
-        <button type="button" disabled={!fix.trim()} onClick={refine}>修改</button>
+          onKeyDown={e => {
+            if (e.key !== 'Enter') return
+            e.stopPropagation()
+            if (e.nativeEvent.isComposing) return
+            e.preventDefault()
+            if (!e.repeat && !e.altKey) refine()
+          }} />
+        <button type="button" disabled={!fix.trim() || busy || !api.configured} onClick={refine}>修改{cost !== undefined && <> · {cost} 积分</>}</button>
       </div>}
       {api.generating
         ? <button type="button" className="yx-ms-generate is-cancel" onClick={() => api.cancel()}>取消</button>
-        : planning
-          ? <button type="button" className="yx-ms-generate" disabled>正在构思画面…</button>
-          : <button type="button" className="yx-ms-generate" disabled={!api.configured} title="Ctrl / ⌘ + Enter" onClick={() => void run()}>
-              <Sparkles size={16} />{hasResult ? '换一版' : '生成'}{cost !== undefined && <small>{cost} 积分</small>}
+        : preparing || awaitingHost || visualLoading || readingCaps
+          ? <button type="button" className="yx-ms-generate" disabled>{visualLoading || readingCaps ? '正在读取设置…' : awaitingHost ? '正在提交…' : '正在准备画面…'}</button>
+          : <button type="button" className="yx-ms-generate" disabled={!api.configured || heroBusy || specBusy || caveat?.kind === 'rejects'} title="Ctrl / ⌘ + Enter" onClick={() => void run()}>
+              <Sparkles size={16} />{hasResult ? '换一版' : '生成'}{cost !== undefined && <small>1 张 · {cost} 积分</small>}
             </button>}
     </div>
   </div>

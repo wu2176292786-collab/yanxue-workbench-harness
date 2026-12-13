@@ -58,7 +58,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
   keyvisual: {
     mode: 'ai_precise',
     fields: [{ key: 'title', label: '活动主题', required: true, strategy: 'context', max: 30, from: 'theme' }],
-    directive: '为「{{title}}」这个研学项目设计一张主视觉：画面中心是项目最有代表性的一个场景或形象，主体明确、构图完整，四周留出可以向两边延展的余地。只表达主题和风格，不排版任何信息。',
+    directive: '设计一张无字研学主题插画：画面中心是项目最有代表性的一个场景或形象，主体明确、构图完整，四周留出可以向两边延展的余地。只表达主题和风格，不排版任何信息。',
     craft: '画面中不出现任何文字、标志、二维码和印章；不出现实物样机。',
   },
   banner: {
@@ -276,6 +276,17 @@ function fillDirective(directive: string, values: Record<string, string>, ratio:
 const REDUNDANT_BAN = /学校|机构|日期|时间|电话|联系方式|网址|报名|二维码|条形码|印章|logo/iu
 const promptForbidden = (items: string[]): string[] => items.filter(item => !REDUNDANT_BAN.test(item))
 
+// 成品比请求画布更宽时才上下留白。例如 A4 横版放在 3:2 画布里，反而要左右留白。
+export function paddingEdges(size: Pick<MaterialSize, 'w' | 'h'>, ratio: string): '上下' | '左右' {
+  const [w, h] = ratio.split(':').map(Number)
+  return size.w * h! > size.h * w! ? '上下' : '左右'
+}
+
+// 主视觉不排字。只去掉无字模式里与规则冲突的文字指令，不改动项目规范、用户原稿或其他物料。
+const lettering = /标题|艺术字|字体|题字|文字|字样|字形|字重|文案|口号|标语|标识|落款|写上|印上|题款|logo|typograph|lettering|\b(?:title|text|font|headline)\b/iu
+const visualOnly = (value: string | undefined) => (value ?? '').split(/[，,；;。\n]/u)
+  .map(clean).filter(part => part && !lettering.test(part)).join('，')
+
 export function buildPrompt(input: PromptInput): string {
   const material: MaterialSpec | undefined = MATERIAL_BY_ID.get(input.materialId)
   const spec = MATERIAL_PROMPTS[input.materialId]
@@ -287,43 +298,47 @@ export function buildPrompt(input: PromptInput): string {
   // reserve 类里，只有「留位置」才有意义的那些（时间、地点、发证机构等）才进预留区；队色、轮廓这类设计参数已经在专属指令里。
   const reservedFromFields = filled.filter(x => x.field.strategy === 'reserve' && !DESIGN_PARAMS.has(x.field.key)).map(x => x.field.label)
   const reserved = [...reservedFromFields, ...(spec.reserved ?? [])]
+  const noText = !spec.fields.some(f => f.strategy === 'art' || f.strategy === 'text')
+  const describe = noText ? visualOnly : clean
+  const elements = (list: string[]) => list.map(describe).filter(Boolean).join('、')
   const scenePlan = input.scenePlan ?? null
   const projectSpec = input.visualSpec ?? null
-  const chosenStyle = clean(input.style)
+  const chosenStyle = describe(input.style)
   // 没有画面方案时退回固定模板；有项目视觉规范就按规范来，保证同一项目是一套。
   const visualStyle = chosenStyle
-    || (projectSpec ? `按项目视觉规范：${projectSpec.illustrationStyle}` : '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景')
-  const specForbidden = projectSpec ? promptForbidden(projectSpec.forbiddenElements) : []
+    || (projectSpec && describe(projectSpec.illustrationStyle) ? `按项目视觉规范：${describe(projectSpec.illustrationStyle)}` : '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景')
+  const specForbidden = projectSpec ? promptForbidden(projectSpec.forbiddenElements).map(describe).filter(Boolean) : []
   const specLine = projectSpec
-    ? `项目视觉规范：主色 ${projectSpec.primaryColor}；辅色 ${projectSpec.secondaryColor}；强调色 ${projectSpec.accentColor}；插画风格 ${projectSpec.illustrationStyle}；核心元素 ${projectSpec.coreElements.join('、')}；标题风格 ${projectSpec.titleStyle}${specForbidden.length ? `；禁用元素 ${specForbidden.join('、')}` : ''}。`
+    ? `项目视觉规范：主色 ${describe(projectSpec.primaryColor)}；辅色 ${describe(projectSpec.secondaryColor)}；强调色 ${describe(projectSpec.accentColor)}；插画风格 ${describe(projectSpec.illustrationStyle)}；核心元素 ${elements(projectSpec.coreElements)}${noText ? '' : `；标题风格 ${projectSpec.titleStyle}`}${specForbidden.length ? `；禁用元素 ${specForbidden.join('、')}` : ''}。`
     : ''
   const planLine = scenePlan
-    ? `画面方案：主视觉：${scenePlan.mainVisual}；核心元素：${scenePlan.coreElements.join('、')}；主色 ${scenePlan.primaryColor}，辅色 ${scenePlan.secondaryColor}；标题设计方向：${scenePlan.titleDirection}；整体氛围：${scenePlan.mood}；风格总结：${scenePlan.styleSummary}。画面方案只描述画面，不因此增加任何文字。`
+    ? `画面方案：主视觉：${describe(scenePlan.mainVisual)}；核心元素：${elements(scenePlan.coreElements)}；主色 ${describe(scenePlan.primaryColor)}，辅色 ${describe(scenePlan.secondaryColor)}${noText ? '' : `；标题设计方向：${scenePlan.titleDirection}`}；整体氛围：${describe(scenePlan.mood)}；风格总结：${describe(scenePlan.styleSummary)}。画面方案只描述画面，不因此增加任何文字。`
     : ''
 
   const lines = [
     '角色：你是一名具备专业平面设计、教育行业品牌设计和印刷构图经验的艺术指导。',
     `任务：为研学活动设计${material.name}，生成最终的平面设计画面，而不是实体效果图。`,
-    input.activityType ? `项目背景：${input.activityType}研学活动。` : '',
+    input.activityType ? `项目背景：${describe(input.activityType)}研学活动。` : '',
     `成品规格：宽 ${input.size.w} × 高 ${input.size.h} ${input.size.unit}，成品比例 ${ratio}。`,
     // 模型给不出成品比例时，让它把成品画面完整摆在画布里、四周留白，而不是把构图硬撑满——
     // 这样裁下来的仍是一张比例正确的设计稿（分辨率会比较低，界面上另有说明）。
     input.canvasRatio
-      ? `输出画布：这次输出的画布比例是 ${input.canvasRatio}，和成品比例不同。请把比例为 ${ratio} 的成品画面完整、居中地放在画布里，${input.size.w >= input.size.h ? '左右撑满画布宽度，上下' : '上下撑满画布高度，左右'}多出来的部分留纯白空白，不要在空白处画任何内容，也不要拉伸变形。`
+      ? `输出画布：这次输出的画布比例是 ${input.canvasRatio}，和成品比例不同。请把比例为 ${ratio} 的成品画面完整、居中地放在画布里，${paddingEdges(input.size, input.canvasRatio) === '上下' ? '左右撑满画布宽度，上下' : '上下撑满画布高度，左右'}多出来的部分留纯白空白，不要在空白处画任何内容，也不要拉伸变形。`
       : '',
     spec.craft ? `工艺限制：${spec.craft}` : '',
     exact.length
       ? `准确文字：画面中只出现下面这些文字，逐字照写，不增加、不删改、不翻译：${exact.map(x => `${x.field.label}「${x.value}」`).join('；')}。`
       : '准确文字：画面中不出现任何文字。',
-    context.length ? `画面依据（只用来决定画什么，不要把这些内容画成文字）：${context.map(x => `${x.field.label}「${x.value}」`).join('；')}。` : '',
+    context.length ? `画面依据（只画场景，不把主题写在图里）：${context.map(x => describe(x.value.replace(/^【(?:仿真|测试|示例)】/, ''))).filter(Boolean).join('；')}。` : '',
     specLine,
     scenePlan
-      ? `${planLine}${chosenStyle ? `风格约束：${chosenStyle}。` : ''}让中文艺术字与插画、色彩、造型和空间深度融合。`
-      : `视觉风格：${visualStyle}；让中文艺术字与插画、色彩、造型和空间深度融合。`,
-    clean(input.extra) ? `补充要求：${clean(input.extra)}。` : '',
+      ? `${planLine}${chosenStyle ? `风格约束：${chosenStyle}。` : ''}`
+      : `视觉风格：${visualStyle}；${noText ? '突出自然的场景构图、色彩与空间层次。' : ''}`,
+    noText ? '' : '让中文艺术字与插画、色彩、造型和空间深度融合。',
+    describe(input.extra) ? `补充要求：${describe(input.extra)}。` : '',
     `物料专属构图规则：${fillDirective(spec.directive, input.values, ratio)}`,
     reserved.length ? `精确信息预留区：为以下内容留出干净、没有文字的区域，后续再叠加真实内容，不要自己填写：${reserved.join('、')}。` : '',
-    '禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息；不绘制二维码、条形码、印章和 Logo；不出现提示词里没有给出的文字。',
+    noText ? '禁止事项：仅输出纯插画。整个画面不得出现任何文字、数字、字母、符号、标志、二维码、印章或水印。' : '禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息；不绘制二维码、条形码、印章和 Logo；不出现提示词里没有给出的文字。',
     '交付限制：完整的正视平面设计，无透视、无展架或手机样机、无水印；重要内容不超出安全区。',
   ]
   return lines.filter(Boolean).join('\n')

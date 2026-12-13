@@ -16,7 +16,7 @@ export interface FormState {
   values: Record<string, Record<string, string>>
   style: string
   activityType: string
-  extra: string
+  extras: Record<string, string>
 }
 export interface StudioState extends FormState {
   libraryOpen: boolean
@@ -39,7 +39,7 @@ const HISTORY_KEY = 'yx-ms:history:v1'
 const HISTORY_LIMIT = 60
 
 export const DEFAULT_STATE: StudioState = {
-  materialId: 'banner', sizeIndex: {}, custom: {}, values: {}, style: '', activityType: '', extra: '',
+  materialId: 'banner', sizeIndex: {}, custom: {}, values: {}, style: '', activityType: '', extras: {},
   libraryOpen: true, query: '', view: 'settings', preferInfinite: false, smart: true, useHero: true,
 }
 
@@ -58,7 +58,8 @@ export function reviveForm(raw: unknown, knownMaterials: ReadonlySet<string>): P
     .map(([k, v]) => [k, Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => typeof x === 'string').map(([f, x]) => [f, (x as string).slice(0, 400)]))]))
   if (typeof raw.style === 'string') out.style = raw.style.slice(0, 80)
   if (typeof raw.activityType === 'string') out.activityType = raw.activityType.slice(0, 20)
-  if (typeof raw.extra === 'string') out.extra = raw.extra.slice(0, 200)
+  if (isObj(raw.extras)) out.extras = Object.fromEntries(Object.entries(raw.extras)
+    .filter(([k, v]) => knownMaterials.has(k) && typeof v === 'string').map(([k, v]) => [k, (v as string).slice(0, 200)]))
   return out
 }
 
@@ -81,7 +82,7 @@ export function saveState(storage: StorageLike | undefined, state: StudioState):
 
 export const formOf = (state: FormState): FormState => ({
   materialId: state.materialId, sizeIndex: state.sizeIndex, custom: state.custom, values: state.values,
-  style: state.style, activityType: state.activityType, extra: state.extra,
+  style: state.style, activityType: state.activityType, extras: state.extras,
 })
 
 function readHistory(storage: StorageLike | undefined): GenerationRecord[] {
@@ -96,7 +97,7 @@ export function rememberGeneration(storage: StorageLike | undefined, prompt: str
   const id = form.materialId
   if (!id) return
   const only = <T,>(map: Record<string, T>) => (id in map ? { [id]: map[id]! } : {})
-  const record: GenerationRecord = { ...formOf(form), sizeIndex: only(form.sizeIndex), custom: only(form.custom), values: only(form.values), prompt, at: now, specRevision }
+  const record: GenerationRecord = { ...formOf(form), sizeIndex: only(form.sizeIndex), custom: only(form.custom), values: only(form.values), extras: only(form.extras), prompt, at: now, specRevision }
   const next = [record, ...readHistory(storage).filter(r => r.prompt !== prompt)].slice(0, HISTORY_LIMIT)
   try { storage?.setItem(HISTORY_KEY, JSON.stringify(next)) } catch { /* 同上 */ }
 }
@@ -114,9 +115,20 @@ export function applyGeneration(state: StudioState, record: Partial<FormState> &
   return {
     ...state, materialId: record.materialId,
     sizeIndex: { ...state.sizeIndex, ...record.sizeIndex }, custom: { ...state.custom, ...record.custom }, values: { ...state.values, ...record.values },
-    style: record.style ?? state.style, activityType: record.activityType ?? state.activityType, extra: record.extra ?? state.extra,
+    style: record.style ?? state.style, activityType: record.activityType ?? state.activityType, extras: { ...state.extras, [record.materialId]: record.extras?.[record.materialId] ?? '' },
   }
 }
 
 /** 这种物料有没有填过内容（物料库里用小圆点标出来）。 */
-export const hasDraft = (state: FormState, materialId: string) => Object.values(state.values[materialId] ?? {}).some(v => v.trim() !== '')
+export const hasDraft = (state: FormState, materialId: string) => !!state.extras[materialId]?.trim() || Object.values(state.values[materialId] ?? {}).some(v => v.trim() !== '')
+
+
+/** 旧版全局草稿没有归属，绝不自动归给当前项目。未选项目的内容只在本次会话保留。 */
+export function projectStorage(storage: StorageLike | undefined, projectId: string | null): StorageLike | undefined {
+  if (!storage || !projectId) return
+  const suffix = ':project:' + encodeURIComponent(projectId)
+  return {
+    getItem: key => storage.getItem(key + suffix),
+    setItem: (key, value) => storage.setItem(key + suffix, value),
+  }
+}

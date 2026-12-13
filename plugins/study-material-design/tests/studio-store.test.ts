@@ -1,7 +1,7 @@
 /** 物料工作台的本地状态：各物料各自记住、刷新不丢、历史能载回当时的填写内容。 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_STATE, applyGeneration, findGeneration, hasDraft, loadState, rememberGeneration, saveState, type StudioState } from '../src/client/studio/store.ts'
+import { DEFAULT_STATE, applyGeneration, findGeneration, hasDraft, loadState, projectStorage, rememberGeneration, saveState, type StudioState } from '../src/client/studio/store.ts'
 
 const KNOWN = new Set(['banner', 'poster', 'certificate'])
 const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) }, raw: m } }
@@ -95,4 +95,72 @@ test('历史记着这张图是按第几版视觉规范做的；没规范的图�
   raw[0].specRevision = 'v3'
   storage.setItem('yx-ms:history:v1', JSON.stringify(raw))
   assert.equal(findGeneration(storage, 'NO-SPEC', KNOWN)!.specRevision, null)
+})
+
+
+test('项目草稿与历史严格隔离，不认领旧版全局记录；补充要求仅跟随自身物料', () => {
+  const raw = memory()
+  const a = projectStorage(raw, 'p_a')
+  const b = projectStorage(raw, 'p_b')
+  const banner = { ...DEFAULT_STATE, extras: { banner: '横幅不要照片', poster: '海报竖版' }, values: { banner: { title: '甲校' } } }
+  saveState(raw, banner)
+  rememberGeneration(raw, '旧版全局记录', banner, 1)
+  assert.deepEqual(loadState(a, KNOWN), DEFAULT_STATE)
+  assert.equal(findGeneration(a, '旧版全局记录', KNOWN), null)
+  saveState(a, banner)
+  rememberGeneration(a, '同名图', banner, 2)
+  assert.deepEqual(loadState(a, KNOWN).extras, banner.extras)
+  assert.deepEqual(loadState(b, KNOWN), DEFAULT_STATE)
+  assert.equal(projectStorage(raw, null), undefined)
+  assert.equal(findGeneration(b, '同名图', KNOWN), null)
+  const record = findGeneration(a, '同名图', KNOWN)!
+  assert.deepEqual(record.extras, { banner: '横幅不要照片' })
+  assert.deepEqual(applyGeneration({ ...banner, extras: { poster: '新版海报', banner: '' } }, record).extras, { banner: '横幅不要照片', poster: '新版海报' })
+  assert.equal(hasDraft({ ...DEFAULT_STATE, extras: { banner: '试试' } }, 'banner'), true)
+})
+
+test('A→B→C 切换：刷新前保存 A，清空旧项目上下文，丢弃迟到 B 回调及旧作用域写入', async () => {
+  const { createWorkspaceStore } = await import('../src/client/studio/workspace.ts')
+  const storage = memory()
+  const host = Object.assign(new EventTarget(), { localStorage: storage })
+  const original = globalThis.fetch
+  const responses: Array<(value: Response) => void> = []
+  globalThis.fetch = async () => new Promise<Response>(resolve => responses.push(resolve))
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: host })
+  const change = () => host.dispatchEvent(new Event('study:workspace-changed'))
+  const reply = async (n: number, id: string) => {
+    responses[n]!(Response.json({ projectId: id, facts: { projectId: id, name: id } }))
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const store = createWorkspaceStore(KNOWN)
+  const unsubscribe = store.subscribe(() => {})
+  try {
+    await reply(0, 'A')
+    const a = store.getSnapshot().scope!
+    store.update({ values: { banner: { title: '甲校' } }, extras: { poster: '海报' } }, a)
+    change()
+    assert.ok(a.signal.aborted)
+    assert.equal(store.getSnapshot().scope, null)
+    assert.deepEqual(store.getSnapshot().state.values, {})
+    change()
+    await reply(2, 'C')
+    await reply(1, 'B')
+    store.update({ extras: { banner: '旧回调' } }, a)
+    assert.equal(store.getSnapshot().scope!.projectId, 'C')
+    assert.deepEqual(store.getSnapshot().state.extras, {})
+    change()
+    await reply(3, 'A')
+    assert.equal(store.getSnapshot().state.values.banner?.title, '甲校')
+    assert.equal(store.getSnapshot().state.extras.poster, '海报')
+    assert.notEqual(store.getSnapshot().scope, a)
+    change()
+    responses[4]!(Response.json({ projectId: 'B', facts: { projectId: 'A' } }))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(store.getSnapshot().scope, null)
+    assert.ok(store.getSnapshot().failed)
+  } finally {
+    unsubscribe()
+    globalThis.fetch = original
+    Reflect.deleteProperty(globalThis, 'window')
+  }
 })

@@ -97,7 +97,7 @@ export function SpecEditor({ spec, busy, error, onSave, onCancel }: {
 }
 
 // ── 画面方案：查看和修改 ─────────────────────────────────────────
-export function PlanEditor({ plan, edited, onChange }: { plan: ScenePlan; edited: boolean; onChange(next: ScenePlan): void }) {
+export function PlanEditor({ plan, edited, noText, onChange }: { plan: ScenePlan; noText?: boolean; edited: boolean; onChange(next: ScenePlan): void }) {
   const [open, setOpen] = useState(false)
   const set = (key: keyof ScenePlan, value: string) => onChange(key === 'coreElements' ? { ...plan, coreElements: splitList(value) } : { ...plan, [key]: value })
   const field = (label: string, key: keyof ScenePlan, multiline = false) => <label className="yx-ms-field"><span>{label}</span>
@@ -115,7 +115,7 @@ export function PlanEditor({ plan, edited, onChange }: { plan: ScenePlan; edited
       {field('核心元素（用「、」隔开）', 'coreElements')}
       {field('主色', 'primaryColor')}
       {field('辅色', 'secondaryColor')}
-      {field('标题设计方向', 'titleDirection', true)}
+      {!noText && field('标题设计方向', 'titleDirection', true)}
       {field('整体氛围', 'mood')}
       {field('一句话风格总结', 'styleSummary')}
     </>}
