@@ -44,6 +44,7 @@ test('一次点击限本页本次，命令不传价格或身份；无审批或�
   }
   assert.equal(localAction(make({state:'blocked'}),1,'generate'),null)
   assert.equal(localAction(make(),2,'generate'),null)
+  assert.equal(localAction(make(),1,'source'),null)
 })
 
 test('逐页审核绑定图片、尝试和决定版本；事实阻断时只能明确选择原页，全确认才可导出',()=>{
@@ -98,4 +99,86 @@ test('放映版只有每页均采用模型结果时才算全套美化', () => {
   assert.deepEqual(showcaseProgress(job),{adopted:1,original:1,remaining:1,allEnhanced:false})
   assert.equal(showcaseProgress({...job,pages:[generated,{...original,number:2},{...generated,number:3}]}).allEnhanced,false)
   assert.equal(showcaseProgress({...job,pages:[generated,{...generated,number:2},{...generated,number:3}]}).allEnhanced,true)
+})
+
+import { batchEstimate, generationFence, progressDelay, type LiveBatch } from '../src/client/showcase-live.ts'
+
+function batchJob(state:LiveBatch['state'],...rows:Partial<LivePage>[]):LiveDeck {
+  const pages=rows.map((r,i)=>({...make(r).pages[0],number:i+1}))
+  const count=(s:LivePage['state'])=>pages.filter(p=>p.state===s).length
+  return {...make(),pageCount:pages.length,pages,batch:{enabled:true,state,total:pages.length,
+    queued:count('ready'),active:count('submitted'),completed:count('review')+count('accepted'),
+    uncertain:count('uncertain'),failed:count('blocked')}}
+}
+
+test('整套美化只在主机开放时显示，页数、状态和重试权限必须可信',()=>{
+  const d=batchJob('idle',{},{})
+  assert.deepEqual(liveDeck(d,d),d)
+  assert.equal(localAction(make(),1,'batch'),null)
+  assert.equal(localAction(make({state:'blocked',canRetry:true}),1,'retry'),null)
+  for (const bad of [{total:3},{queued:1},{completed:1},{active:-1},{uncertain:'0'},
+    {failed:NaN},{state:'bad'},{enabled:false}]) {
+    assert.equal(liveDeck({...d,batch:{...d.batch,...bad}},d),null)
+  }
+  assert.equal(liveDeck({...d,pages:[{...d.pages[0],canRetry:'true'},d.pages[1]]},d),null)
+  assert.deepEqual(localAction(d,2,'batch'),{mode:'live',action:'batch'})
+  const blocked=batchJob('blocked',{state:'blocked'},{})
+  assert.deepEqual(localAction(blocked,1,'batch'),{mode:'live',action:'batch'})
+  assert.equal(localAction(batchJob('blocked',{state:'blocked'}),1,'batch'),null)
+})
+
+test('预计积分仅汇总本轮未开始的页；缺价格、超安全整数不报假总价',()=>{
+  const d=batchJob('idle',{maxCostMinor:1234567},{maxCostMinor:7654321},
+    {state:'accepted',decision:{picked:'source'}})
+  assert.equal(credits(batchEstimate(d)!),'8.888888')
+  assert.equal(batchEstimate(batchJob('idle',{maxCostMinor:1},{})),undefined)
+  assert.equal(batchEstimate(batchJob('idle',{maxCostMinor:Number.MAX_SAFE_INTEGER},{maxCostMinor:1})),undefined)
+  assert.equal(batchEstimate(batchJob('done',{state:'accepted',decision:{picked:'source'}})),undefined)
+})
+
+test('后台运行或等待回执时刷新只查询；能审已完成页，不能并行提交、补发或擅自采用',()=>{
+  const review:Partial<LivePage>={state:'review',candidate:{sha:'d'.repeat(64),verdict:{state:'needs-review',findings:[]}}}
+  for (const state of ['running','waiting'] as const) {
+    const d=batchJob(state,{},{state:'blocked',canRetry:true},review)
+    assert.ok(progressDelay(d,0,false)!>0)
+    assert.equal(localAction(d,1,'batch'),null)
+    assert.equal(localAction(d,1,'generate'),null)
+    assert.equal(localAction(d,2,'retry'),null)
+    assert.ok(localAction(d,3,'candidate'))
+    assert.equal(localAction(d,3,'export'),null)
+  }
+  assert.ok(progressDelay(make({state:'submitted'}),0,false))
+  assert.ok(progressDelay(make({state:'uncertain'}),0,false))
+  assert.equal(progressDelay(batchJob('review',review),0,false),null)
+  assert.equal(progressDelay(make(),0,false),null)
+  assert.equal(progressDelay(make(),10,false),30000)
+})
+
+test('只有明确可重试的失败页才可由用户发起重试，尝试和版本不可错配',()=>{
+  const d=batchJob('blocked',{state:'blocked',attempt:2,decisionVersion:4,canRetry:true})
+  assert.deepEqual(localAction(d,1,'retry'),{
+    mode:'live',action:'retry',page:1,expectedAttempt:2,expectedDecisionVersion:4,
+  })
+  for (const row of [{},{canRetry:false},{canRetry:true,attempt:3},{canRetry:true,state:'uncertain'},
+    {canRetry:true,state:'ready'}] as Partial<LivePage>[]) {
+    assert.equal(localAction(batchJob('blocked',{state:'blocked',...row}),1,'retry'),null)
+  }
+  assert.ok(localAction(batchJob('blocked',{state:'blocked',canRetry:false}),1,'source'))
+})
+
+test('断网后读到相同页面仍冻结生成，确认任务已受理后才解除',()=>{
+  const d=batchJob('idle',{},{})
+  const unresolved=generationFence(d,2,'batch')!
+  assert.equal(unresolved(structuredClone(d)),true)
+  assert.ok(progressDelay(d,0,unresolved(d)))
+  assert.equal(unresolved(batchJob('running',{},{})),false)
+  assert.equal(unresolved(batchJob('waiting',{state:'uncertain'},{})),false)
+  const single=generationFence(d,1,'generate')!
+  assert.equal(single(batchJob('running',{},{state:'submitted'})),true)
+  assert.equal(single(batchJob('running',{state:'submitted'},{})),false)
+  const blocked=batchJob('blocked',{state:'blocked',canRetry:true})
+  const retry=generationFence(blocked,1,'retry')!
+  assert.equal(retry(structuredClone(blocked)),true)
+  assert.equal(retry(batchJob('blocked',{state:'blocked',attempt:2,canRetry:true})),false)
+  assert.equal(generationFence(d,1,'source'),null)
 })

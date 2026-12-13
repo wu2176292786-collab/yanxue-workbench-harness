@@ -20,6 +20,7 @@ export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
   const [live,setLive]=useState<LiveDeck|null>(null)
   const [data,set]=useState<Result|null>(null)
   const [error,setError]=useState('')
+  const [recheck,setRecheck]=useState(0)
   const [page,setPage]=useState(1)
   const [busy,setBusy]=useState(false)
   const [opened,setOpened]=useState(false)
@@ -39,18 +40,27 @@ export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
           if(abort.signal.aborted||stamp!==change.current||mutating.current)return
           set(null);setLive(null);setError(showcaseConflict(body));return
         }
-        if(r.ok) {
-          const result=await r.json() as Result
-          if(abort.signal.aborted||stamp!==change.current||mutating.current)return
-          if(result.mode==='offline')set(result)
-          else if (!opened) setLive(liveDeck(result,{project,artifact,version,pageCount}))
+        // Unconfigured hosts intentionally return 404. Other failures must not
+        // make a previously started task disappear without a way to query it.
+        if(r.status===404)return
+        if(!r.ok)throw Error()
+        const result=await r.json() as Result
+        if(abort.signal.aborted||stamp!==change.current||mutating.current)return
+        if(result.mode==='offline')set(result)
+        else if (!opened) {
+          const next=liveDeck(result,{project,artifact,version,pageCount})
+          if(!next)throw Error()
+          setLive(next)
         }
-      } catch { /* regular workbenches have no pilot route */ }
+      } catch {
+        if(!opened&&!abort.signal.aborted&&stamp===change.current&&!mutating.current)
+          setError('暂时无法查询放映版进度。请重新查询，不要重复提交。')
+      }
     }
     void refresh()
     const timer=polling?window.setInterval(()=>void refresh(),1100):null
     return ()=>{abort.abort();if(timer!==null)window.clearInterval(timer)}
-  },[query,polling,pageCount])
+  },[query,polling,pageCount,recheck])
   const perform=async (action:Record<string,unknown>)=>{
     if(live||mutating.current)return
     mutating.current=true;change.current++;setBusy(true);setError('')
@@ -63,7 +73,9 @@ export function ShowcasePilot({project,artifact,version,pageCount}:DeckScope) {
     finally{mutating.current=false;setBusy(false)}
   }
   if(live)return <LiveShowcase initial={live} />
-  if(!data)return error?<p role="alert">{error}</p>:null
+  if(!data)return error?<div className="sp-callout warn" role="alert">{error}
+    <button type="button" className="sp-btn small" onClick={()=>{setError('');setRecheck(n=>n+1)}}>重新查询</button>
+  </div>:null
   const job=data.job, item=job?.pages.find(p=>p.number===page)
   const approved=job?.pages.filter(p=>p.state==='accepted').length??0
   const image=(which:'source'|'candidate',sha:string)=>'/study-deck/api/showcase/page?'+params+'&page='+page+'&which='+which+'&sha='+sha

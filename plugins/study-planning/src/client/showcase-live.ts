@@ -1,25 +1,37 @@
-// One explicit click = one page attempt. The host authenticates and deduplicates
-// the attempt, resolves its price and settles only a successful image.
+// Only a click starts generation; the host selects and deduplicates each page,
+// resolves its price and settles only a successful image.
 // Client-supplied prices, identities or approval proofs never enter a command.
 export type DeckScope = { project:string; artifact:string; version:string; pageCount:number }
 export const pageLabels = {
   ready:'可生成', submitted:'已提交，等待结果',
   uncertain:'结果未确认，请勿重复提交',
-  blocked:'暂不能制作，请核对预算或保留原页', review:'请对照原页审核', accepted:'已确认',
+  blocked:'未生成，请检查本页', review:'请对照原页核对', accepted:'已确认',
 }
 export type LivePage = {
   number:number; state:keyof typeof pageLabels; attempt:number; decisionVersion:number
-  maxCostMinor?:number; sourceSha?:string
+  maxCostMinor?:number; sourceSha?:string; canRetry?:boolean
   candidate?:{sha:string;verdict:{state:'blocked'|'needs-review';findings:string[]}}
   decision?:{picked:'source'|'candidate'}
 }
-export type LiveDeck = DeckScope & { mode:'live'; pages:LivePage[]; exported:boolean }
+export type LiveBatch = {
+  enabled:true; state:'idle'|'running'|'waiting'|'review'|'done'|'blocked'
+  total:number; queued:number; active:number; completed:number; uncertain:number; failed:number
+}
+export type LiveDeck = DeckScope & { mode:'live'; pages:LivePage[]; exported:boolean; batch?:LiveBatch }
+
+function validBatch(b:LiveBatch,pages:LivePage[]) {
+  if (!b || b.enabled!==true || !['idle','running','waiting','review','done','blocked'].includes(b.state)) return false
+  const count=(state:LivePage['state'])=>pages.filter(p=>p.state===state).length
+  return b.total===pages.length && b.queued===count('ready') && b.active===count('submitted') &&
+    b.completed===count('review')+count('accepted') && b.uncertain===count('uncertain') && b.failed===count('blocked')
+}
 
 const sha = (s:unknown) => typeof s==='string' && /^[a-f0-9]{64}$/.test(s)
 const validPage = (p:LivePage,i:number) => {
   if (!p || p.number!==i+1 || !Object.hasOwn(pageLabels,p.state) || typeof p.state!=='string' ||
       !Number.isSafeInteger(p.attempt) || p.attempt<1 || p.attempt>3 ||
       !Number.isSafeInteger(p.decisionVersion) || p.decisionVersion<0) return false
+  if (p.canRetry!==undefined && typeof p.canRetry!=='boolean') return false
   const {maxCostMinor,candidate:c,decision:d} = p
   if (maxCostMinor!==undefined && (!Number.isSafeInteger(maxCostMinor) || maxCostMinor<=0)) return false
   if (p.sourceSha!==undefined && !sha(p.sourceSha)) return false
@@ -37,6 +49,7 @@ export function liveDeck(raw:unknown,scope:DeckScope):LiveDeck|null {
       !Number.isSafeInteger(scope.pageCount) || scope.pageCount<1 || scope.pageCount>180 ||
       d.pageCount!==scope.pageCount || !Array.isArray(d.pages) || d.pages.length!==scope.pageCount ||
       !d.pages.every(validPage) || typeof d.exported!=='boolean' ||
+      (d.batch!==undefined && !validBatch(d.batch,d.pages)) ||
       (d.exported && d.pages.some(p=>p.state!=='accepted'))) return null
   return d
 }
@@ -50,18 +63,62 @@ export function credits(minor:number) {
   const digits=String(minor).padStart(7,'0')
   return (digits.slice(0,-6)+'.'+digits.slice(-6)).replace(/\.?0+$/,'')
 }
-export type LocalAction = 'generate'|'source'|'candidate'|'export'
+export function batchEstimate(deck:LiveDeck):number|undefined {
+  if (!deck.batch?.queued) return
+  let total=0
+  for (const p of deck.pages) if (p.state==='ready') {
+    if (!p.maxCostMinor) return
+    total+=p.maxCostMinor
+    if (!Number.isSafeInteger(total)) return
+  }
+  return total
+}
+
+// Poll only while work is outstanding. Even after losing a POST response we only
+// query state; slow down on transient errors and indeterminate provider receipts.
+export function progressDelay(deck:LiveDeck,failures:number,unconfirmed:boolean) {
+  const active=deck.batch?.state==='running' || deck.pages.some(p=>p.state==='submitted')
+  const waiting=deck.batch?.state==='waiting' || deck.pages.some(p=>p.state==='uncertain')
+  if (!active && !waiting && !unconfirmed && !failures) return null
+  return Math.min(30000,(active ? 3500 : 12000)*2**Math.min(4,failures))
+}
+
+export type LocalAction = 'batch'|'retry'|'generate'|'source'|'candidate'|'export'
 export function localAction(deck:LiveDeck,page:number,action:LocalAction) {
   const p=deck.pages[page-1]
   if (!p || deck.exported) return null
   const common={mode:'live',page,expectedAttempt:p.attempt,expectedDecisionVersion:p.decisionVersion}
+  const b=deck.batch
+  const paused=b && (b.state==='running'||b.state==='waiting'||b.active>0||b.uncertain>0)
+  if (action==='batch') return b?.enabled && !paused && b.queued>0 && ['idle','blocked'].includes(b.state)
+    ? {mode:'live',action} : null
+  if (action==='retry') return b?.enabled && !paused && p.state==='blocked' && p.canRetry===true && p.attempt<3
+    ? {...common,action} : null
   if (action==='export') return deck.pages.every(p=>p.state==='accepted')
     ? {mode:'live',action,expectedDecisions:deck.pages.map(p=>p.decisionVersion)} : null
-  if (action==='generate') return p.state==='ready' ? {...common,action} : null
+  if (action==='generate') return !paused && p.state==='ready' ? {...common,action} : null
   if (action!=='source' && action!=='candidate') return null
-  if (!['ready','blocked','review','accepted'].includes(p.state) || !p.sourceSha) return null
+  if (!['blocked','review','accepted'].includes(p.state) || !p.sourceSha) return null
   if (action==='candidate' && (!['review','accepted'].includes(p.state) ||
       p.candidate?.verdict.state!=='needs-review')) return null
   return {...common,action:'choose',picked:action,confirmReviewed:true,
     sha:action==='source'?p.sourceSha:p.candidate!.sha}
+}
+
+// A lost response followed by an unchanged GET does not prove that the
+// request was never sent. Fence the old attempt, including the batch shortcut.
+export function generationFence(deck:LiveDeck,page:number,action:LocalAction) {
+  if (action==='batch') {
+    const queued=deck.pages.filter(p=>p.state==='ready')
+    return (next:LiveDeck)=>next.batch?.state!=='running' && next.batch?.state!=='waiting' &&
+      queued.every(p=>next.pages[p.number-1].state==='ready' && next.pages[p.number-1].attempt===p.attempt)
+  }
+  if (action==='retry'||action==='generate') {
+    const before=deck.pages[page-1]
+    return (next:LiveDeck)=>{
+      const now=next.pages[page-1]
+      return now.attempt===before.attempt && now.state===before.state
+    }
+  }
+  return null
 }

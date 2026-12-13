@@ -145,7 +145,7 @@ export function DeckStage({ artifact, ctx, close, returnPage, onFeedback }: {
         <button type="button" className="sp-btn small" disabled={!instruction.trim() || imgFailed || uploading} onClick={() => void ask()}>填入对话，确认后发送</button>
       </> : <p className="sp-muted">这份文稿仅供查看。更新策划或手册正文后，可另做新版本。</p>}
       {!artifact.stale && artifact.type==='proposal' &&
-        <ShowcasePilot key={info.version} pageCount={info.pages} project={ctx.snap.projectId} artifact={artifact.artifactId} version={info.version} />}
+        <ShowcasePilot key={JSON.stringify([ctx.snap.projectId,artifact.artifactId,info.version])} pageCount={info.pages} project={ctx.snap.projectId} artifact={artifact.artifactId} version={info.version} />}
     </>}
   </section>
 }
