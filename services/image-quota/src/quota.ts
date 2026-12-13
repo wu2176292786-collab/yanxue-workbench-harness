@@ -312,7 +312,7 @@ export class RedisQuotaStore implements QuotaStore {
     const keys = quotaKeys(input.prefix, input.day, input.userKeyHash, input.idempotencyKey);
     const totalKey = `${input.prefix}:total:${input.userKeyHash}`;
     const receipt = input.pptReceipt;
-    if (receipt && (!this.#stream || !/^yx:ppt-paid:receipt:[a-f0-9]{64}$/.test(receipt.key) ||
+    if (receipt && (!this.#stream || !/^yx:(?:ppt|student-a5)-paid:receipt:[a-f0-9]{64}$/.test(receipt.key) ||
         !/^[a-f0-9]{64}$/.test(receipt.digest) || input.actual !== 1)) throw Error("Invalid paid PPT receipt");
     const reply = await this.#redis.command([
       "EVAL", SETTLE_SCRIPT, receipt ? "5" : this.#stream ? "4" : "3", keys.counter, keys.idem, totalKey,

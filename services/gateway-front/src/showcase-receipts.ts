@@ -24,14 +24,17 @@ const invalid = (): never => { throw new Error('invalid showcase PNG') }
 
 // Deliberately narrow provider contract. Bound both compressed and expanded bytes;
 // an IHDR and an IEND alone do not prove that even one scanline exists.
-function verify(bytes: Uint8Array): Buffer {
+function verify(bytes: Uint8Array, profile: "ppt" | "student-a5" = "ppt"): Buffer {
   if (!(bytes instanceof Uint8Array) || bytes.length < 57 || bytes.length > limit) invalid()
   const b = Buffer.from(bytes)
   if (b.toString('hex', 0, 8) !== '89504e470d0a1a0a' || b.readUInt32BE(8) !== 13 ||
       b.toString('latin1', 12, 16) !== 'IHDR' || b[24] !== 8 || ![2, 6].includes(b[25]!) ||
       b.readUIntBE(26, 3) !== 0) invalid()
   const w = b.readUInt32BE(16), h = b.readUInt32BE(20)
-  if (w < 640 || h < 360 || w * h > 16_000_000 || Math.abs(w / h - 16 / 9) > 0.008) invalid()
+  const ratioOK = profile === 'student-a5'
+    ? [2/3,3/2].some(ratio=>Math.abs((w/h)/ratio-1)<=.02)
+    : Math.abs(w/h-16/9)<=.008
+  if (w < 640 || h < (profile === 'student-a5' ? 640 : 360) || w * h > 16_000_000 || !ratioOK) invalid()
   const chunks: Buffer[] = []
   let n = 0, ended = false
   for (let i = 8; i + 12 <= b.length;) {

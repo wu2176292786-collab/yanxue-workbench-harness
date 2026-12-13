@@ -12,17 +12,19 @@ export const paidPptKey = (s: unknown): s is string => typeof s === 'string' && 
 const CLAIM = `
 if redis.call('EXISTS',KEYS[1])==1 then return 0 end
 local used=tonumber(redis.call('GET',KEYS[2]) or '0')
-if not used or used>=48 then return -1 end
+if not used or used>=tonumber(ARGV[2]) then return -1 end
 if used==0 then redis.call('SET',KEYS[2],1,'EX',ARGV[1])
 else redis.call('INCR',KEYS[2]) end
 redis.call('SET',KEYS[1],'pending','EX',ARGV[1])
 return 1`;
-type Config = { upstreamBase: string; masterKey: string; pilotUserId: string; root: string; minFreeBytes?: number };
+type Config = { upstreamBase: string; masterKey: string; pilotUserId: string; root: string; minFreeBytes?: number; namespace?: "ppt" | "student-a5" };
 
 export function createPaidPptRecovery(config: Config, redis: RedisClient, fetcher = fetch) {
+  const namespace = config.namespace ?? "ppt";
+  const maxClaims = namespace === "student-a5" ? 18 : 48;
   const scope = hash(config.pilotUserId);
-  const receiptId = (attempt: string) => hash(JSON.stringify(['yx-paid-ppt-v1', scope, attempt]));
-  const redisKey = (attempt: string) => 'yx:ppt-paid:receipt:' + receiptId(attempt);
+  const receiptId = (attempt: string) => hash(JSON.stringify(['yx-paid-'+namespace+'-v1', scope, attempt]));
+  const redisKey = (attempt: string) => 'yx:'+namespace+'-paid:receipt:' + receiptId(attempt);
   const path = (attempt: string) => join(config.root, receiptId(attempt)+'.png');
   async function syncDirectory() {
     const dir=await open(config.root,constants.O_RDONLY|constants.O_DIRECTORY);
@@ -59,7 +61,7 @@ export function createPaidPptRecovery(config: Config, redis: RedisClient, fetche
         catch(e) {if ((e as NodeJS.ErrnoException).code!=='ENOENT') throw e;}
       }
     }
-    if (await redis.command(['EVAL',CLAIM,2,redisKey(attempt),'yx:ppt-paid:window:'+scope,days*86_400])!==1) return false;
+    if (await redis.command(['EVAL',CLAIM,2,redisKey(attempt),'yx:'+namespace+'-paid:window:'+scope,days*86_400,maxClaims])!==1) return false;
     // Redis may lose un-snapshotted state after a crash. The exclusive, synced
     // disk marker separately preserves the no-dispatch-twice decision.
     try {
@@ -73,7 +75,7 @@ export function createPaidPptRecovery(config: Config, redis: RedisClient, fetche
     }
   }
   async function stage(attempt: string, input: Uint8Array) {
-    const bytes=verifyShowcasePng(input);
+    const bytes=verifyShowcasePng(input,namespace);
     const target=await open(path(attempt),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL,0o600);
     try { await target.writeFile(bytes); await target.sync(); } finally { await target.close(); }
     await syncDirectory();
@@ -86,7 +88,7 @@ export function createPaidPptRecovery(config: Config, redis: RedisClient, fetche
     try {
       const size=await file.stat();
       if (!size.isFile() || size.size>maxPng) throw Error('PPT result not usable');
-      const bytes=verifyShowcasePng(await file.readFile());
+      const bytes=verifyShowcasePng(await file.readFile(),namespace);
       if (hash(bytes)!==sha) throw Error('PPT result changed');
       return bytes;
     } finally { await file.close(); }

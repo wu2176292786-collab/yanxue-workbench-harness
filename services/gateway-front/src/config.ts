@@ -26,6 +26,7 @@ export interface CreditEventSettings {
 export interface FrontConfig {
   isolatedShowcase?: boolean;
   pptMeterOnly?: boolean;
+  studentA5Recovery?: { pilotUserId: string; root: string; secret: string; minFreeBytes?: number };
   pptRecovery?: { pilotUserId: string; root: string; minFreeBytes?: number };
   port: number;
   upstreamBase: string;
@@ -101,6 +102,17 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
       throw Error("Paid PPT recovery requires one pilot user and dedicated receipt volume");
     }
     config.pptRecovery={pilotUserId,root,minFreeBytes:15*1024**3+64*1024**2};
+  }
+  const a5User = env.YX_STUDENT_A5_PILOT_USER_ID?.trim();
+  const a5Root = env.YX_STUDENT_A5_RECEIPTS_ROOT?.trim();
+  const a5Secret = env.YX_STUDENT_A5_DISPATCH_SECRET?.trim();
+  if (a5User || a5Root || a5Secret) {
+    if (config.isolatedShowcase || !config.masterKey || !config.creditEvents ||
+        config.quota?.dailyLimit !== 0 || !a5User || !/^[a-z0-9_-]{3,128}$/i.test(a5User) ||
+        a5Root !== '/var/lib/yx-a5-receipts' || !a5Secret || !/^[a-f0-9]{64,128}$/.test(a5Secret)) {
+      throw Error('Paid student A5 requires trusted dispatch, one pilot user and dedicated receipt volume');
+    }
+    config.studentA5Recovery = {pilotUserId:a5User,root:a5Root,secret:a5Secret,minFreeBytes:15*1024**3+64*1024**2};
   }
   if (config.isolatedShowcase) {
     if (config.upstreamBase !== "http://showcase-litellm:4000" || config.catalog ||

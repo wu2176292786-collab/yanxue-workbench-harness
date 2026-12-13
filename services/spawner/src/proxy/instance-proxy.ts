@@ -1,3 +1,4 @@
+import { currentStudentA5Quote, issueStudentA5BrowserProof, studentA5ProjectId, studentA5ProofHeader } from './student-a5-browser-proof.ts';
 /**
  * 实例反向代理（TASK-3.4，契约 1 §10 / DECISIONS D1 方式 B）。
  *
@@ -300,6 +301,32 @@ export class InstanceProxy {
         await this.answerRemoteEvent(req, res, row.id, session);
         return;
       }
+      const a5Project = studentA5ProjectId(req.url);
+      if (req.method === "POST" && a5Project) {
+        const secret = process.env.YX_STUDENT_A5_BROWSER_PROOF_KEY?.trim();
+        const pilot = process.env.YX_STUDENT_A5_PILOT_USER_ID?.trim();
+        const origin = req.headers.origin;
+        if (!secret || !pilot || user.userId !== pilot || row.user_id !== user.userId ||
+            !user.tenantId || row.tenant_id !== user.tenantId ||
+            !origin?.startsWith('https://') || !this.sameDocumentOrigin(req) ||
+            req.headers['sec-fetch-site'] !== 'same-origin' ||
+            req.headers['content-type']?.split(';')[0] !== 'application/json') {
+          return writeJson(res, 403, {error:'student_a5_browser_required',message:'请在当前正式工作台发起插画生成'});
+        }
+        const raw = await readBody(req,8192).catch(()=>null);
+        if(!raw) return writeJson(res,400,{error:'student_a5_request',message:'请核对生成请求'});
+        let price:unknown;
+        try { price=JSON.parse(raw.toString('utf8'))?.expectedPriceMinor; } catch {}
+        const quote = this.credits && await Promise.all([this.credits.userPricing(),this.credits.summary(user.userId)])
+          .then(([pricing,wallet])=>currentStudentA5Quote(pricing,wallet),()=>null);
+        if (!quote) return writeJson(res,503,{error:'student_a5_price_unavailable',message:'暂时无法核对积分，未提交生成'});
+        if (price!==quote.priceMinor) return writeJson(res,409,{error:'student_a5_price_changed',message:'插画积分已更新，请刷新后再试'});
+        if (!quote.affordable) return writeJson(res,402,{error:'student_a5_credits_insufficient',message:'积分不足，未提交生成'});
+        const proof=issueStudentA5BrowserProof(secret,user.tenantId,row.id,a5Project,raw,Date.now());
+        if(!proof)return writeJson(res,503,{error:'student_a5_unavailable',message:'插画生成暂不可用'});
+        const upstream = await this.forward(req,res,session,{raw,proof});
+        this.stream(upstream,res);return;
+      }
       const first = await this.forward(req, res, session);
       if (first.statusCode === 401 && retryable) {
         this.logger(`实例 ${row.id} 上游 401，重换会话后重试一次`);
@@ -393,9 +420,15 @@ export class InstanceProxy {
     req: IncomingMessage,
     res: ServerResponse,
     session: RuntimeSessionView,
+    buffered?: {raw:Buffer;proof:string},
   ): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
       const headers = this.requestHeaders(req, session.publicAuthority, session.pageCookie);
+      if (buffered) {
+        delete headers["transfer-encoding"];
+        headers["content-length"]=String(buffered.raw.length);
+        headers[studentA5ProofHeader]=buffered.proof;
+      }
       const upstream = httpRequest(
         {
           host: session.endpoint.host,
@@ -408,7 +441,8 @@ export class InstanceProxy {
       );
       upstream.on("error", reject);
       req.on("aborted", () => upstream.destroy());
-      req.pipe(upstream);
+      if (buffered) upstream.end(buffered.raw);
+      else req.pipe(upstream);
     });
   }
 
@@ -576,7 +610,7 @@ export class InstanceProxy {
     for (const [name, value] of Object.entries(req.headers)) {
       const lower = name.toLowerCase();
       if (typeof value === "undefined") continue;
-      if (REQUEST_SKIP.has(lower)) continue;
+      if (REQUEST_SKIP.has(lower) || lower === studentA5ProofHeader) continue;
       if (lower.startsWith("proxy-")) continue;
       if (upgrade && (lower === "sec-websocket-key" || lower === "sec-websocket-version" ||
           lower === "sec-websocket-protocol" || lower === "sec-websocket-extensions")) {

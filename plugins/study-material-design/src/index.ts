@@ -665,6 +665,11 @@ export function apply(ctx: Context, config: Config): void {
           const headers: Record<string, string> = authHeaders(req, tenantToken)
           if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type'])
           if (req.headers.accept) headers.accept = String(req.headers.accept)
+          if (method === 'POST' && /^\/study\/api\/projects\/p_[A-Za-z0-9_-]{1,90}\/planning\/student-a5\/art\/generate$/.test(url.pathname)) {
+            const proof = req.headers['x-yx-a5-browser-proof']
+            if (typeof proof === 'string' && /^\d{10}\.[A-Za-z0-9_-]{2,128}\.[a-f0-9]{64}$/.test(proof))
+              headers['x-yx-a5-browser-proof'] = proof
+          }
           const body = method === 'GET' || method === 'HEAD' ? undefined : await readRaw(req)
           const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
           let payload = Buffer.from(await upstream.arrayBuffer())

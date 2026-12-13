@@ -1,3 +1,4 @@
+import { A5_GENERATE, A5_RESULT, A5_STATUS, A5_PRICE_MODEL, parseA5ImageBody, verifyA5Dispatch } from './student-a5-paid.ts';
 import { createPaidPptRecovery, paidPptKey } from './paid-ppt-recovery.ts';
 import { verifyShowcasePng } from "./showcase-receipts.ts";
 import { normalizeShowcaseResult } from "./showcase-result.ts";
@@ -224,7 +225,7 @@ function forwardedHeaders(req: IncomingMessage, id: string): Record<string, stri
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
-    if (HOP_BY_HOP.has(name)) continue;
+    if (HOP_BY_HOP.has(name) || name === "x-yx-a5-time" || name === "x-yx-a5-dispatch") continue;
     headers[name] = Array.isArray(value) ? value.join(", ") : value;
   }
   headers["x-request-id"] = id;
@@ -508,6 +509,10 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
   const pptRecovery = config.pptRecovery && config.masterKey && sharedStream && quotaRedis
     ? createPaidPptRecovery({ ...config.pptRecovery, masterKey:config.masterKey, upstreamBase:config.upstreamBase },quotaRedis)
     : null;
+  const a5Recovery = config.studentA5Recovery && config.masterKey && sharedStream && quotaRedis
+    ? createPaidPptRecovery({ ...config.studentA5Recovery, namespace:'student-a5',
+        masterKey:config.masterKey,upstreamBase:config.upstreamBase },quotaRedis)
+    : null;
   const quota: ImageQuota | null = quotaSettings && quotaStore
     ? new ImageQuota({ dailyLimit: quotaSettings.dailyLimit, store: quotaStore, logger: quotaLogger })
     : null;
@@ -533,7 +538,28 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const url = new URL(req.url ?? "/", "http://gateway.local");
     const path = url.pathname;
     const id = requestId(headerValue(req, "x-request-id"));
-    const kind = routeKind(path);
+    const isA5 = path === A5_GENERATE;
+    const kind = isA5 ? 'image_generation' : routeKind(path);
+    if (path === A5_RESULT || path === A5_STATUS) {
+      const attempt = url.searchParams.get('key');
+      res.setHeader('cache-control','private, no-store');
+      if (req.method !== 'GET' || !a5Recovery || !await a5Recovery.authorize(extractKey(req)) ||
+          (path === A5_RESULT && !paidPptKey(attempt))) {
+        sendError(res,{status:404,code:'invalid_request',details:{}},id);return;
+      }
+      if (path === A5_STATUS) {
+        res.writeHead(200,{'content-type':'application/json'});
+        res.end(JSON.stringify({mode:'student-a5-existing-credits-v1',model:A5_PRICE_MODEL}));return;
+      }
+      try {
+        const png = await a5Recovery.get(attempt!);
+        if (!png) { res.writeHead(202,{'content-type':'application/json'});res.end('{"state":"pending"}');return; }
+        res.writeHead(200,{'content-type':'application/json','x-yx-a5-metered':'1','x-content-type-options':'nosniff'});
+        res.end(JSON.stringify({data:[{b64_json:png.toString('base64')}]}));return;
+      } catch {
+        sendError(res,{status:503,code:'upstream_error',details:{}},id);return;
+      }
+    }
     const pptMarker=headerValue(req,"x-yx-ppt-page")==="v1";
     const pptPaid=config.pptMeterOnly===true && !!sharedStream;
     if(path==="/v1/showcase/paid-status" && req.method==="GET" && pptPaid &&
@@ -566,6 +592,11 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     if(pptMarker && (!pptPaid || kind!=="image_edit" || req.method!=="POST" ||
        !/^[0-9a-f]{64}$/.test(headerValue(req,"idempotency-key")??""))){
       sendError(res,{status:503,code:"upstream_error",details:{}},id);return;
+    }
+    if (isA5 && (!a5Recovery || req.method !== 'POST' || url.search ||
+        !paidPptKey(headerValue(req,'idempotency-key')) || pptMarker || wantsReceipt ||
+        headerValue(req,'content-type')?.split(';')[0] !== 'application/json')) {
+      sendError(res,{status:404,code:'invalid_request',details:{}},id);return;
     }
     const startedAt = Date.now();
 
@@ -607,7 +638,14 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       // 只记录指纹，不记录密钥本身；同一密钥在日志里仍可关联。
       keyFingerprint = fingerprint(key);
 
-      const body = await readBody(req, config.maxBodyBytes);
+      const body = await readBody(req, isA5 ? 8192 : config.maxBodyBytes);
+      const a5Request = isA5 ? parseA5ImageBody(body) : null;
+      if (isA5 && (!a5Request || !a5Recovery || !config.studentA5Recovery ||
+          !verifyA5Dispatch({secret:config.studentA5Recovery.secret,key,attempt:headerValue(req,'idempotency-key')!,
+            stamp:headerValue(req,'x-yx-a5-time'),signature:headerValue(req,'x-yx-a5-dispatch'),body,now:Date.now()}) ||
+          !await a5Recovery.authorize(key))) {
+        sendError(res,{status:403,code:'invalid_request',details:{}},id);return;
+      }
       const model = kind === "image_edit" ? multipartModel(body) : jsonModel(body);
       requestModel = model;
       if (kind === "image_generation" || kind === "image_edit") requestSize = requestedSize(body, kind);
@@ -626,7 +664,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       // queue so a queued request cannot bypass the daily limit; every queue
       // failure releases it.
       if (pptMarker && key === config.masterKey) { sendError(res,{status:403,code:"invalid_request",details:{}},id);return; }
-      if (isImage && quota && quotaSettings && key !== config.masterKey && (!config.pptMeterOnly || pptMarker)) {
+      if (isImage && quota && quotaSettings && key !== config.masterKey && (!config.pptMeterOnly || pptMarker || isA5)) {
         const requested = kind === "image_edit" ? 1 : generationImageCount(body);
         if (requested === null) {
           sendError(res, {
@@ -707,14 +745,15 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         }
       }
 
-      if (wantsReceipt && (!reservation || !await pptRecovery!.claim(reservation.idempotencyKey))) {
+      const recovery = isA5 ? a5Recovery : wantsReceipt === 'v1' ? pptRecovery : null;
+      if (recovery && (!reservation || !await recovery.claim(reservation.idempotencyKey))) {
         await releaseReservation(reservation,'ppt_receipt_claim_denied');
         res.writeHead(202,{'content-type':'application/json','cache-control':'private, no-store'});
         res.end('{"state":"pending"}');return;
       }
       proxyStarted = true;
       if (isImage) {
-        await proxyImage(req, res, id, body, admission, key, reservation, model, pptMarker, wantsReceipt==='v1');
+        await proxyImage(req, res, id, body, admission, key, reservation, model, pptMarker || isA5, recovery, a5Request?.size);
       } else {
         await proxy(req, res, id, body, admission, key);
       }
@@ -875,13 +914,16 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     reservation: QuotaReservation | null,
     model: string | null,
     paidPpt: boolean,
-    wantsReceipt: boolean,
+    recovery: ReturnType<typeof createPaidPptRecovery> | null,
+    a5Size?: '1024x1536' | '1536x1024',
   ): Promise<void> {
     const strictImage = config.isolatedShowcase || paidPpt;
-    const upstreamUrl = `${config.upstreamBase}${req.url ?? "/"}`;
+    const upstreamUrl = `${config.upstreamBase}${a5Size ? "/v1/images/generations" : req.url ?? "/"}`;
     const imageHeaders=forwardedHeaders(req,id);
     delete imageHeaders["x-yx-ppt-page"];
     delete imageHeaders["x-yx-ppt-receipt"];
+    delete imageHeaders["x-yx-a5-time"];
+    delete imageHeaders["x-yx-a5-dispatch"];
     let upstream: Response;
     try {
       upstream = await fetch(upstreamUrl, {
@@ -1052,8 +1094,13 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       try {
         const normalized=normalizeShowcaseResult(payload);
         if(normalized.kind!=="png")throw Error("no inline PNG");
-        verifyShowcasePng(normalized.bytes);
-        if (wantsReceipt) pptReceipt=await pptRecovery!.stage(reservation!.idempotencyKey,normalized.bytes);
+        verifyShowcasePng(normalized.bytes,a5Size ? "student-a5" : "ppt");
+        if (a5Size) {
+          const [w,h]=a5Size.split('x').map(Number);
+          const actualW=normalized.bytes.readUInt32BE(16), actualH=normalized.bytes.readUInt32BE(20);
+          if (!w || !h || Math.abs((actualW/actualH)/(w/h)-1) > .02) throw Error("unexpected A5 image ratio");
+        }
+        if (recovery) pptReceipt=await recovery.stage(reservation!.idempotencyKey,normalized.bytes);
       } catch {
         await keepUnknownReservation(reservation,"ppt_invalid_image");
         sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
@@ -1102,7 +1149,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     if(paidPpt && (!settled?.applied || settled.actual!==1)){
       sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
     }
-    if(paidPpt)headersOut["x-yx-ppt-metered"]="1";
+    if(paidPpt)headersOut[a5Size ? "x-yx-a5-metered" : "x-yx-ppt-metered"]="1";
     if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
     res.writeHead(upstream.status, headersOut);
     res.end(outbound);
