@@ -106,3 +106,49 @@ test('existing planning CAS persists a separate A5 edition, without replacing le
   assert.equal(again.planningRevision,8);
   assert.equal(again.state.draft.draftRevision,1);
 });
+
+test('native draft route is tenant scoped, rejects agent writes and marks upstream edits stale',async()=>{
+  const [{default:fastify},{registerStudentA5AuthoringRoutes}]=await Promise.all([
+    import('fastify'),import('../src/planning/student-a5/authoring-routes.ts')
+  ]);
+  const {doc,review,selection}=fixture();
+  let stored=doc;
+  const app=fastify();
+  app.setErrorHandler((e,_req,reply)=>reply.code(e.status ?? e.statusCode ?? 500).send({code:e.code}));
+  registerStudentA5AuthoringRoutes(app,{
+    pilotTenant:'t_a',
+    load:async req=>({project:{tenantId:req.headers['x-test-tenant']??'t_a'},doc:stored}),
+    assertWrite:async req=>{if(req.headers['x-test-deny']) throw Object.assign(new Error('denied'),{status:403})},
+    store:()=>({save:async (next,expected)=>{
+      if(stored.revision!==expected)return false;
+      stored=structuredClone(next);return true;
+    }}),
+    now:()=>200,
+  });
+  try {
+    const url='/api/projects/p_test/planning/student-a5/draft';
+    const body={expectedPlanningRevision:7,expectedDraftRevision:0,
+      review:{meetingPoint:review.meetingPoint,checklist:review.checklist,safety:review.safety,
+        scheduleLabels:review.scheduleLabels,stationIds:review.stationIds},selection};
+    for (const headers of [{'x-test-tenant':'t_b'},{'x-yx-actor':'agent'}]) {
+      const r=await app.inject({url,method:'PUT',headers,payload:body});
+      assert.equal(r.statusCode,404);
+    }
+    assert.equal((await app.inject({url,headers:{'x-test-deny':'1'}})).statusCode,403);
+    const before=await app.inject({url});
+    assert.equal(before.statusCode,200);
+    assert.equal(before.json().draft,null);
+    assert.equal((await app.inject({url,method:'PUT',payload:{...body,review:{...body.review,tenantId:'t_b'}}})).statusCode,422);
+    assert.equal((await app.inject({url,method:'PUT',payload:{...body,review:{...body.review,scheduleLabels:{'07:00':'错误时间'}}}})).statusCode,422);
+    const good=await app.inject({url,method:'PUT',payload:body});
+    assert.equal(good.statusCode,200,good.body);
+    assert.equal(good.json().assessment.ready,true);
+    assert.equal((await app.inject({url,method:'PUT',payload:body})).statusCode,409);
+    stored={...stored,revision:stored.revision+1};
+    const after=await app.inject({url});
+    assert.equal(after.statusCode,200,after.body);
+    assert.equal(after.json().stale,true);
+    assert.equal(after.json().draft,null);
+    assert.equal(after.json().draftRevision,1);
+  } finally { await app.close(); }
+});

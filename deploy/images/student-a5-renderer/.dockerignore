@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!layout/
+!layout/booklet.py
+!layout/render.py
+!layout/requirements.txt
+!layout/requirements-amd64.lock
+!fonts.sha256

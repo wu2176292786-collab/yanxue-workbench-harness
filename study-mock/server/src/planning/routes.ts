@@ -1,4 +1,5 @@
 import { registerHandbookFiles } from './handbook-files.ts';
+import { registerStudentA5AuthoringRoutes } from './student-a5/authoring-routes.ts';
 /**
  * 研学策划工作台路由，全部挂在项目下面：/api/projects/:id/planning/*。
  *
@@ -145,6 +146,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
   registerHandbookFiles(app, ctx, load);
+  const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
+  if (a5DraftTenant) registerStudentA5AuthoringRoutes(app, {
+    pilotTenant:a5DraftTenant, load, assertWrite:ctx.assertProjectWrite, store, now,
+  });
   const handbooks = '/api/projects/:id/planning/handbooks/:audience';
   const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);
   for (const suffix of ['', '/render']) app.get(handbooks + suffix, async req => {
