@@ -31,6 +31,7 @@ export interface CreatedContainer {
 
 export interface ContainerInfo {
   id: string;
+  imageId?: string;
   running: boolean;
   endpoint: ContainerEndpoint | null;
   labels: Record<string, string>;

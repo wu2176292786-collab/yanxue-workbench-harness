@@ -22,7 +22,7 @@ for a in "$@"; do
 done
 case "$1" in
   create) echo "cid_test_123" ;;
-  inspect) echo '[{"Id":"cid_test_123","State":{"Running":true},"Config":{"Labels":{"yx.spawner.managed":"true"}},"NetworkSettings":{"Ports":{"3180/tcp":[{"HostIp":"127.0.0.1","HostPort":"49153"}]},"Networks":{}}}]' ;;
+  inspect) echo '[{"Id":"cid_test_123","Image":"sha256:${"a".repeat(64)}","State":{"Running":true},"Config":{"Labels":{"yx.spawner.managed":"true"}},"NetworkSettings":{"Ports":{"3180/tcp":[{"HostIp":"127.0.0.1","HostPort":"49153"}]},"Networks":{}}}]' ;;
   *) : ;;
 esac
 `;
@@ -96,6 +96,25 @@ describe("container hardening args", () => {
     assert.match(env, /^YX_GATEWAY_VIRTUAL_KEY=sk-yx-mock-test$/m);
     assert.equal(env.trim().split("\n").length, 2, `env 里多出变量：\n${env}`);
     assert.equal(statSync(envCopy).mode & 0o777, 0o600, "env-file 必须是 0600");
+  });
+
+  test("canary uses the local image ID only and checks the created container before start", async () => {
+    const spec = {
+      name: "yx-tenant-canary", image: "sha256:" + "a".repeat(64),
+      instanceId: "inst-3", tenantId: "tenant-3", volumeName: "yx-tenant-vol-3",
+      publicHost: "tenant-3.instances.localhost", env: {},
+    };
+    writeFileSync(argsLog, "");
+    await runtime.create(spec);
+    const args = readFileSync(argsLog, "utf8").split("\n")[0];
+    assert.match(args, /--pull=never/);
+    assert.ok(args.endsWith(" " + spec.image));
+
+    writeFileSync(argsLog, "");
+    await assert.rejects(runtime.create({ ...spec, image: "sha256:" + "b".repeat(64) }), /镜像与固定版本不一致/);
+    const failed = readFileSync(argsLog, "utf8");
+    assert.match(failed, /^rm -f cid_test_123$/m);
+    assert.doesNotMatch(failed, /^(start|volume rm|pull) /m);
   });
 
   test("a runtime without runsc can still create (local development)", async () => {

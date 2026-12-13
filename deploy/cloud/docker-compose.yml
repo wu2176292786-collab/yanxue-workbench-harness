@@ -356,6 +356,8 @@ services:
       YX_TENANT_TOKEN_ISSUER: yanxue-spawner
       YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
       YX_INSTANCE_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:cloud-amd64}
+      YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-}
+      YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-}
       YX_INSTANCE_RUNTIME: runsc
       YX_INSTANCE_SECCOMP_PROFILE: /etc/yx/seccomp-bwrap.json
       YX_GATEWAY_MODE: real
