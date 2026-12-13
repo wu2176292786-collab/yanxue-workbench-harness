@@ -1,3 +1,4 @@
+import { createPaidPptRecovery, paidPptKey } from './paid-ppt-recovery.ts';
 import { verifyShowcasePng } from "./showcase-receipts.ts";
 import { normalizeShowcaseResult } from "./showcase-result.ts";
 /**
@@ -504,6 +505,9 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     quotaRedis = new RedisClient({ url: quotaSettings.redisUrl });
     quotaStore = new RedisQuotaStore(quotaRedis, sharedStream);
   }
+  const pptRecovery = config.pptRecovery && config.masterKey && sharedStream && quotaRedis
+    ? createPaidPptRecovery({ ...config.pptRecovery, masterKey:config.masterKey, upstreamBase:config.upstreamBase },quotaRedis)
+    : null;
   const quota: ImageQuota | null = quotaSettings && quotaStore
     ? new ImageQuota({ dailyLimit: quotaSettings.dailyLimit, store: quotaStore, logger: quotaLogger })
     : null;
@@ -534,9 +538,30 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const pptPaid=config.pptMeterOnly===true && !!sharedStream;
     if(path==="/v1/showcase/paid-status" && req.method==="GET" && pptPaid &&
        extractKey(req) && extractKey(req)!==config.masterKey){
-      res.writeHead(200,{"cache-control":"no-store","content-type":"application/json"});
-      res.end('{"mode":"ppt-existing-credits-v1"}');
+      const paidResult = headerValue(req,'x-yx-ppt-receipt')==='v1' && pptRecovery && await pptRecovery.authorize(extractKey(req));
+      res.writeHead(200,{"cache-control":"private, no-store","content-type":"application/json"});
+      res.end(JSON.stringify({mode:"ppt-existing-credits-v1",...(paidResult?{paidResult:true}:{})}));
       return;
+    }
+    if(path==="/v1/showcase/paid-result" && req.method==="GET") {
+      const attempt=url.searchParams.get('key');
+      res.setHeader('cache-control','private, no-store');
+      if (!pptRecovery || !paidPptKey(attempt) || !await pptRecovery.authorize(extractKey(req))) {
+        sendError(res,{status:404,code:"invalid_request",details:{}},id);return;
+      }
+      try {
+        const png=await pptRecovery.get(attempt);
+        if (!png) {res.writeHead(202,{'content-type':'application/json'});res.end('{"state":"pending"}');return;}
+        res.writeHead(200,{'content-type':'application/json','x-yx-ppt-metered':'1','x-content-type-options':'nosniff'});
+        res.end(JSON.stringify({data:[{b64_json:png.toString('base64')}]}));return;
+      } catch {
+        sendError(res,{status:503,code:"upstream_error",details:{}},id);return;
+      }
+    }
+    const wantsReceipt=headerValue(req,'x-yx-ppt-receipt');
+    if (wantsReceipt!==null && (!pptMarker || wantsReceipt!=='v1' || !pptRecovery ||
+        !await pptRecovery.authorize(extractKey(req)))) {
+      sendError(res,{status:403,code:"invalid_request",details:{}},id);return;
     }
     if(pptMarker && (!pptPaid || kind!=="image_edit" || req.method!=="POST" ||
        !/^[0-9a-f]{64}$/.test(headerValue(req,"idempotency-key")??""))){
@@ -682,9 +707,14 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         }
       }
 
+      if (wantsReceipt && (!reservation || !await pptRecovery!.claim(reservation.idempotencyKey))) {
+        await releaseReservation(reservation,'ppt_receipt_claim_denied');
+        res.writeHead(202,{'content-type':'application/json','cache-control':'private, no-store'});
+        res.end('{"state":"pending"}');return;
+      }
       proxyStarted = true;
       if (isImage) {
-        await proxyImage(req, res, id, body, admission, key, reservation, model, pptMarker);
+        await proxyImage(req, res, id, body, admission, key, reservation, model, pptMarker, wantsReceipt==='v1');
       } else {
         await proxy(req, res, id, body, admission, key);
       }
@@ -770,10 +800,11 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     reservation: QuotaReservation | null,
     actual: number,
     model: string | null = null,
+    pptReceipt?: { key:string; digest:string },
   ): Promise<SettleOutcome | null> {
     if (!quota || !reservation) return null;
     try {
-      const outcome = await quota.settle({ reservation, actual, model });
+      const outcome = await quota.settle({ reservation, actual, model, pptReceipt });
       // 记账事件只在状态真正从 reserved → committed 时发一次；
       // 重复 settle 不会重复扣费（Spawner 侧还有幂等键兜底）。
       if (outcome.applied && creditSink && outcome.actual > 0) {
@@ -844,11 +875,13 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     reservation: QuotaReservation | null,
     model: string | null,
     paidPpt: boolean,
+    wantsReceipt: boolean,
   ): Promise<void> {
     const strictImage = config.isolatedShowcase || paidPpt;
     const upstreamUrl = `${config.upstreamBase}${req.url ?? "/"}`;
     const imageHeaders=forwardedHeaders(req,id);
     delete imageHeaders["x-yx-ppt-page"];
+    delete imageHeaders["x-yx-ppt-receipt"];
     let upstream: Response;
     try {
       upstream = await fetch(upstreamUrl, {
@@ -1014,11 +1047,13 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
       return;
     }
+    let pptReceipt: { key:string; digest:string }|undefined;
     if (paidPpt) {
       try {
         const normalized=normalizeShowcaseResult(payload);
         if(normalized.kind!=="png")throw Error("no inline PNG");
         verifyShowcasePng(normalized.bytes);
+        if (wantsReceipt) pptReceipt=await pptRecovery!.stage(reservation!.idempotencyKey,normalized.bytes);
       } catch {
         await keepUnknownReservation(reservation,"ppt_invalid_image");
         sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
@@ -1063,7 +1098,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
-    const settled = await settleReservation(reservation, actual, model);
+    const settled = await settleReservation(reservation, actual, model,pptReceipt);
     if(paidPpt && (!settled?.applied || settled.actual!==1)){
       sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
     }

@@ -26,6 +26,7 @@ export interface CreditEventSettings {
 export interface FrontConfig {
   isolatedShowcase?: boolean;
   pptMeterOnly?: boolean;
+  pptRecovery?: { pilotUserId: string; root: string; minFreeBytes?: number };
   port: number;
   upstreamBase: string;
   /** Admin key for the read-only /key/info budget-header lookup. Optional. */
@@ -91,6 +92,15 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
   };
   if (config.pptMeterOnly && (config.isolatedShowcase || !creditEvents || config.quota?.dailyLimit !== 0)) {
     throw Error("Paid PPT requires uncapped image ledger and shared Redis");
+  }
+  const pilotUserId=env.YX_PPT_BATCH_PILOT_USER_ID?.trim();
+  const root=env.YX_PPT_BATCH_RECEIPTS_ROOT?.trim();
+  if (pilotUserId || root) {
+    if (!config.pptMeterOnly || !config.masterKey || !pilotUserId ||
+        !/^[a-z0-9_-]{3,128}$/i.test(pilotUserId) || root!=='/var/lib/yx-ppt-receipts') {
+      throw Error("Paid PPT recovery requires one pilot user and dedicated receipt volume");
+    }
+    config.pptRecovery={pilotUserId,root,minFreeBytes:15*1024**3+64*1024**2};
   }
   if (config.isolatedShowcase) {
     if (config.upstreamBase !== "http://showcase-litellm:4000" || config.catalog ||

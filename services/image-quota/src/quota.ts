@@ -97,6 +97,7 @@ export interface QuotaStore {
     idempotencyKey: string;
     actual: number;
     model?: string | null;
+    pptReceipt?: { key: string; digest: string };
     limit: number;
   }): Promise<SettleOutcome>;
   release(input: {
@@ -147,6 +148,13 @@ if state ~= 'reserved' then
 end
 local reserved = tonumber(redis.call('HGET', KEYS[2], 'reserved') or '0')
 local actual = tonumber(ARGV[1])
+if KEYS[5] then
+  if actual ~= 1 or redis.call('GET', KEYS[5]) ~= 'pending' then return {0,used,0} end
+  local total = redis.call('GET', KEYS[3])
+  if total and (not string.match(total, '^%d+$') or tonumber(total) >= 9007199254740991) then
+    return {0,used,0}
+  end
+end
 -- State and billing event share one Redis script. A replay returns above.
 -- Append before marking committed so a failed XADD cannot silently close the reservation.
 if actual > 0 and KEYS[4] then
@@ -168,6 +176,7 @@ redis.call('HSET', KEYS[2], 'state', 'committed', 'actual', actual)
 if actual > 0 then
   redis.call('INCRBY', KEYS[3], actual)
 end
+if KEYS[5] then redis.call('SET', KEYS[5], ARGV[6], 'XX', 'KEEPTTL') end
 return {1, newUsed, actual}
 `.trim();
 
@@ -297,16 +306,20 @@ export class RedisQuotaStore implements QuotaStore {
     idempotencyKey: string;
     actual: number;
     model?: string | null;
+    pptReceipt?: { key: string; digest: string };
     limit: number;
   }): Promise<SettleOutcome> {
     const keys = quotaKeys(input.prefix, input.day, input.userKeyHash, input.idempotencyKey);
     const totalKey = `${input.prefix}:total:${input.userKeyHash}`;
+    const receipt = input.pptReceipt;
+    if (receipt && (!this.#stream || !/^yx:ppt-paid:receipt:[a-f0-9]{64}$/.test(receipt.key) ||
+        !/^[a-f0-9]{64}$/.test(receipt.digest) || input.actual !== 1)) throw Error("Invalid paid PPT receipt");
     const reply = await this.#redis.command([
-      "EVAL", SETTLE_SCRIPT, this.#stream ? "4" : "3", keys.counter, keys.idem, totalKey,
-      ...(this.#stream ? [this.#stream] : []),
+      "EVAL", SETTLE_SCRIPT, receipt ? "5" : this.#stream ? "4" : "3", keys.counter, keys.idem, totalKey,
+      ...(this.#stream ? [this.#stream] : []), ...(receipt ? [receipt.key] : []),
       input.actual, input.userKeyHash, input.day,
       createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 32),
-      input.model ?? "",
+      input.model ?? "", receipt?.digest ?? "",
     ]);
     const used = intAt(reply, 1);
     return {
@@ -442,6 +455,7 @@ export class ImageQuota {
     reservation: QuotaReservation;
     actual: number;
     model?: string | null;
+    pptReceipt?: { key: string; digest: string };
   }): Promise<SettleOutcome> {
     const outcome = await this.#store.settle({
       prefix: this.#prefix,
@@ -450,6 +464,7 @@ export class ImageQuota {
       idempotencyKey: input.reservation.idempotencyKey,
       actual: input.actual,
       model: input.model,
+      pptReceipt: input.pptReceipt,
       limit: this.#limit,
     });
     this.#logger.event({
