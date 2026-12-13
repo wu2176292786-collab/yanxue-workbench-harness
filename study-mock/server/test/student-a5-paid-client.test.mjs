@@ -115,7 +115,7 @@ test('runtime requires all pilot inputs and reads the current virtual key after 
   const cfg={YX_STUDENT_A5_DRAFT_TENANT:'t_a',YX_STUDENT_A5_PILOT_INSTANCE_ID:'inst_a',
     YX_STUDENT_A5_BROWSER_PROOF_KEY:'a'.repeat(64),YX_STUDENT_A5_DISPATCH_SECRET:'b'.repeat(64),
     YX_STUDENT_A5_IMAGE_GATEWAY_URL:'http://gateway-front:4000/v1',
-    YX_STUDENT_A5_VIRTUAL_KEY_FILE:'/run/secrets/student_a5_virtual_key',YX_STUDENT_A5_ART_ROOT:'/data/student-a5-art'};
+    YX_STUDENT_A5_VIRTUAL_KEY_FILE:'/run/student-a5-keys/virtual_key',YX_STUDENT_A5_ART_ROOT:'/data/student-a5-art'};
   assert.equal(studentA5PaidRuntime({}),null);
   assert.equal(studentA5PaidRuntime({...cfg,YX_STUDENT_A5_DISPATCH_SECRET:cfg.YX_STUDENT_A5_BROWSER_PROOF_KEY}),null);
   const headers=[];

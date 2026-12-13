@@ -1,8 +1,9 @@
-import {closeSync,constants,fstatSync,openSync,readFileSync} from 'node:fs';
+import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync} from 'node:fs';
 import {createStudentA5PaidGateway} from './paid-gateway-client.ts';
 import type {IllustrationPlan} from './illustration-plan.ts';
 
-const keyFile='/run/secrets/student_a5_virtual_key';
+const keyDirectory='/run/student-a5-keys';
+const keyFile=keyDirectory+'/virtual_key';
 const journalRoot='/data/student-a5-art';
 const id=/^[a-z0-9_-]{3,128}$/i;
 const hex=/^[a-f0-9]{64,128}$/;
@@ -14,6 +15,8 @@ const validKey=/^sk-[A-Za-z0-9_-]{16,512}$/;
 function readPilotKey() {
   let fd:number|undefined;
   try {
+    const parent=lstatSync(keyDirectory);
+    if(!parent.isDirectory() || (parent.mode & 0o077)!==0)return null;
     fd=openSync(keyFile,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     const stat=fstatSync(fd);
     if(!stat.isFile() || (stat.mode & 0o077)!==0 || stat.size>1024)return null;

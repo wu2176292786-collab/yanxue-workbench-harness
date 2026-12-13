@@ -47,13 +47,13 @@ services:
       YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_BROWSER_PROOF_KEY:?set independent browser proof key}
       YX_STUDENT_A5_DISPATCH_SECRET: ${YX_A5_DISPATCH_SECRET:?set independent private dispatch key}
       YX_STUDENT_A5_IMAGE_GATEWAY_URL: http://172.32.40.10:4000/v1
-      YX_STUDENT_A5_VIRTUAL_KEY_FILE: /run/secrets/student_a5_virtual_key
+      YX_STUDENT_A5_VIRTUAL_KEY_FILE: /run/student-a5-keys/virtual_key
       YX_STUDENT_A5_ART_ROOT: /data/student-a5-art
     volumes:
       - a5-render-socket:/run/student-a5:ro
       - type: bind
-        source: ${YX_A5_HOST_VIRTUAL_KEY_FILE:?set absolute private 0400 virtual key path}
-        target: /run/secrets/student_a5_virtual_key
+        source: ${YX_A5_HOST_VIRTUAL_KEY_DIR:?set absolute private 0700 key directory}
+        target: /run/student-a5-keys
         read_only: true
         bind:
           create_host_path: false
