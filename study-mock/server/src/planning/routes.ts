@@ -21,7 +21,7 @@ import { budgetCsv } from './budget.ts';
 import { budgetXlsx, bundleZip, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
 import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, newId, parseDecimal, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type PriceSource, type StageKey } from './model.ts';
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
-import { AHEAD_STAGES, applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
+import { AHEAD_STAGES, applyPatch, stageGate, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
 import { runQuality } from './quality.ts';
 import { propose, decide, suggestionViews } from './suggestions.ts';
 import type { PlanningStore } from './store.ts';
@@ -37,6 +37,9 @@ export interface PlanningRouteCtx {
   /** 测试用的时钟。 */
   now?: () => number;
 }
+
+/** 各类成果属于哪个阶段（「其他成果」不归任何阶段，不过闸门）。 */
+const ARTIFACT_STAGE: Record<string, StageKey> = { proposal: 'proposal', student_handbook: 'handbook', teacher_handbook: 'handbook', budget_sheet: 'resources' };
 
 type MutateResult = { doc: PlanningDoc; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
 
@@ -357,6 +360,9 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.post('/api/projects/:id/planning/artifacts', async (req) => mutate(req, (current, body, actor) => {
     if (current.revision === 0) throw new HttpError(409, 'stage_blocked', '还没有保存任何策划数据，不能登记成果');
+    // 成果属于哪个阶段，就过哪个阶段的闸门：前一阶段没经用户确认，助手不能先把这个阶段的成果登记进来。
+    const stage = ARTIFACT_STAGE[String(body.type)];
+    if (stage) stageGate(current, actor, stage);
     const { doc, artifact } = registerArtifact(current, body, actor, now());
     return { doc, extra: { artifact } };
   }));

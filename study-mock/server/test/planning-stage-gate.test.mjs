@@ -135,6 +135,18 @@ test('这份允许重启后还在；用户确认或重开任何阶段后作废',
   assert.equal((await snap()).ahead, null);
 });
 
+test('登记成果也过闸门：方案没轮到时，助手不能先登记方案、手册、预算表', async () => {
+  const { send } = await fresh();
+  await send('PATCH', '', { requirements: { teachers: 8 } });
+  for (const [type, previous] of [['proposal', '资源计调'], ['student_handbook', '研学方案'], ['teacher_handbook', '研学方案'], ['budget_sheet', '课程规划']]) {
+    const res = await send('POST', '/artifacts', { type, title: '成果', url: '/files/x.docx' }, AGENT);
+    assert.equal(res.json().error, 'stage_not_confirmed', type);
+    assert.ok(res.json().message.includes(`「${previous}」还没有经用户确认`), res.json().message);
+  }
+  assert.equal((await send('POST', '/artifacts', { type: 'other', title: '踩点照片', url: '/files/x.zip' }, AGENT)).statusCode, 200);
+  assert.equal((await send('POST', '/artifacts', { type: 'proposal', title: '方案', url: '/files/x.docx' })).statusCode, 200, '用户自己登记不受限制');
+});
+
 test('确认过期后（上游改了）闸门重新关上', async () => {
   const { send, userConfirm, snap } = await fresh();
   await send('PATCH', '', { requirements: { teachers: 8, contact: '王老师', endDate: '2027-04-12' } });
