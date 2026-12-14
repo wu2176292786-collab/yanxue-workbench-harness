@@ -22,6 +22,7 @@ import { JsonlWorkspaceStore, PostgresWorkspaceStore, type WorkspaceStore } from
 import { JsonlPlanningStore, PostgresPlanningStore, type PlanningStore } from './planning/store.ts';
 import { JsonlContextStore, PostgresContextStore, type ContextStore } from './context/store.ts';
 import { JsonlVisualStore, PostgresVisualStore, type VisualStore } from './visual/store.ts';
+import { JsonlTelemetry } from './telemetry/index.ts';
 import { PgAuthStore, MemoryAuthStore, type AuthStore } from './auth/store.ts';
 import { selectSmsSender } from './auth/sms.ts';
 import { selectStorageDriver } from './storage/index.ts';
@@ -88,6 +89,8 @@ async function main(): Promise<void> {
     planningStore,
     contextStore,
     visualStore,
+    // 使用埋点：只记元数据，落在数据目录里；YX_TELEMETRY=off 时不记。
+    ...(process.env.YX_TELEMETRY === 'off' ? {} : { telemetry: new JsonlTelemetry(join(DATA_DIR, 'telemetry.jsonl')) }),
   });
 
   await app.listen({ port: config.port, host: config.host });

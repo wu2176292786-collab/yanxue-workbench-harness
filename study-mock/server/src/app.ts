@@ -60,6 +60,7 @@ import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
 import { registerStudioRoutes } from './studio/routes.ts';
+import { registerTelemetry, type TelemetrySink } from './telemetry/index.ts';
 import type { VisualStore } from './visual/store.ts';
 import { registerContextRoutes } from './context/routes.ts';
 import { contextHubBridge } from './context/planning-link.ts';
@@ -121,6 +122,8 @@ export interface AppDeps {
   contextFilesDir?: string;
   /** 项目视觉规范与项目主视觉；不提供时 /api/projects/:id/visual/* 返回 503。 */
   visualStore?: VisualStore;
+  /** 使用埋点（只记元数据）；不提供时不记录。 */
+  telemetry?: TelemetrySink;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -1087,6 +1090,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     assertProjectWrite,
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
+  registerTelemetry(app, { sink: deps.telemetry, tenantIdOf });
   registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite });
   registerVisualRoutes(app, {
     visualStore: deps.visualStore,

@@ -24,7 +24,8 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
-import { confirmRow, editRow, itemView, newRows, reopenRow, requestInput, sheetView, withRequest, type Actor } from './sheet.ts';
+import { confirmRow, editRow, fieldStats, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withRequest, type Actor, type StudioRowSpec } from './sheet.ts';
+import { noteTelemetry } from '../telemetry/index.ts';
 
 export interface StudioRouteCtx {
   visualStore?: VisualStore;
@@ -113,6 +114,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const existing = await projectStore.listMaterials(project.projectId);
     const rows = newRows(bodyOf(req).items, actorOf(req), project, existing.length, now());
     await projectStore.addMaterials(project.projectId, rows);
+    noteTelemetry(req, { rows: rows.length, agentFieldsWritten: rows.reduce((n, row) => n + fieldStats(null, row.specs.studio as StudioRowSpec, actorOf(req)).agentFieldsWritten, 0) });
     void reply.status(201);
     return { added: rows.map(itemView), sheet: await sheetOf(project, projectStore) };
   });
@@ -122,6 +124,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const row = await rowOf(req, projectStore, project.projectId);
     const patch = editRow(row, bodyOf(req), actorOf(req));
     if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch);
+    if (patch?.specs) noteTelemetry(req, fieldStats(studioSpecOf(row)?.spec ?? null, patch.specs.studio as StudioRowSpec, actorOf(req)));
     return { changed: patch !== null, item: await freshItem(projectStore, project.projectId, row.id) };
   });
 

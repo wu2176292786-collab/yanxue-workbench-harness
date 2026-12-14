@@ -26,6 +26,7 @@ import { HeroBlock, PlanEditor, ProjectHeader, SpecEditor } from './visual-ui.ts
 import { addSheetItems, confirmSheetItem, formFromItem, patchSheetItem, reopenSheetItem, sheetAddFromForm, sheetItemPrompt, sheetPatchFromForm, type SheetForm, type SheetItem } from './sheet-api.ts'
 import { createSheetStore } from './sheet-store.ts'
 import { SheetBlock } from './SheetBlock.tsx'
+import { track } from '../telemetry.ts'
 
 interface Option { value: string; label: string }
 /** dsh-image-gen 工作台通过补丁交给我们的接口。 */
@@ -516,6 +517,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       return
     }
     if (!api.configured || readingCaps || caveat?.kind === 'rejects') return
+    track('ui.generate_click', projectId, { materialId: id, fromSheet: activeRow !== null, smart: s.smart })
     const controller = pending.current = new AbortController()
     const abort = () => controller.abort()
     signal.addEventListener('abort', abort, { once: true })

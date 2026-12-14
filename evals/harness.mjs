@@ -37,6 +37,17 @@ export async function openRun() {
     storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' },
   })
+  // Agent 的每个请求（带 x-yx-actor: agent）在后端这一侧记下来：不管 Agent 是示范脚本还是真实模型，记法都一样。
+  const calls = []
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (req.headers['x-yx-actor'] !== 'agent') return payload
+    const call = toolCallOf(req.method, req.url, req.body)
+    if (!call) return payload
+    let body = {}
+    try { body = typeof payload === 'string' ? JSON.parse(payload) : {} } catch { /* 不是 JSON */ }
+    calls.push({ ...call, ok: reply.statusCode < 400, errorCode: reply.statusCode < 400 ? null : String(body.error ?? `http_${reply.statusCode}`), output: reply.statusCode < 400 ? null : String(body.message ?? '') })
+    return payload
+  })
   const base = await app.listen({ port: 0, host: '127.0.0.1' })
   /** 用户在界面上的操作：不带 x-yx-actor。 */
   const user = async (method, path, body) => {
@@ -47,25 +58,18 @@ export async function openRun() {
   }
   const projectId = (await user('POST', '/api/projects', PROJECT)).project.projectId
   const sheetPath = `/api/projects/${projectId}/studio/sheet`
-  const calls = []
   const exec = { signal: new AbortController().signal }
+  // 示范脚本用的工具：真实的工具代码。参数不合格的调用到不了后端，在这里补记一笔。
   const tools = Object.fromEntries(studioTools(new StudyApi({ baseUrl: base })).map(tool => [tool.name, async (args) => {
-    const call = { name: tool.name, args, ok: false, errorCode: null, output: null }
-    calls.push(call)
     try {
-      const value = await tool.execute(args, exec)
-      call.ok = true
-      call.output = tool.output.render(args, value)[0].text
-      return value
+      return await tool.execute(args, exec)
     } catch (error) {
-      if (!(error instanceof StudyApiError)) { call.errorCode = 'invalid_call'; call.output = String(error.message); return null }
-      call.errorCode = error.code
-      call.output = error.message
+      if (!(error instanceof StudyApiError)) calls.push({ name: tool.name, args, ok: false, errorCode: 'invalid_call', output: String(error.message) })
       return null
     }
   }]))
   return {
-    projectId, tools, calls,
+    projectId, base, tools, calls,
     user: {
       add: items => user('POST', `${sheetPath}/items`, { items }),
       confirmAll: () => user('POST', `${sheetPath}/confirm`, {}),
@@ -74,6 +78,22 @@ export async function openRun() {
     sheet: () => user('GET', sheetPath),
     close: () => app.close(),
   }
+}
+
+/** 后端收到的一个请求，对应 Agent 的哪个工具、什么参数。 */
+function toolCallOf(method, url, body) {
+  const path = url.split('?')[0]
+  const args = body && typeof body === 'object' ? body : {}
+  if (method === 'GET' && path === '/api/studio/materials') return { name: 'study_studio_materials', args: {} }
+  if (method === 'POST' && path === '/api/studio/prompt') return { name: 'study_studio_prompt', args }
+  const sheet = /^\/api\/projects\/([^/]+)\/studio\/sheet(?:\/items(?:\/([^/]+)(\/prompt)?)?)?$/.exec(path)
+  if (!sheet) return null
+  const [, projectId, rowId, prompt] = sheet
+  if (method === 'GET' && !path.includes('/items')) return { name: 'study_sheet_get', args: { projectId } }
+  if (method === 'POST' && path.endsWith('/items')) return { name: 'study_sheet_add', args: { projectId, ...args } }
+  if (method === 'PATCH' && rowId) return { name: 'study_sheet_update', args: { projectId, rowId, ...args } }
+  if (method === 'POST' && rowId && prompt) return { name: 'study_sheet_prompt', args: { projectId, rowId, ...args } }
+  return null
 }
 
 // ── 检查项用得到的小工具 ─────────────────────────────────────────

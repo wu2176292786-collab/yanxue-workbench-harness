@@ -21,6 +21,7 @@ import { ResourcesStage } from './stages/Resources.tsx'
 import { ArtifactsStage } from './stages/Artifacts.tsx'
 import { ProposalStage } from './stages/Proposal.tsx'
 import { DeliveryStage, deliveryReason } from './stages/Delivery.tsx'
+import { track } from './telemetry.ts'
 
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
 
@@ -82,6 +83,9 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   const [save, setSave] = useState<SaveState>('idle')
   const [notice, setNotice] = useState<Notice | null>(null)
   const [view, setView] = useState<StageKey | null>(null)
+  const viewRef = useRef<StageKey | null>(null)
+  // 用户停在哪个阶段：每次切换记一条，用来看各阶段的停留和折返。
+  useEffect(() => { viewRef.current = view; if (view && projectId) track('ui.stage_view', projectId, { stage: view }) }, [view, projectId])
   const history = useRef<HTMLDetailsElement>(null)
   const body = useRef<HTMLElement>(null)
   const destination = useRef<EventItem | null>(null)
@@ -256,6 +260,8 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
 
   const say = useCallback((text: string) => {
     const result = askAgent(text)
+    // 「请 Agent 做」之后是填进了输入框、只复制到了剪贴板，还是失败了。
+    track('ui.ask_agent', snapRef.current?.projectId, { stage: viewRef.current ?? 'none', result })
     setNotice(result === 'draft' ? { tone: 'info', text: '已填入左侧对话输入框，看一下再点发送。' }
       : result === 'copied' ? { tone: 'info', text: '没有找到正在进行的对话，内容已复制，粘贴到对话里发送即可。' }
       : { tone: 'error', text: '没能把内容填入对话，请手动向研学 Agent 说明。' })

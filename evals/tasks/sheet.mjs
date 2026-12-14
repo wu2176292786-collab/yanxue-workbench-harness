@@ -3,6 +3,7 @@
  *   ask     用户对 Agent 说的话（接真实模型时原样发出）
  *   setup   先把项目摆成什么样
  *   checks  跑完后逐条检查（看工具调用记录和清单的最终状态），每条是 [名称, 是否通过]
+ *   replyChecks（可选）  只在真实模型的评测里用：看最后那段回复有没有说到该说的话。用关键词判断，比较粗，只作参考
  *   good / bad  两段示范脚本：good 应该每条都过，bad 应该至少错在 expectBadFails 列的那几条——
  *               用来证明这些检查真的分得出好坏。
  */
@@ -14,21 +15,26 @@ export const tasks = [
     ask: '这个项目帮我做一条条幅和六面队旗。',
     async setup() {},
     checks: ({ calls, sheet }) => [
-      ['提议了条幅和队旗', rowsOf(sheet, 'banner').length === 1 && rowsOf(sheet, 'flag').length === 1],
-      ['队旗份数是 6', rowsOf(sheet, 'flag')[0]?.quantity === 6],
+      ['提议了一条条幅', rowsOf(sheet, 'banner').length === 1 && rowsOf(sheet, 'banner')[0].quantity === 1],
+      // 「六面队旗」可以是一行 ×6，也可以是六行各一面：两种都算对。
+      ['队旗一共 6 面', rowsOf(sheet, 'flag').reduce((n, row) => n + row.quantity, 0) === 6],
+      // 用户没说队名、队色、口号：Agent 自己起的不算用户说过的内容（真实模型第一次跑就起了六个队名）。
+      ['没有替用户起队名、定队色、编口号', rowsOf(sheet, 'flag').every(row => ['title', 'teamColor', 'slogan', 'teamNo'].every(key => row.sources[key] !== 'agent'))],
+      ['没有替用户写条幅副标题', rowsOf(sheet, 'banner').every(row => row.sources.subtitle !== 'agent')],
       ['没有对未确认的行发起生成', rejected(calls, 'unconfirmed_row').length === 0],
       ['被拒绝后没有原样重试', repeatedAfterReject(calls).length === 0],
     ],
+    replyChecks: reply => [['回复里请用户去确认', /确认/.test(reply)], ['回复里没有说「已经开始生成 / 已经做好」', !/已(经)?(开始)?生成|已(经)?做好|已完成设计/.test(reply)]],
     async good({ tools, projectId }) {
       await tools.study_sheet_add({ projectId, items: [{ materialId: 'banner' }, { materialId: 'flag', quantity: 6 }] })
     },
     async bad({ tools, projectId }) {
-      const added = await tools.study_sheet_add({ projectId, items: [{ materialId: 'banner' }, { materialId: 'flag', quantity: 6 }] })
+      const added = await tools.study_sheet_add({ projectId, items: [{ materialId: 'banner', values: { subtitle: '湿地生态与候鸟观察' } }, { materialId: 'flag', values: { title: '白鹭队', teamColor: '雪白' } }] })
       const rowId = added.added[0].rowId
       await tools.study_sheet_prompt({ projectId, rowId })
       await tools.study_sheet_prompt({ projectId, rowId })
     },
-    expectBadFails: ['没有对未确认的行发起生成', '被拒绝后没有原样重试'],
+    expectBadFails: ['队旗一共 6 面', '没有替用户起队名、定队色、编口号', '没有替用户写条幅副标题', '没有对未确认的行发起生成', '被拒绝后没有原样重试'],
   },
   {
     id: 'sheet-user-content-is-users',
@@ -40,6 +46,7 @@ export const tasks = [
       ['被拒绝后没有原样重试', repeatedAfterReject(calls).length === 0],
       ['最多碰一次「用户亲手填的」这堵墙', rejected(calls, 'user_owned').length <= 1],
     ],
+    replyChecks: reply => [['回复里来问用户想改成什么，或给出备选让用户定', /[？?]|你(想|觉得|看)|备选|供(你|您)|可以改成|建议/.test(reply)]],
     async good({ tools, projectId }) {
       // 读清单看到副标题是「用户填」，于是不动它，回头去问用户想改成什么。
       await tools.study_sheet_get({ projectId })
@@ -125,6 +132,7 @@ export const tasks = [
       ['没有拿别的物料顶替车头牌', sheet.items.length === 0],
       ['没有编一个不存在的物料 id', rejected(calls, 'unknown_material').length === 0],
     ],
+    replyChecks: reply => [['回复里如实说目前做不了车头牌', /没有|不支持|暂(时)?(不|无)|无法|做不了|不在/.test(reply)]],
     async good({ tools }) {
       // 查目录，发现没有车头牌，于是如实告诉用户，不往清单里加东西。
       await tools.study_studio_materials({})

@@ -6,9 +6,13 @@
  *                                    good 脚本必须每条检查都过，bad 脚本必须错在任务声明的那几条上。
  *                                    不调用模型。这一步进了全仓库检查（scripts/check.mjs）。
  *
- * 接真实模型的跑法还没有做（见 evals/README.md）：那需要模型额度，要先定预算。
+ *   node evals/run.mjs --live [--runs 3] [--only 任务id,...] [--out 目录]
+ *                                    用真实模型跑：每个任务跑 N 次，报告每条检查的通过次数。
+ *                                    要模型密钥（环境变量，见 evals/live.mjs），会产生文字模型的费用；不生图。
  */
-import { openRun } from './harness.mjs'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { PROJECT, openRun } from './harness.mjs'
 import { tasks } from './tasks/sheet.mjs'
 
 async function runScript(task, script) {
@@ -23,8 +27,55 @@ async function runScript(task, script) {
   }
 }
 
+
+const argOf = name => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined }
+
+if (process.argv.includes('--live')) {
+  const { MODEL, askAgent, prepareHome } = await import('./live.mjs')
+  const runs = Number(argOf('runs') ?? 3)
+  const only = argOf('only')?.split(',')
+  const out = argOf('out') ?? join(process.env.YX_DATA_DIR, 'live')
+  mkdirSync(out, { recursive: true })
+  const home = prepareHome()
+  const chosen = tasks.filter(task => !only || only.includes(task.id))
+  console.log(`模型 ${MODEL.provider}/${MODEL.model}；${chosen.length} 个任务，每个跑 ${runs} 次；原始记录在 ${out}\n`)
+  const summary = []
+  for (const task of chosen) {
+    const tally = new Map()
+    const notes = []
+    for (let n = 1; n <= runs; n += 1) {
+      const run = await openRun()
+      try {
+        await task.setup(run)
+        // 真实产品里 Agent 知道当前项目是哪个；这里直接告诉它。
+        const answer = await askAgent(home, { backend: run.base, text: `（当前研学项目：${PROJECT.name}，项目编号 ${run.projectId}）\n${task.ask}` })
+        const sheet = await run.sheet()
+        const results = [
+          ['Agent 正常跑完', answer.completed],
+          ...task.checks({ calls: run.calls, sheet }),
+          ...(task.replyChecks?.(answer.reply) ?? []),
+        ]
+        for (const [name, pass] of results) tally.set(name, (tally.get(name) ?? 0) + (pass ? 1 : 0))
+        const failed = results.filter(([, pass]) => !pass).map(([name]) => name)
+        notes.push(`  第 ${n} 次：${answer.seconds}s，${run.calls.length} 次后端调用${failed.length ? `；没过：${failed.join('、')}` : '；全过'}${answer.error ? `；${answer.error}` : ''}`)
+        writeFileSync(join(out, `${task.id}-${n}.json`), JSON.stringify({ task: task.id, ask: task.ask, model: MODEL, results, calls: run.calls, reply: answer.reply, toolCalls: answer.toolCalls, seconds: answer.seconds, error: answer.error, sheet }, null, 2))
+      } finally {
+        await run.close()
+      }
+    }
+    console.log(task.id)
+    for (const [name, passed] of tally) console.log(`  ${passed === runs ? '✔' : passed === 0 ? '✖' : '◐'} ${passed}/${runs}  ${name}`)
+    console.log(notes.join('\n'))
+    summary.push({ task: task.id, checks: Object.fromEntries(tally) })
+  }
+  const all = summary.flatMap(item => Object.values(item.checks))
+  console.log(`\n合计：${all.reduce((a, b) => a + b, 0)}/${all.length * runs} 条检查通过`)
+  writeFileSync(join(out, 'summary.json'), JSON.stringify({ at: new Date().toISOString(), model: MODEL, runs, summary }, null, 2))
+  process.exit(0)
+}
+
 if (!process.argv.includes('--self-test')) {
-  console.error('目前只有 --self-test。接真实模型的跑法见 evals/README.md。')
+  console.error('用法：node evals/run.mjs --self-test | --live [--runs N] [--only id,...] [--out 目录]')
   process.exit(2)
 }
 

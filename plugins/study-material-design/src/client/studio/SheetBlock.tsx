@@ -2,10 +2,11 @@
  * 左栏里的「本项目物料清单」：这个项目要做哪些物料、各自做到哪一步。
  * 助手提议的行在这里等用户确认；点一行就把它的内容放进右边的表单。
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Trash2 } from 'lucide-react'
 import { confirmSheet, confirmSheetItem, removeSheetItem, type SheetItem } from './sheet-api.ts'
 import type { SheetSnapshot, SheetStore } from './sheet-store.ts'
+import { track } from '../telemetry.ts'
 
 const STATE_TONE: Record<string, string> = { unconfirmed: 'warn', incomplete: 'warn', ready: 'go', requested: 'info', changed: 'warn', done: 'ok' }
 
@@ -22,13 +23,24 @@ export function SheetBlock({ store, snap, icons, onOpen }: {
   const items = snap.sheet?.items ?? []
   const pending = snap.sheet?.counts.unconfirmed ?? 0
 
+  // 待确认的行是什么时候出现在用户眼前的：用来算「看了多久才点确认」。
+  const shownAt = useRef<number | null>(null)
+  useEffect(() => { shownAt.current = pending > 0 ? shownAt.current ?? Date.now() : null }, [pending])
+  const sinceShown = () => (shownAt.current === null ? 0 : Date.now() - shownAt.current)
+
   const act = async (key: string, run: () => Promise<void>) => {
     if (busy) return
     setBusy(key); setError(null)
     try { await run() } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
-  const confirmOne = (item: SheetItem) => act(item.rowId, async () => { store.put((await confirmSheetItem(projectId, item.rowId)).item) })
-  const confirmAll = () => act('all', async () => { store.replace((await confirmSheet(projectId)).sheet) })
+  const confirmOne = (item: SheetItem) => act(item.rowId, async () => {
+    track('ui.sheet_confirm_click', projectId, { msSinceShown: sinceShown(), all: false, rows: 1 })
+    store.put((await confirmSheetItem(projectId, item.rowId)).item)
+  })
+  const confirmAll = () => act('all', async () => {
+    track('ui.sheet_confirm_click', projectId, { msSinceShown: sinceShown(), all: true, rows: pending })
+    store.replace((await confirmSheet(projectId)).sheet)
+  })
   const remove = (item: SheetItem) => act(item.rowId, async () => {
     if (!window.confirm(`把「${item.name}」从物料清单里删掉？${item.assetId ? '已归档的成品仍留在素材中心。' : ''}`)) return
     await removeSheetItem(projectId, item.rowId)
@@ -46,7 +58,7 @@ export function SheetBlock({ store, snap, icons, onOpen }: {
     {snap.sheet && items.length === 0 && <p className="yx-ms-hint">还没有物料。选一种物料填好后点「加入清单」，或让助手按项目提议。</p>}
     {items.map(item => <div key={item.rowId} className={`yx-ms-sheet-row${snap.activeRowId === item.rowId ? ' is-active' : ''}`} data-state={item.state ?? 'unsupported'}>
       <button type="button" className="yx-ms-sheet-open" disabled={!item.supported} title={item.supported ? '打开这一行' : item.note}
-        aria-pressed={snap.activeRowId === item.rowId} onClick={() => onOpen(item)}>
+        aria-pressed={snap.activeRowId === item.rowId} onClick={() => { track('ui.sheet_open_row', projectId, { state: item.state ?? 'unsupported' }); onOpen(item) }}>
         <span className="yx-ms-item-icon" aria-hidden="true">{(item.materialId && icons[item.materialId]) || '📦'}</span>
         <span className="yx-ms-sheet-text">
           <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>

@@ -158,3 +158,9 @@
 - 本地试验台：`plugins/study-material-design/dev/studio-bench/`（真实组件 + 真实后端 + 假生图），用法见其 README；`agent-check.ts` 用 Agent 的真实工具代码走清单，不经过模型。别占用 8896，那是本机日常开发用的后端。
 - 还没做：自动检查。已知缺口：版本检查在 PostgreSQL 上不是原子的；Agent 仍可以通过 `study_register_asset` 把一行归档；Agent 改了清单后界面要等窗口重新获得焦点或收到 `study:sheet-changed` 事件才重读（宿主还没派发这个事件）。Agent 这条路没有用真实模型验证过，真实 Harness 里也没点过。
 - 测试：`cd study-mock/server && node --test --test-concurrency=1 test/studio.test.mjs`；`cd plugins/study-material-design && npm test && npm run typecheck && npm run build`。
+
+## 质量机制（2026-12-14）
+
+- 全仓库检查：`node scripts/check.mjs --install`（每个包的 test / typecheck / build + 跨包检查）；CI 是 `.github/workflows/check.yml`，跑同一个脚本。暂时修不了的失败记进 `scripts/check-baseline.json`，不要删测试。
+- Agent 评测：`evals/`。`node evals/run.mjs --self-test` 不调模型，已进全仓库检查；`node evals/run.mjs --live --runs 3` 用无界面 Harness + 真实模型跑，密钥只从环境变量读（默认 `MINIMAX_CN_API_KEY`），会产生文字模型费用，不生图。改工具描述、技能文档、后端规则后都应该跑一遍 `--live` 对比。
+- 使用埋点：`study-mock/server/src/telemetry/`。统一钩子按路由表记录策划和物料清单的操作（谁、什么操作、成了还是被哪条规则拦了），只记元数据不记内容；落在数据目录的 `telemetry.jsonl`，`YX_TELEMETRY=off` 关闭。界面事件经 `POST /api/telemetry/ui`（事件名和字段都是白名单）。汇总：`GET /api/telemetry/summary?days=7`（按租户）或 `node scripts/telemetry-report.mjs <telemetry.jsonl>`。新增要记的操作时改 `ROUTES` 表；新增界面事件时改 `UI_EVENTS` 白名单和两个插件里的 `UiEvent` 类型。

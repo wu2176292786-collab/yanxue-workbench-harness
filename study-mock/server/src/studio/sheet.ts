@@ -277,3 +277,20 @@ export function reopenRow(row: MaterialRow, body: Record<string, unknown>, actor
   if (!(row.status === 'done' && row.assetId)) return null;
   return { status: 'pending', assetId: null, specs: specsWith(row, { ...spec, rev: spec.rev + 1 }) };
 }
+
+/**
+ * 给埋点用的两个数：这次写入里，Agent 新填或改了几个字段；用户改掉或清空了几个原本是 Agent 填的字段。
+ * 后者除以前者的累计，就是「Agent 写的内容有多少被用户改掉」。只数个数，不带内容。
+ */
+export function fieldStats(before: StudioRowSpec | null, after: StudioRowSpec, actor: Actor): { agentFieldsWritten: number; agentFieldsOverwritten: number } {
+  const keys = new Set([...Object.keys(before?.values ?? {}), ...Object.keys(after.values)]);
+  let agentFieldsWritten = 0;
+  let agentFieldsOverwritten = 0;
+  for (const key of keys) {
+    const changed = (before?.values[key] ?? '') !== (after.values[key] ?? '');
+    if (!changed) continue;
+    if (actor === 'agent' && after.sources[key] === 'agent') agentFieldsWritten += 1;
+    if (actor === 'user' && before?.sources[key] === 'agent') agentFieldsOverwritten += 1;
+  }
+  return { agentFieldsWritten, agentFieldsOverwritten };
+}
