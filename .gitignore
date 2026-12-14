@@ -82,3 +82,4 @@ plugins/study-trip-workflow/*.tgz
 
 # issue-loop 回归输出（每轮重跑都会变，不入库；报告摘要由任务报告引用）
 loadtest/issue-loop/out/
+/planning-human-review.json
