@@ -65,7 +65,7 @@ export function DeliveryStage({ ctx }: { ctx: StudioCtx }) {
     <div className="sp-card">
       <div className="sp-day-head">
         <h4>可导出的文件</h4>
-        {(hasProposal || snap.budgetItems.length > 0) && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'all.zip')} download title="方案和预算表打成一个包，附一份说明"><Download size={13} />打包下载（ZIP）</a>}
+        {(hasProposal || snap.budgetItems.length > 0) && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'all.zip')} download title="方案和预算表打成一个包，附一份说明"><Download size={13} />方案和预算（ZIP）</a>}
       </div>
       <ul className="sp-exports">
         <li>
@@ -86,7 +86,7 @@ export function DeliveryStage({ ctx }: { ctx: StudioCtx }) {
           <a className="sp-btn small" href={a.url!} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>
         </li>)}
       </ul>
-      <p className="sp-muted sp-foot-note">已登记的手册和演示文稿请从上方链接单独下载，不包含在打包文件中。未生成或未登记的文件不会出现在这里。</p>
+      <p className="sp-muted sp-foot-note">ZIP 只含工作台方案和预算表，不是完整交付包。手册、演示文稿和其他附件请单独下载。外部文件需打开核对，工作台不会自动检验外链是否有效。</p>
     </div>
   </section>
 }

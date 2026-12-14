@@ -158,6 +158,14 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return { ...await planningView(req, project, result.doc), changed: true, projectSync, ...result.extra };
   };
 
+  const invalidateMissingDeliveryFile = (doc: PlanningDoc) => {
+    const confirmation = doc.confirmations.delivery;
+    if (!confirmation || confirmation.stale) return;
+    if (!runQuality(doc, beijingDay(now())).issues.some(issue => issue.deliveryOnly)) return;
+    confirmation.stale = true;
+    confirmation.staleReason = '必需的交付文件已删除或撤回审核';
+  };
+
   const userOnly = (actor: Actor, what: string) => {
     if (actor === 'agent') throw new HttpError(403, 'user_only', `${what}需要用户本人在策划工作台里操作`);
   };
@@ -310,11 +318,11 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     }
     const view = stageViews(current, quality).find((s) => s.key === stage)!;
     if (view.status === 'done') return null;
-    if (view.status === 'not_started') throw new HttpError(409, 'stage_blocked', `「${view.label}」还没有内容，不能确认`);
-    const blockers = quality.issues.filter((i) => i.severity === 'blocker' && (stage === 'delivery' || (i.stage === stage && i.gate === 'G1')));
+    const blockers = quality.issues.filter((i) => i.severity === 'blocker' && (stage === 'delivery' || (!i.deliveryOnly && i.stage === stage && i.gate === 'G1')));
     if (blockers.length) {
       throw new HttpError(409, 'stage_blocked', `「${view.label}」还有 ${blockers.length} 个问题没处理，不能确认：${blockers.slice(0, 3).map((i) => i.message).join('；')}${blockers.length > 3 ? '……' : ''}`);
     }
+    if (view.status === 'not_started') throw new HttpError(409, 'stage_blocked', `「${view.label}」还没有内容，不能确认`);
     const doc = structuredClone(current);
     doc.revision += 1;
     doc.updatedAt = now();
@@ -358,6 +366,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
       if (body.reviewStatus === 'draft') invalidateDelivery(doc, '手册审核已撤回');
     }
     artifact.reviewStatus = body.reviewStatus;
+    if (body.reviewStatus === 'draft') invalidateMissingDeliveryFile(doc);
     doc.revision += 1;
     doc.updatedAt = now();
     doc.updatedBy = actor;
@@ -373,6 +382,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (!artifact) throw new HttpError(404, 'artifact_not_found', '找不到这份成果');
     if (artifactAudience(artifact.type) && !artifact.stale) invalidateDelivery(doc, '手册文件已删除');
     doc.artifacts = doc.artifacts.filter((a) => a.artifactId !== artifactId);
+    invalidateMissingDeliveryFile(doc);
     doc.revision += 1;
     doc.updatedAt = now();
     doc.updatedBy = actor;

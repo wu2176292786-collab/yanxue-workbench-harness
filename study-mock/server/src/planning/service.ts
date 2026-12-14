@@ -344,10 +344,13 @@ export function stageViews(doc: PlanningDoc, quality: QualityReport, a5?: Studen
     // 各阶段只看本阶段的结构问题（G1）；安全与交付前提（G3）只拦正式交付，不拦草案往下走。
     const blockers = key === 'delivery'
       ? quality.issues.filter((i) => i.severity === 'blocker').length
-      : quality.issues.filter((i) => i.stage === key && i.gate === 'G1' && i.severity === 'blocker').length;
+      : quality.issues.filter((i) => !i.deliveryOnly && i.stage === key && i.gate === 'G1' && i.severity === 'blocker').length;
     let status: StageView['status'];
     let note: string | null = null;
-    if (confirmation && !confirmation.stale) status = 'done';
+    if (confirmation && !confirmation.stale && key === 'delivery' && blockers > 0) {
+      status = 'stale'; note = '有交付问题未解决，请核对并重新确认';
+    }
+    else if (confirmation && !confirmation.stale) status = 'done';
     else if (confirmation?.stale) { status = 'stale'; note = confirmation.staleReason; }
     else if (staleArtifact(key)) { status = 'stale'; note = staleArtifact(key)!.staleReason; }
     // Read-only progress, never a replacement for a registered deliverable.

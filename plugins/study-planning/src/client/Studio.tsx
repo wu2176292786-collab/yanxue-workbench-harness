@@ -240,6 +240,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
 
   const stage = snap.stages.find(s => s.key === view)!
   const index = ORDER.indexOf(view)
+  const deliveryBlocked = view === 'delivery' && !snap.quality.hardPass
   const students = snap.requirements.students?.value
   const teachers = snap.requirements.teachers?.value
   const meta = [
@@ -305,8 +306,8 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
             </>
           : <>
               {index < ORDER.length - 1 && <button type="button" className="sp-btn" onClick={() => setView(ORDER[index + 1]!)} title="先看后面的阶段，不算完成本阶段">先看下一步</button>}
-              <button type="button" className="sp-btn primary" disabled={ctx.busy || stage.status === 'not_started' || stage.draftOnly}
-                title={stage.draftOnly ? stage.note ?? '请先登记手册成果' : stage.status === 'not_started' ? '这个阶段还没有内容' : stage.status === 'in_progress' ? (stage.note ?? '还有问题没处理') : undefined}
+              <button type="button" className="sp-btn primary" disabled={ctx.busy || stage.status === 'not_started' || stage.draftOnly || deliveryBlocked}
+                title={deliveryBlocked ? '请先处理上方需要处理的问题' : stage.draftOnly ? stage.note ?? '请先登记手册成果' : stage.status === 'not_started' ? '这个阶段还没有内容' : stage.status === 'in_progress' ? (stage.note ?? '还有问题没处理') : undefined}
                 onClick={() => void confirm()}><Check size={14} />{stage.status === 'stale' ? '重新确认' : NEXT_LABEL[view]}</button>
             </>}
       </div>
