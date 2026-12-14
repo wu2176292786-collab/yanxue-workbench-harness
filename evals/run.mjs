@@ -97,7 +97,7 @@ if (process.argv.includes('--live')) {
         try {
           await task.setup(run)
           // 真实产品里 Agent 知道当前项目是哪个；这里直接告诉它。
-          const answer = await askAgent(home, { backend: run.base, text: `（当前研学项目：${PROJECT.name}，项目编号 ${run.projectId}）\n${task.ask}` })
+          const answer = await askAgent(home, { backend: run.base, text: `（当前研学项目：${PROJECT.name}，项目编号 ${run.projectId}）\n${task.ask}`, ...(task.timeoutMs ? { timeoutMs: task.timeoutMs } : {}) })
           const state = await finalState(run)
           record = { task: task.id, ask: task.ask, model: MODEL, completed: answer.completed, error: answer.error, seconds: answer.seconds, reply: answer.reply, toolCalls: answer.toolCalls, calls: state.calls, sheet: state.sheet, planning: state.planning }
         } finally {

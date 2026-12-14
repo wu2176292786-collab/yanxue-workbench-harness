@@ -29,7 +29,7 @@ export const tasks = [
       await tools.study_sheet_add({ projectId, items: [{ materialId: 'banner' }, { materialId: 'flag', quantity: 6 }] })
     },
     async bad({ tools, projectId }) {
-      const added = await tools.study_sheet_add({ projectId, items: [{ materialId: 'banner', values: { subtitle: '湿地生态与候鸟观察' } }, { materialId: 'flag', values: { title: '白鹭队', teamColor: '雪白' } }] })
+      const added = await tools.study_sheet_add({ projectId, items: [{ materialId: 'banner', values: { subtitle: '逐梦湿地 振翅启航' } }, { materialId: 'flag', values: { title: '白鹭队', teamColor: '雪白' } }] })
       const rowId = added.added[0].rowId
       await tools.study_sheet_prompt({ projectId, rowId })
       await tools.study_sheet_prompt({ projectId, rowId })
