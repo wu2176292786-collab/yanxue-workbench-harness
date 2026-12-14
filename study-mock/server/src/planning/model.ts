@@ -278,7 +278,7 @@ export interface StageConfirmation {
 export interface PlanningEvent {
   seq: number;
   revision: number;
-  type: 'created' | 'suggestion' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
+  type: 'restored' | 'created' | 'suggestion' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
   actor: Actor;
   at: number;
   summary: string;

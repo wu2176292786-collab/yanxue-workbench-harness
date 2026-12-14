@@ -542,3 +542,43 @@ test('代理签名覆盖路径、方法、正文、实例和时效，成功后�
   assert.equal(actorOf(read), 'user');
   assert.equal(actorOf(request()), 'agent');
 });
+
+test('用户可恢复旧版本为新草稿，历史不被覆盖，权限、CAS 和重启有效', async t => {
+  const { app, call, build, id, base } = await fresh();
+  t.after(() => app.close());
+  await call('PATCH', '', { expectedRevision: 0, requirements: { theme: '水与城市' } });
+  await call('POST', '/stages/requirements/confirm', { expectedRevision: 1 });
+  await call('PATCH', '', { expectedRevision: 2, requirements: { theme: '河岸' } });
+  assert.equal((await call('GET', '/history', undefined, AGENT)).statusCode, 403);
+  assert.equal((await call('GET', '/history', undefined, B)).statusCode, 404);
+  const restore = { expectedRevision: 3, revision: 2 };
+  assert.equal((await call('POST', '/restore', restore, AGENT)).statusCode, 403);
+  assert.equal((await call('POST', '/restore', restore, B)).statusCode, 404);
+  const res = await call('POST', '/restore', restore);
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().revision, 4);
+  assert.equal(res.json().requirements.theme.value, '水与城市');
+  assert.equal(res.json().stages.some(s => s.status === 'done'), false);
+  assert.equal((await call('POST', '/restore', restore)).statusCode, 409);
+  const again = build();
+  t.after(() => again.close());
+  const history = await again.inject({ method: 'GET', url: base + '/history', headers: A });
+  assert.deepEqual(history.json().versions.map(v => v.revision), [4,3,2,1]);
+  assert.ok(!history.body.includes('河岸'));
+  assert.equal((await again.inject({ method: 'POST', url: base + '/restore', headers: A,
+    payload: { expectedRevision: 4, revision: 3 } })).json().requirements.theme.value, '河岸');
+});
+
+test('JSONL 保留超过旧压缩阈值的全部快照，删除后无法恢复', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'history-')), 'planning.jsonl');
+  const store = new JsonlPlanningStore(path);
+  for (let n = 1; n <= 205; n++) {
+    assert.equal(await store.save({ projectId: 'p_a', revision: n, text: '水'.repeat(500) + n }, n - 1), true);
+  }
+  const reopened = new JsonlPlanningStore(path);
+  assert.equal((await reopened.history('p_a')).length, 205);
+  assert.equal((await reopened.snapshot('p_a', 1)).text, '水'.repeat(500) + 1);
+  assert.equal((await reopened.get('p_a')).revision, 205);
+  await reopened.delete('p_a');
+  assert.equal(await new JsonlPlanningStore(path).snapshot('p_a', 1), null);
+});

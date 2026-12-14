@@ -5,12 +5,16 @@
  *
  * save 是「比较并写入」：只有库里的版本等于 expectedRevision 时才写，否则返回 false。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { PgPool } from '../db/pool.ts';
 import type { PlanningDoc } from './model.ts';
 
+type Revision = Pick<PlanningDoc, 'revision' | 'updatedBy' | 'updatedAt'>;
+
 export interface PlanningStore {
+  history(projectId: string): Promise<Revision[]>;
+  snapshot(projectId: string, revision: number): Promise<PlanningDoc | null>;
   get(projectId: string): Promise<PlanningDoc | null>;
   /** 写入成功返回 true；版本已被别人推进返回 false（调用方回 409）。 */
   save(doc: PlanningDoc, expectedRevision: number): Promise<boolean>;
@@ -24,37 +28,78 @@ interface Line { kind: 'put' | 'delete'; projectId: string; doc?: PlanningDoc }
 export class JsonlPlanningStore implements PlanningStore {
   private readonly filePath: string;
   private docs = new Map<string, PlanningDoc>();
-  private lines = 0;
+  private positions = new Map<string, Map<number, Revision & { offset: number; length: number }>>();
 
   constructor(filePath: string) {
     this.filePath = filePath;
     mkdirSync(dirname(filePath), { recursive: true });
-    if (existsSync(filePath)) {
-      for (const raw of readFileSync(filePath, 'utf8').split('\n')) {
-        if (!raw.trim()) continue;
-        let line: Line;
-        try { line = JSON.parse(raw) as Line; } catch { continue; } // 进程被杀时最后一行可能只写了一半，跳过它，前面的版本仍然有效。
-        this.lines += 1;
-        if (line.kind === 'delete') this.docs.delete(line.projectId);
-        else if (line.doc) this.docs.set(line.projectId, line.doc);
+    if (!existsSync(filePath)) return;
+    // Index byte offsets rather than retaining every document in memory.
+    const fd = openSync(filePath, 'r');
+    const chunk = Buffer.alloc(256 * 1024);
+    let tail = Buffer.alloc(0), offset = 0;
+    const accept = (bytes: Buffer) => {
+      if (!bytes.length) return;
+      let line: Line;
+      try { line = JSON.parse(bytes.toString('utf8')); } catch { return; }
+      this.index(line, offset, bytes.length);
+    };
+    try {
+      for (;;) {
+        const n = readSync(fd, chunk, 0, chunk.length, null);
+        if (!n) break;
+        const data = Buffer.concat([tail, chunk.subarray(0, n)]);
+        let start = 0;
+        for (let end = data.indexOf(10); end !== -1; end = data.indexOf(10, start)) {
+          accept(data.subarray(start, end));
+          offset += end - start + 1;
+          start = end + 1;
+        }
+        tail = Buffer.from(data.subarray(start));
       }
-      this.compactIfNeeded();
+      if (tail.length) {
+        // Keep an interrupted tail separate from the next append.
+        accept(tail);
+        appendFileSync(filePath, '\n');
+      }
+    } finally { closeSync(fd); }
+  }
+
+  private index(line: Line, offset: number, length: number) {
+    if (line.kind === 'delete') {
+      this.docs.delete(line.projectId);
+      this.positions.delete(line.projectId);
+    } else if (line.doc) {
+      this.docs.set(line.projectId, line.doc);
+      const { revision, updatedBy, updatedAt } = line.doc;
+      const index = this.positions.get(line.projectId) ?? new Map();
+      index.set(revision, { revision, updatedBy, updatedAt, offset, length });
+      this.positions.set(line.projectId, index);
     }
   }
 
-  /** 每次编辑都追加整份文档，文件会变长；行数远多于文档数时重写成每个项目一行。 */
-  private compactIfNeeded(): void {
-    if (this.lines <= Math.max(200, this.docs.size * 20)) return;
-    const tmp = `${this.filePath}.tmp`;
-    writeFileSync(tmp, [...this.docs.values()].map((doc) => JSON.stringify({ kind: 'put', projectId: doc.projectId, doc })).join('\n') + (this.docs.size ? '\n' : ''));
-    renameSync(tmp, this.filePath);
-    this.lines = this.docs.size;
+  private append(line: Line): void {
+    const offset = existsSync(this.filePath) ? statSync(this.filePath).size : 0;
+    const data = JSON.stringify(line);
+    appendFileSync(this.filePath, data + '\n');
+    this.index(line, offset, Buffer.byteLength(data));
   }
 
-  private append(line: Line): void {
-    appendFileSync(this.filePath, `${JSON.stringify(line)}\n`);
-    this.lines += 1;
-    this.compactIfNeeded();
+  async history(projectId: string) {
+    return [...(this.positions.get(projectId)?.values() ?? [])].reverse()
+      .map(({ revision, updatedAt, updatedBy }) => ({ revision, updatedAt, updatedBy }));
+  }
+
+  async snapshot(projectId: string, revision: number) {
+    const entry = this.positions.get(projectId)?.get(revision);
+    if (!entry) return null;
+    const fd = openSync(this.filePath, 'r');
+    try {
+      const data = Buffer.alloc(entry.length);
+      if (readSync(fd, data, 0, data.length, entry.offset) !== data.length) throw Error('Incomplete planning snapshot');
+      const line: Line = JSON.parse(data.toString('utf8'));
+      return line.doc?.revision === revision && line.doc.projectId === projectId ? line.doc : null;
+    } finally { closeSync(fd); }
   }
 
   async get(projectId: string): Promise<PlanningDoc | null> {
@@ -67,7 +112,6 @@ export class JsonlPlanningStore implements PlanningStore {
     if (current !== expectedRevision) return false;
     const copy = structuredClone(doc);
     this.append({ kind: 'put', projectId: doc.projectId, doc: copy });
-    this.docs.set(doc.projectId, copy);
     return true;
   }
 
@@ -77,7 +121,6 @@ export class JsonlPlanningStore implements PlanningStore {
 
   async delete(projectId: string): Promise<void> {
     if (!this.docs.has(projectId)) return;
-    this.docs.delete(projectId);
     this.append({ kind: 'delete', projectId });
   }
 }
@@ -87,6 +130,19 @@ export class PostgresPlanningStore implements PlanningStore {
 
   constructor(pool: PgPool) {
     this.pool = pool;
+  }
+
+  async history(projectId: string) {
+    const { rows } = await this.pool.query<Revision>(
+      `SELECT revision, (doc->>'updatedAt')::double precision AS "updatedAt", doc->>'updatedBy' AS "updatedBy"
+       FROM project_planning_history WHERE project_id = $1 ORDER BY revision DESC`, [projectId]);
+    return rows;
+  }
+
+  async snapshot(projectId: string, revision: number) {
+    const { rows } = await this.pool.query<{ doc: PlanningDoc }>(
+      'SELECT doc FROM project_planning_history WHERE project_id = $1 AND revision = $2', [projectId, revision]);
+    return rows[0]?.doc ?? null;
   }
 
   async get(projectId: string): Promise<PlanningDoc | null> {
