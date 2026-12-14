@@ -12,6 +12,7 @@ import { chromium } from 'playwright'
 import { InstanceProxy } from '../../../services/spawner/src/proxy/instance-proxy.ts'
 import { signTenantToken } from '../../../services/spawner/src/tenant-token.ts'
 import { apply } from '../../study-material-design/src/index.ts'
+import { verifiedDeckWrite } from '../../study-deck-studio/src/browser.ts'
 import { apply as planning } from '../src/host/index.ts'
 
 test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮询和恢复', { timeout: 60000 }, async t => {
@@ -28,12 +29,14 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
     YX_STUDENT_A5_PAID_PILOT_ON: '0', YX_STUDENT_A5_DRAFT_TENANT: '' })
   const { buildApp } = await import('../../../study-mock/server/src/app.ts')
   const { JsonlProjectStore } = await import('../../../study-mock/server/src/projects/store.ts')
+  const { JsonlContextStore } = await import('../../../study-mock/server/src/context/store.ts')
   const { JsonlPlanningStore } = await import('../../../study-mock/server/src/planning/store.ts')
   const { LocalStorageDriver } = await import('../../../study-mock/server/src/storage/index.ts')
   const { MemoryAuthStore } = await import('../../../study-mock/server/src/auth/store.ts')
   const { LogSmsSender } = await import('../../../study-mock/server/src/auth/sms.ts')
   const store = new JsonlPlanningStore(join(dir, 'planning.jsonl'))
   const app = buildApp({ projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')), planningStore: store,
+    contextStore: new JsonlContextStore(join(dir, 'context.jsonl')),
     storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' } })
   const servers = []
@@ -74,7 +77,18 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
     await new Promise(resolve => server.listen(0, host, resolve))
     return server.address().port
   }
-  const port = await listen(createServer(handler))
+  process.env.YX_STUDY_API_BASE = studyApiBase
+  const port = await listen(createServer(async (req, res) => {
+    // Exercise the real Deck verification boundary only. No image worker is registered.
+    if (req.url === '/study-deck/api/stage/attachment?fixture=1') {
+      const checked = await verifiedDeckWrite(req)
+      if (!checked) return res.writeHead(403).end()
+      let text = ''
+      for await (const chunk of checked) text += chunk.toString()
+      return res.writeHead(text === 'fixture' ? 204 : 400).end()
+    }
+    return handler(req, res)
+  }))
   const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem')
   execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-subj', '/CN=localhost',
     '-days', '1', '-keyout', key, '-out', cert], { stdio: 'ignore' })
@@ -97,7 +111,7 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   page.on('pageerror', e => errors.push(e.message))
   await page.route('**/*', route => {
     const u = new URL(route.request().url())
-    if (u.origin !== origin || !/^\/(?:bundle\.js|study\/api\/(?:workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:revision|metrics|restore|history))?)?))?$/.test(u.pathname)) {
+    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
       blocked.push(u.pathname)
       return route.abort()
     }
@@ -138,6 +152,29 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   assert.equal((await restored).status(), 200)
   assert.equal((await store.get(second)).revision, 3)
   assert.equal((await store.get(first)).revision, 2)
+  await tools.get('study_planning_suggest').execute({ projectId: second, expectedRevision: 3,
+    suggestions: [{ kind: 'requirement', field: 'students', value: '95', sourceRef: '通知', excerpt: '学生95人' }] }, { callId: 'suggest' })
+  const choice = page.waitForResponse(r => r.url().endsWith('/decision'))
+  await page.getByText('采用', { exact: true }).click()
+  assert.equal((await choice).status(), 200)
+  assert.equal((await store.get(second)).requirements.students.status, 'confirmed')
+
+  const contact = { name: '模拟基地', category: 'base', contact: { person: '测试', address: '合成地址' } }
+  const tenant = { authorization: 'Bearer ' + token }
+  const api = '/api/context/suppliers'
+  assert.equal((await app.inject({ method: 'POST', url: api, headers: tenant, payload: contact })).statusCode, 403)
+  const result = await page.evaluate(async supplier => {
+    const target = '/study/api/context/suppliers'
+    const created = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(supplier) })
+    const list = await fetch(target)
+    const deck = await fetch('/study-deck/api/stage/attachment?fixture=1', { method: 'POST', body: 'fixture' })
+    return [created.status, (await list.text()).includes('合成地址'), deck.status]
+  }, contact)
+  assert.deepEqual(result, [201, true, 204])
+  assert.ok(!(await app.inject({ method: 'GET', url: api, headers: tenant })).body.includes('合成地址'))
+  assert.equal((await fetch('http://' + host + ':' + port + '/study-deck/api/stage/attachment?fixture=1',
+    { method: 'POST', body: 'fixture' })).status, 403)
   assert.deepEqual(errors, [])
   assert.deepEqual(blocked, [])
 })
