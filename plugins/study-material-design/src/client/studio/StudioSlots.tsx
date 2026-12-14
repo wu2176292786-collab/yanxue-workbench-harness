@@ -25,6 +25,8 @@ import { clearHero, fetchHeroBlob, generateSpec, getVisual, requestScenePlan, sa
 import { HeroBlock, PlanEditor, ProjectHeader, SpecEditor } from './visual-ui.tsx'
 import { addSheetItems, confirmSheetItem, formFromItem, patchSheetItem, reopenSheetItem, sheetAddFromForm, sheetItemPrompt, sheetPatchFromForm, type SheetForm, type SheetItem } from './sheet-api.ts'
 import { createSheetStore } from './sheet-store.ts'
+import { BatchDialog } from './BatchDialog.tsx'
+import { eligible, entryFor, FACT_KEY, type BatchEntry } from './batch.ts'
 import { SheetBlock } from './SheetBlock.tsx'
 import { track } from '../telemetry.ts'
 
@@ -63,6 +65,7 @@ export interface StudioApi {
   selectedBlob?(): Promise<Blob | null>
   /** 当前生图模型有没有图生图模式（补丁 v4）；未知时按「有」处理，失败会退回纯文字。 */
   canReference?: boolean
+  referenceModel?: string
 }
 
 // ── 共享状态（存在浏览器本地，刷新不丢） ─────────────────────────
@@ -142,7 +145,46 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     sheets.open(item.rowId)
     onPicked?.()
   }
-  const sheetBlock = (onPicked?: () => void) => <SheetBlock store={sheets} snap={sheetSnap} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
+  const [selection, setSelection] = useState<BatchEntry[]>([])
+  const [review, setReview] = useState(false)
+  useLayoutEffect(() => { setSelection([]); setReview(false) }, [scope?.epoch])
+  const available = sheetSnap.projectId === sheetProject ? (sheetSnap.sheet?.items ?? []).filter(eligible) : []
+  const checkbox = (material: MaterialSpec, row?: SheetItem) => {
+    if (material.id === 'keyvisual') return null
+    const matching = row ? [row] : available.filter(i => i.materialId === material.id)
+    const candidates = matching.length ? matching.map(i => entryFor(material, s, scope?.facts ?? null, i))
+      : [entryFor(material, s, scope?.facts ?? null)]
+    const keys = new Set(candidates.map(c => c.key))
+    const picked = selection.filter(s => keys.has(s.key)).length
+    const title = row ? '勾选清单中的' + row.name + (row.values?.title ? ' ' + row.values.title : '')
+      : '勾选' + material.name + (matching.length ? '（清单 ' + matching.length + ' 项）' : '')
+    const disabled = !sheetProject || sheetSnap.loading || !!sheetSnap.error || sheetSnap.projectId !== sheetProject
+    return <label className="yx-b-check" title={disabled ? '请先选择项目并载入物料清单' : title}>
+      <input type="checkbox" checked={picked === keys.size} disabled={disabled} aria-label={title}
+        ref={el => { if (el) el.indeterminate = picked > 0 && picked < keys.size }}
+        onChange={event => {
+          const checked = event.target.checked
+          setSelection(prev => {
+            const rest = prev.filter(x => !keys.has(x.key) && x.key !== 'new:' + material.id)
+            return checked ? [...rest, ...candidates.map(c => prev.find(x => x.key === c.key) ?? c)] : rest
+          })
+        }}/>
+    </label>
+  }
+  const batchBar = selection.length > 0 && <div className="yx-b-bar">
+    <button type="button" className="yx-b-primary" disabled={api.generating} onClick={() => { setMenu(false); setReview(true) }}>
+      批量生成 · {selection.length} 项
+    </button>
+    <button type="button" className="yx-ms-icon-btn" aria-label="清空勾选" title="清空勾选" onClick={() => setSelection([])}><X size={15} /></button>
+  </div>
+  const dialog = review && scope?.projectId && <BatchDialog key={scope.epoch} scope={scope} state={s} entries={selection} api={api}
+    onChange={setSelection} onReload={() => {
+      const active = sheets.active()
+      if (active && selection.some(e => e.row?.rowId === active.rowId)) sheets.open(null)
+      void sheets.reload()
+    }}
+    onClose={clear => { setReview(false); if (clear) setSelection([]); else if (narrow) setMenu(true) }} />
+  const sheetBlock = (onPicked?: () => void) => <SheetBlock store={sheets} snap={sheetSnap} checkbox={row => eligible(row) ? checkbox(MATERIAL_BY_ID.get(row.materialId!)!, row) : null} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
 
   // 切换项目时清空旧预览，不中断已发出的任务；旧任务回来的图同样不能挂到新项目。
   const previous = useRef<string | null | undefined>(undefined)
@@ -217,11 +259,14 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [narrow])
 
-  const item = (m: MaterialSpec, onPicked?: () => void) => <button key={m.id} type="button" className={`yx-ms-item${s.materialId === m.id ? ' is-active' : ''}`}
+  const item = (m: MaterialSpec, onPicked?: () => void) => <div key={m.id} className="yx-b-pick">
+    {checkbox(m)}
+    <button type="button" className={`yx-ms-item${s.materialId === m.id ? ' is-active' : ''}`}
     aria-pressed={s.materialId === m.id} title={`${sizeLabel(m.sizes[defaultSizeIndex(m)]!)} · ${m.delivery}`} onClick={() => { pickMaterial(api, m.id); onPicked?.() }}>
     <span className="yx-ms-item-icon" aria-hidden="true">{MATERIAL_ICON[m.id]}</span><span className="yx-ms-item-name">{m.name}</span>
     {hasDraft(s, m.id) && <i className="yx-ms-draft" title="填过内容" />}
-  </button>
+    </button>
+  </div>
   const searchBox = <label className="yx-ms-search"><Search size={13} />
     <input ref={search} value={s.query} placeholder="搜索" aria-label="搜索研学物料" onChange={e => update({ query: e.target.value })}
       onKeyDown={e => { if (e.key === 'Escape') { update({ query: '' }); (e.target as HTMLInputElement).blur() } }} />
@@ -249,8 +294,9 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   if (narrow) {
     const tab = (view: StudioState['view'], label: string) => <button type="button" role="tab" aria-selected={s.view === view} className={s.view === view ? 'is-active' : ''} onClick={() => update({ view })}>{label}</button>
     return <aside ref={root} className="yx-ms-library is-topbar" aria-label="研学物料">
+      {dialog}
       <div className="yx-ms-topbar">
-        <button type="button" className="yx-ms-picker" aria-haspopup="listbox" aria-expanded={menu} onClick={() => setMenu(v => !v)}>
+        <button type="button" className="yx-ms-picker" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(v => !v)}>
           <span aria-hidden="true">{current ? MATERIAL_ICON[current.id] : '＋'}</span><b>{current ? current.name : '自定义创建'}</b><ChevronDown size={14} />
         </button>
         {layout === 'tabs'
@@ -259,16 +305,17 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       </div>
       {menu && <>
         <div className="yx-ms-menu-backdrop" onClick={() => setMenu(false)} />
-        <div className="yx-ms-menu" role="listbox" aria-label="选择物料">
+        <div className="yx-ms-menu" role="dialog" aria-label="选择物料">
           {searchBox}
           <div className="yx-ms-menu-scroll">{sheetBlock(() => setMenu(false))}{groups(() => { setMenu(false); update({ query: '' }) })}</div>
+          {batchBar}
           {customButton(() => setMenu(false))}
         </div>
       </>}
     </aside>
   }
 
-  if (!s.libraryOpen) {
+  if (!s.libraryOpen && !review) {
     return <aside ref={root} className="yx-ms-library is-collapsed" aria-label="研学物料库">
       <button type="button" className="yx-ms-icon-btn" title="展开物料库" onClick={() => update({ libraryOpen: true })}><PanelLeftOpen size={15} /></button>
       {materialsByGroup().flatMap(sec => sec.items).map(m => <button key={m.id} type="button" title={m.name}
@@ -277,12 +324,14 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     </aside>
   }
   return <aside ref={root} className="yx-ms-library" aria-label="研学物料库">
+    {dialog}
     <div className="yx-ms-library-head">
       <b>研学物料</b>
       <button type="button" className="yx-ms-icon-btn" title="收起物料库" onClick={() => update({ libraryOpen: false })}><PanelLeftClose size={15} /></button>
     </div>
     {searchBox}
     <div className="yx-ms-library-scroll">{sheetBlock()}{groups()}</div>
+    {batchBar}
     {customButton()}
   </aside>
 }
@@ -303,7 +352,6 @@ export function CanvasEmpty({ api }: { api: StudioApi }) {
 }
 
 // ── 右：物料生成面板 ────────────────────────────────────────────
-const FACT_KEY: Record<NonNullable<FieldSpec['from']>, string> = { theme: 'theme', school: 'school', date: 'activityDate', location: 'location', audience: 'audience', projectName: 'name' }
 /** 「复制提示词」：复制失败也不悄悄吞掉——按钮上如实说。 */
 function CopyPromptButton({ text }: { text: string }) {
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')

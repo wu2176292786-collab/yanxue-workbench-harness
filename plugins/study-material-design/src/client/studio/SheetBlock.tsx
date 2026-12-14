@@ -10,16 +10,16 @@ import { track } from '../telemetry.ts'
 
 const STATE_TONE: Record<string, string> = { unconfirmed: 'warn', incomplete: 'warn', ready: 'go', requested: 'info', changed: 'warn', done: 'ok' }
 
-export function SheetBlock({ store, snap, icons, onOpen }: {
+export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
   store: SheetStore
   snap: SheetSnapshot
   icons: Record<string, string>
   onOpen(item: SheetItem): void
+  checkbox?(item: SheetItem): React.ReactNode
 }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const projectId = snap.projectId
-  if (!projectId) return null
   const items = snap.sheet?.items ?? []
   const pending = snap.sheet?.counts.unconfirmed ?? 0
 
@@ -28,6 +28,7 @@ export function SheetBlock({ store, snap, icons, onOpen }: {
   useEffect(() => { shownAt.current = pending > 0 ? shownAt.current ?? Date.now() : null }, [pending])
   const sinceShown = () => (shownAt.current === null ? 0 : Date.now() - shownAt.current)
 
+  if (!projectId) return null
   const act = async (key: string, run: () => Promise<void>) => {
     if (busy) return
     setBusy(key); setError(null)
@@ -57,7 +58,8 @@ export function SheetBlock({ store, snap, icons, onOpen }: {
     {!snap.sheet && snap.loading && <p className="yx-ms-hint" role="status">正在读取物料清单…</p>}
     {snap.sheet && items.length === 0 && <p className="yx-ms-hint">还没有物料。选一种物料填好后点「加入清单」，或让助手按项目提议。</p>}
     {items.map(item => <div key={item.rowId} className={`yx-ms-sheet-row${snap.activeRowId === item.rowId ? ' is-active' : ''}`} data-state={item.state ?? 'unsupported'}>
-      <button type="button" className="yx-ms-sheet-open" disabled={!item.supported} title={item.supported ? '打开这一行' : item.note}
+      {checkbox?.(item)}
+      <button type="button" className="yx-ms-sheet-open" disabled={!item.supported} title={item.supported ? item.values?.title || '打开这一行' : item.note}
         aria-pressed={snap.activeRowId === item.rowId} onClick={() => { track('ui.sheet_open_row', projectId, { state: item.state ?? 'unsupported' }); onOpen(item) }}>
         <span className="yx-ms-item-icon" aria-hidden="true">{(item.materialId && icons[item.materialId]) || '📦'}</span>
         <span className="yx-ms-sheet-text">

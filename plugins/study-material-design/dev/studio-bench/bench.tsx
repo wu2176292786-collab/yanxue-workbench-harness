@@ -34,12 +34,13 @@ function Bench() {
   const [surface, setSurface] = useState<'preview' | 'infinite'>('preview')
   const [generating, setGenerating] = useState(false)
   const [tick, setTick] = useState(0)
+  const [selected, setSelected] = useState<StudioApi['selected']>(null)
 
   const record = useCallback((entry: Omit<Sent, 'at'>) => {
     setSent(list => [{ ...entry, at: Date.now() }, ...list].slice(0, 10))
     // 真实插件在提交后会进入「生成中」再结束；这里只走一下这个状态，不出图。
     setGenerating(true)
-    setTimeout(() => { setGenerating(false); setTick(n => n + 1) }, 400)
+    setTimeout(() => { setSelected({ id: String(Date.now()), projectId: entry.projectId, prompt: entry.prompt }); setGenerating(false); setTick(n => n + 1) }, 400)
   }, [])
 
   const api = useMemo<StudioApi>(() => ({
@@ -50,16 +51,16 @@ function Bench() {
     panelOpen, openPanel: () => setPanelOpen(true), cancel: () => setGenerating(false),
     model, models: [{ value: 'gpt-image-2.6-sunburst', label: 'sunburst' }, { value: 'gpt-image-2.6-flare', label: 'flare' }, { value: 'minimax-H3', label: 'minimax-H3' }], setModel,
     quality, qualities: [{ value: 'high', label: '高' }, { value: 'medium', label: '中' }], setQuality,
-    selected: null, startNew() {},
+    selected, startNew() { setSelected(null) },
     refine: (instruction, options) => record({ kind: 'refine', prompt: instruction, ratio: undefined, projectId: options?.projectId, reference: false }),
     generate: (prompt, ratio, options) => record({ kind: 'generate', prompt, ratio, projectId: options?.projectId, reference: Boolean(options?.reference) }),
-    canReference: true,
-  }), [tick, generating, surface, panelOpen, model, quality, record])
+    canReference: true, referenceModel: model,
+  }), [tick, generating, surface, panelOpen, model, quality, record, selected])
 
   useEffect(() => { (window as any).__benchSent = sent }, [sent])
 
   return <div className="dsh-ig-workbench">
-    <div className="bench-bar">本地试验台：物料库、表单、物料清单和后端都是真的；<b>生图是假的</b>，点生成只显示本来要发出去的内容，不出图、不扣积分。</div>
+    <div className="bench-bar">本地试验台：物料库、表单、物料清单和后端都是真的；<b>生图是假的</b>，点生成只显示本来要发出去的内容，积分为模拟价格，不出图、不扣积分。</div>
     <div className="dsh-ig-workbench-grid is-sidebar-collapsed">
       <MaterialLibrary api={api} />
       <div className="dsh-ig-canvas-column">

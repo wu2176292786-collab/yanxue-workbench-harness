@@ -1,3 +1,4 @@
+import { BATCH_CSS } from './batch.css.ts'
 /** 图像工作台里物料库与物料面板的样式。选择器都以 yx-ms- 开头，不影响 dsh-image-gen 自己的界面。 */
 export const MATERIAL_STUDIO_CSS = `
 /* 布局：物料库作为工作台网格的第一列 */
@@ -227,4 +228,5 @@ export const MATERIAL_STUDIO_CSS = `
 /* 物料模式下，图片下方那段完整提示词对运营没有用，收起来；下载、收藏等按钮保留 */
 .dsh-ig-workbench-grid[data-yx-mode="material"] .dsh-ig-result-actions>p,
 .dsh-ig-workbench-grid[data-yx-mode="material"] .dsh-ig-result-meta{display:none}
+${BATCH_CSS}
 `

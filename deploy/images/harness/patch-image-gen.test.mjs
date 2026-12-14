@@ -51,6 +51,7 @@ describeBundle('patch-image-gen.mjs', () => {
     assert.equal(count('generate: (nextPrompt, nextRatio, yxOptions) => {'), 1)
     assert.equal(count('selectedBlob: () => selected === null ? null : fetchAttachmentBlob(selected.attachment),'), 1)
     assert.equal(count('canReference: activeProfile !== void 0 && studioModelOptionsForMode(activeProfile, "edit").length > 0,'), 1)
+    assert.equal(count('referenceModel: activeProfile?.editModel ? studioModelForMode(activeProfile, "edit") : model,'), 1)
     // 参考图走插件自己的图生图提交：切到 edit 模式并挂上这一张图。
     assert.equal(count('yxPendingRef.current = { prompt: nextPrompt, edit: true, ratio: nextRatio,'), 1)
     assert.equal(count('referencesRef.current = [yxRefItem];'), 1)

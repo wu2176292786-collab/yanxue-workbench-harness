@@ -251,15 +251,17 @@ export function editRow(row: MaterialRow, body: Record<string, unknown>, actor: 
 }
 
 /** 用户确认 Agent 提议的行。 */
-export function confirmRow(row: MaterialRow, actor: Actor): { specs: Record<string, unknown> } | null {
+export function confirmRow(row: MaterialRow, actor: Actor, expectedRevision?: unknown): { specs: Record<string, unknown> } | null {
   if (actor !== 'user') bad('user_only', '确认物料清单只能由用户在界面上操作', 403);
   const { spec } = requireStudio(row);
+  if (expectedRevision !== undefined) assertFresh(spec, expectedRevision);
   return spec.confirmed ? null : { specs: specsWith(row, { ...spec, rev: spec.rev + 1, confirmed: true }) };
 }
 
 /** 发起生成前的检查：已确认、没归档。内容是否填全由提示词拼装那一步检查。 */
-export function requestInput(row: MaterialRow, actor: Actor) {
+export function requestInput(row: MaterialRow, actor: Actor, expectedRevision?: unknown) {
   const { material, spec } = requireStudio(row);
+  if (expectedRevision !== undefined) assertFresh(spec, expectedRevision);
   if (row.status === 'done' && row.assetId) {
     bad('archived_row', actor === 'agent' ? '这一行已经归档，助手不能重做；需要用户先撤回归档' : '这一行已经归档；要重做请先撤回归档', 409);
   }

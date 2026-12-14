@@ -131,7 +131,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
   app.post('/api/projects/:id/studio/sheet/items/:rowId/confirm', async (req) => {
     const { project, projectStore } = await open(req, true);
     const row = await rowOf(req, projectStore, project.projectId);
-    const patch = confirmRow(row, actorOf(req));
+    const patch = confirmRow(row, actorOf(req), bodyOf(req).expectedRevision);
     if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch);
     return { changed: patch !== null, item: await freshItem(projectStore, project.projectId, row.id) };
   });
@@ -162,7 +162,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const row = await rowOf(req, projectStore, project.projectId);
     const body = bodyOf(req);
     const actor = actorOf(req);
-    const { spec, body: content } = requestInput(row, actor);
+    const { spec, body: content } = requestInput(row, actor, body.expectedRevision);
     const { doc } = await visualOf(project.projectId);
     const scenePlan = body.scenePlan === undefined || body.scenePlan === null ? null : scenePlanOf(body.scenePlan);
     const built = buildStudioPrompt({ ...content, model: body.model, ratios: body.ratios }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });

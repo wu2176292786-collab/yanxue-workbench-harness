@@ -38,6 +38,16 @@ createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local')
     if (url.pathname === '/') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end(PAGE) }
     if (url.pathname === '/bench.js') { res.setHeader('content-type', 'text/javascript; charset=utf-8'); return res.end(bundle) }
+    if (url.pathname === '/__yx/credits/pricing') {
+      const imageModels = ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'minimax-H3'].map(model => ({ model, creditsPerImage: 10 }))
+      return json(res, 200, { pricing: { imageModels } })
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/study/files/api/files/')) {
+      const file = await fetch(backend + url.pathname.slice('/study/files'.length))
+      res.statusCode = file.status
+      res.setHeader('content-type', file.headers.get('content-type') ?? 'application/octet-stream')
+      return res.end(Buffer.from(await file.arrayBuffer()))
+    }
     if (url.pathname === '/study/api/workspace') {
       const list = await (await fetch(`${backend}/api/projects?limit=20`)).json()
       const latest = (list.projects ?? []).find(p => p.status === 'active') ?? list.projects?.[0]

@@ -305,3 +305,18 @@ describe('边界', () => {
     assert.equal(big.json().error, 'field_too_long');
   });
 });
+
+test('批量出稿时旧版本不能确认或标注已发起，未选行不受影响', async t => {
+  const { app, call, add, item } = await fresh();
+  t.after(() => app.close());
+  const [first, other] = (await add([{ materialId: 'banner' }, { materialId: 'flag' }], AGENT)).json().added;
+  const path = '/items/' + first.rowId;
+  const stale = { expectedRevision: first.revision - 1 };
+  assert.equal((await call('POST', path + '/confirm', stale)).statusCode, 409);
+  assert.equal((await item(first.rowId)).confirmed, false);
+  const ok = await call('POST', path + '/confirm', { expectedRevision: first.revision });
+  assert.equal(ok.statusCode, 200);
+  assert.equal((await call('POST', path + '/prompt', { expectedRevision: first.revision })).statusCode, 409);
+  assert.equal((await item(first.rowId)).revision, ok.json().item.revision);
+  assert.equal((await item(other.rowId)).confirmed, false);
+});

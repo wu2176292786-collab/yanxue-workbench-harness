@@ -78,13 +78,13 @@ export const addSheetItems = (projectId: string, items: SheetAddItem[], signal?:
   call<{ added: SheetItem[]; sheet: Sheet }>('POST', projectId, '/items', { items }, signal, f)
 export const patchSheetItem = (projectId: string, rowId: string, body: SheetPatch, signal?: AbortSignal, f: Fetch = fetch) =>
   call<{ changed: boolean; item: SheetItem }>('PATCH', projectId, row(rowId), body, signal, f)
-export const confirmSheetItem = (projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch) =>
-  call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/confirm'), {}, signal, f)
+export const confirmSheetItem = (projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch, expectedRevision?: number) =>
+  call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/confirm'), { expectedRevision }, signal, f)
 export const confirmSheet = (projectId: string, signal?: AbortSignal, f: Fetch = fetch) =>
   call<{ confirmed: number; sheet: Sheet }>('POST', projectId, '/confirm', {}, signal, f)
 export const reopenSheetItem = (projectId: string, rowId: string, expectedRevision: number, signal?: AbortSignal, f: Fetch = fetch) =>
   call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/reopen'), { expectedRevision }, signal, f)
-export const sheetItemPrompt = (projectId: string, rowId: string, body: { model?: string; ratios?: string[]; scenePlan?: ScenePlan }, signal?: AbortSignal, f: Fetch = fetch) =>
+export const sheetItemPrompt = (projectId: string, rowId: string, body: { expectedRevision?: number; model?: string; ratios?: string[]; scenePlan?: ScenePlan }, signal?: AbortSignal, f: Fetch = fetch) =>
   call<SheetPromptReply>('POST', projectId, row(rowId, '/prompt'), body, signal, f)
 export async function removeSheetItem(projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
   const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}`, { method: 'DELETE', credentials: 'same-origin', ...(signal ? { signal } : {}) })

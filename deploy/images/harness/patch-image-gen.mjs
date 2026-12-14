@@ -541,6 +541,15 @@ if (patched.includes(MARK_MATERIAL_SUBMIT)) {
   applied.push('material-submit')
 }
 
+// Reference images always use edit mode. Quote that model, even before switching modes.
+const referenceModel = 'referenceModel: activeProfile?.editModel ? studioModelForMode(activeProfile, "edit") : model,'
+if (!patched.includes(referenceModel)) {
+  const anchor = 'canReference: activeProfile !== void 0 && studioModelOptionsForMode(activeProfile, "edit").length > 0,'
+  uniqueIndex(patched, anchor, 'reference-model')
+  patched = patched.replace(anchor, () => anchor + '\n\t\t\t\t\t' + referenceModel)
+  applied.push('reference-model')
+}
+
 // ---- verify -------------------------------------------------------------------------------
 for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar'], [MARK_DELETE, 'delete'], [MARK_HERO, 'hero'], [MARK_MATERIAL_SUBMIT, 'material-submit']]) {
   if (!patched.includes(mark)) {
