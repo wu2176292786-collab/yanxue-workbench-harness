@@ -632,6 +632,7 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
             deck: target,
             slideIndex: part.displayIndex,
             slidePath: part.slidePath,
+            afterStamp: slideStamp(part.slidePath, imageChange?.slideXml ?? result.updatedXml, imageChange?.relsXml ?? origRels),
             slideXml: origXml,
             relsXml: origRels,
             changeSummary: patch.changeSummary,
@@ -745,6 +746,9 @@ export function registerDeckStudioTools(ctx: Context, config: DeckStudioConfig):
               throw new DeckFileError('read_only_artifact', '只能在当前项目未审核的方案上另做撤销稿。')
             }
           } else if (/^proposal-(?:edit|source)-/i.test(deck.relPath)) throw new DeckFileError('missing_artifact_scope', '请从原项目的展播厅操作。')
+          // Older snapshots have no stamp. New snapshots apply only to the exact edited page.
+          if (snap.afterStamp && snap.afterStamp !== slideStamp(part.slidePath, await readPartText(open.zip, part.slidePath), await readPartText(open.zip, part.relsPath)))
+            throw new DeckFileError('no_snapshot', '本页已被替换，旧快照不适用，文件未改动。')
           open.zip.file(part.slidePath, snap.slideXml)
           if (snap.relsXml) open.zip.file(part.relsPath, snap.relsXml)
           const target = source ? resolveDeckPath(deckRoot, 'proposal-edit-' + randomUUID() + '.pptx') : deck
