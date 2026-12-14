@@ -3,7 +3,7 @@
  * 不改左侧导航和中间对话区，不新增一级页面；和「项目数据」「灵感库」一样是右侧栏的一个标签类型。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { PlanningStudio, type AskAgent } from './Studio.tsx'
+import { PlanningStudio, type AskAgent, type Projection } from './Studio.tsx'
 import { STUDIO_CSS } from './styles.ts'
 
 export const TAB_ID = 'dsh-study-planning/studio'
@@ -50,8 +50,13 @@ export function apply(ctx: Context): void {
     guide: [{ id: 'study-planning', order: 1.5, title: () => '策划工作台', description: () => '需求、课程、计调预算、方案、手册、质检，六步完成研学策划' }],
   }), 'study-planning: tab type')
 
+  // Mark only our own title. DockKit retains ownership of focus, dragging and layout.
+  c.slots.inject('sidebar.right.pane.tab.title', () => c.slots.register(
+    { name: 'sidebar.right.pane.tab.title', key: TAB_ID }, () => <span className="sp-tab-title">策划工作台</span>,
+  ))
+
   c.slots.inject('sidebar.right.pane.tab', () => c.slots.register(
     { name: 'sidebar.right.pane.tab', key: TAB_ID },
-    (props: { sessionId?: string }) => PlanningStudio({ sessionId: props.sessionId, askAgent: askAgent(props.sessionId) }),
+    (props: { sessionId?: string; useProjection?: Projection }) => PlanningStudio({ sessionId: props.sessionId, useProjection: props.useProjection, askAgent: askAgent(props.sessionId) }),
   ))
 }

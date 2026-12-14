@@ -1,102 +1,160 @@
-/**
- * 06 质检交付：服务端确定性检查（G1 结构与数据、G3 安全与交付前提）的结果。
- * G2 教学质量审查系统没有执行，这里如实写「未执行」，不显示成通过。
- */
-import { CircleAlert, CircleCheck, CircleDashed, Download, ExternalLink, Sparkles, TriangleAlert } from 'lucide-react'
-import { planningApi, type GateResult, type QualityIssue } from '../api.ts'
+import { useId, useState, type ReactNode } from 'react'
+import { BookOpen, ChevronDown, CircleAlert, CircleCheck, Download, ExternalLink, FileText, Presentation, Sheet, Sparkles, TriangleAlert } from 'lucide-react'
+import { planningApi, type Artifact, type QualityIssue, type Snapshot, type StageView } from '../api.ts'
 import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
-import { Chip, SectionHead } from '../parts.tsx'
+import { Chip } from '../parts.tsx'
+import { isStageDeck } from '../deck-entry.ts'
+import { DeckStage } from '../DeckStage.tsx'
 import type { StudioCtx } from '../Studio.tsx'
 
-export function DeliveryStage({ ctx }: { ctx: StudioCtx }) {
+// Mirror the server's deterministic checks. G2 is advice, not a third pass/fail gate.
+function systemExpired(snap: Snapshot) {
+  return snap.quality.checkedRevision != null && snap.quality.checkedRevision !== snap.revision
+}
+
+export function deliveryReason(snap: Snapshot, stage: StageView) {
+  if (stage.status === 'not_started' || stage.draftOnly) return stage.note || '请先登记交付成果'
+  if (systemExpired(snap)) return '系统检查版本已过期，请刷新'
+  const count = snap.quality.issues.filter(i => i.severity === 'blocker').length
+  if (count || !snap.quality.hardPass) return count ? `请先处理 ${count} 个阻断项` : '系统检查尚未通过'
+  return ''
+}
+
+export function DeliveryStage({ ctx, reason }: { ctx: StudioCtx; reason: string }) {
   const { snap } = ctx
-  const { quality } = snap
-  const blockers = quality.issues.filter(i => i.severity === 'blocker')
-  const warnings = quality.issues.filter(i => i.severity === 'warning')
+  const { quality, review: report } = snap
+  const { G1, G2, G3 } = quality.gates
+  const delivered = snap.stages.some(s => s.key === 'delivery' && s.status === 'done')
+  const passed = [G1, G3].filter(g => g.status === 'pass').length
+  const stale = G2.status === 'stale' || report?.stale
   const label = (key: string) => snap.stages.find(s => s.key === key)?.label ?? key
   const review = () => ctx.askAgent(`请审查策划工作台里项目 ${snap.projectId}（第 ${snap.revision} 版）的研学方案：先读取策划数据和方案正文，从一致性、预算、时间、安全、教育性、完整性、事实性七个方面逐项看，把审查意见记录到策划工作台。位置用返回的方案模块完整标题，细节用中文冒号隔开，跨模块问题标明涉及的位置。没发现问题的方面如实说没有，不要打分，也不要说成系统检查已通过。`)
-  const current = snap.artifacts.filter(a => !a.stale)
-  const g2 = quality.gates.G2
-  const hasProposal = snap.proposal.some(m => m.section)
-  const proposalDraft = snap.proposal.some(m => !m.section || m.section.stale)
-
-  return <section>
-    <SectionHead title="质检与交付" sub="下面是系统对当前数据做的确定性检查。阻断项全部处理完，才能确认正式交付；草案随时可以保留。" />
-
-    <div className="sp-gates">
-      <Gate name="G1 结构与数据" hint="必填、日期、时间冲突、金额与来源、成果版本" result={quality.gates.G1} />
-      <div className={`sp-gate ${g2.status === 'reviewed' ? 'advisory' : 'skipped'}`}>
-        <CircleDashed size={18} />
-        <div><b>G2 教学质量</b><small>{g2.status === 'not_run' ? '未执行 · 目标与活动对应、适龄性、评价设计需要专业审查'
-          : `${g2.status === 'stale' ? '审查意见已过期' : '已有审查意见'} · ${g2.errors} 条必须改、${g2.warnings} 条建议改、${g2.suggestions} 条可以更好 · 仅供参考，不是系统判定`}</small></div>
-        <button type="button" className="sp-btn small" onClick={review}><Sparkles size={13} />{g2.status === 'not_run' ? '请 Agent 审查' : '请 Agent 重新审查'}</button>
+  const rows = (['G1', 'G2', 'G3'] as const).map(id => ({
+    id, blockers: id === 'G2' ? 0 : quality.gates[id].blockers,
+  })).sort((a, b) => Number(!!b.blockers) - Number(!!a.blockers))
+  return <section className="sp-delivery">
+    <div className="sp-verdict">
+      <div className="sp-line">
+        <h3>质检与交付</h3>
+        <span className={reason ? 'sp-stop' : 'sp-clear'} role="status">
+          {reason ? <CircleAlert size={16} /> : <CircleCheck size={16} />}
+          {reason || (delivered ? '已确认交付' : '可正式交付')}
+        </span>
       </div>
-      <Gate name="G3 安全与交付前提" hint="带队教师、应急联络人、保险" result={quality.gates.G3} />
+      <div className="sp-counts">
+        <span>系统检查通过 <b>{passed} / 2</b></span>
+        <span className={G1.warnings + G3.warnings ? 'sp-warn' : ''}>提醒 <b>{G1.warnings + G3.warnings}</b></span>
+        <span className={G2.errors ? 'sp-warn' : ''}>{stale ? '旧审查' : '教学'}必须改 <b>{G2.status === 'not_run' ? '—' : G2.errors}</b></span>
+        <span className={G1.blockers + G3.blockers ? 'sp-stop' : ''}>阻断项 <b>{G1.blockers + G3.blockers}</b></span>
+      </div>
+      <small>系统检查 · 第 {quality.checkedRevision ?? snap.revision} 版{report && `　教学审查 · 第 ${report.inputRevision} 版`}
+        {systemExpired(snap) && <>　<button type="button" className="sp-link" disabled={ctx.busy} onClick={ctx.refreshSnapshot}>刷新检查结果</button></>}
+        {stale && <strong className="sp-warn">　意见已过期，建议重新审查</strong>}</small>
     </div>
 
-    <div className="sp-card">
-      <h4>{blockers.length ? `需要处理的问题（${blockers.length}）` : '没有阻断问题'}</h4>
-      {blockers.length === 0 && <p className="sp-muted">确定性检查没有发现阻断项。这不代表教学质量已经审查过。</p>}
-      <IssueList issues={blockers} label={label} goto={ctx.goto} />
-      {warnings.length > 0 && <>
-        <h4 className="sp-sub">提醒（{warnings.length}）<small>不阻断交付，但建议核对</small></h4>
-        <IssueList issues={warnings} label={label} goto={ctx.goto} />
-      </>}
+    <div className="sp-checklist">
+      {rows.map(({ id }) => {
+        if (id === 'G2') return <CheckRow key={id + G2.status + !!G2.errors} id={id} title="教学质量" urgent={!stale && G2.errors > 0}
+          icon={stale ? <TriangleAlert /> : <BookOpen />} tone={stale ? 'orange' : report ? 'blue' : 'gray'}
+          status={stale ? '意见已过期' : report ? '已有审查意见' : '未执行'}
+          hint={report ? `${G2.errors} 条必须改、${G2.warnings} 条建议改、${G2.suggestions} 条可以更好` : '目标与活动、适龄性及评价设计尚未审查'}
+          action={<button type="button" className="sp-btn small" onClick={review}><Sparkles size={14} />{report ? '请 Agent 重新审查' : '请 Agent 审查'}</button>}>
+          <p className="sp-muted">教学意见仅供人工核对，不计入系统检查结果，不单独阻断交付。</p>
+          {report && <>
+            <div className="sp-line">
+              <b>{report.by === 'agent' ? '研学 Agent' : '你'} · 依据第 {report.inputRevision} 版 · {timeAgo(report.at)}</b>
+              <button type="button" className="sp-btn small danger" disabled={ctx.busy} onClick={() => { if (window.confirm('删除这份审查意见？')) void ctx.post('review/delete') }}>删除</button>
+            </div>
+            <p>{report.summary}</p>
+            {!report.issues.length && <p className="sp-muted">审查没有列出具体问题。</p>}
+            <ul className="sp-review">{report.issues.map((issue, i) => <li key={i}>
+              <div><Chip tone={issue.level === 'error' ? 'red' : issue.level === 'warning' ? 'orange' : 'blue'}>{issue.level === 'error' ? '必须改' : issue.level === 'warning' ? '建议改' : '可以更好'}</Chip>
+                <b>{issue.dimension}</b><small>{issue.location}</small></div>
+              <p>{issue.problem}</p>
+              {issue.fix && <p className="sp-muted">建议：{issue.fix}</p>}
+            </li>)}</ul>
+            <button type="button" className="sp-link" onClick={() => ctx.goto('proposal')}>查看研学方案</button>
+          </>}
+        </CheckRow>
+        const gate = quality.gates[id]
+        const pass = gate.status === 'pass'
+        const issues = quality.issues.filter(i => i.gate === id)
+        return <CheckRow key={id + gate.status} id={id} title={id === 'G1' ? '结构与数据' : '安全与交付前提'}
+          tone={pass ? 'green' : 'red'} icon={pass ? <CircleCheck /> : <CircleAlert />}
+          status={pass ? '已通过' : `${gate.blockers} 个阻断项`} urgent={!pass}
+          hint={id === 'G1' ? '必填信息、日期、时间冲突、金额来源与成果版本' : '带队教师、应急联络人、保险与特殊照护'}
+          count={gate.warnings ? `${gate.warnings} 条提醒` : undefined}>
+          {!issues.length && <p className="sp-muted">当前数据未发现阻断项或提醒。</p>}
+          {(['blocker','warning'] as const).map(level => <IssueList key={level} issues={issues.filter(i => i.severity === level)} label={label} goto={ctx.goto} />)}
+        </CheckRow>
+      })}
     </div>
-
-    {snap.review && <div className={`sp-card${snap.review.stale ? ' sp-review-stale' : ''}`}>
-      <div className="sp-day-head">
-        <h4>教学质量审查意见 <small>{snap.review.by === 'agent' ? '研学 Agent' : '你'}依据策划第 {snap.review.inputRevision} 版 · {timeAgo(snap.review.at)}</small></h4>
-        <button type="button" className="sp-btn small danger" disabled={ctx.busy} onClick={() => { if (window.confirm('删除这份审查意见？')) void ctx.post('review/delete') }}>删除</button>
-      </div>
-      {snap.review.stale && <div className="sp-callout warn">审查之后策划数据或方案又改过，下面的意见可能已经不适用。</div>}
-      <p className="sp-review-summary">{snap.review.summary}</p>
-      {snap.review.issues.length === 0
-        ? <p className="sp-muted">审查没有列出具体问题。</p>
-        : <ul className="sp-review">{snap.review.issues.map((issue, i) => <li key={i} className={issue.level}>
-            <div><Chip tone={issue.level === 'error' ? 'red' : issue.level === 'warning' ? 'orange' : 'blue'}>{issue.level === 'error' ? '必须改' : issue.level === 'warning' ? '建议改' : '可以更好'}</Chip>
-              <Chip tone="gray">{issue.dimension}</Chip>{issue.location && <small>{issue.location}</small>}</div>
-            <p>{issue.problem}</p>
-            {issue.fix && <p className="sp-muted">建议：{issue.fix}</p>}
-          </li>)}</ul>}
-      <p className="sp-muted sp-foot-note">这是审查者的专业意见，不是系统判定：它不会阻断交付，也不代表检查通过。</p>
-    </div>}
-
-    <div className="sp-card">
-      <div className="sp-day-head">
-        <h4>可导出的文件</h4>
-        {(hasProposal || snap.budgetItems.length > 0) && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'all.zip')} download title="方案和预算表打成一个包，附一份说明"><Download size={13} />方案和预算（ZIP）</a>}
-      </div>
-      <ul className="sp-exports">
-        <li>
-          <span><b>研学方案（Word）</b><small>{!hasProposal ? '方案还没有开始写' : proposalDraft ? '还没写完或有模块需要核对：导出的是草案，封面会写明' : '12 个模块齐全，按当前内容生成'}</small></span>
-          {hasProposal
-            ? <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.docx')} download><Download size={13} />下载</a>
-            : <Chip tone="gray">暂无内容</Chip>}
-        </li>
-        <li>
-          <span><b>成本预算表（Excel）</b><small>由当前数据直接生成{snap.budget.unpricedCount ? `；含 ${snap.budget.unpricedCount} 项未核算` : ''}</small></span>
-          {snap.budgetItems.length
-            ? <span className="sp-row-actions"><a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'budget.xlsx')} download><Download size={13} />Excel</a>
-                <a className="sp-btn small" href={planningApi.budgetCsvUrl(snap.projectId)} download>CSV</a></span>
-            : <Chip tone="gray">预算表为空</Chip>}
-        </li>
-        {current.filter(a => a.url).map(a => <li key={a.artifactId}>
-          <span><b>{a.title}</b><small>{ARTIFACT_LABEL[a.type]} · 第 {a.version} 版 · {a.reviewStatus === 'approved' ? '已审核' : '未审核'}</small></span>
-          <a className="sp-btn small" href={a.url!} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>
-        </li>)}
-      </ul>
-      <p className="sp-muted sp-foot-note">ZIP 只含工作台方案和预算表，不是完整交付包。手册、演示文稿和其他附件请单独下载。外部文件需打开核对，工作台不会自动检验外链是否有效。</p>
-    </div>
+    <Files ctx={ctx} />
   </section>
 }
 
-function Gate({ name, hint, result }: { name: string; hint: string; result: GateResult }) {
-  const pass = result.status === 'pass'
-  return <div className={`sp-gate ${pass ? 'pass' : 'fail'}`}>
-    {pass ? <CircleCheck size={18} /> : <CircleAlert size={18} />}
-    <div><b>{name}</b><small>{pass ? `通过${result.warnings ? ` · ${result.warnings} 条提醒` : ''}` : `未通过 · ${result.blockers} 个阻断项`} · {hint}</small></div>
+function CheckRow({ id, title, tone, status, icon, hint, count, urgent, action, children }: {
+  id: string; title: string; tone: 'green'|'red'|'blue'|'orange'|'gray'; status: string; icon: ReactNode
+  hint: string; count?: string; urgent?: boolean; action?: ReactNode; children: ReactNode
+}) {
+  const [open, toggle] = useState(!!urgent)
+  const key = useId()
+  return <div className="sp-check" data-gate={id}>
+    <div className="sp-check-heading">
+      <button type="button" className="sp-disclosure" aria-expanded={open} aria-controls={key} onClick={() => toggle(!open)}>
+        <span className={`sp-symbol ${tone}`}>{icon}</span>
+        <span className="sp-check-copy">
+          <span className="sp-line"><small>{id}</small><b>{title}</b><Chip tone={tone}>{status}</Chip></span>
+          <span>{hint}</span>
+        </span>
+        {count && <span className="sp-warn">{count}</span>}
+        <ChevronDown size={16} />
+      </button>
+      {action}
+    </div>
+    <div id={key} className="sp-reveal" inert={!open}><div><div className="sp-detail">{children}</div></div></div>
   </div>
+}
+
+function Files({ ctx }: { ctx: StudioCtx }) {
+  const { snap } = ctx
+  const hasProposal = snap.proposal.some(m => m.section)
+  const draft = snap.proposal.some(m => !m.section || m.section.stale)
+  const budget = snap.budgetItems.length > 0
+  const file = (name: 'proposal.docx'|'budget.xlsx'|'all.zip') => planningApi.exportUrl(snap.projectId, name)
+  const current = snap.artifacts.filter(a => !a.stale)
+  return <div className="sp-files">
+    <div className="sp-line"><h4>交付成果</h4>
+      {(hasProposal || budget) && <a className="sp-link" href={file('all.zip')} download><Download size={14} />方案和预算（ZIP）</a>}
+    </div>
+    <ul className="sp-exports">
+      {current.map(a => <ArtifactFile key={a.artifactId} artifact={a} ctx={ctx} />)}
+      <li><FileText /><span><b>研学方案</b><small>Word · 第 {snap.revision} 版 · {!hasProposal ? '暂无正文' : draft ? '草稿，部分模块缺失或待核对' : '按当前正文导出'}</small></span>
+        {hasProposal && <><button className="sp-link" type="button" onClick={() => ctx.goto('proposal')}>查看正文</button><a className="sp-link" href={file('proposal.docx')} download>下载</a></>}</li>
+      <li><Sheet /><span><b>成本预算表</b><small>Excel · 第 {snap.revision} 版 · {!budget ? '预算表为空' : snap.budget.unpricedCount ? `${snap.budget.unpricedCount} 项未核算` : '按当前数据导出'}</small></span>
+        {budget && <><button className="sp-link" type="button" onClick={() => ctx.goto('resources')}>查看预算</button><a className="sp-link" href={file('budget.xlsx')} download>Excel</a><a className="sp-link" href={planningApi.budgetCsvUrl(snap.projectId)} download>CSV</a></>}</li>
+      {([['student_handbook','学生手册'],['teacher_handbook','教师带队手册']] as const).map(([type,label]) =>
+        !current.some(a => a.type === type) && <li key={type}><BookOpen /><span><b>{label}</b><small>暂无已登记的当前版本</small></span>
+          <button className="sp-link" type="button" onClick={() => ctx.goto('handbook')}>查看手册</button></li>)}
+    </ul>
+    <small>ZIP 只含可导出的方案、预算表及说明，不是完整交付包。手册和演示文稿请单独下载；外部文件请打开核对。</small>
+  </div>
+}
+
+function ArtifactFile({ artifact: a, ctx }: { artifact: Artifact; ctx: StudioCtx }) {
+  const [open, toggle] = useState(false)
+  const url = a.url && /^(\/[^/\\]|https?:\/\/)/i.test(a.url) ? a.url : null
+  const deck = isStageDeck(url)
+  const format = url?.split(/[?#]/)[0]?.match(/\.(pdf|pptx?|docx?|xlsx?|csv|zip)$/i)?.[1].toUpperCase()
+  return <li>{deck ? <Presentation /> : <FileText />}
+    <span><b>{a.title}</b><small>{ARTIFACT_LABEL[a.type]}{format && ' ' + format} · 第 {a.version} 版 · {!url ? '已登记，无文件链接' : a.reviewStatus === 'approved' ? '已生成 · 已审核' : '已生成草稿 · 待确认'}</small></span>
+    {url && <>
+      {deck && <button type="button" className="sp-link" aria-expanded={open} onClick={() => toggle(!open)}>{open ? '收起' : '预览'}</button>}
+      <a className="sp-link" href={url} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />{format === 'PDF' ? '预览' : '打开'}</a>
+      <a className="sp-link" href={url} download target="_blank" rel="noopener noreferrer">下载</a>
+    </>}
+    {open && deck && <div className="sp-file-preview"><DeckStage ctx={ctx} artifact={a} close={() => toggle(false)} /></div>}
+  </li>
 }
 
 function IssueList({ issues, label, goto }: { issues: QualityIssue[]; label: (key: string) => string; goto: StudioCtx['goto'] }) {

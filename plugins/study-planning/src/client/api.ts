@@ -139,6 +139,7 @@ export interface QualityReview { inputRevision: number; at: number; by: Actor; s
 
 export interface GateResult { status: 'pass' | 'fail'; blockers: number; warnings: number }
 export interface QualityReport {
+  checkedRevision?: number
   issues: QualityIssue[]
   hardPass: boolean
   gates: { G1: GateResult; G2: { status: 'not_run' | 'reviewed' | 'stale'; note: string; errors: number; warnings: number; suggestions: number }; G3: GateResult }
@@ -214,7 +215,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return json as T
 }
 
-export interface ProjectOption { projectId: string; name: string; status: string }
+export interface ProjectOption { projectId: string; name: string; status: string; extra?: Record<string, unknown> }
 
 export type Audience = 'student' | 'teacher'
 export interface Handbook {
