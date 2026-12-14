@@ -135,7 +135,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const result = await fn(current, body, actorOf(req));
     // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
     // 以及是不是真的需要用户同意（overrideUsed）。
-    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
+    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, aheadUsed: result?.extra?.aheadUsed === true, revision: current.revision };
     if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     carryStudentA5Review(current, result.doc);
@@ -304,7 +304,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
     const result = applyPatch(doc, body, actor, now());
-    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed } } : null;
+    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed, aheadUsed: result.aheadUsed } } : null;
   }));
 
   app.post('/api/projects/:id/planning/stages/:stage/confirm', async (req) => mutate(req, (current, _body, actor) => {
@@ -328,6 +328,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     doc.updatedAt = now();
     doc.updatedBy = actor;
     doc.confirmations[stage] = { revision: doc.revision, at: now(), stale: false, staleReason: null };
+    // 用户重新按阶段把关了：之前「先把后面的做出来」的同意到此为止。
+    doc.ahead = null;
     appendEvent(doc, 'stage_confirmed', actor, `确认了「${STAGE_LABEL[stage]}」`, now());
     return { doc };
   }));
@@ -342,6 +344,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     doc.updatedAt = now();
     doc.updatedBy = actor;
     delete doc.confirmations[stage];
+    doc.ahead = null;
     appendEvent(doc, 'stage_reopened', actor, `撤回了「${STAGE_LABEL[stage]}」的确认`, now());
     return { doc };
   }));

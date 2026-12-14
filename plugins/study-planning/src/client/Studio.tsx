@@ -356,6 +356,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       <button type="button" className="sp-link" aria-label="关闭通知" onClick={() => setNotice(null)}><X size={15} /></button>
     </div>}
     {save === 'offline' && <div className="sp-notice error" role="status"><CloudOff size={15} /><span>连接中断，正在自动重试。恢复前的修改不会保存。</span></div>}
+    {snap.ahead && <div className="sp-notice" role="status">你已同意助手不等逐步确认，先把后面的阶段做出来。每个阶段仍需要你核对后确认；你确认或重开任一阶段后，助手恢复为做完一个阶段就等你确认。</div>}
     {stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
     {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」已过期：{stage.note ?? '上游数据已修改'}。核对后需要重新确认。</span></div>}
 

@@ -2,6 +2,7 @@ import { checkedFile } from './handbook-store.ts';
 /** 手册正文与附件分开：正文分受众、按章更新；通用策划快照只返回摘要。 */
 import { HttpError } from '../errors.ts';
 import { appendEvent, LIMITS, type Actor, type PlanningDoc, type Artifact } from './model.ts';
+import { stageGate } from './service.ts';
 
 export const CHAPTERS = {
   student: ['intro', 'packing', 'schedule', 'tasks', 'safety', 'evaluation'],
@@ -109,6 +110,8 @@ export function editHandbook(current: PlanningDoc, audience: Audience, body: Rec
     changed = true;
   }
   if (!changed) return null;
+  // 手册是方案之后的阶段：方案没经用户确认，Agent 不能先写手册（用户已同意先做后面的除外）。
+  if (stageGate(current, actor, 'handbook', body.proceedUnconfirmed === true)) doc.ahead = { grantedAt: now };
   if (actor === 'agent' && doc.confirmations.handbook && !doc.confirmations.handbook.stale)
     throw new HttpError(403, 'user_only', '手册已经确认，请先由本人撤回确认');
   book.version++;

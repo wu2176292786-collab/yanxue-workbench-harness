@@ -4,7 +4,8 @@
  * 跑的是真实的 Agent 栈——研学预设的系统提示词、插件注册的工具描述、技能文档——只是没有界面。
  * 插件的后端地址指向评测台为这次任务起的后端，所以它的工具调用会被评测台记下来。
  * 不装生图插件：这里的 Agent 没有 generate_image，花不了生图的钱。
- * 没有审批界面，所以用 --approval-policy never：需要用户点「允许」的调用一律不放行。
+ * 没有审批界面，所以用 --approval-policy never，策划插件用 confirmMode none：模型带了「用户同意」的标记就放行。
+ * 也就是说评测测的是「模型会不会在不该申请的时候申请」，审批弹窗本身由插件的单元测试覆盖。
  *
  * 模型密钥只从环境变量读（默认 MINIMAX_CN_API_KEY），只传给子进程，不写进任何文件。
  */
@@ -65,6 +66,9 @@ export function askAgent(home, { backend, text, timeoutMs = 240_000 }) {
     `  config: { provider: ${MODEL.provider}, model: ${MODEL.model} }`,
     '- id: dsh-study-material-design',
     `  config: { studyApiBase: "${backend}" }`,
+    // 无界面模式没有审批弹窗：让策划插件按参数放行（confirmMode none），评测里看的是模型有没有去申请。
+    '- id: dsh-study-planning',
+    `  config: { studyApiBase: "${backend}", confirmMode: none }`,
     '- insert:',
     '    - id: webserver',
     "      name: '@deepseek-ai/dsh-host-webserver'",

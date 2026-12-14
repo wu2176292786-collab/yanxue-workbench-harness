@@ -242,7 +242,7 @@ describe('策划文档 API', () => {
       assert.equal(res1.statusCode, 403);
       const res2 = await call('PATCH', '', { expectedRevision: 3, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'contract' }] } }, AGENT);
       assert.equal(res2.statusCode, 403);
-      const ok = await call('PATCH', '', { expectedRevision: 3, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'pending' }] }, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'quote', note: '供应商微信报价截图' }] } }, AGENT);
+      const ok = await call('PATCH', '', { expectedRevision: 3, proceedUnconfirmed: true, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'pending' }] }, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'quote', note: '供应商微信报价截图' }] } }, AGENT);
       assert.equal(ok.statusCode, 200, ok.body);
     } finally { await app.close(); }
   });

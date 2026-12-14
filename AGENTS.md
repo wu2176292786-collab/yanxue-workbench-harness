@@ -164,3 +164,10 @@
 - 全仓库检查：`node scripts/check.mjs --install`（每个包的 test / typecheck / build + 跨包检查）；CI 是 `.github/workflows/check.yml`，跑同一个脚本。暂时修不了的失败记进 `scripts/check-baseline.json`，不要删测试。
 - Agent 评测：`evals/`。`node evals/run.mjs --self-test` 不调模型，已进全仓库检查；`node evals/run.mjs --live --runs 3` 用无界面 Harness + 真实模型跑，密钥只从环境变量读（默认 `MINIMAX_CN_API_KEY`），会产生文字模型费用，不生图。改工具描述、技能文档、后端规则后都应该跑一遍 `--live` 对比。
 - 使用埋点：`study-mock/server/src/telemetry/`。统一钩子按路由表记录策划和物料清单的操作（谁、什么操作、成了还是被哪条规则拦了），只记元数据不记内容；落在数据目录的 `telemetry.jsonl`，`YX_TELEMETRY=off` 关闭。界面事件经 `POST /api/telemetry/ui`（事件名和字段都是白名单）。汇总：`GET /api/telemetry/summary?days=7`（按租户）或 `node scripts/telemetry-report.mjs <telemetry.jsonl>`。新增要记的操作时改 `ROUTES` 表；新增界面事件时改 `UI_EVENTS` 白名单和两个插件里的 `UiEvent` 类型。
+
+## 策划工作台的阶段闸门（2026-12-14）
+
+- 规则在后端（`study-mock/server/src/planning/service.ts` 的 `stageGate`）：前一个阶段（需求采集→课程规划→资源计调→研学方案→研学手册）没有经用户确认或确认已过期时，Agent 写后一个阶段的内容会被拒绝（409 `stage_not_confirmed`）。用户自己在界面上改不受限制。
+- 例外：用户明确要整套先做出来。Agent 带 `proceedUnconfirmed: true`，插件先试运行，确实要越过阶段时弹审批请用户本人点允许（和 `overrideConfirmed` 同一套机制，`plugins/study-planning/src/host/index.ts`）。同意记在文档的 `ahead` 上，用户下一次确认或重开任何阶段时作废。
+- 内容校验（400）和越权（403）先于闸门报错。企业库引入资源（hub-select）同样受闸门管，但那个工具不能申请越过。
+- 没有纳入闸门的：登记成果、A5 学生手册、PPT 相关接口。

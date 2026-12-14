@@ -6,11 +6,14 @@ import { computeBudget } from '../src/planning/budget.ts';
 
 function fixture(priceSource) {
   const blank = seedDoc({ projectId: 'p', tenantId: 't', headcount: 30 }, 1);
-  return applyPatch(blank, {
+  const doc = applyPatch(blank, {
     resources: { upsert: [{ resourceId: 'r', name: '场馆', category: 'base', provider: '甲' }] },
     budget: { upsert: [{ itemId: 'a', name: '学生票', category: 'base', resourceId: 'r',
       quantity: 30, unit: '人', unitPriceMinor: 1234, priceSource }] },
   }, 'user', 2).doc;
+  // 这组测试看的是成本锁，不是阶段闸门：按「用户已同意助手先做后面的阶段」来建数据。
+  doc.ahead = { grantedAt: 2 };
+  return doc;
 }
 const cost = fields => ({ budget: { upsert: [{ itemId: 'a', ...fields }] } });
 function denied(doc, patch) {

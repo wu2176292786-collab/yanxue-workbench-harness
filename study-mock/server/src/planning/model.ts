@@ -278,7 +278,7 @@ export interface StageConfirmation {
 export interface PlanningEvent {
   seq: number;
   revision: number;
-  type: 'created' | 'suggestion' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
+  type: 'created' | 'ahead' | 'suggestion' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
   actor: Actor;
   at: number;
   summary: string;
@@ -309,6 +309,11 @@ export interface PlanningDoc {
   eventSeq: number;
   /** 最近处理过的幂等键：同一个键重复提交不会再写一遍。 */
   idempotency: string[];
+  /**
+   * 用户同意「不等我逐步确认，先把后面的阶段做出来」。在此期间 Agent 可以写还没轮到的阶段；
+   * 用户下一次确认或重开任何阶段时作废（那是用户重新接手节奏的时刻）。
+   */
+  ahead?: { grantedAt: number } | null;
 }
 
 export const LIMITS = { sectionChars: 20000, reviewIssues: 40, itinerary: 200, resources: 100, budgetItems: 200, artifacts: 60, events: 100, idempotency: 30, tripDays: 60 };

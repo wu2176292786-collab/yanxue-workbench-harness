@@ -176,6 +176,8 @@ export interface Snapshot {
   budget: BudgetSummary
   quality: QualityReport
   stages: StageView[]
+  /** 用户已同意助手不等逐步确认、先做后面的阶段（到下一次确认或重开阶段为止）。旧后端没有这个字段。 */
+  ahead?: boolean
   events: PlanningEvent[]
   changed?: boolean
   impact?: Impact
