@@ -1,6 +1,6 @@
 // Shared with the deck host at build time; no server code or network dependency.
-export { LIVE_SHOWCASE_PAGE_LIMIT, SCHOOL_PAGE_GUIDE } from '../../../study-deck-studio/src/showcase-policy.ts'
-import { pageLimitMessage, SCHOOL_PAGE_GUIDE } from '../../../study-deck-studio/src/showcase-policy.ts'
+export { LIVE_SHOWCASE_PAGE_LIMIT, SCHOOL_PAGE_GUIDE } from 'dsh-study-deck-studio/showcase-policy'
+import { pageLimitMessage, SCHOOL_PAGE_GUIDE } from 'dsh-study-deck-studio/showcase-policy'
 
 export function proposalDeckRequest(project: string, revision: number, edition: 'full' | 'brief') {
   const intent = edition === 'brief'
