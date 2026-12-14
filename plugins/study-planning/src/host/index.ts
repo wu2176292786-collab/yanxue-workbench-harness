@@ -155,7 +155,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         return { kind: 'deny', reason, info: { code: 'STUDY_PLANNING_INVALID', message: reason } }
       }
       if (probe?.browserApprovalRequired) {
-        const reason = '已确认内容由用户在工作台修改。需求变更请调用 study_planning_suggest 列出来源，方案修改请给出替换段落。不要再次请求覆盖。'
+        const reason = '已确认内容由用户在工作台修改。请说明原因并停止写入，等用户核对。'
         return { kind: 'deny', reason, info: { code: 'STUDY_BROWSER_REQUIRED', message: reason } }
       }
       if (probe?.overrideUsed !== true) return decision
@@ -179,7 +179,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   const fields = ['school', 'schoolStage', 'grade', 'students', 'teachers', 'startDate', 'endDate', 'departure', 'destination', 'theme', 'transportPref', 'lodgingPref', 'mealPref']
   tool({
     name: 'study_planning_suggest',
-    description: '用 suggestions 提交 1–12 条带来源和原文的需求或报价候选。',
+    description: '从资料提取或受托列建议时，用 suggestions 提交 1–12 条有原文的候选。强制覆盖请求不适用。',
     parameters: {
       projectId: PROJECT_ID, expectedRevision: REVISION,
       suggestions: { type: 'array', required: true, items: {
@@ -236,14 +236,13 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   tool({
     name: 'study_planning_update',
-    description: '按 expectedRevision 更新需求、行程、资源、预算或方案模块。列表以 upsert 和 remove 提交。',
+    description: '按 expectedRevision 更新待确认需求、行程、资源、预算或方案模块。列表以 upsert 和 remove 提交。',
     parameters: {
       projectId: PROJECT_ID,
       expectedRevision: REVISION,
       requirements: { type: 'object', additionalProperties: false, properties: REQUIREMENT_PROPS, description: '要填或要改的需求字段。把某项设为空字符串可以清空。' },
       requirementSource: str('这些需求信息的出处，例如「用户在对话里说的」「招标文件第 3 页」'),
       fromDocument: { type: 'boolean', description: '这些需求是不是从用户上传的文件里提取的' },
-      overrideConfirmed: { type: 'boolean', description: '仅供旧版审批流程兼容，默认省略。' },
       proposalSections: {
         type: 'array', description: '要写入或重写的方案模块（现行 12 模块课程方案）。一次可以写多个；只重写需要改的模块，不要把没变的模块重发一遍。',
         items: {

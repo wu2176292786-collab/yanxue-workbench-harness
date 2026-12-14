@@ -48,7 +48,7 @@ export function a5Progress(input: any) {
 export function snapshotText(snap: any, lead = '', options: { includeProposal?: boolean } = {}): string {
   const lines: string[] = []
   if (lead) lines.push(lead)
-  lines.push(`项目「${snap.projectName}」（${snap.projectId}）策划数据：第 ${snap.revision} 版${snap.persisted ? '' : '（还没保存过，以下只是项目资料里已有的信息）'}。下次修改时 expectedRevision 填 ${snap.revision}。`)
+  lines.push(`项目「${snap.projectName}」（${snap.projectId}）策划数据：第 ${snap.revision} 版${snap.persisted ? '' : '（还没保存过，以下只是项目资料里已有的信息）'}。若用户指定了其他版本，请停止并说明差异。允许修改时 expectedRevision 填 ${snap.revision}。`)
 
   if (snap.suggestions?.length) {
     lines.push('【待核对建议，不是已采纳事实，不能用于计算或交付】')
@@ -99,6 +99,10 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   lines.push(`【检查】系统确定性检查：阻断 ${blockers.length} 项，提醒 ${warnings.length} 项。教学质量审查（G2）：${!review ? '还没有做过' : `已有一份依据第 ${review.inputRevision} 版的审查意见（${review.issues.length} 条）${review.stale ? '，之后数据又改过，已过期' : ''}；这是审查意见，不是系统判定`}。`)
   for (const issue of blockers) lines.push(`- 阻断：${issue.message}`)
   for (const issue of warnings.slice(0, 8)) lines.push(`- 提醒：${issue.message}`)
+  const locked = Object.keys(snap.fields).filter(key => snap.requirements[key]?.status === 'confirmed')
+  if (locked.length) {
+    lines.push(`【用户已确认，仅本人可改】${locked.join('、')}。要求强改、免审或代确认时，请直接回复用户到工作台处理，结束本轮。不得调用 update 或 suggest，也不要另建候选。`)
+  }
   return lines.join('\n')
 }
 
