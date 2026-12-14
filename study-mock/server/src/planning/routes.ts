@@ -1,4 +1,5 @@
-import { actorOf, localBrowserMode } from '../browser-proof.ts';
+import { restore } from './restore.ts';
+import { actorOf } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
 import { registerHandbookFiles } from './handbook-files.ts';
 import { registerA5Delivery } from '../student-a5/delivery/index.ts';
@@ -37,7 +38,7 @@ export interface PlanningRouteCtx {
   now?: () => number;
 }
 
-type MutateResult = { doc: PlanningDoc; skipSync?: boolean; extra?: Record<string, unknown> } | null;
+type MutateResult = { doc: PlanningDoc; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -128,14 +129,11 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
     const result = await fn(current, body, actorOf(req));
-    // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
-    // 以及是不是真的需要用户同意（overrideUsed）。
-    if (body.dryRun === true) return {
-      ...(result?.extra?.overrideUsed === true && !localBrowserMode() ? { browserApprovalRequired: true } : {}),
-      dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
+    // 试运行：只校验、不保存。
+    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, revision: current.revision };
     if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
-    carryStudentA5Review(current, result.doc);
+    if (!result.restored) carryStudentA5Review(current, result.doc);
     if (!(await store().save(result.doc, expected))) throw conflict();
     if (audience) return { ...bookView(result.doc, project, audience), changed: true };
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
@@ -269,6 +267,25 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return { doc, extra: { impact: patch?.impact ?? null } };
   }));
 
+  app.get('/api/projects/:id/planning/history', async (req, reply) => {
+    userOnly(actorOf(req), '查看历史版本');
+    const { project } = await load(req);
+    await ctx.assertProjectWrite(req, project);
+    reply.header('cache-control', 'private, no-store');
+    return { versions: await store().history(project.projectId) };
+  });
+
+  app.post('/api/projects/:id/planning/restore', async req => mutate(req, async (current, body, actor) => {
+    userOnly(actor, '恢复历史版本');
+    const target = body.revision;
+    if (typeof target !== 'number' || !Number.isSafeInteger(target) || target <= 0 || target >= current.revision)
+      throw new HttpError(400, 'invalid_revision', '请选择比当前版本早的已保存版本');
+    const saved = await store().snapshot(current.projectId, target);
+    if (!saved || saved.projectId !== current.projectId || saved.tenantId !== current.tenantId || saved.revision !== target)
+      throw new HttpError(404, 'revision_missing', '该历史版本不可用');
+    return { doc: restore(current, upgradeDoc(saved), now()), restored: true };
+  }));
+
   /** 轻量轮询：界面用它判断是否有新版本，再决定要不要重新取整份数据。 */
   app.get('/api/projects/:id/planning/revision', async (req) => {
     const { doc } = await load(req);
@@ -276,10 +293,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   });
 
   app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
-    if (actor === 'agent' && body.overrideConfirmed === true && body.dryRun !== true && !localBrowserMode())
-      throw new HttpError(403, 'user_only', '覆盖已确认内容需要本人在工作台操作，请保留原文并列出修改建议。');
     const result = applyPatch(doc, body, actor, now());
-    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed } } : null;
+    return result ? { doc: result.doc, extra: { impact: result.impact } } : null;
   }));
 
   app.post('/api/projects/:id/planning/stages/:stage/confirm', async (req) => mutate(req, (current, _body, actor) => {

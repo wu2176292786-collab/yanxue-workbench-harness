@@ -22,6 +22,7 @@ import { ArtifactsStage } from './stages/Artifacts.tsx'
 import { ProposalStage } from './stages/Proposal.tsx'
 import { DeliveryStage, deliveryReason } from './stages/Delivery.tsx'
 import { track } from './telemetry.ts'
+import { Versions } from './History.tsx'
 
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
 
@@ -388,6 +389,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
         <summary><History size={15} /><b>最近动态</b>
           <span className="sp-truncate">{snap.events[0] ? eventText(snap.events[0]) : '暂无保存记录'}</span><ChevronDown size={15} />
         </summary>
+        <Versions key={snap.revision} ctx={ctx} />
         <ol>{snap.events.map(e => {
           const dest = eventStage(e, snap)
           return <li key={e.seq}><small>第 {e.revision} 版</small><span>{eventText(e)}</span>

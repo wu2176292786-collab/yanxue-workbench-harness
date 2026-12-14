@@ -78,6 +78,8 @@ const removeList = (what: string) => ({ type: 'array', items: { type: 'string' }
 
 export function apply(ctx: Context, config: Config = {}): void {
   const base = config.studyApiBase ?? process.env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896'
+  // confirmMode 以前控制「覆盖已确认内容」的审批弹窗。那条路已经取消（已确认的内容只能由用户在工作台里改），
+  // 这个配置只为了不让旧的 profile 启动失败而保留。
   const confirmMode = config.confirmMode ?? 'ask'
   if (confirmMode !== 'ask' && confirmMode !== 'none') throw new Error(`dsh-study-planning: confirmMode 只能是 ask 或 none，收到 ${String(confirmMode)}`)
   const tenantToken = resolveTenantToken()
@@ -119,9 +121,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     return planningPath(args.projectId, '/handbooks/' + args.audience)
   }
   /** 把工具参数换成后端的修改请求。金额从「元」换算成「分」。 */
-  const updateBody = (args: any, override: boolean): Record<string, unknown> => {
+  const updateBody = (args: any): Record<string, unknown> => {
     const body: Record<string, unknown> = { expectedRevision: args.expectedRevision }
-    if (override) body.overrideConfirmed = true
     if (args.requirements && typeof args.requirements === 'object') {
       const sourceRef = typeof args.requirementSource === 'string' && args.requirementSource.trim() ? args.requirementSource.trim() : undefined
       const out: Record<string, unknown> = {}
@@ -137,38 +138,6 @@ export function apply(ctx: Context, config: Config = {}): void {
       body.proposal = { sections: Object.fromEntries(args.proposalSections.map((item: any) => [String(item?.key), typeof item?.content === 'string' ? item.content : ''])) }
     }
     return body
-  }
-
-  /** 已经弹过审批框的调用编号。工具只有在用户点了允许之后才会执行，所以执行时在这里的就是用户同意过的。 */
-  const consentedCalls = new Set<string>()
-
-  if (confirmMode === 'ask') {
-    ;(ctx as any).on('tools/pre-execute', async (exec: any, next: () => Promise<any>) => {
-      const decision = await next()
-      if (exec.name !== 'study_planning_update' || exec.arguments?.overrideConfirmed !== true || decision?.kind !== 'allow') return decision
-      // 先让后端试运行一遍（只校验、不保存），再决定要不要打扰用户：
-      // - 这次修改本身不合格（比如某条行程缺名称）：直接把原因退给模型去改，不弹审批框——
-      //   否则用户点了允许，执行却失败，模型重试又弹一次，没完没了；
-      // - 其实没有动到用户确认过的内容（模型只是习惯性带了 overrideConfirmed）：不用审批；
-      // - 确实要改用户确认过的内容：这时才请用户确认。
-      let probe: any
-      try {
-        probe = await call('PATCH', planningPath(exec.arguments.projectId), { ...updateBody(exec.arguments, true), dryRun: true }, exec.signal)
-      } catch (error) {
-        if ((error as Error)?.name === 'AbortError') throw error
-        const reason = `这次修改没有提交，也没有请用户审批：${(error as Error).message}`
-        return { kind: 'deny', reason, info: { code: 'STUDY_PLANNING_INVALID', message: reason } }
-      }
-      if (probe?.browserApprovalRequired) {
-        const reason = '已确认内容由用户在工作台修改。需求变更请调用 study_planning_suggest 列出来源，方案修改请给出替换段落。不要再次请求覆盖。'
-        return { kind: 'deny', reason, info: { code: 'STUDY_BROWSER_REQUIRED', message: reason } }
-      }
-      if (probe?.overrideUsed !== true) return decision
-      if (consentedCalls.size > 200) consentedCalls.clear()
-      consentedCalls.add(String(exec.callId))
-      const prompt = { zh: '助手要修改你已经确认过的需求，或覆盖你亲手改过的方案章节。确认允许这次修改？', en: 'The assistant wants to change requirements you confirmed or overwrite proposal sections you edited. Allow this change?' }
-      return { kind: 'ask', reason: prompt.zh, displayReason: prompt }
-    })
   }
 
   tool({
@@ -256,7 +225,6 @@ export function apply(ctx: Context, config: Config = {}): void {
       requirements: { type: 'object', additionalProperties: false, properties: REQUIREMENT_PROPS, description: '要填或要改的需求字段。把某项设为空字符串可以清空。' },
       requirementSource: str('这些需求信息的出处，例如「用户在对话里说的」「招标文件第 3 页」'),
       fromDocument: { type: 'boolean', description: '这些需求是不是从用户上传的文件里提取的' },
-      overrideConfirmed: { type: 'boolean', description: '默认不要带。只有工具返回「已由用户确认…不能直接改」或「用户亲手改过…不能直接覆盖」，并且用户在对话里明确同意之后，才设为 true 重新提交；系统会再请用户本人点确认。填空白字段、改待确认的字段都不需要它。' },
       proposalSections: {
         type: 'array', description: '要写入或重写的方案模块（现行 12 模块课程方案）。一次可以写多个；只重写需要改的模块，不要把没变的模块重发一遍。',
         items: {
@@ -342,9 +310,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
     },
     async execute(args: any, exec: any) {
-      // 「用户同意覆盖」只在这次调用确实经过了审批时才带给后端：模型自己把 overrideConfirmed 设成 true 不算数。
-      const consented = confirmMode === 'none' ? args.overrideConfirmed === true : consentedCalls.delete(String(exec.callId))
-      const body = { ...updateBody(args, consented), idempotencyKey: idempotencyKey('update', args) }
+      const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args) }
       const snap = await call('PATCH', planningPath(args.projectId), body, exec.signal)
       const lead = snap.replayed ? '这次修改之前已经保存过，没有重复写入。' : snap.changed ? `已保存，策划数据现在是第 ${snap.revision} 版。${impactText(snap.impact)}` : '内容和现有数据一样，没有变化。'
       return { ...snap, text: snapshotText(snap, lead) }

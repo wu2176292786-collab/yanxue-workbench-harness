@@ -36,7 +36,7 @@ function located(error: unknown, what: string, position: number): unknown {
   return error;
 }
 
-export interface PatchResult { doc: PlanningDoc; impact: Impact; changedSections: string[]; /** 这次修改里有没有真的用到「用户同意覆盖」：改了已确认的需求，或覆盖了用户改过的方案模块。 */ overrideUsed: boolean }
+export interface PatchResult { doc: PlanningDoc; impact: Impact; changedSections: string[]; }
 
 /** 每个阶段的内容，要等它前面那个阶段由用户确认之后，Agent 才能动。 */
 const PREVIOUS: Partial<Record<StageKey, StageKey>> = { curriculum: 'requirements', resources: 'curriculum', proposal: 'resources', handbook: 'proposal' };
@@ -67,15 +67,13 @@ export function stageGate(doc: PlanningDoc, actor: Actor, target: StageKey): voi
 /**
  * 应用一次修改。返回新文档（revision + 1）；没有任何实际变化时返回 null。
  * 权限约定：
- * - Agent 不能改掉用户已确认的需求值（除非用户在审批弹窗里同意 overrideConfirmed）；
+ * - Agent 不能改掉用户已确认的需求值，也不能覆盖用户亲手改过的方案模块——没有任何参数能绕过，要改由用户在工作台里改；
  * - Agent 不能把档期标成已确认，也不能把价格来源写成确认价/合同价/实际成本——它没有核实手段。
  */
 export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, actor: Actor, now: number): PatchResult | null {
   const doc = structuredClone(current);
   const changed = new Set<DepKey>();
   const sections: string[] = [];
-  const override = body.overrideConfirmed === true;
-  let overrideUsed = false;
   /** 这次修改动到了哪些阶段的内容；内容本身校验完之后再过阶段闸门，这样格式错误和越权（403）先报。 */
   const gated = new Set<StageKey>();
 
@@ -90,10 +88,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const hasValue = 'value' in input;
       const value = hasValue ? normalizeFieldValue(key, input.value) : existing?.value ?? null;
       const valueChanged = hasValue && value !== (existing?.value ?? null);
-      if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null && !override) {
-        throw new HttpError(409, 'confirmed_field', `「${spec.label}」已由用户确认为「${existing.value}」，不能直接改。请先向用户说明要改成什么、为什么，用户同意后再重新提交（带上用户同意的标记）。`);
+      if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null) {
+        throw new HttpError(409, 'confirmed_field', `「${spec.label}」已由用户确认为「${existing.value}」，助手不能改，也没有任何参数能绕过。用户明确要求改时，用 study_planning_suggest 把新值作为建议提交，由用户在策划工作台里采纳；用户只是在问、没说要改，就只回答问题，不要提交任何修改。不要重试这次修改。`);
       }
-      if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null) overrideUsed = true;
       let status = existing?.status ?? 'pending';
       if (input.status !== undefined) {
         if (input.status !== 'confirmed' && input.status !== 'pending') return bad('确认状态只能是 confirmed 或 pending');
@@ -253,10 +250,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const existing = doc.proposal[key];
       if ((existing?.content ?? '') === content) continue;
       // 人工修改过的章节要保留：Agent 想覆盖，得用户同意。
-      if (actor === 'agent' && existing?.source === 'user' && !override) {
-        throw new HttpError(409, 'user_edited_section', `「${module.title}」是用户亲手改过的，不能直接覆盖。请先告诉用户你想怎么改，用户同意后再重新提交（带上用户同意的标记）。`);
+      if (actor === 'agent' && existing?.source === 'user') {
+        throw new HttpError(409, 'user_edited_section', `「${module.title}」是用户亲手改过的，助手不能覆盖，也没有任何参数能绕过。把你建议的写法发在回复里，由用户自己在策划工作台里改。不要重试这次修改。`);
       }
-      if (actor === 'agent' && existing?.source === 'user') overrideUsed = true;
       if (content === '') delete doc.proposal[key];
       else {
         doc.proposal[key] = { content, source: actor, updatedAt: now, revision: current.revision + 1, stale: false, staleReason: null };
@@ -282,7 +278,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const staleList = [...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleSections.map((m) => `方案${m.title}`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)];
   const tail = staleList.length ? `；因此过期：${staleList.join('、')}` : '';
   appendEvent(doc, type, actor, `修改了${sections.join('、')}${tail}`, now);
-  return { doc, impact, changedSections: sections, overrideUsed };
+  return { doc, impact, changedSections: sections };
 }
 
 export function registerArtifact(current: PlanningDoc, body: Record<string, unknown>, actor: Actor, now: number): { doc: PlanningDoc; artifact: Artifact } {

@@ -17,7 +17,7 @@ function fixture(priceSource) {
 }
 const cost = fields => ({ budget: { upsert: [{ itemId: 'a', ...fields }] } });
 function denied(doc, patch) {
-  assert.throws(() => applyPatch(doc, { overrideConfirmed: true, ...patch }, 'agent', 3),
+  assert.throws(() => applyPatch(doc, patch, 'agent', 3),
     { status: 403, code: 'user_only' });
 }
 

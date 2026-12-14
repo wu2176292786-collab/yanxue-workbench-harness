@@ -132,3 +132,16 @@ describe('migrations: 003_wechat — phone nullable, wechat_openid unique when p
   // multiple NULL openids are fine (partial unique index)
   await pool.query(`INSERT INTO users (id, phone, wechat_openid) VALUES ('u_wx4', NULL, NULL)`);
 });
+
+describe('planning history records successful CAS only and cascades deletes', async () => {
+  const { PostgresPlanningStore } = await import('../src/planning/store.ts');
+  const store = new PostgresPlanningStore(pool);
+  const doc = { projectId: 'p_x', revision: 1, tenantId: 'tenant', updatedAt: 1000, updatedBy: 'agent' };
+  assert.ok(await store.save(doc, 0));
+  assert.equal(await store.save(doc, 0), false);
+  assert.ok(await store.save({ ...doc, revision: 2 }, 1));
+  assert.deepEqual(await store.snapshot(doc.projectId, 1), doc);
+  assert.deepEqual((await store.history(doc.projectId)).map(v => v.revision), [2,1]);
+  await store.delete(doc.projectId);
+  assert.deepEqual(await store.history(doc.projectId), []);
+});
