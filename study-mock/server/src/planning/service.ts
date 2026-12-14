@@ -63,7 +63,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const value = hasValue ? normalizeFieldValue(key, input.value) : existing?.value ?? null;
       const valueChanged = hasValue && value !== (existing?.value ?? null);
       if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null && !override) {
-        throw new HttpError(409, 'confirmed_field', `「${spec.label}」已由用户确认为「${existing.value}」，不能直接改。请先向用户说明要改成什么、为什么，用户同意后再重新提交（带上用户同意的标记）。`);
+        throw new HttpError(409, 'confirmed_field', `「${spec.label}」已由用户确认为「${existing.value}」，不能直接改。若有新来源，请用 study_planning_suggest 提交需求建议，由用户核对。无法提交建议的字段由用户在工作台修改。`);
       }
       if (actor === 'agent' && valueChanged && existing?.status === 'confirmed' && existing.value !== null) overrideUsed = true;
       let status = existing?.status ?? 'pending';
@@ -222,7 +222,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       if ((existing?.content ?? '') === content) continue;
       // 人工修改过的章节要保留：Agent 想覆盖，得用户同意。
       if (actor === 'agent' && existing?.source === 'user' && !override) {
-        throw new HttpError(409, 'user_edited_section', `「${module.title}」是用户亲手改过的，不能直接覆盖。请先告诉用户你想怎么改，用户同意后再重新提交（带上用户同意的标记）。`);
+        throw new HttpError(409, 'user_edited_section', `「${module.title}」是用户亲手改过的，不能直接覆盖。请提供替换段落供用户在工作台核对，不要再次提交覆盖请求。`);
       }
       if (actor === 'agent' && existing?.source === 'user') overrideUsed = true;
       if (content === '') delete doc.proposal[key];
