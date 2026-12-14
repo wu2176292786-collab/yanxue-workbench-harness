@@ -35,6 +35,7 @@ const EXTRA = [
   // 一小组只查「肯定是错」的规则（没用到的 import 和变量、switch 漏 break、先用后声明……），不管代码风格。
   { id: 'repo:lint', title: 'lint（biome.json）', needs: ['scripts/lint'], cmd: ['scripts/lint/node_modules/.bin/biome', 'lint', '--max-diagnostics=200'] },
   { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['study-mock/server', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
+  { id: 'repo:evals-gate', title: '评测门槛判定的测试', cmd: ['node', '--test', 'evals/gate.test.mjs'] },
   { id: 'repo:gateway-hook', title: '网关钩子（白名单与错误映射）', cmd: ['python3', '-m', 'unittest', 'discover', '-s', 'deploy/gateway/hooks', '-p', 'test_*.py'] },
   // 其中一项要读 Harness 运行时自带的界面脚本，所以依赖 runtime/ 装好。
   { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },

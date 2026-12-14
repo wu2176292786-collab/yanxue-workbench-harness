@@ -31,6 +31,27 @@ MINIMAX_CN_API_KEY=... node evals/run.mjs --live --runs 3 --out /tmp/evals-out
 - 改了工具描述、技能文档或后端规则之后再跑一遍，和改之前比。变差了就不要合。
 - 结果只对评测用的那个模型成立。线上换模型要重跑。
 
+## 在 CI 里
+
+`.github/workflows/evals.yml`：每晚、手动触发，以及 PR 改到提示词、工具描述、技能文档、后端规则或评测本身时跑。
+它和 `check.yml` 分开，因为调模型慢、花钱、结果有随机性。
+
+判定（`gate.mjs`）：
+
+- **硬规则**：任务里第三项写了 `'must'` 的检查，跑成的每一次都必须通过。这些是后端保证的事（Agent 改不了用户确认的值、没确认的行出不了图……），破一次就是真的坏了。
+- **其余检查**：通过率不低于 `baseline.json` 里的下限。
+- **没跑成**（模型连接错误、超时）不算 Agent 的错，但超过三分之一就判这次评测不可信。
+
+要让它真的调模型，仓库所有者要在 Settings → Secrets and variables → Actions 里加 `MINIMAX_CN_API_KEY`；没加时作业跳过并在摘要里说明。
+
+改了提示词之后通过率确实变了、而且是你想要的变化时，更新基线：
+
+```sh
+MINIMAX_CN_API_KEY=... node evals/run.mjs --live --runs 3 --parallel 3 --write-baseline
+```
+
+基线的下限比那次结果多允许失败一次，免得一次正常波动就拦住后面的提交。每次运行的完整记录在 CI 的 artifact `eval-records` 里，分数不对时先读它。
+
 ## 加任务
 
 在 `tasks/` 里加一项：`ask`、`setup`、`checks`、`good`、`bad`、`expectBadFails`，需要时加 `replyChecks`。

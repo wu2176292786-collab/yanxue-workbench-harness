@@ -9,11 +9,16 @@
  *   node evals/run.mjs --live [--runs 3] [--only 任务id,...] [--out 目录]
  *                                    用真实模型跑：每个任务跑 N 次，报告每条检查的通过次数。
  *                                    要模型密钥（环境变量，见 evals/live.mjs），会产生文字模型的费用；不生图。
+ *                                    --parallel N      同时跑几个任务（默认 1；CI 里用 3）
+ *                                    --gate            按 evals/baseline.json 判定有没有退步，有就以非零退出（CI 用）
+ *                                    --write-baseline  用这次的结果重写 evals/baseline.json
+ *                                    --summary 文件    把结果表写成 Markdown（CI 的作业摘要）
  *   node evals/run.mjs --rejudge 目录   不重跑模型，用现在的检查项重新判定一批已保存的运行记录（改了检查项之后用）。
  */
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROJECT, openRun } from './harness.mjs'
+import { baselineFrom, gate, markdown } from './gate.mjs'
 import { tasks as sheetTasks } from './tasks/sheet.mjs'
 import { tasks as planningTasks } from './tasks/planning.mjs'
 
@@ -47,6 +52,10 @@ function total(summary) {
   const skipped = summary.reduce((n, item) => n + item.skipped, 0)
   console.log(`\n合计：${passed}/${possible} 条检查通过${skipped ? `；另有 ${skipped} 次没跑成（模型连接错误或超时），不计入` : ''}`)
 }
+
+/** 任务里标了 'must' 的检查：硬规则，跑成的每一次都必须通过。 */
+const mustOf = task => task.checks({ calls: [], sheet: { items: [] }, planning: EMPTY_PLANNING }).filter(([, , kind]) => kind === 'must').map(([name]) => name)
+const EMPTY_PLANNING = { requirements: {}, itinerary: [], resources: [], budgetItems: [], proposal: [], stages: [], suggestions: [] }
 
 /** 这次运行算不算数：正常跑完的算；任务声明了「超时也判定」的（要写很多内容的任务），超时那次按已经写进去的内容判定。 */
 const counts = (task, record) => record.completed === true || (task.judgeOnTimeout === true && record.error === '超时')
@@ -86,8 +95,7 @@ if (process.argv.includes('--live')) {
   const home = prepareHome()
   const chosen = tasks.filter(task => !only || only.includes(task.id))
   console.log(`模型 ${MODEL.provider}/${MODEL.model}；${chosen.length} 个任务，每个跑 ${runs} 次；原始记录在 ${out}\n`)
-  const summary = []
-  for (const task of chosen) {
+  const runTask = async task => {
     const tally = new Map()
     const notes = []
     let counted = 0
@@ -116,12 +124,34 @@ if (process.argv.includes('--live')) {
       const failed = results.filter(([, pass]) => !pass).map(([name]) => name)
       notes.push(`  第 ${n} 次：${record.seconds}s，${record.calls.length} 次后端调用${failed.length ? `；没过：${failed.join('、')}` : '；全过'}${record.completed ? '' : '（到时间还没做完，按已写入的内容判定）'}`)
     }
-    console.log(task.id)
-    report(task.id, tally, counted, notes)
-    summary.push({ task: task.id, runs: counted, skipped, checks: Object.fromEntries(tally) })
+    return { task: task.id, runs: counted, skipped, checks: Object.fromEntries(tally), must: mustOf(task), tally, notes }
   }
+  // 任务之间互不相干（各自的后端、各自的端口），可以同时跑几个；结果按任务原来的顺序报告。
+  const parallel = Math.max(1, Number(argOf('parallel') ?? 1))
+  const results = new Array(chosen.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(parallel, chosen.length) }, async () => {
+    while (next < chosen.length) {
+      const index = next++
+      results[index] = await runTask(chosen[index])
+    }
+  }))
+  const summary = results.map(({ tally, notes, ...item }) => { report(item.task, tally, item.runs, notes); return item })
   total(summary)
-  writeFileSync(join(out, 'summary.json'), JSON.stringify({ at: new Date().toISOString(), model: MODEL, runs, summary }, null, 2))
+  const meta = { model: `${MODEL.provider}/${MODEL.model}`, runs }
+  writeFileSync(join(out, 'summary.json'), JSON.stringify({ at: new Date().toISOString(), ...meta, summary }, null, 2))
+  const baselineFile = new URL('./baseline.json', import.meta.url)
+  if (process.argv.includes('--write-baseline')) {
+    writeFileSync(baselineFile, JSON.stringify(baselineFrom(summary, { ...meta, at: new Date().toISOString().slice(0, 10) }), null, 2) + '\n')
+    console.log(`\n已用这次的结果重写 evals/baseline.json`)
+  }
+  const verdict = gate(summary, existsSync(baselineFile) ? JSON.parse(readFileSync(baselineFile, 'utf8')) : {})
+  if (argOf('summary')) appendFileSync(argOf('summary'), markdown(summary, verdict, meta))
+  if (process.argv.includes('--gate')) {
+    console.log(verdict.ok ? '\n门槛判定：没有退步。' : `\n门槛判定：有退步——\n${verdict.problems.map(p => `  ✖ ${p}`).join('\n')}`)
+    for (const note of verdict.notes) console.log(`  · ${note}`)
+    process.exit(verdict.ok ? 0 : 1)
+  }
   process.exit(0)
 }
 
