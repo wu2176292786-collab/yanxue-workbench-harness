@@ -200,7 +200,7 @@ Authorization: Bearer <jwt>
 > 源码：`study-mock/server/src/app.ts`、`templates/routes.ts`、`assets/routes.ts`；契约：`study-mock/server/API.md`。
 > 现状鉴权：`AUTH_REQUIRED=true` 时仅 `/api/projects/*`、`/api/plans/*` 强制 Bearer 会话；模板/素材自行按 `userId` 隔离；其余公开。
 >
-> 本清单以 `app.ts` **实际注册**为准（38 个）。`API.md` 还列出 `/api/generate`、`/api/edits`、`/api/compose`、`/api/upscale`、`/api/library`、`/api/tasks*`、`/api/suites*`、`/api/prompt-preview`、`/api/router/preview` 等路由，但当前 `app.ts` 未注册（生图由 `dsh-image-gen` 走网关，不经 study-mock），不在本契约范围；若 M5 重新挂载，必须同样加租户校验。
+> 本清单以 `app.ts` 注册的基础接口为准，保留原编号并追加公共能力表。`API.md` 还列出 `/api/generate`、`/api/edits`、`/api/compose`、`/api/upscale`、`/api/library`、`/api/tasks*`、`/api/suites*`、`/api/prompt-preview`、`/api/router/preview` 等路由，但当前 `app.ts` 未注册（生图由 `dsh-image-gen` 走网关，不经 study-mock），不在本契约范围；若 M5 重新挂载，必须同样加租户校验。
 
 ### 6.1 公共与健康
 
@@ -208,6 +208,7 @@ Authorization: Bearer <jwt>
 |---|---|---|---|---|
 | 1 | `GET /api/health` | 公开 | 保持公开；增加 `tenantAuth: { mode, keyId }`（不泄露密钥） | — |
 | 2 | `GET /api/materials` | 公开 | 保持公开（物料目录是全局闭集） | — |
+| 2a | `GET /api/image-capabilities` | 公开 | 仅限全局静态模型与画幅信息，不得包含租户、凭据或项目数据 | — |
 
 ### 6.2 认证（Spawner 体系之外）
 
@@ -269,7 +270,7 @@ Authorization: Bearer <jwt>
 
 ### 6.6 汇总
 
-- 受租户 JWT 保护的端点：除 `GET /api/health`、`GET /api/materials`、`GET /api/files/public/*`、认证端点外，**全部**。
+- 受租户 JWT 保护的端点：除 `GET /api/health`、`GET /api/materials`、`GET /api/image-capabilities`、`GET /api/files/public/*`、认证端点外，**全部**。
 - 跨租户一律 404（除 `adopt` 的 409）。
 - 所有列表端点必须先按 `tenant_id` 过滤，再做分页/搜索；禁止先查全表再过滤。
 

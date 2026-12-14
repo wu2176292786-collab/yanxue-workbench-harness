@@ -36,7 +36,7 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
   }
   const confirmOne = (item: SheetItem) => act(item.rowId, async () => {
     track('ui.sheet_confirm_click', projectId, { msSinceShown: sinceShown(), all: false, rows: 1 })
-    store.put((await confirmSheetItem(projectId, item.rowId)).item)
+    store.put(projectId, (await confirmSheetItem(projectId, item.rowId, undefined, fetch, item.revision)).item, item.revision)
   })
   const confirmAll = () => act('all', async () => {
     track('ui.sheet_confirm_click', projectId, { msSinceShown: sinceShown(), all: true, rows: pending })

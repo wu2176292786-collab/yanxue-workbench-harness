@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, Download, Sparkles, X } from 'lucide-react'
+import { validRasterBlob } from './raster-export.ts'
 import { problems, runBatch, unitPrice, type BatchEntry } from './batch.ts'
 import { sizeLabel, type SizeUnit } from './materials.ts'
 import { MATERIAL_PROMPTS, nearestRatio } from './prompts.ts'
@@ -22,6 +23,7 @@ interface Setup {
 interface Result { status: string; blob?: Blob }
 
 async function download(image: Blob, entry: BatchEntry, index: number) {
+  if (!validRasterBlob(image)) throw Error('原图过大或格式不支持，请从画布下载原图')
   const source = await createImageBitmap(image)
   try {
     const canvas = document.createElement('canvas')

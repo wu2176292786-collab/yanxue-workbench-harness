@@ -19,8 +19,12 @@ export function rasterPlacement(source: RasterSize, target: RasterSize): { x: nu
   return { x: (target.width - width) / 2, y: (target.height - height) / 2, width, height }
 }
 
+export function validRasterBlob(source: Blob): boolean {
+  return source.size > 0 && source.size <= MAX_SOURCE_BYTES && /^image\/(png|jpeg|webp)$/.test(source.type)
+}
+
 export async function exactPng(source: Blob, target: RasterSize): Promise<Blob> {
-  if (!valid(target) || !source.size || source.size > MAX_SOURCE_BYTES || !/^image\/(png|jpeg|webp)$/.test(source.type)) {
+  if (!valid(target) || !validRasterBlob(source)) {
     throw new Error('当前图片不能转换为目标像素稿')
   }
   const decoded = await createImageBitmap(source)

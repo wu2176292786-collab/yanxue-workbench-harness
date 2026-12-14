@@ -55,7 +55,7 @@ export interface StudioApi {
   qualities: Option[]
   setQuality(value: string): void
   /** 画布上当前显示的那张图。 */
-  selected: { id: string; prompt: string; projectId?: string | null; width?: number; height?: number } | null
+  selected: { id: string; prompt: string; projectId?: string | null; historyFailed?: boolean; width?: number; height?: number } | null
   startNew(): void
   /** 以画布上当前这张图为底图，按一句话修改。 */
   refine(instruction: string, options?: { count: 1; projectId: string | null }): void
@@ -545,7 +545,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const currentPlan = planState?.key === inputKey ? planState.plan : null
   // 表单对应清单上的哪一行：只有这一行确实是当前这种物料时才算数。
   const opened = sheetSnap.sheet?.items.find(item => item.rowId === sheetSnap.activeRowId)
-  const activeRow = opened && opened.supported && opened.materialId === id ? opened : null
+  const activeRow = sheetSnap.projectId === projectId && opened && opened.supported && opened.materialId === id ? opened : null
   const sheetForm = (): SheetForm => ({ materialId: id, picked, size: size!, values, style: s.style, extra })
   const promptInput = { materialId: id, size: size!, values, style: s.style, extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }
   const prompt = ready ? buildPrompt({ ...promptInput, visualSpec: projectSpec, scenePlan: currentPlan }) : ''
@@ -557,6 +557,10 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
 
   const run = async () => {
     if (signal.aborted || busy || pending.current || lock.current || visualLoading || heroBusy || specBusy) return
+    if (activeRow && activeRow.revision !== sheetSnap.openedRevision) {
+      setPlanNote('这行物料已经更新，请重新打开清单行核对后再生成。')
+      return
+    }
     // 没填完：不弹说明文字，直接把没填的框标红并把光标放进去。
     if (!ready) {
       setInvalid(size ? missingKeys : [...missingKeys, '__size'])
@@ -570,6 +574,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
     const abort = () => controller.abort()
     signal.addEventListener('abort', abort, { once: true })
     const current = () => !controller.signal.aborted && pending.current === controller && workspace.getSnapshot().state.materialId === id
+      && sheets.getSnapshot().activeRowId === sheetSnap.activeRowId
     setPreparing(true)
     try {
       // 这一步只是「构思」：模型失败、超时、输出不合格都退回固定模板，并把原因记下来给用户看。
@@ -608,12 +613,15 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       try {
         if (activeRow && projectId) {
           // 用户自己点生成，就是确认要做这一种。
-          let item = activeRow.confirmed ? activeRow : (await confirmSheetItem(projectId, activeRow.rowId, controller.signal)).item
-          item = (await patchSheetItem(projectId, item.rowId, sheetPatchFromForm(item, sheetForm()), controller.signal)).item
+          let { item } = await patchSheetItem(projectId, activeRow.rowId, sheetPatchFromForm(activeRow, sheetForm()), controller.signal)
+          if (!current()) return
+          if (!item.confirmed) item = (await confirmSheetItem(projectId, item.rowId, controller.signal, fetch, item.revision)).item
+          if (!current()) return
           const reply = await sheetItemPrompt(projectId, item.rowId, {
+            expectedRevision: item.revision,
             ...(api.model ? { model: api.model } : {}), ...(usableRatios.length ? { ratios: usableRatios } : {}), ...(scenePlan ? { scenePlan } : {}),
           }, controller.signal)
-          sheets.put(reply.item)
+          sheets.put(projectId, reply.item, activeRow.revision)
           built = reply
         } else {
           built = await requestStudioPrompt(studioPromptBody({
@@ -660,10 +668,14 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   }
   const reopenRow = async () => {
     if (signal.aborted || !projectId || !activeRow || sheetBusy || busy) return
+    if (activeRow.revision !== sheetSnap.openedRevision) {
+      setPlanNote('这行物料已经更新，请重新打开清单行核对后再撤回。')
+      return
+    }
     setSheetBusy(true)
     try {
       const { item } = await reopenSheetItem(projectId, activeRow.rowId, activeRow.revision ?? 0, signal)
-      if (!signal.aborted) sheets.put(item)
+      if (!signal.aborted) sheets.put(projectId, item, activeRow.revision)
     } catch (error) {
       if (!signal.aborted) { setPlanNote(`没有撤回：${(error as Error).message}`); void sheets.reload() }
     } finally { setSheetBusy(false) }

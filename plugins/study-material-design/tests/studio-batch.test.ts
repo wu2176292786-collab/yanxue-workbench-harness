@@ -103,3 +103,22 @@ test('其他项目的画布结果不算成功，出错不重试', async t => {
   await assert.rejects(runBatch(opts), /任务失败/)
   assert.deepEqual(sent, ['banner'])
 })
+
+for (const failure of ['保存失败', '宿主报错']) {
+  test(failure + '时保留可下载的当前稿，并且不再收费生成下一项', async t => {
+    const { opts, host, sent } = fixture(t)
+    const original = host.generate
+    const output = new Blob(['image'])
+    host.selectedBlob = async () => output
+    host.generate = (...args) => {
+      original(...args)
+      if (failure === '保存失败') host.selected!.historyFailed = true
+      else host.error = '宿主报错'
+    }
+    let retained
+    opts.progress = (_, _status, blob) => { if (blob) retained = blob }
+    await assert.rejects(runBatch(opts), new RegExp(failure))
+    assert.deepEqual(sent, ['banner'])
+    assert.equal(retained, output)
+  })
+}

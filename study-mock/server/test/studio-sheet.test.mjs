@@ -253,6 +253,15 @@ describe('归档与撤回', () => {
 });
 
 describe('和项目物料清单是同一批行', () => {
+  test('普通新增保留业务规格，但不能写入任务单保留字段', async () => {
+    const { app, id, sheet } = await fresh();
+    const specs = { titleOverride: '合影手举牌', studio: { v: 1, rev: 99, confirmed: false, size: { index: 0 }, values: {}, sources: {} } };
+    const added = await app.inject({ method: 'POST', url: `/api/projects/${id}/materials`, headers: USER, payload: { materials: [{ materialId: 'sign', quantity: 1, specs }] } });
+    assert.equal(added.statusCode, 201, added.body);
+    assert.deepEqual(added.json().materials[0].specs, { titleOverride: '合影手举牌' });
+    assert.equal((await sheet()).items[0].revision, 0);
+  });
+
   test('项目页加的行出现在任务单里；工作台没有的物料如实标出来', async () => {
     const { app, id, sheet, call } = await fresh();
     const added = await app.inject({ method: 'POST', url: `/api/projects/${id}/materials`, headers: USER, payload: { materials: [{ materialId: 'sign', quantity: 4 }, { materialId: 'bus-sticker', quantity: 2 }] } });

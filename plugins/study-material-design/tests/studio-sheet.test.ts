@@ -68,7 +68,7 @@ test('界面里的清单缓存：换项目清空、打开的行被删后不再�
   await store.load('p_1')
   store.open('pm_1')
   assert.equal(store.active()?.name, '研学条幅')
-  store.put({ ...ITEM, confirmed: true, state: 'ready', stateLabel: '可以生成' })
+  store.put('p_1', { ...ITEM, confirmed: true, state: 'ready', stateLabel: '可以生成' })
   assert.equal(store.active()?.state, 'ready')
   current = { ...SHEET, items: [SHEET.items[1]!] }
   await store.reload()
@@ -136,4 +136,22 @@ test('Agent 入口的每个请求都带 x-yx-actor: agent 和租户凭据', asyn
   } finally {
     await new Promise(resolve => server.close(resolve))
   }
+})
+
+test('旧项目的延迟确认不能写入新项目，刷新也不能替换打开时的表单版本', async () => {
+  let current = SHEET
+  const store = createSheetStore(fake(() => ({ json: current })).impl)
+  await store.load('p_1')
+  store.open(ITEM.rowId)
+  current = { ...SHEET, items: [{ ...ITEM, revision: 4 }] }
+  await store.reload()
+  assert.equal(store.getSnapshot().openedRevision, 3)
+  assert.equal(store.active()?.revision, 4)
+  store.open(ITEM.rowId)
+  assert.equal(store.getSnapshot().openedRevision, 4)
+  current = { ...SHEET, projectId: 'p_2', items: [] }
+  await store.load('p_2')
+  store.put('p_1', { ...ITEM, revision: 5, confirmed: true })
+  assert.deepEqual(store.getSnapshot().sheet?.items, [])
+  assert.equal(store.getSnapshot().openedRevision, null)
 })

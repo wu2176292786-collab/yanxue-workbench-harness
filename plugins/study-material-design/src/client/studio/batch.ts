@@ -74,7 +74,7 @@ export interface BatchHost {
   configured: boolean
   canReference?: boolean
   error: string | null
-  selected: { id: string; prompt: string; projectId?: string | null } | null
+  selected: { id: string; prompt: string; projectId?: string | null; historyFailed?: boolean } | null
   selectedBlob?(): Promise<Blob | null>
   generate(prompt: string, ratio: string, options: { reference: File; count: 1; projectId: string }): void
 }
@@ -183,6 +183,11 @@ export async function runBatch(opts: BatchRun) {
       style: e.style, extras: { [id]: e.extra },
     }, Date.now(), built.visualSpecRevision)
     const image = await result.selectedBlob?.().catch(() => null)
+    if (result.selected?.historyFailed || result.error) {
+      progress(e.key, '已生成，需核对', image ?? undefined)
+      const reason = result.selected?.historyFailed ? '历史保存失败' : result.error
+      throw Error(reason + '，已停止后续任务。' + (image ? '请先下载当前图片。' : '请在画布核对当前图片。'))
+    }
     progress(e.key, image ? '已生成' : '已生成，见历史', image ?? undefined)
   }
 }

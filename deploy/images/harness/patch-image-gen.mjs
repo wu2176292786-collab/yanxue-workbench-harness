@@ -550,6 +550,17 @@ if (!patched.includes(referenceModel)) {
   applied.push('reference-model')
 }
 
+// Keep the selected image downloadable but stop a batch when history could not be saved.
+if (!patched.includes('historyFailed: selected.historyFailed')) {
+  const view = 'const view = galleryEntries.length > 1 ? {'
+  const selected = 'projectId: selected.projectId, width: selected.attachment.width,'
+  uniqueIndex(patched, view, 'batch-history:view')
+  uniqueIndex(patched, selected, 'batch-history:selected')
+  patched = patched.replace(view, () => 'if (yxHistoryFailed) for (const record of galleryEntries) record.historyFailed = true;\n\t\t\t\t\t' + view)
+    .replace(selected, () => 'historyFailed: selected.historyFailed, ' + selected)
+  applied.push('batch-history')
+}
+
 // ---- verify -------------------------------------------------------------------------------
 for (const [mark, label] of [[MARK_MODEL, 'model'], [MARK_LANDING, 'landing'], [MARK_CANVAS, 'canvas'], [MARK_COLUMN, 'column'], [MARK_CAMERA, 'camera'], [MARK_PILL, 'pill'], [MARK_MATERIALS, 'materials'], [MARK_TOOLBAR, 'toolbar'], [MARK_DELETE, 'delete'], [MARK_HERO, 'hero'], [MARK_MATERIAL_SUBMIT, 'material-submit']]) {
   if (!patched.includes(mark)) {
