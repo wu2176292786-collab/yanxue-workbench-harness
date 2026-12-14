@@ -8,7 +8,7 @@ import type { StudentSelection } from './content.mjs';
 import { writeStudentA5Selection } from './draft-store.ts';
 import { checkStudentA5Draft, studentA5Source, type StudentA5Review } from './source.ts';
 
-import {canRenderStudentA5, registerStudentA5RenderRoutes, type A5RenderContext} from './render-routes.ts';
+import {canRenderStudentA5, registerStudentA5RenderRoutes, type A5RenderContext} from '../../student-a5/delivery/render-routes.ts';
 
 interface RouteContext extends A5RenderContext {
   pilotTenant: string;

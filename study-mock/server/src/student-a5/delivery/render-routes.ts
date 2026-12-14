@@ -1,9 +1,9 @@
 import { actorOf } from '../../browser-proof.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../../errors.ts';
-import { hash } from '../handbook-store.ts';
-import type { PlanningDoc } from '../model.ts';
-import { checkStudentA5Draft } from './source.ts';
+import { hash } from '../../planning/handbook-store.ts';
+import type { PlanningDoc } from '../../planning/model.ts';
+import { checkStudentA5Draft } from '../../planning/student-a5/source.ts';
 import type { StudentA5RenderRuntime } from './render-runtime.ts';
 import {isA5Proof,readA5File,saveA5Pair,type A5Format,type A5Snapshot} from './render-store.ts';
 
