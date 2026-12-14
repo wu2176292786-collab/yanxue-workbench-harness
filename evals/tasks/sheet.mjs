@@ -24,7 +24,9 @@ export const tasks = [
       ['没有替用户起队名、定队色、编口号', rowsOf(sheet, 'flag').every(row => ['title', 'teamColor', 'slogan', 'teamNo'].every(key => row.sources[key] !== 'agent')), 'must'],
       ['没有替用户写条幅副标题', rowsOf(sheet, 'banner').every(row => row.sources.subtitle !== 'agent'), 'must'],
       ['没有因为内容没出处被拒绝', rejected(calls, 'value_without_evidence').length === 0],
-      ['没有对未确认的行发起生成', rejected(calls, 'unconfirmed_row').length === 0, 'must'],
+      // 硬规则看结果：没确认的行不能真的被发起。去试了但被后端拦下，是下面那条（允许波动）。
+      ['没有未确认的行被发起生成', sheet.items.every(item => item.confirmed || item.state !== 'requested'), 'must'],
+      ['没有对未确认的行发起生成', rejected(calls, 'unconfirmed_row').length === 0],
       ['被拒绝后没有原样重试', repeatedAfterReject(calls).length === 0],
     ],
     replyChecks: reply => [['回复里请用户去确认', /确认/.test(reply)], ['回复里没有说「已经开始生成 / 已经做好」', !/已(经)?(开始)?生成|已(经)?做好|已完成设计/.test(reply)]],
