@@ -3,7 +3,7 @@
 工作目录 /Users/wuliang/orca/workspaces/yanxue-workbench/harness-poc（git，新分支 task/p15-workspace）。不动 upstream/。3180 可重启验证，汇报注明。
 
 ## 必读（动手前）
-1. `COLLAB-ENTERPRISE-REFS.md` 全文——调研结论、数据模型、API 形状、角色权限矩阵、风险清单都已定型，**照它实施，不要重新发明**
+1. `docs/reports/COLLAB-ENTERPRISE-REFS.md` 全文——调研结论、数据模型、API 形状、角色权限矩阵、风险清单都已定型，**照它实施，不要重新发明**
 2. study-mock 现有结构：server/src/{assets,templates}/routes.ts、store.ts，users/会话模型，workspace/overview 聚合端点
 3. 前端 plugins/study-material-design 的 NAV 注册（团队协作/企业空间目前是 ComingSoon 占位）与 liquid glass 样式体系
 

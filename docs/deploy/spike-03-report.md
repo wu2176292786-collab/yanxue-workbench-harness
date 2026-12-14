@@ -19,7 +19,7 @@ Docker 29.5.2 / gVisor `release-20261130.0`
 >
 > 结论改为：**Path B（自定义 seccomp + 保留 bwrap + `workspace-write`）优先；
 > `danger-full-access`（Path A）仅在安全否决 seccomp 放宽时兜底。**
-> 证据、六组矩阵与复现命令见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+> 证据、六组矩阵与复现命令见 [`docs/reports/R3-SANDBOX-REFS.md`](../../docs/reports/R3-SANDBOX-REFS.md)。
 > 真实 `yx-harness` 镜像的复测结果见该报告 §5.8 / 本文 §3.4 的 R3 补记。
 
 ## 一、结论摘要
@@ -106,7 +106,7 @@ chokidar /work — add:created.txt
 > **R3 修正（2026-12-04）**：下面的失败日志原文保留；结论已覆写。失败原因是
 > Docker 默认 seccomp 在 `--cap-drop ALL` 下拒绝命名空间 syscall，不是 gVisor
 > 不支持 user namespace。自定义 seccomp 后 runsc 下 bwrap 精确 profile PASS，
-> 见文首 R3 修正与 `R3-SANDBOX-REFS.md` §5.4。
+> 见文首 R3 修正与 `docs/reports/R3-SANDBOX-REFS.md` §5.4。
 
 ```
 bwrap: Creating new namespace failed: Operation not permitted
@@ -119,7 +119,7 @@ bwrap: Creating new namespace failed: Operation not permitted
 
 **R3 结论：bwrap 可以作为容器内沙箱实现；前提是容器 seccomp 允许命名空间
 syscall（`clone`/`clone3`/`unshare`/`mount`/`umount2`/`pivot_root` 等）。**
-真实 `yx-harness` 镜像的复测结果见 `R3-SANDBOX-REFS.md` §5.8（本节末尾补记）。
+真实 `yx-harness` 镜像的复测结果见 `docs/reports/R3-SANDBOX-REFS.md` §5.8（本节末尾补记）。
 
 ### 3.5 Landlock（runc PASS / runsc FAIL）
 
@@ -201,7 +201,7 @@ dsh 的 Linux 链是 `bwrap → landlock`（`dsh-sandbox-local` 的 `PLATFORM_CH
 
 > **R3 修正（2026-12-04）**：本节的推荐顺序已覆写。**Path B（自定义 seccomp +
 > 保留 bwrap + `workspace-write`）优先**；下面的 `danger-full-access` 降级改为
-> Path A 兜底。理由与实测见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+> Path A 兜底。理由与实测见 [`docs/reports/R3-SANDBOX-REFS.md`](../../docs/reports/R3-SANDBOX-REFS.md)。
 
 **~~推荐~~ 兜底（Path A）：gVisor + `DSH_PERMISSION_MODE=danger-full-access`**
 
@@ -243,7 +243,7 @@ dsh 的 Linux 链是 `bwrap → landlock`（`dsh-sandbox-local` 的 `PLATFORM_CH
    写明「gVisor 实例不提供应用层沙箱」。
 3. 若未来 gVisor 实现 Landlock（或 dsh 增加“显式信任外层容器”的沙箱模式），
    可重新评估；`harness-sandbox-probe.mjs` 可直接复跑。R3 的真实镜像复测命令
-   见 `R3-SANDBOX-REFS.md` §5.8。
+   见 `docs/reports/R3-SANDBOX-REFS.md` §5.8。
 4. 原生模块：`koffi`、`node-pty` 在 runsc 下加载正常；`@node-rs/argon2` 不在
    harness 运行时依赖中，未涉及。
 
@@ -266,6 +266,6 @@ confine-probe.mjs             # SandboxUnavailableError 证明脚本（副本）
 仓库内脚本：`docs/deploy/spike-03/harness-sandbox-probe.mjs`、
 `docs/deploy/spike-03/confine-probe.mjs`、`deploy/security/verify-container-limits.sh`。
 
-R3 复测（2026-12-04）：`R3-SANDBOX-REFS.md`（六组矩阵、dsh 精确 profile、
+R3 复测（2026-12-04）：`docs/reports/R3-SANDBOX-REFS.md`（六组矩阵、dsh 精确 profile、
 真实 `yx-harness` 镜像结果）；云上证据在 `/root/yx-r3-harness-build/`
 （构建日志、真实镜像探针输出），用完清理。

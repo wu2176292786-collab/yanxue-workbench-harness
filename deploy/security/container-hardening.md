@@ -161,7 +161,7 @@ runsc 的 sandbox 自身需要几十个 pid。实测 `--pids-limit`：
 >
 > **优先 Path B**：`--security-opt seccomp=/etc/yx/seccomp-bwrap.json` +
 > 保留 `workspace-write`；**Path A**（`danger-full-access`）仅在安全否决
-> seccomp 放宽时兜底。详见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+> seccomp 放宽时兜底。详见 [`docs/reports/R3-SANDBOX-REFS.md`](../../docs/reports/R3-SANDBOX-REFS.md)。
 >
 > **真实镜像已复测（R3 §5.8，2026-12-04）**：用生产 Dockerfile 构建的
 > `yx-harness:real`（Debian，bubblewrap 0.8.0）在 runsc + 自定义 seccomp +

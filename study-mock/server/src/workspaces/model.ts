@@ -1,7 +1,7 @@
 /**
  * Workspace domain model — 团队协作 v1 的租户/成员基础。
  *
- * Design source: COLLAB-ENTERPRISE-REFS.md §5.2. The shape is deliberately
+ * Design source: docs/reports/COLLAB-ENTERPRISE-REFS.md §5.2. The shape is deliberately
  * small: one workspace root, a membership row per user, and a phone-based
  * invite row. No code is copied from the surveyed projects (Penpot/Appwrite/
  * Immich are AGPL/MPL/BSD and were used as design references only).

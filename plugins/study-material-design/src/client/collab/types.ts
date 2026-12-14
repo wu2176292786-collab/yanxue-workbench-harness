@@ -2,7 +2,7 @@
  * 团队协作 / 企业空间 v1 的领域类型。
  *
  * 字段与后端契约一一对应：P15-API-CONTRACT.md §2–§5（依据
- * COLLAB-ENTERPRISE-REFS.md §5.2 冻结）。前端不发明字段；契约新增字段时
+ * docs/reports/COLLAB-ENTERPRISE-REFS.md §5.2 冻结）。前端不发明字段；契约新增字段时
  * 只在这里补类型，页面按同一份类型取数。
  */
 

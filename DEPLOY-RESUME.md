@@ -398,7 +398,7 @@ B 图库展开期间生成、C 生成在预览界面完成、D 落地中切页�
 
 登录 / 注册 / 隐私 / 账号页从米色纸面风改为与管理台、工作台一致的 Apple 玻璃拟态，
 纯视觉改动（`services/spawner/src/http/pages.ts`，文案/信息架构/功能不变）。详细验收见
-`AUTH-GLASS-REPORT.md`，前后截图在 `shots/auth-glass/`。
+`docs/reports/AUTH-GLASS-REPORT.md`，前后截图在 `shots/auth-glass/`。
 
 - 部署：只同步 `pages.ts` → 构建 `yx-spawner:wave2` → `up -d --no-deps spawner`；
   仅 `yx-cloud-spawner-1` 重建，其余 8 个容器 uptime 未变（2026-12-04 16:28 UTC）。

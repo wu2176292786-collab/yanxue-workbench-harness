@@ -2,7 +2,7 @@
 
 > 面向并行前端 worker。所有示例来自 2026-12-03 本地 8896 实测（`AUTH_DEV_MODE=true`，`AUTH_REQUIRED=false`）。
 > 后端实现：`study-mock/server/src/workspaces/`；迁移：`study-mock/server/migrations/010_workspaces.sql`。
-> 设计依据：`COLLAB-ENTERPRISE-REFS.md` §5.2；未复制任何参考仓库代码。
+> 设计依据：`docs/reports/COLLAB-ENTERPRISE-REFS.md` §5.2；未复制任何参考仓库代码。
 
 ## 0. 通用约定
 
