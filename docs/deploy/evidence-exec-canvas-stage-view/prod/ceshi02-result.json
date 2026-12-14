@@ -1,0 +1,74 @@
+{
+  "checks": {
+    "sixStages": true,
+    "edges5": true,
+    "failureInPlainWords": true,
+    "notClipped": true,
+    "expandedEdges6": true,
+    "oneGroupBox": true,
+    "noInternalNames": true,
+    "hasMergedChildren": true,
+    "notClippedExpanded": true,
+    "inspectorClickable": true
+  },
+  "collapsed": {
+    "nodes": [
+      {
+        "text": "方案解析南京金陵中学实验小学·科学探索一日营 · 南京金陵中学实验小学 · 物料 8 项",
+        "stage": true,
+        "group": false
+      },
+      {
+        "text": "规划物料项目里有 8 行物料",
+        "stage": true,
+        "group": false
+      },
+      {
+        "text": "生成设计1/1 张已完成 · 重试 20 次",
+        "stage": true,
+        "group": false
+      },
+      {
+        "text": "质量检查已自动检查 1/1 张 · 重试 5 次",
+        "stage": true,
+        "group": false
+      },
+      {
+        "text": "人工审核请在成果展台审核",
+        "stage": true,
+        "group": false
+      },
+      {
+        "text": "成果交付3 次工具调用 · 等待依赖",
+        "stage": true,
+        "group": false
+      }
+    ],
+    "edges": 5,
+    "transform": "translate(12px, 126.751px) scale(0.509582)"
+  },
+  "generateStageText": "生成设计1/1 张已完成 · 重试 20 次",
+  "clipCollapsed": {
+    "top": 127,
+    "bottom": 123
+  },
+  "expanded": {
+    "nodeCount": 12,
+    "edges": 6,
+    "groupBoxes": 1,
+    "children": [
+      "图像生成22 次 · 操作未完成重试 ×20",
+      "素材登记2 次 · 已完成",
+      "批量生图已完成",
+      "研学手册生成已完成",
+      "手举牌400 × 300 mm · 已完成"
+    ],
+    "internalNames": []
+  },
+  "clipExpanded": {
+    "top": 67,
+    "bottom": 182
+  },
+  "failedChecks": [],
+  "ok": true
+}

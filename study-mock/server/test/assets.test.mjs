@@ -6,6 +6,9 @@ import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import pg from 'pg';
+import { fileURLToPath } from 'node:url';
+import { runMigrations } from '../src/db/pool.ts';
+const migrationsDir = fileURLToPath(new URL('../migrations/', import.meta.url));
 
 const { buildApp } = await import('../src/app.ts');
 const { LocalStorageDriver, CosStorageDriver } = await import('../src/storage/index.ts');
@@ -38,7 +41,7 @@ async function fixture(t, driver = 'jsonl') {
       await root.query(`DROP SCHEMA ${schema} CASCADE`);
       await root.end();
     });
-    await pool.query(await readFile(new URL('../migrations/009_assets.sql', import.meta.url), 'utf8'));
+    await runMigrations(pool, migrationsDir);
     assetStore = new PostgresAssetStore(pool);
   }
   const authStore = new MemoryAuthStore();
@@ -146,6 +149,24 @@ for (const driver of ['jsonl', 'postgres'])
       await assert.rejects(readFile(join(FILES_DIR, a.url.slice('/api/files/'.length))), { code: 'ENOENT' });
     },
   );
+
+test('projectId query filters the asset list (T6 regression)', async (t) => {
+  const prior = config.auth.required;
+  config.auth.required = true;
+  t.after(() => {
+    config.auth.required = prior;
+  });
+  const { req, upload } = await fixture(t);
+  const mine = checked(await upload({ projectId: 'p_abc123' }), 201).asset;
+  checked(await upload({ projectId: 'p_other999' }), 201);
+  checked(await upload({}), 201);
+  const filtered = checked(await req('GET', '/api/assets?projectId=p_abc123'), 200);
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.assets[0].id, mine.id);
+  assert.equal(checked(await req('GET', '/api/assets?projectId=p_abc123&trashed=true'), 200).total, 0);
+  assert.equal(checked(await req('GET', '/api/assets'), 200).total, 3);
+  checked(await req('GET', '/api/assets?projectId=not-a-project'), 400);
+});
 
 test('invalid image, invalid folder and file size limit leave no new bytes', async (t) => {
   const { req, upload } = await fixture(t);

@@ -148,7 +148,7 @@ export function apply(ctx: Context): void {
     if (disposeStudySidebar) return
     disposeStudySidebar = c.slots.inject('sidebar', () => c.slots.register({
       name: 'sidebar', priority: SHADOW,
-      inject: () => ({ hooks: { panelInfo: c.layout.panelInfo }, select, openSession, openPlugins: () => select('plugins'), openSettings }),
+      inject: () => ({ hooks: { panelInfo: c.layout.panelInfo }, select, openSettings }),
     }, StudySidebar))
   }
   // 平台账号接管：宿主账号菜单的「登录」走 DeepSeek 账号体系，本部署没有该后端、
@@ -201,7 +201,7 @@ export function apply(ctx: Context): void {
   // 顶栏 + 页签：替换会话头部。
   c.slots.inject('conversation.session.header', () => c.slots.register({
     name: 'conversation.session.header', priority: SHADOW,
-    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, activePanel: null, back: () => select('study-dashboard'), openWorkspace, openSession, newSession, openProject, syncSession }),
+    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, openSession, newSession, openProject, syncSession }),
   }, StudyTopBar))
 
   // 输入框底栏：与宿主的轮次/速度状态栏同一行，补上「今日已用积分」。

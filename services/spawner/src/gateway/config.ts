@@ -1,14 +1,7 @@
 /**
  * Spawner-side gateway config (M2 TASK-2.2).
  *
- * D8: the CNY→USD rate is a configuration value, not code. TBD-1 budgets are
- * denominated in CNY (¥5/day); LiteLLM's ledger is USD, so the key's
- * `max_budget` is `dailyBudgetCny * usdPerCny`.
- *
- * Naming is deliberate: `usdPerCny` is the multiplier, matching the decision
- * text "日预算按 ¥5×汇率 换算". A rate expressed as CNY-per-USD must be
- * inverted before it is put here; `loadGatewayConfig` rejects values > 1 so a
- * mistakenly inverted rate fails loudly instead of silently under-budgeting.
+ * D8: retain the USD per CNY exchange rate for ledger reporting.
  */
 
 import { GatewayConfigError } from "./types.ts";
@@ -18,12 +11,8 @@ export interface GatewayConfig {
   baseUrl: string;
   /** Admin key. Host-only (contract §1); never injected into instances. */
   masterKey: string;
-  /** 0 = 不封顶（2026-12-09 起，用户拍板取消日预算）。>0 时按 CNY/自然日封顶；积分预检是真实超支闸门。 */
-  dailyBudgetCny: number;
   /** D8: USD per CNY, operator-confirmed fixed value (e.g. 0.139). */
   usdPerCny: number;
-  /** Derived: dailyBudgetCny * usdPerCny, the value sent as max_budget. */
-  dailyBudgetUsd: number;
   /** Contract §2 default: at least 20 requests/minute for text. */
   rpmLimit: number;
   /** Contract §2 default example. */
@@ -89,18 +78,11 @@ export function loadGatewayConfig(env: GatewayEnv = process.env): GatewayConfig 
     throw new GatewayConfigError("LITELLM_MASTER_KEY 仍是占位符 replace-me，拒绝启动");
   }
 
-  // 0 = 不封顶（2026-12-09 用户拍板取消日预算）：积分预检（reserve）已是真正的超支闸门，
-  // LiteLLM 静态帽只是防跑飞兜底；跑飞上游已被质量门收敛机制治理。
-  const dailyBudgetRaw = env.YX_DAILY_BUDGET_CNY?.trim();
-  const dailyBudgetCny = dailyBudgetRaw === undefined || dailyBudgetRaw === ""
-    ? 0
-    : (() => {
-        const value = Number(dailyBudgetRaw);
-        if (!Number.isFinite(value) || value < 0) {
-          throw new GatewayConfigError(`YX_DAILY_BUDGET_CNY 必须是非负数（0 = 不封顶），当前为 ${dailyBudgetRaw}`);
-        }
-        return value;
-      })();
+  // Refuse stale caps instead of silently removing a configured spending restriction.
+  const retired = env.YX_DAILY_BUDGET_CNY?.trim();
+  if (retired && Number(retired) !== 0) {
+    throw new GatewayConfigError("YX_DAILY_BUDGET_CNY 已退役，请核对积分预留和旧密钥后移除此配置");
+  }
   const usdPerCny = positiveNumber(env, "YX_USD_PER_CNY");
   if (usdPerCny > 1) {
     throw new GatewayConfigError(
@@ -119,14 +101,10 @@ export function loadGatewayConfig(env: GatewayEnv = process.env): GatewayConfig 
     throw new GatewayConfigError("模型白名单不能为空（YX_TEXT_MODEL_IDS / YX_IMAGE_MODEL_IDS）");
   }
 
-  const dailyBudgetUsd = Number((dailyBudgetCny * usdPerCny).toFixed(6));
-
   return {
     baseUrl: defaultBaseUrl(env).replace(/\/+$/, ""),
     masterKey,
-    dailyBudgetCny,
     usdPerCny,
-    dailyBudgetUsd,
     rpmLimit: integer(env, "YX_RPM_LIMIT", 120),
     tpmLimit: integer(env, "YX_TPM_LIMIT", 100_000),
     maxConcurrent: integer(env, "YX_MAX_CONCURRENT", 4),

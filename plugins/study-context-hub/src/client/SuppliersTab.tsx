@@ -2,7 +2,7 @@
  * 供应商资源库：列表（搜索、分类、状态、过期/缺价徽标）、新建/编辑供应商、详情抽屉、表格导入与导入历史。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, Download, FileSpreadsheet, History, Pencil, Plus, Search, Trash2, Truck, Upload } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, History, Pencil, Plus, Search, Trash2, Truck, Upload } from 'lucide-react'
 import { ctxApi, type Supplier, type SupplierSummary } from './api.ts'
 import type { AskAgent } from './ask.ts'
 import { AUDIENCE, BILLING_UNIT, BUILTIN_CATEGORIES, QUAL_VERIFIED, QUOTE_STATUS, SEASON, SUPPLIER_STATUS, categoryLabel, deriveRegion, fmtDate, fmtDateTime, priceText, takePendingImport } from './format.ts'

@@ -1,0 +1,25 @@
+# Disposable synthetic-only canary. Never merge into the production model catalog.
+model_list:
+  - model_name: gpt-image-2.6-sunburst
+    litellm_params:
+      model: openai/gpt-image-2.6-sunburst
+      api_base: os.environ/IMAGE_API_BASE
+      api_key: os.environ/IMAGE_API_KEY
+      max_retries: 0
+    model_info:
+      mode: image_edit
+litellm_settings:
+  num_retries: 0
+  request_timeout: 240
+  telemetry: false
+  set_verbose: false
+router_settings:
+  num_retries: 0
+  fallbacks: []
+  context_window_fallbacks: []
+  content_policy_fallbacks: []
+general_settings:
+  master_key: os.environ/PILOT_LITELLM_MASTER
+  database_url: os.environ/DATABASE_URL
+  background_health_checks: false
+  disable_spend_logs: true

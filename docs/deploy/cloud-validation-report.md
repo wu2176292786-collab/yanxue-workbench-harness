@@ -20,7 +20,7 @@
 >
 > 降级方案改为：**Path B（自定义 seccomp + 保留 bwrap + `workspace-write`）
 > 优先；Path A（`danger-full-access`）仅在安全否决 seccomp 放宽时兜底。**
-> 详见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+> 详见 [`docs/reports/R3-SANDBOX-REFS.md`](../../docs/reports/R3-SANDBOX-REFS.md)。
 
 ## 一、结论
 
@@ -29,7 +29,7 @@
 | 1 | linux/amd64 原生构建 | ✅ 成功，1.7GB，6 分 53 秒 |
 | 1 | amd64 容器三层健康探针 | ✅ 401 / 303+Cookie / 200 |
 | 2 | gVisor runsc 运行 harness | ✅ node-pty / spawn / fs.watch 全 PASS |
-| 2 | gVisor 下应用层沙箱（bwrap/landlock） | ❌ 默认 seccomp 下两级均不可用；**R3 修正：自定义 seccomp 下 bwrap 可用**（见文首 R3 修正与 `R3-SANDBOX-REFS.md`） |
+| 2 | gVisor 下应用层沙箱（bwrap/landlock） | ❌ 默认 seccomp 下两级均不可用；**R3 修正：自定义 seccomp 下 bwrap 可用**（见文首 R3 修正与 `docs/reports/R3-SANDBOX-REFS.md`） |
 | 2 | 内存开销 runsc vs runc | ✅ 约 +43–46 MiB |
 | 3 | runsc + 全套加固组合 | ✅ 实例健康，6/6 加固检查通过 |
 | 4 | nftables 出站/互访白名单 | ✅ 修订后 6/6 通过（初版 inet 模板实测无效，已修） |
@@ -109,7 +109,7 @@ landlock 两级都不可用，`workspace-write` 会让受沙箱约束的命令 f
 只有在安全评审否决 seccomp 放宽时，才退回 Path A：设
 `DSH_PERMISSION_MODE=danger-full-access`，由 gVisor 容器（非 root、只读 rootfs、
 cap-drop ALL、no-new-privileges、/data 唯一可写）承担边界；该模式已实测启动健康。
-落地位置与取舍见 `container-hardening.md` §5.4，详见 `R3-SANDBOX-REFS.md`。
+落地位置与取舍见 `container-hardening.md` §5.4，详见 `docs/reports/R3-SANDBOX-REFS.md`。
 
 另有发现：gVisor 的 sandbox 自身需要几十个 pid，`--pids-limit` 16/24 时容器
 根本起不来，32 起正常；生产值 256 安全。加固脚本已改为按 256 探测。
@@ -139,7 +139,7 @@ runsc + `--read-only` + `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m` +
   返回 `EAI_AGAIN`（同镜像同参数在 runc 下正常）；用容器 IP 或
   `--add-host` 后恢复。spawner 注入的网关/后端地址必须按此处理。
 
-详见 `R3-SANDBOX-REFS.md` §5.8。
+详见 `docs/reports/R3-SANDBOX-REFS.md` §5.8。
 
 ## 六、nftables 出站白名单
 

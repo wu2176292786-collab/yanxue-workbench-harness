@@ -14,8 +14,8 @@
  *
  * 预热池的真实语义（重要）：
  * Docker 容器创建后无法修改 env / 挂载卷，所以「已启动的预热容器」不能
- * 安全地改绑到另一个租户。本实现分配租户时销毁预热容器、用同一镜像新建
- * 租户容器。收益是镜像层与页面缓存已热；进程级热复用需要上游支持，未实现。
+ * 安全地改绑到另一个租户。预热池只用默认镜像；满载时销毁预热容器，
+ * 按租户行的归属重新选镜像、创建容器，不把预热容器分配给任何用户。
  * 详见 docs/deploy/m3-wave2-report.md。
  */
 
@@ -647,12 +647,13 @@ export class InstanceManager {
   }
 
   private async bootOrQueue(row: InstanceRow, user: InstanceUser, startedAt: number): Promise<EnsureOutcome> {
-    const slot = await this.acquireSlot();
+    // failed 仍计入 countHolding；复用本行时再次排队会在满载下阻塞回滚。
+    const slot = row.status === "failed" ? null : await this.acquireSlot();
     try {
       const booted = await this.bootRow(row, user);
       return { instance: toView(booted), created: true, queuedMs: Date.now() - startedAt };
     } finally {
-      slot.release();
+      slot?.release();
     }
   }
 
@@ -673,6 +674,10 @@ export class InstanceManager {
   }
 
   private async bootRow(row: InstanceRow, user: InstanceUser): Promise<InstanceRow> {
+    if (row.user_id !== user.userId || row.tenant_id !== user.tenantId) throw new AppError("forbidden");
+    // 只读服务端配置和已绑定的实例行。切换配置不会触碰仍在运行的实例。
+    const pin = this.instances.canary;
+    const pinnedImage = pin?.userId === row.user_id ? pin.imageId : null;
     let current = row;
     const volume = current.volume_name ?? tenantVolumeName(user.tenantId);
     try {
@@ -702,7 +707,7 @@ export class InstanceManager {
 
       const container = await this.runtime.create({
         name: containerName(current.id),
-        image: this.instances.image,
+        image: pinnedImage ?? this.instances.image,
         instanceId: current.id,
         tenantId: user.tenantId,
         volumeName: volume,
@@ -756,7 +761,7 @@ export class InstanceManager {
         launchToken: session.launchToken,
         pageCookie: session.pageCookie,
       });
-      await this.audit("instance.started", current);
+      await this.audit("instance.started", current, pinnedImage ? { pinnedImage } : {});
       this.logger(`实例 ${current.id} ready（租户 ${user.tenantId}）`);
       return current;
     } catch (error) {

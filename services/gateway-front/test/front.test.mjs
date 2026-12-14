@@ -102,6 +102,15 @@ function parse(body) {
     assert.ok(body.error.request_id);
   });
 
+test("unmounted showcase routes fail closed without reaching upstream", async () => {
+  const paths = ["/v1/showcase/edits", "/v1/showcase/receipts", "/showcase"];
+  for (const path of paths) {
+    assert.equal((await fetch(frontBase + path)).status, 503);
+    assert.equal((await post(path, {})).status, 503);
+  }
+  assert.equal(seen.length, 0);
+});
+
 describe("model whitelist", () => {
   test("unknown model is rejected locally with 403 + [YX:model_not_allowed]", async () => {
     const res = await post("/v1/chat/completions", { model: "gpt-4o", messages: [] });

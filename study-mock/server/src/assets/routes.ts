@@ -265,6 +265,11 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
         throw new HttpError(404, 'workspace_not_found', '找不到该工作空间');
       }
     }
+    let projectId: string | undefined;
+    if (q.projectId !== undefined && q.projectId !== '') {
+      projectId = text(q.projectId, 'projectId');
+      if (!/^p_[0-9a-zA-Z]+$/.test(projectId)) invalid('projectId');
+    }
     const assets = await store.list(scope, {
       folderId: q.folderId === undefined ? undefined : folderRef(q.folderId, 'folderId'),
       tag: q.tag ? text(q.tag, 'tag').toLowerCase() : undefined,
@@ -273,6 +278,7 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
       workspaceIds,
       tenantId,
       ...(workspaceId ? { workspaceId } : {}),
+      ...(projectId ? { projectId } : {}),
     });
     return { assets: assets.map(assetView), total: assets.length };
   });

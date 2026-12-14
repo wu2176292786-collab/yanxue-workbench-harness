@@ -16,6 +16,7 @@ const { loadConfig } = await import("../src/config.ts");
 const { createPool } = await import("../src/db.ts");
 const { runMigrations } = await import("../src/migrate.ts");
 const { createApp } = await import("../src/http/app.ts");
+const { SessionStore } = await import("../src/auth/sessions.ts");
 const { InstanceManager } = await import("../src/instances/manager.ts");
 const { MockVirtualKeyIssuer } = await import("../src/instances/key-issuer.ts");
 const { verifyTenantToken } = await import("../src/tenant-token.ts");
@@ -150,6 +151,101 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(second.instance.host, first.instance.host);
     assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
     assert.equal(runtime.activeContainers().length, 1);
+  });
+
+  const pin = (user, hash = "a") => ({
+    YX_INSTANCE_CANARY_USER_ID: user.userId,
+    YX_INSTANCE_CANARY_IMAGE_ID: "sha256:" + hash.repeat(64),
+  });
+
+  async function restartManager(previous, runtime, keys, overrides) {
+    await previous.shutdown();
+    const next = new InstanceManager({
+      config: makeConfig(overrides), pool, runtime, keys, autoReaper: false, logger: () => undefined,
+    });
+    await next.start();
+    cleanups.push(() => next.shutdown());
+    return next;
+  }
+
+  test("canary uses the session owner, never user/image fields supplied by a caller", async () => {
+    const target = await makeUser("canaryUser01");
+    const other = await makeUser("canaryUser02");
+    const { manager, runtime, config } = await makeManager(pin(target));
+    const app = createApp({ config, pool, instances: manager, logger: () => undefined });
+    await new Promise((resolve) => app.server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { token } = await new SessionStore(pool, 60).create(other);
+      const response = await fetch(`http://127.0.0.1:${app.server.address().port}/api/instances/ensure`, {
+        method: "POST",
+        headers: { cookie: `${config.cookieName}=${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ ...target, image: pin(target).YX_INSTANCE_CANARY_IMAGE_ID }),
+      });
+      assert.equal(response.status, 200);
+      assert.doesNotMatch(await response.text(), /sha256:|canaryUser01/);
+      assert.equal(runtime.createsForTenant(other.tenantId)[0].spec.image, config.instances.image);
+      assert.equal(runtime.createsForTenant(target.tenantId).length, 0);
+      await manager.ensureInstance(target);
+      const spec = runtime.createsForTenant(target.tenantId)[0].spec;
+      assert.equal(spec.image, pin(target).YX_INSTANCE_CANARY_IMAGE_ID);
+      assert.equal(Object.keys(spec.env).some(key => key.startsWith("YX_INSTANCE_CANARY_")), false);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test("a canary never claims a mismatched prewarm instance even at capacity", async () => {
+    const target = await makeUser("canaryWarm01");
+    const { manager, runtime, config } = await makeManager({
+      ...pin(target), YX_MAX_INSTANCES: "1", YX_PREWARM_SIZE: "1",
+    });
+    await manager.prewarmNow();
+    const [warm] = runtime.activeContainers();
+    assert.equal(warm.spec.image, config.instances.image);
+    assert.equal(warm.spec.tenantId, null);
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    assert.notEqual(live.id, warm.id);
+    assert.notEqual(live.spec.volumeName, warm.spec.volumeName);
+    assert.equal(live.spec.image, pin(target).YX_INSTANCE_CANARY_IMAGE_ID);
+  });
+
+  test("enabling or clearing a canary does not restart a ready instance and preserves its volume", async () => {
+    const target = await makeUser("canaryLive01");
+    const { manager, runtime, keys, config } = await makeManager();
+    const original = await manager.ensureInstance(target);
+    const enabled = await restartManager(manager, runtime, keys, pin(target));
+    assert.equal((await enabled.ensureInstance(target)).created, false);
+    assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    await enabled.stopInstance(target.userId);
+    assert.equal((await enabled.ensureInstance(target)).instance.id, original.instance.id);
+
+    const cleared = await restartManager(enabled, runtime, keys, {});
+    assert.equal((await cleared.ensureInstance(target)).created, false);
+    await cleared.stopInstance(target.userId);
+    assert.equal((await cleared.ensureInstance(target)).instance.id, original.instance.id);
+    const specs = runtime.createsForTenant(target.tenantId).map(entry => entry.spec);
+    assert.deepEqual(specs.map(spec => spec.image), [
+      config.instances.image, pin(target).YX_INSTANCE_CANARY_IMAGE_ID, config.instances.image,
+    ]);
+    assert.equal(new Set(specs.map(spec => spec.volumeName)).size, 1);
+    assert.equal(runtime.removedVolumes.length, 0);
+  });
+
+  test("missing canary fails closed; pinned rollback reuses the failed row's slot even at capacity", async () => {
+    const target = await makeUser("canaryFail01");
+    const cap = { YX_MAX_INSTANCES: "1", YX_INSTANCE_QUEUE_WAIT_SECONDS: "1" };
+    const { manager, runtime, keys } = await makeManager({ ...cap, ...pin(target) });
+    runtime.failNextCreate = "missing local image";
+    await assert.rejects(manager.ensureInstance(target), { code: "service_unavailable" });
+    const failed = await manager.getInstance(target.userId);
+    assert.equal(failed.status, "failed");
+    assert.equal(runtime.activeContainers().length, 0);
+    const previousImage = pin(target, "b");
+    const rollback = await restartManager(manager, runtime, keys, { ...cap, ...previousImage });
+    const ready = await rollback.ensureInstance(target);
+    assert.equal(ready.instance.id, failed.id);
+    assert.equal(runtime.activeContainers()[0].spec.image, previousImage.YX_INSTANCE_CANARY_IMAGE_ID);
   });
 
   test("concurrent ensure calls for one user create exactly one container", async () => {

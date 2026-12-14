@@ -10,6 +10,11 @@
  * - 没有对应填写项的东西（二维码、印章、Logo、每人不同的姓名和编号）只让模型留出位置——
  *   模型画出来的二维码、印章都是假的；
  * - 禁止模型自行编造学校、日期、联系方式和报名信息。
+ *
+ * 这个文件有两份，内容必须逐字相同：
+ *   权威：study-mock/server/src/studio/（后端；界面和 Agent 工具最终都以它为准）
+ *   镜像：plugins/study-material-design/src/client/studio/（浏览器里同步渲染表单和预览用）
+ * 只改权威那份，然后运行 node scripts/sync-studio-core.mjs；两份不一致时两边的测试都会失败。
  */
 import { MATERIAL_BY_ID, ratioLabel, type MaterialSize, type MaterialSpec } from './materials.ts'
 
@@ -58,7 +63,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
   keyvisual: {
     mode: 'ai_precise',
     fields: [{ key: 'title', label: '活动主题', required: true, strategy: 'context', max: 30, from: 'theme' }],
-    directive: '为「{{title}}」这个研学项目设计一张主视觉：画面中心是项目最有代表性的一个场景或形象，主体明确、构图完整，四周留出可以向两边延展的余地。只表达主题和风格，不排版任何信息。',
+    directive: '设计一张无字研学主题插画：画面中心是项目最有代表性的一个场景或形象，主体明确、构图完整，四周留出可以向两边延展的余地。只表达主题和风格，不排版任何信息。',
     craft: '画面中不出现任何文字、标志、二维码和印章；不出现实物样机。',
   },
   banner: {
@@ -83,7 +88,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     directive: '设计「{{title}}」研学队旗，采用{{teamColor}}为主色，核心是鲜明易识别的队徽及中文队名艺术字。旗面必须简洁、高对比，避免细碎元素。',
     craft: '为旗杆套和缝边保留安全区；只生成平面旗面图，不出现旗杆、飘动褶皱和环境样机。',
   },
-  handheld: {
+  sign: {
     mode: 'ai_creative',
     fields: [{ key: 'title', label: '主口号 / 队名', required: true, strategy: 'art', max: 16 },
       { key: 'shape', label: '轮廓类型', strategy: 'reserve', required: true, options: ['矩形', '圆形', '云朵形', '盾牌形', '对话框形'] },
@@ -107,7 +112,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
       { key: 'role', label: '角色', strategy: 'text', required: true, options: ['学生', '带队教师', '研学导师', '工作人员', '安全员'] }],
     directive: '生成「{{title}}」的研学身份胸牌平面设计，具有统一视觉主题和精致艺术标题，以「{{role}}」角色标识、姓名及小队为信息中心。竖版卡片，姓名和角色所在区域最突出。',
     craft: '按卡套和打孔位置避让；正视平面卡片，无挂绳、无阴影。',
-    reserved: ['姓名', '学校 / 班级', '小队', '编号'],
+    reserved: ['姓名', '学校 / 班级', '小队', '编号', '带队老师联系电话'],
   },
   wristband: {
     mode: 'batch_template',
@@ -133,7 +138,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     craft: '完整平面设计，不出现奖框或实物场景。',
     reserved: ['获奖人 / 队伍', '授奖理由', '日期', '真实签章（不要画印章）'],
   },
-  tentcard: {
+  'tent-card': {
     mode: 'batch_template',
     fields: [{ key: 'title', label: '活动名称', required: true, strategy: 'text', max: 24, from: 'projectName' },
       { key: 'teamColor', label: '主题色', strategy: 'reserve', max: 12, placeholder: '例如 蓝色' }],
@@ -155,7 +160,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     craft: '按时间顺序自上而下组织版面；装饰轻量，不干扰阅读。',
     reserved: ['每日时间与地点', '课程 / 活动安排', '集合安排与注意事项', '联系人'],
   },
-  taskcard: {
+  checkin: {
     mode: 'ai_precise',
     fields: [{ key: 'title', label: '任务名称', required: true, strategy: 'art', max: 16 }],
     directive: '生成「{{title}}」研学打卡任务卡视觉设计，采用有探索趣味的中文艺术字、简洁插画和可识别的任务模块，预留大面积书写、观察记录和盖章区。版面清晰，信息分块。',
@@ -172,7 +177,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     craft: '底色延伸到画面边缘（出血区）；不呈现实物样机。',
     reserved: ['报名方式', '真实报名二维码', '真实 Logo'],
   },
-  socialposter: {
+  social: {
     mode: 'ai_creative',
     fields: [title('活动主题'), { key: 'highlights', label: '核心卖点', strategy: 'text', max: 40, placeholder: '一句话' },
       { key: 'date', label: '活动时间', strategy: 'text', max: 24, from: 'date' }, { key: 'audience', label: '对象', strategy: 'text', max: 20, from: 'audience' }],
@@ -183,6 +188,17 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
 }
 
 export const ACTIVITY_TYPES = ['自然生态类', '红色研学类', '人文历史类', '科技科普类', '劳动实践类', '艺术审美类'] as const
+
+/** 风格选项：用户只看到一个词，发给模型的是调好的完整描述。「自动」不指定，由模型按主题判断。 */
+export const STYLE_CHOICES: { label: string; prompt: string }[] = [
+  { label: '自动', prompt: '' },
+  { label: '手绘插画', prompt: '手绘自然插画风格：清新的绿色和天空蓝，水彩与彩铅质感，阳光明亮' },
+  { label: '国潮', prompt: '国潮中国风：传统纹样与水墨或工笔元素，朱红、石青、鎏金配色，庄重而不沉闷' },
+  { label: '简约', prompt: '简约教育风格：干净的版面、克制的配色、几何图形与少量插画，专业可信' },
+  { label: '卡通', prompt: '活力卡通插画：饱和明快的配色、圆润可爱的角色、充满动感，适合中小学生' },
+  { label: '科技', prompt: '未来科技风格：深蓝与青色光效、几何线条与发光元素，简洁有未来感' },
+  { label: '红底正式', prompt: '正式会标风格：大红底色，白色或黄色的粗黑体大字，居中排成一行，不加插画和装饰，庄重醒目' },
+]
 
 /** 一张图的画面方案：文字模型写、程序校验（后端 /visual/scene-plan）。 */
 export interface ScenePlan {
@@ -276,6 +292,17 @@ function fillDirective(directive: string, values: Record<string, string>, ratio:
 const REDUNDANT_BAN = /学校|机构|日期|时间|电话|联系方式|网址|报名|二维码|条形码|印章|logo/iu
 const promptForbidden = (items: string[]): string[] => items.filter(item => !REDUNDANT_BAN.test(item))
 
+// 成品比请求画布更宽时才上下留白。例如 A4 横版放在 3:2 画布里，反而要左右留白。
+export function paddingEdges(size: Pick<MaterialSize, 'w' | 'h'>, ratio: string): '上下' | '左右' {
+  const [w, h] = ratio.split(':').map(Number)
+  return size.w * h! > size.h * w! ? '上下' : '左右'
+}
+
+// 主视觉不排字。只去掉无字模式里与规则冲突的文字指令，不改动项目规范、用户原稿或其他物料。
+const lettering = /标题|艺术字|字体|题字|文字|字样|字形|字重|文案|口号|标语|标识|落款|写上|印上|题款|logo|typograph|lettering|\b(?:title|text|font|headline)\b/iu
+const visualOnly = (value: string | undefined) => (value ?? '').split(/[，,；;。\n]/u)
+  .map(clean).filter(part => part && !lettering.test(part)).join('，')
+
 export function buildPrompt(input: PromptInput): string {
   const material: MaterialSpec | undefined = MATERIAL_BY_ID.get(input.materialId)
   const spec = MATERIAL_PROMPTS[input.materialId]
@@ -287,43 +314,47 @@ export function buildPrompt(input: PromptInput): string {
   // reserve 类里，只有「留位置」才有意义的那些（时间、地点、发证机构等）才进预留区；队色、轮廓这类设计参数已经在专属指令里。
   const reservedFromFields = filled.filter(x => x.field.strategy === 'reserve' && !DESIGN_PARAMS.has(x.field.key)).map(x => x.field.label)
   const reserved = [...reservedFromFields, ...(spec.reserved ?? [])]
+  const noText = !spec.fields.some(f => f.strategy === 'art' || f.strategy === 'text')
+  const describe = noText ? visualOnly : clean
+  const elements = (list: string[]) => list.map(describe).filter(Boolean).join('、')
   const scenePlan = input.scenePlan ?? null
   const projectSpec = input.visualSpec ?? null
-  const chosenStyle = clean(input.style)
+  const chosenStyle = describe(input.style)
   // 没有画面方案时退回固定模板；有项目视觉规范就按规范来，保证同一项目是一套。
   const visualStyle = chosenStyle
-    || (projectSpec ? `按项目视觉规范：${projectSpec.illustrationStyle}` : '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景')
-  const specForbidden = projectSpec ? promptForbidden(projectSpec.forbiddenElements) : []
+    || (projectSpec && describe(projectSpec.illustrationStyle) ? `按项目视觉规范：${describe(projectSpec.illustrationStyle)}` : '根据活动主题、物料类型和受众自行选择合适的设计风格；整体专业、清晰、适合教育场景')
+  const specForbidden = projectSpec ? promptForbidden(projectSpec.forbiddenElements).map(describe).filter(Boolean) : []
   const specLine = projectSpec
-    ? `项目视觉规范：主色 ${projectSpec.primaryColor}；辅色 ${projectSpec.secondaryColor}；强调色 ${projectSpec.accentColor}；插画风格 ${projectSpec.illustrationStyle}；核心元素 ${projectSpec.coreElements.join('、')}；标题风格 ${projectSpec.titleStyle}${specForbidden.length ? `；禁用元素 ${specForbidden.join('、')}` : ''}。`
+    ? `项目视觉规范：主色 ${describe(projectSpec.primaryColor)}；辅色 ${describe(projectSpec.secondaryColor)}；强调色 ${describe(projectSpec.accentColor)}；插画风格 ${describe(projectSpec.illustrationStyle)}；核心元素 ${elements(projectSpec.coreElements)}${noText ? '' : `；标题风格 ${projectSpec.titleStyle}`}${specForbidden.length ? `；禁用元素 ${specForbidden.join('、')}` : ''}。`
     : ''
   const planLine = scenePlan
-    ? `画面方案：主视觉：${scenePlan.mainVisual}；核心元素：${scenePlan.coreElements.join('、')}；主色 ${scenePlan.primaryColor}，辅色 ${scenePlan.secondaryColor}；标题设计方向：${scenePlan.titleDirection}；整体氛围：${scenePlan.mood}；风格总结：${scenePlan.styleSummary}。画面方案只描述画面，不因此增加任何文字。`
+    ? `画面方案：主视觉：${describe(scenePlan.mainVisual)}；核心元素：${elements(scenePlan.coreElements)}；主色 ${describe(scenePlan.primaryColor)}，辅色 ${describe(scenePlan.secondaryColor)}${noText ? '' : `；标题设计方向：${scenePlan.titleDirection}`}；整体氛围：${describe(scenePlan.mood)}；风格总结：${describe(scenePlan.styleSummary)}。画面方案只描述画面，不因此增加任何文字。`
     : ''
 
   const lines = [
     '角色：你是一名具备专业平面设计、教育行业品牌设计和印刷构图经验的艺术指导。',
     `任务：为研学活动设计${material.name}，生成最终的平面设计画面，而不是实体效果图。`,
-    input.activityType ? `项目背景：${input.activityType}研学活动。` : '',
+    input.activityType ? `项目背景：${describe(input.activityType)}研学活动。` : '',
     `成品规格：宽 ${input.size.w} × 高 ${input.size.h} ${input.size.unit}，成品比例 ${ratio}。`,
     // 模型给不出成品比例时，让它把成品画面完整摆在画布里、四周留白，而不是把构图硬撑满——
     // 这样裁下来的仍是一张比例正确的设计稿（分辨率会比较低，界面上另有说明）。
     input.canvasRatio
-      ? `输出画布：这次输出的画布比例是 ${input.canvasRatio}，和成品比例不同。请把比例为 ${ratio} 的成品画面完整、居中地放在画布里，${input.size.w >= input.size.h ? '左右撑满画布宽度，上下' : '上下撑满画布高度，左右'}多出来的部分留纯白空白，不要在空白处画任何内容，也不要拉伸变形。`
+      ? `输出画布：这次输出的画布比例是 ${input.canvasRatio}，和成品比例不同。请把比例为 ${ratio} 的成品画面完整、居中地放在画布里，${paddingEdges(input.size, input.canvasRatio) === '上下' ? '左右撑满画布宽度，上下' : '上下撑满画布高度，左右'}多出来的部分留纯白空白，不要在空白处画任何内容，也不要拉伸变形。`
       : '',
     spec.craft ? `工艺限制：${spec.craft}` : '',
     exact.length
       ? `准确文字：画面中只出现下面这些文字，逐字照写，不增加、不删改、不翻译：${exact.map(x => `${x.field.label}「${x.value}」`).join('；')}。`
       : '准确文字：画面中不出现任何文字。',
-    context.length ? `画面依据（只用来决定画什么，不要把这些内容画成文字）：${context.map(x => `${x.field.label}「${x.value}」`).join('；')}。` : '',
+    context.length ? `画面依据（只画场景，不把主题写在图里）：${context.map(x => describe(x.value.replace(/^【(?:仿真|测试|示例)】/, ''))).filter(Boolean).join('；')}。` : '',
     specLine,
     scenePlan
-      ? `${planLine}${chosenStyle ? `风格约束：${chosenStyle}。` : ''}让中文艺术字与插画、色彩、造型和空间深度融合。`
-      : `视觉风格：${visualStyle}；让中文艺术字与插画、色彩、造型和空间深度融合。`,
-    clean(input.extra) ? `补充要求：${clean(input.extra)}。` : '',
+      ? `${planLine}${chosenStyle ? `风格约束：${chosenStyle}。` : ''}`
+      : `视觉风格：${visualStyle}；${noText ? '突出自然的场景构图、色彩与空间层次。' : ''}`,
+    noText ? '' : '让中文艺术字与插画、色彩、造型和空间深度融合。',
+    describe(input.extra) ? `补充要求：${describe(input.extra)}。` : '',
     `物料专属构图规则：${fillDirective(spec.directive, input.values, ratio)}`,
     reserved.length ? `精确信息预留区：为以下内容留出干净、没有文字的区域，后续再叠加真实内容，不要自己填写：${reserved.join('、')}。` : '',
-    '禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息；不绘制二维码、条形码、印章和 Logo；不出现提示词里没有给出的文字。',
+    noText ? '禁止事项：仅输出纯插画。整个画面不得出现任何文字、数字、字母、符号、标志、二维码、印章或水印。' : '禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息；不绘制二维码、条形码、印章和 Logo；不出现提示词里没有给出的文字。',
     '交付限制：完整的正视平面设计，无透视、无展架或手机样机、无水印；重要内容不超出安全区。',
   ]
   return lines.filter(Boolean).join('\n')

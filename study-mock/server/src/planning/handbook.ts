@@ -1,0 +1,145 @@
+import { checkedFile } from './handbook-store.ts';
+/** 手册正文与附件分开：正文分受众、按章更新；通用策划快照只返回摘要。 */
+import { HttpError } from '../errors.ts';
+import { appendEvent, LIMITS, type Actor, type PlanningDoc, type Artifact } from './model.ts';
+import { stageGate } from './service.ts';
+
+export const CHAPTERS = {
+  student: ['intro', 'packing', 'schedule', 'tasks', 'safety', 'evaluation'],
+  teacher: ['staffing', 'rollcall', 'schedule', 'guidance', 'emergency', 'evaluation'],
+};
+export type Audience = keyof typeof CHAPTERS;
+export interface HandbookChapter {
+  content: string;
+  inputRevision: number;
+  source: Actor;
+  updatedAt: number;
+  stale: boolean;
+  staleReason: string | null;
+}
+export interface Handbook {
+  version: number;
+  revision: number;
+  chapters: Record<string, HandbookChapter>;
+}
+export function audienceOf(value: unknown): Audience {
+  if (value === 'student' || value === 'teacher') return value;
+  throw new HttpError(400, 'invalid_audience', '请选择学生手册或教师带队手册');
+}
+export function artifactAudience(type: string): Audience | undefined {
+  return type === 'student_handbook' ? 'student' : type === 'teacher_handbook' ? 'teacher' : undefined;
+}
+export function studentHandbookContainsPrivate(doc: PlanningDoc, value: string): boolean {
+  const compact = (text: string) => text.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g, '').toLowerCase();
+  const text = compact(value);
+  const privateValues = [doc.requirements.contact?.value, doc.requirements.specialCare?.value,
+    ...doc.resources.map(r => r.provider), ...doc.budgetItems.map(i => i.hubRef?.snapshot.supplierName)];
+  return /报价|预算|单价|供应商|收款|对公账户|联系人|通讯录|点名表|特殊照护|身份证|[¥￥$]\d|\d+(?:\.\d+)?(?:万|千)?元(?!素)|1[3-9]\d{9}|0\d{2,3}-?\d{7,8}|[\w.+-]+@[\w.-]+\.[a-z]+/.test(text.replace(/(\d)[-－](?=\d)/g, '$1'))
+    || privateValues.some(v => typeof v === 'string' && compact(v).length >= 2 && text.includes(compact(v)));
+}
+function factsOf(doc: PlanningDoc, audience: Audience) {
+  const facts: Record<string, string | number> = {};
+  const keys = ['school','grade','startDate','endDate','destination','theme'];
+  if (audience === 'teacher') keys.push('students','teachers','contact');
+  for (const key of keys) {
+    const value = doc.requirements[key]?.value;
+    if (value != null && (audience === 'teacher' || !studentHandbookContainsPrivate(doc, String(value)))) facts[key] = value;
+  }
+  return facts;
+}
+export function handbookView(doc: PlanningDoc, audience: Audience, render = false) {
+  const book = doc.handbooks?.[audience];
+  const keys = CHAPTERS[audience];
+  const chapters: Record<string, HandbookChapter> = {};
+  for (const key of keys) {
+    const item = book?.chapters[key];
+    if (!item) continue;
+    if (audience === 'student' && studentHandbookContainsPrivate(doc, item.content)) {
+      if (render) throw new HttpError(409, 'handbook_private', '学生手册含不适合公开的信息，请先修改');
+      chapters[key] = { ...item, content: '', stale: true, staleReason: '含不适合公开的信息，请重写本章' };
+    } else chapters[key] = item;
+  }
+  const ready = keys.every(k => chapters[k]?.content && !chapters[k]?.stale);
+  if (render && !ready) throw new HttpError(409, 'handbook_incomplete', '请补齐手册并核对过期的章节，再出文件');
+  return { projectId: doc.projectId, revision: doc.revision, audience, version: book?.version ?? 0, chapters, facts: factsOf(doc, audience), ready, keys };
+}
+export function handbookSummaries(doc: PlanningDoc) {
+  const summary = (who: Audience) => {
+    const view = handbookView(doc, who);
+    return { version: view.version, ready: view.ready, count: Object.keys(view.chapters).length };
+  };
+  return { student: summary('student'), teacher: summary('teacher') };
+}
+export function invalidateDelivery(doc: PlanningDoc, reason: string) {
+  for (const key of ['handbook','delivery'] as const) {
+    const c = doc.confirmations[key];
+    if (c) { c.stale = true; c.staleReason = reason; }
+  }
+}
+export function editHandbook(current: PlanningDoc, audience: Audience, body: Record<string, unknown>, actor: Actor, now: number) {
+  const doc = structuredClone(current);
+  doc.handbooks ??= {};
+  const book = doc.handbooks[audience] ??= { version: 0, revision: 0, chapters: {} } as Handbook;
+  const changes = body.chapters === undefined ? {} : body.chapters;
+  const keep = body.keep === undefined ? [] : body.keep;
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Array.isArray(keep))
+    throw new HttpError(400, 'invalid_chapter', '手册正文应按章节提交');
+  const keys = CHAPTERS[audience];
+  let changed = false;
+  for (const key of keep) {
+    if (actor !== 'user') throw new HttpError(403, 'user_only', '仅本人可以核对并保留原文');
+    if (typeof key !== 'string' || !keys.includes(key) || !book.chapters[key] || Object.hasOwn(changes, key))
+      throw new HttpError(400, 'invalid_chapter', '请先选择要保留的原章节');
+    const c = book.chapters[key]!;
+    if (audience === 'student' && studentHandbookContainsPrivate(doc, c.content)) throw new HttpError(409, 'handbook_private', '请先删除学生手册中的内部信息');
+    if (c.stale) {
+      book.chapters[key] = { ...c, inputRevision: current.revision, updatedAt: now, source: actor, stale: false, staleReason: null };
+      changed = true;
+    }
+  }
+  for (const [key, raw] of Object.entries(changes)) {
+    if (!keys.includes(key) || typeof raw !== 'string' || raw.length > LIMITS.sectionChars)
+      throw new HttpError(400, 'invalid_chapter', '请检查手册章节名称、正文格式及长度');
+    const old = book.chapters[key];
+    const content = raw.trim();
+    if (content === (old?.content ?? '')) continue;
+    if (actor === 'agent' && old?.source === 'user') throw new HttpError(409, 'user_edited_section', '本章已由你编辑，请本人修改');
+    if (audience === 'student' && studentHandbookContainsPrivate(doc, content)) throw new HttpError(400, 'handbook_private', '学生手册不能含报价、供应商或个人联络等内部信息');
+    if (!content) delete book.chapters[key];
+    else book.chapters[key] = { content, source: actor, inputRevision: current.revision, updatedAt: now, stale: old?.stale ?? false, staleReason: old?.staleReason ?? null };
+    changed = true;
+  }
+  if (!changed) return null;
+  // 手册是方案之后的阶段：方案没经用户确认，Agent 不能先写手册（用户已同意先做后面的除外）。
+  if (stageGate(current, actor, 'handbook', body.proceedUnconfirmed === true)) doc.ahead = { grantedAt: now };
+  if (actor === 'agent' && doc.confirmations.handbook && !doc.confirmations.handbook.stale)
+    throw new HttpError(403, 'user_only', '手册已经确认，请先由本人撤回确认');
+  book.version++;
+  book.revision = ++doc.revision;
+  doc.updatedAt = now;
+  doc.updatedBy = actor;
+  for (const a of doc.artifacts) if (artifactAudience(a.type) === audience) {
+    a.stale = true; a.staleReason = '手册正文已修改'; a.reviewStatus = 'draft';
+  }
+  invalidateDelivery(doc, '手册正文已修改');
+  if (doc.review) doc.review.stale = true;
+  appendEvent(doc, 'handbook', actor, (audience === 'student' ? '学生手册' : '教师带队手册') + '已更新至第 ' + book.version + ' 版', now);
+  return { doc };
+}
+export function verifyHandbookFile(doc: PlanningDoc, type: Artifact['type'], version: unknown, inputRevision: number, url: string | null) {
+  const audience = artifactAudience(type);
+  if (!audience) return;
+  const book = doc.handbooks?.[audience];
+  if (!book && version === undefined) return; // 兼容历史的外部成果登记，不视为正文版。
+  if (!book || version !== book.version || inputRevision < book.revision)
+    throw new HttpError(409, 'handbook_version', '手册正文已变更，请按当前版本重新出件');
+  handbookView(doc, audience, true);
+  const prefix = '/study/api/projects/' + doc.projectId + '/planning/handbooks/' + audience + '/files/';
+  const suffix = url?.startsWith(prefix) ? url.slice(prefix.length) : '';
+  const name = /^v[1-9]\d*-r[1-9]\d*-[a-f0-9]{32}\/[a-f0-9]{64}\.(docx|pptx|pdf)$/.test(suffix)
+    ? doc.projectId + '-' + audience + '-' + suffix.replace('/', '-') : '';
+  if (!name.startsWith(doc.projectId + '-' + audience + '-v' + book.version + '-r' + inputRevision + '-'))
+    throw new HttpError(409, 'handbook_file', '请选择本项目对应版本和受众的手册文件');
+  checkedFile(name);
+  return book.version;
+}

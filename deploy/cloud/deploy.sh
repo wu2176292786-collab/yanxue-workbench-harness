@@ -182,21 +182,15 @@ if ! docker info 2>/dev/null | grep -q runsc; then
 fi
 echo "  runsc registered"
 
-# ── 3. 实例镜像（amd64，缺失才构建；构建约 7 分钟）────────────────────────
-INSTANCE_IMAGE="$(grep -E '^YX_INSTANCE_IMAGE=' .env | tail -1 | cut -d= -f2)"
+# ── 3. 实例镜像（amd64，按内容缓存；构建约 7 分钟）────────────────────────
+# grep 无匹配会在 pipefail 下提前退出，导致默认标签失效。环境覆盖顺序同 Compose。
+INSTANCE_IMAGE="${YX_INSTANCE_IMAGE:-$(sed -n 's/^YX_INSTANCE_IMAGE=//p' .env | tail -1)}"
 INSTANCE_IMAGE="${INSTANCE_IMAGE:-yx-harness:cloud-amd64}"
 step "3/7 实例镜像 $INSTANCE_IMAGE"
-if docker image inspect "$INSTANCE_IMAGE" >/dev/null 2>&1; then
-  echo "  已存在，跳过构建（强制重建：BUILD_HARNESS=1 ./deploy.sh）"
-else
-  echo "  构建中（首次约 7 分钟）…"
-  docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" "$REPO_ROOT" \
-    || fail "实例镜像构建失败"
-fi
-if [ "${BUILD_HARNESS:-0}" = "1" ]; then
-  docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" "$REPO_ROOT" \
-    || fail "实例镜像构建失败"
-fi
+# 每次按内容缓存构建，确保管理清单与本次实例镜像来自同一批输出。
+docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" "$REPO_ROOT" \
+  || fail "实例镜像构建失败"
+export YX_INSTANCE_IMAGE="$INSTANCE_IMAGE"
 
 # ── 3.1 浏览器镜像（Chromium；首次构建约 5–10 分钟）──────────────────────
 BROWSER_IMAGE="yx-browser:20261205"
@@ -216,6 +210,7 @@ step "4/8 构建并启动 compose 栈"
 cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
 trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
 $COMPOSE build spawner study-backend gateway-front web-proxy || fail "服务镜像构建失败"
+sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" yx-spawner:wave2 || fail "实例和管理台插件清单校验失败"
 rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
 $COMPOSE up -d --wait litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
   $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream

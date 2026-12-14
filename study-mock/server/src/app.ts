@@ -49,6 +49,7 @@ import { extractPdfText } from './extract/pdf.ts';
 import { parsePlanText, suggestMaterials, fallbackSuggest, textLlmConfigured, TextLlmError } from './plans/parse.ts';
 import { buildWorkspaceOverview } from './workspace/overview.ts';
 import { registerTemplateRoutes } from './templates/routes.ts';
+import { channelAspects, loadImageCapabilities } from './templates/image-capabilities.ts';
 import { registerTemplateRefRoutes } from './templates/refs.ts';
 import type { TemplateStore } from './templates/store.ts';
 import { assetFileUrl, registerAssetRoutes } from './assets/routes.ts';
@@ -58,6 +59,9 @@ import { registerPlanningRoutes } from './planning/routes.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
+import { registerStudioRoutes } from './studio/routes.ts';
+import { MATERIAL_BY_ID as STUDIO_MATERIAL_BY_ID } from './studio/materials.ts';
+import { registerTelemetry, type TelemetrySink } from './telemetry/index.ts';
 import type { VisualStore } from './visual/store.ts';
 import { registerContextRoutes } from './context/routes.ts';
 import { contextHubBridge } from './context/planning-link.ts';
@@ -88,11 +92,11 @@ declare module 'fastify' {
 
 /**
  * 无需租户凭据的公开面（契约 §6.6）：
- * 健康检查、物料目录、认证端点、公共种子文件。
+ * 健康检查、物料目录、生图能力表、认证端点、公共种子文件。
  */
 export function tenantPublicPath(url: string): boolean {
   const path = (url.split('?')[0] ?? '').replace(/\/+$/, '') || '/';
-  if (path === '/api/health' || path === '/api/materials') return true;
+  if (path === '/api/health' || path === '/api/materials' || path === '/api/image-capabilities') return true;
   if (path === '/api/auth' || path.startsWith('/api/auth/')) return true;
   if (path === '/api/files/public' || path.startsWith('/api/files/public/')) return true;
   return false;
@@ -119,6 +123,8 @@ export interface AppDeps {
   contextFilesDir?: string;
   /** 项目视觉规范与项目主视觉；不提供时 /api/projects/:id/visual/* 返回 503。 */
   visualStore?: VisualStore;
+  /** 使用埋点（只记元数据）；不提供时不记录。 */
+  telemetry?: TelemetrySink;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -392,6 +398,21 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     },
   }));
 
+  // 生图模型能力表（比例 ↔ 像素 ↔ 哪些模型真的接受）。与实例入口、模板中心
+  // 读的是同一份 src/image-model-capabilities.json；物料模式用它按当前模型
+  // 过滤比例，不吸附到会被上游 400 拒绝的项。不含任何租户数据，公开可读。
+  app.get('/api/image-capabilities', async (_req, reply) => {
+    const capabilities = loadImageCapabilities();
+    void reply.header('cache-control', 'public, max-age=300');
+    return {
+      version: capabilities.version,
+      updatedAt: capabilities.updatedAt,
+      aspects: channelAspects(capabilities),
+      models: capabilities.models,
+      unknownModel: capabilities.unknownModel,
+    };
+  });
+
   app.get('/api/materials', async () => ({
     materials: Object.values(MATERIALS).map((m) => ({
       id: m.id,
@@ -402,6 +423,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       negativeSpaceHint: m.negativeSpaceHint,
       aspectLabel: m.aspectLabel,
       hasTemplate: m.hasTemplate,
+      // 图像工作台有没有这种物料的规格（字段、构图规则）。物料只有这一张表，工作台做得了的是其中一部分。
+      workbench: STUDIO_MATERIAL_BY_ID.has(m.id),
       generationPx: generationPixelsFor(m),
       printPx: printPixelsFor(m),
     })),
@@ -939,7 +962,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         throw new HttpError(400, 'invalid_field', 'specs must be an object');
       }
       if (JSON.stringify(b.specs).length > 2048) throw new HttpError(400, 'invalid_field', 'specs must serialize to at most 2KB');
-      patch.specs = b.specs as Record<string, unknown>;
+      // specs.studio 是物料任务单的内容（studio/sheet.ts），只能经任务单的接口改；这里整份替换 specs 时原样保留它。
+      const { studio: _ignored, ...rest } = b.specs as Record<string, unknown>;
+      patch.specs = { ...rest, ...(row.specs.studio !== undefined ? { studio: row.specs.studio } : {}) };
     }
     if (Object.keys(patch).length) {
       await projectStore.patchMaterial(id, materialRowId, patch);
@@ -1068,6 +1093,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     assertProjectWrite,
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
+  registerTelemetry(app, { sink: deps.telemetry, tenantIdOf });
+  registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite });
   registerVisualRoutes(app, {
     visualStore: deps.visualStore,
     planningStore: deps.planningStore,

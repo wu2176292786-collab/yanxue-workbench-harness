@@ -123,6 +123,11 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-node[data-s="cancelled"] { opacity: .78 }
 .xc-node[data-selected="true"] { box-shadow: 0 0 0 3px rgba(255,122,26,.22), 0 6px 16px -12px rgba(28,25,23,.35) }
 .xc-node.agent { width: 168px; min-height: 64px; background: linear-gradient(160deg, #fff, #fff4ea); border-color: rgba(255,122,26,.35) }
+.xc-node.stage-node { width: 168px; min-height: 60px; padding-right: 20px }
+.xc-node.stage-node b { font-size: 12.5px }
+.xc-node.stage-node[data-s="done"] { border-color: rgba(31,168,119,.5) }
+.xc-node .xc-caret { position: absolute; right: 5px; bottom: 5px; width: 14px; height: 14px; color: var(--xc-ink-3); display: grid; place-items: center }
+.xc-node .xc-caret svg { width: 12px; height: 12px }
 .xc-node.material { width: 140px }
 .xc-node .xc-badge { position: absolute; top: -8px; right: 8px; height: 17px; padding: 0 6px; border-radius: 999px; font-size: 10px; display: flex; align-items: center; background: #fff; border: 1px solid var(--xc-line-2); color: var(--xc-ink-2) }
 .xc-node .xc-state { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; color: #fff; box-shadow: 0 0 0 2px #fff }
@@ -133,6 +138,12 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-node[data-s="waiting"] .xc-state { background: var(--xc-warn) }
 .xc-node .react-flow__handle { opacity: 0; width: 6px; height: 6px; min-width: 0; min-height: 0; border: 0 }
 .xc-thumb { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; flex: none; background: #f1eeea }
+/* 展开阶段的分组框：浅色底包住全部子节点，只作视觉分组，点击穿透。 */
+.xc-group { width: 100%; height: 100%; border-radius: 14px; background: rgba(28,25,23,.035); border: 1px dashed var(--xc-line-2); padding: 5px 10px; box-sizing: border-box; pointer-events: none }
+.xc-group .react-flow__handle { opacity: 0; width: 6px; height: 6px; min-width: 0; min-height: 0; border: 0 }
+.xc-group-title { font-size: 11px; font-weight: 650; color: var(--xc-ink-3); letter-spacing: .02em }
+.react-flow__node-group { pointer-events: none }
+.react-flow__node-group .xc-group .react-flow__handle { pointer-events: none }
 .xc-edge-label { position: absolute; transform: translate(-50%, -50%); font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--xc-bad-soft); color: var(--xc-bad); pointer-events: none }
 
 /* 3D tool tiles */

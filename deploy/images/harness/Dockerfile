@@ -4,7 +4,7 @@
 # 用户 Harness 实例镜像（TASK-1.2）
 #
 # 结构：
-#   build  —— Node 24 + 编译工具，安装 runtime 依赖、构建 4 个研学插件、安装 profile 依赖
+#   build  —— Node 24 + 编译工具，安装 runtime 依赖、构建 profile 中的研学插件、安装 profile 依赖
 #   export —— 只挑运行时需要的文件，扔掉构建期 node_modules/src
 #   runtime—— node:24-bookworm-slim，非 root、只读根文件系统可运行、/data 唯一可写目录
 #
@@ -36,18 +36,20 @@ ENV DEBIAN_FRONTEND=noninteractive
 # 本机 Docker 出网经代理，对 deb.debian.org 有间歇性 EOF（SPIKE-04 同类问题）。
 # 换阿里云镜像并做整轮重试，避免单次 InRelease 失败就让构建挂掉。
 RUN set -eux; \
+    printf '%s\n' "${APT_MIRROR}" | grep -Eq '^[a-z0-9][a-z0-9.-]*[a-z0-9]$'; \
+    node -e 'require("node:fs").writeFileSync("/tmp/yx-apt-ca.pem",require("node:tls").rootCertificates.join("\n")+"\n")'; \
     if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+      sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
     fi; \
     apt_ok=0; \
     for attempt in $(seq 1 20); do \
-      if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update \
-         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends \
+      if apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem update \
+         && apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem install -y --no-install-recommends \
               python3 make g++ ca-certificates; then apt_ok=1; break; fi; \
       echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; \
     done; \
     [ "$apt_ok" = "1" ]; \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*; rm -f /tmp/yx-apt-ca.pem
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
@@ -70,19 +72,27 @@ RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-cli
 COPY deploy/images/harness/patch-composer-guard.mjs /tmp/patch-composer-guard.mjs
 RUN node /tmp/patch-composer-guard.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
 
+# Session open failure self-heals: bounded backoff retry instead of a dead
+# 'error' state that locked the composer forever (stress7 W2).
+COPY deploy/images/harness/patch-session-reopen.mjs /tmp/patch-session-reopen.mjs
+RUN node /tmp/patch-session-reopen.mjs /src/runtime/node_modules/@deepseek-ai/dsh-api-session-controller/lib/client.js
+
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
+COPY deploy/profiles/study-lite/package.json ./deploy/profiles/study-lite/
+COPY services/spawner/scripts/study-plugins.mjs ./services/spawner/scripts/
+RUN node services/spawner/scripts/study-plugins.mjs > /tmp/study-plugins
 COPY plugins ./plugins
-COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs ./deploy/images/harness/
+COPY deploy/images/harness/patch-tool-output.mjs deploy/images/harness/patch-tool-web.mjs deploy/images/harness/plain-gateway-error.mjs ./deploy/images/harness/
 RUN node deploy/images/harness/patch-tool-output.mjs runtime/node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js
 RUN set -eux; \
-    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
+    for p in $(cat /tmp/study-plugins); do \
       cd "/src/plugins/$p"; \
       npm ci --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000; \
       npm run build; \
     done
 
 # 3) 插件 lib 在运行时 import 的两个宿主包。放在 plugins/ 根，
-#    让 4 个插件共用一份，避免把各自的 dev node_modules 带进镜像。
+#    让 研学插件共用一份，避免把各自的 dev node_modules 带进镜像。
 # 前置 FROM 的 ARG 在 RUN 里不可见，必须在阶段内重新声明（否则版本为空 → 装到 latest）。
 ARG DSH_VERSION=0.2.3-alpha.3
 RUN mkdir -p /export/plugins \
@@ -92,7 +102,7 @@ RUN mkdir -p /export/plugins \
        "@deepseek-ai/dsh-tools@${DSH_VERSION}" "@deepseek-ai/dsh-llm@${DSH_VERSION}" \
   && node -e "for (const p of ['dsh-tools','dsh-llm']) { const v = require('/export/plugins/node_modules/@deepseek-ai/' + p + '/package.json').version; if (v !== process.env.DSH_VERSION) { console.error(p + ' 版本不符：' + v + ' != ' + process.env.DSH_VERSION); process.exit(1) } }"
 
-# 4) profile 依赖（dsh-image-gen + 4 个 link: 插件）。
+# 4) profile 依赖（dsh-image-gen + 各 link: 插件）。
 COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
 # pnpm 写的 .pnpm-workspace-state 是 0600；入口脚本要以非 root 复制整个
 # profile 到 /data，必须让运行用户可读。
@@ -118,16 +128,21 @@ RUN node /tmp/patch-image-gen.mjs \
 FROM build AS export
 
 RUN set -eux; \
-    for p in study-material-design study-agui-bridge study-manual study-execution-canvas study-agent-guard study-radar study-planning study-context-hub study-rag; do \
+    for p in $(cat /tmp/study-plugins); do \
       mkdir -p "/export/plugins/$p"; \
       cd "/src/plugins/$p"; \
       cp -a package.json cordis.patch.yml lib /export/plugins/$p/; \
       for extra in vendor references skills; do \
         if [ -d "$extra" ]; then cp -a "$extra" "/export/plugins/$p/"; fi; \
       done; \
-    done
+    done; \
+    mkdir -p /export/plugins/study-material-design/scripts; \
+    cp -a /src/plugins/study-material-design/scripts/crop-to-ratio.py /export/plugins/study-material-design/scripts/
 
 # ───────────────────────────────── runtime ───────────────────────────────────
+COPY services/spawner/scripts/generate-builtin-plugin-inventory.mjs ./services/spawner/scripts/
+RUN node services/spawner/scripts/generate-builtin-plugin-inventory.mjs /export/plugins /export/builtin-plugin-inventory.json
+
 FROM ${NODE_IMAGE} AS runtime
 
 ARG APT_MIRROR=mirrors.aliyun.com
@@ -142,19 +157,21 @@ ENV DEBIAN_FRONTEND=noninteractive
 #   LibreOffice 回退 OpenSymbol（无 CJK 字形），PDF 变成白纸。这里装可自由
 #   分发的等价字体，默认家族名即 Noto Serif/Sans CJK SC 与 Liberation。
 RUN set -eux; \
+    printf '%s\n' "${APT_MIRROR}" | grep -Eq '^[a-z0-9][a-z0-9.-]*[a-z0-9]$'; \
+    node -e 'require("node:fs").writeFileSync("/tmp/yx-apt-ca.pem",require("node:tls").rootCertificates.join("\n")+"\n")'; \
     if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+      sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
     fi; \
     apt_ok=0; \
     for attempt in $(seq 1 20); do \
-      if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update \
-         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends \
+      if apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem update \
+         && apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=60 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem install -y --no-install-recommends \
               bubblewrap util-linux python3 python3-venv ca-certificates \
               fontconfig fonts-noto-cjk fonts-liberation; then apt_ok=1; break; fi; \
       echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; \
     done; \
     [ "$apt_ok" = "1" ]; \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*; rm -f /tmp/yx-apt-ca.pem
 
 # 宋体→Noto Serif CJK SC、黑体→Noto Sans CJK SC、Times New Roman→Liberation Serif。
 # 系统层兜底（libreoffice-kit 自身还有 fontkit fallback，两层互补）。
@@ -176,12 +193,17 @@ RUN node /tmp/patch-tool-web.mjs \
       /opt/harness/runtime/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js \
   && rm -f /tmp/patch-tool-web.mjs
 COPY --from=export /export/plugins /opt/harness/plugins
+COPY --from=export --chmod=0400 /export/builtin-plugin-inventory.json /opt/harness/builtin-plugin-inventory.json
 COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/study-lite
 # 平台级模板参考图（44 张，只读）：插件静态路由优先读 /opt/harness/template-refs。
 # 云上共享后端也通过 /api/template-refs/* 提供同一份内容（便于不重建镜像地更新）；
 # 镜像内副本保证实例与后端短暂断连时模板卡片仍能渲染。
 COPY template-refs /opt/harness/template-refs
 COPY deploy/images/harness/entrypoint.mjs deploy/images/harness/user-layer.mjs deploy/images/harness/plugin-controls.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
+# 生图能力表：全仓库唯一的一份（研学后端与模板中心读的是同一个文件），入口脚本
+# 从同目录读它来生成 openaiCompatSizes。漏了这一行实例仍能启动，但不会下发比例表。
+COPY study-mock/server/src/image-model-capabilities.json /opt/harness/bin/image-model-capabilities.json
+COPY deploy/images/harness/image-capabilities.mjs /opt/harness/bin/image-capabilities.mjs
 
 # 非 root 运行用户；/data 是唯一可写目录（命名卷首次挂载会继承此处的属主）。
 RUN mkdir -p /data \

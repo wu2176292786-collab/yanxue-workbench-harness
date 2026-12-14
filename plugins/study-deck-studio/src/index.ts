@@ -5,11 +5,18 @@
  * 精修：让 Agent 看着真实 PPTX 的页面元素清单，对某一页做「只动点名元素」的修改，并能撤销。
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { createReadStream, statSync } from 'node:fs'
+import { constants, realpathSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createOfflineShowcasePilot, SHOWCASE_API } from './showcase-pilot.ts'
+import { createLiveImageGateway } from './showcase-live-gateway.ts'
+import { createLiveShowcase } from './showcase-live.ts'
+import { createStageAttachments } from './stage-attachments.ts'
+import { createStagePreview } from './stage-preview.ts'
+import { DeckFileError } from './deck-file.ts'
 import { registerDeckStudioTools } from './tools.ts'
 
 export const name = 'dsh-study-deck-studio'
@@ -40,13 +47,38 @@ export function apply(ctx: Context, config: Config = {}): void {
   const deckRoot = resolve(config.deckRoot ?? defaultDeckRoot)
   mkdirSync(deckRoot, { recursive: true })
 
+  const attachments = createStageAttachments()
   registerDeckStudioTools(ctx, {
     deckRoot,
     maxSnapshotsPerSlide: config.maxSnapshotsPerSlide ?? 5,
     fontFace: config.fontFamily ?? 'PingFang SC',
     fileUrlPrefix: FILE_PREFIX,
     studyApiBase: config.studyApiBase,
+    readStageImage: attachments.read,
   })
+
+  const preview = createStagePreview(realpathSync(deckRoot), { base: config.studyApiBase })
+
+  // Only explicitly selected synthetic project + artifact; no paid mode in this wiring.
+  const offline = process.env.YX_PPT_SHOWCASE_MODE === 'offline-fixture' &&
+    process.env.YX_PPT_SHOWCASE_FIXTURE_PROJECT && process.env.YX_PPT_SHOWCASE_FIXTURE_ARTIFACT
+    ? createOfflineShowcasePilot({ project:process.env.YX_PPT_SHOWCASE_FIXTURE_PROJECT, artifact:process.env.YX_PPT_SHOWCASE_FIXTURE_ARTIFACT,
+        deckRoot:realpathSync(deckRoot), studyApiBase:config.studyApiBase, ocrExecutable:process.env.YX_PPT_SHOWCASE_OCR_EXE,
+        runtime:process.env.YX_PPT_HOST_RUNTIME || resolve(here,'..','..','..','runtime') })
+    : null
+  if(offline) ctx.effect(()=>()=>{void offline.close()})
+  const tenant=process.env.YX_TENANT_ID?.trim()
+  const host=process.env.YX_INSTANCE_HOST?.trim()
+  // Compatibility: a mirrored or prewarmed instance must not open a paid path.
+  const enabledTenant=process.env.YX_PPT_SHOWCASE_TENANT
+  const gateway=process.env.YX_PPT_SHOWCASE_MODE==='live' && tenant &&
+    (enabledTenant==='all'||tenant===enabledTenant) && host && /^[a-z0-9.-]{3,253}$/.test(host)
+    ? createLiveImageGateway(process.env) : null
+  const live=gateway&&tenant&&host ? createLiveShowcase({gateway,tenant,host,deckRoot:realpathSync(deckRoot),
+    batchEnabled:process.env.YX_PPT_BATCH_ENABLED==='1',
+    studyApiBase:config.studyApiBase,ocrExecutable:process.env.YX_PPT_SHOWCASE_OCR_EXE,
+    runtime:process.env.YX_PPT_HOST_RUNTIME || resolve(here,'..','..','..','runtime')}) : null
+  if(live)ctx.effect(()=>()=>{void live.close()})
 
   // 下载/预览：让生成的 PPTX 有真实链接，策划工作台登记成果时要用。
   ctx.effect(() =>
@@ -56,16 +88,22 @@ export function apply(ctx: Context, config: Config = {}): void {
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const url = new URL(req.url ?? '/', 'http://localhost')
         try {
+          if (url.pathname===SHOWCASE_API || url.pathname.startsWith(SHOWCASE_API+'/')) {
+            if(live) return live.handler(req,res,url)
+            if(offline) return offline.handler(req,res,url)
+            json(res,404,{message:'此工作台未开启放映试点。'});return
+          }
           if (req.method === 'GET' && url.pathname.startsWith(`${FILE_PREFIX}/`)) {
             const rest = decodeURIComponent(url.pathname.slice(FILE_PREFIX.length + 1))
-            if (!rest || rest.includes('\0')) {
+            if (!/^[^./\\\x00-\x1f][^/\\\x00-\x1f]*\.pptx$/i.test(rest)) {
               json(res, 400, { error: 'invalid_path', message: '文件路径无效' })
               return
             }
-            const filePath = resolve(deckRoot, rest)
-            const inRoot = filePath.startsWith(resolve(deckRoot) + '/')
-            const stat = inRoot ? statSync(filePath, { throwIfNoEntry: false }) : undefined
-            if (!stat?.isFile()) {
+            const filePath = join(realpathSync(deckRoot), rest)
+            const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
+            const stat = await handle?.stat().catch(() => null)
+            if (!handle || !stat?.isFile()) {
+              await handle?.close()
               json(res, 404, { error: 'not_found', message: '文件不存在' })
               return
             }
@@ -75,7 +113,44 @@ export function apply(ctx: Context, config: Config = {}): void {
               'content-length': String(stat.size),
               'cache-control': 'private, max-age=60',
             })
-            createReadStream(filePath).pipe(res)
+            const stream = handle.createReadStream()
+            res.once('close', () => stream.destroy())
+            stream.on('error', () => res.destroy()).pipe(res)
+            return
+          }
+          if (req.method === 'POST' && url.pathname === '/study-deck/api/stage/attachment') {
+            res.setHeader('cache-control', 'private, no-store')
+            const project = url.searchParams.get('project') ?? '', artifact = url.searchParams.get('artifact') ?? ''
+            const version = url.searchParams.get('version') ?? ''
+            if (req.headers['sec-fetch-site'] !== 'same-origin' || !/^[a-f0-9]{64}$/.test(version)) {
+              json(res, 403, { message: '请从当前项目展播添加图片。' })
+              return
+            }
+            try {
+              const info = await preview(project, artifact, undefined, version)
+              if (!info.editable) throw new DeckFileError('read_only', '这份文稿不能编辑。')
+              json(res, 201, { attachment: await attachments.add(req, { project, artifact, version }) })
+            } catch (error) {
+              json(res, 400, { message: error instanceof DeckFileError ? error.message : '图片暂时没有上传，请刷新后重试。' })
+            }
+            return
+          }
+          if (req.method === 'GET' && url.pathname === '/study-deck/api/stage') {
+            res.setHeader('cache-control', 'private, no-store')
+            const rawPage = url.searchParams.get('page')
+            try {
+              const result = await preview(url.searchParams.get('project') ?? '', url.searchParams.get('artifact') ?? '',
+                rawPage === null ? undefined : Number(rawPage), url.searchParams.get('version') ?? undefined)
+              if (result.image) {
+                res.writeHead(200, { 'content-type': 'image/png', 'x-content-type-options': 'nosniff' })
+                res.end(result.image)
+              } else json(res, 200, result)
+            } catch (error) {
+              const code = error instanceof DeckFileError ? error.code : 'preview_unavailable'
+              const status = code === 'preview_changed' ? 409 : code === 'preview_busy' || code === 'preview_unavailable' ? 503 : 404
+              json(res, status, { error: code, message: code.startsWith('preview_') && error instanceof DeckFileError
+                ? error.message : '暂时无法排版预览；你仍可以下载原始 PPTX。' })
+            }
             return
           }
           if (req.method === 'GET' && url.pathname === '/study-deck/api/health') {
@@ -89,6 +164,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                 'study_undo_slide',
                 'study_generate_deck',
                 'study_generate_proposal_deck',
+                'study_generate_handbook_deck',
               ],
             })
             return

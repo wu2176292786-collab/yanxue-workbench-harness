@@ -1,0 +1,45 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.3.8/schema.json",
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": false,
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnreachable": "error",
+        "noConstantCondition": "error",
+        "noSelfAssign": "error",
+        "noInvalidUseBeforeDeclaration": "error"
+      },
+      "suspicious": {
+        "noDebugger": "error",
+        "noDuplicateObjectKeys": "error",
+        "noDuplicateCase": "error",
+        "noFallthroughSwitchClause": "error",
+        "noAsyncPromiseExecutor": "error"
+      }
+    }
+  },
+  "files": {
+    "includes": [
+      "plugins/**",
+      "services/**",
+      "study-mock/server/**",
+      "evals/**",
+      "scripts/**",
+      "deploy/**",
+      "!**/lib/**",
+      "!**/dist/**",
+      "!**/node_modules/**",
+      "!**/*.d.mts",
+      "!deploy/cloud/landing/**"
+    ]
+  }
+}

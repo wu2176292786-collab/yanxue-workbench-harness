@@ -38,6 +38,8 @@ export interface LoginRateLimitConfig {
 export interface InstanceConfig {
   /** M1 镜像，默认 yx-harness:m1。 */
   image: string;
+  /** 单账号灰度，仅影响新建容器。两项均未配置时关闭。 */
+  canary: Readonly<{ userId: string; imageId: string }> | null;
   /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
   network: string;
   /**
@@ -134,10 +136,8 @@ export interface CreditsConfig {
   dailyFreeCredits: number;
   /** 固定记账汇率（USD per CNY），与网关预算口径一致。 */
   usdPerCny: number;
-  /** LiteLLM 管理面地址（每日 spend 清零、可选模型管理 API）。 */
+  /** LiteLLM 管理面地址（模型定价同步）。 */
   litellmAdminUrl: string;
-  /** LiteLLM master key；只在内存/请求头里用，不落日志。 */
-  litellmMasterKey: string;
   /** 允许通过 Docker API 重启的网关容器名；空串表示不提供「应用并重启」。 */
   litellmContainer: string;
   /** 云上 LiteLLM 配置文件的绝对路径（双写目标）；空串表示仅写积分库。 */
@@ -465,6 +465,21 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   const instanceImage = env.YX_INSTANCE_IMAGE?.trim() || "yx-harness:m1";
   if (!instanceImage) add("YX_INSTANCE_IMAGE 不能为空");
 
+  // 只接受 auth/service 生成的单个 users.id 与本机不可变镜像 ID。
+  // 不接受用户名、列表、通配符、短哈希、可被重新打标的 tag 或 Docker CLI 参数。
+  const canaryUserId = env.YX_INSTANCE_CANARY_USER_ID?.trim() ?? "";
+  const canaryImageId = env.YX_INSTANCE_CANARY_IMAGE_ID?.trim() ?? "";
+  let canary: InstanceConfig["canary"] = null;
+  if (canaryUserId || canaryImageId) {
+    if (!/^u_[A-Za-z0-9_-]{12}$/.test(canaryUserId)) {
+      add("YX_INSTANCE_CANARY_USER_ID 必须是单个有效的内部用户 ID");
+    } else if (!/^sha256:[0-9a-f]{64}$/.test(canaryImageId)) {
+      add("YX_INSTANCE_CANARY_IMAGE_ID 必须是本机完整 Docker 镜像 ID（sha256: 加 64 位小写十六进制）");
+    } else {
+      canary = { userId: canaryUserId, imageId: canaryImageId };
+    }
+  }
+
   const instanceNetwork = env.YX_INSTANCE_NETWORK?.trim() ?? "";
   if (appEnv === "production" && !instanceNetwork) {
     add("生产环境必须设置 YX_INSTANCE_NETWORK（实例隔离网络，通常为 tenant-net）；空网络只允许本机调试");
@@ -504,6 +519,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
 
   const instances: InstanceConfig = {
     image: instanceImage,
+    canary,
     network: instanceNetwork,
     runtime,
     seccompProfile,
@@ -583,7 +599,6 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     dailyFreeCredits: parseDecimal(env, "YX_CREDIT_DAILY_FREE_CREDITS", 50, { add }, 0, 1_000_000),
     usdPerCny: parseDecimal(env, "YX_USD_PER_CNY", 0.139, { add }, 0.0001, 1),
     litellmAdminUrl: (env.YX_LITELLM_ADMIN_URL?.trim() || "http://litellm:4000").replace(/\/+$/, ""),
-    litellmMasterKey: env.LITELLM_MASTER_KEY?.trim() ?? "",
     litellmContainer: env.YX_LITELLM_CONTAINER?.trim() ?? "",
     litellmConfigPath: env.YX_LITELLM_CONFIG_PATH?.trim() ?? "",
     imageStreamKey: env.YX_CREDITS_IMAGE_STREAM?.trim() || "yx:credits:image",
@@ -593,7 +608,6 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   if (credits.enabled) {
     if (!redisUrl) add("积分记账需要 YX_REDIS_URL（生图事件与配额对账）");
     if (!litellmDatabaseUrl) add("积分记账需要 YX_LITELLM_DATABASE_URL（文本 spend 读取）");
-    if (!credits.litellmMasterKey) add("积分每日预算清零需要 LITELLM_MASTER_KEY");
     if (credits.litellmContainer && !credits.litellmConfigPath) {
       add("配置了 YX_LITELLM_CONTAINER 但没有 YX_LITELLM_CONFIG_PATH（无处双写成本配置）");
     }
@@ -654,6 +668,7 @@ export function describeConfig(config: SpawnerConfig): string {
     `cookieSecure=${config.cookieSecure}`,
     `trustProxy=${config.trustProxy}`,
     `instances=${config.instances.maxInstances}/prewarm=${config.instances.prewarmSize}`,
+    `instanceCanary=${config.instances.canary ? "on" : "off"}`,
     `runtime=${config.instances.runtime}`,
     `endpoint=${config.instances.endpointMode}`,
     `instancePort=${config.instances.publicPort ?? "(default)"}`,

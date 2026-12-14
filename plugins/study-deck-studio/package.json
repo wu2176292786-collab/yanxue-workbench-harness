@@ -7,6 +7,7 @@
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./showcase": "./lib/showcase.js",
     "./package.json": "./package.json"
   },
   "files": [

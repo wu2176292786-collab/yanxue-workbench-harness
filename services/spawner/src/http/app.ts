@@ -658,7 +658,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
     }
 
     if (path === "/admin" && method === "GET") {
-      const user = await adminUser(req);
+      await adminUser(req);
       const service = requireAdmin();
       const [users, summary] = await Promise.all([service.listUsers(200), service.summary()]);
       const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));

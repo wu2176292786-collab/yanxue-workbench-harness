@@ -5,8 +5,7 @@
  *   1. 为所有活跃用户补发当日免费额度（补满式，00:00 Asia/Shanghai 重置）；
  *   2. 增量拉取 LiteLLM SpendLogs 记账（文本按 token）；
  *   3. 消费 image-quota Redis Stream 记账（生图按张）；
- *   4. 每个自然日第一次运行时调用 LiteLLM /global/spend/reset（预算清零）；
- *   5. 每天对账一次（余额 == Σ流水；当日免费额度等式）。
+ *   4. 每天对账一次（余额 == Σ流水；当日免费额度等式）。
  *
  * 任何一步失败都只记日志、不把进程带崩；下一轮重试。数据库迁移尚未执行时
  * 安静跳过（deploy.sh 会在容器起来后立即跑迁移）。
@@ -79,7 +78,6 @@ export class CreditsScheduler {
       if (images.events > 0 || images.skipped > 0) {
         this.#logger(`[credits] image ingest events=${images.events} images=${images.images} skipped=${images.skipped}`);
       }
-      await this.#options.ingest.maybeResetDailyBudget();
 
       const day = shanghaiDayKey(this.#now());
       if (this.#lastReconcileDay !== day) {

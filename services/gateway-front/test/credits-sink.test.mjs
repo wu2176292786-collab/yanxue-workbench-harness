@@ -209,3 +209,54 @@ describe("image credit events", () => {
     assert.equal(sink.calls.length, 1, "重放不能产生第二条记账事件");
   });
 });
+
+// Test the deployed config parser and the actual Redis settlement script together.
+test("no daily cap still meters successful images once, including edits", {
+  skip: !process.env.YX_TEST_REDIS_URL && "requires isolated YX_TEST_REDIS_URL",
+}, async (t) => {
+  const { loadFrontConfig } = await import("../src/config.ts");
+  const { RedisClient } = await import("../../image-quota/src/index.ts");
+  const stream = "test:images:" + crypto.randomUUID();
+  const key = crypto.randomUUID();
+  const cfg = loadFrontConfig({
+    YX_REDIS_URL: process.env.YX_TEST_REDIS_URL,
+    YX_CREDITS_IMAGE_STREAM: stream,
+    YX_IMAGE_QUOTA_ENABLED: "0",
+    YX_IMAGE_DAILY_LIMIT: "1",
+    YX_IMAGE_MAX_PER_REQUEST: "3",
+    YX_LITELLM_URL: upstreamBase,
+  });
+  const gateway = createGatewayFront(cfg);
+  const redis = new RedisClient({ url: process.env.YX_TEST_REDIS_URL });
+  const base = "http://127.0.0.1:" + await startServer(gateway.server);
+  t.after(async () => {
+    await gateway.close();
+    await redis.command(["DEL", stream]);
+    await redis.close();
+  });
+  async function request(id, n, status, route = "generations") {
+    const edit = route === "edits";
+    const form = new FormData();
+    form.append("model", "gpt-image-2.6-flare");
+    form.append("image", new Blob(["fixture"]), "a.png");
+    const res = await fetch(base + "/v1/images/" + route, {
+      method: "POST",
+      headers: { authorization: "Bearer " + key, "idempotency-key": id, ...(!edit && { "content-type": "application/json" }) },
+      body: edit ? form : JSON.stringify({model:"gpt-image-2.6-flare", n}),
+    });
+    await res.text();
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get("x-yanxue-image-remaining"), null);
+  }
+  await request("test_meter_001", 2, 200);
+  await request("test_meter_001", 2, 429);
+  await request("test_meter_002", 1, 200, "edits");
+  await request("test_meter_003", 4, 400);
+  upstreamHandler = (_, res) => res.end('{"data":[]}');
+  await request("test_meter_004", 1, 502);
+  upstreamHandler = (_, res) => { res.writeHead(500); res.end("{}"); };
+  await request("test_meter_005", 1, 502);
+  const events = await redis.command(["XRANGE", stream, "-", "+"]);
+  assert.deepEqual(events.map(([, fields]) => fields[fields.indexOf("count")+1]), ["2","1"]);
+  assert.ok(events.every(([, fields]) => fields.includes("gpt-image-2.6-flare") && fields.includes(createHash("sha256").update(key).digest("hex"))));
+});

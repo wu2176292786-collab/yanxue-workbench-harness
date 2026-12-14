@@ -12,20 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const repoRoot = join(here, '..', '..', '..')
-const outputPath = join(repoRoot, 'services', 'spawner', 'src', 'platform', 'builtin-plugin-inventory.json')
-
-const PLUGIN_DIRS = [
-  'study-material-design',
-  'study-agui-bridge',
-  'study-manual',
-  'study-execution-canvas',
-  'study-agent-guard',
-  'study-rag',
-  'study-radar',
-  'study-planning',
-]
+import { root as repoRoot, profileDirs } from './study-plugins.mjs'
 
 const CURATED = {
   'dsh-study-material-design': {
@@ -57,6 +44,10 @@ const CURATED = {
     summary: '商机雷达界面：监测规则、招投标商机列表与详情、收藏跟进和站内通知入口。',
     capabilities: ['商机列表', '监测规则界面', '商机详情', '收藏跟进'],
   },
+  'dsh-study-context-hub': {
+    summary: '企业空间管理供应商、报价、方案参考资料与经营档案，支持导入表格和策划选用。',
+    capabilities: ['供应商资源库', '报价版本', '参考方案', '表格导入'],
+  },
   'dsh-study-planning': {
     summary: '研学策划工作台：需求采集、课程规划、资源计调、研学方案、研学手册、质检交付六阶段画布。',
     capabilities: ['六阶段策划画布', '策划数据工具', '方案/手册衔接', '策划技能'],
@@ -83,10 +74,15 @@ function sha256(text) {
   return createHash('sha256').update(text).digest('hex')
 }
 
-function walk(root) {
+function walk(root, exported = false) {
+  // The image exports only runtime scripts (e.g. the ultra-wide crop helper).
+  // Do not publish local development scripts from the source checkout.
+  const allowed = new Set(['src','lib','package.json','cordis.patch.yml','skills','references','vendor'])
+  if (exported) allowed.add('scripts')
   const files = []
   function visit(dir) {
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      if (dir === root && !allowed.has(entry.name)) continue
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name)) visit(join(dir, entry.name))
         continue
@@ -111,40 +107,51 @@ function walk(root) {
   return files
 }
 
-const profilePath = join(repoRoot, 'deploy', 'profiles', 'study-lite', 'package.json')
-const profile = JSON.parse(readFileSync(profilePath, 'utf8'))
-const plugins = []
+export function buildInventory(exportRoot) {
+  const plugins = []
+  for (const dirName of profileDirs()) {
+    const dir = join(repoRoot, 'plugins', dirName)
+    if (!existsSync(dir)) throw new Error(`插件目录不存在：${dir}`)
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    const curated = CURATED[manifest.name] ?? {}
+    if (manifest.name !== 'dsh-' + dirName) throw new Error('清单包名与 profile 不匹配 ' + dirName)
+    // Development reads current sources. Production inventories the exported tree,
+    // plus a separate source snapshot from this very build.
+    const files = exportRoot
+      ? [...walk(dir).filter(f => f.path.startsWith('src/')), ...walk(join(exportRoot, dirName), true)]
+      : walk(dir).filter(f => !f.path.startsWith('lib/'))
+    if (exportRoot) {
+      for (const key of ['package.json', 'cordis.patch.yml', manifest.main, manifest.exports?.['./client']].filter(Boolean)) {
+        if (!files.some(f => f.path === key.replace(/^\.\//, ''))) throw new Error(dirName + ' 缺少 ' + key)
+      }
+    }
+    const patch = files.find((file) => file.path === 'cordis.patch.yml')
+    plugins.push({
+      packageName: manifest.name,
+      version: manifest.version ?? '0.0.0',
+      sourceDir: `plugins/${dirName}`,
+      description: curated.summary ?? manifest.description ?? '镜像内置插件。',
+      manifestDescription: manifest.description ?? '',
+      capabilities: curated.capabilities ?? [],
+      core: curated.core === true,
+      bundledInProfile: true,
+      entrypoints: {
+        host: typeof manifest.main === 'string' ? manifest.main : null,
+        client: manifest.exports?.['./client'] ?? null,
+        patch: patch ? 'cordis.patch.yml' : null,
+      },
+      files,
+    })
+  }
 
-for (const dirName of PLUGIN_DIRS) {
-  const dir = join(repoRoot, 'plugins', dirName)
-  if (!existsSync(dir)) throw new Error(`插件目录不存在：${dir}`)
-  const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-  const curated = CURATED[manifest.name] ?? {}
-  const files = walk(dir)
-  const patch = files.find((file) => file.path === 'cordis.patch.yml')
-  plugins.push({
-    packageName: manifest.name,
-    version: manifest.version ?? '0.0.0',
-    sourceDir: `plugins/${dirName}`,
-    description: curated.summary ?? manifest.description ?? '镜像内置插件。',
-    manifestDescription: manifest.description ?? '',
-    capabilities: curated.capabilities ?? [],
-    core: curated.core === true,
-    bundledInProfile: Array.isArray(profile.dsh?.profile?.bundles) && profile.dsh.profile.bundles.includes(manifest.name),
-    entrypoints: {
-      host: typeof manifest.main === 'string' ? manifest.main : null,
-      client: manifest.exports?.['./client'] ?? null,
-      patch: patch ? 'cordis.patch.yml' : null,
-    },
-    files,
-  })
+  return { inventoryVersion: 1, profile: 'study-lite', plugins }
 }
 
-const inventory = {
-  inventoryVersion: 1,
-  profile: 'study-lite',
-  plugins,
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [, , exportRoot, outputPath] = process.argv
+  if (!exportRoot || !outputPath) throw new Error('需要插件导出目录与清单输出路径')
+  const inventory = buildInventory(exportRoot)
+  mkdirSync(dirname(outputPath), { recursive: true })
+  writeFileSync(outputPath, JSON.stringify(inventory) + '\n')
+  console.log('内置插件清单', inventory.plugins.map(p => p.packageName))
 }
-mkdirSync(dirname(outputPath), { recursive: true })
-writeFileSync(outputPath, `${JSON.stringify(inventory, null, 2)}\n`)
-console.log(`wrote ${outputPath} (${plugins.length} plugins, ${plugins.reduce((sum, plugin) => sum + plugin.files.length, 0)} files)`)

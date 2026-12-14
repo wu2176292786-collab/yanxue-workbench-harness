@@ -139,12 +139,13 @@ export interface QualityReview { inputRevision: number; at: number; by: Actor; s
 
 export interface GateResult { status: 'pass' | 'fail'; blockers: number; warnings: number }
 export interface QualityReport {
+  checkedRevision?: number
   issues: QualityIssue[]
   hardPass: boolean
   gates: { G1: GateResult; G2: { status: 'not_run' | 'reviewed' | 'stale'; note: string; errors: number; warnings: number; suggestions: number }; G3: GateResult }
 }
 
-export interface StageView { key: StageKey; label: string; status: StageStatus; confirmedRevision: number | null; note: string | null }
+export interface StageView { key: StageKey; label: string; status: StageStatus; draftOnly?: boolean; confirmedRevision: number | null; note: string | null }
 export interface PlanningEvent { seq: number; revision: number; type: string; actor: Actor; at: number; summary: string }
 
 export interface Impact {
@@ -158,6 +159,7 @@ export interface Impact {
 export interface Snapshot {
   projectId: string
   projectName: string
+  suggestions?: import('./suggestions.ts').Suggestion[]
   persisted: boolean
   revision: number
   updatedAt: number
@@ -174,6 +176,8 @@ export interface Snapshot {
   budget: BudgetSummary
   quality: QualityReport
   stages: StageView[]
+  /** 用户已同意助手不等逐步确认、先做后面的阶段（到下一次确认或重开阶段为止）。旧后端没有这个字段。 */
+  ahead?: boolean
   events: PlanningEvent[]
   changed?: boolean
   impact?: Impact
@@ -213,9 +217,21 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return json as T
 }
 
-export interface ProjectOption { projectId: string; name: string; status: string }
+export interface ProjectOption { projectId: string; name: string; status: string; extra?: Record<string, unknown> }
 
+export type Audience = 'student' | 'teacher'
+export interface Handbook {
+  audience: Audience
+  revision: number
+  version: number
+  ready: boolean
+  keys: string[]
+  chapters: Record<string, { content: string; source: Actor; stale: boolean; staleReason: string | null }>
+}
 export const planningApi = {
+  handbook: (id: string, audience: Audience) => request<Handbook>('GET', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`),
+  saveHandbook: (id: string, audience: Audience, body: { expectedRevision: number; chapters: Record<string, string>; keep?: string[] }) =>
+    request<Handbook>('PATCH', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`, body),
   /** 研学外壳当前选中的项目（和「项目数据」标签页同一个）。 */
   currentProject: () => request<{ projectId: string | null }>('GET', 'workspace'),
   projects: () => request<{ projects: ProjectOption[] }>('GET', 'projects?limit=50&status=active'),

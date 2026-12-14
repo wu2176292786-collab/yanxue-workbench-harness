@@ -1,0 +1,8 @@
+{
+  "name": "yx-lint",
+  "private": true,
+  "description": "全仓库检查用的 lint 工具，单独装在这里，不进任何一个包的依赖。",
+  "devDependencies": {
+    "@biomejs/biome": "2.3.8"
+  }
+}

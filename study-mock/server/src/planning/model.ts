@@ -195,6 +195,7 @@ export const ARTIFACT_LABEL: Record<ArtifactType, string> = {
 };
 
 export interface Artifact {
+  handbookVersion?: number;
   artifactId: string;
   type: ArtifactType;
   title: string;
@@ -212,7 +213,7 @@ export interface Artifact {
 }
 
 /**
- * 研学方案的 12 个标准模块（现行课程方案规范，见 plugins/study-trip-workflow/references/course-plan-spec.md）。
+ * 研学方案的 12 个标准模块（现行课程方案规范，见 plugins/study-manual/references/domain/course-plan-spec.md）。
  * deps：这个模块的内容依据哪些业务事实；事实变了，只有相关模块过期。
  */
 export const PROPOSAL_MODULES: { key: string; title: string; deps: DepKey[] }[] = [
@@ -277,13 +278,16 @@ export interface StageConfirmation {
 export interface PlanningEvent {
   seq: number;
   revision: number;
-  type: 'created' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
+  type: 'created' | 'ahead' | 'suggestion' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
   actor: Actor;
   at: number;
   summary: string;
 }
 
 export interface PlanningDoc {
+  studentA5?: import('./student-a5/draft-store.ts').StudentA5State;
+  suggestions?: import('./suggestions.ts').Suggestion[];
+  handbooks?: Partial<Record<import('./handbook.ts').Audience, import('./handbook.ts').Handbook>>;
   projectId: string;
   tenantId: string | null;
   revision: number;
@@ -305,6 +309,11 @@ export interface PlanningDoc {
   eventSeq: number;
   /** 最近处理过的幂等键：同一个键重复提交不会再写一遍。 */
   idempotency: string[];
+  /**
+   * 用户同意「不等我逐步确认，先把后面的阶段做出来」。在此期间 Agent 可以写还没轮到的阶段；
+   * 用户下一次确认或重开任何阶段时作废（那是用户重新接手节奏的时刻）。
+   */
+  ahead?: { grantedAt: number } | null;
 }
 
 export const LIMITS = { sectionChars: 20000, reviewIssues: 40, itinerary: 200, resources: 100, budgetItems: 200, artifacts: 60, events: 100, idempotency: 30, tripDays: 60 };

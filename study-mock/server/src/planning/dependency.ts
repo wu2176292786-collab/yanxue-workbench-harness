@@ -63,6 +63,20 @@ export function propagate(doc: PlanningDoc, changed: Set<DepKey>, freshSections:
     artifact.reviewStatus = 'draft';
     impact.staleArtifacts.push({ artifactId: artifact.artifactId, title: artifact.title });
   }
+  for (const audience of ['student', 'teacher'] as const) {
+    const book = doc.handbooks?.[audience];
+    if (!book) continue;
+    const hit = ARTIFACT_DEPS[audience === 'student' ? 'student_handbook' : 'teacher_handbook'].filter(k => changed.has(k));
+    if (!hit.length) continue;
+    for (const chapter of Object.values(book.chapters)) {
+      chapter.stale = true;
+      chapter.staleReason = reasonOf(hit);
+    }
+    if (doc.confirmations.handbook) {
+      doc.confirmations.handbook.stale = true;
+      doc.confirmations.handbook.staleReason = reasonOf(hit);
+    }
+  }
   // 方案模块：只有依据的事实变了的模块过期；这次请求里刚写的模块是按新数据写的，不算。
   for (const module of PROPOSAL_MODULES) {
     const section = doc.proposal[module.key];

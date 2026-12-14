@@ -15,7 +15,10 @@
 #   docker run --rm --network <spawner-net> --env-file .env yx-spawner:wave2 \
 #     node_modules/.bin/tsx src/migrate-cli.ts
 
-FROM node:24-bookworm-slim
+ARG HARNESS_IMAGE=yx-harness:cloud-amd64
+ARG NODE_IMAGE=node:24-bookworm-slim
+FROM ${HARNESS_IMAGE} AS harness
+FROM ${NODE_IMAGE}
 
 COPY spawner/docker-cli-binary /usr/local/bin/docker
 RUN chmod +x /usr/local/bin/docker && docker --version
@@ -24,7 +27,8 @@ WORKDIR /app/spawner
 
 # 依赖层单独复制以命中缓存。
 COPY spawner/package.json spawner/package-lock.json ./
-RUN npm ci --no-audit --no-fund --fetch-retries=8 --fetch-timeout=120000
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN npm ci --registry="$NPM_REGISTRY" --replace-registry-host=always --no-audit --no-fund --fetch-retries=4 --fetch-timeout=30000
 
 # 共享模块（../shared 相对 import）与生图配额模块（admin 用量面板读 Redis
 # 复用其 RESP 客户端与自然日口径；导入路径 ../../image-quota）。
@@ -32,6 +36,8 @@ WORKDIR /app
 COPY shared ./shared
 COPY image-quota ./image-quota
 COPY spawner ./spawner
+COPY --from=harness /opt/harness/builtin-plugin-inventory.json /app/spawner/src/platform/builtin-plugin-inventory.json
+ENV YX_BAKED_INVENTORY=1
 
 # 二进制不入库也不该留在镜像层以外的上下文里；构建完成后由 deploy.sh 删除。
 RUN rm -f /app/spawner/docker-cli-binary

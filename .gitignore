@@ -71,3 +71,14 @@ Thumbs.db
 dsh-home-spike02/
 docs/deploy/spike-03/downloads/
 docs/deploy/spike-03/harness-context/
+
+plugins/study-trip-workflow/*.tgz
+/services/image-quota/src/*.js
+
+# 实验快照按需恢复，见 scripts/restore-experiments.py
+/experiments/ppt-visual-spike/fonts/
+/experiments/ppt-visual-spike/output/
+/deck-studio/*.pptx
+
+# issue-loop 回归输出（每轮重跑都会变，不入库；报告摘要由任务报告引用）
+loadtest/issue-loop/out/

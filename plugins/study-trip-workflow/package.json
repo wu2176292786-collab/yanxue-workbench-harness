@@ -1,6 +1,6 @@
 {
   "name": "dsh-study-trip-workflow",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "研学团单工作流：一张团单 + 拿单/报备/出团/收尾四个文件包，流程由代码控制，文件过质量门才交付。",
   "type": "module",
@@ -22,9 +22,15 @@
     "manifestVersion": 1
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "release": "python3 ../../scripts/package-trip.py",
+    "prepack": "node -e \"throw Error('Use npm run release to include domain knowledge and run archive tests')\""
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0-alpha.2"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.2.0-alpha.2",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.3"
   }
 }

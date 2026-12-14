@@ -21,13 +21,13 @@
 > 真实 `yx-harness` 镜像已复测（R3 §5.8）：runsc + 自定义 seccomp 下
 > `LocalSandboxProvider.confine()` 返回 `enforcement: full` / `argv0: bwrap`。
 > 另：runsc 下 Docker 内嵌 DNS 不可用，实例需用容器 IP 或 `--add-host`。
-> 详见 [`R3-SANDBOX-REFS.md`](../../R3-SANDBOX-REFS.md)。
+> 详见 [`docs/reports/R3-SANDBOX-REFS.md`](../../docs/reports/R3-SANDBOX-REFS.md)。
 
 ## 1. 威胁表（DEPLOY-PLAN §2.3）逐项状态
 
 | # | 威胁 | 对策（设计） | 本轮验证 | 状态 |
 |---|---|---|---|---|
-| T1 | 用户拿到 owner 权限后执行任意命令 | 限制在实例容器内 | 云上：runsc 全加固组合下实例可运行；**默认 seccomp 下应用层沙箱不可用；R3 自定义 seccomp 下 bwrap 可用** | 🟡 隔离生效；优先 Path B，见 `R3-SANDBOX-REFS.md` |
+| T1 | 用户拿到 owner 权限后执行任意命令 | 限制在实例容器内 | 云上：runsc 全加固组合下实例可运行；**默认 seccomp 下应用层沙箱不可用；R3 自定义 seccomp 下 bwrap 可用** | 🟡 隔离生效；优先 Path B，见 `docs/reports/R3-SANDBOX-REFS.md` |
 | T2 | 容器逃逸到宿主机 | gVisor / 非 root / 无特权 / 不挂 docker.sock / 只读 rootfs | 云上 runsc：非 root、只读 rootfs、`CapEff=0`、OOM/pids 限额全部实测通过；逃逸面依赖 gVisor（未做红队） | ✅ 配置层云上验证 |
 | T3 | 访问其他用户的实例或数据 | 独立卷、内部网络、Spawner 只代理本人实例 | **实测**：A 访问 B 子域名 → 403；A 的 ensure/destroy 伪造 `userId` 无效；A 不能读管理接口 | ✅（应用层）；网络层隔离待云上 |
 | T4 | 窃取真实模型密钥 | 容器内只有本人虚拟密钥；出站只允许网关 | **实测**：实例 env 白名单仅含 `sk-yx-mock-…` 虚拟密钥与租户 token，无 `OPENAI_API_KEY`/`MINIMAX_API_KEY`/`LITELLM_MASTER_KEY` 等；`/api/instances/me` 不返回 token | ✅ |

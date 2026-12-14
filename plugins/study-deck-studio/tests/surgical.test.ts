@@ -275,6 +275,7 @@ test('工具链：看页 → 改页 → 撤销，另一页全程不动', async (
     assert.deepEqual(tools.names.sort(), [
       'study_edit_slide',
       'study_generate_deck',
+      'study_generate_handbook_deck',
       'study_generate_proposal_deck',
       'study_inspect_slide',
       'study_list_decks',
@@ -345,6 +346,54 @@ test('工具链：压平富文本时结果里必须写明', async () => {
     assert.equal(edited.ok, true)
     assert.equal(edited.flattenedRunCount, 1)
     assert.match(edited.text, /压平/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('工具链：单项改字或改样式的传输变形，无需重试就能修改一页并撤销', async () => {
+  const cases = [
+    { patch: { changeSummary: '改标题', updateTexts: { idx: 0, newText: '单项验收标题' } }, expected: /单项验收标题/ },
+    { patch: { changeSummary: '改颜色', updateTextStyles: { item: { idx: 0, colorHex: '#583D66' } } }, expected: /583D66/ },
+    { patch: { changeSummary: '多项改色', updateTextStyles: { item: [{ idx: 0, colorHex: '#583D66' }, { idx: 1, colorHex: '#694C2A' }] } }, expected: /694C2A/ },
+    { patch: JSON.stringify({ changeSummary: '改标题', updateTexts: [{ idx: 0, newText: '字符串验收标题' }] }), expected: /字符串验收标题/ },
+  ]
+  for (const { patch, expected } of cases) {
+    const { root, deckPath } = await makeWorkspace()
+    const deckAbs = join(root, deckPath)
+    try {
+      const tools = createTools(root)
+      const before = await readSlides(deckAbs)
+      const edited = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, patch })
+      assert.equal(edited.ok, true, edited.text)
+      const after = await readSlides(deckAbs)
+      assert.match(after[0], expected)
+      assert.deepEqual(after.slice(1), before.slice(1))
+      const undone = await tools.call('study_undo_slide', { deckPath, slideIndex: 1 })
+      assert.equal(undone.ok, true, undone.text)
+      assert.deepEqual(await readSlides(deckAbs), before)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('工具链：不猜删除指令、不修复含其他键的包装、不接受不完整改字', async () => {
+  const { root, deckPath } = await makeWorkspace()
+  try {
+    const tools = createTools(root)
+    const digest = await fileDigest(join(root, deckPath))
+    for (const patch of [
+      { changeSummary: '形状不明的删除', deleteIndices: { item: 0 } },
+      { changeSummary: '含未知键的包装', updateTexts: { item: { idx: 0, newText: '不应写入' }, other: true } },
+      { changeSummary: '缺改字内容', updateTexts: { item: { idx: 0 } } },
+      { changeSummary: '空改动', updateTexts: [] },
+      { changeSummary: '字符串不是列表', updateTexts: '[]' },
+    ]) {
+      const result = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, patch })
+      assert.equal(result.ok, Array.isArray((patch as { updateTexts?: unknown }).updateTexts), result.text)
+      assert.equal(await fileDigest(join(root, deckPath)), digest)
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -467,7 +516,7 @@ test('工具链：快照份数有上限，撤销能一路往回走', async () =>
   }
 })
 
-test('插件入口：注册六个工具与技能，缺技能文件时明确报错', () => {
+test('插件入口：注册七个工具与技能，缺技能文件时明确报错', () => {
   const tools = new Map<string, any>()
   const skills: any[] = []
   const routes: any[] = []
@@ -483,6 +532,7 @@ test('插件入口：注册六个工具与技能，缺技能文件时明确报�
   assert.deepEqual([...tools.keys()].sort(), [
     'study_edit_slide',
     'study_generate_deck',
+    'study_generate_handbook_deck',
     'study_generate_proposal_deck',
     'study_inspect_slide',
     'study_list_decks',
@@ -491,4 +541,31 @@ test('插件入口：注册六个工具与技能，缺技能文件时明确报�
   assert.equal(skills.length, 1)
   assert.equal(skills[0].name, 'study-deck-studio')
   assert.match(skills[0].content, /study_inspect_slide/)
+})
+
+test('展播上下文只用于选读，过期核对码不能写回', async () => {
+  const { root, deckPath } = await makeWorkspace()
+  try {
+    const tools = createTools(root)
+    const stageContext = {
+      deckPath, totalPages: 2, follow: true, slideIndex: 2, visibleRatio: 1, observedAt: Date.now(),
+    }
+    const focus = await tools.call('study_inspect_slide', { deckPath, stageContext })
+    assert.equal(focus.ok, true)
+    assert.equal(focus.slideIndex, 2)
+    assert.equal(focus.pageSource, 'stage')
+    const explicit = await tools.call('study_inspect_slide', { deckPath, stageContext, slideIndex: 1 })
+    assert.equal(explicit.slideIndex, 1)
+    assert.equal(explicit.pageSource, 'explicit')
+    const patch = { changeSummary: '改标题', updateTexts: [{ idx: 0, newText: '先保存的改动' }] }
+    const first = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, inspectionStamp: explicit.inspectionStamp, patch })
+    assert.equal(first.ok, true)
+    const digest = await fileDigest(join(root, deckPath))
+    const rejected = await tools.call('study_edit_slide', { deckPath, slideIndex: 1, inspectionStamp: explicit.inspectionStamp,
+      patch: { ...patch, updateTexts: [{ idx: 0, newText: '不应覆盖' }] } })
+    assert.equal(rejected.error, 'stale_slide_inspection')
+    assert.equal(await fileDigest(join(root, deckPath)), digest)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

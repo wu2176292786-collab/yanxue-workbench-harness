@@ -6,7 +6,7 @@
 # Model ids are the PUBLIC ids from contract §5.1/§5.2. The upstream mapping
 # (right-hand `model:`) is still D14 — the project must confirm the provider's
 # ids and unit prices before go-live. Prices below are placeholders: contract
-# §2/§9.17 says a model without a price never spends, so max_budget never fires.
+# §2/§9.17 says a model without a price produces no spend data.
 #
 # The model whitelist itself is enforced by hooks/yanxue_guard.py using
 # YX_TEXT_MODEL_IDS / YX_IMAGE_MODEL_IDS. Keep the two lists in sync with this
@@ -86,8 +86,7 @@ litellm_settings:
 
 # Per-tenant virtual key (created by the Spawner via POST /key/generate):
 #   {"models":[<YX_TEXT_MODEL_IDS>,<YX_IMAGE_MODEL_IDS>],
-#    "max_budget": <¥5 × YX_USD_PER_CNY>, "rpm_limit":20, "tpm_limit":100000,
+#    "rpm_limit":20, "tpm_limit":100000,
 #    "max_parallel_requests":1}
 # "Images generated per day" is not a LiteLLM native dimension (contract §7.3);
-# TASK-2.5 owns it. Natural-day alignment uses POST /global/spend/reset at
-# 00:00 Asia/Shanghai (deploy/gateway/reset-daily-spend.sh).
+# TASK-2.5 owns it. Quota counters use Shanghai day keys with TTL.

@@ -1,5 +1,13 @@
 # Wave2 云上部署手册（内测，10 实例目标）
 
+## 升级前核对
+
+- 部署脚本从 `YX_INSTANCE_IMAGE` 读取本次实例镜像标签，默认 `yx-harness:cloud-amd64`。每次均按缓存重建，Spawner 从该镜像复制内置插件清单。启动前逐文件核对摘要。发布前保留上一批实例和 Spawner 的镜像 ID，回滚时成对恢复。已运行实例需按正常流程重建才会切换版本。
+- 团单通过平台单独安装。插件目录执行 `npm run release`，使用仓库根目录 `dist/trip/` 下通过解包测试的 tgz。行业知识变化时要同步更新实例镜像和团单包，并保留上版包供回滚。
+- 核对积分预留令牌 `YX_BUDGET_TOKEN`，空值会关闭预留。用 `YX_BUDGET_RESERVE_TEXT`（默认 5）和 `YX_BUDGET_RESERVE_IMAGE`（默认 12）替代无效的 `YX_BUDGET_RESERVE_CREDITS`。移除旧金额预算变量 `YX_DAILY_BUDGET_CNY` 及外部重置任务，核查旧密钥是否仍需限额。不要批量清零历史支出。
+- `YX_IMAGE_QUOTA_ENABLED=0` 关闭每日张数上限。网关与 Spawner 必须指向同一 Redis 和同一图片事件流。上线后核对成功张数、流水与余额，过去缺失的事件不会自动补记。
+
+
 > 目标机：`root@211.159.186.39`（腾讯云 Rocky Linux 9.4，4 核 15GB）
 > 本目录是全部云上操作的唯一入口。三套手册：**部署 / 回滚 / 清理**。
 > 红线：不碰宿主机既有生产（14 个容器、22/80/443 端口、nginx、mysql 等）；
@@ -141,7 +149,7 @@ key 是 LiteLLM 的虚拟 key，由 spawner 同一个 master key 签发：
 curl -sS -X POST http://127.0.0.1:9511/key/generate \
   -H "authorization: Bearer $LITELLM_MASTER_KEY" -H 'content-type: application/json' \
   -d '{"key_alias":"study-backend-studio","user_id":"<账号id>","models":["MiniMax-M3.1-Flash"],
-       "max_budget":0.695,"budget_duration":"1d","rpm_limit":60,"max_parallel_requests":4,
+       "rpm_limit":60,"max_parallel_requests":4,
        "metadata":{"yanxue_user_id":"<账号id>","purpose":"image-studio-scene-plan"}}'
 ```
 
@@ -149,7 +157,7 @@ curl -sS -X POST http://127.0.0.1:9511/key/generate \
   （每次文字调用先冻结 5 分，按实际 token 用量结算，每百万 token 50 分）。
   **所有用户的画面方案都会扣这个账号的钱**——
   当前绑的是管理员账号；要换成「谁用谁付」需要每个用户各签一把 key 并由后端按请求转发。
-- `max_budget` 是这把 key 自己每天的上限（美元），用来兜底跑飞。
+- 不再签发静态日预算。确认积分预留的 YX_BUDGET_TOKEN 已配置。
 - 改了 `.env` 后必须 `docker compose -f docker-compose.yml --env-file .env up -d study-backend`
   重建容器（`restart` 不重载 `.env`）。
 
@@ -213,7 +221,7 @@ rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后
   ⚠️ 已知限制：必须在 spawner **进程内**走 admin API 才有用（out-of-process
   跑这个脚本拿不到进程内密钥缓存，且 destroy 状态会卡住）。正确姿势：
   用管理员账号登录后逐个点删除，或参考 wave2 报告的「清理实操」一节。
-- **每日文本预算清零**（D8/cron）：`deploy/gateway/reset-daily-spend.sh`，内测按需手动。
+- 升级前移除旧预算重置 cron。旧密钥需核对后按正常流程轮换，升级不会修改在用密钥或历史流水。
 - **mock 上游日志**：`docker logs yx-cloud-mock-upstream-1`。
 - **证书续期**：`./issue-cert.sh`（见上）。
 

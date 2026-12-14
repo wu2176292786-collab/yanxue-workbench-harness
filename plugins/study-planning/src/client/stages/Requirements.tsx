@@ -1,4 +1,6 @@
 /** 01 需求采集：每个字段带来源和确认状态；缺失的核心信息单独列出，不补默认值。 */
+import { pendingFields } from '../suggestions.ts'
+import { Suggestions } from './Suggestions.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { Check, Sparkles } from 'lucide-react'
 import type { FieldSpec, RequirementField } from '../api.ts'
@@ -17,17 +19,18 @@ const WIDE = new Set(['specialCare', 'notes', 'transportPref', 'lodgingPref', 'm
 export function RequirementsStage({ ctx }: { ctx: StudioCtx }) {
   const { snap } = ctx
   const missing = Object.entries(snap.fields).filter(([key, spec]) => spec.core && (snap.requirements[key]?.value ?? null) === null).map(([, spec]) => spec.label)
-  const pending = Object.entries(snap.requirements).filter(([key, field]) => snap.fields[key] && field.value !== null && field.status === 'pending').map(([key]) => key)
+  const pending = pendingFields(snap)
   const confirmAll = () => void ctx.patch({ requirements: Object.fromEntries(pending.map(key => [key, { status: 'confirmed' }])) })
-  const ask = () => ctx.askAgent(`请帮我整理项目 ${snap.projectId} 的研学需求：从我们的对话和我上传的文件里提取学校、学段年级、师生人数、起止日期、出发地、目的地、课程主题、预算口径、交通住宿餐饮偏好和联系人，填进策划工作台。只填有依据的信息并写明出处，没有依据的留空，最后把还缺的问题合并问我。`)
+  const ask = () => ctx.askAgent(`请帮我整理项目 ${snap.projectId} 的研学需求：从我们的对话和我上传的文件里提取学校、学段年级、师生人数、起止日期、出发地、目的地、课程主题和交通住宿餐饮偏好。只列为需求建议，不直接改表，每项附原文和出处，没有依据的留空，最后把还缺的问题合并问我。`)
 
   return <section>
-    <SectionHead title="需求采集" sub="每一项都标着来源。研学 Agent 填的是「待确认」，你核对后点确认；你自己改的直接算已确认。已确认的学校、年级、人数、日期、目的地和主题会同步到「项目数据」。"
-      right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 提取需求</button>} />
+    <SectionHead title="需求采集" sub="提取结果请逐项采用。表中已有的待确认项，你核对后点确认；你自己改的直接算已确认。已确认的学校、年级、人数、日期、目的地和主题会同步到「项目数据」。"
+      right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />从资料提取需求</button>} />
     {missing.length > 0 && <div className="sp-callout warn">还缺核心信息：{missing.join('、')}。补齐后才能确认需求。</div>}
+    <Suggestions ctx={ctx} kind="requirement" />
     {pending.length > 0 && <div className="sp-callout">
       <span>有 {pending.length} 项待确认：{pending.map(key => snap.fields[key]!.label).join('、')}</span>
-      <button type="button" className="sp-btn small" disabled={ctx.busy} onClick={confirmAll}><Check size={13} />全部确认</button>
+      <button type="button" className="sp-btn small" disabled={ctx.busy} onClick={confirmAll}><Check size={13} />确认表内这几项</button>
     </div>}
     {GROUPS.map(group => <div key={group.title} className="sp-card">
       <h4>{group.title}</h4>

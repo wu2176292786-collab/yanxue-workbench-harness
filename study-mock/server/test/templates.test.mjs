@@ -22,6 +22,7 @@ const { JsonlTemplateStore } = await import('../src/templates/store.ts');
 const { MemoryAuthStore } = await import('../src/auth/store.ts');
 const { LocalStorageDriver } = await import('../src/storage/index.ts');
 const { LogSmsSender } = await import('../src/auth/sms.ts');
+const { channelAspectList } = await import('../src/templates/model.ts');
 
 async function freshApp(tag) {
   const dir = mkdtempSync(join(tmpdir(), `yxtpl-${tag}-`));
@@ -288,23 +289,27 @@ test('templates: every seed fill targets a channel-reachable aspect and states t
   const list = await app.inject({ method: 'GET', url: '/api/templates?origin=seed' });
   assert.equal(list.json().total, 13);
 
-  // The deployed openai-compat channel has an empty openaiCompatSizes table, so
-  // dsh-image-gen falls back to LEGACY_OPENAI_TABLE: 1:1, 3:2, 2:3 only.
-  const reachable = new Set(['1:1', '3:2', '2:3']);
+  // 通道比例来自全仓库唯一的那份生图能力表（src/image-model-capabilities.json）：
+  // 所有已知模型都接受的比例，11 个（7:1 被 minimax-H3 拒绝，不在内）。
+  const reachable = new Set(channelAspectList().map((aspect) => aspect.label));
+  assert.equal(reachable.size, 11);
+  assert.ok(!reachable.has('7:1'));
+  // 写死 1:1 / 3:2 / 2:3 的年代，背景板（2:1）只能拿 3:2、手举牌（4:3）只能拿 3:2；
+  // 现在各自拿到自己的比例。条幅 4:1、手环 8:1 落在最宽的 3:1。
   const expected = {
     tpl_seed_naturalist: '2:3',
-    tpl_seed_oriental: '3:2',
+    tpl_seed_oriental: '2:1',
     'tpl_seed_swiss-tech': '2:3',
     'tpl_seed_retro-camp': '3:2',
-    'tpl_seed_dopamine-labor': '3:2',
-    'tpl_seed_ai-lab': '3:2',
-    'tpl_seed_long-march': '3:2',
-    'tpl_seed_camp-badge': '2:3',
+    'tpl_seed_dopamine-labor': '4:3',
+    'tpl_seed_ai-lab': '2:1',
+    'tpl_seed_long-march': '3:1',
+    'tpl_seed_camp-badge': '3:4',
     'tpl_seed_red-poster': '2:3',
-    'tpl_seed_wetland-banner': '3:2',
+    'tpl_seed_wetland-banner': '3:1',
     'tpl_seed_robot-flag': '3:2',
-    'tpl_seed_farm-badge': '2:3',
-    'tpl_seed_team-wristband': '3:2',
+    'tpl_seed_farm-badge': '3:4',
+    'tpl_seed_team-wristband': '3:1',
   };
 
   for (const template of list.json().templates) {
@@ -330,10 +335,17 @@ test('templates: every seed fill targets a channel-reachable aspect and states t
 
   const banner = await app.inject({ method: 'POST', url: '/api/templates/tpl_seed_long-march/fill', headers, payload: {} });
   const pack = banner.json().promptPackage;
-  assert.equal(pack.aspectRatio, '3:2', 'banner uses the widest reachable ratio');
-  assert.ok(pack.prompt.includes('保留约 38% 画面高度'), 'banner states how much of the frame survives the 4:1 crop');
-  assert.ok(pack.notes.some((note) => note.includes('只能保留约 38% 的高度')), 'banner notes call out the large crop');
-  assert.ok(pack.notes.some((note) => note.includes('成品需重新延展或排版')), 'banner notes say the frame is source art, not a finished print file');
+  assert.equal(pack.aspectRatio, '3:1', 'banner uses the widest reachable ratio');
+  assert.ok(pack.prompt.includes('保留约 75% 画面高度'), 'banner states how much of the frame survives the 4:1 crop');
+  assert.ok(pack.notes.some((note) => note.includes('将按最接近的 3:1（3072x1024）生成')), 'banner notes name the ratio and pixels it will get');
+
+  // 手环 8:1 比最宽的 3:1 还宽得多：必须明说「这只是底图，成品要重新延展」。
+  const wristband = await app.inject({ method: 'POST', url: '/api/templates/tpl_seed_team-wristband/fill', headers, payload: {} });
+  const wrist = wristband.json().promptPackage;
+  assert.equal(wrist.aspectRatio, '3:1');
+  assert.ok(wrist.prompt.includes('保留约 37% 画面高度'), 'wristband states how much of the frame survives the 8:1 crop');
+  assert.ok(wrist.notes.some((note) => note.includes('只能保留约 37% 的高度')), 'wristband notes call out the large crop');
+  assert.ok(wrist.notes.some((note) => note.includes('成品需重新延展或排版')), 'wristband notes say the frame is source art, not a finished print file');
   await app.close();
 });
 

@@ -1,9 +1,13 @@
 import { defineConfig } from 'tsdown'
 
+const demo = process.env.npm_lifecycle_event === 'build:demo'
+const outDir = demo ? 'dist/demo' : 'lib'
+
 export default defineConfig([
-  { entry: { index: 'src/index.ts' }, outDir: 'lib', format: 'esm', fixedExtension: false, platform: 'node', target: 'es2024', dts: false, clean: true,
+  { entry: { index: 'src/index.ts' }, outDir, format: 'esm', fixedExtension: false, platform: 'node', target: 'es2024', dts: false, clean: true,
     deps: { neverBundle: [/^@deepseek-ai\//] } },
-  { entry: { client: 'src/client/index.tsx' }, outDir: 'lib', format: 'cjs', platform: 'browser', target: 'es2022', dts: false, clean: false,
+  { entry: { client: 'src/client/index.tsx' }, outDir, format: 'cjs', platform: 'browser', target: 'es2022', dts: false, clean: false,
+    define: { __COLLAB_DEMO__: JSON.stringify(demo) },
     deps: { neverBundle: ['react', 'react/jsx-runtime', 'react-dom', /^@deepseek-ai\//] },
     outputOptions: { entryFileNames: 'client.js', banner: 'window.__ModuleLoader__.load({ id: "dsh-study-material-design", factory: (require) => {', footer: 'return module.exports; } });', intro: 'var module = { exports: {} }; var exports = module.exports;' } },
 ])

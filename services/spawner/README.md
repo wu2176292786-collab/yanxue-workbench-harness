@@ -87,6 +87,19 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' YX_SPAWNER_DOCKER_TESTS=1 \
   node --test --test-name-pattern 'real Docker' test/instances-manager.test.mjs
 ```
 
+## 仅向一个账号发布候选工作台
+
+默认关闭。只在 Spawner 设置这两项，不改变全站的 `YX_INSTANCE_IMAGE`、预热池或平台插件发布配置：
+
+- `YX_INSTANCE_CANARY_USER_ID`：按已确认的账号在平台查得的内部 `users.id`（`u_` 后 12 位），不是用户名。只允许一个 ID，不支持列表或通配符。
+- `YX_INSTANCE_CANARY_IMAGE_ID`：目标 Docker 主机上 `docker image inspect --format '{{.Id}}' <候选镜像>` 的完整输出（`sha256:…`），不是 tag，也不是仓库摘要。未加载或实际 ID 不符就失败，不联网拉取或改用默认版。
+
+上线前先提交代码，确认主机可用空间、镜像架构与插件清单兼容，保存原 Spawner 配置和目标容器的 `docker inspect --format '{{.Image}}'` 值，保留对应镜像。候选版使用独立标签，不得覆盖默认标签。先在隔离环境校验两项配置；缺一或格式错误时 Spawner 拒绝启动。
+
+在无实例启动中、目标账号无进行中任务时，仅更新 Spawner（可能短暂断开代理连接）。已有健康实例继续原版本；配置只在下次实际创建容器时生效。需立即切换时，以该账号会话依次调用 `POST /api/instances/stop` 和 `POST /api/instances/ensure`，不要直接停止实例容器或执行全站刷新。核对实例就绪、数据卷和实际 `.Image` 值，再确认非目标实例和预热池不变。请求参数不能选镜像，候选版本身也不代表付费权限。
+
+回滚：若目标原版本不同于默认版，保留账号 ID，将固定镜像改为刚才记录的原镜像 ID；若要回归默认版则同时清空两项。更新 Spawner 后仅重开此账号，若状态已是 `failed` 则直接 `ensure`，验证原镜像与数据卷。不要销毁用户实例或数据卷。
+
 ## HTTP 接口
 
 | 方法 | 路径 | 说明 |

@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+/**
+ * 全仓库检查：把每个包自己的 test / typecheck / build 跑一遍，外加几项跨包检查，给出一张结果表。
+ * 本地和 CI 跑的是同一个脚本，结果才可比。不联网（除非加 --install），不生图，不连数据库。
+ *
+ *   node scripts/check.mjs                 跑全部
+ *   node scripts/check.mjs --install       缺 node_modules 的包先 npm ci
+ *   node scripts/check.mjs --only plugins/study-planning,study-mock/server
+ *   node scripts/check.mjs --changed origin/task/cloud-wave2   只跑相对这个提交有改动的包（跨包检查总是跑）
+ *   node scripts/check.mjs --json out.json 另存一份机器可读的结果
+ *
+ * 已知失败记在 scripts/check-baseline.json：某一步允许最多失败几个用例。超过就算新增失败；
+ * 少于基线会提示把基线调低。基线不是豁免——结果表里每次都把它们列出来。
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const argv = process.argv.slice(2)
+const flag = name => argv.includes(`--${name}`)
+const value = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined }
+
+const STEPS = ['test', 'typecheck', 'build']
+const packages = ['plugins', 'services'].flatMap(group => readdirSync(join(root, group)).map(name => `${group}/${name}`))
+  .concat('study-mock/server')
+  .filter(dir => existsSync(join(root, dir, 'package.json')))
+  .map(dir => ({ dir, scripts: JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).scripts ?? {} }))
+  .filter(pkg => STEPS.some(step => pkg.scripts[step]))
+
+/** 跨包检查：不属于任何一个包的那些。 */
+const EXTRA = [
+  { id: 'repo:studio-core-mirror', title: '图像工作台物料层两份文件一致', cmd: ['node', 'scripts/sync-studio-core.mjs', '--check'] },
+  // 一小组只查「肯定是错」的规则（没用到的 import 和变量、switch 漏 break、先用后声明……），不管代码风格。
+  { id: 'repo:lint', title: 'lint（biome.json）', needs: ['scripts/lint'], cmd: ['scripts/lint/node_modules/.bin/biome', 'lint', '--max-diagnostics=200'] },
+  { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['study-mock/server', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
+  { id: 'repo:gateway-hook', title: '网关钩子（白名单与错误映射）', cmd: ['python3', '-m', 'unittest', 'discover', '-s', 'deploy/gateway/hooks', '-p', 'test_*.py'] },
+  // 其中一项要读 Harness 运行时自带的界面脚本，所以依赖 runtime/ 装好。
+  { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
+]
+
+const baselineFile = join(root, 'scripts/check-baseline.json')
+const baseline = existsSync(baselineFile) ? JSON.parse(readFileSync(baselineFile, 'utf8')) : {}
+
+let selected = packages
+const only = value('only')
+if (only) {
+  const wanted = only.split(',').map(s => s.trim().replace(/\/$/, ''))
+  const unknown = wanted.filter(dir => !packages.some(pkg => pkg.dir === dir))
+  if (unknown.length) { console.error(`没有这些包：${unknown.join('、')}`); process.exit(2) }
+  selected = packages.filter(pkg => wanted.includes(pkg.dir))
+}
+const since = value('changed')
+if (since) {
+  const diff = spawnSync('git', ['diff', '--name-only', `${since}...HEAD`], { cwd: root, encoding: 'utf8' })
+  if (diff.status !== 0) { console.error(`读不到相对 ${since} 的改动：${diff.stderr.trim()}`); process.exit(2) }
+  const files = diff.stdout.split('\n').filter(Boolean)
+  // 插件之间有直接引用源码的情况：改了任何插件，就把所有插件都跑一遍，免得漏掉被连带弄坏的。
+  const pluginTouched = files.some(file => file.startsWith('plugins/'))
+  selected = selected.filter(pkg => files.some(file => file.startsWith(`${pkg.dir}/`)) || (pluginTouched && pkg.dir.startsWith('plugins/')))
+}
+
+// 没有纳入的测试（各自需要专门的环境，见 CONTRIBUTING 第 6 节）：
+//   services/spawner 里连数据库的用例：设了 YX_TEST_DATABASE_URL 才跑（CI 里有一个带 PostgreSQL 的任务专门跑它）；
+//   deploy/images/student-a5-renderer/layout/tests（要排版镜像里的 Python 依赖和字体）；
+//   plugins/study-manual/tests（要 Office 排版用的 Python 环境）。
+const failCount = output => {
+  const lint = /^Found (\d+) errors?\.$/m.exec(output)
+  if (lint) return Number(lint[1])
+  const counts = [...output.matchAll(/^ℹ fail (\d+)$/gm)].map(m => Number(m[1]))
+  return counts.length ? counts.reduce((a, b) => a + b, 0) : null
+}
+function run(id, cmd, cwd) {
+  const started = Date.now()
+  const result = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, FORCE_COLOR: '0', CI: '1' } })
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+  const failed = result.status !== 0
+  const fails = failCount(output)
+  const allowed = baseline[id]?.maxFail ?? 0
+  let state = failed ? 'fail' : 'pass'
+  let note = ''
+  if (failed && allowed > 0 && fails !== null && fails <= allowed) {
+    state = 'known'
+    note = fails < allowed ? `失败 ${fails} 个，少于基线 ${allowed}：请把基线调低` : `失败 ${fails} 个（基线内）：${baseline[id].why ?? ''}`
+  } else if (failed) {
+    note = fails !== null ? `失败 ${fails} 个${allowed ? `，基线只允许 ${allowed} 个` : ''}` : `退出码 ${result.status ?? result.signal}`
+  } else if (allowed > 0) {
+    note = `已经全过，请把 ${id} 从基线里删掉`
+  }
+  return { id, state, note, seconds: Math.round((Date.now() - started) / 100) / 10, tail: state === 'fail' ? output.split('\n').filter(line => /✖|not ok|error TS|Error:|ERR_| lint\//.test(line)).slice(0, 12) : [] }
+}
+
+const results = []
+// 插件会直接引用其他包的 TS 源码。先装齐依赖，再进行任何一次类型检查。
+// 单独检查 deck-studio 也需要后端类型（pg、fastify 等）。
+const installDirs = new Set(selected.map(pkg => pkg.dir))
+if (installDirs.has('plugins/study-deck-studio')) installDirs.add('study-mock/server')
+const unavailable = new Set()
+for (const dir of installDirs) {
+  const cwd = join(root, dir)
+  // 没有 lockfile 的包（纯源码、没有依赖）不需要安装。
+  if (existsSync(join(cwd, 'package-lock.json')) && !existsSync(join(cwd, 'node_modules'))) {
+    const installed = flag('install')
+      ? run(`${dir}:install`, ['npm', 'ci', '--no-audit', '--no-fund'], cwd)
+      : { id: `${dir}:install`, state: 'skip', note: '没有 node_modules；加 --install 或先 npm ci', seconds: 0, tail: [] }
+    results.push(installed)
+    if (installed.state !== 'pass') unavailable.add(dir)
+  }
+}
+for (const pkg of selected) {
+  if (unavailable.has(pkg.dir)) continue
+  const cwd = join(root, pkg.dir)
+  for (const step of STEPS) {
+    if (!pkg.scripts[step]) continue
+    // Spawner 连数据库的用例只在设了 YX_TEST_DATABASE_URL 时才跑；两种跑法的结果分开记，基线也分开。
+    const withDb = step === 'test' && pkg.dir === 'services/spawner' && process.env.YX_TEST_DATABASE_URL
+    results.push(run(`${pkg.dir}:${step}${withDb ? '+db' : ''}`, ['npm', 'run', '--silent', step], cwd))
+  }
+}
+for (const extra of EXTRA) {
+  for (const dir of extra.needs ?? []) {
+    if (existsSync(join(root, dir, 'node_modules'))) continue
+    if (flag('install')) results.push(run(`${dir}:install`, ['npm', 'ci', '--no-audit', '--no-fund'], join(root, dir)))
+  }
+  const missing = (extra.needs ?? []).find(dir => !existsSync(join(root, dir, 'node_modules')))
+  results.push(missing
+    ? { id: extra.id, state: 'skip', note: `需要先在 ${missing} 里 npm ci（或加 --install）`, seconds: 0, tail: [] }
+    : run(extra.id, extra.cmd, root))
+}
+
+const MARK = { pass: '✔', fail: '✖', known: '◐', skip: '–' }
+for (const r of results) {
+  console.log(`${MARK[r.state]} ${r.id.padEnd(46)} ${String(r.seconds).padStart(6)}s  ${r.note}`)
+  for (const line of r.tail) console.log(`    ${line.trim().slice(0, 200)}`)
+}
+const count = state => results.filter(r => r.state === state).length
+console.log(`\n通过 ${count('pass')}，新增失败 ${count('fail')}，已知失败 ${count('known')}，没跑 ${count('skip')}`)
+if (value('json')) writeFileSync(value('json'), JSON.stringify({ at: new Date().toISOString(), results }, null, 2))
+process.exit(count('fail') > 0 || count('skip') > 0 ? 1 : 0)

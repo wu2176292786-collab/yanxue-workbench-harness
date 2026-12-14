@@ -160,3 +160,34 @@ test('物料工具目录按实际尺寸提示超宽和超高物料的生成路�
   // 否则 study_list_materials 整个返回 INVALID_TOOL_OUTPUT（2026-12-10 实证回归）。
   assert.deepEqual(catalog.map(m => 'generationAdvice' in m), [true, true, true, false, false, false])
 })
+
+test('readGeneratedFile: 无扩展名的附件存档按内容识别 PNG 并补回扩展名（问题 5 回归）', async () => {
+  await withTempFiles(async (dir) => {
+    const objectStore = join(dir, 'attachments', 'v1', 'objects', '55')
+    await mkdir(objectStore, { recursive: true })
+    const hashName = '55a33e056bdb00f306051fbc7b96b79674cd87cc7f61390d8ee1228920eb578d'
+    const stored = join(objectStore, hashName)
+    await writeFile(stored, PNG)
+    // 模型实测会传这个无扩展名路径；旧版报「只接收 PNG / JPEG…」误拒。
+    const file = readGeneratedFile(stored)
+    assert.equal(file.contentType, 'image/png')
+    assert.equal(file.filename, hashName + '.png')
+    assert.deepEqual(file.data, PNG)
+  })
+})
+
+test('readGeneratedFile: savedTo 报全哈希而磁盘是短哈希时按前缀解析（问题 5 回归）', async () => {
+  await withTempFiles(async (dir) => {
+    const gen = join(dir, 'dsh-image-gen')
+    await mkdir(gen, { recursive: true })
+    const shortHash = '3f7a62e3'
+    await writeFile(join(gen, `image-${shortHash}.png`), PNG)
+    const reported = join(gen, 'image-3f7a62e3bc97129acecf50623925f9a7ba95d9ebefdc4d2984ce372400b9f08e.png')
+    const file = readGeneratedFile(reported)
+    assert.equal(file.contentType, 'image/png')
+    assert.equal(file.filename, `image-${shortHash}.png`)
+    // 前缀有多个候选时不能猜，必须拒绝。
+    await writeFile(join(gen, 'image-3f7a62e3deadbeef.png'), PNG)
+    assert.throws(() => readGeneratedFile(reported), /找不到这个文件/)
+  })
+})

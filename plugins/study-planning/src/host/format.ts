@@ -30,12 +30,30 @@ const AVAILABILITY: Record<string, string> = { unknown: '档期未知', pending:
 const KIND: Record<string, string> = { course: '课程', transfer: '交通', meal: '用餐', rest: '休息', other: '其他' }
 const ARTIFACT: Record<string, string> = { proposal: '研学方案', student_handbook: '学生手册', teacher_handbook: '教师带队手册', budget_sheet: '预算表', other: '其他成果' }
 
+/** Agent gets progress only. Rebuild the allowlist even if a future backend
+ * adds fields; an A5 content check does not prove that a file was exported. */
+export function a5Progress(input: any) {
+  if (!input || !Number.isSafeInteger(input.draftRevision) || input.draftRevision < 1 ||
+      !Number.isInteger(input.stationCount) || input.stationCount < 0 || input.stationCount > 5 ||
+      typeof input.stale !== 'boolean' || typeof input.contentReady !== 'boolean') return
+  const { draftRevision, stationCount, stale } = input
+  const contentReady = !stale && input.contentReady === true
+  const status = stale ? '旧稿，需按当前方案核对' : contentReady ? '正文核对通过' : '正文待核对'
+  return { draftRevision, stationCount, stale, contentReady,
+    note: 'A5 学生手册草稿第 ' + draftRevision + ' 版，' + stationCount + ' 站，' + status +
+      '。不代表已出件。与分章版独立，助手只能查看进度，需本人在策划工作台核对、配图和导出。' }
+}
+
 /** 把快照写成模型能直接用的文字：带上每条数据的编号，修改和删除时要用。 */
 export function snapshotText(snap: any, lead = '', options: { includeProposal?: boolean } = {}): string {
   const lines: string[] = []
   if (lead) lines.push(lead)
   lines.push(`项目「${snap.projectName}」（${snap.projectId}）策划数据：第 ${snap.revision} 版${snap.persisted ? '' : '（还没保存过，以下只是项目资料里已有的信息）'}。下次修改时 expectedRevision 填 ${snap.revision}。`)
 
+  if (snap.suggestions?.length) {
+    lines.push('【待核对建议，不是已采纳事实，不能用于计算或交付】')
+    for (const row of snap.suggestions) lines.push(`- ${row.label}（${row.field ?? row.itemId}）${row.stale ? '原资料已变' : '待用户处理，请勿重复提交'}`)
+  }
   lines.push('【需求】')
   const missing: string[] = []
   for (const [key, spec] of Object.entries(snap.fields as Record<string, any>)) {
@@ -55,7 +73,7 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   lines.push(`【成本预算】${snap.budgetItems.length} 项（金额由系统计算，不要自己重算或改写）`)
   for (const item of snap.budgetItems) {
     const sub = snap.budget.subtotals[item.itemId]
-    lines.push(`- ${item.name}：${quantityText(item.quantityMilli)} ${item.unit} × ${item.unitPriceMinor === null ? '未核算' : yuan(item.unitPriceMinor)} = ${yuan(sub)}（${PRICE_SOURCE[item.priceSource] ?? item.priceSource}）［${item.itemId}］`)
+    lines.push(`- ${item.name}：${quantityText(item.quantityMilli)} ${item.unit} × ${item.unitPriceMinor === null ? '未核算' : yuan(item.unitPriceMinor)} = ${yuan(sub)}（${item.hubRef ? '企业库·' : ''}${PRICE_SOURCE[item.priceSource] ?? item.priceSource}）［${item.itemId}］`)
   }
   const b = snap.budget
   lines.push(`- 项目预算：${b.budgetMinor === null ? `算不出来，缺 ${b.missing.join('、')}` : yuan(b.budgetMinor)}；已核算成本：${yuan(b.costMinor)}${b.unpricedCount ? `（另有 ${b.unpricedCount} 项未核算，这不是完整成本）` : ''}；${b.remainingMinor === null ? '' : `${b.complete ? '剩余' : '暂时剩余'}：${yuan(b.remainingMinor)}；`}${b.costPerStudentMinor === null ? '' : `每名学生分摊成本：${yuan(b.costPerStudentMinor)}`}`)
@@ -73,6 +91,8 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   for (const a of snap.artifacts) lines.push(`- ${ARTIFACT[a.type] ?? a.type}「${a.title}」第 ${a.version} 版，依据策划第 ${a.inputRevision} 版，${a.stale ? `已过期（${a.staleReason}）` : '有效'}，${a.reviewStatus === 'approved' ? '用户已审核' : '未审核'}${a.url ? ` ${a.url}` : ''}`)
 
   lines.push(`【阶段】${snap.stages.map((s: any) => `${s.label}=${STAGE_STATUS[s.status] ?? s.status}`).join('；')}`)
+  const a5 = a5Progress(snap.studentA5Summary)
+  if (a5) lines.push('【学生手册】' + a5.note)
   const blockers = snap.quality.issues.filter((i: any) => i.severity === 'blocker')
   const warnings = snap.quality.issues.filter((i: any) => i.severity === 'warning')
   const review = snap.review

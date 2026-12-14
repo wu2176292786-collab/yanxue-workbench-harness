@@ -1,86 +1,137 @@
-/**
- * 04 研学方案 / 05 研学手册：成果由研学 Agent 用现有的方案、手册能力在对话里生成，
- * 这里记录每份成果依据的策划版本、是否过期、是否审核。
- * 这个页面不会自己生成任何东西：按钮只是把请求填进对话输入框，由用户决定发不发。
- */
-import { useState } from 'react'
-import { ExternalLink, FilePlus2, Sparkles } from 'lucide-react'
-import type { Artifact, ArtifactType } from '../api.ts'
+/** 05 手册：分受众逐章编辑，文件由对话生成后登记。 */
+import { useEffect, useState } from 'react'
+import { Download, ExternalLink } from 'lucide-react'
+import { planningApi, errText, PlanningApiError, type Audience, type Handbook, type Artifact } from '../api.ts'
 import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
-import { Chip, EditForm, Empty, SectionHead, type FormField } from '../parts.tsx'
+import { Chip, EditForm, Empty, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
+import { deckFeedbackNote, type DeckFeedbackRequest } from '../deck-feedback.ts'
+import { StudentA5 } from '../StudentA5.tsx'
+import { DeckStage } from '../DeckStage.tsx'
+import { isStageDeck } from '../deck-entry.ts'
 
-interface Kind { type: ArtifactType; blurb: string; prompt: (projectId: string, revision: number) => string }
-
-const KINDS: Record<'proposal' | 'handbook', { title: string; sub: string; kinds: Kind[] }> = {
-  proposal: {
-    title: '研学方案',
-    sub: '按现行 12 模块课程方案规范撰写。方案依据的是生成时那一版策划数据；之后需求、行程或预算有改动，它会被标成过期。',
-    kinds: [{
-      type: 'proposal', blurb: '面向学校的完整课程方案',
-      prompt: (id, rev) => `请按策划工作台里项目 ${id} 当前的数据（第 ${rev} 版）撰写研学方案。先读取策划数据并记下版本号，按 12 模块课程方案规范写；数据里没有的信息标记待确认，不要编造；预算数字直接用策划数据里系统算好的。生成成功后登记到策划工作台。`,
-    }],
-  },
-  handbook: {
-    title: '研学手册',
-    sub: '学生版按现行十章手册规范；教师带队版包含日程、分工、点名和应急联络。人员配置、医护、保险和联系方式必须是核实过的信息。',
-    kinds: [
-      {
-        type: 'student_handbook', blurb: '学生随身使用的研学手册',
-        prompt: (id, rev) => `请按策划工作台里项目 ${id} 当前的数据（第 ${rev} 版）生成学生研学手册。先读取策划数据和方案正文并记下版本号，按十章学生手册规范生成；内容要和课程行程、研学方案一致。生成成功后登记到策划工作台。`,
-      },
-      {
-        type: 'teacher_handbook', blurb: '带队教师用的执行手册',
-        prompt: (id, rev) => `请按策划工作台里项目 ${id} 当前的数据（第 ${rev} 版）写一份教师带队手册：每日日程、岗位分工、点名节点、学生分组、现场检查清单和应急联络。人员配置、医护资源、保险和联系方式只写策划数据里已有的，没有的明确标出「待核实」，不要自己补。写好后登记到策划工作台。`,
-      },
-    ],
-  },
+const captions: Record<string, string> = {
+  intro: '研学导读', packing: '行前准备', schedule: '活动日程', tasks: '探究任务', safety: '安全提示',
+  evaluation: '评价与反馈', staffing: '岗位分工', rollcall: '集合点名', guidance: '带队指引', emergency: '应急安排',
 }
 
-const MANUAL_FIELDS: FormField[] = [
-  { key: 'type', label: '类型', type: 'select', options: [] },
-  { key: 'title', label: '名称', type: 'text', required: true },
-  { key: 'url', label: '文件链接', type: 'text', wide: true, placeholder: '对话里生成的文件下载地址（可不填）' },
-  { key: 'note', label: '备注', type: 'text', wide: true },
-]
-
-export function ArtifactsStage({ ctx, stage }: { ctx: StudioCtx; stage: 'proposal' | 'handbook' }) {
-  const { snap } = ctx
-  const config = KINDS[stage]
+function HandbookCard({ ctx, audience }: { ctx: StudioCtx; audience: Audience }) {
+  const { projectId, revision } = ctx.snap
+  const type = audience === 'student' ? 'student_handbook' : 'teacher_handbook'
+  const label = ARTIFACT_LABEL[type] + (audience === 'student' ? ' · 分章版' : '')
+  const [book, setBook] = useState<Handbook | null>(null)
+  const [error, setError] = useState('')
+  const [refresh, reload] = useState(0)
+  const [draft, setDraft] = useState<{ key: string; value: string; revision: number } | null>(null)
   const [adding, setAdding] = useState(false)
-  const types = config.kinds.map(k => k.type)
-  const fields = MANUAL_FIELDS.map(f => (f.key === 'type' ? { ...f, options: types.map(value => ({ value, label: ARTIFACT_LABEL[value] })) } : f))
-  const upstream = snap.stages.filter(s => ['requirements', 'curriculum', 'resources'].includes(s.key) && s.status !== 'done')
-
-  return <section>
-    <SectionHead title={config.title} sub={config.sub} />
-    {!snap.persisted && <div className="sp-callout warn">还没有保存任何策划数据。先完成需求和课程行程，再来生成{config.title}。</div>}
-    {snap.persisted && upstream.length > 0 && <div className="sp-callout">上游还有没确认的阶段：{upstream.map(s => s.label).join('、')}。现在生成的只是草案，上游改动后需要重做。</div>}
-    {config.kinds.map(kind => {
-      const list = snap.artifacts.filter(a => a.type === kind.type).sort((a, b) => b.version - a.version)
-      return <div key={kind.type} className="sp-card">
-        <div className="sp-day-head">
-          <h4>{ARTIFACT_LABEL[kind.type]} <small>{kind.blurb}</small></h4>
-          <button type="button" className="sp-btn small" disabled={!snap.persisted} title="把请求填进对话输入框，由你确认后发送" onClick={() => ctx.askAgent(kind.prompt(snap.projectId, snap.revision))}>
-            <Sparkles size={13} />{list.length ? '请 Agent 按当前版本重做' : '请 Agent 生成'}
-          </button>
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    let live = true
+    setError('')
+    planningApi.handbook(projectId, audience).then(b => {
+      if (live) setBook(prev => !prev || b.revision >= prev.revision ? b : prev)
+    }).catch(e => { if (live) setError(errText(e)) })
+    return () => { live = false }
+  }, [projectId, revision, audience, refresh])
+  const list = ctx.snap.artifacts.filter(a => a.type === type).sort((a, b) => b.version - a.version)
+  const busy = ctx.busy || saving
+  const changed = draft && book && draft.revision !== book.revision
+  const save = async (key: string, value: string, keep = false) => {
+    if (!book || busy || changed) return
+    if (!keep && !value.trim() && !window.confirm('确定删除这一章的正文吗？')) return
+    setSaving(true); setNotice('')
+    try {
+      const next = await planningApi.saveHandbook(projectId, audience, {
+        expectedRevision: draft?.revision ?? book.revision, chapters: keep ? {} : { [key]: value.trim() },
+        ...(keep ? { keep: [key] } : {}),
+      })
+      setBook(next); setDraft(null); setNotice('已保存。')
+      ctx.refreshSnapshot()
+    } catch (e) {
+      setNotice(errText(e))
+      if (e instanceof PlanningApiError && e.status === 409) reload(n => n + 1)
+    } finally { setSaving(false) }
+  }
+  return <div className="sp-card">
+    <h4>{label} <small>{book && `第 ${book.version} 版 · ${book.ready ? '正文已齐' : '待补齐或核对'}`}</small></h4>
+    {error ? <p role="alert">{error} <button className="sp-btn small" onClick={() => reload(n => n + 1)}>重试</button></p>
+      : !book && <p>正在读取手册…</p>}
+    {book && !error && <>
+      {book.keys.map(key => {
+        const chapter = book.chapters[key]
+        return <div key={key} className="sp-field">
+          <div className="sp-day-head"><b>{captions[key] ?? '手册章节'}</b>
+            <small>{chapter?.stale ? '需核对' : chapter?.content ? '已写' : '未写'}</small>
+            {!draft && <button className="sp-btn small" disabled={busy} onClick={() => {
+              setNotice(''); setDraft({ key, value: chapter?.content ?? '', revision: book.revision })
+            }}>{chapter?.content ? '编辑' : '撰写'}</button>}
+          </div>
+          {chapter?.stale && <p className="sp-stale-reason">{chapter.staleReason}
+            {!draft && chapter.content && <button className="sp-btn small" disabled={busy} onClick={() => void save(key, '', true)}>已核对，保留原文</button>}</p>}
+          {draft?.key === key ? <>
+            <textarea className="sp-input" aria-label={label + captions[key]} rows={6} disabled={saving} value={draft.value}
+              onChange={e => setDraft({ ...draft, value: e.target.value })}/>
+            {changed && <div className="sp-callout warn">策划已更新，输入已保留。最新正文：{chapter?.content || '暂无'}
+              <button className="sp-btn small" onClick={() => setDraft({ ...draft, revision: book.revision })}>已对照，继续编辑</button></div>}
+            <div className="sp-row-actions">
+              <button className="sp-btn small" disabled={busy || !!changed} onClick={() => void save(key, draft.value)}>保存本章</button>
+              <button className="sp-btn small" disabled={saving} onClick={() => { setDraft(null); setNotice('') }}>取消</button>
+            </div>
+          </> : chapter?.content && <details><summary>查看正文</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{chapter.content}</p></details>}
         </div>
-        {list.length === 0
-          ? <p className="sp-muted">还没有{ARTIFACT_LABEL[kind.type]}。生成会消耗积分并需要一些时间，所以不会自动开始。</p>
-          : list.map(a => <ArtifactRow key={a.artifactId} artifact={a} ctx={ctx} />)}
+      })}
+      <p className="sp-muted">六章版，标题取自项目主题；地点介绍、每日详案和附录待补。制作前需开通文件核验服务，未开通时仍可编辑正文和查看历史文件。</p>
+      <div className="sp-row-actions">
+        {(['Word', 'PDF'] as const).map(format => <button key={format} className="sp-btn small" disabled={busy || !!draft || !book.ready}
+          onClick={() => ctx.askAgent(`请按项目 ${projectId} 策划第 ${book.revision} 版、${label}正文第 ${book.version} 版制作${format}。只从已保存的章节制作，不生图；下载核验成功后按返回链接和两个版本登记，不代我审核。失败请说明，不另编正文。`)}>请助手制作 {format}</button>)}
+        <button className="sp-btn small" disabled={busy || !!draft || book.ready} onClick={() => ctx.askAgent(`请读取项目 ${projectId} 的${label}及方案，仅补齐空白章节，需核对的内容先列出，不改我手写的文字。不编造、不生图、不生成文件。`)}>请助手补齐空白章节</button>
+        <button className="sp-btn small" disabled={busy || !!draft || !book.ready} onClick={() => ctx.askAgent(`请用项目 ${projectId} 策划第 ${book.revision} 版、${label}正文第 ${book.version} 版制作可编辑的手册演示文稿。版本不同即停止，不生图，不覆盖旧文件。仅在生成成功后用返回的真实链接和两个版本登记到工作台，无此能力或失败请说明原因。`)}>请助手制作演示文稿</button>
       </div>
-    })}
-    {adding
-      ? <EditForm title="登记已有成果" fields={fields} busy={ctx.busy} initial={{ type: types[0]!, title: '', url: '', note: '' }} onCancel={() => setAdding(false)}
-          onSave={v => ctx.post('artifacts', { type: v.type, title: v.title, ...(v.url?.trim() ? { url: v.url.trim() } : {}), ...(v.note?.trim() ? { note: v.note.trim() } : {}) })} />
-      : snap.persisted && <button type="button" className="sp-btn ghost" onClick={() => setAdding(true)}><FilePlus2 size={14} />登记已有成果</button>}
-    {snap.artifacts.length === 0 && !snap.persisted && <Empty title="这里会列出每一版成果">每份成果都记着它依据的策划版本。</Empty>}
+    </>}
+    {book && !error && (adding ? <EditForm title={'登记已有' + label} busy={busy}
+      fields={[
+        { key: 'title', label: '文件名称', type: 'text', required: true },
+        { key: 'url', label: '文件下载地址', type: 'text', required: true, wide: true },
+        { key: 'inputRevision', label: '制作时的策划版本', type: 'text', required: true },
+        ...(book.version ? [{ key: 'handbookVersion', label: '制作时的手册版本', type: 'text' as const, required: true }] : []),
+        { key: 'note', label: '备注', type: 'text', wide: true },
+      ]}
+      initial={{ title: '', url: '', inputRevision: '', handbookVersion: '', note: '' }}
+      onCancel={() => setAdding(false)} onSave={async v => {
+        const ok = await ctx.post('artifacts', { type, title: v.title, url: v.url?.trim(), note: v.note,
+          inputRevision: Number(v.inputRevision), ...(book.version ? { handbookVersion: Number(v.handbookVersion) } : {}) })
+        if (ok) setAdding(false)
+        return ok
+      }}/> : <button type="button" className="sp-btn small" disabled={busy || !!draft || (!!book.version && !book.ready)} onClick={() => setAdding(true)}>登记已有文件</button>)}
+    {notice && <p role="status">{notice}</p>}
+    {list.map(a => <ArtifactRow key={a.artifactId} artifact={a} ctx={ctx} />)}
+  </div>
+}
+
+export function ArtifactsStage({ ctx }: { ctx: StudioCtx }) {
+  const { snap } = ctx
+  return <section>
+    <SectionHead title="研学手册" sub="学生版和教师版分别编辑。保存草稿不生图；请助手制作时先填入对话，发送后才会处理。" />
+    {!snap.persisted ? <Empty title="请先保存策划数据">完成项目需求后再来编辑。</Empty> : <>
+      <StudentA5 key={snap.projectId} ctx={ctx}/>
+      {(['student', 'teacher'] as const).map(audience => <HandbookCard key={snap.projectId + audience} ctx={ctx} audience={audience} />)}
+    </>}
   </section>
 }
 
-export function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: StudioCtx }) {
+export function ArtifactRow({ artifact, ctx, entry = false, returnPage, closePrevious, onFeedback }: {
+  artifact: Artifact; ctx: StudioCtx; entry?: boolean; returnPage?: number; closePrevious?: boolean
+  onFeedback?: (request: DeckFeedbackRequest) => void
+}) {
+  const [stageOpen, setStageOpen] = useState(!!returnPage)
+  useEffect(() => { if (closePrevious) setStageOpen(false) }, [closePrevious])
+  useEffect(() => { if (returnPage) setStageOpen(true) }, [returnPage])
+  const receipt = deckFeedbackNote(artifact.note)
   const safeUrl = artifact.url && /^(\/[^/\\]|https?:\/\/)/i.test(artifact.url) ? artifact.url : null
-  return <div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
+  const preview = isStageDeck(safeUrl) && <button type="button" className="sp-btn small" aria-expanded={stageOpen}
+    onClick={() => setStageOpen(v => !v)}>{stageOpen ? '收起展播' : '打开展播'}</button>
+  const record = <div className={`sp-artifact${artifact.stale ? ' stale' : ''}`}>
     <div className="sp-artifact-main">
       <b>{artifact.title}</b>
       <div className="sp-artifact-meta">
@@ -91,10 +142,11 @@ export function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: Studio
         <span className="sp-muted">{artifact.createdBy === 'agent' ? '研学 Agent' : '你'}登记于{timeAgo(artifact.createdAt)}</span>
       </div>
       {artifact.stale && <p className="sp-stale-reason">{artifact.staleReason}。旧文件仍可查看，交付前需要按当前版本重做。</p>}
-      {artifact.note && <p className="sp-muted">{artifact.note}</p>}
+      {artifact.note && <p className="sp-muted">{receipt ? '第 ' + receipt.page + ' 页' + (receipt.kind === 'edit' ? '精修稿' : '撤销稿') : artifact.note}</p>}
     </div>
     <div className="sp-row-actions">
-      {safeUrl && <a className="sp-btn small" href={safeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>}
+      {!entry && preview}
+      {!entry && safeUrl && <a className="sp-btn small" href={safeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>}
       {artifact.reviewStatus === 'approved'
         ? <button type="button" className="sp-btn small" disabled={ctx.busy} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'draft' })}>撤回审核</button>
         : <button type="button" className="sp-btn small" disabled={ctx.busy || artifact.stale} title={artifact.stale ? '已过期的成果不能通过审核' : '我已看过这份成果并同意'} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'approved' })}>审核通过</button>}
@@ -102,4 +154,23 @@ export function ArtifactRow({ artifact, ctx }: { artifact: Artifact; ctx: Studio
         onClick={() => { if (window.confirm(`删除「${artifact.title}」的记录？文件本身不会被删除。`)) void ctx.post(`artifacts/${encodeURIComponent(artifact.artifactId)}/delete`) }}>删除记录</button>
     </div>
   </div>
+  const stage = (entry || stageOpen) && isStageDeck(safeUrl) &&
+    <DeckStage key={JSON.stringify([ctx.snap.projectId, artifact.artifactId, safeUrl])} entry={entry} open={stageOpen}
+      artifact={artifact} ctx={ctx} returnPage={returnPage} onFeedback={onFeedback} close={() => setStageOpen(false)} />
+
+  if (!entry || !safeUrl) return <>{record}{stage}</>
+  return <>
+    <div className="sp-day-head" style={{ flexWrap: 'wrap' }}>
+      <h4 style={{ overflowWrap: 'anywhere' }}>{artifact.title} <small>第 {artifact.version} 版</small></h4>
+      <div className="sp-row-actions">
+        <a className="sp-btn" href={safeUrl} download><Download size={15} />下载可编辑稿</a>
+        {preview}
+      </div>
+    </div>
+    {stage}
+    <details style={{ marginTop: 8 }}>
+      <summary className="sp-muted" style={{ cursor: 'pointer' }}>文件信息与审核</summary>
+      {record}
+    </details>
+  </>
 }

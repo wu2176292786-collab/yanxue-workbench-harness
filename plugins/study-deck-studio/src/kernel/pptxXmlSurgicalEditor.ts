@@ -193,9 +193,6 @@ export function parseSpTreeDirectElements(slideXml: string): {
   return { spTreeStart, spTreeEnd, elements };
 }
 
-function sanitizeLayerText(text: string): string {
-  return text.replace(/\s+/g, " ").replace(/"/g, "'").slice(0, 120);
-}
 
 function escapeXmlText(text: string): string {
   return text
@@ -1105,7 +1102,6 @@ export function autoCompleteMissingAdditionPatch(params: {
   if (checklistIntent && row) {
     const boxes = row.boxes;
     const firstBox = boxes[0];
-    const lastBox = boxes[boxes.length - 1];
     const associated = boxes.map((box, i) => {
       const nextBoxX = boxes[i + 1]?.xIn ?? Number.POSITIVE_INFINITY;
       const centerY = box.yIn + box.hIn / 2;

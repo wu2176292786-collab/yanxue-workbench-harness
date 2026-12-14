@@ -30,6 +30,7 @@ const execFileAsync = promisify(execFile);
 
 export interface DockerInspectShape {
   Id: string;
+  Image?: string;
   State?: { Running?: boolean };
   Config?: { Labels?: Record<string, string> };
   NetworkSettings?: {
@@ -179,8 +180,10 @@ export class DockerRuntime implements ContainerRuntime {
       ...Object.entries(spec.labels ?? {}).map(([key, value]) => `${key}=${value}`),
     ];
 
+    const pinned = /^sha256:[0-9a-f]{64}$/.test(spec.image);
     const args = [
       "create",
+      ...(pinned ? ["--pull=never"] : []),
       "--name", spec.name,
       ...labels.flatMap((label) => ["--label", label]),
       ...(this.options.runtime ? ["--runtime", this.options.runtime] : []),
@@ -222,7 +225,17 @@ export class DockerRuntime implements ContainerRuntime {
       const containerId = created.stdout.trim();
       if (!containerId) throw new ContainerRuntimeError("create", "docker create 未返回容器 ID");
 
-      const info = await this.inspect(containerId);
+      let info: ContainerInfo | null;
+      try {
+        info = await this.inspect(containerId);
+        if (pinned && info?.imageId !== spec.image) {
+          throw new ContainerRuntimeError("create", "实例镜像与固定版本不一致");
+        }
+      } catch (error) {
+        // 无法确认实际镜像时不启动；移除刚创建的同名容器以免阻塞回滚，保留数据卷。
+        if (pinned) await this.remove(containerId);
+        throw error;
+      }
       if (!info?.endpoint) {
         // Docker 在 `create` 阶段不分配地址：published 模式缺随机端口，
         // container-ip 模式缺 IP（云上 Docker 29 实测）。两者都在 start 之后
@@ -276,6 +289,7 @@ export class DockerRuntime implements ContainerRuntime {
     });
     return {
       id: details.Id,
+      imageId: details.Image,
       running: details.State?.Running === true,
       endpoint,
       labels: details.Config?.Labels ?? {},

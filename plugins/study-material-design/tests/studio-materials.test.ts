@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MATERIALS, materialsByGroup, ratioLabel, sizeLabel } from '../src/client/studio/materials.ts'
-import { MATERIAL_PROMPTS, buildPrompt, fieldRoles, materialBrief, missingFields, nearestRatio, type ScenePlan, type VisualSpec } from '../src/client/studio/prompts.ts'
+import { MATERIAL_PROMPTS, buildPrompt, fieldRoles, materialBrief, missingFields, nearestRatio, paddingEdges, type ScenePlan, type VisualSpec } from '../src/client/studio/prompts.ts'
 
 test('十五种印刷物料 + 项目主视觉齐全，每种都有尺寸、字段和提示词；默认尺寸与规格表一致', () => {
   assert.equal(MATERIALS.length, 16)
   assert.equal(new Set(MATERIALS.map(m => m.id)).size, 16)
-  assert.deepEqual(MATERIALS.filter(m => m.group !== 'project').map(m => m.id).sort(), ['award', 'backdrop', 'badge', 'banner', 'certificate', 'flag', 'handbook', 'handheld', 'itinerary', 'poster', 'rollup', 'socialposter', 'taskcard', 'tentcard', 'wristband'])
+  assert.deepEqual(MATERIALS.filter(m => m.group !== 'project').map(m => m.id).sort(), ['award', 'backdrop', 'badge', 'banner', 'certificate', 'checkin', 'flag', 'handbook', 'itinerary', 'poster', 'rollup', 'sign', 'social', 'tent-card', 'wristband'])
   for (const m of MATERIALS) {
     assert.ok(m.sizes.length >= 2, m.id)
     const spec = MATERIAL_PROMPTS[m.id]
@@ -22,11 +22,11 @@ test('十五种印刷物料 + 项目主视觉齐全，每种都有尺寸、字�
   assert.equal(first('banner'), '500 × 70 cm')
   assert.equal(first('handbook'), 'A5（148 × 210 mm）')
   assert.equal(first('certificate'), 'A4 横（297 × 210 mm）')
-  assert.equal(first('socialposter'), '1080 × 1440 px')
+  assert.equal(first('social'), '1080 × 1440 px')
   assert.equal(ratioLabel({ w: 500, h: 70 }), '50 : 7')
   assert.deepEqual(materialsByGroup().map(s => s.items.length), [1, 5, 5, 3, 2])
   assert.equal(first('keyvisual'), '1536 × 1024 px')
-  assert.deepEqual(materialsByGroup('海报').flatMap(s => s.items.map(m => m.id)), ['poster', 'socialposter'])
+  assert.deepEqual(materialsByGroup('海报').flatMap(s => s.items.map(m => m.id)), ['poster', 'social'])
 })
 
 test('提示词：没填的可选字段不出现，不留占位符，不让模型编造精确信息', () => {
@@ -70,11 +70,11 @@ test('设计风格是自由输入：用户写的风格进提示词，留空不�
 })
 
 test('专属指令里用到的字段没填时，整句去掉', () => {
-  const size = MATERIALS.find(m => m.id === 'handheld')!.sizes[0]!
-  const without = buildPrompt({ materialId: 'handheld', size, values: { title: '出发吧', shape: '云朵形' } })
+  const size = MATERIALS.find(m => m.id === 'sign')!.sizes[0]!
+  const without = buildPrompt({ materialId: 'sign', size, values: { title: '出发吧', shape: '云朵形' } })
   assert.ok(!without.includes('画面里的主题图形是'))
   assert.match(without, /外轮廓为云朵形/)
-  const withMotif = buildPrompt({ materialId: 'handheld', size, values: { title: '出发吧', shape: '云朵形', motif: '小树苗' } })
+  const withMotif = buildPrompt({ materialId: 'sign', size, values: { title: '出发吧', shape: '云朵形', motif: '小树苗' } })
   assert.match(withMotif, /画面里的主题图形是小树苗。/)
 })
 
@@ -120,13 +120,12 @@ test('填写项的去向：手册的年级和学校画进图里，只有 Logo �
   for (const m of MATERIALS) {
     const spec = MATERIAL_PROMPTS[m.id]!
     const roles = fieldRoles(m.id)
-    for (const f of spec.fields) assert.ok(roles.drawn.includes(f.label) || roles.reserved.includes(f.label) || spec.directive.includes(`{{${f.key}}}`), `${m.id} 的「${f.label}」填了没有任何作用`)
+    for (const f of spec.fields) assert.ok(f.strategy === 'context' || roles.drawn.includes(f.label) || roles.reserved.includes(f.label) || spec.directive.includes(`{{${f.key}}}`), `${m.id} 的「${f.label}」填了没有任何作用`)
   }
 })
 
 test('风格选项：界面上是一个词，发给模型的是完整描述；「自动」不指定风格', async () => {
-  const { STYLE_CHOICES } = await import('../src/client/studio/StudioSlots.tsx').catch(() => ({ STYLE_CHOICES: null as any }))
-  if (!STYLE_CHOICES) return // 组件文件依赖浏览器环境时跳过，文案在下面用提示词验证
+  const { STYLE_CHOICES } = await import('../src/client/studio/prompts.ts')
   assert.equal(STYLE_CHOICES[0].label, '自动')
   assert.equal(STYLE_CHOICES[0].prompt, '')
   for (const choice of STYLE_CHOICES.slice(1)) assert.ok(choice.prompt.length > choice.label.length + 10, choice.label)
@@ -194,8 +193,9 @@ test('项目主视觉：主题只作为画面依据，绝不画成文字', () =>
   const size = MATERIALS.find(m => m.id === 'keyvisual')!.sizes[0]!
   const prompt = buildPrompt({ materialId: 'keyvisual', size, values: { title: '湿地观鸟' } })
   assert.match(prompt, /准确文字：画面中不出现任何文字。/)
-  assert.match(prompt, /画面依据（只用来决定画什么，不要把这些内容画成文字）：活动主题「湿地观鸟」。/)
-  assert.match(prompt, /为「湿地观鸟」这个研学项目设计一张主视觉/)
+  assert.match(prompt, /画面依据（只画场景，不把主题写在图里）：湿地观鸟。/)
+  assert.equal(prompt.match(/湿地观鸟/g)?.length, 1)
+  assert.doesNotMatch(prompt, /艺术字|标题|「湿地观鸟」/)
   assert.match(prompt, /画面中不出现任何文字、标志、二维码和印章/)
   assert.deepEqual(fieldRoles('keyvisual'), { drawn: [], reserved: [] })
   assert.deepEqual(missingFields('keyvisual', {}), ['活动主题'])
@@ -214,4 +214,28 @@ test('交给文字模型的物料规则：构图指令已填好字段，画什�
   assert.deepEqual(hero.drawn, [], '主视觉没有要画进图里的文字')
   assert.deepEqual(hero.reserved, [])
   assert.throws(() => materialBrief('nope', bannerSize, {}), /未知物料/)
+})
+
+
+test('无字主视觉只保留画面要素，固定模板和智能构思均不重新注入标题或文字要求', () => {
+  const size = MATERIALS.find(m => m.id === 'keyvisual')!.sizes[1]!
+  for (const scenePlan of [null, { ...PLAN, mainVisual: '白鹭在水边飞翔，上方标题放大', coreElements: ['芦苇', '书法艺术字'] }]) {
+    const prompt = buildPrompt({ materialId: 'keyvisual', size, values: { title: '【仿真】一滴水的旅程' },
+      scenePlan, visualSpec: SPEC, style: '清新水彩，加入标题', extra: '放大字体；一只水鸟' })
+    assert.doesNotMatch(prompt, /仿真|标题|字体|艺术字|「一滴水的旅程」/)
+    assert.match(prompt, /画面依据[^\n]*一滴水的旅程/)
+    assert.match(prompt, /湿地绿/)
+    assert.match(prompt, /一只水鸟/)
+    if (scenePlan) assert.match(prompt, /白鹭在水边飞翔/)
+    assert.match(prompt, /仅输出纯插画/)
+  }
+  assert.match(buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN, visualSpec: SPEC }), /标题设计方向/)
+})
+
+test('留白方向按成品与画布相对宽高比计算，而不是看横版或竖版', () => {
+  assert.equal(paddingEdges({ w: 500, h: 70 }, '3:1'), '上下')
+  assert.equal(paddingEdges({ w: 297, h: 210 }, '3:2'), '左右')
+  assert.equal(paddingEdges({ w: 80, h: 180 }, '2:3'), '左右')
+  assert.equal(paddingEdges({ w: 1080, h: 1440 }, '9:16'), '上下')
+  assert.match(buildPrompt({ materialId: 'certificate', size: { w: 297, h: 210, unit: 'mm' }, values: { title: '研学证书' }, canvasRatio: '3:2' }), /上下撑满画布高度，左右/)
 })

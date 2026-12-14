@@ -35,7 +35,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         text: typeof value?.text === 'string' ? value.text : JSON.stringify(value).slice(0, 4000),
       }],
     },
-    async execute(args: { query: string }) {
+    async execute(args: { query: string }): Promise<Record<string, boolean | string | number>> {
       const base = process.env.YX_WEB_PROXY_BASE
       const token = process.env.YX_WEB_PROXY_TOKEN
       if (!base || !token) return { ok: false, error: '研学智库通道未配置（缺 YX_WEB_PROXY_BASE/TOKEN）', text: '研学智库当前不可用：平台代理配置缺失。' }

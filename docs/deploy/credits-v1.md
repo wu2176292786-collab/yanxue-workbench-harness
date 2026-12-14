@@ -1,7 +1,7 @@
 # 薄积分层 v1（2026-12-04）
 
 钱包 / 不可变流水 / 兑换码 / 每日免费额度 / 定价双写。范围按
-`R4-BILLING-REFS.md` 一期；不含支付收款、订阅、OpenMeter。
+`docs/reports/R4-BILLING-REFS.md` 一期；不含支付收款、订阅、OpenMeter。
 
 ## 1. 数据模型（migration `005_credits.sql`）
 

@@ -1,7 +1,7 @@
 /**
  * 薄积分层 v1：钱包 / 不可变流水 / 兑换码 / 每日免费额度 / 定价表。
  *
- * 账本纪律（R4-BILLING-REFS.md §2）：
+ * 账本纪律（docs/reports/R4-BILLING-REFS.md §2）：
  * - 流水只增不改（数据库触发器兜底）；钱包余额是流水的缓存；
  * - 同一行同时记上游成本（cost_cny）与用户价（price_credits）；
  * - 扣费在事务里先锁钱包行（SELECT ... FOR UPDATE），免费额度优先、付费余额其次；
@@ -20,11 +20,9 @@ import { shanghaiDayKey, shanghaiResetAt } from "../../../image-quota/src/day.ts
 import type { CreditsConfig } from "../config.ts";
 import {
   asNumber,
-  costBasedCredits,
   deriveCreditsPerMtok,
   numeric6,
   round6,
-  textPriceCredits,
   type PricingRow,
 } from "./pricing.ts";
 

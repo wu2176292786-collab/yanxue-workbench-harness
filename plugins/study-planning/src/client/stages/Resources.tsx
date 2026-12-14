@@ -2,6 +2,7 @@
  * 03 资源计调与成本核算：预算三卡、资源卡片、成本预算表。
  * 金额全部是服务端算好的；没有单价的成本项显示「未核算」，不显示 0。
  */
+import { Suggestions } from './Suggestions.tsx'
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, Download, Library, Plus } from 'lucide-react'
 import type { BudgetItem, Category, PriceSource, ResourceSelection } from '../api.ts'
@@ -59,6 +60,7 @@ export function ResourcesStage({ ctx }: { ctx: StudioCtx }) {
   return <section>
     <SectionHead title="资源匹配与计调" sub="根据课程规划配置资源。没有核实的档期和报价会单独标出来，不会当成已确认。" />
 
+    <Suggestions ctx={ctx} kind="quote" />
     <div className="sp-stats">
       <Stat label="项目预算" value={b.budgetMinor === null ? '未能计算' : money(b.budgetMinor)}
         sub={b.budgetMinor === null ? `缺：${b.missing.join('、')}` : `人均 ${money(snap.requirements.budgetPerHead?.value as number)} × ${b.chargedHeadcount} 人`}

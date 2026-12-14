@@ -1,7 +1,7 @@
 /**
  * TASK-2.2 live smoke against the mock gateway stack.
  *
- * Proves: mint -> call -> inspect spend -> over-budget 422 shape -> revoke.
+ * Proves: mint -> call -> inspect spend and absence of cap -> revoke.
  * No real provider and no paid API: the gateway points at
  * docs/deploy/mock-openai-upstream.py.
  *
@@ -13,7 +13,6 @@ import assert from "node:assert/strict";
 
 import {
   GatewayAdminClient,
-  GatewayError,
   loadGatewayConfig,
 } from "../src/gateway/index.ts";
 
@@ -52,8 +51,6 @@ const issued = await client.createUserKey({ userId: `smoke-${run}` });
 await check("createUserKey returns a usable plaintext key once", () => {
   assert.ok(issued.key.startsWith("sk-"));
   assert.ok(issued.keyId.length > 0);
-  assert.equal(issued.maxBudgetUsd, config.dailyBudgetUsd);
-  assert.equal(issued.dailyBudgetCny, config.dailyBudgetCny);
 });
 
 try {
@@ -63,48 +60,23 @@ try {
     assert.equal(res.status, 200);
     assert.equal(body.choices[0].message.content, "mock-ok");
     assert.match(res.headers.get("x-request-id") ?? "", /^req_/);
-    assert.ok((res.headers.get("x-yanxue-budget-remaining-cny") ?? "").length > 0);
+    assert.equal(res.headers.get("x-yanxue-budget-remaining-cny"), null);
   });
 
   // LiteLLM flushes spend from its update queue to the database on a timer
   // (measured ~20-25s on 1.112.1), so /key/info reports 0 right after a call.
-  // Budget *enforcement* is synchronous; only the ledger read lags. Poll up to
-  // 45s and never fake a positive value.
+  // Poll for up to 45 seconds.
   let info = await client.getKeyInfo({ keyId: issued.keyId });
   for (let attempt = 0; attempt < 45 && !((info.spendUsd ?? 0) > 0); attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     info = await client.getKeyInfo({ keyId: issued.keyId });
   }
-  await check("key info exposes spend and budget", () => {
+  await check("key info exposes spend without a daily cap", () => {
     assert.ok((info.spendUsd ?? 0) > 0, "spend was still 0 after 45s");
-    assert.equal(info.maxBudgetUsd, config.dailyBudgetUsd);
+    assert.equal(info.maxBudgetUsd, null);
   });
 
-  // A budget smaller than one call's cost: the second call must be rejected.
-  const tiny = await client.createUserKey({
-    userId: `smoke-tight-${run}`,
-    dailyBudgetCny: 0.000005,
-  });
-  try {
-    const first = await chat(tiny.key);
-    const firstBody = await first.json();
-    assert.equal(first.status, 200, `first tiny-budget call: ${JSON.stringify(firstBody).slice(0, 200)}`);
 
-    // fetch resolves on 4xx; the assertion reads the envelope explicitly.
-    const second = await chat(tiny.key);
-    const secondBody = await second.json();
-    await check("over-budget returns 422 budget_exhausted (contract §6.1)", () => {
-      assert.equal(second.status, 422);
-      assert.equal(secondBody.error.code, "budget_exhausted");
-      assert.match(secondBody.error.message, /^\[YX:budget_exhausted\]/);
-      assert.equal(secondBody.error.type, "yanxue_gateway_error");
-      assert.ok(secondBody.error.request_id);
-      assert.ok(secondBody.error.details.reset_at);
-      assert.equal(second.headers.get("x-yanxue-error-code"), "budget_exhausted");
-    });
-  } finally {
-    await client.revokeUserKey({ alias: tiny.alias });
-  }
 } finally {
   await client.revokeUserKey({ alias: issued.alias });
 }

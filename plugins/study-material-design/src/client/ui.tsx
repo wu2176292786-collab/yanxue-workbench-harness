@@ -17,7 +17,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   return json as T
 }
 
-export const fileUrl = (path: string | null | undefined) => path ? `/study/files${path}` : undefined
+export const fileUrl = (path: string | null | undefined) => path ? (path.startsWith('/study/files/') ? path : `/study/files${path}`) : undefined
 
 // ---- primitives ----------------------------------------------------------------------
 

@@ -29,6 +29,30 @@ describe("loadConfig", () => {
     assert.equal(config.passwordMinLength, 6);
   });
 
+  test("single-user canary requires a matching pair of account ID and immutable Docker image ID", () => {
+    const pin = {
+      YX_INSTANCE_CANARY_USER_ID: "u_abcdefghij_K",
+      YX_INSTANCE_CANARY_IMAGE_ID: "sha256:" + "a".repeat(64),
+    };
+    assert.equal(loadConfig(BASE).instances.canary, null);
+    assert.equal(loadConfig({ ...BASE, YX_INSTANCE_CANARY_USER_ID: "", YX_INSTANCE_CANARY_IMAGE_ID: "" }).instances.canary, null);
+    const configured = loadConfig({ ...BASE, ...pin, YX_INSTANCE_IMAGE: "yx-harness:stable" });
+    assert.equal(configured.instances.image, "yx-harness:stable");
+    assert.deepEqual(configured.instances.canary, {
+      userId: pin.YX_INSTANCE_CANARY_USER_ID, imageId: pin.YX_INSTANCE_CANARY_IMAGE_ID,
+    });
+    for (const bad of [
+      { YX_INSTANCE_CANARY_USER_ID: "" }, { YX_INSTANCE_CANARY_IMAGE_ID: "" },
+      { YX_INSTANCE_CANARY_USER_ID: "*" }, { YX_INSTANCE_CANARY_USER_ID: "wuliang" },
+      { YX_INSTANCE_CANARY_USER_ID: "u_alice,u_bob" },
+      { YX_INSTANCE_CANARY_IMAGE_ID: "yx-harness:latest" },
+      { YX_INSTANCE_CANARY_IMAGE_ID: "sha256:abc" },
+      { YX_INSTANCE_CANARY_IMAGE_ID: "--privileged" },
+    ]) {
+      assert.throws(() => loadConfig({ ...BASE, ...pin, ...bad }), /YX_INSTANCE_CANARY_/);
+    }
+  });
+
   test("reports every missing required variable at once", () => {
     assert.throws(
       () => loadConfig({}),
@@ -83,8 +107,6 @@ describe("loadConfig", () => {
       YX_REDIS_URL: "redis://redis:6379/0",
       YX_LITELLM_DATABASE_URL: "postgres://litellm@litellm-pg:5432/litellm",
       YX_PLATFORM_CONFIG_TOKEN: "p".repeat(64), // 测试夹具
-      // 积分层会随 LiteLLM 用量库自动启用，每日预算清零需要管理密钥。
-      LITELLM_MASTER_KEY: `sk-${"t".repeat(40)}`, // 测试夹具，不是凭据
     });
     assert.equal(ok.publicBaseUrl, "https://spawner.example.com");
     assert.equal(ok.cookieSecure, true);

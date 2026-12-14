@@ -4,7 +4,7 @@
 
 ## 1. 分支约定
 
-- `main`：主干，始终保持可运行。禁止直接向 `main` 推送，所有改动走 PR。
+- 创建分支和 PR 前用 `git ls-remote --symref origin HEAD` 确认远端默认分支。此次审计基线为 `task/cloud-wave2` 的 `7646e45`，当时 `main` 落后 127 个提交。禁止直接向 `main` 推送，所有改动走 PR。
 - `task/<ID>-<简述>`：每个任务一个分支，例如 `task/0.1-git-init`、`task/3.3-instance-lifecycle`。
 - 一个任务 = 一个 worktree = 一个分支。任务完成后提 PR，合并前由评审智能体交叉评审。
 
@@ -69,6 +69,22 @@ sh scripts/fetch-upstream.sh
 
 ## 6. PR 交付标准（DEPLOY-PLAN 第 7 节第 7 条）
 
+提 PR 前在仓库根目录跑一遍全仓库检查，结果贴进 PR 说明：
+
+```sh
+node scripts/check.mjs --install          # 全部包的 test / typecheck / build + 跨包检查
+node scripts/check.mjs --changed origin/task/cloud-wave2   # 只跑有改动的包
+```
+
+GitHub 上每个 PR 会自动跑同一个脚本（`.github/workflows/check.yml`），另外用 gitleaks 扫这次改动里的密钥。
+检查不生图、不调用模型。CI 里另有三个任务：`spawner-db`（带 PostgreSQL 跑 Spawner 连数据库的用例；本地用 `YX_TEST_DATABASE_URL=... node scripts/check.mjs --only services/spawner`）、`manual-layout`（手册排版的 Python 测试）、`secrets`（gitleaks）。
+只有 `deploy/images/student-a5-renderer/layout/tests` 没有纳入：其中 3 个用例要 LibreOffice，只能在排版镜像里跑，改到相关代码时要手动跑。
+
+lint 用 Biome（`biome.json`，工具装在 `scripts/lint/`），只开了一小组「肯定是错」的规则，不管代码风格。
+
+某一步确实有暂时修不了的失败时，记进 `scripts/check-baseline.json`（`{ "<包>:<步骤>": { "maxFail": 数量, "why": "原因" } }`）。
+基线不是豁免：结果表每次都会列出来，失败数超过基线就算新增失败。目前基线里有两项：Spawner 连数据库后的 4 个失败用例、lint 的 18 处旧问题。
+
 PR 说明必须包含：
 
 1. 改了什么；
@@ -83,3 +99,10 @@ PR 说明必须包含：
 ## 8. 合并顺序与评审
 
 契约 → 被依赖模块 → 依赖方。评审方的底层模型必须与实现方不同（DeepSeek 组 / GPT 组 / Devin 三组交叉评审，组内不互评）。
+
+
+## 插件交付检查
+
+- 内置插件以 `deploy/profiles/study-lite/package.json` 为准。实例镜像导出后生成管理清单，Spawner 构建时复制该清单。按[镜像说明](deploy/images/harness/README.md)核对两侧文件摘要。
+- 团单走独立分发。在 `plugins/study-trip-workflow` 下运行 `npm run release`，归档和校验文件写入仓库根目录的 `dist/trip/`。该命令会在临时目录解包并运行测试。修改 `plugins/study-manual/references/domain/` 后需同时重建两类交付物。
+- [演示数据](plugins/study-material-design/dev/README.md)和[实验快照](experiments/ppt-visual-spike/README.md)按需加载，不提交本机生成的包、字体或渲染输出。

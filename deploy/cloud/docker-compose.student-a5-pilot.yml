@@ -1,0 +1,85 @@
+# Deliberate pilot overlay only. Never load it with an unverified image set.
+# Preserves existing account defaults and existing project data volumes.
+services:
+  a5-volume-init:
+    image: ${YX_A5_RENDERER_IMAGE:?set tested A5 renderer}
+    user: "0:0"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["sh","-ec"]
+    command:
+      - |
+        chmod 0750 /run/student-a5
+        chown 65532:65532 /run/student-a5
+        chmod 0700 /var/lib/yx-a5-receipts
+        chown 1000:1000 /var/lib/yx-a5-receipts
+    volumes:
+      - a5-render-socket:/run/student-a5
+      - a5-paid-receipts:/var/lib/yx-a5-receipts
+
+  a5-renderer:
+    image: ${YX_A5_RENDERER_IMAGE:?set tested A5 renderer}
+    user: "65532:65532"
+    restart: unless-stopped
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,size=384m
+    entrypoint: ["python3","-I","-B","/app/worker.py"]
+    depends_on:
+      a5-volume-init:
+        condition: service_completed_successfully
+    volumes:
+      - a5-render-socket:/run/student-a5
+
+  study-backend:
+    image: ${YX_A5_STUDY_BACKEND_IMAGE:?set tested study backend}
+    environment:
+      YX_STUDENT_A5_DRAFT_TENANT: ${YX_A5_PILOT_TENANT_ID:?set pilot tenant}
+      YX_STUDENT_A5_PILOT_INSTANCE_ID: ${YX_A5_PILOT_INSTANCE_ID:?set pilot instance}
+      YX_STUDENT_A5_RENDER_SOCKET: /run/student-a5/renderer.sock
+      YX_STUDENT_A5_PAID_PILOT_ON: ${YX_STUDENT_A5_PAID_PILOT_ON:-0}
+      YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_BROWSER_PROOF_KEY:?set independent browser proof key}
+      YX_STUDENT_A5_DISPATCH_SECRET: ${YX_A5_DISPATCH_SECRET:?set independent private dispatch key}
+      YX_STUDENT_A5_IMAGE_GATEWAY_URL: http://172.32.40.10:4000/v1
+      YX_STUDENT_A5_VIRTUAL_KEY_FILE: /run/student-a5-keys/virtual_key
+      YX_STUDENT_A5_ART_ROOT: /data/student-a5-art
+    volumes:
+      - a5-render-socket:/run/student-a5:ro
+      - type: bind
+        source: ${YX_A5_HOST_VIRTUAL_KEY_DIR:?set absolute private 0700 key directory}
+        target: /run/student-a5-keys
+        read_only: true
+        bind:
+          create_host_path: false
+
+  gateway-front:
+    image: ${YX_A5_GATEWAY_IMAGE:?set tested gateway image}
+    environment:
+      YX_STUDENT_A5_PILOT_USER_ID: ${YX_A5_PILOT_USER_ID:?set pilot user}
+      YX_STUDENT_A5_RECEIPTS_ROOT: /var/lib/yx-a5-receipts
+      YX_STUDENT_A5_DISPATCH_SECRET: ${YX_A5_DISPATCH_SECRET:?set independent private dispatch key}
+      # Existing paid-pilot overlay already uses uncapped metering. Do not change
+      # the existing quota policy merely to activate A5; preflight must verify it.
+    depends_on:
+      a5-volume-init:
+        condition: service_completed_successfully
+    volumes:
+      - a5-paid-receipts:/var/lib/yx-a5-receipts
+
+  spawner:
+    image: ${YX_A5_SPAWNER_IMAGE:?set tested paired Spawner image}
+    environment:
+      YX_INSTANCE_CANARY_USER_ID: ${YX_A5_PILOT_USER_ID:?set pilot user}
+      YX_INSTANCE_CANARY_IMAGE_ID: ${YX_A5_INSTANCE_IMAGE_ID:?set immutable pilot instance image ID}
+      YX_STUDENT_A5_PILOT_USER_ID: ${YX_A5_PILOT_USER_ID:?set pilot user}
+      YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_BROWSER_PROOF_KEY:?set independent browser proof key}
+
+volumes:
+  a5-render-socket:
+  a5-paid-receipts:

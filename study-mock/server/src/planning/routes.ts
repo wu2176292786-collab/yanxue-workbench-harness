@@ -1,3 +1,11 @@
+import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
+import { registerHandbookFiles } from './handbook-files.ts';
+import { registerStudentA5AuthoringRoutes } from './student-a5/authoring-routes.ts';
+import { studentA5RenderRuntime } from './student-a5/render-runtime.ts';
+import { studentA5PaidRuntime } from './student-a5/paid-runtime.ts';
+import { createStudentA5PaidJobs } from './student-a5/paid-jobs.ts';
+import { registerStudentA5PaidRoutes } from './student-a5/paid-routes.ts';
+import { acceptedStudentA5Assets } from './student-a5/approved-art.ts';
 /**
  * 研学策划工作台路由，全部挂在项目下面：/api/projects/:id/planning/*。
  *
@@ -9,6 +17,7 @@
  *   （不能确认阶段、不能改已确认的值）；它不是身份凭据，不会放宽任何权限。
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { artifactAudience, audienceOf, editHandbook, handbookView, invalidateDelivery, verifyHandbookFile, type Audience } from './handbook.ts';
 import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { budgetCsv } from './budget.ts';
@@ -17,6 +26,7 @@ import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, ne
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
 import { applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
 import { runQuality } from './quality.ts';
+import { propose, decide, suggestionViews } from './suggestions.ts';
 import type { PlanningStore } from './store.ts';
 
 export interface PlanningRouteCtx {
@@ -31,7 +41,7 @@ export interface PlanningRouteCtx {
   now?: () => number;
 }
 
-type MutateResult = { doc: PlanningDoc; extra?: Record<string, unknown> } | null;
+type MutateResult = { doc: PlanningDoc; skipSync?: boolean; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -49,6 +59,13 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const stored = await store().get(id);
     const doc = stored ? upgradeDoc(stored) : seedDoc(project, now());
     return { project, doc };
+  };
+
+  const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
+  const bookView = (doc: PlanningDoc, project: ProjectRecord, audience: Audience, render = false) => {
+    const legacy = handbookView(doc, audience, render);
+    const a5 = !render && audience === 'student' && studentA5Summary(doc, project, a5DraftTenant);
+    return a5 ? { ...legacy, studentA5Summary: a5 } : legacy;
   };
 
   // ── 企业供应商库联动 ────────────────────────────────────────
@@ -72,6 +89,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
       return undefined;
     }
   };
+  const planningView = async (req: FastifyRequest, project: ProjectRecord, doc: PlanningDoc) => ({
+    ...snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc), studentA5Summary(doc, project, a5DraftTenant)),
+    suggestions: suggestionViews(doc),
+  });
   const hub = (): PlanningHubBridge => {
     if (!ctx.hub) throw new HttpError(503, 'context_store_unavailable', '企业资料库没有配置');
     return ctx.hub;
@@ -98,13 +119,15 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   const mutate = async (
     req: FastifyRequest,
     fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor) => MutateResult | Promise<MutateResult>,
+    audience?: Audience,
   ) => {
     const { project, doc: current } = await load(req);
     await ctx.assertProjectWrite(req, project);
     const body = bodyOf(req);
     const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
     if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
-    if (key && current.idempotency.includes(key)) return { ...snapshotOf(current, project.name, now(), await hubStatusMap(req, current)), changed: false, replayed: true };
+    const view = async (doc: PlanningDoc) => audience ? bookView(doc, project, audience) : planningView(req, project, doc);
+    if (key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
@@ -112,13 +135,15 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const result = await fn(current, body, actorOf(req));
     // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
     // 以及是不是真的需要用户同意（overrideUsed）。
-    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
-    if (!result) return { ...snapshotOf(current, project.name, now(), await hubStatusMap(req, current)), changed: false };
+    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, aheadUsed: result?.extra?.aheadUsed === true, revision: current.revision };
+    if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
+    carryStudentA5Review(current, result.doc);
     if (!(await store().save(result.doc, expected))) throw conflict();
+    if (audience) return { ...bookView(result.doc, project, audience), changed: true };
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
     let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
-    if (ctx.patchProject) {
+    if (!result.skipSync && ctx.patchProject) {
       const { patch, labels } = projectWriteBack(result.doc, project);
       if (labels.length) {
         try {
@@ -130,16 +155,71 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
         }
       }
     }
-    return { ...snapshotOf(result.doc, project.name, now(), await hubStatusMap(req, result.doc)), changed: true, projectSync, ...result.extra };
+    return { ...await planningView(req, project, result.doc), changed: true, projectSync, ...result.extra };
+  };
+
+  const invalidateMissingDeliveryFile = (doc: PlanningDoc) => {
+    const confirmation = doc.confirmations.delivery;
+    if (!confirmation || confirmation.stale) return;
+    if (!runQuality(doc, beijingDay(now())).issues.some(issue => issue.deliveryOnly)) return;
+    confirmation.stale = true;
+    confirmation.staleReason = '必需的交付文件已删除或撤回审核';
   };
 
   const userOnly = (actor: Actor, what: string) => {
     if (actor === 'agent') throw new HttpError(403, 'user_only', `${what}需要用户本人在策划工作台里操作`);
   };
 
+  // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
+  registerHandbookFiles(app, ctx, load);
+  const renderRuntime = studentA5RenderRuntime();
+  const a5PaidRequired = process.env.YX_STUDENT_A5_PAID_PILOT_ON === '1';
+  const a5Paid = a5PaidRequired && renderRuntime
+    ? studentA5PaidRuntime() : null;
+  const a5Jobs = a5Paid && renderRuntime && a5Paid.instance === renderRuntime.instance
+    ? createStudentA5PaidJobs({journalRoot:a5Paid.journalRoot,
+      gateway:{...a5Paid.gateway,
+        available:async()=>await renderRuntime.available() && await a5Paid.gateway.available()},
+      assertCurrent:async scope=>{
+        const actual=await store().get(scope.project);
+        if(!actual || actual.tenantId!==scope.tenant || actual.revision!==scope.planningRevision ||
+            actual.studentA5?.draft.draftRevision!==scope.draftRevision ||
+            actual.studentA5.draft.sourceRevision!==scope.planningRevision ||
+            actual.studentA5.review.planningRevision!==scope.planningRevision)
+          throw new HttpError(409,'student_a5_revision','手册已更新，请刷新核对后再试');
+      }}) : null;
+  if (a5DraftTenant) registerStudentA5AuthoringRoutes(app, {
+    pilotTenant:a5DraftTenant, load, assertWrite:ctx.assertProjectWrite, store, now,
+    renderRuntime:a5PaidRequired && !a5Jobs ? null : renderRuntime,
+    ...(a5Jobs?{acceptedAssets:(doc:PlanningDoc,proof:boolean)=>acceptedStudentA5Assets(doc,a5Jobs,proof)}:{}),
+  });
+  if(a5Paid && a5Jobs)registerStudentA5PaidRoutes(app,{
+    tenant:a5Paid.tenant,instance:a5Paid.instance,browserProofKey:a5Paid.browserProofKey,
+    jobs:a5Jobs, load, assertWrite:ctx.assertProjectWrite, now,
+  });
+  const handbooks = '/api/projects/:id/planning/handbooks/:audience';
+  const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);
+  for (const suffix of ['', '/render']) app.get(handbooks + suffix, async req => {
+    const { doc, project } = await load(req);
+    return bookView(doc, project, audienceFor(req), !!suffix);
+  });
+  app.patch(handbooks, async req => {
+    const audience = audienceFor(req);
+    const result = await mutate(req, (doc, body, actor) => editHandbook(doc, audience, body, actor, now()), audience);
+    return result;
+  });
+
+  app.post('/api/projects/:id/planning/suggestions', async req =>
+    mutate(req, (doc, body, actor) => propose(doc, body, actor, now(), ref => hub().lookup(req, ref))));
+  app.post('/api/projects/:id/planning/suggestions/:suggestionId/decision', async req => {
+    userOnly(actorOf(req), '核对建议');
+    const { suggestionId } = req.params as { suggestionId: string };
+    return mutate(req, (doc, body) => decide(doc, suggestionId, body.decision, now()));
+  });
+
   app.get('/api/projects/:id/planning', async (req) => {
     const { project, doc } = await load(req);
-    return snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc));
+    return planningView(req, project, doc);
   });
 
   /**
@@ -224,7 +304,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
     const result = applyPatch(doc, body, actor, now());
-    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed } } : null;
+    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed, aheadUsed: result.aheadUsed } } : null;
   }));
 
   app.post('/api/projects/:id/planning/stages/:stage/confirm', async (req) => mutate(req, (current, _body, actor) => {
@@ -232,18 +312,24 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const stage = (req.params as { stage: string }).stage as StageKey;
     if (!STAGES.includes(stage)) throw new HttpError(404, 'stage_not_found', '没有这个阶段');
     const quality = runQuality(current, beijingDay(now()));
+    if (stage === 'handbook' || stage === 'delivery') {
+      for (const file of current.artifacts) if (!file.stale && file.handbookVersion !== undefined)
+        verifyHandbookFile(current, file.type, file.handbookVersion, file.inputRevision, file.url);
+    }
     const view = stageViews(current, quality).find((s) => s.key === stage)!;
     if (view.status === 'done') return null;
-    if (view.status === 'not_started') throw new HttpError(409, 'stage_blocked', `「${view.label}」还没有内容，不能确认`);
-    const blockers = quality.issues.filter((i) => i.severity === 'blocker' && (stage === 'delivery' || (i.stage === stage && i.gate === 'G1')));
+    const blockers = quality.issues.filter((i) => i.severity === 'blocker' && (stage === 'delivery' || (!i.deliveryOnly && i.stage === stage && i.gate === 'G1')));
     if (blockers.length) {
       throw new HttpError(409, 'stage_blocked', `「${view.label}」还有 ${blockers.length} 个问题没处理，不能确认：${blockers.slice(0, 3).map((i) => i.message).join('；')}${blockers.length > 3 ? '……' : ''}`);
     }
+    if (view.status === 'not_started') throw new HttpError(409, 'stage_blocked', `「${view.label}」还没有内容，不能确认`);
     const doc = structuredClone(current);
     doc.revision += 1;
     doc.updatedAt = now();
     doc.updatedBy = actor;
     doc.confirmations[stage] = { revision: doc.revision, at: now(), stale: false, staleReason: null };
+    // 用户重新按阶段把关了：之前「先把后面的做出来」的同意到此为止。
+    doc.ahead = null;
     appendEvent(doc, 'stage_confirmed', actor, `确认了「${STAGE_LABEL[stage]}」`, now());
     return { doc };
   }));
@@ -258,6 +344,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     doc.updatedAt = now();
     doc.updatedBy = actor;
     delete doc.confirmations[stage];
+    doc.ahead = null;
     appendEvent(doc, 'stage_reopened', actor, `撤回了「${STAGE_LABEL[stage]}」的确认`, now());
     return { doc };
   }));
@@ -277,7 +364,12 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (body.reviewStatus !== 'approved' && body.reviewStatus !== 'draft') throw new HttpError(400, 'invalid_planning', 'reviewStatus 只能是 approved 或 draft');
     if (body.reviewStatus === artifact.reviewStatus) return null;
     if (body.reviewStatus === 'approved' && artifact.stale) throw new HttpError(409, 'stage_blocked', '这份成果已过期，不能通过审核；请先按当前版本重做');
+    if (artifactAudience(artifact.type)) {
+      if (body.reviewStatus === 'approved') verifyHandbookFile(doc, artifact.type, artifact.handbookVersion, artifact.inputRevision, artifact.url);
+      if (body.reviewStatus === 'draft') invalidateDelivery(doc, '手册审核已撤回');
+    }
     artifact.reviewStatus = body.reviewStatus;
+    if (body.reviewStatus === 'draft') invalidateMissingDeliveryFile(doc);
     doc.revision += 1;
     doc.updatedAt = now();
     doc.updatedBy = actor;
@@ -291,7 +383,9 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const doc = structuredClone(current);
     const artifact = doc.artifacts.find((a) => a.artifactId === artifactId);
     if (!artifact) throw new HttpError(404, 'artifact_not_found', '找不到这份成果');
+    if (artifactAudience(artifact.type) && !artifact.stale) invalidateDelivery(doc, '手册文件已删除');
     doc.artifacts = doc.artifacts.filter((a) => a.artifactId !== artifactId);
+    invalidateMissingDeliveryFile(doc);
     doc.revision += 1;
     doc.updatedAt = now();
     doc.updatedBy = actor;

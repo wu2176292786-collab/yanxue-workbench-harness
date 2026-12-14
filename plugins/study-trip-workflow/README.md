@@ -21,7 +21,7 @@
 | `src/render.js` | Markdown → 可打印 A4 网页 |
 | `src/map.js` | 地图查询客户端（调网关代理） |
 | `src/index.js` | 插件入口：13 个工具、确认钩子、技能、HTTP 路由 |
-| `skills/` `references/` | 流程技能与行业知识 |
+| `skills/` `references/` | 流程技能与行业知识。源码读取 ../study-manual/references/domain，发布时由 npm run release 写入独立副本，禁止直接 npm pack |
 
 ## 配置
 
@@ -45,7 +45,7 @@
 
 ```sh
 npm test          # 需要 node_modules 里能解析 @deepseek-ai/dsh-tools（本地可软链 ../study-agent-guard/node_modules）
-npm pack          # 生成 tgz，在管理台「插件」页上传并发布；同名插件需先删旧版
+npm run release   # 解包并运行全部测试，通过后输出到仓库 dist/trip，名称包含版本及 SHA-256 前缀
 ```
 
 ## 已知限制

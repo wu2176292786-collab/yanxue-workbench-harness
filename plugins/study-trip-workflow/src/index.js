@@ -31,11 +31,12 @@ const CONFIRM_TOOLS = {
   study_trip_approve_document: { zh: '确认你已看过这份文件并同意定稿？', en: 'Approve this document as final?' },
 }
 
-const KNOWLEDGE_SKILLS = [
-  { file: 'mental-models.md', name: 'yanxue-mental-models', description: '研学行业七大心智模型：教育属性优先、Kolb 闭环、安全一票否决、逆向设计、标准化骨架+在地化血肉、轻重资产张力、合规前置闸门。回答"算不算研学/怎么回应质疑/安全配比/合规顺序"类问题时必读。' },
-  { file: 'industry-workflows.md', name: 'yanxue-industry-workflows', description: '研学行业工作流决策知识：B端校采、C端营期、课程设计、安全风控、基地选型、主题特化六条工作流（入门vs资深+失败模式）与十条"如果X则Y"决策规则。涉及流程/选型/风控问题时参考。' },
-  { file: 'course-plan-spec.md', name: 'yanxue-course-plan-spec', description: '研学课程方案 12 标准模块写作规范：每模块的目的/要点/格式/质量标准、学段适配表、Kolb 闭环要求、政策依据。撰写或评审课程方案时必读。' },
-]
+// 动态发布包内含同版快照。源码开发直接读手册插件的权威目录。
+const bundledDomain = join(pluginRoot, 'references', 'domain')
+const domain = existsSync(bundledDomain) ? bundledDomain : join(pluginRoot, '..', 'study-manual', 'references', 'domain')
+const KNOWLEDGE_SKILLS = JSON.parse(readFileSync(join(domain, 'index.json'), 'utf8')).map(({ file, ...skill }) => ({
+  ...skill, content: readFileSync(join(domain, file), 'utf8'), source: 'runtime',
+}))
 
 const briefParameters = () => Object.fromEntries(Object.entries(BRIEF_FIELDS).map(([key, field]) => [key, {
   type: field.type === 'integer' ? 'integer' : field.type === 'boolean' ? 'boolean' : 'string',
@@ -329,9 +330,8 @@ export function apply(ctx, config = {}) {
         existing = new Set((Array.isArray(listed) ? listed : listed?.candidates ?? []).map((s) => s?.name))
       } catch (unavailable) { void unavailable /* 列不出来就按没有处理 */ }
       for (const skill of KNOWLEDGE_SKILLS) {
-        const path = join(pluginRoot, 'references', skill.file)
-        if (existing.has(skill.name) || !existsSync(path)) { knowledge.skipped.push(skill.name); continue }
-        disposers.push(ctx.skills.register({ name: skill.name, description: skill.description, content: readFileSync(path, 'utf8'), source: 'runtime' }))
+        if (existing.has(skill.name)) { knowledge.skipped.push(skill.name); continue }
+        disposers.push(ctx.skills.register({ ...skill }))
         knowledge.registered.push(skill.name)
       }
     }, config.knowledgeDelayMs ?? 3000)

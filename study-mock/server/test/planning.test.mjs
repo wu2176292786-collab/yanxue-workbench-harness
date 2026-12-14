@@ -25,7 +25,7 @@ const { MemoryAuthStore } = await import('../src/auth/store.ts');
 const { LocalStorageDriver } = await import('../src/storage/index.ts');
 const { LogSmsSender } = await import('../src/auth/sms.ts');
 const { computeBudget, divRoundHalfUp, subtotalMinor, yuan, quantityText } = await import('../src/planning/budget.ts');
-const { parseDecimal, datesFromText } = await import('../src/planning/model.ts');
+const { parseDecimal, datesFromText, PROPOSAL_MODULES } = await import('../src/planning/model.ts');
 
 const SECRET = process.env.TENANT_TOKEN_SECRET;
 const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -242,7 +242,7 @@ describe('策划文档 API', () => {
       assert.equal(res1.statusCode, 403);
       const res2 = await call('PATCH', '', { expectedRevision: 3, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'contract' }] } }, AGENT);
       assert.equal(res2.statusCode, 403);
-      const ok = await call('PATCH', '', { expectedRevision: 3, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'pending' }] }, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'quote', note: '供应商微信报价截图' }] } }, AGENT);
+      const ok = await call('PATCH', '', { expectedRevision: 3, proceedUnconfirmed: true, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'pending' }] }, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'quote', note: '供应商微信报价截图' }] } }, AGENT);
       assert.equal(ok.statusCode, 200, ok.body);
     } finally { await app.close(); }
   });
@@ -305,7 +305,8 @@ describe('变更传播与质量门', () => {
       assert.equal(snap.artifacts.length, 4);
       assert.ok(snap.artifacts.every((a) => !a.stale), '登记期间只有确认动作，成果仍然有效');
       assert.deepEqual(snap.stages.slice(0, 5).map((s) => s.status), ['done', 'done', 'done', 'awaiting_confirm', 'awaiting_confirm']);
-      assert.equal(snap.quality.hardPass, true);
+      assert.equal(snap.quality.hardPass, false, '文件仍有效但尚未审核，不能正式交付');
+      assert.ok(snap.quality.issues.filter(i => i.severity === 'blocker').every(i => i.deliveryOnly));
     } finally { await app.close(); }
   });
 
@@ -367,6 +368,69 @@ describe('变更传播与质量门', () => {
     } finally { await app.close(); }
   });
 
+  test('正式交付要求方案和两类手册；只有文件名或未经审核的手册不能放行', async () => {
+    const { app, ok, call, rev } = await prepared();
+    try {
+      const current = (await call('GET', '')).json();
+      for (const a of current.artifacts) await ok('POST', `/artifacts/${a.artifactId}/delete`, {});
+      let snap = await ok('POST', '/artifacts', { type: 'proposal', title: '只有名称的方案' });
+      assert.equal(snap.quality.hardPass, false);
+      assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'in_progress');
+      let result = await call('POST', '/stages/delivery/confirm', { expectedRevision: rev() });
+      assert.equal(result.statusCode, 409);
+      assert.match(result.json().message, /研学方案/);
+      assert.equal((await call('GET', '/revision')).json().revision, rev());
+      const deck = await ok('POST', '/artifacts', { type: 'proposal', title: '汇报 PPT', url: '/study-deck/files/proposal-source-test.pptx' });
+      snap = await ok('PATCH', `/artifacts/${deck.artifact.artifactId}`, { reviewStatus: 'approved' });
+      assert.ok(snap.quality.issues.some(i => i.deliveryOnly && i.stage === 'proposal'));
+
+
+      const proposal = await ok('POST', '/artifacts', { type: 'proposal', title: '正式方案', url: '/files/plan.docx' });
+      await ok('PATCH', `/artifacts/${proposal.artifact.artifactId}`, { reviewStatus: 'approved' });
+      for (const type of ['student_handbook', 'teacher_handbook']) {
+        const out = await ok('POST', '/artifacts', { type, title: type, url: `/files/${type}.pdf` });
+        result = await call('POST', '/stages/delivery/confirm', { expectedRevision: rev() });
+        assert.equal(result.statusCode, 409, result.body);
+        snap = await ok('PATCH', `/artifacts/${out.artifact.artifactId}`, { reviewStatus: 'approved' });
+      }
+      assert.equal(snap.quality.hardPass, true);
+      assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'awaiting_confirm');
+      snap = await ok('POST', '/stages/delivery/confirm', {});
+      assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'done');
+      snap = await ok('PATCH', `/artifacts/${proposal.artifact.artifactId}`, { reviewStatus: 'draft' });
+      assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'stale');
+      result = await call('POST', '/stages/delivery/confirm', { expectedRevision: rev() });
+      assert.equal(result.statusCode, 409);
+      await ok('PATCH', `/artifacts/${proposal.artifact.artifactId}`, { reviewStatus: 'approved' });
+      snap = await ok('POST', '/stages/delivery/confirm', {});
+      assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'done');
+      const teacher = snap.artifacts.find(a => a.type === 'teacher_handbook');
+      snap = await ok('POST', `/artifacts/${teacher.artifactId}/delete`, {});
+      assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'stale');
+      assert.ok(snap.quality.issues.some(i => i.deliveryOnly && i.message.includes('教师带队手册')));
+    } finally { await app.close(); }
+  });
+
+  test('齐全的原生方案可以直接下载，不必重复登记为附件', async () => {
+    const { app, ok, call } = await prepared();
+    try {
+      let snap = (await call('GET', '')).json();
+      for (const a of snap.artifacts) await ok('POST', `/artifacts/${a.artifactId}/delete`, {});
+      await ok('PATCH', '', { proposal: { sections: Object.fromEntries(PROPOSAL_MODULES.map(m => [m.key, '仿真方案：' + m.title])) } });
+      for (const type of ['student_handbook', 'teacher_handbook']) {
+        const out = await ok('POST', '/artifacts', { type, title: type, url: `/files/${type}.pdf` });
+        snap = await ok('PATCH', `/artifacts/${out.artifact.artifactId}`, { reviewStatus: 'approved' });
+      }
+      assert.equal(snap.quality.hardPass, true);
+      assert.equal(snap.artifacts.some(a => a.type === 'proposal'), false);
+      const res = await call('GET', '/export/proposal.docx');
+      assert.equal(res.statusCode, 200);
+      assert.ok(res.rawPayload.subarray(0, 4).equals(Buffer.from('504b0304', 'hex')));
+      snap = await ok('POST', '/stages/delivery/confirm', {});
+      assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'done');
+    } finally { await app.close(); }
+  });
+
   test('时间冲突与超出天数是确定性阻断；正式交付要过硬门槛', async () => {
     const { app, ok, call, rev } = await prepared();
     try {
@@ -383,7 +447,10 @@ describe('变更传播与质量门', () => {
       snap = await ok('PATCH', '', { itinerary: { remove: ids } });
       // 行程改过 → 方案和两本手册过期，重新登记后才能交付
       assert.equal(snap.quality.hardPass, false);
-      for (const a of snap.artifacts.filter((x) => x.stale)) await ok('POST', '/artifacts', { type: a.type, title: `${a.title}（新版）` });
+      for (const a of snap.artifacts.filter((x) => x.stale)) {
+        const replacement = await ok('POST', '/artifacts', { type: a.type, title: `${a.title}（新版）`, url: a.url });
+        await ok('PATCH', `/artifacts/${replacement.artifact.artifactId}`, { reviewStatus: 'approved' });
+      }
       for (const a of snap.artifacts.filter((x) => x.stale)) await ok('POST', `/artifacts/${a.artifactId}/delete`, {});
       snap = await ok('POST', '/stages/delivery/confirm', {});
       assert.equal(snap.stages.find((s) => s.key === 'delivery').status, 'done');

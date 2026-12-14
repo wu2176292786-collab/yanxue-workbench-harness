@@ -19,9 +19,12 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
-import { readGeneratedFile, resolveManualFileUrl } from './asset-file.ts'
+import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
+import { cropToRatio } from './crop-ratio.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
+import { studioTools } from './studio-tools.ts'
+import { rewriteAssetUrls } from './passthrough-url.ts'
 
 export const name = 'dsh-study-material-design'
 export const inject = ['tools', 'webServer', 'skills', 'systemPrompt']
@@ -99,8 +102,10 @@ const IMAGE_ROUTING_CONTEXT = [
   '【研学工作台 · 生图路由】',
   '本工作台的一切图像生成（创意图、物料成品图、改图、放大）只能使用 dsh-image-gen 插件提供的工具：generate_image、generate_images、edit_image。',
   '后端生图接口 /api/generate、/api/upscale、/api/edits 以及旧工具 study_generate_designs / study_task_status / study_request_review 均已废弃，不要调用。',
-  '模板中心不是生产线：study_fill_template 只把「物料规格 + 文案 + 负面词 + 画幅建议」展开成完整提示词包，拿到 promptPackage.imageGenArgs 后交给 generate_image。',
-  '物料事实用 study_list_materials / study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
+  '物料只有一张表：study_list_materials 列出全部物料，并标明每种图像工作台做不做得了。做得了的，用 study_studio_prompt 拼提示词——它和用户在图像工作台里点生成是同一套规格，并会带上项目资料和项目视觉规范。做不了的，如实告诉用户现在做不了，不要拿别的物料顶替，也不要自己编提示词硬做。',
+  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 按清单上的一行拼提示词。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
+  '用户点名要用模板中心的某个模板，或要做上面没有的物料时，才走模板中心。模板中心不是生产线：study_fill_template 只把「物料规格 + 文案 + 负面词 + 画幅建议」展开成完整提示词包，拿到 promptPackage.imageGenArgs 后交给 generate_image。',
+  '项目事实用 study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
   '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',
 ].join('\n')
 
@@ -245,18 +250,7 @@ export function apply(ctx: Context, config: Config): void {
 
   // ---- Agent tools (data only) ------------------------------------------------------
 
-  ctx.tools.register(defineTool({
-    name: 'study_list_materials',
-    description: '列出研学实践宝支持的全部物料类型（条幅、海报、胸牌、手册等）及其 id、实际尺寸、安全区和留白建议。推荐物料清单或拼提示词前先调用。',
-    parameters: {},
-    output: {
-      schema: { type: 'array', items: { type: 'object', additionalProperties: true } },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
-    async execute(_args, exec) {
-      return await api.materials(exec.signal) as any
-    },
-  }))
+  for (const tool of studioTools(api)) ctx.tools.register(tool)
 
   ctx.tools.register(defineTool({
     name: 'study_list_templates',
@@ -361,12 +355,27 @@ export function apply(ctx: Context, config: Config): void {
       // The tool returns { projects, total }; declaring an array here made the
       // host reject every call with "value must be an array".
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value: any) => [{
-        type: 'text',
-        text: value.projects.length
-          ? `共 ${value.total} 个项目：\n${value.projects.map((p: any) => `- ${p.projectId} · ${p.name}（${p.school ?? '未填学校'} · ${p.status}${p.theme ? ` · ${p.theme}` : ''}）· 物料 ${p.materialCounts?.total ?? 0} 项`).join('\n')}`
-          : '还没有研学项目。',
-      }],
+      render: (_args, value: any) => {
+        // 同名同校的重复项目：Agent 必须提示用户选哪一份，不能自己挑（feature-test 问题 4）。
+        const groups = new Map<string, any[]>()
+        for (const p of value.projects) {
+          const key = `${String(p.name ?? '').trim()}::${String(p.school ?? '').trim()}`
+          groups.set(key, [...(groups.get(key) ?? []), p])
+        }
+        const dupKeys = new Set([...groups.entries()].filter(([, g]) => g.length > 1).map(([k]) => k))
+        const lines = value.projects.map((p: any) => {
+          const dup = dupKeys.has(`${String(p.name ?? '').trim()}::${String(p.school ?? '').trim()}`)
+          const created = typeof p.createdAt === 'number' ? new Date(p.createdAt).toISOString().slice(0, 10) : ''
+          return `- ${p.projectId} · ${p.name}（${p.school ?? '未填学校'} · ${p.status}${p.theme ? ` · ${p.theme}` : ''}${created ? ` · 创建于 ${created}` : ''}）· 物料 ${p.materialCounts?.total ?? 0} 项${dup ? ' ⚠️ 同名同校重复项目' : ''}`
+        })
+        const dupNote = dupKeys.size
+          ? `\n注意：有 ${dupKeys.size} 组同名同校的重复项目。它们的策划数据各自独立、互不同步；继续工作前必须问用户要在哪一个项目上继续，不要替用户猜，也不要把内容写进两份。`
+          : ''
+        return [{
+          type: 'text',
+          text: value.projects.length ? `共 ${value.total} 个项目：\n${lines.join('\n')}${dupNote}` : '还没有研学项目。',
+        }]
+      },
     },
     async execute(args, exec) {
       return await api.listProjects(args.limit ?? 10, exec.signal) as any
@@ -412,6 +421,7 @@ export function apply(ctx: Context, config: Config): void {
       materialId: { type: 'string', description: '可选：物料类型 id（如 poster、handbook）。没有 materialRowId 时用它找第一个未完成的物料行' },
       name: { type: 'string', description: '素材显示名，例如「良渚-招生海报」。缺省用文件名' },
       tags: { type: 'array', items: { type: 'string' }, description: '可选标签，例如 ["海报","良渚"]' },
+      targetRatio: { type: 'number', description: '可选：物料的目标宽高比（宽÷高，如条幅 50:7 填 7.14、手环 10:1 填 10）。只对超过 3:1 的超宽物料使用：先把位图按内容带裁切到目标比例再登记成品。位图模型单次出不来这些比例，裁切是产品的既定交付方式；普通比例不要传。' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -419,6 +429,7 @@ export function apply(ctx: Context, config: Config): void {
         const media = value.asset.mediaKind === 'document' ? '文档' : '图片'
         const lines = [`已登记进素材中心（${media}，assetId：${value.asset.id}，文件名：${value.asset.filename}）。`]
         if (media === '图片') lines.push(`文件实测尺寸：${value.asset.width} × ${value.asset.height} px。`)
+        if (value.cropNote) lines.push(value.cropNote)
         if (value.material) {
           lines.push(`项目物料已更新为「已完成」（${value.material.materialId} × ${value.material.quantity}）。`)
         } else if (value.projectId && value.linkWarning) {
@@ -430,7 +441,28 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       if (!args.filePath && !args.fileUrl) throw new Error('请提供 filePath（图片的 savedTo）或 fileUrl（手册的 PDF/DOCX 链接）')
-      const file = readGeneratedFile(args.filePath ?? resolveManualFileUrl(args.fileUrl!))
+      let sourcePath = args.filePath ?? resolveManualFileUrl(args.fileUrl!)
+      // 先按真实文件解析（savedTo 全哈希 vs 磁盘短哈希、无扩展名附件），裁切要在真实路径上做。
+      sourcePath = resolveExistingFile(sourcePath) ?? sourcePath
+      let cropNote: string | null = null
+      if (args.targetRatio !== undefined && args.targetRatio !== null) {
+        if (!args.filePath) throw new Error('targetRatio 裁切只用于位图（filePath）；手册 PDF/DOCX 不需要裁切。')
+        const ratio = Number(args.targetRatio)
+        if (!Number.isFinite(ratio) || ratio <= 3) throw new Error(`targetRatio 只用于超过 3:1 的超宽物料（条幅 7.14、手环 10 等），收到 ${args.targetRatio}。普通比例的图原样登记，不要传 targetRatio。`)
+        const croppedPath = sourcePath.replace(/\.(png|jpe?g)$/i, '') + `-裁切${ratio.toFixed(2)}比1.png`
+        try {
+          const crop = await cropToRatio(sourcePath, croppedPath, ratio)
+          sourcePath = crop.outputPath
+          cropNote = `已按目标比例 ${ratio}:1 裁切（成品 ${crop.width}×${crop.height} px）。位图模型单次出不来超宽比例：底图按中央内容带裁切成品，这是既定交付方式，印刷前请核对文字是否完整。`
+        } catch (error) {
+          if ((error as Error & { code?: string }).code === 'already_wide') {
+            cropNote = '原图比例已达到目标，无需裁切，按原图登记。'
+          } else {
+            throw new Error(`${(error as Error).message}。裁切没有执行，文件也未登记；可以直接不传 targetRatio 重新登记底图，并在文件名里注明需要按目标比例重排。`)
+          }
+        }
+      }
+      const file = readGeneratedFile(sourcePath)
       const { asset } = await api.uploadAsset({
         data: file.data,
         filename: args.name?.trim() || file.filename,
@@ -469,6 +501,7 @@ export function apply(ctx: Context, config: Config): void {
         asset,
         projectId: args.projectId ?? null,
         material,
+        ...(cropNote ? { cropNote } : {}),
         ...(linkWarning ? { linkWarning } : {}),
       } as any
     },
@@ -624,14 +657,32 @@ export function apply(ctx: Context, config: Config): void {
           const headers: Record<string, string> = authHeaders(req, tenantToken)
           if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type'])
           if (req.headers.accept) headers.accept = String(req.headers.accept)
+          if (method === 'POST' && /^\/study\/api\/projects\/p_[A-Za-z0-9_-]{1,90}\/planning\/student-a5\/art\/generate$/.test(url.pathname)) {
+            const proof = req.headers['x-yx-a5-browser-proof']
+            if (typeof proof === 'string' && /^\d{10}\.[A-Za-z0-9_-]{2,128}\.[a-f0-9]{64}$/.test(proof))
+              headers['x-yx-a5-browser-proof'] = proof
+          }
           const body = method === 'GET' || method === 'HEAD' ? undefined : await readRaw(req)
           const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
-          const payload = Buffer.from(await upstream.arrayBuffer())
+          let payload = Buffer.from(await upstream.arrayBuffer())
+          const upstreamType = upstream.headers.get('content-type') ?? 'application/octet-stream'
+          // T5：素材对象的 url 字段是后端内部路径 /api/files/…，浏览器与第三方
+          // 按 url 原样请求只能 404；JSON 响应里统一重写为可直接请求的
+          // /study/files 代理形式（rewriteAssetUrls 幂等，已带前缀的不重复加）。
+          if (upstreamType.includes('application/json') && payload.length) {
+            try { payload = Buffer.from(JSON.stringify(rewriteAssetUrls(JSON.parse(payload.toString('utf8'))))) } catch { /* 非 JSON 主体原样透传 */ }
+          }
           const responseHeaders: Record<string, string> = {
-            'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream',
+            'content-type': upstreamType,
           }
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition
+          // Versioned project handbooks are tenant-private even on an error response.
+          if (/^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname) ||
+              /^\/study\/api\/projects\/[^/]+\/planning\/student-a5(?:\/|$)/.test(url.pathname)) {
+            responseHeaders['cache-control'] = 'private, no-store'
+            responseHeaders['x-content-type-options'] = 'nosniff'
+          }
           res.writeHead(upstream.status, responseHeaders)
           res.end(payload)
           return

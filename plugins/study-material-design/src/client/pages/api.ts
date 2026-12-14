@@ -98,5 +98,7 @@ export function fileUrl(path: string): string {
   // 内联预览（fixture 的 data URI、本地 blob）直接返回，不要加 /study 前缀。
   if (path.startsWith('data:') || path.startsWith('blob:')) return path;
   // 后端文件路径形如 /api/files/...，走插件 host 的文件代理 /study/files/...
+  // 透传代理已把响应里的 url 重写成 /study/files/... 可直接请求的形式（幂等，不重复加前缀）。
+  if (path.startsWith('/study/files/')) return path;
   return path.startsWith('/api/files/') ? `/study/files${path}` : `/study${path}`;
 }

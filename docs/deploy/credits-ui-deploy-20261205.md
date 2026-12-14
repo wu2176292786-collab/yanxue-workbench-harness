@@ -2,7 +2,7 @@
 
 代码来源：本地 `harness-poc` 分支 `task/cloud-wave2`，提交 `931d5d7`
 （feat(credits): 工作台积分胶囊、我的积分面板与真实定价标注）。
-实现与本地验证详见 `CREDITS-UI-REPORT.md`；本报告只记录云端部署过程与证据。
+实现与本地验证详见 `docs/reports/CREDITS-UI-REPORT.md`；本报告只记录云端部署过程与证据。
 
 ## 0. 结论
 
@@ -232,5 +232,5 @@ search-20261205 pill3-20261205 pill2-20261205     pill-20261205
 4. **Spawner 标签**：本次沿用 compose 的 `yx-spawner:wave2`，另打
    `credits-20261205` 便于识别；旧 ID `a26d9241d6c7…` 已记录可回滚。
 5. 设计稿中「执行节点积分标签 / 每条活动消耗 / 确认卡预计消耗」仍未实现
-   （无轮次归因，见 `CREDITS-UI-REPORT.md` §2），本次未伪造数据。
+   （无轮次归因，见 `docs/reports/CREDITS-UI-REPORT.md` §2），本次未伪造数据。
 6. 浏览器验证时 Ego Lite 提示有新版本（当前 0.6.4.28）；未升级，留给用户决定。

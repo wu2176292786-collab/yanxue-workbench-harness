@@ -4,8 +4,8 @@
 
 ## 现状
 两路并行工作都已完成，等你集成：
-- **后端**：分支 task/p15-workspace（在本仓库），workspace/member 模型+迁移 010+全部 API+跨空间 404，单测 86 pass/0 fail，三用户 smoke 15/15。读 P15-WORKSPACE-REPORT.md + P15-API-CONTRACT.md
-- **前端**：分支 task/p15f-frontend（在 git worktree，可 git merge 直接合），apiClient fixture 接缝+团队协作页+素材共享+企业预览，15/15 交互断言。读 P15F-FRONTEND-REPORT.md（在 task/p15f-frontend 分支上）的「集成验收清单」
+- **后端**：分支 task/p15-workspace（在本仓库），workspace/member 模型+迁移 010+全部 API+跨空间 404，单测 86 pass/0 fail，三用户 smoke 15/15。读 docs/reports/P15-WORKSPACE-REPORT.md + P15-API-CONTRACT.md
+- **前端**：分支 task/p15f-frontend（在 git worktree，可 git merge 直接合），apiClient fixture 接缝+团队协作页+素材共享+企业预览，15/15 交互断言。读 docs/reports/P15F-FRONTEND-REPORT.md（在 task/p15f-frontend 分支上）的「集成验收清单」
 
 ## 步骤
 1. **合并**：main 先进到最新，依次合 task/p15-workspace 和 task/p15f-frontend。冲突逐个看懂再解（两边按理不重叠：后端没碰 plugins，前端没碰 study-mock；若出现意外冲突说明有越界，如实记录）。**所有工作必须提交**——上一个 worker 报了完工没提交，差点丢 86 个文件的改动，你不要重蹈覆辙

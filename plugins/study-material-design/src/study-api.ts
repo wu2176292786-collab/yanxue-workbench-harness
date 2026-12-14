@@ -13,6 +13,96 @@ export interface StudyApiConfig {
   tenantToken?: string
 }
 
+/** 图像工作台物料目录里的一种物料（后端 GET /api/studio/materials）。 */
+export interface StudioMaterial {
+  id: string
+  name: string
+  projectMaterialId: string | null
+  group: string
+  groupLabel: string
+  sizes: { index: number; w: number; h: number; unit: 'cm' | 'mm' | 'px'; label?: string; text: string; ratio: string }[]
+  defaultSizeIndex: number
+  ppi: string | null
+  delivery: string
+  needsStructure: boolean
+  digitalOnly: boolean
+  mode: string
+  modeLabel: string
+  modeNote: string
+  fields: { key: string; label: string; required: boolean; role: 'drawn' | 'design' | 'context'; max: number | null; options: string[] | null; multiline: boolean; placeholder: string | null; fromProject: string | null }[]
+  reserved: string[]
+}
+export interface StudioCatalog { materials: StudioMaterial[]; styles: string[] }
+export interface StudioPromptRequest {
+  materialId: string
+  values?: Record<string, string>
+  sizeIndex?: number
+  customSize?: { w: number; h: number; unit: 'cm' | 'mm' | 'px' }
+  style?: string
+  extra?: string
+  projectId?: string
+  model?: string
+}
+export interface StudioPromptResult {
+  material: { id: string; name: string; projectMaterialId: string | null; mode: string; modeLabel: string }
+  size: { w: number; h: number; unit: string; text: string; ratio: string }
+  values: Record<string, string>
+  filledFromProject: { key: string; label: string; value: string }[]
+  aspectRatio: string
+  exactRatio: boolean
+  drawn: { key: string; label: string; value: string }[]
+  reserved: string[]
+  visualSpecRevision: number | null
+  notes: string[]
+  prompt: string
+  imageGenArgs: { prompt: string; aspect_ratio: string }
+}
+
+export type StudioSheetState = 'unconfirmed' | 'incomplete' | 'ready' | 'requested' | 'changed' | 'done'
+/** 物料任务单里的一行（后端 GET /api/projects/:id/studio/sheet）。supported=false 是工作台没有规格的旧物料。 */
+export interface StudioSheetItem {
+  rowId: string
+  supported: boolean
+  materialId?: string
+  projectMaterialId: string
+  name: string
+  quantity: number
+  size?: { w: number; h: number; unit: string; text: string; ratio: string; index?: number; custom?: boolean }
+  values?: Record<string, string>
+  sources?: Record<string, 'project' | 'user' | 'agent'>
+  style?: string
+  extra?: string
+  missing?: { key: string; label: string }[]
+  addedBy?: 'user' | 'agent'
+  confirmed?: boolean
+  state?: StudioSheetState
+  stateLabel?: string
+  next?: string | null
+  changedAfterArchive?: boolean
+  request?: { at: number; by: 'user' | 'agent'; aspectRatio: string; exactRatio: boolean; model: string | null; visualSpecRevision: number | null } | null
+  assetId: string | null
+  revision?: number
+  note?: string
+}
+export interface StudioSheet {
+  projectId: string
+  items: StudioSheetItem[]
+  counts: Record<'total' | StudioSheetState | 'unsupported', number>
+  visual: { specRevision: number | null; hasHero: boolean }
+}
+export interface StudioSheetAddItem {
+  materialId: string
+  quantity?: number
+  sizeIndex?: number
+  customSize?: { w: number; h: number; unit: 'cm' | 'mm' | 'px' }
+  values?: Record<string, string>
+  style?: string
+  extra?: string
+}
+export interface StudioSheetUpdate extends Omit<StudioSheetAddItem, 'materialId'> { expectedRevision: number }
+
+const AGENT_ACTOR = { 'x-yx-actor': 'agent' } as const
+
 export interface MaterialInfo {
   id: string
   name: string
@@ -21,6 +111,8 @@ export interface MaterialInfo {
   safeZone?: { x: number; y: number; width: number; height: number }
   generationAdvice?: string
   negativeSpaceHint?: string
+  /** 图像工作台有没有这种物料的规格；没有的不能加进物料清单生成。 */
+  workbench?: boolean
 }
 
 export function generationAdvice(size?: MaterialInfo['physicalMm']): string | undefined {
@@ -168,10 +260,10 @@ export class StudyApi {
     return headers
   }
 
-  private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<T> {
     const response = await fetch(new URL(path, this.config.baseUrl), {
       method,
-      headers: this.headers(body !== undefined),
+      headers: { ...this.headers(body !== undefined), ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     })
@@ -193,6 +285,7 @@ export class StudyApi {
         physicalMm: m.physicalMm,
         safeZone: m.safeZone,
         negativeSpaceHint: m.negativeSpaceHint,
+        workbench: m.workbench === true,
         // dsh-tools 的快照校验把 undefined 属性值视为非 JSON，整个输出作废；
         // 只有确有提示时才写这个键。
         ...(generationAdvice(m.physicalMm) ? { generationAdvice: generationAdvice(m.physicalMm) } : {}),
@@ -218,6 +311,39 @@ export class StudyApi {
 
   async project(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
     return await this.call('GET', `/api/projects/${encodeURIComponent(projectId)}`, undefined, signal)
+  }
+
+  /** 图像工作台的物料目录：和界面左侧物料库是同一份。 */
+  async studioMaterials(signal?: AbortSignal): Promise<StudioCatalog> {
+    return await this.call('GET', '/api/studio/materials', undefined, signal)
+  }
+
+  /** 按图像工作台的规则拼生图提示词；不生图。 */
+  async studioPrompt(body: StudioPromptRequest, signal?: AbortSignal): Promise<StudioPromptResult> {
+    return await this.call('POST', '/api/studio/prompt', body, signal)
+  }
+
+  // ---- 物料任务单（Agent 入口）----
+  // x-yx-actor: agent 让后端收紧权限（加的行待确认、不能改用户亲手填的内容）；它不是凭据。
+
+  private sheetPath(projectId: string, rest = ''): string {
+    return `/api/projects/${encodeURIComponent(projectId)}/studio/sheet${rest}`
+  }
+
+  async sheet(projectId: string, signal?: AbortSignal): Promise<StudioSheet> {
+    return await this.call('GET', this.sheetPath(projectId), undefined, signal, AGENT_ACTOR)
+  }
+
+  async sheetAdd(projectId: string, items: StudioSheetAddItem[], signal?: AbortSignal): Promise<{ added: StudioSheetItem[]; sheet: StudioSheet }> {
+    return await this.call('POST', this.sheetPath(projectId, '/items'), { items }, signal, AGENT_ACTOR)
+  }
+
+  async sheetUpdate(projectId: string, rowId: string, body: StudioSheetUpdate, signal?: AbortSignal): Promise<{ changed: boolean; item: StudioSheetItem }> {
+    return await this.call('PATCH', this.sheetPath(projectId, `/items/${encodeURIComponent(rowId)}`), body, signal, AGENT_ACTOR)
+  }
+
+  async sheetPrompt(projectId: string, rowId: string, body: { model?: string }, signal?: AbortSignal): Promise<StudioPromptResult & { rowId: string; hasHero: boolean; item: StudioSheetItem }> {
+    return await this.call('POST', this.sheetPath(projectId, `/items/${encodeURIComponent(rowId)}/prompt`), body, signal, AGENT_ACTOR)
   }
 
   async templates(params: { material?: string; theme?: string; limit?: number } = {}, signal?: AbortSignal): Promise<{ templates: TemplateRecord[]; total: number }> {

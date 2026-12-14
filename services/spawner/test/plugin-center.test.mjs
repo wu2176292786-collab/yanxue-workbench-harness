@@ -84,10 +84,10 @@ describeDb("plugin center platform service", () => {
 
   test("initial catalog exposes the baked inventory and disables nothing", async () => {
     const center = await service.listPluginCenter();
-    assert.equal(center.builtin.length, 8);
+    assert.ok(center.builtin.some(plugin => plugin.packageName === "dsh-study-context-hub"));
     assert.ok(center.builtin.every((state) => state.status === "active"));
     const catalog = JSON.parse(readFileSync(service.catalogPath(), "utf8"));
-    assert.equal(catalog.builtinPlugins.length, 8);
+    assert.deepEqual(catalog.builtinPlugins.map(p => p.name).sort(), center.builtin.map(p => p.packageName).sort());
     assert.deepEqual(catalog.disabledPlugins, []);
   });
 

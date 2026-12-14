@@ -1,3 +1,4 @@
+import { storedOffice } from './stored-office.ts'
 /**
  * 研学手册 Host 插件（薄层）。
  *
@@ -26,6 +27,7 @@ export const SIMPLE_TOOL_NAME = 'study_generate_document'
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return null } }
 
 export interface Config {
+  studyApiBase?: string
   /** Python 解释器绝对路径；缺省读 DSH_OFFICE_PYTHON，再探测 PATH 中的 python3。 */
   pythonPath?: string
   /** 宿主 runtime 目录（含 @deepseek-ai/libreoffice-kit），用于 PDF 转换。 */
@@ -254,6 +256,23 @@ export function apply(ctx: Context, config: Config = {}): void {
   // ---- Agent tool -------------------------------------------------------------------
 
   ctx.tools.register(defineTool({
+    name: 'study_make_handbook_document',
+    description: '按已核对的学生或教师手册正文制作一份 Word 或 PDF。只含六章，待补内容另标。下载核验后另行登记，不能替用户审核。',
+    parameters: {
+      projectId: { type: 'string', required: true, description: '项目编号' },
+      audience: { type: 'string', required: true, enum: ['student','teacher'], description: '学生或教师' },
+      expectedRevision: { type: 'number', required: true, description: '当前策划版本' },
+      handbookVersion: { type: 'number', required: true, description: '手册版本' },
+      format: { type: 'string', required: true, enum: ['docx','pdf'], description: 'Word 或 PDF' },
+    },
+    output: { schema: { type:'object', additionalProperties:true }, render: (_args, value: any) => [{ type:'text', text:value.text }] },
+    async execute(args: Parameters<typeof storedOffice>[0]) {
+      const result = await storedOffice(args, runtime, config)
+      return { ...result, text: `《${result.title}》六章版已制作。下载：${result.url}。依据策划第 ${result.inputRevision} 版，手册第 ${result.handbookVersion} 版。未登记或审核。` }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
     name: TOOL_NAME,
     description: '把一份结构化研学手册 JSON 生成真正的 DOCX 和 PDF（A4 纵向、中文字体、表格、分页、页码），返回可预览/下载的链接。写内容前先加载 yanxue-manual-writing 技能，按其中的十章骨架和三段式课程目标撰写；不要用 lorem 或占位内容。任务卡、安全须知和评价页必须有内容。必须遵守的结构：manual 参数的值本身顶层就是 {"meta":{"title":"…"}, …}——meta 是必需对象且 title 非空，十章 cover/intro/destinations/schedule/daily/tasks/safety/packing/evaluation/appendix 与 meta 平级；千万不要把内容再包一层 {manual:{…}}，也不要把章节嵌进 intro.objectives；evaluation.selfCheck 必须是对象数组 [{"item":"…","levels":["优秀","合格","待提升"]}]，不能写成字符串或 [["…",[…]]] 简写。',
     parameters: {
@@ -325,30 +344,12 @@ export function apply(ctx: Context, config: Config = {}): void {
     source: 'runtime',
   }))
 
-  // ---- 研学行业决策知识（单一事实源：yanxue-workbench 主体/server/agent-knowledge/） ----
-  // 三个技能直接读工作台的权威文件，不复制——工作台改了这里自动跟进。
-  // 心智模型 + 行业工作流是决策参考；课程规范是 12 模块写作标准。
-  const KNOWLEDGE_DIR = '/Users/wuliang/orca/workspaces/yanxue-workbench/主体/server/agent-knowledge'
-  const domainSkills: { file: string; name: string; description: string }[] = [
-    {
-      file: 'mental-models.md',
-      name: 'yanxue-mental-models',
-      description: '研学行业七大心智模型：教育属性优先、Kolb 闭环、安全一票否决、逆向设计、标准化骨架+在地化血肉、轻重资产张力、合规前置闸门。回答"算不算研学/怎么回应质疑/安全配比/合规顺序"类问题时必读。',
-    },
-    {
-      file: 'industry-workflows.md',
-      name: 'yanxue-industry-workflows',
-      description: '研学行业工作流决策知识：B端校采、C端营期、课程设计、安全风控、基地选型、主题特化六条工作流（入门vs资深+失败模式）与十条"如果X则Y"决策规则。涉及流程/选型/风控问题时参考。',
-    },
-    {
-      file: 'course-plan-spec.md',
-      name: 'yanxue-course-plan-spec',
-      description: '研学课程方案 12 标准模块写作规范：每模块的目的/要点/格式/质量标准、学段适配表、Kolb 闭环要求、政策依据（教基一〔2016〕8号、LB/T 054—2025 等真实标准号）。撰写或评审课程方案时必读。',
-    },
-  ]
+  // 手册与团单的技能名称、说明和正文共用同一份发布输入。
+  const knowledgeDir = join(pluginRoot, 'references', 'domain')
+  const domainSkills: { file: string; name: string; description: string }[] =
+    JSON.parse(readFileSync(join(knowledgeDir, 'index.json'), 'utf8'))
   for (const sk of domainSkills) {
-    const p = join(KNOWLEDGE_DIR, sk.file)
-    if (!existsSync(p)) continue
+    const p = join(knowledgeDir, sk.file)
     ctx.effect(() => (ctx as any).skills.register({
       name: sk.name,
       description: sk.description,

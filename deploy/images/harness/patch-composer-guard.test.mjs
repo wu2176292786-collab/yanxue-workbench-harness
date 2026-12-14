@@ -15,7 +15,7 @@ test('会话恢复前锁住输入，恢复后保留原有输入限制和提示',
   for (const [openState, extra, disabled, placeholderText] of [
     [undefined, {}, true, '正在加载，请稍候…'], ['cold', {}, true, '正在加载，请稍候…'],
     ['loading', { placeholder: '请输入' }, true, '正在加载，请稍候…'],
-    ['error', {}, true, '会话加载失败，请重新打开。'], ['open', {}, false, '请输入'],
+    ['error', {}, true, '会话加载失败，正在自动重试…'], ['open', {}, false, '请输入'],
     ['open', { live: false }, true, '暂不可用'], ['open', { removed: true }, true, '暂不可用'],
     ['cold', { inert: true, placeholder: '请选择工作区' }, true, '请选择工作区'],
     ['open', { blocked: {}, placeholder: '请选择模型' }, true, '请选择模型'],

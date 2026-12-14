@@ -83,12 +83,12 @@ export const getVisual = (projectId: string, signal?: AbortSignal) =>
   call(base(projectId), { credentials: 'same-origin', ...(signal ? { signal } : {}) }).then(r => read<VisualDoc>(r))
 
 /** 由文字模型根据项目资料生成一份视觉规范；已经有了就直接返回。 */
-export const generateSpec = (projectId: string) =>
-  call(`${base(projectId)}/spec/generate`, jsonInit('POST', {})).then(r => read<SpecResponse>(r))
+export const generateSpec = (projectId: string, signal?: AbortSignal) =>
+  call(`${base(projectId)}/spec/generate`, jsonInit('POST', {}, signal)).then(r => read<SpecResponse>(r))
 
 /** 用户改视觉规范：整份提交，带 expectedRevision；版本对不上后端返回 409。 */
-export const saveSpec = (projectId: string, expectedRevision: number, fields: VisualSpecFields) =>
-  call(`${base(projectId)}/spec`, jsonInit('PUT', { expectedRevision, ...fields })).then(r => read<{ spec: VisualSpec }>(r))
+export const saveSpec = (projectId: string, expectedRevision: number, fields: VisualSpecFields, signal?: AbortSignal) =>
+  call(`${base(projectId)}/spec`, jsonInit('PUT', { expectedRevision, ...fields }, signal)).then(r => read<{ spec: VisualSpec }>(r))
 
 export interface ScenePlanRequest {
   brief: MaterialBrief
@@ -101,27 +101,27 @@ export interface ScenePlanRequest {
 export const requestScenePlan = (projectId: string, payload: ScenePlanRequest, signal?: AbortSignal) =>
   call(`${base(projectId)}/scene-plan`, jsonInit('POST', payload, signal)).then(r => read<ScenePlanResponse>(r))
 
-export const setHero = (projectId: string, assetId: string) =>
-  call(`${base(projectId)}/hero`, jsonInit('PUT', { assetId })).then(r => read<{ hero: VisualHero }>(r))
+export const setHero = (projectId: string, assetId: string, signal?: AbortSignal) =>
+  call(`${base(projectId)}/hero`, jsonInit('PUT', { assetId }, signal)).then(r => read<{ hero: VisualHero }>(r))
 
-export const clearHero = (projectId: string) =>
-  call(`${base(projectId)}/hero`, jsonInit('DELETE')).then(r => read<{ ok: boolean }>(r))
+export const clearHero = (projectId: string, signal?: AbortSignal) =>
+  call(`${base(projectId)}/hero`, jsonInit('DELETE', undefined, signal)).then(r => read<{ ok: boolean }>(r))
 
 /** 把一张图登记进素材中心，返回素材 id——「设为项目主视觉」需要这个 id。 */
-export async function uploadImage(blob: Blob, filename: string, projectId: string): Promise<{ id: string; url: string }> {
+export async function uploadImage(blob: Blob, filename: string, projectId: string, signal?: AbortSignal): Promise<{ id: string; url: string }> {
   const form = new FormData()
   form.set('file', blob, filename)
   form.set('filename', filename)
   form.set('projectId', projectId)
   form.set('tags', JSON.stringify(['项目主视觉']))
-  const response = await call('/study/api/assets/upload', { method: 'POST', credentials: 'same-origin', body: form })
+  const response = await call('/study/api/assets/upload', { method: 'POST', credentials: 'same-origin', body: form, signal })
   const { asset } = await read<{ asset: { id: string; url: string } }>(response)
   return asset
 }
 
 /** 取项目主视觉的图片内容，作为参考图交给生图模型。 */
 export async function fetchHeroBlob(hero: VisualHero, signal?: AbortSignal): Promise<Blob> {
-  const response = await call(`/study/files${hero.url}`, { credentials: 'same-origin', ...(signal ? { signal } : {}) })
+  const response = await call(hero.url.startsWith('/study/files/') ? hero.url : `/study/files${hero.url}`, { credentials: 'same-origin', ...(signal ? { signal } : {}) })
   if (!response.ok) throw new VisualApiError('项目主视觉的素材读不到（可能已被删除或移到回收站）', response.status)
   return await response.blob()
 }

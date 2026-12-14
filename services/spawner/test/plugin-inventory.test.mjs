@@ -1,26 +1,25 @@
 /** 镜像内置插件清单：管理后台「已安装插件」的只读事实源。 */
 import { test, describe } from "node:test";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { buildInventory } from "../scripts/generate-builtin-plugin-inventory.mjs";
+import { profileDirs, root, studyPlugins } from "../scripts/study-plugins.mjs";
 import assert from "node:assert/strict";
 
 const { loadBuiltinPluginInventory, findBuiltinPlugin, builtinPluginFile } = await import("../src/platform/builtin-inventory.ts");
 
 describe("builtin plugin inventory", () => {
-  test("lists the eight study plugins baked into the instance image", () => {
+  test("matches the study-lite profile including the context hub", () => {
     const inventory = loadBuiltinPluginInventory();
     assert.equal(inventory.inventoryVersion, 1);
-    assert.deepEqual(
-      inventory.plugins.map((plugin) => plugin.packageName),
-      [
-        "dsh-study-material-design",
-        "dsh-study-agui-bridge",
-        "dsh-study-manual",
-        "dsh-study-execution-canvas",
-        "dsh-study-agent-guard",
-        "dsh-study-rag",
-        "dsh-study-radar",
-        "dsh-study-planning",
-      ],
-    );
+    const profile = JSON.parse(readFileSync(new URL("../../../deploy/profiles/study-lite/package.json", import.meta.url)));
+    const names = profile.dsh.profile.bundles.filter(name => name.startsWith("dsh-study-"));
+    assert.ok(names.includes("dsh-study-context-hub"));
+    assert.deepEqual(inventory.plugins.map(p => p.packageName), names);
+    delete profile.dependencies["dsh-study-context-hub"];
+    assert.throws(() => studyPlugins(profile), /不一致/);
     assert.ok(inventory.plugins.every((plugin) => plugin.bundledInProfile));
   });
 
@@ -45,4 +44,26 @@ describe("builtin plugin inventory", () => {
     assert.equal(builtinPluginFile(plugin, "/src/index.ts"), null);
     assert.equal(builtinPluginFile(plugin, "src/index.ts")?.path, "src/index.ts");
   });
+});
+
+test("exported material crop script is inventoried by bytes without publishing developer scripts", t => {
+  const out = mkdtempSync(join(tmpdir(), "study-builtin-export-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const put = (file, bytes) => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+  };
+  for (const plugin of profileDirs()) {
+    const manifest = JSON.parse(readFileSync(join(root, "plugins", plugin, "package.json")));
+    for (const file of ["package.json", "cordis.patch.yml", manifest.main, manifest.exports?.["./client"]].filter(Boolean))
+      put(join(out, plugin, file), "fixture");
+  }
+  const name = "study-material-design";
+  const relative = "scripts/crop-to-ratio.py";
+  const bytes = readFileSync(join(root, "plugins", name, relative));
+  put(join(out, name, relative), bytes);
+  const find = inventory => inventory.plugins.find(p => p.packageName === "dsh-" + name).files;
+  const script = find(buildInventory(out)).find(file => file.path === relative);
+  assert.equal(script?.sha256, createHash("sha256").update(bytes).digest("hex"));
+  assert.ok(!find(buildInventory()).some(file => file.path.startsWith("scripts/")));
 });

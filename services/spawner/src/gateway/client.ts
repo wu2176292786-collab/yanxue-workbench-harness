@@ -145,8 +145,6 @@ async function readBody(res: Response): Promise<unknown> {
 
 export interface CreateKeyParams {
   userId: string;
-  /** Optional override; defaults to config.dailyBudgetCny. */
-  dailyBudgetCny?: number;
   rpmLimit?: number;
   tpmLimit?: number;
   maxConcurrent?: number;
@@ -176,16 +174,6 @@ export class GatewayAdminClient {
   }
 
   async createUserKey(params: CreateKeyParams): Promise<IssuedKey> {
-    const dailyBudgetCny = params.dailyBudgetCny ?? this.#config.dailyBudgetCny;
-    if (!Number.isFinite(dailyBudgetCny) || dailyBudgetCny < 0) {
-      throw new GatewayError({
-        message: "每日预算必须是非负数（0 = 不封顶）",
-        status: 0,
-        code: "invalid_request",
-      });
-    }
-    // 0 = 不封顶：max_budget 不下发，LiteLLM 侧不再做任何日预算拦截
-    const maxBudgetUsd = dailyBudgetCny === 0 ? 0 : Number((dailyBudgetCny * this.#config.usdPerCny).toFixed(6));
     const alias = `${this.#config.aliasPrefix}${params.userId}`;
 
     const body = {
@@ -194,16 +182,12 @@ export class GatewayAdminClient {
       models: params.models && params.models.length > 0
         ? params.models
         : [...this.#config.textModels, ...this.#config.imageModels],
-      ...(maxBudgetUsd > 0 ? { max_budget: maxBudgetUsd } : {}),
       rpm_limit: params.rpmLimit ?? this.#config.rpmLimit,
       tpm_limit: params.tpmLimit ?? this.#config.tpmLimit,
       max_parallel_requests: params.maxConcurrent ?? this.#config.maxConcurrent,
       metadata: {
-        // Currency provenance: the ledger is USD, the product budget is CNY (D8).
         yanxue_user_id: params.userId,
-        daily_budget_cny: dailyBudgetCny,
         usd_per_cny: this.#config.usdPerCny,
-        budget_currency: "USD",
         ...params.metadata,
       },
     };
@@ -223,8 +207,6 @@ export class GatewayAdminClient {
       keyId: typeof payload.token === "string" ? payload.token : "",
       alias,
       userId: params.userId,
-      maxBudgetUsd,
-      dailyBudgetCny,
       usdPerCny: this.#config.usdPerCny,
       rpmLimit: params.rpmLimit ?? this.#config.rpmLimit,
       tpmLimit: params.tpmLimit ?? this.#config.tpmLimit,
@@ -393,20 +375,7 @@ export class GatewayAdminClient {
     return updated;
   }
 
-  /**
-   * Resets every key's spend to zero. LiteLLM's `budget_duration` is a rolling
-   * window; TBD-1 requires a natural day. Run this at 00:00 Asia/Shanghai
-   * (deploy/gateway/reset-daily-spend.sh). Admin-only and global by design —
-   * documented as GW-3 in docs/deploy/m2-gateway-report.md.
-   */
-  async resetAllDailySpend(): Promise<void> {
-    await this.#request("POST", "/global/spend/reset", {});
-  }
-
-  /**
-   * Contract §9.17 / §2: a whitelisted model without a price never spends and
-   * never hits max_budget. Returns the models missing a usable price.
-   */
+  /** Check pricing for the spend ledger. */
   async verifyModelPricing(): Promise<string[]> {
     const payload = await this.#request("GET", "/model/info");
     const rows = Array.isArray(payload.data) ? (payload.data as Record<string, unknown>[]) : [];

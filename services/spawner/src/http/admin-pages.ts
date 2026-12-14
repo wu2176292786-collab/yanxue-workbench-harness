@@ -10,7 +10,6 @@
  *   /admin/usage      用量面板（每用户当日+累计，全局汇总）
  */
 
-import type { SessionUser } from "../auth/sessions.ts";
 import type { PlatformModelRow, PlatformPluginRow } from "../platform/types.ts";
 import type { PluginCenterView } from "../platform/service.ts";
 import type { PluginPackageDetails } from "../platform/plugin-package.ts";

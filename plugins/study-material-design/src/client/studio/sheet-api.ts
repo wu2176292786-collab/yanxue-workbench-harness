@@ -1,0 +1,148 @@
+/**
+ * 物料任务单的界面入口：读写 /study/api/projects/:id/studio/sheet（后端 study-mock/server/src/studio/sheet.ts）。
+ * Agent 工具读写的是同一份；规则（待确认、谁填的谁说了算、版本冲突）都在后端，这里只转发和整理错误。
+ */
+import type { MaterialSize } from './materials.ts'
+import { MATERIAL_PROMPTS, type ScenePlan } from './prompts.ts'
+
+export type SheetState = 'unconfirmed' | 'incomplete' | 'ready' | 'requested' | 'changed' | 'done'
+export interface SheetItem {
+  rowId: string
+  supported: boolean
+  materialId?: string
+  projectMaterialId: string
+  name: string
+  quantity: number
+  size?: MaterialSize & { text: string; ratio: string; index?: number; custom?: boolean }
+  values?: Record<string, string>
+  sources?: Record<string, 'project' | 'user' | 'agent'>
+  style?: string
+  extra?: string
+  missing?: { key: string; label: string }[]
+  addedBy?: 'user' | 'agent'
+  confirmed?: boolean
+  state?: SheetState
+  stateLabel?: string
+  next?: string | null
+  changedAfterArchive?: boolean
+  assetId: string | null
+  revision?: number
+  note?: string
+}
+export interface Sheet {
+  projectId: string
+  items: SheetItem[]
+  counts: Record<'total' | SheetState | 'unsupported', number>
+  visual: { specRevision: number | null; hasHero: boolean }
+}
+export interface SheetPromptReply { prompt: string; aspectRatio: string; exactRatio: boolean; visualSpecRevision: number | null; notes: string[]; item: SheetItem }
+
+export class SheetError extends Error {
+  readonly status: number
+  readonly code: string
+  constructor(message: string, status: number, code = '') {
+    super(message)
+    this.name = 'SheetError'
+    this.status = status
+    this.code = code
+  }
+}
+
+export type Fetch = typeof fetch
+async function call<T>(method: string, projectId: string, rest: string, body: unknown, signal: AbortSignal | undefined, fetchImpl: Fetch): Promise<T> {
+  let response: Response
+  try {
+    response = await fetchImpl(`/study/api/projects/${encodeURIComponent(projectId)}/studio/sheet${rest}`, {
+      method, credentials: 'same-origin', cache: 'no-store',
+      ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      ...(signal ? { signal } : {}),
+    })
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
+    throw new SheetError('连不上研学后端，请检查网络后再试', 0)
+  }
+  const text = await response.text()
+  let json: Record<string, unknown> = {}
+  try { json = text ? JSON.parse(text) as Record<string, unknown> : {} } catch { /* 不是 JSON：按状态码报错 */ }
+  if (!response.ok) {
+    const fallback = response.status >= 500 ? '研学后端暂时不可用，请稍后再试' : `请求失败（${response.status}）`
+    throw new SheetError(typeof json.message === 'string' ? json.message : fallback, response.status, typeof json.error === 'string' ? json.error : '')
+  }
+  return json as T
+}
+
+const row = (rowId: string, rest = '') => `/items/${encodeURIComponent(rowId)}${rest}`
+
+export const getSheet = (projectId: string, signal?: AbortSignal, f: Fetch = fetch) => call<Sheet>('GET', projectId, '', undefined, signal, f)
+export const addSheetItems = (projectId: string, items: SheetAddItem[], signal?: AbortSignal, f: Fetch = fetch) =>
+  call<{ added: SheetItem[]; sheet: Sheet }>('POST', projectId, '/items', { items }, signal, f)
+export const patchSheetItem = (projectId: string, rowId: string, body: SheetPatch, signal?: AbortSignal, f: Fetch = fetch) =>
+  call<{ changed: boolean; item: SheetItem }>('PATCH', projectId, row(rowId), body, signal, f)
+export const confirmSheetItem = (projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch, expectedRevision?: number) =>
+  call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/confirm'), { expectedRevision }, signal, f)
+export const confirmSheet = (projectId: string, signal?: AbortSignal, f: Fetch = fetch) =>
+  call<{ confirmed: number; sheet: Sheet }>('POST', projectId, '/confirm', {}, signal, f)
+export const reopenSheetItem = (projectId: string, rowId: string, expectedRevision: number, signal?: AbortSignal, f: Fetch = fetch) =>
+  call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/reopen'), { expectedRevision }, signal, f)
+export const sheetItemPrompt = (projectId: string, rowId: string, body: { expectedRevision?: number; model?: string; ratios?: string[]; scenePlan?: ScenePlan }, signal?: AbortSignal, f: Fetch = fetch) =>
+  call<SheetPromptReply>('POST', projectId, row(rowId, '/prompt'), body, signal, f)
+export async function removeSheetItem(projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
+  const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}`, { method: 'DELETE', credentials: 'same-origin', ...(signal ? { signal } : {}) })
+  if (!response.ok) throw new SheetError(`删除失败（${response.status}）`, response.status)
+}
+
+/** 表单里这一种物料当前填的内容。 */
+export interface SheetForm {
+  materialId: string
+  picked: number | 'custom'
+  size: MaterialSize
+  values: Record<string, string>
+  style: string
+  extra: string
+}
+export interface SheetAddItem {
+  materialId: string
+  sizeIndex?: number
+  customSize?: { w: number; h: number; unit: MaterialSize['unit'] }
+  values: Record<string, string>
+  style?: string
+  extra?: string
+}
+export interface SheetPatch extends Partial<Omit<SheetAddItem, 'materialId'>> { expectedRevision: number }
+
+const sizeOfForm = (form: SheetForm) => form.picked === 'custom'
+  ? { customSize: { w: form.size.w, h: form.size.h, unit: form.size.unit } }
+  : { sizeIndex: form.picked }
+const knownValues = (form: SheetForm) => {
+  const known = new Set((MATERIAL_PROMPTS[form.materialId]?.fields ?? []).map(field => field.key))
+  return Object.fromEntries(Object.entries(form.values).filter(([key, value]) => known.has(key) && value.trim() !== ''))
+}
+
+/** 把表单当前内容加进清单。 */
+export function sheetAddFromForm(form: SheetForm): SheetAddItem {
+  return {
+    materialId: form.materialId, ...sizeOfForm(form), values: knownValues(form),
+    ...(form.style.trim() ? { style: form.style } : {}), ...(form.extra.trim() ? { extra: form.extra } : {}),
+  }
+}
+
+/**
+ * 生成前把表单内容写回清单上的这一行。表单里清空了的字段发空字符串（= 清空）；
+ * 没变的字段后端不会改它的来源，所以「项目带入」「助手填」的标记不会因为这次保存变成「用户填」。
+ */
+export function sheetPatchFromForm(item: SheetItem, form: SheetForm): SheetPatch {
+  const values = knownValues(form)
+  for (const key of Object.keys(item.values ?? {})) if (!(key in values)) values[key] = ''
+  return { expectedRevision: item.revision ?? 0, ...sizeOfForm(form), values, style: form.style, extra: form.extra }
+}
+
+/** 打开清单上的一行：它的内容就是表单内容。 */
+export function formFromItem(item: SheetItem): { materialId: string; sizeIndex: number | 'custom'; custom?: { w: string; h: string; unit: MaterialSize['unit'] }; values: Record<string, string>; style: string; extra: string } | null {
+  if (!item.supported || !item.materialId || !item.size) return null
+  return {
+    materialId: item.materialId,
+    sizeIndex: item.size.custom ? 'custom' : item.size.index ?? 0,
+    ...(item.size.custom ? { custom: { w: String(item.size.w), h: String(item.size.h), unit: item.size.unit } } : {}),
+    values: { ...(item.values ?? {}) }, style: item.style ?? '', extra: item.extra ?? '',
+  }
+}

@@ -6,6 +6,7 @@
  * G2（教学质量、适龄性等需要专业判断的审查）不在这里执行——这里如实报告「未执行」，
  * 由用户在对话里请研学 Agent 审查。软评分永远不能把这里的阻断项抹掉。
  */
+import { artifactAudience, handbookView } from './handbook.ts';
 import { computeBudget } from './budget.ts';
 import type { HubItemStatus } from './hub.ts';
 import { ARTIFACT_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, type PlanningDoc, type StageKey } from './model.ts';
@@ -16,6 +17,8 @@ export interface QualityIssue {
   severity: 'blocker' | 'warning';
   stage: StageKey;
   message: string;
+  /** 只阻断最终交付；仍引导用户回到可处理该问题的阶段。 */
+  deliveryOnly?: true;
   /** 关联的条目编号（行程、成本项、成果）。 */
   ref: string | null;
 }
@@ -48,8 +51,8 @@ export function tripDays(doc: Pick<PlanningDoc, 'requirements'>): number | null 
  */
 export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, HubItemStatus>): QualityReport {
   const issues: QualityIssue[] = [];
-  const add = (gate: QualityIssue['gate'], severity: QualityIssue['severity'], stage: StageKey, message: string, ref: string | null = null) => {
-    issues.push({ id: `${gate}-${issues.length + 1}`, gate, severity, stage, message, ref });
+  const add = (gate: QualityIssue['gate'], severity: QualityIssue['severity'], stage: StageKey, message: string, ref: string | null = null, deliveryOnly = false) => {
+    issues.push({ id: `${gate}-${issues.length + 1}`, gate, severity, stage, message, ref, ...(deliveryOnly ? { deliveryOnly: true } : {}) });
   };
   const value = (key: string) => doc.requirements[key]?.value ?? null;
 
@@ -112,7 +115,18 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
 
   // ── 成果 ─────────────────────────────────────────────
   // 预算表等导出件是确认之后才生成的下游成果：过期只拦正式交付，不拦上游阶段重新确认。
+  for (const audience of ['student', 'teacher'] as const) {
+    const book = doc.handbooks?.[audience];
+    if (!book) continue;
+    const name = audience === 'student' ? '学生手册' : '教师带队手册';
+    const files = doc.artifacts.filter(a => artifactAudience(a.type) === audience && a.handbookVersion === book.version && !a.stale && a.url);
+    if (!handbookView(doc, audience).ready) add('G1','blocker','handbook', name + '正文不完整或需要重新核对');
+    if (!files.length) add('G1','blocker','handbook', name + '还没有登记当前版本的文件');
+    else if (files.some(a => a.reviewStatus !== 'approved')) add('G1','blocker','handbook', name + '当前版本的文件还没有全部人工审核通过');
+  }
   for (const artifact of doc.artifacts) {
+    const audience = artifactAudience(artifact.type);
+    if (audience && doc.handbooks?.[audience]) continue; // 旧文件只保留历史，不阻塞已重出的当前版。
     if (artifact.stale) add('G1', 'blocker', artifact.type === 'proposal' ? 'proposal' : artifact.type === 'student_handbook' || artifact.type === 'teacher_handbook' ? 'handbook' : 'delivery', `${ARTIFACT_LABEL[artifact.type]}「${artifact.title}」已过期（${artifact.staleReason ?? '上游数据已修改'}），需要按当前版本重做`, artifact.artifactId);
   }
   // 方案：在工作台里分模块写的，要 12 个模块齐全且都不过期；整份文件登记的（旧流程），有一份有效的即可。
@@ -125,7 +139,22 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
       if (section.stale) add('G1', 'blocker', 'proposal', `方案「${m.title}」已过期（${section.staleReason ?? '上游数据已修改'}），需要核对后重写或确认`, m.key);
     }
   } else if (!doc.artifacts.some((a) => a.type === 'proposal')) add('G1', 'blocker', 'proposal', '还没有研学方案');
-  if (!doc.artifacts.some((a) => a.type === 'student_handbook')) add('G1', 'warning', 'handbook', '还没有登记学生手册');
+  // 方案的完整模块可直接导出；历史附件则由运营打开核对并明确通过审核。
+  // 只有登记记录、PPT 或仍是草稿的链接不能替代方案与手册。
+  const hasApprovedFile = (type: 'proposal' | 'student_handbook' | 'teacher_handbook') => doc.artifacts.some(a => {
+    if (a.type !== type || a.stale || a.reviewStatus !== 'approved' || !a.url ||
+        !/^(\/[^/\\]|https?:\/\/[^/])/i.test(a.url)) return false;
+    try {
+      const url = new URL(a.url, 'https://planning.invalid');
+      return !url.username && !url.password && url.pathname !== '/' && !/\.pptx?$/i.test(decodeURIComponent(url.pathname));
+    } catch { return false; }
+  });
+  const needFile = (stage: StageKey, message: string) => add('G1', 'blocker', stage, message, null, true);
+  if (written.length === 0 && !hasApprovedFile('proposal'))
+    needFile('proposal', '缺当前可交付的研学方案：请写完工作台方案，或登记并审核完整方案文件（不能用 PPT 代替）');
+  for (const [type, label] of [['student_handbook', '学生手册'], ['teacher_handbook', '教师带队手册']] as const) {
+    if (!hasApprovedFile(type)) needFile('handbook', `缺当前可交付的${label}：请登记可下载的文件，打开核对后通过审核`);
+  }
 
   // ── G3 安全与交付前提 ────────────────────────────────
   const teachers = value('teachers');

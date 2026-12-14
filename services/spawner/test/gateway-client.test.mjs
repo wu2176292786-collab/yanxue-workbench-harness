@@ -21,7 +21,6 @@ const KEY_D = "sk_test_fixture_delta";
 const ENV = {
   LITELLM_MASTER_KEY: MASTER,
   YX_GATEWAY_BASE_URL: "http://127.0.0.1:0",
-  YX_DAILY_BUDGET_CNY: "5",
   YX_USD_PER_CNY: "0.139",
   YX_RPM_LIMIT: "20",
   YX_TPM_LIMIT: "100000",
@@ -75,11 +74,10 @@ function client() {
 }
 
 describe("loadGatewayConfig", () => {
-  test("derives the USD budget from 5 CNY x rate (D8)", () => {
+  test("retains pricing conversion without minting daily caps", () => {
     const config = loadGatewayConfig({ ...ENV, YX_GATEWAY_BASE_URL: "http://gw" });
-    assert.equal(config.dailyBudgetCny, 5);
+    assert.throws(() => loadGatewayConfig({ ...ENV, YX_DAILY_BUDGET_CNY: "5" }), /已退役/);
     assert.equal(config.usdPerCny, 0.139);
-    assert.equal(config.dailyBudgetUsd, 0.695);
     assert.deepEqual(config.textModels, [
       "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
     ]);
@@ -106,13 +104,13 @@ describe("createUserKey", () => {
     const issued = await client().createUserKey({ userId: "u1" });
     assert.equal(issued.key, KEY_A);
     assert.equal(issued.keyId, HASH_A);
-    assert.equal(issued.maxBudgetUsd, 0.695);
-    assert.equal(issued.dailyBudgetCny, 5);
+    assert.ok(!("dailyBudgetCny" in issued));
 
     const sent = requests[0];
     assert.equal(sent.path, "/key/generate");
     assert.equal(sent.auth, `Bearer ${MASTER}`);
-    assert.equal(sent.body.max_budget, 0.695);
+    assert.ok(!("max_budget" in sent.body));
+    assert.ok(!("budget_duration" in sent.body));
     assert.equal(sent.body.rpm_limit, 20);
     assert.equal(sent.body.tpm_limit, 100000);
     assert.equal(sent.body.max_parallel_requests, 1);
@@ -120,16 +118,15 @@ describe("createUserKey", () => {
       "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
       "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
     ]);
-    assert.equal(sent.body.metadata.daily_budget_cny, 5);
+    assert.ok(!("daily_budget_cny" in sent.body.metadata));
     assert.equal(sent.body.metadata.usd_per_cny, 0.139);
-    assert.equal(sent.body.metadata.budget_currency, "USD");
   });
 
   test("per-user overrides are honoured", async () => {
     requests = [];
     routes.set("POST /key/generate", (_req, res) => json(res, 200, { key: KEY_B, token: "hash_test_fixture" }));
-    await client().createUserKey({ userId: "u2", dailyBudgetCny: 10, rpmLimit: 5, maxConcurrent: 2 });
-    assert.equal(requests[0].body.max_budget, 1.39);
+    await client().createUserKey({ userId: "u2", rpmLimit: 5, maxConcurrent: 2 });
+    assert.ok(!("max_budget" in requests[0].body));
     assert.equal(requests[0].body.rpm_limit, 5);
     assert.equal(requests[0].body.max_parallel_requests, 2);
   });

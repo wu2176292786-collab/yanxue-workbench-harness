@@ -20,6 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../errors.ts';
 import { MATERIALS, isValidMaterialId } from '../materials.ts';
+import { channelAspects, loadImageCapabilities, type ChannelAspect } from './image-capabilities.ts';
 
 /** Current template record schema. Bump together with a new SCHEMA_MIGRATIONS step. */
 export const TEMPLATE_SCHEMA_VERSION = 1;
@@ -470,26 +471,27 @@ export function validateFillInput(body: unknown, template: TemplateRecord): Fill
 /**
  * The ratios the DEPLOYED image channel can actually produce.
  *
- * dsh-image-gen's generate_image enum is wider (1:1 … 21:9), but the study
- * profile runs `provider: openai-compat` with `openaiCompatSizes: {}`
- * (dsh-home/profiles/study/cordis.patch.yml). The plugin then falls back to
- * its LEGACY_OPENAI_TABLE — 1:1, 3:2, 2:3 only — and `openAIRequestSize`
- * silently maps every other ratio to 1536x1024 or 1024x1536. Asking for 21:9
- * therefore returns a 3:2 image while the call still claims 21:9, which is
- * exactly what makes the canvas ratio check fail forever.
+ * Read from the shared capability table (`src/image-model-capabilities.json`),
+ * which the instance entrypoint also reads when it builds the studio's
+ * `openaiCompatSizes`. There is deliberately no second list here: this used to
+ * be a hard-coded 1:1 / 3:2 / 2:3 (correct back when the channel only had three
+ * sizes, commit 5d12d83) and silently rewrote every other ratio to 3:2 / 2:3
+ * long after the studio had grown to twelve.
  *
- * Only these labels are honest inputs for imageGenArgs on this channel. Keep
- * in sync with the profile's openaiCompatSizes and dsh-image-gen's
- * LEGACY_OPENAI_TABLE when either changes.
+ * The set is the intersection over every known model: a label is only an
+ * honest input for imageGenArgs if no model we ship would reject it (7:1 is
+ * out because minimax-H3 answers 400 for anything wider than 3:1).
  */
-const CHANNEL_ASPECTS: ReadonlyArray<{ label: string; ratio: number; size: string }> = [
-  { label: '1:1', ratio: 1, size: '1024x1024' },
-  { label: '3:2', ratio: 3 / 2, size: '1536x1024' },
-  { label: '2:3', ratio: 2 / 3, size: '1024x1536' },
-];
+const CAPABILITIES = loadImageCapabilities();
+const CHANNEL_ASPECTS: ReadonlyArray<ChannelAspect> = channelAspects(CAPABILITIES);
+
+/** The channel's full aspect list, for callers that need to enumerate it. */
+export function channelAspectList(): ReadonlyArray<ChannelAspect> {
+  return CHANNEL_ASPECTS;
+}
 
 /** Nearest channel-reachable aspect for a material's print ratio (log distance). */
-export function channelAspectFor(materialId: string): { label: string; ratio: number; size: string } {
+export function channelAspectFor(materialId: string): ChannelAspect {
   const material = MATERIALS[materialId as keyof typeof MATERIALS];
   if (!material) return CHANNEL_ASPECTS[0]!;
   const ratio = material.physicalMm.width / material.physicalMm.height;

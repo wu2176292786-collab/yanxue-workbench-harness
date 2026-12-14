@@ -16,7 +16,7 @@ export interface FormState {
   values: Record<string, Record<string, string>>
   style: string
   activityType: string
-  extra: string
+  extras: Record<string, string>
 }
 export interface StudioState extends FormState {
   libraryOpen: boolean
@@ -39,16 +39,26 @@ const HISTORY_KEY = 'yx-ms:history:v1'
 const HISTORY_LIMIT = 60
 
 export const DEFAULT_STATE: StudioState = {
-  materialId: 'banner', sizeIndex: {}, custom: {}, values: {}, style: '', activityType: '', extra: '',
+  materialId: 'banner', sizeIndex: {}, custom: {}, values: {}, style: '', activityType: '', extras: {},
   libraryOpen: true, query: '', view: 'settings', preferInfinite: false, smart: true, useHero: true,
 }
+
+/** 2026-12-14 物料编号统一成项目物料清单的那一套；浏览器里按旧编号存的草稿和历史照样认。 */
+const RENAMED: Record<string, string> = { handheld: 'sign', tentcard: 'tent-card', taskcard: 'checkin', socialposter: 'social' }
+const renamed = (id: string) => RENAMED[id] ?? id
+const renameKeys = (value: unknown): unknown => (typeof value === 'object' && value !== null && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).map(([key, v]) => [renamed(key), v])) : value)
 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const str = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback)
 
 /** 从存储里读回的内容不可信（旧版本、被手动改过），逐项校验，坏的丢掉。 */
-export function reviveForm(raw: unknown, knownMaterials: ReadonlySet<string>): Partial<FormState> {
-  if (!isObj(raw)) return {}
+export function reviveForm(input: unknown, knownMaterials: ReadonlySet<string>): Partial<FormState> {
+  if (!isObj(input)) return {}
+  const raw: Record<string, unknown> = {
+    ...input, materialId: typeof input.materialId === 'string' ? renamed(input.materialId) : input.materialId,
+    sizeIndex: renameKeys(input.sizeIndex), custom: renameKeys(input.custom), values: renameKeys(input.values), extras: renameKeys(input.extras),
+  }
   const out: Partial<FormState> = {}
   if (raw.materialId === null || (typeof raw.materialId === 'string' && knownMaterials.has(raw.materialId))) out.materialId = raw.materialId
   if (isObj(raw.sizeIndex)) out.sizeIndex = Object.fromEntries(Object.entries(raw.sizeIndex).filter(([k, v]) => knownMaterials.has(k) && (v === 'custom' || (Number.isInteger(v) && (v as number) >= 0))) as [string, number | 'custom'][])
@@ -58,7 +68,8 @@ export function reviveForm(raw: unknown, knownMaterials: ReadonlySet<string>): P
     .map(([k, v]) => [k, Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => typeof x === 'string').map(([f, x]) => [f, (x as string).slice(0, 400)]))]))
   if (typeof raw.style === 'string') out.style = raw.style.slice(0, 80)
   if (typeof raw.activityType === 'string') out.activityType = raw.activityType.slice(0, 20)
-  if (typeof raw.extra === 'string') out.extra = raw.extra.slice(0, 200)
+  if (isObj(raw.extras)) out.extras = Object.fromEntries(Object.entries(raw.extras)
+    .filter(([k, v]) => knownMaterials.has(k) && typeof v === 'string').map(([k, v]) => [k, (v as string).slice(0, 200)]))
   return out
 }
 
@@ -81,7 +92,7 @@ export function saveState(storage: StorageLike | undefined, state: StudioState):
 
 export const formOf = (state: FormState): FormState => ({
   materialId: state.materialId, sizeIndex: state.sizeIndex, custom: state.custom, values: state.values,
-  style: state.style, activityType: state.activityType, extra: state.extra,
+  style: state.style, activityType: state.activityType, extras: state.extras,
 })
 
 function readHistory(storage: StorageLike | undefined): GenerationRecord[] {
@@ -96,7 +107,7 @@ export function rememberGeneration(storage: StorageLike | undefined, prompt: str
   const id = form.materialId
   if (!id) return
   const only = <T,>(map: Record<string, T>) => (id in map ? { [id]: map[id]! } : {})
-  const record: GenerationRecord = { ...formOf(form), sizeIndex: only(form.sizeIndex), custom: only(form.custom), values: only(form.values), prompt, at: now, specRevision }
+  const record: GenerationRecord = { ...formOf(form), sizeIndex: only(form.sizeIndex), custom: only(form.custom), values: only(form.values), extras: only(form.extras), prompt, at: now, specRevision }
   const next = [record, ...readHistory(storage).filter(r => r.prompt !== prompt)].slice(0, HISTORY_LIMIT)
   try { storage?.setItem(HISTORY_KEY, JSON.stringify(next)) } catch { /* 同上 */ }
 }
@@ -114,9 +125,20 @@ export function applyGeneration(state: StudioState, record: Partial<FormState> &
   return {
     ...state, materialId: record.materialId,
     sizeIndex: { ...state.sizeIndex, ...record.sizeIndex }, custom: { ...state.custom, ...record.custom }, values: { ...state.values, ...record.values },
-    style: record.style ?? state.style, activityType: record.activityType ?? state.activityType, extra: record.extra ?? state.extra,
+    style: record.style ?? state.style, activityType: record.activityType ?? state.activityType, extras: { ...state.extras, [record.materialId]: record.extras?.[record.materialId] ?? '' },
   }
 }
 
 /** 这种物料有没有填过内容（物料库里用小圆点标出来）。 */
-export const hasDraft = (state: FormState, materialId: string) => Object.values(state.values[materialId] ?? {}).some(v => v.trim() !== '')
+export const hasDraft = (state: FormState, materialId: string) => !!state.extras[materialId]?.trim() || Object.values(state.values[materialId] ?? {}).some(v => v.trim() !== '')
+
+
+/** 旧版全局草稿没有归属，绝不自动归给当前项目。未选项目的内容只在本次会话保留。 */
+export function projectStorage(storage: StorageLike | undefined, projectId: string | null): StorageLike | undefined {
+  if (!storage || !projectId) return
+  const suffix = ':project:' + encodeURIComponent(projectId)
+  return {
+    getItem: key => storage.getItem(key + suffix),
+    setItem: (key, value) => storage.setItem(key + suffix, value),
+  }
+}

@@ -1,3 +1,7 @@
+import { A5_GENERATE, A5_RESULT, A5_STATUS, A5_PRICE_MODEL, type A5Rejection, parseA5ImageBody, verifyA5Dispatch } from './student-a5-paid.ts';
+import { createPaidPptRecovery, paidPptKey } from './paid-ppt-recovery.ts';
+import { verifyShowcasePng } from "./showcase-receipts.ts";
+import { inspectInlinePng, normalizeShowcaseResult } from "./showcase-result.ts";
 /**
  * Gateway front: the contract §6 error envelope, the §5 model whitelist and the
  * TASK-2.3 per-user concurrency gate, in front of LiteLLM.
@@ -90,8 +94,8 @@ function jsonModel(body: Buffer): string | null {
   }
 }
 
-function multipartModel(body: Buffer): string | null {
-  const marker = Buffer.from('name="model"');
+function multipartField(body: Buffer, name: string): string | null {
+  const marker = Buffer.from(`name="${name}"`);
   const at = body.indexOf(marker);
   if (at < 0) return null;
   const headerEnd = body.indexOf(Buffer.from("\r\n\r\n"), at);
@@ -100,6 +104,26 @@ function multipartModel(body: Buffer): string | null {
   const end = body.indexOf(Buffer.from("\r\n"), start);
   if (end < 0) return null;
   return body.subarray(start, end).toString("utf8").trim() || null;
+}
+
+function multipartModel(body: Buffer): string | null {
+  return multipartField(body, "model");
+}
+
+function jsonString(body: Buffer, field: string): string | null {
+  try {
+    const parsed = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
+    const value = parsed?.[field];
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 请求里的 size（只认形状像尺寸的短串），仅用于日志；不校验、不转发。 */
+function requestedSize(body: Buffer, kind: RouteKind): string | null {
+  const raw = kind === "image_edit" ? multipartField(body, "size") : jsonString(body, "size");
+  return raw && /^[0-9]{1,6}x[0-9]{1,6}$/.test(raw) ? raw : null;
 }
 
 function whitelistError(
@@ -201,7 +225,7 @@ function forwardedHeaders(req: IncomingMessage, id: string): Record<string, stri
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
-    if (HOP_BY_HOP.has(name)) continue;
+    if (HOP_BY_HOP.has(name) || name === "x-yx-a5-time" || name === "x-yx-a5-dispatch") continue;
     headers[name] = Array.isArray(value) ? value.join(", ") : value;
   }
   headers["x-request-id"] = id;
@@ -222,14 +246,28 @@ function responseHeaders(upstream: Response, id: string): Record<string, string>
   return headers;
 }
 
+/** 最近一次经 sendError 发出的错误码，按响应对象记；访问日志用它补 error_code。 */
+const errorCodeByResponse = new WeakMap<ServerResponse, string>();
+
 function sendError(res: ServerResponse, err: YxError, id: string): void {
   const payload = errorResponse(err, id);
+  const code = payload.headers["x-yanxue-error-code"];
+  if (code) errorCodeByResponse.set(res, code);
   if (res.headersSent) {
     res.end();
     return;
   }
   res.writeHead(payload.status, { ...payload.headers, "content-length": Buffer.byteLength(payload.body) });
   res.end(payload.body);
+}
+
+// A generic 502, an upstream failure or a missing receipt is *not* proof
+// of non-billing. Only a committed pre-settlement rejection has these headers.
+function sendA5Rejection(res:ServerResponse,id:string,reason:A5Rejection) {
+  res.setHeader('cache-control','private, no-store');
+  res.setHeader('x-yx-a5-metered','0');
+  res.setHeader('x-yx-a5-rejected',reason);
+  sendError(res,{status:502,code:'upstream_error',details:{}},id);
 }
 
 function queueError(err: unknown): YxError {
@@ -465,20 +503,34 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
   // Keep the client so shutdown closes the socket (tests inject a store and
   // create no client).
   let quotaRedis: RedisClient | null = null;
+  // Keep duplicate detection and settlement even for uncapped deployments.
+  const quotaSettings = config.quota ?? (config.creditEvents ? {
+    dailyLimit: 0, maxPerRequest: 10, maxSettleBytes: 32 * 1024 * 1024,
+    redisUrl: config.creditEvents.redisUrl,
+  } : null);
   let quotaStore = config.quota?.store ?? null;
-  if (config.quota && !quotaStore) {
-    quotaRedis = new RedisClient({ url: config.quota.redisUrl });
-    quotaStore = new RedisQuotaStore(quotaRedis);
+  const sharedStream = !quotaStore && !deps.creditSink && config.creditEvents &&
+    config.creditEvents.redisUrl === quotaSettings?.redisUrl ? config.creditEvents.streamKey : undefined;
+  if (quotaSettings && !quotaStore) {
+    quotaRedis = new RedisClient({ url: quotaSettings.redisUrl });
+    quotaStore = new RedisQuotaStore(quotaRedis, sharedStream);
   }
-  const quota: ImageQuota | null = config.quota && quotaStore
-    ? new ImageQuota({ dailyLimit: config.quota.dailyLimit, store: quotaStore, logger: quotaLogger })
+  const pptRecovery = config.pptRecovery && config.masterKey && sharedStream && quotaRedis
+    ? createPaidPptRecovery({ ...config.pptRecovery, masterKey:config.masterKey, upstreamBase:config.upstreamBase },quotaRedis)
     : null;
-  const quotaSettings = config.quota;
+  const a5Recovery = config.studentA5Recovery && config.masterKey && sharedStream && quotaRedis
+    ? createPaidPptRecovery({ ...config.studentA5Recovery, namespace:'student-a5',
+        masterKey:config.masterKey,upstreamBase:config.upstreamBase },quotaRedis)
+    : null;
+  const quota: ImageQuota | null = quotaSettings && quotaStore
+    ? new ImageQuota({ dailyLimit: quotaSettings.dailyLimit, store: quotaStore, logger: quotaLogger })
+    : null;
+
 
   // 生图记账事件出口：与配额共用 Redis；测试可注入。
   let creditSink: CreditEventSink | null = deps.creditSink ?? null;
   let creditRedis: RedisClient | null = null;
-  if (!creditSink && config.creditEvents) {
+  if (!sharedStream && !creditSink && config.creditEvents) {
     creditRedis = new RedisClient({ url: config.creditEvents.redisUrl });
     creditSink = new RedisCreditEventSink(creditRedis, config.creditEvents.streamKey);
   }
@@ -495,7 +547,70 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const url = new URL(req.url ?? "/", "http://gateway.local");
     const path = url.pathname;
     const id = requestId(headerValue(req, "x-request-id"));
-    const kind = routeKind(path);
+    const isA5 = path === A5_GENERATE;
+    const kind = isA5 ? 'image_generation' : routeKind(path);
+    if (path === A5_RESULT || path === A5_STATUS) {
+      const attempt = url.searchParams.get('key');
+      res.setHeader('cache-control','private, no-store');
+      if (req.method !== 'GET' || !a5Recovery || !await a5Recovery.authorize(extractKey(req)) ||
+          (path === A5_RESULT && !paidPptKey(attempt))) {
+        sendError(res,{status:404,code:'invalid_request',details:{}},id);return;
+      }
+      if (path === A5_STATUS) {
+        res.writeHead(200,{'content-type':'application/json'});
+        res.end(JSON.stringify({mode:'student-a5-existing-credits-v1',model:A5_PRICE_MODEL}));return;
+      }
+      try {
+        const png = await a5Recovery.get(attempt!);
+        if (!png) {
+          const reason=await a5Recovery.a5Rejection(attempt!);
+          if(reason) return sendA5Rejection(res,id,reason);
+        }
+        if (!png) { res.writeHead(202,{'content-type':'application/json'});res.end('{"state":"pending"}');return; }
+        res.writeHead(200,{'content-type':'application/json','x-yx-a5-metered':'1','x-content-type-options':'nosniff'});
+        res.end(JSON.stringify({data:[{b64_json:png.toString('base64')}]}));return;
+      } catch {
+        sendError(res,{status:503,code:'upstream_error',details:{}},id);return;
+      }
+    }
+    const pptMarker=headerValue(req,"x-yx-ppt-page")==="v1";
+    const pptPaid=config.pptMeterOnly===true && !!sharedStream;
+    if(path==="/v1/showcase/paid-status" && req.method==="GET" && pptPaid &&
+       extractKey(req) && extractKey(req)!==config.masterKey){
+      const paidResult = headerValue(req,'x-yx-ppt-receipt')==='v1' && pptRecovery && await pptRecovery.authorize(extractKey(req));
+      res.writeHead(200,{"cache-control":"private, no-store","content-type":"application/json"});
+      res.end(JSON.stringify({mode:"ppt-existing-credits-v1",...(paidResult?{paidResult:true}:{})}));
+      return;
+    }
+    if(path==="/v1/showcase/paid-result" && req.method==="GET") {
+      const attempt=url.searchParams.get('key');
+      res.setHeader('cache-control','private, no-store');
+      if (!pptRecovery || !paidPptKey(attempt) || !await pptRecovery.authorize(extractKey(req))) {
+        sendError(res,{status:404,code:"invalid_request",details:{}},id);return;
+      }
+      try {
+        const png=await pptRecovery.get(attempt);
+        if (!png) {res.writeHead(202,{'content-type':'application/json'});res.end('{"state":"pending"}');return;}
+        res.writeHead(200,{'content-type':'application/json','x-yx-ppt-metered':'1','x-content-type-options':'nosniff'});
+        res.end(JSON.stringify({data:[{b64_json:png.toString('base64')}]}));return;
+      } catch {
+        sendError(res,{status:503,code:"upstream_error",details:{}},id);return;
+      }
+    }
+    const wantsReceipt=headerValue(req,'x-yx-ppt-receipt');
+    if (wantsReceipt!==null && (!pptMarker || wantsReceipt!=='v1' || !pptRecovery ||
+        !await pptRecovery.authorize(extractKey(req)))) {
+      sendError(res,{status:403,code:"invalid_request",details:{}},id);return;
+    }
+    if(pptMarker && (!pptPaid || kind!=="image_edit" || req.method!=="POST" ||
+       !/^[0-9a-f]{64}$/.test(headerValue(req,"idempotency-key")??""))){
+      sendError(res,{status:503,code:"upstream_error",details:{}},id);return;
+    }
+    if (isA5 && (!a5Recovery || req.method !== 'POST' || url.search ||
+        !paidPptKey(headerValue(req,'idempotency-key')) || pptMarker || wantsReceipt ||
+        headerValue(req,'content-type')?.split(';')[0] !== 'application/json')) {
+      sendError(res,{status:404,code:'invalid_request',details:{}},id);return;
+    }
     const startedAt = Date.now();
 
     let admission: Admission | null = null;
@@ -503,8 +618,23 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     let reservation: QuotaReservation | null = null;
     let proxyStarted = false;
     let keyFingerprint: string | null = null;
+    // 访问日志要能按模型 / 尺寸 / 错误码定位（生图比例问题排查）；只记这三个
+    // 字段，请求体与请求头一律不落盘。
+    let requestModel: string | null = null;
+    let requestSize: string | null = null;
 
     try {
+      if (path === "/v1/showcase" || path.startsWith("/v1/showcase/") ||
+          path === "/showcase" || path.startsWith("/showcase/")) {
+        // Until the trusted control-plane adapter is mounted, this namespace is never forwarded.
+        sendError(res, { status: 503, code: "upstream_error", details: { scope: "showcase_disabled" } }, id);
+        return;
+      }
+      if (config.isolatedShowcase && (req.method !== "POST" || req.url !== "/v1/images/edits" ||
+          !/^[a-f0-9]{64}$/.test(headerValue(req, "idempotency-key") ?? ""))) {
+        sendError(res, { status: 400, code: "invalid_request", details: {} }, id);
+        return;
+      }
       if (kind === "other") {
         // Health, model listing, management API: forward untouched (body
         // included), no whitelist and no queue.
@@ -514,15 +644,24 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       }
 
       const key = extractKey(req);
-      if (!key) {
+      if (!key || (config.isolatedShowcase && key === config.masterKey)) {
         sendError(res, { status: 401, code: "invalid_api_key", details: {} }, id);
         return;
       }
       // 只记录指纹，不记录密钥本身；同一密钥在日志里仍可关联。
       keyFingerprint = fingerprint(key);
 
-      const body = await readBody(req, config.maxBodyBytes);
+      const body = await readBody(req, isA5 ? 8192 : config.maxBodyBytes);
+      const a5Request = isA5 ? parseA5ImageBody(body) : null;
+      if (isA5 && (!a5Request || !a5Recovery || !config.studentA5Recovery ||
+          !verifyA5Dispatch({secret:config.studentA5Recovery.secret,key,attempt:headerValue(req,'idempotency-key')!,
+            stamp:headerValue(req,'x-yx-a5-time'),signature:headerValue(req,'x-yx-a5-dispatch'),body,now:Date.now()}) ||
+          !await a5Recovery.authorize(key))) {
+        sendError(res,{status:403,code:'invalid_request',details:{}},id);return;
+      }
       const model = kind === "image_edit" ? multipartModel(body) : jsonModel(body);
+      requestModel = model;
+      if (kind === "image_generation" || kind === "image_edit") requestSize = requestedSize(body, kind);
 
       const rejected = whitelistError(model, kind, config);
       if (rejected) {
@@ -537,7 +676,8 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       // -> concurrency queue -> upstream. The count is reserved before the
       // queue so a queued request cannot bypass the daily limit; every queue
       // failure releases it.
-      if (isImage && quota && quotaSettings && key !== config.masterKey) {
+      if (pptMarker && key === config.masterKey) { sendError(res,{status:403,code:"invalid_request",details:{}},id);return; }
+      if (isImage && quota && quotaSettings && key !== config.masterKey && (!config.pptMeterOnly || pptMarker || isA5)) {
         const requested = kind === "image_edit" ? 1 : generationImageCount(body);
         if (requested === null) {
           sendError(res, {
@@ -618,9 +758,15 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         }
       }
 
+      const recovery = isA5 ? a5Recovery : wantsReceipt === 'v1' ? pptRecovery : null;
+      if (recovery && (!reservation || !await recovery.claim(reservation.idempotencyKey))) {
+        await releaseReservation(reservation,'ppt_receipt_claim_denied');
+        res.writeHead(202,{'content-type':'application/json','cache-control':'private, no-store'});
+        res.end('{"state":"pending"}');return;
+      }
       proxyStarted = true;
       if (isImage) {
-        await proxyImage(req, res, id, body, admission, key, reservation, model);
+        await proxyImage(req, res, id, body, admission, key, reservation, model, pptMarker || isA5, recovery, a5Request?.size);
       } else {
         await proxy(req, res, id, body, admission, key);
       }
@@ -649,6 +795,9 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         status: res.headersSent ? res.statusCode : 0,
         duration_ms: Date.now() - startedAt,
         key_fingerprint: keyFingerprint,
+        model: requestModel,
+        size: requestSize,
+        error_code: errorCodeByResponse.get(res) ?? null,
       });
     }
   });
@@ -703,14 +852,15 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     reservation: QuotaReservation | null,
     actual: number,
     model: string | null = null,
+    pptReceipt?: { key:string; digest:string },
   ): Promise<SettleOutcome | null> {
     if (!quota || !reservation) return null;
     try {
-      const outcome = await quota.settle({ reservation, actual });
+      const outcome = await quota.settle({ reservation, actual, model, pptReceipt });
       // 记账事件只在状态真正从 reserved → committed 时发一次；
       // 重复 settle 不会重复扣费（Spawner 侧还有幂等键兜底）。
       if (outcome.applied && creditSink && outcome.actual > 0) {
-        void creditSink
+        await creditSink
           .recordImage({
             keyHash: reservation.userKeyHash,
             count: outcome.actual,
@@ -776,16 +926,38 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     key: string,
     reservation: QuotaReservation | null,
     model: string | null,
+    paidPpt: boolean,
+    recovery: ReturnType<typeof createPaidPptRecovery> | null,
+    a5Size?: '1024x1536' | '1536x1024',
   ): Promise<void> {
-    const upstreamUrl = `${config.upstreamBase}${req.url ?? "/"}`;
+    const strictImage = config.isolatedShowcase || paidPpt;
+    async function rejectA5(reason:A5Rejection) {
+      // The provider may have done work. Hold its quota, never issue another
+      // submission, and only assert zero Workbench charge after the CAS.
+      await keepUnknownReservation(reservation,'a5_invalid_'+reason);
+      if (reservation && recovery && await recovery.rejectA5(reservation.idempotencyKey,reason).catch(()=>false))
+        return sendA5Rejection(res,id,reason);
+      sendError(res,{status:502,code:'upstream_error',details:{}},id);
+    }
+    const upstreamUrl = `${config.upstreamBase}${a5Size ? "/v1/images/generations" : req.url ?? "/"}`;
+    const imageHeaders=forwardedHeaders(req,id);
+    delete imageHeaders["x-yx-ppt-page"];
+    delete imageHeaders["x-yx-ppt-receipt"];
+    delete imageHeaders["x-yx-a5-time"];
+    delete imageHeaders["x-yx-a5-dispatch"];
     let upstream: Response;
     try {
       upstream = await fetch(upstreamUrl, {
         method: req.method,
-        headers: forwardedHeaders(req, id),
+        ...(strictImage ? { redirect: "error" as const, signal: AbortSignal.timeout(290_000) } : {}),
+        headers: imageHeaders,
         body: body.length > 0 ? body : undefined,
       });
-    } catch {
+    } catch (cause) {
+      if (config.isolatedShowcase) logger.event({
+        event: "showcase_edit_upstream_transport", request_id: id,
+        failure: cause instanceof Error && cause.name === "TimeoutError" ? "timeout" : "transport_error",
+      });
       // Connection failed: the provider may still have generated the image.
       // Contract §7.3 #6 keeps the reservation rather than risking a free image.
       await keepUnknownReservation(reservation, "upstream_connect_error");
@@ -801,6 +973,19 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
+    if (config.isolatedShowcase) {
+      const upstreamId = upstream.headers.get("x-litellm-call-id") ?? upstream.headers.get("x-request-id");
+      logger.event({
+        event: "showcase_edit_upstream_response", request_id: id, http_status: upstream.status,
+        upstream_request_id: upstreamId && /^(?:req[_-][a-zA-Z0-9]{8,80}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(upstreamId) ? upstreamId : null,
+      });
+    }
+    if (strictImage && upstream.status !== 200) {
+      await upstream.body?.cancel().catch(() => {});
+      await keepUnknownReservation(reservation, "isolated_upstream_failure");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
     if (upstream.status >= 400) {
       const text = await upstream.text().catch(() => "");
       let parsed: unknown = null;
@@ -826,6 +1011,10 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
     const headersOut = responseHeaders(upstream, id);
     Object.assign(headersOut, queueHeaders(admission));
+    if (a5Size) {
+      delete headersOut['x-yx-a5-rejected'];
+      delete headersOut['x-yx-a5-metered'];
+    }
     if (key) {
       budgets.observeSpend(key, upstream.headers.get("x-litellm-key-spend"));
       const budgetRemaining = await budgets.remainingHeader(key);
@@ -836,12 +1025,19 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const declared = Number(upstream.headers.get("content-length") ?? "");
     const tooLargeToInspect = Number.isFinite(declared) && declared > settleCap;
 
+    if (strictImage && (tooLargeToInspect || !upstream.body)) {
+      await upstream.body?.cancel().catch(() => {});
+      if (a5Size) return rejectA5('envelope');
+      await keepUnknownReservation(reservation, "isolated_invalid_body");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
     if (tooLargeToInspect || !upstream.body) {
       // Body too large to buffer safely: settle at the reserved count (never
       // under-counts) and forward as-is.
       if (reservation) {
         const settled = await settleReservation(reservation, reservation.reserved, model);
-        if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+        if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
       }
       res.writeHead(upstream.status, headersOut);
       if (upstream.body) {
@@ -885,10 +1081,17 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
+    if (strictImage && overflow) {
+      await reader.cancel().catch(() => {});
+      if (a5Size) return rejectA5('envelope');
+      await keepUnknownReservation(reservation, "isolated_response_overflow");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
     if (overflow) {
       if (reservation) {
         const settled = await settleReservation(reservation, reservation.reserved, model);
-        if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+        if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
       }
       res.writeHead(upstream.status, headersOut);
       try {
@@ -908,7 +1111,36 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
     const payload = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
     // 实例无公网出口：上游若只给 URL，网关先下载并内联成 b64_json。
-    const inlined = await inlineImageUrls(payload, logger, id);
+    if (config.isolatedShowcase && normalizeShowcaseResult(payload).kind !== "png") {
+      await keepUnknownReservation(reservation, "isolated_missing_png");
+      sendError(res, { status: 502, code: "upstream_error", details: {} }, id);
+      return;
+    }
+    let pptReceipt: { key:string; digest:string }|undefined;
+    if (a5Size) {
+      const candidate=inspectInlinePng(payload);
+      if (candidate.kind!=='png') return rejectA5(candidate.reason);
+      const w=candidate.bytes.readUInt32BE(16), h=candidate.bytes.readUInt32BE(20);
+      const requested=a5Size==='1024x1536' ? 2/3 : 3/2;
+      if (w<640 || h<640 || w*h>16_000_000 || Math.abs((w/h)/requested-1)>.02)
+        return rejectA5('dimensions');
+      try { verifyShowcasePng(candidate.bytes,'student-a5'); }
+      catch { return rejectA5('format'); }
+      if (!reservation || !recovery) return rejectA5('staging');
+      try { pptReceipt=await recovery.stage(reservation.idempotencyKey,candidate.bytes); }
+      catch { return rejectA5('staging'); }
+    } else if (paidPpt) {
+      try {
+        const normalized=normalizeShowcaseResult(payload);
+        if(normalized.kind!=="png")throw Error("no inline PNG");
+        verifyShowcasePng(normalized.bytes,"ppt");
+        if (recovery) pptReceipt=await recovery.stage(reservation!.idempotencyKey,normalized.bytes);
+      } catch {
+        await keepUnknownReservation(reservation,"ppt_invalid_image");
+        sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
+      }
+    }
+    const inlined = strictImage ? null : await inlineImageUrls(payload, logger, id);
     if (inlined !== null && inlined.failed > 0) {
       // 图已经在上游生成，但取不回来：实例没有公网，URL 交给它也打不开。
       // 明确告诉用户重试，并退还这次占用的张数。
@@ -947,8 +1179,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       return;
     }
 
-    const settled = await settleReservation(reservation, actual, model);
-    if (settled) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
+    const settled = await settleReservation(reservation, actual, model,pptReceipt);
+    if(paidPpt && (!settled?.applied || settled.actual!==1)){
+      sendError(res,{status:502,code:"upstream_error",details:{}},id);return;
+    }
+    if(paidPpt)headersOut[a5Size ? "x-yx-a5-metered" : "x-yx-ppt-metered"]="1";
+    if (settled && settled.limit > 0) headersOut["x-yanxue-image-remaining"] = String(settled.remaining);
     res.writeHead(upstream.status, headersOut);
     res.end(outbound);
   }

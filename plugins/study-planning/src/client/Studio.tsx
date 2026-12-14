@@ -1,3 +1,6 @@
+import { RUN_TIMEOUT_BACKSTOP_MS } from '../../../study-execution-canvas/src/shared/fold.ts'
+import type { ExecutionState } from '../../../study-execution-canvas/src/shared/types.ts'
+import { createProjectFence } from './project-fence.ts'
 /**
  * 策划工作台主体：读取当前项目的策划快照，展示六阶段导航和当前阶段的画布。
  *
@@ -8,7 +11,7 @@
  * - 每 5 秒查一次版本号（页面不可见时不查），有新版本才重新取数据，所以 Agent 在对话里的修改会自己出现。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CloudOff, RefreshCw, RotateCcw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CircleAlert, ChevronDown, CloudOff, History, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react'
 import { PlanningApiError, errText, planningApi, type ProjectOption, type QualityIssue, type Snapshot, type StageKey, type StageView } from './api.ts'
 import { STATUS_LABEL, timeAgo } from './format.ts'
 import { Empty } from './parts.tsx'
@@ -17,7 +20,8 @@ import { CurriculumStage } from './stages/Curriculum.tsx'
 import { ResourcesStage } from './stages/Resources.tsx'
 import { ArtifactsStage } from './stages/Artifacts.tsx'
 import { ProposalStage } from './stages/Proposal.tsx'
-import { DeliveryStage } from './stages/Delivery.tsx'
+import { DeliveryStage, deliveryReason } from './stages/Delivery.tsx'
+import { track } from './telemetry.ts'
 
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
 
@@ -28,6 +32,7 @@ export interface StudioCtx {
   patch: (body: Record<string, unknown>) => Promise<boolean>
   post: (path: string, body?: Record<string, unknown>) => Promise<boolean>
   patchArtifact: (artifactId: string, body: Record<string, unknown>) => Promise<boolean>
+  refreshSnapshot: () => void
   /** 把一段话填进对话输入框，用户看过再发送；这里不会替用户发送。 */
   askAgent: (text: string) => void
   goto: (stage: StageKey) => void
@@ -37,7 +42,7 @@ export interface StudioCtx {
 }
 
 type SaveState = 'idle' | 'saving' | 'conflict' | 'offline'
-interface Notice { tone: 'info' | 'warn' | 'error'; text: string }
+interface Notice { tone: 'info' | 'warn' | 'error'; text: string; revision?: number }
 
 const ORDER: StageKey[] = ['requirements', 'curriculum', 'resources', 'proposal', 'handbook', 'delivery']
 const NEXT_LABEL: Record<StageKey, string> = {
@@ -45,7 +50,32 @@ const NEXT_LABEL: Record<StageKey, string> = {
   proposal: '确认方案，进入手册', handbook: '确认手册，进入质检', delivery: '确认正式交付',
 }
 
-export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; askAgent: AskAgent }) {
+export type Projection = (key: string) => unknown
+const toolActivity: Record<string, string> = {
+  study_planning_update: '更新策划数据', study_planning_suggest: '整理策划建议',
+  study_planning_record_review: '记录教学审查意见', study_planning_record_artifact: '登记交付成果',
+  study_planning_write_handbook: '编写研学手册', study_generate_handbook_deck: '生成手册',
+  study_generate_proposal_deck: '生成方案演示文稿',
+}
+
+// Subscribe here so streaming tool events do not re-render the entire editor.
+function AgentActivity({ useProjection, sessionId, projectId }: { useProjection: Projection; sessionId: string; projectId: string }) {
+  const exec = useProjection('studyExecution') as ExecutionState | null
+  const call = exec?.sessionId === sessionId && exec.activeTurn != null
+    ? exec.calls.find(c => c.turn === exec.activeTurn && c.status === 'running' && c.refs?.projectId === projectId && Object.hasOwn(toolActivity, c.name))
+    : undefined
+  const [, refresh] = useState(0)
+  const remaining = call ? call.startedAt + RUN_TIMEOUT_BACKSTOP_MS - Date.now() : 0
+  useEffect(() => {
+    if (remaining <= 0) return
+    const timer = setTimeout(() => refresh(n => n + 1), remaining + 1)
+    return () => clearTimeout(timer)
+  }, [call?.startedAt])
+  if (!call || !(remaining > 0)) return null
+  return <div role="status" className="sp-live"><Sparkles size={14} />Agent 正在{toolActivity[call.name]}</div>
+}
+
+export function PlanningStudio({ sessionId, askAgent, useProjection }: { sessionId?: string; askAgent: AskAgent; useProjection?: Projection }) {
   const [projectId, setProjectId] = useState<string | null | undefined>(undefined)
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [snap, setSnap] = useState<Snapshot | null>(null)
@@ -53,37 +83,99 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
   const [save, setSave] = useState<SaveState>('idle')
   const [notice, setNotice] = useState<Notice | null>(null)
   const [view, setView] = useState<StageKey | null>(null)
+  const viewRef = useRef<StageKey | null>(null)
+  // 用户停在哪个阶段：每次切换记一条，用来看各阶段的停留和折返。
+  useEffect(() => { viewRef.current = view; if (view && projectId) track('ui.stage_view', projectId, { stage: view }) }, [view, projectId])
+  const history = useRef<HTMLDetailsElement>(null)
+  const body = useRef<HTMLElement>(null)
+  const destination = useRef<EventItem | null>(null)
+  const [visit, setVisit] = useState(0)
+  useEffect(() => {
+    if (body.current) body.current.scrollTop = 0
+    if (history.current) history.current.open = false
+    const jump = destination.current
+    destination.current = null
+    if (!jump || !body.current) return
+    const field = jump.type === 'requirements' && changedFields(body.current, jump.summary)[0]
+    const target = field || body.current.querySelector<HTMLElement>(
+      jump.type === 'review' ? '[data-gate="G2"]' : jump.type === 'artifact' ? '.sp-files' : 'section')
+    if (target) {
+      target.scrollIntoView({ block: 'start' })
+      target.classList.add('sp-flash')
+      target.querySelector<HTMLElement>('button, input, select, a')?.focus({ preventScroll: true })
+      const timer = setTimeout(() => target.classList.remove('sp-flash'), 1800)
+      return () => { clearTimeout(timer); target.classList.remove('sp-flash') }
+    }
+  }, [visit, view])
+  useEffect(() => {
+    if (!notice?.revision) return
+    const timer = setTimeout(() => setNotice(null), 9000)
+    return () => clearTimeout(timer)
+  }, [notice])
+  useEffect(() => {
+    if (!notice?.revision || !body.current || view !== 'requirements') return
+    const fields = changedFields(body.current, notice.text)
+    fields.forEach(el => el.classList.add('sp-flash'))
+    return () => fields.forEach(el => el.classList.remove('sp-flash'))
+  }, [notice, view])
   const snapRef = useRef<Snapshot | null>(null)
-  const saving = useRef(false)
+  const saving = useRef<object | null>(null)
+  const fence = useMemo(createProjectFence, [])
+  const focus = useRef({ serial: 0, pending: false })
+  const selectProject = useCallback((id: string | null) => {
+    if (!fence.select(id)) return
+    snapRef.current = null
+    saving.current = null
+    failure.current = null
+    setProjectId(id)
+  }, [fence])
   const failure = useRef<{ code: string; message: string } | null>(null)
-  snapRef.current = snap
 
   const loadSnapshot = useCallback(async (id: string, quiet = false) => {
+    const stamp = fence.capture(id)
+    if (stamp === null) return
     try {
       const next = await planningApi.snapshot(id)
+      if (next.projectId !== id || !fence.accepts(stamp, next.revision)) return
+      const previous = snapRef.current
+      if (quiet && previous && next.updatedBy === 'agent' && next.revision > previous.revision) {
+        const event = next.events.find(e => e.revision === next.revision && e.actor === 'agent')
+        setNotice(n => n && n.tone !== 'info' ? n : { tone: 'info', revision: next.revision, text: 'Agent ' + (event?.summary ?? '更新了策划数据') })
+      }
+      snapRef.current = next
       setSnap(next)
       setLoadError('')
       setSave(s => (s === 'offline' ? 'idle' : s))
       setView(v => v ?? next.stages.find(s => s.status !== 'done')?.key ?? 'delivery')
     } catch (error) {
+      if (!fence.isCurrent(stamp)) return
       if (error instanceof PlanningApiError && error.code === 'network') { setSave('offline'); return }
       if (!quiet || !snapRef.current) setLoadError(errText(error))
     }
-  }, [])
+  }, [fence])
 
   const syncProject = useCallback(async () => {
+    if (focus.current.pending) return
+    const serial = ++focus.current.serial
     try {
       const { projectId: current } = await planningApi.currentProject()
-      setProjectId(prev => (prev === current ? prev : current))
+      if (serial !== focus.current.serial) return
+      selectProject(current)
       setLoadError('')
     } catch (error) {
-      if (snapRef.current === null) setLoadError(errText(error))
+      if (serial === focus.current.serial && snapRef.current === null) setLoadError(errText(error))
     }
-  }, [])
+  }, [selectProject])
 
   useEffect(() => {
     void syncProject()
     planningApi.projects().then(r => setProjects(r.projects), () => { /* 项目列表只用于切换，取不到时仍可查看当前项目 */ })
+    // 项目空间切换当前项目时，研学外壳在同一个 window 派发 study:workspace-changed
+    // （plugins/study-material-design/src/client/shell.tsx）。此前只靠 20 秒轮询，
+    // 标签页长时间显示旧项目数据，用户可能把数据改到错误项目（feature-test 问题 2）。
+    const onWorkspaceChanged = () => void syncProject()
+    window.addEventListener('study:workspace-changed', onWorkspaceChanged)
+    return () => window.removeEventListener('study:workspace-changed', onWorkspaceChanged)
   }, [syncProject])
 
   useEffect(() => {
@@ -101,27 +193,35 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       if (tick % 4 === 0) void syncProject()
       const current = snapRef.current
       if (!current) return
+      const stamp = fence.capture(current.projectId)
+      if (stamp === null) return
       planningApi.revision(current.projectId).then(r => {
+        if (!fence.isCurrent(stamp)) return
         setSave(s => (s === 'offline' ? 'idle' : s))
         if (snapRef.current && snapRef.current.projectId === current.projectId && r.revision !== snapRef.current.revision) {
           void loadSnapshot(current.projectId, true)
-          if (r.updatedBy === 'agent') setNotice({ tone: 'info', text: `研学 Agent 更新了策划数据（第 ${r.revision} 版）。` })
         }
-      }, error => { if (error instanceof PlanningApiError && error.code === 'network') setSave('offline') })
+      }, error => { if (fence.isCurrent(stamp) && error instanceof PlanningApiError && error.code === 'network') setSave('offline') })
     }, 5000)
     const onVisible = () => { if (!document.hidden) void syncProject() }
     document.addEventListener('visibilitychange', onVisible)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
-  }, [loadSnapshot, syncProject])
+  }, [fence, loadSnapshot, syncProject])
 
   const run = useCallback(async (fn: (snapshot: Snapshot) => Promise<Snapshot>): Promise<boolean> => {
     const current = snapRef.current
     if (!current || saving.current) return false
-    saving.current = true
+    const stamp = fence.capture(current.projectId)
+    if (stamp === null) return false
+    const attempt = {}
+    saving.current = attempt
     setSave('saving')
     try {
       const next = await fn(current)
+      if (next.projectId !== current.projectId || !fence.isCurrent(stamp)) return false
+      if (!fence.accepts(stamp, next.revision)) { setSave('idle'); return true }
       failure.current = null
+      snapRef.current = next
       setSnap(next)
       setSave('idle')
       const impact = next.impact
@@ -139,6 +239,7 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       } else setNotice(null)
       return true
     } catch (error) {
+      if (!fence.isCurrent(stamp)) return false
       failure.current = { code: error instanceof PlanningApiError ? error.code : 'error', message: errText(error) }
       if (error instanceof PlanningApiError && error.code === 'revision_conflict') {
         setSave('conflict')
@@ -153,12 +254,14 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       }
       return false
     } finally {
-      saving.current = false
+      if (saving.current === attempt) saving.current = null
     }
-  }, [loadSnapshot])
+  }, [fence, loadSnapshot])
 
   const say = useCallback((text: string) => {
     const result = askAgent(text)
+    // 「请 Agent 做」之后是填进了输入框、只复制到了剪贴板，还是失败了。
+    track('ui.ask_agent', snapRef.current?.projectId, { stage: viewRef.current ?? 'none', result })
     setNotice(result === 'draft' ? { tone: 'info', text: '已填入左侧对话输入框，看一下再点发送。' }
       : result === 'copied' ? { tone: 'info', text: '没有找到正在进行的对话，内容已复制，粘贴到对话里发送即可。' }
       : { tone: 'error', text: '没能把内容填入对话，请手动向研学 Agent 说明。' })
@@ -170,14 +273,27 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
     patch: body => run(s => planningApi.patch(s.projectId, { expectedRevision: s.revision, ...body })),
     post: (path, body = {}) => run(s => planningApi.post(s.projectId, path, { expectedRevision: s.revision, ...body })),
     patchArtifact: (artifactId, body) => run(s => planningApi.patchArtifact(s.projectId, artifactId, { expectedRevision: s.revision, ...body })),
+    refreshSnapshot: () => {
+      if (snapRef.current?.projectId === snap.projectId) void loadSnapshot(snap.projectId, true)
+    },
     askAgent: say,
     goto: setView,
     issuesFor: ref => snap.quality.issues.filter(i => i.ref === ref),
     lastFailure: () => failure.current,
-  }, [snap, save, run, say])
+  }, [snap, save, run, say, loadSnapshot])
 
   const switchProject = async (id: string) => {
-    try { await planningApi.focusProject(id, sessionId); setProjectId(id) } catch (error) { setNotice({ tone: 'error', text: errText(error) }) }
+    if (focus.current.pending) return
+    const serial = ++focus.current.serial
+    focus.current.pending = true
+    try {
+      await planningApi.focusProject(id, sessionId)
+      if (serial === focus.current.serial) selectProject(id)
+    } catch (error) {
+      if (serial === focus.current.serial) setNotice({ tone: 'error', text: errText(error) })
+    } finally {
+      if (serial === focus.current.serial) focus.current.pending = false
+    }
   }
 
   if (projectId === undefined && !loadError) return <div className="sp-root"><Skeleton /></div>
@@ -189,32 +305,36 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       策划工作台按项目保存数据。先在对话里把活动的基本情况告诉研学 Agent（学校、年级、人数、日期、目的地），它会建好项目；或者到「研学项目」里新建一个。
     </Empty></div>
   }
-  if (!snap || !ctx || !view) return <div className="sp-root"><Skeleton /></div>
+  if (!snap || snap.projectId !== projectId || !ctx || !view) return <div className="sp-root"><Skeleton /></div>
 
   const stage = snap.stages.find(s => s.key === view)!
   const index = ORDER.indexOf(view)
   const students = snap.requirements.students?.value
   const teachers = snap.requirements.teachers?.value
+  const extra = projects.find(p => p.projectId === snap.projectId)?.extra
+  const type = extra?.projectType ?? extra?.activityType
+  const reason = view === 'delivery' ? deliveryReason(snap, stage) : ''
   const meta = [
+    typeof type === 'string' && type.trim() ? type : '研学项目',
     snap.tripDays ? `${snap.tripDays}天${snap.tripDays > 1 ? `${snap.tripDays - 1}晚` : ''}` : '日期待定',
     `${students ?? '—'}名学生 / ${teachers ?? '—'}名教师`,
     snap.persisted ? `第 ${snap.revision} 版` : '尚未保存',
   ]
   const confirm = async () => {
+    if (reason) return
     if (await ctx.post(`stages/${view}/confirm`) && index < ORDER.length - 1) setView(ORDER[index + 1]!)
   }
 
-  return <div className="sp-root">
+  return <div className="sp-root" key={snap.projectId}>
     <header className="sp-head">
       <div className="sp-head-top">
-        <span className="sp-mark" aria-hidden="true">策</span>
         <div className="sp-head-main">
           {projects.length > 1
-            ? <select className="sp-project" value={snap.projectId} aria-label="切换项目" onChange={e => void switchProject(e.target.value)}>
+            ? <select title={snap.projectName} className="sp-project" value={snap.projectId} aria-label="切换项目" onChange={e => void switchProject(e.target.value)}>
                 {!projects.some(p => p.projectId === snap.projectId) && <option value={snap.projectId}>{snap.projectName}</option>}
                 {projects.map(p => <option key={p.projectId} value={p.projectId}>{p.name}</option>)}
               </select>
-            : <h2>{snap.projectName}</h2>}
+            : <h2 title={snap.projectName}>{snap.projectName}</h2>}
           <p>{meta.join(' · ')}</p>
         </div>
         <SaveBadge save={save} snap={snap} />
@@ -224,32 +344,49 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
       </nav>
     </header>
 
+    {sessionId && useProjection && <AgentActivity sessionId={sessionId} projectId={snap.projectId} useProjection={useProjection} />}
     {notice && <div className={`sp-notice ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
-      {notice.tone !== 'info' && <CircleAlert size={15} />}<span>{notice.text}</span>
-      <button type="button" className="sp-link" onClick={() => setNotice(null)}>知道了</button>
+      {notice.revision ? <Sparkles size={15} /> : notice.tone !== 'info' && <CircleAlert size={15} />}
+      <span title={notice.text} className={notice.revision ? 'sp-truncate' : ''}>{notice.revision && `第 ${notice.revision} 版 · `}{notice.text}</span>
+      {notice.revision && <button type="button" className="sp-link" onClick={() => {
+        const el = history.current
+        if (el) { el.open = true; el.querySelector('summary')?.focus(); el.querySelector('ol')?.scrollTo(0, 0) }
+        setNotice(null)
+      }}>查看变更</button>}
+      <button type="button" className="sp-link" aria-label="关闭通知" onClick={() => setNotice(null)}><X size={15} /></button>
     </div>}
     {save === 'offline' && <div className="sp-notice error" role="status"><CloudOff size={15} /><span>连接中断，正在自动重试。恢复前的修改不会保存。</span></div>}
+    {snap.ahead && <div className="sp-notice" role="status">你已同意助手不等逐步确认，先把后面的阶段做出来。每个阶段仍需要你核对后确认；你确认或重开任一阶段后，助手恢复为做完一个阶段就等你确认。</div>}
+    {stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
     {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」已过期：{stage.note ?? '上游数据已修改'}。核对后需要重新确认。</span></div>}
 
-    <main className="sp-body">
+    <main ref={body} className="sp-body">
       {view === 'requirements' && <RequirementsStage ctx={ctx} />}
       {view === 'curriculum' && <CurriculumStage ctx={ctx} />}
       {view === 'resources' && <ResourcesStage ctx={ctx} />}
       {view === 'proposal' && <ProposalStage ctx={ctx} />}
-      {view === 'handbook' && <ArtifactsStage ctx={ctx} stage="handbook" />}
-      {view === 'delivery' && <DeliveryStage ctx={ctx} />}
+      {view === 'handbook' && <ArtifactsStage ctx={ctx} />}
+      {view === 'delivery' && <DeliveryStage ctx={ctx} reason={reason} />}
     </main>
 
     <footer className="sp-foot">
-      <div className="sp-activity" aria-label="最近动态">
-        <b>最近动态</b>
-        {snap.events.length === 0
-          ? <span>还没有保存过。填写或让研学 Agent 填写后，这里会显示每次修改。</span>
-          : snap.events.slice(0, 2).map(e => <span key={e.seq}>{e.actor === 'agent' ? '研学 Agent' : '你'}{e.summary} · {timeAgo(e.at)}</span>)}
-      </div>
+      <details className="sp-activity" ref={history}>
+        <summary><History size={15} /><b>最近动态</b>
+          <span className="sp-truncate">{snap.events[0] ? eventText(snap.events[0]) : '暂无保存记录'}</span><ChevronDown size={15} />
+        </summary>
+        <ol>{snap.events.map(e => {
+          const dest = eventStage(e, snap)
+          return <li key={e.seq}><small>第 {e.revision} 版</small><span>{eventText(e)}</span>
+            {dest && <button className="sp-link" type="button" onClick={() => {
+              destination.current = e; setView(dest); setVisit(n => n + 1)
+            }}>定位到{snap.stages.find(s => s.key === dest)?.label}</button>}
+          </li>
+        })}</ol>
+      </details>
       <div className="sp-foot-actions">
         <button type="button" className="sp-btn" disabled={index === 0} onClick={() => setView(ORDER[index - 1]!)}><ArrowLeft size={14} />上一步</button>
         <span className="sp-grow" />
+        {reason && stage.status !== 'done' && <small className="sp-why">{reason}</small>}
         {stage.status === 'done'
           ? <>
               <button type="button" className="sp-btn ghost" disabled={ctx.busy} onClick={() => void ctx.post(`stages/${view}/reopen`)}><RotateCcw size={13} />撤回确认</button>
@@ -257,8 +394,8 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
             </>
           : <>
               {index < ORDER.length - 1 && <button type="button" className="sp-btn" onClick={() => setView(ORDER[index + 1]!)} title="先看后面的阶段，不算完成本阶段">先看下一步</button>}
-              <button type="button" className="sp-btn primary" disabled={ctx.busy || stage.status === 'not_started'}
-                title={stage.status === 'not_started' ? '这个阶段还没有内容' : stage.status === 'in_progress' ? (stage.note ?? '还有问题没处理') : undefined}
+              <button type="button" className="sp-btn primary" disabled={ctx.busy || !!reason || stage.status === 'not_started' || stage.draftOnly}
+                title={reason || (stage.draftOnly ? stage.note ?? '请先登记手册成果' : stage.status === 'not_started' ? '这个阶段还没有内容' : stage.status === 'in_progress' ? (stage.note ?? '还有问题没处理') : undefined)}
                 onClick={() => void confirm()}><Check size={14} />{stage.status === 'stale' ? '重新确认' : NEXT_LABEL[view]}</button>
             </>}
       </div>
@@ -266,12 +403,27 @@ export function PlanningStudio({ sessionId, askAgent }: { sessionId?: string; as
   </div>
 }
 
+function changedFields(body: HTMLElement, summary: string) {
+  const names = summary.match(/需求（([^）]+)）/)?.[1].split('、') ?? []
+  return Array.from(body.querySelectorAll<HTMLElement>('.sp-field')).filter(el =>
+    names.includes(el.querySelector('label')?.firstChild?.textContent?.trim() ?? ''))
+}
+
+type EventItem = Snapshot['events'][number]
+const eventText = (e: EventItem) => (e.actor === 'agent' ? 'Agent ' : '你') + e.summary + ' · ' + timeAgo(e.at)
+const destinations: Partial<Record<string, StageKey>> = {
+  created: 'requirements', requirements: 'requirements', itinerary: 'curriculum', resources: 'resources', budget: 'resources',
+  proposal: 'proposal', handbook: 'handbook', review: 'delivery', artifact: 'delivery',
+}
+function eventStage(e: EventItem, snap: Snapshot) {
+  return e.type.startsWith('stage_') ? snap.stages.find(s => e.summary.includes('「' + s.label + '」'))?.key : destinations[e.type]
+}
+
 function StagePill({ stage, index, active, onSelect }: { stage: StageView; index: number; active: boolean; onSelect: () => void }) {
   return <button type="button" className={`sp-stage ${stage.status}${active ? ' active' : ''}`} aria-current={active ? 'step' : undefined}
-    title={`${stage.label}：${STATUS_LABEL[stage.status]}${stage.note ? `（${stage.note}）` : ''}`} onClick={onSelect}>
-    <span className="sp-stage-no">{String(index + 1).padStart(2, '0')}</span>
+    aria-label={`${index + 1} ${stage.label}，${STATUS_LABEL[stage.status]}`} title={`${stage.label}：${STATUS_LABEL[stage.status]}${stage.note ? `（${stage.note}）` : ''}`} onClick={onSelect}>
+    <span className="sp-stage-no">{stage.status === 'done' ? <Check size={14} strokeWidth={2.5} /> : String(index + 1).padStart(2, '0')}</span>
     <span className="sp-stage-name">{stage.label}</span>
-    <span className="sp-stage-status">{STATUS_LABEL[stage.status]}</span>
   </button>
 }
 
@@ -280,7 +432,7 @@ function SaveBadge({ save, snap }: { save: SaveState; snap: Snapshot }) {
   if (save === 'offline') return <span className="sp-save bad"><CloudOff size={13} />连接中断</span>
   if (save === 'conflict') return <span className="sp-save bad">有修改未保存</span>
   if (!snap.persisted) return <span className="sp-save">尚未保存</span>
-  return <span className="sp-save ok"><Check size={13} />已保存 · {snap.updatedBy === 'agent' ? 'Agent ' : ''}{timeAgo(snap.updatedAt)}</span>
+  return <span className="sp-save ok"><Check size={13} />已保存<span>· {snap.updatedBy === 'agent' ? 'Agent ' : ''}{timeAgo(snap.updatedAt)}</span></span>
 }
 
 function Skeleton() {

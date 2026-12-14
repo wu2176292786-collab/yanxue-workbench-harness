@@ -6,13 +6,17 @@
  * 用户改过的模块 Agent 不能不经同意就覆盖；上游数据变了，只有相关模块被标成过期。
  * 分模块编辑和精修的交互参考了同事的 YanxueAgent（已获授权）。
  */
-import { useState } from 'react'
+import { moduleIssues } from '../suggestions.ts'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Download, Pencil, Sparkles } from 'lucide-react'
 import { planningApi, type ProposalModule } from '../api.ts'
 import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
 import { Markdown } from '../markdown.tsx'
 import { Chip, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
+import { resolveDeckFeedback, type DeckFeedbackRequest, type DeckFeedbackResult } from '../deck-feedback.ts'
+import { LIVE_SHOWCASE_PAGE_LIMIT, SCHOOL_PAGE_GUIDE, proposalDeckRequest } from '../proposal-deck.ts'
+import { currentProposalDeck } from '../deck-entry.ts'
 import { ArtifactRow } from './Artifacts.tsx'
 
 type Refine = 'rewrite' | 'expand' | 'condense'
@@ -30,6 +34,29 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
   const absent = snap.proposal.filter(m => !m.section)
   const stale = written.filter(m => m.section!.stale)
   const files = snap.artifacts.filter(a => a.type === 'proposal').sort((a, b) => b.version - a.version)
+  const [waitingForDeck, setWaitingForDeck] = useState<{ project: string; before: Set<string>; at: number } | null>(null)
+  const current = currentProposalDeck(files)
+  const history = files.filter(a => a !== current)
+  const entry = useRef<HTMLDivElement>(null)
+  const [feedback, setFeedback] = useState<DeckFeedbackRequest | null>(null)
+  const [feedbackResult, setFeedbackResult] = useState<(DeckFeedbackResult & { project: string }) | null>(null)
+  useEffect(() => {
+    const match = resolveDeckFeedback(snap.projectId, snap.artifacts, feedback)
+    if (match) { setFeedbackResult({ ...match, project: snap.projectId }); setFeedback(null) }
+  }, [feedback, snap.projectId, snap.artifacts])
+  const returned = feedbackResult?.project === snap.projectId ? feedbackResult : null
+  useEffect(() => {
+    if (!waitingForDeck || waitingForDeck.project !== snap.projectId || Date.now() - waitingForDeck.at > 10 * 60_000) return
+    if (current?.createdBy === 'agent' && !waitingForDeck.before.has(current.artifactId) &&
+        current.url?.startsWith('/study-deck/files/proposal-source-')) {
+      entry.current?.scrollIntoView?.({ block: 'start' })
+      setWaitingForDeck(null)
+    }
+  }, [snap.projectId, current, waitingForDeck])
+  const askDeck = (edition: 'full' | 'brief') => {
+    setWaitingForDeck({ project: snap.projectId, before: new Set(files.map(a => a.artifactId)), at: Date.now() })
+    ctx.askAgent(proposalDeckRequest(snap.projectId, snap.revision, edition))
+  }
   const upstream = snap.stages.filter(s => ['requirements', 'curriculum', 'resources'].includes(s.key) && s.status !== 'done')
   const toggle = (key: string) => setOpen(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
 
@@ -39,12 +66,18 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
   const askRefine = (module: ProposalModule, mode: Refine) => ctx.askAgent(`请修改${base}研学方案的「${module.title}」：${REFINE[mode].ask}。先读出这个模块的原文，在原文基础上改，只改这一个模块。${rules}`)
   const askCustom = (module: ProposalModule) => ctx.askAgent(`请按我的要求修改${base}研学方案的「${module.title}」，只改这一个模块，其他事实保持不变。我的要求是：`)
 
+  const row = (a: typeof files[number]) => <ArtifactRow key={JSON.stringify([snap.projectId, a.artifactId, a.url])}
+    artifact={a} ctx={ctx} entry={a === current} returnPage={a.artifactId === returned?.artifactId ? returned?.page : undefined}
+    closePrevious={a.artifactId === returned?.source} onFeedback={setFeedback} />
+
   return <section>
     <SectionHead title="研学方案" sub={`现行 12 模块课程方案。已写 ${written.length} / 12${stale.length ? `，其中 ${stale.length} 个需要核对` : ''}。`}
       right={<div className="sp-row-actions">
         {written.length > 0 && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.docx')} download title={absent.length || stale.length ? '还没写完或有过期模块，导出的是草案，封面会写明' : '导出 Word'}><Download size={13} />Word</a>}
         {written.length > 0 && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.md')} download><Download size={13} />Markdown</a>}
       </div>} />
+
+    {current && <div className="sp-card" ref={entry} role="region" aria-label="当前方案 PPT">{row(current)}</div>}
 
     {!snap.persisted && <div className="sp-callout warn">还没有保存任何策划数据。先完成需求和课程行程，再来写方案。</div>}
     {snap.persisted && upstream.length > 0 && <div className="sp-callout">上游还有没确认的阶段：{upstream.map(s => s.label).join('、')}。现在写的是草案，上游改动后相关模块会被标成需要核对。</div>}
@@ -64,9 +97,19 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
             onEdit={() => setEditing(module.key)} onWrite={() => askWrite([module])} onRefine={mode => askRefine(module, mode)} onCustom={() => askCustom(module)} />)}
     </div>
 
-    {files.length > 0 && <div className="sp-card">
-      <h4>{ARTIFACT_LABEL.proposal}文件 <small>在对话里整份生成后登记的文件</small></h4>
-      {files.map(a => <ArtifactRow key={a.artifactId} artifact={a} ctx={ctx} />)}
+    <div className="sp-card">
+      <h4>制作方案演示文稿</h4>
+      <p className="sp-muted">校方汇报稿{SCHOOL_PAGE_GUIDE}。另存为横版，不覆盖原稿。放映版最多 {LIVE_SHOWCASE_PAGE_LIMIT} 页。全稿含内部成本和联络信息，请勿直接转发。</p>
+      <div className="sp-row-actions">
+        <button type="button" className="sp-btn primary" disabled={!snap.persisted || ctx.busy}
+          onClick={() => askDeck('brief')}>校方汇报精简版</button>
+        <button type="button" className="sp-btn" disabled={!snap.persisted || ctx.busy}
+          onClick={() => askDeck('full')}>内部方案全稿</button>
+      </div>
+    </div>
+    {history.length > 0 && <div className="sp-card">
+      <h4>{current ? '其他方案文件' : ARTIFACT_LABEL.proposal + '文件'} <small>在对话里整份生成后登记的文件</small></h4>
+      {history.map(row)}
     </div>}
   </section>
 }
@@ -76,8 +119,13 @@ function ModuleCard({ module, ctx, expanded, onToggle, onEdit, onWrite, onRefine
   onToggle: () => void; onEdit: () => void; onWrite: () => void; onRefine: (mode: Refine) => void; onCustom: () => void
 }) {
   const section = module.section
+  const issues = moduleIssues(ctx.snap.review, module.title)
+  const notes = issues.length > 0 && <details className="sp-callout">
+    <summary>本节审查意见 · {issues.length} 条{ctx.snap.review?.stale ? '（已过期，请重新审查）' : ''}</summary>
+    {issues.map((issue,i) => <p key={i}><b>{issue.dimension} · {issue.location}</b><br/>{issue.problem}{issue.fix && <><br/>建议：{issue.fix}</>}</p>)}
+  </details>
   if (!section) {
-    return <div className="sp-module empty">
+    return <div className="sp-module empty">{notes}
       <div className="sp-module-head">
         <b>{module.title}</b><Chip tone="gray">未撰写</Chip><span className="sp-grow" />
         <button type="button" className="sp-btn small" disabled={!ctx.snap.persisted} onClick={onEdit}><Pencil size={12} />自己写</button>
@@ -94,6 +142,7 @@ function ModuleCard({ module, ctx, expanded, onToggle, onEdit, onWrite, onRefine
       <Chip tone={section.source === 'user' ? 'blue' : 'gray'} title={section.source === 'user' ? '你亲手改过，Agent 覆盖前会征求你同意' : undefined}>{section.source === 'user' ? '已人工修改' : 'Agent 撰写'}</Chip>
       <small>{section.content.length} 字 · {timeAgo(section.updatedAt)}</small>
     </div>
+    {notes}
     {section.stale && <div className="sp-module-stale">
       <span>{section.staleReason}。请核对这一模块的内容。</span>
       <button type="button" className="sp-btn small" disabled={ctx.busy} title="我核对过了，这一模块不用改" onClick={() => void ctx.patch({ proposal: { keep: [module.key] } })}>内容仍然适用</button>

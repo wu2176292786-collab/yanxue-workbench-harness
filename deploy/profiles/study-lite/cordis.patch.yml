@@ -81,6 +81,13 @@
     pythonPath: !!js "process.env.YX_MANUAL_PYTHON || '/opt/harness/.tools/office-venv/bin/python'"
     hostRuntime: !!js "process.env.YX_MANUAL_HOST_RUNTIME || '/opt/harness/runtime'"
     outputDir: !!js "process.env.YX_MANUAL_OUTPUT_DIR || '/data/manual'"
+# 演示文稿随实例的数据卷保存；不要继承开发机的绝对路径。
+- id: dsh-study-deck-studio
+  config:
+    deckRoot: !!js "((process.env.DSH_HOME || ((process.env.HOME || '') + '/.dsh')) + '/study-deck-studio')"
+    studyApiBase: !!js "process.env.YX_STUDY_API_BASE || 'http://127.0.0.1:8896'"
+    fontFamily: Noto Sans CJK SC
+    maxSnapshotsPerSlide: 5
 
 # ─────────────────────────────────────────────────────────────────────────────
 # study-lite 裁剪层（SPIKE-01）

@@ -112,35 +112,7 @@ export const SHELL_CSS = `
 .st-recent-pop-empty b { font-size:14px; font-weight:600; color:var(--st-text) }
 .st-recent-pop-empty span { font-size:12.5px; line-height:1.5; max-width:230px }
 .st-plugsec { flex:none; display:flex; flex-direction:column; gap:4px; margin-top:auto }
-.st-sec { font-size:12.5px; font-weight:500; color:var(--st-sub); padding:20px 12px 8px; letter-spacing:.01em }
-.st-plugbar { display:flex; align-items:center; gap:10px; margin:4px 0; padding:12px 14px; border:1px solid var(--st-glass-edge); border-radius:20px;
-  background:var(--st-glass-fill-soft); box-shadow:var(--st-shadow-sm), var(--st-glass-hi); cursor:pointer; text-align:left; transition:border-color .16s,box-shadow .16s;
-  -webkit-backdrop-filter:blur(18px) saturate(1.35); backdrop-filter:blur(18px) saturate(1.35) }
-.st-plugbar:hover { border-color:rgba(143,180,232,.55); box-shadow:var(--st-shadow), var(--st-glass-hi) }
-.st-plugstack { display:flex; flex:none }
-.st-plugstack i { width:28px; height:28px; border-radius:9px; display:grid; place-items:center; font-style:normal; font-size:12px; color:var(--st-accent-text); border:1px solid rgba(255,255,255,.9); margin-left:-8px; box-shadow:0 1px 2px rgba(56,84,130,.10), inset 0 1px 0 rgba(255,255,255,.95) }
-.st-plugstack i svg { width:16px; height:16px }
-.st-plugstack i:first-child { margin-left:0 }
 .st-brand-mark svg { width:30px; height:30px }
-.st-plugbar-label { flex:1; min-width:0; font-size:13.5px; font-weight:600; display:flex; flex-direction:column; gap:2px; white-space:nowrap }
-.st-plugbar-label small { font-weight:400; font-size:12px; color:var(--st-sub); white-space:nowrap }
-.st-plugwrap { display:flex; flex-direction:column }
-.st-plug { all:unset; box-sizing:border-box; width:100%; display:flex; align-items:center; gap:10px; height:38px; padding:0 10px 0 20px; font-size:13.5px; color:var(--st-text); cursor:pointer; border-radius:10px; transition:background-color .15s }
-.st-plug:hover { background:rgba(29,29,31,.045) }
-.st-plug:focus-visible { outline:2px solid var(--st-accent-text); outline-offset:-2px }
-.st-plugdetail { margin:2px 10px 8px 20px; padding:10px 12px; border-radius:12px; background:var(--st-glass-fill-soft); border:1px solid var(--st-glass-edge); font-size:12.5px; color:var(--st-text) }
-.st-plugdetail p { margin:0 0 8px; line-height:1.6; color:var(--st-text) }
-.st-plugdetail dl { margin:0 0 8px; display:flex; flex-direction:column; gap:4px }
-.st-plugdetail dl div { display:flex; gap:8px }
-.st-plugdetail dt { flex:none; width:34px; color:var(--st-sub) }
-.st-plugdetail dd { margin:0; min-width:0; word-break:break-all; color:var(--st-sub) }
-.st-plugmanage { all:unset; cursor:pointer; color:var(--st-accent-text); font-size:12.5px; font-weight:600 }
-.st-plugmanage:hover { text-decoration:underline }
-.st-plug i { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; font-style:normal; font-size:13px; color:var(--st-accent-text); border:1px solid rgba(255,255,255,.9); box-shadow:0 1px 2px rgba(56,84,130,.08), inset 0 1px 0 rgba(255,255,255,.9) }
-.st-plug i svg { width:17px; height:17px }
-.st-plug span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.st-plug em { font-style:normal; font-size:12px; color:var(--st-sub) }
-.st-dot { width:7px; height:7px; border-radius:50%; background:var(--st-green); flex:none }
 .st-grow { flex:1; min-height:12px }
 .st-foot { display:flex; align-items:center; gap:12px; background:var(--st-glass-fill-soft); border:1px solid var(--st-glass-edge); border-radius:20px; padding:14px; font-size:14px; font-weight:600; color:var(--st-text); box-shadow:var(--st-shadow-sm), var(--st-glass-hi) }
 .st-foot small { display:block; font-weight:400; color:var(--st-sub); font-size:12px; margin-top:2px }
@@ -183,30 +155,13 @@ export const SHELL_CSS = `
 @media (min-width: 900px) {
   [data-session-panel-probe] { width:1px !important; height:1px !important }
 }
-/* 顶栏「会话面板」开关：隐藏时同时收回宿主为面板预留的右侧留白。 */
-html.st-session-panel-hidden [data-session-panel] { display:none !important }
-html.st-session-panel-hidden [data-conversation-content]:has([data-session-panel-probe][data-session-panel-reserve]) { --dsh-chat-end-reserve:0px }
-/* 页签：白色栏 + 玻璃分段轨道 + 淡蓝玻璃滑块 */
+/* 新建对话和最近会话 */
 .st-tabbar { container-type:inline-size; display:flex; align-items:center; gap:12px; padding:4px 24px 14px; background:linear-gradient(180deg, rgba(255,255,255,.80), rgba(250,252,255,.64)); box-shadow:0 10px 24px -22px rgba(70,110,170,.35); -webkit-backdrop-filter:blur(22px) saturate(1.4); backdrop-filter:blur(22px) saturate(1.4) }
 .st-tabbar--dense { padding-left:14px; padding-right:14px; gap:8px }
-.st-tabbar--dense .st-tabs { gap:1px }
-.st-tabbar--dense .st-tab { padding:0 13px }
 .st-tabbar--dense .st-recent-btn { padding:0 10px; gap:6px }
 .st-tabbar--dense .st-chev { width:13px }
-.st-tabs { display:inline-flex; flex:none; align-items:center; gap:2px; padding:4px; border-radius:99999px; background:var(--st-glass-track);
-  border:1px solid rgba(255,255,255,.66); box-shadow:inset 0 1px 2px rgba(45,65,100,.10), 0 1px 0 rgba(255,255,255,.85) }
-.st-tab-short { display:none }
-.st-tab { all:unset; cursor:pointer; display:inline-flex; align-items:center; white-space:nowrap; height:34px; padding:0 18px; border-radius:99999px; font-size:14.5px; color:var(--st-sub);
-  transition:background .16s,color .16s,box-shadow .16s }
-.st-tab:hover { color:var(--st-text); background:rgba(255,255,255,.55) }
-.st-tab[aria-selected="true"] { color:var(--st-accent-ink); font-weight:600; background:var(--st-glass-blue);
-  box-shadow:0 1px 2px rgba(70,105,160,.16), 0 4px 10px -6px rgba(70,105,160,.32), inset 0 1px 0 rgba(255,255,255,.88) }
 
-/* 窄对话栏：短页签 + 图标化新建对话；更窄时最近对话只留图标与数量 */
-@container (max-width: 620px) {
-  .st-tab-full { display:none }
-  .st-tab-short { display:inline }
-}
+/* 窄对话栏：图标化新建对话；更窄时最近对话只留图标与数量 */
 @container (max-width: 430px) {
   .st-newchat-btn { width:36px; padding:0 }
   .st-newchat-btn > span { display:none }

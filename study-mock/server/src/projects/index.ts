@@ -17,7 +17,6 @@ import {
   newProjectId,
   type MaterialRow,
   type ProjectRecord,
-  type ProjectStore,
 } from './store.ts';
 
 export class ProjectError extends Error {
@@ -279,7 +278,9 @@ export function validateMaterialRows(body: unknown): MaterialInputRow[] {
       if (JSON.stringify(m.specs).length > 2048) {
         throw new ProjectError(400, 'invalid_materials', `specs for '${materialId}' must serialize to at most 2KB`);
       }
-      specs = m.specs as Record<string, unknown>;
+      // 与通用 PATCH 一致，任务单的状态和内容只允许由专用接口写入。
+      const { studio: _ignored, ...rest } = m.specs as Record<string, unknown>;
+      specs = rest;
       for (const key of ['titleOverride', 'subtitleOverride'] as const) {
         const v = specs[key];
         if (v !== undefined && (typeof v !== 'string' || v.length > 40)) {
