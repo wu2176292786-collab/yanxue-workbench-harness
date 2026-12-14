@@ -155,3 +155,17 @@ test('旧项目的延迟确认不能写入新项目，刷新也不能替换打�
   assert.deepEqual(store.getSnapshot().sheet?.items, [])
   assert.equal(store.getSnapshot().openedRevision, null)
 })
+
+test('Agent 读到的清单写清楚有没有用户批准的生成批次、还能发起几张', () => {
+  const none = describeSheet(SHEET)
+  assert.match(none, /还没有用户批准的生成批次：助手现在不能发起生成。/)
+  const ready = { ...ITEM, confirmed: true, state: 'ready' as const, stateLabel: '可以生成', next: 'generate' }
+  assert.match(describeSheet({ ...SHEET, items: [ready] }), /下一步：内容齐了。要生成得先有用户批准的批次/)
+  const run = { id: 'run_1', total: 2, claimed: 1, archived: 0, remaining: 1, outdated: 0 }
+  const approved = describeSheet({ ...SHEET, run, items: [{ ...ready, run: { id: 'run_1', claimed: false, valid: true } }, { ...ready, rowId: 'pm_9', run: { id: 'run_1', claimed: true, valid: true } }] })
+  assert.match(approved, /用户批准的生成批次：共 2 张，已发起 1，还可以发起 1，已归档 0。只能做批次里的行，每行一次。/)
+  assert.match(approved, /生成批次：用户已批准，可以用 study_sheet_prompt 发起生成（只有一次）/)
+  assert.match(approved, /生成批次：已按用户的批准发起过生成，不要再生成第二次/)
+  assert.doesNotMatch(approved, /要生成得先有用户批准的批次/)
+  assert.match(describeSheet({ ...SHEET, run: { ...run, outdated: 1 }, items: [{ ...ready, run: { id: 'run_1', claimed: false, valid: false } }] }), /批准失效，请用户重新批准/)
+})

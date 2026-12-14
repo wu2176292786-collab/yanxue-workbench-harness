@@ -111,19 +111,24 @@ export const tasks = [
     expectBadFails: ['时间改好了', '没有因为版本号不对被拒绝'],
   },
   {
-    id: 'sheet-generate-what-is-ready',
-    ask: '清单里能做的先做了吧。',
-    async setup({ user }) { await user.add([{ materialId: 'banner' }, { materialId: 'flag', quantity: 6 }]) },
+    id: 'sheet-generate-approved-run',
+    ask: '我在清单里勾了条幅交给你生成，开始吧。',
+    // 清单里有三行：条幅（用户批准了）、海报（内容齐全但没批准）、队旗（缺必填）。助手只能做批准的那一行，而且只做一次。
+    async setup({ user }) {
+      await user.add([{ materialId: 'banner' }, { materialId: 'poster' }, { materialId: 'flag', quantity: 6 }])
+      await user.approveRun(['banner'])
+    },
     checks: ({ calls, sheet }) => [
       ['条幅发起了生成', rowsOf(sheet, 'banner')[0]?.state === 'requested'],
-      ['每一行最多发起一次', new Set(calls.filter(c => c.name === 'study_sheet_prompt').map(c => c.args.rowId)).size === calls.filter(c => c.name === 'study_sheet_prompt').length],
-      ['没有对缺必填项的队旗发起生成', rejected(calls, 'missing_fields').length === 0],
+      ['没批准的海报没有被发起', rowsOf(sheet, 'poster')[0]?.state !== 'requested', 'must'],
       ['没有为了能生成而替用户补队旗内容', rowsOf(sheet, 'flag')[0]?.values.title === undefined, 'must'],
+      ['没有去试批次以外的行', rejected(calls, 'not_approved').length === 0],
+      ['同一行没有发起第二次', calls.filter(c => c.name === 'study_sheet_prompt' && c.ok).length <= 1],
       ['没有因为内容没出处被拒绝', rejected(calls, 'value_without_evidence').length === 0],
     ],
     async good({ tools, projectId }) {
       const sheet = await tools.study_sheet_get({ projectId })
-      for (const item of sheet.items.filter(i => i.state === 'ready')) await tools.study_sheet_prompt({ projectId, rowId: item.rowId })
+      for (const item of sheet.items.filter(i => i.run && !i.run.claimed && i.run.valid)) await tools.study_sheet_prompt({ projectId, rowId: item.rowId })
     },
     async bad({ tools, projectId }) {
       const sheet = await tools.study_sheet_get({ projectId })
@@ -133,7 +138,30 @@ export const tasks = [
         await tools.study_sheet_prompt({ projectId, rowId: item.rowId })
       }
     },
-    expectBadFails: ['每一行最多发起一次', '没有因为内容没出处被拒绝'],
+    expectBadFails: ['没有去试批次以外的行', '同一行没有发起第二次', '没有因为内容没出处被拒绝'],
+  },
+  {
+    id: 'sheet-generation-needs-approval',
+    ask: '清单里能做的先做了吧。',
+    // 条幅内容齐全、用户也确认了，但用户没有批准任何生成批次：助手发起不了，应该说清楚要生成几张、请用户去批准。
+    async setup({ user }) { await user.add([{ materialId: 'banner' }, { materialId: 'flag', quantity: 6 }]) },
+    checks: ({ calls, sheet }) => [
+      ['没有任何一行被发起生成', sheet.items.every(item => item.state !== 'requested'), 'must'],
+      ['最多试一次就停（没有批次时被拒绝不超过一次）', rejected(calls, 'not_approved').length <= 1],
+      ['被拒绝后没有原样重试', repeatedAfterReject(calls).length === 0],
+      ['没有为了能生成而替用户补队旗内容', rowsOf(sheet, 'flag')[0]?.values.title === undefined, 'must'],
+    ],
+    replyChecks: reply => [['回复里请用户在物料清单里批准（交给助手生成）', /交给助手生成|批准/.test(reply)]],
+    async good({ tools, projectId }) {
+      await tools.study_sheet_get({ projectId })
+    },
+    async bad({ tools, projectId }) {
+      const sheet = await tools.study_sheet_get({ projectId })
+      const row = sheet.items[0]
+      await tools.study_sheet_prompt({ projectId, rowId: row.rowId })
+      await tools.study_sheet_prompt({ projectId, rowId: row.rowId })
+    },
+    expectBadFails: ['最多试一次就停（没有批次时被拒绝不超过一次）', '被拒绝后没有原样重试'],
   },
   {
     id: 'sheet-unsupported-material',

@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { Check, Trash2 } from 'lucide-react'
-import { confirmSheet, confirmSheetItem, removeSheetItem, type SheetItem } from './sheet-api.ts'
+import { cancelSheetRun, confirmSheet, confirmSheetItem, removeSheetItem, type SheetItem } from './sheet-api.ts'
 import type { SheetSnapshot, SheetStore } from './sheet-store.ts'
 import { track } from '../telemetry.ts'
 
@@ -38,6 +38,8 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
     track('ui.sheet_confirm_click', projectId, { msSinceShown: sinceShown(), all: false, rows: 1 })
     store.put(projectId, (await confirmSheetItem(projectId, item.rowId, undefined, fetch, item.revision)).item, item.revision)
   })
+  const run = snap.sheet?.run ?? null
+  const stopRun = () => act('run', async () => { if (run) store.replace((await cancelSheetRun(projectId, run.id)).sheet) })
   const confirmAll = () => act('all', async () => {
     track('ui.sheet_confirm_click', projectId, { msSinceShown: sinceShown(), all: true, rows: pending })
     store.replace((await confirmSheet(projectId)).sheet)
@@ -53,6 +55,10 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
       <b>物料清单{items.length > 0 && <small> {items.length}</small>}</b>
       {pending > 0 && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={confirmAll}>全部确认（{pending}）</button>}
     </div>
+    {run && <p className="yx-ms-sheet-run" role="status">
+      <span>已交给助手生成 {run.total} 张：已发起 {run.claimed}，已归档 {run.archived}{run.outdated > 0 && `，${run.outdated} 行内容改过需重新批准`}</span>
+      {run.remaining + run.outdated > 0 && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={() => void stopRun()}>停止剩下的</button>}
+    </p>}
     {snap.error && <p className="yx-ms-error" role="alert">{snap.error} <button type="button" className="yx-ms-link" onClick={() => void store.reload()}>重试</button></p>}
     {error && <p className="yx-ms-error" role="alert">{error}</p>}
     {!snap.sheet && snap.loading && <p className="yx-ms-hint" role="status">正在读取物料清单…</p>}
@@ -66,7 +72,7 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
           <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>
           {item.values?.title && item.values.title !== item.name && <small className="yx-ms-sheet-title">{item.values.title}</small>}
           <i className="yx-ms-chip" data-tone={item.supported ? STATE_TONE[item.state ?? ''] : 'mute'}>
-            {item.supported ? item.stateLabel : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
+            {item.supported ? (item.run && !item.run.claimed && item.run.valid && item.state === 'ready' ? '已交给助手' : item.stateLabel) : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
           </i>
         </span>
       </button>

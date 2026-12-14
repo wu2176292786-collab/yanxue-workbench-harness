@@ -23,7 +23,7 @@ import { canExportRaster, downloadExactPng, type RasterSize } from './raster-exp
 import { createWorkspaceStore, type ProjectScope } from './workspace.ts'
 import { clearHero, fetchHeroBlob, generateSpec, getVisual, requestScenePlan, saveSpec, setHero, uploadImage, type VisualDoc, type VisualSpecFields } from './visual.ts'
 import { HeroBlock, PlanEditor, ProjectHeader, SpecEditor } from './visual-ui.tsx'
-import { addSheetItems, confirmSheetItem, formFromItem, patchSheetItem, reopenSheetItem, sheetAddFromForm, sheetItemPrompt, sheetPatchFromForm, type SheetForm, type SheetItem } from './sheet-api.ts'
+import { addSheetItems, approveSheetRun, confirmSheetItem, formFromItem, patchSheetItem, reopenSheetItem, sheetAddFromForm, sheetItemPrompt, sheetPatchFromForm, type SheetForm, type SheetItem } from './sheet-api.ts'
 import { createSheetStore } from './sheet-store.ts'
 import { BatchDialog } from './BatchDialog.tsx'
 import { eligible, entryFor, FACT_KEY, type BatchEntry } from './batch.ts'
@@ -171,11 +171,31 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
         }}/>
     </label>
   }
+  // 交给助手生成：只能交清单上已确认、内容齐全的行（一行一张）。这是用户批准花费的那一步，助手自己批不了。
+  const handable = selection.filter(e => e.row && e.row.confirmed && (e.row.state === 'ready' || e.row.state === 'changed' || e.row.state === 'requested'))
+  const [handing, setHanding] = useState(false)
+  const [handNote, setHandNote] = useState('')
+  const handOver = async () => {
+    const projectId = scope?.projectId
+    if (!projectId || handing) return
+    setHanding(true); setHandNote('')
+    try {
+      const { sheet } = await approveSheetRun(projectId, handable.map(e => ({ rowId: e.row!.rowId, expectedRevision: e.row!.revision ?? 0 })), scope.signal)
+      track('ui.hand_over_run', projectId, { rows: handable.length })
+      sheets.replace(sheet)
+      setSelection([])
+    } catch (error) {
+      if (!scope.signal.aborted) { setHandNote((error as Error).message); void sheets.reload() }
+    } finally { setHanding(false) }
+  }
   const batchBar = selection.length > 0 && <div className="yx-b-bar">
     <button type="button" className="yx-b-primary" disabled={api.generating} onClick={() => { setMenu(false); setReview(true) }}>
       批量生成 · {selection.length} 项
     </button>
+    {handable.length > 0 && <button type="button" disabled={handing} title="批准后，助手可以按清单上的内容逐行生成这几张，每行一张；你可以随时停止"
+      onClick={() => void handOver()}>{handing ? '正在批准…' : `交给助手生成 · ${handable.length} 张`}</button>}
     <button type="button" className="yx-ms-icon-btn" aria-label="清空勾选" title="清空勾选" onClick={() => setSelection([])}><X size={15} /></button>
+    {handNote && <p className="yx-ms-error" role="alert">{handNote}</p>}
   </div>
   const dialog = review && scope?.projectId && <BatchDialog key={scope.epoch} scope={scope} state={s} entries={selection} api={api}
     onChange={setSelection} onReload={() => {

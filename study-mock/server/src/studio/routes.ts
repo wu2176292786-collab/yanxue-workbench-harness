@@ -11,12 +11,15 @@
  *   POST  /api/projects/:id/studio/sheet/items/:rowId/confirm 用户确认（不带 rowId 的 /sheet/confirm 确认全部）
  *   POST  /api/projects/:id/studio/sheet/items/:rowId/reopen  用户撤回归档
  *   POST  /api/projects/:id/studio/sheet/items/:rowId/prompt  按这一行拼提示词并记下「已发起生成」
+ *   POST  /api/projects/:id/studio/sheet/runs                 用户批准一个生成批次（哪几行可以交给助手生成）
+ *   POST  /api/projects/:id/studio/sheet/runs/:runId/cancel   用户停掉批次里还没发起的行
  *   归档仍走 /api/projects/:id/materials/:rowId/complete，删除仍走 DELETE /api/projects/:id/materials/:rowId。
  *   谁是用户由浏览器操作证明决定（../browser-proof.ts）：没有实例代理签名的请求一律按 Agent 处理。
  *
  * 提示词可以不带项目（纯规格）；带 projectId 时走项目自己的可见性规则（跨租户或不存在一律 404），
  * 并用上这个项目的资料和视觉规范——Agent 和界面因此拿到的是同一套。只读，不改任何数据。
  */
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../errors.ts';
 import type { MaterialRow, ProjectRecord, ProjectStore } from '../projects/store.ts';
@@ -24,7 +27,7 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
-import { confirmRow, editRow, fieldStats, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withRequest, type StudioRowSpec } from './sheet.ts';
+import { approveRun, cancelRun, confirmRow, editRow, fieldStats, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withRequest, type StudioRowSpec } from './sheet.ts';
 import { noteTelemetry } from '../telemetry/index.ts';
 import { actorOf } from '../browser-proof.ts';
 
@@ -162,14 +165,37 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const row = await rowOf(req, projectStore, project.projectId);
     const body = bodyOf(req);
     const actor = actorOf(req);
-    const { spec, body: content } = requestInput(row, actor, body.expectedRevision);
+    const { spec, body: content, claim } = requestInput(row, actor, body.expectedRevision);
     const { doc } = await visualOf(project.projectId);
     const scenePlan = body.scenePlan === undefined || body.scenePlan === null ? null : scenePlanOf(body.scenePlan);
     const built = buildStudioPrompt({ ...content, model: body.model, ratios: body.ratios }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });
     const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null;
-    await projectStore.patchMaterial(project.projectId, row.id, withRequest(row, spec, {
-      at: now(), by: actor, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio, model, visualSpecRevision: built.visualSpecRevision,
-    }));
-    return { ...built, rowId: row.id, hasHero: Boolean(doc?.hero), item: await freshItem(projectStore, project.projectId, row.id) };
+    // 助手对同一行再来一次：把提示词原样给它（方便它接着做），但不再记一次发起，并明确告诉它别重复生成。
+    if (claim !== 'repeat') {
+      await projectStore.patchMaterial(project.projectId, row.id, withRequest(row, spec, {
+        at: now(), by: actor, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio, model, visualSpecRevision: built.visualSpecRevision,
+      }, claim));
+    }
+    noteTelemetry(req, { claim: claim ?? 'user' });
+    return { ...built, rowId: row.id, hasHero: Boolean(doc?.hero), alreadyRequested: claim === 'repeat', item: await freshItem(projectStore, project.projectId, row.id) };
+  });
+
+  app.post('/api/projects/:id/studio/sheet/runs', async (req, reply) => {
+    const { project, projectStore } = await open(req, true);
+    const rows = await projectStore.listMaterials(project.projectId);
+    const runId = `run_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
+    const patches = approveRun(rows, bodyOf(req), actorOf(req), runId, now());
+    for (const patch of patches) await projectStore.patchMaterial(project.projectId, patch.rowId, { specs: patch.specs });
+    noteTelemetry(req, { rows: patches.length });
+    void reply.status(201);
+    return { runId, sheet: await sheetOf(project, projectStore) };
+  });
+
+  app.post('/api/projects/:id/studio/sheet/runs/:runId/cancel', async (req) => {
+    const { project, projectStore } = await open(req, true);
+    const { runId } = req.params as { runId: string };
+    const patches = cancelRun(await projectStore.listMaterials(project.projectId), runId, actorOf(req));
+    for (const patch of patches) await projectStore.patchMaterial(project.projectId, patch.rowId, { specs: patch.specs });
+    return { cancelled: patches.length, sheet: await sheetOf(project, projectStore) };
   });
 }

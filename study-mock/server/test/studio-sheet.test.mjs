@@ -244,6 +244,8 @@ describe('发起生成', () => {
   test('按清单上的内容拼提示词，记下是谁在什么时候发起的；内容再改就提示要重新生成', async () => {
     const { add, call, item } = await fresh();
     const rowId = (await add([{ materialId: 'banner' }])).json().added[0].rowId;
+    // 用户批准把这一行交给助手生成。
+    assert.equal((await call('POST', '/runs', { rows: [{ rowId, expectedRevision: 1 }] })).statusCode, 201);
     const resp = await call('POST', `/items/${rowId}/prompt`, { model: 'gpt-image-2.6-sunburst' }, AGENT);
     assert.equal(resp.statusCode, 200, resp.body);
     const built = resp.json();
@@ -402,5 +404,74 @@ describe('谁是用户：看实例代理的签名，不看请求自己怎么说'
     assert.equal(ok.json().item.confirmed, true);
     const replay = await call('POST', `/items/${added.rowId}/reopen`, body, { ...USER, 'x-yx-browser-proof': proof });
     assert.equal(replay.json().error, 'user_only', '同一个签名用不了第二次');
+  });
+});
+
+describe('生成批次：花钱要用户批准', () => {
+  test('没有批准的行，助手发起不了生成；用户自己点生成不受限', async () => {
+    const { add, call } = await fresh();
+    const rowId = (await add([{ materialId: 'banner' }])).json().added[0].rowId;
+    const denied = await call('POST', `/items/${rowId}/prompt`, {}, AGENT);
+    assert.equal(denied.statusCode, 409);
+    assert.equal(denied.json().error, 'not_approved');
+    assert.match(denied.json().message, /不在用户批准的生成批次里.*交给助手生成.*不要直接调用生图工具/);
+    assert.equal((await call('POST', `/items/${rowId}/prompt`, {})).statusCode, 200);
+  });
+
+  test('只有用户能批准；要求行已确认、内容填全、没归档、版本对得上', async () => {
+    const { add, call } = await fresh();
+    const banner = (await add([{ materialId: 'banner' }])).json().added[0];
+    const flag = (await add([{ materialId: 'flag' }])).json().added[0];
+    const proposed = (await add([{ materialId: 'poster' }], AGENT)).json().added[0];
+    const run = (rows, headers) => call('POST', '/runs', { rows }, headers);
+    assert.equal((await run([{ rowId: banner.rowId, expectedRevision: 1 }], AGENT)).json().error, 'user_only');
+    assert.equal((await run([{ rowId: flag.rowId, expectedRevision: 1 }])).json().error, 'missing_fields');
+    assert.equal((await run([{ rowId: proposed.rowId, expectedRevision: 1 }])).json().error, 'unconfirmed_row');
+    assert.equal((await run([{ rowId: banner.rowId, expectedRevision: 9 }])).json().error, 'sheet_conflict');
+    assert.equal((await run([{ rowId: banner.rowId, expectedRevision: 1 }, { rowId: banner.rowId, expectedRevision: 1 }])).statusCode, 400);
+    assert.equal((await run([])).statusCode, 400);
+    const ok = await run([{ rowId: banner.rowId, expectedRevision: 1 }]);
+    assert.equal(ok.statusCode, 201, ok.body);
+    assert.match(ok.json().runId, /^run_[0-9a-f]{16}$/);
+    assert.deepEqual(ok.json().sheet.run, { id: ok.json().runId, total: 1, claimed: 0, archived: 0, remaining: 1, outdated: 0 });
+  });
+
+  test('批准了几行就只能做几行，每行只算一次：重复来要只拿回提示词，不再记一次', async () => {
+    const { add, call, sheet, item } = await fresh();
+    const [a, b, c] = (await add([{ materialId: 'banner' }, { materialId: 'poster' }, { materialId: 'backdrop' }])).json().added;
+    await call('POST', '/runs', { rows: [{ rowId: a.rowId, expectedRevision: 1 }, { rowId: b.rowId, expectedRevision: 1 }] });
+    const first = await call('POST', `/items/${a.rowId}/prompt`, {}, AGENT);
+    assert.equal(first.statusCode, 200, first.body);
+    assert.deepEqual([first.json().alreadyRequested, first.json().item.run.claimed], [false, true]);
+    const revision = first.json().item.revision;
+    const again = await call('POST', `/items/${a.rowId}/prompt`, {}, AGENT);
+    assert.equal(again.statusCode, 200);
+    assert.deepEqual([again.json().alreadyRequested, again.json().prompt === first.json().prompt, again.json().item.revision], [true, true, revision]);
+    assert.equal((await call('POST', `/items/${c.rowId}/prompt`, {}, AGENT)).json().error, 'not_approved', '没批准的那一行做不了');
+    assert.deepEqual((await sheet()).run, { id: (await item(a.rowId)).run.id, total: 2, claimed: 1, archived: 0, remaining: 1, outdated: 0 });
+  });
+
+  test('批准之后内容改了，这份批准就不算数；用户重新批准才行', async () => {
+    const { add, call, sheet } = await fresh();
+    const row = (await add([{ materialId: 'banner' }])).json().added[0];
+    await call('POST', '/runs', { rows: [{ rowId: row.rowId, expectedRevision: 1 }] });
+    const edited = (await call('PATCH', `/items/${row.rowId}`, { expectedRevision: 2, values: { subtitle: '走进自然' } })).json().item;
+    assert.deepEqual([edited.run.valid, (await sheet()).run.outdated], [false, 1]);
+    assert.equal((await call('POST', `/items/${row.rowId}/prompt`, {}, AGENT)).json().error, 'approval_outdated');
+    await call('POST', '/runs', { rows: [{ rowId: row.rowId, expectedRevision: edited.revision }] });
+    assert.equal((await call('POST', `/items/${row.rowId}/prompt`, {}, AGENT)).statusCode, 200);
+  });
+
+  test('用户停掉批次：还没发起的收回批准，已经发起的不动；助手停不了', async () => {
+    const { add, call, sheet } = await fresh();
+    const [a, b] = (await add([{ materialId: 'banner' }, { materialId: 'poster' }])).json().added;
+    const { runId } = (await call('POST', '/runs', { rows: [{ rowId: a.rowId, expectedRevision: 1 }, { rowId: b.rowId, expectedRevision: 1 }] })).json();
+    await call('POST', `/items/${a.rowId}/prompt`, {}, AGENT);
+    assert.equal((await call('POST', `/runs/${runId}/cancel`, {}, AGENT)).json().error, 'user_only');
+    const cancelled = (await call('POST', `/runs/${runId}/cancel`, {})).json();
+    assert.equal(cancelled.cancelled, 1);
+    assert.deepEqual(cancelled.sheet.run, { id: runId, total: 1, claimed: 1, archived: 0, remaining: 0, outdated: 0 });
+    assert.equal((await call('POST', `/items/${b.rowId}/prompt`, {}, AGENT)).json().error, 'not_approved');
+    assert.equal((await sheet()).items.find((i) => i.rowId === b.rowId).run, null);
   });
 });

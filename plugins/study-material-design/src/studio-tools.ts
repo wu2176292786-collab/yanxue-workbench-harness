@@ -90,7 +90,7 @@ const SOURCE_TEXT = { project: '项目资料', user: '用户填', agent: '助手
 const NEXT_TEXT: Record<string, string> = {
   confirm: '等用户在物料清单里确认；确认前不能生成，不要替用户确认',
   fill: '补齐必填项（问用户，或用 study_sheet_update 填用户说过的内容）',
-  generate: '可以用 study_sheet_prompt 发起生成',
+  generate: '内容齐了。要生成得先有用户批准的批次：告诉用户这次要生成哪几行、共几张，请用户在物料清单里勾选并点「交给助手生成」',
   archive: '出图后请用户挑选；用户选定的那张用 study_register_asset 归档（带 materialRowId）',
 }
 
@@ -101,7 +101,8 @@ export function describeSheetItem(item: StudioSheetItem): string {
     `- ${item.rowId} · ${item.name} ×${item.quantity} · ${item.size?.text ?? ''} · 第 ${item.revision} 版 · ${item.stateLabel}${item.addedBy === 'agent' ? (item.requestedAs ? `（用户点名：${item.requestedAs}）` : '（你提议的，用户没点名）') : ''}${item.changedAfterArchive ? '（归档后内容又改过，成品可能对不上）' : ''}`,
     values ? `  内容：${values}` : '  内容：还没填',
     item.missing?.length ? `  缺必填：${item.missing.map(m => `${m.key}（${m.label}）`).join('、')}` : '',
-    item.next ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
+    item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准发起过生成，不要再生成第二次' : item.run.valid ? '用户已批准，可以用 study_sheet_prompt 发起生成（只有一次）' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
+    item.next && !(item.run && item.next === 'generate') ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
   ].filter(Boolean).join('\n')
 }
 
@@ -111,6 +112,7 @@ export function describeSheet(sheet: StudioSheet): string {
   return [
     `物料清单共 ${c.total} 行：待确认 ${c.unconfirmed}、待补内容 ${c.incomplete}、可以生成 ${c.ready}、已发起生成 ${c.requested}、需要重新生成 ${c.changed}、已归档 ${c.done}${c.unsupported ? `、工作台不支持 ${c.unsupported}` : ''}。`,
     sheet.visual.specRevision !== null ? `项目视觉规范第 ${sheet.visual.specRevision} 版${sheet.visual.hasHero ? '，已有项目主视觉' : '，还没有项目主视觉'}。` : '项目还没有视觉规范。',
+    sheet.run ? `用户批准的生成批次：共 ${sheet.run.total} 张，已发起 ${sheet.run.claimed}，还可以发起 ${sheet.run.remaining}${sheet.run.outdated ? `，${sheet.run.outdated} 行批准已失效` : ''}，已归档 ${sheet.run.archived}。只能做批次里的行，每行一次。` : '还没有用户批准的生成批次：助手现在不能发起生成。',
     ...sheet.items.map(describeSheetItem),
   ].join('\n')
 }
@@ -192,7 +194,7 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_sheet_prompt',
-      description: '按物料清单上这一行的内容拼生图提示词，并在清单上记下「已发起生成」。只对用户确认过、必填齐全、没归档的行有效。不生图、不扣积分；拿到 imageGenArgs 后原样交给 generate_image。生成要花积分，开始前先告诉用户要生成几张。',
+      description: '按物料清单上这一行的内容拼生图提示词，并在清单上记下「已发起生成」。只对用户批准的生成批次里的行有效（study_sheet_get 会写明有没有批次、还能发起几张），每行只能发起一次；没有批次时请用户在图像工作台的物料清单里勾选并点「交给助手生成」。不生图、不扣积分；拿到 imageGenArgs 后原样交给 generate_image，每行只生成一张。批次里的行逐行做完，做完汇报，不要做批次以外的行。',
       parameters: {
         projectId: PROJECT_ID,
         rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）' },
@@ -200,7 +202,7 @@ export function studioTools(api: StudioToolApi) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value: any) => [{ type: 'text', text: `${describePrompt(value as StudioPromptResult)}\n归档时 study_register_asset 带 projectId 和 materialRowId ${value.rowId}。` }],
+        render: (_args, value: any) => [{ type: 'text', text: `${value.alreadyRequested ? '注意：这一行在本批次里已经发起过生成。如果上一次已经把参数交给了 generate_image，不要再生成第二次（会重复扣费）；只有确认上一次没有提交成功时才用下面的参数。\n' : ''}${describePrompt(value as StudioPromptResult)}\n归档时 study_register_asset 带 projectId 和 materialRowId ${value.rowId}。` }],
       },
       async execute(args, exec) {
         return await api.sheetPrompt(args.projectId, args.rowId, args.model ? { model: args.model } : {}, exec.signal) as any

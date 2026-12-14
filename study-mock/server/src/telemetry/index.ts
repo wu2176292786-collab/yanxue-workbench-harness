@@ -82,6 +82,8 @@ const ROUTES: { method: string; pattern: RegExp; area: TelemetryEvent['area']; o
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/confirm$/, area: 'sheet', op: 'sheet.confirm_all' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/items\/[^/]+\/reopen$/, area: 'sheet', op: 'sheet.reopen' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/items\/[^/]+\/prompt$/, area: 'sheet', op: 'sheet.request_generation' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/runs$/, area: 'sheet', op: 'sheet.approve_run' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/runs\/[^/]+\/cancel$/, area: 'sheet', op: 'sheet.cancel_run' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/materials\/[^/]+\/complete$/, area: 'sheet', op: 'sheet.archive' },
   { method: 'DELETE', pattern: /^\/api\/projects\/([^/]+)\/materials\/[^/]+$/, area: 'sheet', op: 'sheet.remove' },
   { method: 'POST', pattern: /^\/api\/studio\/prompt$/, area: 'studio', op: 'studio.prompt' },
@@ -101,6 +103,7 @@ const ROUTES: { method: string; pattern: RegExp; area: TelemetryEvent['area']; o
 /** 界面上报的事件：名字和字段都是白名单，别的一律拒绝。 */
 const UI_EVENTS: Record<string, readonly string[]> = {
   'ui.generate_click': ['materialId', 'fromSheet', 'smart'],
+  'ui.hand_over_run': ['rows'],
   // 从清单出现待确认的行，到用户点确认，隔了多久：间隔极短说明没看就点了。
   'ui.sheet_confirm_click': ['msSinceShown', 'all', 'rows'],
   'ui.sheet_open_row': ['state'],
