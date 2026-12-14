@@ -1,8 +1,4 @@
 {
-  "services/spawner:test+db": {
-    "maxFail": 4,
-    "why": "连数据库后有 4 个用例失败，2026-12-14 第一次把这组测试纳入检查时就是这样：radar-adopt-credits 的 3 个（扣积分的数额和测试预期不一致，要产品确认哪边对）、security-review 的 1 个（实例环境变量白名单里没有后来加的 YX_WEB_PROXY_BASE）"
-  },
   "repo:lint": {
     "maxFail": 18,
     "why": "2026-12-14 第一次开 lint 时已有的 18 处（都在测试和一次性脚本里：没用到的 import 和变量）。新代码不许再加；顺手清掉旧的就把这个数调低"
