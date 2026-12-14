@@ -351,9 +351,15 @@ export function apply(ctx: Context, config: Config = {}): void {
         !Number.isInteger(book.version) || !book.chapters) throw new Error('未能核对手册版本，请重新读取。')
     const summary = requested === 'student' ? a5Progress(book.studentA5Summary) : undefined
     const result = { audience: book.audience, revision: book.revision, version: book.version,
-      ready: book.ready, facts: book.facts, keys: book.keys, chapters: book.chapters,
+      ...(book.ready !== undefined ? { ready: book.ready } : {}),
+      ...(book.facts !== undefined ? { facts: book.facts } : {}), keys: book.keys, chapters: book.chapters,
       ...(summary ? { edition: '分章版（章节和版本仅指分章版）', studentA5Summary: summary } : {}) }
-    return { ...result, projectId: book.projectId, changed: book.changed, replayed: book.replayed, text: JSON.stringify(result) }
+    // GET omits write metadata; the host rejects undefined values in tool output.
+    return { ...result,
+      ...(book.projectId !== undefined ? { projectId: book.projectId } : {}),
+      ...(book.changed !== undefined ? { changed: book.changed } : {}),
+      ...(book.replayed !== undefined ? { replayed: book.replayed } : {}),
+      text: JSON.stringify(result) }
   }
   tool({
     name: 'study_planning_get_handbook',

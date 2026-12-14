@@ -13,7 +13,10 @@ function fixture() {
     const path = new URL(String(url)).pathname
     requests.push({ path, method: init?.method, actor: new Headers(init?.headers).get('x-yx-actor'), body: JSON.parse(String(init?.body ?? 'null')) })
     if (path.endsWith('/artifacts')) return Response.json({ message: '手册正文已变更' }, { status: 409 })
-    return Response.json({ audience: path.split('/').at(-1), revision: 8, version: 3, ready: false, keys: ['schedule'], chapters: {} })
+    const current = requests.at(-1)
+    const replay = current.method === 'PATCH' && requests.slice(0, -1).some(r => r.path === path && r.body?.idempotencyKey === current.body.idempotencyKey)
+    return Response.json({ projectId: 'p_abc', audience: path.split('/').at(-1), revision: 8, version: 3, ready: false, facts: {}, keys: ['schedule'], chapters: {},
+      ...(current.method === 'PATCH' ? { changed: !replay, ...(replay ? { replayed: true } : {}) } : {}) })
   } })
   return { requests, run: (name: string, args: any) => tools.get('study_planning_' + name).execute({ projectId: 'p_abc', ...args }, {}) }
 }
@@ -23,10 +26,21 @@ test('分别读取两版；助手只能提交指定章节，不透传本人核�
   for (const audience of ['student','teacher']) {
     const x = await run('get_handbook', { audience })
     assert.equal(JSON.parse(x.text).version, 3)
+    assert.deepEqual(x, JSON.parse(JSON.stringify(x)))
+    assert.equal(x.projectId, 'p_abc')
+    assert.equal(Object.hasOwn(x, 'changed'), false)
+    assert.equal(Object.hasOwn(x, 'replayed'), false)
     assert.equal(requests.at(-1).path, '/api/projects/p_abc/planning/handbooks/' + audience)
     assert.equal(requests.at(-1).method, 'GET')
     const args = { audience, chapter: 'schedule', content: '参观', expectedRevision: 8, keep: ['schedule'], actor: 'user' }
-    await run('write_handbook', args); await run('write_handbook', args)
+    const saved = await run('write_handbook', args)
+    const replay = await run('write_handbook', args)
+    assert.deepEqual(saved, JSON.parse(JSON.stringify(saved)))
+    assert.equal(saved.changed, true)
+    assert.equal(Object.hasOwn(saved, 'replayed'), false)
+    assert.deepEqual(replay, JSON.parse(JSON.stringify(replay)))
+    assert.equal(replay.changed, false)
+    assert.equal(replay.replayed, true)
     const r = requests.at(-1)
     assert.equal(r.method, 'PATCH'); assert.equal(r.actor, 'agent')
     assert.deepEqual(r.body, { expectedRevision: 8, chapters: { schedule: '参观' }, idempotencyKey: requests.at(-2).body.idempotencyKey })
