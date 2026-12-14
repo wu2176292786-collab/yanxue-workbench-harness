@@ -23,7 +23,11 @@ export function eligible(row: SheetItem) {
     && !!row.size && !row.assetId && row.state !== 'done' && typeof row.revision === 'number'
 }
 
-export function entryFor(material: MaterialSpec, state: StudioState, facts: ProjectScope['facts'], row?: SheetItem): BatchEntry {
+/**
+ * @param opened 这一行正开在右边的表单里：用户刚在表单里填的内容还没存回清单，勾选时以表单为准，
+ *   不然批量窗口会说「请填写队名」，而用户明明刚填过。
+ */
+export function entryFor(material: MaterialSpec, state: StudioState, facts: ProjectScope['facts'], row?: SheetItem, opened = false): BatchEntry {
   const id = material.id
   const picked = row ? (row.size?.custom ? 'custom' : row.size?.index ?? 0) : state.sizeIndex[id] ?? defaultSizeIndex(material)
   const custom = state.custom[id]
@@ -31,6 +35,13 @@ export function entryFor(material: MaterialSpec, state: StudioState, facts: Proj
     ? { w: Number(custom?.w || 0), h: Number(custom?.h || 0), unit: custom?.unit ?? material.sizes[0]!.unit }
     : material.sizes[picked] ?? material.sizes[0]!)
   const values = { ...(row ? row.values : state.values[id]) }
+  if (row && opened) {
+    for (const field of MATERIAL_PROMPTS[id]!.fields) {
+      const typed = state.values[id]?.[field.key]
+      if (typed === undefined) continue
+      if (typed.trim()) values[field.key] = typed; else delete values[field.key]
+    }
+  }
   if (!row && facts) {
     for (const field of MATERIAL_PROMPTS[id]!.fields) {
       if (!field.from || Object.hasOwn(values, field.key)) continue
@@ -40,8 +51,8 @@ export function entryFor(material: MaterialSpec, state: StudioState, facts: Proj
   }
   return {
     key: row ? 'row:' + row.rowId : 'new:' + id, row, material, materialId: id,
-    picked, size, values, style: row ? row.style ?? '' : state.style,
-    extra: row ? row.extra ?? '' : state.extras[id] ?? '', format: 'PNG',
+    picked, size, values, style: row && !opened ? row.style ?? '' : state.style,
+    extra: row && !opened ? row.extra ?? '' : state.extras[id] ?? '', format: 'PNG',
   }
 }
 

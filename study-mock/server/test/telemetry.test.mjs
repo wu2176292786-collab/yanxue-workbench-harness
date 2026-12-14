@@ -96,11 +96,15 @@ test('策划工作台：写入和被拒绝都记；Agent 确认阶段被拦下�
   await app.inject({ method: 'PATCH', url: base, headers: AGENT, payload: { expectedRevision: doc.revision, requirements: { teachers: 4 } } });
   await app.inject({ method: 'PATCH', url: base, headers: AGENT, payload: { expectedRevision: doc.revision, requirements: { teachers: 5 } } });
   await app.inject({ method: 'POST', url: `${base}/stages/requirements/confirm`, headers: AGENT, payload: { expectedRevision: doc.revision + 1 } });
+  await app.inject({ method: 'POST', url: `${base}/ahead`, headers: AGENT, payload: { expectedRevision: doc.revision + 1, through: 'curriculum' } });
+  await app.inject({ method: 'POST', url: `${base}/ahead`, headers: USER, payload: { expectedRevision: doc.revision + 1, through: 'curriculum' } });
   assert.deepEqual(brief(telemetry.events), [
     ['agent', 'planning.read', 'ok', null],
     ['agent', 'planning.edit', 'ok', null],
     ['agent', 'planning.edit', 'rejected', 'revision_conflict'],
     ['agent', 'planning.confirm_stage', 'rejected', 'user_only'],
+    ['agent', 'planning.allow_ahead', 'rejected', 'user_only'],
+    ['user', 'planning.allow_ahead', 'ok', null],
   ]);
 });
 

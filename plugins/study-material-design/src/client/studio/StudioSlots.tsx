@@ -152,7 +152,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const checkbox = (material: MaterialSpec, row?: SheetItem) => {
     if (material.id === 'keyvisual') return null
     const matching = row ? [row] : available.filter(i => i.materialId === material.id)
-    const candidates = matching.length ? matching.map(i => entryFor(material, s, scope?.facts ?? null, i))
+    const candidates = matching.length ? matching.map(i => entryFor(material, s, scope?.facts ?? null, i, i.rowId === sheetSnap.activeRowId && s.materialId === material.id))
       : [entryFor(material, s, scope?.facts ?? null)]
     const keys = new Set(candidates.map(c => c.key))
     const picked = selection.filter(s => keys.has(s.key)).length

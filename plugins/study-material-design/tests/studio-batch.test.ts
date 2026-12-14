@@ -142,3 +142,17 @@ test('归档：先存进素材中心再把清单行标成已归档；不在清�
   await assert.rejects(archiveResult('p', inSheet, png, undefined, { ...deps, upload: async () => { throw Error('素材中心暂时不可用') } }), /素材中心暂时不可用/)
   assert.deepEqual(steps, [], '没存进素材中心，就不把这一行标成已归档')
 })
+
+test('勾选正开在表单里的那一行：以表单里刚填的内容为准；没打开的行用清单上的内容', () => {
+  const flag = MATERIAL_BY_ID.get('flag')!
+  const row = { rowId: 'r', name: '队旗', projectMaterialId: 'flag', supported: true, quantity: 1, assetId: null,
+    revision: 1, materialId: flag.id, values: { camp: '湿地营', slogan: '旧口号' }, style: '', extra: '', size: { ...flag.sizes[0]!, index: 0, text: '', ratio: '3:2' } }
+  const state = { ...DEFAULT_STATE, values: { flag: { title: '白鹭队', teamColor: '橙色', slogan: ' ' } }, style: '国潮', extras: { flag: '多留白' } }
+  const opened = entryFor(flag, state, facts, row, true)
+  assert.deepEqual(opened.values, { camp: '湿地营', title: '白鹭队', teamColor: '橙色' })
+  assert.deepEqual([opened.style, opened.extra], ['国潮', '多留白'])
+  assert.deepEqual(problems(opened), [])
+  const closed = entryFor(flag, state, facts, row)
+  assert.deepEqual(closed.values, { camp: '湿地营', slogan: '旧口号' })
+  assert.match(problems(closed).join(), /队名/)
+})

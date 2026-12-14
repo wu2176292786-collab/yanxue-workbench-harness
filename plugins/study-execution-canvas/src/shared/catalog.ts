@@ -19,6 +19,11 @@ const SLATE: [string, string] = ['#7fb3c9', '#4f8aa6']
 export const TOOL_META: Record<string, ToolMeta> = {
   skill: { label: '研学技能加载', verb: '加载研学物料设计流程', icon: 'book', hue: VIOLET, stage: 'parse' },
   study_list_materials: { label: '物料目录', verb: '读取可制作的物料类型与尺寸', icon: 'list', hue: BLUE, stage: 'parse' },
+  study_sheet_get: { label: '物料清单读取', verb: '读取本项目的物料清单和每行状态', icon: 'list', hue: BLUE, stage: 'parse' },
+  study_sheet_add: { label: '提议物料', verb: '把要做的物料加进清单，等你确认', icon: 'clipboard', hue: ORANGE, stage: 'plan' },
+  study_sheet_update: { label: '补物料内容', verb: '按你说的补清单上的内容', icon: 'pen', hue: ORANGE, stage: 'plan' },
+  study_sheet_prompt: { label: '物料提示词', verb: '按清单上的一行拼出生图提示词', icon: 'wand', hue: TEAL, stage: 'plan' },
+  study_studio_prompt: { label: '物料提示词', verb: '按物料规格拼出生图提示词', icon: 'wand', hue: TEAL, stage: 'plan' },
   study_list_projects: { label: '项目查询', verb: '查找已有研学项目', icon: 'folder', hue: BLUE, stage: 'parse' },
   study_get_project: { label: '项目读取', verb: '读取项目事实与物料清单', icon: 'folder', hue: BLUE, stage: 'parse' },
   study_create_project: { label: '项目记录', verb: '记录项目事实与物料清单', icon: 'clipboard', hue: ORANGE, stage: 'parse' },
@@ -70,6 +75,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
 /** Miniature object per tool for the tool-invocation cards. */
 export const TOOL_FIGURE: Record<string, string> = {
   skill: '📖', study_list_materials: '🗂️', study_list_projects: '🗄️', study_get_project: '📂',
+  study_sheet_get: '🗂️', study_sheet_add: '📋', study_sheet_update: '✏️', study_sheet_prompt: '🪄', study_studio_prompt: '🪄',
   study_create_project: '📁', study_planning_get: '📋', study_planning_update: '✏️', study_planning_record_artifact: '🗃️', study_confirm_plan: '📋', study_list_templates: '🔍', study_fill_template: '🧪',
   study_list_assets: '🏞️', find_inspiration: '💡', generate_image: '🖨️', generate_images: '🖨️',
   edit_image: '🖌️', decompose_image_layers: '🧩', study_generate_designs: '🖨️', study_task_status: '📈',

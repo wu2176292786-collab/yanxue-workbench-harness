@@ -89,6 +89,8 @@ const ROUTES: { method: string; pattern: RegExp; area: TelemetryEvent['area']; o
   { method: 'PATCH', pattern: /^\/api\/projects\/([^/]+)\/planning$/, area: 'planning', op: 'planning.edit' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/stages\/[^/]+\/confirm$/, area: 'planning', op: 'planning.confirm_stage' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/stages\/[^/]+\/reopen$/, area: 'planning', op: 'planning.reopen_stage' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/ahead$/, area: 'planning', op: 'planning.allow_ahead' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/restore$/, area: 'planning', op: 'planning.restore' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/suggestions$/, area: 'planning', op: 'planning.suggest' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/suggestions\/[^/]+\/decision$/, area: 'planning', op: 'planning.decide_suggestion' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/artifacts$/, area: 'planning', op: 'planning.register_artifact' },
