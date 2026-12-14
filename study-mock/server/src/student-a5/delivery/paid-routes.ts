@@ -2,7 +2,7 @@ import { actorOf } from '../../browser-proof.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../../errors.ts';
 import type { ProjectRecord } from '../../projects/store.ts';
-import type { PlanningDoc } from '../model.ts';
+import type { PlanningDoc } from '../../planning/model.ts';
 import { verifyStudentA5BrowserProof } from './browser-proof.ts';
 import { planStudentA5Illustrations, type IllustrationPlan } from './illustration-plan.ts';
 

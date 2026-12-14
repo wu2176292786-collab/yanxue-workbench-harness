@@ -2,7 +2,7 @@ import {constants} from 'node:fs';
 import {lstat,mkdir,mkdtemp,open,rename,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {HttpError} from '../../errors.ts';
-import {hash} from '../handbook-store.ts';
+import {hash} from '../../planning/handbook-store.ts';
 import {a5Limits,type A5RenderOutput} from './render-runtime.ts';
 
 export type A5Format='pdf'|'docx';

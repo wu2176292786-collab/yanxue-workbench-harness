@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
-import type { PlanningDoc } from '../model.ts';
-import type { StudentBookDraft } from './content.mjs';
-import { checkStudentA5Draft, type StudentA5Review } from './source.ts';
+import type { PlanningDoc } from '../../planning/model.ts';
+import type { StudentBookDraft } from '../../planning/student-a5/content.mjs';
+import { checkStudentA5Draft, type StudentA5Review } from '../../planning/student-a5/source.ts';
 
 const STYLE = '民用研学手册内页，无字科普绘本扁平插画，清楚的轮廓，适合 A5 印刷，低饱和自然配色，背景干净。禁止文字、数字、符号标注、标志、水印和二维码。不画题目、标准答案或实验结果，不重画纸张页面。';
 export interface IllustrationPlan {
