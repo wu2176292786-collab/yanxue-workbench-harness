@@ -77,11 +77,13 @@ node scripts/check.mjs --changed origin/task/cloud-wave2   # 只跑有改动的�
 ```
 
 GitHub 上每个 PR 会自动跑同一个脚本（`.github/workflows/check.yml`），另外用 gitleaks 扫这次改动里的密钥。
-检查不生图、不调用模型、不连数据库。下面三组测试需要专门的环境，没有纳入，改到相关代码时要手动跑：
-`services/spawner` 里连数据库的用例（设 `YX_TEST_DATABASE_URL`）、`deploy/images/student-a5-renderer/layout/tests`、`plugins/study-manual/tests`。
+检查不生图、不调用模型。CI 里另有三个任务：`spawner-db`（带 PostgreSQL 跑 Spawner 连数据库的用例；本地用 `YX_TEST_DATABASE_URL=... node scripts/check.mjs --only services/spawner`）、`manual-layout`（手册排版的 Python 测试）、`secrets`（gitleaks）。
+只有 `deploy/images/student-a5-renderer/layout/tests` 没有纳入：其中 3 个用例要 LibreOffice，只能在排版镜像里跑，改到相关代码时要手动跑。
+
+lint 用 Biome（`biome.json`，工具装在 `scripts/lint/`），只开了一小组「肯定是错」的规则，不管代码风格。
 
 某一步确实有暂时修不了的失败时，记进 `scripts/check-baseline.json`（`{ "<包>:<步骤>": { "maxFail": 数量, "why": "原因" } }`）。
-基线不是豁免：结果表每次都会列出来，失败数超过基线就算新增失败。目前没有基线，全部是通过的。
+基线不是豁免：结果表每次都会列出来，失败数超过基线就算新增失败。目前基线里有两项：Spawner 连数据库后的 4 个失败用例、lint 的 18 处旧问题。
 
 PR 说明必须包含：
 

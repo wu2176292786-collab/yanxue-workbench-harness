@@ -32,6 +32,8 @@ const packages = ['plugins', 'services'].flatMap(group => readdirSync(join(root,
 /** 跨包检查：不属于任何一个包的那些。 */
 const EXTRA = [
   { id: 'repo:studio-core-mirror', title: '图像工作台物料层两份文件一致', cmd: ['node', 'scripts/sync-studio-core.mjs', '--check'] },
+  // 一小组只查「肯定是错」的规则（没用到的 import 和变量、switch 漏 break、先用后声明……），不管代码风格。
+  { id: 'repo:lint', title: 'lint（biome.json）', needs: ['scripts/lint'], cmd: ['scripts/lint/node_modules/.bin/biome', 'lint', '--max-diagnostics=200'] },
   { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['study-mock/server', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
   { id: 'repo:gateway-hook', title: '网关钩子（白名单与错误映射）', cmd: ['python3', '-m', 'unittest', 'discover', '-s', 'deploy/gateway/hooks', '-p', 'test_*.py'] },
   // 其中一项要读 Harness 运行时自带的界面脚本，所以依赖 runtime/ 装好。
@@ -60,10 +62,12 @@ if (since) {
 }
 
 // 没有纳入的测试（各自需要专门的环境，见 CONTRIBUTING 第 6 节）：
-//   services/spawner 里连数据库的用例（要 YX_TEST_DATABASE_URL，不设时自动跳过）；
+//   services/spawner 里连数据库的用例：设了 YX_TEST_DATABASE_URL 才跑（CI 里有一个带 PostgreSQL 的任务专门跑它）；
 //   deploy/images/student-a5-renderer/layout/tests（要排版镜像里的 Python 依赖和字体）；
 //   plugins/study-manual/tests（要 Office 排版用的 Python 环境）。
 const failCount = output => {
+  const lint = /^Found (\d+) errors?\.$/m.exec(output)
+  if (lint) return Number(lint[1])
   const counts = [...output.matchAll(/^ℹ fail (\d+)$/gm)].map(m => Number(m[1]))
   return counts.length ? counts.reduce((a, b) => a + b, 0) : null
 }
@@ -84,7 +88,7 @@ function run(id, cmd, cwd) {
   } else if (allowed > 0) {
     note = `已经全过，请把 ${id} 从基线里删掉`
   }
-  return { id, state, note, seconds: Math.round((Date.now() - started) / 100) / 10, tail: failed ? output.split('\n').filter(line => /✖|not ok|error TS|Error:|ERR_/.test(line)).slice(0, 12) : [] }
+  return { id, state, note, seconds: Math.round((Date.now() - started) / 100) / 10, tail: state === 'fail' ? output.split('\n').filter(line => /✖|not ok|error TS|Error:|ERR_| lint\//.test(line)).slice(0, 12) : [] }
 }
 
 const results = []
@@ -97,7 +101,12 @@ for (const pkg of selected) {
     results.push(installed)
     if (installed.state === 'fail') continue
   }
-  for (const step of STEPS) if (pkg.scripts[step]) results.push(run(`${pkg.dir}:${step}`, ['npm', 'run', '--silent', step], cwd))
+  for (const step of STEPS) {
+    if (!pkg.scripts[step]) continue
+    // Spawner 连数据库的用例只在设了 YX_TEST_DATABASE_URL 时才跑；两种跑法的结果分开记，基线也分开。
+    const withDb = step === 'test' && pkg.dir === 'services/spawner' && process.env.YX_TEST_DATABASE_URL
+    results.push(run(`${pkg.dir}:${step}${withDb ? '+db' : ''}`, ['npm', 'run', '--silent', step], cwd))
+  }
 }
 for (const extra of EXTRA) {
   for (const dir of extra.needs ?? []) {

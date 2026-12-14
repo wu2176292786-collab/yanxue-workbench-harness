@@ -32,6 +32,7 @@ jobs:
             services/*/package-lock.json
             study-mock/server/package-lock.json
             runtime/package-lock.json
+            scripts/lint/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -44,6 +45,47 @@ jobs:
           name: check-result
           path: check-result.json
           if-no-files-found: ignore
+
+  spawner-db:
+    # Spawner 里连数据库的用例。已知失败记在 scripts/check-baseline.json，超过基线才算新增失败。
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_PASSWORD: yxcheck
+          POSTGRES_DB: yxcheck
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      YX_TEST_DATABASE_URL: postgres://postgres:yxcheck@127.0.0.1:5432/yxcheck
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: services/spawner/package-lock.json
+      - name: Spawner（连数据库）
+        run: node scripts/check.mjs --install --only services/spawner
+
+  manual-layout:
+    # 手册排版的 Python 测试：要 python-docx 等依赖，所以单独一个任务。
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: plugins/study-manual/vendor/python/requirements.txt
+      - run: pip install -r plugins/study-manual/vendor/python/requirements.txt
+      - name: 手册排版
+        working-directory: plugins/study-manual
+        run: python tests/layout_test.py
 
   secrets:
     runs-on: ubuntu-latest
