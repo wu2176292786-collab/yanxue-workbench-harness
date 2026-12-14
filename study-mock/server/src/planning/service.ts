@@ -70,7 +70,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       if (input.status !== undefined) {
         if (input.status !== 'confirmed' && input.status !== 'pending') return bad('确认状态只能是 confirmed 或 pending');
         // 确认是用户的动作；Agent 写入的值一律待确认。
-        status = actor === 'agent' ? 'pending' : input.status;
+        status = actor === 'agent' ? (valueChanged ? 'pending' : status) : input.status;
       } else if (valueChanged) {
         status = actor === 'user' ? 'confirmed' : 'pending';
       }
@@ -127,6 +127,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   if (resourceOp) {
     let dirty = false;
     for (const id of resourceOp.remove) {
+      if (actor === 'agent' && doc.resources.some(r => r.resourceId === id && r.availability === 'confirmed')) {
+        throw new HttpError(403, 'user_only', '已核实档期的资源需由用户撤销。');
+      }
       if (linkedIds.has(id)) requireUserForLockedCost();
       const before = doc.resources.length;
       doc.resources = doc.resources.filter((r) => r.resourceId !== id);
@@ -142,6 +145,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const existing = index >= 0 ? doc.resources[index] : undefined;
       const next = normalizeResource(raw, actor, existing);
       if (linkedIds.has(next.resourceId) && !same(existing, next)) requireUserForLockedCost();
+      if (actor === 'agent' && existing?.availability === 'confirmed' && !same(existing, next)) {
+        throw new HttpError(403, 'user_only', '已核实档期的资源需由用户修改。');
+      }
       if (actor === 'agent' && next.availability === 'confirmed' && existing?.availability !== 'confirmed') {
         throw new HttpError(403, 'user_only', `资源「${next.name}」的档期只能由用户在策划工作台里标记为已确认。可以先写成 pending（待确认）。`);
       }

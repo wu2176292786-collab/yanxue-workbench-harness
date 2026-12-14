@@ -1,3 +1,4 @@
+import { verifiedDeckWrite } from './browser.ts'
 /**
  * 研学演示文稿插件：生成 + 手术精修。
  *
@@ -88,6 +89,11 @@ export function apply(ctx: Context, config: Config = {}): void {
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const url = new URL(req.url ?? '/', 'http://localhost')
         try {
+          if (req.method === 'POST') {
+            const verified = await verifiedDeckWrite(req).catch(() => null)
+            if (!verified) return json(res, 403, { message: '请在当前工作台展播页面操作。' })
+            req = verified
+          }
           if (url.pathname===SHOWCASE_API || url.pathname.startsWith(SHOWCASE_API+'/')) {
             if(live) return live.handler(req,res,url)
             if(offline) return offline.handler(req,res,url)

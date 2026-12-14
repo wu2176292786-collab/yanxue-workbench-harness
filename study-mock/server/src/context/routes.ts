@@ -1,3 +1,4 @@
+import { actorOf } from '../browser-proof.ts';
 /**
  * 企业业务上下文中心路由：/api/context/*（契约 docs/context-hub/CONTRACT.md §2）。
  *
@@ -77,7 +78,6 @@ export function registerContextRoutes(app: FastifyInstance, ctx: ContextRouteCtx
     if (!ctx.contextStore) throw new HttpError(503, 'context_store_unavailable', '企业资料库的存储没有配置');
     return ctx.contextStore;
   };
-  const actorOf = (req: FastifyRequest): Actor => (req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user');
   const bodyOf = (req: FastifyRequest): Record<string, unknown> => (isObj(req.body) ? req.body : {});
   const queryOf = (req: FastifyRequest): Record<string, string | undefined> => (req.query ?? {}) as Record<string, string | undefined>;
   const paramOf = (req: FastifyRequest, key: string): string => {

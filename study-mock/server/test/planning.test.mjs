@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 /**
  * 研学策划工作台后端（Study Planning Studio）。
  *
@@ -32,7 +34,7 @@ const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url
 function signToken(tenantId) {
   const now = Math.floor(Date.now() / 1000);
   const head = b64url({ alg: 'HS256', typ: 'JWT' });
-  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
+  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, inst: 'inst_test', iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
   return `${head}.${payload}.${createHmac('sha256', SECRET).update(`${head}.${payload}`).digest('base64url')}`;
 }
 const A = { authorization: `Bearer ${signToken('t_aaaaaaaaaaaaaaaa')}` };
@@ -490,4 +492,53 @@ describe('存储', () => {
     const { JsonlPlanningStore: Store } = await import('../src/planning/store.ts');
     assert.equal(await new Store(planningFile).get(id), null);
   });
+});
+
+test('没有浏览器证明时，租户令牌不能确认阶段', async t => {
+  delete process.env.YX_LOCAL_TRUST_BROWSER;
+  t.after(() => { process.env.YX_LOCAL_TRUST_BROWSER = '1'; });
+  const { app, call } = await fresh();
+  t.after(() => app.close());
+  const saved = await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 4 } }, AGENT);
+  assert.equal(saved.statusCode, 200);
+  const denied = await call('POST', '/stages/requirements/confirm', { expectedRevision: 1 });
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().error, 'user_only');
+});
+
+test('代理签名覆盖路径、方法、正文、实例和时效，成功后不可重放', async t => {
+  const { signBrowser, proofPath } = await import('../../../services/spawner/src/proxy/browser-proof.ts');
+  const key = (await import('node:crypto')).randomBytes(32).toString('hex');
+  process.env.YX_BROWSER_PROOF_KEY = key;
+  delete process.env.YX_LOCAL_TRUST_BROWSER;
+  const { app, call, base } = await fresh();
+  t.after(() => {
+    process.env.YX_LOCAL_TRUST_BROWSER = '1';
+    delete process.env.YX_BROWSER_PROOF_KEY;
+    return app.close();
+  });
+  const path = '/stages/requirements/confirm';
+  const payload = { expectedRevision: 1 };
+  const send = (args = {}) => {
+    const proof = signBrowser(key, args.tenant ?? 't_aaaaaaaaaaaaaaaa', args.inst ?? 'inst_test',
+      args.method ?? 'POST', proofPath('/study' + base + (args.path ?? path)),
+      'application/json', Buffer.from(JSON.stringify(args.body ?? payload)), args.now);
+    return call('POST', path, payload, { ...A, 'x-yx-browser-proof': args.proof ?? proof });
+  };
+  await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 4 } }, AGENT);
+  for (const args of [{ tenant: 'another' }, { inst: 'another' }, { method: 'PATCH' }, { path: path + '?x' },
+      { body: {} }, { now: Date.now() - 80000 }, { proof: 'fake' }]) assert.equal((await send(args)).statusCode, 403);
+  const proof = signBrowser(key, 't_aaaaaaaaaaaaaaaa', 'inst_test', 'POST', base + path,
+    'application/json', Buffer.from(JSON.stringify(payload)));
+  assert.equal((await send({ proof })).statusCode, 200);
+  assert.equal((await call('POST', '/stages/requirements/reopen', { expectedRevision: 2 }, A)).statusCode, 403);
+  assert.equal((await call('PATCH', '', { expectedRevision: 2, overrideConfirmed: true, requirements: { teachers: 9 } })).statusCode, 403);
+  const { actorOf } = await import('../src/browser-proof.ts');
+  const request = () => ({ method: 'GET', url: '/api/context/suppliers', tenant: { sub: 't_aaaaaaaaaaaaaaaa', inst: 'inst_test' },
+    headers: { 'x-yx-browser-proof': getProof } });
+  const getProof = signBrowser(key, 't_aaaaaaaaaaaaaaaa', 'inst_test', 'GET', '/api/context/suppliers', '', Buffer.alloc(0));
+  const read = request();
+  assert.equal(actorOf(read), 'user');
+  assert.equal(actorOf(read), 'user');
+  assert.equal(actorOf(request()), 'agent');
 });

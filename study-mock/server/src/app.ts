@@ -55,6 +55,7 @@ import type { TemplateStore } from './templates/store.ts';
 import { assetFileUrl, registerAssetRoutes } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
+import { rememberBody, registerDeckProof } from './browser-proof.ts';
 import { registerPlanningRoutes } from './planning/routes.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
@@ -191,7 +192,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // The legacy contract treats a JSON POST without a body as {} (e.g. cancel
   // carries no payload). Parse empty bodies accordingly.
-  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+    rememberBody(req, body);
     const text = typeof body === 'string' ? body : body.toString('utf8');
     if (!text.trim()) {
       done(null, {});
@@ -209,7 +211,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // Multipart bodies (logo/reference upload, plan-parse document) arrive as a
   // raw buffer; the routes parse them with the minimal parser in multipart.ts.
-  app.addContentTypeParser('multipart/form-data', { parseAs: 'buffer' }, (_req, body, done) => {
+  app.addContentTypeParser('multipart/form-data', { parseAs: 'buffer' }, (req, body, done) => {
+    rememberBody(req, body);
     done(null, body);
   });
 
@@ -1077,6 +1080,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return out;
     },
   });
+  registerDeckProof(app);
   registerPlanningRoutes(app, {
     planningStore: deps.planningStore,
     hub: contextHub,
