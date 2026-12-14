@@ -26,6 +26,19 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-group-head{display:flex;align-items:center;gap:4px;padding:5px 4px;border:0;background:none;color:inherit;font:inherit;font-size:12px;font-weight:600;opacity:.7;cursor:pointer;text-align:left}
 .yx-ms-item{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 18px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer;text-align:left}
 .yx-ms-item:hover{background:rgba(120,140,170,.12)}
+.yx-ms-sheet{display:flex;flex-direction:column;gap:2px;margin:0 0 8px;padding:6px 4px 8px;border-bottom:1px solid var(--ig-line,#E3E6EC)}
+.yx-ms-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px 4px;font-size:12px}
+.yx-ms-sheet-head small{font-weight:400;opacity:.6}
+.yx-ms-sheet-row{display:flex;align-items:center;gap:2px;border-radius:8px}
+.yx-ms-sheet-row:hover{background:rgba(120,140,170,.12)}
+.yx-ms-sheet-row.is-active{background:#EAF1FB}
+.yx-ms-sheet-open{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:6px 4px 6px 8px;border:0;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer;text-align:left}
+.yx-ms-sheet-open:disabled{cursor:default;opacity:.6}
+.yx-ms-chip{flex:none;padding:1px 6px;border-radius:999px;font-style:normal;font-size:11px;line-height:1.6;background:rgba(120,140,170,.16);white-space:nowrap}
+.yx-ms-chip[data-tone="warn"]{background:#FFF3D6;color:#8A5A00}
+.yx-ms-chip[data-tone="go"]{background:#EAF1FB;color:#35588F}
+.yx-ms-chip[data-tone="ok"]{background:#E3F4E8;color:#1F6B3A}
+.yx-ms-sheet-status{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0;font-size:12px;opacity:.85}
 .yx-ms-item.is-active{background:#EAF1FB;color:#35588F;font-weight:600}
 .yx-ms-item-icon{width:20px;text-align:center;font-size:15px;line-height:1}
 .yx-ms-mini{width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;border:0;border-radius:8px;background:none;font-size:15px;cursor:pointer;color:inherit}

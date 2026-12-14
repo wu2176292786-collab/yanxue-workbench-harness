@@ -29,7 +29,7 @@ export interface StudioFacts {
   audience: string | null;
 }
 
-const FACT_OF: Record<NonNullable<FieldSpec['from']>, (facts: StudioFacts) => string | null> = {
+export const FACT_OF: Record<NonNullable<FieldSpec['from']>, (facts: StudioFacts) => string | null> = {
   theme: (f) => f.theme ?? f.name,
   school: (f) => f.school,
   date: (f) => f.activityDate,
@@ -50,7 +50,7 @@ export function projectMaterialId(studioId: string): string | null {
 
 const bad = (code: string, message: string): never => { throw new HttpError(400, code, message); };
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
+export const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
 
 function fieldView(field: FieldSpec) {
   return {
@@ -98,7 +98,7 @@ export function studioCatalog() {
   };
 }
 
-function sizeOf(material: MaterialSpec, body: Record<string, unknown>): MaterialSize {
+export function sizeOf(material: MaterialSpec, body: Record<string, unknown>): MaterialSize {
   if (body.customSize !== undefined) {
     const c = body.customSize;
     if (!isObj(c)) return bad('invalid_studio', 'customSize 需要是 { w, h, unit }');
@@ -115,7 +115,7 @@ function sizeOf(material: MaterialSpec, body: Record<string, unknown>): Material
   return material.sizes[index]!;
 }
 
-function valuesOf(material: MaterialSpec, fields: FieldSpec[], raw: unknown): Record<string, string> {
+export function valuesOf(material: MaterialSpec, fields: FieldSpec[], raw: unknown): Record<string, string> {
   if (raw === undefined || raw === null) return {};
   if (!isObj(raw)) return bad('invalid_studio', 'values 需要是「字段 key → 文字」的对象');
   const byKey = new Map(fields.map((field) => [field.key, field]));
@@ -139,7 +139,7 @@ function valuesOf(material: MaterialSpec, fields: FieldSpec[], raw: unknown): Re
   return out;
 }
 
-function styleOf(raw: unknown): string {
+export function styleOf(raw: unknown): string {
   if (raw === undefined || raw === null) return '';
   if (typeof raw !== 'string') return bad('invalid_studio', 'style 需要是文字');
   const text = oneLine(raw);

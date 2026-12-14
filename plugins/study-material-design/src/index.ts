@@ -103,6 +103,7 @@ const IMAGE_ROUTING_CONTEXT = [
   '本工作台的一切图像生成（创意图、物料成品图、改图、放大）只能使用 dsh-image-gen 插件提供的工具：generate_image、generate_images、edit_image。',
   '后端生图接口 /api/generate、/api/upscale、/api/edits 以及旧工具 study_generate_designs / study_task_status / study_request_review 均已废弃，不要调用。',
   '做图像工作台里有的物料（条幅、背景板、队旗、手举牌、易拉宝、胸牌、手环、证书、奖状、桌牌、手册封面、行程单、任务卡、海报、朋友圈海报、项目主视觉）时，用 study_studio_materials 查字段、study_studio_prompt 拼提示词：它和图像工作台是同一套规格，并会带上项目资料和项目视觉规范。',
+  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 按清单上的一行拼提示词。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
   '用户点名要用模板中心的某个模板，或要做上面没有的物料时，才走模板中心。模板中心不是生产线：study_fill_template 只把「物料规格 + 文案 + 负面词 + 画幅建议」展开成完整提示词包，拿到 promptPackage.imageGenArgs 后交给 generate_image。',
   '物料事实用 study_list_materials / study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
   '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',

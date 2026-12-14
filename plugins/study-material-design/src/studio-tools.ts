@@ -5,11 +5,15 @@
  * 这里只负责把请求发过去，再把结果整理成模型读得懂、照着做不会错的一段话。
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { StudioCatalog, StudioMaterial, StudioPromptRequest, StudioPromptResult } from './study-api.ts'
+import type { StudioCatalog, StudioMaterial, StudioPromptRequest, StudioPromptResult, StudioSheet, StudioSheetAddItem, StudioSheetItem, StudioSheetUpdate } from './study-api.ts'
 
 export interface StudioToolApi {
   studioMaterials(signal?: AbortSignal): Promise<StudioCatalog>
   studioPrompt(body: StudioPromptRequest, signal?: AbortSignal): Promise<StudioPromptResult>
+  sheet(projectId: string, signal?: AbortSignal): Promise<StudioSheet>
+  sheetAdd(projectId: string, items: StudioSheetAddItem[], signal?: AbortSignal): Promise<{ added: StudioSheetItem[]; sheet: StudioSheet }>
+  sheetUpdate(projectId: string, rowId: string, body: StudioSheetUpdate, signal?: AbortSignal): Promise<{ changed: boolean; item: StudioSheetItem }>
+  sheetPrompt(projectId: string, rowId: string, body: { model?: string }, signal?: AbortSignal): Promise<StudioPromptResult & { rowId: string; hasHero: boolean; item: StudioSheetItem }>
 }
 
 const ROLE_TEXT: Record<StudioMaterial['fields'][number]['role'], string> = {
@@ -63,8 +67,123 @@ export function describePrompt(result: StudioPromptResult): string {
   ].filter(Boolean).join('\n')
 }
 
-export function studioTools(api: StudioToolApi) {
+const SOURCE_TEXT = { project: '项目资料', user: '用户填', agent: '助手填' } as const
+const NEXT_TEXT: Record<string, string> = {
+  confirm: '等用户在物料清单里确认；确认前不能生成，不要替用户确认',
+  fill: '补齐必填项（问用户，或用 study_sheet_update 填用户说过的内容）',
+  generate: '可以用 study_sheet_prompt 发起生成',
+  archive: '出图后请用户挑选；用户选定的那张用 study_register_asset 归档（带 materialRowId）',
+}
+
+export function describeSheetItem(item: StudioSheetItem): string {
+  if (!item.supported) return `- ${item.rowId} · ${item.name} ×${item.quantity}：${item.note ?? '图像工作台没有这种物料的规格'}${item.assetId ? '（已归档）' : ''}`
+  const values = Object.entries(item.values ?? {}).map(([key, value]) => `${key}「${value}」（${SOURCE_TEXT[item.sources?.[key] ?? 'user']}）`).join('；')
   return [
+    `- ${item.rowId} · ${item.name} ×${item.quantity} · ${item.size?.text ?? ''} · 第 ${item.revision} 版 · ${item.stateLabel}${item.changedAfterArchive ? '（归档后内容又改过，成品可能对不上）' : ''}`,
+    values ? `  内容：${values}` : '  内容：还没填',
+    item.missing?.length ? `  缺必填：${item.missing.map(m => `${m.key}（${m.label}）`).join('、')}` : '',
+    item.next ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
+  ].filter(Boolean).join('\n')
+}
+
+export function describeSheet(sheet: StudioSheet): string {
+  if (sheet.items.length === 0) return '这个项目的物料清单还是空的。可以用 study_sheet_add 提议要做的物料，由用户确认。'
+  const c = sheet.counts
+  return [
+    `物料清单共 ${c.total} 行：待确认 ${c.unconfirmed}、待补内容 ${c.incomplete}、可以生成 ${c.ready}、已发起生成 ${c.requested}、需要重新生成 ${c.changed}、已归档 ${c.done}${c.unsupported ? `、工作台不支持 ${c.unsupported}` : ''}。`,
+    sheet.visual.specRevision !== null ? `项目视觉规范第 ${sheet.visual.specRevision} 版${sheet.visual.hasHero ? '，已有项目主视觉' : '，还没有项目主视觉'}。` : '项目还没有视觉规范。',
+    ...sheet.items.map(describeSheetItem),
+  ].join('\n')
+}
+
+export function studioTools(api: StudioToolApi) {
+  const PROJECT_ID = { type: 'string', required: true, description: '研学项目编号（p_ 开头）' } as const
+  const CUSTOM_SIZE = {
+    type: 'object', additionalProperties: false, description: '自定义成品尺寸；填了就不用 sizeIndex',
+    properties: { w: { type: 'number', description: '宽' }, h: { type: 'number', description: '高' }, unit: { type: 'string', enum: ['cm', 'mm', 'px'] } },
+  } as const
+  return [
+    defineTool({
+      name: 'study_sheet_get',
+      description: '读取一个项目的物料清单（和用户在图像工作台里看到的是同一份）：每种物料的内容和来源、尺寸、份数、状态、版本号和下一步。改清单或发起生成之前先读。',
+      parameters: { projectId: PROJECT_ID },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value: any) => [{ type: 'text', text: describeSheet(value as StudioSheet) }],
+      },
+      async execute(args, exec) {
+        return await api.sheet(args.projectId, exec.signal) as any
+      },
+    }),
+    defineTool({
+      name: 'study_sheet_add',
+      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认，并说明每种为什么需要。空着的字段会从项目资料带入；values 只填用户说过的内容，key 来自 study_studio_materials。',
+      parameters: {
+        projectId: PROJECT_ID,
+        items: {
+          type: 'array', required: true, description: '要加的物料，一次最多 20 种',
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              materialId: { type: 'string', required: true, description: '物料 id，来自 study_studio_materials' },
+              quantity: { type: 'integer', description: '份数，默认 1' },
+              sizeIndex: { type: 'integer', description: '用第几个预设尺寸；不填用默认尺寸' },
+              customSize: CUSTOM_SIZE,
+              values: { type: 'object', additionalProperties: true, description: '字段 key → 文字' },
+              style: { type: 'string', description: '风格词或一句描述' },
+              extra: { type: 'string', description: '补充的画面要求，最多 200 字' },
+            },
+          },
+        },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value: any) => [{ type: 'text', text: `已提议 ${value.added.length} 种物料，都是「待确认」：请用户在图像工作台的物料清单里确认。\n${describeSheet(value.sheet as StudioSheet)}` }],
+      },
+      async execute(args, exec) {
+        return await api.sheetAdd(args.projectId, args.items as StudioSheetAddItem[], exec.signal) as any
+      },
+    }),
+    defineTool({
+      name: 'study_sheet_update',
+      description: '改物料清单里一行的内容、尺寸、风格或份数。要带上 study_sheet_get 读到的这一行的版本号。用户亲手填的内容你不能改（会被拒绝，这时去问用户）；已归档的行也不能改。把某个字段设为空字符串是清空它。',
+      parameters: {
+        projectId: PROJECT_ID,
+        rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）' },
+        expectedRevision: { type: 'integer', required: true, description: '你读到的这一行的版本号' },
+        values: { type: 'object', additionalProperties: true, description: '要填或要改的字段 key → 文字' },
+        quantity: { type: 'integer', description: '份数' },
+        sizeIndex: { type: 'integer', description: '改用第几个预设尺寸' },
+        customSize: CUSTOM_SIZE,
+        style: { type: 'string', description: '风格词或一句描述' },
+        extra: { type: 'string', description: '补充的画面要求，最多 200 字' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value: any) => [{ type: 'text', text: `${value.changed ? '已保存。' : '内容没有变化，没有保存。'}\n${describeSheetItem(value.item as StudioSheetItem)}` }],
+      },
+      async execute(args, exec) {
+        const { projectId, rowId, ...rest } = args
+        const body = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)) as unknown as StudioSheetUpdate
+        return await api.sheetUpdate(projectId, rowId, body, exec.signal) as any
+      },
+    }),
+    defineTool({
+      name: 'study_sheet_prompt',
+      description: '按物料清单上这一行的内容拼生图提示词，并在清单上记下「已发起生成」。只对用户确认过、必填齐全、没归档的行有效。不生图、不扣积分；拿到 imageGenArgs 后原样交给 generate_image。生成要花积分，开始前先告诉用户要生成几张。',
+      parameters: {
+        projectId: PROJECT_ID,
+        rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）' },
+        model: { type: 'string', description: '打算用的生图模型 id；不填只用所有模型都接受的比例' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value: any) => [{ type: 'text', text: `${describePrompt(value as StudioPromptResult)}\n归档时 study_register_asset 带 projectId 和 materialRowId ${value.rowId}。` }],
+      },
+      async execute(args, exec) {
+        return await api.sheetPrompt(args.projectId, args.rowId, args.model ? { model: args.model } : {}, exec.signal) as any
+      },
+    }),
     defineTool({
       name: 'study_studio_materials',
       description: '列出图像工作台的研学物料（和用户在图像工作台左侧看到的是同一份）。不带参数给总览；带 materialId 给这一种的全部尺寸、字段 key、是否必填、字数上限、可选项、哪些只留位置。调用 study_studio_prompt 之前先查这一种。',

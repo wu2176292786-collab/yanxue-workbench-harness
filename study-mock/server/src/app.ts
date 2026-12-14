@@ -956,7 +956,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         throw new HttpError(400, 'invalid_field', 'specs must be an object');
       }
       if (JSON.stringify(b.specs).length > 2048) throw new HttpError(400, 'invalid_field', 'specs must serialize to at most 2KB');
-      patch.specs = b.specs as Record<string, unknown>;
+      // specs.studio 是物料任务单的内容（studio/sheet.ts），只能经任务单的接口改；这里整份替换 specs 时原样保留它。
+      const { studio: _ignored, ...rest } = b.specs as Record<string, unknown>;
+      patch.specs = { ...rest, ...(row.specs.studio !== undefined ? { studio: row.specs.studio } : {}) };
     }
     if (Object.keys(patch).length) {
       await projectStore.patchMaterial(id, materialRowId, patch);
@@ -1085,7 +1087,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     assertProjectWrite,
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
-  registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject });
+  registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite });
   registerVisualRoutes(app, {
     visualStore: deps.visualStore,
     planningStore: deps.planningStore,

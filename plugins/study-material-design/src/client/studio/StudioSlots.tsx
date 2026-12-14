@@ -23,6 +23,9 @@ import { canExportRaster, downloadExactPng, type RasterSize } from './raster-exp
 import { createWorkspaceStore, type ProjectScope } from './workspace.ts'
 import { clearHero, fetchHeroBlob, generateSpec, getVisual, requestScenePlan, saveSpec, setHero, uploadImage, type VisualDoc, type VisualSpecFields } from './visual.ts'
 import { HeroBlock, PlanEditor, ProjectHeader, SpecEditor } from './visual-ui.tsx'
+import { addSheetItems, confirmSheetItem, formFromItem, patchSheetItem, reopenSheetItem, sheetAddFromForm, sheetItemPrompt, sheetPatchFromForm, type SheetForm, type SheetItem } from './sheet-api.ts'
+import { createSheetStore } from './sheet-store.ts'
+import { SheetBlock } from './SheetBlock.tsx'
 
 interface Option { value: string; label: string }
 /** dsh-image-gen 工作台通过补丁交给我们的接口。 */
@@ -66,6 +69,11 @@ const KNOWN = new Set(MATERIALS.map(m => m.id))
 const workspace = createWorkspaceStore(KNOWN)
 const useStudio = () => useSyncExternalStore(workspace.subscribe, workspace.getSnapshot)
 const update = workspace.update
+/** 本项目的物料清单（后端那一份的缓存）和「表单当前对应清单上的哪一行」。 */
+const sheets = createSheetStore()
+const useSheet = () => useSyncExternalStore(sheets.subscribe, sheets.getSnapshot)
+/** Agent 在对话里改了清单后，宿主可以派发这个事件让界面重读；回到窗口时也会重读。 */
+export const SHEET_CHANGED = 'study:sheet-changed'
 
 const MATERIAL_ICON: Record<string, string> = {
   keyvisual: '🌟', banner: '🚩', backdrop: '🖼️', flag: '🏳️', handheld: '🪧', rollup: '📜', badge: '🪪', wristband: '➰', certificate: '📃',
@@ -103,6 +111,35 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const [menu, setMenu] = useState(false)
   const sections = useMemo(() => materialsByGroup(s.query), [s.query])
   const current = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
+  const sheetSnap = useSheet()
+
+  // 物料清单跟着当前项目走；回到窗口、或被告知清单变了，就重读一次。
+  const sheetProject = scope ? scope.projectId : undefined
+  useEffect(() => {
+    if (sheetProject === undefined) return
+    void sheets.load(sheetProject)
+    const reload = () => { void sheets.reload() }
+    window.addEventListener('focus', reload)
+    window.addEventListener(SHEET_CHANGED, reload)
+    return () => { window.removeEventListener('focus', reload); window.removeEventListener(SHEET_CHANGED, reload) }
+  }, [sheetProject])
+  // 打开清单上的一行：它的内容就是表单内容（清单是准的那一份，覆盖这种物料在本机的草稿）。
+  const openRow = (item: SheetItem, onPicked?: () => void) => {
+    const form = formFromItem(item)
+    if (!form) return
+    const state = workspace.getSnapshot().state
+    pickMaterial(api, form.materialId)
+    update({
+      sizeIndex: { ...state.sizeIndex, [form.materialId]: form.sizeIndex },
+      ...(form.custom ? { custom: { ...state.custom, [form.materialId]: form.custom } } : {}),
+      values: { ...state.values, [form.materialId]: form.values },
+      style: form.style,
+      extras: { ...state.extras, [form.materialId]: form.extra },
+    })
+    sheets.open(item.rowId)
+    onPicked?.()
+  }
+  const sheetBlock = (onPicked?: () => void) => <SheetBlock store={sheets} snap={sheetSnap} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
 
   // 切换项目时清空旧预览，不中断已发出的任务；旧任务回来的图同样不能挂到新项目。
   const previous = useRef<string | null | undefined>(undefined)
@@ -221,7 +258,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
         <div className="yx-ms-menu-backdrop" onClick={() => setMenu(false)} />
         <div className="yx-ms-menu" role="listbox" aria-label="选择物料">
           {searchBox}
-          <div className="yx-ms-menu-scroll">{groups(() => { setMenu(false); update({ query: '' }) })}</div>
+          <div className="yx-ms-menu-scroll">{sheetBlock(() => setMenu(false))}{groups(() => { setMenu(false); update({ query: '' }) })}</div>
           {customButton(() => setMenu(false))}
         </div>
       </>}
@@ -242,7 +279,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       <button type="button" className="yx-ms-icon-btn" title="收起物料库" onClick={() => update({ libraryOpen: false })}><PanelLeftClose size={15} /></button>
     </div>
     {searchBox}
-    <div className="yx-ms-library-scroll">{groups()}</div>
+    <div className="yx-ms-library-scroll">{sheetBlock()}{groups()}</div>
     {customButton()}
   </aside>
 }
@@ -360,6 +397,8 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const [planState, setPlanState] = useState<{ key: string; plan: ScenePlan; edited: boolean } | null>(null)
   /** 构思没成功时的原因，或者这次没带参考图的原因——都要让用户看见。 */
   const [planNote, setPlanNote] = useState<string | null>(null)
+  const sheetSnap = useSheet()
+  const [sheetBusy, setSheetBusy] = useState(false)
   const [filledKeys, setFilledKeys] = useState<string[]>([])
   const [invalid, setInvalid] = useState<string[]>([])
   const [customStyle, setCustomStyle] = useState(() => s.style !== '' && !STYLE_CHOICES.some(c => c.prompt === s.style))
@@ -453,6 +492,10 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const canReference = api.canReference !== false
   // 画面方案只对「同样的输入」有效：换了物料、尺寸、填写内容或风格，就重新构思。
   const currentPlan = planState?.key === inputKey ? planState.plan : null
+  // 表单对应清单上的哪一行：只有这一行确实是当前这种物料时才算数。
+  const opened = sheetSnap.sheet?.items.find(item => item.rowId === sheetSnap.activeRowId)
+  const activeRow = opened && opened.supported && opened.materialId === id ? opened : null
+  const sheetForm = (): SheetForm => ({ materialId: id, picked, size: size!, values, style: s.style, extra })
   const promptInput = { materialId: id, size: size!, values, style: s.style, extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }
   const prompt = ready ? buildPrompt({ ...promptInput, visualSpec: projectSpec, scenePlan: currentPlan }) : ''
   const cost = price?.[api.model]
@@ -508,13 +551,28 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       if (!current()) return
       setPlanNote(notes.length ? notes.join(' ') : null)
       // 发给生图模型的这一段由后端拼：和 Agent 用的是同一个入口。拿不到就不生成，不退回本地拼的那份。
-      let built: Awaited<ReturnType<typeof requestStudioPrompt>>
+      // 表单属于清单上的一行时：先把表单内容写回这一行，再按这一行拼——清单上记的和发出去的是同一份。
+      let built: { prompt: string; aspectRatio: string; visualSpecRevision: number | null }
       try {
-        built = await requestStudioPrompt(studioPromptBody({
-          materialId: id, picked, size: size!, values, style: s.style, extra, projectId, model: api.model, ratios: usableRatios, scenePlan,
-        }), controller.signal)
+        if (activeRow && projectId) {
+          // 用户自己点生成，就是确认要做这一种。
+          let item = activeRow.confirmed ? activeRow : (await confirmSheetItem(projectId, activeRow.rowId, controller.signal)).item
+          item = (await patchSheetItem(projectId, item.rowId, sheetPatchFromForm(item, sheetForm()), controller.signal)).item
+          const reply = await sheetItemPrompt(projectId, item.rowId, {
+            ...(api.model ? { model: api.model } : {}), ...(usableRatios.length ? { ratios: usableRatios } : {}), ...(scenePlan ? { scenePlan } : {}),
+          }, controller.signal)
+          sheets.put(reply.item)
+          built = reply
+        } else {
+          built = await requestStudioPrompt(studioPromptBody({
+            materialId: id, picked, size: size!, values, style: s.style, extra, projectId, model: api.model, ratios: usableRatios, scenePlan,
+          }), controller.signal)
+        }
       } catch (error) {
+        if ((error as Error).name === 'AbortError') return
         if (current()) setPlanNote(`没有生成：${(error as Error).message}`)
+        // 清单上这一行可能刚被别人（或助手）改过：重读，让用户看到最新内容再决定。
+        if (activeRow) void sheets.reload()
         return
       }
       if (!current()) return
@@ -534,6 +592,29 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
         setPreparing(false)
       }
     }
+  }
+  const addToSheet = async () => {
+    if (signal.aborted || !projectId || !size || sheetBusy || busy) return
+    setSheetBusy(true)
+    try {
+      const { added, sheet } = await addSheetItems(projectId, [sheetAddFromForm(sheetForm())], signal)
+      if (signal.aborted) return
+      sheets.replace(sheet)
+      sheets.open(added[0]?.rowId ?? null)
+      setPlanNote(null)
+    } catch (error) {
+      if (!signal.aborted) setPlanNote(`没有加入清单：${(error as Error).message}`)
+    } finally { setSheetBusy(false) }
+  }
+  const reopenRow = async () => {
+    if (signal.aborted || !projectId || !activeRow || sheetBusy || busy) return
+    setSheetBusy(true)
+    try {
+      const { item } = await reopenSheetItem(projectId, activeRow.rowId, activeRow.revision ?? 0, signal)
+      if (!signal.aborted) sheets.put(item)
+    } catch (error) {
+      if (!signal.aborted) { setPlanNote(`没有撤回：${(error as Error).message}`); void sheets.reload() }
+    } finally { setSheetBusy(false) }
   }
   const refine = () => {
     const text = fix.trim()
@@ -701,6 +782,15 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
     <div className="yx-ms-footer">
       {api.error && errorOwner?.error === api.error && errorOwner.materialId === id && <p className="yx-ms-error" role="alert">{humanizeStudioError(api.error)}</p>}
       {staleNote && <p className="yx-ms-tag">{staleNote}</p>}
+      {id !== 'keyvisual' && projectId && (activeRow
+        ? <p className="yx-ms-sheet-status" role="status">
+            <span>物料清单：{activeRow.stateLabel}{activeRow.addedBy === 'agent' && !activeRow.confirmed ? '（助手提议，点生成即确认）' : ''}</span>
+            {activeRow.state === 'done' && <button type="button" className="yx-ms-link" disabled={sheetBusy || busy} onClick={() => void reopenRow()}>撤回归档</button>}
+          </p>
+        : <p className="yx-ms-sheet-status">
+            <span>这份内容还不在物料清单里</span>
+            <button type="button" className="yx-ms-link" disabled={sheetBusy || busy || !size} onClick={() => void addToSheet()}>加入清单</button>
+          </p>)}
       {planNote && !api.generating && <p className="yx-ms-warn" role="status">{planNote}</p>}
       {hasResult && !api.generating && <div className="yx-ms-fix">
         <input aria-label="修改这张图" value={fix} maxLength={120} placeholder="改一下：标题再大一点" onChange={e => setFix(e.target.value)}
