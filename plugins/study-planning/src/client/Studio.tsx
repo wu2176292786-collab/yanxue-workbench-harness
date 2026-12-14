@@ -1,5 +1,5 @@
-import { RUN_TIMEOUT_BACKSTOP_MS } from '../../../study-execution-canvas/src/shared/fold.ts'
-import type { ExecutionState } from '../../../study-execution-canvas/src/shared/types.ts'
+import { RUN_TIMEOUT_BACKSTOP_MS } from 'dsh-study-execution-canvas/execution-state'
+import type { ExecutionState } from 'dsh-study-execution-canvas/execution-state'
 import { createProjectFence } from './project-fence.ts'
 /**
  * 策划工作台主体：读取当前项目的策划快照，展示六阶段导航和当前阶段的画布。

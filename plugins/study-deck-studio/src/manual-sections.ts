@@ -4,7 +4,7 @@
  * 手册模型直接复用 study-manual 的 `Manual`（单一事实源，不在这里另立一套）。
  * 输出是「章节 markdown」，拼装零件和硬规矩见 `deck-source.ts`。
  */
-import type { Manual } from '../../study-manual/src/manual-schema.ts'
+import type { Manual } from 'dsh-study-manual/document-api'
 import { bullet, group, heading, section, table, type DeckSection, type DeckSource } from './deck-source.ts'
 
 function buildIntro(manual: Manual): DeckSection | null {
