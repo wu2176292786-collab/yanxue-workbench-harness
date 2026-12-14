@@ -1,3 +1,4 @@
+import { metric, clientEvent, edits } from './metrics.ts';
 import { actorOf, localBrowserMode } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
 import { registerHandbookFiles } from './handbook-files.ts';
@@ -121,44 +122,65 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor) => MutateResult | Promise<MutateResult>,
     audience?: Audience,
   ) => {
-    const { project, doc: current } = await load(req);
-    await ctx.assertProjectWrite(req, project);
-    const body = bodyOf(req);
-    const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
-    if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
-    const view = async (doc: PlanningDoc) => audience ? bookView(doc, project, audience) : planningView(req, project, doc);
-    if (key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
-    const expected = body.expectedRevision;
-    if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
-    const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
-    if (expected !== current.revision) throw conflict();
-    const result = await fn(current, body, actorOf(req));
-    // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
-    // 以及是不是真的需要用户同意（overrideUsed）。
-    if (body.dryRun === true) return {
-      ...(result?.extra?.overrideUsed === true && !localBrowserMode() ? { browserApprovalRequired: true } : {}),
-      dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
-    if (!result) return { ...await view(current), changed: false };
-    if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
-    carryStudentA5Review(current, result.doc);
-    if (!(await store().save(result.doc, expected))) throw conflict();
-    if (audience) return { ...bookView(result.doc, project, audience), changed: true };
-    // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
-    let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
-    if (!result.skipSync && ctx.patchProject) {
-      const { patch, labels } = projectWriteBack(result.doc, project);
-      if (labels.length) {
-        try {
-          await ctx.patchProject(project.projectId, { ...patch, updatedAt: now() });
-          projectSync = { updated: labels, failed: false };
-        } catch (error) {
-          console.error('[planning] project write-back failed:', error instanceof Error ? error.message : 'unknown');
-          projectSync = { updated: [], failed: true };
+    const actor = actorOf(req);
+    const stats = { action: req.method + ' ' + req.routeOptions.url, actor, conflict: false, rejected: false,
+      reason: '', saved: false, written: 0, revised: 0 };
+    try {
+      const { project, doc: current } = await load(req);
+      await ctx.assertProjectWrite(req, project);
+      const body = bodyOf(req);
+      const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
+      if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
+      const view = async (doc: PlanningDoc) => audience ? bookView(doc, project, audience) : planningView(req, project, doc);
+      if (key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
+      const expected = body.expectedRevision;
+      if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
+      const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
+      if (expected !== current.revision) throw conflict();
+      const result = await fn(current, body, actorOf(req));
+      // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
+      // 以及是不是真的需要用户同意（overrideUsed）。
+      if (body.dryRun === true) return {
+        ...(result?.extra?.overrideUsed === true && !localBrowserMode() ? { browserApprovalRequired: true } : {}),
+        dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
+      if (!result) return { ...await view(current), changed: false };
+      if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
+      carryStudentA5Review(current, result.doc);
+      const counts = edits(current, result.doc, actor);
+      if (!(await store().save(result.doc, expected))) throw conflict();
+      Object.assign(stats, counts, { saved: true });
+      if (audience) return { ...bookView(result.doc, project, audience), changed: true };
+      // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
+      let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
+      if (!result.skipSync && ctx.patchProject) {
+        const { patch, labels } = projectWriteBack(result.doc, project);
+        if (labels.length) {
+          try {
+            await ctx.patchProject(project.projectId, { ...patch, updatedAt: now() });
+            projectSync = { updated: labels, failed: false };
+          } catch (error) {
+            console.error('[planning] project write-back failed:', error instanceof Error ? error.message : 'unknown');
+            projectSync = { updated: [], failed: true };
+          }
         }
       }
-    }
-    return { ...await planningView(req, project, result.doc), changed: true, projectSync, ...result.extra };
+      return { ...await planningView(req, project, result.doc), changed: true, projectSync, ...result.extra };
+    } catch (error) {
+      stats.rejected = !stats.saved;
+      stats.reason = error instanceof HttpError ? error.code : 'internal';
+      stats.conflict = stats.reason === 'revision_conflict';
+      throw error;
+    } finally { metric(stats); }
   };
+
+  app.post('/api/projects/:id/planning/metrics', { bodyLimit: 512 }, async (req, reply) => {
+    userOnly(actorOf(req), '记录操作');
+    const event = clientEvent(bodyOf(req));
+    if (!event) throw new HttpError(400, 'invalid_metric', '请检查事件类型和阶段');
+    await load(req);
+    metric(event);
+    return reply.code(204).send();
+  });
 
   const invalidateMissingDeliveryFile = (doc: PlanningDoc) => {
     const confirmation = doc.confirmations.delivery;
@@ -214,9 +236,11 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   app.post('/api/projects/:id/planning/suggestions', async req =>
     mutate(req, (doc, body, actor) => propose(doc, body, actor, now(), ref => hub().lookup(req, ref))));
   app.post('/api/projects/:id/planning/suggestions/:suggestionId/decision', async req => {
-    userOnly(actorOf(req), '核对建议');
     const { suggestionId } = req.params as { suggestionId: string };
-    return mutate(req, (doc, body) => decide(doc, suggestionId, body.decision, now()));
+    return mutate(req, (doc, body, actor) => {
+      userOnly(actor, '核对建议');
+      return decide(doc, suggestionId, body.decision, now());
+    });
   });
 
   app.get('/api/projects/:id/planning', async (req) => {
