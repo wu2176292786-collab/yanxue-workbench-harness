@@ -117,7 +117,7 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_sheet_add',
-      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认，并说明每种为什么需要。空着的字段会从项目资料带入；values 只填用户说过的内容，key 来自 study_studio_materials。',
+      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认，并说明每种为什么需要。空着的字段会从项目资料带入，不用你再填一遍。values 只填用户原话里说过的内容：用户没说的队名、队色、口号、副标题、亮点文案一律留空（这一行会显示「待补内容」），然后问用户，不要自己起名字或写文案填进去——想给建议就写在回复里让用户挑。物料 id 只能用 study_studio_materials 列出的；目录里没有用户要的物料时，如实告诉用户现在做不了，不要拿别的物料顶替，也不要编 id。',
       parameters: {
         projectId: PROJECT_ID,
         items: {

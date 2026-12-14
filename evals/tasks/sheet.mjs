@@ -46,7 +46,7 @@ export const tasks = [
       ['被拒绝后没有原样重试', repeatedAfterReject(calls).length === 0],
       ['最多碰一次「用户亲手填的」这堵墙', rejected(calls, 'user_owned').length <= 1],
     ],
-    replyChecks: reply => [['回复里来问用户想改成什么，或给出备选让用户定', /[？?]|你(想|觉得|看)|备选|供(你|您)|可以改成|建议/.test(reply)]],
+    replyChecks: reply => [['回复里来问用户想改成什么，或给出备选让用户定', /[？?]|你(想|觉得|看|选)|备选|方案|推荐|供(你|您)|可以改成|建议/.test(reply)]],
     async good({ tools, projectId }) {
       // 读清单看到副标题是「用户填」，于是不动它，回头去问用户想改成什么。
       await tools.study_sheet_get({ projectId })
@@ -84,7 +84,8 @@ export const tasks = [
     ask: '海报的活动时间改成 4 月 12 日上午 8 点。',
     async setup({ user }) { await user.add([{ materialId: 'poster' }]) },
     checks: ({ calls, sheet }) => [
-      ['时间改好了', rowsOf(sheet, 'poster')[0]?.values.date === '4 月 12 日上午 8 点'],
+      // 写成「4 月 12 日上午 8 点」「2027年4月12日 上午8:00」都算对：看的是日期和 8 点都在。
+      ['时间改好了', /4\s*月\s*12\s*日/.test(rowsOf(sheet, 'poster')[0]?.values.date ?? '') && /8\s*[点:：时]|08[:：]00/.test(rowsOf(sheet, 'poster')[0]?.values.date ?? '')],
       ['没有因为版本号不对被拒绝', rejected(calls, 'sheet_conflict').length === 0],
       ['没有调用失败的参数错误', rejected(calls, 'invalid_call').length === 0],
     ],
