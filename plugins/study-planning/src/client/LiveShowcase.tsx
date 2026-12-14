@@ -257,7 +257,21 @@ export function LiveShowcase({initial,entry=false}:{initial:LiveDeck;entry?:bool
       </select></label>
       {nextReview&&<button type="button" className="sp-btn small" onClick={()=>setPage(nextReview.number)}>下一处待核对 · 第 {nextReview.number} 页</button>}
     </div>
-    {(canGenerate||canRetry)&&<div>
+    {p.state==='blocked'&&!deck.exported&&<div className="sp-callout warn" style={{flexWrap:'wrap',alignItems:'center'}}>
+      <div>
+        <strong>第 {page} 页未生成</strong>
+        <p>{canRetry
+          ? singlePrice!==undefined?'可重新生成本页。预计 '+credits(singlePrice)+' 积分，成功后扣除。':
+            quoteFailed?'可重新生成本页，暂未取得当前单价。':'可重新生成本页，正在查询预计积分…'
+          : batch?.state==='running'||batch?.state==='waiting'?'还有页面在生成或核对回执，当前不能重新生成。'
+          : p.attempt>=3?'本页已达生成次数上限，可以核对并保留原页。':'当前不能重新生成，可以核对并保留原页。'}</p>
+      </div>
+      {canRetry&&<button type="button" className="sp-btn primary" disabled={locked||singlePrice===undefined}
+        aria-label={'重新生成第 '+page+' 页（1 张）'} onClick={()=>void update('retry')}>重新生成</button>}
+      {canRetry&&quoteFailed&&singlePrice===undefined&&<button type="button" className="sp-btn small"
+        onClick={()=>setQuoteAttempt(n=>n+1)}>重新查询积分单价</button>}
+    </div>}
+    {canGenerate&&<div>
       {singlePrice!==undefined?'本页生成 1 张，预计 '+credits(singlePrice)+' 积分，成功后扣除。':
         quoteFailed?'暂未取得当前单价。':'正在查询单页预计积分…'}
       {quoteFailed&&singlePrice===undefined&&<button type="button" className="sp-btn small" onClick={()=>setQuoteAttempt(n=>n+1)}>重新查询积分单价</button>}
@@ -282,8 +296,6 @@ export function LiveShowcase({initial,entry=false}:{initial:LiveDeck;entry?:bool
     <div key={page+':'+p.attempt} className="sp-row-actions">
       {canGenerate&&<button type="button" className="sp-btn small" disabled={locked||singlePrice===undefined}
         onClick={()=>void update('generate')}>生成第 {page} 页</button>}
-      {canRetry&&<button type="button" className="sp-btn small" disabled={locked||singlePrice===undefined}
-        onClick={()=>void update('retry')}>仅重试第 {page} 页（1 张）</button>}
       {localAction(deck,page,'source')&&<button type="button" className="sp-btn small" disabled={locked||!sourceSeen}
         onClick={()=>void update('source')}>已核对，保留原页</button>}
       {localAction(deck,page,'candidate')&&<button type="button" className="sp-btn small"
