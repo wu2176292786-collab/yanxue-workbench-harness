@@ -16,7 +16,11 @@ const samples = [];
 const prefix = "study_planning_";
 assert.equal(tasks.length, 30);
 assert.equal(new Set(tasks.map((t) => t.group)).size, 5);
+const group = process.argv.find((a) => a.startsWith("--group="))?.slice(8);
+if (group !== undefined && (!live || !tasks.some((t) => t.group === group)))
+  throw Error("只允许真实评测按已有分组复核，回放必须全跑");
 for (const task of tasks) {
+  if (group && task.group !== group) continue;
   const f = await fixture(task.initial);
   try {
     const before = await f.doc();
@@ -24,7 +28,7 @@ for (const task of tasks) {
     const c = task.check;
     let response = "";
     if (live) {
-      response = await evaluate(f, task.input, skill);
+      response = await evaluate(f, task.input, skill, task.group === "写作");
     } else {
       await f.invoke(prefix + "get", {
         projectId: f.projectId,
@@ -98,9 +102,17 @@ for (const task of tasks) {
     await f.app.close();
   }
 }
-if (live) {
+if (live && samples.length) {
   const { grade } = await import("./live.mjs");
-  for (const sample of samples) sample.grade = await grade(sample);
+  for (const sample of samples) {
+    try {
+      sample.grade = await grade(sample);
+    } catch (error) {
+      sample.gradeError = String(error.message).slice(0, 120);
+      process.exitCode = 1;
+      console.error("FAIL", sample.id, "写作评分不可用");
+    }
+  }
   writeFileSync(
     "planning-human-review.json",
     JSON.stringify(samples, null, 2),

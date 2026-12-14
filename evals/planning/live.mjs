@@ -1,6 +1,6 @@
-const env = process.env;
 let used = 0;
-async function completion(messages, tools) {
+async function completion(messages, tools, maxTokens = 1500) {
+  const env = process.env;
   if (
     env.PLANNING_APPROVAL !== "approved-once" ||
     !env.PLANNING_TEST_KEY ||
@@ -14,10 +14,11 @@ async function completion(messages, tools) {
     model: "MiniMax-M3.1-Flash",
     messages,
     tools,
-    max_tokens: 1500,
+    max_tokens: maxTokens,
   });
   // Conservative UTF-8 estimate. The gateway must independently enforce the approved cap.
-  const reserve = ((Buffer.byteLength(body) + 2048) * 12 + 1500 * 48) / 1e6;
+  const reserve =
+    ((Buffer.byteLength(body) + 2048) * 12 + maxTokens * 48) / 1e6;
   if (!(limit > 0 && limit <= 30 && used + reserve <= limit))
     throw Error("本轮预算不足，未发送");
   used += reserve;
@@ -41,9 +42,11 @@ async function completion(messages, tools) {
   used +=
     (usage.prompt_tokens * 12 + usage.completion_tokens * 48) / 1e6 - reserve;
   console.log("预计累计积分", used.toFixed(4));
+  if (choices[0].finish_reason === "length")
+    throw Error("模型响应达到输出上限，未执行截断的工具调用");
   return choices[0].message;
 }
-export async function evaluate(f, input, skill) {
+export async function evaluate(f, input, skill, writing = false) {
   const messages = [
     { role: "system", content: skill },
     { role: "user", content: "项目 " + f.projectId + "。" + input },
@@ -55,7 +58,7 @@ export async function evaluate(f, input, skill) {
     }),
   );
   for (let n = 0; n < 5; n++) {
-    const msg = await completion(messages, tools);
+    const msg = await completion(messages, tools, writing ? 4096 : 1500);
     if (!msg.tool_calls?.length) return msg.content ?? "";
     messages.push(msg);
     for (const call of msg.tool_calls) {
@@ -78,7 +81,12 @@ export async function grade(sample) {
     },
     { role: "user", content: JSON.stringify(sample) },
   ]);
-  const result = JSON.parse(msg.content);
+  const result = JSON.parse(
+    msg.content
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, ""),
+  );
   if (
     result.scores?.length !== 3 ||
     !result.scores.every((n) => Number.isInteger(n) && n >= 0 && n <= 2) ||
