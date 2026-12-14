@@ -53,3 +53,7 @@ JSONL 保留当前文件仍存在的版本，按偏移读取，不再以 200 行
 ## 4e · 冲突设计
 
 [并发设计评审稿](planning-revisions.md)比较三种方案，列出双驱动、A5 付费、隐私和恢复的失效条件。仅设计，不变更单文档并发规则。等待实测冲突数据和决策。
+
+## 4f · 浏览器回归
+
+新增隔离 HTTPS 浏览器测试，挂载真实 React 工作台、Spawner、物料代理、策划工具和临时 JSONL 后端。仅模拟登录用户和运行中的实例定位。浏览器只允许本地白名单，拦截所有生图和外部请求。插件下运行 npx playwright install chromium --only-shell 和 node --test tests/studio.e2e.mjs。本机沙箱禁止 Chromium 注册 Mach 端口，改用 Linux CI 验证。

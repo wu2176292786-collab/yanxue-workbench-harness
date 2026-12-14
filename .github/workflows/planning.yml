@@ -80,3 +80,21 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           node --test --test-concurrency=1 test/migrations.test.mjs test/assets.test.mjs test/material-assets.test.mjs
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+      - run: |
+          for package in study-mock/server services/spawner plugins/study-{material-design,deck-studio,planning}; do
+            (cd "$package" && npm ci --no-audit --no-fund)
+          done
+      - working-directory: plugins/study-planning
+        run: |
+          npx playwright install chromium --only-shell
+          node --test tests/studio.e2e.mjs
