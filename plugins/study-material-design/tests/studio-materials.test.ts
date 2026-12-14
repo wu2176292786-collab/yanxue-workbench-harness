@@ -125,8 +125,7 @@ test('填写项的去向：手册的年级和学校画进图里，只有 Logo �
 })
 
 test('风格选项：界面上是一个词，发给模型的是完整描述；「自动」不指定风格', async () => {
-  const { STYLE_CHOICES } = await import('../src/client/studio/StudioSlots.tsx').catch(() => ({ STYLE_CHOICES: null as any }))
-  if (!STYLE_CHOICES) return // 组件文件依赖浏览器环境时跳过，文案在下面用提示词验证
+  const { STYLE_CHOICES } = await import('../src/client/studio/prompts.ts')
   assert.equal(STYLE_CHOICES[0].label, '自动')
   assert.equal(STYLE_CHOICES[0].prompt, '')
   for (const choice of STYLE_CHOICES.slice(1)) assert.ok(choice.prompt.length > choice.label.length + 10, choice.label)

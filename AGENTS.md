@@ -145,3 +145,11 @@
 - 部署时踩到的坑：rsync 传多个源路径必须加 `-R`，否则只取基本名直接落到云端仓库根目录；`.tools/` 是本机符号链接，必须排除；`plugins/*/.workspace-state.json` 是本机状态，也要排除。云端验证：实例里用 `node:http` 带 `Host: <实例域名>:9500` 请求 `/?token=<launch-token>`（`/data/dsh-home/run/launch-token`）换页面 Cookie，再访问 `/study/api/context/*`。页面实测需要浏览器登录用户账号（ego 浏览器禁止读写 Cookie）。
 - 导入（2026-12-08 改）：第一行认不出「供应商名称」时不再 400，保留原表（`batch.sheet`）；导入窗口给「让 Agent 分析这份表格」（只把请求填进新对话的输入框，用户发送）和「自己指定表头行」两个出口。Agent 用 `study_import_sheet` 看脱敏预览（数字/编号/长文本隐去；Agent 读批次拿不到原表和原始单元格），用 `study_import_propose_mapping` 提交「表头行 + 列字母→字段」建议，后端校验后重算整批预览；Agent 仍不能提交导入（403）。`POST /api/context/imports/:batchId/proposal` 是 Agent 唯一能写的 `/api/context/*` 接口。
 - 还没做：语义检索、报价变更的影响报告页（只有 `quotes/:id/impact` 接口和界面里的单条提示）、供应商评价与比价、历史方案回写企业库、Agent 实际对话调工具的联调（会调用模型，导入分析这条链路也还没用真实模型跑过；后端和工具已用真实表格文件走通到「建议填回」这一步）；`deploy/*/README.md` 里「4 个插件」的说法已过时。
+
+## 图像工作台物料层后端化（2026-12-14，分支 task/studio-1-material-core，仅本地未部署）
+
+- 物料规格和提示词拼装的权威版本在 `study-mock/server/src/studio/`（`materials.ts`、`prompts.ts`、`service.ts`、`routes.ts`）。接口：`GET /api/studio/materials`、`POST /api/studio/prompt`（带 `projectId` 时带入项目资料和项目视觉规范）。
+- 浏览器里 `plugins/study-material-design/src/client/studio/{materials,prompts}.ts` 是镜像，必须和权威版本逐字相同。只改权威那份，然后 `node scripts/sync-studio-core.mjs`；不一致时两边测试都失败。后端镜像的构建上下文只有 `study-mock/`，所以不能改成跨目录 import。
+- Agent 工具 `study_studio_materials` / `study_studio_prompt`（`plugins/study-material-design/src/studio-tools.ts`）走同一个接口。项目物料清单和归档仍用旧表（`study-mock/server/src/materials.ts`）的 id，对应关系在 `service.ts` 的 `projectMaterialId`。
+- 还没做：界面生成时改为向后端要最终提示词、物料任务单、自动检查。Agent 改走新工具这条路没有用真实模型验证过。
+- 测试：`cd study-mock/server && node --test --test-concurrency=1 test/studio.test.mjs`；`cd plugins/study-material-design && npm test && npm run typecheck && npm run build`。

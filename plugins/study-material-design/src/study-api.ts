@@ -13,6 +13,50 @@ export interface StudyApiConfig {
   tenantToken?: string
 }
 
+/** 图像工作台物料目录里的一种物料（后端 GET /api/studio/materials）。 */
+export interface StudioMaterial {
+  id: string
+  name: string
+  projectMaterialId: string | null
+  group: string
+  groupLabel: string
+  sizes: { index: number; w: number; h: number; unit: 'cm' | 'mm' | 'px'; label?: string; text: string; ratio: string }[]
+  ppi: string | null
+  delivery: string
+  needsStructure: boolean
+  digitalOnly: boolean
+  mode: string
+  modeLabel: string
+  modeNote: string
+  fields: { key: string; label: string; required: boolean; role: 'drawn' | 'design' | 'context'; max: number | null; options: string[] | null; multiline: boolean; placeholder: string | null; fromProject: string | null }[]
+  reserved: string[]
+}
+export interface StudioCatalog { materials: StudioMaterial[]; styles: string[] }
+export interface StudioPromptRequest {
+  materialId: string
+  values?: Record<string, string>
+  sizeIndex?: number
+  customSize?: { w: number; h: number; unit: 'cm' | 'mm' | 'px' }
+  style?: string
+  extra?: string
+  projectId?: string
+  model?: string
+}
+export interface StudioPromptResult {
+  material: { id: string; name: string; projectMaterialId: string | null; mode: string; modeLabel: string }
+  size: { w: number; h: number; unit: string; text: string; ratio: string }
+  values: Record<string, string>
+  filledFromProject: { key: string; label: string; value: string }[]
+  aspectRatio: string
+  exactRatio: boolean
+  drawn: { key: string; label: string; value: string }[]
+  reserved: string[]
+  visualSpecRevision: number | null
+  notes: string[]
+  prompt: string
+  imageGenArgs: { prompt: string; aspect_ratio: string }
+}
+
 export interface MaterialInfo {
   id: string
   name: string
@@ -218,6 +262,16 @@ export class StudyApi {
 
   async project(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
     return await this.call('GET', `/api/projects/${encodeURIComponent(projectId)}`, undefined, signal)
+  }
+
+  /** 图像工作台的物料目录：和界面左侧物料库是同一份。 */
+  async studioMaterials(signal?: AbortSignal): Promise<StudioCatalog> {
+    return await this.call('GET', '/api/studio/materials', undefined, signal)
+  }
+
+  /** 按图像工作台的规则拼生图提示词；不生图。 */
+  async studioPrompt(body: StudioPromptRequest, signal?: AbortSignal): Promise<StudioPromptResult> {
+    return await this.call('POST', '/api/studio/prompt', body, signal)
   }
 
   async templates(params: { material?: string; theme?: string; limit?: number } = {}, signal?: AbortSignal): Promise<{ templates: TemplateRecord[]; total: number }> {

@@ -10,6 +10,11 @@
  * - 没有对应填写项的东西（二维码、印章、Logo、每人不同的姓名和编号）只让模型留出位置——
  *   模型画出来的二维码、印章都是假的；
  * - 禁止模型自行编造学校、日期、联系方式和报名信息。
+ *
+ * 这个文件有两份，内容必须逐字相同：
+ *   权威：study-mock/server/src/studio/（后端；界面和 Agent 工具最终都以它为准）
+ *   镜像：plugins/study-material-design/src/client/studio/（浏览器里同步渲染表单和预览用）
+ * 只改权威那份，然后运行 node scripts/sync-studio-core.mjs；两份不一致时两边的测试都会失败。
  */
 import { MATERIAL_BY_ID, ratioLabel, type MaterialSize, type MaterialSpec } from './materials.ts'
 
@@ -183,6 +188,16 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
 }
 
 export const ACTIVITY_TYPES = ['自然生态类', '红色研学类', '人文历史类', '科技科普类', '劳动实践类', '艺术审美类'] as const
+
+/** 风格选项：用户只看到一个词，发给模型的是调好的完整描述。「自动」不指定，由模型按主题判断。 */
+export const STYLE_CHOICES: { label: string; prompt: string }[] = [
+  { label: '自动', prompt: '' },
+  { label: '手绘插画', prompt: '手绘自然插画风格：清新的绿色和天空蓝，水彩与彩铅质感，阳光明亮' },
+  { label: '国潮', prompt: '国潮中国风：传统纹样与水墨或工笔元素，朱红、石青、鎏金配色，庄重而不沉闷' },
+  { label: '简约', prompt: '简约教育风格：干净的版面、克制的配色、几何图形与少量插画，专业可信' },
+  { label: '卡通', prompt: '活力卡通插画：饱和明快的配色、圆润可爱的角色、充满动感，适合中小学生' },
+  { label: '科技', prompt: '未来科技风格：深蓝与青色光效、几何线条与发光元素，简洁有未来感' },
+]
 
 /** 一张图的画面方案：文字模型写、程序校验（后端 /visual/scene-plan）。 */
 export interface ScenePlan {

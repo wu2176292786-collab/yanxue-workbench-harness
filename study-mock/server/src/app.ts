@@ -59,6 +59,7 @@ import { registerPlanningRoutes } from './planning/routes.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
+import { registerStudioRoutes } from './studio/routes.ts';
 import type { VisualStore } from './visual/store.ts';
 import { registerContextRoutes } from './context/routes.ts';
 import { contextHubBridge } from './context/planning-link.ts';
@@ -1084,6 +1085,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     assertProjectWrite,
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
+  registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject });
   registerVisualRoutes(app, {
     visualStore: deps.visualStore,
     planningStore: deps.planningStore,

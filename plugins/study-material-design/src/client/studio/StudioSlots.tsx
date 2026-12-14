@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Sparkles, X } from 'lucide-react'
 import { fetchCreditPricing } from '../credits/api.ts'
 import { MATERIALS, MATERIAL_BY_ID, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts'
-import { MATERIAL_PROMPTS, buildPrompt, materialBrief, nearestRatio, paddingEdges, type FieldSpec, type ScenePlan } from './prompts.ts'
+import { MATERIAL_PROMPTS, STYLE_CHOICES, buildPrompt, materialBrief, nearestRatio, paddingEdges, type FieldSpec, type ScenePlan } from './prompts.ts'
 import { caveatFor, fetchImageCapabilities, ratiosForModel, type ImageCapabilities } from './capabilities.ts'
 import { humanizeStudioError } from './errors.ts'
 import { applyGeneration, findGeneration, formOf, hasDraft, rememberGeneration, type StudioState } from './store.ts'
@@ -75,16 +75,6 @@ const NARROW_WIDTH = 900
 const TABS_WIDTH = 560
 type Layout = 'wide' | 'split' | 'tabs'
 const layoutFor = (width: number): Layout => (width >= NARROW_WIDTH ? 'wide' : width >= TABS_WIDTH ? 'split' : 'tabs')
-
-/** 风格选项：用户只看到一个词，发给模型的是调好的完整描述。「自动」不指定，由模型按主题判断。 */
-export const STYLE_CHOICES: { label: string; prompt: string }[] = [
-  { label: '自动', prompt: '' },
-  { label: '手绘插画', prompt: '手绘自然插画风格：清新的绿色和天空蓝，水彩与彩铅质感，阳光明亮' },
-  { label: '国潮', prompt: '国潮中国风：传统纹样与水墨或工笔元素，朱红、石青、鎏金配色，庄重而不沉闷' },
-  { label: '简约', prompt: '简约教育风格：干净的版面、克制的配色、几何图形与少量插画，专业可信' },
-  { label: '卡通', prompt: '活力卡通插画：饱和明快的配色、圆润可爱的角色、充满动感，适合中小学生' },
-  { label: '科技', prompt: '未来科技风格：深蓝与青色光效、几何线条与发光元素，简洁有未来感' },
-]
 
 /** 选物料（或自定义创建）：切到预览画布并打开设置面板，下一步就在眼前。 */
 function pickMaterial(api: StudioApi, materialId: string | null) {

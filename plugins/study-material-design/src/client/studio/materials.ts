@@ -6,6 +6,11 @@
  * 另加一种不属于规格表的「项目主视觉」（图像工作台差异化第一期 1.3）。
  * 这里只有规格，不含提示词（第 3、4 节）和印前参数（第 5 节，第二批再做）。
  * 规格表注明：这些尺寸只是初始候选；手环、旗帜、易拉宝、桌牌、异形手举牌需要另外确认结构区域。
+ *
+ * 这个文件有两份，内容必须逐字相同：
+ *   权威：study-mock/server/src/studio/（后端；界面和 Agent 工具最终都以它为准）
+ *   镜像：plugins/study-material-design/src/client/studio/（浏览器里同步渲染表单和预览用）
+ * 只改权威那份，然后运行 node scripts/sync-studio-core.mjs；两份不一致时两边的测试都会失败。
  */
 
 export type SizeUnit = 'cm' | 'mm' | 'px'
