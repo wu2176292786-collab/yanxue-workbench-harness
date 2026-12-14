@@ -1,0 +1,67 @@
+# 每个 PR 和每次推送到任务分支都跑一遍全仓库检查。
+# 跑的是 scripts/check.mjs——和本地 `node scripts/check.mjs --install` 是同一个脚本。
+# 不生图、不调用模型、不连数据库，不需要任何密钥。
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: ['task/**', 'fix/**', 'release/**', 'feat/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            plugins/*/package-lock.json
+            services/*/package-lock.json
+            study-mock/server/package-lock.json
+            runtime/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 全仓库检查
+        run: node scripts/check.mjs --install --json check-result.json
+      - name: 保存结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-result
+          path: check-result.json
+          if-no-files-found: ignore
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 安装 gitleaks
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz -C /tmp gitleaks
+      - name: 扫描这次改动里的密钥
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="origin/${{ github.base_ref }}..HEAD"
+          else
+            RANGE="${{ github.event.before }}..${{ github.sha }}"
+            # 新分支的第一次推送没有 before：只扫最新一个提交。
+            case "${{ github.event.before }}" in 0000000*) RANGE="HEAD~1..HEAD" ;; esac
+          fi
+          /tmp/gitleaks git --no-banner --redact --log-opts="$RANGE"
