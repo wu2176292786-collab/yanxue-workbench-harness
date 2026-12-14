@@ -36,27 +36,32 @@ function located(error: unknown, what: string, position: number): unknown {
   return error;
 }
 
-export interface PatchResult { doc: PlanningDoc; impact: Impact; changedSections: string[]; /** 这次修改里有没有真的用到「用户同意覆盖」：改了已确认的需求，或覆盖了用户改过的方案模块。 */ overrideUsed: boolean; /** 这次修改有没有用到「用户同意先做后面的阶段」。 */ aheadUsed: boolean }
+export interface PatchResult { doc: PlanningDoc; impact: Impact; changedSections: string[]; /** 这次修改里有没有真的用到「用户同意覆盖」：改了已确认的需求，或覆盖了用户改过的方案模块。 */ overrideUsed: boolean }
 
 /** 每个阶段的内容，要等它前面那个阶段由用户确认之后，Agent 才能动。 */
 const PREVIOUS: Partial<Record<StageKey, StageKey>> = { curriculum: 'requirements', resources: 'curriculum', proposal: 'resources', handbook: 'proposal' };
 
+/** 用户可以允许助手连续做到的阶段（需求采集不用允许，质检交付不能代做）。 */
+export const AHEAD_STAGES = ['curriculum', 'resources', 'proposal', 'handbook'] as const;
+export type AheadStage = typeof AHEAD_STAGES[number];
+
 /**
  * 阶段闸门：Agent 要写 target 阶段的内容时，前一个阶段必须是用户确认过且没有过期的。
- * 例外只有一个：用户明确同意先把后面的做出来（proceed，由工具的审批弹窗把关；或文档上已有这份同意）。
- * 返回这次写入是否用到了 proceed——用到了，调用方要把同意记到文档上。
+ * 例外只有一个：用户在策划工作台里打开了「允许助手连续做到某个阶段」（doc.ahead），而且 target 没有超出那个阶段。
+ * 这份允许只能由用户的浏览器请求写入（POST /planning/ahead），Agent 这边没有任何参数能打开它。
  * 用户自己在界面上改不受限制：闸门管的是 Agent 替用户往前走。
  */
-export function stageGate(doc: PlanningDoc, actor: Actor, target: StageKey, proceed: boolean): boolean {
+export function stageGate(doc: PlanningDoc, actor: Actor, target: StageKey): void {
   const previous = PREVIOUS[target];
-  if (actor !== 'agent' || !previous) return false;
+  if (actor !== 'agent' || !previous) return;
   const confirmation = doc.confirmations[previous];
-  if (confirmation && !confirmation.stale) return false;
-  if (doc.ahead) return false;
-  if (!proceed) {
-    throw new HttpError(409, 'stage_not_confirmed', `「${STAGE_LABEL[previous]}」还没有经用户确认${confirmation?.stale ? '（之前的确认因为内容变了已经过期）' : ''}，助手不能先做「${STAGE_LABEL[target]}」的内容。请提醒用户在策划工作台里确认「${STAGE_LABEL[previous]}」，然后停下来等用户。只有用户明确说要不等确认、一口气把后面的也做出来，才用 study_planning_update 带上 proceedUnconfirmed 提交（系统会请用户本人点一次允许）。`);
-  }
-  return true;
+  if (confirmation && !confirmation.stale) return;
+  const through = doc.ahead?.through;
+  if (through && STAGES.indexOf(target) <= STAGES.indexOf(through)) return;
+  const scope = through
+    ? `用户只允许助手连续做到「${STAGE_LABEL[through]}」，「${STAGE_LABEL[target]}」超出了这个范围。做完用户要的部分就停下来汇报；要继续往后，请用户确认「${STAGE_LABEL[previous]}」或在策划工作台里把范围调大。`
+    : `请提醒用户在策划工作台里确认「${STAGE_LABEL[previous]}」，然后停下来等用户。如果用户明确说了不用等确认、要连着往下做，请用户在策划工作台顶部打开「允许助手连续做到…」并选好做到哪个阶段——这个开关只有用户能开。`;
+  throw new HttpError(409, 'stage_not_confirmed', `「${STAGE_LABEL[previous]}」还没有经用户确认${confirmation?.stale ? '（之前的确认因为内容变了已经过期）' : ''}，助手不能先做「${STAGE_LABEL[target]}」的内容。${scope}不要换个办法绕过去。`);
 }
 
 /**
@@ -71,7 +76,6 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const sections: string[] = [];
   const override = body.overrideConfirmed === true;
   let overrideUsed = false;
-  const proceed = body.proceedUnconfirmed === true;
   /** 这次修改动到了哪些阶段的内容；内容本身校验完之后再过阶段闸门，这样格式错误和越权（403）先报。 */
   const gated = new Set<StageKey>();
 
@@ -94,7 +98,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       if (input.status !== undefined) {
         if (input.status !== 'confirmed' && input.status !== 'pending') return bad('确认状态只能是 confirmed 或 pending');
         // 确认是用户的动作；Agent 写入的值一律待确认。
-        status = actor === 'agent' ? 'pending' : input.status;
+        status = actor === 'agent' ? (valueChanged ? 'pending' : status) : input.status;
       } else if (valueChanged) {
         status = actor === 'user' ? 'confirmed' : 'pending';
       }
@@ -153,6 +157,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   if (resourceOp) {
     let dirty = false;
     for (const id of resourceOp.remove) {
+      if (actor === 'agent' && doc.resources.some(r => r.resourceId === id && r.availability === 'confirmed')) {
+        throw new HttpError(403, 'user_only', '已核实档期的资源需由用户撤销。');
+      }
       if (linkedIds.has(id)) requireUserForLockedCost();
       const before = doc.resources.length;
       doc.resources = doc.resources.filter((r) => r.resourceId !== id);
@@ -168,6 +175,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const existing = index >= 0 ? doc.resources[index] : undefined;
       const next = normalizeResource(raw, actor, existing);
       if (linkedIds.has(next.resourceId) && !same(existing, next)) requireUserForLockedCost();
+      if (actor === 'agent' && existing?.availability === 'confirmed' && !same(existing, next)) {
+        throw new HttpError(403, 'user_only', '已核实档期的资源需由用户修改。');
+      }
       if (actor === 'agent' && next.availability === 'confirmed' && existing?.availability !== 'confirmed') {
         throw new HttpError(403, 'user_only', `资源「${next.name}」的档期只能由用户在策划工作台里标记为已确认。可以先写成 pending（待确认）。`);
       }
@@ -259,13 +269,11 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
 
   if (sections.length === 0) return null;
   // 按阶段顺序过闸门：报的是最靠前那个没确认的阶段。
-  let aheadUsed = false;
-  for (const stage of STAGES) if (gated.has(stage) && stageGate(current, actor, stage, proceed)) aheadUsed = true;
+  for (const stage of STAGES) if (gated.has(stage)) stageGate(current, actor, stage);
   computeBudget(doc); // 提前触发溢出检查，坏数据不落盘。
   doc.revision = current.revision + 1;
   doc.updatedAt = now;
   doc.updatedBy = actor;
-  if (aheadUsed) doc.ahead = { grantedAt: now };
   for (const key of changed) doc.depRevisions[key] = doc.revision;
   const impact = propagate(doc, changed, freshSections);
   if (current.revision === 0) appendEvent(doc, 'created', actor, '建立策划文档', now);
@@ -274,8 +282,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const staleList = [...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleSections.map((m) => `方案${m.title}`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)];
   const tail = staleList.length ? `；因此过期：${staleList.join('、')}` : '';
   appendEvent(doc, type, actor, `修改了${sections.join('、')}${tail}`, now);
-  if (aheadUsed) appendEvent(doc, 'ahead', 'user', '同意助手不等逐步确认，先把后面的阶段做出来', now);
-  return { doc, impact, changedSections: sections, overrideUsed, aheadUsed };
+  return { doc, impact, changedSections: sections, overrideUsed };
 }
 
 export function registerArtifact(current: PlanningDoc, body: Record<string, unknown>, actor: Actor, now: number): { doc: PlanningDoc; artifact: Artifact } {
@@ -425,8 +432,8 @@ export interface Snapshot {
   budget: BudgetSummary;
   quality: QualityReport;
   stages: StageView[];
-  /** 用户已同意助手不等逐步确认、先把后面的阶段做出来（到用户下一次确认或重开阶段为止）。 */
-  ahead: boolean;
+  /** 用户允许助手不等逐步确认、连续做到的阶段；null = 没有允许（到用户下一次确认或重开阶段为止）。 */
+  ahead: AheadStage | null;
   events: PlanningDoc['events'];
 }
 
@@ -444,7 +451,7 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
     quality,
     ...(a5 ? { studentA5Summary: a5 } : {}),
     stages: stageViews(doc, quality, a5),
-    ahead: Boolean(doc.ahead),
+    ahead: doc.ahead?.through ?? null,
     events: doc.events.slice(-20).reverse(),
   };
 }

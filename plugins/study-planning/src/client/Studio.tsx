@@ -356,7 +356,21 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       <button type="button" className="sp-link" aria-label="关闭通知" onClick={() => setNotice(null)}><X size={15} /></button>
     </div>}
     {save === 'offline' && <div className="sp-notice error" role="status"><CloudOff size={15} /><span>连接中断，正在自动重试。恢复前的修改不会保存。</span></div>}
-    {snap.ahead && <div className="sp-notice" role="status">你已同意助手不等逐步确认，先把后面的阶段做出来。每个阶段仍需要你核对后确认；你确认或重开任一阶段后，助手恢复为做完一个阶段就等你确认。</div>}
+    {/* 默认助手做完一个阶段就等用户确认。用户想让它连着往下做，在这里选做到哪个阶段——这个开关助手自己打不开。 */}
+    <div className="sp-notice" role="group" aria-label="助手的工作节奏">
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span>助手的节奏</span>
+        <select aria-label="允许助手连续做到" value={snap.ahead ?? ''} disabled={ctx.busy}
+          onChange={e => void ctx.post('ahead', { through: e.target.value || null })}>
+          <option value="">做完一个阶段就等我确认</option>
+          <option value="curriculum">不用等我，连续做到「课程规划」</option>
+          <option value="resources">不用等我，连续做到「资源计调」</option>
+          <option value="proposal">不用等我，连续做到「研学方案」</option>
+          <option value="handbook">不用等我，连续做到「研学手册」</option>
+        </select>
+      </label>
+      {snap.ahead && <span>每个阶段仍需要你核对后确认；你确认或撤回任一阶段后，恢复为逐步确认。</span>}
+    </div>
     {stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
     {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」已过期：{stage.note ?? '上游数据已修改'}。核对后需要重新确认。</span></div>}
 

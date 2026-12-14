@@ -1,3 +1,4 @@
+import { actorOf } from '../../browser-proof.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../../errors.ts';
 import type { ProjectRecord } from '../../projects/store.ts';
@@ -51,7 +52,7 @@ function parse(doc: PlanningDoc, body: unknown) {
 export function registerStudentA5AuthoringRoutes(app: FastifyInstance, ctx: RouteContext) {
   const base = '/api/projects/:id/planning/student-a5/draft';
   const scoped = async (req: FastifyRequest) => {
-    if (!ctx.pilotTenant || req.headers['x-yx-actor'] === 'agent') throw no();
+    if (!ctx.pilotTenant || actorOf(req) === 'agent') throw no();
     const result = await ctx.load(req);
     if (result.doc.tenantId !== ctx.pilotTenant || result.project.tenantId !== ctx.pilotTenant) throw no();
     // Scope stays bound to the verified project write permission; this

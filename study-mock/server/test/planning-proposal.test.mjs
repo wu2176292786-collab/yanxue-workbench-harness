@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 /**
  * 策划工作台第二批：分模块方案正文、教学质量审查（G2）记录、Word / Excel / ZIP 导出。
  * JSONL 临时目录；不调用模型。导出文件解包后核对内容，确认没写的不补、过期的标出来。
@@ -68,7 +70,8 @@ describe('分模块方案正文', () => {
     const { app, ok } = await fresh();
     try {
       await ok('PATCH', '', BASE);
-      const snap = await ok('PATCH', '', { proceedUnconfirmed: true, proposal: { sections: { m01: '背景正文', m06: { content: '| 时间 | 活动 |\n|---|---|\n| 09:00 | 探究课 |' } } } }, AGENT);
+      await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+      const snap = await ok('PATCH', '', { proposal: { sections: { m01: '背景正文', m06: { content: '| 时间 | 活动 |\n|---|---|\n| 09:00 | 探究课 |' } } } }, AGENT);
       assert.equal(snap.proposal.length, 12);
       assert.equal(snap.proposal[0].title, '一、课程背景');
       assert.equal(snap.proposal[0].section.source, 'agent');
@@ -84,7 +87,8 @@ describe('分模块方案正文', () => {
     const { app, ok, raw, rev } = await fresh();
     try {
       await ok('PATCH', '', BASE);
-      await ok('PATCH', '', { proceedUnconfirmed: true, proposal: { sections: { m03: 'Agent 初稿' } } }, AGENT);
+      await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+      await ok('PATCH', '', { proposal: { sections: { m03: 'Agent 初稿' } } }, AGENT);
       const edited = await ok('PATCH', '', { proposal: { sections: { m03: '我改过的主题表述' } } });
       assert.equal(edited.proposal[2].section.source, 'user');
       const blocked = await raw('PATCH', '', { expectedRevision: rev(), proposal: { sections: { m03: 'Agent 想重写', m04: '地点' } } }, AGENT);
@@ -102,7 +106,8 @@ describe('分模块方案正文', () => {
     const { app, ok, raw, rev } = await fresh();
     try {
       await ok('PATCH', '', BASE);
-      await ok('PATCH', '', { proceedUnconfirmed: true, proposal: { sections: allSections() } }, AGENT);
+      await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+      await ok('PATCH', '', { proposal: { sections: allSections() } }, AGENT);
       const snap = await ok('PATCH', '', { requirements: { students: 200 }, proposal: { sections: { m02: '按 200 人重写的实施对象' } } });
       const stale = snap.proposal.filter((m) => m.section.stale).map((m) => m.key);
       assert.deepEqual(stale, ['m09', 'm10'], 'm02 这次一起重写了，m09 活动准备和 m10 安全依赖人数');
@@ -189,7 +194,7 @@ describe('试运行与错误定位', () => {
       const dry = (body, headers = AGENT) => raw('PATCH', '', { expectedRevision: 0, dryRun: true, ...body }, headers);
       // 填空白字段：不需要同意
       let res = await dry({ overrideConfirmed: true, requirements: { teachers: 24 } });
-      assert.deepEqual(res.json(), { dryRun: true, wouldChange: true, overrideUsed: false, aheadUsed: false, revision: 0 });
+      assert.deepEqual(res.json(), { dryRun: true, wouldChange: true, overrideUsed: false, revision: 0 });
       // 改已确认的值：需要同意
       res = await dry({ overrideConfirmed: true, requirements: { students: 260 } });
       assert.equal(res.json().overrideUsed, true);

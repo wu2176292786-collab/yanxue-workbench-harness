@@ -1,3 +1,4 @@
+import { actorOf, localBrowserMode } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
 import { registerHandbookFiles } from './handbook-files.ts';
 import { registerStudentA5AuthoringRoutes } from './student-a5/authoring-routes.ts';
@@ -24,7 +25,7 @@ import { budgetCsv } from './budget.ts';
 import { budgetXlsx, bundleZip, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
 import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, newId, parseDecimal, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type PriceSource, type StageKey } from './model.ts';
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
-import { applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
+import { AHEAD_STAGES, applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
 import { runQuality } from './quality.ts';
 import { propose, decide, suggestionViews } from './suggestions.ts';
 import type { PlanningStore } from './store.ts';
@@ -49,7 +50,6 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (!ctx.planningStore) throw new HttpError(503, 'planning_store_unavailable', '策划工作台的存储没有配置');
     return ctx.planningStore;
   };
-  const actorOf = (req: FastifyRequest): Actor => (req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user');
   const bodyOf = (req: FastifyRequest): Record<string, unknown> =>
     typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
 
@@ -135,7 +135,9 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const result = await fn(current, body, actorOf(req));
     // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
     // 以及是不是真的需要用户同意（overrideUsed）。
-    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, aheadUsed: result?.extra?.aheadUsed === true, revision: current.revision };
+    if (body.dryRun === true) return {
+      ...(result?.extra?.overrideUsed === true && !localBrowserMode() ? { browserApprovalRequired: true } : {}),
+      dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
     if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     carryStudentA5Review(current, result.doc);
@@ -303,8 +305,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   });
 
   app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
+    if (actor === 'agent' && body.overrideConfirmed === true && body.dryRun !== true && !localBrowserMode())
+      throw new HttpError(403, 'user_only', '覆盖已确认内容需要本人在工作台操作，请保留原文并列出修改建议。');
     const result = applyPatch(doc, body, actor, now());
-    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed, aheadUsed: result.aheadUsed } } : null;
+    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed } } : null;
   }));
 
   app.post('/api/projects/:id/planning/stages/:stage/confirm', async (req) => mutate(req, (current, _body, actor) => {
@@ -331,6 +335,22 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     // 用户重新按阶段把关了：之前「先把后面的做出来」的同意到此为止。
     doc.ahead = null;
     appendEvent(doc, 'stage_confirmed', actor, `确认了「${STAGE_LABEL[stage]}」`, now());
+    return { doc };
+  }));
+
+  // 用户允许（或收回）「助手不等逐步确认，连续做到某个阶段」。只有用户能开：Agent 这边没有对应的参数。
+  app.post('/api/projects/:id/planning/ahead', async (req) => mutate(req, (current, body, actor) => {
+    userOnly(actor, '允许助手连续往下做');
+    const through = body.through === null || body.through === undefined ? null
+      : AHEAD_STAGES.includes(body.through as AheadStage) ? body.through as AheadStage
+      : (() => { throw new HttpError(400, 'invalid_planning', `through 只能是 ${AHEAD_STAGES.join(' / ')}，或 null（收回允许）`); })();
+    if ((current.ahead?.through ?? null) === through) return null;
+    const doc = structuredClone(current);
+    doc.revision += 1;
+    doc.updatedAt = now();
+    doc.updatedBy = actor;
+    doc.ahead = through ? { through, grantedAt: now() } : null;
+    appendEvent(doc, 'ahead', actor, through ? `允许助手不等逐步确认，连续做到「${STAGE_LABEL[through]}」` : '收回了「助手连续往下做」的允许', now());
     return { doc };
   }));
 

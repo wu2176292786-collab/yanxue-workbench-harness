@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 process.env.TENANT_AUTH_MODE = 'optional';
 process.env.TENANT_TOKEN_SECRET = 'test-tenant-secret-0123456789abcdef0123456789';
 process.env.AUTH_REQUIRED = 'false';
@@ -83,7 +85,8 @@ test('按受众出件、登记、重试、人工审核；只改一章不影响�
   t.after(() => app.close());
   for (const path of [student,teacher]) {
     const keys = (await raw('GET',path)).json().keys;
-    const draft = await ok('PATCH',path,{proceedUnconfirmed:true,chapters:writeAll(keys)},AGENT);
+    await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+    const draft = await ok('PATCH',path,{chapters:writeAll(keys)},AGENT);
     assert.equal(draft.ready,true);
     const view = (await raw('GET', path+'/render')).json();
     assert.equal(view.projectId,id);
@@ -148,7 +151,8 @@ test('上游变更后不能靠改字消除过期标记；必须本人明确核�
   const { app, raw, ok, rev } = await fresh();
   t.after(() => app.close());
   const keys = (await raw('GET',student)).json().keys;
-  await ok('PATCH',student,{proceedUnconfirmed:true,chapters:writeAll(keys)},AGENT);
+  await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+  await ok('PATCH',student,{chapters:writeAll(keys)},AGENT);
   await ok('PATCH','',{requirements:{theme:'自然探索'}});
   const modified = await ok('PATCH',student,{chapters:{intro:'新主题'}});
   assert.equal(modified.chapters.intro.stale,true);

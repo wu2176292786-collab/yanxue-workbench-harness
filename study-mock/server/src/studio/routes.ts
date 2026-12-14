@@ -12,7 +12,7 @@
  *   POST  /api/projects/:id/studio/sheet/items/:rowId/reopen  用户撤回归档
  *   POST  /api/projects/:id/studio/sheet/items/:rowId/prompt  按这一行拼提示词并记下「已发起生成」
  *   归档仍走 /api/projects/:id/materials/:rowId/complete，删除仍走 DELETE /api/projects/:id/materials/:rowId。
- *   x-yx-actor: agent 只用于收紧 Agent 的权限，不是凭据（和策划工作台同一约定）。
+ *   谁是用户由浏览器操作证明决定（../browser-proof.ts）：没有实例代理签名的请求一律按 Agent 处理。
  *
  * 提示词可以不带项目（纯规格）；带 projectId 时走项目自己的可见性规则（跨租户或不存在一律 404），
  * 并用上这个项目的资料和视觉规范——Agent 和界面因此拿到的是同一套。只读，不改任何数据。
@@ -24,8 +24,9 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
-import { confirmRow, editRow, fieldStats, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withRequest, type Actor, type StudioRowSpec } from './sheet.ts';
+import { confirmRow, editRow, fieldStats, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withRequest, type StudioRowSpec } from './sheet.ts';
 import { noteTelemetry } from '../telemetry/index.ts';
+import { actorOf } from '../browser-proof.ts';
 
 export interface StudioRouteCtx {
   visualStore?: VisualStore;
@@ -78,7 +79,6 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
 
   // ── 物料任务单 ──────────────────────────────────────────────
   const now = ctx.now ?? (() => Date.now());
-  const actorOf = (req: FastifyRequest): Actor => (req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user');
   const bodyOf = (req: FastifyRequest): Record<string, unknown> =>
     typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
 

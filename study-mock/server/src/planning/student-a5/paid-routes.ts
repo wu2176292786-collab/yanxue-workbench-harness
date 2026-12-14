@@ -1,3 +1,4 @@
+import { actorOf } from '../../browser-proof.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../../errors.ts';
 import type { ProjectRecord } from '../../projects/store.ts';
@@ -45,7 +46,7 @@ export function registerStudentA5PaidRoutes(app:FastifyInstance,ctx:Context) {
     throw new Error('student A5 paid routes require scoped browser proof');
   const prefix='/api/projects/:id/planning/student-a5/art';
   const scoped=async (req:FastifyRequest, version?:Record<string,unknown>)=>{
-    if(req.tenant?.sub!==ctx.tenant || req.tenant.inst!==ctx.instance || req.headers['x-yx-actor']==='agent')throw denied();
+    if(req.tenant?.sub!==ctx.tenant || req.tenant.inst!==ctx.instance || (req.headers['x-yx-actor']==='agent' || (req.routeOptions.url !== prefix+'/generate' && actorOf(req)!=='user')))throw denied();
     const {doc,project}=await ctx.load(req);
     if(doc.tenantId!==ctx.tenant||project.tenantId!==ctx.tenant)throw denied();
     await ctx.assertWrite(req,project);

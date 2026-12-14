@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';

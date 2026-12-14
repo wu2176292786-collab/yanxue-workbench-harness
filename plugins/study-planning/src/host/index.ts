@@ -118,21 +118,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (args.audience !== 'student' && args.audience !== 'teacher') throw new Error('请选择学生版或教师版。')
     return planningPath(args.projectId, '/handbooks/' + args.audience)
   }
-  const handbookBody = (args: any, proceed: boolean) => ({ expectedRevision: args.expectedRevision, chapters: { [args.chapter]: args.content }, ...(proceed ? { proceedUnconfirmed: true } : {}) })
-  /** 这次调用里，用户同意了什么。没有审批界面的模式（confirmMode none）按参数算。 */
-  const takeConsent = (args: any, exec: any): { override: boolean; proceed: boolean } => {
-    if (confirmMode === 'none') return { override: args.overrideConfirmed === true, proceed: args.proceedUnconfirmed === true }
-    const consent = consentedCalls.get(String(exec.callId)) ?? { override: false, proceed: false }
-    consentedCalls.delete(String(exec.callId))
-    return consent
-  }
-  const PROCEED_PARAM = { type: 'boolean', description: '只有用户明确说了不等逐步确认、要一口气把后面的阶段也做出来（例如「整套都先做出来」「全部做完再给我看」）才设为 true；系统会请用户本人点一次允许。用户只说「确认」「下一步」「进入某阶段」不算——那时应提醒用户在策划工作台里确认当前阶段，然后停下来等。' } as const
-
   /** 把工具参数换成后端的修改请求。金额从「元」换算成「分」。 */
-  const updateBody = (args: any, override: boolean, proceed = false): Record<string, unknown> => {
+  const updateBody = (args: any, override: boolean): Record<string, unknown> => {
     const body: Record<string, unknown> = { expectedRevision: args.expectedRevision }
     if (override) body.overrideConfirmed = true
-    if (proceed) body.proceedUnconfirmed = true
     if (args.requirements && typeof args.requirements === 'object') {
       const sourceRef = typeof args.requirementSource === 'string' && args.requirementSource.trim() ? args.requirementSource.trim() : undefined
       const out: Record<string, unknown> = {}
@@ -150,45 +139,34 @@ export function apply(ctx: Context, config: Config = {}): void {
     return body
   }
 
-  /**
-   * 已经弹过审批框的调用，以及用户同意的是哪一件事。工具只有在用户点了允许之后才会执行，所以执行时在这里的就是用户同意过的。
-   * override = 改用户确认过的内容；proceed = 不等用户逐步确认，先做后面阶段的内容。
-   */
-  const consentedCalls = new Map<string, { override: boolean; proceed: boolean }>()
-  /** 这两个工具会写策划内容，可能需要用户同意。 */
-  const GATED_TOOLS = new Set(['study_planning_update', 'study_planning_write_handbook'])
+  /** 已经弹过审批框的调用编号。工具只有在用户点了允许之后才会执行，所以执行时在这里的就是用户同意过的。 */
+  const consentedCalls = new Set<string>()
 
   if (confirmMode === 'ask') {
     ;(ctx as any).on('tools/pre-execute', async (exec: any, next: () => Promise<any>) => {
       const decision = await next()
-      const args = exec.arguments ?? {}
-      const wantsOverride = exec.name === 'study_planning_update' && args.overrideConfirmed === true
-      const wantsProceed = args.proceedUnconfirmed === true
-      if (!GATED_TOOLS.has(exec.name) || !(wantsOverride || wantsProceed) || decision?.kind !== 'allow') return decision
+      if (exec.name !== 'study_planning_update' || exec.arguments?.overrideConfirmed !== true || decision?.kind !== 'allow') return decision
       // 先让后端试运行一遍（只校验、不保存），再决定要不要打扰用户：
       // - 这次修改本身不合格（比如某条行程缺名称）：直接把原因退给模型去改，不弹审批框——
       //   否则用户点了允许，执行却失败，模型重试又弹一次，没完没了；
-      // - 其实用不着同意（模型只是习惯性带了标记；或前一阶段已经确认过）：不用审批；
-      // - 确实要改用户确认过的内容，或确实要越过还没确认的阶段：这时才请用户确认。
+      // - 其实没有动到用户确认过的内容（模型只是习惯性带了 overrideConfirmed）：不用审批；
+      // - 确实要改用户确认过的内容：这时才请用户确认。
       let probe: any
       try {
-        probe = exec.name === 'study_planning_update'
-          ? await call('PATCH', planningPath(args.projectId), { ...updateBody(args, wantsOverride, wantsProceed), dryRun: true }, exec.signal)
-          : await call('PATCH', bookPath(args), { ...handbookBody(args, true), dryRun: true }, exec.signal)
+        probe = await call('PATCH', planningPath(exec.arguments.projectId), { ...updateBody(exec.arguments, true), dryRun: true }, exec.signal)
       } catch (error) {
         if ((error as Error)?.name === 'AbortError') throw error
         const reason = `这次修改没有提交，也没有请用户审批：${(error as Error).message}`
         return { kind: 'deny', reason, info: { code: 'STUDY_PLANNING_INVALID', message: reason } }
       }
-      const consent = { override: probe?.overrideUsed === true, proceed: probe?.aheadUsed === true }
-      if (!consent.override && !consent.proceed) return decision
+      if (probe?.browserApprovalRequired) {
+        const reason = '已确认内容由用户在工作台修改。需求变更请调用 study_planning_suggest 列出来源，方案修改请给出替换段落。不要再次请求覆盖。'
+        return { kind: 'deny', reason, info: { code: 'STUDY_BROWSER_REQUIRED', message: reason } }
+      }
+      if (probe?.overrideUsed !== true) return decision
       if (consentedCalls.size > 200) consentedCalls.clear()
-      consentedCalls.set(String(exec.callId), consent)
-      const asks = [
-        ...(consent.override ? [{ zh: '修改你已经确认过的需求，或覆盖你亲手改过的方案章节', en: 'change requirements you confirmed or overwrite proposal sections you edited' }] : []),
-        ...(consent.proceed ? [{ zh: '不等你逐步确认前面的阶段，先把后面阶段的内容做出来（之后仍需要你逐个阶段确认）', en: 'draft later stages before you have confirmed the earlier ones (you will still confirm each stage afterwards)' }] : []),
-      ]
-      const prompt = { zh: `助手要${asks.map(a => a.zh).join('；并且')}。确认允许？`, en: `The assistant wants to ${asks.map(a => a.en).join('; and ')}. Allow?` }
+      consentedCalls.add(String(exec.callId))
+      const prompt = { zh: '助手要修改你已经确认过的需求，或覆盖你亲手改过的方案章节。确认允许这次修改？', en: 'The assistant wants to change requirements you confirmed or overwrite proposal sections you edited. Allow this change?' }
       return { kind: 'ask', reason: prompt.zh, displayReason: prompt }
     })
   }
@@ -270,7 +248,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       '金额只填数量和单价（元），小计和合计由系统计算；不知道单价就把 unitPrice 留空，系统会标成未核算。',
       '你写入的需求都是「待确认」，档期只能写 unknown/pending，价格来源只能写 reference/estimate/quote——确认是用户在工作台里做的事。',
       '返回里如果说某些阶段或成果因此过期，要告诉用户。',
-      '一次只做当前阶段：前一个阶段（需求采集→课程规划→资源计调→方案生成→手册）没有经用户在策划工作台里确认时，不能写后面阶段的内容，后端会拒绝。用户说「确认需求」「进入下一步」时，你的事是提醒用户去工作台点确认并停下来等，不是替他往下做。只有用户明确要整套先做出来时才用 proceedUnconfirmed。',
+      '一次只做当前阶段：前一个阶段（需求采集→课程规划→资源计调→方案生成→手册）没有经用户在策划工作台里确认时，不能写后面阶段的内容，后端会拒绝。用户说「确认需求」「进入下一步」时，你的事是提醒用户去工作台点确认并停下来等，不是替他往下做。用户明确要你不等确认、连着往下做时，请用户在策划工作台顶部打开「允许助手连续做到…」并选好做到哪个阶段；这个开关只有用户能开，你不能代开，也不要超出用户选的范围。',
     ].join(''),
     parameters: {
       projectId: PROJECT_ID,
@@ -279,7 +257,6 @@ export function apply(ctx: Context, config: Config = {}): void {
       requirementSource: str('这些需求信息的出处，例如「用户在对话里说的」「招标文件第 3 页」'),
       fromDocument: { type: 'boolean', description: '这些需求是不是从用户上传的文件里提取的' },
       overrideConfirmed: { type: 'boolean', description: '默认不要带。只有工具返回「已由用户确认…不能直接改」或「用户亲手改过…不能直接覆盖」，并且用户在对话里明确同意之后，才设为 true 重新提交；系统会再请用户本人点确认。填空白字段、改待确认的字段都不需要它。' },
-      proceedUnconfirmed: PROCEED_PARAM,
       proposalSections: {
         type: 'array', description: '要写入或重写的方案模块（现行 12 模块课程方案）。一次可以写多个；只重写需要改的模块，不要把没变的模块重发一遍。',
         items: {
@@ -366,9 +343,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     async execute(args: any, exec: any) {
       // 「用户同意覆盖」只在这次调用确实经过了审批时才带给后端：模型自己把 overrideConfirmed 设成 true 不算数。
-      // 「用户同意先做后面的阶段」同理：只有经过审批才带给后端。
-      const consent = takeConsent(args, exec)
-      const body = { ...updateBody(args, consent.override, consent.proceed), idempotencyKey: idempotencyKey('update', args) }
+      const consented = confirmMode === 'none' ? args.overrideConfirmed === true : consentedCalls.delete(String(exec.callId))
+      const body = { ...updateBody(args, consented), idempotencyKey: idempotencyKey('update', args) }
       const snap = await call('PATCH', planningPath(args.projectId), body, exec.signal)
       const lead = snap.replayed ? '这次修改之前已经保存过，没有重复写入。' : snap.changed ? `已保存，策划数据现在是第 ${snap.revision} 版。${impactText(snap.impact)}` : '内容和现有数据一样，没有变化。'
       return { ...snap, text: snapshotText(snap, lead) }
@@ -400,16 +376,15 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
   tool({
     name: 'study_planning_write_handbook',
-    description: '仅写入分章版手册的一章，不会修改 A5 学生手册。先读手册，按返回的章节名称和策划版本逐章保存。不能替用户保留过期内容、覆盖手工修改或编造事实。方案生成阶段没有经用户确认时不能写手册（后端会拒绝），除非用户明确要整套先做出来。',
+    description: '仅写入分章版手册的一章，不会修改 A5 学生手册。先读手册，按返回的章节名称和策划版本逐章保存。不能替用户保留过期内容、覆盖手工修改或编造事实。方案生成阶段没有经用户确认时不能写手册（后端会拒绝），除非用户在策划工作台里打开了「允许助手连续做到研学手册」。',
     parameters: { projectId: PROJECT_ID, audience, expectedRevision: REVISION,
       chapter: { type: 'string', required: true, description: '读取手册时拿到的章节编号。' },
-      content: { type: 'string', required: true, description: '这一章的完整正文，不能留空。' },
-      proceedUnconfirmed: PROCEED_PARAM },
+      content: { type: 'string', required: true, description: '这一章的完整正文，不能留空。' } },
     async execute(args: any, exec: any) {
       const path = bookPath(args)
       if (typeof args.chapter !== 'string' || !/^[a-z]{1,32}$/.test(args.chapter) ||
         typeof args.content !== 'string' || !args.content.trim()) throw new Error('请填写章节和正文。')
-      const body = handbookBody(args, takeConsent(args, exec).proceed)
+      const body = { expectedRevision: args.expectedRevision, chapters: { [args.chapter]: args.content } }
       return bookResult(await call('PATCH', path, { ...body, idempotencyKey: idempotencyKey('handbook', [path, body]) }, exec.signal), args.audience)
     },
   })

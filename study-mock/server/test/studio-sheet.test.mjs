@@ -8,6 +8,9 @@
 process.env.TENANT_AUTH_MODE = 'optional';
 process.env.TENANT_TOKEN_SECRET = 'test-tenant-secret-for-sheet-suite-0123456789';
 process.env.AUTH_REQUIRED = 'false';
+// 测试里没有实例代理来签浏览器操作证明：让不带 x-yx-actor 的请求算用户（只在 NODE_ENV=test 下生效）。
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 
 import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
@@ -31,7 +34,7 @@ const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url
 function signToken(tenantId) {
   const now = Math.floor(Date.now() / 1000);
   const head = b64url({ alg: 'HS256', typ: 'JWT' });
-  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
+  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, inst: 'inst_test', iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
   return `${head}.${payload}.${createHmac('sha256', SECRET).update(`${head}.${payload}`).digest('base64url')}`;
 }
 const USER = { authorization: `Bearer ${signToken('t_aaaaaaaaaaaaaaaa')}` };
@@ -328,4 +331,34 @@ test('批量出稿时旧版本不能确认或标注已发起，未选行不受�
   assert.equal((await call('POST', path + '/prompt', { expectedRevision: first.revision })).statusCode, 409);
   assert.equal((await item(first.rowId)).revision, ok.json().item.revision);
   assert.equal((await item(other.rowId)).confirmed, false);
+});
+
+describe('谁是用户：看实例代理的签名，不看请求自己怎么说', () => {
+  test('没有签名的请求一律按助手处理：加的行待确认，确认不了；带代理签名才是用户，签名不能重放', async (t) => {
+    const { signBrowser, proofPath } = await import('../../../services/spawner/src/proxy/browser-proof.ts');
+    const key = (await import('node:crypto')).randomBytes(32).toString('hex');
+    process.env.YX_BROWSER_PROOF_KEY = key;
+    delete process.env.YX_LOCAL_TRUST_BROWSER;
+    t.after(() => { process.env.YX_LOCAL_TRUST_BROWSER = '1'; delete process.env.YX_BROWSER_PROOF_KEY; });
+    const { base, call } = await fresh();
+    // 只带租户令牌（实例里的任何进程都拿得到），不带签名：不算用户。
+    const added = (await call('POST', '/items', { items: [{ materialId: 'banner' }] })).json().added[0];
+    assert.deepEqual([added.addedBy, added.confirmed], ['agent', false]);
+    const path = `/items/${added.rowId}/confirm`;
+    assert.equal((await call('POST', path, {})).json().error, 'user_only');
+    // 自称 user 没用。
+    assert.equal((await call('POST', path, {}, { ...USER, 'x-yx-actor': 'user' })).json().error, 'user_only');
+    const body = {};
+    const proofFor = (target, payload) => signBrowser(key, 't_aaaaaaaaaaaaaaaa', 'inst_test', 'POST', proofPath(`/study${base}${target}`), 'application/json', Buffer.from(JSON.stringify(payload)));
+    assert.ok(proofPath(`/study${base}${path}`), '代理会给物料任务单的请求签名');
+    // 给别的请求签的名不能挪用。
+    const other = await call('POST', path, body, { ...USER, 'x-yx-browser-proof': proofFor('/confirm', body) });
+    assert.equal(other.json().error, 'user_only');
+    const proof = proofFor(path, body);
+    const ok = await call('POST', path, body, { ...USER, 'x-yx-browser-proof': proof });
+    assert.equal(ok.statusCode, 200, ok.body);
+    assert.equal(ok.json().item.confirmed, true);
+    const replay = await call('POST', `/items/${added.rowId}/reopen`, body, { ...USER, 'x-yx-browser-proof': proof });
+    assert.equal(replay.json().error, 'user_only', '同一个签名用不了第二次');
+  });
 });

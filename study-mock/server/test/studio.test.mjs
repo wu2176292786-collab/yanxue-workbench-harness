@@ -8,6 +8,9 @@
 process.env.TENANT_AUTH_MODE = 'optional';
 process.env.TENANT_TOKEN_SECRET = 'test-tenant-secret-for-studio-suite-0123456789';
 process.env.AUTH_REQUIRED = 'false';
+// 测试里没有实例代理来签浏览器操作证明：让不带 x-yx-actor 的请求算用户（只在 NODE_ENV=test 下生效）。
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 
 import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';

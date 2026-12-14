@@ -9,12 +9,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../errors.ts';
+import { actorOf } from '../browser-proof.ts';
 
 export interface TelemetryEvent {
   at: number;
   tenantId: string | null;
   projectId: string | null;
-  /** user = 界面；agent = 带 x-yx-actor: agent 的请求（只是标记，不是凭据）。 */
+  /** user = 带实例代理签名的浏览器请求；agent = 其余（见 ../browser-proof.ts）。 */
   actor: 'user' | 'agent';
   area: 'sheet' | 'planning' | 'studio' | 'ui';
   /** 操作名，例如 sheet.add、planning.confirm_stage、ui.generate_click。 */
@@ -123,7 +124,7 @@ export function registerTelemetry(app: FastifyInstance, ctx: TelemetryCtx): void
       const path = req.url.split('?')[0]!;
       const route = ROUTES.find((r) => r.method === req.method && r.pattern.test(path));
       if (!route) return payload;
-      const actor = req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user';
+      const actor = actorOf(req);
       if (route.agentOnly && actor !== 'agent') return payload;
       const status = reply.statusCode;
       let code: string | null = null;
