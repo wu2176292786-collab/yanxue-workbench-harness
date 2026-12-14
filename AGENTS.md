@@ -167,7 +167,29 @@
 
 ## 策划工作台的阶段闸门（2026-12-14）
 
-- 规则在后端（`study-mock/server/src/planning/service.ts` 的 `stageGate`）：前一个阶段（需求采集→课程规划→资源计调→研学方案→研学手册）没有经用户确认或确认已过期时，Agent 写后一个阶段的内容会被拒绝（409 `stage_not_confirmed`）。用户自己在界面上改不受限制。
-- 例外：用户明确要整套先做出来。Agent 带 `proceedUnconfirmed: true`，插件先试运行，确实要越过阶段时弹审批请用户本人点允许（和 `overrideConfirmed` 同一套机制，`plugins/study-planning/src/host/index.ts`）。同意记在文档的 `ahead` 上，用户下一次确认或重开任何阶段时作废。
-- 内容校验（400）和越权（403）先于闸门报错。企业库引入资源（hub-select）同样受闸门管，但那个工具不能申请越过。
-- 没有纳入闸门的：登记成果、A5 学生手册、PPT 相关接口。
+- 规则在后端（`study-mock/server/src/planning/service.ts` 的 `stageGate`）：前一个阶段（需求采集→课程规划→资源计调→研学方案→研学手册）没有经用户确认或确认已过期时，Agent 写后一个阶段的内容会被拒绝（409 `stage_not_confirmed`）。登记成果按成果所属阶段过同一道闸门。用户自己在界面上改不受限制。
+- 例外：用户在策划工作台顶部把「助手的节奏」改成「连续做到某个阶段」（`POST /planning/ahead`，只有用户能调）。Agent 没有任何参数能打开它；超出用户选的阶段照样拒绝。这份允许到用户下一次确认、撤回或恢复历史版本为止。
+- 内容校验（400）和越权（403）先于闸门报错。
+- A5 学生手册和 PPT 的写入本来就只认用户（浏览器操作证明），不经过闸门。
+
+## 谁是用户：浏览器操作证明（2026-12-14）
+
+- 后端不再靠 `x-yx-actor` 判断用户。`study-mock/server/src/browser-proof.ts` 的 `actorOf`：带了实例代理（Spawner）签名的请求才是用户，其余一律按 Agent 处理。签名绑定租户、实例、方法、路径、正文，75 秒有效，用一次作废。
+- 代理签名的路径：`/study/api/context/*`、`/study/api/projects/:id/(planning|studio|materials)/*`（`services/spawner/src/proxy/browser-proof.ts` 的 `proofPath`）。新增「只有用户能做」的接口时要确认路径在这里面。
+- **部署必须**给 Spawner 和研学后端配同一个 `YX_BROWSER_PROOF_KEY`（64–128 位小写十六进制，不传进实例）。没配时用户在工作台里的写入会被拒绝。实例插件要同步升级。
+- 本机和测试没有代理：`NODE_ENV=development TENANT_AUTH_MODE=off YX_LOCAL_TRUST_BROWSER=1`（`start-mock.sh` 已带），测试文件里设 `NODE_ENV=test` 和 `YX_LOCAL_TRUST_BROWSER=1`。线上不能设。
+- Agent 没有「用户同意」类的参数了：改已确认的需求、覆盖用户改过的方案模块、越过未确认的阶段，都只能由用户在工作台里做。用户要改已确认的值时，Agent 用 `study_planning_suggest` 提建议，用户采纳。
+
+## 物料清单上的两条内容规则（2026-12-14）
+
+- Agent 填的文字要有出处（`studio/sheet.ts` 的 `requireEvidence`）：要么是项目资料，要么逐字出现在 `evidence` 给出的用户原话里；有固定选项的字段除外。没有出处整次拒绝（`value_without_evidence`）。
+- Agent 不能拿一种物料顶替用户点名要的另一种（`requestedAsOf`）：`requestedAs` 是用户原话里的叫法，和物料对不上就拒绝（`material_mismatch`）。叫法表是 `ALIASES`，加新物料时要补。
+- 批量出稿后由用户点「归档到清单」，不自动归档。
+
+## 本地起一个真实 Harness 点界面
+
+- 不要动 3180 / 8896。另起一套：`DSH_HOME` 指向临时目录，`profiles/study/package.json` 里的插件 `link:` 到本仓库的 `plugins/*`；`dsh-image-gen` 用未打补丁的 0.12.5 的 `lib/client.js` 跑一遍 `deploy/images/harness/patch-image-gen.mjs`，并在它的 `node_modules` 里放 `undici`。
+- 后端用上面三个本机变量起在别的端口，`cordis.patch.yml` 末尾加 `dsh-study-material-design` 的 `studyApiBase`，策划插件读环境变量 `YX_STUDY_API_BASE`。模型密钥用环境变量 `MINIMAX_CN_API_KEY`。
+- 本机没有网关和积分桥：批量窗口会显示「积分服务暂时不可用」并禁用提交，出不了图也扣不了费。
+- 浏览器回归：`cd plugins/study-planning && npm run test:e2e`（真实 Chromium 经 Spawner 代理和插件代理到后端）。
+
