@@ -216,22 +216,39 @@ function requireEvidence(material: MaterialSpec, fields: FieldSpec[], values: Re
   if (actor !== 'agent') return;
   if (evidenceRaw !== undefined && evidenceRaw !== null && !isObj(evidenceRaw)) bad('invalid_sheet', 'evidence 需要是「字段 key → 用户原话」的对象');
   const evidence = (evidenceRaw ?? {}) as Record<string, unknown>;
-  const known = facts ? Object.values(FACT_OF).map((read) => oneLine(read(facts) ?? '')).filter(Boolean).sort((a, b) => b.length - a.length) : [];
+  const factOf = (from: keyof typeof FACT_OF) => (facts ? oneLine(FACT_OF[from](facts) ?? '') : '');
+  const allFacts = (Object.keys(FACT_OF) as (keyof typeof FACT_OF)[]).map(factOf).filter(Boolean);
   const missing: string[] = [];
   for (const key of keys) {
     const field = fields.find((f) => f.key === key)!;
     const value = values[key];
     if (!value || field.options) continue;
+    const said = typeof evidence[key] === 'string' ? squash(evidence[key] as string) : '';
+    // 项目资料只在它本来对应的字段上直接算出处（学校名填「学校」、项目名填「营名」）。
+    // 把项目名填进队名、把主题填进口号，是助手在替用户拿主意：得有用户的话（evidence）才行。
+    const known = (said ? allFacts : field.from ? [factOf(field.from)].filter(Boolean) : []).sort((a, b) => b.length - a.length);
     // 去掉其中属于项目资料的部分，剩下的每一段都要在用户原话里找得到。
     let rest = value;
     for (const fact of known) rest = rest.split(fact).join(' ');
     const fragments = rest.split(/[\s，。、,.;；:：!！?？「」『』"'“”‘’（）()·\-—/]+/).filter(Boolean);
     if (fragments.length === 0) continue;
-    const said = typeof evidence[key] === 'string' ? squash(evidence[key] as string) : '';
     if (!said || !fragments.every((fragment) => said.includes(fragment))) missing.push(`${key}（${field.label}）「${value}」`);
   }
   if (missing.length > 0) {
     bad('value_without_evidence', `「${material.name}」的这些内容没有出处：${missing.join('、')}。清单上的文字会印出来，只能填项目资料里有的，或用户原话里说过的——后者在 evidence 里给出用户那句原话，文字要逐字出现在原话里。用户没说过的内容留空（这一行会显示「待补内容」），想给建议就写在回复里让用户挑。不要编一句原话。`);
+  }
+}
+
+/**
+ * 「补充要求」会原样进提示词，等于改了这张图要做成什么。助手写它同样要有用户的话：
+ * 不然它可以加一块背景板，在补充要求里写「做成车头牌」，绕过「不能顶替」。
+ */
+function requireExtraEvidence(material: MaterialSpec, extra: string, evidenceRaw: unknown, actor: Actor): void {
+  if (actor !== 'agent' || !extra) return;
+  const said = isObj(evidenceRaw) && typeof evidenceRaw.extra === 'string' ? squash(evidenceRaw.extra) : '';
+  const fragments = extra.split(/[\s，。、,.;；:：!！?？「」『』"'“”‘’（）()·\-—/]+/).filter(Boolean);
+  if (!said || !fragments.every((fragment) => said.includes(fragment))) {
+    bad('value_without_evidence', `「${material.name}」的补充要求没有出处。补充要求会原样写进生图提示词，只能填用户原话里说过的要求——在 evidence.extra 里给出用户那句原话，文字要逐字出现在原话里。用户没提的要求不要加；想建议，写在回复里。不要用补充要求把这种物料改成另一种东西。`);
   }
 }
 
@@ -258,6 +275,7 @@ export function newRows(raw: unknown, actor: Actor, facts: StudioFacts, existing
     const size = sizeOf(material, entry);
     const values = valuesOf(material, fields, entry.values);
     requireEvidence(material, fields, values, Object.keys(values), entry.evidence, facts, actor);
+    requireExtraEvidence(material, textOf(entry.extra, STUDIO_LIMITS.extra, '补充要求'), entry.evidence, actor);
     const sources: Record<string, ValueSource> = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, sourceOf(value, actor, facts)]));
     for (const field of fields) {
       if (!field.from || values[field.key]) continue;
@@ -321,6 +339,7 @@ export function editRow(row: MaterialRow, body: Record<string, unknown>, actor: 
   else if (body.sizeIndex !== undefined) next.size = { index: material.sizes.indexOf(sizeOf(material, body)) };
   if (body.style !== undefined) next.style = styleOf(body.style);
   if (body.extra !== undefined) next.extra = textOf(body.extra, STUDIO_LIMITS.extra, '补充要求');
+  if (body.extra !== undefined && next.extra !== spec.extra) requireExtraEvidence(material, next.extra, body.evidence, actor);
   const quantity = quantityOf(body.quantity, row.quantity);
 
   if (JSON.stringify(next) === JSON.stringify(spec) && quantity === row.quantity) return null;

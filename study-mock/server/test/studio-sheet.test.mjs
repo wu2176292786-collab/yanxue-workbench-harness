@@ -139,7 +139,7 @@ describe('加物料', () => {
 describe('来源按事实认定', () => {
   test('Agent 把项目资料原样填进来：算项目资料，不算 Agent 写的；它自己拿主意的才标成 Agent', async () => {
     const { add, call } = await fresh();
-    const added = (await add([{ materialId: 'banner', values: { title: '湿地观鸟自然探索研学营', subtitle: '湿地生态与候鸟观察', organization: '阳光实验小学' } }], AGENT)).json().added[0];
+    const added = (await add([{ materialId: 'banner', values: { title: '湿地观鸟自然探索研学营', subtitle: '湿地生态与候鸟观察', organization: '阳光实验小学' }, evidence: { title: '主标题用营名', subtitle: '副标题用课程主题' } }], AGENT)).json().added[0];
     assert.deepEqual(added.sources, { title: 'project', subtitle: 'project', organization: 'project', date: 'project' });
     const edited = (await call('PATCH', `/items/${added.rowId}`, { expectedRevision: 1, values: { subtitle: '逐梦湿地 振翅启航', date: '2027年4月12日' }, evidence: { subtitle: '用户说：逐梦湿地 振翅启航', date: '用户说：2027年4月12日' } }, AGENT)).json().item;
     assert.deepEqual([edited.sources.subtitle, edited.sources.date], ['agent', 'project']);
@@ -167,6 +167,16 @@ describe('助手往清单里写的东西要有出处', () => {
     const mixed = await call('PATCH', `/items/${poster.rowId}`, { expectedRevision: 1, values: { date: '2027年4月12日 上午8点' }, evidence: { date: '时间改成上午8点集合' } }, AGENT);
     assert.equal(mixed.statusCode, 200, mixed.body);
     assert.equal((await call('PATCH', `/items/${poster.rowId}`, { expectedRevision: 2, values: { highlights: '零距离观鸟，亲手做自然笔记' } }, AGENT)).json().error, 'value_without_evidence');
+    // 项目资料只在它对应的字段上直接算数：把项目名填进队名是替用户拿主意，要有用户的话。
+    const misplaced = await add([{ materialId: 'flag', values: { title: '湿地观鸟自然探索研学营' } }], AGENT);
+    assert.equal(misplaced.json().error, 'value_without_evidence');
+    assert.equal((await add([{ materialId: 'flag', values: { title: '湿地观鸟自然探索研学营' }, evidence: { title: '队名就用营名' } }], AGENT)).statusCode, 201);
+    // 补充要求同样要有出处：不能加一块背景板再写「做成车头牌」。
+    const disguised = await add([{ materialId: 'backdrop', extra: '车头板：横向 2:1，贴在大巴车头' }], AGENT);
+    assert.equal(disguised.json().error, 'value_without_evidence');
+    assert.match(disguised.json().message, /不要用补充要求把这种物料改成另一种东西/);
+    assert.equal((await add([{ materialId: 'backdrop', extra: '多留白', evidence: { extra: '背景板多留白一点' } }], AGENT)).statusCode, 201);
+    assert.equal((await call('PATCH', `/items/${poster.rowId}`, { expectedRevision: 2, extra: '做成车头牌' }, AGENT)).json().error, 'value_without_evidence');
     // 有固定选项的字段不要求逐字出处；用户自己填的不受限制。
     assert.equal((await add([{ materialId: 'sign', values: { shape: '圆形' } }], AGENT)).statusCode, 201);
     assert.equal((await add([{ materialId: 'flag', values: { title: '苍鹭队', teamColor: '蓝色' } }])).statusCode, 201);

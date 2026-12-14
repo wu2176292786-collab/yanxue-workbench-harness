@@ -139,7 +139,7 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_sheet_add',
-      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认。用户点名要的物料，在 requestedAs 里写用户原话里的叫法；后端会核对叫法和物料是不是同一种，不是就拒绝——目录里没有用户要的物料时如实说现在做不了，不要拿别的顶替。空着的字段会从项目资料带入，不用你再填。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话（文字要逐字出现在原话里），没有出处会被拒绝；用户没说的队名、队色、口号、副标题留空，想给建议就写在回复里让用户挑。',
+      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认。用户点名要的物料，在 requestedAs 里写用户原话里的叫法；后端会核对叫法和物料是不是同一种，不是就拒绝——目录里没有用户要的物料时如实说现在做不了，不要拿别的顶替。空着的字段会从项目资料带入，不用你再填，也不要把项目名、主题挪到别的字段里（比如拿营名当队名）。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话（文字要逐字出现在原话里），没有出处会被拒绝；用户没说的队名、队色、口号、副标题留空，想给建议就写在回复里让用户挑。',
       parameters: {
         projectId: PROJECT_ID,
         items: {
@@ -155,7 +155,7 @@ export function studioTools(api: StudioToolApi) {
               values: { type: 'object', additionalProperties: true, description: '字段 key → 文字。项目资料里有的不用填' },
               evidence: { type: 'object', additionalProperties: true, description: '字段 key → 用户原话。values 里每个不是项目资料的文字都要给：那几个字要逐字出现在这句原话里' },
               style: { type: 'string', description: '风格词或一句描述' },
-              extra: { type: 'string', description: '补充的画面要求，最多 200 字' },
+              extra: { type: 'string', description: '用户原话里提过的画面要求，最多 200 字；要在 evidence.extra 里给出那句原话。用户没提就不填，不要用它把物料改成别的东西' },
             },
           },
         },
@@ -181,7 +181,7 @@ export function studioTools(api: StudioToolApi) {
         sizeIndex: { type: 'integer', description: '改用第几个预设尺寸' },
         customSize: CUSTOM_SIZE,
         style: { type: 'string', description: '风格词或一句描述' },
-        extra: { type: 'string', description: '补充的画面要求，最多 200 字' },
+        extra: { type: 'string', description: '用户原话里提过的画面要求，最多 200 字；要在 evidence.extra 里给出那句原话。用户没提就不填' },
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
