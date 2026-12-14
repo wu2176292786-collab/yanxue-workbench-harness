@@ -193,3 +193,13 @@
 - 本机没有网关和积分桥：批量窗口会显示「积分服务暂时不可用」并禁用提交，出不了图也扣不了费。
 - 浏览器回归：`cd plugins/study-planning && npm run test:e2e`（真实 Chromium 经 Spawner 代理和插件代理到后端）。
 
+
+## Agentic 升级（2026-12-14，方案见 docs/plans/2026-12-14-agentic-upgrade.md）
+
+每条业务线按五个部件对齐：计划、授权范围、执行记录、自检、人工关口。
+
+- **生成批次（图像工作台的授权范围 + 执行记录）**：用户在物料清单里勾选行、点「交给助手生成」（`POST /studio/sheet/runs`，只有用户能调）。批准记在行上（`specs.studio.run`）。助手调 `study_sheet_prompt` 时后端检查：不在批次里 409 `not_approved`；批准后内容改过 409 `approval_outdated`；同一行再来只返回提示词并带 `alreadyRequested: true`，不再记一次。用户自己在界面点生成不受这个限制。
+- **出稿自检**（`study-mock/server/src/studio/check.ts`）：归档时核对像素、和请求比例是否一致、和成品比例的差、按成品尺寸折算的 dpi（长边 1 米以上 50 起，其余 150 起）。**图上的文字没有自动核对**，结果里如实标 unknown 并列出要核对的文字。要接文字识别时在这里加。
+- **清单同步**：界面每 5 秒静默重读（`sheet-store.ts` 的 `refresh`），内容没变不重绘。
+- **真实模型评测进 CI**：`.github/workflows/evals.yml`（每晚、手动、PR 改到提示词相关路径）。判定在 `evals/gate.mjs`：任务里标 `'must'` 的检查每次都要过，其余不低于 `evals/baseline.json`。需要仓库 secret `MINIMAX_CN_API_KEY`，没配时作业跳过。改提示词后要更新基线见 `evals/README.md`。
+- 还没做：助手自检不过自动重做（要先在真实出图上确认自检可靠）；图上文字的自动核对；替换生图插件的补丁依赖。
