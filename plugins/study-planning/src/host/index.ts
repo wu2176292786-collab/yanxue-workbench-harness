@@ -154,6 +154,10 @@ export function apply(ctx: Context, config: Config = {}): void {
         const reason = `这次修改没有提交，也没有请用户审批：${(error as Error).message}`
         return { kind: 'deny', reason, info: { code: 'STUDY_PLANNING_INVALID', message: reason } }
       }
+      if (probe?.browserApprovalRequired) {
+        const reason = '已确认内容由用户在工作台修改。需求变更请调用 study_planning_suggest 列出来源，方案修改请给出替换段落。不要再次请求覆盖。'
+        return { kind: 'deny', reason, info: { code: 'STUDY_BROWSER_REQUIRED', message: reason } }
+      }
       if (probe?.overrideUsed !== true) return decision
       if (consentedCalls.size > 200) consentedCalls.clear()
       consentedCalls.add(String(exec.callId))

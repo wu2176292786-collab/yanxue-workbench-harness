@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { studentA5Source, checkStudentA5Draft } from '../src/planning/student-a5/source.ts';

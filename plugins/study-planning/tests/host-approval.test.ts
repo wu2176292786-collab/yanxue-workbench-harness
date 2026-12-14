@@ -71,3 +71,11 @@ test('不带 overrideConfirmed 的普通修改不试运行、不审批', async (
   assert.equal(sent[0].requirements.budgetPerHead.value, 18000)
   assert.equal(sent[0].requirements.teachers.value, 24)
 })
+
+test('浏览器核对模式不会弹出无法授权的旧审批框', async () => {
+  const { run, sent } = setup(() => ({ status: 200, json: { overrideUsed: true, browserApprovalRequired: true } }))
+  const { decision } = await run(ARGS, 'c5')
+  assert.equal(decision.kind, 'deny')
+  assert.equal(decision.info.code, 'STUDY_BROWSER_REQUIRED')
+  assert.equal(sent.length, 1)
+})

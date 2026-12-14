@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 /**
  * 策划工作台第二批：分模块方案正文、教学质量审查（G2）记录、Word / Excel / ZIP 导出。
  * JSONL 临时目录；不调用模型。导出文件解包后核对内容，确认没写的不补、过期的标出来。

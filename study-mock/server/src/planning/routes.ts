@@ -1,3 +1,4 @@
+import { actorOf, localBrowserMode } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
 import { registerHandbookFiles } from './handbook-files.ts';
 import { registerStudentA5AuthoringRoutes } from './student-a5/authoring-routes.ts';
@@ -49,7 +50,6 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (!ctx.planningStore) throw new HttpError(503, 'planning_store_unavailable', '策划工作台的存储没有配置');
     return ctx.planningStore;
   };
-  const actorOf = (req: FastifyRequest): Actor => (req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user');
   const bodyOf = (req: FastifyRequest): Record<string, unknown> =>
     typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
 
@@ -135,7 +135,9 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const result = await fn(current, body, actorOf(req));
     // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
     // 以及是不是真的需要用户同意（overrideUsed）。
-    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
+    if (body.dryRun === true) return {
+      ...(result?.extra?.overrideUsed === true && !localBrowserMode() ? { browserApprovalRequired: true } : {}),
+      dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
     if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     carryStudentA5Review(current, result.doc);
@@ -303,6 +305,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   });
 
   app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
+    if (actor === 'agent' && body.overrideConfirmed === true && body.dryRun !== true && !localBrowserMode())
+      throw new HttpError(403, 'user_only', '覆盖已确认内容需要本人在工作台操作，请保留原文并列出修改建议。');
     const result = applyPatch(doc, body, actor, now());
     return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed } } : null;
   }));
