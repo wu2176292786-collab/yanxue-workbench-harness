@@ -120,17 +120,21 @@ describe('物料目录', () => {
     const flag = materials.find((m) => m.id === 'flag');
     assert.equal(flag.fields.find((f) => f.key === 'teamColor').role, 'design');
     assert.equal(materials.find((m) => m.id === 'keyvisual').fields[0].role, 'context');
-    assert.deepEqual(materials.find((m) => m.id === 'handheld').fields.find((f) => f.key === 'shape').options, ['矩形', '圆形', '云朵形', '盾牌形', '对话框形']);
+    assert.deepEqual(materials.find((m) => m.id === 'sign').fields.find((f) => f.key === 'shape').options, ['矩形', '圆形', '云朵形', '盾牌形', '对话框形']);
   });
 
-  test('每种物料都对得上项目物料清单用的那张旧表；只有项目主视觉不属于项目物料', async () => {
+  test('物料只有一套编号：工作台的每种物料都在项目物料清单那张表里，表里标着工作台做不做得了', async () => {
     const { app } = await fresh();
     const { materials } = (await app.inject({ method: 'GET', url: '/api/studio/materials', headers: A })).json();
-    const legacy = new Set((await app.inject({ method: 'GET', url: '/api/materials' })).json().materials.map((m) => m.id));
-    assert.deepEqual(materials.filter((m) => m.projectMaterialId === null).map((m) => m.id), ['keyvisual']);
-    for (const m of materials) if (m.projectMaterialId) assert.ok(legacy.has(m.projectMaterialId), `${m.id} → ${m.projectMaterialId}`);
-    assert.deepEqual(Object.fromEntries(materials.filter((m) => m.projectMaterialId && m.projectMaterialId !== m.id).map((m) => [m.id, m.projectMaterialId])),
-      { handheld: 'sign', tentcard: 'tent-card', taskcard: 'checkin', socialposter: 'social' });
+    const all = (await app.inject({ method: 'GET', url: '/api/materials' })).json().materials;
+    const byId = new Map(all.map((m) => [m.id, m]));
+    assert.deepEqual(materials.filter((m) => m.projectMaterialId === null).map((m) => m.id), ['keyvisual'], '项目主视觉不是项目物料');
+    for (const m of materials) if (m.id !== 'keyvisual') {
+      assert.equal(m.projectMaterialId, m.id, m.id);
+      assert.equal(byId.get(m.id)?.workbench, true, m.id);
+    }
+    assert.deepEqual(all.filter((m) => m.workbench).map((m) => m.id).sort(), materials.filter((m) => m.id !== 'keyvisual').map((m) => m.id).sort());
+    assert.equal(byId.get('bus-sticker').workbench, false);
   });
 });
 
@@ -167,10 +171,10 @@ describe('提示词拼装：界面和 Agent 走同一段代码', () => {
 describe('不可信的输入：拒绝并说清楚可以填什么', () => {
   test('认不出的物料：列出可用的物料', async () => {
     const { prompt } = await fresh();
-    const resp = await prompt({ materialId: 'sign', values: {} });
+    const resp = await prompt({ materialId: 'bus-sign', values: {} });
     assert.equal(resp.statusCode, 400);
     assert.equal(resp.json().error, 'unknown_material');
-    assert.match(resp.json().message, /handheld（手举牌）/);
+    assert.match(resp.json().message, /sign（手举牌）/);
   });
 
   test('认不出的字段：列出这种物料的字段，不悄悄丢掉', async () => {
@@ -189,7 +193,7 @@ describe('不可信的输入：拒绝并说清楚可以填什么', () => {
     const long = await prompt({ materialId: 'flag', values: { title: '一二三四五六七八九十一二三', teamColor: '橙色' } });
     assert.equal(long.json().error, 'field_too_long');
     assert.match(long.json().message, /队名最多 12 个字，现在是 13 个/);
-    const option = await prompt({ materialId: 'handheld', values: { title: '探索队', shape: '三角形' } });
+    const option = await prompt({ materialId: 'sign', values: { title: '探索队', shape: '三角形' } });
     assert.equal(option.json().error, 'invalid_option');
     assert.match(option.json().message, /矩形、圆形、云朵形、盾牌形、对话框形/);
   });

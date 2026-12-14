@@ -77,8 +77,8 @@ const useSheet = () => useSyncExternalStore(sheets.subscribe, sheets.getSnapshot
 export const SHEET_CHANGED = 'study:sheet-changed'
 
 const MATERIAL_ICON: Record<string, string> = {
-  keyvisual: '🌟', banner: '🚩', backdrop: '🖼️', flag: '🏳️', handheld: '🪧', rollup: '📜', badge: '🪪', wristband: '➰', certificate: '📃',
-  award: '🏅', tentcard: '🔖', handbook: '📘', itinerary: '🗓️', taskcard: '✅', poster: '📰', socialposter: '📱',
+  keyvisual: '🌟', banner: '🚩', backdrop: '🖼️', flag: '🏳️', sign: '🪧', rollup: '📜', badge: '🪪', wristband: '➰', certificate: '📃',
+  award: '🏅', 'tent-card': '🔖', handbook: '📘', itinerary: '🗓️', checkin: '✅', poster: '📰', social: '📱',
 }
 /** ≥900 三栏；560–900 上面选择框、下面「设置 | 画布」两栏；更窄才用页签。 */
 const NARROW_WIDTH = 900

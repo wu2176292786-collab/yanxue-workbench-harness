@@ -88,7 +88,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     directive: '设计「{{title}}」研学队旗，采用{{teamColor}}为主色，核心是鲜明易识别的队徽及中文队名艺术字。旗面必须简洁、高对比，避免细碎元素。',
     craft: '为旗杆套和缝边保留安全区；只生成平面旗面图，不出现旗杆、飘动褶皱和环境样机。',
   },
-  handheld: {
+  sign: {
     mode: 'ai_creative',
     fields: [{ key: 'title', label: '主口号 / 队名', required: true, strategy: 'art', max: 16 },
       { key: 'shape', label: '轮廓类型', strategy: 'reserve', required: true, options: ['矩形', '圆形', '云朵形', '盾牌形', '对话框形'] },
@@ -138,7 +138,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     craft: '完整平面设计，不出现奖框或实物场景。',
     reserved: ['获奖人 / 队伍', '授奖理由', '日期', '真实签章（不要画印章）'],
   },
-  tentcard: {
+  'tent-card': {
     mode: 'batch_template',
     fields: [{ key: 'title', label: '活动名称', required: true, strategy: 'text', max: 24, from: 'projectName' },
       { key: 'teamColor', label: '主题色', strategy: 'reserve', max: 12, placeholder: '例如 蓝色' }],
@@ -160,7 +160,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     craft: '按时间顺序自上而下组织版面；装饰轻量，不干扰阅读。',
     reserved: ['每日时间与地点', '课程 / 活动安排', '集合安排与注意事项', '联系人'],
   },
-  taskcard: {
+  checkin: {
     mode: 'ai_precise',
     fields: [{ key: 'title', label: '任务名称', required: true, strategy: 'art', max: 16 }],
     directive: '生成「{{title}}」研学打卡任务卡视觉设计，采用有探索趣味的中文艺术字、简洁插画和可识别的任务模块，预留大面积书写、观察记录和盖章区。版面清晰，信息分块。',
@@ -177,7 +177,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     craft: '底色延伸到画面边缘（出血区）；不呈现实物样机。',
     reserved: ['报名方式', '真实报名二维码', '真实 Logo'],
   },
-  socialposter: {
+  social: {
     mode: 'ai_creative',
     fields: [title('活动主题'), { key: 'highlights', label: '核心卖点', strategy: 'text', max: 40, placeholder: '一句话' },
       { key: 'date', label: '活动时间', strategy: 'text', max: 24, from: 'date' }, { key: 'audience', label: '对象', strategy: 'text', max: 20, from: 'audience' }],

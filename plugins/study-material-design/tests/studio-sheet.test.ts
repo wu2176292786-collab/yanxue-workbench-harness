@@ -87,6 +87,7 @@ test('界面里的清单缓存：换项目清空、打开的行被删后不再�
 test('Agent 工具：读到的清单写清每行的状态、内容来源和下一步', async () => {
   const calls: unknown[][] = []
   const api = {
+    materials: async () => [],
     studioMaterials: async () => ({ materials: [], styles: [] }),
     studioPrompt: async () => { throw new Error('unused') },
     sheet: async (...args: unknown[]) => { calls.push(['sheet', ...args.slice(0, 1)]); return SHEET },

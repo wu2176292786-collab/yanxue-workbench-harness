@@ -93,7 +93,8 @@ export async function openRun() {
 function toolCallOf(method, url, body) {
   const path = url.split('?')[0]
   const args = body && typeof body === 'object' ? body : {}
-  if (method === 'GET' && path === '/api/studio/materials') return { name: 'study_studio_materials', args: {} }
+  // study_list_materials 一次读两个接口（全部物料 + 工作台规格）：只按后一个记一次。
+  if (method === 'GET' && path === '/api/studio/materials') return { name: 'study_list_materials', args: {} }
   if (method === 'POST' && path === '/api/studio/prompt') return { name: 'study_studio_prompt', args }
   const planning = /^\/api\/projects\/([^/]+)\/planning(\/.*)?$/.exec(path)
   if (planning) {

@@ -111,6 +111,8 @@ export interface MaterialInfo {
   safeZone?: { x: number; y: number; width: number; height: number }
   generationAdvice?: string
   negativeSpaceHint?: string
+  /** 图像工作台有没有这种物料的规格；没有的不能加进物料清单生成。 */
+  workbench?: boolean
 }
 
 export function generationAdvice(size?: MaterialInfo['physicalMm']): string | undefined {
@@ -283,6 +285,7 @@ export class StudyApi {
         physicalMm: m.physicalMm,
         safeZone: m.safeZone,
         negativeSpaceHint: m.negativeSpaceHint,
+        workbench: m.workbench === true,
         // dsh-tools 的快照校验把 undefined 属性值视为非 JSON，整个输出作废；
         // 只有确有提示时才写这个键。
         ...(generationAdvice(m.physicalMm) ? { generationAdvice: generationAdvice(m.physicalMm) } : {}),

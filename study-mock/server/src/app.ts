@@ -60,6 +60,7 @@ import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
 import { registerStudioRoutes } from './studio/routes.ts';
+import { MATERIAL_BY_ID as STUDIO_MATERIAL_BY_ID } from './studio/materials.ts';
 import { registerTelemetry, type TelemetrySink } from './telemetry/index.ts';
 import type { VisualStore } from './visual/store.ts';
 import { registerContextRoutes } from './context/routes.ts';
@@ -422,6 +423,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       negativeSpaceHint: m.negativeSpaceHint,
       aspectLabel: m.aspectLabel,
       hasTemplate: m.hasTemplate,
+      // 图像工作台有没有这种物料的规格（字段、构图规则）。物料只有这一张表，工作台做得了的是其中一部分。
+      workbench: STUDIO_MATERIAL_BY_ID.has(m.id),
       generationPx: generationPixelsFor(m),
       printPx: printPixelsFor(m),
     })),

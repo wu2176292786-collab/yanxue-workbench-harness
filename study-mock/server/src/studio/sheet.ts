@@ -13,7 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 import { HttpError } from '../errors.ts';
-import { getMaterial } from '../materials.ts';
+import { getMaterial, isValidMaterialId } from '../materials.ts';
 import { newMaterialRowId, type MaterialRow } from '../projects/store.ts';
 import { MATERIALS, MATERIAL_BY_ID, defaultSizeIndex, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec } from './materials.ts';
 import { MATERIAL_PROMPTS, type FieldSpec } from './prompts.ts';
@@ -60,8 +60,6 @@ export interface StudioRowSpec {
 const bad = (code: string, message: string, status = 400): never => { throw new HttpError(status, code, message); };
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** 旧表 id → 工作台物料；旧表里工作台没有的物料（招生简章、车贴……）返回 null。 */
-const STUDIO_BY_PROJECT_ID = new Map(MATERIALS.flatMap((m) => { const id = projectMaterialId(m.id); return id ? [[id, m] as const] : []; }));
 
 function sizeFromSpec(material: MaterialSpec, size: StudioRowSpec['size']): MaterialSize {
   if ('custom' in size) return size.custom;
@@ -71,7 +69,7 @@ function sizeFromSpec(material: MaterialSpec, size: StudioRowSpec['size']): Mate
 /** 读行里的 specs.studio；没有（项目页或旧流程加的行）就按这种物料的默认值起一份，算用户加的、已确认。 */
 export function studioSpecOf(row: MaterialRow): { material: MaterialSpec; spec: StudioRowSpec } | null {
   const raw = isObj(row.specs.studio) ? row.specs.studio as Partial<StudioRowSpec> : null;
-  const material = (raw && typeof raw.materialId === 'string' ? MATERIAL_BY_ID.get(raw.materialId) : undefined) ?? STUDIO_BY_PROJECT_ID.get(row.materialId);
+  const material = MATERIAL_BY_ID.get(row.materialId);
   if (!material) return null;
   if (raw && raw.v === 1 && isObj(raw.size) && isObj(raw.values) && isObj(raw.sources)) {
     return { material, spec: { ...(raw as StudioRowSpec), rev: typeof raw.rev === 'number' ? raw.rev : 0, materialId: material.id, request: raw.request ?? null } };
@@ -167,6 +165,10 @@ export function newRows(raw: unknown, actor: Actor, facts: StudioFacts, existing
     const materialId = typeof entry.materialId === 'string' ? entry.materialId : '';
     const material = MATERIAL_BY_ID.get(materialId);
     const fields = MATERIAL_PROMPTS[materialId]?.fields;
+    // 物料清单里有、图像工作台还做不了的物料（车贴、招生简章……）：如实说做不了，不当成「没有这个物料」。
+    if (!material && isValidMaterialId(materialId)) {
+      return bad('unsupported_material', `「${getMaterial(materialId)!.name}」在图像工作台里还没有规格，不能加进物料清单生成。请如实告诉用户现在做不了；不要拿别的物料顶替。图像工作台能做的：${MATERIALS.filter((m) => projectMaterialId(m.id)).map((m) => `${m.id}（${m.name}）`).join('、')}`);
+    }
     if (!material || !fields) return bad('unknown_material', `没有物料 ${materialId || '（空）'}。可用的物料：${MATERIALS.map((m) => `${m.id}（${m.name}）`).join('、')}`);
     const rowMaterialId = projectMaterialId(material.id);
     if (!rowMaterialId) return bad('not_a_sheet_material', `${material.name}不放进物料清单：它在图像工作台里生成后设为项目主视觉`);

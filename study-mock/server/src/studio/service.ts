@@ -39,13 +39,11 @@ export const FACT_OF: Record<NonNullable<FieldSpec['from']>, (facts: StudioFacts
 };
 
 /**
- * 项目物料清单和素材归档（study_create_project / study_register_asset）用的是 ../materials.ts 那张旧表的 id。
- * 两张表里同一种物料有四个 id 不同，在这里对上；项目主视觉不是项目物料（它经 /visual/hero 登记），没有对应项。
+ * 物料只有一套编号：图像工作台里的物料用的就是项目物料清单（../materials.ts）的 id。
+ * 项目主视觉不是项目物料（它经 /visual/hero 登记），所以没有对应的清单行。
  */
-const PROJECT_ID_OF: Record<string, string | null> = { handheld: 'sign', tentcard: 'tent-card', taskcard: 'checkin', socialposter: 'social', keyvisual: null };
 export function projectMaterialId(studioId: string): string | null {
-  const mapped = studioId in PROJECT_ID_OF ? PROJECT_ID_OF[studioId]! : studioId;
-  return mapped !== null && isValidMaterialId(mapped) ? mapped : null;
+  return isValidMaterialId(studioId) ? studioId : null;
 }
 
 const bad = (code: string, message: string): never => { throw new HttpError(400, code, message); };

@@ -5,9 +5,10 @@
  * 这里只负责把请求发过去，再把结果整理成模型读得懂、照着做不会错的一段话。
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { StudioCatalog, StudioMaterial, StudioPromptRequest, StudioPromptResult, StudioSheet, StudioSheetAddItem, StudioSheetItem, StudioSheetUpdate } from './study-api.ts'
+import type { MaterialInfo, StudioCatalog, StudioMaterial, StudioPromptRequest, StudioPromptResult, StudioSheet, StudioSheetAddItem, StudioSheetItem, StudioSheetUpdate } from './study-api.ts'
 
 export interface StudioToolApi {
+  materials(signal?: AbortSignal): Promise<MaterialInfo[]>
   studioMaterials(signal?: AbortSignal): Promise<StudioCatalog>
   studioPrompt(body: StudioPromptRequest, signal?: AbortSignal): Promise<StudioPromptResult>
   sheet(projectId: string, signal?: AbortSignal): Promise<StudioSheet>
@@ -41,15 +42,33 @@ export function describeMaterial(material: StudioMaterial): string {
   ].filter(Boolean).join('\n')
 }
 
-export function describeCatalog(catalog: StudioCatalog, materialId?: string): string {
+/** 一张物料表：全部物料（all）+ 其中图像工作台做得了的那些的规格（catalog）。 */
+export interface MaterialTable { all: MaterialInfo[]; catalog: StudioCatalog }
+
+const sizeOf = (info: MaterialInfo) => (info.physicalMm ? `${info.physicalMm.width} × ${info.physicalMm.height} mm` : '尺寸未定')
+
+export function describeMaterials({ all, catalog }: MaterialTable, materialId?: string): string {
+  const studio = new Map(catalog.materials.map(m => [m.id, m]))
   if (materialId) {
-    const material = catalog.materials.find(m => m.id === materialId)
-    if (!material) return `没有物料 ${materialId}。可用的物料：${catalog.materials.map(m => `${m.id}（${m.name}）`).join('、')}`
-    return `${describeMaterial(material)}\n可选风格：${catalog.styles.join('、')}（也可以自己描述）`
+    const material = studio.get(materialId)
+    if (material) return `${describeMaterial(material)}\n可选风格：${catalog.styles.join('、')}（也可以自己描述）`
+    const info = all.find(m => m.id === materialId)
+    if (!info) return `没有物料 ${materialId}。可用的物料：${all.map(m => `${m.id}（${m.name}）`).join('、')}`
+    return [
+      `${info.id} · ${info.name}（${sizeOf(info)}）`,
+      '  图像工作台还没有这种物料的规格：不能加进物料清单，也不能用 study_studio_prompt 拼提示词。',
+      '  如实告诉用户现在做不了；不要拿别的物料顶替，也不要自己编提示词硬做。用户点名要用模板中心的模板时，可以用 study_list_templates 看有没有这种物料的模板。',
+    ].join('\n')
   }
+  const able = all.filter(m => studio.has(m.id))
+  const unable = all.filter(m => !studio.has(m.id))
+  // 项目主视觉不在项目物料清单里，但图像工作台能做。
+  const extra = catalog.materials.filter(m => !all.some(info => info.id === m.id))
   return [
-    `图像工作台共 ${catalog.materials.length} 种物料（要看某一种的全部字段，带 materialId 再查一次）：`,
-    ...catalog.materials.map(m => `- ${m.id} · ${m.name}：默认 ${m.sizes[m.defaultSizeIndex]?.text ?? '—'}；必填 ${m.fields.filter(f => f.required).map(f => f.key).join('、') || '无'}`),
+    `研学物料共 ${all.length + extra.length} 种（要看某一种的全部字段，带 materialId 再查一次）。`,
+    `图像工作台做得了的 ${able.length + extra.length} 种：`,
+    ...[...able.map(info => studio.get(info.id)!), ...extra].map(m => `- ${m.id} · ${m.name}：默认 ${m.sizes[m.defaultSizeIndex]?.text ?? '—'}；必填 ${m.fields.filter(f => f.required).map(f => f.key).join('、') || '无'}${m.projectMaterialId === null ? '（不进物料清单，生成后设为项目主视觉）' : ''}`),
+    ...(unable.length ? [`图像工作台还做不了的 ${unable.length} 种（不能加进物料清单生成；用户要这些时如实说现在做不了）：`, ...unable.map(info => `- ${info.id} · ${info.name}（${sizeOf(info)}）`)] : []),
     `可选风格：${catalog.styles.join('、')}（也可以自己描述）`,
   ].join('\n')
 }
@@ -117,7 +136,7 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_sheet_add',
-      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认，并说明每种为什么需要。空着的字段会从项目资料带入，不用你再填一遍。values 只填用户原话里说过的内容：用户没说的队名、队色、口号、副标题、亮点文案一律留空（这一行会显示「待补内容」），然后问用户，不要自己起名字或写文案填进去——想给建议就写在回复里让用户挑。物料 id 只能用 study_studio_materials 列出的；目录里没有用户要的物料时，如实告诉用户现在做不了，不要拿别的物料顶替，也不要编 id。',
+      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认，并说明每种为什么需要。空着的字段会从项目资料带入，不用你再填一遍。values 只填用户原话里说过的内容：用户没说的队名、队色、口号、副标题、亮点文案一律留空（这一行会显示「待补内容」），然后问用户，不要自己起名字或写文案填进去——想给建议就写在回复里让用户挑。物料 id 只能用 study_list_materials 列出的；目录里没有用户要的物料时，如实告诉用户现在做不了，不要拿别的物料顶替，也不要编 id。',
       parameters: {
         projectId: PROJECT_ID,
         items: {
@@ -125,7 +144,7 @@ export function studioTools(api: StudioToolApi) {
           items: {
             type: 'object', additionalProperties: false,
             properties: {
-              materialId: { type: 'string', required: true, description: '物料 id，来自 study_studio_materials' },
+              materialId: { type: 'string', required: true, description: '物料 id，来自 study_list_materials' },
               quantity: { type: 'integer', description: '份数，默认 1' },
               sizeIndex: { type: 'integer', description: '用第几个预设尺寸；不填用默认尺寸' },
               customSize: CUSTOM_SIZE,
@@ -185,31 +204,32 @@ export function studioTools(api: StudioToolApi) {
       },
     }),
     defineTool({
-      name: 'study_studio_materials',
-      description: '列出图像工作台的研学物料（和用户在图像工作台左侧看到的是同一份）。不带参数给总览；带 materialId 给这一种的全部尺寸、字段 key、是否必填、字数上限、可选项、哪些只留位置。调用 study_studio_prompt 之前先查这一种。',
+      name: 'study_list_materials',
+      description: '列出研学物料——只有这一张表。不带参数给总览：每种物料的 id、成品尺寸，以及图像工作台做不做得了。带 materialId 给这一种的细节：图像工作台做得了的，给全部尺寸、字段 key、是否必填、字数上限、可选项、哪些只留位置；做不了的，如实说明。推荐物料、往物料清单里加物料、拼提示词之前先查。',
       parameters: {
         materialId: { type: 'string', description: '物料 id，例如 banner。不填则列出全部物料的总览' },
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (args, value: any) => [{ type: 'text', text: describeCatalog(value as StudioCatalog, args.materialId) }],
+        render: (args, value: any) => [{ type: 'text', text: describeMaterials(value as MaterialTable, args.materialId) }],
       },
       async execute(_args, exec) {
-        return await api.studioMaterials(exec.signal) as any
+        const [all, catalog] = await Promise.all([api.materials(exec.signal), api.studioMaterials(exec.signal)])
+        return { all, catalog } as any
       },
     }),
     defineTool({
       name: 'study_studio_prompt',
-      description: '按图像工作台的规则，把一种物料和填写内容拼成生图提示词（和用户在图像工作台里点「生成」用的是同一段）。不生图、不扣积分。只填用户说过的或项目里有的内容；values 的 key 必须来自 study_studio_materials。带 projectId 时，空着的字段从项目资料带入，并用上项目的视觉规范。拿到 imageGenArgs 后原样交给 generate_image。',
+      description: '按图像工作台的规则，把一种物料和填写内容拼成生图提示词（和用户在图像工作台里点「生成」用的是同一段）。不生图、不扣积分。只填用户说过的或项目里有的内容；values 的 key 必须来自 study_list_materials。带 projectId 时，空着的字段从项目资料带入，并用上项目的视觉规范。拿到 imageGenArgs 后原样交给 generate_image。',
       parameters: {
-        materialId: { type: 'string', required: true, description: '物料 id，来自 study_studio_materials' },
+        materialId: { type: 'string', required: true, description: '物料 id，来自 study_list_materials' },
         values: { type: 'object', additionalProperties: true, description: '字段 key → 文字。key 只能用这种物料的字段 key' },
         sizeIndex: { type: 'integer', description: '用第几个预设尺寸；不填用这种物料的默认尺寸' },
         customSize: {
           type: 'object', additionalProperties: false, description: '自定义成品尺寸；填了就不用 sizeIndex',
           properties: { w: { type: 'number', description: '宽' }, h: { type: 'number', description: '高' }, unit: { type: 'string', enum: ['cm', 'mm', 'px'] } },
         },
-        style: { type: 'string', description: '风格：study_studio_materials 列出的风格词，或一句自己的描述（最多 80 字）。不填由模型按主题判断' },
+        style: { type: 'string', description: '风格：study_list_materials 列出的风格词，或一句自己的描述（最多 80 字）。不填由模型按主题判断' },
         extra: { type: 'string', description: '用户补充的画面要求，最多 200 字' },
         projectId: { type: 'string', description: '研学项目编号（p_ 开头）。属于某个项目的物料要带上' },
         model: { type: 'string', description: '打算用的生图模型 id；填了会按这个模型接受的比例出图，不填只用所有模型都接受的比例' },

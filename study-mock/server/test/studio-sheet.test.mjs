@@ -121,7 +121,11 @@ describe('加物料', () => {
 
   test('认不出的物料、认不出的字段、项目主视觉：拒绝并说清楚', async () => {
     const { add } = await fresh();
-    assert.equal((await add([{ materialId: 'sign' }])).json().error, 'unknown_material');
+    assert.equal((await add([{ materialId: 'bus-sign' }])).json().error, 'unknown_material');
+    // 物料清单里有、图像工作台还做不了的：如实说做不了，不是「没有这个物料」。
+    const unsupported = await add([{ materialId: 'bus-sticker' }]);
+    assert.equal(unsupported.json().error, 'unsupported_material');
+    assert.match(unsupported.json().message, /「车贴」在图像工作台里还没有规格/);
     assert.equal((await add([{ materialId: 'banner', values: { slogan: '走进自然' } }])).json().error, 'unknown_field');
     const hero = await add([{ materialId: 'keyvisual' }]);
     assert.equal(hero.json().error, 'not_a_sheet_material');
@@ -242,7 +246,7 @@ describe('和项目物料清单是同一批行', () => {
     const added = await app.inject({ method: 'POST', url: `/api/projects/${id}/materials`, headers: USER, payload: { materials: [{ materialId: 'sign', quantity: 4 }, { materialId: 'bus-sticker', quantity: 2 }] } });
     assert.equal(added.statusCode, 201, added.body);
     const { items, counts } = await sheet();
-    assert.deepEqual([items[0].materialId, items[0].name, items[0].quantity, items[0].confirmed, items[0].state, items[0].revision], ['handheld', '手举牌', 4, true, 'incomplete', 0]);
+    assert.deepEqual([items[0].materialId, items[0].name, items[0].quantity, items[0].confirmed, items[0].state, items[0].revision], ['sign', '手举牌', 4, true, 'incomplete', 0]);
     assert.deepEqual([items[1].supported, items[1].projectMaterialId], [false, 'bus-sticker']);
     assert.equal(counts.unsupported, 1);
     const filled = await call('PATCH', `/items/${items[0].rowId}`, { expectedRevision: 0, values: { title: '探索队', shape: '圆形' } });
@@ -252,7 +256,7 @@ describe('和项目物料清单是同一批行', () => {
 
   test('任务单加的行在项目里看得到；项目页整份替换 specs 时不会冲掉任务单的内容', async () => {
     const { app, id, add, item } = await fresh();
-    const rowId = (await add([{ materialId: 'handheld', values: { title: '探索队', shape: '圆形' } }])).json().added[0].rowId;
+    const rowId = (await add([{ materialId: 'sign', values: { title: '探索队', shape: '圆形' } }])).json().added[0].rowId;
     const project = (await app.inject({ method: 'GET', url: `/api/projects/${id}`, headers: USER })).json();
     assert.deepEqual(project.materials.map((m) => [m.id, m.materialId]), [[rowId, 'sign']]);
     const patched = await app.inject({ method: 'PATCH', url: `/api/projects/${id}/materials/${rowId}`, headers: USER, payload: { specs: { titleOverride: '合影手举牌', studio: { v: 1, confirmed: true } } } });

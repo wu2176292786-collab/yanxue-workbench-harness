@@ -1,7 +1,7 @@
 /** 物料工作台的本地状态：各物料各自记住、刷新不丢、历史能载回当时的填写内容。 */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_STATE, applyGeneration, findGeneration, hasDraft, loadState, projectStorage, rememberGeneration, saveState, type StudioState } from '../src/client/studio/store.ts'
+import { DEFAULT_STATE, applyGeneration, findGeneration, hasDraft, loadState, projectStorage, rememberGeneration, reviveForm, saveState, type StudioState } from '../src/client/studio/store.ts'
 
 const KNOWN = new Set(['banner', 'poster', 'certificate'])
 const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) }, raw: m } }
@@ -163,4 +163,18 @@ test('A→B→C 切换：刷新前保存 A，清空旧项目上下文，丢弃�
     globalThis.fetch = original
     Reflect.deleteProperty(globalThis, 'window')
   }
+})
+
+test('物料编号统一之前按旧编号存的草稿和历史：照样认得，换成现在的编号', () => {
+  const known = new Set(['sign', 'tent-card', 'checkin', 'social', 'banner'])
+  const revived = reviveForm({
+    materialId: 'handheld', sizeIndex: { handheld: 1, tentcard: 'custom' }, custom: { tentcard: { w: '21', h: '10', unit: 'cm' } },
+    values: { handheld: { title: '探索队' }, taskcard: { title: '观鸟任务' }, socialposter: { title: '春日研学' }, banner: { title: '湿地观鸟' } },
+    extras: { handheld: '多留白' },
+  }, known)
+  assert.equal(revived.materialId, 'sign')
+  assert.deepEqual(revived.sizeIndex, { sign: 1, 'tent-card': 'custom' })
+  assert.deepEqual(revived.custom, { 'tent-card': { w: '21', h: '10', unit: 'cm' } })
+  assert.deepEqual(Object.keys(revived.values!).sort(), ['banner', 'checkin', 'sign', 'social'])
+  assert.deepEqual(revived.extras, { sign: '多留白' })
 })

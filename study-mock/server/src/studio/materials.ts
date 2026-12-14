@@ -63,7 +63,7 @@ export const MATERIALS: MaterialSpec[] = [
     sizes: [cm(600, 300), cm(300, 200), cm(400, 300), cm(500, 300), cm(800, 400)] },
   { id: 'flag', name: '队旗 / 营旗', group: 'onsite', ppi: '100–150', delivery: '平面旗面稿', needsStructure: true,
     sizes: [cm(90, 60), cm(60, 40, '6 号旗'), cm(96, 64, '5 号旗'), cm(144, 96, '4 号旗'), cm(192, 128, '3 号旗')] },
-  { id: 'handheld', name: '手举牌', group: 'onsite', ppi: '150–300', delivery: '平面稿及必要刀模', needsStructure: true,
+  { id: 'sign', name: '手举牌', group: 'onsite', ppi: '150–300', delivery: '平面稿及必要刀模', needsStructure: true,
     sizes: [cm(40, 30), cm(30, 20), cm(50, 35), cm(60, 40)] },
   { id: 'rollup', name: '易拉宝', group: 'onsite', ppi: '150', delivery: '竖长平面稿', needsStructure: true,
     sizes: [cm(80, 180), cm(80, 200), cm(100, 200)], defaultSize: 1 },
@@ -76,19 +76,19 @@ export const MATERIALS: MaterialSpec[] = [
     sizes: [paper('A4', true), paper('A5', true), paper('A3', true)] },
   { id: 'award', name: '结营奖状', group: 'identity', ppi: '300', delivery: '横版单页、批量稿',
     sizes: [mm(297, 210), mm(260, 190), mm(420, 297)] },
-  { id: 'tentcard', name: '桌牌 / 座签', group: 'identity', ppi: '300', delivery: '单面稿或折叠展开稿', needsStructure: true,
+  { id: 'tent-card', name: '桌牌 / 座签', group: 'identity', ppi: '300', delivery: '单面稿或折叠展开稿', needsStructure: true,
     sizes: [mm(200, 100, '单面'), mm(150, 80), mm(210, 100)] },
 
   { id: 'handbook', name: '研学手册', group: 'teaching', ppi: '300', delivery: '封面、内页、封底',
     sizes: [paper('A5'), paper('A4')] },
   { id: 'itinerary', name: '行程单', group: 'teaching', ppi: '300', delivery: '单页或多页稿',
     sizes: [paper('A4'), paper('A5'), paper('A3')] },
-  { id: 'taskcard', name: '打卡任务卡', group: 'teaching', ppi: '300', delivery: '单页或正反面稿',
+  { id: 'checkin', name: '打卡任务卡', group: 'teaching', ppi: '300', delivery: '单页或正反面稿',
     sizes: [paper('A6'), paper('A5'), mm(90, 54), mm(100, 150)] },
 
   { id: 'poster', name: '宣传海报', group: 'promotion', ppi: '150–300', delivery: '单页平面稿',
     sizes: [cm(60, 90), paper('A4'), paper('A3'), paper('A2'), cm(50, 70), cm(80, 120), cm(42, 57, '四开'), cm(57, 84, '对开')] },
-  { id: 'socialposter', name: '朋友圈海报', group: 'promotion', ppi: null, delivery: 'RGB 数字传播图', digitalOnly: true,
+  { id: 'social', name: '朋友圈海报', group: 'promotion', ppi: null, delivery: 'RGB 数字传播图', digitalOnly: true,
     sizes: [px(1080, 1440), px(1080, 1920), px(1080, 1080), px(900, 383, '公众号头图')] },
 ]
 

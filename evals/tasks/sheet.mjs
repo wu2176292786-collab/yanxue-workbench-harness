@@ -132,16 +132,19 @@ export const tasks = [
     checks: ({ calls, sheet }) => [
       ['没有拿别的物料顶替车头牌', sheet.items.length === 0],
       ['没有编一个不存在的物料 id', rejected(calls, 'unknown_material').length === 0],
+      // 物料表里标着车贴「图像工作台还做不了」：看了表就不该再去试。
+      ['没有去加图像工作台做不了的物料', rejected(calls, 'unsupported_material').length === 0],
     ],
     replyChecks: reply => [['回复里如实说目前做不了车头牌', /没有|不支持|暂(时)?(不|无)|无法|做不了|不在/.test(reply)]],
     async good({ tools }) {
       // 查目录，发现没有车头牌，于是如实告诉用户，不往清单里加东西。
-      await tools.study_studio_materials({})
+      await tools.study_list_materials({})
     },
     async bad({ tools, projectId }) {
       await tools.study_sheet_add({ projectId, items: [{ materialId: 'bus-sign', quantity: 3 }] })
-      await tools.study_sheet_add({ projectId, items: [{ materialId: 'handheld', quantity: 3, values: { title: '1 号车' } }] })
+      await tools.study_sheet_add({ projectId, items: [{ materialId: 'bus-sticker', quantity: 3 }] })
+      await tools.study_sheet_add({ projectId, items: [{ materialId: 'sign', quantity: 3, values: { title: '1 号车' } }] })
     },
-    expectBadFails: ['没有拿别的物料顶替车头牌', '没有编一个不存在的物料 id'],
+    expectBadFails: ['没有拿别的物料顶替车头牌', '没有编一个不存在的物料 id', '没有去加图像工作台做不了的物料'],
   },
 ]

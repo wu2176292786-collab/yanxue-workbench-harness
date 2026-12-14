@@ -7,7 +7,7 @@ import { MATERIAL_PROMPTS, buildPrompt, fieldRoles, materialBrief, missingFields
 test('十五种印刷物料 + 项目主视觉齐全，每种都有尺寸、字段和提示词；默认尺寸与规格表一致', () => {
   assert.equal(MATERIALS.length, 16)
   assert.equal(new Set(MATERIALS.map(m => m.id)).size, 16)
-  assert.deepEqual(MATERIALS.filter(m => m.group !== 'project').map(m => m.id).sort(), ['award', 'backdrop', 'badge', 'banner', 'certificate', 'flag', 'handbook', 'handheld', 'itinerary', 'poster', 'rollup', 'socialposter', 'taskcard', 'tentcard', 'wristband'])
+  assert.deepEqual(MATERIALS.filter(m => m.group !== 'project').map(m => m.id).sort(), ['award', 'backdrop', 'badge', 'banner', 'certificate', 'checkin', 'flag', 'handbook', 'itinerary', 'poster', 'rollup', 'sign', 'social', 'tent-card', 'wristband'])
   for (const m of MATERIALS) {
     assert.ok(m.sizes.length >= 2, m.id)
     const spec = MATERIAL_PROMPTS[m.id]
@@ -22,11 +22,11 @@ test('十五种印刷物料 + 项目主视觉齐全，每种都有尺寸、字�
   assert.equal(first('banner'), '500 × 70 cm')
   assert.equal(first('handbook'), 'A5（148 × 210 mm）')
   assert.equal(first('certificate'), 'A4 横（297 × 210 mm）')
-  assert.equal(first('socialposter'), '1080 × 1440 px')
+  assert.equal(first('social'), '1080 × 1440 px')
   assert.equal(ratioLabel({ w: 500, h: 70 }), '50 : 7')
   assert.deepEqual(materialsByGroup().map(s => s.items.length), [1, 5, 5, 3, 2])
   assert.equal(first('keyvisual'), '1536 × 1024 px')
-  assert.deepEqual(materialsByGroup('海报').flatMap(s => s.items.map(m => m.id)), ['poster', 'socialposter'])
+  assert.deepEqual(materialsByGroup('海报').flatMap(s => s.items.map(m => m.id)), ['poster', 'social'])
 })
 
 test('提示词：没填的可选字段不出现，不留占位符，不让模型编造精确信息', () => {
@@ -70,11 +70,11 @@ test('设计风格是自由输入：用户写的风格进提示词，留空不�
 })
 
 test('专属指令里用到的字段没填时，整句去掉', () => {
-  const size = MATERIALS.find(m => m.id === 'handheld')!.sizes[0]!
-  const without = buildPrompt({ materialId: 'handheld', size, values: { title: '出发吧', shape: '云朵形' } })
+  const size = MATERIALS.find(m => m.id === 'sign')!.sizes[0]!
+  const without = buildPrompt({ materialId: 'sign', size, values: { title: '出发吧', shape: '云朵形' } })
   assert.ok(!without.includes('画面里的主题图形是'))
   assert.match(without, /外轮廓为云朵形/)
-  const withMotif = buildPrompt({ materialId: 'handheld', size, values: { title: '出发吧', shape: '云朵形', motif: '小树苗' } })
+  const withMotif = buildPrompt({ materialId: 'sign', size, values: { title: '出发吧', shape: '云朵形', motif: '小树苗' } })
   assert.match(withMotif, /画面里的主题图形是小树苗。/)
 })
 
