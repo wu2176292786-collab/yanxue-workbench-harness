@@ -122,7 +122,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
   app.patch('/api/projects/:id/studio/sheet/items/:rowId', async (req) => {
     const { project, projectStore } = await open(req, true);
     const row = await rowOf(req, projectStore, project.projectId);
-    const patch = editRow(row, bodyOf(req), actorOf(req));
+    const patch = editRow(row, bodyOf(req), actorOf(req), project);
     if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch);
     if (patch?.specs) noteTelemetry(req, fieldStats(studioSpecOf(row)?.spec ?? null, patch.specs.studio as StudioRowSpec, actorOf(req)));
     return { changed: patch !== null, item: await freshItem(projectStore, project.projectId, row.id) };

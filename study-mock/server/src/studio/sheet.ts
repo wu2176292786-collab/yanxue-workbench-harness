@@ -153,6 +153,15 @@ function specsWith(row: Pick<MaterialRow, 'specs'>, spec: StudioRowSpec): Record
   return specs;
 }
 
+/**
+ * 来源按事实认定，不按谁提交的：Agent 填的内容如果和项目资料里的某一项一字不差，它就是项目资料，不算 Agent 写的。
+ * 这样「Agent 写了什么」只剩下它自己拿主意的那部分，用户核对时看这些就够了。
+ */
+function sourceOf(value: string, actor: Actor, facts: StudioFacts | null): ValueSource {
+  if (actor !== 'agent' || !facts) return actor;
+  return Object.values(FACT_OF).some((read) => oneLine(read(facts) ?? '') === value) ? 'project' : 'agent';
+}
+
 export const SHEET_LIMITS = { addAtOnce: 20, rows: 60 } as const;
 
 /** 新加的行。Agent 加的是「待确认」；空着的字段从项目资料带入并记下来源。 */
@@ -174,7 +183,7 @@ export function newRows(raw: unknown, actor: Actor, facts: StudioFacts, existing
     if (!rowMaterialId) return bad('not_a_sheet_material', `${material.name}不放进物料清单：它在图像工作台里生成后设为项目主视觉`);
     const size = sizeOf(material, entry);
     const values = valuesOf(material, fields, entry.values);
-    const sources: Record<string, ValueSource> = Object.fromEntries(Object.keys(values).map((key) => [key, actor]));
+    const sources: Record<string, ValueSource> = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, sourceOf(value, actor, facts)]));
     for (const field of fields) {
       if (!field.from || values[field.key]) continue;
       const fact = oneLine(FACT_OF[field.from](facts) ?? '');
@@ -205,7 +214,7 @@ function assertFresh(spec: StudioRowSpec, expectedRevision: unknown): void {
 }
 
 /** 改一行的内容。返回要写回去的 patch；没有任何变化时返回 null。 */
-export function editRow(row: MaterialRow, body: Record<string, unknown>, actor: Actor): { quantity?: number; specs?: Record<string, unknown> } | null {
+export function editRow(row: MaterialRow, body: Record<string, unknown>, actor: Actor, facts: StudioFacts | null = null): { quantity?: number; specs?: Record<string, unknown> } | null {
   const { material, spec } = requireStudio(row);
   const fields = MATERIAL_PROMPTS[material.id]!.fields;
   assertFresh(spec, body.expectedRevision);
@@ -227,7 +236,7 @@ export function editRow(row: MaterialRow, body: Record<string, unknown>, actor: 
       }
     }
     for (const key of touched) {
-      if (incoming[key]) { next.values[key] = incoming[key]!; next.sources[key] = actor; }
+      if (incoming[key]) { next.values[key] = incoming[key]!; next.sources[key] = sourceOf(incoming[key]!, actor, facts); }
       else { delete next.values[key]; delete next.sources[key]; }
     }
   }

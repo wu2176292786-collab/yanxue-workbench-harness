@@ -133,6 +133,18 @@ describe('加物料', () => {
   });
 });
 
+describe('来源按事实认定', () => {
+  test('Agent 把项目资料原样填进来：算项目资料，不算 Agent 写的；它自己拿主意的才标成 Agent', async () => {
+    const { add, call } = await fresh();
+    const added = (await add([{ materialId: 'banner', values: { title: '湿地观鸟自然探索研学营', subtitle: '湿地生态与候鸟观察', organization: '阳光实验小学' } }], AGENT)).json().added[0];
+    assert.deepEqual(added.sources, { title: 'project', subtitle: 'project', organization: 'project', date: 'project' });
+    const edited = (await call('PATCH', `/items/${added.rowId}`, { expectedRevision: 1, values: { subtitle: '逐梦湿地 振翅启航', date: '2027年4月12日' } }, AGENT)).json().item;
+    assert.deepEqual([edited.sources.subtitle, edited.sources.date], ['agent', 'project']);
+    const byUser = (await add([{ materialId: 'poster', values: { title: '湿地观鸟自然探索研学营' } }])).json().added[0];
+    assert.equal(byUser.sources.title, 'user', '用户填的就是用户填的');
+  });
+});
+
 describe('改内容', () => {
   test('要带读到的版本号；对不上就拒绝，不覆盖', async () => {
     const { add, call, item } = await fresh();
