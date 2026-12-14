@@ -169,3 +169,26 @@ test('Agent 读到的清单写清楚有没有用户批准的生成批次、还�
   assert.doesNotMatch(approved, /要生成得先有用户批准的批次/)
   assert.match(describeSheet({ ...SHEET, run: { ...run, outdated: 1 }, items: [{ ...ready, run: { id: 'run_1', claimed: false, valid: false } }] }), /批准失效，请用户重新批准/)
 })
+
+test('静默重读：内容变了才更新，不显示读取中；读失败不报错、保留原内容；换了项目的旧结果不采用', async () => {
+  let current: Sheet = SHEET
+  let broken = false
+  let calls = 0
+  const { impl } = fake(() => { calls += 1; return broken ? { status: 502, json: {} } : { json: current } })
+  const store = createSheetStore(impl)
+  await store.load('p_1')
+  let renders = 0
+  store.subscribe(() => { renders += 1 })
+  await store.refresh()
+  assert.deepEqual([calls, renders], [2, 0], '内容没变，不触发重绘')
+  current = { ...SHEET, items: [{ ...ITEM, revision: 4, values: { title: '助手刚改的' } }, SHEET.items[1]!] }
+  await store.refresh()
+  assert.deepEqual([renders, store.getSnapshot().sheet?.items[0]?.values?.title, store.getSnapshot().loading], [1, '助手刚改的', false])
+  broken = true
+  await store.refresh()
+  assert.deepEqual([store.getSnapshot().error, store.getSnapshot().sheet?.items.length], [null, 2])
+  broken = false
+  current = { ...SHEET, projectId: 'p_2', items: [] }
+  await store.refresh()
+  assert.equal(store.getSnapshot().sheet?.items.length, 2, '别的项目的清单不采用')
+})

@@ -78,6 +78,7 @@ const sheets = createSheetStore()
 const useSheet = () => useSyncExternalStore(sheets.subscribe, sheets.getSnapshot)
 /** Agent 在对话里改了清单后，宿主可以派发这个事件让界面重读；回到窗口时也会重读。 */
 export const SHEET_CHANGED = 'study:sheet-changed'
+const SHEET_POLL_MS = 5000
 
 const MATERIAL_ICON: Record<string, string> = {
   keyvisual: '🌟', banner: '🚩', backdrop: '🖼️', flag: '🏳️', sign: '🪧', rollup: '📜', badge: '🪪', wristband: '➰', certificate: '📃',
@@ -119,7 +120,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const current = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
   const sheetSnap = useSheet()
 
-  // 物料清单跟着当前项目走；回到窗口、或被告知清单变了，就重读一次。
+  // 物料清单跟着当前项目走；回到窗口、或被告知清单变了，就重读一次；平时每隔几秒静默对一次。
   const sheetProject = scope ? scope.projectId : undefined
   useEffect(() => {
     if (sheetProject === undefined) return
@@ -127,7 +128,9 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     const reload = () => { void sheets.reload() }
     window.addEventListener('focus', reload)
     window.addEventListener(SHEET_CHANGED, reload)
-    return () => { window.removeEventListener('focus', reload); window.removeEventListener(SHEET_CHANGED, reload) }
+    // 助手改清单不会通知界面：窗口可见时每隔几秒静默对一次。
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void sheets.refresh() }, SHEET_POLL_MS)
+    return () => { clearInterval(timer); window.removeEventListener('focus', reload); window.removeEventListener(SHEET_CHANGED, reload) }
   }, [sheetProject])
   // 打开清单上的一行：它的内容就是表单内容（清单是准的那一份，覆盖这种物料在本机的草稿）。
   const openRow = (item: SheetItem, onPicked?: () => void) => {

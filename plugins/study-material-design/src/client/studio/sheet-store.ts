@@ -40,6 +40,24 @@ export function createSheetStore(fetchImpl?: Fetch) {
     }
   }
 
+  /**
+   * 静默重读：助手在对话里改了清单，界面几秒内跟上。不显示「正在读取」、读失败不报错（下一轮再试），
+   * 内容没变就什么都不动，所以不会闪、不会打断正在进行的操作。
+   */
+  let refreshing = false
+  const refresh = async () => {
+    const projectId = snapshot.projectId
+    if (!projectId || refreshing || snapshot.loading) return
+    refreshing = true
+    try {
+      const sheet = await getSheet(projectId, undefined, fetchImpl)
+      if (snapshot.projectId !== projectId || snapshot.loading || sheet.projectId !== projectId) return
+      if (JSON.stringify(sheet) === JSON.stringify(snapshot.sheet)) return
+      const stillThere = snapshot.activeRowId !== null && sheet.items.some(item => item.rowId === snapshot.activeRowId)
+      set({ sheet, error: null, ...(stillThere ? {} : { activeRowId: null, openedRevision: null }) })
+    } catch { /* 下一轮再试 */ } finally { refreshing = false }
+  }
+
   /** 后端刚返回了这一行的最新内容：直接换掉，不用整张重读。 */
   const put = (projectId: string, item: SheetItem, previousRevision?: number) => {
     if (!snapshot.sheet || projectId !== snapshot.projectId) return
@@ -57,6 +75,7 @@ export function createSheetStore(fetchImpl?: Fetch) {
     getSnapshot: () => snapshot,
     load,
     reload: () => load(snapshot.projectId),
+    refresh,
     put,
     replace: (sheet: Sheet) => { if (sheet.projectId === snapshot.projectId) set({ sheet }) },
     open: (rowId: string | null) => set({
