@@ -546,6 +546,8 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   // 表单对应清单上的哪一行：只有这一行确实是当前这种物料时才算数。
   const opened = sheetSnap.sheet?.items.find(item => item.rowId === sheetSnap.activeRowId)
   const activeRow = sheetSnap.projectId === projectId && opened && opened.supported && opened.materialId === id ? opened : null
+  /** 这一行里哪些内容是助手填的（不是项目资料、也不是用户填的）：生成前请用户看一眼。 */
+  const agentFilled = activeRow ? spec!.fields.filter(f => activeRow.sources?.[f.key] === 'agent' && values[f.key] === activeRow.values?.[f.key]).map(f => f.label) : []
   const sheetForm = (): SheetForm => ({ materialId: id, picked, size: size!, values, style: s.style, extra })
   const promptInput = { materialId: id, size: size!, values, style: s.style, extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }
   const prompt = ready ? buildPrompt({ ...promptInput, visualSpec: projectSpec, scenePlan: currentPlan }) : ''
@@ -849,6 +851,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       {id !== 'keyvisual' && projectId && (activeRow
         ? <p className="yx-ms-sheet-status" role="status">
             <span>物料清单：{activeRow.stateLabel}{activeRow.addedBy === 'agent' && !activeRow.confirmed ? '（助手提议，点生成即确认）' : ''}</span>
+            {agentFilled.length > 0 && <span>助手填的，请核对：{agentFilled.join('、')}</span>}
             {activeRow.state === 'done' && <button type="button" className="yx-ms-link" disabled={sheetBusy || busy} onClick={() => void reopenRow()}>撤回归档</button>}
           </p>
         : <p className="yx-ms-sheet-status">

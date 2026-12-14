@@ -98,7 +98,7 @@ export function describeSheetItem(item: StudioSheetItem): string {
   if (!item.supported) return `- ${item.rowId} · ${item.name} ×${item.quantity}：${item.note ?? '图像工作台没有这种物料的规格'}${item.assetId ? '（已归档）' : ''}`
   const values = Object.entries(item.values ?? {}).map(([key, value]) => `${key}「${value}」（${SOURCE_TEXT[item.sources?.[key] ?? 'user']}）`).join('；')
   return [
-    `- ${item.rowId} · ${item.name} ×${item.quantity} · ${item.size?.text ?? ''} · 第 ${item.revision} 版 · ${item.stateLabel}${item.changedAfterArchive ? '（归档后内容又改过，成品可能对不上）' : ''}`,
+    `- ${item.rowId} · ${item.name} ×${item.quantity} · ${item.size?.text ?? ''} · 第 ${item.revision} 版 · ${item.stateLabel}${item.addedBy === 'agent' ? (item.requestedAs ? `（用户点名：${item.requestedAs}）` : '（你提议的，用户没点名）') : ''}${item.changedAfterArchive ? '（归档后内容又改过，成品可能对不上）' : ''}`,
     values ? `  内容：${values}` : '  内容：还没填',
     item.missing?.length ? `  缺必填：${item.missing.map(m => `${m.key}（${m.label}）`).join('、')}` : '',
     item.next ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
@@ -136,7 +136,7 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_sheet_add',
-      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认，并说明每种为什么需要。空着的字段会从项目资料带入，不用你再填一遍。values 只填用户原话里说过的内容：用户没说的队名、队色、口号、副标题、亮点文案一律留空（这一行会显示「待补内容」），然后问用户，不要自己起名字或写文案填进去——想给建议就写在回复里让用户挑。物料 id 只能用 study_list_materials 列出的；目录里没有用户要的物料时，如实告诉用户现在做不了，不要拿别的物料顶替，也不要编 id。',
+      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认。用户点名要的物料，在 requestedAs 里写用户原话里的叫法；后端会核对叫法和物料是不是同一种，不是就拒绝——目录里没有用户要的物料时如实说现在做不了，不要拿别的顶替。空着的字段会从项目资料带入，不用你再填。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话（文字要逐字出现在原话里），没有出处会被拒绝；用户没说的队名、队色、口号、副标题留空，想给建议就写在回复里让用户挑。',
       parameters: {
         projectId: PROJECT_ID,
         items: {
@@ -145,10 +145,12 @@ export function studioTools(api: StudioToolApi) {
             type: 'object', additionalProperties: false,
             properties: {
               materialId: { type: 'string', required: true, description: '物料 id，来自 study_list_materials' },
+              requestedAs: { type: 'string', description: '用户原话里对这种物料的叫法，例如「横幅」「车头牌」。用户点名要的才填；你自己提议的不填' },
               quantity: { type: 'integer', description: '份数，默认 1' },
               sizeIndex: { type: 'integer', description: '用第几个预设尺寸；不填用默认尺寸' },
               customSize: CUSTOM_SIZE,
-              values: { type: 'object', additionalProperties: true, description: '字段 key → 文字' },
+              values: { type: 'object', additionalProperties: true, description: '字段 key → 文字。项目资料里有的不用填' },
+              evidence: { type: 'object', additionalProperties: true, description: '字段 key → 用户原话。values 里每个不是项目资料的文字都要给：那几个字要逐字出现在这句原话里' },
               style: { type: 'string', description: '风格词或一句描述' },
               extra: { type: 'string', description: '补充的画面要求，最多 200 字' },
             },
@@ -165,12 +167,13 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_sheet_update',
-      description: '改物料清单里一行的内容、尺寸、风格或份数。要带上 study_sheet_get 读到的这一行的版本号。用户亲手填的内容你不能改（会被拒绝，这时去问用户）；已归档的行也不能改。把某个字段设为空字符串是清空它。',
+      description: '改物料清单里一行的内容、尺寸、风格或份数。要带上 study_sheet_get 读到的这一行的版本号。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话，没有出处会被拒绝。用户亲手填的内容你不能改（会被拒绝，这时去问用户）；已归档的行也不能改。把某个字段设为空字符串是清空它。',
       parameters: {
         projectId: PROJECT_ID,
         rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）' },
         expectedRevision: { type: 'integer', required: true, description: '你读到的这一行的版本号' },
         values: { type: 'object', additionalProperties: true, description: '要填或要改的字段 key → 文字' },
+        evidence: { type: 'object', additionalProperties: true, description: '字段 key → 用户原话。values 里每个不是项目资料的文字都要给：那几个字要逐字出现在这句原话里' },
         quantity: { type: 'integer', description: '份数' },
         sizeIndex: { type: 'integer', description: '改用第几个预设尺寸' },
         customSize: CUSTOM_SIZE,

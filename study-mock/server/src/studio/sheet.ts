@@ -55,6 +55,8 @@ export interface StudioRowSpec {
   addedBy: Actor;
   confirmed: boolean;
   request: StudioRequest | null;
+  /** 用户原话里对这种物料的叫法；没有 = 助手自己提议的（用户没点名）。 */
+  requestedAs?: string;
 }
 
 const bad = (code: string, message: string, status = 400): never => { throw new HttpError(status, code, message); };
@@ -115,6 +117,8 @@ export function itemView(row: MaterialRow) {
     values: spec.values, sources: spec.sources, style: spec.style, extra: spec.extra,
     missing: missingOf(fields, spec.values).map((f) => ({ key: f.key, label: f.label })),
     addedBy: spec.addedBy, confirmed: spec.confirmed,
+    /** 助手加的行：用户点名要的（带原话里的叫法），还是助手自己提议的（null）。 */
+    requestedAs: spec.requestedAs ?? null,
     state, stateLabel: STATE_LABEL[state], next: NEXT[state],
     /** 已归档之后内容又改过：成品和清单上的内容可能对不上。 */
     changedAfterArchive: state === 'done' && spec.request !== null && spec.request.contentKey !== contentKey(spec),
@@ -162,6 +166,62 @@ function sourceOf(value: string, actor: Actor, facts: StudioFacts | null): Value
   return Object.values(FACT_OF).some((read) => oneLine(read(facts) ?? '') === value) ? 'project' : 'agent';
 }
 
+/** 用户平时怎么叫这些物料。用来核对「用户点名要的」和「助手往清单里加的」是不是同一种。 */
+const ALIASES: Record<string, string[]> = {
+  banner: ['条幅', '横幅'], backdrop: ['背景板', '背景墙', '签到墙', '舞台背景'], flag: ['队旗', '营旗', '旗'],
+  sign: ['手举牌', '手牌', '举牌'], rollup: ['易拉宝', '展架'], badge: ['胸牌', '工作证', '吊牌', '证件'],
+  wristband: ['手环', '腕带'], certificate: ['证书'], award: ['奖状'], 'tent-card': ['桌牌', '座签', '台卡'],
+  handbook: ['手册封面', '手册'], itinerary: ['行程单', '行程表'], checkin: ['任务卡', '打卡'],
+  poster: ['海报'], social: ['朋友圈', '公众号头图', '长图', '海报'],
+};
+const squash = (text: string) => text.replace(/[\s，。、,.;；:：!！?？「」『』"'“”‘’（）()·\-—/]+/g, '');
+
+/**
+ * 助手不能拿一种物料顶替用户点名要的另一种。助手要说明用户原话里管它叫什么（requestedAs）；
+ * 叫法和这种物料对不上（用户要「车头牌」，加的是手举牌）就拒绝。用户同意换一种时，由用户自己在清单里加。
+ * 没有 requestedAs 表示这是助手自己提议的（用户没点名），照常是待确认。
+ */
+function requestedAsOf(material: MaterialSpec, raw: unknown, actor: Actor): string {
+  if (raw === undefined || raw === null || raw === '') return '';
+  if (typeof raw !== 'string') return bad('invalid_sheet', 'requestedAs 需要是文字：用户原话里对这种物料的叫法');
+  const said = oneLine(raw).slice(0, 40);
+  if (actor !== 'agent') return said;
+  const names = [...material.name.split('/').map((n) => squash(n)), ...(ALIASES[material.id] ?? [])];
+  const wanted = squash(said);
+  if (!names.some((name) => wanted.includes(name) || name.includes(wanted))) {
+    return bad('material_mismatch', `用户要的是「${said}」，「${material.name}」不是同一种物料，不能拿它顶替。图像工作台没有「${said}」时，如实告诉用户现在做不了。用户明确同意换成${material.name}时，请用户自己在图像工作台的物料清单里加这一行。不要换一个叫法重试。`, 409);
+  }
+  return said;
+}
+
+/**
+ * 助手填进清单的文字要有出处：要么是项目资料里的，要么是用户原话里的（evidence 里给出那句话，文字要逐字出现在里面）。
+ * 这些字会印出来——助手自己起的队名、编的口号不能直接进清单；想给建议，写在回复里让用户挑。
+ * 有固定选项的字段（轮廓、身份类型）不要求逐字出处。
+ */
+function requireEvidence(material: MaterialSpec, fields: FieldSpec[], values: Record<string, string>, keys: string[], evidenceRaw: unknown, facts: StudioFacts | null, actor: Actor): void {
+  if (actor !== 'agent') return;
+  if (evidenceRaw !== undefined && evidenceRaw !== null && !isObj(evidenceRaw)) bad('invalid_sheet', 'evidence 需要是「字段 key → 用户原话」的对象');
+  const evidence = (evidenceRaw ?? {}) as Record<string, unknown>;
+  const known = facts ? Object.values(FACT_OF).map((read) => oneLine(read(facts) ?? '')).filter(Boolean).sort((a, b) => b.length - a.length) : [];
+  const missing: string[] = [];
+  for (const key of keys) {
+    const field = fields.find((f) => f.key === key)!;
+    const value = values[key];
+    if (!value || field.options) continue;
+    // 去掉其中属于项目资料的部分，剩下的每一段都要在用户原话里找得到。
+    let rest = value;
+    for (const fact of known) rest = rest.split(fact).join(' ');
+    const fragments = rest.split(/[\s，。、,.;；:：!！?？「」『』"'“”‘’（）()·\-—/]+/).filter(Boolean);
+    if (fragments.length === 0) continue;
+    const said = typeof evidence[key] === 'string' ? squash(evidence[key] as string) : '';
+    if (!said || !fragments.every((fragment) => said.includes(fragment))) missing.push(`${key}（${field.label}）「${value}」`);
+  }
+  if (missing.length > 0) {
+    bad('value_without_evidence', `「${material.name}」的这些内容没有出处：${missing.join('、')}。清单上的文字会印出来，只能填项目资料里有的，或用户原话里说过的——后者在 evidence 里给出用户那句原话，文字要逐字出现在原话里。用户没说过的内容留空（这一行会显示「待补内容」），想给建议就写在回复里让用户挑。不要编一句原话。`);
+  }
+}
+
 export const SHEET_LIMITS = { addAtOnce: 20, rows: 60 } as const;
 
 /** 新加的行。Agent 加的是「待确认」；空着的字段从项目资料带入并记下来源。 */
@@ -181,8 +241,10 @@ export function newRows(raw: unknown, actor: Actor, facts: StudioFacts, existing
     if (!material || !fields) return bad('unknown_material', `没有物料 ${materialId || '（空）'}。可用的物料：${MATERIALS.map((m) => `${m.id}（${m.name}）`).join('、')}`);
     const rowMaterialId = projectMaterialId(material.id);
     if (!rowMaterialId) return bad('not_a_sheet_material', `${material.name}不放进物料清单：它在图像工作台里生成后设为项目主视觉`);
+    const requestedAs = requestedAsOf(material, entry.requestedAs, actor);
     const size = sizeOf(material, entry);
     const values = valuesOf(material, fields, entry.values);
+    requireEvidence(material, fields, values, Object.keys(values), entry.evidence, facts, actor);
     const sources: Record<string, ValueSource> = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, sourceOf(value, actor, facts)]));
     for (const field of fields) {
       if (!field.from || values[field.key]) continue;
@@ -196,6 +258,7 @@ export function newRows(raw: unknown, actor: Actor, facts: StudioFacts, existing
       size: entry.customSize !== undefined ? { custom: size } : { index: material.sizes.indexOf(size) },
       values, sources, style: styleOf(entry.style), extra: textOf(entry.extra, STUDIO_LIMITS.extra, '补充要求'),
       addedBy: actor, confirmed: actor === 'user', request: null,
+      ...(requestedAs ? { requestedAs } : {}),
     };
     return {
       id: newMaterialRowId(), materialId: rowMaterialId, quantity: quantityOf(entry.quantity, 1),
@@ -235,6 +298,7 @@ export function editRow(row: MaterialRow, body: Record<string, unknown>, actor: 
         return bad('user_owned', `这些内容是用户亲手填的，助手不能改：${owned.map((key) => fields.find((f) => f.key === key)!.label).join('、')}。需要改请先问用户，由用户在物料清单里改。`, 409);
       }
     }
+    requireEvidence(material, fields, incoming, touched.filter((key) => incoming[key]), body.evidence, facts, actor);
     for (const key of touched) {
       if (incoming[key]) { next.values[key] = incoming[key]!; next.sources[key] = sourceOf(incoming[key]!, actor, facts); }
       else { delete next.values[key]; delete next.sources[key]; }

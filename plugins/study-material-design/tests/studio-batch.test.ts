@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { eligible, entryFor, problems, runBatch, type BatchHost, type BatchRun } from '../src/client/studio/batch.ts'
+import { archiveResult, eligible, entryFor, problems, runBatch, type BatchHost, type BatchRun } from '../src/client/studio/batch.ts'
 import { MATERIAL_BY_ID } from '../src/client/studio/materials.ts'
 import { DEFAULT_STATE } from '../src/client/studio/store.ts'
 
@@ -122,3 +122,23 @@ for (const failure of ['保存失败', '宿主报错']) {
     assert.equal(retained, output)
   })
 }
+
+test('归档：先存进素材中心再把清单行标成已归档；不在清单里的、格式不对的如实拒绝；上传失败不标行', async () => {
+  const banner = MATERIAL_BY_ID.get('banner')!
+  const row = { rowId: 'pm_1', name: '研学条幅', projectMaterialId: 'banner', supported: true, quantity: 1, assetId: null,
+    revision: 3, materialId: 'banner', values: { title: '湿地观鸟' }, size: { ...banner.sizes[0]!, index: 0, text: '', ratio: '' } }
+  const inSheet = entryFor(banner, DEFAULT_STATE, facts, row)
+  const steps: unknown[] = []
+  const deps = {
+    upload: async (blob: Blob, name: string, projectId: string, _s?: AbortSignal, tags?: string[]) => { steps.push(['upload', name, projectId, tags, blob.type]); return { id: 'a_1', url: '/x' } },
+    complete: async (projectId: string, rowId: string, assetId: string) => { steps.push(['complete', projectId, rowId, assetId]) },
+  }
+  const png = new Blob(['x'], { type: 'image/png' })
+  assert.equal(await archiveResult('p', inSheet, png, undefined, deps), 'a_1')
+  assert.deepEqual(steps, [['upload', '研学条幅-湿地观鸟.png', 'p', ['研学条幅'], 'image/png'], ['complete', 'p', 'pm_1', 'a_1']])
+  await assert.rejects(archiveResult('p', entry('banner'), png, undefined, deps), /不在物料清单里/)
+  await assert.rejects(archiveResult('p', inSheet, new Blob(['x'], { type: 'image/webp' }), undefined, deps), /只收 PNG \/ JPEG/)
+  steps.length = 0
+  await assert.rejects(archiveResult('p', inSheet, png, undefined, { ...deps, upload: async () => { throw Error('素材中心暂时不可用') } }), /素材中心暂时不可用/)
+  assert.deepEqual(steps, [], '没存进素材中心，就不把这一行标成已归档')
+})

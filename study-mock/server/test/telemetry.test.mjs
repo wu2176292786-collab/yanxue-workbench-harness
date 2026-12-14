@@ -58,13 +58,13 @@ const brief = (events) => events.map((e) => [e.actor, e.op, e.outcome, e.code]);
 
 test('物料清单的每个操作记一条：谁、做了什么、成了还是被哪条规则拦了', async () => {
   const { sheet, telemetry, id } = await fresh();
-  const rowId = (await sheet('POST', '/items', { items: [{ materialId: 'banner', values: { subtitle: '走进自然' } }] }, AGENT)).json().added[0].rowId;
+  const rowId = (await sheet('POST', '/items', { items: [{ materialId: 'banner', values: { subtitle: '走进自然' }, evidence: { subtitle: '用户说：走进自然' } }] }, AGENT)).json().added[0].rowId;
   await sheet('GET', '', undefined, AGENT);
   await sheet('GET', '');
   await sheet('POST', `/items/${rowId}/prompt`, {}, AGENT);
   await sheet('POST', `/items/${rowId}/confirm`, {});
   await sheet('PATCH', `/items/${rowId}`, { expectedRevision: 2, values: { subtitle: '候鸟季' } });
-  await sheet('PATCH', `/items/${rowId}`, { expectedRevision: 3, values: { subtitle: '改回去' } }, AGENT);
+  await sheet('PATCH', `/items/${rowId}`, { expectedRevision: 3, values: { subtitle: '改回去' }, evidence: { subtitle: '用户说：改回去' } }, AGENT);
   await sheet('PATCH', `/items/${rowId}`, { expectedRevision: 1, quantity: 2 });
   await sheet('POST', `/items/${rowId}/prompt`, { model: 'minimax-H3' });
   assert.deepEqual(brief(telemetry.events), [
@@ -84,7 +84,7 @@ test('物料清单的每个操作记一条：谁、做了什么、成了还是�
 
 test('只记元数据：事件里没有任何填写的文字', async () => {
   const { sheet, telemetry } = await fresh();
-  await sheet('POST', '/items', { items: [{ materialId: 'banner', values: { subtitle: '这句口号不该出现在埋点里' }, extra: '补充要求也不该出现' }] }, AGENT);
+  await sheet('POST', '/items', { items: [{ materialId: 'banner', values: { subtitle: '这句口号不该出现在埋点里' }, evidence: { subtitle: '用户说：这句口号不该出现在埋点里' }, extra: '补充要求也不该出现' }] }, AGENT);
   const dump = JSON.stringify(telemetry.events);
   for (const text of ['这句口号', '补充要求', '湿地观鸟', '阳光实验小学']) assert.ok(!dump.includes(text), text);
 });
@@ -118,7 +118,7 @@ test('界面事件：只收白名单里的事件和字段，自由文本不收',
 
 test('汇总：各操作次数、被拦原因、Agent 写的字段被用户改掉的比例、确认前停留多久', async () => {
   const { app, sheet, id } = await fresh();
-  const rowId = (await sheet('POST', '/items', { items: [{ materialId: 'banner', values: { subtitle: '走进自然', organization: '东滩研学社' } }] }, AGENT)).json().added[0].rowId;
+  const rowId = (await sheet('POST', '/items', { items: [{ materialId: 'banner', values: { subtitle: '走进自然', organization: '东滩研学社' }, evidence: { subtitle: '用户说：走进自然', organization: '用户说：东滩研学社' } }] }, AGENT)).json().added[0].rowId;
   await sheet('POST', `/items/${rowId}/prompt`, {}, AGENT);
   await sheet('POST', `/items/${rowId}/confirm`, {});
   await sheet('PATCH', `/items/${rowId}`, { expectedRevision: 2, values: { subtitle: '候鸟季' } });

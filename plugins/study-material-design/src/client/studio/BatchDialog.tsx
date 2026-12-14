@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, Download, Sparkles, X } from 'lucide-react'
 import { validRasterBlob } from './raster-export.ts'
-import { problems, runBatch, unitPrice, type BatchEntry } from './batch.ts'
+import { archiveResult, problems, runBatch, unitPrice, type BatchEntry } from './batch.ts'
 import { sizeLabel, type SizeUnit } from './materials.ts'
 import { MATERIAL_PROMPTS, nearestRatio } from './prompts.ts'
 import { getVisual, fetchHeroBlob, type VisualDoc } from './visual.ts'
@@ -20,7 +20,7 @@ interface Setup {
   model: string
 }
 
-interface Result { status: string; blob?: Blob }
+interface Result { status: string; blob?: Blob; archived?: boolean }
 
 async function download(image: Blob, entry: BatchEntry, index: number) {
   if (!validRasterBlob(image)) throw Error('原图过大或格式不支持，请从画布下载原图')
@@ -133,14 +133,36 @@ export function BatchDialog({ api, scope, entries, state, onChange, onClose, onR
 
   const ratios = ratiosForModel(api.ratios, referenceModel, setup?.caps)
   const ready = !!setup && setup.model === referenceModel && api.configured && api.canReference && !api.generating
-  const done = Object.values(results).filter(r => r.status.startsWith('已生成')).length
+  const done = Object.values(results).filter(r => r.status.startsWith('已生成') || r.archived).length
   const issues = entries.map(e => {
     const p = problems(e)
     const ratio = nearestRatio(e.size, ratios)
     if (!ratio || caveatFor(ratio.value, referenceModel, setup?.caps)?.kind === 'rejects') p.push('模型不支持此画幅')
     return p
   })
-  const close = () => { if (!running.current) onClose(!reviewing) }
+  const [archiving, setArchiving] = useState(false)
+  /** 出稿不等于定稿：用户看过之后点归档，这张图才进素材中心、这一行才算「已归档」。 */
+  const archivable = entries.filter(e => e.row && results[e.key]?.blob && !results[e.key]?.archived)
+  const archive = async (targets: BatchEntry[]) => {
+    if (archiving || !projectId || scope.signal.aborted) return
+    setArchiving(true)
+    setError('')
+    try {
+      for (const e of targets) {
+        const blob = results[e.key]?.blob
+        if (!blob) continue
+        await archiveResult(projectId, e, blob, scope.signal)
+        if (scope.signal.aborted) return
+        setResults(prev => ({ ...prev, [e.key]: { ...prev[e.key]!, archived: true, status: '已归档' } }))
+      }
+    } catch (e) {
+      if (!scope.signal.aborted) setError((e as Error).message)
+    } finally {
+      setArchiving(false)
+      if (!scope.signal.aborted) onReload()
+    }
+  }
+  const close = () => { if (!running.current && !archiving) onClose(!reviewing) }
   const start = async () => {
     if (!ready || !setup || !reviewing || running.current || issues.some(p => p.length)) return
     const controller = running.current = new AbortController()
@@ -171,7 +193,7 @@ export function BatchDialog({ api, scope, entries, state, onChange, onClose, onR
     </div><button type="button" className="yx-ms-icon-btn" aria-label="关闭批量窗口" disabled={phase === 'running'} onClick={close}><X size={18}/></button></header>
     {setup && <div className="yx-b-hero">
       <img src={setup.preview} alt="项目主视觉" />
-      <div><b>统一使用项目主视觉</b><p>每项出 1 张稿，印刷份数不影响出图费用。历史保留原图。</p></div>
+      <div><b>统一使用项目主视觉</b><p>每项出 1 张稿，印刷份数不影响出图费用。历史保留原图。出稿后看过满意再点「归档到清单」，不满意可以回清单重做。</p></div>
     </div>}
     <section className="yx-b-list">
       {entries.map((e, i) => {
@@ -191,7 +213,11 @@ export function BatchDialog({ api, scope, entries, state, onChange, onClose, onR
               </span>{reviewing && <ChevronDown size={16}/>}
             </button>
             {reviewing ? <button type="button" className="yx-ms-icon-btn" aria-label={'移除' + e.material.name} onClick={remove}><X size={15}/></button>
-              : r?.blob ? <button type="button" className="yx-b-save" onClick={() => void download(r.blob!, e, i).catch(err => setError(err.message))}><Download size={14}/> 下载 {e.format}</button>
+              : r?.blob ? <>
+                <button type="button" className="yx-b-save" onClick={() => void download(r.blob!, e, i).catch(err => setError(err.message))}><Download size={14}/> 下载 {e.format}</button>
+                {e.row && (r.archived ? <small>已归档</small>
+                  : <button type="button" className="yx-b-save" disabled={archiving || phase === 'running'} onClick={() => void archive([e])}>归档到清单</button>)}
+              </>
               : <small>{phase === 'finished' && !r?.status.startsWith('已生成') ? r?.status === '生成中' ? '请核对历史' : '未提交' : r?.status ?? '等待中'}</small>}
           </div>
           {open && <Fields entry={e} change={patch => onChange(entries.map(x => x === e ? { ...x, ...patch } : x))} />}
@@ -212,7 +238,10 @@ export function BatchDialog({ api, scope, entries, state, onChange, onClose, onR
         </> : <>
           <span role="status">已生成 {done} / {entries.length}</span>
           {phase === 'running' ? <button type="button" onClick={() => running.current?.abort()}>停止后续任务</button>
-            : <button type="button" className="yx-b-primary" onClick={close}>完成</button>}
+            : <>
+              {archivable.length > 0 && <button type="button" disabled={archiving} onClick={() => void archive(archivable)}>{archiving ? '正在归档…' : `全部归档到清单（${archivable.length}）`}</button>}
+              <button type="button" className="yx-b-primary" disabled={archiving} onClick={close}>完成</button>
+            </>}
         </>}
       </div>
     </footer>

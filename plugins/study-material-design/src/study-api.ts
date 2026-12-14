@@ -83,6 +83,7 @@ export interface StudioSheetItem {
   assetId: string | null
   revision?: number
   note?: string
+  requestedAs?: string | null
 }
 export interface StudioSheet {
   projectId: string
@@ -92,6 +93,10 @@ export interface StudioSheet {
 }
 export interface StudioSheetAddItem {
   materialId: string
+  /** 用户原话里对这种物料的叫法；助手自己提议的不填。 */
+  requestedAs?: string
+  /** 字段 key → 用户原话：助手填的文字要逐字出现在原话里（项目资料里有的不用给）。 */
+  evidence?: Record<string, string>
   quantity?: number
   sizeIndex?: number
   customSize?: { w: number; h: number; unit: 'cm' | 'mm' | 'px' }

@@ -65,7 +65,7 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
         <span className="yx-ms-sheet-text">
           <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>
           <i className="yx-ms-chip" data-tone={item.supported ? STATE_TONE[item.state ?? ''] : 'mute'}>
-            {item.supported ? item.stateLabel : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? ' · 助手提议' : ''}
+            {item.supported ? item.stateLabel : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
           </i>
         </span>
       </button>

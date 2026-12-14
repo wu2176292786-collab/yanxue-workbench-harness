@@ -28,6 +28,8 @@ export interface SheetItem {
   assetId: string | null
   revision?: number
   note?: string
+  /** 助手加的行：用户点名要的（原话里的叫法），还是助手自己提议的（null）。 */
+  requestedAs?: string | null
 }
 export interface Sheet {
   projectId: string
@@ -86,6 +88,16 @@ export const reopenSheetItem = (projectId: string, rowId: string, expectedRevisi
   call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/reopen'), { expectedRevision }, signal, f)
 export const sheetItemPrompt = (projectId: string, rowId: string, body: { expectedRevision?: number; model?: string; ratios?: string[]; scenePlan?: ScenePlan }, signal?: AbortSignal, f: Fetch = fetch) =>
   call<SheetPromptReply>('POST', projectId, row(rowId, '/prompt'), body, signal, f)
+/** 把素材中心里的一张图归档到清单上的这一行（这一行变成「已归档」）。 */
+export async function archiveSheetItem(projectId: string, rowId: string, assetId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
+  const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}/complete`, {
+    method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ assetId }), ...(signal ? { signal } : {}),
+  })
+  if (response.ok) return
+  let message = `归档失败（${response.status}）`
+  try { const json = await response.json() as { message?: unknown }; if (typeof json.message === 'string') message = json.message } catch { /* 不是 JSON */ }
+  throw new SheetError(message, response.status)
+}
 export async function removeSheetItem(projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
   const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}`, { method: 'DELETE', credentials: 'same-origin', ...(signal ? { signal } : {}) })
   if (!response.ok) throw new SheetError(`删除失败（${response.status}）`, response.status)

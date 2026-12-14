@@ -141,10 +141,52 @@ describe('来源按事实认定', () => {
     const { add, call } = await fresh();
     const added = (await add([{ materialId: 'banner', values: { title: '湿地观鸟自然探索研学营', subtitle: '湿地生态与候鸟观察', organization: '阳光实验小学' } }], AGENT)).json().added[0];
     assert.deepEqual(added.sources, { title: 'project', subtitle: 'project', organization: 'project', date: 'project' });
-    const edited = (await call('PATCH', `/items/${added.rowId}`, { expectedRevision: 1, values: { subtitle: '逐梦湿地 振翅启航', date: '2027年4月12日' } }, AGENT)).json().item;
+    const edited = (await call('PATCH', `/items/${added.rowId}`, { expectedRevision: 1, values: { subtitle: '逐梦湿地 振翅启航', date: '2027年4月12日' }, evidence: { subtitle: '用户说：逐梦湿地 振翅启航', date: '用户说：2027年4月12日' } }, AGENT)).json().item;
     assert.deepEqual([edited.sources.subtitle, edited.sources.date], ['agent', 'project']);
     const byUser = (await add([{ materialId: 'poster', values: { title: '湿地观鸟自然探索研学营' } }])).json().added[0];
     assert.equal(byUser.sources.title, 'user', '用户填的就是用户填的');
+  });
+});
+
+describe('助手往清单里写的东西要有出处', () => {
+  test('助手填的文字：项目资料里有的直接过；别的要给出用户原话，而且逐字出现在原话里', async () => {
+    const { add, call } = await fresh();
+    const invented = await add([{ materialId: 'flag', quantity: 6, values: { title: '白鹭队', teamNo: '第一队' } }], AGENT);
+    assert.equal(invented.statusCode, 400);
+    assert.equal(invented.json().error, 'value_without_evidence');
+    assert.match(invented.json().message, /title（队名）「白鹭队」、teamNo（队号）「第一队」/);
+    assert.match(invented.json().message, /留空.*待补内容.*写在回复里让用户挑/);
+    // 给了原话，但原话里没有这几个字：一样不行。
+    assert.equal((await add([{ materialId: 'flag', values: { title: '白鹭队' }, evidence: { title: '帮我做六面队旗' } }], AGENT)).json().error, 'value_without_evidence');
+    const ok = await add([{ materialId: 'flag', values: { title: '白鹭队', teamColor: '橙色' }, evidence: { title: '队名叫白鹭队', teamColor: '队色用橙色' } }], AGENT);
+    assert.equal(ok.statusCode, 201, ok.body);
+    const row = ok.json().added[0];
+    assert.deepEqual(row.sources, { title: 'agent', teamColor: 'agent', camp: 'project' });
+    // 项目资料 + 用户原话拼起来的，也算有出处。
+    const poster = (await add([{ materialId: 'poster' }], AGENT)).json().added[0];
+    const mixed = await call('PATCH', `/items/${poster.rowId}`, { expectedRevision: 1, values: { date: '2027年4月12日 上午8点' }, evidence: { date: '时间改成上午8点集合' } }, AGENT);
+    assert.equal(mixed.statusCode, 200, mixed.body);
+    assert.equal((await call('PATCH', `/items/${poster.rowId}`, { expectedRevision: 2, values: { highlights: '零距离观鸟，亲手做自然笔记' } }, AGENT)).json().error, 'value_without_evidence');
+    // 有固定选项的字段不要求逐字出处；用户自己填的不受限制。
+    assert.equal((await add([{ materialId: 'sign', values: { shape: '圆形' } }], AGENT)).statusCode, 201);
+    assert.equal((await add([{ materialId: 'flag', values: { title: '苍鹭队', teamColor: '蓝色' } }])).statusCode, 201);
+  });
+
+  test('助手不能拿一种物料顶替用户点名要的另一种', async () => {
+    const { add, sheet } = await fresh();
+    const swapped = await add([{ materialId: 'sign', requestedAs: '车头牌', quantity: 3 }], AGENT);
+    assert.equal(swapped.statusCode, 409);
+    assert.equal(swapped.json().error, 'material_mismatch');
+    assert.match(swapped.json().message, /用户要的是「车头牌」，「手举牌」不是同一种物料，不能拿它顶替/);
+    assert.match(swapped.json().message, /请用户自己在图像工作台的物料清单里加/);
+    assert.equal((await sheet()).items.length, 0);
+    const named = (await add([{ materialId: 'banner', requestedAs: '横幅' }, { materialId: 'flag', requestedAs: '六面队旗', quantity: 6 }, { materialId: 'tent-card', requestedAs: '座签' }], AGENT)).json().added;
+    assert.deepEqual(named.map((r) => r.requestedAs), ['横幅', '六面队旗', '座签']);
+    // 没有 requestedAs = 助手自己提议的，照常待确认。
+    const own = (await add([{ materialId: 'poster' }], AGENT)).json().added[0];
+    assert.deepEqual([own.requestedAs, own.confirmed], [null, false]);
+    // 用户自己想用手举牌当车头牌，那是用户的决定。
+    assert.equal((await add([{ materialId: 'sign', requestedAs: '车头牌' }])).statusCode, 201);
   });
 });
 
@@ -173,7 +215,7 @@ describe('改内容', () => {
     assert.equal(blocked.json().error, 'user_owned');
     assert.match(blocked.json().message, /学校 \/ 机构名称/);
     assert.equal((await item(rowId)).values.subtitle, undefined, '被拒绝的修改一个字段都不写入');
-    const allowed = await call('PATCH', `/items/${rowId}`, { expectedRevision: 1, values: { title: '湿地观鸟', subtitle: '走进自然' } }, AGENT);
+    const allowed = await call('PATCH', `/items/${rowId}`, { expectedRevision: 1, values: { title: '湿地观鸟', subtitle: '走进自然' }, evidence: { title: '用户说：湿地观鸟', subtitle: '用户说：走进自然' } }, AGENT);
     assert.equal(allowed.statusCode, 200, allowed.body);
     assert.deepEqual(allowed.json().item.sources, { organization: 'user', title: 'agent', date: 'project', subtitle: 'agent' });
     const same = await call('PATCH', `/items/${rowId}`, { expectedRevision: 2, values: { organization: '东滩研学社' } }, AGENT);
