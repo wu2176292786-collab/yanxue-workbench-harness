@@ -1,3 +1,4 @@
+import { restore } from './restore.ts';
 import { metric, clientEvent, edits } from './metrics.ts';
 import { actorOf, localBrowserMode } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
@@ -38,7 +39,7 @@ export interface PlanningRouteCtx {
   now?: () => number;
 }
 
-type MutateResult = { doc: PlanningDoc; skipSync?: boolean; extra?: Record<string, unknown> } | null;
+type MutateResult = { doc: PlanningDoc; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -140,7 +141,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
         dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, revision: current.revision };
       if (!result) return { ...await view(current), changed: false };
       if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
-      carryStudentA5Review(current, result.doc);
+      if (!result.restored) carryStudentA5Review(current, result.doc);
       const counts = edits(current, result.doc, actor);
       if (!(await store().save(result.doc, expected))) throw conflict();
       Object.assign(stats, counts, { saved: true });
@@ -291,6 +292,25 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const next = doc.budgetItems.find((i) => i.itemId === item.itemId)!;
     next.hubRef = { ...item.hubRef, quoteRevision: quote.revision, snapshot: snapshotFromHub(found) };
     return { doc, extra: { impact: patch?.impact ?? null } };
+  }));
+
+  app.get('/api/projects/:id/planning/history', async (req, reply) => {
+    userOnly(actorOf(req), '查看历史版本');
+    const { project } = await load(req);
+    await ctx.assertProjectWrite(req, project);
+    reply.header('cache-control', 'private, no-store');
+    return { versions: await store().history(project.projectId) };
+  });
+
+  app.post('/api/projects/:id/planning/restore', async req => mutate(req, async (current, body, actor) => {
+    userOnly(actor, '恢复历史版本');
+    const target = body.revision;
+    if (typeof target !== 'number' || !Number.isSafeInteger(target) || target <= 0 || target >= current.revision)
+      throw new HttpError(400, 'invalid_revision', '请选择比当前版本早的已保存版本');
+    const saved = await store().snapshot(current.projectId, target);
+    if (!saved || saved.projectId !== current.projectId || saved.tenantId !== current.tenantId || saved.revision !== target)
+      throw new HttpError(404, 'revision_missing', '该历史版本不可用');
+    return { doc: restore(current, upgradeDoc(saved), now()), restored: true };
   }));
 
   /** 轻量轮询：界面用它判断是否有新版本，再决定要不要重新取整份数据。 */

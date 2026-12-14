@@ -1,3 +1,4 @@
+import { Versions } from './History.tsx'
 import { track, type Outcome } from './metrics.ts'
 import { RUN_TIMEOUT_BACKSTOP_MS } from 'dsh-study-execution-canvas/execution-state'
 import type { ExecutionState } from 'dsh-study-execution-canvas/execution-state'
@@ -377,6 +378,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
         <summary><History size={15} /><b>最近动态</b>
           <span className="sp-truncate">{snap.events[0] ? eventText(snap.events[0]) : '暂无保存记录'}</span><ChevronDown size={15} />
         </summary>
+        <Versions key={snap.revision} ctx={ctx} />
         <ol>{snap.events.map(e => {
           const dest = eventStage(e, snap)
           return <li key={e.seq}><small>第 {e.revision} 版</small><span>{eventText(e)}</span>

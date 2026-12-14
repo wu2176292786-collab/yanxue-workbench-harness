@@ -56,3 +56,27 @@ jobs:
           done
       - name: Offline replay only
         run: node evals/planning/run.mjs
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+      - working-directory: study-mock/server
+        env:
+          YX_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+        run: |
+          npm ci --no-audit --no-fund
+          node --test --test-concurrency=1 test/migrations.test.mjs test/assets.test.mjs test/material-assets.test.mjs
