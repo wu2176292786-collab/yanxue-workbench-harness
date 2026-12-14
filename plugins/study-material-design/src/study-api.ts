@@ -86,6 +86,8 @@ export interface StudioSheetItem {
   requestedAs?: string | null
   /** 在不在用户批准的生成批次里；claimed = 已经按这份批准发起过；valid = 批准后内容没改过。 */
   run?: { id: string; claimed: boolean; valid: boolean } | null
+  /** 归档的那张图的自检结果。 */
+  check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null
 }
 export interface StudioSheet {
   projectId: string

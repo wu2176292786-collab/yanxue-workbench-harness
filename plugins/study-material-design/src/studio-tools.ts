@@ -101,6 +101,7 @@ export function describeSheetItem(item: StudioSheetItem): string {
     `- ${item.rowId} · ${item.name} ×${item.quantity} · ${item.size?.text ?? ''} · 第 ${item.revision} 版 · ${item.stateLabel}${item.addedBy === 'agent' ? (item.requestedAs ? `（用户点名：${item.requestedAs}）` : '（你提议的，用户没点名）') : ''}${item.changedAfterArchive ? '（归档后内容又改过，成品可能对不上）' : ''}`,
     values ? `  内容：${values}` : '  内容：还没填',
     item.missing?.length ? `  缺必填：${item.missing.map(m => `${m.key}（${m.label}）`).join('、')}` : '',
+    item.check ? `  出稿自检：${item.check.items.filter(i => i.level !== 'ok').map(i => i.text).join('；') || '像素、比例、印刷精度都对得上'}。把没过的项如实告诉用户，不要说「已检查无误」。` : '',
     item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准发起过生成，不要再生成第二次' : item.run.valid ? '用户已批准，可以用 study_sheet_prompt 发起生成（只有一次）' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
     item.next && !(item.run && item.next === 'generate') ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
   ].filter(Boolean).join('\n')

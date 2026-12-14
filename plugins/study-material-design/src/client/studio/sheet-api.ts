@@ -32,6 +32,8 @@ export interface SheetItem {
   requestedAs?: string | null
   /** 在不在用户批准的生成批次里；claimed = 助手已经按这份批准发起过；valid = 批准后内容没改过。 */
   run?: { id: string; claimed: boolean; valid: boolean } | null
+  /** 归档的那张图的自检结果（像素、比例、印刷精度；文字要人核对）。 */
+  check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null
 }
 export interface Sheet {
   projectId: string
@@ -99,14 +101,14 @@ export const approveSheetRun = (projectId: string, rows: { rowId: string; expect
 export const cancelSheetRun = (projectId: string, runId: string, signal?: AbortSignal, f: Fetch = fetch) =>
   call<{ cancelled: number; sheet: Sheet }>('POST', projectId, `/runs/${encodeURIComponent(runId)}/cancel`, {}, signal, f)
 /** 把素材中心里的一张图归档到清单上的这一行（这一行变成「已归档」）。 */
-export async function archiveSheetItem(projectId: string, rowId: string, assetId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
+export async function archiveSheetItem(projectId: string, rowId: string, assetId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<SheetItem['check']> {
   const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}/complete`, {
     method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ assetId }), ...(signal ? { signal } : {}),
   })
-  if (response.ok) return
-  let message = `归档失败（${response.status}）`
-  try { const json = await response.json() as { message?: unknown }; if (typeof json.message === 'string') message = json.message } catch { /* 不是 JSON */ }
-  throw new SheetError(message, response.status)
+  let json: { message?: unknown; check?: SheetItem['check'] } = {}
+  try { json = await response.json() } catch { /* 不是 JSON */ }
+  if (response.ok) return json.check ?? null
+  throw new SheetError(typeof json.message === 'string' ? json.message : `归档失败（${response.status}）`, response.status)
 }
 export async function removeSheetItem(projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
   const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}`, { method: 'DELETE', credentials: 'same-origin', ...(signal ? { signal } : {}) })

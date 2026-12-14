@@ -475,3 +475,21 @@ describe('生成批次：花钱要用户批准', () => {
     assert.equal((await sheet()).items.find((i) => i.rowId === b.rowId).run, null);
   });
 });
+
+describe('出稿自检', () => {
+  test('归档时核对这张图，结果记在清单行上；撤回归档后不再显示', async () => {
+    const { app, id, add, call, item } = await fresh();
+    const rowId = (await add([{ materialId: 'banner' }])).json().added[0].rowId;
+    await call('POST', `/items/${rowId}/prompt`, {});
+    await archive(app, id, rowId);
+    const done = await item(rowId);
+    assert.equal(done.state, 'done');
+    // 测试用的是 1×1 像素的图：画幅和请求的不一致、精度不够，文字没有自动核对。
+    assert.deepEqual(done.check.pixels, { width: 1, height: 1 });
+    assert.equal(done.check.level, 'warn');
+    assert.deepEqual(done.check.items.map((i) => [i.key, i.level]), [['pixels', 'ok'], ['ratio', 'warn'], ['trim', 'warn'], ['print', 'warn'], ['text', 'unknown']]);
+    assert.equal(done.revision, (await item(rowId)).revision, '自检不算内容修改');
+    await call('POST', `/items/${rowId}/reopen`, { expectedRevision: done.revision });
+    assert.equal((await item(rowId)).check, null);
+  });
+});

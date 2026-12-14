@@ -18,6 +18,7 @@ import { getMaterial, isValidMaterialId } from '../materials.ts';
 import { newMaterialRowId, type MaterialRow } from '../projects/store.ts';
 import { MATERIALS, MATERIAL_BY_ID, defaultSizeIndex, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec } from './materials.ts';
 import { MATERIAL_PROMPTS, type FieldSpec } from './prompts.ts';
+import { checkOutput, type OutputCheck } from './check.ts';
 import { FACT_OF, STUDIO_LIMITS, oneLine, projectMaterialId, sizeOf, styleOf, valuesOf, type StudioFacts } from './service.ts';
 
 export type Actor = 'user' | 'agent';
@@ -63,6 +64,8 @@ export interface StudioRowSpec {
    * 之后内容变了，这份批准就不算数；claimedAt 是助手按这份批准发起生成的时间，一行只能发起一次。
    */
   run?: { id: string; approvedAt: number; approvedKey: string; claimedAt: number | null };
+  /** 归档时的出稿自检结果（./check.ts）；撤回归档后清掉。 */
+  check?: OutputCheck;
 }
 
 const bad = (code: string, message: string, status = 400): never => { throw new HttpError(status, code, message); };
@@ -125,6 +128,8 @@ export function itemView(row: MaterialRow) {
     addedBy: spec.addedBy, confirmed: spec.confirmed,
     /** 助手加的行：用户点名要的（带原话里的叫法），还是助手自己提议的（null）。 */
     requestedAs: spec.requestedAs ?? null,
+    /** 归档的那张图的自检结果；只在已归档时有意义。 */
+    check: row.status === 'done' && row.assetId && spec.check?.assetId === row.assetId ? spec.check : null,
     /** 这一行在不在用户批准的生成批次里；claimed = 助手已经按这份批准发起过生成。内容在批准后改过时 valid 为 false。 */
     run: spec.run ? { id: spec.run.id, claimed: spec.run.claimedAt !== null, valid: spec.run.approvedKey === contentKey(spec) } : null,
     state, stateLabel: STATE_LABEL[state], next: NEXT[state],
@@ -443,4 +448,14 @@ export function cancelRun(rows: MaterialRow[], runId: string, actor: Actor): { r
     const { run: _dropped, ...rest } = studio.spec;
     return [{ rowId: row.id, specs: specsWith(row, { ...rest, rev: rest.rev + 1 }) }];
   });
+}
+
+/** 归档时做出稿自检，返回要写回这一行的 specs；不是图像工作台的行（没有规格）返回 null。 */
+export function withOutputCheck(row: MaterialRow, asset: { id: string; width: number; height: number }, now: number): { specs: Record<string, unknown>; check: OutputCheck } | null {
+  const studio = studioSpecOf(row);
+  if (!studio) return null;
+  const { material, spec } = studio;
+  const check = checkOutput({ materialId: material.id, size: sizeFromSpec(material, spec.size), values: spec.values, requestedRatio: spec.request?.aspectRatio ?? null, asset, now });
+  // 不加版本号：自检是对成品的记录，不是内容修改。
+  return { specs: specsWith(row, { ...spec, check }), check };
 }
