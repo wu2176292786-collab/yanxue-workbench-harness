@@ -46,6 +46,8 @@
     "@types/node": "^24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "^19.0.2",
+    "dsh-study-deck-studio": "file:../study-deck-studio",
+    "dsh-study-execution-canvas": "file:../study-execution-canvas",
     "lucide-react": "^0.468.0",
     "marked": "15.0.12",
     "react": "19.3.1",

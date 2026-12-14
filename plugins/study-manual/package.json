@@ -8,13 +8,19 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./document-api": "./document-api.ts"
   },
   "files": [
     "lib",
     "cordis.patch.yml",
     "vendor",
-    "references"
+    "references",
+    "document-api.ts",
+    "src/manual-schema.ts",
+    "src/stored-source.ts",
+    "src/array-shape.ts",
+    "src/json-repair.ts"
   ],
   "dsh": {
     "bundle": {

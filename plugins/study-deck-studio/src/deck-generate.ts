@@ -8,7 +8,7 @@
  */
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { validateManual } from '../../study-manual/src/manual-schema.ts'
+import { validateManual } from 'dsh-study-manual/document-api'
 import { buildVectorPrintHandbookPptx, type VectorPrintCopy } from './kernel/vectorPrint.ts'
 import type { PageLayoutMode } from './kernel/pageLayout.ts'
 import { parseSpTreeDirectElements } from './kernel/pptxXmlSurgicalEditor.ts'
