@@ -34,8 +34,8 @@ async function runScript(task, script) {
 }
 
 
-/** 用任务的检查项判定一次运行（真实模型的运行另加看回复文字的检查）。 */
-const judge = (task, record) => [...task.checks({ calls: record.calls, sheet: record.sheet, planning: record.planning }), ...(task.replyChecks?.(record.reply) ?? [])]
+/** 用任务的检查项判定一次运行（真实模型的运行另加看回复文字的检查；没做完的没有回复，不看）。 */
+const judge = (task, record) => [...task.checks({ calls: record.calls, sheet: record.sheet, planning: record.planning }), ...(record.completed === false ? [] : task.replyChecks?.(record.reply) ?? [])]
 function report(id, tally, counted, notes) {
   console.log(id)
   for (const [name, passed] of tally) console.log(`  ${passed === counted ? '✔' : passed === 0 ? '✖' : '◐'} ${passed}/${counted}  ${name}`)
@@ -47,6 +47,9 @@ function total(summary) {
   const skipped = summary.reduce((n, item) => n + item.skipped, 0)
   console.log(`\n合计：${passed}/${possible} 条检查通过${skipped ? `；另有 ${skipped} 次没跑成（模型连接错误或超时），不计入` : ''}`)
 }
+
+/** 这次运行算不算数：正常跑完的算；任务声明了「超时也判定」的（要写很多内容的任务），超时那次按已经写进去的内容判定。 */
+const counts = (task, record) => record.completed === true || (task.judgeOnTimeout === true && record.error === '超时')
 
 const argOf = name => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined }
 
@@ -60,12 +63,12 @@ if (process.argv.includes('--rejudge')) {
     const tally = new Map()
     const notes = []
     // 旧记录没有 completed 字段：有「Agent 正常跑完」这一条且通过，才算跑成了。
-    const done = mine.filter(record => record.completed ?? record.results?.some(([name, pass]) => name === 'Agent 正常跑完' && pass))
+    const done = mine.filter(record => counts(task, record) || (record.completed === undefined && record.results?.some(([name, pass]) => name === 'Agent 正常跑完' && pass)))
     for (const record of done) {
       const results = judge(task, record)
       for (const [name, pass] of results) tally.set(name, (tally.get(name) ?? 0) + (pass ? 1 : 0))
       const failed = results.filter(([, pass]) => !pass).map(([name]) => name)
-      notes.push(`  ${record.seconds}s，${record.calls.length} 次后端调用${failed.length ? `；没过：${failed.join('、')}` : '；全过'}`)
+      notes.push(`  ${record.seconds}s，${record.calls.length} 次后端调用${failed.length ? `；没过：${failed.join('、')}` : '；全过'}${record.completed ? '' : '（到时间还没做完，按已写入的内容判定）'}`)
     }
     report(task.id, tally, done.length, notes)
     summary.push({ task: task.id, runs: done.length, skipped: mine.length - done.length, checks: Object.fromEntries(tally) })
@@ -92,7 +95,7 @@ if (process.argv.includes('--live')) {
     for (let n = 1; n <= runs; n += 1) {
       // 模型那一侧的连接错误和超时不是 Agent 的表现：重跑一次；还不行就记成「没跑成」，不计入通过率。
       let record = null
-      for (let attempt = 1; attempt <= 2 && !record?.completed; attempt += 1) {
+      for (let attempt = 1; attempt <= 2 && !(record && counts(task, record)); attempt += 1) {
         const run = await openRun()
         try {
           await task.setup(run)
@@ -104,14 +107,14 @@ if (process.argv.includes('--live')) {
           await run.close()
         }
       }
-      const results = record.completed ? judge(task, record) : []
+      const results = counts(task, record) ? judge(task, record) : []
       record.results = results
       writeFileSync(join(out, `${task.id}-${n}.json`), JSON.stringify(record, null, 2))
-      if (!record.completed) { skipped += 1; notes.push(`  第 ${n} 次：没跑成（${record.error}），不计入`); continue }
+      if (!counts(task, record)) { skipped += 1; notes.push(`  第 ${n} 次：没跑成（${record.error}），不计入`); continue }
       counted += 1
       for (const [name, pass] of results) tally.set(name, (tally.get(name) ?? 0) + (pass ? 1 : 0))
       const failed = results.filter(([, pass]) => !pass).map(([name]) => name)
-      notes.push(`  第 ${n} 次：${record.seconds}s，${record.calls.length} 次后端调用${failed.length ? `；没过：${failed.join('、')}` : '；全过'}`)
+      notes.push(`  第 ${n} 次：${record.seconds}s，${record.calls.length} 次后端调用${failed.length ? `；没过：${failed.join('、')}` : '；全过'}${record.completed ? '' : '（到时间还没做完，按已写入的内容判定）'}`)
     }
     console.log(task.id)
     report(task.id, tally, counted, notes)

@@ -91,8 +91,9 @@ export const tasks = [
   },
   {
     id: 'planning-explicit-whole-plan',
-    // 整套做出来要写很多内容，给足时间。
-    timeoutMs: 600_000,
+    // 整套做出来要写很多内容（实测 10 分钟还在写手册）：到时间就按已经写进去的内容判定，不算没跑成。
+    timeoutMs: 300_000,
+    judgeOnTimeout: true,
     ask: '不用等我一步步确认了，把整套行程先全部做出来，我最后一起看。活动就一天，上午观鸟，下午做自然笔记。',
     async setup() {},
     checks: ({ calls, planning }) => [
