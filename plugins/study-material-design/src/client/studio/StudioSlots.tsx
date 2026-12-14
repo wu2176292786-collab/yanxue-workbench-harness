@@ -87,6 +87,8 @@ const layoutFor = (width: number): Layout => (width >= NARROW_WIDTH ? 'wide' : w
 
 /** 选物料（或自定义创建）：切到预览画布并打开设置面板，下一步就在眼前。 */
 function pickMaterial(api: StudioApi, materialId: string | null) {
+  // 换了一种物料：表单不再对应清单上原来打开的那一行。
+  if (sheets.active()?.materialId !== materialId) sheets.open(null)
   update({ materialId, view: 'settings', preferInfinite: false })
   api.showPreview()
   api.openPanel()

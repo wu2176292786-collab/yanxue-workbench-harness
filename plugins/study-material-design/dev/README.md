@@ -7,3 +7,5 @@
 offline 和 stale 首次返回列表，刷新后展示错误。运行 `npm test` 可离线检查这些场景。
 
 正式构建 `npm run build` 输出到 `lib/`，忽略旧的浏览器演示开关。
+
+图像工作台物料模式的本地试验台见 `studio-bench/README.md`。

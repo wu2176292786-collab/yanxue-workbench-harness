@@ -48,10 +48,12 @@ export function SheetBlock({ store, snap, icons, onOpen }: {
       <button type="button" className="yx-ms-sheet-open" disabled={!item.supported} title={item.supported ? '打开这一行' : item.note}
         aria-pressed={snap.activeRowId === item.rowId} onClick={() => onOpen(item)}>
         <span className="yx-ms-item-icon" aria-hidden="true">{(item.materialId && icons[item.materialId]) || '📦'}</span>
-        <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>
-        <i className="yx-ms-chip" data-tone={item.supported ? STATE_TONE[item.state ?? ''] : 'mute'}>
-          {item.supported ? item.stateLabel : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? ' · 助手提议' : ''}
-        </i>
+        <span className="yx-ms-sheet-text">
+          <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>
+          <i className="yx-ms-chip" data-tone={item.supported ? STATE_TONE[item.state ?? ''] : 'mute'}>
+            {item.supported ? item.stateLabel : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? ' · 助手提议' : ''}
+          </i>
+        </span>
       </button>
       {item.supported && !item.confirmed && <button type="button" className="yx-ms-icon-btn" title="确认要做这种物料" aria-label={`确认${item.name}`} disabled={busy !== null} onClick={() => void confirmOne(item)}><Check size={14} /></button>}
       <button type="button" className="yx-ms-icon-btn" title="从清单里删掉" aria-label={`删除${item.name}`} disabled={busy !== null} onClick={() => void remove(item)}><Trash2 size={13} /></button>
