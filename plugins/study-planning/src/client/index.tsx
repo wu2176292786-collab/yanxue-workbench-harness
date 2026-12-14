@@ -1,3 +1,4 @@
+import { observeSend } from './metrics.ts'
 /**
  * 研学策划工作台 Client 插件：在研学 Agent 右侧栏注册独立的「策划工作台」标签页。
  * 不改左侧导航和中间对话区，不新增一级页面；和「项目数据」「灵感库」一样是右侧栏的一个标签类型。
@@ -25,7 +26,9 @@ export function apply(ctx: Context): void {
    * 把一段话填进当前对话的输入框（接在已有草稿后面），由用户确认后发送。
    * 这里绝不替用户发送，也不调用任何工具——生成方案、手册这类要花积分的事由用户自己决定。
    */
-  const askAgent = (sessionId: string | undefined): AskAgent => text => {
+  const observers = new Map<string, () => void>()
+  ctx.effect(() => () => { for (const stop of observers.values()) stop() })
+  const askAgent = (sessionId: string | undefined): AskAgent => (text, outcome) => {
     try {
       const scope = sessionId === undefined ? undefined : c.sessions.scope(sessionId)
       const conversation = scope?.get('conversation')
@@ -33,6 +36,15 @@ export function apply(ctx: Context): void {
         const input = conversation.input.for(scope)
         const existing = String(input.state?.getSnapshot?.().draft ?? '')
         input.setDraft(existing.trim() ? `${existing.trimEnd()}\n\n${text}` : text)
+        if (sessionId && outcome && input.state?.subscribe) {
+          observers.get(sessionId)?.()
+          try {
+            observers.set(sessionId, observeSend(input.state, value => {
+              observers.delete(sessionId)
+              outcome(value)
+            }))
+          } catch { outcome('unknown') }
+        }
         window.setTimeout(() => { try { input.focus() } catch { /* 输入框可能已经卸载 */ } }, 60)
         return 'draft'
       }

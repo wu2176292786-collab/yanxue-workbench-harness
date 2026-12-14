@@ -1,3 +1,4 @@
+import { track, type Outcome } from './metrics.ts'
 import { RUN_TIMEOUT_BACKSTOP_MS } from '../../../study-execution-canvas/src/shared/fold.ts'
 import type { ExecutionState } from '../../../study-execution-canvas/src/shared/types.ts'
 import { createProjectFence } from './project-fence.ts'
@@ -22,7 +23,7 @@ import { ArtifactsStage } from './stages/Artifacts.tsx'
 import { ProposalStage } from './stages/Proposal.tsx'
 import { DeliveryStage, deliveryReason } from './stages/Delivery.tsx'
 
-export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
+export type AskAgent = (text: string, outcome?: (value: Outcome) => void) => 'draft' | 'copied' | 'failed'
 
 export interface StudioCtx {
   snap: Snapshot
@@ -254,12 +255,20 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
     }
   }, [fence, loadSnapshot])
 
+  const visible = useRef(0)
+  const done = snap?.stages.find(s => s.key === view)?.status === 'done'
+  useEffect(() => {
+    if (view && snap?.projectId === projectId && projectId) track(projectId, view, 'stage')
+  }, [view, snap?.projectId, projectId])
+  useEffect(() => { visible.current = performance.now() }, [view, done, snap?.projectId])
+
   const say = useCallback((text: string) => {
-    const result = askAgent(text)
+    const result = askAgent(text, value => { if (projectId && view) track(projectId, view, value) })
+    if (projectId && view && result === 'draft') track(projectId, view, 'draft')
     setNotice(result === 'draft' ? { tone: 'info', text: '已填入左侧对话输入框，看一下再点发送。' }
       : result === 'copied' ? { tone: 'info', text: '没有找到正在进行的对话，内容已复制，粘贴到对话里发送即可。' }
       : { tone: 'error', text: '没能把内容填入对话，请手动向研学 Agent 说明。' })
-  }, [askAgent])
+  }, [askAgent, projectId, view])
 
   const ctx = useMemo<StudioCtx | null>(() => snap && {
     snap,
@@ -316,6 +325,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   ]
   const confirm = async () => {
     if (reason) return
+    track(snap.projectId, view, 'confirm', performance.now() - visible.current)
     if (await ctx.post(`stages/${view}/confirm`) && index < ORDER.length - 1) setView(ORDER[index + 1]!)
   }
 
