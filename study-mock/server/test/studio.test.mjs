@@ -24,7 +24,7 @@ const { JsonlVisualStore } = await import('../src/visual/store.ts');
 const { MemoryAuthStore } = await import('../src/auth/store.ts');
 const { LocalStorageDriver } = await import('../src/storage/index.ts');
 const { LogSmsSender } = await import('../src/auth/sms.ts');
-const { MATERIALS } = await import('../src/studio/materials.ts');
+const { MATERIALS, defaultSizeIndex } = await import('../src/studio/materials.ts');
 const { MATERIAL_PROMPTS, STYLE_CHOICES, buildPrompt } = await import('../src/studio/prompts.ts');
 
 const SECRET = process.env.TENANT_TOKEN_SECRET;
@@ -79,6 +79,29 @@ describe('镜像', () => {
   });
 });
 
+describe('界面入口', () => {
+  test('界面发来的请求体拼出的提示词，和界面上「查看提示词」显示的逐字一致', async (t) => {
+    const client = new URL('../../../plugins/study-material-design/src/client/studio/', import.meta.url);
+    if (!existsSync(new URL('core-api.ts', client))) return t.skip('这里没有插件源码');
+    const { studioPromptBody } = await import(new URL('core-api.ts', client).href);
+    const ui = await import(new URL('prompts.ts', client).href);
+    const uiMaterials = await import(new URL('materials.ts', client).href);
+    const { prompt } = await fresh();
+    const ratios = ['1:1', '3:2', '2:3', '16:9', '9:16', '2:1', '3:1', '7:1', '4:9'];
+    for (const material of uiMaterials.MATERIALS) {
+      const picked = uiMaterials.defaultSizeIndex(material);
+      const size = material.sizes[picked];
+      const values = Object.fromEntries(ui.MATERIAL_PROMPTS[material.id].fields.map((f) => [f.key, f.options ? f.options[0] : f.multiline ? '看候鸟\n  认芦苇 ' : ' 湿地观鸟 ']));
+      const resp = await prompt(studioPromptBody({ materialId: material.id, picked, size, values, style: ui.STYLE_CHOICES[2].prompt, extra: ' 多留白 ', projectId: null, model: 'gpt-image-2.6-sunburst', ratios, scenePlan: null }));
+      assert.equal(resp.statusCode, 200, `${material.id}: ${resp.body}`);
+      const nearest = ui.nearestRatio(size, ratios);
+      const shown = ui.buildPrompt({ materialId: material.id, size, values, style: ui.STYLE_CHOICES[2].prompt, extra: ' 多留白 ', ...(nearest.exact ? {} : { canvasRatio: nearest.value }), visualSpec: null, scenePlan: null });
+      assert.equal(resp.json().prompt, shown, material.id);
+      assert.equal(resp.json().aspectRatio, nearest.value, material.id);
+    }
+  });
+});
+
 describe('物料目录', () => {
   test('列出全部物料：每种都有尺寸、字段和它在图里的角色', async () => {
     const { app } = await fresh();
@@ -90,6 +113,8 @@ describe('物料目录', () => {
     const banner = materials.find((m) => m.id === 'banner');
     assert.equal(banner.sizes[0].text, '500 × 70 cm');
     assert.equal(banner.sizes[0].ratio, '50 : 7');
+    assert.equal(banner.sizes[banner.defaultSizeIndex].text, '800 × 70 cm');
+    assert.equal(materials.find((m) => m.id === 'flag').sizes[4].text, '3 号旗（192 × 128 cm）');
     assert.deepEqual(banner.fields.map((f) => [f.key, f.role, f.required]), [['title', 'drawn', true], ['subtitle', 'drawn', false], ['organization', 'drawn', false], ['date', 'drawn', false]]);
     assert.deepEqual(banner.reserved, ['真实 Logo']);
     const flag = materials.find((m) => m.id === 'flag');
@@ -117,7 +142,7 @@ describe('提示词拼装：界面和 Agent 走同一段代码', () => {
       const resp = await prompt({ materialId: material.id, values, model: 'gpt-image-2.6-sunburst' });
       assert.equal(resp.statusCode, 200, `${material.id}: ${resp.body}`);
       const body = resp.json();
-      const expected = buildPrompt({ materialId: material.id, size: material.sizes[0], values, style: '', extra: '', ...(body.exactRatio ? {} : { canvasRatio: body.aspectRatio }), visualSpec: null, scenePlan: null });
+      const expected = buildPrompt({ materialId: material.id, size: material.sizes[defaultSizeIndex(material)], values, style: '', extra: '', ...(body.exactRatio ? {} : { canvasRatio: body.aspectRatio }), visualSpec: null, scenePlan: null });
       assert.equal(body.prompt, expected, material.id);
       assert.deepEqual(body.imageGenArgs, { prompt: expected, aspect_ratio: body.aspectRatio });
     }
@@ -221,6 +246,16 @@ describe('带项目：用上项目资料和视觉规范', () => {
     assert.equal(off.visualSpecRevision, null);
   });
 
+  test('界面带来的画面方案写进提示词；用户亲手改过的内容不按模型输出的规则拦，结构不对才拒绝', async () => {
+    const { prompt, projectId } = await fresh();
+    const plan = { mainVisual: '育才实验小学的同学在芦苇荡边观鸟', coreElements: ['白鹭', '芦苇', '望远镜'], primaryColor: '湿地绿', secondaryColor: '天空蓝', titleDirection: '标题放在上部，字形圆润', mood: '明亮开阔', styleSummary: '清新的水彩自然插画' };
+    const body = (await prompt({ projectId, materialId: 'banner', values: {}, scenePlan: plan })).json();
+    assert.ok(body.prompt.includes('画面方案：主视觉：育才实验小学的同学在芦苇荡边观鸟；核心元素：白鹭、芦苇、望远镜'), body.prompt);
+    const broken = await prompt({ projectId, materialId: 'banner', values: {}, scenePlan: { ...plan, coreElements: '白鹭' } });
+    assert.equal(broken.statusCode, 400);
+    assert.match(broken.json().message, /画面方案的核心元素不对/);
+  });
+
   test('别的租户的项目：一律 404', async () => {
     const { prompt, projectId } = await fresh();
     const resp = await prompt({ projectId, materialId: 'banner', values: { title: '湿地观鸟' } }, B);
@@ -231,15 +266,34 @@ describe('带项目：用上项目资料和视觉规范', () => {
 describe('比例：按生图能力表吸附', () => {
   test('条幅 50:7：sunburst 能出 7:1；H3 拒绝 7:1，退到 3:1 并要求留白裁切', async () => {
     const { prompt } = await fresh();
-    const sunburst = (await prompt({ materialId: 'banner', values: { title: '湿地观鸟' }, model: 'gpt-image-2.6-sunburst' })).json();
+    const sunburst = (await prompt({ materialId: 'banner', sizeIndex: 0, values: { title: '湿地观鸟' }, model: 'gpt-image-2.6-sunburst' })).json();
     assert.equal(sunburst.aspectRatio, '7:1');
     assert.equal(sunburst.exactRatio, true);
     assert.ok(!sunburst.prompt.includes('输出画布'));
-    const h3 = (await prompt({ materialId: 'banner', values: { title: '湿地观鸟' }, model: 'minimax-H3' })).json();
+    const h3 = (await prompt({ materialId: 'banner', sizeIndex: 0, values: { title: '湿地观鸟' }, model: 'minimax-H3' })).json();
     assert.equal(h3.aspectRatio, '3:1');
     assert.equal(h3.exactRatio, false);
     assert.ok(h3.prompt.includes('输出画布：这次输出的画布比例是 3:1'));
     assert.ok(h3.notes.some((n) => n.includes('按成品比例裁切')));
+  });
+
+  test('没指定尺寸时用这种物料的默认尺寸；条幅 800 × 70 比 7:1 更长，如实要求留白裁切', async () => {
+    const { prompt } = await fresh();
+    const banner = (await prompt({ materialId: 'banner', values: { title: '湿地观鸟' }, model: 'gpt-image-2.6-sunburst' })).json();
+    assert.equal(banner.size.text, '800 × 70 cm');
+    assert.equal(banner.aspectRatio, '7:1');
+    assert.equal(banner.exactRatio, false);
+    assert.ok(banner.notes.some((n) => n.includes('按成品比例裁切')));
+    const rollup = (await prompt({ materialId: 'rollup', values: { title: '湿地观鸟' } })).json();
+    assert.equal(rollup.size.text, '80 × 200 cm');
+  });
+
+  test('能力表里没有的模型：照用调用方给的比例表，不砍到三个通用比例', async () => {
+    const { prompt } = await fresh();
+    const body = (await prompt({ materialId: 'banner', sizeIndex: 0, values: { title: '湿地观鸟' }, model: 'brand-new-model', ratios: ['1:1', '3:1', '7:1'] })).json();
+    assert.equal(body.aspectRatio, '7:1');
+    const bare = (await prompt({ materialId: 'banner', sizeIndex: 0, values: { title: '湿地观鸟' }, model: 'brand-new-model' })).json();
+    assert.equal(bare.aspectRatio, '3:2');
   });
 
   test('没说用哪个模型：只用所有已知模型都接受的比例', async () => {

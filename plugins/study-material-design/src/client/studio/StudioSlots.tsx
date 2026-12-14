@@ -13,8 +13,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Sparkles, X } from 'lucide-react'
 import { fetchCreditPricing } from '../credits/api.ts'
-import { MATERIALS, MATERIAL_BY_ID, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts'
+import { MATERIALS, MATERIAL_BY_ID, defaultSizeIndex, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts'
 import { MATERIAL_PROMPTS, STYLE_CHOICES, buildPrompt, materialBrief, nearestRatio, paddingEdges, type FieldSpec, type ScenePlan } from './prompts.ts'
+import { requestStudioPrompt, studioPromptBody } from './core-api.ts'
 import { caveatFor, fetchImageCapabilities, ratiosForModel, type ImageCapabilities } from './capabilities.ts'
 import { humanizeStudioError } from './errors.ts'
 import { applyGeneration, findGeneration, formOf, hasDraft, rememberGeneration, type StudioState } from './store.ts'
@@ -85,8 +86,8 @@ function pickMaterial(api: StudioApi, materialId: string | null) {
 
 /** 当前物料选中的成品尺寸；自定义尺寸没填完时为 null。 */
 function currentSize(s: StudioState, material: MaterialSpec): MaterialSize | null {
-  const picked = s.sizeIndex[material.id] ?? 0
-  if (picked !== 'custom') return material.sizes[picked] ?? material.sizes[0]!
+  const picked = s.sizeIndex[material.id] ?? defaultSizeIndex(material)
+  if (picked !== 'custom') return material.sizes[picked] ?? material.sizes[defaultSizeIndex(material)]!
   const custom = s.custom[material.id]
   return custom && Number(custom.w) > 0 && Number(custom.h) > 0 ? { w: Number(custom.w), h: Number(custom.h), unit: custom.unit } : null
 }
@@ -177,7 +178,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   }, [narrow])
 
   const item = (m: MaterialSpec, onPicked?: () => void) => <button key={m.id} type="button" className={`yx-ms-item${s.materialId === m.id ? ' is-active' : ''}`}
-    aria-pressed={s.materialId === m.id} title={`${sizeLabel(m.sizes[0]!)} · ${m.delivery}`} onClick={() => { pickMaterial(api, m.id); onPicked?.() }}>
+    aria-pressed={s.materialId === m.id} title={`${sizeLabel(m.sizes[defaultSizeIndex(m)]!)} · ${m.delivery}`} onClick={() => { pickMaterial(api, m.id); onPicked?.() }}>
     <span className="yx-ms-item-icon" aria-hidden="true">{MATERIAL_ICON[m.id]}</span><span className="yx-ms-item-name">{m.name}</span>
     {hasDraft(s, m.id) && <i className="yx-ms-draft" title="填过内容" />}
   </button>
@@ -435,7 +436,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   if (!material || !spec || !id) return <div className="yx-ms-panel" data-mode="custom" />
 
   const values = s.values[id] ?? {}
-  const picked = s.sizeIndex[id] ?? 0
+  const picked = s.sizeIndex[id] ?? defaultSizeIndex(material)
   const custom = s.custom[id] ?? { w: '', h: '', unit: material.sizes[0]!.unit }
   const size = currentSize(s, material)
   const setValue = (key: string, value: string) => { update({ values: { ...s.values, [id]: { ...values, [key]: value } } }); if (invalid.includes(key)) setInvalid(invalid.filter(k => k !== key)) }
@@ -506,12 +507,22 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       }
       if (!current()) return
       setPlanNote(notes.length ? notes.join(' ') : null)
-      const finalPrompt = buildPrompt({ ...promptInput, visualSpec: spec, scenePlan })
+      // 发给生图模型的这一段由后端拼：和 Agent 用的是同一个入口。拿不到就不生成，不退回本地拼的那份。
+      let built: Awaited<ReturnType<typeof requestStudioPrompt>>
+      try {
+        built = await requestStudioPrompt(studioPromptBody({
+          materialId: id, picked, size: size!, values, style: s.style, extra, projectId, model: api.model, ratios: usableRatios, scenePlan,
+        }), controller.signal)
+      } catch (error) {
+        if (current()) setPlanNote(`没有生成：${(error as Error).message}`)
+        return
+      }
+      if (!current()) return
       lock.current = true
       setAwaitingHost(true)
       submittedMaterial.current = id
-      api.generate(finalPrompt, model?.value, { count: 1, projectId, reference })
-      rememberGeneration(storage, finalPrompt, formOf(s), Date.now(), spec?.revision ?? null)
+      api.generate(built.prompt, built.aspectRatio, { count: 1, projectId, reference })
+      rememberGeneration(storage, built.prompt, formOf(s), Date.now(), built.visualSpecRevision ?? spec?.revision ?? null)
     } catch {
       lock.current = false
       setAwaitingHost(false)

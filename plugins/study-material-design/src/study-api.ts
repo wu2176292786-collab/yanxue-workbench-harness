@@ -21,6 +21,7 @@ export interface StudioMaterial {
   group: string
   groupLabel: string
   sizes: { index: number; w: number; h: number; unit: 'cm' | 'mm' | 'px'; label?: string; text: string; ratio: string }[]
+  defaultSizeIndex: number
   ppi: string | null
   delivery: string
   needsStructure: boolean

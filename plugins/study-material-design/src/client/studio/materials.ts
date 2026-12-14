@@ -2,9 +2,12 @@
  * 研学物料规格（图像工作台左侧物料库与右侧生成面板的唯一数据源）。
  *
  * 数据来自《研学实践宝｜研学物料设计与印刷交付规范》第 2 节「十五种物料规格总表」：
- * 尺寸一律是 宽 × 高；默认尺寸排在 sizes 第一位。
+ * 尺寸一律是 宽 × 高；默认尺寸是 sizes 的第 0 个，或 defaultSize 指定的那个。
  * 另加一种不属于规格表的「项目主视觉」（图像工作台差异化第一期 1.3）。
  * 这里只有规格，不含提示词（第 3、4 节）和印前参数（第 5 节，第二批再做）。
+ * 2026-12-14 按公开资料校准了一批（依据见《研学物料与印刷规格调研》，仍未经合作印厂打样）：
+ * 条幅默认 800 × 70 cm（学校会标常见 0.7 m 宽、7–9 m 长）；易拉宝默认 80 × 200 cm（印厂常用规格）；
+ * 队旗标出国旗通用尺度的号数；海报补四开、对开成品尺寸；朋友圈海报补公众号头图。
  * 规格表注明：这些尺寸只是初始候选；手环、旗帜、易拉宝、桌牌、异形手举牌需要另外确认结构区域。
  *
  * 这个文件有两份，内容必须逐字相同：
@@ -21,8 +24,10 @@ export interface MaterialSpec {
   id: string
   name: string
   group: MaterialGroup
-  /** 第一项是推荐默认成品尺寸。 */
+  /** 可选的成品尺寸；顺序只增不改，已保存的选择按序号记。 */
   sizes: MaterialSize[]
+  /** 默认用第几个尺寸；不写是第 0 个。 */
+  defaultSize?: number
   /** 建议有效 PPI（位图）；数字传播图不适用时为 null。 */
   ppi: string | null
   delivery: string
@@ -39,7 +44,7 @@ export const GROUP_ORDER: MaterialGroup[] = ['project', 'onsite', 'identity', 't
 
 const cm = (w: number, h: number, label?: string): MaterialSize => ({ w, h, unit: 'cm', ...(label ? { label } : {}) })
 const mm = (w: number, h: number, label?: string): MaterialSize => ({ w, h, unit: 'mm', ...(label ? { label } : {}) })
-const px = (w: number, h: number): MaterialSize => ({ w, h, unit: 'px' })
+const px = (w: number, h: number, label?: string): MaterialSize => ({ w, h, unit: 'px', ...(label ? { label } : {}) })
 /** 标准纸张（竖向，mm）。B5 开本有 ISO 与 JIS 两种，规格表要求明确实际开本，所以这里不提供 B5 预设。 */
 const A = { A2: [420, 594], A3: [297, 420], A4: [210, 297], A5: [148, 210], A6: [105, 148] } as const
 const paper = (name: keyof typeof A, landscape = false): MaterialSize => {
@@ -53,15 +58,15 @@ export const MATERIALS: MaterialSpec[] = [
     sizes: [px(1536, 1024), px(1920, 1080), px(1024, 1024)] },
 
   { id: 'banner', name: '研学条幅', group: 'onsite', ppi: '75–100', delivery: '超宽平面稿',
-    sizes: [cm(500, 70), cm(300, 50), cm(400, 60), cm(600, 70), cm(800, 80), cm(1000, 100)] },
+    sizes: [cm(500, 70), cm(300, 50), cm(400, 60), cm(600, 70), cm(800, 80), cm(1000, 100), cm(700, 70), cm(800, 70)], defaultSize: 7 },
   { id: 'backdrop', name: '活动背景板', group: 'onsite', ppi: '75–100', delivery: '大幅面平面稿',
     sizes: [cm(600, 300), cm(300, 200), cm(400, 300), cm(500, 300), cm(800, 400)] },
   { id: 'flag', name: '队旗 / 营旗', group: 'onsite', ppi: '100–150', delivery: '平面旗面稿', needsStructure: true,
-    sizes: [cm(90, 60), cm(60, 40), cm(96, 64), cm(144, 96), cm(192, 128)] },
+    sizes: [cm(90, 60), cm(60, 40, '6 号旗'), cm(96, 64, '5 号旗'), cm(144, 96, '4 号旗'), cm(192, 128, '3 号旗')] },
   { id: 'handheld', name: '手举牌', group: 'onsite', ppi: '150–300', delivery: '平面稿及必要刀模', needsStructure: true,
     sizes: [cm(40, 30), cm(30, 20), cm(50, 35), cm(60, 40)] },
   { id: 'rollup', name: '易拉宝', group: 'onsite', ppi: '150', delivery: '竖长平面稿', needsStructure: true,
-    sizes: [cm(80, 180), cm(80, 200), cm(100, 200)] },
+    sizes: [cm(80, 180), cm(80, 200), cm(100, 200)], defaultSize: 1 },
 
   { id: 'badge', name: '胸牌 / 工作证', group: 'identity', ppi: '300', delivery: '正反面及批量稿',
     sizes: [mm(70, 100), mm(54, 86), mm(85, 120), mm(90, 130)] },
@@ -82,12 +87,16 @@ export const MATERIALS: MaterialSpec[] = [
     sizes: [paper('A6'), paper('A5'), mm(90, 54), mm(100, 150)] },
 
   { id: 'poster', name: '宣传海报', group: 'promotion', ppi: '150–300', delivery: '单页平面稿',
-    sizes: [cm(60, 90), paper('A4'), paper('A3'), paper('A2'), cm(50, 70), cm(80, 120)] },
+    sizes: [cm(60, 90), paper('A4'), paper('A3'), paper('A2'), cm(50, 70), cm(80, 120), cm(42, 57, '四开'), cm(57, 84, '对开')] },
   { id: 'socialposter', name: '朋友圈海报', group: 'promotion', ppi: null, delivery: 'RGB 数字传播图', digitalOnly: true,
-    sizes: [px(1080, 1440), px(1080, 1920), px(1080, 1080)] },
+    sizes: [px(1080, 1440), px(1080, 1920), px(1080, 1080), px(900, 383, '公众号头图')] },
 ]
 
 export const MATERIAL_BY_ID = new Map(MATERIALS.map(m => [m.id, m]))
+
+/** 没选过尺寸时用哪一个。 */
+export const defaultSizeIndex = (material: Pick<MaterialSpec, 'sizes' | 'defaultSize'>): number =>
+  material.defaultSize !== undefined && material.defaultSize < material.sizes.length ? material.defaultSize : 0
 
 /** 「500 × 70 cm」；有名称的写成「A4（210 × 297 mm）」。 */
 export function sizeLabel(size: MaterialSize): string {

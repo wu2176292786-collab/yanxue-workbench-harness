@@ -15,7 +15,7 @@ const CATALOG: StudioCatalog = {
   materials: [{
     id: 'handheld', name: '手举牌', projectMaterialId: 'sign', group: 'onsite', groupLabel: '活动现场',
     sizes: [{ index: 0, w: 40, h: 30, unit: 'cm', text: '40 × 30 cm', ratio: '4 : 3' }, { index: 1, w: 30, h: 20, unit: 'cm', text: '30 × 20 cm', ratio: '3 : 2' }],
-    ppi: '150–300', delivery: '平面稿及必要刀模', needsStructure: true, digitalOnly: false,
+    defaultSizeIndex: 1, ppi: '150–300', delivery: '平面稿及必要刀模', needsStructure: true, digitalOnly: false,
     mode: 'ai_creative', modeLabel: 'AI 创意设计', modeNote: '',
     fields: [
       { key: 'title', label: '主口号 / 队名', required: true, role: 'drawn', max: 16, options: null, multiline: false, placeholder: null, fromProject: null },
@@ -76,9 +76,9 @@ test('study_studio_materials：读后端目录；总览只列必填项，带 mat
     const value = await t.execute({}, exec)
     assert.deepEqual(seen.map(r => [r.method, r.url, r.auth]), [['GET', '/api/studio/materials', 'Bearer tenant-token']])
     const overview = t.output.render({}, value)[0].text
-    assert.match(overview, /- handheld · 手举牌：默认 40 × 30 cm；必填 title、shape/)
+    assert.match(overview, /- handheld · 手举牌：默认 30 × 20 cm；必填 title、shape/)
     const detail = t.output.render({ materialId: 'handheld' }, value)[0].text
-    assert.match(detail, /尺寸：0 = 40 × 30 cm；1 = 30 × 20 cm/)
+    assert.match(detail, /尺寸（不填 sizeIndex 用 1）：0 = 40 × 30 cm；1 = 30 × 20 cm/)
     assert.match(detail, /- title（主口号 \/ 队名）：必填；会逐字画进图里；最多 16 字/)
     assert.match(detail, /- shape（轮廓类型）：必填；只影响画面，不是文字；只能是：矩形 \/ 圆形/)
     assert.match(detail, /只留位置、不让模型画：真实 Logo/)

@@ -30,7 +30,7 @@ function fieldLine(field: StudioMaterial['fields'][number]): string {
 export function describeMaterial(material: StudioMaterial): string {
   return [
     `${material.id} · ${material.name}（${material.groupLabel}，${material.modeLabel}）`,
-    `  尺寸：${material.sizes.map(size => `${size.index} = ${size.text}`).join('；')}`,
+    `  尺寸（不填 sizeIndex 用 ${material.defaultSizeIndex}）：${material.sizes.map(size => `${size.index} = ${size.text}`).join('；')}`,
     ...material.fields.map(fieldLine),
     material.reserved.length ? `  只留位置、不让模型画：${material.reserved.join('、')}` : '',
     material.needsStructure ? '  有缝边、夹持或刀模等结构区域，要向制作厂家确认' : '',
@@ -45,7 +45,7 @@ export function describeCatalog(catalog: StudioCatalog, materialId?: string): st
   }
   return [
     `图像工作台共 ${catalog.materials.length} 种物料（要看某一种的全部字段，带 materialId 再查一次）：`,
-    ...catalog.materials.map(m => `- ${m.id} · ${m.name}：默认 ${m.sizes[0]?.text ?? '—'}；必填 ${m.fields.filter(f => f.required).map(f => f.key).join('、') || '无'}`),
+    ...catalog.materials.map(m => `- ${m.id} · ${m.name}：默认 ${m.sizes[m.defaultSizeIndex]?.text ?? '—'}；必填 ${m.fields.filter(f => f.required).map(f => f.key).join('、') || '无'}`),
     `可选风格：${catalog.styles.join('、')}（也可以自己描述）`,
   ].join('\n')
 }
@@ -85,7 +85,7 @@ export function studioTools(api: StudioToolApi) {
       parameters: {
         materialId: { type: 'string', required: true, description: '物料 id，来自 study_studio_materials' },
         values: { type: 'object', additionalProperties: true, description: '字段 key → 文字。key 只能用这种物料的字段 key' },
-        sizeIndex: { type: 'integer', description: '用第几个预设尺寸，默认 0' },
+        sizeIndex: { type: 'integer', description: '用第几个预设尺寸；不填用这种物料的默认尺寸' },
         customSize: {
           type: 'object', additionalProperties: false, description: '自定义成品尺寸；填了就不用 sizeIndex',
           properties: { w: { type: 'number', description: '宽' }, h: { type: 'number', description: '高' }, unit: { type: 'string', enum: ['cm', 'mm', 'px'] } },

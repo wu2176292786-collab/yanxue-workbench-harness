@@ -151,5 +151,7 @@
 - 物料规格和提示词拼装的权威版本在 `study-mock/server/src/studio/`（`materials.ts`、`prompts.ts`、`service.ts`、`routes.ts`）。接口：`GET /api/studio/materials`、`POST /api/studio/prompt`（带 `projectId` 时带入项目资料和项目视觉规范）。
 - 浏览器里 `plugins/study-material-design/src/client/studio/{materials,prompts}.ts` 是镜像，必须和权威版本逐字相同。只改权威那份，然后 `node scripts/sync-studio-core.mjs`；不一致时两边测试都失败。后端镜像的构建上下文只有 `study-mock/`，所以不能改成跨目录 import。
 - Agent 工具 `study_studio_materials` / `study_studio_prompt`（`plugins/study-material-design/src/studio-tools.ts`）走同一个接口。项目物料清单和归档仍用旧表（`study-mock/server/src/materials.ts`）的 id，对应关系在 `service.ts` 的 `projectMaterialId`。
-- 还没做：界面生成时改为向后端要最终提示词、物料任务单、自动检查。Agent 改走新工具这条路没有用真实模型验证过。
+- 界面点「生成」时向后端要最终提示词（`client/studio/core-api.ts` → `POST /study/api/studio/prompt`，同源代理前缀加了 `studio`）；拿不到就不生成。表单和「查看提示词」仍用镜像即时渲染，后端测试保证两者逐字一致。界面请求带 `fillFromProject: false`，用户清空的字段不会被后端重新带入。
+- 默认尺寸用 `defaultSize`（序号），`sizes` 顺序只增不改，因为浏览器里保存的选择按序号记。2026-12-14 校准：条幅默认 800 × 70 cm、易拉宝默认 80 × 200 cm、队旗标号数、海报加四开对开、朋友圈海报加公众号头图、胸牌预留带队老师电话、风格加「红底正式」。
+- 还没做：物料任务单、自动检查。界面这条路没有在真实浏览器里点过；Agent 改走新工具这条路没有用真实模型验证过。
 - 测试：`cd study-mock/server && node --test --test-concurrency=1 test/studio.test.mjs`；`cd plugins/study-material-design && npm test && npm run typecheck && npm run build`。

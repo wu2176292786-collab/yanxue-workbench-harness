@@ -11,7 +11,7 @@
 import { HttpError } from '../errors.ts';
 import { isValidMaterialId } from '../materials.ts';
 import { acceptsOf, caveatsFor, channelAspects, type ImageCapabilities } from '../templates/image-capabilities.ts';
-import { GROUP_LABEL, MATERIALS, MATERIAL_BY_ID, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts';
+import { GROUP_LABEL, MATERIALS, MATERIAL_BY_ID, defaultSizeIndex, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts';
 import {
   MATERIAL_PROMPTS, MODE_LABEL, MODE_NOTE, STYLE_CHOICES, buildPrompt, nearestRatio, paddingEdges,
   type FieldSpec, type ScenePlan, type VisualSpec,
@@ -77,6 +77,7 @@ function materialView(material: MaterialSpec) {
     group: material.group,
     groupLabel: GROUP_LABEL[material.group],
     sizes: material.sizes.map((size, index) => ({ index, ...size, text: sizeLabel(size), ratio: ratioLabel(size) })),
+    defaultSizeIndex: defaultSizeIndex(material),
     ppi: material.ppi,
     delivery: material.delivery,
     needsStructure: material.needsStructure === true,
@@ -107,7 +108,7 @@ function sizeOf(material: MaterialSpec, body: Record<string, unknown>): Material
     if (unit !== 'cm' && unit !== 'mm' && unit !== 'px') return bad('invalid_studio', '自定义尺寸的单位只能是 cm、mm 或 px');
     return { w, h, unit: unit as SizeUnit };
   }
-  const index = body.sizeIndex ?? 0;
+  const index = body.sizeIndex ?? defaultSizeIndex(material);
   if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= material.sizes.length) {
     return bad('invalid_studio', `「${material.name}」的 sizeIndex 只能是 0 到 ${material.sizes.length - 1}：${material.sizes.map((s, i) => `${i} = ${sizeLabel(s)}`).join('；')}`);
   }
@@ -149,10 +150,13 @@ function styleOf(raw: unknown): string {
 }
 
 function ratiosOf(caps: ImageCapabilities, model: string | null, offered: unknown): string[] {
+  const given = Array.isArray(offered) ? offered.filter((ratio): ratio is string => typeof ratio === 'string') : null;
+  // 能力表里没有的模型：调用方那张表已经按「所有模型都接受」收窄过，照用，不再砍到三个通用比例。
+  if (model && !caps.models[model] && given && given.length > 0) return given;
   const accepted = model ? acceptsOf(caps, model) : channelAspects(caps).map((aspect) => aspect.label);
-  if (!Array.isArray(offered)) return accepted;
+  if (!given) return accepted;
   // 调用方（工作台）自己那张比例表可能比能力表窄：两者都接受的才可用；交集为空时不替它清空选择。
-  const both = offered.filter((ratio): ratio is string => typeof ratio === 'string' && accepted.includes(ratio));
+  const both = given.filter((ratio) => accepted.includes(ratio));
   return both.length > 0 ? both : accepted;
 }
 

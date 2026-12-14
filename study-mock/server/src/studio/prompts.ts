@@ -112,7 +112,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
       { key: 'role', label: '角色', strategy: 'text', required: true, options: ['学生', '带队教师', '研学导师', '工作人员', '安全员'] }],
     directive: '生成「{{title}}」的研学身份胸牌平面设计，具有统一视觉主题和精致艺术标题，以「{{role}}」角色标识、姓名及小队为信息中心。竖版卡片，姓名和角色所在区域最突出。',
     craft: '按卡套和打孔位置避让；正视平面卡片，无挂绳、无阴影。',
-    reserved: ['姓名', '学校 / 班级', '小队', '编号'],
+    reserved: ['姓名', '学校 / 班级', '小队', '编号', '带队老师联系电话'],
   },
   wristband: {
     mode: 'batch_template',
@@ -197,6 +197,7 @@ export const STYLE_CHOICES: { label: string; prompt: string }[] = [
   { label: '简约', prompt: '简约教育风格：干净的版面、克制的配色、几何图形与少量插画，专业可信' },
   { label: '卡通', prompt: '活力卡通插画：饱和明快的配色、圆润可爱的角色、充满动感，适合中小学生' },
   { label: '科技', prompt: '未来科技风格：深蓝与青色光效、几何线条与发光元素，简洁有未来感' },
+  { label: '红底正式', prompt: '正式会标风格：大红底色，白色或黄色的粗黑体大字，居中排成一行，不加插画和装饰，庄重醒目' },
 ]
 
 /** 一张图的画面方案：文字模型写、程序校验（后端 /visual/scene-plan）。 */
