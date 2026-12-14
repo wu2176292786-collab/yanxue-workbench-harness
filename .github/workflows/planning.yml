@@ -55,7 +55,9 @@ jobs:
             (cd "$package" && npm run typecheck --if-present && npm run build && npm test)
           done
       - name: Offline replay only
-        run: node evals/planning/run.mjs
+        run: |
+          node --test evals/planning/live.test.mjs
+          node evals/planning/run.mjs
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 10
