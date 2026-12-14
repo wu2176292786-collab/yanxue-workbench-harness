@@ -4,6 +4,7 @@
  * 跑的是真实的 Agent 栈——研学预设的系统提示词、插件注册的工具描述、技能文档——只是没有界面。
  * 插件的后端地址指向评测台为这次任务起的后端，所以它的工具调用会被评测台记下来。
  * 不装生图插件：这里的 Agent 没有 generate_image，花不了生图的钱。
+ * 没有审批界面，所以用 --approval-policy never：需要用户点「允许」的调用一律不放行。
  *
  * 模型密钥只从环境变量读（默认 MINIMAX_CN_API_KEY），只传给子进程，不写进任何文件。
  */
@@ -18,10 +19,13 @@ const dsh = join(root, 'runtime/node_modules/.bin/dsh')
 
 export const MODEL = { provider: process.env.YX_EVAL_PROVIDER ?? 'minimax-cn', model: process.env.YX_EVAL_MODEL ?? 'MiniMax-M3.1-Flash', keyEnv: process.env.YX_EVAL_KEY_ENV ?? 'MINIMAX_CN_API_KEY' }
 
-/** 一个只给评测用的 Harness 目录：无界面 + 研学物料插件（指向本仓库的源码目录）。 */
+/** 评测里装的研学插件：物料（含图像工作台的工具）和策划。都指向本仓库的源码目录，所以测的是当前改动。 */
+const PLUGINS = ['study-material-design', 'study-planning']
+
+/** 一个只给评测用的 Harness 目录：无界面 + 上面两个插件。 */
 export function prepareHome() {
   if (!existsSync(dsh)) throw new Error('runtime/ 还没安装：cd runtime && npm ci')
-  if (!existsSync(join(root, 'plugins/study-material-design/lib/index.js'))) throw new Error('研学物料插件还没构建：cd plugins/study-material-design && npm run build')
+  for (const name of PLUGINS) if (!existsSync(join(root, 'plugins', name, 'lib/index.js'))) throw new Error(`插件 ${name} 还没构建：cd plugins/${name} && npm run build`)
   if (!process.env[MODEL.keyEnv]) throw new Error(`没有模型密钥：请设置环境变量 ${MODEL.keyEnv}`)
   const home = mkdtempSync(join(tmpdir(), 'yx-evals-dsh-'))
   const profile = join(home, 'profiles/evals')
@@ -31,8 +35,8 @@ export function prepareHome() {
   writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
   writeFileSync(join(profile, 'package.json'), JSON.stringify({
     name: 'dsh-profile-evals', private: true,
-    dependencies: { 'dsh-study-material-design': `link:${join(root, 'plugins/study-material-design')}` },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', 'dsh-study-material-design'] } },
+    dependencies: Object.fromEntries(PLUGINS.map(name => [`dsh-${name}`, `link:${join(root, 'plugins', name)}`])),
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', ...PLUGINS.map(name => `dsh-${name}`)] } },
   }, null, 2))
   const installed = spawnSync(dsh, ['plugin', '--profile', 'evals', 'install'], { env: { ...process.env, DSH_HOME: home }, encoding: 'utf8' })
   if (installed.status !== 0) throw new Error(`评测用的 Harness 目录装不起来：${installed.stderr || installed.stdout}`)
@@ -69,7 +73,7 @@ export function askAgent(home, { backend, text, timeoutMs = 240_000 }) {
   ].join('\n'))
   return new Promise(resolve => {
     const started = Date.now()
-    const child = spawn(dsh, ['evals', '--patch', patch, '--json', '--approval-policy', 'never', text], { cwd: join(home, 'workspace'), env: { ...process.env, DSH_HOME: home } })
+    const child = spawn(dsh, ['evals', '--patch', patch, '--json', '--approval-policy', 'never', text], { cwd: join(home, 'workspace'), env: { ...process.env, DSH_HOME: home, YX_STUDY_API_BASE: backend } })
     let out = ''
     let err = ''
     child.stdout.on('data', chunk => { out += chunk })

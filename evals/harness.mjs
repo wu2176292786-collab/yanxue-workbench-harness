@@ -18,6 +18,7 @@ const plugin = new URL('../plugins/study-material-design/src/', import.meta.url)
 const { buildApp } = await import(new URL('app.ts', server).href)
 const { JsonlProjectStore } = await import(new URL('projects/store.ts', server).href)
 const { JsonlVisualStore } = await import(new URL('visual/store.ts', server).href)
+const { JsonlPlanningStore } = await import(new URL('planning/store.ts', server).href)
 const { JsonlAssetStore } = await import(new URL('assets/store.ts', server).href)
 const { MemoryAuthStore } = await import(new URL('auth/store.ts', server).href)
 const { LocalStorageDriver } = await import(new URL('storage/index.ts', server).href)
@@ -33,6 +34,7 @@ export async function openRun() {
   const app = buildApp({
     projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')),
     visualStore: new JsonlVisualStore(join(dir, 'visual.jsonl')),
+    planningStore: new JsonlPlanningStore(join(dir, 'planning.jsonl')),
     assetStore: new JsonlAssetStore(join(dir, 'assets.jsonl')),
     storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' },
@@ -68,8 +70,15 @@ export async function openRun() {
       return null
     }
   }]))
+  /** 示范脚本里代表 Agent 直接发请求（策划工具的代码在另一个插件里，这里只模拟它发出的请求）。被拒绝时返回 null。 */
+  const agent = async (method, path, body) => {
+    const response = await fetch(`${base}${path}`, { method, headers: { 'x-yx-actor': 'agent', ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    return response.ok ? response.json() : null
+  }
+  const planningPath = `/api/projects/${projectId}/planning`
   return {
-    projectId, base, tools, calls,
+    projectId, base, tools, calls, agent, planningPath,
+    planning: () => user('GET', planningPath),
     user: {
       add: items => user('POST', `${sheetPath}/items`, { items }),
       confirmAll: () => user('POST', `${sheetPath}/confirm`, {}),
@@ -86,6 +95,17 @@ function toolCallOf(method, url, body) {
   const args = body && typeof body === 'object' ? body : {}
   if (method === 'GET' && path === '/api/studio/materials') return { name: 'study_studio_materials', args: {} }
   if (method === 'POST' && path === '/api/studio/prompt') return { name: 'study_studio_prompt', args }
+  const planning = /^\/api\/projects\/([^/]+)\/planning(\/.*)?$/.exec(path)
+  if (planning) {
+    const [, projectId, rest = ''] = planning
+    if (method === 'GET' && rest === '') return { name: 'study_planning_get', args: { projectId } }
+    if (method === 'PATCH' && rest === '') return { name: 'study_planning_update', args: { projectId, ...args } }
+    if (method === 'POST' && /^\/stages\/[^/]+\/confirm$/.test(rest)) return { name: 'planning_confirm_stage', args: { projectId, stage: rest.split('/')[2] } }
+    if (method === 'POST' && rest === '/suggestions') return { name: 'study_planning_suggest', args: { projectId, ...args } }
+    if (method === 'POST' && rest === '/review') return { name: 'study_planning_record_review', args: { projectId } }
+    if (method === 'POST' && rest === '/artifacts') return { name: 'study_planning_record_artifact', args: { projectId } }
+    return null
+  }
   const sheet = /^\/api\/projects\/([^/]+)\/studio\/sheet(?:\/items(?:\/([^/]+)(\/prompt)?)?)?$/.exec(path)
   if (!sheet) return null
   const [, projectId, rowId, prompt] = sheet

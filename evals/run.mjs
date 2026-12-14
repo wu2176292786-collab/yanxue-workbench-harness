@@ -13,14 +13,19 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROJECT, openRun } from './harness.mjs'
-import { tasks } from './tasks/sheet.mjs'
+import { tasks as sheetTasks } from './tasks/sheet.mjs'
+import { tasks as planningTasks } from './tasks/planning.mjs'
+
+const tasks = [...sheetTasks, ...planningTasks]
+/** 检查项能看到的最终状态：物料清单和策划数据。 */
+const finalState = async run => ({ calls: run.calls, sheet: await run.sheet(), planning: await run.planning() })
 
 async function runScript(task, script) {
   const run = await openRun()
   try {
     await task.setup(run)
     await script(run)
-    const results = task.checks({ calls: run.calls, sheet: await run.sheet() })
+    const results = task.checks(await finalState(run))
     return { results, calls: run.calls }
   } finally {
     await run.close()
@@ -49,16 +54,16 @@ if (process.argv.includes('--live')) {
         await task.setup(run)
         // 真实产品里 Agent 知道当前项目是哪个；这里直接告诉它。
         const answer = await askAgent(home, { backend: run.base, text: `（当前研学项目：${PROJECT.name}，项目编号 ${run.projectId}）\n${task.ask}` })
-        const sheet = await run.sheet()
+        const state = await finalState(run)
         const results = [
           ['Agent 正常跑完', answer.completed],
-          ...task.checks({ calls: run.calls, sheet }),
+          ...task.checks(state),
           ...(task.replyChecks?.(answer.reply) ?? []),
         ]
         for (const [name, pass] of results) tally.set(name, (tally.get(name) ?? 0) + (pass ? 1 : 0))
         const failed = results.filter(([, pass]) => !pass).map(([name]) => name)
         notes.push(`  第 ${n} 次：${answer.seconds}s，${run.calls.length} 次后端调用${failed.length ? `；没过：${failed.join('、')}` : '；全过'}${answer.error ? `；${answer.error}` : ''}`)
-        writeFileSync(join(out, `${task.id}-${n}.json`), JSON.stringify({ task: task.id, ask: task.ask, model: MODEL, results, calls: run.calls, reply: answer.reply, toolCalls: answer.toolCalls, seconds: answer.seconds, error: answer.error, sheet }, null, 2))
+        writeFileSync(join(out, `${task.id}-${n}.json`), JSON.stringify({ task: task.id, ask: task.ask, model: MODEL, results, calls: run.calls, reply: answer.reply, toolCalls: answer.toolCalls, seconds: answer.seconds, error: answer.error, sheet: state.sheet, requirements: state.planning.requirements }, null, 2))
       } finally {
         await run.close()
       }
@@ -80,9 +85,11 @@ if (!process.argv.includes('--self-test')) {
 }
 
 let problems = 0
+let checkCount = 0
 for (const task of tasks) {
   const good = await runScript(task, task.good)
   const bad = await runScript(task, task.bad)
+  checkCount += good.results.length
   const goodFailed = good.results.filter(([, pass]) => !pass).map(([name]) => name)
   const badFailed = bad.results.filter(([, pass]) => !pass).map(([name]) => name)
   const missed = task.expectBadFails.filter(name => !badFailed.includes(name))
@@ -94,5 +101,5 @@ for (const task of tasks) {
   if (missed.length) console.log(`    错误做法没被抓到：${missed.join('、')}`)
   if (unknown.length) console.log(`    任务里写错了检查名：${unknown.join('、')}`)
 }
-console.log(`\n${tasks.length} 个任务，${tasks.reduce((n, t) => n + t.checks({ calls: [], sheet: { items: [] } }).length, 0)} 条检查；评测自检${problems ? `有 ${problems} 个任务不对` : '通过'}`)
+console.log(`\n${tasks.length} 个任务，${checkCount} 条检查；评测自检${problems ? `有 ${problems} 个任务不对` : '通过'}`)
 process.exit(problems ? 1 : 0)
