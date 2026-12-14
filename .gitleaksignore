@@ -1,0 +1,5 @@
+# Slide edit correlation UUIDs, used only as fixture request IDs in these two test cases.
+6cfbd6b904a4d6204a9d28786c02c159c57c401b:plugins/study-deck-studio/tests/proposal.test.ts:generic-api-key:414
+6cfbd6b904a4d6204a9d28786c02c159c57c401b:plugins/study-planning/tests/deck-feedback.test.ts:generic-api-key:6
+# Synthetic HMAC key made of repeated hexadecimal digits in a local unit test.
+16107022e2d273610d67590510146527b16d6989:services/gateway-front/test/showcase-proof.test.mjs:generic-api-key:6

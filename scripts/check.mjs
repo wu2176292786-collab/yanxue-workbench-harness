@@ -92,15 +92,25 @@ function run(id, cmd, cwd) {
 }
 
 const results = []
-for (const pkg of selected) {
-  const cwd = join(root, pkg.dir)
+// 插件会直接引用其他包的 TS 源码。先装齐依赖，再进行任何一次类型检查。
+// 单独检查 deck-studio 也需要后端类型（pg、fastify 等）。
+const installDirs = new Set(selected.map(pkg => pkg.dir))
+if (installDirs.has('plugins/study-deck-studio')) installDirs.add('study-mock/server')
+const unavailable = new Set()
+for (const dir of installDirs) {
+  const cwd = join(root, dir)
   // 没有 lockfile 的包（纯源码、没有依赖）不需要安装。
   if (existsSync(join(cwd, 'package-lock.json')) && !existsSync(join(cwd, 'node_modules'))) {
-    if (!flag('install')) { results.push({ id: `${pkg.dir}:install`, state: 'skip', note: '没有 node_modules；加 --install 或先 npm ci', seconds: 0, tail: [] }); continue }
-    const installed = run(`${pkg.dir}:install`, ['npm', 'ci', '--no-audit', '--no-fund'], cwd)
+    const installed = flag('install')
+      ? run(`${dir}:install`, ['npm', 'ci', '--no-audit', '--no-fund'], cwd)
+      : { id: `${dir}:install`, state: 'skip', note: '没有 node_modules；加 --install 或先 npm ci', seconds: 0, tail: [] }
     results.push(installed)
-    if (installed.state === 'fail') continue
+    if (installed.state !== 'pass') unavailable.add(dir)
   }
+}
+for (const pkg of selected) {
+  if (unavailable.has(pkg.dir)) continue
+  const cwd = join(root, pkg.dir)
   for (const step of STEPS) {
     if (!pkg.scripts[step]) continue
     // Spawner 连数据库的用例只在设了 YX_TEST_DATABASE_URL 时才跑；两种跑法的结果分开记，基线也分开。
