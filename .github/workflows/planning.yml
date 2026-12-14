@@ -40,6 +40,10 @@ jobs:
             grep linux_x64 *.txt | sha256sum -c -
             tar -xzf *.gz gitleaks)
           "$dir/gitleaks" git --redact --no-banner --log-opts="$BASE..HEAD"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.3.0
       - name: Install independent packages
         run: |
           for package in study-mock/server services/spawner plugins/study-{execution-canvas,deck-studio,planning,material-design,context-hub}; do
