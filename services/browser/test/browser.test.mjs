@@ -3,7 +3,7 @@
  *
  * 全部使用注入的假 runner，不启动 Chromium、不访问公网。
  */
-import { test, describe, before, after } from "node:test";
+import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

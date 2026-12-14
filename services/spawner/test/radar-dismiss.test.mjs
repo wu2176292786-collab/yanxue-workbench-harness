@@ -81,7 +81,7 @@ describeDb("radar dismiss", () => {
     await assert.rejects(service.dismissOpportunity(ALICE, "fixture:a", "127.0.0.1"), (e) => e.code === "not_found");
 
     // ④ 再次扫描同一公告：行仍占位，幂等冲突挡不住复活——match 行数不变、依旧隐藏
-    const aliceRule = (await service.listRules(ALICE))[0] ?? (await service.listRules(ALICE)).rules?.[0];
+    const _aliceRule = (await service.listRules(ALICE))[0] ?? (await service.listRules(ALICE)).rules?.[0];
     const rules = await service.listRules(ALICE);
     const ruleId = (rules.rules ?? rules)[0].ruleId;
     const { done } = await service.runOnce(ALICE, ruleId, "127.0.0.1");

@@ -7,7 +7,7 @@
  */
 process.env.AUTH_DEV_MODE = 'true';
 
-import { test, before, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { MemoryAuthStore } = await import('../src/auth/store.ts');
@@ -147,7 +147,7 @@ test('auth routes: full send-code -> login -> me -> logout over HTTP surface', a
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
 
-  const dir = mkdtempSync(join(tmpdir(), 'yx-auth-e2e-'));
+  const _dir = mkdtempSync(join(tmpdir(), 'yx-auth-e2e-'));
   const authStore = new MemoryAuthStore();
   const app = buildApp({
     storage: new LocalStorageDriver(),

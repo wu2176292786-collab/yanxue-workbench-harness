@@ -37,7 +37,7 @@ const USER = (n) => ({
 describeDb("credits attack surface", () => {
   let pool;
   let credits;
-  let day;
+  let _day;
 
   before(async () => {
     const config = loadConfig({
@@ -57,7 +57,7 @@ describeDb("credits attack surface", () => {
     pool = createPool(config);
     await runMigrations(pool);
     credits = new CreditsService({ pool, config: config.credits, logger: () => undefined });
-    day = credits.day();
+    _day = credits.day();
   });
 
   after(async () => {

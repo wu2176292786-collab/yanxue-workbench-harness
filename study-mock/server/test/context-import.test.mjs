@@ -834,7 +834,7 @@ describe('2026-12-11 修复：Agent 与策划衔接', () => {
   });
 
   test('匹配：没给条件的维度是「未筛选」；没有服务的供应商单独计数', async () => {
-    const { app, call } = fresh();
+    const { call } = fresh();
     await call('POST', '/api/context/suppliers', { name: '甲基地', category: 'base', region: '北京市' });
     const { supplier } = (await call('POST', '/api/context/suppliers', { name: '乙车队', category: 'transport', region: '天津市' })).json();
     await call('POST', `/api/context/suppliers/${supplier.supplierId}/services`, { name: '45 座大巴', billingUnit: 'per_vehicle_day', capacity: 45, ageGroups: ['primary'] });
