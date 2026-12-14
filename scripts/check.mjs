@@ -32,6 +32,7 @@ const packages = ['plugins', 'services'].flatMap(group => readdirSync(join(root,
 /** 跨包检查：不属于任何一个包的那些。 */
 const EXTRA = [
   { id: 'repo:studio-core-mirror', title: '图像工作台物料层两份文件一致', cmd: ['node', 'scripts/sync-studio-core.mjs', '--check'] },
+  { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['study-mock/server', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
   { id: 'repo:gateway-hook', title: '网关钩子（白名单与错误映射）', cmd: ['python3', '-m', 'unittest', 'discover', '-s', 'deploy/gateway/hooks', '-p', 'test_*.py'] },
   // 其中一项要读 Harness 运行时自带的界面脚本，所以依赖 runtime/ 装好。
   { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
