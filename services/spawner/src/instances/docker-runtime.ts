@@ -335,8 +335,20 @@ export class DockerRuntime implements ContainerRuntime {
     if (!/^[a-f0-9]{64}$/.test(containerId) || token.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
       throw new ContainerRuntimeError("replaceTenantToken", "容器 ID 或租户凭据格式错误");
     }
+    // 替换脚本刻意拒绝 root（getuid() === 0 即退出）：/data/tenant 属于镜像
+    // 运行用户（harness），必须以容器自己的用户 exec。docker exec 默认 root，
+    // 不认领前预热实例的真实 Docker 环境会稳定失败——2026-12-15 云上演练实测。
+    let user = "harness";
+    try {
+      // 空值（镜像未指定用户）按 harness 处理；脚本内部的属主校验仍是最终防线。
+      const result = await this.run(["inspect", "--format", "{{.Config.User}}", containerId], 10_000);
+      const configured = result.stdout.trim();
+      if (/^[a-z_][a-z0-9_-]{0,31}$/.test(configured)) user = configured;
+    } catch {
+      // inspect 失败也按 harness 试一次。
+    }
     // 仅 stdin 传值。Docker 或实例可能回显输入，禁止透传错误、stdout 或 stderr。
-    const args = ["exec", "-i", containerId, "node", "-e", replaceTokenScript, String(token.length)];
+    const args = ["exec", "-i", "-u", user, containerId, "node", "-e", replaceTokenScript, String(token.length)];
     try {
       await new Promise<void>((resolve, reject) => {
         const child = execFile(this.dockerBin, args, { timeout: 15_000, maxBuffer: 8192, windowsHide: true },

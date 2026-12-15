@@ -22,7 +22,9 @@ for a in "$@"; do
 done
 case "$1" in
   create) echo "cid_test_123" ;;
-  inspect) echo '[{"Id":"cid_test_123","Image":"sha256:${"a".repeat(64)}","State":{"Running":true},"Config":{"Labels":{"yx.spawner.managed":"true"}},"NetworkSettings":{"Ports":{"3180/tcp":[{"HostIp":"127.0.0.1","HostPort":"49153"}]},"Networks":{}}}]' ;;
+  inspect)
+    if [ "$2" = "--format" ]; then echo "harness"; else echo '[{"Id":"cid_test_123","Image":"sha256:${"a".repeat(64)}","State":{"Running":true},"Config":{"Labels":{"yx.spawner.managed":"true"}},"NetworkSettings":{"Ports":{"3180/tcp":[{"HostIp":"127.0.0.1","HostPort":"49153"}]},"Networks":{}}}]'
+    fi ;;
   *) : ;;
 esac
 `;
@@ -140,5 +142,20 @@ describe("container hardening args", () => {
     assert.equal(args.includes("--runtime"), false, "未配置 runtime 时不应传 --runtime");
     assert.match(args, /--read-only/);
     assert.match(args, /--cap-drop ALL/);
+  });
+
+  test("replaceTenantToken execs as the container user, never root", async () => {
+    writeFileSync(argsLog, "");
+    const cid = "a".repeat(64);
+    const token = "h" + "e".repeat(10) + "." + "f".repeat(10) + "." + "0".repeat(10);
+    await runtime.replaceTenantToken(cid, token);
+    const lines = readFileSync(argsLog, "utf8").trim().split("\n");
+    const execLine = lines.find((l) => l.startsWith("exec "));
+    assert.ok(execLine, `缺少 exec 调用：\n${lines.join("\n")}`);
+    assert.match(execLine, /^exec -i -u harness /, `必须以容器用户（非 root）执行：${execLine}`);
+    assert.ok(execLine.includes(cid), `exec 未指向目标容器：${execLine}`);
+    // 不接受伪造容器 ID / 非 JWT 输入
+    await assert.rejects(runtime.replaceTenantToken("not-a-cid", token));
+    await assert.rejects(runtime.replaceTenantToken(cid, "not-a-jwt"));
   });
 });

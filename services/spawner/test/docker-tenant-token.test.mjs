@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const mode = ${JSON.stringify(mode)};
 const args = process.argv.slice(2);
+if (args[0] === 'inspect') { process.stdout.write('harness\\n'); process.exit(0); }
 process.chdir(__dirname);
 fs.writeFileSync('args.json', JSON.stringify(args));
 if (mode === 'fail') {
@@ -56,13 +57,13 @@ if (mode === 'fail') {
     unlinkSync(p) { fs.unlinkSync(local(p)); },
   };
   const localProcess = {
-    argv: ['node', ...args.slice(6)],
+    argv: ['node', ...args.slice(8)],
     getuid: () => mode === 'root' ? 0 : 10001,
     chdir(p) { if (p !== '/data/tenant') throw Error('wrong directory'); },
     cwd: () => mode === 'symlink' ? '/data/other' : '/data/tenant',
     exit: code => process.exit(code),
   };
-  vm.runInNewContext(args[5], {
+  vm.runInNewContext(args[7], {
     process: localProcess,
     require(name) {
       if (name === 'node:fs') return files;
@@ -81,7 +82,7 @@ test('only stdin transports the credential; replace atomically under the image u
   const previous = statSync(file).ino;
   await runtime.replaceTenantToken(id, synthetic);
   const args = JSON.parse(readFileSync(log, 'utf8'));
-  assert.deepEqual(args.slice(0,5), ['exec','-i',id,'node','-e']);
+  assert.deepEqual(args.slice(0,7), ['exec','-i','-u','harness',id,'node','-e']);
   assert.ok(!args.join(' ').includes(synthetic));
   assert.equal(readFileSync(file, 'utf8'), synthetic);
   assert.notEqual(statSync(file).ino, previous);
