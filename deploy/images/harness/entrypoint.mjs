@@ -489,7 +489,7 @@ function writeReadOnlyFile(target, content) {
 
 // 首签只用于引导。插件按请求读取同一路径，Spawner 可在容器运行时原子替换文件。
 const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
-if (tenantToken) {
+{
   // 路径是内部契约，不可配置：容器内续签脚本固定替换 /data/tenant/token。
   // 自定义路径会让插件读自定义文件而 Spawner 续签默认路径，等于静默失去续期。
   const custom = (process.env.YX_TENANT_TOKEN_FILE ?? '').trim()
@@ -499,6 +499,9 @@ if (tenantToken) {
   }
   const target = '/data/tenant/token'
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
+  // 预热实例没有首签（YX_TENANT_TOKEN 为空）：文件路径仍要注入业务进程，
+  // 否则用户原地认领后写入的凭据没有任何插件会读，代理会回落成无凭据公开访问。
+  if (tenantToken) {
   // 原地重启（不受支持的运维路径，但排障时最容易被用到）不能把文件回滚成过期的首签：
   // 如果卷里已经有更新鲜的凭据（Spawner 在线续签的原子替换结果），保留它。
   // env 里的首签在容器创建后不会变，而续签后的文件才是当前有效凭据。
@@ -515,8 +518,9 @@ if (tenantToken) {
   } else {
     writeReadOnlyFile(target, tenantToken)
   }
-  process.env.YX_TENANT_TOKEN_FILE = target
   delete process.env.YX_TENANT_TOKEN
+  }
+  process.env.YX_TENANT_TOKEN_FILE = target
 }
 
 // ── 3. 监听地址 ──────────────────────────────────────────────────────────────
