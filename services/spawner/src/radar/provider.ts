@@ -43,6 +43,10 @@ export interface ProviderPage {
 
 /** 公告详情（付费接口）；列表没有的字段在这里补齐。未知一律 null，不猜。 */
 export interface NoticeDetail {
+  projectNo?: string | null;
+  signupDeadlineDate?: string | null;
+  bidDeadlineDate?: string | null;
+  parseWarnings?: string[];
   projectName: string | null;
   projectScope: string | null;
   sourceUrl: string | null;
@@ -51,6 +55,8 @@ export interface NoticeDetail {
   signupDeadlineAt: string | null;
   bidDeadlineAt: string | null;
   openAt: string | null;
+  openDate?: string | null;
+  contractDate?: string | null;
   contractAt: string | null;
   buyerType: string | null;
   buyerAddress: string | null;

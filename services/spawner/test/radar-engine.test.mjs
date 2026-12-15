@@ -344,4 +344,34 @@ describeDb("radar engine", () => {
     assert.equal(g.budgetCny, null);
     assert.equal(g.remainingDays, null);
   });
+
+  test("same timestamp keyset scan finds hit after 5000, resumes after 10000 across restart", async () => {
+    const rule = await service.createRule(ALICE, RULE, "ip");
+    await pool.query(`INSERT INTO radar_notices(notice_id,provider,source_notice_id,title,content_hash,updated_at)
+      SELECT 'fixture:p'||lpad(i::text,5,'0'),'fixture','p'||lpad(i::text,5,'0'),'无关公告','hash',$1
+      FROM generate_series(1,10001) i`, [clock]);
+    provider.notices = [notice("p05001x"),notice("z")];
+    const first = await runRule(rule.ruleId);
+    assert.equal(first.status,"partial");
+    assert.equal(first.newMatches,1);
+    assert.equal((await service.listRules(ALICE)).rules[0].lastSuccessAt,null);
+    build();
+    clock = new Date(clock.getTime()+3600_000);
+    const second = await runRule(rule.ruleId);
+    assert.equal(second.status,"succeeded");
+    assert.equal(second.newMatches,1);
+    assert.deepEqual((await notifications()).map(n => n.noticeId).sort(),["fixture:p05001x","fixture:z"]);
+    assert.equal((await pool.query("SELECT match_cursor FROM radar_rules WHERE rule_id=$1",[rule.ruleId])).rows[0].match_cursor,null);
+  });
+
+  test("atomic budget covers competing searches and retries", async () => {
+    build(provider, { platformDailyCallLimit: 1 });
+    provider.failures = [new ProviderError("timeout", "slow")];
+    const r1 = await service.createRule(ALICE, RULE, "ip");
+    const r2 = await service.createRule(BOB, { ...RULE, filter: { includeAny: ["夏令营"] } }, "ip");
+    const results = await Promise.all([runRule(r1.ruleId), runRule(r2.ruleId,BOB)]);
+    assert.equal(results.reduce((n,r) => n+r.apiCalls,0),1);
+    assert.equal(provider.calls,1);
+    assert.equal(await engine.callsToday(),1);
+  });
 });

@@ -96,10 +96,12 @@ export async function serveRadarBridge(
     if (path === "rules") return writeJson(res, 200, { rule: await service.createRule(ctx.user, body, ctx.ip) });
     if (path === "followup") return writeJson(res, 200, await service.setFollowup(ctx.user, body));
     if (path === "notifications/read") return writeJson(res, 200, await service.markRead(ctx.user, body));
+    const restore = new RegExp(`^notices/${ID}/restore$`).exec(path);
+    if (restore) return writeJson(res, 200, await service.restoreOpportunity(ctx.user, restore[1]!, ctx.ip));
     const dismiss = new RegExp(`^notices/${ID}/dismiss$`).exec(path);
     if (dismiss) return writeJson(res, 200, await service.dismissOpportunity(ctx.user, dismiss[1]!, ctx.ip));
     const adopt = new RegExp(`^notices/${ID}/adopt$`).exec(path);
-    if (adopt) return writeJson(res, 200, await service.adoptNotice(ctx.user, adopt[1]!));
+    if (adopt) return writeJson(res, 200, await service.adoptNotice(ctx.user, adopt[1]!, body.expectedVersion));
     const rule = new RegExp(`^rules/${ID}(?:/(pause|resume|run|delete))?$`).exec(path);
     if (rule) {
       const ruleId = rule[1]!;

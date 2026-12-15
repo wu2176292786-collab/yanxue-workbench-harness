@@ -118,6 +118,14 @@ export interface Opportunity {
   noticeType: string | null
   budgetCny: number | null
   publishedAt: string | null
+  detailStale: boolean
+  hidden: boolean
+  parseWarnings: string[]
+  signupDeadlineAt: string | null
+  signupDeadlineDate: string | null
+  nextDeadlineKind: 'signup' | 'bid' | null
+  nextRemainingDays: number | null
+  bidExpired: boolean
   deadlineAt: string | null
   deadlineDate: string | null
   remainingDays: number | null
@@ -146,8 +154,13 @@ export interface FullDetail {
   budgetCny: number | null
   winAmountCny: number | null
   signupDeadlineAt: string | null
+  signupDeadlineDate?: string | null
+  bidDeadlineDate?: string | null
+  parseWarnings?: string[]
   bidDeadlineAt: string | null
   openAt: string | null
+  openDate?: string | null
+  contractDate?: string | null
   contractAt: string | null
   buyerType: string | null
   buyerAddress: string | null
@@ -158,6 +171,7 @@ export interface FullDetail {
 
 export interface AdoptedDetail extends NoticeDetail {
   detail: FullDetail
+  detailVersion: number
   detailFetchedAt: string
   adoptedAt: string
 }

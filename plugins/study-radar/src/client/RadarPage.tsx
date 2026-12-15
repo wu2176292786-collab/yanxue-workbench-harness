@@ -11,12 +11,12 @@ import {
 import {
   errText, radarApi, type Notification, type Opportunity, type OpportunityPage, type Overview, type Rule, type Run, type Templates,
 } from './api.ts'
-import { RUN_LABEL, fmtBudget, fmtDateTime, fmtDay, fmtRelative, ruleSummary, scheduleLabel, typeTone } from './format.ts'
+import { RUN_LABEL, fmtBudget, fmtDateTime, fmtDay, unknownField, fmtRelative, ruleSummary, scheduleLabel, typeTone } from './format.ts'
 import { NoticeDrawer, agentPrompt } from './NoticeDrawer.tsx'
 import { RuleEditor } from './RuleEditor.tsx'
 import { Menu, RadarGlyph, ReasonList, SatelliteDish, useToast } from './parts.tsx'
 
-type Tab = 'all' | 'starred' | 'following'
+type Tab = 'all' | 'starred' | 'following' | 'hidden'
 type Sort = 'published' | 'deadline' | 'budget'
 const PAGE = 10
 
@@ -51,6 +51,7 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
 export function RadarPage({ startPrompt }: RadarPageProps) {
   const [tab, setTab] = useState<Tab>('all')
   const [type, setType] = useState<string | null>(null)
+  const [today, setToday] = useState(false)
   const [closing, setClosing] = useState(false)
   const [sort, setSort] = useState<Sort>('published')
   const [query, setQuery] = useState('')
@@ -63,7 +64,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   const [toast, showToast] = useToast()
 
   useEffect(() => { const t = setTimeout(() => setQ(query.trim()), 300); return () => clearTimeout(t) }, [query])
-  useEffect(() => { setPage(1) }, [tab, type, closing, sort, q, region])
+  useEffect(() => { setPage(1) }, [tab, type, today, closing, sort, q, region])
 
   const overview = useLoad(() => radarApi<Overview>('overview'), [])
   const rules = useLoad(() => radarApi<{ rules: Rule[] }>('rules'), [])
@@ -72,11 +73,12 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   const list = useLoad(() => {
     const params = new URLSearchParams({ tab, sort, limit: String(PAGE), offset: String((page - 1) * PAGE) })
     if (type) params.set('type', type)
+    if (today) params.set('today', '1')
     if (closing) params.set('closing', '1')
     if (q) params.set('q', q)
     if (region.trim()) params.set('region', region.trim())
     return radarApi<OpportunityPage>(`opportunities?${params}`)
-  }, [tab, type, closing, sort, q, region, page])
+  }, [tab, type, today, closing, sort, q, region, page])
 
   const refreshAll = useCallback(() => { void overview.reload(); void rules.reload(); void feed.reload(); void list.reload() }, [overview.reload, rules.reload, feed.reload, list.reload])
 
@@ -92,6 +94,15 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
     return () => clearInterval(t)
   }, [anyRunning, refreshAll])
 
+  const closeNotice = useCallback(() => setOpenNotice(null), [])
+  const showGroup = (group: Tab, filter?: 'today' | 'closing') => {
+    setQuery(''); setQ(''); setRegion(''); setPage(1); setType(null); setTab(group)
+    setToday(filter === 'today'); setClosing(filter === 'closing')
+    setSort(filter === 'closing' ? 'deadline' : 'published')
+  }
+  useEffect(() => {
+    if (!list.loading && list.data && page > 1 && !list.data.items.length) setPage(1)
+  }, [list.loading, list.data, page])
   const ov = overview.data
   const unavailable = overview.error && !ov
   const patchItem = (notice: Opportunity) => list.setData(d => d && ({ ...d, items: d.items.map(i => i.noticeId === notice.noticeId ? { ...i, ...notice } : i) }))
@@ -106,21 +117,22 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
 
   const adopt = async (item: Opportunity) => {
     const cost = item.demo ? '（演示数据源，不产生真实费用）' : '首次消耗 80 积分，之后你随时免费再看。'
-    if (!window.confirm(`采用「${item.title.slice(0, 40)}」？\n\n采用后可以看到这条公告的完整内容（预算、报名/投标截止、公告全文、原文链接）。${cost}`)) return
+    if (!window.confirm(`解锁「${item.title.slice(0, 40)}」？\n\n解锁不自动跟进，预算及截止时间以数据源提供为准。${cost}`)) return
     try {
-      await radarApi(`notices/${encodeURIComponent(item.noticeId)}/adopt`, {})
-      patchItem({ ...item, adoptedAt: new Date().toISOString() })
-      showToast('已采用，完整内容已可查看')
+      const result = await radarApi<{ notice: Opportunity }>(`notices/${encodeURIComponent(item.noticeId)}/adopt`, { expectedVersion: item.version })
+      patchItem(result.notice); void list.reload()
+      showToast('已解锁，可在详情中选择跟进')
       setOpenNotice(item.noticeId)
       void overview.reload()
     } catch (e) { showToast(errText(e)) }
   }
 
   const onDismiss = async (item: Opportunity) => {
-    if (!window.confirm(`从列表删除这条商机「${item.title.slice(0, 30)}」？删除后不再展示，也不影响其他用户。`)) return
+    if (!item.hidden && !window.confirm(`隐藏「${item.title.slice(0, 30)}」？将从列表、收藏、跟进和推送中移除，可在「已隐藏」恢复。`)) return
     try {
-      await radarApi(`notices/${encodeURIComponent(item.noticeId)}/dismiss`, {})
-      showToast('商机已删除')
+      await radarApi(`notices/${encodeURIComponent(item.noticeId)}/${item.hidden ? 'restore' : 'dismiss'}`, {})
+      showToast(item.hidden ? '已恢复商机' : '已移至「已隐藏」')
+      void feed.reload()
       void list.reload(); void overview.reload()
     } catch (e) { showToast(errText(e)) }
   }
@@ -138,7 +150,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
       try { await radarApi('notifications/read', { ids: [n.id] }); void feed.reload(); void overview.reload() } catch { /* 已读失败不影响查看 */ }
     }
     if (n.noticeId) setOpenNotice(n.noticeId)
-    else if (n.eventType === 'digest') { setTab('all'); setType(null); setClosing(false) }
+    else if (n.eventType === 'digest') showGroup('all')
   }
 
   const handoff = (notice: Opportunity) => {
@@ -172,25 +184,26 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
       {ov?.provider.demo && <div className="rd-banner info"><Sparkles size={16} /><div><b>当前为演示数据源。</b>列表中的公告是测试数据，不是真实招标信息，请勿据此投标。</div></div>}
 
       <section className="rd-stats" aria-label="商机概览">
-        <StatCard icon={<FilePlus2 size={22} />} label="今日新增" value={stat(ov?.counts.todayNew)} pressed={tab === 'all' && !closing && sort === 'published' && !type}
+        <StatCard icon={<FilePlus2 size={22} />} label="今日新增" value={stat(ov?.counts.todayNew)} pressed={today}
           badge={ov && ov.counts.todayNew > 0 ? `+${ov.counts.todayNew}` : null}
-          onClick={() => { setTab('all'); setClosing(false); setType(null); setSort('published') }} />
-        <StatCard icon={<Users size={22} />} tone="orange" label="跟进中" value={stat(ov?.counts.following)} pressed={tab === 'following'} onClick={() => { setTab('following'); setClosing(false) }} />
-        <StatCard icon={<Clock3 size={22} />} tone="red" label="即将截止（3 天内）" value={stat(ov?.counts.closingSoon)} red pressed={closing} onClick={() => { setTab('all'); setClosing(c => !c) }} />
-        <StatCard icon={<Bookmark size={22} />} tone="violet" label="已收藏" value={stat(ov?.counts.starred)} pressed={tab === 'starred'} onClick={() => { setTab('starred'); setClosing(false) }} />
+          onClick={() => showGroup('all', today ? undefined : 'today')} />
+        <StatCard icon={<Users size={22} />} tone="orange" label="跟进中" value={stat(ov?.counts.following)} pressed={tab === 'following'} onClick={() => showGroup('following')} />
+        <StatCard icon={<Clock3 size={22} />} tone="red" label="即将截止（3 天内）" value={stat(ov?.counts.closingSoon)} red pressed={closing} onClick={() => showGroup('all', closing ? undefined : 'closing')} />
+        <StatCard icon={<Bookmark size={22} />} tone="violet" label="已收藏" value={stat(ov?.counts.starred)} pressed={tab === 'starred'} onClick={() => showGroup('starred')} />
       </section>
 
       <div className="rd-main">
         <section className="rd-card" aria-label="商机列表">
           <div className="rd-tabs" role="tablist">
-            {([['all', '商机列表'], ['starred', '我的收藏'], ['following', '跟进中']] as const).map(([id, label]) =>
-              <button key={id} type="button" role="tab" className="rd-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+            {([['all', '商机列表'], ['starred', '我的收藏'], ['following', '跟进中'], ['hidden', '已隐藏']] as const).map(([id, label]) =>
+              <button key={id} type="button" role="tab" className="rd-tab" aria-selected={tab === id} onClick={() => showGroup(id)}>{label}</button>)}
           </div>
           <div className="rd-toolbar">
-            <button type="button" className="rd-chip" aria-pressed={!type && !closing} onClick={() => { setType(null); setClosing(false) }}>全部 <em>{list.data ? total : ''}</em></button>
+            <button type="button" className="rd-chip" aria-pressed={!type && !closing && !today} onClick={() => showGroup(tab)}>全部 <em>{list.data && !today && !closing && !q && !region ? total : ''}</em></button>
+            {today && <button type="button" className="rd-chip" aria-pressed="true" onClick={() => setToday(false)}>今日新增 ×</button>}
             {Object.entries(typeCounts).sort((a, b) => b[1] - a[1]).map(([name, count]) =>
               <button key={name} type="button" className="rd-chip" aria-pressed={type === name} onClick={() => setType(type === name ? null : name)}>{name} <em>{count}</em></button>)}
-            <button type="button" className="rd-chip" aria-pressed={closing} onClick={() => setClosing(c => !c)}>即将截止 <em>{ov ? ov.counts.closingSoon : ''}</em></button>
+            <button type="button" className="rd-chip" aria-pressed={closing} onClick={() => setClosing(c => !c)}>即将截止</button>
             <span className="rd-spacer" />
             <label className="rd-search"><Search size={14} /><input value={query} placeholder="搜索标题、采购单位、编号" aria-label="搜索商机" onChange={e => setQuery(e.target.value)} /></label>
             <label className="rd-search" style={{ minWidth: 120 }}><MapPin size={14} /><input value={region} placeholder="全部地区" aria-label="按地区筛选" onChange={e => setRegion(e.target.value)} /></label>
@@ -207,7 +220,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
             loading={list.loading}
             error={list.error}
             hasRules={ruleRows.length > 0}
-            filtered={Boolean(type || closing || q || region.trim() || tab !== 'all')}
+            filtered={Boolean(type || today || closing || q || region.trim() || tab !== 'all')}
             providerConfigured={ov?.provider.configured ?? true}
             onOpen={setOpenNotice}
             onStar={item => void toggleStar(item)}
@@ -257,10 +270,10 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
           </button>
         </aside>
       </div>
-      <div className="rd-foot">监测由平台后台按北京时间定时执行，与工作台是否在线无关。缺失信息显示「未公布 / 待核实」，请以原公告为准。</div>
+      <div className="rd-foot">监测由平台后台按北京时间定时执行，与工作台是否在线无关。报名与投标时间均按北京时间显示，请以原公告为准。</div>
     </div>
 
-    {openNotice && <NoticeDrawer noticeId={openNotice} onClose={() => setOpenNotice(null)} onChanged={n => { patchItem(n); void overview.reload() }} onHandoff={handoff} />}
+    {openNotice && <NoticeDrawer key={openNotice} noticeId={openNotice} onClose={closeNotice} onChanged={n => { patchItem(n); void overview.reload(); void list.reload() }} onHandoff={handoff} />}
     {editing && <RuleEditor rule={editing === 'new' ? null : editing} templates={templates.data} minIntervalHours={ov?.limits.minIntervalHours ?? 2}
       onClose={() => setEditing(null)}
       onSaved={rule => { setEditing(null); showToast(editing === 'new' ? `已创建「${rule.name}」，下次执行 ${fmtDateTime(rule.nextRunAt)}` : '已保存'); refreshAll() }} />}
@@ -298,30 +311,32 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
   }
   return <div className="rd-table-wrap" aria-busy={loading}>
     <table className="rd-table">
-      <thead><tr><th>项目名称</th><th>地区 / 采购单位</th><th>采购预算</th><th>投标截止</th><th>命中原因</th><th style={{ textAlign: 'center' }}>操作</th></tr></thead>
+      <thead><tr><th>项目名称</th><th>地区 / 采购单位</th><th>采购预算</th><th>最近截止</th><th>命中原因</th><th style={{ textAlign: 'center' }}>操作</th></tr></thead>
       <tbody>
         {page.items.map(item => {
-          const urgent = item.remainingDays !== null && item.remainingDays >= 0 && item.remainingDays <= 3
-          return <tr key={item.noticeId} onClick={() => onOpen(item.noticeId)}>
+          const urgent = item.nextRemainingDays !== null && item.nextRemainingDays >= 0 && item.nextRemainingDays <= 3
+          return <tr key={item.noticeId} onClick={() => { if (!item.hidden) onOpen(item.noticeId) }}>
             <td style={{ maxWidth: 300 }}>
               <div className="rd-tags"><span className={`rd-tag ${typeTone(item.noticeType)}`}>{item.noticeType ?? '未分类'}</span>
                 {item.version > 1 && <span className="rd-tag orange">有更新</span>}{item.demo && <span className="rd-tag demo">演示</span>}</div>
               <div className="rd-title">{item.title}</div>
             </td>
             <td><div className="rd-meta"><span><MapPin size={13} />{item.regionName ?? '未公布'}</span><span><Building2 size={13} />{item.buyer ?? '未公布'}</span></div></td>
-            <td><span className={`rd-money${item.budgetCny === null ? ' rd-muted' : ''}`}>{item.budgetCny === null ? '未公布' : `约 ${fmtBudget(item.budgetCny)}`}</span></td>
+            <td><span className={`rd-money${item.budgetCny === null ? ' rd-muted' : ''}`}>{item.budgetCny === null ? unknownField(item, '预算金额') : fmtBudget(item.budgetCny)}</span></td>
             <td><DeadlineCell item={item} urgent={urgent} /></td>
             <td><ReasonList reason={item.reason} budgetCny={item.budgetCny} /></td>
-            <td onClick={e => e.stopPropagation()}><div className="rd-ops">
-              {item.adoptedAt && <span className="rd-tag green" title="已采用，完整内容免费查看">已采用</span>}
+            <td onClick={e => e.stopPropagation()}>{item.hidden
+              ? <button type="button" className="rd-btn" onClick={() => onDismiss(item)}>恢复</button>
+              : <div className="rd-ops">
+              {item.adoptedAt && <span className="rd-tag green" title="已解锁，完整内容免费查看">{item.detailStale ? '待刷新' : '已解锁'}</span>}
               <button type="button" className={`rd-iconbtn${item.starred ? ' on' : ''}`} aria-label={item.starred ? '取消收藏' : '收藏'} aria-pressed={item.starred} onClick={() => onStar(item)}>
                 {item.starred ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button>
               <Menu items={[
                 { label: '查看公告', onClick: () => onOpen(item.noticeId) },
-                !item.adoptedAt && { label: item.demo ? '采用（演示免费）' : '采用原文（80 积分）', onClick: () => onAdopt(item) },
-                { label: '删除商机', danger: true, onClick: () => onDismiss(item) },
+                !item.adoptedAt && { label: item.demo ? '解锁（演示免费）' : '解锁原文（80 积分）', onClick: () => onAdopt(item) },
+                { label: '隐藏商机', danger: true, onClick: () => onDismiss(item) },
               ]} />
-            </div></td>
+            </div>}</td>
           </tr>
         })}
       </tbody>
@@ -331,23 +346,24 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
 
 /** 截止单元格：N 天后（≤3 天红色加急）+ 日期时刻；未公布灰显。 */
 function DeadlineCell({ item, urgent }: { item: Opportunity; urgent: boolean }) {
-  if (item.remainingDays === null && !item.deadlineDate && !item.deadlineAt) return <span className="rd-muted">未公布</span>
-  const dateStr = item.deadlineDate ?? item.deadlineAt?.slice(0, 10) ?? null
-  const timeStr = item.deadlineAt ? item.deadlineAt.slice(11, 16) : null
-  const caption = dateStr ? `（${dateStr.slice(5)}${timeStr ? ` ${timeStr}` : ''}）` : null
-  if (item.remainingDays === null) return <span className="rd-deadline">{fmtDay(dateStr)}{caption && <small>{caption}</small>}</span>
-  const lead = item.remainingDays < 0 ? '已截止' : item.remainingDays === 0 ? '今天截止' : `${item.remainingDays} 天后`
-  return <span className={`rd-deadline${urgent ? ' urgent' : ''}`}><b>{lead}</b>{caption && <small>{caption}</small>}</span>
+  if (item.noticeType === '终止公告') return <span className="rd-muted">已终止</span>
+  const signup = item.nextDeadlineKind === 'signup' || (!item.nextDeadlineKind && !item.deadlineDate && !item.deadlineAt)
+  const at = signup ? item.signupDeadlineAt : item.deadlineAt
+  const day = signup ? item.signupDeadlineDate : item.deadlineDate
+  if (!at && !day) return <span className="rd-muted">{unknownField(item, item.parseWarnings?.includes('报名截止') ? '报名截止' : '投标截止')}</span>
+  const left = item.nextRemainingDays
+  const lead = left === null ? '已截止' : left === 0 ? '今日截止' : `${left} 天后`
+  const time = at ? fmtDateTime(at) : fmtDay(day)
+  return <span className={`rd-deadline${urgent ? ' urgent' : ''}`}><b>{signup ? '报名' : '投标'} · {lead}</b><small>{time}</small></span>
 }
 
 /** 数字分页：页数多时中间省略。 */
 function Pager({ total, page, pageSize, onPage }: { total: number; page: number; pageSize: number; onPage: (p: number) => void }) {
   const pages = Math.max(1, Math.ceil(total / pageSize))
   if (pages <= 1) return <div className="rd-pager"><span className="rd-muted">共 {total} 条</span></div>
-  const items: number[] = []
-  for (let i = 1; i <= pages; i += 1) {
-    if (i === 1 || i === pages || Math.abs(i - page) <= 2) items.push(i)
-  }
+  const items = [1]
+  for (let i = Math.max(2, page - 2); i <= Math.min(pages - 1, page + 2); i++) items.push(i)
+  items.push(pages)
   const seq: Array<number | '…'> = []
   for (const i of items) {
     if (seq.length && i - (seq[seq.length - 1] as number) > 1) seq.push('…')

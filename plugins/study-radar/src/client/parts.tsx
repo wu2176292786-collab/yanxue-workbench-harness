@@ -54,8 +54,8 @@ export function ReasonList({ reason, budgetCny }: { reason: Partial<MatchReason>
   if (reason?.keywords?.length) lines.push({ text: `命中关键词：${reason.keywords.slice(0, 3).join('、')}` })
   if (reason?.region) lines.push({ text: `服务地区符合：${reason.region}` })
   if (reason?.budget === 'in_range') lines.push({ text: '预算在设定范围内' })
-  if (reason?.budget === 'unknown' || (reason?.budget === undefined && budgetCny === null)) lines.push({ text: '预算未公布，待核实', warn: true })
-  if (reason?.deadline === 'unknown') lines.push({ text: '截止日期未公布，待核实', warn: true })
+  if (budgetCny === null && reason?.budget !== 'not_limited') lines.push({ text: '预算待核实', warn: true })
+  if (reason?.deadline === 'unknown') lines.push({ text: '匹配时截止日期未知', warn: true })
   if (lines.length === 0) lines.push({ text: '来自收藏' })
   return <div className="rd-reasons">{lines.slice(0, 3).map(l => <span key={l.text} className={l.warn ? 'warn' : ''}>
     {l.warn ? <AlertCircle size={13} /> : <CheckCircle2 size={13} />}{l.text}</span>)}</div>

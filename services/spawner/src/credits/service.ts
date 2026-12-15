@@ -455,8 +455,9 @@ export class CreditsService {
   /**
    * 记一笔消费。价格与成本由调用方按定价表算好传入；本方法只负责
    * 「幂等去重 + 免费优先 + 余额不为负 + 流水不可变」。
+   * onPaid 在同一事务内写入权益，失败一起回滚。重放也会调用，必须幂等。
    */
-  async charge(input: ChargeInput): Promise<ChargeOutcome> {
+  async charge(input: ChargeInput, onPaid?: (client: PoolClient) => Promise<void>): Promise<ChargeOutcome> {
     const price = round6(Math.max(0, input.priceCredits));
     const cost = round6(Math.max(0, input.costCny));
     if (price <= 0 && cost <= 0) {
@@ -481,6 +482,7 @@ export class CreditsService {
         [input.idempotencyKey],
       );
       if ((existing.rowCount ?? 0) > 0) {
+        await onPaid?.(client);
         return { applied: false, duplicate: true, priceCredits: price, freeUsed: 0, paidUsed: 0, uncovered: 0 };
       }
 
@@ -505,6 +507,7 @@ export class CreditsService {
         [input.idempotencyKey],
       );
       if ((replayed.rowCount ?? 0) > 0) {
+        await onPaid?.(client);
         return { applied: false, duplicate: true, priceCredits: price, freeUsed: 0, paidUsed: 0, uncovered: 0 };
       }
 
@@ -530,6 +533,10 @@ export class CreditsService {
       const remaining = round6(price - freeUsed);
       const paidUsed = round6(Math.min(balance, remaining));
       const uncovered = round6(remaining - paidUsed);
+      // 雷达按次解锁必须足额。预检后并发消费仍可能先拿到钱包锁。
+      if (input.source === "radar_detail" && uncovered > 0) {
+        throw new AppErrorClass("insufficient_credits", { message: "可用积分不足，未解锁原文。" });
+      }
       const newBalance = round6(balance - paidUsed);
       const newFree = round6(freeRemaining - freeUsed);
       if (newBalance < 0 || newFree < 0) {
@@ -575,6 +582,7 @@ export class CreditsService {
         ],
       );
 
+      await onPaid?.(client);
       return { applied: true, duplicate: false, priceCredits: price, freeUsed, paidUsed, uncovered };
     });
   }

@@ -1,15 +1,31 @@
 /** 展示格式：缺失值显示「未公布 / 待核实」，不补 0、不补时刻。时间按北京时间显示。 */
-import type { Rule, RunStatus, ScheduleSpec } from './api.ts'
+import type { Opportunity, Rule, RunStatus, ScheduleSpec } from './api.ts'
 
 const TZ = 'Asia/Shanghai'
 
 export function fmtBudget(value: number | null): string {
   if (value === null) return '未公布'
   if (value >= 10_000) {
-    const wan = value / 10_000
-    return `${Number.isInteger(wan) ? wan : wan.toFixed(wan >= 100 ? 0 : 2).replace(/\.?0+$/, '')} 万元`
+    return `${(value / 10_000).toLocaleString('zh-CN', { maximumFractionDigits: 6, useGrouping: false })} 万元`
   }
-  return `${value.toLocaleString('zh-CN')} 元`
+  return `${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 元`
+}
+
+export function exactBudget(value: number): string {
+  return value < 10_000 ? fmtBudget(value) : `${fmtBudget(value)}（${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 元）`
+}
+
+export function unknownField(n: Opportunity, field: string): string {
+  if (n.detailStale) return '待刷新'
+  if (n.parseWarnings?.includes(field)) return '解析异常，待核实'
+  return n.adoptedAt ? '数据源未提供' : '尚未获取'
+}
+
+export function deadlineText(n: Opportunity, signup: boolean): string {
+  const at = signup ? n.signupDeadlineAt : n.deadlineAt
+  const date = signup ? n.signupDeadlineDate : n.deadlineDate
+  if (at) return fmtDateTime(at)
+  return date ? date + '（时间待核实）' : unknownField(n, signup ? '报名截止' : '投标截止')
 }
 
 export function fmtDate(iso: string | null): string {
@@ -19,7 +35,7 @@ export function fmtDate(iso: string | null): string {
 
 export function fmtDateTime(iso: string | null): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString('zh-CN', { timeZone: TZ, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+  return new Date(iso).toLocaleString('zh-CN', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
 /** YYYY-MM-DD → 12月18日 */

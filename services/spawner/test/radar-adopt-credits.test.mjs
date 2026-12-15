@@ -204,4 +204,159 @@ describeDb("radar adopt credits", () => {
     const { rows: ledger } = await pool.query(`SELECT 1 FROM credit_ledger WHERE user_id = $1 AND kind = 'consume'`, [ALICE.userId]);
     assert.equal(ledger.length, 0, "无消费流水");
   });
+
+  const id = "paidfix:a";
+  async function list(user, params = "") {
+    const { parseListQuery } = await import("../src/radar/service.ts");
+    return (await service.listOpportunities(user, parseListQuery(new URLSearchParams(params)))).items;
+  }
+  async function rerun() {
+    const rule = (await service.listRules(ALICE)).rules[0];
+    return (await service.runOnce(ALICE, rule.ruleId, "ip")).done;
+  }
+  test("owner-only current detail drives list, deadlines, counts and explicit refresh", async () => {
+    await seedWallet(pool, ALICE, 100);
+    const { parseDetailResult } = await import("../src/radar/jianyu-provider.ts");
+    provider.notices = [notice("a", { budgetCny: null, deadlineDate: null, sourceUrl: null })];
+    await rerun();
+    let amount = 1000100;
+    provider.detail = async () => {
+      provider.detailCalls++;
+      return parseDetailResult(`【基本信息】
+  预算金额: ${amount} 元
+  报名截止: 2026-12-08 17:00:00
+  投标截止: 2026-12-19 17:00:00
+  剑鱼链接: https://example.test/data
+【公告内容】
+项目负责人需要提供相应证明`);
+    };
+    const { notice: first } = await service.adoptNotice(ALICE, id);
+    assert.equal(first.budgetCny, 1000100);
+    assert.equal(first.sourceUrl, "https://example.test/data");
+    assert.equal(first.deadlineDate, "2026-12-19");
+    assert.equal(first.signupDeadlineAt, "2026-12-08T09:00:00.000Z");
+    assert.equal((await list(ALICE, "closing=1"))[0].nextDeadlineKind, "signup");
+    assert.equal((await service.overview(ALICE)).counts.closingSoon, 1);
+    assert.equal((await list(BOB))[0].budgetCny, null);
+    assert.equal((await list(BOB, "closing=1")).length, 0);
+    assert.equal((await service.overview(BOB)).counts.closingSoon, 0);
+    await service.setFollowup(ALICE, { noticeId: id, followupStatus: "following" });
+    provider.notices = [notice("a", { title: "项目停止", noticeType: "终止公告", budgetCny: null, deadlineDate: null })];
+    amount = 1300000;
+    await rerun();
+    await rerun();
+    const stale = await service.getNoticeDetail(ALICE, id);
+    assert.equal(stale.notice.detailStale, true);
+    assert.equal(stale.notice.budgetCny, null);
+    assert.equal(stale.detailVersion, 2);
+    assert.equal(provider.detailCalls, 1);
+    const events = (await service.listNotifications(ALICE)).notifications;
+    assert.equal(events.filter(n => n.noticeVersion === 3 && n.eventType === "changed").length, 1);
+    const refreshed = await service.adoptNotice(ALICE, id);
+    assert.equal(refreshed.notice.budgetCny, 1300000);
+    assert.equal(refreshed.notice.detailStale, false);
+    assert.equal(refreshed.detailVersion, 3);
+    assert.equal(provider.detailCalls, 2);
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 1);
+  });
+
+  test("concurrent users share a cold fetch but each account unlocks once", async () => {
+    for (const user of [ALICE, BOB]) await seedWallet(pool, user, 100);
+    const real = provider.detail.bind(provider);
+    provider.detail = async key => { await new Promise(resolve => setTimeout(resolve, 80)); return real(key); };
+    const beforeCalls = await engine.callsToday();
+    await Promise.all([ALICE, ALICE, BOB].map(user => service.adoptNotice(user, id)));
+    assert.equal(provider.detailCalls, 1);
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 2);
+    assert.equal(await engine.callsToday(), beforeCalls + 1);
+    assert.equal((await service.adminSummary()).callsToday, beforeCalls + 1);
+  });
+
+  test("failed detail consumes only platform quota, no charge", async () => {
+    await seedWallet(pool, ALICE, 100);
+    const beforeCalls = await engine.callsToday();
+    engine.config.platformDailyCallLimit = beforeCalls + 1;
+    provider.detail = async () => { throw new Error("down"); };
+    await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "service_unavailable");
+    assert.equal(await engine.callsToday(), beforeCalls + 1);
+    await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "quota_exceeded");
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
+  });
+
+  test("hidden across tabs, changes and counts until restored, first match defines today", async () => {
+    await seedWallet(pool, ALICE, 100);
+    await service.adoptNotice(ALICE, id);
+    await service.setFollowup(ALICE, { noticeId: id, starred: true, followupStatus: "following", note: "跟进" });
+    await service.dismissOpportunity(ALICE, id, "ip");
+    provider.notices = [notice("a", { title: "研学旅行更正" })];
+    await rerun();
+    for (const tab of ["all", "starred", "following"]) assert.equal((await list(ALICE, "tab=" + tab)).length, 0);
+    assert.equal((await list(ALICE, "tab=hidden")).length, 1);
+    assert.equal((await service.overview(ALICE)).counts.following, 0);
+    assert.equal((await list(BOB)).length, 1);
+    await service.restoreOpportunity(ALICE, id, "ip");
+    assert.equal((await list(ALICE, "tab=following")).length, 1);
+    assert.equal((await service.getNotice(ALICE, id)).notice.note, "跟进");
+    assert.equal((await list(ALICE, "today=1")).length, 1);
+    await pool.query("UPDATE radar_matches SET created_at='2026-12-06T15:59:59Z' WHERE owner_id=$1 AND notice_version=1", [ALICE.userId]);
+    assert.equal((await list(ALICE, "today=1")).length, 0);
+    assert.equal((await service.overview(ALICE)).counts.todayNew, 0);
+  });
+
+  test("wallet lock prevents two different announcements overspending a single unlock", async () => {
+    await seedWallet(pool, ALICE, 40);
+    provider.notices = [notice("a"), notice("b")];
+    await rerun();
+    const results = await Promise.allSettled([id,"paidfix:b"].map(key => service.adoptNotice(ALICE,key)));
+    assert.equal(results.filter(r => r.status === "fulfilled").length,1);
+    assert.equal(results.find(r => r.status === "rejected").reason.code,"insufficient_credits");
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount,1);
+    assert.equal((await list(ALICE)).filter(n => n.adoptedAt).length,1);
+  });
+
+  test("a version change during fetch cannot publish or bill an obsolete response", async () => {
+    await seedWallet(pool, ALICE, 100);
+    await assert.rejects(service.adoptNotice(ALICE, id, 999), e => e.code === "invalid_request");
+    assert.equal(provider.detailCalls, 0);
+    const real = provider.detail.bind(provider);
+    provider.detail = async key => {
+      const result = await real(key);
+      provider.notices = [notice("a", { title: "研学旅行更正" })];
+      await rerun();
+      return result;
+    };
+    await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "service_unavailable");
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
+    assert.equal((await pool.query("SELECT 1 FROM radar_notice_details")).rowCount, 0);
+    assert.equal((await service.getNotice(ALICE, id)).notice.adoptedAt, null);
+  });
+
+  test("entitlement failure rolls back payment; cached retry can unlock", async () => {
+    await seedWallet(pool, ALICE, 40);
+    const real = provider.detail.bind(provider);
+    provider.detail = async key => {
+      await service.dismissOpportunity(ALICE, id, "ip");
+      return real(key);
+    };
+    await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "not_found");
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
+    await service.restoreOpportunity(ALICE, id, "ip");
+    assert.ok((await service.adoptNotice(ALICE, id)).adoptedAt);
+    assert.equal(provider.detailCalls, 1);
+  });
+
+  test("date-only signup remains actionable until Beijing midnight, expired times excluded", async () => {
+    await seedWallet(pool, ALICE, 100);
+    const { parseDetailResult } = await import("../src/radar/jianyu-provider.ts");
+    provider.detail = async () => parseDetailResult("【基本信息】\n  报名截止: 2026-12-07\n  投标截止: 2026-12-07 09:00");
+    const first = (await service.adoptNotice(ALICE, id)).notice;
+    assert.equal(first.signupDeadlineAt, null);
+    assert.equal(first.signupDeadlineDate, "2026-12-07");
+    assert.equal(first.bidExpired, true);
+    assert.equal((await list(ALICE,"closing=1")).length, 1);
+    engine = new RadarEngine({ pool, provider, config: DEFAULT_RADAR_CONFIG, now: () => new Date("2026-12-07T16:00:00Z") });
+    service = new RadarService(pool,engine,credits);
+    assert.equal((await list(ALICE,"closing=1")).length, 0);
+    assert.equal((await service.overview(ALICE)).counts.closingSoon, 0);
+  });
 });

@@ -4,7 +4,7 @@
  * 全部选择器挂在 [data-radar] 下，不影响其他插件。
  */
 export const RADAR_CSS = String.raw`
-[data-radar] {
+[data-radar], .rd-overlay {
   --rd-bg: #F2F3F6; --rd-panel: #FFFFFF; --rd-text: #1D1D1F; --rd-sub: #6E6E73; --rd-faint: #9AA0AA;
   --rd-line: #E6E9EF; --rd-line-soft: #EEF1F5;
   --rd-blue: #A8C5EE; --rd-blue-strong: #8FB4E8; --rd-blue-deep: #6A9BE0; --rd-blue-soft: #EAF1FB; --rd-blue-text: #3F68A8;
@@ -14,10 +14,15 @@ export const RADAR_CSS = String.raw`
   --rd-glass-blue: linear-gradient(180deg, #C6DAF5 0%, #A8C5EE 52%, #9ABCEA 100%);
   --rd-hi: inset 0 1px 0 rgba(255,255,255,.9);
   --rd-shadow: 0 1px 2px rgba(31,52,92,.04), 0 8px 24px rgba(31,52,92,.06);
-  height: 100%; overflow-y: auto; background:
-    radial-gradient(1200px 380px at 70% -120px, rgba(168,197,238,.35), transparent 70%), var(--rd-bg);
   color: var(--rd-text); font-size: 14px; line-height: 1.5;
   font-family: "PingFang SC", "SF Pro SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+.rd-overlay * { box-sizing: border-box; }
+.rd-overlay button { cursor: pointer; }
+.rd-overlay button:disabled { cursor: not-allowed; opacity: .55; }
+[data-radar] {
+  height: 100%; overflow-y: auto; background:
+    radial-gradient(1200px 380px at 70% -120px, rgba(168,197,238,.35), transparent 70%), var(--rd-bg);
 }
 [data-radar] * { box-sizing: border-box; }
 [data-radar] button { font: inherit; color: inherit; cursor: pointer; }
@@ -124,7 +129,7 @@ export const RADAR_CSS = String.raw`
 .rd-link:hover { text-decoration: underline; }
 
 /* 列表页签 + 工具栏 */
-.rd-tabs { display: flex; gap: 26px; padding: 6px 20px 0; border-bottom: 1px solid var(--rd-line-soft); }
+.rd-tabs { display: flex; overflow-x: auto; white-space: nowrap; gap: 26px; padding: 6px 20px 0; border-bottom: 1px solid var(--rd-line-soft); }
 .rd-tab { border: 0; background: none; padding: 12px 0 11px; font-size: 15px; color: var(--rd-sub); border-bottom: 2.5px solid transparent; margin-bottom: -1px; }
 .rd-tab[aria-selected="true"] { color: var(--rd-text); font-weight: 650; border-bottom-color: var(--rd-blue-deep); }
 .rd-tab em { font-style: normal; color: var(--rd-faint); font-size: 12px; margin-left: 4px; }
@@ -141,13 +146,13 @@ export const RADAR_CSS = String.raw`
 
 /* 表格（实色） */
 .rd-table-wrap { padding: 0 8px 8px; overflow-x: auto; }
-.rd-table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 860px; table-layout: fixed; }
-.rd-table th:nth-child(1) { width: 27%; }
-.rd-table th:nth-child(2) { width: 17%; }
-.rd-table th:nth-child(3) { width: 9%; }
-.rd-table th:nth-child(4) { width: 11%; }
-.rd-table th:nth-child(5) { width: 24%; }
-.rd-table th:nth-child(6) { width: 12%; }
+.rd-table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 900px; table-layout: fixed; }
+.rd-table th:nth-child(1) { width: 23%; }
+.rd-table th:nth-child(2) { width: 15%; }
+.rd-table th:nth-child(3) { width: 12%; }
+.rd-table th:nth-child(4) { width: 15%; }
+.rd-table th:nth-child(5) { width: 20%; }
+.rd-table th:nth-child(6) { width: 15%; }
 .rd-table th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--rd-sub); padding: 10px 12px; background: #F7F8FB; border-bottom: 1px solid var(--rd-line-soft); white-space: nowrap; }
 .rd-table th:first-child { border-top-left-radius: 12px; }
 .rd-table th:last-child { border-top-right-radius: 12px; }
@@ -168,9 +173,9 @@ export const RADAR_CSS = String.raw`
 .rd-meta { display: flex; flex-direction: column; gap: 4px; color: var(--rd-text); }
 .rd-meta span { display: inline-flex; align-items: center; gap: 5px; }
 .rd-meta svg { color: var(--rd-faint); flex: none; }
-.rd-money { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rd-money { font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .rd-muted { color: var(--rd-faint); font-weight: 400; }
-.rd-deadline { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rd-deadline { white-space: normal; font-variant-numeric: tabular-nums; }
 .rd-deadline small { display: block; color: var(--rd-sub); font-size: 12px; }
 .rd-deadline b { font-weight: 650; font-variant-numeric: tabular-nums; }
 .rd-deadline.urgent b { color: var(--rd-red); }
@@ -259,10 +264,11 @@ export const RADAR_CSS = String.raw`
 .rd-pane-head { display: flex; align-items: flex-start; gap: 10px; padding: 18px 20px 12px; border-bottom: 1px solid var(--rd-line-soft); }
 .rd-pane-head h2 { margin: 0; font-size: 18px; line-height: 1.45; font-weight: 650; }
 .rd-pane-body { padding: 16px 20px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
-.rd-pane-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding: 12px 20px; border-top: 1px solid var(--rd-line-soft); background: #FBFCFE; }
-.rd-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; font-size: 13.5px; }
+.rd-pane-foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; padding: 12px 20px; border-top: 1px solid var(--rd-line-soft); background: #FBFCFE; }
+.rd-kv { margin: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; font-size: 13.5px; }
 .rd-kv dt { color: var(--rd-sub); }
 .rd-kv dd { margin: 0; word-break: break-all; }
+.rd-section summary { cursor: pointer; color: var(--rd-orange); }
 .rd-section h3 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
 .rd-section p { margin: 0; line-height: 1.75; color: #3A3F47; font-size: 13.5px; white-space: pre-wrap; }
 .rd-versions { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

@@ -10,6 +10,8 @@
  * 定时监测在 Spawner 进程内运行，与用户实例是否休眠无关；不调用任何模型。
  */
 
+import { callCount, finishCall, reserveCall } from "./calls.ts";
+import { AppError } from "../errors.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction, type Queryable } from "../db.ts";
@@ -75,6 +77,8 @@ export interface RuleRow {
   last_run_at: Date | null;
   last_success_at: Date | null;
   lease_until: Date | null;
+  lease_owner: string;
+  match_cursor: { provider: string; revision: number; at: string; id: string } | null;
   created_at: Date;
 }
 
@@ -185,6 +189,15 @@ export async function upsertNotice(
      VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
     [noticeId, version, hash, changeKind(changed), changed, JSON.stringify(snap)],
   );
+  // 只要平台收到同编号变更，就通知仍关注的用户，即使新版本已不满足原规则。
+  await client.query(
+    `INSERT INTO radar_notifications(dedup_key,tenant_id,recipient_id,event_type,notice_id,notice_version,rule_ids,title,body)
+     SELECT f.owner_id||':'||f.notice_id||':'||$2::integer||':changed',f.tenant_id,f.owner_id,'changed',f.notice_id,$2,
+            ARRAY(SELECT DISTINCT rule_id FROM radar_matches WHERE owner_id=f.owner_id AND notice_id=f.notice_id),
+            $3,'你关注的公告有变更，请核对最新版本。'
+       FROM radar_followups f WHERE f.notice_id=$1 AND f.hidden_at IS NULL
+        AND (f.starred OR f.followup_status IN ('following','bidding'))
+     ON CONFLICT (dedup_key) DO NOTHING`, [noticeId,version, `公告有变更：${n.title}`.slice(0,200)]);
   return { noticeId, version, changed: true };
 }
 
@@ -226,7 +239,6 @@ export class RadarEngine {
   readonly #logger: (line: string) => void;
   readonly #now: () => Date;
   readonly #sleep: (ms: number) => Promise<void>;
-  readonly #owner = newId("worker");
   #timer: NodeJS.Timeout | null = null;
   #ticking = false;
   #schemaReady = false;
@@ -263,9 +275,9 @@ export class RadarEngine {
     if (this.#ticking) return [];
     this.#ticking = true;
     try {
-      // 迁移 008 尚未执行时安静跳过（deploy.sh 在容器启动后才跑迁移）。
+      // 迁移 013 尚未执行时安静跳过（deploy.sh 在容器启动后才跑迁移）。
       if (!this.#schemaReady) {
-        const { rows } = await this.pool.query<{ t: string | null }>(`SELECT to_regclass('public.radar_rules')::text AS t`);
+        const { rows } = await this.pool.query<{ t: string | null }>(`SELECT to_regclass('public.radar_call_attempts')::text AS t`);
         this.#schemaReady = Boolean(rows[0]?.t);
         if (!this.#schemaReady) return [];
       }
@@ -288,7 +300,7 @@ export class RadarEngine {
              AND (lease_until IS NULL OR lease_until < $3)
            ORDER BY next_run_at LIMIT $4 FOR UPDATE SKIP LOCKED)
         RETURNING *`,
-      [new Date(now.getTime() + this.config.leaseMs), this.#owner, now, limit],
+      [new Date(now.getTime() + this.config.leaseMs), newId("lease"), now, limit],
     );
     return rows;
   }
@@ -300,7 +312,7 @@ export class RadarEngine {
       `UPDATE radar_rules SET lease_until = $1, lease_owner = $2
         WHERE rule_id = $3 AND owner_id = $4 AND deleted_at IS NULL AND (lease_until IS NULL OR lease_until < $5)
         RETURNING *`,
-      [new Date(now.getTime() + this.config.leaseMs), this.#owner, ruleId, ownerId, now],
+      [new Date(now.getTime() + this.config.leaseMs), newId("lease"), ruleId, ownerId, now],
     );
     return rows[0] ?? null;
   }
@@ -320,13 +332,17 @@ export class RadarEngine {
       if (fetch.errorKind) {
         result.errorKind = fetch.errorKind;
         errorSummary = fetch.message;
-        result.status = fetch.errorKind === "not_configured" || fetch.errorKind === "platform_limit" ? "skipped" : fetch.partial ? "partial" : "failed";
+        result.status = fetch.errorKind === "not_configured" || (fetch.errorKind === "platform_limit" && !fetch.partial) ? "skipped" : fetch.partial ? "partial" : "failed";
       } else if (fetch.partial) {
         result.status = "partial";
         errorSummary = fetch.message;
       }
       if (result.status !== "skipped" && await this.stillActive(rule.rule_id)) {
-        await this.matchRule(rule, runId, result);
+        const complete = await this.matchRule(rule, runId, result);
+        if (!complete && result.status === "succeeded") {
+          result.status = "partial";
+          errorSummary = "匹配尚未完成，已保留进度，下一周期继续。";
+        }
       }
     } catch (error) {
       result.status = "failed";
@@ -342,13 +358,13 @@ export class RadarEngine {
           WHERE run_id=$1`,
         [runId, endedAt, result.status, result.apiCalls, result.fetched, result.matched, result.newMatches, result.errorKind, errorSummary],
       );
-      const succeeded = result.status === "succeeded" || result.status === "partial";
+      const succeeded = result.status === "succeeded";
       await client.query(
         `UPDATE radar_rules SET lease_until = NULL, lease_owner = NULL, last_run_at = $2,
-           last_success_at = CASE WHEN $3::boolean THEN $4::timestamptz ELSE last_success_at END,
-           next_run_at = CASE WHEN enabled AND deleted_at IS NULL THEN $5::timestamptz ELSE NULL END
-         WHERE rule_id = $1`,
-        [rule.rule_id, endedAt, succeeded, startedAt, nextRunAt(rule.schedule_spec, endedAt)],
+           last_success_at = CASE WHEN $3::boolean AND revision=$7 THEN $4::timestamptz ELSE last_success_at END,
+           next_run_at = CASE WHEN revision<>$7 THEN next_run_at WHEN enabled AND deleted_at IS NULL THEN $5::timestamptz ELSE NULL END
+         WHERE rule_id = $1 AND lease_owner=$6`,
+        [rule.rule_id, endedAt, succeeded, startedAt, nextRunAt(rule.schedule_spec, endedAt),rule.lease_owner,rule.revision],
       );
       if (result.status === "failed") {
         await insertNotification(client, {
@@ -376,15 +392,13 @@ export class RadarEngine {
     return rows[0]?.ok === true;
   }
 
-  /** 今日数据源调用数 = 监测检索（radar_runs.api_calls）+ 付费详情抓取（radar_notice_details）。
-      详情每次约 100 剑鱼币、检索每页 20，合并计数共用一个日上限，防止两条路径各自打满。 */
   async callsToday(): Promise<number> {
-    const { rows } = await this.pool.query<{ n: string | null }>(
-      `SELECT (SELECT COALESCE(SUM(api_calls), 0) FROM radar_runs WHERE started_at >= $1)
-            + (SELECT count(*) FROM radar_notice_details WHERE fetched_at >= $1) AS n`,
-      [shanghaiDayStart(this.#now())],
-    );
-    return Number(rows[0]?.n ?? 0);
+    return callCount(this.pool, shanghaiDayStart(this.now()));
+  }
+
+  reserve(target: Parameters<typeof reserveCall>[4]) {
+    const now = this.now();
+    return reserveCall(this.pool, now, shanghaiDayStart(now), this.config.platformDailyCallLimit, target);
   }
 
   /** 第一段：按查询指纹刷新公告库。 */
@@ -415,10 +429,6 @@ export class RadarEngine {
     let page = pending?.page ?? null;
 
     for (let pages = 0; pages < this.config.maxPagesPerRun; pages += 1) {
-      if (await this.callsToday() + result.apiCalls >= this.config.platformDailyCallLimit) {
-        await this.saveCursor(fingerprint, cursorRow?.watermark ?? null, { page, since: since.toISOString(), sweepStart: sweepStart.toISOString() }, false);
-        return { errorKind: "platform_limit", message: "已达到平台当日数据源调用上限，明天自动继续。", partial: pages > 0 };
-      }
       if (!(await this.stillActive(rule.rule_id))) {
         await this.saveCursor(fingerprint, cursorRow?.watermark ?? null, { page, since: since.toISOString(), sweepStart: sweepStart.toISOString() }, false);
         return { errorKind: null, message: "监测已暂停，本次在安全边界停止。", partial: true };
@@ -435,7 +445,8 @@ export class RadarEngine {
       try {
         response = await this.searchWithRetry(query, result);
       } catch (error) {
-        const kind = error instanceof ProviderError ? error.kind : "network";
+        const kind = error instanceof AppError && error.code === "quota_exceeded" ? "platform_limit"
+          : error instanceof ProviderError ? error.kind : "network";
         // 游标保留在失败页：下次从这一页续抓，不跳过。
         await this.saveCursor(fingerprint, cursorRow?.watermark ?? null, { page, since: since.toISOString(), sweepStart: sweepStart.toISOString() }, false);
         return { errorKind: kind, message: providerMessage(kind), partial: pages > 0 };
@@ -456,10 +467,15 @@ export class RadarEngine {
 
   private async searchWithRetry(query: ProviderQuery, result: RunResult): Promise<ProviderPage> {
     for (let attempt = 0; ; attempt += 1) {
+      const attemptRecord = await this.reserve({ runId: result.runId });
+      if (attemptRecord.kind !== "start") throw new Error("检索预留异常");
       result.apiCalls += 1;
       try {
-        return await this.provider.search(query, AbortSignal.timeout(20_000));
+        const response = await this.provider.search(query, AbortSignal.timeout(20_000));
+        await finishCall(this.pool, attemptRecord.id, true);
+        return response;
       } catch (error) {
+        await finishCall(this.pool, attemptRecord.id, false);
         const retryable = error instanceof ProviderError && RETRYABLE.has(error.kind);
         if (!retryable || attempt >= this.config.maxRetries) throw error;
         const wait = Math.min(error.retryAfterMs ?? 1000 * 2 ** attempt, 10_000);
@@ -480,72 +496,101 @@ export class RadarEngine {
   }
 
   /** 第二段：用公告库匹配规则，并在同一事务写入匹配与站内消息。 */
-  private async matchRule(rule: RuleRow, runId: string, result: RunResult): Promise<void> {
-    const now = this.#now();
+  private async matchRule(rule: RuleRow, runId: string, result: RunResult): Promise<boolean> {
+    const now = this.now();
     const since = rule.last_success_at
       ? new Date(rule.last_success_at.getTime() - this.config.overlapMinutes * 60_000)
       : new Date(now.getTime() - this.config.initialLookbackDays * 86_400_000);
-    const { rows } = await this.pool.query(
-      `SELECT * FROM radar_notices WHERE provider = $1 AND updated_at >= $2 ORDER BY updated_at LIMIT 5000`,
-      [this.provider.id, since],
-    );
-    const hits: Array<{ notice: ReturnType<typeof rowToNotice>; reason: MatchReason }> = [];
-    for (const row of rows) {
-      const notice = rowToNotice(row);
-      const reason = matchNotice(rule.filter_spec, notice, now);
-      if (reason) hits.push({ notice, reason });
+    const provider = this.provider.id;
+    let cursor = rule.match_cursor?.revision === rule.revision && rule.match_cursor.provider === provider
+      ? rule.match_cursor : null;
+    let digestCount = 0;
+    // 一次最多扫描 10,000 条，逐页提交，断点使用数据库原始时间精度。
+    const pageSize = 500;
+    for (let page = 0; page < 20; page++) {
+      const { rows } = await this.pool.query(
+        `SELECT n.*, n.updated_at::text AS cursor_at FROM radar_notices n
+          WHERE provider=$1 AND (updated_at,notice_id) > ($2::timestamptz,$3)
+          ORDER BY updated_at,notice_id LIMIT $4`,
+        [provider, cursor?.at ?? since, cursor?.id ?? "", pageSize+1]);
+      const more = rows.length > pageSize;
+      const batch = rows.slice(0,pageSize);
+      const last = batch.at(-1);
+      cursor = more ? { provider, revision: rule.revision, at: last.cursor_at, id: last.notice_id } : null;
+      const hits: Array<{ notice: ReturnType<typeof rowToNotice>; reason: MatchReason }> = [];
+      for (const row of batch) {
+        const notice = rowToNotice(row);
+        const reason = matchNotice(rule.filter_spec, notice, now);
+        if (reason) hits.push({ notice, reason });
+      }
+      const committed = await withTransaction(this.pool, async client => {
+        const active = await client.query(
+          `UPDATE radar_rules SET match_cursor=$2, lease_until=$5
+           WHERE rule_id=$1 AND revision=$3 AND lease_owner=$4 AND enabled AND deleted_at IS NULL`,
+          [rule.rule_id,cursor,rule.revision,rule.lease_owner,new Date(this.now().getTime()+this.config.leaseMs)]);
+        if (!active.rowCount) return false;
+        digestCount = await this.saveMatches(client, rule, runId, result, hits, now, digestCount);
+        return true;
+      });
+      if (!committed) return false;
+      if (!more) return true;
     }
-    result.matched = hits.length;
-    if (hits.length === 0) return;
+    return false;
+  }
 
-    await withTransaction(this.pool, async (client) => {
-      const fresh: typeof hits = [];
-      for (const hit of hits) {
-        const inserted = await client.query(
-          `INSERT INTO radar_matches (tenant_id, owner_id, rule_id, notice_id, notice_version, run_id, reason)
-           VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT (rule_id, notice_id, notice_version) DO NOTHING RETURNING id`,
-          [rule.tenant_id, rule.owner_id, rule.rule_id, hit.notice.noticeId, hit.notice.version, runId, JSON.stringify(hit.reason)],
-        );
-        if (inserted.rowCount) fresh.push(hit);
+  private async saveMatches(client: PoolClient, rule: RuleRow, runId: string, result: RunResult,
+    hits: Array<{ notice: ReturnType<typeof rowToNotice>; reason: MatchReason }>, now: Date, digestCount: number) {
+    result.matched += hits.length;
+    const fresh: typeof hits = [];
+    for (const hit of hits) {
+      const inserted = await client.query(
+        `INSERT INTO radar_matches (tenant_id, owner_id, rule_id, notice_id, notice_version, run_id, reason, created_at)
+         SELECT $1,$2,$3,$4,$5,$6,$7::jsonb,$8 WHERE NOT EXISTS (
+           SELECT 1 FROM radar_followups WHERE owner_id=$2 AND notice_id=$4 AND hidden_at IS NOT NULL)
+         ON CONFLICT (rule_id, notice_id, notice_version) DO NOTHING RETURNING id`,
+        [rule.tenant_id, rule.owner_id, rule.rule_id, hit.notice.noticeId, hit.notice.version, runId, JSON.stringify(hit.reason),now],
+      );
+      if (inserted.rowCount) fresh.push(hit);
+    }
+    result.newMatches += fresh.length;
+    const digestNew: typeof hits = [];
+    for (const hit of fresh) {
+      const earlier = await client.query(
+        `SELECT 1 FROM radar_matches WHERE owner_id = $1 AND notice_id = $2 AND notice_version < $3 LIMIT 1`,
+        [rule.owner_id, hit.notice.noticeId, hit.notice.version],
+      );
+      const changed = (earlier.rowCount ?? 0) > 0;
+      if (!changed && rule.notification_spec.mode === "digest") {
+        digestNew.push(hit);
+        continue;
       }
-      result.newMatches = fresh.length;
-      const digestNew: typeof hits = [];
-      for (const hit of fresh) {
-        const earlier = await client.query(
-          `SELECT 1 FROM radar_matches WHERE owner_id = $1 AND notice_id = $2 AND notice_version < $3 LIMIT 1`,
-          [rule.owner_id, hit.notice.noticeId, hit.notice.version],
-        );
-        const changed = (earlier.rowCount ?? 0) > 0;
-        if (!changed && rule.notification_spec.mode === "digest") {
-          digestNew.push(hit);
-          continue;
-        }
-        await insertNotification(client, {
-          dedupKey: `${rule.owner_id}:${hit.notice.noticeId}:${hit.notice.version}:${changed ? "changed" : "new"}`,
-          tenantId: rule.tenant_id,
-          recipientId: rule.owner_id,
-          eventType: changed ? "changed" : "new",
-          noticeId: hit.notice.noticeId,
-          noticeVersion: hit.notice.version,
-          ruleId: rule.rule_id,
-          title: changed ? `公告有变更：${hit.notice.title}` : `新商机：${hit.notice.title}`,
-          body: `来自「${rule.name}」`,
-        });
-      }
-      if (digestNew.length > 0) {
-        await insertNotification(client, {
-          dedupKey: `digest:${rule.rule_id}:${runId}`,
-          tenantId: rule.tenant_id,
-          recipientId: rule.owner_id,
-          eventType: "digest",
-          noticeId: null,
-          noticeVersion: null,
-          ruleId: rule.rule_id,
-          title: `新增 ${digestNew.length} 条研学相关商机`,
-          body: `来自「${rule.name}」`,
-        });
-      }
-    });
+      await insertNotification(client, {
+        dedupKey: `${rule.owner_id}:${hit.notice.noticeId}:${hit.notice.version}:${changed ? "changed" : "new"}`,
+        tenantId: rule.tenant_id,
+        recipientId: rule.owner_id,
+        eventType: changed ? "changed" : "new",
+        noticeId: hit.notice.noticeId,
+        noticeVersion: hit.notice.version,
+        ruleId: rule.rule_id,
+        title: changed ? `公告有变更：${hit.notice.title}` : `新商机：${hit.notice.title}`,
+        body: `来自「${rule.name}」`,
+      });
+    }
+    if (digestNew.length > 0) {
+      digestCount += digestNew.length;
+      await insertNotification(client, {
+        dedupKey: `digest:${rule.rule_id}:${runId}`,
+        tenantId: rule.tenant_id,
+        recipientId: rule.owner_id,
+        eventType: "digest",
+        noticeId: null,
+        noticeVersion: null,
+        ruleId: rule.rule_id,
+        title: `新增 ${digestCount} 条研学相关商机`,
+        body: `来自「${rule.name}」`,
+      });
+    }
+    return digestCount;
   }
 }
 
@@ -566,7 +611,9 @@ export async function insertNotification(client: PoolClient | Queryable, input: 
   await client.query(
     `INSERT INTO radar_notifications (dedup_key, tenant_id, recipient_id, event_type, notice_id, notice_version, rule_ids, title, body)
      VALUES ($1,$2,$3,$4,$5,$6,ARRAY[$7]::text[],$8,$9)
-     ON CONFLICT (dedup_key) DO UPDATE SET rule_ids = CASE
+     ON CONFLICT (dedup_key) DO UPDATE SET
+       title = CASE WHEN EXCLUDED.event_type='digest' THEN EXCLUDED.title ELSE radar_notifications.title END,
+       rule_ids = CASE
        WHEN $7 = ANY(radar_notifications.rule_ids) THEN radar_notifications.rule_ids
        ELSE array_append(radar_notifications.rule_ids, $7) END`,
     [input.dedupKey, input.tenantId, input.recipientId, input.eventType, input.noticeId, input.noticeVersion, input.ruleId, input.title.slice(0, 200), input.body.slice(0, 500)],
@@ -575,6 +622,7 @@ export async function insertNotification(client: PoolClient | Queryable, input: 
 
 export function providerMessage(kind: string): string {
   const map: Record<string, string> = {
+    platform_limit: "平台当日数据源调用已达上限，明天继续。",
     auth: "数据源鉴权失败，平台需要更新接入凭据。",
     rate_limited: "数据源限流，稍后自动重试。",
     timeout: "数据源响应超时。",
