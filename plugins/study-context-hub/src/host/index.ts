@@ -34,15 +34,16 @@ const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Spawner 注入的租户凭据（和 dsh-study-planning / dsh-study-material-design 同一套约定）。 */
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
-  const inline = env.YX_TENANT_TOKEN?.trim()
-  if (inline) return inline
   const file = env.YX_TENANT_TOKEN_FILE?.trim()
   if (file) {
     if (!existsSync(file)) throw new Error('dsh-study-context-hub: YX_TENANT_TOKEN_FILE 指向的文件不存在')
     const value = readFileSync(file, 'utf8').trim()
-    if (value) return value
+    if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return value
+    if (value) throw new Error('租户凭据文件格式不正确')
     throw new Error('dsh-study-context-hub: YX_TENANT_TOKEN_FILE 为空')
   }
+  const inline = env.YX_TENANT_TOKEN?.trim()
+  if (inline) return inline
   if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') throw new Error('dsh-study-context-hub: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
   return null
 }
@@ -77,11 +78,12 @@ function query(params: Record<string, unknown>): string {
 export function apply(ctx: Context, config: Config = {}): void {
   const env = config.env ?? process.env
   const base = config.studyApiBase ?? env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896'
-  const tenantToken = resolveTenantToken(env)
+  resolveTenantToken(env) // 启动时先校验，不能缓存首签。
   const doFetch = config.fetchImpl ?? fetch
 
   const call = async (method: string, path: string, body: unknown, signal?: AbortSignal): Promise<any> => {
     const headers: Record<string, string> = { 'x-yx-actor': 'agent', accept: 'application/json' }
+    const tenantToken = resolveTenantToken(env)
     if (tenantToken) headers.authorization = `Bearer ${tenantToken}`
     if (body !== undefined) headers['content-type'] = 'application/json'
     let response: Response

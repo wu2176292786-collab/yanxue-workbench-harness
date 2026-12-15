@@ -146,8 +146,8 @@ function unknownSlotError(template: any, unknown: string[]): Error {
 
 export function apply(ctx: Context, config: Config): void {
   if (!config?.studyApiBase) throw new Error('dsh-study-material-design: config.studyApiBase is required')
-  const tenantToken = resolveTenantToken()
-  const api = new StudyApi({ baseUrl: config.studyApiBase, ...(tenantToken ? { tenantToken } : {}) })
+  resolveTenantToken() // 启动时先校验，工作台长时间运行时凭据会轮换。
+  const api = new StudyApi({ baseUrl: config.studyApiBase, tenantToken: resolveTenantToken })
 
   const stateFile = config.stateFile ?? join(here, '..', '.workspace-state.json')
   const readState = (): WorkspaceState => {
@@ -623,7 +623,7 @@ export function apply(ctx: Context, config: Config): void {
             return
           }
           const upstream = await fetch(new URL(`/api/template-refs/${encodedRel}`, config.studyApiBase), {
-            headers: authHeaders(req, tenantToken),
+            headers: authHeaders(req, resolveTenantToken()),
           }).catch(() => null)
           if (!upstream || !upstream.ok) {
             const status = upstream?.status === 404 ? 404 : 502
@@ -641,7 +641,7 @@ export function apply(ctx: Context, config: Config): void {
           return
         }
         if (url.pathname.startsWith('/study/files/api/files/')) {
-          const upstream = await api.file(url.pathname.slice('/study/files'.length), undefined, authHeaders(req, tenantToken))
+          const upstream = await api.file(url.pathname.slice('/study/files'.length), undefined, authHeaders(req, resolveTenantToken()))
           res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'private, max-age=300' })
           res.end(Buffer.from(await upstream.arrayBuffer()))
           return
@@ -654,7 +654,8 @@ export function apply(ctx: Context, config: Config): void {
           // Path prefix /study/api -> /api.
           const method = (req.method ?? 'GET').toUpperCase()
           const upstreamPath = `${url.pathname.slice('/study'.length)}${url.search}`
-          const headers: Record<string, string> = authHeaders(req, tenantToken)
+          const body = method === 'GET' || method === 'HEAD' ? undefined : await readRaw(req)
+          const headers: Record<string, string> = authHeaders(req, resolveTenantToken())
           if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type'])
           if (req.headers.accept) headers.accept = String(req.headers.accept)
           const browser = req.headers['x-yx-browser-proof']
@@ -665,7 +666,6 @@ export function apply(ctx: Context, config: Config): void {
             if (typeof proof === 'string' && /^\d{10}\.[A-Za-z0-9_-]{2,128}\.[a-f0-9]{64}$/.test(proof))
               headers['x-yx-a5-browser-proof'] = proof
           }
-          const body = method === 'GET' || method === 'HEAD' ? undefined : await readRaw(req)
           const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
           let payload = Buffer.from(await upstream.arrayBuffer())
           const upstreamType = upstream.headers.get('content-type') ?? 'application/octet-stream'

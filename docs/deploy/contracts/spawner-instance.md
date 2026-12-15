@@ -119,9 +119,9 @@ exec dsh study-lite \
 | `YX_INSTANCE_ID` | 是 | `inst_7f3a…` | Spawner 实例 ID，用于日志关联 |
 | `YX_INSTANCE_HOST` | 是 | `i-7f3a.<domain>` | 本实例的公开 authority（每实例子域名），供 entrypoint 组装 `--public-url`/`--trusted-host`；不得含 scheme 或路径 |
 | `YX_TENANT_ID` | 是 | `t_9c1b…` | 与租户凭据 `sub` 一致；仅用于日志/展示，**不得**作为后端鉴权依据 |
-| `YX_TENANT_TOKEN` | 是 | `<JWT>`（格式见契约 3 §3.2） | 租户凭据 JWT；格式与校验见 [instance-backend.md](instance-backend.md) §3 |
-| `YX_TENANT_TOKEN_FILE` | 否 | `/data/tenant/token` | 与 `YX_TENANT_TOKEN` 二选一；文件权限 `0400`，owner 为容器运行用户 |
-| `YX_TENANT_TOKEN_TTL_SECONDS` | 否 | `86400` | 供插件判断是否需要提示重新签发；**不是**信任依据 |
+| `YX_TENANT_TOKEN` | 是 | `<JWT>`（格式见契约 3 §3.2） | 首签仅在容器初始化时使用，预热实例不注入。格式与校验见 [instance-backend.md](instance-backend.md) §3 |
+| `YX_TENANT_TOKEN_FILE` | 否 | `/data/tenant/token` | 入口落盘后只给业务进程传文件路径，每次请求重新读取。文件权限 `0400`，归容器运行用户所有 |
+| `YX_TENANT_TOKEN_TTL_SECONDS` | 否 | `86400` | Spawner 配置，决定签发期限和提前续签时间，不传入实例 |
 
 ### 4.3 模型网关
 
@@ -164,7 +164,7 @@ exec dsh study-lite \
 | `/data/dsh-home` | 位于 `/data` 内，rw | `sessions/`、`storages/`、`attachments/`、`cache/`、`logs/`、`image-gen/`、`.credentials.yaml`、`.anonymous-user-id`、`profiles/` | 同上 | 对应 `DSH_HOME` |
 | `/data/workspace` | 位于 `/data` 内，rw | Agent 工作目录（进程 cwd） | 同上 | 无文件工具的 preset 也用它承载附件落盘 |
 | `/data/home` | 位于 `/data` 内，rw | `HOME` | 同上 | 缓存目录 |
-| `/data/tenant/token` | 文件，`0400` | 租户 JWT（若使用 `YX_TENANT_TOKEN_FILE`） | 每次启动重写 | 不允许进入日志 |
+| `/data/tenant/token` | 文件，`0400` | 租户 JWT | 首签后由 Spawner 在到期前原子替换 | 不允许进入日志 |
 | `/data/dsh-home/profiles/study-lite` | 指向镜像内 `/opt/study-lite` 的符号链接或只读复制 | profile 配置 | 随镜像 | entrypoint 首次启动创建；profile 本身只读 |
 | `/tmp` | tmpfs，rw | 临时文件 | 容器生命周期 | `noexec,nosuid,nodev`，建议 64MB |
 | `/`、`/app`、`/opt` | 只读 | 运行时、profile、Node | 镜像 | 任何写入必须失败 |

@@ -9,7 +9,7 @@
  * 路径与凭据口径与 study-planning 插件一致（GET /api/projects/{id}/planning，
  * x-yx-actor 只用于标记「这是 Agent 读的」，租户凭据走环境变量）。
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { DeckFileError } from './deck-file.ts'
 
 export interface PlanningClientConfig {
@@ -22,15 +22,16 @@ export interface PlanningClientConfig {
 }
 
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
-  const inline = env.YX_TENANT_TOKEN?.trim()
-  if (inline) return inline
   const file = env.YX_TENANT_TOKEN_FILE?.trim()
   if (file) {
-    if (!existsSync(file)) throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: YX_TENANT_TOKEN_FILE 指向的文件不存在')
-    const value = readFileSync(file, 'utf8').trim()
-    if (value) return value
-    throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: YX_TENANT_TOKEN_FILE 为空')
+    let value: string
+    try { value = readFileSync(file, 'utf8').trim() }
+    catch { throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户凭据暂时无法读取。') }
+    if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户凭据为空或格式错误。')
+    return value
   }
+  const inline = env.YX_TENANT_TOKEN?.trim()
+  if (inline) return inline
   if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') {
     throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
   }
@@ -51,7 +52,7 @@ async function fetchPlanning(projectId: unknown, suffix: string, config: Plannin
     throw new DeckFileError('invalid_project_id', 'projectId 不正确，应该是 p_ 开头的项目编号；不知道就先调 study_list_projects。')
   }
   const base = (config.base ?? process.env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896').replace(/\/+$/, '')
-  const token = config.token === undefined ? resolveTenantToken() : config.token
+  const token = (config.token === undefined || process.env.YX_TENANT_TOKEN_FILE?.trim()) ? resolveTenantToken() : config.token
   const doFetch = config.fetchImpl ?? fetch
   const headers: Record<string, string> = { 'x-yx-actor': 'agent' }
   if (token) headers.authorization = `Bearer ${token}`
@@ -59,8 +60,8 @@ async function fetchPlanning(projectId: unknown, suffix: string, config: Plannin
   let response: Response
   try {
     response = await doFetch(`${base}/api/projects/${projectId}/planning${suffix}`, { headers, redirect: 'error' })
-  } catch (error) {
-    throw new DeckFileError('planning_unreachable', `连不上研学数据后端（${base}）：${(error as Error).message}`)
+  } catch {
+    throw new DeckFileError('planning_unreachable', '连不上研学数据后端，请稍后重试。')
   }
   const text = await response.text()
   let body: any

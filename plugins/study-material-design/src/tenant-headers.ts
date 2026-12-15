@@ -17,8 +17,8 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 
 /**
  * 读取 Spawner 注入的租户凭据：
- *   YX_TENANT_TOKEN        直接注入的 JWT（Spawner 当前做法）
- *   YX_TENANT_TOKEN_FILE   0400 文件（备选分发方式）
+ *   YX_TENANT_TOKEN        直接注入的 JWT（兼容单机配置）
+ *   YX_TENANT_TOKEN_FILE   云端 0400 文件，Spawner 续签后下一次请求读取新值
  *
  * 两者都没有时：
  * - 单机版（无 YX_TENANT_ID）→ null，保持 legacy 行为；
@@ -26,17 +26,18 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
  *   → 抛错（不打印凭据值），避免带着缺失凭据静默跑成「公开后端」。
  */
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
-  const inline = env.YX_TENANT_TOKEN?.trim()
-  if (inline) return inline
   const tokenFile = env.YX_TENANT_TOKEN_FILE?.trim()
   if (tokenFile) {
     if (!existsSync(tokenFile)) {
       throw new Error('dsh-study-material-design: YX_TENANT_TOKEN_FILE 指向的文件不存在')
     }
     const value = readFileSync(tokenFile, 'utf8').trim()
-    if (value) return value
+    if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return value
+    if (value) throw new Error('租户凭据文件格式不正确')
     throw new Error('dsh-study-material-design: YX_TENANT_TOKEN_FILE 为空')
   }
+  const inline = env.YX_TENANT_TOKEN?.trim()
+  if (inline) return inline
   if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') {
     throw new Error('dsh-study-material-design: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
   }

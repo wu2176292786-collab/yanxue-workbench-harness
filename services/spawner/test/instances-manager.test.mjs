@@ -442,6 +442,131 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
   });
 
+  // 用可控时钟跨过真实的 24h 生命周期，不缩短生产 TTL。
+  async function renewalFixture(key, ttl = 86400) {
+    const config = makeConfig({ YX_TENANT_TOKEN_TTL_SECONDS: String(ttl) });
+    const runtime = new FakeRuntime();
+    const keys = new MockVirtualKeyIssuer();
+    const logs = [], writes = [];
+    const inspect = runtime.inspect.bind(runtime);
+    runtime.inspect = async id => {
+      const info = await inspect(id);
+      if (info) info.labels['yx.tenant-token-file'] = '1';
+      return info;
+    };
+    runtime.replaceTenantToken = async (id, value) => { writes.push({ id, value }); };
+    const manager = new InstanceManager({ config, pool, runtime, keys, autoReaper: false, logger: l => logs.push(l) });
+    await manager.start();
+    cleanups.push(async () => { await manager.shutdown(); await runtime.shutdown(); });
+    const user = await makeUser(key);
+    const { instance } = await manager.ensureInstance(user);
+    const container = runtime.activeContainers()[0];
+    const original = verifyTenantToken(container.spec.env.YX_TENANT_TOKEN, config.instances);
+    assert.ok(original);
+    const due = (original.exp - Math.min(3600, Math.floor(ttl / 2))) * 1000;
+    return { config, keys, runtime, user, instance, container, manager, original, writes, logs, due };
+  }
+
+  test('renews before 24h while connected, survives the old expiry, keeps the instance and does not touch activity', async () => {
+    const f = await renewalFixture('liveRenew');
+    const state = () => pool.query('SELECT container_id,volume_name,gateway_key_id,last_active_at,status FROM instances WHERE id=$1', [f.instance.id]).then(r => r.rows[0]);
+    const originalState = await state();
+    f.manager.beginConnection(f.instance.id);
+    await f.manager.renewTenantTokens(f.due - 1);
+    assert.equal(f.writes.length, 0);
+    await Promise.all([f.manager.renewTenantTokens(f.due), f.manager.renewTenantTokens(f.due)]);
+    assert.equal(f.writes.length, 1);
+    const afterExpiry = f.original.exp + 61;
+    assert.equal(verifyTenantToken(f.container.spec.env.YX_TENANT_TOKEN, f.config.instances, afterExpiry), null);
+    const renewed = verifyTenantToken(f.writes[0].value, f.config.instances, afterExpiry);
+    assert.ok(renewed);
+    assert.equal(renewed.sub, f.user.tenantId);
+    assert.equal(renewed.inst, f.instance.id);
+    assert.equal(renewed.exp - renewed.iat, 86400);
+    assert.notEqual(renewed.jti, f.original.jti);
+    assert.equal(f.writes[0].id, f.container.id);
+    assert.deepEqual(await state(), originalState);
+    assert.equal(f.runtime.creates.length, 1);
+    assert.equal(f.manager.activeConnectionCount(f.instance.id), 1);
+    await f.manager.renewTenantTokens((renewed.exp - 3600) * 1000);
+    assert.equal(f.writes.length, 2);
+    f.manager.endConnection(f.instance.id);
+  });
+
+  test('the background timer renews a connected instance before expiry without any user request', {timeout: 5000}, async t => {
+    // Keep HTTP and DB timers real. Fast-forward only the manager clock and renewal interval.
+    const start = Math.floor(Date.now() / 1000) * 1000;
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
+    const f = await renewalFixture('timedRenew', 300);
+    f.manager.beginConnection(f.instance.id);
+    const written = Promise.withResolvers();
+    const write = f.runtime.replaceTenantToken;
+    f.runtime.replaceTenantToken = async (id, token) => { await write(id, token); written.resolve(); };
+    t.mock.timers.tick(120_000);
+    await f.manager.renewTenantTokens(); // Wait for the previous sweep to drain before the next tick.
+    assert.equal(f.writes.length, 0);
+    t.mock.timers.tick(30_000);
+    await written.promise;
+    assert.equal(f.writes.length, 1);
+    assert.ok(verifyTenantToken(f.writes[0].value, f.config.instances, f.original.exp + 61));
+    await f.manager.shutdown();
+    t.mock.timers.tick(600_000);
+    assert.equal(f.writes.length, 1);
+  });
+
+  test('short TTL, retry after a failed write, no credential in logs, no renewal after shutdown', async () => {
+    const f = await renewalFixture('retryRenew', 300);
+    const write = f.runtime.replaceTenantToken;
+    f.runtime.replaceTenantToken = async (_, value) => { throw new Error('must-not-log-' + value); };
+    await f.manager.renewTenantTokens(f.due - 1);
+    assert.ok(!f.logs.some(l => l.includes('续期')));
+    await f.manager.renewTenantTokens(f.due);
+    assert.ok(f.logs.some(l => l.includes('续期')));
+    assert.ok(!f.logs.some(l => l.includes('must-not-log-')));
+    f.runtime.replaceTenantToken = write;
+    await f.manager.renewTenantTokens(f.due + 30000);
+    assert.equal(f.writes.length, 1);
+    await f.manager.shutdown();
+    await f.manager.renewTenantTokens(f.due + 600000);
+    assert.equal(f.writes.length, 1);
+  });
+
+  test('reconcile replaces a potentially expired file, never renews prewarm, stopped or disabled users', async () => {
+    const f = await renewalFixture('reconcileRenew');
+    await f.manager.shutdown();
+    const config = makeConfig({ YX_PREWARM_SIZE: '1' });
+    const second = new InstanceManager({ config, pool, runtime: f.runtime, keys: f.keys, autoReaper: false, logger: () => {} });
+    await second.start();
+    cleanups.push(() => second.shutdown());
+    assert.equal(f.writes.length, 1);
+    await second.prewarmNow();
+    assert.equal(f.runtime.activeContainers().length, 2);
+    await pool.query("UPDATE users SET status='disabled' WHERE id=$1", [f.user.userId]);
+    await second.renewTenantTokens(f.due + 86400000);
+    assert.equal(f.writes.length, 1);
+    await second.stopInstance(f.user.userId);
+    await second.renewTenantTokens(f.due + 172800000);
+    assert.equal(f.writes.length, 1);
+  });
+
+  test('rejects stale ownership and old images, never uses an old container after stop/ensure', async () => {
+    const f = await renewalFixture('guardRenew');
+    const inspect = f.runtime.inspect;
+    for (const key of ['yx.tenant-id','yx.instance-id','yx.spawner.managed','yx.tenant-token-file']) {
+      f.runtime.inspect = async id => {const info = await inspect(id); delete info.labels[key];return info;};
+      await f.manager.renewTenantTokens(f.due);
+    }
+    assert.equal(f.writes.length, 0);
+    f.runtime.inspect = inspect;
+    const results = await Promise.all([f.manager.stopInstance(f.user.userId), f.manager.renewTenantTokens(f.due)]);
+    assert.equal(results[0].status,'stopped');
+    assert.equal(f.writes.length, 0);
+    await f.manager.ensureInstance(f.user);
+    await f.manager.renewTenantTokens(f.due + 86400000);
+    assert.equal(f.writes.length, 1);
+    assert.notEqual(f.writes[0].id, f.container.id);
+  });
+
   const DOCKER_TESTS = process.env.YX_SPAWNER_DOCKER_TESTS === "1";
   (DOCKER_TESTS ? test : test.skip)(
     "real Docker: M1 image reaches ready and cleans up (opt-in)",

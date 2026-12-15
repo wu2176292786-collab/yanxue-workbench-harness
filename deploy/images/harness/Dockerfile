@@ -144,6 +144,7 @@ COPY services/spawner/scripts/generate-builtin-plugin-inventory.mjs ./services/s
 RUN node services/spawner/scripts/generate-builtin-plugin-inventory.mjs /export/plugins /export/builtin-plugin-inventory.json
 
 FROM ${NODE_IMAGE} AS runtime
+LABEL yx.tenant-token-file="1"
 
 ARG APT_MIRROR=mirrors.aliyun.com
 # 云上直连 pypi.org 实测约 15 KB/s，20 秒的 wheel 要下载几分钟，

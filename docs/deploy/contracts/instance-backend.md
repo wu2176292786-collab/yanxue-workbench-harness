@@ -113,12 +113,14 @@ Authorization: Bearer <jwt>
 | 项目 | 约定 |
 |---|---|
 | 签发时机 | 实例创建/启动时；预热实例分配给租户后**必须重新签发** |
-| TTL | 24h（覆盖 30 分钟空闲停机 + 最长 12h 会话） |
-| 刷新 | 实例重启时由 Spawner 重新签发；**不**在运行中热刷新（M5 暂不做） |
+| TTL | 默认 24h，沿用 `YX_TENANT_TOKEN_TTL_SECONDS`，每份凭据均有独立的到期时间 |
+| 刷新 | Spawner 每 30 秒检查，到期前 1 小时或半个 TTL（取较短者）续签。Spawner 重启后立即给已接管的实例续签 |
 | 吊销 | 销毁实例时吊销虚拟密钥；JWT 依赖短 TTL 自然过期。若需立即吊销，可选 Redis `jti` 黑名单（M5 可选） |
 | 时钟 | 以 Spawner 与后端时钟为准；允许 60s 偏移 |
 
-> **边界**：若某实例连续运行超过 24h，JWT 会过期，插件收到 401。M3 的生命周期要求实例每日至少重建/重启一次，或 M5 增加刷新端点。**[待定]**
+仅向带 `yx.tenant-token-file=1` 标签、运行中的正式用户实例续签。续期和停启共用用户锁。核对活动账号、租户、实例 ID、当前容器 ID 及其标签后，Spawner 将新凭据通过标准输入送到容器内，由运行用户在 `/data/tenant/` 原子替换 `0400` 的 `token` 文件。网关虚拟密钥、页面连接和闲置时间保持不变。未绑定用户的预热池不签发租户凭据。
+
+入口将首签写入文件后，业务进程通过 `YX_TENANT_TOKEN_FILE` 在请求时读当前值。不要在启动时缓存请求头。续期写入失败保留原文件，下轮重试。若故障超过剩余有效期，后端继续拒绝过期请求，续期恢复后下次请求自动使用新凭据。旧镜像需先通过 Spawner 停启滚动升级。
 
 ---
 
@@ -142,7 +144,7 @@ Authorization: Bearer <jwt>
 |---|---|---|---|
 | `tenant_auth_required` | 401 | 缺凭据 | 提示会话失效；上报 Spawner |
 | `tenant_credential_invalid` | 401 | 结构/算法/签名/iss/aud 错 | 同上，不重试 |
-| `tenant_credential_expired` | 401 | `exp` 过期或 `nbf` 未到 | 同上；Spawner 重启实例换新凭据 |
+| `tenant_credential_expired` | 401 | `exp` 过期或 `nbf` 未到 | 检查 Spawner 续期日志与宿主机时钟，旧镜像通过 Spawner 滚动更新 |
 | `tenant_scope_forbidden` | 403 | 权限范围不足 | 不重试；记录 |
 | `tenant_rate_limited` | 429 | 后端级每租户限流（可选） | 按 `Retry-After` 重试 |
 | `tenant_auth_not_configured` | 503 | 服务端未配置 `TENANT_TOKEN_SECRET` 却要求租户鉴权 | 运维错误；不重试 |
@@ -455,7 +457,7 @@ CREATE INDEX IF NOT EXISTS idx_asset_folders_tenant
 | 编号 | 事项 | 依赖 | 负责人 |
 |---|---|---|---|
 | TB-1 | 密钥分发方式（Docker secret vs 环境变量）与轮换流程 | TASK-5.1 / M7 | Codex |
-| TB-2 | 24h TTL 与超长会话的刷新机制 | TASK-3.3 / M5 | Codex |
+| TB-2 | 已实现运行中续期，见 §3.3 | TASK-3.3 / M5 | Codex |
 | TB-3 | 管理员删除端点是否本期实现 | TASK-3.6 | Codex |
 | TB-4 | legacy 短信/微信登录在部署中是否保留 | TBD-5 / TBD-6 | 项目方 |
 | TB-5 | JSONL 旧数据迁移策略 | TASK-5.1 | Codex |

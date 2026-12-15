@@ -48,6 +48,8 @@ const FORBIDDEN = [
   'MINIMAX_API_KEY', // 真实上游密钥只能存在网关
   'LITELLM_MASTER_KEY',
   'TENANT_TOKEN_SECRET',
+  'YX_BROWSER_PROOF_KEY',
+  'YX_STUDENT_A5_BROWSER_PROOF_KEY',
   'OPENAI_API_KEY',
   'AWS_ACCESS_KEY_ID',
   'AWS_SECRET_ACCESS_KEY',
@@ -481,13 +483,14 @@ function writeReadOnlyFile(target, content) {
   }
 }
 
-// 租户凭据（TASK-5.2）：只写 0400 文件，不打印。插件优先读 YX_TENANT_TOKEN，
-// 文件是备选分发方式；父目录可能尚未创建，这里显式 mkdir。
+// 首签只用于引导。插件按请求读取同一路径，Spawner 可在容器运行时原子替换文件。
 const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
 if (tenantToken) {
   const target = (process.env.YX_TENANT_TOKEN_FILE ?? '/data/tenant/token').trim()
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
   writeReadOnlyFile(target, tenantToken)
+  process.env.YX_TENANT_TOKEN_FILE = target
+  delete process.env.YX_TENANT_TOKEN
 }
 
 // ── 3. 监听地址 ──────────────────────────────────────────────────────────────

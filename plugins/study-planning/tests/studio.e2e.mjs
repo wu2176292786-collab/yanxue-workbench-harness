@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createServer as secureServer } from 'node:https'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'esbuild'
@@ -21,9 +21,13 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   const secret = () => randomBytes(32).toString('hex')
   const tenantId = 't_aaaaaaaaaaaaaaaa', instanceId = 'inst_fixture'
   const tenantTokenSecret = secret()
-  const { token } = signTenantToken({ tenantId, instanceId, config: { tenantTokenSecret,
+  const issue = () => signTenantToken({ tenantId, instanceId, config: { tenantTokenSecret,
     tenantTokenTtlSeconds: 600, tenantTokenIssuer: 'yanxue-spawner', tenantTokenAudience: 'yanxue-study-backend' } })
-  Object.assign(process.env, { DSH_HOME: dir, YX_DATA_DIR: dir, YX_TENANT_TOKEN: token,
+  const tokenFile = join(dir, 'tenant.jwt')
+  let { token } = issue()
+  writeFileSync(tokenFile, token, { mode: 0o400 })
+  delete process.env.YX_TENANT_TOKEN
+  Object.assign(process.env, { DSH_HOME: dir, YX_DATA_DIR: dir, YX_TENANT_TOKEN_FILE: tokenFile,
     TENANT_AUTH_MODE: 'required', TENANT_TOKEN_SECRET: tenantTokenSecret, AUTH_REQUIRED: 'false',
     YX_BROWSER_PROOF_KEY: secret(), YX_LOCAL_TRUST_BROWSER: '0',
     YX_STUDENT_A5_PAID_PILOT_ON: '0', YX_STUDENT_A5_DRAFT_TENANT: '' })
@@ -39,6 +43,14 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
     contextStore: new JsonlContextStore(join(dir, 'context.jsonl')),
     storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' } })
+  // 后端只接受刚轮换的测试凭据。旧值仍在有效期内，不能靠自然过期或重启让测试通过。
+  const stale = []
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.headers.authorization !== 'Bearer ' + token) {
+      stale.push(req.method)
+      return reply.code(401).send({ error: 'tenant_credential_expired' })
+    }
+  })
   const servers = []
   let browser
   t.after(async () => {
@@ -131,6 +143,11 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   await save(200)
   await page.getByText('已确认', { exact: true }).first().waitFor()
   assert.equal((await store.get(first)).updatedBy, 'user')
+  // 同一个浏览器、同一批插件实例，在未到期时换文件，后续代理和工具请求都必须立即生效。
+  const renewed = issue()
+  writeFileSync(tokenFile + '.next', renewed.token, { mode: 0o400 })
+  renameSync(tokenFile + '.next', tokenFile)
+  token = renewed.token
   await field('school').fill('保留的输入')
   await agent(first, 1, { teachers: 6 })
   await save(409)
@@ -193,6 +210,7 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   assert.ok(!(await app.inject({ method: 'GET', url: api, headers: tenant })).body.includes('合成地址'))
   assert.equal((await fetch('http://' + host + ':' + port + '/study-deck/api/stage/attachment?fixture=1',
     { method: 'POST', body: 'fixture' })).status, 403)
+  assert.deepEqual(stale, [])
   assert.deepEqual(errors, [])
   assert.deepEqual(blocked, [])
 })

@@ -5,10 +5,9 @@ import { resolveTenantToken } from './planning-client.ts'
 
 export async function verifiedDeckWrite(req: IncomingMessage): Promise<IncomingMessage | null> {
   if (req.headers['x-yx-actor'] === 'agent') return null
-  const token = resolveTenantToken()
-  if (!token && process.env.NODE_ENV === 'development' && process.env.YX_LOCAL_TRUST_BROWSER === '1') return req
+  if (process.env.NODE_ENV === 'development' && process.env.YX_LOCAL_TRUST_BROWSER === '1' && !resolveTenantToken()) return req
   const proof = req.headers['x-yx-browser-proof']
-  if (!token || typeof proof !== 'string') return null
+  if (typeof proof !== 'string') return null
   const chunks: Buffer[] = []
   let received = 0
   for await (const chunk of req) {
@@ -18,6 +17,8 @@ export async function verifiedDeckWrite(req: IncomingMessage): Promise<IncomingM
   }
   const raw = Buffer.concat(chunks)
   const base = process.env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896'
+  const token = resolveTenantToken()
+  if (!token) return null
   const response = await fetch(new URL('/api/browser-proof/deck', base), {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-yx-browser-proof': proof },

@@ -111,7 +111,7 @@ export interface InstanceManagerDeps {
   keys: VirtualKeyIssuer;
   repo?: InstancesRepository;
   logger?: (line: string) => void;
-  /** 测试可关闭预热/回收定时器。 */
+  /** 仅控制闲置回收，续期不依赖是否启用回收。 */
   autoReaper?: boolean;
 }
 
@@ -195,6 +195,10 @@ export class InstanceManager {
   private readonly autoReaper: boolean;
 
   private readonly states = new Map<string, RuntimeSession>();
+  // 只留签发时间推算的期限，不缓存 JWT。页面重连、长连接活动均不改变续期时间。
+  private readonly renewalDue = new Map<string, { containerId: string; at: number }>();
+  private renewalTimer: NodeJS.Timeout | null = null;
+  private renewalRunning: Promise<void> | null = null;
   private readonly activeConnections = new Map<string, number>();
   private readonly lastTouched = new Map<string, number>();
   private readonly keysByUser = new Map<string, IssuedVirtualKey>();
@@ -235,6 +239,13 @@ export class InstanceManager {
     } catch (error) {
       this.logger(`启动对账失败：${safeErrorText(error)}`);
     }
+    if (this.runtime.replaceTenantToken) {
+      // 对账接管的容器没有本进程的期限记录，立即续签，包括停机期间已经过期的实例。
+      await this.renewTenantTokens();
+      if (this.shuttingDown) return;
+      this.renewalTimer = setInterval(() => void this.renewTenantTokens(), 30_000);
+      this.renewalTimer.unref();
+    }
     void this.replenishPrewarm();
     if (this.autoReaper) {
       const interval = Math.max(1_000, Math.min(30_000, Math.floor(this.instances.idleStopMs / 2)));
@@ -249,11 +260,68 @@ export class InstanceManager {
     this.shuttingDown = true;
     if (this.reaper) clearInterval(this.reaper);
     this.reaper = null;
+    if (this.renewalTimer) clearInterval(this.renewalTimer);
+    this.renewalTimer = null;
     // 不主动停止用户实例：Spawner 重启后由 start() 对账接管。
     for (const waiter of this.queue.splice(0)) {
       waiter.settled = true;
       clearTimeout(waiter.timer);
       waiter.reject(new AppError("service_unavailable", { message: "服务正在重启，请稍后再试。" }));
+    }
+    await this.renewalRunning;
+    this.renewalDue.clear();
+  }
+
+  private scheduleRenewal(id: string, containerId: string, expires: number): void {
+    const lead = Math.min(3600, Math.floor(this.instances.tenantTokenTtlSeconds / 2));
+    this.renewalDue.set(id, { containerId, at: (expires - lead) * 1000 });
+  }
+
+  /** 独立于用户活动与闲置回收。重复触发复用同一轮，失败的实例下一轮再试。 */
+  renewTenantTokens(nowMs = Date.now()): Promise<void> {
+    if (this.shuttingDown || !this.runtime.replaceTenantToken) return Promise.resolve();
+    if (!this.renewalRunning) {
+      this.renewalRunning = this.renewDue(nowMs)
+        .catch(() => this.logger('查询续期实例失败，将在下一轮重试'))
+        .finally(() => { this.renewalRunning = null; });
+    }
+    return this.renewalRunning;
+  }
+
+  private async renewDue(nowMs: number): Promise<void> {
+    const replace = this.runtime.replaceTenantToken?.bind(this.runtime);
+    if (!replace) return;
+    const rows = await this.repo.listByStatuses(['ready', 'idle']);
+    for (const row of rows) {
+      const { id, user_id: userId, container_id: containerId } = row;
+      if (!userId || !row.tenant_id || !containerId || this.shuttingDown) continue;
+      const due = this.renewalDue.get(id);
+      if (due?.containerId === containerId && nowMs < due.at) continue;
+      try {
+        await this.withUserLock(userId, async () => {
+          if (this.shuttingDown || this.states.get(id)?.containerId !== containerId) return;
+          const info = await this.runtime.inspect(containerId);
+          if (!info?.running || info.id !== containerId || info.labels['yx.spawner.managed'] !== 'true' ||
+              info.labels['yx.instance-id'] !== id || info.labels['yx.tenant-id'] !== row.tenant_id ||
+              info.labels['yx.prewarm'] === 'true') throw new Error('instance identity mismatch');
+          if (info.labels['yx.tenant-token-file'] !== '1') {
+            // 旧插件在启动时缓存环境变量，只能通过正常的停启流程升级。
+            this.logger(`实例 ${id} 尚未支持文件续期，需滚动到新镜像`);
+            this.renewalDue.set(id, { containerId, at: Infinity });
+            return;
+          }
+          const tenantId = await this.repo.renewableOwner(id, userId, containerId);
+          if (!tenantId || tenantId !== row.tenant_id || this.shuttingDown) return;
+          const { token, claims } = signTenantToken({
+            tenantId, instanceId: id, config: this.instances, nowSeconds: Math.floor(nowMs / 1000),
+          });
+          await replace(containerId, token);
+          this.scheduleRenewal(id, containerId, claims.exp);
+        });
+      } catch {
+        // 运行时的异常有可能包含 stdin 或进程输出，不能记录其正文。
+        this.logger(`实例 ${id} 租户凭据续期失败，保留原文件并在下一轮重试`);
+      }
     }
   }
 
@@ -384,6 +452,7 @@ export class InstanceManager {
           this.logger(`吊销虚拟密钥失败：${safeErrorText(error)}`);
         });
         this.states.delete(current.id);
+        this.renewalDue.delete(current.id);
         this.keysByUser.delete(userId);
         const destroyed = await this.transition(current, "destroyed", { clearError: true });
         await this.audit("instance.destroyed", destroyed);
@@ -451,16 +520,20 @@ export class InstanceManager {
     const rows = await this.repo.listByStatuses(["ready", "idle"]);
     let stopped = 0;
     for (const row of rows) {
-      if (row.user_id && this.userLocks.has(row.user_id)) continue;
+      if (!row.user_id || this.userLocks.has(row.user_id)) continue;
       if (this.activeConnectionCount(row.id) > 0) continue;
       const last = (row.last_active_at ?? row.created_at).getTime();
       if (nowMs - last < this.instances.idleStopMs) continue;
       try {
-        if (row.status === "ready") {
-          await this.transition(row, "idle");
-        }
-        await this.stopRow(row, "idle_timeout");
-        stopped += 1;
+        await this.withUserLock(row.user_id, async () => {
+          // 续期、手动停启与闲置停机共用同一把锁。等待期间可能重新活跃或更换容器。
+          const current = await this.repo.findById(row.id);
+          if (!current || current.container_id !== row.container_id || current.user_id !== row.user_id ||
+              (current.status !== "ready" && current.status !== "idle") || this.activeConnectionCount(row.id) > 0 ||
+              nowMs - (current.last_active_at ?? current.created_at).getTime() < this.instances.idleStopMs) return;
+          const idle = current.status === "ready" ? await this.transition(current, "idle") : current;
+          if (await this.stopRow(idle, "idle_timeout")) stopped += 1;
+        });
       } catch (error) {
         this.logger(`回收实例 ${row.id} 失败：${safeErrorText(error)}`);
       }
@@ -699,7 +772,7 @@ export class InstanceManager {
       const authority = this.publicAuthority(host);
       await this.runtime.ensureVolume(volume);
       const key = await this.getKey(user.userId, current);
-      const { token: tenantToken } = signTenantToken({
+      const { token: tenantToken, claims } = signTenantToken({
         tenantId: user.tenantId,
         instanceId: current.id,
         config: this.instances,
@@ -761,6 +834,7 @@ export class InstanceManager {
         launchToken: session.launchToken,
         pageCookie: session.pageCookie,
       });
+      this.scheduleRenewal(current.id, container.id, claims.exp);
       await this.audit("instance.started", current, pinnedImage ? { pinnedImage } : {});
       this.logger(`实例 ${current.id} ready（租户 ${user.tenantId}）`);
       return current;
@@ -867,6 +941,7 @@ export class InstanceManager {
       });
     }
     this.states.delete(current.id);
+    this.renewalDue.delete(current.id);
     const stopped = await this.transition(current, "stopped");
     await this.audit("instance.stopped", stopped, { reason });
     this.logger(`实例 ${stopped.id} stopped（${reason}）`);

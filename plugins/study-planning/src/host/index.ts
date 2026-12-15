@@ -35,15 +35,16 @@ const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * 租户实例里拿不到凭据时直接报错，不带着空凭据去访问后端。
  */
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
-  const inline = env.YX_TENANT_TOKEN?.trim()
-  if (inline) return inline
   const file = env.YX_TENANT_TOKEN_FILE?.trim()
   if (file) {
     if (!existsSync(file)) throw new Error('dsh-study-planning: YX_TENANT_TOKEN_FILE 指向的文件不存在')
     const value = readFileSync(file, 'utf8').trim()
-    if (value) return value
+    if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return value
+    if (value) throw new Error('租户凭据文件格式不正确')
     throw new Error('dsh-study-planning: YX_TENANT_TOKEN_FILE 为空')
   }
+  const inline = env.YX_TENANT_TOKEN?.trim()
+  if (inline) return inline
   if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') throw new Error('dsh-study-planning: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
   return null
 }
@@ -82,12 +83,13 @@ export function apply(ctx: Context, config: Config = {}): void {
   // 这个配置只为了不让旧的 profile 启动失败而保留。
   const confirmMode = config.confirmMode ?? 'ask'
   if (confirmMode !== 'ask' && confirmMode !== 'none') throw new Error(`dsh-study-planning: confirmMode 只能是 ask 或 none，收到 ${String(confirmMode)}`)
-  const tenantToken = resolveTenantToken()
+  resolveTenantToken() // 启动时先校验，不能缓存首签。
   const doFetch = config.fetchImpl ?? fetch
 
   /** 调研学后端。x-yx-actor 只用于标记「这是 Agent 改的」，让后端收紧权限；它不是凭据。 */
   const call = async (method: string, path: string, body: unknown, signal?: AbortSignal): Promise<any> => {
     const headers: Record<string, string> = { 'x-yx-actor': 'agent' }
+    const tenantToken = resolveTenantToken()
     if (tenantToken) headers.authorization = `Bearer ${tenantToken}`
     if (body !== undefined) headers['content-type'] = 'application/json'
     let response: Response

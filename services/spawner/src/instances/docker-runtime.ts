@@ -28,6 +28,31 @@ import {
 
 const execFileAsync = promisify(execFile);
 
+// 由镜像默认用户执行。先固定工作目录，后续只在这里创建和替换文件。
+// 长度校验防止 Docker 输入流提前关闭时把半截凭据写回去。
+const replaceTokenScript = `
+const fs = require('node:fs');
+const dir = '/data/tenant';
+process.chdir(dir);
+const stat = fs.statSync('.');
+if (process.getuid() === 0 || stat.uid !== process.getuid() || (stat.mode & 0o077) || process.cwd() !== dir) process.exit(1);
+const input = fs.readFileSync(0);
+if (input.length !== Number(process.argv[1])) process.exit(1);
+const temp = '.token-' + require('node:crypto').randomBytes(16).toString('hex');
+const fd = fs.openSync(temp, 'wx', 0o400);
+try {
+  try {
+    fs.writeFileSync(fd, input);
+    fs.fchmodSync(fd, 0o400);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(temp, 'token');
+} catch {
+  fs.unlinkSync(temp);
+  process.exit(1);
+}`;
+
 export interface DockerInspectShape {
   Id: string;
   Image?: string;
@@ -303,6 +328,25 @@ export class DockerRuntime implements ContainerRuntime {
     } catch {
       // 文件尚未生成 / 容器已停：交给上层重试；不抛出、不记录内容。
       return "";
+    }
+  }
+
+  async replaceTenantToken(containerId: string, token: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(containerId) || token.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
+      throw new ContainerRuntimeError("replaceTenantToken", "容器 ID 或租户凭据格式错误");
+    }
+    // 仅 stdin 传值。Docker 或实例可能回显输入，禁止透传错误、stdout 或 stderr。
+    const args = ["exec", "-i", containerId, "node", "-e", replaceTokenScript, String(token.length)];
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = execFile(this.dockerBin, args, { timeout: 15_000, maxBuffer: 8192, windowsHide: true },
+          error => error ? reject() : resolve());
+        if (!child.stdin) return reject();
+        child.stdin.on("error", () => reject());
+        child.stdin.end(token);
+      });
+    } catch {
+      throw new ContainerRuntimeError("replaceTenantToken", "未能替换实例租户凭据");
     }
   }
 

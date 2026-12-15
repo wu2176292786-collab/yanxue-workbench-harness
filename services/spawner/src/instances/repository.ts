@@ -63,6 +63,17 @@ export class InstancesRepository {
     return rows[0] ?? null;
   }
 
+  /** 续期时以当前关联和账号状态为准。停用账号即使容器还在也不能获得新凭据。 */
+  async renewableOwner(instanceId: string, userId: string, containerId: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ tenant_id: string }>(
+      `SELECT i.tenant_id FROM instances i JOIN users u ON u.id=i.user_id AND u.tenant_id=i.tenant_id
+       WHERE i.id=$1 AND i.user_id=$2 AND i.container_id=$3 AND i.status IN ('ready','idle')
+         AND u.status='active'`,
+      [instanceId, userId, containerId],
+    );
+    return rows[0]?.tenant_id ?? null;
+  }
+
   async findByHost(host: string): Promise<InstanceRow | null> {
     const { rows } = await this.pool.query<InstanceRow>(
       `SELECT * FROM instances WHERE host = $1 AND status NOT IN ('destroyed')`,

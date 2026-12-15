@@ -55,6 +55,8 @@ export interface ContainerRuntime {
   inspect(containerId: string): Promise<ContainerInfo | null>;
   /** 读取容器内文件；不存在或不可读时返回空串（token 不得进日志）。 */
   readFile(containerId: string, path: string): Promise<string>;
+  /** 仅限已核实归属的实例，原子替换 /data/tenant/token。 */
+  replaceTenantToken?(containerId: string, token: string): Promise<void>;
   /** 按标签列出 Spawner 管理的容器，用于启动对账。 */
   listManaged(): Promise<ContainerInfo[]>;
   /** 可选：启动时检查 Docker 可用性。 */

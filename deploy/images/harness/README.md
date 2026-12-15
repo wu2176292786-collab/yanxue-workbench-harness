@@ -44,11 +44,11 @@ docker run --rm -p 127.0.0.1:3181:3180 \
 | `YX_GATEWAY_BASE_URL` | 是 | 文本模型网关基址，不带 `/v1` |
 | `YX_IMAGE_GATEWAY_BASE_URL` | 是 | 生图网关基址，带 `/v1` |
 | `YX_STUDY_API_BASE` | 是 | 研学后端基址 |
-| `YX_TENANT_TOKEN` / `YX_TENANT_TOKEN_FILE` | 否 | 租户凭据；提供时写入 0400 文件，TASK-5.2 接线后启用 |
+| `YX_TENANT_TOKEN` / `YX_TENANT_TOKEN_FILE` | 否 | 启动时将初始凭据写入 0400 文件。只向业务进程传文件路径，续期无需重启 |
 | `YX_DEFAULT_LOCALE` | 否 | 首次启动写入的界面语言，默认 `zh` |
 | `YX_WORKSPACE_DIR` | 否 | 首启默认工作区的 Documents 基址；镜像内默认 `/data/workspace`（上游在 Linux 上取不到 XDG Documents 会直接报错，必须显式给） |
 
-入口脚本会拒绝 `MINIMAX_API_KEY`、`LITELLM_MASTER_KEY`、`TENANT_TOKEN_SECRET`、
+入口脚本会拒绝 `MINIMAX_API_KEY`、`LITELLM_MASTER_KEY`、`TENANT_TOKEN_SECRET`、`YX_BROWSER_PROOF_KEY`、`YX_STUDENT_A5_BROWSER_PROOF_KEY`、
 云厂商 AK/SK 等真实密钥（只报变量名，不打印值）。
 
 ### 目录

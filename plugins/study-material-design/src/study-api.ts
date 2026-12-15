@@ -10,7 +10,7 @@ export interface StudyApiConfig {
    * Spawner 签发的租户 JWT（契约 3 §3）。存在时每个请求都带
    * `Authorization: Bearer <token>`；不得写日志、不得转给模型/生图网关。
    */
-  tenantToken?: string
+  tenantToken?: string | (() => string | null)
 }
 
 /** 图像工作台物料目录里的一种物料（后端 GET /api/studio/materials）。 */
@@ -267,7 +267,9 @@ export class StudyApi {
   private headers(json: boolean): Record<string, string> {
     const headers: Record<string, string> = {}
     if (json) headers['content-type'] = 'application/json'
-    if (this.config.tenantToken) headers.authorization = `Bearer ${this.config.tenantToken}`
+    const source = this.config.tenantToken
+    const token = typeof source === 'function' ? source() : source
+    if (token) headers.authorization = `Bearer ${token}`
     return headers
   }
 
@@ -396,8 +398,7 @@ export class StudyApi {
       ['source', input.source],
     ]
     for (const [name, value] of fields) if (value) form.set(name, value)
-    const headers: Record<string, string> = {}
-    if (this.config.tenantToken) headers.authorization = `Bearer ${this.config.tenantToken}`
+    const headers = this.headers(false)
     const response = await fetch(new URL('/api/assets/upload', this.config.baseUrl), {
       method: 'POST',
       headers,
@@ -422,7 +423,7 @@ export class StudyApi {
   async file(path: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
     if (!path.startsWith('/api/files/')) throw new StudyApiError(400, 'bad_file_path', 'only /api/files/ is proxied')
     // 租户凭据优先；legacy 模式沿用调用方带来的 cookie/authorization。
-    const merged = { ...(headers ?? {}), ...(this.config.tenantToken ? { authorization: `Bearer ${this.config.tenantToken}` } : {}) }
+    const merged = { ...headers, ...this.headers(false) }
     return await fetch(new URL(path, this.config.baseUrl), { signal, headers: merged })
   }
 }
