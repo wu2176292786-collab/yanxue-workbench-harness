@@ -35,6 +35,7 @@ import { CreditIngest } from "./credits/ingest.ts";
 import { CreditsScheduler } from "./credits/scheduler.ts";
 import { LitellmConfigPricingSync } from "./credits/litellm-config.ts";
 import { RadarEngine } from "./radar/engine.ts";
+import { OfficialContactProvider } from "./radar/official-contacts.ts";
 import { RadarService } from "./radar/service.ts";
 import { RadarProviderHolder } from "./radar/provider-store.ts";
 
@@ -147,7 +148,9 @@ async function main(): Promise<void> {
     config: config.radar,
     logger: (line) => console.log(line),
   });
-  const radar = new RadarService(pool, radarEngine, credits);
+  const { webProxyBaseUrl, webProxyToken } = config.instances;
+  const contacts = webProxyToken ? new OfficialContactProvider(webProxyBaseUrl, webProxyToken) : null;
+  const radar = new RadarService(pool, radarEngine, credits, contacts);
   radarEngine.start();
 
   // 实例子域的 /__yx/credits/* 与 /__yx/radar/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。

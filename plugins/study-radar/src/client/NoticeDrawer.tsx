@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { Bookmark, BookmarkCheck, ExternalLink, Sparkles, X } from 'lucide-react'
 import { errText, radarApi, type AdoptedDetail, type FollowupStatus, type NoticeDetail, type Opportunity } from './api.ts'
 import { CHANGE_LABEL, FOLLOWUP_LABEL, deadlineText, exactBudget, fmtDateTime, unknownField, typeTone } from './format.ts'
+import { ContactCard } from './ContactCard.tsx'
 import { ReasonList } from './parts.tsx'
 
 export function agentPrompt(n: Opportunity): string {
@@ -38,6 +39,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const noteBox = useRef<HTMLTextAreaElement>(null)
   const active = useRef(false)
   useEffect(() => {
     active.current = true
@@ -63,7 +65,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
     const cost = detail.notice.demo ? '（演示数据源，不产生真实费用）' : '首次消耗 80 积分，之后免费再看。'
     const message = detail.notice.adoptedAt
       ? '刷新当前版本？不再扣你的积分，可能消耗平台数据源额度。'
-      : `解锁这条公告的原文？${cost}数据源可能缺少预算或截止时间。解锁后可自行选择跟进。`
+      : `解锁这条公告的原文？${cost}将用公告标题核实公开电话。预算、截止时间或电话可能缺失。`
     if (!window.confirm(message)) return
     setError('')
     setBusy(true)
@@ -139,13 +141,16 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
               ? <a href={n.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="rd-link">查看原公告 <ExternalLink size={13} /></a>
               : <span className="rd-muted">{unknownField(n, '原文链接')}</span>}</dd>
           </dl>
+          {n.adoptedAt && !n.demo && (n.detailStale
+            ? <div className="rd-section"><h3>项目联系方式</h3><p>公告已变更，请刷新详情后重新核实。</p></div>
+            : <ContactCard key={n.version} notice={n} onRecord={() => noteBox.current?.focus()} />)}
           <div className="rd-section"><h3>采购需求摘要</h3><p>{n.summary || '数据源未提供摘要，请以原公告为准。'}</p></div>
           {full && (full.detailVersion === n.version && !n.detailStale
             ? <FullContent full={full} />
             : <details className="rd-section"><summary>旧快照 · {full.detailVersion ? `第 ${full.detailVersion} 版` : '版本未知'} · 仅供比对</summary><FullContent full={full} /></details>)}
           {!n.adoptedAt && !n.demo && <div className="rd-section rd-adopt-hint">
             <h3>完整内容</h3>
-            <p className="rd-muted">首次解锁 80 积分，之后免费再看。预算、报名与投标时间及原文链接以数据源实际提供为准。解锁后可单独选择跟进。</p>
+            <p className="rd-muted">首次解锁 80 积分，之后免费再看。预算、报名与投标时间及原文链接以数据源实际提供为准。解锁后按公告标题自动检索官方公开电话，不额外扣积分，无法保证每条都有电话。</p>
           </div>}
           <div className="rd-section"><h3>命中原因</h3>
             <ReasonList reason={n.reason} budgetCny={n.budgetCny} />
@@ -156,7 +161,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
               {(Object.keys(FOLLOWUP_LABEL) as FollowupStatus[]).map(key => <option key={key} value={key}>{FOLLOWUP_LABEL[key]}</option>)}
             </select>
             <h4>跟进备注</h4>
-            <textarea className="rd-input" aria-label="跟进备注" style={{ width: '100%', height: 76 }} maxLength={500} disabled={busy} value={note} onChange={e => setNote(e.target.value)} placeholder="记录负责人、下一步、到期时间或放弃原因" />
+            <textarea ref={noteBox} className="rd-input" aria-label="跟进备注" style={{ width: '100%', height: 76 }} maxLength={500} disabled={busy} value={note} onChange={e => setNote(e.target.value)} placeholder="记录负责人、下一步、到期时间或放弃原因" />
             <button className="rd-btn" type="button" disabled={busy || note === (n.note ?? '')} onClick={() => void update({ note })}>保存备注</button>
           </div>
           {detail && detail.versions.length > 0 && <div className="rd-section"><h3>版本记录</h3>
@@ -196,7 +201,7 @@ function FullContent({ full }: { full: AdoptedDetail }) {
     </dl>
     {d.projectScope && <><h4>项目范围</h4><p>{d.projectScope}</p></>}
     {(d.contentHtml || d.contentText) && <><h4>公告全文</h4><NoticeBody html={d.contentHtml} text={d.contentText} /></>}
-    <small className="rd-muted">联系方式由数据源脱敏，需到原文页面查看。完整内容为获取时刻的快照，公告后续变更以原公告为准。</small>
+    <small className="rd-muted">剑鱼提供的正文可能隐藏电话。完整内容为获取时刻的快照，公告后续变更以原公告为准。</small>
   </div>
 }
 

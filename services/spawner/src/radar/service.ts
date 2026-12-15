@@ -7,6 +7,8 @@
  */
 
 import { opportunities, closingSoon, todayOnly } from "./opportunities.ts";
+import { checkContacts } from "./contact-checks.ts";
+import type { ContactProvider } from "./official-contacts.ts";
 import { fetchDetail } from "./calls.ts";
 import type { NoticeDetail } from "./provider.ts";
 import type { Pool, PoolClient } from "pg";
@@ -90,11 +92,13 @@ export class RadarService {
   readonly #engine: RadarEngine;
 
   #credits: CreditsService | null = null;
+  readonly #contacts: ContactProvider | null;
 
-  constructor(pool: Pool, engine: RadarEngine, credits?: CreditsService | null) {
+  constructor(pool: Pool, engine: RadarEngine, credits?: CreditsService | null, contacts?: ContactProvider | null) {
     this.#pool = pool;
     this.#engine = engine;
     this.#credits = credits ?? null;
+    this.#contacts = contacts ?? null;
   }
 
   get engine(): RadarEngine {
@@ -366,6 +370,26 @@ export class RadarService {
       detailFetchedAt: snapshot.fetched_at.toISOString(),
       adoptedAt: notice.adoptedAt,
     };
+  }
+
+  async contactCheck(user: SessionUser, noticeId: string, body: Record<string, unknown>) {
+    const { notice } = await this.getNotice(user, noticeId);
+    if (!notice.adoptedAt) throw new AppError("forbidden", { message: "请先解锁原文。" });
+    if (notice.detailStale || notice.version !== body.expectedVersion) {
+      throw new AppError("invalid_request", { message: "当前详情已过期，请刷新后再核实联系方式。" });
+    }
+    if (notice.demo) return { status: "disabled", version: notice.version };
+    const target = {
+      noticeId, version: notice.version, title: notice.title, buyer: notice.buyer,
+      projectNo: notice.projectNo, publishedAt: notice.publishedAt,
+    };
+    const result = await checkContacts(this.#pool, this.#contacts, user.userId, target, body.refresh === true,
+      this.#engine.config.contactDailyLimit, () => this.now());
+    const current = await this.getNotice(user, noticeId);
+    if (current.notice.version !== target.version || !current.notice.adoptedAt || current.notice.detailStale) {
+      throw new AppError("invalid_request", { message: "公告已更正，请先刷新详情。" });
+    }
+    return result;
   }
 
   async setFollowup(user: SessionUser, body: Record<string, unknown>) {

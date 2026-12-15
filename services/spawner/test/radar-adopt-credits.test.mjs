@@ -359,4 +359,76 @@ describeDb("radar adopt credits", () => {
     assert.equal((await list(ALICE,"closing=1")).length, 0);
     assert.equal((await service.overview(ALICE)).counts.closingSoon, 0);
   });
+
+  test("official checks are private, version-bound and independent of wallet and Jianyu billing", async () => {
+    let calls = 0;
+    const official = { id: "official", async lookup(target) {
+      calls++;
+      assert.equal(target.title, notice("a").title);
+      assert.equal(target.note, undefined);
+      return { status: "verified", sourceUrl: "https://www.ccgp.gov.cn/test",
+        contacts: [{ role: "project", phone: "010-00000001", person: null, organization: null }] };
+    } };
+    service = new RadarService(pool, engine, credits, official);
+    await pool.query("TRUNCATE radar_contact_usage");
+    await seedWallet(pool, ALICE, 100);
+    const params = { expectedVersion: 1 };
+    await assert.rejects(service.contactCheck(ALICE,id,params), e => e.code === "forbidden");
+    await service.adoptNotice(ALICE,id);
+    const before = await engine.callsToday();
+    const first = await service.contactCheck(ALICE,id,params);
+    assert.equal(first.status, "verified");
+    assert.equal(first.contacts[0].phone,"010-00000001");
+    await assert.rejects(service.contactCheck(BOB,id,params), e => e.code === "forbidden");
+    await assert.rejects(service.contactCheck(ALICE,id,{ expectedVersion: 2 }), e => e.code === "invalid_request");
+    const second = await service.contactCheck(ALICE,id,{ ...params, refresh: true });
+    assert.equal(second.checkedAt, first.checkedAt);
+    assert.equal(calls, 1);
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 1);
+    assert.equal(await engine.callsToday(), before);
+    const view = await service.getNoticeDetail(ALICE,id);
+    assert.ok(!JSON.stringify(view).includes("010-00000001"));
+    provider.notices = [notice("a",{ title: "更正研学旅行" })];
+    await rerun();
+    await assert.rejects(service.contactCheck(ALICE,id,{ expectedVersion: 2 }), e => e.code === "invalid_request");
+    assert.equal(calls, 1);
+  });
+
+  test("contact lookup coalesces concurrent calls and discards hidden results", async () => {
+    await pool.query("TRUNCATE radar_contact_usage");
+    await seedWallet(pool, ALICE, 100);
+    let release, entered;
+    const wait = new Promise(resolve => { release = resolve; });
+    const start = new Promise(resolve => { entered = resolve; });
+    const official = { id: "official", async lookup() {
+      entered();
+      await wait;
+      return { status: "missing", sourceUrl: null, contacts: [] };
+    } };
+    service = new RadarService(pool,engine,credits,official);
+    await service.adoptNotice(ALICE,id);
+    const lookup = () => service.contactCheck(ALICE,id,{ expectedVersion: 1 });
+    const first = lookup();
+    await start;
+    assert.equal((await lookup()).status,"pending");
+    await service.dismissOpportunity(ALICE,id,"ip");
+    release();
+    await assert.rejects(first, e => e.code === "invalid_request");
+    assert.equal((await pool.query("SELECT 1 FROM radar_contact_checks WHERE result IS NOT NULL")).rowCount,0);
+  });
+
+  test("provider contract accepts enterprise adapter explicitly, errors are private and quota shared", async () => {
+    await pool.query("TRUNCATE radar_contact_usage");
+    engine.config.contactDailyLimit = 1;
+    service = new RadarService(pool,engine,credits,{ id:"jianyu-enterprise", async lookup() { throw new Error("private"); } });
+    for (const user of [ALICE, BOB]) {
+      await seedWallet(pool,user,100);
+      await service.adoptNotice(user,id);
+    }
+    const view = await service.contactCheck(ALICE,id,{ expectedVersion: 1 });
+    assert.equal(view.status,"unavailable");
+    assert.ok(!JSON.stringify(view).includes("private"));
+    assert.equal((await service.contactCheck(BOB,id,{ expectedVersion: 1 })).status,"limited");
+  });
+
 });

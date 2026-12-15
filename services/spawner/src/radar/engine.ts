@@ -39,6 +39,7 @@ export interface RadarConfig {
   manualRunsPerDay: number;
   /** 平台每日数据源调用上限（成本护栏）。 */
   platformDailyCallLimit: number;
+  contactDailyLimit: number;
   maxPagesPerRun: number;
   overlapMinutes: number;
   initialLookbackDays: number;
@@ -56,6 +57,7 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
   minIntervalHours: 2,
   manualRunsPerDay: 10,
   platformDailyCallLimit: 2000,
+  contactDailyLimit: 50,
   maxPagesPerRun: 5,
   overlapMinutes: 60,
   initialLookbackDays: 7,

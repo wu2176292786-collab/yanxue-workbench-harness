@@ -117,7 +117,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
 
   const adopt = async (item: Opportunity) => {
     const cost = item.demo ? '（演示数据源，不产生真实费用）' : '首次消耗 80 积分，之后你随时免费再看。'
-    if (!window.confirm(`解锁「${item.title.slice(0, 40)}」？\n\n解锁不自动跟进，预算及截止时间以数据源提供为准。${cost}`)) return
+    if (!window.confirm(`解锁「${item.title.slice(0, 40)}」？\n\n解锁后按公告标题核实公开电话，不自动跟进。预算、截止时间或电话可能缺失。${cost}`)) return
     try {
       const result = await radarApi<{ notice: Opportunity }>(`notices/${encodeURIComponent(item.noticeId)}/adopt`, { expectedVersion: item.version })
       patchItem(result.notice); void list.reload()

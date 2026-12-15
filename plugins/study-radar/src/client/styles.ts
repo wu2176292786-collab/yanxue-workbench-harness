@@ -275,6 +275,22 @@ export const RADAR_CSS = String.raw`
 .rd-versions div { display: flex; gap: 10px; }
 .rd-versions span { color: var(--rd-sub); min-width: 110px; }
 
+/* 项目联系方式 */
+.rd-contacts { border: 1px solid var(--rd-line); border-radius: 14px; background: #f8fafd; padding: 14px; }
+.rd-contact-head, .rd-contact-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rd-contact-head h3 { margin: 0; }
+.rd-contact-head .rd-tag { white-space: normal; height: auto; }
+.rd-contact-row { display: grid; grid-template-columns: 60px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; font-size: 13px; border-bottom: 1px solid var(--rd-line); }
+.rd-contact-row > span, .rd-contact-source { color: var(--rd-sub); }
+.rd-contact-row .rd-link { font-variant-numeric: tabular-nums; user-select: text; }
+.rd-contact-source { display: block; margin-top: 10px; }
+.rd-contact-actions { margin-top: 12px; }
+.rd-contact-actions .rd-btn { font-size: 12px; height: 30px; padding: 0 12px; }
+@media (max-width: 480px) {
+  .rd-contact-row { grid-template-columns: 60px 1fr; }
+  .rd-contact-row .rd-link { grid-column: 2; }
+}
+
 /* 表单 */
 .rd-form { display: flex; flex-direction: column; gap: 16px; }
 .rd-field { display: flex; flex-direction: column; gap: 6px; }

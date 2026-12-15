@@ -39,6 +39,7 @@ describe("radar bridge", () => {
     async getNotice(u, id) { calls.push(["getNotice", u.userId, id]); if (id === "missing") throw new AppError("not_found", { message: "这条商机不存在" }); return { notice: { noticeId: id } }; },
     async listOpportunities(u, q) { calls.push(["list", u.userId, q.limit, q.tab]); return { items: [] }; },
     async runOnce(u, id) { calls.push(["run", u.userId, id]); return { runId: "run_1", done: Promise.resolve() }; },
+    async contactCheck(u, id, body) { calls.push(["contacts", u.userId, id, body.expectedVersion]); return { status: "missing" }; },
     async adoptNotice(u, id) { calls.push(["adopt", u.userId, id]); return { ok: true }; },
     async getNoticeDetail(u, id) { calls.push(["detail", u.userId, id]); return { ok: true }; },
   };
@@ -125,6 +126,16 @@ describe("radar bridge", () => {
     const res = await call("/__yx/radar/overview");
     assert.equal(res.status, 303);
     assert.deepEqual(calls, []);
+  });
+
+  test("only same-origin contact checks reach the service, using the session identity", async () => {
+    radar = fake;
+    calls.length = 0;
+    const path = "/__yx/radar/notices/jianyu%3Ajy-001/contacts";
+    const body = JSON.stringify({ ownerId: "other", expectedVersion: 2 });
+    assert.equal((await call(path, { method: "POST", headers: cookie, body })).status, 403);
+    assert.equal((await call(path, { method: "POST", headers: sameOrigin, body })).status, 200);
+    assert.deepEqual(calls, [["contacts", "u1", "jianyu:jy-001", 2]]);
   });
 
   test("notice ids arrive percent-encoded; adopt and detail routes still match", async () => {

@@ -207,3 +207,12 @@ export interface Templates {
   noticeTypes: string[]
   defaultNoticeTypes?: string[]
 }
+
+export interface ContactCheck {
+  version: number
+  status: 'verified' | 'review' | 'missing' | 'unavailable' | 'pending' | 'limited' | 'disabled'
+  provider?: 'official' | 'jianyu-enterprise'
+  checkedAt?: string
+  sourceUrl?: string | null
+  contacts?: { role: 'buyer' | 'agency' | 'project'; person: string | null; organization: string | null; phone: string }[]
+}

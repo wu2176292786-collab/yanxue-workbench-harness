@@ -624,6 +624,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     maxRulesPerUser: parseInteger(env, "YX_RADAR_MAX_RULES_PER_USER", DEFAULT_RADAR_CONFIG.maxRulesPerUser, { add }, 1, 100),
     minIntervalHours: parseInteger(env, "YX_RADAR_MIN_INTERVAL_HOURS", DEFAULT_RADAR_CONFIG.minIntervalHours, { add }, 1, 168),
     manualRunsPerDay: parseInteger(env, "YX_RADAR_MANUAL_RUNS_PER_DAY", DEFAULT_RADAR_CONFIG.manualRunsPerDay, { add }, 0, 1000),
+    contactDailyLimit: parseInteger(env, "YX_RADAR_CONTACT_DAILY_LIMIT", DEFAULT_RADAR_CONFIG.contactDailyLimit, { add }, 0, 100000),
     platformDailyCallLimit: parseInteger(env, "YX_RADAR_DAILY_CALL_LIMIT", DEFAULT_RADAR_CONFIG.platformDailyCallLimit, { add }, 0, 10_000_000),
     maxPagesPerRun: parseInteger(env, "YX_RADAR_MAX_PAGES_PER_RUN", DEFAULT_RADAR_CONFIG.maxPagesPerRun, { add }, 1, 100),
     overlapMinutes: parseInteger(env, "YX_RADAR_OVERLAP_MINUTES", DEFAULT_RADAR_CONFIG.overlapMinutes, { add }, 0, 1440),
