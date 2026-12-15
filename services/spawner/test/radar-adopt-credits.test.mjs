@@ -91,7 +91,7 @@ describeDb("radar adopt credits", () => {
     await pool.query(
       `TRUNCATE radar_notice_details, radar_notifications, radar_followups, radar_matches, radar_runs, radar_rules,
                 radar_notice_versions, radar_notices, radar_provider_cursors, audit_log,
-                credit_ledger, credit_wallets, credit_daily_grants, credit_redemptions, users RESTART IDENTITY CASCADE`,
+                credit_reservations, credit_ledger, credit_wallets, credit_daily_grants, credit_redemptions, users RESTART IDENTITY CASCADE`,
     );
     // 这组用例按「每天 50 免费积分」算账。积分参数存在库里、跨测试文件共用（credits-attack 会把它改成 0），
     // 所以这里明确设回去，不依赖别的文件留下的状态。
@@ -286,6 +286,7 @@ describeDb("radar adopt credits", () => {
     await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "service_unavailable");
     assert.equal(await engine.callsToday(), beforeCalls + 1);
     await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "quota_exceeded");
+    await assertNoHolds();
     assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
   });
 
@@ -313,11 +314,62 @@ describeDb("radar adopt credits", () => {
     await seedWallet(pool, ALICE, 40);
     provider.notices = [notice("a"), notice("b")];
     await rerun();
-    const results = await Promise.allSettled([id,"paidfix:b"].map(key => service.adoptNotice(ALICE,key)));
+    const real = provider.detail.bind(provider);
+    provider.detail = async key => { await new Promise(resolve => setTimeout(resolve, 100)); return real(key); };
+    const before = await engine.callsToday();
+    const otherProcess = new RadarService(pool, engine, credits);
+    const results = await Promise.allSettled([service.adoptNotice(ALICE,id), otherProcess.adoptNotice(ALICE,"paidfix:b")]);
+    assert.equal(provider.detailCalls, 1, "只够一条的余额不能触发第二次付费抓取");
+    assert.equal(await engine.callsToday(), before + 1);
     assert.equal(results.filter(r => r.status === "fulfilled").length,1);
     assert.equal(results.find(r => r.status === "rejected").reason.code,"insufficient_credits");
     assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount,1);
     assert.equal((await list(ALICE)).filter(n => n.adoptedAt).length,1);
+  });
+
+  async function assertNoHolds() {
+    assert.equal((await pool.query("SELECT 1 FROM credit_wallets WHERE reserved_credits<>0")).rowCount, 0);
+    assert.equal((await pool.query("SELECT 1 FROM credit_reservations WHERE status='active'")).rowCount, 0);
+  }
+
+  test("only one hold for a simultaneous unlock, released on failure and retryable", async () => {
+    await seedWallet(pool, ALICE, 30);
+    const real = provider.detail.bind(provider);
+    const held = [];
+    provider.detail = async key => {
+      held.push(Number((await pool.query("SELECT reserved_credits FROM credit_wallets WHERE user_id=$1", [ALICE.userId])).rows[0].reserved_credits));
+      await new Promise(resolve => setTimeout(resolve, 80));
+      if (held.length === 1) throw new Error("unavailable");
+      return real(key);
+    };
+    await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "service_unavailable");
+    await assertNoHolds();
+    assert.deepEqual(held, [80]);
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
+    const other = new RadarService(pool, engine, credits);
+    await Promise.all([service.adoptNotice(ALICE, id), other.adoptNotice(ALICE, id)]);
+    assert.deepEqual(held, [80,80]);
+    assert.deepEqual(await walletState(pool, ALICE.userId), { paid: 0, free: 0 });
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 1);
+    await assertNoHolds();
+  });
+
+  test("an expired credit hold cannot be settled or grant access, cached retry is safe", async () => {
+    await seedWallet(pool, ALICE, 30);
+    const { CreditBudgetService } = await import("../src/credits/budget.ts");
+    const real = provider.detail.bind(provider);
+    provider.detail = async key => {
+      await pool.query("UPDATE credit_reservations SET expires_at=now()-interval '1 minute' WHERE user_id=$1",[ALICE.userId]);
+      await new CreditBudgetService(pool).expire();
+      return real(key);
+    };
+    await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "reservation_not_found");
+    await assertNoHolds();
+    assert.equal((await service.getNotice(ALICE, id)).notice.adoptedAt, null);
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
+    assert.ok((await service.adoptNotice(ALICE, id)).adoptedAt);
+    assert.equal(provider.detailCalls, 1);
+    await assertNoHolds();
   });
 
   test("a version change during fetch cannot publish or bill an obsolete response", async () => {
@@ -335,6 +387,7 @@ describeDb("radar adopt credits", () => {
     assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
     assert.equal((await pool.query("SELECT 1 FROM radar_notice_details")).rowCount, 0);
     assert.equal((await service.getNotice(ALICE, id)).notice.adoptedAt, null);
+    await assertNoHolds();
   });
 
   test("entitlement failure rolls back payment; cached retry can unlock", async () => {
@@ -346,8 +399,10 @@ describeDb("radar adopt credits", () => {
     };
     await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "not_found");
     assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
+    await assertNoHolds();
     await service.restoreOpportunity(ALICE, id, "ip");
     assert.ok((await service.adoptNotice(ALICE, id)).adoptedAt);
+    await assertNoHolds();
     assert.equal(provider.detailCalls, 1);
   });
 
@@ -455,7 +510,7 @@ describeDb("radar adopt credits", () => {
     await seedWallet(pool, ALICE, 100);
     await service.adoptNotice(ALICE, id);
     service = new RadarService(pool, engine, credits, { id: "official", async lookup() {
-      provider.id = "other";
+      engine.provider = new FixtureProvider();
       return { status: "missing", sourceUrl: null, contacts: [] };
     } });
     assert.deepEqual(await service.contactCheck(ALICE, id, { expectedVersion: 1 }), { status: "disabled", version: 1 });

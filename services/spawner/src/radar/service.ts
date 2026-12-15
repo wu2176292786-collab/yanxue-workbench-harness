@@ -19,6 +19,8 @@ import { withTransaction } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { CreditsService } from "../credits/service.ts";
+import { CreditBudgetService } from "../credits/budget.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import { newId, shanghaiDayStart, type RadarEngine, type RuleRow } from "./engine.ts";
 import { BIDDABLE_NOTICE_TYPES, NOTICE_TYPES, nextRunAt, parseRuleInput, remainingDays, type RuleInput } from "./spec.ts";
 import { RULE_TEMPLATES, KEYWORD_LIBRARY } from "./templates.ts";
@@ -305,56 +307,63 @@ export class RadarService {
     const chargeable = !notice.adoptedAt && !notice.demo;
     const idempotencyKey = `radar_detail:${user.userId}:${noticeId}`;
     if (chargeable && !this.#credits) throw new AppError("service_unavailable", { message: "积分服务暂不可用。" });
-    if (chargeable && this.#credits) {
-      const wallet = await this.#credits.summary(user.userId);
-      if (wallet.availableCredits < ADOPT_DETAIL_PRICE &&
-          !(await this.#pool.query("SELECT 1 FROM credit_ledger WHERE idempotency_key=$1 AND user_id=$2", [idempotencyKey,user.userId])).rowCount) {
-        throw new AppError("insufficient_credits", {
-          message: `解锁原文需要 ${ADOPT_DETAIL_PRICE} 积分，你当前可用 ${Math.floor(wallet.availableCredits)} 积分。请先到工作台右上角「充值」兑换积分，再回来解锁。`,
-        });
+    const hold = chargeable && this.#credits
+      ? await this.#credits.reserveRadarDetail(user.userId, idempotencyKey, ADOPT_DETAIL_PRICE) : null;
+    if (hold?.kind === "wait") {
+      // 相同账号、相同公告的重复点击只读首个请求的结果，不预留第二笔，也不触发上游调用。
+      for (let i = 0; i < 110; i++) {
+        await sleep(Math.min(50 * (i + 1), 250));
+        const { rows } = await this.#pool.query("SELECT status FROM credit_reservations WHERE id=$1 AND user_id=$2", [hold.id,user.userId]);
+        if (rows[0]?.status === "settled") return this.getNoticeDetail(user, noticeId);
+        if (rows[0]?.status !== "active") break;
       }
+      throw new AppError("service_unavailable", { message: "首次解锁暂未完成，请稍后重新打开。" });
     }
-
-    const cached = await this.#pool.query("SELECT 1 FROM radar_notice_details WHERE notice_id=$1 AND notice_version=$2", [noticeId,notice.version]);
-    if (!cached.rowCount) {
-      const provider = this.#engine.provider;
-      const getDetail = provider.detail?.bind(provider);
-      if (provider.id !== notice.provider || !provider.configured || !getDetail) {
-        throw new AppError("service_unavailable", { message: "当前数据源不支持查看此公告的完整内容。" });
+    try {
+      const cached = await this.#pool.query("SELECT 1 FROM radar_notice_details WHERE notice_id=$1 AND notice_version=$2", [noticeId,notice.version]);
+      if (!cached.rowCount) {
+        const provider = this.#engine.provider;
+        const getDetail = provider.detail?.bind(provider);
+        if (provider.id !== notice.provider || !provider.configured || !getDetail) {
+          throw new AppError("service_unavailable", { message: "当前数据源不支持查看此公告的完整内容。" });
+        }
+        const reservation = await this.#engine.reserve({ noticeId, version: notice.version });
+        try {
+          await fetchDetail(this.#pool, reservation, notice, getDetail);
+        } catch (error) {
+          const kind = error instanceof ProviderError ? error.kind : "network";
+          throw new AppError("service_unavailable", { message: `获取完整内容失败：${providerMessage(kind)}` });
+        }
       }
-      const reservation = await this.#engine.reserve({ noticeId, version: notice.version });
-      try {
-        await fetchDetail(this.#pool, reservation, notice, getDetail);
-      } catch (error) {
-        const kind = error instanceof ProviderError ? error.kind : "network";
-        throw new AppError("service_unavailable", { message: `获取完整内容失败：${providerMessage(kind)}` });
+      // 和扣费同一事务确认版本及写入权益。版本在网络请求期间变化时不扣费。
+      const grant = async (client: PoolClient) => {
+        const current = await client.query("SELECT 1 FROM radar_notices WHERE notice_id=$1 AND version=$2 FOR SHARE", [noticeId,notice.version]);
+        if (!current.rowCount) throw new AppError("invalid_request", { message: "公告已变更，请重新打开后确认。" });
+        const saved = await client.query(
+          `INSERT INTO radar_followups (owner_id,tenant_id,notice_id,adopted_at)
+           VALUES ($1,$2,$3,now())
+           ON CONFLICT (owner_id,notice_id) DO UPDATE SET adopted_at=COALESCE(radar_followups.adopted_at,now())
+           WHERE radar_followups.hidden_at IS NULL`, [user.userId,user.tenantId,noticeId]);
+        if (!saved.rowCount) throw new AppError("not_found", { message: "商机已隐藏，未解锁。" });
+      };
+      if (chargeable && this.#credits) {
+        const charge = await this.#credits.charge({
+          userId: user.userId,
+          kind: "consume",
+          source: "radar_detail",
+          priceCredits: ADOPT_DETAIL_PRICE,
+          costCny: 0,
+          refId: noticeId,
+          detail: { noticeId, cacheHit: cached.rows.length > 0 },
+          idempotencyKey, radarReservationId: hold?.kind === "reserved" ? hold.id : undefined,
+        }, grant);
+        if (!charge.applied && !charge.duplicate) throw new AppError("insufficient_credits", { message: "积分扣款未完成，未解锁。" });
+      } else {
+        await withTransaction(this.#pool, grant);
       }
-    }
-    // 和扣费同一事务确认版本及写入权益。版本在网络请求期间变化时不扣费。
-    const grant = async (client: PoolClient) => {
-      const current = await client.query("SELECT 1 FROM radar_notices WHERE notice_id=$1 AND version=$2 FOR SHARE", [noticeId,notice.version]);
-      if (!current.rowCount) throw new AppError("invalid_request", { message: "公告已变更，请重新打开后确认。" });
-      const saved = await client.query(
-        `INSERT INTO radar_followups (owner_id,tenant_id,notice_id,adopted_at)
-         VALUES ($1,$2,$3,now())
-         ON CONFLICT (owner_id,notice_id) DO UPDATE SET adopted_at=COALESCE(radar_followups.adopted_at,now())
-         WHERE radar_followups.hidden_at IS NULL`, [user.userId,user.tenantId,noticeId]);
-      if (!saved.rowCount) throw new AppError("not_found", { message: "商机已隐藏，未解锁。" });
-    };
-    if (chargeable && this.#credits) {
-      const charge = await this.#credits.charge({
-        userId: user.userId,
-        kind: "consume",
-        source: "radar_detail",
-        priceCredits: ADOPT_DETAIL_PRICE,
-        costCny: 0,
-        refId: noticeId,
-        detail: { noticeId, cacheHit: cached.rows.length > 0 },
-        idempotencyKey,
-      }, grant);
-      if (!charge.applied && !charge.duplicate) throw new AppError("insufficient_credits", { message: "积分扣款未完成，未解锁。" });
-    } else {
-      await withTransaction(this.#pool, grant);
+    } catch (error) {
+      if (hold?.kind === "reserved") await new CreditBudgetService(this.#pool).release(hold.id);
+      throw error;
     }
     return this.getNoticeDetail(user, noticeId);
   }
@@ -383,9 +392,11 @@ export class RadarService {
       throw new AppError("invalid_request", { message: "当前详情已过期，请刷新后再核实联系方式。" });
     }
     // 管理台可在运行中切换数据源。解锁历史详情不等于仍可使用原数据源检索。
-    const { provider, config } = this.#engine;
-    const enabled = () => config.enabled && config.contactDailyLimit > 0 && !notice.demo &&
-      provider.configured && !provider.demo && provider.id === notice.provider;
+    const enabled = () => {
+      const { provider, config } = this.#engine;
+      return config.enabled && config.contactDailyLimit > 0 && !notice.demo &&
+        provider.configured && !provider.demo && provider.id === notice.provider;
+    };
     const disabled = { status: "disabled", version: notice.version } as const;
     if (!this.#contacts || !enabled()) return disabled;
     const target = {
@@ -393,7 +404,7 @@ export class RadarService {
       projectNo: notice.projectNo, publishedAt: notice.publishedAt,
     };
     const result = await checkContacts(this.#pool, this.#contacts, user.userId, target, body.refresh === true,
-      config.contactDailyLimit, () => this.now(), enabled);
+      this.#engine.config.contactDailyLimit, () => this.now(), enabled);
     const current = await this.getNotice(user, noticeId);
     if (current.notice.version !== target.version || !current.notice.adoptedAt || current.notice.detailStale) {
       throw new AppError("invalid_request", { message: "公告已更正，请先刷新详情。" });

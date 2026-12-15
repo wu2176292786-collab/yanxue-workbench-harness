@@ -105,6 +105,7 @@ export interface ChargeInput {
   day?: string;
   idempotencyKey: string;
   detail?: Record<string, unknown>;
+  radarReservationId?: string;
 }
 
 export interface ChargeOutcome {
@@ -266,6 +267,8 @@ function ledgerView(row: Record<string, unknown>, includeCost: boolean): LedgerE
   }
   return view;
 }
+
+const radarHoldPrefix = (key: string) => `radar:${createHash("sha256").update(key).digest("hex")}:`;
 
 export class CreditsService {
   readonly #pool: Pool;
@@ -452,6 +455,37 @@ export class CreditsService {
 
   // ── 消费记账 ─────────────────────────────────────────────────────
 
+  /** 雷达在访问付费详情前占用本次解锁的积分。跨进程同一笔只让一个请求执行。 */
+  async reserveRadarDetail(userId: string, key: string, price: number) {
+    const day = this.day();
+    const settings = await this.settings();
+    const prefix = radarHoldPrefix(key);
+    return withTransaction(this.#pool, async client => {
+      const tenant = await this.#ensureWalletTx(client, userId);
+      // 与 charge 使用同一把钱包行锁。网络请求不在本事务内执行。
+      const wallet = await client.query(`SELECT balance_credits,free_remaining,free_day,reserved_credits
+        FROM credit_wallets WHERE user_id=$1 FOR UPDATE`, [userId]);
+      const paid = await client.query(`SELECT 1 FROM credit_ledger WHERE idempotency_key=$1 AND user_id=$2 AND source='radar_detail'`, [key,userId]);
+      if (paid.rowCount) return { kind: "paid" } as const;
+      const current = await client.query<{ id: string }>(`SELECT id FROM credit_reservations
+        WHERE user_id=$1 AND status='active' AND starts_with(idempotency_key,$2) LIMIT 1`, [userId,prefix]);
+      if (current.rows[0]) return { kind: "wait", id: current.rows[0].id } as const;
+      const row = wallet.rows[0];
+      const free = row.free_day === day ? money(row.free_remaining) : settings.dailyFreeCredits;
+      const available = round6(money(row.balance_credits) + free - money(row.reserved_credits));
+      if (available < price) throw new AppErrorClass("insufficient_credits", {
+        message: `解锁原文需要 ${price} 积分，你当前可用 ${Math.max(0, Math.floor(available))} 积分。请等待其他任务完成或充值后再试。`,
+      });
+      if (row.free_day !== day) await this.#grantDailyTx(client, userId, tenant, day, free, new Date(this.resetAt()));
+      // 每次尝试独立保留记录，失败后可重试；进程中断由已有的预算过期任务归还。
+      const id = `res_${randomBytes(16).toString("hex")}`;
+      await client.query(`UPDATE credit_wallets SET reserved_credits=reserved_credits+$2 WHERE user_id=$1`, [userId,price]);
+      await client.query(`INSERT INTO credit_reservations(id,user_id,tenant_id,amount_credits,status,expires_at,idempotency_key)
+        VALUES ($1,$2,$3,$4,'active',clock_timestamp()+interval '2 minutes',$5)`, [id,userId,tenant,price,prefix + id]);
+      return { kind: "reserved", id } as const;
+    });
+  }
+
   /**
    * 记一笔消费。价格与成本由调用方按定价表算好传入；本方法只负责
    * 「幂等去重 + 免费优先 + 余额不为负 + 流水不可变」。
@@ -486,6 +520,16 @@ export class CreditsService {
         return { applied: false, duplicate: true, priceCredits: price, freeUsed: 0, paidUsed: 0, uncovered: 0 };
       }
 
+      // 与预算回收器保持先锁预留、再锁钱包的顺序。预留、单笔流水和解锁权益一起提交或回滚。
+      if (input.source === "radar_detail" && input.radarReservationId) {
+        const settled = await client.query(`UPDATE credit_reservations SET status='settled', actual_credits=$3, finished_at=now()
+          WHERE id=$1 AND user_id=$2 AND amount_credits=$3 AND idempotency_key=$4 AND status='active' AND expires_at>clock_timestamp()`,
+          [input.radarReservationId,input.userId,price,radarHoldPrefix(input.idempotencyKey) + input.radarReservationId]);
+        if (!settled.rowCount) throw new AppErrorClass("reservation_not_found");
+        const released = await client.query(`UPDATE credit_wallets SET reserved_credits=reserved_credits-$2
+          WHERE user_id=$1 AND reserved_credits>=$2`, [input.userId,price]);
+        if (!released.rowCount) throw new AppErrorClass("reservation_not_found");
+      }
       await this.#ensureWalletTx(client, input.userId, tenantId);
       // 先锁钱包，再计算免费/付费拆分；并发消费在同一用户上串行化。
       const { rows: walletRows } = await client.query<{
