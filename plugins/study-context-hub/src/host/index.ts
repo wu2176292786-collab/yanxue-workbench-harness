@@ -34,17 +34,27 @@ const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Spawner 注入的租户凭据（和 dsh-study-planning / dsh-study-material-design 同一套约定）。 */
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  // 预热实例（__prewarm__）创建时凭据文件还是空的，用户原地认领后才写入；
+  // 空文件/文件缺失按 null 处理而不是抛错，否则预热实例的插件激活一次失败就再也起不来。
+  const prewarm = env.YX_TENANT_ID?.trim() === '__prewarm__'
   const file = env.YX_TENANT_TOKEN_FILE?.trim()
   if (file) {
-    if (!existsSync(file)) throw new Error('dsh-study-context-hub: YX_TENANT_TOKEN_FILE 指向的文件不存在')
+    if (!existsSync(file)) {
+      if (prewarm) return null
+      throw new Error('dsh-study-context-hub: YX_TENANT_TOKEN_FILE 指向的文件不存在')
+    }
     const value = readFileSync(file, 'utf8').trim()
     if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return value
+    if (prewarm && !value) return null
     if (value) throw new Error('租户凭据文件格式不正确')
     throw new Error('dsh-study-context-hub: YX_TENANT_TOKEN_FILE 为空')
   }
   const inline = env.YX_TENANT_TOKEN?.trim()
   if (inline) return inline
-  if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') throw new Error('dsh-study-context-hub: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
+  // 预热实例的租户是占位符 __prewarm__：它不属于任何租户、不服务真实流量，
+  // 用户认领时凭据写入文件后按次读取生效。把它当租户要求凭据只会让预热池里的插件全部起不来。
+  const tenantId = env.YX_TENANT_ID?.trim()
+  if ((tenantId && tenantId !== '__prewarm__') || env.YX_TENANT_REQUIRED === 'true') throw new Error('dsh-study-context-hub: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
   return null
 }
 
