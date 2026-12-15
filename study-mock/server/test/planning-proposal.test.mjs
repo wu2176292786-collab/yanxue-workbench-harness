@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 /**
  * 策划工作台第二批：分模块方案正文、教学质量审查（G2）记录、Word / Excel / ZIP 导出。
  * JSONL 临时目录；不调用模型。导出文件解包后核对内容，确认没写的不补、过期的标出来。
@@ -68,7 +70,8 @@ describe('分模块方案正文', () => {
     const { app, ok } = await fresh();
     try {
       await ok('PATCH', '', BASE);
-      const snap = await ok('PATCH', '', { proceedUnconfirmed: true, proposal: { sections: { m01: '背景正文', m06: { content: '| 时间 | 活动 |\n|---|---|\n| 09:00 | 探究课 |' } } } }, AGENT);
+      await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+      const snap = await ok('PATCH', '', { proposal: { sections: { m01: '背景正文', m06: { content: '| 时间 | 活动 |\n|---|---|\n| 09:00 | 探究课 |' } } } }, AGENT);
       assert.equal(snap.proposal.length, 12);
       assert.equal(snap.proposal[0].title, '一、课程背景');
       assert.equal(snap.proposal[0].section.source, 'agent');
@@ -84,7 +87,8 @@ describe('分模块方案正文', () => {
     const { app, ok, raw, rev } = await fresh();
     try {
       await ok('PATCH', '', BASE);
-      await ok('PATCH', '', { proceedUnconfirmed: true, proposal: { sections: { m03: 'Agent 初稿' } } }, AGENT);
+      await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+      await ok('PATCH', '', { proposal: { sections: { m03: 'Agent 初稿' } } }, AGENT);
       const edited = await ok('PATCH', '', { proposal: { sections: { m03: '我改过的主题表述' } } });
       assert.equal(edited.proposal[2].section.source, 'user');
       const blocked = await raw('PATCH', '', { expectedRevision: rev(), proposal: { sections: { m03: 'Agent 想重写', m04: '地点' } } }, AGENT);
@@ -93,8 +97,12 @@ describe('分模块方案正文', () => {
       const after = (await raw('GET', '')).json();
       assert.equal(after.proposal[2].section.content, '我改过的主题表述');
       assert.equal(after.proposal[3].section, null, '被拒绝的请求整体不落盘');
-      const forced = await ok('PATCH', '', { overrideConfirmed: true, proposal: { sections: { m03: 'Agent 重写' } } }, AGENT);
-      assert.equal(forced.proposal[2].section.content, 'Agent 重写');
+      // 带上旧的「用户同意」标记也没用：助手没有任何办法覆盖用户改过的模块。
+      const forced = await raw('PATCH', '', { expectedRevision: rev(), overrideConfirmed: true, proposal: { sections: { m03: 'Agent 重写' } } }, AGENT);
+      assert.equal(forced.json().error, 'user_edited_section');
+      assert.match(forced.json().message, /没有任何参数能绕过/);
+      // 用户自己改当然可以。
+      assert.equal((await ok('PATCH', '', { proposal: { sections: { m03: '我又改了一次' } } })).proposal[2].section.content, '我又改了一次');
     } finally { await app.close(); }
   });
 
@@ -102,7 +110,8 @@ describe('分模块方案正文', () => {
     const { app, ok, raw, rev } = await fresh();
     try {
       await ok('PATCH', '', BASE);
-      await ok('PATCH', '', { proceedUnconfirmed: true, proposal: { sections: allSections() } }, AGENT);
+      await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
+      await ok('PATCH', '', { proposal: { sections: allSections() } }, AGENT);
       const snap = await ok('PATCH', '', { requirements: { students: 200 }, proposal: { sections: { m02: '按 200 人重写的实施对象' } } });
       const stale = snap.proposal.filter((m) => m.section.stale).map((m) => m.key);
       assert.deepEqual(stale, ['m09', 'm10'], 'm02 这次一起重写了，m09 活动准备和 m10 安全依赖人数');
@@ -151,19 +160,20 @@ describe('分模块方案正文', () => {
 
 describe('回写项目资料（单向，只回写已确认的值）', () => {
   test('用户确认的值写回项目；Agent 填的待确认值不写回；确认后才写回', async () => {
-    const { app, id, ok } = await fresh();
+    const { app, id, ok, raw, rev } = await fresh();
     const project = async () => (await app.inject({ method: 'GET', url: `/api/projects/${id}`, headers: A })).json().project;
     try {
       // 用户改学生人数（用户改的直接算已确认）
       const first = await ok('PATCH', '', { requirements: { students: 200, teachers: 20 } });
       assert.deepEqual(first.projectSync, { updated: ['学生人数'], failed: false });
       assert.equal((await project()).headcount, 200);
-      // Agent 改主题：需要用户同意才能动已确认的值，改完是待确认 → 不回写
-      const agent = await ok('PATCH', '', { overrideConfirmed: true, requirements: { theme: '航天探索', departure: '天津' } }, AGENT);
-      assert.deepEqual(agent.projectSync.updated, []);
-      assert.equal((await project()).theme, '科技探索', '待确认的值不进项目资料');
-      // 用户确认后回写
-      const confirmed = await ok('PATCH', '', { requirements: { theme: { status: 'confirmed' } } });
+      // Agent 填的是待确认的值 → 不回写；已确认的主题它改不了
+      assert.equal((await raw('PATCH', '', { expectedRevision: rev(), requirements: { theme: '航天探索' } }, AGENT)).json().error, 'confirmed_field');
+      const agent = await ok('PATCH', '', { requirements: { departure: '天津' } }, AGENT);
+      assert.deepEqual(agent.projectSync?.updated ?? [], []);
+      assert.equal((await project()).theme, '科技探索', '助手改不了已确认的主题，项目资料不变');
+      // 用户自己改主题：回写
+      const confirmed = await ok('PATCH', '', { requirements: { theme: '航天探索' } });
       assert.deepEqual(confirmed.projectSync.updated, ['课程主题']);
       assert.equal((await project()).theme, '航天探索');
       // 日期：起止合成一段文字；清空的值不抹掉项目资料
@@ -183,20 +193,17 @@ describe('回写项目资料（单向，只回写已确认的值）', () => {
 });
 
 describe('试运行与错误定位', () => {
-  test('dryRun 只校验不保存，并如实报告是否需要用户同意', async () => {
+  test('dryRun 只校验不保存', async () => {
     const { app, raw } = await fresh();
     try {
       const dry = (body, headers = AGENT) => raw('PATCH', '', { expectedRevision: 0, dryRun: true, ...body }, headers);
-      // 填空白字段：不需要同意
-      let res = await dry({ overrideConfirmed: true, requirements: { teachers: 24 } });
-      assert.deepEqual(res.json(), { dryRun: true, wouldChange: true, overrideUsed: false, aheadUsed: false, revision: 0 });
-      // 改已确认的值：需要同意
-      res = await dry({ overrideConfirmed: true, requirements: { students: 260 } });
-      assert.equal(res.json().overrideUsed, true);
-      // 没带同意标记时，改已确认的值照样被拒绝
+      let res = await dry({ requirements: { teachers: 24 } });
+      assert.deepEqual(res.json(), { dryRun: true, wouldChange: true, revision: 0 });
+      // 改已确认的值：带不带旧的同意标记都被拒绝
       assert.equal((await dry({ requirements: { students: 260 } })).statusCode, 409);
+      assert.equal((await dry({ overrideConfirmed: true, requirements: { students: 260 } })).statusCode, 409);
       // 不合格的内容：试运行就报错，而且说清是第几条
-      res = await dry({ overrideConfirmed: true, requirements: { students: 260 }, itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '10:00', title: '课' }, { day: 1, startAt: '10:00', endAt: '11:00' }] } });
+      res = await dry({ requirements: { teachers: 24 }, itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '10:00', title: '课' }, { day: 1, startAt: '10:00', endAt: '11:00' }] } });
       assert.equal(res.statusCode, 400);
       assert.match(res.json().message, /^第 2 条行程：行程名称不能为空/);
       assert.equal((await raw('GET', '')).json().revision, 0, '试运行什么都没保存');

@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 /**
  * 研学策划工作台后端（Study Planning Studio）。
  *
@@ -32,7 +34,7 @@ const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url
 function signToken(tenantId) {
   const now = Math.floor(Date.now() / 1000);
   const head = b64url({ alg: 'HS256', typ: 'JWT' });
-  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
+  const payload = b64url({ iss: 'yanxue-spawner', aud: 'yanxue-study-backend', sub: tenantId, inst: 'inst_test', iat: now, nbf: now, exp: now + 3600, scope: 'study:read study:write' });
   return `${head}.${payload}.${createHmac('sha256', SECRET).update(`${head}.${payload}`).digest('base64url')}`;
 }
 const A = { authorization: `Bearer ${signToken('t_aaaaaaaaaaaaaaaa')}` };
@@ -215,7 +217,7 @@ describe('策划文档 API', () => {
     } finally { await app.close(); }
   });
 
-  test('Agent 不能改掉已确认的值、不能自己确认；用户同意后才可覆盖', async () => {
+  test('Agent 不能改掉已确认的值、不能自己确认；要改只能用户自己改', async () => {
     const { app, call } = await fresh();
     try {
       // Agent 填空白字段：允许，但只能是待确认
@@ -229,20 +231,22 @@ describe('策划文档 API', () => {
       const blocked = await call('PATCH', '', { expectedRevision: 1, requirements: { students: 200 } }, AGENT);
       assert.equal(blocked.statusCode, 409);
       assert.equal(blocked.json().error, 'confirmed_field');
-      const overridden = await call('PATCH', '', { expectedRevision: 1, overrideConfirmed: true, requirements: { students: 200 } }, AGENT);
-      assert.equal(overridden.statusCode, 200);
-      assert.equal(overridden.json().requirements.students.value, 200);
-      assert.equal(overridden.json().requirements.students.status, 'pending', '改过之后要用户重新确认');
-      // 用户确认
-      const confirmed = await call('PATCH', '', { expectedRevision: 2, requirements: { students: { status: 'confirmed' } } });
+      // 带上旧的「用户同意」标记也没用
+      const forced = await call('PATCH', '', { expectedRevision: 1, overrideConfirmed: true, requirements: { students: 200 } }, AGENT);
+      assert.equal(forced.json().error, 'confirmed_field');
+      assert.match(forced.json().message, /study_planning_suggest/);
+      // 用户自己改
+      const confirmed = await call('PATCH', '', { expectedRevision: 1, requirements: { students: 200 } });
       assert.equal(confirmed.json().requirements.students.status, 'confirmed');
       // Agent 不能确认阶段、不能把档期/价格标成已核实
-      assert.equal((await call('POST', '/stages/requirements/confirm', { expectedRevision: 3 }, AGENT)).statusCode, 403);
-      const res1 = await call('PATCH', '', { expectedRevision: 3, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'confirmed' }] } }, AGENT);
+      assert.equal((await call('POST', '/stages/requirements/confirm', { expectedRevision: 2 }, AGENT)).statusCode, 403);
+      const res1 = await call('PATCH', '', { expectedRevision: 2, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'confirmed' }] } }, AGENT);
       assert.equal(res1.statusCode, 403);
-      const res2 = await call('PATCH', '', { expectedRevision: 3, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'contract' }] } }, AGENT);
+      const res2 = await call('PATCH', '', { expectedRevision: 2, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'contract' }] } }, AGENT);
       assert.equal(res2.statusCode, 403);
-      const ok = await call('PATCH', '', { expectedRevision: 3, proceedUnconfirmed: true, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'pending' }] }, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'quote', note: '供应商微信报价截图' }] } }, AGENT);
+      // 用户允许助手连续做到资源计调（这里看的是「不能把档期/价格标成已核实」，不是阶段闸门）。
+      assert.equal((await call('POST', '/ahead', { expectedRevision: 2, through: 'resources' })).statusCode, 200);
+      const ok = await call('PATCH', '', { expectedRevision: 3, resources: { upsert: [{ category: 'base', name: '科技馆', availability: 'pending' }] }, budget: { upsert: [{ ...SAMPLE_ITEMS[0], priceSource: 'quote', note: '供应商微信报价截图' }] } }, AGENT);
       assert.equal(ok.statusCode, 200, ok.body);
     } finally { await app.close(); }
   });
@@ -490,4 +494,94 @@ describe('存储', () => {
     const { JsonlPlanningStore: Store } = await import('../src/planning/store.ts');
     assert.equal(await new Store(planningFile).get(id), null);
   });
+});
+
+test('没有浏览器证明时，租户令牌不能确认阶段', async t => {
+  delete process.env.YX_LOCAL_TRUST_BROWSER;
+  t.after(() => { process.env.YX_LOCAL_TRUST_BROWSER = '1'; });
+  const { app, call } = await fresh();
+  t.after(() => app.close());
+  const saved = await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 4 } }, AGENT);
+  assert.equal(saved.statusCode, 200);
+  const denied = await call('POST', '/stages/requirements/confirm', { expectedRevision: 1 });
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().error, 'user_only');
+});
+
+test('代理签名覆盖路径、方法、正文、实例和时效，成功后不可重放', async t => {
+  const { signBrowser, proofPath } = await import('../../../services/spawner/src/proxy/browser-proof.ts');
+  const key = (await import('node:crypto')).randomBytes(32).toString('hex');
+  process.env.YX_BROWSER_PROOF_KEY = key;
+  delete process.env.YX_LOCAL_TRUST_BROWSER;
+  const { app, call, base } = await fresh();
+  t.after(() => {
+    process.env.YX_LOCAL_TRUST_BROWSER = '1';
+    delete process.env.YX_BROWSER_PROOF_KEY;
+    return app.close();
+  });
+  const path = '/stages/requirements/confirm';
+  const payload = { expectedRevision: 1 };
+  const send = (args = {}) => {
+    const proof = signBrowser(key, args.tenant ?? 't_aaaaaaaaaaaaaaaa', args.inst ?? 'inst_test',
+      args.method ?? 'POST', proofPath('/study' + base + (args.path ?? path)),
+      'application/json', Buffer.from(JSON.stringify(args.body ?? payload)), args.now);
+    return call('POST', path, payload, { ...A, 'x-yx-browser-proof': args.proof ?? proof });
+  };
+  await call('PATCH', '', { expectedRevision: 0, requirements: { teachers: 4 } }, AGENT);
+  for (const args of [{ tenant: 'another' }, { inst: 'another' }, { method: 'PATCH' }, { path: path + '?x' },
+      { body: {} }, { now: Date.now() - 80000 }, { proof: 'fake' }]) assert.equal((await send(args)).statusCode, 403);
+  const proof = signBrowser(key, 't_aaaaaaaaaaaaaaaa', 'inst_test', 'POST', base + path,
+    'application/json', Buffer.from(JSON.stringify(payload)));
+  assert.equal((await send({ proof })).statusCode, 200);
+  assert.equal((await call('POST', '/stages/requirements/reopen', { expectedRevision: 2 }, A)).statusCode, 403);
+  // 没有签名的请求按助手处理：改不了用户确认过的值，带旧的同意标记也一样。
+  assert.equal((await call('PATCH', '', { expectedRevision: 2, overrideConfirmed: true, requirements: { students: 999 } })).json().error, 'confirmed_field');
+  const { actorOf } = await import('../src/browser-proof.ts');
+  const request = () => ({ method: 'GET', url: '/api/context/suppliers', tenant: { sub: 't_aaaaaaaaaaaaaaaa', inst: 'inst_test' },
+    headers: { 'x-yx-browser-proof': getProof } });
+  const getProof = signBrowser(key, 't_aaaaaaaaaaaaaaaa', 'inst_test', 'GET', '/api/context/suppliers', '', Buffer.alloc(0));
+  const read = request();
+  assert.equal(actorOf(read), 'user');
+  assert.equal(actorOf(read), 'user');
+  assert.equal(actorOf(request()), 'agent');
+});
+
+test('用户可恢复旧版本为新草稿，历史不被覆盖，权限、CAS 和重启有效', async t => {
+  const { app, call, build, base } = await fresh();
+  t.after(() => app.close());
+  await call('PATCH', '', { expectedRevision: 0, requirements: { theme: '水与城市' } });
+  await call('POST', '/stages/requirements/confirm', { expectedRevision: 1 });
+  await call('PATCH', '', { expectedRevision: 2, requirements: { theme: '河岸' } });
+  assert.equal((await call('GET', '/history', undefined, AGENT)).statusCode, 403);
+  assert.equal((await call('GET', '/history', undefined, B)).statusCode, 404);
+  const restore = { expectedRevision: 3, revision: 2 };
+  assert.equal((await call('POST', '/restore', restore, AGENT)).statusCode, 403);
+  assert.equal((await call('POST', '/restore', restore, B)).statusCode, 404);
+  const res = await call('POST', '/restore', restore);
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().revision, 4);
+  assert.equal(res.json().requirements.theme.value, '水与城市');
+  assert.equal(res.json().stages.some(s => s.status === 'done'), false);
+  assert.equal((await call('POST', '/restore', restore)).statusCode, 409);
+  const again = build();
+  t.after(() => again.close());
+  const history = await again.inject({ method: 'GET', url: base + '/history', headers: A });
+  assert.deepEqual(history.json().versions.map(v => v.revision), [4,3,2,1]);
+  assert.ok(!history.body.includes('河岸'));
+  assert.equal((await again.inject({ method: 'POST', url: base + '/restore', headers: A,
+    payload: { expectedRevision: 4, revision: 3 } })).json().requirements.theme.value, '河岸');
+});
+
+test('JSONL 保留超过旧压缩阈值的全部快照，删除后无法恢复', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'history-')), 'planning.jsonl');
+  const store = new JsonlPlanningStore(path);
+  for (let n = 1; n <= 205; n++) {
+    assert.equal(await store.save({ projectId: 'p_a', revision: n, text: '水'.repeat(500) + n }, n - 1), true);
+  }
+  const reopened = new JsonlPlanningStore(path);
+  assert.equal((await reopened.history('p_a')).length, 205);
+  assert.equal((await reopened.snapshot('p_a', 1)).text, '水'.repeat(500) + 1);
+  assert.equal((await reopened.get('p_a')).revision, 205);
+  await reopened.delete('p_a');
+  assert.equal(await new JsonlPlanningStore(path).snapshot('p_a', 1), null);
 });

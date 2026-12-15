@@ -6,7 +6,8 @@
 ```sh
 # 1) 起一个只给试验台用的研学后端（临时数据目录，别占用 8896）
 cd study-mock/server
-PORT=8897 YX_DATA_DIR="$(mktemp -d)" ./node_modules/.bin/tsx src/index.ts
+NODE_ENV=development TENANT_AUTH_MODE=off YX_LOCAL_TRUST_BROWSER=1 \
+  PORT=8897 YX_DATA_DIR="$(mktemp -d)" ./node_modules/.bin/tsx src/index.ts   # 前三个变量：本机没有实例代理，界面请求算用户
 
 # 2) 建一个项目（试验台把最新的项目当作当前项目）
 curl -s -X POST http://127.0.0.1:8897/api/projects -H 'content-type: application/json' \

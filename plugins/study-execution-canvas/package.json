@@ -8,11 +8,16 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./execution-state": "./execution-state.ts"
   },
   "files": [
     "lib",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "execution-state.ts",
+    "src/shared/fold.ts",
+    "src/shared/tool-error.ts",
+    "src/shared/types.ts"
   ],
   "dsh": {
     "bundle": {

@@ -1,11 +1,8 @@
+import { restore } from './restore.ts';
+import { actorOf } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
 import { registerHandbookFiles } from './handbook-files.ts';
-import { registerStudentA5AuthoringRoutes } from './student-a5/authoring-routes.ts';
-import { studentA5RenderRuntime } from './student-a5/render-runtime.ts';
-import { studentA5PaidRuntime } from './student-a5/paid-runtime.ts';
-import { createStudentA5PaidJobs } from './student-a5/paid-jobs.ts';
-import { registerStudentA5PaidRoutes } from './student-a5/paid-routes.ts';
-import { acceptedStudentA5Assets } from './student-a5/approved-art.ts';
+import { registerA5Delivery } from '../student-a5/delivery/index.ts';
 /**
  * 研学策划工作台路由，全部挂在项目下面：/api/projects/:id/planning/*。
  *
@@ -24,7 +21,7 @@ import { budgetCsv } from './budget.ts';
 import { budgetXlsx, bundleZip, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
 import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, newId, parseDecimal, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type PriceSource, type StageKey } from './model.ts';
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
-import { applyPatch, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews } from './service.ts';
+import { AHEAD_STAGES, applyPatch, stageGate, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
 import { runQuality } from './quality.ts';
 import { propose, decide, suggestionViews } from './suggestions.ts';
 import type { PlanningStore } from './store.ts';
@@ -41,7 +38,10 @@ export interface PlanningRouteCtx {
   now?: () => number;
 }
 
-type MutateResult = { doc: PlanningDoc; skipSync?: boolean; extra?: Record<string, unknown> } | null;
+/** 各类成果属于哪个阶段（「其他成果」不归任何阶段，不过闸门）。 */
+const ARTIFACT_STAGE: Record<string, StageKey> = { proposal: 'proposal', student_handbook: 'handbook', teacher_handbook: 'handbook', budget_sheet: 'resources' };
+
+type MutateResult = { doc: PlanningDoc; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -49,7 +49,6 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (!ctx.planningStore) throw new HttpError(503, 'planning_store_unavailable', '策划工作台的存储没有配置');
     return ctx.planningStore;
   };
-  const actorOf = (req: FastifyRequest): Actor => (req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user');
   const bodyOf = (req: FastifyRequest): Record<string, unknown> =>
     typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
 
@@ -133,12 +132,11 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
     const result = await fn(current, body, actorOf(req));
-    // 试运行：只校验、不保存。Agent 工具用它在打扰用户审批之前先确认这次修改本身是合格的，
-    // 以及是不是真的需要用户同意（overrideUsed）。
-    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, overrideUsed: result?.extra?.overrideUsed === true, aheadUsed: result?.extra?.aheadUsed === true, revision: current.revision };
+    // 试运行：只校验、不保存。
+    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, revision: current.revision };
     if (!result) return { ...await view(current), changed: false };
     if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
-    carryStudentA5Review(current, result.doc);
+    if (!result.restored) carryStudentA5Review(current, result.doc);
     if (!(await store().save(result.doc, expected))) throw conflict();
     if (audience) return { ...bookView(result.doc, project, audience), changed: true };
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
@@ -172,31 +170,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
   registerHandbookFiles(app, ctx, load);
-  const renderRuntime = studentA5RenderRuntime();
-  const a5PaidRequired = process.env.YX_STUDENT_A5_PAID_PILOT_ON === '1';
-  const a5Paid = a5PaidRequired && renderRuntime
-    ? studentA5PaidRuntime() : null;
-  const a5Jobs = a5Paid && renderRuntime && a5Paid.instance === renderRuntime.instance
-    ? createStudentA5PaidJobs({journalRoot:a5Paid.journalRoot,
-      gateway:{...a5Paid.gateway,
-        available:async()=>await renderRuntime.available() && await a5Paid.gateway.available()},
-      assertCurrent:async scope=>{
-        const actual=await store().get(scope.project);
-        if(!actual || actual.tenantId!==scope.tenant || actual.revision!==scope.planningRevision ||
-            actual.studentA5?.draft.draftRevision!==scope.draftRevision ||
-            actual.studentA5.draft.sourceRevision!==scope.planningRevision ||
-            actual.studentA5.review.planningRevision!==scope.planningRevision)
-          throw new HttpError(409,'student_a5_revision','手册已更新，请刷新核对后再试');
-      }}) : null;
-  if (a5DraftTenant) registerStudentA5AuthoringRoutes(app, {
-    pilotTenant:a5DraftTenant, load, assertWrite:ctx.assertProjectWrite, store, now,
-    renderRuntime:a5PaidRequired && !a5Jobs ? null : renderRuntime,
-    ...(a5Jobs?{acceptedAssets:(doc:PlanningDoc,proof:boolean)=>acceptedStudentA5Assets(doc,a5Jobs,proof)}:{}),
-  });
-  if(a5Paid && a5Jobs)registerStudentA5PaidRoutes(app,{
-    tenant:a5Paid.tenant,instance:a5Paid.instance,browserProofKey:a5Paid.browserProofKey,
-    jobs:a5Jobs, load, assertWrite:ctx.assertProjectWrite, now,
-  });
+  registerA5Delivery(app, { a5DraftTenant, load, ctx, store, now });
   const handbooks = '/api/projects/:id/planning/handbooks/:audience';
   const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);
   for (const suffix of ['', '/render']) app.get(handbooks + suffix, async req => {
@@ -296,6 +270,25 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return { doc, extra: { impact: patch?.impact ?? null } };
   }));
 
+  app.get('/api/projects/:id/planning/history', async (req, reply) => {
+    userOnly(actorOf(req), '查看历史版本');
+    const { project } = await load(req);
+    await ctx.assertProjectWrite(req, project);
+    reply.header('cache-control', 'private, no-store');
+    return { versions: await store().history(project.projectId) };
+  });
+
+  app.post('/api/projects/:id/planning/restore', async req => mutate(req, async (current, body, actor) => {
+    userOnly(actor, '恢复历史版本');
+    const target = body.revision;
+    if (typeof target !== 'number' || !Number.isSafeInteger(target) || target <= 0 || target >= current.revision)
+      throw new HttpError(400, 'invalid_revision', '请选择比当前版本早的已保存版本');
+    const saved = await store().snapshot(current.projectId, target);
+    if (!saved || saved.projectId !== current.projectId || saved.tenantId !== current.tenantId || saved.revision !== target)
+      throw new HttpError(404, 'revision_missing', '该历史版本不可用');
+    return { doc: restore(current, upgradeDoc(saved), now()), restored: true };
+  }));
+
   /** 轻量轮询：界面用它判断是否有新版本，再决定要不要重新取整份数据。 */
   app.get('/api/projects/:id/planning/revision', async (req) => {
     const { doc } = await load(req);
@@ -304,7 +297,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.patch('/api/projects/:id/planning', async (req) => mutate(req, (doc, body, actor) => {
     const result = applyPatch(doc, body, actor, now());
-    return result ? { doc: result.doc, extra: { impact: result.impact, overrideUsed: result.overrideUsed, aheadUsed: result.aheadUsed } } : null;
+    return result ? { doc: result.doc, extra: { impact: result.impact } } : null;
   }));
 
   app.post('/api/projects/:id/planning/stages/:stage/confirm', async (req) => mutate(req, (current, _body, actor) => {
@@ -334,6 +327,22 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return { doc };
   }));
 
+  // 用户允许（或收回）「助手不等逐步确认，连续做到某个阶段」。只有用户能开：Agent 这边没有对应的参数。
+  app.post('/api/projects/:id/planning/ahead', async (req) => mutate(req, (current, body, actor) => {
+    userOnly(actor, '允许助手连续往下做');
+    const through = body.through === null || body.through === undefined ? null
+      : AHEAD_STAGES.includes(body.through as AheadStage) ? body.through as AheadStage
+      : (() => { throw new HttpError(400, 'invalid_planning', `through 只能是 ${AHEAD_STAGES.join(' / ')}，或 null（收回允许）`); })();
+    if ((current.ahead?.through ?? null) === through) return null;
+    const doc = structuredClone(current);
+    doc.revision += 1;
+    doc.updatedAt = now();
+    doc.updatedBy = actor;
+    doc.ahead = through ? { through, grantedAt: now() } : null;
+    appendEvent(doc, 'ahead', actor, through ? `允许助手不等逐步确认，连续做到「${STAGE_LABEL[through]}」` : '收回了「助手连续往下做」的允许', now());
+    return { doc };
+  }));
+
   app.post('/api/projects/:id/planning/stages/:stage/reopen', async (req) => mutate(req, (current, _body, actor) => {
     userOnly(actor, '撤回确认');
     const stage = (req.params as { stage: string }).stage as StageKey;
@@ -351,6 +360,9 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
 
   app.post('/api/projects/:id/planning/artifacts', async (req) => mutate(req, (current, body, actor) => {
     if (current.revision === 0) throw new HttpError(409, 'stage_blocked', '还没有保存任何策划数据，不能登记成果');
+    // 成果属于哪个阶段，就过哪个阶段的闸门：前一阶段没经用户确认，助手不能先把这个阶段的成果登记进来。
+    const stage = ARTIFACT_STAGE[String(body.type)];
+    if (stage) stageGate(current, actor, stage);
     const { doc, artifact } = registerArtifact(current, body, actor, now());
     return { doc, extra: { artifact } };
   }));

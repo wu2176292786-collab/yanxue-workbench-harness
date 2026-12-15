@@ -89,7 +89,7 @@ try {
   // ── 2. 创建/进入实例 ─────────────────────────────────────────────────────
   // 注册成功会落在账户/工作台页；调 ensure 按钮或直接 API。页面上找入口。
   await page.screenshot({ path: `${shotDir}/2-after-register.png` })
-  const bodyText0 = await page.locator('body').innerText()
+  const _bodyText0 = await page.locator('body').innerText()
 
   // 用页面会话调 ensure（同源 fetch，浏览器自动带 cookie）
   const ensureResult = await page.evaluate(async () => {

@@ -12,7 +12,12 @@
       "recommended": false,
       "correctness": {
         "noUnusedImports": "error",
-        "noUnusedVariables": "error",
+        "noUnusedVariables": {
+          "level": "error",
+          "options": {
+            "ignoreRestSiblings": true
+          }
+        },
         "noUnreachable": "error",
         "noConstantCondition": "error",
         "noSelfAssign": "error",

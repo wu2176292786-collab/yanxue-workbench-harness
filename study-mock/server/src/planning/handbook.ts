@@ -111,7 +111,7 @@ export function editHandbook(current: PlanningDoc, audience: Audience, body: Rec
   }
   if (!changed) return null;
   // 手册是方案之后的阶段：方案没经用户确认，Agent 不能先写手册（用户已同意先做后面的除外）。
-  if (stageGate(current, actor, 'handbook', body.proceedUnconfirmed === true)) doc.ahead = { grantedAt: now };
+  stageGate(current, actor, 'handbook');
   if (actor === 'agent' && doc.confirmations.handbook && !doc.confirmations.handbook.stale)
     throw new HttpError(403, 'user_only', '手册已经确认，请先由本人撤回确认');
   book.version++;

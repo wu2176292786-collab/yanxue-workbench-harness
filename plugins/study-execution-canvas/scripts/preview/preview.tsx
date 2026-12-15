@@ -70,7 +70,7 @@ function execOf(mode: string): ExecutionState {
 
 // ---- 执行画布第一阶段改版：真实会话录制 + 研学后端 mock --------------------------------
 
-const PROJECT_ID = 'p_080b556b047d4c558894'
+const _PROJECT_ID = 'p_080b556b047d4c558894'
 const MATERIALS = [
   { id: 'banner', name: '研学条幅', aspectLabel: '4:1', physicalMm: { width: 4000, height: 1000 } },
   { id: 'poster', name: '宣传海报', aspectLabel: '2:3', physicalMm: { width: 600, height: 900 } },

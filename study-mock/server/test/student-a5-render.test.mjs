@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';
@@ -8,7 +10,7 @@ import fastify from 'fastify';
 import {registerStudentA5AuthoringRoutes} from '../src/planning/student-a5/authoring-routes.ts';
 import {studentA5Source} from '../src/planning/student-a5/source.ts';
 import {draftFromSelection} from '../src/planning/student-a5/content.mjs';
-import {decodeA5Pair,studentA5RenderRuntime} from '../src/planning/student-a5/render-runtime.ts';
+import {decodeA5Pair,studentA5RenderRuntime} from '../src/student-a5/delivery/render-runtime.ts';
 
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(60)]);

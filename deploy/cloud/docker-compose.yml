@@ -298,6 +298,7 @@ services:
       HOST: 0.0.0.0
       YX_DATA_DIR: /data
       TENANT_AUTH_MODE: optional
+      YX_BROWSER_PROOF_KEY: ${YX_BROWSER_PROOF_KEY:?set independent browser proof key}
       TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
       TENANT_TOKEN_ISSUER: yanxue-spawner
       TENANT_TOKEN_AUDIENCE: yanxue-study-backend
@@ -352,6 +353,7 @@ services:
       YX_COOKIE_SECURE: "true"
       YX_COOKIE_SAMESITE: lax
       YX_SESSION_SECRET: ${YX_SESSION_SECRET:?set in .env}
+      YX_BROWSER_PROOF_KEY: ${YX_BROWSER_PROOF_KEY:?set independent browser proof key}
       YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
       YX_TENANT_TOKEN_ISSUER: yanxue-spawner
       YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend

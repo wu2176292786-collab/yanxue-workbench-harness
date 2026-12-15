@@ -28,12 +28,20 @@ export interface SheetItem {
   assetId: string | null
   revision?: number
   note?: string
+  /** 助手加的行：用户点名要的（原话里的叫法），还是助手自己提议的（null）。 */
+  requestedAs?: string | null
+  /** 在不在用户批准的生成批次里；claimed = 助手已经按这份批准发起过；valid = 批准后内容没改过。 */
+  run?: { id: string; claimed: boolean; valid: boolean } | null
+  /** 归档的那张图的自检结果（像素、比例、印刷精度；文字要人核对）。 */
+  check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null
 }
 export interface Sheet {
   projectId: string
   items: SheetItem[]
   counts: Record<'total' | SheetState | 'unsupported', number>
   visual: { specRevision: number | null; hasHero: boolean }
+  /** 交给助手生成的批次进度；没有批次时为 null。 */
+  run?: { id: string; total: number; claimed: number; archived: number; remaining: number; outdated: number } | null
 }
 export interface SheetPromptReply { prompt: string; aspectRatio: string; exactRatio: boolean; visualSpecRevision: number | null; notes: string[]; item: SheetItem }
 
@@ -86,6 +94,22 @@ export const reopenSheetItem = (projectId: string, rowId: string, expectedRevisi
   call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/reopen'), { expectedRevision }, signal, f)
 export const sheetItemPrompt = (projectId: string, rowId: string, body: { expectedRevision?: number; model?: string; ratios?: string[]; scenePlan?: ScenePlan }, signal?: AbortSignal, f: Fetch = fetch) =>
   call<SheetPromptReply>('POST', projectId, row(rowId, '/prompt'), body, signal, f)
+/** 用户批准一个批次：这几行交给助手生成，一行一张。 */
+export const approveSheetRun = (projectId: string, rows: { rowId: string; expectedRevision: number }[], signal?: AbortSignal, f: Fetch = fetch) =>
+  call<{ runId: string; sheet: Sheet }>('POST', projectId, '/runs', { rows }, signal, f)
+/** 用户停掉批次里还没发起的行。 */
+export const cancelSheetRun = (projectId: string, runId: string, signal?: AbortSignal, f: Fetch = fetch) =>
+  call<{ cancelled: number; sheet: Sheet }>('POST', projectId, `/runs/${encodeURIComponent(runId)}/cancel`, {}, signal, f)
+/** 把素材中心里的一张图归档到清单上的这一行（这一行变成「已归档」）。 */
+export async function archiveSheetItem(projectId: string, rowId: string, assetId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<SheetItem['check']> {
+  const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}/complete`, {
+    method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ assetId }), ...(signal ? { signal } : {}),
+  })
+  let json: { message?: unknown; check?: SheetItem['check'] } = {}
+  try { json = await response.json() } catch { /* 不是 JSON */ }
+  if (response.ok) return json.check ?? null
+  throw new SheetError(typeof json.message === 'string' ? json.message : `归档失败（${response.status}）`, response.status)
+}
 export async function removeSheetItem(projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
   const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}`, { method: 'DELETE', credentials: 'same-origin', ...(signal ? { signal } : {}) })
   if (!response.ok) throw new SheetError(`删除失败（${response.status}）`, response.status)

@@ -30,10 +30,16 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-sheet{display:flex;flex-direction:column;gap:2px;margin:0 0 8px;padding:6px 4px 8px;border-bottom:1px solid var(--ig-line,#E3E6EC)}
 .yx-ms-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px 4px;font-size:12px}
 .yx-ms-sheet-head small{font-weight:400;opacity:.6}
-.yx-ms-sheet-row{display:flex;align-items:center;gap:2px;border-radius:8px}
+/* 物料栏很窄（真实工作台里约 110px）时，确认和删除按钮换到下一行，名称和状态不被挤没。 */
+.yx-ms-sheet-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px;border-radius:8px}
+.yx-ms-sheet-actions{display:flex;align-items:center;gap:2px;margin-left:auto}
+.yx-ms-sheet-run{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;margin:0 4px 4px;padding:5px 7px;border-radius:8px;background:#EAF1FB;color:#35588F;font-size:11.5px;line-height:1.5}
+.yx-ms-sheet-check{color:#5B6B82;cursor:help}
+.yx-ms-sheet-check[data-level=warn]{color:#B4541A}
+.yx-ms-sheet-title{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.7}
 .yx-ms-sheet-row:hover{background:rgba(120,140,170,.12)}
 .yx-ms-sheet-row.is-active{background:#EAF1FB}
-.yx-ms-sheet-open{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:6px 4px 6px 8px;border:0;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer;text-align:left}
+.yx-ms-sheet-open{flex:1 1 96px;min-width:96px;display:flex;align-items:center;gap:6px;padding:6px 4px 6px 8px;border:0;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer;text-align:left}
 .yx-ms-sheet-open:disabled{cursor:default;opacity:.6}
 .yx-ms-sheet-text{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px}
 .yx-ms-sheet-text .yx-ms-item-name{flex:none;max-width:100%}

@@ -12,5 +12,7 @@ if [ -n "$OLD" ]; then
 fi
 export PATH="$(cd ../.. && pwd)/.tools/node-v24.22.3-darwin-arm64/bin:$PATH"
 export PORT=8896 YX_DATA_DIR="$(cd .. && pwd)/data"
+# 本机没有实例代理来签浏览器操作证明：让界面请求算用户。只在本机开发（不校验租户令牌）时生效，线上不能设。
+export NODE_ENV=development TENANT_AUTH_MODE=off YX_LOCAL_TRUST_BROWSER=1
 unset OPENAI_API_KEY OPENAI_COMPAT_API_KEY ARK_API_KEY MINIMAX_API_KEY
 exec ./node_modules/.bin/tsx src/index.ts

@@ -1,0 +1,198 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { createServer as secureServer } from 'node:https'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+import { InstanceProxy } from '../../../services/spawner/src/proxy/instance-proxy.ts'
+import { signTenantToken } from '../../../services/spawner/src/tenant-token.ts'
+import { apply } from '../../study-material-design/src/index.ts'
+import { verifiedDeckWrite } from '../../study-deck-studio/src/browser.ts'
+import { apply as planning } from '../src/host/index.ts'
+
+test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮询和恢复', { timeout: 60000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-e2e-'))
+  const host = '127.0.0.1'
+  const secret = () => randomBytes(32).toString('hex')
+  const tenantId = 't_aaaaaaaaaaaaaaaa', instanceId = 'inst_fixture'
+  const tenantTokenSecret = secret()
+  const { token } = signTenantToken({ tenantId, instanceId, config: { tenantTokenSecret,
+    tenantTokenTtlSeconds: 600, tenantTokenIssuer: 'yanxue-spawner', tenantTokenAudience: 'yanxue-study-backend' } })
+  Object.assign(process.env, { DSH_HOME: dir, YX_DATA_DIR: dir, YX_TENANT_TOKEN: token,
+    TENANT_AUTH_MODE: 'required', TENANT_TOKEN_SECRET: tenantTokenSecret, AUTH_REQUIRED: 'false',
+    YX_BROWSER_PROOF_KEY: secret(), YX_LOCAL_TRUST_BROWSER: '0',
+    YX_STUDENT_A5_PAID_PILOT_ON: '0', YX_STUDENT_A5_DRAFT_TENANT: '' })
+  const { buildApp } = await import('../../../study-mock/server/src/app.ts')
+  const { JsonlProjectStore } = await import('../../../study-mock/server/src/projects/store.ts')
+  const { JsonlContextStore } = await import('../../../study-mock/server/src/context/store.ts')
+  const { JsonlPlanningStore } = await import('../../../study-mock/server/src/planning/store.ts')
+  const { LocalStorageDriver } = await import('../../../study-mock/server/src/storage/index.ts')
+  const { MemoryAuthStore } = await import('../../../study-mock/server/src/auth/store.ts')
+  const { LogSmsSender } = await import('../../../study-mock/server/src/auth/sms.ts')
+  const store = new JsonlPlanningStore(join(dir, 'planning.jsonl'))
+  const app = buildApp({ projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')), planningStore: store,
+    contextStore: new JsonlContextStore(join(dir, 'context.jsonl')),
+    storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
+    drivers: { storage: 'local', authStore: 'memory' } })
+  const servers = []
+  let browser
+  t.after(async () => {
+    await browser?.close()
+    for (const server of servers) { server.closeAllConnections(); server.close() }
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const studyApiBase = await app.listen({ host, port: 0 })
+  async function create(name) {
+    const res = await app.inject({ method: 'POST', url: '/api/projects', headers: { authorization: 'Bearer ' + token }, payload: { name } })
+    assert.equal(res.statusCode, 201, res.body)
+    return res.json().project.projectId
+  }
+  const first = await create('湿地观察'), second = await create('城市水系')
+  const stateFile = join(dir, 'workspace.json')
+  writeFileSync(stateFile, JSON.stringify({ projectId: first }))
+  let handler
+  const tools = new Map()
+  const ctx = { on() {}, inject() {}, effect: f => f(), tools: { register: t => tools.set(t.name, t) },
+    systemPrompt: { context() {} }, skills: { register() {} }, webServer: { register: h => { handler = h.handler } } }
+  apply(ctx, { studyApiBase, stateFile })
+  planning(ctx, { studyApiBase })
+  const agent = (projectId, expectedRevision, requirements) => tools.get('study_planning_update').execute(
+    { projectId, expectedRevision, requirements }, { callId: String(expectedRevision) })
+  const bundle = await build({ bundle: true, write: false, jsx: 'automatic', platform: 'browser',
+    stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client'
+      import { PlanningStudio } from './src/client/Studio.tsx'
+      import { STUDIO_CSS } from './src/client/styles.ts'
+      document.head.appendChild(document.createElement('style')).textContent = STUDIO_CSS
+      createRoot(document.getElementById('app')).render(<PlanningStudio askAgent={() => 'failed'}/>)
+    ` } })
+  const listen = async server => {
+    servers.push(server)
+    await new Promise(resolve => server.listen(0, host, resolve))
+    return server.address().port
+  }
+  process.env.YX_STUDY_API_BASE = studyApiBase
+  const port = await listen(createServer(async (req, res) => {
+    // Exercise the real Deck verification boundary only. No image worker is registered.
+    if (req.url === '/study-deck/api/stage/attachment?fixture=1') {
+      const checked = await verifiedDeckWrite(req)
+      if (!checked) return res.writeHead(403).end()
+      let text = ''
+      for await (const chunk of checked) text += chunk.toString()
+      return res.writeHead(text === 'fixture' ? 204 : 400).end()
+    }
+    return handler(req, res)
+  }))
+  const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem')
+  execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-subj', '/CN=localhost',
+    '-days', '1', '-keyout', key, '-out', cert], { stdio: 'ignore' })
+  const proxy = new InstanceProxy({ config: { cookieName: 'fixture' },
+    auth: { currentUser: async () => ({ userId: 'owner', tenantId }) },
+    repo: { findByHost: async () => ({ id: instanceId, status: 'ready', user_id: 'owner', tenant_id: tenantId }) },
+    manager: { touch() {}, beginConnection() {}, endConnection() {}, getRuntimeSession: () => ({
+      endpoint: { host, port }, pageCookie: 'fixture=1', publicAuthority: host + ':' + publicPort,
+    }) } })
+  const publicPort = await listen(secureServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+    if (req.url === '/') return res.end('<!doctype html><meta charset="utf-8"><div id="app" style="height:100vh"></div><script src="/bundle.js"></script>')
+    if (req.url === '/bundle.js') return res.end(bundle.outputFiles[0].contents)
+    return proxy.handleHttp(req, res)
+  }))
+  const origin = 'https://' + host + ':' + publicPort
+  browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH })
+  const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 520, height: 860 }, serviceWorkers: 'block' })
+  page.setDefaultTimeout(10000)
+  const blocked = [], errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  await page.route('**/*', route => {
+    const u = new URL(route.request().url())
+    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
+      blocked.push(u.pathname)
+      return route.abort()
+    }
+    return route.continue()
+  })
+  page.on('response', r => { if (r.status() >= 400) console.log(new URL(r.url()).pathname, r.status()) })
+  page.on('pageerror', e => console.log('browser error', e.message))
+  await page.goto(origin)
+  const field = name => page.locator('#sp-req-' + name)
+  await field('school').fill('实验小学')
+  const save = async status => {
+    const response = page.waitForResponse(r => r.request().method() === 'PATCH')
+    await field('school').press('Enter')
+    const result = await response
+    assert.equal(result.status(), status, (await result.text()).slice(0, 130))
+  }
+  await save(200)
+  await page.getByText('已确认', { exact: true }).first().waitFor()
+  assert.equal((await store.get(first)).updatedBy, 'user')
+  await field('school').fill('保留的输入')
+  await agent(first, 1, { teachers: 6 })
+  await save(409)
+  await page.getByText(/你的输入还在/).waitFor()
+  assert.equal(await field('school').inputValue(), '保留的输入')
+  assert.equal((await store.get(first)).requirements.school.value, '实验小学')
+  await page.getByLabel('切换项目').selectOption(second)
+  await page.waitForFunction(id => document.querySelector('.sp-project')?.value === id, second)
+  await page.waitForFunction(() => document.querySelector('#sp-req-school')?.value === '')
+  await agent(second, 0, { teachers: 8 })
+  await page.waitForFunction(() => document.querySelector('#sp-req-teachers')?.value === '8')
+  await field('school').fill('另一所学校')
+  await save(200)
+  await page.locator('.sp-activity summary').click()
+  await page.getByText('查看历史版本', { exact: true }).click()
+  await page.getByText('恢复', { exact: true }).click()
+  const restored = page.waitForResponse(r => r.url().endsWith('/restore'))
+  await page.getByText('确认恢复第 1 版').click()
+  assert.equal((await restored).status(), 200)
+  assert.equal((await store.get(second)).revision, 3)
+  assert.equal((await store.get(first)).revision, 2)
+  await tools.get('study_planning_suggest').execute({ projectId: second, expectedRevision: 3,
+    suggestions: [{ kind: 'requirement', field: 'students', value: '95', sourceRef: '通知', excerpt: '学生95人' }] }, { callId: 'suggest' })
+  const choice = page.waitForResponse(r => r.url().endsWith('/decision'))
+  await page.getByText('采用', { exact: true }).click()
+  assert.equal((await choice).status(), 200)
+  assert.equal((await store.get(second)).requirements.students.status, 'confirmed')
+
+  // 阶段闸门与「助手的节奏」开关：助手不能越过没确认的阶段，开关只有浏览器里的用户能开，开到哪就只能做到哪。
+  const course = { upsert: [{ day: 1, startAt: '09:00', endAt: '11:00', title: '湿地观鸟课' }] }
+  const write = async body => {
+    const { revision } = await store.get(second)
+    return tools.get('study_planning_update').execute({ projectId: second, expectedRevision: revision, ...body }, { callId: 'gate' }).then(() => 'saved', e => e.message)
+  }
+  assert.match(await write({ itinerary: course }), /还没有经用户确认，助手不能先做「课程规划」/)
+  const direct = await app.inject({ method: 'POST', url: `/api/projects/${second}/planning/ahead`, headers: { authorization: 'Bearer ' + token },
+    payload: { expectedRevision: (await store.get(second)).revision, through: 'handbook' } })
+  assert.equal(direct.statusCode, 403, '只拿着租户令牌、没有代理签名的请求打不开开关')
+  const allowed = page.waitForResponse(r => r.url().endsWith('/ahead'))
+  await page.getByLabel('允许助手连续做到').selectOption('curriculum')
+  assert.equal((await allowed).status(), 200)
+  assert.equal((await store.get(second)).ahead.through, 'curriculum')
+  assert.equal(await write({ itinerary: course }), 'saved')
+  assert.match(await write({ proposalSections: [{ key: 'm01', content: '背景' }] }), /只允许助手连续做到「课程规划」/)
+  assert.equal((await store.get(second)).itinerary.length, 1)
+
+  const contact = { name: '模拟基地', category: 'base', contact: { person: '测试', address: '合成地址' } }
+  const tenant = { authorization: 'Bearer ' + token }
+  const api = '/api/context/suppliers'
+  assert.equal((await app.inject({ method: 'POST', url: api, headers: tenant, payload: contact })).statusCode, 403)
+  const result = await page.evaluate(async supplier => {
+    const target = '/study/api/context/suppliers'
+    const created = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(supplier) })
+    const list = await fetch(target)
+    const deck = await fetch('/study-deck/api/stage/attachment?fixture=1', { method: 'POST', body: 'fixture' })
+    return [created.status, (await list.text()).includes('合成地址'), deck.status]
+  }, contact)
+  assert.deepEqual(result, [201, true, 204])
+  assert.ok(!(await app.inject({ method: 'GET', url: api, headers: tenant })).body.includes('合成地址'))
+  assert.equal((await fetch('http://' + host + ':' + port + '/study-deck/api/stage/attachment?fixture=1',
+    { method: 'POST', body: 'fixture' })).status, 403)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(blocked, [])
+})

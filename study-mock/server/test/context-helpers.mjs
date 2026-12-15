@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 /**
  * 企业业务上下文中心测试的公用部分：租户凭据、建应用、multipart、现场生成 xlsx / docx 夹具。
  * 必须在导入任何 src/ 模块之前设置环境变量（config 在导入时求值）。

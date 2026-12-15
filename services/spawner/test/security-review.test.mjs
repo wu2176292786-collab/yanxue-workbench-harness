@@ -157,7 +157,13 @@ describeDb("security review (env blast radius + authorization matrix)", () => {
       "YX_GATEWAY_VIRTUAL_KEY", "MINIMAX_CN_API_KEY", "DSH_IMAGE_GEN_OPENAI_COMPAT_KEY",
       "YX_GATEWAY_BASE_URL", "YX_IMAGE_GATEWAY_BASE_URL", "YX_STUDY_API_BASE",
       "YX_STUDY_TENANT_HEADER",
+      // 联网代理服务的内网地址（不是凭据）：实例里的搜索和抓取经它出网。
+      "YX_WEB_PROXY_BASE",
     ]);
+    if (env.YX_WEB_PROXY_BASE !== undefined) {
+      const proxy = new URL(env.YX_WEB_PROXY_BASE);
+      assert.equal(proxy.username + proxy.password + proxy.search, "", "代理地址里不能带凭据");
+    }
     for (const key of Object.keys(env)) {
       assert.ok(allowedKeys.has(key), `实例 env 出现白名单外变量：${key}`);
     }

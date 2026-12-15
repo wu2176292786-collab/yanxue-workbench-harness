@@ -1,9 +1,12 @@
 /**
  * 阶段闸门：前一个阶段没有经用户确认，Agent 不能写后一个阶段的内容；
- * 例外只有用户明确同意「先把后面的做出来」，这份同意到用户下一次确认或重开阶段为止。
+ * 例外只有用户在工作台里打开「允许助手连续做到某个阶段」，范围由用户选，到用户下一次确认或重开阶段为止。
  * 用户自己在界面上改不受限制。JSONL 临时目录，不调外部服务。
  */
 process.env.AUTH_REQUIRED = 'false';
+// 测试里没有实例代理来签浏览器操作证明：让不带 x-yx-actor 的请求算用户（只在 NODE_ENV=test 下生效）。
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -59,7 +62,7 @@ test('需求没经用户确认：Agent 可以补需求，不能排行程、加�
   const book = await send('PATCH', '/handbooks/student', { chapters: { intro: '出发前请准备好望远镜。' } }, AGENT);
   assert.equal(book.json().error, 'stage_not_confirmed');
   const doc = await snap();
-  assert.deepEqual([doc.itinerary.length, doc.resources.length, doc.budgetItems.length, doc.ahead], [0, 0, 0, false]);
+  assert.deepEqual([doc.itinerary.length, doc.resources.length, doc.budgetItems.length, doc.ahead], [0, 0, 0, null]);
 });
 
 test('一次改了几个阶段：报最靠前那个没确认的；格式错误和越权先报', async () => {
@@ -78,7 +81,7 @@ test('用户确认一个阶段，Agent 才能做下一个，而且只能做下�
   await userConfirm('requirements');
   assert.equal((await send('PATCH', '', { itinerary: COURSE }, AGENT)).statusCode, 200);
   assert.equal((await send('PATCH', '', { resources: RESOURCE }, AGENT)).json().error, 'stage_not_confirmed', '课程还没确认');
-  assert.equal((await snap()).ahead, false);
+  assert.equal((await snap()).ahead, null);
 });
 
 test('用户自己在界面上改不受闸门限制', async () => {
@@ -86,32 +89,62 @@ test('用户自己在界面上改不受闸门限制', async () => {
   assert.equal((await send('PATCH', '', { itinerary: COURSE, resources: RESOURCE, budget: COST })).statusCode, 200);
 });
 
-test('用户同意先做后面的：这次和之后的写入都放行，并记在事件里；试运行如实报告用到了这份同意', async () => {
+test('只有用户能打开「允许助手连续做」，而且要选做到哪个阶段', async () => {
   const { send, snap } = await fresh();
-  const dry = await send('PATCH', '', { dryRun: true, proceedUnconfirmed: true, itinerary: COURSE }, AGENT);
-  assert.deepEqual([dry.json().aheadUsed, dry.json().wouldChange], [true, true]);
-  assert.equal((await snap()).ahead, false, '试运行不保存');
-  const first = await send('PATCH', '', { proceedUnconfirmed: true, itinerary: COURSE }, AGENT);
-  assert.equal(first.statusCode, 200, first.body);
-  assert.equal(first.json().ahead, true);
-  assert.ok(first.json().events.some((e) => e.type === 'ahead' && /同意助手不等逐步确认/.test(e.summary)));
-  assert.equal((await send('PATCH', '', { resources: RESOURCE, budget: COST }, AGENT)).statusCode, 200, '之后不用每次再同意');
+  const byAgent = await send('POST', '/ahead', { through: 'curriculum' }, AGENT);
+  assert.equal(byAgent.statusCode, 403);
+  assert.equal(byAgent.json().error, 'user_only');
+  // Agent 自己带上旧的「用户同意」标记也没用：后端不认任何来自 Agent 的同意。
+  assert.equal((await send('PATCH', '', { proceedUnconfirmed: true, itinerary: COURSE }, AGENT)).json().error, 'stage_not_confirmed');
+  assert.equal((await send('POST', '/ahead', { through: 'delivery' })).statusCode, 400);
+  const granted = await send('POST', '/ahead', { through: 'curriculum' });
+  assert.equal(granted.statusCode, 200, granted.body);
+  assert.equal(granted.json().ahead, 'curriculum');
+  assert.ok(granted.json().events.some((e) => e.type === 'ahead' && e.actor === 'user' && /连续做到「课程规划」/.test(e.summary)));
+  assert.equal((await send('POST', '/ahead', { through: 'curriculum' })).json().changed, false);
+  assert.equal((await send('POST', '/ahead', { through: null })).json().ahead, null);
+  assert.equal((await snap()).ahead, null);
+});
+
+test('允许有范围：做到用户选的阶段为止，再往后照样拒绝，并说清楚超出了范围', async () => {
+  const { send } = await fresh();
+  await send('POST', '/ahead', { through: 'resources' });
+  assert.equal((await send('PATCH', '', { itinerary: COURSE }, AGENT)).statusCode, 200);
+  assert.equal((await send('PATCH', '', { resources: RESOURCE, budget: COST }, AGENT)).statusCode, 200);
+  const beyond = await send('PATCH', '', { proposal: { sections: { m01: '背景' } } }, AGENT);
+  assert.equal(beyond.json().error, 'stage_not_confirmed');
+  assert.match(beyond.json().message, /用户只允许助手连续做到「资源计调」，「研学方案」超出了这个范围/);
+  assert.equal((await send('PATCH', '/handbooks/student', { chapters: { intro: '出发前请准备好望远镜。' } }, AGENT)).json().error, 'stage_not_confirmed');
+  await send('POST', '/ahead', { through: 'handbook' });
+  assert.equal((await send('PATCH', '', { proposal: { sections: { m01: '背景' } } }, AGENT)).statusCode, 200);
   assert.equal((await send('PATCH', '/handbooks/student', { chapters: { intro: '出发前请准备好望远镜。' } }, AGENT)).statusCode, 200);
 });
 
-test('这份同意重启后还在；用户确认或重开任何阶段后作废', async () => {
+test('这份允许重启后还在；用户确认或重开任何阶段后作废', async () => {
   const { send, snap, userConfirm, restart } = await fresh();
   await send('PATCH', '', { requirements: { teachers: 8, contact: '王老师', endDate: '2027-04-12' } });
-  await send('PATCH', '', { proceedUnconfirmed: true, itinerary: COURSE }, AGENT);
+  await send('POST', '/ahead', { through: 'resources' });
+  await send('PATCH', '', { itinerary: COURSE }, AGENT);
   await restart();
-  assert.equal((await snap()).ahead, true);
+  assert.equal((await snap()).ahead, 'resources');
   await userConfirm('requirements');
-  assert.equal((await snap()).ahead, false, '用户重新按阶段把关');
+  assert.equal((await snap()).ahead, null, '用户重新按阶段把关');
   assert.equal((await send('PATCH', '', { resources: RESOURCE }, AGENT)).json().error, 'stage_not_confirmed');
-  await send('PATCH', '', { proceedUnconfirmed: true, resources: RESOURCE }, AGENT);
-  assert.equal((await snap()).ahead, true);
+  await send('POST', '/ahead', { through: 'resources' });
   assert.equal((await send('POST', '/stages/requirements/reopen', {})).statusCode, 200);
-  assert.equal((await snap()).ahead, false);
+  assert.equal((await snap()).ahead, null);
+});
+
+test('登记成果也过闸门：方案没轮到时，助手不能先登记方案、手册、预算表', async () => {
+  const { send } = await fresh();
+  await send('PATCH', '', { requirements: { teachers: 8 } });
+  for (const [type, previous] of [['proposal', '资源计调'], ['student_handbook', '研学方案'], ['teacher_handbook', '研学方案'], ['budget_sheet', '课程规划']]) {
+    const res = await send('POST', '/artifacts', { type, title: '成果', url: '/files/x.docx' }, AGENT);
+    assert.equal(res.json().error, 'stage_not_confirmed', type);
+    assert.ok(res.json().message.includes(`「${previous}」还没有经用户确认`), res.json().message);
+  }
+  assert.equal((await send('POST', '/artifacts', { type: 'other', title: '踩点照片', url: '/files/x.zip' }, AGENT)).statusCode, 200);
+  assert.equal((await send('POST', '/artifacts', { type: 'proposal', title: '方案', url: '/files/x.docx' })).statusCode, 200, '用户自己登记不受限制');
 });
 
 test('确认过期后（上游改了）闸门重新关上', async () => {

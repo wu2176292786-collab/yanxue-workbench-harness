@@ -1,8 +1,10 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {createStudentA5PaidGateway} from '../src/planning/student-a5/paid-gateway-client.ts';
-import {verifyStudentA5BrowserProof} from '../src/planning/student-a5/browser-proof.ts';
+import {createStudentA5PaidGateway} from '../src/student-a5/delivery/paid-gateway-client.ts';
+import {verifyStudentA5BrowserProof} from '../src/student-a5/delivery/browser-proof.ts';
 import {issueStudentA5BrowserProof,studentA5ProjectId} from '../../../services/spawner/src/proxy/student-a5-browser-proof.ts';
 import {verifyA5Dispatch} from '../../../services/gateway-front/src/student-a5-paid.ts';
 
@@ -53,7 +55,7 @@ test('student A5 dispatch uses the exact model price and sufficient balance',asy
 
 test('paid route needs the scoped browser proof; refresh and recovery never dispatch',async()=>{
   const [{default:fastify},{registerStudentA5PaidRoutes},{draftFromSelection}] = await Promise.all([
-    import('fastify'),import('../src/planning/student-a5/paid-routes.ts'),
+    import('fastify'),import('../src/student-a5/delivery/paid-routes.ts'),
     import('../src/planning/student-a5/content.mjs'),
   ]);
   const field=value=>({value,status:'confirmed'});
@@ -108,7 +110,7 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     assert.deepEqual(decisions,[{choice:'skip-pending',expectedAttempt:1}]);
     assert.equal(dispatch,1);
     assert.equal(lookups,1);
-    const {acceptedStudentA5Assets}=await import('../src/planning/student-a5/approved-art.ts');
+    const {acceptedStudentA5Assets}=await import('../src/student-a5/delivery/approved-art.ts');
     const png=Buffer.alloc(60,1), digest=createHash('sha256').update(png).digest('hex');
     const reviewed={slot:'cover',state:'accepted',digest};
     const reader={status:()=>[reviewed],image:()=>png};
@@ -126,7 +128,7 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
 });
 
 test('runtime requires all pilot inputs and reads the current virtual key after rotation',async()=>{
-  const {studentA5PaidRuntime}=await import('../src/planning/student-a5/paid-runtime.ts');
+  const {studentA5PaidRuntime}=await import('../src/student-a5/delivery/paid-runtime.ts');
   const cfg={YX_STUDENT_A5_DRAFT_TENANT:'t_a',YX_STUDENT_A5_PILOT_INSTANCE_ID:'inst_a',
     YX_STUDENT_A5_BROWSER_PROOF_KEY:'a'.repeat(64),YX_STUDENT_A5_DISPATCH_SECRET:'b'.repeat(64),
     YX_STUDENT_A5_IMAGE_GATEWAY_URL:'http://gateway-front:4000/v1',

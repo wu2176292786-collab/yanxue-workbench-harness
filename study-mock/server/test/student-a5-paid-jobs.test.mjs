@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createStudentA5PaidJobs } from '../src/planning/student-a5/paid-jobs.ts';
+import { createStudentA5PaidJobs } from '../src/student-a5/delivery/paid-jobs.ts';
 
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
@@ -167,7 +167,7 @@ test('no dispatch if journal path is unsafe; damaged stored bytes cannot be read
 test('a separate process dying inside dispatch leaves exactly one recoverable intent on disk',async t=>{
   const {spawnSync}=await import('node:child_process');
   const f=fixture(t);
-  const moduleUrl=new URL('../src/planning/student-a5/paid-jobs.ts',import.meta.url).href;
+  const moduleUrl=new URL('../src/student-a5/delivery/paid-jobs.ts',import.meta.url).href;
   const code=`
     import {createStudentA5PaidJobs} from ${JSON.stringify(moduleUrl)};
     import {writeSync} from 'node:fs';

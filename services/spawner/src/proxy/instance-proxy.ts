@@ -1,3 +1,4 @@
+import { browserHeader, proofPath, signBrowser } from './browser-proof.ts';
 import { currentStudentA5Quote, issueStudentA5BrowserProof, studentA5ProjectId, studentA5ProofHeader } from './student-a5-browser-proof.ts';
 /**
  * 实例反向代理（TASK-3.4，契约 1 §10 / DECISIONS D1 方式 B）。
@@ -327,6 +328,28 @@ export class InstanceProxy {
         const upstream = await this.forward(req,res,session,{raw,proof});
         this.stream(upstream,res);return;
       }
+      const path = proofPath(req.url);
+      if (path && req.method && req.headers['sec-fetch-site'] === 'same-origin' &&
+          user.tenantId && row.tenant_id === user.tenantId && row.user_id === user.userId &&
+          (retryable || (req.headers.origin?.startsWith('https://') && this.sameDocumentOrigin(req)))) {
+        const raw = await readBody(req, 21 * 1024 * 1024).catch(() => null);
+        if (!raw) return writePlain(res, 413, '请求过大。');
+        const signed = () => signBrowser(process.env.YX_BROWSER_PROOF_KEY?.trim() ?? '',
+          user.tenantId!, row.id, req.method!, path, req.headers['content-type'] ?? '', raw);
+        const browser = signed();
+        if (!browser) return writePlain(res, 503, '工作台浏览器验证未配置。');
+        const first = await this.forward(req, res, session, { raw, browser });
+        if (first.statusCode === 401 && retryable) {
+          const refreshed = await this.manager.refreshSession(row.id);
+          if (refreshed) {
+            first.resume();
+            this.stream(await this.forward(req, res, refreshed, { raw, browser: signed()! }), res);
+            return;
+          }
+        }
+        this.stream(first, res);
+        return;
+      }
       const first = await this.forward(req, res, session);
       if (first.statusCode === 401 && retryable) {
         this.logger(`实例 ${row.id} 上游 401，重换会话后重试一次`);
@@ -420,14 +443,15 @@ export class InstanceProxy {
     req: IncomingMessage,
     res: ServerResponse,
     session: RuntimeSessionView,
-    buffered?: {raw:Buffer;proof:string},
+    buffered?: {raw:Buffer;proof?:string;browser?:string},
   ): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
       const headers = this.requestHeaders(req, session.publicAuthority, session.pageCookie);
       if (buffered) {
         delete headers["transfer-encoding"];
         headers["content-length"]=String(buffered.raw.length);
-        headers[studentA5ProofHeader]=buffered.proof;
+        if (buffered.proof) headers[studentA5ProofHeader] = buffered.proof;
+        if (buffered.browser) headers[browserHeader] = buffered.browser;
       }
       const upstream = httpRequest(
         {
@@ -610,7 +634,7 @@ export class InstanceProxy {
     for (const [name, value] of Object.entries(req.headers)) {
       const lower = name.toLowerCase();
       if (typeof value === "undefined") continue;
-      if (REQUEST_SKIP.has(lower) || lower === studentA5ProofHeader) continue;
+      if (REQUEST_SKIP.has(lower) || lower === browserHeader || lower === studentA5ProofHeader) continue;
       if (lower.startsWith("proxy-")) continue;
       if (upgrade && (lower === "sec-websocket-key" || lower === "sec-websocket-version" ||
           lower === "sec-websocket-protocol" || lower === "sec-websocket-extensions")) {

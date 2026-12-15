@@ -11,6 +11,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.AUTH_REQUIRED = 'false'
+// 评测里没有实例代理来签浏览器操作证明：不带 x-yx-actor 的请求（评测台模拟的用户操作）算用户。
+process.env.NODE_ENV = 'test'
+process.env.YX_LOCAL_TRUST_BROWSER = '1'
 process.env.YX_DATA_DIR ??= mkdtempSync(join(tmpdir(), 'yx-evals-'))
 
 const server = new URL('../study-mock/server/src/', import.meta.url)
@@ -60,6 +63,7 @@ export async function openRun() {
   }
   const projectId = (await user('POST', '/api/projects', PROJECT)).project.projectId
   const sheetPath = `/api/projects/${projectId}/studio/sheet`
+  const planningPath = `/api/projects/${projectId}/planning`
   const exec = { signal: new AbortController().signal }
   // 示范脚本用的工具：真实的工具代码。参数不合格的调用到不了后端，在这里补记一笔。
   const tools = Object.fromEntries(studioTools(new StudyApi({ baseUrl: base })).map(tool => [tool.name, async (args) => {
@@ -75,13 +79,19 @@ export async function openRun() {
     const response = await fetch(`${base}${path}`, { method, headers: { 'x-yx-actor': 'agent', ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
     return response.ok ? response.json() : null
   }
-  const planningPath = `/api/projects/${projectId}/planning`
   return {
     projectId, base, tools, calls, agent, planningPath,
     planning: () => user('GET', planningPath),
     user: {
       add: items => user('POST', `${sheetPath}/items`, { items }),
       confirmAll: () => user('POST', `${sheetPath}/confirm`, {}),
+      /** 用户在图像工作台里勾选这几种物料的行，点「交给助手生成」。 */
+      approveRun: async materialIds => {
+        const { items } = await user('GET', sheetPath)
+        return user('POST', `${sheetPath}/runs`, { rows: items.filter(item => materialIds.includes(item.materialId)).map(item => ({ rowId: item.rowId, expectedRevision: item.revision })) })
+      },
+      /** 用户在策划工作台里把「助手的节奏」改成连续做到某个阶段。 */
+      allowAhead: async through => user('POST', `${planningPath}/ahead`, { expectedRevision: (await user('GET', planningPath)).revision, through }),
       sheet: () => user('GET', sheetPath),
     },
     sheet: () => user('GET', sheetPath),

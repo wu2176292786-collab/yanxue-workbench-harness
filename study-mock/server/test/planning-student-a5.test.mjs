@@ -1,3 +1,5 @@
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { studentA5Source, checkStudentA5Draft } from '../src/planning/student-a5/source.ts';
@@ -61,7 +63,7 @@ test('illustration instructions do not bypass the existing privacy check',()=>{
 });
 
 test('final-step art request cannot skip the content gate or send the booklet page',async()=>{
-  const {planStudentA5Illustrations}=await import('../src/planning/student-a5/illustration-plan.ts');
+  const {planStudentA5Illustrations}=await import('../src/student-a5/delivery/illustration-plan.ts');
   const {doc,review,selection}=fixture();
   selection.stations[1].illustrationBrief='石头和落叶放在观察盒，左侧留空';
   const source=studentA5Source(doc,review);

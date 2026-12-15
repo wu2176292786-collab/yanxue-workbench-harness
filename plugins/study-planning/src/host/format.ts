@@ -50,6 +50,15 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   if (lead) lines.push(lead)
   lines.push(`项目「${snap.projectName}」（${snap.projectId}）策划数据：第 ${snap.revision} 版${snap.persisted ? '' : '（还没保存过，以下只是项目资料里已有的信息）'}。下次修改时 expectedRevision 填 ${snap.revision}。`)
 
+  // 助手能做到哪一步：让模型不用试错就知道该在哪停下。
+  const AHEAD: Record<string, string> = { curriculum: '课程规划', resources: '资源计调', proposal: '研学方案', handbook: '研学手册' }
+  lines.push(snap.ahead && AHEAD[snap.ahead]
+    ? `【工作节奏】用户允许你不等逐步确认，连续做到「${AHEAD[snap.ahead]}」为止。做到这里就停下汇报，不要做更后面的阶段，也不要去做用户没提的物料。每个阶段仍然要用户自己确认。`
+    : '【工作节奏】一次只做一个阶段：前一个阶段用户确认了，才能写下一个阶段的内容。用户说「确认」「下一步」时，提醒用户在工作台里点确认，然后停下来等。')
+
+  const locked = Object.entries(snap.fields as Record<string, any>).filter(([key]) => snap.requirements[key]?.status === 'confirmed').map(([, spec]) => spec.label)
+  if (locked.length) lines.push(`【用户已确认，只有用户能改】${locked.join('、')}。用户明确要求改其中某项时，用 study_planning_suggest 提交建议，由用户在工作台里采纳；用户只是在问，就只回答，不提交修改。`)
+
   if (snap.suggestions?.length) {
     lines.push('【待核对建议，不是已采纳事实，不能用于计算或交付】')
     for (const row of snap.suggestions) lines.push(`- ${row.label}（${row.field ?? row.itemId}）${row.stale ? '原资料已变' : '待用户处理，请勿重复提交'}`)

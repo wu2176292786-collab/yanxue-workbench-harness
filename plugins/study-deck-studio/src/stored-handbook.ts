@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildDeckFromSource, DEFAULT_DECK_COPY } from './deck-generate.ts'
-import { storedSource, type StoredInput } from '../../study-manual/src/stored-source.ts'
+import { storedSource, type StoredInput } from 'dsh-study-manual/document-api'
 import type { DeckStudioConfig } from './tools.ts'
 
 export async function generateStoredHandbook(args: StoredInput, config: DeckStudioConfig) {

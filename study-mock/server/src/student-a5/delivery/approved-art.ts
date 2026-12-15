@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {HttpError} from '../../errors.ts';
-import type {PlanningDoc} from '../model.ts';
+import type {PlanningDoc} from '../../planning/model.ts';
 import {planStudentA5Illustrations} from './illustration-plan.ts';
 import type {A5PaidRoutesJobs} from './paid-routes.ts';
-import {checkStudentA5Draft} from './source.ts';
+import {checkStudentA5Draft} from '../../planning/student-a5/source.ts';
 
 const tagged=/^[a-f0-9]{64}$/;
 /** Only adopted PNGs may enter the document renderer. Original/native text

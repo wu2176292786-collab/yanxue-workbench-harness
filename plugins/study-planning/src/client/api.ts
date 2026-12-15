@@ -176,8 +176,8 @@ export interface Snapshot {
   budget: BudgetSummary
   quality: QualityReport
   stages: StageView[]
-  /** 用户已同意助手不等逐步确认、先做后面的阶段（到下一次确认或重开阶段为止）。旧后端没有这个字段。 */
-  ahead?: boolean
+  /** 用户允许助手不等逐步确认、连续做到的阶段；null = 没有允许（到下一次确认或重开阶段为止）。旧后端没有这个字段。 */
+  ahead?: 'curriculum' | 'resources' | 'proposal' | 'handbook' | null
   events: PlanningEvent[]
   changed?: boolean
   impact?: Impact
@@ -228,7 +228,9 @@ export interface Handbook {
   keys: string[]
   chapters: Record<string, { content: string; source: Actor; stale: boolean; staleReason: string | null }>
 }
+export type Version = Pick<Snapshot, 'revision' | 'updatedAt' | 'updatedBy'>
 export const planningApi = {
+  history: (id: string) => request<{ versions: Version[] }>('GET', `projects/${encodeURIComponent(id)}/planning/history`),
   handbook: (id: string, audience: Audience) => request<Handbook>('GET', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`),
   saveHandbook: (id: string, audience: Audience, body: { expectedRevision: number; chapters: Record<string, string>; keep?: string[] }) =>
     request<Handbook>('PATCH', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`, body),

@@ -93,6 +93,9 @@ describeDb("radar adopt credits", () => {
                 radar_notice_versions, radar_notices, radar_provider_cursors, audit_log,
                 credit_ledger, credit_wallets, credit_daily_grants, credit_redemptions, users RESTART IDENTITY CASCADE`,
     );
+    // 这组用例按「每天 50 免费积分」算账。积分参数存在库里、跨测试文件共用（credits-attack 会把它改成 0），
+    // 所以这里明确设回去，不依赖别的文件留下的状态。
+    await pool.query(`UPDATE credit_settings SET daily_free_credits = 50 WHERE id = true`);
     for (const u of [ALICE, BOB]) {
       await pool.query(`INSERT INTO users (id, tenant_id, username, password_hash) VALUES ($1, $2, $3, 'test-hash')`, [u.userId, u.tenantId, u.username]);
     }

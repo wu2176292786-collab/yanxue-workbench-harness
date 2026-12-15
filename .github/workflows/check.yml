@@ -89,6 +89,25 @@ jobs:
         working-directory: plugins/study-manual
         run: python tests/layout_test.py
 
+  browser:
+    # 真实浏览器经 Spawner 代理和插件代理访问后端：保存、冲突、切换项目、历史恢复、阶段闸门、浏览器操作证明。
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          for package in study-mock/server services/spawner plugins/study-material-design plugins/study-deck-studio plugins/study-planning; do
+            (cd "$package" && npm ci --no-audit --no-fund)
+          done
+      - name: 策划工作台浏览器回归
+        working-directory: plugins/study-planning
+        run: |
+          npx playwright install chromium --only-shell
+          npm run test:e2e
+
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10

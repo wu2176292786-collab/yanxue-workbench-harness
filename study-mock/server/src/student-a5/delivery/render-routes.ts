@@ -1,8 +1,9 @@
+import { actorOf } from '../../browser-proof.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../../errors.ts';
-import { hash } from '../handbook-store.ts';
-import type { PlanningDoc } from '../model.ts';
-import { checkStudentA5Draft } from './source.ts';
+import { hash } from '../../planning/handbook-store.ts';
+import type { PlanningDoc } from '../../planning/model.ts';
+import { checkStudentA5Draft } from '../../planning/student-a5/source.ts';
 import type { StudentA5RenderRuntime } from './render-runtime.ts';
 import {isA5Proof,readA5File,saveA5Pair,type A5Format,type A5Snapshot} from './render-store.ts';
 
@@ -18,7 +19,7 @@ const key=/^[a-zA-Z0-9_-]{1,64}$/;
 const allowedProofIssues=new Set(['pending','date_missing','venue_missing','meeting_missing']);
 const png=Buffer.from('89504e470d0a1a0a','hex');
 const enabled=(req:FastifyRequest,ctx:A5RenderContext)=>!!ctx.renderRuntime&&
-  req.tenant?.sub===ctx.pilotTenant&&req.tenant?.inst===ctx.renderRuntime.instance&&req.headers['x-yx-actor']!=='agent';
+  req.tenant?.sub===ctx.pilotTenant&&req.tenant?.inst===ctx.renderRuntime.instance&&actorOf(req)==='user';
 export async function canRenderStudentA5(req:FastifyRequest,ctx:A5RenderContext){
   return enabled(req,ctx)&&await ctx.renderRuntime!.available();
 }

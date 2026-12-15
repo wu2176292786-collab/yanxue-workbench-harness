@@ -83,7 +83,7 @@ GitHub 上每个 PR 会自动跑同一个脚本（`.github/workflows/check.yml`�
 lint 用 Biome（`biome.json`，工具装在 `scripts/lint/`），只开了一小组「肯定是错」的规则，不管代码风格。
 
 某一步确实有暂时修不了的失败时，记进 `scripts/check-baseline.json`（`{ "<包>:<步骤>": { "maxFail": 数量, "why": "原因" } }`）。
-基线不是豁免：结果表每次都会列出来，失败数超过基线就算新增失败。目前基线里有两项：Spawner 连数据库后的 4 个失败用例、lint 的 18 处旧问题。
+基线不是豁免：结果表每次都会列出来，失败数超过基线就算新增失败。目前基线是空的：全部通过。
 
 PR 说明必须包含：
 

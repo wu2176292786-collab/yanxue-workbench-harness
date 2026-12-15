@@ -1,9 +1,9 @@
 import { MATERIAL_BY_ID, defaultSizeIndex, type MaterialSpec } from './materials.ts'
 import { MATERIAL_PROMPTS, type FieldSpec } from './prompts.ts'
 import { formOf, rememberGeneration, type StudioState } from './store.ts'
-import { confirmSheetItem, getSheet, patchSheetItem, sheetItemPrompt, sheetPatchFromForm, type SheetItem, type SheetForm } from './sheet-api.ts'
+import { archiveSheetItem, confirmSheetItem, getSheet, patchSheetItem, sheetItemPrompt, sheetPatchFromForm, type SheetItem, type SheetForm } from './sheet-api.ts'
 import { requestStudioPrompt, studioPromptBody } from './core-api.ts'
-import { getVisual, type VisualDoc } from './visual.ts'
+import { getVisual, uploadImage, type VisualDoc } from './visual.ts'
 import { fetchCreditPricing } from '../credits/api.ts'
 import type { ProjectScope } from './workspace.ts'
 
@@ -23,7 +23,11 @@ export function eligible(row: SheetItem) {
     && !!row.size && !row.assetId && row.state !== 'done' && typeof row.revision === 'number'
 }
 
-export function entryFor(material: MaterialSpec, state: StudioState, facts: ProjectScope['facts'], row?: SheetItem): BatchEntry {
+/**
+ * @param opened 这一行正开在右边的表单里：用户刚在表单里填的内容还没存回清单，勾选时以表单为准，
+ *   不然批量窗口会说「请填写队名」，而用户明明刚填过。
+ */
+export function entryFor(material: MaterialSpec, state: StudioState, facts: ProjectScope['facts'], row?: SheetItem, opened = false): BatchEntry {
   const id = material.id
   const picked = row ? (row.size?.custom ? 'custom' : row.size?.index ?? 0) : state.sizeIndex[id] ?? defaultSizeIndex(material)
   const custom = state.custom[id]
@@ -31,6 +35,13 @@ export function entryFor(material: MaterialSpec, state: StudioState, facts: Proj
     ? { w: Number(custom?.w || 0), h: Number(custom?.h || 0), unit: custom?.unit ?? material.sizes[0]!.unit }
     : material.sizes[picked] ?? material.sizes[0]!)
   const values = { ...(row ? row.values : state.values[id]) }
+  if (row && opened) {
+    for (const field of MATERIAL_PROMPTS[id]!.fields) {
+      const typed = state.values[id]?.[field.key]
+      if (typed === undefined) continue
+      if (typed.trim()) values[field.key] = typed; else delete values[field.key]
+    }
+  }
   if (!row && facts) {
     for (const field of MATERIAL_PROMPTS[id]!.fields) {
       if (!field.from || Object.hasOwn(values, field.key)) continue
@@ -40,8 +51,8 @@ export function entryFor(material: MaterialSpec, state: StudioState, facts: Proj
   }
   return {
     key: row ? 'row:' + row.rowId : 'new:' + id, row, material, materialId: id,
-    picked, size, values, style: row ? row.style ?? '' : state.style,
-    extra: row ? row.extra ?? '' : state.extras[id] ?? '', format: 'PNG',
+    picked, size, values, style: row && !opened ? row.style ?? '' : state.style,
+    extra: row && !opened ? row.extra ?? '' : state.extras[id] ?? '', format: 'PNG',
   }
 }
 
@@ -118,6 +129,21 @@ export interface BatchRun {
   host(): BatchHost
   signal: AbortSignal
   progress(key: string, status: string, blob?: Blob): void
+}
+
+/**
+ * 把批量出的这张稿归档到它的清单行：先存进素材中心，再把这一行标成已归档。
+ * 只在用户点了「归档」之后调用——出稿不等于定稿，用户不满意可以不归档、回清单重做。
+ */
+export async function archiveResult(projectId: string, entry: BatchEntry, image: Blob, signal?: AbortSignal,
+  deps: { upload: typeof uploadImage; complete: (...args: Parameters<typeof archiveSheetItem>) => Promise<SheetItem['check'] | void> } = { upload: uploadImage, complete: archiveSheetItem }): Promise<{ assetId: string; check: SheetItem['check'] }> {
+  if (!entry.row) throw Error('这一项不在物料清单里，没有可归档的行')
+  // 素材中心按文件内容校验类型，只收 PNG / JPEG；别的格式如实说明，不悄悄转码。
+  if (!/^image\/(png|jpeg)$/.test(image.type)) throw Error(`这张图是 ${image.type || '未知格式'}，素材中心只收 PNG / JPEG，请下载后另行处理`)
+  const name = `${entry.material.name}${entry.values.title ? '-' + entry.values.title : ''}`.replaceAll('/', '-').slice(0, 60) + (image.type === 'image/png' ? '.png' : '.jpg')
+  const asset = await deps.upload(image, name, projectId, signal, [entry.material.name])
+  const check = await deps.complete(projectId, entry.row.rowId, asset.id, signal)
+  return { assetId: asset.id, check: check ?? null }
 }
 
 export async function runBatch(opts: BatchRun) {

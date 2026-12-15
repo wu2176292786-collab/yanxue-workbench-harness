@@ -12,12 +12,12 @@ function fixture(priceSource) {
       quantity: 30, unit: '人', unitPriceMinor: 1234, priceSource }] },
   }, 'user', 2).doc;
   // 这组测试看的是成本锁，不是阶段闸门：按「用户已同意助手先做后面的阶段」来建数据。
-  doc.ahead = { grantedAt: 2 };
+  doc.ahead = { through: 'handbook', grantedAt: 2 };
   return doc;
 }
 const cost = fields => ({ budget: { upsert: [{ itemId: 'a', ...fields }] } });
 function denied(doc, patch) {
-  assert.throws(() => applyPatch(doc, { overrideConfirmed: true, ...patch }, 'agent', 3),
+  assert.throws(() => applyPatch(doc, patch, 'agent', 3),
     { status: 403, code: 'user_only' });
 }
 

@@ -9,12 +9,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../errors.ts';
+import { actorOf } from '../browser-proof.ts';
 
 export interface TelemetryEvent {
   at: number;
   tenantId: string | null;
   projectId: string | null;
-  /** user = 界面；agent = 带 x-yx-actor: agent 的请求（只是标记，不是凭据）。 */
+  /** user = 带实例代理签名的浏览器请求；agent = 其余（见 ../browser-proof.ts）。 */
   actor: 'user' | 'agent';
   area: 'sheet' | 'planning' | 'studio' | 'ui';
   /** 操作名，例如 sheet.add、planning.confirm_stage、ui.generate_click。 */
@@ -81,6 +82,8 @@ const ROUTES: { method: string; pattern: RegExp; area: TelemetryEvent['area']; o
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/confirm$/, area: 'sheet', op: 'sheet.confirm_all' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/items\/[^/]+\/reopen$/, area: 'sheet', op: 'sheet.reopen' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/items\/[^/]+\/prompt$/, area: 'sheet', op: 'sheet.request_generation' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/runs$/, area: 'sheet', op: 'sheet.approve_run' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/studio\/sheet\/runs\/[^/]+\/cancel$/, area: 'sheet', op: 'sheet.cancel_run' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/materials\/[^/]+\/complete$/, area: 'sheet', op: 'sheet.archive' },
   { method: 'DELETE', pattern: /^\/api\/projects\/([^/]+)\/materials\/[^/]+$/, area: 'sheet', op: 'sheet.remove' },
   { method: 'POST', pattern: /^\/api\/studio\/prompt$/, area: 'studio', op: 'studio.prompt' },
@@ -88,6 +91,8 @@ const ROUTES: { method: string; pattern: RegExp; area: TelemetryEvent['area']; o
   { method: 'PATCH', pattern: /^\/api\/projects\/([^/]+)\/planning$/, area: 'planning', op: 'planning.edit' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/stages\/[^/]+\/confirm$/, area: 'planning', op: 'planning.confirm_stage' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/stages\/[^/]+\/reopen$/, area: 'planning', op: 'planning.reopen_stage' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/ahead$/, area: 'planning', op: 'planning.allow_ahead' },
+  { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/restore$/, area: 'planning', op: 'planning.restore' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/suggestions$/, area: 'planning', op: 'planning.suggest' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/suggestions\/[^/]+\/decision$/, area: 'planning', op: 'planning.decide_suggestion' },
   { method: 'POST', pattern: /^\/api\/projects\/([^/]+)\/planning\/artifacts$/, area: 'planning', op: 'planning.register_artifact' },
@@ -98,6 +103,7 @@ const ROUTES: { method: string; pattern: RegExp; area: TelemetryEvent['area']; o
 /** 界面上报的事件：名字和字段都是白名单，别的一律拒绝。 */
 const UI_EVENTS: Record<string, readonly string[]> = {
   'ui.generate_click': ['materialId', 'fromSheet', 'smart'],
+  'ui.hand_over_run': ['rows'],
   // 从清单出现待确认的行，到用户点确认，隔了多久：间隔极短说明没看就点了。
   'ui.sheet_confirm_click': ['msSinceShown', 'all', 'rows'],
   'ui.sheet_open_row': ['state'],
@@ -123,7 +129,7 @@ export function registerTelemetry(app: FastifyInstance, ctx: TelemetryCtx): void
       const path = req.url.split('?')[0]!;
       const route = ROUTES.find((r) => r.method === req.method && r.pattern.test(path));
       if (!route) return payload;
-      const actor = req.headers['x-yx-actor'] === 'agent' ? 'agent' : 'user';
+      const actor = actorOf(req);
       if (route.agentOnly && actor !== 'agent') return payload;
       const status = reply.statusCode;
       let code: string | null = null;
