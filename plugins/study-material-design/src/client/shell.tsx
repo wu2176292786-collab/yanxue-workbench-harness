@@ -375,7 +375,7 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, on
 export interface TopBarProps {
   select: (panelId: string | null) => void
   back: () => void
-  openWorkspace: () => void
+  openWorkspace: (sessionId?: string) => void
   useSessionList: SessionListHook
   openSession: (sessionId: string) => void
   newSession: () => void
@@ -392,7 +392,7 @@ export function StudyTopBar({ select, back, openWorkspace, useSessionList, openS
   // 记住当前会话：模板中心「回到对话」要把提示词写回这里。
   useEffect(() => { rememberStudySession(sessionId) }, [sessionId])
   useEffect(() => { if (sessionId) syncSession(sessionId) }, [sessionId, syncSession])
-  useEffect(() => { try { openWorkspace() } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace])
+  useEffect(() => { try { openWorkspace(sessionId) } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace, sessionId])
   const name = String(ws?.facts?.name ?? '新的研学项目')
   const status = !ws?.projectId ? '待开始' : '已立项'
   return <div data-study-shell="" style={{ width: '100%' }}>
@@ -402,7 +402,7 @@ export function StudyTopBar({ select, back, openWorkspace, useSessionList, openS
       <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
       <span style={{ flex: 1 }} />
-      <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={openWorkspace}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
+      <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={() => openWorkspace()}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
       <CreditsPill />
       <AvatarMenu />
     </div>

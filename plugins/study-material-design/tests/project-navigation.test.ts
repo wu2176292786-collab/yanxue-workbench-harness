@@ -124,3 +124,24 @@ test('删除后读取回退项目期间，手动切换对话优先', async () =>
   assert.deepEqual(writes, [])
   assert.deepEqual(opened, [])
 })
+
+test('切回旧对话时，等待已发出的焦点写入，最后选择的项目与对话一致', async () => {
+  const { nav, deps, state, opened, writes } = setup()
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const write = deps.focus
+  deps.focus = async (id, session) => {
+    if (id === 'p_b') { started.resolve(); await release.promise }
+    await write(id, session)
+  }
+  const slow = nav.openProject('p_b', '乙', 'shared')
+  await started.promise
+  nav.cancel()
+  const back = nav.syncSession('old')
+  release.resolve()
+  await Promise.all([slow, back])
+  assert.equal(state.current, 'p_a')
+  assert.deepEqual(writes, [['p_b', 'shared'], ['p_a', undefined]])
+  assert.deepEqual(opened, [])
+  assert.equal(state.changed, 1)
+})

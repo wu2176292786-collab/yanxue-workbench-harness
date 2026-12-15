@@ -17,8 +17,12 @@ export function currentStudySession(): string | undefined {
 }
 
 /** Links are ordered most-recent first; deleted sessions and subagents have no project chat entry. */
-export function projectConversations(ids: readonly string[] | undefined, existing: Record<string, { parentSessionId?: string | null } | undefined>) {
-  return (ids ?? []).filter(id => existing[id] && !existing[id]!.parentSessionId)
+interface SessionLineage { parentSessionId?: string | null; parentId?: string | null; origin?: string }
+export function projectConversations(ids: readonly string[] | undefined, existing: Record<string, SessionLineage | undefined>) {
+  return (ids ?? []).filter(id => {
+    const session = existing[id]
+    return session && !session.parentId && !session.parentSessionId && session.origin !== 'subagent'
+  })
 }
 
 /** 和宿主的「新建对话」一样，优先当前工作区，其次是最近使用过的工作区。 */
@@ -41,10 +45,11 @@ export function projectWorkspace(
 }
 
 interface Project { projectId: string; name: string }
-export type ReadFallback = () => Promise<{ project: Project | null; sessionId?: string }>
+interface Target { project: Project | null; sessionId?: string }
+export type ReadFallback = () => Promise<Target>
 interface Navigation {
   createSession(): Promise<string>
-  openSession(id: string, draft?: string): void
+  openSession(id: string, draft?: string, planning?: boolean): void
   read(): Promise<{ links: Record<string, string[]>; projectId: string | null }>
   focus(projectId: string, sessionId?: string): Promise<void>
   changed(): void
@@ -56,19 +61,25 @@ export function createProjectNavigation(nav: Navigation) {
   let pinned: string | undefined
   const cancel = () => { ++serial; pinned = undefined }
 
-  const enter = async (project: Project | null, sessionId?: string, fallback?: ReadFallback) => {
+  // 已经发出的 focus 不能撤销。后续写入和会话回读都等它结束，避免旧请求最后落盘。
+  let pending = Promise.resolve()
+  const focus = (request: number, projectId: string, sessionId?: string) => {
+    const write = pending.then(() => {
+      if (request === serial) return nav.focus(projectId, sessionId)
+    })
+    pending = write.catch(() => {}) // 当前调用方收到错误，下一次选择仍可继续。
+    return write
+  }
+  const enter = async (target: Target | ReadFallback, source: 'menu' | 'planning' | 'deleted') => {
     const request = ++serial
+    pinned = undefined
     let focused = false
     try {
-      if (fallback) {
-        const next = await fallback()
-        if (request !== serial) return
-        project = next.project
-        sessionId = project ? next.sessionId : undefined
-      }
+      const { project, sessionId } = typeof target === 'function' ? await target() : target
+      if (request !== serial) return
       const id = sessionId ?? await nav.createSession()
       if (request !== serial) return
-      if (project) await nav.focus(project.projectId, id)
+      if (project) await focus(request, project.projectId, id)
       if (request !== serial) return
       focused = true
       // 一条历史会话可能同时提过多个项目，当前明确选择优先于历史回填。
@@ -76,27 +87,30 @@ export function createProjectNavigation(nav: Navigation) {
       const draft = project && !sessionId
         ? `继续研学项目「${project.name}」（${project.projectId}）：请先用 study_get_project 读取项目事实和物料清单，再告诉我目前进度和下一步建议。`
         : undefined
-      nav.openSession(id, draft)
+      nav.openSession(id, draft, source === 'planning')
     } finally {
       // 删除已生效时，即使无法打开回退会话，也要让右侧面板丢弃已删除项目。
-      if (request === serial && (focused || fallback)) nav.changed()
+      if (request === serial && (focused || source === 'deleted')) nav.changed()
     }
   }
   const syncSession = async (sessionId: string) => {
     if (pinned === sessionId) return
     pinned = undefined
     const request = ++serial
+    await pending
+    if (request !== serial) return
     const { links, projectId } = await nav.read()
     if (request !== serial) return
     const ids = Object.keys(links)
     const owner = ids.find(id => links[id]![0] === sessionId) ?? ids.find(id => links[id]!.includes(sessionId))
     if (!owner || owner === projectId) return
-    await nav.focus(owner)
+    await focus(request, owner)
     if (request === serial) nav.changed()
   }
   return {
-    openProject: (projectId: string, name: string, sessionId?: string) => enter({ projectId, name }, sessionId),
-    onCurrentDeleted: (fallback: ReadFallback) => enter(null, undefined, fallback),
+    openProject: (projectId: string, name: string, sessionId?: string) => enter({ project: { projectId, name }, sessionId }, 'menu'),
+    openFromPlanning: (resolve: ReadFallback) => enter(resolve, 'planning'),
+    onCurrentDeleted: (fallback: ReadFallback) => enter(fallback, 'deleted'),
     syncSession,
     cancel,
   }

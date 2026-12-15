@@ -9,8 +9,8 @@ test('项目列表、操作菜单和详情不显示旧账号认领入口', () =>
 
 test('项目对话取最近有效主会话，无关联或会话已删除时新建', async () => {
   const { projectConversations } = await import('../src/client/session-focus.ts')
-  const existing = { newest: {}, older: {}, child: { parentSessionId: 'older' } }
-  assert.deepEqual(projectConversations(['deleted', 'child', 'newest', 'older'], existing), ['newest', 'older'])
+  const existing = { newest: {}, older: {}, child: { parentSessionId: 'older' }, child2: { parentId: 'newest' }, child3: { origin: 'subagent' } }
+  assert.deepEqual(projectConversations(['deleted', 'child', 'child2', 'child3', 'newest', 'older'], existing), ['newest', 'older'])
   assert.equal(projectConversations(['deleted'], existing)[0], undefined)
   assert.equal(projectConversations(undefined, existing)[0], undefined)
 })

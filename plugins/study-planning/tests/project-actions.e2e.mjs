@@ -64,7 +64,7 @@ test('Agent 顶栏新建、切换、取消删除、删除其它项目、当前�
       window.addEventListener('study:workspace-changed',()=>window.switchCount++)
       apply({effect:f=>f(),on(){},locale:{register(){},bind:()=>s=>s},theme:{getTheme:()=>({preference:'light'}),overrideTokens(){}},
         slots:{inject:(name,cb)=>cb(),register:(slot,View)=>{if(slot.name==='conversation.session.header'){Header=View;props=slot.inject()}}},
-        sidebarRightTabs:{register(){}},sidebarRight:{openTab(){}, isExpanded:()=>true},layout:{selectPanel(){}},
+        sidebarRightTabs:{register(){}},sidebarRight:{openTab(kind){window.rightTab=kind}, isExpanded:()=>true},layout:{selectPanel(){}},
         get:name=>name==='workspaces'?{list:{getSnapshot:()=>({items:[workspace]})}}:{input:{requestDraftInitialization:(id,options)=>{drafts[id]??=options.prompt}}},
         sessions:{list:{getSnapshot:()=>list},binding:id=>id,create:async()=>{const id='session-'+(++seq);list.ids.push(id);list.byId[id]={updatedAt:seq,blank:true};return id}},
         uiWorkspace:{openSession:id=>open(id)}
@@ -72,7 +72,7 @@ test('Agent 顶栏新建、切换、取消删除、删除其它项目、当前�
       const css=document.createElement('style'); css.textContent=STUDIO_CSS;document.head.append(css)
       function Page(){const [id,setId]=useState('session-first');open=setId;return <main>
         <section><Header {...props} useSessionList={fn=>fn(list)} sessionId={id}/><p id="draft">{drafts[id]}</p></section>
-        <div style={{height:'100vh',overflow:'hidden'}}><PlanningStudio askAgent={()=>'failed'}/></div>
+        <div style={{height:'100vh',overflow:'hidden'}}><PlanningStudio sessionId={id} askAgent={()=>'failed'}/></div>
       </main>}
       createRoot(document.getElementById('app')).render(<Page />)
     `}})
@@ -109,6 +109,15 @@ test('Agent 顶栏新建、切换、取消删除、删除其它项目、当前�
   await name.fill('春日自然笔记');await shot('create');await name.press('Enter');await heading('春日自然笔记')
   const added=current();assert.notEqual(added,first);assert.equal(creates,1)
   await page.waitForFunction(()=>document.querySelector('.sp-project')?.selectedOptions[0].text==='春日自然笔记')
+  // 策划下拉也应进入该项目自己的对话，不能把新项目的预填指令关联给旧项目。
+  const planning = page.locator('.sp-project')
+  await planning.selectOption(first);await heading('湿地里的候鸟')
+  assert.equal(await page.locator('#draft').textContent(),'原来的未发草稿')
+  assert.deepEqual(JSON.parse(readFileSync(stateFile,'utf8')).links[first],['session-first'])
+  await page.waitForFunction(()=>window.rightTab==='study-planning')
+  await page.waitForFunction(id=>document.querySelector('.sp-project')?.value===id,first)
+  await planning.selectOption(added);await heading('春日自然笔记')
+  assert.ok((await page.locator('#draft').textContent()).includes(added))
   await title.click();await del('从一滴水到一条河').click();await confirm.waitFor();await shot('delete');await page.keyboard.press('Escape');await menu.waitFor();assert.equal(deletes,0)
   const changes=await page.evaluate(()=>window.switchCount)
   denyDelete=true;await del('从一滴水到一条河').click();await confirm.click();await page.getByRole('alert').getByText('你没有删除权限').or(page.getByText('你没有删除权限',{exact:true})).first().waitFor();assert.ok(await projectStore.getProject(second));denyDelete=false

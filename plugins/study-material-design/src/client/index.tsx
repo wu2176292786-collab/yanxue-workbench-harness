@@ -14,7 +14,7 @@ import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudySettingsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
 import { StudyOrgPage } from './collab/OrgPage.tsx'
-import { createProjectNavigation, currentStudySession, projectWorkspace, rememberStudySession } from './session-focus.ts'
+import { createProjectNavigation, currentStudySession, projectConversations, projectWorkspace, rememberStudySession } from './session-focus.ts'
 import { toast } from './pages/kit.tsx'
 import { PLATFORM_SIGNIN_LABEL, PLATFORM_SIGNOUT_LABEL, hitPlatformLogoutItem } from './platform-logout.ts'
 import { installStudyLinkInterception } from './study-link-intercept.ts'
@@ -62,13 +62,16 @@ export function apply(ctx: Context): void {
     '--dsh-font-family-text': both('"PingFang SC", "SF Pro SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif'),
   }), 'study: brand tokens')
 
+  // 宿主按会话保存右栏，策划下拉切换后在新会话的顶栏挂载时恢复同一标签页。
+  let plannerSession: string | undefined
   const navigation = createProjectNavigation({
     async createSession() {
       // startSession 会复用其它项目的空白对话。只指定工作区，让宿主新建会话并使用默认预设。
       const workspaceId = projectWorkspace(currentStudySession(), c.get('workspaces')?.list.getSnapshot().items ?? [], c.sessions.list.getSnapshot().byId)
       return c.sessions.create({ workspaceId })
     },
-    openSession(id, draft) {
+    openSession(id, draft, planning) {
+      plannerSession = planning ? id : undefined
       c.uiWorkspace.openSession(id)
       rememberStudySession(id)
       if (draft) {
@@ -96,6 +99,20 @@ export function apply(ctx: Context): void {
   const openFromPage: OpenProject = (id, name, sessionId) => {
     void openProject(id, name, sessionId).catch(error => toast(error instanceof Error ? error.message : '项目打开失败', { tone: 'error' }))
   }
+  // 策划工作台与顶栏共享会话选择。不能将当前对话的未发草稿关联到另一个项目。
+  ctx.effect(() => {
+    const onOpen = (event: Event) => {
+      const { projectId, name } = (event as CustomEvent).detail
+      event.preventDefault()
+      void navigation.openFromPlanning(async () => {
+        const { links } = await api<{ links: Record<string, string[]> }>('project-sessions')
+        const sessionId = projectConversations(links[projectId], c.sessions.list.getSnapshot().byId)[0]
+        return { project: { projectId, name }, sessionId }
+      }).catch(error => toast(error instanceof Error ? error.message : '项目打开失败', { tone: 'error' }))
+    }
+    window.addEventListener('study:open-planning-project', onOpen)
+    return () => window.removeEventListener('study:open-planning-project', onOpen)
+  }, 'study: shared project navigation')
   const select = (panelId: string | null) => { navigation.cancel(); c.layout.selectPanel(panelId) }
   const openSession = (sessionId: string) => { navigation.cancel(); c.uiWorkspace.openSession(sessionId); rememberStudySession(sessionId) }
   /** 从工作台面板进入会话：先退出面板，再打开已有会话（恢复 sessionId，不新建）。 */
@@ -183,8 +200,10 @@ export function apply(ctx: Context): void {
     (props: { restore: () => void }) => { queueMicrotask(props.restore); return null }))
 
   // 右侧项目数据面板：作为右侧栏的一个标签页类型，由会话顶栏挂载时打开。
-  const openWorkspace = () => {
-    c.sidebarRight.openTab(TAB_KIND)
+  const openWorkspace = (sessionId?: string) => {
+    const planning = sessionId && plannerSession === sessionId
+    plannerSession = undefined
+    c.sidebarRight.openTab(planning ? 'study-planning' : TAB_KIND)
     if (!c.sidebarRight.isExpanded()) c.sidebarRight.toggleExpanded()
   }
 
