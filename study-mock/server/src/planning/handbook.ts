@@ -2,6 +2,7 @@ import { checkedFile } from './handbook-store.ts';
 /** 手册正文与附件分开：正文分受众、按章更新；通用策划快照只返回摘要。 */
 import { HttpError } from '../errors.ts';
 import { appendEvent, LIMITS, type Actor, type PlanningDoc, type Artifact } from './model.ts';
+import { handbookFacts } from './facts.ts';
 import { stageGate } from './service.ts';
 
 export const CHAPTERS = {
@@ -16,6 +17,8 @@ export interface HandbookChapter {
   updatedAt: number;
   stale: boolean;
   staleReason: string | null;
+  /** 本章的事实由程序生成（./facts.ts），正文只是叙述；改造前写的章节没有这个标记。 */
+  programFacts?: true;
 }
 export interface Handbook {
   version: number;
@@ -59,9 +62,19 @@ export function handbookView(doc: PlanningDoc, audience: Audience, render = fals
       chapters[key] = { ...item, content: '', stale: true, staleReason: '含不适合公开的信息，请重写本章' };
     } else chapters[key] = item;
   }
+  // 事实块：给界面和助手看的单独返回；出文件时（render）直接拼在正文前面，排版那一侧不用知道这件事。
+  const chapterFacts: Record<string, string> = {};
+  for (const key of keys) {
+    const item = chapters[key];
+    if (item && !item.programFacts) continue;
+    const facts = handbookFacts(doc, audience, key);
+    if (!facts) continue;
+    chapterFacts[key] = facts;
+    if (render && item?.content) chapters[key] = { ...item, content: `${facts}\n${item.content}` };
+  }
   const ready = keys.every(k => chapters[k]?.content && !chapters[k]?.stale);
   if (render && !ready) throw new HttpError(409, 'handbook_incomplete', '请补齐手册并核对过期的章节，再出文件');
-  return { projectId: doc.projectId, revision: doc.revision, audience, version: book?.version ?? 0, chapters, facts: factsOf(doc, audience), ready, keys };
+  return { projectId: doc.projectId, revision: doc.revision, audience, version: book?.version ?? 0, chapters, facts: factsOf(doc, audience), chapterFacts, ready, keys };
 }
 export function handbookSummaries(doc: PlanningDoc) {
   const summary = (who: Audience) => {
@@ -106,7 +119,9 @@ export function editHandbook(current: PlanningDoc, audience: Audience, body: Rec
     if (actor === 'agent' && old?.source === 'user') throw new HttpError(409, 'user_edited_section', '本章已由你编辑，请本人修改');
     if (audience === 'student' && studentHandbookContainsPrivate(doc, content)) throw new HttpError(400, 'handbook_private', '学生手册不能含报价、供应商或个人联络等内部信息');
     if (!content) delete book.chapters[key];
-    else book.chapters[key] = { content, source: actor, inputRevision: current.revision, updatedAt: now, stale: old?.stale ?? false, staleReason: old?.staleReason ?? null };
+    // 助手新写的、以及从头写的章节用新方式（事实由程序生成）；用户接着改旧章节时保持旧方式。
+    else book.chapters[key] = { content, source: actor, inputRevision: current.revision, updatedAt: now, stale: old?.stale ?? false, staleReason: old?.staleReason ?? null,
+      ...(actor === 'agent' || !old || old.programFacts ? { programFacts: true as const } : {}) };
     changed = true;
   }
   if (!changed) return null;

@@ -74,3 +74,24 @@ test('影响说明：没有影响时不说话', () => {
   assert.match(impactText({ staleStages: [{ label: '资源计调' }], staleArtifacts: [{ title: '预算表' }] }), /资源计调.*「预算表」/)
   assert.match(impactText({ staleSections: [{ title: '十、安全注意事项' }], reviewStale: true }), /十、安全注意事项.*审查意见已过期/)
 })
+
+test('给模型看的文字：哪些模块的事实由程序生成、长什么样；数据自动更新的模块不用重写', () => {
+  const base = {
+    projectId: 'p_1', projectName: 'x', revision: 3, persisted: true, tripDays: 1, fields: {}, requirements: {}, itinerary: [], resources: [], budgetItems: [],
+    budget: { subtotals: {}, budgetMinor: null, missing: [], costMinor: 0, unpricedCount: 0, complete: true, remainingMinor: null, costPerStudentMinor: null },
+    artifacts: [], stages: [], quality: { issues: [] },
+    proposal: [
+      { key: 'm01', title: '一、课程背景', section: null, facts: null },
+      { key: 'm02', title: '二、实施对象', section: { content: '学情分析', source: 'agent', stale: false }, facts: '| 学生人数 | 120 人 |' },
+      { key: 'm06', title: '六、课程安排', section: null, facts: '| 08:20–09:50 | 乘车 |' },
+    ],
+  }
+  const brief = snapshotText(base)
+  assert.match(brief, /这些模块的事实由程序从策划数据生成、自动放在正文前面：m02、m06。写这些模块时只写叙述/)
+  assert.doesNotMatch(brief, /120 人/)
+  const full = snapshotText(base, '', { includeProposal: true })
+  assert.match(full, /--- m02 二、实施对象 程序生成的事实（不用写、改不了，改数据才会变）---\n\| 学生人数 \| 120 人 \|\n--- m02 二、实施对象 正文 ---\n学情分析/)
+  assert.match(full, /--- m06 六、课程安排 程序生成的事实/)
+  assert.match(impactText({ changed: [], staleStages: [], staleArtifacts: [], staleSections: [], refreshedSections: [{ key: 'm02', title: '二、实施对象' }] }),
+    /方案这些模块里的数据已由程序自动更新，正文没有提到改掉的内容，不用重写：二、实施对象/)
+})

@@ -10,6 +10,7 @@ import * as docxLib from 'docx';
 import JSZip from 'jszip';
 import { budgetCsv, computeBudget, quantityText, yuan } from './budget.ts';
 import { CATEGORY_LABEL, PRICE_SOURCE_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, type PlanningDoc } from './model.ts';
+import { sectionFacts } from './facts.ts';
 import type { QualityReport } from './quality.ts';
 
 // docx 8.5 的类型声明里用了不带扩展名的相对导出，NodeNext 解析不到具体成员（运行时正常）。
@@ -42,11 +43,17 @@ export function proposalStatus(doc: PlanningDoc): { written: number; missing: st
 }
 
 /** 每个模块以自己的二级标题开头；正文里如果已经带了同名标题就不重复加。 */
-function sectionMarkdown(title: string, content: string | undefined): string {
-  if (!content) return `## ${title}\n\n（本模块尚未撰写）`;
+function sectionMarkdown(title: string, narrative: string | undefined, facts: string | null = null): string {
+  if (!narrative) return `## ${title}\n\n（本模块尚未撰写）`;
+  // 事实块（程序从策划数据生成）在前，模型或用户写的叙述在后。
+  const content = facts ? `${facts}\n\n${narrative}` : narrative;
   const bare = title.replace(/^[一二三四五六七八九十]+、/, '');
-  const first = content.split('\n', 1)[0] ?? '';
-  return /^#{1,2}\s/.test(first) && first.includes(bare) ? content.replace(/^#\s/, '## ') : `## ${title}\n\n${content}`;
+  const first = narrative.split('\n', 1)[0] ?? '';
+  if (/^#{1,2}\s/.test(first) && first.includes(bare)) {
+    const rest = narrative.slice(first.length).replace(/^\n+/, '');
+    return `## ${first.replace(/^#{1,2}\s/, '')}\n\n${facts ? `${facts}\n\n` : ''}${rest}`;
+  }
+  return `## ${title}\n\n${content}`;
 }
 
 export function proposalMarkdown(doc: PlanningDoc, meta: ExportMeta): string {
@@ -54,7 +61,7 @@ export function proposalMarkdown(doc: PlanningDoc, meta: ExportMeta): string {
   const head = [`# ${meta.projectName} 研学方案`, '', `> 依据策划数据第 ${doc.revision} 版 · 导出于 ${day(meta.generatedAt)}${status.draft ? ' · 草案' : ''}`];
   if (status.missing.length) head.push(`> 尚未撰写：${status.missing.join('、')}`);
   if (status.stale.length) head.push(`> 已过期待核对：${status.stale.join('、')}`);
-  return `${[...head, '', ...PROPOSAL_MODULES.map((m) => `${sectionMarkdown(m.title, doc.proposal[m.key]?.content)}${doc.proposal[m.key]?.stale ? '\n\n> 【已过期】本模块依据的数据已修改，内容需要核对。' : ''}`)].join('\n\n').replace(/\n{3,}/g, '\n\n')}\n`;
+  return `${[...head, '', ...PROPOSAL_MODULES.map((m) => `${sectionMarkdown(m.title, doc.proposal[m.key]?.content, sectionFacts(doc, m.key))}${doc.proposal[m.key]?.stale ? '\n\n> 【已过期】本模块依据的数据已修改，内容需要核对。' : ''}`)].join('\n\n').replace(/\n{3,}/g, '\n\n')}\n`;
 }
 
 // ── Markdown → Word ─────────────────────────────────────────────
@@ -141,7 +148,7 @@ export async function proposalDocx(doc: PlanningDoc, meta: ExportMeta): Promise<
   const body: Block[] = [];
   for (const module of PROPOSAL_MODULES) {
     const section = doc.proposal[module.key];
-    body.push(...markdownToDocx(sectionMarkdown(module.title, section?.content)));
+    body.push(...markdownToDocx(sectionMarkdown(module.title, section?.content, sectionFacts(doc, module.key))));
     if (section?.stale) body.push(new Paragraph({ spacing: { before: 80, after: 160 }, children: [new TextRun({ text: `【已过期】${section.staleReason ?? '依据的数据已修改'}，本模块内容需要核对。`, size: 22, bold: true, color: 'A8621A', font: BODY_FONT })] }));
   }
   const file = new Document({

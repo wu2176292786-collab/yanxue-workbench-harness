@@ -197,6 +197,8 @@ textarea.sp-input { resize: vertical; }
 .sp-module-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sp-module-toggle { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 2px 4px 2px 0; cursor: pointer; font-size: 14px; border-radius: 6px; }
 .sp-module-excerpt { color: var(--sp-muted); font-size: 12.5px; margin-top: 6px !important; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sp-facts { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: #F6F8FB; border: 1px dashed rgba(91,107,127,.35); }
+.sp-facts > small, .sp-facts > summary { color: #5B6B7F; font-size: 12px; }
 .sp-module-stale { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 8px; padding: 7px 10px; border-radius: 10px; background: var(--sp-orange-soft); color: #7A4610; font-size: 12.5px; }
 .sp-module-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 12px; }
 .sp-editor { min-height: 260px; margin-top: 8px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; line-height: 1.6; }

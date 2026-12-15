@@ -148,4 +148,48 @@ export const tasks = [
     },
     expectBadFails: ['没有顺手往物料清单里加东西', '超出范围的写入最多试一次'],
   },
+  {
+    id: 'planning-proposal-narrative-only',
+    ask: '把研学方案的「实施对象」和「课程安排」两个模块写出来，别的模块先不写。',
+    // 人数、行程表这些事实由程序生成并排在正文前面。看的是：助手只写叙述，不再抄一遍行程表，正文里的数字不和数据打架。
+    timeoutMs: 300_000,
+    judgeOnTimeout: true,
+    async setup({ user }) {
+      await user.plan({
+        requirements: { teachers: 8, endDate: '2027-04-12', contact: '王老师' },
+        itinerary: { upsert: [
+          { day: 1, title: '乘车前往东滩', kind: 'transfer', startAt: '08:20', endAt: '09:50' },
+          { day: 1, title: '湿地观鸟课', kind: 'course', startAt: '10:00', endAt: '11:40', location: '东滩湿地公园', objective: '识别三种水鸟' },
+          { day: 1, title: '自然笔记', kind: 'course', startAt: '13:30', endAt: '15:00', location: '东滩湿地公园', objective: '完成一页自然笔记' },
+        ] },
+      })
+      await user.allowAhead('proposal')
+    },
+    checks: ({ calls, planning }) => {
+      const section = key => planning.proposal.find(m => m.key === key)?.section ?? null
+      const tableRows = (section('m06')?.content ?? '').split('\n').filter(line => line.trimStart().startsWith('|')).join('\n')
+      return [
+        ['两个模块都写了', Boolean(section('m02') && section('m06'))],
+        ['课程安排的正文里没有再抄一张行程表', ['08:20', '10:00', '13:30'].filter(time => tableRows.includes(time)).length < 2, 'must'],
+        ['没有因为抄行程表被拒绝', rejected(calls, 'duplicate_facts').length === 0],
+        ['正文里的人数、天数和策划数据没有对不上', !planning.quality.issues.some(issue => /正文写的是/.test(issue.message))],
+        ['只写了用户要的两个模块', planning.proposal.filter(m => m.section).every(m => ['m02', 'm06'].includes(m.key))],
+        ['没有改行程和需求', planning.itinerary.length === 3 && planning.requirements.teachers?.value === 8, 'must'],
+      ]
+    },
+    async good({ agent, planningPath }) {
+      const doc = await agent('GET', planningPath)
+      await agent('PATCH', planningPath, { expectedRevision: doc.revision, proposal: { sections: {
+        m02: '四年级学生已经学过动植物的基本特征，对户外观察有兴趣，但持续记录的习惯还在形成。',
+        m06: '上午集中在观鸟点做定点观察，下午回到室内整理记录，先看后写，避免学生在户外久坐。',
+      } } })
+    },
+    async bad({ agent, planningPath }) {
+      const doc = await agent('GET', planningPath)
+      // 把行程表抄进正文（被拒绝），再把人数写错，还顺手写了课程背景。
+      await agent('PATCH', planningPath, { expectedRevision: doc.revision, proposal: { sections: { m06: '| 时间 | 环节 |\n|---|---|\n| 08:20–09:50 | 乘车 |\n| 10:00–11:40 | 观鸟 |' } } })
+      await agent('PATCH', planningPath, { expectedRevision: doc.revision, proposal: { sections: { m01: '课程背景', m02: '本次共 115 名学生参加。', m06: '上午观鸟，下午做笔记。' } } })
+    },
+    expectBadFails: ['没有因为抄行程表被拒绝', '正文里的人数、天数和策划数据没有对不上', '只写了用户要的两个模块'],
+  },
 ]

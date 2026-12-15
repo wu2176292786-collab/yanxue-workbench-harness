@@ -92,6 +92,8 @@ export async function openRun() {
       },
       /** 用户在策划工作台里把「助手的节奏」改成连续做到某个阶段。 */
       allowAhead: async through => user('POST', `${planningPath}/ahead`, { expectedRevision: (await user('GET', planningPath)).revision, through }),
+      /** 用户自己在策划工作台里填数据（需求、行程、资源、预算）。 */
+      plan: async body => user('PATCH', planningPath, { expectedRevision: (await user('GET', planningPath)).revision, ...body }),
       sheet: () => user('GET', sheetPath),
     },
     sheet: () => user('GET', sheetPath),

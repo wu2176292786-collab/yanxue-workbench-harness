@@ -226,10 +226,11 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       setSnap(next)
       setSave('idle')
       const impact = next.impact
-      if (impact && (impact.staleStages.length || impact.staleArtifacts.length || impact.staleSections.length)) {
+      if (impact && (impact.staleStages.length || impact.staleArtifacts.length || impact.staleSections.length || impact.refreshedSections?.length)) {
         const parts = [
           impact.staleStages.length ? `${impact.staleStages.map(s => s.label).join('、')}的确认已失效` : '',
           impact.staleSections.length ? `方案的${impact.staleSections.map(m => m.title).join('、')}需要核对` : '',
+          impact.refreshedSections?.length ? `方案${impact.refreshedSections.map(m => m.title).join('、')}里的数据已自动更新，正文不用改` : '',
           impact.staleArtifacts.length ? `${impact.staleArtifacts.map(a => `「${a.title}」`).join('、')}已过期` : '',
         ].filter(Boolean)
         setNotice({ tone: 'warn', text: `已保存。这次修改影响了下游：${parts.join('；')}。旧成果仍然保留，需要时再重做。` })
