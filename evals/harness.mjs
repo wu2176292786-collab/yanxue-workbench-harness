@@ -85,6 +85,11 @@ export async function openRun() {
     user: {
       add: items => user('POST', `${sheetPath}/items`, { items }),
       confirmAll: () => user('POST', `${sheetPath}/confirm`, {}),
+      /** 用户在图像工作台里勾选这几种物料的行，点「交给助手生成」。 */
+      approveRun: async materialIds => {
+        const { items } = await user('GET', sheetPath)
+        return user('POST', `${sheetPath}/runs`, { rows: items.filter(item => materialIds.includes(item.materialId)).map(item => ({ rowId: item.rowId, expectedRevision: item.revision })) })
+      },
       /** 用户在策划工作台里把「助手的节奏」改成连续做到某个阶段。 */
       allowAhead: async through => user('POST', `${planningPath}/ahead`, { expectedRevision: (await user('GET', planningPath)).revision, through }),
       sheet: () => user('GET', sheetPath),

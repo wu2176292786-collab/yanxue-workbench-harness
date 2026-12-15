@@ -155,3 +155,40 @@ test('旧项目的延迟确认不能写入新项目，刷新也不能替换打�
   assert.deepEqual(store.getSnapshot().sheet?.items, [])
   assert.equal(store.getSnapshot().openedRevision, null)
 })
+
+test('Agent 读到的清单写清楚有没有用户批准的生成批次、还能发起几张', () => {
+  const none = describeSheet(SHEET)
+  assert.match(none, /还没有用户批准的生成批次：助手现在不能发起生成。/)
+  const ready = { ...ITEM, confirmed: true, state: 'ready' as const, stateLabel: '可以生成', next: 'generate' }
+  assert.match(describeSheet({ ...SHEET, items: [ready] }), /下一步：内容齐了。要生成得先有用户批准的批次/)
+  const run = { id: 'run_1', total: 2, claimed: 1, archived: 0, remaining: 1, outdated: 0 }
+  const approved = describeSheet({ ...SHEET, run, items: [{ ...ready, run: { id: 'run_1', claimed: false, valid: true } }, { ...ready, rowId: 'pm_9', run: { id: 'run_1', claimed: true, valid: true } }] })
+  assert.match(approved, /用户批准的生成批次：共 2 张，已发起 1，还可以发起 1，已归档 0。只能做批次里的行，每行一次。/)
+  assert.match(approved, /生成批次：用户已批准，可以用 study_sheet_prompt 发起生成（只有一次）/)
+  assert.match(approved, /生成批次：已按用户的批准发起过生成，不要再生成第二次/)
+  assert.doesNotMatch(approved, /要生成得先有用户批准的批次/)
+  assert.match(describeSheet({ ...SHEET, run: { ...run, outdated: 1 }, items: [{ ...ready, run: { id: 'run_1', claimed: false, valid: false } }] }), /批准失效，请用户重新批准/)
+})
+
+test('静默重读：内容变了才更新，不显示读取中；读失败不报错、保留原内容；换了项目的旧结果不采用', async () => {
+  let current: Sheet = SHEET
+  let broken = false
+  let calls = 0
+  const { impl } = fake(() => { calls += 1; return broken ? { status: 502, json: {} } : { json: current } })
+  const store = createSheetStore(impl)
+  await store.load('p_1')
+  let renders = 0
+  store.subscribe(() => { renders += 1 })
+  await store.refresh()
+  assert.deepEqual([calls, renders], [2, 0], '内容没变，不触发重绘')
+  current = { ...SHEET, items: [{ ...ITEM, revision: 4, values: { title: '助手刚改的' } }, SHEET.items[1]!] }
+  await store.refresh()
+  assert.deepEqual([renders, store.getSnapshot().sheet?.items[0]?.values?.title, store.getSnapshot().loading], [1, '助手刚改的', false])
+  broken = true
+  await store.refresh()
+  assert.deepEqual([store.getSnapshot().error, store.getSnapshot().sheet?.items.length], [null, 2])
+  broken = false
+  current = { ...SHEET, projectId: 'p_2', items: [] }
+  await store.refresh()
+  assert.equal(store.getSnapshot().sheet?.items.length, 2, '别的项目的清单不采用')
+})

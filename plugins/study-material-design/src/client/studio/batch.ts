@@ -136,14 +136,14 @@ export interface BatchRun {
  * 只在用户点了「归档」之后调用——出稿不等于定稿，用户不满意可以不归档、回清单重做。
  */
 export async function archiveResult(projectId: string, entry: BatchEntry, image: Blob, signal?: AbortSignal,
-  deps = { upload: uploadImage, complete: archiveSheetItem }): Promise<string> {
+  deps: { upload: typeof uploadImage; complete: (...args: Parameters<typeof archiveSheetItem>) => Promise<SheetItem['check'] | void> } = { upload: uploadImage, complete: archiveSheetItem }): Promise<{ assetId: string; check: SheetItem['check'] }> {
   if (!entry.row) throw Error('这一项不在物料清单里，没有可归档的行')
   // 素材中心按文件内容校验类型，只收 PNG / JPEG；别的格式如实说明，不悄悄转码。
   if (!/^image\/(png|jpeg)$/.test(image.type)) throw Error(`这张图是 ${image.type || '未知格式'}，素材中心只收 PNG / JPEG，请下载后另行处理`)
   const name = `${entry.material.name}${entry.values.title ? '-' + entry.values.title : ''}`.replaceAll('/', '-').slice(0, 60) + (image.type === 'image/png' ? '.png' : '.jpg')
   const asset = await deps.upload(image, name, projectId, signal, [entry.material.name])
-  await deps.complete(projectId, entry.row.rowId, asset.id, signal)
-  return asset.id
+  const check = await deps.complete(projectId, entry.row.rowId, asset.id, signal)
+  return { assetId: asset.id, check: check ?? null }
 }
 
 export async function runBatch(opts: BatchRun) {

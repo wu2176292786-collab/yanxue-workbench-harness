@@ -33,6 +33,9 @@ export const MATERIAL_STUDIO_CSS = `
 /* 物料栏很窄（真实工作台里约 110px）时，确认和删除按钮换到下一行，名称和状态不被挤没。 */
 .yx-ms-sheet-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px;border-radius:8px}
 .yx-ms-sheet-actions{display:flex;align-items:center;gap:2px;margin-left:auto}
+.yx-ms-sheet-run{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;margin:0 4px 4px;padding:5px 7px;border-radius:8px;background:#EAF1FB;color:#35588F;font-size:11.5px;line-height:1.5}
+.yx-ms-sheet-check{color:#5B6B82;cursor:help}
+.yx-ms-sheet-check[data-level=warn]{color:#B4541A}
 .yx-ms-sheet-title{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.7}
 .yx-ms-sheet-row:hover{background:rgba(120,140,170,.12)}
 .yx-ms-sheet-row.is-active{background:#EAF1FB}

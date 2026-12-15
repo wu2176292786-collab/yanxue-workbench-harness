@@ -134,7 +134,7 @@ test('归档：先存进素材中心再把清单行标成已归档；不在清�
     complete: async (projectId: string, rowId: string, assetId: string) => { steps.push(['complete', projectId, rowId, assetId]) },
   }
   const png = new Blob(['x'], { type: 'image/png' })
-  assert.equal(await archiveResult('p', inSheet, png, undefined, deps), 'a_1')
+  assert.deepEqual(await archiveResult('p', inSheet, png, undefined, deps), { assetId: 'a_1', check: null })
   assert.deepEqual(steps, [['upload', '研学条幅-湿地观鸟.png', 'p', ['研学条幅'], 'image/png'], ['complete', 'p', 'pm_1', 'a_1']])
   await assert.rejects(archiveResult('p', entry('banner'), png, undefined, deps), /不在物料清单里/)
   await assert.rejects(archiveResult('p', inSheet, new Blob(['x'], { type: 'image/webp' }), undefined, deps), /只收 PNG \/ JPEG/)

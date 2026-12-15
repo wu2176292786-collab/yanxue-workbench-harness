@@ -151,9 +151,10 @@ export function BatchDialog({ api, scope, entries, state, onChange, onClose, onR
       for (const e of targets) {
         const blob = results[e.key]?.blob
         if (!blob) continue
-        await archiveResult(projectId, e, blob, scope.signal)
+        const { check } = await archiveResult(projectId, e, blob, scope.signal)
         if (scope.signal.aborted) return
-        setResults(prev => ({ ...prev, [e.key]: { ...prev[e.key]!, archived: true, status: '已归档' } }))
+        const warns = check?.items.filter(i => i.level === 'warn').map(i => i.text) ?? []
+        setResults(prev => ({ ...prev, [e.key]: { ...prev[e.key]!, archived: true, status: warns.length ? `已归档。自检提示：${warns.join('；')}` : '已归档，尺寸已核对；图上的文字请逐字核对' } }))
       }
     } catch (e) {
       if (!scope.signal.aborted) setError((e as Error).message)

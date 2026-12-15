@@ -61,6 +61,7 @@ import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
 import { registerStudioRoutes } from './studio/routes.ts';
+import { withOutputCheck } from './studio/sheet.ts';
 import { MATERIAL_BY_ID as STUDIO_MATERIAL_BY_ID } from './studio/materials.ts';
 import { registerTelemetry, type TelemetrySink } from './telemetry/index.ts';
 import type { VisualStore } from './visual/store.ts';
@@ -1011,7 +1012,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       throw new HttpError(409, 'asset_material_mismatch', '该素材的物料类型与这一行不一致');
     }
 
-    await projectStore.patchMaterial(id, materialRowId, { status: 'done', assetId, taskId: null });
+    // 出稿自检：核对这张图的像素、比例、印刷精度，结果记在这一行上（不拦归档）。
+    const checked = withOutputCheck(row, { id: assetId, width: asset.width, height: asset.height }, Date.now());
+    await projectStore.patchMaterial(id, materialRowId, { status: 'done', assetId, taskId: null, ...(checked ? { specs: checked.specs } : {}) });
     // Backfill provenance so 素材中心能反查到项目与物料行（不覆盖已有归属）。
     const provenance: Partial<{
       projectId: string;
@@ -1025,7 +1028,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       await deps.assetStore.patch(assetId, scope, provenance, workspaceIds, tenantId);
     }
     const fresh = (await projectStore.listMaterials(id)).find((r) => r.id === materialRowId)!;
-    return { material: materialViewOf(fresh), assetId };
+    return { material: materialViewOf(fresh), assetId, check: checked?.check ?? null };
   });
 
   app.delete('/api/projects/:id/materials/:materialRowId', async (req) => {

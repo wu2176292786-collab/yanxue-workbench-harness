@@ -9,6 +9,7 @@
  * - 每个字段记着是谁填的（项目资料 / 用户 / Agent）；用户亲手填的，Agent 不能改；
  * - 已归档的行 Agent 不能动；用户要重做得先撤回归档；
  * - 每一行有自己的版本号，每次经这里写入加一；修改要带上读到的版本号，对不上就拒绝，不覆盖别人刚改的内容；
+ * - 助手要生成，得先有用户批准的「生成批次」：批准了哪几行就只能做哪几行，每行只能发起一次（见文件末尾）；
  * - 状态是算出来的，不是谁写进去的：缺必填就是「待补内容」，发起生成后内容又变了就是「需要重新生成」。
  */
 import { createHash } from 'node:crypto';
@@ -17,6 +18,7 @@ import { getMaterial, isValidMaterialId } from '../materials.ts';
 import { newMaterialRowId, type MaterialRow } from '../projects/store.ts';
 import { MATERIALS, MATERIAL_BY_ID, defaultSizeIndex, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec } from './materials.ts';
 import { MATERIAL_PROMPTS, type FieldSpec } from './prompts.ts';
+import { checkOutput, type OutputCheck } from './check.ts';
 import { FACT_OF, STUDIO_LIMITS, oneLine, projectMaterialId, sizeOf, styleOf, valuesOf, type StudioFacts } from './service.ts';
 
 export type Actor = 'user' | 'agent';
@@ -57,6 +59,13 @@ export interface StudioRowSpec {
   request: StudioRequest | null;
   /** 用户原话里对这种物料的叫法；没有 = 助手自己提议的（用户没点名）。 */
   requestedAs?: string;
+  /**
+   * 这一行在用户批准的哪个生成批次里（见下面的「生成批次」）。approvedKey 是批准那一刻内容的指纹：
+   * 之后内容变了，这份批准就不算数；claimedAt 是助手按这份批准发起生成的时间，一行只能发起一次。
+   */
+  run?: { id: string; approvedAt: number; approvedKey: string; claimedAt: number | null };
+  /** 归档时的出稿自检结果（./check.ts）；撤回归档后清掉。 */
+  check?: OutputCheck;
 }
 
 const bad = (code: string, message: string, status = 400): never => { throw new HttpError(status, code, message); };
@@ -119,6 +128,10 @@ export function itemView(row: MaterialRow) {
     addedBy: spec.addedBy, confirmed: spec.confirmed,
     /** 助手加的行：用户点名要的（带原话里的叫法），还是助手自己提议的（null）。 */
     requestedAs: spec.requestedAs ?? null,
+    /** 归档的那张图的自检结果；只在已归档时有意义。 */
+    check: row.status === 'done' && row.assetId && spec.check?.assetId === row.assetId ? spec.check : null,
+    /** 这一行在不在用户批准的生成批次里；claimed = 助手已经按这份批准发起过生成。内容在批准后改过时 valid 为 false。 */
+    run: spec.run ? { id: spec.run.id, claimed: spec.run.claimedAt !== null, valid: spec.run.approvedKey === contentKey(spec) } : null,
     state, stateLabel: STATE_LABEL[state], next: NEXT[state],
     /** 已归档之后内容又改过：成品和清单上的内容可能对不上。 */
     changedAfterArchive: state === 'done' && spec.request !== null && spec.request.contentKey !== contentKey(spec),
@@ -134,7 +147,7 @@ export function sheetView(rows: MaterialRow[], visual: { specRevision: number | 
     if (item.supported) counts[item.state] += 1;
     else counts.unsupported += 1;
   }
-  return { items, counts, visual };
+  return { items, counts, visual, run: runView(items) };
 }
 
 function quantityOf(raw: unknown, fallback: number): number {
@@ -203,22 +216,39 @@ function requireEvidence(material: MaterialSpec, fields: FieldSpec[], values: Re
   if (actor !== 'agent') return;
   if (evidenceRaw !== undefined && evidenceRaw !== null && !isObj(evidenceRaw)) bad('invalid_sheet', 'evidence 需要是「字段 key → 用户原话」的对象');
   const evidence = (evidenceRaw ?? {}) as Record<string, unknown>;
-  const known = facts ? Object.values(FACT_OF).map((read) => oneLine(read(facts) ?? '')).filter(Boolean).sort((a, b) => b.length - a.length) : [];
+  const factOf = (from: keyof typeof FACT_OF) => (facts ? oneLine(FACT_OF[from](facts) ?? '') : '');
+  const allFacts = (Object.keys(FACT_OF) as (keyof typeof FACT_OF)[]).map(factOf).filter(Boolean);
   const missing: string[] = [];
   for (const key of keys) {
     const field = fields.find((f) => f.key === key)!;
     const value = values[key];
     if (!value || field.options) continue;
+    const said = typeof evidence[key] === 'string' ? squash(evidence[key] as string) : '';
+    // 项目资料只在它本来对应的字段上直接算出处（学校名填「学校」、项目名填「营名」）。
+    // 把项目名填进队名、把主题填进口号，是助手在替用户拿主意：得有用户的话（evidence）才行。
+    const known = (said ? allFacts : field.from ? [factOf(field.from)].filter(Boolean) : []).sort((a, b) => b.length - a.length);
     // 去掉其中属于项目资料的部分，剩下的每一段都要在用户原话里找得到。
     let rest = value;
     for (const fact of known) rest = rest.split(fact).join(' ');
     const fragments = rest.split(/[\s，。、,.;；:：!！?？「」『』"'“”‘’（）()·\-—/]+/).filter(Boolean);
     if (fragments.length === 0) continue;
-    const said = typeof evidence[key] === 'string' ? squash(evidence[key] as string) : '';
     if (!said || !fragments.every((fragment) => said.includes(fragment))) missing.push(`${key}（${field.label}）「${value}」`);
   }
   if (missing.length > 0) {
     bad('value_without_evidence', `「${material.name}」的这些内容没有出处：${missing.join('、')}。清单上的文字会印出来，只能填项目资料里有的，或用户原话里说过的——后者在 evidence 里给出用户那句原话，文字要逐字出现在原话里。用户没说过的内容留空（这一行会显示「待补内容」），想给建议就写在回复里让用户挑。不要编一句原话。`);
+  }
+}
+
+/**
+ * 「补充要求」会原样进提示词，等于改了这张图要做成什么。助手写它同样要有用户的话：
+ * 不然它可以加一块背景板，在补充要求里写「做成车头牌」，绕过「不能顶替」。
+ */
+function requireExtraEvidence(material: MaterialSpec, extra: string, evidenceRaw: unknown, actor: Actor): void {
+  if (actor !== 'agent' || !extra) return;
+  const said = isObj(evidenceRaw) && typeof evidenceRaw.extra === 'string' ? squash(evidenceRaw.extra) : '';
+  const fragments = extra.split(/[\s，。、,.;；:：!！?？「」『』"'“”‘’（）()·\-—/]+/).filter(Boolean);
+  if (!said || !fragments.every((fragment) => said.includes(fragment))) {
+    bad('value_without_evidence', `「${material.name}」的补充要求没有出处。补充要求会原样写进生图提示词，只能填用户原话里说过的要求——在 evidence.extra 里给出用户那句原话，文字要逐字出现在原话里。用户没提的要求不要加；想建议，写在回复里。不要用补充要求把这种物料改成另一种东西。`);
   }
 }
 
@@ -245,6 +275,7 @@ export function newRows(raw: unknown, actor: Actor, facts: StudioFacts, existing
     const size = sizeOf(material, entry);
     const values = valuesOf(material, fields, entry.values);
     requireEvidence(material, fields, values, Object.keys(values), entry.evidence, facts, actor);
+    requireExtraEvidence(material, textOf(entry.extra, STUDIO_LIMITS.extra, '补充要求'), entry.evidence, actor);
     const sources: Record<string, ValueSource> = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, sourceOf(value, actor, facts)]));
     for (const field of fields) {
       if (!field.from || values[field.key]) continue;
@@ -308,6 +339,7 @@ export function editRow(row: MaterialRow, body: Record<string, unknown>, actor: 
   else if (body.sizeIndex !== undefined) next.size = { index: material.sizes.indexOf(sizeOf(material, body)) };
   if (body.style !== undefined) next.style = styleOf(body.style);
   if (body.extra !== undefined) next.extra = textOf(body.extra, STUDIO_LIMITS.extra, '补充要求');
+  if (body.extra !== undefined && next.extra !== spec.extra) requireExtraEvidence(material, next.extra, body.evidence, actor);
   const quantity = quantityOf(body.quantity, row.quantity);
 
   if (JSON.stringify(next) === JSON.stringify(spec) && quantity === row.quantity) return null;
@@ -330,8 +362,16 @@ export function requestInput(row: MaterialRow, actor: Actor, expectedRevision?: 
     bad('archived_row', actor === 'agent' ? '这一行已经归档，助手不能重做；需要用户先撤回归档' : '这一行已经归档；要重做请先撤回归档', 409);
   }
   if (!spec.confirmed) bad('unconfirmed_row', `「${material.name}」还没有经用户确认，不能生成。请用户先在物料清单里确认。`, 409);
+  // 花钱要用户批准：助手只能对用户批准的批次里的行发起生成，而且每行只有一次。用户自己在界面上点生成不受这个限制。
+  let claim: 'new' | 'repeat' | null = null;
+  if (actor === 'agent') {
+    const run = spec.run;
+    if (!run) bad('not_approved', `「${material.name}」不在用户批准的生成批次里，助手不能发起生成。请告诉用户这次要生成哪几行、一共几张，由用户在图像工作台的物料清单里勾选这些行并点「交给助手生成」。不要重试，也不要直接调用生图工具。`, 409);
+    if (run!.approvedKey !== contentKey(spec)) bad('approval_outdated', `「${material.name}」的内容在用户批准之后改过，之前的批准不算数了。请用户核对后重新批准。`, 409);
+    claim = run!.claimedAt === null ? 'new' : 'repeat';
+  }
   return {
-    material, spec,
+    material, spec, claim,
     body: {
       materialId: material.id,
       ...('custom' in spec.size ? { customSize: spec.size.custom } : { sizeIndex: spec.size.index }),
@@ -342,8 +382,9 @@ export function requestInput(row: MaterialRow, actor: Actor, expectedRevision?: 
   };
 }
 
-export function withRequest(row: MaterialRow, spec: StudioRowSpec, request: Omit<StudioRequest, 'contentKey'>): { specs: Record<string, unknown> } {
-  return { specs: specsWith(row, { ...spec, rev: spec.rev + 1, request: { ...request, contentKey: contentKey(spec) } }) };
+export function withRequest(row: MaterialRow, spec: StudioRowSpec, request: Omit<StudioRequest, 'contentKey'>, claim: 'new' | 'repeat' | null = null): { specs: Record<string, unknown> } {
+  const run = claim === 'new' && spec.run ? { ...spec.run, claimedAt: request.at } : spec.run;
+  return { specs: specsWith(row, { ...spec, rev: spec.rev + 1, request: { ...request, contentKey: contentKey(spec) }, ...(run ? { run } : {}) }) };
 }
 
 /** 用户撤回归档：只解除这一行和成品的关联；成品文件仍在素材中心，不删除。没归档时返回 null。 */
@@ -370,4 +411,70 @@ export function fieldStats(before: StudioRowSpec | null, after: StudioRowSpec, a
     if (actor === 'user' && before?.sources[key] === 'agent') agentFieldsOverwritten += 1;
   }
   return { agentFieldsWritten, agentFieldsOverwritten };
+}
+
+// ── 生成批次：用户批准「这几行可以交给助手生成」 ─────────────────────────────
+// 批次不是一张新表：批准记在每一行上（spec.run），所以它和清单同生共死，内容一改批准就失效。
+// 一行出一张稿，所以「批准了几行」就是「最多花几张的钱」。
+
+export interface RunView { id: string; total: number; claimed: number; archived: number; remaining: number; outdated: number }
+
+/** 当前批次的进度（清单上最近批准的那一批）；没有批次时为 null。 */
+export function runView(items: SheetItem[]): RunView | null {
+  const inRun = items.filter((item): item is Extract<SheetItem, { supported: true }> => item.supported && item.run !== null);
+  if (inRun.length === 0) return null;
+  const id = inRun[inRun.length - 1]!.run!.id;
+  const mine = inRun.filter((item) => item.run!.id === id);
+  const claimed = mine.filter((item) => item.run!.claimed).length;
+  const outdated = mine.filter((item) => !item.run!.claimed && !item.run!.valid).length;
+  return { id, total: mine.length, claimed, archived: mine.filter((item) => item.state === 'done').length, remaining: mine.length - claimed - outdated, outdated };
+}
+
+export const RUN_LIMIT = 20;
+
+/**
+ * 用户批准一个批次。要求每一行都已确认、内容填全、没归档，并且用户看到的就是现在的版本。
+ * 返回每一行要写回的 patch。新批次会顶掉这些行上旧批次的批准；不在这次里的行不动。
+ */
+export function approveRun(rows: MaterialRow[], body: Record<string, unknown>, actor: Actor, runId: string, now: number): { rowId: string; specs: Record<string, unknown> }[] {
+  if (actor !== 'user') bad('user_only', '批准生成只能由用户在图像工作台里操作', 403);
+  const picks = Array.isArray(body.rows) ? body.rows : bad('invalid_sheet', 'rows 需要是「{ rowId, expectedRevision }」的列表');
+  if (picks.length === 0) return bad('invalid_sheet', '至少选一行');
+  if (picks.length > RUN_LIMIT) return bad('invalid_sheet', `一个批次最多 ${RUN_LIMIT} 行`);
+  const seen = new Set<string>();
+  return picks.map((pick) => {
+    if (!isObj(pick) || typeof pick.rowId !== 'string') return bad('invalid_sheet', 'rows 的每一项需要带 rowId 和 expectedRevision');
+    if (seen.has(pick.rowId)) return bad('invalid_sheet', '同一行不能在一个批次里出现两次');
+    seen.add(pick.rowId);
+    const row = rows.find((r) => r.id === pick.rowId) ?? bad('material_not_found', '找不到要批准的物料行', 404);
+    const { material, spec } = requireStudio(row);
+    assertFresh(spec, pick.expectedRevision);
+    const fields = MATERIAL_PROMPTS[material.id]!.fields;
+    const state = stateOf(row, spec, fields);
+    if (state === 'done') bad('archived_row', `「${material.name}」已经归档；要重做请先撤回归档`, 409);
+    if (state === 'unconfirmed') bad('unconfirmed_row', `「${material.name}」还没有确认，先确认再批准生成`, 409);
+    if (state === 'incomplete') bad('missing_fields', `「${material.name}」还缺必填内容：${missingOf(fields, spec.values).map((f) => f.label).join('、')}`);
+    return { rowId: row.id, specs: specsWith(row, { ...spec, rev: spec.rev + 1, run: { id: runId, approvedAt: now, approvedKey: contentKey(spec), claimedAt: null } }) };
+  });
+}
+
+/** 用户停掉批次：还没发起的行收回批准；已经发起的不动（那张图可能已经在生成、已经扣费）。 */
+export function cancelRun(rows: MaterialRow[], runId: string, actor: Actor): { rowId: string; specs: Record<string, unknown> }[] {
+  if (actor !== 'user') bad('user_only', '停止批次只能由用户在图像工作台里操作', 403);
+  return rows.flatMap((row) => {
+    const studio = studioSpecOf(row);
+    if (!studio || studio.spec.run?.id !== runId || studio.spec.run.claimedAt !== null) return [];
+    const { run: _dropped, ...rest } = studio.spec;
+    return [{ rowId: row.id, specs: specsWith(row, { ...rest, rev: rest.rev + 1 }) }];
+  });
+}
+
+/** 归档时做出稿自检，返回要写回这一行的 specs；不是图像工作台的行（没有规格）返回 null。 */
+export function withOutputCheck(row: MaterialRow, asset: { id: string; width: number; height: number }, now: number): { specs: Record<string, unknown>; check: OutputCheck } | null {
+  const studio = studioSpecOf(row);
+  if (!studio) return null;
+  const { material, spec } = studio;
+  const check = checkOutput({ materialId: material.id, size: sizeFromSpec(material, spec.size), values: spec.values, requestedRatio: spec.request?.aspectRatio ?? null, asset, now });
+  // 不加版本号：自检是对成品的记录，不是内容修改。
+  return { specs: specsWith(row, { ...spec, check }), check };
 }

@@ -84,12 +84,18 @@ export interface StudioSheetItem {
   revision?: number
   note?: string
   requestedAs?: string | null
+  /** 在不在用户批准的生成批次里；claimed = 已经按这份批准发起过；valid = 批准后内容没改过。 */
+  run?: { id: string; claimed: boolean; valid: boolean } | null
+  /** 归档的那张图的自检结果。 */
+  check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null
 }
 export interface StudioSheet {
   projectId: string
   items: StudioSheetItem[]
   counts: Record<'total' | StudioSheetState | 'unsupported', number>
   visual: { specRevision: number | null; hasHero: boolean }
+  /** 用户批准的生成批次的进度；没有批次时为 null。 */
+  run?: { id: string; total: number; claimed: number; archived: number; remaining: number; outdated: number } | null
 }
 export interface StudioSheetAddItem {
   materialId: string
