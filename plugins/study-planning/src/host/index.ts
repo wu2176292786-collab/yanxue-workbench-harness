@@ -231,7 +231,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           type: 'object', additionalProperties: false,
           properties: {
             key: { type: 'string', required: true, enum: ['m01', 'm02', 'm03', 'm04', 'm05', 'm06', 'm07', 'm08', 'm09', 'm10', 'm11', 'm12'], description: 'm01 课程背景 / m02 实施对象 / m03 课程主题 / m04 课程地点 / m05 课程目标 / m06 课程安排 / m07 课程亮点 / m08 课程内容 / m09 活动准备 / m10 安全注意事项 / m11 课程考核评价 / m12 附件：研学任务单' },
-            content: { type: 'string', required: true, description: '这个模块的 Markdown 正文（不用再写模块的大标题）。行程用表格。' },
+            content: { type: 'string', required: true, description: '这个模块的 Markdown 叙述（不用再写模块的大标题）。m02、m03、m04、m06、m09、m10 的人数、日期、行程表、预算表、联系人由程序从策划数据生成并排在正文前面，不要再写一遍；在 m06 里再画一张行程表会被拒绝。' },
           },
         },
       },
@@ -324,6 +324,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     const result = { audience: book.audience, revision: book.revision, version: book.version,
       ...(book.ready !== undefined ? { ready: book.ready } : {}),
       ...(book.facts !== undefined ? { facts: book.facts } : {}), keys: book.keys, chapters: book.chapters,
+      // 各章由程序生成的事实：出文件时自动排在正文前面，章节正文里不要再写一遍。
+      ...(book.chapterFacts && Object.keys(book.chapterFacts).length ? { chapterFacts: book.chapterFacts, chapterFactsNote: '这些内容由程序从策划数据生成，出文件时自动排在对应章节正文前面。写章节时只写叙述，不要重复其中的人数、日期、行程、联系人。' } : {}),
       ...(summary ? { edition: '分章版（章节和版本仅指分章版）', studentA5Summary: summary } : {}) }
     // GET omits write metadata; the host rejects undefined values in tool output.
     return { ...result,
@@ -342,7 +344,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
   tool({
     name: 'study_planning_write_handbook',
-    description: '仅写入分章版手册的一章，不会修改 A5 学生手册。先读手册，按返回的章节名称和策划版本逐章保存。不能替用户保留过期内容、覆盖手工修改或编造事实。方案生成阶段没有经用户确认时不能写手册（后端会拒绝），除非用户在策划工作台里打开了「允许助手连续做到研学手册」。',
+    description: '仅写入分章版手册的一章，不会修改 A5 学生手册。先读手册，按返回的章节名称和策划版本逐章保存。读取结果里 chapterFacts 列出的内容由程序生成并排在正文前面，章节里只写叙述、不要重复。不能替用户保留过期内容、覆盖手工修改或编造事实。方案生成阶段没有经用户确认时不能写手册（后端会拒绝），除非用户在策划工作台里打开了「允许助手连续做到研学手册」。',
     parameters: { projectId: PROJECT_ID, audience, expectedRevision: REVISION,
       chapter: { type: 'string', required: true, description: '读取手册时拿到的章节编号。' },
       content: { type: 'string', required: true, description: '这一章的完整正文，不能留空。' } },

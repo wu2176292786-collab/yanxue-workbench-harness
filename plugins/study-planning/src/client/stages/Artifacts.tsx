@@ -67,6 +67,8 @@ function HandbookCard({ ctx, audience }: { ctx: StudioCtx; audience: Audience })
               setNotice(''); setDraft({ key, value: chapter?.content ?? '', revision: book.revision })
             }}>{chapter?.content ? '编辑' : '撰写'}</button>}
           </div>
+          {book.chapterFacts?.[key] && <details className="sp-facts"><summary>本章开头由策划数据自动生成（出文件时排在正文前面）</summary>
+            <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{book.chapterFacts[key]}</p></details>}
           {chapter?.stale && <p className="sp-stale-reason">{chapter.staleReason}
             {!draft && chapter.content && <button className="sp-btn small" disabled={busy} onClick={() => void save(key, '', true)}>已核对，保留原文</button>}</p>}
           {draft?.key === key ? <>

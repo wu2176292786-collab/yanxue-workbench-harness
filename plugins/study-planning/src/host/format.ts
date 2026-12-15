@@ -94,7 +94,12 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
     const section = m.section
     lines.push(`- ${m.key} ${m.title}：${!section ? '未撰写' : `${section.content.length} 字，${section.source === 'user' ? '用户改过（覆盖前要征得同意）' : 'Agent 撰写'}${section.stale ? `，已过期（${section.staleReason}）` : ''}`}`)
   }
-  if (options.includeProposal) for (const m of written) lines.push(`--- ${m.key} ${m.title} 正文 ---`, m.section.content)
+  const auto = modules.filter(m => m.facts)
+  if (auto.length) lines.push(`这些模块的事实由程序从策划数据生成、自动放在正文前面：${auto.map(m => m.key).join('、')}。写这些模块时只写叙述，不要再写一遍人数、日期、行程表、预算表、联系人；数据变了它们会自己更新。`)
+  if (options.includeProposal) for (const m of modules) {
+    if (m.facts) lines.push(`--- ${m.key} ${m.title} 程序生成的事实（不用写、改不了，改数据才会变）---`, m.facts)
+    if (m.section) lines.push(`--- ${m.key} ${m.title} 正文 ---`, m.section.content)
+  }
 
   lines.push(`【成果】${snap.artifacts.length} 份`)
   for (const a of snap.artifacts) lines.push(`- ${ARTIFACT[a.type] ?? a.type}「${a.title}」第 ${a.version} 版，依据策划第 ${a.inputRevision} 版，${a.stale ? `已过期（${a.staleReason}）` : '有效'}，${a.reviewStatus === 'approved' ? '用户已审核' : '未审核'}${a.url ? ` ${a.url}` : ''}`)
@@ -115,6 +120,7 @@ export function impactText(impact: any): string {
   if (!impact) return ''
   const parts: string[] = []
   if (impact.staleStages?.length) parts.push(`这些阶段的确认已失效，需要用户重新确认：${impact.staleStages.map((s: any) => s.label).join('、')}`)
+  if (impact.refreshedSections?.length) parts.push(`方案这些模块里的数据已由程序自动更新，正文没有提到改掉的内容，不用重写：${impact.refreshedSections.map((m: any) => m.title).join('、')}`)
   if (impact.staleSections?.length) parts.push(`方案的这些模块已过期，需要核对后重写：${impact.staleSections.map((m: any) => m.title).join('、')}`)
   if (impact.reviewStale) parts.push('之前的教学质量审查意见已过期')
   if (impact.staleArtifacts?.length) parts.push(`这些成果已过期，需要按新版本重做：${impact.staleArtifacts.map((a: any) => `「${a.title}」`).join('、')}`)
