@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bookmark, BookmarkCheck, ExternalLink, Sparkles, X } from 'lucide-react'
-import { errText, radarApi, type AdoptedDetail, type FollowupStatus, type NoticeDetail, type Opportunity } from './api.ts'
-import { CHANGE_LABEL, FOLLOWUP_LABEL, deadlineText, exactBudget, fmtDateTime, unknownField, typeTone } from './format.ts'
+import { contactVisibility, errText, radarApi, RadarApiError, type Overview, type AdoptedDetail, type FollowupStatus, type NoticeDetail, type Opportunity } from './api.ts'
+import { CHANGE_LABEL, FOLLOWUP_LABEL, unlockCopy, deadlineText, exactBudget, fmtDateTime, unknownField, typeTone } from './format.ts'
 import { ContactCard } from './ContactCard.tsx'
 import { ReasonList } from './parts.tsx'
 
@@ -28,8 +28,10 @@ export function agentPrompt(n: Opportunity): string {
   return lines.filter(line => line !== '').join('\n')
 }
 
-export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
+export function NoticeDrawer({ noticeId, listed, provider, onClose, onChanged, onHandoff }: {
   noticeId: string
+  listed?: Opportunity
+  provider?: Overview['provider']
   onClose: () => void
   onChanged: (notice: Opportunity) => void
   onHandoff: (notice: Opportunity) => void
@@ -48,7 +50,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
     radarApi<NoticeDetail>(`notices/${encodeURIComponent(noticeId)}`).then(d => {
       if (stop) return
       setDetail(d); setNote(d.notice.note ?? '')
-      if (d.notice.adoptedAt) {
+      if (d.notice.adoptedAt && !d.notice.hidden) {
         setBusy(true)
         radarApi<AdoptedDetail>(`notices/${encodeURIComponent(noticeId)}/detail`).then(x => {
           if (!stop) { setFull(x); setDetail(x) }
@@ -60,12 +62,18 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
     return () => { stop = true; active.current = false; document.removeEventListener('keydown', onKey) }
   }, [noticeId, onClose])
 
+  const reportError = (e: unknown) => {
+    if (e instanceof RadarApiError && (e.status === 403 || e.status === 404)) {
+      setDetail(null); setFull(null)
+    }
+    setError(errText(e))
+  }
+
   const adoptFromDrawer = async () => {
     if (!detail) return
-    const cost = detail.notice.demo ? '（演示数据源，不产生真实费用）' : '首次消耗 80 积分，之后免费再看。'
     const message = detail.notice.adoptedAt
       ? '刷新当前版本？不再扣你的积分，可能消耗平台数据源额度。'
-      : `解锁这条公告的原文？${cost}将用公告标题核实公开电话。预算、截止时间或电话可能缺失。`
+      : unlockCopy(detail.notice).confirm
     if (!window.confirm(message)) return
     setError('')
     setBusy(true)
@@ -75,7 +83,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
       setDetail({ notice: next.notice, versions: next.versions })
       onChanged(next.notice)
     } catch (e) {
-      setError(errText(e))
+      reportError(e)
     } finally {
       setBusy(false)
     }
@@ -88,7 +96,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
       if (patch.note !== undefined) setNote(next.notice.note ?? '')
       setDetail(next); onChanged(next.notice)
     } catch (e) {
-      setError(errText(e))
+      reportError(e)
     } finally {
       setBusy(false)
     }
@@ -105,11 +113,12 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
         return
       }
       onHandoff(current.notice)
-    } catch (e) { setError(errText(e)) }
+    } catch (e) { reportError(e) }
     finally { setBusy(false) }
   }
 
   const n = detail?.notice
+  const contacts = n && contactVisibility(n, full, listed, provider)
   return createPortal(<div className="rd-overlay" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <aside className="rd-drawer" role="dialog" aria-modal="true" aria-label="商机详情">
       <div className="rd-pane-head">
@@ -141,16 +150,16 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
               ? <a href={n.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="rd-link">查看原公告 <ExternalLink size={13} /></a>
               : <span className="rd-muted">{unknownField(n, '原文链接')}</span>}</dd>
           </dl>
-          {n.adoptedAt && !n.demo && (n.detailStale
-            ? <div className="rd-section"><h3>项目联系方式</h3><p>公告已变更，请刷新详情后重新核实。</p></div>
-            : <ContactCard key={n.version} notice={n} onRecord={() => noteBox.current?.focus()} />)}
+          {contacts === 'current' && <ContactCard key={`${n.noticeId}:${n.version}`} notice={n} onRecord={() => noteBox.current?.focus()} />}
+          {contacts === 'stale' && <div className="rd-section"><h3>项目联系方式</h3><p>公告已变更，请{n.detailStale ? '刷新详情' : '重新打开公告'}后重新核实。</p></div>}
+          {contacts === 'disabled' && <div className="rd-section"><h3>项目联系方式</h3><p>当前数据源暂不支持核验这条公告。</p></div>}
           <div className="rd-section"><h3>采购需求摘要</h3><p>{n.summary || '数据源未提供摘要，请以原公告为准。'}</p></div>
           {full && (full.detailVersion === n.version && !n.detailStale
             ? <FullContent full={full} />
             : <details className="rd-section"><summary>旧快照 · {full.detailVersion ? `第 ${full.detailVersion} 版` : '版本未知'} · 仅供比对</summary><FullContent full={full} /></details>)}
           {!n.adoptedAt && !n.demo && <div className="rd-section rd-adopt-hint">
             <h3>完整内容</h3>
-            <p className="rd-muted">首次解锁 80 积分，之后免费再看。预算、报名与投标时间及原文链接以数据源实际提供为准。解锁后按公告标题自动检索官方公开电话，不额外扣积分，无法保证每条都有电话。</p>
+            <p className="rd-muted">{unlockCopy(n).description}</p>
           </div>}
           <div className="rd-section"><h3>命中原因</h3>
             <ReasonList reason={n.reason} budgetCny={n.budgetCny} />
@@ -170,7 +179,7 @@ export function NoticeDrawer({ noticeId, onClose, onChanged, onHandoff }: {
         </>}
       </div>
       {n && <div className="rd-pane-foot">
-        {(!n.adoptedAt || n.detailStale) && <button type="button" className="rd-btn" disabled={busy} onClick={() => void adoptFromDrawer()}>{n.adoptedAt ? '刷新详情 · 免费' : n.demo ? '解锁演示原文' : '解锁原文 · 80 积分'}</button>}
+        {(!n.adoptedAt || n.detailStale) && <button type="button" className="rd-btn" disabled={busy} onClick={() => void adoptFromDrawer()}>{n.adoptedAt ? '刷新详情 · 免费' : unlockCopy(n).label}</button>}
         <button type="button" className="rd-btn" disabled={busy} onClick={() => void update({ starred: !n.starred })}>
           {n.starred ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}{n.starred ? '已收藏' : '收藏'}
         </button>

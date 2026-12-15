@@ -11,7 +11,7 @@ import {
 import {
   errText, radarApi, type Notification, type Opportunity, type OpportunityPage, type Overview, type Rule, type Run, type Templates,
 } from './api.ts'
-import { RUN_LABEL, fmtBudget, fmtDateTime, fmtDay, unknownField, fmtRelative, ruleSummary, scheduleLabel, typeTone } from './format.ts'
+import { RUN_LABEL, unlockCopy, fmtBudget, fmtDateTime, fmtDay, unknownField, fmtRelative, ruleSummary, scheduleLabel, typeTone } from './format.ts'
 import { NoticeDrawer, agentPrompt } from './NoticeDrawer.tsx'
 import { RuleEditor } from './RuleEditor.tsx'
 import { Menu, RadarGlyph, ReasonList, SatelliteDish, useToast } from './parts.tsx'
@@ -116,8 +116,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   }
 
   const adopt = async (item: Opportunity) => {
-    const cost = item.demo ? '（演示数据源，不产生真实费用）' : '首次消耗 80 积分，之后你随时免费再看。'
-    if (!window.confirm(`解锁「${item.title.slice(0, 40)}」？\n\n解锁后按公告标题核实公开电话，不自动跟进。预算、截止时间或电话可能缺失。${cost}`)) return
+    if (!window.confirm(unlockCopy(item).confirm)) return
     try {
       const result = await radarApi<{ notice: Opportunity }>(`notices/${encodeURIComponent(item.noticeId)}/adopt`, { expectedVersion: item.version })
       patchItem(result.notice); void list.reload()
@@ -131,6 +130,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
     if (!item.hidden && !window.confirm(`隐藏「${item.title.slice(0, 30)}」？将从列表、收藏、跟进和推送中移除，可在「已隐藏」恢复。`)) return
     try {
       await radarApi(`notices/${encodeURIComponent(item.noticeId)}/${item.hidden ? 'restore' : 'dismiss'}`, {})
+      if (!item.hidden) setOpenNotice(current => current === item.noticeId ? null : current)
       showToast(item.hidden ? '已恢复商机' : '已移至「已隐藏」')
       void feed.reload()
       void list.reload(); void overview.reload()
@@ -273,7 +273,8 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
       <div className="rd-foot">监测由平台后台按北京时间定时执行，与工作台是否在线无关。报名与投标时间均按北京时间显示，请以原公告为准。</div>
     </div>
 
-    {openNotice && <NoticeDrawer key={openNotice} noticeId={openNotice} onClose={closeNotice} onChanged={n => { patchItem(n); void overview.reload(); void list.reload() }} onHandoff={handoff} />}
+    {openNotice && <NoticeDrawer key={openNotice} noticeId={openNotice} listed={list.data?.items.find(item => item.noticeId === openNotice)}
+      provider={ov?.provider} onClose={closeNotice} onChanged={n => { patchItem(n); void overview.reload(); void list.reload() }} onHandoff={handoff} />}
     {editing && <RuleEditor rule={editing === 'new' ? null : editing} templates={templates.data} minIntervalHours={ov?.limits.minIntervalHours ?? 2}
       onClose={() => setEditing(null)}
       onSaved={rule => { setEditing(null); showToast(editing === 'new' ? `已创建「${rule.name}」，下次执行 ${fmtDateTime(rule.nextRunAt)}` : '已保存'); refreshAll() }} />}
@@ -333,7 +334,7 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
                 {item.starred ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button>
               <Menu items={[
                 { label: '查看公告', onClick: () => onOpen(item.noticeId) },
-                !item.adoptedAt && { label: item.demo ? '解锁（演示免费）' : '解锁原文（80 积分）', onClick: () => onAdopt(item) },
+                !item.adoptedAt && { label: unlockCopy(item).label, onClick: () => onAdopt(item) },
                 { label: '隐藏商机', danger: true, onClick: () => onDismiss(item) },
               ]} />
             </div>}</td>

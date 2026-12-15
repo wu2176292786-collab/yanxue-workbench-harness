@@ -123,6 +123,8 @@ describeDb("radar adopt credits", () => {
     await seedWallet(pool, ALICE, 100);
     const result = await service.adoptNotice(ALICE, "paidfix:a");
     assert.ok(result.detail, "详情已返回");
+    assert.equal(result.notice.adoptPrice, 80);
+    assert.equal((await list(ALICE))[0].adoptPrice, 80);
 
     const after1 = await walletState(pool, ALICE.userId);
     assert.equal(after1.free, 0, "免费额度优先消耗 50");
@@ -194,13 +196,17 @@ describeDb("radar adopt credits", () => {
   test("demo provider exempts charging entirely", async () => {
     const demoProvider = new FixtureProvider([notice("a")]);
     const demoEngine = new RadarEngine({ pool, provider: demoProvider, config: { ...DEFAULT_RADAR_CONFIG, minFetchGapMinutes: 0 }, logger: () => {}, now: () => new Date("2026-12-07T02:00:00Z"), sleep: async () => {} });
-    const demoService = new RadarService(pool, demoEngine, credits);
+    let lookups = 0;
+    const demoService = new RadarService(pool, demoEngine, credits, { id: "official", async lookup() { lookups++; } });
     const rule = await demoService.createRule(ALICE, RULE, "127.0.0.1");
     const { done } = await demoService.runOnce(ALICE, rule.ruleId, "127.0.0.1");
     await done;
     // 无钱包、余额为 0 也能采用——演示数据源不扣费
     const result = await demoService.adoptNotice(ALICE, "fixture:a");
     assert.ok(result.detail);
+    assert.equal(result.notice.adoptPrice, 0);
+    assert.equal((await demoService.contactCheck(ALICE, "fixture:a", { expectedVersion: 1 })).status, "disabled");
+    assert.equal(lookups, 0);
     const { rows: ledger } = await pool.query(`SELECT 1 FROM credit_ledger WHERE user_id = $1 AND kind = 'consume'`, [ALICE.userId]);
     assert.equal(ledger.length, 0, "无消费流水");
   });
@@ -394,6 +400,69 @@ describeDb("radar adopt credits", () => {
     assert.equal(calls, 1);
   });
 
+  test("disabled, switched and demo sources never search or return cached contacts for old unlocks", async () => {
+    await pool.query("TRUNCATE radar_contact_usage");
+    await seedWallet(pool, ALICE, 100);
+    await service.adoptNotice(ALICE, id);
+    let calls = 0;
+    service = new RadarService(pool, engine, credits, { id: "official", async lookup() {
+      calls++;
+      return { status: "missing", sourceUrl: null, contacts: [] };
+    } });
+    const lookup = () => service.contactCheck(ALICE, id, { expectedVersion: 1, refresh: true });
+    for (const [obj, field, value] of [
+      [provider, "configured", false], [provider, "id", "another"], [provider, "demo", true],
+      [engine.config, "enabled", false], [engine.config, "contactDailyLimit", 0],
+    ]) {
+      const old = obj[field];
+      obj[field] = value;
+      assert.deepEqual(await lookup(), { status: "disabled", version: 1 });
+      obj[field] = old;
+    }
+    await service.dismissOpportunity(ALICE, id, "ip");
+    await assert.rejects(lookup(), e => e.code === "not_found");
+    assert.equal(calls, 0);
+    assert.equal((await pool.query("SELECT 1 FROM radar_contact_usage")).rowCount, 0);
+    await service.restoreOpportunity(ALICE, id, "ip");
+    assert.equal((await lookup()).status, "missing");
+    provider.configured = false;
+    assert.deepEqual(await lookup(), { status: "disabled", version: 1 });
+    assert.equal(calls, 1);
+    assert.equal((await pool.query("SELECT lookups FROM radar_contact_usage")).rows[0].lookups, 1);
+  });
+
+  test("hiding between the initial detail read and claim cancels the search before any quota use", async () => {
+    await pool.query("TRUNCATE radar_contact_usage");
+    await seedWallet(pool, ALICE, 100);
+    await service.adoptNotice(ALICE, id);
+    let calls = 0;
+    const otherTab = new RadarService(pool, engine, credits, { id: "official", async lookup() {
+      calls++;
+      return { status: "missing", sourceUrl: null, contacts: [] };
+    } });
+    otherTab.getNotice = async (...args) => {
+      const detail = await service.getNotice(...args);
+      await service.dismissOpportunity(ALICE, id, "ip");
+      return detail;
+    };
+    await assert.rejects(otherTab.contactCheck(ALICE, id, { expectedVersion: 1 }), e => e.code === "invalid_request");
+    assert.equal(calls, 0);
+    assert.equal((await pool.query("SELECT 1 FROM radar_contact_usage")).rowCount, 0);
+  });
+
+  test("switching provider during lookup discards the response and releases only that lease", async () => {
+    await pool.query("TRUNCATE radar_contact_usage");
+    await seedWallet(pool, ALICE, 100);
+    await service.adoptNotice(ALICE, id);
+    service = new RadarService(pool, engine, credits, { id: "official", async lookup() {
+      provider.id = "other";
+      return { status: "missing", sourceUrl: null, contacts: [] };
+    } });
+    assert.deepEqual(await service.contactCheck(ALICE, id, { expectedVersion: 1 }), { status: "disabled", version: 1 });
+    assert.equal((await pool.query("SELECT 1 FROM radar_contact_checks WHERE result IS NOT NULL OR lease_id IS NOT NULL")).rowCount, 0);
+    assert.equal((await pool.query("SELECT lookups FROM radar_contact_usage")).rows[0].lookups, 1);
+  });
+
   test("contact lookup coalesces concurrent calls and discards hidden results", async () => {
     await pool.query("TRUNCATE radar_contact_usage");
     await seedWallet(pool, ALICE, 100);
@@ -412,9 +481,12 @@ describeDb("radar adopt credits", () => {
     await start;
     assert.equal((await lookup()).status,"pending");
     await service.dismissOpportunity(ALICE,id,"ip");
+    await assert.rejects(lookup(), e => e.code === "not_found");
+    await service.restoreOpportunity(ALICE,id,"ip");
     release();
     await assert.rejects(first, e => e.code === "invalid_request");
-    assert.equal((await pool.query("SELECT 1 FROM radar_contact_checks WHERE result IS NOT NULL")).rowCount,0);
+    assert.equal((await pool.query("SELECT 1 FROM radar_contact_checks WHERE result IS NOT NULL OR lease_id IS NOT NULL")).rowCount,0);
+    assert.equal((await pool.query("SELECT lookups FROM radar_contact_usage")).rows[0].lookups, 1);
   });
 
   test("provider contract accepts enterprise adapter explicitly, errors are private and quota shared", async () => {

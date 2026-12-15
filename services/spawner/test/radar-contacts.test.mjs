@@ -36,10 +36,43 @@ test("mismatch or insufficient evidence returns only the candidate link", () => 
   assert.deepEqual(verifyOfficialPage(target, url, document + "\n项目编号：EX-002").contacts, []);
 });
 
-test("masked, ambiguous or unrelated phones cannot be copied", () => {
+test("only explicit publication dates or the procurement portal's source line count", () => {
+  const stamp = document.split("\n")[1];
+  for (const replace of ["2026-12-06", "时间：2026-12-06", "报名时间：2026-12-06", "开标时间\n2026年12月06日 01:00",
+    "2026年12月06日 01:00", stamp + "\n发布日期：2026-12-07", "发布日期：2026-12-06 至 2026-12-19"]) {
+    assert.equal(verifyOfficialPage(target, url, document.replace(stamp, replace)).status, "review", replace);
+  }
+  for (const replace of ["发布日期：2026年12月6日", "发布时间 2026/12/06 9:30:00", "公告时间：2026-12-06 01:00 来源：示例"])
+    assert.equal(verifyOfficialPage(target, url, document.replace(stamp, replace)).status, "verified", replace);
+});
+
+test("conflicting buyers or role contacts show only a candidate link even with another valid role", () => {
+  const base = document.split("八、")[0];
+  for (const text of [document + "\n采购单位：其他学校", document.replace("名 称：示例学校", "名 称：其他学校"),
+    base + "采购人信息\n名称：其他单位\n电话：010-00000002",
+    base + "采购单位联系方式：010-00000001\n采购单位联系方式：010-00000002",
+    document.replace("3.项目联系方式", "电话：010-00000005\n3.项目联系方式"),
+    document.replace("技术支持", "电话：010-00000005\n技术支持"),
+    document.replace("技术支持", "项目电话：010-00000003、010-00000005\n技术支持"),
+    document + "\n项目联系人：另一老师\n电话：010-00000003"]) {
+    assert.deepEqual(verifyOfficialPage(target, url, text), { status: "review", sourceUrl: url, contacts: [] }, text);
+  }
+  const repeated = document.replace("技术支持", "电话：01000000003\n技术支持");
+  assert.equal(verifyOfficialPage(target, url, repeated).contacts.length, 3);
+});
+
+test("support desks, other sections and non-procurement contacts cannot inherit the preceding role", () => {
+  const base = document.split("八、")[0];
+  for (const section of ["电子交易系统技术支持", "采购平台服务热线", "联系人：技术支持", "项目联系人：平台客服",
+    "技术咨询", "网站维护", "监督管理部门", "投诉受理", "报名系统", "中标单位：示例供应商"]) {
+    const text = base + "项目联系方式\n" + section + "\n电话：010-00000004";
+    assert.deepEqual(verifyOfficialPage(target, url, text).contacts, [], section);
+  }
+});
+
+test("masked or unrelated phones cannot be copied", () => {
   const base = document.split("八、")[0];
   for (const text of ["客服热线：010-00000001", "项目联系电话：010-****0001", "项目联系电话：请前往官网查看",
-    "采购单位联系方式：010-00000001\n采购单位联系方式：010-00000002", "采购人信息\n名称：其他单位\n电话：010-00000002",
     "项目联系方式\n技术支持\n联系电话：010-00000001"]) {
     assert.equal(verifyOfficialPage(target, url, base + text).status, "missing", text);
   }

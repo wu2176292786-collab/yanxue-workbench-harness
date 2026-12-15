@@ -21,23 +21,26 @@ export function ContactCard({ notice, onRecord }: { notice: Opportunity; onRecor
   const [copy, setCopy] = useState('')
   const { noticeId, version } = notice
   useEffect(() => {
-    let active = true
+    const controller = new AbortController()
+    const { signal } = controller
     let timer: ReturnType<typeof setTimeout> | undefined
     setResult(null); setError(''); setCopy('')
     const load = async (attempt: number) => {
+      if (signal.aborted) return
       try {
         const next = await radarApi<ContactCheck>(`notices/${encodeURIComponent(noticeId)}/contacts`, {
           expectedVersion: version, refresh: revision > 0 && !attempt,
-        })
-        if (!active || next.version !== version) return
+        }, signal)
+        if (signal.aborted) return
+        if (next.version !== version) { setError('公告已变更，请重新打开详情。'); return }
         if (next.status === 'pending') {
           if (attempt < 10) timer = setTimeout(() => void load(attempt + 1), 3000)
           else setError('核验用时较长，请稍后重试。')
         } else setResult(next)
-      } catch (e) { if (active) setError(errText(e)) }
+      } catch (e) { if (!signal.aborted) setError(errText(e)) }
     }
-    void load(0)
-    return () => { active = false; clearTimeout(timer) }
+    queueMicrotask(() => void load(0))
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [noticeId, version, revision])
 
   const write = async (value: string) => {

@@ -215,6 +215,7 @@ export class RadarService {
       sourceNoticeId: row.source_notice_id,
       provider: row.provider,
       demo: row.provider === "fixture",
+      adoptPrice: row.provider === "fixture" ? 0 : ADOPT_DETAIL_PRICE,
       projectNo: row.project_no,
       title: row.title,
       buyer: row.buyer,
@@ -253,6 +254,9 @@ export class RadarService {
          ON CONFLICT (owner_id,notice_id) DO UPDATE SET hidden_at=now() WHERE radar_followups.hidden_at IS NULL`,
         [user.userId,user.tenantId,noticeId]);
       if (!changed.rowCount) throw new AppError("not_found", { message: "商机已隐藏。" });
+      // 即使用户紧接着恢复商机，隐藏前已派出的请求也不得写回旧结果。
+      await client.query(`UPDATE radar_contact_checks SET lease_id=NULL, lease_until=NULL
+        WHERE owner_id=$1 AND notice_id=$2 AND lease_id IS NOT NULL`, [user.userId, noticeId]);
       await writeAudit(client, { actorUserId: user.userId, actorIp: ip, action: "radar.opportunity_dismissed", targetType: "radar_notice", targetId: noticeId });
       return { hidden: changed.rowCount };
     });
@@ -378,18 +382,23 @@ export class RadarService {
     if (notice.detailStale || notice.version !== body.expectedVersion) {
       throw new AppError("invalid_request", { message: "当前详情已过期，请刷新后再核实联系方式。" });
     }
-    if (notice.demo) return { status: "disabled", version: notice.version };
+    // 管理台可在运行中切换数据源。解锁历史详情不等于仍可使用原数据源检索。
+    const { provider, config } = this.#engine;
+    const enabled = () => config.enabled && config.contactDailyLimit > 0 && !notice.demo &&
+      provider.configured && !provider.demo && provider.id === notice.provider;
+    const disabled = { status: "disabled", version: notice.version } as const;
+    if (!this.#contacts || !enabled()) return disabled;
     const target = {
       noticeId, version: notice.version, title: notice.title, buyer: notice.buyer,
       projectNo: notice.projectNo, publishedAt: notice.publishedAt,
     };
     const result = await checkContacts(this.#pool, this.#contacts, user.userId, target, body.refresh === true,
-      this.#engine.config.contactDailyLimit, () => this.now());
+      config.contactDailyLimit, () => this.now(), enabled);
     const current = await this.getNotice(user, noticeId);
     if (current.notice.version !== target.version || !current.notice.adoptedAt || current.notice.detailStale) {
       throw new AppError("invalid_request", { message: "公告已更正，请先刷新详情。" });
     }
-    return result;
+    return enabled() ? result : disabled;
   }
 
   async setFollowup(user: SessionUser, body: Record<string, unknown>) {

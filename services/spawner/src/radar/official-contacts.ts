@@ -55,91 +55,109 @@ function labeled(line: string, name: string): string | null {
   return value || null;
 }
 
+// 只接受发布字段，或紧跟标题且含时刻和来源的门户标准署名行。
+const STAMP = /^(?:(公告时间|发布日期|发布时间|发布于|公告日期)[:\s|]*)?(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})日?(?:\s+((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?))?(?:\s+(来源\s*:\s*.+))?$/;
+
+function heading(line: string): ContactRole | null {
+  if (/^(采购人|采购单位|招标人)信息(?:\s*[:(]|$)/.test(line)) return "buyer";
+  if (/^(采购|招标)?代理机构信息(?:\s*[:(]|$)/.test(line)) return "agency";
+  return /^项目联系方式\s*:?$/.test(line) ? "project" : null;
+}
+
 function matches(target: ContactTarget, lines: string[]): boolean {
   if (!target.buyer || !target.publishedAt || key(target.title).length < 8 || key(target.buyer).length < 3) return false;
-  const header = lines.slice(0, 60);
-  // 使用正文标题、采购单位和发布日期三重证据，不使用搜索摘要、报名日或截止日。
   const title = key(target.title);
-  if (!header.slice(0, 24).some(line => key(line.replace(/^(?:公告标题|标题)\s*:/, "")) === title)) return false;
-  const date = shanghaiDate(new Date(target.publishedAt));
-  const dates = header.map(line => /^(?:(?:公告时间|发布日期|发布时间|发布于|时间|公告日期)[:\s|]*)?(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})(?:日|\s|$)/.exec(line))
-    .filter(m => m !== null).map(m => [m[1], m[2]!.padStart(2, "0"), m[3]!.padStart(2, "0")].join("-"));
-  if (dates[0] !== date) return false;
-  let buyer = false;
-  let buyerBlock = false;
+  const titleAt = lines.slice(0, 24).findIndex(line => key(line.replace(/^(?:公告标题|标题)\s*:/, "")) === title);
+  const published = new Date(target.publishedAt);
+  if (titleAt < 0 || !Number.isFinite(published.getTime())) return false;
+  const dates = new Set<string>();
+  const buyers = new Set<string>();
   const numbers = new Set<string>();
-  for (const line of lines) {
-    if (/^(?:\d+[.、]?\s*)?采购人信息/.test(line)) buyerBlock = true;
-    else if (/代理机构信息|项目联系方式/.test(line)) buyerBlock = false;
+  let buyerBlock = false;
+  for (const [i, line] of lines.entries()) {
+    const stamp = i < 60 && STAMP.exec(line);
+    if (stamp && (stamp[1] || (i === titleAt + 1 && stamp[5] && stamp[6]))) {
+      dates.add([stamp[2], stamp[3]!.padStart(2, "0"), stamp[4]!.padStart(2, "0")].join("-"));
+    }
+    const section = heading(line);
+    if (section || /^[一二三四五六七八九十]+、/.test(line)) buyerBlock = section === "buyer";
     const name = labeled(line, "采购单位(?:名称)?|采购人(?:名称)?|招标人(?:名称)?") ?? (buyerBlock ? labeled(line, "名称") : null);
-    if (name && key(name) === key(target.buyer)) buyer = true;
+    if (name) buyers.add(key(name));
     const number = labeled(line, "采购项目编号|项目编号|采购编号|招标编号");
-    if (number) numbers.add(number.normalize("NFKC").replace(/\s/g, "").toLowerCase());
+    if (number) numbers.add(number.replace(/\s/g, "").toLowerCase());
   }
-  if (!buyer || numbers.size > 1) return false;
-  return !target.projectNo || numbers.has(target.projectNo.normalize("NFKC").replace(/\s/g, "").toLowerCase());
+  return dates.size === 1 && dates.has(shanghaiDate(published)) && buyers.size === 1 && buyers.has(key(target.buyer)) &&
+    numbers.size <= 1 && (!target.projectNo || numbers.has(target.projectNo.normalize("NFKC").replace(/\s/g, "").toLowerCase()));
 }
 
 const PHONE = /^(?:(?:\+86|0086)[ -]?)?(?:1[3-9]\d{9}|(?:0\d{2,3}|\(0\d{2,3}\))[ -]?\d{7,8})(?:[-转]\d{1,6})?$/;
 const PERSON = /^[\p{Script=Han}·]{2,10}(?:[、,][\p{Script=Han}·]{2,10}){0,3}$/u;
+const UNRELATED = /技术支持|技术咨询|技术服务|客服|热线|服务热线|平台服务|咨询服务台|网站维护|系统运维|监督|投诉|举报|售后|供应商信息|中标人信息|报名系统/;
 
-/** 只在显式采购联系栏提取。没有角色的电话、客服热线、掩码和拼接号码均不推断。 */
-function extract(lines: string[], buyer: string): PublicContact[] {
+/** 只在明确的采购联系栏内取值。读完同一角色的所有电话，冲突时整页交给用户核对。 */
+function extract(lines: string[], buyer: string): PublicContact[] | null {
   const found = new Map<ContactRole, PublicContact>();
-  const ambiguous = new Set<ContactRole>();
   let role: ContactRole | null = null;
   let person: string | null = null;
   let organization: string | null = null;
   let remaining = 0;
-  for (const raw of lines) {
-    const line = raw.replace(/^\d+[.、]\s*/, "").replace(/名\s+称/g, "名称").replace(/电\s+话/g, "电话");
-    if (/^(?:附件|相关公告|其他补充事宜|免责声明|技术支持|平台客服|供应商信息|中标人信息|监督部门|[一二三四五六七八九十]+、)/.test(line) || --remaining < 0) {
-      role = null; person = null; organization = null;
-    }
-    const heading: ContactRole | null = /^(?:采购人|采购单位|招标人)信息/.test(line) ? "buyer"
-      : /^(?:采购|招标)?代理机构信息/.test(line) ? "agency"
-      : /^项目联系方式\s*:?$/.test(line) ? "project" : null;
-    if (heading) {
-      role = heading; remaining = 6; person = null; organization = null;
+  for (const line of lines) {
+    const section = heading(line);
+    if (section) {
+      role = section; remaining = 8; person = null; organization = null;
       continue;
     }
+    if (UNRELATED.test(line)) { role = null; continue; }
     const explicit: ContactRole | null = /^(?:采购人|采购单位|招标人)(?:联系人|联系电话|联系方式|电话)/.test(line) ? "buyer"
       : /^(?:采购|招标)?代理机构(?:联系人|联系电话|联系方式|电话)/.test(line) ? "agency"
       : /^项目(?:联系人|联系电话|联系方式|电话)/.test(line) ? "project" : null;
+    if (--remaining < 0) role = null;
     if (explicit && explicit !== role) {
-      role = explicit; remaining = 2; person = null; organization = null;
+      role = explicit; remaining = 3; person = null; organization = null;
     }
     if (!role) continue;
     const org = labeled(line, "名称");
     if (org) {
-      if (role === "buyer" && key(org) !== key(buyer)) { role = null; continue; }
+      if (organization && key(organization) !== key(org)) return null;
       organization = org.slice(0, 80);
       continue;
     }
+    if (labeled(line, "地\\s*址|邮编|传真|邮箱|电子邮箱")) continue;
     const stripped = line.replace(/^(?:采购人|采购单位|招标人|(?:采购|招标)?代理机构|项目)(?=联系人|联系电话|联系方式|电话)/, "");
     const who = labeled(stripped, "联系人");
     if (who) {
-      person = PERSON.test(who) && !/查看|脱敏|未公开|详见|暂无|未知|保密|咨询|客服/.test(who) ? who : null;
+      const next = PERSON.test(who) && !/查看|脱敏|未公开|详见|暂无|未知|保密|咨询/.test(who) ? who : null;
+      if (next && person && next !== person) return null;
+      person = next;
       continue;
     }
     const value = labeled(stripped, "联系方式|联系电话|电话");
-    if (!value || !PHONE.test(value)) continue;
+    // 未识别的行结束当前栏，避免下一个无关部门的“电话”继承角色。
+    if (!value) { role = null; continue; }
+    if (!PHONE.test(value)) {
+      if (/\d{7}.*\d{7}/.test(value)) return null;
+      continue;
+    }
     const phone = value.replace(/[() ]/g, "");
     const prior = found.get(role);
-    if (prior && prior.phone.replace(/-/g, "") !== phone.replace(/-/g, "")) ambiguous.add(role);
-    found.set(role, { role, organization: role === "buyer" ? buyer : organization, person, phone });
-    role = null; person = null; organization = null;
+    const orgName = role === "buyer" ? buyer : organization;
+    if (prior && (prior.phone.replace(/-/g, "") !== phone.replace(/-/g, "") ||
+        (prior.person && person && prior.person !== person) ||
+        (prior.organization && orgName && key(prior.organization) !== key(orgName)))) return null;
+    found.set(role, { role, organization: orgName ?? prior?.organization ?? null, person: person ?? prior?.person ?? null, phone });
   }
-  return [...found.values()].filter(contact => !ambiguous.has(contact.role));
+  return [...found.values()];
 }
 
 export function verifyOfficialPage(target: ContactTarget, url: string, content: string): ContactResult {
   const source = officialUrl(url);
-  if (!source || !content || /访问过于频繁|请输入验证码|访问受限|频繁访问|安全验证/.test(content)) return emptyContacts("unavailable");
-  const lines = content.slice(0, 160000).normalize("NFKC").split(/\r?\n/)
-    .map(line => line.trim().replace(/\s+/g, " ")).filter(Boolean);
+  if (!source || !content || /访问过于频繁|请输入验证码|访问受限|频繁访问|安全验证|请求被阻断/.test(content)) return emptyContacts("unavailable");
+  if (content.length >= 200_000) return emptyContacts("review", source);
+  const lines = content.normalize("NFKC").split(/\r?\n/)
+    .map(line => line.trim().replace(/\s+/g, " ").replace(/^\d{1,2}[.、]\s*/, "").replace(/名\s+称/g, "名称").replace(/电\s+话/g, "电话")).filter(Boolean);
   if (!matches(target, lines)) return emptyContacts("review", source);
   const contacts = extract(lines, target.buyer!);
+  if (!contacts) return emptyContacts("review", source);
   return contacts.length ? { status: "verified", sourceUrl: source, contacts } : emptyContacts("missing", source);
 }
 

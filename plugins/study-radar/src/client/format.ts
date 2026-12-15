@@ -3,6 +3,18 @@ import type { Opportunity, Rule, RunStatus, ScheduleSpec } from './api.ts'
 
 const TZ = 'Asia/Shanghai'
 
+/** 老版平台桥未返回单价时，沿用原解锁价格。 */
+export function unlockCopy(n: Pick<Opportunity, 'demo' | 'title' | 'adoptPrice'>) {
+  const price = n.adoptPrice ?? 80
+  const cost = n.demo ? '演示数据免费。' : `首次解锁 ${price} 积分，之后免费再看。`
+  const description = cost + (n.demo ? '' : '解锁后按公告标题核实公开电话，不额外扣积分。预算、截止时间或电话可能缺失。')
+  return {
+    label: n.demo ? '解锁演示原文' : `解锁原文 · ${price} 积分`,
+    description,
+    confirm: `解锁「${n.title.slice(0, 40)}」？\n\n${description}解锁后不会自动跟进。`,
+  }
+}
+
 export function fmtBudget(value: number | null): string {
   if (value === null) return '未公布'
   if (value >= 10_000) {
