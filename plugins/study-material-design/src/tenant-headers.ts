@@ -26,13 +26,18 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
  *   → 抛错（不打印凭据值），避免带着缺失凭据静默跑成「公开后端」。
  */
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  // 预热实例（__prewarm__）创建时凭据文件还是空的，用户原地认领后才写入；
+  // 空文件/文件缺失按 null 处理而不是抛错，否则预热实例的插件激活一次失败就再也起不来。
+  const prewarm = env.YX_TENANT_ID?.trim() === '__prewarm__'
   const tokenFile = env.YX_TENANT_TOKEN_FILE?.trim()
   if (tokenFile) {
     if (!existsSync(tokenFile)) {
+      if (prewarm) return null
       throw new Error('dsh-study-material-design: YX_TENANT_TOKEN_FILE 指向的文件不存在')
     }
     const value = readFileSync(tokenFile, 'utf8').trim()
     if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return value
+    if (prewarm && !value) return null
     if (value) throw new Error('租户凭据文件格式不正确')
     throw new Error('dsh-study-material-design: YX_TENANT_TOKEN_FILE 为空')
   }

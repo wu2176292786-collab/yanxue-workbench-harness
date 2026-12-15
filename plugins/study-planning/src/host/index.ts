@@ -35,18 +35,25 @@ const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * 租户实例里拿不到凭据时直接报错，不带着空凭据去访问后端。
  */
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  // 预热实例（YX_TENANT_ID=__prewarm__）创建时还没有租户，凭据文件先是空的；
+  // 用户原地认领后 Spawner 在同一卷里写入真实凭据。文件/inline 有效就用，
+  // 拿不到只返回 null 而不抛错——否则插件激活失败一次后就永远起不来（cordis 不重试）。
+  const prewarm = env.YX_TENANT_ID?.trim() === '__prewarm__'
   const file = env.YX_TENANT_TOKEN_FILE?.trim()
   if (file) {
-    if (!existsSync(file)) throw new Error('dsh-study-planning: YX_TENANT_TOKEN_FILE 指向的文件不存在')
+    if (!existsSync(file)) {
+      if (prewarm) return null
+      throw new Error('dsh-study-planning: YX_TENANT_TOKEN_FILE 指向的文件不存在')
+    }
     const value = readFileSync(file, 'utf8').trim()
     if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return value
+    if (prewarm && !value) return null
     if (value) throw new Error('租户凭据文件格式不正确')
     throw new Error('dsh-study-planning: YX_TENANT_TOKEN_FILE 为空')
   }
   const inline = env.YX_TENANT_TOKEN?.trim()
   if (inline) return inline
   const tenantId = env.YX_TENANT_ID?.trim()
-  // 预热实例的租户是占位符 __prewarm__：不属于任何租户、不服务真实流量；认领时销毁重建。
   if ((tenantId && tenantId !== '__prewarm__') || env.YX_TENANT_REQUIRED === 'true') throw new Error('dsh-study-planning: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
   return null
 }

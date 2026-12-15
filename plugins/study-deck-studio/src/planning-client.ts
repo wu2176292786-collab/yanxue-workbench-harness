@@ -22,12 +22,21 @@ export interface PlanningClientConfig {
 }
 
 export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  // 预热实例（__prewarm__）创建时凭据文件还是空的，用户原地认领后才写入；
+  // 空文件/文件缺失按 null 处理而不是抛错，否则预热实例的插件激活一次失败就再也起不来。
+  const prewarm = env.YX_TENANT_ID?.trim() === '__prewarm__'
   const file = env.YX_TENANT_TOKEN_FILE?.trim()
   if (file) {
     let value: string
     try { value = readFileSync(file, 'utf8').trim() }
-    catch { throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户凭据暂时无法读取。') }
-    if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户凭据为空或格式错误。')
+    catch {
+      if (prewarm) return null
+      throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户凭据暂时无法读取。')
+    }
+    if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) {
+      if (prewarm && !value) return null
+      throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户凭据为空或格式错误。')
+    }
     return value
   }
   const inline = env.YX_TENANT_TOKEN?.trim()

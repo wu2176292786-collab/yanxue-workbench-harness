@@ -36,3 +36,25 @@ test('同一物料客户端读取续签后的凭据，上传和文件流也按�
   await assert.rejects(api.file('/api/files/item'))
   assert.equal(sent.length, 3)
 })
+
+test('预热实例：空凭据文件返回 null 而不是抛错，认领写入后按次读到新凭据', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'yx-prewarm-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'token')
+  writeFileSync(file, '')
+  const env = { YX_TENANT_TOKEN_FILE: file, YX_TENANT_ID: '__prewarm__' }
+  // 空文件（预热池创建时的状态）：激活不抛错
+  assert.equal(resolveTenantToken(env), null)
+  // 文件缺失（卷初始化前）：也不抛错
+  rmSync(file)
+  assert.equal(resolveTenantToken(env), null)
+  // 认领写入真实凭据：立刻读到
+  writeFileSync(file + '.new', 'adopted.jwt.signature', { mode: 0o400 })
+  renameSync(file + '.new', file)
+  assert.equal(resolveTenantToken(env), 'adopted.jwt.signature')
+  // 非预热租户仍然 fail-closed：空文件抛错
+  const tenantEnv = { YX_TENANT_TOKEN_FILE: file, YX_TENANT_ID: 't_real' }
+  writeFileSync(file + '.new', '')
+  renameSync(file + '.new', file)
+  assert.throws(() => resolveTenantToken(tenantEnv))
+})
