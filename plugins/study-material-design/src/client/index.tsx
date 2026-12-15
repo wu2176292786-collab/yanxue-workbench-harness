@@ -14,7 +14,8 @@ import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudySettingsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
 import { StudyOrgPage } from './collab/OrgPage.tsx'
-import { currentStudySession, rememberStudySession } from './session-focus.ts'
+import { createProjectNavigation, currentStudySession, projectWorkspace, rememberStudySession } from './session-focus.ts'
+import { toast } from './pages/kit.tsx'
 import { PLATFORM_SIGNIN_LABEL, PLATFORM_SIGNOUT_LABEL, hitPlatformLogoutItem } from './platform-logout.ts'
 import { installStudyLinkInterception } from './study-link-intercept.ts'
 
@@ -61,8 +62,42 @@ export function apply(ctx: Context): void {
     '--dsh-font-family-text': both('"PingFang SC", "SF Pro SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif'),
   }), 'study: brand tokens')
 
-  const select = (panelId: string | null) => c.layout.selectPanel(panelId)
-  const openSession = (sessionId: string) => { rememberStudySession(sessionId); c.uiWorkspace.openSession(sessionId) }
+  const navigation = createProjectNavigation({
+    async createSession() {
+      // startSession 会复用其它项目的空白对话。只指定工作区，让宿主新建会话并使用默认预设。
+      const workspaceId = projectWorkspace(currentStudySession(), c.get('workspaces')?.list.getSnapshot().items ?? [], c.sessions.list.getSnapshot().byId)
+      return c.sessions.create({ workspaceId })
+    },
+    openSession(id, draft) {
+      c.uiWorkspace.openSession(id)
+      rememberStudySession(id)
+      if (draft) {
+        const binding = c.sessions.binding(id)
+        const input = c.get('conversation')?.input
+        if (binding && input) input.requestDraftInitialization(binding, { prompt: draft, whenDraftExists: 'keep' })
+      }
+    },
+    async read() {
+      const [{ links }, { projectId }] = await Promise.all([
+        api<{ links: Record<string, string[]> }>('project-sessions'), api<{ projectId: string | null }>('workspace'),
+      ])
+      return { links, projectId }
+    },
+    async focus(projectId, sessionId) {
+      await api('workspace-focus', sessionId ? { projectId, sessionId } : { projectId })
+    },
+    changed: () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)),
+  })
+  const { openProject, onCurrentDeleted } = navigation
+  const syncSession = (id: string) => {
+    void navigation.syncSession(id).catch(error => console.warn('study: session project sync failed', error))
+  }
+  // 首页和项目空间原有入口不等待 Promise，由页面的 ToastHost 显示打开失败。
+  const openFromPage: OpenProject = (id, name, sessionId) => {
+    void openProject(id, name, sessionId).catch(error => toast(error instanceof Error ? error.message : '项目打开失败', { tone: 'error' }))
+  }
+  const select = (panelId: string | null) => { navigation.cancel(); c.layout.selectPanel(panelId) }
+  const openSession = (sessionId: string) => { navigation.cancel(); c.uiWorkspace.openSession(sessionId); rememberStudySession(sessionId) }
   /** 从工作台面板进入会话：先退出面板，再打开已有会话（恢复 sessionId，不新建）。 */
   const openConversation = (sessionId: string) => { select(null); openSession(sessionId) }
   /** 新建对话：宿主原生空白会话（会回到该空白会话未发送的草稿）。 */
@@ -93,51 +128,6 @@ export function apply(ctx: Context): void {
     }
     c.uiWorkspace.startSession(undefined, { prompt: text, whenDraftExists: 'replace' })
     return 'new'
-  }
-
-  /**
-   * 进入项目：先把它设为当前项目，再打开它最近的对话；没有对话时新建一个，
-   * 并预填一句续做指令（用户确认后发送），Agent 读取项目后这个对话即与项目关联。
-   */
-  const focusProject = async (projectId: string, sessionId?: string) => {
-    await api('workspace-focus', sessionId ? { projectId, sessionId } : { projectId })
-    window.dispatchEvent(new Event(WORKSPACE_CHANGED))
-  }
-  /** 新建给某个项目的对话：在顶栏挂上新对话时补记关联。from 是新建前显示的对话，不认领它。 */
-  let pending: { projectId: string; from: string | undefined } | undefined
-  /**
-   * 从项目行恢复会话时，项目与会话的链接可能因历史回填同时在多个项目下出现。
-   * 用户是从某个项目点进来的，这一跳必须以该项目为准，不能让 syncSession
-   * 根据 links 的第一条记录把当前项目改回另一个项目。
-   */
-  let pinnedSession: { projectId: string; sessionId: string } | undefined
-  const openProject: OpenProject = (projectId, name, sessionId) => {
-    const from = currentStudySession()
-    void focusProject(projectId, sessionId).catch(error => console.warn('study: focus project failed', error))
-    select(null)
-    if (sessionId) { pending = undefined; pinnedSession = { projectId, sessionId }; openSession(sessionId); return }
-    pending = { projectId, from }
-    c.uiWorkspace.startSession(undefined, {
-      prompt: `继续研学项目「${name}」（${projectId}）：请先用 study_get_project 读取项目事实和物料清单，再告诉我目前进度和下一步建议。`,
-      whenDraftExists: 'replace',
-    })
-  }
-  /** 当前项目跟随对话：对话关联过某个项目时，切到那个项目。 */
-  const syncSession = (sessionId: string) => {
-    if (pinnedSession?.sessionId === sessionId) { pinnedSession = undefined; return }
-    if (pending) {
-      if (sessionId === pending.from) return
-      const { projectId } = pending
-      pending = undefined
-      void focusProject(projectId, sessionId).catch(error => console.warn('study: link session failed', error))
-      return
-    }
-    void (async () => {
-      const [{ links }, ws] = await Promise.all([api<{ links: Record<string, string[]> }>('project-sessions'), api<{ projectId: string | null }>('workspace')])
-      const ids = Object.keys(links)
-      const owner = ids.find(id => links[id]![0] === sessionId) ?? ids.find(id => links[id]!.includes(sessionId))
-      if (owner && owner !== ws.projectId) await focusProject(owner)
-    })().catch(error => console.warn('study: session project sync failed', error))
   }
 
   // 左栏：整栏替换。「设置」打开产品内设置中心（study-settings 页面），
@@ -201,7 +191,7 @@ export function apply(ctx: Context): void {
   // 顶栏 + 页签：替换会话头部。
   c.slots.inject('conversation.session.header', () => c.slots.register({
     name: 'conversation.session.header', priority: SHADOW,
-    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, openSession, newSession, openProject, syncSession }),
+    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, openSession, newSession, openProject, onCurrentDeleted, syncSession }),
   }, StudyTopBar))
 
   // 输入框底栏：与宿主的轮次/速度状态栏同一行，补上「今日已用积分」。
@@ -221,12 +211,12 @@ export function apply(ctx: Context): void {
   const page = (key: string, component: unknown, extra: Record<string, unknown> = {}) => c.slots.inject('main', () => c.slots.register({ name: 'main', key, inject: () => ({ select, ...extra }) }, component))
   page('study-dashboard', WorkspacePage, {
     hooks: { sessionList: c.sessions.list },
-    openProject,
+    openProject: openFromPage,
     openSession: openConversation,
     newSession,
     startPrompt,
   })
-  page('study-projects', StudyProjectsPage, { openProject, hooks: { sessionList: c.sessions.list } })
+  page('study-projects', StudyProjectsPage, { openProject: openFromPage, hooks: { sessionList: c.sessions.list } })
   // 模板中心需要注入能力：把提示词包写回当前会话的输入框。
   c.slots.inject('main', () => c.slots.register({
     name: 'main', key: 'study-templates',

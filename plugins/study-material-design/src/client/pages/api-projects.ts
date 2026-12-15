@@ -96,7 +96,7 @@ export const projectApi = {
     request<{ project: Project; materials: ProjectMaterial[] }>(`/api/projects/${encodeURIComponent(id)}`),
 
   create: (input: CreateProjectInput) =>
-    request<{ project: Project }>('/api/projects', jsonBody('POST', input)),
+    request<{ project: Project }>('/api/projects', { ...jsonBody('POST', input), signal: AbortSignal.timeout(30000) }),
 
   patch: (id: string, patch: PatchProjectInput) =>
     request<{ project: Project }>(`/api/projects/${encodeURIComponent(id)}`, jsonBody('PATCH', patch)),
@@ -104,7 +104,7 @@ export const projectApi = {
   /** Permanently delete the project + its material rows. Linked tasks survive. */
   delete: (id: string) =>
     request<{ ok: boolean; deleted: string }>(`/api/projects/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
+      method: 'DELETE', signal: AbortSignal.timeout(30000),
     }),
 
   archive: (id: string) =>

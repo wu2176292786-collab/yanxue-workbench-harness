@@ -40,6 +40,8 @@ interface WorkspaceState {
   projectId: string | null
   /** 项目 → 关联的对话 id（最近使用的在前）。由研学工具调用时记录。 */
   links?: Record<string, string[]>
+  /** 已确认删除的项目可能仍出现在历史对话里。只排除关联，不修改对话。 */
+  deletedProjectIds?: string[]
 }
 
 const PROJECT_ID = /p_[0-9a-f]{20}/g
@@ -156,10 +158,23 @@ export function apply(ctx: Context, config: Config): void {
   }
   /** 合并写入：只改传入的字段，保留项目与对话的关联。 */
   const saveState = (patch: Partial<WorkspaceState>) => { writeFileSync(stateFile, JSON.stringify({ ...readState(), ...patch }, null, 2)) }
+  let focusRequest = 0
+  const forgetProject = (projectId: string) => {
+    const state = readState()
+    const links = { ...state.links }
+    delete links[projectId]
+    saveState({
+      projectId: state.projectId === projectId ? null : state.projectId,
+      links,
+      deletedProjectIds: [...new Set([...(state.deletedProjectIds ?? []), projectId])],
+    })
+  }
   /** 记录「这个对话在处理这个项目」，最近的排在最前。 */
   const linkSession = (projectId: string, sessionId: string | undefined) => {
     if (!sessionId) return
-    const links = { ...readState().links }
+    const state = readState()
+    if (state.deletedProjectIds?.includes(projectId)) return
+    const links = { ...state.links }
     links[projectId] = [sessionId, ...(links[projectId] ?? []).filter(id => id !== sessionId)].slice(0, 10)
     saveState({ links })
   }
@@ -196,10 +211,11 @@ export function apply(ctx: Context, config: Config): void {
     return links
   }
   const allLinks = (): Record<string, string[]> => {
-    const recorded = readState().links ?? {}
+    const { links: recorded = {}, deletedProjectIds = [] } = readState()
     const history = scanSessionLogs()
     const merged: Record<string, string[]> = {}
     for (const id of new Set([...Object.keys(recorded), ...Object.keys(history)])) merged[id] = [...new Set([...(recorded[id] ?? []), ...(history[id] ?? [])])]
+    for (const id of deletedProjectIds) delete merged[id]
     return merged
   }
 
@@ -321,6 +337,7 @@ export function apply(ctx: Context, config: Config): void {
       render: (_args, value: any) => [{ type: 'text', text: `已保存项目「${value.facts.name}」（${value.projectId}），物料 ${value.materials.length} 项：${value.materials.map((m: any) => `${m.name}×${m.quantity}`).join('，')}。` }],
     },
     async execute(args, exec) {
+      const selection = focusRequest
       const known = new Set((await api.materials(exec.signal)).map(m => m.id))
       const rows = Array.isArray(args.materials) ? args.materials as MaterialRowInput[] : []
       const unknown = rows.filter(m => !known.has(m.materialId)).map(m => m.materialId)
@@ -336,7 +353,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       const { projectId } = await api.createProject(facts, exec.signal)
       if (rows.length) await api.addMaterials(projectId, rows, exec.signal)
-      saveState({ projectId })
+      if (selection === focusRequest && !readState().deletedProjectIds?.includes(projectId)) saveState({ projectId })
       linkSession(projectId, exec.agent?.session.id)
       const names = Object.fromEntries((await api.materials(exec.signal)).map(m => [m.id, m.name]))
       return {
@@ -561,34 +578,54 @@ export function apply(ctx: Context, config: Config): void {
      * 没有生成任务了，所以这里只有数据域字段。
      */
     'GET workspace': async () => {
-      const state = readState()
-      let detail: any = null
-      if (state.projectId) {
-        try { detail = await api.project(state.projectId) } catch { detail = null }
-      }
-      if (!detail) {
-        const list = await api.listProjects(20) as { projects: any[] }
-        const latest = list.projects.find(p => p.status === 'active') ?? list.projects[0]
-        if (latest) {
-          detail = await api.project(latest.projectId)
-          saveState({ projectId: latest.projectId })
+      // 列表和详情不是一次快照。候选项目恰好被删除时，重新读一次列表。
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { projectId, deletedProjectIds } = readState()
+        let detail
+        if (projectId) {
+          try { detail = await api.project(projectId) } catch (error) {
+            if (!(error instanceof StudyApiError && error.status === 404)) throw error
+          }
+        }
+        if (!detail) {
+          const list = await api.listProjects(20) as { projects: { projectId: string; status: string }[] }
+          const choices = list.projects.filter(p => p.projectId !== projectId && !deletedProjectIds?.includes(p.projectId))
+          const latest = choices.find(p => p.status === 'active') ?? choices[0]
+          if (latest) {
+            try { detail = await api.project(latest.projectId) } catch (error) {
+              if (error instanceof StudyApiError && error.status === 404) continue
+              throw error
+            }
+          }
+        }
+        const names = detail ? Object.fromEntries((await api.materials()).map(m => [m.id, m.name])) : {}
+        // 读项目/物料期间可能已切换或删除。旧请求不能把旧指针写回，也不能返回旧项目。
+        const current = readState()
+        const next = detail?.project.projectId ?? null
+        if (current.projectId !== projectId || (next && current.deletedProjectIds?.includes(next))) continue
+        if (next !== projectId) saveState({ projectId: next })
+        if (!detail) return { projectId: null, facts: null, materials: [], materialNames: {}, total: 0 }
+        return {
+          projectId: detail.project.projectId,
+          facts: detail.project,
+          materials: detail.materials.map(m => ({ materialId: m.materialId, quantity: m.quantity, name: names[m.materialId] ?? m.materialId, note: m.specs?.note })),
+          materialNames: names,
+          total: detail.materials.length,
         }
       }
-      if (!detail) return { projectId: null, facts: null, materials: [], materialNames: {}, total: 0 }
-      const names = Object.fromEntries((await api.materials()).map(m => [m.id, m.name]))
-      return {
-        projectId: detail.project.projectId,
-        facts: detail.project,
-        materials: detail.materials.map((m: any) => ({ materialId: m.materialId, quantity: m.quantity, name: names[m.materialId] ?? m.materialId, note: m.specs?.note })),
-        materialNames: names,
-        total: detail.materials.length,
-      }
+      throw new StudyApiError(409, 'workspace_changed', '项目列表正在变化，请稍后重试')
     },
     /** 页面切换当前项目（只改本地 state 文件）；带 sessionId 时同时记下这个对话属于该项目。 */
     'POST workspace-focus': async req => {
       const body = await readJson(req)
       const projectId = String(body.projectId ?? '')
       if (!/^p_[A-Za-z0-9]+$/.test(projectId)) throw Object.assign(new Error('项目 id 不正确'), { status: 400, code: 'bad_project' })
+      const request = ++focusRequest
+      const detail = await api.project(projectId)
+      if (detail.project.projectId !== projectId || readState().deletedProjectIds?.includes(projectId)) {
+        throw new StudyApiError(404, 'project_not_found', '找不到项目')
+      }
+      if (request !== focusRequest) throw new StudyApiError(409, 'focus_superseded', '已选择其他项目')
       saveState({ projectId })
       if (typeof body.sessionId === 'string') linkSession(projectId, body.sessionId)
       return { ok: true }
@@ -668,6 +705,11 @@ export function apply(ctx: Context, config: Config): void {
           }
           const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
           let payload = Buffer.from(await upstream.arrayBuffer())
+          const deleted = method === 'DELETE' && upstream.ok && /^\/study\/api\/projects\/(p_[A-Za-z0-9]+)$/.exec(url.pathname)
+          if (deleted) {
+            // 删除已提交。即使本地缓存暂时不可写，也不能让界面把它当作删除失败再试一次。
+            try { forgetProject(deleted[1]!) } catch { console.warn('study: 删除项目后清理本地关联失败') }
+          }
           const upstreamType = upstream.headers.get('content-type') ?? 'application/octet-stream'
           // T5：素材对象的 url 字段是后端内部路径 /api/files/…，浏览器与第三方
           // 按 url 原样请求只能 404；JSON 响应里统一重写为可直接请求的
