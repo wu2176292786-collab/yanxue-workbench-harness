@@ -5,8 +5,7 @@
  * P3 change (2026-12-02): the generation pipeline was retired. Projects are a
  * data domain again — they store the confirmed activity facts and the material
  * checklist, and nothing in this module creates generation tasks. Material
- * `status` is authoring-time bookkeeping; it stays `pending` because production
- * now happens through the dsh-image-gen plugin in the Agent session.
+ * rows stay pending until the user accepts a specific asset.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -203,6 +202,20 @@ export function duplicateProjectName(name: string): string {
   return `${base}${DUPLICATE_SUFFIX}`;
 }
 
+/** 复制设计内容，审批、生成记录、自检和验收只属于原来的物料行。 */
+function copyMaterialSpecs(row: MaterialRow) {
+  const specs = structuredClone(row.specs);
+  delete specs.acceptance;
+  if (specs.studio && typeof specs.studio === 'object' && !Array.isArray(specs.studio)) {
+    const studio = specs.studio as Record<string, unknown>;
+    delete studio.check;
+    delete studio.run;
+    studio.request = null;
+    studio.rev = 1;
+  }
+  return specs;
+}
+
 /**
  * A duplicate is an independent project: new ids, caller ownership, active
  * status, and material rows reset to pending with no task lineage.
@@ -230,7 +243,7 @@ export function buildProjectCopy(
     id: newMaterialRowId(),
     materialId: row.materialId,
     quantity: row.quantity,
-    specs: structuredClone(row.specs),
+    specs: copyMaterialSpecs(row),
     status: 'pending',
     taskId: null,
     assetId: null,
@@ -279,7 +292,7 @@ export function validateMaterialRows(body: unknown): MaterialInputRow[] {
         throw new ProjectError(400, 'invalid_materials', `specs for '${materialId}' must serialize to at most 2KB`);
       }
       // 与通用 PATCH 一致，任务单的状态和内容只允许由专用接口写入。
-      const { studio: _ignored, ...rest } = m.specs as Record<string, unknown>;
+      const { studio: _ignored, acceptance: _acceptance, ...rest } = m.specs as Record<string, unknown>;
       specs = rest;
       for (const key of ['titleOverride', 'subtitleOverride'] as const) {
         const v = specs[key];

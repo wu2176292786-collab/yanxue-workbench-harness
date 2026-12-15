@@ -72,7 +72,7 @@ test('resolveManualFileUrl: 把手册链接还原成本机文件，越界/不存
   })
 })
 
-test('StudyApi: uploadAsset 发 multipart 并把 assetId 原样返回；completeMaterial 调完成端点', async () => {
+test('StudyApi: uploadAsset 发 multipart 并把 assetId 原样返回，不自动完成物料', async () => {
   const requests: { method: string; url: string; contentType: string; body: Buffer; auth?: string }[] = []
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -86,11 +86,7 @@ test('StudyApi: uploadAsset 发 multipart 并把 assetId 原样返回；complete
         ...(req.headers.authorization ? { auth: req.headers.authorization } : {}),
       })
       res.setHeader('content-type', 'application/json')
-      if (req.url?.endsWith('/complete')) {
-        res.end(JSON.stringify({ material: { id: 'pm_1', materialId: 'poster', quantity: 1, specs: {}, status: 'done', assetId: 'a_1' }, assetId: 'a_1' }))
-      } else {
-        res.end(JSON.stringify({ asset: { id: 'a_1', filename: 'poster.png', contentType: 'image/png', size: PNG.length, width: 1, height: 1, tags: [], url: '/api/files/uploads-assets/a_1.png', createdAt: 'now' } }))
-      }
+      res.end(JSON.stringify({ asset: { id: 'a_1', filename: 'poster.png', contentType: 'image/png', size: PNG.length, width: 1, height: 1, tags: [], url: '/api/files/uploads-assets/a_1.png', createdAt: 'now' } }))
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -119,13 +115,7 @@ test('StudyApi: uploadAsset 发 multipart 并把 assetId 原样返回；complete
     assert.match(body, /name="source"\r\n\r\nagent/)
     assert.match(body, /filename="海报.png"/)
 
-    const done = await api.completeMaterial('p_1', 'pm_1', 'a_1')
-    assert.equal(done.material.status, 'done')
-    assert.equal(done.material.assetId, 'a_1')
-    const complete = requests[1]!
-    assert.equal(complete.method, 'POST')
-    assert.equal(complete.url, '/api/projects/p_1/materials/pm_1/complete')
-    assert.deepEqual(JSON.parse(complete.body.toString('utf8')), { assetId: 'a_1' })
+    assert.equal(requests.length, 1)
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }

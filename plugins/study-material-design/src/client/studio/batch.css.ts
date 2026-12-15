@@ -41,6 +41,11 @@ export const BATCH_CSS = `
 .yx-b-actions{justify-content:space-between;flex-wrap:wrap}
 .yx-b-dialog .yx-b-primary,.yx-b-bar .yx-b-primary{display:flex;align-items:center;justify-content:center;gap:6px;color:#fff;border:0;font-size:13px;font-weight:600;background:linear-gradient(105deg,#396bd2,#6353d7);border-radius:9px;cursor:pointer;min-height:36px;padding:8px 12px}
 .yx-b-dialog .yx-b-primary:disabled,.yx-b-bar .yx-b-primary:disabled{opacity:.48;cursor:default}
+.yx-accept .yx-accept-file{display:block;color:#315fc6;overflow-wrap:anywhere;margin-bottom:12px}
+.yx-accept .yx-accept-file img{display:block;width:100%;height:min(34dvh,280px);object-fit:contain;border-radius:10px;background:#f1f5fc;margin-bottom:7px}
+.yx-accept .yx-b-list p{font-size:13px;margin:6px 0}
+.yx-accept .yx-accept-risk{display:flex;align-items:center;gap:9px;padding:12px;margin:12px 0 0;color:#743411;background:#fff4e8;border-radius:9px;cursor:pointer}
+.yx-accept .yx-accept-risk input{width:16px;height:16px;flex:none;appearance:auto;accent-color:#375ea8}
 @media(max-width:520px){
   .yx-b-dialog header,.yx-b-dialog footer,.yx-b-list{padding-left:12px;padding-right:12px}
   .yx-b-hero{margin-inline:12px}

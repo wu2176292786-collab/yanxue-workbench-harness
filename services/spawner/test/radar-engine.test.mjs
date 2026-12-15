@@ -364,6 +364,58 @@ describeDb("radar engine", () => {
     assert.equal((await pool.query("SELECT match_cursor FROM radar_rules WHERE rule_id=$1",[rule.ruleId])).rows[0].match_cursor,null);
   });
 
+  test("default 1000 coins allow ten fresh details and block the eleventh before the provider", async () => {
+    provider.notices = Array.from({ length: 11 }, (_, i) => notice(`item${i}`));
+    const rule = await service.createRule(ALICE, RULE, "ip");
+    assert.equal((await runRule(rule.ruleId)).matched, 11);
+    clock = new Date("2026-12-07T16:00:00Z"); // 零点后只读昨日已命中的公告，不占今天的检索额度。
+    const fetched = [];
+    const detail = provider.detail.bind(provider);
+    provider.detail = async id => { fetched.push(id); return detail(id); };
+    for (let i = 0; i < 10; i++) await service.adoptNotice(ALICE, `fixture:item${i}`);
+    await assert.rejects(service.adoptNotice(ALICE, "fixture:item10"), e => e.code === "quota_exceeded");
+    assert.equal(fetched.length, 10);
+    assert.deepEqual(await engine.usageToday(), { calls: 10, coins: 1000 });
+  });
+
+  test("coin budget includes each failed attempt and retry, then resets at Beijing midnight", async () => {
+    build(provider, { platformDailyCoinLimit: 59 });
+    provider.failures = [new ProviderError("timeout", "slow"), new ProviderError("timeout", "slow")];
+    const rule = await service.createRule(ALICE, RULE, "ip");
+    const limited = await runRule(rule.ruleId);
+    assert.equal(limited.errorKind, "platform_limit");
+    assert.equal(limited.apiCalls, 2);
+    assert.equal(provider.calls, 2, "剩余 19 剑鱼币时不发起第三次检索");
+    assert.equal((await service.adminSummary()).coinsToday, 40);
+    clock = new Date("2026-12-07T16:00:00Z");
+    assert.equal((await service.adminSummary()).coinsToday, 0);
+    assert.equal((await runRule(rule.ruleId)).status, "succeeded");
+    assert.equal((await service.adminSummary()).coinsToday, 20);
+  });
+
+  test("legacy search totals and version-zero details survive restart and missing foreign keys", async () => {
+    await pool.query(`INSERT INTO radar_call_attempts(started_at,notice_version,units,state) VALUES
+      ($1,NULL,3,'legacy'), ($1,0,1,'legacy'), ($1,2,1,'failed'), ($1,1,1,'running')`, [clock]);
+    build(provider, { platformDailyCoinLimit: 380 });
+    const summary = await service.adminSummary();
+    assert.equal(summary.callsToday, 6);
+    assert.equal(summary.coinsToday, 360);
+    const rule = await service.createRule(ALICE, RULE, "ip");
+    assert.equal((await runRule(rule.ruleId)).apiCalls, 1);
+    build(provider, { platformDailyCoinLimit: 380 });
+    assert.equal((await runRule(rule.ruleId)).apiCalls, 0);
+    assert.equal((await service.adminSummary()).coinsToday, 380);
+  });
+
+  test("zero coin budget disables new searches even when the call count is unused", async () => {
+    build(provider, { platformDailyCoinLimit: 0 });
+    const rule = await service.createRule(ALICE, RULE, "ip");
+    const result = await runRule(rule.ruleId);
+    assert.equal(result.errorKind, "platform_limit");
+    assert.equal(provider.calls, 0);
+    assert.equal(await engine.callsToday(), 0);
+  });
+
   test("atomic budget covers competing searches and retries", async () => {
     build(provider, { platformDailyCallLimit: 1 });
     provider.failures = [new ProviderError("timeout", "slow")];

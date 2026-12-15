@@ -430,8 +430,15 @@ describe('变更传播与质量门', () => {
       const res = await call('GET', '/export/proposal.docx');
       assert.equal(res.statusCode, 200);
       assert.ok(res.rawPayload.subarray(0, 4).equals(Buffer.from('504b0304', 'hex')));
+      assert.match(decodeURIComponent(res.headers['content-disposition']), /草案/);
+      assert.match((await call('GET', '/export/proposal.md')).body, /尚未确认交付/);
       snap = await ok('POST', '/stages/delivery/confirm', {});
       assert.equal(snap.stages.find(s => s.key === 'delivery').status, 'done');
+      const approved = await call('GET', '/export/proposal.md');
+      assert.doesNotMatch(decodeURIComponent(approved.headers['content-disposition']), /草案/);
+      assert.doesNotMatch(approved.body, /草案/);
+      await ok('PATCH', '', { requirements: { students: 190 } });
+      assert.match((await call('GET', '/export/proposal.md')).body, /草案/);
     } finally { await app.close(); }
   });
 

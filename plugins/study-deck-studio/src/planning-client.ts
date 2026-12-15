@@ -32,7 +32,9 @@ export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string
   }
   const inline = env.YX_TENANT_TOKEN?.trim()
   if (inline) return inline
-  if (env.YX_TENANT_ID?.trim() || env.YX_TENANT_REQUIRED === 'true') {
+  const tenantId = env.YX_TENANT_ID?.trim()
+  // 预热实例的租户是占位符 __prewarm__：不属于任何租户、不服务真实流量；认领时销毁重建。
+  if ((tenantId && tenantId !== '__prewarm__') || env.YX_TENANT_REQUIRED === 'true') {
     throw new DeckFileError('planning_auth', 'dsh-study-deck-studio: 租户实例缺少租户凭据（YX_TENANT_TOKEN / YX_TENANT_TOKEN_FILE）')
   }
   return null

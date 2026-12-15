@@ -67,3 +67,23 @@ test('沿用正式后端的双手册阻断并明确 ZIP 不含手册', () => {
   assert.match(markup, /方案和预算（ZIP）/)
   assert.match(markup, /不是完整交付包/)
 })
+
+
+test('导出入口保留下载，待确认和质检未通过时标注草案，确认后恢复常规名称', () => {
+  const { snap, stage, html } = fixture()
+  snap.budgetItems = [{}] as Snapshot['budgetItems']
+  snap.proposal = [{ section: { stale: false } }] as Snapshot['proposal']
+  const draft = html()
+  assert.match(draft, /方案和预算（ZIP）.*草案/)
+  assert.match(draft, /Word 草案/)
+  assert.match(draft, /Excel 草案/)
+  assert.match(draft, /CSV 草案/)
+  assert.match(draft, /尚未确认交付/)
+  stage.status = 'done'
+  assert.doesNotMatch(html(), /草案/)
+  snap.quality.hardPass = false
+  assert.match(html(), /系统检查未通过/)
+  snap.quality.hardPass = true
+  snap.quality.checkedRevision = snap.revision - 1
+  assert.match(html(), /草案/)
+})

@@ -10,7 +10,7 @@
  * 定时监测在 Spawner 进程内运行，与用户实例是否休眠无关；不调用任何模型。
  */
 
-import { callCount, finishCall, reserveCall } from "./calls.ts";
+import { dailyUsage, finishCall, reserveCall, type CallTarget } from "./calls.ts";
 import { AppError } from "../errors.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -21,7 +21,7 @@ import {
   nextRunAt,
   queryFingerprint,
   shanghaiDate,
-  SHANGHAI_OFFSET_MS,
+  shanghaiDayStart,
   type FilterSpec,
   type MatchReason,
   type NormalizedNotice,
@@ -37,8 +37,9 @@ export interface RadarConfig {
   maxRulesPerUser: number;
   minIntervalHours: number;
   manualRunsPerDay: number;
-  /** 平台每日数据源调用上限（成本护栏）。 */
+  /** 每日数据源调用次数与预估成本分别封顶。 */
   platformDailyCallLimit: number;
+  platformDailyCoinLimit: number;
   contactDailyLimit: number;
   maxPagesPerRun: number;
   overlapMinutes: number;
@@ -57,6 +58,7 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
   minIntervalHours: 2,
   manualRunsPerDay: 10,
   platformDailyCallLimit: 2000,
+  platformDailyCoinLimit: 1000,
   contactDailyLimit: 50,
   maxPagesPerRun: 5,
   overlapMinutes: 60,
@@ -99,10 +101,7 @@ export interface RunResult {
 export const newId = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-/** 北京时间今天 00:00 对应的 UTC 时刻。 */
-export function shanghaiDayStart(now: Date): Date {
-  return new Date(Date.parse(`${shanghaiDate(now)}T00:00:00Z`) - SHANGHAI_OFFSET_MS);
-}
+export { shanghaiDayStart } from "./spec.ts";
 
 // ── 公告版本 ──────────────────────────────────────────────────────
 
@@ -394,13 +393,16 @@ export class RadarEngine {
     return rows[0]?.ok === true;
   }
 
-  async callsToday(): Promise<number> {
-    return callCount(this.pool, shanghaiDayStart(this.now()));
+  usageToday() {
+    return dailyUsage(this.pool, shanghaiDayStart(this.now()));
   }
 
-  reserve(target: Parameters<typeof reserveCall>[4]) {
-    const now = this.now();
-    return reserveCall(this.pool, now, shanghaiDayStart(now), this.config.platformDailyCallLimit, target);
+  async callsToday(): Promise<number> {
+    return (await this.usageToday()).calls;
+  }
+
+  reserve(target: CallTarget) {
+    return reserveCall(this.pool, this.#now, this.config, target);
   }
 
   /** 第一段：按查询指纹刷新公告库。 */
@@ -451,7 +453,8 @@ export class RadarEngine {
           : error instanceof ProviderError ? error.kind : "network";
         // 游标保留在失败页：下次从这一页续抓，不跳过。
         await this.saveCursor(fingerprint, cursorRow?.watermark ?? null, { page, since: since.toISOString(), sweepStart: sweepStart.toISOString() }, false);
-        return { errorKind: kind, message: providerMessage(kind), partial: pages > 0 };
+        const message = error instanceof AppError && error.code === "quota_exceeded" ? error.message : providerMessage(kind);
+        return { errorKind: kind, message, partial: pages > 0 };
       }
       await withTransaction(this.pool, async (client) => {
         for (const item of response.items) await upsertNotice(client, this.provider.id, item, this.#now());

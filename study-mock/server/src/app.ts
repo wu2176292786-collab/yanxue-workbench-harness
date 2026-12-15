@@ -14,6 +14,7 @@
  * project produce/reproduce, and the legacy agent/workflow control plane.
  */
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { config, DATA_DIR, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
@@ -55,13 +56,13 @@ import type { TemplateStore } from './templates/store.ts';
 import { assetFileUrl, registerAssetRoutes } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
-import { rememberBody, registerDeckProof } from './browser-proof.ts';
+import { actorOf, rememberBody, registerDeckProof } from './browser-proof.ts';
 import { registerPlanningRoutes } from './planning/routes.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
 import { registerStudioRoutes } from './studio/routes.ts';
-import { withOutputCheck } from './studio/sheet.ts';
+import { itemView, withOutputCheck } from './studio/sheet.ts';
 import { MATERIAL_BY_ID as STUDIO_MATERIAL_BY_ID } from './studio/materials.ts';
 import { registerTelemetry, type TelemetrySink } from './telemetry/index.ts';
 import type { VisualStore } from './visual/store.ts';
@@ -967,21 +968,23 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }
       if (JSON.stringify(b.specs).length > 2048) throw new HttpError(400, 'invalid_field', 'specs must serialize to at most 2KB');
       // specs.studio 是物料任务单的内容（studio/sheet.ts），只能经任务单的接口改；这里整份替换 specs 时原样保留它。
-      const { studio: _ignored, ...rest } = b.specs as Record<string, unknown>;
-      patch.specs = { ...rest, ...(row.specs.studio !== undefined ? { studio: row.specs.studio } : {}) };
+      const { studio: _ignored, acceptance: _acceptance, ...rest } = b.specs as Record<string, unknown>;
+      patch.specs = {
+        ...rest,
+        ...(row.specs.studio !== undefined ? { studio: row.specs.studio } : {}),
+        ...(row.specs.acceptance !== undefined ? { acceptance: row.specs.acceptance } : {}),
+      };
     }
     if (Object.keys(patch).length) {
-      await projectStore.patchMaterial(id, materialRowId, patch);
+      await projectStore.patchMaterial(id, materialRowId, patch, row);
     }
     const fresh = (await projectStore.listMaterials(id)).find((r) => r.id === materialRowId)!;
     return { material: materialViewOf(fresh) };
   });
 
-  /**
-   * 归档一个物料：把素材中心真实登记过的 assetId 写回项目物料行，
-   * status 从 pending 变为 done。这是 Agent 只能说“已归档”的唯一系统事实。
-   */
-  app.post('/api/projects/:id/materials/:materialRowId/complete', async (req) => {
+  // 预览是只读操作。验收时在同一套规则下重新计算，不能用此前预览确认另一份稿件。
+  const reviewMaterial = async (req: FastifyRequest) => {
+    if (actorOf(req) !== 'user') throw new HttpError(403, 'user_only', '请用户在工作台中查看并验收成品');
     const { id, materialRowId } = req.params as { id: string; materialRowId: string };
     if (!deps.assetStore) {
       throw new HttpError(503, 'asset_store_unavailable', '素材存储未配置，暂时不能归档物料');
@@ -1012,23 +1015,58 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       throw new HttpError(409, 'asset_material_mismatch', '该素材的物料类型与这一行不一致');
     }
 
-    // 出稿自检：核对这张图的像素、比例、印刷精度，结果记在这一行上（不拦归档）。
-    const checked = withOutputCheck(row, { id: assetId, width: asset.width, height: asset.height }, Date.now());
-    await projectStore.patchMaterial(id, materialRowId, { status: 'done', assetId, taskId: null, ...(checked ? { specs: checked.specs } : {}) });
-    // Backfill provenance so 素材中心能反查到项目与物料行（不覆盖已有归属）。
-    const provenance: Partial<{
-      projectId: string;
-      materialId: string;
-      materialRowId: string;
-    }> = {};
-    if (!asset.projectId) provenance.projectId = id;
-    if (!asset.materialId) provenance.materialId = row.materialId;
-    if (!asset.materialRowId) provenance.materialRowId = materialRowId;
-    if (Object.keys(provenance).length) {
-      await deps.assetStore.patch(assetId, scope, provenance, workspaceIds, tenantId);
+    if (!asset.projectId || !asset.materialRowId || !asset.materialId) {
+      throw new HttpError(409, 'asset_unlinked', '这份素材尚未指定项目、物料和清单行，请按目标清单行重新登记');
     }
-    const fresh = (await projectStore.listMaterials(id)).find((r) => r.id === materialRowId)!;
-    return { material: materialViewOf(fresh), assetId, check: checked?.check ?? null };
+    if (row.status === 'done' && row.assetId && row.assetId !== assetId) {
+      throw new HttpError(409, 'archived_row', '该行已有归档成品，请先撤回归档');
+    }
+    const item = itemView(row);
+    if (item.supported && !item.confirmed) throw new HttpError(409, 'unconfirmed_row', '请先在物料清单确认该行');
+    const mediaKind = asset.contentType.startsWith('image/') ? 'image' : 'document';
+    if (mediaKind === 'document' && row.materialId !== 'handbook') {
+      throw new HttpError(409, 'asset_media_mismatch', '此物料需要图片，不能用手册文档验收');
+    }
+    const checked = mediaKind === 'image' ? withOutputCheck(row, asset, Date.now()) : null;
+    const check = checked?.check ?? null;
+    const { at: _time, ...result } = check ?? {};
+    const reviewKey = createHash('sha256').update(JSON.stringify([
+      id, project.name, row.id, row.materialId, row.quantity, row.specs, asset.id, asset.filename, result,
+    ])).digest('hex');
+    const review = {
+      projectId: id, projectName: project.name, rowId: row.id, name: item.name, quantity: row.quantity,
+      revision: item.supported ? item.revision : null, assetId, mediaKind, filename: asset.filename,
+      url: assetFileUrl(asset), check, reviewKey, archived: row.status === 'done' && row.assetId === assetId,
+      acceptance: item.acceptance,
+    };
+    return { projectStore, row, review, checked, body: b };
+  };
+
+  app.post('/api/projects/:id/materials/:materialRowId/review', async req => (await reviewMaterial(req)).review);
+  app.post('/api/projects/:id/materials/:materialRowId/complete', async req => {
+    const { projectStore, row, review, checked, body } = await reviewMaterial(req);
+    const { assetId, reviewKey, projectId, check } = review;
+    if (body.accepted !== true || typeof body.reviewKey !== 'string') {
+      throw new HttpError(409, 'acceptance_required', '请先查看并确认验收这份成品');
+    }
+    if (review.archived) {
+      const previous = row.specs.acceptance as { reviewKey?: string } | undefined;
+      if (review.acceptance && previous?.reviewKey === body.reviewKey) {
+        return { material: materialViewOf(row), assetId, check, acceptance: previous };
+      }
+      throw new HttpError(409, 'archived_row', '这一行已经归档，请刷新物料清单');
+    }
+    if (body.reviewKey !== reviewKey) throw new HttpError(409, 'review_outdated', '物料或素材已变化，请重新查看再验收');
+    const warnings = check?.level === 'warn';
+    if (warnings && body.acceptedWarnings !== true) throw new HttpError(409, 'risk_acceptance_required', '请核对自检风险，并明确接受后再归档');
+    const acceptance = {
+      by: 'user', at: Date.now(), assetId, revision: review.revision, reviewKey,
+      acceptedWarnings: warnings, userId: req.user?.id ?? tenantIdOf(req),
+    };
+    const specs = { ...(checked?.specs ?? row.specs), acceptance };
+    const patch = { status: 'done' as const, assetId, taskId: null, specs };
+    await projectStore.patchMaterial(projectId, row.id, patch, row);
+    return { material: materialViewOf({ ...row, ...patch }), assetId, check, acceptance };
   });
 
   app.delete('/api/projects/:id/materials/:materialRowId', async (req) => {

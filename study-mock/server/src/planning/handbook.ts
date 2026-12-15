@@ -1,3 +1,4 @@
+import { subtotalMinor, yuan } from './budget.ts';
 import { checkedFile } from './handbook-store.ts';
 /** 手册正文与附件分开：正文分受众、按章更新；通用策划快照只返回摘要。 */
 import { HttpError } from '../errors.ts';
@@ -32,12 +33,40 @@ export function audienceOf(value: unknown): Audience {
 export function artifactAudience(type: string): Audience | undefined {
   return type === 'student_handbook' ? 'student' : type === 'teacher_handbook' ? 'teacher' : undefined;
 }
+const compact = (text: string) => text.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g, '').toLowerCase();
+// 先取完整金额，再看后面的量词。人均两张纸、步行 4800 米等教学数量不算成本。
+const FINANCE = /成本|费用|总价|金额|收费|票价|团费|餐费|车费|服务费|人均|分摊/g;
+const AMOUNT = /^(?:合计|总计|预计|共计|为|约|共|每人|人民币|[:=()元,]){0,6}(\d+(?:,\d{3})*(?:\.\d+)?|[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]+)/;
+const QUANTITY = /^(?:张|份|支|个|只|次|米|公里|步|分钟|小时|天|本|件|组|人(?!民币)|名|位|粒|页|条|种|瓶|克|公斤|千克|升)/;
+function amountAfter(text: string): string | undefined {
+  const match = AMOUNT.exec(text);
+  return match && !QUANTITY.test(text.slice(match[0].length)) ? match[1] : undefined;
+}
+function containsBudgetAmount(doc: PlanningDoc, text: string): boolean {
+  for (const match of text.matchAll(FINANCE)) {
+    if (amountAfter(text.slice(match.index + match[0].length))) return true;
+  }
+  // 没写财务词时，仅在成本项名和预算数值一起出现时拦截，不按孤立数字屏蔽日期或人数。
+  if (!/\d/.test(text)) return false;
+  for (const item of doc.budgetItems) {
+    const label = compact(item.name);
+    if (!label || !text.includes(label) || item.unitPriceMinor === null) continue;
+    const amounts = [yuan(item.unitPriceMinor), yuan(subtotalMinor(item)!)];
+    for (const part of text.split(label).slice(1)) {
+      const amount = amountAfter(part);
+      if (!amount) continue;
+      const [whole, fraction = ''] = amount.replace(/,/g, '').split('.');
+      if (amounts.includes(`${whole}.${fraction.padEnd(2, '0')}`)) return true;
+    }
+  }
+  return false;
+}
 export function studentHandbookContainsPrivate(doc: PlanningDoc, value: string): boolean {
-  const compact = (text: string) => text.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g, '').toLowerCase();
   const text = compact(value);
   const privateValues = [doc.requirements.contact?.value, doc.requirements.specialCare?.value,
     ...doc.resources.map(r => r.provider), ...doc.budgetItems.map(i => i.hubRef?.snapshot.supplierName)];
   return /报价|预算|单价|供应商|收款|对公账户|联系人|通讯录|点名表|特殊照护|身份证|[¥￥$]\d|\d+(?:\.\d+)?(?:万|千)?元(?!素)|1[3-9]\d{9}|0\d{2,3}-?\d{7,8}|[\w.+-]+@[\w.-]+\.[a-z]+/.test(text.replace(/(\d)[-－](?=\d)/g, '$1'))
+    || containsBudgetAmount(doc, text)
     || privateValues.some(v => typeof v === 'string' && compact(v).length >= 2 && text.includes(compact(v)));
 }
 function factsOf(doc: PlanningDoc, audience: Audience) {
@@ -117,7 +146,7 @@ export function editHandbook(current: PlanningDoc, audience: Audience, body: Rec
     const content = raw.trim();
     if (content === (old?.content ?? '')) continue;
     if (actor === 'agent' && old?.source === 'user') throw new HttpError(409, 'user_edited_section', '本章已由你编辑，请本人修改');
-    if (audience === 'student' && studentHandbookContainsPrivate(doc, content)) throw new HttpError(400, 'handbook_private', '学生手册不能含报价、供应商或个人联络等内部信息');
+    if (audience === 'student' && studentHandbookContainsPrivate(doc, content)) throw new HttpError(400, 'handbook_private', '学生手册不能含成本、费用、报价、供应商或个人联络等内部信息');
     if (!content) delete book.chapters[key];
     // 助手新写的、以及从头写的章节用新方式（事实由程序生成）；用户接着改旧章节时保持旧方式。
     else book.chapters[key] = { content, source: actor, inputRevision: current.revision, updatedAt: now, stale: old?.stale ?? false, staleReason: old?.staleReason ?? null,

@@ -1,7 +1,7 @@
 import { MATERIAL_BY_ID, defaultSizeIndex, type MaterialSpec } from './materials.ts'
 import { MATERIAL_PROMPTS, type FieldSpec } from './prompts.ts'
 import { formOf, rememberGeneration, type StudioState } from './store.ts'
-import { archiveSheetItem, confirmSheetItem, getSheet, patchSheetItem, sheetItemPrompt, sheetPatchFromForm, type SheetItem, type SheetForm } from './sheet-api.ts'
+import { confirmSheetItem, getSheet, patchSheetItem, sheetItemPrompt, sheetPatchFromForm, type SheetItem, type SheetForm } from './sheet-api.ts'
 import { requestStudioPrompt, studioPromptBody } from './core-api.ts'
 import { getVisual, uploadImage, type VisualDoc } from './visual.ts'
 import { fetchCreditPricing } from '../credits/api.ts'
@@ -128,22 +128,18 @@ export interface BatchRun {
   ratios: string[]
   host(): BatchHost
   signal: AbortSignal
-  progress(key: string, status: string, blob?: Blob): void
+  progress(key: string, status: string, blob?: Blob, revision?: number): void
 }
 
-/**
- * 把批量出的这张稿归档到它的清单行：先存进素材中心，再把这一行标成已归档。
- * 只在用户点了「归档」之后调用——出稿不等于定稿，用户不满意可以不归档、回清单重做。
- */
-export async function archiveResult(projectId: string, entry: BatchEntry, image: Blob, signal?: AbortSignal,
-  deps: { upload: typeof uploadImage; complete: (...args: Parameters<typeof archiveSheetItem>) => Promise<SheetItem['check'] | void> } = { upload: uploadImage, complete: archiveSheetItem }): Promise<{ assetId: string; check: SheetItem['check'] }> {
+/** 用户点「保存并验收」时先入素材中心。取消验收、手动复核或重试都复用这份素材。 */
+export async function saveBatchDraft(projectId: string, entry: BatchEntry, image: Blob, signal?: AbortSignal, upload = uploadImage) {
   if (!entry.row) throw Error('这一项不在物料清单里，没有可归档的行')
   // 素材中心按文件内容校验类型，只收 PNG / JPEG；别的格式如实说明，不悄悄转码。
   if (!/^image\/(png|jpeg)$/.test(image.type)) throw Error(`这张图是 ${image.type || '未知格式'}，素材中心只收 PNG / JPEG，请下载后另行处理`)
   const name = `${entry.material.name}${entry.values.title ? '-' + entry.values.title : ''}`.replaceAll('/', '-').slice(0, 60) + (image.type === 'image/png' ? '.png' : '.jpg')
-  const asset = await deps.upload(image, name, projectId, signal, [entry.material.name])
-  const check = await deps.complete(projectId, entry.row.rowId, asset.id, signal)
-  return { assetId: asset.id, check: check ?? null }
+  return upload(image, name, projectId, signal, [entry.material.name], {
+    materialId: entry.row.projectMaterialId, materialRowId: entry.row.rowId,
+  })
 }
 
 export async function runBatch(opts: BatchRun) {
@@ -188,11 +184,13 @@ export async function runBatch(opts: BatchRun) {
       throw Error('积分单价或主视觉已变化，请重新核对')
     }
     guard()
+    let revision: number | undefined
     if (e.row) {
       const rowId = e.row.rowId
       let { item } = await patchSheetItem(projectId, rowId, sheetPatchFromForm(e.row, e), signal)
       if (!item.confirmed) item = (await confirmSheetItem(projectId, rowId, signal, fetch, item.revision)).item
       const actual = await sheetItemPrompt(projectId, rowId, { model, ratios, expectedRevision: item.revision }, signal)
+      revision = actual.item.revision
       if (actual.prompt !== built.prompt || actual.aspectRatio !== built.aspectRatio || actual.visualSpecRevision !== built.visualSpecRevision)
         throw Error('清单内容与预览不符，已停止提交')
     }
@@ -210,10 +208,10 @@ export async function runBatch(opts: BatchRun) {
     }, Date.now(), built.visualSpecRevision)
     const image = await result.selectedBlob?.().catch(() => null)
     if (result.selected?.historyFailed || result.error) {
-      progress(e.key, '已生成，需核对', image ?? undefined)
+      progress(e.key, '已生成，需核对', image ?? undefined, revision)
       const reason = result.selected?.historyFailed ? '历史保存失败' : result.error
       throw Error(reason + '，已停止后续任务。' + (image ? '请先下载当前图片。' : '请在画布核对当前图片。'))
     }
-    progress(e.key, image ? '已生成' : '已生成，见历史', image ?? undefined)
+    progress(e.key, image ? '已生成' : '已生成，见历史', image ?? undefined, revision)
   }
 }

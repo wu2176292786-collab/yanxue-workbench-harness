@@ -85,7 +85,8 @@ export interface StudioSheetItem {
   note?: string
   requestedAs?: string | null
   /** 在不在用户批准的生成批次里；claimed = 已经按这份批准发起过；valid = 批准后内容没改过。 */
-  run?: { id: string; claimed: boolean; valid: boolean } | null
+  run?: { id: string; claimed: boolean; valid: boolean; inputs?: { model: string; useHero: boolean; heroAssetId: string | null } } | null
+  acceptance?: { by: 'user'; at: number; acceptedWarnings: boolean } | null
   /** 归档的那张图的自检结果。 */
   check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null
 }
@@ -111,6 +112,16 @@ export interface StudioSheetAddItem {
   extra?: string
 }
 export interface StudioSheetUpdate extends Omit<StudioSheetAddItem, 'materialId'> { expectedRevision: number }
+
+/** 一次性派单返回：服务端已经消费这一行的批准，结果里的参数必须原样执行一次，不能改、不能重试。 */
+export interface StudioDispatchResult extends StudioPromptResult {
+  rowId: string
+  runId: string
+  generationKey: string
+  model: string
+  hero: { assetId: string; url: string } | null
+  item: StudioSheetItem
+}
 
 const AGENT_ACTOR = { 'x-yx-actor': 'agent' } as const
 
@@ -359,6 +370,11 @@ export class StudyApi {
     return await this.call('POST', this.sheetPath(projectId, `/items/${encodeURIComponent(rowId)}/prompt`), body, signal, AGENT_ACTOR)
   }
 
+  /** 消费这一行的一次性批准；只能由 study_generate_approved_image 调用，成功后不得再次调用。 */
+  async sheetDispatch(projectId: string, rowId: string, signal?: AbortSignal): Promise<StudioDispatchResult> {
+    return await this.call('POST', this.sheetPath(projectId, `/items/${encodeURIComponent(rowId)}/dispatch`), {}, signal, AGENT_ACTOR)
+  }
+
   async templates(params: { material?: string; theme?: string; limit?: number } = {}, signal?: AbortSignal): Promise<{ templates: TemplateRecord[]; total: number }> {
     const q = new URLSearchParams()
     if (params.material) q.set('material', params.material)
@@ -376,13 +392,13 @@ export class StudyApi {
     return await this.call('GET', `/api/templates/${encodeURIComponent(id)}`, undefined, signal)
   }
 
-  async listAssets(limit = 30, signal?: AbortSignal): Promise<unknown> {
+  async listAssets(limit = 30, signal?: AbortSignal): Promise<{ assets: AssetRecord[]; total: number }> {
     return await this.call('GET', `/api/assets?limit=${limit}`, undefined, signal)
   }
 
   /**
    * 把生成物（图片 / PDF / DOCX）登记进素材中心。后端按字节校验类型，
-   * 返回的 asset.id 是「已归档」的唯一凭据。
+   * 返回的 asset.id 只表示入库，不表示用户已验收。
    */
   async uploadAsset(input: AssetUploadInput, signal?: AbortSignal): Promise<{ asset: AssetRecord }> {
     const form = new FormData()
@@ -412,11 +428,6 @@ export class StudyApi {
       throw new StudyApiError(response.status, String(json.error ?? 'asset_upload_failed'), String(json.message ?? `素材登记失败（${response.status}）`))
     }
     return json as unknown as { asset: AssetRecord }
-  }
-
-  /** 物料 pending→done 并写入 assetId——只有后端确认后才有“已归档”这回事。 */
-  async completeMaterial(projectId: string, rowId: string, assetId: string, signal?: AbortSignal): Promise<{ material: ProjectMaterial; assetId: string }> {
-    return await this.call('POST', `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}/complete`, { assetId }, signal)
   }
 
   /** Stream a backend file (`/api/files/...`) so the browser never talks to the backend directly. */

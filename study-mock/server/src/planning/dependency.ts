@@ -4,6 +4,8 @@
  * 不是「改了任何东西就全部作废」：每个阶段和每类成果只依赖一部分事实
  * （学生手册不依赖预算，预算表不依赖课程主题）。过期只是标记，旧成果原样保留。
  */
+import { mentions, mentionsDate } from './quantities.ts';
+import { tripDays } from './quality.ts';
 import { DEP_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, STAGES, STAGE_LABEL, type ArtifactType, type DepKey, type PlanningDoc, type StageKey } from './model.ts';
 
 const REQUIREMENT_DEPS: DepKey[] = ['client', 'audience', 'headcount', 'dates', 'route', 'theme', 'budget', 'logistics', 'care'];
@@ -65,10 +67,16 @@ function spellings(key: string, value: string | number): string[] {
  */
 function narrativeTouched(content: string, hit: DepKey[], before: PlanningDoc | undefined, after: PlanningDoc): boolean {
   if (!before || hit.some((key) => !SCALAR.has(key))) return true;
+  if (hit.includes('dates')) {
+    const days = tripDays(before);
+    if (days !== null && days !== tripDays(after) && mentions(content, 'days').some(m => m.n === days)) return true;
+  }
   for (const [key, spec] of Object.entries(REQUIREMENT_FIELDS)) {
     if (!hit.includes(spec.dep)) continue;
     const old = before.requirements[key]?.value ?? null;
     if (old === null || old === (after.requirements[key]?.value ?? null)) continue;
+    if (spec.dep === 'dates' && typeof old === 'string' && mentionsDate(content, old)) return true;
+    if (spec.dep === 'headcount' && mentions(content, 'people').some(m => m.n === old)) return true;
     // 数字要整个对上：改 12 人时，正文里的「120」不算提到。
     if (spellings(key, old).some((s) => (/^\d+$/.test(s) ? new RegExp(`(?<!\\d)${s}(?!\\d)`).test(content) : content.includes(s)))) return true;
   }

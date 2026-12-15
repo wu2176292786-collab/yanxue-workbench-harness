@@ -8,8 +8,10 @@
  * record-with-materials shape so route logic is driver-agnostic.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { PgPool } from '../db/pool.ts';
+import { HttpError } from '../errors.ts';
 
 export type ProjectStatus = 'active' | 'archived';
 export type MaterialRowStatus = 'pending' | 'generating' | 'done' | 'failed';
@@ -92,7 +94,19 @@ export interface ProjectStore {
   /** Count projects owned by a workspace. */
   countWorkspace(workspaceId: string): Promise<number>;
   addMaterials(projectId: string, rows: MaterialRow[]): Promise<void>;
-  patchMaterial(projectId: string, rowId: string, patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>): Promise<void>;
+  /**
+   * Patch one material row. When `expectedRow` is supplied, the write is a
+   * compare-and-set against that exact row snapshot: any concurrent quantity,
+   * specs, status, task or asset change makes the write fail with 409
+   * `revision_conflict` instead of overwriting the newer state.
+   */
+  patchMaterial(projectId: string, rowId: string, patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>, expectedRow?: MaterialRow): Promise<void>;
+  /**
+   * Atomically patch several material rows in one project. Every entry may carry
+   * its own expected snapshot; if any row no longer matches, no row is written.
+   * Approval of a generation batch relies on this all-or-nothing behaviour.
+   */
+  patchMaterials(projectId: string, entries: { rowId: string; patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>; expectedRow?: MaterialRow }[]): Promise<void>;
   deleteMaterial(projectId: string, rowId: string): Promise<void>;
   listMaterials(projectId: string): Promise<MaterialRow[]>;
   /**
@@ -111,6 +125,16 @@ function normalizeProject(p: ProjectRecord): ProjectRecord {
   return copy;
 }
 
+function materialSnapshotMatches(current: MaterialRow | undefined, expectedRow: MaterialRow): boolean {
+  return Boolean(current)
+    && current!.materialId === expectedRow.materialId
+    && current!.quantity === expectedRow.quantity
+    && isDeepStrictEqual(current!.specs, expectedRow.specs)
+    && current!.status === expectedRow.status
+    && (current!.taskId ?? null) === (expectedRow.taskId ?? null)
+    && (current!.assetId ?? null) === (expectedRow.assetId ?? null);
+}
+
 // ---------------------------------------------------------------- jsonl
 
 interface ProjectEvent {
@@ -121,6 +145,7 @@ interface ProjectEvent {
   materials?: MaterialRow[];
   patch?: Partial<ProjectRecord>;
   materialPatch?: { rowId: string; patch: Partial<MaterialRow> };
+  materialPatches?: { rowId: string; patch: Partial<MaterialRow> }[];
   materialDelete?: { rowId: string };
 }
 
@@ -172,10 +197,14 @@ export class JsonlProjectStore implements ProjectStore {
         rows.push(...structuredClone(event.materials));
         this.materials.set(event.projectId, rows);
       }
-      if (event.materialPatch) {
+      const materialPatches = [
+        ...(event.materialPatch ? [event.materialPatch] : []),
+        ...(event.materialPatches ?? []),
+      ];
+      for (const materialPatch of materialPatches) {
         const rows = this.materials.get(event.projectId) ?? [];
-        const row = rows.find((r) => r.id === event.materialPatch!.rowId);
-        if (row) Object.assign(row, structuredClone(event.materialPatch.patch));
+        const row = rows.find((r) => r.id === materialPatch.rowId);
+        if (row) Object.assign(row, structuredClone(materialPatch.patch));
       }
       if (event.materialDelete) {
         const rows = this.materials.get(event.projectId) ?? [];
@@ -269,8 +298,33 @@ export class JsonlProjectStore implements ProjectStore {
     projectId: string,
     rowId: string,
     patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>,
+    expectedRow?: MaterialRow,
   ): Promise<void> {
+    if (expectedRow) {
+      const current = (this.materials.get(projectId) ?? []).find((r) => r.id === rowId);
+      if (!materialSnapshotMatches(current, expectedRow)) throw new HttpError(409, 'revision_conflict', '物料行已被其他操作更新，请重新读取后再试');
+    }
     this.append({ kind: 'patch', projectId, at: Date.now(), materialPatch: { rowId, patch: patch as Partial<MaterialRow> } });
+  }
+
+  async patchMaterials(
+    projectId: string,
+    entries: { rowId: string; patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>; expectedRow?: MaterialRow }[],
+  ): Promise<void> {
+    if (entries.length === 0) return;
+    const rows = this.materials.get(projectId) ?? [];
+    for (const entry of entries) {
+      if (!entry.expectedRow) continue;
+      if (!materialSnapshotMatches(rows.find((r) => r.id === entry.rowId), entry.expectedRow)) {
+        throw new HttpError(409, 'revision_conflict', '物料行已被其他操作更新，请重新读取后再试');
+      }
+    }
+    // JSONL is synchronous from validation to append/apply, so this batch is
+    // all-or-nothing within the owning backend process.
+    this.append({
+      kind: 'patch', projectId, at: Date.now(),
+      materialPatches: entries.map((entry) => ({ rowId: entry.rowId, patch: entry.patch as Partial<MaterialRow> })),
+    });
   }
 
   async deleteMaterial(projectId: string, rowId: string): Promise<void> {
@@ -390,6 +444,65 @@ function rowToMaterial(r: PgMaterialRow): MaterialRow {
     createdAt: new Date(r.created_at).getTime(),
     updatedAt: new Date(r.updated_at).getTime(),
   };
+}
+
+type MaterialPatch = Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>;
+
+async function patchMaterialWith(
+  queryable: Pick<PgPool, 'query'>,
+  projectId: string,
+  rowId: string,
+  patch: MaterialPatch,
+  expectedRow?: MaterialRow,
+): Promise<void> {
+  const colMap: Record<string, string> = {
+    quantity: 'quantity',
+    specs: 'specs',
+    status: 'status',
+    taskId: 'task_id',
+    assetId: 'asset_id',
+  };
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  let i = 1;
+  for (const [key, col] of Object.entries(colMap)) {
+    if (!(key in patch)) continue;
+    const v = (patch as Record<string, unknown>)[key];
+    sets.push(`${col} = $${i}`);
+    args.push(key === 'specs' ? JSON.stringify(v ?? {}) : v);
+    i++;
+  }
+  if (!sets.length) return;
+  args.push(rowId, projectId);
+  let where = `WHERE id = $${i} AND project_id = $${i + 1}`;
+  if (expectedRow) {
+    args.push(
+      expectedRow.materialId,
+      expectedRow.quantity,
+      JSON.stringify(expectedRow.specs ?? {}),
+      expectedRow.status,
+      expectedRow.taskId ?? null,
+      expectedRow.assetId ?? null,
+    );
+    const base = i + 2;
+    // PostgreSQL re-checks the WHERE clause after waiting on a row lock, so a
+    // loser in a concurrent update either sees the newer snapshot and matches
+    // no row, or — when the winner did not touch these exact fields — writes a
+    // patch derived from stale input and still fails the CAS contract here.
+    where += ` AND material_id = $${base}`
+      + ` AND quantity = $${base + 1}`
+      + ` AND specs = $${base + 2}::jsonb`
+      + ` AND status = $${base + 3}`
+      + ` AND task_id IS NOT DISTINCT FROM $${base + 4}`
+      + ` AND asset_id IS NOT DISTINCT FROM $${base + 5}`;
+  }
+  const result = await queryable.query(
+    `UPDATE project_materials SET ${sets.join(', ')}, updated_at = NOW() ${where}`,
+    args,
+  );
+  if (expectedRow && (result.rowCount ?? 0) !== 1) {
+    throw new HttpError(409, 'revision_conflict', '物料行已被其他操作更新，请重新读取后再试');
+  }
 }
 
 export class PostgresProjectStore implements ProjectStore {
@@ -576,30 +689,29 @@ export class PostgresProjectStore implements ProjectStore {
     projectId: string,
     rowId: string,
     patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>,
+    expectedRow?: MaterialRow,
   ): Promise<void> {
-    const colMap: Record<string, string> = {
-      quantity: 'quantity',
-      specs: 'specs',
-      status: 'status',
-      taskId: 'task_id',
-      assetId: 'asset_id',
-    };
-    const sets: string[] = [];
-    const args: unknown[] = [];
-    let i = 1;
-    for (const [key, col] of Object.entries(colMap)) {
-      if (!(key in patch)) continue;
-      const v = (patch as Record<string, unknown>)[key];
-      sets.push(`${col} = $${i}`);
-      args.push(key === 'specs' ? JSON.stringify(v ?? {}) : v);
-      i++;
+    await patchMaterialWith(this.pool, projectId, rowId, patch, expectedRow);
+  }
+
+  async patchMaterials(
+    projectId: string,
+    entries: { rowId: string; patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>; expectedRow?: MaterialRow }[],
+  ): Promise<void> {
+    if (entries.length === 0) return;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const entry of entries) {
+        await patchMaterialWith(client, projectId, entry.rowId, entry.patch, entry.expectedRow);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
     }
-    if (!sets.length) return;
-    args.push(rowId, projectId);
-    await this.pool.query(
-      `UPDATE project_materials SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${i} AND project_id = $${i + 1}`,
-      args,
-    );
   }
 
   async deleteMaterial(projectId: string, rowId: string): Promise<void> {

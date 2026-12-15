@@ -10,7 +10,7 @@ import { moduleIssues } from '../suggestions.ts'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Download, Pencil, Sparkles } from 'lucide-react'
 import { planningApi, type ProposalModule } from '../api.ts'
-import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
+import { ARTIFACT_LABEL, exportDraftReason, timeAgo } from '../format.ts'
 import { Markdown } from '../markdown.tsx'
 import { Chip, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
@@ -57,6 +57,8 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
     setWaitingForDeck({ project: snap.projectId, before: new Set(files.map(a => a.artifactId)), at: Date.now() })
     ctx.askAgent(proposalDeckRequest(snap.projectId, snap.revision, edition))
   }
+  const draftReason = exportDraftReason(snap)
+  const suffix = draftReason ? ' 草案' : ''
   const upstream = snap.stages.filter(s => ['requirements', 'curriculum', 'resources'].includes(s.key) && s.status !== 'done')
   const toggle = (key: string) => setOpen(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
 
@@ -73,8 +75,8 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
   return <section>
     <SectionHead title="研学方案" sub={`现行 12 模块课程方案。已写 ${written.length} / 12${stale.length ? `，其中 ${stale.length} 个需要核对` : ''}。`}
       right={<div className="sp-row-actions">
-        {written.length > 0 && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.docx')} download title={absent.length || stale.length ? '还没写完或有过期模块，导出的是草案，封面会写明' : '导出 Word'}><Download size={13} />Word</a>}
-        {written.length > 0 && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.md')} download><Download size={13} />Markdown</a>}
+        {written.length > 0 && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.docx')} download title={draftReason || '导出 Word'}><Download size={13} />Word{suffix}</a>}
+        {written.length > 0 && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.md')} download title={draftReason || '导出 Markdown'}><Download size={13} />Markdown{suffix}</a>}
       </div>} />
 
     {current && <div className="sp-card" ref={entry} role="region" aria-label="当前方案 PPT">{row(current)}</div>}

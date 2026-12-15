@@ -118,10 +118,10 @@ function csvCell(value: string): string {
 }
 
 /** 预算表 CSV（带 BOM，Excel 直接打开不乱码）。未核算项写「未核算」，不写 0。 */
-export function budgetCsv(doc: Pick<PlanningDoc, 'requirements' | 'budgetItems' | 'revision'>, projectName: string): string {
+export function budgetCsv(doc: Pick<PlanningDoc, 'requirements' | 'budgetItems' | 'revision'>, projectName: string, draftReason = ''): string {
   const summary = computeBudget(doc);
   const rows: string[][] = [
-    [`${projectName} 成本预算表`, `策划版本 ${doc.revision}`],
+    [`${projectName} 成本预算表${draftReason ? `（草案 · ${draftReason}）` : ''}`, `策划版本 ${doc.revision}`],
     ['成本项目', '类别', '数量', '单位', '单价（元）', '小计（元）', '价格来源', '报价有效期', '备注'],
   ];
   for (const item of doc.budgetItems) {

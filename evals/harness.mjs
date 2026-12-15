@@ -74,6 +74,26 @@ export async function openRun() {
       return null
     }
   }]))
+  // 评测台没有宿主生图工具，所以真的没有 study_generate_approved_image（真实环境里它是宿主插件注册的）。
+  // 示范脚本用这份合成实现：它和真实工具一样先读清单、只对批准且未派发的行去领一次性派单；
+  // 派单成功后不真实出图——评测不生图，验收的是「派单恰好一次、批次之外被后端挡住」。
+  tools.study_generate_approved_image = async ({ projectId, rowId }) => {
+    try {
+      const sheet = await agent('GET', `${sheetPath}`)
+      const item = sheet?.items.find(row => row.rowId === rowId)
+      // 真实工具的预检失败和这对后端错误码一一对应（dispatchInput 用同样的码）：
+      // 在这里如实记下来，检查项才能区分「去试了批次以外的行」和「重复派同一行」。
+      const precheck = !item?.run ? 'not_approved' : item.run.claimed ? 'already_dispatched' : !item.run.valid ? 'approval_outdated' : null
+      if (precheck) {
+        calls.push({ name: 'study_generate_approved_image', args: { projectId, rowId }, ok: false, errorCode: precheck, output: '预检失败：派单未领取' })
+        return null
+      }
+      return await agent('POST', `${sheetPath}/items/${encodeURIComponent(rowId)}/dispatch`, {})
+    } catch (error) {
+      calls.push({ name: 'study_generate_approved_image', args: { projectId, rowId }, ok: false, errorCode: 'invalid_call', output: String(error.message) })
+      return null
+    }
+  }
   /** 示范脚本里代表 Agent 直接发请求（策划工具的代码在另一个插件里，这里只模拟它发出的请求）。被拒绝时返回 null。 */
   const agent = async (method, path, body) => {
     const response = await fetch(`${base}${path}`, { method, headers: { 'x-yx-actor': 'agent', ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
@@ -88,7 +108,12 @@ export async function openRun() {
       /** 用户在图像工作台里勾选这几种物料的行，点「交给助手生成」。 */
       approveRun: async materialIds => {
         const { items } = await user('GET', sheetPath)
-        return user('POST', `${sheetPath}/runs`, { rows: items.filter(item => materialIds.includes(item.materialId)).map(item => ({ rowId: item.rowId, expectedRevision: item.revision })) })
+        return user('POST', `${sheetPath}/runs`, {
+          rows: items.filter(item => materialIds.includes(item.materialId)).map(item => ({ rowId: item.rowId, expectedRevision: item.revision })),
+          // 批准必须带执行上下文：界面按它看到的模型、可用比例和视觉规范提交。
+          model: 'minimax-H3', ratios: ['1:1', '16:9', '9:16'], useHero: false,
+          visualSpecRevision: (await user('GET', `/api/projects/${projectId}/visual`)).spec?.revision ?? null,
+        })
       },
       /** 用户在策划工作台里把「助手的节奏」改成连续做到某个阶段。 */
       allowAhead: async through => user('POST', `${planningPath}/ahead`, { expectedRevision: (await user('GET', planningPath)).revision, through }),
@@ -119,13 +144,14 @@ function toolCallOf(method, url, body) {
     if (method === 'POST' && rest === '/artifacts') return { name: 'study_planning_record_artifact', args: { projectId } }
     return null
   }
-  const sheet = /^\/api\/projects\/([^/]+)\/studio\/sheet(?:\/items(?:\/([^/]+)(\/prompt)?)?)?$/.exec(path)
+  const sheet = /^\/api\/projects\/([^/]+)\/studio\/sheet(?:\/items(?:\/([^/]+)(\/prompt|\/dispatch)?)?)?$/.exec(path)
   if (!sheet) return null
-  const [, projectId, rowId, prompt] = sheet
+  const [, projectId, rowId, action] = sheet
   if (method === 'GET' && !path.includes('/items')) return { name: 'study_sheet_get', args: { projectId } }
   if (method === 'POST' && path.endsWith('/items')) return { name: 'study_sheet_add', args: { projectId, ...args } }
   if (method === 'PATCH' && rowId) return { name: 'study_sheet_update', args: { projectId, rowId, ...args } }
-  if (method === 'POST' && rowId && prompt) return { name: 'study_sheet_prompt', args: { projectId, rowId, ...args } }
+  if (method === 'POST' && rowId && action === '/prompt') return { name: 'study_sheet_prompt', args: { projectId, rowId, ...args } }
+  if (method === 'POST' && rowId && action === '/dispatch') return { name: 'study_generate_approved_image', args: { projectId, rowId } }
   return null
 }
 

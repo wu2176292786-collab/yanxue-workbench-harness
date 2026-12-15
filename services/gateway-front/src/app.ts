@@ -677,6 +677,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       // queue so a queued request cannot bypass the daily limit; every queue
       // failure releases it.
       if (pptMarker && key === config.masterKey) { sendError(res,{status:403,code:"invalid_request",details:{}},id);return; }
+      // 试点模式（YX_PPT_IMAGE_METER_ONLY=1）只有 PPT/A5 两条付费链路接入计量。
+      // 普通生图在这里绝不能静默放行——那等于免费出图；明确拒绝，直到统一计量落地。
+      if (isImage && config.pptMeterOnly && !pptMarker && !isA5) {
+        sendError(res,{status:403,code:"invalid_request",details:{scope:"pilot_image_meter_only"}},id);
+        return;
+      }
       if (isImage && quota && quotaSettings && key !== config.masterKey && (!config.pptMeterOnly || pptMarker || isA5)) {
         const requested = kind === "image_edit" ? 1 : generationImageCount(body);
         if (requested === null) {

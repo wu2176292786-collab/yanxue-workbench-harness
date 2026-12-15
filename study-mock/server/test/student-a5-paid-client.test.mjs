@@ -14,9 +14,13 @@ test('browser proof is bound to the current authorized tenant, instance, project
   assert.equal(studentA5ProjectId(path+'?extra=1'),null);
   const ctx={secret:'a'.repeat(64),tenant:'t_owner',instance:'inst_one',project:'p_real-project',
     now:Date.now(),body:{expectedPlanningRevision:3,expectedDraftRevision:2,slot:'cover',attempt:0}};
-  const token=issueStudentA5BrowserProof(ctx.secret,ctx.tenant,ctx.instance,ctx.project,Buffer.from(JSON.stringify(ctx.body)),ctx.now);
+  const bytes=Buffer.from(JSON.stringify(ctx.body));
+  ctx.digest=createHash('sha256').update(bytes).digest('hex');
+  const token=issueStudentA5BrowserProof(ctx.secret,ctx.tenant,ctx.instance,ctx.project,bytes,ctx.now);
   assert.equal(verifyStudentA5BrowserProof({...ctx,token}),true);
-  for (const tweak of [{project:'p_other'},{tenant:'t_other'},{instance:'inst_two'},{body:{...ctx.body,attempt:1}},{now:ctx.now+76_000}])
+  for (const tweak of [{project:'p_other'},{tenant:'t_other'},{instance:'inst_two'},
+    {digest:createHash('sha256').update(JSON.stringify({...ctx.body,attempt:1})).digest('hex')},
+    {digest:undefined},{now:ctx.now+76_000}])
     assert.equal(verifyStudentA5BrowserProof({...ctx,token,...tweak}),false);
 });
 
@@ -77,6 +81,14 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
       meetingPoint:'校门',checklist:facts.checklist,safety:facts.safety,scheduleLabels:{},stationIds:source.stationIds}}};
   const app=fastify();let dispatch=0, lookups=0;const decisions=[];
   const proofKey='c'.repeat(64), now=Date.now(), endpoint='/api/projects/p_test/planning/student-a5/art';
+  // 与生产 app.ts 相同的内容解析器：证明验证绑定的是原始请求体字节。
+  const {rememberBody}=await import('../src/browser-proof.ts');
+  app.addContentTypeParser('application/json',{parseAs:'string'},(req,body,done)=>{
+    rememberBody(req,body);
+    const text=typeof body==='string'?body:body.toString('utf8');
+    if(!text.trim()){done(null,{});return;}
+    try{done(null,JSON.parse(text));}catch{done(new Error('bad json'));}
+  });
   app.addHook('preHandler',async req=>{req.tenant={sub:req.headers['x-test-tenant']??'t_pilot',inst:'inst_pilot'}});
   app.setErrorHandler((e,_req,reply)=>reply.code(e.status ?? e.statusCode ?? 500).send({code:e.code,message:e.message}));
   registerStudentA5PaidRoutes(app,{tenant:'t_pilot',instance:'inst_pilot',browserProofKey:proofKey,now:()=>now,
@@ -96,6 +108,15 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     assert.equal(dispatch,0);
     const good=await app.inject({method:'POST',url:endpoint+'/generate',headers,payload});
     assert.equal(good.statusCode,200,good.body);
+    // 紧凑 JSON 和带缩进的 pretty JSON 语义相同但字节不同：证明必须绑定原始字节——
+    // pretty 版本用同一证明必须被拒；按 pretty 字节签发的证明则必须通过。
+    const pretty=JSON.stringify(payload,null,2);
+    assert.notEqual(pretty,JSON.stringify(payload));
+    const wrongBytes=await app.inject({method:'POST',url:endpoint+'/generate',headers:{...headers,'content-type':'application/json'},payload:pretty});
+    assert.equal(wrongBytes.statusCode,403,'语义相同但字节不同的请求不能用同一证明');
+    const prettyProof=issueStudentA5BrowserProof(proofKey,'t_pilot','inst_pilot','p_test',Buffer.from(pretty),now);
+    const prettyGood=await app.inject({method:'POST',url:endpoint+'/generate',headers:{'x-yx-a5-browser-proof':prettyProof,'content-type':'application/json'},payload:pretty});
+    assert.equal(prettyGood.statusCode,200,'按 pretty 字节签发的证明可以通过');
     assert.equal((await app.inject({url:endpoint})).statusCode,200);
     assert.equal((await app.inject({method:'POST',url:endpoint+'/reconcile',payload:{expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover'}})).statusCode,200);
     const skip={expectedPlanningRevision:7,expectedDraftRevision:1,slot:'cover',choice:'skip-pending',expectedAttempt:1};
@@ -108,7 +129,7 @@ test('paid route needs the scoped browser proof; refresh and recovery never disp
     assert.equal((await decide(skip,{'x-test-tenant':'other'})).statusCode,404);
     assert.equal((await decide(skip)).statusCode,200);
     assert.deepEqual(decisions,[{choice:'skip-pending',expectedAttempt:1}]);
-    assert.equal(dispatch,1);
+    assert.equal(dispatch,2,'紧凑 JSON、pretty JSON 各一次成功生成；字节不符的那次没到派发');
     assert.equal(lookups,1);
     const {acceptedStudentA5Assets}=await import('../src/student-a5/delivery/approved-art.ts');
     const png=Buffer.alloc(60,1), digest=createHash('sha256').update(png).digest('hex');

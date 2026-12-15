@@ -1,4 +1,4 @@
-import { actorOf } from '../../browser-proof.ts';
+import { actorOf, rawBodyDigest } from '../../browser-proof.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../../errors.ts';
 import type { ProjectRecord } from '../../projects/store.ts';
@@ -79,7 +79,7 @@ export function registerStudentA5PaidRoutes(app:FastifyInstance,ctx:Context) {
     only(body,[...version,'slot','expectedAttempt','expectedPriceMinor']);
     const {scope,plans}=await scoped(req,body);
     if (!verifyStudentA5BrowserProof({secret:ctx.browserProofKey,token:req.headers['x-yx-a5-browser-proof'],
-      tenant:scope.tenant,instance:ctx.instance,project:scope.project,body,now:ctx.now()}))
+      tenant:scope.tenant,instance:ctx.instance,project:scope.project,digest:rawBodyDigest(req),now:ctx.now()}))
       throw new HttpError(403,'student_a5_browser_required','请从当前工作台的插画按钮发起生成');
     if(!safe(body.expectedAttempt)||!safe(body.expectedPriceMinor)||body.expectedPriceMinor<=0)
       throw new HttpError(422,'student_a5_request','请先核对插画积分和当前尝试');

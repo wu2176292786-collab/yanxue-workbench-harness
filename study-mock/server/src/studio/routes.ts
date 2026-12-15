@@ -27,7 +27,7 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
-import { approveRun, cancelRun, confirmRow, editRow, fieldStats, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withRequest, type StudioRowSpec } from './sheet.ts';
+import { approveRun, approvalInputs, cancelRun, confirmRow, dispatchInput, editRow, fieldStats, generationKey, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withDispatch, withGenerationKey, withRequest, type StudioRowSpec } from './sheet.ts';
 import { noteTelemetry } from '../telemetry/index.ts';
 import { actorOf } from '../browser-proof.ts';
 
@@ -126,7 +126,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const { project, projectStore } = await open(req, true);
     const row = await rowOf(req, projectStore, project.projectId);
     const patch = editRow(row, bodyOf(req), actorOf(req), project);
-    if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch);
+    if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch, row);
     if (patch?.specs) noteTelemetry(req, fieldStats(studioSpecOf(row)?.spec ?? null, patch.specs.studio as StudioRowSpec, actorOf(req)));
     return { changed: patch !== null, item: await freshItem(projectStore, project.projectId, row.id) };
   });
@@ -135,7 +135,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const { project, projectStore } = await open(req, true);
     const row = await rowOf(req, projectStore, project.projectId);
     const patch = confirmRow(row, actorOf(req), bodyOf(req).expectedRevision);
-    if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch);
+    if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch, row);
     return { changed: patch !== null, item: await freshItem(projectStore, project.projectId, row.id) };
   });
 
@@ -147,7 +147,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
       const item = itemView(row);
       if (!item.supported || item.confirmed) continue;
       const patch = confirmRow(row, 'user');
-      if (patch) { await projectStore.patchMaterial(project.projectId, row.id, patch); confirmed += 1; }
+      if (patch) { await projectStore.patchMaterial(project.projectId, row.id, patch, row); confirmed += 1; }
     }
     return { confirmed, sheet: await sheetOf(project, projectStore) };
   });
@@ -156,7 +156,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const { project, projectStore } = await open(req, true);
     const row = await rowOf(req, projectStore, project.projectId);
     const patch = reopenRow(row, bodyOf(req), actorOf(req));
-    if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch);
+    if (patch) await projectStore.patchMaterial(project.projectId, row.id, patch, row);
     return { changed: patch !== null, item: await freshItem(projectStore, project.projectId, row.id) };
   });
 
@@ -170,22 +170,95 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const scenePlan = body.scenePlan === undefined || body.scenePlan === null ? null : scenePlanOf(body.scenePlan);
     const built = buildStudioPrompt({ ...content, model: body.model, ratios: body.ratios }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });
     const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null;
-    // 助手对同一行再来一次：把提示词原样给它（方便它接着做），但不再记一次发起，并明确告诉它别重复生成。
-    if (claim !== 'repeat') {
+    // 助手预览是只读的：不再记「已发起」。真正的付费授权由一次性派单消费，
+    // 防止“先读提示词”和“实际交给生图工具”在并发或中断后被拆成两次扣费。
+    if (actor === 'user' && claim !== 'repeat') {
       await projectStore.patchMaterial(project.projectId, row.id, withRequest(row, spec, {
         at: now(), by: actor, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio, model, visualSpecRevision: built.visualSpecRevision,
-      }, claim));
+      }, claim), row);
     }
     noteTelemetry(req, { claim: claim ?? 'user' });
-    return { ...built, rowId: row.id, hasHero: Boolean(doc?.hero), alreadyRequested: claim === 'repeat', item: await freshItem(projectStore, project.projectId, row.id) };
+    return { ...built, rowId: row.id, hasHero: Boolean(doc?.hero), alreadyRequested: false, readOnly: actor === 'agent', item: await freshItem(projectStore, project.projectId, row.id) };
+  });
+
+  // 一次性派单：助手拿这张派单去调用被授权的生成工具。这里重新按服务端事实构造
+  // 最终提示词和参数指纹，然后用整行快照做比较并写入；并发或重复请求只有第一笔成功。
+  app.post('/api/projects/:id/studio/sheet/items/:rowId/dispatch', async (req) => {
+    const { project, projectStore } = await open(req, true);
+    const row = await rowOf(req, projectStore, project.projectId);
+    const actor = actorOf(req);
+    const { spec, run } = dispatchInput(row, actor);
+    const inputs = run.inputs!;
+    const { doc } = await visualOf(project.projectId);
+    const scenePlan = inputs.scenePlan === undefined || inputs.scenePlan === null ? null : scenePlanOf(inputs.scenePlan);
+    const built = buildStudioPrompt({
+      materialId: spec.materialId,
+      ...('custom' in spec.size ? { customSize: spec.size.custom } : { sizeIndex: spec.size.index }),
+      values: spec.values, style: spec.style, extra: spec.extra, fillFromProject: false,
+      model: inputs.model, ratios: inputs.ratios,
+    }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });
+    const heroAssetId = inputs.useHero ? doc?.hero?.assetId ?? null : null;
+    if (inputs.useHero && heroAssetId !== inputs.heroAssetId) {
+      throw new HttpError(409, 'approval_outdated', '项目主视觉在用户批准之后变化了，之前的批准不算数。请用户核对后重新批准。');
+    }
+    const key = generationKey({
+      materialId: spec.materialId, prompt: built.prompt, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio,
+      model: inputs.model, visualSpecRevision: built.visualSpecRevision, heroAssetId, scenePlan,
+    });
+    if (key !== run.generationKey) {
+      throw new HttpError(409, 'approval_outdated', '这份批准对应的生图参数已经和当前项目事实不一致，之前的批准不算数。请用户核对后重新批准。');
+    }
+    const request = {
+      at: now(), by: actor, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio,
+      model: inputs.model, visualSpecRevision: built.visualSpecRevision,
+    };
+    await projectStore.patchMaterial(project.projectId, row.id, withDispatch(row, spec, run, request), row);
+    noteTelemetry(req, { dispatch: 'claimed' });
+    return {
+      ...built,
+      rowId: row.id,
+      runId: run.id,
+      generationKey: key,
+      model: inputs.model,
+      hero: inputs.useHero && doc?.hero ? { assetId: doc.hero.assetId, url: doc.hero.url } : null,
+      item: await freshItem(projectStore, project.projectId, row.id),
+    };
   });
 
   app.post('/api/projects/:id/studio/sheet/runs', async (req, reply) => {
     const { project, projectStore } = await open(req, true);
     const rows = await projectStore.listMaterials(project.projectId);
     const runId = `run_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
-    const patches = approveRun(rows, bodyOf(req), actorOf(req), runId, now());
-    for (const patch of patches) await projectStore.patchMaterial(project.projectId, patch.rowId, { specs: patch.specs });
+    const body = bodyOf(req);
+    const patches = approveRun(rows, body, actorOf(req), runId, now());
+    const inputs = approvalInputs(body);
+    const scenePlan = inputs.scenePlan === undefined || inputs.scenePlan === null ? null : scenePlanOf(inputs.scenePlan);
+    const { doc } = await visualOf(project.projectId);
+    if ((doc?.spec?.revision ?? 0) !== (inputs.visualSpecRevision ?? 0)) {
+      throw new HttpError(409, 'visual_changed', '视觉规范在你批准之前刚改过，请刷新后重新核对生成内容和费用。');
+    }
+    if (inputs.useHero && doc?.hero?.assetId !== inputs.heroAssetId) {
+      throw new HttpError(409, 'visual_changed', '项目主视觉在你批准之前刚改过，请刷新后重新核对生成内容和费用。');
+    }
+    // 批准不是一句“同意”：服务端按当前视觉事实和这一行的内容把最终提示词算出来，
+    // 指纹随批准一起原子写入。任何一行构造失败或过期，整批都不写。
+    const keyed = patches.map((patch) => {
+      const studio = studioSpecOf(patch.row);
+      if (!studio) throw new HttpError(409, 'unsupported_material', '图像工作台还没有这种物料的规格，不能批准生成');
+      const built = buildStudioPrompt({
+        materialId: studio.spec.materialId,
+        ...('custom' in studio.spec.size ? { customSize: studio.spec.size.custom } : { sizeIndex: studio.spec.size.index }),
+        values: studio.spec.values, style: studio.spec.style, extra: studio.spec.extra, fillFromProject: false,
+        model: inputs.model, ratios: inputs.ratios,
+      }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });
+      const heroAssetId = inputs.useHero ? doc?.hero?.assetId ?? null : null;
+      const key = generationKey({
+        materialId: studio.spec.materialId, prompt: built.prompt, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio,
+        model: inputs.model, visualSpecRevision: built.visualSpecRevision, heroAssetId, scenePlan,
+      });
+      return { rowId: patch.rowId, patch: { specs: withGenerationKey(patch.specs, key) }, expectedRow: patch.row };
+    });
+    await projectStore.patchMaterials(project.projectId, keyed);
     noteTelemetry(req, { rows: patches.length });
     void reply.status(201);
     return { runId, sheet: await sheetOf(project, projectStore) };
@@ -194,8 +267,13 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
   app.post('/api/projects/:id/studio/sheet/runs/:runId/cancel', async (req) => {
     const { project, projectStore } = await open(req, true);
     const { runId } = req.params as { runId: string };
-    const patches = cancelRun(await projectStore.listMaterials(project.projectId), runId, actorOf(req));
-    for (const patch of patches) await projectStore.patchMaterial(project.projectId, patch.rowId, { specs: patch.specs });
+    const rows = await projectStore.listMaterials(project.projectId);
+    const patches = cancelRun(rows, runId, actorOf(req));
+    await projectStore.patchMaterials(project.projectId, patches.map((patch) => ({
+      rowId: patch.rowId,
+      patch: { specs: patch.specs },
+      expectedRow: rows.find((row) => row.id === patch.rowId)!,
+    })));
     return { cancelled: patches.length, sheet: await sheetOf(project, projectStore) };
   });
 }

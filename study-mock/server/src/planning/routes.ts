@@ -18,7 +18,7 @@ import { artifactAudience, audienceOf, editHandbook, handbookView, invalidateDel
 import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { budgetCsv } from './budget.ts';
-import { budgetXlsx, bundleZip, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
+import { budgetXlsx, bundleZip, exportDraftReason, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
 import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, newId, parseDecimal, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type PriceSource, type StageKey } from './model.ts';
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
 import { AHEAD_STAGES, applyPatch, stageGate, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
@@ -424,9 +424,17 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   }));
 
   // ── 导出：全部由当前数据确定性生成，不调用模型或外部服务 ──────────
-  const attachment = (reply: { header(name: string, value: string): unknown }, type: string, ascii: string, name: string) => {
-    reply.header('content-type', type);
-    reply.header('content-disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+  const prepareExport = (reply: { header(name: string, value: string): unknown }, project: ProjectRecord, doc: PlanningDoc) => {
+    const generatedAt = now();
+    const quality = runQuality(doc, beijingDay(generatedAt));
+    const reason = exportDraftReason(doc, quality);
+    const attachment = (type: string, base: string, label: string, ext: string) => {
+      const ascii = `${base}${reason ? '-draft' : ''}.${ext}`;
+      const name = `${project.name}-${label}${reason ? '-草案' : ''}-v${doc.revision}.${ext}`;
+      reply.header('content-type', type);
+      reply.header('content-disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    };
+    return { meta: { projectName: project.name, generatedAt, quality }, attachment, reason };
   };
   const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -434,29 +442,29 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   app.get('/api/projects/:id/planning/export/:file', async (req, reply) => {
     const { project, doc } = await load(req);
     const { file } = req.params as { file: string };
-    const meta = { projectName: project.name, generatedAt: now() };
+    const { meta, attachment } = prepareExport(reply, project, doc);
     const hasProposal = proposalStatus(doc).written > 0;
     const needProposal = () => { if (!hasProposal) throw new HttpError(409, 'stage_blocked', '方案还一个模块都没写，没有可导出的内容'); };
     const needBudget = () => { if (doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '成本预算表还是空的，没有可导出的内容'); };
     if (file === 'proposal.docx') {
       needProposal();
-      attachment(reply, DOCX, 'proposal.docx', `${project.name}-研学方案-v${doc.revision}.docx`);
+      attachment(DOCX, 'proposal', '研学方案', 'docx');
       return proposalDocx(doc, meta);
     }
     if (file === 'proposal.md') {
       needProposal();
-      attachment(reply, 'text/markdown; charset=utf-8', 'proposal.md', `${project.name}-研学方案-v${doc.revision}.md`);
+      attachment('text/markdown; charset=utf-8', 'proposal', '研学方案', 'md');
       return proposalMarkdown(doc, meta);
     }
     if (file === 'budget.xlsx') {
       needBudget();
-      attachment(reply, XLSX, 'budget.xlsx', `${project.name}-成本预算表-v${doc.revision}.xlsx`);
+      attachment(XLSX, 'budget', '成本预算表', 'xlsx');
       return budgetXlsx(doc, meta);
     }
     if (file === 'all.zip') {
       if (!hasProposal && doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '方案和预算表都还是空的，没有可打包的内容');
-      attachment(reply, 'application/zip', 'planning.zip', `${project.name}-策划成果包-v${doc.revision}.zip`);
-      return bundleZip(doc, meta, runQuality(doc, beijingDay(now())));
+      attachment('application/zip', 'planning', '策划成果包', 'zip');
+      return bundleZip(doc, meta, meta.quality);
     }
     throw new HttpError(404, 'export_not_found', '没有这种导出文件');
   });
@@ -465,9 +473,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   app.get('/api/projects/:id/planning/budget.csv', async (req, reply) => {
     const { project, doc } = await load(req);
     if (doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '成本预算表还是空的，没有可导出的内容');
-    void reply
-      .header('content-type', 'text/csv; charset=utf-8')
-      .header('content-disposition', `attachment; filename="budget.csv"; filename*=UTF-8''${encodeURIComponent(`${project.name}-成本预算表-v${doc.revision}.csv`)}`);
-    return budgetCsv(doc, project.name);
+    const { attachment, reason } = prepareExport(reply, project, doc);
+    attachment('text/csv; charset=utf-8', 'budget', '成本预算表', 'csv');
+    return budgetCsv(doc, project.name, reason);
   });
 }

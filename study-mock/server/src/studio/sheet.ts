@@ -63,7 +63,23 @@ export interface StudioRowSpec {
    * 这一行在用户批准的哪个生成批次里（见下面的「生成批次」）。approvedKey 是批准那一刻内容的指纹：
    * 之后内容变了，这份批准就不算数；claimedAt 是助手按这份批准发起生成的时间，一行只能发起一次。
    */
-  run?: { id: string; approvedAt: number; approvedKey: string; claimedAt: number | null };
+  run?: {
+    id: string;
+    approvedAt: number;
+    approvedKey: string;
+    claimedAt: number | null;
+    /** Approved generation context. Dispatch recomputes the prompt and these inputs; any drift invalidates approval. */
+    inputs?: {
+      model: string;
+      ratios: string[];
+      scenePlan: unknown | null;
+      useHero: boolean;
+      visualSpecRevision: number | null;
+      heroAssetId: string | null;
+    };
+    /** sha256 of the exact generation request approved for this row. */
+    generationKey?: string;
+  };
   /** 归档时的出稿自检结果（./check.ts）；撤回归档后清掉。 */
   check?: OutputCheck;
 }
@@ -96,6 +112,38 @@ export function contentKey(spec: Pick<StudioRowSpec, 'materialId' | 'size' | 'va
   return createHash('sha256').update(JSON.stringify([spec.materialId, spec.size, values, spec.style, spec.extra])).digest('hex').slice(0, 16);
 }
 
+/** Canonical fingerprint of the exact paid-generation request approved for a row. */
+export function generationKey(input: {
+  materialId: string;
+  prompt: string;
+  aspectRatio: string;
+  exactRatio: boolean;
+  model: string;
+  visualSpecRevision: number | null;
+  heroAssetId: string | null;
+  scenePlan?: unknown;
+}): string {
+  // scenePlan 直接进提示词；只按快照规范化，内容语义在批准时已经由批准方承担。
+  const scenePlan = input.scenePlan === undefined || input.scenePlan === null ? null : JSON.parse(JSON.stringify(input.scenePlan));
+  return createHash('sha256').update(JSON.stringify([
+    'studio-generation-v1', input.materialId, input.prompt, input.aspectRatio, input.exactRatio,
+    input.model, input.visualSpecRevision, input.heroAssetId, scenePlan,
+  ])).digest('hex');
+}
+
+/**
+ * 批准写入时把服务端权威生图指纹钉进批次快照。
+ * 指纹在路由层按最终提示词算出；缺了它这份批准不能派发，避免旧格式被当成有效授权。
+ */
+export function withGenerationKey(specs: Record<string, unknown>, key: string): Record<string, unknown> {
+  const studio = isObj(specs.studio) ? { ...(specs.studio as Record<string, unknown>) } : null;
+  if (studio === null || !isObj(studio.run)) {
+    bad('invalid_sheet', '生成批次缺少服务端快照，不能批准');
+  }
+  studio!.run = { ...(studio!.run as Record<string, unknown>), generationKey: key };
+  return { ...specs, studio };
+}
+
 const missingOf = (fields: FieldSpec[], values: Record<string, string>) => fields.filter((f) => f.required && !values[f.key]);
 
 export function stateOf(row: MaterialRow, spec: StudioRowSpec, fields: FieldSpec[]): SheetState {
@@ -108,10 +156,13 @@ export function stateOf(row: MaterialRow, spec: StudioRowSpec, fields: FieldSpec
 
 export function itemView(row: MaterialRow) {
   const studio = studioSpecOf(row);
+  const accepted = row.specs.acceptance;
+  const acceptance = row.status === 'done' && row.assetId && isObj(accepted) && accepted.by === 'user' && accepted.assetId === row.assetId && typeof accepted.at === 'number' && typeof accepted.reviewKey === 'string'
+    ? { by: 'user' as const, at: accepted.at, acceptedWarnings: accepted.acceptedWarnings === true } : null;
   if (!studio) {
     return {
       rowId: row.id, supported: false as const, projectMaterialId: row.materialId, name: getMaterial(row.materialId)?.name ?? row.materialId,
-      quantity: row.quantity, assetId: row.assetId, archived: row.status === 'done' && Boolean(row.assetId),
+      quantity: row.quantity, assetId: row.assetId, acceptance, archived: row.status === 'done' && Boolean(row.assetId),
       note: '图像工作台还没有这种物料的规格，不能在这里生成',
     };
   }
@@ -128,10 +179,14 @@ export function itemView(row: MaterialRow) {
     addedBy: spec.addedBy, confirmed: spec.confirmed,
     /** 助手加的行：用户点名要的（带原话里的叫法），还是助手自己提议的（null）。 */
     requestedAs: spec.requestedAs ?? null,
+    acceptance,
     /** 归档的那张图的自检结果；只在已归档时有意义。 */
     check: row.status === 'done' && row.assetId && spec.check?.assetId === row.assetId ? spec.check : null,
     /** 这一行在不在用户批准的生成批次里；claimed = 助手已经按这份批准发起过生成。内容在批准后改过时 valid 为 false。 */
-    run: spec.run ? { id: spec.run.id, claimed: spec.run.claimedAt !== null, valid: spec.run.approvedKey === contentKey(spec) } : null,
+    run: spec.run ? {
+      id: spec.run.id, claimed: spec.run.claimedAt !== null, valid: spec.run.approvedKey === contentKey(spec),
+      ...(spec.run.inputs ? { inputs: { model: spec.run.inputs.model, useHero: spec.run.inputs.useHero, heroAssetId: spec.run.inputs.heroAssetId } } : {}),
+    } : null,
     state, stateLabel: STATE_LABEL[state], next: NEXT[state],
     /** 已归档之后内容又改过：成品和清单上的内容可能对不上。 */
     changedAfterArchive: state === 'done' && spec.request !== null && spec.request.contentKey !== contentKey(spec),
@@ -166,7 +221,10 @@ function textOf(raw: unknown, max: number, what: string): string {
 /** 行里能放的内容有 2KB 上限（和项目物料清单一致）；超了如实拒绝，不截断。 */
 function specsWith(row: Pick<MaterialRow, 'specs'>, spec: StudioRowSpec): Record<string, unknown> {
   const specs = { ...row.specs, studio: spec };
-  if (JSON.stringify(specs).length > 2048) return bad('sheet_too_large', '这一行填的内容太多，请精简补充要求或文字内容');
+  // 后端生成的自检、验收记录单独计，不挤占设计内容的 2KB 空间。
+  const { acceptance: _acceptance, ...content } = specs as Record<string, unknown>;
+  const { check: _check, ...design } = spec;
+  if (JSON.stringify({ ...content, studio: design }).length > 2048) return bad('sheet_too_large', '这一行填的内容太多，请精简补充要求或文字内容');
   return specs;
 }
 
@@ -354,7 +412,7 @@ export function confirmRow(row: MaterialRow, actor: Actor, expectedRevision?: un
   return spec.confirmed ? null : { specs: specsWith(row, { ...spec, rev: spec.rev + 1, confirmed: true }) };
 }
 
-/** 发起生成前的检查：已确认、没归档。内容是否填全由提示词拼装那一步检查。 */
+/** 预览提示词前的检查：已确认、没归档。内容是否填全由提示词拼装那一步检查。 */
 export function requestInput(row: MaterialRow, actor: Actor, expectedRevision?: unknown) {
   const { material, spec } = requireStudio(row);
   if (expectedRevision !== undefined) assertFresh(spec, expectedRevision);
@@ -362,13 +420,14 @@ export function requestInput(row: MaterialRow, actor: Actor, expectedRevision?: 
     bad('archived_row', actor === 'agent' ? '这一行已经归档，助手不能重做；需要用户先撤回归档' : '这一行已经归档；要重做请先撤回归档', 409);
   }
   if (!spec.confirmed) bad('unconfirmed_row', `「${material.name}」还没有经用户确认，不能生成。请用户先在物料清单里确认。`, 409);
-  // 花钱要用户批准：助手只能对用户批准的批次里的行发起生成，而且每行只有一次。用户自己在界面上点生成不受这个限制。
+  // 助手预览只读，不再记「已发起」：真正花钱的是一次性派单，派发在那里消费批准。
+  // 用户自己在界面上点生成不受批次限制，仍由这里记下发起时间。
   let claim: 'new' | 'repeat' | null = null;
   if (actor === 'agent') {
     const run = spec.run;
     if (!run) bad('not_approved', `「${material.name}」不在用户批准的生成批次里，助手不能发起生成。请告诉用户这次要生成哪几行、一共几张，由用户在图像工作台的物料清单里勾选这些行并点「交给助手生成」。不要重试，也不要直接调用生图工具。`, 409);
     if (run!.approvedKey !== contentKey(spec)) bad('approval_outdated', `「${material.name}」的内容在用户批准之后改过，之前的批准不算数了。请用户核对后重新批准。`, 409);
-    claim = run!.claimedAt === null ? 'new' : 'repeat';
+    if (run!.claimedAt !== null) bad('already_dispatched', `「${material.name}」已经按这份批准派发过一次，预览没有意义。不要重复生成，避免重复扣费。`, 409);
   }
   return {
     material, spec, claim,
@@ -382,6 +441,26 @@ export function requestInput(row: MaterialRow, actor: Actor, expectedRevision?: 
   };
 }
 
+/** Validate that a row may consume its approved one-shot generation right now. */
+export function dispatchInput(row: MaterialRow, actor: Actor): { material: MaterialSpec; spec: StudioRowSpec; run: NonNullable<StudioRowSpec['run']> } {
+  const { material, spec } = requireStudio(row);
+  if (actor !== 'agent') bad('agent_only', '一次性生成派单只供助手工具使用', 403);
+  if (row.status === 'done' && row.assetId) bad('archived_row', '这一行已经归档，不能再次派发；需要用户先撤回归档', 409);
+  if (!spec.confirmed) bad('unconfirmed_row', `「${material.name}」还没有经用户确认，不能生成。请用户先在物料清单里确认。`, 409);
+  if (!spec.run) bad('not_approved', `「${material.name}」不在用户批准的生成批次里，助手不能发起生成。请告诉用户这次要生成哪几行、一共几张，由用户在图像工作台的物料清单里勾选这些行并点「交给助手生成」。不要重试，也不要直接调用生图工具。`, 409);
+  const run = spec.run!;
+  if (run.approvedKey !== contentKey(spec)) bad('approval_outdated', `「${material.name}」的内容在用户批准之后改过，之前的批准不算数了。请用户核对后重新批准。`, 409);
+  if (run.claimedAt !== null) bad('already_dispatched', `「${material.name}」已经按这份批准派发过一次。只有确认上一次没有提交到生图通道时，才能请用户撤回归档或重新批准后重做；不要重复生成，避免重复扣费。`, 409);
+  if (!run.inputs || typeof run.generationKey !== 'string') bad('approval_outdated', '这份批准来自旧版流程，缺少派单所需的模型与参数指纹；请用户重新批准', 409);
+  return { material, spec, run };
+}
+
+/** Mark the one-shot approval as consumed. Written only after all authoritative inputs are recomputed. */
+export function withDispatch(row: MaterialRow, spec: StudioRowSpec, run: NonNullable<StudioRowSpec['run']>, request: Omit<StudioRequest, 'contentKey'>): { specs: Record<string, unknown> } {
+  const claimed = { ...run, claimedAt: request.at };
+  return { specs: specsWith(row, { ...spec, rev: spec.rev + 1, request: { ...request, contentKey: contentKey(spec) }, run: claimed }) };
+}
+
 export function withRequest(row: MaterialRow, spec: StudioRowSpec, request: Omit<StudioRequest, 'contentKey'>, claim: 'new' | 'repeat' | null = null): { specs: Record<string, unknown> } {
   const run = claim === 'new' && spec.run ? { ...spec.run, claimedAt: request.at } : spec.run;
   return { specs: specsWith(row, { ...spec, rev: spec.rev + 1, request: { ...request, contentKey: contentKey(spec) }, ...(run ? { run } : {}) }) };
@@ -393,7 +472,9 @@ export function reopenRow(row: MaterialRow, body: Record<string, unknown>, actor
   const { spec } = requireStudio(row);
   assertFresh(spec, body.expectedRevision);
   if (!(row.status === 'done' && row.assetId)) return null;
-  return { status: 'pending', assetId: null, specs: specsWith(row, { ...spec, rev: spec.rev + 1 }) };
+  const { check: _check, ...design } = spec;
+  const { acceptance: _acceptance, ...specs } = row.specs;
+  return { status: 'pending', assetId: null, specs: specsWith({ specs }, { ...design, rev: spec.rev + 1 }) };
 }
 
 /**
@@ -432,15 +513,36 @@ export function runView(items: SheetItem[]): RunView | null {
 
 export const RUN_LIMIT = 20;
 
+/** 批准生成批次的执行上下文。界面必须按它当前看到的模型、比例、视觉规范和主视觉提交。 */
+export function approvalInputs(body: Record<string, unknown>): {
+  model: string;
+  ratios: string[];
+  scenePlan: unknown;
+  useHero: boolean;
+  visualSpecRevision: number | null;
+  heroAssetId: string | null;
+} {
+  const model = typeof body.model === 'string' ? body.model.trim() : '';
+  if (!model) return bad('invalid_sheet', '批准生成批次需要带上当前选择的生图模型 model');
+  const ratios = Array.isArray(body.ratios) ? [...new Set(body.ratios.filter((ratio): ratio is string => typeof ratio === 'string' && ratio.trim() !== ''))] : [];
+  if (ratios.length === 0) return bad('invalid_sheet', '批准生成批次需要带上当前模型可用的出图比例 ratios');
+  const useHero = body.useHero !== false;
+  const visualSpecRevision = typeof body.visualSpecRevision === 'number' && Number.isInteger(body.visualSpecRevision) && body.visualSpecRevision >= 0 ? body.visualSpecRevision : null;
+  const heroAssetId = typeof body.heroAssetId === 'string' && /^a_[0-9a-f-]+$/.test(body.heroAssetId) ? body.heroAssetId : null;
+  if (useHero && !heroAssetId) return bad('invalid_sheet', '批量参考项目主视觉时需要带上当前主视觉素材 heroAssetId');
+  return { model, ratios, scenePlan: body.scenePlan ?? null, useHero, visualSpecRevision, heroAssetId };
+}
+
 /**
  * 用户批准一个批次。要求每一行都已确认、内容填全、没归档，并且用户看到的就是现在的版本。
  * 返回每一行要写回的 patch。新批次会顶掉这些行上旧批次的批准；不在这次里的行不动。
  */
-export function approveRun(rows: MaterialRow[], body: Record<string, unknown>, actor: Actor, runId: string, now: number): { rowId: string; specs: Record<string, unknown> }[] {
+export function approveRun(rows: MaterialRow[], body: Record<string, unknown>, actor: Actor, runId: string, now: number): { rowId: string; row: MaterialRow; specs: Record<string, unknown> }[] {
   if (actor !== 'user') bad('user_only', '批准生成只能由用户在图像工作台里操作', 403);
   const picks = Array.isArray(body.rows) ? body.rows : bad('invalid_sheet', 'rows 需要是「{ rowId, expectedRevision }」的列表');
   if (picks.length === 0) return bad('invalid_sheet', '至少选一行');
   if (picks.length > RUN_LIMIT) return bad('invalid_sheet', `一个批次最多 ${RUN_LIMIT} 行`);
+  const { model, ratios, scenePlan, useHero, visualSpecRevision, heroAssetId } = approvalInputs(body);
   const seen = new Set<string>();
   return picks.map((pick) => {
     if (!isObj(pick) || typeof pick.rowId !== 'string') return bad('invalid_sheet', 'rows 的每一项需要带 rowId 和 expectedRevision');
@@ -454,7 +556,21 @@ export function approveRun(rows: MaterialRow[], body: Record<string, unknown>, a
     if (state === 'done') bad('archived_row', `「${material.name}」已经归档；要重做请先撤回归档`, 409);
     if (state === 'unconfirmed') bad('unconfirmed_row', `「${material.name}」还没有确认，先确认再批准生成`, 409);
     if (state === 'incomplete') bad('missing_fields', `「${material.name}」还缺必填内容：${missingOf(fields, spec.values).map((f) => f.label).join('、')}`);
-    return { rowId: row.id, specs: specsWith(row, { ...spec, rev: spec.rev + 1, run: { id: runId, approvedAt: now, approvedKey: contentKey(spec), claimedAt: null } }) };
+    return {
+      rowId: row.id,
+      row,
+      specs: specsWith(row, {
+        ...spec,
+        rev: spec.rev + 1,
+        run: {
+          id: runId,
+          approvedAt: now,
+          approvedKey: contentKey(spec),
+          claimedAt: null,
+          inputs: { model, ratios, scenePlan, useHero, visualSpecRevision, heroAssetId: useHero ? heroAssetId : null },
+        },
+      }),
+    };
   });
 }
 

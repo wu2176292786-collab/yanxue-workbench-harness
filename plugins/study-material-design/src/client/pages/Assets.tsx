@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, fileUrl } from './api.ts';
+import { MaterialReview } from '../studio/MaterialReview.tsx';
 import { collabApi, decorateAssets, USE_FIXTURE } from '../collab/apiClient.ts';
 import type { Workspace } from '../collab/types.ts';
 import {
@@ -97,6 +98,7 @@ export function AssetsPage({ select }: { select?: (id: string | null) => void } 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
+  const [review, setReview] = useState<Asset | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -1016,6 +1018,7 @@ export function AssetsPage({ select }: { select?: (id: string | null) => void } 
                   shareBlocked={asset.workspaceId
                     ? (teams.some((t) => t.id === asset.workspaceId) ? undefined : '当前角色不能取消共享')
                     : (teams.length === 0 ? '还没有可写的团队空间' : undefined)}
+                  onReview={setReview}
                   onToggle={toggleSelect}
                   onTrash={(id) => void trashMany([id])}
                   onRestore={(id) => void restoreMany([id])}
@@ -1034,6 +1037,13 @@ export function AssetsPage({ select }: { select?: (id: string | null) => void } 
         </section>
       </div>
 
+      {review?.projectId && review.materialRowId && (
+        <MaterialReview projectId={review.projectId} rowId={review.materialRowId} assetId={review.id}
+          onClose={() => setReview(null)} onAccepted={() => {
+            setReview(null);
+            toast('验收完成，成品已归档到物料清单');
+          }} />
+      )}
       {selection.size > 0 && (
         <div className="as-selbar" role="toolbar" aria-label="批量操作">
           <span className="as-sel-count">已选 {selection.size} 项</span>
@@ -1496,13 +1506,14 @@ interface AssetCardProps {
   demo?: boolean;
   /** 非空时共享/取消共享不可用，值作为原因提示。 */
   shareBlocked?: string;
+  onReview: (asset: Asset) => void;
   onToggle: (id: string) => void;
   onTrash: (id: string) => void;
   onRestore: (id: string) => void;
   onShare: (asset: Asset) => void;
 }
 
-function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onToggle, onTrash, onRestore, onShare }: AssetCardProps) {
+function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onReview, onToggle, onTrash, onRestore, onShare }: AssetCardProps) {
   const inTeam = !!asset.workspaceId;
   const isImage = asset.mediaKind ? asset.mediaKind === 'image' : asset.contentType === 'image/png' || asset.contentType === 'image/jpeg';
   const docLabel = asset.contentType === 'application/pdf' ? 'PDF' : asset.contentType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ? 'DOCX' : '文档';
@@ -1620,6 +1631,12 @@ function AssetCard({ asset, selected, trashed, teamName, demo, shareBlocked, onT
           {isImage ? `${asset.width} × ${asset.height} · ` : `${docLabel} · `}
           {formatSize(asset.size)}
         </span>
+        {!trashed && asset.projectId && asset.materialId && asset.materialRowId && (
+          <button type="button" className="mini-btn" aria-label={`验收物料 ${asset.filename}`}
+            onClick={e => { e.stopPropagation(); onReview(asset); }} onDoubleClick={e => e.stopPropagation()}>
+            <Check size={14} aria-hidden />验收物料
+          </button>
+        )}
         {asset.tags.length > 0 && (
           <div className="as-card-tags">
             {asset.tags.slice(0, 2).map((tag) => (

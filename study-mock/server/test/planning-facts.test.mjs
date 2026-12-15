@@ -170,3 +170,71 @@ test('助手在课程安排里再抄一张行程表会被拒绝；写叙述、�
   assert.equal(write(doc, { m06: '08:20 出发前先点名；上午集中观察，10:00 开始分组。' }, 'agent').doc.proposal.m06.stale, false);
   assert.equal(write(doc, { m06: copied }).doc.proposal.m06.content, copied);
 });
+
+test('师生配比认年级和学段，年级不明采用更严格的标准并提示核对', () => {
+  const check = (audience, schoolStage = null, teachers = 6) => {
+    const doc = applyPatch(planned({ audience }), { requirements: { teachers, schoolStage } }, 'user', 5).doc;
+    return runQuality(doc, '2027-01-01').issues.filter(i => i.gate === 'G3' && /师生比/.test(i.message));
+  };
+  for (const grade of ['四年级', '一年级', '六年级学生', '小学四年级', '4 年级', '６年级', '一至六年级', '小四', '1–6 年级', '四年级至初一', '4–8年级']) {
+    const [issue] = check(grade);
+    assert.equal(issue?.severity, 'blocker', grade);
+    assert.match(issue.message, /小学 1:15.*至少需要 8 名/, grade);
+  }
+  for (const grade of ['初一', '初中一年级', '七年级', '高三', '十一年级', '12年级']) assert.deepEqual(check(grade), [], grade);
+  assert.deepEqual(check('四年级', null, 8), []);
+  assert.deepEqual(check('实验班', 'junior'), []);
+  assert.equal(check('实验班')[0]?.severity, 'blocker');
+  assert.equal(check('实验班', null, 8)[0]?.severity, 'warning');
+  assert.match(check('实验班')[0].message, /学段.*1:15/);
+});
+
+test('人数和天数用中文书写时，变更和质检按完整数值识别，不误报分组或嵌套的小数位', () => {
+  const doc = planned();
+  const body = '全体一百二十名同学分组活动。';
+  const draft = write(doc, { m02: '二百一十名学生', m10: body }).doc;
+  const changed = applyPatch(draft, { requirements: { students: 110 } }, 'user', 5);
+  assert.deepEqual(changed.impact.staleSections.map(m => m.key), ['m10']);
+  assert.match(factMismatches(changed.doc, body)[0], /一百二十名同学.*110/);
+  assert.deepEqual(factMismatches(doc, '全体一百二十名学生，带队教师八位，每组两名带队教师，至少六十名学生，共一天。'), []);
+  for (const text of ['学生人数为一百零二人', '两百名学生', '全体三百位学员', '学生共一百一十人', '１８０名同学', '六位带队教师', '带队老师十人', '为期两天']) {
+    assert.equal(factMismatches(doc, text).length, 1, text);
+  }
+  const teacher = editHandbook(doc, 'teacher', { chapters: { staffing: '八位带队教师', rollcall: '八点开始点名。' } }, 'user', 6).doc;
+  const book = applyPatch(teacher, { requirements: { teachers: 10 } }, 'user', 7).doc.handbooks.teacher;
+  assert.equal(book.chapters.staffing.stale, true);
+  assert.equal(book.chapters.rollcall.stale, false);
+  for (const description of ['四月十三日早上集合', '活动为期一天', '活动总计１天']) {
+    const dated = write(doc, { m06: description }).doc;
+    const moved = applyPatch(dated, { requirements: { endDate: '2027-04-14' } }, 'user', 8);
+    assert.deepEqual(moved.impact.staleSections.map(m => m.key), ['m06'], description);
+  }
+});
+
+test('起止日期部分缺失时，方案与手册说明缺少哪一天，不把开始日期写成单日行程', () => {
+  const doc = planned({ activityDate: '2027-04-13' });
+  const startOnly = '2027年4月13日开始，结束日期待确认';
+  assert.ok(proposalFacts(doc, 'm06').includes(startOnly));
+  assert.ok(handbookView(doc, 'student').chapterFacts.intro.includes(startOnly));
+  assert.ok(handbookView(doc, 'teacher').chapterFacts.schedule.includes(startOnly));
+  assert.ok(runQuality(doc, '2027-01-01').issues.some(i => i.severity === 'blocker' && /结束日期/.test(i.message)));
+  const endOnly = applyPatch(doc, { requirements: { startDate: null, endDate: '2027-04-14' } }, 'user', 5).doc;
+  assert.match(proposalFacts(endOnly, 'm06'), /开始日期待确认，2027年4月14日结束/);
+  assert.match(proposalFacts(planned({ activityDate: '2027-04-13 至 2027-04-15' }), 'm06'), /2027年4月13日至2027年4月15日/);
+});
+
+test('学生手册文字、事实行和旧版渲染都核对没有货币符号的金额，保留教学数量', () => {
+  const doc = planned();
+  for (const text of ['门票成本4800', '本次活动费用4800', '总价4800', '团费4800人民币', '金额约为４，８００.００', '人均 45.33', '每人分摊四十五', '餐费合计：八百', '门票 4,800', '门票40.0', '门票 4,800.00', '门票成本4800元']) {
+    assert.throws(() => editHandbook(doc, 'student', { chapters: { intro: text } }, 'user', 2), { code: 'handbook_private' }, text);
+  }
+  const good = '人均两张记录纸，人均1.5升水，讨论活动费用，集合时间为 8:00，步行 4800 米，120 名学生入场。';
+  const book = editHandbook(doc, 'student', { chapters: Object.fromEntries(CHAPTERS.student.map(k => [k, good])) }, 'user', 2).doc;
+  assert.equal(handbookView(book, 'student', true).chapters.tasks.content, good);
+  book.handbooks.student.chapters.tasks.content = '活动费用4800';
+  assert.equal(handbookView(book, 'student').chapters.tasks.content, '');
+  assert.throws(() => handbookView(book, 'student', true), { code: 'handbook_private' });
+  doc.requirements.theme.value = '门票成本4800';
+  assert.doesNotMatch(handbookView(doc, 'student').chapterFacts.intro, /4800/);
+  assert.match(editHandbook(doc, 'teacher', { chapters: { staffing: '本次活动费用4800' } }, 'user', 3).doc.handbooks.teacher.chapters.staffing.content, /4800/);
+});

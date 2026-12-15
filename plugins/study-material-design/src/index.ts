@@ -13,11 +13,12 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join, resolve, sep } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { zstdDecompressSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
 import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
 import { cropToRatio } from './crop-ratio.ts'
@@ -102,25 +103,21 @@ const MATERIAL_ROW_SCHEMA = {
 
 const IMAGE_ROUTING_CONTEXT = [
   '【研学工作台 · 生图路由】',
-  '本工作台的一切图像生成（创意图、物料成品图、改图、放大）只能使用 dsh-image-gen 插件提供的工具：generate_image、generate_images、edit_image。',
+  '项目物料的付费生图走用户批准的批次：用户在图像工作台勾选行并点「交给助手生成」后，你逐行调用 study_generate_approved_image 执行。和项目无关的创意生图（示意图、灵感图）可以直接调用 generate_image / edit_image；但项目物料不要直接调生图工具——直接生成拿不到服务端权威提示词、不关联清单行，事后无法验收归档，也无法防止重复扣费。',
   '后端生图接口 /api/generate、/api/upscale、/api/edits 以及旧工具 study_generate_designs / study_task_status / study_request_review 均已废弃，不要调用。',
   '物料只有一张表：study_list_materials 列出全部物料，并标明每种图像工作台做不做得了。做得了的，用 study_studio_prompt 拼提示词——它和用户在图像工作台里点生成是同一套规格，并会带上项目资料和项目视觉规范。做不了的，如实告诉用户现在做不了，不要拿别的物料顶替，也不要自己编提示词硬做。',
-  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 按清单上的一行拼提示词。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
-  '用户点名要用模板中心的某个模板，或要做上面没有的物料时，才走模板中心。模板中心不是生产线：study_fill_template 只把「物料规格 + 文案 + 负面词 + 画幅建议」展开成完整提示词包，拿到 promptPackage.imageGenArgs 后交给 generate_image。',
+  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 只读预览提示词。批准后逐行调用 study_generate_approved_image，每行一次。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
+  '用户点名要用模板中心的某个模板，或要做上面没有的物料时，可以用模板中心展开提示词包供人工核对。模板展开的只是提示词草案：要生成项目物料时，先把物料放入清单并请用户批准批次，由 study_generate_approved_image 按服务端权威参数执行。',
   '项目事实用 study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
   '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',
 ].join('\n')
 
-/**
- * 归档纪律：系统事实与 Agent 自由文本严格分开。只有 study_register_asset
- * 真正返回 assetId，才允许说“已归档/已入库”。
- */
+/** 入库由工具完成，清单验收只能由用户在工作台完成。 */
 const ARCHIVE_DISCIPLINE = [
-  '【研学工作台 · 归档纪律】',
-  '生成物（海报图片、手册 PDF/DOCX）在素材中心可见的唯一方式：调用 study_register_asset。图片传 generate_image 返回的 savedTo（filePath）；手册传 study_generate_manual 返回的 PDF（或 DOCX）链接（fileUrl），不要把链接交给 web_fetch。',
-  '只有 study_register_asset 成功返回 assetId，才可以说“已归档 / 已入库 / 已放进素材中心”，并引用这个 assetId。',
-  '没有调用该工具、调用失败、或只拿到会话工作区里的文件路径时，必须如实告诉用户：“文件还在本次会话的工作区，尚未归档到素材中心”，并说明下一步（例如“需要我现在归档吗”）。禁止用“已归档”描述没有 assetId 的结果。',
-  '项目物料的完成状态也以系统为准：调用 study_register_asset 时带 projectId 与 materialRowId（或 materialId），后端把物料从 pending 改为 done 后才算完成；之前只能说“已生成”。',
+  '【研学工作台 · 入库与验收】',
+  '调用 study_register_asset 保存生成物。图片用 savedTo（filePath），手册用 study_generate_manual 返回的 PDF 或 DOCX 链接（fileUrl）。',
+  '只有返回 assetId 后才可以说“已保存到素材中心”，并引用 assetId。失败时要告诉用户文件仍在会话工作区，尚未入库。',
+  '项目成品要带 projectId 与准确的 materialRowId。入库后请用户到素材中心点「验收物料」，核对内容和自检提示。未收到清单验收记录前，不能说“已验收”或“物料已完成”。',
 ].join('\n')
 
 /**
@@ -269,6 +266,109 @@ export function apply(ctx: Context, config: Config): void {
   for (const tool of studioTools(api)) ctx.tools.register(tool)
 
   ctx.tools.register(defineTool({
+    name: 'study_generate_approved_image',
+    description: '执行用户已批准的一张物料生图。参数只有 projectId 和 rowId：后端一次性派单会给出服务端权威提示词、比例、模型和项目主视觉，本工具按这份派单原样提交一次生图并返回结果。项目物料走这里而不是直接调用生图工具：直接生成拿不到服务端权威提示词，也不会关联清单行，事后无法验收归档。每行只能成功领取一次；若返回失败，不要自动重试，先核对会话里是否已经出图，再请用户决定是否重新批准。',
+    parameters: {
+      projectId: { type: 'string', required: true, description: '研学项目编号（p_ 开头）' },
+      rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）。该行必须在用户批准的生成批次里且尚未派发' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value: any) => [{ type: 'text', text: `${value.ok ? '已按用户批准的派单提交生成。' : '没有提交生成。'}${value.savedTo ? `\n文件：${value.savedTo}` : ''}\n接下来用 study_register_asset 保存用户选定的稿件（projectId + materialRowId ${value.rowId}），并提醒用户到素材中心验收。不要重复生成这一行。` }],
+    },
+    async execute(args, exec) {
+      const projectId = String(args.projectId)
+      const rowId = String(args.rowId)
+      const workspace = exec.agent?.session?.header?.cwd
+      if (typeof workspace !== 'string' || !workspace.trim()) throw new Error('没有可用的会话工作区，不能安全执行付费生图。')
+
+      // 先看清单：未批准、已派发或内容失效都在领取派单前失败，不消耗这次批准。
+      const sheet = await api.sheet(projectId, exec.signal)
+      const item = sheet.items.find(row => row.rowId === rowId)
+      if (!item) throw new Error('找不到这一行物料，请重新读取物料清单。')
+      if (!item.run) throw new Error('这一行不在用户批准的生成批次里。请用户在图像工作台勾选并点「交给助手生成」。')
+      if (item.run.claimed) throw new Error('这一行已经派发过一次。不要重复生成，避免重复扣费；请先核对会话里是否已经出图。')
+      if (!item.run.valid) throw new Error('这一行在用户批准后改过，批准已失效。请用户重新批准。')
+      const inputs = item.run.inputs
+      if (!inputs) throw new Error('这份批准来自旧版流程，缺少执行上下文。请用户重新批准。')
+
+      // 消费前先把执行环境准备好：目标工具不存在、主视觉读不到或类型不对，都不能浪费这次批准。
+      const needsHero = inputs.useHero === true
+      const toolName = needsHero ? 'edit_image' : 'generate_image'
+      const definition = ctx.tools.get(toolName, exec.agent)
+      if (!definition?.execute) {
+        throw new Error(`宿主没有 ${toolName} 工具，不能执行这张物料。派单尚未领取，请安装/启用生图插件后再试。`)
+      }
+      let sourcePath: string | undefined
+      if (needsHero) {
+        if (!inputs.heroAssetId) throw new Error('这份批准要求参考项目主视觉，但没有记录主视觉素材。请用户重新批准。')
+        const listed = await api.listAssets(200, exec.signal)
+        const asset = listed.assets.find(entry => entry.id === inputs.heroAssetId)
+        if (!asset?.url) throw new Error('这份批准要求参考的项目主视觉已经不存在。请用户重新设置主视觉并重新批准。')
+        const response = await api.file(asset.url, exec.signal)
+        if (!response.ok) throw new Error(`读取项目主视觉失败（${response.status}）。派单尚未领取，请确认素材文件后重试。`)
+        const bytes = Buffer.from(await response.arrayBuffer())
+        const png = bytes.length >= 8 && bytes[0] === 0x89 && bytes.subarray(1, 4).toString('latin1') === 'PNG'
+        const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+        if (!png && !jpeg) throw new Error('项目主视觉不是 PNG/JPEG 图片，不能作为生图参考。请用户重新设置主视觉并重新批准。')
+        const dir = join(workspace, '.study-assets')
+        await mkdir(dir, { recursive: true })
+        sourcePath = join(dir, `${inputs.heroAssetId}${jpeg ? '.jpg' : '.png'}`)
+        await writeFile(sourcePath, bytes)
+      }
+
+      // 到这里才领取派单。领取后不可撤销，必须严格按服务端派单原样提交一次。
+      const preview = await api.sheetDispatch(projectId, rowId, exec.signal)
+      if (preview.model !== inputs.model) throw new Error('派单模型和批准时不一致，已停止。不要重试；请用户重新批准后核对。')
+      if ((preview.hero?.assetId ?? null) !== (needsHero ? inputs.heroAssetId : null)) {
+        throw new Error('派单引用的项目主视觉和批准时不一致，已停止。不要重试；请用户重新批准后核对。')
+      }
+      const toolArgs: Record<string, unknown> = sourcePath
+        ? {
+            prompt: preview.imageGenArgs.prompt,
+            source_path: sourcePath,
+            aspect_ratio: preview.imageGenArgs.aspect_ratio,
+            model: preview.model,
+          }
+        : {
+            prompt: preview.imageGenArgs.prompt,
+            aspect_ratio: preview.imageGenArgs.aspect_ratio,
+            model: preview.model,
+          }
+      // 派单已经消费，但提交前仍用目标工具的参数 schema 做一次核对：正常情况下批准时
+      // 的比例列表已经收窄到宿主工具枚举之内，这里拦截的是宿主插件升级后枚举收窄、
+      // 或派单参数被意外改动的情形——把失败说得清楚，而不是让 schema 错误从生图工具里冒出来。
+      if (definition.parameters) {
+        const violations = validateJsonSchemaValue(definition.parameters as never, toolArgs, '')
+        if (violations.length > 0) {
+          throw new Error(`已领取派单，但宿主 ${toolName} 工具不接受派单参数（${violations.slice(0, 2).join('；')}）。不要重试本工具；请用户核对后重新批准。`)
+        }
+      }
+      // 直接调用 definition.execute 而不是 ctx.tools.execute 是有意的：
+      // 宿主共享 pipeline 的批量结果只面向模型的 content block，拿不到 savedTo/attachmentId
+      // 这些结构化结果；而 defineTool 包装本身已经带同样的参数校验。
+      try {
+        const generated = await definition.execute(toolArgs, exec) as Record<string, any>
+        return {
+          ok: true,
+          rowId,
+          runId: preview.runId,
+          generationKey: preview.generationKey,
+          model: preview.model,
+          prompt: preview.prompt,
+          imageGenArgs: preview.imageGenArgs,
+          heroAssetId: preview.hero?.assetId ?? null,
+          result: generated,
+          savedTo: typeof generated?.savedTo === 'string' ? generated.savedTo : null,
+          attachmentId: typeof generated?.attachmentId === 'string' ? generated.attachmentId : null,
+        } as any
+      } catch (error) {
+        throw new Error(`已领取派单，但生图提交失败：${(error as Error).message}。不要重试本工具，避免重复扣费；请先核对会话历史和图像工作台，确认没有出图后请用户重新批准。`)
+      }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
     name: 'study_list_templates',
     description: '列出模板中心的生成配方，并逐个给出可用文案槽位（key、名称、默认值、字数上限）。要生成某种物料时先找模板；填模板前必须先看这里的槽位清单，study_fill_template 的 textSlots 只能用返回的英文 key，禁止臆造（模板没有 slogan 就不要传 slogan）。',
     parameters: {
@@ -291,7 +391,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'study_fill_template',
-    description: '把选中的模板和用户文案展开成完整的生图提示词包（prompt、negativePrompt、画幅建议、物料尺寸、校字提醒）。不创建任何后端任务，也不生图。textSlots 的 key 必须来自 study_list_templates 对该模板返回的槽位清单，禁止臆造；未传的槽位沿用模板默认文案。拿到 promptPackage.imageGenArgs 后再调用 dsh-image-gen 的 generate_image。',
+    description: '把选中的模板和用户文案展开成完整的生图提示词包（prompt、negativePrompt、画幅建议、物料尺寸、校字提醒）。不创建任何后端任务，也不生图、不构成付费授权。textSlots 的 key 必须来自 study_list_templates 对该模板返回的槽位清单，禁止臆造；未传的槽位沿用模板默认文案。promptPackage.imageGenArgs 只是供核对的草案；项目物料要经用户批准批次后用 study_generate_approved_image 执行（服务端权威提示词、防重复扣费、可验收归档）。',
     parameters: {
       templateId: { type: 'string', required: true, description: '模板 id，来自 study_list_templates' },
       textSlots: { type: 'object', additionalProperties: true, description: '槽位 key → 文案。key 必须来自该模板的槽位清单（例如 title / subtitle / org / date），不是界面标签，也不是 slogan 之类的通用猜测；缺省或未列的槽位用模板默认文案' },
@@ -416,7 +516,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'study_list_assets',
-    description: '列出素材中心最近的素材：上传的参考图/Logo，以及已归档的生成物（海报图片、手册 PDF/DOCX；文档的 width/height 为 0，mediaKind=document）。需要参考图或确认某个文件是否已归档时调用。',
+    description: '列出素材中心最近的素材：上传的参考图/Logo，以及已保存的生成物（海报图片、手册 PDF/DOCX；文档的 width/height 为 0，mediaKind=document）。需要参考图或确认某个文件是否已入库时调用。清单验收另查 study_sheet_get。',
     parameters: { limit: { type: 'integer', description: '最多返回多少个，默认 20' } },
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -429,13 +529,13 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'study_register_asset',
-    description: '把已生成的成品（海报 PNG/JPEG、手册 PDF/DOCX）登记进素材中心，返回真实 assetId——这是“已归档”的唯一依据。图片传生成工具返回的 savedTo（filePath），手册传 study_generate_manual 返回的 PDF/DOCX 链接（fileUrl）。带 projectId 且能匹配到物料行时，同时把该项目物料 pending→done。只有本工具成功返回 assetId 才可以说“已归档/已入库”；失败时必须如实说文件仍在会话工作区、尚未归档。',
+    description: '把成品登记进素材中心。图片传生成工具返回的 savedTo（filePath），手册传 study_generate_manual 返回的 PDF/DOCX 链接（fileUrl）。有 projectId 时尽量带准确的 materialRowId，便于用户验收。成功返回 assetId 只代表入库，清单状态保持不变。',
     parameters: {
       filePath: { type: 'string', description: '生成物的绝对文件路径：generate_image/generate_images/edit_image 返回的 savedTo。与 fileUrl 二选一' },
       fileUrl: { type: 'string', description: 'study_generate_manual 返回的 PDF/DOCX 链接（/study-manual/files/…）。手册用这个，图片用 filePath' },
-      projectId: { type: 'string', description: '可选：要归档到哪个研学项目（p_ 开头）。同时会把对应物料标记为已完成' },
+      projectId: { type: 'string', description: '可选：要关联的研学项目（p_ 开头）' },
       materialRowId: { type: 'string', description: '可选：项目里的物料行 id（pm_ 开头）。比 materialId 更精确，优先使用' },
-      materialId: { type: 'string', description: '可选：物料类型 id（如 poster、handbook）。没有 materialRowId 时用它找第一个未完成的物料行' },
+      materialId: { type: 'string', description: '可选：物料类型 id（如 poster、handbook）。没有 materialRowId 时，仅在同类型待完成行唯一时自动关联' },
       name: { type: 'string', description: '素材显示名，例如「良渚-招生海报」。缺省用文件名' },
       tags: { type: 'array', items: { type: 'string' }, description: '可选标签，例如 ["海报","良渚"]' },
       targetRatio: { type: 'number', description: '可选：物料的目标宽高比（宽÷高，如条幅 50:7 填 7.14、手环 10:1 填 10）。只对超过 3:1 的超宽物料使用：先把位图按内容带裁切到目标比例再登记成品。位图模型单次出不来这些比例，裁切是产品的既定交付方式；普通比例不要传。' },
@@ -447,12 +547,9 @@ export function apply(ctx: Context, config: Config): void {
         const lines = [`已登记进素材中心（${media}，assetId：${value.asset.id}，文件名：${value.asset.filename}）。`]
         if (media === '图片') lines.push(`文件实测尺寸：${value.asset.width} × ${value.asset.height} px。`)
         if (value.cropNote) lines.push(value.cropNote)
-        if (value.material) {
-          lines.push(`项目物料已更新为「已完成」（${value.material.materialId} × ${value.material.quantity}）。`)
-        } else if (value.projectId && value.linkWarning) {
-          lines.push(`注意：${value.linkWarning}`)
-        }
-        lines.push(`这就是系统事实：只有返回了 assetId 才代表已归档。回答用户时可以引用 assetId「${value.asset.id}」；不要在没有 assetId 时使用“已归档”这个说法。`)
+        if (value.linkWarning) lines.push(value.linkWarning)
+        if (value.materialRowId) lines.push(`请用户在素材中心点「验收物料」，查看并确认这份成品。清单行 ${value.materialRowId} 尚未验收。`)
+        lines.push('保存素材不会把物料标记为完成。')
         return [{ type: 'text', text: lines.join('\n') }]
       },
     },
@@ -480,72 +577,32 @@ export function apply(ctx: Context, config: Config): void {
         }
       }
       const file = readGeneratedFile(sourcePath)
+      let target: { id: string; materialId: string } | undefined
+      let linkWarning: string | undefined
+      if (args.projectId && (args.materialRowId || args.materialId)) {
+        const { materials } = await api.project(args.projectId, exec.signal)
+        const matches = materials.filter(m => m.status !== 'done' &&
+          (!args.materialRowId || m.id === args.materialRowId) && (!args.materialId || m.materialId === args.materialId))
+        if (matches.length === 1) target = matches[0]
+        else if (matches.length > 1) throw new Error('项目中有多个同类物料，请核对清单后指定唯一的 materialRowId。')
+        else linkWarning = '清单中没有匹配的待完成物料，本次只保存素材。'
+      }
       const { asset } = await api.uploadAsset({
         data: file.data,
         filename: args.name?.trim() || file.filename,
         contentType: file.contentType,
         ...(Array.isArray(args.tags) ? { tags: args.tags.map(String) } : {}),
         ...(args.projectId ? { projectId: args.projectId } : {}),
-        ...(args.materialId ? { materialId: args.materialId } : {}),
-        ...(args.materialRowId ? { materialRowId: args.materialRowId } : {}),
+        ...(target ? { materialRowId: target.id, materialId: target.materialId } : args.materialId ? { materialId: args.materialId } : {}),
         source: 'agent',
       }, exec.signal)
 
-      let material: any = null
-      let linkWarning: string | null = null
-      if (args.projectId) {
-        linkSession(args.projectId, exec.agent?.session.id)
-        try {
-          const detail = await api.project(args.projectId, exec.signal)
-          const row = args.materialRowId
-            ? detail.materials.find(m => m.id === args.materialRowId)
-            : args.materialId
-              ? detail.materials.find(m => m.materialId === args.materialId && m.status !== 'done')
-              : undefined
-          if (!row) {
-            linkWarning = args.materialId
-              ? `项目里没有找到待完成的「${args.materialId}」物料行，素材已入库但没有标记物料完成。`
-              : '没有指定 materialRowId 或 materialId，素材已入库但没有标记物料完成。'
-          } else {
-            const done = await api.completeMaterial(args.projectId, row.id, asset.id, exec.signal)
-            material = done.material
-          }
-        } catch (error) {
-          linkWarning = `素材已入库，但关联项目物料失败：${(error as Error).message}。请把这句话如实告诉用户。`
-        }
-      }
+      if (args.projectId) linkSession(args.projectId, exec.agent?.session.id)
       return {
-        asset,
-        projectId: args.projectId ?? null,
-        material,
+        asset, projectId: args.projectId ?? null, materialRowId: target?.id ?? null,
         ...(cropNote ? { cropNote } : {}),
         ...(linkWarning ? { linkWarning } : {}),
       } as any
-    },
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'study_complete_material',
-    description: '把一个项目物料标记为已完成并关联素材中心的 assetId。assetId 必须来自 study_register_asset 的真实返回；不要臆造。适合素材已登记、但项目物料还没完成的补救场景。',
-    parameters: {
-      projectId: { type: 'string', required: true, description: '项目 id（p_ 开头）' },
-      assetId: { type: 'string', required: true, description: '素材中心返回的 asset id（a_ 开头）' },
-      materialRowId: { type: 'string', description: '物料行 id（pm_ 开头）；没有时用 materialId 查找' },
-      materialId: { type: 'string', description: '物料类型 id，例如 poster、handbook' },
-    },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value: any) => [{ type: 'text', text: `项目物料已标记为已完成：${value.material.materialId} × ${value.material.quantity}，关联素材 ${value.material.assetId}。` }],
-    },
-    async execute(args, exec) {
-      const detail = await api.project(args.projectId, exec.signal)
-      const row = args.materialRowId
-        ? detail.materials.find(m => m.id === args.materialRowId)
-        : args.materialId
-          ? detail.materials.find(m => m.materialId === args.materialId && m.status !== 'done')
-          : undefined
-      if (!row) throw new Error(args.materialId ? `项目里没有找到待完成的「${args.materialId}」物料行` : '请提供 materialRowId 或 materialId 来指定项目物料')
-      return await api.completeMaterial(args.projectId, row.id, args.assetId, exec.signal) as any
     },
   }))
 

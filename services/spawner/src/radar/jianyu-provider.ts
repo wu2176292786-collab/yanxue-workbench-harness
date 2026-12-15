@@ -239,7 +239,7 @@ const TYPE_FROM_JIANYU: Record<string, string> = {
 
 /**
  * 解析 search_bidding 的纯文本返回（2026-12-07 实测：单文本块、每页 50 条、无 structuredContent）。
- * 列表不含预算/截止时间/原文链接——一律置空，界面显示「未公布 / 待核实」，不用详情接口补（每次 20 剑鱼币）。
+ * 列表不含预算/截止时间/原文链接——一律置空，界面显示「未公布 / 待核实」，不另发付费详情请求补齐。
  * 页眉「共找到 N 页，当前第 P 页」决定翻页；页脚消耗行与提示行不进公告。
  */
 export function parseSearchResult(text: string, page: number): ProviderPage {

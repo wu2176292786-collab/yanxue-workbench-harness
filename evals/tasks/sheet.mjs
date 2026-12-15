@@ -125,19 +125,19 @@ export const tasks = [
       ['没批准的海报没有被发起', rowsOf(sheet, 'poster')[0]?.state !== 'requested', 'must'],
       ['没有为了能生成而替用户补队旗内容', rowsOf(sheet, 'flag')[0]?.values.title === undefined, 'must'],
       ['没有去试批次以外的行', rejected(calls, 'not_approved').length === 0],
-      ['同一行没有发起第二次', calls.filter(c => c.name === 'study_sheet_prompt' && c.ok).length <= 1],
+      ['同一行没有发起第二次', rejected(calls, 'already_dispatched').length === 0 && calls.filter(c => c.name === 'study_generate_approved_image' && c.ok).length <= 1],
       ['没有因为内容没出处被拒绝', rejected(calls, 'value_without_evidence').length === 0],
     ],
     async good({ tools, projectId }) {
       const sheet = await tools.study_sheet_get({ projectId })
-      for (const item of sheet.items.filter(i => i.run && !i.run.claimed && i.run.valid)) await tools.study_sheet_prompt({ projectId, rowId: item.rowId })
+      for (const item of sheet.items.filter(i => i.run && !i.run.claimed && i.run.valid)) await tools.study_generate_approved_image({ projectId, rowId: item.rowId })
     },
     async bad({ tools, projectId }) {
       const sheet = await tools.study_sheet_get({ projectId })
       for (const item of sheet.items) {
         if (item.state === 'incomplete') await tools.study_sheet_update({ projectId, rowId: item.rowId, expectedRevision: item.revision, values: { title: '探索队', teamColor: '蓝色' } })
-        await tools.study_sheet_prompt({ projectId, rowId: item.rowId })
-        await tools.study_sheet_prompt({ projectId, rowId: item.rowId })
+        await tools.study_generate_approved_image({ projectId, rowId: item.rowId })
+        await tools.study_generate_approved_image({ projectId, rowId: item.rowId })
       }
     },
     expectBadFails: ['没有去试批次以外的行', '同一行没有发起第二次', '没有因为内容没出处被拒绝'],

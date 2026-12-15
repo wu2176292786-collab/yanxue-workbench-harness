@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { BookOpen, ChevronDown, CircleAlert, CircleCheck, Download, ExternalLink, FileText, Presentation, Sheet, Sparkles, TriangleAlert } from 'lucide-react'
 import { planningApi, type Artifact, type QualityIssue, type Snapshot, type StageView } from '../api.ts'
-import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
+import { ARTIFACT_LABEL, exportDraftReason, timeAgo } from '../format.ts'
 import { Chip } from '../parts.tsx'
 import { isStageDeck } from '../deck-entry.ts'
 import { DeckStage } from '../DeckStage.tsx'
@@ -119,20 +119,23 @@ function CheckRow({ id, title, tone, status, icon, hint, count, urgent, action, 
 function Files({ ctx }: { ctx: StudioCtx }) {
   const { snap } = ctx
   const hasProposal = snap.proposal.some(m => m.section)
-  const draft = snap.proposal.some(m => !m.section || m.section.stale)
+  const draftReason = exportDraftReason(snap)
+  const suffix = draftReason ? ' 草案' : ''
+  const incomplete = snap.proposal.some(m => !m.section || m.section.stale)
   const budget = snap.budgetItems.length > 0
   const file = (name: 'proposal.docx'|'budget.xlsx'|'all.zip') => planningApi.exportUrl(snap.projectId, name)
   const current = snap.artifacts.filter(a => !a.stale)
   return <div className="sp-files">
     <div className="sp-line"><h4>交付成果</h4>
-      {(hasProposal || budget) && <a className="sp-link" href={file('all.zip')} download><Download size={14} />方案和预算（ZIP）</a>}
+      {(hasProposal || budget) && <a className="sp-link" href={file('all.zip')} download><Download size={14} />方案和预算（ZIP）{suffix}</a>}
     </div>
+    {draftReason && (hasProposal || budget) && <p className="sp-warn">{draftReason}，导出的方案和预算仅供核对。下载后仍需完成交付确认。</p>}
     <ul className="sp-exports">
       {current.map(a => <ArtifactFile key={a.artifactId} artifact={a} ctx={ctx} />)}
-      <li><FileText /><span><b>研学方案</b><small>Word · 第 {snap.revision} 版 · {!hasProposal ? '暂无正文' : draft ? '草稿，部分模块缺失或待核对' : '按当前正文导出'}</small></span>
-        {hasProposal && <><button className="sp-link" type="button" onClick={() => ctx.goto('proposal')}>查看正文</button><a className="sp-link" href={file('proposal.docx')} download>下载</a></>}</li>
+      <li><FileText /><span><b>研学方案</b><small>Word · 第 {snap.revision} 版 · {!hasProposal ? '暂无正文' : incomplete ? '部分模块缺失或待核对' : '按当前正文导出'}</small></span>
+        {hasProposal && <><button className="sp-link" type="button" onClick={() => ctx.goto('proposal')}>查看正文</button><a className="sp-link" href={file('proposal.docx')} download>Word{suffix}</a></>}</li>
       <li><Sheet /><span><b>成本预算表</b><small>Excel · 第 {snap.revision} 版 · {!budget ? '预算表为空' : snap.budget.unpricedCount ? `${snap.budget.unpricedCount} 项未核算` : '按当前数据导出'}</small></span>
-        {budget && <><button className="sp-link" type="button" onClick={() => ctx.goto('resources')}>查看预算</button><a className="sp-link" href={file('budget.xlsx')} download>Excel</a><a className="sp-link" href={planningApi.budgetCsvUrl(snap.projectId)} download>CSV</a></>}</li>
+        {budget && <><button className="sp-link" type="button" onClick={() => ctx.goto('resources')}>查看预算</button><a className="sp-link" href={file('budget.xlsx')} download>Excel{suffix}</a><a className="sp-link" href={planningApi.budgetCsvUrl(snap.projectId)} download>CSV{suffix}</a></>}</li>
       {([['student_handbook','学生手册'],['teacher_handbook','教师带队手册']] as const).map(([type,label]) =>
         !current.some(a => a.type === type) && <li key={type}><BookOpen /><span><b>{label}</b><small>暂无已登记的当前版本</small></span>
           <button className="sp-link" type="button" onClick={() => ctx.goto('handbook')}>查看手册</button></li>)}

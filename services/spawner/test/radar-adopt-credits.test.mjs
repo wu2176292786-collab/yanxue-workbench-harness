@@ -266,22 +266,66 @@ describeDb("radar adopt credits", () => {
     assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 1);
   });
 
+  test("detail needs the full 100 coins, cached results cost no more platform budget", async () => {
+    for (const user of [ALICE, BOB]) await seedWallet(pool, user, 100);
+    const searches = await engine.callsToday();
+    const cost = searches * 20 + 100;
+    engine.config.platformDailyCoinLimit = cost - 1;
+    await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "quota_exceeded" && /预算/.test(e.message));
+    assert.equal(provider.detailCalls, 0);
+    assert.equal(await engine.callsToday(), searches);
+    await assertNoHolds();
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 0);
+    engine.config.platformDailyCoinLimit = cost;
+    await service.adoptNotice(ALICE, id);
+    await service.adoptNotice(BOB, id);
+    assert.equal(provider.detailCalls, 1);
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 2);
+    const summary = await service.adminSummary();
+    assert.equal(summary.callsToday, searches + 1);
+    assert.equal(summary.coinsToday, cost);
+    const { renderAdminRadarPage } = await import("../src/http/admin-pages.ts");
+    const html = renderAdminRadarPage(summary);
+    assert.match(html, /今日数据源调用/);
+    assert.match(html, /今日预估成本/);
+    assert.match(html, new RegExp(`${cost}\\s*/\\s*${cost} 剑鱼币`));
+  });
+
+  test("two different details competing for the last 100 coins permit one upstream request", async () => {
+    for (const user of [ALICE, BOB]) await seedWallet(pool, user, 100);
+    provider.notices = [notice("a"), notice("b")];
+    await rerun();
+    await (await service.runOnce(BOB, (await service.listRules(BOB)).rules[0].ruleId, "ip")).done;
+    const before = await engine.callsToday();
+    engine.config.platformDailyCoinLimit = before * 20 + 100;
+    const results = await Promise.allSettled([service.adoptNotice(ALICE, id), service.adoptNotice(BOB, "paidfix:b")]);
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+    assert.equal(results.find(r => r.status === "rejected").reason.code, "quota_exceeded");
+    assert.equal(provider.detailCalls, 1);
+    assert.equal(await engine.callsToday(), before + 1);
+    assert.equal((await service.adminSummary()).coinsToday, engine.config.platformDailyCoinLimit);
+    await assertNoHolds();
+    assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 1);
+  });
+
   test("concurrent users share a cold fetch but each account unlocks once", async () => {
     for (const user of [ALICE, BOB]) await seedWallet(pool, user, 100);
     const real = provider.detail.bind(provider);
     provider.detail = async key => { await new Promise(resolve => setTimeout(resolve, 80)); return real(key); };
     const beforeCalls = await engine.callsToday();
+    engine.config.platformDailyCoinLimit = beforeCalls * 20 + 100;
     await Promise.all([ALICE, ALICE, BOB].map(user => service.adoptNotice(user, id)));
     assert.equal(provider.detailCalls, 1);
     assert.equal((await pool.query("SELECT 1 FROM credit_ledger WHERE source='radar_detail'")).rowCount, 2);
     assert.equal(await engine.callsToday(), beforeCalls + 1);
     assert.equal((await service.adminSummary()).callsToday, beforeCalls + 1);
+    assert.equal((await service.adminSummary()).coinsToday, beforeCalls * 20 + 100);
   });
 
   test("failed detail consumes only platform quota, no charge", async () => {
     await seedWallet(pool, ALICE, 100);
     const beforeCalls = await engine.callsToday();
-    engine.config.platformDailyCallLimit = beforeCalls + 1;
+    engine.config.platformDailyCoinLimit = beforeCalls * 20 + 100;
     provider.detail = async () => { throw new Error("down"); };
     await assert.rejects(service.adoptNotice(ALICE, id), e => e.code === "service_unavailable");
     assert.equal(await engine.callsToday(), beforeCalls + 1);

@@ -1194,8 +1194,9 @@ export interface AdminRadarView {
   schedulerEnabled: boolean;
   lastSuccessAt: Date | null;
   pendingCursors: number;
-  limits: { tickMs: number; maxRulesPerUser: number; minIntervalHours: number; manualRunsPerDay: number; platformDailyCallLimit: number; maxPagesPerRun: number; minFetchGapMinutes: number };
+  limits: { tickMs: number; maxRulesPerUser: number; minIntervalHours: number; manualRunsPerDay: number; platformDailyCallLimit: number; platformDailyCoinLimit: number; maxPagesPerRun: number; minFetchGapMinutes: number };
   rules: number; enabledRules: number; owners: number; notices: number;
+  coinsToday: number; coinRates: { search: number; detail: number };
   callsToday: number; runsToday: number; failedToday: number; notificationsToday: number; running: number;
   recentRuns: Array<Record<string, any>>;
 }
@@ -1237,7 +1238,7 @@ function radarProviderSection(p: AdminRadarProviderView | null, detail: string |
       <form class="inline" method="post" action="/admin/radar/provider/test"><button class="small" type="submit" ${p.hasKey ? "" : "disabled"}>测试连接（免费）</button></form>
       ${p.enabled
         ? `<form class="inline" method="post" action="/admin/radar/provider/disable" data-confirm="停用后所有监测任务会以「数据源未配置」跳过，不再消耗剑鱼币。确定停用？"><button class="small danger" type="submit">停用监测</button></form>`
-        : `<form class="inline" method="post" action="/admin/radar/provider/enable" data-confirm="启用后所有用户的监测任务会按周期调用剑鱼检索，每次调用消耗剑鱼币（受平台每日调用上限约束）。确定启用？"><button class="small" type="submit" ${p.hasKey && p.adapterReady && p.lastTest?.ok ? "" : "disabled"}>启用监测（开始计费）</button></form>`}
+        : `<form class="inline" method="post" action="/admin/radar/provider/enable" data-confirm="启用后所有用户的监测任务会按周期调用剑鱼检索，每次调用消耗剑鱼币（受平台每日调用次数和预算约束）。确定启用？"><button class="small" type="submit" ${p.hasKey && p.adapterReady && p.lastTest?.ok ? "" : "disabled"}>启用监测（开始计费）</button></form>`}
     </div>
   </section>`;
 }
@@ -1293,12 +1294,13 @@ export function renderAdminRadarPage(
            <tr><td>每位用户最多监测任务</td><td><span class="num">${l.maxRulesPerUser}</span> 条</td></tr>
            <tr><td>最快执行频率</td><td>每 <span class="num">${l.minIntervalHours}</span> 小时</td></tr>
            <tr><td>每位用户每日手动执行</td><td><span class="num">${l.manualRunsPerDay}</span> 次</td></tr>
-           <tr><td>平台每日数据源调用上限</td><td><span class="num">${l.platformDailyCallLimit}</span> 次（达到后当日剩余执行自动跳过）</td></tr>
+           <tr><td>平台每日数据源调用上限</td><td><span class="num">${l.platformDailyCallLimit}</span> 次</td></tr>
+           <tr><td>今日预估成本 / 每日预算</td><td><span class="num">${view.coinsToday} / ${l.platformDailyCoinLimit} 剑鱼币</span><span class="sub">检索每页 ${view.coinRates.search} 币，详情每次 ${view.coinRates.detail} 币。按北京时间重置。失败和重试计入预算，缓存命中不消耗预算。实际扣费以供应商账单为准。</span></td></tr>
            <tr><td>单次执行最多抓取页数</td><td><span class="num">${l.maxPagesPerRun}</span> 页（超出部分下次续抓）</td></tr>
            <tr><td>相同查询的最小抓取间隔</td><td><span class="num">${l.minFetchGapMinutes}</span> 分钟（多条相同条件规则共享一次请求）</td></tr>
          </tbody>
        </table></div>
-       <p class="muted">额度由 Spawner 环境变量 <code>YX_RADAR_*</code> 配置；数据源密钥只存在服务端，本页不回显。</p>
+       <p class="muted">新查询需同时满足调用次数和预算限制。两项额度均由 Spawner 环境变量 <code>YX_RADAR_*</code> 配置。数据源密钥只存在服务端，本页不回显。</p>
      </section>
      <section class="glass card">
        <h2>最近执行记录（30）</h2>

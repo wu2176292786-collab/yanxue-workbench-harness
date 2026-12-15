@@ -160,3 +160,29 @@ test('Agent 新建项目会选中并关联会话，查阅其他项目只追加�
   await host.tools.get('study_get_project').execute({ projectId: a }, exec)
   assert.deepEqual(host.state(), { projectId: b, links: { [a]: ['session-agent', 'session-a'], [b]: ['session-agent', 'session-b'] } })
 })
+
+
+test('助手保存图片只入库，按唯一清单行关联，不提供代验收工具', async t => {
+  const host = setup(t, a, key => {
+    if (key === `GET /api/projects/${a}`) return Response.json({ project: { projectId: a }, materials: [
+      { id: 'pm_1', materialId: 'poster', status: 'pending' },
+      { id: 'pm_2', materialId: 'poster', status: 'pending' },
+    ] })
+    if (key === 'POST /api/assets/upload') return Response.json({ asset: { id: 'a_123', filename: '海报.png', width: 1, height: 1 } })
+    return error(500)
+  })
+  assert.ok(!host.tools.has('study_complete_material'))
+  const tool = host.tools.get('study_register_asset')
+  const filePath = join(host.home, 'poster.png')
+  writeFileSync(filePath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64'))
+  const args = { projectId: a, filePath, materialId: 'poster' }
+  await assert.rejects(tool.execute(args, {}), /指定唯一/)
+  assert.deepEqual(host.calls, [`GET /api/projects/${a}`])
+  const result = await tool.execute({ ...args, materialRowId: 'pm_2' }, {})
+  assert.equal(result.materialRowId, 'pm_2')
+  assert.equal(result.asset.id, 'a_123')
+  assert.match(tool.output.render(args, result)[0].text, /尚未验收/)
+  assert.deepEqual(host.calls.slice(1), [`GET /api/projects/${a}`, 'POST /api/assets/upload'])
+  await tool.execute({ filePath }, {})
+  assert.deepEqual(host.calls.slice(3), ['POST /api/assets/upload'])
+})

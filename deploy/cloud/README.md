@@ -96,16 +96,37 @@ dig +short anything123.i.anxinban.art @8.8.8.8   # 泛解析任意子域都应�
 （见上表）意味着浏览器必须走 `https://`，**http:// 形态的入口链接不要
 发给用户**。
 
-### 步骤
+### 浏览器操作证明与 A5 试点
+
+部署机需有 Python 3.8 或更新版本。`deploy.sh` 在写入 `/etc/yx/`、生成其他令牌、构建镜像之前先运行 `prepare-proof-env.py`。也可以在 `deploy/cloud` 目录单独运行下方命令，只准备 `.env`，不启动服务。
+
+```sh
+python3 -I -B prepare-proof-env.py .env
+```
+
+- `YX_BROWSER_PROOF_KEY` 只由 Spawner 和研学后端共享。两端从同一份部署配置取同一个值，禁止传给租户实例和预热池。配置缺失或两端不一致时，工作台的用户写入会失败。
+- 现有 `.env` 须为部署用户持有的普通文件。脚本只填充缺失或留空的密钥，每项独立生成 32 个随机字节，编码为 64 位小写十六进制。保留已有非空值，文件权限收紧至 `0600`。手工配置须为单行、64–128 位小写十六进制字面量。重复定义、格式错误、三项密钥互相复用或外部环境变量覆盖时，脚本在写入前停止。不要导出这些变量或输出 `.env`、完整 Compose 渲染结果和容器环境。
+- 生产已使用多份 `--env-file` 或覆盖编排时，应先核对实际发布链，在原有密钥所在文件上运行辅助脚本。保留原来的配置顺序、覆盖文件和固定镜像。不要用基础编排重建现有试点环境。更换证明密钥时成对更新并重建对应服务，单独 `restart` 不会重新加载环境变量。通过浏览器确认一次测试项目的策划阶段，核对保存结果，并确认实例中的 Agent 不能执行同一用户操作。
+
+只有明确准备 A5 试点时，才运行下方命令。该命令同时补齐通用证明、独立的 A5 证明与调度密钥，不加载试点编排，也不改动付费开关。
+
+```sh
+python3 -I -B prepare-proof-env.py .env --a5-pilot
+```
+
+`docker-compose.student-a5-pilot.yml` 将 `YX_A5_BROWSER_PROOF_KEY` 配给 Spawner 和研学后端，将 `YX_A5_DISPATCH_SECRET` 配给研学后端和网关前置。两个值彼此独立，也不得与通用证明相同。试点还需单独核对用户、租户、实例、固定镜像和专用目录。默认部署不加载此覆盖文件，`YX_STUDENT_A5_PAID_PILOT_ON` 保持默认的 `0`。本地回归使用 `bash test-prepare-proof-env.sh`，仅操作临时目录。
+
+### 首次部署步骤
 
 ```sh
 ssh root@211.159.186.39
 cd /root/yx-workbench-cloud/deploy/cloud
-cp .env.example .env      # 首次；填写密钥（openssl rand -hex 32）
-./deploy.sh
+# 仅首次创建，填好模板中的其他必需配置后再运行部署脚本。
+[ -e .env ] || install -m 0600 .env.example .env
+bash deploy.sh
 ```
 
-`deploy.sh` 做的事（幂等，可重跑）：
+浏览器证明配置验证通过后，`deploy.sh` 继续执行下列步骤。
 
 1. 安装 `/etc/yx/seccomp-bwrap.json`（Path B 自定义 seccomp）；
 2. **生成自签通配证书**（caddy/certs/，占位用，下一步被真证书覆盖）；

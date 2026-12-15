@@ -164,8 +164,8 @@ test('Agent 读到的清单写清楚有没有用户批准的生成批次、还�
   const run = { id: 'run_1', total: 2, claimed: 1, archived: 0, remaining: 1, outdated: 0 }
   const approved = describeSheet({ ...SHEET, run, items: [{ ...ready, run: { id: 'run_1', claimed: false, valid: true } }, { ...ready, rowId: 'pm_9', run: { id: 'run_1', claimed: true, valid: true } }] })
   assert.match(approved, /用户批准的生成批次：共 2 张，已发起 1，还可以发起 1，已归档 0。只能做批次里的行，每行一次。/)
-  assert.match(approved, /生成批次：用户已批准，可以用 study_sheet_prompt 发起生成（只有一次）/)
-  assert.match(approved, /生成批次：已按用户的批准发起过生成，不要再生成第二次/)
+  assert.match(approved, /生成批次：用户已批准，可以用 study_generate_approved_image 执行（只有一次）/)
+  assert.match(approved, /生成批次：已按用户的批准派发过生成，不要再生成第二次/)
   assert.doesNotMatch(approved, /要生成得先有用户批准的批次/)
   assert.match(describeSheet({ ...SHEET, run: { ...run, outdated: 1 }, items: [{ ...ready, run: { id: 'run_1', claimed: false, valid: false } }] }), /批准失效，请用户重新批准/)
 })

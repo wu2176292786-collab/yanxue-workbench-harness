@@ -42,6 +42,9 @@ const AGENT = { ...USER, 'x-yx-actor': 'agent' };
 const OTHER = { authorization: `Bearer ${signToken('t_bbbbbbbbbbbbbbbb')}` };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64');
 
+// 新批准的批次必须绑定用户当前看到的执行上下文。测试统一不参考项目主视觉，避免依赖素材中心。
+const approval = (rows) => ({ rows, model: 'gpt-image-2.6-sunburst', ratios: ['7:1', '3:2'], useHero: false });
+
 async function fresh() {
   const dir = mkdtempSync(join(tmpdir(), 'yx-sheet-app-'));
   const projectFile = join(dir, 'projects.jsonl');
@@ -71,10 +74,17 @@ async function fresh() {
 async function archive(app, id, rowId, headers = USER) {
   const form = new FormData();
   form.set('file', new Blob([PNG], { type: 'image/png' }), 'banner.png');
+  form.set('projectId', id);
+  form.set('materialId', 'banner');
+  form.set('materialRowId', rowId);
   const request = new Request('http://localhost', { method: 'POST', body: form });
   const upload = await app.inject({ method: 'POST', url: '/api/assets/upload', headers: { ...headers, 'content-type': request.headers.get('content-type') }, payload: Buffer.from(await request.arrayBuffer()) });
   assert.equal(upload.statusCode, 201, upload.body);
-  const done = await app.inject({ method: 'POST', url: `/api/projects/${id}/materials/${rowId}/complete`, headers, payload: { assetId: upload.json().asset.id } });
+  const url = `/api/projects/${id}/materials/${rowId}`;
+  const assetId = upload.json().asset.id;
+  const review = await app.inject({ method: 'POST', url: `${url}/review`, headers, payload: { assetId } });
+  assert.equal(review.statusCode, 200, review.body);
+  const done = await app.inject({ method: 'POST', url: `${url}/complete`, headers, payload: { assetId, reviewKey: review.json().reviewKey, accepted: true, acceptedWarnings: true } });
   assert.equal(done.statusCode, 200, done.body);
   return upload.json().asset.id;
 }
@@ -251,22 +261,43 @@ describe('改内容', () => {
 });
 
 describe('发起生成', () => {
-  test('按清单上的内容拼提示词，记下是谁在什么时候发起的；内容再改就提示要重新生成', async () => {
+  test('预览拼提示词不扣授权；一次性派单才记成已发起；内容再改就提示要重新生成', async () => {
     const { add, call, item } = await fresh();
     const rowId = (await add([{ materialId: 'banner' }])).json().added[0].rowId;
     // 用户批准把这一行交给助手生成。
-    assert.equal((await call('POST', '/runs', { rows: [{ rowId, expectedRevision: 1 }] })).statusCode, 201);
-    const resp = await call('POST', `/items/${rowId}/prompt`, { model: 'gpt-image-2.6-sunburst' }, AGENT);
+    assert.equal((await call('POST', '/runs', approval([{ rowId, expectedRevision: 1 }]))).statusCode, 201);
+    const resp = await call('POST', `/items/${rowId}/prompt`, { model: 'gpt-image-2.6-sunburst', ratios: ['7:1', '3:2'] }, AGENT);
     assert.equal(resp.statusCode, 200, resp.body);
     const built = resp.json();
     assert.ok(built.prompt.includes('准确文字：画面中只出现下面这些文字，逐字照写，不增加、不删改、不翻译：活动主标题「湿地生态与候鸟观察」；学校 / 机构名称「阳光实验小学」；日期「2027年4月12日」。'), built.prompt);
     assert.deepEqual(built.imageGenArgs, { prompt: built.prompt, aspect_ratio: '7:1' });
-    assert.deepEqual([built.item.state, built.item.next, built.item.request.by, built.item.request.model, built.item.request.aspectRatio], ['requested', 'archive', 'agent', 'gpt-image-2.6-sunburst', '7:1']);
-    const edited = (await call('PATCH', `/items/${rowId}`, { expectedRevision: built.item.revision, values: { subtitle: '走进自然' } })).json().item;
+    assert.deepEqual([built.readOnly, built.item.state, built.item.request], [true, 'ready', null], '助手预览不得消耗或伪造生成记录');
+    const dispatch = await call('POST', `/items/${rowId}/dispatch`, {}, AGENT);
+    assert.equal(dispatch.statusCode, 200, dispatch.body);
+    const sent = dispatch.json();
+    assert.equal(sent.prompt, built.prompt);
+    assert.deepEqual(sent.imageGenArgs, { prompt: sent.prompt, aspect_ratio: '7:1' });
+    assert.ok(typeof sent.generationKey === 'string' && /^[a-f0-9]{64}$/.test(sent.generationKey));
+    assert.deepEqual([sent.item.state, sent.item.next, sent.item.request.by, sent.item.request.model, sent.item.request.aspectRatio], ['requested', 'archive', 'agent', 'gpt-image-2.6-sunburst', '7:1']);
+    const edited = (await call('PATCH', `/items/${rowId}`, { expectedRevision: sent.item.revision, values: { subtitle: '走进自然' } })).json().item;
     assert.deepEqual([edited.state, edited.stateLabel, edited.next], ['changed', '内容已改，需要重新生成', 'generate']);
     const back = (await call('PATCH', `/items/${rowId}`, { expectedRevision: edited.revision, values: { subtitle: '' } })).json().item;
     assert.equal(back.state, 'requested', '改回原样就不用重新生成');
     assert.equal((await item(rowId)).request.by, 'agent');
+  });
+
+  test('一次性派单只能消费一次：重复派发和并发并发都只会成功一笔', async () => {
+    const { add, call } = await fresh();
+    const rowId = (await add([{ materialId: 'banner' }])).json().added[0].rowId;
+    assert.equal((await call('POST', '/runs', approval([{ rowId, expectedRevision: 1 }]))).statusCode, 201);
+    const [first, second] = await Promise.all([
+      call('POST', `/items/${rowId}/dispatch`, {}, AGENT),
+      call('POST', `/items/${rowId}/dispatch`, {}, AGENT),
+    ]);
+    assert.deepEqual([first.statusCode, second.statusCode].sort(), [200, 409]);
+    assert.equal((await call('POST', `/items/${rowId}/dispatch`, {}, AGENT)).json().error, 'already_dispatched');
+    const preview = await call('POST', `/items/${rowId}/prompt`, {}, AGENT);
+    assert.equal(preview.json().error, 'already_dispatched', '派发后再预览没有意义');
   });
 
   test('必填没填：拒绝，不记成已发起', async () => {
@@ -288,12 +319,14 @@ describe('发起生成', () => {
 });
 
 describe('归档与撤回', () => {
-  test('成品登记进素材中心后是「已归档」；Agent 不能再改、不能重做；用户撤回后可以重做', async () => {
+  test('用户验收后是「已归档」；Agent 不能再改、不能重做；用户撤回后可以重做', async () => {
     const { app, id, add, call, item } = await fresh();
     const rowId = (await add([{ materialId: 'banner' }])).json().added[0].rowId;
     await call('POST', `/items/${rowId}/prompt`, {});
     const assetId = await archive(app, id, rowId);
     const done = await item(rowId);
+    assert.equal(done.acceptance.by, 'user');
+    assert.equal(done.acceptance.acceptedWarnings, true);
     assert.deepEqual([done.state, done.stateLabel, done.next, done.assetId, done.changedAfterArchive], ['done', '已归档', null, assetId, false]);
     assert.equal((await call('PATCH', `/items/${rowId}`, { expectedRevision: done.revision, values: { subtitle: '走进自然' } }, AGENT)).json().error, 'archived_row');
     assert.equal((await call('POST', `/items/${rowId}/prompt`, {}, AGENT)).json().error, 'archived_row');
@@ -302,6 +335,7 @@ describe('归档与撤回', () => {
     assert.deepEqual([changed.state, changed.changedAfterArchive], ['done', true]);
     assert.equal((await call('POST', `/items/${rowId}/reopen`, { expectedRevision: changed.revision }, AGENT)).statusCode, 403);
     const reopened = (await call('POST', `/items/${rowId}/reopen`, { expectedRevision: changed.revision })).json();
+    assert.equal(reopened.item.acceptance, null);
     assert.deepEqual([reopened.changed, reopened.item.state, reopened.item.assetId], [true, 'changed', null]);
     const assets = (await app.inject({ method: 'GET', url: '/api/assets', headers: USER })).json().assets;
     assert.ok(assets.some((a) => a.id === assetId), '撤回归档不删除成品文件');
@@ -312,7 +346,7 @@ describe('归档与撤回', () => {
 describe('和项目物料清单是同一批行', () => {
   test('普通新增保留业务规格，但不能写入任务单保留字段', async () => {
     const { app, id, sheet } = await fresh();
-    const specs = { titleOverride: '合影手举牌', studio: { v: 1, rev: 99, confirmed: false, size: { index: 0 }, values: {}, sources: {} } };
+    const specs = { titleOverride: '合影手举牌', acceptance: { by: 'user' }, studio: { v: 1, rev: 99, confirmed: false, size: { index: 0 }, values: {}, sources: {} } };
     const added = await app.inject({ method: 'POST', url: `/api/projects/${id}/materials`, headers: USER, payload: { materials: [{ materialId: 'sign', quantity: 1, specs }] } });
     assert.equal(added.statusCode, 201, added.body);
     assert.deepEqual(added.json().materials[0].specs, { titleOverride: '合影手举牌' });
@@ -428,13 +462,14 @@ describe('生成批次：花钱要用户批准', () => {
     assert.equal((await call('POST', `/items/${rowId}/prompt`, {})).statusCode, 200);
   });
 
-  test('只有用户能批准；要求行已确认、内容填全、没归档、版本对得上', async () => {
+  test('只有用户能批准；要求行已确认、内容填全、没归档、版本对得上，并带执行上下文', async () => {
     const { add, call } = await fresh();
     const banner = (await add([{ materialId: 'banner' }])).json().added[0];
     const flag = (await add([{ materialId: 'flag' }])).json().added[0];
     const proposed = (await add([{ materialId: 'poster' }], AGENT)).json().added[0];
-    const run = (rows, headers) => call('POST', '/runs', { rows }, headers);
+    const run = (rows, headers) => call('POST', '/runs', approval(rows), headers);
     assert.equal((await run([{ rowId: banner.rowId, expectedRevision: 1 }], AGENT)).json().error, 'user_only');
+    assert.equal((await call('POST', '/runs', { rows: [{ rowId: banner.rowId, expectedRevision: 1 }] })).json().error, 'invalid_sheet', '缺执行上下文不能批准');
     assert.equal((await run([{ rowId: flag.rowId, expectedRevision: 1 }])).json().error, 'missing_fields');
     assert.equal((await run([{ rowId: proposed.rowId, expectedRevision: 1 }])).json().error, 'unconfirmed_row');
     assert.equal((await run([{ rowId: banner.rowId, expectedRevision: 9 }])).json().error, 'sheet_conflict');
@@ -446,44 +481,72 @@ describe('生成批次：花钱要用户批准', () => {
     assert.deepEqual(ok.json().sheet.run, { id: ok.json().runId, total: 1, claimed: 0, archived: 0, remaining: 1, outdated: 0 });
   });
 
-  test('批准了几行就只能做几行，每行只算一次：重复来要只拿回提示词，不再记一次', async () => {
+  test('整批原子写入：任何一行的版本在批准时失效，所有行都不写入批准', async () => {
+    const { add, call, sheet } = await fresh();
+    const [a, b] = (await add([{ materialId: 'banner' }, { materialId: 'poster' }])).json().added;
+    const stale = await call('POST', '/runs', approval([{ rowId: a.rowId, expectedRevision: 1 }, { rowId: b.rowId, expectedRevision: 9 }]));
+    assert.equal(stale.statusCode, 409);
+    assert.equal(stale.json().error, 'sheet_conflict');
+    assert.deepEqual((await sheet()).items.map((row) => row.run), [null, null]);
+  });
+
+  test('批准了几行就只能派发几行，每行只算一次；没批准的行和直接生成都不行', async () => {
     const { add, call, sheet, item } = await fresh();
     const [a, b, c] = (await add([{ materialId: 'banner' }, { materialId: 'poster' }, { materialId: 'backdrop' }])).json().added;
-    await call('POST', '/runs', { rows: [{ rowId: a.rowId, expectedRevision: 1 }, { rowId: b.rowId, expectedRevision: 1 }] });
-    const first = await call('POST', `/items/${a.rowId}/prompt`, {}, AGENT);
+    await call('POST', '/runs', approval([{ rowId: a.rowId, expectedRevision: 1 }, { rowId: b.rowId, expectedRevision: 1 }]));
+    const first = await call('POST', `/items/${a.rowId}/dispatch`, {}, AGENT);
     assert.equal(first.statusCode, 200, first.body);
-    assert.deepEqual([first.json().alreadyRequested, first.json().item.run.claimed], [false, true]);
-    const revision = first.json().item.revision;
-    const again = await call('POST', `/items/${a.rowId}/prompt`, {}, AGENT);
-    assert.equal(again.statusCode, 200);
-    assert.deepEqual([again.json().alreadyRequested, again.json().prompt === first.json().prompt, again.json().item.revision], [true, true, revision]);
-    assert.equal((await call('POST', `/items/${c.rowId}/prompt`, {}, AGENT)).json().error, 'not_approved', '没批准的那一行做不了');
+    assert.equal(first.json().item.run.claimed, true);
+    assert.equal((await call('POST', `/items/${a.rowId}/dispatch`, {}, AGENT)).json().error, 'already_dispatched');
+    assert.equal((await call('POST', `/items/${c.rowId}/dispatch`, {}, AGENT)).json().error, 'not_approved', '没批准的那一行做不了');
     assert.deepEqual((await sheet()).run, { id: (await item(a.rowId)).run.id, total: 2, claimed: 1, archived: 0, remaining: 1, outdated: 0 });
   });
 
   test('批准之后内容改了，这份批准就不算数；用户重新批准才行', async () => {
     const { add, call, sheet } = await fresh();
     const row = (await add([{ materialId: 'banner' }])).json().added[0];
-    await call('POST', '/runs', { rows: [{ rowId: row.rowId, expectedRevision: 1 }] });
+    const approved = await call('POST', '/runs', approval([{ rowId: row.rowId, expectedRevision: 1 }]));
+    assert.equal(approved.statusCode, 201, approved.body);
     const edited = (await call('PATCH', `/items/${row.rowId}`, { expectedRevision: 2, values: { subtitle: '走进自然' } })).json().item;
     assert.deepEqual([edited.run.valid, (await sheet()).run.outdated], [false, 1]);
-    assert.equal((await call('POST', `/items/${row.rowId}/prompt`, {}, AGENT)).json().error, 'approval_outdated');
-    await call('POST', '/runs', { rows: [{ rowId: row.rowId, expectedRevision: edited.revision }] });
-    assert.equal((await call('POST', `/items/${row.rowId}/prompt`, {}, AGENT)).statusCode, 200);
+    assert.equal((await call('POST', `/items/${row.rowId}/dispatch`, {}, AGENT)).json().error, 'approval_outdated');
+    await call('POST', '/runs', approval([{ rowId: row.rowId, expectedRevision: edited.revision }]));
+    assert.equal((await call('POST', `/items/${row.rowId}/dispatch`, {}, AGENT)).statusCode, 200);
   });
 
   test('用户停掉批次：还没发起的收回批准，已经发起的不动；助手停不了', async () => {
     const { add, call, sheet } = await fresh();
     const [a, b] = (await add([{ materialId: 'banner' }, { materialId: 'poster' }])).json().added;
-    const { runId } = (await call('POST', '/runs', { rows: [{ rowId: a.rowId, expectedRevision: 1 }, { rowId: b.rowId, expectedRevision: 1 }] })).json();
-    await call('POST', `/items/${a.rowId}/prompt`, {}, AGENT);
+    const approved = await call('POST', '/runs', approval([{ rowId: a.rowId, expectedRevision: 1 }, { rowId: b.rowId, expectedRevision: 1 }]));
+    assert.equal(approved.statusCode, 201, approved.body);
+    const { runId } = approved.json();
+    assert.equal((await call('POST', `/items/${a.rowId}/dispatch`, {}, AGENT)).statusCode, 200);
     assert.equal((await call('POST', `/runs/${runId}/cancel`, {}, AGENT)).json().error, 'user_only');
     const cancelled = (await call('POST', `/runs/${runId}/cancel`, {})).json();
     assert.equal(cancelled.cancelled, 1);
     assert.deepEqual(cancelled.sheet.run, { id: runId, total: 1, claimed: 1, archived: 0, remaining: 0, outdated: 0 });
-    assert.equal((await call('POST', `/items/${b.rowId}/prompt`, {}, AGENT)).json().error, 'not_approved');
+    assert.equal((await call('POST', `/items/${b.rowId}/dispatch`, {}, AGENT)).json().error, 'not_approved');
     assert.equal((await sheet()).items.find((i) => i.rowId === b.rowId).run, null);
   });
+});
+
+test('复制项目只保留设计内容，不沿用原项目的出图批准、发起或验收记录', async () => {
+  const { app, id, add, call, item } = await fresh();
+  const row = (await add([{ materialId: 'banner' }])).json().added[0];
+  assert.equal((await call('POST', '/runs', { model: 'minimax-H3', ratios: ['3:2'], useHero: false, rows: [{ rowId: row.rowId, expectedRevision: row.revision }] })).statusCode, 201);
+  assert.equal((await call('POST', `/items/${row.rowId}/prompt`, {}, USER)).statusCode, 200);
+  await archive(app, id, row.rowId);
+  const copy = await app.inject({ method: 'POST', url: `/api/projects/${id}/duplicate`, headers: USER });
+  assert.equal(copy.statusCode, 201, copy.body);
+  const [{ specs, assetId, status }] = copy.json().materials;
+  assert.equal(status, 'pending');
+  assert.equal(assetId, null);
+  assert.deepEqual(specs.studio.values, row.values);
+  assert.equal(specs.studio.request, null);
+  assert.equal(specs.studio.run, undefined);
+  assert.equal(specs.studio.check, undefined);
+  assert.equal(specs.acceptance, undefined);
+  assert.equal((await item(row.rowId)).state, 'done');
 });
 
 describe('出稿自检', () => {

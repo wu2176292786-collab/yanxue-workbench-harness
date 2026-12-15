@@ -142,6 +142,29 @@ export class InstancesRepository {
     return Number(rows[0]?.count ?? 0);
   }
 
+  /**
+   * 原子认领一个预热实例给首次使用的用户：状态必须是 prewarmed，本行还没有
+   * 绑定任何用户。只有一行受影响才算成功——并发认领、 eviction 或中途被回收
+   * 都让第二个请求拿到 null，调用方回落到常规冷启动。
+   */
+  async adoptPrewarmed(userId: string, tenantId: string): Promise<InstanceRow | null> {
+    const { rows } = await this.pool.query<InstanceRow>(
+      `UPDATE instances
+          SET user_id = $1, tenant_id = $2, status = 'ready', last_active_at = now(), updated_at = now()
+        WHERE id = (
+          SELECT id FROM instances
+           WHERE status = 'prewarmed' AND user_id IS NULL AND tenant_id IS NULL
+           ORDER BY created_at ASC
+           LIMIT 1
+           FOR UPDATE SKIP LOCKED
+        )
+        RETURNING *`,
+      [userId, tenantId],
+    );
+    return rows[0] ?? null;
+  }
+
+
   /** 占用容器/槽位的实例数（含 failed：容器保留待排障，仍然占资源）。 */
   async countHolding(): Promise<number> {
     const { rows } = await this.pool.query<{ count: string }>(

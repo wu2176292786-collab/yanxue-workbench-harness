@@ -10,7 +10,7 @@ import * as docxLib from 'docx';
 import JSZip from 'jszip';
 import { budgetCsv, computeBudget, quantityText, yuan } from './budget.ts';
 import { CATEGORY_LABEL, PRICE_SOURCE_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, type PlanningDoc } from './model.ts';
-import { sectionFacts } from './facts.ts';
+import { datesText, sectionFacts } from './facts.ts';
 import type { QualityReport } from './quality.ts';
 
 // docx 8.5 的类型声明里用了不带扩展名的相对导出，NodeNext 解析不到具体成员（运行时正常）。
@@ -25,7 +25,15 @@ const {
 const BODY_FONT = { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: '宋体' };
 const HEAD_FONT = { ascii: 'Arial', hAnsi: 'Arial', eastAsia: '黑体' };
 
-export interface ExportMeta { projectName: string; generatedAt: number }
+export interface ExportMeta { projectName: string; generatedAt: number; quality?: QualityReport }
+
+/** 下载不会替代交付确认。即便方案正文已齐全，仍按当前版本的检查与确认状态标注。 */
+export function exportDraftReason(doc: PlanningDoc, quality: QualityReport | undefined): string {
+  if (!quality || quality.checkedRevision !== doc.revision) return '当前版本尚未检查';
+  if (!quality.hardPass) return '系统检查未通过';
+  const delivery = doc.confirmations.delivery;
+  return !delivery || delivery.stale ? '尚未确认交付' : '';
+}
 
 const day = (at: number) => new Date(at + 8 * 3_600_000).toISOString().slice(0, 10);
 const req = (doc: PlanningDoc, key: string): string | null => {
@@ -58,7 +66,8 @@ function sectionMarkdown(title: string, narrative: string | undefined, facts: st
 
 export function proposalMarkdown(doc: PlanningDoc, meta: ExportMeta): string {
   const status = proposalStatus(doc);
-  const head = [`# ${meta.projectName} 研学方案`, '', `> 依据策划数据第 ${doc.revision} 版 · 导出于 ${day(meta.generatedAt)}${status.draft ? ' · 草案' : ''}`];
+  const reason = exportDraftReason(doc, meta.quality);
+  const head = [`# ${meta.projectName} 研学方案`, '', `> 依据策划数据第 ${doc.revision} 版 · 导出于 ${day(meta.generatedAt)}${reason ? ` · 草案 · ${reason}` : ''}`];
   if (status.missing.length) head.push(`> 尚未撰写：${status.missing.join('、')}`);
   if (status.stale.length) head.push(`> 已过期待核对：${status.stale.join('、')}`);
   return `${[...head, '', ...PROPOSAL_MODULES.map((m) => `${sectionMarkdown(m.title, doc.proposal[m.key]?.content, sectionFacts(doc, m.key))}${doc.proposal[m.key]?.stale ? '\n\n> 【已过期】本模块依据的数据已修改，内容需要核对。' : ''}`)].join('\n\n').replace(/\n{3,}/g, '\n\n')}\n`;
@@ -126,7 +135,7 @@ export async function proposalDocx(doc: PlanningDoc, meta: ExportMeta): Promise<
     alignment: AlignmentType.CENTER, spacing: { before: opts.before ?? 0, after: opts.after ?? 160 },
     children: [new TextRun({ text, size, bold: opts.bold, color: opts.color, font: opts.head ? HEAD_FONT : BODY_FONT })],
   });
-  const dates = req(doc, 'startDate') ? `${req(doc, 'startDate')}${req(doc, 'endDate') && req(doc, 'endDate') !== req(doc, 'startDate') ? ` 至 ${req(doc, 'endDate')}` : ''}` : null;
+  const dates = datesText(doc);
   const facts = [
     ['学校', req(doc, 'school')], ['年级', req(doc, 'grade')], ['课程主题', req(doc, 'theme')], ['活动日期', dates], ['目的地', req(doc, 'destination')],
     ['参加人数', req(doc, 'students') ? `学生 ${req(doc, 'students')} 人${req(doc, 'teachers') ? `，带队教师 ${req(doc, 'teachers')} 人` : ''}` : null],
@@ -137,9 +146,9 @@ export async function proposalDocx(doc: PlanningDoc, meta: ExportMeta): Promise<
     ...facts.map(([label, value]) => center(`${label}：${value}`, 26, { after: 140 })),
     center(`依据策划数据第 ${doc.revision} 版 · ${day(meta.generatedAt)}`, 22, { color: '5B6B7F', before: 1200 }),
   ];
-  // 草案必须在封面上看得见：缺模块、有过期模块时，不让它看起来像定稿。
-  if (status.draft) {
-    cover.push(center('草案 · 尚未定稿', 28, { bold: true, color: 'A8621A', before: 300, head: true }));
+  const reason = exportDraftReason(doc, meta.quality);
+  if (reason) {
+    cover.push(center(`草案 · 尚未定稿 · ${reason}`, 28, { bold: true, color: 'A8621A', before: 300, head: true }));
     if (status.missing.length) cover.push(center(`尚未撰写：${status.missing.join('、')}`, 20, { color: 'A8621A', after: 80 }));
     if (status.stale.length) cover.push(center(`已过期待核对：${status.stale.join('、')}`, 20, { color: 'A8621A', after: 80 }));
   }
@@ -183,9 +192,10 @@ function sheetXml(rows: Cell[][], widths: number[], boldRows: Set<number>): stri
 
 export async function budgetXlsx(doc: PlanningDoc, meta: ExportMeta): Promise<Buffer> {
   const summary = computeBudget(doc);
+  const reason = exportDraftReason(doc, meta.quality);
   const num = (minor: number): Cell => ({ n: yuan(minor) });
   const rows: Cell[][] = [
-    [`${meta.projectName} 成本预算表`],
+    [`${meta.projectName} 成本预算表${reason ? `（草案 · ${reason}）` : ''}`],
     [[`策划版本 ${doc.revision}`, `导出日期 ${day(meta.generatedAt)}`, req(doc, 'school') ? `学校：${req(doc, 'school')}` : null, req(doc, 'students') ? `学生 ${req(doc, 'students')} 人` : null, req(doc, 'teachers') ? `教师 ${req(doc, 'teachers')} 人` : null].filter(Boolean).join('　')],
     [],
     ['序号', '类别', '成本项目', '数量', '单位', '单价（元）', '小计（元）', '价格来源', '报价有效期', '备注'],
@@ -228,25 +238,28 @@ export async function budgetXlsx(doc: PlanningDoc, meta: ExportMeta): Promise<Bu
 const safeFile = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '_').slice(0, 60) || '研学项目';
 
 /** 当前数据能生成的文件都放进去，外加一份如实的说明（版本、检查结果、没包含什么）。 */
-export async function bundleZip(doc: PlanningDoc, meta: ExportMeta, quality: QualityReport): Promise<Buffer> {
+export async function bundleZip(doc: PlanningDoc, base: ExportMeta, quality: QualityReport): Promise<Buffer> {
+  const meta = { ...base, quality };
+  const reason = exportDraftReason(doc, quality);
+  const suffix = reason ? '-草案' : '';
   const zip = new JSZip();
   const name = safeFile(meta.projectName);
   const status = proposalStatus(doc);
   const included: string[] = [];
   if (status.written > 0) {
-    zip.file(`01_${name}_研学方案.docx`, await proposalDocx(doc, meta));
-    zip.file(`01_${name}_研学方案.md`, proposalMarkdown(doc, meta));
+    zip.file(`01_${name}_研学方案${suffix}.docx`, await proposalDocx(doc, meta));
+    zip.file(`01_${name}_研学方案${suffix}.md`, proposalMarkdown(doc, meta));
     included.push(`研学方案（Word、Markdown）：已写 ${status.written}/${PROPOSAL_MODULES.length} 个模块${status.stale.length ? `，其中 ${status.stale.length} 个已过期` : ''}`);
   }
   if (doc.budgetItems.length > 0) {
-    zip.file(`02_${name}_成本预算表.xlsx`, await budgetXlsx(doc, meta));
-    zip.file(`02_${name}_成本预算表.csv`, budgetCsv(doc, meta.projectName));
+    zip.file(`02_${name}_成本预算表${suffix}.xlsx`, await budgetXlsx(doc, meta));
+    zip.file(`02_${name}_成本预算表${suffix}.csv`, budgetCsv(doc, meta.projectName, reason));
     included.push('成本预算表（Excel、CSV）');
   }
   const blockers = quality.issues.filter((i) => i.severity === 'blocker');
   const linked = doc.artifacts.filter((a) => a.url);
   const readme = [
-    `${meta.projectName} — 策划成果包`,
+    `${meta.projectName} — 策划成果包${reason ? `（草案 · ${reason}）` : ''}`,
     `依据策划数据第 ${doc.revision} 版，导出于 ${day(meta.generatedAt)}。`,
     '',
     '【包含的文件】', ...(included.length ? included.map((line) => `- ${line}`) : ['- （没有可导出的内容）']),

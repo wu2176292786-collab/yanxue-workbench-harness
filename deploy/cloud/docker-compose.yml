@@ -379,11 +379,12 @@ services:
       YX_INSTANCE_DOMAIN: i.anxinban.art
       YX_INSTANCE_PUBLIC_PORT: "9500"
       YX_SESSION_COOKIE_DOMAIN: anxinban.art
-      # 商机雷达成本控制（剑鱼每次检索调用 20 剑鱼币，按页计费）：
-      # 平台每日硬上限 50 次 ≈ 1000 剑鱼币/天封顶；单次任务最多翻 5 页；首次回溯 2 天。
+      # 商机雷达按北京时间每天同时限制调用次数和预估剑鱼币成本，任一为 0 则暂停新增请求。
+      # 检索每页 20 币，详情每次 100 币。失败与重试计入预算，已缓存的详情不重复计入。
       # 官方公告核验单独限额，0 关闭。每次最多一次搜索和两页正文。
       YX_RADAR_CONTACT_DAILY_LIMIT: ${YX_RADAR_CONTACT_DAILY_LIMIT:-50}
       YX_RADAR_DAILY_CALL_LIMIT: ${YX_RADAR_DAILY_CALL_LIMIT:-50}
+      YX_RADAR_DAILY_COIN_LIMIT: ${YX_RADAR_DAILY_COIN_LIMIT:-1000}
       YX_RADAR_MAX_PAGES_PER_RUN: ${YX_RADAR_MAX_PAGES_PER_RUN:-5}
       YX_RADAR_LOOKBACK_DAYS: ${YX_RADAR_LOOKBACK_DAYS:-2}
       INSPIRATION_MIRROR_DIR: /inspiration-mirror

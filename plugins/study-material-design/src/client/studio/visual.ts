@@ -108,12 +108,16 @@ export const clearHero = (projectId: string, signal?: AbortSignal) =>
   call(`${base(projectId)}/hero`, jsonInit('DELETE', undefined, signal)).then(r => read<{ ok: boolean }>(r))
 
 /** 把一张图登记进素材中心，返回素材 id——「设为项目主视觉」需要这个 id。 */
-export async function uploadImage(blob: Blob, filename: string, projectId: string, signal?: AbortSignal, tags: string[] = ['项目主视觉']): Promise<{ id: string; url: string }> {
+export async function uploadImage(blob: Blob, filename: string, projectId: string, signal?: AbortSignal, tags: string[] = ['项目主视觉'], material?: { materialId: string; materialRowId: string }): Promise<{ id: string; url: string }> {
   const form = new FormData()
   form.set('file', blob, filename)
   form.set('filename', filename)
   form.set('projectId', projectId)
   form.set('tags', JSON.stringify(tags))
+  if (material) {
+    form.set('materialId', material.materialId)
+    form.set('materialRowId', material.materialRowId)
+  }
   const response = await call('/study/api/assets/upload', { method: 'POST', credentials: 'same-origin', body: form, signal })
   const { asset } = await read<{ asset: { id: string; url: string } }>(response)
   return asset

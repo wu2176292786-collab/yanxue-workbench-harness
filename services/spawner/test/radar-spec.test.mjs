@@ -40,6 +40,24 @@ function notice(over = {}) {
   };
 }
 
+test("radar counts calls and estimated provider coins separately", async () => {
+  const { loadConfig } = await import("../src/config.ts");
+  const base = {
+    YX_DATABASE_URL: "postgres://127.0.0.1/radar_test", YX_PUBLIC_BASE_URL: "http://127.0.0.1:8080",
+    YX_SESSION_SECRET: "s".repeat(48), YX_TENANT_TOKEN_SECRET: "t".repeat(48),
+    YX_COOKIE_SECURE: "false", YX_GATEWAY_MODE: "mock", YX_RADAR_DAILY_CALL_LIMIT: "37",
+  };
+  assert.equal(loadConfig(base).radar.platformDailyCoinLimit, 1000);
+  for (const value of [0, 99, 1000]) {
+    const { radar } = loadConfig({ ...base, YX_RADAR_DAILY_COIN_LIMIT: String(value) });
+    assert.equal(radar.platformDailyCallLimit, 37);
+    assert.equal(radar.platformDailyCoinLimit, value);
+  }
+  for (const value of ["-1", "1.5", "invalid", "1000000001"]) {
+    assert.throws(() => loadConfig({ ...base, YX_RADAR_DAILY_COIN_LIMIT: value }), /YX_RADAR_DAILY_COIN_LIMIT/);
+  }
+});
+
 describe("rule validation", () => {
   test("normalises the documented example contract", () => {
     const r = parseRuleInput({

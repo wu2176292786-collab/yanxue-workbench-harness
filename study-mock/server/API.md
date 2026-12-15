@@ -106,7 +106,7 @@
 |---|---|
 | `POST /api/plans/parse` | 解析方案（multipart `file`：docx/pdf/txt/md ≤10MB，或 JSON `{ text }` ≤20000 字）。返回 `{ parsed, confidence, partialText, textTruncated, rawExcerpt, model, durationMs, billed:false }`。不写库、不建任务。缺失字段为 `null`，confidence ∈ `high/medium/low/none`。错误：`missing_input` `unsupported_format` `empty_document` `docx_invalid` `parse_upstream`(502) `parse_not_configured`(503)。 |
 | `POST /api/projects` | 创建项目。201 `{ project }`。错误 `missing_name` / `invalid_field` / `logo_not_found`。 |
-| `GET /api/projects` | Query `limit`(≤100, 默认 50) `offset` `status`。200 `{ projects, total }`，每项附 `materialCounts { total, pending, generating, done, failed }`（新数据中 generating/done/failed 恒为 0）。 |
+| `GET /api/projects` | Query `limit`(≤100, 默认 50) `offset` `status`。200 `{ projects, total }`，每项附 `materialCounts { total, pending, generating, done, failed }`（用户验收后计入 done）。 |
 | `GET /api/projects/:id` | 200 `{ project, materials }`；不可见 404 `project_not_found`。 |
 | `PATCH /api/projects/:id` | 部分更新；缺省字段保持，显式 `null` 清空；只读字段 400 `readonly_field`。 |
 | `POST /api/projects/:id/archive` | 归档，幂等。 |
@@ -117,7 +117,8 @@
 | `POST /api/projects/:id/materials/suggest` | 文本模型建议物料清单；未配置 503，上游故障降级为固定业务清单并带 `fallback:true`。响应 `{ materials, model, durationMs, billed:false }`。**只是建议，不写库。** |
 | `POST /api/projects/:id/materials` | Body `{ materials: [{ materialId, quantity, specs? }] }`，原子校验；201 `{ materials }`。 |
 | `PATCH /api/projects/:id/materials/:rowId` | `{ quantity?, specs? }`。200 `{ material }`。 |
-| `POST /api/projects/:id/materials/:rowId/complete` | Body `{ assetId }`：把物料 `status` 置为 `done` 并写入 `assetId`（素材中心真实返回的 `a_…`）。素材必须可见、未在回收站、项目/物料行匹配，否则 409；未知素材 404。200 `{ material, assetId }`。**这是 Agent 可以说“已归档”的唯一系统事实。** |
+| `POST /api/projects/:id/materials/:rowId/review` | 用户在浏览器提交 `{ assetId }`，只读预览素材、清单行、项目、自检提示和 `reviewKey`。图片或文档应在上传时携带 `projectId`、`materialId`、`materialRowId`。素材中心仍能独立保存无关联的素材。 |
+| `POST /api/projects/:id/materials/:rowId/complete` | 仅用户经浏览器提交 `{ assetId, reviewKey, accepted: true }` 完成验收。若自检有警告，用户须额外勾选接受风险并传 `acceptedWarnings: true`。返回 `{ material, assetId, check, acceptance }`。未验收、预览失效、风险未确认或素材归属不匹配返回 409。重复提交相同验收结果不改动记录。已有归档不补造验收记录。 |
 | `DELETE /api/projects/:id/materials/:rowId` | 200 `{ ok:true, deleted }`。 |
 
 物料行形状：
@@ -270,17 +271,68 @@ Body：
 
 ---
 
-## 5. 错误码汇总
+## 5. 图像工作台：批次批准与一次性派单
+
+付费生图由「用户批次批准 → 助手一次性派单 → 助手调用被授权的生图工具」三段组成。批准是唯一的硬成本闸：服务端在批准时按当前视觉事实和每一行的清单内容把最终提示词算出来，把参数指纹（`generationKey`）随批准原子写入；派单时重算比对，任何内容、视觉规范、主视觉在批准之后变化，派单都会被拒绝并作废这份批准。
+
+### `POST /api/projects/:id/studio/sheet/runs` —— 用户批准一个批次（201）
+
+Body：
+
+```json
+{
+  "rows": [{ "rowId": "r_…", "expectedRevision": 3 }],
+  "model": "dsh-image-gen/generate_image",
+  "ratios": ["2:3"],
+  "useHero": true,
+  "heroAssetId": "a_…",
+  "visualSpecRevision": 5,
+  "scenePlan": null
+}
+```
+
+- `rows`：1 到 20 行；每行必须已确认、必填内容填全、未归档，`expectedRevision` 必须等于该行当前 `rev`。
+- `model` / `ratios`：批准时展示给用户、将用于构造提示词的模型与出图比例。比例集合先按后端能力表收窄，再收窄到宿主生图工具 schema 枚举——枚举里没有的比例（如 7:1）不应出现在 `ratios` 里，否则生图工具会 schema 拒绝、白白消耗这份批准。
+- `useHero` + `heroAssetId`：参考项目主视觉时必须带上批准时看到的主视觉素材 id；主视觉之后变化，批准自动失效。
+- `visualSpecRevision`：批准时的视觉规范版本，不一致则 409 `visual_changed`，整批不写。
+- 任何一行构造失败或校验不过，整批都不写（成本闸是原子的）。
+
+错误：`invalid_sheet`(400/422)、`unconfirmed_row` `missing_fields` `archived_row`(409)、`visual_changed`(409)、`user_only`(403)、`material_not_found`(404)。
+
+### `POST /api/projects/:id/studio/sheet/items/:rowId/dispatch` —— 助手领取一次性派单（200）
+
+只允许助手身份（`agent_only` 403）。重新按服务端事实构造最终提示词和参数指纹，与批准时写入的 `generationKey` 比对，一致才把 `claimedAt` 原子写入并返回 `{ prompt, negativePrompt, aspectRatio, exactRatio, model, hero, generationKey, runId, item }`。**只有第一笔成功**：并发或重复的派单请求一律 409 `already_dispatched`。不创建计费任务、不调用上游生图——助手拿返回的提示词去调用被授权的生图工具。
+
+错误：`not_approved`（该行不在批准的批次里）、`approval_outdated`（批准后内容/视觉/主视觉变了，或批准来自旧版流程缺少指纹）、`already_dispatched`（已派发过一次）、`unconfirmed_row` `archived_row`（409）。
+
+### `POST /api/projects/:id/studio/sheet/items/:rowId/prompt` —— 提示词预览（只读语义，200）
+
+返回按当前项目事实构造的提示词包。**不扣费、不派发、不创建任务**。助手调用只读（`readOnly: true`，不落任何写）；用户自己在界面上预览会记一条 `request` 记录用于展示，但同样不消费批准——真正的付费授权只能由 dispatch 消费。助手调用时的前置校验与 dispatch 相同（`not_approved` / `approval_outdated` / `already_dispatched` / `unconfirmed_row` / `archived_row`），所以预览失败不要重试，把错误原文转告用户。
+
+### `POST /api/projects/:id/studio/sheet/runs/:runId/cancel` —— 用户停止批次（200）
+
+只收回**还没派发**的行的批准；已派发的行不动（那张图可能已经在生成、可能已经扣费）。`user_only`(403)。
+
+### 配套约束（实例内）
+
+- 助手侧工具 `study_generate_approved_image`（study-material-design 插件）在领取派单后、执行前，用宿主生图工具的 schema 复核参数，失败给出明确文案、不消耗也不重试。
+- 2026-12-15 按用户决定：**与项目无关的创意生图可以直接调用生图工具**，成本由网关积分/配额体系承担；不再有宿主层的许可拦截。项目物料仍应走批次派单——服务端的原子消费与指纹比对是防重复扣费的真实保证，直接调用生图工具生成的图不关联清单行、无法验收归档。
+
+---
+
+## 6. 错误码汇总
 
 通用：`invalid_body` `invalid_field` `missing_name` `missing_title` `readonly_field` `invalid_material` `invalid_text_slots` `unknown_text_slot` `invalid_text_slot` `prompt_too_long` `missing_input` `unsupported_format` `empty_document` `docx_invalid`（400/422）；`auth_required`(401)；`seed_template_readonly`(403)；`project_not_found` `template_not_found` `asset_not_found` `folder_not_found` `material_not_found` `not_found`(404)；`project_owned` `adopt_conflict` `asset_not_trashed` `folder_cycle` `folder_not_empty`(409)；`file_too_large`(413)；`unsupported_image`(415)；`parse_upstream`(502)；`_store_unavailable` / `parse_not_configured` / `suggest_not_configured`(503)。
 
 租户：`tenant_auth_required` `tenant_credential_invalid` `tenant_credential_expired`(401)；`tenant_scope_forbidden`(403)；`tenant_rate_limited`(429)；`tenant_auth_not_configured`(503)。
 
+图像工作台批次：`invalid_sheet` `unconfirmed_row` `missing_fields` `archived_row` `not_approved` `approval_outdated` `already_dispatched` `visual_changed` `unsupported_material`(400/409)；`user_only` `agent_only`(403)。
+
 ---
 
-## 6. 给前端/Agent 的约定
+## 7. 给前端/Agent 的约定
 
 1. 模板 fill 的返回值是**提示词包**，不是任务。UI 展示 `prompt`、`negativePrompt`、`copy`、`notes`，提供复制与「回到对话交给 Agent」，不要轮询任务。
-2. 项目页只展示已确认数据；不要在 UI 里放「生成 / 批量生成 / 重试」按钮。生图入口统一是对话中的 image-gen 工具。
+2. 项目页只展示已确认数据。物料行批量生成走「批次批准 → 一次性派单」：UI 的批准窗口必须带上 `model`/`ratios`/`useHero`/`heroAssetId`/`visualSpecRevision`（缺了后端直接 `invalid_sheet` 拒绝），并展示行列表、画幅吸附、模型、每张价格与总价。生图失败后 UI 不要自动重试；重新生成必须先请用户重新批准。
 3. 物料行没有生成状态机；`status`/`taskId` 是旧数据兼容字段，新行恒为 `pending`/`null`。
 4. 中文校名、日期等硬信息生成后必须人工校对；image-gen 只输出位图，不产出印刷 PDF。

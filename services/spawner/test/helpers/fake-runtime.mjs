@@ -368,6 +368,16 @@ export class FakeRuntime {
     return container.launchToken;
   }
 
+  /** 与真实运行时对齐的凭据注入：记录每次写入，供预热认领和续期断言。 */
+  async replaceTenantToken(containerId, token) {
+    const container = this.containers.get(containerId);
+    if (!container || container.removed || !container.running) {
+      throw new Error("容器不在运行，无法替换租户凭据");
+    }
+    container.tenantTokens = container.tenantTokens ?? [];
+    container.tenantTokens.push(token);
+  }
+
   async listManaged() {
     const infos = [];
     for (const container of this.containers.values()) {

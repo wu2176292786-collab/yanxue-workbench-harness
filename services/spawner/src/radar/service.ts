@@ -9,7 +9,7 @@
 import { opportunities, closingSoon, todayOnly } from "./opportunities.ts";
 import { checkContacts } from "./contact-checks.ts";
 import type { ContactProvider } from "./official-contacts.ts";
-import { fetchDetail } from "./calls.ts";
+import { fetchDetail, RADAR_COINS } from "./calls.ts";
 import type { NoticeDetail } from "./provider.ts";
 import type { Pool, PoolClient } from "pg";
 import { ProviderError } from "./provider.ts";
@@ -593,7 +593,7 @@ export class RadarService {
   async adminSummary() {
     const now = this.now();
     const dayStart = shanghaiDayStart(now);
-    const [stats, runs, cursors, callsToday] = await Promise.all([
+    const [stats, runs, cursors, usage] = await Promise.all([
 
       this.#pool.query<Record<string, string>>(
         `SELECT
@@ -617,7 +617,7 @@ export class RadarService {
         `SELECT max(last_success_at) AS last, count(*) FILTER (WHERE cursor IS NOT NULL) AS pending FROM radar_provider_cursors WHERE provider_id = $1`,
         [this.#engine.provider.id],
       ),
-      this.#engine.callsToday(),
+      this.#engine.usageToday(),
     ]);
     const s = stats.rows[0] ?? {};
     const n = (k: string) => Number(s[k] ?? 0);
@@ -628,7 +628,8 @@ export class RadarService {
       pendingCursors: Number(cursors.rows[0]?.pending ?? 0),
       limits: this.#engine.config,
       rules: n("rules"), enabledRules: n("enabled_rules"), owners: n("owners"), notices: n("notices"),
-      callsToday, runsToday: n("runs_today"), failedToday: n("failed_today"),
+      callsToday: usage.calls, coinsToday: usage.coins, coinRates: RADAR_COINS,
+      runsToday: n("runs_today"), failedToday: n("failed_today"),
       notificationsToday: n("notifications_today"), running: n("running"),
       recentRuns: runs.rows,
     };

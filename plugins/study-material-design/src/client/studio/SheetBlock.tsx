@@ -72,8 +72,11 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
           <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>
           {item.values?.title && item.values.title !== item.name && <small className="yx-ms-sheet-title">{item.values.title}</small>}
           {item.check && <small className="yx-ms-sheet-check" data-level={item.check.level} title={item.check.items.map(i => `${i.level === 'ok' ? '✓' : i.level === 'warn' ? '!' : '?'} ${i.text}`).join('\n')}>
-            {item.check.items.some(i => i.level === 'warn') ? `自检 ${item.check.items.filter(i => i.level === 'warn').length} 项要处理` : '尺寸已核对，文字请人工核对'}
+            {item.check.items.some(i => i.level === 'warn') ? `自检 ${item.check.items.filter(i => i.level === 'warn').length} 项要处理` : '尺寸已核对，文字未自动识别'}
           </small>}
+          {item.assetId && <small className="yx-ms-sheet-check">{item.acceptance
+            ? item.acceptance.acceptedWarnings ? '已验收并接受风险' : '用户已验收'
+            : '历史归档，无验收记录'}</small>}
           <i className="yx-ms-chip" data-tone={item.supported ? STATE_TONE[item.state ?? ''] : 'mute'}>
             {item.supported ? (item.run && !item.run.claimed && item.run.valid && item.state === 'ready' ? '已交给助手' : item.stateLabel) : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
           </i>

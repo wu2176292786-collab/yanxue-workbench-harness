@@ -288,13 +288,21 @@ describe('导出', () => {
     } finally { await app.close(); }
   });
 
-  test('12 个模块齐全且有效时不标草案', async () => {
+  test('12 个模块齐全但未通过质检和交付确认，所有下载仍标草案且不影响下载', async () => {
     const { app, ok, raw } = await fresh();
     try {
       await ok('PATCH', '', BASE);
       await ok('PATCH', '', { proposal: { sections: allSections((k) => `## 标题\n${k} 正文`) } });
       const text = docText(await unzipText((await raw('GET', '/export/proposal.docx')).rawPayload, 'word/document.xml'));
-      assert.ok(!text.includes('草案'));
+      assert.match(text, /草案 · 尚未定稿/);
+      assert.match(text, /系统检查未通过/);
+      for (const filename of ['proposal.docx', 'proposal.md', 'budget.xlsx', 'all.zip', 'budget.csv']) {
+        const res = await raw('GET', filename === 'budget.csv' ? '/budget.csv' : `/export/${filename}`);
+        assert.equal(res.statusCode, 200);
+        assert.match(decodeURIComponent(res.headers['content-disposition']), /filename="[^"]*draft.*草案/);
+        if (filename === 'proposal.md' || filename === 'budget.csv') assert.match(res.body, /草案/);
+        if (filename === 'budget.xlsx') assert.match(await unzipText(res.rawPayload, 'xl/worksheets/sheet1.xml'), /草案/);
+      }
       assert.ok(!text.includes('尚未撰写'));
     } finally { await app.close(); }
   });
@@ -328,6 +336,7 @@ describe('导出', () => {
       const zip = await JSZip.loadAsync((await raw('GET', '/export/all.zip')).rawPayload);
       const names = Object.keys(zip.files).sort();
       assert.deepEqual(names.map((n) => n.slice(0, 2)), ['00', '01', '01', '02', '02']);
+      assert.ok(names.slice(1).every(name => name.includes('草案')));
       const readme = await zip.file('00_说明.txt').async('string');
       assert.match(readme, /已写 1\/12 个模块/);
       assert.match(readme, /确定性检查未通过/);

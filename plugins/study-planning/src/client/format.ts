@@ -1,5 +1,5 @@
 /** 显示用的格式化与输入解析。金额：后端是整数「分」，这里只做整数/字符串运算，不经过浮点。 */
-import type { ArtifactType, Availability, Category, PriceSource, StageStatus } from './api.ts'
+import type { ArtifactType, Availability, Category, PriceSource, Snapshot, StageStatus } from './api.ts'
 
 /** 分 → ¥270,000 或 ¥1,006.11。 */
 export function money(minor: number | null | undefined): string {
@@ -51,3 +51,10 @@ export const KIND_OPTIONS = options(KIND_LABEL)
 export const CATEGORY_OPTIONS = options(CATEGORY_LABEL)
 export const AVAILABILITY_OPTIONS = options(AVAILABILITY_LABEL)
 export const PRICE_SOURCE_OPTIONS = options(PRICE_SOURCE_LABEL)
+
+/** 下载只生成当前版本的文件，交付仍需用户确认。 */
+export function exportDraftReason(snap: Snapshot): string {
+  if (snap.quality?.checkedRevision !== snap.revision) return '当前版本尚未检查'
+  if (!snap.quality.hardPass) return '系统检查未通过'
+  return snap.stages.some(s => s.key === 'delivery' && s.status === 'done') ? '' : '尚未确认交付'
+}

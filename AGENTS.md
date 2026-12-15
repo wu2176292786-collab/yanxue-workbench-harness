@@ -215,3 +215,32 @@
 - 助手在 m06 正文里再抄一张行程表会被拒绝（400 `duplicate_facts`）。
 - 质量门新增（`quality.ts`）：师生比（`standards.ts`，小学 1:15、其余 1:20，环境变量 `YX_RATIO_PRIMARY` / `YX_RATIO_SECONDARY` 可改，沿用同事 YanxueAgent 的取值）；周一去博物馆类场馆；天数和住宿对不上；换地点却首尾相接没留路上的时间；正文里的学生人数、带队教师人数、天数和数据对不上（`factMismatches`，只报有把握的）。
 - 没做：地图实测车程（要高德 Web 服务密钥）；人员调度（分组、分车、每个时段谁负责）的数据结构。
+
+## 批次批准是唯一硬成本闸（2026-12-15 审查修复轮，未提交未部署）
+
+- **派单语义**（`POST /studio/sheet/items/:rowId/dispatch`）：服务端按当前事实重算最终提示词和 `generationKey`，与批准时原子写入的指纹比对，一致才消费批准（`claimedAt` 写入即作废）。同一行只能派发一次；内容、视觉规范、主视觉在批准后变化都使批准作废（409 `approval_outdated`）。助手预览 `POST .../prompt` 是只读的，不派发不扣费。UI 批准窗口（`HandoverDialog.tsx`）必须带 `model`/`ratios`/`useHero`/`heroAssetId`/`visualSpecRevision`，缺了后端 `invalid_sheet` 拒绝。
+- **比例收窄**：批准的比例集合先按后端能力表过滤，再收窄到宿主生图工具 schema 枚举（`capabilities.ts` 的 `ratiosForApproval`）——枚举里没有的比例（7:1、2:1 等）若进入批准，生图工具 schema 拒绝会白烧这份批准。
+- **2026-12-15 用户决策：解除创意生图限制**。宿主层许可拦截（`image-paid-guard.mjs`、image-broker 许可机制、插件 tools.guard）已整体移除；与项目无关的创意生图直接可用，成本由网关积分/配额体系承担。项目物料仍走批次派单：服务端 dispatch 的原子消费（claimedAt 条件写入）与 generationKey 比对是防重复扣费的真实保证，这些不依赖宿主拦截。`patch-image-host.mjs` 现在只保留实测尺寸回执补丁。
+- **生图失败不自动重试**：宿主 schema 拒绝、上游失败都不重试；要重做必须请用户重新批准。
+
+## 租户凭据契约与续期硬化（2026-12-15 审查修复轮）
+
+- **凭据路径是固定契约**：`/data/tenant/token`，不可配置。实例环境变量 `YX_TENANT_TOKEN_FILE` 收到任何其他路径时 entrypoint 拒绝启动（容器内续签脚本固定替换这个路径）。
+- **原地 restart/start 不是受支持的运维路径**，但排障时最容易被用到：entrypoint 现在比较卷内凭据和容器首签的 JWT `exp`，卷内更新鲜（在线续签的结果）就保留、不回滚。滚动实例仍必须走 stop→ensure 流程。
+- **续期**（`services/spawner/src/instances/manager.ts`）：首轮续期后台化（不阻塞 start）；失败按实例指数退避 1/2/4/8/16/32 轮（30 秒一轮，最多约 16 分钟），成功清零；扫描上限对齐 `max(1000, maxInstances + prewarmSize + 100)`。`docker stats` 探测日志已确认：凭据内容不进日志。
+- **预热实例不分配凭据**：`__prewarm__` 不是租户，三个插件（study-material-design 的 tenant-headers、study-planning 的 host、study-deck-studio 的 planning-client）对预热实例跳过凭据要求。注意：当前 prewarm 实例没有被认领导出给用户的路径（ensure/insertRequested 不消费 prewarmed 行），预热池只起容量占位作用——这是已知的未决项，不属于本轮修复范围。
+- **禁传实例的密钥**（entrypoint FORBIDDEN 黑名单）新增 `YX_TENANT_TOKEN_SECRET`、`YX_A5_BROWSER_PROOF_KEY`、`YX_A5_DISPATCH_SECRET`、`YX_STUDENT_A5_DISPATCH_SECRET`。这些键即使出现在实例环境变量里也会在启动时被剥离。
+
+## 预热池原地认领与实例作用域密钥（2026-12-15 第二轮，用户要求修复）
+
+- **调查结论**：原设计（prewarmed 行分配给租户时「挂载租户卷、重新注入凭据并重启/重配」）在 Docker 上不可能——容器创建后 env、label、挂载全部不可变。预热池此前只起容量占位作用，是纯成本。
+- **实现**：虚拟密钥改为**实例作用域**（签发主体 `inst-<instanceId>`，别名 `yx-user-inst-<id>`）。预热实例创建时就是真实密钥，首次使用的用户（没有任何实例行）**原地认领**预热实例：容器、卷、密钥原样继承，docker exec 注入租户凭据，用量归属按密钥指纹登记到真实用户。回访用户重启自己的行，不消耗预热池。认领失败整体销毁预热实例并回落冷启动。实例重建/销毁时同时吊销实例别名和 2026-12-15 之前的用户别名，防旧钥残留。
+- **妥协（已写进契约文档）**：被认领实例 env 的 `YX_TENANT_ID` 恒为 `__prewarm__`（仅展示用途）；卷名保留 `yx-prewarm-<id>-data`；跨 Spawner 重启认领时密钥明文不在内存，归属面板显示未映射；预热命中只加速首次使用（回访用户的热启动本来就不慢）。
+- 预热实例被回收（驱逐/销毁）时吊销其实例密钥；测试 `instances-manager.test.mjs` 的认领/回访/失败回落/驱逐/续期五组用例覆盖。
+
+## 其他审查修复要点（2026-12-15，细节见 API.md 与各测试）
+
+- **A5 浏览器证明按原始字节**：digest 在 raw-body 层计算（`rawBodyDigest`），紧凑与 pretty JSON 语义相同但字节不同，各自需要自己的证明——不再有重序列化导致的证明失效。
+- **pptMeterOnly**：图像模型请求（非 PPT 标记、非 A5）在该模式下 403 `pilot_image_meter_only`，master key 也不豁免（模式限制）；文本模型不受影响。拒绝发生在任何上游调用前。
+- **CI live eval**：缺 `MINIMAX_CN_API_KEY` 时作业失败（exit 1）并在 summary 写明「配置缺失≠评测退步」——GitHub Actions 无法实现 neutral 结论（exit 78 失效、运行中不能 PATCH 结论、job if 跳过显示 Success），workflow 注释里有说明；防回归静态约束在 `evals/workflow.test.mjs`。
+- **evals 适配派单语义**：`harness.mjs` 的 `approveRun` 带完整批准上下文；合成 `study_generate_approved_image` 镜像真实工具流程（预检→dispatch，预检失败按语义错误码记录）。「同一行不发起第二次」的判定是 `already_dispatched` 拒绝计数 + 成功数 ≤1。

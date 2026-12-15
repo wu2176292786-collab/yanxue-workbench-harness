@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, Download, Library, Plus } from 'lucide-react'
 import type { BudgetItem, Category, PriceSource, ResourceSelection } from '../api.ts'
 import { planningApi } from '../api.ts'
-import { AVAILABILITY_LABEL, AVAILABILITY_OPTIONS, CATEGORIES, CATEGORY_LABEL, CATEGORY_OPTIONS, PRICE_SOURCE_LABEL, PRICE_SOURCE_OPTIONS, minorToInput, money, quantityText } from '../format.ts'
+import { exportDraftReason, AVAILABILITY_LABEL, AVAILABILITY_OPTIONS, CATEGORIES, CATEGORY_LABEL, CATEGORY_OPTIONS, PRICE_SOURCE_LABEL, PRICE_SOURCE_OPTIONS, minorToInput, money, quantityText } from '../format.ts'
 import { Chip, EditForm, IssueNotes, SectionHead, type FormField } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
 import { hubApi, hubStatusText, isHubUnavailable, todayBeijing, type HubStatusItem } from '../hub.ts'
@@ -39,6 +39,7 @@ const orNull = (text: string | undefined) => (text?.trim() ? text.trim() : null)
 export function ResourcesStage({ ctx }: { ctx: StudioCtx }) {
   const { snap } = ctx
   const b = snap.budget
+  const draftReason = exportDraftReason(snap)
   const [open, setOpen] = useState<Category | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const hub = useHub(ctx)
@@ -104,7 +105,7 @@ export function ResourcesStage({ ctx }: { ctx: StudioCtx }) {
       <div className="sp-day-head">
         <h4>成本预算表 <small>金额由系统计算 · 点一行可以修改</small></h4>
         <div className="sp-row-actions">
-          {snap.budgetItems.length > 0 && <a className="sp-btn small" href={planningApi.budgetCsvUrl(snap.projectId)} download><Download size={13} />导出 CSV</a>}
+          {snap.budgetItems.length > 0 && <a className="sp-btn small" href={planningApi.budgetCsvUrl(snap.projectId)} download title={draftReason || '导出 CSV'}><Download size={13} />导出 CSV{draftReason && ' 草案'}</a>}
           {hubButton(open)}
           <button type="button" className="sp-btn small" onClick={() => setEditing('new-budget')}><Plus size={13} />添加成本项</button>
         </div>

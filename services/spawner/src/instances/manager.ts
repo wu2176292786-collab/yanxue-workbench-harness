@@ -157,7 +157,14 @@ const DSH_RUN_ENV = {
   LC_ALL: "C.UTF-8",
 };
 
-const PREWARM_VIRTUAL_KEY = "sk-yx-prewarm-unassigned";
+/** 虚拟密钥的签发主体：实例作用域（不是用户作用域）。密钥属于实例环境；
+ * 预热实例在创建时就有真实密钥，原地认领时不用也无法更换容器 env 里的密钥，
+ * 归属由 user_key_hashes 按密钥指纹改记到真实用户。实例重建轮换时同时吊销
+ * 实例别名和 2026-12-15 之前的用户别名，防止旧钥残留有效。
+ */
+function keySubject(instanceId: string): string {
+  return `inst-${instanceId}`;
+}
 
 function safeErrorText(error: unknown): string {
   const raw = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -197,6 +204,9 @@ export class InstanceManager {
   private readonly states = new Map<string, RuntimeSession>();
   // 只留签发时间推算的期限，不缓存 JWT。页面重连、长连接活动均不改变续期时间。
   private readonly renewalDue = new Map<string, { containerId: string; at: number }>();
+  // 续期连续失败的次数：失败按指数退避延后下一次尝试，成功清零。
+  // 持续性的权限/目录错误不再每 30 秒刷一轮日志和 Docker exec。
+  private readonly renewalFailures = new Map<string, number>();
   private renewalTimer: NodeJS.Timeout | null = null;
   private renewalRunning: Promise<void> | null = null;
   private readonly activeConnections = new Map<string, number>();
@@ -241,7 +251,9 @@ export class InstanceManager {
     }
     if (this.runtime.replaceTenantToken) {
       // 对账接管的容器没有本进程的期限记录，立即续签，包括停机期间已经过期的实例。
-      await this.renewTenantTokens();
+      // 不 await：逐实例串行的首轮续签在实例多时会拖慢服务可用时间，
+      // 续期是后台职责，实例在首轮完成前仍能用卷内的现有凭据服务。
+      void this.renewTenantTokens();
       if (this.shuttingDown) return;
       this.renewalTimer = setInterval(() => void this.renewTenantTokens(), 30_000);
       this.renewalTimer.unref();
@@ -291,7 +303,10 @@ export class InstanceManager {
   private async renewDue(nowMs: number): Promise<void> {
     const replace = this.runtime.replaceTenantToken?.bind(this.runtime);
     if (!replace) return;
-    const rows = await this.repo.listByStatuses(['ready', 'idle']);
+    // 扫描上限对齐配置上限：默认 listByStatuses 的 1000 行限制在 YX_MAX_INSTANCES 放大到
+    // 几千时会让按创建时间排序的尾部实例永远扫不到。上限之上再多留预热槽位的余量。
+    const scanLimit = Math.max(1_000, this.instances.maxInstances + this.instances.prewarmSize + 100);
+    const rows = await this.repo.listByStatuses(['ready', 'idle'], scanLimit);
     for (const row of rows) {
       const { id, user_id: userId, container_id: containerId } = row;
       if (!userId || !row.tenant_id || !containerId || this.shuttingDown) continue;
@@ -301,9 +316,13 @@ export class InstanceManager {
         await this.withUserLock(userId, async () => {
           if (this.shuttingDown || this.states.get(id)?.containerId !== containerId) return;
           const info = await this.runtime.inspect(containerId);
+          // 预热实例被原地认领后容器不换：label 里 yx.prewarm=true 且没有 yx.tenant-id。
+          // 实例身份由 yx.instance-id 与 renewableOwner 的数据库核对保证，label 的租户比对
+          // 对预热出身的实例按「无租户 label」豁免；正常实例仍要求租户 label 完全一致。
+          const prewarmOrigin = info?.labels['yx.prewarm'] === 'true' && !info?.labels['yx.tenant-id'];
+          const tenantMatches = prewarmOrigin || info?.labels['yx.tenant-id'] === row.tenant_id;
           if (!info?.running || info.id !== containerId || info.labels['yx.spawner.managed'] !== 'true' ||
-              info.labels['yx.instance-id'] !== id || info.labels['yx.tenant-id'] !== row.tenant_id ||
-              info.labels['yx.prewarm'] === 'true') throw new Error('instance identity mismatch');
+              info.labels['yx.instance-id'] !== id || !tenantMatches) throw new Error('instance identity mismatch');
           if (info.labels['yx.tenant-token-file'] !== '1') {
             // 旧插件在启动时缓存环境变量，只能通过正常的停启流程升级。
             this.logger(`实例 ${id} 尚未支持文件续期，需滚动到新镜像`);
@@ -317,9 +336,16 @@ export class InstanceManager {
           });
           await replace(containerId, token);
           this.scheduleRenewal(id, containerId, claims.exp);
+          this.renewalFailures.delete(id);
         });
       } catch {
         // 运行时的异常有可能包含 stdin 或进程输出，不能记录其正文。
+        // 连续失败按实例指数退避（1、2、4……最多 32 轮 ≈ 16 分钟一轮），成功即清零；
+        // 持续性的权限/目录错误不再每 30 秒刷日志和 Docker exec。
+        const failures = (this.renewalFailures.get(id) ?? 0) + 1;
+        this.renewalFailures.set(id, failures);
+        const backoffRounds = Math.min(32, 2 ** Math.min(failures - 1, 5));
+        this.renewalDue.set(id, { containerId, at: nowMs + backoffRounds * 30_000 });
         this.logger(`实例 ${id} 租户凭据续期失败，保留原文件并在下一轮重试`);
       }
     }
@@ -335,6 +361,10 @@ export class InstanceManager {
       let row = await this.repo.findLatestByUser(user.userId);
 
       if (!row) {
+        // 首次使用的用户（没有任何实例行，也就没有已有数据卷）：优先原地认领
+        // 预热实例，跳过完整冷启动。认领失败自动回落到常规创建。
+        const adopted = await this.adoptPrewarm(user, startedAt);
+        if (adopted) return adopted;
         return this.createAndBoot(user, startedAt);
       }
       if (row.user_id !== user.userId) {
@@ -448,9 +478,11 @@ export class InstanceManager {
             this.logger(`删除数据卷 ${current.volume_name} 失败：${safeErrorText(error)}`);
           });
         }
-        await this.keys.revoke(userId, current.gateway_key_id).catch((error) => {
+        await this.keys.revoke(keySubject(current.id), current.gateway_key_id).catch((error) => {
           this.logger(`吊销虚拟密钥失败：${safeErrorText(error)}`);
         });
+        // 2026-12-15 之前的密钥按用户别名签发，实例作用域吊销覆盖不到。
+        await this.keys.revoke(userId, null).catch(() => undefined);
         this.states.delete(current.id);
         this.renewalDue.delete(current.id);
         this.keysByUser.delete(userId);
@@ -702,6 +734,67 @@ export class InstanceManager {
 
   // ── 创建与启动 ──────────────────────────────────────────────────
 
+  /**
+   * 原地认领预热实例（只适用于首次使用、没有已有数据卷的用户）。
+   *
+   * Docker 容器创建后 env、label、挂载都不可变，所以认领不能换容器：
+   * - 密钥：预热时就是实例作用域的真实密钥，直接沿用，归属改记到真实用户；
+   * - 租户凭据：实例插件按请求读取 /data/tenant/token，docker exec 原子注入即生效；
+   * - 数据卷：预热卷直接成为该用户的卷（卷里没有会话数据，预热实例从未登录）；
+   * - 实例环境变量里的 YX_TENANT_ID 仍是 __prewarm__，它只是日志展示用途，后端鉴权
+   *   只认租户 JWT，不影响功能（契约文档已注明）。
+   *
+   * 竞态与失败安全：DB 原子认领（FOR UPDATE SKIP LOCKED）；认领后任何一步失败
+   * 整体销毁该预热实例（凭据可能已注入，不能放回池中），调用方回落常规冷启动。
+   */
+  private async adoptPrewarm(user: InstanceUser, startedAt: number): Promise<EnsureOutcome | null> {
+    if (this.instances.prewarmSize === 0 || this.shuttingDown) return null;
+    // 金丝雀用户的固定镜像与预热实例的标准镜像不一致，跳过认领走常规创建。
+    if (this.instances.canary?.userId === user.userId) return null;
+    return this.prewarmMutex.run(async () => {
+      const row = await this.repo.adoptPrewarmed(user.userId, user.tenantId);
+      if (!row || !row.container_id) return null;
+      const containerId = row.container_id;
+      const finish = async (): Promise<EnsureOutcome | null> => {
+        try {
+          const { token, claims } = signTenantToken({
+            tenantId: user.tenantId, instanceId: row.id, config: this.instances,
+          });
+          if (!this.runtime.replaceTenantToken) throw new Error("运行时不支持凭据注入");
+          await this.runtime.replaceTenantToken(containerId, token);
+          // 用量归属：预热密钥的明文只在签发它的进程内存里。同一进程认领时
+          // 按指纹登记到真实用户；明文缺失（跨重启认领）时如实跳过，归属面板
+          // 会显示未映射，功能与计费通道不受影响。
+          const key = this.keysByUser.get(keySubject(row.id));
+          if (key) {
+            await this.pool.query(
+              `INSERT INTO user_key_hashes (key_hash, user_id, key_id) VALUES ($1, $2, $3)
+               ON CONFLICT (key_hash) DO NOTHING`,
+              [keyPlaintextHash(key.key), user.userId, key.keyId],
+            ).catch((error) => {
+              this.logger(`登记认领密钥指纹失败（不影响认领）：${safeErrorText(error)}`);
+            });
+          } else {
+            this.logger(`实例 ${row.id} 的预热密钥明文不在本进程，用量归属留作未映射`);
+          }
+          if (!this.states.has(row.id)) await this.rehydrate(row);
+          this.scheduleRenewal(row.id, containerId, claims.exp);
+          await this.audit("instance.started", row, { adoptedFromPrewarm: true });
+          this.logger(`实例 ${row.id} 由预热池原地认领（租户 ${user.tenantId}）`);
+          return { instance: toView(row), created: true, queuedMs: Date.now() - startedAt };
+        } catch (error) {
+          this.logger(`预热实例 ${row.id} 认领失败，整体销毁并回落冷启动：${safeErrorText(error)}`);
+          await this.disposePrewarmRow(row.id);
+          return null;
+        }
+      };
+      const outcome = await finish();
+      // 池中少了一个：后台补齐，不阻塞用户。
+      void this.replenishPrewarm().catch((error) => this.logger(`预热补齐失败：${safeErrorText(error)}`));
+      return outcome;
+    });
+  }
+
   private async createAndBoot(user: InstanceUser, startedAt: number): Promise<EnsureOutcome> {
     const slot = await this.acquireSlot();
     let row: InstanceRow | null = null;
@@ -901,12 +994,20 @@ export class InstanceManager {
   }
 
   private async getKey(userId: string, row: InstanceRow): Promise<IssuedVirtualKey> {
-    const cached = this.keysByUser.get(userId);
+    // 实例作用域的签发主体：容器重建即轮换，密钥生命周期跟着实例走，
+    // 这也让预热实例可以带着真实密钥被原地认领。
+    const subject = keySubject(row.id);
+    const cached = this.keysByUser.get(subject);
     if (cached) return cached;
     const issued = row.gateway_key_id
-      ? await this.keys.rotate(userId, row.gateway_key_id)
-      : await this.keys.issue(userId);
-    this.keysByUser.set(userId, issued);
+      ? await this.keys.rotate(subject, row.gateway_key_id)
+      : await this.keys.issue(subject);
+    this.keysByUser.set(subject, issued);
+    // 2026-12-15 之前的密钥按用户别名签发：轮换后吊销用户别名下的旧钥，
+    // 避免同一用户存在两把同时有效的密钥。吊销是幂等的，不存在的别名按成功处理。
+    await this.keys.revoke(userId, null).catch((error) => {
+      this.logger(`吊销旧用户别名密钥失败（不影响启动）：${safeErrorText(error)}`);
+    });
     if (row.gateway_key_id !== issued.keyId) {
       await this.repo.setGatewayKeyId(row.id, issued.keyId);
     }
@@ -1031,6 +1132,13 @@ export class InstanceManager {
       let current = await this.transition(row, "creating");
       current = await this.transition(current, "booting");
       await this.runtime.ensureVolume(volume);
+      // 预热实例签发真实密钥（实例作用域）：容器 env 创建后不可变，原地认领
+      // 无法更换密钥，所以预热时就要是真钥。明文留在签发主体缓存里，认领时
+      // 按指纹把用量归属直接登记到真实用户。未被认领前没有用户流量，没有费用。
+      // 跨 Spawner 重启认领的预热实例拿不到明文，归属会显示为未映射（不影响功能），
+      // 已在此类场景的注释中如实记录。
+      const key = await this.keys.issue(keySubject(current.id));
+      this.keysByUser.set(keySubject(current.id), key);
       const container = await this.runtime.create({
         name: containerName(current.id),
         image: this.instances.image,
@@ -1043,9 +1151,9 @@ export class InstanceManager {
           YX_INSTANCE_ID: current.id,
           YX_INSTANCE_HOST: host,
           YX_TENANT_ID: "__prewarm__",
-          YX_GATEWAY_VIRTUAL_KEY: PREWARM_VIRTUAL_KEY,
-          MINIMAX_CN_API_KEY: PREWARM_VIRTUAL_KEY,
-          DSH_IMAGE_GEN_OPENAI_COMPAT_KEY: PREWARM_VIRTUAL_KEY,
+          YX_GATEWAY_VIRTUAL_KEY: key.key,
+          MINIMAX_CN_API_KEY: key.key,
+          DSH_IMAGE_GEN_OPENAI_COMPAT_KEY: key.key,
           YX_GATEWAY_BASE_URL: this.instances.gatewayBaseUrl,
           YX_IMAGE_GATEWAY_BASE_URL: this.instances.imageGatewayBaseUrl,
           YX_STUDY_API_BASE: this.instances.studyApiBase,
@@ -1065,6 +1173,7 @@ export class InstanceManager {
         container_ip: container.endpoint.host,
         host_port: container.endpoint.port,
         volume_name: volume,
+        gateway_key_id: key.keyId,
       })) as InstanceRow;
       await this.runtime.start(container.id);
       const endpoint = await this.resolveStartedEndpoint(container.id, container.endpoint);
@@ -1098,6 +1207,10 @@ export class InstanceManager {
     if (row.volume_name) {
       await this.runtime.removeVolume(row.volume_name).catch(() => undefined);
     }
+    // 预热密钥是真实密钥：容器销毁后必须吊销，否则无人认领的密钥长期有效。
+    await this.keys.revoke(keySubject(id), null).catch((error) => {
+      this.logger(`吊销预热实例 ${id} 密钥失败：${safeErrorText(error)}`);
+    });
     await this.repo.updateStatus(id, "destroyed", { clearError: true }).catch(() => undefined);
   }
 
@@ -1123,6 +1236,9 @@ export class InstanceManager {
           : current;
         const destroying = await this.transition(stopped, "destroying");
         await this.transition(destroying, "destroyed");
+        await this.keys.revoke(keySubject(row.id), null).catch((error) => {
+          this.logger(`吊销预热实例 ${row.id} 密钥失败：${safeErrorText(error)}`);
+        });
         this.logger(`回收预热实例 ${row.id} 以腾出全局槽位`);
         return true;
       } catch (error) {

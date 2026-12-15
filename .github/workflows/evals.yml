@@ -4,7 +4,13 @@
 #   - 手动触发
 #   - PR 改到提示词、工具描述、技能文档、后端规则或评测本身时跑
 # 判定见 evals/gate.mjs：硬规则每次都要过，其余不低于 evals/baseline.json 里的下限。
-# 不生图。密钥只从仓库 secret 读；没配时这个作业跳过并说明，不算失败。
+# 不生图。密钥只从仓库 secret 读。没配密钥时：
+#   这个作业直接失败，并说明这是配置缺失而不是评测不通过。
+#   GitHub Actions 没有「neutral」出路：exit 78 早已失效，运行中的 check run
+#   也不能通过 API 改结论；job 级 if 跳过会如实显示为 Success。在绿色 no-op 和
+#   红色告警之间，这里选红色——合并页上的绿色 live 绝不能再表示「评测没跑」。
+#   没配 secret 期间不想让 PR 被红叉打扰的仓库，就不要把 live 设为必需 check；
+#   但只要它是必需 check，「没跑过模型」就必须挡住合并，而不是放行。
 name: evals
 
 on:
@@ -51,6 +57,9 @@ jobs:
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "### Agent 评测没有运行" >> "$GITHUB_STEP_SUMMARY"
             echo "仓库没有配置 secret \`MINIMAX_CN_API_KEY\`。在仓库 Settings → Secrets and variables → Actions 里添加后，这个作业才会调用模型。" >> "$GITHUB_STEP_SUMMARY"
+            echo "这次失败**不代表评测不通过**：是评测根本没有运行。模型行为没有任何证据，不要把这个红叉和评测退步混为一谈。" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::MINIMAX_CN_API_KEY 未配置，真实模型评测没有运行。绿色从未意味着评测通过；这里的失败是配置缺失，不是评测退步。"
+            exit 1
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi

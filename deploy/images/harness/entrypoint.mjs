@@ -48,8 +48,12 @@ const FORBIDDEN = [
   'MINIMAX_API_KEY', // 真实上游密钥只能存在网关
   'LITELLM_MASTER_KEY',
   'TENANT_TOKEN_SECRET',
+  'YX_TENANT_TOKEN_SECRET', // Spawner 实际使用的拼写；防御深度黑名单要覆盖两种写法
   'YX_BROWSER_PROOF_KEY',
   'YX_STUDENT_A5_BROWSER_PROOF_KEY',
+  'YX_A5_BROWSER_PROOF_KEY', // compose 外层叠加编排用的变量名
+  'YX_A5_DISPATCH_SECRET',
+  'YX_STUDENT_A5_DISPATCH_SECRET',
   'OPENAI_API_KEY',
   'AWS_ACCESS_KEY_ID',
   'AWS_SECRET_ACCESS_KEY',
@@ -486,9 +490,31 @@ function writeReadOnlyFile(target, content) {
 // 首签只用于引导。插件按请求读取同一路径，Spawner 可在容器运行时原子替换文件。
 const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
 if (tenantToken) {
-  const target = (process.env.YX_TENANT_TOKEN_FILE ?? '/data/tenant/token').trim()
+  // 路径是内部契约，不可配置：容器内续签脚本固定替换 /data/tenant/token。
+  // 自定义路径会让插件读自定义文件而 Spawner 续签默认路径，等于静默失去续期。
+  const custom = (process.env.YX_TENANT_TOKEN_FILE ?? '').trim()
+  if (custom && custom !== '/data/tenant/token') {
+    console.error(`[entrypoint] YX_TENANT_TOKEN_FILE 不可自定义（收到 ${custom.length} 字符的路径）；凭据路径固定为 /data/tenant/token，请移除该变量`)
+    process.exit(1)
+  }
+  const target = '/data/tenant/token'
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
-  writeReadOnlyFile(target, tenantToken)
+  // 原地重启（不受支持的运维路径，但排障时最容易被用到）不能把文件回滚成过期的首签：
+  // 如果卷里已经有更新鲜的凭据（Spawner 在线续签的原子替换结果），保留它。
+  // env 里的首签在容器创建后不会变，而续签后的文件才是当前有效凭据。
+  const expiryOf = token => {
+    try {
+      const payload = JSON.parse(Buffer.from(String(token).split('.')[1] ?? '', 'base64url').toString('utf8'))
+      return typeof payload.exp === 'number' ? payload.exp : 0
+    } catch { return 0 }
+  }
+  let existing = ''
+  try { existing = readFileSync(target, 'utf8').trim() } catch { /* 没有旧文件 */ }
+  if (existing && expiryOf(existing) > expiryOf(tenantToken)) {
+    console.error('[entrypoint] 数据卷里的租户凭据比容器首签更新（在线续签的结果）：保留卷内凭据，不回滚')
+  } else {
+    writeReadOnlyFile(target, tenantToken)
+  }
   process.env.YX_TENANT_TOKEN_FILE = target
   delete process.env.YX_TENANT_TOKEN
 }

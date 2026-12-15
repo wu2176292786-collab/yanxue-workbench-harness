@@ -29,6 +29,24 @@ export interface ImageCapabilities {
   unknownModel: { accepts: string[]; why: string }
 }
 
+/**
+ * dsh-image-gen 0.12.5 的 generate_image / edit_image 参数 schema 里 aspect_ratio 的枚举。
+ * 助手派单最终要经过这些工具的 schema 校验，所以批准时吸附画幅只能用这张表里的值：
+ * 能力表里更宽的比例（7:5、2:1、3:1、7:1、4:9）即便上游接受，工具本身也会拒绝。
+ * 宿主插件升级时要核对这张表。
+ */
+export const TOOL_ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9', '9:16', '21:9'] as const
+
+/** 批准批次用的比例列表：能力表过滤后，再收窄到宿主生图工具能接受的枚举。 */
+export function ratiosForApproval(
+  ratios: readonly string[],
+  model: string | undefined | null,
+  caps: ImageCapabilities | null | undefined,
+): string[] {
+  const tool = new Set<string>(TOOL_ASPECT_RATIOS)
+  return ratiosForModel(ratios, model, caps).filter((ratio) => tool.has(ratio))
+}
+
 function isCapabilities(value: unknown): value is ImageCapabilities {
   if (!value || typeof value !== 'object') return false
   const caps = value as Partial<ImageCapabilities>

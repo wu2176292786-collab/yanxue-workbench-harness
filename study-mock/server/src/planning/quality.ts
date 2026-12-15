@@ -184,7 +184,11 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
   else if (teachers === 0) add('G3', 'blocker', 'requirements', '带队教师人数为 0');
   // 师生比：标准值见 ./standards.ts（小学 1:15，其余 1:20，可按部署调整）。
   const ratio = ratioOf(doc);
-  if (ratio && ratio.perTeacher > ratio.max) {
+  if (ratio?.uncertain) {
+    const insufficient = ratio.perTeacher > ratio.max;
+    const needed = insufficient ? `，至少需要 ${Math.ceil(ratio.students / ratio.max)} 名带队教师` : '';
+    add('G3', insufficient ? 'blocker' : 'warning', 'requirements', `未识别学段，师生比暂按较严格的 1:${ratio.max} 核对${needed}，请补充学段`);
+  } else if (ratio && ratio.perTeacher > ratio.max) {
     add('G3', 'blocker', 'requirements', `${ratio.students} 名学生只有 ${ratio.teachers} 名带队教师，师生比 1:${Number(ratio.perTeacher.toFixed(1))}，超过${ratio.primary ? '小学' : '中学'} 1:${ratio.max} 的标准；至少需要 ${Math.ceil(ratio.students / ratio.max)} 名带队教师`);
   }
   if (value('contact') === null) add('G3', 'blocker', 'requirements', '还没有项目联系人（应急联络人）');

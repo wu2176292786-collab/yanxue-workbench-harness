@@ -5,8 +5,22 @@ import { HttpError } from './errors.ts';
 const used = new Map<string, number>();
 const actors = new WeakMap<FastifyRequest, 'agent' | 'user'>();
 const digests = new WeakMap<FastifyRequest, string>();
+
+/**
+ * 内容解析器在解析前调用：按原始字节记下请求体 digest。
+ * 工作台证明（x-yx-browser-proof）和 A5 插画证明（x-yx-a5-browser-proof）都绑定
+ * 原始请求体——Spawner 签发时对原始字节做 digest，后端验证必须用同一份字节，
+ * 不能用 JSON.stringify 重新序列化（pretty JSON 和紧凑 JSON 语义相同但字节不同）。
+ */
 export function rememberBody(req: FastifyRequest, body: string | Buffer) {
-  if (req.headers['x-yx-browser-proof']) digests.set(req, createHash('sha256').update(body).digest('hex'));
+  if (req.headers['x-yx-browser-proof'] || req.headers['x-yx-a5-browser-proof']) {
+    digests.set(req, createHash('sha256').update(body).digest('hex'));
+  }
+}
+
+/** 这个请求在解析时记下的原始字节 digest；没有证明头或没经过自定义解析器时为 undefined。 */
+export function rawBodyDigest(req: FastifyRequest): string | undefined {
+  return digests.get(req);
 }
 
 function verify(req: FastifyRequest, method: string, path: string, type: string, digest: string) {

@@ -714,6 +714,12 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: 'do
 }
 
 function MaterialRow({ row }: { row: ProjectMaterial }) {
+  const receipt = row.specs.acceptance as { by?: string; assetId?: string; at?: number; acceptedWarnings?: boolean; reviewKey?: string } | undefined;
+  const accepted = row.status === 'done' && row.assetId && receipt?.by === 'user' && receipt.assetId === row.assetId
+    && typeof receipt.at === 'number' && typeof receipt.reviewKey === 'string';
+  const status = row.status !== 'done' ? MATERIAL_STATUS_LABEL[row.status] : accepted ? '已验收' : '历史归档';
+  const note = row.status !== 'done' ? '在素材中心核对成品并验收' : !accepted ? '无人工验收记录'
+    : receipt?.acceptedWarnings ? '已接受自检风险' : '用户已确认成品';
   const override = typeof row.specs.titleOverride === 'string' && row.specs.titleOverride.trim()
     ? row.specs.titleOverride
     : null;
@@ -727,10 +733,10 @@ function MaterialRow({ row }: { row: ProjectMaterial }) {
       </td>
       <td className="pj-num">×{row.quantity}</td>
       <td>
-        <span className={`pj-status st-${row.status}`}>{MATERIAL_STATUS_LABEL[row.status]}</span>
+        <span className={`pj-status st-${row.status}`}>{status}</span>
       </td>
       <td>
-        <span className="pj-thumb-empty">在对话里说「生成这套物料」即可</span>
+        <span className="pj-thumb-empty">{note}</span>
       </td>
     </tr>
   );

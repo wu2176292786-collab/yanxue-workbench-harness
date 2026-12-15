@@ -183,6 +183,11 @@ export function shanghaiDate(at: Date): string {
   return new Date(at.getTime() + SHANGHAI_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/** 北京时间今天 00:00 对应的 UTC 时刻。 */
+export function shanghaiDayStart(now: Date): Date {
+  return new Date(Date.parse(`${shanghaiDate(now)}T00:00:00Z`) - SHANGHAI_OFFSET_MS);
+}
+
 /** 截止日与今天相差的自然日数（北京时间）；无截止信息返回 null。 */
 export function remainingDays(notice: Pick<NormalizedNotice, "deadlineAt" | "deadlineDate">, now: Date): number | null {
   const date = notice.deadlineDate ?? (notice.deadlineAt ? shanghaiDate(notice.deadlineAt) : null);

@@ -324,8 +324,15 @@ describeDb("instance lifecycle (fake runtime)", () => {
     });
   });
 
-  test("prewarm pool fills to 2 and is evicted to make room for a tenant", async () => {
-    const { manager, runtime } = await makeManager({
+  // 预热测试共用数据库：其他用例的预热行会干扰「认领最旧一行」的确定性，
+  // 每个预热用例开始前先排空。实例行是测试夹具，容器属于各用例自己的假运行时。
+  async function drainPrewarm() {
+    await pool.query("UPDATE instances SET status = 'destroyed' WHERE status = 'prewarmed'");
+  }
+
+  test("prewarm pool fills to 2 and a brand-new user adopts one in place", async () => {
+    await drainPrewarm();
+    const { manager, runtime, config } = await makeManager({
       YX_MAX_INSTANCES: "2",
       YX_PREWARM_SIZE: "2",
     });
@@ -338,18 +345,102 @@ describeDb("instance lifecycle (fake runtime)", () => {
     );
     assert.equal(prewarmedRows.rowCount, 2);
     assert.equal(runtime.activeContainers().length, 2);
+    // 预热实例创建时就有实例作用域的真实密钥，env 里不是占位符。
+    const warmSpec = runtime.activeContainers()[0].spec;
+    assert.match(warmSpec.env.YX_GATEWAY_VIRTUAL_KEY, /^sk-yx-mock-/);
+    assert.equal(warmSpec.tenantId, null);
 
     const outcome = await manager.ensureInstance(user);
     assert.equal(outcome.instance.status, "ready");
+    // 原地认领：实例行和容器就是预热的那一个，没有新建容器。
+    const warmRowIds = prewarmedRows.rows.map((row) => row.id);
+    assert.ok(warmRowIds.includes(outcome.instance.id), "首次用户应原地认领预热实例");
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 0, "认领不重建容器");
+    const row = await pool.query("SELECT * FROM instances WHERE id = $1", [outcome.instance.id]);
+    assert.equal(row.rows[0].user_id, user.userId);
+    assert.equal(row.rows[0].tenant_id, user.tenantId);
+    assert.equal(row.rows[0].volume_name, `yx-prewarm-${outcome.instance.id}-data`, "预热卷直接成为该用户的卷");
+    // 租户凭据经 docker exec 注入（不是容器 env），JWT 属于真实租户。
+    const container = runtime.activeContainers().find((c) => c.spec.instanceId === outcome.instance.id);
+    assert.ok(container.tenantTokens?.length >= 1, "认领时必须注入租户凭据");
+    const claims = verifyTenantToken(container.tenantTokens.at(-1), config.instances);
+    assert.equal(claims?.sub, user.tenantId);
+    assert.equal(claims?.inst, outcome.instance.id);
+    // 用量归属从 prewarm 占位主体改记到真实用户。
+    const attribution = await pool.query(
+      "SELECT user_id FROM user_key_hashes WHERE key_id = $1", [row.rows[0].gateway_key_id],
+    );
+    assert.equal(attribution.rows[0]?.user_id, user.userId);
 
     const afterRows = await pool.query(
       "SELECT status, count(*)::int AS count FROM instances GROUP BY status",
     );
     const counts = Object.fromEntries(afterRows.rows.map((row) => [row.status, row.count]));
     assert.equal(counts.ready, 1);
-    assert.equal(counts.prewarmed, 1);
-    assert.equal(counts.destroyed, 1, "腾槽位时销毁一个预热实例");
-    assert.equal(runtime.activeContainers().length, 2, "全局上限始终成立");
+    assert.equal(counts.destroyed ?? 0, 0, "认领不销毁任何实例");
+  });
+
+  test("a returning user never adopts prewarm again: boot reuses their adopted row and volume", async () => {
+    await drainPrewarm();
+    const { manager, runtime } = await makeManager({
+      YX_MAX_INSTANCES: "3",
+      YX_PREWARM_SIZE: "1",
+    });
+    const user = await makeUser("returning");
+    await manager.prewarmNow();
+    const prewarmRow = await pool.query("SELECT id FROM instances WHERE status='prewarmed' ORDER BY created_at ASC LIMIT 1");
+    // 首次使用：认领预热实例（本测试只有这一个候选）。
+    const first = await manager.ensureInstance(user);
+    assert.equal(first.instance.id, prewarmRow.rows[0].id, "首次使用应认领池中实例");
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 0, "认领不经过常规创建");
+    await manager.stopInstance(user.userId);
+    await manager.prewarmNow();
+
+    const again = await manager.ensureInstance(user);
+    assert.equal(again.instance.id, first.instance.id, "回访用户重启自己的行，不再认领");
+    const spec = runtime.createsForTenant(user.tenantId).at(-1).spec;
+    assert.equal(spec.volumeName, `yx-prewarm-${first.instance.id}-data`, "数据卷沿用认领时继承的预热卷");
+    assert.equal(spec.tenantId, user.tenantId, "重建容器带真实租户标签，续期的 label 核对恢复严格匹配");
+  });
+
+  test("adoption failure destroys the prewarm instance and falls back to cold boot", async () => {
+    await drainPrewarm();
+    const { manager, runtime } = await makeManager({
+      YX_MAX_INSTANCES: "2",
+      YX_PREWARM_SIZE: "1",
+    });
+    const user = await makeUser("adoptfail");
+    await manager.prewarmNow();
+    const prewarmRow = await pool.query("SELECT id FROM instances WHERE status='prewarmed' ORDER BY created_at ASC LIMIT 1");
+    const [warm] = runtime.activeContainers();
+    assert.equal(warm.spec.instanceId, prewarmRow.rows[0].id);
+    // 注入凭据失败：认领中途失败必须整体销毁（凭据可能已部分注入，不能放回池中）。
+    runtime.replaceTenantToken = async () => { throw new Error("exec broken"); };
+
+    const outcome = await manager.ensureInstance(user);
+    assert.equal(outcome.instance.status, "ready");
+    assert.notEqual(outcome.instance.id, prewarmRow.rows[0].id, "回落到常规冷启动");
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
+    assert.equal(runtime.mustGet(warm.id).removed, true, "认领失败的预热实例被销毁");
+    const destroyed = await pool.query("SELECT status FROM instances WHERE id = $1", [prewarmRow.rows[0].id]);
+    assert.equal(destroyed.rows[0]?.status, "destroyed");
+  });
+
+  test("eviction only fires when adoption is impossible: capacity pressure frees a slot", async () => {
+    await drainPrewarm();
+    // 上限 2、预热 2：金丝雀用户（固定镜像与预热不一致）不能认领，只能驱逐一个预热实例腾槽位。
+    const target = await makeUser("evictCanary0");
+    const { manager, runtime, config } = await makeManager({
+      ...pin(target), YX_MAX_INSTANCES: "2", YX_PREWARM_SIZE: "2",
+    });
+    await manager.prewarmNow();
+    assert.equal(runtime.activeContainers().length, 2);
+    const before = (await pool.query("SELECT count(*)::int AS c FROM instances WHERE status='destroyed'")).rows[0].c;
+    await manager.ensureInstance(target);
+    const after = (await pool.query("SELECT count(*)::int AS c FROM instances WHERE status='destroyed'")).rows[0].c;
+    assert.equal(after - before, 1, "不可认领时驱逐一个预热实例");
+    assert.ok(runtime.activeContainers().length <= 2, "全局上限始终成立");
+    void config;
   });
 
   test("health check failure marks the instance failed and returns 503", async () => {
@@ -538,6 +629,8 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const second = new InstanceManager({ config, pool, runtime: f.runtime, keys: f.keys, autoReaper: false, logger: () => {} });
     await second.start();
     cleanups.push(() => second.shutdown());
+    // 首轮续期是后台任务（不再阻塞 start）；renewTenantTokens 复用同一轮，等它落定再断言。
+    await second.renewTenantTokens();
     assert.equal(f.writes.length, 1);
     await second.prewarmNow();
     assert.equal(f.runtime.activeContainers().length, 2);
@@ -547,6 +640,55 @@ describeDb("instance lifecycle (fake runtime)", () => {
     await second.stopInstance(f.user.userId);
     await second.renewTenantTokens(f.due + 172800000);
     assert.equal(f.writes.length, 1);
+  });
+
+  test('续期失败按实例指数退避，成功后清零', async () => {
+    const f = await renewalFixture('backoffRenew', 300);
+    const write = f.runtime.replaceTenantToken;
+    f.runtime.replaceTenantToken = async () => { throw new Error('disk busy'); };
+    // 第一次失败：退避一轮（30s）。立刻再触发被跳过；31 秒后允许重试，但仍在失败，退避两轮。
+    await f.manager.renewTenantTokens(f.due);
+    assert.equal(f.writes.length, 0);
+    await f.manager.renewTenantTokens(f.due + 1000);
+    assert.equal(f.writes.length, 0, '退避期内不再 exec 容器');
+    await f.manager.renewTenantTokens(f.due + 31_000);
+    await f.manager.renewTenantTokens(f.due + 32_000);
+    assert.equal(f.writes.length, 0, '第二次失败后退避两轮（60s）');
+    // 恢复写入：61 秒后重试成功；成功后退避清零，下一轮立即可以再续。
+    f.runtime.replaceTenantToken = write;
+    await f.manager.renewTenantTokens(f.due + 93_000);
+    assert.equal(f.writes.length, 1);
+  });
+
+  test('an adopted prewarm-origin container keeps renewing despite its prewarm label', async () => {
+    await drainPrewarm();
+    const config = makeConfig({ YX_TENANT_TOKEN_TTL_SECONDS: '300', YX_PREWARM_SIZE: '1' });
+    const runtime = new FakeRuntime();
+    const keys = new MockVirtualKeyIssuer();
+    const writes = [];
+    const inspect = runtime.inspect.bind(runtime);
+    runtime.inspect = async id => {
+      const info = await inspect(id);
+      if (info) info.labels['yx.tenant-token-file'] = '1';
+      return info;
+    };
+    runtime.replaceTenantToken = async (id, value) => { writes.push({ id, value }); };
+    const manager = new InstanceManager({ config, pool, runtime, keys, autoReaper: false, logger: () => {} });
+    await manager.start();
+    cleanups.push(async () => { await manager.shutdown(); await runtime.shutdown(); });
+    const user = await makeUser('adoptRenew0');
+    await manager.prewarmNow();
+    const outcome = await manager.ensureInstance(user);
+    const container = runtime.activeContainers().find((c) => c.spec.instanceId === outcome.instance.id);
+    assert.ok(container, '认领的预热容器在运行');
+    // 预热出身的容器 label 仍是 yx.prewarm=true 且没有 yx.tenant-id：续期必须按
+    // yx.instance-id + 数据库归属核对放行，不能因为 label 拒绝续期。
+    const adoptWrite = writes.find((w) => w.id === container.id);
+    assert.ok(adoptWrite, '认领时已注入首个凭据');
+    const claims = verifyTenantToken(adoptWrite.value, config.instances);
+    const due = (claims.exp - 150) * 1000;
+    await manager.renewTenantTokens(due);
+    assert.equal(writes.filter((w) => w.id === container.id).length, 2, '预热出身实例到期前正常续期');
   });
 
   test('rejects stale ownership and old images, never uses an old container after stop/ensure', async () => {

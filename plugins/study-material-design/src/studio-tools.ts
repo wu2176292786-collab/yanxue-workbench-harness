@@ -78,11 +78,11 @@ export function describePrompt(result: StudioPromptResult): string {
     `已按图像工作台的规则拼好「${result.material.name}」的生图提示词：成品 ${result.size.text}，出图比例 ${result.aspectRatio}${result.exactRatio ? '' : '（和成品比例不同）'}。`,
     result.filledFromProject.length ? `从项目资料带入：${result.filledFromProject.map(f => `${f.label}「${f.value}」`).join('、')}。` : '',
     result.visualSpecRevision !== null ? `已用上这个项目的视觉规范（第 ${result.visualSpecRevision} 版）。` : '',
-    '把下面的参数原样传给 generate_image，不要改写提示词：',
+    '服务端权威提示词如下，不要改写；项目物料生成只能经 study_generate_approved_image 使用它：',
     JSON.stringify(result.imageGenArgs, null, 2),
     ...result.notes.map(note => `注意：${note}`),
     result.drawn.length ? `出图后逐字核对这些文字：${result.drawn.map(d => `${d.label}「${d.value}」`).join('、')}。` : '这张图不应出现任何文字。',
-    result.material.projectMaterialId ? `归档时 study_register_asset 的 materialId 用 ${result.material.projectMaterialId}。` : '',
+    result.material.projectMaterialId ? `保存素材时 study_register_asset 的 materialId 用 ${result.material.projectMaterialId}。` : '',
   ].filter(Boolean).join('\n')
 }
 
@@ -91,7 +91,7 @@ const NEXT_TEXT: Record<string, string> = {
   confirm: '等用户在物料清单里确认；确认前不能生成，不要替用户确认',
   fill: '补齐必填项（问用户，或用 study_sheet_update 填用户说过的内容）',
   generate: '内容齐了。要生成得先有用户批准的批次：告诉用户这次要生成哪几行、共几张，请用户在物料清单里勾选并点「交给助手生成」',
-  archive: '出图后请用户挑选；用户选定的那张用 study_register_asset 归档（带 materialRowId）',
+  archive: '用 study_register_asset 保存用户选定的稿件（带 projectId 和 materialRowId），请用户在素材中心点「验收物料」',
 }
 
 export function describeSheetItem(item: StudioSheetItem): string {
@@ -101,8 +101,9 @@ export function describeSheetItem(item: StudioSheetItem): string {
     `- ${item.rowId} · ${item.name} ×${item.quantity} · ${item.size?.text ?? ''} · 第 ${item.revision} 版 · ${item.stateLabel}${item.addedBy === 'agent' ? (item.requestedAs ? `（用户点名：${item.requestedAs}）` : '（你提议的，用户没点名）') : ''}${item.changedAfterArchive ? '（归档后内容又改过，成品可能对不上）' : ''}`,
     values ? `  内容：${values}` : '  内容：还没填',
     item.missing?.length ? `  缺必填：${item.missing.map(m => `${m.key}（${m.label}）`).join('、')}` : '',
+    item.assetId ? (item.acceptance ? (item.acceptance.acceptedWarnings ? '  用户已验收并接受自检风险。' : '  用户已验收。') : '  历史归档没有人工验收记录，请勿声称用户已验收。') : '',
     item.check ? `  出稿自检：${item.check.items.filter(i => i.level !== 'ok').map(i => i.text).join('；') || '像素、比例、印刷精度都对得上'}。把没过的项如实告诉用户，不要说「已检查无误」。` : '',
-    item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准发起过生成，不要再生成第二次' : item.run.valid ? '用户已批准，可以用 study_sheet_prompt 发起生成（只有一次）' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
+    item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准派发过生成，不要再生成第二次' : item.run.valid ? '用户已批准，可以用 study_generate_approved_image 执行（只有一次）' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
     item.next && !(item.run && item.next === 'generate') ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
   ].filter(Boolean).join('\n')
 }
@@ -195,7 +196,7 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_sheet_prompt',
-      description: '按物料清单上这一行的内容拼生图提示词，并在清单上记下「已发起生成」。只对用户批准的生成批次里的行有效（study_sheet_get 会写明有没有批次、还能发起几张），每行只能发起一次；没有批次时请用户在图像工作台的物料清单里勾选并点「交给助手生成」。不生图、不扣积分；拿到 imageGenArgs 后原样交给 generate_image，每行只生成一张。批次里的行逐行做完，做完汇报，不要做批次以外的行。',
+      description: '按物料清单上这一行的内容预览生图提示词。它是只读检查，不派发、不扣积分，也不代表可以生成。真正生成必须用 study_generate_approved_image；它会领取服务端一次性派单并原样提交一次。没有批次时请用户在图像工作台的物料清单里勾选并点「交给助手生成」。不要直接调用 generate_image/generate_images/edit_image。',
       parameters: {
         projectId: PROJECT_ID,
         rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）' },
@@ -203,7 +204,7 @@ export function studioTools(api: StudioToolApi) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value: any) => [{ type: 'text', text: `${value.alreadyRequested ? '注意：这一行在本批次里已经发起过生成。如果上一次已经把参数交给了 generate_image，不要再生成第二次（会重复扣费）；只有确认上一次没有提交成功时才用下面的参数。\n' : ''}${describePrompt(value as StudioPromptResult)}\n归档时 study_register_asset 带 projectId 和 materialRowId ${value.rowId}。` }],
+        render: (_args, value: any) => [{ type: 'text', text: `${value.alreadyRequested ? '注意：这一行在本批次里已经发起过生成。如果上一次已经把参数交给了 generate_image，不要再生成第二次（会重复扣费）；只有确认上一次没有提交成功时才用下面的参数。\n' : ''}${describePrompt(value as StudioPromptResult)}\n入库时 study_register_asset 带 projectId 和 materialRowId ${value.rowId}。` }],
       },
       async execute(args, exec) {
         return await api.sheetPrompt(args.projectId, args.rowId, args.model ? { model: args.model } : {}, exec.signal) as any
@@ -226,7 +227,7 @@ export function studioTools(api: StudioToolApi) {
     }),
     defineTool({
       name: 'study_studio_prompt',
-      description: '按图像工作台的规则，把一种物料和填写内容拼成生图提示词（和用户在图像工作台里点「生成」用的是同一段）。不生图、不扣积分。只填用户说过的或项目里有的内容；values 的 key 必须来自 study_list_materials。带 projectId 时，空着的字段从项目资料带入，并用上项目的视觉规范。拿到 imageGenArgs 后原样交给 generate_image。',
+      description: '按图像工作台的规则，把一种物料和填写内容拼成生图提示词（和用户在图像工作台里点「生成」用的是同一段）。不生图、不扣积分，也不构成付费授权。只填用户说过的或项目里有的内容；values 的 key 必须来自 study_list_materials。带 projectId 时，空着的字段从项目资料带入，并用上项目的视觉规范。项目物料要生成时，不要直接调用 generate_image；先让用户在图像工作台批准批次，再用 study_generate_approved_image。',
       parameters: {
         materialId: { type: 'string', required: true, description: '物料 id，来自 study_list_materials' },
         values: { type: 'object', additionalProperties: true, description: '字段 key → 文字。key 只能用这种物料的字段 key' },

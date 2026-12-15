@@ -120,7 +120,7 @@ exec dsh study-lite \
 | `YX_INSTANCE_HOST` | 是 | `i-7f3a.<domain>` | 本实例的公开 authority（每实例子域名），供 entrypoint 组装 `--public-url`/`--trusted-host`；不得含 scheme 或路径 |
 | `YX_TENANT_ID` | 是 | `t_9c1b…` | 与租户凭据 `sub` 一致；仅用于日志/展示，**不得**作为后端鉴权依据 |
 | `YX_TENANT_TOKEN` | 是 | `<JWT>`（格式见契约 3 §3.2） | 首签仅在容器初始化时使用，预热实例不注入。格式与校验见 [instance-backend.md](instance-backend.md) §3 |
-| `YX_TENANT_TOKEN_FILE` | 否 | `/data/tenant/token` | 入口落盘后只给业务进程传文件路径，每次请求重新读取。文件权限 `0400`，归容器运行用户所有 |
+| `YX_TENANT_TOKEN_FILE` | 否（固定值） | `/data/tenant/token` | **路径是固定契约，不可自定义**：容器内续签脚本固定替换此路径，entrypoint 收到任何其他取值会拒绝启动。入口落盘后只给业务进程传文件路径，每次请求重新读取。文件权限 `0400`，归容器运行用户所有 |
 | `YX_TENANT_TOKEN_TTL_SECONDS` | 否 | `86400` | Spawner 配置，决定签发期限和提前续签时间，不传入实例 |
 
 ### 4.3 模型网关
@@ -152,6 +152,9 @@ exec dsh study-lite \
 | `LITELLM_MASTER_KEY` | 网关管理密钥，只允许在宿主机 |
 | 云厂商 AK/SK、COS 密钥、SMS 密钥 | 实例不需要 |
 | `TENANT_TOKEN_SECRET` | 租户凭据签名密钥，只允许 Spawner 与研学后端持有 |
+| `YX_TENANT_TOKEN_SECRET` | 同上（entrypoint 黑名单显式剥离） |
+| `YX_BROWSER_PROOF_KEY` | 浏览器操作证明签名密钥，只允许 Spawner 与研学后端持有；传进实例等于把「用户」身份让给 Agent |
+| `YX_A5_BROWSER_PROOF_KEY` / `YX_A5_DISPATCH_SECRET` / `YX_STUDENT_A5_DISPATCH_SECRET` | A5 学生手册/派单密钥，同理不得进实例 |
 | 其他租户的 `YX_TENANT_TOKEN` / 虚拟密钥 | 严格一租户一实例 |
 
 ---
@@ -174,6 +177,7 @@ exec dsh study-lite \
 - `/data` 卷已存在但 `profiles/study-lite` 缺失：entrypoint 必须重建符号链接，而不是把 profile 写进卷（避免版本漂移）。
 - 卷被两个容器同时挂载：Spawner 必须通过租户锁阻止；否则会话/凭据文件会互相覆盖。
 - 卷写满：容器内写入失败；Spawner 必须把磁盘用量纳入监控（M7），并在创建前检查剩余空间。
+- **原地 `docker restart` / `start` 不是受支持的运维路径**（滚动实例必须走 stop→ensure），但排障时最容易被用到：entrypoint 在写首签前比较卷内凭据与容器首签的 JWT `exp`，卷内凭据更新鲜（在线续签的结果）时保留卷内文件、不回滚成已过期的首签。
 - `.credentials.yaml` 包含 `client-connection/browser-session` 签名密钥；它是实例自己的凭据，不是上游密钥，但仍不得导出或写入日志。**〔SPIKE-02 回填〕** 该签名密钥持久化在卷内（不是每次随机），因此卷与 authority 不变时旧 Cookie 在重启后仍有效；这不改变「必须重新捕获 launch token」的要求。卷被删除/替换等于换身份，旧 Cookie 全部失效。
 - **profile 目录可能被 dsh 写入**（例如 `.plugin-manager/`）：entrypoint 必须把这类子目录指向 `/data` 下的可写路径，同时保持 profile 配置本身只读；不能因为启动写入而把 profile 源码复制进用户卷。**[待验证 S1-5]**
 - 进程 cwd 必须是 `/data/workspace`；entrypoint 在 exec 前 `cd` 到该目录。
@@ -336,6 +340,8 @@ exec dsh study-lite \
 | `prewarmed` | `ready` | 分配给租户 | 池中有可用实例 | 绑定 `tenantId`；挂载租户卷；重新注入凭据并重启/重配 |
 | `prewarmed` | `stopping` | 池缩容/超时 | — | 移除临时容器 |
 
+> **实现口径（2026-12-15 第二轮修订）**：Docker 容器创建后 env、label、挂载都不可变，上表「挂载租户卷；重新注入凭据并重启/重配」的原始设计在 Docker 上不可能实现。实际实现是**原地认领**：只适用于首次使用、没有任何实例行（即没有已有数据卷）的用户。认领时容器、卷、密钥原样继承——密钥在预热创建时就是实例作用域的真实密钥（`yx-user-inst-<instanceId>` 别名）；租户凭据经 docker exec 原子注入 `/data/tenant/token`，实例插件按请求读取即生效；用量归属按密钥指纹登记到真实用户。回访用户重启自己的行、重建容器，不消耗预热池。认领中途失败整体销毁该预热实例（凭据可能已注入，不能放回池中），用户回落常规冷启动。续期的 label 核对按 `yx.instance-id` + 数据库归属放行预热出身的容器。已知妥协：被认领实例 env 里的 `YX_TENANT_ID` 恒为 `__prewarm__`（仅日志展示用途，后端鉴权只认租户 JWT）；卷名保留 `yx-prewarm-<id>-data`；跨 Spawner 重启认领时密钥明文不在内存，用量归属在面板显示为未映射。
+
 ### 9.3 默认参数（可配置）
 
 | 参数 | 默认值 | 说明 |
@@ -410,7 +416,7 @@ prewarmed ──分配──→ ready
 
 1. 冷启动：无卷、无预热 → 15s 内 `ready`。
 2. 热启动：卷存在、旧 Cookie 仍在 → 仍按新 token 重新交换。
-3. 预热池命中：分配后重新注入租户凭据与虚拟密钥；不得复用上一租户的会话。
+3. 预热池命中（首次用户原地认领）：容器与卷原样继承，docker exec 注入租户凭据；虚拟密钥沿用预热时签发的实例作用域密钥；不得复用上一租户的会话（预热实例从未登录，卷内无会话数据）。
 4. 容器 IP 变化：默认公开 authority 下 Cookie 不失效，只更新代理目标；实例进程重启使 launch token 变化时，必须重新交换 Cookie。
 5. 两个标签页同时访问：共用一个实例；每个标签页的 WebSocket 各申请一条独立 `apiCookie` 槽位（各自 `/connect`），对应各自的上游 mux；若出现 `409`，说明复用了旧 Cookie，应重新 `/connect`，不要排队或复用连接。
 6. 用户在 UI 中点击确认（成本确认/方案确认/设计评审）：`/connect` 未带 `interactions=answer` 时事件被拒；Spawner 必须显式声明 `answer`，并确认该操作经 API Cookie 对应的 Peer 转发。

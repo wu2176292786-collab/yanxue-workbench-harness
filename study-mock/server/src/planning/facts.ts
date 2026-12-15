@@ -12,6 +12,7 @@ import { studentHandbookContainsPrivate, type Audience } from './handbook.ts';
 import { CATEGORY_LABEL, REQUIREMENT_FIELDS, type ItineraryItem, type PlanningDoc } from './model.ts';
 import { tripDays } from './quality.ts';
 import { standards } from './standards.ts';
+import { mentions } from './quantities.ts';
 
 const PENDING = '待确认';
 const KIND: Record<ItineraryItem['kind'], string> = { course: '课程', transfer: '交通', meal: '用餐', rest: '休息', other: '其他' };
@@ -27,17 +28,26 @@ function text(doc: PlanningDoc, key: string): string {
 const cnDate = (iso: string) => { const [y, m, d] = iso.split('-').map(Number); return `${y}年${m}月${d}日`; };
 export function datesText(doc: PlanningDoc): string {
   const start = raw(doc, 'startDate'), end = raw(doc, 'endDate');
-  if (typeof start !== 'string') return PENDING;
-  return typeof end === 'string' && end !== start ? `${cnDate(start)}至${cnDate(end)}` : cnDate(start);
+  if (typeof start !== 'string') return typeof end === 'string' ? `开始日期待确认，${cnDate(end)}结束` : PENDING;
+  if (typeof end !== 'string') return `${cnDate(start)}开始，结束日期待确认`;
+  return end !== start ? `${cnDate(start)}至${cnDate(end)}` : cnDate(start);
 }
 /** 活动天数；起止日期不全时为 null。和质量门用同一个算法。 */
 export const daysOf = (doc: PlanningDoc): number | null => tripDays(doc);
 /** 师生比：每名带队教师对应多少名学生；人数不全时为 null。 */
-export function ratioOf(doc: PlanningDoc): { students: number; teachers: number; perTeacher: number; max: number; primary: boolean } | null {
+export function ratioOf(doc: PlanningDoc): { students: number; teachers: number; perTeacher: number; max: number; primary: boolean; uncertain: boolean } | null {
   const students = raw(doc, 'students'), teachers = raw(doc, 'teachers');
   if (typeof students !== 'number' || typeof teachers !== 'number' || students <= 0 || teachers <= 0) return null;
-  const primary = raw(doc, 'schoolStage') === 'primary' || /小学/.test(String(raw(doc, 'grade') ?? ''));
-  return { students, teachers, perTeacher: students / teachers, max: primary ? standards().ratio.primary : standards().ratio.secondary, primary };
+  const stage = raw(doc, 'schoolStage');
+  const grade = String(raw(doc, 'grade') ?? '').normalize('NFKC').replace(/\s/g, '');
+  // “十一年级”不能匹配末尾的“一年级”，“初中一年级”也不能按小学算。
+  const secondaryGrade = /初中|高中|[初高][一二三123]|(?:[七八九十]|十一|十二|[789]|1[012])年级/.test(grade);
+  const primary = stage === 'primary' || /小学|小[一二三四五六1-6]/.test(grade)
+    || /(?<![\d十初高]|初中|高中)[一二三四五六1-6](?:年级|[-–—至到、][一二三四五六七八九1-9]年级)/.test(grade);
+  const uncertain = !primary && !secondaryGrade && stage !== 'junior' && stage !== 'senior' && stage !== 'other';
+  const limits = standards().ratio;
+  const max = uncertain ? Math.min(limits.primary, limits.secondary) : primary ? limits.primary : limits.secondary;
+  return { students, teachers, perTeacher: students / teachers, max, primary, uncertain };
 }
 const ratioText = (doc: PlanningDoc) => { const r = ratioOf(doc); return r ? `1:${Number(r.perTeacher.toFixed(1))}` : PENDING; };
 const yuan = (minor: number) => `${(minor / 100).toLocaleString('zh-CN', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })} 元`;
@@ -120,36 +130,22 @@ export function handbookFacts(doc: PlanningDoc, audience: Audience, key: string)
 
 // ── 正文里的数字和策划数据对不对得上 ─────────────────────────────
 
-/** 「每组 20 名学生」「至少 2 名带队教师」这类不是在说总数。 */
-const PARTIAL = /[每各]|至少|不超过|不少于|以内|小组|一组|一队|一车|一班/;
-function mentions(body: string, patterns: RegExp[], skipPartial: boolean): { n: number; quote: string }[] {
-  const found: { n: number; quote: string }[] = [];
-  for (const pattern of patterns) for (const match of body.matchAll(pattern)) {
-    if (skipPartial && PARTIAL.test(body.slice(Math.max(0, match.index - 6), match.index))) continue;
-    found.push({ n: Number(match[1]), quote: match[0].replace(/\s+/g, ' ').trim() });
-  }
-  return found;
-}
-
-/**
- * 正文里写的学生人数、带队教师人数、活动天数和策划数据不一致的地方。只报有把握的：
- * 学生人数只看量级接近总数的（不到一半的多半是在说分组），阿拉伯数字以外的写法不看。
- */
+/** 核对学生、带队教师和天数。学生人数只看接近总数的量级，避免误报分组人数。 */
 export function factMismatches(doc: PlanningDoc, body: string): string[] {
   const out: string[] = [];
   const students = raw(doc, 'students'), teachers = raw(doc, 'teachers'), days = daysOf(doc);
   if (typeof students === 'number') {
-    for (const m of mentions(body, [/(\d{2,5})\s*(?:名|位|个)?\s*(?:学生|同学|学员)/g, /(?:学生|同学|学员)(?:人数)?\s*(?:共|为|约|：|:)?\s*(\d{2,5})\s*(?:人|名)/g], true)) {
+    for (const m of mentions(body, 'students')) {
       if (m.n !== students && m.n * 2 >= students) out.push(`写的是「${m.quote}」，策划数据里学生人数是 ${students}`);
     }
   }
   if (typeof teachers === 'number') {
-    for (const m of mentions(body, [/(\d{1,3})\s*(?:名|位|个)?\s*带队(?:教师|老师)/g, /带队(?:教师|老师)(?:人数)?\s*(?:共|为|：|:)?\s*(\d{1,3})\s*(?:人|名|位)/g], true)) {
+    for (const m of mentions(body, 'teachers')) {
       if (m.n !== teachers) out.push(`写的是「${m.quote}」，策划数据里带队教师是 ${teachers} 人`);
     }
   }
   if (days !== null) {
-    for (const m of mentions(body, [/(?:共|为期|历时|全程)\s*(\d{1,2})\s*天/g], false)) {
+    for (const m of mentions(body, 'days')) {
       if (m.n !== days) out.push(`写的是「${m.quote}」，策划数据里活动是 ${days} 天`);
     }
   }

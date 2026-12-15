@@ -2,12 +2,13 @@
 # Wave2 云上部署（在云服务器的仓库副本里执行）。
 #
 #   cd /root/yx-workbench-cloud/deploy/cloud
-#   cp .env.example .env   # 填写密钥
-#   ./deploy.sh
+#   [ -e .env ] || install -m 0600 .env.example .env   # 仅首次创建并填写配置
+#   bash deploy.sh
 #
 # 幂等：可重复执行。每一步失败即停并打印原因。
 # 不触碰任何非 yx- 资源；不写 22/80/443 端口；不重启 Docker。
 
+set +x  # 即使调用方开启跟踪也不输出密钥
 set -euo pipefail
 
 CLOUD_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -19,9 +20,15 @@ COMPOSE="docker compose -f docker-compose.yml --env-file .env"
 fail() { echo "[deploy] FAIL: $*" >&2; exit 1; }
 step() { echo; echo "==[deploy]== $*"; }
 
-[ -f .env ] || fail ".env 不存在：cp .env.example .env 并填写密钥"
+if [ "${1:-}" = "--a5-pilot" ]; then
+  fail "--a5-pilot 仅供 prepare-proof-env.py 准备密钥使用，试点请按 README 单独部署"
+fi
+[ -f .env ] || fail ".env 不存在，请先按 README 创建并填写部署配置"
 [ "$(uname -s)" = "Linux" ] || fail "本脚本只能在云服务器（Linux）上执行"
 [ "$(id -u)" -eq 0 ] || fail "需要 root（seccomp 安装 / nftables）"
+
+# 必须在写 /etc/yx、生成其他令牌、修改编排或构建镜像前完成。默认不启用 A5。
+python3 -I -B "$CLOUD_DIR/prepare-proof-env.py" .env || fail "浏览器证明配置未通过，已停止部署"
 
 # ── 1. seccomp profile（Path B，R3 §6.1）─────────────────────────────────
 step "1/7 安装 seccomp profile 到 /etc/yx/"
