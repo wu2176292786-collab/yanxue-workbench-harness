@@ -170,13 +170,23 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
 
   useEffect(() => {
     void syncProject()
-    planningApi.projects().then(r => setProjects(r.projects), () => { /* 项目列表只用于切换，取不到时仍可查看当前项目 */ })
+    let serial = 0
+    const refreshList = () => {
+      const request = ++serial
+      void planningApi.projects().then(r => { if (request === serial) setProjects(r.projects) }, () => { /* 不打断当前项目 */ })
+    }
+    refreshList()
+    window.addEventListener('study:projects-changed', refreshList)
     // 项目空间切换当前项目时，研学外壳在同一个 window 派发 study:workspace-changed
     // （plugins/study-material-design/src/client/shell.tsx）。此前只靠 20 秒轮询，
     // 标签页长时间显示旧项目数据，用户可能把数据改到错误项目（feature-test 问题 2）。
     const onWorkspaceChanged = () => void syncProject()
     window.addEventListener('study:workspace-changed', onWorkspaceChanged)
-    return () => window.removeEventListener('study:workspace-changed', onWorkspaceChanged)
+    return () => {
+      ++serial
+      window.removeEventListener('study:projects-changed', refreshList)
+      window.removeEventListener('study:workspace-changed', onWorkspaceChanged)
+    }
   }, [syncProject])
 
   useEffect(() => {
@@ -286,11 +296,19 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
 
   const switchProject = async (id: string) => {
     if (focus.current.pending) return
+    // 由外壳在项目自己的对话中打开，独立运行时只切换项目，不把旧草稿关联给新项目。
+    const project = projects.find(p => p.projectId === id)
+    if (project && !window.dispatchEvent(new CustomEvent('study:open-planning-project', {
+      cancelable: true, detail: { projectId: id, name: project.name },
+    }))) return
     const serial = ++focus.current.serial
     focus.current.pending = true
     try {
-      await planningApi.focusProject(id, sessionId)
-      if (serial === focus.current.serial) selectProject(id)
+      await planningApi.focusProject(id)
+      if (serial === focus.current.serial) {
+        selectProject(id)
+        window.dispatchEvent(new Event('study:workspace-changed'))
+      }
     } catch (error) {
       if (serial === focus.current.serial) setNotice({ tone: 'error', text: errText(error) })
     } finally {

@@ -133,7 +133,6 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
   const [sortOpen, setSortOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ProjectListItem | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const sortRef = useRef<HTMLButtonElement>(null);
   const seq = useRef(0);
 
@@ -246,22 +245,6 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
       });
     } catch (err) {
       toast(errText(err), { tone: 'error' });
-    }
-  };
-
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      await projectApi.delete(deleteTarget.projectId);
-      setProjects((list) => (list ? list.filter((p) => p.projectId !== deleteTarget.projectId) : list));
-      toast(`已删除「${deleteTarget.name}」`);
-      setDeleteTarget(null);
-      void load();
-    } catch (err) {
-      toast(errText(err), { tone: 'error' });
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -390,28 +373,15 @@ function ProjectDashboard({ select }: { select?: (id: string | null) => void }) 
       )}
 
       {createOpen && (
-        <CreateProjectModal onClose={() => setCreateOpen(false)} onCreated={onCreated} />
+        <CreateProjectModal onClose={() => { setCreateOpen(false); void load(); }} onCreated={onCreated} />
       )}
 
-      <Modal open={deleteTarget !== null} onClose={() => (deleting ? undefined : setDeleteTarget(null))} title="删除项目" width={460}>
-        {deleteTarget && (
-          <div className="pj-confirm">
-            <p className="pj-confirm-note">
-              确定要删除「{deleteTarget.name}」吗？项目档案及其 {deleteTarget.materialCounts.total} 行物料清单会被永久删除，且不可撤销。
-              已生成的图片素材、关联对话和任务记录会保留；若只想收起项目，请使用「归档项目」。
-            </p>
-            <div className="pj-confirm-actions">
-              <button type="button" className="mini-btn" onClick={() => setDeleteTarget(null)} disabled={deleting}>
-                取消
-              </button>
-              <button type="button" className="mini-btn pj-danger" onClick={() => void confirmDelete()} disabled={deleting}>
-                {deleting && <Loader2 size={14} className="pj-spin" aria-hidden />}
-                确认删除
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      {deleteTarget && <DeleteProjectModal project={deleteTarget} onClose={() => { setDeleteTarget(null); void load(); }} onDeleted={() => {
+        setProjects(list => list?.filter(p => p.projectId !== deleteTarget.projectId) ?? null);
+        toast(`已删除「${deleteTarget.name}」`);
+        setDeleteTarget(null);
+        void load();
+      }} />}
     </div>
   );
 }
@@ -810,7 +780,54 @@ function FormField({
   );
 }
 
-function CreateProjectModal({
+export const PROJECTS_CHANGED = 'study:projects-changed';
+
+export function DeleteProjectModal({ project, onClose, onDeleted }: {
+  project: Pick<Project, 'projectId' | 'name'> & Partial<Pick<Project, 'school' | 'activityDate'>>;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
+  const confirm = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setDeleting(true);
+    try {
+      const result = await projectApi.delete(project.projectId);
+      if (!result.ok || result.deleted !== project.projectId) throw new Error('未能确认删除结果，请刷新项目列表。');
+    } catch (err) {
+      const unknown = !(err instanceof ApiError) || err.status >= 500 || err.status === 404;
+      setUncertain(unknown);
+      setError(unknown ? '无法确认删除结果，请先返回列表核对。' : errText(err));
+      setDeleting(false);
+      submitting.current = false;
+      return;
+    }
+    window.dispatchEvent(new Event(PROJECTS_CHANGED));
+    onDeleted();
+  };
+  return <Modal open title="删除项目" width={450} onClose={() => { if (!submitting.current) onClose(); }}>
+    <div className="pj-confirm">
+      <div style={{ overflowWrap: 'anywhere' }}>
+        <b>{project.name}</b>
+        <p className="pj-confirm-note">{[project.school, project.activityDate, `编号末六位 ${project.projectId.slice(-6)}`].filter(Boolean).join(' · ')}</p>
+      </div>
+      <p className="pj-confirm-note">项目资料、物料清单、策划内容及历史版本、视觉规范和主视觉关联将一并删除，<strong>无法撤销</strong>。已有对话和素材中心的文件会保留。</p>
+      {error && <div role="alert" className="pj-field-error">{error}</div>}
+      <div className="pj-confirm-actions">
+        <button type="button" className="mini-btn" data-autofocus onClick={onClose} disabled={deleting}>{uncertain ? '返回列表' : '取消'}</button>
+        <button type="button" className="mini-btn pj-danger" onClick={() => void confirm()} disabled={deleting || uncertain}>
+          {deleting ? '删除中…' : '确认删除'}
+        </button>
+      </div>
+    </div>
+  </Modal>;
+}
+
+export function CreateProjectModal({
   onClose,
   onCreated,
 }: {
@@ -829,6 +846,8 @@ function CreateProjectModal({
   const [showFields, setShowFields] = useState(false);
   const [withSuggestions, setWithSuggestions] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const submitting = useRef(false);
   const [fields, setFields] = useState<DraftFields>(EMPTY_FIELDS);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -888,6 +907,7 @@ function CreateProjectModal({
   };
 
   const submit = async () => {
+    if (submitting.current || parsing || uncertain) return;
     const trimmed = name.trim();
     if (!trimmed) {
       setNameError('请填写项目名称');
@@ -916,6 +936,7 @@ function CreateProjectModal({
       courses,
     };
 
+    submitting.current = true;
     setCreating(true);
     try {
       const { project } = await projectApi.create(payload);
@@ -931,9 +952,13 @@ function CreateProjectModal({
           toast(`项目已创建，但建议物料未写入：${errText(err)}`, { tone: 'error' });
         }
       }
+      window.dispatchEvent(new Event(PROJECTS_CHANGED));
       onCreated(project);
     } catch (err) {
-      toast(errText(err), { tone: 'error' });
+      submitting.current = false;
+      const unknown = !(err instanceof ApiError) || err.status >= 500;
+      setUncertain(unknown);
+      setNameError(unknown ? '无法确认创建结果，请先返回列表核对。' : errText(err));
     } finally {
       setCreating(false);
     }
@@ -942,9 +967,9 @@ function CreateProjectModal({
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={() => { if (!submitting.current) onClose(); }}
       title="新建项目"
-      subtitle="只需一个名称；粘贴或上传策划方案可自动填写项目信息（不生成图片、不计费）"
+      subtitle="填写名称即可创建，也可以粘贴或上传策划方案，自动填写项目信息。"
       width={680}
     >
       <div className="pj-form">
@@ -956,6 +981,9 @@ function CreateProjectModal({
           <input
             id="pj-name"
             className="pj-input"
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+            }}
             maxLength={60}
             value={name}
             onChange={(e) => {
@@ -1170,7 +1198,7 @@ function CreateProjectModal({
             type="button"
             className="mini-btn pj-primary"
             onClick={() => void submit()}
-            disabled={creating}
+            disabled={creating || parsing || uncertain}
           >
             {creating ? <Loader2 size={14} className="pj-spin" aria-hidden /> : <Plus size={14} aria-hidden />}
             {creating ? '创建中…' : '创建项目'}

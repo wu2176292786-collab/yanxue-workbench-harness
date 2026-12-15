@@ -3,7 +3,11 @@ import { BRAND_MARK, BRAND_WORDMARK } from './brand-assets.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './ui.tsx'
-import { projectConversations, rememberStudySession } from './session-focus.ts'
+import { Plus, Trash2 } from 'lucide-react'
+import { CreateProjectModal, DeleteProjectModal, PROJECTS_CHANGED } from './pages/Projects.tsx'
+import { projectApi } from './pages/api-projects.ts'
+import { toast, ToastHost } from './pages/kit.tsx'
+import { projectConversations, rememberStudySession, type ReadFallback } from './session-focus.ts'
 import { CreditsPill } from './credits/CreditsPill.tsx'
 import { useCredits, useCreditsAutoRefresh } from './credits/store.ts'
 import { formatCredits } from './credits/api.ts'
@@ -235,7 +239,8 @@ export function RecentSessionsMenu({ useSessionList, onOpen, currentId }: {
 
 export interface ProjectRow { projectId: string; name: string; school?: string | null; activityDate?: string | null; status?: string }
 /** 进入一个项目：sessionId 为该项目已有的对话；没有时新建对话并预填续做指令。 */
-export type OpenProject = (projectId: string, name: string, sessionId?: string) => void
+export type OpenProject = (projectId: string, name: string, sessionId?: string) => void | Promise<void>
+type CurrentDeleted = (read: ReadFallback) => Promise<void>
 
 /** 项目列表 + 每个项目仍然存在的关联对话（最近的在前）。 */
 export function useProjectIndex(useSessionList: SessionListHook, enabled: boolean) {
@@ -243,96 +248,161 @@ export function useProjectIndex(useSessionList: SessionListHook, enabled: boolea
   const [links, setLinks] = useState<Record<string, string[]>>({})
   const [error, setError] = useState('')
   const existing = useSessionList(list => list)
+  const [version, setVersion] = useState(0)
+  const reload = () => setVersion(n => n + 1)
+  useEffect(() => {
+    if (!enabled) return
+    window.addEventListener(PROJECTS_CHANGED, reload)
+    return () => window.removeEventListener(PROJECTS_CHANGED, reload)
+  }, [enabled])
   useEffect(() => {
     if (!enabled) return
     let stopped = false
-    Promise.all([api<{ projects: ProjectRow[] }>('projects'), api<{ links: Record<string, string[]> }>('project-sessions')]).then(
+    setError('')
+    setProjects(null)
+    Promise.all([projectApi.list(), api<{ links: Record<string, string[]> }>('project-sessions')]).then(
       ([p, l]) => { if (!stopped) { setProjects(p.projects); setLinks(l.links); setError('') } },
       e => { if (!stopped) setError((e as Error).message) },
     )
     return () => { stopped = true }
-  }, [enabled])
+  }, [enabled, version])
   const sessionsOf = (projectId: string) => projectConversations(links[projectId], existing.byId)
-  return { projects, error, sessionsOf }
+  return { projects, error, sessionsOf, reload }
 }
 
-function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage }: {
+function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, onCurrentDeleted }: {
   currentId: string | null
   name: string
   useSessionList: SessionListHook
   onPick: OpenProject
   onManage: () => void
+  onCurrentDeleted: CurrentDeleted
 }) {
   const [open, setOpen] = useState(false)
-  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null)
+  const [action, setAction] = useState<'create' | ProjectRow | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [anchor, setAnchor] = useState<{ top: number; left: string } | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
-  const { projects, error, sessionsOf } = useProjectIndex(useSessionList, open)
+  const { projects, error, sessionsOf, reload } = useProjectIndex(useSessionList, open)
+  const active = useRef(currentId)
+  active.current = currentId
+  const names = new Map<string, number>()
+  for (const p of projects ?? []) names.set(p.name, (names.get(p.name) ?? 0) + 1)
+  const place = () => {
+    const rect = btnRef.current?.getBoundingClientRect()
+    if (!rect) return
+    // CSS 在视口变化的同一帧约束左右边距，避免等待 resize 时菜单短暂移出屏幕。
+    setAnchor({ top: Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - 192)),
+      left: `clamp(12px, ${rect.left}px, 100vw - var(--project-menu-width) - 12px)` })
+  }
+  const close = () => { setOpen(false); btnRef.current?.focus({ preventScroll: true }) }
   useEffect(() => {
     if (!open) return
     const onDown = (e: PointerEvent) => { const t = e.target as Node; if (!btnRef.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
     document.addEventListener('pointerdown', onDown); document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey) }
+    window.addEventListener('resize', place)
+    popRef.current?.querySelector<HTMLButtonElement>('.st-proj-create')?.focus({ preventScroll: true })
+    return () => {
+      document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', place)
+    }
   }, [open])
-  const toggle = () => {
-    const rect = btnRef.current?.getBoundingClientRect()
-    if (rect) setAnchor({ top: rect.bottom + 8, left: rect.left })
-    setOpen(v => !v)
+  const begin = (next: 'create' | ProjectRow) => { setOpen(false); setAction(next) }
+  const cancel = () => { setAction(null); place(); setOpen(true) }
+  const enter = async (p: ProjectRow, created = false) => {
+    setBusy(true)
+    setAction(null)
+    close()
+    try {
+      await onPick(p.projectId, p.name, created ? undefined : sessionsOf(p.projectId)[0])
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : '请稍后重试。'
+      toast(created ? `项目已创建，未能打开。${reason}` : reason, { tone: 'error' })
+    } finally { setBusy(false) }
+  }
+  const deleted = async (target: ProjectRow) => {
+    setAction(null)
+    toast(`已删除「${target.name}」`)
+    if (target.projectId !== active.current) { place(); setOpen(true); return }
+    setBusy(true)
+    try {
+      await onCurrentDeleted(async () => {
+        const ws = await api<Workspace>('workspace')
+        if (!ws.projectId) return { project: null }
+        return { project: { projectId: ws.projectId, name: String(ws.facts?.name ?? '') }, sessionId: sessionsOf(ws.projectId)[0] }
+      })
+    } catch {
+      toast('项目已删除，请从项目列表重新进入工作台。', { tone: 'error' })
+    } finally { setBusy(false) }
   }
   return <>
-    <button ref={btnRef} type="button" className="st-projswitch" aria-haspopup="dialog" aria-expanded={open} title="切换研学项目" onClick={toggle}>
+    <button ref={btnRef} type="button" className="st-projswitch" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
+      title="切换研学项目" onClick={() => { place(); setOpen(v => !v) }}>
       <span className="st-title">{name}</span><span className="st-chev">{Icon.chevron}</span>
     </button>
-    {open && anchor && createPortal(<div ref={popRef} className="st-recent-pop st-proj-pop" role="dialog" aria-label="切换研学项目" style={{ top: anchor.top, left: anchor.left }}>
-      <div className="st-recent-pop-head"><b>切换项目</b><span>{projects ? `${projects.length} 个项目` : error ? '读取失败' : '读取中…'}</span></div>
+    {open && anchor && createPortal(<div ref={popRef} data-study-shell="" className="st-recent-pop st-proj-pop" role="dialog" aria-label="切换研学项目"
+      style={{ ...anchor, maxHeight: `calc(100dvh - ${anchor.top + 12}px)` }}>
+      <div className="st-recent-pop-head">
+        <b>切换项目</b><span>{projects ? `${projects.length} 个项目` : error ? '读取失败' : '读取中…'}</span>
+        <button type="button" className="st-proj-create" onClick={() => begin('create')}><Plus size={16} aria-hidden />新建项目</button>
+      </div>
       <div className="st-recent-pop-list">
-        {error && <div className="st-recent-pop-empty"><span>{error}</span></div>}
+        {error && <div className="st-recent-pop-empty" role="alert"><span>{error}</span><button type="button" onClick={reload}>重试</button></div>}
         {projects?.map(p => {
           const sessions = sessionsOf(p.projectId)
-          return <button key={p.projectId} type="button" className={`st-recent-item${p.projectId === currentId ? ' on' : ''}`}
-            onClick={() => { setOpen(false); onPick(p.projectId, p.name, sessions[0]) }}>
-            <span className="st-recent-item-main"><i className={`st-recent-dot${p.projectId === currentId ? ' run' : ''}`} aria-hidden /> <b>{p.name}</b></span>
-            <small>{[p.school, p.activityDate].filter(Boolean).join(' · ') || '未填学校和日期'}{' · '}{sessions.length ? `${sessions.length} 个对话` : '还没有对话，将新建'}</small>
-          </button>
+          const current = p.projectId === currentId
+          const suffix = names.get(p.name)! > 1 ? ` · ${p.projectId.slice(-6)}` : ''
+          return <div key={p.projectId} className={`st-proj-row${current ? ' on' : ''}`}>
+            <button type="button" className="st-recent-item" aria-current={current ? 'true' : undefined} title={p.name + suffix} onClick={() => void enter(p)}>
+              <span className="st-recent-item-main"><i className={`st-recent-dot${current ? ' run' : ''}`} aria-hidden /><b>{p.name}</b>{suffix && <span className="st-proj-suffix">{suffix}</span>}</span>
+              <small>{[p.school, p.activityDate].filter(Boolean).join(' · ') || '未填学校和日期'}{' · '}{sessions.length ? `${sessions.length} 个对话` : '还没有对话，将新建'}</small>
+            </button>
+            <button type="button" className="st-proj-delete" title="删除项目" aria-label={`删除项目 ${p.name}${suffix}`} onClick={() => begin(p)}><Trash2 size={16} aria-hidden /></button>
+          </div>
         })}
-        {projects?.length === 0 && <div className="st-recent-pop-empty"><b>还没有项目</b><span>把策划方案发给研学 Agent，确认后项目会出现在这里。</span></div>}
+        {projects?.length === 0 && <div className="st-recent-pop-empty"><b>还没有项目</b><span>点右上角的「新建项目」开始策划。</span></div>}
       </div>
-      <button type="button" className="st-proj-pop-foot" onClick={() => { setOpen(false); onManage() }}>在工作台查看全部项目 ›</button>
+      <button type="button" className="st-proj-pop-foot" onClick={() => { setOpen(false); onManage() }}>查看全部项目 ›</button>
     </div>, document.body)}
+    {action === 'create' && <CreateProjectModal onClose={cancel} onCreated={p => void enter(p, true)} />}
+    {action && action !== 'create' && <DeleteProjectModal project={action} onClose={cancel} onDeleted={() => void deleted(action)} />}
+    <ToastHost />
   </>
 }
 
 export interface TopBarProps {
   select: (panelId: string | null) => void
   back: () => void
-  openWorkspace: () => void
+  openWorkspace: (sessionId?: string) => void
   useSessionList: SessionListHook
   openSession: (sessionId: string) => void
   newSession: () => void
   /** 会话作用域插槽注入的标准属性：当前会话 id。 */
   sessionId?: string
   openProject: OpenProject
+  onCurrentDeleted: CurrentDeleted
   /** 当前对话变化时调用：让「当前项目」跟随对话所属的项目。 */
   syncSession: (sessionId: string) => void
 }
 
-export function StudyTopBar({ select, back, openWorkspace, useSessionList, openSession, newSession, sessionId, openProject, syncSession }: TopBarProps) {
+export function StudyTopBar({ select, back, openWorkspace, useSessionList, openSession, newSession, sessionId, openProject, onCurrentDeleted, syncSession }: TopBarProps) {
   const { ws } = useWorkspace()
   // 记住当前会话：模板中心「回到对话」要把提示词写回这里。
   useEffect(() => { rememberStudySession(sessionId) }, [sessionId])
   useEffect(() => { if (sessionId) syncSession(sessionId) }, [sessionId, syncSession])
-  useEffect(() => { try { openWorkspace() } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace])
+  useEffect(() => { try { openWorkspace(sessionId) } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace, sessionId])
   const name = String(ws?.facts?.name ?? '新的研学项目')
   const status = !ws?.projectId ? '待开始' : '已立项'
   return <div data-study-shell="" style={{ width: '100%' }}>
     <div className="st-top">
       <button type="button" className="st-iconbtn" aria-label="返回工作台" onClick={back}>{Icon.back}</button>
       <span className="st-proj" aria-hidden>{Icon.folder}</span>
-      <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onManage={() => select('study-dashboard')} />
+      <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
       <span style={{ flex: 1 }} />
-      <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={openWorkspace}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
+      <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={() => openWorkspace()}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
       <CreditsPill />
       <AvatarMenu />
     </div>
