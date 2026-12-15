@@ -6,7 +6,12 @@
  * 详情只对「自己的规则命中过」或「自己收藏/跟进过」的公告开放。
  */
 
-import type { Pool } from "pg";
+import { opportunities, closingSoon, todayOnly } from "./opportunities.ts";
+import { checkContacts } from "./contact-checks.ts";
+import type { ContactProvider } from "./official-contacts.ts";
+import { fetchDetail } from "./calls.ts";
+import type { NoticeDetail } from "./provider.ts";
+import type { Pool, PoolClient } from "pg";
 import { ProviderError } from "./provider.ts";
 import { providerMessage } from "./engine.ts";
 import { writeAudit } from "../audit.ts";
@@ -14,6 +19,8 @@ import { withTransaction } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { CreditsService } from "../credits/service.ts";
+import { CreditBudgetService } from "../credits/budget.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import { newId, shanghaiDayStart, type RadarEngine, type RuleRow } from "./engine.ts";
 import { BIDDABLE_NOTICE_TYPES, NOTICE_TYPES, nextRunAt, parseRuleInput, remainingDays, type RuleInput } from "./spec.ts";
 import { RULE_TEMPLATES, KEYWORD_LIBRARY } from "./templates.ts";
@@ -47,7 +54,8 @@ function ruleView(row: RuleRow & Record<string, any>) {
 }
 
 export interface ListQuery {
-  tab: "all" | "starred" | "following";
+  tab: "all" | "starred" | "following" | "hidden";
+  today?: boolean;
   type: string | null;
   q: string | null;
   region: string | null;
@@ -66,27 +74,33 @@ export function parseListQuery(params: URLSearchParams): ListQuery {
     return Number.isFinite(n) ? Math.max(0, Math.min(max, Math.trunc(n))) : fallback;
   };
   return {
-    tab: tab === "starred" || tab === "following" ? tab : "all",
+    today: params.get("today") === "1",
+    tab: tab === "hidden" || tab === "starred" || tab === "following" ? tab : "all",
     type: type && (NOTICE_TYPES as readonly string[]).includes(type) ? type : null,
     q: params.get("q")?.trim().slice(0, 40) || null,
     region: params.get("region")?.trim().slice(0, 20) || null,
     closingSoon: params.get("closing") === "1",
     sort: sort === "deadline" || sort === "budget" ? sort : "published",
     limit: Math.max(1, num("limit", 20, 50)),
-    offset: num("offset", 0, 10_000),
+    offset: num("offset", 0, 2_147_483_647),
   };
 }
+
+const visibleNotification = `NOT EXISTS (SELECT 1 FROM radar_followups f
+  WHERE f.owner_id=$1 AND f.notice_id=radar_notifications.notice_id AND f.hidden_at IS NOT NULL)`;
 
 export class RadarService {
   readonly #pool: Pool;
   readonly #engine: RadarEngine;
 
   #credits: CreditsService | null = null;
+  readonly #contacts: ContactProvider | null;
 
-  constructor(pool: Pool, engine: RadarEngine, credits?: CreditsService | null) {
+  constructor(pool: Pool, engine: RadarEngine, credits?: CreditsService | null, contacts?: ContactProvider | null) {
     this.#pool = pool;
     this.#engine = engine;
     this.#credits = credits ?? null;
+    this.#contacts = contacts ?? null;
   }
 
   get engine(): RadarEngine {
@@ -101,29 +115,22 @@ export class RadarService {
 
   async overview(user: SessionUser) {
     const now = this.now();
-    const dayStart = shanghaiDayStart(now);
     const [counts, provider, unread] = await Promise.all([
       this.#pool.query<Record<string, string>>(
-        `WITH mine AS (
-           SELECT DISTINCT ON (m.notice_id) m.notice_id, m.created_at, n.deadline_date, n.deadline_at
-             FROM radar_matches m JOIN radar_notices n ON n.notice_id = m.notice_id AND m.hidden_at IS NULL
-            WHERE m.owner_id = $1 ORDER BY m.notice_id, m.created_at)
-         SELECT
-           (SELECT count(*) FROM mine WHERE created_at >= $2) AS today_new,
-           (SELECT count(*) FROM mine) AS total,
-           (SELECT count(*) FROM mine WHERE COALESCE(deadline_date, to_char(deadline_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD'))
-              BETWEEN to_char($3::timestamptz AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
-                  AND to_char(($3::timestamptz + interval '3 days') AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')) AS closing_soon,
-           (SELECT count(*) FROM radar_followups WHERE owner_id = $1 AND starred) AS starred,
-           (SELECT count(*) FROM radar_followups WHERE owner_id = $1 AND followup_status IN ('following', 'bidding')) AS following`,
-        [user.userId, dayStart, now],
+        `${opportunities}
+         SELECT count(*) FILTER (WHERE ${todayOnly}) AS today_new, count(*) AS total,
+                count(*) FILTER (WHERE ${closingSoon}) AS closing_soon,
+                count(*) FILTER (WHERE n.starred) AS starred,
+                count(*) FILTER (WHERE n.followup_status IN ('following','bidding')) AS following
+           FROM opportunities n WHERE n.hidden_at IS NULL`,
+        [user.userId, now],
       ),
       this.#pool.query<{ last: Date | null }>(
         `SELECT max(last_success_at) AS last FROM radar_provider_cursors WHERE provider_id = $1`,
         [this.#engine.provider.id],
       ),
       this.#pool.query<{ n: string }>(
-        `SELECT count(*) AS n FROM radar_notifications WHERE recipient_id = $1 AND read_at IS NULL`,
+        `SELECT count(*) AS n FROM radar_notifications WHERE recipient_id = $1 AND read_at IS NULL AND ${visibleNotification}`,
         [user.userId],
       ),
     ]);
@@ -161,47 +168,27 @@ export class RadarService {
 
   async listOpportunities(user: SessionUser, query: ListQuery) {
     const now = this.now();
-    const params: unknown[] = [user.userId];
-    const where: string[] = [];
+    const params: unknown[] = [user.userId, now];
+    const where = [query.tab === "hidden" ? "n.hidden_at IS NOT NULL" : "n.hidden_at IS NULL"];
+    if (query.today) where.push(todayOnly);
+    if (query.closingSoon) where.push(closingSoon);
     const push = (value: unknown) => { params.push(value); return `$${params.length}`; };
-    if (query.tab === "starred") where.push("f.starred");
-    if (query.tab === "following") where.push("f.followup_status IN ('following','bidding')");
+    if (query.tab === "starred") where.push("n.starred");
+    if (query.tab === "following") where.push("n.followup_status IN ('following','bidding')");
     if (query.q) {
       const p = push(`%${query.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
       where.push(`(n.title ILIKE ${p} OR n.buyer ILIKE ${p} OR n.project_no ILIKE ${p})`);
     }
     if (query.region) where.push(`n.region_name ILIKE ${push(`%${query.region.replace(/[%_\\]/g, (m) => `\\${m}`)}%`)}`);
-    const deadlineExpr = `COALESCE(n.deadline_date, to_char(n.deadline_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD'))`;
-    if (query.closingSoon) {
-      const p = push(now);
-      where.push(`${deadlineExpr} BETWEEN to_char(${p}::timestamptz AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')
-        AND to_char((${p}::timestamptz + interval '3 days') AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')`);
-    }
-    const base = `
-      WITH mine AS (
-        SELECT notice_id, max(created_at) AS matched_at, min(created_at) AS first_matched_at,
-               array_agg(DISTINCT rule_id) AS rule_ids,
-               (array_agg(reason ORDER BY created_at DESC))[1] AS reason
-          FROM radar_matches WHERE owner_id = $1 AND hidden_at IS NULL GROUP BY notice_id
-        UNION ALL
-        SELECT f.notice_id, f.updated_at, f.updated_at, '{}'::text[], '{}'::jsonb
-          FROM radar_followups f
-         WHERE f.owner_id = $1 AND (f.starred OR f.followup_status <> 'none')
-           AND NOT EXISTS (SELECT 1 FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = f.notice_id AND m.hidden_at IS NULL)
-      )
-      SELECT n.*, mine.matched_at, mine.first_matched_at, mine.rule_ids, mine.reason,
-             COALESCE(f.starred, false) AS starred, COALESCE(f.followup_status, 'none') AS followup_status, f.adopted_at
-        FROM mine JOIN radar_notices n ON n.notice_id = mine.notice_id
-        LEFT JOIN radar_followups f ON f.owner_id = $1 AND f.notice_id = n.notice_id`;
-    const filtered = where.length ? `${base} WHERE ${where.join(" AND ")}` : base;
-    const typeFilter = query.type ? ` ${where.length ? "AND" : "WHERE"} n.notice_type = ${push(query.type)}` : "";
+    const filtered = `${opportunities} SELECT n.* FROM opportunities n WHERE ${where.join(" AND ")}`;
+    const typeFilter = query.type ? ` AND n.notice_type = ${push(query.type)}` : "";
     const order = query.sort === "deadline"
-      ? `${deadlineExpr} ASC NULLS LAST, n.published_at DESC NULLS LAST`
-      : query.sort === "budget" ? "n.budget_cny DESC NULLS LAST, n.published_at DESC NULLS LAST" : "n.published_at DESC NULLS LAST, mine.matched_at DESC";
+      ? `n.next_end ASC NULLS LAST, n.published_at DESC NULLS LAST`
+      : query.sort === "budget" ? "n.budget_cny DESC NULLS LAST, n.published_at DESC NULLS LAST" : "n.published_at DESC NULLS LAST, n.matched_at DESC";
     const limitP = push(query.limit);
     const offsetP = push(query.offset);
     const [rows, types, rules] = await Promise.all([
-      this.#pool.query(`${filtered}${typeFilter} ORDER BY ${order} LIMIT ${limitP} OFFSET ${offsetP}`, params),
+      this.#pool.query(`${filtered}${typeFilter} ORDER BY ${order}, n.notice_id LIMIT ${limitP} OFFSET ${offsetP}`, params),
       this.#pool.query<{ notice_type: string | null; n: string }>(
         `SELECT n.notice_type, count(*) AS n FROM (${filtered}) n GROUP BY n.notice_type`,
         params.slice(0, params.length - (query.type ? 3 : 2)),
@@ -217,7 +204,7 @@ export class RadarService {
     }
     return {
       items: rows.rows.map((row) => this.noticeView(row, now, ruleNames)),
-      total,
+      total: query.type ? typeCounts[query.type] ?? 0 : total,
       typeCounts,
       demo: this.#engine.provider.demo,
     };
@@ -230,6 +217,7 @@ export class RadarService {
       sourceNoticeId: row.source_notice_id,
       provider: row.provider,
       demo: row.provider === "fixture",
+      adoptPrice: row.provider === "fixture" ? 0 : ADOPT_DETAIL_PRICE,
       projectNo: row.project_no,
       title: row.title,
       buyer: row.buyer,
@@ -237,6 +225,14 @@ export class RadarService {
       noticeType: row.notice_type,
       budgetCny: row.budget_cny === null ? null : Number(row.budget_cny),
       publishedAt: iso(row.published_at),
+      detailStale: Boolean(row.detail_stale),
+      parseWarnings: (row.parse_warnings ?? []) as string[],
+      hidden: Boolean(row.hidden_at),
+      signupDeadlineAt: iso(row.signup_at),
+      signupDeadlineDate: row.signup_date ?? null,
+      nextDeadlineKind: !row.next_end ? null : row.next_end.getTime() === row.signup_end?.getTime() ? "signup" : "bid",
+      nextRemainingDays: remainingDays({ deadlineAt: row.next_end, deadlineDate: null }, now),
+      bidExpired: Boolean(row.bid_end && row.bid_end <= now),
       deadlineAt: iso(row.deadline_at),
       deadlineDate,
       remainingDays: remainingDays({ deadlineAt: row.deadline_at, deadlineDate }, now),
@@ -253,28 +249,38 @@ export class RadarService {
   }
 
   async dismissOpportunity(user: SessionUser, noticeId: string, ip: string) {
-    // 软隐藏该用户此公告下的全部匹配行；行仍在，engine 幂等插入不会复活它们
-    const { rowCount } = await this.#pool.query(
-      `UPDATE radar_matches SET hidden_at = now() WHERE owner_id = $1 AND notice_id = $2 AND hidden_at IS NULL`,
-      [user.userId, noticeId],
-    );
-    if (!rowCount) throw new AppError("not_found", { message: "这条商机不存在，或已经被删除。" });
-    await writeAudit(this.#pool, { actorUserId: user.userId, actorIp: ip, action: "radar.opportunity_dismissed", targetType: "radar_notice", targetId: noticeId });
-    return { hidden: rowCount };
+    await this.getNotice(user, noticeId);
+    return withTransaction(this.#pool, async client => {
+      const changed = await client.query(
+        `INSERT INTO radar_followups(owner_id,tenant_id,notice_id,hidden_at) VALUES ($1,$2,$3,now())
+         ON CONFLICT (owner_id,notice_id) DO UPDATE SET hidden_at=now() WHERE radar_followups.hidden_at IS NULL`,
+        [user.userId,user.tenantId,noticeId]);
+      if (!changed.rowCount) throw new AppError("not_found", { message: "商机已隐藏。" });
+      // 即使用户紧接着恢复商机，隐藏前已派出的请求也不得写回旧结果。
+      await client.query(`UPDATE radar_contact_checks SET lease_id=NULL, lease_until=NULL
+        WHERE owner_id=$1 AND notice_id=$2 AND lease_id IS NOT NULL`, [user.userId, noticeId]);
+      await writeAudit(client, { actorUserId: user.userId, actorIp: ip, action: "radar.opportunity_dismissed", targetType: "radar_notice", targetId: noticeId });
+      return { hidden: changed.rowCount };
+    });
+  }
+
+  async restoreOpportunity(user: SessionUser, noticeId: string, ip: string) {
+    return withTransaction(this.#pool, async client => {
+      const changed = await client.query(
+        `UPDATE radar_followups SET hidden_at=NULL WHERE owner_id=$1 AND notice_id=$2 AND hidden_at IS NOT NULL`,
+        [user.userId,noticeId]);
+      if (!changed.rowCount) throw new AppError("not_found", { message: "未找到已隐藏的商机。" });
+      await client.query("UPDATE radar_matches SET hidden_at=NULL WHERE owner_id=$1 AND notice_id=$2 AND hidden_at IS NOT NULL", [user.userId,noticeId]);
+      await writeAudit(client, { actorUserId: user.userId, actorIp: ip, action: "radar.opportunity_restored", targetType: "radar_notice", targetId: noticeId });
+      return { restored: changed.rowCount };
+    });
   }
 
   async getNotice(user: SessionUser, noticeId: string) {
     const now = this.now();
     const { rows } = await this.#pool.query(
-      `SELECT n.*, COALESCE(f.starred,false) AS starred, COALESCE(f.followup_status,'none') AS followup_status, f.note, f.adopted_at,
-              (SELECT array_agg(DISTINCT rule_id) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL) AS rule_ids,
-              (SELECT reason FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL ORDER BY created_at DESC LIMIT 1) AS reason,
-              (SELECT max(created_at) FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL) AS matched_at
-         FROM radar_notices n
-         LEFT JOIN radar_followups f ON f.owner_id = $1 AND f.notice_id = n.notice_id
-        WHERE n.notice_id = $2
-          AND (EXISTS (SELECT 1 FROM radar_matches m WHERE m.owner_id = $1 AND m.notice_id = n.notice_id AND m.hidden_at IS NULL) OR f.notice_id IS NOT NULL)`,
-      [user.userId, noticeId],
+      `${opportunities} SELECT * FROM opportunities WHERE notice_id=$3 AND hidden_at IS NULL`,
+      [user.userId, now, noticeId],
     );
     const row = rows[0];
     if (!row) throw new AppError("not_found", { message: "这条商机不存在，或不在你的监测范围内。" });
@@ -288,99 +294,122 @@ export class RadarService {
     };
   }
 
-  /**
-   * 采用公告：首次采用触发付费详情抓取（平台级缓存，之后全平台免费再看）。
-   * 费用纪律：先查缓存、再查平台每日上限，成功落库后才标记采用；失败不扣额度不标记。
-   */
-  async adoptNotice(user: SessionUser, noticeId: string) {
+  /** 首次解锁或显式刷新。普通 GET 绝不触发供应商请求。 */
+  async adoptNotice(user: SessionUser, noticeId: string, expectedVersion?: unknown) {
     const { notice } = await this.getNotice(user, noticeId);
-    const followup = await this.#pool.query<{ adopted_at: Date | null }>(
-      `SELECT adopted_at FROM radar_followups WHERE owner_id = $1 AND notice_id = $2`,
-      [user.userId, noticeId],
-    );
-    if (followup.rows[0]?.adopted_at) return this.getNoticeDetail(user, noticeId);
+    if (expectedVersion !== undefined && notice.version !== expectedVersion) {
+      throw new AppError("invalid_request", { message: "公告已变更，请重新打开后确认。" });
+    }
+    if (notice.adoptedAt && !notice.detailStale) return this.getNoticeDetail(user, noticeId);
 
     // 解锁原文扣 80 积分（2026-12-07 用户拍板：每人每条首次都扣，与平台
     // 缓存命中无关；余额不足硬拦截）。演示数据源不产生真实费用，豁免扣费。
-    const demo = Boolean((notice as { demo?: boolean }).demo);
-    const chargeable = this.#credits !== null && !demo;
-    if (chargeable && this.#credits) {
-      const wallet = await this.#credits.summary(user.userId);
-      if (wallet.availableCredits < ADOPT_DETAIL_PRICE) {
-        throw new AppError("insufficient_credits", {
-          message: `解锁原文需要 ${ADOPT_DETAIL_PRICE} 积分，你当前可用 ${Math.floor(wallet.availableCredits)} 积分。请先到工作台右上角「充值」兑换积分，再回来解锁。`,
-        });
+    const chargeable = !notice.adoptedAt && !notice.demo;
+    const idempotencyKey = `radar_detail:${user.userId}:${noticeId}`;
+    if (chargeable && !this.#credits) throw new AppError("service_unavailable", { message: "积分服务暂不可用。" });
+    const hold = chargeable && this.#credits
+      ? await this.#credits.reserveRadarDetail(user.userId, idempotencyKey, ADOPT_DETAIL_PRICE) : null;
+    if (hold?.kind === "wait") {
+      // 相同账号、相同公告的重复点击只读首个请求的结果，不预留第二笔，也不触发上游调用。
+      for (let i = 0; i < 110; i++) {
+        await sleep(Math.min(50 * (i + 1), 250));
+        const { rows } = await this.#pool.query("SELECT status FROM credit_reservations WHERE id=$1 AND user_id=$2", [hold.id,user.userId]);
+        if (rows[0]?.status === "settled") return this.getNoticeDetail(user, noticeId);
+        if (rows[0]?.status !== "active") break;
       }
+      throw new AppError("service_unavailable", { message: "首次解锁暂未完成，请稍后重新打开。" });
     }
-
-    const cached = await this.#pool.query(`SELECT 1 FROM radar_notice_details WHERE notice_id = $1`, [noticeId]);
-    if (cached.rows.length === 0) {
-      const provider = this.#engine.provider;
-      if (!provider.configured || !provider.detail) {
-        throw new AppError("service_unavailable", { message: "招投标数据源不支持查看完整内容。" });
+    try {
+      const cached = await this.#pool.query("SELECT 1 FROM radar_notice_details WHERE notice_id=$1 AND notice_version=$2", [noticeId,notice.version]);
+      if (!cached.rowCount) {
+        const provider = this.#engine.provider;
+        const getDetail = provider.detail?.bind(provider);
+        if (provider.id !== notice.provider || !provider.configured || !getDetail) {
+          throw new AppError("service_unavailable", { message: "当前数据源不支持查看此公告的完整内容。" });
+        }
+        const reservation = await this.#engine.reserve({ noticeId, version: notice.version });
+        try {
+          await fetchDetail(this.#pool, reservation, notice, getDetail);
+        } catch (error) {
+          const kind = error instanceof ProviderError ? error.kind : "network";
+          throw new AppError("service_unavailable", { message: `获取完整内容失败：${providerMessage(kind)}` });
+        }
       }
-      if (await this.#engine.callsToday() >= this.#engine.config.platformDailyCallLimit) {
-        throw new AppError("quota_exceeded", { message: "平台当日数据源调用已达上限，完整内容明天再试。" });
+      // 和扣费同一事务确认版本及写入权益。版本在网络请求期间变化时不扣费。
+      const grant = async (client: PoolClient) => {
+        const current = await client.query("SELECT 1 FROM radar_notices WHERE notice_id=$1 AND version=$2 FOR SHARE", [noticeId,notice.version]);
+        if (!current.rowCount) throw new AppError("invalid_request", { message: "公告已变更，请重新打开后确认。" });
+        const saved = await client.query(
+          `INSERT INTO radar_followups (owner_id,tenant_id,notice_id,adopted_at)
+           VALUES ($1,$2,$3,now())
+           ON CONFLICT (owner_id,notice_id) DO UPDATE SET adopted_at=COALESCE(radar_followups.adopted_at,now())
+           WHERE radar_followups.hidden_at IS NULL`, [user.userId,user.tenantId,noticeId]);
+        if (!saved.rowCount) throw new AppError("not_found", { message: "商机已隐藏，未解锁。" });
+      };
+      if (chargeable && this.#credits) {
+        const charge = await this.#credits.charge({
+          userId: user.userId,
+          kind: "consume",
+          source: "radar_detail",
+          priceCredits: ADOPT_DETAIL_PRICE,
+          costCny: 0,
+          refId: noticeId,
+          detail: { noticeId, cacheHit: cached.rows.length > 0 },
+          idempotencyKey, radarReservationId: hold?.kind === "reserved" ? hold.id : undefined,
+        }, grant);
+        if (!charge.applied && !charge.duplicate) throw new AppError("insufficient_credits", { message: "积分扣款未完成，未解锁。" });
+      } else {
+        await withTransaction(this.#pool, grant);
       }
-      let detail;
-      try {
-        detail = await provider.detail(notice.sourceNoticeId);
-      } catch (error) {
-        const kind = error instanceof ProviderError ? error.kind : "network";
-        throw new AppError("service_unavailable", { message: `获取完整内容失败：${providerMessage(kind)}` });
-      }
-      await this.#pool.query(
-        `INSERT INTO radar_notice_details (notice_id, detail) VALUES ($1, $2) ON CONFLICT (notice_id) DO NOTHING`,
-        [noticeId, JSON.stringify(detail)],
-      );
+    } catch (error) {
+      if (hold?.kind === "reserved") await new CreditBudgetService(this.#pool).release(hold.id);
+      throw error;
     }
-
-    // 详情已确保可用才扣费：抓取失败不扣。幂等键按用户+公告——重复点击/
-    // 网络重试不会重复扣费；扣费成功而采用行写入失败的极端情况下，
-    // 用户重试时命中幂等不再扣，采用行自愈。
-    if (chargeable && this.#credits) {
-      await this.#credits.charge({
-        userId: user.userId,
-        kind: "consume",
-        source: "radar_detail",
-        priceCredits: ADOPT_DETAIL_PRICE,
-        costCny: 0,
-        refId: noticeId,
-        detail: { noticeId, cacheHit: cached.rows.length > 0 },
-        idempotencyKey: `radar_detail:${user.userId}:${noticeId}`,
-      });
-    }
-    await this.#pool.query(
-      `INSERT INTO radar_followups (owner_id, tenant_id, notice_id, adopted_at, followup_status)
-       VALUES ($1, $2, $3, now(), 'following')
-       ON CONFLICT (owner_id, notice_id) DO UPDATE SET
-         adopted_at = COALESCE(radar_followups.adopted_at, now()),
-         followup_status = CASE WHEN radar_followups.followup_status = 'none' THEN 'following' ELSE radar_followups.followup_status END,
-         updated_at = now()`,
-      [user.userId, user.tenantId, noticeId],
-    );
     return this.getNoticeDetail(user, noticeId);
   }
 
   /** 完整内容：仅已采用的用户可见；缓存命中不再产生任何费用。 */
   async getNoticeDetail(user: SessionUser, noticeId: string) {
-    const { rows } = await this.#pool.query<{ adopted_at: Date | null }>(
-      `SELECT adopted_at FROM radar_followups WHERE owner_id = $1 AND notice_id = $2`,
-      [user.userId, noticeId],
-    );
-    if (!rows[0]?.adopted_at) throw new AppError("forbidden", { message: "先点击「采用」才能查看完整内容。" });
-    const detail = await this.#pool.query<{ detail: unknown; fetched_at: Date }>(
-      `SELECT detail, fetched_at FROM radar_notice_details WHERE notice_id = $1`, [noticeId],
-    );
-    if (!detail.rows[0]) throw new AppError("not_found", { message: "完整内容尚未获取，请重新点击「采用」。" });
     const { notice, versions } = await this.getNotice(user, noticeId);
+    if (!notice.adoptedAt) throw new AppError("forbidden", { message: "请先解锁原文。" });
+    const { rows } = await this.#pool.query<{ detail: NoticeDetail; fetched_at: Date; notice_version: number }>(
+      `SELECT detail, fetched_at, notice_version FROM radar_notice_details WHERE notice_id=$1 AND notice_version<=$2
+       ORDER BY notice_version DESC LIMIT 1`, [noticeId,notice.version]);
+    const snapshot = rows[0];
+    if (!snapshot) throw new AppError("not_found", { message: "完整内容尚未获取，请刷新详情。" });
     return {
-      notice,
-      versions,
-      detail: detail.rows[0].detail,
-      detailFetchedAt: detail.rows[0].fetched_at.toISOString(),
-      adoptedAt: rows[0].adopted_at!.toISOString(),
+      notice, versions, detail: { ...snapshot.detail, sourceUrl: safeUrl(snapshot.detail.sourceUrl) },
+      detailVersion: snapshot.notice_version,
+      detailFetchedAt: snapshot.fetched_at.toISOString(),
+      adoptedAt: notice.adoptedAt,
     };
+  }
+
+  async contactCheck(user: SessionUser, noticeId: string, body: Record<string, unknown>) {
+    const { notice } = await this.getNotice(user, noticeId);
+    if (!notice.adoptedAt) throw new AppError("forbidden", { message: "请先解锁原文。" });
+    if (notice.detailStale || notice.version !== body.expectedVersion) {
+      throw new AppError("invalid_request", { message: "当前详情已过期，请刷新后再核实联系方式。" });
+    }
+    // 管理台可在运行中切换数据源。解锁历史详情不等于仍可使用原数据源检索。
+    const enabled = () => {
+      const { provider, config } = this.#engine;
+      return config.enabled && config.contactDailyLimit > 0 && !notice.demo &&
+        provider.configured && !provider.demo && provider.id === notice.provider;
+    };
+    const disabled = { status: "disabled", version: notice.version } as const;
+    if (!this.#contacts || !enabled()) return disabled;
+    const target = {
+      noticeId, version: notice.version, title: notice.title, buyer: notice.buyer,
+      projectNo: notice.projectNo, publishedAt: notice.publishedAt,
+    };
+    const result = await checkContacts(this.#pool, this.#contacts, user.userId, target, body.refresh === true,
+      this.#engine.config.contactDailyLimit, () => this.now(), enabled);
+    const current = await this.getNotice(user, noticeId);
+    if (current.notice.version !== target.version || !current.notice.adoptedAt || current.notice.detailStale) {
+      throw new AppError("invalid_request", { message: "公告已更正，请先刷新详情。" });
+    }
+    return enabled() ? result : disabled;
   }
 
   async setFollowup(user: SessionUser, body: Record<string, unknown>) {
@@ -532,10 +561,10 @@ export class RadarService {
   async listNotifications(user: SessionUser, limit = 20) {
     const { rows } = await this.#pool.query(
       `SELECT id, event_type, notice_id, notice_version, rule_ids, title, body, read_at, created_at
-         FROM radar_notifications WHERE recipient_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`,
+         FROM radar_notifications WHERE recipient_id = $1 AND ${visibleNotification} ORDER BY created_at DESC, id DESC LIMIT $2`,
       [user.userId, Math.max(1, Math.min(100, limit))],
     );
-    const unread = await this.#pool.query<{ n: string }>(`SELECT count(*) AS n FROM radar_notifications WHERE recipient_id = $1 AND read_at IS NULL`, [user.userId]);
+    const unread = await this.#pool.query<{ n: string }>(`SELECT count(*) AS n FROM radar_notifications WHERE recipient_id = $1 AND read_at IS NULL AND ${visibleNotification}`, [user.userId]);
     return {
       notifications: rows.map((r) => ({
         id: String(r.id), eventType: r.event_type, noticeId: r.notice_id, noticeVersion: r.notice_version, ruleIds: r.rule_ids,
@@ -547,7 +576,7 @@ export class RadarService {
 
   async markRead(user: SessionUser, body: Record<string, unknown>) {
     if (body.all === true) {
-      await this.#pool.query(`UPDATE radar_notifications SET read_at = now() WHERE recipient_id = $1 AND read_at IS NULL`, [user.userId]);
+      await this.#pool.query(`UPDATE radar_notifications SET read_at = now() WHERE recipient_id = $1 AND read_at IS NULL AND ${visibleNotification}`, [user.userId]);
     } else {
       const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === "string" && /^\d{1,18}$/.test(id)).slice(0, 100) : [];
       if (ids.length === 0) throw new AppError("invalid_request", { message: "没有要标记的消息。" });
@@ -564,14 +593,14 @@ export class RadarService {
   async adminSummary() {
     const now = this.now();
     const dayStart = shanghaiDayStart(now);
-    const [stats, runs, cursors] = await Promise.all([
+    const [stats, runs, cursors, callsToday] = await Promise.all([
+
       this.#pool.query<Record<string, string>>(
         `SELECT
            (SELECT count(*) FROM radar_rules WHERE deleted_at IS NULL) AS rules,
            (SELECT count(*) FROM radar_rules WHERE deleted_at IS NULL AND enabled) AS enabled_rules,
            (SELECT count(DISTINCT owner_id) FROM radar_rules WHERE deleted_at IS NULL) AS owners,
            (SELECT count(*) FROM radar_notices) AS notices,
-           (SELECT COALESCE(sum(api_calls),0) FROM radar_runs WHERE started_at >= $1) AS calls_today,
            (SELECT count(*) FROM radar_runs WHERE started_at >= $1) AS runs_today,
            (SELECT count(*) FROM radar_runs WHERE started_at >= $1 AND status = 'failed') AS failed_today,
            (SELECT count(*) FROM radar_notifications WHERE created_at >= $1) AS notifications_today,
@@ -588,6 +617,7 @@ export class RadarService {
         `SELECT max(last_success_at) AS last, count(*) FILTER (WHERE cursor IS NOT NULL) AS pending FROM radar_provider_cursors WHERE provider_id = $1`,
         [this.#engine.provider.id],
       ),
+      this.#engine.callsToday(),
     ]);
     const s = stats.rows[0] ?? {};
     const n = (k: string) => Number(s[k] ?? 0);
@@ -598,7 +628,7 @@ export class RadarService {
       pendingCursors: Number(cursors.rows[0]?.pending ?? 0),
       limits: this.#engine.config,
       rules: n("rules"), enabledRules: n("enabled_rules"), owners: n("owners"), notices: n("notices"),
-      callsToday: n("calls_today"), runsToday: n("runs_today"), failedToday: n("failed_today"),
+      callsToday, runsToday: n("runs_today"), failedToday: n("failed_today"),
       notificationsToday: n("notifications_today"), running: n("running"),
       recentRuns: runs.rows,
     };

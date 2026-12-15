@@ -15,14 +15,14 @@ export class RadarApiError extends Error {
   }
 }
 
-export async function radarApi<T>(path: string, body?: unknown): Promise<T> {
+export async function radarApi<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
     response = await fetch(`${RADAR_API_BASE}/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: 'same-origin',
+      credentials: 'same-origin', signal,
     })
   } catch {
     throw new RadarApiError(0, 'network', '网络连接失败，请检查网络后重试。')
@@ -118,6 +118,14 @@ export interface Opportunity {
   noticeType: string | null
   budgetCny: number | null
   publishedAt: string | null
+  detailStale: boolean
+  hidden: boolean
+  parseWarnings: string[]
+  signupDeadlineAt: string | null
+  signupDeadlineDate: string | null
+  nextDeadlineKind: 'signup' | 'bid' | null
+  nextRemainingDays: number | null
+  bidExpired: boolean
   deadlineAt: string | null
   deadlineDate: string | null
   remainingDays: number | null
@@ -126,6 +134,7 @@ export interface Opportunity {
   version: number
   starred: boolean
   adoptedAt: string | null
+  adoptPrice?: number
   followupStatus: FollowupStatus
   matchedAt: string | null
   rules: { ruleId: string; name: string }[]
@@ -146,8 +155,13 @@ export interface FullDetail {
   budgetCny: number | null
   winAmountCny: number | null
   signupDeadlineAt: string | null
+  signupDeadlineDate?: string | null
+  bidDeadlineDate?: string | null
+  parseWarnings?: string[]
   bidDeadlineAt: string | null
   openAt: string | null
+  openDate?: string | null
+  contractDate?: string | null
   contractAt: string | null
   buyerType: string | null
   buyerAddress: string | null
@@ -158,6 +172,7 @@ export interface FullDetail {
 
 export interface AdoptedDetail extends NoticeDetail {
   detail: FullDetail
+  detailVersion: number
   detailFetchedAt: string
   adoptedAt: string
 }
@@ -192,4 +207,23 @@ export interface Templates {
   keywords: { group: string; words: string[] }[]
   noticeTypes: string[]
   defaultNoticeTypes?: string[]
+}
+
+export interface ContactCheck {
+  version: number
+  status: 'verified' | 'review' | 'missing' | 'unavailable' | 'pending' | 'limited' | 'disabled'
+  provider?: 'official' | 'jianyu-enterprise'
+  checkedAt?: string
+  sourceUrl?: string | null
+  contacts?: { role: 'buyer' | 'agency' | 'project'; person: string | null; organization: string | null; phone: string }[]
+}
+
+/** 已解锁的公告必须等当前版详情返回后才可挂载核验卡。列表可能先于详情得知变更。 */
+export function contactVisibility(n: Opportunity, full: AdoptedDetail | null, listed?: Opportunity, provider?: Overview['provider']) {
+  if (!n.adoptedAt || n.demo || n.hidden || listed?.hidden) return 'hidden'
+  if (provider && (!provider.configured || provider.demo || provider.id !== n.provider)) return 'disabled'
+  if (n.detailStale || (listed && listed.version > n.version)) return 'stale'
+  if (!full || full.notice.noticeId !== n.noticeId || !full.notice.adoptedAt || full.notice.hidden || full.notice.demo) return 'hidden'
+  if (full.detailVersion !== n.version || full.notice.version !== n.version || full.notice.detailStale) return 'stale'
+  return 'current'
 }

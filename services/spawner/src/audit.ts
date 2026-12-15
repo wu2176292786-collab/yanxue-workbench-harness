@@ -40,6 +40,7 @@ export type AuditAction =
   | "radar.rule_created"
   | "radar.rule_updated"
   | "radar.opportunity_dismissed"
+  | "radar.opportunity_restored"
   | "radar.rule_deleted"
   | "radar.rule_paused"
   | "radar.rule_resumed"

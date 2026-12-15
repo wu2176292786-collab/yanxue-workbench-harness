@@ -101,19 +101,21 @@ export class JianyuProvider implements TenderProvider {
 /** 金额形如「98000.00 元」/「- 元」/可能带「万」；解析不了一律 null，不猜。 */
 function parseAmount(raw: string | undefined): number | null {
   if (!raw) return null;
-  const m = /([\d,]+(?:\.\d+)?)\s*(万)?\s*元?/.exec(raw);
+  const m = /^(?:人民币|[￥¥])?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(万)?\s*元?$/.exec(raw);
   if (!m) return null;
-  const n = Number(m[1]!.replace(/,/g, ""));
-  if (!Number.isFinite(n)) return null;
-  return m[2] ? n * 10_000 : n;
+  const amount = Number(m[1]!.replace(/,/g, "")) * (m[2] ? 10_000 : 1);
+  const cents = Math.round(amount * 100);
+  return Number.isSafeInteger(cents) ? cents / 100 : null;
 }
 
-/** 「YYYY-MM-DD HH:mm:ss」按北京时间转 ISO；「-」或不可解析为 null。 */
-function parseTime(raw: string | undefined): string | null {
-  if (!raw) return null;
-  const m = /(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}:\d{2}))?/.exec(raw.trim());
+/** 不把仅有日期的截止日误报成当天零点；拒绝会被 Date 自动进位的非法日期。 */
+function parseNode(raw: string | undefined) {
+  const m = raw && /^(\d{4}-\d{2}-\d{2})(?:[ T]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?)?$/.exec(raw);
   if (!m) return null;
-  return new Date(`${m[1]}T${m[2] ?? "00:00:00"}+08:00`).toISOString();
+  const day = new Date(m[1]!);
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0,10) !== m[1]) return null;
+  if (!m[2]) return { date: m[1]!, at: null };
+  return { date: null, at: new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4] ?? "00"}+08:00`).toISOString() };
 }
 
 /** 公告正文的 HTML 转纯文本：<br/> 换行、去标签、解常见实体。 */
@@ -172,8 +174,9 @@ export function htmlToText(html: string): string {
 export function parseDetailResult(text: string): NoticeDetail {
   if (/调用未执行|_auth_token/.test(text)) throw new ProviderError("auth", "剑鱼接口要求额外的调用授权，请联系平台管理员");
   if (!text.includes("【基本信息】")) throw new ProviderError("format", "剑鱼详情返回格式无法识别");
+  const header = text.split("【公告内容】",1)[0]!;
   const field = (name: string): string | undefined => {
-    const m = new RegExp(`^\\s{2}${name}[:：][ \\t]*(.+)$`, "m").exec(text);
+    const m = new RegExp(`^\\s{2}${name}[:：][ \\t]*(.+)$`, "m").exec(header);
     const v = m?.[1]?.trim();
     return v && v !== "-" ? v : undefined;
   };
@@ -186,16 +189,33 @@ export function parseDetailResult(text: string): NoticeDetail {
         .replace(/={5,}[\s\S]*$/, ""),
     );
   }
+  const parseWarnings: string[] = [];
+  function read<T>(key: string, parse: (raw: string | undefined) => T | null) {
+    const raw = field(key);
+    const value = parse(raw);
+    if (value === null && raw && !/^(?:-\s*元|未知|未公布|暂无)$/.test(raw)) parseWarnings.push(key);
+    return value;
+  }
+  const signup = read("报名截止", parseNode);
+  const bid = read("投标截止", parseNode);
+  const open = read("开标日期", parseNode);
+  const contract = read("合同签订", parseNode);
   return {
+    projectNo: field("项目编号") ?? null,
+    signupDeadlineDate: signup?.date ?? null,
+    bidDeadlineDate: bid?.date ?? null,
+    parseWarnings,
     projectName: field("项目名称") ?? null,
     projectScope: field("项目范围") ?? null,
     sourceUrl: field("剑鱼链接") ?? null,
-    budgetCny: parseAmount(field("预算金额")),
-    winAmountCny: parseAmount(field("中标金额")),
-    signupDeadlineAt: parseTime(field("报名截止")),
-    bidDeadlineAt: parseTime(field("投标截止")),
-    openAt: parseTime(field("开标日期")),
-    contractAt: parseTime(field("合同签订")),
+    budgetCny: read("预算金额", parseAmount),
+    winAmountCny: read("中标金额", parseAmount),
+    signupDeadlineAt: signup?.at ?? null,
+    bidDeadlineAt: bid?.at ?? null,
+    openAt: open?.at ?? null,
+    openDate: open?.date ?? null,
+    contractAt: contract?.at ?? null,
+    contractDate: contract?.date ?? null,
     buyerType: field("单位类型") ?? null,
     buyerAddress: field("单位地址") ?? null,
     contentText,

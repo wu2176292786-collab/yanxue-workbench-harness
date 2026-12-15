@@ -275,3 +275,16 @@ test("收货地址及摘要里的同名字段不参与项目地区归因", () =>
     assert.equal(parseSearchResult(text, 1).items[0].regionName, expected);
   }
 });
+
+test("date-only deadlines keep precision, malformed amounts and times stay unverified", async () => {
+  const detail = parseDetailResult("【基本信息】\n  预算金额: 100.01 万元\n  报名截止: 2026-12-08\n  投标截止: 2026-02-31 10:00\n  中标金额: 10-20万元\n  开标日期: 2026-12-09\n【公告内容】\n  项目编号: 正文内容");
+  assert.equal(detail.budgetCny, 1000100);
+  assert.equal(detail.signupDeadlineAt, null);
+  assert.equal(detail.signupDeadlineDate, "2026-12-08");
+  assert.equal(detail.openDate, "2026-12-09");
+  assert.equal(detail.openAt, null);
+  assert.equal(detail.bidDeadlineAt, null);
+  assert.equal(detail.projectNo, null);
+  assert.equal(detail.winAmountCny, null);
+  assert.deepEqual(detail.parseWarnings, ["投标截止", "中标金额"]);
+});

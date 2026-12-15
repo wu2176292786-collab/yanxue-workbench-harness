@@ -2,7 +2,7 @@
  * 「采用」与付费详情（真实 PostgreSQL + FixtureProvider，不发真实付费请求）：
  *   - 首次采用触发一次详情抓取并落平台缓存；重复采用、其他用户采用都不再抓取；
  *   - 未采用的用户看完整内容一律 403；超平台日限时拒绝且不计费；
- *   - 采用自动转入「跟进中」（已有跟进状态不覆盖）；跨租户不可见。
+ *   - 解锁不自动转入跟进，已有跟进状态不覆盖；跨租户不可见。
  *
  * 需要 YX_TEST_DATABASE_URL。
  */
@@ -101,10 +101,10 @@ describeDb("radar adopt", () => {
     assert.ok(bobView.detail.contentText.includes("演示"));
   });
 
-  test("adopting moves the notice to 跟进中 without overriding richer states", async () => {
+  test("unlocking leaves follow-up opt-in without overriding richer states", async () => {
     await service.adoptNotice(ALICE, "fixture:a");
     let view = await service.getNotice(ALICE, "fixture:a");
-    assert.equal(view.notice.followupStatus, "following");
+    assert.equal(view.notice.followupStatus, "none");
     assert.ok(view.notice.adoptedAt);
 
     await service.setFollowup(ALICE, { noticeId: "fixture:a", followupStatus: "bidding" });
