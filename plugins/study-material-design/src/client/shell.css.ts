@@ -141,7 +141,7 @@ export const SHELL_CSS = `
 }
 .st-projswitch .st-chev { display:grid; place-items:center; color:#8a909a; flex:none }
 .st-projswitch[aria-expanded="true"] .st-chev { transform:rotate(180deg) }
-.st-proj-pop { width:400px; max-width:calc(100vw - 24px); right:auto; display:flex; flex-direction:column; font-size:14px }
+.st-proj-pop { --project-menu-width:min(400px, 100vw - 24px); width:var(--project-menu-width); max-width:calc(100vw - 24px); right:auto; display:flex; flex-direction:column; font-size:14px }
 .st-proj-pop .st-recent-pop-head { flex:none; align-items:center; justify-content:flex-start; gap:9px; padding:6px 8px 10px 12px }
 .st-proj-pop .st-recent-pop-list { min-height:0; scroll-padding-block:4px }
 .st-proj-pop .st-proj-create { margin-left:auto; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; padding:6px 11px;

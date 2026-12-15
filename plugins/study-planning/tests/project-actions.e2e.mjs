@@ -117,7 +117,12 @@ test('Agent 顶栏新建、切换、取消删除、删除其它项目、当前�
   await del('春日自然笔记').click();await confirm.click();await heading('湿地里的候鸟');assert.equal(current(),first);assert.equal(await page.locator('#draft').textContent(),'原来的未发草稿')
   await title.click();await del('湿地里的候鸟').click();await confirm.click();await heading('新的研学项目');assert.equal(current(),null)
   await page.getByText('还没有研学项目',{exact:true}).waitFor();await title.click();await menu.getByText('还没有项目',{exact:true}).waitFor()
-  await page.setViewportSize({width:365,height:720});await shot('empty');const bounds=await menu.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=365)
+  for (const width of [365, 1024, 320, 365]) {
+    await page.setViewportSize({width, height:720})
+    const bounds=await menu.boundingBox()
+    assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width, `menu extends outside ${width}px viewport`)
+  }
+  await shot('empty')
   await createButton.click();await name.fill('重新出发');failFocus=true;await name.press('Enter');await page.getByText(/项目已创建，未能打开/).waitFor();failFocus=false
   assert.equal(creates,2);assert.equal((await projectStore.listProjects({limit:100})).total,1)
   await title.click();await menu.locator('.st-recent-item').filter({hasText:'重新出发'}).click();await heading('重新出发');await shot('mobile')

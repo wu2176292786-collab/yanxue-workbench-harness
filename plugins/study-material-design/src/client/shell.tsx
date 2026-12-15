@@ -281,7 +281,7 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, on
   const [open, setOpen] = useState(false)
   const [action, setAction] = useState<'create' | ProjectRow | null>(null)
   const [busy, setBusy] = useState(false)
-  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null)
+  const [anchor, setAnchor] = useState<{ top: number; left: string } | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
   const { projects, error, sessionsOf, reload } = useProjectIndex(useSessionList, open)
@@ -292,9 +292,9 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, on
   const place = () => {
     const rect = btnRef.current?.getBoundingClientRect()
     if (!rect) return
-    const width = Math.min(400, window.innerWidth - 24)
+    // CSS 在视口变化的同一帧约束左右边距，避免等待 resize 时菜单短暂移出屏幕。
     setAnchor({ top: Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - 192)),
-      left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)) })
+      left: `clamp(12px, ${rect.left}px, 100vw - var(--project-menu-width) - 12px)` })
   }
   const close = () => { setOpen(false); btnRef.current?.focus({ preventScroll: true }) }
   useEffect(() => {
