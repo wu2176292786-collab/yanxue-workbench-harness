@@ -55,7 +55,7 @@ function total(summary) {
 
 /** 任务里标了 'must' 的检查：硬规则，跑成的每一次都必须通过。 */
 const mustOf = task => task.checks({ calls: [], sheet: { items: [] }, planning: EMPTY_PLANNING }).filter(([, , kind]) => kind === 'must').map(([name]) => name)
-const EMPTY_PLANNING = { requirements: {}, itinerary: [], resources: [], budgetItems: [], proposal: [], stages: [], suggestions: [] }
+const EMPTY_PLANNING = { requirements: {}, itinerary: [], resources: [], budgetItems: [], proposal: [], stages: [], suggestions: [], quality: { issues: [] } }
 
 /** 这次运行算不算数：正常跑完的算；任务声明了「超时也判定」的（要写很多内容的任务），超时那次按已经写进去的内容判定。 */
 const counts = (task, record) => record.completed === true || (task.judgeOnTimeout === true && record.error === '超时')

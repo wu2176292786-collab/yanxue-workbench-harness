@@ -148,7 +148,10 @@ function ModuleCard({ module, ctx, expanded, onToggle, onEdit, onWrite, onRefine
       <button type="button" className="sp-btn small" disabled={ctx.busy} title="我核对过了，这一模块不用改" onClick={() => void ctx.patch({ proposal: { keep: [module.key] } })}>内容仍然适用</button>
     </div>}
     {expanded
-      ? <Markdown source={section.content} />
+      ? <>{module.facts && <div className="sp-facts" aria-label="由策划数据自动生成">
+          <small>以下由策划数据自动生成，改数据就会跟着变</small>
+          <Markdown source={module.facts} />
+        </div>}<Markdown source={section.content} /></>
       : <p className="sp-module-excerpt" onClick={onToggle}>{section.content.replace(/[#*|>`-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110)}…</p>}
     <div className="sp-module-actions">
       <button type="button" className="sp-btn small" onClick={onEdit}><Pencil size={12} />编辑</button>
@@ -176,10 +179,14 @@ function SectionEditor({ module, ctx, onClose }: { module: ProposalModule; ctx: 
       <b>{module.title}</b><Chip tone="blue">编辑中</Chip><span className="sp-grow" />
       <button type="button" className="sp-btn small" aria-pressed={preview} onClick={() => setPreview(v => !v)}>{preview ? '继续编辑' : '预览'}</button>
     </div>
+    {module.facts && <details className="sp-facts">
+      <summary>这个模块的人数、表格等由策划数据自动生成，正文里不用再写（点开查看）</summary>
+      <Markdown source={module.facts} />
+    </details>}
     {preview
       ? <Markdown source={text || '（空）'} />
       : <textarea className="sp-input sp-editor" value={text} maxLength={20000} autoFocus aria-label={`${module.title}正文`} onChange={e => setText(e.target.value)}
-          placeholder={'用 Markdown 写正文，不用重复模块标题。\n表格示例：\n| 时间 | 地点 | 活动 |\n|---|---|---|\n| 09:00 | 研学场馆（待确认） | 探究课 |'} />}
+          placeholder={module.facts ? '写这个模块的说明文字，不用重复模块标题。\n人数、日期、行程表、预算表会由策划数据自动放在正文前面，不用再写。' : '用 Markdown 写正文，不用重复模块标题。\n表格示例：\n| 时间 | 地点 | 活动 |\n|---|---|---|\n| 09:00 | 研学场馆（待确认） | 探究课 |'} />}
     <div className="sp-form-actions">
       <small>{text.length} / 20000 字 · 支持 Markdown（标题、列表、表格、加粗）</small><span className="sp-grow" />
       <button type="button" className="sp-btn" onClick={cancel}>取消</button>

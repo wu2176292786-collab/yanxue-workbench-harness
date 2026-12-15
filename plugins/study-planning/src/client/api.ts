@@ -133,7 +133,8 @@ export interface QualityIssue {
 }
 
 export interface ProposalSection { content: string; source: Actor; updatedAt: number; revision: number; stale: boolean; staleReason: string | null }
-export interface ProposalModule { key: string; title: string; section: ProposalSection | null }
+/** facts：程序从策划数据生成的事实块（Markdown）；这个模块没有、或正文是改造前写的（自带表格）时为 null。旧后端没有这个字段。 */
+export interface ProposalModule { key: string; title: string; section: ProposalSection | null; facts?: string | null }
 export interface ReviewIssue { dimension: string; level: 'error' | 'warning' | 'suggestion'; location: string | null; problem: string; fix: string | null }
 export interface QualityReview { inputRevision: number; at: number; by: Actor; summary: string; issues: ReviewIssue[]; stale: boolean }
 
@@ -153,6 +154,8 @@ export interface Impact {
   staleStages: { stage: StageKey; label: string }[]
   staleArtifacts: { artifactId: string; title: string }[]
   staleSections: { key: string; title: string }[]
+  /** 数据改了、事实块已自动更新、叙述没提到改掉的内容所以没有过期的模块。 */
+  refreshedSections?: { key: string; title: string }[]
   reviewStale: boolean
 }
 
@@ -227,6 +230,8 @@ export interface Handbook {
   ready: boolean
   keys: string[]
   chapters: Record<string, { content: string; source: Actor; stale: boolean; staleReason: string | null }>
+  /** 各章由程序从策划数据生成的事实（一行一条）；出文件时排在正文前面。旧后端没有这个字段。 */
+  chapterFacts?: Record<string, string>
 }
 export type Version = Pick<Snapshot, 'revision' | 'updatedAt' | 'updatedBy'>
 export const planningApi = {

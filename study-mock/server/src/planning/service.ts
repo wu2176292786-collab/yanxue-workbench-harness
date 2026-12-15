@@ -7,6 +7,7 @@ import { artifactAudience, handbookSummaries, invalidateDelivery, verifyHandbook
 import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
+import { sectionFacts } from './facts.ts';
 import { runQuality, tripDays, type QualityReport } from './quality.ts';
 import { hubLocked, type HubItemStatus } from './hub.ts';
 import {
@@ -253,9 +254,18 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       if (actor === 'agent' && existing?.source === 'user') {
         throw new HttpError(409, 'user_edited_section', `「${module.title}」是用户亲手改过的，助手不能覆盖，也没有任何参数能绕过。把你建议的写法发在回复里，由用户自己在策划工作台里改。不要重试这次修改。`);
       }
+      // 行程表由程序生成：助手在课程安排里再抄一张，日后行程一改，两张表就对不上了。
+      if (actor === 'agent' && key === 'm06') {
+        const rows = content.split('\n').filter((line) => line.trimStart().startsWith('|')).join('\n');
+        if (new Set(doc.itinerary.map((item) => item.startAt).filter((time) => rows.includes(time))).size >= 2) {
+          throw new HttpError(400, 'duplicate_facts', '「六、课程安排」的行程表由程序按策划数据生成，会自动排在正文前面，正文里不要再画一张。请去掉表格，只写安排的思路和各环节怎么衔接。');
+        }
+      }
       if (content === '') delete doc.proposal[key];
       else {
-        doc.proposal[key] = { content, source: actor, updatedAt: now, revision: current.revision + 1, stale: false, staleReason: null };
+        // 助手新写的、以及从头写的模块用新方式（事实由程序生成，见 ./facts.ts）；用户接着改旧模块时保持旧方式。
+        doc.proposal[key] = { content, source: actor, updatedAt: now, revision: current.revision + 1, stale: false, staleReason: null,
+          ...(actor === 'agent' || !existing || existing.programFacts ? { programFacts: true as const } : {}) };
         freshSections.add(key);
       }
       touched.push(module.title);
@@ -271,7 +281,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   doc.updatedAt = now;
   doc.updatedBy = actor;
   for (const key of changed) doc.depRevisions[key] = doc.revision;
-  const impact = propagate(doc, changed, freshSections);
+  const impact = propagate(doc, changed, freshSections, current);
   if (current.revision === 0) appendEvent(doc, 'created', actor, '建立策划文档', now);
   const first = sections[0]!;
   const type = first.startsWith('需求') ? 'requirements' : first === '课程行程' ? 'itinerary' : first === '资源' ? 'resources' : first.startsWith('方案') ? 'proposal' : 'budget';
@@ -422,7 +432,8 @@ export interface Snapshot {
   budgetItems: PlanningDoc['budgetItems'];
   artifacts: PlanningDoc['artifacts'];
   /** 12 个方案模块，按顺序；没写的 section 为 null。 */
-  proposal: { key: string; title: string; section: PlanningDoc['proposal'][string] | null }[];
+  /** facts：程序从策划数据生成的事实块（Markdown）；这个模块没有事实块、或正文是改造前写的（自带表格）时为 null。 */
+  proposal: { key: string; title: string; section: PlanningDoc['proposal'][string] | null; facts: string | null }[];
   review: PlanningDoc['review'];
   tripDays: number | null;
   budget: BudgetSummary;
@@ -440,7 +451,7 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
     handbooks: handbookSummaries(doc),
     fields: REQUIREMENT_FIELDS,
     requirements: doc.requirements, itinerary: doc.itinerary, resources: doc.resources, budgetItems: doc.budgetItems, artifacts: doc.artifacts,
-    proposal: PROPOSAL_MODULES.map((m) => ({ key: m.key, title: m.title, section: doc.proposal[m.key] ?? null })),
+    proposal: PROPOSAL_MODULES.map((m) => ({ key: m.key, title: m.title, section: doc.proposal[m.key] ?? null, facts: sectionFacts(doc, m.key) })),
     review: doc.review,
     tripDays: tripDays(doc),
     budget: computeBudget(doc),

@@ -203,3 +203,15 @@
 - **清单同步**：界面每 5 秒静默重读（`sheet-store.ts` 的 `refresh`），内容没变不重绘。
 - **真实模型评测进 CI**：`.github/workflows/evals.yml`（每晚、手动、PR 改到提示词相关路径）。判定在 `evals/gate.mjs`：任务里标 `'must'` 的检查每次都要过，其余不低于 `evals/baseline.json`。需要仓库 secret `MINIMAX_CN_API_KEY`，没配时作业跳过。改提示词后要更新基线见 `evals/README.md`。
 - 还没做：助手自检不过自动重做（要先在真实出图上确认自检可靠）；图上文字的自动核对；替换生图插件的补丁依赖。
+
+## 方案和手册：事实由程序生成，叙述由模型写（2026-12-15）
+
+- `study-mock/server/src/planning/facts.ts`：方案模块和手册章节里查得到、算得出的内容由程序从策划数据现算，读取和导出时排在正文前面。
+  - 方案有事实块的模块：m02 实施对象、m03 课程主题、m04 课程地点、m06 课程安排（含行程表）、m09 活动准备（资源、分类费用）、m10 安全。其余模块只有叙述。
+  - 手册：学生版 intro、schedule；教师版 staffing、schedule、emergency。手册排版按行分段、不认表格，所以事实是一行一条；学生版逐行过隐私检查。
+  - 只对带 `programFacts` 标记的模块 / 章节生效：助手写的、从头写的都带；改造前写的正文自带表格，不叠加。
+  - Word / Markdown 导出和手册的 `/render` 视图会拼上事实块。方案 PPT（deck-studio）自己有数据页，不拼。
+- 过期规则（`dependency.ts`）：带标记的模块，改的只是校名和联系人、人数、日期，而且旧值没出现在叙述里时，不标过期（`impact.refreshedSections`）。主题、学段、目的地、行程、资源、费用的改动照旧过期。阶段确认和已出的文件照旧失效。
+- 助手在 m06 正文里再抄一张行程表会被拒绝（400 `duplicate_facts`）。
+- 质量门新增（`quality.ts`）：师生比（`standards.ts`，小学 1:15、其余 1:20，环境变量 `YX_RATIO_PRIMARY` / `YX_RATIO_SECONDARY` 可改，沿用同事 YanxueAgent 的取值）；周一去博物馆类场馆；天数和住宿对不上；换地点却首尾相接没留路上的时间；正文里的学生人数、带队教师人数、天数和数据对不上（`factMismatches`，只报有把握的）。
+- 没做：地图实测车程（要高德 Web 服务密钥）；人员调度（分组、分车、每个时段谁负责）的数据结构。

@@ -63,6 +63,8 @@ const BASE = {
   itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '11:30', title: '科技馆探究课', objective: '理解能量转换' }] },
   budget: { upsert: [{ category: 'base', name: '基地及课程', quantity: '180', unit: '人', unitPrice: '320' }, { category: 'insurance', name: '保险', quantity: '200', unit: '人', unitPrice: '15' }, { category: 'transport', name: '大巴', quantity: '5', unit: '辆' }] },
 };
+/** 建项目时填的学生人数。 */
+const HEADCOUNT = 180;
 const allSections = (text = (k) => `${k} 的正文`) => Object.fromEntries(KEYS.map((k) => [k, text(k)]));
 
 describe('分模块方案正文', () => {
@@ -106,12 +108,13 @@ describe('分模块方案正文', () => {
     } finally { await app.close(); }
   });
 
-  test('精准过期：改人数只让依赖人数的模块过期；同一次请求里重写的模块不算', async () => {
+  test('精准过期：改人数只让正文里写了旧人数的模块过期；同一次请求里重写的模块不算', async () => {
     const { app, ok, raw, rev } = await fresh();
     try {
       await ok('PATCH', '', BASE);
       await ok('POST', '/ahead', { through: 'handbook' }); // 用户允许助手连续做，这组测试看的不是阶段闸门
-      await ok('PATCH', '', { proposal: { sections: allSections() } }, AGENT);
+      // m09、m10 的叙述里写了当时的学生人数（HEADCOUNT），其余模块没提。
+      await ok('PATCH', '', { proposal: { sections: allSections((k) => (k === 'm09' || k === 'm10' ? `${k} 的正文，按 ${HEADCOUNT} 名学生准备` : `${k} 的正文`)) } }, AGENT);
       const snap = await ok('PATCH', '', { requirements: { students: 200 }, proposal: { sections: { m02: '按 200 人重写的实施对象' } } });
       const stale = snap.proposal.filter((m) => m.section.stale).map((m) => m.key);
       assert.deepEqual(stale, ['m09', 'm10'], 'm02 这次一起重写了，m09 活动准备和 m10 安全依赖人数');
@@ -261,7 +264,7 @@ describe('导出', () => {
     try {
       await ok('PATCH', '', BASE);
       assert.equal((await raw('GET', '/export/proposal.docx')).statusCode, 409, '一个模块都没写时不给空文件');
-      await ok('PATCH', '', { proposal: { sections: { m01: '背景**重点**内容', m02: '实施对象', m06: '| 时间 | 活动 |\n|---|---|\n| 09:00 | 探究课 |' } } });
+      await ok('PATCH', '', { proposal: { sections: { m01: '背景**重点**内容', m02: `实施对象：共 ${HEADCOUNT} 名学生`, m06: '| 时间 | 活动 |\n|---|---|\n| 09:00 | 探究课 |' } } });
       await ok('PATCH', '', { requirements: { students: 200 } });
       const res = await raw('GET', '/export/proposal.docx');
       assert.equal(res.statusCode, 200);

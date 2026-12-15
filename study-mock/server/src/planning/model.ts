@@ -242,6 +242,11 @@ export interface ProposalSection {
   revision: number;
   stale: boolean;
   staleReason: string | null;
+  /**
+   * 这个模块的事实（人数、行程表、预算表……）由程序从策划数据生成（./facts.ts），正文只是叙述。
+   * 改造前写的模块没有这个标记：正文里已有模型抄的表格，原样保留，不叠加事实块。
+   */
+  programFacts?: true;
 }
 
 export const REVIEW_LEVELS = ['error', 'warning', 'suggestion'] as const;

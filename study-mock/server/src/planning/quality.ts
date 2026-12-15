@@ -8,6 +8,7 @@
  */
 import { artifactAudience, handbookView } from './handbook.ts';
 import { computeBudget } from './budget.ts';
+import { factMismatches, ratioOf } from './facts.ts';
 import type { HubItemStatus } from './hub.ts';
 import { ARTIFACT_LABEL, PROPOSAL_MODULES, REQUIREMENT_FIELDS, type PlanningDoc, type StageKey } from './model.ts';
 
@@ -81,7 +82,19 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
     for (let i = 1; i < sorted.length; i += 1) {
       const prev = sorted[i - 1]!;
       const cur = sorted[i]!;
+      // 换了地点却一分钟路程都没留。实测车程够不够要接地图才知道，这里只查最明显的一种。
+      if (cur.startAt === prev.endAt && prev.kind !== 'transfer' && cur.kind !== 'transfer' && prev.location && cur.location && prev.location.trim() !== cur.location.trim()) {
+        add('G1', 'warning', 'curriculum', `第 ${day} 天「${prev.title}」（${prev.location}）一结束就是「${cur.title}」（${cur.location}），两处地点不同，中间没有留路上的时间`, cur.itemId);
+      }
       if (minutes(cur.startAt) < minutes(prev.endAt)) add('G1', 'blocker', 'curriculum', `第 ${day} 天「${prev.title}」（${prev.startAt}–${prev.endAt}）和「${cur.title}」（${cur.startAt}–${cur.endAt}）时间重叠`, cur.itemId);
+    }
+  }
+  // 周一去博物馆、科技馆这类场馆：多数周一闭馆，提醒向场馆确认。
+  if (typeof start === 'string') {
+    for (const item of doc.itinerary) {
+      const date = new Date(Date.parse(`${start}T00:00:00Z`) + (item.day - 1) * 86_400_000);
+      const venue = /博物馆|博物院|科技馆|纪念馆|美术馆|展览馆/.exec(`${item.location ?? ''} ${item.title}`)?.[0];
+      if (venue && date.getUTCDay() === 1) add('G1', 'warning', 'curriculum', `第 ${item.day} 天（${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日）是星期一，多数${venue}周一闭馆，请确认「${item.title}」当天能进`, item.itemId);
     }
   }
   if (days !== null && doc.itinerary.length > 0) {
@@ -91,6 +104,10 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
 
   // ── 资源与预算 ───────────────────────────────────────
   const budget = computeBudget(doc);
+  // 天数和住宿对不对得上。
+  const lodging = doc.budgetItems.some((i) => i.category === 'lodging') || doc.resources.some((r) => r.category === 'lodging');
+  if (days === 1 && lodging) add('G1', 'warning', 'resources', '活动只有 1 天，但资源或预算里有住宿，请核对是不是当日往返');
+  if (days !== null && days > 1 && !lodging && (doc.budgetItems.length > 0 || doc.resources.length > 0)) add('G1', 'warning', 'resources', `活动共 ${days} 天，资源和预算里都没有住宿`);
   if (doc.budgetItems.length === 0) add('G1', 'blocker', 'resources', '成本预算表还是空的');
   if (budget.unpricedCount > 0) add('G1', 'blocker', 'resources', `有 ${budget.unpricedCount} 个成本项没有单价（未核算），合计不是完整成本`);
   for (const item of doc.budgetItems) {
@@ -121,6 +138,9 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
     const name = audience === 'student' ? '学生手册' : '教师带队手册';
     const files = doc.artifacts.filter(a => artifactAudience(a.type) === audience && a.handbookVersion === book.version && !a.stale && a.url);
     if (!handbookView(doc, audience).ready) add('G1','blocker','handbook', name + '正文不完整或需要重新核对');
+    for (const chapter of Object.values(book.chapters)) {
+      if (!chapter.stale) for (const mismatch of factMismatches(doc, chapter.content)) add('G1', 'warning', 'handbook', `${name}正文${mismatch}，请核对`);
+    }
     if (!files.length) add('G1','blocker','handbook', name + '还没有登记当前版本的文件');
     else if (files.some(a => a.reviewStatus !== 'approved')) add('G1','blocker','handbook', name + '当前版本的文件还没有全部人工审核通过');
   }
@@ -136,6 +156,8 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
     if (absent.length) add('G1', 'blocker', 'proposal', `方案还缺 ${absent.length} 个模块：${absent.map((m) => m.title).join('、')}`);
     for (const m of written) {
       const section = doc.proposal[m.key]!;
+      // 正文里的人数、天数和策划数据对不上（已过期的模块本来就要重看，不重复报）。
+      if (!section.stale) for (const mismatch of factMismatches(doc, section.content)) add('G1', 'warning', 'proposal', `方案「${m.title}」正文${mismatch}，请核对`, m.key);
       if (section.stale) add('G1', 'blocker', 'proposal', `方案「${m.title}」已过期（${section.staleReason ?? '上游数据已修改'}），需要核对后重写或确认`, m.key);
     }
   } else if (!doc.artifacts.some((a) => a.type === 'proposal')) add('G1', 'blocker', 'proposal', '还没有研学方案');
@@ -160,6 +182,11 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
   const teachers = value('teachers');
   if (teachers === null) add('G3', 'blocker', 'requirements', '带队教师人数还没确认，无法核对师生配比');
   else if (teachers === 0) add('G3', 'blocker', 'requirements', '带队教师人数为 0');
+  // 师生比：标准值见 ./standards.ts（小学 1:15，其余 1:20，可按部署调整）。
+  const ratio = ratioOf(doc);
+  if (ratio && ratio.perTeacher > ratio.max) {
+    add('G3', 'blocker', 'requirements', `${ratio.students} 名学生只有 ${ratio.teachers} 名带队教师，师生比 1:${Number(ratio.perTeacher.toFixed(1))}，超过${ratio.primary ? '小学' : '中学'} 1:${ratio.max} 的标准；至少需要 ${Math.ceil(ratio.students / ratio.max)} 名带队教师`);
+  }
   if (value('contact') === null) add('G3', 'blocker', 'requirements', '还没有项目联系人（应急联络人）');
   const hasInsurance = doc.budgetItems.some((i) => i.category === 'insurance') || doc.resources.some((r) => r.category === 'insurance');
   if (!hasInsurance) add('G3', 'blocker', 'resources', '预算和资源里都没有保险，正式交付前需要核实保险保障');
