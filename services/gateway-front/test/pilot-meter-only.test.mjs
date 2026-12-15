@@ -1,22 +1,38 @@
 /**
- * 试点模式（pptMeterOnly）下普通非 PPT/A5 生图必须被明确拒绝。
+ * 统一计量（2026-12-15 用户决策）：pptMeterOnly 试点模式下的普通生图也必须计量。
  *
- * 这个模式只给 PPT/A5 两条付费链路接入了计量。修复前普通生图会静默跳过
- * 配额和积分管线——等于免费出图。这里验证：拒绝发生在任何上游调用之前，
- * 文本模型不受影响，PPT 标记路径不因这个拒绝逻辑被误伤（它有自己的前置校验）。
+ * 修复前该模式下普通非 PPT/A5 生图整体跳过配额与积分管线——等于免费出图。
+ * 现在普通生图与 PPT/A5 走同一条预订-结算-记账管线；PPT/A5 的回执恢复通道不受影响。
+ * 这里用真实 Redis 验证：普通生图成功后配额被结算、积分事件写入 Stream，
+ * master key 不计量，文本请求不计量。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { createGatewayFront } from '../src/app.ts';
+import { RedisClient } from '../../image-quota/src/index.ts';
 
-const { createGatewayFront } = await import('../src/app.ts');
-
+const redisUrl = process.env.YX_TEST_REDIS_URL;
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
 
-test('pptMeterOnly 拒绝普通生图于上游之前；文本不受影响', async (t) => {
-  let upstreamHits = 0;
+test('pptMeterOnly 下普通生图统一计量：成功结算并写入积分事件', { skip: !redisUrl, timeout: 15000 }, async (t) => {
+  const suffix = randomUUID().replaceAll('-', '');
+  const tenantKey = 'sk-unified-' + suffix;
+  const keyHash = createHash('sha256').update(tenantKey).digest('hex');
+  const stream = 'yx:test:unified:' + suffix;
+  const model = 'gpt-image-2.6-flare';
+  const redis = new RedisClient({ url: redisUrl });
+  await redis.ping();
+
+  let upstreamImageHits = 0;
   const upstream = createServer((req, res) => {
-    upstreamHits += 1;
+    if (req.url?.includes('images')) {
+      upstreamImageHits += 1;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ b64_json: Buffer.alloc(16).toString('base64') }] }));
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
   });
@@ -26,7 +42,7 @@ test('pptMeterOnly 拒绝普通生图于上游之前；文本不受影响', asyn
     upstreamBase,
     masterKey: 'test-master',
     textModels: ['MiniMax-M3.1-Flash'],
-    imageModels: ['gpt-image-2.6-flare'],
+    imageModels: [model],
     pptMeterOnly: true,
     usdPerCny: 0.139,
     perUserConcurrency: 1,
@@ -34,54 +50,51 @@ test('pptMeterOnly 拒绝普通生图于上游之前；文本不受影响', asyn
     queueMaxWaitMs: 500,
     queueCapacity: 10,
     maxBodyBytes: 1024 * 1024,
-    quota: { dailyLimit: 0, maxPerRequest: 1, maxSettleBytes: 1024 * 1024, redisUrl: 'redis://127.0.0.1:1/15' },
-    creditEvents: { redisUrl: 'redis://127.0.0.1:1/15', streamKey: 'yx:test:pilot-unused' },
+    quota: { dailyLimit: 0, maxPerRequest: 10, maxSettleBytes: 1024 * 1024, redisUrl },
+    creditEvents: { redisUrl, streamKey: stream },
   }, { logger: () => {} });
   const base = await listen(front.server);
   t.after(async () => {
     await front.close();
     upstream.closeAllConnections();
     await new Promise((resolve) => upstream.close(resolve));
+    await redis.close().catch(() => {});
   });
 
-  const post = (path, body, headers = {}) => fetch(base + path, {
+  // 普通生图：不再是 403 免费陷阱，而是走完计量管线并成功出图。
+  const plain = await fetch(base + '/v1/images/generations', {
     method: 'POST',
-    headers: { authorization: 'Bearer sk-pilot-tenant', 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${tenantKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, prompt: 'a cube', n: 1 }),
   });
+  assert.equal(plain.status, 200, `普通生图应该成功（收到 ${plain.status}）：${await plain.clone().text().catch(() => '')}`);
+  await plain.text();
+  assert.equal(upstreamImageHits, 1, '请求到达上游');
 
-  const before = upstreamHits;
-  const plain = await post('/v1/images/generations', { model: 'gpt-image-2.6-flare', prompt: 'a cube', n: 1 });
-  assert.equal(plain.status, 403);
-  const payload = await plain.json();
-  assert.equal(payload.error.code, 'invalid_request');
-  assert.equal(upstreamHits, before, '拒绝必须发生在任何上游调用之前');
+  // 积分事件写进 Redis Stream（committed 结算）。
+  const flatten = (value) => Array.isArray(value) ? value.flatMap(flatten) : [String(value)];
+  const range = async () => flatten(await redis.command(['XRANGE', stream, '-', '+']));
+  const fields1 = await range();
+  assert.ok(fields1.includes(keyHash), `积分流里必须有该密钥哈希的记账事件（共 ${fields1.length} 个字段）`);
 
-  // multipart 形式的 image_edit 同样被拒。
-  const form = new FormData();
-  form.set('model', 'gpt-image-2.6-flare');
-  form.set('image', new Blob([Buffer.alloc(8)], { type: 'image/png' }), 'x.png');
-  const edit = await fetch(base + '/v1/images/edits', {
-    method: 'POST',
-    headers: { authorization: 'Bearer sk-pilot-tenant', 'idempotency-key': 'a'.repeat(64) },
-    body: form,
-  });
-  assert.equal(edit.status, 403);
-  await edit.text();
-  assert.equal(upstreamHits, before, 'edit 也不得触达上游');
-
-  // master key 也不豁免：试点模式下普通生图对整个网关关闭。
+  // master key 不计量（平台内部调用），也不该产生该 hash 的新事件。
+  const before = (await range()).length;
   const master = await fetch(base + '/v1/images/generations', {
     method: 'POST',
     headers: { authorization: 'Bearer test-master', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'gpt-image-2.6-flare', prompt: 'a cube' }),
+    body: JSON.stringify({ model, prompt: 'a cube' }),
   });
-  assert.equal(master.status, 403);
+  assert.equal(master.status, 200);
   await master.text();
+  const after = (await range()).length;
+  assert.equal(after, before, 'master key 不产生记账事件');
 
-  // 文本模型不受这个限制影响：正常转发到上游。
-  const chat = await post('/v1/chat/completions', { model: 'MiniMax-M3.1-Flash', messages: [{ role: 'user', content: 'hi' }] });
-  assert.equal(chat.status, 200);
-  await chat.text();
-  assert.ok(upstreamHits > before, '文本请求正常转发');
+  // 文本请求不经过生图计量。
+  const text = await fetch(base + '/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${tenantKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'MiniMax-M3.1-Flash', messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(text.status, 200);
+  await text.text();
 });

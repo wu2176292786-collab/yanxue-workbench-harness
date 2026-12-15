@@ -243,4 +243,5 @@
 - **A5 浏览器证明按原始字节**：digest 在 raw-body 层计算（`rawBodyDigest`），紧凑与 pretty JSON 语义相同但字节不同，各自需要自己的证明——不再有重序列化导致的证明失效。
 - **pptMeterOnly**：图像模型请求（非 PPT 标记、非 A5）在该模式下 403 `pilot_image_meter_only`，master key 也不豁免（模式限制）；文本模型不受影响。拒绝发生在任何上游调用前。
 - **CI live eval**：缺 `MINIMAX_CN_API_KEY` 时作业失败（exit 1）并在 summary 写明「配置缺失≠评测退步」——GitHub Actions 无法实现 neutral 结论（exit 78 失效、运行中不能 PATCH 结论、job if 跳过显示 Success），workflow 注释里有说明；防回归静态约束在 `evals/workflow.test.mjs`。
+- **统一计量（2026-12-15 用户决策，第二轮修订）**：pptMeterOnly 试点模式下普通生图曾整体绕过配额与积分（生产上等于免费出图）。修复方向从「拒绝」改为「统一计量」：所有非 master key 的生图走同一条预订-结算-记账管线，PPT/A5 试点的回执恢复通道（pptMarker/isA5 各自独立）不受影响。master key 不计量。生产热修 5999800（PPT 磁盘守卫开关）已合并进本分支——该提交此前只存在于本机 hotfix 分支和生产镜像里，本次从镜像提取源比对合并，gateway-front 不再是冻结区。
 - **evals 适配派单语义**：`harness.mjs` 的 `approveRun` 带完整批准上下文；合成 `study_generate_approved_image` 镜像真实工具流程（预检→dispatch，预检失败按语义错误码记录）。「同一行不发起第二次」的判定是 `already_dispatched` 拒绝计数 + 成功数 ≤1。

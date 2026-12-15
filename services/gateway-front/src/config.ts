@@ -101,7 +101,11 @@ export function loadFrontConfig(env: Record<string, string | undefined> = proces
         !/^[a-z0-9_-]{3,128}$/i.test(pilotUserId) || root!=='/var/lib/yx-ppt-receipts') {
       throw Error("Paid PPT recovery requires one pilot user and dedicated receipt volume");
     }
-    config.pptRecovery={pilotUserId,root,minFreeBytes:15*1024**3+64*1024**2};
+    // Explicit operator override for the tenant-pinned PPT pilot only.
+    // Keep the claim journal, window limit, identity checks and credit settlement unchanged.
+    // （合并自生产热修 5999800 hotfix/ppt-pilot-disk-toggle-20261214）
+    config.pptRecovery={pilotUserId,root,
+      ...(env.YX_PPT_BATCH_DISABLE_DISK_GUARD === "1" ? {} : {minFreeBytes:15*1024**3+64*1024**2})};
   }
   const a5User = env.YX_STUDENT_A5_PILOT_USER_ID?.trim();
   const a5Root = env.YX_STUDENT_A5_RECEIPTS_ROOT?.trim();
