@@ -7,7 +7,7 @@ const TZ = 'Asia/Shanghai'
 export function unlockCopy(n: Pick<Opportunity, 'demo' | 'title' | 'adoptPrice'>) {
   const price = n.adoptPrice ?? 80
   const cost = n.demo ? '演示数据免费。' : `首次解锁 ${price} 积分，之后免费再看。`
-  const description = cost + (n.demo ? '' : '解锁后按公告标题核实公开电话，不额外扣积分。预算、截止时间或电话可能缺失。')
+  const description = cost + (n.demo ? '' : '解锁后按公告标题核实公开电话，不额外扣积分。若数据源未收录该公告全文，本次解锁不扣积分。预算、截止时间或电话可能缺失。')
   return {
     label: n.demo ? '解锁演示原文' : `解锁原文 · ${price} 积分`,
     description,
