@@ -131,6 +131,8 @@ export interface Opportunity {
   remainingDays: number | null
   sourceUrl: string | null
   summary: string | null
+  /** 列表摘要宽松提取的电话/邮箱线索；正文截断窗口偶尔落入明文，零成本。 */
+  listContacts?: { phones: string[]; emails: string[] } | null
   version: number
   starred: boolean
   adoptedAt: string | null
@@ -175,6 +177,10 @@ export interface AdoptedDetail extends NoticeDetail {
   detailVersion: number
   detailFetchedAt: string
   adoptedAt: string
+  /** 数据源对该公告只返回了「点击查看公告来源」桩文本（无正文/预算/截止），桩详情不扣积分。 */
+  stub?: boolean
+  /** 公告正文宽松提取的电话/邮箱线索；提示性质，与官方核验结果分开展示。 */
+  detailContacts?: { phones: string[]; emails: string[] } | null
 }
 
 export interface Overview {

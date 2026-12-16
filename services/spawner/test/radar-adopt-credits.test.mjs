@@ -211,6 +211,58 @@ describeDb("radar adopt credits", () => {
     assert.equal(ledger.length, 0, "无消费流水");
   });
 
+  test("stub detail grants adoption without charging and releases the hold", async () => {
+    // 桩详情免扣费（2026-12-16 付费实测：政采/合同类公告详情只有
+    // 「所属地区+点击查看公告来源+标题」一行桩文本）。权益照常授予，
+    // 积分预留释放，无任何消费流水。
+    await seedWallet(pool, ALICE, 100);
+    provider.detail = async () => {
+      provider.detailCalls++;
+      return {
+        projectName: "天津市南开中学学生北京研学实践活动项目",
+        projectScope: null, sourceUrl: "https://www.jianyu360.cn/article/content/xx.html",
+        budgetCny: null, winAmountCny: null, signupDeadlineAt: null, bidDeadlineAt: null,
+        openAt: null, contractAt: null, buyerType: "学校", buyerAddress: null,
+        contentText: "所属地区：天津市 天津市\n   点击查看公告来源：  天津市南开中学学生北京研学实践活动项目竞争性磋商公告",
+      };
+    };
+    const result = await service.adoptNotice(ALICE, "paidfix:a");
+    assert.equal(result.stub, true, "返回桩标记");
+    const after1 = await walletState(pool, ALICE.userId);
+    assert.equal(after1.paid, 100, "分文未扣");
+    const { rows: ledger } = await pool.query(`SELECT 1 FROM credit_ledger WHERE user_id = $1 AND kind = 'consume'`, [ALICE.userId]);
+    assert.equal(ledger.length, 0, "无消费流水");
+    await assertNoHolds();
+    // 已授予权益：再看直接返回，带桩标记。
+    const again = await service.getNoticeDetail(ALICE, "paidfix:a");
+    assert.equal(again.stub, true);
+  });
+
+  test("non-stub detail still charges normally alongside stub logic", async () => {
+    await seedWallet(pool, ALICE, 100);
+    await service.adoptNotice(ALICE, "paidfix:a");
+    const result = await service.getNoticeDetail(ALICE, "paidfix:a");
+    assert.equal(result.stub, false, "演示全文不是桩");
+    const after1 = await walletState(pool, ALICE.userId);
+    assert.equal(after1.paid, 70, "非桩照常扣费");
+  });
+
+  test("detail contacts extraction surfaces plaintext phones from full text", async () => {
+    await seedWallet(pool, ALICE, 100);
+    provider.detail = async () => {
+      provider.detailCalls++;
+      return {
+        projectName: "x", projectScope: null, sourceUrl: null,
+        budgetCny: null, winAmountCny: null, signupDeadlineAt: null, bidDeadlineAt: null,
+        openAt: null, contractAt: null, buyerType: null, buyerAddress: null,
+        contentText: "9.联系方式\n9.1招标人：某单位\n联系人：李经理\n电话：15910978355\n" + "正文".repeat(500),
+      };
+    };
+    await service.adoptNotice(ALICE, "paidfix:a");
+    const result = await service.getNoticeDetail(ALICE, "paidfix:a");
+    assert.ok(result.detailContacts?.phones.includes("15910978355"), "正文手机号被提取");
+  });
+
   const id = "paidfix:a";
   async function list(user, params = "") {
     const { parseListQuery } = await import("../src/radar/service.ts");

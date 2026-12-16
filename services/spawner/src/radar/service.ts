@@ -9,6 +9,7 @@
 import { opportunities, closingSoon, todayOnly } from "./opportunities.ts";
 import { checkContacts } from "./contact-checks.ts";
 import type { ContactProvider } from "./official-contacts.ts";
+import { extractContactsText, isStubDetail } from "./extract-contacts.ts";
 import { fetchDetail, RADAR_COINS } from "./calls.ts";
 import type { NoticeDetail } from "./provider.ts";
 import type { Pool, PoolClient } from "pg";
@@ -238,6 +239,8 @@ export class RadarService {
       remainingDays: remainingDays({ deadlineAt: row.deadline_at, deadlineDate }, now),
       sourceUrl: safeUrl(row.source_url),
       summary: row.summary,
+      // 列表摘要宽松提取的电话/邮箱线索（零成本，正文截断窗口偶尔会落入明文）。
+      listContacts: extractContactsText(row.summary),
       version: row.version,
       starred: Boolean(row.starred),
       adoptedAt: row.adopted_at ? iso(row.adopted_at) : null,
@@ -335,6 +338,13 @@ export class RadarService {
           throw new AppError("service_unavailable", { message: `获取完整内容失败：${providerMessage(kind)}` });
         }
       }
+      // 桩详情免扣费（2026-12-16 付费实测：政采/合同/信用信息类公告的付费详情
+      // 只有「所属地区+点击查看公告来源+标题」一行桩文本，无正文、无预算、无截止。
+      // 用户为这样的内容付 80 积分是对付费信任的直接伤害；桩判定保守，宁可漏判）。
+      const { rows: [stored] } = await this.#pool.query<{ detail: NoticeDetail }>(
+        "SELECT detail FROM radar_notice_details WHERE notice_id=$1 AND notice_version=$2",
+        [noticeId, notice.version]);
+      const stub = stored ? isStubDetail(stored.detail?.contentText) : false;
       // 和扣费同一事务确认版本及写入权益。版本在网络请求期间变化时不扣费。
       const grant = async (client: PoolClient) => {
         const current = await client.query("SELECT 1 FROM radar_notices WHERE notice_id=$1 AND version=$2 FOR SHARE", [noticeId,notice.version]);
@@ -346,7 +356,7 @@ export class RadarService {
            WHERE radar_followups.hidden_at IS NULL`, [user.userId,user.tenantId,noticeId]);
         if (!saved.rowCount) throw new AppError("not_found", { message: "商机已隐藏，未解锁。" });
       };
-      if (chargeable && this.#credits) {
+      if (chargeable && this.#credits && !stub) {
         const charge = await this.#credits.charge({
           userId: user.userId,
           kind: "consume",
@@ -360,6 +370,8 @@ export class RadarService {
         if (!charge.applied && !charge.duplicate) throw new AppError("insufficient_credits", { message: "积分扣款未完成，未解锁。" });
       } else {
         await withTransaction(this.#pool, grant);
+        // 桩详情跳过扣费：释放积分预留，权益照常授予。
+        if (stub && hold?.kind === "reserved") await new CreditBudgetService(this.#pool).release(hold.id);
       }
     } catch (error) {
       if (hold?.kind === "reserved") await new CreditBudgetService(this.#pool).release(hold.id);
@@ -377,11 +389,17 @@ export class RadarService {
        ORDER BY notice_version DESC LIMIT 1`, [noticeId,notice.version]);
     const snapshot = rows[0];
     if (!snapshot) throw new AppError("not_found", { message: "完整内容尚未获取，请刷新详情。" });
+    // 桩详情标记 + 正文宽松提取的联系方式线索（只对完整全文形态有产出）。
+    // 提取结果是提示线索不是核验结论，客户端必须与官方核验结果分开展示。
+    const detailContacts = extractContactsText(snapshot.detail.contentText);
     return {
-      notice, versions, detail: { ...snapshot.detail, sourceUrl: safeUrl(snapshot.detail.sourceUrl) },
+      notice, versions,
+      detail: { ...snapshot.detail, sourceUrl: safeUrl(snapshot.detail.sourceUrl) },
       detailVersion: snapshot.notice_version,
       detailFetchedAt: snapshot.fetched_at.toISOString(),
       adoptedAt: notice.adoptedAt,
+      stub: isStubDetail(snapshot.detail.contentText),
+      detailContacts,
     };
   }
 

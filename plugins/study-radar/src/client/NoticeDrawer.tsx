@@ -153,6 +153,7 @@ export function NoticeDrawer({ noticeId, listed, provider, onClose, onChanged, o
           {contacts === 'current' && <ContactCard key={`${n.noticeId}:${n.version}`} notice={n} onRecord={() => noteBox.current?.focus()} />}
           {contacts === 'stale' && <div className="rd-section"><h3>项目联系方式</h3><p>公告已变更，请{n.detailStale ? '刷新详情' : '重新打开公告'}后重新核实。</p></div>}
           {contacts === 'disabled' && <div className="rd-section"><h3>项目联系方式</h3><p>当前数据源暂不支持核验这条公告。</p></div>}
+          <ExtractedContacts list={n.listContacts} detail={full?.detailContacts} />
           <div className="rd-section"><h3>采购需求摘要</h3><p>{n.summary || '数据源未提供摘要，请以原公告为准。'}</p></div>
           {full && (full.detailVersion === n.version && !n.detailStale
             ? <FullContent full={full} />
@@ -198,6 +199,7 @@ function FullContent({ full }: { full: AdoptedDetail }) {
     <><dt>{label}</dt><dd>{iso ? fmtDateTime(iso) : date || missing(label)}</dd></>
   return <div className="rd-section rd-full">
     <h3>完整内容 <small className="rd-muted">数据源详情接口 · 获取于 {fmtDateTime(full.detailFetchedAt)} · 再看不再扣费</small></h3>
+    {full.stub && <div className="rd-banner" role="alert">数据源未收录这条公告的全文（仅有指向原公告的链接），本次解锁未扣积分。建议用上方「官方公告核验」查采购人公开电话，或复制标题到搜索引擎查原文。</div>}
     <dl className="rd-kv">
       <dt>项目名称</dt><dd>{d.projectName ?? '数据源未提供'}</dd>
       {time('报名截止', d.signupDeadlineAt, d.signupDeadlineDate)}
@@ -216,6 +218,21 @@ function FullContent({ full }: { full: AdoptedDetail }) {
 
 
 const BODY_TAGS = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'DIV', 'BLOCKQUOTE', 'HR'])
+
+type ContactList = { phones: string[]; emails: string[] } | null | undefined
+
+/** 列表摘要 / 公告正文宽松提取的联系方式线索。与官方核验分开展示，明示来源与提示性质。 */
+function ExtractedContacts({ list, detail }: { list: ContactList; detail: ContactList }) {
+  const phones = [...new Set([...(detail?.phones ?? []), ...(list?.phones ?? [])])]
+  const emails = [...new Set([...(detail?.emails ?? []), ...(list?.emails ?? [])])]
+  if (phones.length === 0 && emails.length === 0) return null
+  return <div className="rd-section">
+    <h3>提取到的联系方式 <small className="rd-muted">自动提取，未经核实</small></h3>
+    {phones.length > 0 && <p>{phones.map(p => <span key={p} className="rd-tag" style={{ marginRight: 6 }}>{p}</span>)}</p>}
+    {emails.length > 0 && <p className="rd-muted" style={{ fontSize: 13 }}>{emails.join('　')}</p>}
+    <small className="rd-muted">来自{detail?.phones?.length || detail?.emails?.length ? '公告全文' : ''}{detail?.phones?.length || detail?.emails?.length ? '和' : ''}列表摘要的自动提取，可能是平台客服或历史号码，联系前请以官方公告核验结果为准。</small>
+  </div>
+}
 
 /**
  * 浏览器这一侧再清洗一遍（后端已经清洗过，这里是第二道）：
