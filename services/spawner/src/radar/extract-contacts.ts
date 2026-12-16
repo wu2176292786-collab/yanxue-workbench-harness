@@ -16,6 +16,9 @@
 /** 手机号（1[3-9] 开头 11 位）或座机（0 开头区号 + 7-8 位，可带分机）。 */
 const MOBILE = /(?<!\d)1[3-9]\d{9}(?!\d)/g;
 const LANDLINE = /(?<!\d)0\d{2,3}[-—]?\d{7,8}(?:[-转]\d{1,6})?(?!\d)/g;
+// 无区号的本地 7-8 位号码：真实公告里「联系电话：3834622」这种很常见（实测柳州六中）。
+// 为避免误抓日期/编号，只认紧跟在电话关键词后的数字。
+const BARE_LOCAL = /(?:电话|热线|联系方式|联系人|致电|报名)[：:\s]*[^\d\n]{0,20}?(?<!\d)(\d{7,8})(?!\d)/g;
 const EMAIL = /[\w.+-]+@[\w-]+\.(?:com|cn|net|org|edu|gov|com\.cn|net\.cn|org\.cn)\b/gi;
 
 /** 脱敏占位或无关热线的行直接跳过，避免把「请前往官网查看」的上下文号码当线索。 */
@@ -38,6 +41,7 @@ export function extractContactsText(text: string | null | undefined): ExtractedC
     if (!line || SKIP_LINE.test(line)) continue;
     for (const m of line.matchAll(MOBILE)) phones.add(m[0]);
     for (const m of line.matchAll(LANDLINE)) phones.add(m[0]);
+    for (const m of line.matchAll(BARE_LOCAL)) if (m[1]) phones.add(m[1]);
     for (const m of line.matchAll(EMAIL)) emails.add(m[0].toLowerCase());
     if (phones.size >= CAP.phones && emails.size >= CAP.emails) break;
   }

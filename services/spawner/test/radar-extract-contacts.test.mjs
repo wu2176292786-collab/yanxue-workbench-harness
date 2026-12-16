@@ -86,3 +86,14 @@ describe("isStubDetail", () => {
     assert.equal(isStubDetail(undefined), false);
   });
 });
+
+describe("BARE_LOCAL 本地号码", () => {
+  test("电话关键词后的 7 位本地号", () => {
+    const r = extractContactsText("联系人：许老师 联系电话：3834622\n学校地址：柳州市鱼峰区柳石路3号");
+    assert.ok(r?.phones.includes("3834622"), JSON.stringify(r));
+  });
+  test("裸数字无关键词上下文不提取（防误抓日期）", () => {
+    const r = extractContactsText("发布于20261216 编号12345678 项目20261216");
+    assert.ok(!(r?.phones || []).includes("12345678"));
+  });
+});
