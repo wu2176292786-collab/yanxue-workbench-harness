@@ -87,3 +87,17 @@ describe("enrichContacts 瀑布", () => {
     assert.ok(r.attempts.length > 0);
   });
 });
+
+describe("extractKnowledgeCardTels", () => {
+  test("从 360 知识卡片 JSON 提取机构电话", async () => {
+    const { extractKnowledgeCardTels } = await import("../src/radar/enrich-contacts.ts");
+    const html = `"name":"\\u5929\\u6d25\\u5e02\\u5357\\u5f00\\u4e2d\\u5b66","tels":["(022)27483391"],"recall":0`;
+    const r = extractKnowledgeCardTels(html);
+    assert.ok(r.phones.includes("(022)27483391"), JSON.stringify(r));
+  });
+  test("普通页面无卡片返回空", async () => {
+    const { extractKnowledgeCardTels } = await import("../src/radar/enrich-contacts.ts");
+    const r = extractKnowledgeCardTels("<html><body>nothing</body></html>");
+    assert.equal(r.phones.length, 0);
+  });
+});

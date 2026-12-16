@@ -135,6 +135,26 @@ function parseSerp(html: string, engineName: string): { url: string; title: stri
   return [{ url: "", title: "", snippet: text }];
 }
 
+/**
+ * 360 搜索的机构知识卡片：结果页内嵌 JSON 里有结构化电话（"tels":["(022)27483391"]）。
+ * 这是搜索引擎自己核实过的机构联系方式，可信度高于散装文本扫描，单独提取。
+ */
+export function extractKnowledgeCardTels(html: string): { phones: string[]; names: string[] } {
+  const phones: string[] = [];
+  const names: string[] = [];
+  for (const m of html.matchAll(/"tels":\s*\[((?:"[^"]*"\s*,?\s*)+)\]/g)) {
+    for (const t of m[1]!.matchAll(/"([^"]+)"/g)) {
+      const cleaned = t[1]!.replace(/\s/g, "");
+      if (/(?:\(?0\d{2,3}\)?[-—]?\d{7,8}|1[3-9]\d{9})/.test(cleaned) && !phones.includes(cleaned)) phones.push(cleaned);
+    }
+  }
+  // 卡片机构名，便于比对是不是目标单位
+  for (const m of html.matchAll(/"name":"((?:[^"\\]|\\.){2,40}?)"[\s\S]{0,200}?"tels"/g)) {
+    try { names.push(JSON.parse(`"${m[1]}"`)); } catch { names.push(m[1]!); }
+  }
+  return { phones: phones.slice(0, 4), names: names.slice(0, 3) };
+}
+
 /** 从 SERP 全文本中提取结果链接（360/百度的真实目标常包在跳转里，尽力而为）。 */
 function extractSerpLinks(html: string, engineName: string): string[] {
   const links = new Set<string>();
@@ -186,6 +206,15 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
         const results = parseSerp(serp.body, engine.name);
         if (results.length === 0) { attempts.push({ channel: `tier1-${engine.name}`, ok: false, note: "结果页解析为空（可能风控）" }); continue; }
         serpOk = true;
+        // 知识卡片的结构化机构电话优先（搜索引擎核实的公开数据）
+        const card = extractKnowledgeCardTels(serp.body);
+        if (card.phones.length > 0) {
+          const fresh = card.phones.filter((p) => !seenPhones.has(p));
+          if (fresh.length > 0) {
+            fresh.forEach((p) => seenPhones.add(p));
+            hits.push({ phones: fresh, emails: [], source: `${engine.name}知识卡片(${card.names[0] ?? "机构"})`, channel: "serp" });
+          }
+        }
         for (const r of results) {
           collect(`${r.title}\n${r.snippet}`, r.url || engine.name, "serp");
         }
@@ -222,6 +251,14 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
         const serp = await fetcher(engine.url(query));
         if (serp.status !== 200) { attempts.push({ channel: "tier2-serp", ok: false, note: `HTTP ${serp.status}` }); break; }
         const results = parseSerp(serp.body, engine.name);
+        const card = extractKnowledgeCardTels(serp.body);
+        if (card.phones.length > 0) {
+          const fresh = card.phones.filter((p) => !seenPhones.has(p));
+          if (fresh.length > 0) {
+            fresh.forEach((p) => seenPhones.add(p));
+            hits.push({ phones: fresh, emails: [], source: `${engine.name}知识卡片(${card.names[0] ?? "机构"})`, channel: "serp" });
+          }
+        }
         for (const r of results) {
           collect(`${r.title}\n${r.snippet}`, r.url || engine.name, "serp");
         }
