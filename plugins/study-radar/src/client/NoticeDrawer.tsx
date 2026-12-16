@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bookmark, BookmarkCheck, ExternalLink, Sparkles, X } from 'lucide-react'
-import { contactVisibility, errText, radarApi, RadarApiError, type Overview, type AdoptedDetail, type FollowupStatus, type NoticeDetail, type Opportunity } from './api.ts'
+import { contactVisibility, errText, radarApi, RadarApiError, type Overview, type AdoptedDetail, type FollowupStatus, type NoticeDetail, type Opportunity, type EnrichedContacts } from './api.ts'
 import { CHANGE_LABEL, FOLLOWUP_LABEL, unlockCopy, deadlineText, exactBudget, fmtDateTime, unknownField, typeTone } from './format.ts'
 import { ContactCard } from './ContactCard.tsx'
 import { ReasonList } from './parts.tsx'
@@ -154,6 +154,7 @@ export function NoticeDrawer({ noticeId, listed, provider, onClose, onChanged, o
           {contacts === 'stale' && <div className="rd-section"><h3>项目联系方式</h3><p>公告已变更，请{n.detailStale ? '刷新详情' : '重新打开公告'}后重新核实。</p></div>}
           {contacts === 'disabled' && <div className="rd-section"><h3>项目联系方式</h3><p>当前数据源暂不支持核验这条公告。</p></div>}
           <ExtractedContacts list={n.listContacts} detail={full?.detailContacts} />
+          {n.adoptedAt && <EnrichContacts noticeId={n.noticeId} />}
           <div className="rd-section"><h3>采购需求摘要</h3><p>{n.summary || '数据源未提供摘要，请以原公告为准。'}</p></div>
           {full && (full.detailVersion === n.version && !n.detailStale
             ? <FullContent full={full} />
@@ -231,6 +232,39 @@ function ExtractedContacts({ list, detail }: { list: ContactList; detail: Contac
     {phones.length > 0 && <p>{phones.map(p => <span key={p} className="rd-tag" style={{ marginRight: 6 }}>{p}</span>)}</p>}
     {emails.length > 0 && <p className="rd-muted" style={{ fontSize: 13 }}>{emails.join('　')}</p>}
     <small className="rd-muted">来自{detail?.phones?.length || detail?.emails?.length ? '公告全文' : ''}{detail?.phones?.length || detail?.emails?.length ? '和' : ''}列表摘要的自动提取，可能是平台客服或历史号码，联系前请以官方公告核验结果为准。</small>
+  </div>
+}
+
+/** 免费瀑布抓取：搜索引擎 + 公开转载站/官网提取机构联系方式。不耗剑鱼币不扣积分。 */
+function EnrichContacts({ noticeId }: { noticeId: string }) {
+  const [state, setState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle')
+  const [result, setResult] = useState<EnrichedContacts | null>(null)
+  const [error, setError] = useState('')
+  const run = async () => {
+    setState('loading'); setError('')
+    try {
+      const r = await radarApi<EnrichedContacts>(`notices/${encodeURIComponent(noticeId)}/enrich-contacts`, {})
+      setResult(r); setState('done')
+    } catch (e) { setError(errText(e)); setState('error') }
+  }
+  const phones = result ? [...new Set(result.hits.flatMap(h => h.phones))] : []
+  return <div className="rd-section">
+    <h3>公开渠道查联系方式 <small className="rd-muted">免费 · 不扣积分</small></h3>
+    {state === 'idle' && <>
+      <p className="rd-muted" style={{ fontSize: 13 }}>用搜索引擎在公开网页（交易平台转载、采购单位官网、机构目录）里查找该单位的公开办公电话。</p>
+      <button className="rd-btn" onClick={run}>免费查找</button>
+    </>}
+    {state === 'loading' && <p className="rd-muted">正在搜索公开渠道…（约 10-30 秒）</p>}
+    {state === 'error' && <><p>查找失败：{error}</p><button className="rd-btn" onClick={run}>重试</button></>}
+    {state === 'done' && result && <>
+      {phones.length > 0 ? <>
+        <p>{phones.map(p => <span key={p} className="rd-tag" style={{ marginRight: 6 }}>{p}</span>)}</p>
+        <small className="rd-muted">来源：{[...new Set(result.hits.map(h => h.channel === 'serp' ? '搜索结果摘要' : h.source))].slice(0, 2).join('、')}</small>
+      </> : <p className="rd-muted">公开渠道未找到明文联系方式。可尝试复制标题到搜索引擎手动查找原文。</p>}
+      <details style={{ marginTop: 6 }}><summary className="rd-muted" style={{ fontSize: 12, cursor: 'pointer' }}>抓取细节</summary>
+        <pre style={{ fontSize: 11, whiteSpace: 'pre-wrap' }}>{result.attempts.map(a => `${a.ok ? '✓' : '✗'} ${a.channel}: ${a.note}`).join('\n')}</pre>
+      </details>
+    </>}
   </div>
 }
 

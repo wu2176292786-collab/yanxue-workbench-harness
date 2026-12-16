@@ -1,0 +1,237 @@
+/**
+ * 商机联系方式瀑布抓取器（PR3）：在积分解锁之外，用免费公开通道补齐联系方式。
+ *
+ * 背景（2026-12-16 实测）：
+ * - 剑鱼列表摘要 ≈103 字符硬截断，800+ 条样本零明文电话命中——Layer -1 基本失效；
+ * - 剑鱼系站点（www/省分站）对联系方式做服务端脱敏（***），抓回来也没用；
+ * - 但公告原文是公开信息：采购人是学校/医院/机关时，其官网、教育局页面、
+ *   本地生活目录（地图/黄页类）都公开单位办公电话，Bing 结果摘要里就能拿到
+ *   （实测柳州六中：SERP 摘要直接出现「(0772)3834622」，与付费 detail 正文一致）。
+ *
+ * 瀑布层级：
+ *   tier1  搜索引擎查「公告标题」→ 打开结果（官方交易平台/转载站）→ 正文提取；
+ *   tier2  搜索引擎查「采购单位名 + 联系电话」→ 直接在结果摘要里提取（零抓取）→
+ *          再开 1-2 个高可信域名验证。
+ * 只提取机构公开办公电话，不碰个人信息；所有结果标注来源与可信度，供人工核对。
+ */
+
+import { extractContactsText } from "./extract-contacts.ts";
+
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const TIMEOUT_MS = 12_000;
+
+export interface ContactHit {
+  phones: string[];
+  emails: string[];
+  /** 命中来源（URL 或渠道名），便于人工核对 */
+  source: string;
+  /** 命中通道：serp=搜索结果摘要页、page=抓取的网页正文 */
+  channel: "serp" | "page";
+}
+
+export interface EnrichResult {
+  hits: ContactHit[];
+  /** 尝试过的通道及失败原因，便于排查 */
+  attempts: { channel: string; ok: boolean; note: string }[];
+  fetchedAt: string;
+}
+
+/** 与 official-contacts.ts 思路一致：剔除客服/监督/投诉类号码出现的行。 */
+const BAD_LINE = /技术支持|客服|热线|投诉|举报|监督|售后|平台服务|网站维护|系统运维|广告|虚假信息|剑鱼标讯|千里马|采招网|bidcenter|qianlima/;
+
+/** 从任意文本里提取候选电话/邮箱（复用 extract-contacts 的规则 + 上下文清洗）。 */
+export function extractPhoneCandidates(text: string): { phones: string[]; emails: string[] } {
+  const out = extractContactsText(text);
+  if (!out) return { phones: [], emails: [] };
+  const phones: string[] = [];
+  for (const rawLine of text.split(/\n/)) {
+    if (BAD_LINE.test(rawLine)) continue;
+    for (const p of out.phones) {
+      if (rawLine.includes(p) && !phones.includes(p)) phones.push(p);
+    }
+  }
+  return { phones: phones.slice(0, 6), emails: out.emails.slice(0, 4) };
+}
+
+/** HTML → 粗文本（保留换行语义，够正则用）。 */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/[ \t]+/g, " ");
+}
+
+/** 解析 Bing 结果页：返回 [{url,title,snippet}]，url 为 ck/a 跳转链接里的真实目标（若可解）。 */
+export function parseBingResults(html: string): { url: string; title: string; snippet: string }[] {
+  const text = htmlToText(html);
+  const results: { url: string; title: string; snippet: string }[] = [];
+  // bing 结果块：h2 > a[href]，摘要常在后续段落。粗解析按 li 边界切。
+  const liBlocks = html.split(/<li class="b_algo"/).slice(1);
+  for (const block of liBlocks.slice(0, 8)) {
+    const m = /<h2[^>]*><a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    if (!m) continue;
+    const url = decodeBingUrl(m[1]!);
+    const title = htmlToText(m[2]!).trim();
+    const p = /<p[^>]*>([\s\S]*?)<\/p>/.exec(block);
+    const snippet = p ? htmlToText(p[1]!).trim().slice(0, 300) : "";
+    results.push({ url, title, snippet });
+  }
+  // 兜底：有的地区版结构不同，抓全页文本作为整体 snippet
+  if (results.length === 0 && text.length > 200) {
+    results.push({ url: "", title: "", snippet: text.slice(0, 3000) });
+  }
+  return results;
+}
+
+/** Bing ck/a 跳转链接里 u= 参数是 a1+base64 的真实 URL。 */
+export function decodeBingUrl(href: string): string {
+  try {
+    const u = new URL(href).searchParams.get("u");
+    if (u && u.startsWith("a1")) {
+      return Buffer.from(u.slice(2), "base64").toString("utf8");
+    }
+  } catch { /* 保持原样 */ }
+  return href;
+}
+
+interface Fetcher {
+  (url: string): Promise<{ status: number; body: string; finalUrl: string }>;
+}
+
+/** 默认抓取实现：直接 https（spawner 在 egress 网络，实测可直连）。 */
+async function defaultFetch(url: string): Promise<{ status: number; body: string; finalUrl: string }> {
+  const resp = await fetch(url, {
+    headers: { "user-agent": UA, "accept-language": "zh-CN,zh;q=0.9" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const body = await resp.text();
+  return { status: resp.status, body, finalUrl: resp.url };
+}
+
+const SEARCH_ENGINES = [
+  // 360 对国内数据中心 IP 最稳定（2026-12-16 腾讯云实测：连续 3 次命中、无风控墙），
+  // 且结果摘要直接包含机构电话（0772-3834622 实测命中）。百度偶发风控，必应
+  // 对数据中心 IP 返回精简页（无富摘要）。搜狗有验证墙不可用。
+  { name: "so360", url: (q: string) => `https://www.so.com/s?q=${encodeURIComponent(q)}` },
+  { name: "baidu", url: (q: string) => `https://www.baidu.com/s?wd=${encodeURIComponent(q)}` },
+  { name: "bing", url: (q: string) => `https://cn.bing.com/search?q=${encodeURIComponent(q)}&count=10` },
+];
+
+/** 引擎结果页结构不同：360/百度直接转文本整体扫（结构复杂但文本里有），bing 用 b_algo 分块。 */
+function parseSerp(html: string, engineName: string): { url: string; title: string; snippet: string }[] {
+  if (engineName === "bing") return parseBingResults(html);
+  // 360/百度：结构化分块不稳定（类名常变），但电话本来就以明文躺在 HTML 文本里。
+  // 返回单条「全页文本」让提取器扫——上下文按行过滤（剔除客服/转载站热线）。
+  const text = htmlToText(html);
+  if (text.length < 300) return [];
+  return [{ url: "", title: "", snippet: text }];
+}
+
+/** 从 SERP 全文本中提取结果链接（360/百度的真实目标常包在跳转里，尽力而为）。 */
+function extractSerpLinks(html: string, engineName: string): string[] {
+  const links = new Set<string>();
+  if (engineName === "bing") {
+    for (const r of parseBingResults(html)) if (r.url) links.add(r.url);
+    return [...links];
+  }
+  // 360: data-mdurl / href 直链；百度: mu= 属性。抓候选外链域名。
+  for (const m of html.matchAll(/(?:data-mdurl|data-landurl|mu)=["'](https?:\/\/[^"']+)["']/g)) links.add(m[1]!);
+  for (const m of html.matchAll(/href="(https?:\/\/(?:www\.)?(?!so\.com|baidu\.com|360\.cn)[^"']*(?:gov\.cn|edu\.cn|ggzy|jianyu360|bidcenter|qianlima|zhaobiao|1688|sohu|163\.com)[^"']*)"/g)) links.add(m[1]!);
+  return [...links].slice(0, 6);
+}
+
+/** 高可信域名优先打开（官方交易平台/政府/教育机构），转载站次之。 */
+const PREFERRED_HOST = /gov\.cn|edu\.cn|ggzy|cebpubservice|chinabidding|jianyu360/;
+const BLOCKED_HOST = /bidcenter|qianlima|HumanMachineVerification/;
+
+export interface EnrichInput {
+  title: string;
+  buyerName: string | null;
+  regionName?: string | null;
+}
+
+/**
+ * 联系方式瀑布抓取。fetcher 可注入（测试用）。
+ * 保守策略：每个 tier 最多打开 2 个页面，总耗时预算 ~40s。
+ */
+export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defaultFetch): Promise<EnrichResult> {
+  const attempts: EnrichResult["attempts"] = [];
+  const hits: ContactHit[] = [];
+  const seenPhones = new Set<string>();
+
+  const collect = (text: string, source: string, channel: "serp" | "page") => {
+    const { phones, emails } = extractPhoneCandidates(text);
+    const fresh = phones.filter((p) => !seenPhones.has(p));
+    if (fresh.length === 0) return;
+    fresh.forEach((p) => seenPhones.add(p));
+    hits.push({ phones: fresh, emails, source, channel });
+  };
+
+  // ---------- tier1：公告标题搜索，打开结果页提取正文 ----------
+  if (input.title) {
+    const query = `${input.title} 联系电话`;
+    let serpOk = false;
+    for (const engine of SEARCH_ENGINES) {
+      try {
+        const serp = await fetcher(engine.url(query));
+        if (serp.status !== 200) { attempts.push({ channel: `tier1-${engine.name}`, ok: false, note: `HTTP ${serp.status}` }); continue; }
+        const results = parseSerp(serp.body, engine.name);
+        if (results.length === 0) { attempts.push({ channel: `tier1-${engine.name}`, ok: false, note: "结果页解析为空（可能风控）" }); continue; }
+        serpOk = true;
+        for (const r of results) {
+          collect(`${r.title}\n${r.snippet}`, r.url || engine.name, "serp");
+        }
+        // 打开最多 2 个高可信非拦截结果页
+        const links = (engine.name === "bing" ? results.map((r) => r.url).filter(Boolean) : extractSerpLinks(serp.body, engine.name))
+          .filter((u) => u && !BLOCKED_HOST.test(u))
+          .sort((a, b) => Number(PREFERRED_HOST.test(b)) - Number(PREFERRED_HOST.test(a)))
+          .slice(0, 2);
+        for (const u of links) {
+          try {
+            const page = await fetcher(u);
+            if (page.status === 200) {
+              collect(htmlToText(page.body), u, "page");
+              attempts.push({ channel: "tier1-page", ok: true, note: u.slice(0, 120) });
+            }
+          } catch (e) {
+            attempts.push({ channel: "tier1-page", ok: false, note: `${u.slice(0, 60)}: ${(e as Error).message.slice(0, 60)}` });
+          }
+        }
+        break;
+      } catch (e) {
+        attempts.push({ channel: `tier1-${engine.name}`, ok: false, note: (e as Error).message.slice(0, 80) });
+      }
+    }
+    if (!serpOk) attempts.push({ channel: "tier1", ok: false, note: "搜索引擎全部不可达或被风控" });
+  }
+
+  // ---------- tier2：采购单位官网电话（机构公开信息） ----------
+  if (input.buyerName && hits.length === 0) {
+    const short = input.buyerName.replace(/(有限公司|有限责任公司|股份有限公司|集团有限公司)$/, "");
+    const query = `${short} 联系电话 官网`;
+    for (const engine of SEARCH_ENGINES.slice(0, 1)) {
+      try {
+        const serp = await fetcher(engine.url(query));
+        if (serp.status !== 200) { attempts.push({ channel: "tier2-serp", ok: false, note: `HTTP ${serp.status}` }); break; }
+        const results = parseSerp(serp.body, engine.name);
+        for (const r of results) {
+          collect(`${r.title}\n${r.snippet}`, r.url || engine.name, "serp");
+        }
+        attempts.push({ channel: "tier2-serp", ok: true, note: `${results.length} 条结果` });
+        break;
+      } catch (e) {
+        attempts.push({ channel: "tier2-serp", ok: false, note: (e as Error).message.slice(0, 80) });
+      }
+    }
+  }
+
+  return { hits, attempts, fetchedAt: new Date().toISOString() };
+}

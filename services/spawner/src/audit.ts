@@ -45,6 +45,7 @@ export type AuditAction =
   | "radar.rule_paused"
   | "radar.rule_resumed"
   | "radar.rule_run"
+  | "radar.contacts_enriched"
   | "radar.provider_key_saved"
   | "radar.provider_enabled"
   | "radar.provider_disabled"

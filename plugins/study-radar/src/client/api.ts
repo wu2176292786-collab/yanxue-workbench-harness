@@ -224,6 +224,14 @@ export interface ContactCheck {
   contacts?: { role: 'buyer' | 'agency' | 'project'; person: string | null; organization: string | null; phone: string }[]
 }
 
+/** 免费瀑布抓取的结果：公开网页上提取的机构联系方式线索。 */
+export interface EnrichedContacts {
+  noticeId: string
+  hits: { phones: string[]; emails: string[]; source: string; channel: 'serp' | 'page' }[]
+  attempts: { channel: string; ok: boolean; note: string }[]
+  fetchedAt: string
+}
+
 /** 已解锁的公告必须等当前版详情返回后才可挂载核验卡。列表可能先于详情得知变更。 */
 export function contactVisibility(n: Opportunity, full: AdoptedDetail | null, listed?: Opportunity, provider?: Overview['provider']) {
   if (!n.adoptedAt || n.demo || n.hidden || listed?.hidden) return 'hidden'

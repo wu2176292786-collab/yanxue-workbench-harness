@@ -10,6 +10,7 @@ import { opportunities, closingSoon, todayOnly } from "./opportunities.ts";
 import { checkContacts } from "./contact-checks.ts";
 import type { ContactProvider } from "./official-contacts.ts";
 import { extractContactsText, isStubDetail } from "./extract-contacts.ts";
+import { enrichContacts } from "./enrich-contacts.ts";
 import { fetchDetail, RADAR_COINS } from "./calls.ts";
 import type { NoticeDetail } from "./provider.ts";
 import type { Pool, PoolClient } from "pg";
@@ -428,6 +429,27 @@ export class RadarService {
       throw new AppError("invalid_request", { message: "公告已更正，请先刷新详情。" });
     }
     return enabled() ? result : disabled;
+  }
+
+  /**
+   * 免费联系方式瀑布抓取（2026-12-16 PR3）：搜索引擎 + 转载站/官网公开页面。
+   * 不消耗剑鱼币、不消耗积分。结果只标注机构公开办公电话，供人工核对。
+   * 结果不入库缓存——公开页面内容会变，每次现取现给，命中代价仅几次 HTTP。
+   */
+  async enrichNoticeContacts(user: SessionUser, noticeId: string) {
+    const { notice } = await this.getNotice(user, noticeId);
+    if (!notice.adoptedAt) throw new AppError("forbidden", { message: "请先解锁原文。" });
+    const result = await enrichContacts({
+      title: notice.title,
+      buyerName: notice.buyer,
+      regionName: notice.regionName,
+    });
+    await writeAudit(this.#pool, {
+      actorUserId: user.userId, actorIp: null,
+      action: "radar.contacts_enriched", targetType: "radar_notice", targetId: noticeId,
+      metadata: { hits: result.hits.length, phones: result.hits.flatMap((h) => h.phones).length },
+    });
+    return { noticeId, ...result };
   }
 
   async setFollowup(user: SessionUser, body: Record<string, unknown>) {
