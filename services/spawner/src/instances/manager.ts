@@ -547,27 +547,50 @@ export class InstanceManager {
 
   // ── 闲置回收 / 统计 ─────────────────────────────────────────────
 
-  /** 停止闲置实例；返回本次停止的数量。测试可直接注入 now。 */
+  /**
+   * 停止闲置实例，顺带收敛版本落后的在役实例；返回本次停止的数量。
+   * 测试可直接注入 now。
+   *
+   * 收敛通道（2026-12-17）：发布时活跃连接中的实例被 refreshLiveInstances 跳过，
+   * 它们的 config_revision 仍旧落后。这里趁「无活跃连接」的空档补刷——
+   * level-triggered，不依赖内存标记，进程重启也不丢。闲置到期的实例优先
+   * 正常回收：反正要停，下一次 ensure 重建容器自然拿到最新配置，补刷无意义。
+   */
   async sweepIdle(nowMs: number = Date.now()): Promise<number> {
+    // 一次 sweep 只读一次版本，逐行比较。
+    const currentRevision = await this.readConfigRevision();
     const rows = await this.repo.listByStatuses(["ready", "idle"]);
     let stopped = 0;
     for (const row of rows) {
       if (!row.user_id || this.userLocks.has(row.user_id)) continue;
       if (this.activeConnectionCount(row.id) > 0) continue;
       const last = (row.last_active_at ?? row.created_at).getTime();
-      if (nowMs - last < this.instances.idleStopMs) continue;
+      const idleDue = nowMs - last >= this.instances.idleStopMs;
+      // NULL 版本视为落后（本功能上线前的行）。只处理 ready——idle 行
+      // 紧接着就会被回收或已经停了，下次 ensure 自然收敛。
+      const stale = currentRevision !== null && row.status === "ready" &&
+        (row.config_revision === null || row.config_revision < currentRevision);
+      if (!idleDue && !stale) continue;
       try {
         await this.withUserLock(row.user_id, async () => {
           // 续期、手动停启与闲置停机共用同一把锁。等待期间可能重新活跃或更换容器。
           const current = await this.repo.findById(row.id);
           if (!current || current.container_id !== row.container_id || current.user_id !== row.user_id ||
-              (current.status !== "ready" && current.status !== "idle") || this.activeConnectionCount(row.id) > 0 ||
-              nowMs - (current.last_active_at ?? current.created_at).getTime() < this.instances.idleStopMs) return;
-          const idle = current.status === "ready" ? await this.transition(current, "idle") : current;
-          if (await this.stopRow(idle, "idle_timeout")) stopped += 1;
+              (current.status !== "ready" && current.status !== "idle") || this.activeConnectionCount(row.id) > 0) return;
+          if (nowMs - (current.last_active_at ?? current.created_at).getTime() >= this.instances.idleStopMs) {
+            const idle = current.status === "ready" ? await this.transition(current, "idle") : current;
+            if (await this.stopRow(idle, "idle_timeout")) stopped += 1;
+            return;
+          }
+          const stillStale = currentRevision !== null && current.status === "ready" &&
+            (current.config_revision === null || current.config_revision < currentRevision);
+          if (!stillStale) return;
+          this.logger(`实例 ${current.id} 配置落后（r${current.config_revision ?? "∅"}→r${currentRevision}），空闲补刷`);
+          await this.stopRow(current, "platform_refresh");
+          await this.bootRow(current, { userId: current.user_id!, tenantId: current.tenant_id! });
         });
       } catch (error) {
-        this.logger(`回收实例 ${row.id} 失败：${safeErrorText(error)}`);
+        this.logger(`回收/补刷实例 ${row.id} 失败：${safeErrorText(error)}`);
       }
     }
     return stopped;
@@ -684,28 +707,40 @@ export class InstanceManager {
    * 用户加锁、先停后建，避免和用户自己的 ensure 抢同一个实例行。
    * 预热实例不在这里重建：它们被认领时本来就销毁重建。
    */
-  async refreshLiveInstances(): Promise<{ total: number; refreshed: number; failed: number }> {
+  async refreshLiveInstances(): Promise<{ total: number; refreshed: number; failed: number; deferred: number }> {
     const rows = (await this.repo.listByStatuses(["ready", "idle"])).filter(
       (row) => row.user_id && row.tenant_id,
     );
     let refreshed = 0;
     let failed = 0;
+    let deferred = 0;
     for (const row of rows) {
       const userId = row.user_id!;
+      // 活跃会话中的实例不硬重启（2026-12-17 事故修复：此前发布会把正在
+      // 使用的用户当场踢断——庞超 6 分钟内被连踢 3 次）。它们的
+      // config_revision 仍旧落后，sweepIdle 的收敛通道会在连接排空后补刷。
+      if (this.activeConnectionCount(row.id) > 0) {
+        deferred += 1;
+        continue;
+      }
       try {
-        await this.withUserLock(userId, async () => {
+        const outcome = await this.withUserLock(userId, async (): Promise<"refreshed" | "skipped" | "deferred"> => {
           const latest = await this.repo.findLiveByUser(userId);
-          if (!latest || (latest.status !== "ready" && latest.status !== "idle")) return;
+          if (!latest || (latest.status !== "ready" && latest.status !== "idle")) return "skipped";
+          // 等锁期间用户可能重新连上——锁内复核，宁可再跳一次也不踢人。
+          if (this.activeConnectionCount(latest.id) > 0) return "deferred";
           await this.stopRow(latest, "platform_refresh");
           await this.bootRow(latest, { userId, tenantId: latest.tenant_id! });
+          return "refreshed";
         });
-        refreshed += 1;
+        if (outcome === "refreshed") refreshed += 1;
+        else if (outcome === "deferred") deferred += 1;
       } catch (error) {
         failed += 1;
         this.logger(`实例 ${row.id} 平台配置刷新失败：${safeErrorText(error)}`);
       }
     }
-    return { total: rows.length, refreshed, failed };
+    return { total: rows.length, refreshed, failed, deferred };
   }
 
   /** 记录最近活跃（30 秒节流，避免每个静态资源都写库）。 */
@@ -730,6 +765,23 @@ export class InstanceManager {
 
   activeConnectionCount(instanceId: string): number {
     return this.activeConnections.get(instanceId) ?? 0;
+  }
+
+  /**
+   * 当前平台配置版本（platform_meta.config_revision）。读不到（表不在、行不在、
+   * 值非法）时返回 null——语义是「版本未知」，bootRow 会照样落 null，sweep
+   * 的收敛比较把 null 当落后处理，不影响正确性。
+   */
+  async readConfigRevision(): Promise<number | null> {
+    try {
+      const { rows } = await this.pool.query<{ value: string }>(
+        `SELECT value FROM platform_meta WHERE key = 'config_revision'`,
+      );
+      const parsed = Number.parseInt(rows[0]?.value ?? "", 10);
+      return Number.isFinite(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
   }
 
   // ── 创建与启动 ──────────────────────────────────────────────────
@@ -915,6 +967,9 @@ export class InstanceManager {
         clearError: true,
       }) as InstanceRow;
       if (!current) throw new Error("实例行在就绪时消失");
+      // 收敛式刷新（migration 015）：容器此刻拉取的是当前配置，打上版本戳；
+      // 失败不阻断启动——戳缺失只意味着下一次 sweep 会补刷一次。
+      await this.repo.setConfigRevision(current.id, await this.readConfigRevision()).catch(() => undefined);
       await this.repo.markActive(current.id);
       current = (await this.repo.findById(current.id)) ?? current;
 

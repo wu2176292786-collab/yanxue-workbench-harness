@@ -29,6 +29,8 @@ export interface InstanceRow {
   gateway_key_id: string | null;
   last_active_at: Date | null;
   idle_stop_at: Date | null;
+  /** 实例容器就绪时平台配置的版本号；NULL 表示本功能上线前留下的行。 */
+  config_revision: number | null;
   error: string | null;
   created_at: Date;
   updated_at: Date;
@@ -240,6 +242,14 @@ export class InstancesRepository {
       ],
     );
     return rows[0] ?? null;
+  }
+
+  /** 实例就绪后打下当时平台配置版本（收敛式刷新用，见 migration 015）。 */
+  async setConfigRevision(id: string, revision: number | null): Promise<void> {
+    await this.pool.query(
+      `UPDATE instances SET config_revision = $2 WHERE id = $1`,
+      [id, revision],
+    );
   }
 
   async markActive(id: string): Promise<void> {
