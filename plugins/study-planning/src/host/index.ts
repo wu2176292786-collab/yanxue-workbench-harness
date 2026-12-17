@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { a5Progress, impactText, snapshotText, yuanToMinor } from './format.ts'
+import { a5Progress, impactText, snapshotText, transportRouteText, yuanToMinor } from './format.ts'
 
 export const name = 'dsh-study-planning'
 export const inject = ['tools', 'skills']
@@ -365,6 +365,44 @@ export function apply(ctx: Context, config: Config = {}): void {
         typeof args.content !== 'string' || !args.content.trim()) throw new Error('请填写章节和正文。')
       const body = { expectedRevision: args.expectedRevision, chapters: { [args.chapter]: args.content } }
       return bookResult(await call('PATCH', path, { ...body, idempotencyKey: idempotencyKey('handbook', [path, body]) }, exec.signal), args.audience)
+    },
+  })
+
+  tool({
+    name: 'study_planning_query_route',
+    description: [
+      '查询真实的路线车程（地图数据）并存进策划工作台：按顺序给 2–10 个地点（学校、场馆、用餐点、酒店），返回每段里程、小客车时间、大巴估算时间和过路费。',
+      '排行程、做交通计调、和车队谈价之前用它查，不要凭印象估车程。结果自动存进策划数据，界面和后续读取都能看到，不用你再抄写。',
+      '这是资源计调阶段的工作：课程规划未经用户确认时不能查（用户自己在界面上查不受限）。地点写准确名称（学校/场馆全名），查不到时按返回的提示换更完整的名称或补充城市，不要编造车程。',
+      '同一条路线短时间内查过一次就够了，结果里有当时的数据；重复查询会一条一条累积，占地方。包车价格仍以车队报价为准、手工录入成本项，这里查的里程和过路费是谈价依据，不是价格本身。',
+    ].join(''),
+    parameters: {
+      projectId: PROJECT_ID,
+      expectedRevision: REVISION,
+      stops: { type: 'array', required: true, items: { type: 'string' }, description: '按顺序的停靠点，2–10 个。第一个是出发地，最后一个是目的地；也可以是精确的"经度,纬度"坐标。' },
+      label: str('这条路线的用途，例如「去程」「返程」「第二天下午转场」。不超过 20 字。'),
+      mode: { type: 'string', enum: ['driving', 'walking'], description: 'driving 驾车（默认，大巴/小客车）/ walking 步行（场馆内或近距离转场）' },
+      city: str('城市名，例如「天津」。地点名称容易歧义时带上，能提高解析准确度。'),
+      note: str('备注，例如「车队建议走高速避开市区」'),
+    },
+    async execute(args: any, exec: any) {
+      if (!Array.isArray(args.stops) || args.stops.length < 2) throw new Error('stops 至少需要出发地和目的地两个地点')
+      const body = {
+        expectedRevision: args.expectedRevision,
+        stops: args.stops, label: args.label, mode: args.mode, city: args.city, note: args.note,
+      }
+      const snap = await call('POST', planningPath(args.projectId, '/transport/query'), {
+        ...body, idempotencyKey: idempotencyKey('transport', body),
+      }, exec.signal)
+      const route = snap.transportRoute
+      if (snap.replayed) return { ...snap, text: snapshotText(snap, '这次查询之前已经提交过，没有重复查询。') }
+      const lead = [
+        '路线已查询并存入策划工作台：',
+        route ? transportRouteText(route) : '（结果见策划数据）',
+        '说明：小客车时间来自地图当前路况；大巴时间是按小客车时间 ×1.2 估的，不含每次上下车、集合清点（各留 10–15 分钟），也没考虑大巴限行限高和停车点。排行程、和车队谈价时按这个口径如实告诉用户，最终以车队和踩点为准。',
+        route?.outdated ? '注意：查询之后出发地或目的地又有修改，这条路线可能已不对应本次行程，要如实告诉用户。' : '',
+      ].filter(Boolean).join('\n')
+      return { ...snap, text: snapshotText(snap, lead) }
     },
   })
 

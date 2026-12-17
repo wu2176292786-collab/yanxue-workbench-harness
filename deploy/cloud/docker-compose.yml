@@ -310,6 +310,10 @@ services:
       STUDIO_LLM_BASE_URL: http://172.32.40.10:4000/v1
       STUDIO_LLM_MODEL: MiniMax-M3.1-Flash
       STUDIO_LLM_API_KEY: ${YX_STUDIO_LLM_KEY:-}
+      # 策划工作台的路线/车程查询：经内网 web-proxy 访问高德（密钥只在 web-proxy 进程里）。
+      # 与实例共用平台统一令牌；没配时查询端点如实 503，不影响其他功能。
+      YX_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
+      YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
     volumes:
       - study-data:/data
       - ../../template-refs:/opt/template-refs:ro

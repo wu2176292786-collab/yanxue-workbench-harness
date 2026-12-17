@@ -1,0 +1,276 @@
+/**
+ * 资源计调的路线查询（transport）：车程数字只能来自真实地图查询，
+ * 没有任何手工填写的路径；Agent 受资源计调阶段闸门约束，删除只能用户操作；
+ * 「出发地与目的地」之后变更时路线如实标 outdated，不自动作废。
+ * 地图上游一律用 stub/mock，不调真实高德。JSONL 临时目录，不连数据库。
+ */
+process.env.AUTH_REQUIRED = 'false';
+process.env.NODE_ENV = 'test';
+process.env.YX_LOCAL_TRUST_BROWSER = '1';
+
+import assert from 'node:assert/strict';
+import { test, describe } from 'node:test';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+process.env.YX_DATA_DIR = mkdtempSync(join(tmpdir(), 'yx-transport-'));
+
+const { buildApp } = await import('../src/app.ts');
+const { JsonlProjectStore } = await import('../src/projects/store.ts');
+const { JsonlPlanningStore } = await import('../src/planning/store.ts');
+const { MemoryAuthStore } = await import('../src/auth/store.ts');
+const { LocalStorageDriver } = await import('../src/storage/index.ts');
+const { LogSmsSender } = await import('../src/auth/sms.ts');
+const { createMapClient } = await import('../src/planning/map-client.ts');
+const { HttpError } = await import('../src/errors.ts');
+
+const AGENT = { 'x-yx-actor': 'agent' };
+
+const PLACE_A = { name: '阳光实验小学', address: '阳光路 1 号', location: '117.10,39.10', city: '天津市', district: '南开区' };
+const PLACE_B = { name: '科技馆', address: '科技路 2 号', location: '117.30,39.20', city: '天津市', district: '河西区' };
+const PLACE_C = { name: '自然博物馆', address: '博物路 3 号', location: '117.25,39.15', city: '天津市', district: '南开区' };
+
+/** 一个行为可控的地图 stub：记录调用次数，默认返回固定的一条驾车路线。 */
+function stubMap(overrides = {}) {
+  const state = { calls: [] };
+  const client = {
+    configured: true,
+    async route(input) {
+      state.calls.push(input);
+      if (overrides.throw) throw overrides.throw;
+      const mode = input.mode;
+      const stops = input.stops.map((name, i) => [PLACE_A, PLACE_B, PLACE_C][i] ?? { name, address: '', location: '117.0,39.0', city: '', district: '' });
+      const legs = [];
+      for (let i = 0; i < stops.length - 1; i += 1) {
+        legs.push({ from: stops[i], to: stops[i + 1], distanceMeters: 12000, durationSeconds: 1500, tollsYuan: mode === 'driving' ? 5 : null });
+      }
+      return {
+        mode, stops, legs,
+        totalDistanceMeters: legs.reduce((s, l) => s + l.distanceMeters, 0),
+        totalDurationSeconds: legs.reduce((s, l) => s + l.durationSeconds, 0),
+      };
+    },
+  };
+  if (overrides.configured === false) client.configured = false;
+  return { client, state };
+}
+
+async function fresh(map) {
+  const dir = mkdtempSync(join(tmpdir(), 'yx-transport-app-'));
+  const make = () => buildApp({
+    projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')),
+    planningStore: new JsonlPlanningStore(join(dir, 'planning.jsonl')),
+    storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
+    drivers: { storage: 'local', authStore: 'memory' },
+    ...(map ? { mapClient: map } : {}),
+  });
+  const app = make();
+  const created = await app.inject({ method: 'POST', url: '/api/projects', payload: { name: '科技探索研学', school: '阳光实验小学', theme: '科技', activityDate: '2027-04-12', location: '科技馆', audience: '五年级', headcount: 120 } });
+  const base = `/api/projects/${created.json().project.projectId}/planning`;
+  const call = (method, path, payload, headers = {}) => app.inject({ method, url: `${base}${path}`, headers, ...(payload === undefined ? {} : { payload }) });
+  const snap = async () => (await call('GET', '')).json();
+  const send = async (method, path, body, headers) => call(method, path, { expectedRevision: (await snap()).revision, ...body }, headers);
+  const userConfirm = async (stage) => { const res = await send('POST', `/stages/${stage}/confirm`, {}); assert.equal(res.statusCode, 200, res.body); };
+  return { call, snap, send, userConfirm };
+}
+
+const QUERY = { stops: ['阳光实验小学', '科技馆'], label: '去程' };
+
+test('用户查一条驾车路线：结果落库，字段齐全，版本推进，快照可见', async () => {
+  const { client, state } = stubMap();
+  const { send, snap } = await fresh(client);
+  const res = await send('POST', '/transport/query', QUERY);
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(state.calls.length, 1);
+  assert.deepEqual(state.calls[0].stops, QUERY.stops);
+  const route = res.json().transportRoute;
+  assert.ok(route.routeId.startsWith('tr_'));
+  assert.equal(route.label, '去程');
+  assert.equal(route.mode, 'driving');
+  assert.equal(route.stops.length, 2);
+  assert.equal(route.stops[0].input, '阳光实验小学');
+  assert.equal(route.stops[0].name, '阳光实验小学');
+  assert.equal(route.legs.length, 1);
+  assert.equal(route.totalDistanceMeters, 12000);
+  assert.equal(route.totalDurationSeconds, 1500);
+  // 大巴估算：1500 秒 = 25 分钟 × 1.2 = 30 分钟。
+  assert.equal(route.totalBusMinutes, 30);
+  assert.equal(route.tollsYuan, 5);
+  assert.equal(route.busTimeFactor, 1.2);
+  assert.equal(route.outdated, false);
+  const doc = await snap();
+  assert.equal(doc.transport.length, 1);
+  assert.equal(doc.mapConfigured, true);
+  assert.ok(doc.events.some((e) => e.type === 'transport' && e.summary.includes('12 公里')));
+});
+
+test('多停靠点路线：段数 = 点数 - 1，大巴时间逐段取整相加', async () => {
+  const { client } = stubMap();
+  const { send } = await fresh(client);
+  const res = await send('POST', '/transport/query', { stops: ['阳光实验小学', '科技馆', '自然博物馆'] });
+  assert.equal(res.statusCode, 200, res.body);
+  const route = res.json().transportRoute;
+  assert.equal(route.stops.length, 3);
+  assert.equal(route.legs.length, 2);
+  assert.equal(route.totalDistanceMeters, 24000);
+  assert.equal(route.totalBusMinutes, 60);
+  assert.equal(route.tollsYuan, 10);
+});
+
+test('步行路线：没有过路费和大巴时间', async () => {
+  const { client } = stubMap();
+  const { send } = await fresh(client);
+  const res = await send('POST', '/transport/query', { stops: ['阳光实验小学', '科技馆'], mode: 'walking' });
+  assert.equal(res.statusCode, 200, res.body);
+  const route = res.json().transportRoute;
+  assert.equal(route.mode, 'walking');
+  assert.equal(route.totalBusMinutes, null);
+  assert.equal(route.tollsYuan, null);
+});
+
+test('输入校验：停靠点太少/太多/空、mode 不对，都不会触发地图调用', async () => {
+  const { client, state } = stubMap();
+  const { send } = await fresh(client);
+  for (const body of [
+    { stops: ['只有一个'] },
+    { stops: [] },
+    { stops: ['甲', ''] },
+    { stops: ['甲', '乙'], mode: 'flying' },
+    { stops: Array.from({ length: 11 }, (_, i) => `地点${i}`) },
+    { stops: ['甲', '乙'], label: '这个用途标注实在是太长了已经超过二十个字了' },
+  ]) {
+    const res = await send('POST', '/transport/query', body);
+    assert.equal(res.statusCode, 400, JSON.stringify(body));
+  }
+  assert.equal(state.calls.length, 0, '校验失败的请求不该打到地图服务');
+});
+
+test('地图未配置：如实 503，不落库', async () => {
+  const { client } = stubMap();
+  client.configured = false;
+  client.route = async () => { throw new HttpError(503, 'map_not_configured', '地图服务还没有配置'); };
+  const { send, snap } = await fresh(client);
+  const res = await send('POST', '/transport/query', QUERY);
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.json().error, 'map_not_configured');
+  assert.equal((await snap()).transport.length, 0);
+});
+
+test('上游拒绝（找不到地点）：错误如实传给调用方', async () => {
+  const { client } = stubMap({ throw: new HttpError(404, 'place_not_found', '地图上找不到「不存在的地方」。请换一个更完整的名称。') });
+  const { send } = await fresh(client);
+  const res = await send('POST', '/transport/query', { stops: ['不存在的地方', '科技馆'] });
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.json().error, 'place_not_found');
+});
+
+test('Agent 受阶段闸门约束：课程规划未确认不能查，用户不受限', async () => {
+  const { client, state } = stubMap();
+  const { send, userConfirm } = await fresh(client);
+  const denied = await send('POST', '/transport/query', QUERY, AGENT);
+  assert.equal(denied.statusCode, 409);
+  assert.equal(denied.json().error, 'stage_not_confirmed');
+  assert.equal(state.calls.length, 0, '被闸门拦下的请求不该打到地图服务');
+  // 用户自己在界面上查不受闸门限制。
+  assert.equal((await send('POST', '/transport/query', QUERY)).statusCode, 200);
+  // 确认需求和课程规划后，Agent 可以查。
+  await send('PATCH', '', { requirements: { teachers: 4, contact: '王老师', endDate: '2027-04-12' } });
+  await userConfirm('requirements');
+  await send('PATCH', '', { itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '11:00', title: '开营' }] } });
+  await userConfirm('curriculum');
+  assert.equal((await send('POST', '/transport/query', QUERY, AGENT)).statusCode, 200);
+});
+
+test('幂等：同一个 idempotencyKey 重放不会再查一次地图、不会再存一条', async () => {
+  const { client, state } = stubMap();
+  const { call, snap } = await fresh(client);
+  const first = await snap();
+  const payload = { expectedRevision: first.revision, ...QUERY, idempotencyKey: 'transport:test-once-0001' };
+  assert.equal((await call('POST', '/transport/query', payload)).statusCode, 200);
+  const replay = await call('POST', '/transport/query', payload);
+  assert.equal(replay.statusCode, 200);
+  assert.equal(replay.json().replayed, true);
+  assert.equal(state.calls.length, 1, '重放不该再打到地图服务');
+  assert.equal((await snap()).transport.length, 1);
+});
+
+test('删除路线：Agent 没有权限，用户可以，删完快照里就没有了', async () => {
+  const { client } = stubMap();
+  const { send, snap } = await fresh(client);
+  const queried = await send('POST', '/transport/query', QUERY);
+  const routeId = queried.json().transportRoute.routeId;
+  const byAgent = await send('POST', `/transport/${routeId}/delete`, {}, AGENT);
+  assert.equal(byAgent.statusCode, 403);
+  assert.equal(byAgent.json().error, 'user_only');
+  assert.equal((await send('POST', `/transport/${routeId}/delete`, {})).statusCode, 200);
+  assert.equal((await snap()).transport.length, 0);
+  assert.equal((await send('POST', `/transport/${routeId}/delete`, {})).statusCode, 404);
+});
+
+test('查询之后出发地/目的地被修改：路线如实标 outdated，不自动作废', async () => {
+  const { client } = stubMap();
+  const { send, snap } = await fresh(client);
+  await send('POST', '/transport/query', QUERY);
+  assert.equal((await snap()).transport[0].outdated, false);
+  // 用户改目的地（route 依赖键推进）。
+  await send('PATCH', '', { requirements: { destination: '滨海科技馆' } });
+  const doc = await snap();
+  assert.equal(doc.transport[0].outdated, true);
+  assert.equal(doc.transport.length, 1, '过期只是提示，记录还在');
+});
+
+describe('map-client 本身', () => {
+  const okPayload = {
+    op: 'route', mode: 'driving',
+    stops: [PLACE_A, PLACE_B],
+    legs: [{ from: PLACE_A, to: PLACE_B, distanceMeters: 12000, durationSeconds: 1500, tollsYuan: 5 }],
+    totalDistanceMeters: 12000, totalDurationSeconds: 1500,
+  };
+  const clientWith = (impl) => createMapClient({ baseUrl: 'http://proxy.test/v1/tools', token: 'tok', timeoutMs: 3000 }, impl);
+
+  test('未配置时不发请求直接 503', async () => {
+    let called = false;
+    const client = createMapClient({ baseUrl: '', token: '', timeoutMs: 1000 }, async () => { called = true; throw new Error('不该被调用'); });
+    assert.equal(client.configured, false);
+    await assert.rejects(() => client.route({ stops: ['甲', '乙'], mode: 'driving' }), (error) => error.code === 'map_not_configured');
+    assert.equal(called, false);
+  });
+
+  test('正常应答解析出停靠点、路段、合计', async () => {
+    const client = clientWith(async () => new Response(JSON.stringify(okPayload), { status: 200 }));
+    const result = await client.route({ stops: ['阳光实验小学', '科技馆'], mode: 'driving' });
+    assert.equal(result.legs.length, 1);
+    assert.equal(result.legs[0].tollsYuan, 5);
+    assert.equal(result.totalDistanceMeters, 12000);
+  });
+
+  test('应答缺字段或数值不对：502 不凑合', async () => {
+    for (const bad of [
+      { ...okPayload, legs: [{ from: PLACE_A, to: PLACE_B, distanceMeters: 'abc', durationSeconds: 1500 }] },
+      { ...okPayload, stops: [{ name: '', address: '', location: '117.1,39.1' }, PLACE_B] },
+      { ...okPayload, totalDistanceMeters: undefined },
+    ]) {
+      const client = clientWith(async () => new Response(JSON.stringify(bad), { status: 200 }));
+      await assert.rejects(() => client.route({ stops: ['甲', '乙'], mode: 'driving' }), (error) => error.status === 502);
+    }
+  });
+
+  test('404/429/503 状态如实映射，网络失败报 map_unreachable', async () => {
+    const withStatus = (status, body) => clientWith(async () => new Response(JSON.stringify(body), { status }));
+    await assert.rejects(() => withStatus(404, { error: { code: 'place_not_found', message: '找不到' } }).route({ stops: ['甲', '乙'], mode: 'driving' }), (e) => e.status === 404);
+    await assert.rejects(() => withStatus(429, { error: { code: 'map_quota_exceeded' } }).route({ stops: ['甲', '乙'], mode: 'driving' }), (e) => e.status === 429 && e.code === 'map_quota_exceeded');
+    await assert.rejects(() => withStatus(503, {}).route({ stops: ['甲', '乙'], mode: 'driving' }), (e) => e.status === 503);
+    const down = clientWith(async () => { throw new TypeError('connect refused'); });
+    await assert.rejects(() => down.route({ stops: ['甲', '乙'], mode: 'driving' }), (e) => e.code === 'map_unreachable');
+  });
+
+  test('请求带平台令牌，密钥不出现在链路上', async () => {
+    let seen;
+    const client = clientWith(async (url, init) => { seen = { url: String(url), headers: init.headers }; return new Response(JSON.stringify(okPayload), { status: 200 }); });
+    await client.route({ stops: ['甲', '乙'], mode: 'driving', city: '天津' });
+    assert.equal(seen.url, 'http://proxy.test/v1/tools/map');
+    assert.equal(seen.headers.authorization, 'Bearer tok');
+    assert.match(seen.headers['content-type'], /application\/json/);
+  });
+});

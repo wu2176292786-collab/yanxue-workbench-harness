@@ -58,6 +58,7 @@ import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
 import { actorOf, rememberBody, registerDeckProof } from './browser-proof.ts';
 import { registerPlanningRoutes } from './planning/routes.ts';
+import { mapClientFromEnv, type MapClient } from './planning/map-client.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
@@ -120,6 +121,8 @@ export interface AppDeps {
   workspaceStore?: WorkspaceStore;
   /** Study Planning Studio documents; routes return 503 when absent. */
   planningStore?: PlanningStore;
+  /** 地图查询（路线/车程）；默认从进程环境装配，测试可注入 mock。 */
+  mapClient?: MapClient;
   /** 企业业务上下文中心（供应商库、参考库、企业档案）；不提供时 /api/context/* 返回 503。 */
   contextStore?: ContextStore;
   /** 参考库原文目录；默认 DATA_DIR/context-files（不在 /api/files 公开目录下）。 */
@@ -1134,6 +1137,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerPlanningRoutes(app, {
     planningStore: deps.planningStore,
     hub: contextHub,
+    map: deps.mapClient ?? mapClientFromEnv(),
     loadProject,
     assertProjectWrite,
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },

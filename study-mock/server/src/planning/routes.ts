@@ -24,6 +24,8 @@ import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup,
 import { AHEAD_STAGES, applyPatch, stageGate, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
 import { runQuality } from './quality.ts';
 import { propose, decide, suggestionViews } from './suggestions.ts';
+import { queryRoute, removeRoute, transportViews } from './transport.ts';
+import type { MapClient } from './map-client.ts';
 import type { PlanningStore } from './store.ts';
 
 export interface PlanningRouteCtx {
@@ -34,6 +36,8 @@ export interface PlanningRouteCtx {
   patchProject?(projectId: string, patch: Record<string, unknown>): Promise<void>;
   /** 企业供应商库（企业业务上下文中心）；不提供时 hub-* 路由返回 503。 */
   hub?: PlanningHubBridge;
+  /** 地图查询（路线/车程）；不提供或未配置时 transport/query 如实返回 503。 */
+  map?: MapClient;
   /** 测试用的时钟。 */
   now?: () => number;
 }
@@ -90,6 +94,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   };
   const planningView = async (req: FastifyRequest, project: ProjectRecord, doc: PlanningDoc) => ({
     ...snapshotOf(doc, project.name, now(), await hubStatusMap(req, doc), studentA5Summary(doc, project, a5DraftTenant)),
+    transport: transportViews(doc),
+    mapConfigured: ctx.map?.configured ?? false,
     suggestions: suggestionViews(doc),
   });
   const hub = (): PlanningHubBridge => {
@@ -195,6 +201,31 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const { project, doc } = await load(req);
     return planningView(req, project, doc);
   });
+
+  const mapClient = (): MapClient => {
+    if (!ctx.map) throw new HttpError(503, 'map_not_configured', '地图服务还没有配置好，现在查不了。车程请写「待核实」，并如实告诉用户。');
+    return ctx.map;
+  };
+
+  /**
+   * 查一条路线（真实地图查询）并存进策划数据。车程数字的唯一写入路径：
+   * 没有任何接口接受手工填写里程或时长，要记录车程就只能触发一次真实查询。
+   * 对 Agent 来说这是资源计调阶段的工作，受阶段闸门约束；用户在界面上查不受限。
+   * 包车价格仍由供应商报价人工录入成本项——路线只提供里程/车程/过路费依据，不参与算钱。
+   */
+  app.post('/api/projects/:id/planning/transport/query', async (req) => mutate(req, async (current, body, actor) => {
+    stageGate(current, actor, 'resources');
+    const { doc, route } = await queryRoute(current, body, actor, now(), mapClient());
+    const view = transportViews(doc).find((item) => item.routeId === route.routeId) ?? { ...route, outdated: false };
+    return { doc, extra: { transportRoute: view } };
+  }));
+
+  /** 删除一条路线记录（只能用户；Agent 连参数都没有）。 */
+  app.post('/api/projects/:id/planning/transport/:routeId/delete', async (req) => mutate(req, (current, _body, actor) => {
+    userOnly(actor, '删除路线记录');
+    const { routeId } = req.params as { routeId: string };
+    return { doc: removeRoute(current, routeId, actor, now()) };
+  }));
 
   /**
    * 从企业供应商库选用一项服务：服务端从企业库取名称、单位和报价（不是模型报的价），
