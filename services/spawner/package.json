@@ -2,7 +2,7 @@
   "name": "@yanxue/spawner",
   "version": "0.1.0",
   "private": true,
-  "description": "Yanxue spawner — M2 gateway key client + M3 scheduling/auth skeleton.",
+  "description": "Yanxue spawner \u2014 M2 gateway key client + M3 scheduling/auth skeleton.",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "undici": "^7.16.0"
   }
 }

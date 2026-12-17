@@ -443,6 +443,8 @@ export class RadarService {
       title: notice.title,
       buyerName: notice.buyer,
       regionName: notice.regionName,
+      // 摘要里常有代理机构全名（剑鱼 summary 截断但前 100 字符通常含代理线索）
+      extraText: (notice as unknown as { summary?: string }).summary ?? null,
     });
     await writeAudit(this.#pool, {
       actorUserId: user.userId, actorIp: null,

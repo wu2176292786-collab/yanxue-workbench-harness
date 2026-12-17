@@ -16,6 +16,9 @@
  */
 
 import { extractContactsText } from "./extract-contacts.ts";
+import { searchTjCcgp, fetchTjCcgpDetail, matchHitByTitle } from "./tj-ccgp.ts";
+import { matchAgency, loadAgencies } from "./agencies.ts";
+import { searchAgencySites } from "./agency-sites.ts";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const TIMEOUT_MS = 12_000;
@@ -105,12 +108,38 @@ interface Fetcher {
   (url: string): Promise<{ status: number; body: string; finalUrl: string }>;
 }
 
-/** 默认抓取实现：直接 https（spawner 在 egress 网络，实测可直连）。 */
+/**
+ * 默认抓取实现。
+ * 2026-12-17 实测：360/必应等对腾讯云数据中心 IP 先验风控（"访问异常页面"+滑块），
+ * 浏览器指纹无用——只有出口 IP 属性是关键。配置 YX_RADAR_PROXY（住宅代理，
+ * 形如 http://user:pass@host:port）后所有搜索/抓取走代理出口；未配置时直连降级
+ * （tier0 政采网/tier1.5 代理库不受影响，它们不风控数据中心 IP）。
+ * 代理验证：65.195.37.106 出口实测 360 完整结果页、知识卡片命中。
+ */
+let proxyDispatcher: import("undici").ProxyAgent | null | undefined;
+async function getDispatcher(): Promise<import("undici").ProxyAgent | null> {
+  if (proxyDispatcher !== undefined) return proxyDispatcher;
+  const proxyUrl = process.env.YX_RADAR_PROXY ?? "";
+  if (!proxyUrl) {
+    proxyDispatcher = null;
+    return null;
+  }
+  try {
+    const { ProxyAgent } = await import("undici");
+    proxyDispatcher = new ProxyAgent({ uri: proxyUrl, requestTls: { rejectUnauthorized: false } });
+  } catch {
+    proxyDispatcher = null;
+  }
+  return proxyDispatcher;
+}
+
 async function defaultFetch(url: string): Promise<{ status: number; body: string; finalUrl: string }> {
+  const dispatcher = await getDispatcher();
   const resp = await fetch(url, {
     headers: { "user-agent": UA, "accept-language": "zh-CN,zh;q=0.9" },
     redirect: "follow",
     signal: AbortSignal.timeout(TIMEOUT_MS),
+    ...(dispatcher ? { dispatcher } : {}) as RequestInit,
   });
   const body = await resp.text();
   return { status: resp.status, body, finalUrl: resp.url };
@@ -176,6 +205,8 @@ export interface EnrichInput {
   title: string;
   buyerName: string | null;
   regionName?: string | null;
+  /** 公告摘要/正文等补充文本，用于代理机构匹配（代理名常出现在摘要而非标题） */
+  extraText?: string | null;
 }
 
 /**
@@ -194,6 +225,71 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
     fresh.forEach((p) => seenPhones.add(p));
     hits.push({ phones: fresh, emails, source, channel });
   };
+
+  // ---------- tier0：天津政采网直连（2026-12-16 实测：详情全文 100% 含明文联系方式） ----------
+  // 只对天津公告启用（按标题里的地域线索/采购人判断，宁缺毋滥）。
+  const looksTianjin = /天津|津南|滨海|和平区|河西区|南开区|河东区|河北区|红桥区|东丽区|西青区|北辰区|武清区|宝坻区|宁河区|静海区|蓟州区/.test(
+    `${input.title} ${input.buyerName ?? ""} ${input.regionName ?? ""}`,
+  );
+  if (looksTianjin && input.title) {
+    try {
+      // 搜索关键词取标题核心（去掉采购人名前缀更易命中），长度截到 12 字
+      const kw = input.title.replace(/(公开招标公告|竞争性磋商公告|竞争性谈判公告|成交公告|中标公告|合同公告|结果公告|更正公告|询价公告|招标公告|公告)$/g, "").slice(-12);
+      const searchHits = await searchTjCcgp(kw);
+      const hit = matchHitByTitle(input.title, searchHits);
+      attempts.push({ channel: "tier0-tjccgp", ok: true, note: hit ? `命中 viewer=${hit.viewerId}` : `搜索 ${searchHits.length} 条无匹配` });
+      if (hit) {
+        try {
+          const detail = await fetchTjCcgpDetail(hit.viewerId);
+          collect(detail.text, `ccgp-tianjin viewer=${hit.viewerId}`, "page");
+          attempts.push({ channel: "tier0-tjccgp-detail", ok: true, note: `${detail.text.length} 字符 ${detail.phones.length} 电话` });
+          if (seenPhones.size > 0) {
+            // tier0 命中即返回——这是最权威的原发渠道，没必要再烧搜索引擎
+            return { hits, attempts, fetchedAt: new Date().toISOString() };
+          }
+        } catch (e) {
+          attempts.push({ channel: "tier0-tjccgp-detail", ok: false, note: (e as Error).message.slice(0, 80) });
+        }
+      }
+    } catch (e) {
+      attempts.push({ channel: "tier0-tjccgp", ok: false, note: (e as Error).message.slice(0, 80) });
+    }
+  }
+
+  // ---------- tier1.5：代理机构库（登记表通讯录 + 官网全文） ----------
+  // 登记表：detail/summary 里出现的代理名 → 免费公开的电话/地址/法人。
+  {
+    const regText = `${input.title} ${input.extraText ?? ""}`;
+    const agency = matchAgency(regText);
+    if (agency?.phone) {
+      collect(
+        `代理机构 ${agency.name} 电话 ${agency.phone}${agency.legal ? ` 法人 ${agency.legal}` : ""}${agency.address ? ` 地址 ${agency.address}` : ""}`,
+        `chinabidding 登记表`,
+        "page",
+      );
+      attempts.push({ channel: "tier1.5-agency-registry", ok: true, note: `${agency.name} ${agency.phone}` });
+    }
+  }
+  // 官网全文：标题核心字在代理官网列表里命中 → 免费磋商全文（滨海国际招标已验证）。
+  if (looksTianjin && input.title) {
+    try {
+      const titleCore = input.title.replace(/(公开招标公告|竞争性磋商公告|竞争性谈判公告|成交公告|中标公告|合同公告|结果公告|更正公告|询价公告|招标公告|公告)$/g, "").trim();
+      const agencyHits = await searchAgencySites(titleCore);
+      if (agencyHits.length > 0) {
+        for (const n of agencyHits) {
+          collect(n.text, `${n.agency} ${n.url}`, "page");
+        }
+        attempts.push({ channel: "tier1.5-agency-sites", ok: true, note: `${agencyHits.length} 条全文` });
+        if (seenPhones.size > 0) {
+          return { hits, attempts, fetchedAt: new Date().toISOString() };
+        }
+      } else {
+        attempts.push({ channel: "tier1.5-agency-sites", ok: true, note: "代理官网无匹配" });
+      }
+    } catch (e) {
+      attempts.push({ channel: "tier1.5-agency-sites", ok: false, note: (e as Error).message.slice(0, 80) });
+    }
+  }
 
   // ---------- tier1：公告标题搜索，打开结果页提取正文 ----------
   if (input.title) {
