@@ -179,6 +179,8 @@ export interface EnrichInput {
   title: string;
   buyerName: string | null;
   regionName?: string | null;
+  /** 公告摘要/正文等补充文本，用于代理机构匹配（代理名常出现在摘要而非标题） */
+  extraText?: string | null;
 }
 
 /**
@@ -231,7 +233,7 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
   // ---------- tier1.5：代理机构库（登记表通讯录 + 官网全文） ----------
   // 登记表：detail/summary 里出现的代理名 → 免费公开的电话/地址/法人。
   {
-    const regText = input.title;
+    const regText = `${input.title} ${input.extraText ?? ""}`;
     const agency = matchAgency(regText);
     if (agency?.phone) {
       collect(
