@@ -151,6 +151,9 @@ async function main(): Promise<void> {
   const { webProxyBaseUrl, webProxyToken } = config.instances;
   const contacts = webProxyToken ? new OfficialContactProvider(webProxyBaseUrl, webProxyToken) : null;
   const radar = new RadarService(pool, radarEngine, credits, contacts);
+  // 自动化丰富管线：新命中公告后台免费补齐联系方式/预算/截止时间。
+  const { AutoEnricher } = await import("./radar/auto-enrich.ts");
+  radarEngine.autoEnricher = new AutoEnricher(pool);
   radarEngine.start();
 
   // 实例子域的 /__yx/credits/* 与 /__yx/radar/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。

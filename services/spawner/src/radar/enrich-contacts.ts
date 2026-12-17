@@ -37,6 +37,8 @@ export interface EnrichResult {
   /** 尝试过的通道及失败原因，便于排查 */
   attempts: { channel: string; ok: boolean; note: string }[];
   fetchedAt: string;
+  /** 瀑布中收集到的全文文本（tier0/官网详情页），供预算/截止时间二次提取；可能为空 */
+  texts?: string[];
 }
 
 /** 与 official-contacts.ts 思路一致：剔除客服/监督/投诉类号码出现的行。 */
@@ -218,7 +220,9 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
   const hits: ContactHit[] = [];
   const seenPhones = new Set<string>();
 
+  const texts: string[] = [];
   const collect = (text: string, source: string, channel: "serp" | "page") => {
+    if (channel === "page" && text.length > 500) texts.push(text.slice(0, 30000));
     const { phones, emails } = extractPhoneCandidates(text);
     const fresh = phones.filter((p) => !seenPhones.has(p));
     if (fresh.length === 0) return;
@@ -245,7 +249,7 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
           attempts.push({ channel: "tier0-tjccgp-detail", ok: true, note: `${detail.text.length} 字符 ${detail.phones.length} 电话` });
           if (seenPhones.size > 0) {
             // tier0 命中即返回——这是最权威的原发渠道，没必要再烧搜索引擎
-            return { hits, attempts, fetchedAt: new Date().toISOString() };
+            return { hits, attempts, texts, fetchedAt: new Date().toISOString() };
           }
         } catch (e) {
           attempts.push({ channel: "tier0-tjccgp-detail", ok: false, note: (e as Error).message.slice(0, 80) });
@@ -281,7 +285,7 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
         }
         attempts.push({ channel: "tier1.5-agency-sites", ok: true, note: `${agencyHits.length} 条全文` });
         if (seenPhones.size > 0) {
-          return { hits, attempts, fetchedAt: new Date().toISOString() };
+          return { hits, attempts, texts, fetchedAt: new Date().toISOString() };
         }
       } else {
         attempts.push({ channel: "tier1.5-agency-sites", ok: true, note: "代理官网无匹配" });
@@ -366,5 +370,5 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
     }
   }
 
-  return { hits, attempts, fetchedAt: new Date().toISOString() };
+  return { hits, attempts, texts, fetchedAt: new Date().toISOString() };
 }

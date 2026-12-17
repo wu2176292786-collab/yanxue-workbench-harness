@@ -133,6 +133,8 @@ export interface Opportunity {
   summary: string | null
   /** 列表摘要宽松提取的电话/邮箱线索；正文截断窗口偶尔落入明文，零成本。 */
   listContacts?: { phones: string[]; emails: string[] } | null
+  /** 自动化丰富管线结果：免费瀑布补齐的联系方式；budget/deadline 已并入主字段。 */
+  enrichment?: { phones: string[]; hitCount: number; status: string; enrichedAt: string | null } | null
   version: number
   starred: boolean
   adoptedAt: string | null

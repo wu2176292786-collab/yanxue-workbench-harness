@@ -321,6 +321,11 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
               <div className="rd-tags"><span className={`rd-tag ${typeTone(item.noticeType)}`}>{item.noticeType ?? '未分类'}</span>
                 {item.version > 1 && <span className="rd-tag orange">有更新</span>}{item.demo && <span className="rd-tag demo">演示</span>}</div>
               <div className="rd-title">{item.title}</div>
+              {(item.enrichment?.phones?.length ?? 0) > 0 && (
+                <div className="rd-phones" title={`公开渠道核验于 ${item.enrichment!.enrichedAt?.slice(0, 10) ?? ''}`}>
+                  {item.enrichment!.phones.slice(0, 2).map(p => <a key={p} href={`tel:${p}`} onClick={e => e.stopPropagation()}>{p}</a>)}
+                </div>
+              )}
             </td>
             <td><div className="rd-meta"><span><MapPin size={13} />{item.regionName ?? '未公布'}</span><span><Building2 size={13} />{item.buyer ?? '未公布'}</span></div></td>
             <td><span className={`rd-money${item.budgetCny === null ? ' rd-muted' : ''}`}>{item.budgetCny === null ? unknownField(item, '预算金额') : fmtBudget(item.budgetCny)}</span></td>

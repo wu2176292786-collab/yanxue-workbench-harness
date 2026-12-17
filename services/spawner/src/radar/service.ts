@@ -204,12 +204,45 @@ export class RadarService {
       total += Number(t.n);
       typeCounts[t.notice_type ?? "未分类"] = Number(t.n);
     }
+    const items = rows.rows.map((row) => this.noticeView(row, now, ruleNames));
+    await this.mergeEnrichment(items);
     return {
-      items: rows.rows.map((row) => this.noticeView(row, now, ruleNames)),
+      items,
       total: query.type ? typeCounts[query.type] ?? 0 : total,
       typeCounts,
       demo: this.#engine.provider.demo,
     };
+  }
+
+  /**
+   * 自动化丰富管线结果合并（2026-12-17）：批量把 radar_notice_enrichment 的
+   * 联系方式/预算/截止时间并入商机视图。enrich 的预算/截止优先级高于 search 层
+   * （后者本来就恒为空）。
+   */
+  private async mergeEnrichment(items: Array<Record<string, any>>) {
+    if (items.length === 0) return;
+    const ids = items.map((i) => i.noticeId);
+    const { rows } = await this.#pool.query<{
+      notice_id: string; hits: unknown; budget_cny: string | null; deadline_at: Date | null; status: string; enriched_at: Date;
+    }>(
+      `SELECT notice_id, hits, budget_cny, deadline_at, status, enriched_at FROM radar_notice_enrichment WHERE notice_id = ANY($1)`,
+      [ids],
+    );
+    const byId = new Map(rows.map((r) => [r.notice_id, r]));
+    for (const item of items) {
+      const e = byId.get(item.noticeId);
+      if (!e) continue;
+      const hits = (e.hits ?? []) as Array<{ phones: string[]; emails: string[]; source: string }>;
+      const phones = [...new Set(hits.flatMap((h) => h.phones ?? []))];
+      item.enrichment = {
+        phones,
+        hitCount: hits.length,
+        status: e.status,
+        enrichedAt: e.enriched_at instanceof Date ? e.enriched_at.toISOString() : null,
+      };
+      if (item.budgetCny === null && e.budget_cny !== null) item.budgetCny = Number(e.budget_cny);
+      if (!item.deadlineAt && e.deadline_at) item.deadlineAt = e.deadline_at instanceof Date ? e.deadline_at.toISOString() : null;
+    }
   }
 
   private noticeView(row: Record<string, any>, now: Date, ruleNames: Map<string, string>) {
@@ -292,8 +325,10 @@ export class RadarService {
       this.#pool.query(`SELECT version, change_kind, changed_fields, created_at FROM radar_notice_versions WHERE notice_id = $1 ORDER BY version DESC`, [noticeId]),
       this.#pool.query<{ rule_id: string; name: string }>(`SELECT rule_id, name FROM radar_rules WHERE owner_id = $1`, [user.userId]),
     ]);
+    const notice = { ...this.noticeView(row, now, new Map(rules.rows.map((r) => [r.rule_id, r.name]))), note: row.note ?? null };
+    await this.mergeEnrichment([notice]);
     return {
-      notice: { ...this.noticeView(row, now, new Map(rules.rows.map((r) => [r.rule_id, r.name]))), note: row.note ?? null },
+      notice,
       versions: versions.rows.map((v) => ({ version: v.version, changeKind: v.change_kind, changedFields: v.changed_fields, createdAt: iso(v.created_at) })),
     };
   }

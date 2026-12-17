@@ -14,6 +14,7 @@ import { dailyUsage, finishCall, reserveCall, type CallTarget } from "./calls.ts
 import { AppError } from "../errors.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import type { AutoEnricher } from "./auto-enrich.ts";
 import { withTransaction, type Queryable } from "../db.ts";
 import { ProviderError, RETRYABLE, type ProviderPage, type ProviderQuery, type TenderProvider } from "./provider.ts";
 import {
@@ -234,6 +235,7 @@ export interface RadarEngineOptions {
 }
 
 export class RadarEngine {
+  autoEnricher?: AutoEnricher;
   readonly pool: Pool;
   readonly provider: TenderProvider;
   readonly config: RadarConfig;
@@ -381,6 +383,27 @@ export class RadarEngine {
         });
       }
     });
+    if (result.newMatches > 0 && this.autoEnricher) {
+      // 自动化丰富管线：对本 run 新命中的公告后台免费补齐联系方式/预算/截止。
+      // 异步执行，不阻塞 run 结束；失败不影响监测主链路。
+      void (async () => {
+        try {
+          const { rows } = await this.pool.query<{
+            notice_id: string; title: string; buyer: string | null; region_name: string | null; summary: string | null;
+          }>(
+            `SELECT DISTINCT n.notice_id, n.title, n.buyer, n.region_name, n.summary
+             FROM radar_matches m JOIN radar_notices n ON n.notice_id = m.notice_id
+             WHERE m.run_id = $1`,
+            [runId],
+          );
+          await this.autoEnricher!.enqueue(rows.map((r) => ({
+            noticeId: r.notice_id, title: r.title, buyer: r.buyer, regionName: r.region_name, summary: r.summary,
+          })));
+        } catch (e) {
+          this.#logger(`[radar] auto-enrich 入队失败：${e instanceof Error ? e.message : String(e)}`);
+        }
+      })();
+    }
     this.#logger(`[radar] rule=${rule.rule_id} trigger=${trigger} status=${result.status} calls=${result.apiCalls} fetched=${result.fetched} new=${result.newMatches}`);
     return result;
   }

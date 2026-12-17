@@ -160,6 +160,9 @@ export const RADAR_CSS = String.raw`
 .rd-table tr:last-child td { border-bottom: 0; }
 .rd-table tbody tr { cursor: pointer; }
 .rd-table tbody tr:hover td { background: #FAFCFF; }
+.rd-phones { display: flex; gap: 10px; margin-top: 4px; flex-wrap: wrap; }
+.rd-phones a { font-size: 12.5px; font-weight: 600; color: #15803d; text-decoration: none; font-variant-numeric: tabular-nums; }
+.rd-phones a:hover { text-decoration: underline; }
 .rd-title { font-size: 14.5px; font-weight: 600; line-height: 1.45; margin-top: 5px; color: var(--rd-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rd-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .rd-tag.red { background: var(--rd-red-soft); color: var(--rd-red); }
