@@ -16,6 +16,7 @@
  */
 
 import { extractContactsText } from "./extract-contacts.ts";
+import { searchTjCcgp, fetchTjCcgpDetail, matchHitByTitle } from "./tj-ccgp.ts";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const TIMEOUT_MS = 12_000;
@@ -194,6 +195,36 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
     fresh.forEach((p) => seenPhones.add(p));
     hits.push({ phones: fresh, emails, source, channel });
   };
+
+  // ---------- tier0：天津政采网直连（2026-12-16 实测：详情全文 100% 含明文联系方式） ----------
+  // 只对天津公告启用（按标题里的地域线索/采购人判断，宁缺毋滥）。
+  const looksTianjin = /天津|津南|滨海|和平区|河西区|南开区|河东区|河北区|红桥区|东丽区|西青区|北辰区|武清区|宝坻区|宁河区|静海区|蓟州区/.test(
+    `${input.title} ${input.buyerName ?? ""} ${input.regionName ?? ""}`,
+  );
+  if (looksTianjin && input.title) {
+    try {
+      // 搜索关键词取标题核心（去掉采购人名前缀更易命中），长度截到 12 字
+      const kw = input.title.replace(/(公开招标公告|竞争性磋商公告|竞争性谈判公告|成交公告|中标公告|合同公告|结果公告|更正公告|询价公告|招标公告|公告)$/g, "").slice(-12);
+      const searchHits = await searchTjCcgp(kw);
+      const hit = matchHitByTitle(input.title, searchHits);
+      attempts.push({ channel: "tier0-tjccgp", ok: true, note: hit ? `命中 viewer=${hit.viewerId}` : `搜索 ${searchHits.length} 条无匹配` });
+      if (hit) {
+        try {
+          const detail = await fetchTjCcgpDetail(hit.viewerId);
+          collect(detail.text, `ccgp-tianjin viewer=${hit.viewerId}`, "page");
+          attempts.push({ channel: "tier0-tjccgp-detail", ok: true, note: `${detail.text.length} 字符 ${detail.phones.length} 电话` });
+          if (seenPhones.size > 0) {
+            // tier0 命中即返回——这是最权威的原发渠道，没必要再烧搜索引擎
+            return { hits, attempts, fetchedAt: new Date().toISOString() };
+          }
+        } catch (e) {
+          attempts.push({ channel: "tier0-tjccgp-detail", ok: false, note: (e as Error).message.slice(0, 80) });
+        }
+      }
+    } catch (e) {
+      attempts.push({ channel: "tier0-tjccgp", ok: false, note: (e as Error).message.slice(0, 80) });
+    }
+  }
 
   // ---------- tier1：公告标题搜索，打开结果页提取正文 ----------
   if (input.title) {
