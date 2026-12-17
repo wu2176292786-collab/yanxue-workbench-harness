@@ -285,6 +285,28 @@ export class RadarService {
     };
   }
 
+  /**
+   * 自动化丰富管线回填（2026-12-17）：对该用户已命中但未 enrich 的公告批量入队。
+   * 幂等——AutoEnricher 自身跳过已完成的；返回入队数量供 UI 提示。
+   */
+  async backfillEnrichment(user: SessionUser) {
+    const enricher = this.#engine.autoEnricher;
+    if (!enricher) throw new AppError("service_unavailable", { message: "丰富管线未启用。" });
+    const { rows } = await this.#pool.query<{
+      notice_id: string; title: string; buyer: string | null; region_name: string | null; summary: string | null;
+    }>(
+      `SELECT DISTINCT n.notice_id, n.title, n.buyer, n.region_name, n.summary
+       FROM radar_matches m JOIN radar_notices n ON n.notice_id = m.notice_id
+       WHERE m.owner_id = $1 AND n.notice_id NOT IN (SELECT notice_id FROM radar_notice_enrichment)
+       LIMIT 20`,
+      [user.userId],
+    );
+    await enricher.enqueue(rows.map((r) => ({
+      noticeId: r.notice_id, title: r.title, buyer: r.buyer, regionName: r.region_name, summary: r.summary,
+    })));
+    return { queued: rows.length };
+  }
+
   async dismissOpportunity(user: SessionUser, noticeId: string, ip: string) {
     await this.getNotice(user, noticeId);
     return withTransaction(this.#pool, async client => {

@@ -98,6 +98,7 @@ export async function serveRadarBridge(
     if (path === "notifications/read") return writeJson(res, 200, await service.markRead(ctx.user, body));
     const contacts = new RegExp(`^notices/${ID}/contacts$`).exec(path);
     if (contacts) return writeJson(res, 200, await service.contactCheck(ctx.user, contacts[1]!, body));
+    if (path === "notices/enrich-backfill") return writeJson(res, 200, await service.backfillEnrichment(ctx.user));
     const enrich = new RegExp(`^notices/${ID}/enrich-contacts$`).exec(path);
     if (enrich) return writeJson(res, 200, await service.enrichNoticeContacts(ctx.user, enrich[1]!));
     const restore = new RegExp(`^notices/${ID}/restore$`).exec(path);
