@@ -17,6 +17,8 @@
 
 import { extractContactsText } from "./extract-contacts.ts";
 import { searchTjCcgp, fetchTjCcgpDetail, matchHitByTitle } from "./tj-ccgp.ts";
+import { matchAgency, loadAgencies } from "./agencies.ts";
+import { searchAgencySites } from "./agency-sites.ts";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const TIMEOUT_MS = 12_000;
@@ -223,6 +225,41 @@ export async function enrichContacts(input: EnrichInput, fetcher: Fetcher = defa
       }
     } catch (e) {
       attempts.push({ channel: "tier0-tjccgp", ok: false, note: (e as Error).message.slice(0, 80) });
+    }
+  }
+
+  // ---------- tier1.5：代理机构库（登记表通讯录 + 官网全文） ----------
+  // 登记表：detail/summary 里出现的代理名 → 免费公开的电话/地址/法人。
+  {
+    const regText = input.title;
+    const agency = matchAgency(regText);
+    if (agency?.phone) {
+      collect(
+        `代理机构 ${agency.name} 电话 ${agency.phone}${agency.legal ? ` 法人 ${agency.legal}` : ""}${agency.address ? ` 地址 ${agency.address}` : ""}`,
+        `chinabidding 登记表`,
+        "page",
+      );
+      attempts.push({ channel: "tier1.5-agency-registry", ok: true, note: `${agency.name} ${agency.phone}` });
+    }
+  }
+  // 官网全文：标题核心字在代理官网列表里命中 → 免费磋商全文（滨海国际招标已验证）。
+  if (looksTianjin && input.title) {
+    try {
+      const titleCore = input.title.replace(/(公开招标公告|竞争性磋商公告|竞争性谈判公告|成交公告|中标公告|合同公告|结果公告|更正公告|询价公告|招标公告|公告)$/g, "").trim();
+      const agencyHits = await searchAgencySites(titleCore);
+      if (agencyHits.length > 0) {
+        for (const n of agencyHits) {
+          collect(n.text, `${n.agency} ${n.url}`, "page");
+        }
+        attempts.push({ channel: "tier1.5-agency-sites", ok: true, note: `${agencyHits.length} 条全文` });
+        if (seenPhones.size > 0) {
+          return { hits, attempts, fetchedAt: new Date().toISOString() };
+        }
+      } else {
+        attempts.push({ channel: "tier1.5-agency-sites", ok: true, note: "代理官网无匹配" });
+      }
+    } catch (e) {
+      attempts.push({ channel: "tier1.5-agency-sites", ok: false, note: (e as Error).message.slice(0, 80) });
     }
   }
 
