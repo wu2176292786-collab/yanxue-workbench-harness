@@ -81,10 +81,10 @@ export function apply(ctx: Context): void {
       }
     },
     async read() {
-      const [{ links }, { projectId }] = await Promise.all([
-        api<{ links: Record<string, string[]> }>('project-sessions'), api<{ projectId: string | null }>('workspace'),
+      const [{ links, recorded }, { projectId }] = await Promise.all([
+        api<{ links: Record<string, string[]>; recorded?: Record<string, string[]> }>('project-sessions'), api<{ projectId: string | null }>('workspace'),
       ])
-      return { links, projectId }
+      return { links, recorded, projectId }
     },
     async focus(projectId, sessionId) {
       await api('workspace-focus', sessionId ? { projectId, sessionId } : { projectId })
@@ -203,7 +203,17 @@ export function apply(ctx: Context): void {
   const openWorkspace = (sessionId?: string) => {
     const planning = sessionId && plannerSession === sessionId
     plannerSession = undefined
-    c.sidebarRight.openTab(planning ? 'study-planning' : TAB_KIND)
+    if (planning) c.sidebarRight.openTab('study-planning')
+    else {
+      c.sidebarRight.openTab(TAB_KIND)
+      // 策划工作台是确认、采用、质检的主操作面。只自动开「项目数据」时新用户
+      // 要「分栏 → 开始页 → 添加」三步才能发现它（feature-test 问题 2）；
+      // 它后开、落在最前，「项目数据」退居旁边的标签。策划插件未安装时该
+      // kind 未注册，探测不到或 openTab 抛错都静默跳过。
+      try {
+        if (c.sidebarRightTabs?.get?.('study-planning')) c.sidebarRight.openTab('study-planning')
+      } catch { /* 策划工作台插件不在 */ }
+    }
     if (!c.sidebarRight.isExpanded()) c.sidebarRight.toggleExpanded()
   }
 

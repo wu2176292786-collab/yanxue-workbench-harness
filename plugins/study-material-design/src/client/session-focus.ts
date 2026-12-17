@@ -4,6 +4,8 @@
  * 主区切到模板/素材/项目页面后，会话头部会卸载，所以这里只更新、不清空：
  * 用户再回到对话时，仍然是同一个会话。
  */
+import { findOwner as findOwnerLink } from '../workspace-links.ts'
+
 let lastSessionId: string | undefined
 
 /** 会话头部或左栏「最近对话」每次确定当前会话时调用。 */
@@ -50,7 +52,7 @@ export type ReadFallback = () => Promise<Target>
 interface Navigation {
   createSession(): Promise<string>
   openSession(id: string, draft?: string, planning?: boolean): void
-  read(): Promise<{ links: Record<string, string[]>; projectId: string | null }>
+  read(): Promise<{ links: Record<string, string[]>; recorded?: Record<string, string[]>; projectId: string | null }>
   focus(projectId: string, sessionId?: string): Promise<void>
   changed(): void
 }
@@ -99,10 +101,13 @@ export function createProjectNavigation(nav: Navigation) {
     const request = ++serial
     await pending
     if (request !== serial) return
-    const { links, projectId } = await nav.read()
+    const { links, recorded, projectId } = await nav.read()
     if (request !== serial) return
-    const ids = Object.keys(links)
-    const owner = ids.find(id => links[id]![0] === sessionId) ?? ids.find(id => links[id]!.includes(sessionId))
+    // 显式记录优先于会话日志回填：回填按「文本提到就算」关联，一个对话
+    // 参考了别的项目就会被多个项目同时认领，谁赢取决于对象键序——
+    // 刷新后工作区项目被翻错（feature-test 问题 3）。平局时偏向当前项目，
+    // 没有理由把用户正在看的项目翻走。
+    const owner = findOwnerLink(recorded ?? {}, sessionId, projectId) ?? findOwnerLink(links, sessionId, projectId)
     if (!owner || owner === projectId) return
     await focus(request, owner)
     if (request === serial) nav.changed()

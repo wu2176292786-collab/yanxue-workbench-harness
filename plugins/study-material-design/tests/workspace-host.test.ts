@@ -153,12 +153,15 @@ test('删除失败或只删除物料不影响选择和关联，删除非当前�
   assert.deepEqual(host.state().links, { [a]: ['session-a'] })
 })
 
-test('Agent 新建项目会选中并关联会话，查阅其他项目只追加该项目的关联', async t => {
+test('Agent 新建项目会选中并关联会话，查阅其他项目不产生归属（feature-test 问题 3）', async t => {
+  // 读取不产生归属：Agent 常为参考读旧项目，若读取即关联，对话会被判给被参考的
+  // 项目；归属只在创建、写物料、用户从项目进入对话时建立。这里验证读 a 之后
+  // session-agent 只挂在新建项目 b 上，a 的关联保持原样。
   const host = setup(t, a, key => key === 'POST /api/projects' ? detail(b) : detail(a))
   const exec = { agent: { session: { id: 'session-agent' } } }
   await host.tools.get('study_create_project').execute({ name: '示例' }, exec)
   await host.tools.get('study_get_project').execute({ projectId: a }, exec)
-  assert.deepEqual(host.state(), { projectId: b, links: { [a]: ['session-agent', 'session-a'], [b]: ['session-agent', 'session-b'] } })
+  assert.deepEqual(host.state(), { projectId: b, links: { [a]: ['session-a'], [b]: ['session-agent', 'session-b'] } })
 })
 
 
