@@ -108,12 +108,38 @@ interface Fetcher {
   (url: string): Promise<{ status: number; body: string; finalUrl: string }>;
 }
 
-/** 默认抓取实现：直接 https（spawner 在 egress 网络，实测可直连）。 */
+/**
+ * 默认抓取实现。
+ * 2026-12-17 实测：360/必应等对腾讯云数据中心 IP 先验风控（"访问异常页面"+滑块），
+ * 浏览器指纹无用——只有出口 IP 属性是关键。配置 YX_RADAR_PROXY（住宅代理，
+ * 形如 http://user:pass@host:port）后所有搜索/抓取走代理出口；未配置时直连降级
+ * （tier0 政采网/tier1.5 代理库不受影响，它们不风控数据中心 IP）。
+ * 代理验证：65.195.37.106 出口实测 360 完整结果页、知识卡片命中。
+ */
+let proxyDispatcher: import("undici").ProxyAgent | null | undefined;
+async function getDispatcher(): Promise<import("undici").ProxyAgent | null> {
+  if (proxyDispatcher !== undefined) return proxyDispatcher;
+  const proxyUrl = process.env.YX_RADAR_PROXY ?? "";
+  if (!proxyUrl) {
+    proxyDispatcher = null;
+    return null;
+  }
+  try {
+    const { ProxyAgent } = await import("undici");
+    proxyDispatcher = new ProxyAgent({ uri: proxyUrl, requestTls: { rejectUnauthorized: false } });
+  } catch {
+    proxyDispatcher = null;
+  }
+  return proxyDispatcher;
+}
+
 async function defaultFetch(url: string): Promise<{ status: number; body: string; finalUrl: string }> {
+  const dispatcher = await getDispatcher();
   const resp = await fetch(url, {
     headers: { "user-agent": UA, "accept-language": "zh-CN,zh;q=0.9" },
     redirect: "follow",
     signal: AbortSignal.timeout(TIMEOUT_MS),
+    ...(dispatcher ? { dispatcher } : {}) as RequestInit,
   });
   const body = await resp.text();
   return { status: resp.status, body, finalUrl: resp.url };
