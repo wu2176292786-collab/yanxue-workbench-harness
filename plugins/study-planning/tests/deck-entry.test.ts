@@ -37,7 +37,7 @@ test('从项目已登记成果选最新有效方案稿；审核不影响下载�
   assert.equal(currentProposalDeck([file(1, { createdBy: 'user' })])?.artifactId, 'a_1')
   const html = proposal(ineligible)
   assert.doesNotMatch(html, /当前方案 PPT|下载可编辑稿|美化整套 PPT|查询美化所需积分/)
-  assert.match(html, /已过期/)
+  assert.match(html, /需重做/)
   assert.match(html, /旧文件仍可查看/)
 })
 

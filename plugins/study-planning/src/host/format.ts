@@ -23,7 +23,7 @@ export function quantityText(quantityMilli: number): string {
   return fraction ? `${Math.trunc(quantityMilli / 1000)}.${fraction}` : String(Math.trunc(quantityMilli / 1000))
 }
 
-const STAGE_STATUS: Record<string, string> = { not_started: '未开始', in_progress: '进行中', awaiting_confirm: '待用户确认', done: '已确认', stale: '已过期，需重新确认' }
+const STAGE_STATUS: Record<string, string> = { not_started: '未开始', in_progress: '进行中', awaiting_confirm: '待用户确认', done: '已确认', stale: '待重新确认' }
 const SOURCE: Record<string, string> = { project: '项目资料', user: '用户填写', agent: 'Agent 填写', document: '文件提取' }
 const PRICE_SOURCE: Record<string, string> = { reference: '参考价', estimate: '估算', quote: '供应商报价', confirmed: '确认价', contract: '合同价', actual: '实际成本' }
 const AVAILABILITY: Record<string, string> = { unknown: '档期未知', pending: '档期待确认', confirmed: '档期已确认', unavailable: '档期不可用' }
@@ -108,7 +108,7 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   lines.push(`【方案正文】12 个模块已写 ${written.length} 个（写入或修改用 proposalSections，key 是 m01–m12）`)
   for (const m of modules) {
     const section = m.section
-    lines.push(`- ${m.key} ${m.title}：${!section ? '未撰写' : `${section.content.length} 字，${section.source === 'user' ? '用户改过（覆盖前要征得同意）' : 'Agent 撰写'}${section.stale ? `，已过期（${section.staleReason}）` : ''}`}`)
+    lines.push(`- ${m.key} ${m.title}：${!section ? '未撰写' : `${section.content.length} 字，${section.source === 'user' ? '用户改过（覆盖前要征得同意）' : 'Agent 撰写'}${section.stale ? `，需核对重写（${section.staleReason}）` : ''}`}`)
   }
   const auto = modules.filter(m => m.facts)
   if (auto.length) lines.push(`这些模块的事实由程序从策划数据生成、自动放在正文前面：${auto.map(m => m.key).join('、')}。写这些模块时只写叙述，不要再写一遍人数、日期、行程表、预算表、联系人；数据变了它们会自己更新。`)
@@ -118,7 +118,7 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   }
 
   lines.push(`【成果】${snap.artifacts.length} 份`)
-  for (const a of snap.artifacts) lines.push(`- ${ARTIFACT[a.type] ?? a.type}「${a.title}」第 ${a.version} 版，依据策划第 ${a.inputRevision} 版，${a.stale ? `已过期（${a.staleReason}）` : '有效'}，${a.reviewStatus === 'approved' ? '用户已审核' : '未审核'}${a.url ? ` ${a.url}` : ''}`)
+  for (const a of snap.artifacts) lines.push(`- ${ARTIFACT[a.type] ?? a.type}「${a.title}」第 ${a.version} 版，依据策划第 ${a.inputRevision} 版，${a.stale ? `需重做（${a.staleReason}）` : '有效'}，${a.reviewStatus === 'approved' ? '用户已审核' : '未审核'}${a.url ? ` ${a.url}` : ''}`)
 
   lines.push(`【阶段】${snap.stages.map((s: any) => `${s.label}=${STAGE_STATUS[s.status] ?? s.status}`).join('；')}`)
   const a5 = a5Progress(snap.studentA5Summary)
@@ -126,7 +126,7 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
   const blockers = snap.quality.issues.filter((i: any) => i.severity === 'blocker')
   const warnings = snap.quality.issues.filter((i: any) => i.severity === 'warning')
   const review = snap.review
-  lines.push(`【检查】系统确定性检查：阻断 ${blockers.length} 项，提醒 ${warnings.length} 项。教学质量审查（G2）：${!review ? '还没有做过' : `已有一份依据第 ${review.inputRevision} 版的审查意见（${review.issues.length} 条）${review.stale ? '，之后数据又改过，已过期' : ''}；这是审查意见，不是系统判定`}。`)
+  lines.push(`【检查】系统确定性检查：阻断 ${blockers.length} 项，提醒 ${warnings.length} 项。教学质量审查（G2）：${!review ? '还没有做过' : `已有一份依据第 ${review.inputRevision} 版的审查意见（${review.issues.length} 条）${review.stale ? '，之后数据又改过，需重新审查' : ''}；这是审查意见，不是系统判定`}。`)
   for (const issue of blockers) lines.push(`- 阻断：${issue.message}`)
   for (const issue of warnings.slice(0, 8)) lines.push(`- 提醒：${issue.message}`)
   return lines.join('\n')
@@ -137,8 +137,8 @@ export function impactText(impact: any): string {
   const parts: string[] = []
   if (impact.staleStages?.length) parts.push(`这些阶段的确认已失效，需要用户重新确认：${impact.staleStages.map((s: any) => s.label).join('、')}`)
   if (impact.refreshedSections?.length) parts.push(`方案这些模块里的数据已由程序自动更新，正文没有提到改掉的内容，不用重写：${impact.refreshedSections.map((m: any) => m.title).join('、')}`)
-  if (impact.staleSections?.length) parts.push(`方案的这些模块已过期，需要核对后重写：${impact.staleSections.map((m: any) => m.title).join('、')}`)
-  if (impact.reviewStale) parts.push('之前的教学质量审查意见已过期')
-  if (impact.staleArtifacts?.length) parts.push(`这些成果已过期，需要按新版本重做：${impact.staleArtifacts.map((a: any) => `「${a.title}」`).join('、')}`)
+  if (impact.staleSections?.length) parts.push(`方案的这些模块需要核对后重写：${impact.staleSections.map((m: any) => m.title).join('、')}`)
+  if (impact.reviewStale) parts.push('之前的教学质量审查意见需重新审查')
+  if (impact.staleArtifacts?.length) parts.push(`这些成果需要按新版本重做：${impact.staleArtifacts.map((a: any) => `「${a.title}」`).join('、')}`)
   return parts.length ? `本次修改的影响：${parts.join('；')}。请把影响告诉用户，重做成果前先征得同意。` : ''
 }

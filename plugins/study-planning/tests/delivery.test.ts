@@ -31,7 +31,7 @@ test('过期教学意见不计入系统结果，未执行不显示零条必须�
   snap.quality.gates.G2.status = 'stale'
   snap.review = { inputRevision: 6, by: 'agent', summary: '请核对目标', issues: [], stale: true, at: 0 }
   assert.match(html(), /教学审查 · 第 6 版/)
-  assert.match(html(), /意见已过期/)
+  assert.match(html(), /需重新审查/)
   assert.equal(reason(), '')
 })
 

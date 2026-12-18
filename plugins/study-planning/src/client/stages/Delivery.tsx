@@ -49,14 +49,14 @@ export function DeliveryStage({ ctx, reason }: { ctx: StudioCtx; reason: string 
       </div>
       <small>系统检查 · 第 {quality.checkedRevision ?? snap.revision} 版{report && `　教学审查 · 第 ${report.inputRevision} 版`}
         {systemExpired(snap) && <>　<button type="button" className="sp-link" disabled={ctx.busy} onClick={ctx.refreshSnapshot}>刷新检查结果</button></>}
-        {stale && <strong className="sp-warn">　意见已过期，建议重新审查</strong>}</small>
+        {stale && <strong className="sp-warn">　意见依据的数据已修改，建议重新审查</strong>}</small>
     </div>
 
     <div className="sp-checklist">
       {rows.map(({ id }) => {
         if (id === 'G2') return <CheckRow key={id + G2.status + !!G2.errors} id={id} title="教学质量" urgent={!stale && G2.errors > 0}
           icon={stale ? <TriangleAlert /> : <BookOpen />} tone={stale ? 'orange' : report ? 'blue' : 'gray'}
-          status={stale ? '意见已过期' : report ? '已有审查意见' : '未执行'}
+          status={stale ? '需重新审查' : report ? '已有审查意见' : '未执行'}
           hint={report ? `${G2.errors} 条必须改、${G2.warnings} 条建议改、${G2.suggestions} 条可以更好` : '目标与活动、适龄性及评价设计尚未审查'}
           action={<button type="button" className="sp-btn small" onClick={review}><Sparkles size={14} />{report ? '请 Agent 重新审查' : '请 Agent 审查'}</button>}>
           <p className="sp-muted">教学意见仅供人工核对，不计入系统检查结果，不单独阻断交付。</p>

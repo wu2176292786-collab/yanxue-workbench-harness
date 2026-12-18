@@ -19,7 +19,7 @@ export function showcaseConflict(raw: unknown) {
     return pageLimitMessage(body.pageCount!, body.limit!)
   }
   if (body?.code === 'source_changed') return '文稿已经更新，请刷新展播。'
-  if (body?.code === 'stale_artifact') return '这份成果不适用或策划已过期，请先核对方案，再生成新稿。'
+  if (body?.code === 'stale_artifact') return '这份成果不适用或策划数据已修改，请先核对方案，再生成新稿。'
   if (body?.code === 'bad_source_aspect') return '放映版需要横版 16:9，请另做横版文稿。'
   // Older hosts may provide just an operator-facing message, never assume every conflict means stale.
   return typeof body?.message === 'string' && body.message.trim() && body.message.length <= 250

@@ -82,7 +82,7 @@ test('超页、旧稿、竖版和未知冲突不共用刷新提示', () => {
   assert.match(issue, /86 页.*40 页.*校方汇报精简版/)
   assert.doesNotMatch(issue, /刷新/)
   assert.match(showcaseConflict({code:'source_changed'}), /刷新展播/)
-  assert.match(showcaseConflict({code:'stale_artifact'}), /策划已过期/)
+  assert.match(showcaseConflict({code:'stale_artifact'}), /策划数据已修改/)
   assert.match(showcaseConflict({code:'bad_source_aspect'}), /16:9/)
   assert.equal(showcaseConflict({message:'这份文稿超过了限制。'}), '这份文稿超过了限制。')
   for (const bad of [null, {}, {code:'showcase_page_limit', limit:-1, pageCount:1}, {message:42}]) {

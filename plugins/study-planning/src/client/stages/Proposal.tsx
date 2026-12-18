@@ -123,7 +123,7 @@ function ModuleCard({ module, ctx, expanded, onToggle, onEdit, onWrite, onRefine
   const section = module.section
   const issues = moduleIssues(ctx.snap.review, module.title)
   const notes = issues.length > 0 && <details className="sp-callout">
-    <summary>本节审查意见 · {issues.length} 条{ctx.snap.review?.stale ? '（已过期，请重新审查）' : ''}</summary>
+    <summary>本节审查意见 · {issues.length} 条{ctx.snap.review?.stale ? '（依据的数据已修改，请重新审查）' : ''}</summary>
     {issues.map((issue,i) => <p key={i}><b>{issue.dimension} · {issue.location}</b><br/>{issue.problem}{issue.fix && <><br/>建议：{issue.fix}</>}</p>)}
   </details>
   if (!section) {
