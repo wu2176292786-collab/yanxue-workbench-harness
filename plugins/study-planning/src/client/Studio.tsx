@@ -121,6 +121,10 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   }, [notice, view])
   const snapRef = useRef<Snapshot | null>(null)
   const saving = useRef<object | null>(null)
+  /** 正在加载快照的项目编号：同一项目的加载在途时不叠发（悬挂请求由 api.ts 的 15 秒超时兜底释放）。 */
+  const loading = useRef<string | null>(null)
+  /** projectId 的镜像，给轮询闭包读（轮询的依赖里不放 projectId，否则每次切换都重建计时器）。 */
+  const projectIdRef = useRef<string | null | undefined>(undefined)
   const fence = useMemo(createProjectFence, [])
   const focus = useRef({ serial: 0, pending: false })
   const selectProject = useCallback((id: string | null) => {
@@ -133,8 +137,10 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   const failure = useRef<{ code: string; message: string } | null>(null)
 
   const loadSnapshot = useCallback(async (id: string, quiet = false) => {
+    if (loading.current === id) return
     const stamp = fence.capture(id)
     if (stamp === null) return
+    loading.current = id
     try {
       const next = await planningApi.snapshot(id)
       if (next.projectId !== id || !fence.accepts(stamp, next.revision)) return
@@ -150,8 +156,16 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       setView(v => v ?? next.stages.find(s => s.status !== 'done')?.key ?? 'delivery')
     } catch (error) {
       if (!fence.isCurrent(stamp)) return
-      if (error instanceof PlanningApiError && error.code === 'network') { setSave('offline'); return }
+      if (error instanceof PlanningApiError && error.code === 'network') {
+        setSave('offline')
+        // 首次加载就断网不能只标离线——那时屏幕上只有骨架屏，什么都不说用户会以为数据丢了
+        // （2026-12-18 白板事故）。给出带重试按钮的错误页；轮询仍会继续自动重试，成功后自动消失。
+        if (!snapRef.current) setLoadError('网络连接中断，策划数据还没有读出来。可以点「重试」，或者等它自动重试。')
+        return
+      }
       if (!quiet || !snapRef.current) setLoadError(errText(error))
+    } finally {
+      if (loading.current === id) loading.current = null
     }
   }, [fence])
 
@@ -189,6 +203,8 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
     }
   }, [syncProject])
 
+  useEffect(() => { projectIdRef.current = projectId }, [projectId])
+
   useEffect(() => {
     if (!projectId) { setSnap(null); return }
     setSnap(null); setView(null); setNotice(null); setSave('idle')
@@ -203,7 +219,13 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       tick += 1
       if (tick % 4 === 0) void syncProject()
       const current = snapRef.current
-      if (!current) return
+      if (!current) {
+        // 快照是空的（首载失败、或写入级联把面板清空后重载没完成）时由轮询兜底重试——
+        // 此前这里直接 return，一旦首载失败就永远不会再有加载尝试，
+        // 用户只能手动刷新页面才能逃脱骨架屏（2026-12-18 白板事故）。
+        if (projectIdRef.current) void loadSnapshot(projectIdRef.current)
+        return
+      }
       const stamp = fence.capture(current.projectId)
       if (stamp === null) return
       planningApi.revision(current.projectId).then(r => {

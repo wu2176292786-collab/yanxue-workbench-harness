@@ -61,7 +61,12 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
           initial={{ title: '', startAt: nextStart(items), endAt: '', kind: 'course' }} onSave={save(day)} onCancel={() => setEditing(null)} />}
       </div>
     })}
-    {snap.itinerary.length === 0 && editing === null && <Empty title="还没有课程行程">点某一天的「添加」手动排，或者请研学 Agent 按需求起草一版，再在这里调整。</Empty>}
+    {snap.itinerary.length === 0 && editing === null && <Empty
+      title={snap.stages.find(s => s.key === 'requirements')?.status === 'done' ? '需求已确认存好，这一步排每天的课程' : '还没有课程行程'}>
+      {snap.stages.find(s => s.key === 'requirements')?.status === 'done'
+        ? '你确认过的需求都在「需求采集」里存着，随时点上面的阶段标签回去看。这里点某一天的「添加」手动排，或者请研学 Agent 按需求起草一版，再在这里调整。'
+        : '点某一天的「添加」手动排，或者请研学 Agent 按需求起草一版，再在这里调整。'}
+    </Empty>}
   </section>
 }
 

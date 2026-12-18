@@ -202,15 +202,23 @@ const BASE = '/study/api'
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response
+  // 读请求 15 秒超时：被干扰的网络（TCP 握手能完成、数据不出）会让 fetch 永远悬挂——
+  // 不算成功也不算失败，界面只剩骨架屏（2026-12-18 策划工作台白板事故的一环）。
+  // 写请求不设：写的结果只能由服务端确认，超时重试反而可能重复提交。
+  const controller = method === 'GET' ? new AbortController() : undefined
+  const timer = controller ? setTimeout(() => controller.abort(), 15000) : undefined
   try {
     response = await fetch(`${BASE}/${path}`, {
       method,
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'same-origin',
+      signal: controller?.signal,
     })
   } catch {
-    throw new PlanningApiError(0, 'network', '网络连接中断')
+    throw new PlanningApiError(0, 'network', '网络连接中断或超时')
+  } finally {
+    if (timer) clearTimeout(timer)
   }
   const json = await response.json().catch(() => null) as Record<string, unknown> | null
   if (!response.ok || json === null) {

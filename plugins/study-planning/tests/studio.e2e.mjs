@@ -120,9 +120,12 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 520, height: 860 }, serviceWorkers: 'block' })
   page.setDefaultTimeout(10000)
   const blocked = [], errors = []
+  // 故障开关：为true时策划快照与版本号请求全部中断，模拟被干扰的网络（12-18 白板事故回归）。
+  let fault = false
   page.on('pageerror', e => errors.push(e.message))
   await page.route('**/*', route => {
     const u = new URL(route.request().url())
+    if (fault && /^\/study\/api\/projects\/[^/]+\/planning(?:\/revision)?$/.test(u.pathname)) return route.abort()
     if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
       blocked.push(u.pathname)
       return route.abort()
@@ -210,6 +213,20 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   assert.ok(!(await app.inject({ method: 'GET', url: api, headers: tenant })).body.includes('合成地址'))
   assert.equal((await fetch('http://' + host + ':' + port + '/study-deck/api/stage/attachment?fixture=1',
     { method: 'POST', body: 'fixture' })).status, 403)
+
+  // 白板自愈（2026-12-18 事故回归）：快照加载被网络中断时——
+  // ①不能停在无话可说的骨架屏，要给出带重试按钮的错误页；
+  // ②网络恢复后轮询必须自动重试成功，全程不需要手动刷新页面。
+  fault = true
+  await page.getByLabel('切换项目').selectOption(first)
+  await page.getByText('策划工作台暂时打不开', { exact: true }).waitFor({ timeout: 12000 })
+  await page.getByText('网络连接中断，策划数据还没有读出来', { exact: false }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '重试' }).count(), 1)
+  fault = false
+  // 不点重试、不刷新页面：等轮询（5 秒一拍）自己把数据读回来。
+  await page.waitForFunction(() => document.querySelector('#sp-req-school')?.value === '实验小学', null, { timeout: 12000 })
+  assert.equal(await page.getByText('策划工作台暂时打不开', { exact: true }).count(), 0)
+
   assert.deepEqual(stale, [])
   assert.deepEqual(errors, [])
   assert.deepEqual(blocked, [])
