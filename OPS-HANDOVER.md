@@ -340,3 +340,33 @@ deferred、无连接实例 4 秒滚动。完整实录见 `AGENTS.md` 同日期�
 **部署新通道——插件中心免镜像重建**：`dsh-study-planning` 首次以替代包形式发布（platform_plugins 0.1.1, replaces_builtin=dsh-study-planning）。方法：python3 tarfile 打包（package/ 布局，防 macOS xattr）→ 铸 admin 会话（sessions 表 INSERT,sha256 hex）→ `curl -F package=@x.tgz -F replacesBuiltin=dsh-study-planning http://<spawner-ip>:8080/admin/plugins`（无 Origin 头绕过同源检查；303=成功）→ addPlugin 内部自动 publish 滚动实例。验证：实例内 `/data/dsh-home/platform/plugins/dsh-study-planning/lib/client.js` md5 与本地构建一致。
 
 **注意**：yx-inst-inst_2959f8055d5c7020 是不在 instances 表的孤儿容器（滚动时未被重启，插件是旧版）；transport 路线查询（9a16af0）至今不在 task/cloud-wave2 分支，只在侧分支——部署本分支无此污染风险，但分支拓扑混乱待收拾。copyfix（f2b3375）已 cherry-pick 进主分支（3c232c3），git 与生产语义对齐。
+
+## 20. 多会话分叉收口（2026-12-18 晚，merge d26a1e5）
+
+**事件**：planning 插件生产版 0.1.1（白板修复，主干构建）被 0.1.2（transport，侧分支构建）
+覆盖——两边功能互斥，谁都不全。用户下令：云端版本同步本地、全部进 git。
+
+**已完成的收口**（分支 task/cloud-wave2，merge 提交 + 同步提交）：
+- `fix/publish-respect-connections` 5 提交合并进主干（transport 路线查询 / 发布不踢断活跃连接 /
+  radar 代理机构收口 / 项目归属排他化 / 措辞修复），与白板三修 union。冲突三处均双侧并集。
+- `study-photo-deck` 0.2.3 从服务器树整体搬入仓库（此前 git 零痕迹），已注册进
+  `deploy/profiles/study-lite` 烘焙清单。**服务器树源码比 git 新的插件今后一律先收口再改**。
+- `study-material-design` → 0.2.4（PPT工作台导航 + deck 图标）；`study-planning` → 0.1.3（union）。
+- manual/radar/deck-studio 核对后**保持合并版**：服务器树反而落后（缺手册核验与 radar 丰富管线）。
+- 验证：planning 80/80、material-design 159/159、photo-deck 29/29、typecheck×3 全绿。
+
+**⚠️ 主 worktree（harness-poc）状态警示**：并行会话有**未提交**的 spawner 模型健康/路由分组
+代码（services/spawner 7 文件，12-18 早晨），跑在 127.0.0.1:18082 开发 spawner 上。合并进主干时
+`platform/service.ts` 与 `package.json` 与本次集成分支冲突，需人工收口。该会话完成提交前，
+不要动那些文件。主 worktree plugins/ 里 planning/material-design 的 **lib/ 构建产物是合并版**
+（union），但**跟踪源码还是旧版**——这是刻意的零干扰同步手法；下次 git 合并后自然对齐。
+`plugins/study-photo-deck/` 在主 worktree 是未跟踪完整副本（内容=仓库版）。
+
+**本地 3180 现状**：重启后运行 union 版本——planning 白板修复+transport 兼备（生产实证
+client.js 双签名）、material-design 带 PPT工作台导航+deck 图标、photo-deck 已加载（plugins
+API 可见 0.2.3）。**photo-deck 工作区服务在 127.0.0.1:4199**（`npx tsx server/workspace.ts`，
+本地 iframe 直连它；生图密钥 `~/yx-work/keys/photo-deck.env` 不存在，AI 生图不可用但其余功能在）。
+
+**遗留 half-wire-up #5**：transport 的**后端**（study-mock 的 map-client/transport.ts）从未
+部署生产——生产 0.1.2 的路线查询 UI 必然 503/404。本地 8896 同样未更新（tsx 直跑主 worktree
+源码，受上面警示约束）。正经修复=后端部署任务，两端一起。
