@@ -65,7 +65,7 @@ export interface PlatformServiceDeps {
   usdPerCny: number;
   logger?: (line: string) => void;
   /** 发布后刷新在线实例；由 index.ts 注入 InstanceManager。 */
-  refreshInstances?: () => Promise<{ total: number; refreshed: number; failed: number }>;
+  refreshInstances?: () => Promise<{ total: number; refreshed: number; failed: number; deferred: number }>;
   /** 测试可注入裁剪后的清单；生产缺省读取随镜像打包的 JSON。 */
   builtinInventory?: BuiltinPluginInventoryEntry[];
 }
@@ -537,7 +537,7 @@ export class PlatformService {
    * 模型白名单 → 滚动重建在线实例。任何一步失败都要让管理员看见，不能假装
    * 发布成功。
    */
-  async publish(): Promise<{ revision: number; keysUpdated: number; instances: { total: number; refreshed: number; failed: number } | null }> {
+  async publish(): Promise<{ revision: number; keysUpdated: number; instances: { total: number; refreshed: number; failed: number; deferred: number } | null }> {
     const previous = this.publishQueue;
     let release!: () => void;
     this.publishQueue = new Promise<void>((resolve) => {
@@ -551,17 +551,17 @@ export class PlatformService {
     }
   }
 
-  private async publishNow(): Promise<{ revision: number; keysUpdated: number; instances: { total: number; refreshed: number; failed: number } | null }> {
+  private async publishNow(): Promise<{ revision: number; keysUpdated: number; instances: { total: number; refreshed: number; failed: number; deferred: number } | null }> {
     const revision = await this.bumpRevision();
     const catalog = await this.materialize();
     const models = [...new Set(catalog.models.map((model) => model.id))];
     // 先滚动重建实例（重启会轮换密钥，新钥按 catalog 签发），再统一把
     // 存量密钥的白名单对齐到当前目录，避免顺序反了留下漏网 key。
-    let instances: { total: number; refreshed: number; failed: number } | null = null;
+    let instances: { total: number; refreshed: number; failed: number; deferred: number } | null = null;
     if (this.deps.refreshInstances) {
       instances = await this.deps.refreshInstances().catch((error) => {
         this.deps.logger?.(`[platform] 刷新在线实例失败：${String(error)}`);
-        return { total: 0, refreshed: 0, failed: -1 };
+        return { total: 0, refreshed: 0, failed: -1, deferred: 0 };
       });
     }
     const keysUpdated = await this.gateway.syncKeyModels(models).catch((error) => {
@@ -569,7 +569,7 @@ export class PlatformService {
       throw error;
     });
     this.deps.logger?.(
-      `[platform] 发布 r${revision}：密钥 ${keysUpdated} 把已同步，实例 ${instances ? `${instances.refreshed}/${instances.total}` : "未刷新"}`,
+      `[platform] 发布 r${revision}：密钥 ${keysUpdated} 把已同步，实例 ${instances ? `${instances.refreshed}/${instances.total}${instances.deferred ? `（${instances.deferred} 台活跃延迟补刷）` : ""}` : "未刷新"}`,
     );
     return { revision, keysUpdated, instances };
   }

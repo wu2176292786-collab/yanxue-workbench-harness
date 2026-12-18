@@ -766,6 +766,76 @@ describeDb("instance lifecycle (fake runtime)", () => {
     },
   );
 
+
+  test("platform refresh defers instances with active connections, sweep converges them later", async () => {
+    await pool.query("UPDATE platform_meta SET value='1' WHERE key='config_revision'");
+    const { manager, runtime } = await makeManager();
+    const user = await makeUser("defer");
+    const outcome = await manager.ensureInstance(user);
+    const id = outcome.instance.id;
+
+    // boot 就绪时应打下初始版本戳（migration 004 初始值为 1）
+    let row = (await pool.query("SELECT config_revision FROM instances WHERE id=$1", [id])).rows[0];
+    assert.equal(row.config_revision, 1, "bootRow 必须打下平台配置版本戳");
+
+    // 平台发布：revision 升到 2
+    await pool.query("UPDATE platform_meta SET value='2' WHERE key='config_revision'");
+
+    // 有活跃连接：发布不得硬重启该实例
+    manager.beginConnection(id);
+    const res1 = await manager.refreshLiveInstances();
+    assert.equal(res1.deferred, 1, "活跃实例必须计入延迟");
+    assert.equal(res1.refreshed, 0);
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1, "活跃实例不得重建容器");
+    assert.equal((await manager.getInstance(user.userId)).status, "ready");
+
+    // 连接仍在：sweep 也不得补刷
+    await manager.sweepIdle(Date.now());
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1, "活跃期间 sweep 不得补刷");
+
+    // 连接排空：sweep 收敛——重建容器并更新版本戳
+    manager.endConnection(id);
+    await manager.sweepIdle(Date.now());
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 2, "空档后 sweep 应补刷重建");
+    row = (await pool.query("SELECT config_revision, status FROM instances WHERE id=$1", [id])).rows[0];
+    assert.equal(row.config_revision, 2, "补刷后版本戳必须追上当前发布");
+    assert.equal(row.status, "ready");
+
+    // 已收敛：再次 sweep 不得重复重建
+    await manager.sweepIdle(Date.now());
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 2, "收敛后不得反复重建");
+  });
+
+  test("platform refresh rebuilds idle-connected-free instances immediately", async () => {
+    await pool.query("UPDATE platform_meta SET value='1' WHERE key='config_revision'");
+    const { manager, runtime } = await makeManager();
+    const user = await makeUser("nconn");
+    const outcome = await manager.ensureInstance(user);
+
+    await pool.query("UPDATE platform_meta SET value='2' WHERE key='config_revision'");
+    // 无活跃连接：行为与旧逻辑一致，立即滚动重建
+    const res = await manager.refreshLiveInstances();
+    assert.equal(res.refreshed, 1);
+    assert.equal(res.deferred, 0);
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 2);
+    const row = (await pool.query("SELECT config_revision FROM instances WHERE id=$1", [outcome.instance.id])).rows[0];
+    assert.equal(row.config_revision, 2);
+  });
+
+  test("idle-due stale instances are idle-stopped rather than refreshed", async () => {
+    await pool.query("UPDATE platform_meta SET value='1' WHERE key='config_revision'");
+    const { manager, runtime } = await makeManager({ YX_IDLE_STOP_SECONDS: "60" });
+    const user = await makeUser("idlestale");
+    await manager.ensureInstance(user);
+
+    await pool.query("UPDATE platform_meta SET value='2' WHERE key='config_revision'");
+    // 实例既落后又闲置到期：回收优先，不做无谓补刷（下次 ensure 重建自然收敛）
+    const stopped = await manager.sweepIdle(Date.now() + 61_000);
+    assert.equal(stopped, 1);
+    assert.equal((await manager.getInstance(user.userId)).status, "stopped");
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1, "闲置到期不得先补刷再停");
+  });
+
   test("instance routes require a session (no token can leak unauthenticated)", async () => {
     const app = createApp({ config: makeConfig(), pool });
     await new Promise((resolve) => app.server.listen(0, "127.0.0.1", resolve));

@@ -23,6 +23,7 @@ import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type 
 import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
 import { cropToRatio } from './crop-ratio.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
+import { linkExclusive } from './workspace-links.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
 import { studioTools } from './studio-tools.ts'
 import { rewriteAssetUrls } from './passthrough-url.ts'
@@ -166,14 +167,12 @@ export function apply(ctx: Context, config: Config): void {
       deletedProjectIds: [...new Set([...(state.deletedProjectIds ?? []), projectId])],
     })
   }
-  /** 记录「这个对话在处理这个项目」，最近的排在最前。 */
+  /** 记录「这个对话在处理这个项目」：排他归属，最近的排在最前（不变量见 workspace-links.ts）。 */
   const linkSession = (projectId: string, sessionId: string | undefined) => {
     if (!sessionId) return
     const state = readState()
     if (state.deletedProjectIds?.includes(projectId)) return
-    const links = { ...state.links }
-    links[projectId] = [sessionId, ...(links[projectId] ?? []).filter(id => id !== sessionId)].slice(0, 10)
-    saveState({ links })
+    saveState({ links: linkExclusive(state.links ?? {}, projectId, sessionId) })
   }
 
   /**
@@ -508,8 +507,10 @@ export function apply(ctx: Context, config: Config): void {
       render: (_args, value: any) => [{ type: 'text', text: `${value.project.name}：${value.materials.map((m: any) => `${m.materialId}×${m.quantity}`).join('，') || '物料清单为空'}` }],
     },
     async execute(args, exec) {
+      // 读取不产生归属：Agent 常为「参考另一个项目的物料/做法」读旧项目，
+      // 若读取即关联，当前对话会被判给被参考的项目（feature-test 问题 3）。
+      // 归属只在创建项目、写物料、用户从项目进入对话时建立（那三处 linkSession）。
       const detail = await api.project(args.projectId, exec.signal)
-      linkSession(args.projectId, exec.agent?.session.id)
       return detail as any
     },
   }))
@@ -688,7 +689,10 @@ export function apply(ctx: Context, config: Config): void {
       return { ok: true }
     },
     /** 每个项目关联的对话（工具调用时记录 + 历史会话日志回填）。 */
-    'GET project-sessions': async () => ({ links: allLinks() }),
+    // links 是「显式记录 + 会话日志回填」的合并，recorded 只有显式记录。
+    // 反查「这个对话属于哪个项目」必须 recorded 优先：回填是按文本提到就算，
+    // 一个对话提到几个项目就会被几个项目同时认领（feature-test 问题 3）。
+    'GET project-sessions': async () => ({ links: allLinks(), recorded: readState().links ?? {} }),
   }
 
   ctx.effect(() => (ctx as any).webServer.register({
