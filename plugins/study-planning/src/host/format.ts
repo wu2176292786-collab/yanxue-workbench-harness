@@ -44,6 +44,18 @@ export function a5Progress(input: any) {
       '。不代表已出件。与分章版独立，助手只能查看进度，需本人在策划工作台核对、配图和导出。' }
 }
 
+const km = (meters: number): string => `${(meters / 1000).toFixed(meters < 10_000 ? 1 : 0)} 公里`
+const clockText = (mins: number): string => (mins < 60 ? `${mins} 分钟` : `${Math.floor(mins / 60)} 小时${mins % 60 ? ` ${mins % 60} 分钟` : ''}`)
+
+/** 一条路线查询结果的文字口径：大巴时间始终是估算，以车队和踩点为准。 */
+export function transportRouteText(route: any): string {
+  const chain = route.stops.map((s: any) => s.name).join(' → ')
+  const minutes = Math.ceil(route.totalDurationSeconds / 60)
+  const head = `${route.label ? `「${route.label}」` : ''}${chain}：全程 ${km(route.totalDistanceMeters)}，${route.mode === 'driving' ? `小客车约 ${clockText(minutes)}，大巴按 ${clockText(route.totalBusMinutes ?? minutes)} 安排` : `步行约 ${clockText(minutes)}`}${route.tollsYuan !== null && route.tollsYuan !== undefined ? `，过路费约 ${route.tollsYuan} 元` : ''}`
+  const legs = route.legs.map((leg: any, n: number) => `  ${n + 1}. ${leg.from} → ${leg.to}：${km(leg.distanceMeters)}${route.mode === 'driving' ? `，小客车约 ${clockText(Math.ceil(leg.durationSeconds / 60))}` : `，步行约 ${clockText(Math.ceil(leg.durationSeconds / 60))}`}`).join('\n')
+  return `${head}\n${legs}`
+}
+
 /** 把快照写成模型能直接用的文字：带上每条数据的编号，修改和删除时要用。 */
 export function snapshotText(snap: any, lead = '', options: { includeProposal?: boolean } = {}): string {
   const lines: string[] = []
@@ -75,6 +87,10 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
 
   lines.push(`【课程行程】${snap.itinerary.length} 条${snap.tripDays ? `，活动共 ${snap.tripDays} 天` : ''}`)
   for (const item of snap.itinerary) lines.push(`- 第 ${item.day} 天 ${item.startAt}–${item.endAt} ${KIND[item.kind] ?? item.kind}「${item.title}」${item.location ? ` @${item.location}` : ''}${item.objective ? ` 目标：${item.objective}` : ''}［${item.itemId}］`)
+
+  const routes = Array.isArray(snap.transport) ? snap.transport : null
+  if (routes !== null) lines.push(`【路线车程】${routes.length} 条${routes.length ? '（真实地图查询结果，不是估算；大巴时间按小客车 ×1.2 估，不含上下车集合和大巴限行，最终以车队和踩点为准）' : snap.mapConfigured ? '（还没有查过。排行程、核交通成本前用 study_planning_query_route 查真实车程，不要凭印象估）' : '（地图服务未配置，查不了；车程写「待核实」并如实告诉用户）'}`)
+  for (const r of routes ?? []) lines.push(`- ${r.label ? `「${r.label}」` : ''}${r.stops.map((s: any) => s.name).join(' → ')}：${km(r.totalDistanceMeters)}${r.mode === 'driving' ? `，大巴约 ${clockText(r.totalBusMinutes ?? 0)}` : `，步行约 ${clockText(Math.ceil(r.totalDurationSeconds / 60))}`}${r.tollsYuan != null ? `，过路费约 ${r.tollsYuan} 元` : ''}${r.outdated ? '，⚠️ 查询后出发地/目的地已变更，可能不再是这趟行程' : ''}［${r.routeId}］`)
 
   lines.push(`【资源】${snap.resources.length} 个`)
   for (const r of snap.resources) lines.push(`- ${r.name}（${r.category}，${AVAILABILITY[r.availability] ?? r.availability}）${r.provider ? ` 供应方：${r.provider}` : ''}［${r.resourceId}］`)

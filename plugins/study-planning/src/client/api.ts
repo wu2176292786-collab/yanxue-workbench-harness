@@ -159,6 +159,27 @@ export interface Impact {
   reviewStale: boolean
 }
 
+export interface TransportStop { input: string; name: string; address: string; location: string }
+export interface TransportLeg { from: string; to: string; distanceMeters: number; durationSeconds: number; tollsYuan: number | null }
+export interface TransportRoute {
+  routeId: string
+  label: string | null
+  mode: 'driving' | 'walking'
+  stops: TransportStop[]
+  legs: TransportLeg[]
+  totalDistanceMeters: number
+  totalDurationSeconds: number
+  /** 大巴估算分钟（小客车 ×1.2）；步行为 null。 */
+  totalBusMinutes: number | null
+  tollsYuan: number | null
+  busTimeFactor: number
+  queriedAt: number
+  queriedBy: Actor
+  note: string | null
+  /** 查询之后「出发地与目的地」又改过：可能已不对应本次行程（提示，不作废）。 */
+  outdated: boolean
+}
+
 export interface Snapshot {
   projectId: string
   projectName: string
@@ -172,6 +193,10 @@ export interface Snapshot {
   itinerary: ItineraryItem[]
   resources: ResourceSelection[]
   budgetItems: BudgetItem[]
+  /** 路线车程查询记录（真实地图查询结果）；旧后端没有这个字段。 */
+  transport?: TransportRoute[]
+  /** 后端是否已配置地图服务；false 时查询按钮要如实说不可用。 */
+  mapConfigured?: boolean
   artifacts: Artifact[]
   proposal: ProposalModule[]
   review: QualityReview | null

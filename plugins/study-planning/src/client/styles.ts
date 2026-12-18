@@ -166,6 +166,12 @@ textarea.sp-input { resize: vertical; }
 .sp-rescard.open { background: #EEF5FE; border-color: rgba(73,124,184,.65); }
 .sp-rescard.bad { border-color: rgba(180,58,58,.45); }
 .sp-resrow { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 9px 0; border-top: 1px solid rgba(160,180,206,.3); }
+/* 交通路线：站点行与编号 */
+.sp-transport { border-top: 1px solid rgba(160,180,206,.3); padding-top: 8px; margin-bottom: 4px; }
+.sp-transport h4 small { font-weight: 400; color: var(--sp-muted); font-size: 12px; margin-left: 6px; }
+.sp-transport-stop { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.sp-transport-stop .sp-input { flex: 1; min-width: 0; }
+.sp-transport-no { flex: none; width: 34px; font-size: 11.5px; color: var(--sp-muted); font-weight: 600; text-align: center; background: #EDF2F9; border-radius: 6px; padding: 4px 0; }
 .sp-resrow p { font-size: 12.5px; }
 .sp-row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
 

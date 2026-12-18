@@ -348,6 +348,11 @@ services:
       # 入库文件写独立私有卷 handbook-store。
       YX_HANDBOOK_PUBLIC_KEYS_FILE: /data/registry/handbook-public-keys.json
       YX_HANDBOOK_STORE_DIR: /data/handbook-store
+
+      # 策划工作台的路线/车程查询：经内网 web-proxy 访问高德（密钥只在 web-proxy 进程里）。
+      # 与实例共用平台统一令牌；没配时查询端点如实 503，不影响其他功能。
+      YX_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
+      YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
     volumes:
       - study-data:/data
       - handbook-registry:/data/registry:ro

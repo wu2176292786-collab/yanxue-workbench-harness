@@ -4,8 +4,8 @@
  */
 import { Suggestions } from './Suggestions.tsx'
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Download, Library, Plus } from 'lucide-react'
-import type { BudgetItem, Category, PriceSource, ResourceSelection } from '../api.ts'
+import { ChevronDown, ChevronRight, Download, Library, Plus, Trash2, X } from 'lucide-react'
+import type { BudgetItem, Category, PriceSource, ResourceSelection, TransportRoute } from '../api.ts'
 import { planningApi } from '../api.ts'
 import { exportDraftReason, AVAILABILITY_LABEL, AVAILABILITY_OPTIONS, CATEGORIES, CATEGORY_LABEL, CATEGORY_OPTIONS, PRICE_SOURCE_LABEL, PRICE_SOURCE_OPTIONS, minorToInput, money, quantityText } from '../format.ts'
 import { Chip, EditForm, IssueNotes, SectionHead, type FormField } from '../parts.tsx'
@@ -92,6 +92,7 @@ export function ResourcesStage({ ctx }: { ctx: StudioCtx }) {
           <button type="button" className="sp-btn small" onClick={() => setEditing('new-resource')}><Plus size={13} />添加资源</button>
         </div>
       </div>
+      {open === 'transport' && <TransportPanel ctx={ctx} />}
       {snap.resources.filter(r => r.category === open).map(r => editing === r.resourceId
         ? <EditForm key={r.resourceId} title={`编辑「${r.name}」`} fields={RESOURCE_FIELDS} busy={ctx.busy} initial={resourceForm(r)} onSave={saveResource(r.resourceId)}
             onCancel={() => setEditing(null)} onDelete={() => ctx.patch({ resources: { remove: [r.resourceId] } })} />
@@ -146,6 +147,100 @@ const resourceForm = (r: ResourceSelection): Record<string, string> => ({
 const budgetForm = (i: BudgetItem): Record<string, string> => ({
   name: i.name, category: i.category, quantity: quantityText(i.quantityMilli), unit: i.unit, unitPrice: minorToInput(i.unitPriceMinor), priceSource: i.priceSource, validUntil: i.validUntil ?? '', note: i.note ?? '',
 })
+
+const kmText = (meters: number): string => `${(meters / 1000).toFixed(meters < 10_000 ? 1 : 0)} 公里`
+const clockText = (mins: number): string => (mins < 60 ? `${mins} 分钟` : `${Math.floor(mins / 60)} 小时${mins % 60 ? ` ${mins % 60} 分钟` : ''}`)
+
+/**
+ * 交通类别里的路线车程：真实地图查询结果（不是估算），外加一个手动触发的查询表单。
+ * 停靠点默认从需求里的出发地/目的地预填；查询就是保存（后端一次性完成），没有草稿态。
+ * 大巴口径如实标注：包车价仍以车队报价为准，这里只是谈价和排期的依据。
+ */
+function TransportPanel({ ctx }: { ctx: StudioCtx }) {
+  const { snap } = ctx
+  const routes = snap.transport ?? []
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState('')
+  const departure = snap.requirements.departure?.value
+  const destination = snap.requirements.destination?.value
+  const prefill = [typeof departure === 'string' ? departure : '', typeof destination === 'string' ? destination : '']
+  const [stops, setStops] = useState<string[]>(prefill)
+  const [label, setLabel] = useState('')
+  const [city, setCity] = useState('')
+  const startForm = () => { setStops(prefill); setLabel(''); setCity(''); setError(''); setOpen(true) }
+  const setStop = (index: number, value: string) => setStops(list => list.map((item, i) => (i === index ? value : item)))
+
+  const submit = async (event: { preventDefault(): void }) => {
+    event.preventDefault()
+    const filled = stops.map(s => s.trim())
+    if (filled.some(s => !s)) { setError('每一站都要填写；用不到的行请删掉'); return }
+    if (filled.length < 2) { setError('至少需要出发地和目的地两站'); return }
+    setError('')
+    const ok = await ctx.post('transport/query', {
+      stops: filled, mode: 'driving',
+      ...(label.trim() ? { label: label.trim() } : {}),
+      ...(city.trim() ? { city: city.trim() } : {}),
+    })
+    if (ok) setOpen(false)
+    else setError(ctx.lastFailure()?.message ?? '查询没有成功')
+  }
+
+  return <div className="sp-transport">
+    <div className="sp-day-head">
+      <h4>路线车程 <small>真实地图查询 · 不是估算</small></h4>
+      <div className="sp-row-actions">
+        {snap.mapConfigured === false
+          ? <small className="sp-muted">地图服务未配置，暂时查不了</small>
+          : !open && <button type="button" className="sp-btn small" onClick={startForm}><Plus size={13} />查询路线</button>}
+      </div>
+    </div>
+    {routes.length === 0 && !open && <p className="sp-muted">还没有查过路线。排行程、和车队谈包车价之前先查实际车程；大巴时间按小客车 ×1.2 估算，最终以车队和踩点为准。</p>}
+    {routes.map(route => <RouteRow key={route.routeId} route={route} ctx={ctx} />)}
+    {open && <form className="sp-form" onSubmit={e => void submit(e)} aria-label="查询路线">
+      <div className="sp-form-title">查询路线车程</div>
+      {stops.map((stop, index) => <div key={index} className="sp-transport-stop">
+        <span className="sp-transport-no">{index === 0 ? '出发' : index === stops.length - 1 && stops.length > 1 ? '到达' : `经${index}`}</span>
+        <input className="sp-input" type="text" value={stop} maxLength={80} placeholder={index === 0 ? '出发地，例如学校全名' : index === stops.length - 1 ? '目的地，例如场馆全名' : '途经点（用餐、住宿、转场）'} onChange={e => setStop(index, e.target.value)} />
+        {stops.length > 2 && <button type="button" className="sp-btn ghost small" aria-label="删除这一站" onClick={() => setStops(list => list.filter((_, i) => i !== index))}><X size={13} /></button>}
+      </div>)}
+      <div className="sp-form-grid">
+        <label className="sp-form-field"><span>用途</span><input className="sp-input" type="text" value={label} maxLength={20} placeholder="例如 去程 / 返程 / 第二天转场" onChange={e => setLabel(e.target.value)} /></label>
+        <label className="sp-form-field"><span>城市</span><input className="sp-input" type="text" value={city} maxLength={30} placeholder="地名容易歧义时填，例如 天津" onChange={e => setCity(e.target.value)} /></label>
+      </div>
+      {error && <div className="sp-form-error" role="alert">{error}</div>}
+      <div className="sp-form-actions">
+        {stops.length < 10 && <button type="button" className="sp-btn" onClick={() => setStops(list => [...list, ''])}><Plus size={13} />加一站</button>}
+        <span className="sp-grow" />
+        <button type="button" className="sp-btn" onClick={() => setOpen(false)}>取消</button>
+        <button type="submit" className="sp-btn primary" disabled={ctx.busy}>{ctx.busy ? '查询中…' : '查询并保存'}</button>
+      </div>
+    </form>}
+  </div>
+}
+
+function RouteRow({ route, ctx }: { route: TransportRoute; ctx: StudioCtx }) {
+  const queried = new Date(route.queriedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const minutes = Math.ceil(route.totalDurationSeconds / 60)
+  return <div className="sp-resrow">
+    <div>
+      <b>{route.label ? `「${route.label}」` : ''}{route.stops[0]?.name} → {route.stops[route.stops.length - 1]?.name}</b>{' '}
+      {route.outdated
+        ? <Chip tone="orange">出发地/目的地已变更</Chip>
+        : <Chip tone="green">地图实测</Chip>}
+      {route.queriedBy === 'agent' && <Chip tone="gray">Agent 查询</Chip>}
+      <p className="sp-muted">
+        {route.mode === 'driving'
+          ? `全程 ${kmText(route.totalDistanceMeters)} · 小客车约 ${clockText(minutes)} · 大巴按 ${clockText(route.totalBusMinutes ?? minutes)} 安排${route.tollsYuan !== null ? ` · 过路费约 ${route.tollsYuan} 元` : ''}`
+          : `全程 ${kmText(route.totalDistanceMeters)} · 步行约 ${clockText(minutes)}`}
+        {route.stops.length > 2 ? ` · 经 ${route.stops.slice(1, -1).map(s => s.name).join('、')}` : ''}
+        {route.note ? ` · ${route.note}` : ''}
+      </p>
+      <p className="sp-muted">查于 {queried}；大巴时间按小客车 ×{route.busTimeFactor} 估算，不含上下车集合，以车队和踩点为准{route.outdated ? '。查询之后出发地或目的地有修改，这条路线可能已不对应本次行程，建议重新查询' : ''}</p>
+    </div>
+    <button type="button" className="sp-btn ghost small" aria-label="删除这条路线" disabled={ctx.busy}
+      onClick={() => void ctx.post(`transport/${route.routeId}/delete`)}><Trash2 size={13} /></button>
+  </div>
+}
 
 function ResourceRow({ resource, ctx, onEdit }: { resource: ResourceSelection; ctx: StudioCtx; onEdit: () => void }) {
   const tone = resource.availability === 'confirmed' ? 'green' : resource.availability === 'unavailable' ? 'red' : 'orange'

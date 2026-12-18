@@ -249,6 +249,50 @@ export interface ProposalSection {
   programFacts?: true;
 }
 
+/** 路线查询里的一个停靠点：input 是查询时写的，name/address/location 是地图解析出来的真实 POI。 */
+export interface TransportStop {
+  input: string;
+  name: string;
+  address: string;
+  /** "lng,lat"（高德 GCJ-02）。 */
+  location: string;
+}
+
+export interface TransportLeg {
+  from: string;
+  to: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  /** 驾车时高德返回的过路费（元）；步行或无数据为 null。 */
+  tollsYuan: number | null;
+}
+
+/**
+ * 一次真实的路线查询结果。只能是后端经 web-proxy 查高德得来的那一答，
+ * 没有任何手工录入或 Agent 填写的路径——车程数字若不是来自查询，就不该出现在这里。
+ * 大巴口径：研学机构一般向交通公司包大巴，durationSeconds 是小客车时间，
+ * busMinutes 按 busTimeFactor 估算（不含上下车集合、不含大巴限行限高，以车队和踩点为准）。
+ */
+export interface TransportRoute {
+  routeId: string;
+  /** 「去程」「返程」这类用途标注；没有就是 null。 */
+  label: string | null;
+  mode: 'driving' | 'walking';
+  stops: TransportStop[];
+  legs: TransportLeg[];
+  totalDistanceMeters: number;
+  totalDurationSeconds: number;
+  /** 全程大巴估算分钟（小客车 × busTimeFactor，每段向上取整后相加）。 */
+  totalBusMinutes: number | null;
+  tollsYuan: number | null;
+  busTimeFactor: number;
+  queriedAt: number;
+  queriedBy: Actor;
+  /** 查询那一刻 depRevisions.route 的值：之后出发地/目的地再改过，界面要提示「可能已不对应」。 */
+  routeDepRevision: number;
+  note: string | null;
+}
+
 export const REVIEW_LEVELS = ['error', 'warning', 'suggestion'] as const;
 export interface ReviewIssue {
   dimension: string;
@@ -283,13 +327,14 @@ export interface StageConfirmation {
 export interface PlanningEvent {
   seq: number;
   revision: number;
-  type: 'restored' | 'created' | 'ahead' | 'suggestion' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened';
+  type: 'restored' | 'created' | 'ahead' | 'suggestion' | 'handbook' | 'requirements' | 'itinerary' | 'resources' | 'budget' | 'proposal' | 'review' | 'artifact' | 'stage_confirmed' | 'stage_reopened' | 'transport';
   actor: Actor;
   at: number;
   summary: string;
 }
 
 export interface PlanningDoc {
+  transport?: TransportRoute[];
   studentA5?: import('./student-a5/draft-store.ts').StudentA5State;
   suggestions?: import('./suggestions.ts').Suggestion[];
   handbooks?: Partial<Record<import('./handbook.ts').Audience, import('./handbook.ts').Handbook>>;
@@ -321,7 +366,7 @@ export interface PlanningDoc {
   ahead?: { through: 'curriculum' | 'resources' | 'proposal' | 'handbook'; grantedAt: number } | null;
 }
 
-export const LIMITS = { sectionChars: 20000, reviewIssues: 40, itinerary: 200, resources: 100, budgetItems: 200, artifacts: 60, events: 100, idempotency: 30, tripDays: 60 };
+export const LIMITS = { sectionChars: 20000, reviewIssues: 40, itinerary: 200, resources: 100, budgetItems: 200, artifacts: 60, events: 100, idempotency: 30, tripDays: 60, transportRoutes: 30, transportStops: 10 };
 
 const bad = (message: string): never => { throw new HttpError(400, 'invalid_planning', message); };
 
@@ -525,6 +570,7 @@ export function appendEvent(doc: PlanningDoc, type: PlanningEvent['type'], actor
 /** 旧版本存下来的文档没有后来新增的字段，读出来时补齐。 */
 export function upgradeDoc(doc: PlanningDoc): PlanningDoc {
   doc.proposal ??= {};
+  doc.transport ??= [];
   doc.review ??= null;
   doc.depRevisions ??= {};
   return doc;
