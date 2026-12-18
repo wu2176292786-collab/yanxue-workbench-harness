@@ -87,6 +87,7 @@ export const Icon: Record<string, ReactNode> = {
   assets: <svg viewBox="0 0 24 24" {...p}><path d="M4 8 12 4l8 4-8 4zM4 8v8l8 4 8-4V8" /></svg>,
   team: <svg viewBox="0 0 24 24" {...p}><circle cx="9" cy="9" r="3" /><path d="M3 19a6 6 0 0 1 12 0M16 6a3 3 0 0 1 0 6M18 19a5 5 0 0 0-3-4.6" /></svg>,
   radar: <svg viewBox="0 0 24 24" {...p}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="1" fill="currentColor" /><path d="M12 12l5.5-5.5" /></svg>,
+  deck: <svg viewBox="0 0 24 24" {...p}><path d="M8 4.5h11.5a1.5 1.5 0 0 1 1.5 1.5v10.5" /><rect x="3" y="7" width="15" height="11" rx="1.8" /><path d="M6 10.5h6M6 13.5h9" /></svg>,
   org: <svg viewBox="0 0 24 24" {...p}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 8h2M14 8h2M8 12h2M14 12h2M10 20v-4h4v4" /></svg>,
   back: <svg viewBox="0 0 24 24" width="18" height="18" {...p}><path d="M15 6l-6 6 6 6" /></svg>,
   share: <svg viewBox="0 0 24 24" width="15" height="15" {...p}><circle cx="17" cy="6" r="2.5" /><circle cx="7" cy="12" r="2.5" /><circle cx="17" cy="18" r="2.5" /><path d="m9.2 10.8 5.6-3.4M9.2 13.2l5.6 3.4" /></svg>,

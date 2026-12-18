@@ -1,0 +1,5 @@
+# 实景 PPT 工作区 bundle 层：插入一个空 Host 插件（渲染服务独立运行，不在实例里）。
+# Client 由 package.json 的 dsh.client 自动发现；iframe 本机直连 4199，云端走 /__yx/photo-deck/ 桥。
+- insert:
+    - id: dsh-study-photo-deck
+      name: dsh-study-photo-deck

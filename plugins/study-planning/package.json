@@ -1,6 +1,6 @@
 {
   "name": "dsh-study-planning",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "private": true,
   "description": "研学策划工作台：研学 Agent 右侧的六阶段策划画布（需求采集、课程规划、资源计调、研学方案、研学手册、质检交付）。界面和 Agent 工具读写研学数据后端里的同一份版本化策划数据。",
   "type": "module",

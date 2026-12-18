@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>研学 PPT 工作区</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #E9F0F9; color: #1E2C55; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+  button { font-family: inherit; cursor: pointer; }
+
+  /* 顶栏 */
+  #topbar { height: 56px; background: #FFFFFF; border-bottom: 1px solid #D8E3F2; display: flex; align-items: center; padding: 0 16px; gap: 18px; flex-shrink: 0; }
+  #topbar .brand { font-size: 15px; font-weight: 700; letter-spacing: 1px; }
+  #topbar .brand em { color: #FF9A63; font-style: normal; }
+  .ctl-group { display: flex; align-items: center; gap: 8px; }
+  .ctl-label { font-size: 12px; color: #66779E; }
+  .stepper { display: flex; align-items: center; gap: 0; background: #EDF2FA; border-radius: 6px; overflow: hidden; }
+  .stepper button { width: 28px; height: 28px; border: none; background: transparent; color: #1E2C55; font-size: 15px; }
+  .stepper button:hover { background: #DDE8F6; }
+  .stepper .num { min-width: 40px; text-align: center; font-size: 13px; font-weight: 600; }
+  .theme-chip { width: 34px; height: 28px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; display: flex; overflow: hidden; }
+  .theme-chip.active { border-color: #4A74E8; }
+  .theme-chip i { flex: 1; }
+  .btn { background: #E3ECF8; color: #1E2C55; border: none; border-radius: 6px; padding: 7px 14px; font-size: 13px; }
+  .btn:hover { background: #CFE0F5; }
+  .btn.primary { background: #3B62D8; color: #FFFFFF; font-weight: 700; }
+  .btn.primary:hover { background: #4A74E8; }
+  #export-status { font-size: 12px; color: #7ED491; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* 主体三栏 */
+  #main { flex: 1; display: flex; min-height: 0; }
+  #thumbs { width: 168px; min-width: 130px; background: #F7FAFE; border-right: 1px solid #D8E3F2; overflow-y: auto; padding: 10px; flex-shrink: 0; }
+  .thumb { width: 148px; margin-bottom: 10px; cursor: pointer; border: 2px solid transparent; border-radius: 6px; overflow: hidden; position: relative; }
+  .thumb.active { border-color: #4A74E8; }
+  .thumb .pv { width: 148px; height: 83px; overflow: hidden; position: relative; background: #D8E3F2; }
+  .thumb .idx { position: absolute; left: 4px; top: 4px; background: rgba(0,0,0,.55); color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 4px; z-index: 5; }
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 18px; }
+  #stage-inner { position: relative; box-shadow: 0 8px 40px rgba(0,0,0,.5); border-radius: 4px; overflow: hidden; }
+  #editor { width: 320px; min-width: 260px; background: #FFFFFF; border-left: 1px solid #D8E3F2; overflow-y: auto; padding: 14px; flex-shrink: 0; }
+  #editor h3 { font-size: 13px; color: #66779E; margin: 16px 0 8px; font-weight: 600; }
+  #editor h3:first-child { margin-top: 0; }
+
+  /* 预览渲染 */
+  .slide-page { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; }
+  .pv-item { position: absolute; }
+  .pv-text { display: flex; overflow: hidden; }
+  .pv-text > span { width: 100%; }
+
+  /* 编辑器控件 */
+  .treat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .treat-chip { background: #EDF2FA; border: 2px solid transparent; border-radius: 6px; color: #3A4E7E; font-size: 11.5px; padding: 7px 2px; text-align: center; }
+  .treat-chip.active { border-color: #4A74E8; color: #6C8FF0; }
+  .treat-chip:hover { background: #DDE8F6; }
+  .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .photo-opt { aspect-ratio: 1.5; border-radius: 5px; overflow: hidden; border: 2px solid transparent; cursor: pointer; position: relative; }
+  .photo-opt.active { border-color: #4A74E8; }
+  .photo-opt img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo-opt .plabel { position: absolute; inset: auto 0 0 0; background: rgba(0,0,0,.6); font-size: 9px; color: #fff; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .field { margin-bottom: 10px; }
+  .field label { display: block; font-size: 11px; color: #66779E; margin-bottom: 4px; }
+  .field input, .field textarea { width: 100%; background: #EDF2FA; border: 1px solid #C9D8EE; border-radius: 5px; color: #1E2C55; font-size: 12.5px; padding: 7px 9px; font-family: inherit; }
+  .field textarea { resize: vertical; min-height: 60px; line-height: 1.5; }
+  .field input:focus, .field textarea:focus { outline: none; border-color: #4A74E8; }
+  .hint { font-size: 10.5px; color: #8A97B8; margin-top: 3px; line-height: 1.4; }
+  #save-state { font-size: 11px; color: #7ED491; margin-top: 10px; min-height: 14px; }
+  .kind-badge { display: inline-block; background: #E3ECF8; font-size: 11px; color: #4A5E8E; padding: 2px 9px; border-radius: 10px; margin-bottom: 6px; }
+
+  /* 色板面板 */
+  #color-btn { display: flex; align-items: center; gap: 7px; background: #EDF2FA; border: none; border-radius: 6px; padding: 5px 10px; color: #3A4E7E; font-size: 12.5px; }
+  #color-btn:hover { background: #DDE8F6; }
+  #color-btn .trio { display: flex; width: 34px; height: 20px; border-radius: 4px; overflow: hidden; }
+  #color-btn .trio i { flex: 1; }
+  #color-panel { position: absolute; top: 52px; left: 240px; z-index: 100; background: #FFFFFF; border: 1px solid #D8E3F2; border-radius: 10px; padding: 14px; box-shadow: 0 12px 40px rgba(30,60,120,.18); display: none; width: 472px; }
+  #color-panel.open { display: block; }
+  #color-panel h4 { font-size: 11px; color: #8A97B8; margin: 10px 0 6px; font-weight: 600; }
+  #color-panel h4:first-child { margin-top: 0; }
+  .preset-row { display: flex; gap: 8px; }
+  .preset-chip { flex: 1; border: 2px solid transparent; border-radius: 7px; overflow: hidden; cursor: pointer; background: #F2F6FC; padding: 5px; }
+  .preset-chip.active { border-color: #4A74E8; }
+  .preset-chip .bars { display: flex; height: 16px; border-radius: 4px; overflow: hidden; margin-bottom: 4px; }
+  .preset-chip .bars i { flex: 1; }
+  .preset-chip .lb { font-size: 10.5px; color: #3A4E7E; text-align: center; }
+  .swatch-row { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
+  .swatch-row .rlabel { width: 34px; font-size: 10px; color: #8A97B8; flex-shrink: 0; }
+  .swatch { width: 36px; height: 24px; border-radius: 4px; cursor: pointer; border: 1px solid rgba(255,255,255,.07); flex-shrink: 0; }
+  .swatch:hover { transform: scale(1.18); border-color: #fff; z-index: 2; position: relative; }
+  .role-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .role-chip { display: flex; align-items: center; gap: 5px; background: #EDF2FA; border: 2px solid transparent; border-radius: 6px; padding: 4px 8px; font-size: 11px; color: #3A4E7E; cursor: pointer; }
+  .role-chip.active { border-color: #4A74E8; background: #DDE8F6; }
+  .role-chip .dot { width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(0,0,0,.15); flex-shrink: 0; }
+  .role-chip .ovr { font-size: 9px; color: #4A74E8; font-weight: 700; }
+  .role-chip .rx { color: #8A97B8; margin-left: 2px; font-weight: 700; }
+  .role-chip .rx:hover { color: #E06C5C; }
+  #stage-inner .slide-page { cursor: crosshair; }
+  .pv-item { pointer-events: auto; }
+  #content-panel { position: absolute; top: 52px; left: 300px; z-index: 100; background: #FFFFFF; border: 1px solid #D8E3F2; border-radius: 10px; padding: 14px; box-shadow: 0 12px 40px rgba(30,60,120,.18); display: none; width: 430px; }
+  #content-panel.open { display: block; }
+  #content-panel h4 { font-size: 12px; color: #66779E; margin: 0 0 8px; font-weight: 600; }
+  #content-brief { width: 100%; min-height: 74px; background: #EDF2FA; border: 1px solid #C9D8EE; border-radius: 6px; color: #1E2C55; font-size: 12.5px; padding: 8px 10px; font-family: inherit; resize: vertical; }
+  #content-brief:focus { outline: none; border-color: #4A74E8; }
+  .content-actions { display: flex; align-items: center; gap: 9px; margin-top: 9px; }
+  #content-status { font-size: 11px; color: #4A74E8; margin-top: 7px; min-height: 14px; }
+  .pv-text { pointer-events: none; }
+  .pv-text span { pointer-events: auto; }
+  .swatch.active { outline: 2px solid #4A74E8; }
+
+  /* 文本框拖拽：hover 出虚线框提示可拖；拖拽中元素半透明跟随 */
+  #stage-inner .pv-text span { cursor: move; }
+  #stage-inner .pv-text.drag-hover > span { outline: 1.5px dashed rgba(74,116,232,.75); outline-offset: 2px; border-radius: 2px; }
+  .pv-text.dragging { opacity: .72; z-index: 50; }
+  .pv-text.dragging > span { outline: 1.5px dashed #4A74E8; outline-offset: 2px; }
+  #stage-inner.drag-active, #stage-inner.drag-active * { cursor: move !important; user-select: none; }
+  .drag-tip { position: absolute; background: rgba(30,44,85,.88); color: #fff; font-size: 10px; padding: 2px 7px; border-radius: 4px; pointer-events: none; z-index: 60; white-space: nowrap; }
+
+  /* 边框强度滑杆 */
+  .intensity-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .intensity-row input[type=range] { flex: 1; accent-color: #4A74E8; height: 22px; }
+  .intensity-row .iv { font-size: 11px; color: #4A74E8; font-weight: 700; min-width: 38px; text-align: right; }
+  .treat-note { font-size: 10.5px; color: #8A97B8; margin-top: 4px; }
+  .reset-layout { background: none; border: none; color: #8A97B8; font-size: 11px; text-decoration: underline; padding: 0; margin-top: 4px; }
+  .reset-layout:hover { color: #E06C5C; }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div class="brand">研学 <em>PPT</em> 工作区</div>
+    <div class="ctl-group">
+      <span class="ctl-label">页数</span>
+      <div class="stepper">
+        <button id="pg-minus">−</button>
+        <span class="num" id="pg-num">11</span>
+        <button id="pg-plus">+</button>
+      </div>
+    </div>
+    <div class="ctl-group">
+      <span class="ctl-label">配色</span>
+      <button id="color-btn"><span class="trio" id="trio"></span><span>色板</span></button>
+    </div>
+    <div class="ctl-group">
+      <button class="btn" id="content-btn" title="一句话说清活动, AI 写整本文案">内容</button>
+    </div>
+    <div class="ctl-group">
+      <button class="btn" id="reroll-deck" title="跨页边框特效重新随机">换一批边框</button>
+    </div>
+    <div style="flex:1"></div>
+    <span id="export-status"></span>
+    <button class="btn primary" id="export-btn">导出 PPTX</button>
+  </div>
+  <div id="color-panel">
+    <h4>刷色目标（先选目标再点颜色；也可以直接在大预览上点部件）</h4>
+    <div class="role-row" id="role-row"></div>
+    <h4>手工精选</h4>
+    <div class="preset-row" id="preset-row"></div>
+    <h4>色相板（<span id="swatch-hint">点击任意颜色，自动派生整本配色</span>）</h4>
+    <div id="swatch-board"></div>
+  </div>
+  <div id="content-panel">
+    <h4 style="margin-top:0">说清这次活动</h4>
+    <textarea id="content-brief" placeholder="例：四年级去西山茶园采茶炒茶一日研学，38人两个班，4月15日，含采茶、炒茶观摩、茶艺记录三个任务"></textarea>
+    <div class="content-actions">
+      <button class="btn primary" id="content-gen-btn">生成整本文案</button>
+      <span class="hint" id="content-hint">AI 写文案约 15-40 秒 · 生成后整本重排，可逐页再改</span>
+    </div>
+    <div id="content-status"></div>
+  </div>
+  <div id="main">
+    <div id="thumbs"></div>
+    <div id="stage"><div id="stage-inner"></div></div>
+    <div id="editor"><div style="color:#8A97B8;font-size:12px;padding:20px 4px">选择左侧一页开始编辑</div></div>
+  </div>
+
+<script>
+const DPI = 96 // 1 英寸 = 96px（1280/13.333）
+const PT = DPI / 72 // pt → px
+// 可刷色角色（与后端 Palette 对齐）
+const ROLES = [
+  { id: null, label: '整本派生' },
+  { id: 'ink', label: '深色底图' },
+  { id: 'paper', label: '页面底色' },
+  { id: 'card', label: '卡片框架' },
+  { id: 'accent', label: '强调色' },
+  { id: 'accent2', label: '点缀色' },
+  { id: 'text', label: '正文文字' },
+  { id: 'muted', label: '次要文字' },
+]
+let activeRole = null // null = 整本派生（点色板派生整本）
+let activeScope = 'deck' // 'deck' 整本 | 'page' 仅本页
+let state = null
+let photos = []
+let selected = 0
+let previewCacheLocal = {}
+
+// 项目维度：iframe URL 带 ?project=<id>（宿主外壳按当前项目注入）。工作区按 账户×项目 隔离，
+// 所有 api/图片请求都必须带着它，否则会落到草稿空间或拿到别的项目的数据。
+const PROJECT = new URLSearchParams(location.search).get('project') || ''
+function withProject(path) {
+  if (!PROJECT) return path
+  return path + (path.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(PROJECT)
+}
+
+async function api(path, opts) {
+  const r = await fetch(withProject(path), opts ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts) } : undefined)
+  return r.json()
+}
+
+async function loadState() {
+  state = await api('api/state')
+  photos = state.photos
+  document.getElementById('pg-num').textContent = state.pageCount
+  renderThemeChips()
+  renderThumbs()
+  selectPage(Math.min(selected, state.pages.length - 1))
+}
+
+function renderThemeChips() {
+  // 当前配色三联色指示
+  const trio = document.getElementById('trio')
+  if (state.derived) {
+    trio.innerHTML = ['#' + state.derived.ink, '#' + state.derived.accent, '#' + state.derived.accent2].map(c => `<i style="background:${c}"></i>`).join('')
+  }
+  // 手工精选
+  const pr = document.getElementById('preset-row')
+  pr.innerHTML = ''
+  for (const t of state.themes) {
+    const el = document.createElement('div')
+    el.className = 'preset-chip' + (t.id === state.theme ? ' active' : '')
+    el.innerHTML = `<div class="bars">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="lb">${t.label}</div>`
+    el.onclick = async () => { await api('api/config', { theme: t.id }); closePanel(); await loadState() }
+    pr.appendChild(el)
+  }
+  renderSwatchBoard(); renderRoleRow()
+}
+
+// 色相板：16 行色相家族 × 10 级明度（参照设计界标准色板布局）
+const HUE_ROWS = [
+  ['红', 352, .72], ['粉', 330, .6], ['紫', 282, .5], ['靛', 248, .45],
+  ['蓝', 214, .7], ['天蓝', 199, .78], ['青', 186, .8], ['碧', 172, .72],
+  ['绿', 134, .55], ['浅绿', 98, .5], ['黄绿', 72, .55], ['黄', 50, .8],
+  ['琥珀', 38, .85], ['橙', 24, .85], ['灰', 210, .05], ['蓝灰', 206, .16], ['棕', 24, .32],
+]
+const SHADE_L = [92, 84, 74, 64, 55, 47, 41, 35, 29, 22]
+
+function hslHex(h, s, l) {
+  s = Math.min(1, s); l = Math.min(1, l)
+  const c = (1 - Math.abs(2 * l - 1)) * s
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+  const m = l - c / 2
+  let r = 0, g = 0, b = 0
+  h = ((h % 360) + 360) % 360
+  if (h < 60) { r = c; g = x } else if (h < 120) { r = x; g = c }
+  else if (h < 180) { g = c; b = x } else if (h < 240) { g = x; b = c }
+  else if (h < 300) { r = x; b = c } else { r = c; b = x }
+  const to = v => Math.round((v + m) * 255).toString(16).padStart(2, '0').toUpperCase()
+  return to(r) + to(g) + to(b)
+}
+
+// 当前选中页的有效配色：整本(含整本覆盖) → 叠本页覆盖
+function effPalette() {
+  const pg = (state.pageOverrides || {})[selected] || {}
+  return { ...state.palette, ...pg }
+}
+
+function scopeHintText() {
+  if (!activeRole) return '点击任意颜色，自动派生整本配色'
+  const label = ROLES.find(x => x.id === activeRole).label
+  return activeScope === 'page'
+    ? `点击任意颜色 → 只刷本页的「${label}」`
+    : `点击任意颜色 → 刷整本的「${label}」`
+}
+
+function renderRoleRow() {
+  const row = document.getElementById('role-row')
+  row.innerHTML = ''
+  // 作用域切换独立成行（曾塞进芯片行, 挤压换行后溢出面板边界）
+  let scope = document.getElementById('scope-switch')
+  if (!scope) {
+    scope = document.createElement('div')
+    scope.id = 'scope-switch'
+    scope.style.cssText = 'display:flex;gap:0;border-radius:6px;overflow:hidden;width:fit-content;margin-bottom:6px'
+    row.parentElement.insertBefore(scope, row)
+  }
+  scope.innerHTML = ''
+  for (const [id, label] of [['deck', '整本'], ['page', '仅本页']]) {
+    const b = document.createElement('div')
+    b.textContent = label
+    b.style.cssText = `padding:4px 10px;font-size:11px;cursor:pointer;${activeScope === id ? 'background:#3B62D8;color:#fff' : 'background:#EDF2FA;color:#3A4E7E'}`
+    b.onclick = (e) => { e.stopPropagation(); activeScope = id; renderRoleRow(); document.getElementById('swatch-hint').textContent = scopeHintText() }
+    scope.appendChild(b)
+  }
+  const eff = effPalette()
+  for (const r of ROLES) {
+    const chip = document.createElement('div')
+    const cur = r.id && state.palette ? '#' + eff[r.id] : null
+    const ovrDeck = r.id && state.paletteOverrides && state.paletteOverrides[r.id]
+    const ovrPage = r.id && state.pageOverrides && (state.pageOverrides[selected] || {})[r.id]
+    chip.className = 'role-chip' + ((activeRole === r.id) ? ' active' : '')
+    chip.innerHTML = (cur ? `<span class="dot" style="background:${cur}"></span>` : '<span class="dot" style="background:conic-gradient(#e06c5c,#e9c46a,#2ec4b6,#4a74e8,#e06c5c)"></span>')
+      + `<span>${r.label}</span>`
+      + (ovrDeck ? '<span class="ovr">改</span>' : '') + (ovrPage ? '<span class="ovr" style="color:#E57224">页</span>' : '')
+      + ((ovrDeck || ovrPage) ? '<span class="rx" title="重置此角色（按当前作用域）">×</span>' : '')
+    chip.onclick = async (e) => {
+      if (e.target.classList.contains('rx')) {
+        await api('api/config', { roleColor: { role: r.id, hex: null, scope: activeScope, page: selected } })
+        await loadState()
+        return
+      }
+      e.stopPropagation()
+      activeRole = r.id
+      renderRoleRow()
+      document.getElementById('swatch-hint').textContent = scopeHintText()
+    }
+    row.appendChild(chip)
+  }
+}
+
+function renderSwatchBoard() {
+  const board = document.getElementById('swatch-board')
+  board.innerHTML = ''
+  for (const [label, hue, sat] of HUE_ROWS) {
+    const row = document.createElement('div')
+    row.className = 'swatch-row'
+    row.innerHTML = `<span class="rlabel">${label}</span>`
+    SHADE_L.forEach((l, ci) => {
+      // 浅档降饱和更耐看；深档保饱和显色
+      const sAdj = sat * (ci < 3 ? 0.55 + ci * 0.15 : 1)
+      const hexv = hslHex(hue, sAdj, l / 100)
+      const sw = document.createElement('div')
+      sw.className = 'swatch' + (state.seedColor === hexv && state.theme === 'custom' ? ' active' : '')
+      sw.style.background = '#' + hexv
+      sw.title = `${label} ${ci + 1}00 · #${hexv}`
+      sw.onclick = async () => {
+        if (activeRole) {
+          await api('api/config', { roleColor: { role: activeRole, hex: hexv, scope: activeScope, page: selected } })
+          await loadState()
+        } else {
+          await api('api/config', { seedColor: hexv })
+          closePanel()
+          await loadState()
+        }
+      }
+      row.appendChild(sw)
+    })
+    board.appendChild(row)
+  }
+}
+
+function closePanel() { document.getElementById('color-panel').classList.remove('open') }
+document.getElementById('color-btn').onclick = (e) => {
+  e.stopPropagation()
+  document.getElementById('color-panel').classList.toggle('open')
+}
+document.addEventListener('click', (e) => {
+  const panel = document.getElementById('color-panel')
+  // composedPath 在事件分发时定格——芯片重绘导致 target 脱离 DOM 后仍能正确判定「点在面板内」
+  if (!e.composedPath().includes(panel)) closePanel()
+})
+
+// ── 内容生成面板 ──
+document.getElementById('content-btn').onclick = (e) => {
+  e.stopPropagation()
+  document.getElementById('content-panel').classList.toggle('open')
+}
+document.addEventListener('click', (e) => {
+  const cp = document.getElementById('content-panel')
+  if (!e.composedPath().includes(cp) && e.target.id !== 'content-btn') cp.classList.remove('open')
+})
+document.getElementById('content-gen-btn').onclick = async () => {
+  const brief = document.getElementById('content-brief').value.trim()
+  const status = document.getElementById('content-status')
+  const btn = document.getElementById('content-gen-btn')
+  if (!brief) { status.textContent = '先用一句话说清活动'; return }
+  btn.disabled = true
+  status.textContent = 'AI 写文案中…（15-40 秒）'
+  try {
+    const r = await api('api/content/generate', { brief })
+    if (r.error) { status.textContent = '失败：' + r.error }
+    else {
+      status.textContent = `已生成《${r.title}》${r.pageCount} 页${r.retried ? '（违禁词命中后已重写）' : ''}`
+      document.getElementById('content-panel').classList.remove('open')
+      await loadState()
+      status.textContent = ''
+      document.getElementById('content-brief').value = ''
+    }
+  } catch (e) { status.textContent = '失败：' + e.message }
+  btn.disabled = false
+}
+
+async function getPreview(idx) {
+  // 主题/编辑后缓存必须失效——简单起见每次都取新（本地服务够快）
+  const r = await fetch(withProject('api/preview/' + idx + '?t=' + Date.now()))
+  return r.json()
+}
+
+function renderDisplayList(list, scale) {
+  const page = document.createElement('div')
+  page.className = 'slide-page'
+  page.style.background = '#' + list.background
+  page.dataset.fill = String(list.background).toUpperCase()
+  if (list.backgroundRole) page.dataset.role = list.backgroundRole
+  page.style.transform = `scale(${scale})`
+  for (const it of list.items) {
+    const el = document.createElement('div')
+    el.className = 'pv-item'
+    el.style.left = it.x * DPI + 'px'
+    el.style.top = it.y * DPI + 'px'
+    el.style.width = it.w * DPI + 'px'
+    el.style.height = it.h * DPI + 'px'
+    if (it.type === 'rect' || it.type === 'roundRect' || it.type === 'ellipse') {
+      if (it.fill) { el.style.background = '#' + it.fill; el.dataset.fill = it.fill.toUpperCase() }
+      if (it.role) el.dataset.role = it.role
+      if (it.type === 'ellipse') el.style.borderRadius = '50%'
+      else if (it.type === 'roundRect') el.style.borderRadius = (it.rectRadius ? it.rectRadius * DPI : 8) + 'px'
+    } else if (it.type === 'image') {
+      el.dataset.norole = '1'
+      const img = document.createElement('img')
+      // 缩放派生：原图 2.3MB/张, 缩略图只要 320w、大预览 1024w——带宽降一个数量级。
+      // 服务端 immutable 长缓存, src 稳定时浏览器零重复下载（卡顿治理 2026-12-18）
+      const targetW = scale < 0.2 ? 320 : 1024
+      img.src = withProject('img?p=' + encodeURIComponent(it.src) + '&w=' + targetW)
+      if (scale < 0.2) img.loading = 'lazy'
+      img.decoding = 'async'
+      img.style.width = '100%'; img.style.height = '100%'
+      img.style.objectFit = 'cover'
+      img.style.objectPosition = `${(it.focusX * 100).toFixed(0)}% ${(it.focusY * 100).toFixed(0)}%`
+      img.style.display = 'block'
+      if (it.shadow) img.style.filter = 'drop-shadow(2px 4px 7px rgba(26,36,51,.45))'
+      el.appendChild(img)
+    } else if (it.type === 'scrim') {
+      el.dataset.norole = '1'
+      const img = document.createElement('img')
+      img.src = it.dataUri
+      img.style.width = '100%'; img.style.height = '100%'
+      img.style.display = 'block'
+      if (it.shadow) img.style.filter = 'drop-shadow(2px 4px 7px rgba(26,36,51,.45))'
+      el.appendChild(img)
+    } else if (it.type === 'text') {
+      el.classList.add('pv-text')
+      if (it.itemId) el.dataset.itemId = it.itemId
+      el.style.fontSize = (it.fontSize * PT) + 'px'
+      el.style.color = '#' + it.color
+      el.dataset.color = it.color.toUpperCase()
+      if (it.role) el.dataset.role = it.role
+      el.style.fontWeight = it.bold ? '700' : '400'
+      el.style.textAlign = it.align || 'left'
+      if (it.valign === 'middle') el.style.alignItems = 'center'
+      else if (it.valign === 'bottom') el.style.alignItems = 'flex-end'
+      else el.style.alignItems = 'flex-start'
+      if (it.charSpacing) el.style.letterSpacing = (it.charSpacing * PT) + 'px'
+      el.style.lineHeight = it.lineSpacingMultiple ? String(it.lineSpacingMultiple) : '1.25'
+      el.style.overflow = 'hidden'
+      const span = document.createElement('span')
+      span.textContent = it.text
+      span.style.whiteSpace = 'pre-wrap'
+      el.appendChild(span)
+    }
+    page.appendChild(el)
+  }
+  return page
+}
+
+// ── 文本框拖拽 ────────────────────────────────────────────
+// 设计：位移 <4px 视为点击（刷色不受影响），≥4px 才是拖拽。
+// 松手后新偏移 = 旧偏移 + 像素位移/(scale·DPI)，POST 持久化，预览与导出共用。
+// itemId 是渲染序编号（t0/t1/…），由 OverrideCanvas 在预览与导出两条路径一致标注。
+let dragState = null // { el, itemId, startX, startY, oldDx, oldDy, moved, scale, tip }
+
+function stageScale() {
+  const inner = document.getElementById('stage-inner')
+  return inner.clientWidth / 1280 || 1
+}
+
+function itemOv(pageIdx, itemId) {
+  return ((state.itemOverrides || {})[pageIdx] || {})[itemId] || { dx: 0, dy: 0 }
+}
+
+document.getElementById('stage-inner').addEventListener('mousedown', (e) => {
+  const span = e.target.closest ? e.target.closest('.pv-text > span') : null
+  if (!span) return
+  const box = span.parentElement
+  const itemId = box.dataset.itemId
+  if (!itemId) return
+  const ov = itemOv(selected, itemId)
+  dragState = {
+    el: box, itemId, startX: e.clientX, startY: e.clientY,
+    oldDx: ov.dx, oldDy: ov.dy, moved: false, scale: stageScale(), tip: null,
+  }
+  e.preventDefault() // 防文本选中和原生拖拽
+})
+
+window.addEventListener('mousemove', (e) => {
+  if (!dragState) return
+  const dxPx = e.clientX - dragState.startX
+  const dyPx = e.clientY - dragState.startY
+  if (!dragState.moved && Math.hypot(dxPx, dyPx) < 4) return
+  if (!dragState.moved) {
+    dragState.moved = true
+    dragState.el.classList.add('dragging')
+    document.getElementById('stage-inner').classList.add('drag-active')
+    const tip = document.createElement('div')
+    tip.className = 'drag-tip'
+    document.getElementById('stage-inner').appendChild(tip)
+    dragState.tip = tip
+  }
+  // 元素在 scale(·) 容器内部——translate 用的是缩放前坐标系, 屏幕像素要除以 scale
+  dragState.el.style.transform = `translate(${dxPx / dragState.scale}px, ${dyPx / dragState.scale}px)`
+  // 英寸换算：元素坐标系 96px=1in, 屏幕位移先除 scale 回到元素坐标系
+  const dxIn = dragState.oldDx + dxPx / dragState.scale / DPI
+  const dyIn = dragState.oldDy + dyPx / dragState.scale / DPI
+  if (dragState.tip) {
+    const r = dragState.el.getBoundingClientRect()
+    const ir = document.getElementById('stage-inner').getBoundingClientRect()
+    dragState.tip.style.left = (r.left - ir.left + r.width / 2 - 30) + 'px'
+    dragState.tip.style.top = (r.top - ir.top - 22) + 'px'
+    dragState.tip.textContent = `${dxIn >= 0 ? '+' : ''}${dxIn.toFixed(1)}″ ${dyIn >= 0 ? '+' : ''}${dyIn.toFixed(1)}″`
+  }
+})
+
+window.addEventListener('mouseup', async (e) => {
+  if (!dragState) return
+  const ds = dragState
+  dragState = null
+  if (!ds.moved) return // 未达到拖拽阈值: 当作点击, 不吞 click 事件
+  // 发生了真实拖拽——吞掉紧随其后合成的 click, 否则触发刷色面板
+  suppressNextClick()
+  ds.el.classList.remove('dragging')
+  document.getElementById('stage-inner').classList.remove('drag-active')
+  if (ds.tip) ds.tip.remove()
+  const dxPx = e.clientX - ds.startX
+  const dyPx = e.clientY - ds.startY
+  const dxIn = Math.round((ds.oldDx + dxPx / ds.scale / DPI) * 1000) / 1000
+  const dyIn = Math.round((ds.oldDy + dyPx / ds.scale / DPI) * 1000) / 1000
+  // 乐观保留视觉位置直到重渲染
+  try {
+    await api('api/page/' + selected + '/item', { itemId: ds.itemId, dx: dxIn, dy: dyIn })
+    // 本地同步偏移表, 避免连续拖拽时基准跳动
+    state.itemOverrides = state.itemOverrides || {}
+    state.itemOverrides[selected] = state.itemOverrides[selected] || {}
+    state.itemOverrides[selected][ds.itemId] = { dx: dxIn, dy: dyIn }
+    const list = await getPreview(selected)
+    const stage = document.getElementById('stage-inner')
+    const scale = stage.clientWidth / 1280
+    stage.innerHTML = ''
+    stage.appendChild(renderDisplayList(list, scale))
+    refreshThumbsOnly()
+  } catch (err) {
+    console.error('拖拽保存失败', err)
+  }
+})
+
+// hover 提示可拖（事件委托, 渲染重建后仍生效）
+document.getElementById('stage-inner').addEventListener('mouseover', (e) => {
+  const span = e.target.closest ? e.target.closest('.pv-text > span') : null
+  if (span) span.parentElement.classList.add('drag-hover')
+})
+document.getElementById('stage-inner').addEventListener('mouseout', (e) => {
+  const span = e.target.closest ? e.target.closest('.pv-text > span') : null
+  if (span) span.parentElement.classList.remove('drag-hover')
+})
+
+// 吞掉下一次 click（capture 阶段, 一次性）
+function suppressNextClick() {
+  const killer = (ev) => {
+    ev.stopPropagation()
+    ev.preventDefault()
+    window.removeEventListener('click', killer, true)
+  }
+  window.addEventListener('click', killer, true)
+  // 保险: 200ms 内没来 click 就自毁, 避免误吞用户的下一次正常点击
+  setTimeout(() => window.removeEventListener('click', killer, true), 200)
+}
+
+// 点大预览的部件 → 识别它用的配色角色，激活对应刷色目标并打开色板
+document.getElementById('stage').addEventListener('click', (e) => {
+  if (!state || !state.palette) return
+  // 从点击元素向上找第一个带配色标的元素（优先渲染期角色标注, 精确）
+  let node = e.target
+  let hexv = null, directRole = null
+  while (node && node !== document.getElementById('stage')) {
+    if (node.dataset && node.dataset.norole) return  // 照片/衬底不可刷色, 不穿透到下层
+    if (node.dataset && node.dataset.role) { directRole = node.dataset.role; break }
+    if (node.dataset && node.dataset.fill) { hexv = node.dataset.fill; break }
+    if (node.dataset && node.dataset.color) { hexv = node.dataset.color; break }
+    node = node.parentElement
+  }
+  // 标注角色优先; 无标注时退化 hex 反查（照片等元素无角色）
+  const eff = effPalette()
+  const order = ['accent', 'accent2', 'text', 'muted', 'ink', 'card', 'paper']
+  const role = directRole ?? (hexv ? order.find(r => (eff[r] || '').toUpperCase() === hexv) : null)
+  if (!role) return
+  activeRole = role
+  renderRoleRow()
+  document.getElementById('swatch-hint').textContent = scopeHintText()
+  // 打开色板并闪烁提示选中角色
+  document.getElementById('color-panel').classList.add('open')
+  const chips = document.getElementById('role-row').children
+  const idx = ROLES.findIndex(x => x.id === role)
+  const chip = chips[idx]
+  if (chip) {
+    chip.style.transition = 'none'; chip.style.transform = 'scale(1.12)'
+    setTimeout(() => { chip.style.transition = 'transform .3s'; chip.style.transform = '' }, 60)
+  }
+  e.stopPropagation()
+})
+
+function renderThumbs() {
+  const box = document.getElementById('thumbs')
+  box.innerHTML = ''
+  state.pages.forEach((p, i) => {
+    const t = document.createElement('div')
+    t.className = 'thumb' + (i === selected ? ' active' : '')
+    t.innerHTML = `<div class="idx">${i + 1}</div><div class="pv"></div>`
+    t.onclick = () => selectPage(i)
+    box.appendChild(t)
+    // 缩略图异步渲染
+    getPreview(i).then(list => {
+      const pv = t.querySelector('.pv')
+      pv.innerHTML = ''
+      const page = renderDisplayList(list, 148 / 1280)
+      page.style.position = 'absolute'
+      pv.appendChild(page)
+    })
+  })
+}
+
+async function selectPage(i) {
+  selected = i
+  document.querySelectorAll('.thumb').forEach((el, j) => el.classList.toggle('active', j === i))
+  const list = await getPreview(i)
+  const stage = document.getElementById('stage-inner')
+  const availW = document.getElementById('stage').clientWidth - 40
+  const availH = document.getElementById('stage').clientHeight - 40
+  const scale = Math.max(0.15, Math.min(availW / 1280, availH / 720))
+  stage.style.width = 1280 * scale + 'px'
+  stage.style.height = 720 * scale + 'px'
+  stage.innerHTML = ''
+  stage.appendChild(renderDisplayList(list, scale))
+  renderEditor()
+}
+
+// ── 编辑面板 ──────────────────────────────────────────────
+
+const FIELD_LABELS = {
+  kicker: '眉题（小字）', heading: '标题', title: '大标题', subtitle: '副标题',
+  intro: '引导段', body: '正文', note: '备注', footnote: '脚注', number: '章节编号',
+}
+const ARRAY_FIELDS = {
+  cardsText: '卡片（每行：标题|正文）', rulesText: '规则（每行：标题|说明）',
+  statsText: '数据（每行：数值|标签|说明）', entriesText: '日程（每行：时间|事项|明细）',
+  linesText: '信息行（每行：标签|内容）', itemsText: '列表项（每行一条）',
+  bulletsText: '要点（每行一条）', factsText: '封面事实条（每行一条）',
+}
+
+function renderEditor() {
+  if (document.getElementById('role-row').children.length) renderRoleRow()
+  const p = state.pages[selected]
+  const ed = document.getElementById('editor')
+  const kindNames = { cover: '封面', section: '章节页', split: '左右分栏', stats: '数据速览', timeline: '时间线', collage: '照片拼贴', rules: '规则网格', closing: '尾页' }
+  let html = `<span class="kind-badge">第 ${selected + 1} 页 · ${kindNames[p.kind] || p.kind}</span>`
+
+  // 边框特效（封面/章节/尾页是叙事大图，无特效）
+  const hasTreatment = ['split', 'stats', 'timeline', 'collage', 'rules'].includes(p.kind)
+  if (hasTreatment) {
+    html += `<h3>照片边框</h3><div class="treat-grid">`
+    for (const t of state.treatments) {
+      html += `<div class="treat-chip${p.treatment === t.kind ? ' active' : ''}" data-treat="${t.kind}">${t.label}</div>`
+    }
+    html += `<div class="treat-chip" data-treat="__reroll" style="grid-column:span 2">🎲 随机换一个</div></div>`
+    // 效果强弱：30%-150%，100% 为标准效果；仅在有边框特效时可调
+    if (p.treatment && p.treatment !== 'none') {
+      const iv = Math.round((p.treatmentIntensity ?? 1) * 100)
+      html += `<div class="intensity-row">
+        <span class="ctl-label">弱</span>
+        <input type="range" id="intensity-slider" min="30" max="150" step="5" value="${iv}">
+        <span class="ctl-label">强</span>
+        <span class="iv" id="intensity-val">${iv}%</span>
+      </div>
+      <div class="treat-note">拖滑杆调边框粗细/羽化深度/贴角大小，实时重绘</div>`
+    }
+  }
+
+  // 文本框拖拽提示与重置
+  const pageOvs = (state.itemOverrides || {})[selected] || {}
+  const ovCount = Object.keys(pageOvs).length
+  if (ovCount) {
+    html += `<h3>文字位置</h3><div class="treat-note">本页有 ${ovCount} 个文本框被手动移动过（预览里直接拖动文字即可调整位置）</div>
+      <button class="reset-layout" id="reset-layout">↺ 重置本页全部文字位置</button>`
+  } else {
+    html += `<div class="treat-note" style="margin-top:10px">提示：预览里的文字可以直接拖动调整位置</div>`
+  }
+
+  // 配图选择
+  const photoKeys = p.photosList ? p.photosList : p.photo ? [p.photo] : []
+  if (photoKeys.length) {
+    if (state.photos.length) html += `<h3>配图（点击换图，零费用）</h3><div class="photo-grid">`
+    for (const ph of state.photos) {
+      const active = photoKeys.includes(ph.key)
+      html += `<div class="photo-opt${active ? ' active' : ''}" data-photo="${ph.key}" title="${ph.label}">
+        <img src="${withProject('img-key/' + ph.key + '?w=320')}" loading="lazy" decoding="async" onerror="this.style.display='none'"><div class="plabel">${ph.label}</div></div>`
+    }
+    if (state.photos.length) html += `</div>`
+    if (state.photos.length && p.photosList) html += `<div class="hint">拼贴页有 3 张照片，点击切换第一张（主图）</div>`
+    html += `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #C9D8EE">
+      <div class="field"><label>AI 生成新照片（实景抓拍风）</label>
+      <input id="gen-scene" placeholder="场景描述，如：学生在茶园体验采茶" value="${p.photoScene ? escapeHtml(p.photoScene) : ''}"></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:5px">
+        <button class="btn" id="gen-btn" style="flex-shrink:0;padding:5px 12px;font-size:12px">生成照片</button>
+        <span class="hint" style="margin:0">计费操作 · 约 20-60 秒</span>
+      </div><div id="gen-status" class="hint" style="color:#6C8FF0"></div></div>
+    <div style="margin-top:10px;padding-top:10px;border-top:1px dashed #C9D8EE">
+      <div class="field"><label>网络实景图（真实照片，零费用）</label>
+      <input id="web-q" placeholder="搜索实景，如：宏村月沼 / 景德镇古窑" value="${p.photoScene ? escapeHtml(p.photoScene.slice(0, 12)) : ''}"></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:5px">
+        <button class="btn" id="web-btn" style="flex-shrink:0;padding:5px 12px;font-size:12px;background:#3D5A94">搜索网络图</button>
+        <span class="hint" style="margin:0">已滤除水印/广告源 · 点击图片入库</span>
+      </div><div id="web-status" class="hint" style="color:#6C8FF0"></div>
+      <div id="web-results" class="photo-grid" style="margin-top:6px"></div></div>`
+  }
+
+  // 文案字段
+  html += `<h3>文案</h3>`
+  for (const [key, label] of Object.entries(FIELD_LABELS)) {
+    if (p[key] !== undefined) {
+      const long = ['intro', 'body', 'note'].includes(key)
+      html += `<div class="field"><label>${label}</label>${long
+        ? `<textarea data-f="${key}">${escapeHtml(p[key])}</textarea>`
+        : `<input data-f="${key}" value="${escapeHtml(p[key])}">`}</div>`
+    }
+  }
+  for (const [key, label] of Object.entries(ARRAY_FIELDS)) {
+    if (p[key] !== undefined) {
+      html += `<div class="field"><label>${label}</label><textarea data-f="${key}" style="min-height:90px">${escapeHtml(p[key])}</textarea></div>`
+    }
+  }
+  html += `<div id="save-state"></div>`
+  ed.innerHTML = html
+
+  // 绑定事件
+  ed.querySelectorAll('.treat-chip').forEach(el => {
+    el.onclick = async () => {
+      if (el.dataset.treat === '__reroll') {
+        await api('api/page/' + selected + '/reroll', {})
+      } else {
+        await api('api/page/' + selected, { treatment: el.dataset.treat, seed: 1000 + Math.floor(Math.random() * 9000) })
+      }
+      await refreshAfterEdit()
+    }
+  })
+  // 边框强度滑杆：拖动中只更新读数, 松手才提交（特效重绘是像素级重活, 不能每帧打）
+  const slider = ed.querySelector('#intensity-slider')
+  if (slider) {
+    const ivEl = ed.querySelector('#intensity-val')
+    slider.oninput = () => { ivEl.textContent = slider.value + '%' }
+    slider.onchange = async () => {
+      await api('api/page/' + selected, { treatmentIntensity: slider.value / 100 })
+      await refreshAfterEdit()
+    }
+  }
+  const resetLayout = ed.querySelector('#reset-layout')
+  if (resetLayout) resetLayout.onclick = async () => {
+    await api('api/page/' + selected + '/item', { resetAll: true })
+    if (state.itemOverrides) delete state.itemOverrides[selected]
+    await refreshAfterEdit()
+  }
+  ed.querySelectorAll('.photo-opt').forEach(el => {
+    el.onclick = async () => {
+      const key = el.dataset.photo
+      const patch = p.photosList ? { photosList: [key, p.photosList[1], p.photosList[2]] } : { photo: key }
+      await api('api/page/' + selected, patch)
+      await refreshAfterEdit()
+    }
+  })
+  const genBtn = ed.querySelector('#gen-btn')
+  if (genBtn) genBtn.onclick = async () => {
+    const scene = ed.querySelector('#gen-scene').value.trim()
+    const status = ed.querySelector('#gen-status')
+    if (!scene) { status.textContent = '先写场景描述'; return }
+    genBtn.disabled = true
+    status.textContent = '生成中…（AI 绘图约 20-60 秒）'
+    try {
+      const r = await api('api/photos/generate', { scene })
+      if (r.error) { status.textContent = '失败：' + r.error }
+      else {
+        state.photos = r.photos
+        // 自动把新照片贴到当前页
+        const patch = p.photosList ? { photosList: [r.key, p.photosList[1], p.photosList[2]] } : { photo: r.key }
+        await api('api/page/' + selected, patch)
+        status.textContent = ''
+        await refreshAfterEdit()
+      }
+    } catch (e) { status.textContent = '失败：' + e.message }
+    genBtn.disabled = false
+  }
+  const webBtn = ed.querySelector('#web-btn')
+  if (webBtn) webBtn.onclick = async () => {
+    const q = ed.querySelector('#web-q').value.trim()
+    const status = ed.querySelector('#web-status')
+    const results = ed.querySelector('#web-results')
+    if (!q) { status.textContent = '先写搜索词'; return }
+    webBtn.disabled = true
+    status.textContent = '搜索中…'
+    results.innerHTML = ''
+    try {
+      const r = await api('api/photos/web-search', { query: q })
+      if (r.error) { status.textContent = '失败：' + r.error }
+      else if (!r.candidates.length) { status.textContent = '没有可用结果（试试更具体的词，如"宏村 月沼"）' }
+      else {
+        status.textContent = r.candidates.length + ' 张候选 · 点击入库并贴到本页'
+        for (const c of r.candidates) {
+          const cell = document.createElement('div')
+          cell.className = 'photo-opt'
+          cell.title = c.title + ' · ' + c.host
+          cell.innerHTML = '<img src="' + c.thumb + '" loading="lazy" onerror="this.parentElement.remove()"><div class="plabel">' + escapeHtml(c.host) + '</div>'
+          cell.onclick = async () => {
+            if (cell.dataset.busy) return
+            cell.dataset.busy = '1'
+            cell.style.opacity = '0.5'
+            status.textContent = '下载入库中…'
+            try {
+              const ir = await api('api/photos/web-import', { url: c.url, title: c.title })
+              if (ir.error) { status.textContent = '入库失败：' + ir.error; cell.style.opacity = '1'; delete cell.dataset.busy; return }
+              state.photos = ir.photos
+              const patch = p.photosList ? { photosList: [ir.key, p.photosList[1], p.photosList[2]] } : { photo: ir.key }
+              await api('api/page/' + selected, patch)
+              status.textContent = ''
+              await refreshAfterEdit()
+            } catch (e) { status.textContent = '入库失败：' + e.message; cell.style.opacity = '1'; delete cell.dataset.busy }
+          }
+          results.appendChild(cell)
+        }
+      }
+    } catch (e) { status.textContent = '失败：' + e.message }
+    webBtn.disabled = false
+  }
+  let saveTimer = null
+  ed.querySelectorAll('[data-f]').forEach(el => {
+    el.oninput = () => {
+      clearTimeout(saveTimer)
+      saveTimer = setTimeout(async () => {
+        const patch = {}
+        ed.querySelectorAll('[data-f]').forEach(e2 => { patch[e2.dataset.f] = e2.value })
+        await api('api/page/' + selected, patch)
+        document.getElementById('save-state').textContent = '已保存 ✓'
+        setTimeout(() => { const el2 = document.getElementById('save-state'); if (el2) el2.textContent = '' }, 1500)
+        // 只刷新预览，不重建编辑面板（避免输入中断）
+        const list = await getPreview(selected)
+        const stage = document.getElementById('stage-inner')
+        const scale = stage.clientWidth / 1280
+        stage.innerHTML = ''
+        stage.appendChild(renderDisplayList(list, scale))
+        refreshThumbsOnly()
+      }, 600)
+    }
+  })
+}
+
+async function refreshAfterEdit() {
+  state = await api('api/state')
+  renderThumbs()
+  selectPage(selected)
+}
+function refreshThumbsOnly() { renderThumbs() }
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+// ── 顶栏事件 ──────────────────────────────────────────────
+
+document.getElementById('pg-minus').onclick = async () => {
+  if (state.pageCount <= 5) return
+  await api('api/config', { pageCount: state.pageCount - 1 })
+  selected = 0
+  await loadState()
+}
+document.getElementById('pg-plus').onclick = async () => {
+  if (state.pageCount >= 14) return
+  await api('api/config', { pageCount: state.pageCount + 1 })
+  await loadState()
+}
+document.getElementById('reroll-deck').onclick = async () => {
+  await api('api/reroll-deck', {})
+  await loadState()
+}
+document.getElementById('export-btn').onclick = async () => {
+  const btn = document.getElementById('export-btn')
+  const st = document.getElementById('export-status')
+  btn.disabled = true
+  st.textContent = '导出中…'
+  st.style.color = '#6C8FF0'
+  const r = await api('api/export', {})
+  btn.disabled = false
+  if (r.ok) {
+    st.textContent = `✓ 已导出 ${r.pages} 页` + (r.copyIssues?.length ? `（${r.copyIssues.length} 条文案警告）` : '')
+    st.style.color = '#7ED491'
+    console.log('导出文件:', r.file)
+    alert('导出完成\n\n文件：' + r.file + (r.warnings?.length ? '\n\n版面警告：\n' + r.warnings.join('\n') : ''))
+  } else {
+    st.textContent = '导出失败'
+    st.style.color = '#E06C5C'
+    alert('导出失败：' + (r.error || '未知错误'))
+  }
+}
+
+window.addEventListener('resize', () => selectPage(selected))
+loadState()
+</script>
+</body>
+</html>

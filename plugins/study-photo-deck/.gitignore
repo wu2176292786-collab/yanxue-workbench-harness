@@ -1,0 +1,9 @@
+# 用户运行时数据（多用户隔离根）与本地状态——不进 git
+data/
+workspace-state.json
+out/
+.treatment-cache/
+# 照片缓存：用户生成/抓取的图不进 git；库存模板照(stock/)随仓库分发
+.photo-cache/*
+!.photo-cache/stock/
+!.photo-cache/key-map.json

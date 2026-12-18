@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { margin: 0; background: #333 }
+.slide-page { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
+.pv-item { position: absolute; }
+  .pv-text { overflow: hidden; }
+.pv-text { display: flex; }
+.pv-text > span { width: 100%; }
+</style></head><body>
+<script>
+const DPI = 96, PT = DPI / 72
+async function main() {
+  const q = new URLSearchParams(location.search)
+  const idx = q.get('idx') || '0'
+  const scale = Number(q.get('scale') || '1')
+  if (scale !== 1) document.body.style.zoom = scale
+  const list = await (await fetch('/api/preview/' + idx + '?t=' + Date.now())).json()
+  const page = document.createElement('div')
+  page.className = 'slide-page'
+  page.style.background = '#' + list.background
+  for (const it of list.items) {
+    const el = document.createElement('div')
+    el.className = 'pv-item'
+    el.style.cssText = `left:${it.x * DPI}px;top:${it.y * DPI}px;width:${it.w * DPI}px;height:${it.h * DPI}px`
+    if (it.type === 'rect' || it.type === 'roundRect' || it.type === 'ellipse') {
+      if (it.fill) el.style.background = '#' + it.fill
+      if (it.type === 'ellipse') el.style.borderRadius = '50%'
+      else if (it.type === 'roundRect') el.style.borderRadius = (it.rectRadius ? it.rectRadius * DPI : 8) + 'px'
+    } else if (it.type === 'image') {
+      const img = document.createElement('img')
+      img.src = '/img?p=' + encodeURIComponent(it.src)
+      img.style.cssText = `width:100%;height:100%;object-fit:cover;object-position:${(it.focusX*100).toFixed(0)}% ${(it.focusY*100).toFixed(0)}%;display:block` + (it.shadow ? ';filter:drop-shadow(2px 4px 7px rgba(26,36,51,.45))' : '')
+      el.appendChild(img)
+    } else if (it.type === 'scrim') {
+      const img = document.createElement('img')
+      img.src = it.dataUri
+      img.style.cssText = 'width:100%;height:100%;display:block'
+      el.appendChild(img)
+    } else if (it.type === 'text') {
+      el.classList.add('pv-text')
+      el.style.fontSize = (it.fontSize * PT) + 'px'
+      el.style.color = '#' + it.color
+      el.style.fontWeight = it.bold ? '700' : '400'
+      el.style.textAlign = it.align || 'left'
+      el.style.alignItems = it.valign === 'middle' ? 'center' : it.valign === 'bottom' ? 'flex-end' : 'flex-start'
+      if (it.charSpacing) el.style.letterSpacing = (it.charSpacing * PT) + 'px'
+      el.style.lineHeight = it.lineSpacingMultiple ? String(it.lineSpacingMultiple) : '1.25'
+      el.style.fontFamily = '"PingFang SC","Microsoft YaHei",sans-serif'
+      const span = document.createElement('span')
+      span.textContent = it.text
+      span.style.whiteSpace = 'pre-wrap'
+      el.appendChild(span)
+    }
+    page.appendChild(el)
+  }
+  document.body.appendChild(page)
+  document.title = 'slide-' + idx
+}
+main()
+</script></body></html>
