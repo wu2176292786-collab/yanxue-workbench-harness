@@ -10,6 +10,116 @@
 - 机上有 cloudflared——本地 3180 可能是 cloudflare tunnel 到云服务器的映射，本地 harness-poc 是开发副本
 - 下会话必查：本地 3180 与云端实例的关系（tunnel? 双活?）、docker compose 位置、云端是否也有 GPU/超分项目
 
+## 部署实录（2026-12-15）：生产迁移到新腾讯云 + 旧 IP 临时入口 relay
+
+**当前生产真实形态已经改变，不要再按“应用跑在 211.159.186.39”理解：**
+
+- 研学 Agent 应用、数据库、租户数据卷、工具链都已迁移到 `ubuntu@106.52.74.173`（Ubuntu 24.04，新机）；旧机 `root@211.159.186.39` 的 `yx-cloud-*` / `yx-inst-*` 容器全部停止。
+- 但 DNS（`@`、`www`、`app`、`*.i`）当前仍指向旧 IP `211.159.186.39`。原因：新 IP 对外访问 `anxinban.art` 时，带 SNI 的 TLS ClientHello 会被网络路径间歇性 RST（本机与第三台 VPS 均复现；旧机腾讯云内网访问新机正常）。这是新 IP/账号入口网络策略问题，不是 Caddy/证书/应用问题。
+- 用户决定**暂用 relay**：旧机只跑 systemd 服务 `yx-ingress-relay.service`（`/etc/systemd/system/yx-ingress-relay.service`），命令为 `socat TCP-LISTEN:9500,bind=0.0.0.0,fork,reuseaddr TCP:106.52.74.173:443`。用户仍访问 `https://app.anxinban.art:9500`；TLS 在新机终止，真实应用/数据库都在新机。
+- relay 限制：只转发 TCP（没有 UDP/HTTP3）；新机看到的远端 IP 主要是旧机 IP，审计/限流的客户端 IP 不保真。不要关停旧机，也不要在 relay 期间启动旧机 `yx-cloud-*` 应用容器，否则会回到双写/旧数据风险。
+- 若要彻底去掉 relay，需要先解决 `anxinban.art` 在新腾讯云账号/IP 上的备案或入口网络策略；之后 DNS 直指 `106.52.74.173` 并停用 relay。若改用 443 作为规范入口，还要同步调整 `YX_PUBLIC_BASE_URL`、`YX_INSTANCE_PUBLIC_PORT` 和实例 URL；当前规范入口仍是 `:9500`。
+
+**新机生产 compose 血统（重要，base `docker-compose.yml` 单独看会误导）：**
+
+- 运行镜像必须是：spawner `yx-spawner:9c9d1be-amd64`、gateway-front `yx-ppt-disk-policy:5999800`、study-backend `yx-study-backend:9c9d1be-amd64`、实例基础 `yx-harness:9c9d1be-amd64`。
+- `/root/yx-upgrade-9c9d1be-20261215T073000Z/config/yx-cloud-*.json` 保存了旧生产容器的 compose label 链。重建时用它，不要手写裸 `docker compose up`：
+  - gateway-front：按 `yx-cloud-gateway-front-1.json` 原样执行；
+  - spawner：`yx-cloud-spawner-1.json` 追加 `--env-file /root/yx-upgrade-9c9d1be-20261215T073000Z/config/proof.env -f .../config/spawner.yml`；
+  - study-backend：`yx-cloud-study-backend-1.json` 追加 `--env-file .../proof.env -f .../config/study-backend.yml`。
+- 不要使用 upgrade 目录里的 maintenance `pilot.yml` / `roll.yml` / rollback overlay 作为正常生产链；它们会把 spawner command 改成维护脚本。
+- `rechecked-images.json` 记录的是旧机 image/container ID；新机是本地构建，部分 image ID 不同，不能照搬做严格校验。
+- 新机 compose 已额外发布 `443->9500` 以便 relay；9500 也保留映射。生产 URL/实例 authority 仍按 `:9500` 配置。
+
+**迁移数据与备份位置：**
+
+- 最终 PG dump：`/root/yx-backups/migration-final-20261215T123140Z/`（旧机和新机均有副本），包含 `spawner-final.pgdump`、`litellm-final.pgdump`。
+- 新机覆盖前测试库备份：`/root/yx-backups/new-pre-final-20261215T123248Z/`。
+- 最终业务卷同步使用 `--delete` 精确收口，覆盖 `study-data`、A5 receipts、web/browser logs、caddy-data、image-quota-redis 和 14 个租户卷；`/etc/yx` 也最终同步。
+- 迁移专用 SSH key（fingerprint `SHA256:VavbuALaor/z6krvAZ87EuLw0YUTW1YMCaR+Q2jRzPI`）已从两台机器移除；不要再使用它。
+- 新机已装 `yx-cert-renew.timer`（每周检查，`/root/yx-workbench-cloud/deploy/cloud/renew-cert-if-needed.sh`；剩余少于 30 天才调用 `issue-cert.sh`）。不要用手动 cron 重复续期。
+- `yanxue-pg`（旧原型 PG）和 `study-profit-calculator`（端口 18100）经用户确认**先不迁移**，仍在旧机作为独立资产运行/保留。
+
+**2026-12-15 切流后已验证：** relay 入口 `/healthz` 200 且证书链校验通过；管理员登录 200；实例 ensure ready；实例子域 `/study/api/projects` 200；实例 stop 200。切流后活跃浏览器会自动 ensure，看到 `inst_0cee...` / `inst_ca4...` ready 是生产使用迹象，不要误判为迁移残留。
+
+> 📌 **运维交接文档（2026-12-16）**：`OPS-HANDOVER.md`（仓库根目录；新机已同步到 `/root/yx-workbench-cloud/OPS-HANDOVER.md`）——写给继续在新服务器上改项目的人：relay 架构、完整 overlay 链、密钥布局、实例滚动生死线、改代码→上线全流程。接手先读它。
+> ⚠️ 注意：`b27c6e0` 部署（约 2026-12-16T02:15Z，pre-b27c6e0 备份在 `/root/yx-backups/pre-b27c6e0-20261216T021518Z/`）**没有在本文件留下实录**，当前 spawner/study-backend/gateway-front/harness 均为 `b27c6e0-amd64`。现状以运行容器 compose label 为准，必要时补写这段实录。
+
+## 部署实录（2026-12-17）：发布踢人修复上线（f4ac952）+ 并行雷达 WIP 收口
+
+**背景**：r42/r43/r44 三连发布把使用中的庞超连踢 3 次（root cause：refreshLiveInstances
+不检查 activeConnections）。修复分支 `fix/publish-respect-connections` 两个提交：
+`954c886`（修复本体）+ `f4ac952`（收口服务器树上并行会话未提交的雷达 WIP——
+代理机构库匹配/tj-ccgp/住宅代理出口，全部 radar 域纯增量）。镜像 `yx-spawner:f4ac952-amd64`，
+overlay 第 11 层 `/root/yx-deploy-fix-refresh-20261217T104724Z/release.yml`（只覆盖 image）。
+
+**部署序列（备份 `/root/yx-backups/pre-f4ac952-*`）**：migration 015 → 存量 ready 行
+诚实补戳 r44（这些容器本就是 r44 重建的）→ label 链 + 新 overlay 重建 spawner。
+migration 一次性容器的 env 从运行中 spawner 容器 inspect 提取（compose 构造的
+YX_REDIS_URL 等手工凑不齐，此法可靠）。
+
+**生产实证（republish r45，10:53 UTC）**：有活跃 WS 连接的 wuliang 实例被
+**deferred**（旧世界会被当场踢断）；无连接的庞超实例 4 秒滚动重建、数据卷保留、
+bootRow 自动打戳 r45；发布日志新增「N 台活跃延迟补刷」计数。测试 354/0fail。
+注意：republish 紧接 spawner 重建之后，WS 尚未全部恢复，defer 测试条件不算最干净，
+但两条路径（有连接→跳过 / 无连接→刷新）都在生产正确走通。
+
+**遗留认知**：①预热实例 config_revision 不收敛（sweep 跳过 user_id 为空的行），
+被原地认领时携带预热时配置——既有设计，与本次修复前一致，未变；②活跃用户若长期
+不关浏览器，其实例版本收敛会推迟到连接排空——这是修复的既定取舍（宁可晚收敛不可踢人）；
+③并行会话应养成 commit 习惯：本次收口前运行容器与任何 commit 哈希都不符。
+
+## 部署实录（2026-12-16）：管理台动态添加 deepseek-v4.1-flash 模型
+
+- 通过平台既有的「全局模型管理台」机制（`POST /admin/models` → LiteLLM `/model/new` → DB + publish）添加，**不改 yaml、不重启任何容器**：`deepseek-v4.1-flash` → 上游 `DeepSeek-Flash` @ `https://api.minimaxi.com/v1`，复用主 MINIMAX key（与 yaml 内置 MiniMax 模型同渠道；若用户的 M Plan 套餐绑在备用 key 账号上，需改key时走管理台编辑）。
+- 该模型即 DeepSeek-V4.1-Flash-1214（MiniMax 三方模型线）：1M 上下文、384K 最大输出、思考模式、图像输入。定价按官方高峰价入 2 元/输出 8 元每百万 tokens（空闲时段上游半价，平台侧保守按高峰计）。
+- 验证：LiteLLM `/model/info` 落库（db_model）；**21/21 存量虚拟密钥白名单已自动同步**（syncKeyModels），实例无需重启轮换即可用；`/etc/yx/agent-config/catalog.json` 已含该模型；max_tokens=1 真实调用 200。
+- 小知识：key 白名单里同时存在 `minimax-H3`——更早已有人用同机制加过模型，yaml 里没有属正常（动态模型不进 yaml）。
+
+## 部署实录（2026-12-16）：研学知识库 yanxue-kb 上云并接入 Agent（study_rag_query 链路切本机）
+
+- 独立 RAG 系统「研学知识库」已部署在新机 `/root/yanxue-kb/`（源码独立，不在 yx-workbench-cloud 树内），容器 `yanxue-kb-frontend`（nginx）+ `yanxue-kb-backend`（FastAPI）均 healthy，网络 `yanxue-kb_default`。27/27 份研学文档索引完整（预建 SQLite 复用）。原始压缩包归档 `/root/yx-zsk-archive/研学知识库.zip`；`backend/Dockerfile` 删过 `--extra-index-url https://pypi.org/simple`（直连 pypi 卡死），备份 `backend/Dockerfile.bak-pypi`。
+- 管理入口只绑 `127.0.0.1:18083`（SSH 隧道访问，admin/dnt123456，**弱密码，勿暴露公网**）。LLM 熔断链：自建 `qwen.dntai.online`（Qwen4-35B）→ qwen3.8-flash → deepseek-v4.1-flash；密钥在 `backend/.env`（600）。
+- **Agent 接入方式（不走 MCP）**：复用已有 `dsh-study-rag` 插件（实例镜像烘焙，注册 `study_rag_query` 工具，`cordis.patch.yml` 里 `proxyPath: /v1/tools/rag`、timeout 95s）——实例通过 env 注入的 `YX_WEB_PROXY_BASE/TOKEN` 调 web-proxy，web-proxy `handleRag` 再转发到 `${YX_RAG_UPSTREAM_BASE}/api/query`。**不需要新写插件**。
+- 本次变更两件：① `/root/yanxue-kb/docker-compose.yml` 给 frontend 加挂 `yx-egress-net`（external，备份 `docker-compose.yml.bak-net`），web-proxy 可按容器名 `yanxue-kb-frontend` 直达；② `/etc/yx/search-upstream.env` 追加 `YX_RAG_UPSTREAM_BASE=http://yanxue-kb-frontend`（备份 `.bak-rag-20261216`），web-proxy 按其 label 链（base+canary+a5-pilot+dualfix+delivery-gate+planning-ui+handbook-json+ppt-disk+spawner.yml+study-backend.yml，三个 env-file：`.env` + `proof.env` + `/root/yx-a5-release-f70f71fdf24e/student-a5.env`）`up -d web-proxy` 重建生效。
+- 此前 `YX_RAG_UPSTREAM_BASE` 未设置，默认走 `https://rag.dntai.online`（公司 Mac 经 Cloudflare 隧道的同套 KB，数据同为 27 份）——现已切到本机容器，**知识库不再依赖公司 Mac 在线/隧道存活**。
+- 端到端已验证：实例 `inst_0cee9339c411d003` 内按插件同款参数 POST `/v1/tools/rag`（query=军训研学…）返回 850 字结构化答案、命中 3 份文档。
+- **互通语义**：RAG 上游是平台级共享资源——所有租户/账号的研学 Agent 实例经同一 web-proxy 查同一个知识库，天然"账号间知识库互通"。无按租户隔离；若未来要多机构隔离，需在 KB 侧分 workspace + proxy 注入租户标识（未实现）。
+- ⚠️ 脆弱点（既有架构，非本次引入）：运行中实例 env 的 `YX_WEB_PROXY_BASE` 是**硬编码 IP**（`http://172.32.40.12:8099`）。**已查证缓解事实（2026-12-16 下午复核）**：`172.32.40.12` 在 base compose 里用 `ipv4_address` 静态钉死，web-proxy 正常重建不会换 IP——风险不在"重建"，而在"有人改动/删除钉死配置或换子网"。spawner 默认值 `YX_INSTANCE_WEB_PROXY_BASE` 也硬编码同一 IP（`services/spawner/src/config.ts`），两层必须一致。改动 compose 网络段配置后必须滚动实例。
+- ⚠️ compose 验证坑实证：web-proxy 只定义在 base 文件，但 `up -d web-proxy` 会对**整条链**做变量插值校验，缺 `YX_BROWSER_PROOF_KEY`/`YX_A5_*` 直接报错——必须带齐三个 env-file（见上）。
+
+## 地图服务（高德）运维要点（2026-12-16 事故实证）
+
+- 链路：实例插件 `study_map_*` → web-proxy 容器 `/map` → 高德；密钥 `YX_MAP_AMAP_KEY` 只存 `/etc/yx/search-upstream.env`，不进实例。
+- **事故**：服务器迁移后高德 Key 的 IP 白名单不含新机出口 IP（106.52.74.173），全部调用返 `INVALID_USER_IP`(10005)、平台侧报 502 `map_upstream_rejected`。换 Key 即恢复。教训：**迁移/换出口 IP 时，第三方按 IP 白名单的密钥全部要同步更新**。
+- 排障口径：审计日志在卷 `yx-cloud_web-proxy-log`（宿主机 `/var/lib/docker/volumes/yx-cloud_web-proxy-log/_data/audit.jsonl`），`"op":"map"` 可看每次调用状态。
+- 改密钥后**必须重建容器**（env_file 只在创建时读取，`docker restart` 无效）：改 `/etc/yx/search-upstream.env` → `/root/yx-pr19-04cb7f4/compose-spawner.sh up -d --no-deps web-proxy`。备份先行。
+- 验证口径：用实例 env 里的 `YX_WEB_PROXY_BASE`/`YX_WEB_PROXY_TOKEN` POST `/map` 端到端测，不要只测容器内 env。
+
+## 部署实录（2026-12-15 夜间）：PR #19 项目菜单同步到新腾讯云
+
+- PR #19 head `04cb7f414f27b7e0753ce2cd87603c71328fd403`（叠在 PR #18 `9c9d1be...` 上）已部署到新机生产。构建源码与 manifest 在 `/root/yx-pr19-04cb7f4/src`；`/root/yx-workbench-cloud` 里的插件源码不是完整 PR #18/19 树，只能把 `deploy/cloud` 当 compose 配置入口，**不要**用它作为实例镜像构建源码。
+- 新镜像：默认实例 `yx-harness:04cb7f4-amd64`（`sha256:df05e6b82eb476503c779b71aaeef6874344602d089e0d1e88bec00fcdc26d96`）；PPT/A5 试点实例 `yx-harness:04cb7f4-ppt-amd64`（`sha256:91a75061bfe587a5ce6e4271dc3e82ec160f235921ee1ab91001127a4c1e0927`）；配套 Spawner `yx-spawner:04cb7f4-amd64`（`sha256:81c345520c7db7d437ca8837a945033864b6e56472703e1b4a8620e2e507bd3f`）。study-backend 仍为 `yx-study-backend:9c9d1be-amd64`，gateway-front 仍为 `yx-ppt-disk-policy:5999800`。
+- Spawner 正常生产链已换成 `/root/yx-pr19-04cb7f4/compose-spawner.sh`（原迁移 chain + `/root/yx-pr19-04cb7f4/config/spawner.yml`）。`.env` 现在 `YX_INSTANCE_IMAGE=yx-harness:04cb7f4-amd64`；试点 canary 只以最终 overlay 里的 immutable `sha256:91a750...` 为准，不要只读 `student-a5.env` 里的旧 ID。
+- 部署前备份在 `/root/yx-backups/pr19-04cb7f4-20261215T153938Z/`（含 `.env`、proof、旧 spawner overlay、compose label JSON、实例行和镜像摘要）。回滚先恢复 `env.before` 与旧 overlay，再按迁移 chain 重建 Spawner；在线实例如需回滚必须仍走用户会话 `stop → ensure`。
+- 滚动结果：旧预热实例通过管理员 reclaim 销毁，新预热实例 `inst_e05d1fb4917f206b` 用默认 PR #19 镜像 healthy；`wuliang` 在线实例 `inst_0cee9339c411d003` 经用户批准后走 API `stop → ensure`，数据卷 `yx-tenant-t_c2fee3024ed1ba25-data` 保留，容器现为 immutable PPT 试点镜像 healthy。浏览器实证顶栏菜单出现「新建项目」和每行「删除项目」；未点击删除、未创建/删除项目、未触发付费生成。
+- 当夜本机直连新机 22 曾出现“TCP 可连但 sshd banner 不到”的链路问题；从旧机跳转正常：`ssh -J root@211.159.186.39 -i <001DNT.pem> ubuntu@106.52.74.173`。这不是新机 sshd 故障（旧机可读到 banner，数分钟后直连也恢复）；relay `/healthz` 始终保持/恢复 200。
+
+## 部署实录（2026-12-17 晚）：策划文案修复 + transport 未部署的发现
+
+- 「已过期」系列措辞修复（commit f2b3375）：阶段横幅改为「需要重新确认：X已修改。之前的内容都还在，核对一遍没问题，再点一次『确认』就行」；成果需重做/模块需核对重写/审查需重新审查。报价有效期类正确用词未动。
+- ⚠️ **服务器树缺少 transport**（git 9a16af0 路线查询）——从未部署。文案修复因此对服务器版文件做精准字符串补丁（17 处）而非整目录 rsync；镜像标签 `copyfix1` 不对应任何 git commit。
+- 镜像 `yx-harness:copyfix1-amd64`，overlay `/root/yx-deploy-copyfix1-20261217T202500Z/`，滚动与验证同前录。服务器树 git 化或「从 git 构建」纪律是重要待办，见 OPS-HANDOVER 第 17 章。
+
+## 部署实录（2026-12-17 下午）：工作台三修复 + canary pin 陷阱
+
+- 分支 `fix/publish-respect-connections` commit `c2881db`；实例镜像 `yx-harness:c2881db-amd64`（sha256:5a277098bc70…）。
+- 修复：①策划工作台随会话自动打开（openWorkspace 双开 tab，探测注册表）；②会话-项目归属排他化+读取不占位+recorded 优先（刷新不再翻错项目，存量污染自愈）；③「采用」按钮终审证清白——原失败是②的下游症状。
+- ⚠️ **canary pin 陷阱**：每个 release overlay 硬编码 `YX_INSTANCE_CANARY_IMAGE_ID` 把 wuliang 钉在当次镜像 sha 上，pin 优先于 .env 的 YX_INSTANCE_IMAGE——只改 .env 滚动对 wuliang 无效。正确姿势：新建 overlay（本次 `/root/yx-deploy-c2881db-20261217T152000Z/release.yml`）写新镜像完整 sha 入链尾。
+- 滚动路径：`.env` 改镜像 → 新 overlay pin → 权威链 `up -d spawner`（env 链：`.env` + `proof.env`(yx-deploy-b27c6e0) + `student-a5.env`(yx-a5-release)）→ 用户会话 stop+ensure → admin reclaim 滚 prewarm（池子自动按新镜像补充）。
+- 验证：新会话 tabs=[项目数据,策划工作台] 激活策划；切换项目 state 排他；刷新不翻；采用点击后端落账 revision 11。细节见 OPS-HANDOVER 第 16 章。
+- 残留：插件加载偶发失败为框架级 boot 竞态（就绪探针只看端口不看插件清单），未修；canary pin 机制存废待用户决策。
+
 ## 关键事实
 
 - Magic Patterns MCP 已接入 Devin CLI 全局（`~/.config/devin/mcp_config.json`，key 存 `~/.config/devin/magicpatterns.key` 600 权限）——编程类 Agent 会话可直接生成/读取 UI 设计稿（MagicOS 项目），适合原型设计、界面重制；生成设计消耗 Magic Patterns 积分
@@ -57,6 +167,13 @@
 - study-trip-workflow **不在镜像里**：走 `platform_plugins` tgz 分发（`/etc/yx/agent-config/plugins/pp_*.tgz`），macOS 打包必须用 python3 tarfile（防 xattr）。本次已重打替换。
 - 滚动：stop→ensure（wuliang）+ admin `POST /admin/instances/<id>/reclaim`（prewarm 池）。验证：新密钥 max_budget=NULL ✅，旧密钥 0.695 作废。
 - 残留：git 未提交（本地改动含 tab 删除+三修复+compose）；http8899.log 1.9G+构建缓存 7.1G 清理提议用户未回复。
+
+## 部署实录（2026-12-13）：框架工作区选择器隐藏上云
+
+- 镜像 `yx-harness:hideenv-20261213`；仅含一个改动：FRAMEWORK_LEAK_CSS 用 `aria-label="选择工作区"` 语义钩子 CSS 隐藏框架工作区/环境选择器（运营黑话），uiWorkspace 服务保留（外壳会话依赖）。
+- 手术方式：云端树该两文件与 cloud-wave2 基线逐字节一致，直接 scp 覆盖；commit `16cc5a4`（task/cloud-wave2 已推送）。
+- 滚动：stop→ensure（wuliang 实例 inst_0cee9339）+ admin reclaim 预热池；新预热实例 inst_37d5e784 已用新镜像。QA 测试实例（qa_dual 等）未动。
+- ⚠️ 教训：云端镜像血统已被多会话推进（canvas-stage/a5-spawner-prod），部署前必须 `docker ps`+查 spawner-pg 核对现状，不能按记忆假设基线。
 
 ## 铁律
 
@@ -245,3 +362,19 @@
 - **CI live eval**：缺 `MINIMAX_CN_API_KEY` 时作业失败（exit 1）并在 summary 写明「配置缺失≠评测退步」——GitHub Actions 无法实现 neutral 结论（exit 78 失效、运行中不能 PATCH 结论、job if 跳过显示 Success），workflow 注释里有说明；防回归静态约束在 `evals/workflow.test.mjs`。
 - **统一计量（2026-12-15 用户决策，第二轮修订）**：pptMeterOnly 试点模式下普通生图曾整体绕过配额与积分（生产上等于免费出图）。修复方向从「拒绝」改为「统一计量」：所有非 master key 的生图走同一条预订-结算-记账管线，PPT/A5 试点的回执恢复通道（pptMarker/isA5 各自独立）不受影响。master key 不计量。生产热修 5999800（PPT 磁盘守卫开关）已合并进本分支——该提交此前只存在于本机 hotfix 分支和生产镜像里，本次从镜像提取源比对合并，gateway-front 不再是冻结区。
 - **evals 适配派单语义**：`harness.mjs` 的 `approveRun` 带完整批准上下文；合成 `study_generate_approved_image` 镜像真实工具流程（预检→dispatch，预检失败按语义错误码记录）。「同一行不发起第二次」的判定是 `already_dispatched` 拒绝计数 + 成功数 ≤1。
+
+## 部署实录（2026-12-13 第二轮）：隐藏宿主会话面板
+
+- 起因：第一轮隐藏工作区选择器后，用户发现还有一张「环境 / 工作目录」卡片。根因不是工作区选择器，而是宿主 Session Panel 的环境区段（`dsh-client-ui-session-panel` 注册，受 localStorage `dsh.sessionPanel.pinned` 控制，true=docked 常驻）。
+- 修复：生产线（cloud-wave2，`198b799`）在 shell.tsx 启动时强制 `pinned=false`；开发线（four-rounds，`f185d4d`）用独立 `session-panel.ts` 模块实现同一语义。**两条线的 shell.tsx 已分叉，cherry-pick 整文件会污染生产线——手工手术，勿整文件覆盖。**
+- 镜像 `yx-harness:hideenv2-20261213`；wuliang 实例与预热池均已滚动到该镜像（预热池重建后实例 id 会变，回收脚本里的实例 id 不能硬抄上一轮）。
+- 教训：①云端 compose 项目的 `.env` 在 `deploy/cloud/.env`（不在仓库根），且容器 env 只在 recreate 时刷新；②验证编译产物里的字符串要注意压缩/引号间距，用宽松匹配。
+
+## 实景照片 PPT 工作区（photo-deck，2026-12-18 并行会话引入）
+
+- 服务：docker `yx-cloud-photo-deck-1`（image `yx-photo-deck:photodeck-20261218`），compose 链**只有** base `deploy/cloud/docker-compose.yml`；源码在服务器树 `plugins/study-photo-deck/{src,server}`（**不在 git 仓库**，服务器树是唯一真相源）；运行时 tsx 直跑 `server/workspace.ts`，无构建步骤
+- 分发：实例侧只是 iframe 壳插件 `dsh-study-photo-deck`（tgz 走 platform_plugins），指向实例子域桥 `/__yx/photo-deck/`；服务按 `x-yx-user` 头分用户隔离工作区（`/data/users/<uid>/`）
+- 2026-12-18 UI 改造（本会话）：右侧栏/顶栏全面接入 lucide 风格内联 SVG 图标（`ic()` helper）；编辑器配图网格改用服务端缩略图（`img-key/<key>?thumb=1`，360px 双线性 + mtime 磁盘缓存，2.4MB→247KB）——**原图经实例桥加载极慢是"只见文字不见图"的根因**；index.html 补 `cache-control: no-cache`（此前浏览器可能长期拿旧版）
+- 重建纪律：`cd /root/yx-workbench-cloud/deploy/cloud && sudo docker compose --env-file .env --env-file /root/yx-deploy-b27c6e0-20261216T021646Z/proof.env --env-file /root/yx-a5-release-f70f71fdf24e/student-a5.env build photo-deck && ... up -d photo-deck`（env 链缺了会插值报错）；**插入代码注意：`const server = createServer(` 是赋值表达式，helper 必须插在整句之前**（本次踩坑：插在等号与调用之间会让 server 变成函数）
+- 压测实证（2026-12-18）：22 次快速翻页/30 并发读/10 并发写/三连导出（4.1s/次）/双并行导出（7.7s 各自，单线程 CPU 排队）全绿；导出文件名带标题；copy-lint 质量门会拦超长标题；越界页 404、路径穿越 403、XSS 存储原样但渲染侧 textContent+escapeHtml 双重防护不执行。**注意：服务是平台级单容器多用户共享，并发导出会互相排队**
+- 观察项：①畸形 JSON body 返回 `{"ok":true}`（body 解析失败静默变空 patch，应 400）；②编辑器保存是全字段 patch——多标签同时编辑会互相覆盖（单用户场景低风险）；③`/data/users/hacker/` 空目录疑为并行会话安全测试痕迹，服务本身不暴露公网
