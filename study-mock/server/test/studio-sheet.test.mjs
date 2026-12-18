@@ -269,7 +269,13 @@ describe('发起生成', () => {
     const resp = await call('POST', `/items/${rowId}/prompt`, { model: 'gpt-image-2.6-sunburst', ratios: ['7:1', '3:2'] }, AGENT);
     assert.equal(resp.statusCode, 200, resp.body);
     const built = resp.json();
-    assert.ok(built.prompt.includes('准确文字：画面中只出现下面这些文字，逐字照写，不增加、不删改、不翻译：活动主标题「湿地生态与候鸟观察」；学校 / 机构名称「阳光实验小学」；日期「2027年4月12日」。'), built.prompt);
+    // 【文字层倒置】art/text 字段不再让模型画字：无逐字照写指令，文字排版预留区与无字禁止在
+    assert.ok(!built.prompt.includes('逐字照写'), built.prompt);
+    assert.ok(built.prompt.includes('画面中不出现任何文字'), built.prompt);
+    assert.ok(built.prompt.includes('文字排版预留区'), built.prompt);
+    // 主题语义仍通过物料指令存在（指导画面内容），但校名日期等精确信息不进提示词
+    assert.ok(built.prompt.includes('湿地生态与候鸟观察'), built.prompt);
+    assert.ok(!built.prompt.includes('阳光实验小学」') && !built.prompt.includes('2027年4月12日」'), built.prompt);
     assert.deepEqual(built.imageGenArgs, { prompt: built.prompt, aspect_ratio: '7:1' });
     assert.deepEqual([built.readOnly, built.item.state, built.item.request], [true, 'ready', null], '助手预览不得消耗或伪造生成记录');
     const dispatch = await call('POST', `/items/${rowId}/dispatch`, {}, AGENT);
