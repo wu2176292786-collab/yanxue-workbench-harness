@@ -114,6 +114,28 @@ export const approveSheetRun = (projectId: string, approval: SheetRunApproval, s
 /** 用户停掉批次里还没发起的行。 */
 export const cancelSheetRun = (projectId: string, runId: string, signal?: AbortSignal, f: Fetch = fetch) =>
   call<{ cancelled: number; sheet: Sheet }>('POST', projectId, `/runs/${encodeURIComponent(runId)}/cancel`, {}, signal, f)
+/**
+ * 文字层合成：把生成回来的无字底图交给后端叠上这一行的精确文字。
+ * 文字只认行里的 values——客户端传不了文字，服务端按行事实排版。
+ * 返回 null 表示服务端判定「没有东西可叠」（204，值全空），调用方直接用原图。
+ * 失败（字体缺失、行不存在、图损坏）如实抛错——宁可归档失败，也不把无字底图当成品归档。
+ */
+export async function composeMaterialImage(projectId: string, rowId: string, image: Blob, signal?: AbortSignal, f: Fetch = fetch): Promise<Blob | null> {
+  const form = new FormData()
+  form.set('file', image, 'base.png')
+  form.set('materialRowId', rowId)
+  const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/studio/compose`, {
+    method: 'POST', credentials: 'same-origin', body: form, ...(signal ? { signal } : {}),
+  })
+  if (response.status === 204) return null
+  if (!response.ok) {
+    let message = `文字合成失败（${response.status}）`
+    try { const body = await response.json(); if (body?.message) message = body.message } catch { /* 保留默认文案 */ }
+    throw new SheetError(message, response.status)
+  }
+  return await response.blob()
+}
+
 export async function removeSheetItem(projectId: string, rowId: string, signal?: AbortSignal, f: Fetch = fetch): Promise<void> {
   const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(rowId)}`, { method: 'DELETE', credentials: 'same-origin', ...(signal ? { signal } : {}) })
   if (!response.ok) throw new SheetError(`删除失败（${response.status}）`, response.status)

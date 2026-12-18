@@ -27,7 +27,9 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
-import { approveRun, approvalInputs, cancelRun, confirmRow, dispatchInput, editRow, fieldStats, generationKey, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withDispatch, withGenerationKey, withRequest, type StudioRowSpec } from './sheet.ts';
+import { composeMaterial } from './compositor/service.ts';
+import { parseMultipart } from '../multipart.ts';
+import { approveRun, approvalInputs, cancelRun, confirmRow, contentKey, dispatchInput, editRow, fieldStats, generationKey, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withDispatch, withGenerationKey, withRequest, type StudioRowSpec } from './sheet.ts';
 import { noteTelemetry } from '../telemetry/index.ts';
 import { actorOf } from '../browser-proof.ts';
 
@@ -62,6 +64,7 @@ function scenePlanOf(raw: unknown): ScenePlan {
     styleSummary: text(r.styleSummary, VISUAL_LIMITS.styleSummary, '风格总结'),
   };
 }
+
 
 export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx): void {
   const capabilities = loadImageCapabilities();
@@ -275,5 +278,59 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
       expectedRow: rows.find((row) => row.id === patch.rowId)!,
     })));
     return { cancelled: patches.length, sheet: await sheetOf(project, projectStore) };
+  });
+  // 文字层倒置的最后一环：生成回来的底图（无字插画）在这里叠上精确文字。
+  // 文字只认行里的 values——调用方传什么都不算数；合成配方（内容指纹）随行存档，
+  // 之后行内容再改，指纹对不上就是「合成稿已过期」，界面可以据实提示。
+  app.post('/api/projects/:id/studio/compose', { bodyLimit: 34 * 1024 * 1024 }, async (req, reply) => {
+    const { project, projectStore } = await open(req, true);
+    const type = req.headers['content-type'] ?? '';
+    if (!type.startsWith('multipart/form-data') || !Buffer.isBuffer(req.body)) {
+      throw new HttpError(400, 'invalid_multipart', '需要 multipart/form-data：file 底图 + materialRowId 字段');
+    }
+    let form;
+    try {
+      form = parseMultipart(req.body, type);
+    } catch {
+      throw new HttpError(400, 'invalid_multipart', 'multipart 解析失败');
+    }
+    const file = form.files[0];
+    if (form.files.length !== 1 || file?.fieldName !== 'file') {
+      throw new HttpError(400, 'missing_file', '需要单个 file 底图字段');
+    }
+    const rowId = (form.fields.materialRowId ?? '').trim();
+    if (!rowId) throw new HttpError(400, 'missing_row', '需要 materialRowId 字段');
+    const rows = await projectStore.listMaterials(project.projectId);
+    const row = rows.find((r) => r.id === rowId);
+    if (!row) throw new HttpError(404, 'material_not_found', '找不到该物料行');
+    const studio = studioSpecOf(row);
+    if (!studio) throw new HttpError(409, 'unsupported_material', '图像工作台还没有这种物料的规格，不能合成');
+    const { doc } = await visualOf(project.projectId);
+    let result;
+    try {
+      result = composeMaterial({ materialId: studio.spec.materialId, values: studio.spec.values, baseImage: file.data, visualSpec: doc?.spec ?? null });
+    } catch (err) {
+      // 字体文件缺失是部署事故不是用户错误——如实报 503，不出豆腐块骗人
+      if (err instanceof Error && err.message.includes('字体文件缺失')) {
+        throw new HttpError(503, 'fonts_missing', '文字合成服务缺少字体文件，请联系运维跑 fetch-fonts 脚本');
+      }
+      throw err;
+    }
+    // 一个文字槽位都没渲染出来（值全空且无固定文案）时，合成只会给底图平添无意义的衬底——
+    // 如实告诉调用方「没东西可叠」（204），由它直接用原图。
+    if (result.slotsRendered === 0) {
+      void reply.status(204);
+      return reply.send();
+    }
+    const composite = {
+      at: now(), engine: 'resvg-1', contentKey: contentKey(studio.spec),
+      width: result.width, height: result.height, svg: result.svg,
+    };
+    await projectStore.patchMaterial(project.projectId, row.id, { specs: { ...row.specs, composite } }, row);
+    noteTelemetry(req, { composed: studio.spec.materialId, slots: result.slotsRendered });
+    reply.header('x-composite-width', String(result.width));
+    reply.header('x-composite-height', String(result.height));
+    void reply.type('image/png');
+    return reply.send(result.png);
   });
 }

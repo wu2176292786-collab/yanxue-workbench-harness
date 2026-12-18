@@ -133,13 +133,25 @@ test('批量出稿按清单行存入素材中心，提交验收前不修改完�
     steps.push(['upload', name, projectId, tags, blob.type, target]); return { id: 'a_1', url: '/x' }
   }
   const png = new Blob(['x'], { type: 'image/png' })
-  assert.deepEqual(await saveBatchDraft('p', inSheet, png, undefined, upload), { id: 'a_1', url: '/x' })
+  const composited = new Blob(['composed'], { type: 'image/png' })
+  const composeCalls: unknown[] = []
+  const compose = async (projectId: string, rowId: string, image: Blob) => { composeCalls.push([projectId, rowId, image.type]); return composited }
+  assert.deepEqual(await saveBatchDraft('p', inSheet, png, undefined, upload, compose), { id: 'a_1', url: '/x' })
+  assert.deepEqual(composeCalls, [['p', 'pm_1', 'image/png']], '底图先送后端叠文字，再入素材中心')
   assert.deepEqual(steps, [['upload', '研学条幅-湿地观鸟.png', 'p', ['研学条幅'], 'image/png', { materialRowId: 'pm_1', materialId: 'banner' }]])
-  await assert.rejects(saveBatchDraft('p', entry('banner'), png, undefined, upload), /不在物料清单里/)
-  await assert.rejects(saveBatchDraft('p', inSheet, new Blob(['x'], { type: 'image/webp' }), undefined, upload), /只收 PNG \/ JPEG/)
+  await assert.rejects(saveBatchDraft('p', entry('banner'), png, undefined, upload, compose), /不在物料清单里/)
+  await assert.rejects(saveBatchDraft('p', inSheet, new Blob(['x'], { type: 'image/webp' }), undefined, upload, compose), /只收 PNG \/ JPEG/)
   steps.length = 0
-  await assert.rejects(saveBatchDraft('p', inSheet, png, undefined, async () => { throw Error('素材中心暂时不可用') }), /素材中心暂时不可用/)
+  await assert.rejects(saveBatchDraft('p', inSheet, png, undefined, async () => { throw Error('素材中心暂时不可用') }, compose), /素材中心暂时不可用/)
   assert.deepEqual(steps, [], '没存进素材中心，就不把这一行标成已归档')
+  // 合成返回 null = 这一行没有可叠的文字，原图直接入素材中心
+  steps.length = 0; composeCalls.length = 0
+  await saveBatchDraft('p', inSheet, png, undefined, upload, async () => null)
+  assert.equal(steps.length, 1, '无文字层时原图照常归档')
+  // 合成失败如实抛出——无字底图不能当成品归档；且失败发生在上传之前
+  steps.length = 0
+  await assert.rejects(saveBatchDraft('p', inSheet, png, undefined, upload, async () => { throw Error('文字合成服务缺少字体文件') }), /字体文件/)
+  assert.deepEqual(steps, [], '合成失败就不上传——无字底图不能进素材中心')
 })
 
 test('勾选正开在表单里的那一行：以表单里刚填的内容为准；没打开的行用清单上的内容', () => {
