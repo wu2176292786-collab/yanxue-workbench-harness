@@ -1,6 +1,6 @@
 # 手册核验端到端开通：隔离渲染签名服务 —— 多智能体协同开发计划
 
-> 日期：2026-12-18 ｜ 状态：待评审开工 ｜ 执笔：Devin 会话（诊断 + 计划）
+> 日期：2026-12-18 ｜ 状态：**已锁定·WP0–WP4 已实现（WP5/WP6 生产部署待低峰窗口）** ｜ 执笔：Devin 会话（诊断 + 计划）
 > 读者：**并行工作的多个智能体会话**。第 1–4 章是共识上下文，第 5 章是不可协商的契约，第 6–8 章是分工与纪律。**动手前必读第 8 章协同纪律。**
 
 ---
@@ -195,8 +195,15 @@ Content-Type: application/json
 请求体:
 { "projectId": string,            // 研学项目 ID
   "audience": "student"|"teacher",
+  "expectedRevision": number,     // 策划版本（用户看到的版本；与后端 /render 的 revision 不符 → 409）
   "handbookVersion": number,      // 手册版本号（用户选定）
   "format": "docx"|"pdf" }
+
+> 契约补注（2026-12-18 WP1 实现时发现，按 §8.5 先改文档）：原稿请求体漏了
+> `expectedRevision`。插件既有逻辑要求「用户看到的策划版本 = 渲染依据的
+> 版本」，否则拒绝制作（防过期内容出文件）；服务端必须拿到它才能做
+> 409 版本过期拒绝（后端 /render 视图返回 revision，但请求里没有可比对
+> 的值）。字段沿用插件既有命名，语义不变。
 
 成功 200:
 { "ok": true,
@@ -273,6 +280,8 @@ digest   = sha256hex(fileBytes) + "." + format
 3. 成功→按既有逻辑登记 artifact 并返回下载链接（链接格式不变：经实例网关的 `/study/api/projects/:id/planning/handbooks/...`）
 4. 409/403 原文转述给用户；网络失败报「手册制作服务暂时不可用，请稍后重试」
 5. **离线开发路径保留**：`DSH_OFFICE_PYTHON` 显式设置且 `YX_HANDBOOK_RENDER_BASE` 缺失时走旧本地渲染（`verify-study-handbook-local.mjs` 依赖此路径）——两条路在代码里显式分叉，不做隐式回退
+
+> 实现补注（2026-12-18 WP3，按 §8.5）：**deck-studio 的 PPTX 手册（`study_generate_handbook_deck`）不在本期远程链路内**——§2.3 明确「本期只做 DOCX/PDF」，渲染服务的 `format` 只接受 `docx|pdf`。因此 deck-studio 的 `storedSource` 仍走离线本地路径（需要 `YX_HANDBOOK_PRIVATE_KEY_FILE`，与今日生产一致：本就因缺私钥而不可用，无回归）；远程模式下该入口给出明确出口提示「请先制作 Word/PDF 手册」。`study_make_handbook_document`（study-manual 的 DOCX/PDF）走远程。
 
 ### 5.6 实例 env 注入（spawner `buildTenantEnv` 追加一项）
 
@@ -392,3 +401,58 @@ config 链：`YX_HANDBOOK_RENDER_BASE`（spawner env，compose 里固定 `http:/
 2. **A5 试点链路（student-a5）是否也走手册核验**？a5 env 链已在 compose 里，渲染服务对它透明——默认支持，实证时顺带验证。
 3. **吊销后用户误操作旧实例残留令牌**？令牌 TTL 短+吊销即出注册表，风险窗口分钟级，可接受。
 4. **registry 卷跨主机迁移**？当前单主机部署，卷即真相；多主机是平台级课题，不在本计划。
+
+
+---
+
+## 附录 A：WP0–WP4 实现与验收记录（2026-12-18）
+
+> 执行会话：Codeium/DeepSeek 会话（lead）。分支：`task/cloud-wave2` 工作区（未提交，见 §A.6）。
+
+### A.1 WP0 契约评审
+
+- 与并行会话无冲突：`deploy/cloud/docker-compose.yml` 的其他 worktree 改动（image-ratio-fix，Dec 11）已过时；`plugins/study-material-design` 的 p15 worktree 未动本计划文件。
+- 契约补注两处（按 §8.5 先改文档）：
+  1. §5.1 请求体补 `expectedRevision`（插件既有语义：用户看到的策划版本 = 渲染依据版本，不符 → 409）。
+  2. §5.5 补注：deck-studio 的 PPTX 手册（`study_generate_handbook_deck`）**不在本期远程链路内**（§2.3 本期只做 DOCX/PDF）；远程模式下该入口给出明确出口提示。
+
+### A.2 WP1 渲染服务（`services/handbook-render/**` + `deploy/images/handbook-render/Dockerfile`）
+
+- 模块：`jwt.ts` / `registry.ts` / `queue.ts` / `render.ts` / `upload.ts` / `app.ts` / `main.ts`；`src/office/*` 与 `vendor/python/*` 为 `plugins/study-manual` 的移植副本（允许复制后改造）。
+- HTTP：`POST /render`、`GET /healthz`、`POST /admin/revoke`（`x-yx-admin`）。
+- 测试：`DSH_OFFICE_PYTHON=… node --test services/handbook-render/test/*.test.mjs` → **16/16 通过**（含与后端真实 `handbook-files.ts` 的签名/验签 roundtrip、并发注册表原子写、吊销、PDF 字体核验门、注册表缺失 fail-closed）。
+- 类型检查：`npx tsc -p services/handbook-render/tsconfig.json` 通过（0 错误）。
+
+### A.3 WP2 平台接线
+
+- `services/spawner/src/config.ts`：新增 `instances.handbookRenderBase`（`YX_HANDBOOK_RENDER_BASE`）与 `instances.handbookAdminToken`（`YX_HANDBOOK_ADMIN_TOKEN`）。
+- `services/spawner/src/instances/manager.ts`：`buildTenantEnv` 注入 `YX_HANDBOOK_RENDER_BASE`（未配置不注入）；`destroyInstance` 调 `POST /admin/revoke`（失败只记日志不阻塞销毁）。
+- `deploy/images/harness/entrypoint.mjs`：FORBIDDEN 加 `YX_HANDBOOK_ADMIN_TOKEN`、`YX_HANDBOOK_PRIVATE_KEY_FILE`。
+- `deploy/cloud/docker-compose.yml`：新增 `handbook-render`（172.32.40.14:8081，卷 handbook-keys/handbook-registry，healthcheck）；study-backend 加 `YX_HANDBOOK_PUBLIC_KEYS_FILE`（registry 卷 ro）+ `YX_HANDBOOK_STORE_DIR`（handbook-store 卷）+ 两卷挂载；spawner 加 `YX_HANDBOOK_RENDER_BASE`/`YX_HANDBOOK_ADMIN_TOKEN`；新增三个卷。YAML 经 Python 解析验证。
+- `deploy/cloud/.env.example`：加 `YX_HANDBOOK_ADMIN_TOKEN`。
+- 测试：spawner 全量 **368 pass / 0 fail**（4 skip 为 opt-in）；含新增 env 注入断言与销毁吊销钩子（成功/失败不阻塞）测试。
+
+### A.4 WP3 插件改造
+
+- `plugins/study-manual/src/stored-source.ts`：新增 `storedSourceRemote`（`POST $YX_HANDBOOK_RENDER_BASE/render`，120s，409/403 原文转述，网络失败「手册制作服务暂时不可用，请稍后重试」）；`remoteRenderBase()` / `offlineLocalMode()` 显式分叉。
+- `plugins/study-manual/src/stored-office.ts`：远程（默认）→ 服务；离线（`DSH_OFFICE_PYTHON` 显式且无渲染地址）→ 旧本地渲染；都没有 → 「尚未开通」。
+- `plugins/study-deck-studio/src/stored-handbook.ts`：远程模式下 PPTX 入口给明确出口提示（见 §5.5 补注）。
+- `plugins/study-manual/document-api.ts`：导出远程辅助函数。
+- `plugins/study-manual/stored-handbook.md`：信任边界段更新为隔离渲染签名服务架构。
+- 重建 `plugins/study-manual/lib` 与 `plugins/study-deck-studio/lib`（gitignored 构建产物）。
+- 测试：study-manual **58/58**（含新增 6 条远程路径 mock 测试）、study-deck-studio **90/90**；两者 `tsc --noEmit` 0 错误。
+
+### A.5 WP4 端到端验证
+
+- 离线路径（§5.5 保留）：`DSH_OFFICE_PYTHON=… node --test scripts/verify-study-handbook-local.mjs` → **通过**，真实生成 6 份文件（学生/教师 × DOCX/PDF/PPTX）。修复了该脚本因阶段闸门（后加）失败的问题：补 `POST /ahead {through:'handbook'}` 与本地用户模式（`NODE_ENV=test` + `YX_LOCAL_TRUST_BROWSER=1`）。
+- 远程路径（新增 `scripts/verify-handbook-render-e2e.mjs`）：单进程内真实后端 + 真实渲染服务 + 迷你 spawner（签 JWT）：
+  - 四份文件全链（学生/教师 × Word/PDF）→ 后端验签落盘、下载字节一致（PDF 经真实 LibreOffice 转换 + 中文字体核验门）：**通过**。
+  - 负例矩阵：无令牌 401、错版本 409、改一个字节 400、吊销后 403（`handbook_untrusted`）、注册表缺失 fail-closed 503（`handbook_store`）：**通过**。
+  - 并发 ×4（并发闸上限 2 排队）+ 连续 ×10：**通过**。
+  - 命令：`TMPDIR=/tmp DSH_OFFICE_PYTHON=… SOFFICE=<soffice 包装> node --test scripts/verify-handbook-render-e2e.mjs`（本机 LibreOffice 由已有 a5 渲染镜像提供；CI/生产用镜像内 soffice）。
+
+### A.6 遗留
+
+- **WP5/WP6 生产部署未执行**（需低峰窗口 + 服务器树 diff 排雷 + overlay 链纪律，见 §6 WP5）。
+- 工作区改动未提交：接手时仓库处于 `pull --rebase --autostash` 后的半冲突状态（3 个 unmerged 文件）。已按已提交的对应版本（`c2881db` 的 workspace-links 特性、`954c886` 的 deferred-refresh 特性）解决冲突并验证测试；`docs/deploy/simtest-20261210.md` 及未跟踪截图保留。本计划改动建议按 §8.6 用 `[handbook-verify]` 前缀单独提交。
+- `scripts/verify-study-handbook-local.mjs` 的修复属 WP4 顺手修复（原脚本因阶段闸门早已失效，非本计划引入）。

@@ -822,6 +822,67 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(row.config_revision, 2);
   });
 
+  test("handbook render base is injected only when configured", async () => {
+    const base = "http://handbook-render:8081";
+    const withRender = makeConfig({ YX_HANDBOOK_RENDER_BASE: base });
+    assert.equal(withRender.instances.handbookRenderBase, base);
+    const withoutRender = makeConfig();
+    assert.equal(withoutRender.instances.handbookRenderBase, "");
+
+    const { manager, runtime } = await makeManager({ YX_HANDBOOK_RENDER_BASE: base });
+    const user = await makeUser("hbenv");
+    const outcome = await manager.ensureInstance(user);
+    const spec = runtime.createsForTenant(user.tenantId).at(-1).spec;
+    assert.equal(spec.env.YX_HANDBOOK_RENDER_BASE, base, "实例 env 应注入渲染服务地址");
+    assert.equal(spec.env.YX_HANDBOOK_ADMIN_TOKEN, undefined, "admin 令牌绝不进实例 env");
+
+    const { manager: manager2, runtime: runtime2 } = await makeManager();
+    const user2 = await makeUser("hbenv2");
+    await manager2.ensureInstance(user2);
+    const spec2 = runtime2.createsForTenant(user2.tenantId).at(-1).spec;
+    assert.equal("YX_HANDBOOK_RENDER_BASE" in spec2.env, false, "未配置时不应注入");
+    assert.equal(outcome.instance.status, "ready");
+  });
+
+  test("destroyInstance notifies handbook-render /admin/revoke with admin token; failure does not block", async () => {
+    const requests = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith("/admin/revoke")) {
+        requests.push({ url: String(url), headers: init?.headers, body: JSON.parse(init?.body) });
+        return new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 });
+      }
+      return realFetch(url, init);
+    };
+    try {
+      const { manager } = await makeManager({
+        YX_HANDBOOK_RENDER_BASE: "http://handbook-render:8081",
+        YX_HANDBOOK_ADMIN_TOKEN: "admin-token-xyz",
+      });
+      const user = await makeUser("hbrevoke");
+      const outcome = await manager.ensureInstance(user);
+      await manager.destroyInstance(user.userId);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].url, "http://handbook-render:8081/admin/revoke");
+      assert.equal(requests[0].headers["x-yx-admin"], "admin-token-xyz");
+      assert.deepEqual(requests[0].body, { tenantId: user.tenantId, instanceId: outcome.instance.id });
+
+      // 吊销接口失败：销毁仍然成功（只记日志）
+      globalThis.fetch = async (url, init) => {
+        if (String(url).endsWith("/admin/revoke")) return new Response("down", { status: 503 });
+        return realFetch(url, init);
+      };
+      const user2 = await makeUser("hbrevoke2");
+      const outcome2 = await manager.ensureInstance(user2);
+      assert.equal(await manager.destroyInstance(user2.userId), true);
+      // getInstance 不返回 destroyed 行——直接查库确认状态
+      const row2 = (await pool.query("SELECT status FROM instances WHERE id=$1", [outcome2.instance.id])).rows[0];
+      assert.equal(row2.status, "destroyed");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   test("idle-due stale instances are idle-stopped rather than refreshed", async () => {
     await pool.query("UPDATE platform_meta SET value='1' WHERE key='config_revision'");
     const { manager, runtime } = await makeManager({ YX_IDLE_STOP_SECONDS: "60" });

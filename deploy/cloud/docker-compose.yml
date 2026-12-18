@@ -286,6 +286,40 @@ services:
       retries: 12
       start_period: 15s
 
+  # ── 手册隔离渲染签名服务（2026-12-18，计划 docs/plans/2026-12-18-handbook-verification-service.md）──
+  # 唯一持钥者：拉后端已核对章节 → python-docx/LibreOffice 渲染 → Ed25519 签名 →
+  # 上传 + 回读比对。私钥只在 handbook-keys 卷（0700），实例容器够不着。
+  handbook-render:
+    build:
+      context: ../..
+      dockerfile: deploy/images/handbook-render/Dockerfile
+    image: yx-handbook-render:wave2
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      YX_HANDBOOK_RENDER_PORT: "8081"
+      YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
+      YX_TENANT_TOKEN_ISSUER: yanxue-spawner
+      YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
+      YX_STUDY_API_BASE: http://172.32.40.11:8896
+      YX_HANDBOOK_KEYS_DIR: /data/keys
+      YX_HANDBOOK_REGISTRY_FILE: /data/registry/handbook-public-keys.json
+      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
+      YX_HANDBOOK_RENDER_CONCURRENCY: "2"
+      DSH_OFFICE_PYTHON: /opt/handbook/.tools/office-venv/bin/python
+    volumes:
+      - handbook-keys:/data/keys
+      - handbook-registry:/data/registry
+    networks:
+      tenant-net:
+        ipv4_address: 172.32.40.14
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8081/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
   # ── 研学数据后端（mock 单机版，JSONL 存储，tenant auth optional）────────
   study-backend:
     build:
@@ -310,8 +344,14 @@ services:
       STUDIO_LLM_BASE_URL: http://172.32.40.10:4000/v1
       STUDIO_LLM_MODEL: MiniMax-M3.1-Flash
       STUDIO_LLM_API_KEY: ${YX_STUDIO_LLM_KEY:-}
+      # 手册核验（2026-12-18）：验签公钥注册表只读挂载（渲染服务写）、
+      # 入库文件写独立私有卷 handbook-store。
+      YX_HANDBOOK_PUBLIC_KEYS_FILE: /data/registry/handbook-public-keys.json
+      YX_HANDBOOK_STORE_DIR: /data/handbook-store
     volumes:
       - study-data:/data
+      - handbook-registry:/data/registry:ro
+      - handbook-store:/data/handbook-store
       - ../../template-refs:/opt/template-refs:ro
     networks:
       tenant-net:
@@ -399,6 +439,9 @@ services:
       YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
       YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
       YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
+      # 手册隔离渲染签名服务（2026-12-18）：实例插件经内网调用；admin 令牌用于销毁吊销。
+      YX_HANDBOOK_RENDER_BASE: http://172.32.40.14:8081
+      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
       # 内网 web 代理（2026-12-05）：实例搜索/抓取走 .12；令牌复用平台分发令牌。
       YX_INSTANCE_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
@@ -459,3 +502,6 @@ volumes:
   study-data:
   web-proxy-log:
   browser-log:
+  handbook-keys:
+  handbook-registry:
+  handbook-store:

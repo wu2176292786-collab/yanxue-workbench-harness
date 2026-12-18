@@ -159,6 +159,8 @@ describeDb("security review (env blast radius + authorization matrix)", () => {
       "YX_STUDY_TENANT_HEADER",
       // 联网代理服务的内网地址（不是凭据）：实例里的搜索和抓取经它出网。
       "YX_WEB_PROXY_BASE",
+      // 手册隔离渲染签名服务地址（不是凭据）：实例插件经它制作手册。
+      "YX_HANDBOOK_RENDER_BASE",
     ]);
     if (env.YX_WEB_PROXY_BASE !== undefined) {
       const proxy = new URL(env.YX_WEB_PROXY_BASE);
@@ -179,6 +181,7 @@ describeDb("security review (env blast radius + authorization matrix)", () => {
     for (const forbidden of [
       "OPENAI_API_KEY", "MINIMAX_API_KEY", "ANTHROPIC_API_KEY",
       "LITELLM_MASTER_KEY", "YX_SESSION_SECRET", "YX_TENANT_TOKEN_SECRET",
+      "YX_HANDBOOK_ADMIN_TOKEN", "YX_HANDBOOK_PRIVATE_KEY_FILE",
     ]) {
       assert.equal(forbidden in env, false, `实例 env 不应包含 ${forbidden}`);
     }

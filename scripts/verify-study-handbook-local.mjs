@@ -13,6 +13,11 @@ test('双版入库、真实 Word/PDF/PPTX、审核由人完成，并在改稿后
   process.env.TENANT_AUTH_MODE = 'required'
   process.env.TENANT_TOKEN_SECRET = 'offline-handbook-fixture-hmac-1234567890'
   process.env.YX_DATA_DIR = temp
+  // 无浏览器证明的本机测试：按「用户（策划工作台）」执行 PATCH / ahead 等操作
+  process.env.NODE_ENV = 'test'
+  process.env.YX_LOCAL_TRUST_BROWSER = '1'
+  // 明确走离线本地渲染路径（计划 §5.5）：无渲染服务地址 + 显式 DSH_OFFICE_PYTHON
+  delete process.env.YX_HANDBOOK_RENDER_BASE
   const pair = generateKeyPairSync('ed25519')
   process.env.YX_HANDBOOK_PRIVATE_KEY_FILE = join(temp,'private.pem')
   process.env.YX_HANDBOOK_PUBLIC_KEYS_FILE = join(temp,'public.json')
@@ -51,9 +56,12 @@ test('双版入库、真实 Word/PDF/PPTX、审核由人完成，并在改稿后
     assert.equal(read.statusCode,200,read.body)
     keys[audience] = read.json().keys
   }
+  // 用户允许助手连续做到手册阶段（阶段闸门只有用户能开；见 planning/routes.ts /ahead）
+  const ahead = await request('POST','/ahead',{ expectedRevision:0,through:'handbook' })
+  assert.equal(ahead.statusCode,200,ahead.body)
   const teacher = Object.fromEntries(keys.teacher.map(k => [k, '教师专用演练：分工和应急安排。']))
   const student = Object.fromEntries(keys.student.map(k => [k, '学生观察任务：记录一株幼苗。']))
-  const writeStudent = await request('PATCH',paths.student,{ expectedRevision:0,chapters:student })
+  const writeStudent = await request('PATCH',paths.student,{ expectedRevision:ahead.json().revision,chapters:student })
   assert.equal(writeStudent.statusCode,200,writeStudent.body)
   const writeTeacher = await request('PATCH',paths.teacher,{ expectedRevision:writeStudent.json().revision,chapters:teacher })
   assert.equal(writeTeacher.statusCode,200,writeTeacher.body)

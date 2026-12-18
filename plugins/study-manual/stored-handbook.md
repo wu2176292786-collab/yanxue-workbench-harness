@@ -8,7 +8,8 @@
 - 后端 `YX_HANDBOOK_PUBLIC_KEYS_FILE` 指向绝对路径只读 JSON，结构为 `{租户编号:{实例编号:Ed25519 公钥 SPKI PEM}}`。不接受客户端公钥。先配置新实例公钥再切流，停旧实例后移除旧公钥；原始文件不依赖旧密钥下载。私钥泄漏要先撤映射、暂停该实例，复核已有文件。
 - 后端 `YX_HANDBOOK_STORE_DIR` 指向独立持久私有卷，非静态目录，只有后端可写，多副本共享，需备份、容量告警及孤立文件保留策略。文件上限 12 MiB，内容摘要与版本写入文件名，禁止覆盖。同步读取消耗与文件大小相关，发布前做并发压测。无凭据、签名或存储不可用时，不接受新出件。
 - 制作工具签名上传，再下载比对字节。运营人员从同源 `/study/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest` 下载，外层必须由已登录实例网关保护；内部反代按租户持有凭据，不能裸露。受众是文件内容分区，不是学生/教师个人登录权限。上传和下载不意味着登记、审核或对外发布。登记失败可复用已验证链接及制作时的两个版本，无须重新生成。登记、审核、确认阶段重读文件；拒绝缺失、错版和摘要不符。换稿保留历史，不重用审核。
-- 未覆盖跨实例网关登录、浏览器下载、Word/PowerPoint 客户端打开、生产密钥发放或持久卷接线。没有执行部署。
+- **2026-12-18 架构更新（隔离渲染签名服务，`docs/plans/2026-12-18-handbook-verification-service.md`）**：私钥不再进入实例容器——实例插件 `study_make_handbook_document` 默认 `POST $YX_HANDBOOK_RENDER_BASE/render`（隔离服务 `services/handbook-render`，唯一持钥者：自己拉后端 `/render` 视图、自己 python-docx/LibreOffice 渲染、用 (租户,实例) 专属 Ed25519 私钥签名、上传并回读比对）。私钥只在服务容器卷 `handbook-keys`（0700）；实例只拿到服务地址 `YX_HANDBOOK_RENDER_BASE`（spawner 注入）。公钥注册表由服务原子写出到 `handbook-registry` 卷，后端只读挂载 `YX_HANDBOOK_PUBLIC_KEYS_FILE`。实例销毁时 spawner 调 `POST /admin/revoke` 吊销并移出注册表（已入库文件不受影响）。离线开发/验收路径保留：`DSH_OFFICE_PYTHON` 显式设置且 `YX_HANDBOOK_RENDER_BASE` 缺失时走旧本地渲染 + 实例私钥签名（两条路显式分叉，无隐式回退）；PPTX 手册（deck-studio）本期不走远程链路（渲染服务只做 DOCX/PDF）。
+- 未覆盖跨实例网关登录、浏览器下载、Word/PowerPoint 客户端打开。
 
 ## 离线验收
 

@@ -61,6 +61,8 @@ const FORBIDDEN = [
   'ALIYUN_ACCESS_KEY_SECRET',
   'COS_SECRET_ID',
   'COS_SECRET_KEY',
+  'YX_HANDBOOK_ADMIN_TOKEN', // 渲染服务 /admin/revoke 共享令牌
+  'YX_HANDBOOK_PRIVATE_KEY_FILE', // 手册签名私钥路径（私钥只在渲染服务卷里）
 ]
 
 function fail(message) {

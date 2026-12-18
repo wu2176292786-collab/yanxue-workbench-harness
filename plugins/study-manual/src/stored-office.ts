@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildSimpleOfficeSpec } from './simple-doc-render.ts'
-import { storedSource, type StoredInput } from './stored-source.ts'
+import { offlineLocalMode, remoteRenderBase, storedSource, storedSourceRemote, type StoredFormat, type StoredInput } from './stored-source.ts'
 import type { OfficeRuntime } from './office-runtime.ts'
 
 // Cover uses only validated theme, audience and version. Missing slots are explicitly
@@ -15,6 +15,11 @@ export async function storedOffice(input: StoredInput & { format:'docx'|'pdf' },
   config: { fontFamily?: string; studyApiBase?: string; fetchImpl?: typeof fetch }) {
   const { format } = input
   if (format !== 'docx' && format !== 'pdf') throw new Error('请选择 Word 或 PDF。')
+  // 显式分叉（计划 §5.5）：远程（默认，YX_HANDBOOK_RENDER_BASE 已注入）→ 隔离渲染
+  // 签名服务；离线（DSH_OFFICE_PYTHON 显式设置且无渲染服务地址）→ 旧本地渲染。
+  // 两者都不满足 → 「尚未开通」。
+  if (remoteRenderBase()) return await storedSourceRemote({ ...input, format: format as StoredFormat }, config)
+  if (!offlineLocalMode()) throw new Error('本工作台尚未开通手册文件核验，请联系管理员。')
   const source = await storedSource(input, config)
   const sections = chapterOrder[input.audience].flatMap(key => source.sections.filter(s => s.key === key))
   const spec = buildSimpleOfficeSpec({

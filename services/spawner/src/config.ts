@@ -97,6 +97,14 @@ export interface InstanceConfig {
    */
   webProxyBaseUrl: string;
   webProxyToken: string;
+  /**
+   * 手册隔离渲染签名服务地址（2026-12-18，计划 §5.6）：实例插件
+   * POST $YX_HANDBOOK_RENDER_BASE/render 制作手册。空串表示未开通——插件
+   * 保持「尚未开通手册文件核验」文案（向后兼容）。
+   */
+  handbookRenderBase: string;
+  /** /admin/revoke 共享头令牌（spawner 与渲染服务持有；实例 FORBIDDEN）。 */
+  handbookAdminToken: string;
 }
 
 /** 运营控制台 v1：用量统计的数据源（admin 用量面板）。 */
@@ -552,7 +560,12 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     platformConfigToken: platformToken,
     webProxyBaseUrl,
     webProxyToken,
+    handbookRenderBase: (env.YX_HANDBOOK_RENDER_BASE?.trim() ?? "").replace(/\/+$/, ""),
+    handbookAdminToken: env.YX_HANDBOOK_ADMIN_TOKEN?.trim() ?? "",
   };
+  if (instances.handbookRenderBase && !/^https?:\/\//.test(instances.handbookRenderBase)) {
+    add("YX_HANDBOOK_RENDER_BASE 必须是 http(s):// 开头的地址");
+  }
 
   // 用量数据源都是可选的：mock 网关模式下没有意义，生产在 compose 里注入。
   // 生产+真实网关模式下必须齐全，否则后台面板永远不可用——启动期暴露，

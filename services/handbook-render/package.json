@@ -1,0 +1,20 @@
+{
+  "name": "@yanxue/handbook-render",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolated handbook render+sign service: pulls reviewed chapters from the study backend, renders DOCX/PDF, signs with per-instance Ed25519 keys, uploads and verifies.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "start": "node src/main.ts",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3"
+  }
+}

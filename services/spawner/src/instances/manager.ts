@@ -451,6 +451,29 @@ export class InstanceManager {
     });
   }
 
+  /**
+   * 通知隔离渲染服务吊销该实例的手册签名密钥（计划 D4）。
+   * 未配置渲染服务地址/管理令牌时直接跳过（本机/离线部署）；任何失败只记日志。
+   */
+  private async revokeHandbookKey(row: InstanceRow): Promise<void> {
+    const base = this.instances.handbookRenderBase;
+    const token = this.instances.handbookAdminToken;
+    if (!base || !token || !row.tenant_id) return;
+    try {
+      const response = await fetch(`${base}/admin/revoke`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-yx-admin": token },
+        body: JSON.stringify({ tenantId: row.tenant_id, instanceId: row.id }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        this.logger(`吊销手册签名密钥失败（HTTP ${response.status}），实例 ${row.id}`);
+      }
+    } catch (error) {
+      this.logger(`吊销手册签名密钥失败（不阻塞销毁）：${safeErrorText(error)}`);
+    }
+  }
+
   /** 销毁实例与数据卷、吊销虚拟密钥（TASK-3.6 的删除流程底座）。 */
   async destroyInstance(userId: string): Promise<boolean> {
     return this.withUserLock(userId, async () => {
@@ -488,6 +511,10 @@ export class InstanceManager {
         this.keysByUser.delete(userId);
         const destroyed = await this.transition(current, "destroyed", { clearError: true });
         await this.audit("instance.destroyed", destroyed);
+        // 手册签名密钥吊销（2026-12-18，计划 D4）：实例销毁后把 (租户,实例)
+        // 从渲染服务的公钥注册表移除。失败只记日志不阻塞销毁——已入库文件
+        // 的验签只发生在入库时，吊销只影响后续新渲染。
+        await this.revokeHandbookKey(destroyed);
         this.pumpSlots();
         return true;
       }
@@ -1030,6 +1057,11 @@ export class InstanceManager {
             YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
             YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
           }
+        : {}),
+      // 手册隔离渲染签名服务（2026-12-18，计划 §5.6）：不注入时插件保持
+      // 「尚未开通手册文件核验」文案，向后兼容。
+      ...(this.instances.handbookRenderBase
+        ? { YX_HANDBOOK_RENDER_BASE: this.instances.handbookRenderBase }
         : {}),
     };
   }
