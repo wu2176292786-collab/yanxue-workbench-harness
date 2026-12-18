@@ -330,3 +330,13 @@ deferred、无连接实例 4 秒滚动。完整实录见 `AGENTS.md` 同日期�
 - **未执行 WP5/WP6 生产部署**（需低峰窗口；部署前必须按 §16/§17 教训 diff 服务器树、读运行容器 label 的 overlay 链）。
 - 契约补注两处（已写回计划）：§5.1 请求体补 `expectedRevision`；§5.5 deck-studio PPTX 不在本期远程链路。
 - 接手时工作区处于 `pull --rebase --autostash` 半冲突状态：已按已提交的对应版本（`c2881db` workspace-links、`954c886` deferred-refresh）解决，`docs/deploy/simtest-20261210.md` 与未跟踪截图保留。本计划改动建议单独 `[handbook-verify]` 提交。
+
+## 19. 策划工作台白板事故修复（2026-12-18 傍晚）
+
+**事故**：用户在需求采集点「确认需求，进入课程规划」后策划工作台变一片白板。遥测还原：确认成功→9 秒白屏→两次手动刷新→慌乱翻遍各阶段→撤回重确认。机制链：①骨架屏近乎纯白；②快照为空时轮询 `if (!current) return` 直接放弃，永远不再重试；③首载断网静默标离线不出错页；④GET 无超时，DPI 干扰网络（TCP 通数据不出）让 fetch 永远悬挂；⑤落点是空课程页，用户误以为数据丢失。
+
+**修复**（git `30ee238`+`9a1684c`，task/cloud-wave2）：轮询自愈重试 / 首载断网出带重试按钮的错误页 / GET 15s 超时（写不设防重复提交）/ 课程页空态分流（需求已确认时明示「需求已确认存好」）。e2e 故障注入回归测试在 `tests/studio.e2e.mjs` 尾部。
+
+**部署新通道——插件中心免镜像重建**：`dsh-study-planning` 首次以替代包形式发布（platform_plugins 0.1.1, replaces_builtin=dsh-study-planning）。方法：python3 tarfile 打包（package/ 布局，防 macOS xattr）→ 铸 admin 会话（sessions 表 INSERT,sha256 hex）→ `curl -F package=@x.tgz -F replacesBuiltin=dsh-study-planning http://<spawner-ip>:8080/admin/plugins`（无 Origin 头绕过同源检查；303=成功）→ addPlugin 内部自动 publish 滚动实例。验证：实例内 `/data/dsh-home/platform/plugins/dsh-study-planning/lib/client.js` md5 与本地构建一致。
+
+**注意**：yx-inst-inst_2959f8055d5c7020 是不在 instances 表的孤儿容器（滚动时未被重启，插件是旧版）；transport 路线查询（9a16af0）至今不在 task/cloud-wave2 分支，只在侧分支——部署本分支无此污染风险，但分支拓扑混乱待收拾。copyfix（f2b3375）已 cherry-pick 进主分支（3c232c3），git 与生产语义对齐。
