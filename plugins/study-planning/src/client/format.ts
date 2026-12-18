@@ -37,7 +37,7 @@ export function timeAgo(at: number, now = Date.now()): string {
   return new Date(at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
 }
 
-export const STATUS_LABEL: Record<StageStatus, string> = { not_started: '未开始', in_progress: '进行中', awaiting_confirm: '待确认', done: '已确认', stale: '已过期' }
+export const STATUS_LABEL: Record<StageStatus, string> = { not_started: '未开始', in_progress: '进行中', awaiting_confirm: '待确认', done: '已确认', stale: '待重新确认' }
 export const SOURCE_LABEL: Record<string, string> = { project: '项目资料', user: '手动填写', agent: 'Agent 填写', document: '文件提取' }
 export const KIND_LABEL: Record<string, string> = { course: '课程', transfer: '交通', meal: '用餐', rest: '休息', other: '其他' }
 export const CATEGORY_LABEL: Record<Category, string> = { base: '研学基地', transport: '交通用车', lodging: '住宿', catering: '餐饮', mentor: '研学导师', insurance: '保险', materials: '物料', other: '其他' }

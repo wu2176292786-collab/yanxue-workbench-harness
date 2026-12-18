@@ -139,7 +139,7 @@ export function ArtifactRow({ artifact, ctx, entry = false, returnPage, closePre
       <div className="sp-artifact-meta">
         <Chip tone="gray">第 {artifact.version} 版</Chip>
         <Chip tone="gray" title="生成时依据的策划数据版本">依据策划第 {artifact.inputRevision} 版</Chip>
-        {artifact.stale ? <Chip tone="orange">已过期</Chip> : <Chip tone="green">与当前数据一致</Chip>}
+        {artifact.stale ? <Chip tone="orange">需重做</Chip> : <Chip tone="green">与当前数据一致</Chip>}
         {artifact.reviewStatus === 'approved' ? <Chip tone="green">已审核</Chip> : <Chip tone="gray">未审核</Chip>}
         <span className="sp-muted">{artifact.createdBy === 'agent' ? '研学 Agent' : '你'}登记于{timeAgo(artifact.createdAt)}</span>
       </div>
@@ -151,7 +151,7 @@ export function ArtifactRow({ artifact, ctx, entry = false, returnPage, closePre
       {!entry && safeUrl && <a className="sp-btn small" href={safeUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} />打开</a>}
       {artifact.reviewStatus === 'approved'
         ? <button type="button" className="sp-btn small" disabled={ctx.busy} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'draft' })}>撤回审核</button>
-        : <button type="button" className="sp-btn small" disabled={ctx.busy || artifact.stale} title={artifact.stale ? '已过期的成果不能通过审核' : '我已看过这份成果并同意'} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'approved' })}>审核通过</button>}
+        : <button type="button" className="sp-btn small" disabled={ctx.busy || artifact.stale} title={artifact.stale ? '需要重做的成果不能通过审核' : '我已看过这份成果并同意'} onClick={() => void ctx.patchArtifact(artifact.artifactId, { reviewStatus: 'approved' })}>审核通过</button>}
       <button type="button" className="sp-btn small danger" disabled={ctx.busy} title="只删除这条记录，不删除文件"
         onClick={() => { if (window.confirm(`删除「${artifact.title}」的记录？文件本身不会被删除。`)) void ctx.post(`artifacts/${encodeURIComponent(artifact.artifactId)}/delete`) }}>删除记录</button>
     </div>

@@ -260,10 +260,10 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       const impact = next.impact
       if (impact && (impact.staleStages.length || impact.staleArtifacts.length || impact.staleSections.length || impact.refreshedSections?.length)) {
         const parts = [
-          impact.staleStages.length ? `${impact.staleStages.map(s => s.label).join('、')}的确认已失效` : '',
+          impact.staleStages.length ? `${impact.staleStages.map(s => s.label).join('、')}需要重新确认` : '',
           impact.staleSections.length ? `方案的${impact.staleSections.map(m => m.title).join('、')}需要核对` : '',
           impact.refreshedSections?.length ? `方案${impact.refreshedSections.map(m => m.title).join('、')}里的数据已自动更新，正文不用改` : '',
-          impact.staleArtifacts.length ? `${impact.staleArtifacts.map(a => `「${a.title}」`).join('、')}已过期` : '',
+          impact.staleArtifacts.length ? `${impact.staleArtifacts.map(a => `「${a.title}」`).join('、')}需按新数据重做` : '',
         ].filter(Boolean)
         setNotice({ tone: 'warn', text: `已保存。这次修改影响了下游：${parts.join('；')}。旧成果仍然保留，需要时再重做。` })
       } else if (next.projectSync?.failed) {
@@ -414,7 +414,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       {snap.ahead && <span>每个阶段仍需要你核对后确认；你确认或撤回任一阶段后，恢复为逐步确认。</span>}
     </div>
     {stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
-    {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」已过期：{stage.note ?? '上游数据已修改'}。核对后需要重新确认。</span></div>}
+    {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」需要重新确认：{stage.note ?? '上游数据已修改'}。之前的内容都还在，核对一遍没问题，再点一次「确认」就行。</span></div>}
 
     <main ref={body} className="sp-body">
       {view === 'requirements' && <RequirementsStage ctx={ctx} />}
