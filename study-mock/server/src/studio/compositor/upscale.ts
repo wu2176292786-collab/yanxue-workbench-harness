@@ -9,6 +9,10 @@
  * 经 HTTP 调用。未配置时不是降级——是如实 503：印刷级合成的承诺不能静默缩水。
  */
 
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { HttpError } from '../../errors.ts';
+
 export interface UpscaleDriver {
   name: string;
   /** 把 image 放大/重采样到 targetWidth×targetHeight，返回 PNG。 */
@@ -41,11 +45,72 @@ export function httpUpscaleDriver(url: string, token?: string, timeoutMs = 120_0
 export interface UpscaleEnv {
   YX_UPSCALE_URL?: string;
   YX_UPSCALE_TOKEN?: string;
+  YX_UPSCALE_LOCAL?: string;
+}
+
+/**
+ * 本地 ESPCN×2 链式驱动（CPU 过渡形态，artwork/upscale.py 的 fit 模式）。
+ *
+ * 链式 ×2 直到均匀覆盖目标，再 INTER_AREA 降采样并居中裁切到精确尺寸——
+ * 输出里没有任何「超过模型产出的向上插值」。它锐化边缘但不再生细节，
+ * 是 GPU Real-ESRGAN 到位前的过渡：能交付，但别开着它承诺画廊级画质。
+ * 显式开关（YX_UPSCALE_LOCAL=on）：无默认——印前承诺必须是有意的决策。
+ */
+export function espcnUpscaleDriver(opts: { timeoutMs?: number; maxBuffer?: number } = {}): UpscaleDriver {
+  const timeoutMs = opts.timeoutMs ?? 180_000;
+  const maxBuffer = opts.maxBuffer ?? 320 * 1024 ** 2;
+  const root = fileURLToPath(new URL('../../../artwork/', import.meta.url));
+  let running = 0;
+  return {
+    name: 'espcn-local-x2chain',
+    async upscale(image, targetWidth, targetHeight) {
+      if (running >= 1) throw new HttpError(429, 'upscale_busy', '超分正在处理其他请求，请稍后再试');
+      running++;
+      try {
+        return await new Promise<Buffer>((resolve, reject) => {
+          const child = execFile(
+            'python3',
+            ['upscale.py', String(targetWidth), String(targetHeight)],
+            {
+              cwd: root,
+              timeout: timeoutMs,
+              killSignal: 'SIGKILL',
+              maxBuffer,
+              encoding: 'buffer',
+              env: {
+                PATH: process.env.PATH,
+                OPENBLAS_NUM_THREADS: '1',
+                OMP_NUM_THREADS: '1',
+                PYTHONDONTWRITEBYTECODE: '1',
+              },
+            },
+            (err, out) => {
+              const fail = (message: string, status: number, code: string) =>
+                reject(new HttpError(status, code, message));
+              if (!err && out.length) return resolve(out);
+              if (err?.killed) return fail(`超分超时（>${Math.round(timeoutMs / 1000)} 秒）——目标尺寸对 CPU 过渡驱动过大，请降低 dpi 或等 GPU 超分服务`, 504, 'upscale_timeout');
+              if (err?.code === 24)
+                return fail('目标尺寸超出 CPU 过渡超分的能力链（×16 链或 2600 万像素/程封顶）——请降低 dpi、改用矢量稿，或等 GPU 超分服务', 413, 'upscale_unreachable');
+              if (err?.code === 22) return fail('超分仅支持不透明底图', 422, 'opaque_required');
+              if (err?.code === 'ENOENT')
+                return fail('本机超分运行环境不可用（python3/opencv 缺失），印刷级输出需要配置 YX_UPSCALE_URL 或部署含 artwork 运行时的镜像', 503, 'upscale_unavailable');
+              return fail('超分处理失败，底图无法读取或输出异常', 502, 'upscale_failed');
+            }
+          );
+          child.stdin?.on('error', () => {});
+          child.stdin?.end(image);
+        });
+      } finally {
+        running--;
+      }
+    },
+  };
 }
 
 /** 从环境装配驱动。null = 没配置——调用方如实 503，不偷偷用低质量替代。 */
 export function upscaleDriverFromEnv(env: UpscaleEnv = process.env): UpscaleDriver | null {
   const url = env.YX_UPSCALE_URL?.trim();
-  if (!url) return null;
-  return httpUpscaleDriver(url, env.YX_UPSCALE_TOKEN?.trim() || undefined);
+  if (url) return httpUpscaleDriver(url, env.YX_UPSCALE_TOKEN?.trim() || undefined);
+  if (env.YX_UPSCALE_LOCAL?.trim() === 'on') return espcnUpscaleDriver();
+  return null;
 }

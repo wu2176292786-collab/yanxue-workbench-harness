@@ -51,6 +51,15 @@ sheet 唯一事实源、如实降级）是必须保留的核心资产，但架�
 ### M2 印前管线
 - [x] 超分驱动接口（upscale.ts）：HTTP 驱动 + YX_UPSCALE_URL 环境装配；未配置 ≠ 降级——印刷级请求如实 503，
       原生分辨率合成不受影响。GPU 实例采购决策用户待定（2026-12-18 用户选「先建管线，驱动留空」）
+- [x] **CPU 过渡驱动落地（2026-12-19，artwork 轨道汇聚）**：espcnUpscaleDriver——复用并行会话的
+      ESPCN×2 推理（artwork/upscale.py 新增 fit 模式）：链式 ×2 直到均匀覆盖目标，INTER_AREA 降采样+
+      居中裁切到精确尺寸，**输出零非均匀拉伸、零超模型产出的向上插值**。YX_UPSCALE_LOCAL=on 显式开启
+      （无默认——印前承诺必须是有意决策）；URL 配置始终优先（GPU 到位即覆盖）。
+      实测（M 系列 Mac CPU）：1536×1024 底图 → A4@300dpi+3mm 出血端到端 3.8 秒，6 槽位文字全渲染。
+      能力包线诚实声明：×16 链/单程 2600 万像素封顶（超出如实 413 upscale_unreachable），
+      手持纸品（海报/证书/手册）300dpi 可达；易拉宝 150dpi 视底图分辨率可达；条幅/背景板大幅面
+      仍是 GPU Real-ESRGAN 的领地。ESPCN 锐化边缘但不再生细节——过渡形态，不是终态。
+      生产镜像已含 python venv（artwork 轨道 Dockerfile），运维置 YX_UPSCALE_LOCAL=on 即可开。
 - [x] 印前合成 composePrint：物理尺寸×DPI 像素数学（cm/mm，72-400dpi 校验，100MP 上限诚实拦截）；
       出血仿射 remapForBleed（文字/衬底仿射进成品区，出血区只有延伸插画——裁切后位置分毫不差）；
       底图超分到含出血画布；文字在最终分辨率一次光栅化；超分服务尺寸造假如实 502

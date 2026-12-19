@@ -177,7 +177,7 @@ export async function composePrint(input: ComposePrintInput): Promise<ComposePri
     throw new HttpError(422, 'no_text_layer', '这种物料没有文字层，底图本身就是成品，不需要合成');
   }
   if (!input.upscale) {
-    throw new HttpError(503, 'upscale_unavailable', '印刷级输出需要超分服务放大插画底图，但服务端还没配置（YX_UPSCALE_URL）——超分 GPU 实例的采购决策待定，详情见印前管线计划');
+    throw new HttpError(503, 'upscale_unavailable', '印刷级输出需要超分服务放大插画底图，但服务端还没配置——可配 YX_UPSCALE_URL（GPU 超分服务，采购决策待定）或 YX_UPSCALE_LOCAL=on（CPU 过渡，能力有限），详情见印前管线计划');
   }
   const bleedMm = input.bleedMm ?? 0;
   const px = printPixels(input.size, input.dpi, bleedMm);

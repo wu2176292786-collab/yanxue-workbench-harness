@@ -71,13 +71,43 @@ def enhance(src, net, tile=256):
     return cv.addWeighted(cv.resize(src,(w*2,h*2),interpolation=cv.INTER_CUBIC),0.65,result,0.35,0)
 
 
+def fit(src, net, tw, th, max_pass_pixels=26000000, max_passes=4):
+    # Chain ×2 passes until a uniform scale covers both target dimensions.
+    # Never interpolate up beyond what the model produced: overshoot, then
+    # INTER_AREA downscale and centre-crop to the exact target.
+    h, w = src.shape[:2]
+    need = max(tw / w, th / h)
+    image, passes = src, 0
+    while max(tw / image.shape[1], th / image.shape[0]) > 1:
+        if passes >= max_passes or image.shape[0] * image.shape[1] > max_pass_pixels:
+            print(f"cover unreachable: need x{need:.2f}, reached x{(2**passes)}", file=sys.stderr)
+            sys.exit(24)
+        image = enhance(image[:, :, :3], net)
+        passes += 1
+    scale = max(tw / image.shape[1], th / image.shape[0], 1e-9)
+    if scale < 1:
+        image = cv.resize(image, (max(tw, int(np.ceil(image.shape[1] * scale))), max(th, int(np.ceil(image.shape[0] * scale)))), interpolation=cv.INTER_AREA)
+    ch, cw = image.shape[:2]
+    top, left = (ch - th) // 2, (cw - tw) // 2
+    if top < 0 or left < 0:
+        sys.exit(24)
+    return image[top:top + th, left:left + tw]
+
+
 if __name__ == "__main__":
     src = cv.imdecode(np.frombuffer(sys.stdin.buffer.read(), np.uint8), cv.IMREAD_UNCHANGED)
     if src is None or src.dtype != np.uint8 or src.ndim != 3 or src.shape[2] not in (3, 4):
         sys.exit(21)
     if src.shape[2] == 4 and np.any(src[:, :, 3] < 255):
         sys.exit(22)
-    image = enhance(src[:, :, :3], load_net())
+    net = load_net()
+    if len(sys.argv) == 3:
+        tw, th = int(sys.argv[1]), int(sys.argv[2])
+        if not (8 <= tw <= 20000 and 8 <= th <= 20000):
+            sys.exit(21)
+        image = fit(src[:, :, :3], net, tw, th)
+    else:
+        image = enhance(src[:, :, :3], net)
     ok, data = cv.imencode(".png", image, [cv.IMWRITE_PNG_COMPRESSION, 3])
     if not ok:
         sys.exit(23)
