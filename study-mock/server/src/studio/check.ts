@@ -6,7 +6,7 @@
  * 有警告时，用户必须先看过风险并显式接受，才能完成验收。
  */
 import { MATERIAL_PROMPTS } from './prompts.ts';
-import type { MaterialSize } from './materials.ts';
+import { MATERIAL_BY_ID, type MaterialSize } from './materials.ts';
 
 export type CheckLevel = 'ok' | 'warn' | 'unknown';
 export interface OutputCheck {
@@ -25,7 +25,16 @@ const ratioOf = (text: string): number | null => {
   return match && Number(match[2]) > 0 ? Number(match[1]) / Number(match[2]) : null;
 };
 const off = (a: number, b: number) => Math.abs(a - b) / b;
-const inches = (value: number, unit: MaterialSize['unit']) => (unit === 'cm' ? value / 2.54 : unit === 'mm' ? value / 25.4 : null);
+/** 仅判断当前落位的位图采样。物理尺寸须为裁切/缩放后对应可见像素的实际尺寸。 */
+export function measurePrint(materialId: string, size: MaterialSize, width: number, height: number) {
+  const minimum = MATERIAL_BY_ID.get(materialId)?.minPpi;
+  if (size.unit === 'px' || !minimum || ![width,height,size.w,size.h].every(v => Number.isFinite(v) && v > 0)) return null;
+  const mm = size.unit === 'cm' ? 10 : 1;
+  const x = width * 25.4 / (size.w * mm);
+  const y = height * 25.4 / (size.h * mm);
+  const effective = Math.min(x, y);
+  return { x, y, effective, minimum, pass: effective >= minimum };
+}
 
 export function checkOutput(input: {
   materialId: string;
@@ -53,14 +62,13 @@ export function checkOutput(input: {
     items.push(off(actual, target) <= 0.03
       ? { key: 'trim', level: 'ok', text: '画幅和成品比例一致，不用裁切' }
       : { key: 'trim', level: 'warn', text: `画幅（约 ${actual.toFixed(2)}:1）和成品 ${size.w} × ${size.h} ${size.unit}（约 ${target.toFixed(2)}:1）比例不同，送印前要裁切或补边` });
-    const long = inches(Math.max(size.w, size.h), size.unit);
-    if (long !== null) {
-      const dpi = Math.round(Math.max(asset.width, asset.height) / long);
-      // 远看的大幅面（长边 1 米以上：条幅、背景板、易拉宝）50 dpi 起；拿在手里看的 150 dpi 起。
-      const need = long >= 100 / 2.54 ? 50 : 150;
-      items.push(dpi >= need
-        ? { key: 'print', level: 'ok', text: `按成品尺寸折算约 ${dpi} dpi，够印` }
-        : { key: 'print', level: 'warn', text: `按成品尺寸折算只有约 ${dpi} dpi（这类物料建议 ${need} dpi 以上），直接印会糊，需要放大或请印厂重排文字` });
+    const p = measurePrint(input.materialId, size, asset.width, asset.height);
+    if (p) {
+      const detail = `按全幅落位估算 ${p.effective.toFixed(2)} PPI，建议至少 ${p.minimum} PPI。`;
+      items.push({ key: 'print', level: p.pass ? 'ok' : 'warn',
+        text: detail + (p.pass ? '像素密度达标，仍须核对原始细节与印厂要求。' : '精度不足，请缩小落位、换高清素材或改用矢量图。') });
+    } else if (size.unit !== 'px') {
+      items.push({key: 'print', level: 'unknown', text: '没有可用的物料印刷精度标准，请与印厂确认。'});
     }
   }
   const fields = MATERIAL_PROMPTS[input.materialId]?.fields ?? [];

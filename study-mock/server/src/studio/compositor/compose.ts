@@ -137,17 +137,14 @@ export function expandNodes(template: MaterialTemplate, values: Record<string, s
   return nodes;
 }
 
-/** 合成：返回 SVG 源文件与光栅化 PNG。底图缺省时出纯排版稿（预览/打样）。 */
-export function compose(input: ComposeInput): ComposeResult {
-  const palette: Palette = { ...DEFAULT_PALETTE, ...(input.palette ?? {}) };
-  const nodes = expandNodes(input.template, input.values, palette, input.width / input.height);
-  const gradients: GradientDef[] = [];
+/** 底层渲染：节点已就位时的 SVG 构建 + 光栅化。印前合成（出血仿射后）也走这里——全场只有一条光栅化路径。 */
+export function renderNodes(input: { width: number; height: number; nodes: Node[]; baseImage?: { data: string; mimeType: 'image/png' | 'image/jpeg' } | null }): ComposeResult {
   const svg = buildSvg({
     width: input.width,
     height: input.height,
     baseImage: input.baseImage ?? null,
-    gradients,
-    nodes,
+    gradients: [],
+    nodes: input.nodes,
   });
   const resvg = new Resvg(svg, {
     font: {
@@ -160,4 +157,11 @@ export function compose(input: ComposeInput): ComposeResult {
   });
   const png = Buffer.from(resvg.render().asPng());
   return { svg, png };
+}
+
+/** 合成：返回 SVG 源文件与光栅化 PNG。底图缺省时出纯排版稿（预览/打样）。 */
+export function compose(input: ComposeInput): ComposeResult {
+  const palette: Palette = { ...DEFAULT_PALETTE, ...(input.palette ?? {}) };
+  const nodes = expandNodes(input.template, input.values, palette, input.width / input.height);
+  return renderNodes({ width: input.width, height: input.height, nodes, baseImage: input.baseImage ?? null });
 }

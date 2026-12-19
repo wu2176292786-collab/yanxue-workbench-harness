@@ -27,9 +27,12 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
-import { composeMaterial } from './compositor/service.ts';
+import { titleBanner } from './artwork-banner.ts';
+import { processArtwork } from './artwork.ts';
+import { composeMaterial, composePrint } from './compositor/service.ts';
+import { upscaleDriverFromEnv } from './compositor/upscale.ts';
 import { parseMultipart } from '../multipart.ts';
-import { approveRun, approvalInputs, cancelRun, confirmRow, contentKey, dispatchInput, editRow, fieldStats, generationKey, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withDispatch, withGenerationKey, withRequest, type StudioRowSpec } from './sheet.ts';
+import { approveRun, approvalInputs, cancelRun, confirmRow, contentKey, sizeFromSpec, dispatchInput, editRow, fieldStats, generationKey, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withDispatch, withGenerationKey, withRequest, type StudioRowSpec } from './sheet.ts';
 import { noteTelemetry } from '../telemetry/index.ts';
 import { actorOf } from '../browser-proof.ts';
 
@@ -68,6 +71,8 @@ function scenePlanOf(raw: unknown): ScenePlan {
 
 export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx): void {
   const capabilities = loadImageCapabilities();
+  // 超分驱动在进程级装配一次：没配置不等于不能用——原生分辨率合成照走，印刷级请求才如实 503
+  const upscale = upscaleDriverFromEnv();
 
   app.get('/api/studio/materials', async () => studioCatalog());
 
@@ -279,6 +284,101 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     })));
     return { cancelled: patches.length, sheet: await sheetOf(project, projectStore) };
   });
+  // Read-only candidate: no prompt, dispatch, upload, asset mutation or acceptance.
+  app.post(
+    '/api/projects/:id/studio/sheet/items/:rowId/artwork',
+    { bodyLimit: 12 * 1024 * 1024 },
+    async (req, reply) => {
+      const { project, projectStore } = await open(req, true);
+      if (actorOf(req) !== 'user') throw new HttpError(403, 'user_only', '请在物料清单中选择素材处理');
+      const current = async () => studioSpecOf(await rowOf(req, projectStore, project.projectId));
+      const studio = await current();
+      if (!studio) throw new HttpError(409, 'unsupported_material', '物料不支持素材处理');
+      const type = req.headers['content-type'] ?? '';
+      if (!type.startsWith('multipart/form-data') || !Buffer.isBuffer(req.body))
+        throw new HttpError(400, 'invalid_multipart', '需要上传一张 PNG 或 JPEG');
+      let form;
+      try {
+        form = parseMultipart(req.body, type);
+      } catch {
+        throw new HttpError(400, 'invalid_multipart', '素材上传不完整');
+      }
+      const file = form.files[0];
+      if (
+        form.files.length !== 1 ||
+        !file ||
+        file.fieldName !== 'file' ||
+        !['image/png', 'image/jpeg'].includes(file.contentType)
+      )
+        throw new HttpError(400, 'invalid_file', '请仅上传一张 PNG 或 JPEG');
+      const stale = () => new HttpError(409, 'stale_artwork', '物料已经变化，请刷新清单再处理');
+      if (String(studio.spec.rev) !== form.fields.expectedRevision) throw stale();
+      const result = await processArtwork(
+        file.data,
+        form.fields.mode ?? '',
+        studio.material.id,
+        sizeFromSpec(studio.material, studio.spec.size)
+      );
+      let draft: { mimeType: string; data: string } | null = null;
+      let draftWarning: string | null = null;
+      try {
+        if (
+          studio.spec.confirmed &&
+          studio.spec.values.title &&
+          result.mode === 'ink' &&
+          studio.material.id === 'banner' &&
+          result.placement.unit !== 'px' &&
+          result.placement.w / result.placement.h >= 3 &&
+          result.placement.w / result.placement.h <= 20
+        ) {
+          const { doc } = await visualOf(project.projectId);
+          const svg = titleBanner(
+            Buffer.from(result.data, 'base64').toString(),
+            result.placement,
+            studio.spec.values,
+            doc?.spec
+          );
+          draft = { mimeType: 'image/svg+xml', data: Buffer.from(svg).toString('base64') };
+        }
+        // Optional, non-mutating proof. Do not compose when the aspect ratio needs adjustment.
+        if (
+          form.fields.layout === 'yes' &&
+          result.mode === 'upscale' &&
+          studio.spec.confirmed &&
+          studio.material.id !== 'keyvisual' &&
+          result.output.width * result.output.height <= 6000000 &&
+          Math.abs(result.output.width / result.output.height / (result.placement.w / result.placement.h) - 1) < 0.01
+        ) {
+          const { doc } = await visualOf(project.projectId);
+          const proof = composeMaterial({
+            materialId: studio.material.id,
+            values: studio.spec.values,
+            baseImage: Buffer.from(result.data, 'base64'),
+            visualSpec: doc?.spec ?? null,
+          });
+          if (proof.slotsRendered) draft = { mimeType: 'image/png', data: proof.png.toString('base64') };
+        }
+      } catch (error) {
+        draftWarning =
+          error instanceof HttpError
+            ? error.message
+            : '套版未完成，请检查服务器字体与排版配置。已保留处理后的素材。';
+      }
+      const latest = await current();
+      if (!latest || latest.spec.rev !== studio.spec.rev || contentKey(latest.spec) !== contentKey(studio.spec))
+        throw stale();
+      reply.header('Cache-Control', 'private, no-store');
+      return {
+        ...result,
+        draft,
+        draftWarning,
+        rowId: (req.params as { rowId: string }).rowId,
+        revision: studio.spec.rev,
+        projectId: project.projectId,
+      };
+    }
+  );
+
   // 文字层倒置的最后一环：生成回来的底图（无字插画）在这里叠上精确文字。
   // 文字只认行里的 values——调用方传什么都不算数；合成配方（内容指纹）随行存档，
   // 之后行内容再改，指纹对不上就是「合成稿已过期」，界面可以据实提示。
@@ -306,9 +406,24 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const studio = studioSpecOf(row);
     if (!studio) throw new HttpError(409, 'unsupported_material', '图像工作台还没有这种物料的规格，不能合成');
     const { doc } = await visualOf(project.projectId);
+    // 印刷级请求：dpi 字段存在即按成品物理尺寸×DPI出图——底图先超分，文字在最终分辨率一次光栅化。
+    // dpi 缺省 = 原生分辨率合成（画布预览/打样够用的那张）。
+    const dpiRaw = (form.fields.dpi ?? '').trim();
+    const dpi = dpiRaw ? Number.parseInt(dpiRaw, 10) : null;
+    const bleedMm = Number.parseFloat((form.fields.bleed ?? '').trim() || '0') || 0;
     let result;
     try {
-      result = composeMaterial({ materialId: studio.spec.materialId, values: studio.spec.values, baseImage: file.data, visualSpec: doc?.spec ?? null });
+      if (dpi) {
+        const physical = sizeFromSpec(studio.material, studio.spec.size);
+        if (physical.unit === 'px') throw new HttpError(422, 'not_print_material', '这种物料的尺寸是屏幕像素，没有印刷意义');
+        result = await composePrint({
+          materialId: studio.spec.materialId, values: studio.spec.values, baseImage: file.data,
+          visualSpec: doc?.spec ?? null, size: { w: physical.w, h: physical.h, unit: physical.unit },
+          dpi, bleedMm, upscale,
+        });
+      } else {
+        result = composeMaterial({ materialId: studio.spec.materialId, values: studio.spec.values, baseImage: file.data, visualSpec: doc?.spec ?? null });
+      }
     } catch (err) {
       // 字体文件缺失是部署事故不是用户错误——如实报 503，不出豆腐块骗人
       if (err instanceof Error && err.message.includes('字体文件缺失')) {
@@ -325,6 +440,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const composite = {
       at: now(), engine: 'resvg-1', contentKey: contentKey(studio.spec),
       width: result.width, height: result.height, svg: result.svg,
+      ...('dpi' in result ? { dpi: (result as { dpi?: number }).dpi, bleedMm: (result as { bleedMm?: number }).bleedMm } : {}),
     };
     await projectStore.patchMaterial(project.projectId, row.id, { specs: { ...row.specs, composite } }, row);
     noteTelemetry(req, { composed: studio.spec.materialId, slots: result.slotsRendered });

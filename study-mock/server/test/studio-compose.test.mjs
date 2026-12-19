@@ -163,7 +163,6 @@ test('端到端：底图上行合成——PNG 成品返回，配方与 SVG 源�
   const sheet = (await app.inject({ method: 'GET', url: `/api/projects/${id}/studio/sheet`, headers: USER })).json();
   const row = sheet.items.find((i) => i.rowId === rowId);
   assert.ok(row, '行还在清单里');
-  const stored = (await app.inject({ method: 'GET', url: `/api/projects/${id}/materials`, headers: USER }));
   // materials 列表不暴露 specs 细节也没关系——直接读 store 视角：再合成一次，contentKey 应该不变（幂等）
   const again = await composeCall(app, id, rowId, png);
   assert.equal(again.statusCode, 200);
@@ -186,4 +185,111 @@ test('合成契约：行不存在 404；缺文件 400；非 multipart 400', asyn
   assert.equal(nofile.statusCode, 400);
   const json = await app.inject({ method: 'POST', url: `/api/projects/${id}/studio/compose`, headers: USER, payload: { materialRowId: rowId } });
   assert.equal(json.statusCode, 400);
+});
+
+test('素材工作区：真 SVG、物理条幅、神经超分，不能改清单或越权重放', async (t) => {
+  const { app, id } = await fresh();
+  t.after(() => app.close());
+  const url = '/api/projects/' + id + '/studio/sheet';
+  const created = await app.inject({
+    method: 'POST',
+    url: url + '/items',
+    headers: USER,
+    payload: { items: [{ materialId: 'banner', values: { title: '探索', organization: '示例学校' } }] },
+  });
+  const row = created.json().sheet.items[0];
+  const sheet = async () => (await app.inject({ url, headers: USER })).json();
+  const before = await sheet();
+  const { Resvg } = await import('@resvg/resvg-js');
+  const png = new Resvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80"><rect width="160" height="80" fill="white"/><circle cx="80" cy="40" r="27" fill="#214251"/></svg>'
+  )
+    .render()
+    .asPng();
+  async function call(mode, params = {}) {
+    const form = new FormData();
+    form.set('file', new Blob([params.file ?? png], { type: 'image/png' }), 'sample.png');
+    form.set('expectedRevision', String(params.rev ?? row.revision));
+    form.set('mode', mode);
+    if (params.layout) form.set('layout','yes');
+    const request = new Request('http://localhost', { method: 'POST', body: form });
+    const route = params.url ?? url;
+    return app.inject({
+      method: 'POST',
+      url: route + '/items/' + row.rowId + '/artwork',
+      headers: { ...USER, ...params.headers, 'content-type': request.headers.get('content-type') },
+      payload: Buffer.from(await request.arrayBuffer()),
+    });
+  }
+  assert.equal((await call('ink', { rev: row.revision + 1 })).statusCode, 409);
+  assert.equal((await call('ink', { headers: { 'x-yx-actor': 'agent' } })).statusCode, 403);
+  assert.equal(
+    (await call('ink', { headers: { authorization: 'Bearer ' + signToken('t_bbbbbbbbbbbbbbbb') } })).statusCode,
+    404
+  );
+  const other = await app.inject({
+    method: 'POST',
+    url: '/api/projects',
+    headers: USER,
+    payload: { name: '另一个项目' },
+  });
+  assert.equal(
+    (await call('ink', { url: '/api/projects/' + other.json().project.projectId + '/studio/sheet' })).statusCode,
+    404
+  );
+  assert.equal((await call('ink', { file: Buffer.from('<svg/>') })).statusCode, 400);
+  const huge = Buffer.from(png);
+  huge.writeUInt32BE(32767, 16);
+  assert.equal((await call('ink', { file: huge })).statusCode, 413);
+  const result = await call('ink');
+  assert.equal(result.statusCode, 200, result.body.slice(0, 200));
+  const svg = Buffer.from(result.json().data, 'base64').toString();
+  assert.match(svg, /<path /);
+  assert.doesNotMatch(svg, /<image|<text|href=/);
+  const banner = Buffer.from(result.json().draft.data, 'base64').toString();
+  assert.match(banner, /width="8000mm" height="700mm"/);
+  assert.doesNotMatch(banner, /<image|<text/);
+  const up = await call('upscale');
+  assert.equal(up.statusCode, 200, up.body.slice(0, 200));
+  assert.deepEqual(imageSize(Buffer.from(up.json().data, 'base64')), {
+    width: 320,
+    height: 160,
+    mimeType: 'image/png',
+  });
+  assert.equal(up.json().outputPrint.pass, false);
+  const proof = await call('upscale', {layout:true, file:await solidPng(800,70)});
+  assert.equal(proof.statusCode,200,proof.body.slice(0,200));
+  assert.equal(proof.json().draft?.mimeType,'image/png',proof.json().draftWarning);
+  const transparent = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"/>').render().asPng();
+  assert.equal((await call('upscale',{file:transparent})).statusCode,422);
+  assert.deepEqual(await sheet(), before);
+  const saved=process.env.YX_STUDIO_ARTWORK;
+  try {
+    process.env.YX_STUDIO_ARTWORK='off';
+    assert.equal((await sheet()).items[0].artworkEnabled,false);
+    assert.equal((await call('ink')).statusCode,503);
+  } finally {
+    if(saved===undefined) delete process.env.YX_STUDIO_ARTWORK;
+    else process.env.YX_STUDIO_ARTWORK=saved;
+  }
+});
+
+test('印前通道：dpi 请求在超分服务未配置时如实 503（不出拉伸图骗人）', async () => {
+  const { app, id } = await fresh();
+  const added = await app.inject({ method: 'POST', url: `/api/projects/${id}/studio/sheet/items`, headers: USER, payload: { items: [{ materialId: 'rollup', values: { title: '湿地观鸟' } }] } });
+  assert.equal(added.statusCode, 201, added.body);
+  const rowId = added.json().sheet.items[0].rowId;
+  const png = await solidPng(200, 450);
+  // dpi 字段 = 印刷级请求；测试环境没配 YX_UPSCALE_URL → 必须 503
+  const form = new FormData();
+  form.set('file', new Blob([png], { type: 'image/png' }), 'base.png');
+  form.set('materialRowId', rowId);
+  form.set('dpi', '150');
+  const request = new Request('http://localhost', { method: 'POST', body: form });
+  const response = await app.inject({ method: 'POST', url: `/api/projects/${id}/studio/compose`, headers: { ...USER, 'content-type': request.headers.get('content-type') }, payload: Buffer.from(await request.arrayBuffer()) });
+  assert.equal(response.statusCode, 503, response.body);
+  assert.equal(response.json().error, 'upscale_unavailable');
+  // 不带 dpi 的原生分辨率合成不受影响——预览通道照常
+  const plain = await composeCall(app, id, rowId, png);
+  assert.equal(plain.statusCode, 200);
 });

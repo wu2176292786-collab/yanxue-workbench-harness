@@ -1,3 +1,4 @@
+import { artworkEnabled } from './artwork.ts';
 /**
  * 物料任务单：一个项目要做哪些物料、每种填了什么、做到哪一步。界面和 Agent 读写的是同一份。
  *
@@ -88,7 +89,7 @@ const bad = (code: string, message: string, status = 400): never => { throw new 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 
-function sizeFromSpec(material: MaterialSpec, size: StudioRowSpec['size']): MaterialSize {
+export function sizeFromSpec(material: MaterialSpec, size: StudioRowSpec['size']): MaterialSize {
   if ('custom' in size) return size.custom;
   return material.sizes[size.index] ?? material.sizes[defaultSizeIndex(material)]!;
 }
@@ -171,7 +172,7 @@ export function itemView(row: MaterialRow) {
   const size = sizeFromSpec(material, spec.size);
   const state = stateOf(row, spec, fields);
   return {
-    rowId: row.id, supported: true as const,
+    rowId: row.id, supported: true as const, artworkEnabled: artworkEnabled(),
     materialId: material.id, projectMaterialId: row.materialId, name: material.name, quantity: row.quantity,
     size: { ...size, text: sizeLabel(size), ratio: ratioLabel(size), ...('custom' in spec.size ? { custom: true } : { index: spec.size.index }) },
     values: spec.values, sources: spec.sources, style: spec.style, extra: spec.extra,
