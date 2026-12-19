@@ -378,3 +378,11 @@ bootRow 自动打戳 r45；发布日志新增「N 台活跃延迟补刷」计数
 - 重建纪律：`cd /root/yx-workbench-cloud/deploy/cloud && sudo docker compose --env-file .env --env-file /root/yx-deploy-b27c6e0-20261216T021646Z/proof.env --env-file /root/yx-a5-release-f70f71fdf24e/student-a5.env build photo-deck && ... up -d photo-deck`（env 链缺了会插值报错）；**插入代码注意：`const server = createServer(` 是赋值表达式，helper 必须插在整句之前**（本次踩坑：插在等号与调用之间会让 server 变成函数）
 - 压测实证（2026-12-18）：22 次快速翻页/30 并发读/10 并发写/三连导出（4.1s/次）/双并行导出（7.7s 各自，单线程 CPU 排队）全绿；导出文件名带标题；copy-lint 质量门会拦超长标题；越界页 404、路径穿越 403、XSS 存储原样但渲染侧 textContent+escapeHtml 双重防护不执行。**注意：服务是平台级单容器多用户共享，并发导出会互相排队**
 - 观察项：①畸形 JSON body 返回 `{"ok":true}`（body 解析失败静默变空 patch，应 400）；②编辑器保存是全字段 patch——多标签同时编辑会互相覆盖（单用户场景低风险）；③`/data/users/hacker/` 空目录疑为并行会话安全测试痕迹，服务本身不暴露公网
+
+## 本地生图测试台运维要点（2026-12-19 实证）
+
+- **harness 重启必须带 `DSH_IMAGE_GEN_OPENAI_COMPAT_KEY`**（tokenfree 密钥）——2026-12-19 同步重启时漏带，`.credentials.yaml` 里 provider 记录丢失，图像工作台生成按钮禁用（`api.configured=false`），界面无任何错误提示。密钥本机留存于 `/tmp/textbench/generate.py`（硬编码）；用 `/v1/models` 免费端点可验活。
+- **本地没有 spawner，`/__yx/credits/*` 404 是预期**——批量对话框核价闸因此失败（「积分服务暂时不可用」），这是成本闸诚实设计不是故障。解开方法：`YX_PREVIEW_UPSTREAM_PORT=3321 YX_PREVIEW_PORT=3322 node scripts/credits-preview-proxy.mjs`，浏览器走 3322（演示数值，仅解核价闸，真实扣费仍在 tokenfree）。
+- **前台批量生成必须有项目主视觉**：`!visual.hero && !background` 时 setup 抛错，确认按钮静默无效。无头 dev 环境后台执行器按设计不启动（NODE_ENV≠production），后台执行链路只能靠 `studio-background-e2e.mjs` 离线验证。
+- 物料清单在图像工作台「工作台」标签的物料选择器展开区（`.yx-ms-sheet`），窄布局三栏收起时也在那里；图库标签只是画布插件的图库，不是物料清单。
+- **2026-12-19 UI 端到端实证链**（项目 p_2a1ff014e6fa4eadaabc）：主视觉生成（1536×1024）→ 设为项目主视觉 → 批量 2 项前台串行出图 → 核对印刷稿（原尺寸/高清双版对比、PPI 不足警告、OCR 底图含字反检、条幅「已裁切核对四边」）→ 逐字核对勾选 → 保存选用稿 → 验收物料 → 归档；两行 state=done，printRecipe 随资产（条幅 6928×606 cropped=true，海报 2048×3072 cropped=false，baseScan=residue）。
