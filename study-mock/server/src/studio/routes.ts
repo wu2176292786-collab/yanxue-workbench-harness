@@ -31,6 +31,7 @@ import { titleBanner } from './artwork-banner.ts';
 import { processArtwork } from './artwork.ts';
 import { composeMaterial, composePrint } from './compositor/service.ts';
 import { upscaleDriverFromEnv } from './compositor/upscale.ts';
+import { scanTextResidue } from './compositor/ocr.ts';
 import { parseMultipart } from '../multipart.ts';
 import { approveRun, approvalInputs, cancelRun, confirmRow, contentKey, sizeFromSpec, dispatchInput, editRow, fieldStats, generationKey, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withDispatch, withGenerationKey, withRequest, type StudioRowSpec } from './sheet.ts';
 import { noteTelemetry } from '../telemetry/index.ts';
@@ -406,6 +407,20 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const studio = studioSpecOf(row);
     if (!studio) throw new HttpError(409, 'unsupported_material', '图像工作台还没有这种物料的规格，不能合成');
     const { doc } = await visualOf(project.projectId);
+    // 底图文字残留反检（M3）：模型偶尔不听「不要画字」——残留会和我们的精确文字重影。
+    // 这是建议性质检不是正确性闸门（文字正确性已由合成构造保证）：扫描结果如实记录+响应头告知，
+    // 不拦合成。语言数据缺失时如实记 unavailable——不静默跳过。
+    let baseScan: Record<string, unknown>;
+    try {
+      const scan = await scanTextResidue(file.data);
+      baseScan = { ...scan, verdict: scan.words > 0 ? 'residue' : 'clean' };
+    } catch (err) {
+      if (err instanceof Error && err.message === 'ocr_data_missing') {
+        baseScan = { unavailable: true, why: 'ocrdata 未下载（跑 scripts/fetch-ocrdata.mjs）' };
+      } else {
+        baseScan = { unavailable: true, why: '扫描失败：' + (err instanceof Error ? err.message : String(err)) };
+      }
+    }
     // 印刷级请求：dpi 字段存在即按成品物理尺寸×DPI出图——底图先超分，文字在最终分辨率一次光栅化。
     // dpi 缺省 = 原生分辨率合成（画布预览/打样够用的那张）。
     const dpiRaw = (form.fields.dpi ?? '').trim();
@@ -440,12 +455,17 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const composite = {
       at: now(), engine: 'resvg-1', contentKey: contentKey(studio.spec),
       width: result.width, height: result.height, svg: result.svg,
+      baseScan,
       ...('dpi' in result ? { dpi: (result as { dpi?: number }).dpi, bleedMm: (result as { bleedMm?: number }).bleedMm } : {}),
     };
     await projectStore.patchMaterial(project.projectId, row.id, { specs: { ...row.specs, composite } }, row);
     noteTelemetry(req, { composed: studio.spec.materialId, slots: result.slotsRendered });
     reply.header('x-composite-width', String(result.width));
     reply.header('x-composite-height', String(result.height));
+    if (typeof baseScan.words === 'number') {
+      reply.header('x-base-text-residue', String(baseScan.words));
+      if ((baseScan.words as number) > 0) reply.header('x-base-text-sample', encodeURIComponent(String(baseScan.sample ?? '')));
+    }
     void reply.type('image/png');
     return reply.send(result.png);
   });

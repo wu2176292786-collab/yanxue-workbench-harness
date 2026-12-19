@@ -8,8 +8,7 @@
  * - 霞鹜文楷 LXGW WenKai：温暖正文/证书类，OFL-1.1，lxgw/LxgwWenKai
  * - 思源黑体 Source Han Sans SC VF：印刷正文标准黑体，OFL，adobe-fonts/source-han-sans
  */
-import { createWriteStream, existsSync, mkdirSync, statSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
