@@ -21,6 +21,7 @@ process.env.NODE_ENV = 'test';
 process.env.YX_LOCAL_TRUST_BROWSER = '1';
 
 const { imageSize, hexOf, paletteFromSpec, composeMaterial } = await import('../src/studio/compositor/service.ts');
+const { closeOcr } = await import('../src/studio/compositor/ocr.ts');
 const { MATERIAL_TEMPLATES } = await import('../src/studio/compositor/templates.ts');
 const { buildApp } = await import('../src/app.ts');
 const { JsonlProjectStore } = await import('../src/projects/store.ts');
@@ -292,4 +293,9 @@ test('印前通道：dpi 请求在超分服务未配置时如实 503（不出拉
   // 不带 dpi 的原生分辨率合成不受影响——预览通道照常
   const plain = await composeCall(app, id, rowId, png);
   assert.equal(plain.statusCode, 200);
+});
+
+// compose 路由每次合成都做 OCR 反检——worker 单例不释放会挂住测试进程，收尾必须关掉
+test.after(async () => {
+  await closeOcr();
 });
