@@ -90,7 +90,7 @@ export function espcnUpscaleDriver(opts: { timeoutMs?: number; maxBuffer?: numbe
               if (!err && out.length) return resolve(out);
               if (err?.killed) return fail(`超分超时（>${Math.round(timeoutMs / 1000)} 秒）——目标尺寸对 CPU 过渡驱动过大，请降低 dpi 或等 GPU 超分服务`, 504, 'upscale_timeout');
               if (err?.code === 24)
-                return fail('目标尺寸超出 CPU 过渡超分的能力链（×16 链或 2600 万像素/程封顶）——请降低 dpi、改用矢量稿，或等 GPU 超分服务', 413, 'upscale_unreachable');
+                return fail('目标尺寸超出 CPU 过渡超分的能力链（×16 链、2600 万像素/程、单边 20000 像素封顶）——请降低 dpi、改用矢量稿，或等 GPU 超分服务', 413, 'upscale_unreachable');
               if (err?.code === 22) return fail('超分仅支持不透明底图', 422, 'opaque_required');
               if (err?.code === 'ENOENT')
                 return fail('本机超分运行环境不可用（python3/opencv 缺失），印刷级输出需要配置 YX_UPSCALE_URL 或部署含 artwork 运行时的镜像', 503, 'upscale_unavailable');

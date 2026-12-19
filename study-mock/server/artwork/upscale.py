@@ -104,7 +104,8 @@ if __name__ == "__main__":
     if len(sys.argv) == 3:
         tw, th = int(sys.argv[1]), int(sys.argv[2])
         if not (8 <= tw <= 20000 and 8 <= th <= 20000):
-            sys.exit(21)
+            print(f"target {tw}x{th} outside 8..20000px bound", file=sys.stderr)
+            sys.exit(24)
         image = fit(src[:, :, :3], net, tw, th)
     else:
         image = enhance(src[:, :, :3], net)

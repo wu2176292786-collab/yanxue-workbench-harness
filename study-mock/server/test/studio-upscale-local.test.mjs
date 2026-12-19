@@ -104,3 +104,15 @@ test('能力链耗尽如实 413：绝不拿拉伸图冒充', { skip: !hasPython 
     return true;
   });
 });
+
+test('单边超 20000 像素封顶同样如实 413 而不是含糊 502', { skip: !hasPython && 'python3+opencv 不在 PATH' }, async () => {
+  const driver = espcnUpscaleDriver({ timeoutMs: 180_000 });
+  const input = await noisePng(512, 384);
+  // 800cm 条幅 @75dpi+出血 要 23681px 宽——超 20000px 单边封顶。这是能力边界不是输入异常，
+  // 必须走 413 能力诚实路径（2026-12-19 实测修复前退出码 21 掉进通用 502）。
+  await assert.rejects(driver.upscale(input, 21000, 2000), (err) => {
+    assert.equal(err.status, 413);
+    assert.equal(err.code, 'upscale_unreachable');
+    return true;
+  });
+});
