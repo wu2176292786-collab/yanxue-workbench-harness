@@ -13,7 +13,7 @@ export interface OutputCheck {
   at: number;
   assetId: string;
   pixels: { width: number; height: number } | null;
-  items: { key: 'pixels' | 'ratio' | 'trim' | 'print' | 'text'; level: CheckLevel; text: string }[];
+  items: { key: 'pixels' | 'ratio' | 'trim' | 'print' | 'text' | 'process' | 'residue'; level: CheckLevel; text: string }[];
   /** 要人逐字核对的文字（会画进图里的字段）。 */
   texts: { label: string; value: string }[];
   /** 汇总：有任何一项 warn 就是 warn；否则有 unknown 就是 unknown。 */

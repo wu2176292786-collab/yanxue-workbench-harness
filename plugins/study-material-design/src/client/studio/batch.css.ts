@@ -46,6 +46,21 @@ export const BATCH_CSS = `
 .yx-accept .yx-b-list p{font-size:13px;margin:6px 0}
 .yx-accept .yx-accept-risk{display:flex;align-items:center;gap:9px;padding:12px;margin:12px 0 0;color:#743411;background:#fff4e8;border-radius:9px;cursor:pointer}
 .yx-accept .yx-accept-risk input{width:16px;height:16px;flex:none;appearance:auto;accent-color:#375ea8}
+.yx-b-dialog.yx-print{width:min(910px,95vw)}
+.yx-print-options,.yx-print-card>div,.yx-print-check{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.yx-print-options{margin:12px 0}
+.yx-print a,.yx-print-upload,.yx-accept a{color:#315fc6;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.yx-print-upload{position:relative;border-radius:7px;padding:7px 10px;background:#edf3ff;text-decoration:none}
+.yx-print-upload:focus-within{outline:2px solid #729bff}
+.yx-print-upload input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.yx-print-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px;margin-top:14px}
+.yx-print-card{padding:12px;border:1px solid #dbe3ee;border-radius:12px}
+.yx-print-card[data-active=true]{border-color:#3865c9;box-shadow:inset 0 0 0 1px #3865c9;background:#f5f9ff}
+.yx-print-card>button{width:100%;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:0;gap:10px}
+.yx-print-card>button span{color:#325ec3;font-size:12px}
+.yx-print-card img{width:100%;height:clamp(115px,26vh,270px);object-fit:contain;border-radius:6px;background:#eff2f6}
+.yx-print-card>div{margin-top:8px;font-size:12px}
+.yx-print-check input{appearance:auto;accent-color:#315fc6;width:16px;height:16px;margin:0}
 @media(max-width:520px){
   .yx-b-dialog header,.yx-b-dialog footer,.yx-b-list{padding-left:12px;padding-right:12px}
   .yx-b-hero{margin-inline:12px}

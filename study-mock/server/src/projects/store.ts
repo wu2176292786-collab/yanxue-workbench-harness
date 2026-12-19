@@ -108,6 +108,7 @@ export interface ProjectStore {
    */
   patchMaterials(projectId: string, entries: { rowId: string; patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>; expectedRow?: MaterialRow }[]): Promise<void>;
   deleteMaterial(projectId: string, rowId: string): Promise<void>;
+  backgroundProjects(tenantId: string): Promise<string[]>;
   listMaterials(projectId: string): Promise<MaterialRow[]>;
   /**
    * Delete a project and all of its material rows. Linked generation tasks are
@@ -329,6 +330,12 @@ export class JsonlProjectStore implements ProjectStore {
 
   async deleteMaterial(projectId: string, rowId: string): Promise<void> {
     this.append({ kind: 'patch', projectId, at: Date.now(), materialDelete: { rowId } });
+  }
+
+  async backgroundProjects(tenantId: string): Promise<string[]> {
+    return [...this.projects.values()].filter(p => p.tenantId === tenantId && p.status === 'active'
+      && this.materials.get(p.projectId)?.some(r => (r.specs.studio as {run?:{background?:{state:string}}})?.run?.background?.state?.match(/^(queued|running)$/))
+    ).map(p => p.projectId);
   }
 
   async listMaterials(projectId: string): Promise<MaterialRow[]> {
@@ -716,6 +723,14 @@ export class PostgresProjectStore implements ProjectStore {
 
   async deleteMaterial(projectId: string, rowId: string): Promise<void> {
     await this.pool.query('DELETE FROM project_materials WHERE id = $1 AND project_id = $2', [rowId, projectId]);
+  }
+
+  async backgroundProjects(tenantId: string): Promise<string[]> {
+    const result = await this.pool.query<{id:string}>(
+      `SELECT p.id FROM projects p WHERE p.tenant_id=$1 AND p.status='active'
+       AND EXISTS (SELECT 1 FROM project_materials m WHERE m.project_id=p.id
+       AND m.specs #>> '{studio,run,background,state}' IN ('queued','running'))`, [tenantId]);
+    return result.rows.map(row => row.id);
   }
 
   async listMaterials(projectId: string): Promise<MaterialRow[]> {

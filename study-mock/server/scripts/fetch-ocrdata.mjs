@@ -3,7 +3,7 @@
  * 文件不入 git（2.4MB 二进制），部署/克隆后跑一次即可。
  * gz 格式是 tesseract.js v6 的 langPath 读取约定（自行解压）。
  */
-import { createWriteStream, existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';

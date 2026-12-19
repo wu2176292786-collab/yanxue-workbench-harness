@@ -19,7 +19,7 @@ export const FACT_KEY: Record<NonNullable<FieldSpec['from']>, string> = {
 }
 
 export function eligible(row: SheetItem) {
-  return row.supported && row.materialId && row.materialId !== 'keyvisual' && MATERIAL_BY_ID.has(row.materialId)
+  return !['queued','running'].includes(row.run?.background?.state??'') && row.supported && row.materialId && row.materialId !== 'keyvisual' && MATERIAL_BY_ID.has(row.materialId)
     && !!row.size && !row.assetId && row.state !== 'done' && typeof row.revision === 'number'
 }
 
@@ -132,13 +132,13 @@ export interface BatchRun {
 }
 
 /** 用户点「保存并验收」时先入素材中心。取消验收、手动复核或重试都复用这份素材。 */
-export async function saveBatchDraft(projectId: string, entry: BatchEntry, image: Blob, signal?: AbortSignal, upload = uploadImage, compose = composeMaterialImage) {
+export async function saveBatchDraft(projectId: string, entry: BatchEntry, image: Blob, signal?: AbortSignal, upload = uploadImage, compose = composeMaterialImage, expectedRevision?:number) {
   if (!entry.row) throw Error('这一项不在物料清单里，没有可归档的行')
   // 素材中心按文件内容校验类型，只收 PNG / JPEG；别的格式如实说明，不悄悄转码。
   if (!/^image\/(png|jpeg)$/.test(image.type)) throw Error(`这张图是 ${image.type || '未知格式'}，素材中心只收 PNG / JPEG，请下载后另行处理`)
   // 文字层倒置：生图模型只画无字底图，标题、校名、日期等精确文字由后端按这一行的内容矢量合成。
   // 合成失败如实抛出——把无字底图归档成成品，比失败更糟糕。返回 null = 这行没有可叠的文字，用原图。
-  const composited = await compose(projectId, entry.row.rowId, image, signal)
+  const composited = await compose(projectId, entry.row.rowId, image, signal, fetch, expectedRevision)
   if (composited) image = composited
   const name = `${entry.material.name}${entry.values.title ? '-' + entry.values.title : ''}`.replaceAll('/', '-').slice(0, 60) + (image.type === 'image/png' ? '.png' : '.jpg')
   return upload(image, name, projectId, signal, [entry.material.name], {

@@ -28,6 +28,7 @@ import { createSheetStore } from './sheet-store.ts'
 import { BatchDialog } from './BatchDialog.tsx'
 import { HandoverDialog } from './HandoverDialog.tsx'
 import { eligible, entryFor, FACT_KEY, type BatchEntry } from './batch.ts'
+import { PrintExisting } from './PrintDialog.tsx'
 import { ArtworkPanel } from './ArtworkPanel.tsx'
 import { SheetBlock } from './SheetBlock.tsx'
 import { track } from '../telemetry.ts'
@@ -157,6 +158,8 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const checkbox = (material: MaterialSpec, row?: SheetItem) => {
     if (material.id === 'keyvisual') return null
     const matching = row ? [row] : available.filter(i => i.materialId === material.id)
+    if(!matching.length && sheetSnap.sheet?.items.some(i=>i.materialId===material.id &&
+      ['queued','running'].includes(i.run?.background?.state??'')))return null
     const candidates = matching.length ? matching.map(i => entryFor(material, s, scope?.facts ?? null, i, i.rowId === sheetSnap.activeRowId && s.materialId === material.id))
       : [entryFor(material, s, scope?.facts ?? null)]
     const keys = new Set(candidates.map(c => c.key))
@@ -794,6 +797,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
 
       {projectId && activeRow?.artworkEnabled && <ArtworkPanel key={JSON.stringify([projectId,activeRow.rowId,activeRow.revision,selected?.id])}
         projectId={projectId} row={activeRow} readCanvas={selected && !busy ? api.selectedBlob : undefined} />}
+      {projectId && activeRow?.artworkEnabled && !busy && <PrintExisting key={JSON.stringify([projectId,activeRow.rowId,activeRow.revision])} projectId={projectId} row={activeRow} signal={signal}/>}
       {shownDiffers && <button type="button" className="yx-ms-restore" onClick={() => update(applyGeneration(s, shown))}>载入这张图的内容</button>}
 
       <div className={`yx-ms-field${invalid.includes('__size') ? ' is-invalid' : ''}`} data-field="__size">

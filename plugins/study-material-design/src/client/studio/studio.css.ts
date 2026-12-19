@@ -52,6 +52,11 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px 4px;font-size:12px}
 .yx-ms-sheet-head small{font-weight:400;opacity:.6}
 /* 物料栏很窄（真实工作台里约 110px）时，确认和删除按钮换到下一行，名称和状态不被挤没。 */
+.yx-press-state{flex:1 0 100%;display:grid;gap:4px;min-width:0;padding:6px 8px;box-sizing:border-box;font-size:12px;line-height:1.5;background:rgba(100,140,170,.08);border-radius:8px;overflow-wrap:anywhere}
+.yx-press-state div{display:flex;flex-wrap:wrap;gap:8px}
+.yx-press-state strong,.yx-press-state [role=alert]{color:#a44906}
+.yx-press-order{margin:12px 0;padding:12px;border:1px solid #ccd8e4;border-radius:10px}
+.yx-press-order select{margin-right:12px;font:inherit}
 .yx-ms-sheet-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px;border-radius:8px}
 .yx-ms-sheet-actions{display:flex;align-items:center;gap:2px;margin-left:auto}
 .yx-ms-sheet-run{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;margin:0 4px 4px;padding:5px 7px;border-radius:8px;background:#EAF1FB;color:#35588F;font-size:11.5px;line-height:1.5}

@@ -10,6 +10,16 @@
 - 前端上传上限 11 MiB，路由含封装上限 12 MiB。输入单边 8–8192 px，总像素 ≤4194304。每个后端进程只允许 1 个处理子进程，超时 45 秒，并发返回 429。多实例独立限流，网关需另核实。印前按清单全幅的双轴最小值估算，实际局部落位仍需复算。
 - NODE_ENV=production 时默认关闭素材入口和接口。仅在验收环境设 YX_STUDIO_ARTWORK=on 并重启，回滚设 off 并重启。开关只覆盖新增处理能力，印前规则和原有合成器不受影响。放行脚本只核验证据记录，未接管云端部署权限。
 
+## 印刷选稿与归档
+
+在已确认、已补齐、未归档的实体物料行点击「用已有素材制作印刷稿」，或在批量结果中逐项核对。两条入口复用上面的浏览器鉴权和项目权限。只处理已有素材，批次批准和第三方生图路径保持原样。数字物料和未开启功能的部署保留原流程。
+
+1. 同一接口的 printAction=preview 只返回候选，不写入素材或清单。按清单文字合成原尺寸稿。若像素密度不足或画幅偏差超过 1%，另试内容感知裁切并放大两倍，再排字。底图 OCR 只提示可能的残字，识别失败会提醒人工核对。不要把像素达标当成细节或文字已校验。
+2. 若启用 YX_UPSCALE_LOCAL=on 且没有配置 YX_UPSCALE_URL，可手动按物料最低 PPI 试做成品尺寸版。像素取整会低于最低值时提高 1 DPI。只使用本地 ESPCN，按内容裁切，再链式放大和排字。此处按净尺寸估算，无出血。超过 1200 万像素、单边 20000 像素或 16 倍上限不提供该候选。更大成品需另行评估，原有 /studio/compose 的能力边界不变。
+3. 3∶1 到 20∶1 条幅可上传独立黑白标题。此版本会换掉背景并按项目色套版，PNG 用于校样，纯路径 SVG 为可缩放源稿。标题取自字样，须逐字比对清单，不自动修复笔画。矢量源上限 512 KiB。下载前需人工检查文字、留白、印厂要求。
+4. 用户选版并勾选核对后，printAction=save 由服务端重算，核对行版本、视觉版本、原图和输出指纹。只将选用稿存为待验收素材。涉及警告时必须明确接受风险，再经 review 和 complete 归档。关闭验收后可在素材中心续办。清单变化会拒绝过期验收。印刷 SVG 通过受限的 GET /api/assets/:id/print-source 下载。
+5. 离线回归用临时项目、测试签名和本地样本。应验证预览零写入、入库图与候选逐字节相同、错误输入和过期版本拒绝、跨行不可挂接、重复验收幂等、归档源 SVG 一致。浏览器试验台以 ?fixture=hero 复用本地主视觉模拟回传，不连接生图通道。
+
 ## 依赖与复测
 
 从仓库根目录运行。Node 24，Python 3.11/3.12。字体脚本需要 curl、unzip 与 GitHub 访问，依赖安装需要 npm/PyPI，准备好后离线评测。云镜像构建上下文为 study-mock。固定的 OpenCV 4.12 组合需在 Linux 镜像验证。本机实测的 Python 3.14、OpenCV 5.0、NumPy 2.4.6 与镜像不同。
@@ -26,6 +36,8 @@ npm ci --prefix runtime
 D="$(mktemp -d)"
 A=study-mock/server/artwork
 node "$A/check-vector.mjs" "$D"
+npm --prefix plugins/study-material-design run build
+node study-mock/scripts/studio-artwork-e2e.mjs "$D"
 python3 "$A/check-materials.py" "$D/materials.json"
 python3 "$A/check-materials.py" "$D/holdout.json" --holdout
 node "$A/check-load.mjs" "$D/load.json"

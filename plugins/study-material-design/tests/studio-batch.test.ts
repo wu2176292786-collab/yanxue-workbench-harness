@@ -167,3 +167,24 @@ test('勾选正开在表单里的那一行：以表单里刚填的内容为准�
   assert.deepEqual(closed.values, { camp: '湿地营', slogan: '旧口号' })
   assert.match(problems(closed).join(), /队名/)
 })
+
+import { canPrint, previewPrint } from '../src/client/studio/print-api.ts'
+test('印刷选稿只接入已开启的实体物料，旧部署与已归档行不重复制作', () => {
+  const row = { rowId:'m1', supported:true, materialId:'banner', projectMaterialId:'banner', name:'条幅',
+    quantity:1, assetId:null, artworkEnabled:true }
+  assert.equal(canPrint(row, 'cm'), true)
+  assert.equal(canPrint(row, 'px'), false)
+  assert.equal(canPrint({ ...row, materialId:'social' }, 'cm'), false)
+  assert.equal(canPrint({ ...row, assetId:'a_1' }, 'cm'), false)
+  assert.equal(canPrint({ ...row, artworkEnabled:false }, 'cm'), false)
+  assert.equal(canPrint(undefined, 'mm'), false)
+})
+test('预览拒绝其他项目、其他行、旧版本或模式错配的响应', async () => {
+  const target = { projectId:'p1',rowId:'m1',revision:2 }
+  const input = new Blob(['fixture'], {type:'image/png'})
+  const signal = new AbortController().signal
+  for(const patch of [{projectId:'p2'}, {rowId:'m2'}, {revision:3}, {mode:'ink'}]){
+    await assert.rejects(previewPrint(target,input,'standard',signal,async () =>
+      Response.json({...target,mode:'standard',proofId:'0'.repeat(64),...patch})), /清单不符/)
+  }
+})

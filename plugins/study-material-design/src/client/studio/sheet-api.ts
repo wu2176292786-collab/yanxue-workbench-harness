@@ -9,6 +9,8 @@ export type SheetState = 'unconfirmed' | 'incomplete' | 'ready' | 'requested' | 
 export interface SheetItem {
   rowId: string
   artworkEnabled?: boolean
+  press?: {id:string;state:'queued'|'running'|'failed'|'ready'|'stale'|'cancelled';active:boolean;progress:number
+    crop?:[number,number];online:boolean;error:string|null;expiresAt:number|null;width:number;height:number;dpi:number;bleed:number;pageScale:number;baseScan:string}
   supported: boolean
   materialId?: string
   projectMaterialId: string
@@ -32,8 +34,11 @@ export interface SheetItem {
   /** 助手加的行：用户点名要的（原话里的叫法），还是助手自己提议的（null）。 */
   requestedAs?: string | null
   /** 在不在用户批准的生成批次里；claimed = 助手已经按这份批准发起过；valid = 批准后内容没改过。 */
-  run?: { id: string; claimed: boolean; valid: boolean } | null
-  acceptance?: { by: 'user'; at: number; acceptedWarnings: boolean } | null
+  run?: { id: string; claimed: boolean; valid: boolean; background?: {
+    state:'queued'|'running'|'candidate'|'failed'|'unknown'|'stopped'
+    reason?:string; rawUrl?:string; candidateAssetId?:string
+  } } | null
+  acceptance?: { by: 'user'; at: number; acceptedWarnings: boolean; vector?:boolean } | null
   /** 归档的那张图的自检结果（像素、比例、印刷精度；文字要人核对）。 */
   check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null
 }
@@ -98,6 +103,9 @@ export const sheetItemPrompt = (projectId: string, rowId: string, body: { expect
   call<SheetPromptReply>('POST', projectId, row(rowId, '/prompt'), body, signal, f)
 /** 批准一个批次的完整上下文：界面必须按它当前看到的模型、比例、视觉规范和主视觉提交，服务端据此构造权威提示词和派单指纹。 */
 export interface SheetRunApproval {
+  background?:boolean
+  unitPrice?:number
+  heroSetAt?:number
   rows: { rowId: string; expectedRevision: number }[]
   /** 批准时选择的生图模型；助手派单按这个模型出图。 */
   model: string
@@ -121,10 +129,11 @@ export const cancelSheetRun = (projectId: string, runId: string, signal?: AbortS
  * 返回 null 表示服务端判定「没有东西可叠」（204，值全空），调用方直接用原图。
  * 失败（字体缺失、行不存在、图损坏）如实抛错——宁可归档失败，也不把无字底图当成品归档。
  */
-export async function composeMaterialImage(projectId: string, rowId: string, image: Blob, signal?: AbortSignal, f: Fetch = fetch): Promise<Blob | null> {
+export async function composeMaterialImage(projectId: string, rowId: string, image: Blob, signal?: AbortSignal, f: Fetch = fetch, expectedRevision?:number): Promise<Blob | null> {
   const form = new FormData()
   form.set('file', image, 'base.png')
   form.set('materialRowId', rowId)
+  if(expectedRevision!==undefined)form.set('expectedRevision',String(expectedRevision))
   const response = await f(`/study/api/projects/${encodeURIComponent(projectId)}/studio/compose`, {
     method: 'POST', credentials: 'same-origin', body: form, ...(signal ? { signal } : {}),
   })

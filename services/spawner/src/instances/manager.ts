@@ -604,6 +604,7 @@ export class InstanceManager {
           const current = await this.repo.findById(row.id);
           if (!current || current.container_id !== row.container_id || current.user_id !== row.user_id ||
               (current.status !== "ready" && current.status !== "idle") || this.activeConnectionCount(row.id) > 0) return;
+          if (await this.studioBusy(current) || this.activeConnectionCount(current.id)>0) return;
           if (nowMs - (current.last_active_at ?? current.created_at).getTime() >= this.instances.idleStopMs) {
             const idle = current.status === "ready" ? await this.transition(current, "idle") : current;
             if (await this.stopRow(idle, "idle_timeout")) stopped += 1;
@@ -755,7 +756,7 @@ export class InstanceManager {
           const latest = await this.repo.findLiveByUser(userId);
           if (!latest || (latest.status !== "ready" && latest.status !== "idle")) return "skipped";
           // 等锁期间用户可能重新连上——锁内复核，宁可再跳一次也不踢人。
-          if (this.activeConnectionCount(latest.id) > 0) return "deferred";
+          if (await this.studioBusy(latest) || this.activeConnectionCount(latest.id) > 0) return "deferred";
           await this.stopRow(latest, "platform_refresh");
           await this.bootRow(latest, { userId, tenantId: latest.tenant_id! });
           return "refreshed";
@@ -788,6 +789,21 @@ export class InstanceManager {
     const next = (this.activeConnections.get(instanceId) ?? 1) - 1;
     if (next <= 0) this.activeConnections.delete(instanceId);
     else this.activeConnections.set(instanceId, next);
+  }
+
+  // The last browser socket may close as soon as approval returns. Ask the authoritative
+  // tenant sheet before idle recycling or a rolling refresh, including after a Spawner restart.
+  private async studioBusy(row: InstanceRow): Promise<boolean> {
+    if (!this.instances.studioBackground || !row.tenant_id) return false;
+    const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config: this.instances });
+    try {
+      const response = await fetch(new URL("/api/studio/background/pending", this.instances.studyApiBase), {
+        headers: { authorization: `Bearer ${token}`, "x-yx-actor": "agent" },
+        redirect: "error", signal: AbortSignal.timeout(3000),
+      });
+      if (response.ok && (await response.json() as { active?: boolean }).active === false) return false;
+    } catch { /* availability unknown, defer until the next sweep */ }
+    return true;
   }
 
   activeConnectionCount(instanceId: string): number {
@@ -1056,6 +1072,10 @@ export class InstanceManager {
         ? {
             YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
             YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
+            ...(this.instances.studioBackground ? {
+              YX_STUDIO_BACKGROUND: "on",
+              YX_STUDIO_BACKGROUND_CONCURRENCY: String(this.instances.studioBackgroundConcurrency),
+            } : {}),
           }
         : {}),
       // 手册隔离渲染签名服务（2026-12-18，计划 §5.6）：不注入时插件保持
@@ -1251,6 +1271,10 @@ export class InstanceManager {
             ? {
                 YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
                 YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
+                ...(this.instances.studioBackground ? {
+                  YX_STUDIO_BACKGROUND: "on",
+                  YX_STUDIO_BACKGROUND_CONCURRENCY: String(this.instances.studioBackgroundConcurrency),
+                } : {}),
               }
             : {}),
         },

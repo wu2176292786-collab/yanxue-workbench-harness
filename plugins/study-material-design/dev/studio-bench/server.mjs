@@ -38,6 +38,7 @@ createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local')
     if (url.pathname === '/') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end(PAGE) }
     if (url.pathname === '/bench.js') { res.setHeader('content-type', 'text/javascript; charset=utf-8'); return res.end(bundle) }
+    if (url.pathname === '/study/api/studio/background/status') return json(res, 200, { enabled: false })
     if (url.pathname === '/__yx/credits/pricing') {
       const imageModels = ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'minimax-H3'].map(model => ({ model, creditsPerImage: 10 }))
       return json(res, 200, { pricing: { imageModels } })

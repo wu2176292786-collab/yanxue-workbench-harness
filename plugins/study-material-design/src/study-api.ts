@@ -85,7 +85,7 @@ export interface StudioSheetItem {
   note?: string
   requestedAs?: string | null
   /** 在不在用户批准的生成批次里；claimed = 已经按这份批准发起过；valid = 批准后内容没改过。 */
-  run?: { id: string; claimed: boolean; valid: boolean; inputs?: { model: string; useHero: boolean; heroAssetId: string | null } } | null
+  run?: { id: string; claimed: boolean; valid: boolean; background?: {state:string; price:number; reason?:string}; inputs?: { model: string; useHero: boolean; heroAssetId: string | null } } | null
   acceptance?: { by: 'user'; at: number; acceptedWarnings: boolean } | null
   /** 归档的那张图的自检结果。 */
   check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null
@@ -114,6 +114,14 @@ export interface StudioSheetAddItem {
 export interface StudioSheetUpdate extends Omit<StudioSheetAddItem, 'materialId'> { expectedRevision: number }
 
 /** 一次性派单返回：服务端已经消费这一行的批准，结果里的参数必须原样执行一次，不能改、不能重试。 */
+export interface BackgroundJob {
+  projectId: string
+  rowId: string
+  runId: string
+  approvedAt: number
+  price: number
+  model: string
+}
 export interface StudioDispatchResult extends StudioPromptResult {
   rowId: string
   runId: string
@@ -370,9 +378,30 @@ export class StudyApi {
     return await this.call('POST', this.sheetPath(projectId, `/items/${encodeURIComponent(rowId)}/prompt`), body, signal, AGENT_ACTOR)
   }
 
-  /** 消费这一行的一次性批准；只能由 study_generate_approved_image 调用，成功后不得再次调用。 */
-  async sheetDispatch(projectId: string, rowId: string, signal?: AbortSignal): Promise<StudioDispatchResult> {
-    return await this.call('POST', this.sheetPath(projectId, `/items/${encodeURIComponent(rowId)}/dispatch`), {}, signal, AGENT_ACTOR)
+  async pendingBackground(signal:AbortSignal): Promise<{jobs: BackgroundJob[]}> {
+    return this.call('GET','/api/studio/background/pending',undefined,signal,AGENT_ACTOR)
+  }
+
+  async reportBackground(job:BackgroundJob,result:Record<string,unknown>,signal:AbortSignal) {
+    return this.call('POST',this.sheetPath(job.projectId,`/items/${encodeURIComponent(job.rowId)}/background`),
+      {...result,runId:job.runId},signal,AGENT_ACTOR)
+  }
+
+  async composeCandidate(job:BackgroundJob,revision:number,file:AssetUploadInput,signal:AbortSignal) {
+    const form=new FormData()
+    form.set('materialRowId',job.rowId)
+    form.set('expectedRevision',String(revision))
+    form.set('file',new Blob([Uint8Array.from(file.data)],{type:file.contentType}),file.filename)
+    const url=new URL(`/api/projects/${encodeURIComponent(job.projectId)}/studio/compose`,this.config.baseUrl)
+    const response=await fetch(url,{method:'POST',headers:{...this.headers(false),...AGENT_ACTOR},body:form,signal})
+    if(response.status===204)return file
+    if(!response.ok || !response.headers.get('content-type')?.startsWith('image/png')) throw new Error('候选合成未成功')
+    return {data:Buffer.from(await response.arrayBuffer()),filename:'candidate.png',contentType:'image/png'}
+  }
+
+  /** preview 只读，通过预检后才消费一次性批准。 */
+  async sheetDispatch(projectId: string, rowId: string, signal?: AbortSignal, body: Record<string,unknown> = {}): Promise<StudioDispatchResult> {
+    return await this.call('POST', this.sheetPath(projectId, `/items/${encodeURIComponent(rowId)}/dispatch`), body, signal, AGENT_ACTOR)
   }
 
   async templates(params: { material?: string; theme?: string; limit?: number } = {}, signal?: AbortSignal): Promise<{ templates: TemplateRecord[]; total: number }> {

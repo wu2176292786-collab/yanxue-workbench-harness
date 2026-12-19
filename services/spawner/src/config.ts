@@ -79,6 +79,8 @@ export interface InstanceConfig {
   gatewayMode: "mock" | "real";
   gatewayBaseUrl: string;
   imageGatewayBaseUrl: string;
+  studioBackground: boolean;
+  studioBackgroundConcurrency: number;
   studyApiBase: string;
   studyTenantHeader: string;
   tenantTokenSecret: string;
@@ -548,6 +550,8 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     gatewayMode,
     gatewayBaseUrl: (env.YX_INSTANCE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000").replace(/\/+$/, ""),
     imageGatewayBaseUrl: (env.YX_INSTANCE_IMAGE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000/v1").replace(/\/+$/, ""),
+    studioBackground: env.YX_STUDIO_BACKGROUND === "on" && Boolean(platformToken),
+    studioBackgroundConcurrency: parseInteger(env, "YX_STUDIO_BACKGROUND_CONCURRENCY", 1, { add }, 1, 3),
     studyApiBase: (env.YX_INSTANCE_STUDY_API_BASE?.trim() || "http://study-backend:8896").replace(/\/+$/, ""),
     studyTenantHeader: env.YX_STUDY_TENANT_HEADER?.trim() || "authorization",
     tenantTokenSecret,

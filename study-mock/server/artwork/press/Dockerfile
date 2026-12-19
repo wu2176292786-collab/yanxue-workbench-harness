@@ -1,0 +1,13 @@
+# Build from study-mock/server. The runtime needs no port, credentials or network.
+FROM python:3.12-slim-bookworm
+WORKDIR /app
+COPY artwork/requirements.txt ./artwork/
+COPY artwork/press/requirements.txt ./artwork/press/
+RUN pip install --no-cache-dir -r artwork/press/requirements.txt
+COPY artwork/upscale.py ./artwork/
+COPY artwork/vendor/ESPCN_x2.pb ./artwork/vendor/
+COPY artwork/press/ ./artwork/press/
+ENV YX_PRESS_DIR=/press PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+USER 1000:1000
+HEALTHCHECK --interval=10s --timeout=5s CMD ["python","artwork/press/worker.py","--health"]
+ENTRYPOINT ["python","artwork/press/worker.py"]

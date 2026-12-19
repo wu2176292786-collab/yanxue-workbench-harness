@@ -27,6 +27,8 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
+import { registerPress } from './press.ts';
+import { printContext, renderPrint, staleProof, type PrintRecipe } from './print-proof.ts';
 import { titleBanner } from './artwork-banner.ts';
 import { processArtwork } from './artwork.ts';
 import { composeMaterial, composePrint } from './compositor/service.ts';
@@ -35,9 +37,12 @@ import { scanTextResidue } from './compositor/ocr.ts';
 import { parseMultipart } from '../multipart.ts';
 import { approveRun, approvalInputs, cancelRun, confirmRow, contentKey, sizeFromSpec, dispatchInput, editRow, fieldStats, generationKey, itemView, newRows, reopenRow, requestInput, sheetView, studioSpecOf, withDispatch, withGenerationKey, withRequest, type StudioRowSpec } from './sheet.ts';
 import { noteTelemetry } from '../telemetry/index.ts';
+import {verifyBackground,finishBackground} from './background.ts';
 import { actorOf } from '../browser-proof.ts';
 
 export interface StudioRouteCtx {
+  backgroundAsset?: (req:FastifyRequest,pid:string,row:MaterialRow,id:string,raw:boolean)=>Promise<string>;
+  savePrint?: (req:FastifyRequest,materialId:string,name:string,recipe:PrintRecipe,png:Buffer)=>Promise<{id:string;url:string}>;
   visualStore?: VisualStore;
   loadProject(req: FastifyRequest, projectId: string): Promise<{ project: ProjectRecord; projectStore: ProjectStore }>;
   assertProjectWrite(req: FastifyRequest, project: ProjectRecord): Promise<void>;
@@ -74,6 +79,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
   const capabilities = loadImageCapabilities();
   // 超分驱动在进程级装配一次：没配置不等于不能用——原生分辨率合成照走，印刷级请求才如实 503
   const upscale = upscaleDriverFromEnv();
+  const press = registerPress(app,ctx);
 
   app.get('/api/studio/materials', async () => studioCatalog());
 
@@ -116,9 +122,16 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
   const freshItem = async (projectStore: ProjectStore, projectId: string, rowId: string) =>
     itemView((await projectStore.listMaterials(projectId)).find((r) => r.id === rowId)!);
 
-  app.get('/api/projects/:id/studio/sheet', async (req) => {
+  app.get('/api/projects/:id/studio/sheet', async (req,reply) => {
     const { project, projectStore } = await open(req, false);
-    return sheetOf(project, projectStore);
+    if (!press) return sheetOf(project, projectStore);
+    reply.header('Cache-Control','private, no-store');
+    const pid = project.projectId;
+    const rows = await projectStore.listMaterials(pid);
+    const {doc,summary} = await visualOf(pid);
+    const sheet = sheetView(rows,summary);
+    const jobs = press.list(req,pid,rows,doc);
+    return { projectId:pid,...sheet,items:sheet.items.map(item=>({...item,press:jobs.get(item.rowId)})) };
   });
 
   app.post('/api/projects/:id/studio/sheet/items', async (req, reply) => {
@@ -197,8 +210,15 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const row = await rowOf(req, projectStore, project.projectId);
     const actor = actorOf(req);
     const { spec, run } = dispatchInput(row, actor);
+    const body=bodyOf(req);
+    if (body.runId!==undefined && body.runId!==run.id) throw new HttpError(409,'approval_outdated','批准已更换');
+    const batch = run.background ? await projectStore.listMaterials(project.projectId) : null;
     const inputs = run.inputs!;
     const { doc } = await visualOf(project.projectId);
+    if (batch) {
+      if (!req.tenant || project.status!=='active') throw new HttpError(403,'tenant_required','项目不可执行后台任务');
+      verifyBackground(batch,row.id,run,doc,body);
+    }
     const scenePlan = inputs.scenePlan === undefined || inputs.scenePlan === null ? null : scenePlanOf(inputs.scenePlan);
     const built = buildStudioPrompt({
       materialId: spec.materialId,
@@ -211,7 +231,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
       throw new HttpError(409, 'approval_outdated', '项目主视觉在用户批准之后变化了，之前的批准不算数。请用户核对后重新批准。');
     }
     const key = generationKey({
-      materialId: spec.materialId, prompt: built.prompt, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio,
+      unitPrice: run.background?.price, materialId: spec.materialId, prompt: built.prompt, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio,
       model: inputs.model, visualSpecRevision: built.visualSpecRevision, heroAssetId, scenePlan,
     });
     if (key !== run.generationKey) {
@@ -221,8 +241,17 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
       at: now(), by: actor, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio,
       model: inputs.model, visualSpecRevision: built.visualSpecRevision,
     };
-    await projectStore.patchMaterial(project.projectId, row.id, withDispatch(row, spec, run, request), row);
-    noteTelemetry(req, { dispatch: 'claimed' });
+    if(body.preview!==true) {
+      const patch=withDispatch(row,spec,run,request);
+      if(batch) {
+        if (body.generationKey!==key) throw new HttpError(409,'approval_outdated','预检与派单不一致');
+        // Compare all siblings in the same transaction. A simultaneous cancel/edit must win or lose as a whole.
+        await projectStore.patchMaterials(project.projectId,batch.filter(r=>studioSpecOf(r)?.spec.run?.id===run.id)
+          .sort((a,b)=>a.id.localeCompare(b.id)).map(r=>r.id===row.id?{rowId:r.id,patch,expectedRow:row}:
+            {rowId:r.id,patch:{specs:r.specs},expectedRow:r}));
+      } else await projectStore.patchMaterial(project.projectId,row.id,patch,row);
+      noteTelemetry(req, { dispatch: 'claimed' });
+    }
     return {
       ...built,
       rowId: row.id,
@@ -234,11 +263,23 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     };
   });
 
+  app.post('/api/projects/:id/studio/sheet/items/:rowId/background', async req=>{
+    if (!req.tenant || actorOf(req)!=='agent'||!ctx.backgroundAsset) throw new HttpError(403,'tenant_required','后台任务需要实例身份');
+    const {project,projectStore}=await open(req,true);
+    const pid=project.projectId;
+    const rows=await projectStore.listMaterials(pid);
+    const row=rows.find(r=>r.id===(req.params as {rowId:string}).rowId);
+    if(!row)throw new HttpError(404,'material_not_found','清单行已删除');
+    return finishBackground(projectStore,pid,rows,row.id,bodyOf(req),(await visualOf(pid)).doc,
+      (id,raw)=>ctx.backgroundAsset!(req,pid,row,id,raw));
+  });
+
   app.post('/api/projects/:id/studio/sheet/runs', async (req, reply) => {
     const { project, projectStore } = await open(req, true);
     const rows = await projectStore.listMaterials(project.projectId);
     const runId = `run_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
     const body = bodyOf(req);
+    if(body.background===true && (!req.tenant||project.status!=='active'))throw new HttpError(403,'tenant_required','后台任务需要有效的实例和项目');
     const patches = approveRun(rows, body, actorOf(req), runId, now());
     const inputs = approvalInputs(body);
     const scenePlan = inputs.scenePlan === undefined || inputs.scenePlan === null ? null : scenePlanOf(inputs.scenePlan);
@@ -246,12 +287,12 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     if ((doc?.spec?.revision ?? 0) !== (inputs.visualSpecRevision ?? 0)) {
       throw new HttpError(409, 'visual_changed', '视觉规范在你批准之前刚改过，请刷新后重新核对生成内容和费用。');
     }
-    if (inputs.useHero && doc?.hero?.assetId !== inputs.heroAssetId) {
+    if (inputs.useHero && (doc?.hero?.assetId !== inputs.heroAssetId || (body.background===true && doc?.hero?.setAt!==body.heroSetAt))) {
       throw new HttpError(409, 'visual_changed', '项目主视觉在你批准之前刚改过，请刷新后重新核对生成内容和费用。');
     }
     // 批准不是一句“同意”：服务端按当前视觉事实和这一行的内容把最终提示词算出来，
     // 指纹随批准一起原子写入。任何一行构造失败或过期，整批都不写。
-    const keyed = patches.map((patch) => {
+    const keyed = patches.map((patch,index) => {
       const studio = studioSpecOf(patch.row);
       if (!studio) throw new HttpError(409, 'unsupported_material', '图像工作台还没有这种物料的规格，不能批准生成');
       const built = buildStudioPrompt({
@@ -262,9 +303,15 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
       }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });
       const heroAssetId = inputs.useHero ? doc?.hero?.assetId ?? null : null;
       const key = generationKey({
+        unitPrice: body.background===true ? body.unitPrice as number : undefined,
         materialId: studio.spec.materialId, prompt: built.prompt, aspectRatio: built.aspectRatio, exactRatio: built.exactRatio,
         model: inputs.model, visualSpecRevision: built.visualSpecRevision, heroAssetId, scenePlan,
       });
+      if (body.background===true) {
+        const seen=(body.rows as Record<string,unknown>[])[index]!;
+        if(seen.prompt!==built.prompt || seen.aspectRatio!==built.aspectRatio)
+          throw new HttpError(409,'approval_outdated','清单内容与预览不符，未批准本批');
+      }
       return { rowId: patch.rowId, patch: { specs: withGenerationKey(patch.specs, key) }, expectedRow: patch.row };
     });
     await projectStore.patchMaterials(project.projectId, keyed);
@@ -285,7 +332,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     })));
     return { cancelled: patches.length, sheet: await sheetOf(project, projectStore) };
   });
-  // Read-only candidate: no prompt, dispatch, upload, asset mutation or acceptance.
+  // Preview is read-only. Only an explicit save with a matching proof can create a draft asset.
   app.post(
     '/api/projects/:id/studio/sheet/items/:rowId/artwork',
     { bodyLimit: 12 * 1024 * 1024 },
@@ -314,6 +361,32 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
         throw new HttpError(400, 'invalid_file', '请仅上传一张 PNG 或 JPEG');
       const stale = () => new HttpError(409, 'stale_artwork', '物料已经变化，请刷新清单再处理');
       if (String(studio.spec.rev) !== form.fields.expectedRevision) throw stale();
+      if (form.fields.printAction!==undefined) {
+        reply.header('Cache-Control','private, no-store');
+        const action=form.fields.printAction;
+        if(action!=='preview'&&action!=='save'&&action!=='press') throw new HttpError(400,'invalid_print_action','未知操作');
+        const pid=project.projectId;
+        const row=await rowOf(req,projectStore,pid);
+        const {doc}=await visualOf(pid);
+        const start=printContext(pid,row,doc);
+        if(String(start.spec.rev)!==form.fields.expectedRevision) throw stale();
+        if(action==='press'&&(!press||form.fields.mode!=='standard'||!['0','3','5'].includes(form.fields.bleed??'')))
+          throw new HttpError(422,'invalid_press','请在已启用的印刷服务中选择原底图及出血');
+        if(action==='save' && (!/^[0-9a-f]{64}$/.test(form.fields.proofId??'') || form.fields.checked!=='yes'))
+          throw new HttpError(409,'proof_required','请先预览并逐字核对成稿');
+        const {meta,recipe,png}=await renderPrint(pid,row,doc,form.fields.mode??'',file.data,upscale);
+        const latest=await rowOf(req,projectStore,pid);
+        if (printContext(pid,latest,(await visualOf(pid)).doc).key!==recipe.contextKey) throw staleProof();
+        if(action==='preview') return {...meta,pressAvailable:press?.online(),data:png.toString('base64'),vector:meta.mode==='ink'?recipe.svg:undefined};
+        if(meta.proofId!==form.fields.proofId)throw staleProof();
+        if(action==='press'&&press){
+          const job=press.enqueue(req,latest,doc,recipe,file.data,Number(form.fields.bleed));
+          return reply.code(202).send({...meta,job});
+        }
+        if(!ctx.savePrint)throw new HttpError(503,'asset_store_unavailable','素材存储未配置');
+        const asset=await ctx.savePrint(req,row.materialId,studio.material.name,recipe,png);
+        return {...meta,asset};
+      }
       const result = await processArtwork(
         file.data,
         form.fields.mode ?? '',
@@ -406,6 +479,8 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     if (!row) throw new HttpError(404, 'material_not_found', '找不到该物料行');
     const studio = studioSpecOf(row);
     if (!studio) throw new HttpError(409, 'unsupported_material', '图像工作台还没有这种物料的规格，不能合成');
+    if (form.fields.expectedRevision !== undefined &&
+        (form.fields.expectedRevision !== String(studio.spec.rev) || row.assetId)) throw staleProof();
     const { doc } = await visualOf(project.projectId);
     // 底图文字残留反检（M3）：模型偶尔不听「不要画字」——残留会和我们的精确文字重影。
     // 这是建议性质检不是正确性闸门（文字正确性已由合成构造保证）：扫描结果如实记录+响应头告知，
