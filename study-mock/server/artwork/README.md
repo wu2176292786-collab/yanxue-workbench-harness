@@ -1,0 +1,51 @@
+# 研学图像工作台 · 素材后处理
+
+## 范围
+
+从已选中的清单行打开「素材处理」，用已有 PNG/JPEG 或当前画布图对照处理。前端只上传素材、模式、修订号与是否要求预览。后端 POST /api/projects/:id/studio/sheet/items/:rowId/artwork 认浏览器用户、项目写权限、行与版本。无外发、无付费生成、无归档写入，无权改变批次状态。处理后由老师逐字核对，下载候选。已压平的含字海报不能自动分层。新流程不会从画面读取项目事实。
+
+- ink 用于白底黑字或透明底深色字。固定二值阈值，透明 SVG。已确认、有标题、3∶1 到 20∶1 的印刷条幅另出带毫米尺寸的转曲预览。套版仅使用真实清单副标题、机构与日期，主标题轮廓来自图片，必须逐字核对。可识别的项目十六进制色用于底色和饰边，否则使用默认色。不会生成 Logo、二维码或认定可印。
+- color 适合少色标识和扁平插画，取最多 16 种主色，细小低频颜色、半透明和纹理可能损失。输出路径上限 12000，SVG 上限 4 MiB。
+- upscale 用于 8 位不透明彩色底图。CPU 分块 256，边缘重叠 8，亮度神经超分与回投校正，保留 35% 增强量，与 65% 双三次基底混合。宽高各 2 倍，PNG 最多 24 MiB。预览套版需勾选、清单已确认、输出不超过 600 万像素、比例相差小于 1%、有可绘制文字模板。此预览用现有合成器，输出为 PNG。
+- 前端上传上限 11 MiB，路由含封装上限 12 MiB。输入单边 8–8192 px，总像素 ≤4194304。每个后端进程只允许 1 个处理子进程，超时 45 秒，并发返回 429。多实例独立限流，网关需另核实。印前按清单全幅的双轴最小值估算，实际局部落位仍需复算。
+- NODE_ENV=production 时默认关闭素材入口和接口。仅在验收环境设 YX_STUDIO_ARTWORK=on 并重启，回滚设 off 并重启。开关只覆盖新增处理能力，印前规则和原有合成器不受影响。放行脚本只核验证据记录，未接管云端部署权限。
+
+## 依赖与复测
+
+从仓库根目录运行。Node 24，Python 3.11/3.12。字体脚本需要 curl、unzip 与 GitHub 访问，依赖安装需要 npm/PyPI，准备好后离线评测。云镜像构建上下文为 study-mock。固定的 OpenCV 4.12 组合需在 Linux 镜像验证。本机实测的 Python 3.14、OpenCV 5.0、NumPy 2.4.6 与镜像不同。
+
+```sh
+python3 -m venv /tmp/yx-artwork-venv
+. /tmp/yx-artwork-venv/bin/activate
+python3 -m pip install -r study-mock/server/artwork/requirements.txt Pillow
+node study-mock/server/scripts/fetch-fonts.mjs
+npm ci --prefix study-mock/server
+npm ci --prefix plugins/study-material-design
+npm ci --prefix scripts/lint
+npm ci --prefix runtime
+D="$(mktemp -d)"
+A=study-mock/server/artwork
+node "$A/check-vector.mjs" "$D"
+python3 "$A/check-materials.py" "$D/materials.json"
+python3 "$A/check-materials.py" "$D/holdout.json" --holdout
+node "$A/check-load.mjs" "$D/load.json"
+node scripts/sync-studio-core.mjs --check
+node scripts/check.mjs --only plugins/study-material-design,study-mock/server --json "$D/check.json"
+```
+
+额外照片检查需将 [OpenCV 的样本](https://github.com/opencv/opencv/tree/4.x/samples/data) 中 fruits、baboon、building、butterfly、squirrel_cls 五张 .jpg 放到单独目录。执行 `python3 study-mock/server/artwork/check-sr.py /path/to/data /tmp/sr.json`，脚本校验原文件 Git blob。素材目录每类按文件名排序，前两张 15×2 用于调试，余下 53 张用于留出验证。两组分别要求 PSNR 平均增益大于 0 且至少 60% 获益。以后变更参数须补新盲测集。目标是对照原图的保真度，不代表人眼感受、字形正确或实际印刷质量。check-load 为同一文件串行 30 次，仅测本机子进程层。
+
+## 生产验收
+
+执行 `node study-mock/server/artwork/release.mjs --template > /tmp/release.json`，录入证据后运行 `node study-mock/server/artwork/release.mjs /tmp/release.json`。失败退出 1。不要把含用户素材或个人信息的验收记录提交到代码库。
+
+1. 记录待验版本和技术报告，确认目标镜像构建、字体加载、离线回归、工作台操作、原生生图审批和隔离检查通过。全仓检查遗留问题要由维护者处理或明确记录。技术记录不可以只有自报结论。
+2. 六类各 5 张独立授权样本，两人分开对照原件，10 倍查断笔、粘连、色块、人物变化与接缝。核对清单原文、尺寸和留白。关键错误零容忍。记录「采用」「保留原图」「退回」，保留原图需有合理性证据。每组至少 4 张双人通过，总计至少 27 张。增加实际采用至少 18 张的要求，避免靠全部保留原图过关。
+3. 条幅与易拉宝各有一次印厂打样合格凭据，确认工艺、安全区、可读性和现场观距。目标容器在至少 100 万像素输入下完成 30 次串行任务，全链路 P95 ≤10 秒，容器峰值 RSS/限额 ≤70%，单独并发探测须拒绝第二请求，无意外失败、OOM、越权或扣费。只填证据编号，脚本无法判断证据真实性。
+4. 若真实样本、工艺或资源未过，保留现有生产流程。未来如需更强超分，以相同评测集核验推理延迟和退化样本后再选引擎。
+
+## 代码与方法来源
+
+- [ImageTracerJS 1.2.6](https://github.com/jankovicsandras/imagetracerjs) 原始 imagetracer.js Git blob 97f6558a304ff574e176067e1ca2edfd6c06186a。vendor/imagetracer.cjs 保留 Unlicense，整理尾部空白并移除 layeringstep 中未使用的局部变量。
+- [TF-ESPCN](https://github.com/fannymonori/TF-ESPCN) 的 ESPCN_x2.pb 原始 Git blob b82214f9fb29449b52f6d3f533f01f6be53c41eb，原仓 Apache 2.0 许可见 vendor/ESPCN-LICENSE，启动时校验 SHA-256。原模型文件保持不变，加载时以 NumPy 完成 DepthToSpace。
+- [Infinite Canvas](https://github.com/basketikun/infinite-canvas) 和 [InvokeAI](https://github.com/invoke-ai/InvokeAI) 参考已有素材复用和分层操作。[VTracer](https://github.com/visioncortex/vtracer) 与 [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) 参考分色曲线和分块思路。上述四个项目未作为运行依赖。

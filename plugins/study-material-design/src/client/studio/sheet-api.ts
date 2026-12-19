@@ -8,6 +8,7 @@ import { MATERIAL_PROMPTS, type ScenePlan } from './prompts.ts'
 export type SheetState = 'unconfirmed' | 'incomplete' | 'ready' | 'requested' | 'changed' | 'done'
 export interface SheetItem {
   rowId: string
+  artworkEnabled?: boolean
   supported: boolean
   materialId?: string
   projectMaterialId: string

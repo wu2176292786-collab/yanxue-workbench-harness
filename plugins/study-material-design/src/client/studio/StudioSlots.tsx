@@ -28,6 +28,7 @@ import { createSheetStore } from './sheet-store.ts'
 import { BatchDialog } from './BatchDialog.tsx'
 import { HandoverDialog } from './HandoverDialog.tsx'
 import { eligible, entryFor, FACT_KEY, type BatchEntry } from './batch.ts'
+import { ArtworkPanel } from './ArtworkPanel.tsx'
 import { SheetBlock } from './SheetBlock.tsx'
 import { track } from '../telemetry.ts'
 
@@ -791,6 +792,8 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
         : <ProjectHeader projectName={projectName} spec={projectSpec} busy={specBusy || busy || visualLoading} onEdit={() => { setSpecError(null); setEditingSpec(true) }} onCreate={createSpec} />}
       {specError && !editingSpec && <p className="yx-ms-error" role="alert">{specError}</p>}
 
+      {projectId && activeRow?.artworkEnabled && <ArtworkPanel key={JSON.stringify([projectId,activeRow.rowId,activeRow.revision,selected?.id])}
+        projectId={projectId} row={activeRow} readCanvas={selected && !busy ? api.selectedBlob : undefined} />}
       {shownDiffers && <button type="button" className="yx-ms-restore" onClick={() => update(applyGeneration(s, shown))}>载入这张图的内容</button>}
 
       <div className={`yx-ms-field${invalid.includes('__size') ? ' is-invalid' : ''}`} data-field="__size">

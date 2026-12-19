@@ -7,6 +7,12 @@
 # 项目/素材/工作区属于租户数据，不打进镜像，beta 用户使用时自行产生。
 # entrypoint 在卷为空时复制种子；已初始化的卷不会被覆盖。
 
+FROM node:24-bookworm-slim AS studio-fonts
+WORKDIR /type
+RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY server/scripts/fetch-fonts.mjs ./scripts/
+RUN node scripts/fetch-fonts.mjs && rm -rf fonts/.tmp-download
+
 FROM node:24-bookworm-slim
 
 WORKDIR /app
@@ -14,6 +20,13 @@ WORKDIR /app
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --no-audit --no-fund --fetch-retries=8 --fetch-timeout=120000
 
+# CPU-only artwork workers. No model download or provider credentials at runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY server/artwork/requirements.txt ./artwork/
+RUN python3 -m venv /opt/artwork && /opt/artwork/bin/pip install --no-cache-dir -r artwork/requirements.txt
+ENV PATH="/opt/artwork/bin:${PATH}"
+COPY --from=studio-fonts /type/fonts ./fonts
+COPY server/artwork ./artwork
 COPY server/src ./src
 COPY server/migrations ./migrations
 COPY server/tsconfig.json ./tsconfig.json

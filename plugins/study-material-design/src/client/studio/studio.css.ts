@@ -1,6 +1,27 @@
 import { BATCH_CSS } from './batch.css.ts'
 /** 图像工作台里物料库与物料面板的样式。选择器都以 yx-ms- 开头，不影响 dsh-image-gen 自己的界面。 */
 export const MATERIAL_STUDIO_CSS = `
+.yx-quality{width:min(900px,92vw);max-height:90vh;border:0;border-radius:18px;padding:0;background:white;color:#1e293b;box-shadow:0 22px 80px #11264133;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.yx-quality::backdrop{background:#14223970}
+.yx-quality header,.yx-quality footer,.yx-quality-tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.yx-quality header,.yx-quality footer{padding:16px 24px;justify-content:space-between;border-block:1px solid #edf0f4}
+.yx-quality main{padding:18px 24px}
+.yx-quality h2,.yx-quality figure{margin:0}
+.yx-quality p{color:#526177;margin:12px 0}
+.yx-quality [role=alert]{color:#b42318}
+.yx-quality small,.yx-quality figcaption{color:#526177;font-size:13px}
+.yx-quality :is(button,a){display:inline-flex;border-radius:9px;background:#fff;border:1px solid #d8e1eb;padding:8px 13px;color:inherit;font:inherit;cursor:pointer;text-decoration:none}
+.yx-quality button[aria-pressed=true]{background:#edf6ff;color:#115eb1;border-color:#a5caff}
+.yx-quality [data-primary],.yx-quality a{background:#195ec4;color:white;border-color:#195ec4;margin-left:auto}
+.yx-quality button:disabled{opacity:.48;cursor:default}
+.yx-quality .yx-quality-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.yx-quality figcaption{margin:0 0 6px}
+.yx-quality figure>div{display:grid;place-items:center;background:#f4f6f9;height:245px;border-radius:10px;overflow:auto;font-size:12px;color:#64748b}
+.yx-quality img{display:block;width:100%;max-height:240px;object-fit:contain}
+.yx-quality .zoom figure>div{display:block}
+.yx-quality .zoom img{max-height:none;max-width:none;width:250%}
+.yx-quality figure{margin-bottom:12px}
+@media(max-width:600px){.yx-quality .yx-quality-pair{grid-template-columns:1fr}.yx-quality figure>div{height:160px}.yx-quality img{max-height:160px}}
 /* 布局：物料库作为工作台网格的第一列 */
 .dsh-ig-workbench-grid:has(> .yx-ms-library){grid-template-columns:212px minmax(150px,200px) minmax(0,1fr) minmax(286px,340px)}
 .dsh-ig-workbench-grid.is-sidebar-collapsed:has(> .yx-ms-library){grid-template-columns:212px minmax(0,1fr) minmax(286px,340px)}

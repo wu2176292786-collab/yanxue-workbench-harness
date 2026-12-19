@@ -783,8 +783,9 @@ export function apply(ctx: Context, config: Config): void {
           }
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition
-          // Versioned project handbooks are tenant-private even on an error response.
-          if (/^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname) ||
+          // Keep tenant artwork and project handbooks private, including failed responses.
+          if (/^\/study\/api\/projects\/[^/]+\/studio\/sheet\/items\/[^/]+\/artwork$/.test(url.pathname) ||
+              /^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname) ||
               /^\/study\/api\/projects\/[^/]+\/planning\/student-a5(?:\/|$)/.test(url.pathname)) {
             responseHeaders['cache-control'] = 'private, no-store'
             responseHeaders['x-content-type-options'] = 'nosniff'
