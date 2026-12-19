@@ -54,6 +54,8 @@ export interface SvgDocInput {
   /** 底图（插画）：data base64 与 mime。缺省时是纯排版稿（预览/打样用）。 */
   baseImage?: { data: string; mimeType: 'image/png' | 'image/jpeg' } | null;
   gradients?: GradientDef[];
+  /** Optional named groups, in paint order, for independent editing after outlining. */
+  layers?: { id: string; nodes: Node[] }[];
   nodes: Node[];
 }
 
@@ -108,7 +110,9 @@ export function buildSvg(input: SvgDocInput): string {
   const base = input.baseImage
     ? `<image href="data:${input.baseImage.mimeType};base64,${input.baseImage.data}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`
     : '';
-  const body = input.nodes.map((n) => (n.kind === 'text' ? textEl(n, W, H) : rectEl(n, W, H))).join('\n');
+  const elements = (nodes: Node[]) => nodes.map((n) => (n.kind === 'text' ? textEl(n, W, H) : rectEl(n, W, H))).join('\n');
+  const body = [elements(input.nodes), ...(input.layers ?? []).filter(layer => layer.nodes.length)
+    .map(layer => `<g id="${esc(layer.id)}">${elements(layer.nodes)}</g>`)].filter(Boolean).join('\n');
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
     defs.length ? `<defs>${defs.join('')}</defs>` : '',

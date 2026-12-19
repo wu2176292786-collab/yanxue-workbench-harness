@@ -16,7 +16,7 @@ process.env.AUTH_REQUIRED = 'false';
 process.env.NODE_ENV = 'test';
 process.env.YX_LOCAL_TRUST_BROWSER = '1';
 
-const { printPixels, remapForBleed, composePrint, imageSize, PRINT_PIXEL_CAP } = await import('../src/studio/compositor/service.ts');
+const { printPixels, remapForBleed, composePrint, PRINT_PIXEL_CAP } = await import('../src/studio/compositor/service.ts');
 
 async function solidPng(width, height, color = '#7fb8e6') {
   const { Resvg } = await import('@resvg/resvg-js');

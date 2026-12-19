@@ -16,7 +16,7 @@ import { HttpError } from '../../errors.ts';
 export interface UpscaleDriver {
   name: string;
   /** 把 image 放大/重采样到 targetWidth×targetHeight，返回 PNG。 */
-  upscale(image: Buffer, targetWidth: number, targetHeight: number): Promise<Buffer>;
+  upscale(image: Buffer, targetWidth: number, targetHeight: number, contentCrop?: boolean): Promise<Buffer>;
 }
 
 /** HTTP 超分服务驱动：POST multipart（file + width + height），返回 PNG 字节。 */
@@ -63,14 +63,14 @@ export function espcnUpscaleDriver(opts: { timeoutMs?: number; maxBuffer?: numbe
   let running = 0;
   return {
     name: 'espcn-local-x2chain',
-    async upscale(image, targetWidth, targetHeight) {
+    async upscale(image, targetWidth, targetHeight, contentCrop = false) {
       if (running >= 1) throw new HttpError(429, 'upscale_busy', '超分正在处理其他请求，请稍后再试');
       running++;
       try {
         return await new Promise<Buffer>((resolve, reject) => {
           const child = execFile(
             'python3',
-            ['upscale.py', String(targetWidth), String(targetHeight)],
+            ['-P', 'upscale.py', String(targetWidth), String(targetHeight), ...(contentCrop ? ['crop'] : [])],
             {
               cwd: root,
               timeout: timeoutMs,

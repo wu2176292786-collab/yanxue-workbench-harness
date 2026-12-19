@@ -24,6 +24,8 @@ export type AssetContentType =
 export type AssetMediaKind = 'image' | 'document';
 
 export interface Asset {
+  /** Only set by the print service. Not writable via upload or asset metadata patches. */
+  printRecipe?: import('../studio/print-proof.ts').PrintRecipe;
   id: string;
   kind: 'upload';
   filename: string;

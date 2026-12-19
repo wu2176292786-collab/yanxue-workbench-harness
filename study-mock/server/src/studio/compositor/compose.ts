@@ -8,7 +8,7 @@
  */
 import { Resvg } from '@resvg/resvg-js';
 import { FONT_REGISTRY, requiredFontFiles } from './fonts.ts';
-import { buildSvg, type GradientDef, type Node, type TextNode } from './svgdoc.ts';
+import { buildSvg, type Node, type TextNode } from './svgdoc.ts';
 import { fitFontScale, wrapText } from './fit.ts';
 
 export interface Palette {

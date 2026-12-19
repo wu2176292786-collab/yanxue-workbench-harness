@@ -66,14 +66,43 @@ export function assetFileUrl(a: Asset): string {
   return `/api/files/${key(a)}`;
 }
 function assetView(a: Asset) {
+  const { printRecipe: _recipe, ...visible } = a;
   return {
-    ...a,
+    ...visible,
     mediaKind: a.mediaKind ?? (a.contentType.startsWith('image/') ? 'image' : 'document'),
     url: assetFileUrl(a),
   };
 }
 function id(req: FastifyRequest) {
   return (req.params as { id: string }).id;
+}
+
+async function persistAsset(store:AssetStore, asset:Asset, bytes:Buffer) {
+      const path = join(FILES_DIR, key(asset));
+      await mkdir(dirname(path), { recursive: true });
+      try {
+        await writeFile(path, bytes, { flag: 'wx' });
+        await store.create(asset);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') await rm(path, { force: true });
+        throw err;
+      }
+}
+
+export async function savePrintAsset(req: FastifyRequest, store:AssetStore|undefined, tenantId:string|null,
+  materialId:string, name:string, recipe:NonNullable<Asset['printRecipe']>, png:Buffer) {
+  if(!store)throw new HttpError(503,'asset_store_unavailable','素材存储未配置');
+  if(config.auth.required&&!req.user&&!tenantId)throw new HttpError(401,'auth_required','请先登录');
+  const now=new Date().toISOString();
+  const asset:Asset={
+    id:'a_'+randomUUID(),kind:'upload',source:'studio-print',filename:name.replaceAll('/','-').slice(0,90)+'-'+recipe.label+'.png',
+    contentType:'image/png',mediaKind:'image',width:recipe.width,height:recipe.height,size:png.length,
+    projectId:recipe.projectId,materialRowId:recipe.rowId,materialId,printRecipe:recipe,
+    tags:[name,recipe.label],folderId:null,workspaceId:null,ownerUserId:req.user?.id??null,
+    tenantId,anonKey:req.user?null:anonKeyOf(req),createdAt:now,updatedAt:now,trashedAt:null,
+  };
+  await persistAsset(store,asset,png);
+  return {id:asset.id,url:assetFileUrl(asset)};
 }
 
 export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): void {
@@ -241,18 +270,21 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
         updatedAt: now,
         trashedAt: null,
       };
-      const path = join(FILES_DIR, key(asset));
-      await mkdir(dirname(path), { recursive: true });
-      try {
-        await writeFile(path, file.data, { flag: 'wx' });
-        await store.create(asset);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') await rm(path, { force: true });
-        throw err;
-      }
+      await persistAsset(store, asset, file.data);
       return reply.code(201).send({ asset: assetView(asset) });
     },
   );
+  // Only trusted, fully outlined banner masters can be downloaded. Uploaded SVG is never served.
+  app.get('/api/assets/:id/print-source',async(req,reply)=>{
+    const {store,scope,workspaceIds,tenantId}=await access(req);
+    const asset=await store.read(id(req),scope,workspaceIds,tenantId);
+    const rec=asset.printRecipe;
+    if(asset.trashedAt || !rec || rec.mode!=='ink' || rec.projectId!==asset.projectId || rec.rowId!==asset.materialRowId)
+      throw new HttpError(404,'no_print_source','这份素材没有可下载的矢量条幅');
+    return reply.header('Content-Disposition','attachment; filename="banner-'+asset.id+'.svg"')
+      .header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff')
+      .type('application/octet-stream').send(Buffer.from(rec.svg));
+  });
   app.get('/api/assets', async (req) => {
     const { store, scope, workspaceIds, tenantId } = await access(req);
     const q = req.query as Record<string, unknown>;

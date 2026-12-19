@@ -54,6 +54,8 @@ async function processLayer(file: Buffer, sr: boolean, args: string[]) {
         (err, out) => {
           if (!err && out.length) return resolve(out);
           if (err?.killed) return reject(new HttpError(504, 'artwork_timeout', '处理超时，请缩小素材或分层处理'));
+          if (err?.code === 24)
+            return reject(new HttpError(422, 'print_limit', '裁切后太窄或高清稿超过 1200 万像素，请保留原尺寸版或分层处理'));
           if (err?.code === 22)
             return reject(new HttpError(422, 'opaque_required', '超分仅支持不透明底图，请保留原透明图层'));
           if (err?.code === 21 || err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
@@ -102,4 +104,20 @@ export async function processArtwork(file: Buffer, mode: string, materialId: str
     outputPrint: sr ? measurePrint(materialId, placement, output.width, output.height) : null,
     reviewRequired: true,
   };
+}
+
+// Only print proofs request trimming. Standalone artwork remains an exact 2× of the full source.
+export async function enhanceForPrint(file: Buffer, ratio: number) {
+  if (!artworkEnabled()) throw new HttpError(503,'artwork_off','素材处理未开启');
+  const source = inspectInput(file);
+  if (!Number.isFinite(ratio) || ratio <= 0) throw new HttpError(400,'invalid_size','无效的成品比例');
+  const png = await processLayer(file,true,['-P','upscale.py',String(ratio)]);
+  const {width, height, mimeType} = imageSize(png);
+  const cropped = Math.abs(source.width/source.height/ratio-1) > 0.005;
+  if (mimeType!=='image/png'||width*height>12000000||width%2||height%2||
+    width>source.width*2||height>source.height*2||
+    (!cropped && (width!==source.width*2 || height!==source.height*2))||
+    (cropped && ((width!==source.width*2 && height!==source.height*2) || Math.abs(width/height/ratio-1)>0.01)))
+    throw new HttpError(422,'print_ratio','无法按成品比例安全裁切，请核对底图');
+  return {png,cropped};
 }

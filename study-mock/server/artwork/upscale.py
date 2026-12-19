@@ -71,6 +71,27 @@ def enhance(src, net, tile=256):
     return cv.addWeighted(cv.resize(src,(w*2,h*2),interpolation=cv.INTER_CUBIC),0.65,result,0.35,0)
 
 
+def crop_print(src, target):
+    """Pick the busiest band as in crop-to-ratio.py. Support vertical as well as horizontal trims."""
+    h, w = src.shape[:2]
+    if abs((w/h)/target - 1) <= 0.005:
+        return src
+    vertical = w/h < target
+    axis = src if vertical else src.transpose(1, 0, 2)
+    count = round(w/target if vertical else h*target)
+    if count < 8:
+        sys.exit(24)
+    gray = cv.cvtColor(axis, cv.COLOR_BGR2GRAY)
+    small = cv.resize(gray, (64, min(len(axis), 512)), interpolation=cv.INTER_AREA)
+    mean = small.mean(axis=1)
+    weight = small.std(axis=1) + np.abs(mean - np.median(mean))
+    center = (float(np.average(np.arange(len(weight)) + 0.5, weights=weight))/len(weight)
+              if weight.sum() else 0.5)
+    start = max(0, min(len(axis)-count, round(center*len(axis)-count/2)))
+    cropped = axis[start:start+count]
+    return cropped if vertical else cropped.transpose(1, 0, 2)
+
+
 def fit(src, net, tw, th, max_pass_pixels=26000000, max_passes=4):
     # Chain ×2 passes until a uniform scale covers both target dimensions.
     # Never interpolate up beyond what the model produced: overshoot, then
@@ -101,12 +122,20 @@ if __name__ == "__main__":
     if src.shape[2] == 4 and np.any(src[:, :, 3] < 255):
         sys.exit(22)
     net = load_net()
-    if len(sys.argv) == 3:
+    if len(sys.argv) == 2:
+        cropped = crop_print(src[:, :, :3], float(sys.argv[1]))
+        if cropped.shape[0]*cropped.shape[1]*4 > 12000000:
+            sys.exit(24)
+        image = enhance(cropped, net)
+    elif len(sys.argv) == 3 or (len(sys.argv) == 4 and sys.argv[3] == "crop"):
         tw, th = int(sys.argv[1]), int(sys.argv[2])
         if not (8 <= tw <= 20000 and 8 <= th <= 20000):
             print(f"target {tw}x{th} outside 8..20000px bound", file=sys.stderr)
             sys.exit(24)
-        image = fit(src[:, :, :3], net, tw, th)
+        base = src[:, :, :3]
+        if len(sys.argv) == 4:
+            base = crop_print(base, tw/th)
+        image = fit(base, net, tw, th)
     else:
         image = enhance(src[:, :, :3], net)
     ok, data = cv.imencode(".png", image, [cv.IMWRITE_PNG_COMPRESSION, 3])
