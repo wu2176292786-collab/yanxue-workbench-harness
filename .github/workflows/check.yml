@@ -40,6 +40,7 @@ jobs:
         run: |
           python -m pip install Pillow==12.2.0 -r study-mock/server/artwork/press/requirements.txt
           node study-mock/server/scripts/fetch-fonts.mjs
+          node study-mock/server/scripts/fetch-ocrdata.mjs
       - name: 全仓库检查
         run: node scripts/check.mjs --install --json check-result.json
       - name: 素材质量回归
