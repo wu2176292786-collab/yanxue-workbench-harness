@@ -584,10 +584,10 @@ services:
       YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
       YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
       YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
-      # 手册隔离渲染签名服务（2026-12-18）：实例插件经内网调用；admin 令牌用于销毁吊销。
-      # 该服务在可选 overlay docker-compose.handbook.yml 里，未部署时留空即可。
-      YX_HANDBOOK_RENDER_BASE: http://172.32.40.15:8081
-      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:-}
+      # 手册隔离渲染签名服务（2026-12-18）：两项配置（YX_HANDBOOK_RENDER_BASE /
+      # YX_HANDBOOK_ADMIN_TOKEN）只在可选 overlay docker-compose.handbook.yml 里注入。
+      # 默认链缺省即空值，spawner 按「未开通」处理，不会把手册服务地址下发给实例——
+      # 不能靠「地址无人应答」实现禁用（凭据误投风险）。
       # 内网 web 代理（2026-12-05）：实例搜索/抓取走 .12；令牌复用平台分发令牌。
       YX_INSTANCE_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）

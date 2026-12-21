@@ -6,13 +6,22 @@
 #
 # 部署方式（在 base 的 -f / --env-file 链末尾追加本文件）：
 #   docker compose -f docker-compose.yml -f docker-compose.handbook.yml \
-#     --env-file .env up -d handbook-render
+#     --env-file .env up -d spawner handbook-render
 #
 # ⚠️ 需要 .env 里配好 YX_HANDBOOK_ADMIN_TOKEN（见 .env.example 末尾的注释块）。
-# ⚠️ spawner 的 YX_HANDBOOK_RENDER_BASE 指向 http://172.32.40.15:8081：
-#    不启动本服务时该地址无人应答，手册验签链路不可用，其余功能不受影响。
+# ⚠️ 本 overlay 同时给 spawner 注入手册地址与令牌：启用时必须对整个链跑
+#    `up -d`（或至少 up -d spawner handbook-render），只 up handbook-render
+#    不会更新已在运行的 spawner——地址不下发，实例插件仍显示「尚未开通」。
+# ⚠️ 默认链（无本 overlay）spawner 两项配置为空，按「未开通」处理，
+#    不把手册地址下发给实例，手册验签链路不可用，其余功能不受影响。
 
 services:
+  # 手册启用开关：spawner 只有挂本 overlay 才拿到手册服务地址和吊销令牌。
+  spawner:
+    environment:
+      YX_HANDBOOK_RENDER_BASE: http://172.32.40.15:8081
+      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
+
   # 唯一持钥者：拉后端已核对章节 → python-docx/LibreOffice 渲染 → Ed25519 签名 →
   # 上传 + 回读比对。私钥只在 handbook-keys 卷（0700），实例容器够不着。
   handbook-render:

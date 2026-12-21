@@ -124,10 +124,15 @@ python3 -I -B prepare-proof-env.py .env --a5-pilot
 
   ```sh
   docker compose -f docker-compose.yml -f docker-compose.handbook.yml \
-    --env-file .env up -d handbook-render
+    --env-file .env up -d spawner handbook-render
   ```
 
-  不启用时不配该变量即可（spawner 端默认空值）；spawner 里 `YX_HANDBOOK_RENDER_BASE` 指向的 172.32.40.15 无人应答时，仅手册验签链路不可用。
+  ⚠️ **必须同时重建 spawner**：overlay 把 `YX_HANDBOOK_RENDER_BASE` /
+  `YX_HANDBOOK_ADMIN_TOKEN` 注入 spawner 环境，只 `up handbook-render` 不会
+  更新已在运行的 spawner——地址不下发，实例插件仍显示「尚未开通手册文件核验」。
+  默认链（不挂 overlay）spawner 两项配置为空，spawner 按「未开通」处理，
+  **不会把手册服务地址下发给实例**；这是有意设计：禁用靠配置缺失，
+  不靠「地址无人应答」（避免租户凭据误投到无人审计的地址）。
 
 ### 首次部署步骤
 

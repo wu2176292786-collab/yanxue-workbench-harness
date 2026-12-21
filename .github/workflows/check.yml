@@ -134,7 +134,7 @@ jobs:
         with:
           node-version: '24'
       - name: 内网地址冲突检查器的自检
-        run: node scripts/check-compose-subnets.mjs --self-test
+        run: node scripts/check-compose-addresses.mjs --self-test
       - name: 生产 compose 链校验
         run: node scripts/check-compose.mjs
 

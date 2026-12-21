@@ -41,7 +41,7 @@ const EXTRA = [
   { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
   // 生产 compose 链校验：要 docker compose（本机没有时该步按环境不满足退出 2，记 fail——CI 必跑）。
   { id: 'repo:compose-validatable', title: '生产 compose 链可校验（变量覆盖/渲染/内网地址）', cmd: ['node', 'scripts/check-compose.mjs'] },
-  { id: 'repo:compose-subnets-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-subnets.mjs', '--self-test'] },
+  { id: 'repo:compose-addresses-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-addresses.mjs', '--self-test'] },
 ]
 
 const baselineFile = join(root, 'scripts/check-baseline.json')
