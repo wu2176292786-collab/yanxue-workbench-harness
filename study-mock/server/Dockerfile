@@ -34,7 +34,11 @@ ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
 ARG APT_MIRROR=mirrors.aliyun.com
 RUN set -eux; sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; node -e 'require("node:fs").writeFileSync("/tmp/yx-apt-ca.pem",require("node:tls").rootCertificates.join("\n")+"\n")'; ok=0; for attempt in 1 2 3 4 5; do if apt-get -o Acquire::Retries=5 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem update && apt-get -o Acquire::Retries=5 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem install -y --no-install-recommends python3-venv ca-certificates; then ok=1; break; fi; echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; done; [ "$ok" = 1 ]; rm -rf /var/lib/apt/lists/*
 COPY server/artwork/requirements.txt ./artwork/
-RUN python3 -m venv /opt/artwork && /opt/artwork/bin/pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -r artwork/requirements.txt
+# wheelhouse 预播种子（不入库，构建前用宿主网络预下载——容器网络对 aliyun
+# CDN 大文件实测 200KB/s 拨号速，宿主同文件 15MB/s；2026-12-21 实证）。
+# --no-index 确定性离线安装：wheel 缺失即构建失败，无静默网络回退。
+COPY server/artwork/wheelhouse/cp311/ /tmp/wheelhouse/
+RUN python3 -m venv /opt/artwork && /opt/artwork/bin/pip install --no-cache-dir --no-index --find-links=/tmp/wheelhouse -r artwork/requirements.txt && rm -rf /tmp/wheelhouse
 ENV PATH="/opt/artwork/bin:${PATH}"
 COPY --from=studio-fonts /type/fonts ./fonts
 COPY --from=studio-fonts /type/ocrdata ./ocrdata

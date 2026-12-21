@@ -3,8 +3,9 @@ FROM python:3.12-slim-bookworm
 WORKDIR /app
 COPY artwork/requirements.txt ./artwork/
 COPY artwork/press/requirements.txt ./artwork/press/
-ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
-RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} -r artwork/press/requirements.txt
+# wheelhouse 预播种子（同主镜像实证：容器网络大文件拨号速，离线安装确定性优先）。
+COPY artwork/wheelhouse/cp312/ /tmp/wheelhouse/
+RUN pip install --no-cache-dir --no-index --find-links=/tmp/wheelhouse -r artwork/press/requirements.txt && rm -rf /tmp/wheelhouse
 COPY artwork/upscale.py ./artwork/
 COPY artwork/vendor/realesr-animevideov3-x4.param artwork/vendor/realesr-animevideov3-x4.bin ./artwork/vendor/
 COPY artwork/press/ ./artwork/press/
