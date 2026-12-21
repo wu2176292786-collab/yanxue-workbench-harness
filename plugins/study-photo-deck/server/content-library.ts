@@ -64,7 +64,7 @@ export function writePhotoKeyMap(map: Record<string, string>) {
 /** spec 里的 photo key 解析为路径 */
 export function resolvePhotos(specs: SlideSpec[], lib: Array<{ key: string; path: string }>): SlideSpec[] {
   const byKey = Object.fromEntries(lib.map((e) => [e.key, e.path]))
-  const resolve = (p: string) => byKey[p] ?? p
+  const resolve = (p: string) => { if (!p) return ''; if (byKey[p]) return byKey[p]!; return p.startsWith('/') && existsSync(p) ? p : '' }
   return specs.map((spec) => {
     const out = { ...spec } as Record<string, unknown>
     if (typeof out.photo === 'string') out.photo = resolve(out.photo as string)

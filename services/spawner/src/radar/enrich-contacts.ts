@@ -128,7 +128,8 @@ async function getDispatcher(): Promise<import("undici").ProxyAgent | null> {
   }
   try {
     const { ProxyAgent } = await import("undici");
-    proxyDispatcher = new ProxyAgent({ uri: proxyUrl, requestTls: { rejectUnauthorized: false } });
+    const allowInsecure = process.env.YX_RADAR_INSECURE_TLS === "1";
+    proxyDispatcher = new ProxyAgent({ uri: proxyUrl, requestTls: { rejectUnauthorized: !allowInsecure } });
   } catch {
     proxyDispatcher = null;
   }

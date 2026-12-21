@@ -428,7 +428,7 @@ config 链：`YX_HANDBOOK_RENDER_BASE`（spawner env，compose 里固定 `http:/
 - `services/spawner/src/config.ts`：新增 `instances.handbookRenderBase`（`YX_HANDBOOK_RENDER_BASE`）与 `instances.handbookAdminToken`（`YX_HANDBOOK_ADMIN_TOKEN`）。
 - `services/spawner/src/instances/manager.ts`：`buildTenantEnv` 注入 `YX_HANDBOOK_RENDER_BASE`（未配置不注入）；`destroyInstance` 调 `POST /admin/revoke`（失败只记日志不阻塞销毁）。
 - `deploy/images/harness/entrypoint.mjs`：FORBIDDEN 加 `YX_HANDBOOK_ADMIN_TOKEN`、`YX_HANDBOOK_PRIVATE_KEY_FILE`。
-- `deploy/cloud/docker-compose.yml`：新增 `handbook-render`（172.32.40.14:8081，卷 handbook-keys/handbook-registry，healthcheck）；study-backend 加 `YX_HANDBOOK_PUBLIC_KEYS_FILE`（registry 卷 ro）+ `YX_HANDBOOK_STORE_DIR`（handbook-store 卷）+ 两卷挂载；spawner 加 `YX_HANDBOOK_RENDER_BASE`/`YX_HANDBOOK_ADMIN_TOKEN`；新增三个卷。YAML 经 Python 解析验证。
+- `deploy/cloud/docker-compose.yml`：新增 `handbook-render`（172.32.40.15:8081，卷 handbook-keys/handbook-registry，healthcheck）；study-backend 加 `YX_HANDBOOK_PUBLIC_KEYS_FILE`（registry 卷 ro）+ `YX_HANDBOOK_STORE_DIR`（handbook-store 卷）+ 两卷挂载；spawner 加 `YX_HANDBOOK_RENDER_BASE`/`YX_HANDBOOK_ADMIN_TOKEN`；新增三个卷。YAML 经 Python 解析验证。
 - `deploy/cloud/.env.example`：加 `YX_HANDBOOK_ADMIN_TOKEN`。
 - 测试：spawner 全量 **368 pass / 0 fail**（4 skip 为 opt-in）；含新增 env 注入断言与销毁吊销钩子（成功/失败不阻塞）测试。
 

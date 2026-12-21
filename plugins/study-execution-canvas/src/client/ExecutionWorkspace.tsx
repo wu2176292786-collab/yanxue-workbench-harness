@@ -75,14 +75,28 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
   useLayoutEffect(() => {
     const el = rootRef.current
     if (!el) return
-    const update = () => setLaneWidth(w => {
-      const next = Math.round(el.clientWidth)
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let raf: number | null = null
+    const quantize = (raw: number) => (raw >= 1150 ? 1200 : Math.max(280, Math.round(raw / 40) * 40))
+    const apply = () => setLaneWidth(w => {
+      const next = quantize(el.clientWidth)
       return w === next ? w : next
     })
-    update()
-    const ro = new ResizeObserver(update)
+    apply()
+    const ro = new ResizeObserver(() => {
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = null
+        if (raf !== null) cancelAnimationFrame(raf)
+        raf = requestAnimationFrame(() => { raf = null; apply() })
+      }, 80)
+    })
     ro.observe(el)
-    return () => ro.disconnect()
+    return () => {
+      ro.disconnect()
+      if (timer !== null) clearTimeout(timer)
+      if (raf !== null) cancelAnimationFrame(raf)
+    }
   }, [])
   const layout = useMemo(() => layoutForWidth(laneWidth), [laneWidth])
   const graph = useMemo(() => buildGraph(exec, derived, catalog, expandedStage, layout), [exec, derived, catalog, expandedStage, layout])

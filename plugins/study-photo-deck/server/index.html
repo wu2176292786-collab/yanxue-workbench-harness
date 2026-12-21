@@ -25,23 +25,23 @@
   .btn:hover { background: #CFE0F5; }
   .btn.primary { background: #3B62D8; color: #FFFFFF; font-weight: 700; }
   .btn.primary:hover { background: #4A74E8; }
-  #export-status { font-size: 12px; color: #7ED491; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #export-status { font-size: 12px; color: #7ED491; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* 主体三栏 */
+  /* 主体三栏（GPU 图层隔离与渲染边界控制） */
   #main { flex: 1; display: flex; min-height: 0; }
-  #thumbs { width: 168px; min-width: 130px; background: #F7FAFE; border-right: 1px solid #D8E3F2; overflow-y: auto; padding: 10px; flex-shrink: 0; }
-  .thumb { width: 148px; margin-bottom: 10px; cursor: pointer; border: 2px solid transparent; border-radius: 6px; overflow: hidden; position: relative; }
+  #thumbs { width: 168px; min-width: 130px; background: #F7FAFE; border-right: 1px solid #D8E3F2; overflow-y: auto; padding: 10px; flex-shrink: 0; contain: strict; }
+  .thumb { width: 148px; margin-bottom: 10px; cursor: pointer; border: 2px solid transparent; border-radius: 6px; overflow: hidden; position: relative; contain: layout style paint; }
   .thumb.active { border-color: #4A74E8; }
   .thumb .pv { width: 148px; height: 83px; overflow: hidden; position: relative; background: #D8E3F2; }
   .thumb .idx { position: absolute; left: 4px; top: 4px; background: rgba(0,0,0,.55); color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 4px; z-index: 5; }
-  #stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 18px; }
-  #stage-inner { position: relative; box-shadow: 0 8px 40px rgba(0,0,0,.5); border-radius: 4px; overflow: hidden; }
-  #editor { width: 320px; min-width: 260px; background: #FFFFFF; border-left: 1px solid #D8E3F2; overflow-y: auto; padding: 14px; flex-shrink: 0; }
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 18px; contain: layout style; }
+  #stage-inner { position: relative; box-shadow: 0 8px 40px rgba(0,0,0,.35); border-radius: 4px; overflow: hidden; background: #1E2C55; contain: layout style paint; }
+  #editor { width: 320px; min-width: 260px; background: #FFFFFF; border-left: 1px solid #D8E3F2; overflow-y: auto; padding: 14px; flex-shrink: 0; contain: layout style; }
   #editor h3 { font-size: 13px; color: #66779E; margin: 16px 0 8px; font-weight: 600; }
   #editor h3:first-child { margin-top: 0; }
 
   /* 预览渲染 */
-  .slide-page { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; }
+  .slide-page { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; will-change: transform; }
   .pv-item { position: absolute; }
   .pv-text { display: flex; overflow: hidden; }
   .pv-text > span { width: 100%; }
@@ -52,7 +52,7 @@
   .treat-chip.active { border-color: #4A74E8; color: #6C8FF0; }
   .treat-chip:hover { background: #DDE8F6; }
   .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .photo-opt { aspect-ratio: 1.5; border-radius: 5px; overflow: hidden; border: 2px solid transparent; cursor: pointer; position: relative; }
+  .photo-opt { aspect-ratio: 1.5; border-radius: 5px; overflow: hidden; border: 2px solid transparent; cursor: pointer; position: relative; background: #E9EEF4; }
   .photo-opt.active { border-color: #4A74E8; }
   .photo-opt img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .photo-opt .plabel { position: absolute; inset: auto 0 0 0; background: rgba(0,0,0,.6); font-size: 9px; color: #fff; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -104,13 +104,13 @@
   .pv-text span { pointer-events: auto; }
   .swatch.active { outline: 2px solid #4A74E8; }
 
-  /* 文本框拖拽：hover 出虚线框提示可拖；拖拽中元素半透明跟随 */
+  /* 文本框拖拽：60fps GPU 合成 */
   #stage-inner .pv-text span { cursor: move; }
   #stage-inner .pv-text.drag-hover > span { outline: 1.5px dashed rgba(74,116,232,.75); outline-offset: 2px; border-radius: 2px; }
-  .pv-text.dragging { opacity: .72; z-index: 50; }
+  .pv-text.dragging { opacity: .78; z-index: 50; will-change: transform; }
   .pv-text.dragging > span { outline: 1.5px dashed #4A74E8; outline-offset: 2px; }
   #stage-inner.drag-active, #stage-inner.drag-active * { cursor: move !important; user-select: none; }
-  .drag-tip { position: absolute; background: rgba(30,44,85,.88); color: #fff; font-size: 10px; padding: 2px 7px; border-radius: 4px; pointer-events: none; z-index: 60; white-space: nowrap; }
+  .drag-tip { position: absolute; background: rgba(30,44,85,.88); color: #fff; font-size: 10px; padding: 2px 7px; border-radius: 4px; pointer-events: none; z-index: 60; white-space: nowrap; will-change: transform; }
 
   /* 边框强度滑杆 */
   .intensity-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
@@ -166,13 +166,13 @@
   <div id="main">
     <div id="thumbs"></div>
     <div id="stage"><div id="stage-inner"></div></div>
-    <div id="editor"><div style="color:#8A97B8;font-size:12px;padding:20px 4px">选择左侧一页开始编辑</div></div>
+    <div id="editor"><div style="color:#8A97B8;font-size:12px;padding:20px 4px">加载中…</div></div>
   </div>
 
 <script>
-const DPI = 96 // 1 英寸 = 96px（1280/13.333）
-const PT = DPI / 72 // pt → px
-// 可刷色角色（与后端 Palette 对齐）
+const DPI = 96
+const PT = DPI / 72
+const THUMB_SCALE = 148 / 1280
 const ROLES = [
   { id: null, label: '整本派生' },
   { id: 'ink', label: '深色底图' },
@@ -183,55 +183,97 @@ const ROLES = [
   { id: 'text', label: '正文文字' },
   { id: 'muted', label: '次要文字' },
 ]
-let activeRole = null // null = 整本派生（点色板派生整本）
-let activeScope = 'deck' // 'deck' 整本 | 'page' 仅本页
-let state = null
-let photos = []
-let selected = 0
-let previewCacheLocal = {}
 
-// 项目维度：iframe URL 带 ?project=<id>（宿主外壳按当前项目注入）。工作区按 账户×项目 隔离，
-// 所有 api/图片请求都必须带着它，否则会落到草稿空间或拿到别的项目的数据。
+let activeRole = null
+let activeScope = 'deck'
+let state = null
+let previews = []          // 全本 DisplayList 内存缓存（切页 0ms 零请求）
+let thumbsDOM = []         // 持久化缩略图节点池（按页精准更新，绝不整栏闪烁）
+let selected = 0
+let currentScale = 1
+let swatchBuilt = false
+let editSeq = 0
+const prefetchedUrls = new Set()
+
 const PROJECT = new URLSearchParams(location.search).get('project') || ''
 function withProject(path) {
   if (!PROJECT) return path
   return path + (path.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(PROJECT)
 }
 
-async function api(path, opts) {
-  const r = await fetch(withProject(path), opts ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts) } : undefined)
+async function api(path, bodyObj, signal) {
+  const r = await fetch(
+    withProject(path),
+    bodyObj ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bodyObj), signal } : { signal },
+  )
   return r.json()
 }
 
+function imgUrl(src, targetW) {
+  return withProject('img?p=' + encodeURIComponent(src) + '&w=' + targetW)
+}
+
+/** 空闲预解码相邻页的大图（WebP 1024w 约 50KB），切页瞬间成图 */
+function prefetchAdjacent(idx) {
+  const run = () => {
+    for (const j of [idx + 1, idx - 1]) {
+      const list = previews[j]
+      if (!list) continue
+      for (const it of list.items) {
+        if (it.type !== 'image' || !it.src) continue
+        const u = imgUrl(it.src, 1024)
+        if (prefetchedUrls.has(u)) continue
+        prefetchedUrls.add(u)
+        const im = new Image()
+        im.decoding = 'async'
+        im.src = u
+      }
+    }
+  }
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 600 })
+  else setTimeout(run, 120)
+}
+
+/** 1 次请求完成全本冷启动（旧版需 22 次串并发请求） */
 async function loadState() {
-  state = await api('api/state')
-  photos = state.photos
+  const data = await api('api/state?withPreviews=1')
+  applyFullState(data, data.previews || [])
+}
+
+function applyFullState(newState, newPreviews) {
+  state = newState
+  previews = Array.isArray(newPreviews) ? newPreviews : []
+  selected = Math.max(0, Math.min(selected, state.pages.length - 1))
   document.getElementById('pg-num').textContent = state.pageCount
   renderThemeChips()
-  renderThumbs()
-  selectPage(Math.min(selected, state.pages.length - 1))
+  syncThumbsAll()
+  selectPage(selected, true)
 }
 
 function renderThemeChips() {
-  // 当前配色三联色指示
   const trio = document.getElementById('trio')
   if (state.derived) {
     trio.innerHTML = ['#' + state.derived.ink, '#' + state.derived.accent, '#' + state.derived.accent2].map(c => `<i style="background:${c}"></i>`).join('')
   }
-  // 手工精选
   const pr = document.getElementById('preset-row')
   pr.innerHTML = ''
   for (const t of state.themes) {
     const el = document.createElement('div')
     el.className = 'preset-chip' + (t.id === state.theme ? ' active' : '')
     el.innerHTML = `<div class="bars">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</div><div class="lb">${t.label}</div>`
-    el.onclick = async () => { await api('api/config', { theme: t.id }); closePanel(); await loadState() }
+    el.onclick = async () => {
+      closePanel()
+      const r = await api('api/config', { theme: t.id })
+      if (r.state && r.previews) applyFullState(r.state, r.previews)
+      else await loadState()
+    }
     pr.appendChild(el)
   }
-  renderSwatchBoard(); renderRoleRow()
+  if (!swatchBuilt) { renderSwatchBoard(); swatchBuilt = true }
+  else updateSwatchActive()
+  renderRoleRow()
 }
 
-// 色相板：16 行色相家族 × 10 级明度（参照设计界标准色板布局）
 const HUE_ROWS = [
   ['红', 352, .72], ['粉', 330, .6], ['紫', 282, .5], ['靛', 248, .45],
   ['蓝', 214, .7], ['天蓝', 199, .78], ['青', 186, .8], ['碧', 172, .72],
@@ -254,7 +296,6 @@ function hslHex(h, s, l) {
   return to(r) + to(g) + to(b)
 }
 
-// 当前选中页的有效配色：整本(含整本覆盖) → 叠本页覆盖
 function effPalette() {
   const pg = (state.pageOverrides || {})[selected] || {}
   return { ...state.palette, ...pg }
@@ -271,7 +312,6 @@ function scopeHintText() {
 function renderRoleRow() {
   const row = document.getElementById('role-row')
   row.innerHTML = ''
-  // 作用域切换独立成行（曾塞进芯片行, 挤压换行后溢出面板边界）
   let scope = document.getElementById('scope-switch')
   if (!scope) {
     scope = document.createElement('div')
@@ -300,8 +340,8 @@ function renderRoleRow() {
       + ((ovrDeck || ovrPage) ? '<span class="rx" title="重置此角色（按当前作用域）">×</span>' : '')
     chip.onclick = async (e) => {
       if (e.target.classList.contains('rx')) {
-        await api('api/config', { roleColor: { role: r.id, hex: null, scope: activeScope, page: selected } })
-        await loadState()
+        const res = await api('api/config', { roleColor: { role: r.id, hex: null, scope: activeScope, page: selected } })
+        applyConfigResult(res)
         return
       }
       e.stopPropagation()
@@ -313,35 +353,59 @@ function renderRoleRow() {
   }
 }
 
+function applyConfigResult(res) {
+  if (!res || !res.state) { loadState(); return }
+  if (typeof res.pageIdx === 'number' && res.preview) {
+    state = res.state
+    previews[res.pageIdx] = res.preview
+    renderThemeChips()
+    patchSingleSlide(res.pageIdx, res.preview)
+  } else if (res.previews) {
+    applyFullState(res.state, res.previews)
+  } else {
+    loadState()
+  }
+}
+
 function renderSwatchBoard() {
   const board = document.getElementById('swatch-board')
-  board.innerHTML = ''
+  const frag = document.createDocumentFragment()
   for (const [label, hue, sat] of HUE_ROWS) {
     const row = document.createElement('div')
     row.className = 'swatch-row'
     row.innerHTML = `<span class="rlabel">${label}</span>`
     SHADE_L.forEach((l, ci) => {
-      // 浅档降饱和更耐看；深档保饱和显色
       const sAdj = sat * (ci < 3 ? 0.55 + ci * 0.15 : 1)
       const hexv = hslHex(hue, sAdj, l / 100)
       const sw = document.createElement('div')
-      sw.className = 'swatch' + (state.seedColor === hexv && state.theme === 'custom' ? ' active' : '')
+      sw.className = 'swatch'
+      sw.dataset.hex = hexv
       sw.style.background = '#' + hexv
       sw.title = `${label} ${ci + 1}00 · #${hexv}`
       sw.onclick = async () => {
         if (activeRole) {
-          await api('api/config', { roleColor: { role: activeRole, hex: hexv, scope: activeScope, page: selected } })
-          await loadState()
+          const res = await api('api/config', { roleColor: { role: activeRole, hex: hexv, scope: activeScope, page: selected } })
+          applyConfigResult(res)
         } else {
-          await api('api/config', { seedColor: hexv })
           closePanel()
-          await loadState()
+          const res = await api('api/config', { seedColor: hexv })
+          applyConfigResult(res)
         }
       }
       row.appendChild(sw)
     })
-    board.appendChild(row)
+    frag.appendChild(row)
   }
+  board.innerHTML = ''
+  board.appendChild(frag)
+  updateSwatchActive()
+}
+
+function updateSwatchActive() {
+  const want = state?.theme === 'custom' ? state.seedColor : null
+  document.querySelectorAll('#swatch-board .swatch').forEach(sw => {
+    sw.classList.toggle('active', Boolean(want && sw.dataset.hex === want))
+  })
 }
 
 function closePanel() { document.getElementById('color-panel').classList.remove('open') }
@@ -351,7 +415,6 @@ document.getElementById('color-btn').onclick = (e) => {
 }
 document.addEventListener('click', (e) => {
   const panel = document.getElementById('color-panel')
-  // composedPath 在事件分发时定格——芯片重绘导致 target 脱离 DOM 后仍能正确判定「点在面板内」
   if (!e.composedPath().includes(panel)) closePanel()
 })
 
@@ -369,26 +432,28 @@ document.getElementById('content-gen-btn').onclick = async () => {
   const status = document.getElementById('content-status')
   const btn = document.getElementById('content-gen-btn')
   if (!brief) { status.textContent = '先用一句话说清活动'; return }
+  if (!confirm(`按当前页数生成 ${state.pageCount} 页文案并替换现有版面？旧照片会保留在图库，本次不生图。`)) return
   btn.disabled = true
   status.textContent = 'AI 写文案中…（15-40 秒）'
   try {
-    const r = await api('api/content/generate', { brief })
+    const current = await api('api/state')
+    if (!current.revision || JSON.stringify(current.pages) !== JSON.stringify(state.pages)) {
+      status.textContent = '原稿已变化，请刷新后重新确认。'
+      btn.disabled = false
+      return
+    }
+    const r = await api('api/content/generate', { brief, pageCount: state.pageCount, expectedRevision: current.revision })
     if (r.error) { status.textContent = '失败：' + r.error }
     else {
       status.textContent = `已生成《${r.title}》${r.pageCount} 页${r.retried ? '（违禁词命中后已重写）' : ''}`
       document.getElementById('content-panel').classList.remove('open')
-      await loadState()
+      if (r.state && r.previews) applyFullState(r.state, r.previews)
+      else await loadState()
       status.textContent = ''
       document.getElementById('content-brief').value = ''
     }
   } catch (e) { status.textContent = '失败：' + e.message }
   btn.disabled = false
-}
-
-async function getPreview(idx) {
-  // 主题/编辑后缓存必须失效——简单起见每次都取新（本地服务够快）
-  const r = await fetch(withProject('api/preview/' + idx + '?t=' + Date.now()))
-  return r.json()
 }
 
 function renderDisplayList(list, scale) {
@@ -398,6 +463,7 @@ function renderDisplayList(list, scale) {
   page.dataset.fill = String(list.background).toUpperCase()
   if (list.backgroundRole) page.dataset.role = list.backgroundRole
   page.style.transform = `scale(${scale})`
+  const frag = document.createDocumentFragment()
   for (const it of list.items) {
     const el = document.createElement('div')
     el.className = 'pv-item'
@@ -411,13 +477,13 @@ function renderDisplayList(list, scale) {
       if (it.type === 'ellipse') el.style.borderRadius = '50%'
       else if (it.type === 'roundRect') el.style.borderRadius = (it.rectRadius ? it.rectRadius * DPI : 8) + 'px'
     } else if (it.type === 'image') {
+      if (!it.src) continue
       el.dataset.norole = '1'
       const img = document.createElement('img')
-      // 缩放派生：原图 2.3MB/张, 缩略图只要 320w、大预览 1024w——带宽降一个数量级。
-      // 服务端 immutable 长缓存, src 稳定时浏览器零重复下载（卡顿治理 2026-12-18）
       const targetW = scale < 0.2 ? 320 : 1024
-      img.src = withProject('img?p=' + encodeURIComponent(it.src) + '&w=' + targetW)
+      img.src = imgUrl(it.src, targetW)
       if (scale < 0.2) img.loading = 'lazy'
+      else img.fetchPriority = 'high'
       img.decoding = 'async'
       img.style.width = '100%'; img.style.height = '100%'
       img.style.objectFit = 'cover'
@@ -431,7 +497,6 @@ function renderDisplayList(list, scale) {
       img.src = it.dataUri
       img.style.width = '100%'; img.style.height = '100%'
       img.style.display = 'block'
-      if (it.shadow) img.style.filter = 'drop-shadow(2px 4px 7px rgba(26,36,51,.45))'
       el.appendChild(img)
     } else if (it.type === 'text') {
       el.classList.add('pv-text')
@@ -453,21 +518,107 @@ function renderDisplayList(list, scale) {
       span.style.whiteSpace = 'pre-wrap'
       el.appendChild(span)
     }
-    page.appendChild(el)
+    frag.appendChild(el)
   }
+  page.appendChild(frag)
   return page
 }
 
-// ── 文本框拖拽 ────────────────────────────────────────────
-// 设计：位移 <4px 视为点击（刷色不受影响），≥4px 才是拖拽。
-// 松手后新偏移 = 旧偏移 + 像素位移/(scale·DPI)，POST 持久化，预览与导出共用。
-// itemId 是渲染序编号（t0/t1/…），由 OverrideCanvas 在预览与导出两条路径一致标注。
-let dragState = null // { el, itemId, startX, startY, oldDx, oldDy, moved, scale, tip }
+// ── 缩略图池（持久化 DOM + 按页精准更新，绝不整栏重建闪烁） ──
 
-function stageScale() {
-  const inner = document.getElementById('stage-inner')
-  return inner.clientWidth / 1280 || 1
+function syncThumbsAll() {
+  const box = document.getElementById('thumbs')
+  const count = state.pages.length
+  if (thumbsDOM.length !== count) {
+    const frag = document.createDocumentFragment()
+    thumbsDOM = []
+    for (let i = 0; i < count; i++) {
+      const t = document.createElement('div')
+      t.className = 'thumb' + (i === selected ? ' active' : '')
+      t.innerHTML = `<div class="idx">${i + 1}</div><div class="pv"></div>`
+      t.onclick = () => selectPage(i)
+      thumbsDOM.push(t)
+      frag.appendChild(t)
+    }
+    box.innerHTML = ''
+    box.appendChild(frag)
+  }
+  for (let i = 0; i < count; i++) {
+    thumbsDOM[i].classList.toggle('active', i === selected)
+    updateThumb(i, previews[i])
+  }
 }
+
+function updateThumb(idx, list) {
+  const t = thumbsDOM[idx]
+  if (!t || !list) return
+  const pv = t.querySelector('.pv')
+  const page = renderDisplayList(list, THUMB_SCALE)
+  page.style.position = 'absolute'
+  pv.replaceChildren(page)
+}
+
+function computeStageScale() {
+  const stageEl = document.getElementById('stage')
+  const availW = stageEl.clientWidth - 36
+  const availH = stageEl.clientHeight - 36
+  return Math.max(0.15, Math.min(availW / 1280, availH / 720))
+}
+
+function updateStageDimensions() {
+  currentScale = computeStageScale()
+  const inner = document.getElementById('stage-inner')
+  inner.style.width = Math.round(1280 * currentScale) + 'px'
+  inner.style.height = Math.round(720 * currentScale) + 'px'
+  const page = inner.querySelector('.slide-page')
+  if (page) page.style.transform = `scale(${currentScale})`
+}
+
+function renderStage(list) {
+  if (!list) return
+  currentScale = computeStageScale()
+  const inner = document.getElementById('stage-inner')
+  inner.style.width = Math.round(1280 * currentScale) + 'px'
+  inner.style.height = Math.round(720 * currentScale) + 'px'
+  inner.replaceChildren(renderDisplayList(list, currentScale))
+}
+
+/** 仅刷新当前页主舞台 + 当前页 1 张缩略图（0ms，零额外请求） */
+function patchSingleSlide(idx, list) {
+  if (!list) return
+  previews[idx] = list
+  if (idx === selected) renderStage(list)
+  updateThumb(idx, list)
+}
+
+/** 切页：纯内存 0ms 瞬切，无网络请求 */
+function selectPage(i, forceEditor = false) {
+  const changed = i !== selected || forceEditor
+  selected = i
+  for (let j = 0; j < thumbsDOM.length; j++) {
+    thumbsDOM[j].classList.toggle('active', j === i)
+  }
+  renderStage(previews[i])
+  if (changed) renderEditor()
+  prefetchAdjacent(i)
+}
+
+// ── 60fps 窗口缩放（ResizeObserver + rAF，零网络请求零重建） ──
+let resizeRaf = 0
+const ro = new ResizeObserver(() => {
+  if (resizeRaf) return
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = 0
+    if (state) updateStageDimensions()
+  })
+})
+ro.observe(document.getElementById('stage'))
+
+// ── 60fps 文本框拖拽（rAF 节流 + translate3d + 缓存 Rect，零布局抖动） ──
+let dragState = null
+let dragRaf = 0
+let lastMouseX = 0
+let lastMouseY = 0
 
 function itemOv(pageIdx, itemId) {
   return ((state.itemOverrides || {})[pageIdx] || {})[itemId] || { dx: 0, dy: 0 }
@@ -480,17 +631,24 @@ document.getElementById('stage-inner').addEventListener('mousedown', (e) => {
   const itemId = box.dataset.itemId
   if (!itemId) return
   const ov = itemOv(selected, itemId)
+  const stageInner = document.getElementById('stage-inner')
+  const stageRect = stageInner.getBoundingClientRect()
+  const boxRect = box.getBoundingClientRect()
   dragState = {
     el: box, itemId, startX: e.clientX, startY: e.clientY,
-    oldDx: ov.dx, oldDy: ov.dy, moved: false, scale: stageScale(), tip: null,
+    oldDx: ov.dx, oldDy: ov.dy, moved: false, scale: currentScale || 1,
+    tip: null, stageRect,
+    tipBaseLeft: boxRect.left - stageRect.left + boxRect.width / 2 - 30,
+    tipBaseTop: boxRect.top - stageRect.top - 22,
   }
-  e.preventDefault() // 防文本选中和原生拖拽
+  e.preventDefault()
 })
 
-window.addEventListener('mousemove', (e) => {
+function flushDragFrame() {
+  dragRaf = 0
   if (!dragState) return
-  const dxPx = e.clientX - dragState.startX
-  const dyPx = e.clientY - dragState.startY
+  const dxPx = lastMouseX - dragState.startX
+  const dyPx = lastMouseY - dragState.startY
   if (!dragState.moved && Math.hypot(dxPx, dyPx) < 4) return
   if (!dragState.moved) {
     dragState.moved = true
@@ -501,26 +659,28 @@ window.addEventListener('mousemove', (e) => {
     document.getElementById('stage-inner').appendChild(tip)
     dragState.tip = tip
   }
-  // 元素在 scale(·) 容器内部——translate 用的是缩放前坐标系, 屏幕像素要除以 scale
-  dragState.el.style.transform = `translate(${dxPx / dragState.scale}px, ${dyPx / dragState.scale}px)`
-  // 英寸换算：元素坐标系 96px=1in, 屏幕位移先除 scale 回到元素坐标系
-  const dxIn = dragState.oldDx + dxPx / dragState.scale / DPI
-  const dyIn = dragState.oldDy + dyPx / dragState.scale / DPI
+  dragState.el.style.transform = `translate3d(${dxPx / dragState.scale}px, ${dyPx / dragState.scale}px, 0)`
   if (dragState.tip) {
-    const r = dragState.el.getBoundingClientRect()
-    const ir = document.getElementById('stage-inner').getBoundingClientRect()
-    dragState.tip.style.left = (r.left - ir.left + r.width / 2 - 30) + 'px'
-    dragState.tip.style.top = (r.top - ir.top - 22) + 'px'
+    const dxIn = dragState.oldDx + dxPx / dragState.scale / DPI
+    const dyIn = dragState.oldDy + dyPx / dragState.scale / DPI
+    dragState.tip.style.transform = `translate3d(${dragState.tipBaseLeft + dxPx}px, ${dragState.tipBaseTop + dyPx}px, 0)`
     dragState.tip.textContent = `${dxIn >= 0 ? '+' : ''}${dxIn.toFixed(1)}″ ${dyIn >= 0 ? '+' : ''}${dyIn.toFixed(1)}″`
   }
+}
+
+window.addEventListener('mousemove', (e) => {
+  if (!dragState) return
+  lastMouseX = e.clientX
+  lastMouseY = e.clientY
+  if (!dragRaf) dragRaf = requestAnimationFrame(flushDragFrame)
 })
 
 window.addEventListener('mouseup', async (e) => {
   if (!dragState) return
+  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0 }
   const ds = dragState
   dragState = null
-  if (!ds.moved) return // 未达到拖拽阈值: 当作点击, 不吞 click 事件
-  // 发生了真实拖拽——吞掉紧随其后合成的 click, 否则触发刷色面板
+  if (!ds.moved) return
   suppressNextClick()
   ds.el.classList.remove('dragging')
   document.getElementById('stage-inner').classList.remove('drag-active')
@@ -529,25 +689,18 @@ window.addEventListener('mouseup', async (e) => {
   const dyPx = e.clientY - ds.startY
   const dxIn = Math.round((ds.oldDx + dxPx / ds.scale / DPI) * 1000) / 1000
   const dyIn = Math.round((ds.oldDy + dyPx / ds.scale / DPI) * 1000) / 1000
-  // 乐观保留视觉位置直到重渲染
+  const targetPage = selected
   try {
-    await api('api/page/' + selected + '/item', { itemId: ds.itemId, dx: dxIn, dy: dyIn })
-    // 本地同步偏移表, 避免连续拖拽时基准跳动
     state.itemOverrides = state.itemOverrides || {}
-    state.itemOverrides[selected] = state.itemOverrides[selected] || {}
-    state.itemOverrides[selected][ds.itemId] = { dx: dxIn, dy: dyIn }
-    const list = await getPreview(selected)
-    const stage = document.getElementById('stage-inner')
-    const scale = stage.clientWidth / 1280
-    stage.innerHTML = ''
-    stage.appendChild(renderDisplayList(list, scale))
-    refreshThumbsOnly()
+    state.itemOverrides[targetPage] = state.itemOverrides[targetPage] || {}
+    state.itemOverrides[targetPage][ds.itemId] = { dx: dxIn, dy: dyIn }
+    const r = await api('api/page/' + targetPage + '/item', { itemId: ds.itemId, dx: dxIn, dy: dyIn })
+    if (r.preview) patchSingleSlide(targetPage, r.preview)
   } catch (err) {
     console.error('拖拽保存失败', err)
   }
 })
 
-// hover 提示可拖（事件委托, 渲染重建后仍生效）
 document.getElementById('stage-inner').addEventListener('mouseover', (e) => {
   const span = e.target.closest ? e.target.closest('.pv-text > span') : null
   if (span) span.parentElement.classList.add('drag-hover')
@@ -557,7 +710,6 @@ document.getElementById('stage-inner').addEventListener('mouseout', (e) => {
   if (span) span.parentElement.classList.remove('drag-hover')
 })
 
-// 吞掉下一次 click（capture 阶段, 一次性）
 function suppressNextClick() {
   const killer = (ev) => {
     ev.stopPropagation()
@@ -565,24 +717,20 @@ function suppressNextClick() {
     window.removeEventListener('click', killer, true)
   }
   window.addEventListener('click', killer, true)
-  // 保险: 200ms 内没来 click 就自毁, 避免误吞用户的下一次正常点击
   setTimeout(() => window.removeEventListener('click', killer, true), 200)
 }
 
-// 点大预览的部件 → 识别它用的配色角色，激活对应刷色目标并打开色板
 document.getElementById('stage').addEventListener('click', (e) => {
   if (!state || !state.palette) return
-  // 从点击元素向上找第一个带配色标的元素（优先渲染期角色标注, 精确）
   let node = e.target
   let hexv = null, directRole = null
   while (node && node !== document.getElementById('stage')) {
-    if (node.dataset && node.dataset.norole) return  // 照片/衬底不可刷色, 不穿透到下层
+    if (node.dataset && node.dataset.norole) return
     if (node.dataset && node.dataset.role) { directRole = node.dataset.role; break }
     if (node.dataset && node.dataset.fill) { hexv = node.dataset.fill; break }
     if (node.dataset && node.dataset.color) { hexv = node.dataset.color; break }
     node = node.parentElement
   }
-  // 标注角色优先; 无标注时退化 hex 反查（照片等元素无角色）
   const eff = effPalette()
   const order = ['accent', 'accent2', 'text', 'muted', 'ink', 'card', 'paper']
   const role = directRole ?? (hexv ? order.find(r => (eff[r] || '').toUpperCase() === hexv) : null)
@@ -590,7 +738,6 @@ document.getElementById('stage').addEventListener('click', (e) => {
   activeRole = role
   renderRoleRow()
   document.getElementById('swatch-hint').textContent = scopeHintText()
-  // 打开色板并闪烁提示选中角色
   document.getElementById('color-panel').classList.add('open')
   const chips = document.getElementById('role-row').children
   const idx = ROLES.findIndex(x => x.id === role)
@@ -601,41 +748,6 @@ document.getElementById('stage').addEventListener('click', (e) => {
   }
   e.stopPropagation()
 })
-
-function renderThumbs() {
-  const box = document.getElementById('thumbs')
-  box.innerHTML = ''
-  state.pages.forEach((p, i) => {
-    const t = document.createElement('div')
-    t.className = 'thumb' + (i === selected ? ' active' : '')
-    t.innerHTML = `<div class="idx">${i + 1}</div><div class="pv"></div>`
-    t.onclick = () => selectPage(i)
-    box.appendChild(t)
-    // 缩略图异步渲染
-    getPreview(i).then(list => {
-      const pv = t.querySelector('.pv')
-      pv.innerHTML = ''
-      const page = renderDisplayList(list, 148 / 1280)
-      page.style.position = 'absolute'
-      pv.appendChild(page)
-    })
-  })
-}
-
-async function selectPage(i) {
-  selected = i
-  document.querySelectorAll('.thumb').forEach((el, j) => el.classList.toggle('active', j === i))
-  const list = await getPreview(i)
-  const stage = document.getElementById('stage-inner')
-  const availW = document.getElementById('stage').clientWidth - 40
-  const availH = document.getElementById('stage').clientHeight - 40
-  const scale = Math.max(0.15, Math.min(availW / 1280, availH / 720))
-  stage.style.width = 1280 * scale + 'px'
-  stage.style.height = 720 * scale + 'px'
-  stage.innerHTML = ''
-  stage.appendChild(renderDisplayList(list, scale))
-  renderEditor()
-}
 
 // ── 编辑面板 ──────────────────────────────────────────────
 
@@ -657,7 +769,6 @@ function renderEditor() {
   const kindNames = { cover: '封面', section: '章节页', split: '左右分栏', stats: '数据速览', timeline: '时间线', collage: '照片拼贴', rules: '规则网格', closing: '尾页' }
   let html = `<span class="kind-badge">第 ${selected + 1} 页 · ${kindNames[p.kind] || p.kind}</span>`
 
-  // 边框特效（封面/章节/尾页是叙事大图，无特效）
   const hasTreatment = ['split', 'stats', 'timeline', 'collage', 'rules'].includes(p.kind)
   if (hasTreatment) {
     html += `<h3>照片边框</h3><div class="treat-grid">`
@@ -665,7 +776,6 @@ function renderEditor() {
       html += `<div class="treat-chip${p.treatment === t.kind ? ' active' : ''}" data-treat="${t.kind}">${t.label}</div>`
     }
     html += `<div class="treat-chip" data-treat="__reroll" style="grid-column:span 2">🎲 随机换一个</div></div>`
-    // 效果强弱：30%-150%，100% 为标准效果；仅在有边框特效时可调
     if (p.treatment && p.treatment !== 'none') {
       const iv = Math.round((p.treatmentIntensity ?? 1) * 100)
       html += `<div class="intensity-row">
@@ -674,11 +784,10 @@ function renderEditor() {
         <span class="ctl-label">强</span>
         <span class="iv" id="intensity-val">${iv}%</span>
       </div>
-      <div class="treat-note">拖滑杆调边框粗细/羽化深度/贴角大小，实时重绘</div>`
+      <div class="treat-note">拖滑杆实时调整边框粗细/羽化深度/贴角大小</div>`
     }
   }
 
-  // 文本框拖拽提示与重置
   const pageOvs = (state.itemOverrides || {})[selected] || {}
   const ovCount = Object.keys(pageOvs).length
   if (ovCount) {
@@ -688,14 +797,13 @@ function renderEditor() {
     html += `<div class="treat-note" style="margin-top:10px">提示：预览里的文字可以直接拖动调整位置</div>`
   }
 
-  // 配图选择
   const photoKeys = p.photosList ? p.photosList : p.photo ? [p.photo] : []
-  if (photoKeys.length) {
+  if (photoKeys.length || ['cover', 'section', 'split', 'stats', 'timeline', 'collage', 'rules', 'closing'].includes(p.kind)) {
     if (state.photos.length) html += `<h3>配图（点击换图，零费用）</h3><div class="photo-grid">`
     for (const ph of state.photos) {
       const active = photoKeys.includes(ph.key)
-      html += `<div class="photo-opt${active ? ' active' : ''}" data-photo="${ph.key}" title="${ph.label}">
-        <img src="${withProject('img-key/' + ph.key + '?w=320')}" loading="lazy" decoding="async" onerror="this.style.display='none'"><div class="plabel">${ph.label}</div></div>`
+      html += `<div class="photo-opt${active ? ' active' : ''}" data-photo="${escapeHtml(ph.key)}" title="${escapeHtml(ph.label)}">
+        <img src="${withProject('img-key/' + encodeURIComponent(ph.key) + '?w=320')}" loading="lazy" decoding="async" onerror="this.style.display='none'"><div class="plabel">${escapeHtml(ph.label)}</div></div>`
     }
     if (state.photos.length) html += `</div>`
     if (state.photos.length && p.photosList) html += `<div class="hint">拼贴页有 3 张照片，点击切换第一张（主图）</div>`
@@ -710,13 +818,12 @@ function renderEditor() {
       <div class="field"><label>网络实景图（真实照片，零费用）</label>
       <input id="web-q" placeholder="搜索实景，如：宏村月沼 / 景德镇古窑" value="${p.photoScene ? escapeHtml(p.photoScene.slice(0, 12)) : ''}"></div>
       <div style="display:flex;gap:6px;align-items:center;margin-top:5px">
-        <button class="btn" id="web-btn" style="flex-shrink:0;padding:5px 12px;font-size:12px;background:#3D5A94">搜索网络图</button>
+        <button class="btn" id="web-btn" style="flex-shrink:0;padding:5px 12px;font-size:12px;background:#3D5A94;color:#fff">搜索网络图</button>
         <span class="hint" style="margin:0">已滤除水印/广告源 · 点击图片入库</span>
       </div><div id="web-status" class="hint" style="color:#6C8FF0"></div>
       <div id="web-results" class="photo-grid" style="margin-top:6px"></div></div>`
   }
 
-  // 文案字段
   html += `<h3>文案</h3>`
   for (const [key, label] of Object.entries(FIELD_LABELS)) {
     if (p[key] !== undefined) {
@@ -734,62 +841,84 @@ function renderEditor() {
   html += `<div id="save-state"></div>`
   ed.innerHTML = html
 
-  // 绑定事件
+  // ── 精准单页更新助手（不重载整本，不闪烁其他缩略图） ──
+  async function mutateCurrentPage(endpoint, payload, rebuildEditor = false) {
+    const seq = ++editSeq
+    const pageIdx = selected
+    const r = await api(endpoint, payload)
+    if (seq !== editSeq) return
+    if (r.page) state.pages[pageIdx] = r.page
+    if (r.preview) patchSingleSlide(pageIdx, r.preview)
+    if (rebuildEditor && pageIdx === selected) renderEditor()
+  }
+
   ed.querySelectorAll('.treat-chip').forEach(el => {
     el.onclick = async () => {
       if (el.dataset.treat === '__reroll') {
-        await api('api/page/' + selected + '/reroll', {})
+        await mutateCurrentPage('api/page/' + selected + '/reroll', {}, true)
       } else {
-        await api('api/page/' + selected, { treatment: el.dataset.treat, seed: 1000 + Math.floor(Math.random() * 9000) })
+        await mutateCurrentPage('api/page/' + selected, { treatment: el.dataset.treat, seed: 1000 + Math.floor(Math.random() * 9000) }, true)
       }
-      await refreshAfterEdit()
     }
   })
-  // 边框强度滑杆：拖动中只更新读数, 松手才提交（特效重绘是像素级重活, 不能每帧打）
+
+  // 边框强度滑杆：防抖 180ms 丝滑重绘（后端 sharp 仅 ~15ms）
   const slider = ed.querySelector('#intensity-slider')
   if (slider) {
     const ivEl = ed.querySelector('#intensity-val')
-    slider.oninput = () => { ivEl.textContent = slider.value + '%' }
-    slider.onchange = async () => {
-      await api('api/page/' + selected, { treatmentIntensity: slider.value / 100 })
-      await refreshAfterEdit()
+    let sliderTimer = null
+    slider.oninput = () => {
+      ivEl.textContent = slider.value + '%'
+      clearTimeout(sliderTimer)
+      sliderTimer = setTimeout(() => {
+        mutateCurrentPage('api/page/' + selected, { treatmentIntensity: slider.value / 100 }, false)
+      }, 180)
+    }
+    slider.onchange = () => {
+      clearTimeout(sliderTimer)
+      mutateCurrentPage('api/page/' + selected, { treatmentIntensity: slider.value / 100 }, false)
     }
   }
+
   const resetLayout = ed.querySelector('#reset-layout')
   if (resetLayout) resetLayout.onclick = async () => {
-    await api('api/page/' + selected + '/item', { resetAll: true })
-    if (state.itemOverrides) delete state.itemOverrides[selected]
-    await refreshAfterEdit()
+    const pageIdx = selected
+    const r = await api('api/page/' + pageIdx + '/item', { resetAll: true })
+    if (state.itemOverrides) delete state.itemOverrides[pageIdx]
+    if (r.preview) patchSingleSlide(pageIdx, r.preview)
+    renderEditor()
   }
-  ed.querySelectorAll('.photo-opt').forEach(el => {
+
+  ed.querySelectorAll('.photo-opt[data-photo]').forEach(el => {
     el.onclick = async () => {
       const key = el.dataset.photo
       const patch = p.photosList ? { photosList: [key, p.photosList[1], p.photosList[2]] } : { photo: key }
-      await api('api/page/' + selected, patch)
-      await refreshAfterEdit()
+      await mutateCurrentPage('api/page/' + selected, patch, true)
     }
   })
+
   const genBtn = ed.querySelector('#gen-btn')
   if (genBtn) genBtn.onclick = async () => {
     const scene = ed.querySelector('#gen-scene').value.trim()
     const status = ed.querySelector('#gen-status')
     if (!scene) { status.textContent = '先写场景描述'; return }
+    const targetPage = selected
+    if (!confirm(`为第 ${targetPage + 1} 页生成 1 张照片？此操作按张计费，实际费用以平台结算为准。`)) return
     genBtn.disabled = true
-    status.textContent = '生成中…（AI 绘图约 20-60 秒）'
+    status.textContent = '正在生成照片，请勿重复提交'
     try {
-      const r = await api('api/photos/generate', { scene })
+      const latest = await api('api/state')
+      if (!latest.revision || JSON.stringify(latest.pages[targetPage]) !== JSON.stringify(p)) throw new Error('原稿已变化，请刷新后重新确认。')
+      const r = await api('api/photos/generate', { scene, targetPage, expectedRevision: latest.revision })
       if (r.error) { status.textContent = '失败：' + r.error }
       else {
-        state.photos = r.photos
-        // 自动把新照片贴到当前页
-        const patch = p.photosList ? { photosList: [r.key, p.photosList[1], p.photosList[2]] } : { photo: r.key }
-        await api('api/page/' + selected, patch)
         status.textContent = ''
-        await refreshAfterEdit()
+        await loadState()
       }
     } catch (e) { status.textContent = '失败：' + e.message }
     genBtn.disabled = false
   }
+
   const webBtn = ed.querySelector('#web-btn')
   if (webBtn) webBtn.onclick = async () => {
     const q = ed.querySelector('#web-q').value.trim()
@@ -809,20 +938,19 @@ function renderEditor() {
           const cell = document.createElement('div')
           cell.className = 'photo-opt'
           cell.title = c.title + ' · ' + c.host
-          cell.innerHTML = '<img src="' + c.thumb + '" loading="lazy" onerror="this.parentElement.remove()"><div class="plabel">' + escapeHtml(c.host) + '</div>'
+          cell.innerHTML = '<img src="' + escapeHtml(c.thumb) + '" loading="lazy" decoding="async" onerror="this.parentElement.remove()"><div class="plabel">' + escapeHtml(c.host) + '</div>'
           cell.onclick = async () => {
             if (cell.dataset.busy) return
             cell.dataset.busy = '1'
             cell.style.opacity = '0.5'
-            status.textContent = '下载入库中…'
+            status.textContent = '下载压缩入库中…'
             try {
               const ir = await api('api/photos/web-import', { url: c.url, title: c.title })
               if (ir.error) { status.textContent = '入库失败：' + ir.error; cell.style.opacity = '1'; delete cell.dataset.busy; return }
               state.photos = ir.photos
               const patch = p.photosList ? { photosList: [ir.key, p.photosList[1], p.photosList[2]] } : { photo: ir.key }
-              await api('api/page/' + selected, patch)
               status.textContent = ''
-              await refreshAfterEdit()
+              await mutateCurrentPage('api/page/' + selected, patch, true)
             } catch (e) { status.textContent = '入库失败：' + e.message; cell.style.opacity = '1'; delete cell.dataset.busy }
           }
           results.appendChild(cell)
@@ -831,6 +959,7 @@ function renderEditor() {
     } catch (e) { status.textContent = '失败：' + e.message }
     webBtn.disabled = false
   }
+
   let saveTimer = null
   ed.querySelectorAll('[data-f]').forEach(el => {
     el.oninput = () => {
@@ -838,27 +967,19 @@ function renderEditor() {
       saveTimer = setTimeout(async () => {
         const patch = {}
         ed.querySelectorAll('[data-f]').forEach(e2 => { patch[e2.dataset.f] = e2.value })
-        await api('api/page/' + selected, patch)
-        document.getElementById('save-state').textContent = '已保存 ✓'
-        setTimeout(() => { const el2 = document.getElementById('save-state'); if (el2) el2.textContent = '' }, 1500)
-        // 只刷新预览，不重建编辑面板（避免输入中断）
-        const list = await getPreview(selected)
-        const stage = document.getElementById('stage-inner')
-        const scale = stage.clientWidth / 1280
-        stage.innerHTML = ''
-        stage.appendChild(renderDisplayList(list, scale))
-        refreshThumbsOnly()
-      }, 600)
+        const pageIdx = selected
+        const r = await api('api/page/' + pageIdx, patch)
+        const ss = document.getElementById('save-state')
+        if (ss) {
+          ss.textContent = '已保存 ✓'
+          setTimeout(() => { const el2 = document.getElementById('save-state'); if (el2) el2.textContent = '' }, 1500)
+        }
+        if (r.page) state.pages[pageIdx] = r.page
+        if (r.preview) patchSingleSlide(pageIdx, r.preview)
+      }, 320)
     }
   })
 }
-
-async function refreshAfterEdit() {
-  state = await api('api/state')
-  renderThumbs()
-  selectPage(selected)
-}
-function refreshThumbsOnly() { renderThumbs() }
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -867,41 +988,59 @@ function escapeHtml(s) {
 // ── 顶栏事件 ──────────────────────────────────────────────
 
 document.getElementById('pg-minus').onclick = async () => {
-  if (state.pageCount <= 5) return
-  await api('api/config', { pageCount: state.pageCount - 1 })
-  selected = 0
-  await loadState()
+  if (!state || state.pageCount <= 5) return
+  const r = await api('api/config', { pageCount: state.pageCount - 1 })
+  selected = Math.min(selected, (r.pageCount || state.pageCount) - 1)
+  applyConfigResult(r)
 }
 document.getElementById('pg-plus').onclick = async () => {
-  if (state.pageCount >= 14) return
-  await api('api/config', { pageCount: state.pageCount + 1 })
-  await loadState()
+  if (!state || state.pageCount >= 40) return
+  const r = await api('api/config', { pageCount: state.pageCount + 1 })
+  applyConfigResult(r)
 }
 document.getElementById('reroll-deck').onclick = async () => {
-  await api('api/reroll-deck', {})
-  await loadState()
+  const r = await api('api/reroll-deck', {})
+  if (r.state && r.previews) applyFullState(r.state, r.previews)
+  else await loadState()
 }
 document.getElementById('export-btn').onclick = async () => {
   const btn = document.getElementById('export-btn')
   const st = document.getElementById('export-status')
   btn.disabled = true
-  st.textContent = '导出中…'
-  st.style.color = '#6C8FF0'
-  const r = await api('api/export', {})
-  btn.disabled = false
-  if (r.ok) {
-    st.textContent = `✓ 已导出 ${r.pages} 页` + (r.copyIssues?.length ? `（${r.copyIssues.length} 条文案警告）` : '')
-    st.style.color = '#7ED491'
-    console.log('导出文件:', r.file)
-    alert('导出完成\n\n文件：' + r.file + (r.warnings?.length ? '\n\n版面警告：\n' + r.warnings.join('\n') : ''))
-  } else {
+  st.textContent = '核对页面中…'
+  st.style.color = '#345bd4'
+  try {
+    const latest = await api('api/state')
+    if (!latest.revision || JSON.stringify(latest.pages) !== JSON.stringify(state.pages)) throw new Error('原稿已变化，请刷新后查看最新内容。')
+    const unfinished = [], missing = []
+    latest.pages.forEach((p, i) => {
+      if (/待生成|这个项目还没有内容/.test(JSON.stringify(p))) unfinished.push(i + 1)
+      else if ((p.photoScene || p.kind === 'cover') && !p.photo && !p.photosList?.some(Boolean)) missing.push(i + 1)
+    })
+    const warnings = []
+    if (unfinished.length) warnings.push('第 ' + unfinished.join('、') + ' 页仍待生成。')
+    if (missing.length) warnings.push('第 ' + missing.join('、') + ' 页缺少建议配图。')
+    if (warnings.length && !confirm(warnings.join('\n') + '\n仍要导出这份草稿吗？')) {
+      st.textContent = '已取消导出'
+      return
+    }
+    st.textContent = '正在导出…'
+    const r = await api('api/export', { expectedRevision: latest.revision })
+    if (!r.ok || !r.file) throw new Error(r.error || '导出失败')
+    const link = document.createElement('a')
+    link.href = withProject('img?p=' + encodeURIComponent(r.file))
+    link.download = r.file.split('/').pop()
+    link.textContent = `下载 ${r.pages} 页 PPTX`
+    st.replaceChildren(link)
+    link.click()
+    if (r.warnings?.length || r.copyIssues?.length) alert(`有 ${r.copyIssues?.length || 0} 处文案提示。` + (r.warnings || []).join('\n'))
+  } catch (e) {
     st.textContent = '导出失败'
-    st.style.color = '#E06C5C'
-    alert('导出失败：' + (r.error || '未知错误'))
-  }
+    st.style.color = '#b63c26'
+    alert(e.message)
+  } finally { btn.disabled = false }
 }
 
-window.addEventListener('resize', () => selectPage(selected))
 loadState()
 </script>
 </body>

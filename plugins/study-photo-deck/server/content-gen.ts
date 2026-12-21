@@ -8,6 +8,7 @@
  * - 配置走环境变量：YX_DECK_LLM_BASE / YX_DECK_LLM_KEY / YX_DECK_LLM_MODEL（OpenAI 兼容对话接口）
  */
 import type { SlideSpec } from '../src/deck-builder.ts'
+import { fitPages, taskHeadings } from './deck-plan.ts'
 import { lintCopy } from '../src/copy-lint.ts'
 
 export interface GenBrief {
@@ -43,6 +44,7 @@ const STYLE_RULES = `文案纪律（违反即作废）：
 - 每个目标/任务都要当天能验收（「做到了没有一看便知」的标准）`
 
 export interface GeneratedContent {
+  details?: Array<{ heading: string; body: string; bullets?: string[]; photoScene?: string }>
   cover: { title: string; subtitle: string; facts: string[]; photoScene?: string }
   stats: { heading: string; stats: Array<{ value: string; label: string; caption?: string }>; note?: string }
   background?: { heading: string; intro?: string; cards: Array<{ title: string; body: string }> }
@@ -118,12 +120,18 @@ function extractJson(text: string): GeneratedContent {
  * 最多两次尝试：任何一类失败（JSON 解析/结构残缺/违禁词）都把问题清单反馈给模型重写。
  * 小参数模型截断 JSON、漏字段是常态，只重试违禁词是不够的——压测实测结论。
  */
-export async function generateContent(brief: string): Promise<{ content: GeneratedContent; retried: boolean }> {
+export async function generateContent(brief: string, pageCount?: number): Promise<{ content: GeneratedContent; retried: boolean }> {
+  const extras = Math.max(0, (pageCount ?? 20) - 20)
+  const lengthRule = extras
+    ? `还须提供 details 数组，恰好 ${extras} 个独立的研学观察或实操要点，按活动顺序排列。每项有 heading（不超过14字）、body（50至70字具体做法）、bullets（两条注意事项）、photoScene（人物、动作与场地）。避免重复，不编造新行程。`
+    : ''
   const system = `你是研学机构的课程文案。根据用户一句话描述，输出一本研学 PPT 的文字内容。
 只输出 JSON，不要任何解释。结构严格按这个 schema（字段名照抄）：
 ${SCHEMA_HINT}
 
-${STYLE_RULES}`
+${STYLE_RULES}
+每个实践任务的 heading 要用具体动作区分，不能重复课程主题。生成素材时要写齐上述章节与四个不同的实践任务，版式程序会按用户确认的总页数选取内容。各页 photoScene 应延续用户指定的摄影风格。涉及时间、人数和费用只可用提供的资料，未知时不得自行填写。
+${lengthRule}`
   const user = `活动描述：${brief}`
   let lastError: Error | null = null
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -133,6 +141,7 @@ ${STYLE_RULES}`
     try {
       const content = extractJson(await chatOnce(system, user + feedback))
       const issues = lintCopy([JSON.stringify(content)])
+      if (pageCount !== undefined) contentToSpecs(content, pageCount)
       if (!issues.length) return { content, retried: attempt > 0 }
       lastError = new Error(`命中违禁词/感叹号：${issues.slice(0, 3).map((i) => `「${i.phrase}」`).join('、')}`)
     } catch (e) {
@@ -145,7 +154,7 @@ ${STYLE_RULES}`
 /** 把生成内容装配成页面 spec（版式结构程序定，照片 key 留待绑定）
  *  20 页业务章节流：封面→速览→背景→目标→目的地→日程→任务×4→分组→准备→安全→应急→师资→家校→评价→费用→FAQ→尾页
  *  split 页 photoSide 左右交替防单调；任务页按内容形态选版式 */
-export function contentToSpecs(content: GeneratedContent): Array<Omit<SlideSpec, 'treatment' | 'seed'>> {
+export function contentToSpecs(content: GeneratedContent, pageCount?: number): Array<Omit<SlideSpec, 'treatment' | 'seed'>> {
   const specs: Array<Omit<SlideSpec, 'treatment' | 'seed'>> = []
   let splitFlip = false
   // split 辅助：左右交替 + 统一 kicker
@@ -183,39 +192,57 @@ export function contentToSpecs(content: GeneratedContent): Array<Omit<SlideSpec,
     kind: 'timeline', kicker: '日程安排', heading: '当天日程',
     entries: content.schedule.entries.slice(0, 11),
   })
+  const titles = taskHeadings(content.tasks.slice(0, 4))
   content.tasks.slice(0, 4).forEach((task, i) => {
     if (task.cards?.length) {
       splitFlip = !splitFlip
       specs.push({
-        kind: 'split', kicker: `实践任务 0${i + 1}`, heading: task.heading,
+        kind: 'split', kicker: `实践任务 0${i + 1}`, heading: titles[i]!,
         cards: task.cards.slice(0, 3), photoSide: splitFlip ? 'right' : undefined,
         photoScene: task.photoScene,
       })
     } else {
       specs.push({
-        kind: 'collage', kicker: `实践任务 0${i + 1}`, heading: task.heading,
+        kind: 'collage', kicker: `实践任务 0${i + 1}`, heading: titles[i]!,
         body: task.body ?? '', bullets: (task.bullets ?? []).slice(0, 4),
           photoScene: task.photoScene,
       })
     }
   })
-  cardPage('组织安排', content.grouping, 'discuss')
-  cardPage('行前准备', content.preparation, 'suitcase')
+  if (pageCount && pageCount > 20) {
+    const more = content.details ?? []
+    const headings = new Set(content.tasks.map(task => task.heading.trim()))
+    for (const item of more.slice(0, pageCount - 20)) {
+      const heading = item.heading?.trim()
+      if (!heading || !item.body?.trim() || headings.has(heading)) throw new Error('实践细节缺少内容或标题重复')
+      headings.add(heading)
+      specs.push({ kind: 'collage', kicker: '实践细节', heading, body: item.body,
+        bullets: (item.bullets ?? []).slice(0, 3), photoScene: item.photoScene })
+    }
+  }
+  cardPage('组织安排', content.grouping)
+  cardPage('行前准备', content.preparation)
   specs.push({
     kind: 'rules', kicker: '安全须知', heading: content.rules.heading,
     rules: content.rules.rules.slice(0, 6),
   })
-  cardPage('应急预案', content.emergency, 'walking')
-  cardPage('师资与照护', content.staffing, 'discuss')
-  cardPage('家校沟通', content.communication, 'writing')
-  cardPage('评价与成果', content.evaluation, 'writing')
-  cardPage('费用说明', content.cost, 'suitcase')
-  cardPage('常见问题', content.faq, 'discuss')
+  cardPage('应急预案', content.emergency)
+  cardPage('师资与照护', content.staffing)
+  cardPage('家校沟通', content.communication)
+  cardPage('评价与成果', content.evaluation)
+  cardPage('费用说明', content.cost)
+  cardPage('常见问题', content.faq)
   specs.push({
     kind: 'closing', title: content.closing.title,
     lines: content.closing.lines.slice(0, 4), footnote: content.closing.footnote,
   })
-  return specs
+  const selected = fitPages(specs, pageCount)
+  if (pageCount !== undefined && (selected.some(p => !String((p as any).title || (p as any).heading || '').trim()) ||
+    !content.rules.rules.length || !content.schedule.entries.length || !content.tasks.length || !content.closing.lines.length ||
+    selected.some(p => /待生成|这个项目还没有内容/.test(JSON.stringify(p))))) {
+    throw new Error('文案含占位符或缺少标题、日程、任务、安全、结尾内容')
+  }
+  return selected
 }
 
 /** Mock fixture：无 key 时的全链路测试用 */

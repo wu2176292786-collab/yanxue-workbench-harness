@@ -376,26 +376,7 @@ class YanxueGuard(CustomLogger):
         if not isinstance(model, str) or not model:
             return data
 
-        # LiteLLM invokes this hook for every router attempt, including fallback
-        # attempts. Each attempt gets its own idempotent reservation.
-        if _budget_enabled():
-            user_id = _budget_user(user_api_key_dict)
-            if not user_id:
-                return _proxy_error(401, "invalid_api_key", data)
-            request_id = _request_id(data)
-            # 按调用类型分档预留：生图单次成本高（约10积分/张），文本每次调用
-            # 实耗远低于此但需覆盖长上下文峰值。统一50会误拦余额<50的普通用户。
-            if "image" in str(call_type):
-                estimate = float(os.environ.get("YX_BUDGET_RESERVE_IMAGE", "12"))
-            else:
-                estimate = float(os.environ.get("YX_BUDGET_RESERVE_TEXT", "5"))
-            try:
-                reservation = await _budget_call("/internal/credits/reserve", {"userId": user_id, "tenantId": user_id, "amountCredits": estimate, "idempotencyKey": f"gateway:{request_id}:{model}"})
-                data["yx_budget_reservation_id"] = reservation.get("id")
-            except Exception as exc:
-                logger.warning("budget reserve rejected request_id=%s kind=%s", request_id, type(exc).__name__)
-                return _proxy_error(402, "credits_insufficient", data)
-
+        # 先校验调用类型与模型白名单，再预留积分（避免非法/越权请求误冻结余额）。
         text_models, image_models = _model_lists()
         if "image" in str(call_type):
             allowed_base = image_models
@@ -420,14 +401,51 @@ class YanxueGuard(CustomLogger):
                 return _proxy_error(400, "invalid_request", data, "模型类别与调用端点不匹配")
             return _proxy_error(403, "model_not_allowed", data, f"模型 {model} 不属于可用的{category}模型")
 
+        # LiteLLM invokes this hook for every router attempt, including fallback
+        # attempts. Each attempt gets its own idempotent reservation.
+        if _budget_enabled():
+            user_id = _budget_user(user_api_key_dict)
+            if not user_id:
+                return _proxy_error(401, "invalid_api_key", data)
+            request_id = _request_id(data)
+            # 按调用类型分档预留：生图按请求张数 n 乘算，防止 n>1 绕过单张预留欠费透支。
+            if "image" in str(call_type):
+                try:
+                    n_req = int(data.get("n") or 1)
+                except (TypeError, ValueError):
+                    n_req = 1
+                n_req = max(1, min(10, n_req))
+                estimate = float(os.environ.get("YX_BUDGET_RESERVE_IMAGE", "12")) * n_req
+            else:
+                estimate = float(os.environ.get("YX_BUDGET_RESERVE_TEXT", "5"))
+            try:
+                reservation = await _budget_call("/internal/credits/reserve", {"userId": user_id, "tenantId": user_id, "amountCredits": estimate, "idempotencyKey": f"gateway:{request_id}:{model}"})
+                data["yx_budget_reservation_id"] = reservation.get("id")
+            except Exception as exc:
+                logger.warning("budget reserve rejected request_id=%s kind=%s", request_id, type(exc).__name__)
+                return _proxy_error(402, "credits_insufficient", data)
+
         return data
 
     async def async_post_call_success_hook(self, data, user_api_key_dict, response, **kwargs):
         reservation_id = data.get("yx_budget_reservation_id") if isinstance(data, dict) else None
         if _budget_enabled() and isinstance(reservation_id, str):
-            usage = getattr(response, "usage", None) or (response.get("usage") if isinstance(response, dict) else {}) or {}
-            prompt = usage.get("prompt_tokens", usage.get("input_tokens", 0)) if isinstance(usage, dict) else 0
-            completion = usage.get("completion_tokens", usage.get("output_tokens", 0)) if isinstance(usage, dict) else 0
+            usage = getattr(response, "usage", None)
+            if usage is None and isinstance(response, dict):
+                usage = response.get("usage")
+            if isinstance(usage, dict):
+                prompt = usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0
+                completion = usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0
+            elif usage is not None:
+                prompt = getattr(usage, "prompt_tokens", None)
+                if prompt is None:
+                    prompt = getattr(usage, "input_tokens", 0) or 0
+                completion = getattr(usage, "completion_tokens", None)
+                if completion is None:
+                    completion = getattr(usage, "output_tokens", 0) or 0
+            else:
+                prompt = 0
+                completion = 0
             # Gateway pricing can be replaced by the authoritative model price
             # later. This value is deliberately configurable for mock tests.
             actual = (float(prompt) + float(completion)) / 1_000_000 * float(os.environ.get("YX_BUDGET_CREDITS_PER_MTOK", "50"))

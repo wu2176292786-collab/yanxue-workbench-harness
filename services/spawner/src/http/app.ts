@@ -59,6 +59,7 @@ import {
 import type { RadarService } from "../radar/service.ts";
 import type { RadarProviderHolder } from "../radar/provider-store.ts";
 import { writeAudit } from "../audit.ts";
+import { servePhotoDeckRelay } from "../photo-deck/relay.ts";
 import { clearSessionCookie, parseCookies, sessionCookie } from "./cookies.ts";
 import {
   ACCOUNT_CSP,
@@ -262,7 +263,11 @@ export function createApp(deps: AppDeps): SpawnerApp {
 
   function checkBudgetToken(req: IncomingMessage): void {
     const expected = process.env.YX_BUDGET_TOKEN;
-    if (!expected || req.headers["x-yx-budget-token"] !== expected) throw new AppError("forbidden");
+    const raw = req.headers["x-yx-budget-token"];
+    if (!expected || typeof raw !== "string") throw new AppError("forbidden");
+    const a = Buffer.from(raw, "utf8");
+    const b = Buffer.from(expected, "utf8");
+    if (a.length !== b.length || !yxTimingSafeEqual(a, b)) throw new AppError("forbidden");
   }
 
   /** 从 admin 表单解析定价更新（字段名由 admin-pages 生成）。 */
@@ -1371,6 +1376,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
         await proxy.handleHttp(req, res);
         return;
       }
+      // 实例 Agent 工具的 photo-deck 中继：租户 JWT 鉴权，必须在 handleInternal 之前
+      //（/internal/* 默认要求平台分发令牌，实例不持有）。
+      if (await servePhotoDeckRelay(config.photoDeckUpstream, config.photoDeckInternalSecret, config.instances, req, res)) return;
       if (await handleInternal(req, res, path)) return;
       if (await handleAdmin(req, res, path, url)) return;
       const handler = routes.get(`${req.method ?? "GET"} ${path}`);

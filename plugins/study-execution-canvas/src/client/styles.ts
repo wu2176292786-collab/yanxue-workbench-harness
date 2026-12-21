@@ -13,8 +13,8 @@ export const CANVAS_CSS = String.raw`
 .xc-root > * { flex: none }
 .xc-root[data-maximized] { position: fixed; inset: 0; z-index: 2000; height: 100vh; width: 100vw; padding: 18px 28px 28px; box-shadow: 0 0 0 100vmax rgba(28,25,23,.2) }
 .xc-root button { font: inherit; color: inherit }
-.xc-card { background: var(--xc-surface); border: 1px solid var(--xc-line); border-radius: var(--xc-radius); box-shadow: var(--xc-shadow) }
-.xc-glass { background: rgba(255,255,255,.72); backdrop-filter: blur(16px) saturate(1.5); -webkit-backdrop-filter: blur(16px) saturate(1.5); border: 1px solid rgba(255,255,255,.7); box-shadow: inset 0 1px 0 rgba(255,255,255,.8), var(--xc-shadow) }
+.xc-card { background: var(--xc-surface); border: 1px solid var(--xc-line); border-radius: var(--xc-radius); box-shadow: var(--xc-shadow); contain: layout style }
+.xc-glass { background: rgba(255,255,255,.88); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,.78); box-shadow: inset 0 1px 0 rgba(255,255,255,.85), var(--xc-shadow) }
 .xc-muted { color: var(--xc-ink-3) }
 .xc-h { font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 8px; margin: 0 }
 .xc-h small { font-weight: 400; color: var(--xc-ink-3); font-size: 12px }
@@ -160,7 +160,7 @@ a.xc-btn { text-decoration: none; color: inherit }
 .xc-panel { padding: 12px }
 .xc-panel > .xc-h { margin-bottom: 8px }
 .xc-tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 340px; overflow-y: auto }
-.xc-tl-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; padding: 7px 4px; border-radius: 9px; position: relative; cursor: pointer; border: 0; background: none; text-align: left; width: 100% }
+.xc-tl-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; padding: 7px 4px; border-radius: 9px; position: relative; cursor: pointer; border: 0; background: none; text-align: left; width: 100%; content-visibility: auto; contain-intrinsic-size: auto 62px }
 .xc-tl-item::before { content: ""; position: absolute; left: 12px; top: 26px; bottom: -6px; width: 1px; background: var(--xc-line-2) }
 .xc-tl li:last-child .xc-tl-item::before { display: none }
 .xc-tl-item[data-current="true"] { background: var(--xc-brand-soft) }

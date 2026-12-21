@@ -11,14 +11,13 @@
  * - 内容照片 framed：嵌框卡片 + 花式边框特效（撕纸/邮票孔/拍立得/胶片/羽化），
  *   手作感强化「真实活动记录」气质——特效跨页随机过渡，页内统一
  */
-import { readFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { scrimDataUri } from './png-gradient.ts'
 import type { Palette } from './palette.ts'
 import type { Canvas } from './canvas.ts'
 import { applyTreatment, type TreatmentKind } from './treatments.ts'
 
-/** 交付字体默认微软雅黑（学校/机构多为 Windows+Office/WPS）。
- *  QA 渲染环境没有雅黑时可注入替代字体（如 PingFang SC），只影响验收渲染。 */
+/** 交付字体默认微软雅黑（学校/机构多为 Windows+Office/WPS）。 */
 let FONT = 'Microsoft YaHei'
 export function setFontFace(face: string) { FONT = face }
 export function fontFace() { return FONT }
@@ -28,26 +27,58 @@ export const PAGE = { w: 13.333, h: 7.5 }
 
 let treatmentCacheDir = '.treatment-cache'
 export function setTreatmentCacheDir(dir: string) { treatmentCacheDir = dir }
+export function getTreatmentCacheDir() { return treatmentCacheDir }
 
-/** 读 PNG/JPEG 像素尺寸（cover 裁切必须知道真实宽高比） */
+const sizeCache = new Map<string, { w: number; h: number }>()
+
+/** 零拷贝读 PNG/JPEG/WebP 像素尺寸（仅读头部字节并缓存，避免 readFileSync 吞整张 2.6MB 图） */
 function imageSize(path: string): { w: number; h: number } {
-  const buf = readFileSync(path)
-  if (buf[0] === 0x89 && buf[1] === 0x50) {
-    return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }
-  }
-  if (buf[0] === 0xff && buf[1] === 0xd8) {
-    let off = 2
-    while (off < buf.length - 9) {
-      if (buf[off] !== 0xff) { off++; continue }
-      const marker = buf[off + 1]!
-      if (marker >= 0xc0 && marker <= 0xc2) {
-        return { h: buf.readUInt16BE(off + 5), w: buf.readUInt16BE(off + 7) }
+  try {
+    const st = statSync(path)
+    const ck = `${path}|${st.size}|${Math.round(st.mtimeMs)}`
+    const hit = sizeCache.get(ck)
+    if (hit) return hit
+    const fd = openSync(path, 'r')
+    try {
+      const head = Buffer.allocUnsafe(Math.min(32768, Math.max(64, st.size)))
+      const n = readSync(fd, head, 0, head.length, 0)
+      let res: { w: number; h: number } | null = null
+      if (n >= 24 && head[0] === 0x89 && head[1] === 0x50) {
+        res = { w: head.readUInt32BE(16), h: head.readUInt32BE(20) }
+      } else if (n >= 30 && head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP') {
+        const chunk = head.toString('ascii', 12, 16)
+        if (chunk === 'VP8X' && n >= 30) {
+          res = { w: 1 + head.readUIntLE(24, 3), h: 1 + head.readUIntLE(27, 3) }
+        } else if (chunk === 'VP8 ' && n >= 30) {
+          res = { w: head.readUInt16LE(26) & 0x3fff, h: head.readUInt16LE(28) & 0x3fff }
+        } else if (chunk === 'VP8L' && n >= 25) {
+          const bits = head.readUInt32LE(21)
+          res = { w: (bits & 0x3fff) + 1, h: ((bits >> 14) & 0x3fff) + 1 }
+        }
+      } else if (n >= 12 && head[0] === 0xff && head[1] === 0xd8) {
+        let off = 2
+        while (off < n - 9) {
+          if (head[off] !== 0xff) { off++; continue }
+          const marker = head[off + 1]!
+          if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+            res = { h: head.readUInt16BE(off + 5), w: head.readUInt16BE(off + 7) }
+            break
+          }
+          const len = head.readUInt16BE(off + 2)
+          if (len < 2) break
+          off += 2 + len
+        }
       }
-      const len = buf.readUInt16BE(off + 2)
-      off += 2 + len
+      const out = res && res.w > 0 && res.h > 0 ? res : { w: 1536, h: 1024 }
+      if (sizeCache.size > 512) sizeCache.clear()
+      sizeCache.set(ck, out)
+      return out
+    } finally {
+      closeSync(fd)
     }
+  } catch {
+    return { w: 1536, h: 1024 }
   }
-  return { w: 1536, h: 1024 }
 }
 
 export interface PhotoOptions {
@@ -55,22 +86,12 @@ export interface PhotoOptions {
   focusY?: number
   treatment?: TreatmentKind
   seed?: number
-  /** 特效强弱 0.3-1.5（默认 1） */
   treatmentIntensity?: number
-  /** 特效强弱 0.3-1.5（默认 1） */
   intensity?: number
 }
 
-/**
- * 照片放置：cover 语义正确裁切（pptxgenjs 4.0.1 自带 cover 恒零裁切，是坏的）。
- * 有特效时走特效管线：输出 PNG 比例与版框精确一致，PPT 层零二次裁切。
- * SpecCanvas 预览记录最终图片路径与焦点，HTML 用 object-fit 复现。
- */
 function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w: number, h: number, opts?: PhotoOptions) {
-  // 缺图兜底(2026-12-18):占位脚手架/未配图页面曾经直接崩溃——imageSize(undefined) 抛错,
-  // 整页渲染空白,用户看到"空旷旷"。现在画有意设计的空位框:浅色底 + 细边 + 引导文案,
-  // 一眼可知"这里会有图,生成后自动填充",而不是一面白墙。
-  if (!path) {
+  if (!path || !existsSync(path)) {
     canvas.addShape('rect', { x, y, w, h, fill: { color: 'E9EEF4' }, line: { color: 'C3CEDD', width: 1 } })
     if (w >= 1.8 && h >= 1.1) {
       const cy = y + h / 2
@@ -87,31 +108,46 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
   }
   const fx = opts?.focusX ?? 0.5
   const fy = opts?.focusY ?? 0.5
+  const intensity = opts?.intensity ?? opts?.treatmentIntensity
+
+  // 干跑预扫描阶段：仅收集待计算特效与全幅底图路径，不做任何像素处理
+  if (canvas.collectTreatment || canvas.collectBleedPhoto) {
+    if (opts?.treatment && opts.treatment !== 'none') {
+      canvas.collectTreatment?.({
+        photoPath: path, kind: opts.treatment, aspect: w / h,
+        focusX: fx, focusY: fy, seed: opts.seed ?? 1, cacheDir: treatmentCacheDir,
+        intensity, outputMode: canvas.treatmentMode ?? 'preview',
+      })
+    } else {
+      canvas.collectBleedPhoto?.(path)
+    }
+    return
+  }
+
   let finalPath = path
   let treated = false
   if (opts?.treatment && opts.treatment !== 'none') {
     finalPath = applyTreatment({
       photoPath: path, kind: opts.treatment, aspect: w / h,
       focusX: fx, focusY: fy, seed: opts.seed ?? 1, cacheDir: treatmentCacheDir,
-      intensity: opts.intensity,
+      intensity, outputMode: canvas.treatmentMode ?? 'preview',
     })
     treated = true
+  } else if (canvas.resolveExportPath) {
+    finalPath = canvas.resolveExportPath(path)
   }
-  // SpecCanvas 记录 preview 元数据
+
   const anyCanvas = canvas as { imageExtras?: Record<string, unknown> }
   if (anyCanvas.imageExtras !== undefined) anyCanvas.imageExtras = { src: finalPath, focusX: fx, focusY: fy }
 
   if (treated) {
-    // 特效输出与版框比例一致，直接放置。
-    // 白框类特效(邮票/拍立得)在白底上会隐形——外投影把边框轮廓托出来。
     canvas.addImageRaw({
       path: finalPath, x, y, w, h,
       shadow: { type: 'outer', blur: 7, offset: 3, angle: 90, opacity: 0.42, color: '1A2433' },
     })
     return
   }
-  // 无特效：cover 裁切（crop 模式自算 srcRect）
-  const px = imageSize(path)
+  const px = imageSize(finalPath)
   const imgAspect = px.w / px.h
   const boxAspect = w / h
   let W: number, H: number
@@ -119,7 +155,7 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
   const cropX = (W - w) * fx
   const cropY = (H - h) * fy
   canvas.addImageRaw({
-    path, x, y, w: W, h: H,
+    path: finalPath, x, y, w: W, h: H,
     sizing: { type: 'crop' as never, x: cropX, y: cropY, w, h },
   })
 }
@@ -451,7 +487,11 @@ export function collage(canvas: Canvas, p: Palette, content: {
   const [main, sub1, sub2] = content.photos ?? []
   const anyPhoto = Boolean(main || sub1 || sub2)
   const g = 0.22 // 照片间隔
-  if (anyPhoto) {
+  if (main && !sub1 && !sub2) {
+    // One generated photo fills the canvas. Never show two empty frames or bill for extra images.
+    photo(canvas, main, 0, 0, PAGE.w, PAGE.h)
+    scrim(canvas, 4.6, 0, PAGE.w - 4.6, PAGE.h, 'right', p.ink, 0.55)
+  } else if (anyPhoto) {
     // 主图左侧大图 + 右侧上下两张，均嵌框（墨水底衬出边框剪影）
     photo(canvas, main, g, g, 7.3, PAGE.h - g * 2, { treatment: content.treatment, seed: (content.seed ?? 1), intensity: content.treatmentIntensity })
     photo(canvas, sub1, 7.3 + g * 2, g, PAGE.w - 7.3 - g * 3, (PAGE.h - g * 3) / 2, { treatment: content.treatment, seed: (content.seed ?? 1) + 1, intensity: content.treatmentIntensity })
@@ -460,7 +500,7 @@ export function collage(canvas: Canvas, p: Palette, content: {
   }
   // 悬浮内容卡——无图时居中（整页就是墨底+卡片，干净利落）
   const cardW = 5.35, cardH = 5.4
-  const cardX = anyPhoto ? 4.75 : (PAGE.w - cardW) / 2, cardY = 1.05
+  const cardX = main && !sub1 && !sub2 ? PAGE.w - cardW - 0.65 : anyPhoto ? 4.75 : (PAGE.w - cardW) / 2, cardY = 1.05
   canvas.addShape('roundRect', {
     x: cardX, y: cardY, w: cardW, h: cardH, fill: { color: p.card, transparency: 4 }, line: { type: 'none' }, rectRadius: 0.1,
   })

@@ -464,7 +464,9 @@ export class PlatformService {
     );
     const existingRow = existing.rows[0];
     if (existingRow) {
-      if (!replacesBuiltin || existingRow.replaces_builtin !== replacesBuiltin) {
+      // 同名再传 = 升级，但「替代内置」的身份必须一致：纯分发包不能顶替替代包，
+      // 替代包也不能降成纯分发——真要变换身份先删旧行，让操作员明确意识到后果。
+      if ((existingRow.replaces_builtin ?? null) !== (replacesBuiltin ?? null)) {
         throw new AppError("invalid_request", { message: "这个插件已经上传过了，请先删除旧版本。" });
       }
       // 同一个替代包再次上传 = 替换升级。保留原行 id，实例下载 URL 不变；
@@ -476,7 +478,7 @@ export class PlatformService {
           WHERE id = $1 RETURNING *`,
         [existingRow.id, input.version, replacesBuiltin],
       );
-      await this.writeBuiltinOverride(replacesBuiltin, true, actorId);
+      if (replacesBuiltin) await this.writeBuiltinOverride(replacesBuiltin, true, actorId);
       await this.publish();
       return rows[0]!;
     }

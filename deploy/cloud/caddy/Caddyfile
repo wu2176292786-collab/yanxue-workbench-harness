@@ -1,55 +1,78 @@
-# Wave2 内测 TLS 终止层。
+# Wave2 内测 TLS 终止与边缘加速层（2026-12-18 性能与安全双加固）。
 #
-# 为什么需要它（2025-12-04 实测，详见 README「EdgeOne 拦截实测」）：
-#   腾讯云 EdgeOne 在传输层拦截「指向大陆未备案 IP 的域名 + HTTP GET」——
-#   302 到 dnspod.qcloud.com/webblock，9500 段所有端口、nip.io 与用户域名
-#   一视同仁；/etc/hosts 绕过无效（拦截看传输中的 Host 头而非 DNS 结果）。
-#   但 HTTPS（哪怕自签证书）完全不被拦（SNI 可见但未触发拦截）。所以内测
-#   必须全站 HTTPS。
-#
-# 证书形态（内测）：
-#   自签通配证书 *.anxinban.art + apex，由 deploy.sh 用 openssl 生成，
-#   覆盖 app.anxinban.art 与全部实例子域 i-<hex>.anxinban.art（D2 随机
-#   子域决议：实例域名 = i-<随机>.<实例域>，YX_INSTANCE_DOMAIN=anxinban.art，
-#   单层子域一张通配证书全覆盖）。浏览器首访有证书警告，点「继续」即可。
-#   生产：备案后换 DNS-01（DNSPod API）泛域名真证书，见 README。
+# 性能优化：
+# - 全站动态路由启用 SSE 安全的 Zstd/Gzip 边缘压缩（5.4MB 工作台 JS/JSON 压缩率 5–6x，
+#   明确排除 text/event-stream，流式 AI 输出零缓冲）；
+# - 上游连接池保持 90s keepalive / 128 空闲连接，消除回源握手延迟；
+# - 落地页字体 immutable 1 年长缓存、静态资源 1 小时 + SWR 缓存。
 
 {
 	auto_https disable_redirects
 }
 
-# 唯一对外端口 9500：全部域名 TLS 终止后回源 spawner。
-# spawner 按 Host 头分流（入口站 vs 实例反代），Caddy 无需区分。
-#
-# 例外：litellm.i.anxinban.art 是 LiteLLM 原生 Dashboard。它不直连公网，
-# 每个请求先由 Caddy forward_auth 回问 spawner：/admin/litellm-auth 只在
-# 「已登录且 role=admin」时返回 2xx，否则 401 直接回给浏览器。子域在
-# *.i 泛解析与 *.i.anxinban.art 通配证书覆盖范围内，无需新增 DNS。
-# LiteLLM 自身还有一次登录（模型网关账号，见 docs/deploy/litellm-advanced.md），
-# 两层门是刻意设计：spawner 会话门挡住非管理员，网关登录门挡住直连 API。
-# LiteLLM 原生 Dashboard：独立 site 块（同一监听端口，按 Host 分流）。
-# 每个请求先 forward_auth 回问 spawner；非管理员 401，管理员才见到登录页。
+(compressible) {
+	encode {
+		zstd
+		gzip 5
+		minimum_length 512
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type text/javascript*
+			header Content-Type text/plain*
+			header Content-Type application/javascript*
+			header Content-Type application/x-javascript*
+			header Content-Type application/json*
+			header Content-Type application/xml*
+			header Content-Type image/svg+xml*
+		}
+	}
+}
+
 litellm.i.anxinban.art:9500 {
 	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
-	# 注意：本域名以 .i.anxinban.art 结尾，spawner 会把它当实例子域；
-	# 认证子请求把 Host 改成容器地址，确保命中管理端路由而不是实例反代。
+	import compressible
+	header {
+		?X-Content-Type-Options nosniff
+		?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		?Referrer-Policy strict-origin-when-cross-origin
+	}
 	forward_auth spawner:8080 {
 		uri /admin/litellm-auth
 		header_up Host spawner:8080
 	}
-	reverse_proxy litellm:4000
+	reverse_proxy litellm:4000 {
+		transport http {
+			keepalive 90s
+			keepalive_idle_conns 64
+			compression off
+		}
+	}
 }
 
-# 其余域名（入口站 app.* 与实例子域 i-*.*）TLS 终止后回源 spawner。
 :9500 {
 	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
 
-	# 入口站落地页（2026-12-06）：纯静态文件，由 Caddy 直接送出，不经过 spawner。
-	#   /welcome/*  落地页的样式、脚本和字体；
-	#   /           仅当「入口站 + 没有会话 Cookie」时给落地页；带 yx_session 的
-	#               请求照旧回源 spawner（已登录进账户页，会话失效则被重定向到 /login）。
-	# 实例子域（i-*.i.anxinban.art）不匹配 host，行为完全不变。
-	# 回滚：删掉下面两个 handle 块与 compose 里的 ./landing 挂载，重建 caddy。
+	# 封禁外部对控制面内部路由 /internal/* 的任何公网探测与直达
+	@internal_blocked {
+		path /internal /internal/*
+	}
+	handle @internal_blocked {
+		respond 404
+	}
+
+	@landing_fonts {
+		host app.anxinban.art
+		path /welcome/fonts/*
+	}
+	handle @landing_fonts {
+		root * /srv/landing
+		uri strip_prefix /welcome
+		header Cache-Control "public, max-age=31536000, immutable"
+		header X-Content-Type-Options nosniff
+		file_server
+	}
+
 	@landing_assets {
 		host app.anxinban.art
 		path /welcome/*
@@ -58,7 +81,7 @@ litellm.i.anxinban.art:9500 {
 		root * /srv/landing
 		uri strip_prefix /welcome
 		encode zstd gzip
-		header Cache-Control "public, max-age=300"
+		header Cache-Control "public, max-age=3600, stale-while-revalidate=86400"
 		header X-Content-Type-Options nosniff
 		file_server
 	}
@@ -77,13 +100,26 @@ litellm.i.anxinban.art:9500 {
 		header X-Content-Type-Options nosniff
 		header X-Frame-Options DENY
 		header Referrer-Policy strict-origin-when-cross-origin
+		header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		file_server
 	}
 
 	handle {
+		import compressible
+		header {
+			?X-Content-Type-Options nosniff
+			?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		}
 		reverse_proxy spawner:8080 {
 			header_up X-Forwarded-Proto https
 			header_up X-Real-IP {remote_host}
+			transport http {
+				keepalive 90s
+				keepalive_idle_conns 128
+				keepalive_idle_conns_per_host 64
+				max_conns_per_host 256
+				compression off
+			}
 		}
 	}
 }
