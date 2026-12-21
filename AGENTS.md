@@ -45,6 +45,26 @@
 > 📌 **运维交接文档（2026-12-16）**：`OPS-HANDOVER.md`（仓库根目录；新机已同步到 `/root/yx-workbench-cloud/OPS-HANDOVER.md`）——写给继续在新服务器上改项目的人：relay 架构、完整 overlay 链、密钥布局、实例滚动生死线、改代码→上线全流程。接手先读它。
 > ⚠️ 注意：`b27c6e0` 部署（约 2026-12-16T02:15Z，pre-b27c6e0 备份在 `/root/yx-backups/pre-b27c6e0-20261216T021518Z/`）**没有在本文件留下实录**，当前 spawner/study-backend/gateway-front/harness 均为 `b27c6e0-amd64`。现状以运行容器 compose label 为准，必要时补写这段实录。
 
+## 部署实录（2026-12-21）：印刷管线 ncnn 超分换血上云——study-backend/press 双镜像首发
+
+**范围**：`feat/studio-print-pipeline` 分支（37c2c66 引擎换血 + 111cd72 并行收口 + f8e500f/fe28048/e36e7d6/3d14ae5 构建修复链）。双镜像 `yx-study-backend:ncnn-printpipe-amd64`（1.63GB）+ `yx-study-press:ncnn-printpipe-amd64`（773MB），构建源码 `/root/yx-build-ncnn-111cd72/study-mock`（含 wheelhouse/字体种子，均不入 git）。备份 `/root/yx-backups/pre-ncnn-printpipe-20261221T030734Z`。
+
+**compose 变更**（base 文件直接改，proxyfix 先例）：study-backend image→ncnn-printpipe；**mem_limit 512m→1024m**（ncnn 超分峰值 RSS 实测 416MB@12MP 帽沿，基线 137MB，512m 必破）；env 增 `YX_STUDIO_ARTWORK=on`/`YX_UPSCALE_LOCAL=on`/`YX_PRESS_DIR=/press-spool`；新服务 **study-press**（制版工人首部署：network_mode none/read_only/全 drop cap/tmpfs，共享 press-spool named volume sqlite 队列）。
+
+**生产实证**：双容器 healthy；press 工人心跳 sqlite 实测 352ms 龄；生产容器内 ncnn 超分真实海报 2048×3072 精确输出；铸造探针租户 JWT（HS256/scope study:write）打 artwork+press 路由——鉴权/scope/路由注册全通，如实 404 project_not_found；relay 入口 200、全部租户实例 healthy 无损。
+
+**⚠️ 构建网络三重陷阱（腾讯云构建必踩，解法已入库 Dockerfile）**：
+1. **deb.debian.org 极慢/EOF**——aliyun APT 镜像 + 重试环（harness 范式）；
+2. **bookworm-slim 无 ca-certificates，apt 验证不了 https TLS（鸡生蛋）**——node:tls rootCertificates 落盘作 apt CaInfo；
+3. **容器网络对 aliyun CDN 大文件 ~200KB/s 拨号速，宿主同文件 15MB/s**（根因未查明，--network=host 也无效，疑 CDN 按客户端指纹调度）——**wheelhouse 预播种子 + pip --no-index 离线安装**；ncnn 依赖闭包易漏：tqdm/requests/urllib3/idna/charset-normalizer/certifi/portalocker。
+4. github release 大文件（字体 zip）curl 超时——fonts/ocrdata 种子 COPY 预播，幂等 fetch 脚本兜底。
+
+**⚠️ press 工人 uid 妥协**：镜像 USER 1000:1000，但 study-backend 以 root+cap_drop ALL 运行，非 root 工人写不了 root 创建的 sqlite（首部署事故：worker crash-loop readonly database）——compose `user: "0:0"` 覆盖上线，其余隔离面（无网络/只读/无 caps）完整。硬化收口（spool 属主规划）留作后续。
+
+**transport 搭车知情**：服务器树从未部署的 `9a16af0` 路线查询随分支整体上舰——端点激活但实例无 UI、未配地图 env 时诚实 503，用户侧零可见变化。服务器树核查零独有内容，无回退丢失。
+
+**遗留**：①实例插件仍 0.2.3 无印刷 UI——插件滚动链（实例镜像重建+逐台滚动）另立部署单；②测试台 tokenfree 密钥随 /tmp 消灭，真机 E2E 待密钥重建；③本地 Mac 验证产物 `/tmp/sr-bench-local`、服务器 `/tmp/sr-bench` 与 `/tmp/ncnn-build.log`/`/tmp/press-build.log` 留存可查。
+
 ## 部署实录（2026-12-17）：发布踢人修复上线（f4ac952）+ 并行雷达 WIP 收口
 
 **背景**：r42/r43/r44 三连发布把使用中的庞超连踢 3 次（root cause：refreshLiveInstances
