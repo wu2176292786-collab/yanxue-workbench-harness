@@ -116,6 +116,24 @@ python3 -I -B prepare-proof-env.py .env --a5-pilot
 
 `docker-compose.student-a5-pilot.yml` 将 `YX_A5_BROWSER_PROOF_KEY` 配给 Spawner 和研学后端，将 `YX_A5_DISPATCH_SECRET` 配给研学后端和网关前置。两个值彼此独立，也不得与通用证明相同。试点还需单独核对用户、租户、实例、固定镜像和专用目录。默认部署不加载此覆盖文件，`YX_STUDENT_A5_PAID_PILOT_ON` 保持默认的 `0`。本地回归使用 `bash test-prepare-proof-env.sh`，仅操作临时目录。
 
+### compose 链校验与手册渲染服务（2026-12-21）
+
+- base `docker-compose.yml` 的变量分两类：必填（`${VAR}` / `${VAR:?...}`）和可选（`${VAR:-...}`）。`.env.example` 覆盖全部必填变量；其中几把令牌由 deploy.sh 自动生成，在 .env.example 里以注释行说明。
+- 每次改动后跑 `node scripts/check-compose.mjs`（仓库根目录；CI 的 `compose` 任务跑同一个脚本）：变量覆盖、生产同款变量集渲染（**不含** handbook 变量）、手册 overlay 渲染、内网 subnet 冲突四项校验。`docker compose config` 用 `--no-env-resolution`，不解析 `/etc/yx/*.env` 密钥文件，所以本机没有这些文件也能验证。
+- **手册隔离渲染签名服务不在默认链**：它在 `docker-compose.handbook.yml`（与 student-a5-pilot 同一 overlay 先例）。启用时在 compose 链末尾追加它并在 `.env` 配好 `YX_HANDBOOK_ADMIN_TOKEN`：
+
+  ```sh
+  docker compose -f docker-compose.yml -f docker-compose.handbook.yml \
+    --env-file .env up -d spawner handbook-render
+  ```
+
+  ⚠️ **必须同时重建 spawner**：overlay 把 `YX_HANDBOOK_RENDER_BASE` /
+  `YX_HANDBOOK_ADMIN_TOKEN` 注入 spawner 环境，只 `up handbook-render` 不会
+  更新已在运行的 spawner——地址不下发，实例插件仍显示「尚未开通手册文件核验」。
+  默认链（不挂 overlay）spawner 两项配置为空，spawner 按「未开通」处理，
+  **不会把手册服务地址下发给实例**；这是有意设计：禁用靠配置缺失，
+  不靠「地址无人应答」（避免租户凭据误投到无人审计的地址）。
+
 ### 首次部署步骤
 
 ```sh
@@ -157,6 +175,9 @@ bash deploy.sh
 YX_SMOKE_RESOLVE=off ./smoke.sh   # 公网形态（走真实 DNS，需要先加好 A 记录）
 ./smoke.sh --quick    # 只验网关链+研学后端（不起实例）
 ```
+
+计费门禁（文本/生图/A5/PPT 四条路径的预留+结算证据冒烟，全程 mock 上游零费用，
+可在任何有 python3+Redis 的机器上跑）：`node billing-gate/run.mjs`，详见 `billing-gate/README.md`。
 
 ### 研学后端的文字模型 key（图像工作台的画面方案 / 视觉规范）
 
