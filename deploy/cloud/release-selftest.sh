@@ -892,17 +892,36 @@ if [ "$1" = "exec" ]; then
         case "$2" in K=*) kval="${2#K=}" ;; esac
         shift 2 ;;
       yx-cloud-litellm-1)
-        # 计量环境探针：sh -c 'echo ...'
+        # 计量环境探针：容器内 python3 输出 METERJSON:<json 数组>（评审四轮
+        # 协议改造后真实 smoke 的取值方式）。桩用 python3 json.dumps 逐字节
+        # 保真注入值——帧错位/echo 转义是否还存在，由矩阵里含 |、\174、
+        # 尾随 LF 的注入值实测裁决，不靠桩手下留情。
+        emit_json() {
+          # $1=URL $2=TOKEN——赋值前缀直接作用于 python3 子进程，导出语义确定
+          FAKE_METER_URL="$1" FAKE_METER_TOK="$2" python3 -c '
+import json, os
+print("METERJSON:" + json.dumps([os.environ.get("FAKE_METER_URL") or "", os.environ.get("FAKE_METER_TOK") or ""]))
+'
+        }
         case "${FAKE_METER_MODE:-missing}" in
-          ok)        printf 'http://spawner:8080|synthetic-budget-token\n' ;;
-          blank)     printf 'http://spawner:8080|   \n' ;;
-          blankboth) printf '   |   \n' ;;
-          execfail)  exit 1 ;;
-          # custom：URL/TOKEN 由调用方逐字节注入（Unicode 空白矩阵用——
-          # shell 源码里写不可见字符既脆弱又不可读，值在驱动侧用 python3
-          # \u 转义生成后经环境变量传入）
-          custom)    printf '%s|%s\n' "${FAKE_METER_URL:-}" "${FAKE_METER_TOK:-}" ;;
-          *)         printf '|\n' ;;
+          ok)
+            emit_json "http://spawner:8080" "synthetic-budget-token" ;;
+          blank)
+            emit_json "http://spawner:8080" "   " ;;
+          blankboth)
+            emit_json "   " "   " ;;
+          execfail)
+            # 容器内 python3 缺失/执行失败——无任何输出，失败关闭
+            exit 1 ;;
+          garbage)
+            # 进程跑成功但输出不是协议帧（比如 python 版本不符报错混入 stdout）
+            printf 'METERJSON:not-json-at-all\n' ;;
+          missing)
+            emit_json "" "" ;;
+          custom)
+            emit_json "${FAKE_METER_URL:-}" "${FAKE_METER_TOK:-}" ;;
+          *)
+            emit_json "" "" ;;
         esac
         exit 0 ;;
       yx-cloud-spawner-1)
@@ -1028,6 +1047,128 @@ FAKEEOF
     bad "场景 19d：Unicode 空白未阻断——$s19u_fail"
   fi
 
+  # 帧错位矩阵（评审四轮 P1 核心）：旧 echo|partition 协议下，URL 自带 |
+  # 会把空 token 错位成「非空 token」假绿放行付费探针；dash echo 还会把
+  # 字面 \174 转义成 |。JSON 取值协议在结构上消除分隔符问题——这些注入
+  # 值逐字节保真到达宿主校验器，token 为空就必须拒绝，与 URL 内容无关。
+  # oracle：空/仅换行 token 在真实钩子 strip 语义下判禁用（python 同源复核）。
+  # 命令替换会剥掉全部尾随换行——$(printf '\n') 得到的是空串不是 LF
+  #（首轮跑 19e 实测踩中：plain-newlinetail 用例的 token 变成了纯 abc）。
+  # 尾加哨兵字符再剥掉，换行才真实存在。
+  LF=$(printf '\nX'); LF=${LF%X}
+  s19f_fail=""
+  s19f_count=0
+  # 帧用例逐条调用（不能用分隔符编码用例表——URL 里就含 |，那是被测对象）。
+  # $1=name $2=url $3=tok $4=oracle 模式（strip-empty=钩子必须判禁用 / strict=纯严格收紧）
+  frame_case() {
+    # oracle：strip-empty 模式下 token 经真实钩子 strip 同源语义必须判空，
+    # 否则「空 token 被拒」的断言失去意义（不重写空白定义，直接调 python）
+    if [ "$4" = "strip-empty" ]; then
+      if ! printf '%s' "$3" | python3 -c 'import sys; sys.exit(0 if not sys.stdin.read().strip() else 1)'; then
+        s19f_fail="$s19f_fail $1:oracle失效(token非空白)"
+      fi
+    fi
+    FAKE_METER_URL="$2"; FAKE_METER_TOK="$3"
+    run_meter_case "frame-$1" custom
+    rc="$(cat "$SMKW/rc-frame-$1")"
+    chat_n="$(count_arrivals 'chat/completions')"
+    img_n="$(count_arrivals 'images/generations')"
+    s19f_count=$((s19f_count+1))
+    if [ "$rc" = "0" ]; then
+      s19f_fail="$s19f_fail $1:rc=0(应非零)"
+    fi
+    if [ "$chat_n" != "0" ] || [ "$img_n" != "0" ]; then
+      s19f_fail="$s19f_fail $1:chat=${chat_n}/img=${img_n}(应0)"
+    fi
+  }
+  frame_case "pipe-trail"        'http://spawner:8080|'          ""            strip-empty
+  frame_case "pipe-suffix"       'http://spawner:8080|anything'  ""            strip-empty
+  frame_case "pipe-query"        'http://spawner:8080/?x=|'      ""            strip-empty
+  frame_case "pipe-trail-lftok"  'http://spawner:8080|'          "$LF"         strip-empty
+  frame_case "pipe-suffix-lftok" 'http://spawner:8080|anything'  "$LF"         strip-empty
+  frame_case "octal-url"         'http://spawner:8080\174anything' ""          strip-empty
+  frame_case "octal-url-lftok"   'http://spawner:8080\174anything' "$LF"       strip-empty
+  frame_case "plain-emptytok"    'http://spawner:8080'           ""            strip-empty
+  frame_case "plain-lftok"       'http://spawner:8080'           "$LF"         strip-empty
+  frame_case "plain-newlinetail" 'http://spawner:8080'           "abc${LF}"    strict
+  unset FAKE_METER_URL FAKE_METER_TOK
+  if [ -z "$s19f_fail" ]; then
+    ok "场景 19e：帧错位矩阵（URL 含 |、dash \\174 变体 × 空/仅换行/尾随换行 token，${s19f_count} 例）——全部非零退出且 chat/images 零到达（分隔符通道结构封闭）"
+  else
+    bad "场景 19e：帧错位未阻断——$s19f_fail"
+  fi
+
+  # 协议帧垃圾（评审四轮：容器 python3 缺失/输出非协议帧必须失败关闭）
+  s19g_fail=""
+  for gc in execfail garbage; do
+    run_meter_case "$gc" "$gc"
+    rc="$(cat "$SMKW/rc-$gc")"
+    chat_n="$(count_arrivals 'chat/completions')"
+    img_n="$(count_arrivals 'images/generations')"
+    if [ "$rc" = "0" ] || [ "$chat_n" != "0" ] || [ "$img_n" != "0" ]; then
+      s19g_fail="$s19g_fail ${gc}:rc=${rc}/chat=${chat_n}/img=${img_n}"
+    fi
+  done
+  if [ -z "$s19g_fail" ]; then
+    ok "场景 19f：容器取值不可解析（python3 缺失/垃圾输出）——失败关闭零到达"
+  else
+    bad "场景 19f：协议异常未失败关闭——$s19g_fail"
+  fi
+
+  # 合法 URL 无误拒 + 畸形 URL 拒绝（评审四轮 P3-1 对照）：
+  # 生产形态与合法变体必须继续通过（误拒会破坏真实冒烟），
+  # 中文/emoji host、空 host、畸形端口必须拒绝（格式白名单 ASCII 声称落实）。
+  s19h_fail=""
+  urlidx=0
+  # 合法形态（应通过：chat=1 img=1 rc=0）
+  for goodurl in \
+    "http://spawner:8080" \
+    "http://spawner:8080/" \
+    "http://spawner:8080/budget" \
+    "https://spawner:8443" \
+    "http://[::1]:8080" \
+    "https://u:p@[2001:db8::1]:10443/x" \
+    "http://user%20name:p%40ss@spawner:8080" \
+    "http://spawner:8080/%E6%97%A5" \
+    ; do
+    urlidx=$((urlidx+1))
+    FAKE_METER_URL="$goodurl"; FAKE_METER_TOK="synthetic-budget-token"
+    gname="goodurl-$urlidx"
+    run_meter_case "$gname" custom
+    rc="$(cat "$SMKW/rc-$gname")"
+    chat_n="$(count_arrivals 'chat/completions')"
+    img_n="$(count_arrivals 'images/generations')"
+    if [ "$rc" != "0" ] || [ "$chat_n" != "1" ] || [ "$img_n" != "1" ]; then
+      s19h_fail="$s19h_fail 误拒[${goodurl}]:rc=${rc}/chat=${chat_n}/img=${img_n}"
+    fi
+  done
+  # 畸形形态（应拒绝：rc≠0 chat=0 img=0）
+  urlidx=0
+  for badurl in \
+    "https://" \
+    "http:///" \
+    "http://例子.测试:8080" \
+    "http://😀.example:8080" \
+    "http://spawner:8080|anything" \
+    "http://spawner:99999" \
+    ; do
+    urlidx=$((urlidx+1))
+    FAKE_METER_URL="$badurl"; FAKE_METER_TOK="synthetic-budget-token"
+    bname="badurl-$urlidx"
+    run_meter_case "$bname" custom
+    rc="$(cat "$SMKW/rc-$bname")"
+    chat_n="$(count_arrivals 'chat/completions')"
+    img_n="$(count_arrivals 'images/generations')"
+    if [ "$rc" = "0" ] || [ "$chat_n" != "0" ] || [ "$img_n" != "0" ]; then
+      s19h_fail="$s19h_fail 漏放[${badurl}]:rc=${rc}/chat=${chat_n}/img=${img_n}"
+    fi
+  done
+  unset FAKE_METER_URL FAKE_METER_TOK
+  if [ -z "$s19h_fail" ]; then
+    ok "场景 19g：URL 白名单对照——合法 8 形态（含生产值/IPv6/userinfo/百分号编码）无误拒，畸形 6 形态（空 host/非 ASCII/含 |/越界端口）全拒绝"
+  else
+    bad "场景 19g：URL 白名单对照失败——$s19h_fail"
+  fi
 
   # 对照组：计量齐全时探针正常发出（证明观测链本身能抓到请求——否则零到达
   # 断言可能是「观测根本没接通」的假阴性）
