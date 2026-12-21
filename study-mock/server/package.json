@@ -21,9 +21,12 @@
     "typescript": "^5.8.0"
   },
   "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "docx": "8.5.0",
     "fastify": "^5.12.8",
     "jszip": "3.10.1",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sharp": "0.34.5",
+    "tesseract.js": "^6.0.1"
   }
 }

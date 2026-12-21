@@ -1326,6 +1326,12 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
     const method = req.method ?? "GET";
+    if (path === "/internal/instance-pricing" && method === "GET") {
+      // Same user-visible model prices as the browser, behind instance distribution authentication.
+      const { imageModels } = await requireCredits().userPricing();
+      sendJson(res, 200, { imageModels }, { "cache-control": "no-store" });
+      return true;
+    }
     if (path === "/internal/instance-config" && method === "GET") {
       const catalog = platform.readCatalog() ?? (await platform.materialize());
       sendJson(res, 200, catalog);

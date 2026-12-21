@@ -35,21 +35,28 @@ test('提示词：没填的可选字段不出现，不留占位符，不让模�
   const prompt = buildPrompt({ materialId: 'banner', size, values: { title: '走进自然 · 探索成长', subtitle: '  ' }, activityType: '自然生态类' })
   assert.ok(!/\{\{|\}\}|undefined/.test(prompt))
   assert.match(prompt, /成品规格：宽 500 × 高 70 cm，成品比例 50 : 7/)
-  assert.match(prompt, /只出现下面这些文字，逐字照写[^\n]*活动主标题「走进自然 · 探索成长」。/)
+  // 【文字层倒置】文字不再由模型绘制：无逐字照写指令，只有分工说明、文字排版预留区和无字禁止
+  assert.ok(!prompt.includes('逐字照写'), prompt)
+  assert.match(prompt, /分工说明：[^\n]*画面中不出现任何文字/)
+  assert.match(prompt, /文字排版预留区：/)
+  assert.match(prompt, /整个画面不得出现任何文字、数字、字母/)
+  // 主题语义仍经物料指令进提示词（指导画面内容，不是让模型写这几个字）
+  assert.ok(prompt.includes('走进自然 · 探索成长'))
   assert.ok(!prompt.includes('副标题'), '没填的副标题不出现')
   assert.ok(!prompt.includes('日期「'), '没填的日期不出现')
-  assert.match(prompt, /不绘制二维码、条形码、印章和 Logo/)
   assert.match(prompt, /根据活动主题、物料类型和受众自行选择合适的设计风格/)
+  // 精确信息（校名、日期）不进提示词——它们由合成器逐字叠加，模型连看都不该看到
   const full = buildPrompt({ materialId: 'banner', size, values: { title: '走进自然', organization: '演示实验小学', date: '2027年4月15日' } })
-  assert.match(full, /学校 \/ 机构名称「演示实验小学」；日期「2027年4月15日」/)
+  assert.ok(!full.includes('演示实验小学'), '校名不进提示词')
+  assert.ok(!full.includes('2027年4月15日'), '日期不进提示词')
 })
 
-test('填了什么就画什么：海报的时间地点、证书的发证机构进提示词；二维码、印章、姓名仍然只留位置', () => {
+test('文字层倒置：填写的精确文字一律不进提示词（程序叠加）；二维码、印章、姓名仍然只留位置', () => {
   const poster = buildPrompt({ materialId: 'poster', size: MATERIALS.find(m => m.id === 'poster')!.sizes[0]!, values: { title: '春日研学营', date: '4月15日', place: '演示基地' } })
-  assert.match(poster, /逐字照写[^\n]*时间「4月15日」；地点「演示基地」/)
+  assert.ok(!poster.includes('4月15日') && !poster.includes('演示基地'), '时间地点不进提示词')
   assert.match(poster, /精确信息预留区：[^\n]*不要自己填写：报名方式、真实报名二维码、真实 Logo。/)
   const cert = buildPrompt({ materialId: 'certificate', size: MATERIALS.find(m => m.id === 'certificate')!.sizes[0]!, values: { title: '研学结业证书', issuer: '演示实验小学' } })
-  assert.match(cert, /逐字照写[^\n]*发证机构「演示实验小学」/)
+  assert.ok(!cert.includes('发证机构「演示实验小学」'), '发证机构不作为文字进提示词')
   assert.match(cert, /不要自己填写：获证人姓名、结业正文、日期、证书编号、真实签章（不要画印章）。/)
   assert.ok(!/预留颁发机构/.test(cert), '构图说明不再要求给机构留位置')
   // 没填的不出现：不填时间地点，提示词里就没有这两项
@@ -107,7 +114,8 @@ test('填写项的去向：手册的年级和学校画进图里，只有 Logo �
   assert.deepEqual(fieldRoles('handbook'), { drawn: ['研学主题', '年龄段 / 年级', '学校 / 机构名称'], reserved: ['真实 Logo'] })
   const size = MATERIALS.find(m => m.id === 'handbook')!.sizes[0]!
   const prompt = buildPrompt({ materialId: 'handbook', size, values: { title: '探秘湿地', audience: '五年级', organization: '演示实验小学' } })
-  assert.match(prompt, /逐字照写[^\n]*研学主题「探秘湿地」；年龄段 \/ 年级「五年级」；学校 \/ 机构名称「演示实验小学」/)
+  // 倒置后：年级学校这些精确文字不进提示词，由合成器叠加
+  assert.ok(!prompt.includes('演示实验小学'), prompt)
   assert.match(prompt, /精确信息预留区：[^\n]*不要自己填写：真实 Logo。/)
   // 海报：招生对象画进图里；时间、地点仍然只留位置
   assert.deepEqual(fieldRoles('poster').reserved, ['报名方式', '真实报名二维码', '真实 Logo'])
@@ -155,17 +163,16 @@ const SPEC: VisualSpec = {
 const bannerSize = MATERIALS.find(m => m.id === 'banner')!.sizes[0]!
 const bannerValues = { title: '湿地观鸟' }
 
-test('有画面方案：画面方案取代固定的风格描述；尺寸、逐字照写的文字、预留区、禁止事项仍然由程序写入', () => {
+test('有画面方案：画面方案取代固定的风格描述；尺寸、预留区、禁止事项仍然由程序写入；标题设计方向不进提示词（合成器的关注点）', () => {
   const prompt = buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN })
-  assert.match(prompt, /画面方案：主视觉：一只白鹭从芦苇荡中起飞[^\n]*核心元素：白鹭、芦苇、水面波纹[^\n]*标题设计方向：[^\n]*整体氛围：明亮、开阔、有探索感[^\n]*风格总结：清新的水彩自然插画。/)
+  assert.match(prompt, /画面方案：主视觉：一只白鹭从芦苇荡中起飞[^\n]*核心元素：白鹭、芦苇、水面波纹[^\n]*整体氛围：明亮、开阔、有探索感[^\n]*风格总结：清新的水彩自然插画。/)
   assert.match(prompt, /画面方案只描述画面，不因此增加任何文字。/)
   assert.ok(!prompt.includes('根据活动主题、物料类型和受众自行选择'), '不再用固定的风格描述')
   assert.match(prompt, /成品规格：宽 500 × 高 70 cm，成品比例 50 : 7。/)
-  assert.match(prompt, /只出现下面这些文字，逐字照写[^\n]*活动主标题「湿地观鸟」。/)
+  assert.ok(!prompt.includes('逐字照写'), '倒置后无逐字照写')
+  assert.ok(!prompt.includes('标题设计方向'), '标题排版是合成器的事，模型听到反而会画标题')
   assert.match(prompt, /精确信息预留区：[^\n]*真实 Logo/)
-  assert.match(prompt, /禁止事项：不编造学校、机构、日期、姓名、电话、网址或报名信息/)
-  // 画面方案里的引号内容不会被当成要画的文字：准确文字只有程序写入的那一句
-  assert.equal(prompt.match(/准确文字：/g)?.length, 1)
+  assert.match(prompt, /整个画面不得出现任何文字、数字、字母、符号/)
 })
 
 test('用户选了风格词：画面方案之外，它作为风格约束出现在提示词里', () => {
@@ -176,7 +183,8 @@ test('用户选了风格词：画面方案之外，它作为风格约束出现�
 
 test('没有画面方案（退回固定模板）：有项目视觉规范就按规范来，保证同一项目是一套', () => {
   const prompt = buildPrompt({ materialId: 'poster', size: MATERIALS.find(m => m.id === 'poster')!.sizes[0]!, values: { title: '春日研学营' }, visualSpec: SPEC })
-  assert.match(prompt, /项目视觉规范：主色 湿地绿 #2E7D32；辅色 天空蓝 #7FB8E6；强调色 暖橙 #F5A623；插画风格 清新的水彩自然插画，线条柔和；核心元素 候鸟、芦苇、望远镜；标题风格 圆润的手写感标题字；禁用元素 写实照片风格、非湿地主题装饰。/)
+  assert.match(prompt, /项目视觉规范：主色 湿地绿 #2E7D32；辅色 天空蓝 #7FB8E6；强调色 暖橙 #F5A623；插画风格 清新的水彩自然插画，线条柔和；核心元素 候鸟、芦苇、望远镜；禁用元素 写实照片风格、非湿地主题装饰。/)
+  assert.ok(!prompt.includes('标题风格'), '标题风格是合成器排版关注点，不进提示词')
   // 「不要出现印章」和固定禁止项重复，不进提示词——负面清单越短，生图模型的注意力越集中。
   assert.ok(!prompt.includes('不要出现印章'))
   assert.match(prompt, /禁止事项：/)
@@ -205,7 +213,7 @@ test('交给文字模型的物料规则：构图指令已填好字段，画什�
   const brief = materialBrief('banner', bannerSize, { title: '湿地观鸟', subtitle: '  ', organization: '阳光实验小学' })
   assert.deepEqual(brief, {
     materialId: 'banner', name: '研学条幅', ratio: '50 : 7',
-    directive: '设计一张用于集体合影的超宽研学条幅平面稿，成品比例 50 : 7，主题为「湿地观鸟」。以专业定制中文艺术字作为视觉中心，艺术字与插画、色彩、空间关系融为一体，远距离清楚可读；两端使用与活动主题相关的视觉元素，不把画面挤满，避免多行细小文字。',
+    directive: '设计一张用于集体合影的超宽研学条幅插画底稿，成品比例 50 : 7，主题为「湿地观鸟」。两端和中下部使用与活动主题相关的插画与装饰元素，色彩明快、远距离有气势；画面中部横贯的主标题横带保持干净平整（后续程序在此叠加标题大字），不画任何文字。',
     craft: '四周保留缝边和安装安全区；不出现旗杆、挂绳、人物持旗等实体效果。',
     drawn: [{ label: '活动主标题', value: '湿地观鸟' }, { label: '学校 / 机构名称', value: '阳光实验小学' }],
     reserved: ['真实 Logo'],
@@ -229,7 +237,7 @@ test('无字主视觉只保留画面要素，固定模板和智能构思均不�
     if (scenePlan) assert.match(prompt, /白鹭在水边飞翔/)
     assert.match(prompt, /仅输出纯插画/)
   }
-  assert.match(buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN, visualSpec: SPEC }), /标题设计方向/)
+  assert.doesNotMatch(buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN, visualSpec: SPEC }), /标题设计方向/, '标题排版是合成器的事，不进提示词')
 })
 
 test('留白方向按成品与画布相对宽高比计算，而不是看横版或竖版', () => {

@@ -2,7 +2,7 @@
  * 研学物料设计 Host 插件。
  *
  * P3 change (2026-12-02): the self-built generation pipeline is gone. This
- * plugin is now a DATA layer only:
+ * plugin delegates all image generation to native, approved tool calls:
  * - Tools：物料目录、项目查询/记录、模板查询、模板 → 提示词包、素材查询。
  * - HTTP：/study/api/* 代理给研学数据后端（templates/assets/projects/plans）。
  * - System prompt context：明确所有生图必须走 dsh-image-gen 插件工具。
@@ -10,15 +10,18 @@
  * The 模板 fill endpoint returns an expanded prompt package; it never creates a
  * backend task. The Agent passes that package to generate_image.
  */
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join, resolve, sep } from 'node:path'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { executeApproved } from './approved-image.ts'
+import { installBackground } from './background.ts'
 import { createRequire } from 'node:module'
 import { zstdDecompressSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type PlanFacts } from './study-api.ts'
 import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
 import { cropToRatio } from './crop-ratio.ts'
@@ -149,6 +152,7 @@ export function apply(ctx: Context, config: Config): void {
   resolveTenantToken() // 启动时先校验，工作台长时间运行时凭据会轮换。
   const api = new StudyApi({ baseUrl: config.studyApiBase, tenantToken: resolveTenantToken })
 
+  const background = installBackground(ctx, api)
   const stateFile = config.stateFile ?? join(here, '..', '.workspace-state.json')
   const readState = (): WorkspaceState => {
     if (!existsSync(stateFile)) return { projectId: null }
@@ -278,92 +282,7 @@ export function apply(ctx: Context, config: Config): void {
     async execute(args, exec) {
       const projectId = String(args.projectId)
       const rowId = String(args.rowId)
-      const workspace = exec.agent?.session?.header?.cwd
-      if (typeof workspace !== 'string' || !workspace.trim()) throw new Error('没有可用的会话工作区，不能安全执行付费生图。')
-
-      // 先看清单：未批准、已派发或内容失效都在领取派单前失败，不消耗这次批准。
-      const sheet = await api.sheet(projectId, exec.signal)
-      const item = sheet.items.find(row => row.rowId === rowId)
-      if (!item) throw new Error('找不到这一行物料，请重新读取物料清单。')
-      if (!item.run) throw new Error('这一行不在用户批准的生成批次里。请用户在图像工作台勾选并点「交给助手生成」。')
-      if (item.run.claimed) throw new Error('这一行已经派发过一次。不要重复生成，避免重复扣费；请先核对会话里是否已经出图。')
-      if (!item.run.valid) throw new Error('这一行在用户批准后改过，批准已失效。请用户重新批准。')
-      const inputs = item.run.inputs
-      if (!inputs) throw new Error('这份批准来自旧版流程，缺少执行上下文。请用户重新批准。')
-
-      // 消费前先把执行环境准备好：目标工具不存在、主视觉读不到或类型不对，都不能浪费这次批准。
-      const needsHero = inputs.useHero === true
-      const toolName = needsHero ? 'edit_image' : 'generate_image'
-      const definition = ctx.tools.get(toolName, exec.agent)
-      if (!definition?.execute) {
-        throw new Error(`宿主没有 ${toolName} 工具，不能执行这张物料。派单尚未领取，请安装/启用生图插件后再试。`)
-      }
-      let sourcePath: string | undefined
-      if (needsHero) {
-        if (!inputs.heroAssetId) throw new Error('这份批准要求参考项目主视觉，但没有记录主视觉素材。请用户重新批准。')
-        const listed = await api.listAssets(200, exec.signal)
-        const asset = listed.assets.find(entry => entry.id === inputs.heroAssetId)
-        if (!asset?.url) throw new Error('这份批准要求参考的项目主视觉已经不存在。请用户重新设置主视觉并重新批准。')
-        const response = await api.file(asset.url, exec.signal)
-        if (!response.ok) throw new Error(`读取项目主视觉失败（${response.status}）。派单尚未领取，请确认素材文件后重试。`)
-        const bytes = Buffer.from(await response.arrayBuffer())
-        const png = bytes.length >= 8 && bytes[0] === 0x89 && bytes.subarray(1, 4).toString('latin1') === 'PNG'
-        const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-        if (!png && !jpeg) throw new Error('项目主视觉不是 PNG/JPEG 图片，不能作为生图参考。请用户重新设置主视觉并重新批准。')
-        const dir = join(workspace, '.study-assets')
-        await mkdir(dir, { recursive: true })
-        sourcePath = join(dir, `${inputs.heroAssetId}${jpeg ? '.jpg' : '.png'}`)
-        await writeFile(sourcePath, bytes)
-      }
-
-      // 到这里才领取派单。领取后不可撤销，必须严格按服务端派单原样提交一次。
-      const preview = await api.sheetDispatch(projectId, rowId, exec.signal)
-      if (preview.model !== inputs.model) throw new Error('派单模型和批准时不一致，已停止。不要重试；请用户重新批准后核对。')
-      if ((preview.hero?.assetId ?? null) !== (needsHero ? inputs.heroAssetId : null)) {
-        throw new Error('派单引用的项目主视觉和批准时不一致，已停止。不要重试；请用户重新批准后核对。')
-      }
-      const toolArgs: Record<string, unknown> = sourcePath
-        ? {
-            prompt: preview.imageGenArgs.prompt,
-            source_path: sourcePath,
-            aspect_ratio: preview.imageGenArgs.aspect_ratio,
-            model: preview.model,
-          }
-        : {
-            prompt: preview.imageGenArgs.prompt,
-            aspect_ratio: preview.imageGenArgs.aspect_ratio,
-            model: preview.model,
-          }
-      // 派单已经消费，但提交前仍用目标工具的参数 schema 做一次核对：正常情况下批准时
-      // 的比例列表已经收窄到宿主工具枚举之内，这里拦截的是宿主插件升级后枚举收窄、
-      // 或派单参数被意外改动的情形——把失败说得清楚，而不是让 schema 错误从生图工具里冒出来。
-      if (definition.parameters) {
-        const violations = validateJsonSchemaValue(definition.parameters as never, toolArgs, '')
-        if (violations.length > 0) {
-          throw new Error(`已领取派单，但宿主 ${toolName} 工具不接受派单参数（${violations.slice(0, 2).join('；')}）。不要重试本工具；请用户核对后重新批准。`)
-        }
-      }
-      // 直接调用 definition.execute 而不是 ctx.tools.execute 是有意的：
-      // 宿主共享 pipeline 的批量结果只面向模型的 content block，拿不到 savedTo/attachmentId
-      // 这些结构化结果；而 defineTool 包装本身已经带同样的参数校验。
-      try {
-        const generated = await definition.execute(toolArgs, exec) as Record<string, any>
-        return {
-          ok: true,
-          rowId,
-          runId: preview.runId,
-          generationKey: preview.generationKey,
-          model: preview.model,
-          prompt: preview.prompt,
-          imageGenArgs: preview.imageGenArgs,
-          heroAssetId: preview.hero?.assetId ?? null,
-          result: generated,
-          savedTo: typeof generated?.savedTo === 'string' ? generated.savedTo : null,
-          attachmentId: typeof generated?.attachmentId === 'string' ? generated.attachmentId : null,
-        } as any
-      } catch (error) {
-        throw new Error(`已领取派单，但生图提交失败：${(error as Error).message}。不要重试本工具，避免重复扣费；请先核对会话历史和图像工作台，确认没有出图后请用户重新批准。`)
-      }
+      return executeApproved(api,ctx.tools,projectId,rowId,exec)
     },
   }))
 
@@ -620,6 +539,7 @@ export function apply(ctx: Context, config: Config): void {
   // ---- HTTP routes for pages --------------------------------------------------------
 
   const routes: Record<string, (req: IncomingMessage, url: URL) => Promise<unknown>> = {
+    'GET studio/background/status': background.status,
     'GET materials': async () => ({ materials: await api.materials() }),
     'GET plugins': async () => {
       const profile = (ctx as any).get?.('profileContext')?.name ?? 'study'
@@ -765,6 +685,16 @@ export function apply(ctx: Context, config: Config): void {
               headers['x-yx-a5-browser-proof'] = proof
           }
           const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
+          const pressPath = /^\/study\/api\/projects\/[^/]+\/studio\/sheet\/items\/[^/]+\/press\//.test(url.pathname)
+          if(pressPath && method==='GET' && upstream.ok && upstream.body){
+            res.writeHead(upstream.status,{
+              'content-type':upstream.headers.get('content-type')??'application/octet-stream',
+              'content-disposition':upstream.headers.get('content-disposition')??'attachment',
+              'cache-control':'private, no-store','x-content-type-options':'nosniff',
+            })
+            try {await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream<Uint8Array>),res)} catch {res.destroy()}
+            return
+          }
           let payload = Buffer.from(await upstream.arrayBuffer())
           const deleted = method === 'DELETE' && upstream.ok && /^\/study\/api\/projects\/(p_[A-Za-z0-9]+)$/.exec(url.pathname)
           if (deleted) {
@@ -783,8 +713,10 @@ export function apply(ctx: Context, config: Config): void {
           }
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition
-          // Versioned project handbooks are tenant-private even on an error response.
-          if (/^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname) ||
+          // Keep tenant artwork and project handbooks private, including failed responses.
+          if (pressPath || /^\/study\/api\/assets\/[^/]+\/print-source$/.test(url.pathname) ||
+              /^\/study\/api\/projects\/[^/]+\/studio\/sheet\/items\/[^/]+\/artwork$/.test(url.pathname) ||
+              /^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname) ||
               /^\/study\/api\/projects\/[^/]+\/planning\/student-a5(?:\/|$)/.test(url.pathname)) {
             responseHeaders['cache-control'] = 'private, no-store'
             responseHeaders['x-content-type-options'] = 'nosniff'

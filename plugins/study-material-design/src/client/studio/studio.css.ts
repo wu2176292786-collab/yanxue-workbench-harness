@@ -1,6 +1,27 @@
 import { BATCH_CSS } from './batch.css.ts'
 /** 图像工作台里物料库与物料面板的样式。选择器都以 yx-ms- 开头，不影响 dsh-image-gen 自己的界面。 */
 export const MATERIAL_STUDIO_CSS = `
+.yx-quality{width:min(900px,92vw);max-height:90vh;border:0;border-radius:18px;padding:0;background:white;color:#1e293b;box-shadow:0 22px 80px #11264133;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.yx-quality::backdrop{background:#14223970}
+.yx-quality header,.yx-quality footer,.yx-quality-tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.yx-quality header,.yx-quality footer{padding:16px 24px;justify-content:space-between;border-block:1px solid #edf0f4}
+.yx-quality main{padding:18px 24px}
+.yx-quality h2,.yx-quality figure{margin:0}
+.yx-quality p{color:#526177;margin:12px 0}
+.yx-quality [role=alert]{color:#b42318}
+.yx-quality small,.yx-quality figcaption{color:#526177;font-size:13px}
+.yx-quality :is(button,a){display:inline-flex;border-radius:9px;background:#fff;border:1px solid #d8e1eb;padding:8px 13px;color:inherit;font:inherit;cursor:pointer;text-decoration:none}
+.yx-quality button[aria-pressed=true]{background:#edf6ff;color:#115eb1;border-color:#a5caff}
+.yx-quality [data-primary],.yx-quality a{background:#195ec4;color:white;border-color:#195ec4;margin-left:auto}
+.yx-quality button:disabled{opacity:.48;cursor:default}
+.yx-quality .yx-quality-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.yx-quality figcaption{margin:0 0 6px}
+.yx-quality figure>div{display:grid;place-items:center;background:#f4f6f9;height:245px;border-radius:10px;overflow:auto;font-size:12px;color:#64748b}
+.yx-quality img{display:block;width:100%;max-height:240px;object-fit:contain}
+.yx-quality .zoom figure>div{display:block}
+.yx-quality .zoom img{max-height:none;max-width:none;width:250%}
+.yx-quality figure{margin-bottom:12px}
+@media(max-width:600px){.yx-quality .yx-quality-pair{grid-template-columns:1fr}.yx-quality figure>div{height:160px}.yx-quality img{max-height:160px}}
 /* 布局：物料库作为工作台网格的第一列 */
 .dsh-ig-workbench-grid:has(> .yx-ms-library){grid-template-columns:212px minmax(150px,200px) minmax(0,1fr) minmax(286px,340px)}
 .dsh-ig-workbench-grid.is-sidebar-collapsed:has(> .yx-ms-library){grid-template-columns:212px minmax(0,1fr) minmax(286px,340px)}
@@ -31,6 +52,11 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px 4px;font-size:12px}
 .yx-ms-sheet-head small{font-weight:400;opacity:.6}
 /* 物料栏很窄（真实工作台里约 110px）时，确认和删除按钮换到下一行，名称和状态不被挤没。 */
+.yx-press-state{flex:1 0 100%;display:grid;gap:4px;min-width:0;padding:6px 8px;box-sizing:border-box;font-size:12px;line-height:1.5;background:rgba(100,140,170,.08);border-radius:8px;overflow-wrap:anywhere}
+.yx-press-state div{display:flex;flex-wrap:wrap;gap:8px}
+.yx-press-state strong,.yx-press-state [role=alert]{color:#a44906}
+.yx-press-order{margin:12px 0;padding:12px;border:1px solid #ccd8e4;border-radius:10px}
+.yx-press-order select{margin-right:12px;font:inherit}
 .yx-ms-sheet-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px;border-radius:8px}
 .yx-ms-sheet-actions{display:flex;align-items:center;gap:2px;margin-left:auto}
 .yx-ms-sheet-run{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;margin:0 4px 4px;padding:5px 7px;border-radius:8px;background:#EAF1FB;color:#35588F;font-size:11.5px;line-height:1.5}

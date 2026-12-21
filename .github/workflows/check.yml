@@ -37,15 +37,28 @@ jobs:
         with:
           python-version: '3.12'
       - name: 安装物料裁切测试依赖
-        run: python -m pip install Pillow==12.2.0
+        run: |
+          python -m pip install Pillow==12.2.0 -r study-mock/server/artwork/press/requirements.txt
+          node study-mock/server/scripts/fetch-fonts.mjs
       - name: 全仓库检查
         run: node scripts/check.mjs --install --json check-result.json
+      - name: 素材质量回归
+        if: success() || failure()
+        run: |
+          node study-mock/server/artwork/check-vector.mjs "$RUNNER_TEMP/artwork"
+          python study-mock/server/artwork/press/check_press.py
+          node study-mock/scripts/studio-artwork-e2e.mjs "$RUNNER_TEMP/artwork" --press
+          node study-mock/scripts/studio-background-e2e.mjs "$RUNNER_TEMP/artwork"
+          python study-mock/server/artwork/check-materials.py "$RUNNER_TEMP/artwork/materials.json"
+          python study-mock/server/artwork/check-materials.py "$RUNNER_TEMP/artwork/holdout.json" --holdout
       - name: 保存结果
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: check-result
-          path: check-result.json
+          path: |
+            check-result.json
+            ${{ runner.temp }}/artwork/*.json
           if-no-files-found: ignore
 
   spawner-db:

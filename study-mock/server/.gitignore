@@ -3,3 +3,5 @@ dist/
 config.local.json
 data/
 *.log
+fonts/
+ocrdata/

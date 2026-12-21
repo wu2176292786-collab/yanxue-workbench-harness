@@ -27,6 +27,9 @@ body{font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaH
 `
 
 function Bench() {
+  // Explicitly reuse a local fixture for testing the return path. No model or billing API.
+  const reuseHero = new URLSearchParams(location.search).get('fixture') === 'hero'
+  const [fixture,setFixture]=useState<File|null>(null)
   const [sent, setSent] = useState<Sent[]>([])
   const [model, setModel] = useState('gpt-image-2.6-sunburst')
   const [quality, setQuality] = useState('high')
@@ -53,14 +56,18 @@ function Bench() {
     quality, qualities: [{ value: 'high', label: '高' }, { value: 'medium', label: '中' }], setQuality,
     selected, startNew() { setSelected(null) },
     refine: (instruction, options) => record({ kind: 'refine', prompt: instruction, ratio: undefined, projectId: options?.projectId, reference: false }),
-    generate: (prompt, ratio, options) => record({ kind: 'generate', prompt, ratio, projectId: options?.projectId, reference: Boolean(options?.reference) }),
+    generate: (prompt, ratio, options) => {
+      if(reuseHero)setFixture(options?.reference??null)
+      record({ kind: 'generate', prompt, ratio, projectId: options?.projectId, reference: Boolean(options?.reference) })
+    },
+    selectedBlob: reuseHero ? async()=>fixture : undefined,
     canReference: true, referenceModel: model,
-  }), [tick, generating, surface, panelOpen, model, quality, record, selected])
+  }), [tick, generating, surface, panelOpen, model, quality, record, selected, reuseHero, fixture])
 
   useEffect(() => { (window as any).__benchSent = sent }, [sent])
 
   return <div className="dsh-ig-workbench">
-    <div className="bench-bar">本地试验台：物料库、表单、物料清单和后端都是真的；<b>生图是假的</b>，点生成只显示本来要发出去的内容，积分为模拟价格，不出图、不扣积分。</div>
+    <div className="bench-bar">本地试验台：物料库、表单、物料清单和后端都是真的；<b>生图是假的</b>，点生成只显示本来要发出去的内容，积分为模拟价格，不出图、不扣积分。{reuseHero && "使用项目主视觉模拟底图回传。"}</div>
     <div className="dsh-ig-workbench-grid is-sidebar-collapsed">
       <MaterialLibrary api={api} />
       <div className="dsh-ig-canvas-column">

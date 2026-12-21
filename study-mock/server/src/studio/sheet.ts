@@ -1,3 +1,4 @@
+import { artworkEnabled } from './artwork.ts';
 /**
  * 物料任务单：一个项目要做哪些物料、每种填了什么、做到哪一步。界面和 Agent 读写的是同一份。
  *
@@ -67,6 +68,16 @@ export interface StudioRowSpec {
     id: string;
     approvedAt: number;
     approvedKey: string;
+    background?: {
+      price: number;
+      order: number;
+      count: number;
+      heroSetAt?: number;
+      state: 'queued' | 'running' | 'candidate' | 'failed' | 'unknown' | 'stopped';
+      reason?: string;
+      rawUrl?: string;
+      candidateAssetId?: string;
+    };
     claimedAt: number | null;
     /** Approved generation context. Dispatch recomputes the prompt and these inputs; any drift invalidates approval. */
     inputs?: {
@@ -88,7 +99,7 @@ const bad = (code: string, message: string, status = 400): never => { throw new 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 
-function sizeFromSpec(material: MaterialSpec, size: StudioRowSpec['size']): MaterialSize {
+export function sizeFromSpec(material: MaterialSpec, size: StudioRowSpec['size']): MaterialSize {
   if ('custom' in size) return size.custom;
   return material.sizes[size.index] ?? material.sizes[defaultSizeIndex(material)]!;
 }
@@ -121,13 +132,14 @@ export function generationKey(input: {
   model: string;
   visualSpecRevision: number | null;
   heroAssetId: string | null;
+  unitPrice?: number;
   scenePlan?: unknown;
 }): string {
   // scenePlan 直接进提示词；只按快照规范化，内容语义在批准时已经由批准方承担。
   const scenePlan = input.scenePlan === undefined || input.scenePlan === null ? null : JSON.parse(JSON.stringify(input.scenePlan));
   return createHash('sha256').update(JSON.stringify([
     'studio-generation-v1', input.materialId, input.prompt, input.aspectRatio, input.exactRatio,
-    input.model, input.visualSpecRevision, input.heroAssetId, scenePlan,
+    input.model, input.visualSpecRevision, input.heroAssetId, scenePlan, ...(input.unitPrice === undefined ? [] : [input.unitPrice]),
   ])).digest('hex');
 }
 
@@ -154,11 +166,19 @@ export function stateOf(row: MaterialRow, spec: StudioRowSpec, fields: FieldSpec
   return 'ready';
 }
 
+// Persisted claim never expires. Only its presentation changes after the worker deadline.
+export function backgroundOf(run: StudioRowSpec['run'], now = Date.now()) {
+  const bg = run?.background;
+  if (bg?.state === 'running' && run?.claimedAt != null && now - run.claimedAt >= 15 * 60_000)
+    return { ...bg, state: 'unknown' as const, reason: '结果超时，请核对素材中心和积分记录，勿重复生成' };
+  return bg;
+}
+
 export function itemView(row: MaterialRow) {
   const studio = studioSpecOf(row);
   const accepted = row.specs.acceptance;
   const acceptance = row.status === 'done' && row.assetId && isObj(accepted) && accepted.by === 'user' && accepted.assetId === row.assetId && typeof accepted.at === 'number' && typeof accepted.reviewKey === 'string'
-    ? { by: 'user' as const, at: accepted.at, acceptedWarnings: accepted.acceptedWarnings === true } : null;
+    ? { by: 'user' as const, at: accepted.at, acceptedWarnings: accepted.acceptedWarnings === true, ...(accepted.printMode==='ink'?{vector:true}:{}) } : null;
   if (!studio) {
     return {
       rowId: row.id, supported: false as const, projectMaterialId: row.materialId, name: getMaterial(row.materialId)?.name ?? row.materialId,
@@ -171,7 +191,7 @@ export function itemView(row: MaterialRow) {
   const size = sizeFromSpec(material, spec.size);
   const state = stateOf(row, spec, fields);
   return {
-    rowId: row.id, supported: true as const,
+    rowId: row.id, supported: true as const, artworkEnabled: artworkEnabled(),
     materialId: material.id, projectMaterialId: row.materialId, name: material.name, quantity: row.quantity,
     size: { ...size, text: sizeLabel(size), ratio: ratioLabel(size), ...('custom' in spec.size ? { custom: true } : { index: spec.size.index }) },
     values: spec.values, sources: spec.sources, style: spec.style, extra: spec.extra,
@@ -184,10 +204,14 @@ export function itemView(row: MaterialRow) {
     check: row.status === 'done' && row.assetId && spec.check?.assetId === row.assetId ? spec.check : null,
     /** 这一行在不在用户批准的生成批次里；claimed = 助手已经按这份批准发起过生成。内容在批准后改过时 valid 为 false。 */
     run: spec.run ? {
-      id: spec.run.id, claimed: spec.run.claimedAt !== null, valid: spec.run.approvedKey === contentKey(spec),
+      id: spec.run.id, claimed: spec.run.claimedAt !== null, valid: spec.run.approvedKey === contentKey(spec) &&
+        !['failed','stopped','unknown'].includes(backgroundOf(spec.run)?.state??''),
+      ...(spec.run.background ? { background: backgroundOf(spec.run) } : {}),
       ...(spec.run.inputs ? { inputs: { model: spec.run.inputs.model, useHero: spec.run.inputs.useHero, heroAssetId: spec.run.inputs.heroAssetId } } : {}),
     } : null,
-    state, stateLabel: STATE_LABEL[state], next: NEXT[state],
+    state, stateLabel: state!=='done' && spec.run?.background && spec.run.approvedKey===contentKey(spec)
+      ? ({queued:'后台排队中',running:'后台生成中',candidate:'待验收',failed:'生成未完成',unknown:'结果待核对',stopped:'已停止'} as const)[backgroundOf(spec.run)!.state]
+      : STATE_LABEL[state], next: NEXT[state],
     /** 已归档之后内容又改过：成品和清单上的内容可能对不上。 */
     changedAfterArchive: state === 'done' && spec.request !== null && spec.request.contentKey !== contentKey(spec),
     request: spec.request, assetId: row.assetId, revision: spec.rev,
@@ -222,8 +246,9 @@ function textOf(raw: unknown, max: number, what: string): string {
 function specsWith(row: Pick<MaterialRow, 'specs'>, spec: StudioRowSpec): Record<string, unknown> {
   const specs = { ...row.specs, studio: spec };
   // 后端生成的自检、验收记录单独计，不挤占设计内容的 2KB 空间。
-  const { acceptance: _acceptance, ...content } = specs as Record<string, unknown>;
+  const { acceptance: _acceptance, composite: _composite, ...content } = specs as Record<string, unknown>;
   const { check: _check, ...design } = spec;
+  if (design.run?.background) design.run = { ...design.run, background: undefined };
   if (JSON.stringify({ ...content, studio: design }).length > 2048) return bad('sheet_too_large', '这一行填的内容太多，请精简补充要求或文字内容');
   return specs;
 }
@@ -457,7 +482,8 @@ export function dispatchInput(row: MaterialRow, actor: Actor): { material: Mater
 
 /** Mark the one-shot approval as consumed. Written only after all authoritative inputs are recomputed. */
 export function withDispatch(row: MaterialRow, spec: StudioRowSpec, run: NonNullable<StudioRowSpec['run']>, request: Omit<StudioRequest, 'contentKey'>): { specs: Record<string, unknown> } {
-  const claimed = { ...run, claimedAt: request.at };
+  const claimed = { ...run, claimedAt: request.at,
+    ...(run.background ? {background: {...run.background, state:'running' as const}} : {}) };
   return { specs: specsWith(row, { ...spec, rev: spec.rev + 1, request: { ...request, contentKey: contentKey(spec) }, run: claimed }) };
 }
 
@@ -473,6 +499,7 @@ export function reopenRow(row: MaterialRow, body: Record<string, unknown>, actor
   assertFresh(spec, body.expectedRevision);
   if (!(row.status === 'done' && row.assetId)) return null;
   const { check: _check, ...design } = spec;
+  if (design.run?.background) design.run = { ...design.run, background: undefined };
   const { acceptance: _acceptance, ...specs } = row.specs;
   return { status: 'pending', assetId: null, specs: specsWith({ specs }, { ...design, rev: spec.rev + 1 }) };
 }
@@ -544,13 +571,19 @@ export function approveRun(rows: MaterialRow[], body: Record<string, unknown>, a
   if (picks.length > RUN_LIMIT) return bad('invalid_sheet', `一个批次最多 ${RUN_LIMIT} 行`);
   const { model, ratios, scenePlan, useHero, visualSpecRevision, heroAssetId } = approvalInputs(body);
   const seen = new Set<string>();
-  return picks.map((pick) => {
+  const price = body.unitPrice;
+  if (body.background === true && (typeof price !== 'number' || !Number.isFinite(price) || price < 0 ||
+      (useHero && !Number.isSafeInteger(body.heroSetAt)))) bad('invalid_sheet', '后台生成需要确认单价和主视觉版本');
+  return picks.map((pick, order) => {
     if (!isObj(pick) || typeof pick.rowId !== 'string') return bad('invalid_sheet', 'rows 的每一项需要带 rowId 和 expectedRevision');
     if (seen.has(pick.rowId)) return bad('invalid_sheet', '同一行不能在一个批次里出现两次');
     seen.add(pick.rowId);
     const row = rows.find((r) => r.id === pick.rowId) ?? bad('material_not_found', '找不到要批准的物料行', 404);
     const { material, spec } = requireStudio(row);
     assertFresh(spec, pick.expectedRevision);
+    const stateBefore = backgroundOf(spec.run, now)?.state;
+    if (stateBefore === 'running' || stateBefore === 'queued')
+      bad('background_active', '清单行已在执行中，请先停止未发起的任务或等待结果', 409);
     const fields = MATERIAL_PROMPTS[material.id]!.fields;
     const state = stateOf(row, spec, fields);
     if (state === 'done') bad('archived_row', `「${material.name}」已经归档；要重做请先撤回归档`, 409);
@@ -565,6 +598,8 @@ export function approveRun(rows: MaterialRow[], body: Record<string, unknown>, a
         run: {
           id: runId,
           approvedAt: now,
+          ...(body.background === true ? {background: {price:price as number, state:'queued' as const, order, count:picks.length,
+            ...(useHero ? {heroSetAt:body.heroSetAt as number} : {})}} : {}),
           approvedKey: contentKey(spec),
           claimedAt: null,
           inputs: { model, ratios, scenePlan, useHero, visualSpecRevision, heroAssetId: useHero ? heroAssetId : null },
@@ -586,11 +621,22 @@ export function cancelRun(rows: MaterialRow[], runId: string, actor: Actor): { r
 }
 
 /** 归档时做出稿自检，返回要写回这一行的 specs；不是图像工作台的行（没有规格）返回 null。 */
-export function withOutputCheck(row: MaterialRow, asset: { id: string; width: number; height: number }, now: number): { specs: Record<string, unknown>; check: OutputCheck } | null {
+export function withOutputCheck(row: MaterialRow, asset: { id: string; width: number; height: number; printRecipe?: import('./print-proof.ts').PrintRecipe }, now: number): { specs: Record<string, unknown>; check: OutputCheck } | null {
   const studio = studioSpecOf(row);
   if (!studio) return null;
   const { material, spec } = studio;
-  const check = checkOutput({ materialId: material.id, size: sizeFromSpec(material, spec.size), values: spec.values, requestedRatio: spec.request?.aspectRatio ?? null, asset, now });
+  const check = checkOutput({ materialId: material.id, size: sizeFromSpec(material, spec.size), values: spec.values, requestedRatio: asset.printRecipe?.cropped || asset.printRecipe?.mode==='ink' ? null : spec.request?.aspectRatio ?? null, asset, now });
+  if (asset.printRecipe) {
+    const {mode,cropped,baseScan}=asset.printRecipe;
+    if(baseScan==='unavailable'||baseScan==='residue'){
+      check.items.push({key:'residue',level:'warn',text:baseScan==='residue'?'底图疑似含字，请检查重影、错字和多余文字。':'底图文字检测不可用，请人工检查有无残字。'});
+      check.level='warn';
+    }
+    if(cropped || mode==='ink'){
+      check.items.push({key:'process',level:'warn',text:cropped?'已按成品比例裁切，请查看四边和主体是否完整。':'此 PNG 为矢量条幅预览，请核对艺术字笔画和原文，印刷请另存 SVG。'});
+      check.level='warn';
+    }
+  }
   // 不加版本号：自检是对成品的记录，不是内容修改。
   return { specs: specsWith(row, { ...spec, check }), check };
 }

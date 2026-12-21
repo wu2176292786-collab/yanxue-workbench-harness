@@ -27,11 +27,11 @@ test('模型给不了成品比例（条幅 80:7 按 7:1 出）：提示要裁切
   assert.match(check.items.find((i) => i.key === 'trim').text, /送印前要裁切或补边/);
 });
 
-test('印刷精度：大幅面 50 dpi 起，手持的 150 dpi 起，不够就说会糊', () => {
+test('印刷精度：条幅 75 PPI，胸牌 300 PPI，像素图独立处理', () => {
   const banner = checkOutput({ ...base, materialId: 'banner', size: { w: 800, h: 70, unit: 'cm' }, requestedRatio: null, asset: { id: 'a', width: 3584, height: 512 } });
-  assert.match(banner.items.find((i) => i.key === 'print').text, /只有约 11 dpi（这类物料建议 50 dpi 以上），直接印会糊/);
+  assert.match(banner.items.find((i) => i.key === 'print').text, /11.38 PPI，建议至少 75 PPI/);
   const badge = checkOutput({ ...base, materialId: 'badge', size: { w: 90, h: 130, unit: 'mm' }, requestedRatio: null, values: {}, asset: { id: 'a', width: 1024, height: 1536 } });
-  assert.equal(level(badge, 'print'), 'ok');
+  assert.equal(level(badge, 'print'), 'warn');
   // 像素规格的物料（朋友圈图）不折算印刷精度
   const social = checkOutput({ ...base, size: { w: 1080, h: 1920, unit: 'px' }, requestedRatio: null, asset: { id: 'a', width: 1080, height: 1920 } });
   assert.equal(level(social, 'print'), undefined);
@@ -43,3 +43,11 @@ test('读不到像素：不下结论；没有要画的字：提醒看有没有�
   assert.match(check.items[1].text, /不应出现任何文字/);
   assert.equal(check.pixels, null);
 });
+
+test('精度按物料与两轴落位核算，不允许把 299.96 当 300', () => {
+  const print = (materialId,w,h,width,height) => checkOutput({ ...base, materialId, size:{w,h,unit:'mm'}, asset:{id:'sample',width,height} }).items.find(i=>i.key==='print')
+  assert.equal(print('rollup',800,2000,1600,4000).level,'warn')
+  assert.equal(print('certificate',297,210,3508,2480).level,'warn')
+  assert.equal(print('certificate',297,210,3508,2481).level,'ok')
+  assert.equal(print('banner',8000,700,2048,179).level,'warn')
+})

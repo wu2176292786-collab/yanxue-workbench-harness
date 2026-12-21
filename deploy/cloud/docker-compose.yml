@@ -460,6 +460,8 @@ services:
       YX_PLATFORM_DIR: /etc/yx/agent-config
       YX_PLATFORM_INTERNAL_BASE_URL: http://172.32.40.2:8080
       YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+      YX_STUDIO_BACKGROUND: ${YX_STUDIO_BACKGROUND:-off}
+      YX_STUDIO_BACKGROUND_CONCURRENCY: ${YX_STUDIO_BACKGROUND_CONCURRENCY:-1}
       # ── 薄积分层 v1 ────────────────────────────────────────────────
       YX_CREDITS_ENABLED: "true"
       YX_CREDIT_CNY_PER_CREDIT: "0.1"
