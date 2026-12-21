@@ -222,6 +222,9 @@ export async function importJsonlToPg(opts) {
 
   // ---- 2. 跨实体租户一致性：显式非空租户声明必须一致，矛盾即整批拒绝。
   // null/缺失视为「无声明」（legacy 数据合法），不参与比较；tenantId 值本身不外泄。
+  // 策划历史版本的显式租户同样纳入：JSONL 日志里不存在任何「换绑租户」事件，
+  // 历史版本与当前/项目归属不同意味着数据在不可解释的路径上被改过——
+  // 「当时的原值」只在没有矛盾时才有资格保留，矛盾本身就是损坏证据。
   const projectsData = domainData['projects.jsonl'] ?? { projects: [] };
   const planningData = domainData['planning.jsonl'] ?? { plannings: [] };
   const visualData = domainData['visual.jsonl'] ?? { visuals: [] };
@@ -232,7 +235,13 @@ export async function importJsonlToPg(opts) {
       const t = projectTenantById.get(projectId);
       if (t) claims.add(t);
       const planning = planningData.plannings.find((p) => p.projectId === projectId);
-      if (planning && typeof planning.doc.tenantId === 'string' && planning.doc.tenantId) claims.add(planning.doc.tenantId);
+      if (planning) {
+        if (typeof planning.doc.tenantId === 'string' && planning.doc.tenantId) claims.add(planning.doc.tenantId);
+        for (const version of planning.history) {
+          const t = version.doc?.tenantId;
+          if (typeof t === 'string' && t) claims.add(t);
+        }
+      }
       const visual = visualData.visuals.find((v) => v.projectId === projectId);
       if (visual?.spec && typeof visual.spec.tenantId === 'string' && visual.spec.tenantId) claims.add(visual.spec.tenantId);
       return claims;

@@ -32,11 +32,15 @@ node scripts/import-jsonl-to-pg.mjs \
    planning / context / visual）按原文件顺序回放，镜像线上 store 的回放语义，
    但不做任何宽容——坏行、截断、无法解析的操作、形状错误（对象形状的 materials、
    字符串 revision、record 缺 id、外层与内层 id 不一致、deleteAsset 不是字符串、
-   同项目物料行 id 重复）一律失败。线上本就幂等定义的空操作（迟到补丁、重复删除等）
+   同项目物料行 id 重复、visual spec/hero 是 null 与对象之外的垃圾形状、
+   context rev/at 不是整数）一律失败。线上本就幂等定义的空操作
+   （迟到补丁、指向不存在行的物料批改/删除、重复删除、缺省 rev/at 等）
    逐项计数进报告，不静默。
-3. **跨实体租户一致性**：同一项目的显式非空租户声明（项目 / 策划 / 视觉 spec）必须一致，
-   矛盾即整批拒绝——归属不可信的数据不能导入。null/缺失视为「无声明」（legacy 合法）。
-   tenant id 值不进报告。
+3. **跨实体租户一致性**：同一项目的显式非空租户声明（项目 / 策划当前与全部历史版本 /
+   视觉 spec）必须一致，矛盾即整批拒绝——归属不可信的数据不能导入。历史版本纳入的
+   理由：JSONL 日志里不存在任何「换绑租户」事件，历史与当前归属不同意味着数据在
+   不可解释的路径上被改过，「当时的原值」只在没有矛盾时才有资格保留。
+   null/缺失视为「无声明」（legacy 合法）。tenant id 值不进报告。
 4. **源复核在事务提交前**：目录清单与逐字节哈希在 COMMIT 之前复核，源中途被改走同一
    回滚路径。失败文案诚实：只在「写入之前失败」或「回滚已确认」时承诺目标未变；
    回滚未确认时如实报告「状态不确定」。
@@ -60,11 +64,15 @@ node scripts/import-jsonl-to-pg.mjs \
    租户按关联项目核对补齐，不拿 `hero.specRevision` 当现行规范版本；
    `updated_at` 取 `spec.updatedAt` 与 `hero.setAt` 的最大值，两者都缺时用固定纪元并计数报告。
 10. **金额沿用整数分，按原始数字文本校验**：`JSON.parse` 的 reviver 记录每个数字的
-    原文，在有损转换之前判定——`amountMinor` / `unitPriceMinor` / `quantityMilli` /
-    需求值形状的 `value`（含 `requirements.budgetPerHead.value`，覆盖策划当前与全部历史、
-    引用快照、报价各版本）必须是整数小数点形式且不超出安全整数范围。
-    `9007199254740993`（JSON.parse 会变 …992）、`33.5`、`33.0000000000000001`（会先舍成 33）
-    一律整批拒绝，绝不舍入。null / 0 / free / zero_unverified / 待询价状态原样保留。
+    原文，在有损转换之前判定——`amountMinor` / `unitPriceMinor` / `quantityMilli`
+    （任何嵌套深度，覆盖策划当前与全部历史、引用快照、报价各版本）非 null 时必须
+    是 JSON 数字且原文为整数小数点形式、不超出安全整数范围：浮点、科学计数、
+    字符串（"33"/"33.5" 落库会是 JSONB string）、数组、对象一律整批拒绝。
+    `requirements.<字段>.value` 按路径识别（父键为 requirements，不依赖 source/status
+    伴随形状）：数字内容同样要求整数小数点形式，字符串内容（budgetBasis='students' 等）
+    是多态合法值。`9007199254740993`（JSON.parse 会变 …992）、`33.5`、
+    `33.0000000000000001`（会先舍成 33）一律整批拒绝，绝不舍入。
+    null / 0 / free / zero_unverified / 待询价状态原样保留。
 11. **用户不凭空造**：工作区 owner/member 引用的用户必须在目标库 `users` 表已有可信记录，
     缺失即失败（只报计数，id 不回显）。认证数据（users/sessions/verification_codes）
     没有 JSONL 来源。
@@ -76,7 +84,8 @@ node scripts/import-jsonl-to-pg.mjs \
 ## 退出码
 
 - `0` 成功；
-- `1` 数据/冲突/数据库错误（目标库未被改动——写入未提交，已回滚）；
+- `1` 数据/冲突/数据库错误。写入未提交且回滚已确认时输出「目标库未被改动」；
+  失败发生在写入之前时输出「写入之前」；回滚未能确认时如实输出「目标库状态不确定」。
 - `2` 配置错误（缺参数、参数无值、开关带值、schema 矛盾、源目录无业务文件、
   缺业务文件、迁移缺件、迁移不全）。
 
