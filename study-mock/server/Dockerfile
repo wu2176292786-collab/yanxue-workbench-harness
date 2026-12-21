@@ -14,7 +14,12 @@ WORKDIR /type
 ARG APT_MIRROR=mirrors.aliyun.com
 RUN set -eux; sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; node -e 'require("node:fs").writeFileSync("/tmp/yx-apt-ca.pem",require("node:tls").rootCertificates.join("\n")+"\n")'; ok=0; for attempt in 1 2 3 4 5; do if apt-get -o Acquire::Retries=5 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem update && apt-get -o Acquire::Retries=5 -o Acquire::https::CaInfo=/tmp/yx-apt-ca.pem install -y --no-install-recommends curl unzip ca-certificates; then ok=1; break; fi; echo "apt attempt $attempt failed; retrying in 3s"; sleep 3; done; [ "$ok" = 1 ]; rm -rf /var/lib/apt/lists/*
 COPY server/scripts/fetch-fonts.mjs server/scripts/fetch-ocrdata.mjs ./scripts/
-RUN node scripts/fetch-fonts.mjs && rm -rf fonts/.tmp-download && node scripts/fetch-ocrdata.mjs
+# 字体/OCR 数据预播种子：github release 大文件从腾讯云实测超时（curl exit 28）。
+# 构建上下文若已带 fonts/ocrdata（供应链脚本幂等——已就位即跳过），COPY 先行后
+# fetch 直接无操作通过；缺种子的全新克隆仍由 fetch 脚本自助下载补齐。
+COPY server/fonts/ ./fonts-seed/
+COPY server/ocrdata/ ./ocrdata-seed/
+RUN cp -n fonts-seed/* fonts/ 2>/dev/null || true; mkdir -p fonts ocrdata; cp -n fonts-seed/* fonts/ 2>/dev/null; cp -n ocrdata-seed/* ocrdata/ 2>/dev/null; node scripts/fetch-fonts.mjs && rm -rf fonts/.tmp-download && node scripts/fetch-ocrdata.mjs
 
 FROM node:24-bookworm-slim
 
