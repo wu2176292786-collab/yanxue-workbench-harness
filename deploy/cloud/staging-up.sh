@@ -186,6 +186,7 @@ if [ "$MODE" = "build" ]; then
   INSTANCE_IMAGE="yx-harness:$YX_TAG"
   step "实例镜像 $INSTANCE_IMAGE"
   docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" \
+    --platform "${YX_TARGET_PLATFORM:-linux/amd64}" \
     --build-arg YX_REVISION="$YX_REVISION" "$REPO_ROOT" || fail "实例镜像构建失败"
   export YX_INSTANCE_IMAGE="$INSTANCE_IMAGE"
 
