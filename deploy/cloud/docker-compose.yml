@@ -19,7 +19,7 @@
 #   yx-spawner-net Spawner ↔ 自己的 PostgreSQL 的私有网段。
 #
 # 端口：只有 Spawner 9500 对外开放；LiteLLM 管理面绑 127.0.0.1:9511（排障用）。
-# 上游永远是 mock（docs/deploy/mock-openai-upstream.py），不产生任何费用。
+# 上游永远是 mock（billing-gate/mock-upstream.mjs 的服务形态），不产生任何费用。
 
 name: yx-cloud
 
@@ -120,20 +120,28 @@ services:
     # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
     # 生产 amd64 服务器上是无操作。
     platform: ${YX_TARGET_PLATFORM:-linux/amd64}
-    image: python:3.12-alpine
+    # node 承载：mock 实现是计费门禁的 mock-upstream.mjs——图片内联 b64_json
+    #（与生产上游同形态）。不用 docs/deploy/mock-openai-upstream.py：它返回
+    # http://mock.local/* 的 URL 形态，gateway-front 的防 SSRF 内联器解析不到
+    # 该域名，全链路生图在 mock 下必然 502（mock-upstream.mjs 头部注释有载）。
+    # python mock 只服务 deploy/gateway 的独立验证脚本，compose 栈不依赖其
+    # JSONL 证据日志。已知差异：本 mock 不支持 stream 与非流式模型名录，
+    # 预发/冒烟链路均不走流式。
+    image: node:24-alpine
     restart: unless-stopped
-    command: ["python3", "/opt/mock-openai-upstream.py"]
+    command: ["node", "/opt/mock-upstream-serve.mjs"]
     environment:
       MOCK_PORT: "18899"
     mem_limit: "128m"
     pids_limit: 64
     logging: *default-logging
     volumes:
-      - ../../docs/deploy/mock-openai-upstream.py:/opt/mock-openai-upstream.py:ro
+      - ./billing-gate/mock-upstream.mjs:/opt/mock-upstream.mjs:ro
+      - ./billing-gate/mock-upstream-serve.mjs:/opt/mock-upstream-serve.mjs:ro
     networks:
       - egress-net
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:18899/health',timeout=3)"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18899/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 3s
       retries: 20
