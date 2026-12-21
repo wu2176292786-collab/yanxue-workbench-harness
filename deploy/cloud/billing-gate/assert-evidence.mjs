@@ -47,10 +47,26 @@ async function readIdem(redis, key) {
   return map;
 }
 
+/** 上游前 fail-closed 的诊断：响应先回来/没到上游，不是门禁 bug，是该路径被拒。 */
+function rejectedBeforeUpstream(drive, problems) {
+  if (!drive.upstreamMissed) return;
+  if (!drive.response) {
+    problems.push("请求未到达上游且没有拿到响应（网关在网络层失败）——该路径在上游之前被拒，门禁按失败计");
+    return;
+  }
+  const detail = (drive.body ?? "").replace(/\s+/g, " ").slice(0, 160);
+  problems.push(
+    `请求未到达上游：HTTP ${drive.response.status}${detail ? `（${detail}）` : ""}——` +
+    "在上游之前被拦截（预留被拒/配额/回执窗口/配置缺失），不是放行计费，门禁按失败计；其余证据断言无意义，跳过",
+  );
+}
+
 function expectTextEvidence(h, drive) {
   const problems = [];
-  if (drive.response.status !== 200) {
-    problems.push(`请求本身未通过：HTTP ${drive.response.status}（门禁只针对「放行」的请求）`);
+  rejectedBeforeUpstream(drive, problems);
+  if (problems.length) return problems;
+  if (!drive.response || drive.response.status !== 200) {
+    problems.push(`请求本身未通过：HTTP ${drive.response?.status ?? "无响应"}（门禁只针对「放行」的请求）`);
   }
   const reserve = h.budget.journal.find((entry) => entry.op === "reserve" && entry.idem === `gateway:${drive.reqId}:MiniMax-M3.1-Flash`);
   if (!reserve) {
@@ -117,8 +133,10 @@ async function quotaEvidence(h, drive, { expectedCount, model }) {
 
 async function expectImageEvidence(h, drive) {
   const problems = [];
-  if (drive.response.status !== 200) {
-    problems.push(`请求本身未通过：HTTP ${drive.response.status}`);
+  rejectedBeforeUpstream(drive, problems);
+  if (problems.length) return problems;
+  if (!drive.response || drive.response.status !== 200) {
+    problems.push(`请求本身未通过：HTTP ${drive.response?.status ?? "无响应"}`);
     return problems;
   }
   // 文本计量面（LiteLLM 钩子）：生图按 n 倍预留。
@@ -151,8 +169,10 @@ async function expectReceiptEvidence(h, drive, namespace, problems) {
 
 async function expectA5Evidence(h, drive) {
   const problems = [];
-  if (drive.response.status !== 200) {
-    problems.push(`A5 请求本身未通过：HTTP ${drive.response.status} ${drive.body.slice(0, 160)}`);
+  rejectedBeforeUpstream(drive, problems);
+  if (problems.length) return problems;
+  if (!drive.response || drive.response.status !== 200) {
+    problems.push(`A5 请求本身未通过：HTTP ${drive.response?.status ?? "无响应"} ${(drive.body ?? "").slice(0, 160)}`);
     return problems;
   }
   if (drive.response.headers.get("x-yx-a5-metered") !== "1") {
@@ -170,8 +190,10 @@ async function expectA5Evidence(h, drive) {
 
 async function expectPptEvidence(h, drive) {
   const problems = [];
-  if (drive.response.status !== 200) {
-    problems.push(`PPT 请求本身未通过：HTTP ${drive.response.status} ${drive.body.slice(0, 160)}`);
+  rejectedBeforeUpstream(drive, problems);
+  if (problems.length) return problems;
+  if (!drive.response || drive.response.status !== 200) {
+    problems.push(`PPT 请求本身未通过：HTTP ${drive.response?.status ?? "无响应"} ${(drive.body ?? "").slice(0, 160)}`);
     return problems;
   }
   if (drive.response.headers.get("x-yx-ppt-metered") !== "1") {

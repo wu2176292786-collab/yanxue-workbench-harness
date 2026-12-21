@@ -143,8 +143,9 @@ test("stream key typo: events are emitted into a stream nobody consumes", {
   const base = `http://127.0.0.1:${await startServer(front.server)}`;
   t.after(async () => {
     await front.close();
+    // 只删自己造的 typo 流。规范流 yx:credits:image 本测试一个字节都没写过，
+    // 绝不能 DEL——指向共享/生产 Redis 时会把未消费的计费事件整键清掉。
     await redis.command(["DEL", typoStream]);
-    await redis.command(["DEL", realStream]);
     await redis.close();
     await new Promise((resolve) => { upstream.close(resolve); upstream.closeAllConnections(); });
   });

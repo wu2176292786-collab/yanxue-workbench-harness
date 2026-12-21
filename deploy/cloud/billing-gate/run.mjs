@@ -29,7 +29,10 @@ const jsonMode = process.argv.includes("--json");
 
 const KILL_VARIANTS = {
   text: { variant: "textKill", explain: "LiteLLM 侧 YX_BUDGET_TOKEN 为空——预算钩子整体短路，文本请求免费通行" },
-  image: { variant: "imageKill", explain: "生图计量裸接线——无配额、无积分流（validate 放行的最小形态），普通生图免费通行" },
+  image: { variant: "imageKill", explain: "生图计量裸接线——不配积分流（validate 放行的最小形态；配额仍按默认 dailyLimit=10 在，但结算永远变不成积分），普通生图免费通行" },
+  // A5/PPT/普通生图共用同一个计费面（生图配额 settle 的积分流）——流级故障
+  // 不存在「只打 A5 不打 PPT」的形态，两路演示用同一个流名事故；驱动仍按各自
+  // 真实协议走，路径级断裂（metered 头、回执、pilotUser 钩子预留）各自可抓。
   a5: { variant: "streamTypo", explain: "积分流名写错一个字——生图家族计费事件消失，请求照常（A5/PPT/普通生图共用此计费面）" },
   ppt: { variant: "streamTypo", explain: "积分流名写错一个字——生图家族计费事件消失，请求照常（A5/PPT/普通生图共用此计费面）" },
 };
@@ -74,7 +77,7 @@ async function runOnce(variant, { onlyPaths = null } = {}) {
       const result = await assertPath(h, pathDef, drive);
       report.paths[pathDef.key] = {
         label: pathDef.label,
-        http: drive.response.status,
+        http: drive.response?.status ?? "无响应",
         problems: result.problems,
         ok: result.problems.length === 0,
       };
@@ -118,7 +121,7 @@ async function cleanup(h) {
       if (key.includes(`window:${ownPilotScope}`)) ownKeys.push(key);
     }
     // 回执键名是本 run 随机 attempt 派生的 64 位摘要，无法按指纹归属——
-    // 但它们有 8 天 TTL 且互不碰撞，留着不影响判定；窗口键按上面指纹删。
+    // 但它们有 7 天 TTL 且互不碰撞，留着不影响判定；窗口键按上面指纹删。
     // 积分流：逐个删掉本 run 的条目（idem 摘要前缀随机，用 XDEL）。
     for (const streamName of new Set([STREAM_KEY, "yx:credits:image-typo-demo"])) {
       const entries = await h.redis.command(["XRANGE", streamName, "-", "+"]).catch(() => []);
@@ -159,7 +162,7 @@ async function gatePass() {
     out("GATE PASS：四条计费路径的预留与结算证据齐全");
     return 0;
   }
-  out("GATE FAIL：存在计量失效但请求放行的路径——平台在免费贴钱");
+  out("GATE FAIL：至少一条路径未通过——逐条看上面的问题清单（计量缺失/请求被上游前拦截都算失败）");
   return 1;
 }
 

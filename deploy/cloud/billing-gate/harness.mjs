@@ -107,7 +107,8 @@ function spawnShim() {
  * variant:
  *   full            生产试点全接线（计量全开：文本预算钩子 + 生图配额/积分流 + A5/PPT 回执）
  *   textKill        同 full，但 LiteLLM 侧预算令牌为空（钩子短路，文本不再预留）
- *   imageKill       没有任何计量接线的裸配置（无配额、无积分流、无试点）——普通生图免费通行
+ *   imageKill       没有任何计量接线的裸配置（不配积分流、不配试点——validate 放行的
+ *                   最小形态；配额按默认 dailyLimit=10 仍在，但结算变不成积分）——普通生图免费通行
  *   streamTypo      同 full，但积分流名写错一个字（生图家族计费事件消失，请求照常）
  */
 export async function bootHarness(variant, { redisUrl } = {}) {
@@ -159,6 +160,9 @@ export async function bootHarness(variant, { redisUrl } = {}) {
   let env;
   if (variant === "imageKill") {
     // 裸配置：不设配额开关、不设积分流、不设试点——validate 放行的最小形态。
+    // 注意「不设配额开关」不等于「没有配额」：quotaSettings 在此形态给出默认
+    // dailyLimit=10 的配额，照常在 Redis 里 reserved→committed；消失的只是
+    // creditEvents——结算永远变不成积分。这正是事故形态：请求通行、计量全无。
     env = { ...baseEnv };
   } else {
     env = {
@@ -178,6 +182,10 @@ export async function bootHarness(variant, { redisUrl } = {}) {
 
   // 测试缝合：收据根目录重定向到临时目录（loadFrontConfig 的校验已在上方真实跑过，
   // 这里只换落点）。生产上这两个目录是独立持久卷；门禁不往 /var/lib 写。
+  // 同时摘掉磁盘水位守卫：守卫按 scratch 所在文件系统（TMPDIR）判断，要求
+  // ≥15.06GiB 空闲——CI runner / 小盘机器会让 A5 claim 直接返回 202 不发上游，
+  // 门禁崩在超时。守卫语义是保护生产共享卷，对临时目录没有意义；
+  // PPT 侧本来就有 YX_PPT_BATCH_DISABLE_DISK_GUARD=1 关掉同一道守卫。
   const scratch = await mkdtemp(join(tmpdir(), `yx-billing-gate-${runId}-`));
   if (config.pptRecovery) {
     const root = join(scratch, "ppt-receipts");
@@ -188,6 +196,7 @@ export async function bootHarness(variant, { redisUrl } = {}) {
     const root = join(scratch, "a5-receipts");
     await mkdir(root, { recursive: true });
     config.studentA5Recovery.root = root;
+    delete config.studentA5Recovery.minFreeBytes;
   }
 
   const front = createGatewayFront(config, { logger: () => {} });
@@ -296,45 +305,62 @@ export function pngInput(width = 640, height = 360) {
 }
 
 /**
- * 驱动一条路径，分三段：预热（预留已发生、上游被闸门挂起）→ 放行 → 完成。
- * 返回 {midState, response}。midState 在「上游未响应、计量应只有预留」的快照。
+ * 驱动核心：挂起上游 → 发请求 → 竞速等待「上游收到」或「响应先回来」。
+ *
+ * 上游前 fail-closed（预留被拒 402、配额耗尽、回执窗口 claim 202、试点配置
+ * 缺失 404/503）时请求根本到不了上游：那种情况下等命中只会超时，而且超时的
+ * 报错会把「该路径请求被拒」伪装成门禁自身的 bug。竞速后：
+ *  - 上游命中：正常走 midState 快照（先预留后放行的构造性证明）；
+ *  - 响应先到/谁都没到：放行闸门、收回响应，标 upstreamMissed，
+ *    由断言层按「请求在上游之前被拒绝」记录为该路径的问题，其余路径照常评估。
  */
+async function driveCore(h, tag, key, idempotencyKey, start) {
+  h.upstream.armHold(tag);
+  const hitsBefore = h.upstream.hitCount();
+  const pending = start();
+  let hit = false;
+  let response = null;
+  await Promise.race([
+    (async () => {
+      await waitFor(() => h.upstream.hitCount() > hitsBefore, { label: `${tag} upstream hit` });
+      hit = true;
+    })().catch(() => {}),
+    (async () => { response = await pending; })().catch(() => {}),
+  ]);
+  if (hit) {
+    await sleep(50); // 给钩子 settle 竞速窗口外的预留落账时间
+    const midState = await midSnapshot(h, key, idempotencyKey);
+    h.upstream.releaseHold(tag);
+    const finalResponse = response ?? await pending.catch(() => null);
+    const body = finalResponse ? await finalResponse.text().catch(() => "") : "";
+    return { midState, response: finalResponse, body, upstreamMissed: false };
+  }
+  h.upstream.releaseHold(tag);
+  const finalResponse = response ?? await pending.catch(() => null);
+  const body = finalResponse ? await finalResponse.text().catch(() => "") : "";
+  return { midState: null, response: finalResponse, body, upstreamMissed: true };
+}
+
 export async function driveText(h) {
   const key = h.keys.plainKey;
   const reqId = gateRequestId();
-  h.upstream.armHold("text");
-  const hitsBefore = h.upstream.hitCount();
-  const pending = fetch(`${h.frontBaseUrl}/v1/chat/completions`, {
+  const result = await driveCore(h, "text", key, null, () => fetch(`${h.frontBaseUrl}/v1/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-request-id": reqId },
     body: JSON.stringify({ model: "MiniMax-M3.1-Flash", messages: [{ role: "user", content: "ping" }], max_tokens: 8 }),
-  });
-  await waitFor(() => h.upstream.hitCount() > hitsBefore, { label: "text upstream hit" });
-  await sleep(50); // 给钩子 settle 竞速窗口外的预留落账时间
-  const midState = await midSnapshot(h, key, null);
-  h.upstream.releaseHold("text");
-  const response = await pending;
-  const body = await response.text();
-  return { midState, response, body, reqId, key };
+  }));
+  return { ...result, reqId, key };
 }
 
 export async function driveImage(h) {
   const key = h.keys.plainKey;
   const reqId = gateRequestId();
-  h.upstream.armHold("image");
-  const hitsBefore = h.upstream.hitCount();
-  const pending = fetch(`${h.frontBaseUrl}/v1/images/generations`, {
+  const result = await driveCore(h, "image", key, reqId, () => fetch(`${h.frontBaseUrl}/v1/images/generations`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-request-id": reqId },
     body: JSON.stringify({ model: "gpt-image-2.6-flare", prompt: "billing gate probe", n: 2, size: "1024x1024" }),
-  });
-  await waitFor(() => h.upstream.hitCount() > hitsBefore, { label: "image upstream hit" });
-  await sleep(50);
-  const midState = await midSnapshot(h, key, reqId);
-  h.upstream.releaseHold("image");
-  const response = await pending;
-  const body = await response.text();
-  return { midState, response, body, reqId, key, idempotencyKey: reqId };
+  }));
+  return { ...result, reqId, key, idempotencyKey: reqId };
 }
 
 export async function driveA5(h) {
@@ -343,9 +369,7 @@ export async function driveA5(h) {
   const body = a5Body();
   const stamp = String(Math.floor(Date.now() / 1000));
   const signature = a5DispatchMac(h.secrets.a5Secret, key, attempt, stamp, body);
-  h.upstream.armHold("a5");
-  const hitsBefore = h.upstream.hitCount();
-  const pending = fetch(`${h.frontBaseUrl}/v1/handbook-a5/paid-generate`, {
+  const result = await driveCore(h, "a5", key, attempt, () => fetch(`${h.frontBaseUrl}/v1/handbook-a5/paid-generate`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${key}`,
@@ -355,14 +379,8 @@ export async function driveA5(h) {
       "x-yx-a5-dispatch": signature,
     },
     body,
-  });
-  await waitFor(() => h.upstream.hitCount() > hitsBefore, { label: "a5 upstream hit" });
-  await sleep(50);
-  const midState = await midSnapshot(h, key, attempt);
-  h.upstream.releaseHold("a5");
-  const response = await pending;
-  const text = await response.text();
-  return { midState, response, body: text, attempt, key, idempotencyKey: attempt };
+  }));
+  return { ...result, attempt, key, idempotencyKey: attempt };
 }
 
 export async function drivePpt(h) {
@@ -371,9 +389,7 @@ export async function drivePpt(h) {
   const form = new FormData();
   form.set("model", "gpt-image-2.6-sunburst");
   form.set("image", new Blob([pngInput()], { type: "image/png" }), "slide.png");
-  h.upstream.armHold("ppt");
-  const hitsBefore = h.upstream.hitCount();
-  const pending = fetch(`${h.frontBaseUrl}/v1/images/edits`, {
+  const result = await driveCore(h, "ppt", key, attempt, () => fetch(`${h.frontBaseUrl}/v1/images/edits`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${key}`,
@@ -382,12 +398,6 @@ export async function drivePpt(h) {
       "idempotency-key": attempt,
     },
     body: form,
-  });
-  await waitFor(() => h.upstream.hitCount() > hitsBefore, { label: "ppt upstream hit" });
-  await sleep(50);
-  const midState = await midSnapshot(h, key, attempt);
-  h.upstream.releaseHold("ppt");
-  const response = await pending;
-  const text = await response.text();
-  return { midState, response, body: text, attempt, key, idempotencyKey: attempt };
+  }));
+  return { ...result, attempt, key, idempotencyKey: attempt };
 }

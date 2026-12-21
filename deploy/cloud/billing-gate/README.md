@@ -49,7 +49,7 @@ boot 的 env 按生产 compose 的接线方式拼装。密钥、预算令牌、A
 | 路径 | 事故形态 | 对应的真实事故 |
 | --- | --- | --- |
 | text | `textKill`：不传 `YX_BUDGET_URL/TOKEN` 给 LiteLLM 侧 | 预算令牌没配上/丢失时钩子 `_budget_enabled()` 为假，整个钩子短路，文本免费通行 |
-| image | `imageKill`：裸 env（无配额开关、无积分流） | 部署时漏配计量环境变量——validate 放行，生图免费通行 |
+| image | `imageKill`：裸 env（不配积分流；配额按默认 dailyLimit=10 仍在，但结算变不成积分） | 部署时漏配计量环境变量——validate 放行，生图免费通行 |
 | a5 / ppt | `streamTypo`：`YX_CREDITS_IMAGE_STREAM` 写错一个字 | 流名打错/两侧漂移：配额照常在错流里 XADD，spawner 消费的那条流永远是空气 |
 
 A5/PPT/普通生图共用同一个计费面（生图配额 settle 时的积分流），不存在「流级故障只打 A5
@@ -63,6 +63,10 @@ A5/PPT/普通生图共用同一个计费面（生图配额 settle 时的积分�
    `/var/lib/yx-a5-receipts`）真实跑过之后，把 `config.pptRecovery.root` /
    `config.studentA5Recovery.root` 替换到 `mkdtemp` 临时目录。这只改变文件落点，
    不改变计量语义；校验本身仍按生产值执行。门禁不写 `/var/lib`。
+   同一处缝合还摘掉 A5 的 `minFreeBytes` 磁盘水位守卫：守卫按临时目录所在文件系统
+   判断（生产要求 ≥15.06GiB 空闲），小盘机器/CI runner 会让 A5 派发直接 202 不发上游；
+   守卫语义是保护生产共享卷，对临时目录没有意义（PPT 侧本来就有
+   `YX_PPT_BATCH_DISABLE_DISK_GUARD` 关掉同一道守卫，A5 无开关属生产侧另一工作包）。
 2. **LiteLLM 替身不等于 LiteLLM**：shim 逐字执行真实钩子的三段（pre/post/failure），
    但不模拟 LiteLLM 的密钥签发、模型路由回退、`async_post_call_streaming_hook` 等其余机制。
    文本路径的信任边界是「钩子逻辑正确执行 + 钩子拿到了正确的请求数据」，
@@ -97,6 +101,7 @@ compose 里 gateway-front 与 spawner 的流名契约一致。需要 Redis 的�
 - LiteLLM 是否真的按配置挂载钩子（框架行为，且生产 LiteLLM 是 python 依赖，
   门禁用替身加载同一份钩子文件，文件内容级保真但框架行为不保真）。
 - spawner 消费积分流后的入账逻辑（由 spawner 自己的测试覆盖）。
-- 按金额的正确性：门禁断言 reserve/settle 的**存在性、配对性、金额值**，
-  不断言定价表本身是否合理（定价是运营决策）。
+- 按金额的正确性：门禁断言 reserve/settle 的**存在性与配对性**；金额只在有把握的
+  地方钉死（文本 reserve=5、生图/PPT reserve=12×n），A5 的 reserve 金额、四路 settle
+  的实际结算金额未逐一断言——定价表本身是否合理更是运营决策，不在门禁范围。
 - CI 接入尚未做：依赖 python3 + Redis 服务，接入时参考本 README 的运行段。
