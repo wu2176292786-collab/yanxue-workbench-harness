@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { config, DATA_DIR, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
+import { negotiateImageFile } from './image-opt.ts';
 import { HttpError } from './errors.ts';
 import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
 import type { StorageDriver, CosStorageDriver } from './storage/index.ts';
@@ -423,7 +424,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     };
   });
 
-  app.get('/api/materials', async () => ({
+  app.get('/api/materials', async (_req, reply) => {
+    void reply.header('cache-control', 'public, max-age=3600');
+    return {
     materials: Object.values(MATERIALS).map((m) => ({
       id: m.id,
       name: m.name,
@@ -438,7 +441,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       generationPx: generationPixelsFor(m),
       printPx: printPixelsFor(m),
     })),
-  }));
+  };
+  });;
 
   // ---- auth endpoints ---------------------------------------------------------
 
@@ -597,6 +601,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
       }
       return { projectStore, project };
+    }
+    // 纵深防御：即使在 optional 模式下，无租户凭据调用方也绝不允许访问租户归属项目。
+    if (project.tenantId) {
+      throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
     }
     if (project.workspaceId) {
       const workspaceIds = await workspaceIdsOf(req);
@@ -777,12 +785,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       tenantId: tenantIdOf(req),
       ...(status ? { status } : {}),
     });
-    const items = [];
-    for (const project of projects) {
-      const rows = await projectStore.listMaterials(project.projectId);
-      const views = aggregateMaterials(rows);
-      items.push({ ...project, materialCounts: countMaterials(views) });
-    }
+    const items = await Promise.all(
+      projects.map(async (project) => {
+        const rows = await projectStore.listMaterials(project.projectId);
+        const views = aggregateMaterials(rows);
+        return { ...project, materialCounts: countMaterials(views) };
+      }),
+    );
     return { projects: items, total };
   });
 
@@ -1251,16 +1260,48 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }
     }
 
-    if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+    if (!existsSync(filePath)) {
       void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
       return;
     }
-    const type = CONTENT_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+    const srcStat = statSync(filePath);
+    if (!srcStat.isFile()) {
+      void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
+      return;
+    }
+    const defaultType = CONTENT_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+    const opt = await negotiateImageFile({
+      srcPath: filePath,
+      srcSize: srcStat.size,
+      srcMtimeMs: srcStat.mtimeMs,
+      defaultMime: defaultType,
+      acceptHeader: req.headers.accept,
+      query: req.query as Record<string, unknown> | undefined,
+      cacheDir: join(DATA_DIR, '.webp-cache'),
+    });
+    const outStat = opt.path === filePath ? srcStat : statSync(opt.path);
+    const etag = `"f-${outStat.size.toString(36)}-${Math.round(outStat.mtimeMs).toString(36)}"`;
+    const cacheControl = normalized.startsWith('public/')
+      ? 'public, max-age=86400'
+      : normalized.includes('/assets/')
+        ? 'private, max-age=604800, immutable'
+        : 'private, max-age=3600';
+    if (req.headers['if-none-match'] === etag) {
+      void reply
+        .status(304)
+        .header('etag', etag)
+        .header('vary', 'Accept')
+        .header('cache-control', cacheControl)
+        .send();
+      return;
+    }
     void reply
-      .header('content-type', type)
-      .header('content-length', statSync(filePath).size)
-      .header('cache-control', 'no-store');
-    return reply.send(createReadStream(filePath));
+      .header('content-type', opt.mime)
+      .header('content-length', outStat.size)
+      .header('etag', etag)
+      .header('vary', 'Accept')
+      .header('cache-control', cacheControl);
+    return reply.send(createReadStream(opt.path));
   });
 
   return app;

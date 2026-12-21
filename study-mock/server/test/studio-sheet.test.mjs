@@ -387,7 +387,7 @@ describe('和项目物料清单是同一批行', () => {
     const { add, projectFile } = await fresh();
     const rowId = (await add([{ materialId: 'banner' }], AGENT)).json().added[0].rowId;
     const { itemView } = await import('../src/studio/sheet.ts');
-    const rows = await new JsonlProjectStore(projectFile).listMaterials((await new JsonlProjectStore(projectFile).listProjects({})).projects[0].projectId);
+    const rows = await new JsonlProjectStore(projectFile).listMaterials((await new JsonlProjectStore(projectFile).listProjects({ tenantId: 't_aaaaaaaaaaaaaaaa' })).projects[0].projectId);
     const view = itemView(rows.find((r) => r.id === rowId));
     assert.deepEqual([view.addedBy, view.confirmed, view.values.title], ['agent', false, '湿地生态与候鸟观察']);
   });

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { config, FILES_DIR } from '../config.ts';
+import { config, DATA_DIR, FILES_DIR } from '../config.ts';
+import { negotiateImageFile } from '../image-opt.ts';
 import { HttpError } from '../errors.ts';
 import type { StorageDriver } from '../storage/index.ts';
 import { jpegDimensions, isJpeg, pngDimensions } from '../media.ts';
@@ -164,7 +165,35 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AssetRouteCtx): v
     }
     const asset = await store.read(assetId, scope, workspaceIds, tenantId);
     if (asset.trashedAt || rel !== key(asset)) throw new HttpError(404, 'asset_not_found', '找不到素材');
-    return reply.type(asset.contentType).send(createReadStream(join(FILES_DIR, rel)));
+    const absPath = join(FILES_DIR, rel);
+    const srcStat = statSync(absPath);
+    const opt = await negotiateImageFile({
+      srcPath: absPath,
+      srcSize: srcStat.size,
+      srcMtimeMs: srcStat.mtimeMs,
+      defaultMime: asset.contentType,
+      acceptHeader: req.headers.accept,
+      query: req.query as Record<string, unknown> | undefined,
+      cacheDir: join(DATA_DIR, '.webp-cache'),
+    });
+    const outStat = opt.path === absPath ? srcStat : statSync(opt.path);
+    const etag = `"a-${outStat.size.toString(36)}-${Math.round(outStat.mtimeMs).toString(36)}"`;
+    const cacheControl = 'private, max-age=604800, immutable';
+    if (req.headers['if-none-match'] === etag) {
+      return reply
+        .status(304)
+        .header('etag', etag)
+        .header('vary', 'Accept')
+        .header('cache-control', cacheControl)
+        .send();
+    }
+    return reply
+      .header('content-type', opt.mime)
+      .header('content-length', outStat.size)
+      .header('etag', etag)
+      .header('vary', 'Accept')
+      .header('cache-control', cacheControl)
+      .send(createReadStream(opt.path));
   });
   app.post(
     '/api/assets/upload',

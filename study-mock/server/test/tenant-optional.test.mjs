@@ -98,9 +98,13 @@ test('optional：携带租户 JWT 时按租户隔离，无凭据行不可见', a
     assert.equal(tenantList.json().projects[0].name, '租户项目');
 
     const legacyList = await app.inject({ method: 'GET', url: '/api/projects' });
-    // 兼容期无凭据 = 单机版旧行为：AUTH_REQUIRED=false 时列表不做 userId 过滤。
-    // 这是既有语义，不是租户泄露；required 模式会强制所有受保护端点携带 JWT。
-    assert.equal(legacyList.json().total, 2, '无凭据仍走旧行为');
+    // 纵深防御（2026-12-18）：即使在 optional 模式下，无凭据调用方也只能看到无租户归属的旧数据，不可见租户项目。
+    assert.equal(legacyList.json().total, 1, '无凭据不可枚举租户项目');
+    assert.equal(legacyList.json().projects[0].name, '旧数据');
+
+    const tenantProjId = tenantCreated.json().project.projectId;
+    const anonGetTenant = await app.inject({ method: 'GET', url: `/api/projects/${tenantProjId}` });
+    assert.equal(anonGetTenant.statusCode, 404, '无凭据不可直查租户项目');
   } finally {
     await app.close();
   }
