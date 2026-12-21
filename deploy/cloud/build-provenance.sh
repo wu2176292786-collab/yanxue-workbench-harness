@@ -43,7 +43,20 @@ REPO_ROOT="$(cd "${1:-.}" && pwd)"
 echoerr() { echo "$*" >&2; }
 
 # ── 1. 工作树必须干净 ─────────────────────────────────────────────────────
-status_out="$(git -C "$REPO_ROOT" status --porcelain)"
+# 豁免 docs/ops/release-log.md（工作包 1-2）：发布流程每次发布都向它追加一条
+# 审计记录（该文件在服务器上是本地 append-only 产物，不进任何镜像构建上下文），
+# 不豁免则「发布一次后树变脏 → 下次发布被本门禁拒绝」形成死锁。豁免语义极窄：
+# 只豁免这一个路径的改动/未跟踪状态，其他一切脏文件照旧拒绝；该文件不参与
+# 镜像内容（Docker COPY 不含 docs/ops），豁免不影响「镜像可追溯到提交」。
+# -uall 让未跟踪文件逐个列出而不是折叠成目录级条目（否则 `?? docs/` 形态的
+# 目录条目无法做文件级豁免匹配，豁免等于失效——selftest 情形 6 实证）。
+# 豁免 deploy/cloud/.release-lock/（工作包 1-2 的运行时部署锁）：锁是进程
+# 运行时状态不是构建输入；发布被 kill -9 中断会留下残留锁目录，不豁免则
+# 「上一次发布崩溃 → 锁残留 → 本门禁拒绝 → 永远无法再发布」形成死锁
+#（release-selftest 场景 8 实证）。锁内容只有 pid/操作人/时间戳，不进镜像。
+status_out="$(git -C "$REPO_ROOT" status --porcelain -uall \
+  | grep -v 'docs/ops/release-log.md' \
+  | grep -v 'deploy/cloud/.release-lock' || true)"
 if [ -n "$status_out" ]; then
   echoerr "[build-provenance] FAIL: 工作树不干净——镜像标签来自提交号，未提交/未跟踪的改动不会进入镜像，部署内容无法复现。请先提交并推送（或清理）："
   echo "$status_out" | sed -e 's/^/    /' | head -30 >&2

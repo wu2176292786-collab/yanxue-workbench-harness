@@ -139,9 +139,51 @@ else
   bad "5b 输出形态不对：$gate_out"
 fi
 
+# ── 情形 6：发布日志豁免（工作包 1-2）────────────────────────────────────
+# 发布流程每次发布会向 docs/ops/release-log.md 追加审计记录，该路径豁免脏检查。
+# 豁免必须极窄：只豁免这一个路径，其他脏文件照旧拒绝。
+mkdir -p "$WORK/unpushed/docs/ops"
+echo "## 发布记录" >> "$WORK/unpushed/docs/ops/release-log.md"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>"$WORK/exempt.err"; then
+  note "情形 6a：仅 docs/ops/release-log.md 未跟踪/被修改时不判脏（豁免生效）"
+else
+  bad "发布日志豁免未生效：$(cat "$WORK/exempt.err")"
+fi
+echo other-dirty >> "$WORK/unpushed/file.txt"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>"$WORK/exempt6b.err"; then
+  bad "发布日志豁免居然放宽到其他脏文件"
+else
+  if grep -q "工作树不干净" "$WORK/exempt6b.err"; then
+    note "情形 6b：发布日志之外的其他脏文件照旧被拒绝"
+  else
+    bad "6b 拒绝信息不对：$(cat "$WORK/exempt6b.err")"
+  fi
+fi
+git -C "$WORK/unpushed" checkout -q -- file.txt
+rm -rf "$WORK/unpushed/docs"
+
+# ── 情形 6c：运行时部署锁豁免（工作包 1-2）───────────────────────────────
+# .release-lock 是 release.sh 的运行时锁文件（内核 flock 的载体），发布被
+# kill -9 后必然残留在树上——不豁免则「上一次发布崩溃 → 永远无法再发布」。
+mkdir -p "$WORK/unpushed/deploy/cloud"
+printf 'pid=1\nop=ghost\nstart=1\n' > "$WORK/unpushed/deploy/cloud/.release-lock"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>"$WORK/exempt6c.err"; then
+  note "情形 6c：deploy/cloud/.release-lock 残留不判脏（运行时锁豁免生效）"
+else
+  bad "锁文件豁免未生效：$(cat "$WORK/exempt6c.err")"
+fi
+# 锁目录里的其他文件不豁免——豁免语义只覆盖锁文件本身
+echo not-a-lock > "$WORK/unpushed/deploy/cloud/other-file"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>/dev/null; then
+  bad "锁豁免居然放宽到同目录其他文件"
+else
+  note "情形 6d：锁文件之外的 deploy/cloud 改动照旧被拒绝"
+fi
+rm -rf "$WORK/unpushed/deploy"
+
 echo
 if [ "$fail_count" -gt 0 ]; then
   echo "build-provenance 自测：$fail_count 项失败" >&2
   exit 1
 fi
-echo "build-provenance 自测：全部通过（3 种情形 + 未跟踪文件变体 + deploy.sh 调用片段正负例）"
+echo "build-provenance 自测：全部通过（3 种情形 + 未跟踪文件变体 + deploy.sh 调用片段正负例 + 发布日志豁免两例）"

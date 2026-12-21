@@ -254,6 +254,61 @@ docker compose -f docker-compose.yml --env-file .env --env-file release-manifest
   **不会把手册服务地址下发给实例**；这是有意设计：禁用靠配置缺失，
   不靠「地址无人应答」（避免租户凭据误投到无人审计的地址）。
 
+### 发布流程（2026-12-21 工作包 1-2）
+
+**发布（任何一次上生产的部署）走 `release.sh`，不要直接跑 `deploy.sh`。**
+`deploy.sh` 管「怎么构建部署」，`release.sh` 在它之上管「什么时候、谁能发、
+发前留什么底、发完怎么记」：
+
+```sh
+ssh <生产机>
+cd /root/yx-workbench-cloud/deploy/cloud
+bash release.sh                # 正常发布（冒烟 --quick）
+bash release.sh --full-smoke   # 冒烟升级为完整链路（注册→实例→隔离矩阵）
+bash release.sh --mock         # 切回零费用 mock 上游（其余照常）
+```
+
+顺序与门禁：
+
+1. **部署锁**（`deploy/cloud/.release-lock`）：内核 flock——经 python3 fcntl
+   抢锁后 exec 重入自身，持有期=进程生命期。同一时刻只允许一个发布；
+   后来的被明确拒绝（退出码 3，stderr 打印持有者 pid/操作人/开始时间）。
+   进程死亡（含 kill -9）锁由内核自动释放，没有「忘放锁」和死锁；发布中
+   被 kill 时，仍在运行的部署子进程继承锁继续持有——后来者要等它退出，
+   这是设计语义不是缺陷。
+2. **前置检查**（失败零副作用，不部署）：.env/deploy.sh/ops/backup.sh 就位、
+   构建种子 sha256 校验、build-provenance（干净+已推送）、compose config
+   用本批次标签渲染通过。
+3. **发布前备份**：ops/backup.sh（1-6，暖备份：两个 PG 库 + 全部数据卷 +
+   /etc/yx）。产物在 `/root/yx-backups/release/`（与每日备份分开，不挤占
+   保留名额）。备份失败（exit 1/2）发布中止——**没有备份底牌不部署**；
+   exit 3（无异地副本）/4（partial_warnings，活跃卷读取中变更是常态）如实
+   警告放行并记入发布日志。发布备份不替代每日定时备份：定时备份是「平时」
+   的灾难恢复点，发布前备份是「变更前一刻」的回滚点，时间点语义不同互为
+   补充。一致性口径：不停写（实例在发布期间继续运行，暖备份最多丢发布
+   窗口内的少量写入，与定时备份恢复粒度相同）——ops/README 里「停写窗口」
+   是 1-2 的决策事项，此处决策就是不停写，理由如上。
+4. `bash deploy.sh`（构建/起栈/迁移/nftables，含它自己的全部门禁）。
+5. **冒烟**：默认 `smoke.sh --quick`（栈健康+网关链+研学后端，mock 上游
+   零费用）。冒烟失败=发布失败（日志如实记录，回滚或修栈需人工定夺）。
+   计费门禁（billing-gate，1-4）可在发布前后独立跑：`node billing-gate/run.mjs`
+   ——它验证的是网关计量接线不是部署产物，默认不进发布链路。
+6. **发布日志**：`docs/ops/release-log.md` 追加一条（UTC 时间、操作人、
+   提交号、镜像批次标签、备份、冒烟、结果）。拿到锁之后每次执行一条，
+   失败的也记（备注写明死在哪一步）。该文件是服务器本地 append-only
+   产物：仓库里这份是格式锚点，服务器上的条目更多；它和 `.release-lock`
+   是仅有的两个豁免 build-provenance 脏检查的路径（都是运行时状态，
+   不进镜像——不豁免则「发布一次树就变脏、永远无法再发布」死锁，
+   见 build-provenance.sh 头注）。
+
+回滚仍是「按提交号回滚」：checkout 旧提交再跑 `bash release.sh`（备份自动
+在回滚前再做一次）。操作人标识：`YX_OPERATOR` 环境变量优先，缺省取系统
+登录用户。
+
+`bash deploy/cloud/release-selftest.sh` 是离线自测（mock 仓库+桩，不碰生产）：
+演示两个发布并发时后者被明确拒绝、kill -9 后的锁行为、备份/部署/冒烟各
+失败路径的日志记录。
+
 ### 首次部署步骤
 
 ```sh
@@ -261,7 +316,7 @@ ssh root@211.159.186.39
 cd /root/yx-workbench-cloud/deploy/cloud
 # 仅首次创建，填好模板中的其他必需配置后再运行部署脚本。
 [ -e .env ] || install -m 0600 .env.example .env
-bash deploy.sh
+bash deploy.sh    # 首次装机用 deploy.sh（备份系统未就位）；此后所有发布走 release.sh
 ```
 
 浏览器证明配置验证通过后，`deploy.sh` 继续执行下列步骤。
