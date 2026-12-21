@@ -4,17 +4,21 @@
 # 每行 = <sha256>  <仓库相对路径>，verify.sh 逐字节校验，provision.sh 按 sources.txt
 # 重新取回后必须能通过校验。清单变化走正常 PR——种子内容的变化由此可追溯。
 #
-# 校验语义：verify.sh 要求清单列出的每个文件都存在且 sha256 一致；
-# 不校验额外存在的文件（种子目录可能有 .tmp-download 残留等），但多出来的文件
-# 不会进镜像（Dockerfile COPY 的是目录或精确文件名）。
+# 校验语义：verify.sh 要求清单列出的每个文件都存在且 sha256 一致。
+# 特殊规则：路径以 .gz 结尾的条目，清单哈希锚定的是「gzip 解压后的内容」
+# 而非 gz 文件字节本身（gzip 容器字节跨 zlib 实现不确定，见下）——verify.sh
+# 对 .gz 条目先解压再哈希。种子目录多出来的文件同样影响镜像（COPY 的是目录），
+# 属校验失败而非忽略。
 #
 # 生成依据（2026-12-21）：
 # - 字体：本地种子与上游重新下载交叉验证一致（smiley-sans v2.0.1 / LxgwWenKai v1.530
 #   zip 解出文件、adobe-fonts release 分支 raw 文件，四次哈希两两比对相同）。
 # - ocrdata：chi_sim.traineddata.gz 由 node zlib gzipSync(level 6) 从上游
-#   tessdata_fast main 的 chi_sim.traineddata（raw sha256
-#   a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730）生成，
-#   gzip 输出字节确定性已实证（同一实现两次压缩逐字节一致）。换 gzip 实现需重新锚定。
+#   tessdata_fast main 的 chi_sim.traineddata 压缩生成。⚠️ gzip 压缩输出字节
+#   跨 zlib 实现不确定（node 22 换 zlib-ng 后输出字节变化，2026-12-21 macOS/Lima
+#   实证：解压内容一致、gz 字节不同）。消费方（tesseract.js）只读解压后的内容，
+#   所以 .gz 清单条目锚定的是「解压后内容」的 sha256——即上游 raw 本体
+#   a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730。
 # - wheelhouse：pip download（含传递依赖闭包）manylinux x86_64 / cp311 / cp312，
 #   逐文件 sha256。pip 升级导致传递依赖解析变化时更新本清单（清单即锁）。
 
@@ -25,7 +29,7 @@ b447d7e781f08bc95c4c9f23ba71ed2b8ebb639aa7184485c71c4ca5afcd25c4  study-mock/ser
 e2bc8a2e7f37474b774fff8db758681ece40bb6947a90d571bce9dd60671a8e4  study-mock/server/fonts/SourceHanSansCN-Regular.otf
 
 # ── OCR 语言数据（study-backend 镜像 COPY server/ocrdata/）──
-139c29878dfaf3270510587b79c37c638b875e3900afff1e370dc30badb6cf23  study-mock/server/ocrdata/chi_sim.traineddata.gz
+a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  study-mock/server/ocrdata/chi_sim.traineddata.gz
 
 # ── Python wheelhouse cp311（study-backend：artwork 离线安装）──
 7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f  study-mock/server/artwork/wheelhouse/cp311/certifi-2026.11.20-py3-none-any.whl

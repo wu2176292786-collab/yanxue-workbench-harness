@@ -35,7 +35,17 @@ while IFS= read -r line; do
     fails=$((fails + 1))
     continue
   fi
-  actual="$(sha256sum "$full" | cut -d' ' -f1)"
+  # .gz 条目锚定解压后内容（gzip 容器字节跨 zlib 实现不确定，见 manifest.txt）；
+  # 其余文件按字节哈希。gz 解压失败按哈希不符处理（不中断扫描其余条目）。
+  if [ "${path##*.}" = "gz" ]; then
+    if gunzip -t "$full" 2>/dev/null; then
+      actual="$(gunzip -c "$full" | sha256sum | cut -d' ' -f1)"
+    else
+      actual="INVALID-GZIP"
+    fi
+  else
+    actual="$(sha256sum "$full" | cut -d' ' -f1)"
+  fi
   if [ "$actual" != "$hash" ]; then
     echo "[seeds] FAIL: 哈希不符 ${path}（清单 ${hash:0:12}… 实际 ${actual:0:12}…）" >&2
     fails=$((fails + 1))

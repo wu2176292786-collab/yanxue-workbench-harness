@@ -19,11 +19,18 @@ fail() { echo "[seeds] FAIL: $*" >&2; exit 1; }
 # 先跑一遍校验收集失败条目对应的目录——简化实现：逐条按 manifest 判定。
 need() {
   # $1 = 相对路径；缺失或哈希不符返回 0（需要补），否则返回 1。
-  local path="$1" hash
+  # 与 verify.sh 同一语义：.gz 条目锚定解压后内容。
+  local path="$1" hash actual
   hash="$(grep "  $path\$" "$HERE/manifest.txt" | head -1 | cut -d' ' -f1)"
   [ -n "$hash" ] || return 0
   [ -f "$REPO_ROOT/$path" ] || return 0
-  [ "$(sha256sum "$REPO_ROOT/$path" | cut -d' ' -f1)" = "$hash" ] || return 0
+  if [ "${path##*.}" = "gz" ]; then
+    gunzip -t "$REPO_ROOT/$path" 2>/dev/null || return 0
+    actual="$(gunzip -c "$REPO_ROOT/$path" | sha256sum | cut -d' ' -f1)"
+  else
+    actual="$(sha256sum "$REPO_ROOT/$path" | cut -d' ' -f1)"
+  fi
+  [ "$actual" = "$hash" ] || return 0
   return 1
 }
 
