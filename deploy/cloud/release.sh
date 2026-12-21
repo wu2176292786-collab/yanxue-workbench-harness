@@ -38,12 +38,14 @@
 # 生产配置下这是真实计费调用，与仓库「测试不生图」红线直接相关，只能由
 # 运维显式加这个开关，绝不默认。探针运行前 smoke.sh 会静态断言计量接线在场：
 # 容器内经 python3 输出 JSON 结构化取值（不靠 echo 拼接/分隔符切分——帧错位
-# 与 dash echo 转义在结构上不存在），宿主校验 URL 是 scheme http(s)+非空 host
+# 与 dash echo 转义在结构上不存在），严格单帧协议（stdout 必须恰好一行
+# METERJSON: 帧，noise/多帧/伪造全部失败关闭）+ 8 秒取值看门狗超时；
+# 宿主校验 URL 是 scheme http(s)+非空 host+端口可解析+无 query/fragment
 # 且只含 ASCII 可见字符、token 非空且同字符集——比真实钩子的 strip 判定更强，
 # Unicode 空白/零宽字符/夹心空白/尾随换行全部拒绝；断言不过立即非零退出，
 # 付费请求零发出（release-selftest 场景 19 用本地观测端点做运行期零到达
-# 断言，注入矩阵含 ASCII/Unicode 空白、帧错位分隔符与 locale 变体，
-# 不是文本检查）。
+# 断言，注入矩阵含 ASCII/Unicode 空白、帧错位分隔符、stdout 污染、挂起
+# 与 locale 变体，不是文本检查）。
 #
 # ── 锁机制（内核级 flock，不靠文件存在、不怕崩溃）──────────────────────────
 #

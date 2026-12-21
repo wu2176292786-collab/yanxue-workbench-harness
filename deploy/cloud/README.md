@@ -309,11 +309,15 @@ YX_OPERATOR=<你的名字> bash release.sh --mock         # 切回零费用 mock
    追加真实上游探针（一次文本+一次 1024×1024 生图，生产配置下真实计费，
    与仓库「测试不生图」红线直接相关）——只能运维显式加，探针前静态断言
    计量接线在场：容器内经 python3 输出 JSON 结构化取值（不靠 echo
-   拼接/分隔符切分——帧错位与 dash echo 转义在结构上不存在），宿主
-   校验 YX_BUDGET_URL 是 scheme http(s)+非空 host 的合法 URL 且只含
-   ASCII 可见字符（0x21-0x7e）、YX_BUDGET_TOKEN 非空且同字符集——
-   比真实钩子的 strip 判定更强，Unicode 空白/零宽字符/夹心空白/
-   尾随换行全部拒绝；断言不过立即非零退出，付费请求零发出。
+   拼接/分隔符切分——帧错位与 dash echo 转义在结构上不存在），严格
+   单帧协议（stdout 必须恰好一行 METERJSON: 帧，前置/后置 noise、
+   多帧、伪造帧全部失败关闭——故意不容忍 banner，闸的严格性优于
+   兼容性）+ 8 秒取值看门狗超时（挂起不无限阻塞）；宿主校验
+   YX_BUDGET_URL 是 scheme http(s)+非空 host+端口可解析+无
+   query/fragment 的 URL 且只含 ASCII 可见字符（0x21-0x7e）、
+   YX_BUDGET_TOKEN 非空且同字符集——比真实钩子的 strip 判定更强，
+   Unicode 空白/零宽字符/夹心空白/尾随换行全部拒绝；
+   断言不过立即非零退出，付费请求零发出。
    「预留+结算计量证据」验证是 billing-gate 的职责（mock 装配零费用，
    `node billing-gate/run.mjs`），按设计独立运行不进发布链路。
    冒烟失败=发布失败（日志如实记录，回滚或修栈需人工定夺）。

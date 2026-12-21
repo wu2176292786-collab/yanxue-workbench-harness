@@ -20,13 +20,17 @@
 # 运维明确要验证真实上游链路时手工加这个开关——它绝不是默认值，也不是
 # release.sh 的默认冒烟形态。调用前先静态断言计量接线在场：容器内经
 # python3 输出 JSON 结构化取值（不靠 echo 拼接/分隔符切分——URL 自带
-# 分隔符的帧错位与 dash echo 八进制转义在结构上都不存在），宿主校验
-# YX_BUDGET_URL 是 scheme http(s)+非空 host 的合法 URL 且只含 ASCII
-# 可见字符（0x21-0x7e）、YX_BUDGET_TOKEN 非空且同字符集——格式白名单
-# 比真实钩子 yanxue_guard 的 strip 判定更强：Unicode 空白、零宽字符、
-# 夹心空白、尾随换行全部拒绝（畸形秘密早拒）；断言不过立即以非零退出，
-# 付费请求一个都不发（selftest 场景 19 用本地观测端点断言零到达，
-# 注入矩阵含 ASCII/Unicode 空白、帧错位分隔符与 locale 变体）。
+# 分隔符的帧错位与 dash echo 八进制转义在结构上都不存在）；严格单帧
+# 协议——捕获 stdout 必须恰好一行且以 METERJSON: 开头，前置/后置 noise、
+# 多帧、伪造帧全部失败关闭（故意不容忍 banner，闸的严格性优于兼容性）；
+# 8 秒看门狗超时（docker exec/python3 挂起不无限阻塞）。宿主校验
+# YX_BUDGET_URL 是 scheme http(s)+非空 host+端口可解析+无 query/fragment
+# 的 URL 且只含 ASCII 可见字符（0x21-0x7e）、YX_BUDGET_TOKEN 非空且同
+# 字符集——格式白名单比真实钩子 yanxue_guard 的 strip 判定更强：
+# Unicode 空白、零宽字符、夹心空白、尾随换行全部拒绝（畸形秘密早拒）；
+# 断言不过立即以非零退出，付费请求一个都不发（selftest 场景 19 用本地
+# 观测端点断言零到达，注入矩阵含 ASCII/Unicode 空白、帧错位分隔符、
+# stdout 污染、挂起与 locale 变体）。
 # 注意这条断言零成本但抓不住「接线在而运行中失灵」——那个层次只有
 # billing-gate 的证据断言能覆盖。
 
@@ -105,41 +109,59 @@ fi
 # 不许拿真实费用去验证一条本来就不计费的链。
 if [ "$LLM_CHAIN" = "1" ]; then
   step "0b 真实上游探针（--llm-chain，生产配置下真实计费）"
-  # 容器取值协议（评审四轮 P1 返修）：绝不用 echo 拼接+字符切分——URL 自带
-  # 分隔符时字段错位，空 token 会被错位成「非空 token」假绿放行；且 dash 的
-  # echo 会把字面 \174 转义成 |（POSIX 未指定行为），过滤原始竖线也堵不住。
-  # 容器内 python3 输出 json.dumps 结构化数组（litellm 是 Python 镜像，
-  # python3 必然在场——输出不可解析/缺失一律失败关闭），宿主 json.loads
-  # 解析：分隔符与 echo 转义两类问题在结构上都不存在。json.dumps 保留
-  # 换行，尾随 LF 不再被命令替换静默剥离（三轮 P3-2 文档差异随之消失）。
-  METERING_RAW="$(docker exec yx-cloud-litellm-1 python3 -c '
-import json, os
-print("METERJSON:" + json.dumps([os.environ.get("YX_BUDGET_URL") or "", os.environ.get("YX_BUDGET_TOKEN") or ""]))
-' 2>/dev/null || echo 'METERJSON:UNREADABLE')"
-  # 格式白名单校验：python3 单程序完成解析+校验，帧错误/非 JSON/非双元素
-  # 数组全部按缺失拒绝。URL 经 urlsplit 校验 scheme∈{http,https} 且 hostname
-  # 非空，字符限 ASCII 可见集 0x21-0x7e（0x20 空格与 0x7f DEL 都排除）；
-  # token 同一字符集——比真实钩子 yanxue_guard 的 strip 判定更强：
-  # Unicode 空白/零宽字符/夹心空白全部拒绝（畸形秘密早拒，运行时这些值
-  # 本来也会 header 编码异常 fail-closed）。isspace/urlsplit 与 locale 无关。
-  if ! printf '%s' "$METERING_RAW" | python3 -c '
-import sys, json
+  # 容器取值协议（评审四轮 P1 + 五轮 P2 返修）：
+  # - 绝不用 echo 拼接+字符切分——URL 自带分隔符时字段错位、空 token 被错位成
+  #   「非空 token」假绿放行；dash echo 还把字面 \174 转义成 |。容器内 python3
+  #   输出 json.dumps 结构化数组，分隔符与 echo 转义两类问题在结构上不存在。
+  # - 严格单帧（五轮 P2-1）：捕获 stdout 经 splitlines() 必须恰好一行且以
+  #   METERJSON: 开头——前置/后置 noise、多帧、伪造合法帧全部失败关闭。
+  #   这故意改变了「容忍 banner」的行为：闸的严格性优于兼容性，容器内
+  #   python3 -c 本来就没有理由输出任何其他内容。
+  # - 有限超时（五轮 P2-2）：subprocess timeout=8 看门狗，docker exec/python3
+  #   挂起时 8 秒非零拒绝，不像其余 curl 有 --max-time 而这里无限挂住。
+  #   python3 是部署链既有硬依赖，用它做看门狗保证 macOS 自测可移植。
+  # 校验（同一 python 程序内完成）：urlsplit scheme∈{http,https} + hostname
+  # 非空 + 端口可解析 + host 字符集校验（IPv6 方括号或 DNS 标签规则）+
+  # base URL 不带 query/fragment + 全串限 ASCII 可见集 0x21-0x7e；
+  # token 非空同字符集——比真实钩子 yanxue_guard 的 strip 判定更强：
+  # Unicode 空白/零宽字符/夹心空白/尾随换行全部拒绝（json.dumps 保留换行，
+  # 不再被命令替换静默剥离）。
+  if ! python3 - <<'PYEOF' 2>/dev/null
+import json
+import subprocess
+import sys
 from urllib.parse import urlsplit
-raw = sys.stdin.read()
-line = ""
-for ln in raw.splitlines():
-    if ln.startswith("METERJSON:"):
-        line = ln[len("METERJSON:"):]
-if not line:
+
+CONTAINER_SNIPPET = (
+    "import json, os\n"
+    'print("METERJSON:" + json.dumps([os.environ.get("YX_BUDGET_URL") or "", os.environ.get("YX_BUDGET_TOKEN") or ""]))\n'
+)
+
+try:
+    proc = subprocess.run(
+        ["docker", "exec", "yx-cloud-litellm-1", "python3", "-c", CONTAINER_SNIPPET],
+        capture_output=True, text=True, timeout=8,
+    )
+except Exception:
+    sys.exit(1)  # docker 不存在/exec 无法启动/超时——一律失败关闭
+if proc.returncode != 0:
+    sys.exit(1)
+
+# 严格单帧协议：恰好一行且以唯一标记开头。任何 banner/warning/多帧/伪造
+# 都失败关闭——逐行扫描取最后匹配的 last-wins 语义会让后置伪造帧覆盖
+# 真实非法值（评审五轮实测假绿），这种「兼容」不要。
+lines = proc.stdout.splitlines()
+if len(lines) != 1 or not lines[0].startswith("METERJSON:"):
     sys.exit(1)
 try:
-    pair = json.loads(line)
+    pair = json.loads(lines[0][len("METERJSON:"):])
 except Exception:
     sys.exit(1)
 if not (isinstance(pair, list) and len(pair) == 2
         and isinstance(pair[0], str) and isinstance(pair[1], str)):
     sys.exit(1)
 url, tok = pair
+
 visible_ascii = lambda s: all(0x21 <= ord(c) <= 0x7E for c in s)
 try:
     parts = urlsplit(url)
@@ -147,23 +169,52 @@ except Exception:
     sys.exit(1)
 if parts.scheme not in ("http", "https") or not parts.hostname:
     sys.exit(1)
-# 端口可解析性：urlsplit 不校验 netloc 字符，畸形端口（非数字/越界/混入了
-# 分隔符或转义碎片，如 8080|x、8080\174x）在 .port 上抛 ValueError——
-# 这类 URL 在真实 reserve 调用里本来就不可用，按错误配置拒绝。
 try:
     parts.port
 except ValueError:
+    sys.exit(1)  # 畸形端口（非数字/越界/混入分隔符碎片）在 .port 上抛错
+# 尾随空端口（http://spawner: / http://[::1]:）：.port 返回 None 不抛错，
+# 但空端口子组件没有合法用途，按错误配置拒绝。
+hostport = parts.netloc.rsplit("@", 1)[-1]
+if hostport.startswith("["):
+    bracket_end = hostport.find("]")
+    after = hostport[bracket_end + 1:] if bracket_end != -1 else ""
+    if after == ":":
+        sys.exit(1)
+elif hostport.endswith(":"):
     sys.exit(1)
+# userinfo 里的字面 @ 违反 RFC（必须百分号编码）——urlsplit 按最后一个 @
+# 切分静默容忍，按错误配置拒绝。
+if "@" in (parts.username or "") or "@" in (parts.password or ""):
+    sys.exit(1)
+# base URL 是端点不是请求——query/fragment 没有合法用途，拒绝（评审五轮 P3-1）
+if parts.query or parts.fragment:
+    sys.exit(1)
+# host 字符集：含冒号的是 IPv6 字面量，信任 urlsplit 的括号/冒号解析；
+# 其余按 DNS 标签规则（ASCII 字母数字开头结尾、中间可含连字符、标签间点
+# 分隔——punycode xn-- 形态天然符合）——|、\、%、.. 等畸形碎片一律拒绝。
+# userinfo 里允许百分号编码（合法形态，评审认可）。
+host = parts.hostname
+if ":" not in host:
+    labels = host.split(".")
+    label_ok = all(
+        len(lb) > 0 and lb[0].isalnum() and lb[-1].isalnum()
+        and all((c.isalnum() and ord(c) < 128) or c == "-" for c in lb)
+        for lb in labels
+    )
+    if not label_ok:
+        sys.exit(1)
 if not url or not visible_ascii(url):
     sys.exit(1)
 if not tok or not visible_ascii(tok):
     sys.exit(1)
-' 2>/dev/null; then
-    bad "计量接线" "litellm 容器的 YX_BUDGET_URL/YX_BUDGET_TOKEN 缺失、为空、含空白/控制/非 ASCII 字符、URL 非 http(s) 合法格式或容器取值不可解析——真实探针会裸跑不计费。拒绝发起探针，付费请求零发出"
+PYEOF
+  then
+    bad "计量接线" "litellm 容器的 YX_BUDGET_URL/YX_BUDGET_TOKEN 缺失、为空、含空白/控制/非 ASCII 字符、URL 非 http(s) 合法格式、容器取值不可解析/非严格单帧或取值超时（8s）——真实探针会裸跑不计费。拒绝发起探针，付费请求零发出"
     echo "FAIL=$FAIL"; echo "SMOKE FAIL（计量接线缺失，--llm-chain 探针未发出任何请求）"
     exit 1
   fi
-  ok "计量接线在场（litellm 钩子预算配置通过 JSON 帧+格式白名单——运行态证据归 billing-gate）"
+  ok "计量接线在场（litellm 钩子预算配置通过 JSON 严格单帧+格式白名单——运行态证据归 billing-gate）"
   LLM_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
 const key = process.env.K;
 (async () => {

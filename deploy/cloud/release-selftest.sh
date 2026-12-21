@@ -916,6 +916,29 @@ print("METERJSON:" + json.dumps([os.environ.get("FAKE_METER_URL") or "", os.envi
           garbage)
             # 进程跑成功但输出不是协议帧（比如 python 版本不符报错混入 stdout）
             printf 'METERJSON:not-json-at-all\n' ;;
+          noise-pre)
+            # stdout 污染（评审五轮 P2-1）：合法前置 banner + 合法帧——严格单帧
+            # 协议下必须失败关闭（故意不容忍，闸的严格性优于兼容性）
+            printf 'WARNING: some container startup banner\n'
+            emit_json "http://spawner:8080" "synthetic-budget-token" ;;
+          noise-post)
+            emit_json "http://spawner:8080" "synthetic-budget-token"
+            printf 'some trailing diagnostic noise\n' ;;
+          forged-after)
+            # 真实非法行（空 token）+ 后置伪造合法帧——逐行扫描 last-wins 时代
+            # 这条是假绿元凶；严格单帧下两行输出直接拒绝
+            emit_json "http://spawner:8080" ""
+            printf 'METERJSON:["http://spawner:8080", "synthetic-budget-token"]\n' ;;
+          lone-pretty)
+            # 单独伪造帧的多行 pretty 变体——物理多行，严格单帧拒绝
+            printf 'METERJSON:[\n  "http://spawner:8080",\n  "synthetic-budget-token"\n]\n' ;;
+          hang)
+            # 取值挂起（评审五轮 P2-2）：无输出挂 30 秒——8 秒看门狗应先杀
+            sleep 30 ;;
+          hang-after)
+            # 先输出合法帧再挂起——命令替换等 EOF 时代会卡住；超时看门狗拒绝
+            emit_json "http://spawner:8080" "synthetic-budget-token"
+            sleep 30 ;;
           missing)
             emit_json "" "" ;;
           custom)
@@ -1142,7 +1165,8 @@ FAKEEOF
       s19h_fail="$s19h_fail 误拒[${goodurl}]:rc=${rc}/chat=${chat_n}/img=${img_n}"
     fi
   done
-  # 畸形形态（应拒绝：rc≠0 chat=0 img=0）
+  # 畸形形态（应拒绝：rc≠0 chat=0 img=0）——评审五轮 P3-1 词法边界一并收入：
+  # base URL 带 query/fragment、host 含 |/\/%、空端口、userinfo 多 @、空标签路径
   urlidx=0
   for badurl in \
     "https://" \
@@ -1151,6 +1175,12 @@ FAKEEOF
     "http://😀.example:8080" \
     "http://spawner:8080|anything" \
     "http://spawner:99999" \
+    "http://spawner:8080#frag" \
+    "http://spawner:8080?x=1" \
+    "http://spawner:" \
+    "http://../x" \
+    "http://spawner%7Cx:8080" \
+    "http://user@evil@spawner:8080" \
     ; do
     urlidx=$((urlidx+1))
     FAKE_METER_URL="$badurl"; FAKE_METER_TOK="synthetic-budget-token"
@@ -1165,9 +1195,51 @@ FAKEEOF
   done
   unset FAKE_METER_URL FAKE_METER_TOK
   if [ -z "$s19h_fail" ]; then
-    ok "场景 19g：URL 白名单对照——合法 8 形态（含生产值/IPv6/userinfo/百分号编码）无误拒，畸形 6 形态（空 host/非 ASCII/含 |/越界端口）全拒绝"
+    ok "场景 19g：URL 白名单对照——合法 8 形态（含生产值/IPv6/userinfo/百分号编码）无误拒，畸形 12 形态（空 host/非 ASCII/含 |/越界端口/query/fragment/空端口/host 碎片/多 @）全拒绝"
   else
     bad "场景 19g：URL 白名单对照失败——$s19h_fail"
+  fi
+
+  # stdout 污染矩阵（评审五轮 P2-1）：严格单帧协议的行为变更实证——
+  # 合法前置/后置 noise 也必须拒绝（故意不容忍，闸的严格性优于兼容性）；
+  # 真实非法行+后置伪造合法帧（last-wins 时代的假绿元凶）必须拒绝；
+  # 多行 pretty 伪帧必须拒绝。
+  s19p_fail=""
+  for pcase in noise-pre noise-post forged-after lone-pretty; do
+    run_meter_case "$pcase" "$pcase"
+    rc="$(cat "$SMKW/rc-$pcase")"
+    chat_n="$(count_arrivals 'chat/completions')"
+    img_n="$(count_arrivals 'images/generations')"
+    if [ "$rc" = "0" ] || [ "$chat_n" != "0" ] || [ "$img_n" != "0" ]; then
+      s19p_fail="$s19p_fail ${pcase}:rc=${rc}/chat=${chat_n}/img=${img_n}(应非零/0/0)"
+    fi
+  done
+  if [ -z "$s19p_fail" ]; then
+    ok "场景 19h：stdout 污染四形态（前置/后置 noise、真实非法行+后置伪造帧、多行伪帧）——严格单帧全部失败关闭零到达"
+  else
+    bad "场景 19h：stdout 污染未失败关闭——$s19p_fail"
+  fi
+
+  # 取值超时（评审五轮 P2-2）：挂起不能无限阻塞——8 秒看门狗非零退出零到达。
+  # 计时断言脚本自身超时生效（30 秒的假挂起若被等到自然结束会超过 20 秒）。
+  s19t_fail=""
+  for tcase in hang hang-after; do
+    tstart=$(python3 -c 'import time; print(time.time())')
+    run_meter_case "$tcase" "$tcase"
+    tend=$(python3 -c 'import time; print(time.time())')
+    elapsed=$(python3 -c "print(f'{$tend - $tstart:.1f}')")
+    rc="$(cat "$SMKW/rc-$tcase")"
+    chat_n="$(count_arrivals 'chat/completions')"
+    img_n="$(count_arrivals 'images/generations')"
+    quick_enough="$(python3 -c "print(1 if ($tend - $tstart) < 20 else 0)")"
+    if [ "$rc" = "0" ] || [ "$chat_n" != "0" ] || [ "$img_n" != "0" ] || [ "$quick_enough" != "1" ]; then
+      s19t_fail="$s19t_fail ${tcase}:rc=${rc}/chat=${chat_n}/img=${img_n}/耗时${elapsed}s"
+    fi
+  done
+  if [ -z "$s19t_fail" ]; then
+    ok "场景 19i：取值挂起（输出前/输出合法帧后）——8 秒看门狗超时非零退出零到达，不无限阻塞"
+  else
+    bad "场景 19i：挂起未被看门狗阻断——$s19t_fail"
   fi
 
   # 对照组：计量齐全时探针正常发出（证明观测链本身能抓到请求——否则零到达
