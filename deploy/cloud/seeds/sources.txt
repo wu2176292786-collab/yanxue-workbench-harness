@@ -2,6 +2,7 @@
 # 类型：raw=直接下载；zip-member=下载 zip 解出成员；gz-from-raw=下载 raw 后用
 #   node zlib gzipSync(level 6) 压缩（gzip 容器字节跨 zlib 实现不确定——
 #   清单对 .gz 条目锚定解压后内容的 sha256，容器字节允许不同）；
+#   gen-templates=用第三列的生成器脚本（tsx）从服务器真实种子模块确定性生成；
 #   pip=按 wheelhouse 需求文件下载 manylinux x86_64 wheels。
 # 只有校验不过或文件缺失的条目会被实际下载（幂等）。
 
@@ -10,6 +11,7 @@ raw|study-mock/server/fonts/SourceHanSansCN-Bold.otf|https://raw.githubuserconte
 zip-member|study-mock/server/fonts/SmileySans-Oblique.ttf|https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip|SmileySans-Oblique.ttf
 zip-member|study-mock/server/fonts/LXGWWenKai-Regular.ttf|https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/lxgw-wenkai-v1.530.zip|LXGWWenKai-Regular.ttf
 gz-from-raw|study-mock/server/ocrdata/chi_sim.traineddata.gz|https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_sim.traineddata
+gen-templates|study-mock/data/templates.jsonl|deploy/cloud/seeds/gen-templates-jsonl.mts
 
 # wheelhouse：pip download 的需求文件与目标标签。全部直接+传递依赖钉死精确版本
 # （pip 传递依赖解析随 pip 版本浮动，不钉死则不同机器取回不同内容、verify 必失败；

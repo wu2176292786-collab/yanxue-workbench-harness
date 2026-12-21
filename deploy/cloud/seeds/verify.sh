@@ -54,7 +54,7 @@ done < "$MANIFEST"
 
 # 多余文件警告（seed 目录里清单外的文件——也会随目录 COPY 进镜像，影响一致性）。
 extras=""
-for dir in study-mock/server/fonts study-mock/server/ocrdata \
+for dir in study-mock/data study-mock/server/fonts study-mock/server/ocrdata \
            study-mock/server/artwork/wheelhouse/cp311 study-mock/server/artwork/wheelhouse/cp312; do
   [ -d "$REPO_ROOT/$dir" ] || continue
   while IFS= read -r f; do

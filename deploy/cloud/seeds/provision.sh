@@ -102,6 +102,22 @@ while IFS= read -r line; do
         fs.writeFileSync(dst, gzipSync(fs.readFileSync(src), 6));
       ' "$TMP/raw.bin" "$REPO_ROOT/$target" || fail "gzip 生成失败 $target"
       ;;
+    gen-templates)
+      # 生成器 import 服务器真实种子模块（tsx 运行时），需要服务器依赖就位。
+      TSX="$REPO_ROOT/study-mock/server/node_modules/.bin/tsx"
+      if [ ! -x "$TSX" ]; then
+        echo "[seeds] 服务器依赖未安装，先跑 npm install（生成器依赖 tsx 与服务器模块）…" >&2
+        (cd "$REPO_ROOT/study-mock/server" && npm install --no-audit --no-fund) \
+          || fail "study-mock/server npm install 失败"
+      fi
+      [ -x "$TSX" ] || fail "tsx 不可用：$TSX"
+      "$TSX" "$REPO_ROOT/$url" "$REPO_ROOT/$target" || fail "模板种子生成失败"
+      # 确定性自检：再生成一次比对字节，不一致说明上游种子模块引入非确定性。
+      "$TSX" "$REPO_ROOT/$url" "$TMP/tpl-again.jsonl" || fail "模板种子复核生成失败"
+      if ! cmp -s "$REPO_ROOT/$target" "$TMP/tpl-again.jsonl"; then
+        fail "模板种子生成不确定——两次生成字节不同（检查 seed.ts 时间戳/顺序）"
+      fi
+      ;;
     *) fail "未知条目类型 $kind" ;;
   esac
 done < "$SOURCES"

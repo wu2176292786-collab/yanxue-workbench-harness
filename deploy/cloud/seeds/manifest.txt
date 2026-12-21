@@ -28,6 +28,12 @@ b447d7e781f08bc95c4c9f23ba71ed2b8ebb639aa7184485c71c4ca5afcd25c4  study-mock/ser
 62383707c086a32f3afd5e293f34c7eff64c7fea31f579fdc6cbe34d920519a6  study-mock/server/fonts/SourceHanSansCN-Bold.otf
 e2bc8a2e7f37474b774fff8db758681ece40bb6947a90d571bce9dd60671a8e4  study-mock/server/fonts/SourceHanSansCN-Regular.otf
 
+# ── 模板种子（study-backend 镜像 COPY data/templates.jsonl，空卷播种用）──
+# 由 seeds/gen-templates-jsonl.mts 生成：直接 import 服务器 seed.ts/model.ts，
+# 固定时间戳、两次生成逐字节一致已实证（2026-12-21）。服务器种子内容变化时
+# 重新生成并更新本清单（同一 PR）。
+5d364e1028f0ff0ca3e998d29928a95d496cfd77c70fa9bd45ed04457c5070f0  study-mock/data/templates.jsonl
+
 # ── OCR 语言数据（study-backend 镜像 COPY server/ocrdata/）──
 a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730  study-mock/server/ocrdata/chi_sim.traineddata.gz
 

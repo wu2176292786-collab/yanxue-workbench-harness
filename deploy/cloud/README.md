@@ -3,7 +3,7 @@
 ## 升级前核对
 
 - 部署脚本强制镜像可溯源（2026-12-21 工作包 1-1）：工作树脏或 HEAD 未推送时拒绝执行；同一批次所有一方镜像共用 `yx-*:<短SHA>-amd64` 标签，每个镜像写入 `org.opencontainers.image.revision` 完整提交号（`docker inspect` 可读）。`.env` 里的 `YX_INSTANCE_IMAGE` 已被忽略——实例镜像标签只由提交号决定。每次均按缓存重建，Spawner 从该镜像复制内置插件清单，启动前逐文件核对摘要。已运行实例需按正常流程重建才会切换版本。
-- **构建种子**：`study-backend`/`study-press` 镜像依赖不入 git 的种子（字体、OCR 语言数据、Python wheelhouse）。部署脚本在构建前用 `deploy/cloud/seeds/manifest.txt` 逐字节校验它们的 sha256；缺失或不符时拒绝部署。首次部署或种子损坏时取回：`bash deploy/cloud/seeds/provision.sh <仓库根>`（按 `sources.txt` 下载并自动复检）。种子内容变更必须更新清单并走 PR。
+- **构建种子**：`study-backend`/`study-press` 镜像依赖不入 git 的种子（字体、OCR 语言数据、Python wheelhouse、模板种子 templates.jsonl）。部署脚本在构建前用 `deploy/cloud/seeds/manifest.txt` 逐字节校验它们的 sha256；缺失或不符时拒绝部署。首次部署或种子损坏时取回：`bash deploy/cloud/seeds/provision.sh <仓库根>`（按 `sources.txt` 下载并自动复检）。种子内容变更必须更新清单并走 PR。
 - **不要绕过 deploy.sh 手工 compose build**：不导出 `YX_TAG`/`YX_REVISION` 的构建会产出 `yx-*:untagged`、revision label 为空的镜像——不可溯源且不被 teardown 管理。唯一支持的构建路径是 `deploy.sh`。
 - 团单通过平台单独安装。插件目录执行 `npm run release`，使用仓库根目录 `dist/trip/` 下通过解包测试的 tgz。行业知识变化时要同步更新实例镜像和团单包，并保留上版包供回滚。
 - 核对积分预留令牌 `YX_BUDGET_TOKEN`，空值会关闭预留。用 `YX_BUDGET_RESERVE_TEXT`（默认 5）和 `YX_BUDGET_RESERVE_IMAGE`（默认 12）替代无效的 `YX_BUDGET_RESERVE_CREDITS`。移除旧金额预算变量 `YX_DAILY_BUDGET_CNY` 及外部重置任务，核查旧密钥是否仍需限额。不要批量清零历史支出。
