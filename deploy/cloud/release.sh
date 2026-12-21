@@ -37,7 +37,9 @@
 # --llm-chain 把真实上游探针（一次文本 + 一次 1024×1024 生图）追加进冒烟：
 # 生产配置下这是真实计费调用，与仓库「测试不生图」红线直接相关，只能由
 # 运维显式加这个开关，绝不默认。探针运行前 smoke.sh 会静态断言计量接线在场
-# （litellm 容器的 YX_BUDGET_URL/TOKEN 非空），缺失时拒绝裸跑。
+#（litellm 容器的 YX_BUDGET_URL/TOKEN 去空白后非空，与真实钩子的 strip
+# 语义对齐）；断言不过立即非零退出，付费请求零发出（release-selftest
+# 场景 19 用本地观测端点做运行期零到达断言，不是文本检查）。
 #
 # ── 锁机制（内核级 flock，不靠文件存在、不怕崩溃）──────────────────────────
 #
@@ -418,24 +420,33 @@ else
 fi
 rm -f "$compose_err"
 
-# 备份盘空间底线（评审 P2-3 配套）：备份产物在根分区，2026-12-08 有写满
-# 178G 根分区导致 PG checkpoint 失败、平台中断的事故先例。底线默认 2GiB
-#（YX_RELEASE_BACKUP_MIN_FREE_KB 可改）——这是启发式兜底不是精确预算
-#（真实产物大小取决于卷数据量），宁可早拦不可写满。
-mkdir -p "$BACKUP_OUTPUT_ROOT" 2>/dev/null || true
-chmod 700 "$BACKUP_OUTPUT_ROOT" 2>/dev/null || true
-if [ -d "$BACKUP_OUTPUT_ROOT" ]; then
-  free_kb="$(df -Pk "$BACKUP_OUTPUT_ROOT" 2>/dev/null | awk 'NR==2 {print $4}')"
-  case "$free_kb" in
-    ''|*[!0-9]*) log "  注意：备份盘剩余空间读不到（df），跳过底线检查" ;;
-    *)
-      if [ "$free_kb" -lt "$BACKUP_MIN_FREE_KB" ]; then
-        fail "备份盘剩余空间不足底线（${free_kb}KB < ${BACKUP_MIN_FREE_KB}KB）——根分区写满有平台中断事故先例，先清理或调整 YX_BACKUP_OUTPUT_ROOT"
-      fi
-      log "备份盘空间底线通过（剩 $((free_kb / 1024))MB，底线 $((BACKUP_MIN_FREE_KB / 1024))MB）"
-      ;;
-  esac
+# 备份盘空间底线（评审二轮 P3-4 返修：失败关闭 + 零副作用前置）。
+# 备份产物在根分区，2026-12-08 有写满 178G 根分区导致 PG checkpoint 失败、
+# 平台中断的事故先例。底线默认 2GiB（YX_RELEASE_BACKUP_MIN_FREE_KB 可改）——
+# 启发式兜底不是精确预算（真实产物大小取决于卷数据量），宁可早拦不可写满。
+# 语义两条：①不在这里 mkdir 输出根——前置检查声明零副作用，创建目录是副作用，
+# 输出根的创建本来就归 backup.sh（mkdir -p 产物目录时连带）；②空间读不到
+# 按失败关闭——「读不到就放行」等于底线可被环境故障静默拆除。
+# 测量路径用输出根的最近已存在祖先（输出根本身此时通常还不存在）。
+df_probe="$BACKUP_OUTPUT_ROOT"
+while [ ! -d "$df_probe" ] && [ "$df_probe" != "/" ]; do
+  df_probe="$(dirname "$df_probe")"
+done
+if [ ! -d "$df_probe" ]; then
+  fail "备份盘空间底线不可判定（${BACKUP_OUTPUT_ROOT} 没有任何已存在祖先目录）——失败关闭，不拿根分区赌"
 fi
+free_kb="$(df -Pk "$df_probe" 2>/dev/null | awk 'NR==2 {print $4}')"
+case "$free_kb" in
+  ''|*[!0-9]*)
+    fail "备份盘剩余空间读不到（df 对 ${df_probe} 无有效输出）——底线不可判定按失败关闭，不拿根分区赌"
+    ;;
+  *)
+    if [ "$free_kb" -lt "$BACKUP_MIN_FREE_KB" ]; then
+      fail "备份盘剩余空间不足底线（${free_kb}KB < ${BACKUP_MIN_FREE_KB}KB，测量于 ${df_probe}）——根分区写满有平台中断事故先例，先清理或调整 YX_BACKUP_OUTPUT_ROOT"
+    fi
+    log "备份盘空间底线通过（剩 $((free_kb / 1024))MB，底线 $((BACKUP_MIN_FREE_KB / 1024))MB，测量于 ${df_probe}）"
+    ;;
+esac
 
 # 前置检查全部通过——从这一刻起这是一次发布执行：先落 in_progress 记录
 #（被 SIGKILL 时的唯一墓碑，语义见头注），成败终态在退出时原位改写。
@@ -460,15 +471,28 @@ for d in $backup_after; do
   [ "$found" = 0 ] && BACKUP_DIR="$d"
 done
 
-# 产物真实性核验（评审 P2-2）：rc 0/3/4 只是脚本自述，发布链要求新产物目录
-# 真实存在且含 manifest.json + SHA256SUMS——缺任何一样按备份失败中止，
-# 绝不能拿「以为有底牌」的状态进部署。
+# 产物真实性核验（评审 P2-2 + 二轮 P3-5）：rc 0/3/4 只是脚本自述，发布链
+# 要求新产物目录真实存在、manifest.json+SHA256SUMS 非空、且 manifest 是
+# 可解析 JSON 并带必要字段（formatVersion/overallStatus/databases/volumes）
+# ——空内容以外损坏的假产物同样按备份失败中止，日志「备份」字段如实写
+# invalid 而不是先记 ok 再改 failed（二轮评审实证该字段误导）。
 backup_artifact_ok=0
 if [ -n "$BACKUP_DIR" ] \
    && [ -s "$BACKUP_OUTPUT_ROOT/$BACKUP_DIR/manifest.json" ] \
-   && [ -s "$BACKUP_OUTPUT_ROOT/$BACKUP_DIR/SHA256SUMS" ]; then
+   && [ -s "$BACKUP_OUTPUT_ROOT/$BACKUP_DIR/SHA256SUMS" ] \
+   && python3 - "$BACKUP_OUTPUT_ROOT/$BACKUP_DIR/manifest.json" >/dev/null 2>&1 <<'PYEOF'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    m = json.load(fh)
+for key in ("formatVersion", "overallStatus", "databases", "volumes"):
+    if key not in m:
+        sys.exit(1)
+sys.exit(0)
+PYEOF
+then
   backup_artifact_ok=1
-  log "  备份产物核验通过：${BACKUP_OUTPUT_ROOT}/${BACKUP_DIR}（manifest+SHA256SUMS 在场）"
+  log "  备份产物核验通过：${BACKUP_OUTPUT_ROOT}/${BACKUP_DIR}（manifest 可解析且必要字段齐全）"
 fi
 
 case "$backup_rc" in
@@ -492,9 +516,10 @@ case "$backup_rc" in
     ;;
 esac
 if [ "$backup_artifact_ok" != "1" ]; then
+  LOG_BACKUP="invalid"
   LOG_OUTCOME="failed"
-  LOG_NOTE="备份产物核验失败（backup.sh rc=${backup_rc} 但新产物目录/manifest/SHA256SUMS 不齐）"
-  echo "[release] FAIL: 备份产物核验失败——backup.sh 返回 rc=${backup_rc} 但 ${BACKUP_OUTPUT_ROOT} 里没有带 manifest+SHA256SUMS 的新产物，按没有底牌处理，不部署" >&2
+  LOG_NOTE="备份产物核验失败（backup.sh rc=${backup_rc} 但新产物缺失或 manifest 不可解析/字段不齐）"
+  echo "[release] FAIL: 备份产物核验失败——backup.sh 返回 rc=${backup_rc} 但 ${BACKUP_OUTPUT_ROOT} 里没有合格的新产物（目录/manifest 可解析/SHA256SUMS），按没有底牌处理，不部署" >&2
   exit 1
 fi
 

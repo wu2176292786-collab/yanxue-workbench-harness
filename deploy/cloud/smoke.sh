@@ -18,10 +18,12 @@
 # --llm-chain 是显式付费探针：向真实上游发一次文本请求（max_tokens=8）和一次
 # 1024×1024 生图。生产配置下这是真实计费调用（仓库红线「测试不生图」），只在
 # 运维明确要验证真实上游链路时手工加这个开关——它绝不是默认值，也不是
-# release.sh 的默认冒烟形态。调用前后会静态断言计量接线在场
-#（litellm 容器必须带 YX_BUDGET_URL/YX_BUDGET_TOKEN，否则请求即便成功也是
-# 计量裸接线事故形态——这条断言零成本，但抓不住「接线在而运行中失灵」，
-# 那个层次只有 billing-gate 的证据断言能覆盖）。
+# release.sh 的默认冒烟形态。调用前先静态断言计量接线在场（litellm 容器
+# 必须带去空白后非空的 YX_BUDGET_URL/YX_BUDGET_TOKEN，与真实钩子
+# yanxue_guard 的 strip 判定语义对齐）；断言不过立即以非零退出，
+# 付费请求一个都不发（selftest 场景 19 用本地观测端点断言零到达）。
+# 注意这条断言零成本但抓不住「接线在而运行中失灵」——那个层次只有
+# billing-gate 的证据断言能覆盖。
 
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -101,43 +103,64 @@ if [ "$LLM_CHAIN" = "1" ]; then
   METERING_ENV="$(docker exec yx-cloud-litellm-1 sh -c 'echo "$YX_BUDGET_URL|$YX_BUDGET_TOKEN"' 2>/dev/null || echo '|')"
   METER_URL="${METERING_ENV%%|*}"
   METER_TOK="${METERING_ENV##*|}"
-  if [ -n "$METER_URL" ] && [ -n "$METER_TOK" ]; then
-    ok "计量接线在场（litellm 钩子预算配置非空——运行态证据归 billing-gate）"
-  else
-    bad "计量接线" "litellm 容器缺 YX_BUDGET_URL/YX_BUDGET_TOKEN——真实探针会裸跑不计费，拒绝继续"
+  # 去空白判空（与真实钩子 yanxue_guard 的 .strip() 语义对齐——纯空白 token
+  # 在钩子里等于未配置，这里若按非空放行就是「报告已计量、实际裸跑」，
+  # 评审二轮实测实证）。case 匹配 *[![:space:]]* = 含至少一个非空白字符。
+  meter_ok=0
+  case "$METER_URL" in *[![:space:]]*) case "$METER_TOK" in *[![:space:]]*) meter_ok=1 ;; esac ;; esac
+  if [ "$meter_ok" != "1" ]; then
+    bad "计量接线" "litellm 容器的 YX_BUDGET_URL/YX_BUDGET_TOKEN 缺失或纯空白——真实探针会裸跑不计费。拒绝发起探针，付费请求零发出"
+    echo "FAIL=$FAIL"; echo "SMOKE FAIL（计量接线缺失，--llm-chain 探针未发出任何请求）"
+    exit 1
   fi
+  ok "计量接线在场（litellm 钩子预算配置去空白后非空——运行态证据归 billing-gate）"
   LLM_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
 const key = process.env.K;
 (async () => {
-  const gen = await fetch("http://172.32.40.10:4000/key/generate", {
-    method: "POST",
-    headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-    body: JSON.stringify({key_alias: "smoke-llm-probe-" + Date.now(), max_budget: 0.01})
-  });
-  if (!gen.ok) { console.log("GEN_FAIL:" + gen.status); process.exit(1) }
-  const {key: vk} = await gen.json();
-  const chat = await fetch("http://172.32.40.10:4000/v1/chat/completions", {
-    method: "POST",
-    headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
-    body: JSON.stringify({model: "MiniMax-M3.1-Flash", messages: [{role: "user", content: "ping"}], max_tokens: 8})
-  });
-  const chatBody = await chat.text();
-  if (!chat.ok) { console.log("CHAT_FAIL:" + chat.status + ":" + chatBody.slice(0, 200)); process.exit(1) }
-  const img = await fetch("http://172.32.40.10:4000/v1/images/generations", {
-    method: "POST",
-    headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
-    body: JSON.stringify({model: "gpt-image-2.6-flare", prompt: "smoke", n: 1, size: "1024x1024"})
-  });
-  const imgBody = await img.text();
-  if (!img.ok) { console.log("IMG_FAIL:" + img.status + ":" + imgBody.slice(0, 200)); process.exit(1) }
-  if (!imgBody.includes("b64_json") && !imgBody.includes("url")) { console.log("IMG_SHAPE:" + imgBody.slice(0, 200)); process.exit(1) }
-  await fetch("http://172.32.40.10:4000/key/delete", {
-    method: "POST",
-    headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-    body: JSON.stringify({keys: [vk]})
-  }).catch(() => {});
-  console.log("LLM_CHAIN_OK")
-})().catch(e => { console.log("ERR:" + e.message); process.exit(1) })
+  let vk = null;
+  // 失败走 throw 不走 process.exit——process.exit 同步终止，finally 不执行
+  //（第一轮修法踩坑点）；throw 先过 finally 再落到外层 catch 统一退出。
+  const die = (msg) => { console.log(msg); throw new Error("probe-abort"); };
+  try {
+    const gen = await fetch("http://172.32.40.10:4000/key/generate", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+      body: JSON.stringify({key_alias: "smoke-llm-probe-" + Date.now(), max_budget: 0.01})
+    });
+    if (!gen.ok) die("GEN_FAIL:" + gen.status);
+    vk = (await gen.json()).key;
+    const chat = await fetch("http://172.32.40.10:4000/v1/chat/completions", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
+      body: JSON.stringify({model: "MiniMax-M3.1-Flash", messages: [{role: "user", content: "ping"}], max_tokens: 8})
+    });
+    const chatBody = await chat.text();
+    if (!chat.ok) die("CHAT_FAIL:" + chat.status + ":" + chatBody.slice(0, 200));
+    const img = await fetch("http://172.32.40.10:4000/v1/images/generations", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
+      body: JSON.stringify({model: "gpt-image-2.6-flare", prompt: "smoke", n: 1, size: "1024x1024"})
+    });
+    const imgBody = await img.text();
+    if (!img.ok) die("IMG_FAIL:" + img.status + ":" + imgBody.slice(0, 200));
+    if (!imgBody.includes("b64_json") && !imgBody.includes("url")) die("IMG_SHAPE:" + imgBody.slice(0, 200));
+    console.log("LLM_CHAIN_OK")
+  } finally {
+    // finally 语义吊销（评审二轮 P3）：chat/img 任何一步失败或抛错时
+    // 临时虚拟密钥也必须吊销——此前只在成功路径 delete，探针失败会在
+    // 密钥账本上留 max_budget=0.01 的孤儿测试密钥。
+    if (vk) {
+      await fetch("http://172.32.40.10:4000/key/delete", {
+        method: "POST",
+        headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+        body: JSON.stringify({keys: [vk]})
+      }).catch(() => {});
+    }
+  }
+})().catch(e => {
+  if (e.message !== "probe-abort") console.log("ERR:" + e.message);
+  process.exit(1)
+})
 ' 2>&1) || true
   if echo "$LLM_TEST" | grep -q LLM_CHAIN_OK; then
     ok "真实上游探针：文本+生图各一次（真实计费，操作人显式 --llm-chain）"

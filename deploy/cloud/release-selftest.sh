@@ -90,6 +90,10 @@ cat > "$WORK/stubs/deploy.sh" <<'EOF'
 #!/usr/bin/env bash
 # deploy.sh 桩：只模拟耗时与成败，不构建不部署
 # STUB_DEPLOY_GATE 指向控制文件时先等闸门出现打开（并发竞态同步用）
+# STUB_DEPLOY_MARKER 指向路径时开工即 touch——「deploy 真的开始了」的判据
+#（比「备份目录出现」精确：备份产物出现只说明 backup 阶段在跑，deploy 子进程
+#  可能还没被 fork——评审二轮指出的场景 8 窄竞态）
+[ -n "${STUB_DEPLOY_MARKER:-}" ] && touch "${STUB_DEPLOY_MARKER}"
 if [ -n "${STUB_DEPLOY_GATE:-}" ]; then
   n=0; while [ ! -f "${STUB_DEPLOY_GATE}" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n+1)); done
 fi
@@ -117,9 +121,15 @@ done
 [ "$saw_prune" = 1 ] || { echo "stub: 缺 --prune-keep" >&2; exit 2; }
 ts="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$out/$ts" || exit 1
-# STUB_BACKUP_NO_MANIFEST=1 模拟「rc 自述成功但产物残缺」的错位形态
+# manifest 必须是可解析 JSON 且带必要字段——release.sh 核验内容不只是存在性。
+# STUB_BACKUP_NO_MANIFEST=1 模拟「产物残缺」；STUB_BACKUP_BAD_MANIFEST=1 模拟
+# 「文件在但内容损坏」（两个都是 rc 自述成功但底牌不可信的错位形态）。
 if [ "${STUB_BACKUP_NO_MANIFEST:-}" != "1" ]; then
-  echo stub-manifest > "$out/$ts/manifest.json"
+  if [ "${STUB_BACKUP_BAD_MANIFEST:-}" = "1" ]; then
+    echo 'this is not json at all' > "$out/$ts/manifest.json"
+  else
+    printf '{"formatVersion":1,"overallStatus":"ok","databases":[],"volumes":[]}\n' > "$out/$ts/manifest.json"
+  fi
   echo stub-sums > "$out/$ts/SHA256SUMS"
 fi
 echo "[yx-backup] 备份完成: ${out}/${ts}（stub）"
@@ -354,7 +364,7 @@ fi
 # ── 场景 8：崩溃恢复（kill -9 主进程 → 子进程持锁 + in_progress 墓碑）─────
 echo
 echo "── 场景 8：持锁主进程被 kill -9"
-tombstone_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+rm -f "$WORK/deploy-marker-H"
 (
   cd "$CLOUD" || exit 99
   env -i PATH="$TEST_PATH" HOME="$HOME" USER="$(id -un)" \
@@ -365,15 +375,17 @@ tombstone_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
     YX_RELEASE_SKIP_ENV_CHECK=1 \
     YX_OPERATOR="selftest-op" \
     STUB_DEPLOY_SLEEP=6 \
+    STUB_DEPLOY_MARKER="$WORK/deploy-marker-H" \
     bash release.sh >/dev/null 2>&1
 ) &
 H_BG=$!
-# 等部署阶段开始（备份产物目录出现 = 前置已过、in_progress 已落、deploy 已起）。
+# 等 deploy 桩自己写下启动 marker——这是「deploy 子进程已被 fork 且在跑」的
+# 精确判据（评审二轮：备份产物出现只说明 backup 阶段在跑，早几毫秒读锁 kill
+# 会打到「deploy 还没起」的窗口，场景 8a 偶发误报）。
 # 持有者 pid 必须在这之后才读：锁文件是持久文件，发布启动前的旧内容（上一场
-# 发布的 pid）一直在里面——先读 pid 再等产出会拿到 stale pid，kill 打空、
-# 全靠误杀外层壳凑出半个正确语义（selftest 首跑实证）。
+# 发布的 pid）一直在里面——先读 pid 会拿到 stale pid，kill 打空（selftest 首跑实证）。
 tries=0
-while [ -z "$(ls "$WORK/backups-H" 2>/dev/null)" ] && [ "$tries" -lt 60 ]; do
+while [ ! -f "$WORK/deploy-marker-H" ] && [ "$tries" -lt 60 ]; do
   sleep 0.25; tries=$((tries + 1))
 done
 holder_pid="$(sed -n 's/^pid=//p' "$CLOUD/.release-lock" 2>/dev/null | head -1)"
@@ -612,10 +624,25 @@ pline="$(grep '^- ' "$LOG" | tail -1)"
 if [ "$(rc_of P)" = "1" ] \
    && echo "$pline" | grep -q "备份产物核验失败" \
    && echo "$pline" | grep -q "结果 failed" \
+   && echo "$pline" | grep -q "备份 invalid" \
    && ! grep -q "stub deploy 完成" "$WORK/out-P.log"; then
-  ok "场景 16：产物残缺——按没有底牌中止，deploy 未执行（rc 自述成功不可信）"
+  ok "场景 16：产物残缺——按没有底牌中止，deploy 未执行，日志备份字段如实写 invalid"
 else
   bad "场景 16：rc=$(rc_of P) 行=$pline out=$(tail -3 "$WORK/out-P.log")"
+fi
+
+# ── 场景 16b：产物文件在但 manifest 内容损坏（评审二轮 P3-5 内容核验）────
+echo
+echo "── 场景 16b：备份 rc=0 但 manifest 不可解析"
+run_release PB STUB_BACKUP_BAD_MANIFEST=1 STUB_DEPLOY_SLEEP=0.3
+pbline="$(grep '^- ' "$LOG" | tail -1)"
+if [ "$(rc_of PB)" = "1" ] \
+   && echo "$pbline" | grep -q "备份 invalid" \
+   && echo "$pbline" | grep -q "结果 failed" \
+   && ! grep -q "stub deploy 完成" "$WORK/out-PB.log"; then
+  ok "场景 16b：manifest 损坏——存在非空不算数，内容核验拦下，deploy 未执行"
+else
+  bad "场景 16b：rc=$(rc_of PB) 行=$pbline out=$(tail -3 "$WORK/out-PB.log")"
 fi
 
 # ── 场景 17：A5 校验前置（评审 P2-4：非法开关真值前置拦下）────────────────
@@ -702,6 +729,186 @@ if grep -q 'stub args: --quick' "$WORK/out-LD.log" && ! grep -q 'llm-chain' "$WO
   ok "场景 18d：默认发布冒烟只带 --quick（无 --llm-chain，零费用语义落实）"
 else
   bad "场景 18d：$(grep 'stub args' "$WORK/out-LD.log" 2>/dev/null || tail -2 "$WORK/out-LD.log")"
+fi
+
+# ── 场景 19：计量闸运行期零到达（评审二轮 P1/P2 核心回归）─────────────────
+# 场景 18 的静态文本检查抓不住「bad() 后继续执行」这类失效——计量闸是否阻断
+# 必须用运行期证据：真实 smoke.sh + 假 docker（注入缺失/空白计量环境）+ 本地
+# HTTP 观测端点，断言 chat/images 到达次数为 0 且非零退出。
+echo
+echo "── 场景 19：--llm-chain 计量闸运行期阻断（真实 smoke.sh + 本地观测端点）"
+if ! command -v node >/dev/null 2>&1; then
+  bad "场景 19 前置：node 不存在——smoke 的探针是 node -e 脚本，无法做运行期验证"
+else
+  SMKW="$WORK/smoke-runtime"
+  mkdir -p "$SMKW"
+  # 真实 smoke.sh 逐字节拷贝 + 最小 .env（合成密钥）
+  cp "$HERE/smoke.sh" "$SMKW/smoke.sh"
+  printf 'LITELLM_MASTER_KEY=synthetic-master-key-not-real\n' > "$SMKW/.env"
+
+  # 本地 HTTP 观测端点：逐请求记录 method+path 到 OBSLOG；按路径回契约形状
+  cat > "$SMKW/observer.py" <<'PYEOF'
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+log_path, port_file = sys.argv[1], sys.argv[2]
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _rec(self):
+        with open(log_path, "a") as fh:
+            fh.write(self.command + " " + self.path + "\n")
+
+    def _send(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self._rec()
+        if self.path == "/healthz":
+            return self._send({"ok": True})
+        if self.path == "/v1/models":
+            return self._send({"data": []})
+        if self.path == "/api/materials":
+            return self._send([{"id": "m1"}])
+        self._send({})
+
+    def do_POST(self):
+        self._rec()
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        if self.path == "/key/generate":
+            return self._send({"key": "vk-synthetic"})
+        self._send({"url": "data:image/png;base64,xx", "b64_json": "xx",
+                    "choices": [{"message": {"content": "pong"}}]})
+
+srv = HTTPServer(("127.0.0.1", 0), H)
+with open(port_file, "w") as fh:
+    fh.write(str(srv.server_address[1]))
+srv.serve_forever()
+PYEOF
+
+  # 假 docker：拦截 docker exec。
+  #   litellm 容器 → 按 FAKE_METER_MODE 回复计量环境（缺失/空白/齐全）；
+  #   node -e 探针 → 把硬编码内网地址改写到观测端点后本机执行（记录调用）。
+  cat > "$SMKW/docker" <<'FAKEEOF'
+#!/usr/bin/env bash
+echo "docker $*" >> "$FAKE_DOCKER_LOG"
+if [ "$1" = "exec" ]; then
+  shift
+  kval=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -e)
+        case "$2" in K=*) kval="${2#K=}" ;; esac
+        shift 2 ;;
+      yx-cloud-litellm-1)
+        # 计量环境探针：sh -c 'echo ...'
+        case "${FAKE_METER_MODE:-missing}" in
+          ok)        printf 'http://spawner:8080|synthetic-budget-token\n' ;;
+          blank)     printf 'http://spawner:8080|   \n' ;;
+          blankboth) printf '   |   \n' ;;
+          execfail)  exit 1 ;;
+          *)         printf '|\n' ;;
+        esac
+        exit 0 ;;
+      yx-cloud-spawner-1)
+        shift
+        [ "$1" = "node" ] && shift
+        [ "$1" = "-e" ] && shift
+        script="$1"
+        script="${script//172.32.40.10:4000/127.0.0.1:${OBSERVER_PORT}}"
+        K="$kval" node -e "$script"
+        exit $? ;;
+      *)
+        echo "fake docker: unhandled container $1" >&2
+        exit 1 ;;
+    esac
+  done
+fi
+if [ "$1" = "compose" ]; then exit 0; fi
+echo "fake docker: unsupported $*" >&2
+exit 1
+FAKEEOF
+  chmod +x "$SMKW/docker"
+
+  # 起观测端点
+  OBSLOG="$SMKW/observed.log"
+  : > "$OBSLOG"
+  python3 "$SMKW/observer.py" "$OBSLOG" "$SMKW/port" &
+  OBS_PID=$!
+  tries=0
+  while [ ! -s "$SMKW/port" ] && [ "$tries" -lt 40 ]; do sleep 0.1; tries=$((tries+1)); done
+  OBSERVER_PORT="$(cat "$SMKW/port" 2>/dev/null)"
+
+  run_meter_case() {
+    # $1=case 名 $2=FAKE_METER_MODE
+    : > "$OBSLOG"
+    local out rc
+    out="$(cd "$SMKW" && env -i PATH="$SMKW:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin" HOME="$HOME" \
+      OBSERVER_PORT="$OBSERVER_PORT" FAKE_METER_MODE="$2" FAKE_DOCKER_LOG="$SMKW/docker-calls.log" \
+      YX_SMOKE_BASE_URL="http://127.0.0.1:$OBSERVER_PORT" YX_SMOKE_RESOLVE=off \
+      bash smoke.sh --llm-chain --quick 2>&1)"
+    rc=$?
+    echo "$out" > "$SMKW/out-$1.log"
+    echo "$rc" > "$SMKW/rc-$1"
+  }
+
+  count_arrivals() { # $1=path 片段
+    # grep -c 零匹配时既输出 0 又以 1 退出——不能加 || echo 0，否则输出两行
+    # 拼成 "0\n0"，数值比较全部失真（首轮自测实证）
+    grep -c "$1" "$OBSLOG" 2>/dev/null || true
+  }
+
+  s19_fail=""
+  for mc in missing blank blankboth execfail; do
+    run_meter_case "$mc" "$mc"
+    rc="$(cat "$SMKW/rc-$mc")"
+    chat_n="$(count_arrivals 'chat/completions')"
+    img_n="$(count_arrivals 'images/generations')"
+    if [ "$rc" = "0" ]; then
+      s19_fail="$s19_fail ${mc}:rc=0(应非零)"
+    fi
+    if [ "$chat_n" != "0" ] || [ "$img_n" != "0" ]; then
+      s19_fail="$s19_fail ${mc}:chat=${chat_n}/img=${img_n}(应0)"
+    fi
+  done
+  if [ -z "$s19_fail" ]; then
+    ok "场景 19a：计量缺失/纯空白/exec 失败四形态——rc 非零且 chat/images 零到达（阻断真实生效）"
+  else
+    bad "场景 19a：计量闸未阻断——$s19_fail"
+  fi
+
+  # 对照组：计量齐全时探针正常发出（证明观测链本身能抓到请求——否则零到达
+  # 断言可能是「观测根本没接通」的假阴性）
+  run_meter_case "ok" "ok"
+  rc="$(cat "$SMKW/rc-ok")"
+  chat_n="$(count_arrivals 'chat/completions')"
+  img_n="$(count_arrivals 'images/generations')"
+  if [ "$chat_n" = "1" ] && [ "$img_n" = "1" ]; then
+    ok "场景 19b：对照组计量齐全——chat/images 各到达一次（观测链真实有效，零到达断言可信）"
+  else
+    bad "场景 19b：对照组观测不符（rc=$rc chat=$chat_n img=$img_n）——零到达断言不可信，$(tail -3 "$SMKW/out-ok.log")"
+  fi
+
+  # 对照组附证：齐全时 key 生成与吊销配平（finally 吊销语义在场）
+  gen_n="$(count_arrivals 'key/generate')"
+  del_n="$(count_arrivals 'key/delete')"
+  if [ "$gen_n" -gt 0 ] && [ "$gen_n" = "$del_n" ]; then
+    ok "场景 19c：key 签发/吊销配平（${gen_n}=${del_n}，finally 吊销无孤儿）"
+  else
+    bad "场景 19c：key 签发=${gen_n} 吊销=${del_n}——存在孤儿临时密钥"
+  fi
+
+  kill "$OBS_PID" 2>/dev/null
 fi
 
 # ── 汇总 ─────────────────────────────────────────────────────────────────

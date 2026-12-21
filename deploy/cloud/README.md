@@ -308,7 +308,8 @@ YX_OPERATOR=<你的名字> bash release.sh --mock         # 切回零费用 mock
    吊销/模型清单的接线验证（写 LiteLLM 数据库、不触上游）。`--llm-chain`
    追加真实上游探针（一次文本+一次 1024×1024 生图，生产配置下真实计费，
    与仓库「测试不生图」红线直接相关）——只能运维显式加，探针前静态断言
-   计量接线在场（litellm 容器 YX_BUDGET_URL/TOKEN 非空），缺失拒绝裸跑。
+   计量接线在场（litellm 容器 YX_BUDGET_URL/TOKEN 去空白后非空，与真实
+   钩子 strip 语义对齐）；断言不过立即非零退出，付费请求零发出。
    「预留+结算计量证据」验证是 billing-gate 的职责（mock 装配零费用，
    `node billing-gate/run.mjs`），按设计独立运行不进发布链路。
    冒烟失败=发布失败（日志如实记录，回滚或修栈需人工定夺）。
