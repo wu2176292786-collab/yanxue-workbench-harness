@@ -93,7 +93,7 @@ export async function processArtwork(file: Buffer, mode: string, materialId: str
   if (sr && (output.mimeType !== 'image/png' || output.width !== width * 2 || output.height !== height * 2))
     throw new HttpError(502, 'wrong_scale', '超分尺寸校验失败，已保留原图');
   return {
-    engine: sr ? 'ESPCN ×2 · 35% 增强' : 'ImageTracerJS 1.2.6',
+    engine: sr ? 'Real-ESRGAN animevideov3 ×4→×2 · ncnn' : 'ImageTracerJS 1.2.6',
     mode,
     original: { width, height, sha256: createHash('sha256').update(file).digest('hex') },
     output,

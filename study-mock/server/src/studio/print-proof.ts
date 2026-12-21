@@ -62,7 +62,7 @@ export async function renderPrint(
   const source = inspectInput(input);
   const ratio = placement.w / placement.h;
   // Only the explicitly enabled CPU driver may handle interactive proofs. Never send originals to HTTP.
-  const local = driver?.name === 'espcn-local-x2chain' ? driver : null;
+  const local = driver?.name === 'ncnn-animevideov3-x4chain' ? driver : null;
   const size = { w: placement.w, h: placement.h, unit: placement.unit };
   if (size.unit === 'px' || !material.minPpi) throw new HttpError(422, 'print_only', '当前物料未配置印刷精度');
   const physicalSize = { ...size, unit: size.unit };
@@ -174,11 +174,11 @@ export async function renderPrint(
     svg,
     engine:
       mode === 'physical'
-        ? 'espcn-local-x2chain+resvg'
+        ? 'ncnn-animevideov3-x4chain+resvg'
         : mode === 'ink'
         ? 'imagetracer-1.2.6+resvg'
         : mode === 'upscale'
-        ? 'espcn-x2-35+resvg'
+        ? 'ncnn-animevideov3-x4x2+resvg'
         : 'resvg-1',
   };
   return { meta, recipe, png };

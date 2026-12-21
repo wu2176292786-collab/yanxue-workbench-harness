@@ -13,7 +13,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.pdfgen import canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from upscale import cv, np, load_net, enhance, crop_print
+from upscale import cv, np, load_net, enhance4, crop_print
 
 rl_config.useA85 = 0
 MM = 72 / 25.4
@@ -34,15 +34,17 @@ def raster(source, w, h, progress):
     need = max(w / bw, h / bh)
     if need > 16:
         raise Rejected("裁切后需放大超过 16 倍，请换更大的原底图")
-    steps = max(0, math.ceil(math.log2(need)))
-    scale = 2 ** steps
+    steps = max(0, math.ceil(math.log(max(need, 1)) / math.log(4)))
+    scale = 4 ** steps
     if scale == 1:
         return cv.resize(base, (w, h), interpolation=cv.INTER_AREA), scale, [bw, bh]
     net = load_net()
     # Work in source coordinates with a halo covering all cascaded convolution
     # receptive fields. Keep a single final canvas, never a full 16x intermediate.
     # Each tile samples the same global pixel grid, including partial edge tiles.
-    tile, pad = max(64, 1536 // scale), 20
+    # halo 必须盖住级联卷积感受野在源图像素里的足迹：单遍约 24px，
+    # 两遍级联约 24+24/4≈30px（内部 tile 反射边同理），取 32 留余量。
+    tile, pad = max(64, 1536 // scale), 32
     out = np.empty((h, w, 3), np.uint8)
     for top in range(0, bh, tile):
         for left in range(0, bw, tile):
@@ -50,7 +52,7 @@ def raster(source, w, h, progress):
             a, b = max(0, top - pad), max(0, left - pad)
             piece = base[a:bottom + pad, b:right + pad]
             for _ in range(steps):
-                piece = enhance(piece, net)
+                piece = enhance4(piece, net)
             y0, y1 = round(top*h/bh), round(bottom*h/bh)
             x0, x1 = round(left*w/bw), round(right*w/bw)
             ys = ((np.arange(y0, y1) + .5) * bh/h - a)*scale - .5

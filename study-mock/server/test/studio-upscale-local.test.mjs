@@ -1,5 +1,5 @@
 /**
- * 本地 ESPCN 链式超分驱动契约测试（M2 收尾的 CPU 过渡形态）。
+ * 本地 ncnn animevideov3 ×4 链式超分驱动契约测试。
  *
  * 守住的承诺：
  * - 精确尺寸：链式 ×2 超采样 + 降采样 + 居中裁切，输出不多不少正好是目标；
@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 process.env.TENANT_TOKEN_SECRET = 'test-tenant-secret-for-upscale-suite-01234567';
 process.env.NODE_ENV = 'test';
 
-const { espcnUpscaleDriver, upscaleDriverFromEnv } = await import('../src/studio/compositor/upscale.ts');
+const { ncnnUpscaleDriver, upscaleDriverFromEnv } = await import('../src/studio/compositor/upscale.ts');
 
 function pythonReady() {
   try {
@@ -48,13 +48,13 @@ test('环境装配：默认 null（如实 503 路径），显式 on 才装本地
   assert.equal(upscaleDriverFromEnv({}), null, '什么都不配 = null = 调用方如实 503');
   assert.equal(upscaleDriverFromEnv({ YX_UPSCALE_LOCAL: 'off' }), null);
   const local = upscaleDriverFromEnv({ YX_UPSCALE_LOCAL: 'on' });
-  assert.equal(local?.name, 'espcn-local-x2chain');
+  assert.equal(local?.name, 'ncnn-animevideov3-x4chain');
   const http = upscaleDriverFromEnv({ YX_UPSCALE_LOCAL: 'on', YX_UPSCALE_URL: 'http://sr.internal/up' });
   assert.equal(http?.name, 'http:http://sr.internal/up', 'GPU 服务到位后 URL 配置压过本地过渡');
 });
 
 test('精确尺寸与 cover 裁切：比例不同的目标输出精确且不拉伸', { skip: !hasPython && 'python3+opencv 不在 PATH——source artwork venv 后重跑' }, async () => {
-  const driver = espcnUpscaleDriver({ timeoutMs: 120_000 });
+  const driver = ncnnUpscaleDriver({ timeoutMs: 120_000 });
   const input = await noisePng(512, 384);
   // 横版输入 → 竖版目标 878×1240（A4@150dpi 的半尺寸）：×4 链 + 降采样 + 居中裁切
   const out = await driver.upscale(input, 878, 1240);
@@ -71,7 +71,7 @@ test('精确尺寸与 cover 裁切：比例不同的目标输出精确且不拉�
 });
 
 test('诚实失败：透明底图 422、并发 429', { skip: !hasPython && 'python3+opencv 不在 PATH' }, async () => {
-  const driver = espcnUpscaleDriver({ timeoutMs: 120_000 });
+  const driver = ncnnUpscaleDriver({ timeoutMs: 120_000 });
   const { Resvg } = await import('@resvg/resvg-js');
   // 半透明 PNG（resvg 无背景矩形覆盖全幅）→ alpha 通道存在透明像素
   const transparent = Buffer.from(
@@ -94,19 +94,19 @@ test('诚实失败：透明底图 422、并发 429', { skip: !hasPython && 'pyth
 });
 
 test('能力链耗尽如实 413：绝不拿拉伸图冒充', { skip: !hasPython && 'python3+opencv 不在 PATH' }, async () => {
-  const driver = espcnUpscaleDriver({ timeoutMs: 180_000 });
+  const driver = ncnnUpscaleDriver({ timeoutMs: 180_000 });
   const input = await noisePng(512, 384);
   // 19000×19000：×16 链也盖不住/像素程封顶——必须失败而不是硬拉
   await assert.rejects(driver.upscale(input, 19000, 19000), (err) => {
     assert.equal(err.status, 413);
     assert.equal(err.code, 'upscale_unreachable');
-    assert.match(err.message, /GPU 超分服务/);
+    assert.match(err.message, /能力链/);
     return true;
   });
 });
 
 test('单边超 20000 像素封顶同样如实 413 而不是含糊 502', { skip: !hasPython && 'python3+opencv 不在 PATH' }, async () => {
-  const driver = espcnUpscaleDriver({ timeoutMs: 180_000 });
+  const driver = ncnnUpscaleDriver({ timeoutMs: 180_000 });
   const input = await noisePng(512, 384);
   // 800cm 条幅 @75dpi+出血 要 23681px 宽——超 20000px 单边封顶。这是能力边界不是输入异常，
   // 必须走 413 能力诚实路径（2026-12-19 实测修复前退出码 21 掉进通用 502）。

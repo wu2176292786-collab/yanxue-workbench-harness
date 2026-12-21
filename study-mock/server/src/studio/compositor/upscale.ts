@@ -5,8 +5,9 @@
  * 永远锐利——需要放大的只有插画层。扩散类超分会「创造性改写」像素，
  * 那是插画能容忍、文字不能容忍的；所以接口只接受底图。
  *
- * 部署形态：自托管 Real-ESRGAN 服务（GPU 实例，采购决策待定），
- * 经 HTTP 调用。未配置时不是降级——是如实 503：印刷级合成的承诺不能静默缩水。
+ * 部署形态：本地 ncnn animevideov3 ×4 链（CPU，生产机型实测海报 ×4 约 9 秒），
+ * 或经 HTTP 调用自托管超分服务。未配置时不是降级——是如实 503：
+ * 印刷级合成的承诺不能静默缩水。
  */
 
 import { execFile } from 'node:child_process';
@@ -49,20 +50,20 @@ export interface UpscaleEnv {
 }
 
 /**
- * 本地 ESPCN×2 链式驱动（CPU 过渡形态，artwork/upscale.py 的 fit 模式）。
+ * 本地 ncnn Real-ESRGAN animevideov3 ×4 链式驱动（artwork/upscale.py 的 fit 模式）。
  *
- * 链式 ×2 直到均匀覆盖目标，再 INTER_AREA 降采样并居中裁切到精确尺寸——
- * 输出里没有任何「超过模型产出的向上插值」。它锐化边缘但不再生细节，
- * 是 GPU Real-ESRGAN 到位前的过渡：能交付，但别开着它承诺画廊级画质。
+ * 链式 ×4 直到均匀覆盖目标，再 INTER_AREA 降采样并居中裁切到精确尺寸——
+ * 输出里没有任何「超过模型产出的向上插值」。全彩深度超分，面向扁平插画内容；
+ * 纯 CPU 多线程，生产机型（AMD EPYC 8vCPU）实测海报 ×4 约 9 秒，无需 GPU。
  * 显式开关（YX_UPSCALE_LOCAL=on）：无默认——印前承诺必须是有意的决策。
  */
-export function espcnUpscaleDriver(opts: { timeoutMs?: number; maxBuffer?: number } = {}): UpscaleDriver {
+export function ncnnUpscaleDriver(opts: { timeoutMs?: number; maxBuffer?: number } = {}): UpscaleDriver {
   const timeoutMs = opts.timeoutMs ?? 180_000;
   const maxBuffer = opts.maxBuffer ?? 320 * 1024 ** 2;
   const root = fileURLToPath(new URL('../../../artwork/', import.meta.url));
   let running = 0;
   return {
-    name: 'espcn-local-x2chain',
+    name: 'ncnn-animevideov3-x4chain',
     async upscale(image, targetWidth, targetHeight, contentCrop = false) {
       if (running >= 1) throw new HttpError(429, 'upscale_busy', '超分正在处理其他请求，请稍后再试');
       running++;
@@ -88,12 +89,12 @@ export function espcnUpscaleDriver(opts: { timeoutMs?: number; maxBuffer?: numbe
               const fail = (message: string, status: number, code: string) =>
                 reject(new HttpError(status, code, message));
               if (!err && out.length) return resolve(out);
-              if (err?.killed) return fail(`超分超时（>${Math.round(timeoutMs / 1000)} 秒）——目标尺寸对 CPU 过渡驱动过大，请降低 dpi 或等 GPU 超分服务`, 504, 'upscale_timeout');
+              if (err?.killed) return fail(`超分超时（>${Math.round(timeoutMs / 1000)} 秒）——目标尺寸对本地 CPU 驱动过大，请降低 dpi 或分层处理`, 504, 'upscale_timeout');
               if (err?.code === 24)
-                return fail('目标尺寸超出 CPU 过渡超分的能力链（×16 链、2600 万像素/程、单边 20000 像素封顶）——请降低 dpi、改用矢量稿，或等 GPU 超分服务', 413, 'upscale_unreachable');
+                return fail('目标尺寸超出本地超分的能力链（×16 链、2600 万像素/程、单边 20000 像素封顶）——请降低 dpi、改用矢量稿或更大的底图', 413, 'upscale_unreachable');
               if (err?.code === 22) return fail('超分仅支持不透明底图', 422, 'opaque_required');
               if (err?.code === 'ENOENT')
-                return fail('本机超分运行环境不可用（python3/opencv 缺失），印刷级输出需要配置 YX_UPSCALE_URL 或部署含 artwork 运行时的镜像', 503, 'upscale_unavailable');
+                return fail('本机超分运行环境不可用（python3/ncnn/opencv 缺失），印刷级输出需要配置 YX_UPSCALE_URL 或部署含 artwork 运行时的镜像', 503, 'upscale_unavailable');
               return fail('超分处理失败，底图无法读取或输出异常', 502, 'upscale_failed');
             }
           );
@@ -111,6 +112,6 @@ export function espcnUpscaleDriver(opts: { timeoutMs?: number; maxBuffer?: numbe
 export function upscaleDriverFromEnv(env: UpscaleEnv = process.env): UpscaleDriver | null {
   const url = env.YX_UPSCALE_URL?.trim();
   if (url) return httpUpscaleDriver(url, env.YX_UPSCALE_TOKEN?.trim() || undefined);
-  if (env.YX_UPSCALE_LOCAL?.trim() === 'on') return espcnUpscaleDriver();
+  if (env.YX_UPSCALE_LOCAL?.trim() === 'on') return ncnnUpscaleDriver();
   return null;
 }
