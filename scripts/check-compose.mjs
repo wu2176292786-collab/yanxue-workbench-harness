@@ -31,6 +31,11 @@
  *   9. 负例：profile 激活但总开关为空时 config 期失败（空镜像 fail-fast）。
  *  10. 内网地址冲突：对 base 与 base+handbook 两份合并结果跑
  *      check-compose-addresses.mjs（subnet 重叠/重复 + 同网络静态 IP 判重）。
+ *  11. 评审 P1-3 负例：总开关为 1 + 全套配置 + PAID=1 但 COMPOSE_PROFILES
+ *      为空时 config 期失败且点名 COMPOSE_PROFILES（x-a5-profile-gate 哨兵）；
+ *      CLI --profile 不能满足哨兵——激活契约只认 .env 的 COMPOSE_PROFILES。
+ *      （A5 密钥目录 bind 源的派生逻辑在 deploy/cloud/test-write-release-manifest.sh
+ *      单独做行为级覆盖；本脚本断言渲染侧取值。）
  *
  * 占位值只用于 `docker compose config` 的插值渲染，不启动任何容器、不连任何服务。
  * 需要本机有 docker compose（v2+）；没有时退出 2（环境不满足，不是校验失败）。
@@ -65,6 +70,7 @@ const AUTO_GENERATED = new Set([
   'YX_STUDY_BACKEND_IMAGE',
   'YX_STUDY_PRESS_IMAGE',
   'YX_PHOTO_DECK_IMAGE',
+  'YX_A5_KEYDIR_BIND_SOURCE',
 ])
 
 /**
@@ -375,7 +381,10 @@ if (prod.status === 0) {
     'YX_A5_HOST_VIRTUAL_KEY_DIR=/ci/a5keys',
     'YX_A5_RENDERER_IMAGE=ci-a5-renderer:tested',
   ]
-  const a5 = composeConfig([BASE], a5Lines, cloudDir, ['--profile', 'a5-pilot'])
+  // 激活契约是 .env 里的 COMPOSE_PROFILES=a5-pilot（第三轮评审返修）：
+  // CLI --profile 对 compose 插值不可见，会被 x-a5-profile-gate 哨兵拦下，
+  // 所以正例必须用 env-file 路径渲染——这也是生产唯一受支持的激活形态。
+  const a5 = composeConfig([BASE], [...a5Lines, 'COMPOSE_PROFILES=a5-pilot'], cloudDir)
   if (a5.status !== 0) {
     fail(`A5 试点 profile 渲染失败（docker compose config 退出 ${a5.status}）：\n${(a5.stderr || '').split('\n').slice(0, 8).join('\n')}`)
   } else {
@@ -404,7 +413,10 @@ if (prod.status === 0) {
       if (backendEnv.YX_STUDENT_A5_BROWSER_PROOF_KEY !== 'ci-placeholder-a5-proof') problems.push('study-backend 没拿到 A5 证明密钥')
       if (backendEnv.YX_STUDENT_A5_RENDER_SOCKET !== '/run/student-a5/renderer.sock') problems.push('study-backend 的渲染 socket 常数没有随总开关注入')
       const backendBinds = JSON.stringify(a5Config.services?.['study-backend']?.volumes ?? [])
-      if (!backendBinds.includes('/ci/a5keys')) problems.push('study-backend 的虚拟密钥目录没有绑定 YX_A5_HOST_VIRTUAL_KEY_DIR')
+      // 评审返修（P1-1）：bind 源不再是 YX_A5_HOST_VIRTUAL_KEY_DIR 直读，
+      // 而是清单派生的 YX_A5_KEYDIR_BIND_SOURCE（CI 占位值代表「激活态已
+      // 派生真实目录」——派生本身由 write-release-manifest 的专项测试覆盖）。
+      if (!backendBinds.includes('ci-placeholder-YX_A5_KEYDIR_BIND_SOURCE')) problems.push('study-backend 的虚拟密钥 bind 源没有取清单派生变量 YX_A5_KEYDIR_BIND_SOURCE')
       // 付费开关负例：不注入 YX_STUDENT_A5_PAID_PILOT_ON=1，渲染值必须是 0。
       if (backendEnv.YX_STUDENT_A5_PAID_PILOT_ON !== '0') {
         problems.push(`未配置时 YX_STUDENT_A5_PAID_PILOT_ON 居然为 ${backendEnv.YX_STUDENT_A5_PAID_PILOT_ON ?? '空'}——付费路径必须默认关闭`)
@@ -416,7 +428,7 @@ if (prod.status === 0) {
         'YX_A5_GATEWAY_IMAGE=ci-pin:gateway',
         'YX_A5_STUDY_BACKEND_IMAGE=ci-pin:backend',
       ]
-      const pinned = composeConfig([BASE], pinLines, cloudDir, ['--profile', 'a5-pilot'])
+      const pinned = composeConfig([BASE], [...pinLines, 'COMPOSE_PROFILES=a5-pilot'], cloudDir)
       if (pinned.status !== 0) {
         problems.push(`镜像钉渲染失败：${(pinned.stderr || '').split('\n')[0]}`)
       } else {
@@ -490,6 +502,16 @@ if (prod.status === 0) {
       if (!configuredNoSwitch.some(l => l.startsWith('YX_A5_BROWSER_PROOF_KEY=ci-'))) {
         problems.push('场景输入没有正确携带 A5 密钥——金丝雀失效')
       }
+      // 评审 P1-1 核心负例：总开关为空时 bind 源绝不允许是 .env 里的真实密钥目录。
+      // CI 用占位值模拟「write-release-manifest.sh 在关闭态派生占位目录」，
+      // 同时断言真实目录字符串不出现在任何挂载里。
+      const bindsJson = JSON.stringify(cfg.services?.['study-backend']?.volumes ?? [])
+      if (bindsJson.includes('/ci/a5keys')) {
+        problems.push('总开关为空时 study-backend 仍绑定 .env 的真实密钥目录——挂载面穿透总开关（评审 P1-1）')
+      }
+      if (!bindsJson.includes('ci-placeholder-YX_A5_KEYDIR_BIND_SOURCE')) {
+        problems.push('关闭态 bind 源没有取清单派生占位值——write-release-manifest.sh 的关闭态派生可能断链')
+      }
     }
     if (problems.length) {
       for (const p of problems) fail(`「全套配置无开关」场景断言失败：${p}`)
@@ -501,10 +523,12 @@ if (prod.status === 0) {
 
 // ── 检查 8：评审场景——总开关为 1 但缺必填项时 config 期失败 ────────────
 if (prod.status === 0) {
-  const missingRenderer = [...prodEnvLines, 'YX_A5_PILOT_ON=1']
-  const bad = composeConfig([BASE], missingRenderer, cloudDir, ['--profile', 'a5-pilot'])
+  const missingRenderer = [...prodEnvLines, 'YX_A5_PILOT_ON=1', 'COMPOSE_PROFILES=a5-pilot']
+  const bad = composeConfig([BASE], missingRenderer, cloudDir)
   if (bad.status === 0) {
     fail('负例失败：总开关为 1 但全部必填项缺失时渲染居然通过——config 期硬门槛失效')
+  } else if (!`${bad.stderr}`.includes('a5-pilot') && !`${bad.stderr}`.includes('YX_A5')) {
+    fail(`负例的错误信息没有指向缺失的试点变量：${(bad.stderr || '').split('\n')[0]}`)
   } else {
     ok('负例：总开关为 1 但缺必填项时 config 期按预期失败（缺失信息指向具体变量）')
   }
@@ -513,12 +537,56 @@ if (prod.status === 0) {
 // ── 检查 9：评审场景——profile 激活但总开关为空时 config 期失败 ─────────
 // 防止 COMPOSE_PROFILES 误激活后哨兵镜像到启动期才暴露（评审 P1c）：
 // 总开关为空时 a5 镜像展开为空串，compose 在 config 期报 invalid compose project。
+// 两个激活路径都测：env-file（生产契约）与 CLI --profile（运维手滑路径）。
 if (prod.status === 0) {
-  const profileNoSwitch = composeConfig([BASE], prodEnvLines, cloudDir, ['--profile', 'a5-pilot'])
-  if (profileNoSwitch.status === 0) {
-    fail('负例失败：profile 激活但总开关为空时渲染居然通过——意外激活路径没有 fail-fast')
+  const envProfileNoSwitch = composeConfig([BASE], [...prodEnvLines, 'COMPOSE_PROFILES=a5-pilot'], cloudDir)
+  if (envProfileNoSwitch.status === 0) {
+    fail('负例失败：.env 里 COMPOSE_PROFILES=a5-pilot 但总开关为空时渲染居然通过——意外激活路径没有 fail-fast')
   } else {
-    ok('负例：profile 激活但总开关为空时 config 期按预期失败（空镜像触发 invalid compose project）')
+    ok('负例：env-file 激活 profile 但总开关为空时 config 期按预期失败（空镜像触发 invalid compose project）')
+  }
+  const cliProfileNoSwitch = composeConfig([BASE], prodEnvLines, cloudDir, ['--profile', 'a5-pilot'])
+  if (cliProfileNoSwitch.status === 0) {
+    fail('负例失败：CLI --profile 激活但总开关为空时渲染居然通过')
+  } else {
+    ok('负例：CLI --profile 激活但总开关为空时 config 期按预期失败')
+  }
+}
+
+// ── 检查 11：评审 P1-3 负例——总开关为 1 但 profile 未激活时 config 期失败 ──
+// 「双层闸门缺一不可」必须是真的：开关=1 而 COMPOSE_PROFILES 为空时
+// x-a5-profile-gate 哨兵在 config 期报错，付费路由连注册的机会都没有。
+// 同时验证 CLI --profile 不能满足哨兵（对插值不可见）——激活契约因此
+// 只能走 .env 的 COMPOSE_PROFILES，README 的步骤与此一致。
+if (prod.status === 0) {
+  // 真实运维形态（评审场景 09）：全套试点配置都在 .env，只缺 profile 激活——
+  // 此时哨兵必须是唯一失败源，错误必须点名 COMPOSE_PROFILES。
+  const fullA5 = [
+    ...prodEnvLines,
+    'YX_A5_PILOT_ON=1',
+    'YX_A5_PILOT_TENANT_ID=t_ci0000000000001',
+    'YX_A5_PILOT_INSTANCE_ID=inst_ci000000000000001',
+    'YX_A5_PILOT_USER_ID=ci-pilot-user',
+    'YX_A5_INSTANCE_IMAGE_ID=sha256:cipilotimageid',
+    'YX_A5_BROWSER_PROOF_KEY=ci-placeholder-a5-proof',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_DISPATCH_SECRET=ci-placeholder-a5-dispatch',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_HOST_VIRTUAL_KEY_DIR=/ci/a5keys',
+    'YX_A5_RENDERER_IMAGE=ci-a5-renderer:tested',
+    'YX_STUDENT_A5_PAID_PILOT_ON=1',
+  ]
+  const onNoProfile = composeConfig([BASE], fullA5, cloudDir)
+  if (onNoProfile.status === 0) {
+    fail('负例失败：总开关为 1 全套配置但 COMPOSE_PROFILES 为空时渲染居然通过——profile 不是硬门（评审 P1-3）')
+  } else if (!`${onNoProfile.stderr}`.includes('COMPOSE_PROFILES')) {
+    fail(`开关=1 无 profile 的错误没有点名 COMPOSE_PROFILES：${(onNoProfile.stderr || '').split('\n')[0]}`)
+  } else {
+    ok('负例：开关=1+全套配置+PAID=1 但 profile 未激活时 config 期失败且点名 COMPOSE_PROFILES（评审 P1-3 硬门）')
+  }
+  const onCliProfile = composeConfig([BASE], fullA5, cloudDir, ['--profile', 'a5-pilot'])
+  if (onCliProfile.status === 0) {
+    fail('负例失败：总开关为 1 + CLI --profile 渲染居然通过——CLI 标志不应能满足 profile 硬门（激活契约只认 .env COMPOSE_PROFILES）')
+  } else {
+    ok('负例：CLI --profile 不满足 profile 硬门（插值不可见），激活契约只认 .env COMPOSE_PROFILES')
   }
 }
 

@@ -6,9 +6,10 @@
 # base 用 profile 门控，本服务因为「从未投入生产 + 默认链必须完全不携带手册
 # 配置」保持独立 overlay——空值注入不满足「凭据误投防护」的设计要求。
 #
-# 部署方式（在 base 的 -f / --env-file 链末尾追加本文件）：
+# 部署方式（在 base 的 -f / --env-file 链末尾追加本文件；发布清单必须
+# 在 env 链上——base 的镜像字段全部是清单必填插值，漏了连 config 都渲染不出）：
 #   docker compose -f docker-compose.yml -f docker-compose.handbook.yml \
-#     --env-file .env up -d spawner handbook-render
+#     --env-file .env --env-file release-manifest.env up -d spawner handbook-render
 #
 # ⚠️ 需要 .env 里配好 YX_HANDBOOK_ADMIN_TOKEN（见 .env.example 末尾的注释块）。
 # ⚠️ 本 overlay 同时给 spawner 注入手册地址与令牌：启用时必须对整个链跑

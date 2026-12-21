@@ -29,6 +29,17 @@ x-logging: &default-logging
     max-size: "50m"
     max-file: "5"
 
+# A5 试点双层门的第二层（config 期硬门，2026-12-21 第三轮评审返修 P1-3）：
+# profile 的激活在 compose 插值层唯一可观测的凭据是 COMPOSE_PROFILES 这个
+# 变量——它只在 .env / shell 环境里可见，CLI 的 --profile 标志对它不可见
+#（实测：--profile a5-pilot 时 COMPOSE_PROFILES 在插值里仍为空）。因此激活
+# 契约是「.env 里写 COMPOSE_PROFILES=a5-pilot」，不是 CLI 标志。总开关为 1
+# 而该变量为空时，本条 :? 在 config 期直接失败——这防止了「开关=1 但
+# renderer 服务不在场，常驻服务却全量接线、注册付费路由」的半激活状态
+#（评审实证：该状态下 9 条付费路由照注册，只靠 renderer socket 缺失兜底）。
+# 注意 CLI --profile 路径因此不可用：带上它只会更早撞到这同一个错误。
+x-a5-profile-gate: ${YX_A5_PILOT_ON:+${COMPOSE_PROFILES:?YX_A5_PILOT_ON is set but COMPOSE_PROFILES is empty - pilot activation requires COMPOSE_PROFILES=a5-pilot in .env (CLI --profile cannot satisfy this gate)}}
+
 networks:
   tenant-net:
     name: yx-tenant-net
@@ -439,8 +450,10 @@ services:
       # 容器拿到的全部为空串，paid/pilot 运行时配置缺失 → 路由不注册、
       # 付费路径不存在（不是「注册了但不可用」）。开关为 1 时缺失的必填项
       # 在 docker compose config 阶段就报错（lazy eval，实测语义见 README）。
-      # 密钥轮换目录的存在性检查收进 YX_A5_KEYDIR_CHECK（bind source 无法
-      # 表达「关=占位、开=必填」，用一条门控环境变量补回硬门槛）。
+      # 密钥轮换目录的「开关为 1 时必须已配」检查收进 YX_A5_KEYDIR_CHECK
+      #（bind source 无法表达条件必填，用一条门控环境变量补回硬门槛）；
+      # 目录的存在性/绝对路径校验在 write-release-manifest.sh 做（config 插值
+      # 无法观察宿主文件系统，注释如实说明，不再声称在 config 期）。
       YX_STUDENT_A5_DRAFT_TENANT: ${YX_A5_PILOT_ON:+${YX_A5_PILOT_TENANT_ID:?pilot tenant required when YX_A5_PILOT_ON set}}
       YX_STUDENT_A5_PILOT_INSTANCE_ID: ${YX_A5_PILOT_ON:+${YX_A5_PILOT_INSTANCE_ID:?pilot instance required when YX_A5_PILOT_ON set}}
       YX_STUDENT_A5_RENDER_SOCKET: ${YX_A5_PILOT_ON:+/run/student-a5/renderer.sock}
@@ -461,11 +474,21 @@ services:
       # A5 渲染 socket（只读挂给后端）：卷默认空目录，worker 只在 pilot profile 下存在。
       # 已知妥协：卷声明与挂载无法条件化，默认链也会创建这两个空卷（PR29 评审 P2 记录）。
       - a5-render-socket:/run/student-a5:ro
-      # A5 付费虚拟密钥轮换目录。开关为空时 YX_STUDENT_A5_VIRTUAL_KEY_FILE 注入为空，
-      # 后端根本不会去读这个挂载——bind 绑哪里都无影响；开关为 1 时目录缺失由
-      # YX_A5_KEYDIR_CHECK 在 config 期拦截（见上）。占位目录是仓库内空目录。
+      # A5 付费虚拟密钥轮换目录。关闭时 bind 源是仓库内空目录
+      # ./a5-vkey-placeholder（由清单派生保证，见下行注释）；激活后是
+      # write-release-manifest.sh 校验过的真实目录。
       - type: bind
-        source: ${YX_A5_HOST_VIRTUAL_KEY_DIR:-./a5-vkey-placeholder}
+        # bind 源不能直读 YX_A5_HOST_VIRTUAL_KEY_DIR（第三轮评审 P1-1）：
+        # 直读意味着只要 .env 里按激活步骤写过真实目录，总开关为空时真实
+        # 密钥目录照样被挂进常驻后端——「关闭」状态下挂载面泄露，目录不
+        # 存在时默认链连启动都会失败。compose 插值没有「非空取 A、为空取 B」
+        # 的字符串 if/else 形态（:- 只判变量未设/为空，无法测试第二个变量的
+        # 开关状态再回退常量），所以 bind 源改为发布清单派生变量：
+        # write-release-manifest.sh 按 .env 里的总开关状态写入
+        # YX_A5_KEYDIR_BIND_SOURCE——关=./a5-vkey-placeholder、开=校验过的
+        # 真实目录（绝对路径+宿主存在）。清单缺失时 config 直接失败（:?)，
+        # 不会静默落回真实目录。
+        source: ${YX_A5_KEYDIR_BIND_SOURCE:?derived by write-release-manifest.sh in release-manifest.env}
         target: /run/student-a5-keys
         read_only: true
         bind:

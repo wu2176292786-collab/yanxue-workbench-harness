@@ -282,12 +282,39 @@ YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
 EOF_MANIFEST
 chmod 0644 "$MANIFEST"
 echo "  发布清单已写入（批次标签 ${YX_TAG}）"
+# A5 派生与校验（2026-12-21 第三轮评审返修）：密钥目录 bind 源按总开关
+# 状态派生写进清单（关=占位、开=校验过的真实目录）；同时校验开关真值、
+# COMPOSE_PROFILES 一致性与镜像钉存在性。任何部署路径都必须过这道门，
+# 不能只靠激活时手工跑一次。
+bash "$CLOUD_DIR/write-release-manifest.sh" "$CLOUD_DIR"   || fail "A5 派生/校验未通过（见上方 FAIL 行），已停止部署"
 # spawner 镜像需要宿主机 docker CLI 二进制（客户端版本与 daemon 一致；
 # download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
 cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
 trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
-$COMPOSE build spawner study-backend gateway-front web-proxy browser photo-deck study-press || fail "服务镜像构建失败"
-sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "yx-spawner:$YX_TAG" || fail "实例和管理台插件清单校验失败"
+# 镜像钉与批次构建（评审 P1-2）：compose 把 image: 解析结果当构建产物的标签，
+# 若直接 build 带钉的服务，钉标签会被当前批次内容原地覆盖（digest 钉则
+# 「build tag cannot contain a digest」直接失败）。钉的语义是「试点只用经验证
+# 的镜像」——所以带钉服务从构建清单里剔除：它们不参与本批次构建，up 时直接
+# 采用钉（write-release-manifest.sh 已在上方保证钉在 docker 本地存在，up 不会
+# 触发隐式构建）。构建清单的计算是 write-release-manifest.sh 的
+# --print-build-list 模式（单一事实源，测试覆盖）。
+pin_of() {
+  if [ "${!1+x}" = "x" ]; then printf '%s' "${!1}"; return 0; fi
+  grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true
+}
+PIN_SPAWNER=$(pin_of YX_A5_SPAWNER_IMAGE)
+PIN_GATEWAY=$(pin_of YX_A5_GATEWAY_IMAGE)
+PIN_BACKEND=$(pin_of YX_A5_STUDY_BACKEND_IMAGE)
+BUILD_LIST=$(bash "$CLOUD_DIR/write-release-manifest.sh" --print-build-list "$CLOUD_DIR")   || fail "构建清单计算失败"
+[ -n "$PIN_SPAWNER" ] && echo "  spawner 带镜像钉（$PIN_SPAWNER），跳过批次构建"
+[ -n "$PIN_GATEWAY" ] && echo "  gateway-front 带镜像钉（$PIN_GATEWAY），跳过批次构建"
+[ -n "$PIN_BACKEND" ] && echo "  study-backend 带镜像钉（$PIN_BACKEND），跳过批次构建"
+# shellcheck disable=SC2086
+$COMPOSE build $BUILD_LIST || fail "服务镜像构建失败"
+# 实例与「spawner 实际将采用的那个镜像」做插件清单一致性核对——钉在场时
+# 试点钉本应就是与实例镜像同批验证的那枚（一致性校验照跑不误）。
+SPAWNER_EFFECTIVE=${PIN_SPAWNER:-"yx-spawner:$YX_TAG"}
+sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "$SPAWNER_EFFECTIVE" || fail "实例和管理台插件清单校验失败"
 rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
 $COMPOSE up -d --wait litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
   $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
@@ -302,7 +329,19 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs yx-cloud-litellm-1）"
   sleep 2
 done
-$COMPOSE up -d gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy
+UP_LIST="gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy"
+if [ -n "$PIN_BACKEND" ] || [ -n "$PIN_GATEWAY" ] || [ -n "$PIN_SPAWNER" ]; then
+  echo "  注意：带钉服务不参与构建，up 直接采用钉镜像（已在上游校验在场）"
+fi
+if [ -n "$(pin_of YX_A5_PILOT_ON)" ]; then
+  # 试点激活态：两个 a5 服务随全量 up 一起起（profile 经 .env 的
+  # COMPOSE_PROFILES 生效；a5-renderer 对 a5-volume-init 的 depends_on
+  # 保证属主修正先于 worker 启动，不需要激活手册里的手工两步）。
+  UP_LIST="$UP_LIST a5-volume-init a5-renderer"
+  echo "  试点激活态：a5-volume-init / a5-renderer 随栈启动"
+fi
+# shellcheck disable=SC2086
+$COMPOSE up -d $UP_LIST
 
 # ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
 step "5/8 Spawner 数据库迁移"
