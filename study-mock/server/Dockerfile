@@ -9,7 +9,10 @@
 
 FROM node:24-bookworm-slim AS studio-fonts
 WORKDIR /type
-RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-certificates && rm -rf /var/lib/apt/lists/*
+# 构建网络可切换的 Debian 镜像（默认阿里云；海外构建可传 --build-arg APT_MIRROR=deb.debian.org）。
+# 沿用 harness 镜像实证范式：云上直连 deb.debian.org 间歇性 EOF/极慢。
+ARG APT_MIRROR=mirrors.aliyun.com
+RUN set -eux;     sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources;     apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl unzip ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY server/scripts/fetch-fonts.mjs server/scripts/fetch-ocrdata.mjs ./scripts/
 RUN node scripts/fetch-fonts.mjs && rm -rf fonts/.tmp-download && node scripts/fetch-ocrdata.mjs
 
@@ -23,7 +26,8 @@ RUN npm ci --no-audit --no-fund --fetch-retries=8 --fetch-timeout=120000
 # CPU-only artwork workers. No model download or provider credentials at runtime.
 # 云上直连 pypi.org 实测约 15 KB/s 不可用——沿用 harness 镜像的阿里云镜像范式。
 ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
-RUN apt-get update && apt-get install -y --no-install-recommends python3-venv ca-certificates && rm -rf /var/lib/apt/lists/*
+ARG APT_MIRROR=mirrors.aliyun.com
+RUN set -eux;     sed -i "s|http://deb.debian.org|https://${APT_MIRROR}|g; s|http://security.debian.org|https://${APT_MIRROR}|g; s|https://deb.debian.org|https://${APT_MIRROR}|g; s|https://security.debian.org|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources;     apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3-venv ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY server/artwork/requirements.txt ./artwork/
 RUN python3 -m venv /opt/artwork && /opt/artwork/bin/pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -r artwork/requirements.txt
 ENV PATH="/opt/artwork/bin:${PATH}"
