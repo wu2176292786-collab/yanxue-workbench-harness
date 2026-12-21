@@ -116,17 +116,103 @@ python3 -I -B prepare-proof-env.py .env
 python3 -I -B prepare-proof-env.py .env --a5-pilot
 ```
 
-`docker-compose.student-a5-pilot.yml` 将 `YX_A5_BROWSER_PROOF_KEY` 配给 Spawner 和研学后端，将 `YX_A5_DISPATCH_SECRET` 配给研学后端和网关前置。两个值彼此独立，也不得与通用证明相同。试点还需单独核对用户、租户、实例、固定镜像和专用目录。默认部署不加载此覆盖文件，`YX_STUDENT_A5_PAID_PILOT_ON` 保持默认的 `0`。本地回归使用 `bash test-prepare-proof-env.sh`，仅操作临时目录。
+`YX_A5_BROWSER_PROOF_KEY` 配给 Spawner 和研学后端，`YX_A5_DISPATCH_SECRET` 配给研学后端和网关前置。两个值彼此独立，也不得与通用证明相同。试点还需单独核对用户、租户、实例、固定镜像和专用目录。默认部署 `YX_STUDENT_A5_PAID_PILOT_ON` 保持默认的 `0`。本地回归使用 `bash test-prepare-proof-env.sh`，仅操作临时目录。
+
+### 学生 A5 试点（2026-12-21 并入 base；评审返修后总开关硬门控）
+
+原 `docker-compose.student-a5-pilot.yml` overlay 已并入 base 文件（文件已删除），
+门控是**两层**的，缺一不可：
+
+1. **总开关 `YX_A5_PILOT_ON`**（`.env` 里设为 `1`）：三个常驻服务（spawner /
+   gateway-front / study-backend）的全部试点接线——密钥、试点标识、常数——都用
+   compose 惰性展开 `${YX_A5_PILOT_ON:+...}` 注入。**开关为空时，无论 .env 里
+   写了多少 A5 变量，容器拿到的一律是空串**：paid/pilot 运行时配置缺失，付费路由
+   根本不注册（不是「注册了但不可用」），gateway 也不会因为半配置启动即崩。
+   开关为 1 时缺失的必填项在 `docker compose config` 阶段直接报错并指出缺哪个。
+2. **compose profile `a5-pilot`**：`a5-volume-init` / `a5-renderer` 两个服务只在
+   启动命令带 `--profile a5-pilot`（或 `COMPOSE_PROFILES` 含它）时存在。
+
+两个fail-fast保护（都在 config 期，不会拖到启动期）：
+
+- profile 激活但总开关为空：a5 镜像展开为空串，config 直接报
+  `invalid compose project`——意外激活（比如 `.env` 里误写 `COMPOSE_PROFILES=a5-pilot`）
+  会立刻以配置错误暴露，而不是拉起一堆连不上后端的渲染工人。
+- 总开关为 1 但缺必填变量（渲染镜像、租户、实例、密钥、密钥目录等）：
+  config 报错并指明具体变量名。
+
+激活试点的步骤（全部完成前不要开 `YX_STUDENT_A5_PAID_PILOT_ON=1`）：
+
+1. `python3 -I -B prepare-proof-env.py .env --a5-pilot` 补齐三把密钥；
+2. `.env` 配齐：`YX_A5_PILOT_ON=1`、`YX_A5_PILOT_TENANT_ID` / `YX_A5_PILOT_INSTANCE_ID` /
+   `YX_A5_PILOT_USER_ID` / `YX_A5_INSTANCE_IMAGE_ID`（钉给试点用户的实例镜像 immutable sha256）/
+   `YX_A5_HOST_VIRTUAL_KEY_DIR`（宿主侧专用 0700 目录）/ `YX_A5_RENDERER_IMAGE`（经过验证的渲染镜像）；
+3. 先用 config 验证接线（应渲染通过且含完整试点环境），再初始化卷属主、全量启动
+   （跨 profile 的 depends_on 不被 compose 支持，不先跑 init 这步时 gateway/study-backend
+   可能先起来读到未修正属主的卷，重启后自愈）：
+
+   ```sh
+   docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env \
+     --profile a5-pilot config --no-env-resolution >/dev/null && echo 接线渲染通过
+   docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env \
+     --profile a5-pilot up -d a5-volume-init
+   docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env \
+     --profile a5-pilot up -d
+   ```
+
+嵌套回退语义：spawner 的金丝雀用户/镜像在 `YX_INSTANCE_CANARY_*` 未显式配置时
+回退到试点变量（门内）；证明/用户输入以 `YX_A5_*` 正名优先、旧键名
+`YX_STUDENT_A5_*` 兜底（兼容存量 env-file）。显式 `YX_INSTANCE_CANARY_*` 不受
+试点开关限制（通用机制，非试点运营也可显式钉）。
+
+镜像钉（评审恢复的原 overlay 安全机制）：`YX_A5_STUDY_BACKEND_IMAGE` /
+`YX_A5_GATEWAY_IMAGE` / `YX_A5_SPAWNER_IMAGE` 三个**可选**钉，设了就必须被采用
+（优先于发布清单批次镜像）。与原 overlay 的差别：原 overlay 把它们做成必填——
+单文件链里发布清单本身就是「本批次已验证镜像集」，钉降级为可选覆盖；
+退役时从 `.env` 删除这三行即回退到批次镜像。`YX_A5_RENDERER_IMAGE` 仍是开关为 1
+时的必填项（渲染镜像没有批次对应物）。
+
+⚠️ 历史迁移注意：生产旧链（2026-12-21 之前）叠加过多份 overlay，env 继承自
+`student-a5.env` 等文件。切到单文件链后这些 env-file 不再需要出现在 compose 命令行
+——其中只有 A5/金丝雀变量仍有意义，应并入 `.env`；其他 overlay 注入的项已全部在 base。
+
+### 发布清单（2026-12-21，工作包 1-3）
+
+compose 的镜像字段全部从 `release-manifest.env` 插值（`${YX_*_IMAGE:?}`）。
+**文件链只有一个 compose 文件，env 链是两份**：`.env`（站点配置与密钥引用）+
+`release-manifest.env`（本次发布的镜像标签）：
+
+```sh
+docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env ...
+```
+
+- `deploy.sh` 每次部署重写清单：一方镜像的标签统一是本次提交的批次标签
+  `yx-*:${YX_TAG}`（1-1 机制，`build-provenance.sh` 门禁保证干净且已推送，
+  每个镜像另带 `org.opencontainers.image.revision` 完整提交号）；litellm 写的是
+  deploy.sh 的决断结果（ghcr 官方优先，`yx-litellm:cloud` 兜底）。study-press /
+  photo-deck / browser 自 1-1 起同样由 compose 批次构建，没有「外部发布链保留旧值」。
+  缺清单时 compose 连 `config` 都渲染失败——这是有意设计：单文件链的镜像身份
+  只有一个来源，不存在「忘了挂哪份 overlay」。
+- **不进 git**。理由：它记录的是「这台服务器这次部署用了哪些镜像」，是被部署
+  提交的产物；进 git 则每次发布都要在部署提交之后再补一条只含镜像标签的噪音提交
+  （而该提交自身不可能是被部署的提交，审计链反而是断的）。「哪个提交部署了什么」
+  的审计留痕由发布日志（1-2 的 `docs/ops/release-log.md`）承担，那是一处一份追加
+  记录，不污染主干历史。
+- 回滚不靠编辑清单：镜像标签就是提交号，按下面「按提交号回滚」checkout 旧提交
+  重跑 `deploy.sh`，清单随该提交自然重新生成。手工编辑清单不是受支持的路径
+  （会与 compose 批次构建产出的真实标签脱节）。
+- A5 试点渲染镜像不进清单，激活时配在 `.env`（清单不含该键，`.env` 的值自然生效）；
+  `YX_A5_STUDY_BACKEND_IMAGE` / `YX_A5_GATEWAY_IMAGE` / `YX_A5_SPAWNER_IMAGE` 三个
+  可选钉同理（在 `.env`，优先于清单批次镜像，见上节）。
 
 ### compose 链校验与手册渲染服务（2026-12-21）
 
-- base `docker-compose.yml` 的变量分两类：必填（`${VAR}` / `${VAR:?...}`）和可选（`${VAR:-...}`）。`.env.example` 覆盖全部必填变量；其中几把令牌由 deploy.sh 自动生成，在 .env.example 里以注释行说明。
-- 每次改动后跑 `node scripts/check-compose.mjs`（仓库根目录；CI 的 `compose` 任务跑同一个脚本）：变量覆盖、生产同款变量集渲染（**不含** handbook 变量）、手册 overlay 渲染、内网 subnet 冲突四项校验。`docker compose config` 用 `--no-env-resolution`，不解析 `/etc/yx/*.env` 密钥文件，所以本机没有这些文件也能验证。
-- **手册隔离渲染签名服务不在默认链**：它在 `docker-compose.handbook.yml`（与 student-a5-pilot 同一 overlay 先例）。启用时在 compose 链末尾追加它并在 `.env` 配好 `YX_HANDBOOK_ADMIN_TOKEN`：
+- base `docker-compose.yml` 的变量分两类：必填（`${VAR}` / `${VAR:?...}`）和可选（`${VAR:-...}`）。`.env.example` 覆盖全部必填变量；其中几把令牌由 deploy.sh 自动生成，镜像变量由发布清单注入，在 .env.example 里以注释行说明。
+- 每次改动后跑 `node scripts/check-compose.mjs`（仓库根目录；CI 的 `compose` 任务跑同一个脚本）：变量覆盖、生产同款变量集渲染（**不含** handbook 变量）、默认链结构断言（无 handbook/a5 服务、A5 注入全空、image 全非空）、手册 overlay 渲染、A5 试点 profile 渲染、内网 subnet 冲突等校验。`docker compose config` 用 `--no-env-resolution`，不解析 `/etc/yx/*.env` 密钥文件，所以本机没有这些文件也能验证。
+- **手册隔离渲染签名服务不在默认链**：它在 `docker-compose.handbook.yml`（有意保留的唯一可选 overlay）。启用时在 compose 链末尾追加它并在 `.env` 配好 `YX_HANDBOOK_ADMIN_TOKEN`：
 
   ```sh
   docker compose -f docker-compose.yml -f docker-compose.handbook.yml \
-    --env-file .env up -d spawner handbook-render
+    --env-file .env --env-file release-manifest.env up -d spawner handbook-render
   ```
 
   ⚠️ **必须同时重建 spawner**：overlay 把 `YX_HANDBOOK_RENDER_BASE` /
@@ -202,7 +288,7 @@ curl -sS -X POST http://127.0.0.1:9511/key/generate \
   **所有用户的画面方案都会扣这个账号的钱**——
   当前绑的是管理员账号；要换成「谁用谁付」需要每个用户各签一把 key 并由后端按请求转发。
 - 不再签发静态日预算。确认积分预留的 YX_BUDGET_TOKEN 已配置。
-- 改了 `.env` 后必须 `docker compose -f docker-compose.yml --env-file .env up -d study-backend`
+- 改了 `.env` 后必须 `docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env up -d study-backend`
   重建容器（`restart` 不重载 `.env`）。
 
 ### 邀请内测用户
@@ -243,8 +329,8 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 
 | 粒度 | 操作 | 数据 |
 |---|---|---|
-| 重启栈 | `docker compose -f docker-compose.yml --env-file .env restart` | 保留 |
-| 重建某服务 | `docker compose ... up -d --build <service>` | 保留 |
+| 重启栈 | `docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env restart` | 保留 |
+| 重建某服务 | 按「按提交号回滚」同法重跑 `deploy.sh`（缓存复用，只重建变化层）；**不要**手工 `up -d --build`——build arg `YX_REVISION` 只在 deploy.sh 导出，手工构建 revision label 为空 | 保留 |
 | 撤栈保数据 | `./teardown.sh` | 全部保留（卷不删） |
 | 完全回滚 | `./teardown.sh --full` | **用户/实例/研学数据全部删除** |
 

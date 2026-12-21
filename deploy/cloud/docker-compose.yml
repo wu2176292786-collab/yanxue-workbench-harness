@@ -1,6 +1,16 @@
 # Wave2 云上内测编排（deploy/cloud/）。全部容器/卷/镜像由 compose 自动带
 # yx-cloud 项目前缀；网络显式命名 yx-。
 #
+# 单文件链（2026-12-21，工作包 1-3）：本文件是全部服务的唯一编排文件，
+# 不再叠加 photodeck-overlay / student-a5-pilot 等 overlay（两者已并入本文件，
+# 原文件删除）。镜像标签一律从发布清单 deploy/cloud/release-manifest.env
+# 读取（deploy.sh 每次部署重写，不进 git）；compose 命令链：
+#   docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env ...
+# 有意保留的唯一例外：handbook-render 在可选 overlay docker-compose.handbook.yml
+# （从未投入生产，默认链必须完全不携带手册配置）。
+# 学生 A5 付费试点已并入本文件，用 compose profile a5-pilot 门控，默认不启用
+# （详见 a5-volume-init 的注释块与 deploy/cloud/README.md）。
+#
 # 网络拓扑：
 #   yx-tenant-net  internal，实例与实例可达的服务（网关前端/研学后端/Spawner）。
 #                  实例由 Spawner 动态创建并加入此网络；static IP 供实例直连
@@ -111,7 +121,7 @@ services:
   # 镜像选择由 deploy.sh 决定（ghcr 官方 / PyPI 本地兜底），经 YX_LITELLM_IMAGE
   # 环境变量插值——不再 sed -i 就地改写本文件。第三方镜像，不参与批次标签。
   litellm:
-    image: ${YX_LITELLM_IMAGE:-ghcr.io/berriai/litellm:main-stable}
+    image: ${YX_LITELLM_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     env_file:
@@ -189,7 +199,8 @@ services:
       dockerfile: gateway-front/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
-    image: yx-gateway-front:${YX_TAG:-untagged}
+    # A5 试点成对验证镜像钉（YX_A5_GATEWAY_IMAGE，可选）优先于批次镜像，同 study-backend。
+    image: ${YX_A5_GATEWAY_IMAGE:-${YX_GATEWAY_FRONT_IMAGE:?set by deploy.sh in release-manifest.env}}
     restart: unless-stopped
     environment:
       YX_FRONT_PORT: "4000"
@@ -209,6 +220,13 @@ services:
       YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
       # 薄积分层 v1：生图结算成功后写 Redis Stream，由 Spawner 消费记账。
       YX_CREDITS_IMAGE_STREAM: yx:credits:image
+      # 学生 A5 付费回执恢复（2026-12-21 并入；评审返修后由 YX_A5_PILOT_ON 硬门控）。
+      # 三项全部惰性展开：开关为空时即使 .env 配了密钥/用户，容器拿到的也全空，
+      # loadFrontConfig 的「任一项非空就要求全套合法」校验不会触发，不会启动即崩；
+      # 开关为 1 时用户与密钥缺失在 config 期直接报错，三项齐活才进运行时校验。
+      YX_STUDENT_A5_PILOT_USER_ID: ${YX_A5_PILOT_ON:+${YX_A5_PILOT_USER_ID:-${YX_STUDENT_A5_PILOT_USER_ID:?pilot user required when YX_A5_PILOT_ON set}}}
+      YX_STUDENT_A5_RECEIPTS_ROOT: ${YX_A5_PILOT_ON:+/var/lib/yx-a5-receipts}
+      YX_STUDENT_A5_DISPATCH_SECRET: ${YX_A5_PILOT_ON:+${YX_A5_DISPATCH_SECRET:?A5 dispatch secret required when YX_A5_PILOT_ON set}}
     mem_limit: "512m"
     pids_limit: 128
     cap_drop:
@@ -223,6 +241,8 @@ services:
       retries: 10
     volumes:
       - /etc/yx/agent-config:/etc/yx/agent-config:ro
+      # A5 付费回执卷（默认空目录；有内容只在 pilot profile 激活后由渲染链写入）。
+      - a5-paid-receipts:/var/lib/yx-a5-receipts
     networks:
       tenant-net:
         ipv4_address: 172.32.40.10
@@ -245,7 +265,7 @@ services:
       dockerfile: web-proxy/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
-    image: yx-web-proxy:${YX_TAG:-untagged}
+    image: ${YX_WEB_PROXY_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     env_file:
       - /etc/yx/search-upstream.env
@@ -307,7 +327,7 @@ services:
       dockerfile: browser/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
-    image: yx-browser:${YX_TAG:-untagged}
+    image: ${YX_BROWSER_IMAGE:?set by deploy.sh in release-manifest.env}
     logging: *default-logging
     restart: unless-stopped
     # tini 作为 PID 1，回收 Chromium 退出后遗留的僵尸子进程（否则约 80 次
@@ -360,7 +380,11 @@ services:
       dockerfile: server/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
-    image: yx-study-backend:${YX_TAG:-untagged}
+    # 镜像钉链：A5 试点的成对验证镜像（原 overlay 的 YX_A5_STUDY_BACKEND_IMAGE，可选）
+    # 优先于发布清单批次镜像。原 overlay 把它做成必填；单文件链里发布清单本身就是
+    # 「本批次已验证镜像集」，钉降级为可选覆盖——设了就必须被采用（评审 P1 恢复），
+    # 退役时从 .env 删除该行即回退到批次镜像。
+    image: ${YX_A5_STUDY_BACKEND_IMAGE:-${YX_STUDY_BACKEND_IMAGE:?set by deploy.sh in release-manifest.env}}
     restart: unless-stopped
     # 2026-12-21: 512m->1024m。ncnn 超分峰值 RSS 实测 416MB（12MP 帽沿），基线 137MB，512m 必破。
     mem_limit: "1024m"
@@ -408,12 +432,44 @@ services:
       YX_UPSCALE_LOCAL: "on"
       # 制版队列 spool：与 study-press 工人共享的纯 sqlite 通道。
       YX_PRESS_DIR: /press-spool
+
+      # ── 学生 A5 付费试点（2026-12-21 并入；评审返修后由总开关硬门控）──────────
+      # 单一硬门：YX_A5_PILOT_ON=1。所有试点接线（含常数项）都用惰性展开
+      # ${YX_A5_PILOT_ON:+...} 注入——开关为空时无论 .env 里写了什么 A5 变量，
+      # 容器拿到的全部为空串，paid/pilot 运行时配置缺失 → 路由不注册、
+      # 付费路径不存在（不是「注册了但不可用」）。开关为 1 时缺失的必填项
+      # 在 docker compose config 阶段就报错（lazy eval，实测语义见 README）。
+      # 密钥轮换目录的存在性检查收进 YX_A5_KEYDIR_CHECK（bind source 无法
+      # 表达「关=占位、开=必填」，用一条门控环境变量补回硬门槛）。
+      YX_STUDENT_A5_DRAFT_TENANT: ${YX_A5_PILOT_ON:+${YX_A5_PILOT_TENANT_ID:?pilot tenant required when YX_A5_PILOT_ON set}}
+      YX_STUDENT_A5_PILOT_INSTANCE_ID: ${YX_A5_PILOT_ON:+${YX_A5_PILOT_INSTANCE_ID:?pilot instance required when YX_A5_PILOT_ON set}}
+      YX_STUDENT_A5_RENDER_SOCKET: ${YX_A5_PILOT_ON:+/run/student-a5/renderer.sock}
+      YX_STUDENT_A5_PAID_PILOT_ON: ${YX_A5_PILOT_ON:+${YX_STUDENT_A5_PAID_PILOT_ON:-0}}
+      YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_PILOT_ON:+${YX_A5_BROWSER_PROOF_KEY:?A5 proof key required when YX_A5_PILOT_ON set}}
+      YX_STUDENT_A5_DISPATCH_SECRET: ${YX_A5_PILOT_ON:+${YX_A5_DISPATCH_SECRET:?A5 dispatch secret required when YX_A5_PILOT_ON set}}
+      YX_STUDENT_A5_IMAGE_GATEWAY_URL: ${YX_A5_PILOT_ON:+http://172.32.40.10:4000/v1}
+      YX_STUDENT_A5_VIRTUAL_KEY_FILE: ${YX_A5_PILOT_ON:+/run/student-a5-keys/virtual_key}
+      YX_STUDENT_A5_ART_ROOT: ${YX_A5_PILOT_ON:+/data/student-a5-art}
+      # 仅为 config 期硬门槛存在：开关为 1 而密钥轮换目录未配时渲染直接失败。
+      YX_A5_KEYDIR_CHECK: ${YX_A5_PILOT_ON:+${YX_A5_HOST_VIRTUAL_KEY_DIR:?virtual key dir required when YX_A5_PILOT_ON set}}
     volumes:
       - press-spool:/press-spool
       - study-data:/data
       - handbook-registry:/data/registry:ro
       - handbook-store:/data/handbook-store
       - ../../template-refs:/opt/template-refs:ro
+      # A5 渲染 socket（只读挂给后端）：卷默认空目录，worker 只在 pilot profile 下存在。
+      # 已知妥协：卷声明与挂载无法条件化，默认链也会创建这两个空卷（PR29 评审 P2 记录）。
+      - a5-render-socket:/run/student-a5:ro
+      # A5 付费虚拟密钥轮换目录。开关为空时 YX_STUDENT_A5_VIRTUAL_KEY_FILE 注入为空，
+      # 后端根本不会去读这个挂载——bind 绑哪里都无影响；开关为 1 时目录缺失由
+      # YX_A5_KEYDIR_CHECK 在 config 期拦截（见上）。占位目录是仓库内空目录。
+      - type: bind
+        source: ${YX_A5_HOST_VIRTUAL_KEY_DIR:-./a5-vkey-placeholder}
+        target: /run/student-a5-keys
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       tenant-net:
         ipv4_address: 172.32.40.11
@@ -429,7 +485,7 @@ services:
       dockerfile: artwork/press/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
-    image: yx-study-press:${YX_TAG:-untagged}
+    image: ${YX_STUDY_PRESS_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     user: "0:0"  # 覆盖镜像 USER 1000:1000——spool 文件属 root（见上条⚠️说明）
     read_only: true
@@ -444,6 +500,61 @@ services:
     volumes:
       - press-spool:/press
 
+  # ── 学生 A5 付费试点（2026-12-21 从 docker-compose.student-a5-pilot.yml 并入）──
+  # 用 compose profile `a5-pilot` 门控，默认链完全不启动这两个服务，也不产生
+  # 任何收费路径（后端/网关的 pilot/paid 运行时在密钥与试点标识缺失时如实不启用）。
+  # 不用 overlay 的理由：overlay 会让文件链随发布漂移（生产曾叠 9 层旧 overlay），
+  # 工作包 1-3 的目标就是单文件链；profile 是同一文件内的内建门控，渲染与启动
+  # 都可用 --profile 精确验证。激活步骤见 deploy/cloud/README.md「学生 A5 试点」。
+  #
+  # ⚠️ 跨 profile 的 depends_on 不被 compose 接受（实测：「service depends on
+  # undefined service」），所以 gateway-front/study-backend 不能依赖本服务。
+  # 激活试点时先只起 a5-volume-init 完成属主修正再全量 up（README 有命令）；
+  # 偶发竞态只会表现为后端/网关重启后自愈，不会写坏数据。
+  a5-volume-init:
+    # 不开关时展开为空串：若此时 profile 被激活（显式 --profile 或 .env 里写了
+    # COMPOSE_PROFILES），compose 在 config 期直接报 invalid compose project——
+    # 这是有意的 fail-fast，取代原先到 pull/start 才失败的镜像哨兵（评审 P1）。
+    # 开关为 1 而未配镜像同样在 config 期报错。
+    image: ${YX_A5_PILOT_ON:+${YX_A5_RENDERER_IMAGE:?set tested A5 renderer when YX_A5_PILOT_ON set}}
+    profiles: [a5-pilot]
+    user: "0:0"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["sh","-ec"]
+    command:
+      - |
+        chmod 0750 /run/student-a5
+        chown 65532:65532 /run/student-a5
+        chmod 0700 /var/lib/yx-a5-receipts
+        chown 1000:1000 /var/lib/yx-a5-receipts
+    volumes:
+      - a5-render-socket:/run/student-a5
+      - a5-paid-receipts:/var/lib/yx-a5-receipts
+
+  a5-renderer:
+    # 镜像钉硬门槛与 a5-volume-init 相同（见该处注释）；「只用已验证镜像」的
+    # 原 overlay 警告不变，缺失在 config 期报错而非启动期。
+    image: ${YX_A5_PILOT_ON:+${YX_A5_RENDERER_IMAGE:?set tested A5 renderer when YX_A5_PILOT_ON set}}
+    profiles: [a5-pilot]
+    user: "65532:65532"
+    restart: unless-stopped
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,size=384m
+    entrypoint: ["python3","-I","-B","/app/worker.py"]
+    depends_on:
+      a5-volume-init:
+        condition: service_completed_successfully
+    volumes:
+      - a5-render-socket:/run/student-a5
+
   # ── Caddy（TLS 终止；唯一对外端口 9500；内测自签 on-demand）────────────
   # PPT 工作区：平台侧单例服务。两条访问通路（见 plugins/study-photo-deck/server/auth.ts）：
   # - 浏览器：实例子域 /__yx/photo-deck/ 桥（spawner-net），内部密钥头+x-yx-tenant
@@ -456,7 +567,7 @@ services:
       dockerfile: deploy/images/photo-deck/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
-    image: yx-photo-deck:${YX_TAG:-untagged}
+    image: ${YX_PHOTO_DECK_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -524,7 +635,8 @@ services:
       args:
         HARNESS_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:untagged}
         YX_REVISION: ${YX_REVISION:-}
-    image: yx-spawner:${YX_TAG:-untagged}
+    # A5 试点成对验证镜像钉（YX_A5_SPAWNER_IMAGE，可选）优先于批次镜像，同 study-backend。
+    image: ${YX_A5_SPAWNER_IMAGE:-${YX_SPAWNER_IMAGE:?set by deploy.sh in release-manifest.env}}
     restart: unless-stopped
     mem_limit: "1024m"
     pids_limit: 256
@@ -540,8 +652,12 @@ services:
       YX_TRUST_PROXY: "true"
       YX_INSTANCE_CPUS: ${YX_INSTANCE_CPUS:-2.0}
       YX_RADAR_PROXY: ${YX_RADAR_PROXY:-}
-      YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_STUDENT_A5_BROWSER_PROOF_KEY:-}
-      YX_STUDENT_A5_PILOT_USER_ID: ${YX_STUDENT_A5_PILOT_USER_ID:-}
+      # A5 试点（2026-12-21 并入；评审返修后由 YX_A5_PILOT_ON 硬门控）。
+      # 开关为空时全空注入——spawner 不签发 A5 证明、不认试点用户。输入变量以
+      # YX_A5_* 正名优先、旧键名兜底（兼容存量 env-file），但必须为开关为 1
+      # 时至少一个来源有值，否则 config 期报错。
+      YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_PILOT_ON:+${YX_A5_BROWSER_PROOF_KEY:-${YX_STUDENT_A5_BROWSER_PROOF_KEY:?A5 proof key required when YX_A5_PILOT_ON set}}}
+      YX_STUDENT_A5_PILOT_USER_ID: ${YX_A5_PILOT_ON:+${YX_A5_PILOT_USER_ID:-${YX_STUDENT_A5_PILOT_USER_ID:?pilot user required when YX_A5_PILOT_ON set}}}
       # 预算内部接口令牌（与 litellm 侧成对；空值=内部接口全部 403，安全）
       YX_BUDGET_TOKEN: ${YX_BUDGET_TOKEN:-}
       YX_DATABASE_URL: postgres://yx:${YX_SPAWNER_PG_PASSWORD}@spawner-pg:5432/yx_spawner
@@ -554,8 +670,12 @@ services:
       YX_TENANT_TOKEN_ISSUER: yanxue-spawner
       YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
       YX_INSTANCE_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:untagged}
-      YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-}
-      YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-}
+      # 金丝雀钉镜像：显式 YX_INSTANCE_CANARY_* 优先（通用机制，不受试点开关限制，
+      # 非试点运营也可显式钉）；未显式配置时回退到试点变量，而试点变量只在
+      # YX_A5_PILOT_ON 门内可见——开关为空时试点金丝雀不生效。旧键名
+      # YX_STUDENT_A5_PILOT_USER_ID 在门内继续兜底（评审 P2 修复）。
+      YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-${YX_A5_PILOT_ON:+${YX_A5_PILOT_USER_ID:-${YX_STUDENT_A5_PILOT_USER_ID:-}}}}
+      YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-${YX_A5_PILOT_ON:+${YX_A5_INSTANCE_IMAGE_ID:?pilot instance image pin required when YX_A5_PILOT_ON set}}}
       YX_INSTANCE_RUNTIME: runsc
       YX_INSTANCE_SECCOMP_PROFILE: /etc/yx/seccomp-bwrap.json
       YX_GATEWAY_MODE: real
@@ -671,6 +791,10 @@ volumes:
   web-proxy-log:
   press-spool:
   browser-log:
+  # A5 试点卷（2026-12-21 并入）：socket 目录与付费回执。默认链只是空卷；
+  # 属主/权限由 a5-volume-init（pilot profile）在激活时修正。
+  a5-render-socket:
+  a5-paid-receipts:
   # handbook-keys 不在此：它是可选服务 handbook-render 的私钥卷，
   # 声明在 docker-compose.handbook.yml。handbook-registry / handbook-store
   # 是 study-backend 常驻挂载，留在 base。

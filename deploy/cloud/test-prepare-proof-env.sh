@@ -41,7 +41,14 @@ services = re.split(r"^  ([a-z0-9-]+):\s*$", compose, flags=re.M)
 users = {name for name, body in zip(services[1::2], services[2::2]) if "YX_BROWSER_PROOF_KEY" in body}
 assert users == {"spawner", "study-backend"}
 assert compose.count("YX_BROWSER_PROOF_KEY: ${YX_BROWSER_PROOF_KEY:?") == 2
-assert "YX_A5_BROWSER_PROOF_KEY" not in compose and "YX_A5_DISPATCH_SECRET" not in compose
+# 2026-12-21（1-3 评审返修）：A5 密钥只允许出现在总开关 YX_A5_PILOT_ON 的
+# 惰性展开（${YX_A5_PILOT_ON:+...}）内部——开关为空时容器拿到全空，密钥不注入；
+# 开关为 1 时 :? 硬门槛在 config 期生效。含密钥引用但不带总开关的行是违规。
+for var in ("YX_A5_BROWSER_PROOF_KEY", "YX_A5_DISPATCH_SECRET"):
+    lines = [l for l in compose.splitlines() if "${" + var in l]
+    assert lines, var
+    bad = [l.strip()[:80] for l in lines if "YX_A5_PILOT_ON:+" not in l]
+    assert not bad, (var, bad)
 CHECK
 printf 'YX_BROWSER_PROOF_KEY=\n' >.env
 prepare

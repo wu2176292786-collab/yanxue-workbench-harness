@@ -15,7 +15,11 @@ CLOUD_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$CLOUD_DIR/../.." && pwd)"
 cd "$CLOUD_DIR"
 
-COMPOSE="docker compose -f docker-compose.yml --env-file .env"
+# 单文件链（2026-12-21，工作包 1-3）：compose 不再叠加 overlay；镜像标签从
+# 发布清单 release-manifest.env 读取。两个 --env-file 按顺序生效，后写的清单
+# 覆盖 .env 里可能残留的同名镜像变量（发布身份以清单为准）。
+COMPOSE="docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env"
+MANIFEST="release-manifest.env"
 
 fail() { echo "[deploy] FAIL: $*" >&2; exit 1; }
 step() { echo; echo "==[deploy]== $*"; }
@@ -251,6 +255,33 @@ elif docker build -f "$REPO_ROOT/deploy/gateway/Dockerfile.cloud" -t yx-litellm:
 else
   fail "litellm 镜像既拉不到也构建失败"
 fi
+
+# ── 4.1 发布清单落盘（2026-12-21 工作包 1-3，与 1-1 对齐版）────────────────
+# compose 的镜像字段全部是 ${YX_*_IMAGE:?} 插值，唯一来源是这里写出的
+# release-manifest.env（服务器本地生成物，不进 git——理由见 README「发布清单」）。
+# 必须在任何 $COMPOSE 调用之前写好，否则 compose 连 config 都渲染不出来。
+# 与 1-1 的对齐：全部一方镜像的标签就是 $YX_TAG（<短SHA8>-<平台>，build-provenance
+# 门禁保证干净且已推送）——清单不再引入第二套标签机制，也没有「外部发布链保留
+# 旧值」（1-1 起 study-press/photo-deck/browser 都由本脚本 compose 批次构建）。
+# 回滚不再靠编辑清单：按 README「按提交号回滚」checkout 旧提交重跑 deploy.sh，
+# 清单随该提交自然重新生成。
+cat > "$MANIFEST" <<EOF_MANIFEST
+# 发布清单：deploy.sh 生成，勿手改；不进 git。
+# 标签 = 本次提交的批次标签（YX_TAG，build-provenance 门禁保证可追溯）。
+# 重新生成：重跑 deploy.sh。回滚：checkout 旧提交后重跑 deploy.sh（README 有步骤）。
+# A5 试点渲染镜像（YX_A5_RENDERER_IMAGE）不在此：激活试点时配在 .env 里
+#（清单不含该键，.env 的值自然生效）；A5 镜像钉 YX_A5_*_IMAGE 同理。
+YX_LITELLM_IMAGE=${YX_LITELLM_IMAGE}
+YX_SPAWNER_IMAGE=yx-spawner:${YX_TAG}
+YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:${YX_TAG}
+YX_WEB_PROXY_IMAGE=yx-web-proxy:${YX_TAG}
+YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
+YX_STUDY_BACKEND_IMAGE=yx-study-backend:${YX_TAG}
+YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
+YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
+EOF_MANIFEST
+chmod 0644 "$MANIFEST"
+echo "  发布清单已写入（批次标签 ${YX_TAG}）"
 # spawner 镜像需要宿主机 docker CLI 二进制（客户端版本与 daemon 一致；
 # download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
 cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
