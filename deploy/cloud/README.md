@@ -263,47 +263,68 @@ docker compose -f docker-compose.yml --env-file .env --env-file release-manifest
 ```sh
 ssh <生产机>
 cd /root/yx-workbench-cloud/deploy/cloud
-bash release.sh                # 正常发布（冒烟 --quick）
-bash release.sh --full-smoke   # 冒烟升级为完整链路（注册→实例→隔离矩阵）
-bash release.sh --mock         # 切回零费用 mock 上游（其余照常）
+YX_OPERATOR=<你的名字> bash release.sh                # 正常发布（冒烟 --quick，零费用）
+YX_OPERATOR=<你的名字> bash release.sh --full-smoke   # 冒烟升级为完整链路（注册→实例→隔离矩阵）
+YX_OPERATOR=<你的名字> bash release.sh --llm-chain    # 冒烟追加真实上游探针（真实计费！见下）
+YX_OPERATOR=<你的名字> bash release.sh --mock         # 切回零费用 mock 上游（其余照常）
 ```
+
+**操作人是硬门槛**：生产是共享 root 登录，操作人解析为 root/unknown 时
+发布被拒绝（退出码 2）——「操作人 root」的日志等于没有审计。取值
+`YX_OPERATOR` > `SUDO_USER` > 系统登录用户，请每次显式带上。
 
 顺序与门禁：
 
 1. **部署锁**（`deploy/cloud/.release-lock`）：内核 flock——经 python3 fcntl
    抢锁后 exec 重入自身，持有期=进程生命期。同一时刻只允许一个发布；
-   后来的被明确拒绝（退出码 3，stderr 打印持有者 pid/操作人/开始时间）。
-   进程死亡（含 kill -9）锁由内核自动释放，没有「忘放锁」和死锁；发布中
-   被 kill 时，仍在运行的部署子进程继承锁继续持有——后来者要等它退出，
-   这是设计语义不是缺陷。
-2. **前置检查**（失败零副作用，不部署）：.env/deploy.sh/ops/backup.sh 就位、
-   构建种子 sha256 校验、build-provenance（干净+已推送）、compose config
-   用本批次标签渲染通过。
+   后来的被明确拒绝（退出码 3，stderr 打印持有者 pid/操作人/开始时间 +
+   fd 排查指引——锁的实际持有者可能是上个发布遗留的孤儿部署子进程，
+   用 `lsof`/`fuser` 查真正持有 fd 的进程）。进程死亡（含 kill -9）锁由
+   内核自动释放，没有「忘放锁」和死锁；发布中被 kill 时，仍在运行的
+   部署子进程继承锁继续持有——后来者要等它退出，这是设计语义不是缺陷。
+2. **前置检查**（失败零副作用，不部署不备份）：.env/deploy.sh/backup.sh/
+   smoke.sh 就位、运行环境（Linux+root+docker+runsc，与 deploy.sh 硬失败面
+   对齐）、构建种子 sha256 校验、build-provenance（干净+已推送）、
+   A5 派生校验（write-release-manifest.sh --validate-only 纯校验：开关真值/
+   COMPOSE_PROFILES 一致性/密钥目录/镜像钉存在性）、compose config 用本批次
+   标签渲染通过、备份盘空间底线（默认 2GiB）。
 3. **发布前备份**：ops/backup.sh（1-6，暖备份：两个 PG 库 + 全部数据卷 +
    /etc/yx）。产物在 `/root/yx-backups/release/`（与每日备份分开，不挤占
-   保留名额）。备份失败（exit 1/2）发布中止——**没有备份底牌不部署**；
+   保留名额；输出根经 CLI `--output-root` 传入，/etc/yx-backup.conf 无法
+   改道）。备份失败（exit 1/2）发布中止——**没有备份底牌不部署**；
    exit 3（无异地副本）/4（partial_warnings，活跃卷读取中变更是常态）如实
-   警告放行并记入发布日志。发布备份不替代每日定时备份：定时备份是「平时」
-   的灾难恢复点，发布前备份是「变更前一刻」的回滚点，时间点语义不同互为
-   补充。一致性口径：不停写（实例在发布期间继续运行，暖备份最多丢发布
-   窗口内的少量写入，与定时备份恢复粒度相同）——ops/README 里「停写窗口」
-   是 1-2 的决策事项，此处决策就是不停写，理由如上。
+   警告放行并记入发布日志。rc 自述成功不算数：新产物目录必须真实存在且
+   含 manifest.json+SHA256SUMS，否则按备份失败中止。保留最近 8 份
+   （`YX_RELEASE_BACKUP_PRUNE_KEEP` 可改）——备份在根分区，无限累积有
+   写满磁盘的平台中断事故先例。发布备份不替代每日定时备份：定时备份是
+   「平时」的灾难恢复点，发布前备份是「变更前一刻」的回滚点，时间点
+   语义不同互为补充。一致性口径：不停写（实例在发布期间继续运行，暖
+   备份最多丢发布窗口内的少量写入，与定时备份恢复粒度相同）——
+   ops/README 里「停写窗口」是 1-2 的决策事项，此处决策就是不停写，
+   理由如上。
 4. `bash deploy.sh`（构建/起栈/迁移/nftables，含它自己的全部门禁）。
-5. **冒烟**：默认 `smoke.sh --quick`（栈健康+网关链+研学后端，mock 上游
-   零费用）。冒烟失败=发布失败（日志如实记录，回滚或修栈需人工定夺）。
-   计费门禁（billing-gate，1-4）可在发布前后独立跑：`node billing-gate/run.mjs`
-   ——它验证的是网关计量接线不是部署产物，默认不进发布链路。
-6. **发布日志**：`docs/ops/release-log.md` 追加一条（UTC 时间、操作人、
-   提交号、镜像批次标签、备份、冒烟、结果）。拿到锁之后每次执行一条，
-   失败的也记（备注写明死在哪一步）。该文件是服务器本地 append-only
-   产物：仓库里这份是格式锚点，服务器上的条目更多；它和 `.release-lock`
-   是仅有的两个豁免 build-provenance 脏检查的路径（都是运行时状态，
-   不进镜像——不豁免则「发布一次树就变脏、永远无法再发布」死锁，
-   见 build-provenance.sh 头注）。
+5. **冒烟**：默认 `smoke.sh --quick`（栈健康 + 网关零费用接线验证 +
+   研学后端）。**默认冒烟零模型调用、零费用**：网关链只做 key 签发/
+   吊销/模型清单的接线验证（写 LiteLLM 数据库、不触上游）。`--llm-chain`
+   追加真实上游探针（一次文本+一次 1024×1024 生图，生产配置下真实计费，
+   与仓库「测试不生图」红线直接相关）——只能运维显式加，探针前静态断言
+   计量接线在场（litellm 容器 YX_BUDGET_URL/TOKEN 非空），缺失拒绝裸跑。
+   「预留+结算计量证据」验证是 billing-gate 的职责（mock 装配零费用，
+   `node billing-gate/run.mjs`），按设计独立运行不进发布链路。
+   冒烟失败=发布失败（日志如实记录，回滚或修栈需人工定夺）。
+6. **发布日志**：`docs/ops/release-log.md`。前置通过后先落一条
+   「结果 in_progress」，收尾把同一条原位改写为终态（success/failed/
+   aborted）——一次正常发布恰好一条。被 SIGKILL 的发布留下永恒的
+   in_progress 行（墓碑，备注带 pid 可对照 lsof/fuser）：行龄过长且
+   进程已死 = 发布被杀死，孤儿部署可能已把栈改了一半且无人冒烟——
+   栈状态必须人工核实。该文件是服务器本地 append-only 产物：仓库里
+   这份是格式锚点，服务器上的条目更多；它和 `.release-lock` 是仅有的
+   两个豁免 build-provenance 脏检查的路径（精确路径等值豁免，都是
+   运行时状态不进镜像——不豁免则「发布一次树就变脏、永远无法再发布」
+   死锁，见 build-provenance.sh 头注）。
 
-回滚仍是「按提交号回滚」：checkout 旧提交再跑 `bash release.sh`（备份自动
-在回滚前再做一次）。操作人标识：`YX_OPERATOR` 环境变量优先，缺省取系统
-登录用户。
+回滚仍是「按提交号回滚」：checkout 旧提交再跑 `YX_OPERATOR=<名字> bash release.sh`
+（备份自动在回滚前再做一次）。
 
 `bash deploy/cloud/release-selftest.sh` 是离线自测（mock 仓库+桩，不碰生产）：
 演示两个发布并发时后者被明确拒绝、kill -9 后的锁行为、备份/部署/冒烟各
@@ -346,9 +367,10 @@ bash deploy.sh    # 首次装机用 deploy.sh（备份系统未就位）；此�
 ### 首次冒烟
 
 ```sh
-./smoke.sh            # 全链路：注册×2→登录→实例创建→代理→隔离矩阵（云上本地跑，--resolve 本机）
+./smoke.sh            # 全链路：注册×2→登录→实例创建→代理→隔离矩阵（云上本地跑，--resolve 本机；零模型调用）
 YX_SMOKE_RESOLVE=off ./smoke.sh   # 公网形态（走真实 DNS，需要先加好 A 记录）
-./smoke.sh --quick    # 只验网关链+研学后端（不起实例）
+./smoke.sh --quick    # 只验网关接线+研学后端（不起实例；零模型调用）
+./smoke.sh --llm-chain [--quick]  # 追加真实上游探针（文本+生图各一次，生产配置下真实计费——只在你明确要验证真实上游链路时用）
 ```
 
 计费门禁（文本/生图/A5/PPT 四条路径的预留+结算证据冒烟，全程 mock 上游零费用，

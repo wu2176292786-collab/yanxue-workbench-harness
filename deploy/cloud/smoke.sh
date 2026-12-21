@@ -2,12 +2,38 @@
 # Wave2 全链路冒烟（在云服务器仓库副本里执行）。
 #
 #   ./smoke.sh            完整冒烟：注册→登录→实例创建→代理→网关链→隔离矩阵
-#   ./smoke.sh --quick    只做无实例层（栈健康 + 网关链 + mock 直连）
+#   ./smoke.sh --quick    只做无实例层（栈健康 + 网关接线 + 研学后端）
+#   ./smoke.sh --llm-chain [--quick]   追加真实上游探针（见下，生产配置下真实计费）
 #
-# 全部通过才输出 SMOKE PASS；任一失败输出明细并以非 0 退出。不产生任何真实费用。
+# 全部通过才输出 SMOKE PASS；任一失败输出明细并以非 0 退出。
+#
+# ── 费用语义（2026-12-21 PR #31 评审 P1 返修）──────────────────────────────
+#
+# 默认（不带 --llm-chain）零模型调用：网关链只做「接线验证」——用 master key
+# 签发/吊销一把临时虚拟密钥并读取模型清单。key 签发只写 LiteLLM 数据库、
+# 不触任何上游模型，证明的是「管理面认证 + 密钥账本 + 模型配置」三层接线活着；
+# 真正的「预留+结算计量证据」验证是 billing-gate 的职责（mock 装配零费用，
+# 见 billing-gate/README），不在本冒烟重复。
+#
+# --llm-chain 是显式付费探针：向真实上游发一次文本请求（max_tokens=8）和一次
+# 1024×1024 生图。生产配置下这是真实计费调用（仓库红线「测试不生图」），只在
+# 运维明确要验证真实上游链路时手工加这个开关——它绝不是默认值，也不是
+# release.sh 的默认冒烟形态。调用前后会静态断言计量接线在场
+#（litellm 容器必须带 YX_BUDGET_URL/YX_BUDGET_TOKEN，否则请求即便成功也是
+# 计量裸接线事故形态——这条断言零成本，但抓不住「接线在而运行中失灵」，
+# 那个层次只有 billing-gate 的证据断言能覆盖）。
 
 set -uo pipefail
 cd "$(dirname "$0")"
+
+LLM_CHAIN=0
+QUICK=0
+for a in "$@"; do
+  case "$a" in
+    --llm-chain) LLM_CHAIN=1 ;;
+    --quick) QUICK=1 ;;
+  esac
+done
 
 # 内测 HTTPS+自签证书：curl 全部加 -k。云上本地跑时域名不通（DNS 记录靠用户加），
 # 用 --resolve 把域名单独映射到 127.0.0.1（见 proxy_probe）。
@@ -32,7 +58,8 @@ step "0 栈健康"
 SPAWNER_HEALTH=$($CURL -fsS --max-time 5 "$BASE_URL/healthz" 2>/dev/null) \
   && ok "spawner /healthz" || bad "spawner /healthz" "$($CURL -sS --max-time 5 "$BASE_URL/healthz" 2>&1 | head -c 200)"
 
-# 网关链：宿主 → gateway-front 不通（只在 tenant 网），但从 spawner 容器内验证 GW 链
+# 网关链：宿主 → gateway-front 不通（只在 tenant 网），但从 spawner 容器内验证 GW 链。
+# 默认只做零费用接线验证（key 签发/吊销 + 模型清单）；真实上游探针只在 --llm-chain 下运行。
 MASTER_KEY="$(grep -E '^LITELLM_MASTER_KEY=' .env | tail -1 | cut -d= -f2)"
 GW_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
 const key = process.env.K;
@@ -41,6 +68,51 @@ const key = process.env.K;
     method: "POST",
     headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     body: JSON.stringify({key_alias: "smoke-probe-" + Date.now(), max_budget: 0.01})
+  });
+  if (!gen.ok) { console.log("GEN_FAIL:" + gen.status); process.exit(1) }
+  const {key: vk} = await gen.json();
+  // 模型清单：证明模型配置加载（读操作，零费用）
+  const models = await fetch("http://172.32.40.10:4000/v1/models", {
+    headers: {"Authorization": "Bearer " + vk}
+  });
+  if (!models.ok) { console.log("MODELS_FAIL:" + models.status); process.exit(1) }
+  // 用完即吊销，不留垃圾密钥
+  const del = await fetch("http://172.32.40.10:4000/key/delete", {
+    method: "POST",
+    headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+    body: JSON.stringify({keys: [vk]})
+  }).catch(() => null);
+  if (!del || !del.ok) { console.log("DEL_FAIL"); process.exit(1) }
+  console.log("GW_WIRING_OK")
+})().catch(e => { console.log("ERR:" + e.message); process.exit(1) })
+' 2>&1) || true
+if echo "$GW_TEST" | grep -q GW_WIRING_OK; then
+  ok "网关接线：key签发→模型清单→吊销（零模型调用）"
+else
+  bad "网关接线" "$(echo "$GW_TEST" | head -c 300)"
+fi
+
+# ── 真实上游探针（仅 --llm-chain；生产配置下真实计费）────────────────────
+# 探针前的计量接线静态断言：litellm 容器环境必须带预算钩子接线——缺失时
+# 即便请求成功也是「计量裸接线」事故形态（billing-gate 的事故注入演示同款），
+# 不许拿真实费用去验证一条本来就不计费的链。
+if [ "$LLM_CHAIN" = "1" ]; then
+  step "0b 真实上游探针（--llm-chain，生产配置下真实计费）"
+  METERING_ENV="$(docker exec yx-cloud-litellm-1 sh -c 'echo "$YX_BUDGET_URL|$YX_BUDGET_TOKEN"' 2>/dev/null || echo '|')"
+  METER_URL="${METERING_ENV%%|*}"
+  METER_TOK="${METERING_ENV##*|}"
+  if [ -n "$METER_URL" ] && [ -n "$METER_TOK" ]; then
+    ok "计量接线在场（litellm 钩子预算配置非空——运行态证据归 billing-gate）"
+  else
+    bad "计量接线" "litellm 容器缺 YX_BUDGET_URL/YX_BUDGET_TOKEN——真实探针会裸跑不计费，拒绝继续"
+  fi
+  LLM_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
+const key = process.env.K;
+(async () => {
+  const gen = await fetch("http://172.32.40.10:4000/key/generate", {
+    method: "POST",
+    headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+    body: JSON.stringify({key_alias: "smoke-llm-probe-" + Date.now(), max_budget: 0.01})
   });
   if (!gen.ok) { console.log("GEN_FAIL:" + gen.status); process.exit(1) }
   const {key: vk} = await gen.json();
@@ -59,19 +131,19 @@ const key = process.env.K;
   const imgBody = await img.text();
   if (!img.ok) { console.log("IMG_FAIL:" + img.status + ":" + imgBody.slice(0, 200)); process.exit(1) }
   if (!imgBody.includes("b64_json") && !imgBody.includes("url")) { console.log("IMG_SHAPE:" + imgBody.slice(0, 200)); process.exit(1) }
-  // 用完即吊销，不留垃圾密钥
   await fetch("http://172.32.40.10:4000/key/delete", {
     method: "POST",
     headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     body: JSON.stringify({keys: [vk]})
   }).catch(() => {});
-  console.log("GW_CHAIN_OK")
+  console.log("LLM_CHAIN_OK")
 })().catch(e => { console.log("ERR:" + e.message); process.exit(1) })
 ' 2>&1) || true
-if [ "${GW_TEST##*$'\n'}" = "GW_CHAIN_OK" ] || echo "$GW_TEST" | grep -q GW_CHAIN_OK; then
-  ok "网关链：key签发→文本(mock)→生图(mock)→吊销"
-else
-  bad "网关链" "$(echo "$GW_TEST" | head -c 300)"
+  if echo "$LLM_TEST" | grep -q LLM_CHAIN_OK; then
+    ok "真实上游探针：文本+生图各一次（真实计费，操作人显式 --llm-chain）"
+  else
+    bad "真实上游探针" "$(echo "$LLM_TEST" | head -c 300)"
+  fi
 fi
 
 # 研学后端：实例视角（tenant 网内的容器里 curl study-backend）
@@ -85,7 +157,7 @@ fetch("http://172.32.40.11:8896/api/materials").then(r => r.json()).then(j => {
 echo "$STUDY_TEST" | grep -q STUDY_OK && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oP 'materials=\d+')）" \
   || bad "研学后端" "$(echo "$STUDY_TEST" | head -c 200)"
 
-if [ "${1:-}" = "--quick" ]; then
+if [ "$QUICK" = "1" ]; then
   echo; echo "── quick 模式到此结束"
   echo "PASS=$PASS FAIL=$FAIL"
   [ "$FAIL" -eq 0 ] && echo "SMOKE PASS (quick)" || echo "SMOKE FAIL"

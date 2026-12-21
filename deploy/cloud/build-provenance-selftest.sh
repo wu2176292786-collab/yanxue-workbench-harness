@@ -181,9 +181,46 @@ else
 fi
 rm -rf "$WORK/unpushed/deploy"
 
+# ── 情形 6e：豁免是精确路径等值，相似路径不得蹭豁免（PR #31 评审 P2-5）───
+# 子串豁免的实测漏洞：docs/ops/release-log.md.bak / release-log.md~ /
+# deploy/cloud/.release-lock-notes 全部曾被放行——豁免面被静默扩大。
+# 精确等值后这些路径必须照旧判脏。
+mkdir -p "$WORK/unpushed/docs/ops"
+echo backup-copy > "$WORK/unpushed/docs/ops/release-log.md.bak"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>/dev/null; then
+  bad "精确豁免失守：release-log.md.bak 被放行（子串豁免回潮）"
+else
+  note "情形 6e：docs/ops/release-log.md.bak 不豁免（精确等值）"
+fi
+echo tilde-copy > "$WORK/unpushed/docs/ops/release-log.md~"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>/dev/null; then
+  bad "精确豁免失守：release-log.md~ 被放行"
+else
+  note "情形 6f：docs/ops/release-log.md~ 不豁免（精确等值）"
+fi
+rm -rf "$WORK/unpushed/docs"
+mkdir -p "$WORK/unpushed/deploy/cloud"
+echo notes > "$WORK/unpushed/deploy/cloud/.release-lock-notes"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>/dev/null; then
+  bad "精确豁免失守：.release-lock-notes 被放行"
+else
+  note "情形 6g：deploy/cloud/.release-lock-notes 不豁免（精确等值）"
+fi
+# 正例保底：精确豁免收紧后合法豁免路径仍然生效（防「一刀切全拒」过矫正）
+rm -f "$WORK/unpushed/deploy/cloud/.release-lock-notes"
+printf 'pid=1\nop=ghost\nstart=1\n' > "$WORK/unpushed/deploy/cloud/.release-lock"
+mkdir -p "$WORK/unpushed/docs/ops"
+echo "## 发布记录" >> "$WORK/unpushed/docs/ops/release-log.md"
+if bash "$SCRIPT" "$WORK/unpushed" >/dev/null 2>/dev/null; then
+  note "情形 6h：两个合法豁免路径（锁+日志）同时存在时仍判干净"
+else
+  bad "精确豁免过矫正：合法豁免路径被拒"
+fi
+rm -rf "$WORK/unpushed/deploy" "$WORK/unpushed/docs"
+
 echo
 if [ "$fail_count" -gt 0 ]; then
   echo "build-provenance 自测：$fail_count 项失败" >&2
   exit 1
 fi
-echo "build-provenance 自测：全部通过（3 种情形 + 未跟踪文件变体 + deploy.sh 调用片段正负例 + 发布日志豁免两例）"
+echo "build-provenance 自测：全部通过（3 种情形 + 未跟踪文件变体 + deploy.sh 调用片段正负例 + 豁免正反例 8 项）"

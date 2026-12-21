@@ -7,20 +7,27 @@
 #（真实 git 仓库 + 本地裸仓库当 origin），用 release.sh 的真实代码跑完整
 # 发布流程；外部依赖（deploy.sh / backup.sh / smoke.sh / docker）用桩替代——
 # 被测的是 release.sh 的编排逻辑：前置检查顺序、锁的互斥与崩溃恢复、备份
-# 门禁语义、发布日志追加。
+# 门禁语义、发布日志。
 #
 # 覆盖场景：
-#   1. happy path：完整发布成功，日志新增一条含提交号/镜像标签/操作人/结果；
+#   1. happy path：完整发布成功，日志恰好一条含提交号/镜像标签/操作人/结果；
 #   2. 并发互斥（验收标准）：两个发布同时执行，后一个被明确拒绝（退出码 3）；
 #   3. 锁日志零密钥：锁文件与发布日志都不含 .env 里的密钥值；
 #   4. deploy 失败：结果 failed、备注含原因、锁释放、日志如实记录；
 #   5. 冒烟失败：部署成功但冒烟 FAIL → 整体 failed；
 #   6. 备份失败（exit 1）→ 发布中止，deploy 根本不执行；
 #   7. 备份 exit 3（未配置异地）→ 警告放行，日志如实记 ok-no-offsite；
-#   8. 崩溃恢复：kill -9 杀掉持锁主进程后，仍在运行的部署子进程继续持有锁
+#   8. 崩溃恢复：kill -9 主进程后部署子进程继续持锁 + in_progress 墓碑留下；
 #   9. 锁文件陈旧内容不影响持锁判定（flock 语义在 fd 不在文件内容）；
 #  10. 双人闸门口径竞抢：两个发布同一时刻放行，恰好一个成功一个被拒；
-#  11. 前置门禁：脏工作树（非豁免文件）时发布在前置检查被拒，不写日志。
+#  11. 前置门禁：脏工作树（非豁免文件）时发布在前置检查被拒，不写日志；
+#  12. 操作人注入：YX_OPERATOR 含「 | 结果 success」不会伪造日志字段；
+#  13. 审计门槛：操作人解析为 root 时拒绝发布（退出码 2）；
+#  14. 相对路径调用：bash deploy/cloud/release.sh（cwd=仓库根）正常完成；
+#  15. SIGTERM 记 aborted：可捕获信号进 EXIT trap，墓碑原位改写为终态；
+#  16. 备份产物核验：rc 0 但无 manifest 产物时按备份失败中止；
+#  17. A5 校验前置：YX_A5_PILOT_ON=0（非法真值）在前置被拒；
+#  18. smoke.sh 费用静态约束：images/generations 只存在于 --llm-chain 门内。
 
 set -uo pipefail
 
@@ -41,7 +48,7 @@ git -C "$WORK/base" init -q -b main
 git -C "$WORK/base" config user.email selftest@example.invalid
 git -C "$WORK/base" config user.name selftest
 mkdir -p "$WORK/base/deploy/cloud/seeds" "$WORK/base/deploy/cloud/ops" "$WORK/base/docs/ops"
-cp "$HERE/release.sh" "$HERE/build-provenance.sh" "$WORK/base/deploy/cloud/"
+cp "$HERE/release.sh" "$HERE/build-provenance.sh" "$HERE/write-release-manifest.sh" "$WORK/base/deploy/cloud/"
 cp "$HERE/seeds/verify.sh" "$WORK/base/deploy/cloud/seeds/"
 
 # 种子：一份自造的小文件 + 对应清单（真实 verify.sh + 真实 sha256 逻辑）
@@ -92,18 +99,36 @@ exit "${STUB_DEPLOY_RC:-0}"
 EOF
 cat > "$WORK/stubs/backup.sh" <<'EOF'
 #!/usr/bin/env bash
-# backup.sh 桩：pg_dump 关键字占位（release.sh 前置检查 grep 它）
+# backup.sh 桩：pg_dump 关键字占位（release.sh 前置检查 grep 它）。
+# 解析 --output-root/--prune-keep（release.sh 经 CLI 传入，优先级最高），
+# 顺带断言这两个参数确实到场——CLI 传递中断时（比如又退回去走环境变量）
+# 这个桩会让产物核验失败，场景断言立刻变红。
 set -uo pipefail
-out="${YX_BACKUP_OUTPUT_ROOT:?}"
+out=""
+saw_prune=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-root) out="$2"; shift 2 ;;
+    --prune-keep) saw_prune=1; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -n "$out" ] || { echo "stub: 缺 --output-root" >&2; exit 2; }
+[ "$saw_prune" = 1 ] || { echo "stub: 缺 --prune-keep" >&2; exit 2; }
 ts="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$out/$ts" || exit 1
-echo stub-manifest > "$out/$ts/manifest.json"
+# STUB_BACKUP_NO_MANIFEST=1 模拟「rc 自述成功但产物残缺」的错位形态
+if [ "${STUB_BACKUP_NO_MANIFEST:-}" != "1" ]; then
+  echo stub-manifest > "$out/$ts/manifest.json"
+  echo stub-sums > "$out/$ts/SHA256SUMS"
+fi
 echo "[yx-backup] 备份完成: ${out}/${ts}（stub）"
 exit "${STUB_BACKUP_RC:-0}"
 EOF
 cat > "$WORK/stubs/smoke.sh" <<'EOF'
 #!/usr/bin/env bash
-echo "SMOKE PASS (stub)"
+# smoke 桩：回显参数供调用链断言，STUB_SMOKE_RC 控制成败
+echo "SMOKE PASS (stub args: $*)"
 exit "${STUB_SMOKE_RC:-0}"
 EOF
 chmod +x "$WORK/stubs/deploy.sh" "$WORK/stubs/backup.sh" "$WORK/stubs/smoke.sh"
@@ -144,6 +169,7 @@ run_release() {
       YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
       YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
       YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-$name" \
+      YX_RELEASE_SKIP_ENV_CHECK=1 \
       YX_OPERATOR="selftest-op" \
       "$@" \
       bash release.sh >"$WORK/out-$name.log" 2>&1
@@ -182,6 +208,7 @@ echo "── 场景 1+2：两个发布同时执行（A 慢部署 4s，B 在其�
     YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
     YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
     YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-A" \
+    YX_RELEASE_SKIP_ENV_CHECK=1 \
     YX_OPERATOR="selftest-op" \
     STUB_DEPLOY_SLEEP=4 \
     bash release.sh >"$WORK/out-A.log" 2>&1
@@ -200,10 +227,11 @@ fi
 
 # B 在 A 持锁期间启动——必须被明确拒绝
 run_release B STUB_DEPLOY_SLEEP=0.5
-if [ "$(rc_of B)" = "3" ] && grep -q "另一个发布正在进行" "$WORK/out-B.log"; then
-  ok "场景 2（验收标准）：B 被明确拒绝——退出码 3 + 持有者信息（$(grep '另一个发布' "$WORK/out-B.log" | head -c 120)…）"
+if [ "$(rc_of B)" = "3" ] && grep -q "另一个发布正在进行" "$WORK/out-B.log" \
+   && grep -q "lsof" "$WORK/out-B.log"; then
+  ok "场景 2（验收标准）：B 被明确拒绝——退出码 3 + 持有者信息 + fd 排查指引（$(grep '另一个发布' "$WORK/out-B.log" | head -c 100)…）"
 else
-  bad "场景 2：B 未被正确拒绝（rc=$(rc_of B)）——$(tail -4 "$WORK/out-B.log")"
+  bad "场景 2：B 未被正确拒绝（rc=$(rc_of B)）——$(tail -5 "$WORK/out-B.log")"
 fi
 # B 被拒绝时不应写日志（没拿到锁的执行不是一次发布）
 if [ -f "$REPO/docs/ops/release-log.md" ]; then
@@ -220,7 +248,7 @@ else
   bad "场景 1a：A 未成功（rc=$(cat "$WORK/rc-A" 2>/dev/null || echo '?')）——$(tail -6 "$WORK/out-A.log")"
 fi
 
-# 验收标准：发布后日志多一条含提交号、镜像标签、操作人的记录
+# 验收标准：发布后日志恰好一条（in_progress 原位改写为终态，不新增行）
 LOG="$REPO/docs/ops/release-log.md"
 if [ -f "$LOG" ]; then
   line_count="$(grep -c '^- ' "$LOG" || true)"
@@ -232,8 +260,9 @@ if [ -f "$LOG" ]; then
   echo "$last_line" | grep -q "结果 success" || missing="$missing 成功结果"
   echo "$last_line" | grep -q "备份 ok" || missing="$missing 备份结果"
   echo "$last_line" | grep -q "冒烟 pass" || missing="$missing 冒烟结果"
+  echo "$last_line" | grep -q "in_progress" && missing="$missing 残留in_progress"
   if [ -z "$missing" ] && [ "$line_count" = "1" ]; then
-    ok "场景 1b（验收标准）：日志新增一条完整记录——提交/镜像/操作人/备份/冒烟/结果齐全"
+    ok "场景 1b（验收标准）：日志恰好一条完整记录——提交/镜像/操作人/备份/冒烟/结果齐全"
     echo "      记录：$(echo "$last_line" | head -c 200)"
   else
     bad "场景 1b：日志记录缺:${missing}（行数 ${line_count}）——$last_line"
@@ -247,6 +276,14 @@ if lock_free; then
   ok "场景 1c：发布完成后锁释放（无死锁——flock 探测自由）"
 else
   bad "场景 1c：A 完成后锁仍被持有"
+fi
+
+# 锁文件与日志里的操作人一致（同一份净化值）且无未净化残留
+lock_op="$(sed -n 's/^op=//p' "$CLOUD/.release-lock" 2>/dev/null | head -1)"
+if [ "$lock_op" = "selftest-op" ]; then
+  ok "场景 1d：锁文件操作人净化一致（op=selftest-op，与日志同源）"
+else
+  bad "场景 1d：锁文件 op=$lock_op（期望 selftest-op）"
 fi
 
 # ── 场景 3：锁与日志零密钥 ────────────────────────────────────────────────
@@ -264,7 +301,6 @@ fi
 # ── 场景 4：deploy 失败 ──────────────────────────────────────────────────
 echo
 echo "── 场景 4：deploy.sh 失败"
-before_count="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
 run_release D STUB_DEPLOY_RC=1
 dline="$(grep '^- ' "$LOG" | tail -1)"
 if [ "$(rc_of D)" = "1" ] \
@@ -315,9 +351,10 @@ else
   bad "场景 7：rc=$(rc_of G) 行=$gline"
 fi
 
-# ── 场景 8：崩溃恢复（kill -9 主进程 → 部署子进程继续持锁 → 子进程退出后自动释放）─
+# ── 场景 8：崩溃恢复（kill -9 主进程 → 子进程持锁 + in_progress 墓碑）─────
 echo
 echo "── 场景 8：持锁主进程被 kill -9"
+tombstone_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
 (
   cd "$CLOUD" || exit 99
   env -i PATH="$TEST_PATH" HOME="$HOME" USER="$(id -un)" \
@@ -325,53 +362,67 @@ echo "── 场景 8：持锁主进程被 kill -9"
     YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
     YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
     YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-H" \
+    YX_RELEASE_SKIP_ENV_CHECK=1 \
+    YX_OPERATOR="selftest-op" \
     STUB_DEPLOY_SLEEP=6 \
     bash release.sh >/dev/null 2>&1
 ) &
 H_BG=$!
-# 等锁被持有且部署已开始（锁文件里有持锁者 pid，且备份已产出说明进入 deploy 阶段）
+# 等部署阶段开始（备份产物目录出现 = 前置已过、in_progress 已落、deploy 已起）。
+# 持有者 pid 必须在这之后才读：锁文件是持久文件，发布启动前的旧内容（上一场
+# 发布的 pid）一直在里面——先读 pid 再等产出会拿到 stale pid，kill 打空、
+# 全靠误杀外层壳凑出半个正确语义（selftest 首跑实证）。
 tries=0
-while ! grep -q '^pid=[0-9]' "$CLOUD/.release-lock" 2>/dev/null && [ "$tries" -lt 60 ]; do
+while [ -z "$(ls "$WORK/backups-H" 2>/dev/null)" ] && [ "$tries" -lt 60 ]; do
   sleep 0.25; tries=$((tries + 1))
 done
 holder_pid="$(sed -n 's/^pid=//p' "$CLOUD/.release-lock" 2>/dev/null | head -1)"
-case "$holder_pid" in ''|*[!0-9]*)
-  bad "场景 8 前置：没等到持锁者 pid（锁文件内容：$(cat "$CLOUD/.release-lock" 2>/dev/null | tr '\n' ' ')）"
-  ;;
-*)
-  # 等到 deploy 阶段开始（备份产物目录出现）再杀——否则杀在备份阶段，语义不同
-  tries=0
-  while [ -z "$(ls "$WORK/backups-H" 2>/dev/null)" ] && [ "$tries" -lt 60 ]; do
-    sleep 0.25; tries=$((tries + 1))
-  done
-  kill -9 "$holder_pid" 2>/dev/null
-  kill -9 "$H_BG" 2>/dev/null
-  wait "$H_BG" 2>/dev/null
-  sleep 0.3
-  # 主进程死了，但 deploy 子进程（stub sleep 6）继承锁 fd 还活着——锁必须仍被持有。
-  # 这是设计语义：工作确实还没完，后来者不该踩着半成品继续部署。
-  run_release I STUB_DEPLOY_SLEEP=0.3
-  if [ "$(rc_of I)" = "3" ] && grep -q "另一个发布正在进行" "$WORK/out-I.log"; then
-    ok "场景 8a：kill -9 主进程后锁仍被部署子进程持有——新发布被正确拒绝"
-  else
-    bad "场景 8a：rc=$(rc_of I)（期望 3）——$(tail -4 "$WORK/out-I.log")"
-  fi
-  # 子进程退出（sleep 6 结束）后 fd 关闭，内核锁自动释放——不需任何回收逻辑
-  tries=0
-  while ! lock_free && [ "$tries" -lt 48 ]; do
-    sleep 0.25; tries=$((tries + 1))
-  done
-  if lock_free; then
-    run_release I2 STUB_DEPLOY_SLEEP=0.3
-    if [ "$(rc_of I2)" = "0" ]; then
-      ok "场景 8b：部署子进程退出后内核锁自动释放——后续发布成功（零回收代码）"
+case "$holder_pid" in
+  ''|*[!0-9]*)
+    bad "场景 8 前置：没等到持锁者 pid（锁文件内容：$(cat "$CLOUD/.release-lock" 2>/dev/null | tr '\n' ' ')）"
+    ;;
+  *)
+    kill -9 "$holder_pid" 2>/dev/null
+    kill -9 "$H_BG" 2>/dev/null
+    wait "$H_BG" 2>/dev/null
+    sleep 0.3
+    # in_progress 墓碑：SIGKILL 不可捕获，留下的 in_progress 行是唯一真实证据
+    tombstone_line="$(grep 'in_progress' "$LOG" 2>/dev/null | tail -1)"
+    if [ -n "$tombstone_line" ] && echo "$tombstone_line" | grep -q "pid=$holder_pid"; then
+      ok "场景 8t：kill -9 后留下 in_progress 墓碑（pid=$holder_pid 可对照锁文件）"
     else
-      bad "场景 8b：rc=$(rc_of I2)——$(tail -4 "$WORK/out-I2.log")"
+      bad "场景 8t：无墓碑或 pid 不符——行=$tombstone_line"
     fi
-  else
-    bad "场景 8b 前置：部署子进程退出后锁仍未释放（内核 flock 语义失效？）"
-  fi
-  ;;
+    # 主进程死了，但 deploy 子进程（stub sleep 6）继承锁 fd 还活着——锁必须仍被持有。
+    # 这是设计语义：工作确实还没完，后来者不该踩着半成品继续部署。
+    run_release I STUB_DEPLOY_SLEEP=0.3
+    if [ "$(rc_of I)" = "3" ] && grep -q "另一个发布正在进行" "$WORK/out-I.log"; then
+      ok "场景 8a：kill -9 主进程后锁仍被部署子进程持有——新发布被正确拒绝"
+    else
+      bad "场景 8a：rc=$(rc_of I)（期望 3）——$(tail -4 "$WORK/out-I.log")"
+    fi
+    # 子进程退出（sleep 6 结束）后 fd 关闭，内核锁自动释放——不需任何回收逻辑
+    tries=0
+    while ! lock_free && [ "$tries" -lt 48 ]; do
+      sleep 0.25; tries=$((tries + 1))
+    done
+    if lock_free; then
+      run_release I2 STUB_DEPLOY_SLEEP=0.3
+      if [ "$(rc_of I2)" = "0" ]; then
+        ok "场景 8b：部署子进程退出后内核锁自动释放——后续发布成功（零回收代码）"
+      else
+        bad "场景 8b：rc=$(rc_of I2)——$(tail -4 "$WORK/out-I2.log")"
+      fi
+      # I2 成功不能误把 H 的墓碑改成 success——墓碑必须仍是 in_progress
+      if grep 'in_progress' "$LOG" 2>/dev/null | grep -q "pid=$holder_pid"; then
+        ok "场景 8c：后续成功发布原位替换的是自己的行——旧墓碑原样保留"
+      else
+        bad "场景 8c：pid=$holder_pid 的墓碑消失或被改写——原位替换命中了错误的行"
+      fi
+    else
+      bad "场景 8b 前置：部署子进程退出后锁仍未释放（内核 flock 语义失效？）"
+    fi
+    ;;
 esac
 
 # ── 场景 9：锁文件陈旧/垃圾内容不影响持锁判定 ───────────────────────────
@@ -396,6 +447,8 @@ rm -f "$GATE"
     YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
     YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
     YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-K1" \
+    YX_RELEASE_SKIP_ENV_CHECK=1 \
+    YX_OPERATOR="selftest-op" \
     STUB_DEPLOY_GATE="$GATE" STUB_DEPLOY_SLEEP=1 bash release.sh >"$WORK/out-K1.log" 2>&1
   echo $? > "$WORK/rc-K1"
 ) &
@@ -406,6 +459,8 @@ K1_BG=$!
     YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
     YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
     YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-K2" \
+    YX_RELEASE_SKIP_ENV_CHECK=1 \
+    YX_OPERATOR="selftest-op" \
     STUB_DEPLOY_GATE="$GATE" STUB_DEPLOY_SLEEP=1 bash release.sh >"$WORK/out-K2.log" 2>&1
   echo $? > "$WORK/rc-K2"
 ) &
@@ -443,6 +498,210 @@ if [ "$(rc_of L)" = "1" ] \
   ok "场景 11：脏工作树——前置检查拒绝，不写日志、不部署（零副作用）"
 else
   bad "场景 11：rc=$(rc_of L) 日志行 ${log_lines_before}→${log_lines_after}——$(tail -4 "$WORK/out-L.log")"
+fi
+
+# ── 场景 12：操作人注入防护（评审 P2-6）───────────────────────────────────
+echo
+echo "── 场景 12：YX_OPERATOR 含日志分隔符注入"
+log_lines_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+run_release M STUB_DEPLOY_SLEEP=0.3 YX_OPERATOR='alice | 结果 success | injected'
+log_lines_after="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+mline="$(grep '^- ' "$LOG" | tail -1)"
+# 操作人字段（「操作人 」与「@」之间）必须不含竖线——竖线是字段分隔符，
+# 剥不掉就能伪造整条日志的其余字段（评审实测注入成功，现已修复）。
+op_field="$(printf '%s' "$mline" | sed -n 's/.*| 操作人 \([^@]*\)@.*/\1/p')"
+case "$op_field" in
+  *'|'*) inj=bad ;;
+  *)     inj=ok ;;
+esac
+# 字段结构完整性：「| 结果 」在全行必须恰好出现一次（真字段）。注入文本里
+# 的「结果 success」若连分隔符一起漏进来会出现第二次——伪造字段成立。
+result_fields="$(printf '%s' "$mline" | grep -o '| 结果 ' | wc -l | tr -d ' ')"
+if [ "$inj" = ok ] && [ "$(rc_of M)" = "0" ] && [ $((log_lines_after - log_lines_before)) = 1 ] \
+   && [ "$result_fields" = "1" ] && echo "$mline" | grep -q '结果 success'; then
+  ok "场景 12：操作人注入被净化——操作人字段 '${op_field}' 无分隔符，「| 结果 」恰好一处（真字段）"
+else
+  bad "场景 12：rc=$(rc_of M) 操作人字段='${op_field}' 结果字段数=${result_fields} 行=$mline"
+fi
+
+# ── 场景 13：审计门槛——操作人为 root 拒绝发布（评审 P2-6）──────────────────
+echo
+echo "── 场景 13：操作人 root 拒绝（共享 root 登录无审计）"
+log_lines_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+run_release N STUB_DEPLOY_SLEEP=0.3 YX_OPERATOR=root
+log_lines_after="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+if [ "$(rc_of N)" = "2" ] && grep -q "YX_OPERATOR" "$WORK/out-N.log" \
+   && [ "$log_lines_before" = "$log_lines_after" ]; then
+  ok "场景 13：操作人解析为 root——退出码 2 拒绝发布、不写日志（要求显式身份）"
+else
+  bad "场景 13：rc=$(rc_of N)（期望 2）日志行 ${log_lines_before}→${log_lines_after}——$(tail -3 "$WORK/out-N.log")"
+fi
+
+# ── 场景 14：相对路径调用（评审 P3-8）──────────────────────────────────────
+echo
+echo "── 场景 14：bash deploy/cloud/release.sh（cwd=仓库根）"
+(
+  cd "$REPO" || exit 99
+  env -i PATH="$TEST_PATH" HOME="$HOME" USER="$(id -un)" \
+    YX_RELEASE_DEPLOY_SCRIPT="$WORK/stubs/deploy.sh" \
+    YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
+    YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
+    YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-rel" \
+    YX_RELEASE_SKIP_ENV_CHECK=1 \
+    YX_OPERATOR="selftest-op" \
+    STUB_DEPLOY_SLEEP=0.3 \
+    bash deploy/cloud/release.sh >"$WORK/out-rel.log" 2>&1
+  echo $? > "$WORK/rc-rel"
+)
+if [ "$(cat "$WORK/rc-rel" 2>/dev/null)" = "0" ]; then
+  ok "场景 14：相对路径调用（cwd=仓库根）正常完成——\$0 已规范化"
+else
+  bad "场景 14：rc=$(cat "$WORK/rc-rel" 2>/dev/null || echo '?')——$(tail -3 "$WORK/out-rel.log")"
+fi
+
+# ── 场景 15：SIGTERM 记 aborted（可捕获信号终态化墓碑）────────────────────
+echo
+echo "── 场景 15：SIGTERM 杀掉部署中的发布"
+(
+  cd "$CLOUD" || exit 99
+  env -i PATH="$TEST_PATH" HOME="$HOME" USER="$(id -un)" \
+    YX_RELEASE_DEPLOY_SCRIPT="$WORK/stubs/deploy.sh" \
+    YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
+    YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
+    YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-T" \
+    YX_RELEASE_SKIP_ENV_CHECK=1 \
+    YX_OPERATOR="selftest-op" \
+    STUB_DEPLOY_SLEEP=8 \
+    bash release.sh >/dev/null 2>&1
+) &
+T_BG=$!
+tries=0
+while [ -z "$(ls "$WORK/backups-T" 2>/dev/null)" ] && [ "$tries" -lt 60 ]; do
+  sleep 0.25; tries=$((tries + 1))
+done
+t_pid="$(sed -n 's/^pid=//p' "$CLOUD/.release-lock" 2>/dev/null | head -1)"
+case "$t_pid" in
+  ''|*[!0-9]*)
+    bad "场景 15 前置：没拿到持锁 pid"
+    ;;
+  *)
+    kill -TERM "$t_pid" 2>/dev/null
+    # TERM trap 触发 exit → EXIT trap 记 aborted；等 deploy 孤儿退出后锁释放
+    tries=0
+    while ! lock_free && [ "$tries" -lt 60 ]; do sleep 0.25; tries=$((tries + 1)); done
+    wait "$T_BG" 2>/dev/null
+    aborted_line="$(grep 'pid='"$t_pid" "$LOG" 2>/dev/null | tail -1)"
+    # pid 备注只存在于原位替换前的 in_progress 行；终态行 pid 被剥掉。
+    # 找这一行的方法：流产行必含「结果 aborted」且时间在这次发布窗口——
+    # 直接找最新 aborted 行并验证它不含 in_progress。
+    last_aborted="$(grep '结果 aborted' "$LOG" 2>/dev/null | tail -1)"
+    if [ -n "$last_aborted" ] && echo "$last_aborted" | grep -q '脚本中断' \
+       && ! echo "$last_aborted" | grep -q 'in_progress'; then
+      ok "场景 15：SIGTERM——墓碑原位改写为 aborted（可捕获信号不留 in_progress）"
+    else
+      bad "场景 15：最新 aborted 行不符合预期——$last_aborted"
+    fi
+    ;;
+esac
+
+# ── 场景 16：备份产物核验（评审 P2-2：rc 自述成功但产物残缺）──────────────
+echo
+echo "── 场景 16：备份 rc=0 但产物无 manifest"
+run_release P STUB_BACKUP_NO_MANIFEST=1 STUB_DEPLOY_SLEEP=0.3
+pline="$(grep '^- ' "$LOG" | tail -1)"
+if [ "$(rc_of P)" = "1" ] \
+   && echo "$pline" | grep -q "备份产物核验失败" \
+   && echo "$pline" | grep -q "结果 failed" \
+   && ! grep -q "stub deploy 完成" "$WORK/out-P.log"; then
+  ok "场景 16：产物残缺——按没有底牌中止，deploy 未执行（rc 自述成功不可信）"
+else
+  bad "场景 16：rc=$(rc_of P) 行=$pline out=$(tail -3 "$WORK/out-P.log")"
+fi
+
+# ── 场景 17：A5 校验前置（评审 P2-4：非法开关真值前置拦下）────────────────
+echo
+echo "── 场景 17：A5 非法开关（YX_A5_PILOT_ON=0）"
+log_lines_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+run_release Q STUB_DEPLOY_SLEEP=0.3 YX_A5_PILOT_ON=0
+log_lines_after="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+if [ "$(rc_of Q)" = "1" ] && grep -q "A5 派生校验未通过" "$WORK/out-Q.log" \
+   && [ "$log_lines_before" = "$log_lines_after" ]; then
+  ok "场景 17：A5 非法配置在前置被拒（不写日志、不备份、不部署）"
+else
+  bad "场景 17：rc=$(rc_of Q) 日志行 ${log_lines_before}→${log_lines_after}——$(tail -4 "$WORK/out-Q.log")"
+fi
+
+# ── 场景 18：smoke.sh 费用静态约束（评审 P1）──────────────────────────────
+echo
+echo "── 场景 18：smoke.sh 真实费用面只在 --llm-chain 门内（静态断言）"
+python3 - "$HERE/smoke.sh" >"$WORK/smoke-static.out" 2>&1 <<'PYEOF'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+errs = []
+# 生图调用是真实计费面：全文必须恰好出现一次，且出现在 LLM_CHAIN 门定义之后
+img_pos = src.find("v1/images/generations")
+if img_pos < 0:
+    errs.append("images/generations 不存在（探针被误删？）")
+elif src.find("v1/images/generations", img_pos + 1) >= 0:
+    errs.append("images/generations 出现多次——存在门外的第二条计费路径")
+gate_pos = src.find('if [ "$LLM_CHAIN" = "1" ]; then')
+if gate_pos < 0:
+    errs.append("LLM_CHAIN 门不存在")
+elif img_pos >= 0 and img_pos < gate_pos:
+    errs.append("images/generations 出现在 LLM_CHAIN 门之前——默认路径会触费")
+# 默认（无 --llm-chain）运行的接线验证段不得含 chat/completions 调用
+wiring_end = src.find("GW_WIRING_OK")
+chat_pos = src.find("v1/chat/completions")
+if wiring_end > 0 and 0 <= chat_pos < wiring_end:
+    errs.append("chat/completions 出现在接线验证段——默认路径触费")
+# 文案一致性：头注不许再说「不产生任何真实费用」这种无条件断言
+if "不产生任何真实费用" in src:
+    errs.append("头注仍含「不产生任何真实费用」无条件文案")
+if errs:
+    print("; ".join(errs))
+    sys.exit(1)
+print("static-ok")
+sys.exit(0)
+PYEOF
+if [ -s "$WORK/smoke-static.out" ] && grep -q '^static-ok$' "$WORK/smoke-static.out"; then
+  ok "场景 18：生图/文本探针均在 --llm-chain 门内，默认路径零模型调用（静态证明）"
+else
+  bad "场景 18：$(cat "$WORK/smoke-static.out")"
+fi
+
+# release.sh 默认冒烟不得传 --llm-chain（静态断言调用链）
+if grep -n 'bash "$SMOKE_SCRIPT"' "$HERE/release.sh" | grep -q 'llm-chain'; then
+  bad "场景 18b：release.sh 默认冒烟调用里硬编码了 --llm-chain"
+else
+  ok "场景 18b：release.sh 默认冒烟不传 --llm-chain（只在操作人显式加时经 smoke_args 转发）"
+fi
+
+# 运行时断言：显式 --llm-chain 时桩 smoke 必须收到该参数；默认调用不得收到。
+# run_release 的额外参数全是 env 覆盖，不能传发布 flag——直接内联一次调用：
+(
+  cd "$CLOUD" || exit 99
+  env -i PATH="$TEST_PATH" HOME="$HOME" USER="$(id -un)" \
+    YX_RELEASE_DEPLOY_SCRIPT="$WORK/stubs/deploy.sh" \
+    YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
+    YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
+    YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-lc" \
+    YX_RELEASE_SKIP_ENV_CHECK=1 \
+    YX_OPERATOR="selftest-op" \
+    STUB_DEPLOY_SLEEP=0.3 \
+    bash release.sh --llm-chain >"$WORK/out-lc.log" 2>&1
+  echo $? > "$WORK/rc-lc"
+)
+if [ "$(cat "$WORK/rc-lc" 2>/dev/null)" = "0" ] \
+   && grep -q 'stub args: --quick --llm-chain' "$WORK/out-lc.log"; then
+  ok "场景 18c：显式 --llm-chain 正确转发进冒烟（桩回显确认）"
+else
+  bad "场景 18c：rc=$(cat "$WORK/rc-lc" 2>/dev/null || echo '?')——$(grep 'stub args' "$WORK/out-lc.log" 2>/dev/null || tail -2 "$WORK/out-lc.log")"
+fi
+run_release LD STUB_DEPLOY_SLEEP=0.3
+if grep -q 'stub args: --quick' "$WORK/out-LD.log" && ! grep -q 'llm-chain' "$WORK/out-LD.log"; then
+  ok "场景 18d：默认发布冒烟只带 --quick（无 --llm-chain，零费用语义落实）"
+else
+  bad "场景 18d：$(grep 'stub args' "$WORK/out-LD.log" 2>/dev/null || tail -2 "$WORK/out-LD.log")"
 fi
 
 # ── 汇总 ─────────────────────────────────────────────────────────────────
