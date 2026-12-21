@@ -37,7 +37,7 @@ mkrepo() {
 mkrepo "$WORK/dirty"
 echo unpushed-change >> "$WORK/dirty/file.txt"
 if out="$(bash "$SCRIPT" "$WORK/dirty" 2>"$WORK/dirty.err")"; then
-  bad "脏工作树居然通过（stdout: $out）"
+  bad "脏工作树居然通过（stdout: ${out}）"
 else
   if grep -q "工作树不干净" "$WORK/dirty.err" && [ -z "$out" ]; then
     note "情形 1：脏工作树被拒绝，stderr 打印原因，stdout 无输出"
@@ -71,7 +71,7 @@ echo local-only >> "$WORK/unpushed/file.txt"
 git -C "$WORK/unpushed" commit -qam "local only commit"
 git -C "$WORK/unpushed" fetch origin --quiet
 if out="$(bash "$SCRIPT" "$WORK/unpushed" 2>"$WORK/unpushed.err")"; then
-  bad "未推送提交居然通过（stdout: $out）"
+  bad "未推送提交居然通过（stdout: ${out}）"
 else
   if grep -q "未推送到 origin" "$WORK/unpushed.err" && [ -z "$out" ]; then
     note "情形 2：干净但未推送的提交被拒绝，stderr 打印提交号"
@@ -101,9 +101,47 @@ else
   bad "干净已推送居然被拒绝：$(cat "$WORK/clean.err")"
 fi
 
+# ── 情形 5：deploy.sh 的门禁调用片段（PR #30 评审 P1 返修要求）───────────
+# 评审实证了旧的 eval "$(script)" || fail 不能捕获失败、且 stale 环境变量可绕过。
+# 这里用 deploy.sh 现在的同款片段（unset + 捕获退出码 + eval）做正负例。
+run_gate_fragment() {
+  # $1 = 仓库路径；在子 shell 里复刻 deploy.sh:36-44 的调用方式。
+  bash -c '
+    set -euo pipefail
+    fail() { echo "[deploy] FAIL: $*" >&2; exit 1; }
+    unset YX_TAG YX_REVISION
+    if ! prov="$(bash "'"$SCRIPT"'" "$1")"; then
+      fail "构建溯源检查未通过（脏工作树或未推送提交），已停止部署"
+    fi
+    eval "$prov"
+    export YX_TAG YX_REVISION
+    echo "GATE_PASSED:$YX_TAG"
+  ' _ "$1"
+}
+
+# 5a：脏工作树 + stale 环境变量（评审实测能绕过旧实现的组合）
+echo stale-marker >> "$WORK/unpushed/file.txt"   # unpushed 此刻干净已推；制造脏
+gate_out="$(cd "$WORK/unpushed" && export YX_TAG=stale-tag YX_REVISION=stale-revision0 && run_gate_fragment "$WORK/unpushed" 2>"$WORK/gate5a.err"; echo "rc=$?")"
+if echo "$gate_out" | grep -q "GATE_PASSED" || echo "$gate_out" | grep -q "stale"; then
+  bad "脏工作树 + stale 环境变量居然穿过门禁：$gate_out"
+elif echo "$gate_out" | grep -q "rc=1" && grep -q "已停止部署" "$WORK/gate5a.err"; then
+  note "情形 5a：脏工作树 + stale YX_TAG/YX_REVISION 被门禁拦下（rc=1，fail 文案正确，无 stale 泄漏）"
+else
+  bad "5a 输出形态不对：out=$gate_out err=$(cat "$WORK/gate5a.err")"
+fi
+git -C "$WORK/unpushed" checkout -q -- file.txt
+
+# 5b：干净已推送 + stale 环境变量（正例：unset 后按提交重算，不是 stale 值）
+gate_out="$(cd "$WORK/unpushed" && export YX_TAG=stale-tag YX_REVISION=stale-revision0 && run_gate_fragment "$WORK/unpushed" 2>/dev/null; echo "rc=$?")"
+if echo "$gate_out" | grep -q "GATE_PASSED:$(git -C "$WORK/unpushed" rev-parse --short=8 HEAD)" && ! echo "$gate_out" | grep -q stale; then
+  note "情形 5b：干净已推送 + stale 环境变量——门禁通过且标签按提交重算（stale 被 unset）"
+else
+  bad "5b 输出形态不对：$gate_out"
+fi
+
 echo
 if [ "$fail_count" -gt 0 ]; then
   echo "build-provenance 自测：$fail_count 项失败" >&2
   exit 1
 fi
-echo "build-provenance 自测：全部通过（3 种情形 + 未跟踪文件变体）"
+echo "build-provenance 自测：全部通过（3 种情形 + 未跟踪文件变体 + deploy.sh 调用片段正负例）"

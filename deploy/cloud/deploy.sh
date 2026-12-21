@@ -33,10 +33,27 @@ fi
 # YX_TAG=<短提交号>-<平台>：同一批次内所有一方镜像共用；YX_REVISION 是完整提交号，
 # 写入每个镜像的 org.opencontainers.image.revision label。
 # 放在一切写操作（/etc/yx、.env、镜像构建）之前：早失败，零副作用。
-eval "$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")" \
-  || fail "构建溯源检查未通过（脏工作树或未推送提交），已停止部署"
+#
+# 评审返修（PR #30 P1）：不能用 eval "$(script)" || fail——命令替换失败时 eval ""
+# 返回 0，|| 分支永不执行；且若调用方环境残留旧 YX_TAG/YX_REVISION（上次 eval 的
+# 同一运维 shell、CI 包装脚本），门禁 FAIL 后旧值会带着 stale 标签继续部署。
+# 正确姿势：先 unset 防 stale 残留；命令替换的退出码单独捕获检查，再 eval。
+unset YX_TAG YX_REVISION
+if ! prov="$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")"; then
+  fail "构建溯源检查未通过（脏工作树或未推送提交），已停止部署"
+fi
+eval "$prov"
 export YX_TAG YX_REVISION
-echo "[deploy] 批次标签 yx-*:$YX_TAG（revision $YX_REVISION）"
+# ⚠️ 变量名后不能紧跟全角字符：bash 会把「$YX_TAG（」里的全角括号当变量名
+# 一部分，展开为空或报 unbound（2026-12-21 评审返修实证）。一律加花括号。
+echo "[deploy] 批次标签 yx-*:${YX_TAG}（revision ${YX_REVISION}）"
+
+# ── 0.5 构建种子校验（PR #30 评审 P1-b）────────────────────────────────────
+# fonts/ocrdata/wheelhouse 被 .gitignore 忽略但会被 COPY 进镜像——git 门禁管不到
+# 它们。缺失或哈希不符时干净环境构建必挂/内容不一致，必须在任何构建前校验。
+# 缺失时按提示跑 seeds/provision.sh 取回（取回后自动复检）。
+bash "$REPO_ROOT/deploy/cloud/seeds/verify.sh" "$REPO_ROOT" \
+  || fail "构建种子校验未通过（缺失或哈希不符），已停止部署"
 if grep -q '^YX_INSTANCE_IMAGE=' .env 2>/dev/null; then
   echo "[deploy] 注意：.env 里的 YX_INSTANCE_IMAGE 已被忽略——实例镜像标签由提交号决定，请从 .env 删除该项"
 fi

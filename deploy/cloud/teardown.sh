@@ -43,12 +43,20 @@ if [ "$FULL" = "1" ]; then
   for vol in yx-cloud_spawner-pgdata yx-cloud_litellm-pgdata yx-cloud_image-quota-redis yx-cloud_study-data; do
     docker volume rm -f "$vol" >/dev/null 2>&1 && echo "  removed volume $vol"
   done
-  # 一方镜像统一打 org.opencontainers.image.revision label（yx-litellm:cloud 兜底也有），
-  # 按 label 删除；历史固定标签镜像（wave2 等）无 label，只能手动清理。
-  for img in $(docker image ls -q --filter "label=org.opencontainers.image.revision" | sort -u); do
-    docker image rm "$img" >/dev/null 2>&1 && echo "  removed image ${img:0:19}"
+  # 一方镜像统一打 org.opencontainers.image.revision label。删除范围限定
+  # reference=yx-*（本项目前缀）——按裸 label 全 daemon 过滤会误伤同机其他
+  # 项目带标准 OCI label 的镜像（PR #30 评审 P2）。
+  # 不加 -f：被运行中/已停止容器引用的镜像由 Docker 保护，失败如实报告。
+  removed=0; kept=0
+  for img in $(docker image ls -q --filter "reference=yx-*" --filter "label=org.opencontainers.image.revision" | sort -u); do
+    if out="$(docker image rm "$img" 2>&1)"; then
+      removed=$((removed + 1)) && echo "  removed image ${img:0:19}"
+    else
+      kept=$((kept + 1)) && echo "  保留镜像 ${img:0:19}（$(echo "$out" | head -1 | cut -c1-100)）"
+    fi
   done
-  echo "  数据卷与带溯源 label 的镜像已删除"
+  echo "  镜像清理：删除 $removed 个，保留 $kept 个（被容器引用）"
+  echo "  注意：无 revision label 的历史镜像（wave2 / sec-2026* / 旧 yx-litellm:cloud 缓存）不在此范围，需手动 docker image ls 'yx-*' 核对清理"
 else
   echo "  保留数据卷（spawner-pgdata/litellm-pgdata/redis/study-data）与镜像；--full 可全部删除"
 fi

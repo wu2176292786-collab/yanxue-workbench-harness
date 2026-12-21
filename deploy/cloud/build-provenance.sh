@@ -11,13 +11,24 @@
 # 拒绝规则（设计取舍，不是技术限制）：
 #   1. 工作树必须干净（含未跟踪文件）——部署内容必须与提交逐字节一致；
 #   2. HEAD 必须已在任意 origin/* 远端分支上——部署内容必须对其他开发者可见、
-#      可评审、可回滚到同一提交；
+#      可评审、可回滚到同一提交。
 #   两者都是在「部署」这个动作上把「镜像对不上提交」变成不可能，而不是检查
 #   「有没有未保存的草稿」。
 #
-# fetch 注意：尝试 git fetch origin 刷新远端引用；失败（离线/凭证）只警告，
-# 仍按本地已知的远端引用判定。fetch 失败不会让已推送的提交被拒绝，但会让
-# 「刚刚推上去」的提交在本机还没刷新时被拒绝——此时重试或先手动 fetch。
+# 「已推送」的语义（2026-12-21 PR #30 评审明确要求写明的宽松语义）：
+#   宽语义 = HEAD 出现在任意 origin/* 分支即可，不要求 origin/main。
+#   理由：部署往往发生在合并之前——把分支构建到服务器做验收、试点、灰度是
+#   本项目的常态（AGENTS.md 历次部署实录都在未合并的分支提交上进行）；
+#   合并后部署时 HEAD 自然在 origin/main 上，宽语义同样满足。真正的防线是
+#   「提交对所有人可见、可评审、可回滚到同一字节」，而不是「必须已合并」。
+#   收紧到 origin/main 意味着预合并部署被禁止，需要先改部署工作流，不在本脚本决定。
+#
+# fetch 注意：尝试 git fetch origin（带超时）刷新远端引用；失败（离线/凭证）
+# 只警告，仍按本地已知的远端引用判定。fetch 失败不会让已推送的提交被拒绝，
+# 但会让「刚刚推上去」的提交在本机还没刷新时被拒绝——此时重试或先手动 fetch。
+#
+# 构建输入种子（fonts/ocrdata/wheelhouse/docker-cli-binary，ignored 不在本检查
+# 的逐字节范围）由 deploy.sh 随后调用的 seeds/verify.sh 单独校验，见该文件头注。
 
 set -euo pipefail
 
@@ -37,8 +48,16 @@ fi
 
 # ── 2. HEAD 必须已推送（出现在任意 origin/* 远端分支上）───────────────────
 head_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
-if ! git -C "$REPO_ROOT" fetch origin --quiet 2>/dev/null; then
-  echoerr "[build-provenance] 警告：git fetch origin 失败（离线或凭证不可用），按本地已知的远端引用判定"
+# fetch 带超时：云上网络异常时不能无限挂住（PR #30 评审 P3）。timeout 是
+# GNU coreutils，deploy.sh 本来就只允许 Linux；本机 macOS 自测无 timeout 时
+# 退化为不带超时的 fetch（macOS git 默认有自己的传输超时）。
+if command -v timeout >/dev/null 2>&1; then
+  fetch_out="$(timeout 30 git -C "$REPO_ROOT" fetch origin --quiet 2>&1)" && fetch_rc=0 || fetch_rc=$?
+else
+  fetch_out="$(git -C "$REPO_ROOT" fetch origin --quiet 2>&1)" && fetch_rc=0 || fetch_rc=$?
+fi
+if [ "$fetch_rc" -ne 0 ]; then
+  echoerr "[build-provenance] 警告：git fetch origin 失败或超时（离线或凭证不可用），按本地已知的远端引用判定"
 fi
 pushed=0
 for ref in $(git -C "$REPO_ROOT" for-each-ref --format='%(objectname)' refs/remotes/origin/ 2>/dev/null); do
