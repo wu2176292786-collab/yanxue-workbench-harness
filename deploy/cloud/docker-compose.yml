@@ -741,6 +741,9 @@ services:
       YX_MAX_INSTANCES: ${YX_MAX_INSTANCES:-10}
       YX_PREWARM_SIZE: ${YX_PREWARM_SIZE:-2}
       YX_IDLE_STOP_SECONDS: "1800"
+      # 实例启动超时（默认 15s 在 spawner 代码里）：compose 不注入即默认。
+      # 预发/慢速验证环境可调大（QEMU 模拟、机械盘等），生产不建议改。
+      YX_INSTANCE_START_TIMEOUT_MS: ${YX_INSTANCE_START_TIMEOUT_MS:-15000}
       # 实例内直连静态 IP（runsc 无内嵌 DNS）
       YX_INSTANCE_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000
       YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1
