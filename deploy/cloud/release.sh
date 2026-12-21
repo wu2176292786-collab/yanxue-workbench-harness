@@ -37,9 +37,11 @@
 # --llm-chain 把真实上游探针（一次文本 + 一次 1024×1024 生图）追加进冒烟：
 # 生产配置下这是真实计费调用，与仓库「测试不生图」红线直接相关，只能由
 # 运维显式加这个开关，绝不默认。探针运行前 smoke.sh 会静态断言计量接线在场
-#（litellm 容器的 YX_BUDGET_URL/TOKEN 去空白后非空，与真实钩子的 strip
-# 语义对齐）；断言不过立即非零退出，付费请求零发出（release-selftest
-# 场景 19 用本地观测端点做运行期零到达断言，不是文本检查）。
+#（litellm 容器的 YX_BUDGET_URL 必须 http(s):// 开头且只含可打印 ASCII、
+# YX_BUDGET_TOKEN 不得含任何空白/控制字符——格式白名单比真实钩子的 strip
+# 判定更强，Unicode 空白与夹心空白同样拒绝）；断言不过立即非零退出，
+# 付费请求零发出（release-selftest 场景 19 用本地观测端点做运行期零到达
+# 断言，注入矩阵含 ASCII/Unicode 空白与 locale 变体，不是文本检查）。
 #
 # ── 锁机制（内核级 flock，不靠文件存在、不怕崩溃）──────────────────────────
 #
@@ -435,7 +437,10 @@ done
 if [ ! -d "$df_probe" ]; then
   fail "备份盘空间底线不可判定（${BACKUP_OUTPUT_ROOT} 没有任何已存在祖先目录）——失败关闭，不拿根分区赌"
 fi
-free_kb="$(df -Pk "$df_probe" 2>/dev/null | awk 'NR==2 {print $4}')"
+# || true 兜底（评审三轮 P3）：set -euo pipefail 下 df 自身非零退出会让赋值
+# 直接 errexit——后果安全（失败关闭、零副作用）但没有任何 FAIL 诊断、日志
+# 无记录，运维只能看到前置输出戛然而止。捕获后统一走下面的明确失败分支。
+free_kb="$(df -Pk "$df_probe" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
 case "$free_kb" in
   ''|*[!0-9]*)
     fail "备份盘剩余空间读不到（df 对 ${df_probe} 无有效输出）——底线不可判定按失败关闭，不拿根分区赌"
@@ -463,7 +468,11 @@ backup_before=""
 # --prune-keep 有界保留（评审 P2-3：--no-prune 无限累积有写满根分区风险）。
 backup_rc=0
 bash "$BACKUP_SCRIPT" --output-root "$BACKUP_OUTPUT_ROOT" --prune-keep "$BACKUP_PRUNE_KEEP" || backup_rc=$?
-backup_after="$(ls -1 "$BACKUP_OUTPUT_ROOT" 2>/dev/null | LC_ALL=C sort)"
+# || true 兜底（评审三轮 P3）：backup rc=0 却连输出根都没创建时 ls 非零，
+# set -e 会把脚本直接杀死在 errexit 里——产物核验失败分支走不到，日志被
+# EXIT trap 记成通用的 aborted/not_run 而不是如实的 invalid/failed。
+# 捕获后空结果正常落入下面的产物核验失败分支。
+backup_after="$(ls -1 "$BACKUP_OUTPUT_ROOT" 2>/dev/null | LC_ALL=C sort || true)"
 BACKUP_DIR=""
 for d in $backup_after; do
   found=0
@@ -485,6 +494,10 @@ import json
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     m = json.load(fh)
+# 顶层必须是对象（评审三轮 P3）：不做 isinstance 前置时，JSON 字符串靠子串、
+# JSON 数组靠元素匹配都能蒙混通过「必要字段齐全」——它们根本不是 manifest。
+if not isinstance(m, dict):
+    sys.exit(1)
 for key in ("formatVersion", "overallStatus", "databases", "volumes"):
     if key not in m:
         sys.exit(1)

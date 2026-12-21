@@ -19,9 +19,12 @@
 # 1024×1024 生图。生产配置下这是真实计费调用（仓库红线「测试不生图」），只在
 # 运维明确要验证真实上游链路时手工加这个开关——它绝不是默认值，也不是
 # release.sh 的默认冒烟形态。调用前先静态断言计量接线在场（litellm 容器
-# 必须带去空白后非空的 YX_BUDGET_URL/YX_BUDGET_TOKEN，与真实钩子
-# yanxue_guard 的 strip 判定语义对齐）；断言不过立即以非零退出，
-# 付费请求一个都不发（selftest 场景 19 用本地观测端点断言零到达）。
+# 的 YX_BUDGET_URL 必须 http(s):// 开头且只含可打印 ASCII、YX_BUDGET_TOKEN
+# 不得含任何空白/控制字符——格式白名单比真实钩子 yanxue_guard 的 strip
+# 判定更强：shell locale 字符类认不出的 Unicode 空白在这里同样拒绝，
+# token 中间夹空白也判为错误配置）；断言不过立即以非零退出，
+# 付费请求一个都不发（selftest 场景 19 用本地观测端点断言零到达，
+# 注入矩阵含 ASCII/Unicode 空白与 locale 变体）。
 # 注意这条断言零成本但抓不住「接线在而运行中失灵」——那个层次只有
 # billing-gate 的证据断言能覆盖。
 
@@ -103,17 +106,34 @@ if [ "$LLM_CHAIN" = "1" ]; then
   METERING_ENV="$(docker exec yx-cloud-litellm-1 sh -c 'echo "$YX_BUDGET_URL|$YX_BUDGET_TOKEN"' 2>/dev/null || echo '|')"
   METER_URL="${METERING_ENV%%|*}"
   METER_TOK="${METERING_ENV##*|}"
-  # 去空白判空（与真实钩子 yanxue_guard 的 .strip() 语义对齐——纯空白 token
-  # 在钩子里等于未配置，这里若按非空放行就是「报告已计量、实际裸跑」，
-  # 评审二轮实测实证）。case 匹配 *[![:space:]]* = 含至少一个非空白字符。
-  meter_ok=0
-  case "$METER_URL" in *[![:space:]]*) case "$METER_TOK" in *[![:space:]]*) meter_ok=1 ;; esac ;; esac
-  if [ "$meter_ok" != "1" ]; then
-    bad "计量接线" "litellm 容器的 YX_BUDGET_URL/YX_BUDGET_TOKEN 缺失或纯空白——真实探针会裸跑不计费。拒绝发起探针，付费请求零发出"
+  # 格式白名单校验（评审三轮 P1 返修）：不用 shell [:space:] 字符类——它是
+  # locale 相关的字节匹配，U+00A0/U+202F 在任何 locale、U+3000 在 C locale
+  # 与 macOS bash 3.2 下都不算空白，而真实钩子 yanxue_guard 的 Python
+  # .strip() 把它们全部剥掉判为未配置（评审实测：Unicode 空白 token 下钩子
+  # 预算禁用、smoke 却全绿放行付费探针——假绿比明确失败更危险）。
+  # 正确性论证一句话：URL 必须是 http(s):// 开头且只含可打印 ASCII，
+  # token 不得含任何空白/控制字符（含 Unicode 空白，中间夹空白同样拒绝——
+  # 那本来就是错误配置）。python3 是部署链既有硬依赖，isspace 是 Unicode
+  # 语义与 locale 无关，与钩子的拒绝集严格同向且更强。
+  if ! printf '%s' "$METERING_ENV" | python3 -c '
+import sys
+line = sys.stdin.read().rstrip("\n")
+url, sep, tok = line.partition("|")
+if not sep:
+    sys.exit(1)
+badchr = lambda s: any((not c.isprintable()) or c.isspace() for c in s)
+if not (url.startswith("http://") or url.startswith("https://")):
+    sys.exit(1)
+if len(url) <= len("http://") or badchr(url):
+    sys.exit(1)
+if not tok or badchr(tok):
+    sys.exit(1)
+' 2>/dev/null; then
+    bad "计量接线" "litellm 容器的 YX_BUDGET_URL/YX_BUDGET_TOKEN 缺失、为空、含空白/控制字符（含 Unicode 空白）或 URL 非 http(s) 格式——真实探针会裸跑不计费。拒绝发起探针，付费请求零发出"
     echo "FAIL=$FAIL"; echo "SMOKE FAIL（计量接线缺失，--llm-chain 探针未发出任何请求）"
     exit 1
   fi
-  ok "计量接线在场（litellm 钩子预算配置去空白后非空——运行态证据归 billing-gate）"
+  ok "计量接线在场（litellm 钩子预算配置通过格式白名单——运行态证据归 billing-gate）"
   LLM_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
 const key = process.env.K;
 (async () => {

@@ -119,14 +119,26 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$out" ] || { echo "stub: 缺 --output-root" >&2; exit 2; }
 [ "$saw_prune" = 1 ] || { echo "stub: 缺 --prune-keep" >&2; exit 2; }
+# STUB_BACKUP_NO_DIR=1：rc 自述成功但连输出根目录都没创建（评审三轮 P3 残留 A
+# 的错位形态——此时 release.sh 的 ls 非零，没有 || true 兜底会被 errexit 杀成
+# 通用 aborted 而不是如实的 invalid/failed）。
+if [ "${STUB_BACKUP_NO_DIR:-}" = "1" ]; then
+  echo "[yx-backup] 备份完成（stub，但什么都没写）"
+  exit "${STUB_BACKUP_RC:-0}"
+fi
 ts="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$out/$ts" || exit 1
-# manifest 必须是可解析 JSON 且带必要字段——release.sh 核验内容不只是存在性。
+# manifest 必须是可解析 JSON 对象且带必要字段——release.sh 核验内容不只是存在性。
 # STUB_BACKUP_NO_MANIFEST=1 模拟「产物残缺」；STUB_BACKUP_BAD_MANIFEST=1 模拟
-# 「文件在但内容损坏」（两个都是 rc 自述成功但底牌不可信的错位形态）。
+# 「文件在但内容损坏」；STUB_BACKUP_STR_MANIFEST / STUB_BACKUP_ARR_MANIFEST 模拟
+# 「可解析但顶层不是对象」（评审三轮 P3 残留 B：子串/元素匹配曾蒙混过关）。
 if [ "${STUB_BACKUP_NO_MANIFEST:-}" != "1" ]; then
   if [ "${STUB_BACKUP_BAD_MANIFEST:-}" = "1" ]; then
     echo 'this is not json at all' > "$out/$ts/manifest.json"
+  elif [ "${STUB_BACKUP_STR_MANIFEST:-}" = "1" ]; then
+    printf '"formatVersion overallStatus databases volumes"\n' > "$out/$ts/manifest.json"
+  elif [ "${STUB_BACKUP_ARR_MANIFEST:-}" = "1" ]; then
+    printf '["formatVersion","overallStatus","databases","volumes"]\n' > "$out/$ts/manifest.json"
   else
     printf '{"formatVersion":1,"overallStatus":"ok","databases":[],"volumes":[]}\n' > "$out/$ts/manifest.json"
   fi
@@ -164,6 +176,21 @@ EOF
   chmod +x "$WORK/stubbin/docker"
   DOCKER_MODE="stub"
 fi
+
+# df 桩（评审三轮 P3）：STUB_DF_FAIL=1 时 df 非零退出无输出——验证 release.sh
+# 在 set -euo pipefail 下不会静默 errexit，而是走明确的底线失败分支。
+# 其余情况透传真实 df。
+cat > "$WORK/stubbin/df" <<'EOF'
+#!/usr/bin/env bash
+if [ "${STUB_DF_FAIL:-}" = "1" ]; then exit 1; fi
+# 透传真实 df：stubbin 在 PATH 前段，得绕开自己
+for real in /bin/df /usr/bin/df /opt/homebrew/bin/df /usr/local/bin/df; do
+  [ -x "$real" ] && exec "$real" "$@"
+done
+echo "stub df: real df not found" >&2
+exit 1
+EOF
+chmod +x "$WORK/stubbin/df"
 echo "selftest 环境：docker compose = ${DOCKER_MODE}；仓库 = ${REPO}"
 
 TEST_PATH="$WORK/stubbin:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/sbin:/sbin"
@@ -645,6 +672,60 @@ else
   bad "场景 16b：rc=$(rc_of PB) 行=$pbline out=$(tail -3 "$WORK/out-PB.log")"
 fi
 
+# ── 场景 16c/16d/16e：评审三轮 P3 两个错位形态 + manifest 类型混淆 ─────────
+# 16c：backup rc=0 但连输出根目录都没创建——ls 非零若无 || true 兜底，set -e
+# 会把脚本杀成通用 aborted/not_run，而不是如实的 invalid/failed。
+echo
+echo "── 场景 16c：备份 rc=0 但输出根目录完全缺失"
+run_release PN STUB_BACKUP_NO_DIR=1 STUB_DEPLOY_SLEEP=0.3
+pnline="$(grep '^- ' "$LOG" | tail -1)"
+if [ "$(rc_of PN)" = "1" ] \
+   && echo "$pnline" | grep -q "备份 invalid" \
+   && echo "$pnline" | grep -q "结果 failed" \
+   && grep -q "备份产物核验失败" "$WORK/out-PN.log" \
+   && ! grep -q "stub deploy 完成" "$WORK/out-PN.log"; then
+  ok "场景 16c：输出根目录缺失——统一落入产物核验失败分支（invalid/failed + 明确 FAIL 诊断）"
+else
+  bad "场景 16c：rc=$(rc_of PN) 行=$pnline out=$(tail -3 "$WORK/out-PN.log")"
+fi
+
+# 16d/16e：manifest 是 JSON 字符串/数组——没有 isinstance(m, dict) 前置时
+# 子串/元素匹配能蒙混通过「必要字段齐全」，会带着假底牌去部署。
+echo
+echo "── 场景 16d/16e：manifest 顶层非对象（字符串/数组）"
+s16de_fail=""
+for tcase in STR ARR; do
+  run_release "P$tcase" "STUB_BACKUP_${tcase}_MANIFEST=1" STUB_DEPLOY_SLEEP=0.3
+  tline="$(grep '^- ' "$LOG" | tail -1)"
+  if [ "$(rc_of "P$tcase")" != "1" ] \
+     || ! echo "$tline" | grep -q "备份 invalid" \
+     || grep -q "stub deploy 完成" "$WORK/out-P$tcase.log"; then
+    s16de_fail="$s16de_fail $tcase(rc=$(rc_of "P$tcase"))"
+  fi
+done
+if [ -z "$s16de_fail" ]; then
+  ok "场景 16d/16e：manifest 为 JSON 字符串/数组——isinstance 前置拦下，不蒙混放行"
+else
+  bad "场景 16d/16e：非对象 manifest 未被拦——$s16de_fail"
+fi
+
+# ── 场景 20：df 非零退出时的诊断完整性（评审三轮 P3）────────────────────────
+# df 自身失败在 set -euo pipefail 下曾静默 errexit：安全结果对（失败关闭），
+# 但没有任何 [release] FAIL 诊断、日志无记录。修复后必须走明确失败分支。
+echo
+echo "── 场景 20：df 非零退出——明确 FAIL 诊断而非静默中断"
+log_lines_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+run_release DF STUB_DF_FAIL=1 STUB_DEPLOY_SLEEP=0.3
+log_lines_after="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+if [ "$(rc_of DF)" = "1" ] \
+   && grep -q "FAIL: 备份盘剩余空间读不到" "$WORK/out-DF.log" \
+   && [ "$log_lines_before" = "$log_lines_after" ] \
+   && ! grep -q "yx-backup" "$WORK/out-DF.log" 2>/dev/null; then
+  ok "场景 20：df 失败——明确 FAIL 诊断、前置零副作用（无日志无备份无部署）"
+else
+  bad "场景 20：rc=$(rc_of DF) 日志行 ${log_lines_before}→${log_lines_after}——$(tail -4 "$WORK/out-DF.log")"
+fi
+
 # ── 场景 17：A5 校验前置（评审 P2-4：非法开关真值前置拦下）────────────────
 echo
 echo "── 场景 17：A5 非法开关（YX_A5_PILOT_ON=0）"
@@ -817,6 +898,10 @@ if [ "$1" = "exec" ]; then
           blank)     printf 'http://spawner:8080|   \n' ;;
           blankboth) printf '   |   \n' ;;
           execfail)  exit 1 ;;
+          # custom：URL/TOKEN 由调用方逐字节注入（Unicode 空白矩阵用——
+          # shell 源码里写不可见字符既脆弱又不可读，值在驱动侧用 python3
+          # \u 转义生成后经环境变量传入）
+          custom)    printf '%s|%s\n' "${FAKE_METER_URL:-}" "${FAKE_METER_TOK:-}" ;;
           *)         printf '|\n' ;;
         esac
         exit 0 ;;
@@ -825,7 +910,11 @@ if [ "$1" = "exec" ]; then
         [ "$1" = "node" ] && shift
         [ "$1" = "-e" ] && shift
         script="$1"
+        # 两个硬编码内网地址都改写到观测端点（评审三轮 P2）：只改 .10 时
+        # 研学后端探针每例对不可达内网地址等约 82 秒超时，变红回归路径
+        # 整轮约 8 分钟。
         script="${script//172.32.40.10:4000/127.0.0.1:${OBSERVER_PORT}}"
+        script="${script//172.32.40.11:8896/127.0.0.1:${OBSERVER_PORT}}"
         K="$kval" node -e "$script"
         exit $? ;;
       *)
@@ -850,11 +939,14 @@ FAKEEOF
   OBSERVER_PORT="$(cat "$SMKW/port" 2>/dev/null)"
 
   run_meter_case() {
-    # $1=case 名 $2=FAKE_METER_MODE
+    # $1=case 名 $2=FAKE_METER_MODE $3=locale（C 或 C.UTF-8；空=不传）
+    # custom 模式时调用方先设 FAKE_METER_URL/FAKE_METER_TOK（函数内 export 透传）
     : > "$OBSLOG"
     local out rc
     out="$(cd "$SMKW" && env -i PATH="$SMKW:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin" HOME="$HOME" \
       OBSERVER_PORT="$OBSERVER_PORT" FAKE_METER_MODE="$2" FAKE_DOCKER_LOG="$SMKW/docker-calls.log" \
+      LC_ALL="${3:-}" LANG="${3:-}" \
+      FAKE_METER_URL="${FAKE_METER_URL:-}" FAKE_METER_TOK="${FAKE_METER_TOK:-}" \
       YX_SMOKE_BASE_URL="http://127.0.0.1:$OBSERVER_PORT" YX_SMOKE_RESOLVE=off \
       bash smoke.sh --llm-chain --quick 2>&1)"
     rc=$?
@@ -887,14 +979,64 @@ FAKEEOF
     bad "场景 19a：计量闸未阻断——$s19_fail"
   fi
 
+  # Unicode 空白矩阵（评审三轮 P1/P2 核心）：U+00A0/U+202F/U+3000 在 shell 的
+  # locale 字符类里不算空白（C locale 与 macOS bash 3.2 下全军覆没，C.UTF-8
+  # 下 NBSP/NNBSP 仍漏），但真实钩子的 Python .strip() 全部剥掉判为未配置——
+  # 假绿放行付费探针是评审三轮的阻断项。注入值由 python3 \u 转义生成（源码里
+  # 写不可见字符既脆弱又不可读），oracle 直接用 Python .strip() 同源语义复核
+  # 「该注入在真实钩子里确实判为禁用」，再断言 smoke 拒绝+零到达。
+  # 每种字符 × TOKEN/URL 两个位置 × C/C.UTF-8 两种 locale = 12 例。
+  s19u_fail=""
+  s19u_count=0
+  for ucp in 00a0 202f 3000; do
+    UVAL="$(python3 -c "print('\\u$ucp' * 3, end='')")"
+    for upos in tok url; do
+      case "$upos" in
+        tok) FAKE_METER_URL="http://spawner:8080"; FAKE_METER_TOK="$UVAL" ;;
+        url) FAKE_METER_URL="$UVAL";       FAKE_METER_TOK="synthetic-budget-token" ;;
+      esac
+      # oracle：注入值在真实钩子 strip 语义下必须判为空白/非法，否则这个用例
+      # 本身无效（不重写空白定义——直接调 python 同源语义）
+      oracle_ok=0
+      case "$upos" in
+        tok) printf '%s' "$UVAL" | python3 -c 'import sys; sys.exit(0 if not sys.stdin.read().strip() else 1)' && oracle_ok=1 ;;
+        url) oracle_ok=1 ;;  # URL 侧 oracle 是格式白名单自身（非 http(s) 开头即拒），无需另证
+      esac
+      for uloc in C C.UTF-8; do
+        uc_name="u${ucp}-${upos}-${uloc}"
+        run_meter_case "$uc_name" custom "$uloc"
+        rc="$(cat "$SMKW/rc-$uc_name")"
+        chat_n="$(count_arrivals 'chat/completions')"
+        img_n="$(count_arrivals 'images/generations')"
+        s19u_count=$((s19u_count+1))
+        if [ "$oracle_ok" != "1" ]; then
+          s19u_fail="$s19u_fail ${uc_name}:oracle失效"
+        fi
+        if [ "$rc" = "0" ]; then
+          s19u_fail="$s19u_fail ${uc_name}:rc=0(应非零)"
+        fi
+        if [ "$chat_n" != "0" ] || [ "$img_n" != "0" ]; then
+          s19u_fail="$s19u_fail ${uc_name}:chat=${chat_n}/img=${img_n}(应0)"
+        fi
+      done
+    done
+  done
+  unset FAKE_METER_URL FAKE_METER_TOK
+  if [ -z "$s19u_fail" ]; then
+    ok "场景 19d：Unicode 空白（U+00A0/U+202F/U+3000 × token/url × C/C.UTF-8，${s19u_count} 例）——全部非零退出且 chat/images 零到达（strip 绕过面封闭）"
+  else
+    bad "场景 19d：Unicode 空白未阻断——$s19u_fail"
+  fi
+
+
   # 对照组：计量齐全时探针正常发出（证明观测链本身能抓到请求——否则零到达
   # 断言可能是「观测根本没接通」的假阴性）
   run_meter_case "ok" "ok"
   rc="$(cat "$SMKW/rc-ok")"
   chat_n="$(count_arrivals 'chat/completions')"
   img_n="$(count_arrivals 'images/generations')"
-  if [ "$chat_n" = "1" ] && [ "$img_n" = "1" ]; then
-    ok "场景 19b：对照组计量齐全——chat/images 各到达一次（观测链真实有效，零到达断言可信）"
+  if [ "$chat_n" = "1" ] && [ "$img_n" = "1" ] && [ "$rc" = "0" ]; then
+    ok "场景 19b：对照组计量齐全——chat/images 各到达一次且 rc=0（观测链真实有效，零到达断言可信）"
   else
     bad "场景 19b：对照组观测不符（rc=$rc chat=$chat_n img=$img_n）——零到达断言不可信，$(tail -3 "$SMKW/out-ok.log")"
   fi
@@ -908,7 +1050,9 @@ FAKEEOF
     bad "场景 19c：key 签发=${gen_n} 吊销=${del_n}——存在孤儿临时密钥"
   fi
 
+  # wait 收尸：只 kill 不 wait 会让 bash 在脚本退出时打印 Terminated 噪音行
   kill "$OBS_PID" 2>/dev/null
+  wait "$OBS_PID" 2>/dev/null || true
 fi
 
 # ── 汇总 ─────────────────────────────────────────────────────────────────
