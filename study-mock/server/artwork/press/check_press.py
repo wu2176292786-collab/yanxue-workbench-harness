@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 from uuid import uuid4
 
-from render import Rejected, cv, np, vectors, raster, enhance, load_net
+from render import Rejected, cv, np, vectors, raster, enhance4, load_net
 from worker import cleanup, connect, now, process, TTL
 
 
@@ -23,7 +23,7 @@ class CheckPress(TestCase):
         encoded = cv.imencode('.png', src)[1].tobytes()
         tile, scale, _ = raster(encoded, 417*4, 391*4, lambda _: None)
         net = load_net()
-        full = enhance(enhance(src, net), net)
+        full = enhance4(src, net)
         diff = cv.absdiff(full, tile)
         self.assertEqual(scale, 4)
         self.assertLessEqual(int(diff.max()), 3)
