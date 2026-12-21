@@ -122,6 +122,22 @@ jobs:
           npx playwright install chromium --only-shell
           npm run test:e2e
 
+  compose:
+    # 生产 compose 链校验：.env.example 覆盖必填变量、生产同款变量集（不含
+    # handbook 变量）渲染通过、手册 overlay 渲染通过、内网 subnet 无冲突。
+    # ubuntu-latest 的 docker compose 是插件形态，无需真密钥（占位值渲染，不启动容器）。
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 内网地址冲突检查器的自检
+        run: node scripts/check-compose-subnets.mjs --self-test
+      - name: 生产 compose 链校验
+        run: node scripts/check-compose.mjs
+
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
