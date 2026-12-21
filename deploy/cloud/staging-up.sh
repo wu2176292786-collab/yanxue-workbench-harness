@@ -124,6 +124,8 @@ init_host_tree() {
   chmod 0755 "${HOST_ROOT}/etc/agent-config"
   chmod 0700 "${HOST_ROOT}/etc/agent-config/keys" "${HOST_ROOT}/etc/agent-config/plugins"
   # mock 上游密钥是唯一形态——预发设计上没有真实上游密钥的输入路径。
+  # rm -f 先行：上次写入是 0400，直接重定向会 permission denied（幂等返修）。
+  rm -f "${HOST_ROOT}/etc/provider-upstream.env"
   cat > "${HOST_ROOT}/etc/provider-upstream.env" <<'EOF'
 MINIMAX_API_BASE=http://mock-upstream:18899/v1
 MINIMAX_API_KEY=mock-upstream-key
@@ -136,6 +138,7 @@ IMAGE_BACKUP_API_KEY=mock-upstream-key
 EOF
   chmod 0400 "${HOST_ROOT}/etc/provider-upstream.env"
   # 搜索上游为空：web-proxy 搜索接口如实 503，零费用零外呼。
+  rm -f "${HOST_ROOT}/etc/search-upstream.env"
   printf 'DEEPSEEK_API_KEY=\n' > "${HOST_ROOT}/etc/search-upstream.env"
   chmod 0400 "${HOST_ROOT}/etc/search-upstream.env"
   # LiteLLM Dashboard 账号（预发排障用）
