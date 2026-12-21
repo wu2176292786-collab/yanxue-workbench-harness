@@ -176,6 +176,9 @@ YX_SMOKE_RESOLVE=off ./smoke.sh   # 公网形态（走真实 DNS，需要先加�
 ./smoke.sh --quick    # 只验网关链+研学后端（不起实例）
 ```
 
+计费门禁（文本/生图/A5/PPT 四条路径的预留+结算证据冒烟，全程 mock 上游零费用，
+可在任何有 python3+Redis 的机器上跑）：`node billing-gate/run.mjs`，详见 `billing-gate/README.md`。
+
 ### 研学后端的文字模型 key（图像工作台的画面方案 / 视觉规范）
 
 `study-backend` 用 `STUDIO_LLM_*` 三个环境变量接内网网关（`172.32.40.10:4000`），
