@@ -214,7 +214,15 @@ EOF_MANIFEST
   # A5 派生校验（按 .env 的生产配置；预发默认态 = 关闭态派生，与生产默认一致）
   bash "$CLOUD_DIR/write-release-manifest.sh" "$CLOUD_DIR" \
     || fail "write-release-manifest 校验未通过"
-  cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
+  # spawner 镜像需要 docker CLI 二进制（services/spawner/Dockerfile COPY 进镜像，
+  # 实例创建是 docker CLI 驱动）。默认用宿主机的 CLI——要求宿主与目标镜像同架构
+  #（生产 amd64 服务器天然满足）。跨架构验证场景（如 arm64 宿主机构建 amd64
+  # 镜像）用 YX_DOCKER_CLI_BINARY 显式指定一个目标架构的静态 docker CLI。
+  if [ -n "${YX_DOCKER_CLI_BINARY:-}" ]; then
+    cp "${YX_DOCKER_CLI_BINARY}" "$REPO_ROOT/services/spawner/docker-cli-binary"
+  else
+    cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
+  fi
   trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
   # 预发不承载 A5 试点：构建清单固定为无钉全集（试点钉只可能出现于生产 .env，
   # 而预发验证的是默认链；带钉服务在生产由 deploy.sh 处理）。
