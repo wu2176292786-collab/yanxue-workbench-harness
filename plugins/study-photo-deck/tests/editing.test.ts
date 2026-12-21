@@ -11,7 +11,6 @@ import { buildDisplayLists } from '../src/deck-builder.ts'
 import { applyTreatment, TREATMENTS, suitableTreatments } from '../src/treatments.ts'
 import { encodePng } from '../src/png-gradient.ts'
 import { deepSpace } from '../src/palette.ts'
-import { setTreatmentCacheDir } from '../src/layouts.ts'
 
 // ── OverrideCanvas：编号与偏移 ──────────────────────────
 

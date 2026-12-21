@@ -13,6 +13,12 @@
 
 name: yx-cloud
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
 networks:
   tenant-net:
     name: yx-tenant-net
@@ -25,6 +31,10 @@ networks:
     driver: bridge
   spawner-net:
     name: yx-spawner-net
+    driver: bridge
+    internal: true
+  litellm-net:
+    name: yx-litellm-net
     driver: bridge
     internal: true
 
@@ -42,6 +52,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+    mem_limit: "1024m"
+    pids_limit: 256
+    logging: *default-logging
     volumes:
       - spawner-pgdata:/var/lib/postgresql/data
     networks:
@@ -54,7 +67,11 @@ services:
     environment:
       POSTGRES_USER: litellm
       POSTGRES_DB: litellm
-      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_PASSWORD: ${YX_LITELLM_PG_PASSWORD:?set in .env}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    mem_limit: "1024m"
+    pids_limit: 256
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
       interval: 5s
@@ -63,7 +80,7 @@ services:
     volumes:
       - litellm-pgdata:/var/lib/postgresql/data
     networks:
-      - egress-net
+      - litellm-net
 
   # ── mock 上游（唯一上游；文本+生图都不产生费用）────────────────────────
   mock-upstream:
@@ -72,6 +89,9 @@ services:
     command: ["python3", "/opt/mock-openai-upstream.py"]
     environment:
       MOCK_PORT: "18899"
+    mem_limit: "128m"
+    pids_limit: 64
+    logging: *default-logging
     volumes:
       - ../../docs/deploy/mock-openai-upstream.py:/opt/mock-openai-upstream.py:ro
     networks:
@@ -99,13 +119,14 @@ services:
       - /etc/yx/litellm-ui.env
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
-      DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm
+      DATABASE_URL: postgresql://litellm:${YX_LITELLM_PG_PASSWORD:?set in .env}@litellm-pg:5432/litellm
       YX_TEXT_MODEL_IDS: MiniMax-M3.1-Flash,MiniMax-M3,MiniMax-M2.7,MiniMax-M2.7-highspeed
       YX_IMAGE_MODEL_IDS: gpt-image-2.6-flare,gpt-image-2.6-sunburst
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
       # 响应缓存：复用同一 Redis 的 db 1（db 0 是生图配额），密钥不进配置。
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${YX_REDIS_PASSWORD:?set in .env}
       PYTHONPATH: /app/hooks
       # 原子预算（2026-12-06）：URL 恒指向 spawner 内网；
       # TOKEN 为空时钩子整体短路不启用（灰度开关），非空则每次调用前 reserve。
@@ -121,12 +142,16 @@ services:
       YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
     ports:
       - "127.0.0.1:9511:4000"
+    mem_limit: "1536m"
+    pids_limit: 256
+    logging: *default-logging
     volumes:
       - ../gateway/litellm-config.yaml:/app/config.yaml:ro
       - ../gateway/hooks:/app/hooks:ro
       - /etc/yx/agent-config:/etc/yx/agent-config:ro
     networks:
       - egress-net
+      - litellm-net
     depends_on:
       litellm-pg:
         condition: service_healthy
@@ -139,7 +164,12 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--requirepass", "${YX_REDIS_PASSWORD:?set in .env}", "--appendonly", "yes", "--appendfsync", "everysec"]
+    environment:
+      REDISCLI_AUTH: ${YX_REDIS_PASSWORD:?set in .env}
+    mem_limit: "256m"
+    pids_limit: 64
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -167,7 +197,7 @@ services:
       YX_MAX_CONCURRENT: "4"
       YX_GLOBAL_CONCURRENCY: "16"
       YX_QUEUE_MAX_WAIT_MS: "30000"
-      YX_REDIS_URL: redis://redis:6379/0
+      YX_REDIS_URL: redis://:${YX_REDIS_PASSWORD:?set in .env}@redis:6379/0
       YX_IMAGE_DAILY_LIMIT: "10"
       YX_IMAGE_QUOTA_ENABLED: ${YX_IMAGE_QUOTA_ENABLED:-0}
       YX_IMAGE_MAX_PER_REQUEST: "10"
@@ -175,6 +205,18 @@ services:
       YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
       # 薄积分层 v1：生图结算成功后写 Redis Stream，由 Spawner 消费记账。
       YX_CREDITS_IMAGE_STREAM: yx:credits:image
+    mem_limit: "512m"
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"import('node:net').then(m=>{const s=m.createConnection(4000,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)})\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     volumes:
       - /etc/yx/agent-config:/etc/yx/agent-config:ro
     networks:
@@ -197,7 +239,7 @@ services:
     build:
       context: ../../services
       dockerfile: web-proxy/Dockerfile
-    image: yx-web-proxy:search-20261205
+    image: yx-web-proxy:sec-20261219
     restart: unless-stopped
     env_file:
       - /etc/yx/search-upstream.env
@@ -209,7 +251,7 @@ services:
       YX_WEB_PROXY_AUDIT_PATH: /var/log/yx-web-proxy/audit.jsonl
       # 验证墙冷却持久化（P-C 2026-12-06）：db2 TTL键，重启不再破防；
       # Redis 不可达时进程内自动降级内存态。
-      YX_REDIS_URL: redis://redis:6379/2
+      YX_REDIS_URL: redis://:${YX_REDIS_PASSWORD:?set in .env}@redis:6379/2
       YX_WEB_PROXY_RPM: "120"
       YX_WEB_PROXY_CONCURRENCY: "16"
       # 浏览器引擎（2026-12-05）：轻量抓取内容过薄时自动降级到 Chromium。
@@ -226,6 +268,18 @@ services:
       YX_BROWSER_MAX_TEXT_CHARS: "200000"
       YX_BROWSER_ALLOWED_PORTS: "80,443,8080,8443"
       YX_BROWSER_MAX_TUNNELS: "64"
+    mem_limit: "512m"
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8099/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     volumes:
       - web-proxy-log:/var/log/yx-web-proxy
     networks:
@@ -245,7 +299,8 @@ services:
     build:
       context: ../../services
       dockerfile: browser/Dockerfile
-    image: yx-browser:20261205
+    image: yx-browser:sec-20261219
+    logging: *default-logging
     restart: unless-stopped
     # tini 作为 PID 1，回收 Chromium 退出后遗留的僵尸子进程（否则约 80 次
     # 请求就会占满 pids_limit 512）。
@@ -312,7 +367,7 @@ services:
       - handbook-registry:/data/registry
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.14
+        ipv4_address: 172.32.40.15
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8081/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 15s
@@ -325,13 +380,26 @@ services:
     build:
       context: ../../study-mock
       dockerfile: server/Dockerfile
-    image: yx-study-backend:wave2
+    image: yx-study-backend:ncnn-printpipe-amd64
     restart: unless-stopped
+    # 2026-12-21: 512m->1024m。ncnn 超分峰值 RSS 实测 416MB（12MP 帽沿），基线 137MB，512m 必破。
+    mem_limit: "1024m"
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8896/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     environment:
       PORT: "8896"
       HOST: 0.0.0.0
       YX_DATA_DIR: /data
-      TENANT_AUTH_MODE: optional
+      TENANT_AUTH_MODE: required
       YX_BROWSER_PROOF_KEY: ${YX_BROWSER_PROOF_KEY:?set independent browser proof key}
       TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
       TENANT_TOKEN_ISSUER: yanxue-spawner
@@ -353,7 +421,15 @@ services:
       # 与实例共用平台统一令牌；没配时查询端点如实 503，不影响其他功能。
       YX_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
       YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+
+      # 印刷管线（2026-12-21 ncnn 超分换血上线）：素材印前处理链总开关；
+      # 超分走容器内 ncnn CPU 链（animevideov3 x4，vendor 模型随镜像）。
+      YX_STUDIO_ARTWORK: "on"
+      YX_UPSCALE_LOCAL: "on"
+      # 制版队列 spool：与 study-press 工人共享的纯 sqlite 通道。
+      YX_PRESS_DIR: /press-spool
     volumes:
+      - press-spool:/press-spool
       - study-data:/data
       - handbook-registry:/data/registry:ro
       - handbook-store:/data/handbook-store
@@ -362,10 +438,82 @@ services:
       tenant-net:
         ipv4_address: 172.32.40.11
 
+  # ── 制版工人（印刷 PDF 终稿渲染；2026-12-21 首部署）─────────────────
+  # 安全隔离：无网络/只读/全 drop cap/no-new-privileges。与 study-backend 仅共享
+  # press-spool sqlite 队列——无平台凭据、无外联、无归档权（artwork/press/README）。
+  # ⚠️ uid 0 偏离模板（模板为 1000）：study-backend 以 root+cap_drop ALL 运行，
+  # 非 root 工人无法写 root 创建的 sqlite——硬化收口留作后续。
+  study-press:
+    image: yx-study-press:ncnn-printpipe-amd64
+    restart: unless-stopped
+    user: "0:0"  # 覆盖镜像 USER 1000:1000——spool 文件属 root（见上条⚠️说明）
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=64m
+    volumes:
+      - press-spool:/press
+
   # ── Caddy（TLS 终止；唯一对外端口 9500；内测自签 on-demand）────────────
+  # PPT 工作区：平台侧单例服务。两条访问通路（见 plugins/study-photo-deck/server/auth.ts）：
+  # - 浏览器：实例子域 /__yx/photo-deck/ 桥（spawner-net），内部密钥头+x-yx-tenant
+  # - 实例 Agent 工具：tenant-net 直连，租户 JWT 验证——所以必须挂 tenant-net
+  # 外网需求：MiniMax 文案 / 生图中转 / Bing 实景图抓取——所以挂 egress-net。
+  # 数据按 租户×项目 隔离在 photo-deck-data 卷 /workspaces/<tenant>/<project>/。
+  photo-deck:
+    build:
+      context: ../../
+      dockerfile: deploy/images/photo-deck/Dockerfile
+    image: yx-photo-deck:perf-20261219
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # 生图走平台统一通道 creative.tokenfree.dev（fast.nyro.lol 从腾讯云不可达！），
+      # 与 harness image-gen 同一上游同一账单；注意 base 不带 /v1——client 自己拼。
+      YX_PHOTO_DECK_API_KEY: ${YX_PHOTO_DECK_API_KEY:-}
+      YX_PHOTO_DECK_API_BASE: ${YX_PHOTO_DECK_API_BASE:-https://creative.tokenfree.dev}
+      YX_DECK_LLM_KEY: ${YX_DECK_LLM_KEY:-}
+      YX_DECK_LLM_BASE: ${YX_DECK_LLM_BASE:-https://api.minimaxi.com}
+      YX_DECK_LLM_MODEL: ${YX_DECK_LLM_MODEL:-MiniMax-M2.7}
+      # 租户 JWT 校验（与 spawner/study-backend 同一套 HS256 契约）
+      YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
+      YX_TENANT_TOKEN_ISSUER: ${YX_TENANT_TOKEN_ISSUER:-yanxue-spawner}
+      YX_TENANT_TOKEN_AUDIENCE: ${YX_TENANT_TOKEN_AUDIENCE:-yanxue-study-backend}
+      # 桥↔上游内网共享密钥（spawner 侧同名变量必须一致）
+      YX_DECK_INTERNAL_SECRET: ${YX_DECK_INTERNAL_SECRET:?set in .env}
+    expose:
+      - "4199"
+    mem_limit: "1024m"
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4199/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - photo-deck-data:/data
+    networks:
+      egress-net: {}
+      tenant-net:
+        # .14：browser 已占 .13；实例 runsc 无 DNS 必须用静态 IP 直连
+        ipv4_address: 172.32.40.14
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    mem_limit: "256m"
+    pids_limit: 128
+    logging: *default-logging
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -373,6 +521,8 @@ services:
       - ./landing:/srv/landing:ro
       - caddy-data:/data
     ports:
+      # 443 是生死线：旧机 ingress relay 把生产流量打到新机 443，丢了全站黑
+      - "443:9500"
       - "9500:9500"
     networks:
       - egress-net
@@ -386,11 +536,24 @@ services:
       dockerfile: spawner/Dockerfile
       args:
         HARNESS_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:cloud-amd64}
-    image: yx-spawner:wave2
+    image: yx-spawner:proxyfix-20261220
     restart: unless-stopped
+    mem_limit: "1024m"
+    pids_limit: 256
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     environment:
       NODE_ENV: production
       YX_SPAWNER_PORT: "8080"
+      YX_TRUST_PROXY: "true"
+      YX_INSTANCE_CPUS: ${YX_INSTANCE_CPUS:-2.0}
+      YX_RADAR_PROXY: ${YX_RADAR_PROXY:-}
+      YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_STUDENT_A5_BROWSER_PROOF_KEY:-}
+      YX_STUDENT_A5_PILOT_USER_ID: ${YX_STUDENT_A5_PILOT_USER_ID:-}
       # 预算内部接口令牌（与 litellm 侧成对；空值=内部接口全部 403，安全）
       YX_BUDGET_TOKEN: ${YX_BUDGET_TOKEN:-}
       YX_DATABASE_URL: postgres://yx:${YX_SPAWNER_PG_PASSWORD}@spawner-pg:5432/yx_spawner
@@ -433,25 +596,32 @@ services:
       YX_RADAR_MAX_PAGES_PER_RUN: ${YX_RADAR_MAX_PAGES_PER_RUN:-5}
       YX_RADAR_LOOKBACK_DAYS: ${YX_RADAR_LOOKBACK_DAYS:-2}
       INSPIRATION_MIRROR_DIR: /inspiration-mirror
+      # PPT 工作区平台侧服务（同 spawner-net）；桥 /__yx/photo-deck/ 反代到这里。
+      # 空值=桥一律 503（界面显示服务暂不可用），不影响其他功能。
+      YX_PHOTO_DECK_UPSTREAM: ${YX_PHOTO_DECK_UPSTREAM:-http://photo-deck:4199}
+      # 桥→photo-deck 内网共享密钥（与 photo-deck 服务同名变量必须一致）
+      YX_DECK_INTERNAL_SECRET: ${YX_DECK_INTERNAL_SECRET:?set in .env}
+      # 实例内 Agent 工具访问 photo-deck 的中继地址（spawner:8080 /internal/photo-deck——runsc 实证直连新端点不通）
+      YX_DECK_API_BASE: ${YX_DECK_API_BASE:-http://172.32.40.2:8080/internal/photo-deck}
       YX_INSTANCE_ENDPOINT_MODE: container-ip
       YX_INSTANCE_NETWORK: yx-tenant-net
       YX_INSTANCE_MEMORY_MB: "768"
       YX_INSTANCE_PIDS_LIMIT: "256"
       YX_MAX_INSTANCES: "10"
-      YX_PREWARM_SIZE: "1"
+      YX_PREWARM_SIZE: "2"
       YX_IDLE_STOP_SECONDS: "1800"
       # 实例内直连静态 IP（runsc 无内嵌 DNS）
       YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
       YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
       YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
       # 手册隔离渲染签名服务（2026-12-18）：实例插件经内网调用；admin 令牌用于销毁吊销。
-      YX_HANDBOOK_RENDER_BASE: http://172.32.40.14:8081
+      YX_HANDBOOK_RENDER_BASE: http://172.32.40.15:8081
       YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
       # 内网 web 代理（2026-12-05）：实例搜索/抓取走 .12；令牌复用平台分发令牌。
       YX_INSTANCE_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
-      YX_REDIS_URL: redis://redis:6379/0
-      YX_LITELLM_DATABASE_URL: postgresql://litellm@litellm-pg:5432/litellm
+      YX_REDIS_URL: redis://:${YX_REDIS_PASSWORD:?set in .env}@redis:6379/0
+      YX_LITELLM_DATABASE_URL: postgresql://litellm:${YX_LITELLM_PG_PASSWORD:?set in .env}@litellm-pg:5432/litellm
       # LiteLLM 原生 Dashboard 入口（Caddy 反向代理到 litellm:4000，前置
       # 管理员会话校验）；用量页渲染「打开模型网关 Dashboard」按钮。
       YX_LITELLM_UI_URL: ${YX_LITELLM_UI_URL:-https://litellm.i.anxinban.art:9500}
@@ -460,6 +630,8 @@ services:
       YX_PLATFORM_DIR: /etc/yx/agent-config
       YX_PLATFORM_INTERNAL_BASE_URL: http://172.32.40.2:8080
       YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+      YX_STUDIO_BACKGROUND: ${YX_STUDIO_BACKGROUND:-off}
+      YX_STUDIO_BACKGROUND_CONCURRENCY: ${YX_STUDIO_BACKGROUND_CONCURRENCY:-1}
       # ── 薄积分层 v1 ────────────────────────────────────────────────
       YX_CREDITS_ENABLED: "true"
       YX_CREDIT_CNY_PER_CREDIT: "0.1"
@@ -493,6 +665,7 @@ services:
         ipv4_address: 172.32.40.2
       egress-net: {}
       spawner-net: {}
+      litellm-net: {}
     depends_on:
       spawner-pg:
         condition: service_healthy
@@ -500,12 +673,14 @@ services:
         condition: service_started
 
 volumes:
+  photo-deck-data:
   caddy-data:
   spawner-pgdata:
   litellm-pgdata:
   image-quota-redis:
   study-data:
   web-proxy-log:
+  press-spool:
   browser-log:
   handbook-keys:
   handbook-registry:

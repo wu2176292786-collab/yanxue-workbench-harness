@@ -14,7 +14,7 @@
 //   DSH_OFFICE_PYTHON=/abs/path/python node --test scripts/verify-handbook-render-e2e.mjs
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'

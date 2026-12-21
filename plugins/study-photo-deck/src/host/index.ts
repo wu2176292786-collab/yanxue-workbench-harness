@@ -19,9 +19,18 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+
+import { z } from 'zod'
+import { designRequest, foldEntry, messageText, patchPhoto, pending, validCount, hasPhoto } from '../entry.ts'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap { 'study-deck-entry': { kind: 'study-deck-entry' } }
+}
 
 export const name = 'dsh-study-photo-deck'
-export const inject = ['tools', 'skills']
+export const inject = ['tools', 'skills', 'webServer', 'sessionProjections']
 
 export interface Config {
   /** photo-deck 工作区服务地址；不填用环境变量 YX_DECK_API_BASE，再不行用本机 4199。 */
@@ -54,6 +63,11 @@ export function resolveTenantToken(env: NodeJS.ProcessEnv = process.env): string
   if (inline) return inline
   return null
 }
+
+
+/** base 可能带路径前缀（生产中继 /internal/photo-deck）。new URL 遇绝对路径会吞掉前缀，必须手工拼。 */
+export const joinUrl = (base: string, path: string): URL =>
+  new URL(`${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`)
 
 const PROJECT_ID = { type: 'string', required: true, description: '研学项目编号（p_ 开头）。工作区按项目隔离，不知道就先用 study_list_projects 查。' } as const
 const PAGE = { type: 'integer', required: true, description: '页码，从 0 开始（0=封面）。先用 study_deck_status 看页数和每页内容再决定贴哪页。' } as const
@@ -112,7 +126,7 @@ export const assembleProjectBrief = (snap: any, handbook: any, projectName: stri
   }
   if (moduleList.length) {
     used.push(`研学方案${moduleList.length}/12模块`)
-    const parts = moduleList.map(m => `◇${m.title.replace(/^\\S+、/, '')}◇\n${clip(m.content, 420)}`)
+    const parts = moduleList.map(m => `◇${m.title.replace(/^\S+、/, '')}◇\n${clip(m.content, 420)}`)
     sections.push('【研学方案正文摘录】\n' + parts.join('\n'))
   } else missing.push('研学方案')
 
@@ -139,14 +153,39 @@ export const assembleProjectBrief = (snap: any, handbook: any, projectName: stri
 }
 
 
-/** apply 内部的短名引用,保持工具代码可读。 */
-const exportedAssembleProjectBrief = assembleProjectBrief
 
-export function apply(ctx: Context, config: Config = {}): void {
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  const schema = z.object({ sessionId: z.string(), seq: z.number(), time: z.number(), prompt: z.string() })
+  await (ctx as any).sessionProjections.register({
+    key: 'studyDeckEntry', stateVersion: 1, stateSchema: schema,
+    init: ({ id }: { id: string }) => ({ sessionId: id, seq: -1, time: 0, prompt: '' }),
+    apply: foldEntry, wire: { viewSchema: schema, view: (s: unknown) => s, summary: false },
+  })
+  // Only a new, human-authored design request hands generation to the workbench.
+  // The next actual user input starts a fresh turn. Tool messages never authorize writes.
+  const guided = new WeakSet<object>()
+  ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const last = messages.filter(m => m.source.kind === 'user').at(-1)
+    if (!last) return decision
+    guided.delete(agent)
+    if (!designRequest(messageText(last))) return decision
+    guided.add(agent)
+    const text = 'PPT 工作台将接收本次设计请求。只提示用户在工作台确认项目和页数，生成文案后选择配图页并确认按张计费。若未跳转，点 PPT工作台的“设计 PPT”。本轮不要调用工具、改动项目、生成文案或图片、导出或重试。'
+    const notice = createUserMessage({ source: { kind: 'study-deck-entry', form: 'notice', summary: '请在 PPT 工作台确认页数' }, content: [{ type: 'text', text }] })
+    return { ...decision, messages: [...decision.messages, notice] }
+  })
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (exec.agent && guided.has(exec.agent) && /^(?:study_deck_(?!status)|study_(?:planning|sheet|trip|material)_|image_gen|generate_image)/.test(exec.name)) {
+      return { kind: 'deny', reason: 'PPT 工作台正在等待用户确认，本轮请勿重试或改用其他工具。' }
+    }
+    return next()
+  })
   // 地址解析：显式配置 > 实例 env > 实例经 spawner tenant-net 内网中继（runsc 实证直连新端点不通，见 relay.ts 头注） > 本机开发 127.0.0.1。
   // 老实例 env 里还没有 YX_DECK_API_BASE（创建时注入的），靠第三条也能立即通。
   const inTenantInstance = Boolean(process.env.YX_TENANT_ID?.trim()) && process.env.YX_TENANT_ID?.trim() !== '__prewarm__'
-  const base = config.deckApiBase ?? process.env.YX_DECK_API_BASE?.trim() ?? (inTenantInstance ? 'http://172.32.40.2:8080/internal/photo-deck' : 'http://127.0.0.1:4199')
+  const base = config.deckApiBase?.trim() || process.env.YX_DECK_API_BASE?.trim() || (inTenantInstance || process.env.YX_TENANT_ID?.trim() === '__prewarm__' ? 'http://172.32.40.2:8080/internal/photo-deck' : 'http://127.0.0.1:4199')
   const doFetch = config.fetchImpl ?? fetch
 
   /** 研学数据后端地址——与 dsh-study-planning 同一套解析，实例内必有。 */
@@ -159,7 +198,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (token) headers.authorization = `Bearer ${token}`
     let response: Response
     try {
-      response = await doFetch(new URL(path, studyBase), { method: 'GET', headers, signal })
+      response = await doFetch(joinUrl(studyBase, path), { method: 'GET', headers, signal })
     } catch {
       return null // 后端够不着不致命——素材缺失照样能生成，如实上报即可
     }
@@ -174,7 +213,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const token = resolveTenantToken()
     if (token) headers.authorization = `Bearer ${token}`
     if (body !== undefined) headers['content-type'] = 'application/json'
-    const url = new URL(path, base)
+    const url = joinUrl(base, path)
     url.searchParams.set('project', projectId)
     // 内容生成/生图/导出是重活，外层超时给足；exec.signal 仍然优先（用户可中断）
     const timer = AbortSignal.timeout(timeoutMs)
@@ -189,10 +228,21 @@ export function apply(ctx: Context, config: Config = {}): void {
     const text = await response.text()
     let json: any = {}
     try { json = text ? JSON.parse(text) : {} } catch { json = {} }
-    if (!response.ok) throw new Error(String(json.error ?? json.message ?? `PPT 工作区返回 ${response.status}`))
+    if (!response.ok) {
+      const detail = typeof json.error === 'object' && json.error !== null
+        ? (json.error.message ?? json.error.code ?? JSON.stringify(json.error))
+        : (json.error ?? json.message)
+      const explanation = typeof detail === 'string' ? detail.slice(0, 240) : '服务暂时不可用'
+      throw Object.assign(new Error(`PPT 工作区 ${response.status}，${explanation}${response.status === 404 ? '。停止重试，检查插件版本及中继地址。' : ''}`), { status: response.status })
+    }
     return json
   }
 
+  const countOf = (args: any) => {
+    if (!validCount(args.pageCount)) throw new Error('请先在 PPT 工作台确认 6–40 页的具体页数，不能按默认值覆盖。')
+    return args.pageCount
+  }
+  const PAGE_COUNT = { type: 'integer', required: true, description: '用户明确确认的总页数（含封面和封底，6–40），未确认请先让用户在 PPT 工作台选择。' }
   const tool = (options: any) => (ctx as any).tools.register(defineTool({
     ...options,
     output: { schema: OUTPUT, render: (_args: unknown, value: any) => [{ type: 'text', text: value.text }] },
@@ -203,9 +253,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     const pages = (state.pages ?? []) as any[]
     const lines = pages.map((p: any, i: number) => {
       const title = p.title ?? p.heading ?? p.kind ?? '?'
-      const hasPhoto = Boolean(p.photo) || (Array.isArray(p.photos) && p.photos.some(Boolean))
+      const pictured = hasPhoto(p)
       const scene = typeof p.photoScene === 'string' && p.photoScene ? `｜配图场景：${p.photoScene}` : ''
-      return `  ${i}. [${p.kind}] ${String(title).slice(0, 30)}${hasPhoto ? '｜有图' : '｜无图'}${scene}`
+      return `  ${i}. [${p.kind}] ${String(title).slice(0, 30)}${pictured ? '｜有图' : '｜无图'}${scene}`
     })
     return `共 ${state.pageCount ?? pages.length} 页：\n${lines.join('\n')}`
   }
@@ -222,45 +272,48 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   tool({
     name: 'study_deck_generate',
-    description: '按一句话描述生成整本 PPT 文案（封面/行程/课程目标/任务/安全/费用等全套章节，最长 20 页），写进该项目的 PPT 工作区。会覆盖工作区现有文案（照片保留）。文本模型调用，成本极微。brief 要带上：年级/学段、目的地或基地、人数、日期、特色活动——信息越实，文案越贴。',
+    description: '按一句话描述生成整本 PPT 文案（封面/行程/课程目标/任务/安全/费用等全套章节，按确认页数生成），写进该项目的 PPT 工作区。会覆盖工作区现有文案（旧照片保存在图库）。文本模型调用，成本极微。brief 要带上：年级/学段、目的地或基地、人数、日期、特色活动——信息越实，文案越贴。',
     parameters: {
       projectId: PROJECT_ID,
+      pageCount: PAGE_COUNT,
       brief: { type: 'string', required: true, description: '一句话说清这次研学活动，含年级、目的地、人数、日期、特色环节' },
     },
     async execute(args: any, exec: any) {
       const brief = typeof args.brief === 'string' ? args.brief.trim() : ''
       if (brief.length < 8) throw new Error('brief 太短了——至少带上年级、目的地和大致安排')
-      const r = await call('POST', '/api/content/generate', args.projectId, { brief }, exec.signal, 120000)
+      const r = await call('POST', '/api/content/generate', args.projectId, { brief, pageCount: countOf(args) }, exec.signal, 120000)
       return { ok: true, pageCount: r.pageCount, title: r.title, retried: r.retried === true, text: `整本文案已生成（${r.pageCount} 页${r.retried ? '，经一次重写' : ''}）：${r.title}。可以到「PPT工作台」查看，接下来可以逐页配图。` }
     },
   })
 
-  const assembleProjectBrief = exportedAssembleProjectBrief
+  async function buildFromProject(projectId: string, pageCount: number, focus: string, signal?: AbortSignal, revision?: string) {
+    if (!/^p_[A-Za-z0-9]{1,40}$/.test(projectId)) throw new Error('请先选择研学项目')
+    const snap = await studyCall(`/api/projects/${projectId}/planning`, signal)
+    if (!snap) throw Object.assign(new Error('读取项目资料失败，已保留原稿。请检查当前项目。'), { status: 502 })
+    const handbook = await studyCall(`/api/projects/${projectId}/planning/handbooks/student`, signal)
+    const materials = assembleProjectBrief(snap, handbook, snap.projectName ?? snap.name ?? '')
+    const { used, missing } = materials
+    if (!used.length && focus.trim().length < 8) throw Object.assign(new Error('暂无策划资料，请在设计要求里补充年级、地点、人数和活动安排。'), { status: 400 })
+    const extra = focus.trim() ? `\n【用户要求】${focus.trim().slice(0, 800)}` : ''
+    const brief = materials.brief.slice(0, 3890 - extra.length) + extra + '\n仅按项目已知事实撰写，未提供的安排不要编造。'
+    const r = await call('POST', '/api/content/generate', projectId, { brief, pageCount, expectedRevision: revision }, signal, 120000)
+    if (r.pageCount !== pageCount) throw new Error('生成页数不符，请检查 PPT 服务版本。已停止配图。')
+    return { ok: true, pageCount, title: r.title, revision: r.revision, used, missing,
+      text: `已生成《${r.title}》文案，共 ${pageCount} 页。${missing.length ? '项目缺少' + missing.join('、') + '。' : ''}请在 PPT 工作台确认配图页和张数。` }
+  }
 
-    tool({
+  tool({
     name: 'study_deck_build_from_project',
-    description: '【做 PPT 的首选入口】从项目的研学方案、学生手册、需求与课程行程里自动取材，生成整本 PPT 文案——与方案/手册同源，数字日期任务名一致，不用用户再复述一遍。文案会覆盖工作区现有内容（照片保留）。素材不够的章节会如实列出，可以先补策划再生成，或直接生成后人工补。文本模型调用，成本极微。',
-    parameters: {
-      projectId: PROJECT_ID,
-      focus: { type: 'string', description: '额外嘱咐（可选），如「突出安全预案，家长会上用」——在方案素材之上叠加，不冲突' },
-    },
+    description: '仅在用户已确认页数、同意覆盖后，按项目策划资料生成指定页数文案。首次设计请等待 PPT 工作台的页数选择，不能自行调用。',
+    parameters: { projectId: PROJECT_ID, pageCount: PAGE_COUNT, focus: { type: 'string', description: '场合、听众、风格等要求' } },
     async execute(args: any, exec: any) {
-      const snap = await studyCall(`/api/projects/${args.projectId}/planning`, exec.signal)
-      if (!snap) throw new Error('读不到项目的策划数据——确认项目编号对不对，或研学数据后端暂时不可用。')
-      const handbook = await studyCall(`/api/projects/${args.projectId}/planning/handbooks/student`, exec.signal).catch(() => null)
-      const projectName = typeof snap.projectName === 'string' ? snap.projectName : (typeof snap.name === 'string' ? snap.name : '')
-      const { brief, used, missing } = assembleProjectBrief(snap, handbook, projectName)
-      if (!used.length) throw new Error('这个项目还没有任何策划内容（需求/行程/方案/手册都是空的）——先在策划工作台做需求采集，或直接告诉我活动信息用 study_deck_generate。')
-      const extra = typeof args.focus === 'string' && args.focus.trim() ? `\n\n【额外要求】${args.focus.trim()}` : ''
-      const r = await call('POST', '/api/content/generate', args.projectId, { brief: brief + extra }, exec.signal, 120000)
-      const missText = missing.length ? `注意：${missing.join('、')}还没有内容，相关页面用的是模型补写的通用文案，方案写好后可重新生成。` : '素材覆盖完整。'
-      return { ok: true, pageCount: r.pageCount, title: r.title, used, missing, text: `已按项目资料生成整本 PPT（${r.pageCount} 页）：${r.title}。取材自：${used.join('、')}。${missText}到「PPT工作台」可查看，接下来逐页配图。` }
+      return buildFromProject(args.projectId, countOf(args), String(args.focus ?? ''), exec.signal)
     },
   })
 
   tool({
     name: 'study_deck_photo',
-    description: 'AI 生成一张实景风照片并贴到指定页。【真实计费操作，每张几毛钱】调用前必须明确告知用户并得到同意；批量配图先报总张数。场景描述写「学生在做什么事+环境」效果最好，工作区会自动补研学纪实摄影风格。适合「学生做任务」这类网上没有的画面；知名地标实景优先用免费的 study_deck_webphoto。',
+    description: 'AI 生成一张实景风照片并贴到指定页。【真实计费操作，按张结算】调用前必须明确告知用户并得到同意；批量配图先报总张数。场景描述写「学生在做什么事+环境」效果最好，工作区会自动补研学纪实摄影风格。适合「学生做任务」这类网上没有的画面；知名地标实景优先用免费的 study_deck_webphoto。',
     parameters: {
       projectId: PROJECT_ID, page: PAGE,
       scene: { type: 'string', required: true, description: '照片场景描述，如「五年级学生在茶园里采茶，戴草帽，纪实风格」。页面上有建议场景（study_deck_status 可见）时优先沿用' },
@@ -271,14 +324,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       const state = await call('GET', '/api/state', args.projectId, undefined, exec.signal)
       const pages = (state.pages ?? []) as any[]
       if (args.page < 0 || args.page >= pages.length) throw new Error(`页码越界，当前共 ${pages.length} 页`)
-      const gen = await call('POST', '/api/photos/generate', args.projectId, { scene }, exec.signal, 150000)
-      const key = gen.key
-      if (!key) throw new Error('照片生成成功但没返回编号，无法贴页')
-      const page = pages[args.page]
-      const patch = Array.isArray(page.photos)
-        ? { photosList: [key, page.photos[1], page.photos[2]].filter(Boolean) }
-        : { photo: key }
-      await call('POST', `/api/page/${args.page}`, args.projectId, patch, exec.signal)
+      if (!state.revision) throw new Error('请检查 PPT 服务版本，当前无法安全贴图。')
+      const gen = await call('POST', '/api/photos/generate', args.projectId, {
+        scene, targetPage: args.page, expectedRevision: state.revision,
+        orientation: ['split', 'timeline'].includes(pages[args.page].kind) ? 'portrait' : 'landscape',
+      }, exec.signal, 150000)
+      if (!gen.key || gen.page !== args.page) throw new Error('未确认图片已贴到指定页，请核对图库，勿重复生图。')
       return { ok: true, page: args.page, text: `照片已生成并贴到第 ${args.page + 1} 页。` }
     },
   })
@@ -303,9 +354,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const key = imported.key
       if (!key) throw new Error(String(imported.error ?? '实景图入库失败'))
       const page = pages[args.page]
-      const patch = Array.isArray(page.photos)
-        ? { photosList: [key, page.photos[1], page.photos[2]].filter(Boolean) }
-        : { photo: key }
+      const patch = patchPhoto(page, key)
       await call('POST', `/api/page/${args.page}`, args.projectId, patch, exec.signal)
       return { ok: true, page: args.page, sourceHost: first.sourceHost, text: `网络实景图已贴到第 ${args.page + 1} 页（来源 ${first.sourceHost ?? '未知'}，零费用）。建议请用户到 PPT工作台亲眼看一下效果。` }
     },
@@ -316,12 +365,57 @@ export function apply(ctx: Context, config: Config = {}): void {
     description: '把项目的 PPT 工作区导出为 PPTX（微软雅黑原生文本框，学校老师可改字）。导出完成后请用户到「PPT工作台」顶栏下载，或重新点一次导出按钮拿最新文件。',
     parameters: { projectId: PROJECT_ID },
     async execute(args: any, exec: any) {
-      const r = await call('POST', '/api/export', args.projectId, {}, exec.signal, 90000)
+      const state = await call('GET', '/api/state', args.projectId, undefined, exec.signal)
+      const unfinished = state.pages.filter(pending).length
+      const missingImages = state.pages.filter((page: any) => (page.photoScene || page.kind === 'cover') && !hasPhoto(page)).length
+      if (unfinished || missingImages) throw new Error(`还有 ${unfinished} 页待生成，${missingImages} 页建议配图。请用户到 PPT 工作台核对，确认后手动导出。`)
+      const r = await call('POST', '/api/export', args.projectId, { expectedRevision: state.revision }, exec.signal, 90000)
       const issues = Array.isArray(r.copyIssues) && r.copyIssues.length ? `注意有 ${r.copyIssues.length} 处文案问题` : '文案检查通过'
-      const downloadUrl = typeof r.file === 'string' && r.file ? `/__yx/photo-deck/img?p=${encodeURIComponent(r.file)}` : null
+      const downloadUrl = typeof r.file === 'string' && r.file ? `/__yx/photo-deck/img?p=${encodeURIComponent(r.file)}&project=${encodeURIComponent(args.projectId)}` : null
       return { ok: true, pages: r.pages, file: r.file, downloadUrl, text: `已导出 ${r.pages} 页 PPTX（${issues}）。文件在「PPT工作台」顶栏「导出 PPTX」处可下载。可以用 study_planning_record_artifact 把它登记为项目成果，下载地址用 ${downloadUrl ?? '（这次导出没返回文件路径，不要登记）'}。` }
     },
   })
+
+  // Explicit UI confirmation directly invokes the project builder. No synthetic
+  // user prompt, second agent turn, or polling for an unrelated page change.
+  const enterJson = (res: ServerResponse, status: number, body: unknown): void => {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(body))
+  }
+  ctx.effect(() => (ctx as any).webServer.register({
+    kind: 'prefix',
+    path: '/study-photo-deck',
+    handler: async (req: IncomingMessage, res: ServerResponse) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      if (req.method !== 'POST' || url.pathname !== '/study-photo-deck/enter') {
+        enterJson(res, 404, { error: 'not_found', message: '没有这个接口' })
+        return
+      }
+      try {
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const chunk of req) {
+          size += (chunk as Buffer).length
+          if (size > 8 * 1024) throw Object.assign(new Error('请求体过大'), { status: 413, code: 'body_too_large' })
+          chunks.push(chunk as Buffer)
+        }
+        let body: Record<string, unknown> = {}
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') } catch { throw Object.assign(new Error('请求格式不正确'), { status: 400, code: 'bad_json' }) }
+        const projectId = String(body.projectId ?? '')
+        if (!/^p_[a-z0-9]{1,40}$/i.test(projectId) || !validCount(body.pages) || typeof body.revision !== 'string' || !body.revision) {
+          enterJson(res, 400, { message: '请核对项目和页数后重新打开设计窗口。' })
+          return
+        }
+        const focus = typeof body.focus === 'string' ? body.focus : ''
+        const result = await buildFromProject(projectId, body.pages, focus, undefined, body.revision)
+        enterJson(res, 200, result)
+      } catch (error: any) {
+        const status = typeof error?.status === 'number' ? error.status : 500
+        if (status >= 500) (ctx as any).logger?.warn(`study-deck enter failed (${status})`)
+        enterJson(res, status, { error: error?.code ?? 'internal', message: error?.message ?? '入口服务出错，请稍后再试' })
+      }
+    },
+  }), 'study-deck: enter route')
 
   const skillFile = [join(pluginRoot, 'skills'), join(pluginRoot, '..', 'skills')].map(dir => join(dir, 'yanxue-photo-deck', 'SKILL.md')).find(file => existsSync(file))
   if (!skillFile) throw new Error('dsh-study-photo-deck: 找不到技能文件 skills/yanxue-photo-deck/SKILL.md')

@@ -108,6 +108,7 @@ export interface ProjectStore {
    */
   patchMaterials(projectId: string, entries: { rowId: string; patch: Partial<Pick<MaterialRow, 'quantity' | 'specs' | 'status' | 'taskId' | 'assetId'>>; expectedRow?: MaterialRow }[]): Promise<void>;
   deleteMaterial(projectId: string, rowId: string): Promise<void>;
+  backgroundProjects(tenantId: string): Promise<string[]>;
   listMaterials(projectId: string): Promise<MaterialRow[]>;
   /**
    * Delete a project and all of its material rows. Linked generation tasks are
@@ -273,13 +274,17 @@ export class JsonlProjectStore implements ProjectStore {
       // 租户是唯一隔离依据：先按 tenant_id 过滤，再分页/搜索（契约 §6.6）。
       const tenantId = opts.tenantId;
       ids = ids.filter((id) => (this.projects.get(id)?.tenantId ?? null) === tenantId);
-    } else if (opts.userId !== undefined && opts.userId !== null) {
-      const userId = opts.userId;
-      const workspaceIds = new Set(opts.workspaceIds ?? []);
-      ids = ids.filter((id) => {
-        const rec = this.projects.get(id);
-        return !!rec && (rec.userId === userId || (!!rec.workspaceId && workspaceIds.has(rec.workspaceId)));
-      });
+    } else {
+      // 纵深防御：无租户凭据时只允许访问非租户 legacy 行，防止 optional 模式下跨租户越权枚举。
+      ids = ids.filter((id) => (this.projects.get(id)?.tenantId ?? null) === null);
+      if (opts.userId !== undefined && opts.userId !== null) {
+        const userId = opts.userId;
+        const workspaceIds = new Set(opts.workspaceIds ?? []);
+        ids = ids.filter((id) => {
+          const rec = this.projects.get(id);
+          return !!rec && (rec.userId === userId || (!!rec.workspaceId && workspaceIds.has(rec.workspaceId)));
+        });
+      }
     }
     if (opts.status) {
       ids = ids.filter((id) => this.projects.get(id)?.status === opts.status);
@@ -329,6 +334,12 @@ export class JsonlProjectStore implements ProjectStore {
 
   async deleteMaterial(projectId: string, rowId: string): Promise<void> {
     this.append({ kind: 'patch', projectId, at: Date.now(), materialDelete: { rowId } });
+  }
+
+  async backgroundProjects(tenantId: string): Promise<string[]> {
+    return [...this.projects.values()].filter(p => p.tenantId === tenantId && p.status === 'active'
+      && this.materials.get(p.projectId)?.some(r => (r.specs.studio as {run?:{background?:{state:string}}})?.run?.background?.state?.match(/^(queued|running)$/))
+    ).map(p => p.projectId);
   }
 
   async listMaterials(projectId: string): Promise<MaterialRow[]> {
@@ -638,17 +649,21 @@ export class PostgresProjectStore implements ProjectStore {
       conds.push(`tenant_id = $${i}`);
       args.push(opts.tenantId);
       i++;
-    } else if (opts.userId !== undefined && opts.userId !== null) {
-      const workspaceIds = opts.workspaceIds ?? [];
-      args.push(opts.userId);
-      const ownerClause = `user_id = $${i}`;
-      i++;
-      if (workspaceIds.length) {
-        args.push(workspaceIds);
-        conds.push(`(${ownerClause} OR workspace_id = ANY($${i}::text[]))`);
+    } else {
+      // 纵深防御：无租户凭据时严禁返回任何租户归属行（tenant_id IS NOT NULL）。
+      conds.push(`tenant_id IS NULL`);
+      if (opts.userId !== undefined && opts.userId !== null) {
+        const workspaceIds = opts.workspaceIds ?? [];
+        args.push(opts.userId);
+        const ownerClause = `user_id = $${i}`;
         i++;
-      } else {
-        conds.push(ownerClause);
+        if (workspaceIds.length) {
+          args.push(workspaceIds);
+          conds.push(`(${ownerClause} OR workspace_id = ANY($${i}::text[]))`);
+          i++;
+        } else {
+          conds.push(ownerClause);
+        }
       }
     }
     if (opts.status) {
@@ -716,6 +731,14 @@ export class PostgresProjectStore implements ProjectStore {
 
   async deleteMaterial(projectId: string, rowId: string): Promise<void> {
     await this.pool.query('DELETE FROM project_materials WHERE id = $1 AND project_id = $2', [rowId, projectId]);
+  }
+
+  async backgroundProjects(tenantId: string): Promise<string[]> {
+    const result = await this.pool.query<{id:string}>(
+      `SELECT p.id FROM projects p WHERE p.tenant_id=$1 AND p.status='active'
+       AND EXISTS (SELECT 1 FROM project_materials m WHERE m.project_id=p.id
+       AND m.specs #>> '{studio,run,background,state}' IN ('queued','running'))`, [tenantId]);
+    return result.rows.map(row => row.id);
   }
 
   async listMaterials(projectId: string): Promise<MaterialRow[]> {

@@ -1,6 +1,6 @@
 {
   "name": "dsh-study-photo-deck",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "实景照片 PPT 工作区：纪实摄影图+渐变压暗+花式边框+原生可编辑文字。界面以 iframe 嵌入，渲染服务独立运行。",
   "type": "module",
@@ -24,7 +24,8 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-workspace"
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-conversation"
       ]
     },
     "manifestVersion": 1
@@ -32,7 +33,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/",
+    "test": "node --test \"tests/*.test.ts\"",
     "demo": "node scripts/generate-demo.ts",
     "workspace": "node server/workspace.ts"
   },
@@ -54,7 +55,9 @@
     "@types/react-dom": "^19.0.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "sharp": "0.34.5",
     "tsdown": "0.22.14",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "zod": "4.6.6"
   }
 }

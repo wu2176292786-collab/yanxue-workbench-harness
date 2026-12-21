@@ -604,6 +604,7 @@ export class InstanceManager {
           const current = await this.repo.findById(row.id);
           if (!current || current.container_id !== row.container_id || current.user_id !== row.user_id ||
               (current.status !== "ready" && current.status !== "idle") || this.activeConnectionCount(row.id) > 0) return;
+          if (await this.studioBusy(current) || this.activeConnectionCount(current.id)>0) return;
           if (nowMs - (current.last_active_at ?? current.created_at).getTime() >= this.instances.idleStopMs) {
             const idle = current.status === "ready" ? await this.transition(current, "idle") : current;
             if (await this.stopRow(idle, "idle_timeout")) stopped += 1;
@@ -733,6 +734,12 @@ export class InstanceManager {
    * 让存量实例拿到新模型/插件只能重建容器（数据卷保留，会话不丢）。逐个
    * 用户加锁、先停后建，避免和用户自己的 ensure 抢同一个实例行。
    * 预热实例不在这里重建：它们被认领时本来就销毁重建。
+   *
+   * 2026-12-18 事故修正：硬停会把实例里正在运行的 Agent 轮次以
+   * kind:disposed 掐死（用户在管理台连改几次模型，自己的对话被反复腰斩）。
+   * 有活跃长连接的实例跳过重建、记为 deferred——密钥白名单由
+   * syncKeyModels 在线同步本就不依赖重启，插件/启动配置在下次自然重启
+   * （闲置回收、用户重进、后续发布）时收敛。
    */
   async refreshLiveInstances(): Promise<{ total: number; refreshed: number; failed: number; deferred: number }> {
     const rows = (await this.repo.listByStatuses(["ready", "idle"])).filter(
@@ -755,7 +762,7 @@ export class InstanceManager {
           const latest = await this.repo.findLiveByUser(userId);
           if (!latest || (latest.status !== "ready" && latest.status !== "idle")) return "skipped";
           // 等锁期间用户可能重新连上——锁内复核，宁可再跳一次也不踢人。
-          if (this.activeConnectionCount(latest.id) > 0) return "deferred";
+          if (await this.studioBusy(latest) || this.activeConnectionCount(latest.id) > 0) return "deferred";
           await this.stopRow(latest, "platform_refresh");
           await this.bootRow(latest, { userId, tenantId: latest.tenant_id! });
           return "refreshed";
@@ -788,6 +795,21 @@ export class InstanceManager {
     const next = (this.activeConnections.get(instanceId) ?? 1) - 1;
     if (next <= 0) this.activeConnections.delete(instanceId);
     else this.activeConnections.set(instanceId, next);
+  }
+
+  // The last browser socket may close as soon as approval returns. Ask the authoritative
+  // tenant sheet before idle recycling or a rolling refresh, including after a Spawner restart.
+  private async studioBusy(row: InstanceRow): Promise<boolean> {
+    if (!this.instances.studioBackground || !row.tenant_id) return false;
+    const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config: this.instances });
+    try {
+      const response = await fetch(new URL("/api/studio/background/pending", this.instances.studyApiBase), {
+        headers: { authorization: `Bearer ${token}`, "x-yx-actor": "agent" },
+        redirect: "error", signal: AbortSignal.timeout(3000),
+      });
+      if (response.ok && (await response.json() as { active?: boolean }).active === false) return false;
+    } catch { /* availability unknown, defer until the next sweep */ }
+    return true;
   }
 
   activeConnectionCount(instanceId: string): number {
@@ -1045,6 +1067,7 @@ export class InstanceManager {
       YX_GATEWAY_BASE_URL: this.instances.gatewayBaseUrl,
       YX_IMAGE_GATEWAY_BASE_URL: this.instances.imageGatewayBaseUrl,
       YX_STUDY_API_BASE: this.instances.studyApiBase,
+      YX_DECK_API_BASE: this.instances.deckApiBase,
       YX_STUDY_TENANT_HEADER: this.instances.studyTenantHeader,
       // 内网 web 代理（2026-12-05）：实例的搜索/抓取只认平台统一令牌；
       // 上游密钥留在网关侧，实例 env 里永远没有 DEEPSEEK_API_KEY。
@@ -1056,6 +1079,10 @@ export class InstanceManager {
         ? {
             YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
             YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
+            ...(this.instances.studioBackground ? {
+              YX_STUDIO_BACKGROUND: "on",
+              YX_STUDIO_BACKGROUND_CONCURRENCY: String(this.instances.studioBackgroundConcurrency),
+            } : {}),
           }
         : {}),
       // 手册隔离渲染签名服务（2026-12-18，计划 §5.6）：不注入时插件保持
@@ -1244,6 +1271,7 @@ export class InstanceManager {
           YX_GATEWAY_BASE_URL: this.instances.gatewayBaseUrl,
           YX_IMAGE_GATEWAY_BASE_URL: this.instances.imageGatewayBaseUrl,
           YX_STUDY_API_BASE: this.instances.studyApiBase,
+          YX_DECK_API_BASE: this.instances.deckApiBase,
           YX_STUDY_TENANT_HEADER: this.instances.studyTenantHeader,
           YX_WEB_PROXY_BASE: this.instances.webProxyBaseUrl,
           ...(this.instances.webProxyToken ? { YX_WEB_PROXY_TOKEN: this.instances.webProxyToken } : {}),
@@ -1251,6 +1279,10 @@ export class InstanceManager {
             ? {
                 YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
                 YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
+                ...(this.instances.studioBackground ? {
+                  YX_STUDIO_BACKGROUND: "on",
+                  YX_STUDIO_BACKGROUND_CONCURRENCY: String(this.instances.studioBackgroundConcurrency),
+                } : {}),
               }
             : {}),
         },

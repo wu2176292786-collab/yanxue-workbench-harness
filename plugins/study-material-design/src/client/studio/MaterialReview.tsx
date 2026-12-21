@@ -5,6 +5,8 @@ import type { SheetItem } from './sheet-api.ts'
 
 interface Target { projectId: string; rowId: string; assetId: string }
 interface Review extends Target {
+  printMode?: string
+  printLabel?: string
   projectName: string
   name: string
   quantity: number
@@ -79,7 +81,7 @@ export function MaterialReview({ projectId, rowId, assetId, signal, expectedRevi
     } finally { pending.current = false; setSubmitting(false) }
   }
   const close = () => { if (!pending.current) onClose() }
-  return createPortal(<dialog className="yx-b-dialog yx-accept" ref={dialog} aria-label="验收物料"
+  return createPortal(<dialog className="yx-b-dialog yx-accept" ref={dialog} aria-label="验收物料" onKeyDown={e=>e.stopPropagation()}
     onCancel={e => { e.preventDefault(); close() }}>
     <header><div><h2>验收物料</h2>
       {review && <p>{review.projectName} · {review.name} × {review.quantity} · 清单行 {rowId.slice(-6)}</p>}
@@ -93,6 +95,8 @@ export function MaterialReview({ projectId, rowId, assetId, signal, expectedRevi
             onError={() => setError('成品预览加载失败，请稍后重新查看。')} />}
           <span>{review.mediaKind === 'image' ? '查看原图' : '打开文档核对'} · {review.filename}</span>
         </a>
+        {review.printLabel && <p>选用稿　{review.printLabel}　<a download={review.filename} href={fileUrl(review.url)}>下载成稿 PNG</a>
+          {review.printMode==='ink'&& <a download="条幅.svg" href={'/study/api/assets/'+encodeURIComponent(assetId)+'/print-source'}>　下载印刷 SVG</a>}</p>}
         {review.check?.items.map(item => <p key={item.key} className={item.level === 'warn' ? 'yx-b-warning' : undefined}>
           {item.level === 'warn' ? '注意　' : item.level === 'ok' ? '✓　' : ''}{item.text}
         </p>)}

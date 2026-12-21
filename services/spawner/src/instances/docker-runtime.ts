@@ -220,6 +220,7 @@ export class DockerRuntime implements ContainerRuntime {
         ? ["--security-opt", `seccomp=${this.options.seccompProfile}`]
         : []),
       "--memory", `${this.options.memoryMb}m`,
+      "--cpus", (process.env.YX_INSTANCE_CPUS?.trim() || "1.5"),
       "--pids-limit", String(this.options.pidsLimit),
       "--restart", "no",
       "-v", `${spec.volumeName}:/data`,

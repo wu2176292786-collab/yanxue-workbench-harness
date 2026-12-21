@@ -159,6 +159,8 @@ describeDb("security review (env blast radius + authorization matrix)", () => {
       "YX_STUDY_TENANT_HEADER",
       // 联网代理服务的内网地址（不是凭据）：实例里的搜索和抓取经它出网。
       "YX_WEB_PROXY_BASE",
+      // PPT 工作区服务的内网地址（不是凭据）：实例里的 Agent 工具经它调用 photo-deck。
+      "YX_DECK_API_BASE",
       // 手册隔离渲染签名服务地址（不是凭据）：实例插件经它制作手册。
       "YX_HANDBOOK_RENDER_BASE",
     ]);

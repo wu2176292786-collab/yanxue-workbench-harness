@@ -15,7 +15,10 @@
  * 该路由不是租户数据：租户 required 模式下仍要求携带实例 JWT（app.ts 的统一
  * 租户门），但内容本身对全部租户一致，不做 tenant_id 过滤。
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { DATA_DIR } from '../config.ts';
+import { negotiateImageFile } from '../image-opt.ts';
 import { extname, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.ts';
@@ -80,18 +83,60 @@ export function resolveTemplateRef(root: string, relativePath: string): { file: 
 }
 
 export function registerTemplateRefRoutes(app: FastifyInstance, root: string): void {
-  app.get('/api/template-refs/manifest', async () => {
-    const manifest = listTemplateRefs(root);
-    return { ...manifest, version: 1 };
+  let cachedManifest: { body: string; etag: string; untilMs: number } | null = null;
+  const webpCacheDir = join(DATA_DIR, '.webp-cache');
+
+  app.get('/api/template-refs/manifest', async (req, reply) => {
+    const now = Date.now();
+    if (!cachedManifest || cachedManifest.untilMs <= now) {
+      const manifest = listTemplateRefs(root);
+      const body = JSON.stringify({ ...manifest, version: 1 });
+      const etag = `"tref-m-${body.length.toString(36)}"`;
+      cachedManifest = { body, etag, untilMs: now + 60_000 };
+    }
+    if (req.headers['if-none-match'] === cachedManifest.etag) {
+      void reply.status(304).header('etag', cachedManifest.etag).header('cache-control', 'public, max-age=300').send();
+      return;
+    }
+    void reply
+      .header('content-type', 'application/json; charset=utf-8')
+      .header('etag', cachedManifest.etag)
+      .header('cache-control', 'public, max-age=300');
+    return reply.send(cachedManifest.body);
   });
 
   app.get('/api/template-refs/*', async (req, reply) => {
     const wildcard = (req.params as Record<string, string>)['*'] ?? '';
     const { file, contentType } = resolveTemplateRef(root, wildcard);
+    const srcStat = statSync(file);
+    const opt = await negotiateImageFile({
+      srcPath: file,
+      srcSize: srcStat.size,
+      srcMtimeMs: srcStat.mtimeMs,
+      defaultMime: contentType,
+      acceptHeader: req.headers.accept,
+      query: req.query as Record<string, unknown> | undefined,
+      cacheDir: webpCacheDir,
+    });
+    const outStat = opt.path === file ? srcStat : statSync(opt.path);
+    const etag = `"tref-${outStat.size.toString(36)}-${Math.round(outStat.mtimeMs).toString(36)}"`;
+    if (req.headers['if-none-match'] === etag) {
+      void reply
+        .status(304)
+        .header('etag', etag)
+        .header('vary', 'Accept')
+        .header('cache-control', 'public, max-age=86400, immutable')
+        .header('x-platform-asset', 'template-refs')
+        .send();
+      return;
+    }
     void reply
-      .header('content-type', contentType)
-      .header('cache-control', 'public, max-age=86400')
+      .header('content-type', opt.mime)
+      .header('content-length', outStat.size)
+      .header('etag', etag)
+      .header('vary', 'Accept')
+      .header('cache-control', 'public, max-age=86400, immutable')
       .header('x-platform-asset', 'template-refs');
-    return reply.send(readFileSync(file));
+    return reply.send(createReadStream(opt.path));
   });
 }

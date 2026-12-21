@@ -1,0 +1,14 @@
+realesr-animevideov3-x4 (param/bin) — ncnn 转换的 Real-ESRGAN 预训练权重
+
+原始模型: Real-ESRGAN (xinntao/Real-ESRGAN)
+Copyright (c) 2021 Xintao Wang et al.
+License: BSD-3-Clause — https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE
+
+ncnn 格式转换件来源: upscayl/custom-models (MIT) 镜像，
+与 Real-ESRGAN-ncnn-vulkan 官方便携二进制内置模型同权重。
+内容锚定（SHA-256）:
+  param 850a248e7c14c27e5bd8cf7265113a9441036a7db63963bb8aa5169d788a435e
+  bin   548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d
+
+BSD-3-Clause 条款摘要：允许再分发与使用，须保留版权声明；
+不得使用作者姓名为衍生产品背书；按原样提供、无担保。

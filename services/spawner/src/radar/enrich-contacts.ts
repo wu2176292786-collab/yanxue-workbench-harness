@@ -17,7 +17,7 @@
 
 import { extractContactsText } from "./extract-contacts.ts";
 import { searchTjCcgp, fetchTjCcgpDetail, matchHitByTitle } from "./tj-ccgp.ts";
-import { matchAgency, loadAgencies } from "./agencies.ts";
+import { matchAgency } from "./agencies.ts";
 import { searchAgencySites } from "./agency-sites.ts";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -128,7 +128,8 @@ async function getDispatcher(): Promise<import("undici").ProxyAgent | null> {
   }
   try {
     const { ProxyAgent } = await import("undici");
-    proxyDispatcher = new ProxyAgent({ uri: proxyUrl, requestTls: { rejectUnauthorized: false } });
+    const allowInsecure = process.env.YX_RADAR_INSECURE_TLS === "1";
+    proxyDispatcher = new ProxyAgent({ uri: proxyUrl, requestTls: { rejectUnauthorized: !allowInsecure } });
   } catch {
     proxyDispatcher = null;
   }

@@ -1,3 +1,4 @@
+import { invalidateSessionCacheForUser } from "../auth/sessions.ts";
 /**
  * 管理页与用户数据删除（TASK-3.5 / TASK-3.6）+ 运营控制台 v1。
  *
@@ -632,6 +633,7 @@ export class AdminService {
     });
 
     if (disabled) {
+      invalidateSessionCacheForUser(target.id);
       // 停用立即生效；实例停机失败不影响账号已停用的事实，交给闲置回收兜底。
       await this.manager.stopInstance(target.id, "admin_disabled").catch(() => undefined);
     }
@@ -679,6 +681,7 @@ export class AdminService {
         metadata: { from: target.role, to: role },
       });
     });
+    invalidateSessionCacheForUser(target.id);
   }
 
   /**

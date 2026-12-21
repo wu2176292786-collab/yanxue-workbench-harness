@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { config, DATA_DIR, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
+import { negotiateImageFile } from './image-opt.ts';
 import { HttpError } from './errors.ts';
 import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
 import type { StorageDriver, CosStorageDriver } from './storage/index.ts';
@@ -53,7 +54,8 @@ import { registerTemplateRoutes } from './templates/routes.ts';
 import { channelAspects, loadImageCapabilities } from './templates/image-capabilities.ts';
 import { registerTemplateRefRoutes } from './templates/refs.ts';
 import type { TemplateStore } from './templates/store.ts';
-import { assetFileUrl, registerAssetRoutes } from './assets/routes.ts';
+import { printContext, staleProof } from './studio/print-proof.ts';
+import { assetFileUrl, registerAssetRoutes, savePrintAsset } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
 import { actorOf, rememberBody, registerDeckProof } from './browser-proof.ts';
@@ -63,7 +65,8 @@ import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
 import { registerStudioRoutes } from './studio/routes.ts';
-import { itemView, withOutputCheck } from './studio/sheet.ts';
+import { pendingJobs,visualMatches } from './studio/background.ts';
+import { backgroundOf, studioSpecOf, itemView, withOutputCheck } from './studio/sheet.ts';
 import { MATERIAL_BY_ID as STUDIO_MATERIAL_BY_ID } from './studio/materials.ts';
 import { registerTelemetry, type TelemetrySink } from './telemetry/index.ts';
 import type { VisualStore } from './visual/store.ts';
@@ -421,7 +424,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     };
   });
 
-  app.get('/api/materials', async () => ({
+  app.get('/api/materials', async (_req, reply) => {
+    void reply.header('cache-control', 'public, max-age=3600');
+    return {
     materials: Object.values(MATERIALS).map((m) => ({
       id: m.id,
       name: m.name,
@@ -436,7 +441,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       generationPx: generationPixelsFor(m),
       printPx: printPixelsFor(m),
     })),
-  }));
+  };
+  });;
 
   // ---- auth endpoints ---------------------------------------------------------
 
@@ -596,6 +602,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }
       return { projectStore, project };
     }
+    // 纵深防御：即使在 optional 模式下，无租户凭据调用方也绝不允许访问租户归属项目。
+    if (project.tenantId) {
+      throw new HttpError(404, 'project_not_found', `找不到项目 ${projectId}`);
+    }
     if (project.workspaceId) {
       const workspaceIds = await workspaceIdsOf(req);
       if (!workspaceIds.includes(project.workspaceId)) {
@@ -743,6 +753,23 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return { project: record };
   });
 
+  app.get('/api/studio/background/pending', async (req,reply) => {
+    const tenant=tenantIdOf(req);
+    if (!tenant || actorOf(req)!=='agent') throw new HttpError(403,'tenant_required','后台任务需要实例身份');
+    reply.header('Cache-Control','private, no-store');
+    const store=requireProjectStore();
+    const jobs=[];
+    let active=false;
+    for (const id of await store.backgroundProjects(tenant)) {
+      const project=await store.getProject(id);
+      if (project?.tenantId!==tenant || project.status!=='active') continue;
+      const rows=await store.listMaterials(id);
+      jobs.push(...pendingJobs(id,rows));
+      active ||= rows.some(row=>backgroundOf(studioSpecOf(row)?.spec.run)?.state==='running');
+    }
+    return {active:active || jobs.length>0, jobs:jobs.sort((a,b)=>a.approvedAt-b.approvedAt).slice(0,20)};
+  });
+
   app.get('/api/projects', async (req) => {
     const projectStore = requireProjectStore();
     const query = req.query as { limit?: string; offset?: string; status?: string };
@@ -758,12 +785,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       tenantId: tenantIdOf(req),
       ...(status ? { status } : {}),
     });
-    const items = [];
-    for (const project of projects) {
-      const rows = await projectStore.listMaterials(project.projectId);
-      const views = aggregateMaterials(rows);
-      items.push({ ...project, materialCounts: countMaterials(views) });
-    }
+    const items = await Promise.all(
+      projects.map(async (project) => {
+        const rows = await projectStore.listMaterials(project.projectId);
+        const views = aggregateMaterials(rows);
+        return { ...project, materialCounts: countMaterials(views) };
+      }),
+    );
     return { projects: items, total };
   });
 
@@ -971,9 +999,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }
       if (JSON.stringify(b.specs).length > 2048) throw new HttpError(400, 'invalid_field', 'specs must serialize to at most 2KB');
       // specs.studio 是物料任务单的内容（studio/sheet.ts），只能经任务单的接口改；这里整份替换 specs 时原样保留它。
-      const { studio: _ignored, acceptance: _acceptance, ...rest } = b.specs as Record<string, unknown>;
+      const { studio: _ignored, acceptance: _acceptance, composite: _composite, ...rest } = b.specs as Record<string, unknown>;
       patch.specs = {
         ...rest,
+        ...(row.specs.composite !== undefined ? {composite:row.specs.composite} : {}),
         ...(row.specs.studio !== undefined ? { studio: row.specs.studio } : {}),
         ...(row.specs.acceptance !== undefined ? { acceptance: row.specs.acceptance } : {}),
       };
@@ -1030,6 +1059,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (mediaKind === 'document' && row.materialId !== 'handbook') {
       throw new HttpError(409, 'asset_media_mismatch', '此物料需要图片，不能用手册文档验收');
     }
+    if(asset.source==='studio-candidate' && row.status!=='done'){
+      const run=studioSpecOf(row)?.spec.run;
+      const doc=deps.visualStore ? await deps.visualStore.get(id) : null;
+      if(!run || !item.supported || !item.run?.valid || run.background?.candidateAssetId!==asset.id ||
+         !visualMatches(run,doc)) throw staleProof();
+    }
+    const recipe=asset.printRecipe;
+    if(recipe && row.status!=='done'){
+      const doc=deps.visualStore ? await deps.visualStore.get(id) : null;
+      if(printContext(id,row,doc).key!==recipe.contextKey)throw staleProof();
+    }
     const checked = mediaKind === 'image' ? withOutputCheck(row, asset, Date.now()) : null;
     const check = checked?.check ?? null;
     const { at: _time, ...result } = check ?? {};
@@ -1041,6 +1081,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       revision: item.supported ? item.revision : null, assetId, mediaKind, filename: asset.filename,
       url: assetFileUrl(asset), check, reviewKey, archived: row.status === 'done' && row.assetId === assetId,
       acceptance: item.acceptance,
+      ...(recipe ? { printMode: recipe.mode, printLabel: recipe.label, cropped:recipe.cropped } : {}),
     };
     return { projectStore, row, review, checked, body: b };
   };
@@ -1064,6 +1105,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (warnings && body.acceptedWarnings !== true) throw new HttpError(409, 'risk_acceptance_required', '请核对自检风险，并明确接受后再归档');
     const acceptance = {
       by: 'user', at: Date.now(), assetId, revision: review.revision, reviewKey,
+      ...(review.printMode ? {printMode:review.printMode} : {}),
       acceptedWarnings: warnings, userId: req.user?.id ?? tenantIdOf(req),
     };
     const specs = { ...(checked?.specs ?? row.specs), acceptance };
@@ -1143,7 +1185,18 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
   registerTelemetry(app, { sink: deps.telemetry, tenantIdOf });
-  registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite });
+  registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite,
+    backgroundAsset: async (req,pid,row,id,raw)=>{
+      if(!deps.assetStore || !/^a_[a-f0-9-]+$/.test(id)) throw new HttpError(400,'invalid_asset','素材无效');
+      const asset=await deps.assetStore.read(id,scopeToUser(req),await workspaceIdsOf(req),tenantIdOf(req));
+      if(asset.trashedAt || asset.projectId!==pid || !asset.contentType.startsWith('image/') ||
+        (raw ? asset.materialRowId || asset.source!=='studio-background' :
+        asset.materialRowId!==row.id || asset.materialId!==row.materialId || asset.source!=='studio-candidate'))
+        throw new HttpError(409,'asset_mismatch','素材与本次任务不匹配');
+      return assetFileUrl(asset);
+    },
+    savePrint: (req,materialId,name,recipe,png)=>savePrintAsset(req,deps.assetStore,tenantIdOf(req)??null,materialId,name,recipe,png),
+  });
   registerVisualRoutes(app, {
     visualStore: deps.visualStore,
     planningStore: deps.planningStore,
@@ -1207,16 +1260,48 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }
     }
 
-    if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+    if (!existsSync(filePath)) {
       void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
       return;
     }
-    const type = CONTENT_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+    const srcStat = statSync(filePath);
+    if (!srcStat.isFile()) {
+      void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
+      return;
+    }
+    const defaultType = CONTENT_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+    const opt = await negotiateImageFile({
+      srcPath: filePath,
+      srcSize: srcStat.size,
+      srcMtimeMs: srcStat.mtimeMs,
+      defaultMime: defaultType,
+      acceptHeader: req.headers.accept,
+      query: req.query as Record<string, unknown> | undefined,
+      cacheDir: join(DATA_DIR, '.webp-cache'),
+    });
+    const outStat = opt.path === filePath ? srcStat : statSync(opt.path);
+    const etag = `"f-${outStat.size.toString(36)}-${Math.round(outStat.mtimeMs).toString(36)}"`;
+    const cacheControl = normalized.startsWith('public/')
+      ? 'public, max-age=86400'
+      : normalized.includes('/assets/')
+        ? 'private, max-age=604800, immutable'
+        : 'private, max-age=3600';
+    if (req.headers['if-none-match'] === etag) {
+      void reply
+        .status(304)
+        .header('etag', etag)
+        .header('vary', 'Accept')
+        .header('cache-control', cacheControl)
+        .send();
+      return;
+    }
     void reply
-      .header('content-type', type)
-      .header('content-length', statSync(filePath).size)
-      .header('cache-control', 'no-store');
-    return reply.send(createReadStream(filePath));
+      .header('content-type', opt.mime)
+      .header('content-length', outStat.size)
+      .header('etag', etag)
+      .header('vary', 'Accept')
+      .header('cache-control', cacheControl);
+    return reply.send(createReadStream(opt.path));
   });
 
   return app;

@@ -1,10 +1,11 @@
 /**
  * Canvas 抽象：版式函数不直接依赖 pptxgenjs，而是画在抽象画布上。
- * 两个实现：
+ * 三个实现：
  * - PptxCanvas：委托给真实 pptx 幻灯片（导出）
  * - SpecCanvas：记录为显示列表 JSON（工作区 HTML 实时预览）
- * 同一套版式代码，两个渲染目标，预览与导出永远一致。
+ * - TreatmentCollectorCanvas：零像素开销的预扫描画布，收集精确裁切比例供多核 sharp 并发预热
  */
+import type { TreatmentRequest } from './treatments.ts'
 
 /** 显示列表图元（工作区预览用，全部英寸单位，页面 13.333x7.5） */
 export type DisplayItem =
@@ -27,12 +28,27 @@ export interface Canvas {
   addText(text: string | Array<{ text: string; options?: object }>, opts: Record<string, unknown>): void
   /** 图片原始放置（photo/scrim 帮助函数内部用） */
   addImageRaw(opts: Record<string, unknown>): void
+  /** 可选钩子：供 TreatmentCollectorCanvas 预收集需要异步计算的特效与导出底图 */
+  collectTreatment?(req: TreatmentRequest): void
+  collectBleedPhoto?(path: string): void
+  /** 可选钩子：导出期替换大体积全幅 PNG 为 MozJPEG 路径 */
+  resolveExportPath?(path: string): string
+  /** 特效输出模式：preview 输出极速超小 WebP，export 输出 PPTX 兼容 JPG/PNG */
+  readonly treatmentMode?: 'preview' | 'export'
 }
 
-/** pptx 实现：直接委托 */
+/** pptx 实现：直接委托，支持导出期底图优化路径替换 */
 export class PptxCanvas implements Canvas {
+  readonly treatmentMode = 'export' as const
   private slide: { background?: unknown; addShape: Function; addText: Function; addImage: Function }
-  constructor(slide: { background?: unknown; addShape: Function; addText: Function; addImage: Function }) { this.slide = slide }
+  private exportMap?: Map<string, string>
+  constructor(
+    slide: { background?: unknown; addShape: Function; addText: Function; addImage: Function },
+    exportMap?: Map<string, string>,
+  ) {
+    this.slide = slide
+    this.exportMap = exportMap
+  }
   setBackground(color: string) { this.slide.background = { color } }
   addShape(shape: string, opts: Record<string, unknown>) { this.slide.addShape(shape as never, opts) }
   addText(text: string, opts: Record<string, unknown>) {
@@ -41,17 +57,33 @@ export class PptxCanvas implements Canvas {
     this.slide.addText(text, rest)
   }
   addImageRaw(opts: Record<string, unknown>) { this.slide.addImage(opts) }
+  resolveExportPath(path: string): string {
+    return this.exportMap?.get(path) ?? path
+  }
 }
 
-/** 显示列表记录器：把绘制操作存成 JSON。
- *  构造时传入当前页 palette 后，绘制期自动标注每个图元的配色角色（item.role）——
- *  颜色→角色的反查只能在渲染期做：彼时 palette 是确定上下文，填充色确实来自角色。
- *  （工作区「点部件刷色」依赖这个标注；事后按 hex 反查会被同色多义/覆盖错位坑。） */
+/** 干跑收集器：以 <0.1ms/页 的开销扫描整本版式，提取所有待计算特效与全幅底图 */
+export class TreatmentCollectorCanvas implements Canvas {
+  readonly treatments: TreatmentRequest[] = []
+  readonly bleedPhotos = new Set<string>()
+  readonly treatmentMode: 'preview' | 'export'
+  constructor(mode: 'preview' | 'export' = 'preview') {
+    this.treatmentMode = mode
+  }
+  setBackground(_color: string) { /* no-op */ }
+  addShape(_shape: string, _opts: Record<string, unknown>) { /* no-op */ }
+  addText(_text: string | Array<{ text: string; options?: object }>, _opts: Record<string, unknown>) { /* no-op */ }
+  addImageRaw(_opts: Record<string, unknown>) { /* no-op */ }
+  collectTreatment(req: TreatmentRequest) { this.treatments.push(req) }
+  collectBleedPhoto(path: string) { if (path) this.bleedPhotos.add(path) }
+}
+
+/** 显示列表记录器：把绘制操作存成 JSON。 */
 export class SpecCanvas implements Canvas {
+  readonly treatmentMode = 'preview' as const
   list: DisplayList = { background: 'FFFFFF', items: [] }
   private palette?: Record<string, string>
   constructor(palette?: Record<string, string>) { this.palette = palette }
-  /** 面状元素与文字的反查优先级不同：白色填充应是 card/paper, 白色文字应是 onInk */
   private roleFor(hex: string | undefined, kind: 'fill' | 'text'): string | undefined {
     if (!hex || !this.palette) return undefined
     const up = hex.toUpperCase()
@@ -74,7 +106,6 @@ export class SpecCanvas implements Canvas {
     })
   }
   addText(text: string | Array<{ text: string; options?: { breakLine?: boolean } }>, opts: Record<string, unknown>) {
-    // pptxgenjs 的 runs 数组 → 预览用纯文本（按 breakLine 拼换行）
     let plain = ''
     if (typeof text === 'string') plain = text
     else {
@@ -94,20 +125,23 @@ export class SpecCanvas implements Canvas {
       itemId: opts._itemId as string | undefined,
     })
   }
-  /** 图片 recording：photo() 帮助函数会额外写入 src/focus 字段（见 imageExtras） */
   imageExtras: { src?: string; focusX?: number; focusY?: number; dataUri?: string } = {}
   addImageRaw(opts: Record<string, unknown>) {
-    if (this.imageExtras.dataUri) {
+    const dataUri = this.imageExtras.dataUri ?? (typeof opts.data === 'string' ? opts.data : undefined)
+    if (dataUri) {
       this.list.items.push({
-        type: 'scrim', x: num(opts.x), y: num(opts.y), w: num(opts.w), h: num(opts.h), dataUri: this.imageExtras.dataUri,
+        type: 'scrim', x: num(opts.x), y: num(opts.y), w: num(opts.w), h: num(opts.h), dataUri,
       })
     } else {
-      this.list.items.push({
-        type: 'image', x: num(opts.x), y: num(opts.y), w: num(opts.w), h: num(opts.h),
-        src: this.imageExtras.src ?? String(opts.path ?? ''),
-        focusX: this.imageExtras.focusX ?? 0.5, focusY: this.imageExtras.focusY ?? 0.5,
-        shadow: Boolean(opts.shadow),
-      })
+      const src = this.imageExtras.src ?? (typeof opts.path === 'string' ? opts.path : '')
+      if (src) {
+        this.list.items.push({
+          type: 'image', x: num(opts.x), y: num(opts.y), w: num(opts.w), h: num(opts.h),
+          src,
+          focusX: this.imageExtras.focusX ?? 0.5, focusY: this.imageExtras.focusY ?? 0.5,
+          shadow: Boolean(opts.shadow),
+        })
+      }
     }
     this.imageExtras = {}
   }
@@ -115,28 +149,29 @@ export class SpecCanvas implements Canvas {
 
 function num(v: unknown): number { return typeof v === 'number' ? v : Number(v ?? 0) }
 
-/** 文本框位置覆盖：itemId → 偏移量（英寸，相对版式原位置） */
 export type ItemOverrides = Record<string, { dx: number; dy: number }>
 
 /**
- * 位置覆盖装饰器：包住任意渲染后端（PptxCanvas 导出 / SpecCanvas 预览），
- * 文本框按渲染序编号（t0/t1/…同一版式同一内容序恒定），命中覆盖表时叠加偏移。
- *
- * 为什么在这一层而不是 HTML 层：用户在预览里拖动文本框，导出的 PPTX 必须一致——
- * 装饰两个后端共用的绘制入口，一处数据两处生效，永不漂移。
- * itemId 通过 _itemId 透传给 SpecCanvas 标注进显示列表（HTML 拖拽寻址用），
- * PptxCanvas 会忽略多余字段。
+ * 位置覆盖装饰器：包住任意渲染后端（PptxCanvas / SpecCanvas / TreatmentCollectorCanvas），
+ * 完整透传 imageExtras 与 collector/export 钩子。
  */
 export class OverrideCanvas implements Canvas {
   private ordinal = 0
   private inner: Canvas
   private overrides: ItemOverrides
-  /** 页内文本框编号上界保护：override 表只认 t0..t99，防脏数据爆炸 */
   private maxItems: number
   constructor(inner: Canvas, overrides: ItemOverrides, maxItems = 100) {
     this.inner = inner
     this.overrides = overrides
     this.maxItems = maxItems
+  }
+  get imageExtras(): { src?: string; focusX?: number; focusY?: number; dataUri?: string } | undefined {
+    return (this.inner as SpecCanvas).imageExtras
+  }
+  set imageExtras(val: { src?: string; focusX?: number; focusY?: number; dataUri?: string } | undefined) {
+    if ('imageExtras' in this.inner && val !== undefined) {
+      ;(this.inner as SpecCanvas).imageExtras = val
+    }
   }
   setBackground(color: string) { this.inner.setBackground(color) }
   addShape(shape: string, opts: Record<string, unknown>) { this.inner.addShape(shape, opts) }
@@ -148,4 +183,20 @@ export class OverrideCanvas implements Canvas {
     this.inner.addText(text as never, { ...opts, x, y, _itemId: id })
   }
   addImageRaw(opts: Record<string, unknown>) { this.inner.addImageRaw(opts) }
+  collectTreatment = undefined as Canvas['collectTreatment']
+  collectBleedPhoto = undefined as Canvas['collectBleedPhoto']
+  get treatmentMode(): 'preview' | 'export' | undefined {
+    return this.inner.treatmentMode
+  }
+  resolveExportPath(path: string): string {
+    return this.inner.resolveExportPath ? this.inner.resolveExportPath(path) : path
+  }
+}
+
+// 若内层是收集器，则在 OverrideCanvas 上动态挂接收集方法，保持 layouts.ts 零耦合判断
+export function wrapWithOverrides(inner: Canvas, overrides: ItemOverrides): Canvas {
+  const wrapped = new OverrideCanvas(inner, overrides)
+  if (inner.collectTreatment) wrapped.collectTreatment = (req) => inner.collectTreatment!(req)
+  if (inner.collectBleedPhoto) wrapped.collectBleedPhoto = (p) => inner.collectBleedPhoto!(p)
+  return wrapped
 }

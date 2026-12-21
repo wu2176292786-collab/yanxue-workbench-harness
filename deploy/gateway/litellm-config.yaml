@@ -182,6 +182,7 @@ litellm_settings:
     type: redis
     host: os.environ/REDIS_HOST
     port: os.environ/REDIS_PORT
+    password: os.environ/REDIS_PASSWORD
     db: 1
     ttl: 3600
     supported_call_types:

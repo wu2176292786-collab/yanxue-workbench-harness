@@ -79,7 +79,11 @@ export interface InstanceConfig {
   gatewayMode: "mock" | "real";
   gatewayBaseUrl: string;
   imageGatewayBaseUrl: string;
+  studioBackground: boolean;
+  studioBackgroundConcurrency: number;
   studyApiBase: string;
+  /** 实例内 Agent 工具直连 PPT 工作区服务的地址（tenant-net 静态 IP）。 */
+  deckApiBase: string;
   studyTenantHeader: string;
   tenantTokenSecret: string;
   tenantTokenTtlSeconds: number;
@@ -165,6 +169,10 @@ export interface SpawnerConfig {
   databaseUrl: string;
   /** 灵感图镜像根目录（控制面本机）。空 = 未配置，镜像桥一律 404。 */
   inspirationMirrorDir: string | null;
+  /** PPT 工作区上游（如 http://photo-deck:4199）。空 = 未配置，桥一律 503。 */
+  photoDeckUpstream: string | null;
+  /** 桥→photo-deck 的内网共享密钥（x-yx-internal）。空=本地开发模式，上游不验。 */
+  photoDeckInternalSecret: string | null;
   usage: UsageConfig;
   platform: PlatformConfig;
   credits: CreditsConfig;
@@ -548,7 +556,10 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     gatewayMode,
     gatewayBaseUrl: (env.YX_INSTANCE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000").replace(/\/+$/, ""),
     imageGatewayBaseUrl: (env.YX_INSTANCE_IMAGE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000/v1").replace(/\/+$/, ""),
+    studioBackground: env.YX_STUDIO_BACKGROUND === "on" && Boolean(platformToken),
+    studioBackgroundConcurrency: parseInteger(env, "YX_STUDIO_BACKGROUND_CONCURRENCY", 1, { add }, 1, 3),
     studyApiBase: (env.YX_INSTANCE_STUDY_API_BASE?.trim() || "http://study-backend:8896").replace(/\/+$/, ""),
+    deckApiBase: (env.YX_DECK_API_BASE?.trim() || "http://172.32.40.2:8080/internal/photo-deck").replace(/\/+$/, ""),
     studyTenantHeader: env.YX_STUDY_TENANT_HEADER?.trim() || "authorization",
     tenantTokenSecret,
     tenantTokenTtlSeconds: parseInteger(env, "YX_TENANT_TOKEN_TTL_SECONDS", 86_400, { add }, 300, 2_592_000),
@@ -654,6 +665,8 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     port,
     databaseUrl,
     inspirationMirrorDir: env.INSPIRATION_MIRROR_DIR?.trim() || null,
+    photoDeckUpstream: env.YX_PHOTO_DECK_UPSTREAM?.trim() || null,
+    photoDeckInternalSecret: env.YX_DECK_INTERNAL_SECRET?.trim() || null,
     usage,
     platform,
     credits,

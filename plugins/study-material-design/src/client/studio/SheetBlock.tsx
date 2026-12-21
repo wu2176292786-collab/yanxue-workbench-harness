@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Trash2 } from 'lucide-react'
 import { cancelSheetRun, confirmSheet, confirmSheetItem, removeSheetItem, type SheetItem } from './sheet-api.ts'
 import type { SheetSnapshot, SheetStore } from './sheet-store.ts'
+import { BackgroundResult } from './BackgroundResult.tsx'
+import { PressStatus } from './PressJob.tsx'
 import { track } from '../telemetry.ts'
 
 const STATE_TONE: Record<string, string> = { unconfirmed: 'warn', incomplete: 'warn', ready: 'go', requested: 'info', changed: 'warn', done: 'ok' }
@@ -55,7 +57,7 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
       <b>物料清单{items.length > 0 && <small> {items.length}</small>}</b>
       {pending > 0 && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={confirmAll}>全部确认（{pending}）</button>}
     </div>
-    {run && <p className="yx-ms-sheet-run" role="status">
+    {run && !items.some(i=>i.run?.id===run.id && i.run.background) && <p className="yx-ms-sheet-run" role="status">
       <span>已交给助手生成 {run.total} 张：已发起 {run.claimed}，已归档 {run.archived}{run.outdated > 0 && `，${run.outdated} 行内容改过需重新批准`}</span>
       {run.remaining + run.outdated > 0 && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={() => void stopRun()}>停止剩下的</button>}
     </p>}
@@ -78,14 +80,18 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
             ? item.acceptance.acceptedWarnings ? '已验收并接受风险' : '用户已验收'
             : '历史归档，无验收记录'}</small>}
           <i className="yx-ms-chip" data-tone={item.supported ? STATE_TONE[item.state ?? ''] : 'mute'}>
-            {item.supported ? (item.run && !item.run.claimed && item.run.valid && item.state === 'ready' ? '已交给助手' : item.stateLabel) : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
+            {item.run?.background ? item.stateLabel : item.supported ? (item.run && !item.run.claimed && item.run.valid && item.state === 'ready' ? '已交给助手' : item.stateLabel) : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
           </i>
         </span>
       </button>
       <span className="yx-ms-sheet-actions">
+      {item.assetId && item.acceptance?.vector && <a className="yx-ms-link" download="研学条幅.svg" href={'/study/api/assets/'+encodeURIComponent(item.assetId)+'/print-source'} aria-label="下载归档条幅矢量源文件">SVG</a>}
       {item.supported && !item.confirmed && <button type="button" className="yx-ms-icon-btn" title="确认要做这种物料" aria-label={`确认${item.name}`} disabled={busy !== null} onClick={() => void confirmOne(item)}><Check size={14} /></button>}
-      <button type="button" className="yx-ms-icon-btn" title="从清单里删掉" aria-label={`删除${item.name}`} disabled={busy !== null} onClick={() => void remove(item)}><Trash2 size={13} /></button>
+      <button type="button" className="yx-ms-icon-btn" title="从清单里删掉" aria-label={`删除${item.name}`} disabled={busy !== null || ['running','queued'].includes(item.run?.background?.state??'')} onClick={() => void remove(item)}><Trash2 size={13} /></button>
       </span>
+      {item.run?.background && <BackgroundResult key={projectId+item.run.id+item.revision} row={item} projectId={projectId}
+        reload={()=>void store.reload()} stop={()=>void act('run',async()=>store.replace((await cancelSheetRun(projectId,item.run!.id)).sheet))}/>}
+      {item.press && <PressStatus key={item.press.id} projectId={projectId} row={item} reload={()=>store.reload()}/>}
     </div>)}
   </section>
 }

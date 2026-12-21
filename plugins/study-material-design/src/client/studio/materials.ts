@@ -30,6 +30,7 @@ export interface MaterialSpec {
   defaultSize?: number
   /** 建议有效 PPI（位图）；数字传播图不适用时为 null。 */
   ppi: string | null
+  minPpi?: number
   delivery: string
   /** 不能只按成品宽高生成、需要确认结构区域的物料。 */
   needsStructure?: boolean
@@ -57,36 +58,36 @@ export const MATERIALS: MaterialSpec[] = [
   { id: 'keyvisual', name: '项目主视觉', group: 'project', ppi: null, delivery: '参考图，不直接送印', digitalOnly: true,
     sizes: [px(1536, 1024), px(1920, 1080), px(1024, 1024)] },
 
-  { id: 'banner', name: '研学条幅', group: 'onsite', ppi: '75–100', delivery: '超宽平面稿',
+  { id: 'banner', name: '研学条幅', group: 'onsite', ppi: '75–100', minPpi: 75, delivery: '超宽平面稿',
     sizes: [cm(500, 70), cm(300, 50), cm(400, 60), cm(600, 70), cm(800, 80), cm(1000, 100), cm(700, 70), cm(800, 70)], defaultSize: 7 },
-  { id: 'backdrop', name: '活动背景板', group: 'onsite', ppi: '75–100', delivery: '大幅面平面稿',
+  { id: 'backdrop', name: '活动背景板', group: 'onsite', ppi: '75–100', minPpi: 75, delivery: '大幅面平面稿',
     sizes: [cm(600, 300), cm(300, 200), cm(400, 300), cm(500, 300), cm(800, 400)] },
-  { id: 'flag', name: '队旗 / 营旗', group: 'onsite', ppi: '100–150', delivery: '平面旗面稿', needsStructure: true,
+  { id: 'flag', name: '队旗 / 营旗', group: 'onsite', ppi: '100–150', minPpi: 100, delivery: '平面旗面稿', needsStructure: true,
     sizes: [cm(90, 60), cm(60, 40, '6 号旗'), cm(96, 64, '5 号旗'), cm(144, 96, '4 号旗'), cm(192, 128, '3 号旗')] },
-  { id: 'sign', name: '手举牌', group: 'onsite', ppi: '150–300', delivery: '平面稿及必要刀模', needsStructure: true,
+  { id: 'sign', name: '手举牌', group: 'onsite', ppi: '150–300', minPpi: 150, delivery: '平面稿及必要刀模', needsStructure: true,
     sizes: [cm(40, 30), cm(30, 20), cm(50, 35), cm(60, 40)] },
-  { id: 'rollup', name: '易拉宝', group: 'onsite', ppi: '150', delivery: '竖长平面稿', needsStructure: true,
+  { id: 'rollup', name: '易拉宝', group: 'onsite', ppi: '150', minPpi: 150, delivery: '竖长平面稿', needsStructure: true,
     sizes: [cm(80, 180), cm(80, 200), cm(100, 200)], defaultSize: 1 },
 
-  { id: 'badge', name: '胸牌 / 工作证', group: 'identity', ppi: '300', delivery: '正反面及批量稿',
+  { id: 'badge', name: '胸牌 / 工作证', group: 'identity', ppi: '300', minPpi: 300, delivery: '正反面及批量稿',
     sizes: [mm(70, 100), mm(54, 86), mm(85, 120), mm(90, 130)] },
-  { id: 'wristband', name: '分队手环', group: 'identity', ppi: '300 或矢量', delivery: '平面展开稿', needsStructure: true,
+  { id: 'wristband', name: '分队手环', group: 'identity', ppi: '300 或矢量', minPpi: 300, delivery: '平面展开稿', needsStructure: true,
     sizes: [mm(250, 19, '纸质总长示例'), mm(254, 25), mm(250, 25)] },
-  { id: 'certificate', name: '研学证书', group: 'identity', ppi: '300', delivery: '横版单页、批量稿',
+  { id: 'certificate', name: '研学证书', group: 'identity', ppi: '300', minPpi: 300, delivery: '横版单页、批量稿',
     sizes: [paper('A4', true), paper('A5', true), paper('A3', true)] },
-  { id: 'award', name: '结营奖状', group: 'identity', ppi: '300', delivery: '横版单页、批量稿',
+  { id: 'award', name: '结营奖状', group: 'identity', ppi: '300', minPpi: 300, delivery: '横版单页、批量稿',
     sizes: [mm(297, 210), mm(260, 190), mm(420, 297)] },
-  { id: 'tent-card', name: '桌牌 / 座签', group: 'identity', ppi: '300', delivery: '单面稿或折叠展开稿', needsStructure: true,
+  { id: 'tent-card', name: '桌牌 / 座签', group: 'identity', ppi: '300', minPpi: 300, delivery: '单面稿或折叠展开稿', needsStructure: true,
     sizes: [mm(200, 100, '单面'), mm(150, 80), mm(210, 100)] },
 
-  { id: 'handbook', name: '研学手册', group: 'teaching', ppi: '300', delivery: '封面、内页、封底',
+  { id: 'handbook', name: '研学手册', group: 'teaching', ppi: '300', minPpi: 300, delivery: '封面、内页、封底',
     sizes: [paper('A5'), paper('A4')] },
-  { id: 'itinerary', name: '行程单', group: 'teaching', ppi: '300', delivery: '单页或多页稿',
+  { id: 'itinerary', name: '行程单', group: 'teaching', ppi: '300', minPpi: 300, delivery: '单页或多页稿',
     sizes: [paper('A4'), paper('A5'), paper('A3')] },
-  { id: 'checkin', name: '打卡任务卡', group: 'teaching', ppi: '300', delivery: '单页或正反面稿',
+  { id: 'checkin', name: '打卡任务卡', group: 'teaching', ppi: '300', minPpi: 300, delivery: '单页或正反面稿',
     sizes: [paper('A6'), paper('A5'), mm(90, 54), mm(100, 150)] },
 
-  { id: 'poster', name: '宣传海报', group: 'promotion', ppi: '150–300', delivery: '单页平面稿',
+  { id: 'poster', name: '宣传海报', group: 'promotion', ppi: '150–300', minPpi: 150, delivery: '单页平面稿',
     sizes: [cm(60, 90), paper('A4'), paper('A3'), paper('A2'), cm(50, 70), cm(80, 120), cm(42, 57, '四开'), cm(57, 84, '对开')] },
   { id: 'social', name: '朋友圈海报', group: 'promotion', ppi: null, delivery: 'RGB 数字传播图', digitalOnly: true,
     sizes: [px(1080, 1440), px(1080, 1920), px(1080, 1080), px(900, 383, '公众号头图')] },

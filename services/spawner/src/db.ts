@@ -14,8 +14,8 @@ export type Queryable = Pick<PgPool | PoolClient, "query">;
 export function createPool(config: Pick<SpawnerConfig, "databaseUrl">): PgPool {
   return new pg.Pool({
     connectionString: config.databaseUrl,
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: 25,
+    idleTimeoutMillis: 60_000,
     connectionTimeoutMillis: 5_000,
     application_name: "yx-spawner",
   });

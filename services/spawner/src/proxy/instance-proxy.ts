@@ -17,8 +17,9 @@ import { currentStudentA5Quote, issueStudentA5BrowserProof, studentA5ProjectId, 
  * token / Cookie 只在内存中流转，日志只记实例 ID、路径与方法。
  */
 
-import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFile } from "node:fs/promises";
+import { Agent as HttpAgent, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join, normalize } from "node:path";
 import type { Duplex } from "node:stream";
 import type { Pool } from "pg";
@@ -28,8 +29,11 @@ import type { AuthService } from "../auth/service.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { AppError, isAppError } from "../errors.ts";
 import { clearSessionCookie, parseCookies } from "../http/cookies.ts";
+import { clientIp } from "../http/request.ts";
 import { InstancesRepository, type InstanceRow } from "../instances/repository.ts";
 import { RADAR_BRIDGE_PREFIX, serveRadarBridge } from "../radar/bridge.ts";
+import { PHOTO_DECK_BRIDGE_PREFIX, servePhotoDeckBridge } from "../photo-deck/bridge.ts";
+import { patchSmoothDragJs, shouldInspectPluginBundle } from "./smooth-drag-patch.ts";
 import type { RadarService } from "../radar/service.ts";
 import type { InstanceManager, RuntimeSessionView } from "../instances/manager.ts";
 
@@ -212,6 +216,34 @@ export class InstanceProxy {
 
   /** 每个实例当前存活的 WebSocket 所用的 apiCookie（只在内存里，连接断开即移除）。 */
   private readonly liveApiCookies = new Map<string, Set<string>>();
+  /** 兑换码防爆破滑窗限流（每用户/每 IP 每 10 分钟最多 10 次尝试）。 */
+  private readonly redeemAttempts = new Map<string, number[]>();
+  /** 复用到租户实例的持久 HTTP Keep-Alive 连接池，消除每请求 TCP 握手。 */
+  private readonly upstreamAgent = new HttpAgent({
+    keepAlive: true,
+    keepAliveMsecs: 30_000,
+    maxSockets: 256,
+    maxFreeSockets: 64,
+  });
+  /** 热路径实例行缓存（生产态 10s TTL，失败/401 立即失效），消除每请求 PG 查表。 */
+  private readonly instanceRowCache = new Map<string, { row: InstanceRow; untilMs: number }>();
+  private readonly instanceCacheTtlMs = process.env.NODE_ENV === "production" ? 10_000 : 0;
+  /** 兼容已运行旧容器的 120fps 拖拽补丁缓存（按 URL 有界 24 槽 LRU，零重启即刻生效）。 */
+  private readonly patchedBundleCache = new Map<string, { body: Buffer; etag: string; contentType: string; cacheControl: string }>();
+
+  private checkRedeemRateLimit(key: string): boolean {
+    const now = Date.now();
+    const cutoff = now - 10 * 60_000;
+    const hits = (this.redeemAttempts.get(key) ?? []).filter((t) => t > cutoff);
+    if (hits.length >= 10) {
+      this.redeemAttempts.set(key, hits);
+      return false;
+    }
+    hits.push(now);
+    if (this.redeemAttempts.size > 4096) this.redeemAttempts.clear();
+    this.redeemAttempts.set(key, hits);
+    return true;
+  }
 
   async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const hostname = hostnameOf(req.headers.host);
@@ -238,10 +270,29 @@ export class InstanceProxy {
       if (!this.sameDocumentOrigin(req)) return writeJson(res, 403, { error: "forbidden" });
       await serveRadarBridge(this.radar, {
         user,
-        ip: req.socket.remoteAddress ?? "",
+        ip: clientIp(req, this.config),
         originVerified: Boolean(origin) && this.sameDocumentOrigin(req),
       }, req, res, this.logger);
       return;
+    }
+
+    // PPT 工作区桥：反代到平台侧服务，按会话用户注入隔离头；写方法要求同源 Origin。
+    {
+      const pathname = new URL(req.url ?? "/", "http://local").pathname;
+      if (pathname === "/__yx/photo-deck") {
+        res.writeHead(301, { location: "/__yx/photo-deck/", "cache-control": "no-store" });
+        res.end();
+        return;
+      }
+      if (pathname.startsWith(PHOTO_DECK_BRIDGE_PREFIX)) {
+        const method = req.method ?? "GET";
+        if (method !== "GET" && method !== "HEAD" && !this.sameDocumentOrigin(req)) {
+          writeJson(res, 403, { error: "forbidden" });
+          return;
+        }
+        await servePhotoDeckBridge(this.config.photoDeckUpstream, this.config.photoDeckInternalSecret, user, req, res);
+        return;
+      }
     }
 
     // 灵感图镜像桥：实例在隔离网络无外网，插件直连 GitHub 取图必然 502；
@@ -258,8 +309,11 @@ export class InstanceProxy {
     // 平台登出桥：实例子域的所有路径本来都会转发进容器，浏览器够不到主站 /logout；
     // 借代理桥在同源下完成登出——吊销会话、清 cookie、回主站登录页。
     if (req.method === "POST" && new URL(req.url ?? "/", "http://local").pathname === "/__yx/logout") {
+      if (!this.sameDocumentOrigin(req)) {
+        return writePlain(res, 403, "请求来源不被允许。");
+      }
       const token = parseCookies(req.headers.cookie)[this.config.cookieName] ?? null;
-      await this.auth.logout(token, { ip: req.socket.remoteAddress ?? "" });
+      await this.auth.logout(token, { ip: clientIp(req, this.config) });
       res.writeHead(303, {
         location: `${this.config.publicBaseUrl}/login`,
         "set-cookie": clearSessionCookie(this.config),
@@ -347,22 +401,106 @@ export class InstanceProxy {
             return;
           }
         }
-        this.stream(first, res);
+        this.stream(first, res, req.url);
         return;
       }
+      if (req.method === "GET" && shouldInspectPluginBundle(req.url)) {
+        const key = `${row.id}:${req.url}`;
+        const cached = this.patchedBundleCache.get(key);
+        if (cached) {
+          if (req.headers["if-none-match"] === cached.etag) {
+            res.writeHead(304, { etag: cached.etag, "cache-control": cached.cacheControl });
+            res.end();
+            return;
+          }
+          res.writeHead(200, {
+            "content-type": cached.contentType,
+            "content-length": String(cached.body.length),
+            etag: cached.etag,
+            "cache-control": cached.cacheControl,
+            "x-content-type-options": "nosniff",
+          });
+          res.end(cached.body);
+          return;
+        }
+        // 旧浏览器带旧 ETag 时剥掉，确保旧容器返回 200 并升级为 120fps 拖拽补丁
+        const origInm = req.headers["if-none-match"];
+        if (typeof origInm === "string" && !origInm.includes("-sd2")) {
+          delete req.headers["if-none-match"];
+        }
+        let upstream = await this.forward(req, res, session);
+        if (upstream.statusCode === 401) {
+          this.instanceRowCache.delete(hostname);
+          const refreshed = await this.manager.refreshSession(row.id);
+          if (refreshed) {
+            upstream.resume();
+            upstream = await this.forward(req, res, refreshed);
+          }
+        }
+        const ct = String(upstream.headers["content-type"] ?? "");
+        if (upstream.statusCode === 200 && ct.includes("javascript")) {
+          const chunks: Buffer[] = [];
+          let total = 0;
+          let tooBig = false;
+          for await (const chunk of upstream) {
+            const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            total += b.length;
+            if (total > 32 * 1024 * 1024) { tooBig = true; break; }
+            chunks.push(b);
+          }
+          if (!tooBig) {
+            const rawBuf = Buffer.concat(chunks);
+            const rawText = rawBuf.toString("utf8");
+            const { code, patched } = patchSmoothDragJs(rawText);
+            const outBuf = patched ? Buffer.from(code, "utf8") : rawBuf;
+            const upEtag = String(upstream.headers.etag ?? "").trim();
+            const etag = patched
+              ? (upEtag.endsWith('"') ? upEtag.slice(0, -1) + '-sd2"' : `"sd2-${outBuf.length.toString(36)}"`)
+              : (upEtag || `"raw-${outBuf.length.toString(36)}"`);
+            const cacheControl = String(upstream.headers["cache-control"] ?? "public, max-age=31536000, immutable");
+            if (patched) {
+              if (this.patchedBundleCache.size >= 24) {
+                const oldest = this.patchedBundleCache.keys().next().value;
+                if (oldest !== undefined) this.patchedBundleCache.delete(oldest);
+              }
+              this.patchedBundleCache.set(key, { body: outBuf, etag, contentType: ct, cacheControl });
+            }
+            res.writeHead(200, {
+              "content-type": ct,
+              "content-length": String(outBuf.length),
+              etag,
+              "cache-control": cacheControl,
+              "x-content-type-options": "nosniff",
+            });
+            res.end(outBuf);
+            return;
+          }
+          // 超限即毁流（for-await break 会 destroy 上游），绝不能 fallthrough 到
+          // stream() 转发一个已销毁的流——那会让响应头出发、体部永远不到，
+          // 浏览器/edge 只能等超时后拿到截断响应（12-19 image-gen 5MB 事故根因）。
+          upstream.destroy();
+          writePlain(res, 502, "插件包超出代理处理上限。");
+          return;
+        }
+        this.stream(upstream, res, req.url);
+        return;
+      }
+
       const first = await this.forward(req, res, session);
       if (first.statusCode === 401 && retryable) {
+        this.instanceRowCache.delete(hostname);
         this.logger(`实例 ${row.id} 上游 401，重换会话后重试一次`);
         const refreshed = await this.manager.refreshSession(row.id);
         if (refreshed) {
           first.resume();
           const second = await this.forward(req, res, refreshed);
-          this.stream(second, res);
+          this.stream(second, res, req.url);
           return;
         }
       }
-      this.stream(first, res);
+      this.stream(first, res, req.url);
     } catch (error) {
+      this.instanceRowCache.delete(hostname);
       this.logger(`实例 ${row.id} 代理失败 kind=${error instanceof Error ? error.name : "unknown"}`);
       if (!res.headersSent) writePlain(res, 502, "工作台连接中断，请刷新重试。");
       else res.destroy();
@@ -460,6 +598,7 @@ export class InstanceProxy {
           method: req.method,
           path: req.url,
           headers,
+          agent: this.upstreamAgent,
         },
         (upstreamRes) => resolve(upstreamRes),
       );
@@ -517,7 +656,7 @@ export class InstanceProxy {
       delete headers["transfer-encoding"];
       headers["content-length"] = String(body.length);
       const upstream = httpRequest(
-        { host: session.endpoint.host, port: session.endpoint.port, method: "POST", path: req.url, headers },
+        { host: session.endpoint.host, port: session.endpoint.port, method: "POST", path: req.url, headers, agent: this.upstreamAgent },
         (upstreamRes) => {
           const chunks: Buffer[] = [];
           let size = 0;
@@ -535,12 +674,23 @@ export class InstanceProxy {
     });
   }
 
-  private stream(upstreamRes: IncomingMessage, res: ServerResponse): void {
+  private stream(upstreamRes: IncomingMessage, res: ServerResponse, reqUrl?: string): void {
     const headers: Record<string, string | string[]> = {};
     for (const [name, value] of Object.entries(upstreamRes.headers)) {
       if (!value) continue;
       if (RESPONSE_SKIP.has(name.toLowerCase())) continue;
       headers[name] = value;
+    }
+    // 对内容哈希命名的前端静态分片（如 /assets/index-AbCd1234.js 或 /plugins/.../foo-DZUHiCFg.js）
+    // 升级为 1 年不可变私有缓存，二次访问 0ms 零往返；非哈希入口文件保持上游原缓存头不变。
+    if (upstreamRes.statusCode === 200 && reqUrl) {
+      const pathname = reqUrl.split("?")[0] ?? "";
+      if (/^\/(?:assets|plugins)\/.*-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|svg|png|webp|jpg)$/.test(pathname)) {
+        for (const k of Object.keys(headers)) {
+          if (k.toLowerCase() === "cache-control") delete headers[k];
+        }
+        headers["cache-control"] = "private, max-age=31536000, immutable";
+      }
     }
     res.writeHead(upstreamRes.statusCode ?? 502, headers);
     res.flushHeaders();
@@ -679,15 +829,32 @@ export class InstanceProxy {
     const file = root ? resolveInspirationImage(root, sourceId, caseId) : null;
     if (!file) return writeJson(res, 404, { error: "inspiration_image_not_found" });
     try {
-      const data = await readFile(file);
+      const st = await stat(file);
+      if (!st.isFile()) {
+        writeJson(res, 404, { error: "inspiration_image_not_found" });
+        return;
+      }
+      const etag = `"insp-${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`;
+      if (req.headers["if-none-match"] === etag) {
+        res.writeHead(304, {
+          etag,
+          "cache-control": "public, max-age=31536000, immutable",
+        });
+        res.end();
+        return;
+      }
       const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
       const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "application/octet-stream";
       res.writeHead(200, {
         "content-type": mime,
-        "content-length": data.length,
-        "cache-control": "public, max-age=86400",
+        "content-length": String(st.size),
+        etag,
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
       });
-      res.end(data);
+      const rs = createReadStream(file);
+      rs.on("error", () => { if (!res.writableEnded) res.destroy(); });
+      rs.pipe(res);
     } catch {
       writeJson(res, 404, { error: "inspiration_image_not_found" });
     }
@@ -726,8 +893,12 @@ export class InstanceProxy {
         const body = await readJsonBody(req);
         const code = typeof body?.code === "string" ? body.code.trim() : "";
         if (!code) return writeJson(res, 400, { error: "invalid_request", message: "请输入兑换码。" });
+        const ip = clientIp(req, this.config);
+        if (!this.checkRedeemRateLimit(`u:${user.userId}`) || !this.checkRedeemRateLimit(`ip:${ip}`)) {
+          return writeJson(res, 429, { error: "rate_limited", message: "兑换尝试过于频繁，请 10 分钟后再试。" });
+        }
         try {
-          const result = await credits.redeem(user, code, req.socket.remoteAddress ?? "");
+          const result = await credits.redeem(user, code, ip);
           writeJson(res, 200, { credits: result.credits, summary: result.summary });
         } catch (error) {
           if (isAppError(error) && error.code !== "internal_error") {
@@ -772,7 +943,23 @@ export class InstanceProxy {
   }
 
   private async resolveInstance(user: SessionUser, hostname: string): Promise<ReadyInstance | null> {
-    let row = await this.repo.findByHost(hostname);
+    let row: InstanceRow | null = null;
+    const now = Date.now();
+    if (this.instanceCacheTtlMs > 0) {
+      const hit = this.instanceRowCache.get(hostname);
+      if (hit && hit.untilMs > now) row = hit.row;
+      else if (hit) this.instanceRowCache.delete(hostname);
+    }
+    if (!row) {
+      row = await this.repo.findByHost(hostname);
+      if (row && this.instanceCacheTtlMs > 0 && (row.status === "ready" || row.status === "idle")) {
+        if (this.instanceRowCache.size >= 512) {
+          const oldest = this.instanceRowCache.keys().next().value;
+          if (oldest !== undefined) this.instanceRowCache.delete(oldest);
+        }
+        this.instanceRowCache.set(hostname, { row, untilMs: now + this.instanceCacheTtlMs });
+      }
+    }
     if (!row || row.status === "destroyed") return null;
     if (row.user_id !== user.userId) {
       throw new AppError("forbidden", { message: "这个工作台不属于当前账号。" });
