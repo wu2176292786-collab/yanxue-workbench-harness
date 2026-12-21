@@ -1,0 +1,31 @@
+# 生产变量清单：base docker-compose.yml 必须提供的必填变量（每行一个）。
+# 这是「合同」而非盘点结果——scripts/check-compose.mjs 用它对照 base：
+#   - 清单里的变量必须出现在 base 的必填引用里（防变量被误删）；
+#   - base 新增必填变量必须同步加进清单（否则 CI 红）；
+#   - 手册 overlay 独有变量（YX_HANDBOOK_*）不属于本清单，也不允许注入非空值。
+# 生成随机密钥：openssl rand -hex 32
+
+# Spawner 自己的 PostgreSQL 密码
+YX_SPAWNER_PG_PASSWORD
+# LiteLLM 的 PostgreSQL 密码（密钥账本）
+YX_LITELLM_PG_PASSWORD
+# Redis 密码（生图配额/验证墙冷却/用量面板共用一个实例）
+YX_REDIS_PASSWORD
+# LiteLLM master key（只在 Spawner/宿主机侧使用，绝不进入实例容器）
+LITELLM_MASTER_KEY
+# Spawner 会话签名密钥（≥32 字符）
+YX_SESSION_SECRET
+# 租户 JWT 签名密钥（Spawner 与研学后端共享；≥32 字符）
+YX_TENANT_TOKEN_SECRET
+# 浏览器操作证明密钥（Spawner 与研学后端共享，禁止注入实例；deploy.sh 的
+# prepare-proof-env.py 自动生成）
+YX_BROWSER_PROOF_KEY
+# 平台级模型/插件分发令牌（deploy.sh 自动生成；也用于实例 → web-proxy 认证）
+YX_PLATFORM_CONFIG_TOKEN
+# 内网浏览器服务调用令牌（web-proxy → yx-browser；deploy.sh 自动生成）
+YX_BROWSER_TOKEN
+# 浏览器 CONNECT 代理认证令牌（Chromium → web-proxy:8098；deploy.sh 自动生成）
+YX_BROWSER_PROXY_TOKEN
+# PPT 工作区桥 ↔ photo-deck 服务的内网共享密钥（手工填随机值，两侧必须一致；
+# deploy.sh 不自动生成）
+YX_DECK_INTERNAL_SECRET

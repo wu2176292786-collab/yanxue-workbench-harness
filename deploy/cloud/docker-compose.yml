@@ -341,39 +341,9 @@ services:
       retries: 12
       start_period: 15s
 
-  # ── 手册隔离渲染签名服务（2026-12-18，计划 docs/plans/2026-12-18-handbook-verification-service.md）──
-  # 唯一持钥者：拉后端已核对章节 → python-docx/LibreOffice 渲染 → Ed25519 签名 →
-  # 上传 + 回读比对。私钥只在 handbook-keys 卷（0700），实例容器够不着。
-  handbook-render:
-    build:
-      context: ../..
-      dockerfile: deploy/images/handbook-render/Dockerfile
-    image: yx-handbook-render:wave2
-    restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      YX_HANDBOOK_RENDER_PORT: "8081"
-      YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
-      YX_TENANT_TOKEN_ISSUER: yanxue-spawner
-      YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
-      YX_STUDY_API_BASE: http://172.32.40.11:8896
-      YX_HANDBOOK_KEYS_DIR: /data/keys
-      YX_HANDBOOK_REGISTRY_FILE: /data/registry/handbook-public-keys.json
-      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
-      YX_HANDBOOK_RENDER_CONCURRENCY: "2"
-      DSH_OFFICE_PYTHON: /opt/handbook/.tools/office-venv/bin/python
-    volumes:
-      - handbook-keys:/data/keys
-      - handbook-registry:/data/registry
-    networks:
-      tenant-net:
-        ipv4_address: 172.32.40.15
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8081/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
-      interval: 15s
-      timeout: 5s
-      retries: 12
-      start_period: 20s
+  # 手册隔离渲染签名服务不在 base 文件：它从未投入生产，必填变量会让
+  # `docker compose config` 过不了。已移到可选 overlay docker-compose.handbook.yml
+  # （tenant-net 静态 IP 172.32.40.15 为它保留），部署方式见 deploy/cloud/README.md。
 
   # ── 研学数据后端（mock 单机版，JSONL 存储，tenant auth optional）────────
   study-backend:
@@ -614,9 +584,10 @@ services:
       YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
       YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
       YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
-      # 手册隔离渲染签名服务（2026-12-18）：实例插件经内网调用；admin 令牌用于销毁吊销。
-      YX_HANDBOOK_RENDER_BASE: http://172.32.40.15:8081
-      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
+      # 手册隔离渲染签名服务（2026-12-18）：两项配置（YX_HANDBOOK_RENDER_BASE /
+      # YX_HANDBOOK_ADMIN_TOKEN）只在可选 overlay docker-compose.handbook.yml 里注入。
+      # 默认链缺省即空值，spawner 按「未开通」处理，不会把手册服务地址下发给实例——
+      # 不能靠「地址无人应答」实现禁用（凭据误投风险）。
       # 内网 web 代理（2026-12-05）：实例搜索/抓取走 .12；令牌复用平台分发令牌。
       YX_INSTANCE_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
@@ -682,6 +653,8 @@ volumes:
   web-proxy-log:
   press-spool:
   browser-log:
-  handbook-keys:
+  # handbook-keys 不在此：它是可选服务 handbook-render 的私钥卷，
+  # 声明在 docker-compose.handbook.yml。handbook-registry / handbook-store
+  # 是 study-backend 常驻挂载，留在 base。
   handbook-registry:
   handbook-store:

@@ -1,0 +1,60 @@
+# 手册隔离渲染签名服务——可选 overlay（2026-12-21 从 base 移出）。
+#
+# 背景：handbook-render 从未投入生产，但它的必填变量写在 base 文件里，
+# 导致不配 YX_HANDBOOK_ADMIN_TOKEN 时连 `docker compose config` 都过不了。
+# 与 docker-compose.student-a5-pilot.yml 同一先例：非默认链的服务走独立 overlay。
+#
+# 部署方式（在 base 的 -f / --env-file 链末尾追加本文件）：
+#   docker compose -f docker-compose.yml -f docker-compose.handbook.yml \
+#     --env-file .env up -d spawner handbook-render
+#
+# ⚠️ 需要 .env 里配好 YX_HANDBOOK_ADMIN_TOKEN（见 .env.example 末尾的注释块）。
+# ⚠️ 本 overlay 同时给 spawner 注入手册地址与令牌：启用时必须对整个链跑
+#    `up -d`（或至少 up -d spawner handbook-render），只 up handbook-render
+#    不会更新已在运行的 spawner——地址不下发，实例插件仍显示「尚未开通」。
+# ⚠️ 默认链（无本 overlay）spawner 两项配置为空，按「未开通」处理，
+#    不把手册地址下发给实例，手册验签链路不可用，其余功能不受影响。
+
+services:
+  # 手册启用开关：spawner 只有挂本 overlay 才拿到手册服务地址和吊销令牌。
+  spawner:
+    environment:
+      YX_HANDBOOK_RENDER_BASE: http://172.32.40.15:8081
+      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
+
+  # 唯一持钥者：拉后端已核对章节 → python-docx/LibreOffice 渲染 → Ed25519 签名 →
+  # 上传 + 回读比对。私钥只在 handbook-keys 卷（0700），实例容器够不着。
+  handbook-render:
+    build:
+      context: ../..
+      dockerfile: deploy/images/handbook-render/Dockerfile
+    image: yx-handbook-render:wave2
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      YX_HANDBOOK_RENDER_PORT: "8081"
+      YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
+      YX_TENANT_TOKEN_ISSUER: yanxue-spawner
+      YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
+      YX_STUDY_API_BASE: http://172.32.40.11:8896
+      YX_HANDBOOK_KEYS_DIR: /data/keys
+      YX_HANDBOOK_REGISTRY_FILE: /data/registry/handbook-public-keys.json
+      YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
+      YX_HANDBOOK_RENDER_CONCURRENCY: "2"
+      DSH_OFFICE_PYTHON: /opt/handbook/.tools/office-venv/bin/python
+    volumes:
+      - handbook-keys:/data/keys
+      - handbook-registry:/data/registry
+    networks:
+      tenant-net:
+        ipv4_address: 172.32.40.15
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8081/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  # 私钥卷只属于本 overlay：base 不再声明，未部署手册服务时不会产生空卷。
+  handbook-keys:
