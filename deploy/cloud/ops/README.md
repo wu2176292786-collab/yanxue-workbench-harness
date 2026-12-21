@@ -16,11 +16,17 @@
 
 卷的三层来源（合并去重）：
 
-1. **声明的预期卷**（`YX_BACKUP_VOLUMES`，默认是生产真实卷名）——缺失按
-   **失败**处理（exit 1）。「默认安装静默漏备」比「响亮失败」危险：
-   2026-12-21 评审实证，若清单写错名字，12 个卷全部不存在时旧版只记
-   `partial_warnings`、退出 0，等于没有备份还绿灯。
-   `?` 后缀的条目是可选卷（pilot/overlay），缺席如实记录但不判失败。
+1. **声明的预期卷**（`YX_BACKUP_VOLUMES`，默认清单对齐
+   `prod-snapshot/2026-12-21` 的生产原样 compose——9 个核心卷为无后缀
+   条目）——**核心卷缺失按失败处理**（exit 1）。「默认安装静默漏备」比
+   「响亮失败」危险：2026-12-21 评审实证，若清单写错名字，12 个卷全部
+   不存在时旧版只记 `partial_warnings`、退出 0，等于没有备份还绿灯。
+   `?` 后缀的条目是**可选服务卷**（pilot/overlay/未部署服务，如
+   `handbook-registry`、`a5-paid-receipts`）：缺席的语义是「不适用」
+   不是缺失——如实记入 manifest 的 `volumesOptionalAbsent`，不判失败；
+   一旦部署，compose label 发现机制会自动覆盖归档。handbook-registry/
+   store 虽在主干 base compose 里，但对应服务从未部署，**不属于核心卷**
+   （2026-12-21 复审实证：若列核心，生产每日备份必 failed）。
 2. **compose 项目 label 自动发现**（`com.docker.compose.project=yx-cloud`）——
    覆盖 compose 声明的一切卷，包括未来新增、pilot overlay 启用的卷
    （`a5-paid-receipts`、`handbook-keys` 等）。
@@ -48,7 +54,9 @@
 - `overallStatus=failed` → 拒绝（这份备份本身就是失败产物）；
 - `volumesMissing` / `failedItems` 非空 → 拒绝；
 - `databases` 为空 → 拒绝（没有数据库导出可校验，备份不成立）；
-- `etcYx` 声明 archived 但归档缺失 → 拒绝；
+- `etcYx.status != archived` → 拒绝（密钥目录是灾后重建的根，没有它的
+  备份不成立——缺 /etc/yx 的产物即使数据层全对也拒绿灯）；声明 archived
+  但归档缺失同样拒绝；
 - 校验和清单与产物文件集合互相覆盖（有文件不在清单里 = 不受检 = 拒绝）。
 
 **每周恢复演练是备份有效性的唯一自动证据——失败或不完整的备份绝不给绿灯。**
@@ -73,7 +81,19 @@
 **有意的设计**：`SuccessExitStatus` 不包含 3——没有异地副本的"成功备份"
 不值得安静。监控按「unit failed 或 `ExecMainStatus != 0`」告警即可。
 
-`restore-verify.sh`：0 通过；1 校验失败；2 用法/环境问题。
+`restore-verify.sh`：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 通过（完整备份 + 数据层全部对得上） |
+| 1 | 校验失败（失败产物/不完整清单/行数不符/篡改） |
+| 2 | 用法/环境问题 |
+| 4 | 产物本身是 partial_warnings——数据层校验即便全对也**不给绿灯**，与 backup.sh 的退出码 4 语义一致（监控按 unit failed 告警是对的，这正是不完整备份应得的待遇） |
+
+`/etc/yx` 的语义：缺失或打包失败是**硬失败**（exit 1）——里面是浏览器证明
+密钥、上游密钥、签发密钥，是灾后重建的根。只有显式设
+`YX_BACKUP_ALLOW_MISSING_ETC_YX=1`（明确选择不要密钥备份的环境）才降级为
+partial_warnings（exit 4），且该产物 verify 同样不给绿灯。
 
 ## 一致性口径（如实说明，不夸大）
 
@@ -84,8 +104,16 @@
 （维护窗口内 stop 实例与后端再备份）——这是发布流程（1-2）决策事项，
 本脚本不替它做选择。
 
-打包中卷正在写入时，tar 会跳过中途变更的文件：受影响卷记入 manifest 的
-`volumesReadWarnings`（逐卷明细），`overallStatus=partial_warnings`，退出码 4。
+打包正在写入的生产卷时，tar 的「file changed as we read it」是**常态不是
+异常**（活跃卷必然命中）：归档仍可用（内容截至读取时刻），归入警告路径——
+受影响卷记入 manifest 的 `volumesReadWarnings`（逐卷明细），
+`overallStatus=partial_warnings`，退出码 4，**不阻断备份也不阻断异地上传**。
+tar 的其他非零退出（IO 错误、权限、参数错误）才是硬失败。
+
+归档成员计数口径：tar 按文件系统条目归档——普通文件、目录、**符号链接**、
+fifo/socket 各占一个成员；顶层 `./` 条目即根目录本身（find 的目录计数已含
+根）。成员数比对是 `files + dirs + links + others` 四者之和；只数文件+目录
+会让任何含 symlink 的合法卷恒失败（2026-12-21 复审实证）。
 
 ## 文件
 
@@ -165,9 +193,10 @@ selftest 用 compose 真实命名形态（`yx-cloud_` 前缀 + compose 项目 la
 
 ## 已知限制（如实清单）
 
-- 备份窗口内卷在写入时，tar 会跳过中途变更的文件：记入 `volumesReadWarnings`、
-  `overallStatus=partial_warnings`、退出码 4。低频写入窗口（UTC 03:00）下
-  实际命中概率低，但发生了就要当作该卷备份不完整对待。
+- 备份窗口内卷在写入时，归档内容是「截至读取时刻」的近似快照（同一文件内部
+  可能新旧字节混杂）——记入 `volumesReadWarnings`、`overallStatus=partial_warnings`、
+  退出码 4，verify 不给绿灯。低频写入窗口（UTC 03:00）下实际命中概率低，
+  但发生了就要当作该卷备份不完整对待；要彻底避开请在维护窗口内备份。
 - systemd 单实例语义防止本机并发备份，但没有跨机器锁——不要两台机器同时跑
   同一个 output-root。
 - redis（image-quota）数据卷已备份，但 redis 的 AOF 在写入中途打包可能处于

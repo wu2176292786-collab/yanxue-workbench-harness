@@ -19,7 +19,10 @@
 # 数据只用于计数比对，不打印内容。
 #
 # 用法: restore-verify.sh <backup-dir> [--pg-image postgres:17-bookworm]
-# 退出码: 0 通过；1 校验失败；2 用法/环境问题
+# 退出码: 0 通过；1 校验失败（失败产物/不完整清单/行数不符/篡改）；
+#         2 用法/环境问题；
+#         4 产物本身是 partial_warnings（备份不完整）——数据层校验即便
+#           全对也不给绿灯，与 backup.sh 的退出码 4 语义一致。
 #
 # shellcheck shell=bash
 set -uo pipefail
@@ -29,6 +32,7 @@ umask 077
 
 log() { printf '[yx-restore-verify %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 err() { printf '[yx-restore-verify ERROR] %s\n' "$*" >&2; }
+warn() { printf '[yx-restore-verify WARN] %s\n' "$*" >&2; }
 
 usage() {
   cat >&2 <<'EOF'
@@ -106,19 +110,23 @@ else:
                 if k not in d:
                     problems.append("数据库条目缺字段 %s (label=%s)" % (k, d.get("label", "?")))
     etc = m.get("etcYx") or {}
-    if etc.get("status") == "archived" and not etc.get("file"):
+    if etc.get("status") != "archived":
+        problems.append("etcYx.status=%r —— 密钥目录没有归档，灾后重建的根缺失，备份不成立" % etc.get("status"))
+    elif not etc.get("file"):
         problems.append("etcYx 声明 archived 但无文件名")
     if status == "partial_warnings":
-        print("NOTICE: overallStatus=partial_warnings —— 备份不完整，校验继续进行但结论只覆盖已备份的部分")
+        print("NOTICE: overallStatus=partial_warnings —— 备份不完整，校验继续进行但退出码为 4（不给绿灯）")
 for p in problems:
     print(p)
 PYEOF
 )
+PARTIAL_PRODUCT=0
 if [ -n "$MANIFEST_GATE" ]; then
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     case "$line" in
-      NOTICE:*) err "${line#NOTICE: }" ;;
+      NOTICE:*partial_warnings*) PARTIAL_PRODUCT=1; warn "${line#NOTICE: }" ;;
+      NOTICE:*) warn "${line#NOTICE: }" ;;
       *) fail "manifest 语义闸: $line" ;;
     esac
   done <<EOF
@@ -192,20 +200,25 @@ extract_counts() {
 CONTAINER=""
 COUNTS_TMP=$(mktemp)
 chmod 600 "$COUNTS_TMP"
+EXTRACT_TMP=$(mktemp -d)
+chmod 700 "$EXTRACT_TMP"
 cleanup() {
-  # -v：连匿名卷一起删——恢复出来的数据库副本绝不留存磁盘
+  # -v：连匿名卷一起删——恢复出来的数据库副本绝不留存磁盘。
+  # EXTRACT_TMP 里可能有解包出的密钥明文（etc-yx），信号中断也必须清掉。
   [ -n "$CONTAINER" ] && docker rm -f -v "$CONTAINER" >/dev/null 2>&1
+  rm -rf "$EXTRACT_TMP"
   rm -f "$COUNTS_SQL_FILE" "$COUNTS_TMP"
 }
-# 覆盖 SIGINT/SIGTERM，中断也要销毁容器和匿名卷
+# 覆盖 SIGINT/SIGTERM，中断也要销毁容器、匿名卷和解包临时目录
 trap cleanup EXIT INT TERM
 
 if [ "$DB_COUNT" -gt 0 ]; then
   CONTAINER="yx-rv-$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
   BOOT_PW=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
   log "启动临时 PostgreSQL 容器 $CONTAINER（$PG_IMAGE）..."
-  # --pull=never：声称离线就真离线；镜像不存在就如实失败
-  if ! docker run -d --pull=never --name "$CONTAINER" -e POSTGRES_PASSWORD="$BOOT_PW" "$PG_IMAGE" >/dev/null 2>&1; then
+  # --pull=never：声称离线就真离线；镜像不存在就如实失败。
+  # --network none：恢复校验全程不需要网络，容器连默认 bridge 都不给。
+  if ! docker run -d --pull=never --network none --name "$CONTAINER" -e POSTGRES_PASSWORD="$BOOT_PW" "$PG_IMAGE" >/dev/null 2>&1; then
     fail "临时容器启动失败（镜像 $PG_IMAGE 是否已在本地？离线模式不拉取）"
   else
     unset BOOT_PW
@@ -275,8 +288,7 @@ if [ "$DB_COUNT" -gt 0 ]; then
 fi
 
 # ── 3. 卷/密钥归档完整性与成员计数 ───────────────────────────────────────
-EXTRACT_TMP=$(mktemp -d)
-chmod 700 "$EXTRACT_TMP"
+# EXTRACT_TMP 已在前面创建并由 trap 保障清理（含信号中断）
 for archive in "$BACKUP_DIR"/*.tar.gz; do
   [ -e "$archive" ] || continue
   base=$(basename "$archive")
@@ -293,10 +305,13 @@ for archive in "$BACKUP_DIR"/*.tar.gz; do
     fail "归档 tar 不可读或为空: $base"
   fi
 done
-rm -rf "$EXTRACT_TMP"
+rm -rf "$EXTRACT_TMP"/* "$EXTRACT_TMP"/.[!.]* "$EXTRACT_TMP"/..?* 2>/dev/null
 
-# 成员计数与 manifest 精确比对：members == files + dirs
-#（tar 的顶层 ./ 条目就是根目录本身，find 的目录计数已含根，不重复计数）
+# 成员计数与 manifest 精确比对：members == files + dirs + links + others
+#（tar 按文件系统条目归档——普通文件、目录、符号链接、fifo/socket 各占一个
+# 成员；顶层 ./ 条目即根目录本身，find 的目录计数已含根。只数 f+d 会让
+# 任何含 symlink 的合法卷恒失败，symlink 必须计入。兼容没有 links/others
+# 字段的旧版 manifest：缺失按 0）
 if [ -f "$MANIFEST" ]; then
   vol_len=$(jq '.volumes | length' "$MANIFEST" 2>/dev/null || echo 0)
   vi=0
@@ -305,15 +320,17 @@ if [ -f "$MANIFEST" ]; then
     ventry=$(jq -r ".volumes[$vi].entry" "$MANIFEST")
     vfiles=$(jq -r ".volumes[$vi].files" "$MANIFEST")
     vdirs=$(jq -r ".volumes[$vi].dirs" "$MANIFEST")
+    vlinks=$(jq -r ".volumes[$vi].links // 0" "$MANIFEST")
+    vothers=$(jq -r ".volumes[$vi].others // 0" "$MANIFEST")
     vi=$((vi + 1))
     if [ ! -f "$BACKUP_DIR/$vfile" ]; then
       fail "manifest 记录的卷归档缺失: $vfile ($ventry)"
       continue
     fi
     members=$(tar -tzf "$BACKUP_DIR/$vfile" 2>/dev/null | wc -l | tr -d ' ')
-    expected_members=$((vfiles + vdirs))
+    expected_members=$((vfiles + vdirs + vlinks + vothers))
     if [ "$members" != "$expected_members" ]; then
-      fail "卷归档成员数($members)与备份时计数($vfiles 文件 + $vdirs 目录)不符: $ventry —— 备份不完整或记录失真"
+      fail "卷归档成员数($members)与备份时计数($vfiles 文件 + $vdirs 目录 + $vlinks 链接 + $vothers 其他)不符: $ventry —— 备份不完整或记录失真"
     fi
   done
   # etc-yx 同样核对
@@ -324,10 +341,12 @@ if [ -f "$MANIFEST" ]; then
     else
       etc_f=$(jq -r '.etcYx.files' "$MANIFEST")
       etc_d=$(jq -r '.etcYx.dirs // 0' "$MANIFEST")
+      etc_l=$(jq -r '.etcYx.links // 0' "$MANIFEST")
+      etc_o=$(jq -r '.etcYx.others // 0' "$MANIFEST")
       members=$(tar -tzf "$BACKUP_DIR/$etc_file" 2>/dev/null | wc -l | tr -d ' ')
-      expected_members=$((etc_f + etc_d))
+      expected_members=$((etc_f + etc_d + etc_l + etc_o))
       if [ "$members" != "$expected_members" ]; then
-        fail "etc-yx 归档成员数($members)与计数($etc_f 文件 + $etc_d 目录)不符"
+        fail "etc-yx 归档成员数($members)与计数($etc_f 文件 + $etc_d 目录 + $etc_l 链接 + $etc_o 其他)不符"
       fi
     fi
   fi
@@ -337,6 +356,11 @@ fi
 if [ "$FAILURES" -gt 0 ]; then
   err "恢复校验未通过: $FAILURES 项失败"
   exit 1
+fi
+if [ "$PARTIAL_PRODUCT" = 1 ]; then
+  # 数据层全对但产物本身不完整——不给绿灯；退出码 4 与 backup.sh 语义一致
+  err "产物数据层校验全对，但备份本身不完整（partial_warnings）——按退出码 4 处理，需要人工核对缺失部分"
+  exit 4
 fi
 log "恢复校验全部通过: $BACKUP_DIR"
 exit 0
