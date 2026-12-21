@@ -16,27 +16,31 @@ import {
   replayContext,
   replayVisual,
   readJsonlLines,
-  findUnsafeMoneyValues,
   ImportDataError,
 } from '../scripts/import-jsonl-replay.mjs';
 import { buildSnapshot, encode, T0 } from './import-jsonl-fixture.mjs';
 
 const snapshot = buildSnapshot();
 
-function parse(file, content) {
+function parse(file, content, opts) {
   const dir = mkdtempSync(join(tmpdir(), 'yx-import-replay-'));
   const path = join(dir, file);
   writeFileSync(path, content);
   try {
-    return readJsonlLines(path, file);
+    return readJsonlLines(path, file, opts);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+/** 直接对一段原文跑逐行读取（测试金额原始文本需要手写数字原文，不能经过 JS 数值）。 */
+function parseRaw(file, content, opts) {
+  return parse(file, content, opts);
+}
+
 test('projects：回放后存活项目与物料行符合独立预期（追加/单改/批改/删行/删除/重建）', () => {
   const parsed = parse('projects.jsonl', snapshot.files['projects.jsonl']);
-  const { projects, ignored } = replayProjects(parsed);
+  const { projects, noopCounts } = replayProjects(parsed);
   const ids = projects.map((p) => p.record.projectId).sort();
   assert.deepEqual(ids, [...snapshot.expected.projectIds].sort());
 
@@ -61,8 +65,8 @@ test('projects：回放后存活项目与物料行符合独立预期（追加/�
   // 重建后的项目以第二次 create 为准
   const reborn = projects.find((p) => p.record.projectId === 'p_imp_reborn');
   assert.equal(reborn.record.name, '重建后的项目');
-  // 已删除项目的迟到补丁被记为空操作（不复活）
-  assert.equal(ignored.filter((i) => i.what === 'patch_without_project').length, 1);
+  // 已删除项目的迟到补丁是幂等空操作（计数报告，不复活、不静默）
+  assert.equal(noopCounts.get('patch_without_project'), 1);
 });
 
 test('templates：种子/用户/删除/legacy 规范化符合预期', () => {
@@ -184,19 +188,103 @@ test('无法解析的操作与坏行：零容忍抛错', () => {
   assert.throws(() => replayAssets(badAssetLine), (err) => err instanceof ImportDataError && err.category === 'unparseable_op');
 });
 
-test('金额扫描：浮点与不安全的整数被发现，安全值放行', () => {
-  assert.deepEqual(findUnsafeMoneyValues({ a: { amountMinor: 33 }, b: [{ quantityMilli: 2500 }] }), []);
-  assert.deepEqual(findUnsafeMoneyValues({ amountMinor: 999999999999, budgetPerHead: 0, unitPriceMinor: null }), []);
-  const bad = findUnsafeMoneyValues({ revisions: [{ amountMinor: 33.5 }], x: { quantityMilli: 9007199254740993 } });
-  assert.equal(bad.length, 2);
-  assert.ok(bad.some((p) => p.includes('amountMinor')));
-  assert.ok(bad.some((p) => p.includes('quantityMilli')));
-  // null / free / zero_unverified 状态不受影响（null 不是 number）
-  assert.deepEqual(findUnsafeMoneyValues({ amountMinor: null, priceState: 'pending_inquiry' }), []);
+test('严格形状：字符串 revision / 对象 materials / 空模板 record / 内外 id 不一致全部拒绝', () => {
+  // 策划 revision 是字符串：不能静默不进版本表
+  const strRev = parse('planning.jsonl', encode([{ kind: 'put', projectId: 'p_x', doc: { projectId: 'p_x', revision: '1', updatedAt: 1 } }]));
+  assert.throws(() => replayPlanning(strRev), (err) => err.category === 'invalid_record');
+  // 策划缺 updatedAt
+  const noTime = parse('planning.jsonl', encode([{ kind: 'put', projectId: 'p_x', doc: { projectId: 'p_x', revision: 1 } }]));
+  assert.throws(() => replayPlanning(noTime), (err) => err.category === 'invalid_record');
+  // create.materials 是对象不是数组：不能静默当空数组
+  const objMaterials = parse('projects.jsonl', encode([{ kind: 'create', projectId: 'p_x', record: { projectId: 'p_x', createdAt: 1, updatedAt: 1 }, materials: { id: 'm1' } }]));
+  assert.throws(() => replayProjects(objMaterials), (err) => err.category === 'invalid_record');
+  // 模板 record={}：内层 id 缺失/不一致，不能静默丢弃
+  const emptyRecord = parse('templates.jsonl', encode([{ kind: 'put', id: 'tpl_x', at: 1, record: {} }]));
+  assert.throws(() => replayTemplates(emptyRecord), (err) => err.category === 'invalid_record');
+  // 模板内外 id 不一致
+  const mismatch = parse('templates.jsonl', encode([{ kind: 'put', id: 'tpl_a', at: 1, record: { id: 'tpl_b', createdAt: 1, updatedAt: 1 } }]));
+  assert.throws(() => replayTemplates(mismatch), (err) => err.category === 'invalid_record');
+  // 项目内外 projectId 不一致
+  const projMismatch = parse('projects.jsonl', encode([{ kind: 'create', projectId: 'p_a', record: { projectId: 'p_b', createdAt: 1, updatedAt: 1 } }]));
+  assert.throws(() => replayProjects(projMismatch), (err) => err.category === 'invalid_record');
+  // 策划内外 projectId 不一致
+  const planMismatch = parse('planning.jsonl', encode([{ kind: 'put', projectId: 'p_a', doc: { projectId: 'p_b', revision: 1, updatedAt: 1 } }]));
+  assert.throws(() => replayPlanning(planMismatch), (err) => err.category === 'invalid_record');
+  // 上下文内外 id 不一致（supplier）
+  const ctxMismatch = parse('context.jsonl', encode([{ op: 'put', scope: 'local', kind: 'supplier', id: 'sup_a', record: { supplierId: 'sup_b' } }]));
+  assert.throws(() => replayContext(ctxMismatch), (err) => err.category === 'invalid_record');
+  // deleteAsset 不是字符串
+  const badDelete = parse('assets.jsonl', encode([{ deleteAsset: { id: 'a1' } }]));
+  assert.throws(() => replayAssets(badDelete), (err) => err.category === 'invalid_record');
+  // 同一项目物料行 id 重复
+  const dupRows = parse('projects.jsonl', encode([
+    { kind: 'create', projectId: 'p_x', record: { projectId: 'p_x', createdAt: 1, updatedAt: 1 }, materials: [
+      { id: 'm1', materialId: 'poster', createdAt: 1, updatedAt: 1 },
+      { id: 'm1', materialId: 'banner', createdAt: 1, updatedAt: 1 },
+    ] },
+  ]));
+  assert.throws(() => replayProjects(dupRows), (err) => err.category === 'invalid_record');
 });
 
-test('空行只计数：尾部换行不算异常', () => {
-  const parsed = parse('templates.jsonl', encode([{ kind: 'delete', id: 'tpl_x', at: 1 }]));
-  assert.equal(parsed.blankLines, 1);
-  assert.equal(parsed.parseErrors.length, 0);
+test('金额原始文本校验：整数边界/浮点/精度溢出/小数点尾巴全部按原文判定', () => {
+  // 合法：整数小数点形式的安全整数（含大额、0、1 分）
+  const good = parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"projectId":"p","revision":1,"updatedAt":1,"budgetItems":[{"unitPriceMinor":999999999999,"quantityMilli":2500,"amountMinor":0}],"requirements":{"budgetPerHead":{"value":35000,"source":"user","status":"pending"}}}}', { moneyScan: true });
+  assert.equal(good.lines.length, 1);
+  // 浮点 33.5：原文含小数点即拒绝
+  assert.throws(
+    () => parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"budgetItems":[{"unitPriceMinor":33.5}]}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number' && err.line === 1,
+  );
+  // 33.0000000000000001：JSON.parse 会舍成 33，但原文不是整数形式——必须在有损转换前拒绝
+  assert.throws(
+    () => parseRaw('context.jsonl', '{"op":"put","scope":"s","kind":"quote","id":"q","record":{"revisions":[{"amountMinor":33.0000000000000001}]}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  // 9007199254740993：超出安全整数，JSON.parse 静默变 …992——原文校验必须拒绝
+  assert.throws(
+    () => parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"budgetItems":[{"unitPriceMinor":9007199254740993}]}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  // 嵌套人均预算 requirements.budgetPerHead.value 的浮点
+  assert.throws(
+    () => parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"requirements":{"budgetPerHead":{"value":350.5,"source":"user","status":"pending"}}}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  // 科学计数法不是整数小数点形式
+  assert.throws(
+    () => parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"budgetItems":[{"quantityMilli":2.5e3}]}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  // null / 字符串 / 缺失不校验（待询价、未核价是合法业务状态）
+  const nullable = parseRaw('context.jsonl', '{"op":"put","scope":"s","kind":"quote","id":"q","record":{"revisions":[{"amountMinor":null},{"amountMinor":"33"}]}}', { moneyScan: true });
+  assert.equal(nullable.lines.length, 1);
+  // 非金额位置的浮点不受影响（金额校验不误伤其他数值字段）
+  const otherFloat = parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"ratio":0.5}}', { moneyScan: true });
+  assert.equal(otherFloat.lines.length, 1);
+  // 错误输出不含键名与值（脱敏）：message 只有通用类别描述
+  try {
+    parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"budgetItems":[{"secretKeyName":{"amountMinor":1.5}}]}}', { moneyScan: true });
+    assert.unreachable('应当抛错');
+  } catch (err) {
+    assert.equal(err.category, 'unsafe_number');
+    assert.ok(!err.message.includes('secretKeyName'), '错误不得回显键名');
+    assert.ok(!err.message.includes('1.5'), '错误不得回显数值');
+    assert.ok(!err.message.includes('amountMinor'), '错误不得回显金额键名');
+  }
+});
+
+test('空行计数：末尾换行不算空行，中间空行如实计数', () => {
+  // 常规一行+末尾换行：1 行数据、0 空行（此前把末尾换行误算成空行）
+  const normal = parse('templates.jsonl', encode([{ kind: 'delete', id: 'tpl_x', at: 1 }]));
+  assert.equal(normal.lines.length, 1);
+  assert.equal(normal.blankLines, 0);
+  assert.equal(normal.parseErrors.length, 0);
+  // 中间一个空行：如实计 1
+  const withBlank = parse('templates.jsonl', '{"kind":"delete","id":"a"}\n\n{"kind":"delete","id":"b"}\n');
+  assert.equal(withBlank.lines.length, 2);
+  assert.equal(withBlank.blankLines, 1);
+  // 无末尾换行的文件：最后一行照常读出
+  const noTail = parse('templates.jsonl', '{"kind":"delete","id":"a"}');
+  assert.equal(noTail.lines.length, 1);
+  assert.equal(noTail.blankLines, 0);
 });

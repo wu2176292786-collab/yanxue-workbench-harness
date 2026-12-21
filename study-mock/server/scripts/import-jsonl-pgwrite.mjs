@@ -5,35 +5,34 @@
  * - 只面向空表或同一份快照重跑：同键同值跳过，同键异值报错并整体回滚；
  * - 从不 UPDATE/DELETE 既有行业务行——同步覆盖是后续批次的事；
  * - 保留原时间、版本、归属与空值，不走业务写 API（不写 NOW()、不推进 rev）；
- * - 策划历史：先插当前行（017 触发器自动产生当前版本历史），再补此前各版；
- *   已存在的历史逐版校验，绝不 UPDATE revision（哪怕值相同，也会再次触发插历史撞主键）；
+ * - 策划历史：先插当前行（017 触发器自动产生当前版本历史，单独记「触发器新增」），
+ *   再补此前各版；已存在的历史逐版校验，绝不 UPDATE revision（会再次触发插历史撞主键）；
  * - 全部比较在 SQL 内做（JSONB 语义相等 + IS NOT DISTINCT FROM），避免 JS 浮点/键序失真；
- * - 错误只暴露文件/行号/表名/错误类别：连接串、手机号、邀请凭证和业务原文不出现在输出里。
+ * - 底层 PG 错误一律脱敏：只保留真实表名、约束名与错误类别；
+ *   行内容、连接信息、业务原文绝不外泄。
  */
-
-export class ImportConflictError extends Error {
-  constructor(table, message) {
-    super(message);
-    this.name = 'ImportConflictError';
-    this.table = table;
-  }
-}
 
 /** 毫秒时间戳 → timestamptz 的精确 SQL 表达式（整数毫秒加法，不经过浮点除法）。 */
 const msTs = (param) => `(TIMESTAMP WITH TIME ZONE 'epoch' + ${param}::bigint * INTERVAL '1 millisecond')`;
 
 /**
  * 尝试插入；被主键冲突挡下后，用 verifySql 校验既有行是否与要写入的完全等价。
+ * PG 错误抛出前打上真实表名标签（err.pgTable），报告层据此脱敏。
  * @returns {'inserted' | 'identical' | 'conflict'}
  */
 async function insertOrCompare(client, table, insertSql, insertArgs, verifySql, verifyArgs, conflictTarget) {
   // 必须点名判重键：裸 ON CONFLICT DO NOTHING 会把其他唯一约束冲突（如邀请的
   // token_hash 撞车）也吞成「同键异值」，掩盖真正的唯一性错误。
-  const result = await client.query(`${insertSql} ON CONFLICT (${conflictTarget}) DO NOTHING`, insertArgs);
-  if ((result.rowCount ?? 0) === 1) return 'inserted';
-  const check = await client.query(verifySql, verifyArgs);
-  if ((check.rows[0]?.match) === true) return 'identical';
-  return 'conflict';
+  try {
+    const result = await client.query(`${insertSql} ON CONFLICT (${conflictTarget}) DO NOTHING`, insertArgs);
+    if ((result.rowCount ?? 0) === 1) return 'inserted';
+    const check = await client.query(verifySql, verifyArgs);
+    if ((check.rows[0]?.match) === true) return 'identical';
+    return 'conflict';
+  } catch (err) {
+    if (err && typeof err === 'object' && !err.pgTable) err.pgTable = table;
+    throw err;
+  }
 }
 
 /** 通用插入助手：列值二元组 → INSERT 语句 + 参数。 */
@@ -250,27 +249,16 @@ async function writePlanningHistoryRow(client, projectId, revision, doc) {
   return insertOrCompare(client, 'project_planning_history', insert, [projectId, revision, json], verify, [projectId, revision, json], 'project_id, revision');
 }
 
-export class PlanningDataError extends Error {
-  constructor(projectId, what) {
-    super(`planning ${what}`);
-    this.name = 'PlanningDataError';
-    this.projectId = projectId;
-    this.what = what;
-  }
-}
-
-export async function writePlanning(client, plannings, stats, anomalyCount) {
+export async function writePlanning(client, plannings, stats) {
   for (const { projectId, doc, history } of plannings) {
-    if (typeof doc.revision !== 'number' || !Number.isInteger(doc.revision) || doc.revision < 1) {
-      // 损坏的策划行不是可跳过的数据：整个导入必须失败，由调用方回滚。
-      throw new PlanningDataError(projectId, 'invalid_revision');
-    }
-    if (typeof doc.updatedAt !== 'number' || !Number.isFinite(doc.updatedAt)) {
-      // 时间不编：缺 updatedAt 的当前版本如实失败，不取固定纪元也不取导入时间。
-      throw new PlanningDataError(projectId, 'missing_updated_at');
-    }
+    // 回放层已保证每个版本 revision/updatedAt 都是整数毫秒；这里是双保险。
     const outcome = await writePlanningCurrent(client, projectId, doc, doc.updatedAt);
     tally(stats, 'project_planning', outcome);
+    if (outcome === 'inserted') {
+      // 017 触发器在插入当前行时自动写了一条当前版本历史——这行不是本次逐版补写的成果，
+      // 单独记「触发器新增」，与显式补写区分开。
+      stats.get('project_planning_history').triggered += 1;
+    }
     // 历史逐版补齐。当前版本已在插入时由触发器产生；重复运行时它只是「已存在且相同」。
     for (const version of history) {
       tally(stats, 'project_planning_history', await writePlanningHistoryRow(client, projectId, version.revision, version.doc));
@@ -318,13 +306,13 @@ async function writeVisualRow(client, row) {
 /**
  * 视觉行的租户归属：spec 自己的 tenantId 为准；没有 spec（hero-only 事件不携带租户）
  * 时按关联项目核对补齐；两者都没有时落空值并计数。
+ * 跨实体的显式租户矛盾在编排层已整批拒绝，这里不会再遇到不一致的非空租户。
  */
 export function resolveVisualRow({ projectId, spec, hero }, projectTenantById, anomalyCount) {
   const projectTenant = projectTenantById.get(projectId) ?? null;
   let tenantId;
   if (spec && typeof spec.tenantId === 'string' && spec.tenantId) {
     tenantId = spec.tenantId;
-    if (projectTenant && projectTenant !== tenantId) anomalyCount('visual_tenant_mismatch');
   } else if (projectTenant) {
     tenantId = projectTenant;
     anomalyCount('visual_tenant_from_project');
@@ -377,14 +365,18 @@ export const TARGET_TABLES = [
 
 export function newTableStats() {
   const stats = new Map();
-  for (const table of TARGET_TABLES) stats.set(table, { expected: 0, inserted: 0, identical: 0, conflicts: 0 });
+  for (const table of TARGET_TABLES) {
+    stats.set(table, { expected: 0, inserted: 0, identical: 0, conflicts: 0, triggered: 0, actual: null, matchedKeys: null });
+  }
   return stats;
 }
 
-/** PG 错误消毒：只留下表名、约束名与错误类别，绝不带出行内容/连接信息。 */
-export function sanitizePgError(err, table) {
+/** PG 错误消毒：只留下真实表名、约束名与错误类别，绝不带出行内容/连接信息。 */
+export function sanitizePgError(err, fallbackTable) {
   const code = typeof err?.code === 'string' ? err.code : 'unknown';
   const constraint = typeof err?.constraint === 'string' ? err.constraint : null;
+  // 真实出错表名优先取错误上的标签（insertOrCompare 打的），域回退名只在拿不到时用。
+  const table = typeof err?.pgTable === 'string' ? err.pgTable : fallbackTable;
   const categories = {
     '23503': 'foreign_key_violation',
     '23505': 'unique_violation',
@@ -400,3 +392,62 @@ export function sanitizePgError(err, table) {
     pgCode: code,
   };
 }
+
+// ---------------------------------------------------------------- 事务内核对
+
+/**
+ * 在事务内核对：a) 每张表的实际行数；b) 本次键集在目标表中的匹配数。
+ * 键集匹配用计数验证——期望键数与命中数一致才说明本次快照的行全部落位。
+ * 既有额外行（同快照之外的历史数据）不视为错误，但实际行数会大于本次键数，如实报告。
+ *
+ * @param client 事务内 client
+ * @param expectedKeys Map<table, string[][]> 每张表的完整主键集合（组合键按列序）
+ * @param stats newTableStats() 的结果，就地填入 actual / matchedKeys
+ */
+export async function verifyKeysInTransaction(client, expectedKeys, stats) {
+  for (const [table, keyRows] of expectedKeys) {
+    const entry = stats.get(table);
+    if (!entry) continue;
+    const countRow = await client.query(`SELECT COUNT(*)::int AS n FROM ${table}`);
+    entry.actual = countRow.rows[0].n;
+    if (!keyRows.length) {
+      entry.matchedKeys = 0;
+      continue;
+    }
+    const cols = TABLE_KEY_COLUMNS[table];
+    if (cols.length === 1) {
+      const { rows } = await client.query(
+        `SELECT COUNT(*)::int AS n FROM ${table} WHERE ${cols[0]} = ANY($1::text[])`,
+        [keyRows.map((k) => k[0])],
+      );
+      entry.matchedKeys = rows[0].n;
+    } else {
+      // 组合键：逐列 unnest 后按位置配对（整型列先转 text 比较）。
+      const params = cols.map((_, i) => `$${i + 1}::text[]`).join(', ');
+      const joinCond = cols.map((c, i) => `k.c${i + 1} = t.${c}::text`).join(' AND ');
+      const { rows } = await client.query(
+        `SELECT COUNT(*)::int AS n FROM ${table} t JOIN (
+           SELECT ${cols.map((_, i) => `u.c${i + 1}`).join(', ')} FROM unnest(${params}) AS u(${cols.map((_, i) => `c${i + 1}`).join(', ')})
+         ) k ON ${joinCond}`,
+        cols.map((_, i) => keyRows.map((k) => String(k[i]))),
+      );
+      entry.matchedKeys = rows[0].n;
+    }
+  }
+}
+
+/** 每张表的完整主键列（与迁移一致；生成列来自 JSONB record）。 */
+export const TABLE_KEY_COLUMNS = {
+  projects: ['id'],
+  project_materials: ['id'],
+  templates: ['id'],
+  asset_folders: ['id'],
+  assets: ['id'],
+  workspaces: ['id'],
+  workspace_members: ['workspace_id', 'user_id'],
+  workspace_invites: ['id'],
+  project_planning: ['project_id'],
+  project_planning_history: ['project_id', 'revision'],
+  context_entities: ['scope', 'kind', 'id'],
+  project_visual: ['project_id'],
+};
