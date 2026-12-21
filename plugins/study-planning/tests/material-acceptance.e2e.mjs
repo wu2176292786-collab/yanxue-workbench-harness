@@ -15,7 +15,9 @@ test('物料验收由用户逐张确认，保留未验收的素材并支持返�
   const dir = mkdtempSync(join(tmpdir(), 'material-acceptance-'))
   const original = process.env
   process.env = { ...original, NODE_ENV: 'test', DSH_HOME: dir, YX_DATA_DIR: dir, DATABASE_URL: '',
-    AUTH_REQUIRED: 'false', TENANT_AUTH_MODE: 'off', YX_LOCAL_TRUST_BROWSER: '1', YX_TELEMETRY: 'off' }
+    AUTH_REQUIRED: 'false', TENANT_AUTH_MODE: 'off', YX_LOCAL_TRUST_BROWSER: '1', YX_TELEMETRY: 'off',
+    // 这条用例只测验收归档。印前核对（核对印刷稿）有自己的测试，这里关掉，条幅直接进验收。
+    YX_STUDIO_ARTWORK: 'off' }
   for (const key of ['YX_TENANT_TOKEN', 'YX_TENANT_TOKEN_FILE', 'YX_TENANT_ID']) delete process.env[key]
   let browser, server, backend
   t.after(async () => {
@@ -100,14 +102,14 @@ test('物料验收由用户逐张确认，保留未验收的素材并支持返�
   const accept = button('确认验收并归档')
   const review = page.getByRole('dialog', { name: '验收物料' })
   await page.getByRole('button', { name: /确认生成 3 张/ }).click()
-  await page.getByRole('button', { name: /逐项保存并验收/ }).click()
+  await page.getByRole('button', { name: /逐项核对与验收/ }).click()
   await risk.waitFor()
   assert.equal(await accept.isDisabled(), true)
   assert.equal(uploads, 1)
   assert.equal(accepts, 0)
   await button('暂不验收').click()
   await button('继续验收').waitFor()
-  await page.getByRole('button', { name: /逐项保存并验收/ }).click()
+  await page.getByRole('button', { name: /逐项核对与验收/ }).click()
   await risk.check()
   if (original.PROJECT_SCREENSHOTS) await page.screenshot({ path: join(original.PROJECT_SCREENSHOTS, 'material-review.png') })
   await accept.click()
