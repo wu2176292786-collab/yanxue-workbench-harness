@@ -41,6 +41,11 @@ jobs:
           python -m pip install Pillow==12.2.0 -r study-mock/server/artwork/press/requirements.txt
           node study-mock/server/scripts/fetch-fonts.mjs
           node study-mock/server/scripts/fetch-ocrdata.mjs
+      - name: 安装手册渲染测试的 Python 环境
+        # handbook-render 的 roundtrip 用例默认用仓库根的 .tools/office-venv（在 .gitignore 里）。
+        run: |
+          python -m venv .tools/office-venv
+          .tools/office-venv/bin/pip install -r services/handbook-render/vendor/python/requirements.txt
       - name: 全仓库检查
         run: node scripts/check.mjs --install --json check-result.json
       - name: 素材质量回归
@@ -116,6 +121,8 @@ jobs:
           for package in study-mock/server services/spawner plugins/study-material-design plugins/study-deck-studio plugins/study-planning; do
             (cd "$package" && npm ci --no-audit --no-fund)
           done
+      # 文字合成（batch.ts）要仓库自带字体，缺字体时后端 503 fonts_missing，验收回归会超时。
+      - run: node study-mock/server/scripts/fetch-fonts.mjs
       - name: 策划工作台浏览器回归
         working-directory: plugins/study-planning
         run: |

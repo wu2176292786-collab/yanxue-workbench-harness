@@ -21,10 +21,13 @@ process.env.NODE_ENV = 'test';
 process.env.YX_LOCAL_TRUST_BROWSER = '1';
 
 const { scanTextResidue, closeOcr, ocrDataReady } = await import('../src/studio/compositor/ocr.ts');
+const { requiredFontFiles, FONT_REGISTRY } = await import('../src/studio/compositor/fonts.ts');
 
+// 用仓库自带字体出字，不读系统字体：CI 机器没有中文字体，读系统字体会渲染出空白。
 async function renderSvg(svg) {
   const { Resvg } = await import('@resvg/resvg-js');
-  return Buffer.from(new Resvg(svg).render().asPng());
+  const font = { fontFiles: requiredFontFiles(), loadSystemFonts: false, defaultFontFamily: FONT_REGISTRY.find(f => f.key === 'sans').family };
+  return Buffer.from(new Resvg(svg, { font }).render().asPng());
 }
 const textPng = () => renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="300"><rect width="800" height="300" fill="#eef4ea"/><text x="400" y="150" font-size="60" text-anchor="middle" font-family="sans" fill="#222">湿地观鸟探索营</text></svg>');
 const cleanPng = () => renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="300"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a8d8ea"/><stop offset="1" stop-color="#e8f4e0"/></linearGradient></defs><rect width="800" height="300" fill="url(#s)"/><ellipse cx="240" cy="150" rx="180" ry="16" fill="#6a9a5a" opacity="0.7"/><path d="M 336 90 q 30 -40 60 0 q -30 -10 -60 0" fill="#3a5a6a"/><circle cx="620" cy="60" r="40" fill="#fff5d6"/></svg>');

@@ -1,0 +1,214 @@
+# 研学 Agent 架构调整计划与多智能体协同方案
+
+- 日期：2026-12-21
+- 基线：远端 `main` 的 `50d74d2`；生产现状见 `deploy/cloud/prod-snapshot/2026-12-21/README.md`，架构说明见 `docs/architecture/overview.md`
+- 状态：计划和模型分配已定，尚未派工
+- 不在本计划内：新业务功能、研学业务本体上线（排在本计划之后）
+
+## 1　要解决的问题
+
+2026-12-21 对生产和仓库做了两轮核对，问题归为四类。
+
+**部署不可复现**
+
+1. `deploy/cloud/deploy.sh` 用固定标签 `wave2` 构建镜像，并用 `sed -i` 就地修改 compose 文件。镜像对不上提交，服务器上的配置和仓库不一致，都源于这里。
+2. compose 有 12 个必填变量，`.env.example` 只有其中 5 个。compose 从未在 CI 里校验过，所以主干里出现过内网地址冲突而没人发现。
+3. 生产各服务的 compose 文件链不一致：多数只用基础文件，`a5-renderer` 挂着 9 个旧 overlay，`photo-deck` 另有一个。
+4. 没有预发环境，没有部署互斥，发布记录靠手写。
+
+**线上有已知缺陷没有发布**
+
+5. 计费网关 `gateway-front` 生产跑的是 12-15 的旧镜像，缺 A5 付费、PPT 回执等 8 个源文件。主干代码是全的。
+6. spawner 有两处缺陷已在主干修复、生产未更新：积分预留接口调用了未定义的函数；停用用户后会话缓存 15 秒内不失效。
+7. 主干 CI 是红的：带字检测用例依赖系统字体、`handbook-render` 缺锁文件和 Python 依赖、验收回归用例没跟上印前核对流程。
+
+**数据与权限**
+
+8. 全部租户的业务数据是一个卷里的 JSONL 文件，没有事务。PostgreSQL 驱动和迁移已有，但没有导入工具。
+9. 备份脚本只在服务器上，不备份租户卷和密钥目录，没有异地副本，没做过恢复演练。
+10. spawner 面向公网，挂着可写的 docker.sock，还只读挂载了整个 `/etc/yx`（含模型上游密钥），而它只用到其中的 `agent-config`。
+
+**结构**
+
+11. 其余结构问题（两层生图补丁、三套 PPT、团单数据不在后端、雷达后台在 spawner 里、目录名与职责不符）见架构说明的「已知的结构问题」一节。
+
+## 2　工作包
+
+每个工作包是一个分支、一个 PR。验收标准写在表里，对应车道的负责人按它审。
+
+### 第 0 阶段：止血
+
+| 编号 | 内容 | 目录 | 验收标准 | 依赖 |
+|---|---|---|---|---|
+| 0-1 | 主干 CI 转绿：带字检测用例改用仓库字体；`handbook-render` 补锁文件，CI 装它的 Python 依赖；验收回归用例关掉印前核对 | `study-mock/server/test`、`services/handbook-render`、`plugins/study-planning/tests`、`.github` | CI 的 check、browser、spawner-db 全部通过 | — |
+| 0-2 | compose 可校验：`handbook-render` 及其变量改为可选；`.env.example` 补齐全部必填变量；CI 增加 compose 校验和内网地址冲突检查 | `deploy/cloud`、`.github`、`scripts` | 用生产同款变量集（不含 handbook 变量）执行 `docker compose config` 通过；人为制造地址冲突时检查失败 | — |
+| 0-3 | 从 `main` 重建并发布 spawner 和 gateway-front | 生产 | 冒烟通过；A5 和 PPT 付费请求有计量记录；停用用户后旧会话立即失效 | 0-1，需用户批准窗口 |
+| 0-4 | 旧机：两个代理端口加安全组白名单并换密码；删除生产密钥副本、`.env` 备份和数据库导出 | 旧机 | 外网扫不到 9899、8088；旧机上没有生产密钥文件 | 用户执行 |
+
+### 第 1 阶段：部署可复现
+
+| 编号 | 内容 | 目录 | 验收标准 | 依赖 |
+|---|---|---|---|---|
+| 1-1 | 镜像可追溯：构建脚本只接受干净且已推送的提交，标签用提交号，镜像写入 `org.opencontainers.image.revision`；`deploy.sh` 去掉 `wave2` 和 `sed -i` | `deploy/cloud`、各 `Dockerfile` | 脏工作树或未推送提交时脚本拒绝执行；`docker inspect` 能读出提交号 | — |
+| 1-2 | 发布脚本：前置检查、部署锁、自动备份、冒烟、追加发布日志 | `deploy/cloud`、`docs/ops` | 两个发布同时执行时后一个被拒绝；发布后日志多一条含提交号、镜像、操作人的记录 | 1-1 |
+| 1-3 | 一份 compose：把 `a5-renderer` 和 `photo-deck` 的 overlay 并回基础文件；镜像标签从一个发布清单文件读取 | `deploy/cloud` | 只用基础文件加发布清单能启动全部服务；每个容器的 compose 文件链只有一个文件 | 0-2 |
+| 1-4 | 计费门禁：冒烟用 mock 上游验证文本、生图、A5、PPT 四条路径都有预留和结算，任一条没有计量就失败 | `deploy/cloud`、`services/gateway-front/test` | 关掉任一条路径的计量后冒烟失败；全部开启时通过；全程不调用真实模型 | — |
+| 1-5 | 预发环境：同机另一个 compose 项目，独立数据卷，mock 上游 | `deploy/cloud` | 预发与生产同时运行互不影响；预发里跑完整冒烟通过 | 1-3 |
+| 1-6 | 备份入库：脚本和定时器进仓库；加租户卷和 `/etc/yx`；可选异地上传；恢复校验脚本 | `deploy/cloud/ops` | 备份产物含租户卷；恢复校验脚本能把数据库导出恢复到临时容器并核对行数；没配异地目标时如实提示而不是静默跳过 | — |
+
+### 第 2 阶段：架构收敛
+
+| 编号 | 内容 | 目录 | 验收标准 | 依赖 |
+|---|---|---|---|---|
+| 2-1 | 研学后端切 PostgreSQL：写 JSONL 导入工具（可重复执行、结果稳定）；预发对比读；切换 | `study-mock/server` | 同一份 JSONL 导入两次，行数和内容不变；导入后逐接口对比 JSONL 与 PG 的读取结果一致；金额字段无精度损失 | 1-5，切换需用户批准 |
+| 2-2 | spawner 降权：docker.sock 前加只放行固定操作的代理；只挂载 `/etc/yx/agent-config` | `deploy/cloud`、`services/spawner` | spawner 容器内读不到模型上游密钥；实例创建、停止、凭据注入仍正常；越权的 Docker 接口被代理拒绝 | 1-5 |
+| 2-3 | 商机雷达后台移出 spawner | `services` | 需先定去向 | 用户决定 |
+| 2-4 | 生图插件固定版本收进仓库，补丁只在构建时打一次；删除 spawner 代理里的在线补丁 | `plugins`、`deploy/images/harness`、`services/spawner` | 图像工作台功能回归通过；spawner 不再改写插件响应 | 1-5 |
+| 2-5 | 团单数据迁回研学后端 | `plugins/study-trip-workflow`、`study-mock/server` | 团单与项目关联；实例卷里不再有业务数据 | 2-1 |
+| 2-6 | PPT 三套实现留一套 | `plugins` | 需先定留哪套 | 用户决定 |
+| 2-7 | 目录改名 | 全仓库 | 见 `docs/architecture/repo-restructure-plan.md` | 其余全部完成 |
+| 2-8 | 去掉旧机转发 | DNS、旧机 | DNS 直指新机；旧机转发服务停用 | 备案 |
+
+## 3　批次与依赖
+
+| 批次 | 并行的工作包 | 前提 |
+|---|---|---|
+| 一 | 0-1、0-2、1-4、1-6、2-1（只做导入工具） | 本计划获批 |
+| 二 | 1-1、1-3 | 0-2 合并 |
+| 三 | 0-3（发布）、1-2、1-5 | 0-1、1-1、1-3 合并；发布窗口获批 |
+| 四 | 2-1（切换）、2-2、2-4 | 1-5 合并 |
+| 五 | 2-3、2-5、2-6、2-7、2-8 | 对应决定已做 |
+
+同一批次内的工作包目录互不重叠。0-2 和 1-6 都在 `deploy/cloud` 下，但 1-6 只新增 `deploy/cloud/ops/`，不改已有文件。
+
+## 4　多智能体协同方案
+
+### 4.1　角色、智能体与模型
+
+智能体人格取自 `/Applications/Agency Agents.app`（0.3.0）自带的人格库，路径前缀为 `/Applications/Agency Agents.app/Contents/Resources/resources/corpus-baseline/`。运行载体是本机 Orca 里已安装的智能体，模型 ID 取自 `orca agent models` 的输出。
+
+分工原则（用户 2026-12-21 决定）：**代码一律由 Claude Code 接 SWE-2.1 写；Codex 不写代码，分别担任前端负责人和后端负责人，负责这两条线的方案把关和 PR 评审。**
+
+| 角色 | 人格文件 | Orca 智能体 | 模型 ID | 模型 | 负责 |
+|---|---|---|---|---|---|
+| 集成负责人 | `specialized/agents-orchestrator.md`、`engineering/engineering-git-workflow-master.md` | `devin`（当前会话） | — | Claude Fable 5.2（High） | 写任务卡、派工、合并、发布。不写代码 |
+| 实现者·修复 | `engineering/engineering-minimal-change-engineer.md` | `claude` | `devin/swe-2-1` | SWE-2.1 | 0-1 |
+| 实现者·部署 | `engineering/engineering-devops-automator.md` | `claude` | `devin/swe-2-1` | SWE-2.1 | 0-2、1-1、1-2、1-3、1-5 |
+| 实现者·可靠性 | `engineering/engineering-sre.md` | `claude` | `devin/swe-2-1` | SWE-2.1 | 1-6 |
+| 实现者·后端 | `engineering/engineering-backend-architect.md`、`engineering/engineering-database-optimizer.md` | `claude` | `devin/swe-2-1` | SWE-2.1 | 1-4、2-1、2-3、2-5 |
+| 实现者·安全 | `security/security-appsec-engineer.md` | `claude` | `devin/swe-2-1` | SWE-2.1 | 2-2 |
+| 实现者·前端 | `engineering/engineering-frontend-developer.md` | `claude` | `devin/swe-2-1` | SWE-2.1 | 2-4、2-6 |
+| 后端负责人 | `engineering/engineering-backend-architect.md`、`engineering/engineering-code-reviewer.md`、`testing/testing-reality-checker.md` | `codex` | `gpt-6.3-astra` | GPT-6.3 Astra | 后端、平台、部署三条车道的方案把关和 PR 评审 |
+| 前端负责人 | `engineering/engineering-frontend-developer.md`、`engineering/engineering-code-reviewer.md`、`testing/testing-reality-checker.md` | `codex` | `gpt-6.3-astra` | GPT-6.3 Astra | 插件车道的方案把关和 PR 评审 |
+| 文档维护 | `engineering/engineering-technical-writer.md` | `claude` | `minimax-code/DeepSeek-Flash` | DeepSeek Flash | 发布日志、`AGENTS.md` 瘦身（不是代码） |
+
+说明：
+
+- 实现者每个工作包启动一个，用完即止。两位负责人各是一个长期的 Codex 工作者，后续 PR 用 `orca orchestration send` 继续发给同一个，不重复启动。
+- `claude` 智能体在本机的默认模型是 `minimax-code/DeepSeek-Flash`。派实现者时必须显式带 `--model devin/swe-2-1`。
+- 写和审是不同厂商的模型：SWE-2.1 写，GPT-6.3 Astra 审。这符合 `docs/deploy/contracts/README.md` 里已有的规则。
+- 部署车道没有单独的负责人，暂由后端负责人评审。涉及部署脚本、密钥、权限的工作包（0-2、1-2、1-6、2-2），评审时加读 `security/security-senior-secops.md`。
+- 方案把关只针对有设计取舍的工作包（2-1 到 2-6）：集成负责人写好任务卡后，先发给对应负责人确认技术路线和验收标准，再派给实现者。其余工作包直接派。
+- 负责人只读代码、跑验证、给结论，不改代码。评审意见由集成负责人转回原实现者修改。
+- 要换模型时改这张表，派工命令照表执行。
+
+### 4.2　车道
+
+| 车道 | 目录 | 工作包 | 评审 |
+|---|---|---|---|
+| 部署 | `deploy/cloud`、`scripts`、`.github` | 0-2、1-1、1-2、1-3、1-5、1-6 | 后端负责人 |
+| 平台 | `services/*`、`deploy/gateway` | 1-4、2-2、2-3 | 后端负责人 |
+| 业务后端 | `study-mock/server` | 2-1、2-5 | 后端负责人 |
+| 插件 | `plugins/*`、`deploy/images/harness` | 2-4、2-6 | 前端负责人 |
+| 文档 | `docs`、`AGENTS.md` | 发布日志、规则瘦身 | 集成负责人 |
+
+0-1 跨后端测试和插件测试两处，两位负责人各审自己车道的文件。
+
+一个工作包只改自己车道的目录。需要改别的车道的文件时，在任务卡里写明改哪个文件、为什么，由集成负责人确认后再改。
+
+### 4.3　硬规则
+
+1. 服务器上不改代码，不接受从工作区同步文件。只有集成负责人通过发布脚本写服务器。
+2. 每个工作包从 `origin/main` 新建工作区，不在 `harness-poc` 主工作区里干活，那里有别的会话未提交的改动。
+3. 工作者结束前必须提交并推送分支，开 PR，然后才报告完成。
+4. PR 合并条件：CI 通过，对应车道的负责人给出通过结论，结论里逐条对照验收标准并附证据。0-1 合并后给 `main` 开分支保护。
+5. 同一时间只有一个发布。
+6. 测试不生图，不调用收费模型，不连生产。需要连生产只读核对时向集成负责人提问，由集成负责人执行。
+7. 真实生图、生产写入、带红合并、删除类操作，由集成负责人问用户。
+8. 工作者遇到范围外的问题只记录在 PR 说明里，不顺手修。
+
+### 4.4　派工方式
+
+集成负责人为每个工作包写一份任务卡，用 Orca 启动工作者：
+
+```text
+orca orchestration worker-start --environment local \
+  --worktree new-top-level \
+  --repo id:303b1e79-cd74-48dc-9ec8-a53a7fa33165 \
+  --base-branch origin/main \
+  --name <工作包分支简称> \
+  --agent <智能体> --model <模型 ID> \
+  --task-title '<编号 标题>' \
+  --spec-file <任务卡路径>
+```
+
+实现者固定用 `--agent claude --model devin/swe-2-1`，负责人固定用 `--agent codex --model gpt-6.3-astra`。
+
+一次最多同时 4 个工作者（含两位负责人），其余等前面的返回后再启动。实现者完成后 Orca 唤醒集成负责人，集成负责人把 PR 发给对应车道的负责人评审。评审不通过时，把意见用 `orca orchestration send` 发回原实现者，不另起新工作者。
+
+### 4.5　任务卡模板
+
+```markdown
+# <编号> <标题>
+
+## 你的角色
+先读人格文件：<人格文件绝对路径>，按它的工作方式执行。
+
+## 背景
+<两三句：现状、为什么要改，指向计划文档对应条目>
+
+## 要做的
+<具体改动>
+
+## 只能改这些目录
+<目录清单>。范围外的问题记在 PR 说明里，不要修。
+
+## 验收标准
+<从计划表里照抄，逐条可验证>
+
+## 约定
+- 读 CONTRIBUTING.md 和 AGENTS.md
+- 分支名 task/<编号>-<简称>，从 origin/main 开
+- 提交前跑 gitleaks git --staged --no-banner --redact
+- 提 PR 前跑 node scripts/check.mjs --changed origin/main，结果贴进 PR 说明
+- 不连生产，不生图，不调用收费模型
+- PR 目标分支 main，开好 PR 后再报告完成
+
+## 完成时报告
+PR 链接；每条验收标准的证据；没做的和发现的范围外问题
+```
+
+发给负责人的评审任务把「要做的」换成：检出该 PR，逐条核对验收标准，自己跑一遍验证命令，给出通过或不通过，以及每条的证据。负责人不改代码。
+
+### 4.6　交接与记录
+
+- 交接写在 PR 说明里：改了什么、怎么验证的、什么没做。
+- 每次发布由发布脚本追加一条到 `docs/ops/release-log.md`（1-2 交付）。在那之前由集成负责人手写。
+- 跨会话要记住的事实进记忆系统；`AGENTS.md` 只留稳定的规则。现有 `AGENTS.md` 里的部署实录由文档维护者移到发布日志，移动不删内容。
+- 工作包的认领和状态以 Orca 的任务列表为准，本文件第 5 节由集成负责人每批次更新一次。
+
+## 5　进度
+
+| 工作包 | 状态 | 说明 |
+|---|---|---|
+| 0-1 | 进行中 | 集成负责人已做的本地改动：带字检测用例改用仓库字体（本机通过）；`handbook-render` 补锁文件（带 Python 依赖时本机 16 个用例通过）；验收回归用例关掉印前核对（尚未跑完）。这些改动先提交到分支，剩余的 CI 配置和验证交给实现者·修复 |
+| 其余 | 未开始 | 等本计划获批 |
+
+## 6　需要用户决定
+
+1. 是否启动第一批派工。模型分配已定（见 4.1）。
+2. 0-3 的发布窗口。
+3. 1-6 的异地备份放哪里（对象存储的桶和凭据）。
+4. 2-3 雷达后台的去向：并入研学后端，还是独立服务。
+5. 2-6 PPT 三套实现留哪一套。
+6. 2-1 切换 PostgreSQL 的窗口。
