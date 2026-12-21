@@ -28,6 +28,7 @@ services:
   # 唯一持钥者：拉后端已核对章节 → python-docx/LibreOffice 渲染 → Ed25519 签名 →
   # 上传 + 回读比对。私钥只在 handbook-keys 卷（0700），实例容器够不着。
   handbook-render:
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../..
       dockerfile: deploy/images/handbook-render/Dockerfile

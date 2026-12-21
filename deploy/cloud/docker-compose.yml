@@ -62,6 +62,11 @@ networks:
 services:
   # ── Spawner 的 PostgreSQL ────────────────────────────────────────────────
   spawner-pg:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: postgres:17-bookworm
     restart: unless-stopped
     environment:
@@ -83,6 +88,11 @@ services:
 
   # ── LiteLLM 的 PostgreSQL（密钥账本）────────────────────────────────────
   litellm-pg:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: postgres:17-bookworm
     restart: unless-stopped
     environment:
@@ -105,6 +115,11 @@ services:
 
   # ── mock 上游（唯一上游；文本+生图都不产生费用）────────────────────────
   mock-upstream:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: python:3.12-alpine
     restart: unless-stopped
     command: ["python3", "/opt/mock-openai-upstream.py"]
@@ -132,6 +147,11 @@ services:
   # 镜像选择由 deploy.sh 决定（ghcr 官方 / PyPI 本地兜底），经 YX_LITELLM_IMAGE
   # 环境变量插值——不再 sed -i 就地改写本文件。第三方镜像，不参与批次标签。
   litellm:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: ${YX_LITELLM_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]
@@ -185,6 +205,11 @@ services:
 
   # ── 生图张数配额存储 ─────────────────────────────────────────────────────
   redis:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--requirepass", "${YX_REDIS_PASSWORD:?set in .env}", "--appendonly", "yes", "--appendfsync", "everysec"]
@@ -205,6 +230,11 @@ services:
 
   # ── 网关前端（契约信封/白名单/并发闸/生图配额；实例访问的网关入口）────
   gateway-front:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: gateway-front/Dockerfile
@@ -271,6 +301,11 @@ services:
   # 条数上限和审计。审计日志写 named volume（谁、搜了什么词/抓了什么 URL，
   # 不记正文）。
   web-proxy:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: web-proxy/Dockerfile
@@ -333,6 +368,11 @@ services:
   # 内存上限 1.5GB：实测单实例约 300–600MB，2 并发 + 系统余量在 15GB 机器上
   # 可承受（见 docs/deploy/web-browser-proxy.md §2）。
   browser:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: browser/Dockerfile
@@ -386,6 +426,11 @@ services:
 
   # ── 研学数据后端（mock 单机版，JSONL 存储，tenant auth optional）────────
   study-backend:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../study-mock
       dockerfile: server/Dockerfile
@@ -503,6 +548,11 @@ services:
   # ⚠️ uid 0 偏离模板（模板为 1000）：study-backend 以 root+cap_drop ALL 运行，
   # 非 root 工人无法写 root 创建的 sqlite——硬化收口留作后续。
   study-press:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../study-mock/server
       dockerfile: artwork/press/Dockerfile
@@ -535,6 +585,11 @@ services:
   # 激活试点时先只起 a5-volume-init 完成属主修正再全量 up（README 有命令）；
   # 偶发竞态只会表现为后端/网关重启后自愈，不会写坏数据。
   a5-volume-init:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     # 不开关时展开为空串：若此时 profile 被激活（显式 --profile 或 .env 里写了
     # COMPOSE_PROFILES），compose 在 config 期直接报 invalid compose project——
     # 这是有意的 fail-fast，取代原先到 pull/start 才失败的镜像哨兵（评审 P1）。
@@ -559,6 +614,11 @@ services:
       - a5-paid-receipts:/var/lib/yx-a5-receipts
 
   a5-renderer:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     # 镜像钉硬门槛与 a5-volume-init 相同（见该处注释）；「只用已验证镜像」的
     # 原 overlay 警告不变，缺失在 config 期报错而非启动期。
     image: ${YX_A5_PILOT_ON:+${YX_A5_RENDERER_IMAGE:?set tested A5 renderer when YX_A5_PILOT_ON set}}
@@ -585,6 +645,11 @@ services:
   # 外网需求：MiniMax 文案 / 生图中转 / Bing 实景图抓取——所以挂 egress-net。
   # 数据按 租户×项目 隔离在 photo-deck-data 卷 /workspaces/<tenant>/<project>/。
   photo-deck:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../
       dockerfile: deploy/images/photo-deck/Dockerfile
@@ -630,6 +695,11 @@ services:
         ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.14
 
   caddy:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: caddy:2-alpine
     restart: unless-stopped
     mem_limit: "256m"
@@ -652,6 +722,11 @@ services:
 
   # ── Spawner（注册/登录/实例调度/反代；唯一对外端口）─────────────────────
   spawner:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: spawner/Dockerfile
