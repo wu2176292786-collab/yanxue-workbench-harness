@@ -255,9 +255,34 @@ test('金额原始文本校验：整数边界/浮点/精度溢出/小数点尾�
     () => parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"budgetItems":[{"quantityMilli":2.5e3}]}}', { moneyScan: true }),
     (err) => err.category === 'unsafe_number',
   );
-  // null / 字符串 / 缺失不校验（待询价、未核价是合法业务状态）
-  const nullable = parseRaw('context.jsonl', '{"op":"put","scope":"s","kind":"quote","id":"q","record":{"revisions":[{"amountMinor":null},{"amountMinor":"33"}]}}', { moneyScan: true });
+  // null 是合法业务状态（待询价/未核价）；字符串金额不是——"33"/"33.5" 落库成 JSONB string
+  // 会让预算计算拿到类型错误的值，一律拒绝（评审第二轮 N2）
+  const nullable = parseRaw('context.jsonl', '{"op":"put","scope":"s","kind":"quote","id":"q","record":{"revisions":[{"amountMinor":null},{"amountMinor":33}]}}', { moneyScan: true });
   assert.equal(nullable.lines.length, 1);
+  assert.throws(
+    () => parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"budgetItems":[{"unitPriceMinor":"33.5"}]}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  assert.throws(
+    () => parseRaw('context.jsonl', '{"op":"put","scope":"s","kind":"quote","id":"q","record":{"revisions":[{"amountMinor":"33"}]}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  // 金额键的数组/对象形状同样拒绝
+  assert.throws(
+    () => parseRaw('context.jsonl', '{"op":"put","scope":"s","kind":"quote","id":"q","record":{"revisions":[{"amountMinor":[33]}]}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  // 缺 status 的需求值形状不能绕过校验：value 按路径识别（requirements 直接子级）
+  assert.throws(
+    () => parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"requirements":{"budgetPerHead":{"value":350.5,"source":"user"}}}}', { moneyScan: true }),
+    (err) => err.category === 'unsafe_number',
+  );
+  // 需求值里的字符串内容（budgetBasis='students' 等）是多态合法内容，不误伤
+  const stringReq = parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"requirements":{"budgetBasis":{"value":"students","source":"user","status":"confirmed"}}}}', { moneyScan: true });
+  assert.equal(stringReq.lines.length, 1);
+  // 非 requirements 路径下的 value 浮点不受此规则约束
+  const otherValue = parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"progress":{"weight":{"value":0.5}}}}', { moneyScan: true });
+  assert.equal(otherValue.lines.length, 1);
   // 非金额位置的浮点不受影响（金额校验不误伤其他数值字段）
   const otherFloat = parseRaw('planning.jsonl', '{"kind":"put","projectId":"p","doc":{"revision":1,"updatedAt":1,"ratio":0.5}}', { moneyScan: true });
   assert.equal(otherFloat.lines.length, 1);
@@ -271,6 +296,94 @@ test('金额原始文本校验：整数边界/浮点/精度溢出/小数点尾�
     assert.ok(!err.message.includes('1.5'), '错误不得回显数值');
     assert.ok(!err.message.includes('amountMinor'), '错误不得回显金额键名');
   }
+});
+
+test('无行号的整域错误不编造「第 null 行」（评审第二轮 N5）', () => {
+  const dupRows = parse('projects.jsonl', encode([
+    { kind: 'create', projectId: 'p_x', record: { projectId: 'p_x', createdAt: 1, updatedAt: 1 }, materials: [
+      { id: 'm1', materialId: 'poster', createdAt: 1, updatedAt: 1 },
+      { id: 'm1', materialId: 'banner', createdAt: 1, updatedAt: 1 },
+    ] },
+  ]));
+  try {
+    replayProjects(dupRows);
+    assert.unreachable('应当抛错');
+  } catch (err) {
+    assert.equal(err.category, 'invalid_record');
+    assert.ok(!err.message.includes('null'), '无行号时不得出现「第 null 行」');
+    assert.ok(err.message.startsWith('projects.jsonl：'), '无行号时只报文件名');
+  }
+});
+
+test('视觉 spec/hero 垃圾形状拒绝，null/缺失保留（评审第二轮 N1）', () => {
+  // 字符串 spec：线上会原样保留，导入器不能静默清空——拒绝
+  const badSpec = parse('visual.jsonl', encode([
+    { kind: 'spec', projectId: 'p_x', spec: { projectId: 'p_x', revision: 1, updatedAt: 1 } },
+    { kind: 'spec', projectId: 'p_x', spec: 'not-an-object' },
+  ]));
+  assert.throws(() => replayVisual(badSpec), (err) => err.category === 'invalid_record' && err.line === 2);
+  // 字符串 hero
+  const badHero = parse('visual.jsonl', encode([
+    { kind: 'hero', projectId: 'p_x', hero: 'also-not-object' },
+  ]));
+  assert.throws(() => replayVisual(badHero), (err) => err.category === 'invalid_record');
+  // null hero / 缺失 spec 是合法业务值
+  const legit = parse('visual.jsonl', encode([
+    { kind: 'put', projectId: 'p_x', spec: { projectId: 'p_x', revision: 1, updatedAt: 1 }, hero: null },
+    { kind: 'hero', projectId: 'p_x', hero: null },
+  ]));
+  const { visuals } = replayVisual(legit);
+  assert.equal(visuals[0].hero, null);
+  assert.equal(visuals[0].spec.revision, 1);
+});
+
+test('context rev/at 形状：字符串/浮点拒绝，缺省计数（评审第二轮 N3）', () => {
+  // 字符串 rev "7" 不能静默变 1
+  const strRev = parse('context.jsonl', encode([{ op: 'put', scope: 'local', kind: 'profile', id: 'x', rev: '7', at: 1, record: {} }]));
+  assert.throws(() => replayContext(strRev), (err) => err.category === 'invalid_record');
+  // 浮点 at
+  const floatAt = parse('context.jsonl', encode([{ op: 'put', scope: 'local', kind: 'profile', id: 'x', rev: 1, at: 1.5, record: {} }]));
+  assert.throws(() => replayContext(floatAt), (err) => err.category === 'invalid_record');
+  // 缺省 rev/at 合法但计数
+  const defaulted = parse('context.jsonl', encode([{ op: 'put', scope: 'local', kind: 'profile', id: 'x', record: {} }]));
+  const { rows, noopCounts } = replayContext(defaulted);
+  assert.equal(rows[0].rev, 1);
+  assert.equal(rows[0].at, 0);
+  assert.equal(noopCounts.get('rev_defaulted'), 1);
+  assert.equal(noopCounts.get('at_defaulted'), 1);
+});
+
+test('物料批改/删除指向不存在行与各域 delete 空操作进 noop 计数（评审第二轮 N4）', () => {
+  // materialPatch / materialDelete 指向不存在行
+  const orphanPatch = parse('projects.jsonl', encode([
+    { kind: 'create', projectId: 'p_x', record: { projectId: 'p_x', createdAt: 1, updatedAt: 1 }, materials: [] },
+    { kind: 'patch', projectId: 'p_x', materialPatch: { rowId: 'pm_gone', patch: { quantity: 2 } } },
+    { kind: 'patch', projectId: 'p_x', materialDelete: { rowId: 'pm_gone' } },
+    { kind: 'delete', projectId: 'p_x' },
+    { kind: 'delete', projectId: 'p_x' },
+  ]));
+  const { noopCounts } = replayProjects(orphanPatch);
+  assert.equal(noopCounts.get('materialPatch_without_row'), 1);
+  assert.equal(noopCounts.get('materialDelete_without_row'), 1);
+  assert.equal(noopCounts.get('delete_without_project'), 1);
+  // 模板删除空操作
+  const tplDel = parse('templates.jsonl', encode([{ kind: 'delete', id: 'tpl_never' }]));
+  assert.equal(replayTemplates(tplDel).noopCounts.get('delete_without_template'), 1);
+  // 策划/视觉/上下文删除空操作
+  const planDel = parse('planning.jsonl', encode([{ kind: 'delete', projectId: 'p_never' }]));
+  assert.equal(replayPlanning(planDel).noopCounts.get('delete_without_planning'), 1);
+  const visDel = parse('visual.jsonl', encode([{ kind: 'delete', projectId: 'p_never' }]));
+  assert.equal(replayVisual(visDel).noopCounts.get('delete_without_visual'), 1);
+  const ctxDel = parse('context.jsonl', encode([{ op: 'del', scope: 'local', kind: 'profile', id: 'never' }]));
+  assert.equal(replayContext(ctxDel).noopCounts.get('del_without_entity'), 1);
+  // 工作区成员删除空操作
+  const wsDel = parse('workspaces.jsonl', encode([
+    { kind: 'memberDelete', workspaceId: 'ws_x', userId: 'u_never' },
+    { kind: 'workspaceDelete', id: 'ws_never' },
+  ]));
+  const wsReplay = replayWorkspaces(wsDel);
+  assert.equal(wsReplay.noopCounts.get('memberDelete_without_member'), 1);
+  assert.equal(wsReplay.noopCounts.get('workspaceDelete_without_workspace'), 1);
 });
 
 test('空行计数：末尾换行不算空行，中间空行如实计数', () => {
