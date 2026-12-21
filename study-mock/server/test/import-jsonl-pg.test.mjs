@@ -653,6 +653,68 @@ describe('负向：形状错误——字符串 revision / 对象 materials / 空
   }
 });
 
+describe('负向（边缘修复）：visual 垃圾形状 / 字符串金额 / 缺 status 需求浮点 / rev 字符串 / 历史租户矛盾', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'yx-import-edge-'));
+  writeSnapshotDir(dir);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { schemaName, db, drop } = await freshSchema('edge');
+  t.after(drop);
+  await seedUsers(db, TRUSTED_USERS);
+  const originals = Object.fromEntries(
+    ['visual.jsonl', 'planning.jsonl', 'context.jsonl'].map((f) => [f, readFileSync(join(dir, f), 'utf8')]),
+  );
+  const restore = () => {
+    for (const [f, content] of Object.entries(originals)) writeFileSync(join(dir, f), content);
+  };
+  const expectReject = async (category, file) => {
+    await assert.rejects(
+      importJsonlToPg({ sourceDir: dir, databaseUrl: TEST_URL, schema: schemaName, log: silence }),
+      (err) => err.category === category && (!file || err.file === file),
+    );
+    restore();
+  };
+
+  // N1：visual spec 垃圾字符串——有效 spec 不能被静默清空
+  const visLines = originals['visual.jsonl'].split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const specV2 = visLines.find((l) => l.kind === 'spec' && l.projectId === 'p_imp_main' && l.spec && l.spec.revision === 2);
+  specV2.spec = 'not-an-object';
+  writeFileSync(join(dir, 'visual.jsonl'), visLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  await expectReject('invalid_record', 'visual.jsonl');
+  // 确认 valid spec 没有被导入（防止变成静默 null）
+  assert.equal((await db.query('SELECT COUNT(*) AS n FROM project_visual')).rows[0].n, '0');
+
+  // N2a：字符串金额 "33.5"——不能落库成 JSONB string
+  writeFileSync(join(dir, 'planning.jsonl'), originals['planning.jsonl'].replace('"unitPriceMinor":33', '"unitPriceMinor":"33.5"'));
+  await expectReject('unsafe_number', 'planning.jsonl');
+
+  // N2b：缺 status 的需求浮点——伴随形状缺失不能绕过校验
+  writeFileSync(join(dir, 'planning.jsonl'), originals['planning.jsonl'].replace(
+    '"budgetPerHead":{"value":35000,"source":"user","sourceRef":null,"status":"pending","updatedAt"',
+    '"budgetPerHead":{"value":350.5,"source":"user","sourceRef":null,"updatedAt"',
+  ));
+  await expectReject('unsafe_number', 'planning.jsonl');
+
+  // N3：context rev 字符串 "7"——不能静默变 1
+  writeFileSync(join(dir, 'context.jsonl'), originals['context.jsonl'].replace(
+    '"kind":"profile","id":"profile_1","rev":1',
+    '"kind":"profile","id":"profile_1","rev":"7"',
+  ));
+  await expectReject('invalid_record', 'context.jsonl');
+
+  // 历史版本显式租户与当前/项目矛盾——归属在生命周期内不可解释地变化，拒绝
+  const planLines = originals['planning.jsonl'].split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  for (const l of planLines) {
+    if (l.kind === 'put' && l.projectId === 'p_imp_main' && l.doc.revision < 3) l.doc.tenantId = 't_beta';
+  }
+  writeFileSync(join(dir, 'planning.jsonl'), planLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  await expectReject('tenant_mismatch');
+
+  // 全部拒绝之后业务表全空（预算/上下文/视觉都不在）
+  for (const table of ['project_planning', 'context_entities', 'project_visual']) {
+    assert.equal((await db.query(`SELECT COUNT(*) AS n FROM ${table}`)).rows[0].n, '0');
+  }
+});
+
 describe('负向：迁移文件缺件 → 非零退出，不碰数据库', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'yx-import-migm-'));
   writeSnapshotDir(dir);

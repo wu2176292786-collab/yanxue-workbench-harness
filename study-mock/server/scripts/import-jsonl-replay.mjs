@@ -61,7 +61,10 @@ function isObject(value) {
 }
 
 function fail(file, line, category, detail) {
-  throw new ImportDataError(category, `${file} 第 ${line} 行：${detail}`, { file, line, detail });
+  // 行号可空：回放结束后的整域校验（如重复物料行）不属于任何一行，
+  // 没有行号就如实省略，不编造「第 null 行」。
+  const where = typeof line === 'number' ? `${file} 第 ${line} 行` : file;
+  throw new ImportDataError(category, `${where}：${detail}`, { file, line, detail });
 }
 
 // ---------------------------------------------------------------- 原始数字文本
@@ -104,41 +107,64 @@ function rawNumberAt(rawNumbers, container, key) {
 export const MONEY_KEYS = new Set(['amountMinor', 'unitPriceMinor', 'quantityMilli']);
 
 /**
- * 判断一处数字是否需要原始文本校验，返回 true 时要求原文是整数小数点形式且安全。
- * - 金额/数量键名直接命中；
- * - 需求值形状 { value, source, status } 的 value（requirements.budgetPerHead.value 等），
- *   人数与金额都必须可精确表达，浮点没有意义；
- * - null / 非数字（字符串、布尔）不校验。
+ * 金额/数量位置的判定（按路径与键名，不依赖 source/status 这类偶然伴随形状——
+ * 缺一个伴随键就能绕过校验的形状判定等于没有判定）：
+ * - 金额/数量键名（amountMinor/unitPriceMinor/quantityMilli）在任何嵌套深度命中；
+ * - requirements.<字段>.value 按路径识别（容器在 requirements 的直接子级），
+ *   人数与金额这类数值内容必须可精确表达。
  */
-function isMoneyPosition(container, key) {
-  if (MONEY_KEYS.has(key)) return true;
-  if (key === 'value' && isObject(container) && 'source' in container && 'status' in container) return true;
-  return false;
+function isMoneyKey(key) {
+  return MONEY_KEYS.has(key);
+}
+
+function isRequirementsValuePosition(containerPath, key) {
+  // containerPath 是容器对象的键路径（点分，不含数组下标）。
+  // 需求值 holder 是 requirements 的直接子级——它的父键必须是 requirements。
+  // requirements 本身在 doc 下（路径 doc.requirements.<字段>），不能按绝对深度猜。
+  if (key !== 'value') return false;
+  const segments = containerPath.split('.');
+  return segments.length >= 2 && segments[segments.length - 2] === 'requirements';
+}
+
+function rawIsSafeInteger(raw, fallbackNumber) {
+  if (raw !== null) {
+    if (!INTEGER_LITERAL.test(raw)) return false;
+    const v = BigInt(raw);
+    return v <= MAX_SAFE_BIGINT && v >= -MAX_SAFE_BIGINT;
+  }
+  return Number.isSafeInteger(fallbackNumber);
 }
 
 /**
  * 递归扫描一个已解析值，按原始文本校验金额/数量位置。
- * 发现非整数或不安全的原始文本时抛 ImportDataError（只带文件/行号，不带键路径与值——
- * 键名可能是业务私密字段的别名，一律不回显）。
+ * 规则（评审第二轮 N2）：
+ * - 金额/数量键：非 null 值必须是 JSON 数字且原文为整数小数点形式——
+ *   字符串 "33.5"、数组、对象、布尔一律拒绝（字符串金额不是业务状态，
+ *   落库成 JSONB string 会让预算计算拿到类型错误的值）；
+ * - requirements.<字段>.value：value 是多态内容，字符串（'students' 等）合法；
+ *   数字内容必须是整数小数点形式且安全；
+ * - 只带文件/行号报错：键名可能是业务私密字段的别名，一律不回显键名与值。
  */
-function validateMoneyInValue(value, rawNumbers, file, line) {
+function validateMoneyInValue(value, rawNumbers, file, line, path = '') {
   if (Array.isArray(value)) {
-    for (const item of value) validateMoneyInValue(item, rawNumbers, file, line);
+    for (const item of value) validateMoneyInValue(item, rawNumbers, file, line, path);
     return;
   }
   if (!isObject(value)) return;
   for (const [key, item] of Object.entries(value)) {
-    if (typeof item === 'number' && isMoneyPosition(value, key)) {
-      const raw = rawNumberAt(rawNumbers, value, key);
-      // 理论上每个数字都有原文；拿不到原文时按解析后数值兜底校验。
-      const bad = raw !== null
-        ? !(INTEGER_LITERAL.test(raw) && (() => { const v = BigInt(raw); return v <= MAX_SAFE_BIGINT && v >= -MAX_SAFE_BIGINT; })())
-        : !Number.isSafeInteger(item);
-      if (bad) {
-        fail(file, line, 'unsafe_number', '金额/数量字段不是整数小数点形式或超出安全整数范围——拒绝导入，不做舍入');
+    const childPath = path ? `${path}.${key}` : key;
+    if (item === null || item === undefined) {
+      // null 是合法业务状态（待询价/未核价），不校验。
+    } else if (isMoneyKey(key)) {
+      if (typeof item !== 'number' || !rawIsSafeInteger(rawNumberAt(rawNumbers, value, key), item)) {
+        fail(file, line, 'unsafe_number', '金额/数量字段不是整数小数点形式的数字或超出安全整数范围——拒绝导入，不做舍入');
+      }
+    } else if (isRequirementsValuePosition(path, key) && typeof item === 'number') {
+      if (!rawIsSafeInteger(rawNumberAt(rawNumbers, value, key), item)) {
+        fail(file, line, 'unsafe_number', '需求数值不是整数小数点形式或超出安全整数范围——拒绝导入，不做舍入');
       }
     }
-    validateMoneyInValue(item, rawNumbers, file, line);
+    validateMoneyInValue(item, rawNumbers, file, line, childPath);
   }
 }
 
@@ -195,6 +221,7 @@ export function replayProjects({ file, lines }) {
     }
     const id = event.projectId;
     if (event.kind === 'delete') {
+      if (!projects.has(id)) noop('delete_without_project');
       projects.delete(id);
       materials.delete(id);
       for (let i = order.length - 1; i >= 0; i--) if (order[i] === id) order.splice(i, 1);
@@ -245,12 +272,16 @@ export function replayProjects({ file, lines }) {
         }
         const row = (materials.get(id) ?? []).find((r) => r && r.id === mp.rowId);
         if (row) Object.assign(row, structuredClone(mp.patch));
+        else noop('materialPatch_without_row');
       }
       if (event.materialDelete) {
         if (!isObject(event.materialDelete) || typeof event.materialDelete.rowId !== 'string') {
           fail(file, line, 'invalid_record', 'materialDelete 缺少 rowId');
         }
-        materials.set(id, (materials.get(id) ?? []).filter((r) => r && r.id !== event.materialDelete.rowId));
+        const rowsBefore = materials.get(id) ?? [];
+        const rowsAfter = rowsBefore.filter((r) => r && r.id !== event.materialDelete.rowId);
+        if (rowsAfter.length === rowsBefore.length) noop('materialDelete_without_row');
+        materials.set(id, rowsAfter);
       }
       continue;
     }
@@ -283,6 +314,8 @@ export function replayProjects({ file, lines }) {
 export function replayTemplates({ file, lines }) {
   const records = new Map();
   const order = [];
+  const noopCounts = new Map();
+  const noop = (what) => noopCounts.set(what, (noopCounts.get(what) ?? 0) + 1);
 
   for (const { line, value: event } of lines) {
     if (!isObject(event)) fail(file, line, 'invalid_event', '不是对象');
@@ -301,6 +334,7 @@ export function replayTemplates({ file, lines }) {
       continue;
     }
     if (event.kind === 'delete') {
+      if (!records.has(event.id)) noop('delete_without_template');
       records.delete(event.id);
       for (let i = order.length - 1; i >= 0; i--) if (order[i] === event.id) order.splice(i, 1);
       continue;
@@ -308,7 +342,7 @@ export function replayTemplates({ file, lines }) {
     fail(file, line, 'unparseable_op', '未知的操作 kind');
   }
 
-  return { templates: order.map((id) => records.get(id)) };
+  return { templates: order.map((id) => records.get(id)), noopCounts };
 }
 
 // ---------------------------------------------------------------- assets
@@ -383,6 +417,7 @@ export function replayWorkspaces({ file, lines }) {
       else noop('workspacePatch_without_workspace');
     } else if (event.kind === 'workspaceDelete') {
       if (typeof event.id !== 'string') fail(file, line, 'invalid_record', 'workspaceDelete 缺少 id');
+      if (!workspaces.has(event.id)) noop('workspaceDelete_without_workspace');
       workspaces.delete(event.id);
       for (const [k, m] of members) if (m.workspaceId === event.id) members.delete(k);
       for (const [k, inv] of invites) if (inv.workspaceId === event.id) invites.delete(k);
@@ -393,7 +428,7 @@ export function replayWorkspaces({ file, lines }) {
       members.set(keyOf(event.member.workspaceId, event.member.userId), structuredClone(event.member));
     } else if (event.kind === 'memberDelete') {
       if (typeof event.workspaceId !== 'string' || typeof event.userId !== 'string') fail(file, line, 'invalid_record', 'memberDelete 缺少 workspaceId 或 userId');
-      members.delete(keyOf(event.workspaceId, event.userId));
+      if (!members.delete(keyOf(event.workspaceId, event.userId))) noop('memberDelete_without_member');
     } else if (event.kind === 'invite') {
       if (!isObject(event.invite) || typeof event.invite.id !== 'string' || !event.invite.id) fail(file, line, 'invalid_record', 'invite 缺少 id');
       invites.set(event.invite.id, structuredClone(event.invite));
@@ -423,11 +458,14 @@ export function replayWorkspaces({ file, lines }) {
 export function replayPlanning({ file, lines }) {
   const docs = new Map();
   const versions = new Map();
+  const noopCounts = new Map();
+  const noop = (what) => noopCounts.set(what, (noopCounts.get(what) ?? 0) + 1);
 
   for (const { line, value: entry } of lines) {
     if (!isObject(entry)) fail(file, line, 'invalid_event', '不是对象');
     if (typeof entry.projectId !== 'string' || !entry.projectId) fail(file, line, 'unparseable_op', '缺少 projectId');
     if (entry.kind === 'delete') {
+      if (!docs.has(entry.projectId)) noop('delete_without_planning');
       docs.delete(entry.projectId);
       versions.delete(entry.projectId);
       continue;
@@ -463,7 +501,7 @@ export function replayPlanning({ file, lines }) {
     const history = [...versionMap.values()].sort((a, b) => a.revision - b.revision);
     out.push({ projectId, doc, history });
   }
-  return { plannings: out };
+  return { plannings: out, noopCounts };
 }
 
 // ---------------------------------------------------------------- context
@@ -475,6 +513,8 @@ const CONTEXT_RECORD_ID_KEYS = { supplier: 'supplierId', service: 'serviceId', q
 export function replayContext({ file, lines }) {
   const rows = new Map();
   const keyOf = (scope, kind, id) => `${scope} ${kind} ${id}`;
+  const noopCounts = new Map();
+  const noop = (what) => noopCounts.set(what, (noopCounts.get(what) ?? 0) + 1);
 
   for (const { line, value: entry } of lines) {
     if (!isObject(entry)) fail(file, line, 'invalid_event', '不是对象');
@@ -484,7 +524,7 @@ export function replayContext({ file, lines }) {
     if (typeof entry.id !== 'string' || !entry.id) fail(file, line, 'unparseable_op', '缺少 id');
     const key = keyOf(entry.scope, entry.kind, entry.id);
     if (entry.op === 'del') {
-      rows.delete(key);
+      if (!rows.delete(key)) noop('del_without_entity');
       continue;
     }
     if (!isObject(entry.record)) fail(file, line, 'invalid_record', 'put 缺少 record');
@@ -493,42 +533,69 @@ export function replayContext({ file, lines }) {
     if (idKey && entry.record[idKey] !== undefined && entry.record[idKey] !== entry.id) {
       fail(file, line, 'invalid_record', `外层与 record 内的 ${idKey} 不一致`);
     }
-    // 与线上回放一致：rev 缺省为 1、at 缺省为 0（压缩行总是两者齐全；缺省值按原样导入并计数）。
+    // rev/at：缺省为 1/0 是线上压缩行的合法形状（按原样导入并计数）；
+    // 但存在却不是正整数/非负整数的 rev/at（字符串 "7"、浮点）与「原值写入」矛盾，
+    // 静默改值等于篡改——非零拒绝（评审第二轮 N3）。
+    let rev = 1;
+    let at = 0;
+    if (entry.rev !== undefined && entry.rev !== null) {
+      if (!Number.isSafeInteger(entry.rev) || entry.rev < 1) fail(file, line, 'invalid_record', 'rev 不是正整数');
+      rev = entry.rev;
+    } else {
+      noop('rev_defaulted');
+    }
+    if (entry.at !== undefined && entry.at !== null) {
+      if (!Number.isSafeInteger(entry.at) || entry.at < 0) fail(file, line, 'invalid_record', 'at 不是非负整数毫秒');
+      at = entry.at;
+    } else {
+      noop('at_defaulted');
+    }
     rows.set(key, {
       scope: entry.scope,
       kind: entry.kind,
       id: entry.id,
-      rev: typeof entry.rev === 'number' ? entry.rev : 1,
-      at: typeof entry.at === 'number' ? entry.at : 0,
+      rev,
+      at,
       record: structuredClone(entry.record),
     });
   }
 
-  return { rows: [...rows.values()] };
+  return { rows: [...rows.values()], noopCounts };
 }
 
 // ---------------------------------------------------------------- visual
 
 export function replayVisual({ file, lines }) {
   const docs = new Map();
+  const noopCounts = new Map();
+  const noop = (what) => noopCounts.set(what, (noopCounts.get(what) ?? 0) + 1);
 
   for (const { line, value: entry } of lines) {
     if (!isObject(entry)) fail(file, line, 'invalid_event', '不是对象');
     if (typeof entry.projectId !== 'string' || !entry.projectId) fail(file, line, 'unparseable_op', '缺少 projectId');
     if (!['put', 'spec', 'hero', 'delete'].includes(entry.kind)) fail(file, line, 'unparseable_op', '未知的操作 kind');
     if (entry.kind === 'delete') {
+      if (!docs.has(entry.projectId)) noop('delete_without_visual');
       docs.delete(entry.projectId);
       continue;
     }
+    // spec/hero 的形状规则（评审第二轮 N1）：null/缺失是合法业务值（清空/未设置），
+    // 对象正常回放；字符串等其他形状线上会原样保留——静默吞成 null 等于清空有效 spec，
+    // 导入垃圾又不可信，唯一诚实路径是拒绝。
+    const shapeOf = (val, what) => {
+      if (val === undefined || val === null) return null;
+      if (!isObject(val)) fail(file, line, 'invalid_record', `${what} 不是对象也不是 null`);
+      return structuredClone(val);
+    };
     const doc = docs.get(entry.projectId) ?? { spec: null, hero: null };
     if (entry.kind === 'put') {
       // put 是压缩快照行：spec/hero 缺省即 null（与线上一致）。
-      doc.spec = isObject(entry.spec) ? structuredClone(entry.spec) : null;
-      doc.hero = isObject(entry.hero) ? structuredClone(entry.hero) : null;
+      doc.spec = shapeOf(entry.spec, 'spec');
+      doc.hero = shapeOf(entry.hero, 'hero');
     } else if (entry.kind === 'spec') {
-      doc.spec = isObject(entry.spec) ? structuredClone(entry.spec) : null;
+      doc.spec = shapeOf(entry.spec, 'spec');
     } else {
-      doc.hero = entry.hero === null ? null : isObject(entry.hero) ? structuredClone(entry.hero) : null;
+      doc.hero = entry.hero === null ? null : shapeOf(entry.hero, 'hero');
     }
     // 外层与 spec 内 projectId 必须一致（缺失视为无声明）。
     if (doc.spec && doc.spec.projectId !== undefined && doc.spec.projectId !== entry.projectId) {
@@ -537,7 +604,7 @@ export function replayVisual({ file, lines }) {
     docs.set(entry.projectId, doc);
   }
 
-  return { visuals: [...docs.entries()].map(([projectId, doc]) => ({ projectId, spec: doc.spec, hero: doc.hero })) };
+  return { visuals: [...docs.entries()].map(([projectId, doc]) => ({ projectId, spec: doc.spec, hero: doc.hero })), noopCounts };
 }
 
 /** 按域回放七个文件。每个文件单独报告，文件缺失由调用方决定是否致命。 */
