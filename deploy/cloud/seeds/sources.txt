@@ -10,7 +10,8 @@ zip-member|study-mock/server/fonts/SmileySans-Oblique.ttf|https://github.com/ate
 zip-member|study-mock/server/fonts/LXGWWenKai-Regular.ttf|https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/lxgw-wenkai-v1.530.zip|LXGWWenKai-Regular.ttf
 gz-from-raw|study-mock/server/ocrdata/chi_sim.traineddata.gz|https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_sim.traineddata
 
-# wheelhouse：pip download 的需求文件与目标标签。版本为 manifest 锚定日的解析结果；
-# pip 解析出不同传递依赖时更新 manifest（清单即锁）。
-pip|cp311|numpy==2.2.6 opencv-python-headless==4.12.0.88 ncnn==1.0.20261020
-pip|cp312|numpy==2.2.6 opencv-python-headless==4.12.0.88 ncnn==1.0.20261020 reportlab==4.5.1
+# wheelhouse：pip download 的需求文件与目标标签。全部直接+传递依赖钉死精确版本
+# （pip 传递依赖解析随 pip 版本浮动，不钉死则不同机器取回不同内容、verify 必失败；
+# 2026-12-21 返修实证）。升级依赖时更新本行与 manifest.txt 哈希并走同一 PR。
+pip|cp311|certifi==2026.11.20 charset-normalizer==3.5.3 idna==3.22 ncnn==1.0.20261020 numpy==2.2.6 opencv-python-headless==4.12.0.88 portalocker==4.5.0 requests==2.34.2 tqdm==4.70.2 urllib3==2.8.1
+pip|cp312|certifi==2026.11.20 charset-normalizer==3.5.3 idna==3.22 ncnn==1.0.20261020 numpy==2.2.6 opencv-python-headless==4.12.0.88 pillow==13.0.0 portalocker==4.5.0 reportlab==4.5.1 requests==2.34.2 tqdm==4.70.2 urllib3==2.8.1
