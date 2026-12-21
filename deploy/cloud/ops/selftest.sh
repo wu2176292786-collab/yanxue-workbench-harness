@@ -20,7 +20,16 @@
 #      走 partial_warnings（exit 4）且 verify 不给绿灯（R2-4 回归）；
 #   M. 活跃写入卷：file changed 归警告路径——exit 4 + 归档保留 +
 #      volumesReadWarnings 明细 + 异地上传不阻断 + verify exit 4（R2-2/R2-3 回归）；
-#   N. partial_warnings 产物 verify 必 exit 4（不给绿灯，R2-3 回归）。
+#   N. partial_warnings 产物 verify 必 exit 4（不给绿灯，R2-3 回归）；
+#   O. 含 socket 的卷：socket 不产成员，backup 警告路径 + verify 干净 exit 4
+#      （R3-3 回归）；
+#   P. 活跃删除卷：File removed（GNU tar 大写 F 实测输出）归警告路径——
+#      exit 4 + 上传不阻断 + verify exit 4（R3-2 回归）；
+#   Q. gzip 截断负例（ulimit -f 文件大小限制）：坏归档绝不进入 ok/上传
+#      路径——backup 硬失败 + failedItems + 产物/异地均无坏归档（R3-1 回归）。
+#
+# 安全闸：selftest 创建/删除的卷全部打 yx-selftest=owned 标记；同名卷已存在
+# 且无标记（疑似真实数据卷）时拒绝运行，绝不为测试删除来路不明的卷。
 #
 # 用法: bash selftest.sh [--keep]     # --keep 保留演示目录供人工查看
 #
@@ -62,6 +71,22 @@ TENANT_VOL="$RUN-tenantvol"
 COMPOSE_VOLS="spawner-pgdata litellm-pgdata image-quota-redis study-data web-proxy-log press-spool browser-log photo-deck-data caddy-data"
 
 TMP_PG_PW=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+
+# 安全闸：selftest 创建/删除的卷全部打 yx-selftest=owned 标记；运行前若同名
+# 卷已存在且没有这个标记（说明是别人的真实卷——比如本机恰好也叫 yx-cloud_*），
+# 拒绝运行，绝不为了测试删除来路不明的卷（2026-12-21 三轮复审低风险项）。
+for v in $COMPOSE_VOLS; do
+  if docker volume inspect "yx-cloud_$v" >/dev/null 2>&1; then
+    docker volume inspect -f '{{index .Labels "yx-selftest"}}' "yx-cloud_$v" 2>/dev/null | grep -q '^owned$' \
+      || { echo "拒绝运行: 卷 yx-cloud_$v 已存在且非本测试创建（无 yx-selftest=owned 标记）——疑似真实数据卷" >&2; exit 2; }
+  fi
+done
+for v in yx-cloud_a5-paid-receipts "$TENANT_VOL"; do
+  if docker volume inspect "$v" >/dev/null 2>&1; then
+    docker volume inspect -f '{{index .Labels "yx-selftest"}}' "$v" 2>/dev/null | grep -q '^owned$' \
+      || { echo "拒绝运行: 卷 $v 已存在且非本测试创建" >&2; exit 2; }
+  fi
+done
 
 anon_volume_count() {
   docker volume ls -q 2>/dev/null | grep -cE '^[0-9a-f]{64}$' || true
@@ -107,18 +132,18 @@ log "临时数据库就绪（合成数据）"
 # ── 2. 合成卷（compose 真实形态 + 租户 label 卷 + /etc/yx）───────────────
 for v in $COMPOSE_VOLS; do
   docker volume create --label "com.docker.compose.project=yx-cloud" \
-    --label "com.docker.compose.volume=$v" "yx-cloud_$v" >/dev/null
+    --label "com.docker.compose.volume=$v" --label "yx-selftest=owned" "yx-cloud_$v" >/dev/null
   docker run --rm -v "yx-cloud_$v:/vol" --entrypoint sh "$PG_IMAGE" -c \
     'printf synthetic > /vol/content-file' >/dev/null
 done
 # 可选卷（pilot 形态）也建出来——验证 ? 声明在存在时被正常备份
 docker volume create --label "com.docker.compose.project=yx-cloud" \
-  --label "com.docker.compose.volume=a5-paid-receipts" "yx-cloud_a5-paid-receipts" >/dev/null
+  --label "com.docker.compose.volume=a5-paid-receipts" --label "yx-selftest=owned" "yx-cloud_a5-paid-receipts" >/dev/null
 docker run --rm -v "yx-cloud_a5-paid-receipts:/vol" --entrypoint sh "$PG_IMAGE" -c \
   'printf synthetic > /vol/receipt' >/dev/null
 
 # 租户 label 卷（不写进任何清单，验证自动发现）
-docker volume create --label yx.spawner.managed=true "$TENANT_VOL" >/dev/null
+docker volume create --label yx.spawner.managed=true --label yx-selftest=owned "$TENANT_VOL" >/dev/null
 docker run --rm -v "$TENANT_VOL:/vol" --entrypoint sh "$PG_IMAGE" -c \
   'mkdir -p /vol/dsh-home/run && printf synthetic > /vol/dsh-home/run/launch-token && printf synthetic > /vol/README' >/dev/null
 
@@ -488,6 +513,111 @@ if [ "$vrc" = "4" ]; then
   log "伪造 partial_warnings：verify exit 4（R2-3 修复实证）"
 else
   fail "伪造 partial_warnings 产物 verify 应 exit 4，实际 $vrc"
+fi
+
+# ── O. 含 socket 的卷：socket 不产成员，backup exit 4 但 verify 必须干净 ──
+# （R3-3 回归：socket 计 others 会让 verify 成员比对恒失败）
+SOCKVOL="$WORK/socket-vol"
+mkdir -p "$SOCKVOL"
+printf 'synthetic\n' > "$SOCKVOL/content-file"
+python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.bind('$SOCKVOL/test.sock')" 2>/dev/null \
+  || { echo "无法创建 unix socket" >&2; exit 2; }
+env YX_BACKUP_OUTPUT_ROOT="$WORK/backups-sock" \
+    YX_BACKUP_DATABASES="spawner:$PG1:postgres:postgres litellm:$PG2:postgres:postgres" \
+    YX_BACKUP_ETC_YX_DIR="$ETCDIR" \
+    YX_BACKUP_HELPER_IMAGE="$PG_IMAGE" \
+    YX_BACKUP_VOLUMES="$SOCKVOL" \
+    YX_BACKUP_REMOTE="" \
+    bash "$HERE/backup.sh" --no-prune >/dev/null 2>&1
+rc=$?
+[ "$rc" = "4" ] || [ "$rc" = "3" ] || fail "socket 卷备份应走警告路径（exit 4/3），实际 $rc"
+SK_DEST=$(ls -d "$WORK/backups-sock"/2*/ 2>/dev/null | head -1)
+if [ -n "$SK_DEST" ]; then
+  bash "$HERE/restore-verify.sh" "${SK_DEST%/}" --pg-image "$PG_IMAGE" > "$WORK/verify-sock.log" 2>&1
+  vrc=$?
+  if [ "$vrc" = "4" ]; then
+    log "含 socket 的卷：backup exit $rc + verify exit 4（socket 不计成员，比对干净，R3-3 修复实证）"
+  elif grep -q '成员数' "$WORK/verify-sock.log" 2>/dev/null; then
+    fail "socket 被计入成员导致 verify 成员比对失败（R3-3 未修复）"
+  else
+    fail "socket 卷 verify 异常退出: $vrc"
+  fi
+fi
+
+# ── P. 活跃删除卷：File removed 是警告不是硬失败（R3-2 回归）─────────────
+# GNU tar 1.34/1.35 实际输出大写 `File removed before we read it`——
+# 小写匹配曾失效导致活跃删除场景硬失败 exit 1 并跳过上传。
+RMVOL="$WORK/rmtest-vol"
+mkdir -p "$RMVOL"
+dd if=/dev/urandom of="$RMVOL/bigfile" bs=1M count=128 2>/dev/null
+i=1; while [ $i -le 200 ]; do printf 'synthetic\n' > "$RMVOL/victim_$i"; i=$((i+1)); done
+# 后台删除器：200 个 victim 以 50ms 间隔连续删除（总计约 10 秒）——
+# 覆盖「tar 扫描目录入名单」到「tar 实际读到该文件」的整个窗口；
+# readdir 顺序不定，但删除在时间上铺满窗口，无论 tar 先读哪部分都有
+# victim 在 tar 读到之前被删掉（早于扫描的删除是 no-op 无害）。
+( i=1; while [ $i -le 200 ]; do rm -f "$RMVOL/victim_$i" 2>/dev/null; sleep 0.05; i=$((i+1)); done ) &
+DEL_PID=$!
+env YX_BACKUP_OUTPUT_ROOT="$WORK/backups-rm" \
+    YX_BACKUP_DATABASES="spawner:$PG1:postgres:postgres litellm:$PG2:postgres:postgres" \
+    YX_BACKUP_ETC_YX_DIR="$ETCDIR" \
+    YX_BACKUP_HELPER_IMAGE="$PG_IMAGE" \
+    YX_BACKUP_VOLUMES="$RMVOL" \
+    YX_BACKUP_REMOTE="$REMOTE_DIR" \
+    bash "$HERE/backup.sh" --no-prune >/dev/null 2> "$WORK/backup-rm.err"
+rc=$?
+wait $DEL_PID 2>/dev/null
+if [ "$rc" = "4" ]; then
+  RM_DEST=$(ls -d "$WORK/backups-rm"/2*/ 2>/dev/null | head -1)
+  if [ -n "$RM_DEST" ]; then
+    jq -e '.volumesReadWarnings | length > 0' "${RM_DEST%/}/manifest.json" >/dev/null 2>&1 || fail "File removed 场景 volumesReadWarnings 应记录该卷"
+    [ "$(jq -r '.offsite.status' "${RM_DEST%/}/manifest.json" 2>/dev/null)" = "uploaded" ] || fail "File removed 不应阻断异地上传"
+    bash "$HERE/restore-verify.sh" "${RM_DEST%/}" --pg-image "$PG_IMAGE" >/dev/null 2>&1
+    vrc=$?
+    if [ "$vrc" = "4" ]; then
+      log "活跃删除卷：backup exit 4 + 上传不阻断 + verify exit 4（File removed 大写 F 匹配生效，R3-2 修复实证）"
+    else
+      fail "活跃删除卷 verify 异常: $vrc（应 exit 4）"
+    fi
+  fi
+elif [ "$rc" = "1" ]; then
+  fail "File removed 被当成硬失败 exit 1（大小写匹配仍失效，R3-2 未修复）"
+elif [ "$rc" = "0" ]; then
+  # 删除全部命中 tar 扫描之前是竞态偶然——不算失败但如实记录
+  log "注意：本轮删除全部早于 tar 扫描（竞态），exit 0；R3-2 路径未被本轮覆盖"
+else
+  fail "活跃删除卷备份退出码异常: $rc"
+fi
+
+# ── Q. gzip 截断：坏归档绝不进入 ok/上传路径（R3-1 回归）─────────────────
+# ulimit -f 512 限制单文件 512KB：4MB 卷的压缩产物被截断。tar 正常退出、
+# stderr 为空——空 stderr 曾被误判 benign，坏归档假绿灯 exit 0 并上传异地。
+TRVOL="$WORK/trunc-vol"
+mkdir -p "$TRVOL"
+dd if=/dev/urandom of="$TRVOL/bigfile" bs=1M count=4 2>/dev/null
+(
+  ulimit -f 512 2>/dev/null
+  env YX_BACKUP_OUTPUT_ROOT="$WORK/backups-tr" \
+      YX_BACKUP_DATABASES="spawner:$PG1:postgres:postgres litellm:$PG2:postgres:postgres" \
+      YX_BACKUP_ETC_YX_DIR="$ETCDIR" \
+      YX_BACKUP_HELPER_IMAGE="$PG_IMAGE" \
+      YX_BACKUP_VOLUMES="$TRVOL" \
+      YX_BACKUP_REMOTE="$REMOTE_DIR" \
+      bash "$HERE/backup.sh" --no-prune >/dev/null 2> "$WORK/backup-tr.err"
+  echo "backup-rc=$?" > "$WORK/tr-rc.txt"
+)
+rc=$(sed -n 's/^backup-rc=//p' "$WORK/tr-rc.txt")
+TR_DEST=$(ls -d "$WORK/backups-tr"/2*/ 2>/dev/null | head -1)
+TR_ARCHIVE="$TRVOL"
+TR_ARCHIVE="$(printf '%s' "$TRVOL" | sed 's#[^a-zA-Z0-9_.-]#_#g')"
+if [ "$rc" != "0" ]; then
+  [ "$(jq -r '.overallStatus' "${TR_DEST%/}/manifest.json" 2>/dev/null)" = "failed" ] || fail "gzip 截断时 overallStatus 应为 failed"
+  jq -e '.failedItems | length > 0' "${TR_DEST%/}/manifest.json" >/dev/null 2>&1 || fail "gzip 截断时 failedItems 应记录该卷"
+  # 坏归档不进入产物、不上传
+  [ ! -f "${TR_DEST%/}/vol-$TR_ARCHIVE.tar.gz" ] || fail "截断坏归档不应保留在产物里"
+  [ ! -f "$REMOTE_DIR/$(basename "${TR_DEST%/}")/vol-$TR_ARCHIVE.tar.gz" ] || fail "截断坏归档不应上传到异地"
+  log "gzip 截断负例：backup exit $rc + failed + 坏归档不入产物不上传（R3-1 修复实证）"
+else
+  fail "gzip 截断的坏归档假绿灯 exit 0（R3-1 未修复）"
 fi
 
 # ── J. prune 行为 ──────────────────────────────────────────────────────

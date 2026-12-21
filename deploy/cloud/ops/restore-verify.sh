@@ -12,7 +12,8 @@
 #   2. 把每个 pg_dump 恢复进一个全新的临时 PostgreSQL docker 容器，
 #      逐表 count(*) 与备份时刻清单比对（多了/少了/数量不一致都失败）；
 #   3. 每个卷归档、/etc/yx 归档做完整解包测试（不只是 gzip -t），并核对
-#      成员计数与 manifest 记录的 files+dirs 一致（缺失文件会露出）。
+#      成员计数与 manifest 记录的 files+dirs+links+others 一致（缺失文件
+#      会露出；socket 不归档为成员，按 GNU tar 实际行为不计入——见 README）。
 #
 # 安全：临时容器随机口令、随机名字、无端口发布；销毁用 docker rm -f -v
 #（连匿名卷一起删——恢复出来的数据库副本绝不留存磁盘）。恢复出来的
@@ -308,10 +309,10 @@ done
 rm -rf "$EXTRACT_TMP"/* "$EXTRACT_TMP"/.[!.]* "$EXTRACT_TMP"/..?* 2>/dev/null
 
 # 成员计数与 manifest 精确比对：members == files + dirs + links + others
-#（tar 按文件系统条目归档——普通文件、目录、符号链接、fifo/socket 各占一个
-# 成员；顶层 ./ 条目即根目录本身，find 的目录计数已含根。只数 f+d 会让
-# 任何含 symlink 的合法卷恒失败，symlink 必须计入。兼容没有 links/others
-# 字段的旧版 manifest：缺失按 0）
+#（GNU tar 实证：普通文件、目录、符号链接、fifo、块/字符设备各占一个成员；
+# socket 只发「socket ignored」不产成员，所以 backup 的 others 计数不含
+# socket（单列 sockets 字段）。顶层 ./ 条目即根目录本身，find 的目录计数
+# 已含根。兼容没有 links/others 字段的旧版 manifest：缺失按 0）
 if [ -f "$MANIFEST" ]; then
   vol_len=$(jq '.volumes | length' "$MANIFEST" 2>/dev/null || echo 0)
   vi=0
@@ -330,7 +331,16 @@ if [ -f "$MANIFEST" ]; then
     members=$(tar -tzf "$BACKUP_DIR/$vfile" 2>/dev/null | wc -l | tr -d ' ')
     expected_members=$((vfiles + vdirs + vlinks + vothers))
     if [ "$members" != "$expected_members" ]; then
-      fail "卷归档成员数($members)与备份时计数($vfiles 文件 + $vdirs 目录 + $vlinks 链接 + $vothers 其他)不符: $ventry —— 备份不完整或记录失真"
+      # 已在 volumesReadWarnings 里的卷：备份时处于活跃写入/删除，计数本身就
+      # 是竞态快照（tar 读到的文件可能随后被删、扫描后被删的文件不进归档）——
+      # 成员差异是该卷「截至读取时刻」语义的固有部分，降级为提示不判失败；
+      # 归档可读性仍由上面的完整解包测试保证。无警告的干净卷计数必须精确，
+      # 不符即失败（备份不完整或记录失真）。
+      if jq -e --arg v "$ventry" '.volumesReadWarnings // [] | index($v)' "$MANIFEST" >/dev/null 2>&1; then
+        warn "卷 $ventry 成员数($members)与计数($expected_members)有差异——该卷备份时处于活跃写入/删除（volumesReadWarnings 在册），差异属竞态快照固有语义"
+      else
+        fail "卷归档成员数($members)与备份时计数($vfiles 文件 + $vdirs 目录 + $vlinks 链接 + $vothers 其他)不符: $ventry —— 备份不完整或记录失真"
+      fi
     fi
   done
   # etc-yx 同样核对

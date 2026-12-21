@@ -110,10 +110,30 @@ partial_warnings（exit 4），且该产物 verify 同样不给绿灯。
 `overallStatus=partial_warnings`，退出码 4，**不阻断备份也不阻断异地上传**。
 tar 的其他非零退出（IO 错误、权限、参数错误）才是硬失败。
 
-归档成员计数口径：tar 按文件系统条目归档——普通文件、目录、**符号链接**、
-fifo/socket 各占一个成员；顶层 `./` 条目即根目录本身（find 的目录计数已含
-根）。成员数比对是 `files + dirs + links + others` 四者之和；只数文件+目录
-会让任何含 symlink 的合法卷恒失败（2026-12-21 复审实证）。
+归档成员计数口径（GNU tar 1.35 实证）：普通文件、目录、**符号链接**、fifo、
+块/字符设备各占一个成员；**socket 只发「socket ignored」不产成员**，所以
+socket 单独计数（manifest 的 `sockets` 字段），不计入成员比对。顶层 `./`
+条目即根目录本身（find 的目录计数已含根）。成员数比对是
+`files + dirs + links + others` 四者之和；只数文件+目录会让任何含 symlink
+的合法卷恒失败，把 socket 计入 others 会让含 socket 的卷恒失败（两者都是
+2026-12-21 复审实证）。
+
+打包完整性：tar 与 gzip 的退出码分别捕获（PIPESTATUS，必须一行多赋值——
+单独执行第一条赋值就会重置 PIPESTATUS）——gzip 压缩/写入失败（磁盘满、
+文件大小限制）一律硬失败，产物删除；gzip rc=0 但产物 `gzip -t` 自验不过
+同样硬失败。空 stderr 的非零 tar 退出（SIGPIPE 等路径）不可信，按硬失败
+而不是良性警告。坏归档绝不进入 ok/上传路径（2026-12-21 三轮评审实证：
+gzip 截断曾因「tar stderr 为空即良性」假绿灯 exit 0 并上传异地）。
+
+tar 告警大小写：GNU tar 1.34/1.35 实测 `File removed before we read it`
+是大写 F 而 `file changed` 小写——匹配前统一小写化（活跃删除=日志轮转
+常态，与 file changed 同语义走警告路径）。
+
+verify 的成员数比对：无警告的干净卷必须精确（不符即失败）；已在
+`volumesReadWarnings` 里的卷处于活跃写入/删除，计数本身是竞态快照
+（tar 读到的文件可能随后被删、扫描后被删的文件不进归档），成员差异是
+「截至读取时刻」语义的固有部分——降级为提示不判失败，归档可读性仍由
+完整解包测试保证。
 
 ## 文件
 
@@ -171,7 +191,9 @@ systemctl start yx-backup-verify.service   # 恢复演练，退出 0 才算数
 `restore-verify.sh` 只验证「能恢复、对得上」，不负责把数据灌回生产。
 真正恢复时的顺序要点（详细 runbook 属 OPS-HANDOVER 范畴）：
 
-1. 先把 `/etc/yx` 解开到新机器（`tar -xzf etc-yx.tar.gz -C /`）——
+1. 先把 `/etc/yx` 解开到新机器——归档成员是 `./...`（相对 `/etc/yx`），
+   必须先建目录再解进去，**不是解到根目录**：
+   `mkdir -p /etc/yx && tar -xzf etc-yx.tar.gz -C /etc/yx`。
    里面的浏览器证明密钥、上游密钥决定平台能不能签发凭据。
 2. 卷恢复：`docker volume create` 后 `docker run --rm -v <卷>:/vol -v <产物目录>:/b:ro postgres:17-bookworm sh -c 'cd /vol && tar -xzf /b/vol-<名>.tar.gz'`。
    租户卷按 manifest 里的原始卷名一一对应。

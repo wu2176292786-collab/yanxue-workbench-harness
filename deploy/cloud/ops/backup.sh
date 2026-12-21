@@ -292,114 +292,150 @@ VOL_MISSING_OPTIONAL=""
 VOL_FAILED=""
 TAR_WARN_ENTRIES=""
 
-# tar 告警分类（GNU tar）：
-#   「file changed as we read it」/「file removed before we read it」/「file is
-#   unchanged; not dumped」是活跃写入卷的常态——归档仍可用（内容截至读取时刻），
-#   归入警告路径（volumesReadWarnings → partial_warnings → exit 4），
-#   不阻断备份也不阻断异地上传。
-#   tar 其他非零退出（IO 错误、权限、参数错误等）才是硬失败。
+# tar 告警分类（GNU tar，大小写不敏感——1.34/1.35 实测 `File removed before
+# we read it` 大写 F 而 `file changed` 小写，逐版本措辞不一，统一小写化再匹配）：
+#   file changed/removed/unchanged、socket ignored、directory is new/renamed
+#   是活跃卷的常态——归档仍可用（内容截至读取时刻），归警告路径
+#   （volumesReadWarnings → partial_warnings → exit 4），不阻断备份也不阻断上传。
+#   退出码语义：exit 2+ 是 fatal 永远硬失败；exit 1 必须有 stderr 佐证
+#   「读取中变更」类消息——空 stderr 的 rc 1（SIGPIPE 等路径）不可信，按硬失败；
+#   任何不匹配良性模式的行都否决 benign（宁可响亮失败不可静默放行）。
 tar_stderr_is_benign() {
-  # 输入：tar stderr 文件。全部非空行都匹配良性模式时才返回 0。
-  local f=$1 line benign=1
+  # $1=tar stderr 文件；$2=tar 退出码。返回 0 表示 benign（纯警告路径）。
+  local f=$1 rc=$2 line lower benign=1
+  if [ "$rc" != "0" ] && [ "$rc" != "1" ]; then
+    return 1
+  fi
+  if [ "$rc" = "1" ] && [ ! -s "$f" ]; then
+    # 空 stderr 的非零 tar：不知道发生了什么，绝不能当良性
+    return 1
+  fi
   [ -s "$f" ] || return 0
   while IFS= read -r line; do
-    case "$line" in
+    [ -z "$line" ] && continue
+    lower=$(printf '%s' "$line" | tr 'A-Z' 'a-z')
+    case "$lower" in
       *"file changed as we read it"*) : ;;
       *"file removed before we read it"*) : ;;
       *"file is unchanged; not dumped"*) : ;;
       *"socket ignored"*) : ;;
+      *"directory is new"*) : ;;
+      *"directory has been renamed"*) : ;;
       *) benign=0 ;;
     esac
   done < "$f"
   [ "$benign" = 1 ]
 }
 
-# find 计数：文件/目录/符号链接/其他（fifo、socket）分开计——tar 成员按
-# 文件系统条目归档，成员计数比对必须涵盖全部类型（symlink 卷曾因此恒失败）。
+# find 计数五分类：文件/目录/符号链接/其他可归档条目（fifo、块/字符设备）/
+# socket。GNU tar 行为实证（1.35）：fifo 归档为成员、socket 只发
+# 「socket ignored」不产成员——socket 必须单列，计入成员会让 verify 恒失败。
 count_fs_entries() {
-  # $1=路径；输出 "files dirs links others"
-  local p=$1 f d l o
+  # $1=路径；输出 "files dirs links others sockets"
+  local p=$1 f d l o s
   f=$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')
   d=$(find "$p" -type d 2>/dev/null | wc -l | tr -d ' ')
   l=$(find "$p" -type l 2>/dev/null | wc -l | tr -d ' ')
-  o=$(find "$p" ! -type f ! -type d ! -type l 2>/dev/null | wc -l | tr -d ' ')
-  printf '%s %s %s %s' "${f:-0}" "${d:-0}" "${l:-0}" "${o:-0}"
+  s=$(find "$p" -type s 2>/dev/null | wc -l | tr -d ' ')
+  o=$(find "$p" ! -type f ! -type d ! -type l ! -type s 2>/dev/null | wc -l | tr -d ' ')
+  printf '%s %s %s %s %s' "${f:-0}" "${d:-0}" "${l:-0}" "${o:-0}" "${s:-0}"
+}
+
+# tar|gzip 管道的统一判卷（两条打包分支共用）：
+#   gzip 非零退出或有错误输出 → 硬失败（截断/磁盘满/写错误的坏归档绝不进入
+#     ok/上传路径；评审实证：空 tar stderr + gzip 截断曾假绿灯 exit 0 上传）。
+#   gzip rc=0 但产物 gzip -t 不过 → 硬失败（完整性自验，宁严勿宽）。
+#   产物为空 → 硬失败。
+#   tar 按 tar_stderr_is_benign 分类：benign 且有 stderr → 警告路径；
+#   否则硬失败。失败产物一律删除——半成品 tar.gz 没有恢复价值，留着只会
+#   被误当完整归档。
+settle_archive() {
+  # $1=entry $2=tar_rc $3=gzip_rc $4=tar_err文件 $5=gz_err文件 $6=产物文件
+  # 返回 0=成功（可能带警告）/ 1=硬失败（产物已删）
+  local entry=$1 tar_rc=$2 gzip_rc=$3 tar_err=$4 gz_err=$5 out=$6
+  if [ "$gzip_rc" != "0" ]; then
+    err "卷打包失败: $entry（gzip 压缩/写入失败 rc=$gzip_rc——疑似磁盘满或文件大小限制，产物不完整已删除）"
+    rm -f "$out" "$tar_err" "$gz_err"
+    return 1
+  fi
+  if [ -s "$gz_err" ]; then
+    err "卷打包失败: $entry（gzip 有错误输出，产物不可信已删除）"
+    rm -f "$out" "$tar_err" "$gz_err"
+    return 1
+  fi
+  if [ ! -s "$out" ]; then
+    err "卷打包失败: $entry（产物为空）"
+    rm -f "$out" "$tar_err" "$gz_err"
+    return 1
+  fi
+  if ! gzip -t "$out" 2>/dev/null; then
+    err "卷打包失败: $entry（gzip -t 完整性自验失败，产物已损坏，已删除）"
+    rm -f "$out" "$tar_err" "$gz_err"
+    return 1
+  fi
+  if tar_stderr_is_benign "$tar_err" "$tar_rc"; then
+    if [ -s "$tar_err" ]; then
+      err "警告: $entry 打包中有文件读取异常（卷在写入中/含特殊文件），产物截至读取时刻可用，已记入 volumesReadWarnings"
+      TAR_WARN_ENTRIES="$TAR_WARN_ENTRIES$entry"$'\n'
+    fi
+    rm -f "$tar_err" "$gz_err"
+    return 0
+  fi
+  err "卷打包失败: $entry（tar 退出码 $tar_rc 且 stderr 非「读取中变更」类，按硬失败处理）"
+  rm -f "$out" "$tar_err" "$gz_err"
+  return 1
 }
 
 archive_volume() {
   local entry=$1
-  local safe out files dirs links others tar_rc benign
+  local safe out files dirs links others sockets tar_rc gzip_rc count_out
   safe=$(printf '%s' "$entry" | sed 's#[^a-zA-Z0-9_.-]#_#g')
   out="$DEST/vol-$safe.tar.gz"
+  rm -f "$out" 2>/dev/null || true
   if [ -d "$entry" ]; then
-    # 宿主机路径（本机/演示用）
-    tar -C "$entry" -cf - . 2>"$out.stderr" | gzip -1 > "$out"
-    tar_rc=$?
-    if tar_stderr_is_benign "$out.stderr"; then
-      benign=1
-    else
-      benign=0
-    fi
-    if [ "$tar_rc" != "0" ] && [ "$benign" != "1" ]; then
-      err "卷打包失败: $entry（tar 错误非「读取中变更」类，按硬失败处理）"
-      rm -f "$out" "$out.stderr"
-      return 1
-    fi
-    if [ -s "$out.stderr" ]; then
-      err "警告: $entry 打包中有文件读取异常（卷在写入中/含特殊文件），产物截至读取时刻可用，已记入 volumesReadWarnings"
-      TAR_WARN_ENTRIES="$TAR_WARN_ENTRIES$entry"$'\n'
-    fi
-    rm -f "$out.stderr"
-    read -r files dirs links others < <(count_fs_entries "$entry")
+    # 宿主机路径（本机/演示用）。PIPESTATUS 分别捕获 tar 与 gzip 的退出码——
+    # 整条管道的 pipefail 退出码分不清是谁失败，而 gzip 被截断时 tar 常常
+    # 正常退出 stderr 为空，混在一起判会把坏归档当好（评审实证 ulimit -f）。
+    tar -C "$entry" -cf - . 2>"$out.tarerr" | gzip -1 2>"$out.gzerr" > "$out"
+    # 必须一行多赋值：单独执行第一条赋值命令本身就会重置 PIPESTATUS
+    tar_rc=${PIPESTATUS[0]} gzip_rc=${PIPESTATUS[1]}
+    settle_archive "$entry" "$tar_rc" "$gzip_rc" "$out.tarerr" "$out.gzerr" "$out" || return 1
+    read -r files dirs links others sockets < <(count_fs_entries "$entry")
   else
     docker volume inspect "$entry" >/dev/null 2>&1 || return 2
     # docker 卷：临时 helper 容器只读挂载产出未压缩 tar 流，gzip 在宿主机
     # 侧完成——容器内 sh 无 pipefail，tar 的退出码不能被 gzip 吞掉。
-    rm -f "$out" 2>/dev/null || true
     docker run --rm \
         --user "$(id -u):$(id -g)" \
         -v "$entry:/vol:ro" \
         --entrypoint tar \
         "$HELPER_IMAGE" \
-        -C /vol -cf - . 2>"$out.stderr" | gzip -1 > "$out"
-    tar_rc=$?
-    if tar_stderr_is_benign "$out.stderr"; then
-      benign=1
-    else
-      benign=0
-    fi
-    if [ "$tar_rc" != "0" ] && [ "$benign" != "1" ]; then
-      err "卷打包失败: $entry（tar 错误非「读取中变更」类，按硬失败处理）"
-      rm -f "$out.stderr" "$out"
-      return 1
-    fi
-    if [ -s "$out.stderr" ]; then
-      err "警告: $entry 打包中有文件读取异常（卷在写入中/含特殊文件），产物截至读取时刻可用，已记入 volumesReadWarnings"
-      TAR_WARN_ENTRIES="$TAR_WARN_ENTRIES$entry"$'\n'
-    fi
-    rm -f "$out.stderr"
-    [ -s "$out" ] || { err "卷打包产物为空: $entry"; return 1; }
-    # 文件/目录/链接/其他计数（只读挂载，只输出计数不输出任何路径）。
-    # 容器内是 busybox ash：不支持 ${var//pattern/} 替换（Bad substitution 会
-    # 静默杀死整条命令，实证 2026-12-21）——计数输出保持朴素 echo，净化在
+        -C /vol -cf - . 2>"$out.tarerr" | gzip -1 2>"$out.gzerr" > "$out"
+    # 必须一行多赋值：单独执行第一条赋值命令本身就会重置 PIPESTATUS
+    tar_rc=${PIPESTATUS[0]} gzip_rc=${PIPESTATUS[1]}
+    settle_archive "$entry" "$tar_rc" "$gzip_rc" "$out.tarerr" "$out.gzerr" "$out" || return 1
+    # 文件/目录/链接/其他/socket 计数（只读挂载，只输出计数不输出任何路径）。
+    # 容器内 /bin/sh 是 dash：不支持 ${var//pattern/} 替换（Bad substitution
+    # 会静默杀死整条命令，实证 2026-12-21）——计数输出保持朴素 echo，净化在
     # 宿主机侧做。输出先收进变量再经 heredoc 喂给 read（read 对无换行结尾的
     # 输入返回非零，直接 process substitution 会误触 fallback 把真计数清零）。
     count_out=$(docker run --rm -v "$entry:/vol:ro" --entrypoint sh "$HELPER_IMAGE" \
-      -c 'f=$(find /vol -type f 2>/dev/null | wc -l); d=$(find /vol -type d 2>/dev/null | wc -l); l=$(find /vol -type l 2>/dev/null | wc -l); o=$(find /vol ! -type f ! -type d ! -type l 2>/dev/null | wc -l); echo "$f $d $l $o"' 2>/dev/null)
-    files=0; dirs=0; links=0; others=0
-    read -r files dirs links others <<EOF
+      -c 'f=$(find /vol -type f 2>/dev/null | wc -l); d=$(find /vol -type d 2>/dev/null | wc -l); l=$(find /vol -type l 2>/dev/null | wc -l); s=$(find /vol -type s 2>/dev/null | wc -l); o=$(find /vol ! -type f ! -type d ! -type l ! -type s 2>/dev/null | wc -l); echo "$f $d $l $o $s"' 2>/dev/null)
+    files=0; dirs=0; links=0; others=0; sockets=0
+    read -r files dirs links others sockets <<EOF
 $count_out
 EOF
     case "$files" in ''|*[!0-9]*) files=0 ;; esac
     case "$dirs" in ''|*[!0-9]*) dirs=0 ;; esac
     case "$links" in ''|*[!0-9]*) links=0 ;; esac
     case "$others" in ''|*[!0-9]*) others=0 ;; esac
+    case "$sockets" in ''|*[!0-9]*) sockets=0 ;; esac
   fi
   chmod 600 "$out" 2>/dev/null || true
-  entry_json=$(printf '{"entry":%s,"file":%s,"files":%s,"dirs":%s,"links":%s,"others":%s}' \
-    "$(jq_str "$entry")" "$(jq_str "$(basename "$out")")" "${files:-0}" "${dirs:-0}" "${links:-0}" "${others:-0}")
+  entry_json=$(printf '{"entry":%s,"file":%s,"files":%s,"dirs":%s,"links":%s,"others":%s,"sockets":%s}' \
+    "$(jq_str "$entry")" "$(jq_str "$(basename "$out")")" "${files:-0}" "${dirs:-0}" "${links:-0}" "${others:-0}" "${sockets:-0}")
   VOLUMES_JSON="$VOLUMES_JSON$entry_json"$'\n'
-  log "卷 $entry: 打包完成（文件 ${files:-?} / 目录 ${dirs:-?} / 链接 ${links:-0}）"
+  log "卷 $entry: 打包完成（文件 ${files:-?} / 目录 ${dirs:-?} / 链接 ${links:-0} / socket ${sockets:-0}）"
   return 0
 }
 
@@ -413,6 +449,11 @@ while IFS=$'\t' read -r entry volkind; do
       if [ "$volkind" = "required" ]; then
         VOL_MISSING_REQUIRED="$VOL_MISSING_REQUIRED$entry"$'\n'
         err "声明的预期卷不存在（按失败处理）: $entry"
+      elif [ "$volkind" = "discovered" ]; then
+        # discovered 是当时存在的事实不是声明可选卷：扫描后被删除是竞态
+        # 异常（实例滚动正好命中），记警告不算「不适用」缺席
+        err "警告: 卷在扫描后被删除/重建，本次未备份（实例滚动竞态，下轮备份会覆盖）: $entry"
+        TAR_WARN_ENTRIES="$TAR_WARN_ENTRIES$entry(vanished)"$'\n'
       else
         VOL_MISSING_OPTIONAL="$VOL_MISSING_OPTIONAL$entry"$'\n'
         log "可选卷不存在（如实记录，不判失败）: $entry"
@@ -433,21 +474,27 @@ ETC_YX_FILES=0
 ETC_YX_DIRS=0
 ETC_YX_LINKS=0
 ETC_YX_OTHERS=0
+ETC_YX_SOCKETS=0
+ETC_ABSENT_ALLOWED=0
 ALLOW_MISSING_ETC=${YX_BACKUP_ALLOW_MISSING_ETC_YX:-0}
 if [ -d "$YX_ETC_DIR" ]; then
-  if tar -C "$YX_ETC_DIR" -cf - . 2>/dev/null | gzip -1 > "$DEST/etc-yx.tar.gz"; then
-    read -r ETC_YX_FILES ETC_YX_DIRS ETC_YX_LINKS ETC_YX_OTHERS < <(count_fs_entries "$YX_ETC_DIR")
+  # pipefail 下 tar 或 gzip 任一失败整条管道非零——/etc/yx 是静态目录，
+  # file changed 在这里本身就是异常，不需要卷那样的警告分类。
+  if tar -C "$YX_ETC_DIR" -cf - . 2>/dev/null | gzip -1 > "$DEST/etc-yx.tar.gz" \
+     && [ -s "$DEST/etc-yx.tar.gz" ] && gzip -t "$DEST/etc-yx.tar.gz" 2>/dev/null; then
+    read -r ETC_YX_FILES ETC_YX_DIRS ETC_YX_LINKS ETC_YX_OTHERS ETC_YX_SOCKETS < <(count_fs_entries "$YX_ETC_DIR")
     chmod 600 "$DEST/etc-yx.tar.gz" 2>/dev/null || true
     ETC_YX_STATUS="archived"
     log "$YX_ETC_DIR: 打包完成（$ETC_YX_FILES 个文件，内容不打印）"
   else
-    err "$YX_ETC_DIR 打包失败"
+    err "$YX_ETC_DIR 打包失败（含压缩/完整性自验）"
+    rm -f "$DEST/etc-yx.tar.gz"
     VOL_FAILED="$VOL_FAILED$YX_ETC_DIR"$'\n'
   fi
 else
   if [ "$ALLOW_MISSING_ETC" = "1" ]; then
     err "警告: 密钥目录 $YX_ETC_DIR 不存在（YX_BACKUP_ALLOW_MISSING_ETC_YX=1 显式允许），本次产物不含密钥目录"
-    TAR_WARN_ENTRIES="$TAR_WARN_ENTRIES$YX_ETC_DIR(absent)"$'\n'
+    ETC_ABSENT_ALLOWED=1
   else
     err "密钥目录 $YX_ETC_DIR 不存在——/etc/yx 是灾后重建的根，按硬失败处理（确需允许请显式设 YX_BACKUP_ALLOW_MISSING_ETC_YX=1）"
     VOL_FAILED="$VOL_FAILED$YX_ETC_DIR(absent)"$'\n'
@@ -481,7 +528,7 @@ VOL_DONE_COUNT=$(printf '%s' "$VOL_JSON" | jq 'length')
 if [ -n "$(printf '%s' "$VOL_FAILED" | grep -v '^$')" ] || [ "$DB_FAILED" = 1 ] \
    || [ -n "$(printf '%s' "$VOL_MISSING_REQUIRED" | grep -v '^$')" ]; then
   OVERALL="failed"
-elif [ -n "$(printf '%s' "$TAR_WARN_ENTRIES" | grep -v '^$')" ]; then
+elif [ -n "$(printf '%s' "$TAR_WARN_ENTRIES" | grep -v '^$')" ] || [ "$ETC_ABSENT_ALLOWED" = "1" ]; then
   OVERALL="partial_warnings"
 else
   OVERALL="ok"
@@ -503,11 +550,11 @@ else
   OFFSITE_DETAIL="上传进行中（上传完成后本地与异地都会被改写为终态）"
 fi
 
-python3 - "$DEST" "$TS" "$OVERALL" "$DB_JSON" "$VOL_JSON" "$MISSING_REQ_JSON" "$MISSING_OPT_JSON" "$TAR_WARN_JSON" "$FAILED_JSON" "$ETC_YX_STATUS" "$ETC_YX_FILES" "$ETC_YX_DIRS" "$ETC_YX_LINKS" "$ETC_YX_OTHERS" "$OFFSITE_STATUS" "$OFFSITE_DETAIL" "$REMOTE" <<'PYEOF'
+python3 - "$DEST" "$TS" "$OVERALL" "$DB_JSON" "$VOL_JSON" "$MISSING_REQ_JSON" "$MISSING_OPT_JSON" "$TAR_WARN_JSON" "$FAILED_JSON" "$ETC_YX_STATUS" "$ETC_YX_FILES" "$ETC_YX_DIRS" "$ETC_YX_LINKS" "$ETC_YX_OTHERS" "$ETC_YX_SOCKETS" "$OFFSITE_STATUS" "$OFFSITE_DETAIL" "$REMOTE" "$ETC_ABSENT_ALLOWED" <<'PYEOF'
 import json, sys, os, socket
 (dest, ts, overall, db_json, vol_json, missing_req_json, missing_opt_json,
  tar_warn_json, failed_json, etc_status, etc_files, etc_dirs, etc_links, etc_others,
- offsite_status, offsite_detail, remote) = sys.argv[1:18]
+ etc_sockets, offsite_status, offsite_detail, remote, etc_absent_allowed) = sys.argv[1:20]
 sizes = {}
 for f in sorted(os.listdir(dest)):
     p = os.path.join(dest, f)
@@ -526,6 +573,7 @@ manifest = {
     "failedItems": json.loads(failed_json) if failed_json else [],
     "etcYx": {"status": etc_status, "files": int(etc_files), "dirs": int(etc_dirs),
               "links": int(etc_links), "others": int(etc_others),
+              "sockets": int(etc_sockets),
               "file": "etc-yx.tar.gz" if etc_status == "archived" else None},
     "offsite": {"status": offsite_status, "detail": offsite_detail,
                 "target": remote or None},
@@ -538,6 +586,10 @@ if missing_req:
     manifest["warnings"].append("声明的预期卷缺失（按失败处理）: " + ", ".join(missing_req))
 if tar_warn:
     manifest["warnings"].append("打包中有文件读取异常的卷: " + ", ".join(tar_warn))
+if etc_absent_allowed == "1":
+    # 显式允许缺密钥目录走独立 warnings 文案，不混进 volumesReadWarnings——
+    # 它不是卷，污染按卷读取该字段的消费者
+    manifest["warnings"].append("密钥目录缺席（YX_BACKUP_ALLOW_MISSING_ETC_YX=1 显式允许）：产物不含 /etc/yx")
 if overall == "failed":
     manifest["warnings"].append("备份存在失败项，见 failedItems")
 if offsite_status == "not_configured":
