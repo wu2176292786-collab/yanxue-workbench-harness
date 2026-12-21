@@ -1,0 +1,12 @@
+# yx-backup-verify.timer — 每周恢复演练定时器（仓库内模板）
+# 每周日 UTC 04:00（备份窗口之后 1 小时，校验的是当天凌晨的新产物）。
+[Unit]
+Description=Weekly yx backup restore verification
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 UTC
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target

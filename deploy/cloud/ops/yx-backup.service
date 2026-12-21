@@ -1,0 +1,35 @@
+# yx-backup.service — 研学 Agent 平台每日备份（仓库内模板）
+#
+# 安装（由发布流程/集成负责人执行，本仓库不自动安装）：
+#   install -m 0644 yx-backup.service yx-backup.timer /etc/systemd/system/
+#   install -m 0600 yx-backup.conf.example /etc/yx-backup.conf   # 按需编辑
+#   install -m 0755 backup.sh restore-verify.sh /root/yx-workbench-cloud/deploy/cloud/ops/
+#   systemctl daemon-reload && systemctl enable --now yx-backup.timer
+#
+# 注意：备份产物含密钥，必须以 root 运行（读取 /var/lib/docker/volumes、
+# /etc/yx 0400 文件需要）。ProtectHome 之类沙箱不能开——产物目录默认在
+# /root/yx-backups 下。
+[Unit]
+Description=yx workbench backup (postgresql + volumes + /etc/yx)
+After=docker.service
+Requires=docker.service
+# 同一时刻只跑一份：backup.sh 内部无锁，靠 systemd 的 service 单实例语义
+# （timer 触发时若上一份还在跑，systemd 不会并发起第二个）
+ConditionPathExists=/root/yx-workbench-cloud/deploy/cloud/ops/backup.sh
+
+[Service]
+Type=oneshot
+ExecStart=/root/yx-workbench-cloud/deploy/cloud/ops/backup.sh
+UMask=0077
+# 退出码 3 = 备份成功但没有异地副本——属于必须被人看到的告警，
+# 不能让 systemd 把它当普通成功吞掉，也不能当失败重试风暴；
+# 运维侧监控应同时盯 timer 的 LastTrigger 与该非零退出。
+SuccessExitStatus=0 3
+# 备份是 IO 密集型，压低优先级避免影响生产容器
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# 超时兜底：14 个租户卷 + 两个库，正常分钟级；2 小时视为卡死
+TimeoutStartSec=7200
+# 日志进 journalctl（journalctl -u yx-backup.service），不落明文文件
+SyslogIdentifier=yx-backup
