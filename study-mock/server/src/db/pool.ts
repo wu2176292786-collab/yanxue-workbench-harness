@@ -16,12 +16,13 @@ export type PgPool = InstanceType<typeof Pool>;
 
 let pool: PgPool | null = null;
 
-export function createPool(databaseUrl: string): PgPool {
+export function createPool(databaseUrl: string, overrides: Record<string, unknown> = {}): PgPool {
   const p = new Pool({
     connectionString: databaseUrl,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    ...overrides,
   });
   p.on('error', (err) => {
     console.error('[db] idle client error:', err.message);
