@@ -1,0 +1,20 @@
+# 种子取回来源（provision.sh 用）。每行 = <类型>|<目标相对路径>|<来源>
+# 类型：raw=直接下载；zip-member=下载 zip 解出成员；gz-from-raw=下载 raw 后用
+#   node zlib gzipSync(level 6) 压缩（gzip 容器字节跨 zlib 实现不确定——
+#   清单对 .gz 条目锚定解压后内容的 sha256，容器字节允许不同）；
+#   gen-templates=用第三列的生成器脚本（tsx）从服务器真实种子模块确定性生成；
+#   pip=按 wheelhouse 需求文件下载 manylinux x86_64 wheels。
+# 只有校验不过或文件缺失的条目会被实际下载（幂等）。
+
+raw|study-mock/server/fonts/SourceHanSansCN-Regular.otf|https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Regular.otf
+raw|study-mock/server/fonts/SourceHanSansCN-Bold.otf|https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Bold.otf
+zip-member|study-mock/server/fonts/SmileySans-Oblique.ttf|https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip|SmileySans-Oblique.ttf
+zip-member|study-mock/server/fonts/LXGWWenKai-Regular.ttf|https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/lxgw-wenkai-v1.530.zip|LXGWWenKai-Regular.ttf
+gz-from-raw|study-mock/server/ocrdata/chi_sim.traineddata.gz|https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_sim.traineddata
+gen-templates|study-mock/data/templates.jsonl|deploy/cloud/seeds/gen-templates-jsonl.mts
+
+# wheelhouse：pip download 的需求文件与目标标签。全部直接+传递依赖钉死精确版本
+# （pip 传递依赖解析随 pip 版本浮动，不钉死则不同机器取回不同内容、verify 必失败；
+# 2026-12-21 返修实证）。升级依赖时更新本行与 manifest.txt 哈希并走同一 PR。
+pip|cp311|certifi==2026.11.20 charset-normalizer==3.5.3 idna==3.22 ncnn==1.0.20261020 numpy==2.2.6 opencv-python-headless==4.12.0.88 portalocker==4.5.0 requests==2.34.2 tqdm==4.70.2 urllib3==2.8.1
+pip|cp312|certifi==2026.11.20 charset-normalizer==3.5.3 idna==3.22 ncnn==1.0.20261020 numpy==2.2.6 opencv-python-headless==4.12.0.88 pillow==13.0.0 portalocker==4.5.0 reportlab==4.5.1 requests==2.34.2 tqdm==4.70.2 urllib3==2.8.1

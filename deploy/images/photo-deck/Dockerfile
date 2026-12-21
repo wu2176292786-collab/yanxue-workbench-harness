@@ -37,5 +37,7 @@ COPY plugins/study-photo-deck/.photo-cache/key-map.json ./.photo-cache/key-map.j
 # 非 root 运行；/data 是唯一可写状态卷（用户 workspace-state/照片/导出）
 RUN chown -R node:node /data /app
 USER node
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 4199
 CMD ["node_modules/.bin/tsx", "server/workspace.ts"]

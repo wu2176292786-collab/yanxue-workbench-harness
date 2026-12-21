@@ -12,6 +12,8 @@ COPY gateway-front ./gateway-front
 
 WORKDIR /app/gateway-front
 ENV NODE_ENV=production
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 4000
 USER node
 CMD ["node", "src/main.ts"]

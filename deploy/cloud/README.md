@@ -2,7 +2,9 @@
 
 ## 升级前核对
 
-- 部署脚本从 `YX_INSTANCE_IMAGE` 读取本次实例镜像标签，默认 `yx-harness:cloud-amd64`。每次均按缓存重建，Spawner 从该镜像复制内置插件清单。启动前逐文件核对摘要。发布前保留上一批实例和 Spawner 的镜像 ID，回滚时成对恢复。已运行实例需按正常流程重建才会切换版本。
+- 部署脚本强制镜像可溯源（2026-12-21 工作包 1-1）：工作树脏或 HEAD 未推送时拒绝执行；同一批次所有一方镜像共用 `yx-*:<短SHA>-amd64` 标签，每个镜像写入 `org.opencontainers.image.revision` 完整提交号（`docker inspect` 可读）。`.env` 里的 `YX_INSTANCE_IMAGE` 已被忽略——实例镜像标签只由提交号决定。每次均按缓存重建，Spawner 从该镜像复制内置插件清单，启动前逐文件核对摘要。已运行实例需按正常流程重建才会切换版本。
+- **构建种子**：`study-backend`/`study-press` 镜像依赖不入 git 的种子（字体、OCR 语言数据、Python wheelhouse、模板种子 templates.jsonl）。部署脚本在构建前用 `deploy/cloud/seeds/manifest.txt` 做内容校验（普通文件按字节 sha256；`.gz` 锚定解压后内容的 sha256——gzip 容器字节跨 zlib 实现不同，允许不同）；缺失或不符时拒绝部署。首次部署或种子损坏时取回：`bash deploy/cloud/seeds/provision.sh <仓库根>`（按 `sources.txt` 下载并自动复检；缺失/损坏的条目会重新取回，清单外多余文件需人工删除）。种子内容变更必须更新清单并走 PR。provision 不会触碰受版本控制的文件（tsx 在临时目录安装，与 npm/Node 版本无关）——provision 后工作树必须保持干净，`deploy/cloud/seeds/selftest.sh` 对此有断言。
+- **不要绕过 deploy.sh 手工 compose build**：不导出 `YX_TAG`/`YX_REVISION` 的构建会产出 `yx-*:untagged`、revision label 为空的镜像——不可溯源且不被 teardown 管理。唯一支持的构建路径是 `deploy.sh`。
 - 团单通过平台单独安装。插件目录执行 `npm run release`，使用仓库根目录 `dist/trip/` 下通过解包测试的 tgz。行业知识变化时要同步更新实例镜像和团单包，并保留上版包供回滚。
 - 核对积分预留令牌 `YX_BUDGET_TOKEN`，空值会关闭预留。用 `YX_BUDGET_RESERVE_TEXT`（默认 5）和 `YX_BUDGET_RESERVE_IMAGE`（默认 12）替代无效的 `YX_BUDGET_RESERVE_CREDITS`。移除旧金额预算变量 `YX_DAILY_BUDGET_CNY` 及外部重置任务，核查旧密钥是否仍需限额。不要批量清零历史支出。
 - `YX_IMAGE_QUOTA_ENABLED=0` 关闭每日张数上限。网关与 Spawner 必须指向同一 Redis 和同一图片事件流。上线后核对成功张数、流水与余额，过去缺失的事件不会自动补记。
@@ -149,8 +151,8 @@ bash deploy.sh
 1. 安装 `/etc/yx/seccomp-bwrap.json`（Path B 自定义 seccomp）；
 2. **生成自签通配证书**（caddy/certs/，占位用，下一步被真证书覆盖）；
 3. 检查 runsc 注册；
-4. 缺失才构建实例镜像 `yx-harness:cloud-amd64`（amd64 原生约 7 分钟）；
-5. 构建 spawner/study-backend/gateway-front 并起 compose 栈（含 caddy）；
+4. 构建实例镜像 `yx-harness:<短SHA>-amd64`（amd64 原生约 7 分钟，内容缓存）；
+5. 构建 spawner/study-backend/gateway-front/web-proxy/browser/photo-deck/study-press 并起 compose 栈（含 caddy）；
 6. 跑 Spawner 数据库迁移（在运行中的 spawner 容器内执行）；
 7. 应用 nftables 租户隔离规则；
 8. 打印状态。
@@ -254,6 +256,21 @@ daemon.json、不删 DNSPod token、不删 caddy/certs**。如需彻底清除再
 rm -rf /etc/yx          # seccomp profile + dnspod token（确认不再部署后）
 # runsc 卸载见 wave1 文档；daemon.json 改前必须备份
 ```
+
+### 按提交号回滚（2026-12-21 工作包 1-1 起）
+
+镜像标签就是提交号：`docker inspect <yx-镜像> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'` 读出完整提交号。
+回滚到某一批次 = 回到该提交再跑 `deploy.sh`：
+
+```sh
+cd /root/yx-workbench-cloud
+git fetch origin && git checkout <完整提交号>     # 镜像标签/清单由该提交决定
+cd deploy/cloud && bash deploy.sh                # 重建 yx-*:<短SHA>-amd64 并按缓存复用
+# 在线实例按正常流程滚动：用用户会话 POST /api/instances/stop 再 ensure（数据卷保留）
+```
+
+镜像不会重名覆盖：同一个提交构建出的标签相同、内容缓存一致，跨批次的镜像并存，
+不需要额外保留「上一批镜像 ID」清单——`docker image ls 'yx-*'` 直接对照提交号选择。
 
 ## 三、清理（日常维护）
 

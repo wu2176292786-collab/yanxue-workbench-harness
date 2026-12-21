@@ -15,5 +15,7 @@ RUN --network=none --mount=type=bind,from=a5_fonts,target=/font-source,readonly 
     && fc-cache -f
 COPY worker.py /app/worker.py
 ENV HOME=/tmp
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 USER 65532:65532
 ENTRYPOINT ["python3", "-I", "-B", "/app/layout/render.py"]

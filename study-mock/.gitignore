@@ -1,0 +1,3 @@
+# 模板种子 jsonl：由 deploy/cloud/seeds 供应链生成（gen-templates-jsonl.mts，
+# manifest.txt 钉哈希），是镜像构建输入但不入 git。
+data/
