@@ -9,28 +9,40 @@
 # 默认即生产形态，无需修改：
 #YX_BACKUP_DATABASES="spawner:yx-cloud-spawner-pg-1:yx:yx_spawner litellm:yx-cloud-litellm-pg-1:litellm:litellm"
 
-# 卷清单：docker 卷名或宿主机绝对路径，空格分隔。
-# label yx.spawner.managed=true 的租户/预热卷会自动追加，无需在此列出。
-# 默认即 2026-12-21 生产 compose 的全部命名卷 + a5-receipts（该卷在 pilot
-# overlay 里，不存在时如实记为 missing）：
-#YX_BACKUP_VOLUMES="spawner-pgdata litellm-pgdata image-quota-redis study-data web-proxy-log press-spool browser-log photo-deck-data caddy-data handbook-registry handbook-store a5-receipts"
+# 卷清单：docker 卷名或宿主机绝对路径，空格分隔；? 后缀 = 可选卷（pilot/overlay，
+# 缺席如实记录但不判失败）。无 ? 的是声明的预期卷——缺失按失败处理（exit 1），
+# 因为「默认安装静默漏备」比「响亮失败」危险得多。
+#
+# 默认清单（生产真实 docker 卷名）：compose 项目名 yx-cloud 会给 compose 文件里的
+# 逻辑卷名自动加 yx-cloud_ 前缀（deploy/cloud/docker-compose.yml 第 14 行
+# `name: yx-cloud`）。此外脚本还会自动发现两层卷，无需在此声明：
+#   - label com.docker.compose.project=yx-cloud 的全部卷（含未来新增、pilot overlay）
+#   - label yx.spawner.managed=true 的实例卷（租户/预热数据）
+#YX_BACKUP_VOLUMES="yx-cloud_spawner-pgdata yx-cloud_litellm-pgdata yx-cloud_image-quota-redis yx-cloud_study-data yx-cloud_web-proxy-log yx-cloud_press-spool yx-cloud_browser-log yx-cloud_photo-deck-data yx-cloud_caddy-data yx-cloud_handbook-registry yx-cloud_handbook-store yx-cloud_a5-paid-receipts? yx-cloud_handbook-keys?"
+
+# compose 项目名（自动发现用，默认 yx-cloud，与 docker-compose.yml 一致）
+#YX_BACKUP_COMPOSE_PROJECT=yx-cloud
 
 # /etc/yx 密钥目录
 #YX_BACKUP_ETC_YX_DIR=/etc/yx
 
-# 异地上传目标（rsync/scp 语法，经 ssh）。不配置则备份只有本机副本，
-# 脚本每次都会如实警告并在 manifest 记录 offsite.status=not_configured。
+# 异地上传目标。两种形态：
+#   host:/path 或 user@host:/path —— rsync 经 ssh（生产用法）
+#   /path（无冒号）              —— 本地 rsync，仅用于演练/验证
+# 不配置则备份只有本机副本：脚本退出码 3、manifest 记录
+# offsite.status=not_configured、systemd unit 状态 failed。这不是装饰——
+# 整机丢失时本机副本什么都救不了，监控必须能听见。
 # 例：YX_BACKUP_REMOTE=backup-user@backup.example.com:/srv/yx-backups
 # 远端目录需要预先存在并可写；建议用只允许 rsync 的受限 ssh 密钥
 # （authorized_keys 加 command="rrsync /srv/yx-backups" 或等价包装）。
 #YX_BACKUP_REMOTE=
 
-# rsync 附加参数（如 "-p 2222" 之外的 ssh 选项请走 ~/.ssh/config）
+# rsync 附加参数（ssh 选项请走 ~/.ssh/config）
 #YX_BACKUP_REMOTE_OPTS=
 
 # 本地保留份数（默认 8）。清理只针对本地副本，异地副本的清理由远端自行安排。
 #YX_BACKUP_PRUNE_KEEP=8
 
-# 打包 docker 卷用的临时 helper 镜像（含 tar/gzip/find）。
+# 打包 docker 卷用的临时 helper 镜像（含 tar/find）。
 # postgres:17-bookworm 生产必然已存在（数据库容器同镜像），零额外拉取。
 #YX_BACKUP_HELPER_IMAGE=postgres:17-bookworm

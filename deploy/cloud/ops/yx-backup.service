@@ -9,6 +9,18 @@
 # 注意：备份产物含密钥，必须以 root 运行（读取 /var/lib/docker/volumes、
 # /etc/yx 0400 文件需要）。ProtectHome 之类沙箱不能开——产物目录默认在
 # /root/yx-backups 下。
+#
+# 退出码语义（监控接线读这里）：
+#   0  全部成功（含异地上传）——唯一的"没事"信号
+#   1  备份有失败项           —— unit failed
+#   2  异地上传失败           —— unit failed
+#   3  未配置异地目标         —— unit failed（有意为之：没有异地副本的
+#                                "成功备份"不值得安静，评审 2026-12-21 决定
+#                                不用 SuccessExitStatus 吞掉它）
+#   4  备份不完整             —— unit failed（partial_warnings 必须有人看）
+# systemd 对 oneshot 的非零退出记 Result=exit-code、unit 状态 failed——
+# 监控（无论是 prometheus node-systemd 还是简单的 journalctl 巡检）按
+# 「unit failed 或 ExecMainStatus != 0」告警即可，不需要区分具体码。
 [Unit]
 Description=yx workbench backup (postgresql + volumes + /etc/yx)
 After=docker.service
@@ -21,10 +33,6 @@ ConditionPathExists=/root/yx-workbench-cloud/deploy/cloud/ops/backup.sh
 Type=oneshot
 ExecStart=/root/yx-workbench-cloud/deploy/cloud/ops/backup.sh
 UMask=0077
-# 退出码 3 = 备份成功但没有异地副本——属于必须被人看到的告警，
-# 不能让 systemd 把它当普通成功吞掉，也不能当失败重试风暴；
-# 运维侧监控应同时盯 timer 的 LastTrigger 与该非零退出。
-SuccessExitStatus=0 3
 # 备份是 IO 密集型，压低优先级避免影响生产容器
 Nice=10
 IOSchedulingClass=best-effort

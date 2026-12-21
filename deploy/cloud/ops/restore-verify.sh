@@ -3,13 +3,20 @@
 #
 # 对 backup.sh 的一份产物做「能恢复、恢复后对得上」的验证，全程离线、
 # 不连接生产：
-#   1. SHA256SUMS 全量校验（任一产物字节损坏即失败）；
+#   0. manifest.json 语义闸（先于一切）：manifest 必须存在且合法；
+#      overallStatus=failed → 失败；volumesMissing/failedItems 非空 → 失败；
+#      databases 为空 → 失败；etcYx 声明 archived 但归档缺失 → 失败。
+#      ——每周恢复演练是备份有效性的唯一自动证据，失败/不完整备份绝不给绿灯。
+#   1. SHA256SUMS 全量校验（覆盖 manifest.json 本身），并核对校验和清单
+#      与产物文件集合一致（有文件不在清单里 = 不受检 = 失败）；
 #   2. 把每个 pg_dump 恢复进一个全新的临时 PostgreSQL docker 容器，
 #      逐表 count(*) 与备份时刻清单比对（多了/少了/数量不一致都失败）；
-#   3. 每个卷归档、/etc/yx 归档做 gzip/tar 完整性测试并核对成员计数。
+#   3. 每个卷归档、/etc/yx 归档做完整解包测试（不只是 gzip -t），并核对
+#      成员计数与 manifest 记录的 files+dirs 一致（缺失文件会露出）。
 #
-# 恢复出来的数据库、表名、行数只用于比对，不打印备份内容本身。
-# 临时容器用随机口令、随机名字，结束后强制销毁。
+# 安全：临时容器随机口令、随机名字、无端口发布；销毁用 docker rm -f -v
+#（连匿名卷一起删——恢复出来的数据库副本绝不留存磁盘）。恢复出来的
+# 数据只用于计数比对，不打印内容。
 #
 # 用法: restore-verify.sh <backup-dir> [--pg-image postgres:17-bookworm]
 # 退出码: 0 通过；1 校验失败；2 用法/环境问题
@@ -57,31 +64,107 @@ docker info >/dev/null 2>&1 || { err "docker 守护进程不可达"; exit 2; }
 FAILURES=0
 fail() { err "$*"; FAILURES=$((FAILURES + 1)); }
 
-# ── 1. SHA256SUMS ───────────────────────────────────────────────────────
+# ── 0. manifest 语义闸 ──────────────────────────────────────────────────
+MANIFEST="$BACKUP_DIR/manifest.json"
+if [ ! -f "$MANIFEST" ]; then
+  fail "缺少 manifest.json"
+  err "恢复校验未通过: $FAILURES 项失败"
+  exit 1
+fi
+
+# 语义闸在 python 里一次判完，输出人性化原因；任一触发即失败（但仍继续
+# 做后续校验，让报告完整）
+MANIFEST_GATE=$(python3 - "$MANIFEST" <<'PYEOF'
+import json, sys
+problems = []
+try:
+    with open(sys.argv[1]) as fh:
+        m = json.load(fh)
+except Exception as e:
+    print("manifest.json 不是合法 JSON: %s" % type(e).__name__)
+    sys.exit(0)
+if not isinstance(m, dict):
+    problems.append("manifest.json 不是对象")
+else:
+    status = m.get("overallStatus")
+    if status == "failed":
+        problems.append("overallStatus=failed —— 这份备份本身就是失败产物，不存在「恢复可用」")
+    elif status not in ("ok", "partial_warnings"):
+        problems.append("overallStatus 缺失或非法: %r" % status)
+    missing = m.get("volumesMissing") or []
+    if missing:
+        problems.append("volumesMissing 非空（%d 个声明卷未备份）: %s" % (len(missing), ", ".join(missing[:5])))
+    failed_items = m.get("failedItems") or []
+    if failed_items:
+        problems.append("failedItems 非空: %s" % ", ".join(failed_items[:5]))
+    dbs = m.get("databases")
+    if not isinstance(dbs, list) or len(dbs) == 0:
+        problems.append("databases 为空 —— 没有数据库导出可校验，备份不成立")
+    else:
+        for d in dbs:
+            for k in ("label", "db", "user", "dumpFile", "countsFile"):
+                if k not in d:
+                    problems.append("数据库条目缺字段 %s (label=%s)" % (k, d.get("label", "?")))
+    etc = m.get("etcYx") or {}
+    if etc.get("status") == "archived" and not etc.get("file"):
+        problems.append("etcYx 声明 archived 但无文件名")
+    if status == "partial_warnings":
+        print("NOTICE: overallStatus=partial_warnings —— 备份不完整，校验继续进行但结论只覆盖已备份的部分")
+for p in problems:
+    print(p)
+PYEOF
+)
+if [ -n "$MANIFEST_GATE" ]; then
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    case "$line" in
+      NOTICE:*) err "${line#NOTICE: }" ;;
+      *) fail "manifest 语义闸: $line" ;;
+    esac
+  done <<EOF
+$MANIFEST_GATE
+EOF
+fi
+
+# ── 1. SHA256SUMS + 文件集合一致性 ──────────────────────────────────────
+SHA_TMP=$(mktemp)
+chmod 600 "$SHA_TMP"
 if [ ! -f "$BACKUP_DIR/SHA256SUMS" ]; then
   fail "缺少 SHA256SUMS，无法确认产物完整性"
 else
   log "校验 SHA256SUMS..."
   if ( cd "$BACKUP_DIR" && {
         if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi
-       } >/dev/null 2>"$BACKUP_DIR/.sha-check.stderr"; ); then
+       } >/dev/null 2>"$SHA_TMP"; ); then
     n=$(wc -l < "$BACKUP_DIR/SHA256SUMS" | tr -d ' ')
     log "SHA256SUMS: $n 个文件全部一致"
-    rm -f "$BACKUP_DIR/.sha-check.stderr"
   else
-    fail "SHA256SUMS 校验不通过: $(head -1 "$BACKUP_DIR/.sha-check.stderr" | cut -c1-120)"
-    rm -f "$BACKUP_DIR/.sha-check.stderr"
+    fail "SHA256SUMS 校验不通过: $(head -1 "$SHA_TMP" | cut -c1-120)"
   fi
+  # 文件集合一致性：清单外的产物文件不受校验和保护。
+  # SHA256SUMS 行格式 "<hash>  <filename>"（两空格），用 awk 取文件名比对。
+  UNCOVERED=$(cd "$BACKUP_DIR" && {
+    for f in $(ls *.dump *.tar.gz *.counts.txt manifest.json 2>/dev/null | LC_ALL=C sort); do
+      awk '{print $NF}' SHA256SUMS | grep -qx "$f" || printf '%s\n' "$f"
+    done; } )
+  if [ -n "$UNCOVERED" ]; then
+    fail "有产物文件不在 SHA256SUMS 里（不受完整性保护）: $(printf '%s' "$UNCOVERED" | tr '\n' ' ')"
+  fi
+  # manifest 引用的文件都必须存在于 SHA256SUMS
+  REFERENCED=$(jq -r '[.databases[]?.dumpFile, .databases[]?.countsFile, .volumes[]?.file, .etcYx.file] | map(select(. != null)) | .[]' "$MANIFEST" 2>/dev/null)
+  MISSING_REFS=""
+  while IFS= read -r rf; do
+    [ -z "$rf" ] && continue
+    awk '{print $NF}' "$BACKUP_DIR/SHA256SUMS" 2>/dev/null | grep -qx "$rf" || MISSING_REFS="$MISSING_REFS $rf"
+  done <<EOF
+$REFERENCED
+EOF
+  [ -n "$MISSING_REFS" ] && fail "manifest 引用的文件不在 SHA256SUMS 里:$MISSING_REFS"
 fi
+rm -f "$SHA_TMP"
 
 # ── 2. 数据库恢复到临时容器并核对行数 ────────────────────────────────────
-MANIFEST="$BACKUP_DIR/manifest.json"
-DB_COUNT=0
-if [ ! -f "$MANIFEST" ]; then
-  fail "缺少 manifest.json"
-else
-  DB_COUNT=$(jq '.databases | length' "$MANIFEST" 2>/dev/null || echo 0)
-fi
+DB_COUNT=$(jq '.databases | length' "$MANIFEST" 2>/dev/null || echo 0)
 
 COUNTS_SQL_FILE=$(mktemp)
 chmod 600 "$COUNTS_SQL_FILE"
@@ -107,19 +190,23 @@ extract_counts() {
 }
 
 CONTAINER=""
+COUNTS_TMP=$(mktemp)
+chmod 600 "$COUNTS_TMP"
 cleanup() {
-  [ -n "$CONTAINER" ] && docker rm -f "$CONTAINER" >/dev/null 2>&1
-  rm -f "$COUNTS_SQL_FILE"
+  # -v：连匿名卷一起删——恢复出来的数据库副本绝不留存磁盘
+  [ -n "$CONTAINER" ] && docker rm -f -v "$CONTAINER" >/dev/null 2>&1
+  rm -f "$COUNTS_SQL_FILE" "$COUNTS_TMP"
 }
-trap cleanup EXIT
+# 覆盖 SIGINT/SIGTERM，中断也要销毁容器和匿名卷
+trap cleanup EXIT INT TERM
 
 if [ "$DB_COUNT" -gt 0 ]; then
-  # 单容器恢复全部库：与生产分开部署无关，这里只验证数据本身可恢复。
   CONTAINER="yx-rv-$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
   BOOT_PW=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
   log "启动临时 PostgreSQL 容器 $CONTAINER（$PG_IMAGE）..."
-  if ! docker run -d --name "$CONTAINER" -e POSTGRES_PASSWORD="$BOOT_PW" "$PG_IMAGE" >/dev/null 2>&1; then
-    fail "临时容器启动失败（镜像 $PG_IMAGE 是否已拉取？）"
+  # --pull=never：声称离线就真离线；镜像不存在就如实失败
+  if ! docker run -d --pull=never --name "$CONTAINER" -e POSTGRES_PASSWORD="$BOOT_PW" "$PG_IMAGE" >/dev/null 2>&1; then
+    fail "临时容器启动失败（镜像 $PG_IMAGE 是否已在本地？离线模式不拉取）"
   else
     unset BOOT_PW
     # 等待就绪（最多 60 秒）
@@ -135,9 +222,17 @@ if [ "$DB_COUNT" -gt 0 ]; then
       while [ "$idx" -lt "$DB_COUNT" ]; do
         label=$(jq -r ".databases[$idx].label" "$MANIFEST")
         db=$(jq -r ".databases[$idx].db" "$MANIFEST")
+        user=$(jq -r ".databases[$idx].user // \"postgres\"" "$MANIFEST")
         dump_file=$(jq -r ".databases[$idx].dumpFile" "$MANIFEST")
         counts_file=$(jq -r ".databases[$idx].countsFile" "$MANIFEST")
         idx=$((idx + 1))
+        # manifest 不受认证保护——标识符必须白名单校验，拒绝注入面
+        case "$db" in
+          ''|*[!A-Za-z0-9_]*) fail "数据库名含非法字符，拒绝: $db"; continue ;;
+        esac
+        case "$label" in
+          ''|*[!A-Za-z0-9_-]*) fail "数据库标签含非法字符，拒绝: $label"; continue ;;
+        esac
         if [ ! -f "$BACKUP_DIR/$dump_file" ]; then fail "缺少导出文件: $dump_file"; continue; fi
         if [ ! -f "$BACKUP_DIR/$counts_file" ]; then fail "缺少行数清单: $counts_file"; continue; fi
         # 建库（已存在则先删，保证幂等重跑）。管理连接用 template1：
@@ -158,13 +253,13 @@ if [ "$DB_COUNT" -gt 0 ]; then
         # 逐表行数比对（精确 count(*)），与备份侧同一 SQL 同一提取口径；
         # psql 把 RAISE NOTICE 写到 stderr——合并输出流再提取
         if ! docker exec -i "$CONTAINER" psql -U postgres -d "$db" --set ON_ERROR_STOP=1 \
-            < "$COUNTS_SQL_FILE" 2>&1 | extract_counts > /tmp/yx-rv-counts.$$; then
+            < "$COUNTS_SQL_FILE" 2>&1 | extract_counts > "$COUNTS_TMP"; then
           fail "恢复后行数查询失败: $label"
           continue
         fi
         expected=$(LC_ALL=C sort "$BACKUP_DIR/$counts_file")
-        actual=$(cat /tmp/yx-rv-counts.$$)
-        rm -f /tmp/yx-rv-counts.$$
+        actual=$(cat "$COUNTS_TMP")
+        : > "$COUNTS_TMP"
         if [ "$expected" = "$actual" ]; then
           n=$(printf '%s\n' "$expected" | grep -c '|' || true)
           log "数据库 $label: 恢复成功，$n 张表行数与备份时刻全部一致"
@@ -174,31 +269,34 @@ if [ "$DB_COUNT" -gt 0 ]; then
       done
     fi
   fi
-  docker rm -f "$CONTAINER" >/dev/null 2>&1
+  docker rm -f -v "$CONTAINER" >/dev/null 2>&1
   CONTAINER=""
-  log "临时容器已销毁"
-else
-  err "警告: manifest 中没有数据库条目，跳过数据库恢复校验"
+  log "临时容器已销毁（含匿名卷，无数据库副本残留）"
 fi
 
-# ── 3. 卷/密钥归档完整性 ────────────────────────────────────────────────
+# ── 3. 卷/密钥归档完整性与成员计数 ───────────────────────────────────────
+EXTRACT_TMP=$(mktemp -d)
+chmod 700 "$EXTRACT_TMP"
 for archive in "$BACKUP_DIR"/*.tar.gz; do
   [ -e "$archive" ] || continue
   base=$(basename "$archive")
-  if ! gzip -t "$archive" 2>/dev/null; then
-    fail "归档 gzip 损坏: $base"
+  # 完整解包测试（不只是 gzip -t）：解压到临时目录，任何 tar/gzip 层损坏都会露出
+  if ! tar -xzf "$archive" -C "$EXTRACT_TMP" >/dev/null 2>&1; then
+    fail "归档解包失败: $base"
     continue
   fi
+  rm -rf "$EXTRACT_TMP"/* "$EXTRACT_TMP"/.[!.]* "$EXTRACT_TMP"/..?* 2>/dev/null
   members=$(tar -tzf "$archive" 2>/dev/null | wc -l | tr -d ' ')
   if [ "$members" -gt 0 ]; then
-    log "归档 $base: gzip/tar 完整，$members 个成员"
+    log "归档 $base: 解包测试通过，$members 个成员"
   else
     fail "归档 tar 不可读或为空: $base"
   fi
 done
+rm -rf "$EXTRACT_TMP"
 
-# 卷成员计数与 manifest 比对（files+dirs 应等于 tar 成员数去掉顶层 ./ 自身口径差异，
-# 这里只做下界校验：manifest 记 0 文件但归档非空、或归档成员数远小于计数，都报）
+# 成员计数与 manifest 精确比对：members == files + dirs
+#（tar 的顶层 ./ 条目就是根目录本身，find 的目录计数已含根，不重复计数）
 if [ -f "$MANIFEST" ]; then
   vol_len=$(jq '.volumes | length' "$MANIFEST" 2>/dev/null || echo 0)
   vi=0
@@ -206,17 +304,33 @@ if [ -f "$MANIFEST" ]; then
     vfile=$(jq -r ".volumes[$vi].file" "$MANIFEST")
     ventry=$(jq -r ".volumes[$vi].entry" "$MANIFEST")
     vfiles=$(jq -r ".volumes[$vi].files" "$MANIFEST")
+    vdirs=$(jq -r ".volumes[$vi].dirs" "$MANIFEST")
     vi=$((vi + 1))
     if [ ! -f "$BACKUP_DIR/$vfile" ]; then
       fail "manifest 记录的卷归档缺失: $vfile ($ventry)"
       continue
     fi
     members=$(tar -tzf "$BACKUP_DIR/$vfile" 2>/dev/null | wc -l | tr -d ' ')
-    # tar 成员 ≈ files + dirs + 1（顶层 ./）；manifest files 为 0 时跳过下界检查
-    if [ "$vfiles" != "0" ] && [ "$members" -lt "$vfiles" ]; then
-      fail "卷归档成员数($members)少于备份时文件数($vfiles): $ventry —— 备份不完整"
+    expected_members=$((vfiles + vdirs))
+    if [ "$members" != "$expected_members" ]; then
+      fail "卷归档成员数($members)与备份时计数($vfiles 文件 + $vdirs 目录)不符: $ventry —— 备份不完整或记录失真"
     fi
   done
+  # etc-yx 同样核对
+  etc_file=$(jq -r '.etcYx.file // empty' "$MANIFEST" 2>/dev/null)
+  if [ -n "$etc_file" ]; then
+    if [ ! -f "$BACKUP_DIR/$etc_file" ]; then
+      fail "etcYx 声明 archived 但归档缺失: $etc_file"
+    else
+      etc_f=$(jq -r '.etcYx.files' "$MANIFEST")
+      etc_d=$(jq -r '.etcYx.dirs // 0' "$MANIFEST")
+      members=$(tar -tzf "$BACKUP_DIR/$etc_file" 2>/dev/null | wc -l | tr -d ' ')
+      expected_members=$((etc_f + etc_d))
+      if [ "$members" != "$expected_members" ]; then
+        fail "etc-yx 归档成员数($members)与计数($etc_f 文件 + $etc_d 目录)不符"
+      fi
+    fi
+  fi
 fi
 
 # ── 总结 ────────────────────────────────────────────────────────────────

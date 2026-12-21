@@ -4,17 +4,23 @@
 # 备份对象（2026-12-21 生产形态，见 deploy/cloud/prod-snapshot/2026-12-21/）：
 #   1. PostgreSQL 两个库：spawner（yx_spawner）与 litellm（密钥账本），
 #      pg_dump 自定义格式 + 备份时刻逐表行数清单（供恢复校验核对）。
-#   2. 数据卷：compose 声明的全部命名卷（study-data、A5 receipts、
-#      web/browser 日志、caddy-data、image-quota-redis 等）+ label
-#      yx.spawner.managed=true 的实例卷（yx-tenant-*/yx-prewarm-*）。
-#      卷条目可直接给宿主机绝对路径（本机/演示用），或 docker 卷名
-#      （经临时 helper 容器只读挂载打包）。
+#   2. 数据卷（三层来源合并）：
+#      a. YX_BACKUP_VOLUMES 声明的预期卷（默认是生产真实 docker 卷名——
+#         compose 项目名 yx-cloud 自动加前缀，见 docker-compose.yml 第 14 行）。
+#         声明卷缺失是失败，不是警告——默认安装绝不能静默漏备。
+#         条目加 ? 后缀表示可选（pilot/overlay 卷，缺席如实记录但不判失败）。
+#      b. label com.docker.compose.project=yx-cloud 的卷自动发现
+#         （覆盖一切 compose 声明卷，含未来新增与 pilot overlay 卷）。
+#      c. label yx.spawner.managed=true 的实例卷（租户/预热数据卷）。
+#      卷条目也可直接给宿主机绝对路径（本机/演示用）。
 #   3. /etc/yx 密钥目录整体打包。
 #
-# 产物：<output-root>/<utc 时间戳>/，含 manifest.json + SHA256SUMS。
-# 可选异地上传：YX_BACKUP_REMOTE 配置 rsync/scp 形式目标；未配置时
-# 如实输出警告并在 manifest 里记录 offsite.status=not_configured，
-# 绝不静默跳过。
+# 产物：<output-root>/<utc 时间戳>/，含 manifest.json + SHA256SUMS
+#（SHA256SUMS 覆盖 manifest.json 本身）。先写 manifest 和校验和再做
+# 异地上传——异地副本必须是完整可校验的产物。
+# 可选异地上传：YX_BACKUP_REMOTE 配置 rsync 目标（host:/path 经 ssh，
+# 或无冒号的本地路径走本地 rsync，用于演练）；未配置时如实输出警告并在
+# manifest 里记录 offsite.status=not_configured，绝不静默跳过。
 #
 # 安全约定（产物含密钥，按 secops 标准）：
 #   - 不打印任何密钥/文件内容，日志只有计数、大小、状态；
@@ -22,11 +28,17 @@
 #   - 配置文件权限宽于 0640 时拒绝读取；
 #   - 无 insecure fallback：配置只来自显式环境变量或配置文件；
 #   - 失败即非零退出，不产出「看起来成功」的半成品。
-#   退出码：0 全部成功；1 备份有失败项；2 异地上传失败/参数错误；
-#           3 备份成功但未配置异地目标（仅有本机副本——用于定时任务告警）。
+#
+# 退出码（systemd/监控按此接线）：
+#   0  全部成功（含异地上传）
+#   1  备份有失败项（库导出失败/声明卷缺失或打包失败/etc-yx 失败）
+#   2  异地上传失败或参数错误
+#   3  备份成功但未配置异地目标（仅有本机副本）
+#   4  备份不完整（partial_warnings：打包中有文件读取异常/可选卷缺席之外
+#      的降级情形）——备份可用但必须有人看
 #
 # 依赖：docker CLI、python3 3.8+、jq、tar、gzip、sha256sum 或 shasum；
-#       异地上传另需 rsync。bash 3.2+/4.x 均可（不用关联数组之外的新特性）。
+#       异地上传另需 rsync。
 #
 # shellcheck shell=bash
 set -uo pipefail
@@ -99,13 +111,19 @@ else
 fi
 YX_ETC_DIR=${YX_BACKUP_ETC_YX_DIR:-/etc/yx}
 HELPER_IMAGE=${YX_BACKUP_HELPER_IMAGE:-postgres:17-bookworm}
+COMPOSE_PROJECT=${YX_BACKUP_COMPOSE_PROJECT:-yx-cloud}
+# 默认声明卷：生产真实 docker 卷名（compose 项目名 yx-cloud 前缀）。
+# ? 后缀 = 可选（pilot/overlay 卷，没启用时缺席不判失败；启用时由
+# compose 标签发现机制覆盖，声明只是兜底期望）。
 if [ -n "${YX_BACKUP_VOLUMES:-}" ]; then
   read -r -a VOLUME_ENTRIES <<< "$YX_BACKUP_VOLUMES"
 else
   VOLUME_ENTRIES=(
-    spawner-pgdata litellm-pgdata image-quota-redis study-data web-proxy-log
-    press-spool browser-log photo-deck-data caddy-data
-    handbook-registry handbook-store a5-receipts
+    yx-cloud_spawner-pgdata yx-cloud_litellm-pgdata yx-cloud_image-quota-redis
+    yx-cloud_study-data yx-cloud_web-proxy-log yx-cloud_press-spool
+    yx-cloud_browser-log yx-cloud_photo-deck-data yx-cloud_caddy-data
+    yx-cloud_handbook-registry yx-cloud_handbook-store
+    "yx-cloud_a5-paid-receipts?" "yx-cloud_handbook-keys?"
   )
 fi
 REMOTE=${YX_BACKUP_REMOTE:-}
@@ -118,20 +136,37 @@ case "$PRUNE_KEEP" in ''|*[!0-9]*) err "PRUNE_KEEP 必须是非负整数，当�
 jq_str() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "$1"; }
 
 # ── 卷清单收集 ───────────────────────────────────────────────────────────
+# 输出两列格式 "entry<TAB>required|optional|discovered"；声明卷是预期
+# （required 缺失=失败），discovered 是事实（存在才会被发现，无缺失概念）。
 collect_volumes() {
-  local entry vol tmp
+  local entry vol tmp base
   tmp=$(mktemp)
   chmod 600 "$tmp"
   for entry in "${VOLUME_ENTRIES[@]}"; do
     case "$entry" in
-      /*) printf '%s\n' "$entry" >> "$tmp" ;;
+      *\?) base=${entry%?}; printf '%s\toptional\n' "$base" >> "$tmp" ;;
+      /*)  printf '%s\trequired\n' "$entry" >> "$tmp" ;;
       *[!a-zA-Z0-9_.-]*|'') rm -f "$tmp"; err "卷名含非法字符，拒绝: $entry"; exit 2 ;;
-      *) printf '%s\n' "$entry" >> "$tmp" ;;
+      *)   printf '%s\trequired\n' "$entry" >> "$tmp" ;;
     esac
   done
+  # compose 项目卷自动发现（声明卷若在列，会被后面的去重合并；
+  # 发现的卷一律视为存在，required 语义以声明为准）
+  docker volume ls --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+    --format '{{.Name}}' 2>/dev/null | while IFS= read -r vol; do
+      [ -n "$vol" ] && printf '%s\tdiscovered\n' "$vol" >> "$tmp"
+    done
   # label yx.spawner.managed=true 的实例卷（租户/预热数据卷）
-  docker volume ls --filter label=yx.spawner.managed=true --format '{{.Name}}' 2>/dev/null >> "$tmp"
-  LC_ALL=C sort -u "$tmp"
+  docker volume ls --filter label=yx.spawner.managed=true \
+    --format '{{.Name}}' 2>/dev/null | while IFS= read -r vol; do
+      [ -n "$vol" ] && printf '%s\tdiscovered\n' "$vol" >> "$tmp"
+    done
+  # 合并：同一卷出现多次时 required 优先于 optional 优先于 discovered
+  LC_ALL=C sort "$tmp" | awk -F'\t' '
+    { if (!(($1 in seen))) { seen[$1]=$2; order[++n]=$1 }
+      else if (seen[$1] != "required" && $2 == "required") seen[$1]="required"
+      else if (seen[$1] == "discovered" && $2 == "optional") seen[$1]="optional" }
+    END { for (i=1;i<=n;i++) printf "%s\t%s\n", order[i], seen[order[i]] }' | LC_ALL=C sort
   rm -f "$tmp"
 }
 
@@ -145,6 +180,11 @@ fi
 # ── 产物目录 ─────────────────────────────────────────────────────────────
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 DEST="$OUTPUT_ROOT/$TS"
+if [ -e "$DEST" ]; then
+  # 秒级时间戳碰撞（并发/连跑）：加随机后缀，绝不共用目录
+  TS="$TS-$(python3 -c 'import secrets; print(secrets.token_hex(2))')"
+  DEST="$OUTPUT_ROOT/$TS"
+fi
 mkdir -p "$DEST" || { err "无法创建产物目录 $DEST"; exit 1; }
 chmod 700 "$OUTPUT_ROOT" "$DEST" 2>/dev/null || true
 log "产物目录: $DEST"
@@ -222,24 +262,30 @@ dump_one_db() {
 
 DB_OK=""
 DB_FAILED=0
+# set -u 下必须显式初始化：无失败时该变量不存在，展开会直接终止脚本
+DB_FAILED_ITEMS=""
 for spec in "${DATABASES[@]}"; do
   IFS=':' read -r label container user db <<< "$spec"
   if [ -z "$label" ] || [ -z "$container" ] || [ -z "$user" ] || [ -z "$db" ]; then
     err "数据库规格格式错误（应为 label:container:user:db）: $spec"
     DB_FAILED=1
+    DB_FAILED_ITEMS="$DB_FAILED_ITEMS db:malformed-spec"
     continue
   fi
   if dump_one_db "$label" "$container" "$user" "$db"; then
     DB_OK="$DB_OK$spec"$'\n'
   else
     DB_FAILED=1
+    DB_FAILED_ITEMS="$DB_FAILED_ITEMS db:$label"
   fi
 done
 
 # ── 数据卷打包 ───────────────────────────────────────────────────────────
 VOLUMES_JSON=""
-VOL_MISSING=""
+VOL_MISSING_REQUIRED=""
+VOL_MISSING_OPTIONAL=""
 VOL_FAILED=""
+TAR_WARN_ENTRIES=""
 
 archive_volume() {
   local entry=$1
@@ -253,33 +299,32 @@ archive_volume() {
       rm -f "$out" "$out.stderr"
       return 1
     fi
-    # tar 对备份中途变更的文件返回非零但产物仍可用；如实记录
+    # tar 对备份中途变更的文件返回非零但产物仍可用；如实记录（含明细）
     if [ -s "$out.stderr" ]; then
       err "警告: $entry 打包中有文件读取异常（卷在写入中？），产物可能不完整"
-      printf '%s\n' "$entry" >> "$DEST/.tar-warnings"
+      TAR_WARN_ENTRIES="$TAR_WARN_ENTRIES$entry"$'\n'
     fi
     rm -f "$out.stderr"
     files=$(find "$entry" -type f 2>/dev/null | wc -l | tr -d ' ')
     dirs=$(find "$entry" -type d 2>/dev/null | wc -l | tr -d ' ')
   else
     docker volume inspect "$entry" >/dev/null 2>&1 || return 2
-    # docker 卷：临时 helper 容器只读挂载打包，产物目录可写挂载；
-    # helper 以执行者 uid/gid 运行，产物归执行者所有。
+    # docker 卷：临时 helper 容器只读挂载产出未压缩 tar 流，gzip 在宿主机
+    # 侧完成——容器内 sh 无 pipefail，tar 的退出码不能被 gzip 吞掉。
     rm -f "$out" 2>/dev/null || true
-    if ! docker run --rm \
+    if ! { docker run --rm \
         --user "$(id -u):$(id -g)" \
         -v "$entry:/vol:ro" \
-        -v "$DEST:/out" \
+        --entrypoint tar \
         "$HELPER_IMAGE" \
-        sh -c "tar -C /vol -cf - . 2>/tmp/tarerr | gzip -1 > '/out/$(basename "$out")'; rc=\$?; [ -s /tmp/tarerr ] && cat /tmp/tarerr >&2; exit \$rc" \
-        > /dev/null 2>"$out.stderr"; then
+        -C /vol -cf - . 2>"$out.stderr" | gzip -1 > "$out"; }; then
       err "卷打包失败: $entry"
       rm -f "$out.stderr" "$out"
       return 1
     fi
-    if grep -qi 'file changed\|Cannot stat\|removed before' "$out.stderr" 2>/dev/null; then
+    if [ -s "$out.stderr" ]; then
       err "警告: $entry 打包中有文件读取异常（卷在写入中？），产物可能不完整"
-      printf '%s\n' "$entry" >> "$DEST/.tar-warnings"
+      TAR_WARN_ENTRIES="$TAR_WARN_ENTRIES$entry"$'\n'
     fi
     rm -f "$out.stderr"
     [ -s "$out" ] || { err "卷打包产物为空: $entry"; return 1; }
@@ -299,13 +344,21 @@ archive_volume() {
   return 0
 }
 
-while IFS= read -r entry; do
+while IFS=$'\t' read -r entry volkind; do
   [ -z "$entry" ] && continue
   archive_volume "$entry"
   rc=$?
   case $rc in
     0) : ;;
-    2) VOL_MISSING="$VOL_MISSING$entry"$'\n'; err "卷不存在（跳过，如实记录）: $entry" ;;
+    2)
+      if [ "$volkind" = "required" ]; then
+        VOL_MISSING_REQUIRED="$VOL_MISSING_REQUIRED$entry"$'\n'
+        err "声明的预期卷不存在（按失败处理）: $entry"
+      else
+        VOL_MISSING_OPTIONAL="$VOL_MISSING_OPTIONAL$entry"$'\n'
+        log "可选卷不存在（如实记录，不判失败）: $entry"
+      fi
+      ;;
     *) VOL_FAILED="$VOL_FAILED$entry"$'\n' ;;
   esac
 done <<EOF
@@ -315,9 +368,11 @@ EOF
 # ── /etc/yx 密钥目录 ────────────────────────────────────────────────────
 ETC_YX_STATUS="absent"
 ETC_YX_FILES=0
+ETC_YX_DIRS=0
 if [ -d "$YX_ETC_DIR" ]; then
   if tar -C "$YX_ETC_DIR" -cf - . 2>/dev/null | gzip -1 > "$DEST/etc-yx.tar.gz"; then
     ETC_YX_FILES=$(find "$YX_ETC_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
+    ETC_YX_DIRS=$(find "$YX_ETC_DIR" -type d 2>/dev/null | wc -l | tr -d ' ')
     chmod 600 "$DEST/etc-yx.tar.gz" 2>/dev/null || true
     ETC_YX_STATUS="archived"
     log "$YX_ETC_DIR: 打包完成（$ETC_YX_FILES 个文件，内容不打印）"
@@ -329,19 +384,6 @@ else
   err "警告: 密钥目录 $YX_ETC_DIR 不存在，本次产物不含密钥目录"
 fi
 
-# ── 校验和（sha256sum 优先，shasum 兜底）────────────────────────────────
-(
-  cd "$DEST" || exit 1
-  for f in $(ls *.dump *.tar.gz *.counts.txt 2>/dev/null | LC_ALL=C sort); do
-    if command -v sha256sum >/dev/null 2>&1; then
-      sha256sum "$f"
-    else
-      shasum -a 256 "$f"
-    fi
-  done > SHA256SUMS
-)
-chmod 600 "$DEST/SHA256SUMS" 2>/dev/null || true
-
 # ── 清单 JSON 片段组装 ──────────────────────────────────────────────────
 DB_JSON=$(printf '%s' "$DB_OK" | grep -v '^$' | while IFS= read -r spec; do
   IFS=':' read -r label container user db <<< "$spec"
@@ -350,52 +392,52 @@ DB_JSON=$(printf '%s' "$DB_OK" | grep -v '^$' | while IFS= read -r spec; do
   printf '\n'
 done | jq -s '.')
 VOL_JSON=$(printf '%s' "$VOLUMES_JSON" | grep -v '^$' | jq -s '.')
-MISSING_JSON=$(printf '%s' "$VOL_MISSING" | grep -v '^$' | jq -R . | jq -s '.')
-FAILED_JSON=$(printf '%s' "$VOL_FAILED" | grep -v '^$' | jq -R . | jq -s '.')
+MISSING_REQ_JSON=$(printf '%s' "$VOL_MISSING_REQUIRED" | grep -v '^$' | jq -R . | jq -s '.')
+MISSING_OPT_JSON=$(printf '%s' "$VOL_MISSING_OPTIONAL" | grep -v '^$' | jq -R . | jq -s '.')
+TAR_WARN_JSON=$(printf '%s' "$TAR_WARN_ENTRIES" | grep -v '^$' | jq -R . | jq -s '.')
+# failedItems：打包失败的卷 + etc-yx 失败 + 缺失的声明卷 + 失败的数据库
+FAILED_LIST_FILE=$(mktemp)
+chmod 600 "$FAILED_LIST_FILE"
+{
+  printf '%s' "$VOL_FAILED" | grep -v '^$'
+  printf '%s' "$VOL_MISSING_REQUIRED" | grep -v '^$'
+  for item in $DB_FAILED_ITEMS; do printf '%s\n' "$item"; done
+} > "$FAILED_LIST_FILE" 2>/dev/null
+FAILED_JSON=$(grep -v '^$' "$FAILED_LIST_FILE" 2>/dev/null | jq -R . | jq -s '.')
+rm -f "$FAILED_LIST_FILE"
 
 VOL_DONE_COUNT=$(printf '%s' "$VOL_JSON" | jq 'length')
 
-if [ -n "$(printf '%s' "$VOL_FAILED" | grep -v '^$')" ] || [ "$DB_FAILED" = 1 ]; then
+if [ -n "$(printf '%s' "$VOL_FAILED" | grep -v '^$')" ] || [ "$DB_FAILED" = 1 ] \
+   || [ -n "$(printf '%s' "$VOL_MISSING_REQUIRED" | grep -v '^$')" ]; then
   OVERALL="failed"
-elif [ -s "$DEST/.tar-warnings" ] || [ -n "$(printf '%s' "$VOL_MISSING" | grep -v '^$')" ]; then
+elif [ -n "$(printf '%s' "$TAR_WARN_ENTRIES" | grep -v '^$')" ]; then
   OVERALL="partial_warnings"
 else
   OVERALL="ok"
 fi
 
-# ── 异地上传（在 manifest 定稿前执行，结果写入清单）──────────────────────
-OFFSITE_STATUS="not_configured"
-OFFSITE_DETAIL="未配置 YX_BACKUP_REMOTE —— 备份只有本机副本，整机丢失即不可恢复"
+# ── manifest（先于异地上传——异地副本必须是完整可校验的产物）─────────────
+# 配置了异地目标时，上传前 manifest 的 offsite.status 记为 pending；
+# 上传完成后本地改写为终态并补传，使异地副本的 manifest 也是终态、
+# 异地副本可直接通过 restore-verify。
 if [ "$OVERALL" = "failed" ]; then
   OFFSITE_STATUS="skipped"
   OFFSITE_DETAIL="本地备份存在失败项，不触发异地上传（避免传播半成品）"
 elif [ -z "$REMOTE" ]; then
+  OFFSITE_STATUS="not_configured"
+  OFFSITE_DETAIL="未配置 YX_BACKUP_REMOTE —— 备份只有本机副本，整机丢失即不可恢复"
   err "警告: 未配置异地目标（YX_BACKUP_REMOTE）——本次备份只有本机副本，无异地副本"
 else
-  if ! command -v rsync >/dev/null 2>&1; then
-    OFFSITE_STATUS="failed"
-    OFFSITE_DETAIL="已配置异地目标但本机没有 rsync"
-    err "异地上传失败: 缺少 rsync"
-  else
-    # REMOTE 形如 host:/path 或 user@host:/path（rsync/scp 语法），经 ssh。
-    # 目标描述会写进 manifest；凭据不在其中（走 ssh 密钥/agent）。
-    # shellcheck disable=SC2086
-    if rsync -a --chmod=D700,F600 -e ssh $REMOTE_OPTS "$DEST/" "$REMOTE/$TS/"; then
-      OFFSITE_STATUS="uploaded"
-      OFFSITE_DETAIL="rsync 完成"
-      log "异地上传完成: $REMOTE/$TS/"
-    else
-      OFFSITE_STATUS="failed"
-      OFFSITE_DETAIL="rsync 执行失败"
-      err "异地上传失败: rsync 到 $REMOTE 未成功"
-    fi
-  fi
+  OFFSITE_STATUS="pending"
+  OFFSITE_DETAIL="上传进行中（上传完成后本地与异地都会被改写为终态）"
 fi
 
-python3 - "$DEST" "$TS" "$OVERALL" "$DB_JSON" "$VOL_JSON" "$MISSING_JSON" "$FAILED_JSON" "$ETC_YX_STATUS" "$ETC_YX_FILES" "$OFFSITE_STATUS" "$OFFSITE_DETAIL" "$REMOTE" <<'PYEOF'
+python3 - "$DEST" "$TS" "$OVERALL" "$DB_JSON" "$VOL_JSON" "$MISSING_REQ_JSON" "$MISSING_OPT_JSON" "$TAR_WARN_JSON" "$FAILED_JSON" "$ETC_YX_STATUS" "$ETC_YX_FILES" "$ETC_YX_DIRS" "$OFFSITE_STATUS" "$OFFSITE_DETAIL" "$REMOTE" <<'PYEOF'
 import json, sys, os, socket
-(dest, ts, overall, db_json, vol_json, missing_json, failed_json,
- etc_status, etc_files, offsite_status, offsite_detail, remote) = sys.argv[1:13]
+(dest, ts, overall, db_json, vol_json, missing_req_json, missing_opt_json,
+ tar_warn_json, failed_json, etc_status, etc_files, etc_dirs,
+ offsite_status, offsite_detail, remote) = sys.argv[1:16]
 sizes = {}
 for f in sorted(os.listdir(dest)):
     p = os.path.join(dest, f)
@@ -408,17 +450,25 @@ manifest = {
     "overallStatus": overall,
     "databases": json.loads(db_json) if db_json else [],
     "volumes": json.loads(vol_json) if vol_json else [],
-    "volumesMissing": json.loads(missing_json) if missing_json else [],
+    "volumesMissing": json.loads(missing_req_json) if missing_req_json else [],
+    "volumesOptionalAbsent": json.loads(missing_opt_json) if missing_opt_json else [],
+    "volumesReadWarnings": json.loads(tar_warn_json) if tar_warn_json else [],
     "failedItems": json.loads(failed_json) if failed_json else [],
-    "etcYx": {"status": etc_status, "files": int(etc_files),
+    "etcYx": {"status": etc_status, "files": int(etc_files), "dirs": int(etc_dirs),
               "file": "etc-yx.tar.gz" if etc_status == "archived" else None},
     "offsite": {"status": offsite_status, "detail": offsite_detail,
                 "target": remote or None},
     "artifactBytes": sizes,
     "warnings": [],
 }
-if overall == "partial_warnings":
-    manifest["warnings"].append("存在跳过或读取异常的卷，见 volumesMissing / 备份日志")
+missing_req = json.loads(missing_req_json) if missing_req_json else []
+tar_warn = json.loads(tar_warn_json) if tar_warn_json else []
+if missing_req:
+    manifest["warnings"].append("声明的预期卷缺失（按失败处理）: " + ", ".join(missing_req))
+if tar_warn:
+    manifest["warnings"].append("打包中有文件读取异常的卷: " + ", ".join(tar_warn))
+if overall == "failed":
+    manifest["warnings"].append("备份存在失败项，见 failedItems")
 if offsite_status == "not_configured":
     manifest["warnings"].append("未配置异地目标：备份只有本机副本")
 with open(os.path.join(dest, "manifest.json"), "w") as fh:
@@ -426,7 +476,80 @@ with open(os.path.join(dest, "manifest.json"), "w") as fh:
     fh.write("\n")
 os.chmod(os.path.join(dest, "manifest.json"), 0o600)
 PYEOF
-rm -f "$DEST/.tar-warnings"
+[ -s "$DEST/manifest.json" ] || { err "manifest.json 写入失败"; exit 1; }
+
+# ── 校验和（覆盖全部产物含 manifest.json 自身；sha256sum 优先，shasum 兜底）
+(
+  cd "$DEST" || exit 1
+  for f in $(ls *.dump *.tar.gz *.counts.txt manifest.json 2>/dev/null | LC_ALL=C sort); do
+    if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum "$f"
+    else
+      shasum -a 256 "$f"
+    fi
+  done > SHA256SUMS
+)
+if [ ! -s "$DEST/SHA256SUMS" ]; then
+  err "SHA256SUMS 生成失败"
+  exit 1
+fi
+chmod 600 "$DEST/SHA256SUMS" 2>/dev/null || true
+
+# ── 异地上传（manifest 与校验和已就绪，异地副本是完整产物）──────────────
+if [ "$OFFSITE_STATUS" = "pending" ]; then
+  if ! command -v rsync >/dev/null 2>&1; then
+    OFFSITE_STATUS="failed"
+    OFFSITE_DETAIL="已配置异地目标但本机没有 rsync"
+    err "异地上传失败: 缺少 rsync"
+  else
+    # REMOTE 形如 host:/path（经 ssh）或无冒号的本地路径（本地 rsync，用于演练）。
+    # 目标描述会写进 manifest；凭据不在其中（走 ssh 密钥/agent）。
+    case "$REMOTE" in
+      *:*) RSYNC_E="-e ssh" ;;
+      *)   RSYNC_E="" ;;
+    esac
+    # shellcheck disable=SC2086
+    if rsync -a --chmod=D700,F600 $RSYNC_E $REMOTE_OPTS "$DEST/" "$REMOTE/$TS/"; then
+      OFFSITE_STATUS="uploaded"
+      OFFSITE_DETAIL="rsync 完成"
+      log "异地上传完成: $REMOTE/$TS/"
+    else
+      OFFSITE_STATUS="failed"
+      OFFSITE_DETAIL="rsync 执行失败"
+      err "异地上传失败: rsync 到 $REMOTE 未成功"
+    fi
+    # 上传结果写回本地 manifest（pending → 终态），重算校验和行；
+    # 成功上传时把终态 manifest + SHA256SUMS 补传到异地——异地副本
+    # 因此是完整可校验的产物（restore-verify 可直接对异地副本运行）。
+    python3 - "$DEST/manifest.json" "$OFFSITE_STATUS" "$OFFSITE_DETAIL" <<'PYEOF'
+import json, sys, os
+path, status, detail = sys.argv[1:4]
+with open(path) as fh:
+    m = json.load(fh)
+m["offsite"]["status"] = status
+m["offsite"]["detail"] = detail
+m["warnings"] = [w for w in m["warnings"] if w != "未配置异地目标：备份只有本机副本"]
+if status != "uploaded":
+    m["warnings"].append("异地上传未完成：备份只有本机副本")
+with open(path, "w") as fh:
+    json.dump(m, fh, ensure_ascii=False, indent=2)
+    fh.write("\n")
+os.chmod(path, 0o600)
+PYEOF
+    ( cd "$DEST" && {
+        grep -v ' manifest\.json$' SHA256SUMS 2>/dev/null
+        if command -v sha256sum >/dev/null 2>&1; then sha256sum manifest.json; else shasum -a 256 manifest.json; fi
+      } > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS )
+    chmod 600 "$DEST/SHA256SUMS" 2>/dev/null || true
+    if [ "$OFFSITE_STATUS" = "uploaded" ]; then
+      # 终态 manifest 补传：必须用 --checksum——首次上传与 python 重写可能落在
+      # 同一秒且文件大小相同，rsync 默认的 mtime+size 快速检查会误判"没变"而跳过
+      # shellcheck disable=SC2086
+      rsync -a --checksum --chmod=D700,F600 $RSYNC_E $REMOTE_OPTS "$DEST/manifest.json" "$DEST/SHA256SUMS" "$REMOTE/$TS/" 2>/dev/null \
+        || err "警告: 终态 manifest 补传失败（异地副本 manifest 停留在 pending 状态，数据产物完整）"
+    fi
+  fi
+fi
 
 # ── 本地保留清理 ─────────────────────────────────────────────────────────
 if [ "$PRUNE_KEEP" -gt 0 ] && [ "$OVERALL" != "failed" ]; then
@@ -442,14 +565,19 @@ fi
 
 # ── 总结 ────────────────────────────────────────────────────────────────
 TOTAL_BYTES=$(du -sk "$DEST" 2>/dev/null | awk '{print $1}')
+MISSING_REQ_COUNT=$(printf '%s' "$MISSING_REQ_JSON" | jq 'length')
+if [ "$OVERALL" = "failed" ]; then
+  err "备份未完整完成（失败项见 manifest.json 的 failedItems），产物保留于 $DEST 供排查"
+  exit 1
+fi
 if [ "$OFFSITE_STATUS" = "failed" ]; then
   err "备份完成但异地上传失败（本机副本保留于 $DEST，${TOTAL_BYTES}K）"
   exit 2
 fi
-if [ "$OVERALL" = "failed" ]; then
-  err "备份未完整完成（失败项见 manifest.json），产物保留于 $DEST 供排查"
-  exit 1
+log "备份完成: $DEST（约 ${TOTAL_BYTES}K，数据库 $(printf '%s' "$DB_JSON" | jq 'length') 个，卷 ${VOL_DONE_COUNT} 个，etc-yx=$ETC_YX_STATUS，异地=$OFFSITE_STATUS，缺失声明卷=${MISSING_REQ_COUNT}）"
+if [ "$OVERALL" = "partial_warnings" ]; then
+  err "警告: 备份不完整（partial_warnings，详见 manifest warnings）——需要人工核对"
+  exit 4
 fi
-log "备份完成: $DEST（约 ${TOTAL_BYTES}K，数据库 $(printf '%s' "$DB_JSON" | jq 'length') 个，卷 ${VOL_DONE_COUNT} 个，etc-yx=$ETC_YX_STATUS，异地=$OFFSITE_STATUS）"
 [ "$OFFSITE_STATUS" = "not_configured" ] && exit 3
 exit 0
