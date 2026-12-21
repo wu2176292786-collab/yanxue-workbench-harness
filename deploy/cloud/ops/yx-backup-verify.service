@@ -1,0 +1,29 @@
+# yx-backup-verify.service — 每周恢复演练（仓库内模板）
+#
+# 恢复校验是「备份到底有没有用」的唯一证据。每周对最新一份产物做一次
+# 完整恢复校验：临时 PostgreSQL 容器内恢复两个库并逐表核对行数。
+#
+# 退出码语义（监控接线读这里）：
+#   0  通过（完整备份 + 数据层全部对得上）——唯一的"没事"信号
+#   1  校验失败（失败产物/行数不符/篡改）  —— unit failed
+#   2  用法/环境问题                       —— unit failed
+#   4  产物本身是 partial_warnings          —— unit failed（有意为之：不完整
+#      的备份即便数据层全对也不给绿灯，必须有人看）
+#
+# 安装同 yx-backup.service。校验在备份机上原地进行（临时容器，不碰生产库）。
+[Unit]
+Description=yx workbench backup restore verification drill
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/root/yx-backups/daily
+
+[Service]
+Type=oneshot
+# 对最新一份产物做恢复校验；没有产物时如实失败（find 不到目录 → 退出 2）
+ExecStart=/bin/sh -c 'latest=$(ls -d /root/yx-backups/daily/2*/ 2>/dev/null | sort -r | head -1); [ -n "$latest" ] || { echo "no backup artifacts found" >&2; exit 2; }; exec /root/yx-workbench-cloud/deploy/cloud/ops/restore-verify.sh "$latest"'
+UMask=0077
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=7200
+SyslogIdentifier=yx-backup-verify

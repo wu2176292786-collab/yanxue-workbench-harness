@@ -1,0 +1,13 @@
+# yx-backup.timer — 每日备份定时器（仓库内模板）
+# 每天 UTC 03:00（北京时间 11:00，业务低峰）±15 分钟随机抖动；
+# 开机补跑错过的备份（Persistent=true）。
+[Unit]
+Description=Daily yx workbench backup
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target
