@@ -267,7 +267,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (!expected || typeof raw !== "string") throw new AppError("forbidden");
     const a = Buffer.from(raw, "utf8");
     const b = Buffer.from(expected, "utf8");
-    if (a.length !== b.length || !yxTimingSafeEqual(a, b)) throw new AppError("forbidden");
+    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new AppError("forbidden");
   }
 
   /** 从 admin 表单解析定价更新（字段名由 admin-pages 生成）。 */
