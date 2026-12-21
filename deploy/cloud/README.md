@@ -416,8 +416,9 @@ bash deploy.sh
   占位目录，与生产默认一致。
 - **证书复用生产的自签证书**（`./caddy/certs` 只读共享）：预发访问一律
   `curl -k`/`--resolve` 本机形态，不签独立证书。
-- **内存开销**：预发全套常驻服务内存上限合计约 6GB（实际常驻远低于上限），
-  实例另计。`YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
+- **内存开销**：预发全套常驻服务实测常驻约 1.9GB（工作包验证实测；
+  mem_limit 上限合计更高但通常不触及），实例另计（每个约 150-250MB）。
+  `YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
   `.env.staging` 默认调低；内存紧张的生产机考虑闲时 `staging-down.sh`。
 - **预热池与实例命名**：实例名跨项目不区分（`yx-inst-<随机>`），这是既有
   命名设计；`staging-down.sh` 按网络归属识别，不会误删生产实例。
