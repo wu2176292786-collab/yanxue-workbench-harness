@@ -28,7 +28,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/images/handbook-render/Dockerfile
-    image: yx-handbook-render:wave2
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-handbook-render:${YX_TAG:-untagged}
     restart: unless-stopped
     environment:
       NODE_ENV: production

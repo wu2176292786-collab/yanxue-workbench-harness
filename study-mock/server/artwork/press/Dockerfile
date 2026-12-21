@@ -10,6 +10,8 @@ COPY artwork/upscale.py ./artwork/
 COPY artwork/vendor/realesr-animevideov3-x4.param artwork/vendor/realesr-animevideov3-x4.bin ./artwork/vendor/
 COPY artwork/press/ ./artwork/press/
 ENV YX_PRESS_DIR=/press PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 USER 1000:1000
 HEALTHCHECK --interval=10s --timeout=5s CMD ["python","artwork/press/worker.py","--health"]
 ENTRYPOINT ["python","artwork/press/worker.py"]

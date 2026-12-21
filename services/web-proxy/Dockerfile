@@ -10,6 +10,8 @@ RUN mkdir -p /var/log/yx-web-proxy && chown -R node:node /var/log/yx-web-proxy
 
 WORKDIR /app/web-proxy
 ENV NODE_ENV=production
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 8099
 USER node
 CMD ["node", "src/main.ts"]

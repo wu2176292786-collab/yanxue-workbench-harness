@@ -43,10 +43,12 @@ if [ "$FULL" = "1" ]; then
   for vol in yx-cloud_spawner-pgdata yx-cloud_litellm-pgdata yx-cloud_image-quota-redis yx-cloud_study-data; do
     docker volume rm -f "$vol" >/dev/null 2>&1 && echo "  removed volume $vol"
   done
-  for img in yx-spawner:wave2 yx-study-backend:wave2 yx-gateway-front:wave2 yx-harness:cloud-amd64; do
-    docker image rm "$img" >/dev/null 2>&1 && echo "  removed image $img"
+  # 一方镜像统一打 org.opencontainers.image.revision label（yx-litellm:cloud 兜底也有），
+  # 按 label 删除；历史固定标签镜像（wave2 等）无 label，只能手动清理。
+  for img in $(docker image ls -q --filter "label=org.opencontainers.image.revision" | sort -u); do
+    docker image rm "$img" >/dev/null 2>&1 && echo "  removed image ${img:0:19}"
   done
-  echo "  数据卷与镜像已删除"
+  echo "  数据卷与带溯源 label 的镜像已删除"
 else
   echo "  保留数据卷（spawner-pgdata/litellm-pgdata/redis/study-data）与镜像；--full 可全部删除"
 fi

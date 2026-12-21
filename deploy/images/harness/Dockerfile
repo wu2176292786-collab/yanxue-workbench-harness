@@ -234,6 +234,10 @@ ENV NODE_ENV=production \
 USER harness
 WORKDIR /data/workspace
 
+# 镜像溯源：deploy.sh 以构建时的完整提交号填充（docker inspect 可读）。
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
+
 # 实例端口只在 tenant-net 内可达，不 publish 到宿主机（生产）。
 EXPOSE 3180
 

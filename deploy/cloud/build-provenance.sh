@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# 构建溯源检查（镜像可追溯性，docs/plans/2026-12-21-architecture-hardening.md 问题 1）。
+#
+# 由 deploy.sh 在任何构建/编排动作之前调用：
+#
+#   eval "$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")"
+#
+# 检查通过时向 stdout 打印两行赋值（YX_TAG / YX_REVISION），调用方 eval 后导出；
+# 检查失败时把原因写进 stderr 并 exit 1，stdout 不输出任何内容。
+#
+# 拒绝规则（设计取舍，不是技术限制）：
+#   1. 工作树必须干净（含未跟踪文件）——部署内容必须与提交逐字节一致；
+#   2. HEAD 必须已在任意 origin/* 远端分支上——部署内容必须对其他开发者可见、
+#      可评审、可回滚到同一提交；
+#   两者都是在「部署」这个动作上把「镜像对不上提交」变成不可能，而不是检查
+#   「有没有未保存的草稿」。
+#
+# fetch 注意：尝试 git fetch origin 刷新远端引用；失败（离线/凭证）只警告，
+# 仍按本地已知的远端引用判定。fetch 失败不会让已推送的提交被拒绝，但会让
+# 「刚刚推上去」的提交在本机还没刷新时被拒绝——此时重试或先手动 fetch。
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "${1:-.}" && pwd)"
+
+echoerr() { echo "$*" >&2; }
+
+# ── 1. 工作树必须干净 ─────────────────────────────────────────────────────
+status_out="$(git -C "$REPO_ROOT" status --porcelain)"
+if [ -n "$status_out" ]; then
+  echoerr "[build-provenance] FAIL: 工作树不干净——镜像标签来自提交号，未提交/未跟踪的改动不会进入镜像，部署内容无法复现。请先提交并推送（或清理）："
+  echo "$status_out" | sed -e 's/^/    /' | head -30 >&2
+  n="$(echo "$status_out" | wc -l | tr -d ' ')"
+  [ "$n" -gt 30 ] && echoerr "    …共 $n 项"
+  exit 1
+fi
+
+# ── 2. HEAD 必须已推送（出现在任意 origin/* 远端分支上）───────────────────
+head_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+if ! git -C "$REPO_ROOT" fetch origin --quiet 2>/dev/null; then
+  echoerr "[build-provenance] 警告：git fetch origin 失败（离线或凭证不可用），按本地已知的远端引用判定"
+fi
+pushed=0
+for ref in $(git -C "$REPO_ROOT" for-each-ref --format='%(objectname)' refs/remotes/origin/ 2>/dev/null); do
+  [ "$ref" = "$head_sha" ] && pushed=1 && break
+  if git -C "$REPO_ROOT" merge-base --is-ancestor "$head_sha" "$ref" 2>/dev/null; then
+    pushed=1
+    break
+  fi
+done
+if [ "$pushed" != "1" ]; then
+  echoerr "[build-provenance] FAIL: HEAD（${head_sha:0:7}）未推送到 origin——部署的镜像必须能追溯到对所有开发者可见的提交。请先 git push。"
+  exit 1
+fi
+
+# ── 3. 批次标签：同一构建批次内所有一方镜像使用同一个标签 ─────────────────
+arch="$(uname -m)"
+case "$arch" in
+  arm64|aarch64) plat="arm64" ;;
+  x86_64|amd64)  plat="amd64" ;;
+  *)             plat="$arch" ;;
+esac
+printf 'YX_TAG=%s-%s\nYX_REVISION=%s\n' "$(git -C "$REPO_ROOT" rev-parse --short=8 HEAD)" "$plat" "$head_sha"

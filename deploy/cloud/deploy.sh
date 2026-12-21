@@ -27,6 +27,20 @@ fi
 [ "$(uname -s)" = "Linux" ] || fail "本脚本只能在云服务器（Linux）上执行"
 [ "$(id -u)" -eq 0 ] || fail "需要 root（seccomp 安装 / nftables）"
 
+# ── 0. 构建溯源：干净且已推送的提交，批次标签与镜像 revision ─────────────
+# 镜像必须能追溯到提交：工作树脏或 HEAD 未推送时拒绝执行（原因见
+# docs/plans/2026-12-21-architecture-hardening.md 问题 1 与 build-provenance.sh 头注）。
+# YX_TAG=<短提交号>-<平台>：同一批次内所有一方镜像共用；YX_REVISION 是完整提交号，
+# 写入每个镜像的 org.opencontainers.image.revision label。
+# 放在一切写操作（/etc/yx、.env、镜像构建）之前：早失败，零副作用。
+eval "$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")" \
+  || fail "构建溯源检查未通过（脏工作树或未推送提交），已停止部署"
+export YX_TAG YX_REVISION
+echo "[deploy] 批次标签 yx-*:$YX_TAG（revision $YX_REVISION）"
+if grep -q '^YX_INSTANCE_IMAGE=' .env 2>/dev/null; then
+  echo "[deploy] 注意：.env 里的 YX_INSTANCE_IMAGE 已被忽略——实例镜像标签由提交号决定，请从 .env 删除该项"
+fi
+
 # 必须在写 /etc/yx、生成其他令牌、修改编排或构建镜像前完成。默认不启用 A5。
 python3 -I -B "$CLOUD_DIR/prepare-proof-env.py" .env || fail "浏览器证明配置未通过，已停止部署"
 
@@ -189,51 +203,46 @@ if ! docker info 2>/dev/null | grep -q runsc; then
 fi
 echo "  runsc registered"
 
-# ── 3. 实例镜像（amd64，按内容缓存；构建约 7 分钟）────────────────────────
-# grep 无匹配会在 pipefail 下提前退出，导致默认标签失效。环境覆盖顺序同 Compose。
-INSTANCE_IMAGE="${YX_INSTANCE_IMAGE:-$(sed -n 's/^YX_INSTANCE_IMAGE=//p' .env | tail -1)}"
-INSTANCE_IMAGE="${INSTANCE_IMAGE:-yx-harness:cloud-amd64}"
-step "3/7 实例镜像 $INSTANCE_IMAGE"
+# ── 3.1 实例镜像（按内容缓存；构建约 7 分钟）──────────────────────────────
+INSTANCE_IMAGE="yx-harness:$YX_TAG"
+step "3/8 实例镜像 $INSTANCE_IMAGE"
 # 每次按内容缓存构建，确保管理清单与本次实例镜像来自同一批输出。
-docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" "$REPO_ROOT" \
+docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" \
+  --build-arg YX_REVISION="$YX_REVISION" "$REPO_ROOT" \
   || fail "实例镜像构建失败"
 export YX_INSTANCE_IMAGE="$INSTANCE_IMAGE"
 
-# ── 3.1 浏览器镜像（Chromium；首次构建约 5–10 分钟）──────────────────────
-BROWSER_IMAGE="yx-browser:20261205"
-step "3.1/8 浏览器镜像 $BROWSER_IMAGE"
-if docker image inspect "$BROWSER_IMAGE" >/dev/null 2>&1 && [ "${BUILD_BROWSER:-0}" != "1" ]; then
-  echo "  已存在，跳过构建（强制重建：BUILD_BROWSER=1 ./deploy.sh）"
-else
-  echo "  构建中（Debian Chromium + puppeteer-core）…"
-  docker build -f "$REPO_ROOT/services/browser/Dockerfile" -t "$BROWSER_IMAGE" "$REPO_ROOT/services" \
-    || fail "浏览器镜像构建失败"
-fi
-
 # ── 4. 构建服务镜像并起栈 ────────────────────────────────────────────────
+# 一方服务镜像全部由 compose 构建，标签统一 yx-*:$YX_TAG（compose 插值），
+# revision 经 build arg 写进各 Dockerfile 的 OCI label。
 step "4/8 构建并启动 compose 栈"
+# litellm 镜像选择（在任何 compose up 之前定好）：ghcr 官方优先；云上拉不动时
+# 用 PyPI 本地构建的 yx-litellm:cloud。选择结果经环境变量 YX_LITELLM_IMAGE 传给
+# compose 插值——不再 sed -i 就地改写 compose 文件（默认链见 docker-compose.yml）。
+export YX_LITELLM_IMAGE="ghcr.io/berriai/litellm:main-stable"
+if docker image inspect ghcr.io/berriai/litellm:main-stable >/dev/null 2>&1; then
+  echo "  litellm: ghcr 官方镜像"
+elif docker image inspect yx-litellm:cloud >/dev/null 2>&1; then
+  echo "  litellm: yx-litellm:cloud（PyPI 构建兜底，本机已有）"
+  export YX_LITELLM_IMAGE="yx-litellm:cloud"
+elif docker pull ghcr.io/berriai/litellm:main-stable; then
+  echo "  litellm: ghcr 拉取完成"
+elif docker build -f "$REPO_ROOT/deploy/gateway/Dockerfile.cloud" -t yx-litellm:cloud \
+      --label "org.opencontainers.image.revision=$YX_REVISION" "$REPO_ROOT/deploy/gateway"; then
+  echo "  litellm: yx-litellm:cloud（PyPI 构建兜底，本次构建）"
+  export YX_LITELLM_IMAGE="yx-litellm:cloud"
+else
+  fail "litellm 镜像既拉不到也构建失败"
+fi
 # spawner 镜像需要宿主机 docker CLI 二进制（客户端版本与 daemon 一致；
 # download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
 cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
 trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
-$COMPOSE build spawner study-backend gateway-front web-proxy || fail "服务镜像构建失败"
-sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" yx-spawner:wave2 || fail "实例和管理台插件清单校验失败"
+$COMPOSE build spawner study-backend gateway-front web-proxy browser photo-deck study-press || fail "服务镜像构建失败"
+sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "yx-spawner:$YX_TAG" || fail "实例和管理台插件清单校验失败"
 rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
 $COMPOSE up -d --wait litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
   $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
-# litellm 镜像：ghcr 官方优先；云上拉不动时用 PyPI 本地构建的 yx-litellm:cloud
-if docker image inspect ghcr.io/berriai/litellm:main-stable >/dev/null 2>&1; then
-  echo "  litellm: ghcr 官方镜像"
-elif docker image inspect yx-litellm:cloud >/dev/null 2>&1; then
-  echo "  litellm: yx-litellm:cloud（PyPI 构建兜底）"
-  sed -i 's|image: ghcr.io/berriai/litellm:main-stable|image: yx-litellm:cloud|' docker-compose.yml
-elif docker pull ghcr.io/berriai/litellm:main-stable; then
-  echo "  litellm: ghcr 拉取完成"
-elif docker build -f "$REPO_ROOT/deploy/gateway/Dockerfile.cloud" -t yx-litellm:cloud "$REPO_ROOT/deploy/gateway"; then
-  sed -i 's|image: ghcr.io/berriai/litellm:main-stable|image: yx-litellm:cloud|' docker-compose.yml
-else
-  fail "litellm 镜像既拉不到也构建失败"
-fi
 # litellm 官方镜像缺 healthcheck 定义，单独等
 $COMPOSE up -d litellm
 echo "  等待 litellm 就绪…"
@@ -245,7 +254,7 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs yx-cloud-litellm-1）"
   sleep 2
 done
-$COMPOSE up -d gateway-front study-backend browser web-proxy spawner caddy
+$COMPOSE up -d gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy
 
 # ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
 step "5/8 Spawner 数据库迁移"

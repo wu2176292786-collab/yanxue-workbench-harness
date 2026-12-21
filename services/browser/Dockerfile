@@ -38,6 +38,8 @@ RUN mkdir -p /var/log/yx-browser && chown -R node:node /var/log/yx-browser
 WORKDIR /app/browser
 ENV NODE_ENV=production
 ENV HOME=/tmp
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 8097
 USER node
 CMD ["node", "src/main.ts"]

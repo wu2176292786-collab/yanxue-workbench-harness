@@ -108,8 +108,10 @@ services:
   # 通过 env_file 注入容器。切回 mock：编辑 /etc/yx/provider-upstream.env
   # 把四个变量指回 http://mock-upstream:18899/v1 / mock-upstream-key 后
   # `docker compose ... up -d litellm`（deploy.sh --mock 一键完成）。
+  # 镜像选择由 deploy.sh 决定（ghcr 官方 / PyPI 本地兜底），经 YX_LITELLM_IMAGE
+  # 环境变量插值——不再 sed -i 就地改写本文件。第三方镜像，不参与批次标签。
   litellm:
-    image: ghcr.io/berriai/litellm:main-stable
+    image: ${YX_LITELLM_IMAGE:-ghcr.io/berriai/litellm:main-stable}
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     env_file:
@@ -185,7 +187,9 @@ services:
     build:
       context: ../../services
       dockerfile: gateway-front/Dockerfile
-    image: yx-gateway-front:wave2
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-gateway-front:${YX_TAG:-untagged}
     restart: unless-stopped
     environment:
       YX_FRONT_PORT: "4000"
@@ -239,7 +243,9 @@ services:
     build:
       context: ../../services
       dockerfile: web-proxy/Dockerfile
-    image: yx-web-proxy:sec-20261219
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-web-proxy:${YX_TAG:-untagged}
     restart: unless-stopped
     env_file:
       - /etc/yx/search-upstream.env
@@ -299,7 +305,9 @@ services:
     build:
       context: ../../services
       dockerfile: browser/Dockerfile
-    image: yx-browser:sec-20261219
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-browser:${YX_TAG:-untagged}
     logging: *default-logging
     restart: unless-stopped
     # tini 作为 PID 1，回收 Chromium 退出后遗留的僵尸子进程（否则约 80 次
@@ -350,7 +358,9 @@ services:
     build:
       context: ../../study-mock
       dockerfile: server/Dockerfile
-    image: yx-study-backend:ncnn-printpipe-amd64
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-study-backend:${YX_TAG:-untagged}
     restart: unless-stopped
     # 2026-12-21: 512m->1024m。ncnn 超分峰值 RSS 实测 416MB（12MP 帽沿），基线 137MB，512m 必破。
     mem_limit: "1024m"
@@ -414,7 +424,12 @@ services:
   # ⚠️ uid 0 偏离模板（模板为 1000）：study-backend 以 root+cap_drop ALL 运行，
   # 非 root 工人无法写 root 创建的 sqlite——硬化收口留作后续。
   study-press:
-    image: yx-study-press:ncnn-printpipe-amd64
+    build:
+      context: ../../study-mock/server
+      dockerfile: artwork/press/Dockerfile
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-study-press:${YX_TAG:-untagged}
     restart: unless-stopped
     user: "0:0"  # 覆盖镜像 USER 1000:1000——spool 文件属 root（见上条⚠️说明）
     read_only: true
@@ -439,7 +454,9 @@ services:
     build:
       context: ../../
       dockerfile: deploy/images/photo-deck/Dockerfile
-    image: yx-photo-deck:perf-20261219
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-photo-deck:${YX_TAG:-untagged}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -505,8 +522,9 @@ services:
       context: ../../services
       dockerfile: spawner/Dockerfile
       args:
-        HARNESS_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:cloud-amd64}
-    image: yx-spawner:proxyfix-20261220
+        HARNESS_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:untagged}
+        YX_REVISION: ${YX_REVISION:-}
+    image: yx-spawner:${YX_TAG:-untagged}
     restart: unless-stopped
     mem_limit: "1024m"
     pids_limit: 256
@@ -535,7 +553,7 @@ services:
       YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
       YX_TENANT_TOKEN_ISSUER: yanxue-spawner
       YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
-      YX_INSTANCE_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:cloud-amd64}
+      YX_INSTANCE_IMAGE: ${YX_INSTANCE_IMAGE:-yx-harness:untagged}
       YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-}
       YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-}
       YX_INSTANCE_RUNTIME: runsc

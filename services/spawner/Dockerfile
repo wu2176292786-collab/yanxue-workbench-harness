@@ -44,6 +44,10 @@ RUN rm -f /app/spawner/docker-cli-binary
 
 WORKDIR /app/spawner
 ENV NODE_ENV=production
+# 镜像溯源（docs/plans/2026-12-21-architecture-hardening.md 工作包 1-1）：
+# deploy.sh 以构建时的完整提交号填充；docker inspect 可读出镜像来源提交。
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 8080
 # 以 root 运行：docker.sock 的属主组在容器里不可预知，内测阶段不处理
 # group 映射；实例容器本身仍然是完整加固。风险已写入 deploy/cloud/README.md。
