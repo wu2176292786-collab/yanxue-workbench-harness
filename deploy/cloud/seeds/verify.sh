@@ -4,14 +4,15 @@
 #   bash "$REPO_ROOT/deploy/cloud/seeds/verify.sh" "$REPO_ROOT"
 #
 # 这些种子文件被 .gitignore 忽略（git status 看不见），却会被 COPY 进镜像——
-# 「提交逐字节一致」管不到它们，所以必须由 sha256 清单单独校验，否则同一提交
+# 「提交内容一致」管不到它们，所以必须由 sha256 清单单独校验，否则同一提交
 # 在不同机器上构建出的镜像内容不同。manifest.txt 是唯一权威；种子内容变化
 # 必须改清单并走 PR。
 #
-# 语义：清单列出的每个文件必须存在且 sha256 一致；任何一个缺失/不匹配即
-# exit 1 并打印原因与补救命令（seeds/provision.sh）。文件多余不报错
-# （Dockerfile COPY 目录时多余文件也会进镜像，但这些种子的 COPY 目标即
-# 目录本体——多余文件同样影响镜像，所以 extra 文件也要列出警告）。
+# 语义：清单列出的每个文件必须存在且内容校验一致——普通文件按字节 sha256；
+# .gz 条目锚定解压后内容的 sha256（gzip 容器字节跨 zlib 实现不同，允许不同，
+# 见 manifest.txt）。任何一个缺失/不匹配即 exit 1 并打印原因与补救命令
+# （seeds/provision.sh 修复缺失损坏；清单外多余文件需人工删除——它们同样随
+# 目录 COPY 进镜像，破坏一致性）。
 #
 # 例外声明（不在清单、不进校验）：services/spawner/docker-cli-binary 由
 # deploy.sh 从宿主机复制（客户端版本必须与 daemon 一致），构建后立即删除。
@@ -52,24 +53,35 @@ while IFS= read -r line; do
   fi
 done < "$MANIFEST"
 
-# 多余文件警告（seed 目录里清单外的文件——也会随目录 COPY 进镜像，影响一致性）。
+# 多余文件检测（清单外的文件——随目录 COPY 进镜像，破坏一致性）。
+# 第二轮评审 P2-3：扫描必须覆盖整个 wheelhouse/ 树（不是只 cp311/cp312——根目录
+# 与未知子目录 cp313 的文件同样随 COPY server/artwork 进最终镜像），且要捕获
+# 符号链接与非普通文件（find 默认 -type f 漏符号链接）。
+# .tmp-download 豁免只对 fonts 有效：Dockerfile 构建期 rm -rf fonts/.tmp-download
+# 且 cp -n fonts-seed/* 的 glob 不匹配点目录，它不会进镜像；wheelhouse 下没有
+# 对应清理，不能豁免。
 extras=""
 for dir in study-mock/data study-mock/server/fonts study-mock/server/ocrdata \
-           study-mock/server/artwork/wheelhouse/cp311 study-mock/server/artwork/wheelhouse/cp312; do
+           study-mock/server/artwork/wheelhouse; do
   [ -d "$REPO_ROOT/$dir" ] || continue
+  case "$dir" in
+    study-mock/server/fonts) prune=( ! -path '*/.tmp-download/*' ) ;;
+    *) prune=() ;;
+  esac
   while IFS= read -r f; do
     rel="${f#"$REPO_ROOT"/}"
     grep -q "  $rel\$" "$MANIFEST" || extras="$extras\n  $rel"
-  done < <(find "$REPO_ROOT/$dir" -type f ! -path '*/.tmp-download/*' 2>/dev/null)
+  done < <(find "$REPO_ROOT/$dir" \( -type f -o -type l \) ${prune[@]+"${prune[@]}"} 2>/dev/null)
 done
 if [ -n "$extras" ]; then
   echo "[seeds] 警告：种子目录存在清单外文件（会随目录 COPY 进镜像，破坏一致性）：" >&2
   printf '%b\n' "$extras" >&2
+  echo "[seeds] 多余文件 provision 不会删除——请人工核对后 rm 删除，再重新校验" >&2
   fails=$((fails + 1))
 fi
 
 if [ "$fails" -gt 0 ]; then
-  echo "[seeds] 校验失败（$fails 项）。补齐/修复：bash deploy/cloud/seeds/provision.sh \"$REPO_ROOT\"（下载后自动复检）" >&2
+  echo "[seeds] 校验失败（$fails 项）。缺失/损坏的条目用 bash deploy/cloud/seeds/provision.sh \"$REPO_ROOT\" 补齐（下载后自动复检）；清单外多余文件需人工删除（见上）。" >&2
   exit 1
 fi
 echo "[seeds] 构建种子校验通过（$checked 个文件 sha256 全符，无清单外文件）"

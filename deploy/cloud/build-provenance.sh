@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # 构建溯源检查（镜像可追溯性，docs/plans/2026-12-21-architecture-hardening.md 问题 1）。
 #
-# 由 deploy.sh 在任何构建/编排动作之前调用：
+# 由 deploy.sh 在任何构建/编排动作之前调用。正确调用形态（先 unset 防环境残留、
+# 退出码单独捕获——绝不能写 eval "$(script)" || fail：命令替换失败时 eval "" 返回 0，
+# || 分支永不执行，且调用方残留的旧 YX_TAG/YX_REVISION 会让门禁 FAIL 后带 stale 标签继续）：
 #
-#   eval "$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")"
+#   unset YX_TAG YX_REVISION
+#   if ! prov="$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")"; then
+#     fail "构建溯源检查未通过"
+#   fi
+#   eval "$prov"
 #
 # 检查通过时向 stdout 打印两行赋值（YX_TAG / YX_REVISION），调用方 eval 后导出；
 # 检查失败时把原因写进 stderr 并 exit 1，stdout 不输出任何内容。

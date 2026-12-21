@@ -55,7 +55,7 @@ if [ "$FULL" = "1" ]; then
       kept=$((kept + 1)) && echo "  保留镜像 ${img:0:19}（$(echo "$out" | head -1 | cut -c1-100)）"
     fi
   done
-  echo "  镜像清理：删除 $removed 个，保留 $kept 个（被容器引用）"
+  echo "  镜像清理：删除 $removed 个，保留 $kept 个（原因见上行原话——多为被容器引用，也可能是多 tag 共享同一镜像 ID）"
   echo "  注意：无 revision label 的历史镜像（wave2 / sec-2026* / 旧 yx-litellm:cloud 缓存）不在此范围，需手动 docker image ls 'yx-*' 核对清理"
 else
   echo "  保留数据卷（spawner-pgdata/litellm-pgdata/redis/study-data）与镜像；--full 可全部删除"
