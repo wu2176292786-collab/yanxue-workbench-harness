@@ -6,7 +6,7 @@
  *   node scripts/check.mjs                 跑全部
  *   node scripts/check.mjs --install       缺 node_modules 的包先 npm ci
  *   node scripts/check.mjs --only plugins/study-planning,study-mock/server
- *   node scripts/check.mjs --changed origin/task/cloud-wave2   只跑相对这个提交有改动的包（跨包检查总是跑）
+ *   node scripts/check.mjs --changed origin/main   只跑相对这个提交有改动的包（跨包检查总是跑）
  *   node scripts/check.mjs --json out.json 另存一份机器可读的结果
  *
  * 已知失败记在 scripts/check-baseline.json：某一步允许最多失败几个用例。超过就算新增失败；

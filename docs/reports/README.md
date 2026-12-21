@@ -5,7 +5,8 @@
 
 仍在维护、会随代码改动的文档不在这里：
 
-- 仓库根目录：`AGENTS.md`（给 Agent 的工作指南）、`CONTRIBUTING.md`、`DEPLOY-PLAN.md`、`DEPLOY-RESUME.md`、
+- 仓库根目录：`README.md`（目录与架构的对应）、`AGENTS.md`（给 Agent 的工作指南）、`CONTRIBUTING.md`、
+  `OPS-HANDOVER.md`（生产运维）、`DEPLOY-PLAN.md`、`DEPLOY-RESUME.md`、
   `P15-API-CONTRACT.md`（接口契约）、`MATERIAL-SIZES.md`、`SOURCES.md`（参考图来源与版权）。
 - `docs/plans/`：各项工作的计划。
 - `docs/deploy/`：部署契约、决策记录、测试记录。

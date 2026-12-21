@@ -1,0 +1,97 @@
+# 研学 Agent 架构说明
+
+本文说明生产上有哪些运行单元、它们的源码在仓库哪里、数据存在哪里。内容以 2026-12-21 对生产的只读核对为准，当时的原样记录在 `deploy/cloud/prod-snapshot/2026-12-21/`。部署操作见 `OPS-HANDOVER.md`。
+
+## 请求怎么走
+
+```mermaid
+flowchart TD
+  U[用户浏览器] --> R[旧机 socat 转发 :9500]
+  R --> C[Caddy，TLS 终止]
+  C --> S[spawner]
+  S -->|实例子域代理| I[用户的 Harness 实例]
+  I -->|模型调用| G[gateway-front]
+  G --> L[LiteLLM]
+  L --> M[模型上游]
+  I -->|/study/api| B[study-backend]
+  I -->|搜索、抓取、地图、知识库| W[web-proxy]
+  W --> K[yanxue-kb]
+  S -->|/__yx/photo-deck| P[photo-deck]
+  B -->|sqlite 队列| X[study-press]
+```
+
+浏览器的每个请求都先到 spawner。spawner 验证会话后，把实例子域的请求代理给该用户的实例，并对用户在工作台里的写操作附上浏览器操作证明。实例里的插件再去调研学后端、模型网关和联网代理。
+
+## 三层
+
+**平台层**管账号、实例和钱，不懂研学业务。
+
+**业务后端**保存研学业务数据，是这些数据的唯一写入方。规则在后端强制，界面和 Agent 工具都经过同一套检查。
+
+**Agent 运行时**是每个用户一个的 Harness 实例，跑在 gVisor 里。插件分两半：Client 是浏览器里的界面，Host 是给 Agent 用的工具。
+
+## 运行单元
+
+| 容器 | 层 | 源码 | 说明 |
+|---|---|---|---|
+| `caddy` | 平台 | `deploy/cloud/caddy` | 公网入口，TLS，落地页静态文件 |
+| `spawner` | 平台 | `services/spawner` | 账号与会话、实例生命周期、积分、管理台、商机雷达后台、实例子域代理、photo-deck 桥。挂着 docker.sock |
+| `spawner-pg` | 平台 | 无 | 平台库：用户、会话、实例、积分、雷达 |
+| `gateway-front` | 平台 | `services/gateway-front`、`services/image-quota` | 模型网关前置：并发、错误归一、生图计量 |
+| `litellm`、`litellm-pg` | 平台 | `deploy/gateway` | 模型路由、虚拟密钥、用量明细；钩子 `hooks/yanxue_guard.py` 做白名单和积分预留 |
+| `redis` | 平台 | 无 | 生图配额计数 |
+| `web-proxy` | 平台 | `services/web-proxy` | 实例的搜索、抓取、地图、知识库查询出口；上游密钥只在这里 |
+| `browser` | 平台 | `services/browser` | 无头浏览器，供实例浏览网页 |
+| `study-backend` | 业务后端 | `study-mock/server` | 项目、策划、企业库、物料、模板、素材、A5 手册、印前处理 |
+| `study-press` | 业务后端 | `study-mock/server/artwork/press` | 制版工人，无网络，经 sqlite 队列与后端通信 |
+| `photo-deck` | 业务后端 | `plugins/study-photo-deck/server`、`deploy/images/photo-deck` | 实景照片 PPT 工作区服务 |
+| `a5-renderer` | 业务后端 | `deploy/images/student-a5-renderer` | A5 学生手册渲染 |
+| `handbook-render` | 业务后端 | `services/handbook-render` | 手册隔离渲染签名。已进主干，未部署 |
+| `yx-inst-*` | Agent 运行时 | `deploy/images/harness`、`plugins/*` | 每个用户一个实例，由 spawner 创建 |
+| `yanxue-kb-*` | 独立系统 | 不在本仓库 | 研学知识库，独立 compose，源码在新机 `/root/yanxue-kb` |
+
+## 数据存在哪里
+
+| 存放处 | 内容 | 谁写 |
+|---|---|---|
+| `spawner-pg` | 用户、会话、实例、积分账、雷达 | spawner |
+| `litellm-pg` | 虚拟密钥、用量明细 | LiteLLM |
+| `redis` | 每日生图计数 | gateway-front |
+| 卷 `study-data`（JSONL 文件） | 项目、策划、企业库、素材索引、模板、埋点 | study-backend |
+| 卷 `press-spool`（sqlite） | 制版队列 | study-backend、study-press |
+| 卷 `photo-deck-data` | 每个用户的 PPT 工作区 | photo-deck |
+| 租户卷 `yx-tenant-*` | Harness 会话、团单文件（`study-trip-workflow`） | 实例 |
+| `yanxue-kb` 的 sqlite | 知识库索引 | yanxue-kb |
+| 浏览器本地存储 | 图像工作台各物料的填写内容与历史 | 界面 |
+
+研学后端的代码同时支持 PostgreSQL（迁移在 `study-mock/server/migrations`），生产没有配置数据库地址，所以用的是 JSONL。
+
+## 身份与隔离
+
+- 租户身份来自 spawner 签发的租户凭据，后端只认它，不认请求里自报的租户号。
+- 「是不是用户本人操作」由浏览器操作证明决定：spawner 代理对用户的写请求签名，后端验签；没有签名的一律按 Agent 处理。
+- 实例跑在 gVisor 里，实例之间不能互访，出网只能经 web-proxy 和 browser。这靠宿主机的 nftables 规则，Docker 网络重建后要重套。
+- 模型密钥是实例作用域的虚拟密钥，上游真实密钥只在 LiteLLM 和 web-proxy。
+
+## 界面由哪些部分组成
+
+界面没有单一的前端工程：
+
+- spawner 自己渲染登录页和管理台；落地页是 Caddy 直接发的静态文件（`deploy/cloud/landing`）。
+- 实例里是 Harness 自带的外壳，加上各插件的 Client。`study-material-design` 提供导航和项目空间，其他插件往它的位置上注册页面和标签。
+- 图像工作台是第三方插件 `dsh-image-gen`。镜像构建时用 `deploy/images/harness/patch-image-gen.mjs` 打补丁开出物料库的位置；spawner 代理里还有一层在线补丁 `proxy/smooth-drag-patch.ts`。
+- PPT 工作区是 photo-deck 服务输出的页面，以 iframe 嵌进实例。
+
+## 已知的结构问题
+
+这些是核对时确认的事实，处理方案见 [repo-restructure-plan.md](repo-restructure-plan.md) 和 `OPS-HANDOVER.md`。
+
+1. 生产业务后端的目录叫 `study-mock`，镜像叫 `yx-study-backend`。
+2. photo-deck 是独立服务，源码却在插件目录里。
+3. 对第三方生图插件有两层补丁，一层在镜像构建时，一层在 spawner 代理里在线改响应。
+4. PPT 有三套实现：`study-deck-studio`、gateway-front 里的 showcase 通道、`study-photo-deck`。
+5. 团单数据在实例的租户卷里，和研学后端的项目不连。
+6. spawner 除了平台职责，还承担商机雷达后台、photo-deck 桥和在线补丁，同时挂着 docker.sock。
+7. 所有租户的业务数据是同一个卷里的 JSONL 文件，没有事务。
+8. 生产 compose 里各服务的配置血统不一致：多数只用基础文件，`a5-renderer` 还挂着 9 个旧 overlay，`photo-deck` 另有一个 overlay。
+9. 镜像标签是功能名，镜像上没有提交号，无法从镜像反查源码版本。

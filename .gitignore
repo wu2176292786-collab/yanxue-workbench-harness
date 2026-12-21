@@ -82,3 +82,10 @@ plugins/study-trip-workflow/*.tgz
 
 # issue-loop 回归输出（每轮重跑都会变，不入库；报告摘要由任务报告引用）
 loadtest/issue-loop/out/
+
+# macOS 打包/同步带出来的资源分叉文件与缓存
+._*
+.DS_Store
+
+# 部署同步时写入的版本标记（不是源码；以 git 提交和镜像标签为准）
+/REVISION

@@ -270,7 +270,7 @@ deferred、无连接实例 4 秒滚动。完整实录见 `AGENTS.md` 同日期�
 - web-proxy 的 tenant-net IP `172.32.40.12` 是 base compose `ipv4_address` 静态钉死的，正常重建不变；但若有人改动/删除钉死配置或换子网，全部运行中实例的 rag/search/browse 会断（实例 env 硬编码该 IP，spawner `config.ts` 默认值同款），必须滚动实例
 - Dockerfile 不要恢复 `--extra-index-url https://pypi.org/simple`（服务器直连 pypi.org 会卡死，备份在 `backend/Dockerfile.bak-pypi`）
 - KB 系统本身无 MCP 功能，纯 REST/JSON（`/api/query`、`/api/documents`、`/api/upload` 等，FastAPI 自带 `/docs`）
-- 检索质量评测与租户隔离/IP 加固方案：仓库根目录 `KB-RAG-EVALUATION.md`（2026-12-16，含 6 组实测数据）
+- 检索质量评测与租户隔离/IP 加固方案：`docs/reports/KB-RAG-EVALUATION.md`（2026-12-16，含 6 组实测数据）
 
 ---
 

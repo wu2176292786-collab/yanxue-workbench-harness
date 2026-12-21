@@ -4,7 +4,8 @@
 
 ## 1. 分支约定
 
-- 创建分支和 PR 前用 `git ls-remote --symref origin HEAD` 确认远端默认分支。此次审计基线为 `task/cloud-wave2` 的 `7646e45`，当时 `main` 落后 127 个提交。禁止直接向 `main` 推送，所有改动走 PR。
+- 主干是 `main`，它等于生产应当运行的代码。2026-12-21 之前主干是 `task/cloud-wave2`，该分支保留作过渡，不再接收新的 PR。禁止直接向 `main` 推送，所有改动走 PR。
+- 服务器上不改代码。线上需要的改动先进分支、过 PR，再从 git 构建部署；发现服务器上有仓库里没有的改动，先收进仓库再继续。
 - `task/<ID>-<简述>`：每个任务一个分支，例如 `task/0.1-git-init`、`task/3.3-instance-lifecycle`。
 - 一个任务 = 一个 worktree = 一个分支。任务完成后提 PR，合并前由评审智能体交叉评审。
 
@@ -24,17 +25,19 @@ docs(deploy): 补充 SPIKE-03 结论
 
 - 一个任务只改第 4 节分配给它的目录。需要改别人的目录时，先在 `docs/deploy/contracts/` 提接口契约变更，由该目录负责人实现。
 - **禁止修改**：`upstream/`（上游只读副本）、他人正在进行中的分支、`dsh-home/sessions/` 等运行数据。
-- 目录规划（摘自 DEPLOY-PLAN 第 4 节）：
+- 目录规划（每个目录对应哪一层、生产上是什么，见 [README.md](README.md)）：
 
 ```
 upstream/                     # 只读，不修改，不入库（获取方式见 docs/deploy/upstream.md）
-plugins/                      # 研学插件
+plugins/                      # 研学插件（装进实例的界面和 Agent 工具）
 dsh-home/profiles/study/      # 本机开发 profile（只提交配置结构）
-deploy/                       # 部署：镜像 / profile / gateway / caddy / compose / security / ops
-services/                     # spawner / mock-llm / image-queue
-study-mock/                   # 研学 mock 后端
+deploy/                       # 部署：镜像 / profile / gateway / caddy / compose / security
+services/                     # 平台层服务：spawner / gateway-front / web-proxy / browser 等
+study-mock/                   # 研学数据后端（生产服务，目录名是历史遗留）
+evals/                        # Agent 评测
 loadtest/                     # k6 场景脚本与报告
-docs/deploy/                  # 契约、决策记录、测试记录、任务报告
+docs/                         # 架构、计划、部署契约与记录、一次性报告
+legacy/ experiments/          # 早期验证代码和实验快照，不参与生产构建
 ```
 
 ## 4. 密钥禁令（强制）
@@ -65,7 +68,7 @@ sh scripts/fetch-upstream.sh
 ./start-mock.sh
 ```
 
-依赖安装：各 `plugins/*`、`study-mock/server`、`mp-automation` 均为独立 npm 工程，进入目录执行 `npm ci`（或 `pnpm install`）。`plugins/*/lib/` 是构建产物，克隆后需 `npm run build`。
+依赖安装：各 `plugins/*`、`services/*`、`study-mock/server` 均为独立 npm 工程，进入目录执行 `npm ci`（或 `pnpm install`）。`plugins/*/lib/` 是构建产物，克隆后需 `npm run build`。
 
 ## 6. PR 交付标准（DEPLOY-PLAN 第 7 节第 7 条）
 
@@ -73,7 +76,7 @@ sh scripts/fetch-upstream.sh
 
 ```sh
 node scripts/check.mjs --install          # 全部包的 test / typecheck / build + 跨包检查
-node scripts/check.mjs --changed origin/task/cloud-wave2   # 只跑有改动的包
+node scripts/check.mjs --changed origin/main   # 只跑有改动的包
 ```
 
 GitHub 上每个 PR 会自动跑同一个脚本（`.github/workflows/check.yml`），另外用 gitleaks 扫这次改动里的密钥。
