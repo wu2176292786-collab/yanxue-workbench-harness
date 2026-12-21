@@ -6,7 +6,7 @@ name: check
 on:
   pull_request:
   push:
-    branches: ['task/**', 'fix/**', 'release/**', 'feat/**']
+    branches: ['main', 'task/**', 'fix/**', 'release/**', 'feat/**']
 
 permissions:
   contents: read
