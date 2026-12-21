@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# 预发环境（staging）起栈（在云服务器的仓库副本里执行）。
+#
+#   cd /root/yx-workbench-cloud/deploy/cloud
+#   bash staging-up.sh              # 起/更新预发栈（镜像已构建时用）
+#   bash staging-up.sh --init       # 首次：生成 .env.staging 与宿主配置树
+#   bash staging-up.sh --build      # 按提交号构建镜像（与生产同源）后起栈
+#
+# 这是什么（docs/plans/2026-12-21-architecture-hardening.md 问题 4，工作包 1-5）：
+#   预发是同一台机上的第二个 compose 项目（yx-staging），与生产（yx-cloud）
+#   同时运行互不影响——隔离面全部来自 compose 插值变量（base 文件不加 overlay、
+#   无第二份 compose），默认值与生产逐字节一致，预发用 .env.staging 偏移：
+#     端口段     9500/443/9511 → 127.0.0.1:19500/19443/19511（不绑公网）
+#     网络名     yx-*-net → yx-staging-*-net（compose project 前缀不自动作用于
+#                显式命名网络，全靠插值；tenant-net 另换子网 172.32.41.0/24）
+#     卷名       命名卷自动带项目前缀（yx-staging_*），与 yx-cloud_* 天然隔离
+#     宿主配置   /etc/yx → $YX_STAGING_HOST_ROOT/etc（预发自备 mock 上游密钥，
+#                绝不读生产的 provider-upstream.env / minimax.env / tokenfree.env）
+#     密钥/DB    .env.staging 独立随机生成，spawner-pg/litellm-pg 是独立卷
+#   镜像来源：与生产同一份 release-manifest.env——预发验证的就是生产将跑的镜像。
+#
+# 零费用保证：staging-up.sh 写出的 provider-upstream.env 永远是 mock 值
+# （http://mock-upstream:18899/v1 + mock-upstream-key），且脚本不接受任何
+# 覆盖参数——预发没有真实上游密钥的输入路径，secret 面设计上就不存在。
+#
+# 有意不做（README「预发环境」一节有完整清单）：
+#   - nftables 二层白名单：表名 bridge yx_tenant 全局唯一，预发应用会覆盖生产
+#     的规则（deploy/security 目录，不在本工作包范围，记为范围外问题）。
+#     预发的实例互访隔离只有 internal 网络一层；smoke 的二层用例用 --skip-l2。
+#   - DNS/证书：复用生产同域名的自签证书（只读共享），curl -k + --resolve 访问。
+#   - A5 付费试点：预发不承载付费路径验证（总开关不入 .env.staging）。
+
+set +x  # 即使调用方开启跟踪也不输出密钥
+set -euo pipefail
+
+CLOUD_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$CLOUD_DIR/../.." && pwd)"
+cd "$CLOUD_DIR"
+
+PROJECT=yx-staging
+ENV_FILE=.env.staging
+HOST_ROOT_DEFAULT=/var/lib/yx-staging
+COMPOSE="docker compose -p $PROJECT -f docker-compose.yml --env-file $ENV_FILE --env-file release-manifest.env"
+
+fail() { echo "[staging-up] FAIL: $*" >&2; exit 1; }
+step() { echo; echo "==[staging-up]== $*"; }
+
+MODE=up
+for arg in "$@"; do
+  case "$arg" in
+    --init) MODE=init ;;
+    --build) MODE=build ;;
+    *) fail "未知参数：$arg（支持 --init / --build）" ;;
+  esac
+done
+
+command -v docker >/dev/null 2>&1 || fail "docker 不可用"
+docker compose version >/dev/null 2>&1 || fail "docker compose（v2）不可用"
+
+# ── .env.staging 与宿主配置树初始化（幂等，密钥只填缺失项）────────────────
+# 宿主配置树根目录可用环境变量覆盖（本机验证用）：YX_STAGING_HOST_ROOT。
+# 该覆盖值同时写进 .env.staging 的 YX_HOST_ETC 等变量，保持一处来源。
+HOST_ROOT="${YX_STAGING_HOST_ROOT:-$HOST_ROOT_DEFAULT}"
+
+gen_hex() { openssl rand -hex 32; }
+env_set() {
+  # env_set <key> <value> —— 缺失或空值才写入，已有值保留（密钥不轮换）。
+  local key="$1" val="$2"
+  if grep -q "^${key}=.\\+" "$ENV_FILE" 2>/dev/null; then return 0; fi
+  if grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
+    sed -i.bak -e "s|^${key}=.*|${key}=${val}|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
+  else
+    printf '%s=%s\n' "$key" "$val" >> "$ENV_FILE"
+  fi
+}
+
+init_env() {
+  if [ ! -f "$ENV_FILE" ]; then
+    {
+      echo "# 预发环境配置（staging-up.sh --init 生成；.env.staging 已在 .gitignore）"
+      echo "# 密钥独立随机生成，与生产 .env 无关。重新生成缺失项：bash staging-up.sh --init"
+      echo ""
+    } > "$ENV_FILE"
+    chmod 0600 "$ENV_FILE"
+  fi
+  # 密钥（全部随机独立，不复制生产）
+  env_set YX_SPAWNER_PG_PASSWORD "$(gen_hex)"
+  env_set YX_LITELLM_PG_PASSWORD "$(gen_hex)"
+  env_set YX_REDIS_PASSWORD "$(gen_hex)"
+  env_set LITELLM_MASTER_KEY "sk-$(openssl rand -hex 16 | tr -d '\n')"
+  env_set YX_SESSION_SECRET "$(gen_hex)"
+  env_set YX_TENANT_TOKEN_SECRET "$(gen_hex)"
+  env_set YX_BROWSER_PROOF_KEY "$(gen_hex)"
+  env_set YX_PLATFORM_CONFIG_TOKEN "$(gen_hex)"
+  env_set YX_BROWSER_TOKEN "$(gen_hex)"
+  env_set YX_BROWSER_PROXY_TOKEN "$(gen_hex)"
+  env_set YX_DECK_INTERNAL_SECRET "$(gen_hex)"
+  env_set YX_USD_PER_CNY "0.1390"
+  # 雷达默认 0：预发不接入真实数据源，额度关门双保险
+  env_set YX_RADAR_DAILY_CALL_LIMIT "0"
+  env_set YX_RADAR_DAILY_COIN_LIMIT "0"
+  # ── 隔离偏移（本文件存在的全部理由）──
+  env_set YX_NET_PREFIX "yx-staging"
+  env_set YX_TENANT_IPBASE "172.32.41"
+  env_set YX_CADDY_PORTMAP "127.0.0.1:19500:9500"
+  env_set YX_CADDY_RELAY_PORTMAP "127.0.0.1:19443:9500"
+  env_set YX_LITELLM_ADMIN_PORT "19511"
+  env_set YX_INSTANCE_PUBLIC_PORT "19500"
+  env_set YX_LITELLM_CONTAINER_NAME "yx-staging-litellm-1"
+  env_set YX_HOST_ETC "${HOST_ROOT}/etc"
+  env_set YX_HOST_INSPIRATION "${HOST_ROOT}/inspiration-mirror"
+  env_set YX_HOST_GATEWAY_DIR "${HOST_ROOT}/gateway"
+  # 预发规模：预热池关掉（省内存），实例上限调低——验证不需要容量。
+  env_set YX_PREWARM_SIZE "0"
+  env_set YX_MAX_INSTANCES "4"
+  chmod 0600 "$ENV_FILE"
+}
+
+init_host_tree() {
+  step "宿主配置树 ${HOST_ROOT}/etc（mock 上游密钥，零费用）"
+  mkdir -p "${HOST_ROOT}/etc/agent-config/keys" "${HOST_ROOT}/etc/agent-config/plugins" \
+           "${HOST_ROOT}/inspiration-mirror" "${HOST_ROOT}/gateway" 2>/dev/null \
+    || fail "无法创建 ${HOST_ROOT}（用 root/sudo，或设 YX_STAGING_HOST_ROOT 到可写目录）"
+  chmod 0755 "${HOST_ROOT}/etc/agent-config"
+  chmod 0700 "${HOST_ROOT}/etc/agent-config/keys" "${HOST_ROOT}/etc/agent-config/plugins"
+  # mock 上游密钥是唯一形态——预发设计上没有真实上游密钥的输入路径。
+  cat > "${HOST_ROOT}/etc/provider-upstream.env" <<'EOF'
+MINIMAX_API_BASE=http://mock-upstream:18899/v1
+MINIMAX_API_KEY=mock-upstream-key
+MINIMAX_BACKUP_API_BASE=http://mock-upstream:18899/v1
+MINIMAX_BACKUP_API_KEY=mock-upstream-key
+IMAGE_API_BASE=http://mock-upstream:18899/v1
+IMAGE_API_KEY=mock-upstream-key
+IMAGE_BACKUP_API_BASE=http://mock-upstream:18899/v1
+IMAGE_BACKUP_API_KEY=mock-upstream-key
+EOF
+  chmod 0400 "${HOST_ROOT}/etc/provider-upstream.env"
+  # 搜索上游为空：web-proxy 搜索接口如实 503，零费用零外呼。
+  printf 'DEEPSEEK_API_KEY=\n' > "${HOST_ROOT}/etc/search-upstream.env"
+  chmod 0400 "${HOST_ROOT}/etc/search-upstream.env"
+  # LiteLLM Dashboard 账号（预发排障用）
+  if [ ! -s "${HOST_ROOT}/etc/litellm-ui.env" ]; then
+    UI_PASS="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
+    printf 'UI_USERNAME=ops-admin\nUI_PASSWORD=%s\n' "$UI_PASS" > "${HOST_ROOT}/etc/litellm-ui.env"
+    chmod 0400 "${HOST_ROOT}/etc/litellm-ui.env"
+  fi
+  # seccomp profile：实例创建时 docker CLI 从容器内读宿主机同路径文件。
+  install -m 0644 "$REPO_ROOT/deploy/security/seccomp-bwrap.json" "${HOST_ROOT}/etc/seccomp-bwrap.json"
+  # gateway 目录副本：spawner 的定价双写目标是这个目录里的 litellm-config.yaml
+  #（rw 挂载）。必须独立副本——直挂生产仓库副本会让预发管理台改写生产网关配置。
+  cp -p "$REPO_ROOT/deploy/gateway/litellm-config.yaml" "${HOST_ROOT}/gateway/litellm-config.yaml" 2>/dev/null || true
+  cp -pr "$REPO_ROOT/deploy/gateway/hooks" "${HOST_ROOT}/gateway/hooks" 2>/dev/null || true
+  echo "  mock 密钥树就绪（provider-upstream/search-upstream/litellm-ui/seccomp/gateway 副本）"
+}
+
+init_env
+init_host_tree
+# 浏览器证明密钥校验与补齐（与生产同一道门；只补缺失项）
+python3 -I -B "$CLOUD_DIR/prepare-proof-env.py" "$ENV_FILE" \
+  || fail "浏览器证明配置未通过（详见上方输出）"
+echo "[staging-up] .env.staging 与宿主配置树就绪"
+
+if [ "$MODE" = "init" ]; then
+  echo "[staging-up] --init 完成。下一步：bash staging-up.sh --build（首次）或 bash staging-up.sh"
+  exit 0
+fi
+
+# ── 构建（--build）：与生产同源——同一提交号批次标签，同一份 release-manifest ──
+# 不在本脚本里重复写清单逻辑：deploy.sh 是唯一生产链。这里的构建是 deploy.sh
+# 构建段的预发镜像（同一批标签），用于「先预发验证再生产」的工作流。
+if [ "$MODE" = "build" ]; then
+  step "按提交号构建镜像（批次标签与生产同一机制）"
+  unset YX_TAG YX_REVISION
+  if ! prov="$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")"; then
+    fail "构建溯源检查未通过（脏工作树或未推送提交）"
+  fi
+  eval "$prov"
+  export YX_TAG YX_REVISION
+  echo "  批次标签 yx-*:${YX_TAG}"
+  bash "$REPO_ROOT/deploy/cloud/seeds/verify.sh" "$REPO_ROOT" \
+    || fail "构建种子校验未通过"
+
+  INSTANCE_IMAGE="yx-harness:$YX_TAG"
+  step "实例镜像 $INSTANCE_IMAGE"
+  docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" \
+    --build-arg YX_REVISION="$YX_REVISION" "$REPO_ROOT" || fail "实例镜像构建失败"
+  export YX_INSTANCE_IMAGE="$INSTANCE_IMAGE"
+
+  export YX_LITELLM_IMAGE="ghcr.io/berriai/litellm:main-stable"
+  if docker image inspect ghcr.io/berriai/litellm:main-stable >/dev/null 2>&1; then
+    echo "  litellm: ghcr 官方镜像（本机已有）"
+  elif docker pull ghcr.io/berriai/litellm:main-stable; then
+    echo "  litellm: ghcr 拉取完成"
+  else
+    fail "litellm 镜像拉取失败（预发不做 PyPI 兜底构建——需要时先跑 deploy.sh 或手工构建 yx-litellm:cloud 并改 release-manifest.env）"
+  fi
+
+  step "发布清单（与生产同一文件：预发验证的就是生产将跑的）"
+  cat > release-manifest.env <<EOF_MANIFEST
+# 发布清单：staging-up.sh --build 生成（与 deploy.sh 同一格式），勿手改；不进 git。
+YX_LITELLM_IMAGE=${YX_LITELLM_IMAGE}
+YX_SPAWNER_IMAGE=yx-spawner:${YX_TAG}
+YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:${YX_TAG}
+YX_WEB_PROXY_IMAGE=yx-web-proxy:${YX_TAG}
+YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
+YX_STUDY_BACKEND_IMAGE=yx-study-backend:${YX_TAG}
+YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
+YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
+EOF_MANIFEST
+  chmod 0644 release-manifest.env
+  # A5 派生校验（按 .env 的生产配置；预发默认态 = 关闭态派生，与生产默认一致）
+  bash "$CLOUD_DIR/write-release-manifest.sh" "$CLOUD_DIR" \
+    || fail "write-release-manifest 校验未通过"
+  cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
+  trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
+  # 预发不承载 A5 试点：构建清单固定为无钉全集（试点钉只可能出现于生产 .env，
+  # 而预发验证的是默认链；带钉服务在生产由 deploy.sh 处理）。
+  BUILD_LIST="web-proxy browser photo-deck study-press spawner gateway-front study-backend"
+  # shellcheck disable=SC2086
+  $COMPOSE build $BUILD_LIST || fail "服务镜像构建失败"
+  sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "yx-spawner:$YX_TAG" \
+    || fail "实例和管理台插件清单校验失败"
+  rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
+  echo "$INSTANCE_IMAGE" > staging-up.last-instance-image
+fi
+
+# 实例镜像标签（spawner 创建实例时用）：优先调用方环境变量；其次上次构建记录；
+# 否则 compose 字面默认 yx-harness:untagged——几乎必错，提前报出来。
+if [ -z "${YX_INSTANCE_IMAGE:-}" ]; then
+  if [ -f staging-up.last-instance-image ]; then
+    YX_INSTANCE_IMAGE="$(cat staging-up.last-instance-image)"
+    export YX_INSTANCE_IMAGE
+    echo "[staging-up] 实例镜像取上次构建记录：$YX_INSTANCE_IMAGE"
+  else
+    fail "没有实例镜像记录——先 bash staging-up.sh --build（或导出 YX_INSTANCE_IMAGE）"
+  fi
+fi
+
+[ -f release-manifest.env ] || fail "release-manifest.env 不存在——先 bash staging-up.sh --build（或在生产 deploy.sh 之后）"
+
+# ── 起栈 ─────────────────────────────────────────────────────────────────
+step "起预发栈（compose 项目 $PROJECT）"
+$COMPOSE up -d litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
+  $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
+$COMPOSE up -d litellm
+echo "  等待 litellm 就绪…"
+LITELLM_ADMIN_PORT="$(grep -E '^YX_LITELLM_ADMIN_PORT=' "$ENV_FILE" | tail -1 | cut -d= -f2)"
+LITELLM_ADMIN_PORT="${LITELLM_ADMIN_PORT:-19511}"
+for i in $(seq 1 90); do
+  if curl -fsS -o /dev/null -H "Authorization: Bearer $(grep -E '^LITELLM_MASTER_KEY=' "$ENV_FILE" | tail -1 | cut -d= -f2)" \
+      "http://127.0.0.1:${LITELLM_ADMIN_PORT}/health/readiness" 2>/dev/null; then
+    echo "  litellm ready"; break
+  fi
+  [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs ${PROJECT}-litellm-1）"
+  sleep 2
+done
+$COMPOSE up -d gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy \
+  || fail "compose up 失败"
+
+# ── 数据库迁移（与生产同一步骤）────────────────────────────────────────────
+step "Spawner 数据库迁移"
+$COMPOSE stop -t 10 spawner >/dev/null 2>&1 || true
+$COMPOSE run --rm --no-deps -T spawner node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
+$COMPOSE up -d spawner || fail "spawner 启动失败"
+
+# ── nftables 有意不做 ─────────────────────────────────────────────────────
+# bridge yx_tenant 表名全局唯一（模板硬编码），预发应用会覆盖生产的规则。
+# 预发跳过；二层隔离用例用 ./staging-smoke.sh --skip-l2（README 有说明）。
+
+step "状态"
+docker ps --filter "name=${PROJECT}-" --format "  {{.Names}}\t{{.Status}}"
+echo
+echo "  预发入口（本机）:  https://app.anxinban.art:19500 （curl -k + --resolve 或 staging-smoke.sh）"
+echo "  冒烟:  bash staging-smoke.sh          # 完整链路（含实例创建）"
+echo "        bash staging-smoke.sh --quick  # 无实例层快速验证"
+echo "  拆栈:  bash staging-down.sh          # 保留数据卷；--full 连卷一起删"

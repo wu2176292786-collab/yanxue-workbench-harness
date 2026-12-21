@@ -22,7 +22,7 @@ services:
   # 手册启用开关：spawner 只有挂本 overlay 才拿到手册服务地址和吊销令牌。
   spawner:
     environment:
-      YX_HANDBOOK_RENDER_BASE: http://172.32.40.15:8081
+      YX_HANDBOOK_RENDER_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.15:8081
       YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
 
   # 唯一持钥者：拉后端已核对章节 → python-docx/LibreOffice 渲染 → Ed25519 签名 →
@@ -41,7 +41,7 @@ services:
       YX_TENANT_TOKEN_SECRET: ${YX_TENANT_TOKEN_SECRET:?set in .env}
       YX_TENANT_TOKEN_ISSUER: yanxue-spawner
       YX_TENANT_TOKEN_AUDIENCE: yanxue-study-backend
-      YX_STUDY_API_BASE: http://172.32.40.11:8896
+      YX_STUDY_API_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.11:8896
       YX_HANDBOOK_KEYS_DIR: /data/keys
       YX_HANDBOOK_REGISTRY_FILE: /data/registry/handbook-public-keys.json
       YX_HANDBOOK_ADMIN_TOKEN: ${YX_HANDBOOK_ADMIN_TOKEN:?set in .env}
@@ -52,7 +52,7 @@ services:
       - handbook-registry:/data/registry
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.15
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.15
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8081/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 15s

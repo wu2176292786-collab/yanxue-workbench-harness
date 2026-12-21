@@ -42,20 +42,20 @@ x-a5-profile-gate: ${YX_A5_PILOT_ON:+${COMPOSE_PROFILES:?YX_A5_PILOT_ON is set b
 
 networks:
   tenant-net:
-    name: yx-tenant-net
+    name: ${YX_NET_PREFIX:-yx}-tenant-net
     internal: true
     ipam:
       config:
-        - subnet: 172.32.40.0/24
+        - subnet: ${YX_TENANT_IPBASE:-172.32.40}.0/24
   egress-net:
-    name: yx-egress-net
+    name: ${YX_NET_PREFIX:-yx}-egress-net
     driver: bridge
   spawner-net:
-    name: yx-spawner-net
+    name: ${YX_NET_PREFIX:-yx}-spawner-net
     driver: bridge
     internal: true
   litellm-net:
-    name: yx-litellm-net
+    name: ${YX_NET_PREFIX:-yx}-litellm-net
     driver: bridge
     internal: true
 
@@ -136,10 +136,10 @@ services:
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     env_file:
-      - /etc/yx/provider-upstream.env
+      - ${YX_HOST_ETC:-/etc/yx}/provider-upstream.env
       # LiteLLM 原生 Dashboard 的登录账号（UI_USERNAME/UI_PASSWORD，
       # 0400 root）；deploy.sh 首次部署时生成，密码不进 git/日志。
-      - /etc/yx/litellm-ui.env
+      - ${YX_HOST_ETC:-/etc/yx}/litellm-ui.env
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
       DATABASE_URL: postgresql://litellm:${YX_LITELLM_PG_PASSWORD:?set in .env}@litellm-pg:5432/litellm
@@ -164,14 +164,14 @@ services:
       # 管理台添加的模型目录；白名单 hook 按 mtime 读取，无需重启。
       YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
     ports:
-      - "127.0.0.1:9511:4000"
+      - "127.0.0.1:${YX_LITELLM_ADMIN_PORT:-9511}:4000"
     mem_limit: "1536m"
     pids_limit: 256
     logging: *default-logging
     volumes:
       - ../gateway/litellm-config.yaml:/app/config.yaml:ro
       - ../gateway/hooks:/app/hooks:ro
-      - /etc/yx/agent-config:/etc/yx/agent-config:ro
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:ro
     networks:
       - egress-net
       - litellm-net
@@ -251,12 +251,12 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - /etc/yx/agent-config:/etc/yx/agent-config:ro
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:ro
       # A5 付费回执卷（默认空目录；有内容只在 pilot profile 激活后由渲染链写入）。
       - a5-paid-receipts:/var/lib/yx-a5-receipts
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.10
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.10
       egress-net: {}
     depends_on:
       - litellm
@@ -279,7 +279,7 @@ services:
     image: ${YX_WEB_PROXY_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     env_file:
-      - /etc/yx/search-upstream.env
+      - ${YX_HOST_ETC:-/etc/yx}/search-upstream.env
     environment:
       YX_WEB_PROXY_PORT: "8099"
       # 与实例共用的平台统一令牌；实例侧只拿这一个值。
@@ -294,7 +294,7 @@ services:
       # 浏览器引擎（2026-12-05）：轻量抓取内容过薄时自动降级到 Chromium。
       # 浏览器容器没有默认路由；它只经本服务的 8098 CONNECT 代理出网。
       YX_BROWSER_ENABLED: "true"
-      YX_BROWSER_BASE: http://172.32.40.13:8097
+      YX_BROWSER_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.13:8097
       YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
       YX_BROWSER_PROXY_PORT: "8098"
       YX_BROWSER_PROXY_USER: yx
@@ -321,7 +321,7 @@ services:
       - web-proxy-log:/var/log/yx-web-proxy
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.12
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.12
       egress-net: {}
     depends_on:
       - browser
@@ -348,7 +348,7 @@ services:
       YX_BROWSER_PORT: "8097"
       YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
       YX_CHROMIUM_PATH: /usr/bin/chromium
-      YX_BROWSER_PROXY_URL: http://172.32.40.12:8098
+      YX_BROWSER_PROXY_URL: http://${YX_TENANT_IPBASE:-172.32.40}.12:8098
       YX_BROWSER_PROXY_USER: yx
       YX_BROWSER_PROXY_PASS: ${YX_BROWSER_PROXY_TOKEN:?set in .env}
       YX_BROWSER_TIMEOUT_MS: "30000"
@@ -372,7 +372,7 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=256m
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.13
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.13
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8097/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s
@@ -424,7 +424,7 @@ services:
       # 图像工作台「画面方案 / 视觉规范」用的文字模型：走内网网关（只有 MiniMax-M3.1-Flash）。
       # key 只存在于云上 .env（YX_STUDIO_LLM_KEY），不入库；没配 key 时后端自动退回固定模板。
       # 预算扣在 key 绑定的那个账号的钱包上（见 deploy/cloud/README.md）。
-      STUDIO_LLM_BASE_URL: http://172.32.40.10:4000/v1
+      STUDIO_LLM_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1
       STUDIO_LLM_MODEL: MiniMax-M3.1-Flash
       STUDIO_LLM_API_KEY: ${YX_STUDIO_LLM_KEY:-}
       # 手册核验（2026-12-18）：验签公钥注册表只读挂载（渲染服务写）、
@@ -434,7 +434,7 @@ services:
 
       # 策划工作台的路线/车程查询：经内网 web-proxy 访问高德（密钥只在 web-proxy 进程里）。
       # 与实例共用平台统一令牌；没配时查询端点如实 503，不影响其他功能。
-      YX_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
+      YX_WEB_PROXY_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.12:8099/v1/tools
       YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
 
       # 印刷管线（2026-12-21 ncnn 超分换血上线）：素材印前处理链总开关；
@@ -460,7 +460,7 @@ services:
       YX_STUDENT_A5_PAID_PILOT_ON: ${YX_A5_PILOT_ON:+${YX_STUDENT_A5_PAID_PILOT_ON:-0}}
       YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_PILOT_ON:+${YX_A5_BROWSER_PROOF_KEY:?A5 proof key required when YX_A5_PILOT_ON set}}
       YX_STUDENT_A5_DISPATCH_SECRET: ${YX_A5_PILOT_ON:+${YX_A5_DISPATCH_SECRET:?A5 dispatch secret required when YX_A5_PILOT_ON set}}
-      YX_STUDENT_A5_IMAGE_GATEWAY_URL: ${YX_A5_PILOT_ON:+http://172.32.40.10:4000/v1}
+      YX_STUDENT_A5_IMAGE_GATEWAY_URL: ${YX_A5_PILOT_ON:+http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1}
       YX_STUDENT_A5_VIRTUAL_KEY_FILE: ${YX_A5_PILOT_ON:+/run/student-a5-keys/virtual_key}
       YX_STUDENT_A5_ART_ROOT: ${YX_A5_PILOT_ON:+/data/student-a5-art}
       # 仅为 config 期硬门槛存在：开关为 1 而密钥轮换目录未配时渲染直接失败。
@@ -495,7 +495,7 @@ services:
           create_host_path: false
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.11
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.11
 
   # ── 制版工人（印刷 PDF 终稿渲染；2026-12-21 首部署）─────────────────
   # 安全隔离：无网络/只读/全 drop cap/no-new-privileges。与 study-backend 仅共享
@@ -627,7 +627,7 @@ services:
       egress-net: {}
       tenant-net:
         # .14：browser 已占 .13；实例 runsc 无 DNS 必须用静态 IP 直连
-        ipv4_address: 172.32.40.14
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.14
 
   caddy:
     image: caddy:2-alpine
@@ -643,8 +643,8 @@ services:
       - caddy-data:/data
     ports:
       # 443 是生死线：旧机 ingress relay 把生产流量打到新机 443，丢了全站黑
-      - "443:9500"
-      - "9500:9500"
+      - "${YX_CADDY_RELAY_PORTMAP:-443:9500}"
+      - "${YX_CADDY_PORTMAP:-9500:9500}"
     networks:
       - egress-net
     depends_on:
@@ -699,11 +699,11 @@ services:
       # YX_STUDENT_A5_PILOT_USER_ID 在门内继续兜底（评审 P2 修复）。
       YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-${YX_A5_PILOT_ON:+${YX_A5_PILOT_USER_ID:-${YX_STUDENT_A5_PILOT_USER_ID:-}}}}
       YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-${YX_A5_PILOT_ON:+${YX_A5_INSTANCE_IMAGE_ID:?pilot instance image pin required when YX_A5_PILOT_ON set}}}
-      YX_INSTANCE_RUNTIME: runsc
+      YX_INSTANCE_RUNTIME: ${YX_INSTANCE_RUNTIME:-runsc}
       YX_INSTANCE_SECCOMP_PROFILE: /etc/yx/seccomp-bwrap.json
       YX_GATEWAY_MODE: real
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
-      YX_GATEWAY_BASE_URL: http://172.32.40.10:4000
+      YX_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000
       # 真实链路标定 v2（2026-12-04 返工，首轮标定误伤线上用户后修正）：
       # 【RPM 60】实测 agentic 串行步速 ~31 req/min（15 请求/32.6s 与 25 请求/48.8s
       #   两组独立测量一致）；工具调用链一轮用户操作可达数倍，60 = 峰值×2 余量。
@@ -715,9 +715,9 @@ services:
       YX_RPM_LIMIT: "60"
       YX_TPM_LIMIT: "2000000"
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
-      YX_INSTANCE_DOMAIN: i.anxinban.art
-      YX_INSTANCE_PUBLIC_PORT: "9500"
-      YX_SESSION_COOKIE_DOMAIN: anxinban.art
+      YX_INSTANCE_DOMAIN: ${YX_INSTANCE_DOMAIN:-i.anxinban.art}
+      YX_INSTANCE_PUBLIC_PORT: ${YX_INSTANCE_PUBLIC_PORT:-9500}
+      YX_SESSION_COOKIE_DOMAIN: ${YX_SESSION_COOKIE_DOMAIN:-anxinban.art}
       # 商机雷达按北京时间每天同时限制调用次数和预估剑鱼币成本，任一为 0 则暂停新增请求。
       # 检索每页 20 币，详情每次 100 币。失败与重试计入预算，已缓存的详情不重复计入。
       # 官方公告核验单独限额，0 关闭。每次最多一次搜索和两页正文。
@@ -733,24 +733,24 @@ services:
       # 桥→photo-deck 内网共享密钥（与 photo-deck 服务同名变量必须一致）
       YX_DECK_INTERNAL_SECRET: ${YX_DECK_INTERNAL_SECRET:?set in .env}
       # 实例内 Agent 工具访问 photo-deck 的中继地址（spawner:8080 /internal/photo-deck——runsc 实证直连新端点不通）
-      YX_DECK_API_BASE: ${YX_DECK_API_BASE:-http://172.32.40.2:8080/internal/photo-deck}
-      YX_INSTANCE_ENDPOINT_MODE: container-ip
-      YX_INSTANCE_NETWORK: yx-tenant-net
-      YX_INSTANCE_MEMORY_MB: "768"
-      YX_INSTANCE_PIDS_LIMIT: "256"
-      YX_MAX_INSTANCES: "10"
-      YX_PREWARM_SIZE: "2"
+      YX_DECK_API_BASE: ${YX_DECK_API_BASE:-http://${YX_TENANT_IPBASE:-172.32.40}.2:8080/internal/photo-deck}
+      YX_INSTANCE_ENDPOINT_MODE: ${YX_INSTANCE_ENDPOINT_MODE:-container-ip}
+      YX_INSTANCE_NETWORK: ${YX_NET_PREFIX:-yx}-tenant-net
+      YX_INSTANCE_MEMORY_MB: ${YX_INSTANCE_MEMORY_MB:-768}
+      YX_INSTANCE_PIDS_LIMIT: ${YX_INSTANCE_PIDS_LIMIT:-256}
+      YX_MAX_INSTANCES: ${YX_MAX_INSTANCES:-10}
+      YX_PREWARM_SIZE: ${YX_PREWARM_SIZE:-2}
       YX_IDLE_STOP_SECONDS: "1800"
       # 实例内直连静态 IP（runsc 无内嵌 DNS）
-      YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
-      YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
-      YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
+      YX_INSTANCE_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000
+      YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1
+      YX_INSTANCE_STUDY_API_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.11:8896
       # 手册隔离渲染签名服务（2026-12-18）：两项配置（YX_HANDBOOK_RENDER_BASE /
       # YX_HANDBOOK_ADMIN_TOKEN）只在可选 overlay docker-compose.handbook.yml 里注入。
       # 默认链缺省即空值，spawner 按「未开通」处理，不会把手册服务地址下发给实例——
       # 不能靠「地址无人应答」实现禁用（凭据误投风险）。
       # 内网 web 代理（2026-12-05）：实例搜索/抓取走 .12；令牌复用平台分发令牌。
-      YX_INSTANCE_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
+      YX_INSTANCE_WEB_PROXY_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.12:8099/v1/tools
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
       YX_REDIS_URL: redis://:${YX_REDIS_PASSWORD:?set in .env}@redis:6379/0
       YX_LITELLM_DATABASE_URL: postgresql://litellm:${YX_LITELLM_PG_PASSWORD:?set in .env}@litellm-pg:5432/litellm
@@ -760,7 +760,7 @@ services:
       # 全局模型/插件分发（2026-12-04）：catalog 与密钥文件都在宿主机
       # /etc/yx/agent-config（密钥 0400）；实例经内网 GET /internal/* 拉取。
       YX_PLATFORM_DIR: /etc/yx/agent-config
-      YX_PLATFORM_INTERNAL_BASE_URL: http://172.32.40.2:8080
+      YX_PLATFORM_INTERNAL_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.2:8080
       YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
       YX_STUDIO_BACKGROUND: ${YX_STUDIO_BACKGROUND:-off}
       YX_STUDIO_BACKGROUND_CONCURRENCY: ${YX_STUDIO_BACKGROUND_CONCURRENCY:-1}
@@ -772,7 +772,7 @@ services:
       # 模型价格同步使用 LiteLLM 管理面（spawner 与 litellm 同在 egress-net）。
       YX_LITELLM_ADMIN_URL: http://litellm:4000
       # 定价双写：写入云上配置副本，再由管理员在页面确认重启网关生效。
-      YX_LITELLM_CONTAINER: yx-cloud-litellm-1
+      YX_LITELLM_CONTAINER: ${YX_LITELLM_CONTAINER_NAME:-yx-cloud-litellm-1}
       YX_LITELLM_CONFIG_PATH: /app/deploy-gateway/litellm-config.yaml
       YX_CREDITS_IMAGE_STREAM: yx:credits:image
       YX_CREDITS_SYNC_INTERVAL_MS: "60000"
@@ -782,19 +782,19 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # 灵感图镜像（2026-12-07）：公开案例库整库镜像，控制面代实例发图。
-      - /root/yx-workbench-cloud/data/inspiration-mirror:/inspiration-mirror:ro
+      - ${YX_HOST_INSPIRATION:-/root/yx-workbench-cloud/data/inspiration-mirror}:/inspiration-mirror:ro
       # seccomp profile 由 docker CLI 在客户端侧（即本容器内）读取，
       # 所以宿主机的 /etc/yx 必须挂进来（R3 §6.1 落地细节）。
-      - /etc/yx:/etc/yx:ro
+      - ${YX_HOST_ETC:-/etc/yx}:/etc/yx:ro
       # 全局模型/插件管理台需要写 catalog 与密钥文件；只放开这一个子目录，
       # 其余密钥文件（minimax.env 等）仍保持只读。密钥文件以 0400 落盘。
-      - /etc/yx/agent-config:/etc/yx/agent-config:rw
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:rw
       # 薄积分层定价双写目标：LiteLLM 成本配置（YAML）。spawner 已有
       # docker.sock（root 等价），此处只多给一个配置文件目录的写权限。
-      - ../gateway:/app/deploy-gateway:rw
+      - ${YX_HOST_GATEWAY_DIR:-../gateway}:/app/deploy-gateway:rw
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.2
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.2
       egress-net: {}
       spawner-net: {}
       litellm-net: {}

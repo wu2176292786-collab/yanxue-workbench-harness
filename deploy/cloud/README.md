@@ -357,6 +357,75 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 「进入工作台」跳转实例子域。该页面是唯一放宽 CSP（`script-src 'unsafe-inline'`
 + `connect-src 'self'`）的页面，用于同源轮询实例 API；登录/注册/管理页仍是无脚本 CSP。
 
+
+### 预发环境（staging，2026-12-21 工作包 1-5）
+
+预发是**同一台机上的第二个 compose 项目**（`yx-staging`），与生产（`yx-cloud`）
+同时运行互不影响。它存在的理由（架构计划问题 4）：没有预发时所有变更只能
+在生产机上首次以真实形态运行——预发让「整栈起得来、冒烟过得了」这件事在
+生产部署之前就能验证。
+
+**不是**独立机器、不是第二份 compose 文件：预发复用同一个
+`docker-compose.yml`，隔离全部来自插值变量偏移（生产默认值逐字节不变，
+`scripts/check-compose.mjs` 检查 12 双向断言）。隔离面：
+
+| 面 | 生产 | 预发 | 机制 |
+|---|---|---|---|
+| compose 项目 | `yx-cloud` | `yx-staging`（CLI `-p`，覆盖文件内 `name:`） | 容器/卷自动带项目前缀 |
+| 端口 | `443:9500`、`9500:9500`、`127.0.0.1:9511` | `127.0.0.1:19443/19500/19511` | `YX_CADDY_*PORTMAP`/`YX_LITELLM_ADMIN_PORT`。**预发只绑回环**，不占公网 |
+| 网络 | `yx-tenant-net` 等，`172.32.40.0/24` | `yx-staging-*-net`，`172.32.41.0/24` | `YX_NET_PREFIX`/`YX_TENANT_IPBASE`（实例的静态 IP 直连地址随插值走） |
+| 数据卷 | `yx-cloud_*` | `yx-staging_*` | compose 项目前缀，数据库/业务数据天然隔离 |
+| 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 永远是 mock 值（staging-up.sh 写死，没有真实上游密钥的输入路径） |
+| 密钥/会话 | `.env` | `.env.staging` 独立随机 | 密码/令牌/签名密钥全部独立 |
+| 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；归属按网络判定，拆栈只删接入预发网络的 |
+
+**镜像与生产同源**：预发与生产读同一份 `release-manifest.env`（标签=提交号
+批次标签），预发验证的就是生产将跑的镜像。「先预发后生产」的发布工作流：
+
+```sh
+cd /root/yx-workbench-cloud/deploy/cloud
+bash staging-up.sh --init      # 仅首次：生成 .env.staging 与 /var/lib/yx-staging 宿主树
+bash staging-up.sh --build     # 按提交号构建（与 deploy.sh 同一批标签）并起栈
+bash staging-smoke.sh          # 完整冒烟（注册→实例→代理→隔离矩阵），mock 上游零费用
+# 冒烟通过后跑生产 deploy.sh——它重建同一批标签镜像（缓存全命中，秒级）并滚动
+bash deploy.sh
+```
+
+**日常启停**：`bash staging-up.sh`（起/更新，镜像沿用上次构建记录）；
+`bash staging-down.sh`（拆栈保数据）；`bash staging-down.sh --full`（连卷和
+宿主配置树一起删）。`staging-up.sh --build` 结束后实例镜像标签写在
+`staging-up.last-instance-image`（服务器本地，不进 git），后续不带 `--build`
+的起栈自动沿用。
+
+**预发冒烟**（`staging-smoke.sh`）：生产同款 smoke.sh 经环境变量切换到预发
+项目（`YX_SMOKE_PROJECT/IPBASE/NET/PORT/ENV_FILE`，生产默认值不变）。
+`--quick` 无实例层；`--skip-l2` 跳过 nftables/bwrap 用例——**预发默认不加
+`--skip-l2`，二层用例会如实 FAIL**，理由：预发有意不配 nftables（见下），
+而「能跑二层」与「不能跑二层」不能用同一个沉默结果。验证预发时显式加
+`--skip-l2`，或把二层失败当作预期核对项。
+
+**有意不做 / 已知限制**：
+
+- **nftables 二层白名单预发不适用**：表名 `bridge yx_tenant` 全局唯一
+  （`deploy/security/nftables` 模板硬编码），预发应用会覆盖生产规则——
+  属范围外问题（该目录不在本工作包范围）。预发的实例互访隔离只有
+  internal 网络一层；smoke 的 nftables/bwrap 用例用 `--skip-l2` 跳过。
+  修它需要先参数化表名（连同 verify 脚本），建议单独立项。
+- **A5 付费试点不承载**：预发不验证付费路径，`YX_A5_PILOT_ON` 不进
+  `.env.staging`。共享 `release-manifest.env` 的关闭态派生使预发后端挂
+  占位目录，与生产默认一致。
+- **证书复用生产的自签证书**（`./caddy/certs` 只读共享）：预发访问一律
+  `curl -k`/`--resolve` 本机形态，不签独立证书。
+- **内存开销**：预发全套常驻服务内存上限合计约 6GB（实际常驻远低于上限），
+  实例另计。`YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
+  `.env.staging` 默认调低；内存紧张的生产机考虑闲时 `staging-down.sh`。
+- **预热池与实例命名**：实例名跨项目不区分（`yx-inst-<随机>`），这是既有
+  命名设计；`staging-down.sh` 按网络归属识别，不会误删生产实例。
+
+**什么必须在预发验证**（发布工作流建议）：compose 链改动、镜像构建链改动、
+spawner 迁移/实例生命周期改动、网关/计费接线改动、新服务加入。纯插件
+（实例镜像内）改动可以直接滚动实例验证，不必走整栈预发。
+
 ## 二、回滚
 
 | 粒度 | 操作 | 数据 |
