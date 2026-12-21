@@ -12,16 +12,30 @@
  *   2. .env.example 覆盖：清单变量全部覆盖；只有「明确自动生成来源」的变量
  *      （deploy.sh / prepare-proof-env.py 补齐的）才允许仅以注释说明行计入，
  *      手工填的必填项必须有可替换的占位赋值行。
- *   3. 生产同款渲染：用清单造假值、剔除宿主 YX_/LITELLM_ 前缀插值变量，
- *      `docker compose config --format json` 必须通过；明确拒绝注入任何
- *      非空 YX_HANDBOOK_* 值（手册配置不属于默认链）。
- *   4. 结构断言：base 渲染结果不含 handbook-render 服务，且 spawner 环境
- *      不含 YX_HANDBOOK_RENDER_BASE / YX_HANDBOOK_ADMIN_TOKEN（默认链真正
- *      关闭远程手册调用——空值表示未开通，不能靠「地址无人应答」禁用）。
+ *   3. 生产同款渲染：用清单造假值（含发布清单镜像变量）、剔除宿主 YX_/LITELLM_
+ *      前缀插值变量，`docker compose config --format json` 必须通过；明确拒绝
+ *      注入任何非空 YX_HANDBOOK_* 值（手册配置不属于默认链）。
+ *   4. 结构断言：base 渲染结果不含 handbook-render / a5-renderer / a5-volume-init
+ *      服务，spawner 环境不含 YX_HANDBOOK_RENDER_BASE / YX_HANDBOOK_ADMIN_TOKEN，
+ *      spawner/gateway/study-backend 的 A5 注入全部为空（默认链真正关闭手册
+ *      远程调用与 A5 试点——空值表示未开通，不能靠「地址无人应答」禁用）；
+ *      且每个服务的 image 都渲染出非空值（发布清单插值链完整）。
  *   5. 手册 overlay：含手册令牌时渲染通过且含 handbook-render、spawner
  *      拿到地址与令牌；不含令牌时必须失败（负例）。
- *   6. 内网地址冲突：对 base 与 base+handbook 两份合并结果跑
+ *   6. A5 试点 profile：总开关 + --profile a5-pilot + 试点变量渲染通过，a5 两个
+ *      服务在场，spawner/gateway/study-backend 拿到试点接线（含嵌套回退、旧键
+ *      兜底、镜像钉覆盖链）。
+ *   7. 评审场景：.env 带全套 A5 值但总开关为空——默认链必须完全关闭（无服务、
+ *      无密钥、无试点标识、无付费标志；PR29 评审 P1 的核心负面场景）。
+ *   8. 负例：总开关为 1 但缺必填项时 config 期失败。
+ *   9. 负例：profile 激活但总开关为空时 config 期失败（空镜像 fail-fast）。
+ *  10. 内网地址冲突：对 base 与 base+handbook 两份合并结果跑
  *      check-compose-addresses.mjs（subnet 重叠/重复 + 同网络静态 IP 判重）。
+ *  11. 评审 P1-3 负例：总开关为 1 + 全套配置 + PAID=1 但 COMPOSE_PROFILES
+ *      为空时 config 期失败且点名 COMPOSE_PROFILES（x-a5-profile-gate 哨兵）；
+ *      CLI --profile 不能满足哨兵——激活契约只认 .env 的 COMPOSE_PROFILES。
+ *      （A5 密钥目录 bind 源的派生逻辑在 deploy/cloud/test-write-release-manifest.sh
+ *      单独做行为级覆盖；本脚本断言渲染侧取值。）
  *
  * 占位值只用于 `docker compose config` 的插值渲染，不启动任何容器、不连任何服务。
  * 需要本机有 docker compose（v2+）；没有时退出 2（环境不满足，不是校验失败）。
@@ -40,29 +54,98 @@ const HANDBOOK = join(cloudDir, 'docker-compose.handbook.yml')
 const ENV_EXAMPLE = join(cloudDir, '.env.example')
 const REQUIRED_VARS = join(cloudDir, 'required-vars.txt')
 
-// ${VAR} / ${VAR:-def} / ${VAR-def} / ${VAR:?err} / ${VAR?err}
-// group2 是操作符（:- / - / :? / ?），纯 ${VAR} 时 undefined。
-const VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?])[^}]*)?\}/g
-
-/** deploy.sh / prepare-proof-env.py 明确自动生成的变量：.env.example 允许只以注释行说明。 */
+/** deploy.sh / prepare-proof-env.py 明确自动生成的变量：.env.example 允许只以注释行说明。
+ *  YX_*_IMAGE 一组是发布清单镜像变量：deploy.sh 每次部署重写 release-manifest.env 注入，
+ *  不属于 .env 手工配置（见 deploy/cloud/README.md「发布清单」）。 */
 const AUTO_GENERATED = new Set([
   'YX_BROWSER_PROOF_KEY',
   'YX_PLATFORM_CONFIG_TOKEN',
   'YX_BROWSER_TOKEN',
   'YX_BROWSER_PROXY_TOKEN',
+  'YX_LITELLM_IMAGE',
+  'YX_SPAWNER_IMAGE',
+  'YX_GATEWAY_FRONT_IMAGE',
+  'YX_WEB_PROXY_IMAGE',
+  'YX_BROWSER_IMAGE',
+  'YX_STUDY_BACKEND_IMAGE',
+  'YX_STUDY_PRESS_IMAGE',
+  'YX_PHOTO_DECK_IMAGE',
+  'YX_A5_KEYDIR_BIND_SOURCE',
 ])
 
-/** 扫描 compose 文本里的变量引用：{ 变量名: 'required' | 'optional' }。 */
+/**
+ * 扫描 compose 文本里的变量引用：{ 变量名: 'required' | 'optional' }。
+ * 递归解析嵌套展开（1-3 评审返修后 compose 大量使用
+ * ${PIN:-${IMG:?...}}、${SW:+${KEY:?...}}、三层回退等复合形态，扁平正则
+ * 会把内层 :? 吞进外层操作数而漏判必填）。
+ *
+ * 必填性规则：
+ *   - 顶层出现 ${VAR} 裸引用或 ${VAR:?...} / ${VAR?...}：必填。
+ *   - 顶层 ${VAR:-...} / ${VAR:+...}：可选。
+ *   - 嵌套在 :+（alt）操作数里的展开是「有守卫的」——外层变量未设置时整段
+ *     不求值，所以内层 :? 不构成无条件必填；内层 :- 也无约束。守卫会遗传给
+ *     更深的嵌套。
+ *   - 嵌套在 :-（default）操作数里的展开不被守卫：${PIN:-${IMG:?}} 里 IMG
+ *     在 PIN 未设置时是必填的（这正是镜像钉回退链的形态）。
+ *   - 同一变量只要有一处必填就算必填。
+ */
 export function scanVars(text) {
   const vars = new Map()
-  for (const m of text.matchAll(VAR_RE)) {
-    const name = m[1]
-    // 带默认值（:- / -，含空默认）算可选；${VAR}（无默认值）与 :? / ? 必填。
-    const kind = (m[2] === ':-' || m[2] === '-') ? 'optional' : 'required'
+  const record = (name, kind) => {
     const prev = vars.get(name)
-    // 同一个变量只要有一处必填就算必填。
     if (prev === undefined || (prev === 'optional' && kind === 'required')) vars.set(name, kind)
   }
+  const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*/
+
+  function scanExpansions(s, start, end, guarded) {
+    let i = start
+    while (i < end) {
+      if (s[i] === '$' && s[i + 1] === '{') {
+        i = parseExpansion(s, i, end, guarded)
+      } else {
+        i++
+      }
+    }
+  }
+
+  /** 解析一处 ${...}，返回结束 } 之后的下标。 */
+  function parseExpansion(s, open, end, guarded) {
+    let i = open + 2
+    const m = NAME_RE.exec(s.slice(i, end))
+    const name = m ? m[0] : ''
+    i += name.length
+    // 操作符判定：优先两字符（:- :+ :?），再单字符（- + ?），再 }（裸引用）。
+    let op = null
+    const two = s.slice(i, i + 2)
+    if (two === ':-' || two === ':+' || two === ':?') { op = two; i += 2 }
+    else if (s[i] === '-' || s[i] === '+' || s[i] === '?') { op = s[i]; i += 1 }
+    else if (s[i] === '}') { op = null }
+    if (name) {
+      const requiredOp = op === null || op === ':?' || op === '?'
+      record(name, requiredOp && !guarded ? 'required' : 'optional')
+    }
+    if (op === null) return i + 1 // 裸引用：操作数为空，直接结束
+    // 操作数扫描：嵌套 ${ 加深、} 减深，深度归零时本展开结束。
+    const operandStart = i
+    let depth = 0
+    let operandEnd = end
+    while (i < end) {
+      if (s[i] === '$' && s[i + 1] === '{') { depth++; i += 2; continue }
+      if (s[i] === '}') {
+        if (depth === 0) { operandEnd = i; break }
+        depth--; i++; continue
+      }
+      i++
+    }
+    // 递归扫描操作数：:+ 的操作数段是惰性的（外层未设置不求值）→ 有守卫；
+    // :- 的操作数无守卫加成；:? 的消息文本里的展开无实际语义，但也按无守卫扫描
+    //（compose 里没人往错误消息里塞展开，影响为零）。
+    const innerGuarded = guarded || op === ':+' || op === '+'
+    scanExpansions(s, operandStart, operandEnd, innerGuarded)
+    return operandEnd + 1
+  }
+
+  scanExpansions(text, 0, text.length, false)
   return vars
 }
 
@@ -163,13 +246,13 @@ if (probe.status !== 0) {
  * 渲染 compose。环境净化：只传 PATH/HOME（与 DOCKER_HOST 系列），剔除宿主
  * 壳层里可能存在的 YX_/LITELLM_ 前缀插值变量——否则宿主环境会掩盖变量缺失回归。
  */
-function composeConfig(files, envLines, cwd) {
+function composeConfig(files, envLines, cwd, extraArgs = []) {
   const dir = mkdtempSync(join(tmpdir(), 'yx-compose-check-'))
   const envFile = join(dir, 'check.env')
   writeFileSync(envFile, envLines.join('\n') + '\n', { mode: 0o600 })
   const args = []
   for (const f of files) args.push('-f', f)
-  args.push('--env-file', envFile, 'config', '--no-env-resolution', '--format', 'json')
+  args.push(...extraArgs, '--env-file', envFile, 'config', '--no-env-resolution', '--format', 'json')
   const cleanEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? tmpdir() }
   for (const key of ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY']) {
     if (process.env[key]) cleanEnv[key] = process.env[key]
@@ -197,7 +280,7 @@ if (prod.status !== 0) {
   ok('生产同款变量集（required-vars.txt 假值、净化环境、不含 handbook 变量）docker compose config 通过')
 }
 
-// ── 检查 4：结构断言——默认链真正关闭远程手册调用 ───────────────────────
+// ── 检查 4：结构断言——默认链真正关闭远程手册调用与 A5 试点 ─────────────
 if (prod.status === 0) {
   let config
   try { config = JSON.parse(prod.stdout) } catch { config = null }
@@ -206,13 +289,42 @@ if (prod.status === 0) {
   } else {
     const structural = []
     if (config.services?.['handbook-render']) structural.push('base 渲染结果里仍有 handbook-render 服务')
+    // A5 试点（2026-12-21 并入 base，profile 门控）：默认渲染不允许携带两个 a5 服务，
+    // 且接线变量必须全部为空——非空就意味着默认链开始跑试点/收费路径。
+    if (config.services?.['a5-renderer']) structural.push('base 默认渲染结果里出现 a5-renderer 服务——profile 门控失效')
+    if (config.services?.['a5-volume-init']) structural.push('base 默认渲染结果里出现 a5-volume-init 服务——profile 门控失效')
     const spawnerEnv = config.services?.spawner?.environment ?? {}
     if ('YX_HANDBOOK_RENDER_BASE' in spawnerEnv) structural.push(`base 的 spawner 仍注入 YX_HANDBOOK_RENDER_BASE（值：${spawnerEnv.YX_HANDBOOK_RENDER_BASE || '空'}）——默认链必须完全不带手册配置`)
     if ('YX_HANDBOOK_ADMIN_TOKEN' in spawnerEnv) structural.push('base 的 spawner 仍注入 YX_HANDBOOK_ADMIN_TOKEN——默认链必须完全不带手册配置')
+    for (const key of ['YX_STUDENT_A5_BROWSER_PROOF_KEY', 'YX_STUDENT_A5_PILOT_USER_ID', 'YX_INSTANCE_CANARY_USER_ID', 'YX_INSTANCE_CANARY_IMAGE_ID']) {
+      if (spawnerEnv[key]) structural.push(`默认渲染 spawner 的 ${key} 非空（${spawnerEnv[key]}）——默认链必须关闭 A5 试点`)
+    }
+    const gatewayEnv = config.services?.['gateway-front']?.environment ?? {}
+    for (const key of ['YX_STUDENT_A5_PILOT_USER_ID', 'YX_STUDENT_A5_RECEIPTS_ROOT', 'YX_STUDENT_A5_DISPATCH_SECRET']) {
+      if (gatewayEnv[key]) structural.push(`默认渲染 gateway-front 的 ${key} 非空（${gatewayEnv[key]}）——gateway 配置校验会启动即崩，且默认链必须关闭 A5 试点`)
+    }
+    const backendEnv = config.services?.['study-backend']?.environment ?? {}
+    if (backendEnv.YX_STUDENT_A5_PAID_PILOT_ON && backendEnv.YX_STUDENT_A5_PAID_PILOT_ON !== '0') {
+      structural.push(`默认渲染 study-backend 的 YX_STUDENT_A5_PAID_PILOT_ON=${backendEnv.YX_STUDENT_A5_PAID_PILOT_ON}——付费路径默认必须关闭`)
+    }
+    for (const key of ['YX_STUDENT_A5_DRAFT_TENANT', 'YX_STUDENT_A5_PILOT_INSTANCE_ID', 'YX_STUDENT_A5_BROWSER_PROOF_KEY', 'YX_STUDENT_A5_DISPATCH_SECRET']) {
+      if (backendEnv[key]) structural.push(`默认渲染 study-backend 的 ${key} 非空——默认链必须关闭 A5 试点`)
+    }
     if (structural.length) {
       for (const s of structural) fail(s)
     } else {
-      ok('结构断言：base 无 handbook-render 服务，spawner 环境完全不含两项手册配置（空值即未开通）')
+      ok('结构断言：base 无 handbook-render / a5 服务，spawner 无手册配置，A5 注入默认全空且付费开关为 0')
+    }
+    // 发布清单插值链：每个服务的 image 都必须渲染出非空值——空 image 意味着
+    // 清单变量链断了，容器起不来却能在 config 层面蒙混过关。
+    const imageless = []
+    for (const [name, svc] of Object.entries(config.services ?? {})) {
+      if (!svc.image) imageless.push(name)
+    }
+    if (imageless.length) {
+      fail(`渲染结果里这些服务没有 image 字段或为空：${imageless.join('、')}——发布清单插值链不完整`)
+    } else {
+      ok('发布清单插值：全部服务渲染出非空 image（含镜像变量金丝雀）')
     }
   }
 }
@@ -252,7 +364,233 @@ if (prod.status === 0) {
   }
 }
 
-// ── 检查 6：base 内网地址冲突（subnet + 静态 IP）────────────────────────
+// ── 检查 6：A5 试点 profile——激活接线渲染正确（含嵌套回退与镜像钉）──────
+// 证据链：总开关 YX_A5_PILOT_ON=1 + profile 门控打开后两个 a5 服务在场，
+// 三个常驻服务拿到试点接线；嵌套回退（YX_A5_* 优先、旧键名兜底）与镜像钉
+// 覆盖链按原 overlay 语义解析。
+if (prod.status === 0) {
+  const a5Lines = [
+    ...prodEnvLines,
+    'YX_A5_PILOT_ON=1',
+    'YX_A5_PILOT_TENANT_ID=t_ci0000000000001',
+    'YX_A5_PILOT_INSTANCE_ID=inst_ci000000000000001',
+    'YX_A5_PILOT_USER_ID=ci-pilot-user',
+    'YX_A5_INSTANCE_IMAGE_ID=sha256:cipilotimageid',
+    'YX_A5_BROWSER_PROOF_KEY=ci-placeholder-a5-proof',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_DISPATCH_SECRET=ci-placeholder-a5-dispatch',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_HOST_VIRTUAL_KEY_DIR=/ci/a5keys',
+    'YX_A5_RENDERER_IMAGE=ci-a5-renderer:tested',
+  ]
+  // 激活契约是 .env 里的 COMPOSE_PROFILES=a5-pilot（第三轮评审返修）：
+  // CLI --profile 对 compose 插值不可见，会被 x-a5-profile-gate 哨兵拦下，
+  // 所以正例必须用 env-file 路径渲染——这也是生产唯一受支持的激活形态。
+  const a5 = composeConfig([BASE], [...a5Lines, 'COMPOSE_PROFILES=a5-pilot'], cloudDir)
+  if (a5.status !== 0) {
+    fail(`A5 试点 profile 渲染失败（docker compose config 退出 ${a5.status}）：\n${(a5.stderr || '').split('\n').slice(0, 8).join('\n')}`)
+  } else {
+    let a5Config
+    try { a5Config = JSON.parse(a5.stdout) } catch { a5Config = null }
+    const problems = []
+    if (!a5Config) {
+      problems.push('渲染输出不是 JSON')
+    } else {
+      if (!a5Config.services?.['a5-renderer']) problems.push('profile 渲染缺 a5-renderer')
+      if (!a5Config.services?.['a5-volume-init']) problems.push('profile 渲染缺 a5-volume-init')
+      if (a5Config.services?.['a5-renderer']?.image !== 'ci-a5-renderer:tested') {
+        problems.push(`a5-renderer 镜像没有取到 YX_A5_RENDERER_IMAGE（实际：${a5Config.services?.['a5-renderer']?.image}）`)
+      }
+      const spawnerEnv = a5Config.services?.spawner?.environment ?? {}
+      if (spawnerEnv.YX_STUDENT_A5_BROWSER_PROOF_KEY !== 'ci-placeholder-a5-proof') problems.push('spawner 的 A5 证明密钥没有从 YX_A5_BROWSER_PROOF_KEY 解析')
+      if (spawnerEnv.YX_STUDENT_A5_PILOT_USER_ID !== 'ci-pilot-user') problems.push('spawner 的试点用户没有从 YX_A5_PILOT_USER_ID 解析')
+      if (spawnerEnv.YX_INSTANCE_CANARY_USER_ID !== 'ci-pilot-user') problems.push('spawner 金丝雀用户没有回退到 YX_A5_PILOT_USER_ID（原 overlay 语义）')
+      if (spawnerEnv.YX_INSTANCE_CANARY_IMAGE_ID !== 'sha256:cipilotimageid') problems.push('spawner 金丝雀镜像没有回退到 YX_A5_INSTANCE_IMAGE_ID（原 overlay 语义）')
+      const gatewayEnv = a5Config.services?.['gateway-front']?.environment ?? {}
+      if (gatewayEnv.YX_STUDENT_A5_RECEIPTS_ROOT !== '/var/lib/yx-a5-receipts') problems.push('gateway-front 的回执根路径没有随总开关条件展开')
+      if (gatewayEnv.YX_STUDENT_A5_DISPATCH_SECRET !== 'ci-placeholder-a5-dispatch') problems.push('gateway-front 没拿到 A5 派发密钥')
+      const backendEnv = a5Config.services?.['study-backend']?.environment ?? {}
+      if (backendEnv.YX_STUDENT_A5_DRAFT_TENANT !== 't_ci0000000000001') problems.push('study-backend 没拿到试点租户')
+      if (backendEnv.YX_STUDENT_A5_PILOT_INSTANCE_ID !== 'inst_ci000000000000001') problems.push('study-backend 没拿到试点实例')
+      if (backendEnv.YX_STUDENT_A5_BROWSER_PROOF_KEY !== 'ci-placeholder-a5-proof') problems.push('study-backend 没拿到 A5 证明密钥')
+      if (backendEnv.YX_STUDENT_A5_RENDER_SOCKET !== '/run/student-a5/renderer.sock') problems.push('study-backend 的渲染 socket 常数没有随总开关注入')
+      const backendBinds = JSON.stringify(a5Config.services?.['study-backend']?.volumes ?? [])
+      // 评审返修（P1-1）：bind 源不再是 YX_A5_HOST_VIRTUAL_KEY_DIR 直读，
+      // 而是清单派生的 YX_A5_KEYDIR_BIND_SOURCE（CI 占位值代表「激活态已
+      // 派生真实目录」——派生本身由 write-release-manifest 的专项测试覆盖）。
+      if (!backendBinds.includes('ci-placeholder-YX_A5_KEYDIR_BIND_SOURCE')) problems.push('study-backend 的虚拟密钥 bind 源没有取清单派生变量 YX_A5_KEYDIR_BIND_SOURCE')
+      // 付费开关负例：不注入 YX_STUDENT_A5_PAID_PILOT_ON=1，渲染值必须是 0。
+      if (backendEnv.YX_STUDENT_A5_PAID_PILOT_ON !== '0') {
+        problems.push(`未配置时 YX_STUDENT_A5_PAID_PILOT_ON 居然为 ${backendEnv.YX_STUDENT_A5_PAID_PILOT_ON ?? '空'}——付费路径必须默认关闭`)
+      }
+      // 镜像钉覆盖链（评审 P1 恢复）：钉变量设了就必须被采用。
+      const pinLines = [
+        ...a5Lines,
+        'YX_A5_SPAWNER_IMAGE=ci-pin:spawner',
+        'YX_A5_GATEWAY_IMAGE=ci-pin:gateway',
+        'YX_A5_STUDY_BACKEND_IMAGE=ci-pin:backend',
+      ]
+      const pinned = composeConfig([BASE], [...pinLines, 'COMPOSE_PROFILES=a5-pilot'], cloudDir)
+      if (pinned.status !== 0) {
+        problems.push(`镜像钉渲染失败：${(pinned.stderr || '').split('\n')[0]}`)
+      } else {
+        let pinConfig
+        try { pinConfig = JSON.parse(pinned.stdout) } catch { pinConfig = null }
+        if (pinConfig?.services?.spawner?.image !== 'ci-pin:spawner') problems.push(`spawner 镜像钉未生效（实际：${pinConfig?.services?.spawner?.image}）`)
+        if (pinConfig?.services?.['gateway-front']?.image !== 'ci-pin:gateway') problems.push('gateway-front 镜像钉未生效')
+        if (pinConfig?.services?.['study-backend']?.image !== 'ci-pin:backend') problems.push('study-backend 镜像钉未生效')
+      }
+      // 无钉时三个服务必须回退到发布清单批次镜像。
+      const batchImages = {
+        spawner: a5Config.services?.spawner?.image,
+        'gateway-front': a5Config.services?.['gateway-front']?.image,
+        'study-backend': a5Config.services?.['study-backend']?.image,
+      }
+      for (const [svc, img] of Object.entries(batchImages)) {
+        if (!img || !img.startsWith('ci-placeholder-YX_')) problems.push(`${svc} 无钉时没有回退到发布清单镜像（实际：${img}）`)
+      }
+    }
+    if (problems.length) {
+      for (const p of problems) fail(`A5 试点 profile 结构断言失败：${p}`)
+    } else {
+      ok('A5 试点 profile：渲染通过，a5 服务在场，接线/嵌套回退/旧键兜底/镜像钉覆盖链全部正确，付费默认关闭')
+    }
+  }
+}
+
+// ── 检查 7：评审场景——.env 带全套 A5 值但总开关为空时的默认链 ─────────
+// PR29 评审 P1 的核心场景：运维把 A5 变量并入 .env 后忘了开总开关（或根本
+// 没打算开），默认链必须仍然「如实关闭」——渲染通过、a5 服务不在场、
+// 三个常驻服务的容器环境看不到任何密钥/试点标识/付费标志。
+if (prod.status === 0) {
+  const configuredNoSwitch = [
+    ...prodEnvLines,
+    'YX_A5_PILOT_TENANT_ID=t_ci0000000000001',
+    'YX_A5_PILOT_INSTANCE_ID=inst_ci000000000000001',
+    'YX_A5_PILOT_USER_ID=ci-pilot-user',
+    'YX_A5_INSTANCE_IMAGE_ID=sha256:cipilotimageid',
+    'YX_A5_BROWSER_PROOF_KEY=ci-placeholder-a5-proof',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_DISPATCH_SECRET=ci-placeholder-a5-dispatch',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_HOST_VIRTUAL_KEY_DIR=/ci/a5keys',
+    'YX_A5_RENDERER_IMAGE=ci-a5-renderer:tested',
+    'YX_STUDENT_A5_PAID_PILOT_ON=1',
+  ]
+  const noSwitch = composeConfig([BASE], configuredNoSwitch, cloudDir)
+  if (noSwitch.status !== 0) {
+    fail(`「全套 A5 配置但总开关为空」场景渲染失败（docker compose config 退出 ${noSwitch.status}）——默认链必须照常可用：\n${(noSwitch.stderr || '').split('\n').slice(0, 6).join('\n')}`)
+  } else {
+    let cfg
+    try { cfg = JSON.parse(noSwitch.stdout) } catch { cfg = null }
+    const problems = []
+    if (!cfg) {
+      problems.push('渲染输出不是 JSON')
+    } else {
+      if (cfg.services?.['a5-renderer'] || cfg.services?.['a5-volume-init']) problems.push('无开关无 profile 却渲染出 a5 服务')
+      const spawnerEnv = cfg.services?.spawner?.environment ?? {}
+      const gatewayEnv = cfg.services?.['gateway-front']?.environment ?? {}
+      const backendEnv = cfg.services?.['study-backend']?.environment ?? {}
+      const leakNeedles = ['ci-placeholder-a5-proof', 'ci-placeholder-a5-dispatch', 'ci-pilot-user', 't_ci0000000000001', 'inst_ci000000000000001', 'sha256:cipilotimageid']
+      for (const [svc, env] of [['spawner', spawnerEnv], ['gateway-front', gatewayEnv], ['study-backend', backendEnv]]) {
+        for (const [key, value] of Object.entries(env)) {
+          if (!key.startsWith('YX_STUDENT_A5') && !key.startsWith('YX_INSTANCE_CANARY') && key !== 'YX_A5_KEYDIR_CHECK') continue
+          if (value) problems.push(`${svc} 的 ${key} 在总开关为空时非空（${String(value).slice(0, 40)}）——付费接线穿透了总开关`)
+        }
+        const joined = Object.values(env).join(' ')
+        for (const needle of leakNeedles) {
+          if (joined.includes(needle)) problems.push(`${svc} 环境泄露了试点值 ${needle.slice(0, 30)}——总开关门控失效`)
+        }
+      }
+      // 金丝雀验证场景本身有意义：输入确实带了全套值（防止 env 拼装出错导致假阳性）。
+      if (!configuredNoSwitch.some(l => l.startsWith('YX_A5_BROWSER_PROOF_KEY=ci-'))) {
+        problems.push('场景输入没有正确携带 A5 密钥——金丝雀失效')
+      }
+      // 评审 P1-1 核心负例：总开关为空时 bind 源绝不允许是 .env 里的真实密钥目录。
+      // CI 用占位值模拟「write-release-manifest.sh 在关闭态派生占位目录」，
+      // 同时断言真实目录字符串不出现在任何挂载里。
+      const bindsJson = JSON.stringify(cfg.services?.['study-backend']?.volumes ?? [])
+      if (bindsJson.includes('/ci/a5keys')) {
+        problems.push('总开关为空时 study-backend 仍绑定 .env 的真实密钥目录——挂载面穿透总开关（评审 P1-1）')
+      }
+      if (!bindsJson.includes('ci-placeholder-YX_A5_KEYDIR_BIND_SOURCE')) {
+        problems.push('关闭态 bind 源没有取清单派生占位值——write-release-manifest.sh 的关闭态派生可能断链')
+      }
+    }
+    if (problems.length) {
+      for (const p of problems) fail(`「全套配置无开关」场景断言失败：${p}`)
+    } else {
+      ok('评审场景：全套 A5 配置但总开关为空时默认链完全关闭（无服务、无密钥、无试点标识、无付费标志）')
+    }
+  }
+}
+
+// ── 检查 8：评审场景——总开关为 1 但缺必填项时 config 期失败 ────────────
+if (prod.status === 0) {
+  const missingRenderer = [...prodEnvLines, 'YX_A5_PILOT_ON=1', 'COMPOSE_PROFILES=a5-pilot']
+  const bad = composeConfig([BASE], missingRenderer, cloudDir)
+  if (bad.status === 0) {
+    fail('负例失败：总开关为 1 但全部必填项缺失时渲染居然通过——config 期硬门槛失效')
+  } else if (!`${bad.stderr}`.includes('a5-pilot') && !`${bad.stderr}`.includes('YX_A5')) {
+    fail(`负例的错误信息没有指向缺失的试点变量：${(bad.stderr || '').split('\n')[0]}`)
+  } else {
+    ok('负例：总开关为 1 但缺必填项时 config 期按预期失败（缺失信息指向具体变量）')
+  }
+}
+
+// ── 检查 9：评审场景——profile 激活但总开关为空时 config 期失败 ─────────
+// 防止 COMPOSE_PROFILES 误激活后哨兵镜像到启动期才暴露（评审 P1c）：
+// 总开关为空时 a5 镜像展开为空串，compose 在 config 期报 invalid compose project。
+// 两个激活路径都测：env-file（生产契约）与 CLI --profile（运维手滑路径）。
+if (prod.status === 0) {
+  const envProfileNoSwitch = composeConfig([BASE], [...prodEnvLines, 'COMPOSE_PROFILES=a5-pilot'], cloudDir)
+  if (envProfileNoSwitch.status === 0) {
+    fail('负例失败：.env 里 COMPOSE_PROFILES=a5-pilot 但总开关为空时渲染居然通过——意外激活路径没有 fail-fast')
+  } else {
+    ok('负例：env-file 激活 profile 但总开关为空时 config 期按预期失败（空镜像触发 invalid compose project）')
+  }
+  const cliProfileNoSwitch = composeConfig([BASE], prodEnvLines, cloudDir, ['--profile', 'a5-pilot'])
+  if (cliProfileNoSwitch.status === 0) {
+    fail('负例失败：CLI --profile 激活但总开关为空时渲染居然通过')
+  } else {
+    ok('负例：CLI --profile 激活但总开关为空时 config 期按预期失败')
+  }
+}
+
+// ── 检查 11：评审 P1-3 负例——总开关为 1 但 profile 未激活时 config 期失败 ──
+// 「双层闸门缺一不可」必须是真的：开关=1 而 COMPOSE_PROFILES 为空时
+// x-a5-profile-gate 哨兵在 config 期报错，付费路由连注册的机会都没有。
+// 同时验证 CLI --profile 不能满足哨兵（对插值不可见）——激活契约因此
+// 只能走 .env 的 COMPOSE_PROFILES，README 的步骤与此一致。
+if (prod.status === 0) {
+  // 真实运维形态（评审场景 09）：全套试点配置都在 .env，只缺 profile 激活——
+  // 此时哨兵必须是唯一失败源，错误必须点名 COMPOSE_PROFILES。
+  const fullA5 = [
+    ...prodEnvLines,
+    'YX_A5_PILOT_ON=1',
+    'YX_A5_PILOT_TENANT_ID=t_ci0000000000001',
+    'YX_A5_PILOT_INSTANCE_ID=inst_ci000000000000001',
+    'YX_A5_PILOT_USER_ID=ci-pilot-user',
+    'YX_A5_INSTANCE_IMAGE_ID=sha256:cipilotimageid',
+    'YX_A5_BROWSER_PROOF_KEY=ci-placeholder-a5-proof',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_DISPATCH_SECRET=ci-placeholder-a5-dispatch',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'YX_A5_HOST_VIRTUAL_KEY_DIR=/ci/a5keys',
+    'YX_A5_RENDERER_IMAGE=ci-a5-renderer:tested',
+    'YX_STUDENT_A5_PAID_PILOT_ON=1',
+  ]
+  const onNoProfile = composeConfig([BASE], fullA5, cloudDir)
+  if (onNoProfile.status === 0) {
+    fail('负例失败：总开关为 1 全套配置但 COMPOSE_PROFILES 为空时渲染居然通过——profile 不是硬门（评审 P1-3）')
+  } else if (!`${onNoProfile.stderr}`.includes('COMPOSE_PROFILES')) {
+    fail(`开关=1 无 profile 的错误没有点名 COMPOSE_PROFILES：${(onNoProfile.stderr || '').split('\n')[0]}`)
+  } else {
+    ok('负例：开关=1+全套配置+PAID=1 但 profile 未激活时 config 期失败且点名 COMPOSE_PROFILES（评审 P1-3 硬门）')
+  }
+  const onCliProfile = composeConfig([BASE], fullA5, cloudDir, ['--profile', 'a5-pilot'])
+  if (onCliProfile.status === 0) {
+    fail('负例失败：总开关为 1 + CLI --profile 渲染居然通过——CLI 标志不应能满足 profile 硬门（激活契约只认 .env COMPOSE_PROFILES）')
+  } else {
+    ok('负例：CLI --profile 不满足 profile 硬门（插值不可见），激活契约只认 .env COMPOSE_PROFILES')
+  }
+}
+
+// ── 检查 10：base 内网地址冲突（subnet + 静态 IP）───────────────────────
 if (prod.status === 0) {
   const subnets = checkJsonText(prod.stdout)
   if (subnets.ok === null) {
