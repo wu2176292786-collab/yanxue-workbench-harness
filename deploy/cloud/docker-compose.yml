@@ -132,7 +132,8 @@ services:
     command: ["node", "/opt/mock-upstream-serve.mjs"]
     environment:
       MOCK_PORT: "18899"
-    mem_limit: "128m"
+    # node 运行时基线 RSS 约 90-110MB（VM 实测 128m OOM 循环重启）；256m 有余量。
+    mem_limit: "256m"
     pids_limit: 64
     logging: *default-logging
     volumes:
