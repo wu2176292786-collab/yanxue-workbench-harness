@@ -40,7 +40,18 @@ cd "$CLOUD_DIR"
 PROJECT=yx-staging
 ENV_FILE=.env.staging
 HOST_ROOT_DEFAULT=/var/lib/yx-staging
-COMPOSE="docker compose -p $PROJECT -f docker-compose.yml --env-file $ENV_FILE --env-file release-manifest.env"
+# 验证叠加层（YX_STAGING_COMPOSE_EXTRA，可选单个 compose 文件路径）：
+# 跨架构验证机等场景需要在不改变 base 文件的前提下做平台微调（如 arm64 验证机
+# 上把 amd64-only 的服务单独钉平台）。生产/常规预发不使用——base 的
+# YX_TARGET_PLATFORM 默认 linux/amd64 已经是全部真相。仅验证用途。
+EXTRA_COMPOSE_ARGS=""
+if [ -n "${YX_STAGING_COMPOSE_EXTRA:-}" ]; then
+  [ -f "${YX_STAGING_COMPOSE_EXTRA}" ] || fail "YX_STAGING_COMPOSE_EXTRA 指向的文件不存在：${YX_STAGING_COMPOSE_EXTRA}"
+  EXTRA_COMPOSE_ARGS="-f ${YX_STAGING_COMPOSE_EXTRA}"
+  echo "[staging-up] 验证叠加层生效：${YX_STAGING_COMPOSE_EXTRA}（非生产路径）"
+fi
+# shellcheck disable=SC2086
+COMPOSE="docker compose -p $PROJECT -f docker-compose.yml $EXTRA_COMPOSE_ARGS --env-file $ENV_FILE --env-file release-manifest.env"
 
 fail() { echo "[staging-up] FAIL: $*" >&2; exit 1; }
 step() { echo; echo "==[staging-up]== $*"; }
