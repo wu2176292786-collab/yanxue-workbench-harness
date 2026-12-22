@@ -74,6 +74,14 @@ networks:
     name: ${YX_NET_PREFIX:-yx}-study-net
     driver: bridge
     internal: true
+  # docker 控制通道（2026-12-22 工作包 2-2）：只有本栈的 spawner 与
+  # docker-api-proxy 两个成员。internal、不发布任何宿主端口——同机共享
+  # Docker 网络的裸 TCP Docker API 无鉴权，所以这个网段必须是成员最少的
+  # 专用网。tenant-net/egress/litellm 网络一律不接。
+  docker-net:
+    name: ${YX_NET_PREFIX:-yx}-docker-net
+    driver: bridge
+    internal: true
 
 services:
   # ── 研学数据后端的 PostgreSQL（工作包 2-1；profile study-pg 门控，默认不启动）──
@@ -791,6 +799,65 @@ services:
     depends_on:
       - spawner
 
+  # ── docker-api-proxy（工作包 2-2）：spawner 降权的唯一 Docker 通道 ───────
+  # 这是新的高权限组件：持有真实 docker.sock。隔离面：
+  # - 专用 internal 网络 docker-net 只有它和本栈 spawner 两个成员，不发布
+  #   宿主端口、不接 tenant/egress/litellm——其他容器与实例摸不到它；
+  # - 只读 rootfs、全 drop cap、no-new-privileges、无 tmpfs 外写权限；
+  # - 除 socket 与只读 seccomp JSON 外不挂任何业务文件、无任何密钥 env。
+  # owner 与实例镜像允许集是服务端固定配置（env），绝不来自请求。
+  docker-api-proxy:
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    build:
+      context: ../../services/docker-api-proxy
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: ${YX_DOCKER_PROXY_IMAGE:?set by deploy.sh in release-manifest.env}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "128m"
+    pids_limit: 64
+    logging: *default-logging
+    environment:
+      # owner 是服务端固定归属：与本栈 spawner 的 YX_INSTANCE_OWNER 必须一致，
+      # spawner 启动期会拉 /yx-proxy-meta 比对，错配即 fail-fast。
+      YX_PROXY_OWNER: ${YX_INSTANCE_OWNER:-yx-cloud}
+      YX_PROXY_TENANT_NETWORK: ${YX_NET_PREFIX:-yx}-tenant-net
+      YX_PROXY_RUNTIME: ${YX_PROXY_RUNTIME:-runsc}
+      # 实例镜像允许集 = 当前 tag + 金丝雀不可变 ID。与 spawner 侧同一插值链：
+      # 金丝雀默认只在 A5 门内，但显式钉不受限——两处必须同步演进。
+      YX_PROXY_ALLOWED_IMAGES: "${YX_INSTANCE_IMAGE:-yx-harness:untagged} ${YX_INSTANCE_CANARY_IMAGE_ID:-${YX_A5_PILOT_ON:+${YX_A5_INSTANCE_IMAGE_ID:-}}}"
+      YX_PROXY_SECCOMP_FILE: /run/seccomp/seccomp-bwrap.json
+      # LiteLLM 唯一固定重启许可：与 spawner 的 YX_LITELLM_CONTAINER 同源同值。
+      YX_PROXY_LITELLM_CONTAINER: ${YX_LITELLM_CONTAINER_NAME:-yx-cloud-litellm-1}
+      # 资源上下限：实例调参空间（spawner 侧 YX_INSTANCE_MEMORY_MB 等）必须
+      # 落在窗口内，否则合法创建被代理拒绝——放开窗口时同步改 .env。
+      YX_PROXY_MEMORY_MIN_MB: ${YX_PROXY_MEMORY_MIN_MB:-128}
+      YX_PROXY_MEMORY_MAX_MB: ${YX_PROXY_MEMORY_MAX_MB:-4096}
+      YX_PROXY_CPUS_MIN_MC: ${YX_PROXY_CPUS_MIN_MC:-100}
+      YX_PROXY_CPUS_MAX_MC: ${YX_PROXY_CPUS_MAX_MC:-8000}
+      YX_PROXY_PIDS_MIN: ${YX_PROXY_PIDS_MIN:-16}
+      YX_PROXY_PIDS_MAX: ${YX_PROXY_PIDS_MAX:-4096}
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:2375/yx-proxy-meta').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      # 高权限点：真实 daemon socket。只读挂载无意义（Docker API 是读写通道），
+      # 降权全部来自代理进程的正向白名单。
+      - /var/run/docker.sock:/var/run/docker.sock
+      # seccomp JSON 由代理代持注入（spawner 不再读这个文件）。
+      - ${YX_HOST_ETC:-/etc/yx}/seccomp-bwrap.json:/run/seccomp/seccomp-bwrap.json:ro
+    networks:
+      - docker-net
+
   # ── Spawner（注册/登录/实例调度/反代；唯一对外端口）─────────────────────
   spawner:
     # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
@@ -846,7 +913,14 @@ services:
       YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-${YX_A5_PILOT_ON:+${YX_A5_PILOT_USER_ID:-${YX_STUDENT_A5_PILOT_USER_ID:-}}}}
       YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-${YX_A5_PILOT_ON:+${YX_A5_INSTANCE_IMAGE_ID:?pilot instance image pin required when YX_A5_PILOT_ON set}}}
       YX_INSTANCE_RUNTIME: ${YX_INSTANCE_RUNTIME:-runsc}
-      YX_INSTANCE_SECCOMP_PROFILE: /etc/yx/seccomp-bwrap.json
+      # 工作包 2-2：seccomp 不再经 spawner 传递。docker CLI 客户端侧读
+      # /etc/yx/seccomp-bwrap.json 的旧路径已废弃——spawner 不再挂 /etc/yx
+      #（除 agent-config），profile 由 docker-api-proxy 代持并在
+      # /containers/create 强制注入。YX_INSTANCE_SECCOMP_PROFILE 留空。
+      # Docker 通道：CLI 经 DOCKER_HOST 走专用 internal 网络的代理；
+      # 代理不可达 = 连接失败，没有直连回落（spawner 里根本没有 socket）。
+      DOCKER_HOST: tcp://docker-api-proxy:2375
+      YX_DOCKER_PROXY_URL: http://docker-api-proxy:2375
       YX_GATEWAY_MODE: real
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
       YX_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000
@@ -933,17 +1007,19 @@ services:
     expose:
       - "8080"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      # 工作包 2-2（2026-12-22）：docker.sock 挂载已删除——spawner 被攻破后
+      # 不再等价宿主 root。全部 Docker 操作经 docker-net 上的 docker-api-proxy
+      # 正向白名单代理（见上方该服务注释）。
       # 灵感图镜像（2026-12-07）：公开案例库整库镜像，控制面代实例发图。
       - ${YX_HOST_INSPIRATION:-/root/yx-workbench-cloud/data/inspiration-mirror}:/inspiration-mirror:ro
-      # seccomp profile 由 docker CLI 在客户端侧（即本容器内）读取，
-      # 所以宿主机的 /etc/yx 必须挂进来（R3 §6.1 落地细节）。
-      - ${YX_HOST_ETC:-/etc/yx}:/etc/yx:ro
-      # 全局模型/插件管理台需要写 catalog 与密钥文件；只放开这一个子目录，
-      # 其余密钥文件（minimax.env 等）仍保持只读。密钥文件以 0400 落盘。
+      # /etc/yx 父挂载已删除（工作包 2-2）：seccomp 由 docker-api-proxy 代持
+      # 注入，spawner 不再需要读它。上游模型密钥文件（provider-upstream.env /
+      # minimax/tokenfree 等）在 spawner 内不可读。只保留 agent-config 子目录：
+      # 全局模型/插件管理台需要写 catalog 与密钥文件（platform/service.ts 与
+      # radar/provider-store.ts 实读确认需要 rw），密钥文件以 0400 落盘。
       - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:rw
-      # 薄积分层定价双写目标：LiteLLM 成本配置（YAML）。spawner 已有
-      # docker.sock（root 等价），此处只多给一个配置文件目录的写权限。
+      # 薄积分层定价双写目标：LiteLLM 成本配置（YAML）。这是计费管理台既有
+      # 权力（残余风险如实登记在 PR/交接文档），与 docker 降权无关。
       - ${YX_HOST_GATEWAY_DIR:-../gateway}:/app/deploy-gateway:rw
     networks:
       tenant-net:
@@ -951,10 +1027,13 @@ services:
       egress-net: {}
       spawner-net: {}
       litellm-net: {}
+      docker-net: {}
     depends_on:
       spawner-pg:
         condition: service_healthy
       gateway-front:
+        condition: service_started
+      docker-api-proxy:
         condition: service_started
 
 volumes:

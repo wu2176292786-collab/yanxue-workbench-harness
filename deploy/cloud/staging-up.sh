@@ -24,18 +24,18 @@
 # 零费用保证（三审范式）：三道防线。① .env.staging 是 staging-env-write.py
 # 的全量生成物——密钥独立随机（.env.staging.secrets 固定）、付费端点强制
 # mock、A5 强制清空、复制生产 .env/手改/dotenv 异形全部纠正（穷举归类表
-# 93 键 = base compose 91 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
+# 101 键 = base compose 99 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
 # 见该脚本 TABLE）。② release-manifest.staging.env 后加载但键白名单+keydir 值锁强制校验
 # （compose_isolated 每次调用前 fail-closed）。③ 宿主配置树的
 # provider-upstream.env 每次 up 强制重写为 mock 值。shell 环境面由
 # compose_isolated 的 env -i 白名单最小环境把守（非 YX_ 的
 # LITELLM_MASTER_KEY/COMPOSE_PROFILES 导出也进不来）。
 #
-# ⚠️ 安全边界实话：这【不等于】预发是安全隔离边界。预发与生产挂同一个
-# /var/run/docker.sock——拿到预发 spawner 的执行权等于拿到宿主 root 等价
-# 能力，对生产容器/密钥卷为所欲为。docker.sock 这条宿主通道的残余风险待
-# 批次 4 问题 2-2（socket proxy / rootless）收口；在此之前预发机器的信任
-# 等级 = 生产机器，不要用预发验证不可信代码。详见 README「预发环境」节首。
+# ⚠️ 安全边界实话：工作包 2-2 后预发与生产 spawner 都不再挂 docker.sock，
+# Docker 操作各自走本栈 docker-api-proxy（owner 固定、跨 owner 拒绝）。
+# 残余风险：预发代理与生产代理共用同一 daemon——预发代理代码自身的漏洞
+# 仍是宿主级通道；预发机器的信任等级 = 生产机器，不要用预发验证不可信代码。
+# 详见 README「预发环境」节首。
 #
 # 有意不做（README「预发环境」一节有完整清单）：
 #   - nftables 二层白名单：表名 bridge yx_tenant 全局唯一，预发应用会覆盖生产
@@ -115,7 +115,7 @@ init_env() {
   # PR #33 二审阻断项 1 范式改写：从「缺失才写」到「分类强制」。
   # 结构强制偏移 / 密钥独立随机固定（.env.staging.secrets）/ 付费强制 mock /
   # A5 强制清空 / 旋钮白名单保留 / 未知键丢弃警告 / 重复键与语法畸形拒绝。
-  # 穷举归类表（93 键 = base compose 91 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2）在脚本 TABLE 里，
+  # 穷举归类表（101 键 = base compose 99 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2）在脚本 TABLE 里，
   # python3 staging-env-write.py --print-table 打印评审核对清单。
   # 三审 P3-2：覆盖率检查从 CI 门扩展为运行时 fail-closed——compose 新增
   # 插值变量未归类时，writer 只丢弃+警告 rc0，变量静默回退 compose 默认值
@@ -159,7 +159,9 @@ EOF
     printf 'UI_USERNAME=ops-admin\nUI_PASSWORD=%s\n' "$UI_PASS" > "${HOST_ROOT}/etc/litellm-ui.env"
     chmod 0400 "${HOST_ROOT}/etc/litellm-ui.env"
   fi
-  # seccomp profile：实例创建时 docker CLI 从容器内读宿主机同路径文件。
+  # seccomp profile：由 docker-api-proxy 代持并在 /containers/create 强制注入
+  #（工作包 2-2；spawner/实例创建路径不再读这个文件）。预发宿主树同样需要一份——
+  # 代理容器按 ${YX_HOST_ETC}/seccomp-bwrap.json 只读挂载。
   install -m 0644 "$REPO_ROOT/deploy/security/seccomp-bwrap.json" "${HOST_ROOT}/etc/seccomp-bwrap.json"
   # gateway 目录副本：spawner 的定价双写目标是这个目录里的 litellm-config.yaml
   #（rw 挂载），litellm 容器也只读挂这副（PR #33 返修 P2-2）——预发管理台
@@ -201,7 +203,7 @@ echo "[staging-up] .env.staging 与宿主配置树就绪"
 if [ "$MODE" != "build" ]; then
 if [ -f release-manifest.env ]; then
   {
-    grep -E '^YX_(LITELLM|SPAWNER|GATEWAY_FRONT|WEB_PROXY|BROWSER|STUDY_BACKEND|STUDY_PRESS|PHOTO_DECK)_IMAGE=' release-manifest.env || true
+    grep -E '^YX_(LITELLM|SPAWNER|GATEWAY_FRONT|WEB_PROXY|BROWSER|STUDY_BACKEND|STUDY_PRESS|PHOTO_DECK|DOCKER_PROXY)_IMAGE=' release-manifest.env || true
     printf 'YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder\n'
   } > release-manifest.staging.env.tmp
   if ! grep -q '^YX_SPAWNER_IMAGE=' release-manifest.staging.env.tmp; then
@@ -268,6 +270,7 @@ YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
 YX_STUDY_BACKEND_IMAGE=yx-study-backend:${YX_TAG}
 YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
+YX_DOCKER_PROXY_IMAGE=yx-docker-api-proxy:${YX_TAG}
 EOF_MANIFEST
   chmod 0644 release-manifest.staging.env
   # A5 keydir 派生（三审 P2-2 返修）：预发不承载 A5 试点，派生值恒为关闭态
@@ -290,7 +293,7 @@ EOF_MANIFEST
   trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
   # 预发不承载 A5 试点：构建清单固定为无钉全集（试点钉只可能出现于生产 .env，
   # 而预发验证的是默认链；带钉服务在生产由 deploy.sh 处理）。
-  BUILD_LIST="web-proxy browser photo-deck study-press spawner gateway-front study-backend"
+  BUILD_LIST="web-proxy browser photo-deck study-press docker-api-proxy spawner gateway-front study-backend"
   # shellcheck disable=SC2086
   compose_isolated build $BUILD_LIST || fail "服务镜像构建失败"
   sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "yx-spawner:$YX_TAG" \
@@ -328,7 +331,7 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs ${PROJECT}-litellm-1）"
   sleep 2
 done
-compose_isolated up -d gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy \
+compose_isolated up -d gateway-front study-backend browser web-proxy photo-deck study-press docker-api-proxy spawner caddy \
   || fail "compose up 失败"
 
 # ── 数据库迁移（与生产同一步骤）────────────────────────────────────────────
