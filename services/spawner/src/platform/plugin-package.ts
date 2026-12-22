@@ -49,12 +49,13 @@ function nulTerminated(field: Uint8Array): string {
   return Buffer.from(field.subarray(0, end < 0 ? field.length : end)).toString("utf8");
 }
 
-// tar 头部数字域：正常是八进制 ASCII；GNU base-256（首字节 0x80）用于大数值。
+// tar 头部数字域：正常是八进制 ASCII；GNU base-256（首字节 0x80 是标记位，不属于数值）
+// 用于大数值。负值（补码编码）和超出 Number 安全范围的值统一返回 MAX_SAFE_INTEGER，
+// 由体积上限拒绝——必须先对完整数值判溢出，不能先截位再比较（2026-12-22 PR #35 评审）。
 function parseTarNumber(field: Uint8Array): number {
   if ((field[0]! & 0x80) !== 0) {
-    let value = 0n;
-    for (const byte of field) value = (value << 8n) | BigInt(byte);
-    value &= (1n << 63n) - 1n; // 首字节的 0x80 是 base-256 标记位，不属于数值
+    let value = BigInt(field[0]! & 0x7f);
+    for (let i = 1; i < field.length; i++) value = (value << 8n) | BigInt(field[i]!);
     if (value > BigInt(Number.MAX_SAFE_INTEGER)) return Number.MAX_SAFE_INTEGER;
     return Number(value);
   }
@@ -69,28 +70,54 @@ function validateEntryPath(path: string): void {
   }
 }
 
-// pax 扩展头载荷：<len> <key>=<value>\n 序列（len 含自身长度）。
+// pax 扩展头载荷：<len> <key>=<value>\n 序列（len 是十进制、含自身长度、记录以 \n 结尾）。
 function parsePaxPayload(payload: Buffer): Map<string, string> {
   const records = new Map<string, string>();
   let pos = 0;
   while (pos < payload.length) {
     const space = payload.indexOf(0x20, pos);
     if (space < 0) invalid("插件包清单格式异常。");
-    const length = Number(payload.subarray(pos, space).toString("ascii"));
-    if (!Number.isInteger(length) || length < 2 || pos + length > payload.length) invalid("插件包清单格式异常。");
+    const lengthText = payload.subarray(pos, space).toString("ascii");
+    if (!/^[1-9][0-9]*$/.test(lengthText)) invalid("插件包清单格式异常。");
+    const length = Number(lengthText);
+    // 最短合法记录 "1 \n" 不成立（没有 key），含 key 的记录至少 "4 a=\n"。
+    if (length < 4 || pos + length > payload.length) invalid("插件包清单格式异常。");
+    if (payload[pos + length - 1] !== 0x0a) invalid("插件包清单格式异常。");
     const record = payload.subarray(space + 1, pos + length - 1).toString("utf8");
     const equals = record.indexOf("=");
-    if (equals >= 0) records.set(record.slice(0, equals), record.slice(equals + 1));
+    if (equals <= 0) invalid("插件包清单格式异常。");
+    records.set(record.slice(0, equals), record.slice(equals + 1));
     pos += length;
   }
   return records;
 }
 
+// pax 关键字白名单：只有不影响路径/大小/类型的无害元数据放行；
+// path/size 单独按覆盖语义处理。GNU.sparse.* 会改变解出路径与逻辑大小（稀疏炸弹），
+// linkpath 是链接语义（链接类型本就拒绝），其余未知关键字一律拒绝（2026-12-22 PR #35 评审）。
+const PAX_KEY_ALLOWLIST = new Set([
+  "mtime", "atime", "ctime", "uid", "gid", "uname", "gname",
+  "charset", "hdrcharset", "comment", "SCHILY.fflags",
+]);
+const PAX_KEY_ALLOWLIST_PREFIXES = ["SCHILY.xattr.", "LIBARCHIVE.xattr.", "SCHILY.acl."];
+
+function validatePaxKeys(records: Map<string, string>): void {
+  for (const key of records.keys()) {
+    if (key === "path" || key === "size") continue;
+    if (PAX_KEY_ALLOWLIST.has(key)) continue;
+    if (PAX_KEY_ALLOWLIST_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
+    invalid("插件包包含不支持的归档格式。");
+  }
+}
+
 /**
  * 扫描 tar 二进制头部做安全校验（类型、路径、条目数、解压总大小），
  * 与操作系统 tar 的文本清单格式无关。支持 POSIX ustar 前缀、pax `x` 扩展头
- * （path/size 覆盖，npm pack 的 node-tar 长文件名走这条路）和 GNU 'L' 长名；
- * pax 全局头（'g'）因 GNU tar 与 POSIX 语义不一致，安全起见整体拒绝。
+ * （path/size 覆盖，npm pack 的 node-tar 长文件名走这条路）和 GNU 'L' 长名。
+ * pax 关键字按白名单放行无害元数据：GNU.sparse.* 会改变解出路径与逻辑大小
+ * （稀疏炸弹），连同其他未知关键字一律拒绝；pax 全局头（'g'）因 GNU tar 与
+ * POSIX 语义不一致整体拒绝；x/L 覆盖混叠拒绝（各解包器优先级不一致）。
+ * 条目上限只计真实条目，x/L 元数据头不占名额（与旧 tar -tv 清单行为一致）。
  */
 function scanTarEntries(data: Buffer): void {
   let entries = 0;
@@ -102,8 +129,6 @@ function scanTarEntries(data: Buffer): void {
     if (offset + TAR_BLOCK > data.length) invalid("插件包清单格式异常。");
     const header = data.subarray(offset, offset + TAR_BLOCK);
     if (header.every((byte) => byte === 0)) return; // 空块即归档结尾
-    entries += 1;
-    if (entries > MAX_TAR_ENTRIES) invalid("插件包内文件数量过多。");
 
     // 校验头校验和（chksum 域按空格参与计算）。
     let sum = 0;
@@ -121,12 +146,23 @@ function scanTarEntries(data: Buffer): void {
       const payload = data.subarray(offset + TAR_BLOCK, offset + TAR_BLOCK + headerSize);
       if (payload.length < headerSize) invalid("插件包清单格式异常。");
       if (type === 0x4c) {
+        // GNU 长名到达即校验且拒绝与已有覆盖混叠：GNU tar 与 bsdtar 对
+        // x/L 优先级的实现不一致，混合输入下无法保证解析器与各解包器一致。
+        validateEntryPath(nulTerminated(payload));
+        if (pendingPath !== undefined || pendingSize !== undefined) invalid("插件包清单格式异常。");
         pendingPath = nulTerminated(payload);
       } else {
         const records = parsePaxPayload(Buffer.from(payload));
+        validatePaxKeys(records);
         const path = records.get("path");
-        if (path !== undefined) pendingPath = path;
         const size = records.get("size");
+        if ((path !== undefined && pendingPath !== undefined) || (size !== undefined && pendingSize !== undefined)) {
+          invalid("插件包清单格式异常。");
+        }
+        if (path !== undefined) {
+          validateEntryPath(path);
+          pendingPath = path;
+        }
         if (size !== undefined) {
           if (!/^\d+$/.test(size)) invalid("插件包文件大小异常。");
           pendingSize = Number(size);
@@ -135,9 +171,13 @@ function scanTarEntries(data: Buffer): void {
     } else if (type === 0x67 /* 'g' pax 全局头 */) {
       invalid("插件包包含不支持的归档格式。");
     } else {
+      // 只对真实条目计数（x/L 元数据头不占名额，与旧 tar -tv 清单行为一致）。
+      entries += 1;
+      if (entries > MAX_TAR_ENTRIES) invalid("插件包内文件数量过多。");
       const isFile = type === 0x30 /* '0' */ || type === 0x00 || type === 0x37; /* '7' */
       const isDirectory = type === 0x35; /* '5' */
       if (!isFile && !isDirectory) invalid("插件包包含不允许的链接或特殊文件类型。");
+      if (rawName.startsWith("/")) invalid("插件包包含不安全的路径。");
       validateEntryPath(headerName);
       if (pendingPath !== undefined) validateEntryPath(pendingPath);
       payloadSize = pendingSize ?? headerSize;

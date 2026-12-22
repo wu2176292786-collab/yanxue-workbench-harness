@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync, gunzipSync } from "node:zlib";
 
 const { boundaryFrom, parseMultipart } = await import("../src/platform/multipart.ts");
 const { inspectPluginTarball, inspectPluginTarballDetails } = await import("../src/platform/plugin-package.ts");
@@ -198,6 +199,214 @@ describe("plugin package", () => {
       ...validManifestEntries(),
     ]);
     assert.throws(() => inspectPluginTarball(withGlobal), /不支持的归档格式/);
+  });
+
+  test("rejects valid gzip with a truncated tar stream", () => {
+    // 与「截断 gzip 头」不同：gzip 完整、tar 流在条目中途结束，必须走 scanTarEntries 的边界检查。
+    
+    const full = Buffer.concat([...validManifestEntries(), Buffer.alloc(1024)]);
+    for (const cut of [512, 700, 1024]) {
+      const partial = gzipSync(full.subarray(0, cut));
+      assert.throws(() => inspectPluginTarball(partial), /清单格式异常/);
+      // 夹具自证：截断后的流确实能正常 gunzip（不是 gzip 层失败）。
+      assert.equal(gunzipSync(partial).length, cut);
+    }
+  });
+
+  test("rejects entries with corrupted header checksums", () => {
+    const entries = validManifestEntries();
+    for (const corrupt of entries) {
+      const corrupted = Buffer.from(corrupt);
+      corrupted[100] ^= 0x01; // 篡改 mode 域：存储校验和不再匹配头部内容
+      const tarball = pluginTarball(entries.map((entry) => (entry === corrupt ? corrupted : entry)));
+      assert.throws(() => inspectPluginTarball(tarball), /清单格式异常/);
+    }
+    // 控制组：未篡改的同构造必须接受，证明断言针对的是校验和而非夹具其他缺陷。
+    assert.equal(inspectPluginTarball(pluginTarball(validManifestEntries())).packageName, "p");
+  });
+
+  test("enforces the extracted-bytes cap on declared sizes", () => {
+    // 声明大小超 100MB 即拒绝，无需真实数据（上限在跳读载荷前生效）。
+    const header = tarHeader("package/big.bin", "0", 100 * 1024 * 1024 + 1);
+    const tarball = pluginTarball([...validManifestEntries(), header]);
+    assert.throws(() => inspectPluginTarball(tarball), /超过安全上限/);
+    // pax size 覆盖同样计入上限。
+    const bigOverride = pluginTarball([
+      tarEntry("PaxHeader/big", "x", paxPayload({ size: String(100 * 1024 * 1024 + 1) })),
+      ...validManifestEntries(),
+    ]);
+    assert.throws(() => inspectPluginTarball(bigOverride), /超过安全上限/);
+  });
+
+  test("enforces the entry-count cap on real entries only", () => {
+    const many = [];
+    for (let i = 0; i < 5001; i++) many.push(tarEntry(`package/f${i}`, "0"));
+    assert.throws(() => inspectPluginTarball(pluginTarball([...validManifestEntries(), ...many])), /文件数量过多/);
+    // 恰好 5000 个真实条目（含 manifest 两条）可接受，证明计数不含末尾填充且边界正确。
+    const justUnder = validManifestEntries();
+    for (let i = 0; i < 4998; i++) justUnder.push(tarEntry(`package/f${i}`, "0"));
+    assert.equal(inspectPluginTarball(pluginTarball(justUnder)).packageName, "p");
+    // x/L 元数据头不占名额：2500 个文件各带一个 x 头（合计 2500 元数据头）仍应接受。
+    const withMeta = validManifestEntries();
+    for (let i = 0; i < 2500; i++) {
+      withMeta.push(tarEntry("PaxHeader/f" + i, "x", paxPayload({ mtime: "1" })));
+      withMeta.push(tarEntry(`package/m${i}`, "0"));
+    }
+    assert.equal(inspectPluginTarball(pluginTarball(withMeta)).packageName, "p");
+  });
+
+  test("enforces the decompressed archive output cap", () => {
+    // 129MB 全零 tar：gzip 很小，解压输出超 128MB 上限，gunzipSync 拒绝。
+    
+    const huge = gzipSync(Buffer.alloc(129 * 1024 * 1024));
+    assert.throws(() => inspectPluginTarball(huge), /不是有效的 \.tgz/);
+  });
+
+  // GNU base-256：首字节 0x80 是标记位，其余 95 位是大端数值。
+  function base256Bytes(value) {
+    const bytes = Buffer.alloc(12);
+    let rest = BigInt(value);
+    for (let i = 11; i >= 0; i--) {
+      bytes[i] = Number(rest & 0xffn);
+      rest >>= 8n;
+    }
+    bytes[0] |= 0x80;
+    return bytes;
+  }
+
+  function base256Entry(name, value) {
+    const header = tarHeader(name, "0", 0);
+    base256Bytes(value).copy(header, 124);
+    header.fill(0x20, 148, 156); // 重算校验和前 chksum 域必须按空格参与
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, "ascii");
+    return header;
+  }
+
+  test("decodes small base-256 sizes and rejects out-of-range ones", () => {
+    // size=3 的 base256 头必须正常解码并接受。
+    const small = pluginTarball([
+      ...validManifestEntries(),
+      base256Entry("package/tiny", 3),
+      Buffer.concat([Buffer.from("abc"), Buffer.alloc(509)]),
+    ]);
+    assert.equal(inspectPluginTarball(small).packageName, "p");
+    // 2^63 与 2^63+3：超出安全范围必须拒绝（评审实测旧实现把 2^63+3 错解为 3 放行扫描路径）。
+    for (const value of [2n ** 63n, 2n ** 63n + 3n, 2n ** 64n + 3n]) {
+      const tarball = pluginTarball([...validManifestEntries(), base256Entry("package/huge", value)]);
+      assert.throws(() => inspectPluginTarball(tarball), /超过安全上限/);
+    }
+    // 负数（补码）：同样按溢出拒绝，绝不参与跳读。
+    const negative = pluginTarball([...validManifestEntries(), base256Entry("package/neg", 2n ** 95n - 1n)]);
+    assert.throws(() => inspectPluginTarball(negative), /超过安全上限/);
+  });
+
+  test("follows pax size overrides across 512-block boundaries", () => {
+    // pax size=600、header size=5：跳读按 600 对齐到 1024，后续条目仍能正确解析。
+    
+    const fileHeader = tarHeader("package/padded.bin", "0", 5);
+    const fileRegion = Buffer.alloc(1024); // 按 pax 声明 600 对齐 1024 的物理存储
+    fileRegion.write("hello", 0, "ascii");
+    const rest = validManifestEntries();
+    const tar = Buffer.concat([
+      tarEntry("PaxHeader/padded", "x", paxPayload({ size: "600" })),
+      fileHeader,
+      fileRegion,
+      ...rest,
+      Buffer.alloc(1024),
+    ]);
+    const info = inspectPluginTarball(gzipSync(tar));
+    assert.equal(info.packageName, "p");
+  });
+
+  test("rejects mixed or stacked x/L path overrides", () => {
+    const evil = Buffer.from("evil");
+    const xPath = tarEntry("PaxHeader/a", "x", paxPayload({ path: "package/a.js" }));
+    const lEntry = tarEntry("././@LongLink", "L", Buffer.from("package/b.js\0"));
+    // x path 之后再来 L、连续两个 x path：优先级在 GNU/bsdtar 之间不一致，整体拒绝。
+    for (const entries of [
+      [xPath, lEntry, tarEntry("package/x", "0", evil)],
+      [xPath, tarEntry("PaxHeader/c", "x", paxPayload({ path: "package/c.js" })), tarEntry("package/x", "0", evil)],
+    ]) {
+      const tarball = pluginTarball([...validManifestEntries(), ...entries]);
+      assert.throws(() => inspectPluginTarball(tarball), /清单格式异常/);
+    }
+    // L 载荷路径本身越界：到达即拒绝，不等到最终覆盖值。
+    const evilL = pluginTarball([
+      ...validManifestEntries(),
+      tarEntry("././@LongLink", "L", Buffer.from("../evil.js\0")),
+      tarEntry("package/x", "0", evil),
+    ]);
+    assert.throws(() => inspectPluginTarball(evilL), /不安全的路径/);
+  });
+
+  test("rejects absolute raw names hidden behind a ustar prefix", () => {
+    // rawName 以 / 开头但拼接 prefix 后不再 startsWith '/'——必须对拼接前的 rawName 单独判绝对路径。
+    const entry = tarEntry("/etc/passwd", "0", Buffer.from("x"), "package");
+    const tarball = pluginTarball([...validManifestEntries(), entry]);
+    assert.throws(() => inspectPluginTarball(tarball), /不安全的路径/);
+  });
+
+  test("rejects GNU sparse archives including handcrafted huge realsize", () => {
+    // 真实 GNU tar --sparse --format=posix 产物（gzip 1.5KB，解出逻辑 136MB 稀疏文件）。
+    const gnuSparsePosix = Buffer.from(
+      "H4sIAAAAAAAAA+3XTW/TMBwH4J7zKaqeUWbntZ20K3BCSAjuGYQRWLupHTCB+O6kZRVj3QuH0jHteS5W7URx6/7+dtK9l83587Z5184Xe6fN20/NUTvYstCrimLV9q62IeZxEMs8ZnldhzIOQoxVzAbD821P5DqfF2fNvJ/KLp71H8rDcHrWTduDWE/qSSz6dUjLYjzuV2VcJdlk2GyM5uNiEqss6W99e/Ot9/3F+CsXkd/7l89YZryuy19ttWpjXf7O/7IW/Jn/rMj6/Jf/clJr6/x//XzcNbOjG6+7a/yBWq//5i6QflyczLbyjLvrf3Zl/YuQRfV/F26v//3oZv2/PGoDeODW+d966C9Z5b8qbqz/MZRX81+HYjDcSSYfef3/Ppo103a0P1qcNvNFezo/OWxHT0Zf+o2gO5n1/TENaeh73i0+jPa/j6bNrHvfLs7erC+IP36I+sN1zf5/2B2lh90Wq8Bd+38eN85/dV8u7P87kGXDZy9ep7/Sn06bjyfzg5hc6e1mfW9I8vJy77JuHKz/Phf/mSTPL18yb5vjRfetPyDkVR6XJ4PlG+U15426riZ5fsNxI6tiGYrVy+g1x42LW+/7d3yo1gvYr9qr1aI97Y7bNCursiy2VQlu2/+LEOPm+1/d1wT7/y7kSUhiKMZlXSWrlIZ6XCRFmFx8XIU2iBcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAjdX7fEwAAAAAAAGC7fgL7+Ei+AEAQAA==",
+      "base64",
+    );
+    assert.throws(() => inspectPluginTarball(gnuSparsePosix), /不支持的归档格式/);
+    assert.throws(() => inspectPluginTarballDetails(gnuSparsePosix), /不支持的归档格式/);
+    // 手工大 realsize 变体：522B 级归档声明 10TB 逻辑大小，同样必须在扫描层拒绝。
+    for (const sparseKeys of [
+      { "GNU.sparse.major": "1", "GNU.sparse.minor": "0", "GNU.sparse.name": "package/big.bin", "GNU.sparse.realsize": "10000000000000" },
+      { "GNU.sparse.major": "0", "GNU.sparse.minor": "1", "GNU.sparse.numblocks": "1" },
+    ]) {
+      const tarball = pluginTarball([
+        tarEntry("PaxHeader/sparse", "x", paxPayload(sparseKeys)),
+        ...validManifestEntries(),
+      ]);
+      assert.throws(() => inspectPluginTarball(tarball), /不支持的归档格式/);
+    }
+    // 控制组：同结构的纯元数据 x 头仍接受，证明拒绝针对 GNU.sparse.* 而非 x 头本身。
+    const benign = pluginTarball([
+      tarEntry("PaxHeader/ok", "x", paxPayload({ mtime: "123", uname: "w" })),
+      ...validManifestEntries(),
+    ]);
+    assert.equal(inspectPluginTarball(benign).packageName, "p");
+  });
+
+  test("rejects unknown and extraction-affecting pax keywords", () => {
+    for (const key of ["linkpath", "GNU.whatever", "SCHILY.xxx", "devmajor", "mystery.key"]) {
+      const records = { mtime: "1" };
+      records[key] = "1";
+      const tarball = pluginTarball([
+        tarEntry("PaxHeader/k", "x", paxPayload(records)),
+        ...validManifestEntries(),
+      ]);
+      assert.throws(() => inspectPluginTarball(tarball), /不支持的归档格式/);
+    }
+    // 白名单内的无害元数据放行。
+    const ok = pluginTarball([
+      tarEntry("PaxHeader/ok", "x", paxPayload({
+        mtime: "1", atime: "2", ctime: "3", uname: "u", gname: "g",
+        "SCHILY.xattr.user.k": "v", "LIBARCHIVE.xattr.user.k": "v",
+      })),
+      ...validManifestEntries(),
+    ]);
+    assert.equal(inspectPluginTarball(ok).packageName, "p");
+  });
+
+  test("rejects malformed pax record lengths and missing newlines", () => {
+    function rawPaxTarball(payloadText) {
+      return pluginTarball([
+        tarEntry("PaxHeader/bad", "x", Buffer.from(payloadText)),
+        ...validManifestEntries(),
+      ]);
+    }
+    // hex 长度、缺失结尾换行、key 为空：GNU/bsdtar 按 malformed pax 拒绝，解析器必须一致。
+    for (const payload of ["0x19 path=package/a\n", "26 path=package/abcdef", "8 =v\n12 path=x\n"]) {
+      assert.throws(() => inspectPluginTarball(rawPaxTarball(payload)), /清单格式异常/);
+    }
   });
 
   test("rejects a package without the dsh field", () => {
