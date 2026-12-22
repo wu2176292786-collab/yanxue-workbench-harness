@@ -12,6 +12,7 @@ import { SuppliersTab } from './SuppliersTab.tsx'
 import { ReferencesTab } from './ReferencesTab.tsx'
 import { ProfileTab } from './ProfileTab.tsx'
 import { LearningTab } from './LearningTab.tsx'
+import { learnApi } from './learning-api.ts'
 
 function readEntry(): { tab: TabKey; action: EntryAction | null } {
   try { return takeEntry(window.sessionStorage) } catch { return { tab: 'suppliers', action: null } }
@@ -23,6 +24,8 @@ export function ContextPage({ askAgent }: { askAgent?: AskAgent } = {}) {
   /** 入口卡片要求直接打开的动作（导入供应商 / 上传参考资料）；对应标签执行后清掉。 */
   const [action, setAction] = useState<EntryAction | null>(entry.action)
   const overview = useLoad<Overview>(() => ctxApi.overview(), [])
+  const pilot = useLoad(async () => (await learnApi.settings()).enrolled === true, [])
+  const selected = tab === 'learning' && !pilot.data ? 'suppliers' : tab
   // 页面已打开时，入口卡片再次写入默认标签：页面重新获得焦点时切过去。
   useEffect(() => {
     const onFocus = () => {
@@ -53,17 +56,17 @@ export function ContextPage({ askAgent }: { askAgent?: AskAgent } = {}) {
           <p>本企业自己的供应商、往期方案和经营档案。研学 Agent 做方案、算预算时会先查这里，只读不改。</p>
         </div>
       </header>
-      <nav className="cx-tabs" role="tablist" aria-label="企业空间">
-        {tabs.map(t => <button key={t.key} type="button" role="tab" className="cx-tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
+      <nav className={pilot.data ? 'cx-tabs' : 'cx-tabs cx-standard-tabs'} role="tablist" aria-label="企业空间">
+        {tabs.filter(t => t.key !== 'learning' || pilot.data).map(t => <button key={t.key} type="button" role="tab" className="cx-tab" aria-selected={selected === t.key} onClick={() => setTab(t.key)}>
           <span className="cx-tab-ic">{t.icon}</span>
           <span><b>{t.title}</b><small>{t.sub}</small></span>
         </button>)}
       </nav>
       <div role="tabpanel">
-        {tab === 'suppliers' && <SuppliersTab onChanged={overview.reload} openImport={action === 'import-suppliers'} onActionDone={() => setAction(null)} askAgent={askAgent} />}
-        {tab === 'references' && <ReferencesTab onChanged={overview.reload} openUpload={action === 'upload-reference'} onActionDone={() => setAction(null)} />}
-        {tab === 'profile' && <ProfileTab onChanged={overview.reload} />}
-        {tab === 'learning' && <LearningTab />}
+        {selected === 'suppliers' && <SuppliersTab onChanged={overview.reload} openImport={action === 'import-suppliers'} onActionDone={() => setAction(null)} askAgent={askAgent} />}
+        {selected === 'references' && <ReferencesTab onChanged={overview.reload} openUpload={action === 'upload-reference'} onActionDone={() => setAction(null)} />}
+        {selected === 'profile' && <ProfileTab onChanged={overview.reload} />}
+        {selected === 'learning' && <LearningTab />}
       </div>
     </div>
   </div>

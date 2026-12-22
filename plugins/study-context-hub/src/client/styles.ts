@@ -40,6 +40,7 @@ export const CONTEXT_CSS = String.raw`
 
 /* 企业空间标签 */
 .cx-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+@media (min-width: 1141px) { .cx-standard-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .cx-tab { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 18px; text-align: left;
   background: var(--cx-glass); border: 1px solid rgba(214,222,234,.9); box-shadow: var(--cx-shadow), var(--cx-hi); }
 .cx-tab:hover { border-color: var(--cx-blue-strong); }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-study-context-hub",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "企业空间（企业业务上下文中心）：供应商资源库、研学方案参考库、企业经营档案的管理页面，以及让研学 Agent 只读查阅这些资料的工具和技能。",
   "type": "module",
