@@ -8,6 +8,7 @@
  */
 import { HttpError } from '../../errors.ts';
 import type { VisualSpec } from '../../visual/model.ts';
+import { modelTextMode } from '../prompts.ts';
 import { compose, DEFAULT_PALETTE, expandNodes, renderNodes, type Palette } from './compose.ts';
 import type { Node } from './svgdoc.ts';
 import type { UpscaleDriver } from './upscale.ts';
@@ -80,18 +81,21 @@ export function composeMaterial(input: ComposeMaterialInput): ComposeMaterialRes
   if (!template) {
     throw new HttpError(422, 'no_text_layer', '这种物料没有文字层，底图本身就是成品，不需要合成');
   }
+  // 模型画字模式：文字已在底图里，程序一个字都不叠——空模板展开为零节点，
+  // 合成结果就是底图本身，slotsRendered=0 如实告诉调用方「没有程序文字层」。
+  const effective = modelTextMode() ? { ...template, scrims: [], slots: [] } : template;
   const size = imageSize(input.baseImage);
   const palette: Palette = { ...DEFAULT_PALETTE, ...paletteFromSpec(input.visualSpec) };
   const composed = compose({
     width: size.width,
     height: size.height,
-    template,
+    template: effective,
     values: input.values,
     palette,
     baseImage: { data: input.baseImage.toString('base64'), mimeType: size.mimeType },
   });
   // 存档 SVG 重出一版不带底图的：同样的节点展开，确定性一致
-  const archival = compose({ width: size.width, height: size.height, template, values: input.values, palette, baseImage: null });
+  const archival = compose({ width: size.width, height: size.height, template: effective, values: input.values, palette, baseImage: null });
   const slotsRendered = (archival.svg.match(/<text/g) ?? []).length;
   return { png: composed.png, svg: archival.svg, width: size.width, height: size.height, palette, slotsRendered };
 }
@@ -189,7 +193,9 @@ export async function composePrint(input: ComposePrintInput): Promise<ComposePri
     throw new HttpError(502, 'upscale_bad_output', `超分服务返回的尺寸是 ${upSize.width}×${upSize.height}，应为 ${px.canvasW}×${px.canvasH}`);
   }
   const palette: Palette = { ...DEFAULT_PALETTE, ...paletteFromSpec(input.visualSpec) };
-  const nodes = expandNodes(template, input.values, palette, px.trimW / px.trimH);
+  // 模型画字模式：同样零节点——超分/缩放到印刷尺寸照做，程序文字一层不加。
+  const effective = modelTextMode() ? { ...template, scrims: [], slots: [] } : template;
+  const nodes = expandNodes(effective, input.values, palette, px.trimW / px.trimH);
   const remapped = remapForBleed(nodes, px.trimW, px.trimH, px.canvasW, px.canvasH, px.bleedX, px.bleedY);
   const rendered = renderNodes({
     width: px.canvasW, height: px.canvasH, nodes: remapped,

@@ -55,7 +55,7 @@ import { channelAspects, loadImageCapabilities } from './templates/image-capabil
 import { registerTemplateRefRoutes } from './templates/refs.ts';
 import type { TemplateStore } from './templates/store.ts';
 import { printContext, staleProof } from './studio/print-proof.ts';
-import { assetFileUrl, registerAssetRoutes, savePrintAsset } from './assets/routes.ts';
+import { assetFileUrl, registerAssetRoutes, savePressPdfAsset, savePrintAsset } from './assets/routes.ts';
 import type { AssetStore } from './assets/store.ts';
 import { registerWorkspaceRoutes } from './workspaces/routes.ts';
 import { actorOf, rememberBody, registerDeckProof } from './browser-proof.ts';
@@ -1230,6 +1230,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return assetFileUrl(asset);
     },
     savePrint: (req,materialId,name,recipe,png)=>savePrintAsset(req,deps.assetStore,tenantIdOf(req)??null,materialId,name,recipe,png),
+    savePressPdf: (req,meta,pdf)=>savePressPdfAsset(req,deps.assetStore,tenantIdOf(req)??null,meta,pdf),
   });
   registerVisualRoutes(app, {
     visualStore: deps.visualStore,
