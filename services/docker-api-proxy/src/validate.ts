@@ -307,7 +307,11 @@ export function validateContainerCreate(
   const tmpfsValue = tmpfs["/tmp"];
   if (typeof tmpfsValue !== "string") return reject("create_tmpfs_value");
   const tmpfsOptions = tmpfsValue.split(",").filter(Boolean).sort();
-  const sizeOption = tmpfsOptions.find((option) => option.startsWith("size="));
+  const sizeOptions = tmpfsOptions.filter((option) => option.startsWith("size="));
+  // P2-1：重复 size= 必须拒绝（排序后 .find 只取第一个，但 daemon 用最后
+  // 一个——`size=1,size=8g` 曾通过校验却挂上 8GB tmpfs）。
+  if (sizeOptions.length > 1) return reject("create_tmpfs_size_duplicate");
+  const sizeOption = sizeOptions[0];
   const flags = tmpfsOptions.filter((option) => !option.startsWith("size="));
   // 字典序排序后比较（nodev < noexec）：rw 可选缺失但三个安全旗标缺一不可。
   if (flags.join(",") !== "nodev,noexec,nosuid,rw" && flags.join(",") !== "nodev,noexec,nosuid") {
@@ -337,6 +341,13 @@ export function validateContainerCreate(
       if (endpointKeys.length === 1 && endpointKeys[0] !== config.tenantNetwork) {
         return reject("create_endpoints_wrong_network");
       }
+      // P2-3：endpoint 值必须是空对象/null——Aliases/IPAMConfig/Links/
+      // MacAddress/DriverOpts 任一字段都能在共享 tenant-net 上造成 DNS
+      // 假冒或网络注入（实证：Aliases ["p40-spoof","gateway-front"] 注册成功）。
+      if (endpointKeys.length === 1) {
+        const endpointValue = endpoints[endpointKeys[0]!];
+        if (!emptyObjectOrNull(endpointValue)) return reject("create_endpoints_value");
+      }
     }
   }
 
@@ -347,6 +358,42 @@ export function validateContainerCreate(
   if (host.NanoCpus < config.nanoCpusMin || host.NanoCpus > config.nanoCpusMax) return reject("create_cpus_range");
   if (typeof host.PidsLimit !== "number" || !Number.isInteger(host.PidsLimit)) return reject("create_pids_type");
   if (host.PidsLimit < config.pidsMin || host.PidsLimit > config.pidsMax) return reject("create_pids_range");
+  // P2-2：派生内存/控制台字段——这三个键在 HOST_KEYS 允许清单里，但此前
+  // 从不检查取值（实证：MemorySwap=-1 与 8GiB 均 201 放行）。
+  // MemorySwap：必须是 0/null/缺省（=跟随 Memory）或不超过 Memory 的正整数；
+  //   -1（docker 语义的"无限 swap"）永远拒绝。
+  if (host.MemorySwap !== undefined && host.MemorySwap !== null && host.MemorySwap !== 0) {
+    if (
+      typeof host.MemorySwap !== "number" ||
+      !Number.isInteger(host.MemorySwap) ||
+      host.MemorySwap <= 0 ||
+      host.MemorySwap > host.Memory
+    ) {
+      return reject("create_memoryswap_range");
+    }
+  }
+  // MemoryReservation：0/null/缺省或不超过 Memory 的正整数。
+  if (host.MemoryReservation !== undefined && host.MemoryReservation !== null && host.MemoryReservation !== 0) {
+    if (
+      typeof host.MemoryReservation !== "number" ||
+      !Number.isInteger(host.MemoryReservation) ||
+      host.MemoryReservation <= 0 ||
+      host.MemoryReservation > host.Memory
+    ) {
+      return reject("create_memoryreservation_range");
+    }
+  }
+  // ConsoleSize：缺省/null 或精确 [0,0]（非 TTY 实例不存在有意义的控制台尺寸）。
+  if (host.ConsoleSize !== undefined && host.ConsoleSize !== null) {
+    if (
+      !Array.isArray(host.ConsoleSize) ||
+      host.ConsoleSize.length !== 2 ||
+      host.ConsoleSize[0] !== 0 ||
+      host.ConsoleSize[1] !== 0
+    ) {
+      return reject("create_consolesize_shape");
+    }
+  }
   const restart = host.RestartPolicy;
   if (!isPlainObject(restart)) return reject("create_restart_shape");
   if (restart.Name !== "no" && restart.Name !== "" && restart.Name !== undefined) return reject("create_restart_policy");

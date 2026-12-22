@@ -188,6 +188,23 @@ describe("create：提权面矩阵（全部必须拒绝）", () => {
     ["AutoRemove", (body) => { body.HostConfig.AutoRemove = true; }],
     ["OomKillDisable", (body) => { body.HostConfig.OomKillDisable = true; }],
     ["LogConfig 驱动注入", (body) => { body.HostConfig.LogConfig.Type = "syslog"; }],
+    ["tmpfs 重复 size=（P2-1）", (body) => { body.HostConfig.Tmpfs["/tmp"] = "rw,noexec,nosuid,nodev,size=1,size=8g"; }],
+    ["MemorySwap=-1 无限 swap（P2-2）", (body) => { body.HostConfig.MemorySwap = -1; }],
+    ["MemorySwap 超 Memory（P2-2）", (body) => { body.HostConfig.MemorySwap = body.HostConfig.Memory + 1; }],
+    ["MemorySwap=8GiB（P2-2 实证值）", (body) => { body.HostConfig.MemorySwap = 8 * 1024 ** 3; }],
+    ["MemoryReservation 超 Memory（P2-2）", (body) => { body.HostConfig.MemoryReservation = body.HostConfig.Memory + 1; }],
+    ["MemoryReservation 负数（P2-2）", (body) => { body.HostConfig.MemoryReservation = -5; }],
+    ["ConsoleSize 非 [0,0]（P2-2）", (body) => { body.HostConfig.ConsoleSize = [99999, 99999]; }],
+    ["ConsoleSize 单元素（P2-2）", (body) => { body.HostConfig.ConsoleSize = [0]; }],
+    ["EndpointsConfig Aliases DNS 假冒（P2-3）", (body) => {
+      body.NetworkingConfig = { EndpointsConfig: { "yx-tenant-net": { Aliases: ["p40-spoof", "gateway-front"] } } };
+    }],
+    ["EndpointsConfig IPAMConfig 注入（P2-3）", (body) => {
+      body.NetworkingConfig = { EndpointsConfig: { "yx-tenant-net": { IPAMConfig: { IPv4Address: "172.32.40.12" } } } };
+    }],
+    ["EndpointsConfig MacAddress 注入（P2-3）", (body) => {
+      body.NetworkingConfig = { EndpointsConfig: { "yx-tenant-net": { MacAddress: "02:42:ac:20:28:0c" } } };
+    }],
     ["tmpfs 第二个路径", (body) => { body.HostConfig.Tmpfs["/run"] = "rw"; }],
     ["tmpfs 缺 nodev", (body) => { body.HostConfig.Tmpfs["/tmp"] = "rw,noexec,nosuid,size=64m"; }],
     ["tmpfs 超大", (body) => { body.HostConfig.Tmpfs["/tmp"] = "rw,noexec,nosuid,nodev,size=999g"; }],
@@ -236,6 +253,55 @@ describe("create：边界与兼容", () => {
     const body = legitCreate(config);
     body.Labels["yx.tenant-id"] = "t-1_X";
     body.HostConfig.Binds = ["yx-tenant-t-1_X-data:/data"];
+    const verdict = validateContainerCreate(body, LEGIT_NAME, config);
+    assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
+  });
+
+  test("MemorySwap 等于 Memory 放行（P2-2 边界）", () => {
+    const config = baseConfig();
+    const body = legitCreate(config);
+    body.HostConfig.MemorySwap = body.HostConfig.Memory;
+    const verdict = validateContainerCreate(body, LEGIT_NAME, config);
+    assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
+  });
+
+  test("MemorySwap/Reservation 0 与 null 放行（P2-2）", () => {
+    const config = baseConfig();
+    const body = legitCreate(config);
+    body.HostConfig.MemorySwap = 0;
+    body.HostConfig.MemoryReservation = null;
+    const verdict = validateContainerCreate(body, LEGIT_NAME, config);
+    assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
+  });
+
+  test("ConsoleSize [0,0] 放行（P2-2 边界）", () => {
+    const config = baseConfig();
+    const body = legitCreate(config);
+    body.HostConfig.ConsoleSize = [0, 0];
+    const verdict = validateContainerCreate(body, LEGIT_NAME, config);
+    assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
+  });
+
+  test("EndpointsConfig 正确网络 + 空对象值放行（P2-3 边界）", () => {
+    const config = baseConfig();
+    const body = legitCreate(config);
+    body.NetworkingConfig = { EndpointsConfig: { "yx-tenant-net": {} } };
+    const verdict = validateContainerCreate(body, LEGIT_NAME, config);
+    assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
+  });
+
+  test("EndpointsConfig 正确网络 + null 值放行（P2-3 边界）", () => {
+    const config = baseConfig();
+    const body = legitCreate(config);
+    body.NetworkingConfig = { EndpointsConfig: { "yx-tenant-net": null } };
+    const verdict = validateContainerCreate(body, LEGIT_NAME, config);
+    assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
+  });
+
+  test("tmpfs 单个 size= 正常上限内放行（P2-1 回归）", () => {
+    const config = baseConfig();
+    const body = legitCreate(config);
+    body.HostConfig.Tmpfs["/tmp"] = "rw,noexec,nosuid,nodev,size=64m";
     const verdict = validateContainerCreate(body, LEGIT_NAME, config);
     assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
   });

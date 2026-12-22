@@ -24,7 +24,7 @@
 # 零费用保证（三审范式）：三道防线。① .env.staging 是 staging-env-write.py
 # 的全量生成物——密钥独立随机（.env.staging.secrets 固定）、付费端点强制
 # mock、A5 强制清空、复制生产 .env/手改/dotenv 异形全部纠正（穷举归类表
-# 91 键 = base compose 89 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
+# 99 键 = base compose 97 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
 # 见该脚本 TABLE）。② release-manifest.staging.env 后加载但键白名单+keydir 值锁强制校验
 # （compose_isolated 每次调用前 fail-closed）。③ 宿主配置树的
 # provider-upstream.env 每次 up 强制重写为 mock 值。shell 环境面由
@@ -276,7 +276,7 @@ EOF_MANIFEST
   trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
   # 预发不承载 A5 试点：构建清单固定为无钉全集（试点钉只可能出现于生产 .env，
   # 而预发验证的是默认链；带钉服务在生产由 deploy.sh 处理）。
-  BUILD_LIST="web-proxy browser photo-deck study-press spawner gateway-front study-backend"
+  BUILD_LIST="web-proxy browser photo-deck study-press docker-api-proxy spawner gateway-front study-backend"
   # shellcheck disable=SC2086
   compose_isolated build $BUILD_LIST || fail "服务镜像构建失败"
   sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "yx-spawner:$YX_TAG" \
@@ -314,7 +314,7 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs ${PROJECT}-litellm-1）"
   sleep 2
 done
-compose_isolated up -d gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy \
+compose_isolated up -d gateway-front study-backend browser web-proxy photo-deck study-press docker-api-proxy spawner caddy \
   || fail "compose up 失败"
 
 # ── 数据库迁移（与生产同一步骤）────────────────────────────────────────────

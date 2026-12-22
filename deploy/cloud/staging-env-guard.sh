@@ -5,7 +5,7 @@
 # 两道防线各自的位置：
 #   1. .env.staging 内容面 → staging-env-write.py 分类强制重写（结构强制偏移/
 #      密钥独立随机/付费强制 mock/A5 清空/旋钮白名单保留/畸形拒绝）。
-#      穷举归类表 91 键（base compose 89 个插值〔含 COMPOSE_PROFILES〕+
+#      穷举归类表 99 键（base compose 97 个插值〔含 COMPOSE_PROFILES〕+
 #      handbook overlay 独有 2）在该脚本 TABLE 里。
 #   2. shell 环境面 → compose_isolated 用 env -i 构造最小环境：一审的
 #      env -u+前缀匹配被非 YX_ 变量击穿（compose 插值里的 LITELLM_MASTER_KEY

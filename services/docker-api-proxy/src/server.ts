@@ -214,7 +214,7 @@ export function createProxyServer(options: ProxyServerOptions): Server {
       const name = query.get("name");
       const bodyRaw = await readBody(req, config.bodyBytesMax);
       if (bodyRaw === null) {
-        audit(method, path, "reject_body_size");
+        audit(method, logPath, "reject_body_size");
         writeError(res, 413, "body_too_large");
         return;
       }
@@ -222,18 +222,18 @@ export function createProxyServer(options: ProxyServerOptions): Server {
       try {
         parsed = bodyRaw.length > 0 ? JSON.parse(bodyRaw.toString("utf8")) : null;
       } catch {
-        audit(method, path, "reject_body_json");
+        audit(method, logPath, "reject_body_json");
         writeError(res, 400, "body_not_json");
         return;
       }
       const verdict = validateContainerCreate(parsed, name, config);
       if (!verdict.ok) {
-        audit(method, path, `reject_${verdict.code}`);
+        audit(method, logPath, `reject_${verdict.code}`);
         writeError(res, 403, verdict.code ?? "create_rejected");
         return;
       }
       const rewritten = Buffer.from(JSON.stringify(verdict.body), "utf8");
-      audit(method, path, "allow_create");
+      audit(method, logPath, "allow_create");
       await forward(res, method, `/containers/create?name=${encodeURIComponent(name ?? "")}`, rewritten);
       return;
     }
@@ -601,6 +601,8 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         const verdict = validateExecStart(parsed);
         if (!verdict.ok) return fail(verdict.code ?? "execstart_rejected");
 
+        // grant 在接触 daemon 前消费：无论升级成败，同一 execId 不能二次
+        // start（防复用）。非 101 失败路径同样视为已消费。
         grant.started = true;
         audit("POST", "/exec/<id>/start", "allow_hijack", `kind=${grant.kind}`);
 
@@ -624,22 +626,21 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         daemon.write(requestLines.join("\r\n"));
         daemon.write(JSON.stringify({ Detach: false, Tty: false }));
 
-        // 裸透传：daemon→client 无限制（输出），client→daemon 字节计数（stdin 限额）。
-        if (stdinPrefix.length > 0) {
-          if (stdinPrefix.length > config.execStdinBytesMax) {
-            socket.destroy();
-            daemon.destroy();
-            return;
-          }
-          daemon.write(stdinPrefix);
-        }
-        let stdinBytes = stdinPrefix.length;
-        let open = true;
+        // ── 101 闸门（PR #40 二轮评审 P1-1）────────────────────────────
+        // 攻击面：daemon 对失败升级返回普通 HTTP 错误（如容器已停止 → 404）
+        // 且 keep-alive 不关闭。若此时已把客户端字节透传过去，正文体之后的
+        // 走私字节会被 daemon 当作下一条管线化 HTTP 请求执行（可创建特权
+        // 容器 = 宿主 root）。因此：
+        //   1. 先读 daemon 响应状态行，确认 101 才进入裸透传；
+        //   2. 确认前到达的客户端字节只缓冲（受 stdin 限额），绝不写向 daemon；
+        //   3. 非 101：把 daemon 的响应回传客户端后双侧立即销毁，
+        //      缓冲字节永远不到达 daemon。
         const hardTimer = setTimeout(() => {
           socket.destroy();
           daemon.destroy();
         }, HIJACK_MAX_MS);
         hardTimer.unref();
+        let open = true;
         const closeBoth = (): void => {
           if (!open) return;
           open = false;
@@ -647,6 +648,116 @@ export function createProxyServer(options: ProxyServerOptions): Server {
           socket.destroy();
           daemon.destroy();
         };
+        socket.on("close", closeBoth);
+        daemon.on("close", closeBoth);
+        socket.on("error", closeBoth);
+        daemon.on("error", closeBoth);
+
+        // 确认窗口内的客户端字节缓冲（stdinPrefix 是 body 之后已在内存的部分）。
+        let stdinBytes = 0;
+        let overflowed = false;
+        const pendingStdin: Buffer[] = [];
+        const bufferStdin = (data: Buffer): void => {
+          stdinBytes += data.length;
+          if (stdinBytes > config.execStdinBytesMax) {
+            overflowed = true;
+            return;
+          }
+          pendingStdin.push(data);
+        };
+        if (stdinPrefix.length > 0) bufferStdin(stdinPrefix);
+        socket.on("data", bufferStdin);
+        let clientEndedEarly = false;
+        socket.on("end", () => {
+          clientEndedEarly = true;
+        });
+
+        const readChunk = (): Promise<Buffer | null> =>
+          new Promise((resolve) => {
+            const onData = (data: Buffer): void => {
+              cleanup();
+              resolve(data);
+            };
+            const onClose = (): void => {
+              cleanup();
+              resolve(null);
+            };
+            const cleanup = (): void => {
+              daemon.off("data", onData);
+              daemon.off("close", onClose);
+            };
+            daemon.on("data", onData);
+            daemon.on("close", onClose);
+          });
+
+        // 读 daemon 响应头（到 \r\n\r\n，上限 16KB）。
+        let headBuf = Buffer.alloc(0);
+        let headEnd = -1;
+        while (headEnd < 0 && headBuf.length <= 16_384) {
+          const chunk = await readChunk();
+          if (chunk === null) {
+            // daemon 未响应即关闭：缓冲的客户端字节未转发，直接关闭双侧。
+            closeBoth();
+            return;
+          }
+          headBuf = Buffer.concat([headBuf, chunk]);
+          headEnd = headBuf.indexOf("\r\n\r\n");
+        }
+        if (headEnd < 0) {
+          closeBoth();
+          return;
+        }
+        socket.off("data", bufferStdin);
+        const headBytes = headBuf.slice(0, headEnd + 4);
+        const afterHead = headBuf.slice(headEnd + 4);
+        const headText = headBuf.slice(0, headEnd).toString("latin1");
+        const statusLine = headText.split("\r\n", 1)[0] ?? "";
+        const upgraded = /^HTTP\/1\.[01] 101\b/.test(statusLine);
+
+        if (overflowed) {
+          audit("POST", "/exec/<id>/start", "reject_stdin_overflow");
+          closeBoth();
+          return;
+        }
+
+        if (!upgraded) {
+          // 非 101：回传 daemon 响应（按 Content-Length 读完正文，上限 64KB；
+          // 无 Content-Length 或读取中断就回传已收部分），随后双侧销毁。
+          // 客户端缓冲字节此时销毁，永远不到达 daemon。
+          audit("POST", "/exec/<id>/start", "reject_upstream_no101", statusLine.slice(0, 64));
+          let respLen = -1;
+          for (const line of headText.split("\r\n").slice(1)) {
+            const m = /^content-length\s*:\s*(\d+)\s*$/i.exec(line);
+            if (m) {
+              respLen = Number(m[1]);
+              break;
+            }
+          }
+          const pieces: Buffer[] = [headBytes, afterHead];
+          let relayed = afterHead.length;
+          while (respLen > 0 && relayed < Math.min(respLen, 65_536)) {
+            const chunk = await readChunk();
+            if (chunk === null) break;
+            pieces.push(chunk);
+            relayed += chunk.length;
+          }
+          for (const piece of pieces) socket.write(piece);
+          socket.end();
+          daemon.destroy();
+          return;
+        }
+
+        // 101 确认：回传 101 响应头（CLI 在等它），flush 缓冲 stdin，
+        // 进入双向裸透传。daemon→client 无限制（输出），client→daemon
+        // 字节计数（stdin 限额，含确认窗口内已计的部分）。
+        socket.write(headBytes);
+        if (afterHead.length > 0) socket.write(afterHead);
+        for (const piece of pendingStdin) daemon.write(piece);
+        pendingStdin.length = 0;
+        if (clientEndedEarly) {
+          daemon.end();
+        }
+
         socket.on("data", (data) => {
           stdinBytes += data.length;
           if (stdinBytes > config.execStdinBytesMax) {
@@ -671,10 +782,6 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         daemon.on("end", () => {
           socket.end();
         });
-        socket.on("close", closeBoth);
-        daemon.on("close", closeBoth);
-        socket.on("error", closeBoth);
-        daemon.on("error", closeBoth);
       } catch {
         fail("internal");
       }

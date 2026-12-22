@@ -3,7 +3,8 @@
  *
  * 覆盖：owner 裁决与不可变 ID 转发 / 跨 owner 隐藏 / 清单过滤改写 /
  * exec 登记-启动链 / LiteLLM 唯一重启许可 / 未知端点拒绝。
- * hijack（upgrade）通道在 Lima E2E 用真实 docker CLI 覆盖。
+ * hijack（upgrade）通道：101 闸门单测在此（P1-1 走私字节回归），
+ * 端到端在 Lima E2E 用真实 docker CLI 覆盖。
  */
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -404,5 +405,258 @@ describe("proxy server（假 daemon 集成）", () => {
       const res = await httpRequest(port, "GET", path).catch(() => ({ status: 0 }));
       assert.ok([400, 403, 404, 0].includes(res.status), `${path} 不应到达 daemon，实际 ${res.status}`);
     }
+  });
+});
+
+/**
+ * hijack upgrade 通道（P1-1 走私字节回归）：
+ * 组合假 daemon（HTTP 路由回答 exec create/inspect + 可控升级响应）
+ * + 手工构造 upgrade 请求的原始 TCP 客户端。
+ * 端到端（真实 docker CLI + 真实 daemon）在 Lima E2E 覆盖。
+ */
+
+/** 组合假 daemon：exec create/inspect 按 HTTP 回答，upgrade 按 behavior 回答。 */
+function startComboDaemon(socketPath, behavior, received) {
+  // behavior: "reject404"（升级返回 404 且 keep-alive 不关闭，模拟容器已停止）
+  //           "accept101"（升级返回 101，之后回显 stdin 大写）
+  const server = net.createServer((socket) => {
+    const chunks = [];
+    let upgraded = false;
+    let upgradeAnswered = false;
+    socket.on("data", (data) => {
+      received.push(data);
+      if (upgradeAnswered) {
+        if (upgraded) {
+          socket.write(Buffer.from(data.toString("latin1").toUpperCase(), "latin1"));
+        }
+        // reject404：字节只记录（ground truth），绝不回答——
+        // 真 daemon 会把它们当管线化请求执行，这里只需证明它们没到达。
+        return;
+      }
+      chunks.push(data);
+      const buf = Buffer.concat(chunks);
+      const idx = buf.indexOf("\r\n\r\n");
+      if (idx < 0) return;
+      const head = buf.slice(0, idx).toString("latin1");
+      const m = /content-length:\s*(\d+)/i.exec(head);
+      const len = m ? Number(m[1]) : 0;
+      if (buf.length < idx + 4 + len) return;
+      const reqline = head.split("\r\n")[0];
+      const [method, rawPath] = reqline.split(" ");
+      const path = rawPath.replace(/^\/v\d+\.\d+/, "").split("?")[0];
+      const upgradeHdr = /upgrade:\s*tcp/i.test(head);
+      const leftover = buf.slice(idx + 4 + len);
+      chunks.length = 0;
+      chunks.push(leftover);
+      if (path === `/containers/${OWNER_ID}/exec` && method === "POST") {
+        const payload = JSON.stringify({ Id: EXEC_ID });
+        socket.end(`HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+        return;
+      }
+      if (path === `/containers/${OWNER_ID}/json`) {
+        const payload = JSON.stringify({
+          Id: OWNER_ID,
+          Name: "/yx-inst-x",
+          Config: { Labels: { "yx.spawner.owner": "yx-cloud", "yx.spawner.managed": "true" } },
+          State: { Running: true },
+        });
+        socket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+        return;
+      }
+      if (upgradeHdr && path === `/exec/${EXEC_ID}/start` && method === "POST") {
+        upgradeAnswered = true;
+        if (behavior === "accept101") {
+          upgraded = true;
+          socket.write("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
+          if (leftover.length > 0) {
+            socket.write(Buffer.from(leftover.toString("latin1").toUpperCase(), "latin1"));
+          }
+        } else {
+          const payload = '{"message":"container not running"}';
+          socket.write(`HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+          // keep-alive：故意不关闭——真 daemon 失败升级的真实行为，
+          // 也是走私字节会被当作下一条管线化请求执行的前提。
+        }
+        return;
+      }
+      const payload = '{"message":"not found"}';
+      socket.end(`HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+    });
+    socket.on("end", () => {
+      if (upgraded) socket.end();
+    });
+    socket.on("error", () => {});
+  });
+  return new Promise((resolve) => {
+    server.listen(socketPath, () => resolve(server));
+  });
+}
+
+describe("hijack 101 闸门（P1-1）", () => {
+  let tmp;
+  const baseProxyConfig = {
+    owner: "yx-cloud",
+    legacyOwner: "yx-cloud",
+    listenHost: "127.0.0.1",
+    listenPort: 0,
+    socketPath: "",
+    allowedImages: ["yx-harness:test-tag"],
+    tenantNetwork: "yx-tenant-net",
+    runtime: "runsc",
+    seccompJson: '{"defaultAction":"SCMP_ACT_ERRNO"}',
+    litellmContainer: "yx-cloud-litellm-1",
+    litellmProject: "yx-cloud",
+    memoryMin: 128 * 1024 * 1024,
+    memoryMax: 4096 * 1024 * 1024,
+    nanoCpusMin: 100 * 1_000_000,
+    nanoCpusMax: 8000 * 1_000_000,
+    pidsMin: 16,
+    pidsMax: 4096,
+    envTotalBytesMax: 32_768,
+    tmpfsSizeMax: 256 * 1024 * 1024,
+    bodyBytesMax: 262_144,
+    execStdinBytesMax: 16_384,
+    upstreamTimeoutMs: 5_000,
+  };
+
+  before(async () => {
+    tmp = mkdtempSync(join(tmpdir(), "yx-proxy-hijack-"));
+  });
+
+  after(async () => {
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  async function startProxy(sockPath) {
+    const config = { ...baseProxyConfig, socketPath: sockPath };
+    const server = createProxyServer({ config, logger: () => {} });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return server;
+  }
+
+  async function registerGrant(pxPort) {
+    const res = await httpRequest(pxPort, "POST", `/containers/${OWNER_ID}/exec`, {
+      User: "", Privileged: false, Tty: false,
+      AttachStdin: false, AttachStderr: true, AttachStdout: true,
+      DetachKeys: "", Env: null, WorkingDir: "",
+      Cmd: ["cat", "/data/dsh-home/run/launch-token"],
+    });
+    assert.equal(res.status, 201, `exec create 实际 ${res.status} ${res.body}`);
+  }
+
+  /** 手工 upgrade 请求；smuggle 为正文后立即追加的字节。 */
+  function rawUpgrade(pxPort, smuggle) {
+    return new Promise((resolve) => {
+      const socket = net.connect(pxPort, "127.0.0.1");
+      const received = [];
+      socket.on("data", (d) => received.push(d));
+      socket.on("error", () => {});
+      const body = JSON.stringify({ Detach: false, Tty: false });
+      socket.on("connect", () => {
+        socket.write(
+          `POST /exec/${EXEC_ID}/start HTTP/1.1\r\n` +
+          `Host: docker\r\n` +
+          `Content-Type: application/json\r\n` +
+          `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+          `Connection: Upgrade\r\n` +
+          `Upgrade: tcp\r\n` +
+          `\r\n` +
+          body,
+        );
+        if (smuggle) socket.write(smuggle);
+        resolve({ socket, received });
+      });
+    });
+  }
+
+  async function waitFor(cond, ms = 3000) {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (cond()) return true;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return cond();
+  }
+
+  test("非 101（修前红）：走私字节不到达 daemon，客户端收原响应后连接关闭", async () => {
+    const received = [];
+    const sockPath = join(tmp, "combo404.sock");
+    const combo = await startComboDaemon(sockPath, "reject404", received);
+    const px = await startProxy(sockPath);
+    const pxPort = px.address().port;
+    await registerGrant(pxPort);
+
+    const smuggle = "GET /version HTTP/1.1\r\nHost: docker\r\n\r\n";
+    const { socket, received: clientReceived } = await rawUpgrade(pxPort, smuggle);
+    await new Promise((resolve) => socket.on("close", resolve));
+    await new Promise((r) => setTimeout(r, 100));
+
+    const clientText = Buffer.concat(clientReceived).toString("latin1");
+    assert.ok(clientText.includes("404 Not Found"), `客户端应收到 daemon 的 404 原响应，实际: ${clientText.slice(0, 120)}`);
+    assert.ok(!clientText.includes('"Version"'), "走私的 GET /version 不应得到第二个响应");
+
+    // 关键断言（ground truth）：daemon 收到的全部字节里绝无走私内容。
+    // 修前（无 101 闸门）走私字节会被透传，此断言失败——红。
+    const daemonText = Buffer.concat(received).toString("latin1");
+    assert.ok(!daemonText.includes("GET /version"), `走私字节到达了 daemon！daemon 接收尾部: ${daemonText.slice(-200)}`);
+
+    await new Promise((resolve) => px.close(resolve));
+    combo.close();
+  });
+
+  test("非 101：grant 已消费，同 execId 二次 start 拒绝", async () => {
+    const received = [];
+    const sockPath = join(tmp, "combo404b.sock");
+    const combo = await startComboDaemon(sockPath, "reject404", received);
+    const px = await startProxy(sockPath);
+    const pxPort = px.address().port;
+    await registerGrant(pxPort);
+
+    // 第一次 start（失败升级）：grant 必须被视为已消费。
+    const { socket } = await rawUpgrade(pxPort, null);
+    await new Promise((resolve) => socket.on("close", resolve));
+
+    const again = await httpRequest(pxPort, "POST", `/exec/${EXEC_ID}/start`, { Detach: false, Tty: false });
+    assert.equal(again.status, 403, `二次 start 应拒绝，实际 ${again.status}`);
+
+    await new Promise((resolve) => px.close(resolve));
+    combo.close();
+  });
+
+  test("101（回归）：正常升级贯通——缓冲 stdin 在确认后 flush，透传双向工作", async () => {
+    const received = [];
+    const sockPath = join(tmp, "combo101.sock");
+    const combo = await startComboDaemon(sockPath, "accept101", received);
+    const px = await startProxy(sockPath);
+    const pxPort = px.address().port;
+    await registerGrant(pxPort);
+
+    // 正文后追加 "abc"：它在 daemon 101 确认之前到达代理（缓冲窗口）。
+    const { socket, received: clientReceived } = await rawUpgrade(pxPort, "abc");
+    const got101 = await waitFor(() =>
+      Buffer.concat(clientReceived).toString("latin1").includes("101 UPGRADED"),
+    );
+    assert.ok(got101, `客户端应收到 101，实际: ${Buffer.concat(clientReceived).toString("latin1").slice(0, 160)}`);
+
+    // 缓冲的 "abc" 应在 101 后 flush 到 daemon 并被回显为大写 "ABC"。
+    const gotFlush = await waitFor(() =>
+      Buffer.concat(clientReceived).toString("latin1").includes("ABC"),
+    );
+    assert.ok(gotFlush, `缓冲 stdin 应在 101 后 flush（回显 ABC），实际: ${Buffer.concat(clientReceived).toString("latin1").slice(-120)}`);
+
+    // 透传阶段再写 "x"，应回显 "X"（双向贯通）。
+    socket.write("x");
+    const gotX = await waitFor(() =>
+      Buffer.concat(clientReceived).toString("latin1").includes("X"),
+    );
+    assert.ok(gotX, "101 后透传应双向贯通");
+
+    // ground truth：stdin 字节确实到达了 daemon（合法路径不受影响）。
+    const daemonText = Buffer.concat(received).toString("latin1");
+    assert.ok(daemonText.includes("abc"), "合法 stdin 应到达 daemon");
+
+    socket.destroy();
+    await new Promise((resolve) => px.close(resolve));
+    combo.close();
   });
 });

@@ -535,7 +535,7 @@ def cmd_print_table():
         print(f"\n## {title}——{len(rows)} 个")
         for key, desc in rows:
             print(f"  {key} — {desc}")
-    print(f"\n合计 {total} 个变量（base compose 89 个插值〔已含 COMPOSE_PROFILES 激活闸〕+ handbook overlay 独有 2 个）")
+    print(f"\n合计 {total} 个变量（base compose 97 个插值〔已含 COMPOSE_PROFILES 激活闸〕+ handbook overlay 独有 2 个）")
 
 def cmd_list_compose_vars(compose_files):
     names = set()

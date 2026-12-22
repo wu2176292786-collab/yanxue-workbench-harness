@@ -236,7 +236,7 @@ function dockerRestart(container: string, socketPath: string): Promise<void> {
  * 经 docker-api-proxy 的重启通道（工作包 2-2）：与 dockerRestart 同一语义，
  * 只是走内网 TCP 代理。代理侧只放行服务端固定配置的 LiteLLM 容器名。
  */
-function dockerRestartViaProxy(container: string, proxyBase: string): Promise<void> {
+export function dockerRestartViaProxy(container: string, proxyBase: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const url = new URL(`${proxyBase}/containers/${encodeURIComponent(container)}/restart?t=10`);
     const req = httpRequest(
