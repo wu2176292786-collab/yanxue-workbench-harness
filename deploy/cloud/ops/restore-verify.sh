@@ -152,9 +152,12 @@ else
   fi
   # 文件集合一致性：清单外的产物文件不受校验和保护。
   # SHA256SUMS 行格式 "<hash>  <filename>"（两空格），用 awk 取文件名比对。
+  # capture-first（2026-12-22 SIGPIPE 面统一收口，见 deploy/cloud/lib-runsc.sh 头注）：
+  # awk | grep -qx 命中即退关管道，producer 尚未写完会吃 SIGPIPE。先捕获再判定。
   UNCOVERED=$(cd "$BACKUP_DIR" && {
+    sha_names="$(awk '{print $NF}' SHA256SUMS)"
     for f in $(ls *.dump *.tar.gz *.counts.txt manifest.json 2>/dev/null | LC_ALL=C sort); do
-      awk '{print $NF}' SHA256SUMS | grep -qx "$f" || printf '%s\n' "$f"
+      grep -qx "$f" <<<"$sha_names" || printf '%s\n' "$f"
     done; } )
   if [ -n "$UNCOVERED" ]; then
     fail "有产物文件不在 SHA256SUMS 里（不受完整性保护）: $(printf '%s' "$UNCOVERED" | tr '\n' ' ')"
@@ -162,9 +165,10 @@ else
   # manifest 引用的文件都必须存在于 SHA256SUMS
   REFERENCED=$(jq -r '[.databases[]?.dumpFile, .databases[]?.countsFile, .volumes[]?.file, .etcYx.file] | map(select(. != null)) | .[]' "$MANIFEST" 2>/dev/null)
   MISSING_REFS=""
+  sha_names_ref="$(awk '{print $NF}' "$BACKUP_DIR/SHA256SUMS" 2>/dev/null || true)"
   while IFS= read -r rf; do
     [ -z "$rf" ] && continue
-    awk '{print $NF}' "$BACKUP_DIR/SHA256SUMS" 2>/dev/null | grep -qx "$rf" || MISSING_REFS="$MISSING_REFS $rf"
+    grep -qx "$rf" <<<"$sha_names_ref" || MISSING_REFS="$MISSING_REFS $rf"
   done <<EOF
 $REFERENCED
 EOF

@@ -63,5 +63,13 @@ fi
 
 echo
 echo "==[teardown]== 完成。复核："
-docker ps -a --format '{{.Names}}' | grep -i "^yx-" | head -20 || echo "  无 yx- 容器残留"
+# capture-first（2026-12-22 SIGPIPE 面统一收口，见 lib-runsc.sh 头注）：容器多
+# 时 head 读尽即退，管道上游可能吃 SIGPIPE——复核输出只是给人看的，但 errexit
+# 面不该依赖竞态。
+teardown_leftovers="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -i '^yx-' || true)"
+if [ -n "$teardown_leftovers" ]; then
+  printf '%s\n' "$teardown_leftovers" | head -20
+else
+  echo "  无 yx- 容器残留"
+fi
 echo "  （runsc 安装保留——见 docs/deploy/spike-03-report.md；卸载步骤在 deploy/cloud/README.md）"

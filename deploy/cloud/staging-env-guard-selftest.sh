@@ -37,7 +37,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # 搭最小可跑仓库副本（staging-up.sh 需要 REPO_ROOT 下的这些路径）
 mkdir -p "$TMP/repo/deploy/cloud" "$TMP/repo/deploy/security" "$TMP/repo/deploy/gateway/hooks"
-cp staging-up.sh staging-env-guard.sh staging-env-write.py docker-compose.yml "$TMP/repo/deploy/cloud/"
+cp staging-up.sh staging-env-guard.sh staging-env-write.py docker-compose.yml lib-certs.sh "$TMP/repo/deploy/cloud/"
 cp ../security/seccomp-bwrap.json "$TMP/repo/deploy/security/" 2>/dev/null || echo '{}' > "$TMP/repo/deploy/security/seccomp-bwrap.json"
 echo '# test config' > "$TMP/repo/deploy/gateway/litellm-config.yaml"
 cp prepare-proof-env.py "$TMP/repo/deploy/cloud/" 2>/dev/null || true

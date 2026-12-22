@@ -56,7 +56,11 @@ install -m 0644 "$CERT_DIR/fullchain.cer" caddy/certs/wildcard.crt
 install -m 0600 "$CERT_DIR/anxinban.art.key" caddy/certs/wildcard.key
 echo "[issue-cert] 证书已写入 caddy/certs/（覆盖自签）"
 
-if docker ps --format '{{.Names}}' | grep -q '^yx-cloud-caddy-1$'; then
+# capture-first（2026-12-22 SIGPIPE 面统一收口，见 lib-runsc.sh 头注）：
+# docker ps | grep -q 命中即退关管道，docker（Go 程序）尚未写完会吃 SIGPIPE
+# 退出 141——pipefail 下误判「caddy 未运行」。先捕获再判定。
+caddy_ps="$(docker ps --format '{{.Names}}' 2>/dev/null || true)"
+if grep -q '^yx-cloud-caddy-1$' <<<"$caddy_ps"; then
   docker restart yx-cloud-caddy-1 >/dev/null
   echo "[issue-cert] caddy 已重启加载新证书"
 else
