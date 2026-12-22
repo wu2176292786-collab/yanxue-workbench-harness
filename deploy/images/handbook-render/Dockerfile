@@ -81,6 +81,8 @@ ENV NODE_ENV=production \
 
 USER handbook
 WORKDIR /app/handbook-render
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 8081
 
 CMD ["node", "src/main.ts"]

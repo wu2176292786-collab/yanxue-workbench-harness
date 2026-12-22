@@ -29,3 +29,27 @@ YX_BROWSER_PROXY_TOKEN
 # PPT 工作区桥 ↔ photo-deck 服务的内网共享密钥（手工填随机值，两侧必须一致；
 # deploy.sh 不自动生成）
 YX_DECK_INTERNAL_SECRET
+
+# ── 发布清单镜像变量（deploy.sh 每次部署重写 release-manifest.env 注入；────────
+#   不属于 .env 手工配置，.env.example 以注释说明；compose 里是 :? 必填引用，
+#   缺清单时渲染直接失败——这正是设计：单文件链的镜像身份只有一个来源）──
+# LiteLLM 网关镜像（deploy.sh 决断 ghcr 官方或本地兜底构建）
+YX_LITELLM_IMAGE
+# Spawner 镜像
+YX_SPAWNER_IMAGE
+# 网关前端镜像
+YX_GATEWAY_FRONT_IMAGE
+# 内网 web 代理镜像
+YX_WEB_PROXY_IMAGE
+# 内网浏览器服务镜像
+YX_BROWSER_IMAGE
+# 研学数据后端镜像
+YX_STUDY_BACKEND_IMAGE
+# 制版工人镜像（compose 批次构建，1-1 起统一 $YX_TAG 标签）
+YX_STUDY_PRESS_IMAGE
+# 实景照片 PPT 工作区镜像（compose 批次构建，1-1 起统一 $YX_TAG 标签）
+YX_PHOTO_DECK_IMAGE
+# A5 虚拟密钥目录的 bind 源（write-release-manifest.sh 按总开关状态派生：
+# 关=./a5-vkey-placeholder、开=校验过的真实宿主目录；compose 插值无法表达
+# 这种跨变量 if/else，派生是唯一的诚实形态——评审 P1-1）
+YX_A5_KEYDIR_BIND_SOURCE

@@ -56,5 +56,7 @@ RUN chmod +x /docker-entrypoint.sh
 EXPOSE 8896
 ENV NODE_ENV=production \
     YX_DATA_DIR=/data
+ARG YX_REVISION=
+LABEL org.opencontainers.image.revision="${YX_REVISION}"
 ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["node_modules/.bin/tsx", "src/index.ts"]

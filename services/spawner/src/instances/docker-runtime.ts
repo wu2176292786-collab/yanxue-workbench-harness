@@ -355,7 +355,12 @@ export class DockerRuntime implements ContainerRuntime {
         const child = execFile(this.dockerBin, args, { timeout: 15_000, maxBuffer: 8192, windowsHide: true },
           error => error ? reject() : resolve());
         if (!child.stdin) return reject();
-        child.stdin.on("error", () => reject());
+        // stdin 的 EPIPE 是异步事件，可能先于或后于进程正常退出（exit 0）到达，
+        // 用它 reject 会产生随机误报（CI 实测约 2%，仅 Linux 高负载下出现）。
+        // 投递失败不需要靠它发现：容器内脚本先完整读入 stdin 再校验字节数，
+        // 只要内容没送达就非零退出，exit 回调已覆盖全部真实失败。
+        // 监听器本身必须保留：error 事件没有监听者会作为未捕获异常使进程崩溃。
+        child.stdin.on("error", () => {});
         child.stdin.end(token);
       });
     } catch {

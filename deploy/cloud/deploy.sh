@@ -15,7 +15,11 @@ CLOUD_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$CLOUD_DIR/../.." && pwd)"
 cd "$CLOUD_DIR"
 
-COMPOSE="docker compose -f docker-compose.yml --env-file .env"
+# 单文件链（2026-12-21，工作包 1-3）：compose 不再叠加 overlay；镜像标签从
+# 发布清单 release-manifest.env 读取。两个 --env-file 按顺序生效，后写的清单
+# 覆盖 .env 里可能残留的同名镜像变量（发布身份以清单为准）。
+COMPOSE="docker compose -f docker-compose.yml --env-file .env --env-file release-manifest.env"
+MANIFEST="release-manifest.env"
 
 fail() { echo "[deploy] FAIL: $*" >&2; exit 1; }
 step() { echo; echo "==[deploy]== $*"; }
@@ -26,6 +30,37 @@ fi
 [ -f .env ] || fail ".env 不存在，请先按 README 创建并填写部署配置"
 [ "$(uname -s)" = "Linux" ] || fail "本脚本只能在云服务器（Linux）上执行"
 [ "$(id -u)" -eq 0 ] || fail "需要 root（seccomp 安装 / nftables）"
+
+# ── 0. 构建溯源：干净且已推送的提交，批次标签与镜像 revision ─────────────
+# 镜像必须能追溯到提交：工作树脏或 HEAD 未推送时拒绝执行（原因见
+# docs/plans/2026-12-21-architecture-hardening.md 问题 1 与 build-provenance.sh 头注）。
+# YX_TAG=<短提交号>-<平台>：同一批次内所有一方镜像共用；YX_REVISION 是完整提交号，
+# 写入每个镜像的 org.opencontainers.image.revision label。
+# 放在一切写操作（/etc/yx、.env、镜像构建）之前：早失败，零副作用。
+#
+# 评审返修（PR #30 P1）：不能用 eval "$(script)" || fail——命令替换失败时 eval ""
+# 返回 0，|| 分支永不执行；且若调用方环境残留旧 YX_TAG/YX_REVISION（上次 eval 的
+# 同一运维 shell、CI 包装脚本），门禁 FAIL 后旧值会带着 stale 标签继续部署。
+# 正确姿势：先 unset 防 stale 残留；命令替换的退出码单独捕获检查，再 eval。
+unset YX_TAG YX_REVISION
+if ! prov="$("$REPO_ROOT/deploy/cloud/build-provenance.sh" "$REPO_ROOT")"; then
+  fail "构建溯源检查未通过（脏工作树或未推送提交），已停止部署"
+fi
+eval "$prov"
+export YX_TAG YX_REVISION
+# ⚠️ 变量名后不能紧跟全角字符：bash 会把「$YX_TAG（」里的全角括号当变量名
+# 一部分，展开为空或报 unbound（2026-12-21 评审返修实证）。一律加花括号。
+echo "[deploy] 批次标签 yx-*:${YX_TAG}（revision ${YX_REVISION}）"
+
+# ── 0.5 构建种子校验（PR #30 评审 P1-b）────────────────────────────────────
+# fonts/ocrdata/wheelhouse 被 .gitignore 忽略但会被 COPY 进镜像——git 门禁管不到
+# 它们。缺失或哈希不符时干净环境构建必挂/内容不一致，必须在任何构建前校验。
+# 缺失时按提示跑 seeds/provision.sh 取回（取回后自动复检）。
+bash "$REPO_ROOT/deploy/cloud/seeds/verify.sh" "$REPO_ROOT" \
+  || fail "构建种子校验未通过（缺失或哈希不符），已停止部署"
+if grep -q '^YX_INSTANCE_IMAGE=' .env 2>/dev/null; then
+  echo "[deploy] 注意：.env 里的 YX_INSTANCE_IMAGE 已被忽略——实例镜像标签由提交号决定，请从 .env 删除该项"
+fi
 
 # 必须在写 /etc/yx、生成其他令牌、修改编排或构建镜像前完成。默认不启用 A5。
 python3 -I -B "$CLOUD_DIR/prepare-proof-env.py" .env || fail "浏览器证明配置未通过，已停止部署"
@@ -189,51 +224,100 @@ if ! docker info 2>/dev/null | grep -q runsc; then
 fi
 echo "  runsc registered"
 
-# ── 3. 实例镜像（amd64，按内容缓存；构建约 7 分钟）────────────────────────
-# grep 无匹配会在 pipefail 下提前退出，导致默认标签失效。环境覆盖顺序同 Compose。
-INSTANCE_IMAGE="${YX_INSTANCE_IMAGE:-$(sed -n 's/^YX_INSTANCE_IMAGE=//p' .env | tail -1)}"
-INSTANCE_IMAGE="${INSTANCE_IMAGE:-yx-harness:cloud-amd64}"
-step "3/7 实例镜像 $INSTANCE_IMAGE"
+# ── 3.1 实例镜像（按内容缓存；构建约 7 分钟）──────────────────────────────
+INSTANCE_IMAGE="yx-harness:$YX_TAG"
+step "3/8 实例镜像 $INSTANCE_IMAGE"
 # 每次按内容缓存构建，确保管理清单与本次实例镜像来自同一批输出。
-docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" "$REPO_ROOT" \
+docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" \
+  --build-arg YX_REVISION="$YX_REVISION" "$REPO_ROOT" \
   || fail "实例镜像构建失败"
 export YX_INSTANCE_IMAGE="$INSTANCE_IMAGE"
 
-# ── 3.1 浏览器镜像（Chromium；首次构建约 5–10 分钟）──────────────────────
-BROWSER_IMAGE="yx-browser:20261205"
-step "3.1/8 浏览器镜像 $BROWSER_IMAGE"
-if docker image inspect "$BROWSER_IMAGE" >/dev/null 2>&1 && [ "${BUILD_BROWSER:-0}" != "1" ]; then
-  echo "  已存在，跳过构建（强制重建：BUILD_BROWSER=1 ./deploy.sh）"
+# ── 4. 构建服务镜像并起栈 ────────────────────────────────────────────────
+# 一方服务镜像全部由 compose 构建，标签统一 yx-*:$YX_TAG（compose 插值），
+# revision 经 build arg 写进各 Dockerfile 的 OCI label。
+step "4/8 构建并启动 compose 栈"
+# litellm 镜像选择（在任何 compose up 之前定好）：ghcr 官方优先；云上拉不动时
+# 用 PyPI 本地构建的 yx-litellm:cloud。选择结果经环境变量 YX_LITELLM_IMAGE 传给
+# compose 插值——不再 sed -i 就地改写 compose 文件（默认链见 docker-compose.yml）。
+export YX_LITELLM_IMAGE="ghcr.io/berriai/litellm:main-stable"
+if docker image inspect ghcr.io/berriai/litellm:main-stable >/dev/null 2>&1; then
+  echo "  litellm: ghcr 官方镜像"
+elif docker image inspect yx-litellm:cloud >/dev/null 2>&1; then
+  echo "  litellm: yx-litellm:cloud（PyPI 构建兜底，本机已有）"
+  export YX_LITELLM_IMAGE="yx-litellm:cloud"
+elif docker pull ghcr.io/berriai/litellm:main-stable; then
+  echo "  litellm: ghcr 拉取完成"
+elif docker build -f "$REPO_ROOT/deploy/gateway/Dockerfile.cloud" -t yx-litellm:cloud \
+      --label "org.opencontainers.image.revision=$YX_REVISION" "$REPO_ROOT/deploy/gateway"; then
+  echo "  litellm: yx-litellm:cloud（PyPI 构建兜底，本次构建）"
+  export YX_LITELLM_IMAGE="yx-litellm:cloud"
 else
-  echo "  构建中（Debian Chromium + puppeteer-core）…"
-  docker build -f "$REPO_ROOT/services/browser/Dockerfile" -t "$BROWSER_IMAGE" "$REPO_ROOT/services" \
-    || fail "浏览器镜像构建失败"
+  fail "litellm 镜像既拉不到也构建失败"
 fi
 
-# ── 4. 构建服务镜像并起栈 ────────────────────────────────────────────────
-step "4/8 构建并启动 compose 栈"
+# ── 4.1 发布清单落盘（2026-12-21 工作包 1-3，与 1-1 对齐版）────────────────
+# compose 的镜像字段全部是 ${YX_*_IMAGE:?} 插值，唯一来源是这里写出的
+# release-manifest.env（服务器本地生成物，不进 git——理由见 README「发布清单」）。
+# 必须在任何 $COMPOSE 调用之前写好，否则 compose 连 config 都渲染不出来。
+# 与 1-1 的对齐：全部一方镜像的标签就是 $YX_TAG（<短SHA8>-<平台>，build-provenance
+# 门禁保证干净且已推送）——清单不再引入第二套标签机制，也没有「外部发布链保留
+# 旧值」（1-1 起 study-press/photo-deck/browser 都由本脚本 compose 批次构建）。
+# 回滚不再靠编辑清单：按 README「按提交号回滚」checkout 旧提交重跑 deploy.sh，
+# 清单随该提交自然重新生成。
+cat > "$MANIFEST" <<EOF_MANIFEST
+# 发布清单：deploy.sh 生成，勿手改；不进 git。
+# 标签 = 本次提交的批次标签（YX_TAG，build-provenance 门禁保证可追溯）。
+# 重新生成：重跑 deploy.sh。回滚：checkout 旧提交后重跑 deploy.sh（README 有步骤）。
+# A5 试点渲染镜像（YX_A5_RENDERER_IMAGE）不在此：激活试点时配在 .env 里
+#（清单不含该键，.env 的值自然生效）；A5 镜像钉 YX_A5_*_IMAGE 同理。
+YX_LITELLM_IMAGE=${YX_LITELLM_IMAGE}
+YX_SPAWNER_IMAGE=yx-spawner:${YX_TAG}
+YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:${YX_TAG}
+YX_WEB_PROXY_IMAGE=yx-web-proxy:${YX_TAG}
+YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
+YX_STUDY_BACKEND_IMAGE=yx-study-backend:${YX_TAG}
+YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
+YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
+EOF_MANIFEST
+chmod 0644 "$MANIFEST"
+echo "  发布清单已写入（批次标签 ${YX_TAG}）"
+# A5 派生与校验（2026-12-21 第三轮评审返修）：密钥目录 bind 源按总开关
+# 状态派生写进清单（关=占位、开=校验过的真实目录）；同时校验开关真值、
+# COMPOSE_PROFILES 一致性与镜像钉存在性。任何部署路径都必须过这道门，
+# 不能只靠激活时手工跑一次。
+bash "$CLOUD_DIR/write-release-manifest.sh" "$CLOUD_DIR"   || fail "A5 派生/校验未通过（见上方 FAIL 行），已停止部署"
 # spawner 镜像需要宿主机 docker CLI 二进制（客户端版本与 daemon 一致；
 # download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
 cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
 trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
-$COMPOSE build spawner study-backend gateway-front web-proxy || fail "服务镜像构建失败"
-sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" yx-spawner:wave2 || fail "实例和管理台插件清单校验失败"
+# 镜像钉与批次构建（评审 P1-2）：compose 把 image: 解析结果当构建产物的标签，
+# 若直接 build 带钉的服务，钉标签会被当前批次内容原地覆盖（digest 钉则
+# 「build tag cannot contain a digest」直接失败）。钉的语义是「试点只用经验证
+# 的镜像」——所以带钉服务从构建清单里剔除：它们不参与本批次构建，up 时直接
+# 采用钉（write-release-manifest.sh 已在上方保证钉在 docker 本地存在，up 不会
+# 触发隐式构建）。构建清单的计算是 write-release-manifest.sh 的
+# --print-build-list 模式（单一事实源，测试覆盖）。
+pin_of() {
+  if [ "${!1+x}" = "x" ]; then printf '%s' "${!1}"; return 0; fi
+  grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true
+}
+PIN_SPAWNER=$(pin_of YX_A5_SPAWNER_IMAGE)
+PIN_GATEWAY=$(pin_of YX_A5_GATEWAY_IMAGE)
+PIN_BACKEND=$(pin_of YX_A5_STUDY_BACKEND_IMAGE)
+BUILD_LIST=$(bash "$CLOUD_DIR/write-release-manifest.sh" --print-build-list "$CLOUD_DIR")   || fail "构建清单计算失败"
+[ -n "$PIN_SPAWNER" ] && echo "  spawner 带镜像钉（$PIN_SPAWNER），跳过批次构建"
+[ -n "$PIN_GATEWAY" ] && echo "  gateway-front 带镜像钉（$PIN_GATEWAY），跳过批次构建"
+[ -n "$PIN_BACKEND" ] && echo "  study-backend 带镜像钉（$PIN_BACKEND），跳过批次构建"
+# shellcheck disable=SC2086
+$COMPOSE build $BUILD_LIST || fail "服务镜像构建失败"
+# 实例与「spawner 实际将采用的那个镜像」做插件清单一致性核对——钉在场时
+# 试点钉本应就是与实例镜像同批验证的那枚（一致性校验照跑不误）。
+SPAWNER_EFFECTIVE=${PIN_SPAWNER:-"yx-spawner:$YX_TAG"}
+sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "$SPAWNER_EFFECTIVE" || fail "实例和管理台插件清单校验失败"
 rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
 $COMPOSE up -d --wait litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
   $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
-# litellm 镜像：ghcr 官方优先；云上拉不动时用 PyPI 本地构建的 yx-litellm:cloud
-if docker image inspect ghcr.io/berriai/litellm:main-stable >/dev/null 2>&1; then
-  echo "  litellm: ghcr 官方镜像"
-elif docker image inspect yx-litellm:cloud >/dev/null 2>&1; then
-  echo "  litellm: yx-litellm:cloud（PyPI 构建兜底）"
-  sed -i 's|image: ghcr.io/berriai/litellm:main-stable|image: yx-litellm:cloud|' docker-compose.yml
-elif docker pull ghcr.io/berriai/litellm:main-stable; then
-  echo "  litellm: ghcr 拉取完成"
-elif docker build -f "$REPO_ROOT/deploy/gateway/Dockerfile.cloud" -t yx-litellm:cloud "$REPO_ROOT/deploy/gateway"; then
-  sed -i 's|image: ghcr.io/berriai/litellm:main-stable|image: yx-litellm:cloud|' docker-compose.yml
-else
-  fail "litellm 镜像既拉不到也构建失败"
-fi
 # litellm 官方镜像缺 healthcheck 定义，单独等
 $COMPOSE up -d litellm
 echo "  等待 litellm 就绪…"
@@ -245,7 +329,19 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs yx-cloud-litellm-1）"
   sleep 2
 done
-$COMPOSE up -d gateway-front study-backend browser web-proxy spawner caddy
+UP_LIST="gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy"
+if [ -n "$PIN_BACKEND" ] || [ -n "$PIN_GATEWAY" ] || [ -n "$PIN_SPAWNER" ]; then
+  echo "  注意：带钉服务不参与构建，up 直接采用钉镜像（已在上游校验在场）"
+fi
+if [ -n "$(pin_of YX_A5_PILOT_ON)" ]; then
+  # 试点激活态：两个 a5 服务随全量 up 一起起（profile 经 .env 的
+  # COMPOSE_PROFILES 生效；a5-renderer 对 a5-volume-init 的 depends_on
+  # 保证属主修正先于 worker 启动，不需要激活手册里的手工两步）。
+  UP_LIST="$UP_LIST a5-volume-init a5-renderer"
+  echo "  试点激活态：a5-volume-init / a5-renderer 随栈启动"
+fi
+# shellcheck disable=SC2086
+$COMPOSE up -d $UP_LIST
 
 # ── 5. 数据库迁移（幂等）──────────────────────────────────────────────────
 step "5/8 Spawner 数据库迁移"
