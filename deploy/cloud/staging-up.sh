@@ -24,7 +24,7 @@
 # 零费用保证（三审范式）：三道防线。① .env.staging 是 staging-env-write.py
 # 的全量生成物——密钥独立随机（.env.staging.secrets 固定）、付费端点强制
 # mock、A5 强制清空、复制生产 .env/手改/dotenv 异形全部纠正（穷举归类表
-# 91 键 = base compose 89 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
+# 93 键 = base compose 91 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
 # 见该脚本 TABLE）。② release-manifest.staging.env 后加载但键白名单+keydir 值锁强制校验
 # （compose_isolated 每次调用前 fail-closed）。③ 宿主配置树的
 # provider-upstream.env 每次 up 强制重写为 mock 值。shell 环境面由
@@ -112,7 +112,7 @@ init_env() {
   # PR #33 二审阻断项 1 范式改写：从「缺失才写」到「分类强制」。
   # 结构强制偏移 / 密钥独立随机固定（.env.staging.secrets）/ 付费强制 mock /
   # A5 强制清空 / 旋钮白名单保留 / 未知键丢弃警告 / 重复键与语法畸形拒绝。
-  # 穷举归类表（91 键 = base compose 89 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2）在脚本 TABLE 里，
+  # 穷举归类表（93 键 = base compose 91 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2）在脚本 TABLE 里，
   # python3 staging-env-write.py --print-table 打印评审核对清单。
   # 三审 P3-2：覆盖率检查从 CI 门扩展为运行时 fail-closed——compose 新增
   # 插值变量未归类时，writer 只丢弃+警告 rc0，变量静默回退 compose 默认值

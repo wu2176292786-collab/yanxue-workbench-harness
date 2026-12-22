@@ -44,6 +44,8 @@ const EXTRA = [
   { id: 'repo:compose-addresses-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-addresses.mjs', '--self-test'] },
   // 插件供应链固定（工作包 2-4）：锁文件与 frozen 安装可复现、许可证随包分发。需要联网下 npm 包。
   { id: 'repo:supply-chain', title: 'dsh-image-gen 供应链可复现（pnpm-lock + frozen 安装）', cmd: ['node', 'scripts/check-supply-chain.mjs'] },
+  // PG 对拍路由清单对账：src/ 扫描 ↔ catalog.mjs ↔ probes.mjs 三向一致（不连库，全平台）。
+  { id: 'repo:pgparity-catalog', title: 'PG 对拍路由清单三向对账', needs: ['study-mock/server'], cmd: ['node', 'study-mock/server/scripts/pgparity/catalog-probe.mjs'] },
   // 预发隔离守卫的负例自测（生产 canary 复制/dotenv 异形/shell 导出穿透/
   // HOST_ROOT 逃逸/manifest 注入/fail-closed 与自愈）。env -i 范式无平台
   // 差异，全用例在所有平台执行。

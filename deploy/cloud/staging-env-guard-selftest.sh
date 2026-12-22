@@ -582,6 +582,120 @@ else
 ' ' ' | head -c 250)"
 fi
 
+# ── 用例 O：研学后端 PG 切换排练（2026-12-22 工作包 2-1）──
+# staging 必须能安全排练 PG 切换，否则 staging-up 会直接拒绝新变量/或排练
+# 落在半激活态。覆盖：默认关闭形态、旋钮开启后的 profile 自动接线、
+# 密码 pin 分类（生产 canary 复制被纠正）、开关语义合同（0=开）。
+(
+  cd "$TMP/repo/deploy/cloud"
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  rm -f .env.staging .env.staging.secrets
+  bash staging-up.sh --init >/dev/null 2>&1 || echo "INIT_FAILED_O1"
+  # O1: 默认（无旋钮）——COMPOSE_PROFILES 空、study-pg 不在渲染里、DATABASE_URL 空串
+  python3 - <<'PYEOF'
+import importlib.util
+spec = importlib.util.spec_from_file_location("sew", "staging-env-write.py")
+sew = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sew)
+out, _, _ = sew.read_env_file(".env.staging", dup_policy="last-wins")
+print("O1_PROFILES", repr(out.get("COMPOSE_PROFILES")))
+print("O1_PG_ON", repr(out.get("YX_STUDY_PG_ON")))
+print("O1_PG_PW_SET", bool(out.get("YX_STUDY_PG_PASSWORD")))
+PYEOF
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json 2>/dev/null) | python3 -c "
+import sys, json
+cfg = json.load(sys.stdin)
+svcs = cfg.get('services', {})
+print('O1_HAS_STUDYPG', 'study-pg' in svcs)
+print('O1_DBURL', repr((svcs.get('study-backend', {}).get('environment', {}) or {}).get('DATABASE_URL')))
+"
+  # O2: 用户开旋钮（写 1）→ init 后 COMPOSE_PROFILES 自动带 study-pg，
+  # 渲染出 study-pg（只接 study-net）、后端拿到含 pin 密码的连接串
+  echo 'YX_STUDY_PG_ON=1' >> .env.staging
+  bash staging-up.sh --init >/dev/null 2>&1 || echo "INIT_FAILED_O2"
+  python3 - <<'PYEOF'
+import importlib.util
+spec = importlib.util.spec_from_file_location("sew", "staging-env-write.py")
+sew = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sew)
+out, _, _ = sew.read_env_file(".env.staging", dup_policy="last-wins")
+print("O2_PROFILES", repr(out.get("COMPOSE_PROFILES")))
+print("O2_PG_ON", repr(out.get("YX_STUDY_PG_ON")))
+PYEOF
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json 2>/dev/null) | python3 -c "
+import sys, json
+cfg = json.load(sys.stdin)
+svcs = cfg.get('services', {})
+pg = svcs.get('study-pg')
+print('O2_HAS_STUDYPG', pg is not None)
+if pg:
+    print('O2_PG_NETS', sorted((pg.get('networks') or {}).keys()))
+    print('O2_PG_PORTS', bool(pg.get('ports')))
+env = (svcs.get('study-backend', {}).get('environment', {}) or {})
+dburl = (env.get('DATABASE_URL') or '').replace('%40', '@')
+print('O2_DBURL_PREFIX', dburl.startswith('postgresql://study:'))
+print('O2_DBURL_HOST', '@study-pg:5432/study' in dburl)
+nets = sorted((v.get('name') or k) for k, v in cfg.get('networks', {}).items())
+print('O2_STUDY_NET', 'yx-staging-study-net' in nets)
+print('O2_PROD_NET_LEAK', 'yx-study-net' in nets)
+"
+  # O3: pin 分类——注入生产形态 canary 密码后 init 必须纠正回 secrets 的独立 pin 值
+  CANARY_PW=prod-canary-study-pg-password
+  python3 - "$CANARY_PW" <<'PYEOF'
+import sys
+canary = sys.argv[1]
+lines = open('.env.staging').read().splitlines()
+lines = [l if not l.startswith('YX_STUDY_PG_PASSWORD=') else f'YX_STUDY_PG_PASSWORD={canary}' for l in lines]
+open('.env.staging', 'w').write('\n'.join(lines) + '\n')
+PYEOF
+  bash staging-up.sh --init >/dev/null 2>&1 || echo "INIT_FAILED_O3"
+  grep -q "^YX_STUDY_PG_PASSWORD=${CANARY_PW}$" .env.staging && echo "O3_CANARY_SURVIVED" || echo "O3_CANARY_CORRECTED"
+  PW_LINE=$(grep "^YX_STUDY_PG_PASSWORD=" .env.staging | head -1)
+  grep -qF "$PW_LINE" .env.staging.secrets && echo "O3_MATCHES_SECRETS" || echo "O3_SECRETS_MISMATCH"
+  # O4: 开关语义合同——0 也是「开」（旋钮原样保留 + profile 仍带 study-pg）
+  python3 - <<'PYEOF'
+lines = open('.env.staging').read().splitlines()
+lines = [l if not l.startswith('YX_STUDY_PG_ON=') else 'YX_STUDY_PG_ON=0' for l in lines]
+open('.env.staging', 'w').write('\n'.join(lines) + '\n')
+PYEOF
+  bash staging-up.sh --init >/dev/null 2>&1 || echo "INIT_FAILED_O4"
+  python3 - <<'PYEOF'
+import importlib.util
+spec = importlib.util.spec_from_file_location("sew", "staging-env-write.py")
+sew = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sew)
+out, _, _ = sew.read_env_file(".env.staging", dup_policy="last-wins")
+print("O4_PG_ON", repr(out.get("YX_STUDY_PG_ON")))
+print("O4_PROFILES", repr(out.get("COMPOSE_PROFILES")))
+PYEOF
+) > "$TMP/caseO.out" 2>&1 || true
+if grep -q "O1_PROFILES ''" "$TMP/caseO.out" \
+   && grep -q "O1_HAS_STUDYPG False" "$TMP/caseO.out" \
+   && grep -q "O1_DBURL ''" "$TMP/caseO.out" \
+   && grep -q "O2_PROFILES 'study-pg'" "$TMP/caseO.out" \
+   && grep -q "O2_HAS_STUDYPG True" "$TMP/caseO.out" \
+   && grep -q "O2_PG_NETS \['study-net'\]" "$TMP/caseO.out" \
+   && grep -q "O2_PG_PORTS False" "$TMP/caseO.out" \
+   && grep -q "O2_DBURL_PREFIX True" "$TMP/caseO.out" \
+   && grep -q "O2_DBURL_HOST True" "$TMP/caseO.out" \
+   && grep -q "O2_STUDY_NET True" "$TMP/caseO.out" \
+   && grep -q "O2_PROD_NET_LEAK False" "$TMP/caseO.out" \
+   && grep -q "O3_CANARY_CORRECTED" "$TMP/caseO.out" \
+   && grep -q "O3_MATCHES_SECRETS" "$TMP/caseO.out" \
+   && grep -q "O4_PG_ON '0'" "$TMP/caseO.out" \
+   && grep -q "O4_PROFILES 'study-pg'" "$TMP/caseO.out"; then
+  ok "PG 切换排练：默认关闭零接线/旋钮开自动带 profile/密码 pin 独立纠正生产 canary/开关 0=开"
+else
+  bad "PG 切换排练" "$(cat "$TMP/caseO.out" | grep -E '^O[0-9]' | tr '\n' ' ')"
+fi
+# 清理 O 探针，恢复默认态（后续若有用例不受影响）
+(
+  cd "$TMP/repo/deploy/cloud"
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  rm -f .env.staging .env.staging.secrets
+  bash staging-up.sh --init >/dev/null 2>&1 || true
+)
+
 echo
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "GUARD SELFTEST PASS" || { echo "GUARD SELFTEST FAIL"; exit 1; }

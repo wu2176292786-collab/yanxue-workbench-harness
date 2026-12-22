@@ -30,6 +30,14 @@ YX_BROWSER_PROXY_TOKEN
 # deploy.sh 不自动生成）
 YX_DECK_INTERNAL_SECRET
 
+# ── 研学后端 PostgreSQL 切换（2026-12-22 工作包 2-1，有意不入清单）────────
+# YX_STUDY_PG_ON / YX_STUDY_PG_PASSWORD 是条件变量：compose 里只以
+# ${YX_STUDY_PG_ON:+...} 惰性引用出现，开关关闭时不是必填——因此不属于
+# 本清单（清单=无条件必填合同）。规则见 .env.example 的「研学后端
+# PostgreSQL 切换」节：关=删行或置空；0/false/空格都是开；密码必须
+# URL 安全（内联进连接 URL）。这两个变量若在 compose 里被改成无条件
+# :? 必填，check-compose 会因「清单外新增必填」变红——这正是合同。
+
 # ── 发布清单镜像变量（deploy.sh 每次部署重写 release-manifest.env 注入；────────
 #   不属于 .env 手工配置，.env.example 以注释说明；compose 里是 :? 必填引用，
 #   缺清单时渲染直接失败——这正是设计：单文件链的镜像身份只有一个来源）──
