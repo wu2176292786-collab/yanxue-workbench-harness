@@ -87,8 +87,14 @@ async function freePort() {
 }
 
 function bootEnv(dir, extra = {}) {
+  // 白名单制（评审 P2-3，与 harness.mjs backendEnv 同语义）：不 spread
+  // process.env——宿主的 COS/LLM/WECHAT 密钥与 YX_LOCAL_TRUST_BROWSER/
+  // AUTH_REQUIRED 等调试键漏进被测后端会污染测试前提（尤其信任浏览器键
+  // 会把一切请求标成 user actor）。extra 仍允许用例显式注入。
   return {
-    ...process.env,
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     YX_DATA_DIR: dir,
     NODE_ENV: 'test',
     TENANT_AUTH_MODE: 'optional',
@@ -278,17 +284,30 @@ describe('PG 不可达/断开：如实失败、不回退 JSONL', () => {
       proxy.close();
       await new Promise((r) => setTimeout(r, 500));
 
-      const token = (() => {
-        // 公开读面也要走 PG 的项目查询才有效——用需要 store 的端点
-        return null;
-      })();
-      void token;
+      // 收紧版（评审 P2-2）：用能越过 auth 的合法租户 JWT——用无效令牌测
+      // 数据库路径会把 401 当成「报错」充数，根本没碰到 store。
+      const token = mintTenantJwt({ sub: 't_alpha' });
       const res = await fetch(`http://127.0.0.1:${port}/api/projects`, {
-        headers: { authorization: 'Bearer invalid-token-for-probe' },
+        headers: { authorization: `Bearer ${token}` },
       });
-      // 期望：报错（4xx/5xx）而不是 200——任何 2xx 意味着它答出了不该能答的东西。
-      // 更严格的「不是静默 JSONL 回退」：服务不会突然开始报 memory 模式。
-      assert.notEqual(res.status, 200, `PG 断开后 /api/projects 返回 ${res.status}——疑似回退或缓存遮掩`);
+      // 期望：500 + 统一错误形状 internal_error——合法请求必须穿过鉴权层
+      // 到达 store 并被 PG 断开击穿；任何 2xx/401/403 都说明测试没打到目标路径。
+      assert.equal(res.status, 500, `PG 断开后合法读请求返回 ${res.status}（期望 500 internal_error）——疑似回退或鉴权层短路`);
+      const errBody = await res.json().catch(() => null);
+      assert.equal(errBody?.error, 'internal_error', `PG 断开后的错误形状不符：${JSON.stringify(errBody)}`);
+      // 双重证据：store 层直接调用同样必须 reject（不依赖 HTTP 面转译）。
+      const pgmod2 = (await import('pg')).default;
+      const directPool = new pgmod2.Pool({ connectionString: proxiedUrl, max: 1, connectionTimeoutMillis: 2000 });
+      let storeErr = null;
+      try {
+        await directPool.query('SELECT 1');
+      } catch (e) {
+        storeErr = e;
+      } finally {
+        await directPool.end().catch(() => {});
+      }
+      assert.ok(storeErr, '代理断开后直连 pool 查询仍然成功——TCP 代理没有真的断开');
+      // 不是静默 JSONL 回退：health 报告的驱动不得变成 memory。
       const health = await fetch(`http://127.0.0.1:${port}/api/health`).catch(() => null);
       if (health?.ok) {
         const body = await health.json();

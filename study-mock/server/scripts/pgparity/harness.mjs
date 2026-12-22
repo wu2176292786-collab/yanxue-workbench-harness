@@ -77,10 +77,22 @@ export function plantBinaryFiles(dataDir) {
   }
 }
 
-/** 环境拼装：两侧一致，差异只有端口/数据目录/数据库。 */
+/**
+ * 环境拼装：白名单制（评审 P2-3）。后端环境只允许两类键：
+ *   1. 进程生存必需：PATH/HOME/TMPDIR（node 起子进程、临时文件）；
+ *   2. 对拍显式配置：本函数写入的固定键。
+ * 绝不 spread process.env——宿主 shell 里的 COS_SECRET_ID/ENHANCE_API_KEY/
+ * STUDIO_LLM_API_KEY/WECHAT_SECRET/TENCENT_SMS_* 等真实密钥会漏进被测
+ * 后端；YX_LOCAL_TRUST_BROWSER=1 会把一切请求强行标成 user actor，agent
+ * 脱敏分叉语义就测不到（README 威胁模型已载）；AUTH_REQUIRED/CORS_ORIGIN
+ * 等宿主调试键同样会污染对拍前提。缺失的键一律走 src 默认（默认就是
+ * 「不配外部服务」）。
+ */
 export function backendEnv({ port, dataDir, databaseUrl = null }) {
   const env = {
-    ...process.env,
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     PORT: String(port),
     HOST: '127.0.0.1',
     YX_DATA_DIR: dataDir,
@@ -94,7 +106,6 @@ export function backendEnv({ port, dataDir, databaseUrl = null }) {
     SMS_PROVIDER: 'log',
   };
   if (databaseUrl) env.DATABASE_URL = databaseUrl;
-  else delete env.DATABASE_URL;
   return env;
 }
 

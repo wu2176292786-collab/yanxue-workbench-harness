@@ -118,6 +118,40 @@ python3 -I -B prepare-proof-env.py .env --a5-pilot
 
 `YX_A5_BROWSER_PROOF_KEY` 配给 Spawner 和研学后端，`YX_A5_DISPATCH_SECRET` 配给研学后端和网关前置。两个值彼此独立，也不得与通用证明相同。试点还需单独核对用户、租户、实例、固定镜像和专用目录。默认部署 `YX_STUDENT_A5_PAID_PILOT_ON` 保持默认的 `0`。本地回归使用 `bash test-prepare-proof-env.sh`，仅操作临时目录。
 
+### 研学后端 PostgreSQL 切换（2026-12-22 工作包 2-1，默认关闭）
+
+研学后端的数据面有两种存储形态：`DATABASE_URL` 未设置时走 JSONL 文件 + 内存 auth（当前生产形态）；设置后走 PostgreSQL + PG auth（boot 自动跑迁移）。compose 里 `DATABASE_URL` 用 `${YX_STUDY_PG_ON:+…}` 惰性展开接线，**默认关闭、生产行为零变化**。study-pg 是研学后端自己的库（业务七域 + auth），与 spawner-pg（实例编排）、litellm-pg（密钥账本）互不共享，只在 `internal` 的 study-net 入网、不发布宿主端口、独立卷 `study-pgdata`。
+
+**开关三态语义（重要，compose 插值只有有值/无值两种状态）**：
+
+- **关闭的唯一方式**：`YX_STUDY_PG_ON` 行不存在或为空串。此时 `DATABASE_URL`/`POSTGRES_PASSWORD` 渲染为空串，study-pg 服务因 profile 不在场不存在，后端照常走 JSONL。
+- **任何非空值都算「开」**：`YX_STUDY_PG_ON=0`、`=false`、`=空格` 全部是「开」。要关必须清空整行，不是改值。
+- **半激活态没有兜底**：开关在场而密码缺失 → `docker compose config` 阶段直接失败；开关在场而 study-pg 不在场（profile 未激活/容器停止）→ 后端如实连不上库启动失败，**绝不回落 JSONL**——回落会造成双写分裂，这是切换的生死线，不是故障。
+
+**激活三件套缺一不可**（`.env`）：
+
+```sh
+YX_STUDY_PG_ON=1
+COMPOSE_PROFILES=study-pg            # 与 a5-pilot 共存时逗号并列：a5-pilot,study-pg
+YX_STUDY_PG_PASSWORD=$(openssl rand -hex 32)   # URL 安全随机值，字符集限 [A-Za-z0-9._~-]——它内联进 postgresql:// 连接串
+```
+
+**启动顺序**：study-pg 与 study-backend 之间**故意没有 depends_on 硬依赖**（若有，关闭态下不存在的 study-pg 会拖死 study-backend）。开启时先起库待 healthy 再起后端：
+
+```sh
+docker compose … up -d study-pg        # 待 healthy（healthcheck pg_isready，最多约 150s）
+docker compose … up -d study-backend   # 偶发竞态只表现为后端重启后自愈，不会写坏数据
+```
+
+**切换的正确姿势（先验证，后切换）**：
+
+1. **预发排练**：staging 的 `staging-env-write.py` 旋钮 `YX_STUDY_PG_ON` 非空时会自动把 `study-pg` 编进 COMPOSE_PROFILES（密码独立 pin，不复制生产值）——半激活态不能靠运维记忆回避。
+2. **数据导入**：JSONL 快照导入用 `study-mock/server/scripts/import-jsonl-to-pg.mjs`（迁移先行、单事务整体回滚、`ON CONFLICT DO NOTHING` + SQL 内整行比较——**同快照重跑幂等，同键异值报错整批回滚**，从不 UPDATE/DELETE 既有业务行）。导入器只做初次装载，不做跨快照增量同步。
+3. **对拍验证**：切换前用 `study-mock/server/scripts/pgparity/` 双端对拍工具验证「同一份数据两种模式对外行为一致」（156 条路由清单全条目对账 + 探针对拍 + 阴性对照），用法见该目录 README。对拍库会被 DROP SCHEMA——只能用一次性测试库。
+4. **健康证据**：`/api/health` 的 `drivers.authStore` 如实报告 `memory`（JSONL 态）或 `postgres`（PG 态）——切换后第一件事是看它。
+
+**回滚语义（如实，不可逆性要想清楚）**：PG 态的写入**不会**回写 JSONL。开关一旦开过、后端在 PG 态接受过任何写入，再把 `YX_STUDY_PG_ON` 清空回滚，JSONL 目录里只有切换前的旧数据——PG 期间的写入全部丢失（PG 卷仍在，可再切回）。因此：切换后想保留回滚能力，窗口期内业务写入即构成沉没；安全的回滚只在「开启后验证未通过、尚无真实写入」时成立。备份照常：study-pgdata 卷纳入卷备份清单（`docker compose` 卷），导入前的 JSONL 快照本身是最好的回滚保险。
+
 ### 学生 A5 试点（2026-12-21 并入 base；第三轮评审返修后双层硬门控）
 
 原 `docker-compose.student-a5-pilot.yml` overlay 已并入 base 文件（文件已删除），

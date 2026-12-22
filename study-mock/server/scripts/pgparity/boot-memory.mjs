@@ -53,11 +53,15 @@ const assetStore = new JsonlAssetStore(join(DATA_DIR, 'assets.jsonl'));
 if (templateStore.init) await templateStore.init();
 if (assetStore.init) await assetStore.init();
 
+// storage id 与 src/index.ts 同源（评审 P2-3）：drivers.storage 必须报告
+// 驱动真实 id（selectStorageDriver().id——本地驱动返回 'local'，COS 配置时
+// 返回 'cos'），不能硬编码 'local'——硬编码会在驱动分叉时静默说谎。
+const storage = selectStorageDriver();
 const app = buildApp({
-  storage: selectStorageDriver(),
+  storage,
   authStore,
   smsSender: selectSmsSender(),
-  drivers: { storage: 'local', authStore: 'memory' },
+  drivers: { storage: storage.id, authStore: 'memory' },
   projectStore: new JsonlProjectStore(join(DATA_DIR, 'projects.jsonl')),
   templateStore,
   assetStore,

@@ -670,6 +670,7 @@ print("O4_PROFILES", repr(out.get("COMPOSE_PROFILES")))
 PYEOF
 ) > "$TMP/caseO.out" 2>&1 || true
 if grep -q "O1_PROFILES ''" "$TMP/caseO.out" \
+   && grep -q "O1_PG_PW_SET True" "$TMP/caseO.out" \
    && grep -q "O1_HAS_STUDYPG False" "$TMP/caseO.out" \
    && grep -q "O1_DBURL ''" "$TMP/caseO.out" \
    && grep -q "O2_PROFILES 'study-pg'" "$TMP/caseO.out" \

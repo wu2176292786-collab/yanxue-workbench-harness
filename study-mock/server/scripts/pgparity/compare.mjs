@@ -55,19 +55,35 @@ export function compareJson(textA, textB) {
   const diffs = [];
   let lexA;
   let lexB;
+  // 解析成败用独立标志——不能用「解析结果里有没有 error 键」判断：
+  // 本后端的错误响应本身就是 {"error":"…","message":"…"} 形状，成功解析的
+  // 错误体恰好带 error 键，鸭子类型判定会把每一个错误响应当成解析失败
+  //（P2-4 收紧后实证暴露：28 条错误形态探针集体误判）。
+  let errA = null;
+  let errB = null;
   try {
     lexA = parseLex(textA);
   } catch (err) {
-    lexA = { error: err.message };
+    errA = err.message;
   }
   try {
     lexB = parseLex(textB);
   } catch (err) {
-    lexB = { error: err.message };
+    errB = err.message;
   }
-  if (lexA.error || lexB.error) {
-    if (textA === textB) return [];
-    diffs.push({ path: '$', kind: 'json-parse', jsonl: { type: 'parse', error: lexA.error ?? null }, pg: { type: 'parse', error: lexB.error ?? null } });
+  if (errA !== null || errB !== null) {
+    // 评审 P2-4：任一侧解析失败一律记 diff——即使两侧非 JSON 文本逐字节
+    // 相同也不得静默放行。按 JSON 比较的端点答出非 JSON 本身就是缺陷信号
+    //（错误页/代理拦截/序列化破坏），「两侧一样坏」不等于「一致」。
+    diffs.push({
+      path: '$',
+      kind: 'json-parse',
+      detail: textA === textB
+        ? '两侧返回相同的非 JSON 文本（解析双双失败）——按 JSON 比较的端点答出非 JSON 本身就是缺陷'
+        : 'JSON 解析失败',
+      jsonl: { type: 'parse', error: errA },
+      pg: { type: 'parse', error: errB },
+    });
     return diffs;
   }
   const normalizer = (path, a, b) => {

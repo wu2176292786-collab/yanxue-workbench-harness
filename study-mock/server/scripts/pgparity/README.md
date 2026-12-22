@@ -32,7 +32,7 @@ scripts/pgparity/
   catalog.mjs        路由清单（受评审交付物）：LITERAL 138 + DYNAMIC 18（注册 154 处展开 156 条），逐条覆盖状态
   catalog-probe.mjs  清单一致性校验（扫描 src/ 三向对账）
   seeds.mjs          API 补种（供应商/服务/报价/策划/视觉规范）
-  probes.mjs         85 条探针定义 + 身份解析
+  probes.mjs         94 条探针定义 + 身份解析
   harness.mjs        编排：快照→boot→登录→补种→拷贝→迁移→预插→导入→boot PG
   run.mjs            执行器：逐探针对拍 + 阴性对照模式 + 报告
   README.md          本文件
@@ -47,7 +47,8 @@ test/
 前置：一个**一次性测试库**（会被 DROP SCHEMA 清空）。
 
 ```bash
-# 基线对拍（85 探针）
+# 基线对拍（94 探针）
+# database-url 也可以走环境变量 PGPARITY_DATABASE_URL——避免含密码连接串出现在 ps 输出里
 node scripts/pgparity/run.mjs --database-url postgres://study:pw@host:5432/pgparity \
   --work-dir /tmp/pgparity-run [--json]
 

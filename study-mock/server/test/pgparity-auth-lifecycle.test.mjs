@@ -49,8 +49,13 @@ async function waitHealthy(port, timeoutMs = 20000) {
 }
 
 function bootEnv(dir, extra = {}) {
+  // 白名单制（评审 P2-3，与 harness.mjs backendEnv 同语义）：不 spread
+  // process.env——宿主密钥与 YX_LOCAL_TRUST_BROWSER/AUTH_REQUIRED 等调试键
+  // 漏进被测后端会污染测试前提。extra 仍允许用例显式注入。
   return {
-    ...process.env,
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     YX_DATA_DIR: dir,
     NODE_ENV: 'test',
     TENANT_AUTH_MODE: 'optional',
