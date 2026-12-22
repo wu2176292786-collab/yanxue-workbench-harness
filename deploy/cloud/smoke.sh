@@ -83,8 +83,45 @@ step() { echo; echo "── $1"; }
 jg() { python3 -c "import sys,json;d=json.load(sys.stdin);print(eval('d'+sys.argv[1]))" "$2" <<<"$1" 2>/dev/null; }
 
 step "0 栈健康"
-SPAWNER_HEALTH=$($CURL -fsS --max-time 5 "$BASE_URL/healthz" 2>/dev/null) \
-  && ok "spawner /healthz" || bad "spawner /healthz" "$($CURL -sS --max-time 5 "$BASE_URL/healthz" 2>&1 | head -c 200)"
+# ── spawner 有界就绪等待（2026-12-22 Lima staging 排练发现 #6，真实生产 bug）──
+# 任何重建 spawner 容器的发布（release.sh deploy→smoke 衔接、staging-up.sh
+# --build 之后立刻 smoke）都会撞上 spawner 的启动窗口：首个请求拿到空响应/
+# 连接被拒，冒烟一次判定 FAIL，release.sh 因此把一次其实成功的发布记成
+# 失败（排练实证；约 1 分钟后手工重跑同一 smoke 即 PASS）。
+# 修法：就绪探针有界轮询——只针对「启动就绪」这一件事，就绪后的功能用例
+# 仍严格一次判定，不放宽。超时仍然 FAIL（计数照常、整体非零退出），并给出
+# 最后一次失败原因——等待不是放宽，绝不降级成跳过或放行。
+# 超时/间隔可用环境变量覆盖（selftest 用），默认值针对真实冷启动窗口。
+SPAWNER_READY_TIMEOUT="${YX_SMOKE_SPAWNER_READY_TIMEOUT:-90}"
+SPAWNER_READY_INTERVAL="${YX_SMOKE_SPAWNER_READY_INTERVAL:-2}"
+spawner_ready=0
+last_health_err=""
+ready_deadline=$(( $(date +%s) + SPAWNER_READY_TIMEOUT ))
+waited=0
+while true; do
+  # -f 保留：HTTP 错误状态（503 等）同样是「未就绪」——只认 2xx 才算就绪；
+  # 但 <head> 截断保留诊断用 stderr（连接被拒/超时/HTTP 状态都在里面）。
+  probe_err="$($CURL -fsS --max-time 5 -o /dev/null "$BASE_URL/healthz" 2>&1)"
+  if [ -z "$probe_err" ]; then
+    spawner_ready=1
+    break
+  fi
+  last_health_err="$probe_err"
+  now=$(date +%s)
+  if [ "$now" -ge "$ready_deadline" ]; then
+    break
+  fi
+  if [ "$waited" = 0 ]; then
+    echo "  spawner 尚未就绪（${probe_err%%$'\n'*}）——等待启动窗口，最多约 ${SPAWNER_READY_TIMEOUT}s（每次探测超时上限 5s）…"
+  fi
+  sleep "$SPAWNER_READY_INTERVAL"
+  waited=$((waited + SPAWNER_READY_INTERVAL))
+done
+if [ "$spawner_ready" = 1 ]; then
+  ok "spawner /healthz$([ "$waited" -gt 0 ] && echo "（等待 ${waited}s 后就绪）")"
+else
+  bad "spawner /healthz" "等待 ${SPAWNER_READY_TIMEOUT}s 仍未就绪，最后一次失败：$(printf '%s' "$last_health_err" | head -c 200)"
+fi
 
 # 网关链：宿主 → gateway-front 不通（只在 tenant 网），但从 spawner 容器内验证 GW 链。
 # 默认只做零费用接线验证（key 签发/吊销 + 模型清单）；真实上游探针只在 --llm-chain 下运行。
@@ -115,7 +152,7 @@ const key = process.env.K;
   console.log("GW_WIRING_OK")
 })().catch(e => { console.log("ERR:" + e.message); process.exit(1) })
 ' 2>&1) || true
-if echo "$GW_TEST" | grep -q GW_WIRING_OK; then
+if grep -q GW_WIRING_OK <<<"$GW_TEST"; then
   ok "网关接线：key签发→模型清单→吊销（零模型调用）"
 else
   bad "网关接线" "$(echo "$GW_TEST" | head -c 300)"
@@ -282,7 +319,7 @@ const key = process.env.K;
   process.exit(1)
 })
 ' 2>&1) || true
-  if echo "$LLM_TEST" | grep -q LLM_CHAIN_OK; then
+  if grep -q LLM_CHAIN_OK <<<"$LLM_TEST"; then
     ok "真实上游探针：文本+生图各一次（真实计费，操作人显式 --llm-chain）"
   else
     bad "真实上游探针" "$(echo "$LLM_TEST" | head -c 300)"
@@ -297,7 +334,7 @@ fetch("http://" + process.env.IPBASE + ".11:8896/api/materials").then(r => r.jso
   process.exit(0)
 }).catch(e => { console.log("ERR:" + e.message); process.exit(1) })
 ' 2>&1) || true
-echo "$STUDY_TEST" | grep -q STUDY_OK && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oP 'materials=\d+')）" \
+grep -q STUDY_OK <<<"$STUDY_TEST" && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oE 'materials=[0-9]+')）" \
   || bad "研学后端" "$(echo "$STUDY_TEST" | head -c 200)"
 
 if [ "$QUICK" = "1" ]; then
@@ -311,7 +348,7 @@ step "1 注册→登录→实例创建（两个用户）"
 run_user_flow() {
   local USERNAME="$1"
   local INVITE_RAW
-  INVITE_RAW=$(./invite.sh --note "smoke-$USERNAME" --uses 1 2>/dev/null | grep -oP 'YX-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}' | head -1)
+  INVITE_RAW=$(./invite.sh --note "smoke-$USERNAME" --uses 1 2>/dev/null | grep -oE 'YX-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}' | head -1)
   [ -n "$INVITE_RAW" ] || { echo "INVITE_FAIL"; return 1; }
 
   local RESP COOKIE
@@ -348,7 +385,7 @@ U2_OUT=$(run_user_flow "$UB")
 echo "  user1: $U1_OUT"
 echo "  user2: $U2_OUT"
 
-if echo "$U1_OUT" | grep -q "^INSTANCE" && echo "$U2_OUT" | grep -q "^INSTANCE"; then
+if grep -q "^INSTANCE" <<<"$U1_OUT" && grep -q "^INSTANCE" <<<"$U2_OUT"; then
   ok "两用户注册→登录→实例创建"
 else
   bad "用户流程" "u1=$U1_OUT u2=$U2_OUT"
@@ -425,12 +462,12 @@ fetch('https://1.1.1.1/', {signal: ctl.signal})
 fetch('http://'+process.env.IPBASE+'.10:4000/v1/models').then(r => { console.log('REACHABLE:' + r.status); process.exit(0) })
   .catch(e => { console.log('BLOCKED:' + e.message.slice(0,80)); process.exit(0) })
 " 2>/dev/null)
-  echo "$GW_IN" | grep -q REACHABLE && ok "实例→网关前端可达" || bad "实例→网关" "$GW_IN"
+  grep -q REACHABLE <<<"$GW_IN" && ok "实例→网关前端可达" || bad "实例→网关" "$GW_IN"
 
   # bwrap 存活检查（Path B 终证）：seccomp/bwrap 已部署即可验证，与 nftables
   # 无关——不随 --skip-l2 跳过（PR #33 返修 P2-1：预发也必须测到它）。
   BWRAP=$(docker exec "$INST1" bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- /bin/true 2>&1 && echo BWRAP_OK || echo BWRAP_FAIL)
-  echo "$BWRAP" | grep -q BWRAP_OK && ok "实例内 bwrap 存活（Path B seccomp 生效）" || bad "bwrap" "$BWRAP"
+  grep -q BWRAP_OK <<<"$BWRAP" && ok "实例内 bwrap 存活（Path B seccomp 生效）" || bad "bwrap" "$BWRAP"
 else
   bad "实例容器发现" "inst1=$INST1 inst2=$INST2"
 fi

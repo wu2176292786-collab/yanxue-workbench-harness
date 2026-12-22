@@ -42,6 +42,9 @@
 #     的规则（deploy/security 目录，不在本工作包范围，记为范围外问题）。
 #     预发的实例互访隔离只有 internal 网络一层；smoke 的二层用例用 --skip-l2。
 #   - DNS/证书：复用生产同域名的自签证书（只读共享），curl -k + --resolve 访问。
+#     证书缺失时本脚本每次运行都按 deploy.sh 同一配方（lib-certs.sh）自签补齐
+#     （2026-12-22 排练发现 #1：全新机器先预发曾因此 caddy 永远 Restarting）；
+#     已存在不覆盖。
 #   - A5 付费试点：预发不承载付费路径验证（总开关不入 .env.staging）。
 
 set +x  # 即使调用方开启跟踪也不输出密钥
@@ -171,6 +174,19 @@ EOF
 
 init_env
 init_host_tree
+# 自签证书补齐（2026-12-22 staging 排练发现 #1）：预发与生产共享本目录的
+# caddy/certs/wildcard.{crt,key}（只读挂载，compose 无条件引用）。全新机器
+# 「先预发后生产」时证书尚不存在，caddy 会永远 Restarting、smoke 注册全 FAIL
+#（排练实证，当时靠手工 openssl 绕过）。缺失时按与 deploy.sh 相同的配方
+#（lib-certs.sh 唯一事实源）自签生成；已存在不覆盖、不触碰生产激活证书。
+# shellcheck source=deploy/cloud/lib-certs.sh
+. "$CLOUD_DIR/lib-certs.sh"
+case "$(yx_selfsign_wildcard_cert "$CLOUD_DIR/caddy/certs")" in
+  created) echo "[staging-up] 自签通配证书已生成（caddy/certs/；与 deploy.sh 同一配方，两份均缺失才生成）" ;;
+  present) : ;;
+  incomplete) fail "证书半残留（caddy/certs 只有一份有效，详见上方 lib-certs 输出）——预发与生产共享证书目录，已拒绝覆盖；人工核实缺失原因后恢复，或确认两份都可以重签再 rm 掉现存那份重跑" ;;
+  *)       fail "自签证书生成失败（openssl 不可用或 caddy/certs 不可写）" ;;
+esac
 # 浏览器证明密钥校验与补齐（与生产同一道门；只补缺失项）
 python3 -I -B "$CLOUD_DIR/prepare-proof-env.py" "$ENV_FILE" \
   || fail "浏览器证明配置未通过（详见上方输出）"
@@ -197,7 +213,7 @@ if [ -f release-manifest.env ]; then
 elif [ -f release-manifest.staging.env ]; then
   echo "[staging-up] 提示：无生产共享清单，沿用预发独立清单（--build 产物或上次派生）"
 else
-  fail "release-manifest.env 与 release-manifest.staging.env 都不存在——先 bash staging-up.sh --build（或在生产 deploy.sh 之后）"
+  fail "release-manifest.env 与 release-manifest.staging.env 都不存在——全新机器首次走预发时这是预期状态，不是损坏：先 bash staging-up.sh --build 构建预发清单（或在生产 deploy.sh 之后再起预发）"
 fi
 fi
 [ -d a5-vkey-placeholder ] || mkdir -p a5-vkey-placeholder
@@ -266,6 +282,7 @@ EOF_MANIFEST
   #（生产 amd64 服务器天然满足）。跨架构验证场景（如 arm64 宿主机构建 amd64
   # 镜像）用 YX_DOCKER_CLI_BINARY 显式指定一个目标架构的静态 docker CLI。
   if [ -n "${YX_DOCKER_CLI_BINARY:-}" ]; then
+    [ -f "${YX_DOCKER_CLI_BINARY}" ] || fail "YX_DOCKER_CLI_BINARY 指向的文件不存在：${YX_DOCKER_CLI_BINARY}（跨架构验证场景需要一个目标架构的静态 docker CLI；不设则用宿主机 CLI）"
     cp "${YX_DOCKER_CLI_BINARY}" "$REPO_ROOT/services/spawner/docker-cli-binary"
   else
     cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
