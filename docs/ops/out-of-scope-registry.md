@@ -2,7 +2,7 @@
 
 各工作包执行中发现的、明确不属于该包范围的问题。规则：实现者只记录不修复；集成负责人统一登记在此，后续批次或独立增补包处理。每条注明来源 PR、首次发现日期、当前状态。
 
-状态图例：📥 已登记 / 🔧 已派工 / ✅ 已解决 / ⏸ 暂缓 / ❌ 决定不修（需注明理由）
+状态图例：📥 已登记 / 🔧 已派工 / ✅ 已解决 / ⏸ 暂缓 / ⛔ 阻塞 / ❌ 决定不修（需注明理由）
 
 ## 测试与 CI 基础设施
 
@@ -57,6 +57,7 @@
 | OOS-30 | `scripts/check-supply-chain.mjs` 函数头注释与实现不符（注释称「同一次运行里两份独立安装逐字节一致」，实际一次安装+对照表比对）；`known-good-sha256.json` 缺失/缺键时自愈放行（首次生成即 pass、缺键不参与比对）的弱路径 | PR #41 评审残余 P3 | 📥 硬化建议，待小修 |
 | OOS-31 | PR #40 合并后残余 P3 集合：① `deploy/cloud/staging-up.sh`（约 118 行）注释旧数字「91 键 = base compose 89 个插值」未同步（PR #40 引入 docker-api-proxy 后归类表实为 99 键，见 staging-env-write.py/README）；② `deploy/cloud/README.md`（约 507 行）「只允许 8 个镜像行」未含 docker-api-proxy（实际白名单 9 个镜像行，`YX_DOCKER_PROXY_IMAGE` 在列）；③ `services/docker-api-proxy/test/server.test.mjs` 新增 3 例的 `px.close()`/`combo.close()` 未放 finally（断言失败时句柄泄漏可致 node --test 挂起）；④ 可选：`deploy/cloud/test-write-release-manifest.sh` 接入 `scripts/check.mjs` EXTRA | PR #40 r3 复核评审残余 P3 | 📥 均不阻断，待小修（登记时已核对 main：四处现状均与描述一致） |
 | OOS-32 | PR #43 r2 复核评审残余 P2/P3 集合（均非阻断）。P2：① `study-mock/server/scripts/pgparity/harness.mjs`（约 :212）仍无条件 `rmSync(workDir,{recursive:true,force:true})`——默认 `--work-dir` 为 `/tmp/pgparity-<ts>` 正常用法安全，但误传既有目录有递归删除风险，README 无 `--work-dir` 清空警告（r1 P2-5 只修了一半：DROP SCHEMA public 已改随机隔离 schema，public 标记行两次基线后存活）；建议限定 tmpdir 前缀/自建 mkdtemp 或要求显式开关；② references `search-limited` 探针注释称三篇种子文档均含「研学」不实（实际仅 1 篇命中，`q=研学&limit=1` 未发生截断，护栏在该场景恒真；评审独立用 `q=参考` 实测两侧 3→1 截断正常），建议探针改 `q=参考&limit=1` 并同步注释；③ PR 正文「跨租户 401/403」措辞不实：三条实为无效签名 401、垃圾 JWT 401、只读 scope 写 403（探针本身真实有效），跨租户隔离探针是 404（`err-cross-tenant-project` 等），应改述为「鉴权失败 401 / scope 越权 403 + 跨租户 404」。P3：PR 正文一处「31 个 :? 变量」应为 32（笔误）；`pgparity/README.md` 仍有「会被 DROP SCHEMA 清空」旧措辞与现状矛盾；`probes.mjs` 个别旧注释（`context-references` 仍写空集合形态）与 `context-reference-detail-seeded` 可补必须 200/non-empty 护栏；同库并发对拍无锁/无存活检测（README 已建议串行但未显式警告）；`--database-url` 仍出现在迁移/导入子进程 argv（主进程已支持 `PGPARITY_DATABASE_URL`，测试库合成口令风险低）；`catalog.mjs` 文件头 auth 类别列 `agent` 与统计类别不一致（注释装饰） | PR #43 r2 复核评审残余 P2/P3 | 📥 非阻断，待小修 |
+| OOS-33 | 0-3 生产发布阻塞：生产实际位于新机 106.52.74.173（ubuntu），`/root/yx-workbench-cloud` 为 rsync 非 git 文件树（release.sh 的 build-provenance 前置要求 git 干净树+已推送提交，照搬会在前置被正确拒绝）；且生产当前镜像领先 main（spawner revision `4855ae4`=`fix/learning-page-proxy` 未并入 main；study-backend `learning-daily-4f94fac-amd64` 基于未并入 main 的 `task/learning-daily-report` +11 提交；gateway-front:wave3、study-press:ncnn-printpipe3、photo-deck:borders-20261222、web-proxy/browser:sec-20261219 均非 main 产物）；其他会话 2026-12-22 仍在生产并行部署（`/root/yx-releases` school-radar-*、radar-coverage-*）。旧机 211.159.186.39 仅 socat TCP relay，`/root/yx-workbench-cloud` 在旧机是旧副本，绝不能在旧机启动（双写风险） | 集成负责人 0-3 发布前只读盘点（2026-12-22） | ⛔ 阻塞：需先收敛生产领先分支进入 main（或另定发布基线）、确定生产 git 化构建方式并约定生产冻结窗口；本次零生产写操作，staging 排练成功不受影响 |
 
 ## 已解决销账
 
