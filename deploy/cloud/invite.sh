@@ -6,4 +6,5 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # 在运行中的 spawner 容器内执行（环境完整，避免与 compose 漂移）
-docker exec yx-cloud-spawner-1 node_modules/.bin/tsx src/cli/invite.ts "$@"
+# YX_INVITE_SPAWNER_CONTAINER：预发环境冒烟用（staging-smoke.sh 注入 yx-staging-spawner-1），默认生产。
+docker exec "${YX_INVITE_SPAWNER_CONTAINER:-yx-cloud-spawner-1}" node_modules/.bin/tsx src/cli/invite.ts "$@"

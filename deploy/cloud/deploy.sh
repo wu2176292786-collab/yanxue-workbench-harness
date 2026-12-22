@@ -229,6 +229,7 @@ INSTANCE_IMAGE="yx-harness:$YX_TAG"
 step "3/8 实例镜像 $INSTANCE_IMAGE"
 # 每次按内容缓存构建，确保管理清单与本次实例镜像来自同一批输出。
 docker build -f "$REPO_ROOT/deploy/images/harness/Dockerfile" -t "$INSTANCE_IMAGE" \
+  --platform "${YX_TARGET_PLATFORM:-linux/amd64}" \
   --build-arg YX_REVISION="$YX_REVISION" "$REPO_ROOT" \
   || fail "实例镜像构建失败"
 export YX_INSTANCE_IMAGE="$INSTANCE_IMAGE"

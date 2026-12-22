@@ -1461,6 +1461,17 @@ export class InstanceManager {
     for (const container of managed) {
       const instanceId = container.labels["yx.instance-id"];
       if (!instanceId) continue;
+      // 归属过滤（2026-12-21，PR #33 返修 P0）：同机多 compose 项目共用同一
+      // Docker daemon 时，本 Spawner 只能清理本 owner 的容器——否则预发重启
+      // 会把生产活实例当「无主容器」删掉（反向同样）。向后兼容：升级前创建
+      // 的容器没有 owner 标签，视为默认/legacy owner（yx-cloud）所有——生产
+      // Spawner（默认 owner）照常吃下并正常对账它们；任何非默认 owner 的
+      // Spawner（预发）永远不得删除无 owner 标签的容器。
+      const containerOwner = container.labels["yx.spawner.owner"] || "yx-cloud";
+      if (containerOwner !== this.instances.owner) {
+        this.logger(`对账：跳过归属 ${containerOwner} 的容器 ${container.id}（本 Spawner 归属 ${this.instances.owner}）`);
+        continue;
+      }
       const row = await this.repo.findById(instanceId);
       const owned = row && row.container_id === container.id &&
         !["stopped", "destroyed"].includes(row.status);

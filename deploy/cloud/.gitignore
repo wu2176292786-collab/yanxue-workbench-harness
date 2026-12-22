@@ -3,3 +3,5 @@
 # 用了哪些镜像，审计留痕由发布日志承担；进 git 则每次发布都要在部署提交之后
 # 再补一条只含镜像标签的噪音提交（该提交自身又不可能是被部署的提交）。
 release-manifest.env
+# staging-up.sh 的实例镜像构建记录（服务器本地生成物，同上）
+staging-up.last-instance-image

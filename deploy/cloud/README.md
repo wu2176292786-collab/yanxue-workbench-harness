@@ -443,6 +443,129 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 「进入工作台」跳转实例子域。该页面是唯一放宽 CSP（`script-src 'unsafe-inline'`
 + `connect-src 'self'`）的页面，用于同源轮询实例 API；登录/注册/管理页仍是无脚本 CSP。
 
+
+### 预发环境（staging，2026-12-21 工作包 1-5）
+
+预发是**同一台机上的第二个 compose 项目**（`yx-staging`），与生产（`yx-cloud`）
+同时运行互不影响。它存在的理由（架构计划问题 4）：没有预发时所有变更只能
+在生产机上首次以真实形态运行——预发让「整栈起得来、冒烟过得了」这件事在
+生产部署之前就能验证。
+
+> ⚠️ **安全边界实话**：预发**不是安全隔离边界**。预发 spawner 与生产
+> spawner 挂载的是同一个 `/var/run/docker.sock`——拿到预发 spawner 的
+> 执行权等于拿到宿主 root 等价能力（可对生产容器/卷为所欲为）。「预发绝不
+> 读生产密钥」的保证只覆盖**配置面**（`.env.staging` 独立随机、宿主配置树
+> 偏移、mock 上游写死），不覆盖 docker.sock 这条宿主通道。该残余风险待
+> 批次 4 问题 2-2（socket proxy / rootless）收口，届时两栈共享的也只是
+> 一个无权 socket。在此之前：预发机器的信任等级 = 生产机器，不要拿预发做
+> 不可信代码的验证场。
+
+**不是**独立机器、不是第二份 compose 文件：预发复用同一个
+`docker-compose.yml`，隔离全部来自插值变量偏移（生产默认值逐字节不变，
+`scripts/check-compose.mjs` 检查 12 双向断言）。隔离面：
+
+| 面 | 生产 | 预发 | 机制 |
+|---|---|---|---|
+| compose 项目 | `yx-cloud` | `yx-staging`（CLI `-p`，覆盖文件内 `name:`） | 容器/卷自动带项目前缀 |
+| 端口 | `443:9500`、`9500:9500`、`127.0.0.1:9511` | `127.0.0.1:19443/19500/19511` | `YX_CADDY_*PORTMAP`/`YX_LITELLM_ADMIN_PORT`。**预发只绑回环**，不占公网 |
+| 网络 | `yx-tenant-net` 等，`172.32.40.0/24` | `yx-staging-*-net`，`172.32.41.0/24` | `YX_NET_PREFIX`/`YX_TENANT_IPBASE`（实例的静态 IP 直连地址随插值走） |
+| 数据卷 | `yx-cloud_*` | `yx-staging_*` | compose 项目前缀，数据库/业务数据天然隔离 |
+| 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 每次 up 强制重写为 mock 值 |
+| 密钥/会话 | `.env` | `.env.staging` 全量生成物 | `.env.staging` 每次 init/up 由 `staging-env-write.py` 分类强制重写：结构强制偏移 / 密钥独立随机（固定于 `.env.staging.secrets`）/ 付费端点强制 mock / A5 强制清空 / 只有白名单旋钮保留用户值。复制生产 `.env`、手改、dotenv 异形（export/空格/引号/引号值+行尾注释）全部被纠正，重复键末行生效+警告，语法畸形拒绝启动。穷举归类表 91 键（base compose 89 个插值〔已含 COMPOSE_PROFILES〕+ handbook overlay 独有 2）见 `staging-env-write.py --print-table`。**`.env.staging.secrets` 信任边界**：它是 pin 密钥的唯一持久权威输入——升级前要为保住密钥预建它时，**只能从旧预发生成物复制，绝不能从生产 `.env` 复制**（那样预发与生产共享会话/JWT/浏览器证明签名密钥，隔离失效）；生成器对内容与生产是否不同不做校验，边界靠这条纪律。后加载的清单是**预发独立文件 `release-manifest.staging.env`**（镜像行继承生产共享清单、keydir 恒为关闭态占位，预发绝不直接消费生产共享清单——生产 A5 激活态清单的绝对密钥目录会被拒绝）；`compose_isolated` 每次调用前白名单强制校验（只允许 8 个镜像行 + `YX_A5_KEYDIR_BIND_SOURCE`，且 keydir 值必须逐字符等于 `./a5-vkey-placeholder`，其他键/值出现即 fail-closed 拒绝）|
+| 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；**归属按 owner 标签判定**（见下） |
+| 实例归属标签 | `yx.spawner.owner=yx-cloud` | `yx.spawner.owner=yx-staging` | `YX_INSTANCE_OWNER`（spawner 给自建实例容器与卷打标签；**对账清理只动自己 owner 的容器**，另一栈的容器绝不回收）。**存量兼容**：无 owner 标签的容器视为默认 owner `yx-cloud`——生产升级后老实例被原样收养，预发 spawner 永不碰无标签容器。⚠️ 卷面如实声明见下文「卷生命周期」——owner 标签在卷上目前只写不读 |
+
+**owner 标签是双栈共存的生死线**：spawner 启动对账（reconcile）语义是
+「我管理的容器里，凡是 DB 里没有行的，一律删除」。双栈同机时若只看
+`managed=true`，任何一栈重启都会把另一栈的实例当孤儿删光。owner 过滤
+保证：yx-cloud 的对账只看得见 yx-cloud（含无标签存量），yx-staging 只看
+得见 yx-staging。
+
+**卷生命周期（如实声明，2026-12-21 二审 P2）**：owner 标签在卷上**只写
+不读**——对账只清理孤儿容器，不回收任何卷；孤儿容器被清理后其卷作为
+孤儿残留（数据安全优先：宁可残留不可误删）。升级前已存在的卷不补标签；
+`removeVolume` 不做 owner 校验（其全部调用点只来自本库实例行或本次创建
+的回滚对象，不存在按标签扫描清理的路径）。孤儿卷清理由运维定期处理
+（`docker volume ls --filter label=yx.spawner.managed=true` 盘点，按 owner
+标签归属判断）。对账回收卷如果将来要做，应只对「owner 明确匹配本栈且
+无任何容器引用」的受管卷保守回收，存疑一律保留。
+
+**镜像与生产同源**：预发与生产读同一份 `release-manifest.env`（标签=提交号
+批次标签），预发验证的就是生产将跑的镜像。「先预发后生产」的发布工作流：
+
+```sh
+cd /root/yx-workbench-cloud/deploy/cloud
+bash staging-up.sh --init      # 仅首次：生成 .env.staging 与 /var/lib/yx-staging 宿主树
+bash staging-up.sh --build     # 按提交号构建（与 deploy.sh 同一批标签）并起栈
+bash staging-smoke.sh          # 完整冒烟（注册→实例→代理→隔离矩阵），mock 上游零费用
+# 冒烟通过后跑生产 deploy.sh——它重建同一批标签镜像（缓存全命中，秒级）并滚动
+bash deploy.sh
+```
+
+**日常启停**：`bash staging-up.sh`（起/更新，镜像沿用上次构建记录）；
+`bash staging-down.sh`（拆栈保数据）；`bash staging-down.sh --full`（连卷和
+宿主配置树一起删）。`staging-up.sh --build` 结束后实例镜像标签写在
+`staging-up.last-instance-image`（服务器本地，不进 git），后续不带 `--build`
+的起栈自动沿用。
+
+**预发冒烟**（`staging-smoke.sh`）：生产同款 smoke.sh 经环境变量切换到预发
+项目（`YX_SMOKE_PROJECT/IPBASE/NET/PORT/ENV_FILE`，生产默认值不变）。
+`--quick` 无实例层；`--skip-l2` **只**跳过依赖 nftables 的实例间二层
+互访断言（bwrap/seccomp 用例与 nftables 无关，任何模式下都照常执行）——
+且 SKIP 输出会如实写明「预发无 nftables，实例二层互访未隔离」。
+⚠️ **预发冒烟通过不能替代生产的二层验证**：未跳过的完整 smoke（含二层
+矩阵）必须在生产发布窗口内跑一遍——预发有意不配 nftables（见下），它
+永远证明不了生产的二层隔离。
+
+**有意不做 / 已知限制**：
+
+- **nftables 二层白名单预发不适用**：表名 `bridge yx_tenant` 全局唯一
+  （`deploy/security/nftables` 模板硬编码），预发应用会覆盖生产规则——
+  属范围外问题（该目录不在本工作包范围）。预发的实例互访隔离只有
+  internal 网络一层；smoke 里只有 nftables 用例受 `--skip-l2` 影响，
+  bwrap/seccomp 用例照常执行。修它需要先参数化表名（连同 verify 脚本），
+  建议单独立项。
+- **litellm 配置预发是独立副本**：litellm 的 config/hooks 挂载走
+  `YX_HOST_GATEWAY_DIR` 插值——预发指向宿主树里的副本（`staging-up.sh`
+  首次从仓库播种，之后不覆盖）。这样预发管理台改模型/价格写的是预发副本，
+  重启即生效，仓库与生产配置不受污染；生产默认值 `../gateway` 渲染逐字节
+  不变。代价：仓库网关配置的改动不会自动流进已存在的预发副本——改动后
+  手工删除 `$YX_STAGING_HOST_ROOT/gateway` 再 `staging-up.sh` 重新播种。
+- **A5 付费试点强制不承载**：`YX_A5_PILOT_ON`/`COMPOSE_PROFILES` 及全部
+  `YX_*A5*` 密钥与开关在 `.env.staging` 生成时被强制清空——复制生产 `.env`
+  也无法激活 a5-pilot（二审阻断项实测场景的直接修复）。预发渲染恒为 13
+  个服务；付费 LLM/搜索/RAG 上游端点强制 mock 值。
+- **证书复用生产的自签证书**（`./caddy/certs` 只读共享）：预发访问一律
+  `curl -k`/`--resolve` 本机形态，不签独立证书。
+- **内存开销**：预发全套常驻服务实测常驻约 1.9GB（工作包验证实测；
+  mem_limit 上限合计更高但通常不触及），实例另计（每个约 150-250MB）。
+  `YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
+  `.env.staging` 默认调低；内存紧张的生产机考虑闲时 `staging-down.sh`。
+- **预热池与实例命名**：实例名跨项目不区分（`yx-inst-<随机>`），这是既有
+  命名设计；`staging-down.sh` 按网络归属 + `yx.spawner.managed` 标签双重
+  识别（基建容器也接入 tenant-net，只按网络会误伤——已修复），不会误删生产实例。
+
+**什么必须在预发验证**（发布工作流建议）：compose 链改动、镜像构建链改动、
+spawner 迁移/实例生命周期改动、网关/计费接线改动、新服务加入。纯插件
+（实例镜像内）改动可以直接滚动实例验证，不必走整栈预发。
+
+**混合架构验证机复现步骤**（2026-12-21 实证环境：macOS arm64 上的 Lima vz
+VM，6C/8G，docker + QEMU binfmt）。验证机架构与生产不同（arm64）时：
+
+```sh
+export YX_TARGET_PLATFORM=linux/arm64          # 大部分服务原生构建/运行
+export YX_INSTANCE_START_TIMEOUT_MS=120000     # QEMU 仿真下实例启动慢
+# study-backend/study-press 是 amd64-only（ncnn wheelhouse x86_64），
+# 必须用验证叠加层 pin 回 amd64（QEMU 仿真运行）：
+export YX_STAGING_COMPOSE_EXTRA=<仓库>/deploy/cloud/validation-overlay-mixed-arch.yml
+bash staging-up.sh --init && bash staging-up.sh --build
+# prod-sim（yx-cloud 项目）侧用同一个叠加层文件作为 -f 参数。
+```
+
+叠加层已入库：`deploy/cloud/validation-overlay-mixed-arch.yml`（仅验证用途，
+永不用于生产；生产 amd64 机器上不需要它）。注意 QEMU 仿真只验证编排/隔离
+语义，不代表生产性能；runsc（gVisor）在仿真下不可用属于已知限制。
+
 ## 二、回滚
 
 | 粒度 | 操作 | 数据 |

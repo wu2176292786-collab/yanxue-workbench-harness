@@ -3,3 +3,7 @@
 6cfbd6b904a4d6204a9d28786c02c159c57c401b:plugins/study-planning/tests/deck-feedback.test.ts:generic-api-key:6
 # Synthetic HMAC key made of repeated hexadecimal digits in a local unit test.
 16107022e2d273610d67590510146527b16d6989:services/gateway-front/test/showcase-proof.test.mjs:generic-api-key:6
+# Synthetic canary fixtures in the staging guard selftest — the gitleaks:allow comments
+# were added in 554694c, but commit-range scans still see the original 3ac3b1f lines.
+3ac3b1fec73e5a48ad6639afa5978493037205bf:deploy/cloud/staging-env-guard-selftest.sh:generic-api-key:74
+3ac3b1fec73e5a48ad6639afa5978493037205bf:deploy/cloud/staging-env-guard-selftest.sh:generic-api-key:83

@@ -616,6 +616,136 @@ if (prod.status === 0) {
   }
 }
 
+// ── 检查 12：预发（staging）渲染——同文件偏移参数产生完整隔离面 ─────────
+// 工作包 1-5：预发是同一个 compose 文件 + .env.staging 偏移变量的第二个
+// compose 项目（不加 overlay）。这里断言偏移变量真的产生隔离：
+//   网络名/子网/静态 IP 全部偏移；caddy 绑回环且端口段不撞生产；
+//   env_file/卷宿主路径指向预发宿主树；spawner 实例网络随前缀走。
+// 同时反向断言生产默认渲染不含任何预发值（默认值保生产逐字节不变）。
+if (prod.status === 0) {
+  let prodCfg
+  try { prodCfg = JSON.parse(prod.stdout) } catch { prodCfg = null }
+  // 反向金丝雀：生产渲染里隔离变量必须取默认值（证明默认值保生产形态）。
+  const prodProblems = []
+  if (prodCfg) {
+    const nets = Object.keys(prodCfg.networks ?? {})
+    if (nets.some(n => n.includes('staging'))) prodProblems.push(`生产渲染网络名混入 staging：${nets.join(',')}`)
+    const spawnerEnv = prodCfg.services?.spawner?.environment ?? {}
+    if (spawnerEnv.YX_INSTANCE_NETWORK && spawnerEnv.YX_INSTANCE_NETWORK !== 'yx-tenant-net') {
+      prodProblems.push(`生产渲染 spawner 实例网络不是 yx-tenant-net：${spawnerEnv.YX_INSTANCE_NETWORK}`)
+    }
+    const caddyPorts = JSON.stringify(prodCfg.services?.caddy?.ports ?? [])
+    if (!caddyPorts.includes('443') || !caddyPorts.includes('9500')) {
+      prodProblems.push(`生产渲染 caddy 端口不是默认 443/9500：${caddyPorts.slice(0, 120)}`)
+    }
+    const litellmPorts = JSON.stringify(prodCfg.services?.litellm?.ports ?? [])
+    if (!litellmPorts.includes('9511')) {
+      prodProblems.push(`生产渲染 litellm 管理面端口不是 9511：${litellmPorts.slice(0, 120)}`)
+    }
+    const volumesJson = JSON.stringify(prodCfg.services?.spawner?.volumes ?? [])
+    if (!volumesJson.includes('/etc/yx') && !volumesJson.includes('etc/yx')) {
+      prodProblems.push('生产渲染 spawner 没有挂载 /etc/yx——宿主配置路径默认值可能漂移')
+    }
+    // P2-2 反向金丝雀：litellm 的 config/hooks 挂载默认值必须是仓库 ../gateway
+    // （与偏移前逐字节同形态）——若默认值漂移，生产部署链会被静默改写。
+    const litellmVolumes = JSON.stringify(prodCfg.services?.litellm?.volumes ?? [])
+    if (!litellmVolumes.includes('gateway/litellm-config.yaml') || !litellmVolumes.includes('gateway/hooks')) {
+      prodProblems.push(`生产渲染 litellm 没有挂载仓库 ../gateway 的 config/hooks：${litellmVolumes.slice(0, 200)}`)
+    }
+    // 注意：不能对 bind 源路径做「含 staging 即泄漏」断言——校验机的工作目录
+    // 可能本身就叫 wp-1-5-staging 之类，绝对路径天然含该子串（实证踩过）。
+    // 预发泄漏的可靠信号是 /var/lib/yx-staging 前缀（预发宿主树根），单独断言它。
+    if (litellmVolumes.includes('/var/lib/yx-staging')) {
+      prodProblems.push('生产渲染 litellm 挂载混入预发宿主树路径')
+    }
+  }
+  if (prodProblems.length) {
+    for (const p of prodProblems) fail(`生产默认渲染回归：${p}`)
+  } else {
+    ok('生产默认渲染：隔离变量全部取默认值（网络/端口/宿主路径与偏移前逐字节同形态）')
+  }
+
+  // 正向：staging 变量集渲染
+  const stagingLines = [
+    ...prodEnvLines,
+    'YX_NET_PREFIX=yx-staging',
+    'YX_TENANT_IPBASE=172.32.41',
+    'YX_CADDY_PORTMAP=127.0.0.1:19500:9500',
+    'YX_CADDY_RELAY_PORTMAP=127.0.0.1:19443:9500',
+    'YX_LITELLM_ADMIN_PORT=19511',
+    'YX_INSTANCE_PUBLIC_PORT=19500',
+    'YX_LITELLM_CONTAINER_NAME=yx-staging-litellm-1',
+    'YX_HOST_ETC=/var/lib/yx-staging/etc',
+    'YX_HOST_INSPIRATION=/var/lib/yx-staging/inspiration-mirror',
+    'YX_HOST_GATEWAY_DIR=/var/lib/yx-staging/gateway',
+  ]
+  const stg = composeConfig([BASE], stagingLines, cloudDir)
+  if (stg.status !== 0) {
+    fail(`预发变量集渲染失败（docker compose config 退出 ${stg.status}）：\n${(stg.stderr || '').split('\n').slice(0, 8).join('\n')}`)
+  } else {
+    let stgCfg
+    try { stgCfg = JSON.parse(stg.stdout) } catch { stgCfg = null }
+    const problems = []
+    if (!stgCfg) {
+      problems.push('渲染输出不是 JSON')
+    } else {
+      // 网络：四张网全部带 yx-staging- 前缀且生产网名完全缺席
+      const nets = Object.keys(stgCfg.networks ?? {})
+      const netNames = nets.map(n => stgCfg.networks[n].name ?? n)
+      for (const want of ['yx-staging-tenant-net', 'yx-staging-egress-net', 'yx-staging-spawner-net', 'yx-staging-litellm-net']) {
+        if (!netNames.includes(want)) problems.push(`预发渲染缺网络 ${want}（实际：${netNames.join(',')}）`)
+      }
+      for (const leak of ['yx-tenant-net', 'yx-egress-net', 'yx-spawner-net', 'yx-litellm-net']) {
+        if (netNames.includes(leak)) problems.push(`预发渲染混入生产网络 ${leak}——隔离失效`)
+      }
+      // 子网与静态 IP 偏移
+      const tenantNet = stgCfg.networks?.['tenant-net']
+      const subnet = tenantNet?.ipam?.config?.[0]?.subnet ?? ''
+      if (subnet !== '172.32.41.0/24') problems.push(`预发 tenant-net 子网不是 172.32.41.0/24（实际：${subnet}）`)
+      const gwIp = stgCfg.services?.['gateway-front']?.networks?.['tenant-net']?.ipv4_address
+      if (gwIp !== '172.32.41.10') problems.push(`预发 gateway-front 静态 IP 不是 172.32.41.10（实际：${gwIp}）`)
+      // 端口：caddy 全绑回环 + 19500/19443；litellm 管理面 19511
+      const caddyPorts = JSON.stringify(stgCfg.services?.caddy?.ports ?? [])
+      if (!caddyPorts.includes('19500') || !caddyPorts.includes('19443')) problems.push(`预发 caddy 端口不含 19500/19443：${caddyPorts.slice(0, 150)}`)
+      if (!caddyPorts.includes('127.0.0.1')) problems.push(`预发 caddy 未绑回环——预发绝不能占公网端口：${caddyPorts.slice(0, 150)}`)
+      const litellmPorts = JSON.stringify(stgCfg.services?.litellm?.ports ?? [])
+      if (!litellmPorts.includes('19511')) problems.push(`预发 litellm 管理面端口不是 19511：${litellmPorts.slice(0, 120)}`)
+      // 宿主路径：env_file 与卷全部指向预发宿主树
+      const litellmEnvFile = JSON.stringify(stgCfg.services?.litellm?.env_file ?? '')
+      if (!litellmEnvFile.includes('/var/lib/yx-staging/etc/provider-upstream.env')) problems.push(`预发 litellm env_file 不在预发宿主树：${litellmEnvFile.slice(0, 150)}`)
+      if (litellmEnvFile.includes('/etc/yx/provider-upstream.env')) problems.push('预发 litellm 仍读生产 /etc/yx/provider-upstream.env——真实上游密钥穿透隔离')
+      // P2-2：litellm 的 config/hooks 必须挂预发宿主树副本（管理台改价写副本即生效），
+      // 不再读仓库 ../gateway（那种形态下改价报告成功但运行配置不变，假成功）。
+      const litellmVolumes = JSON.stringify(stgCfg.services?.litellm?.volumes ?? [])
+      if (!litellmVolumes.includes('/var/lib/yx-staging/gateway/litellm-config.yaml') || !litellmVolumes.includes('/var/lib/yx-staging/gateway/hooks')) {
+        problems.push(`预发 litellm 未挂预发宿主树的 config/hooks 副本：${litellmVolumes.slice(0, 200)}`)
+      }
+      const spawnerVolumes = JSON.stringify(stgCfg.services?.spawner?.volumes ?? [])
+      if (!spawnerVolumes.includes('/var/lib/yx-staging/etc')) problems.push('预发 spawner 宿主配置路径未偏移')
+      if (!spawnerVolumes.includes('/var/lib/yx-staging/gateway')) problems.push('预发 spawner 定价双写目录未偏移——会改写生产网关配置')
+      // spawner 实例网络与 litellm 容器名随项目走
+      const spawnerEnv = stgCfg.services?.spawner?.environment ?? {}
+      if (spawnerEnv.YX_INSTANCE_NETWORK !== 'yx-staging-tenant-net') problems.push(`预发 spawner 实例网络不是 yx-staging-tenant-net（实际：${spawnerEnv.YX_INSTANCE_NETWORK}）`)
+      if (spawnerEnv.YX_LITELLM_CONTAINER !== 'yx-staging-litellm-1') problems.push(`预发 spawner 定价容器名未偏移（实际：${spawnerEnv.YX_LITELLM_CONTAINER}）`)
+      if (spawnerEnv.YX_INSTANCE_PUBLIC_PORT !== '19500') problems.push(`预发实例公开端口不是 19500（实际：${spawnerEnv.YX_INSTANCE_PUBLIC_PORT}）`)
+      // 实例直连地址随 IPBASE 走
+      if (!`${spawnerEnv.YX_INSTANCE_GATEWAY_BASE_URL ?? ''}`.includes('172.32.41.10')) problems.push(`预发实例网关地址未偏移（实际：${spawnerEnv.YX_INSTANCE_GATEWAY_BASE_URL}）`)
+    }
+    if (problems.length) {
+      for (const p of problems) fail(`预发渲染断言失败：${p}`)
+    } else {
+      ok('预发渲染：网络/子网/端口/宿主路径/实例接线全部偏移，生产值零泄漏——同文件偏移成立')
+    }
+    // 预发内网地址同样不能冲突
+    const stgSubnets = checkJsonText(stg.stdout)
+    if (stgSubnets.ok === false) {
+      fail(`预发渲染内网地址冲突：${stgSubnets.conflicts.map(c => c.kind).join('、')}`)
+    } else if (stgSubnets.ok === true) {
+      ok('预发渲染内网地址无冲突')
+    }
+  }
+}
+
 console.log()
 if (failures.length) {
   console.error(`compose 校验：${failures.length} 项失败`)
