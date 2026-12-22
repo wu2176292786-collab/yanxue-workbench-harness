@@ -35,7 +35,27 @@
 | # | 问题 | 来源 | 状态 |
 |---|---|---|---|
 | OOS-12 | 升级前已存在的 staging legacy 实例（无 owner 标签）会被升级后 yx-cloud spawner 收养并回收——部署操作注记：升级前 staging 实例视为可丢弃 | PR #33 返修披露 | 📥 写进 0-3 手册注意事项，非代码问题 |
-| OOS-13 | 逐接口对比读工具不存在（批次一明确排除）——2-1 PG 切换的前置依赖 | 2-1 手册骨架分析 | 🔧 任务卡已就绪（wp-2-1-pg-switch-infra），批次四方案把关后派工 |
+| OOS-13 | 逐接口对比读工具不存在（批次一明确排除）——2-1 PG 切换的前置依赖 | 2-1 手册骨架分析 | 🔧 已随 PR #43（task/2-1-pg-switch-infra）交付双端对拍工具 `study-mock/server/scripts/pgparity/`，截至 2026-12-22 PR #43 待 r2 评审裁决、未合入 |
+
+## staging 排练发现（2026-12-22）
+
+2026-12-22 在 arm64 Lima VM 按 0-3 发布手册做 staging 排练时发现（发现 #1~#10），另附 PR #41 / PR #40 评审残余 P3 登记。多数已修复；此处登记保留追溯。
+
+| # | 问题 | 来源 | 状态 |
+|---|---|---|---|
+| OOS-19 | 冷启动缺口：`staging-up.sh --init/--build` 假设 `caddy/certs/wildcard.{crt,key}` 已存在（deploy.sh 生成）；全新机器「先预发后生产」流程 caddy 永远 Restarting、smoke 注册全 FAIL；排练靠手工 openssl 绕过 | 排练发现 #1 | ✅ 已修复 PR #42（merge `123425e`，2026-12-22）：staging-up 按 `lib-certs.sh` 与 deploy.sh 同一配方自签补齐；已存在不覆盖，半残留（incomplete）拒绝覆盖 |
+| OOS-20 | `staging-up.sh --init` 在 `release-manifest.staging.env` 尚不存在时报「两者都不存在」且 rc=1，文案像崩溃；属首次预期 | 排练发现 #2 | ✅ 已修复 PR #42：文案改为「全新机器首次走预发时这是预期状态，不是损坏：先 bash staging-up.sh --build」 |
+| OOS-21 | `release-manifest.staging.env` 未被 gitignore，staging 构建后工作树变脏、构建溯源门禁拒绝下一次构建 | 排练发现 #3 | ✅ 已修复 PR #37（2026-12-22，merge `fee562c`）：`deploy/cloud/.gitignore` 补入 |
+| OOS-22 | spawner 首轮启动报「数据库表结构尚未初始化」后自愈——启动期迁移竞态 | 排练发现 #4 | 📥 知情观察项：PR #42 在 README 说明由 smoke 有界就绪等待自然覆盖（迁移完成前 spawner 重启循环表现为未就绪）；根因未声称消除 |
+| OOS-23 | 环境边界：gVisor runsc 不做架构模拟——arm64 验证机上实例层（实例创建/bwrap/L2）永远不可验证，只能验证 quick 层；README「跨架构验证机」期望需写实 | 排练发现 #5 | ✅ 已文档化 PR #42（README「混合架构验证机」节）；属环境边界说明，非缺陷修复 |
+| OOS-24 | smoke 紧随镜像重建/重启撞 spawner 启动窗口：spawner /healthz 空响应 FAIL，release.sh 据此判「冒烟未通过」并写发布日志 failed；约 1 分钟后手工重跑同命令 PASS=3。真实生产缺陷（任何重建 spawner 镜像的正式发布都会命中） | 排练发现 #6 | ✅ 已修复 PR #42（F2）：smoke 有界就绪等待，默认 90s（`YX_SMOKE_SPAWNER_READY_TIMEOUT`），超时仍 FAIL |
+| OOS-25 | release.sh 前置 compose 渲染校验与 deploy.sh 自动生成令牌（`YX_PLATFORM_CONFIG_TOKEN`/`YX_BROWSER_TOKEN`/`YX_BROWSER_PROXY_TOKEN`/`YX_BROWSER_PROOF_KEY`）顺序缺口：全新机器首次走 release.sh 必在前置失败。生产 .env 已齐不影响 0-3；挡住新机/灾备路径 | 排练发现 #7 | ✅ 已修复 PR #42（F3）：自动生成令牌缺失时临时占位补位渲染校验（占位值不写入 .env，零副作用），真实值仍由 deploy.sh 部署时生成 |
+| OOS-26 | release.sh 备份前置要求预期卷存在，零卷冷环境必然拒绝——「没有备份底牌不部署」的正确失败方向；意味着首部署=deploy.sh、release.sh 适用已部署环境的再发布 | 排练发现 #8 | ✅ 已文档化 PR #42：README 写明适用范围（「已部署环境的再发布」，全新机器/灾备首次部署走 deploy.sh）；属设计边界文档化，非缺陷 |
+| OOS-27 | deploy.sh 缺 `YX_DOCKER_CLI_BINARY` 跨架构开关（staging-up.sh 有；deploy.sh 无条件 cp 宿主机 docker 二进制）——跨架构验证机上 deploy.sh 构建 spawner 必败；生产 amd64 无影响 | 排练发现 #9 | ✅ 已修复 PR #42（F4）：deploy.sh 支持 `YX_DOCKER_CLI_BINARY` 显式指定目标架构静态 docker CLI |
+| OOS-28 | deploy.sh 与 release.sh 的 `docker info 2>/dev/null \| grep -q runsc` 在 `set -euo pipefail` 下 SIGPIPE 竞态（grep -q 早退 → docker info 写 stdout 触发 SIGPIPE 141 → 管道失败）+ `2>/dev/null` 吞真实错误 → 发布在零状态变更前假失败「runsc 未注册」（VM 实测约 1/60，生产 amd64 同样存在） | 排练发现 #10 | ✅ 已修复 PR #42（F1）：`lib-runsc.sh` capture-first（先捕获完整输出再判定，无管道即无 SIGPIPE）+ rc 0/1/2 语义分离（daemon 失败与输出无 runsc 区分）+ 同类管道收口 |
+| OOS-29 | `deploy/profiles/study-lite/README.md` 许可证段落称「当前镜像分发的是未修改的发布包」，与 `deploy/images/harness/Dockerfile` 在构建期对 `dsh-image-gen` bundle 打补丁（patch-image-gen.mjs/patch-image-host.mjs）的事实矛盾——镜像实际分发的是修改过的 bundle | PR #41 评审残余 P3 | 📥 文档事实错误，待小修 |
+| OOS-30 | `scripts/check-supply-chain.mjs` 函数头注释与实现不符（注释称「同一次运行里两份独立安装逐字节一致」，实际一次安装+对照表比对）；`known-good-sha256.json` 缺失/缺键时自愈放行（首次生成即 pass、缺键不参与比对）的弱路径 | PR #41 评审残余 P3 | 📥 硬化建议，待小修 |
+| OOS-31 | PR #40 合并后残余 P3 集合：① `deploy/cloud/staging-up.sh`（约 118 行）注释旧数字「91 键 = base compose 89 个插值」未同步（PR #40 引入 docker-api-proxy 后归类表实为 99 键，见 staging-env-write.py/README）；② `deploy/cloud/README.md`（约 507 行）「只允许 8 个镜像行」未含 docker-api-proxy（实际白名单 9 个镜像行，`YX_DOCKER_PROXY_IMAGE` 在列）；③ `services/docker-api-proxy/test/server.test.mjs` 新增 3 例的 `px.close()`/`combo.close()` 未放 finally（断言失败时句柄泄漏可致 node --test 挂起）；④ 可选：`deploy/cloud/test-write-release-manifest.sh` 接入 `scripts/check.mjs` EXTRA | PR #40 r3 复核评审残余 P3 | 📥 均不阻断，待小修（登记时已核对 main：四处现状均与描述一致） |
 
 ## 已解决销账
 
