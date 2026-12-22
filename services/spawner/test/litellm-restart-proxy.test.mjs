@@ -84,20 +84,10 @@ describe("dockerRestartViaProxy（P3-2）", () => {
     await assert.rejects(() => dockerRestartViaProxy("yx-cloud-litellm-1", `http://127.0.0.1:${port}`));
   });
 
-  test("服务端挂起：30s 超时配置存在（用短连接验证 timeout 行为路径可达）", async () => {
-    // 完整 30s 超时太慢；这里验证服务器不响应时请求确实 pending 且
-    // 销毁后 reject——证明 error 路径可达，不证明具体毫秒数。
-    const { base } = await harness(() => {
-      // 永不响应
+  test("服务端中途断开（响应前 RST）：reject", async () => {
+    const { base } = await harness((_req, res) => {
+      res.socket.destroy(); // 不写响应直接断开
     });
-    const attempt = dockerRestartViaProxy("yx-cloud-litellm-1", base);
-    const outcome = await Promise.race([
-      attempt.then(() => "resolved", (e) => `rejected:${e.message}`),
-      new Promise((r) => setTimeout(() => r("pending"), 1500)),
-    ]);
-    assert.equal(outcome, "pending", "不响应的服务端不应提前 resolve/reject");
-    // 让测试进程能退出：强制结束挂起的请求。
-    attempt.catch(() => {});
-    for (const s of servers) s.close();
+    await assert.rejects(() => dockerRestartViaProxy("yx-cloud-litellm-1", base));
   });
 });
