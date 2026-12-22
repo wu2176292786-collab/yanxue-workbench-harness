@@ -66,8 +66,8 @@ printf '%s  study-mock/seeds/tiny.bin\n' "$seed_hash" > "$WORK/base/deploy/cloud
 # 引用两类手工/自动键（2026-12-22 发布脚本修复发现 #7 的自测接缝）：
 #   SELFTEST_MANUAL_SECRET   手工必填键（deploy.sh 不自动生成）——缺失时前置
 #                            必须明确失败（场景 21）；
-#   YX_PLATFORM_CONFIG_TOKEN deploy.sh 自动生成的令牌——.env 缺失时用临时占位
-#                            补位渲染校验，不阻断发布（场景 22）。
+#   四个 AUTOGEN 令牌       deploy.sh 自动生成的令牌——.env 缺失时用临时占位
+#                           补位渲染校验，不阻断发布（场景 22，列表驱动全覆盖）。
 cat > "$WORK/base/deploy/cloud/docker-compose.yml" <<'EOF'
 services:
   probe:
@@ -75,6 +75,9 @@ services:
     environment:
       SELFTEST_MANUAL_SECRET: ${SELFTEST_MANUAL_SECRET:?set in .env}
       YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+      YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
+      YX_BROWSER_PROXY_TOKEN: ${YX_BROWSER_PROXY_TOKEN:?set in .env}
+      YX_BROWSER_PROOF_KEY: ${YX_BROWSER_PROOF_KEY:?set in .env}
 EOF
 
 # .gitignore：与真实仓库一致，.env 不进 git（服务器本地配置）——场景 21 需要
@@ -1332,22 +1335,28 @@ fi
 printf 'SELFTEST_MANUAL_SECRET=x\n' >> "$CLOUD/.env"
 
 # ── 场景 22：自动生成令牌缺失——临时占位渲染校验，不阻断（发现 #7 正例）─────
-# 基线 .env 从来就没有 YX_PLATFORM_CONFIG_TOKEN——此前全部 happy-path 场景已在
-# 走占位路径；这里显式断言占位语义：日志含提示、.env 本体零改动（零副作用）、
+# 基线 .env 从来就没有四个 AUTOGEN 令牌——此前全部 happy-path 场景已在
+# 走占位路径；这里显式断言占位语义，列表驱动覆盖全部 4 个令牌（评审 P3-7，
+# 不只测 YX_PLATFORM_CONFIG_TOKEN）：日志提示逐个点名、.env 本体零改动、
 # 占位值不出现在发布日志。
 echo
 echo "── 场景 22：自动生成令牌缺失——临时占位补位渲染（不写 .env）"
+AUTOGEN_TOKEN_LIST="YX_PLATFORM_CONFIG_TOKEN YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN YX_BROWSER_PROOF_KEY"
 env_before="$(shasum -a 256 "$CLOUD/.env" 2>/dev/null | cut -d' ' -f1 || sha256sum "$CLOUD/.env" | cut -d' ' -f1)"
 run_release PH STUB_DEPLOY_SLEEP=0.3
 env_after="$(shasum -a 256 "$CLOUD/.env" 2>/dev/null | cut -d' ' -f1 || sha256sum "$CLOUD/.env" | cut -d' ' -f1)"
+missing_token=""
+for token in $AUTOGEN_TOKEN_LIST; do
+  grep -q "$token" "$WORK/out-PH.log" || missing_token="$missing_token $token"
+done
 if [ "$(rc_of PH)" = "0" ] \
    && grep -q "自动生成令牌缺失" "$WORK/out-PH.log" \
-   && grep -q "YX_PLATFORM_CONFIG_TOKEN" "$WORK/out-PH.log" \
+   && [ -z "$missing_token" ] \
    && grep -q "compose config 渲染通过" "$WORK/out-PH.log" \
    && [ "$env_before" = "$env_after" ]; then
-  ok "场景 22：自动生成令牌缺失不阻断——占位渲染通过、发布成功、.env 本体零改动（前置零副作用语义保持）"
+  ok "场景 22：全部 4 个 AUTOGEN 令牌缺失不阻断——日志逐个点名、占位渲染通过、发布成功、.env 本体零改动（前置零副作用语义保持）"
 else
-  bad "场景 22：rc=$(rc_of PH) env变化=$([ "$env_before" = "$env_after" ] && echo 无 || echo 有)——$(tail -5 "$WORK/out-PH.log")"
+  bad "场景 22：rc=$(rc_of PH) env变化=$([ "$env_before" = "$env_after" ] && echo 无 || echo 有) 日志未点名:${missing_token:-无}——$(tail -5 "$WORK/out-PH.log")"
 fi
 if grep -q "deadbeefdeadbeef" "$LOG" 2>/dev/null; then
   bad "场景 22b：占位值泄露进发布日志"

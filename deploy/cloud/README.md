@@ -373,7 +373,8 @@ bash deploy.sh    # 首次装机用 deploy.sh（备份系统未就位）；此�
 首次部署与再发布的分工（2026-12-22 排练修复后写实）：`deploy.sh` 会在
 部署时自动生成缺失的四个令牌（`YX_PLATFORM_CONFIG_TOKEN`/`YX_BROWSER_TOKEN`/
 `YX_BROWSER_PROXY_TOKEN`/`YX_BROWSER_PROOF_KEY`）并追加到 `.env`，生成
-自签通配证书（`caddy/certs/`，已存在不覆盖），spawner 镜像用的 docker CLI
+自签通配证书（`caddy/certs/`，两份都在不覆盖、只缺一份拒绝覆盖并报错、
+两份都缺才生成），spawner 镜像用的 docker CLI
 二进制默认取宿主机 CLI（跨架构场景用 `YX_DOCKER_CLI_BINARY` 显式指定目标
 架构的静态 CLI，与 `staging-up.sh` 同一开关语义）。所以**全新机器必须先
 跑通一次 `deploy.sh`**——直接上 `release.sh` 会在备份前置被正确拒绝
@@ -573,6 +574,11 @@ bash deploy.sh
   会在证书缺失时按与 `deploy.sh` 相同的配方（`lib-certs.sh` 唯一事实源）
   自签补齐——全新机器「先预发后生产」不会再出现 caddy 永远 Restarting
   （2026-12-22 排练发现 #1）；已存在不覆盖，不触碰生产激活的真证书。
+  **生成条件是三态的**：两份（wildcard.crt + wildcard.key）都不在/为空才
+  生成；两份都在就不碰；**只缺一份（半残留）时拒绝覆盖、明确失败**——
+  预发与生产共享证书目录，生产真证书若只剩一半，静默重签会把尚存那份
+  也换成自签。半残留时报错点名缺哪份，人工核实缺失原因后恢复，或确认
+  两份都可以重签再删掉现存那份重跑。
 - **内存开销**：预发全套常驻服务实测常驻约 1.9GB（工作包验证实测；
   mem_limit 上限合计更高但通常不触及），实例另计（每个约 150-250MB）。
   `YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
@@ -606,7 +612,7 @@ bash staging-up.sh --init && bash staging-up.sh --build
 **不做架构模拟**——它只是内核拦截层，实例镜像的 CPU 架构必须与宿主一致
 （或依赖 QEMU binfmt 全仿真，那只覆盖 amd64-only 服务自身，覆盖不了
 实例层的 runsc 链路）。所以 arm64 验证机上能验证的**只有 quick 层**：
-栈健康、网关接线、研学后端、compose 编排/隔离偏移。**实例层（实例创建、
+栈健康、网关接线、研学后端、compose 编排/隔离校验。**实例层（实例创建、
 bwrap/seccomp、实例间网络二层）在 arm64 验证机上不可验证**——实例镜像
 是 amd64 而 runsc 不做架构模拟，这条链只能在生产 amd64 实机上验证。
 不要在发布验证清单里写「arm64 预发验证实例层」这种做不到的承诺。

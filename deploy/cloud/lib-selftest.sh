@@ -176,7 +176,62 @@ else
   bad "场景 5a：证书未生成（out=$out5）"
 fi
 
+echo "── 场景 5d/5e：半残留（只缺一份）——incomplete，不覆盖任何文件（评审 P2-1）"
+# 形态一：只有 crt 没有 key
+mkdir -p "$WORK/certs-half1"
+cp "$WORK/certs/wildcard.crt" "$WORK/certs-half1/wildcard.crt"
+crt_half_before="$(shasum -a 256 "$WORK/certs-half1/wildcard.crt" 2>/dev/null | cut -d' ' -f1 || sha256sum "$WORK/certs-half1/wildcard.crt" | cut -d' ' -f1)"
+out5d="$(yx_selfsign_wildcard_cert "$WORK/certs-half1" 2>"$WORK/err5d")"
+crt_half_after="$(shasum -a 256 "$WORK/certs-half1/wildcard.crt" 2>/dev/null | cut -d' ' -f1 || sha256sum "$WORK/certs-half1/wildcard.crt" | cut -d' ' -f1)"
+if [ "$out5d" = "incomplete" ] \
+   && [ "$crt_half_before" = "$crt_half_after" ] \
+   && [ ! -e "$WORK/certs-half1/wildcard.key" ] \
+   && grep -q "wildcard.key 缺失" "$WORK/err5d"; then
+  ok "场景 5d：只有 crt——incomplete、crt 逐字节不变、key 未被创建、stderr 点名缺 key"
+else
+  bad "场景 5d：out=$out5d key存在=$([ -e "$WORK/certs-half1/wildcard.key" ] && echo 是 || echo 否) err=$(cat "$WORK/err5d")"
+fi
+# 形态二：只有 key 没有 crt
+mkdir -p "$WORK/certs-half2"
+cp "$WORK/certs/wildcard.key" "$WORK/certs-half2/wildcard.key"
+key_half_before="$(shasum -a 256 "$WORK/certs-half2/wildcard.key" 2>/dev/null | cut -d' ' -f1 || sha256sum "$WORK/certs-half2/wildcard.key" | cut -d' ' -f1)"
+yx_selfsign_wildcard_cert "$WORK/certs-half2" >"$WORK/out5e" 2>"$WORK/err5e"
+out5e="$(head -1 "$WORK/out5e")"
+key_half_after="$(shasum -a 256 "$WORK/certs-half2/wildcard.key" 2>/dev/null | cut -d' ' -f1 || sha256sum "$WORK/certs-half2/wildcard.key" | cut -d' ' -f1)"
+if [ "$out5e" = "incomplete" ] \
+   && [ "$key_half_before" = "$key_half_after" ] \
+   && [ ! -e "$WORK/certs-half2/wildcard.crt" ] \
+   && grep -q "wildcard.crt 缺失" "$WORK/err5e"; then
+  ok "场景 5e：只有 key——incomplete、key 逐字节不变、crt 未被创建、stderr 点名缺 crt"
+else
+  bad "场景 5e：out=$out5e crt存在=$([ -e "$WORK/certs-half2/wildcard.crt" ] && echo 是 || echo 否) err=$(cat "$WORK/err5e")"
+fi
+# 空文件也算缺失（-s 语义）：空 crt + 有效 key = 半残留
+mkdir -p "$WORK/certs-half3"
+cp "$WORK/certs/wildcard.key" "$WORK/certs-half3/wildcard.key"
+: > "$WORK/certs-half3/wildcard.crt"
+out5f="$(yx_selfsign_wildcard_cert "$WORK/certs-half3" 2>/dev/null)"
+if [ "$out5f" = "incomplete" ] && [ ! -s "$WORK/certs-half3/wildcard.crt" ]; then
+  ok "场景 5f：空 crt + 有效 key——按半残留 incomplete 处理（-s 非空语义）"
+else
+  bad "场景 5f：out=$out5f"
+fi
+# 调用方接线静态守卫：deploy.sh 与 staging-up.sh 都必须有 incomplete 分支且
+# 走 fail（调用方非零退出的语义由 fail 函数保证；动态端到端见 release-selftest）。
+# 这是静态 grep 守卫不是端到端执行——调用方脚本的其余前置（root/docker/密钥）
+# 在自测环境凑不齐，端到端成本远大于这条接缝的风险。
+echo "── 场景 5g：静态守卫——两个调用方都处理 incomplete 分支"
+if grep -q 'incomplete) fail' "$HERE/deploy.sh" \
+   && grep -q 'incomplete) fail' "$HERE/staging-up.sh" \
+   && grep -q 'incomplete' "$HERE/deploy.sh" \
+   && ! grep -q 'incomplete) echo' "$HERE/deploy.sh"; then
+  ok "场景 5g：deploy.sh 与 staging-up.sh 的 incomplete 分支走 fail（半残留=非零退出）"
+else
+  bad "场景 5g：调用方缺 incomplete fail 分支"
+fi
+
 echo "── 场景 6：静态守卫——staging-up.sh 含证书补齐调用（staging 排练发现 #1）"
+echo "    （本场景是静态 grep 接线守卫，不是 staging-up 端到端执行）"
 if grep -q 'yx_selfsign_wildcard_cert' "$HERE/staging-up.sh" \
    && grep -q 'lib-certs.sh' "$HERE/staging-up.sh"; then
   ok "场景 6：staging-up.sh 经 lib-certs.sh 补齐证书"
@@ -185,6 +240,7 @@ else
 fi
 
 echo "── 场景 7：静态守卫——deploy.sh 的 docker-cli-binary 含跨架构开关（发现 #9）"
+echo "    （本场景是静态 grep 接线守卫，不是 deploy.sh 端到端执行）"
 if grep -q 'YX_DOCKER_CLI_BINARY' "$HERE/deploy.sh" \
    && grep -q 'YX_DOCKER_CLI_BINARY 指向的文件不存在' "$HERE/deploy.sh"; then
   ok "场景 7：deploy.sh 支持 YX_DOCKER_CLI_BINARY 显式指定 + 不存在时明确失败（与 staging-up.sh 同一开关语义）"

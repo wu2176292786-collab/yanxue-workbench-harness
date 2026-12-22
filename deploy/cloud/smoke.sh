@@ -112,7 +112,7 @@ while true; do
     break
   fi
   if [ "$waited" = 0 ]; then
-    echo "  spawner 尚未就绪（${probe_err%%$'\n'*}）——等待启动窗口，最多 ${SPAWNER_READY_TIMEOUT}s…"
+    echo "  spawner 尚未就绪（${probe_err%%$'\n'*}）——等待启动窗口，最多约 ${SPAWNER_READY_TIMEOUT}s（每次探测超时上限 5s）…"
   fi
   sleep "$SPAWNER_READY_INTERVAL"
   waited=$((waited + SPAWNER_READY_INTERVAL))
@@ -334,7 +334,7 @@ fetch("http://" + process.env.IPBASE + ".11:8896/api/materials").then(r => r.jso
   process.exit(0)
 }).catch(e => { console.log("ERR:" + e.message); process.exit(1) })
 ' 2>&1) || true
-grep -q STUDY_OK <<<"$STUDY_TEST" && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oP 'materials=\d+')）" \
+grep -q STUDY_OK <<<"$STUDY_TEST" && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oE 'materials=[0-9]+')）" \
   || bad "研学后端" "$(echo "$STUDY_TEST" | head -c 200)"
 
 if [ "$QUICK" = "1" ]; then
@@ -348,7 +348,7 @@ step "1 注册→登录→实例创建（两个用户）"
 run_user_flow() {
   local USERNAME="$1"
   local INVITE_RAW
-  INVITE_RAW=$(./invite.sh --note "smoke-$USERNAME" --uses 1 2>/dev/null | grep -oP 'YX-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}' | head -1)
+  INVITE_RAW=$(./invite.sh --note "smoke-$USERNAME" --uses 1 2>/dev/null | grep -oE 'YX-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}' | head -1)
   [ -n "$INVITE_RAW" ] || { echo "INVITE_FAIL"; return 1; }
 
   local RESP COOKIE

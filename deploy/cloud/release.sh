@@ -339,6 +339,15 @@ on_exit() {
   # 行就是它的墓碑（设计如此，见头注）。
   rm -f "${TMP_MANIFEST:-}" 2>/dev/null || true
   rm -f "${TMP_ENV:-}" 2>/dev/null || true
+  # 私有前置目录整体清理（P3-1）：占位 env/临时清单/渲染 stderr 都在里面。
+  # 防御：只在变量非空、是目录、且 basename 带本脚本前缀时才 rm -rf
+  #（rm -rf 变量注入是经典事故源；macOS 的 TMPDIR 在 /var/folders 下，
+  #  不能靠 /tmp 前缀判断）。
+  if [ -n "${TMP_PRIVATE_DIR:-}" ] && [ -d "$TMP_PRIVATE_DIR" ]; then
+    case "$(basename "$TMP_PRIVATE_DIR")" in
+      yx-release-precheck.*) rm -rf "$TMP_PRIVATE_DIR" 2>/dev/null || true ;;
+    esac
+  fi
   [ "$LOG_ENABLED" = 1 ] || return 0
   if [ "$LOG_OUTCOME" = "in_progress" ]; then
     LOG_OUTCOME="aborted"
@@ -417,12 +426,20 @@ log "A5 派生校验通过（开关/一致性/密钥目录/镜像钉）"
 # 范围是已部署环境的再发布（备份前置本就要求预期卷存在，见 README「发布流程」）。
 # 三类之外仍漏网的变量由下面的 compose config 渲染兜底报错。
 AUTOGEN_VARS="YX_PLATFORM_CONFIG_TOKEN YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN YX_BROWSER_PROOF_KEY"
-MANIFEST_VARS="YX_LITELLM_IMAGE YX_SPAWNER_IMAGE YX_GATEWAY_FRONT_IMAGE YX_WEB_PROXY_IMAGE YX_BROWSER_IMAGE YX_STUDY_BACKEND_IMAGE YX_STUDY_PRESS_IMAGE YX_PHOTO_DECK_IMAGE YX_A5_KEYDIR_BIND_SOURCE"
+# 名单允许前向兼容：YX_DOCKER_PROXY_IMAGE 由 PR #40（docker-api-proxy）引入，
+# 本分支 compose 尚无该 :?，但合并后它必须归类为清单变量（否则存量生产 .env
+# 不含镜像变量、前置扫描会误拦所有再发布）。
+MANIFEST_VARS="YX_LITELLM_IMAGE YX_SPAWNER_IMAGE YX_GATEWAY_FRONT_IMAGE YX_WEB_PROXY_IMAGE YX_BROWSER_IMAGE YX_STUDY_BACKEND_IMAGE YX_STUDY_PRESS_IMAGE YX_PHOTO_DECK_IMAGE YX_DOCKER_PROXY_IMAGE YX_A5_KEYDIR_BIND_SOURCE"
 # A5 试点变量的 :? 全部窝在 ${YX_A5_PILOT_ON:+…} 条件门内（总开关默认不设，
-# compose 插值不触发）——它们的校验是 write-release-manifest.sh --validate-only
-# 的职责（上面的 A5 派生校验已覆盖激活态语义），不是 .env 手工必填。
+# compose 插值不触发），不是 .env 手工必填。validate-only 覆盖的是开关真值/
+# COMPOSE_PROFILES 一致性/密钥目录/镜像钉存在性，并不逐一查每个 A5 :? 变量
+# 的取值——激活态漏值由下方真实 compose config 渲染兜底（失败关闭）。
 # COMPOSE_PROFILES 同理（profile 门控的内部齿轮，.env 可不设）。
 A5_GATED_VARS="COMPOSE_PROFILES YX_A5_BROWSER_PROOF_KEY YX_A5_DISPATCH_SECRET YX_A5_HOST_VIRTUAL_KEY_DIR YX_A5_INSTANCE_IMAGE_ID YX_A5_PILOT_INSTANCE_ID YX_A5_PILOT_TENANT_ID YX_A5_RENDERER_IMAGE YX_STUDENT_A5_BROWSER_PROOF_KEY YX_STUDENT_A5_PILOT_USER_ID"
+# 显式手工必填名单（评审 P2-2）：四类名单互斥、并集覆盖 compose 全部 :? 变量，
+# 由 scripts/check-release-env-contract.mjs 契约检查强制（进 CI）。下面扫描循环
+# 本身的失败关闭语义不变——未归类的变量照样拦；这张名单让「拦的是该拦的」可测试。
+MANUAL_REQUIRED_VARS="LITELLM_MASTER_KEY YX_DECK_INTERNAL_SECRET YX_LITELLM_PG_PASSWORD YX_REDIS_PASSWORD YX_SESSION_SECRET YX_SPAWNER_PG_PASSWORD YX_TENANT_TOKEN_SECRET"
 missing_manual=""
 placeholder_vars=""
 for var in $(grep -oE '\$\{[A-Z0-9_]+:\?' docker-compose.yml 2>/dev/null | sed -E 's/^\$\{//; s/:\?$//' | sort -u); do
@@ -446,12 +463,16 @@ fi
 # 构建半小时后才发现 .env 缺变量或 A5 半接线。临时清单的镜像行与 deploy.sh
 # 写入的逐字相同（同一 YX_TAG/YX_LITELLM_IMAGE 取值域），bind 源用关闭态占位
 #（激活态 bind 源校验已由上面的 validate-only 覆盖）。
-# 自动生成令牌缺失时用临时占位 env 补位（umask 077 + mktemp + trap 即删，
-# .env 本体零改动）：校验的是插值结构，占位值逐字节无关；真实令牌由
-# deploy.sh 部署时生成追加。
+# 自动生成令牌缺失时用临时占位 env 补位（私有 mktemp 目录 0700 + 文件显式
+# chmod 600 + trap 即删，.env 本体零改动）：校验的是插值结构，占位值逐字节
+# 无关；真实令牌由 deploy.sh 部署时生成追加。私有目录是纵深防御（评审 P3-1
+# 低成本缓解）：即使文件权限被意外放宽，/tmp 其他用户也进不了 0700 父目录。
+TMP_PRIVATE_DIR="$(mktemp -d -t yx-release-precheck.XXXXXX)"
+chmod 700 "$TMP_PRIVATE_DIR"
 TMP_ENV=""
 if [ -n "$placeholder_vars" ]; then
-  TMP_ENV="$(mktemp -t yx-release-env.XXXXXX)"
+  TMP_ENV="$TMP_PRIVATE_DIR/placeholder-env"
+  touch "$TMP_ENV"
   chmod 600 "$TMP_ENV"
   # .env 可能不以换行结尾——先补一个换行再追加占位，防占位串进末行键值
   cat .env > "$TMP_ENV"
@@ -462,7 +483,8 @@ if [ -n "$placeholder_vars" ]; then
   log "  自动生成令牌缺失（${placeholder_vars# }）——临时占位补位渲染校验，真实值由 deploy.sh 部署时生成"
 fi
 ENV_FILE_FOR_RENDER="${TMP_ENV:-.env}"
-TMP_MANIFEST="$(mktemp -t yx-release-manifest.XXXXXX)"
+TMP_MANIFEST="$TMP_PRIVATE_DIR/manifest"
+touch "$TMP_MANIFEST"
 chmod 600 "$TMP_MANIFEST"
 cat > "$TMP_MANIFEST" <<EOF_MANIFEST
 YX_LITELLM_IMAGE=${YX_LITELLM_IMAGE:-ghcr.io/berriai/litellm:main-stable}
@@ -475,7 +497,8 @@ YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
 YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder
 EOF_MANIFEST
-compose_err="$(mktemp -t yx-release-compose.XXXXXX)"
+compose_err="$TMP_PRIVATE_DIR/compose-err"
+touch "$compose_err"
 chmod 600 "$compose_err"
 if docker compose -f docker-compose.yml --env-file "$ENV_FILE_FOR_RENDER" --env-file "$TMP_MANIFEST" \
      config -q 2>"$compose_err"; then

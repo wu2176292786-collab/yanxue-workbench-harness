@@ -55,6 +55,10 @@ const EXTRA = [
   { id: 'repo:lib-selftest', title: '发布脚本共享库自测（runsc SIGPIPE 竞态 / 自签证书配方）', cmd: ['bash', 'deploy/cloud/lib-selftest.sh'] },
   { id: 'repo:smoke-wait-selftest', title: '冒烟就绪等待自测（启动窗口正例 + 超时负控）', cmd: ['bash', 'deploy/cloud/smoke-wait-selftest.sh'] },
   { id: 'repo:release-selftest', title: '发布流程编排自测（锁/备份门禁/前置检查/runsc 端到端）', cmd: ['bash', 'deploy/cloud/release-selftest.sh'] },
+  // release.sh 前置扫描的四张变量名单 vs 真实 compose 的 ${VAR:?} 集合：
+  // 互斥/并集覆盖/TMP_MANIFEST 写入断言（评审 P2-2——PR #40 引入第九个镜像
+  // 变量时名单漏跟、合并后所有再发布被误拦，是这条契约缺位的代价）。
+  { id: 'repo:release-env-contract', title: '发布环境变量归类契约（四名单互斥覆盖 compose :? 全集）', cmd: ['node', 'scripts/check-release-env-contract.mjs'] },
 ]
 
 const baselineFile = join(root, 'scripts/check-baseline.json')

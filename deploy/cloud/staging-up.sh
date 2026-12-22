@@ -182,8 +182,9 @@ init_host_tree
 # shellcheck source=deploy/cloud/lib-certs.sh
 . "$CLOUD_DIR/lib-certs.sh"
 case "$(yx_selfsign_wildcard_cert "$CLOUD_DIR/caddy/certs")" in
-  created) echo "[staging-up] 自签通配证书已生成（caddy/certs/；与 deploy.sh 同一配方，缺失补齐不覆盖）" ;;
+  created) echo "[staging-up] 自签通配证书已生成（caddy/certs/；与 deploy.sh 同一配方，两份均缺失才生成）" ;;
   present) : ;;
+  incomplete) fail "证书半残留（caddy/certs 只有一份有效，详见上方 lib-certs 输出）——预发与生产共享证书目录，已拒绝覆盖；人工核实缺失原因后恢复，或确认两份都可以重签再 rm 掉现存那份重跑" ;;
   *)       fail "自签证书生成失败（openssl 不可用或 caddy/certs 不可写）" ;;
 esac
 # 浏览器证明密钥校验与补齐（与生产同一道门；只补缺失项）
@@ -281,6 +282,7 @@ EOF_MANIFEST
   #（生产 amd64 服务器天然满足）。跨架构验证场景（如 arm64 宿主机构建 amd64
   # 镜像）用 YX_DOCKER_CLI_BINARY 显式指定一个目标架构的静态 docker CLI。
   if [ -n "${YX_DOCKER_CLI_BINARY:-}" ]; then
+    [ -f "${YX_DOCKER_CLI_BINARY}" ] || fail "YX_DOCKER_CLI_BINARY 指向的文件不存在：${YX_DOCKER_CLI_BINARY}（跨架构验证场景需要一个目标架构的静态 docker CLI；不设则用宿主机 CLI）"
     cp "${YX_DOCKER_CLI_BINARY}" "$REPO_ROOT/services/spawner/docker-cli-binary"
   else
     cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"

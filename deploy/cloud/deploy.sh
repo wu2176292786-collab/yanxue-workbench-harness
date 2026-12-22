@@ -210,6 +210,7 @@ step "1.5/8 自签通配证书 *.anxinban.art"
 case "$(yx_selfsign_wildcard_cert caddy/certs)" in
   created) echo "  证书已生成（825 天；浏览器首访需点一次「继续」）" ;;
   present) echo "  已存在，跳过（强制重签：rm caddy/certs/wildcard.* 后重跑）" ;;
+  incomplete) fail "证书半残留（caddy/certs 只有一份有效，详见上方 lib-certs 输出）——已拒绝覆盖；人工核实缺失原因后，恢复缺失那份或确认两份都可以重签再 rm 掉现存那份重跑" ;;
   *)       fail "openssl 证书生成失败" ;;
 esac
 
