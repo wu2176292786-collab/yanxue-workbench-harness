@@ -3,11 +3,13 @@
 #
 #   bash staging-smoke.sh            # 完整链路：注册→登录→实例创建→代理→隔离矩阵
 #   bash staging-smoke.sh --quick    # 无实例层（栈健康 + 网关链 + 研学后端）
-#   bash staging-smoke.sh --skip-l2  # 跳过二层（nftables/bwrap）用例
+#   bash staging-smoke.sh --skip-l2  # 只跳过依赖 nftables 的实例间二层断言
 #
-# 为什么要 --skip-l2：bridge yx_tenant nftables 表名全局唯一（模板硬编码），
-# 预发应用规则会覆盖生产——预发有意不配 nftables，实例互访/出站的二层用例
-# 在预发不适用（internal 网络一层仍在，只是没有 nftables 第二道门）。
+# --skip-l2 的精确语义（二审 P3 更正）：只跳过依赖 nftables 的实例互访
+# 断言；bwrap/seccomp 用例与 nftables 无关，任何模式下都照常执行。
+# 为什么要跳过 nftables：bridge yx_tenant 表名全局唯一（模板硬编码），
+# 预发应用规则会覆盖生产——预发有意不配 nftables，SKIP 输出会如实写明
+# 「实例二层互访未隔离」，且该断言必须在生产发布窗口内跑未跳过冒烟验证。
 # 默认不加 --skip-l2 时二层用例会如实 FAIL——这是有意设计：误跑生产参数
 # 冒烟（能看到二层防线）与误跑预发（二层必然缺席）不能用同一个沉默结果。
 #

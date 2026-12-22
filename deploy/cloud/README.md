@@ -470,16 +470,25 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 | 端口 | `443:9500`、`9500:9500`、`127.0.0.1:9511` | `127.0.0.1:19443/19500/19511` | `YX_CADDY_*PORTMAP`/`YX_LITELLM_ADMIN_PORT`。**预发只绑回环**，不占公网 |
 | 网络 | `yx-tenant-net` 等，`172.32.40.0/24` | `yx-staging-*-net`，`172.32.41.0/24` | `YX_NET_PREFIX`/`YX_TENANT_IPBASE`（实例的静态 IP 直连地址随插值走） |
 | 数据卷 | `yx-cloud_*` | `yx-staging_*` | compose 项目前缀，数据库/业务数据天然隔离 |
-| 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 永远是 mock 值（staging-up.sh 写死，没有真实上游密钥的输入路径） |
-| 密钥/会话 | `.env` | `.env.staging` 独立随机 | 密码/令牌/签名密钥全部独立 |
+| 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 每次 up 强制重写为 mock 值 |
+| 密钥/会话 | `.env` | `.env.staging` 全量生成物 | `.env.staging` 每次 init/up 由 `staging-env-write.py` 分类强制重写：结构强制偏移 / 密钥独立随机（固定于 `.env.staging.secrets`）/ 付费端点强制 mock / A5 强制清空 / 只有白名单旋钮保留用户值。复制生产 `.env`、手改、dotenv 异形（export/空格/引号）全部被纠正，重复键末行生效+警告，语法畸形拒绝启动。compose 91 个插值变量的穷举归类表见 `staging-env-write.py --print-table` |
 | 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；**归属按 owner 标签判定**（见下） |
-| 实例归属标签 | `yx.spawner.owner=yx-cloud` | `yx.spawner.owner=yx-staging` | `YX_INSTANCE_OWNER`（spawner 给自建实例容器/卷打标签；**对账清理只动自己 owner 的**，另一栈的容器绝不回收）。**存量兼容**：无 owner 标签的容器视为默认 owner `yx-cloud`——生产升级后老实例被原样收养，预发 spawner 永不碰无标签容器 |
+| 实例归属标签 | `yx.spawner.owner=yx-cloud` | `yx.spawner.owner=yx-staging` | `YX_INSTANCE_OWNER`（spawner 给自建实例容器与卷打标签；**对账清理只动自己 owner 的容器**，另一栈的容器绝不回收）。**存量兼容**：无 owner 标签的容器视为默认 owner `yx-cloud`——生产升级后老实例被原样收养，预发 spawner 永不碰无标签容器。⚠️ 卷面如实声明见下文「卷生命周期」——owner 标签在卷上目前只写不读 |
 
 **owner 标签是双栈共存的生死线**：spawner 启动对账（reconcile）语义是
 「我管理的容器里，凡是 DB 里没有行的，一律删除」。双栈同机时若只看
 `managed=true`，任何一栈重启都会把另一栈的实例当孤儿删光。owner 过滤
 保证：yx-cloud 的对账只看得见 yx-cloud（含无标签存量），yx-staging 只看
 得见 yx-staging。
+
+**卷生命周期（如实声明，2026-12-21 二审 P2）**：owner 标签在卷上**只写
+不读**——对账只清理孤儿容器，不回收任何卷；孤儿容器被清理后其卷作为
+孤儿残留（数据安全优先：宁可残留不可误删）。升级前已存在的卷不补标签；
+`removeVolume` 不做 owner 校验（其全部调用点只来自本库实例行或本次创建
+的回滚对象，不存在按标签扫描清理的路径）。孤儿卷清理由运维定期处理
+（`docker volume ls --filter label=yx.spawner.managed=true` 盘点，按 owner
+标签归属判断）。对账回收卷如果将来要做，应只对「owner 明确匹配本栈且
+无任何容器引用」的受管卷保守回收，存疑一律保留。
 
 **镜像与生产同源**：预发与生产读同一份 `release-manifest.env`（标签=提交号
 批次标签），预发验证的就是生产将跑的镜像。「先预发后生产」的发布工作流：
@@ -522,9 +531,10 @@ bash deploy.sh
   重启即生效，仓库与生产配置不受污染；生产默认值 `../gateway` 渲染逐字节
   不变。代价：仓库网关配置的改动不会自动流进已存在的预发副本——改动后
   手工删除 `$YX_STAGING_HOST_ROOT/gateway` 再 `staging-up.sh` 重新播种。
-- **A5 付费试点不承载**：预发不验证付费路径，`YX_A5_PILOT_ON` 不进
-  `.env.staging`。共享 `release-manifest.env` 的关闭态派生使预发后端挂
-  占位目录，与生产默认一致。
+- **A5 付费试点强制不承载**：`YX_A5_PILOT_ON`/`COMPOSE_PROFILES` 及全部
+  `YX_*A5*` 密钥与开关在 `.env.staging` 生成时被强制清空——复制生产 `.env`
+  也无法激活 a5-pilot（二审阻断项实测场景的直接修复）。预发渲染恒为 13
+  个服务；付费 LLM/搜索/RAG 上游端点强制 mock 值。
 - **证书复用生产的自签证书**（`./caddy/certs` 只读共享）：预发访问一律
   `curl -k`/`--resolve` 本机形态，不签独立证书。
 - **内存开销**：预发全套常驻服务实测常驻约 1.9GB（工作包验证实测；
@@ -532,7 +542,8 @@ bash deploy.sh
   `YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
   `.env.staging` 默认调低；内存紧张的生产机考虑闲时 `staging-down.sh`。
 - **预热池与实例命名**：实例名跨项目不区分（`yx-inst-<随机>`），这是既有
-  命名设计；`staging-down.sh` 按网络归属识别，不会误删生产实例。
+  命名设计；`staging-down.sh` 按网络归属 + `yx.spawner.managed` 标签双重
+  识别（基建容器也接入 tenant-net，只按网络会误伤——已修复），不会误删生产实例。
 
 **什么必须在预发验证**（发布工作流建议）：compose 链改动、镜像构建链改动、
 spawner 迁移/实例生命周期改动、网关/计费接线改动、新服务加入。纯插件

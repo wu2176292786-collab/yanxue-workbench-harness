@@ -19,10 +19,13 @@
 #     密钥/DB    .env.staging 独立随机生成，spawner-pg/litellm-pg 是独立卷
 #   镜像来源：与生产同一份 release-manifest.env——预发验证的就是生产将跑的镜像。
 #
-# 零费用保证：staging-up.sh 写出的 provider-upstream.env 永远是 mock 值
-# （http://mock-upstream:18899/v1 + mock-upstream-key），且脚本不接受任何
-# 覆盖参数——配置面（.env.staging / 宿主配置树 / mock 上游）没有真实上游
-# 密钥的输入路径。
+# 零费用保证（二审范式）：两道防线。① .env.staging 是 staging-env-write.py
+# 的全量生成物——密钥独立随机（.env.staging.secrets 固定）、付费端点强制
+# mock、A5 强制清空、复制生产 .env/手改/dotenv 异形全部纠正（compose 91
+# 个插值变量的穷举归类表见该脚本 TABLE）。② 宿主配置树的
+# provider-upstream.env 每次 up 强制重写为 mock 值。shell 环境面由
+# compose_isolated 的 env -i 白名单最小环境把守（非 YX_ 的
+# LITELLM_MASTER_KEY/COMPOSE_PROFILES 导出也进不来）。
 #
 # ⚠️ 安全边界实话：这【不等于】预发是安全隔离边界。预发与生产挂同一个
 # /var/run/docker.sock——拿到预发 spawner 的执行权等于拿到宿主 root 等价
@@ -80,82 +83,33 @@ done
 command -v docker >/dev/null 2>&1 || fail "docker 不可用"
 docker compose version >/dev/null 2>&1 || fail "docker compose（v2）不可用"
 
-# ── .env.staging 与宿主配置树初始化（幂等，密钥只填缺失项）────────────────
+# ── .env.staging 与宿主配置树初始化 ─────────────────────────────────────
+# .env.staging 是全量生成物（staging-env-write.py 分类强制重写，见 init_env）。
 # 宿主配置树根目录可用环境变量覆盖（本机验证用）：YX_STAGING_HOST_ROOT。
-# 该覆盖值同时写进 .env.staging 的 YX_HOST_ETC 等变量，保持一处来源。
-HOST_ROOT="${YX_STAGING_HOST_ROOT:-$HOST_ROOT_DEFAULT}"
-# fail-closed（PR #33 返修 P1-2）：宿主配置树根必须含 yx-staging 路径段——
-# 指到 /etc、/ 或生产树形状的路径直接拒绝，宁可不起栈也不能把 mock 密钥
-# 写进生产目录或把预发挂上生产配置。
-case "$HOST_ROOT" in
+# 该覆盖值 canonical 校验后写进 .env.staging 的 YX_HOST_ETC 等变量，保持一处来源。
+HOST_ROOT_RAW="${YX_STAGING_HOST_ROOT:-$HOST_ROOT_DEFAULT}"
+# fail-closed（PR #33 二审返修 2-3）：canonical 路径校验——一审的子串匹配
+# 被 yx-staging/../prod-sentinel 击穿（含 yx-staging 子串但解析到根外）。
+# 规则：python os.path.realpath 消解 .. 与符号链接后，末段必须含 yx-staging
+# 字样——验证目录命名惯例（yx-staging-host 等）与默认 /var/lib/yx-staging
+# 同时满足；/etc、/ 或生产树形状、含 .. 逃逸段的输入在此被拒。宁可不起栈
+# 也不能把 mock 密钥写进生产目录或把预发挂上生产配置。
+HOST_ROOT="$(python3 -c "import os,sys;print(os.path.realpath(sys.argv[1]))" "$HOST_ROOT_RAW")"
+case "$(basename "$HOST_ROOT")" in
   *yx-staging*) ;;
-  *) fail "宿主配置树根 $HOST_ROOT 不含 yx-staging 字样——拒绝继续（用默认 /var/lib/yx-staging 或含 yx-staging 的验证目录）" ;;
+  *) fail "宿主配置树根 canonical 路径 $HOST_ROOT（输入 $HOST_ROOT_RAW）的末段不含 yx-staging 字样——拒绝继续（用默认 /var/lib/yx-staging 或含 yx-staging 的验证目录；含 .. 逃逸段的输入在此被拒）" ;;
 esac
 
-gen_hex() { openssl rand -hex 32; }
-env_set() {
-  # env_set <key> <value> —— 缺失或空值才写入，已有值保留（密钥不轮换）。
-  local key="$1" val="$2"
-  if grep -q "^${key}=.\\+" "$ENV_FILE" 2>/dev/null; then return 0; fi
-  env_force "$key" "$val"
-}
-env_force() {
-  # env_force <key> <value> —— 无条件覆盖：隔离变量专用（PR #33 返修 P1-2）。
-  # .env.staging 里的既有值不管是不是手改/误复制的生产值，一律回到预发偏移。
-  local key="$1" val="$2"
-  if grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
-    sed -i.bak -e "s|^${key}=.*|${key}=${val}|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
-  else
-    printf '%s=%s\n' "$key" "$val" >> "$ENV_FILE"
-  fi
-}
-
 init_env() {
-  if [ ! -f "$ENV_FILE" ]; then
-    {
-      echo "# 预发环境配置（staging-up.sh --init 生成；.env.staging 已在 .gitignore）"
-      echo "# 密钥独立随机生成，与生产 .env 无关。重新生成缺失项：bash staging-up.sh --init"
-      echo ""
-    } > "$ENV_FILE"
-    chmod 0600 "$ENV_FILE"
-  fi
-  # 密钥（全部随机独立，不复制生产）
-  env_set YX_SPAWNER_PG_PASSWORD "$(gen_hex)"
-  env_set YX_LITELLM_PG_PASSWORD "$(gen_hex)"
-  env_set YX_REDIS_PASSWORD "$(gen_hex)"
-  env_set LITELLM_MASTER_KEY "sk-$(openssl rand -hex 16 | tr -d '\n')"
-  env_set YX_SESSION_SECRET "$(gen_hex)"
-  env_set YX_TENANT_TOKEN_SECRET "$(gen_hex)"
-  env_set YX_BROWSER_PROOF_KEY "$(gen_hex)"
-  env_set YX_PLATFORM_CONFIG_TOKEN "$(gen_hex)"
-  env_set YX_BROWSER_TOKEN "$(gen_hex)"
-  env_set YX_BROWSER_PROXY_TOKEN "$(gen_hex)"
-  env_set YX_DECK_INTERNAL_SECRET "$(gen_hex)"
-  env_set YX_USD_PER_CNY "0.1390"
-  # 雷达默认 0：预发不接入真实数据源，额度关门双保险
-  env_set YX_RADAR_DAILY_CALL_LIMIT "0"
-  env_set YX_RADAR_DAILY_COIN_LIMIT "0"
-  # ── 隔离偏移（本文件存在的全部理由）：env_force 无条件覆盖——手改 .env.staging、
-  # 复制生产 .env、上次运行残留一律回到预发偏移值（PR #33 返修 P1-2：env_set 的
-  # 「非空保留」让 YX_HOST_ETC=/etc/yx 可存活，预发会真的去读生产密钥树）。
-  # 密钥保留 env_set 缺失才写：它们不是成本面（成本密钥在宿主树
-  # provider-upstream.env，每次 up 强制重写为 mock）。
-  env_force YX_NET_PREFIX "yx-staging"
-  env_force YX_TENANT_IPBASE "172.32.41"
-  env_force YX_CADDY_PORTMAP "127.0.0.1:19500:9500"
-  env_force YX_CADDY_RELAY_PORTMAP "127.0.0.1:19443:9500"
-  env_force YX_LITELLM_ADMIN_PORT "19511"
-  env_force YX_INSTANCE_PUBLIC_PORT "19500"
-  env_force YX_LITELLM_CONTAINER_NAME "yx-staging-litellm-1"
-  env_force YX_HOST_ETC "${HOST_ROOT}/etc"
-  env_force YX_HOST_INSPIRATION "${HOST_ROOT}/inspiration-mirror"
-  env_force YX_HOST_GATEWAY_DIR "${HOST_ROOT}/gateway"
-  # 实例归属（P0）：预发 spawner 对账只许清理 yx-staging 的实例容器。
-  env_force YX_INSTANCE_OWNER "yx-staging"
-  # 预发规模：预热池关掉（省内存），实例上限调低——验证不需要容量。
-  env_force YX_PREWARM_SIZE "0"
-  env_force YX_MAX_INSTANCES "4"
-  chmod 0600 "$ENV_FILE"
+  step ".env.staging 分类强制生成（staging-env-write.py）"
+  # PR #33 二审阻断项 1 范式改写：从「缺失才写」到「分类强制」。
+  # 结构强制偏移 / 密钥独立随机固定（.env.staging.secrets）/ 付费强制 mock /
+  # A5 强制清空 / 旋钮白名单保留 / 未知键丢弃警告 / 重复键与语法畸形拒绝。
+  # 穷举归类表（compose 91 个插值变量 + COMPOSE_PROFILES）在脚本 TABLE 里，
+  # python3 staging-env-write.py --print-table 打印评审核对清单。
+  python3 -I -B "$CLOUD_DIR/staging-env-write.py" \
+    --env-file "$ENV_FILE" --secrets-file .env.staging.secrets --host-root "$HOST_ROOT" \
+    || fail ".env.staging 生成失败（解析拒绝或写盘失败，详见上方输出）"
 }
 
 init_host_tree() {
