@@ -89,12 +89,28 @@ export class FakeRuntime {
   constructor(options = {}) {
     this.startupDelayMs = options.startupDelayMs ?? 0;
     this.healthy = options.healthy ?? true;
+    // 与真实 docker-runtime 对齐：实例容器创建时打上 owner 归属标签
+    //（2026-12-21，PR #33 返修 P0）。
+    this.owner = options.owner ?? "yx-cloud";
     this.containers = new Map();
     this.volumes = new Set();
     this.removedVolumes = [];
     this.creates = [];
     this.seq = 0;
     this.failNextCreate = null;
+  }
+
+  /** 测试仪表：改写某容器的 owner 标签——模拟共享 daemon 上其他项目的容器；
+   * 传 null 表示剥掉标签，模拟升级前创建的 legacy 容器。 */
+  markOwner(containerId, owner) {
+    const container = this.mustGet(containerId);
+    container.ownerLabel = owner;
+  }
+
+  /** undefined → runtime owner（创建行为）；null → 无标签；其余 → 覆盖值。 */
+  ownerLabelOf(container) {
+    if (container.ownerLabel === undefined) return this.owner;
+    return container.ownerLabel;
   }
 
   async ping() {
@@ -352,6 +368,9 @@ export class FakeRuntime {
       endpoint: container.endpoint,
       labels: {
         "yx.spawner.managed": "true",
+        // ownerLabel 初值 undefined → 用 runtime owner（创建时的真实行为）；
+        // 显式 null → 无 owner 标签（升级前的 legacy 容器）。
+        ...(this.ownerLabelOf(container) ? { "yx.spawner.owner": this.ownerLabelOf(container) } : {}),
         "yx.instance-id": container.spec.instanceId,
         ...(container.spec.tenantId
           ? { "yx.tenant-id": container.spec.tenantId }

@@ -43,6 +43,13 @@ export interface InstanceConfig {
   /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
   network: string;
   /**
+   * 实例归属标签（2026-12-21，PR #33 返修 P0）：`yx.spawner.owner` 的值。
+   * 默认 yx-cloud；同机第二 compose 项目（预发）必须设成自己的项目名。
+   * 升级前创建的无 owner 标签容器按默认 owner（yx-cloud）处理——生产升级
+   * 后现存的未标签实例不会被对账误删。
+   */
+  owner: string;
+  /**
    * 容器运行时（TASK-4.1）：生产用 runsc（gVisor），开发/测试默认 runc
    * （Linux 开发机未必安装 runsc）。生产环境强制 runsc。
    */
@@ -501,6 +508,16 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     add("生产环境必须设置 YX_INSTANCE_NETWORK（实例隔离网络，通常为 tenant-net）；空网络只允许本机调试");
   }
 
+  // 实例归属（2026-12-21，PR #33 返修 P0）：同一 Docker daemon 上跑多个
+  // compose 项目（生产 yx-cloud + 预发 yx-staging）时，启动对账只许清理本
+  // owner 的受管容器。空串表示默认/legacy owner——升级前创建的实例容器没有
+  // owner 标签，按默认 owner 处理，这样生产升级后现存实例不被误删。
+  const instanceOwnerRaw = env.YX_INSTANCE_OWNER?.trim() ?? "";
+  if (instanceOwnerRaw && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(instanceOwnerRaw)) {
+    add("YX_INSTANCE_OWNER 只能是小写字母/数字/连字符（如 yx-staging）");
+  }
+  const instanceOwner = instanceOwnerRaw || "yx-cloud";
+
   // ── 平台级模型/插件分发（2026-12-04）───────────────────────────
   const platformDir = env.YX_PLATFORM_DIR?.trim() || "/etc/yx/agent-config";
   if (!platformDir.startsWith("/")) {
@@ -537,6 +554,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     image: instanceImage,
     canary,
     network: instanceNetwork,
+    owner: instanceOwner,
     runtime,
     seccompProfile,
     endpointMode,
