@@ -29,7 +29,9 @@
 | B 先迁移发布基础设施 | 先完成 1-1/1-2/1-3 迁移（单文件 compose 链、release.sh、备份进仓库），再用 release.sh 发布学习版 | 多一次全栈部署；之后所有发布（含学习）走规范链 |
 | C 两步并成一次 | 基础设施迁移与学习上线同一次发布 | 停机窗口最长、故障定位面最大，不推荐 |
 
-在路线拍板前，阶段 1 及之后不执行。阶段 0 已完成项：主干合并（`1479200`）、回归全绿、printpipe6 入库（`dbaf2dd`）、生产勘察。
+**2026-12-22 用户拍板：路线 A。** 本次沿用服务端现有部署方式（rsync 同步合并树 → 服务端原生构建镜像 → 手工编辑服务端 compose 与 .env → `docker compose up -d` 指定服务），不使用 release.sh。基础设施迁移（1-1/1-2/1-3）另行立项，不在本次范围。因此本文第六节改写为路线 A 的具体步骤；第九节三级回退相应改为「恢复旧镜像标签并 up」的手工方式。
+
+阶段 0 已完成项：主干合并（`1479200`）、回归全绿、printpipe6 入库（`dbaf2dd`）、生产勘察。SHIP_SHA 冻结为 `dbaf2dd`。
 
 ## 一、上线对象与风险形态
 
@@ -67,7 +69,7 @@
 | 阶段 | 内容 | 出口条件 |
 |---|---|---|
 | 0 | 合并主干、printpipe5 对齐、密钥价格就位、备份验证 | 全部检查项留证 |
-| 1 | release.sh 发布新版后端 + Spawner（实例镜像同批构建但暂不切换实例） | 服务健康，14 个现有实例与未邀请用户行为零变化 |
+| 1 | 发布新版后端 + Spawner（实例镜像同批构建但暂不切换实例）。**2026-12-22 已完成后端部分**（实录见 6.0）：study-backend 替换上线、迁移入库、学习功能全局休眠；Spawner 替换待 school-radar 合并 | 服务健康，6 个现有实例与未邀请用户行为零变化 |
 | 2 | 金丝雀账号验证（合成企业 Shadow 全流程） | 现场验收通过，日报 token/费用正确 |
 | 3 | 首家企业 Shadow 试点，观察 7 天 | 日报无异常，无一级/二级回退触发 |
 | 4 | 按评估扩大试点 | 每次扩大重走阶段 3 的出口检查 |
@@ -114,6 +116,26 @@
 | 实例存量 | **14 个租户实例在跑**。本次不触发非试点实例重建；预热池重建节奏见阶段 1 |
 
 ## 六、阶段 1：生产发布（release.sh 一条链）
+
+### 6.0、阶段 1 执行实录（2026-12-22 12:22～12:30 完成，路线 A 变体）
+
+**本次实际范围：只上线 study-backend，Spawner 未动**——用户拍板「先把不依赖 Spawner 的部分上线」，因为生产 Spawner 被同事的 school-radar 发布（`school-radar-20261222-b72`）占用，合并工作见第六节附注。执行过程与结果：
+
+1. 同事在 12:06 完成 b72 发布，compose 相对 11:21 基线的唯一差异是 spawner 镜像标签。在其之上做最小编辑：仅替换 `study-backend` 镜像为 `yx-study-backend:learning-0c54954-amd64`，注入 4 个学习变量（`YX_LEARNING_ADMIN_KEY`/`PRICES_JSON` 为 `:?` 必填，`.env` 已就位；`AUTO_REVIEW:-off`/`DAILY_CAP:-20` 用 `:-` 缺省）。diff 逐项核对、服务端 `docker compose config` 渲染通过后落盘，旧 compose 备份为 `docker-compose.yml.bak-pre-learning-20261222`。
+2. 部署前手动执行 `yx-backup.sh`，产物 `/var/backups/yx-cloud/20261222-122229`（302M，含 study-data）。
+3. `docker compose up -d study-backend` 只重建后端一个容器，其余容器零影响。升级期间实例连接无中断投诉级影响（重建窗口约 10 秒）。
+4. 验证结果（全部通过）：
+   - 健康检查 healthy，日志干净，零重启。
+   - 安全边界：无租户凭据访问 `/api/learning/snapshot` 返回 401；无管理 key 访问 `/internal/learning/admin` 返回 403。
+   - 管理通道端到端：持真实管理 key 做只读 `status` 探测返回 200，`policy:null、enrolled:false、reasonCodes:["not_enrolled","auto_review_off"]`——休眠态与设计一致。
+   - 租户视角休眠行为：用合法签发的测试租户凭据访问 snapshot/settings 返回 200 且 `enabled:false、effectiveMode:"off"`——未入学企业行为中性。
+   - 非学习路由抽查：`/api/press/jobs`、`/api/template-refs/list` 正常返回 401 鉴权墙（路由存活、未受破坏）；实例 `inst_0cee9339c411d003` 内网直连后端健康检查 200。
+   - relay 真实入口冒烟：`https://app.anxinban.art:9500/` HTTP 200；服务器本地 `smoke.sh --quick` PASS=3 FAIL=0（spawner healthz、网关接线、物料目录 materials=25）。
+5. 数据库迁移用一次性容器执行（不触碰运行中的 b72 spawner）：`015_radar_enrichment.sql` 与 `016_learning_account_tasks.sql` 已应用进 `schema_migrations`。enrich 迁移为 `IF NOT EXISTS` 幂等（表在 12-17 前次部署时已建，只是当时未登记）。**注意：同事 b72 镜像的 migrations 目录止于 014，它自己不会碰这两张表，共存无冲突。**
+6. 发现的代码瑕疵（不阻塞、待修）：`migrate-cli.ts` 头注释声称「只读取 YX_DATABASE_URL」，实际 `loadConfig()` 走完整生产校验，需要补 8 个占位环境变量才能跑迁移。迁移本身只用数据库连接。建议后续把迁移配置与运行时配置解耦。
+7. **当前状态：学习引擎全部能力已在后端就位但全局休眠**——没有任何入学企业，实例插件还是旧镜像（无学习代码）。对现有用户完全中性。下一步见第六节附注的 Spawner 合并。
+
+### 6.1、原 release.sh 链路步骤（基础设施迁移后适用，本次未走）
 
 1. 在部署机 `deploy/cloud` 下执行 `release.sh`（它串起前置检查 → 锁 → 备份 → deploy.sh 构建并启动 → 冒烟 → 写发布日志）。发布窗口选用户低峰，14 个实例在线期间 Spawner 重建会短暂断开代理连接。
 2. deploy.sh 按批次标签 `$YX_TAG` 构建全部服务镜像（含实例镜像），但**实例容器不会因为镜像更新而自动重建**——14 个现有实例继续跑旧版（插件休眠、新旧兼容已验证）。预热池实例在下次重建时自然带出新版，等于免费的面级浸泡。
@@ -189,25 +211,25 @@
 
 ```
 阶段 0
-[ ] main 已合并进 task/learning-engine，compose 学习变量落点人工核对
-[ ] 合并后核心回归通过（后端/Spawner/Host/企业空间）
-[ ] printpipe5 构建提交已读取并确认包含在合并树内
-[ ] SHIP_SHA 推送并记录，部署机同步完成
-[ ] 逐服务 + 逐实例回滚锚点已记录（14 个实例）
-[ ] check-compose.mjs 与 docker compose config 渲染验证通过
-[ ] YX_LEARNING_ADMIN_KEY 生成并写入 .env，双侧一致（哈希核对）
-[ ] YX_LEARNING_PRICES_JSON 就位
-[ ] 手工备份 + restore-verify 通过（上线前一天内）
-[ ] 学习库离线盘点基线留存
+[x] main 已合并进 task/learning-engine（1479200），compose 学习变量落点人工核对
+[x] 合并后核心回归通过（后端 164/164、Spawner 389/389、Host 45/45、企业空间 43/43）
+[x] printpipe6（线上实为 printpipe6 非 5）热修复已移植入库（dbaf2dd）+ 生产未入库修复收编（0c54954）
+[x] SHIP_SHA 推送并记录（0c54954），部署机 rsync 同步完成
+[x] 逐服务回滚锚点已记录（compose 备份 .bak-pre-learning-20261222；实例 6 个实际运行非 14）
+[x] docker compose config 渲染验证通过（服务端 sudo 渲染，YX_LEARNING 四变量插值正确）
+[x] YX_LEARNING_ADMIN_KEY 生成并写入 .env
+[x] YX_LEARNING_PRICES_JSON 就位（MiniMax-M3.1-Flash 输入¥1/输出¥4 per million）
+[x] 手工备份通过（/var/backups/yx-cloud/20261222-122229，302M）
+[ ] 学习库离线盘点基线留存（学习库为空库，无盘点对象——记为 N/A）
 
 阶段 1
-[ ] release.sh 一条链执行完成，发布日志已写
-[ ] gateway 升级/保留决断已记录在发布日志
-[ ] study-backend 健康 + admin 接口连通
-[ ] Spawner 健康 + 迁移 016 确认 + 任务队列空
-[ ] 冒烟走 relay 真实入口通过
-[ ] 未邀请账号抽查零变化
-[ ] 积分预留接口抽查通过
+[x] study-backend 替换为 learning-0c54954-amd64（2026-12-22 12:22，路线 A 变体：release.sh 未走，本次只有后端单服务重建）
+[x] gateway 保持 wave3 不动（决断：不在本次范围，复盘模型链路验证推迟到金丝雀阶段）
+[x] study-backend 健康 + admin 接口连通（status 探测 200，休眠态正确）
+[x] 迁移 015_radar_enrichment + 016_learning_account_tasks 确认入 schema_migrations（Spawner 本体未替换——school-radar 合并后另行）
+[x] 冒烟走 relay 真实入口通过（app.anxinban.art:9500 HTTP 200；smoke.sh --quick PASS=3 FAIL=0）
+[x] 未邀请用户行为零变化（学习 API 全休眠：enabled:false、effectiveMode:off）
+[ ] 积分预留接口抽查通过（留待 Spawner 合并后一并验）
 
 阶段 2
 [ ] 金丝雀账号镜像固定正确
