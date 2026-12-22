@@ -43,7 +43,29 @@ REPO_ROOT="$(cd "${1:-.}" && pwd)"
 echoerr() { echo "$*" >&2; }
 
 # ── 1. 工作树必须干净 ─────────────────────────────────────────────────────
-status_out="$(git -C "$REPO_ROOT" status --porcelain)"
+# 豁免 docs/ops/release-log.md（工作包 1-2）：发布流程每次发布都向它追加一条
+# 审计记录（该文件在服务器上是本地 append-only 产物，不进任何镜像构建上下文），
+# 不豁免则「发布一次后树变脏 → 下次发布被本门禁拒绝」形成死锁。豁免语义极窄：
+# 只豁免这一个路径的改动/未跟踪状态，其他一切脏文件照旧拒绝；该文件不参与
+# 镜像内容（Docker COPY 不含 docs/ops），豁免不影响「镜像可追溯到提交」。
+# -uall 让未跟踪文件逐个列出而不是折叠成目录级条目（否则 `?? docs/` 形态的
+# 目录条目无法做文件级豁免匹配，豁免等于失效——selftest 情形 6 实证）。
+# 豁免 deploy/cloud/.release-lock/（工作包 1-2 的运行时部署锁）：锁是进程
+# 运行时状态不是构建输入；发布被 kill -9 中断会留下残留锁目录，不豁免则
+# 「上一次发布崩溃 → 锁残留 → 本门禁拒绝 → 永远无法再发布」形成死锁
+#（release-selftest 场景 8 实证）。锁内容只有 pid/操作人/时间戳，不进镜像。
+# 豁免匹配必须是精确路径等值（PR #31 评审 P2-5）：最初的子串 grep -v 会把
+# docs/ops/release-log.md.bak、deploy/cloud/.release-lock-notes 之类路径也
+# 放行——豁免面被静默扩大。porcelain 每行格式「XY <path>」，剥掉前 3 字符
+# 前缀后逐字节比对白名单；带空格/引号的路径 porcelain 会加引号或转义，
+# 与豁免路径不逐字节一致，自然不豁免（保守方向正确）；rename 条目
+# 「R old -> new」前缀剥掉后含「 -> 」也不会误豁免。
+status_out="$(git -C "$REPO_ROOT" status --porcelain -uall | while IFS= read -r line; do
+  p="${line:3}"
+  [ "$p" = "docs/ops/release-log.md" ] && continue
+  [ "$p" = "deploy/cloud/.release-lock" ] && continue
+  printf '%s\n' "$line"
+done)"
 if [ -n "$status_out" ]; then
   echoerr "[build-provenance] FAIL: 工作树不干净——镜像标签来自提交号，未提交/未跟踪的改动不会进入镜像，部署内容无法复现。请先提交并推送（或清理）："
   echo "$status_out" | sed -e 's/^/    /' | head -30 >&2

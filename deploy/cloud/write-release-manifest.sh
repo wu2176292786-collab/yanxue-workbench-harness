@@ -1,12 +1,16 @@
 #!/bin/bash
 # write-release-manifest.sh —— A5 试点派生与校验（2026-12-21，PR29 第三轮评审返修）
 #
-# 用法：bash write-release-manifest.sh [--print-build-list] [deploy/cloud 目录]
+# 用法：bash write-release-manifest.sh [--print-build-list|--validate-only] [deploy/cloud 目录]
 #   默认模式：派生 + 校验 + 写清单（见下）。
 #   --print-build-list 模式：只读 .env 计算「本次应参与 compose 批次构建的服务
 #   清单」打印到 stdout（带可选镜像钉的服务被剔除——钉在场时 compose build 会
 #   用当前源码覆盖钉标签，digest 钉直接构建失败，评审 P1-2），不写文件不校验。
 #   deploy.sh 用它决定 $COMPOSE build 的服务列表，单一事实源。
+#   --validate-only 模式（PR #31 评审 P2 返修）：只跑校验（开关真值/激活一致性/
+#   密钥目录/镜像钉存在性），不要求 release-manifest.env 存在、不写任何文件。
+#   release.sh 前置检查用它把「备份完成后 deploy 必败」的 A5 配置缺口提前到
+#   零副作用阶段拦下。
 #
 # 做什么：
 #   1. 读取 .env（shell 环境覆盖同名键，与 compose 的 --env-file 语义一致），
@@ -38,6 +42,7 @@ set -euo pipefail
 
 MODE=derive
 if [ "${1:-}" = "--print-build-list" ]; then MODE=print-build-list; shift; fi
+if [ "${1:-}" = "--validate-only" ]; then MODE=validate-only; shift; fi
 cd "${1:-$(cd "$(dirname "$0")" && pwd)}"
 ENV_FILE=.env
 MANIFEST=release-manifest.env
@@ -62,7 +67,9 @@ if [ "$MODE" = "print-build-list" ]; then
 fi
 
 [ -f "$ENV_FILE" ] || fail ".env 不存在——先复制 .env.example 并填写"
-[ -f "$MANIFEST" ] || fail "release-manifest.env 不存在——先跑一次 deploy.sh（镜像行由它写入）"
+if [ "$MODE" != "validate-only" ]; then
+  [ -f "$MANIFEST" ] || fail "release-manifest.env 不存在——先跑一次 deploy.sh（镜像行由它写入）"
+fi
 
 # ── env 读取：shell 环境优先，其次 .env（与 compose --env-file 的覆盖序一致）──
 envval() {
@@ -133,6 +140,14 @@ if [ -n "$pins" ]; then
 fi
 
 # ── 5. 派生值写回清单（只动 YX_A5_KEYDIR_BIND_SOURCE 一行）───────────────
+if [ "$MODE" = "validate-only" ]; then
+  if [ "$SWITCH" = "1" ]; then
+    echo "[write-release-manifest] 校验通过（validate-only，激活态 bind 源 $BIND_SOURCE）"
+  else
+    echo "[write-release-manifest] 校验通过（validate-only，关闭态）"
+  fi
+  exit 0
+fi
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 # 用 grep -v + 尾部追加而不是 sed 行内替换：路径里的 & 在 sed 替换侧是特殊字符，

@@ -2,12 +2,49 @@
 # Wave2 全链路冒烟（在云服务器仓库副本里执行）。
 #
 #   ./smoke.sh            完整冒烟：注册→登录→实例创建→代理→网关链→隔离矩阵
-#   ./smoke.sh --quick    只做无实例层（栈健康 + 网关链 + mock 直连）
+#   ./smoke.sh --quick    只做无实例层（栈健康 + 网关接线 + 研学后端）
+#   ./smoke.sh --llm-chain [--quick]   追加真实上游探针（见下，生产配置下真实计费）
 #
-# 全部通过才输出 SMOKE PASS；任一失败输出明细并以非 0 退出。不产生任何真实费用。
+# 全部通过才输出 SMOKE PASS；任一失败输出明细并以非 0 退出。
+#
+# ── 费用语义（2026-12-21 PR #31 评审 P1 返修）──────────────────────────────
+#
+# 默认（不带 --llm-chain）零模型调用：网关链只做「接线验证」——用 master key
+# 签发/吊销一把临时虚拟密钥并读取模型清单。key 签发只写 LiteLLM 数据库、
+# 不触任何上游模型，证明的是「管理面认证 + 密钥账本 + 模型配置」三层接线活着；
+# 真正的「预留+结算计量证据」验证是 billing-gate 的职责（mock 装配零费用，
+# 见 billing-gate/README），不在本冒烟重复。
+#
+# --llm-chain 是显式付费探针：向真实上游发一次文本请求（max_tokens=8）和一次
+# 1024×1024 生图。生产配置下这是真实计费调用（仓库红线「测试不生图」），只在
+# 运维明确要验证真实上游链路时手工加这个开关——它绝不是默认值，也不是
+# release.sh 的默认冒烟形态。调用前先静态断言计量接线在场：容器内经
+# python3 输出 JSON 结构化取值（不靠 echo 拼接/分隔符切分——URL 自带
+# 分隔符的帧错位与 dash echo 八进制转义在结构上都不存在）；严格单帧
+# 协议——捕获 stdout 必须恰好一行且以 METERJSON: 开头，前置/后置 noise、
+# 多帧、伪造帧全部失败关闭（故意不容忍 banner，闸的严格性优于兼容性）；
+# 8 秒看门狗超时（docker exec/python3 挂起不无限阻塞）。宿主校验
+# YX_BUDGET_URL 是 scheme http(s)+非空 host+端口可解析+无 query/fragment
+# 的 URL 且只含 ASCII 可见字符（0x21-0x7e）、YX_BUDGET_TOKEN 非空且同
+# 字符集——格式白名单比真实钩子 yanxue_guard 的 strip 判定更强：
+# Unicode 空白、零宽字符、夹心空白、尾随换行全部拒绝（畸形秘密早拒）；
+# 断言不过立即以非零退出，付费请求一个都不发（selftest 场景 19 用本地
+# 观测端点断言零到达，注入矩阵含 ASCII/Unicode 空白、帧错位分隔符、
+# stdout 污染、挂起与 locale 变体）。
+# 注意这条断言零成本但抓不住「接线在而运行中失灵」——那个层次只有
+# billing-gate 的证据断言能覆盖。
 
 set -uo pipefail
 cd "$(dirname "$0")"
+
+LLM_CHAIN=0
+QUICK=0
+for a in "$@"; do
+  case "$a" in
+    --llm-chain) LLM_CHAIN=1 ;;
+    --quick) QUICK=1 ;;
+  esac
+done
 
 # 内测 HTTPS+自签证书：curl 全部加 -k。云上本地跑时域名不通（DNS 记录靠用户加），
 # 用 --resolve 把域名单独映射到 127.0.0.1（见 proxy_probe）。
@@ -32,7 +69,8 @@ step "0 栈健康"
 SPAWNER_HEALTH=$($CURL -fsS --max-time 5 "$BASE_URL/healthz" 2>/dev/null) \
   && ok "spawner /healthz" || bad "spawner /healthz" "$($CURL -sS --max-time 5 "$BASE_URL/healthz" 2>&1 | head -c 200)"
 
-# 网关链：宿主 → gateway-front 不通（只在 tenant 网），但从 spawner 容器内验证 GW 链
+# 网关链：宿主 → gateway-front 不通（只在 tenant 网），但从 spawner 容器内验证 GW 链。
+# 默认只做零费用接线验证（key 签发/吊销 + 模型清单）；真实上游探针只在 --llm-chain 下运行。
 MASTER_KEY="$(grep -E '^LITELLM_MASTER_KEY=' .env | tail -1 | cut -d= -f2)"
 GW_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
 const key = process.env.K;
@@ -44,34 +82,192 @@ const key = process.env.K;
   });
   if (!gen.ok) { console.log("GEN_FAIL:" + gen.status); process.exit(1) }
   const {key: vk} = await gen.json();
-  const chat = await fetch("http://172.32.40.10:4000/v1/chat/completions", {
-    method: "POST",
-    headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
-    body: JSON.stringify({model: "MiniMax-M3.1-Flash", messages: [{role: "user", content: "ping"}], max_tokens: 8})
+  // 模型清单：证明模型配置加载（读操作，零费用）
+  const models = await fetch("http://172.32.40.10:4000/v1/models", {
+    headers: {"Authorization": "Bearer " + vk}
   });
-  const chatBody = await chat.text();
-  if (!chat.ok) { console.log("CHAT_FAIL:" + chat.status + ":" + chatBody.slice(0, 200)); process.exit(1) }
-  const img = await fetch("http://172.32.40.10:4000/v1/images/generations", {
-    method: "POST",
-    headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
-    body: JSON.stringify({model: "gpt-image-2.6-flare", prompt: "smoke", n: 1, size: "1024x1024"})
-  });
-  const imgBody = await img.text();
-  if (!img.ok) { console.log("IMG_FAIL:" + img.status + ":" + imgBody.slice(0, 200)); process.exit(1) }
-  if (!imgBody.includes("b64_json") && !imgBody.includes("url")) { console.log("IMG_SHAPE:" + imgBody.slice(0, 200)); process.exit(1) }
+  if (!models.ok) { console.log("MODELS_FAIL:" + models.status); process.exit(1) }
   // 用完即吊销，不留垃圾密钥
-  await fetch("http://172.32.40.10:4000/key/delete", {
+  const del = await fetch("http://172.32.40.10:4000/key/delete", {
     method: "POST",
     headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     body: JSON.stringify({keys: [vk]})
-  }).catch(() => {});
-  console.log("GW_CHAIN_OK")
+  }).catch(() => null);
+  if (!del || !del.ok) { console.log("DEL_FAIL"); process.exit(1) }
+  console.log("GW_WIRING_OK")
 })().catch(e => { console.log("ERR:" + e.message); process.exit(1) })
 ' 2>&1) || true
-if [ "${GW_TEST##*$'\n'}" = "GW_CHAIN_OK" ] || echo "$GW_TEST" | grep -q GW_CHAIN_OK; then
-  ok "网关链：key签发→文本(mock)→生图(mock)→吊销"
+if echo "$GW_TEST" | grep -q GW_WIRING_OK; then
+  ok "网关接线：key签发→模型清单→吊销（零模型调用）"
 else
-  bad "网关链" "$(echo "$GW_TEST" | head -c 300)"
+  bad "网关接线" "$(echo "$GW_TEST" | head -c 300)"
+fi
+
+# ── 真实上游探针（仅 --llm-chain；生产配置下真实计费）────────────────────
+# 探针前的计量接线静态断言：litellm 容器环境必须带预算钩子接线——缺失时
+# 即便请求成功也是「计量裸接线」事故形态（billing-gate 的事故注入演示同款），
+# 不许拿真实费用去验证一条本来就不计费的链。
+if [ "$LLM_CHAIN" = "1" ]; then
+  step "0b 真实上游探针（--llm-chain，生产配置下真实计费）"
+  # 容器取值协议（评审四轮 P1 + 五轮 P2 返修）：
+  # - 绝不用 echo 拼接+字符切分——URL 自带分隔符时字段错位、空 token 被错位成
+  #   「非空 token」假绿放行；dash echo 还把字面 \174 转义成 |。容器内 python3
+  #   输出 json.dumps 结构化数组，分隔符与 echo 转义两类问题在结构上不存在。
+  # - 严格单帧（五轮 P2-1）：捕获 stdout 经 splitlines() 必须恰好一行且以
+  #   METERJSON: 开头——前置/后置 noise、多帧、伪造合法帧全部失败关闭。
+  #   这故意改变了「容忍 banner」的行为：闸的严格性优于兼容性，容器内
+  #   python3 -c 本来就没有理由输出任何其他内容。
+  # - 有限超时（五轮 P2-2）：subprocess timeout=8 看门狗，docker exec/python3
+  #   挂起时 8 秒非零拒绝，不像其余 curl 有 --max-time 而这里无限挂住。
+  #   python3 是部署链既有硬依赖，用它做看门狗保证 macOS 自测可移植。
+  # 校验（同一 python 程序内完成）：urlsplit scheme∈{http,https} + hostname
+  # 非空 + 端口可解析 + host 字符集校验（IPv6 方括号或 DNS 标签规则）+
+  # base URL 不带 query/fragment + 全串限 ASCII 可见集 0x21-0x7e；
+  # token 非空同字符集——比真实钩子 yanxue_guard 的 strip 判定更强：
+  # Unicode 空白/零宽字符/夹心空白/尾随换行全部拒绝（json.dumps 保留换行，
+  # 不再被命令替换静默剥离）。
+  if ! python3 - <<'PYEOF' 2>/dev/null
+import json
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+CONTAINER_SNIPPET = (
+    "import json, os\n"
+    'print("METERJSON:" + json.dumps([os.environ.get("YX_BUDGET_URL") or "", os.environ.get("YX_BUDGET_TOKEN") or ""]))\n'
+)
+
+try:
+    proc = subprocess.run(
+        ["docker", "exec", "yx-cloud-litellm-1", "python3", "-c", CONTAINER_SNIPPET],
+        capture_output=True, text=True, timeout=8,
+    )
+except Exception:
+    sys.exit(1)  # docker 不存在/exec 无法启动/超时——一律失败关闭
+if proc.returncode != 0:
+    sys.exit(1)
+
+# 严格单帧协议：恰好一行且以唯一标记开头。任何 banner/warning/多帧/伪造
+# 都失败关闭——逐行扫描取最后匹配的 last-wins 语义会让后置伪造帧覆盖
+# 真实非法值（评审五轮实测假绿），这种「兼容」不要。
+lines = proc.stdout.splitlines()
+if len(lines) != 1 or not lines[0].startswith("METERJSON:"):
+    sys.exit(1)
+try:
+    pair = json.loads(lines[0][len("METERJSON:"):])
+except Exception:
+    sys.exit(1)
+if not (isinstance(pair, list) and len(pair) == 2
+        and isinstance(pair[0], str) and isinstance(pair[1], str)):
+    sys.exit(1)
+url, tok = pair
+
+visible_ascii = lambda s: all(0x21 <= ord(c) <= 0x7E for c in s)
+try:
+    parts = urlsplit(url)
+except Exception:
+    sys.exit(1)
+if parts.scheme not in ("http", "https") or not parts.hostname:
+    sys.exit(1)
+try:
+    parts.port
+except ValueError:
+    sys.exit(1)  # 畸形端口（非数字/越界/混入分隔符碎片）在 .port 上抛错
+# 尾随空端口（http://spawner: / http://[::1]:）：.port 返回 None 不抛错，
+# 但空端口子组件没有合法用途，按错误配置拒绝。
+hostport = parts.netloc.rsplit("@", 1)[-1]
+if hostport.startswith("["):
+    bracket_end = hostport.find("]")
+    after = hostport[bracket_end + 1:] if bracket_end != -1 else ""
+    if after == ":":
+        sys.exit(1)
+elif hostport.endswith(":"):
+    sys.exit(1)
+# userinfo 里的字面 @ 违反 RFC（必须百分号编码）——urlsplit 按最后一个 @
+# 切分静默容忍，按错误配置拒绝。
+if "@" in (parts.username or "") or "@" in (parts.password or ""):
+    sys.exit(1)
+# base URL 是端点不是请求——query/fragment 没有合法用途，拒绝（评审五轮 P3-1）
+if parts.query or parts.fragment:
+    sys.exit(1)
+# host 字符集：含冒号的是 IPv6 字面量，信任 urlsplit 的括号/冒号解析；
+# 其余按 DNS 标签规则（ASCII 字母数字开头结尾、中间可含连字符、标签间点
+# 分隔——punycode xn-- 形态天然符合）——|、\、%、.. 等畸形碎片一律拒绝。
+# userinfo 里允许百分号编码（合法形态，评审认可）。
+host = parts.hostname
+if ":" not in host:
+    labels = host.split(".")
+    label_ok = all(
+        len(lb) > 0 and lb[0].isalnum() and lb[-1].isalnum()
+        and all((c.isalnum() and ord(c) < 128) or c == "-" for c in lb)
+        for lb in labels
+    )
+    if not label_ok:
+        sys.exit(1)
+if not url or not visible_ascii(url):
+    sys.exit(1)
+if not tok or not visible_ascii(tok):
+    sys.exit(1)
+PYEOF
+  then
+    bad "计量接线" "litellm 容器的 YX_BUDGET_URL/YX_BUDGET_TOKEN 缺失、为空、含空白/控制/非 ASCII 字符、URL 非 http(s) 合法格式、容器取值不可解析/非严格单帧或取值超时（8s）——真实探针会裸跑不计费。拒绝发起探针，付费请求零发出"
+    echo "FAIL=$FAIL"; echo "SMOKE FAIL（计量接线缺失，--llm-chain 探针未发出任何请求）"
+    exit 1
+  fi
+  ok "计量接线在场（litellm 钩子预算配置通过 JSON 严格单帧+格式白名单——运行态证据归 billing-gate）"
+  LLM_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
+const key = process.env.K;
+(async () => {
+  let vk = null;
+  // 失败走 throw 不走 process.exit——process.exit 同步终止，finally 不执行
+  //（第一轮修法踩坑点）；throw 先过 finally 再落到外层 catch 统一退出。
+  const die = (msg) => { console.log(msg); throw new Error("probe-abort"); };
+  try {
+    const gen = await fetch("http://172.32.40.10:4000/key/generate", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+      body: JSON.stringify({key_alias: "smoke-llm-probe-" + Date.now(), max_budget: 0.01})
+    });
+    if (!gen.ok) die("GEN_FAIL:" + gen.status);
+    vk = (await gen.json()).key;
+    const chat = await fetch("http://172.32.40.10:4000/v1/chat/completions", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
+      body: JSON.stringify({model: "MiniMax-M3.1-Flash", messages: [{role: "user", content: "ping"}], max_tokens: 8})
+    });
+    const chatBody = await chat.text();
+    if (!chat.ok) die("CHAT_FAIL:" + chat.status + ":" + chatBody.slice(0, 200));
+    const img = await fetch("http://172.32.40.10:4000/v1/images/generations", {
+      method: "POST",
+      headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
+      body: JSON.stringify({model: "gpt-image-2.6-flare", prompt: "smoke", n: 1, size: "1024x1024"})
+    });
+    const imgBody = await img.text();
+    if (!img.ok) die("IMG_FAIL:" + img.status + ":" + imgBody.slice(0, 200));
+    if (!imgBody.includes("b64_json") && !imgBody.includes("url")) die("IMG_SHAPE:" + imgBody.slice(0, 200));
+    console.log("LLM_CHAIN_OK")
+  } finally {
+    // finally 语义吊销（评审二轮 P3）：chat/img 任何一步失败或抛错时
+    // 临时虚拟密钥也必须吊销——此前只在成功路径 delete，探针失败会在
+    // 密钥账本上留 max_budget=0.01 的孤儿测试密钥。
+    if (vk) {
+      await fetch("http://172.32.40.10:4000/key/delete", {
+        method: "POST",
+        headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+        body: JSON.stringify({keys: [vk]})
+      }).catch(() => {});
+    }
+  }
+})().catch(e => {
+  if (e.message !== "probe-abort") console.log("ERR:" + e.message);
+  process.exit(1)
+})
+' 2>&1) || true
+  if echo "$LLM_TEST" | grep -q LLM_CHAIN_OK; then
+    ok "真实上游探针：文本+生图各一次（真实计费，操作人显式 --llm-chain）"
+  else
+    bad "真实上游探针" "$(echo "$LLM_TEST" | head -c 300)"
+  fi
 fi
 
 # 研学后端：实例视角（tenant 网内的容器里 curl study-backend）
@@ -85,7 +281,7 @@ fetch("http://172.32.40.11:8896/api/materials").then(r => r.json()).then(j => {
 echo "$STUDY_TEST" | grep -q STUDY_OK && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oP 'materials=\d+')）" \
   || bad "研学后端" "$(echo "$STUDY_TEST" | head -c 200)"
 
-if [ "${1:-}" = "--quick" ]; then
+if [ "$QUICK" = "1" ]; then
   echo; echo "── quick 模式到此结束"
   echo "PASS=$PASS FAIL=$FAIL"
   [ "$FAIL" -eq 0 ] && echo "SMOKE PASS (quick)" || echo "SMOKE FAIL"
