@@ -1,0 +1,8 @@
+{
+  "run:start": [{ "name": "event-log", "cmd": "node hooks/event-log.mjs" }],
+  "case:after": [{ "name": "event-log", "cmd": "node hooks/event-log.mjs" }],
+  "case:failed": [{ "name": "event-log", "cmd": "node hooks/event-log.mjs" }],
+  "loop:iteration:end": [{ "name": "event-log", "cmd": "node hooks/event-log.mjs" }],
+  "loop:fix": [{ "name": "event-log", "cmd": "node hooks/event-log.mjs" }],
+  "loop:end": [{ "name": "event-log", "cmd": "node hooks/event-log.mjs" }]
+}

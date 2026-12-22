@@ -10,7 +10,7 @@
  *   /admin/usage      用量面板（每用户当日+累计，全局汇总）
  */
 
-import type { PlatformModelRow, PlatformPluginRow } from "../platform/types.ts";
+import type { PlatformModelHealthRow, PlatformModelRow, PlatformPluginRow, RouteGroupRow } from "../platform/types.ts";
 import type { PluginCenterView } from "../platform/service.ts";
 import type { PluginPackageDetails } from "../platform/plugin-package.ts";
 import type { AdminInstanceView, AdminInviteView, AdminUserView, UsageTotals } from "../admin/service.ts";
@@ -234,6 +234,43 @@ const ADMIN_CSS = `
   .kv { display:grid; grid-template-columns:92px 1fr; gap:8px 12px; font-size:var(--admin-fs-sm); }
   .kv dt { color:var(--admin-muted); }
   .kv dd { margin:0; color:var(--admin-text-2); word-break:break-all; }
+  /* ── 添加/调整模型：服务商 → 接口地址 → 密钥 → 获取可用模型 → 测试连接 ── */
+  .probe-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:14px; }
+  .probe-status { font-size:var(--admin-fs-xs); line-height:1.6; margin-top:8px; min-height:18px; color:var(--admin-muted); word-break:break-word; }
+  .probe-status.ok { color:var(--admin-success); }
+  .probe-status.err { color:var(--admin-danger); }
+  .probe-status.busy { color:var(--admin-info); }
+  .pick-box { margin-top:10px; padding:12px; border:1px solid var(--admin-border); border-radius:var(--admin-radius-sm); background:var(--admin-surface-muted); }
+  .pick-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .pick-head .sub { margin-top:0; }
+  .model-filter { margin-top:8px; }
+  .mchips { display:flex; flex-wrap:wrap; gap:6px; max-height:260px; overflow:auto; margin-top:8px; }
+  .mchip {
+    display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 10px;
+    border:1px solid var(--admin-border); border-radius:var(--admin-radius-pill);
+    background:var(--admin-surface); color:var(--admin-text-2); cursor:pointer;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.5;
+  }
+  .mchip:hover { border-color:var(--admin-primary); }
+  .mchip.on { border-color:var(--admin-primary); background:var(--admin-primary); color:#fff; }
+  .mchip .tdot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--admin-muted); opacity:.35; }
+  .mchip[data-test-state="busy"] .tdot { background:var(--admin-info); opacity:1; }
+  .mchip[data-test-state="ok"] .tdot { background:var(--admin-success); opacity:1; }
+  .mchip[data-test-state="bad"] .tdot { background:var(--admin-danger); opacity:1; }
+  .mchip.on .tdot { background:#fff; opacity:.7; }
+  .field-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0 5px; }
+  .field-head label { margin:0; }
+  .field-tools { display:inline-flex; gap:6px; align-items:center; }
+  .btnlink {
+    display:inline-flex; align-items:center; height:28px; padding:0 10px; border-radius:var(--admin-radius-sm);
+    border:1px solid var(--admin-border-strong); background:var(--admin-surface); cursor:pointer;
+    font-size:var(--admin-fs-xs); font-weight:600; color:var(--admin-text-2); text-decoration:none; white-space:nowrap;
+  }
+  .btnlink:hover { background:var(--admin-surface-muted); border-color:var(--admin-placeholder); }
+  .btnlink[hidden] { display:none; }
+  @keyframes rowflash { from { background:var(--admin-success-soft); } to { background:transparent; } }
+  tr.row-new { animation:rowflash 1.8s ease-out; }
+  button:disabled { opacity:.6; cursor:default; }
   /* ── 响应式：900px 以下侧栏变顶部横向区 ── */
   @media (max-width:900px) {
     .admin-shell { flex-direction:column; }
@@ -261,12 +298,164 @@ const ADMIN_CSS = `
   }
 `;
 
-export type AdminTab = "users" | "invites" | "instances" | "usage" | "credits" | "models" | "plugins" | "radar" | "none";
+export type AdminTab = "users" | "invites" | "instances" | "usage" | "credits" | "models" | "routes" | "plugins" | "radar" | "none";
 
 /**
- * 管理台的少量内联交互（复制邀请语句、危险动作确认、列表筛选、改价预览）。
+ * 管理台的少量内联交互（复制邀请语句、危险动作确认、列表筛选、改价预览、模型探测）。
  * 都是纯静态字符串，不含任何用户输入插值；CSP 由 ADMIN_CSP 放行内联脚本。
  */
+/**
+ * 从粘贴的文字里认出「一个接口配置」的浏览器端解析器（借鉴 magpie 的 pasteread.js：curlOf / envOf / plainOf）。
+ * 能读：curl 示例命令、export/set/.env 形式的环境变量行、「Base URL + Key」两行文字、单独一个接口地址。
+ * 返回 { from, apiBase, apiKey, model, protocol, placeholder } 或 null（null 表示不是配置，交给浏览器正常粘贴）。
+ * 导出仅为单测能直接加载它；运行时拼进 ADMIN_SCRIPT。
+ */
+export const PASTE_PARSE_JS = `
+function pasteClean(text) {
+  return String(text || "")
+    .replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, "")
+    .replace(/[\\u00a0\\u2000-\\u200a\\u202f\\u3000]/g, " ")
+    .replace(/\\uff1d/g, "=").replace(/\\uff1a/g, ":")
+    .replace(/[\\u201c\\u201d\\u201e]/g, '"').replace(/[\\u2018\\u2019]/g, "'")
+    .trim();
+}
+function pasteStandIn(v) {
+  return !v || /^(\\$|%|<|\\{\\{|\\[|your[_-]?|api[_-]?key|x{6,}|\\.\\.\\.)/i.test(v);
+}
+function pasteSplitWords(s) {
+  var words = [], w = null, i = 0;
+  while (i < s.length) {
+    var c = s[i];
+    if (/\\s/.test(c)) { if (w !== null) { words.push(w); w = null; } i++; continue; }
+    if (w === null) w = "";
+    if (c === "'") {
+      var j = i + 1;
+      for (;;) {
+        var k = s.indexOf("'", j);
+        if (k < 0) { w += s.slice(j); i = s.length; break; }
+        w += s.slice(j, k); i = k + 1; break;
+      }
+    } else if (c === '"') {
+      for (i++; i < s.length && s[i] !== '"'; i++) {
+        if (s[i] === "\\\\" && /["\\\\$]/.test(s[i + 1] || "")) i++;
+        w += s[i] || "";
+      }
+      i++;
+    } else if (c === "\\\\") { w += s[i + 1] || ""; i += 2; }
+    else { w += c; i++; }
+  }
+  if (w !== null) words.push(w);
+  return words;
+}
+function pasteUrlBase(raw) {
+  var m = /^(https?:\\/\\/[^?#\\s]*?)\\/{0,}(\\/chat\\/completions|\\/responses|\\/messages)?\\/*(?:[?#].*)?$/i.exec(String(raw || "").trim());
+  if (!m) return null;
+  var protocol = "openai";
+  if (m[2] && m[2].toLowerCase() !== "/chat/completions") protocol = m[2].toLowerCase().replace("/", "");
+  return { apiBase: m[1].replace(/\\/+$/, ""), protocol: protocol };
+}
+function pasteCurl(text) {
+  var s = pasteClean(text);
+  var head = /^curl(?:\\.exe)?(?=\\s)/i.exec(s);
+  if (!head) return null;
+  s = s.slice(head[0].length).replace(/(?:\\\\|\\^|\\x60)[ \\t]*\\r?\\n/g, " ");
+  var words = pasteSplitWords(s);
+  var valued = /^(-[HdXuoAeFbcmT]|--(header|data|data-raw|data-binary|data-ascii|data-urlencode|json|request|url|user|output|user-agent|referer|form|cookie|max-time|connect-timeout|proxy|upload-file|retry))$/;
+  var url = "", body = "", headers = [];
+  for (var i = 0; i < words.length; i++) {
+    var x = words[i], opt = x, val = null;
+    if (/^-H./.test(x)) { opt = "-H"; val = x.slice(2); }
+    else if (/^-d./.test(x)) { opt = "-d"; val = x.slice(2); }
+    else if (valued.test(x)) val = words[++i] || "";
+    else if (x.charAt(0) === "-") continue;
+    else { if (!url) url = x; continue; }
+    if (opt === "-H" || opt === "--header") headers.push(val);
+    else if (opt === "--url") url = val;
+    else if (/^(-d|--data(-raw|-binary|-ascii)?|--json)$/.test(opt) && val.charAt(0) !== "@") body = val;
+  }
+  var out = { from: "curl", apiBase: "", apiKey: "", model: "", protocol: "openai", placeholder: "" };
+  if (url) {
+    var u = pasteUrlBase(url);
+    if (u) { out.apiBase = u.apiBase; out.protocol = u.protocol; }
+  }
+  for (var h = 0; h < headers.length; h++) {
+    var hm = /^\\s*(authorization|x-api-key|api-key)\\s*:\\s*(.*?)\\s*$/i.exec(headers[h]);
+    if (!hm) continue;
+    var hv = hm[1].toLowerCase() === "authorization" ? hm[2].replace(/^bearer\\s+/i, "") : hm[2];
+    if (!hv) continue;
+    if (pasteStandIn(hv)) out.placeholder = hv; else out.apiKey = hv;
+    break;
+  }
+  var bodies = [body, body.replace(/\\\\"/g, '"')];
+  for (var b = 0; b < bodies.length; b++) {
+    try {
+      var j = JSON.parse(bodies[b]);
+      if (j && typeof j.model === "string" && j.model.trim()) { out.model = j.model.trim(); break; }
+    } catch (e) { /* 请求体不是 JSON，忽略 */ }
+  }
+  return out;
+}
+function pasteEnv(text) {
+  var s = pasteClean(text);
+  if (s.length > 12000) return null;
+  var out = { from: "text", apiBase: "", apiKey: "", model: "", protocol: "openai", placeholder: "" };
+  var found = false;
+  var um = /https?:\\/\\/[^\\s"'<>\\uff0c\\u3002\\uff1b\\u3001]+/i.exec(s);
+  if (um) {
+    var u = pasteUrlBase(um[0].replace(/[),.;:\\uff09]+$/g, ""));
+    if (u) { out.apiBase = u.apiBase; out.protocol = u.protocol; found = true; }
+  }
+  var re = /(?:^|[\\s;&])(?:(?:export|set|setx|env)\\s+|\\$env:)?["']?([A-Za-z_][A-Za-z0-9_]*)["']?\\s*=\\s*("[^"]*"|'[^']*'|[^\\s;&]+)/g;
+  var m;
+  while ((m = re.exec(s))) {
+    var name = m[1], val = m[2].replace(/^(["'])([\\s\\S]*)\\1$/, "$2").trim();
+    if (!val) continue;
+    if (/^https?:\\/\\//i.test(val) && /(BASE_URL|API_BASE|API_BASE_URL|API_URL|ENDPOINT|HOST|URL|BASE)$/i.test(name)) {
+      var ub = pasteUrlBase(val);
+      if (ub && !out.apiBase) { out.apiBase = ub.apiBase; out.protocol = ub.protocol; found = true; }
+    } else if (/(API_KEY|KEY|TOKEN|SECRET)$/i.test(name) && !/MODEL/i.test(name) && val.length >= 8) {
+      if (pasteStandIn(val)) out.placeholder = out.placeholder || val;
+      else if (!out.apiKey) { out.apiKey = val; found = true; }
+    } else if (/MODEL$/i.test(name) && !out.model) {
+      out.model = val; found = true;
+    }
+  }
+  if (!out.apiKey && !out.placeholder && um) {
+    var rest = s.slice(0, um.index) + " " + s.slice(um.index + um[0].length);
+    var lm = /(?:api[\\s_-]*key|key|token|secret|\\u5bc6\\u94a5|\\u4ee4\\u724c)\\s*[:\\uff1a=]?\\s*["']?([A-Za-z0-9][A-Za-z0-9._\\-]{11,})/i.exec(rest);
+    if (lm) {
+      if (pasteStandIn(lm[1])) out.placeholder = lm[1];
+      else { out.apiKey = lm[1]; found = true; }
+    } else {
+      var ws = rest.split(/[\\s"',\\uff0c;\\uff1b|]+/);
+      for (var w = 0; w < ws.length; w++) {
+        var x = ws[w].replace(/^[^\\w]+|[^\\w=]+$/g, "");
+        if (/^(sk|ak|pk|rk|cr|ms|tp|fk|key)[-_]/i.test(x) && x.length >= 12) {
+          if (pasteStandIn(x)) out.placeholder = x; else { out.apiKey = x; found = true; }
+          break;
+        }
+      }
+    }
+  }
+  if (!out.model) {
+    var direct = /\\bmodel\\s*[:=]\\s*["']?([A-Za-z0-9][A-Za-z0-9._:\\/@-]{1,120})["']?/i.exec(s);
+    if (direct) { out.model = direct[1]; found = true; }
+  }
+  if (!found || (!out.apiBase && !out.apiKey)) return null;
+  return out;
+}
+function parseSetupPaste(text) {
+  var raw = String(text || "");
+  if (!raw.trim()) return null;
+  var curl = pasteCurl(raw);
+  if (curl) {
+    if (!curl.apiBase && !curl.apiKey) return null;
+    return curl;
+  }
+  return pasteEnv(raw);
+}
+`;
+
 const ADMIN_SCRIPT = `<script>
 (function () {
   function copyText(text, button) {
@@ -375,6 +564,305 @@ const ADMIN_SCRIPT = `<script>
       if (empty) empty.hidden = visible !== 0;
     }
   });
+
+  /* ── 添加/调整模型：选服务商 → 填密钥 → 获取可用模型 → 测试连接 ──
+     密钥只在本次请求里发给同源后端，不写入页面、不存浏览器存储。
+     交互参照 magpie（yetone/magpie）的添加渠道表单：预设只问密钥、可粘贴 curl 自动填、
+     获取模型仅查询不保存、模型列表可筛选点选、每个模型一枚测试状态点。 */
+  ${PASTE_PARSE_JS}
+  function setProbeStatus(box, kind, text) {
+    var status = box.querySelector("[data-probe-status]");
+    if (!status) return;
+    status.className = "probe-status" + (kind ? " " + kind : "");
+    status.textContent = text || "";
+  }
+  function sanitizeModelName(value) {
+    return String(value || "").replace(/[^A-Za-z0-9._:-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
+  }
+  function clearPickBox(box) {
+    var pickBox = box.querySelector("[data-model-pick-box]");
+    if (pickBox) pickBox.hidden = true;
+    var chips = box.querySelector("[data-model-chips]");
+    if (chips) {
+      while (chips.firstChild) chips.removeChild(chips.firstChild);
+    }
+    var filter = box.querySelector("[data-model-filter]");
+    if (filter) { filter.value = ""; filter.hidden = true; }
+    var count = box.querySelector("[data-model-count]");
+    if (count) count.textContent = "";
+    var more = box.querySelector("[data-model-more]");
+    if (more) { more.hidden = true; more.textContent = ""; }
+    box._probeModels = [];
+    box._testStates = {};
+  }
+  function syncVendorMeta(box) {
+    var select = box.querySelector("[data-vendor]");
+    var opt = select && select.options ? select.options[select.selectedIndex] : null;
+    var url = opt ? opt.getAttribute("data-keys-url") || "" : "";
+    var link = box.querySelector("[data-keys-link]");
+    if (!link) return;
+    if (url) { link.href = url; link.hidden = false; }
+    else { link.removeAttribute("href"); link.hidden = true; }
+  }
+  function syncVendorFromBase(box) {
+    var baseEl = box.querySelector("[data-apibase]");
+    var select = box.querySelector("[data-vendor]");
+    if (!baseEl || !select) return;
+    var normalized = String(baseEl.value || "").trim().replace(/\\/+$/, "");
+    var match = "custom";
+    for (var i = 0; i < select.options.length; i++) {
+      var option = select.options[i];
+      if (option.getAttribute("data-base") === normalized) { match = option.value; break; }
+    }
+    select.value = match;
+    syncVendorMeta(box);
+  }
+  /* 模型列表画成可点选的标签（单选用途：平台里一行模型只对应一个上游模型）。
+     数量多时提供筛选框，最多画 120 个，其余提示用关键词缩小范围。 */
+  function renderModelChips(box) {
+    var chips = box.querySelector("[data-model-chips]");
+    if (!chips) return;
+    var list = Array.isArray(box._probeModels) ? box._probeModels : [];
+    var states = box._testStates || {};
+    var upstreamEl = box.querySelector("[data-upstream]");
+    var selected = upstreamEl ? String(upstreamEl.value || "").trim() : "";
+    var filterEl = box.querySelector("[data-model-filter]");
+    var keyword = filterEl ? String(filterEl.value || "").trim().toLowerCase() : "";
+    var matched = keyword ? list.filter(function (id) { return id.toLowerCase().indexOf(keyword) !== -1; }) : list;
+    var shown = matched.slice(0, 120);
+    while (chips.firstChild) chips.removeChild(chips.firstChild);
+    if (!shown.length) {
+      var none = document.createElement("span");
+      none.className = "sub";
+      none.textContent = keyword ? "没有匹配「" + keyword + "」的模型，换个关键词试试。" : "没有可选的模型。";
+      chips.appendChild(none);
+    }
+    shown.forEach(function (id) {
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "mchip" + (id === selected ? " on" : "");
+      chip.setAttribute("data-model-chip", "");
+      chip.setAttribute("data-pick-id", id);
+      chip.setAttribute("role", "option");
+      chip.setAttribute("aria-selected", id === selected ? "true" : "false");
+      chip.title = id + "（点一下填入）";
+      var dot = document.createElement("span");
+      dot.className = "tdot";
+      chip.appendChild(dot);
+      chip.appendChild(document.createTextNode(id));
+      if (states[id]) chip.setAttribute("data-test-state", states[id]);
+      chips.appendChild(chip);
+    });
+    var count = box.querySelector("[data-model-count]");
+    if (count) count.textContent = keyword ? "符合 " + matched.length + " 个 / 共 " + list.length + " 个" : "共 " + list.length + " 个";
+    var more = box.querySelector("[data-model-more]");
+    if (more) {
+      if (matched.length > shown.length) {
+        more.hidden = false;
+        more.textContent = "还有 " + (matched.length - shown.length) + " 个没显示，输入关键词可以缩小范围。";
+      } else { more.hidden = true; more.textContent = ""; }
+    }
+  }
+  function postProbe(url, params) {
+    return fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8", "accept": "application/json" },
+      body: params.toString()
+    }).then(function (response) {
+      return response.json().then(function (data) { return data; }, function () {
+        return { ok: false, message: response.status === 429 ? "探测太频繁了，请等一分钟再试。" : "服务器返回了看不懂的内容，请稍后再试。" };
+      });
+    }, function () {
+      return { ok: false, message: "请求没有发出去，请检查网络后再试。" };
+    });
+  }
+  document.addEventListener("change", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.matches("[data-vendor]")) {
+      var box = target.closest("[data-model-flow]");
+      if (!box) return;
+      var option = target.options ? target.options[target.selectedIndex] : null;
+      var base = option ? option.getAttribute("data-base") || "" : "";
+      var apiBaseInput = box.querySelector("[data-apibase]");
+      if (base && apiBaseInput) apiBaseInput.value = base;
+      if (!base && apiBaseInput) apiBaseInput.focus();
+      clearPickBox(box);
+      setProbeStatus(box, "", "");
+      syncVendorMeta(box);
+      return;
+    }
+    if (target.matches("[data-kind]")) {
+      var flowKind = target.closest("[data-model-flow]");
+      if (!flowKind) return;
+      var textOnly = flowKind.querySelectorAll("[data-text-pricing]");
+      for (var i = 0; i < textOnly.length; i++) textOnly[i].hidden = target.value === "image";
+      return;
+    }
+  });
+  document.addEventListener("input", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.matches("[data-model-filter]")) {
+      var filterBox = target.closest("[data-model-flow]");
+      if (filterBox) renderModelChips(filterBox);
+      return;
+    }
+    if (target.matches("[data-apibase],[data-apikey]")) {
+      var box = target.closest("[data-model-flow]");
+      if (!box) return;
+      clearPickBox(box);
+      setProbeStatus(box, "", "");
+      if (target.matches("[data-apibase]")) syncVendorFromBase(box);
+    }
+  });
+  /* 把服务商的 curl 示例、环境变量行或「地址 + Key」两行文字粘进接口地址/API Key 框时，
+     自动拆开填到对应字段（借鉴 magpie 的 curlOf / envOf / plainOf）。 */
+  document.addEventListener("paste", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    if (!target.matches("[data-apibase],[data-apikey]")) return;
+    var data = event.clipboardData || window.clipboardData;
+    var text = data ? data.getData("text") : "";
+    var parsed = parseSetupPaste(text);
+    if (!parsed) return;
+    var box = target.closest("[data-model-flow]");
+    if (!box) return;
+    event.preventDefault();
+    var took = [];
+    if (parsed.apiBase) {
+      var baseEl = box.querySelector("[data-apibase]");
+      if (baseEl) { baseEl.value = parsed.apiBase; took.push("接口地址"); }
+    }
+    if (parsed.apiKey) {
+      var keyEl = box.querySelector("[data-apikey]");
+      if (keyEl) { keyEl.value = parsed.apiKey; took.push("API Key"); }
+    }
+    if (parsed.model) {
+      var upEl = box.querySelector("[data-upstream]");
+      if (upEl && !String(upEl.value || "").trim()) { upEl.value = parsed.model; took.push("模型 " + parsed.model); }
+      var nmEl = box.querySelector("[data-modelname]");
+      if (nmEl && !String(nmEl.value || "").trim()) nmEl.value = sanitizeModelName(parsed.model);
+    }
+    syncVendorFromBase(box);
+    clearPickBox(box);
+    var bad = parsed.protocol && parsed.protocol !== "openai";
+    var message = took.length ? "已从粘贴的内容里读出并填好：" + took.join(" · ") + "。" : "粘贴的内容里没有可直接填入的字段。";
+    if (bad) message += "注意：这段示例不是 OpenAI 对话接口（本平台只接 OpenAI 兼容的 /chat/completions），请核对接口地址。";
+    if (parsed.placeholder) message += "示例里的密钥是占位符，请换成你自己的 API Key。";
+    setProbeStatus(box, bad ? "err" : "ok", message);
+  });
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    var eyeBtn = target.closest("[data-key-eye]");
+    if (eyeBtn) {
+      var eyeBox = eyeBtn.closest("[data-model-flow]");
+      var keyInput = eyeBox ? eyeBox.querySelector("[data-apikey]") : null;
+      if (keyInput) {
+        var showing = keyInput.type === "text";
+        keyInput.type = showing ? "pass" + "word" : "text";
+        eyeBtn.textContent = showing ? "显示" : "隐藏";
+        eyeBtn.setAttribute("aria-pressed", showing ? "false" : "true");
+        eyeBtn.setAttribute("title", showing ? "显示刚填的密钥" : "隐藏密钥");
+        keyInput.focus();
+      }
+      return;
+    }
+    var chip = target.closest("[data-model-chip]");
+    if (chip) {
+      var chipBox = chip.closest("[data-model-flow]");
+      if (!chipBox) return;
+      var picked = chip.getAttribute("data-pick-id") || "";
+      if (!picked) return;
+      var upField = chipBox.querySelector("[data-upstream]");
+      if (upField) upField.value = picked;
+      var nameField = chipBox.querySelector("[data-modelname]");
+      if (nameField && !String(nameField.value || "").trim()) nameField.value = sanitizeModelName(picked);
+      renderModelChips(chipBox);
+      return;
+    }
+    var modelsBtn = target.closest("[data-probe-models]");
+    var testBtn = target.closest("[data-probe-test]");
+    if (!modelsBtn && !testBtn) return;
+    var box = target.closest("[data-model-flow]");
+    if (!box) return;
+    function field(selector) {
+      var el = box.querySelector(selector);
+      return el ? String(el.value || "").trim() : "";
+    }
+    var apiBase = field("[data-apibase]");
+    var apiKey = field("[data-apikey]");
+    var upstreamValue = field("[data-upstream]");
+    var kindValue = field("[data-kind]") === "image" ? "image" : "text";
+    var modelId = box.getAttribute("data-model-id") || "";
+    if (!apiBase) { setProbeStatus(box, "err", "请先填写接口地址（选服务商会自动填好）。"); return; }
+    if (!apiKey && !modelId) { setProbeStatus(box, "err", "请先粘贴 API Key（渠道密钥）。"); return; }
+    var params = new URLSearchParams();
+    params.set("apiBase", apiBase);
+    params.set("apiKey", apiKey);
+    if (modelId) params.set("modelId", modelId);
+    if (modelsBtn) {
+      modelsBtn.disabled = true;
+      setProbeStatus(box, "busy", "正在向服务商查询可用模型（只查询，不会保存）…");
+      postProbe("/admin/models/probe", params).then(function (data) {
+        modelsBtn.disabled = false;
+        if (!data || !data.ok) {
+          clearPickBox(box);
+          setProbeStatus(box, "err", (data && data.message) || "获取失败，请稍后再试。");
+          return;
+        }
+        var list = Array.isArray(data.models) ? data.models : [];
+        var pickBox = box.querySelector("[data-model-pick-box]");
+        var filterEl = box.querySelector("[data-model-filter]");
+        if (!pickBox) return;
+        box._probeModels = list;
+        box._testStates = {};
+        if (!list.length) {
+          clearPickBox(box);
+          setProbeStatus(box, "err", "密钥有效，但上游没有返回任何模型。请在「渠道里的模型名」里手动填写。");
+          return;
+        }
+        if (filterEl) { filterEl.value = ""; filterEl.hidden = list.length <= 24; }
+        pickBox.hidden = false;
+        renderModelChips(box);
+        var seconds = data.durationMs ? "，耗时 " + (data.durationMs / 1000).toFixed(1) + " 秒" : "";
+        if (upstreamValue) {
+          if (list.indexOf(upstreamValue) !== -1) {
+            setProbeStatus(box, "ok", "找到 " + list.length + " 个可用模型" + seconds + "。当前填写的「" + upstreamValue + "」还在列表里，已选中。");
+          } else {
+            setProbeStatus(box, "err", "找到 " + list.length + " 个可用模型" + seconds + "。注意：当前填写的「" + upstreamValue + "」不在列表里，可能已下线或改名，请重新选一个。");
+          }
+          return;
+        }
+        setProbeStatus(box, "ok", "找到 " + list.length + " 个可用模型" + seconds + "。点一个模型名就会填入，列表只用于挑选，不会自动保存。");
+      });
+      return;
+    }
+    if (!upstreamValue) { setProbeStatus(box, "err", "请先点「获取可用模型」选一个模型，或在「渠道里的模型名」里手动填写。"); return; }
+    params.set("upstreamModel", upstreamValue);
+    params.set("kind", kindValue);
+    testBtn.disabled = true;
+    var testStates = box._testStates || (box._testStates = {});
+    testStates[upstreamValue] = "busy";
+    renderModelChips(box);
+    setProbeStatus(box, "busy", "正在用「" + upstreamValue + "」连接上游测试…");
+    postProbe("/admin/models/test", params).then(function (data) {
+      testBtn.disabled = false;
+      if (!data) {
+        testStates[upstreamValue] = "bad";
+        renderModelChips(box);
+        setProbeStatus(box, "err", "测试没有返回结果，请稍后再试。");
+        return;
+      }
+      testStates[upstreamValue] = data.ok ? "ok" : "bad";
+      renderModelChips(box);
+      var seconds = data.durationMs ? "（" + (data.durationMs / 1000).toFixed(1) + " 秒）" : "";
+      setProbeStatus(box, data.ok ? "ok" : "err", (data.message || (data.ok ? "连接正常。" : "连接失败。")) + (data.ok ? seconds : ""));
+    });
+  });
+  document.querySelectorAll("[data-model-flow]").forEach(syncVendorMeta);
   refreshPricing();
 })();
 </script>`;
@@ -393,6 +881,7 @@ function adminNavigation(activeTab: AdminTab): string {
     ["Agent 基础设施", [
       ["instances", "工作台实例", "/admin/instances"],
       ["models", "模型管理", "/admin/models"],
+      ["routes", "路由组（主备）", "/admin/routes"],
       ["plugins", "插件管理", "/admin/plugins"],
       ["radar", "商机服务管理", "/admin/radar"],
     ]],
@@ -823,18 +1312,208 @@ export function renderAdminUsagePage(options: {
   );
 }
 
-// ── 模型管理（2026-12-04） ───────────────────────────────────────
+// ── 模型管理（2026-12-04；2026-12-18 加入服务商预设、获取可用模型、测试连接、调整模型） ──
+
+/** 常用服务商预设（均为 OpenAI 兼容接口，与网关 addModel 的 openai/ 前缀匹配）。地址仅是缺省值，可随时改。 */
+export type VendorPresetGroup = "cn" | "relay" | "global";
+
+export interface VendorPreset {
+  id: string;
+  label: string;
+  apiBase: string;
+  group: VendorPresetGroup;
+  /** 服务商后台的 API Key 页面（取自 magpie internal/provider/presets.go 的 KeysURL，去掉其推广参数）。 */
+  keysUrl?: string;
+  /** 套餐 / 区域备注。 */
+  note?: string;
+}
+
+/**
+ * 常用服务商预设：数据直接对照开源项目 magpie（github.com/yetone/magpie，MIT）
+ * 的 internal/provider/presets.go（main 分支，2026-12）。地址均是 OpenAI 兼容入口（与网关 addModel 的
+ * openai/ 前缀匹配），选预设只填接口地址，密钥仍需管理员自己到服务商后台获取。
+ * 同一家厂商的「按量付费 / 套餐」地址不同（magpie 里是 Region），这里拆成独立选项。
+ */
+export const VENDOR_PRESETS: VendorPreset[] = [
+  { id: "deepseek", label: "DeepSeek 深度求索", apiBase: "https://api.deepseek.com/v1", group: "cn", keysUrl: "https://platform.deepseek.com/api_keys" },
+  { id: "moonshot-cn", label: "月之暗面 Kimi（国内站）", apiBase: "https://api.moonshot.cn/v1", group: "cn", keysUrl: "https://platform.kimi.com/console/api-keys" },
+  { id: "minimax-cn", label: "MiniMax（国内站）", apiBase: "https://api.minimaxi.com/v1", group: "cn", keysUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key" },
+  { id: "zhipu", label: "智谱 BigModel（GLM 按量付费）", apiBase: "https://open.bigmodel.cn/api/paas/v4", group: "cn", keysUrl: "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys" },
+  { id: "zhipu-coding", label: "智谱 BigModel（GLM Coding Plan 套餐）", apiBase: "https://open.bigmodel.cn/api/coding/paas/v4", group: "cn", keysUrl: "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys", note: "套餐专用地址" },
+  { id: "dashscope", label: "阿里云百炼（通义千问）", apiBase: "https://dashscope.aliyuncs.com/compatible-mode/v1", group: "cn", keysUrl: "https://bailian.console.aliyun.com/?tab=model#/api-key" },
+  { id: "volcengine", label: "火山方舟（按量付费）", apiBase: "https://ark.cn-beijing.volces.com/api/v3", group: "cn", keysUrl: "https://ark.volcengine.com/region:cn-beijing/apikey" },
+  { id: "volcengine-coding", label: "火山方舟（Coding Plan 套餐）", apiBase: "https://ark.cn-beijing.volces.com/api/coding/v3", group: "cn", keysUrl: "https://ark.volcengine.com/region:cn-beijing/apikey", note: "套餐专用地址" },
+  { id: "volcengine-agent", label: "火山方舟（Agent Plan 套餐）", apiBase: "https://ark.cn-beijing.volces.com/api/plan/v3", group: "cn", keysUrl: "https://ark.volcengine.com/region:cn-beijing/apikey", note: "套餐专用地址" },
+  { id: "stepfun", label: "阶跃星辰 StepFun", apiBase: "https://api.stepfun.com/v1", group: "cn", keysUrl: "https://platform.stepfun.com/interface-key" },
+  { id: "tencent", label: "腾讯云 TokenHub（按量付费）", apiBase: "https://tokenhub.tencentmaas.com/v1", group: "cn", keysUrl: "https://console.cloud.tencent.com/tokenhub/apikey" },
+  { id: "qianfan", label: "百度千帆（按量付费）", apiBase: "https://qianfan.baidubce.com/v2", group: "cn", keysUrl: "https://console.bce.baidu.com/iam/#/iam/apikey/list" },
+  { id: "siliconflow", label: "硅基流动 SiliconFlow（国内站）", apiBase: "https://api.siliconflow.cn/v1", group: "relay", keysUrl: "https://cloud.siliconflow.cn/account/ak" },
+  { id: "siliconflow-intl", label: "硅基流动 SiliconFlow（国际站）", apiBase: "https://api.siliconflow.com/v1", group: "relay", keysUrl: "https://cloud.siliconflow.com/account/ak", note: "国际站另注册账号、余额按美元计" },
+  { id: "openrouter", label: "OpenRouter（聚合渠道）", apiBase: "https://openrouter.ai/api/v1", group: "relay", keysUrl: "https://openrouter.ai/keys" },
+  { id: "openai", label: "OpenAI", apiBase: "https://api.openai.com/v1", group: "global", keysUrl: "https://platform.openai.com/api-keys" },
+  { id: "gemini", label: "Google Gemini（OpenAI 兼容）", apiBase: "https://generativelanguage.googleapis.com/v1beta/openai", group: "global", keysUrl: "https://aistudio.google.com/apikey", note: "Gemini Developer API" },
+  { id: "moonshot", label: "月之暗面 Kimi（国际站）", apiBase: "https://api.moonshot.ai/v1", group: "global", keysUrl: "https://platform.kimi.ai/console/api-keys" },
+  { id: "minimax", label: "MiniMax（国际站）", apiBase: "https://api.minimax.io/v1", group: "global", keysUrl: "https://platform.minimax.io/user-center/basic-information/interface-key" },
+];
+
+export const VENDOR_GROUP_LABELS: Record<VendorPresetGroup, string> = {
+  cn: "国内服务商（厂商直连）",
+  relay: "聚合 / 中转渠道（一个密钥用多家模型）",
+  global: "海外服务商",
+};
+
+interface ModelFormValues {
+  modelName: string;
+  kind: "text" | "image";
+  apiBase: string;
+  upstreamModel: string;
+  displayPrice: string;
+  inputPrice: string;
+  outputPrice: string;
+  contextWindow: string;
+  maxTokens: string;
+}
+
+const EMPTY_MODEL_FORM: ModelFormValues = {
+  modelName: "",
+  kind: "text",
+  apiBase: "",
+  upstreamModel: "",
+  displayPrice: "",
+  inputPrice: "",
+  outputPrice: "",
+  contextWindow: "",
+  maxTokens: "",
+};
+
+function vendorOptions(apiBase: string): string {
+  const normalized = apiBase.trim().replace(/\/+$/, "");
+  const matched = VENDOR_PRESETS.find((preset) => preset.apiBase === normalized);
+  const custom = `<option value="custom" data-base=""${matched ? "" : " selected"}>自定义（OpenAI 兼容接口，手动填地址）</option>`;
+  const groups: VendorPresetGroup[] = ["cn", "relay", "global"];
+  const grouped = groups
+    .map((group) => {
+      const items = VENDOR_PRESETS.filter((preset) => preset.group === group)
+        .map((preset) => {
+          // 属性顺序保持 value → data-base → selected → data-keys-url（测试与脚本都按这个读）。
+          const selected = matched?.id === preset.id ? " selected" : "";
+          const keys = preset.keysUrl ? ` data-keys-url="${escapeHtml(preset.keysUrl)}"` : "";
+          const title = preset.note ? ` title="${escapeHtml(preset.note)}"` : "";
+          return `<option value="${escapeHtml(preset.id)}" data-base="${escapeHtml(preset.apiBase)}"${selected}${keys}${title}>${escapeHtml(preset.label)}</option>`;
+        })
+        .join("");
+      return `<optgroup label="${escapeHtml(VENDOR_GROUP_LABELS[group])}">${items}</optgroup>`;
+    })
+    .join("");
+  return custom + grouped;
+}
+
+/**
+ * 「添加模型」与「调整模型」共用的表单：服务商 → 接口地址 → 密钥 → 获取可用模型 → 测试连接 → 保存。
+ * 字段名与 POST /admin/models、POST /admin/models/:id/update 的解析一一对应。
+ */
+function renderModelForm(opts: { mode: "add" | "edit"; modelId?: string; values: ModelFormValues; publishConfirm: string }): string {
+  const v = opts.values;
+  const isEdit = opts.mode === "edit";
+  const idAttr = opts.modelId ? ` data-model-id="${escapeHtml(opts.modelId)}"` : "";
+  const action = isEdit ? `/admin/models/${encodeURIComponent(opts.modelId ?? "")}/update` : "/admin/models";
+  const keyPlaceholder = isEdit
+    ? "留空表示不改；要换密钥时在这里粘贴新的"
+    : "粘贴服务商给你的密钥（通常以 sk- 开头）；保存后不再显示";
+  const textPricingHidden = v.kind === "image" ? " hidden" : "";
+  return `<form method="post" action="${action}" data-confirm="${escapeHtml(opts.publishConfirm)}">
+    <div class="model-flow" data-model-flow${idAttr}>
+      <label for="vendor">服务商</label>
+      <select id="vendor" data-vendor>${vendorOptions(v.apiBase)}</select>
+      <p class="muted">选服务商会自动填好接口地址；列表里没有就选「自定义」直接填。同一家厂商的「按量付费」和「套餐」地址不同，按你买的选。</p>
+
+      <label for="apiBase">接口地址（URL）</label>
+      <input id="apiBase" name="apiBase" required value="${escapeHtml(v.apiBase)}" placeholder="https://api.example.com/v1" data-apibase autocomplete="off">
+      <p class="muted">通常以 /v1 结尾。填错时「获取可用模型」会提示原因。</p>
+
+      <div class="field-head">
+        <label for="apiKey">API Key（渠道密钥）</label>
+        <span class="field-tools">
+          <a class="btnlink" data-keys-link target="_blank" rel="noopener noreferrer" hidden>去服务商后台获取密钥 ↗</a>
+          <button type="button" class="btnlink" data-key-eye aria-pressed="false" title="显示刚填的密钥">显示</button>
+        </span>
+      </div>
+      <input id="apiKey" name="apiKey" type="password"${isEdit ? "" : " required"} autocomplete="new-password" placeholder="${escapeHtml(keyPlaceholder)}" data-apikey>
+      <p class="muted">密钥只保存在服务器上，不进数据库明文，也不会再显示在页面上。支持把服务商的 curl 示例命令、环境变量行或「接口地址 + Key」两行文字，直接粘贴到接口地址或 API Key 输入框里，会自动拆开填好。</p>
+
+      <div class="probe-row">
+        <button type="button" data-probe-models>获取可用模型</button>
+        <button type="button" data-probe-test>测试连接</button>
+      </div>
+      <p class="muted">「获取可用模型」只是拿上面的地址和密钥向服务商查询列表，不会保存任何设置；点一下模型名就填入「渠道里的模型名」。</p>
+      <div class="probe-status" data-probe-status role="status" aria-live="polite"></div>
+      <div class="pick-box" data-model-pick-box hidden>
+        <div class="pick-head">
+          <label for="modelFilter" style="margin:0">从服务商返回的模型里选一个</label>
+          <span class="sub" data-model-count></span>
+        </div>
+        <input id="modelFilter" class="model-filter" type="search" data-model-filter placeholder="输入关键词筛选模型，例如 deepseek" autocomplete="off" hidden>
+        <div class="mchips" data-model-chips role="listbox" aria-label="服务商可用模型"></div>
+        <p class="sub" data-model-more hidden></p>
+      </div>
+
+      <label for="upstreamModel">渠道里的模型名</label>
+      <input id="upstreamModel" name="upstreamModel" value="${escapeHtml(v.upstreamModel)}" placeholder="先点「获取可用模型」再选，或手动填写，例如 deepseek-chat" data-upstream autocomplete="off">
+      <p class="muted">这是发给服务商的模型标识，会原样传给上游。</p>
+
+      <label for="modelName">老师看到的名字（模型名）</label>
+      <input id="modelName" name="modelName" required value="${escapeHtml(v.modelName)}" placeholder="例如 deepseek-chat" data-modelname autocomplete="off">
+      <p class="muted">选了模型会自动填好，可以改成好记的名字。只能用字母、数字、点、下划线、冒号、连字符，不超过 64 个字符。</p>
+
+      <label for="kind">模型用途</label>
+      <select id="kind" name="kind" data-kind>
+        <option value="text"${v.kind !== "image" ? " selected" : ""}>文字对话（写方案、改文案）</option>
+        <option value="image"${v.kind === "image" ? " selected" : ""}>生图（做海报、插图）</option>
+      </select>
+
+      <label for="displayPrice">显示价格（人民币）</label>
+      <input id="displayPrice" name="displayPrice" required inputmode="decimal" value="${escapeHtml(v.displayPrice)}" placeholder="文字：元/百万字；生图：元/张">
+
+      <details style="margin-top:14px"${isEdit ? " open" : ""}>
+        <summary>更多设置（分开的输入/输出单价、上下文长度，可不填）</summary>
+        <div data-text-pricing${textPricingHidden}>
+          <label for="inputPrice">文字输入单价（元/百万字）</label>
+          <input id="inputPrice" name="inputPrice" inputmode="decimal" value="${escapeHtml(v.inputPrice)}" placeholder="留空等于上面的统一单价">
+          <label for="outputPrice">文字输出单价（元/百万字）</label>
+          <input id="outputPrice" name="outputPrice" inputmode="decimal" value="${escapeHtml(v.outputPrice)}" placeholder="留空等于上面的统一单价">
+        </div>
+        <label for="contextWindow">一次能读多少字（token，可选）</label>
+        <input id="contextWindow" name="contextWindow" inputmode="numeric" value="${escapeHtml(v.contextWindow)}" placeholder="默认 128000">
+        <label for="maxTokens">一次最多写多少字（token，可选）</label>
+        <input id="maxTokens" name="maxTokens" inputmode="numeric" value="${escapeHtml(v.maxTokens)}" placeholder="默认 8192">
+      </details>
+      <p class="muted">「测试连接」会用上面的地址、密钥和模型名向服务商真实发一次请求：文字模型会发一句很短的话（产生极少量费用），生图模型只核对模型列表、不会出图。</p>
+      <button class="primary" type="submit">${isEdit ? "保存修改并发布" : "添加并发布模型"}</button>
+    </div>
+  </form>`;
+}
+
+function publishConfirmText(live: number | null | undefined, edit = false): string {
+  const lead = edit ? "保存后会重建网关里的模型配置" : "发布后会把模型写进模型网关";
+  if (live === null || live === undefined) {
+    return `${lead}，空闲工作台将滚动重启，使用中的工作台在下次重启时更新。继续？`;
+  }
+  return `${lead}，当前在线 ${live} 个工作台。空闲工作台将滚动重启，使用中的工作台在下次重启时更新。继续？`;
+}
 
 export function renderAdminModelsPage(options: {
   models: PlatformModelRow[];
   builtinText: string[];
   builtinImage: string[];
-  /** 当前在线的工作台数量；发布会让它们重启，确认框要说清影响面。 */
+  /** 当前在线的工作台数量；发布时仅重启空闲实例，确认框要说清影响面。 */
   liveInstances?: number | null;
   /** 最近一次发布/刷新实例的结果，如实展示。 */
   publishNote?: string | null;
+  /** 各模型最近一次体检结果（按 model_name 对应）；未体检的不显示。 */
+  health?: PlatformModelHealthRow[];
   flash?: { kind: "ok" | "err"; text: string } | null;
 }): string {
+  const healthByName = new Map((options.health ?? []).map((row) => [row.model_name, row]));
   const builtins = [
     ...options.builtinText.map((id) => ({ id, kind: "文本" })),
     ...options.builtinImage.map((id) => ({ id, kind: "生图" })),
@@ -850,15 +1529,19 @@ export function renderAdminModelsPage(options: {
     )
     .join("");
 
+  // 借鉴 magpie 添加成功后的「把新行亮出来」：列表末尾刚添加的那一行闪一下底色。
+  const flashNew = options.flash?.kind === "ok" && options.flash.text.includes("已添加");
   const added = options.models
     .map(
-      (row) => `<tr>
+      (row, index) => `<tr${flashNew && index === options.models.length - 1 ? ' class="row-new"' : ""}>
         <td><span class="uname">${escapeHtml(row.model_name)}</span><span class="sub">上游 ${escapeHtml(row.upstream_model)}</span></td>
         <td><span class="pill ${row.kind === "image" ? "warn" : "off"}">${row.kind === "image" ? "生图" : "文本"}</span></td>
         <td><span class="pill ${row.enabled ? "ok" : "off"}">${row.enabled ? "已启用" : "已停用"}</span></td>
         <td><span class="sub">¥${row.display_price_cny}${row.display_price_unit === "per_image" ? " / 张" : " / 百万字"}</span>
-            <details><summary>连接信息（技术）</summary><span class="sub">${escapeHtml(row.api_base)}</span></details></td>
+            <details><summary>连接信息（技术）</summary><span class="sub">${escapeHtml(row.api_base)}</span></details>
+            ${healthByName.get(row.model_name) ? `<span class="sub">上次体检：${healthByName.get(row.model_name)!.status === "ok" ? `<span class="pill ok">正常</span>` : `<span class="pill err">异常</span>`} ${fmtTime(healthByName.get(row.model_name)!.checked_at instanceof Date ? healthByName.get(row.model_name)!.checked_at : new Date(healthByName.get(row.model_name)!.checked_at))}</span>` : ""}</td>
         <td><div class="row-actions">
+          <a class="btnlink" href="/admin/models/${encodeURIComponent(row.id)}/edit">调整</a>
           <form class="inline" method="post" action="/admin/models/${encodeURIComponent(row.id)}/delete"
                 data-confirm="删除后老师的工作台里将不再出现「${escapeHtml(row.model_name)}」。已经开始的对话不受影响。继续删除？">
             <button class="small danger" type="submit">删除模型</button>
@@ -868,52 +1551,17 @@ export function renderAdminModelsPage(options: {
     )
     .join("");
 
-  const live = options.liveInstances;
-  const publishConfirm =
-    live === null || live === undefined
-      ? "发布后会让当前在线的工作台各自重启一次（约 10 秒），新模型才会出现在老师的下拉框里。继续？"
-      : `发布后会重启当前在线的 ${live} 个工作台（每个约 10 秒，期间老师可能看到一次重新连接）。继续？`;
+  const publishConfirm = publishConfirmText(options.liveInstances);
   return layout(
     "模型管理",
     `<h1>模型管理</h1>
-     <p class="muted">配置老师可以使用的文字和生图模型。连接信息由技术同事维护。</p>
+     <p class="muted">配置老师可以使用的文字和生图模型。选服务商、粘贴密钥，就能获取模型列表并测试连接。</p>
      ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
      ${options.publishNote ? `<div class="flash ok">${escapeHtml(options.publishNote)}</div>` : ""}
      <div class="grid">
        <section class="glass card">
          <h2>添加模型</h2>
-         <form method="post" action="/admin/models" data-confirm="${escapeHtml(publishConfirm)}">
-           <label for="modelName">老师看到的名字</label>
-           <input id="modelName" name="modelName" required placeholder="例如 豆包·写作（快速）">
-           <label for="kind">模型用途</label>
-           <select id="kind" name="kind">
-             <option value="text">文字对话（写方案、改文案）</option>
-             <option value="image">生图（做海报、插图）</option>
-           </select>
-           <details style="margin-top:14px">
-             <summary>技术同事填写的连接信息</summary>
-             <p class="muted">下面几项只有技术同事知道。填错不会损坏已有模型，发布失败会回到本页提示原因。</p>
-             <label for="apiBase">渠道地址</label>
-             <input id="apiBase" name="apiBase" required placeholder="技术同事给的链接，通常以 https:// 开头">
-             <label for="apiKey">渠道密钥</label>
-             <input id="apiKey" name="apiKey" type="password" required autocomplete="new-password" placeholder="技术同事给的密码；保存后不再显示">
-             <label for="upstreamModel">渠道里的模型名（可选，留空等于上面的名字）</label>
-             <input id="upstreamModel" name="upstreamModel" placeholder="例如 doubao-pro-32k">
-             <label for="displayPrice">显示价格</label>
-             <input id="displayPrice" name="displayPrice" required inputmode="decimal" placeholder="文字：元/百万字；生图：元/张">
-             <label for="inputPrice">文字输入单价（元/百万字，可选）</label>
-             <input id="inputPrice" name="inputPrice" inputmode="decimal" placeholder="填了就覆盖上面的统一单价">
-             <label for="outputPrice">文字输出单价（元/百万字，可选）</label>
-             <input id="outputPrice" name="outputPrice" inputmode="decimal" placeholder="可选">
-             <label for="contextWindow">一次能读多少字（token，可选）</label>
-             <input id="contextWindow" name="contextWindow" inputmode="numeric" placeholder="默认 128000">
-             <label for="maxTokens">一次最多写多少字（token，可选）</label>
-             <input id="maxTokens" name="maxTokens" inputmode="numeric" placeholder="默认 8192">
-             <p class="muted">密钥只保存在服务器上，不进数据库明文、不进浏览器。暂无「测试连接」按钮：它需要真实调用一次上游并产生费用，本次未开放。</p>
-           </details>
-           <p class="muted">发布会把新模型写进模型网关，并重启当前在线的工作台，让老师在下拉框里看到它。</p>
-           <button class="primary" type="submit">添加并发布模型</button>
-         </form>
+         ${renderModelForm({ mode: "add", values: EMPTY_MODEL_FORM, publishConfirm })}
        </section>
        <section class="glass card">
          <h2>已配置模型</h2>
@@ -930,6 +1578,195 @@ export function renderAdminModelsPage(options: {
        </section>
      </div>`,
     "models",
+  );
+}
+
+/** 调整已添加的模型（改地址/密钥/上游模型名/价格/上限）。密钥不回显，留空即不改。 */
+export function renderAdminModelEditPage(options: {
+  model: PlatformModelRow;
+  /** 人民币 → 成本的换算系数，用来把已存成本还原成页面上的元/百万字。 */
+  usdPerCny: number;
+  liveInstances?: number | null;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  const row = options.model;
+  const kind: "text" | "image" = row.kind === "image" ? "image" : "text";
+  const rate = options.usdPerCny;
+  const toCnyPerMillion = (costPerToken: number): string => {
+    if (!(rate > 0) || !Number.isFinite(costPerToken)) return "";
+    return String(Number(((costPerToken * 1_000_000) / rate).toFixed(6)));
+  };
+  const values: ModelFormValues = {
+    modelName: row.model_name,
+    kind,
+    apiBase: row.api_base,
+    upstreamModel: row.upstream_model,
+    displayPrice: String(row.display_price_cny),
+    inputPrice: kind === "text" ? toCnyPerMillion(Number(row.input_cost_per_token)) : "",
+    outputPrice: kind === "text" ? toCnyPerMillion(Number(row.output_cost_per_token)) : "",
+    contextWindow: String(row.context_window),
+    maxTokens: String(row.max_tokens),
+  };
+  const publishConfirm = publishConfirmText(options.liveInstances, true);
+  return layout(
+    "调整模型",
+    `<h1>调整模型：${escapeHtml(row.model_name)}</h1>
+     <p class="muted"><a href="/admin/models">← 返回模型管理</a></p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     <div class="grid">
+       <section class="glass card">
+         <h2>修改配置</h2>
+         <p class="muted">改完地址、密钥或模型名后，先点「测试连接」确认能用，再保存。</p>
+         ${renderModelForm({ mode: "edit", modelId: row.id, values, publishConfirm })}
+       </section>
+       <section class="glass card">
+         <h2>这个模型现在的情况</h2>
+         <dl class="kv">
+           <dt>展示名</dt><dd>${escapeHtml(row.model_name)}</dd>
+           <dt>用途</dt><dd>${kind === "image" ? "生图" : "文字对话"}</dd>
+           <dt>接口地址</dt><dd>${escapeHtml(row.api_base)}</dd>
+           <dt>上游模型</dt><dd>${escapeHtml(row.upstream_model)}</dd>
+           <dt>密钥</dt><dd>已保存（不回显）；留空表示不改</dd>
+           <dt>添加时间</dt><dd>${fmtTime(row.created_at instanceof Date ? row.created_at : new Date(row.created_at))}</dd>
+         </dl>
+         <p class="muted" style="margin-top:14px">保存会重建网关里的模型配置并发布；已经开始的对话不受影响。要删除这个模型，请回到模型管理列表操作。</p>
+       </section>
+     </div>`,
+    "models",
+  );
+}
+
+// ── 路由组（主备 / 渠道池）与渠道体检（2026-12-18） ─────────────
+
+function routeHealthCell(row: PlatformModelHealthRow | undefined): string {
+  if (!row) return `<span class="pill off">未体检</span>`;
+  const at = fmtTime(row.checked_at instanceof Date ? row.checked_at : new Date(row.checked_at));
+  const msg = row.message ? row.message.slice(0, 120) : "";
+  if (row.status === "ok") {
+    return `<span class="pill ok">正常</span><span class="sub">${at}${row.latency_ms !== null ? ` · ${row.latency_ms} 毫秒` : ""}</span>`;
+  }
+  return `<span class="pill err" title="${escapeHtml(msg)}">异常</span><span class="sub">${at}${row.consecutive_failures > 1 ? ` · 连续 ${row.consecutive_failures} 次` : ""}</span><span class="sub">${escapeHtml(msg)}</span>`;
+}
+
+function routePublishConfirmText(live: number | null | undefined): string {
+  const lead = "保存后会把路由组写进模型网关";
+  if (live === null || live === undefined) {
+    return `${lead}，空闲工作台将滚动重启，使用中的工作台在下次重启时更新。继续？`;
+  }
+  return `${lead}，当前在线 ${live} 个工作台。空闲工作台将滚动重启，使用中的工作台在下次重启时更新。继续？`;
+}
+
+export function renderAdminRoutesPage(options: {
+  groups: RouteGroupRow[];
+  models: PlatformModelRow[];
+  builtinText: string[];
+  builtinImage: string[];
+  health: PlatformModelHealthRow[];
+  liveInstances?: number | null;
+  flash?: { kind: "ok" | "err"; text: string } | null;
+}): string {
+  const healthByName = new Map(options.health.map((row) => [row.model_name, row]));
+  const addedText = options.models.filter((m) => m.enabled && m.kind === "text");
+  const candidates: Array<{ name: string; source: "内置" | "已添加"; health?: PlatformModelHealthRow }> = [
+    ...options.builtinText.map((name) => ({ name, source: "内置" as const, health: undefined })),
+    ...addedText.map((m) => ({ name: m.model_name, source: "已添加" as const, health: healthByName.get(m.model_name) })),
+  ];
+  const publishConfirm = routePublishConfirmText(options.liveInstances);
+
+  const pickRow = (
+    c: { name: string; source: "内置" | "已添加"; health?: PlatformModelHealthRow },
+    prefix: string,
+    index: number,
+    checked: boolean,
+    priority: number,
+  ): string => `<tr>
+      <td><input type="checkbox" id="${prefix}-${index}" name="member" value="${escapeHtml(c.name)}"${checked ? " checked" : ""}></td>
+      <td><label for="${prefix}-${index}"><span class="uname">${escapeHtml(c.name)}</span></label><span class="sub">${c.source}</span></td>
+      <td>${c.source === "内置" ? `<span class="pill off">由部署配置提供</span>` : routeHealthCell(c.health)}</td>
+      <td><input type="number" name="priority:${escapeHtml(c.name)}" min="1" max="999" step="1" value="${priority}" required style="width:88px" aria-label="${escapeHtml(c.name)} 的优先级"></td>
+    </tr>`;
+
+  const candidateHead = `<thead><tr><th>选用</th><th>文字模型</th><th>上次体检</th><th>优先级（1 先试）</th></tr></thead>`;
+
+  const addForm = candidates.length >= 2
+    ? `<form method="post" action="/admin/routes" data-confirm="${escapeHtml(publishConfirm)}">
+        <label for="routeName">路由组名称（老师看到的模型名）</label>
+        <input id="routeName" name="name" required autocomplete="off" placeholder="例如 deepseek-主备" pattern="[A-Za-z0-9][A-Za-z0-9._:-]{0,63}" title="字母、数字、点、下划线、冒号、连字符，不超过 64 个字符">
+        <p class="muted">只能用字母、数字、点、下划线、冒号、连字符，不超过 64 个字符；不能和已有模型或其他路由组重名。</p>
+        <p class="muted">在下面的列表里勾选至少两个文字模型，并给每个成员填一个优先级：数字越小越先被使用；相同的数字会分摊请求。</p>
+        <div class="table-scroll"><table>${candidateHead}<tbody>${candidates.map((c, i) => pickRow(c, "add", i, false, 1)).join("")}</tbody></table></div>
+        <button class="primary" type="submit" style="margin-top:12px">保存并发布</button>
+      </form>`
+    : `<p class="muted">目前可用的文字模型不到两个，还不能创建路由组。请先到 <a href="/admin/models">模型管理</a> 添加至少一个文字模型（内置的只有 ${candidates.length} 个可用）。</p>`;
+
+  const groups = options.groups.length === 0
+    ? `<section class="glass card"><p class="muted" style="margin:0">还没有路由组。在上面勾选两个以上文字模型，就能建一个「主力 + 备用」的路由组。</p></section>`
+    : options.groups.map((group, gi) => {
+        const memberByName = new Map(group.members.map((m) => [m.model_name, m]));
+        const rows = group.members.map((member, mi) => {
+          const h = healthByName.get(member.model_name);
+          const first = mi === 0;
+          // 相同优先级的成员是分摊请求，不是「第几个尝试」：别把并列写成先后顺序。
+          const samePriority = group.members.filter((m) => Number(m.priority) === Number(member.priority)).length;
+          const pillClass = samePriority > 1 ? "mock" : first ? "ok" : "off";
+          const orderLabel = samePriority > 1
+            ? `优先级 ${member.priority} · 同优先级分摊`
+            : `优先级 ${member.priority}${first ? " · 先试" : ""}`;
+          const orderSub = samePriority > 1 ? `${samePriority} 个成员分摊请求` : `第 ${mi + 1} 个尝试`;
+          return `<tr>
+            <td><span class="pill ${pillClass}">${orderLabel}</span><span class="sub">${orderSub}</span></td>
+            <td><span class="uname">${escapeHtml(member.model_name)}</span><span class="sub">${member.platform_model_id ? "已添加" : "内置"}</span></td>
+            <td>${member.platform_model_id ? routeHealthCell(h) : `<span class="pill off">由部署配置提供</span>`}</td>
+          </tr>`;
+        }).join("");
+        const editRows = candidates.map((c, i) => {
+          const current = memberByName.get(c.name);
+          return pickRow(c, `edit-${gi}`, i, Boolean(current), current ? current.priority : 1);
+        }).join("");
+        return `<section class="glass card">
+          <div class="field-head" style="margin-top:0">
+            <h2 style="margin:0">${escapeHtml(group.name)}</h2>
+            <span class="pill mock">老师看到的模型名就是它</span>
+          </div>
+          <p class="muted">老师选「${escapeHtml(group.name)}」时，网关按下面的顺序使用成员：前一个报错或不可用，就自动换下一个；相同优先级的成员分摊请求（可用来放同一模型的多把密钥）。</p>
+          <div class="table-scroll"><table><thead><tr><th>尝试顺序</th><th>成员模型</th><th>上次体检</th></tr></thead><tbody>${rows}</tbody></table></div>
+          <details style="margin-top:12px">
+            <summary>调整成员与优先级</summary>
+            <form method="post" action="/admin/routes/${encodeURIComponent(group.id)}/update" data-confirm="${escapeHtml(publishConfirm)}">
+              <p class="muted">勾选要保留或加入的成员，并改好优先级；取消勾选的成员会被移出这个路由组（模型本身不会被删除）。组名不能改。</p>
+              <div class="table-scroll"><table>${candidateHead}<tbody>${editRows}</tbody></table></div>
+              <button class="primary" type="submit">保存修改并发布</button>
+            </form>
+          </details>
+          <form class="inline" method="post" action="/admin/routes/${encodeURIComponent(group.id)}/delete" style="margin-top:10px"
+                data-confirm="删除后老师将不能再选择「${escapeHtml(group.name)}」；成员模型本身不受影响。继续删除？">
+            <button class="small danger" type="submit">删除这个路由组</button>
+          </form>
+        </section>`;
+      }).join("");
+
+  return layout(
+    "路由组（主备）",
+    `<h1>路由组（主备与渠道池）</h1>
+     <p class="muted">把两个或更多文字模型编成一个组，组名会作为一个新的模型出现在老师的选择列表里。调用时先走优先级数字最小的成员；它报错或不可用时，网关会自动换下一个。优先级相同的成员分摊请求，相当于同一个模型的多把密钥轮换。</p>
+     <p class="muted">说明：目前只支持文字模型（生图失败自动重试可能重复扣费，所以不参与自动切换）。成员模型本身仍然可以单独使用；路由组删除或调整成员都不会删除成员模型。</p>
+     ${options.flash ? `<div class="flash ${options.flash.kind}">${escapeHtml(options.flash.text)}</div>` : ""}
+     <section class="glass card">
+       <h2>新建路由组</h2>
+       ${addForm}
+     </section>
+     <section class="glass card">
+       <h2>渠道体检</h2>
+       <p class="muted">体检会用每个已添加模型自己的地址与密钥，向服务商发一次极短的真实请求：文字模型会真的说一句话（产生极少量费用），生图模型只核对模型列表、不出图。内置模型由部署配置提供，这里不体检。</p>
+       <form method="post" action="/admin/routes/health"
+             data-confirm="体检会向每个已添加的模型发一次极短的请求（文字模型会产生极少量费用，生图不出图）。继续？">
+         <button class="small" type="submit">给已添加模型体检</button>
+       </form>
+       <p class="sub" style="margin-top:10px">体检只代表点按钮那一刻能不能连通，不会定时自动执行；实际调用失败时由模型网关自动切换到下一个成员，并短暂冷却出错的成员。</p>
+     </section>
+     <h2 style="margin:20px 0 12px">已有路由组</h2>
+     ${groups}`,
+    "routes",
   );
 }
 
@@ -1657,6 +2494,10 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     prewarm_destroyed: "预热实例已销毁，预热池会自动补齐。",
     model_added: "模型已添加并发布：密钥白名单即时生效；使用中的实例在其下次重启时完全生效，不会被打断。",
     model_deleted: "模型已删除并发布：密钥白名单即时生效；使用中的实例在其下次重启时完全生效。",
+    model_updated: "模型已调整并发布，使用中的实例在下次重启时完全生效。",
+    route_added: "路由组已创建并发布：使用中的工作台在下次重启后可选择此组。",
+    route_updated: "路由组已调整并发布：成员与优先级已生效。",
+    route_deleted: "路由组已删除并发布；成员模型本身不受影响，仍可单独使用。",
     plugin_added: "插件已上传并发布。",
     plugin_enabled: "插件已启用并发布。",
     plugin_disabled: "插件已停用并发布。",
@@ -1683,6 +2524,11 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     service_unavailable: "操作没有完成，数据仍保留；请稍后重试。",
     platform_disabled: "当前部署没有接入模型网关，暂不能管理模型。",
     invalid_model: "模型信息不符合要求，或写入模型网关失败；请检查名称、地址、密钥与价格后重试。",
+    model_in_use: "这个模型正在被路由组使用，请先到「路由组（主备）」里把它移除，再删除或改用途。",
+    invalid_route: "路由组没有保存：至少要选两个不同的文字模型，优先级填 1–999 的整数，组名不能和已有模型或其他路由组重名。",
+    route_name_taken: "这个组名已经被已有模型或其他路由组使用了，请换一个名字。",
+    route_gateway_failed: "写入模型网关没有成功：当前网关可能不支持路由组，或组名与网关里的模型冲突。请确认网关已升级，或换一个组名再试。",
+    too_many_probes: "操作太频繁了，请等一分钟再试。",
     plugin_invalid: "插件包不合法：需要 npm pack 生成的 .tgz，且包内 package.json 带 dsh 字段。",
     key_sync_failed: "配置已保存，但同步现有用户密钥时网关没有响应；请点「重新发布配置」重试。",
     credits_negative: "调整后余额不能为负数。",
