@@ -8,7 +8,7 @@
 
 | # | 问题 | 来源 | 状态 |
 |---|---|---|---|
-| OOS-1 | `services/spawner` platform.test.mjs 三用例在 macOS 稳定失败（bsdtar/GNU tar 清单格式解析不兼容） | PR #32、PR #33 二审 | 🔧 已派工（wp-bsdtar-platform，task_e5b9eb6cf976） |
+| OOS-1 | `services/spawner` platform.test.mjs 三用例在 macOS 稳定失败（bsdtar/GNU tar 清单格式解析不兼容） | PR #32、PR #33 二审 | ✅ PR #35（2026-12-22） |
 | OOS-2 | `scripts/check.mjs` 的 tail 过滤器漏小写 `error:` 行，CI 日志看不到断言详情 | PR #32 | 📥 |
 | OOS-3 | spawner 测试对 services/shared、image-quota、deploy/profiles、plugins 目录布局有隐含依赖，移植性差 | PR #32 | 📥 |
 | OOS-4 | release-selftest 未接入 scripts/check.mjs/CI——发布脚本回归只能靠手工跑 | PR #31 各轮评审 | 📥 建议批次四收尾时接入 |
@@ -24,13 +24,18 @@
 | OOS-9 | 卷生命周期：owner 标签只写不读、对账不回收孤儿卷、removeVolume 无 owner 校验、存量卷不补标签 | PR #33 二审 P2 | 🔧 随 PR #33 第二轮返修处理中 |
 | OOS-10 | 备份为暖备份、产物明文未加密、监控告警未接（1-6 交付时如实声明的边界） | PR #27 | 📥 异地目标用户安排后一并考虑加密 |
 | OOS-11 | python mock 本体 URL 形态偏差（docs/deploy/mock-openai-upstream.py，compose 栈已不用它，独立脚本仍消费） | PR #33 | 📥 低优先 |
+| OOS-14 | `staging-up.sh:299` 全角右括号紧贴 `$PROJECT` 变量，macOS Bash 3.2 解析失败（`PROJECT\xef: unbound variable`）——父提交既有问题；Linux 部署目标不受影响，但 Mac 上跑 --build/up 会在起栈前退出 | PR #33 五审 P2 | 📥 小修：`${PROJECT}` 花括号 |
+| OOS-15 | `detect_corruption` SQ/DQ 正则要求闭合引号后 `\s+#`——无空白注释形态（`'val'#comment`）与转义撇号字符串漏修；数字旋钮同形态会被 fail-closed 拒绝，字符串无安全后果但配置值错 | PR #33 五审 P3-1 | 📥 |
+| OOS-16 | dotenv 双引号 `\$VAR` 形态被**接受后静默改写**（反斜杠残留+变量仍展开）而非拒绝——文档不得写成「过严拒绝侧」；单引号内转义撇号确为过严拒绝 | PR #33 五审裁决 | 📥 建议统一 Compose 兼容点值解析器或 fail-closed 禁两形态 |
+| OOS-17 | PR #33 body 尾部残留旧轮测试计数（自相矛盾）——合并时未清理的文档债 | PR #33 五审 P3-3 | 📥 低优先 |
+| OOS-18 | tar 扫描异常目录 mode 0644 时 finally rmSync 抛原始 ENOTEMPTY/EACCES 并遗留临时目录（非 PR #35 引入） | PR #35 三审 P3 | 📥 |
 
 ## 数据与迁移
 
 | # | 问题 | 来源 | 状态 |
 |---|---|---|---|
 | OOS-12 | 升级前已存在的 staging legacy 实例（无 owner 标签）会被升级后 yx-cloud spawner 收养并回收——部署操作注记：升级前 staging 实例视为可丢弃 | PR #33 返修披露 | 📥 写进 0-3 手册注意事项，非代码问题 |
-| OOS-13 | 逐接口对比读工具不存在（批次一明确排除）——2-1 PG 切换的前置依赖 | 2-1 手册骨架分析 | 📥 批次四首批派工 |
+| OOS-13 | 逐接口对比读工具不存在（批次一明确排除）——2-1 PG 切换的前置依赖 | 2-1 手册骨架分析 | 🔧 任务卡已就绪（wp-2-1-pg-switch-infra），批次四方案把关后派工 |
 
 ## 已解决销账
 

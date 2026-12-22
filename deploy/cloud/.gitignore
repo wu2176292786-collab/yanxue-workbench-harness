@@ -3,5 +3,8 @@
 # 用了哪些镜像，审计留痕由发布日志承担；进 git 则每次发布都要在部署提交之后
 # 再补一条只含镜像标签的噪音提交（该提交自身又不可能是被部署的提交）。
 release-manifest.env
+# 预发独立清单（staging-up.sh 每次 up/--build 重写），同为服务器本地生成物。
+# 漏入此清单会让溯源门在下一次构建/deploy 时因脏树拒绝——部署不可复现。
+release-manifest.staging.env
 # staging-up.sh 的实例镜像构建记录（服务器本地生成物，同上）
 staging-up.last-instance-image
