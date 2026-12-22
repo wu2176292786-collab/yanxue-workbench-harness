@@ -412,6 +412,9 @@ YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
 YX_STUDY_BACKEND_IMAGE=yx-study-backend:${YX_TAG}
 YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
+# 工作包 2-2：docker-api-proxy 是第九个构建镜像；缺这行 compose config
+# 在存量生产 .env（不含该变量）上因 :? 必败（前置白做）。
+YX_DOCKER_PROXY_IMAGE=yx-docker-api-proxy:${YX_TAG}
 YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder
 EOF_MANIFEST
 compose_err="$(mktemp -t yx-release-compose.XXXXXX)"
