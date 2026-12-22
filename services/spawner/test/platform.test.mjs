@@ -348,6 +348,117 @@ describe("plugin package", () => {
     assert.throws(() => inspectPluginTarball(tarball), /不安全的路径/);
   });
 
+  test("rejects consecutive x headers regardless of field overlap", () => {
+    // 2026-12-22 二审 P1：GNU tar 只应用最后一个 x（前一个 path/size 整体丢弃），
+    // bsdtar 直接失败——合并语义无法与各解包器一致，连续扩展头一律拒绝。
+    const file = () => tarEntry("package/f.js", "0", Buffer.from("x"));
+    const xSize = () => tarEntry("PaxHeader/s", "x", paxPayload({ size: "1" }));
+    const xPath = () => tarEntry("PaxHeader/p", "x", paxPayload({ path: "package/f.js" }));
+    const xMeta = () => tarEntry("PaxHeader/m", "x", paxPayload({ mtime: "1" }));
+    for (const pair of [
+      [xSize(), xPath()],  // 二审 P1 原始构造：x(size=小) → x(path)
+      [xSize(), xMeta()],  // x(size) → x(metadata only)
+      [xMeta(), xSize()],  // 反向
+      [xPath(), xMeta()],  // x(path) 后跟只含 mtime 的 x
+      [xMeta(), xMeta()],  // 连续两个纯元数据 x 同样拒绝
+      [xPath(), tarEntry("././@LongLink", "L", Buffer.from("package/g.js\0"))],  // x → L
+    ]) {
+      const tarball = pluginTarball([...validManifestEntries(), ...pair, file()]);
+      assert.throws(() => inspectPluginTarball(tarball), /清单格式异常/);
+    }
+    // 控制组：单个 x（含 path+size+元数据）+ 真实条目仍接受。
+    const single = pluginTarball([
+      ...validManifestEntries(),
+      tarEntry("PaxHeader/one", "x", paxPayload({ mtime: "1", size: "1" })),
+      file(),
+    ]);
+    assert.equal(inspectPluginTarball(single).packageName, "p");
+  });
+
+  test("entries after a zero block are unreachable for scanner and extractor alike", () => {
+    // 系统 tar（GNU/bsd 一致）在首个零块停止读取——零块之后的数据对解包器
+    // 不可达，扫描在同一位置结束与之语义一致，接受是正确的（控制组）。
+    // 真正的危险是扫描在解包器仍可读的位置提前终止（载荷内零块偏移错位），
+    // 已由「连续 x 拒绝」与「未决扩展头遇零块拒绝」封死，见相邻用例。
+    const hiddenSymlink = tarEntry("package/hidden-link", "2");
+    const tar = Buffer.concat([
+      ...validManifestEntries(),
+      tarEntry("package/f.js", "0", Buffer.from("x")),
+      Buffer.alloc(512), // 零块：归档对一切 tar 实现到此为止
+      hiddenSymlink,
+      Buffer.alloc(1024),
+    ]);
+    assert.equal(inspectPluginTarball(gzipSync(tar)).packageName, "p");
+    // 带未决扩展头时结尾零块必须拒绝：x 头之后直接放零块，
+    // 防止载荷错位后扫描器读到「假结尾」而解包器按真实大小继续。
+    const dangling = gzipSync(Buffer.concat([
+      ...validManifestEntries(),
+      tarEntry("PaxHeader/d", "x", paxPayload({ mtime: "1" })),
+      Buffer.alloc(1024),
+    ]));
+    assert.throws(() => inspectPluginTarball(dangling), /清单格式异常/);
+  });
+
+  test("rejects undercounted sizes with hidden trailing entries", () => {
+    // 二审 P1 构造的小尺寸等效：x(size=1) → x(path) → 真实头声明 4096，
+    // 载荷里放零块、其后藏符号链接。连续 x 必须先行拒绝，纵深二层是
+    // 大声明本身超限时拒绝。手工构造不走 pluginTarball 的自动 size。
+    const xSize = tarEntry("PaxHeader/s", "x", paxPayload({ size: "1" }));
+    const xPath = tarEntry("PaxHeader/p", "x", paxPayload({ path: "package/big.txt" }));
+    const realHeader = tarHeader("package/home.txt", "0", 4096);
+    const payload = Buffer.concat([Buffer.from("UNDERCOUNT-PROOF"), Buffer.alloc(4096 - 16)]);
+    const hiddenSymlink = tarEntry("package/hidden-link", "2");
+    const tar = Buffer.concat([
+      ...validManifestEntries(),
+      xSize, xPath, realHeader, payload,
+      hiddenSymlink,
+      Buffer.alloc(1024),
+    ]);
+    assert.throws(() => inspectPluginTarball(gzipSync(tar)), /清单格式异常/);
+  });
+
+  test("truncates oversized text files in tarball details", () => {
+    // details 单文件文本内联上限 1MiB：超大文本只保留前缀并标记 truncated。
+    const bigContent = Buffer.alloc(2 * 1024 * 1024, "a");
+    const entries = [...validManifestEntries(), tarEntry("package/big.txt", "0", bigContent)];
+    const details = inspectPluginTarballDetails(pluginTarball(entries));
+    const big = details.files.find((file) => file.path === "big.txt");
+    assert.equal(big.size, 2 * 1024 * 1024);
+    assert.equal(big.truncated, true);
+    assert.equal(big.content.length < big.size, true);
+    // 控制组：小文本完整保留且无截断标记。
+    const small = details.files.find((file) => file.path === "package.json");
+    assert.equal(small.truncated, undefined);
+    // 二进制不读内容：构造 2MiB png 的 size 正确且无 content。
+    const binEntries = [...validManifestEntries(), tarEntry("package/blob.png", "0", bigContent)];
+    const binDetails = inspectPluginTarballDetails(pluginTarball(binEntries));
+    const blob = binDetails.files.find((file) => file.path === "blob.png");
+    assert.equal(blob.size, 2 * 1024 * 1024);
+    assert.equal(blob.content, undefined);
+  });
+
+  test("rejects malformed numeric metadata consistently across platforms", () => {
+    // GNU tar 对 uid/mtime 的畸形值整包 rc2、bsdtar 忽略——扫描层统一拒绝。
+    for (const records of [
+      { mtime: "not-a-number" }, { mtime: "123junk" }, { uid: "-1" },
+      { uid: "4294967296" }, { uid: "99999999999999999999999999" }, { gid: "abc" },
+    ]) {
+      const tarball = pluginTarball([
+        tarEntry("PaxHeader/n", "x", paxPayload(records)),
+        ...validManifestEntries(),
+      ]);
+      assert.throws(() => inspectPluginTarball(tarball), /清单格式异常/);
+    }
+    // 合法值（含负数与小数秒 mtime，node-tar 的真实产出）放行。
+    for (const records of [{ mtime: "1766396400.5" }, { mtime: "-123" }, { uid: "1000", gid: "4294967295" }]) {
+      const tarball = pluginTarball([
+        tarEntry("PaxHeader/n", "x", paxPayload(records)),
+        ...validManifestEntries(),
+      ]);
+      assert.equal(inspectPluginTarball(tarball).packageName, "p");
+    }
+  });
+
   test("rejects GNU sparse archives including handcrafted huge realsize", () => {
     // 真实 GNU tar --sparse --format=posix 产物（gzip 1.5KB，解出逻辑 136MB 稀疏文件）。
     const gnuSparsePosix = Buffer.from(

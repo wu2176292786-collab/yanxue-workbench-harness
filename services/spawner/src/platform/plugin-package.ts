@@ -13,7 +13,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -29,6 +29,8 @@ export interface PluginPackageFile {
   size: number;
   kind: "text" | "binary" | "data";
   content?: string;
+  /** 文本内容超过内联上限时只保留前缀，截断标记为 true。 */
+  truncated?: boolean;
 }
 
 export interface PluginPackageDetails extends PluginPackageInfo {
@@ -99,6 +101,9 @@ const PAX_KEY_ALLOWLIST = new Set([
   "mtime", "atime", "ctime", "uid", "gid", "uname", "gname",
   "charset", "hdrcharset", "comment", "SCHILY.fflags",
 ]);
+// SCHILY/LIBARCHIVE 前缀放行评估（2026-12-22 二审 P3）：xattr/acl/fflags 属
+// 可选文件属性而非路径/大小/类型语义，评审实测两平台解包均无越界影响；
+// macOS bsdtar 常规产出自带 xattr 键，移出白名单会误伤本平台产出的合法包。
 const PAX_KEY_ALLOWLIST_PREFIXES = ["SCHILY.xattr.", "LIBARCHIVE.xattr.", "SCHILY.acl."];
 
 function validatePaxKeys(records: Map<string, string>): void {
@@ -110,14 +115,39 @@ function validatePaxKeys(records: Map<string, string>): void {
   }
 }
 
+// 数值元数据的格式/范围校验（2026-12-22 PR #35 二审 P3）：
+// 畸形值在 macOS bsdtar 被忽略而通过、在 Linux GNU tar 整包 rc2 拒绝——
+// 扫描层校验后两平台结论一致，不再依赖系统 tar 兜底。uid/gid 上限取
+// GNU tar 实测报错边界 4294967295（2^32-1）；时间戳允许负值与小数
+// （node-tar 写小数秒），超大值仅影响时间戳显示，按无害放行。
+function validatePaxValues(records: Map<string, string>): void {
+  for (const key of ["mtime", "atime", "ctime"]) {
+    const value = records.get(key);
+    if (value !== undefined && !/^-?\d+(\.\d+)?$/.test(value)) invalid("插件包清单格式异常。");
+  }
+  for (const key of ["uid", "gid"]) {
+    const value = records.get(key);
+    if (value === undefined) continue;
+    if (!/^\d+$/.test(value) || Number(value) > 4294967295) invalid("插件包清单格式异常。");
+  }
+}
+
 /**
  * 扫描 tar 二进制头部做安全校验（类型、路径、条目数、解压总大小），
  * 与操作系统 tar 的文本清单格式无关。支持 POSIX ustar 前缀、pax `x` 扩展头
  * （path/size 覆盖，npm pack 的 node-tar 长文件名走这条路）和 GNU 'L' 长名。
  * pax 关键字按白名单放行无害元数据：GNU.sparse.* 会改变解出路径与逻辑大小
  * （稀疏炸弹），连同其他未知关键字一律拒绝；pax 全局头（'g'）因 GNU tar 与
- * POSIX 语义不一致整体拒绝；x/L 覆盖混叠拒绝（各解包器优先级不一致）。
- * 条目上限只计真实条目，x/L 元数据头不占名额（与旧 tar -tv 清单行为一致）。
+ * POSIX 语义不一致整体拒绝；条目上限只计真实条目，x/L 元数据头不占名额
+ * （与旧 tar -tv 清单行为一致）。
+ *
+ * 扩展头状态机（2026-12-22 PR #35 二审）：任一 x/L 之后不允许再来扩展头。
+ * GNU tar 对连续 x 只应用最后一个（前一个的 path/size 被整体丢弃），bsdtar
+ * 对多 x 直接解压失败，且 GNU 的替换语义与 metadata-only x 的重置行为存在
+ * 评审实测的深层差异——逐条复刻的成本远高于收益，合法 npm pack 也不会产生
+ * 连续扩展头。允许的组合只有「单个 x（可含 path/size/元数据）或单个 L +
+ * 紧随其后的真实条目」。归档结尾的零块若出现在扩展头未决状态时同样拒绝，
+ * 防止大载荷中藏零块提前终止扫描、把未校验的条目（含符号链接）藏在其后。
  */
 function scanTarEntries(data: Buffer): void {
   let entries = 0;
@@ -125,10 +155,14 @@ function scanTarEntries(data: Buffer): void {
   let offset = 0;
   let pendingPath: string | undefined;
   let pendingSize: number | undefined;
+  let extendedPending = false; // 上一个头是 x/L 扩展头，正等待紧随的真实条目
   for (;;) {
     if (offset + TAR_BLOCK > data.length) invalid("插件包清单格式异常。");
     const header = data.subarray(offset, offset + TAR_BLOCK);
-    if (header.every((byte) => byte === 0)) return; // 空块即归档结尾
+    if (header.every((byte) => byte === 0)) {
+      if (extendedPending) invalid("插件包清单格式异常。");
+      return; // 空块即归档结尾
+    }
 
     // 校验头校验和（chksum 域按空格参与计算）。
     let sum = 0;
@@ -143,22 +177,19 @@ function scanTarEntries(data: Buffer): void {
     let payloadSize = headerSize;
 
     if (type === 0x4c /* 'L' GNU 长名 */ || type === 0x78 /* 'x' pax 扩展头 */) {
+      if (extendedPending) invalid("插件包清单格式异常。");
       const payload = data.subarray(offset + TAR_BLOCK, offset + TAR_BLOCK + headerSize);
       if (payload.length < headerSize) invalid("插件包清单格式异常。");
       if (type === 0x4c) {
-        // GNU 长名到达即校验且拒绝与已有覆盖混叠：GNU tar 与 bsdtar 对
-        // x/L 优先级的实现不一致，混合输入下无法保证解析器与各解包器一致。
+        // GNU 长名到达即校验：GNU tar 与 bsdtar 对 x/L 优先级的实现不一致。
         validateEntryPath(nulTerminated(payload));
-        if (pendingPath !== undefined || pendingSize !== undefined) invalid("插件包清单格式异常。");
         pendingPath = nulTerminated(payload);
       } else {
         const records = parsePaxPayload(Buffer.from(payload));
         validatePaxKeys(records);
+        validatePaxValues(records);
         const path = records.get("path");
         const size = records.get("size");
-        if ((path !== undefined && pendingPath !== undefined) || (size !== undefined && pendingSize !== undefined)) {
-          invalid("插件包清单格式异常。");
-        }
         if (path !== undefined) {
           validateEntryPath(path);
           pendingPath = path;
@@ -168,6 +199,7 @@ function scanTarEntries(data: Buffer): void {
           pendingSize = Number(size);
         }
       }
+      extendedPending = true;
     } else if (type === 0x67 /* 'g' pax 全局头 */) {
       invalid("插件包包含不支持的归档格式。");
     } else {
@@ -184,6 +216,7 @@ function scanTarEntries(data: Buffer): void {
       if (!Number.isFinite(payloadSize) || payloadSize < 0) invalid("插件包文件大小异常。");
       pendingPath = undefined;
       pendingSize = undefined;
+      extendedPending = false;
     }
 
     totalBytes += payloadSize;
@@ -272,6 +305,22 @@ function stripPackageRoot(path: string): string {
   return path === "package" ? "" : path.startsWith("package/") ? path.slice("package/".length) : path;
 }
 
+// 详情接口单文件文本内联上限：审查界面只需要看开头，
+// 超大文本整读转字符串曾实测单请求 561MiB RSS（2026-12-22 PR #35 二审）。
+const MAX_INLINE_TEXT_BYTES = 1024 * 1024;
+
+function readFilePrefix(absolute: string, size: number): Buffer {
+  const length = Math.min(size, MAX_INLINE_TEXT_BYTES);
+  const handle = openSync(absolute, "r");
+  try {
+    const buffer = Buffer.alloc(length);
+    readSync(handle, buffer, 0, length, 0);
+    return buffer;
+  } finally {
+    closeSync(handle);
+  }
+}
+
 function collectFiles(root: string): PluginPackageFile[] {
   const output: PluginPackageFile[] = [];
   function visit(dir: string): void {
@@ -286,13 +335,16 @@ function collectFiles(root: string): PluginPackageFile[] {
       const raw = relative(root, absolute).split("\\").join("/");
       const path = stripPackageRoot(raw);
       if (!path) continue;
-      const data = readFileSync(absolute);
+      // 二进制与未知类型只列元数据不读内容；文本按内联上限读前缀。
+      const size = statSync(absolute).size;
       const kind = fileKind(path);
       output.push({
         path,
-        size: data.length,
+        size,
         kind,
-        ...(kind === "text" ? { content: data.toString("utf8") } : {}),
+        ...(kind === "text"
+          ? { content: readFilePrefix(absolute, size).toString("utf8"), ...(size > MAX_INLINE_TEXT_BYTES ? { truncated: true } : {}) }
+          : {}),
       });
     }
   }
