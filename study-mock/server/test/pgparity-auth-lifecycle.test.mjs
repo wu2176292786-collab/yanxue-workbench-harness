@@ -119,10 +119,13 @@ describe('auth 生命周期（PG 侧）', { skip: !TEST_URL }, () => {
       await runMigrations(migPool, join(SERVER_ROOT, 'migrations'));
       await migPool.end();
       const u = FIXTURE_USERS[0];
-      await admin.query(
-        `INSERT INTO ${schema}.users (id, phone, name, org, created_at) VALUES ($1, $2, $3, $4, to_timestamp($5 / 1000.0))`,
-        [u.id, u.phone, u.name, u.org ?? '', u.createdAt],
-      );
+      const u2 = FIXTURE_USERS[1];
+      for (const uu of [u, u2]) {
+        await admin.query(
+          `INSERT INTO ${schema}.users (id, phone, name, org, created_at) VALUES ($1, $2, $3, $4, to_timestamp($5 / 1000.0))`,
+          [uu.id, uu.phone, uu.name, uu.org ?? '', uu.createdAt],
+        );
+      }
 
       const dir = mkdtempSync(join(tmpdir(), 'pgpar-auth-'));
       writeParitySnapshot(dir);
@@ -153,9 +156,11 @@ describe('auth 生命周期（PG 侧）', { skip: !TEST_URL }, () => {
       const me3 = await api(port2, 'GET', '/api/auth/me', { token });
       assert.equal(me3.status, 401, `logout 后 token 仍有效（${me3.status}）`);
 
-      // 验证码重新登录（重启后验证码链仍工作）
-      const login2 = await login(port2, u.phone, u.name);
-      assert.equal(login2.user.id, u.id);
+      // 验证码重新登录（重启后验证码链仍工作）。
+      // 换第二个预插用户——服务有 1 分钟/号码的发码限流（code_rate_limited），
+      // 同一号码一分钟内第二次 send-code 必然 429，那是产品行为不是缺陷。
+      const login2 = await login(port2, u2.phone, u2.name);
+      assert.equal(login2.user.id, u2.id);
       await killProc(child2);
       rmSync(dir, { recursive: true, force: true });
     } finally {

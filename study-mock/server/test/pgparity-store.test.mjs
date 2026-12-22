@@ -116,21 +116,12 @@ describe('JSONL 守护：PG 模式不回写 JSONL', () => {
     await setup.end();
 
     // 用户预插必须在迁移之后、导入之前（导入器在写入前校验引用用户在库）。
-    // 与 harness 同路径：tsx 直跑 src/db/pool.ts 的 runMigrations。
-    {
-      const runner = spawn(TSX, ['-e', `
-        const MIGRATIONS_DIR = process.env.MIGRATIONS_DIR;
-        const { createPool, runMigrations } = await import(${JSON.stringify(join(SERVER_ROOT, 'src', 'db', 'pool.ts'))});
-        const pool = createPool(${JSON.stringify(scopedUrl)});
-        await runMigrations(pool, MIGRATIONS_DIR);
-        await pool.end();
-      `], { cwd: SERVER_ROOT, stdio: 'pipe', env: { ...process.env, MIGRATIONS_DIR: join(SERVER_ROOT, 'migrations') } });
-      await new Promise((resolve, reject) => {
-        let err = '';
-        runner.stderr.on('data', (d) => { err += d; });
-        runner.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`迁移失败 exit=${code}: ${err.slice(-300)}`))));
-      });
-    }
+    // 迁移用 scripts/pgparity/run-migrations.mjs——tsx -e 的 eval 脚本按 CJS 编译，
+    // 顶层 await 语法报错（实证），必须落盘成 ESM 文件跑。
+    execFileSync(TSX, [
+      join(SERVER_ROOT, 'scripts', 'pgparity', 'run-migrations.mjs'),
+      '--database-url', scopedUrl,
+    ], { cwd: SERVER_ROOT, stdio: 'pipe' });
     await preInsertUsers(scopedUrl);
 
     // 导入（迁移幂等 + 单事务）——真实库
@@ -257,20 +248,10 @@ describe('PG 不可达/断开：如实失败、不回退 JSONL', () => {
     await setup.end();
     const directScopedUrl = `${process.env.YX_TEST_DATABASE_URL}${process.env.YX_TEST_DATABASE_URL.includes('?') ? '&' : '?'}options=-c%20search_path%3D${schema}`;
     // 迁移 → 预插用户 → 导入（同 guard 测试；经真实 PG 直连，不经过代理）
-    {
-      const runner = spawn(TSX, ['-e', `
-        const MIGRATIONS_DIR = process.env.MIGRATIONS_DIR;
-        const { createPool, runMigrations } = await import(${JSON.stringify(join(SERVER_ROOT, 'src', 'db', 'pool.ts'))});
-        const pool = createPool(${JSON.stringify(directScopedUrl)});
-        await runMigrations(pool, MIGRATIONS_DIR);
-        await pool.end();
-      `], { cwd: SERVER_ROOT, stdio: 'pipe', env: { ...process.env, MIGRATIONS_DIR: join(SERVER_ROOT, 'migrations') } });
-      await new Promise((resolve, reject) => {
-        let err = '';
-        runner.stderr.on('data', (d) => { err += d; });
-        runner.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`迁移失败 exit=${code}: ${err.slice(-300)}`))));
-      });
-    }
+    execFileSync(TSX, [
+      join(SERVER_ROOT, 'scripts', 'pgparity', 'run-migrations.mjs'),
+      '--database-url', directScopedUrl,
+    ], { cwd: SERVER_ROOT, stdio: 'pipe' });
     await preInsertUsers(directScopedUrl);
     execFileSync('node', [
       join(SERVER_ROOT, 'scripts', 'import-jsonl-to-pg.mjs'),
