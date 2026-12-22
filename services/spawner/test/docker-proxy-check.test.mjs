@@ -2,7 +2,7 @@
  * P3-1：assertDockerProxyOwner 单测——本地 HTTP 服务模拟代理元信息端点。
  * 错配 / 非 JSON / 500 / 不可达 必须全部 ConfigError fail-fast。
  */
-import { test, describe, before, after } from "node:test";
+import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 
