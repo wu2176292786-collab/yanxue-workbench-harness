@@ -182,7 +182,10 @@ async function main() {
   if (tamper) {
     log(`tamper: ${tamper.description}`);
     const { default: pg } = await import('pg');
-    const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
+    // 篡改必须打在 harness 的运行 schema 上（parity.databaseUrl 是 search_path
+    // 钉住 scopedUrl）——裸 databaseUrl 连的是默认 search_path（public），
+    // 随机 schema 隔离后篡改会打在空气里（实证：三案全 94/94 PASS 的假阴性）。
+    const pool = new pg.Pool({ connectionString: parity.databaseUrl, max: 1 });
     try {
       const result = await tamper.apply(pool);
       if (result?.error) log(`tamper SQL error（如实记录，继续运行）：${result.error}`);

@@ -264,32 +264,55 @@ export async function setupParity({ databaseUrl, workDir, seedApiWrites = null, 
     log('snapshot copied (preserveTimestamps)');
 
     // 7. PG 侧准备，顺序有硬依赖：
-    //    a) schema 重置（DROP/CREATE public）——补种 id 每次随机，不重置无法重复运行；
-    //       因此 database-url 必须指向一次性测试库（README 与 run banner 都写明）。
+    //    a) 每次运行独立的随机 schema（评审 P2-5）：CREATE SCHEMA pgparity_run_<hex>，
+    //       绝不 DROP public——database-url 不再必须是「整个库一次性」，共享测试库
+    //       的 public schema 与其他数据不会被清空（每次运行仍是干净空 schema，
+    //       补种 id 随机不再依赖重置）。同时顺手回收上一次运行遗留的
+    //       pgparity_run_* schema（只认这个前缀，别的不碰）。
     //    b) 迁移（tsx 直跑 src/db/pool.ts 的 runMigrations——users 表由迁移创建）；
+    //       迁移与后续全部连接都走 search_path 钉到本运行 schema 的连接串。
     //    c) SQL 预插确定性用户——导入器在写入前校验「业务行引用的用户在库」，
     //       用户必须在导入前存在；
     //    d) import-jsonl-to-pg。
     const pg = (await import('pg')).default;
+    const { randomUUID } = await import('node:crypto');
+    const runSchema = 'pgparity_run_' + randomUUID().replaceAll('-', '').slice(0, 12);
+    const scopedUrl = databaseUrl
+      + (databaseUrl.includes('?') ? '&' : '?')
+      + `options=-c%20search_path%3D${runSchema}`;
     {
       const reset = new pg.Pool({ connectionString: databaseUrl, max: 1 });
       try {
-        await reset.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
-        log('pg schema reset (drop/create public —— 一次性测试库专用)');
+        await reset.query(`CREATE SCHEMA ${runSchema}`);
+        const stale = await reset.query(
+          "SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'pgparity_run_%' AND schema_name <> $1",
+          [runSchema],
+        );
+        for (const row of stale.rows) {
+          await reset.query(`DROP SCHEMA ${row.schema_name} CASCADE`).catch(() => {});
+        }
+        log(`pg schema ${runSchema} created（随机隔离，public 不动；回收 ${stale.rows.length} 个遗留运行 schema）`);
         // 迁移（不复用导入器内部的迁移步骤：用户预插必须发生在迁移之后、导入之前）
         const { createPool, runMigrations } = await import('../../src/db/pool.ts');
-        const migPool = createPool(databaseUrl);
+        const migPool = createPool(scopedUrl);
         try {
           await runMigrations(migPool, join(SERVER_ROOT, 'migrations'));
           log('pg migrations applied');
         } finally {
           await migPool.end();
         }
-        for (const u of FIXTURE_USERS) {
-          await reset.query(
-            'INSERT INTO users (id, phone, name, org, created_at) VALUES ($1, $2, $3, $4, to_timestamp($5 / 1000.0)) ON CONFLICT (id) DO NOTHING',
-            [u.id, u.phone, u.name, u.org ?? '', u.createdAt],
-          );
+        // 用户预插必须在运行 schema 内（迁移把 users 建在那里）——reset 池
+        // 连的是数据库默认 search_path（public），插错了 schema。
+        const scoped = new pg.Pool({ connectionString: scopedUrl, max: 1 });
+        try {
+          for (const u of FIXTURE_USERS) {
+            await scoped.query(
+              'INSERT INTO users (id, phone, name, org, created_at) VALUES ($1, $2, $3, $4, to_timestamp($5 / 1000.0)) ON CONFLICT (id) DO NOTHING',
+              [u.id, u.phone, u.name, u.org ?? '', u.createdAt],
+            );
+          }
+        } finally {
+          await scoped.end();
         }
         log('pg users pre-inserted');
       } finally {
@@ -300,7 +323,7 @@ export async function setupParity({ databaseUrl, workDir, seedApiWrites = null, 
       const child = spawn('node', [
         join(SERVER_ROOT, 'scripts', 'import-jsonl-to-pg.mjs'),
         '--source', dirSnap,
-        '--database-url', databaseUrl,
+        '--database-url', scopedUrl,
         '--json',
         ...pgImportExtraArgs,
       ], { cwd: SERVER_ROOT, env: { ...process.env } });
@@ -315,7 +338,7 @@ export async function setupParity({ databaseUrl, workDir, seedApiWrites = null, 
     }
     log('jsonl snapshot imported to pg');
 
-    const admin = new pg.Pool({ connectionString: databaseUrl, max: 2 });
+    const admin = new pg.Pool({ connectionString: scopedUrl, max: 2 });
     try {
       for (const u of FIXTURE_USERS) {
         await admin.query(
@@ -331,7 +354,7 @@ export async function setupParity({ databaseUrl, workDir, seedApiWrites = null, 
     // 8. boot PG 后端（原封 src/index.ts）
     const portB = await freePort();
     const procB = spawnBackend({
-      kind: 'pg', port: portB, dataDir: dirB, databaseUrl,
+      kind: 'pg', port: portB, dataDir: dirB, databaseUrl: scopedUrl,
       logPath: join(workDir, 'pg.log'),
     });
     procs.push(procB);
@@ -351,7 +374,7 @@ export async function setupParity({ databaseUrl, workDir, seedApiWrites = null, 
       sessions: { jsonl: sessionsA, pg: sessionsB },
       users: FIXTURE_USERS,
       teardown,
-      databaseUrl,
+      databaseUrl: scopedUrl,
       workDir,
     };
   } catch (err) {

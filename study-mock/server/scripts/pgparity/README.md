@@ -18,7 +18,7 @@
 | 归一化 | 按路径级、双向、逐条写理由；禁止全局正则 | 见 compare.mjs 的 NORMALIZE_RULES——目前只有会话 token 与 `generatedAt` 两处 |
 | 导出物 | zip 条目集合 + 逐条内容 sha256 + docProps ISO 时间戳显式归一化 | 「binary skip」是禁止项；时间元数据是生成时点不是数据 |
 | 浏览器证明 | 不用 YX_LOCAL_TRUST_BROWSER | 那会强制一切请求 actor=user，Agent 脱敏（供应商电话/地址隐去）的 actor 分叉语义就测不到 |
-| 数据库 | harness 每次运行 DROP/CREATE public schema | 补种 id 每次随机，不重置无法重复运行。**因此 database-url 必须指向一次性测试库，任何有数据的库都会被清空** |
+| 数据库 | harness 每次运行 CREATE 一个随机隔离 schema（pgparity_run_<hex>），public 与其他 schema 不动；启动时顺手回收本工具遗留的 pgparity_run_* schema | 补种 id 每次随机——隔离 schema 保证每次干净起步，不再需要「整个库一次性」。database-url 仍**不应指向任何有生产数据的库**：对拍探针写真实业务行，随机 schema 只保护库内其他 schema 不被清空 |
 
 ## 组成
 
