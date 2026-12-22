@@ -44,6 +44,8 @@ const EXTRA = [
   { id: 'repo:compose-addresses-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-addresses.mjs', '--self-test'] },
   // 插件供应链固定（工作包 2-4）：锁文件与 frozen 安装可复现、许可证随包分发。需要联网下 npm 包。
   { id: 'repo:supply-chain', title: 'dsh-image-gen 供应链可复现（pnpm-lock + frozen 安装）', cmd: ['node', 'scripts/check-supply-chain.mjs'] },
+  // PG 对拍路由清单对账：src/ 扫描 ↔ catalog.mjs ↔ probes.mjs 三向一致（不连库，全平台）。
+  { id: 'repo:pgparity-catalog', title: 'PG 对拍路由清单三向对账', needs: ['study-mock/server'], cmd: ['node', 'study-mock/server/scripts/pgparity/catalog-probe.mjs'] },
   // 预发隔离守卫的负例自测（生产 canary 复制/dotenv 异形/shell 导出穿透/
   // HOST_ROOT 逃逸/manifest 注入/fail-closed 与自愈）。env -i 范式无平台
   // 差异，全用例在所有平台执行。
@@ -58,7 +60,7 @@ const EXTRA = [
   // release.sh 前置扫描的四张变量名单 vs 真实 compose 的 ${VAR:?} 集合：
   // 互斥/并集覆盖/TMP_MANIFEST 写入断言（评审 P2-2——PR #40 引入第九个镜像
   // 变量时名单漏跟、合并后所有再发布被误拦，是这条契约缺位的代价）。
-  { id: 'repo:release-env-contract', title: '发布环境变量归类契约（四名单互斥覆盖 compose :? 全集）', cmd: ['node', 'scripts/check-release-env-contract.mjs'] },
+  { id: 'repo:release-env-contract', title: '发布环境变量归类契约（五名单互斥覆盖 compose :? 全集）', cmd: ['node', 'scripts/check-release-env-contract.mjs'] },
 ]
 
 const baselineFile = join(root, 'scripts/check-baseline.json')

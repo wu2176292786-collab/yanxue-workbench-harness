@@ -36,7 +36,7 @@ import secrets
 import stat
 import sys
 
-# ── 归类表（99 键 = base docker-compose.yml 97 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
+# ── 归类表（101 键 = base docker-compose.yml 99 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
 # 评审核对口径：每个变量恰好一类；新增 compose 变量不在表内时 --check 报错。
 # 类别语义见文件头。structure 的取值在 STRUCTURE_VALUES；pin 在 PIN_KEYS；
 # mock 的取值在 MOCK_VALUES；a5/build/prod-pin 全部 force-empty。
@@ -118,6 +118,14 @@ TABLE = {
     "YX_MAX_INSTANCES": ("structure", "实例上限（预发容量封顶）"),
     "YX_RADAR_DAILY_CALL_LIMIT": ("structure", "雷达日调用上限（预发=0 成本门）"),
     "YX_RADAR_DAILY_COIN_LIMIT": ("structure", "雷达日金币上限（预发=0 成本门）"),
+    # 研学后端 PG 切换（2026-12-22 工作包 2-1）：密码是独立 pin——预发必须有
+    # 自己的随机值，绝不复制生产（预发 PG 卷与生产无关，但分类一致性能防
+    # 「复制生产 .env 过一遍」把生产密码泄进预发树）。开关是旋钮，语义
+    # 「非空=开」：0/false/空格（引号形态）都算开，关闭唯一方式是清空——
+    # 预发必须能排练 PG 切换（旋钮非空时 COMPOSE_PROFILES 自动带 study-pg，
+    # 见 cmd_write 的 a5 段）。
+    "YX_STUDY_PG_PASSWORD": ("pin", "study-pg 数据库密码（独立 pin，不复制生产值）"),
+    "YX_STUDY_PG_ON": ("knob", "PG 切换开关（非空=开；0/false/引号空格都算开——清空才是关）"),
     "YX_TENANT_TOKEN_ISSUER": ("structure", "JWT issuer（空=compose 默认，双栈一致）"),
     "YX_TENANT_TOKEN_AUDIENCE": ("structure", "JWT audience（空=compose 默认）"),
     "YX_PHOTO_DECK_UPSTREAM": ("structure", "photo-deck 内部上游（空=容器名默认值两栈各自正确）"),
@@ -492,7 +500,13 @@ def cmd_write(args):
             write_key_value(f, key, MOCK_VALUES[key])
         f.write("\n# ── A5 付费试点（预发不承载：全部强制空 + 激活闸 COMPOSE_PROFILES 强制空）──\n")
         for key in sorted(k for k, (c, _) in TABLE.items() if c == "a5"):
-            write_key_value(f, key, "")
+            if key == "COMPOSE_PROFILES":
+                # 研学后端 PG 切换排练（工作包 2-1）：旋钮 YX_STUDY_PG_ON 非空时
+                # 预发必须把 study-pg 编进 profile——否则 rehearsal 会落在「开关在场
+                # 但 PG 容器不在场」的半激活态（如实失败形态，排练不了切换）。
+                write_key_value(f, key, "study-pg" if knobs.get("YX_STUDY_PG_ON") else "")
+            else:
+                write_key_value(f, key, "")
         f.write("\n# ── 构建/发布产物与生产运营钉：不写进本文件（镜像/批次只来自 release-manifest──\n")
         f.write("# 实证：env-file 链早文件的空值会盖掉后文件非空值，写空行会把 manifest 供给打死）──\n")
         f.write("\n# ── 旋钮（白名单内唯一保留用户值的类别）──\n")
@@ -535,7 +549,7 @@ def cmd_print_table():
         print(f"\n## {title}——{len(rows)} 个")
         for key, desc in rows:
             print(f"  {key} — {desc}")
-    print(f"\n合计 {total} 个变量（base compose 97 个插值〔已含 COMPOSE_PROFILES 激活闸〕+ handbook overlay 独有 2 个）")
+    print(f"\n合计 {total} 个变量（base compose 99 个插值〔已含 COMPOSE_PROFILES 激活闸〕+ handbook overlay 独有 2 个）")
 
 def cmd_list_compose_vars(compose_files):
     names = set()

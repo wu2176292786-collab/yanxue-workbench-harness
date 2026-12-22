@@ -40,6 +40,15 @@ x-logging: &default-logging
 # 注意 CLI --profile 路径因此不可用：带上它只会更早撞到这同一个错误。
 x-a5-profile-gate: ${YX_A5_PILOT_ON:+${COMPOSE_PROFILES:?YX_A5_PILOT_ON is set but COMPOSE_PROFILES is empty - pilot activation requires COMPOSE_PROFILES=a5-pilot in .env (CLI --profile cannot satisfy this gate)}}
 
+# study-pg（研学后端 PostgreSQL，2026-12-22 工作包 2-1）与 A5 同一哨兵范式：
+# 开关打开而 COMPOSE_PROFILES 为空时 config 期直接失败——激活契约是 .env 里写
+# COMPOSE_PROFILES=study-pg（与 a5-pilot 共存时逗号并列：a5-pilot,study-pg）。
+# compose 插值层无法检测列表内容（没有 substring 运算），哨兵只能保证
+# 「开关在场时 profile 机制也被启用」；「开关在场但 COMPOSE_PROFILES 写了别的
+# 不含 study-pg 的值」的半激活态由 scripts/check-compose.mjs 的结构断言钉住，
+# 运行时表现为 study-backend 如实连不上库而失败（切换生死线，不作 fallback）。
+x-study-pg-gate: ${YX_STUDY_PG_ON:+${COMPOSE_PROFILES:?YX_STUDY_PG_ON is set but COMPOSE_PROFILES is empty - PG switch activation requires study-pg in COMPOSE_PROFILES in .env}}
+
 networks:
   tenant-net:
     name: ${YX_NET_PREFIX:-yx}-tenant-net
@@ -58,6 +67,13 @@ networks:
     name: ${YX_NET_PREFIX:-yx}-litellm-net
     driver: bridge
     internal: true
+  # study-pg 专用私有网段（2026-12-22 工作包 2-1）：只有 study-backend 和
+  # study-pg 入网。PG 切换的是研学后端自己的元数据+auth，和 spawner-pg
+  # （实例编排）/litellm-pg（密钥账本）无共享；不发布宿主端口。
+  study-net:
+    name: ${YX_NET_PREFIX:-yx}-study-net
+    driver: bridge
+    internal: true
   # docker 控制通道（2026-12-22 工作包 2-2）：只有本栈的 spawner 与
   # docker-api-proxy 两个成员。internal、不发布任何宿主端口——同机共享
   # Docker 网络的裸 TCP Docker API 无鉴权，所以这个网段必须是成员最少的
@@ -68,6 +84,36 @@ networks:
     internal: true
 
 services:
+  # ── 研学数据后端的 PostgreSQL（工作包 2-1；profile study-pg 门控，默认不启动）──
+  # 惰性三层门：开关 YX_STUDY_PG_ON 为空（未设置或空串——0/false/空格都算「开」，
+  # 关闭的唯一方式是删行/置空）时，POSTGRES_PASSWORD 渲染为空串且服务因
+  # profile 不在场；开关在场时缺密码在 config 期即失败。密码必须是 URL 安全
+  # 随机值（compose DATABASE_URL 内联拼装，见 study-backend）。
+  # 启动顺序不由 depends_on 硬绑（开关关闭时依赖会拖死 study-backend——
+  # 生死线：study-pg 不得成为关闭态硬依赖）：开启时先 `up -d study-pg`
+  # 待 healthy 再起后端，偶发竞态只会表现为后端重启后自愈，不会写坏数据。
+  study-pg:
+    profiles: [study-pg]
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: study
+      POSTGRES_DB: study
+      POSTGRES_PASSWORD: ${YX_STUDY_PG_ON:+${YX_STUDY_PG_PASSWORD:?YX_STUDY_PG_PASSWORD must be set when YX_STUDY_PG_ON is set}}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U study -d study"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: "1024m"
+    pids_limit: 256
+    logging: *default-logging
+    volumes:
+      - study-pgdata:/var/lib/postgresql/data
+    networks:
+      - study-net
+
   # ── Spawner 的 PostgreSQL ────────────────────────────────────────────────
   spawner-pg:
     # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
@@ -509,6 +555,16 @@ services:
       # 制版队列 spool：与 study-press 工人共享的纯 sqlite 通道。
       YX_PRESS_DIR: /press-spool
 
+      # PostgreSQL 切换（2026-12-22 工作包 2-1）：惰性开关——YX_STUDY_PG_ON
+      # 为空时本行渲染为空串，后端按「未设置 DATABASE_URL」走 JSONL+内存 auth
+      #（空串在 config.ts 是 falsy，不会把字面量/未展开文本传进连接串）；
+      # 开关在场时密码缺失在 config 期失败（内层 :?），密码正确则切 PG。
+      # 「关」的唯一方式是删行/置空 YX_STUDY_PG_ON——0/false/空格都算「开」
+      #（compose 插值不区分这些值，文档见 .env.example 与 README）。
+      # 开关在场而 study-pg 不在场（profile 未激活/容器停止）时如实连不上库、
+      # 后端启动失败——绝不回落 JSONL 造成双写分裂。
+      DATABASE_URL: ${YX_STUDY_PG_ON:+postgresql://study:${YX_STUDY_PG_PASSWORD:?YX_STUDY_PG_PASSWORD must be set when YX_STUDY_PG_ON is set}@study-pg:5432/study}
+
       # ── 学生 A5 付费试点（2026-12-21 并入；评审返修后由总开关硬门控）──────────
       # 单一硬门：YX_A5_PILOT_ON=1。所有试点接线（含常数项）都用惰性展开
       # ${YX_A5_PILOT_ON:+...} 注入——开关为空时无论 .env 里写了什么 A5 变量，
@@ -561,6 +617,9 @@ services:
     networks:
       tenant-net:
         ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.11
+      # study-net 常驻入网（PG 开关关闭时只是多了一个 internal 网段，
+      # 无任何成员可达性变化——study-pg 是唯一其他成员且默认不在场）。
+      study-net: {}
 
   # ── 制版工人（印刷 PDF 终稿渲染；2026-12-21 首部署）─────────────────
   # 安全隔离：无网络/只读/全 drop cap/no-new-privileges。与 study-backend 仅共享
@@ -982,6 +1041,10 @@ volumes:
   caddy-data:
   spawner-pgdata:
   litellm-pgdata:
+  # study-pg 独立数据卷（PG 切换目标）。默认链 study-pg 不在场时只是空卷声明，
+  # compose 对未用卷不分配成本；开启切换后卷内是全部业务元数据+auth，备份/迁移
+  # 口径见 OPS-HANDOVER 与 deploy/cloud/README。
+  study-pgdata:
   image-quota-redis:
   study-data:
   web-proxy-log:
