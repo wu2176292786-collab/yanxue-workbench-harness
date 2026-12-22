@@ -27,7 +27,11 @@
 #  15. SIGTERM 记 aborted：可捕获信号进 EXIT trap，墓碑原位改写为终态；
 #  16. 备份产物核验：rc 0 但无 manifest 产物时按备份失败中止；
 #  17. A5 校验前置：YX_A5_PILOT_ON=0（非法真值）在前置被拒；
-#  18. smoke.sh 费用静态约束：images/generations 只存在于 --llm-chain 门内。
+#  18. smoke.sh 费用静态约束：images/generations 只存在于 --llm-chain 门内；
+#  21. 手工必填键缺失（staging 排练发现 #7）：前置点名缺项 + 可操作提示，零副作用中止；
+#  22. 自动生成令牌缺失（发现 #7 正例）：临时占位补位渲染校验，.env 本体零改动；
+#  23-25. runsc 运行环境检查端到端（发现 #10）：runsc 在场通过 / daemon 故障与
+#     「无 runsc」分开报错（各为负控）。
 
 set -uo pipefail
 
@@ -48,7 +52,7 @@ git -C "$WORK/base" init -q -b main
 git -C "$WORK/base" config user.email selftest@example.invalid
 git -C "$WORK/base" config user.name selftest
 mkdir -p "$WORK/base/deploy/cloud/seeds" "$WORK/base/deploy/cloud/ops" "$WORK/base/docs/ops"
-cp "$HERE/release.sh" "$HERE/build-provenance.sh" "$HERE/write-release-manifest.sh" "$WORK/base/deploy/cloud/"
+cp "$HERE/release.sh" "$HERE/build-provenance.sh" "$HERE/write-release-manifest.sh" "$HERE/lib-runsc.sh" "$WORK/base/deploy/cloud/"
 cp "$HERE/seeds/verify.sh" "$WORK/base/deploy/cloud/seeds/"
 
 # 种子：一份自造的小文件 + 对应清单（真实 verify.sh + 真实 sha256 逻辑）
@@ -57,20 +61,34 @@ echo "selftest-seed-content" > "$WORK/base/study-mock/seeds/tiny.bin"
 seed_hash="$(shasum -a 256 "$WORK/base/study-mock/seeds/tiny.bin" 2>/dev/null | cut -d' ' -f1 || sha256sum "$WORK/base/study-mock/seeds/tiny.bin" | cut -d' ' -f1)"
 printf '%s  study-mock/seeds/tiny.bin\n' "$seed_hash" > "$WORK/base/deploy/cloud/seeds/manifest.txt"
 
-# mock compose：单服务，只校验镜像插值链能渲染（生产 compose 的变量覆盖校验
-# 是 scripts/check-compose.mjs 的职责，不在此重复）
+# mock compose：单服务，校验镜像插值链能渲染（生产 compose 的变量覆盖校验
+# 是 scripts/check-compose.mjs 的职责，不在此重复）。
+# 引用两类手工/自动键（2026-12-22 发布脚本修复发现 #7 的自测接缝）：
+#   SELFTEST_MANUAL_SECRET   手工必填键（deploy.sh 不自动生成）——缺失时前置
+#                            必须明确失败（场景 21）；
+#   四个 AUTOGEN 令牌       deploy.sh 自动生成的令牌——.env 缺失时用临时占位
+#                           补位渲染校验，不阻断发布（场景 22，列表驱动全覆盖）。
 cat > "$WORK/base/deploy/cloud/docker-compose.yml" <<'EOF'
 services:
   probe:
     image: ${YX_SPAWNER_IMAGE:?need manifest}
+    environment:
+      SELFTEST_MANUAL_SECRET: ${SELFTEST_MANUAL_SECRET:?set in .env}
+      YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+      YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
+      YX_BROWSER_PROXY_TOKEN: ${YX_BROWSER_PROXY_TOKEN:?set in .env}
+      YX_BROWSER_PROOF_KEY: ${YX_BROWSER_PROOF_KEY:?set in .env}
 EOF
 
-# mock .env：含一个假密钥，用于验证密钥不泄露到锁文件与发布日志
+# .gitignore：与真实仓库一致，.env 不进 git（服务器本地配置）——场景 21 需要
+#「改动 .env 不弄脏工作树」才能走到前置扫描而不是被 build-provenance 先拦。
+printf 'deploy/cloud/.env\n' > "$WORK/base/.gitignore"
+
+# mock .env：含一个假密钥，用于验证密钥不泄露到锁文件与发布日志。
+# SELFTEST_MANUAL_SECRET 在场（手工键满足基线）；YX_PLATFORM_CONFIG_TOKEN 故意
+# 不写——全部 happy-path 场景都走「自动生成令牌缺失 → 临时占位渲染」路径。
+# 与真实部署一致：.env 不进 git，在 clone 之后写入工作副本。
 FAKE_SECRET="sk-selftest-deadbeefcafef00d"
-cat > "$WORK/base/deploy/cloud/.env" <<EOF
-LITELLM_MASTER_KEY=$FAKE_SECRET
-YX_SPAWNER_PG_PASSWORD=x
-EOF
 
 mkdir -p "$WORK/base/deploy/cloud/a5-vkey-placeholder"
 git -C "$WORK/base" add -A
@@ -80,6 +98,12 @@ git clone -q "$WORK/origin.git" "$WORK/repo"
 git -C "$WORK/repo" config user.email selftest@example.invalid
 git -C "$WORK/repo" config user.name selftest
 REPO="$WORK/repo"
+# .env 是服务器本地生成物（与真实部署一致，.gitignore 豁免）——clone 后写入。
+cat > "$REPO/deploy/cloud/.env" <<EOF
+LITELLM_MASTER_KEY=$FAKE_SECRET
+YX_SPAWNER_PG_PASSWORD=x
+SELFTEST_MANUAL_SECRET=x
+EOF
 CLOUD="$REPO/deploy/cloud"
 HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
 SHORT8="$(git -C "$REPO" rev-parse --short=8 HEAD)"
@@ -262,19 +286,25 @@ if lock_free; then
   bad "场景 2 前置：A 未在 15 秒内拿到锁（out-A: $(tail -3 "$WORK/out-A.log" 2>/dev/null)）"
 fi
 
-# B 在 A 持锁期间启动——必须被明确拒绝
-run_release B STUB_DEPLOY_SLEEP=0.5
+# B 在 A 持锁期间启动——必须被明确拒绝。B 用不同的操作人标识：2b 的
+# 「B 未写日志」判定靠身份区分而不是「文件存在」——A 前置检查一通过就会
+# 落自己的 in_progress 行（这是合法行为），在较快的 Linux/CI 机器上这经常
+# 发生在断言之前，「文件存在即失败」是隐性时序竞态（2026-12-22 CI 实证：
+# macOS 全过、Linux 偶发红）。身份判定是确定性的：B 没拿到锁，日志里绝不
+# 该出现 B 的操作人行。
+run_release B STUB_DEPLOY_SLEEP=0.5 YX_OPERATOR=selftest-op-b
 if [ "$(rc_of B)" = "3" ] && grep -q "另一个发布正在进行" "$WORK/out-B.log" \
    && grep -q "lsof" "$WORK/out-B.log"; then
   ok "场景 2（验收标准）：B 被明确拒绝——退出码 3 + 持有者信息 + fd 排查指引（$(grep '另一个发布' "$WORK/out-B.log" | head -c 100)…）"
 else
   bad "场景 2：B 未被正确拒绝（rc=$(rc_of B)）——$(tail -5 "$WORK/out-B.log")"
 fi
-# B 被拒绝时不应写日志（没拿到锁的执行不是一次发布）
-if [ -f "$REPO/docs/ops/release-log.md" ]; then
-  bad "场景 2b：B 未持锁却写了发布日志"
+# B 被拒绝时不应写日志（没拿到锁的执行不是一次发布）。
+# 判定看操作人身份：A 合法写行不影响结论；B 的行出现才是失败。
+if [ -f "$REPO/docs/ops/release-log.md" ] && grep -q "selftest-op-b" "$REPO/docs/ops/release-log.md" 2>/dev/null; then
+  bad "场景 2b：B 未持锁却在发布日志里留下了行（操作人 selftest-op-b）"
 else
-  ok "场景 2b：B 被拒不写日志（锁都拿不到，不算一次发布执行）"
+  ok "场景 2b：B 被拒不写日志（日志里没有 selftest-op-b 的行；A 合法的 in_progress 不算）"
 fi
 
 # 等 A 完成
@@ -952,11 +982,24 @@ print("METERJSON:" + json.dumps([os.environ.get("FAKE_METER_URL") or "", os.envi
         [ "$1" = "node" ] && shift
         [ "$1" = "-e" ] && shift
         script="$1"
-        # 两个硬编码内网地址都改写到观测端点（评审三轮 P2）：只改 .10 时
-        # 研学后端探针每例对不可达内网地址等约 82 秒超时，变红回归路径
-        # 整轮约 8 分钟。
-        script="${script//172.32.40.10:4000/127.0.0.1:${OBSERVER_PORT}}"
-        script="${script//172.32.40.11:8896/127.0.0.1:${OBSERVER_PORT}}"
+        # 探针地址改写到观测端点（评审三轮 P2 + 2026-12-22 修复）：
+        # smoke.sh 的探针经 process.env.IPBASE 动态拼接内网地址（预发复用
+        # 参数化，工作包 1-5），不再是字面量 172.32.40.10——静态字符串替换
+        # 自参数化起就替换不到任何东西，探针永远打不到观测端点（场景 19g/19b
+        # 全平台变红的病根；release-selftest 不在 CI 里，破损一直没人发现）。
+        # 修法：按探针源码里 URL 前缀表达式的逐字形态替换（python3 做替换，
+        # 引号/换行不可能错位），表达式形态变化时替换不到 → 探针失败 →
+        # 对照组立刻变红（自曝，不会静默失效）。
+        script="$(printf '%s' "$script" | python3 -c '
+import sys
+s = sys.stdin.read()
+port = sys.argv[1]
+a = chr(34) + "http://" + chr(34) + " + process.env.IPBASE + " + chr(34) + ".10:4000"
+b = chr(34) + "http://" + chr(34) + " + process.env.IPBASE + " + chr(34) + ".11:8896"
+s = s.replace(a, chr(34) + "http://127.0.0.1:" + port)
+s = s.replace(b, chr(34) + "http://127.0.0.1:" + port)
+sys.stdout.write(s)
+' "${OBSERVER_PORT}")"
         K="$kval" node -e "$script"
         exit $? ;;
       *)
@@ -1266,6 +1309,160 @@ FAKEEOF
   # wait 收尸：只 kill 不 wait 会让 bash 在脚本退出时打印 Terminated 噪音行
   kill "$OBS_PID" 2>/dev/null
   wait "$OBS_PID" 2>/dev/null || true
+fi
+
+# ── 场景 21：手工必填键缺失——前置明确失败（2026-12-22 staging 排练发现 #7）──
+# .env 拿掉 SELFTEST_MANUAL_SECRET（mock compose 里它是 :? 必填且 deploy.sh
+# 不自动生成）——前置扫描必须点名缺项并给出可操作提示，不备份、不部署、不写日志。
+echo
+echo "── 场景 21：手工必填键缺失（灾难恢复/新机路径）"
+sed -i '' '/^SELFTEST_MANUAL_SECRET=/d' "$CLOUD/.env" 2>/dev/null \
+  || sed -i '/^SELFTEST_MANUAL_SECRET=/d' "$CLOUD/.env"
+log_lines_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+run_release MM STUB_DEPLOY_SLEEP=0.3
+log_lines_after="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+if [ "$(rc_of MM)" = "1" ] \
+   && grep -q "缺 SELFTEST_MANUAL_SECRET" "$WORK/out-MM.log" \
+   && grep -q ".env.example" "$WORK/out-MM.log" \
+   && grep -q "手工必填" "$WORK/out-MM.log" \
+   && [ "$log_lines_before" = "$log_lines_after" ] \
+   && ! grep -q "yx-backup" "$WORK/out-MM.log" 2>/dev/null; then
+  ok "场景 21：手工必填键缺失——前置点名缺项+可操作提示（对照 .env.example），零副作用中止"
+else
+  bad "场景 21：rc=$(rc_of MM) 日志行 ${log_lines_before}→${log_lines_after}——$(tail -6 "$WORK/out-MM.log")"
+fi
+# 恢复基线 .env（后续场景继续用）
+printf 'SELFTEST_MANUAL_SECRET=x\n' >> "$CLOUD/.env"
+
+# ── 场景 22：自动生成令牌缺失——临时占位渲染校验，不阻断（发现 #7 正例）─────
+# 基线 .env 从来就没有四个 AUTOGEN 令牌——此前全部 happy-path 场景已在
+# 走占位路径；这里显式断言占位语义，列表驱动覆盖全部 4 个令牌（评审 P3-7，
+# 不只测 YX_PLATFORM_CONFIG_TOKEN）：日志提示逐个点名、.env 本体零改动、
+# 占位值不出现在发布日志。
+echo
+echo "── 场景 22：自动生成令牌缺失——临时占位补位渲染（不写 .env）"
+AUTOGEN_TOKEN_LIST="YX_PLATFORM_CONFIG_TOKEN YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN YX_BROWSER_PROOF_KEY"
+env_before="$(shasum -a 256 "$CLOUD/.env" 2>/dev/null | cut -d' ' -f1 || sha256sum "$CLOUD/.env" | cut -d' ' -f1)"
+run_release PH STUB_DEPLOY_SLEEP=0.3
+env_after="$(shasum -a 256 "$CLOUD/.env" 2>/dev/null | cut -d' ' -f1 || sha256sum "$CLOUD/.env" | cut -d' ' -f1)"
+missing_token=""
+for token in $AUTOGEN_TOKEN_LIST; do
+  grep -q "$token" "$WORK/out-PH.log" || missing_token="$missing_token $token"
+done
+if [ "$(rc_of PH)" = "0" ] \
+   && grep -q "自动生成令牌缺失" "$WORK/out-PH.log" \
+   && [ -z "$missing_token" ] \
+   && grep -q "compose config 渲染通过" "$WORK/out-PH.log" \
+   && [ "$env_before" = "$env_after" ]; then
+  ok "场景 22：全部 4 个 AUTOGEN 令牌缺失不阻断——日志逐个点名、占位渲染通过、发布成功、.env 本体零改动（前置零副作用语义保持）"
+else
+  bad "场景 22：rc=$(rc_of PH) env变化=$([ "$env_before" = "$env_after" ] && echo 无 || echo 有) 日志未点名:${missing_token:-无}——$(tail -5 "$WORK/out-PH.log")"
+fi
+if grep -q "deadbeefdeadbeef" "$LOG" 2>/dev/null; then
+  bad "场景 22b：占位值泄露进发布日志"
+else
+  ok "场景 22b：占位值不进发布日志"
+fi
+
+# ── 场景 23-25：runsc 运行环境检查集成（staging 排练发现 #10 端到端）────────
+# 不跳过环境检查（不设 YX_RELEASE_SKIP_ENV_CHECK），用桩把 macOS 自测机伪装成
+# Linux+root：uname/id 桩 + docker info 桩（三种模式）。lib-selftest 已覆盖
+# SIGPIPE 竞态单元行为；这里验证 release.sh 的接线：daemon 故障与「无 runsc」
+# 分开报错、runsc 在场时环境检查通过。
+echo
+echo "── 场景 23-25：runsc 运行环境检查（端到端接线）"
+mkdir -p "$WORK/stubbin-env"
+cat > "$WORK/stubbin-env/docker" <<'EOF'
+#!/usr/bin/env bash
+# docker 桩（运行环境检查场景）：info 按 STUB_DOCKER_INFO_MODE 出三种形态；
+# compose 子命令全放行（这些场景在 compose 渲染之前就该出结论，到不了）。
+if [ "$1" = "info" ]; then
+  case "${STUB_DOCKER_INFO_MODE:-runsc-ok}" in
+    runsc-ok)
+      printf 'Client:\nServer:\n Runtimes: io.containerd.runc.v2 runc runsc\n'
+      ;;
+    no-runsc)
+      printf 'Client:\nServer:\n Runtimes: io.containerd.runc.v2 runc\n'
+      ;;
+    daemon-down)
+      printf 'ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n' >&2
+      exit 1
+      ;;
+  esac
+  exit 0
+fi
+if [ "$1" = "compose" ]; then
+  exit 0
+fi
+echo "stub docker(env): unsupported command $*" >&2
+exit 1
+EOF
+cat > "$WORK/stubbin-env/uname" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = "-s" ] && { printf 'Linux\n'; exit 0; }
+# 其余参数透传真实 uname（build-provenance 会调 uname -m）——/bin/uname 只在
+# Linux 存在，macOS 在 /usr/bin/uname。
+for real in /usr/bin/uname /bin/uname; do
+  [ -x "$real" ] && exec "$real" "$@"
+done
+echo "stub uname: real uname not found" >&2
+exit 1
+EOF
+cat > "$WORK/stubbin-env/id" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = "-u" ] && { printf '0\n'; exit 0; }
+for real in /usr/bin/id /bin/id; do
+  [ -x "$real" ] && exec "$real" "$@"
+done
+echo "stub id: real id not found" >&2
+exit 1
+EOF
+chmod +x "$WORK/stubbin-env/docker" "$WORK/stubbin-env/uname" "$WORK/stubbin-env/id"
+
+run_release_envcheck() {
+  local name="$1"; shift
+  (
+    cd "$CLOUD" || exit 99
+    env -i PATH="$WORK/stubbin-env:$TEST_PATH" HOME="$HOME" USER="$(id -un)" \
+      YX_RELEASE_DEPLOY_SCRIPT="$WORK/stubs/deploy.sh" \
+      YX_RELEASE_BACKUP_SCRIPT="$WORK/stubs/backup.sh" \
+      YX_RELEASE_SMOKE_SCRIPT="$WORK/stubs/smoke.sh" \
+      YX_RELEASE_BACKUP_OUTPUT_ROOT="$WORK/backups-$name" \
+      YX_OPERATOR="selftest-op" \
+      STUB_DEPLOY_SLEEP=0.3 \
+      "$@" \
+      bash release.sh >"$WORK/out-$name.log" 2>&1
+    echo $? > "$WORK/rc-$name"
+  )
+}
+
+run_release_envcheck EC1 STUB_DOCKER_INFO_MODE=runsc-ok
+if [ "$(rc_of EC1)" = "0" ] && grep -q "运行环境检查通过" "$WORK/out-EC1.log"; then
+  ok "场景 23：runsc 在场（capture-first 新路径）——运行环境检查通过，发布成功"
+else
+  bad "场景 23：rc=$(rc_of EC1)——$(tail -5 "$WORK/out-EC1.log")"
+fi
+
+log_lines_before="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+run_release_envcheck EC2 STUB_DOCKER_INFO_MODE=daemon-down
+log_lines_after="$(grep -c '^- ' "$LOG" 2>/dev/null || echo 0)"
+if [ "$(rc_of EC2)" = "1" ] \
+   && grep -q "守护进程不可达" "$WORK/out-EC2.log" \
+   && grep -q "Cannot connect to the Docker daemon" "$WORK/out-EC2.log" \
+   && ! grep -q "runsc 未注册" "$WORK/out-EC2.log" \
+   && [ "$log_lines_before" = "$log_lines_after" ]; then
+  ok "场景 24（负控）：daemon 不可达——报「守护进程不可达」+ stderr 诊断保留，绝不误报「runsc 未注册」（发现 #10 核心诉求）"
+else
+  bad "场景 24：rc=$(rc_of EC2)——$(tail -5 "$WORK/out-EC2.log")"
+fi
+
+run_release_envcheck EC3 STUB_DOCKER_INFO_MODE=no-runsc
+if [ "$(rc_of EC3)" = "1" ] \
+   && grep -q "runsc 未注册" "$WORK/out-EC3.log" \
+   && ! grep -q "守护进程不可达" "$WORK/out-EC3.log"; then
+  ok "场景 25（负控）：docker 正常但无 runsc——报「runsc 未注册」，与 daemon 故障正确区分"
+else
+  bad "场景 25：rc=$(rc_of EC3)——$(tail -5 "$WORK/out-EC3.log")"
 fi
 
 # ── 汇总 ─────────────────────────────────────────────────────────────────
