@@ -79,7 +79,7 @@ flowchart TD
 
 - spawner 自己渲染登录页和管理台；落地页是 Caddy 直接发的静态文件（`deploy/cloud/landing`）。
 - 实例里是 Harness 自带的外壳，加上各插件的 Client。`study-material-design` 提供导航和项目空间，其他插件往它的位置上注册页面和标签。
-- 图像工作台是第三方插件 `dsh-image-gen`。镜像构建时用 `deploy/images/harness/patch-image-gen.mjs` 打补丁开出物料库的位置；spawner 代理里还有一层在线补丁 `proxy/smooth-drag-patch.ts`。
+- 图像工作台是第三方插件 `dsh-image-gen`。镜像构建时用 `deploy/images/harness/patch-image-gen.mjs` 打补丁开出物料库的位置。分栏拖拽性能修复（GPU 合成移动 + 钳制 + 引导线）也是镜像构建期补丁 `deploy/images/harness/patch-smooth-drag.mjs`（spawner 代理的在线补丁已于 2026-12-22 删除，滚动前置条件见 `deploy/cloud/README.md` 的运行态兼容门槛）。
 - PPT 工作区是 photo-deck 服务输出的页面，以 iframe 嵌进实例。
 
 ## 已知的结构问题
@@ -88,10 +88,10 @@ flowchart TD
 
 1. 生产业务后端的目录叫 `study-mock`，镜像叫 `yx-study-backend`。
 2. photo-deck 是独立服务，源码却在插件目录里。
-3. 对第三方生图插件有两层补丁，一层在镜像构建时，一层在 spawner 代理里在线改响应。
+3. 对第三方生图插件在镜像构建时打补丁（历史遗留：spawner 代理的在线补丁层已删除）。
 4. PPT 有三套实现：`study-deck-studio`、gateway-front 里的 showcase 通道、`study-photo-deck`。
 5. 团单数据在实例的租户卷里，和研学后端的项目不连。
-6. spawner 除了平台职责，还承担商机雷达后台、photo-deck 桥和在线补丁，同时挂着 docker.sock。
+6. spawner 除了平台职责，还承担商机雷达后台和 photo-deck 桥，同时挂着 docker.sock。
 7. 所有租户的业务数据是同一个卷里的 JSONL 文件，没有事务。
 8. 生产 compose 里各服务的配置血统不一致：多数只用基础文件，`a5-renderer` 还挂着 9 个旧 overlay，`photo-deck` 另有一个 overlay。
 9. 镜像标签是功能名，镜像上没有提交号，无法从镜像反查源码版本。

@@ -566,6 +566,41 @@ bash staging-up.sh --init && bash staging-up.sh --build
 永不用于生产；生产 amd64 机器上不需要它）。注意 QEMU 仿真只验证编排/隔离
 语义，不代表生产性能；runsc（gVisor）在仿真下不可用属于已知限制。
 
+## 一·五、实例镜像盘点的正确口径（运行态兼容门槛，2026-12-22）
+
+凡是「换实例镜像」或「撤 spawner 侧实例兼容层」的发布，上线前的实例盘点必须按
+下面的口径做。只看 `docker ps` 的镜像 tag 或只查数据库都会漏，原因有三：
+
+1. **`instances` 表没有镜像列**。`migrations/001_init.sql` 的实例行只存
+   `container_id`；镜像要以容器为准：`docker inspect <container_id>`
+   的 `.Image`（运行时 digest，containerd 存储里是 `sha256:…`）与
+   `.Config.Image`（创建时用的标签）。盘点脚本必须逐行 `container_id` →
+   inspect，不得用 `docker ps` 的 tag 列代替——无标签镜像（只剩 digest 的）
+   在 ps 里显示 `<none>` 或旧 tag，会被误读。
+2. **canary pin 用户不受 `.env` 的 `YX_INSTANCE_IMAGE` 约束**。spawner 在
+   `instances/manager.ts` 里用 `pin.imageId` 覆盖实例镜像（`pin.userId` 命中
+   该实例用户时）；pin 又常是不可变 digest（`docker-runtime.ts` 对 `sha256:`
+   pin 用 `--pull=never` 并核对实际 imageId）。只改 `.env` 滚动对被 pin 的
+   用户**完全无效**——他们的实例盘点要按 pin digest 单独列出、单独处理。
+3. **预热池实例创建时就固定用当前 `YX_INSTANCE_IMAGE`**，认领时容器/镜像原样
+   继承（重建不可变）。撤兼容层时预热池里的旧镜像实例会原样发给下一个新用户，
+   必须显式回收重建（admin reclaim；回收/重建保留卷语义不动），不能假设它
+   「反正没人用」。
+
+**撤在线兼容层的两步顺序不可合并**（实例镜像内构建期修复与 spawner 在线改写
+是同一个修复的两份实现）：第一步先滚实例镜像——新镜像自带构建期补丁，
+此时 spawner 在线补丁对新实例本就不命中；第二步再重建 spawner 撤在线分支。
+同一次上线两步一起做，归因不清且窗口期内的旧实例既没滚到新镜像、又失去在线补丁。
+
+**收敛判定**：实例镜像已带构建期修复 ⇔ 镜像内 layout bundle 含标记：
+
+```sh
+docker run --rm --entrypoint sh <镜像> -c \
+  'grep -c "yx-smooth-drag-v2" /opt/harness/runtime/node_modules/@deepseek-ai/dsh-client-ui-layout/lib/client.js'
+# 输出 >= 1 即收敛；0 或 grep 报错即未收敛，须按获批窗口 stop→ensure 滚动（卷保留）
+# 或书面记录接受退化（拖拽退回每帧全屏重排——性能退化，非功能错误）。
+```
+
 ## 二、回滚
 
 | 粒度 | 操作 | 数据 |

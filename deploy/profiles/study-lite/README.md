@@ -92,9 +92,12 @@ YX_STUDY_API_BASE=http://127.0.0.1:8896 \
   tarball 内容的密码学校验，npm registry 或镜像站被篡改都装不出来，强度等价、
   仓库代价为零。vendor 只在「上游包可能被下架」的风险成为现实时才值得做。
 - **许可证**：`dsh-image-gen` Apache-2.0、`undici` MIT，两者都允许以任何目的
-  再分发（包括 vendor 入仓或镜像分发），唯 Apache-2.0 要求随附许可证文本——
-  发布包里自带 LICENSE，`scripts/check-supply-chain.mjs` 每次检查它随包分发。
-  本仓库未修改第三方包源码（只做构建期运行时补丁，产物不分发回上游），无额外义务。
+  再分发（包括 vendor 入仓或镜像分发）。义务按事实记：MIT 要求再分发时保留
+  版权与许可声明；Apache-2.0 要求随附许可证文本，且对修改过的文件再分发时须
+  给出显著修改说明并保留声明。当前镜像分发的是未修改的发布包（两份 LICENSE
+  均随包，`scripts/check-supply-chain.mjs` 逐次核对）；构建期补丁产物只进镜像、
+  不回流 npm 渠道。若将来改为分发补丁后的 bundle，需要按 Apache-2.0 §4 补显著
+  修改说明——这点如实留给那时的执行人。
 - **可复现验证**：`node scripts/check-supply-chain.mjs`（已进 `scripts/check.mjs`
   的跨包检查）：核对锁文件结构、`--frozen-lockfile` 真实安装、版本精确、
   LICENSE 随包。CI 每次跑。

@@ -25,6 +25,9 @@ const url = argOf('url')
 const mock = argOf('mock', '')
 const study = argOf('study', 'http://127.0.0.1:8897')
 const outDir = argOf('out', 'loadtest/issue-loop/out')
+// --skip-generate：负控运行。走完全部前置步骤但不点「生成」——门禁必须判失败
+//（imageRendered=false、mockImageCalls=0），用来证明门禁不是空转也绿。
+const skipGenerate = process.argv.includes('--skip-generate')
 if (!url) { console.error('缺少 --url'); process.exit(2) }
 
 const result = { scenario: 's7-studio-generate', checks: {}, ok: false }
@@ -165,43 +168,72 @@ try {
   })
   result.checks.fieldsFilled = filled
 
-  // 3) 点「生成」
+  // 3) 点「生成」——限定在物料工作台的作用域里找（评审 P2-3：全页面找首个 /^生成/
+  //    会把别的生成入口误当成功）；渲染基线快照也在点击前采，渲染判定只认新增的图。
   await sleep(600)
-  const generateClicked = await page.evaluate(() => {
-    const buttons = Array.from(document.querySelectorAll('button'))
-    const el = buttons.find((b) => !b.disabled && /^生成/.test(b.textContent.trim()))
-    if (el) { el.click(); return true }
-    return false
+  const baselineImgs = await page.evaluate(() => {
+    const bench = document.querySelector('.dsh-ig-workbench')
+    if (!bench) return []
+    return Array.from(bench.querySelectorAll('img')).map((img) => img.currentSrc || img.src)
   })
+  const generateClicked = skipGenerate
+    ? await page.evaluate(() => {
+        // 负控：确认按钮存在但故意不点——门禁必须因没有新图/没有 mock 调用而判失败。
+        const bench = document.querySelector('.dsh-ig-workbench')
+        return Boolean(bench && Array.from(bench.querySelectorAll('button'))
+          .find((b) => !b.disabled && b.offsetParent !== null && /^生成/.test(b.textContent.trim())))
+      })
+    : await page.evaluate(() => {
+        const bench = document.querySelector('.dsh-ig-workbench')
+        if (!bench) return false
+        const buttons = Array.from(bench.querySelectorAll('button'))
+        const el = buttons.find((b) => !b.disabled && b.offsetParent !== null && /^生成/.test(b.textContent.trim()))
+        if (el) { el.click(); return true }
+        return false
+      })
   result.checks.generateClicked = generateClicked
-  if (!generateClicked) throw new Error('找不到可用的「生成」按钮')
+  result.negativeControl = skipGenerate
+  if (!generateClicked) throw new Error('物料工作台内找不到可用的「生成」按钮')
 
-  // 4) 等出图：画布/预览中出现 img，或 mock 计数 +1
-  const deadline = Date.now() + 90_000
+  // 4) 等出图：只认「这次点击之后新增」的已完成图像（评审 P2-3：任意旧 img 也会假性满足）。
+  //    判定：src 不在点击前快照里，且 complete && naturalWidth>0（真实解码完成）。
+  const deadline = Date.now() + (skipGenerate ? 10_000 : 90_000)
   let rendered = false
   while (Date.now() < deadline) {
-    rendered = await page.evaluate(() => {
+    rendered = await page.evaluate((before) => {
       const bench = document.querySelector('.dsh-ig-workbench')
       if (!bench) return false
-      const imgs = Array.from(bench.querySelectorAll('img'))
-      return imgs.some((img) => img.src && (img.src.startsWith('blob:') || img.src.startsWith('data:') || img.naturalWidth > 0))
-    })
+      const baseline = new Set(before)
+      return Array.from(bench.querySelectorAll('img')).some((img) => {
+        const src = img.currentSrc || img.src
+        if (!src || baseline.has(src)) return false
+        if (!(src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('http'))) return false
+        return img.complete && img.naturalWidth > 0
+      })
+    }, baselineImgs)
     if (rendered) break
     await sleep(2000)
   }
   result.checks.imageRendered = rendered
 
-  // 5) mock 端确实被调用（有 /mock-stats 才查，不支持的 mock 直接注明跳过）
-  if (mock && statsBefore) {
-    const statsAfter = await fetch(`${mock}/mock-stats`).then((r) => r.json()).catch(() => null)
-    if (statsAfter && typeof statsBefore.imageGenerations === 'number' && typeof statsAfter.imageGenerations === 'number') {
-      result.checks.mockImageCalls = statsAfter.imageGenerations - statsBefore.imageGenerations
-      result.checks.mockCalled = result.checks.mockImageCalls >= 1
+  // 5) mock 端确实被调用。mock 模式（--mock 提供时）下这是硬门禁：
+  //    读不到 /mock-stats 或计数没涨都判失败，不允许「跳过即绿」（评审 P2-3）。
+  if (mock) {
+    if (!statsBefore) {
+      result.checks.mockCalled = false
+      result.checks.mockStatsNote = 'mock-stats 读不到（接口不通或无 imageGenerations 字段），mock 模式下不得判 ok'
     } else {
-      result.checks.mockStatsNote = 'mock-stats 无 imageGenerations 字段，跳过计数断言'
+      const statsAfter = await fetch(`${mock}/mock-stats`).then((r) => r.json()).catch(() => null)
+      if (statsAfter && typeof statsBefore.imageGenerations === 'number' && typeof statsAfter.imageGenerations === 'number') {
+        result.checks.mockImageCalls = statsAfter.imageGenerations - statsBefore.imageGenerations
+        result.checks.mockCalled = result.checks.mockImageCalls >= 1
+      } else {
+        result.checks.mockCalled = false
+        result.checks.mockStatsNote = 'mock-stats 无 imageGenerations 字段，mock 模式下不得判 ok'
+      }
     }
   } else {
-    result.checks.mockStatsNote = 'mock 不支持 /mock-stats 或未提供 --mock，跳过计数断言'
+    result.checks.mockStatsNote = '未提供 --mock：非 mock 模式运行，mock 计数不参与判定'
   }
 
   const text = await bodyText(page)
@@ -211,7 +243,8 @@ try {
   result.ok = Boolean(
     result.checks.hydrated && result.checks.noSyntaxError && result.checks.workbenchLoaded
     && result.checks.materialClicked && result.checks.generateClicked && result.checks.imageRendered
-    && result.checks.noErrorCopy,
+    && result.checks.noErrorCopy
+    && (!mock || result.checks.mockCalled === true),
   )
 } catch (error) {
   result.error = String(error).slice(0, 400)
