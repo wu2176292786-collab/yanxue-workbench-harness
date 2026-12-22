@@ -33,7 +33,6 @@ import { clientIp } from "../http/request.ts";
 import { InstancesRepository, type InstanceRow } from "../instances/repository.ts";
 import { RADAR_BRIDGE_PREFIX, serveRadarBridge } from "../radar/bridge.ts";
 import { PHOTO_DECK_BRIDGE_PREFIX, servePhotoDeckBridge } from "../photo-deck/bridge.ts";
-import { patchSmoothDragJs, shouldInspectPluginBundle } from "./smooth-drag-patch.ts";
 import type { RadarService } from "../radar/service.ts";
 import type { InstanceManager, RuntimeSessionView } from "../instances/manager.ts";
 
@@ -228,8 +227,6 @@ export class InstanceProxy {
   /** 热路径实例行缓存（生产态 10s TTL，失败/401 立即失效），消除每请求 PG 查表。 */
   private readonly instanceRowCache = new Map<string, { row: InstanceRow; untilMs: number }>();
   private readonly instanceCacheTtlMs = process.env.NODE_ENV === "production" ? 10_000 : 0;
-  /** 兼容已运行旧容器的 120fps 拖拽补丁缓存（按 URL 有界 24 槽 LRU，零重启即刻生效）。 */
-  private readonly patchedBundleCache = new Map<string, { body: Buffer; etag: string; contentType: string; cacheControl: string }>();
 
   private checkRedeemRateLimit(key: string): boolean {
     const now = Date.now();
@@ -404,88 +401,6 @@ export class InstanceProxy {
         this.stream(first, res, req.url);
         return;
       }
-      if (req.method === "GET" && shouldInspectPluginBundle(req.url)) {
-        const key = `${row.id}:${req.url}`;
-        const cached = this.patchedBundleCache.get(key);
-        if (cached) {
-          if (req.headers["if-none-match"] === cached.etag) {
-            res.writeHead(304, { etag: cached.etag, "cache-control": cached.cacheControl });
-            res.end();
-            return;
-          }
-          res.writeHead(200, {
-            "content-type": cached.contentType,
-            "content-length": String(cached.body.length),
-            etag: cached.etag,
-            "cache-control": cached.cacheControl,
-            "x-content-type-options": "nosniff",
-          });
-          res.end(cached.body);
-          return;
-        }
-        // 旧浏览器带旧 ETag 时剥掉，确保旧容器返回 200 并升级为 120fps 拖拽补丁
-        const origInm = req.headers["if-none-match"];
-        if (typeof origInm === "string" && !origInm.includes("-sd2")) {
-          delete req.headers["if-none-match"];
-        }
-        let upstream = await this.forward(req, res, session);
-        if (upstream.statusCode === 401) {
-          this.instanceRowCache.delete(hostname);
-          const refreshed = await this.manager.refreshSession(row.id);
-          if (refreshed) {
-            upstream.resume();
-            upstream = await this.forward(req, res, refreshed);
-          }
-        }
-        const ct = String(upstream.headers["content-type"] ?? "");
-        if (upstream.statusCode === 200 && ct.includes("javascript")) {
-          const chunks: Buffer[] = [];
-          let total = 0;
-          let tooBig = false;
-          for await (const chunk of upstream) {
-            const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            total += b.length;
-            if (total > 32 * 1024 * 1024) { tooBig = true; break; }
-            chunks.push(b);
-          }
-          if (!tooBig) {
-            const rawBuf = Buffer.concat(chunks);
-            const rawText = rawBuf.toString("utf8");
-            const { code, patched } = patchSmoothDragJs(rawText);
-            const outBuf = patched ? Buffer.from(code, "utf8") : rawBuf;
-            const upEtag = String(upstream.headers.etag ?? "").trim();
-            const etag = patched
-              ? (upEtag.endsWith('"') ? upEtag.slice(0, -1) + '-sd2"' : `"sd2-${outBuf.length.toString(36)}"`)
-              : (upEtag || `"raw-${outBuf.length.toString(36)}"`);
-            const cacheControl = String(upstream.headers["cache-control"] ?? "public, max-age=31536000, immutable");
-            if (patched) {
-              if (this.patchedBundleCache.size >= 24) {
-                const oldest = this.patchedBundleCache.keys().next().value;
-                if (oldest !== undefined) this.patchedBundleCache.delete(oldest);
-              }
-              this.patchedBundleCache.set(key, { body: outBuf, etag, contentType: ct, cacheControl });
-            }
-            res.writeHead(200, {
-              "content-type": ct,
-              "content-length": String(outBuf.length),
-              etag,
-              "cache-control": cacheControl,
-              "x-content-type-options": "nosniff",
-            });
-            res.end(outBuf);
-            return;
-          }
-          // 超限即毁流（for-await break 会 destroy 上游），绝不能 fallthrough 到
-          // stream() 转发一个已销毁的流——那会让响应头出发、体部永远不到，
-          // 浏览器/edge 只能等超时后拿到截断响应（12-19 image-gen 5MB 事故根因）。
-          upstream.destroy();
-          writePlain(res, 502, "插件包超出代理处理上限。");
-          return;
-        }
-        this.stream(upstream, res, req.url);
-        return;
-      }
-
       const first = await this.forward(req, res, session);
       if (first.statusCode === 401 && retryable) {
         this.instanceRowCache.delete(hostname);

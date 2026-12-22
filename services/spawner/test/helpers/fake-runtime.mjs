@@ -20,6 +20,13 @@ import { createServer } from "node:http";
 const TOKEN_PATH = "/data/dsh-home/run/launch-token";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
+// 插件 bundle 夹具的两半外壳；legacy 片段取自已删除的在线 smooth-drag 补丁
+// 命中的原版 DragHandle 压缩代码——代理若还在做动态改写，这段字节会被换掉。
+const PLUGIN_BUNDLE_PREFIX = 'function boot(){const root=document.getElementById("root");';
+const LEGACY_DRAG_HANDLE_SNIPPET =
+  "function DragHandle(props){const[dragging,setDragging]=(0,react.useState)(false);const origin=(0,react.useRef)(0);const latest=(0,react.useRef)(0);const frame=(0,react.useRef)(null);const capture=(0,react.useRef)(null);";
+const PLUGIN_BUNDLE_SUFFIX = "root.textContent=bundleReady;export{boot}}";
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -246,6 +253,51 @@ export class FakeRuntime {
         res.end();
         return;
       }
+      if (url.pathname.startsWith("/plugins/") && (isPage || isApi)) {
+        // 插件 bundle：?legacy=1 时返回「含旧版 DragHandle 片段」的合成 JS（即在线
+        // smooth-drag 补丁会命中的那种字节），否则返回不含该片段的普通 JS。
+        // 分块发送、不写 content-length，模拟 cordis 的流式 bundle 响应。
+        // 两份负载各带自己的 ETag 并响应 If-None-Match，用于协议级透传回归。
+        const legacy = url.searchParams.get("legacy") === "1";
+        const body = legacy
+          ? `${PLUGIN_BUNDLE_PREFIX}${LEGACY_DRAG_HANDLE_SNIPPET}${PLUGIN_BUNDLE_SUFFIX}`
+          : `${PLUGIN_BUNDLE_PREFIX}${PLUGIN_BUNDLE_SUFFIX}`;
+        const etag = `"fake-plugin-${legacy ? "legacy" : "plain"}-${Buffer.byteLength(body).toString(36)}"`;
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          res.writeHead(405, { "content-type": "text/plain" });
+          res.end("method not allowed");
+          return;
+        }
+        if (req.headers["if-none-match"] === etag) {
+          res.writeHead(304, {
+            etag,
+            "cache-control": "public, max-age=31536000, immutable",
+            "x-plugin-fixture": legacy ? "legacy" : "plain",
+          });
+          res.end();
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "application/javascript; charset=utf-8",
+          etag,
+          "cache-control": "public, max-age=31536000, immutable",
+          "x-plugin-fixture": legacy ? "legacy" : "plain",
+        });
+        if (req.method === "HEAD") {
+          res.end();
+          return;
+        }
+        const buf = Buffer.from(body, "utf8");
+        const half = Math.floor(buf.length / 2);
+        res.write(buf.subarray(0, half));
+        const timer = setTimeout(() => {
+          res.write(buf.subarray(half));
+          res.end();
+        }, 30);
+        timer.unref();
+        return;
+      }
+
       if (isPage || isApi) {
         res.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
@@ -431,4 +483,4 @@ export class FakeRuntime {
   }
 }
 
-export { sleep, TOKEN_PATH };
+export { sleep, TOKEN_PATH, PLUGIN_BUNDLE_PREFIX, LEGACY_DRAG_HANDLE_SNIPPET, PLUGIN_BUNDLE_SUFFIX };

@@ -78,3 +78,30 @@ YX_STUDY_API_BASE=http://127.0.0.1:8896 \
 - 生图只做接线，未调用真实生图（红线）。
 - 手册生成依赖镜像内的 Python 与 LibreOffice Kit，本任务的验收流程未走到该步骤。
 - 内存数据来自 SPIKE-01（macOS），Linux/gVisor 需 M6 复测。
+
+## 供应链固定（2026-12-22，工作包 2-4）
+
+`dsh-image-gen` 是 profile 里唯一的 npm 拉取依赖（其余都是本仓库 `link:` 插件），
+其供应链经 `pnpm-lock.yaml` + `pnpm install --frozen-lockfile` 固定：
+
+- **锁文件进仓库**：`dsh-image-gen@0.12.5` 与其唯一运行时依赖 `undici@8.13.1`
+  的版本与 integrity（sha512）全部钉死。`--frozen-lockfile` 下锁文件与
+  `package.json` 漂移、上游重发同名版本，构建直接失败。
+- **为什么选锁文件而不是 vendor tarball**：tarball 31MB（含 tldraw 等大件），
+  进 git 后每次换版本都是一份新二进制；锁文件方案 integrity 哈希本身就是对
+  tarball 内容的密码学校验，npm registry 或镜像站被篡改都装不出来，强度等价、
+  仓库代价为零。vendor 只在「上游包可能被下架」的风险成为现实时才值得做。
+- **许可证**：`dsh-image-gen` Apache-2.0、`undici` MIT，两者都允许以任何目的
+  再分发（包括 vendor 入仓或镜像分发），唯 Apache-2.0 要求随附许可证文本——
+  发布包里自带 LICENSE，`scripts/check-supply-chain.mjs` 每次检查它随包分发。
+  本仓库未修改第三方包源码（只做构建期运行时补丁，产物不分发回上游），无额外义务。
+- **可复现验证**：`node scripts/check-supply-chain.mjs`（已进 `scripts/check.mjs`
+  的跨包检查）：核对锁文件结构、`--frozen-lockfile` 真实安装、版本精确、
+  LICENSE 随包。CI 每次跑。
+- **补丁锚点防线**：`deploy/images/harness/patch-image-gen.mjs` /
+  `patch-image-host.mjs` 按锚点字符串改 bundle，锚点缺失或重复命中即非零退出，
+  镜像构建失败——内容漂移不会静默产出没有修复的镜像。锁文件固定后漂移只剩一种
+  来源：有人手工换了版本，这时构建失败正是要的效果。
+
+`minimumReleaseAgeExclude: dsh-image-gen@0.12.5`（pnpm-workspace.yaml）与锁文件不冲突：
+锁文件固定后 pnpm 不再做版本解析，该配置只对将来手工换版本那次生效。

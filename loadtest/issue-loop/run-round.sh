@@ -69,12 +69,12 @@ URL="http://127.0.0.1:${YX_INSTANCE_PORT}/?token=${TOKEN}"
 STUDY="http://127.0.0.1:${YX_STUDY_PORT}"
 
 echo "== [round $ROUND] 场景回归"
-SCENARIOS=(s2-banner s3-manual s5-failtest s1-project-switch s4-assets-filter s6-session-reopen)
+SCENARIOS=(s2-banner s3-manual s5-failtest s1-project-switch s4-assets-filter s6-session-reopen s7-studio-generate)
 FAILED=()
 # s2 必须先跑（产生已登记素材，s4 的 T5 验证依赖它）
 for s in "${SCENARIOS[@]}"; do
   echo "-- $s"
-  if node "$REPO/loadtest/issue-loop/$s.mjs" --url "$URL" --study "$STUDY" --out "$OUT" >"$OUT/$s.log" 2>&1; then
+  if node "$REPO/loadtest/issue-loop/$s.mjs" --url "$URL" --study "$STUDY" --mock "http://127.0.0.1:${YX_MOCK_PORT:-8899}" --out "$OUT" >"$OUT/$s.log" 2>&1; then
     echo "   ok"
   else
     echo "   FAIL（见 $OUT/$s.log 与 $OUT/$s.json）"
