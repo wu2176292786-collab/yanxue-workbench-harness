@@ -11,6 +11,7 @@
  */
 
 import type { GatewayConfig } from "./config.ts";
+import { buildLitellmRoutingGroups, type RouteGroupSpec } from "../platform/routing.ts";
 import {
   GatewayError,
   type GatewayErrorDetails,
@@ -336,6 +337,20 @@ export class GatewayAdminClient {
   /** 删除动态添加的模型（按 LiteLLM 的 model_id）。 */
   async deleteModel(modelId: string): Promise<void> {
     await this.#request("POST", "/model/delete", { id: modelId });
+  }
+
+  /**
+   * 把平台的全部路由组同步到 LiteLLM 的 router_settings.routing_groups（priority 策略）。
+   * 传空数组 = 清空。LiteLLM 的 /config/update 只更新请求里出现的键，不动文件里
+   * 托管的其它 router_settings（fallbacks 等）；该接口要求 router_settings.routing_groups
+   * 未被配置文件托管，否则会返回 400。
+   * 已用本地 litellm-spike:local 实测：动态 /model/new 的模型可直接被路由组引用，
+   * 主成员 500 时自动切到下一个优先级的成员。
+   */
+  async updateRoutingGroups(groups: RouteGroupSpec[]): Promise<void> {
+    await this.#request("POST", "/config/update", {
+      router_settings: { routing_groups: buildLitellmRoutingGroups(groups) },
+    });
   }
 
   /**

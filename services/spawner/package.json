@@ -2,7 +2,7 @@
   "name": "@yanxue/spawner",
   "version": "0.1.0",
   "private": true,
-  "description": "Yanxue spawner \u2014 M2 gateway key client + M3 scheduling/auth skeleton.",
+  "description": "Yanxue spawner — M2 gateway key client + M3 scheduling/auth skeleton.",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -14,7 +14,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx src/migrate-cli.ts",
     "invite": "tsx src/cli/invite.ts",
-    "test": "node --test --test-concurrency=1"
+    "test": "node --test --test-concurrency=1",
+    "eval:routes": "node evals/route-groups/run.mjs",
+    "test:eval": "node --test evals/route-groups/lib.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
