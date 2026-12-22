@@ -68,6 +68,13 @@ export function checkCatalog() {
   if (literals.length !== SCAN_EXPECTED.literalCount) {
     problems.push(`字面量注册计数不符：扫描到 ${literals.length}，SCAN_EXPECTED.literalCount=${SCAN_EXPECTED.literalCount}`);
   }
+  // totalRegistrations 参与真实对账：必须等于字面量+动态注册计数之和（评审 P1-3）。
+  if (SCAN_EXPECTED.totalRegistrations !== SCAN_EXPECTED.literalCount + SCAN_EXPECTED.dynamicSites.length) {
+    problems.push(`SCAN_EXPECTED.totalRegistrations=${SCAN_EXPECTED.totalRegistrations} 与 literalCount(${SCAN_EXPECTED.literalCount})+dynamicSites(${SCAN_EXPECTED.dynamicSites.length}) 不符`);
+  }
+  if (literals.length + dynamics.length !== SCAN_EXPECTED.totalRegistrations) {
+    problems.push(`扫描注册总数不符：扫描到 ${literals.length + dynamics.length}，SCAN_EXPECTED.totalRegistrations=${SCAN_EXPECTED.totalRegistrations}`);
+  }
   if (dynamics.length !== SCAN_EXPECTED.dynamicSites.length) {
     problems.push(`动态注册计数不符：扫描到 ${dynamics.length}，SCAN_EXPECTED.dynamicSites=${SCAN_EXPECTED.dynamicSites.length}`);
   }
@@ -114,10 +121,19 @@ export function checkCatalog() {
   if (noProbe.length) {
     problems.push(`标 ${'probed/probed-error'} 但没有 probe id：\n  ${noProbe.join('\n  ')}`);
   }
-  // mode-dependent / out-of-scope 必须有 reason 或 note。
-  const noReason = LITERAL_ROUTES.filter((r) => (r.coverage === 'mode-dependent' || r.coverage === 'out-of-scope') && !r.reason && !r.note).map((r) => `${r.method} ${r.path}`);
-  if (noReason.length) {
-    problems.push(`mode-dependent/out-of-scope 缺少理由：\n  ${noReason.join('\n  ')}`);
+  // 非 probed 覆盖（write/probed-error/mode-dependent/out-of-scope）每条都必须
+  // 有非空 reason 或 note 说明「为什么不做响应语义对拍」——防止静默扩面
+  // （评审 P1-3）。两条表都查，不限字面量。
+  const needsReason = allRoutes.filter(
+    (r) => r.coverage !== 'probed' && !(typeof r.reason === 'string' && r.reason.trim()) && !(typeof r.note === 'string' && r.note.trim()),
+  ).map((r) => `${r.method} ${r.path}（${r.coverage}）`);
+  if (needsReason.length) {
+    problems.push(`非 probed 覆盖缺少理由（write/probed-error/mode-dependent/out-of-scope 每条必须有非空 reason/note）：\n  ${needsReason.join('\n  ')}`);
+  }
+  // DYNAMIC_ROUTES 里标 probed/probed-error 的必须有 probe id（字面量表已由上面 noProbe 覆盖）。
+  const dynNoProbe = DYNAMIC_ROUTES.filter((r) => (r.coverage === 'probed' || r.coverage === 'probed-error') && !r.probe).map((r) => `${r.method} ${r.path}`);
+  if (dynNoProbe.length) {
+    problems.push(`DYNAMIC_ROUTES 标 probed/probed-error 但没有 probe id：\n  ${dynNoProbe.join('\n  ')}`);
   }
 
   return { problems, literals, dynamics, stats: coverageStats() };

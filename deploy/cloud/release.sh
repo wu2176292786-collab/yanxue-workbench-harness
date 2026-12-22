@@ -414,17 +414,19 @@ bash "$CLOUD_DIR/write-release-manifest.sh" --validate-only "$CLOUD_DIR" >/dev/n
   || fail "A5 派生校验未通过（write-release-manifest.sh --validate-only，原因见上方 FAIL 行）；已停止发布"
 log "A5 派生校验通过（开关/一致性/密钥目录/镜像钉）"
 
-# 手工必填键静态扫描（2026-12-22 staging 排练发现 #7）：compose 变量分三类：
+# 手工必填键静态扫描（2026-12-22 staging 排练发现 #7）：compose 变量分五类：
 #   ① deploy.sh 会自动生成的令牌（见 AUTOGEN_VARS）——前置校验期用临时占位
 #      env 文件补位（不触碰 .env，保持「前置检查零副作用」），deploy.sh 部署时
 #      才会真实生成并追加；
 #   ② 发布清单镜像变量（release-manifest.env，由 deploy.sh 每次部署重写）——
 #      本批次的临时清单在下方合成；
-#   ③ 其余 :? 必填变量是手工运维配置——缺失时在这里明确失败并给出可操作提示，
-#      而不是等 compose 渲染抛一串插值错误让运维自己猜。
+#   ③ 窝在条件门内的变量（A5 门 A5_GATED_VARS、study-pg 门 STUDY_PG_GATED_VARS）——
+#      总开关关闭时插值不触发，不是手工必填；激活态漏值由渲染兜底拦；
+#   ④ 其余 :? 必填变量是手工运维配置（MANUAL_REQUIRED_VARS）——缺失时在这里
+#      明确失败并给出可操作提示，而不是等 compose 渲染抛一串插值错误让运维自己猜。
 # 全新机器首次部署走 deploy.sh（见 README「首次部署步骤」）；release.sh 的适用
 # 范围是已部署环境的再发布（备份前置本就要求预期卷存在，见 README「发布流程」）。
-# 三类之外仍漏网的变量由下面的 compose config 渲染兜底报错。
+# 名单归类之外仍漏网的变量由下面的 compose config 渲染兜底报错。
 AUTOGEN_VARS="YX_PLATFORM_CONFIG_TOKEN YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN YX_BROWSER_PROOF_KEY"
 # 名单允许前向兼容：YX_DOCKER_PROXY_IMAGE 由 PR #40（docker-api-proxy）引入，
 # 本分支 compose 尚无该 :?，但合并后它必须归类为清单变量（否则存量生产 .env
@@ -436,7 +438,12 @@ MANIFEST_VARS="YX_LITELLM_IMAGE YX_SPAWNER_IMAGE YX_GATEWAY_FRONT_IMAGE YX_WEB_P
 # 的取值——激活态漏值由下方真实 compose config 渲染兜底（失败关闭）。
 # COMPOSE_PROFILES 同理（profile 门控的内部齿轮，.env 可不设）。
 A5_GATED_VARS="COMPOSE_PROFILES YX_A5_BROWSER_PROOF_KEY YX_A5_DISPATCH_SECRET YX_A5_HOST_VIRTUAL_KEY_DIR YX_A5_INSTANCE_IMAGE_ID YX_A5_PILOT_INSTANCE_ID YX_A5_PILOT_TENANT_ID YX_A5_RENDERER_IMAGE YX_STUDENT_A5_BROWSER_PROOF_KEY YX_STUDENT_A5_PILOT_USER_ID"
-# 显式手工必填名单（评审 P2-2）：四类名单互斥、并集覆盖 compose 全部 :? 变量，
+# study-pg 变量的 :? 全部窝在 ${YX_STUDY_PG_ON:+…} 条件门内（总开关留空=关闭，
+# 关闭时 compose 插值不触发），不是 .env 手工必填——与 A5 门同理但语义独立
+# （工作包 2-1 PG 切换），单独成名单。激活态漏值由下方真实 compose config
+# 渲染兜底（失败关闭）。
+STUDY_PG_GATED_VARS="YX_STUDY_PG_PASSWORD"
+# 显式手工必填名单（评审 P2-2）：五类名单互斥、并集覆盖 compose 全部 :? 变量，
 # 由 scripts/check-release-env-contract.mjs 契约检查强制（进 CI）。下面扫描循环
 # 本身的失败关闭语义不变——未归类的变量照样拦；这张名单让「拦的是该拦的」可测试。
 MANUAL_REQUIRED_VARS="LITELLM_MASTER_KEY YX_DECK_INTERNAL_SECRET YX_LITELLM_PG_PASSWORD YX_REDIS_PASSWORD YX_SESSION_SECRET YX_SPAWNER_PG_PASSWORD YX_TENANT_TOKEN_SECRET"
@@ -449,6 +456,7 @@ for var in $(grep -oE '\$\{[A-Z0-9_]+:\?' docker-compose.yml 2>/dev/null | sed -
   case " $AUTOGEN_VARS " in *" $var "*) placeholder_vars="$placeholder_vars $var"; continue ;; esac
   case " $MANIFEST_VARS " in *" $var "*) continue ;; esac
   case " $A5_GATED_VARS " in *" $var "*) continue ;; esac
+  case " $STUDY_PG_GATED_VARS " in *" $var "*) continue ;; esac
   missing_manual="$missing_manual $var"
 done
 if [ -n "$missing_manual" ]; then

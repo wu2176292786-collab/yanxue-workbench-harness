@@ -29,7 +29,7 @@ scripts/pgparity/
   mint.mjs           租户 JWT / 浏览器证明铸造（测试常量密钥，不连生产）
   fixture.mjs        合成快照生成（七份 JSONL；复用批次一 fixture 改造）
   boot-memory.mjs    内存侧 boot 包装器（与 src/index.ts 内存分支同构 + auth 播种）
-  catalog.mjs        路由清单（受评审交付物）：LITERAL 138 + DYNAMIC 19，逐条覆盖状态
+  catalog.mjs        路由清单（受评审交付物）：LITERAL 138 + DYNAMIC 18（注册 154 处展开 156 条），逐条覆盖状态
   catalog-probe.mjs  清单一致性校验（扫描 src/ 三向对账）
   seeds.mjs          API 补种（供应商/服务/报价/策划/视觉规范）
   probes.mjs         85 条探针定义 + 身份解析

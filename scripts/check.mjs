@@ -60,7 +60,7 @@ const EXTRA = [
   // release.sh 前置扫描的四张变量名单 vs 真实 compose 的 ${VAR:?} 集合：
   // 互斥/并集覆盖/TMP_MANIFEST 写入断言（评审 P2-2——PR #40 引入第九个镜像
   // 变量时名单漏跟、合并后所有再发布被误拦，是这条契约缺位的代价）。
-  { id: 'repo:release-env-contract', title: '发布环境变量归类契约（四名单互斥覆盖 compose :? 全集）', cmd: ['node', 'scripts/check-release-env-contract.mjs'] },
+  { id: 'repo:release-env-contract', title: '发布环境变量归类契约（五名单互斥覆盖 compose :? 全集）', cmd: ['node', 'scripts/check-release-env-contract.mjs'] },
 ]
 
 const baselineFile = join(root, 'scripts/check-baseline.json')
