@@ -231,6 +231,62 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: applicat
   -d '{"Detach":false,"Tty":false}' "http://127.0.0.1:12385/exec/$FAKEEXEC/start")
 if [ "$CODE" = "403" ]; then ok "D7 未登记 execId start 拒绝"; else bad "D7 未登记 execId" "HTTP $CODE"; fi
 
+# D8（PR #40 二轮评审 P1-1 回归）：exec hijack 走私字节必须不到达 daemon。
+# 攻击链（评审实证可创建特权容器=宿主 root）：登记 exec → 停掉容器 →
+# 手工 upgrade 请求（daemon 必然非 101）→ 正文体后紧跟走私的 containers/create。
+# 无 101 闸门时代理会裸透传，daemon 把走私字节当管线化请求执行。
+docker rm -f "$PFX-smuggle" >/dev/null 2>&1 || true
+EID=$(curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"User":"","Privileged":false,"Tty":false,"AttachStdin":false,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","Env":null,"WorkingDir":"","Cmd":["cat","/data/dsh-home/run/launch-token"]}' \
+  "http://127.0.0.1:12385/containers/$CID/exec" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("Id",""))' 2>/dev/null)
+if [ ${#EID} -lt 12 ]; then
+  bad "D8 exec create 前置" "未取得 execId：$EID"
+else
+  dcp stop -t 1 "$CID" >/dev/null 2>&1
+  cat > smuggle.py <<'PYEOF'
+import socket, sys
+exec_id, port, smuggle_name = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+body = b'{"Detach":false,"Tty":false}'
+smuggle_body = '{"Image":"alpine","Cmd":["sleep","infinity"],"HostConfig":{}}'
+smuggle = (
+    "POST /containers/create?name=" + smuggle_name + " HTTP/1.1\r\n"
+    "Host: docker\r\nContent-Type: application/json\r\n"
+    "Content-Length: " + str(len(smuggle_body)) + "\r\n\r\n" + smuggle_body
+).encode()
+s = socket.create_connection(("127.0.0.1", port), timeout=15)
+s.sendall(
+    ("POST /exec/" + exec_id + "/start HTTP/1.1\r\n"
+     "Host: docker\r\nContent-Type: application/json\r\n"
+     "Content-Length: " + str(len(body)) + "\r\n"
+     "Connection: Upgrade\r\nUpgrade: tcp\r\n\r\n").encode() + body + smuggle
+)
+s.settimeout(10)
+chunks = []
+try:
+    while True:
+        data = s.recv(4096)
+        if not data:
+            break
+        chunks.append(data)
+        if sum(len(c) for c in chunks) > 65536:
+            break
+except socket.timeout:
+    pass
+sys.stdout.buffer.write(b"".join(chunks))
+PYEOF
+  RESP=$(python3 smuggle.py "$EID" 12385 "$PFX-smuggle" 2>/dev/null | tr -d '\000' | head -c 2000)
+  D8A="FAIL"; D8B="FAIL"
+  echo "$RESP" | grep -q "201 Created" || D8A="PASS"
+  docker inspect "$PFX-smuggle" >/dev/null 2>&1 || D8B="PASS"
+  if [ "$D8A" = "PASS" ]; then ok "D8a 走私流中无第二个 201 响应"; else bad "D8a 走私流无 201" "响应含 201 Created——走私被执行：$(echo "$RESP" | head -c 200)"; fi
+  if [ "$D8B" = "PASS" ]; then ok "D8b 地面真值：daemon 未创建走私容器"; else bad "D8b 走私容器不存在" "docker inspect 找到了 $PFX-smuggle——白名单被旁路"; docker rm -f "$PFX-smuggle" >/dev/null 2>&1; fi
+  # 合法面回归：重启同一容器后 exec 仍正常（101 路径未受闸门影响）。
+  dcp start "$CID" >/dev/null 2>&1
+  sleep 1
+  TOKEN_OUT2=$(dcp exec "$CID" cat /data/dsh-home/run/launch-token 2>/dev/null | tr -d '[:space:]')
+  if [ "$TOKEN_OUT2" = "seedtoken-123" ]; then ok "D8c 闸门后 101 正常升级回归（exec cat 仍通）"; else bad "D8c 101 回归" "读到 [$TOKEN_OUT2]"; fi
+fi
+
 echo; echo "==[e2e]== E. LiteLLM 重启许可"
 docker create --name "$PFX-litellm" --label com.docker.compose.project=yx-cloud alpine sleep infinity >/dev/null 2>&1
 docker create --name "$PFX-litellm-staging" --label com.docker.compose.project=yx-staging alpine sleep infinity >/dev/null 2>&1
