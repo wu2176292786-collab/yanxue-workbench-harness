@@ -515,17 +515,18 @@ describe('PG 模式各域合成写 → 重启读回 → JSONL 零改写（数据
         pngBytes,
         Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
       ]);
-      const assetRes = await fetch(`http://127.0.0.1:${port}/api/assets`, {
+      // 上传端点是 /api/assets/upload（不是 /api/assets——写错路径会 404
+      // 静默跳过，上一轮返修正因如此素材域根本没被验证）。上传失败是硬
+      // 断言，没有 skipped 退路。
+      const assetRes = await fetch(`http://127.0.0.1:${port}/api/assets/upload`, {
         method: 'POST',
         headers: { authorization: `Bearer ${jwt}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
         body: mpayload,
       });
       const assetText = await assetRes.text();
-      if (assetRes.status === 201) {
-        written.assetId = JSON.parse(assetText).asset?.id;
-      } else {
-        written.assetId = `skipped: ${assetRes.status} ${assetText.slice(0, 120)}`;
-      }
+      assert.equal(assetRes.status, 201, `素材上传失败 ${assetRes.status}: ${assetText.slice(0, 200)}`);
+      written.assetId = JSON.parse(assetText).asset?.id;
+      assert.ok(written.assetId, `素材 id 未返回：${assetText.slice(0, 200)}`);
       await killProc(child1);
 
       // ── 第二轮 boot：重启读回 ──
@@ -555,10 +556,12 @@ describe('PG 模式各域合成写 → 重启读回 → JSONL 零改写（数据
       const visJson = await visRead.json();
       assert.equal(visJson.spec?.primaryColor ?? visJson.primaryColor, '#112233', 'visual 内容读回不一致');
 
-      if (written.assetId && !String(written.assetId).startsWith('skipped')) {
-        const assetRead = await fetch(`http://127.0.0.1:${port}/api/assets/${written.assetId}`, { headers: { authorization: `Bearer ${jwt}` } });
-        assert.equal(assetRead.status, 200, `重启后素材丢失 ${assetRead.status}`);
-      }
+      // 没有 GET /api/assets/:id 详情路由（既有 API 面）——读回经列表端点核实。
+      const assetList = await fetch(`http://127.0.0.1:${port}/api/assets`, { headers: { authorization: `Bearer ${jwt}` } });
+      assert.equal(assetList.status, 200, `重启后素材列表不可读 ${assetList.status}`);
+      const assetListJson = await assetList.json();
+      const assetIds = (assetListJson.assets ?? []).map((a) => a.id);
+      assert.ok(assetIds.includes(written.assetId), `重启后素材丢失（列表 ${assetIds.length} 条，找不到 ${written.assetId}）`);
 
       const wsRead = await fetch(`http://127.0.0.1:${port}/api/workspaces`, { headers: { authorization: `Bearer ${legacyToken}` } });
       assert.equal(wsRead.status, 200, `重启后工作区列表不可读 ${wsRead.status}`);
