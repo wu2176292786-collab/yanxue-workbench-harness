@@ -311,8 +311,7 @@ def cmd_write(args):
         f.write("\n# ── 付费/上游（强制 mock——预发设计上没有真实付费输入路径）──\n")
         for key in sorted(MOCK_VALUES):
             write_key_value(f, key, MOCK_VALUES[key])
-        f.write("\n# ── A5 付费试点（预发不承载：全部强制空 + 激活闸强制空）──\n")
-        f.write("COMPOSE_PROFILES=\n")
+        f.write("\n# ── A5 付费试点（预发不承载：全部强制空 + 激活闸 COMPOSE_PROFILES 强制空）──\n")
         for key in sorted(k for k, (c, _) in TABLE.items() if c == "a5"):
             write_key_value(f, key, "")
         f.write("\n# ── 构建/发布产物与生产运营钉：不写进本文件（镜像/批次只来自 release-manifest──\n")
@@ -331,7 +330,7 @@ def cmd_write(args):
         print(f"  ⚠️  丢弃 {len(unknown)} 个不在归类表里的键（未分类变量不许逃逸）：{'、'.join(unknown[:8])}{'…' if len(unknown) > 8 else ''}")
     if dup_keys:
         print(f"  ⚠️  重复键 {len(set(dup_keys))} 个已按末行生效纠正（重写结果唯一，异形注入多以此形态出现）：{'、'.join(sorted(set(dup_keys))[:6])}")
-    a5_count = sum(1 for k, (c, _) in TABLE.items() if c == "a5") + 1  # +1=COMPOSE_PROFILES
+    a5_count = sum(1 for k, (c, _) in TABLE.items() if c == "a5")  # COMPOSE_PROFILES 已在 a5 类中
     print(f"  .env.staging 已重写：结构 {len(sv)} 强制 / 密钥 {len(pin_keys)} 独立 / 付费 {len(MOCK_VALUES)} mock / A5 {a5_count} 显式清空 / 旋钮 {len(knobs)} 保留 / build+运营钉 {sum(1 for k,(c,_) in TABLE.items() if c in ('build','prod-pin'))} 不写入")
     return 0
 
