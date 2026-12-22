@@ -160,6 +160,12 @@ log "合成卷与密钥目录就绪（compose 真实命名形态 yx-cloud_*）"
 ANON_BEFORE=$(anon_volume_count)
 
 # ── A/C. 正向闭环 + 异地路径 ────────────────────────────────────────────
+# PR #31 评审 P2-2 回归嵌桩：decoy 配置文件把 YX_BACKUP_OUTPUT_ROOT 指向
+# 诱饵目录。文档化优先级「命令行 > 环境变量 > 配置文件」要求环境变量赢——
+# 修复前配置文件经 source 覆盖环境变量，产物会落进诱饵目录。
+mkdir -p "$WORK/decoy-root"
+printf 'YX_BACKUP_OUTPUT_ROOT=%s\n' "$WORK/decoy-root" > "$WORK/decoy.conf"
+chmod 600 "$WORK/decoy.conf"
 REMOTE_DIR="$WORK/offsite-target"
 mkdir -p "$REMOTE_DIR"
 env YX_BACKUP_OUTPUT_ROOT="$WORK/backups" \
@@ -167,7 +173,7 @@ env YX_BACKUP_OUTPUT_ROOT="$WORK/backups" \
     YX_BACKUP_ETC_YX_DIR="$ETCDIR" \
     YX_BACKUP_HELPER_IMAGE="$PG_IMAGE" \
     YX_BACKUP_REMOTE="$REMOTE_DIR" \
-    bash "$HERE/backup.sh" --no-prune > "$WORK/backup.log" 2> "$WORK/backup.err"
+    bash "$HERE/backup.sh" --config "$WORK/decoy.conf" --no-prune > "$WORK/backup.log" 2> "$WORK/backup.err"
 rc=$?
 if [ "$rc" != "0" ]; then
   fail "配置异地目标后备份应全部成功（exit 0），实际 $rc"
@@ -180,6 +186,12 @@ DEST=$(ls -d "$WORK/backups"/2*/ 2>/dev/null | head -1)
 [ -n "$DEST" ] || { fail "没有找到产物目录"; echo "selftest 失败" >&2; exit 1; }
 DEST=${DEST%/}
 log "产物目录: $DEST"
+# 优先级回归断言：产物必须在环境变量指定的根，诱饵目录必须空空如也
+if [ -n "$(ls -A "$WORK/decoy-root" 2>/dev/null)" ]; then
+  fail "配置优先级回归：配置文件覆盖了环境变量——产物落进 decoy-root（PR #31 P2-2 回潮）"
+else
+  log "优先级回归通过：环境变量压过配置文件（产物未落诱饵目录）"
+fi
 
 # A1. 产物齐全 + compose 形态卷全部备份
 for f in pg-spawner.dump pg-litellm.dump pg-spawner.counts.txt pg-litellm.counts.txt \

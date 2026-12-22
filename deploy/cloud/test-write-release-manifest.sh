@@ -225,6 +225,42 @@ else
   ok "shell 环境的钉同样剔除出构建清单"
 fi
 
+# ── 9. --validate-only 模式（PR #31 评审 P2 返修，release.sh 前置检查用）───
+run_vo() {
+  env -i PATH="$STUB_PATH" HOME="$HOME" PINS_FILE="$PINS_FILE" bash "$SCRIPT" --validate-only "$ROOT/work" >"$ROOT/out-vo.txt" 2>&1
+}
+# 9a. 没有 release-manifest.env 也能跑（前置检查时清单可能尚不存在）
+printf 'YX_BROWSER_PROOF_KEY=aa\n' > .env
+rm -f release-manifest.env
+if run_vo; then ok "validate-only：无清单文件仍跑通（关闭态）"; else fail "validate-only 无清单被拒——$(tail -1 "$ROOT/out-vo.txt")"; fi
+# 9b. 绝不写文件：运行后清单不得出现
+if [ ! -e release-manifest.env ]; then ok "validate-only：不写 release-manifest.env"; else fail "validate-only 竟然写了清单文件"; fi
+# 9c. 非法开关真值被拒（与默认模式同一套校验）
+printf 'YX_A5_PILOT_ON=0\n' > .env
+if run_vo; then fail "validate-only：YX_A5_PILOT_ON=0 应当失败"; elif grep -qF "不会关闭" "$ROOT/out-vo.txt"; then ok "validate-only：非法开关真值被拒"; else fail "validate-only 失败但针不对——$(grep FAIL "$ROOT/out-vo.txt" | head -1)"; fi
+# 9d. 激活态缺 profile 被拒
+cat > .env <<EOF
+YX_A5_PILOT_ON=1
+YX_A5_HOST_VIRTUAL_KEY_DIR=$ROOT/realkeydir
+EOF
+if run_vo; then fail "validate-only：缺 COMPOSE_PROFILES 应当失败"; elif grep -qF "COMPOSE_PROFILES" "$ROOT/out-vo.txt"; then ok "validate-only：激活态缺 profile 被拒"; else fail "validate-only 失败但针不对——$(grep FAIL "$ROOT/out-vo.txt" | head -1)"; fi
+# 9e. 激活态全合法跑通（密钥目录在场+profile 正确）
+cat > .env <<EOF
+YX_A5_PILOT_ON=1
+COMPOSE_PROFILES=a5-pilot
+YX_A5_HOST_VIRTUAL_KEY_DIR=$ROOT/realkeydir
+EOF
+if run_vo; then ok "validate-only：激活态全合法跑通"; else fail "validate-only 激活态全合法被拒——$(tail -1 "$ROOT/out-vo.txt")"; fi
+# 9f. 密钥目录缺席在激活态被拒
+cat > .env <<EOF
+YX_A5_PILOT_ON=1
+COMPOSE_PROFILES=a5-pilot
+YX_A5_HOST_VIRTUAL_KEY_DIR=$ROOT/nonexistent-dir
+EOF
+if run_vo; then fail "validate-only：密钥目录缺席应当失败"; elif grep -qF "在宿主不存在" "$ROOT/out-vo.txt"; then ok "validate-only：激活态密钥目录缺席被拒"; else fail "validate-only 失败但针不对——$(grep FAIL "$ROOT/out-vo.txt" | head -1)"; fi
+# 恢复关闭态
+printf 'YX_BROWSER_PROOF_KEY=aa\n' > .env
+
 echo
 echo "write-release-manifest 测试：通过 ${PASS}，失败 ${FAIL}"
 [ "$FAIL" = "0" ]
