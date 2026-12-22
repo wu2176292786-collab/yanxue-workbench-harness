@@ -149,6 +149,19 @@
 
 ## 七、阶段 2：金丝雀账号验证
 
+### 7.0、金丝雀实录（2026-12-22 12:30～13:05 完成，wuliang 实例内测）
+
+用户拍板「学习引擎全部后端能力就位在 wuliang 实例上进行内测」。巧合的是生产 canary 本来就钉在 wuliang 账号上（前次发布遗留，pin 值为 attcap 镜像 digest，无实际分流作用），本次直接复用该通道：
+
+1. `.env` canary 镜像改为学习镜像 digest（`eb447c16`，原值备份 `.env.bak-pre-canary-20261222`），spawner 重建加载（约 10 秒代理中断）；wuliang 实例 stop→ensure 重建进学习镜像，数据卷完整保留。
+2. 企业管理 API 开设 shadow 授权（30 天窗口）；两级同意（org+personal）经浏览器证明链 API 驱动完成。
+3. `YX_LEARNING_AUTO_REVIEW=on` 写入 .env 并重建后端——shadow 模式需要自动复盘链才完整。AUTO_REVIEW 对未入学租户无影响（后端策略门）。
+4. 端到端验证全部通过（详细记录见 `docs/reports/2026-12-22-wuliang-instance-internal-test.md`）：复盘流水线一次成功（720+1763 tokens、¥0.0078、费用入账正确）、产出 2 条高质量候选、前台写入正确转候选、采纳后记忆进快照提示词、拒绝原因记录、台账回滚正确、监控指标分项齐全。
+5. **发现并修复 P0**：`study-backend-studio` 平台 key 的 LiteLLM max_budget（$0.695/天）耗尽导致复盘 3 次调用全被拒——同一把 key 还服务图像工作台文字模型，超限期间该功能同样不可用。已提额到 $20/天。该预算只存在于 litellm 数据库，无变更管理通道，建议纳入运营手册。
+6. 当前 wuliang 企业为 shadow 观察态：复盘照跑、候选人工核实后才生效。12 回合节拍的自然触发与界面链路（企业空间「学到的内容」页）未在本次验证范围。
+
+### 7.1、原金丝雀步骤（供后续企业复用）
+
 复用金丝雀机制（`YX_INSTANCE_CANARY_USER_ID` + `YX_INSTANCE_CANARY_IMAGE_ID`；单文件链下还有 A5 嵌套回退语义，按 README 核对取值优先级）：
 
 1. 选一个内部测试账号固定到新实例镜像，`stop` + `ensure` 重建，核对实际 `.Image`。
