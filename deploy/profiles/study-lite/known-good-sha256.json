@@ -1,0 +1,8 @@
+{
+  "note": "dsh-image-gen@0.12.5/undici@8.13.1 干净安装的 sha256 对照表；篡改或上游重发都会失配",
+  "hashes": {
+    "client.js": "a9d41efbb3e9bda55f387ae572c0e77b534c2caf954a9c1d6f0e9c7ed4cf09b7",
+    "dsh-image-gen/LICENSE": "9c4571d11873a9b68ba08934c0891189c183dbdf5ab1fd2e8ceb7cf08c4bf8a2",
+    "undici/LICENSE": "a6db8096b2707bc0102d256917d4d33f298ba36d8c3f25de067a2b5bb379db27"
+  }
+}

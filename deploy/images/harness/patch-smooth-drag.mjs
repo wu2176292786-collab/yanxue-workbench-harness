@@ -26,8 +26,8 @@
  *
  * CLI: node patch-smooth-drag.mjs <path-to-dsh-client-ui-layout/lib/client.js>（幂等，原地改写）。
  */
-import { readFileSync, writeFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 export const SMOOTH_DRAG_MARKER = '/*yx-smooth-drag-v2*/'
 
@@ -73,7 +73,30 @@ export function patchSmoothDragLayout(source) {
   return out
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const target = process.argv[2]
-  writeFileSync(target, patchSmoothDragLayout(readFileSync(target, 'utf8')))
+// 入口判定两侧都取 realpath：脚本经符号链接调用时 import.meta.url 是真实路径而
+// argv[1] 是链接路径，直接比较会静默不执行且 rc=0（评审 P3-1 实测）。解析失败、
+// 不是入口、或执行中出错都必须非零退出，不许静默产出未修补的镜像。
+function isDirectInvocation() {
+  try {
+    if (!process.argv[1]) return false
+    const invoked = realpathSync(process.argv[1])
+    const self = realpathSync(fileURLToPath(import.meta.url))
+    return invoked === self
+  } catch {
+    return false
+  }
+}
+
+if (process.argv[1] && isDirectInvocation()) {
+  try {
+    const target = process.argv[2]
+    if (!target) {
+      console.error('用法: node patch-smooth-drag.mjs <path-to-dsh-client-ui-layout/lib/client.js>')
+      process.exit(2)
+    }
+    writeFileSync(target, patchSmoothDragLayout(readFileSync(target, 'utf8')))
+  } catch (error) {
+    console.error(`patch-smooth-drag 失败：${(error && error.message) || error}`)
+    process.exit(1)
+  }
 }

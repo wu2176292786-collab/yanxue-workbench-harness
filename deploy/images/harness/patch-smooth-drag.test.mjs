@@ -12,7 +12,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -105,6 +105,31 @@ describe('patch-smooth-drag.mjs（合成 layout bundle）', () => {
     const { patchSmoothDragLayout } = await import(script)
     const broken = '/*yx-smooth-drag-v2*/function DragHandle(){}'
     assert.throws(() => patchSmoothDragLayout(broken), /产物不完整/)
+  })
+
+  test('经符号链接调用也真实执行（评审 P3-1：修复前静默 rc0 不打补丁）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yx-smooth-drag-symlink-'))
+    try {
+      const target = join(dir, 'client.js')
+      writeFileSync(target, synthetic)
+      const link = join(dir, 'patch-link.mjs')
+      symlinkSync(script, link)
+      // 通过链接路径调用：修复前 import.meta.url（realpath）≠ argv[1]（链接路径），
+      // 入口判定失败，进程 rc0 退出但文件原样未动——镜像静默没有修复。
+      execFileSync(process.execPath, [link, target], { encoding: 'utf8' })
+      const out = readFileSync(target, 'utf8')
+      assert.ok(out.includes('/*yx-smooth-drag-v2*/'), '符号链接调用也必须真实打上补丁')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('缺目标参数时非零退出且写明用法', () => {
+    assert.throws(
+      () => execFileSync(process.execPath, [script], { encoding: 'utf8', stdio: 'pipe' }),
+      /non-zero|exit|Command failed/i,
+      '没有目标文件参数时必须失败，不能静默 rc0',
+    )
   })
 })
 

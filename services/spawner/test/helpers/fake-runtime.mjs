@@ -16,16 +16,30 @@
 
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { FIXTURE_ANCHORS } from "../fixtures/legacy-smooth-drag-patch.ts";
 
 const TOKEN_PATH = "/data/dsh-home/run/launch-token";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-// 插件 bundle 夹具的两半外壳；legacy 片段取自已删除的在线 smooth-drag 补丁
-// 命中的原版 DragHandle 压缩代码——代理若还在做动态改写，这段字节会被换掉。
+// 插件 bundle 夹具的两半外壳。legacy bundle 由冻结夹具 fixtures/legacy-smooth-drag-patch.ts
+//（逐字节复制自已删除的旧实现在线补丁，commit 5b75e9c）的 OLD 锚点整段拼出——旧实现
+// patchSmoothDragJs 对它必然 patched:true（测试里有自证用例），而不是只含截断片段的近似物。
+
 const PLUGIN_BUNDLE_PREFIX = 'function boot(){const root=document.getElementById("root");';
-const LEGACY_DRAG_HANDLE_SNIPPET =
-  "function DragHandle(props){const[dragging,setDragging]=(0,react.useState)(false);const origin=(0,react.useRef)(0);const latest=(0,react.useRef)(0);const frame=(0,react.useRef)(null);const capture=(0,react.useRef)(null);";
+// 兼容导出：旧调用方只用到这个片段；完整 legacy bundle 用 buildLegacyBundle()。
+const LEGACY_DRAG_HANDLE_SNIPPET = FIXTURE_ANCHORS.dragHandle.slice(0, 200);
 const PLUGIN_BUNDLE_SUFFIX = "root.textContent=bundleReady;export{boot}}";
+
+/** 「旧实现在线补丁必然改写」的完整合成 bundle：三个真实锚点 + 外壳。 */
+function buildLegacyBundle() {
+  return (
+    PLUGIN_BUNDLE_PREFIX +
+    FIXTURE_ANCHORS.dragHandle +
+    FIXTURE_ANCHORS.handlesJsx +
+    FIXTURE_ANCHORS.layoutCssTail +
+    PLUGIN_BUNDLE_SUFFIX
+  );
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -260,7 +274,7 @@ export class FakeRuntime {
         // 两份负载各带自己的 ETag 并响应 If-None-Match，用于协议级透传回归。
         const legacy = url.searchParams.get("legacy") === "1";
         const body = legacy
-          ? `${PLUGIN_BUNDLE_PREFIX}${LEGACY_DRAG_HANDLE_SNIPPET}${PLUGIN_BUNDLE_SUFFIX}`
+          ? buildLegacyBundle()
           : `${PLUGIN_BUNDLE_PREFIX}${PLUGIN_BUNDLE_SUFFIX}`;
         const etag = `"fake-plugin-${legacy ? "legacy" : "plain"}-${Buffer.byteLength(body).toString(36)}"`;
         if (req.method !== "GET" && req.method !== "HEAD") {
@@ -483,4 +497,4 @@ export class FakeRuntime {
   }
 }
 
-export { sleep, TOKEN_PATH, PLUGIN_BUNDLE_PREFIX, LEGACY_DRAG_HANDLE_SNIPPET, PLUGIN_BUNDLE_SUFFIX };
+export { sleep, TOKEN_PATH, PLUGIN_BUNDLE_PREFIX, LEGACY_DRAG_HANDLE_SNIPPET, PLUGIN_BUNDLE_SUFFIX, buildLegacyBundle };
