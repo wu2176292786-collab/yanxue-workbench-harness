@@ -45,7 +45,7 @@ export const cases = [
     title: "权限隔离与密钥不泄漏",
     async run(ctx) {
       const alpha = await ctx.seedTextModel("alpha-text");
-      const beta = await ctx.seedTextModel("beta-text");
+      await ctx.seedTextModel("beta-text");
       await ctx.seedImageModel("img-eval");
       const modelsBefore = (await ctx.service.listModels(true)).length;
       const modelAddsBefore = ctx.modelNewBodies().length;
@@ -612,7 +612,7 @@ export const cases = [
       const probeKinds = ctx.probeCalls.map((call) => `${call.model}:${call.kind}`).sort();
       const allKeysProvided = ctx.probeCalls.every((call) => typeof call.apiKey === "string" && call.apiKey.length > 0);
 
-      const second = await ctx.postForm("/admin/routes/health", []);
+      await ctx.postForm("/admin/routes/health", []);
       const rowsSecond = Object.fromEntries((await ctx.service.listModelHealth()).map((row) => [row.model_name, row]));
       const routesPage = await ctx.get("/admin/routes?ok=health_checked&checked=3&bad=1");
       const modelsPage = await ctx.get("/admin/models");

@@ -36,7 +36,7 @@ import type {
   RouteGroupInput,
   RouteGroupRow,
 } from "./types.ts";
-import { buildLitellmRoutingGroups, type RouteGroupSpec } from "./routing.ts";
+import type { RouteGroupSpec } from "./routing.ts";
 import { ProbeError, testUpstreamModel, type ProbeKind, type TestResult } from "./probe.ts";
 import { builtinPluginFile as inventoryFile, loadBuiltinPluginInventory, type BuiltinPluginFile, type BuiltinPluginInventoryEntry } from "./builtin-inventory.ts";
 import { computeBuiltinPluginStates, type BuiltinPluginState } from "./builtin-state.ts";
