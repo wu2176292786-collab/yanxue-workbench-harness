@@ -1,0 +1,408 @@
+/**
+ * 代理服务端集成测试：真实 proxy server（TCP）+ 假 daemon（unix socket）。
+ *
+ * 覆盖：owner 裁决与不可变 ID 转发 / 跨 owner 隐藏 / 清单过滤改写 /
+ * exec 登记-启动链 / LiteLLM 唯一重启许可 / 未知端点拒绝。
+ * hijack（upgrade）通道在 Lima E2E 用真实 docker CLI 覆盖。
+ */
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import http from "node:http";
+
+const { createProxyServer } = await import("../src/server.ts");
+
+const here = dirname(fileURLToPath(import.meta.url));
+const OWNER_ID = "a".repeat(64);
+const FOREIGN_ID = "b".repeat(64);
+const LITELLM_ID = "d".repeat(64);
+const EXEC_ID = "e".repeat(64);
+
+/** 假 daemon：unix socket HTTP 服务，按路由表回答并记录请求。 */
+function startFakeDaemon(socketPath, requests) {
+  const server = net.createServer((socket) => {
+    const chunks = [];
+    socket.on("data", (data) => {
+      chunks.push(data);
+      const buf = Buffer.concat(chunks);
+      const idx = buf.indexOf("\r\n\r\n");
+      if (idx < 0) return;
+      const head = buf.slice(0, idx).toString("latin1");
+      const m = /content-length:\s*(\d+)/i.exec(head);
+      const len = m ? Number(m[1]) : 0;
+      if (buf.length < idx + 4 + len) return;
+      const body = buf.slice(idx + 4, idx + 4 + len).toString("utf8");
+      const reqline = head.split("\r\n")[0];
+      const [method, rawPath] = reqline.split(" ");
+      requests.push({ method, path: rawPath, body });
+      const reply = route(method, rawPath);
+      const payload = reply.body ?? "";
+      socket.end(
+        `HTTP/1.1 ${reply.status} X\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`,
+      );
+    });
+    socket.on("error", () => {});
+  });
+
+  function containerJson(id, labels, name, running = true) {
+    return JSON.stringify({
+      Id: id,
+      Name: `/${name}`,
+      Config: { Labels: labels },
+      State: { Running: running },
+    });
+  }
+
+  function route(method, rawPath) {
+    const path = rawPath.replace(/^\/v\d+\.\d+/, "").split("?")[0];
+    if (path === "/_ping") return { status: 200, body: "OK" };
+    if (path === "/version") return { status: 200, body: '{"Version":"29.10.2"}' };
+    if (path === `/containers/own1/json`) {
+      return { status: 200, body: containerJson(OWNER_ID, { "yx.spawner.owner": "yx-cloud", "yx.spawner.managed": "true" }, "yx-inst-inst_0123456789abcdef") };
+    }
+    if (path === `/containers/${OWNER_ID}/json`) {
+      return { status: 200, body: containerJson(OWNER_ID, { "yx.spawner.owner": "yx-cloud" }, "yx-inst-inst_0123456789abcdef") };
+    }
+    if (path === "/containers/legacy1/json") {
+      return { status: 200, body: containerJson(OWNER_ID, {}, "legacy-unlabeled") };
+    }
+    if (path === "/containers/foreign1/json") {
+      return { status: 200, body: containerJson(FOREIGN_ID, { "yx.spawner.owner": "yx-staging", "yx.spawner.managed": "true" }, "yx-inst-inst_ffffffffffffffff") };
+    }
+    if (path === "/containers/yx-cloud-litellm-1/json") {
+      return { status: 200, body: containerJson(LITELLM_ID, { "com.docker.compose.project": "yx-cloud" }, "yx-cloud-litellm-1") };
+    }
+    if (path === "/containers/spoofed-litellm/json") {
+      // 名字对但 compose project 不对的伪装容器。
+      return { status: 200, body: containerJson(LITELLM_ID, { "com.docker.compose.project": "evil" }, "spoofed-litellm") };
+    }
+    if (path === "/containers/json") {
+      return {
+        status: 200,
+        body: JSON.stringify([
+          { Id: OWNER_ID, Labels: { "yx.spawner.owner": "yx-cloud", "yx.spawner.managed": "true" } },
+          { Id: FOREIGN_ID, Labels: { "yx.spawner.owner": "yx-staging", "yx.spawner.managed": "true" } },
+          { Id: "c".repeat(64), Labels: { "yx.spawner.managed": "true" } },
+        ]),
+      };
+    }
+    if (path === `/containers/${OWNER_ID}/exec` && method === "POST") {
+      return { status: 201, body: JSON.stringify({ Id: EXEC_ID }) };
+    }
+    if (path === `/exec/${EXEC_ID}/start` && method === "POST") {
+      return { status: 200, body: "" };
+    }
+    if (path === `/exec/${EXEC_ID}/json` && method === "GET") {
+      return { status: 200, body: '{"ID":"x","Running":false,"ExitCode":0}' };
+    }
+    if (path.startsWith("/containers/") && path.endsWith("/stats") && method === "GET") {
+      return { status: 200, body: '{"memory_stats":{"usage":1024}}' };
+    }
+    if (path === "/volumes/yx-tenant-abc-data" && method === "GET") {
+      return { status: 200, body: JSON.stringify({ Name: "yx-tenant-abc-data", Labels: { "yx.spawner.owner": "yx-cloud" } }) };
+    }
+    if (path === "/volumes/foreign-vol" && method === "GET") {
+      return { status: 200, body: JSON.stringify({ Name: "foreign-vol", Labels: { "yx.spawner.owner": "yx-staging" } }) };
+    }
+    if (path === "/volumes/create") {
+      return { status: 201, body: JSON.stringify({ Name: "x" }) };
+    }
+    // 生命周期/其他操作：204 空体。
+    if (method === "POST" || method === "DELETE") return { status: 204, body: "" };
+
+    return { status: 404, body: '{"message":"not found"}' };
+  }
+
+  return new Promise((resolve) => {
+    server.listen(socketPath, () => resolve(server));
+  });
+}
+
+function httpRequest(port, method, path, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : typeof body === "string" ? body : JSON.stringify(body);
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        method,
+        path,
+        headers: payload !== null
+          ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
+          : {},
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+      },
+    );
+    req.on("error", reject);
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+describe("proxy server（假 daemon 集成）", () => {
+  let tmp;
+  let socketPath;
+  let daemon;
+  let proxy;
+  let port;
+  const requests = [];
+  const config = {
+    owner: "yx-cloud",
+    legacyOwner: "yx-cloud",
+    listenHost: "127.0.0.1",
+    listenPort: 0,
+    socketPath: "",
+    allowedImages: ["yx-harness:test-tag"],
+    tenantNetwork: "yx-tenant-net",
+    runtime: "runsc",
+    seccompJson: '{"defaultAction":"SCMP_ACT_ERRNO"}',
+    litellmContainer: "yx-cloud-litellm-1",
+    litellmProject: "yx-cloud",
+    memoryMin: 128 * 1024 * 1024,
+    memoryMax: 4096 * 1024 * 1024,
+    nanoCpusMin: 100 * 1_000_000,
+    nanoCpusMax: 8000 * 1_000_000,
+    pidsMin: 16,
+    pidsMax: 4096,
+    envTotalBytesMax: 32_768,
+    tmpfsSizeMax: 256 * 1024 * 1024,
+    bodyBytesMax: 262_144,
+    execStdinBytesMax: 16_384,
+    upstreamTimeoutMs: 5_000,
+  };
+
+  before(async () => {
+    tmp = mkdtempSync(join(tmpdir(), "yx-proxy-test-"));
+    socketPath = join(tmp, "daemon.sock");
+    config.socketPath = socketPath;
+    daemon = await startFakeDaemon(socketPath, requests);
+    proxy = createProxyServer({ config, logger: () => {} });
+    await new Promise((resolve) => {
+      proxy.listen(0, "127.0.0.1", () => {
+        port = proxy.address().port;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    proxy.close();
+    daemon.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test("元信息端点暴露固定 owner", async () => {
+    const res = await httpRequest(port, "GET", "/yx-proxy-meta");
+    assert.equal(res.status, 200);
+    assert.equal(JSON.parse(res.body).owner, "yx-cloud");
+  });
+
+  test("ping/version 放行", async () => {
+    assert.equal((await httpRequest(port, "GET", "/_ping")).status, 200);
+    assert.equal((await httpRequest(port, "GET", "/v1.57/version")).status, 200);
+  });
+
+  test("本 owner 容器 inspect 转发（不可变 ID）", async () => {
+    const before = requests.length;
+    const res = await httpRequest(port, "GET", "/v1.57/containers/own1/json");
+    assert.equal(res.status, 200);
+    const upstream = requests.slice(before).filter((r) => r.path.includes("/json") && !r.path.endsWith("/containers/json"));
+    assert.ok(upstream.some((r) => r.path.includes(OWNER_ID)), "转发必须用不可变全 ID");
+  });
+
+  test("legacy 无标签容器（生产代理）可 inspect/stop/rm", async () => {
+    assert.equal((await httpRequest(port, "GET", "/containers/legacy1/json")).status, 200);
+    assert.equal((await httpRequest(port, "POST", "/containers/legacy1/stop?t=10")).status, 204);
+    assert.equal((await httpRequest(port, "DELETE", "/containers/legacy1?force=1")).status, 204);
+  });
+
+  test("跨 owner 容器一律 404 隐藏（inspect/stop/rm/exec）", async () => {
+    assert.equal((await httpRequest(port, "GET", "/containers/foreign1/json")).status, 404);
+    assert.equal((await httpRequest(port, "POST", "/containers/foreign1/stop?t=10")).status, 404);
+    assert.equal((await httpRequest(port, "DELETE", "/containers/foreign1?force=1")).status, 404);
+    assert.ok([403, 404].includes((await httpRequest(port, "POST", "/containers/foreign1/exec", { Cmd: ["cat", "/data/dsh-home/run/launch-token"], User: "", Privileged: false, Tty: false, AttachStdin: false, AttachStderr: true, AttachStdout: true, DetachKeys: "", Env: null, WorkingDir: "" })).status));
+    assert.equal((await httpRequest(port, "GET", "/containers/foreign1/stats?stream=false")).status, 404);
+  });
+
+  test("本 owner stop/start/rm/stats 放行", async () => {
+    assert.equal((await httpRequest(port, "POST", "/containers/own1/start")).status, 204);
+    assert.equal((await httpRequest(port, "POST", "/containers/own1/stop?t=10")).status, 204);
+    assert.equal((await httpRequest(port, "DELETE", "/containers/own1?force=1")).status, 204);
+    assert.equal((await httpRequest(port, "GET", "/containers/own1/stats?stream=false")).status, 200);
+  });
+
+  test("清单响应按规范化 owner 过滤改写", async () => {
+    const filters = encodeURIComponent('{"label":{"yx.spawner.managed=true":true}}');
+    const res = await httpRequest(port, "GET", `/v1.57/containers/json?all=1&filters=${filters}`);
+    assert.equal(res.status, 200);
+    const items = JSON.parse(res.body);
+    // yx-cloud + legacy（无标签归 yx-cloud）可见，yx-staging 隐藏。
+    assert.equal(items.length, 2);
+    assert.ok(items.every((item) => item.Id !== FOREIGN_ID));
+  });
+
+  test("非法列表 filter 拒绝", async () => {
+    const res = await httpRequest(port, "GET", `/v1.57/containers/json?all=1`);
+    assert.equal(res.status, 403);
+  });
+
+  test("create 重写归属并转发", async () => {
+    const lines = readFileSync(join(here, "fixtures", "cli-shapes.jsonl"), "utf8").trim().split("\n");
+    const record = lines.map((l) => JSON.parse(l)).find((r) => r.head.includes("containers/create"));
+    const body = JSON.parse(record.body);
+    body.Image = "yx-harness:test-tag";
+    body.Labels["yx.instance-id"] = "inst_0123456789abcdef";
+    body.Labels["yx.tenant-id"] = "t1";
+    delete body.Labels["yx.spawner.owner"]; // 省略 owner——代理补齐
+    body.HostConfig.Binds = ["yx-tenant-t1-data:/data"];
+    body.HostConfig.NetworkMode = "yx-tenant-net";
+    const before = requests.length;
+    const res = await httpRequest(port, "POST", "/v1.57/containers/create?name=yx-inst-inst_0123456789abcdef", body);
+    assert.equal(res.status, 204, `实际 ${res.status} ${res.body}`);
+    const upstream = requests.slice(before).find((r) => r.path.includes("containers/create"));
+    assert.ok(upstream, "应转发到 daemon");
+    const sent = JSON.parse(upstream.body);
+    assert.equal(sent.Labels["yx.spawner.owner"], "yx-cloud", "owner 必须由代理注入");
+    assert.ok(sent.HostConfig.SecurityOpt.some((o) => o.startsWith("seccomp=")), "seccomp 必须由代理注入");
+    assert.equal(sent.HostConfig.Runtime, "runsc");
+  });
+
+  test("create 越权矩阵抽查（host bind / privileged / 镜像）拒绝且不转发", async () => {
+    const lines = readFileSync(join(here, "fixtures", "cli-shapes.jsonl"), "utf8").trim().split("\n");
+    const record = lines.map((l) => JSON.parse(l)).find((r) => r.head.includes("containers/create"));
+    for (const mutate of [
+      (b) => { b.HostConfig.Binds = ["/:/host"]; },
+      (b) => { b.HostConfig.Privileged = true; },
+      (b) => { b.Image = "alpine:latest"; },
+    ]) {
+      const body = JSON.parse(record.body);
+      body.Image = "yx-harness:test-tag";
+      body.Labels["yx.instance-id"] = "inst_0123456789abcdef";
+      body.Labels["yx.tenant-id"] = "t1";
+      body.HostConfig.NetworkMode = "yx-tenant-net";
+      body.HostConfig.Binds = ["yx-tenant-t1-data:/data"];
+      mutate(body);
+      const before = requests.length;
+      const res = await httpRequest(port, "POST", "/containers/create?name=yx-inst-inst_0123456789abcdef", body);
+      assert.equal(res.status, 403, `应拒绝，实际 ${res.status}`);
+      assert.ok(!requests.slice(before).some((r) => r.path.includes("containers/create")), "拒绝后不得转发");
+    }
+  });
+
+  test("exec 登记-启动链：create 登记后 start 放行", async () => {
+    const create = await httpRequest(port, "POST", "/containers/own1/exec", {
+      User: "", Privileged: false, Tty: false,
+      AttachStdin: false, AttachStderr: true, AttachStdout: true,
+      DetachKeys: "", Env: null, WorkingDir: "",
+      Cmd: ["cat", "/data/dsh-home/run/launch-token"],
+    });
+    assert.equal(create.status, 201, `实际 ${create.status} ${create.body}`);
+    const start = await httpRequest(port, "POST", `/exec/${EXEC_ID}/start`, { Detach: false, Tty: false });
+    assert.equal(start.status, 200, `实际 ${start.status} ${start.body}`);
+    // CLI 在 exec 结束后查退出码：GET /exec/<id>/json 对登记过的 execId 放行。
+    const inspect = await httpRequest(port, "GET", `/exec/${EXEC_ID}/json`);
+    assert.equal(inspect.status, 200, `实际 ${inspect.status} ${inspect.body}`);
+    // 单次性：start 消费后不得再次启动同一 execId。
+    const again = await httpRequest(port, "POST", `/exec/${EXEC_ID}/start`, { Detach: false, Tty: false });
+    assert.equal(again.status, 403, `二次 start 应拒绝，实际 ${again.status}`);
+  });
+
+  test("未登记 execId 的 start 拒绝", async () => {
+    const res = await httpRequest(port, "POST", `/exec/${"f".repeat(64)}/start`, { Detach: false, Tty: false });
+    assert.equal(res.status, 403);
+  });
+
+  test("未登记 execId 的 json inspect 拒绝", async () => {
+    const res = await httpRequest(port, "GET", `/exec/${"f".repeat(64)}/json`);
+    assert.equal(res.status, 403);
+  });
+
+  test("exec 任意命令拒绝且不转发", async () => {
+    const before = requests.length;
+    const res = await httpRequest(port, "POST", "/containers/own1/exec", {
+      User: "", Privileged: false, Tty: false,
+      AttachStdin: false, AttachStderr: true, AttachStdout: true,
+      DetachKeys: "", Env: null, WorkingDir: "",
+      Cmd: ["/bin/sh", "-c", "id"],
+    });
+    assert.equal(res.status, 403);
+    assert.ok(!requests.slice(before).some((r) => r.path.includes("/exec")));
+  });
+
+  test("LiteLLM 重启：精确容器名+compose project 放行", async () => {
+    const res = await httpRequest(port, "POST", "/containers/yx-cloud-litellm-1/restart?t=10");
+    assert.equal(res.status, 204, `实际 ${res.status} ${res.body}`);
+  });
+
+  test("LiteLLM 重启：其他目标/伪装 project 拒绝", async () => {
+    assert.equal((await httpRequest(port, "POST", "/containers/own1/restart?t=10")).status, 403);
+    assert.equal((await httpRequest(port, "POST", "/containers/spoofed-litellm/restart?t=10")).status, 403);
+    assert.equal((await httpRequest(port, "POST", "/containers/yx-cloud-litellm-1/restart?t=10&signal=HUP")).status, 403);
+  });
+
+  test("卷 inspect/rm 按 owner 裁决", async () => {
+    assert.equal((await httpRequest(port, "GET", "/volumes/yx-tenant-abc-data")).status, 200);
+    assert.equal((await httpRequest(port, "DELETE", "/volumes/yx-tenant-abc-data?force=1")).status, 204);
+    assert.equal((await httpRequest(port, "GET", "/volumes/foreign-vol")).status, 404);
+    assert.equal((await httpRequest(port, "DELETE", "/volumes/foreign-vol?force=1")).status, 404);
+  });
+
+  test("卷 create 合法放行/非法拒绝", async () => {
+    const okRes = await httpRequest(port, "POST", "/volumes/create", { Driver: "local", Labels: {}, Name: "yx-tenant-new1-data" });
+    assert.equal(okRes.status, 201, `实际 ${okRes.status} ${okRes.body}`);
+    const badRes = await httpRequest(port, "POST", "/volumes/create", { Driver: "local", Labels: {}, Name: "postgres-data" });
+    assert.equal(badRes.status, 403);
+  });
+
+  test("危险/未列端点全部拒绝", async () => {
+    for (const [method, path] of [
+      ["POST", "/containers/own1/kill"],
+      ["POST", "/containers/own1/pause"],
+      ["POST", "/containers/own1/rename"],
+      ["POST", "/containers/own1/update"],
+      ["GET", "/containers/own1/logs"],
+      ["GET", "/containers/own1/top"],
+      ["GET", "/containers/own1/changes"],
+      ["POST", "/containers/own1/attach"],
+      ["GET", "/containers/own1/export"],
+      ["POST", "/containers/own1/exec-inspect"],
+      ["GET", "/images/json"],
+      ["POST", "/images/create"],
+      ["POST", "/build"],
+      ["GET", "/info"],
+      ["GET", "/events"],
+      ["GET", "/volumes"],
+      ["POST", "/volumes/prune"],
+      ["POST", "/containers/prune"],
+      ["GET", "/networks"],
+      ["POST", "/networks/create"],
+      ["GET", "/system/df"],
+      ["POST", "/commit"],
+      ["DELETE", "/containers/own1?force=1&v=1"],
+      ["PUT", "/containers/own1/json"],
+    ]) {
+      const res = await httpRequest(port, method, path, method === "POST" || method === "PUT" ? {} : undefined);
+      assert.ok([403, 404, 400].includes(res.status), `${method} ${path} 应拒绝，实际 ${res.status}`);
+    }
+  });
+
+  test("路径绕过拒绝", async () => {
+    for (const path of [
+      "/v1.57/../version",
+      "//version",
+      "/containers//json",
+      "/containers/..%2f..%2fversion",
+    ]) {
+      const res = await httpRequest(port, "GET", path).catch(() => ({ status: 0 }));
+      assert.ok([400, 403, 404, 0].includes(res.status), `${path} 不应到达 daemon，实际 ${res.status}`);
+    }
+  });
+});

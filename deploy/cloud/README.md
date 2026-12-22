@@ -25,8 +25,10 @@
   │  https://i-<随机>.i.anxinban.art:9500     （实例反代，D2 随机子域）
   ▼  TLS（Let's Encrypt 真证书，DNS-01 签发）
 yx-cloud-caddy-1 :9500（唯一对外端口）──► yx-cloud-spawner-1 :8080
-                                           │ docker.sock
-                                           ▼
+                                           │ DOCKER_HOST=tcp://docker-api-proxy:2375
+                                           ▼  （docker-net internal，仅代理+spawner 两成员）
+                                yx-cloud-docker-api-proxy-1（持真实 docker.sock，正向白名单）
+                                           │
                                 yx-tenant-net（internal，无外网路由）
                                   172.32.40.2   spawner
                                   172.32.40.10  gateway-front
@@ -451,14 +453,14 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 在生产机上首次以真实形态运行——预发让「整栈起得来、冒烟过得了」这件事在
 生产部署之前就能验证。
 
-> ⚠️ **安全边界实话**：预发**不是安全隔离边界**。预发 spawner 与生产
-> spawner 挂载的是同一个 `/var/run/docker.sock`——拿到预发 spawner 的
-> 执行权等于拿到宿主 root 等价能力（可对生产容器/卷为所欲为）。「预发绝不
-> 读生产密钥」的保证只覆盖**配置面**（`.env.staging` 独立随机、宿主配置树
-> 偏移、mock 上游写死），不覆盖 docker.sock 这条宿主通道。该残余风险待
-> 批次 4 问题 2-2（socket proxy / rootless）收口，届时两栈共享的也只是
-> 一个无权 socket。在此之前：预发机器的信任等级 = 生产机器，不要拿预发做
-> 不可信代码的验证场。
+> ⚠️ **安全边界实话（2026-12-22 工作包 2-2 收口后）**：预发与生产 spawner
+> 都**不再**挂载 `/var/run/docker.sock`——全部 Docker 操作经各自栈的
+> docker-api-proxy（正向白名单 sidecar，owner 固定，跨 owner 操作拒绝/隐藏）。
+> 拿到预发 spawner 执行权**不再**等价宿主 root，也动不了生产对象。
+> **残余风险如实登记**：①两栈共享同一个宿主 daemon，代理代码自身的漏洞
+> （白名单绕过）仍是共用通道；②spawner 仍持 LITELLM_MASTER_KEY/平台签名密钥
+> 等运营必要密钥（与 docker 降权无关）。预发机器的信任等级仍按生产对待，
+> 但「预发被打穿即宿主 root」这条已关闭。
 
 **不是**独立机器、不是第二份 compose 文件：预发复用同一个
 `docker-compose.yml`，隔离全部来自插值变量偏移（生产默认值逐字节不变，
@@ -621,7 +623,7 @@ cd deploy/cloud && bash deploy.sh                # 重建 yx-*:<短SHA>-amd64 �
 | 端口 | 非标准 9500 | 备案后 443 |
 | 速率限制 | **标定 v2**：2M TPM / 60 RPM（2026-12-04 返工；首轮 200k/20 误伤已修正，见下注） | 按 M6 容量实测再调 |
 | 实例上限 | 10（`YX_MAX_INSTANCES`） | 按 M6 容量实测 |
-| spawner 容器 | root 运行（docker.sock 所需） | rootless 或 socket proxy |
+| spawner 容器 | root 运行（socket proxy 已于 2026-12-22 工作包 2-2 落地：docker.sock 已移出 spawner，经 docker-api-proxy 白名单 sidecar） | 进程降权为非 root 用户 |
 | 数据库备份 | 无 | TASK-7.4 |
 | 多副本 | 不支持（进程内队列/限流，M3 R5） | DB 租约/Redis |
 | 汇率 | 0.1390 占位 | 运营确认固定值（D8） |

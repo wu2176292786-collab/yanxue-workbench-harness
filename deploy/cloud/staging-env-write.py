@@ -36,7 +36,7 @@ import secrets
 import stat
 import sys
 
-# ── 归类表（91 键 = base docker-compose.yml 89 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
+# ── 归类表（99 键 = base docker-compose.yml 97 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
 # 评审核对口径：每个变量恰好一类；新增 compose 变量不在表内时 --check 报错。
 # 类别语义见文件头。structure 的取值在 STRUCTURE_VALUES；pin 在 PIN_KEYS；
 # mock 的取值在 MOCK_VALUES；a5/build/prod-pin 全部 force-empty。
@@ -95,6 +95,7 @@ TABLE = {
     "YX_STUDY_BACKEND_IMAGE": ("build", "发布清单镜像"),
     "YX_STUDY_PRESS_IMAGE": ("build", "发布清单镜像"),
     "YX_PHOTO_DECK_IMAGE": ("build", "发布清单镜像"),
+    "YX_DOCKER_PROXY_IMAGE": ("build", "发布清单镜像（工作包 2-2 docker-api-proxy）"),
     "YX_INSTANCE_IMAGE": ("build", "实例镜像标签（staging-up 经 shell 白名单注入）"),
 
     # ── 生产运营钉（预发无意义且有害，强制空）──
@@ -144,6 +145,13 @@ TABLE = {
     "YX_STUDIO_BACKGROUND": ("knob", "studio 后台执行开关（LLM key 已 mock，零费用）"),
     "YX_STUDIO_BACKGROUND_CONCURRENCY": ("knob", "后台并发度"),
     "YX_TARGET_PLATFORM": ("knob", "目标平台（验证机架构选择，无安全义）"),
+    "YX_PROXY_RUNTIME": ("knob", "docker-api-proxy 强制运行时（runsc/空——只影响实例容器自身）"),
+    "YX_PROXY_MEMORY_MIN_MB": ("knob", "代理内存下限（调参窗口，无安全义）"),
+    "YX_PROXY_MEMORY_MAX_MB": ("knob", "代理内存上限（调参窗口）"),
+    "YX_PROXY_CPUS_MIN_MC": ("knob", "代理 CPU 下限（毫核）"),
+    "YX_PROXY_CPUS_MAX_MC": ("knob", "代理 CPU 上限（毫核）"),
+    "YX_PROXY_PIDS_MIN": ("knob", "代理 pid 下限"),
+    "YX_PROXY_PIDS_MAX": ("knob", "代理 pid 上限"),
     "YX_USD_PER_CNY": ("knob", "汇率折算"),
 
     # ── handbook overlay（手册渲染；预发不叠 handbook，但归类覆盖以备将来）──

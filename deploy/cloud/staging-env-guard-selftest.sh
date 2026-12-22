@@ -52,6 +52,7 @@ YX_BROWSER_IMAGE=yx-browser:test
 YX_STUDY_BACKEND_IMAGE=yx-study-backend:test
 YX_STUDY_PRESS_IMAGE=yx-study-press:test
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:test
+YX_DOCKER_PROXY_IMAGE=yx-docker-api-proxy:test
 YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder
 EOF
 
@@ -131,7 +132,7 @@ print('MASTER_KEY', (cfg['services'].get('litellm', {}).get('environment', {}) o
 cat "$TMP/caseA.out" | grep -v "^ Container\|^$" | head -12
 
 A_COUNT=$(grep -oE 'SERVICE_COUNT [0-9]+' "$TMP/caseA.out" | head -1 | awk '{print $2}')
-if [ "${A_COUNT:-0}" = "13" ] \
+if [ "${A_COUNT:-0}" = "14" ] \
    && grep -q "HAS_A5 False" "$TMP/caseA.out" \
    && grep -q "LEAKS none" "$TMP/caseA.out" \
    && grep -q "STUDIO_LLM mock-upstream-key" "$TMP/caseA.out" \
@@ -139,7 +140,7 @@ if [ "${A_COUNT:-0}" = "13" ] \
    && grep -q "PAID_PILOT $" "$TMP/caseA.out" \
    && ! grep -q "SESSION_SECRET prod-canary" "$TMP/caseA.out" \
    && ! grep -q "MASTER_KEY sk-prod-canary" "$TMP/caseA.out"; then
-  ok "复制生产全量 canary .env：13 服务、密钥全独立、A5 不存在、付费端点全 mock"
+  ok "复制生产全量 canary .env：14 服务、密钥全独立、A5 不存在、付费端点全 mock"
 else
   bad "生产 canary 复制隔离" "$(cat "$TMP/caseA.out" | grep -E 'SERVICE_COUNT|HAS_A5|LEAKS|STUDIO|SEARCH|PAID|SESSION|MASTER' | head -8 | tr '\n' ' ')"
 fi
@@ -402,7 +403,7 @@ except Exception:
     && echo "CLEAN_RENDER_RC0" || echo "CLEAN_RENDER_FAILED"
 ) > "$TMP/caseK.out" 2>&1 || true
 if grep -q "INJECTION_REFUSED" "$TMP/caseK.out" && ! grep -q "INJECTION_RENDERED" "$TMP/caseK.out" \
-   && grep -qE "ctrl-count=1[45]" "$TMP/caseK.out" \
+   && grep -qE "ctrl-count=1[56]" "$TMP/caseK.out" \
    && grep -q "ctrl-master=sk-manifest-canary" "$TMP/caseK.out" \
    && grep -q "CLEAN_RENDER_RC0" "$TMP/caseK.out"; then
   ok "release-manifest 注入（A5/master/owner）被白名单校验拒绝（对照组穿透实证，合法清单不误伤）"
@@ -548,6 +549,7 @@ YX_BROWSER_IMAGE=yx-browser:prod-tag
 YX_STUDY_BACKEND_IMAGE=yx-study-backend:prod-tag
 YX_STUDY_PRESS_IMAGE=yx-study-press:prod-tag
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:prod-tag
+YX_DOCKER_PROXY_IMAGE=yx-docker-api-proxy:prod-tag
 YX_A5_KEYDIR_BIND_SOURCE=/run/prod-a5-keys-active
 PRODMANI
   rm -f release-manifest.staging.env
