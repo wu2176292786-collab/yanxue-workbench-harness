@@ -159,7 +159,14 @@ if [ "$out5" = "created" ] && [ -s "$WORK/certs/wildcard.crt" ] && [ -s "$WORK/c
   else
     bad "场景 5b：幂等失效（out=$out5b，sum 变化：$crt_sum_before → $crt_sum_after）"
   fi
-  key_perm="$(stat -f '%Lp' "$WORK/certs/wildcard.key" 2>/dev/null || stat -c '%a' "$WORK/certs/wildcard.key" 2>/dev/null)"
+  # GNU stat 对 BSD 的 -f 格式不是报错退出而是把用法错误打到 stdout——不能靠
+  # || 退化链（macOS 失败信息进 stderr 干净、Linux 进 stdout 污染捕获值，
+  # CI 实证）。按平台分支各调各的。
+  if stat -f '%Lp' "$WORK/certs/wildcard.key" >/dev/null 2>&1; then
+    key_perm="$(stat -f '%Lp' "$WORK/certs/wildcard.key")"
+  else
+    key_perm="$(stat -c '%a' -- "$WORK/certs/wildcard.key" 2>/dev/null)"
+  fi
   if [ "$key_perm" = "600" ]; then
     ok "场景 5c：私钥权限 0600（公钥 0644）"
   else

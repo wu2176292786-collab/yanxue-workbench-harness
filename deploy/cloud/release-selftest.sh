@@ -283,19 +283,25 @@ if lock_free; then
   bad "场景 2 前置：A 未在 15 秒内拿到锁（out-A: $(tail -3 "$WORK/out-A.log" 2>/dev/null)）"
 fi
 
-# B 在 A 持锁期间启动——必须被明确拒绝
-run_release B STUB_DEPLOY_SLEEP=0.5
+# B 在 A 持锁期间启动——必须被明确拒绝。B 用不同的操作人标识：2b 的
+# 「B 未写日志」判定靠身份区分而不是「文件存在」——A 前置检查一通过就会
+# 落自己的 in_progress 行（这是合法行为），在较快的 Linux/CI 机器上这经常
+# 发生在断言之前，「文件存在即失败」是隐性时序竞态（2026-12-22 CI 实证：
+# macOS 全过、Linux 偶发红）。身份判定是确定性的：B 没拿到锁，日志里绝不
+# 该出现 B 的操作人行。
+run_release B STUB_DEPLOY_SLEEP=0.5 YX_OPERATOR=selftest-op-b
 if [ "$(rc_of B)" = "3" ] && grep -q "另一个发布正在进行" "$WORK/out-B.log" \
    && grep -q "lsof" "$WORK/out-B.log"; then
   ok "场景 2（验收标准）：B 被明确拒绝——退出码 3 + 持有者信息 + fd 排查指引（$(grep '另一个发布' "$WORK/out-B.log" | head -c 100)…）"
 else
   bad "场景 2：B 未被正确拒绝（rc=$(rc_of B)）——$(tail -5 "$WORK/out-B.log")"
 fi
-# B 被拒绝时不应写日志（没拿到锁的执行不是一次发布）
-if [ -f "$REPO/docs/ops/release-log.md" ]; then
-  bad "场景 2b：B 未持锁却写了发布日志"
+# B 被拒绝时不应写日志（没拿到锁的执行不是一次发布）。
+# 判定看操作人身份：A 合法写行不影响结论；B 的行出现才是失败。
+if [ -f "$REPO/docs/ops/release-log.md" ] && grep -q "selftest-op-b" "$REPO/docs/ops/release-log.md" 2>/dev/null; then
+  bad "场景 2b：B 未持锁却在发布日志里留下了行（操作人 selftest-op-b）"
 else
-  ok "场景 2b：B 被拒不写日志（锁都拿不到，不算一次发布执行）"
+  ok "场景 2b：B 被拒不写日志（日志里没有 selftest-op-b 的行；A 合法的 in_progress 不算）"
 fi
 
 # 等 A 完成
