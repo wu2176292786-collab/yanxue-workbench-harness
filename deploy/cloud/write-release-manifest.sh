@@ -52,13 +52,13 @@ fail() { echo "[write-release-manifest] FAIL: $*" >&2; exit 1; }
 
 
 if [ "$MODE" = "print-build-list" ]; then
-  # 只计算构建清单：固定四服务 + 无钉的三服务。env 读取规则与主模式一致
+  # 只计算构建清单：固定五服务 + 无钉的三服务。env 读取规则与主模式一致
   #（shell 覆盖 .env；.env 重复键后者生效）。
   penvval() {
     if [ "${!1+x}" = "x" ]; then printf '%s' "${!1}"; return 0; fi
     grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true
   }
-  list="web-proxy browser photo-deck study-press"
+  list="web-proxy browser photo-deck study-press docker-api-proxy"
   [ -z "$(penvval YX_A5_SPAWNER_IMAGE)" ] && list="$list spawner"
   [ -z "$(penvval YX_A5_GATEWAY_IMAGE)" ] && list="$list gateway-front"
   [ -z "$(penvval YX_A5_STUDY_BACKEND_IMAGE)" ] && list="$list study-backend"

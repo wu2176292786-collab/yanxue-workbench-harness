@@ -25,8 +25,10 @@
   │  https://i-<随机>.i.anxinban.art:9500     （实例反代，D2 随机子域）
   ▼  TLS（Let's Encrypt 真证书，DNS-01 签发）
 yx-cloud-caddy-1 :9500（唯一对外端口）──► yx-cloud-spawner-1 :8080
-                                           │ docker.sock
-                                           ▼
+                                           │ DOCKER_HOST=tcp://docker-api-proxy:2375
+                                           ▼  （docker-net internal，仅代理+spawner 两成员）
+                                yx-cloud-docker-api-proxy-1（持真实 docker.sock，正向白名单）
+                                           │
                                 yx-tenant-net（internal，无外网路由）
                                   172.32.40.2   spawner
                                   172.32.40.10  gateway-front
@@ -482,14 +484,14 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 在生产机上首次以真实形态运行——预发让「整栈起得来、冒烟过得了」这件事在
 生产部署之前就能验证。
 
-> ⚠️ **安全边界实话**：预发**不是安全隔离边界**。预发 spawner 与生产
-> spawner 挂载的是同一个 `/var/run/docker.sock`——拿到预发 spawner 的
-> 执行权等于拿到宿主 root 等价能力（可对生产容器/卷为所欲为）。「预发绝不
-> 读生产密钥」的保证只覆盖**配置面**（`.env.staging` 独立随机、宿主配置树
-> 偏移、mock 上游写死），不覆盖 docker.sock 这条宿主通道。该残余风险待
-> 批次 4 问题 2-2（socket proxy / rootless）收口，届时两栈共享的也只是
-> 一个无权 socket。在此之前：预发机器的信任等级 = 生产机器，不要拿预发做
-> 不可信代码的验证场。
+> ⚠️ **安全边界实话（2026-12-22 工作包 2-2 收口后）**：预发与生产 spawner
+> 都**不再**挂载 `/var/run/docker.sock`——全部 Docker 操作经各自栈的
+> docker-api-proxy（正向白名单 sidecar，owner 固定，跨 owner 操作拒绝/隐藏）。
+> 拿到预发 spawner 执行权**不再**等价宿主 root，也动不了生产对象。
+> **残余风险如实登记**：①两栈共享同一个宿主 daemon，代理代码自身的漏洞
+> （白名单绕过）仍是共用通道；②spawner 仍持 LITELLM_MASTER_KEY/平台签名密钥
+> 等运营必要密钥（与 docker 降权无关）。预发机器的信任等级仍按生产对待，
+> 但「预发被打穿即宿主 root」这条已关闭。
 
 **不是**独立机器、不是第二份 compose 文件：预发复用同一个
 `docker-compose.yml`，隔离全部来自插值变量偏移（生产默认值逐字节不变，
@@ -502,7 +504,7 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 | 网络 | `yx-tenant-net` 等，`172.32.40.0/24` | `yx-staging-*-net`，`172.32.41.0/24` | `YX_NET_PREFIX`/`YX_TENANT_IPBASE`（实例的静态 IP 直连地址随插值走） |
 | 数据卷 | `yx-cloud_*` | `yx-staging_*` | compose 项目前缀，数据库/业务数据天然隔离 |
 | 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 每次 up 强制重写为 mock 值 |
-| 密钥/会话 | `.env` | `.env.staging` 全量生成物 | `.env.staging` 每次 init/up 由 `staging-env-write.py` 分类强制重写：结构强制偏移 / 密钥独立随机（固定于 `.env.staging.secrets`）/ 付费端点强制 mock / A5 强制清空 / 只有白名单旋钮保留用户值。复制生产 `.env`、手改、dotenv 异形（export/空格/引号/引号值+行尾注释）全部被纠正，重复键末行生效+警告，语法畸形拒绝启动。穷举归类表 91 键（base compose 89 个插值〔已含 COMPOSE_PROFILES〕+ handbook overlay 独有 2）见 `staging-env-write.py --print-table`。**`.env.staging.secrets` 信任边界**：它是 pin 密钥的唯一持久权威输入——升级前要为保住密钥预建它时，**只能从旧预发生成物复制，绝不能从生产 `.env` 复制**（那样预发与生产共享会话/JWT/浏览器证明签名密钥，隔离失效）；生成器对内容与生产是否不同不做校验，边界靠这条纪律。后加载的清单是**预发独立文件 `release-manifest.staging.env`**（镜像行继承生产共享清单、keydir 恒为关闭态占位，预发绝不直接消费生产共享清单——生产 A5 激活态清单的绝对密钥目录会被拒绝）；`compose_isolated` 每次调用前白名单强制校验（只允许 8 个镜像行 + `YX_A5_KEYDIR_BIND_SOURCE`，且 keydir 值必须逐字符等于 `./a5-vkey-placeholder`，其他键/值出现即 fail-closed 拒绝）|
+| 密钥/会话 | `.env` | `.env.staging` 全量生成物 | `.env.staging` 每次 init/up 由 `staging-env-write.py` 分类强制重写：结构强制偏移 / 密钥独立随机（固定于 `.env.staging.secrets`）/ 付费端点强制 mock / A5 强制清空 / 只有白名单旋钮保留用户值。复制生产 `.env`、手改、dotenv 异形（export/空格/引号/引号值+行尾注释）全部被纠正，重复键末行生效+警告，语法畸形拒绝启动。穷举归类表 99 键（base compose 97 个插值〔已含 COMPOSE_PROFILES〕+ handbook overlay 独有 2）见 `staging-env-write.py --print-table`。**`.env.staging.secrets` 信任边界**：它是 pin 密钥的唯一持久权威输入——升级前要为保住密钥预建它时，**只能从旧预发生成物复制，绝不能从生产 `.env` 复制**（那样预发与生产共享会话/JWT/浏览器证明签名密钥，隔离失效）；生成器对内容与生产是否不同不做校验，边界靠这条纪律。后加载的清单是**预发独立文件 `release-manifest.staging.env`**（镜像行继承生产共享清单、keydir 恒为关闭态占位，预发绝不直接消费生产共享清单——生产 A5 激活态清单的绝对密钥目录会被拒绝）；`compose_isolated` 每次调用前白名单强制校验（只允许 8 个镜像行 + `YX_A5_KEYDIR_BIND_SOURCE`，且 keydir 值必须逐字符等于 `./a5-vkey-placeholder`，其他键/值出现即 fail-closed 拒绝）|
 | 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；**归属按 owner 标签判定**（见下） |
 | 实例归属标签 | `yx.spawner.owner=yx-cloud` | `yx.spawner.owner=yx-staging` | `YX_INSTANCE_OWNER`（spawner 给自建实例容器与卷打标签；**对账清理只动自己 owner 的容器**，另一栈的容器绝不回收）。**存量兼容**：无 owner 标签的容器视为默认 owner `yx-cloud`——生产升级后老实例被原样收养，预发 spawner 永不碰无标签容器。⚠️ 卷面如实声明见下文「卷生命周期」——owner 标签在卷上目前只写不读 |
 
@@ -708,7 +710,7 @@ cd deploy/cloud && bash deploy.sh                # 重建 yx-*:<短SHA>-amd64 �
 | 端口 | 非标准 9500 | 备案后 443 |
 | 速率限制 | **标定 v2**：2M TPM / 60 RPM（2026-12-04 返工；首轮 200k/20 误伤已修正，见下注） | 按 M6 容量实测再调 |
 | 实例上限 | 10（`YX_MAX_INSTANCES`） | 按 M6 容量实测 |
-| spawner 容器 | root 运行（docker.sock 所需） | rootless 或 socket proxy |
+| spawner 容器 | root 运行（socket proxy 已于 2026-12-22 工作包 2-2 落地：docker.sock 已移出 spawner，经 docker-api-proxy 白名单 sidecar） | 进程降权为非 root 用户 |
 | 数据库备份 | 无 | TASK-7.4 |
 | 多副本 | 不支持（进程内队列/限流，M3 R5） | DB 租约/Redis |
 | 汇率 | 0.1390 占位 | 运营确认固定值（D8） |

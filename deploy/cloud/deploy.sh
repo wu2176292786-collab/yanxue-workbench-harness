@@ -283,6 +283,7 @@ YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
 YX_STUDY_BACKEND_IMAGE=yx-study-backend:${YX_TAG}
 YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
+YX_DOCKER_PROXY_IMAGE=yx-docker-api-proxy:${YX_TAG}
 EOF_MANIFEST
 chmod 0644 "$MANIFEST"
 echo "  发布清单已写入（批次标签 ${YX_TAG}）"

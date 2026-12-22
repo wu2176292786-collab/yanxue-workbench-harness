@@ -49,6 +49,8 @@ YX_STUDY_BACKEND_IMAGE
 YX_STUDY_PRESS_IMAGE
 # 实景照片 PPT 工作区镜像（compose 批次构建，1-1 起统一 $YX_TAG 标签）
 YX_PHOTO_DECK_IMAGE
+# docker-api-proxy 镜像（工作包 2-2，compose 批次构建，统一 $YX_TAG 标签）
+YX_DOCKER_PROXY_IMAGE
 # A5 虚拟密钥目录的 bind 源（write-release-manifest.sh 按总开关状态派生：
 # 关=./a5-vkey-placeholder、开=校验过的真实宿主目录；compose 插值无法表达
 # 这种跨变量 if/else，派生是唯一的诚实形态——评审 P1-1）

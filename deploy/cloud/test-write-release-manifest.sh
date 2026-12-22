@@ -196,7 +196,7 @@ bl() { env -i PATH="$STUB_PATH" HOME="$HOME" bash "$SCRIPT" --print-build-list "
 
 printf 'YX_BROWSER_PROOF_KEY=aa
 ' > .env
-[ "$(bl)" = "web-proxy browser photo-deck study-press spawner gateway-front study-backend" ]   && ok "无钉时构建清单含全部 7 个一方服务" || fail "无钉构建清单错误：$(bl)"
+[ "$(bl)" = "web-proxy browser photo-deck study-press docker-api-proxy spawner gateway-front study-backend" ]   && ok "无钉时构建清单含全部 8 个一方服务" || fail "无钉构建清单错误：$(bl)"
 
 printf 'YX_A5_SPAWNER_IMAGE=pin:x
 ' > .env
@@ -214,7 +214,7 @@ printf 'YX_A5_SPAWNER_IMAGE=pin:x
 YX_A5_GATEWAY_IMAGE=pin:y
 YX_A5_STUDY_BACKEND_IMAGE=pin:z
 ' > .env
-[ "$(bl)" = "web-proxy browser photo-deck study-press" ]   && ok "三钉齐时只剩四个固定服务" || fail "三钉构建清单错误：$(bl)"
+[ "$(bl)" = "web-proxy browser photo-deck study-press docker-api-proxy" ]   && ok "三钉齐时只剩五个固定服务" || fail "三钉构建清单错误：$(bl)"
 
 # shell 环境里的钉同样剔除
 printf 'YX_BROWSER_PROOF_KEY=aa
