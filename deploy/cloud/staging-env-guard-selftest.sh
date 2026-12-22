@@ -17,7 +17,7 @@
 #   I. 「引号值+行尾注释」四种形态（双/单引号+注释、简单引号、# 在引号内）
 #      → 解析正确 + canonical 写回 + compose 渲染 rc0（三审 P2-1）
 #   J. 受损生成物（旧版双层引号坏值）重跑 init 自愈（三审 P2-1）
-#   K. release-manifest.env 注入（A5/master/owner）→ 白名单校验拒绝
+#   K. release-manifest.staging.env 注入（A5/master/owner）→ 白名单校验拒绝
 #      （对照组穿透实证 + 合法清单不误伤，三审 P2-2）
 #   L. 未归类新 compose 变量 → 运行时 coverage 检查拦下 staging-up --init
 #      （三审 P3-2）
@@ -41,9 +41,9 @@ cp staging-up.sh staging-env-guard.sh staging-env-write.py docker-compose.yml "$
 cp ../security/seccomp-bwrap.json "$TMP/repo/deploy/security/" 2>/dev/null || echo '{}' > "$TMP/repo/deploy/security/seccomp-bwrap.json"
 echo '# test config' > "$TMP/repo/deploy/gateway/litellm-config.yaml"
 cp prepare-proof-env.py "$TMP/repo/deploy/cloud/" 2>/dev/null || true
-# 渲染需要 release-manifest（镜像变量）；占位值即可，config 不拉镜像
+# 渲染需要预发独立清单（镜像变量）；占位值即可，config 不拉镜像
 mkdir -p "$TMP/repo/deploy/cloud/a5-vkey-placeholder"
-cat > "$TMP/repo/deploy/cloud/release-manifest.env" <<'EOF'
+cat > "$TMP/repo/deploy/cloud/release-manifest.staging.env" <<'EOF'
 YX_LITELLM_IMAGE=yx-litellm:test
 YX_SPAWNER_IMAGE=yx-spawner:test
 YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:test
@@ -214,7 +214,7 @@ print(f'master={lm[:24]}|a5={has_a5}|evil={evil}|nets={len(nets)}')
 # D2: 对照组——裸 compose 同一导出必须穿透（证明攻击面真实）
 D_CTRL=$(cd "$TMP/repo/deploy/cloud" && bash -c '
   export LITELLM_MASTER_KEY=sk-shell-injected
-  docker compose -p yx-staging -f docker-compose.yml --env-file .env.staging --env-file release-manifest.env config --no-env-resolution --format json 2>/dev/null
+  docker compose -p yx-staging -f docker-compose.yml --env-file .env.staging --env-file release-manifest.staging.env config --no-env-resolution --format json 2>/dev/null
 ' 2>/dev/null | python3 -c "
 import sys, json
 try:
@@ -358,13 +358,13 @@ else
   bad "受损生成物自愈" "$(cat "$TMP/caseJ.out" | grep -E 'MEM|CORRUPT|RENDER|INIT' | tr '\n' ' ')"
 fi
 
-# ── 用例 K：release-manifest.env 注入 → guard 拒绝渲染（三审 P2-2）──
+# ── 用例 K：release-manifest.staging.env 注入 → guard 拒绝渲染（三审 P2-2）──
 # 评审实测：仅向 manifest 追加键即可让渲染 15 服务、激活 A5、替换 master。
 # 修复后 compose_isolated 每次调用前 fail-closed 校验键白名单。
 (
   cd "$TMP/repo/deploy/cloud"
-  cp release-manifest.env "$TMP/manifest.bak"
-  cat >> release-manifest.env <<'INJECT'
+  cp release-manifest.staging.env "$TMP/manifest.bak"
+  cat >> release-manifest.staging.env <<'INJECT'
 COMPOSE_PROFILES=a5-pilot
 YX_A5_PILOT_ON=1
 LITELLM_MASTER_KEY=sk-manifest-canary
@@ -385,7 +385,7 @@ INJECT
   (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json >/dev/null 2>&1) \
     && echo "INJECTION_RENDERED" || echo "INJECTION_REFUSED"
   # 对照组：裸 compose 同一 manifest 必须渲染穿透（证明攻击面真实）
-  docker compose -p yx-staging -f docker-compose.yml --env-file .env.staging --env-file release-manifest.env \
+  docker compose -p yx-staging -f docker-compose.yml --env-file .env.staging --env-file release-manifest.staging.env \
     config --no-env-resolution --format json 2>/dev/null | python3 -c "
 import sys, json
 try:
@@ -397,7 +397,7 @@ except Exception:
     print('ctrl-unparseable')
 " 2>/dev/null || echo "ctrl-unparseable"
   # 恢复白名单 manifest 后 guard 渲染必须恢复 rc0（校验不误伤合法清单）
-  cp "$TMP/manifest.bak" release-manifest.env
+  cp "$TMP/manifest.bak" release-manifest.staging.env
   (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json >/dev/null 2>&1) \
     && echo "CLEAN_RENDER_RC0" || echo "CLEAN_RENDER_FAILED"
 ) > "$TMP/caseK.out" 2>&1 || true
@@ -432,6 +432,154 @@ if grep -q "BASE_COVERAGE_OK" "$TMP/caseL.out" \
   ok "未归类新变量运行时 fail-closed（coverage 检查拦下 staging-up --init）"
 else
   bad "运行时 coverage 门" "$(cat "$TMP/caseL.out" | tr '\n' ' ' | head -c 200)"
+fi
+
+# ── 用例 M：旧 writer 损坏旋钮形态自愈/拒绝（四审 P2-1 残留）──
+# 评审四个探针形态：双引号、单引号、模型键（字符串型）、双键混合。
+# 外加：数字旋钮纯垃圾拒绝、合法含特殊字符值不误伤（反向验证）。
+(
+  cd "$TMP/repo/deploy/cloud"
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  rm -f .env.staging .env.staging.secrets
+  bash staging-up.sh --init >/dev/null 2>&1 || true
+  # M1: 评审探针——单引号损坏 + 模型键损坏 + 双键混合（双引号损坏）
+  {
+    echo 'YX_INSTANCE_CPUS="'"'"'2.0'"'"' # another comment"'
+    echo 'YX_DECK_LLM_MODEL="'"'"'model-x'"'"' # prod comment"'
+    echo 'YX_INSTANCE_MEMORY_MB=""1024" # prod inline comment"'
+  } >> .env.staging
+  bash staging-up.sh --init 2>/dev/null | grep -c "自愈修复" || true
+  python3 - <<'PYEOF'
+import importlib.util
+spec = importlib.util.spec_from_file_location("sew", "staging-env-write.py")
+sew = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sew)
+out, _, _ = sew.read_env_file(".env.staging", dup_policy="last-wins")
+print("CPUS", repr(out.get("YX_INSTANCE_CPUS")))
+print("MODEL", repr(out.get("YX_DECK_LLM_MODEL")))
+print("MEM", repr(out.get("YX_INSTANCE_MEMORY_MB")))
+raw = open(".env.staging").read()
+print("RESIDUE", "# another comment" in raw or "# prod comment" in raw)
+PYEOF
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json >/dev/null 2>&1) && echo "RENDER_RC0" || echo "RENDER_FAILED"
+) > "$TMP/caseM1.out" 2>&1 || true
+if grep -q "CPUS '2.0'" "$TMP/caseM1.out"    && grep -q "MODEL 'model-x'" "$TMP/caseM1.out"    && grep -q "MEM '1024'" "$TMP/caseM1.out"    && grep -q "RESIDUE False" "$TMP/caseM1.out"    && grep -q "RENDER_RC0" "$TMP/caseM1.out"; then
+  ok "旧损坏旋钮四探针（单引号/模型键/双键混合）全部自愈：真值复原、注释残留清零、渲染 rc0"
+else
+  bad "损坏旋钮自愈" "$(cat "$TMP/caseM1.out" | grep -E 'CPUS|MODEL|MEM|RESIDUE|RENDER' | tr '
+' ' ')"
+fi
+
+# M2: 误伤反向验证——合法含特殊字符值不得被判腐败
+(
+  cd "$TMP/repo/deploy/cloud"
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  rm -f .env.staging .env.staging.secrets
+  bash staging-up.sh --init >/dev/null 2>&1 || true
+  {
+    echo 'YX_DECK_LLM_MODEL="model # not a comment"'
+    echo 'YX_INSTANCE_CPUS=2.0'
+    echo 'YX_INSTANCE_MEMORY_MB=1024'
+  } >> .env.staging
+  bash staging-up.sh --init >/dev/null 2>&1 && echo "INIT_RC0" || echo "INIT_FAILED"
+  python3 - <<'PYEOF'
+import importlib.util
+spec = importlib.util.spec_from_file_location("sew", "staging-env-write.py")
+sew = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sew)
+out, _, _ = sew.read_env_file(".env.staging", dup_policy="last-wins")
+print("MODEL", repr(out.get("YX_DECK_LLM_MODEL")))
+print("CPUS", repr(out.get("YX_INSTANCE_CPUS")))
+PYEOF
+) > "$TMP/caseM2.out" 2>&1 || true
+if grep -q "INIT_RC0" "$TMP/caseM2.out"    && grep -q "MODEL 'model # not a comment'" "$TMP/caseM2.out"    && grep -q "CPUS '2.0'" "$TMP/caseM2.out"; then
+  ok "误伤反向验证：合法含 # 模型名/数字旋钮不被判腐败，值原样保留"
+else
+  bad "误伤反向验证" "$(cat "$TMP/caseM2.out" | grep -E 'MODEL|CPUS|INIT' | tr '
+' ' ')"
+fi
+
+# M3: 数字旋钮纯垃圾值拒绝（非数字内容本身就是损坏判定依据）
+(
+  cd "$TMP/repo/deploy/cloud"
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  printf 'YX_INSTANCE_CPUS=abc-not-a-number
+' >> .env.staging
+  bash staging-up.sh --init >/dev/null 2>&1 && echo "GARBAGE_ACCEPTED" || echo "GARBAGE_REFUSED"
+  # 清理探针行恢复干净态
+  rm -f .env.staging .env.staging.secrets
+  bash staging-up.sh --init >/dev/null 2>&1 || true
+) > "$TMP/caseM3.out" 2>&1 || true
+if grep -q "GARBAGE_REFUSED" "$TMP/caseM3.out" && ! grep -q "GARBAGE_ACCEPTED" "$TMP/caseM3.out"; then
+  ok "数字旋钮非数字内容拒绝启动（损坏判定依据）"
+else
+  bad "数字旋钮拒绝" "$(cat "$TMP/caseM3.out" | grep GARBAGE | tr '
+' ' ')"
+fi
+
+# ── 用例 N：keydir 值锁 + 独立清单派生（四审 P2-2 残留）──
+# N1: manifest 里 keydir 改绝对路径（模拟生产激活态）→ guard 拒绝
+(
+  cd "$TMP/repo/deploy/cloud"
+  cp release-manifest.staging.env "$TMP/manifest.bak-n"
+  sed -i '' 's|^YX_A5_KEYDIR_BIND_SOURCE=.*|YX_A5_KEYDIR_BIND_SOURCE=/tmp/prod-keys-secret|' release-manifest.staging.env 2>/dev/null     || sed -i 's|^YX_A5_KEYDIR_BIND_SOURCE=.*|YX_A5_KEYDIR_BIND_SOURCE=/tmp/prod-keys-secret|' release-manifest.staging.env
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution >/dev/null 2>&1)     && echo "KEYDIR_ACCEPTED" || echo "KEYDIR_REFUSED"
+  cp "$TMP/manifest.bak-n" release-manifest.staging.env
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution >/dev/null 2>&1)     && echo "CLEAN_RC0" || echo "CLEAN_FAILED"
+) > "$TMP/caseN1.out" 2>&1 || true
+if grep -q "KEYDIR_REFUSED" "$TMP/caseN1.out" && ! grep -q "KEYDIR_ACCEPTED" "$TMP/caseN1.out"    && grep -q "CLEAN_RC0" "$TMP/caseN1.out"; then
+  ok "keydir 绝对路径（生产激活态形态）被值锁拒绝，合法占位不误伤"
+else
+  bad "keydir 值锁" "$(cat "$TMP/caseN1.out" | tr '
+' ' ' | head -c 200)"
+fi
+
+# N2: 生产共享清单派生——共享清单含激活态 keydir，预发派生后必须是占位，
+# 且预发绝不直接消费共享清单（镜像行继承验证）
+(
+  cd "$TMP/repo/deploy/cloud"
+  # 造生产形态共享清单（含激活态绝对路径——write-release-manifest.sh 的合法产出）
+  cat > release-manifest.env <<'PRODMANI'
+YX_LITELLM_IMAGE=yx-litellm:prod-tag
+YX_SPAWNER_IMAGE=yx-spawner:prod-tag
+YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:prod-tag
+YX_WEB_PROXY_IMAGE=yx-web-proxy:prod-tag
+YX_BROWSER_IMAGE=yx-browser:prod-tag
+YX_STUDY_BACKEND_IMAGE=yx-study-backend:prod-tag
+YX_STUDY_PRESS_IMAGE=yx-study-press:prod-tag
+YX_PHOTO_DECK_IMAGE=yx-photo-deck:prod-tag
+YX_A5_KEYDIR_BIND_SOURCE=/run/prod-a5-keys-active
+PRODMANI
+  rm -f release-manifest.staging.env
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  bash staging-up.sh --init >/dev/null 2>&1 && echo "INIT_RC0" || echo "INIT_FAILED"
+  echo "--- 派生出的预发清单 ---"
+  grep -E "^YX_SPAWNER_IMAGE=|^YX_A5_KEYDIR_BIND_SOURCE=" release-manifest.staging.env 2>/dev/null || echo "STAGING_MANIFEST_MISSING"
+  # 预发渲染必须用占位 keydir，且不出现生产路径
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json 2>/dev/null) | python3 -c "
+import sys, json
+try:
+    cfg = json.load(sys.stdin)
+    vols = cfg['services'].get('study-backend', {}).get('volumes', [])
+    srcs = [str(v.get('source', '')) for v in vols if isinstance(v, dict)]
+    print('KEYDIR_MOUNT_PROD', any('prod-a5-keys' in s for s in srcs))
+    print('SPAWNER_IMG', cfg['services'].get('spawner', {}).get('image', '?'))
+except Exception as e:
+    print('RENDER_ERR', e)
+"
+  rm -f release-manifest.env
+) > "$TMP/caseN2.out" 2>&1 || true
+cat "$TMP/caseN2.out" | grep -vE "^ Container|^$" | head -6
+if grep -q "INIT_RC0" "$TMP/caseN2.out"    && grep -q "^YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder$" <(grep "BIND_SOURCE" "$TMP/caseN2.out" 2>/dev/null || echo) 2>/dev/null    || grep -q "YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder" "$TMP/caseN2.out"; then
+  if grep -q "KEYDIR_MOUNT_PROD False" "$TMP/caseN2.out"      && grep -q "SPAWNER_IMG yx-spawner:prod-tag" "$TMP/caseN2.out"; then
+    ok "独立清单派生：生产激活态 keydir 不进预发（挂载无生产路径），镜像行继承生产标签"
+  else
+    bad "派生渲染验证" "$(cat "$TMP/caseN2.out" | grep -E 'KEYDIR_MOUNT|SPAWNER_IMG' | tr '
+' ' ')"
+  fi
+else
+  bad "独立清单派生" "$(cat "$TMP/caseN2.out" | tr '
+' ' ' | head -c 250)"
 fi
 
 echo

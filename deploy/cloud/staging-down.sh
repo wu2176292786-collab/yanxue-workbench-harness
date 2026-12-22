@@ -52,16 +52,16 @@ else
 fi
 
 echo "==[staging-down]== compose 栈"
-COMPOSE_ENV_ARGS=""
-[ -f "$ENV_FILE" ] && COMPOSE_ENV_ARGS="--env-file $ENV_FILE"
-MANIFEST_ARGS=""
-[ -f release-manifest.env ] && MANIFEST_ARGS="--env-file release-manifest.env"
-if [ -n "$COMPOSE_ENV_ARGS" ] && [ -n "$MANIFEST_ARGS" ]; then
-  # shellcheck disable=SC2086
-  docker compose -p "$PROJECT" -f docker-compose.yml $COMPOSE_ENV_ARGS $MANIFEST_ARGS down --remove-orphans \
+# 与 up 同一调用通道（四审 P3-5 一致性）：env -i 白名单环境 + 预发独立清单
+# 白名单/keydir 值锁校验。拆栈虽不启动容器，但服务/网络/卷名都靠插值解析——
+# 用与 up 不同的 env-file 链会解析出不同的资源名，拆错或拆不干净。
+# shellcheck source=deploy/cloud/staging-env-guard.sh
+. "$(dirname "$0")/staging-env-guard.sh"
+if [ -f "$ENV_FILE" ] && [ -f release-manifest.staging.env ]; then
+  compose_isolated down --remove-orphans \
     || echo "  compose down 有告警（可能栈本就不在）"
 else
-  echo "  缺 $ENV_FILE 或 release-manifest.env，跳过 compose down（容器可能已删；卷按前缀清理）"
+  echo "  缺 $ENV_FILE 或 release-manifest.staging.env，跳过 compose down（容器可能已删；卷按前缀清理）"
 fi
 
 if [ "$FULL" = "1" ]; then

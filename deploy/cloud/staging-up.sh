@@ -17,13 +17,15 @@
 #     宿主配置   /etc/yx → $YX_STAGING_HOST_ROOT/etc（预发自备 mock 上游密钥，
 #                绝不读生产的 provider-upstream.env / minimax.env / tokenfree.env）
 #     密钥/DB    .env.staging 独立随机生成，spawner-pg/litellm-pg 是独立卷
-#   镜像来源：与生产同一份 release-manifest.env——预发验证的就是生产将跑的镜像。
+#   镜像来源：release-manifest.staging.env（预发独立清单）——镜像行继承自生产
+#   共享清单（预发验证的就是生产将跑的镜像），keydir 恒为关闭态占位；
+#   绝不直接消费生产共享清单（A5 激活态的生产清单会把密钥目录挂进预发，四审 P2-2）。
 #
 # 零费用保证（三审范式）：三道防线。① .env.staging 是 staging-env-write.py
 # 的全量生成物——密钥独立随机（.env.staging.secrets 固定）、付费端点强制
 # mock、A5 强制清空、复制生产 .env/手改/dotenv 异形全部纠正（穷举归类表
 # 91 键 = base compose 89 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
-# 见该脚本 TABLE）。② release-manifest.env 后加载但键白名单强制校验
+# 见该脚本 TABLE）。② release-manifest.staging.env 后加载但键白名单+keydir 值锁强制校验
 # （compose_isolated 每次调用前 fail-closed）。③ 宿主配置树的
 # provider-upstream.env 每次 up 强制重写为 mock 值。shell 环境面由
 # compose_isolated 的 env -i 白名单最小环境把守（非 YX_ 的
@@ -69,7 +71,7 @@ fi
 #   - compose_isolated 用 env -i 构造最小白名单环境——operator 环境残留/
 #     误 export 的生产值（含非 YX_ 前缀的 LITELLM_MASTER_KEY/COMPOSE_PROFILES）
 #     无法击穿 --env-file（PR #33 返修 P1-2、二审 2-1 env -i 范式）；
-#   - 每次调用前校验 release-manifest.env 键白名单（三审 P2-2——后加载的
+#   - 每次调用前校验 release-manifest.staging.env 键白名单+keydir 值锁（四审 P2-2——后加载的
 #     env-file 可整体覆盖分类强制，只允许 8 镜像行 + YX_A5_KEYDIR_BIND_SOURCE）；
 #   - 白名单旋钮（平台/镜像标签/超时等不触碰隔离边界的构建参数）原样透传。
 # shellcheck source=deploy/cloud/staging-env-guard.sh
@@ -174,6 +176,32 @@ python3 -I -B "$CLOUD_DIR/prepare-proof-env.py" "$ENV_FILE" \
   || fail "浏览器证明配置未通过（详见上方输出）"
 echo "[staging-up] .env.staging 与宿主配置树就绪"
 
+# ── 预发独立清单派生（四审 P2-2）────────────────────────────────────
+# 规则：生产共享 release-manifest.env 存在时每次 up 重新派生（镜像行继承——
+# 预发验证的就是生产将跑的镜像；keydir 不继承，恒为关闭态占位）。共享清单
+# 不存在时沿用已有的预发清单（--build 产物）并如实提示；两者都没有才失败。
+# --build 模式跳过派生：构建段刚写出的就是本批新标签清单，派生会用生产
+# 旧标签把它覆盖掉，白构建。
+if [ "$MODE" != "build" ]; then
+if [ -f release-manifest.env ]; then
+  {
+    grep -E '^YX_(LITELLM|SPAWNER|GATEWAY_FRONT|WEB_PROXY|BROWSER|STUDY_BACKEND|STUDY_PRESS|PHOTO_DECK)_IMAGE=' release-manifest.env || true
+    printf 'YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder\n'
+  } > release-manifest.staging.env.tmp
+  if ! grep -q '^YX_SPAWNER_IMAGE=' release-manifest.staging.env.tmp; then
+    rm -f release-manifest.staging.env.tmp
+    fail "生产共享 release-manifest.env 缺少镜像行——文件损坏，先跑 deploy.sh 或 staging-up.sh --build"
+  fi
+  mv release-manifest.staging.env.tmp release-manifest.staging.env
+  chmod 0644 release-manifest.staging.env
+elif [ -f release-manifest.staging.env ]; then
+  echo "[staging-up] 提示：无生产共享清单，沿用预发独立清单（--build 产物或上次派生）"
+else
+  fail "release-manifest.env 与 release-manifest.staging.env 都不存在——先 bash staging-up.sh --build（或在生产 deploy.sh 之后）"
+fi
+fi
+[ -d a5-vkey-placeholder ] || mkdir -p a5-vkey-placeholder
+
 if [ "$MODE" = "init" ]; then
   echo "[staging-up] --init 完成。下一步：bash staging-up.sh --build（首次）或 bash staging-up.sh"
   exit 0
@@ -211,7 +239,10 @@ if [ "$MODE" = "build" ]; then
   fi
 
   step "发布清单（与生产同一文件：预发验证的就是生产将跑的）"
-  cat > release-manifest.env <<EOF_MANIFEST
+  # 预发独立清单（四审 P2-2）：绝不写生产共享的 release-manifest.env——
+  # 在 A5 激活的生产宿主上覆盖共享文件会让生产 bind 源在下次 deploy.sh
+  # 重新派生前变成 placeholder（裸 compose up 重建 backend 挂空目录，A5 失联）。
+  cat > release-manifest.staging.env <<EOF_MANIFEST
 # 发布清单：staging-up.sh --build 生成（与 deploy.sh 同一格式），勿手改；不进 git。
 YX_LITELLM_IMAGE=${YX_LITELLM_IMAGE}
 YX_SPAWNER_IMAGE=yx-spawner:${YX_TAG}
@@ -222,13 +253,13 @@ YX_STUDY_BACKEND_IMAGE=yx-study-backend:${YX_TAG}
 YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
 EOF_MANIFEST
-  chmod 0644 release-manifest.env
+  chmod 0644 release-manifest.staging.env
   # A5 keydir 派生（三审 P2-2 返修）：预发不承载 A5 试点，派生值恒为关闭态
   # ./a5-vkey-placeholder（compose 无条件 :? 必填，关闭态 bind 源是仓库内空目录）。
   # 不调 write-release-manifest.sh——它按「shell 环境优先、其次生产 .env」读取
   # YX_A5_PILOT_ON 派生：操作员 shell 里的 A5 残留或生产 .env 的激活态会被
   # 带进预发清单。预发的 A5 语义没有输入路径，直接写死关闭态是唯一正确值。
-  printf 'YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder\n' >> release-manifest.env
+  printf 'YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder\n' >> release-manifest.staging.env
   [ -d "$CLOUD_DIR/a5-vkey-placeholder" ] || mkdir -p "$CLOUD_DIR/a5-vkey-placeholder"
   # spawner 镜像需要 docker CLI 二进制（services/spawner/Dockerfile COPY 进镜像，
   # 实例创建是 docker CLI 驱动）。默认用宿主机的 CLI——要求宿主与目标镜像同架构
@@ -263,7 +294,6 @@ if [ -z "${YX_INSTANCE_IMAGE:-}" ]; then
   fi
 fi
 
-[ -f release-manifest.env ] || fail "release-manifest.env 不存在——先 bash staging-up.sh --build（或在生产 deploy.sh 之后）"
 
 # ── 起栈 ─────────────────────────────────────────────────────────────────
 step "起预发栈（compose 项目 $PROJECT）"

@@ -367,6 +367,39 @@ def write_secret_file(path, pin_keys, secrets_values):
     os.chmod(path, 0o600)
     return True
 
+# ── 旧版改写器损坏形态识别（PR #33 四审 P2-1 残留）──────────────────
+# 损坏链：用户输入 '2.0' # comment / "1024" # comment，旧 unquote 把引号连同
+# 注释原样保留为值，旧 write_key_value 因值含空白/#再包一层双引号写出。
+# 双引号外层形态（""1024" # …"）strict parse 必然畸形，由 parse_env_text 的
+# 剥壳自愈处理；单引号内层形态（"'2.0' # …"）解析后是合法字符串 '<q>v<q> # c'，
+# 不抛错、静默保留——运行时 compose 把它当字面值，docker --cpus 收到带引号
+# 注释的非法串。识别规则：解析后的值以匹配引号包裹的内容开头、紧随其后是
+# 空白+#（注释形态）——这不是任何合法旋钮值的形态（旋钮语义见下）。
+# 数字型旋钮非数字内容本身就是损坏判定依据（评审口径）；字符串型旋钮的
+# 合法值（模型名/URL/域名/比率）也不会以「引号包裹+注释形态」开头。
+NUMERIC_KNOBS = {
+    "YX_BUDGET_CREDITS_PER_MTOK", "YX_BUDGET_RESERVE_IMAGE", "YX_BUDGET_RESERVE_TEXT",
+    "YX_IMAGE_QUOTA_ENABLED", "YX_INSTANCE_CPUS", "YX_INSTANCE_MEMORY_MB",
+    "YX_INSTANCE_PIDS_LIMIT", "YX_INSTANCE_START_TIMEOUT_MS",
+    "YX_RADAR_CONTACT_DAILY_LIMIT", "YX_RADAR_LOOKBACK_DAYS", "YX_RADAR_MAX_PAGES_PER_RUN",
+    "YX_STUDIO_BACKGROUND_CONCURRENCY", "YX_USD_PER_CNY",
+}
+NUMERIC_RE = re.compile(r"^\d+(?:\.\d+)?$")
+# corruption 模式：值 = <引号>内容<同引号><空白>#…（引号成对、内容是任意非该引号字符）
+CORRUPT_SQ_RE = re.compile(r"^'([^']*)'\s+#", re.DOTALL)
+CORRUPT_DQ_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"\s+#', re.DOTALL)
+
+def detect_corruption(key, value):
+    """识别旧 writer 损坏的旋钮值 → (repaired_value, None) 或 (None, reason)。
+    返回 (None, None) 表示无损坏嫌疑。"""
+    m = CORRUPT_SQ_RE.match(value)
+    if m:
+        return m.group(1), "single-quote"
+    m = CORRUPT_DQ_RE.match(value)
+    if m:
+        return _decode_dq_escapes(m.group(1)), "double-quote"
+    return None, None
+
 def cmd_write(args):
     host_root = args.host_root.rstrip("/")
     warnings = []
@@ -411,9 +444,26 @@ def cmd_write(args):
     # 4) 未知键侦测（不在归类表里的全部丢弃并警告）
     unknown = sorted(k for k in existing if k not in TABLE)
 
-    # 5) 旋钮保留
+    # 5) 旋钮保留（四审 P2-1：旧 writer 损坏形态必须修复或拒绝，不得静默保留）
     knob_keys = sorted(k for k, (c, _) in TABLE.items() if c == "knob")
-    knobs = {k: existing[k] for k in knob_keys if k in existing and existing[k] != ""}
+    knobs = {}
+    corrupt_repaired = []
+    for key in knob_keys:
+        if key not in existing or existing[key] == "":
+            continue
+        value = existing[key]
+        repaired_value, form = detect_corruption(key, value)
+        if form is not None:
+            if key in NUMERIC_KNOBS and not NUMERIC_RE.match(repaired_value):
+                print(f"[staging-env-write] FAIL: 旋钮 {key} 的值疑似旧版损坏形态（{form} 引号+注释），剥壳结果 {repaired_value!r} 不是合法数字——拒绝启动，人工删除该行或改正后重跑", file=sys.stderr)
+                return 2
+            corrupt_repaired.append(key)
+            value = repaired_value
+        elif key in NUMERIC_KNOBS and not NUMERIC_RE.match(value):
+            # 数字旋钮的非数字内容本身就是损坏判定依据（评审口径）——拒绝而非保留
+            print(f"[staging-env-write] FAIL: 数字旋钮 {key} 的值 {value!r} 不是数字——疑似损坏/误粘贴，拒绝启动，人工删除该行或改正后重跑", file=sys.stderr)
+            return 2
+        knobs[key] = value
 
     # 6) 重写 .env.staging（0600）
     sv = structure_values(host_root)
@@ -453,6 +503,8 @@ def cmd_write(args):
         print(f"  ⚠️  重复键 {len(set(dup_keys))} 个已按末行生效纠正（重写结果唯一，异形注入多以此形态出现）：{'、'.join(sorted(set(dup_keys))[:6])}")
     if repaired_keys:
         print(f"  ⚠️  自愈修复 {len(set(repaired_keys))} 个旧版改写器损坏键（双层引号坏值逐层剥壳重解析）：{'、'.join(sorted(set(repaired_keys))[:6])}")
+    if corrupt_repaired:
+        print(f"  ⚠️  自愈修复 {len(set(corrupt_repaired))} 个旧版损坏旋钮（引号+注释形态，剥壳取真值）：{'、'.join(sorted(set(corrupt_repaired))[:6])}")
     a5_count = sum(1 for k, (c, _) in TABLE.items() if c == "a5")  # COMPOSE_PROFILES 已在 a5 类中
     print(f"  .env.staging 已重写：结构 {len(sv)} 强制 / 密钥 {len(pin_keys)} 独立 / 付费 {len(MOCK_VALUES)} mock / A5 {a5_count} 显式清空 / 旋钮 {len(knobs)} 保留 / build+运营钉 {sum(1 for k,(c,_) in TABLE.items() if c in ('build','prod-pin'))} 不写入")
     return 0
