@@ -46,6 +46,7 @@ export async function callTextLlm(opts: {
   reportTruncation?: boolean;
   system: string;
   user: string;
+  /** 不传则请求体里不带 max_tokens，由上游按模型自身能力写完；显式传了就按传的限。 */
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
@@ -70,7 +71,9 @@ export async function callTextLlm(opts: {
           { role: 'system', content: opts.system },
           { role: 'user', content: opts.user },
         ],
-        max_tokens: opts.maxTokens ?? 1500,
+        // maxTokens 不传就不带这个字段：先推理后作答的模型撞上任何人为上限都可能正文未起就被掐断，
+        // 而按量计费用多少花多少，设上限买不到任何东西（2026-12-22 用户决策，原 printpipe6 热修复入库）。
+        ...(opts.maxTokens === undefined ? {} : { max_tokens: opts.maxTokens }),
         temperature: opts.temperature ?? 0.2,
       }),
       signal: controller.signal,
