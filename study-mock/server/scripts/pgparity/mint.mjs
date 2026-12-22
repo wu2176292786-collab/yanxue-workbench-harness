@@ -13,6 +13,7 @@ function b64url(input) {
 
 export function mintTenantJwt(claims, secret = TENANT_SECRET) {
   const now = Math.floor(Date.now() / 1000);
+  const { badSignature = false, ...rest } = claims;
   const payload = {
     iss: 'yanxue-spawner',
     aud: 'yanxue-study-backend',
@@ -20,11 +21,12 @@ export function mintTenantJwt(claims, secret = TENANT_SECRET) {
     exp: now + 3600,
     scope: 'study:read study:write',
     inst: 'inst_pgparity_test',
-    ...claims,
+    ...rest,
   };
   const header = { alg: 'HS256', typ: 'JWT' };
   const unsigned = `${b64url(header)}.${b64url(payload)}`;
-  const sig = createHmac('sha256', secret).update(unsigned).digest('base64url');
+  // badSignature：结构合法但签名用错密钥——命中 401 invalid 路径而非格式拒绝。
+  const sig = createHmac('sha256', badSignature ? 'wrong-secret-for-parity' : secret).update(unsigned).digest('base64url');
   return `${unsigned}.${sig}`;
 }
 

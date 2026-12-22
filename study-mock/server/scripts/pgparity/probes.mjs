@@ -26,7 +26,7 @@ export const PROBES = [
   { id: 'browser-proof-deck-no-proof', method: 'POST', path: '/api/browser-proof/deck', identity: 'public', kind: 'json', body: { path: '/study-deck/api/x', type: 'application/json', digest: 'a'.repeat(64) } },
 
   // ── 错误形态（鉴权/方法/未知路由/无效 JSON）──
-  { id: 'err-noauth-projects', method: 'GET', path: '/api/projects', identity: 'public', kind: 'json' },
+  { id: 'projects-list-public', method: 'GET', path: '/api/projects', identity: 'public', kind: 'json', note: 'TENANT_AUTH_MODE=optional 下未认证公开读面如实返回 200——这是配置语义不是缺陷，探针钉住的是两侧同形态' },
   { id: 'err-unknown-route', method: 'GET', path: '/api/definitely-not-a-route', identity: 'public', kind: 'json' },
   { id: 'err-invalid-json', method: 'POST', path: '/api/projects', identity: 'tenantAlpha', kind: 'json', rawBody: '{invalid json', contentType: 'application/json' },
   { id: 'err-cross-tenant-project', method: 'GET', path: '/api/projects/p_imp_main', identity: 'tenantBeta', kind: 'json' },
@@ -34,6 +34,9 @@ export const PROBES = [
   { id: 'err-context-404', method: 'GET', path: '/api/context/suppliers/sp_nonexistent', identity: 'tenantAlpha', kind: 'json' },
   { id: 'err-project-404', method: 'GET', path: '/api/projects/p_nonexistent', identity: 'tenantAlpha', kind: 'json' },
   { id: 'err-legacy-to-tenant-project', method: 'GET', path: '/api/projects/p_imp_main', identity: 'u_f1', kind: 'json', note: 'tenant 项目对 legacy 会话不可见——身份隔离语义' },
+  { id: 'err-tenant-bad-signature', method: 'GET', path: '/api/projects', identity: 'tenantBadSignature', kind: 'json', note: '401 形态：签名伪造的租户 JWT（结构合法但 HMAC 不匹配）——未认证拒绝路径' },
+  { id: 'err-tenant-garbage-jwt', method: 'GET', path: '/api/projects', identity: 'tenantGarbageJwt', kind: 'json', note: '401 形态：三段式但 payload 非合法 JSON 的伪 JWT' },
+  { id: 'err-tenant-readonly-write', method: 'POST', path: '/api/projects', identity: 'tenantReadonly', kind: 'json', body: { name: 'x' }, note: '403 形态：租户凭据已认证但 scope 只有 study:read，写操作被 tenant_scope_forbidden 拒——已认证无权路径' },
 
   // ── 认证与 legacy 面 ──
   { id: 'auth-me', method: 'GET', path: '/api/auth/me', identity: 'u_f1', kind: 'json' },
@@ -62,6 +65,9 @@ export const PROBES = [
   { id: 'assets-list', method: 'GET', path: '/api/assets', identity: 'tenantAlpha', kind: 'json' },
   { id: 'assets-list-beta', method: 'GET', path: '/api/assets', identity: 'tenantBeta', kind: 'json' },
   { id: 'assets-folders', method: 'GET', path: '/api/assets/folders', identity: 'tenantAlpha', kind: 'json' },
+  { id: 'assets-list-legacy', method: 'GET', path: '/api/assets', identity: 'u_f1', kind: 'json', note: 'legacy Bearer 素材列表——租户素材对 legacy 身份的可见性语义（fixture 素材全部 tenant 作用域）' },
+  { id: 'assets-folders-legacy', method: 'GET', path: '/api/assets/folders', identity: 'u_f1', kind: 'json', note: 'legacy Bearer 文件夹列表' },
+  { id: 'asset-detail-legacy-tenant-asset', method: 'GET', path: '/api/assets/a_imp_poster', identity: 'u_f1', kind: 'json', note: 'legacy 读租户素材——跨身份隔离形态（按应用语义 404 或可见，两侧一致为准）' },
   { id: 'print-source-missing', method: 'GET', path: '/api/assets/a_imp_poster/print-source', identity: 'tenantAlpha', kind: 'json' },
 
   // ── 遥测（off 两侧同为空）──
@@ -82,7 +88,10 @@ export const PROBES = [
   { id: 'context-import-template', method: 'GET', path: '/api/context/imports/template', identity: 'tenantAlpha', kind: 'export' },
   { id: 'context-references', method: 'GET', path: '/api/context/references', identity: 'tenantAlpha', kind: 'json', note: 't_alpha 作用域——fixture 参考在 local scope，这里验证空集合形态' },
   { id: 'context-references-search', method: 'GET', path: '/api/context/references/search?q=研学', identity: 'tenantAlpha', kind: 'json' },
-  { id: 'context-references-search-paged', method: 'GET', path: '/api/context/references/search?q=研学&limit=1&offset=0', identity: 'tenantAlpha', kind: 'json', note: '分页参数形态' },
+  { id: 'context-references-search-limited', method: 'GET', path: '/api/context/references/search?q=研学&limit=1', identity: 'tenantAlpha', kind: 'json', note: 'limit=1 截断——检索命中数多于返回数的收窄形态（seed 三份文档均含「研学」）' },
+  { id: 'context-references-list-page1', method: 'GET', path: '/api/context/references?limit=2&offset=0', identity: 'tenantAlpha', kind: 'json', note: '分页第一页：updatedAt 倒序 + documentId 决胜——数组顺序敏感的排序证据（seed 三份文档确定排序）' },
+  { id: 'context-references-list-page2', method: 'GET', path: '/api/context/references?limit=2&offset=2', identity: 'tenantAlpha', kind: 'json', note: '分页第二页：与第一页不重叠（同一排序游标两侧一致）' },
+  { id: 'context-reference-detail-seeded', method: 'GET', path: '/api/context/references/{seededReferenceId0}', identity: 'tenantAlpha', kind: 'json', dynamic: true, note: 'seed 上传的参考文档详情——索引状态/分块计数/标签的读回' },
   { id: 'context-reference-detail', method: 'GET', path: '/api/context/references/ref_1', identity: 'tenantAlpha', kind: 'json', note: 'ref_1 在 local scope——tenant 视角 404/错误形态两侧一致' },
   { id: 'context-reference-file-missing', method: 'GET', path: '/api/context/references/ref_1/file', identity: 'tenantAlpha', kind: 'json' },
   { id: 'context-profile', method: 'GET', path: '/api/context/profile', identity: 'tenantAlpha', kind: 'json', note: 't_alpha 无 profile——空档案形态' },
@@ -146,6 +155,12 @@ export function resolveIdentity(identity, ctx, side) {
       return { token: mintTenantJwt({ sub: 't_alpha' }) };
     case 'tenantBeta':
       return { token: mintTenantJwt({ sub: 't_beta' }) };
+    case 'tenantBadSignature':
+      return { token: mintTenantJwt({ sub: 't_alpha', badSignature: true }) };
+    case 'tenantGarbageJwt':
+      return { token: `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from('not json at all').toString('base64url')}.deadbeef` };
+    case 'tenantReadonly':
+      return { token: mintTenantJwt({ sub: 't_alpha', scope: 'study:read' }) };
     case 'tenantAlphaUser': {
       // 浏览器证明逐请求铸造（绑定 method/path/字节、75 秒、一次性 nonce）。
       return {

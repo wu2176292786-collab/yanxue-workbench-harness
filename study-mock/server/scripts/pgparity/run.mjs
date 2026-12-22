@@ -99,6 +99,33 @@ async function fetchProbe(port, probe, identity, seedResult) {
   return { status: res.status, headers: res.headers, body: buf, text: buf.toString('utf8') };
 }
 
+/**
+ * 语义活性护栏：这些探针的证明力依赖响应非空/可分页。
+ * 返回 null = 通过；返回字符串 = 失败原因。只读 A 侧（两侧已一致）。
+ */
+const SEMANTIC_GUARDS = {
+  'context-references-search': (resp) => {
+    const hits = JSON.parse(resp.text)?.hits;
+    return Array.isArray(hits) && hits.length > 0 ? null : '检索命中为空——seed 参考文档未生效，排序/检索维度无证明力';
+  },
+  'context-references-search-limited': (resp) => {
+    const hits = JSON.parse(resp.text)?.hits;
+    return Array.isArray(hits) && hits.length === 1 ? null : 'limit=1 未截断到 1 条——收窄语义未验证';
+  },
+  'context-references-list-page1': (resp) => {
+    const body = JSON.parse(resp.text);
+    return Array.isArray(body?.items) && body.items.length === 2 && body.total >= 3 ? null : `分页第一页非满页（items=${body?.items?.length} total=${body?.total}）——排序/分页维度无证明力`;
+  },
+  'context-references-list-page2': (resp) => {
+    const body = JSON.parse(resp.text);
+    return Array.isArray(body?.items) && body.items.length >= 1 ? null : '分页第二页为空——offset 语义未验证';
+  },
+  'planning-export-proposal-docx': (resp) =>
+    resp.status === 200 ? null : `docx 导出未达 200（${resp.status}）——zip 归一化比较未激活，覆盖声明不成立`,
+  'planning-export-proposal-md': (resp) =>
+    resp.status === 200 ? null : `md 导出未达 200（${resp.status}）——逐字节比较未激活`,
+};
+
 async function compareProbe(probe, respA, respB) {
   const diffs = [];
   if (respA.status !== respB.status) {
@@ -188,6 +215,14 @@ async function main() {
         if (b?.drivers?.authStore !== 'postgres') entry.diffs.push({ path: '$.drivers.authStore', kind: 'mode-evidence', jsonl: { type: 'value', value: b?.drivers?.authStore }, pg: { type: 'expected', value: 'postgres' } });
         // drivers 字段本身两侧合法不同——从通用 diff 里移除它的 value 差异。
         entry.diffs = entry.diffs.filter((d) => !(d.path === '$.drivers.authStore' && d.kind === 'value'));
+      }
+      // 语义活性检查（不是对拍，是「这个探针真的测到了东西」的护栏）：
+      // 空集合上的分页/排序对拍是没有证明力的——必须非空才有意义。
+      if (entry.diffs.length === 0 && SEMANTIC_GUARDS[probe.id]) {
+        const guardError = SEMANTIC_GUARDS[probe.id](respA);
+        if (guardError) {
+          entry.diffs.push({ path: '$', kind: 'semantic-guard', detail: guardError, jsonl: { type: 'guard', value: respA.status }, pg: { type: 'guard', value: respB.status } });
+        }
       }
       entry.ok = entry.diffs.length === 0;
     } catch (err) {

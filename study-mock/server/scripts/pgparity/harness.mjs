@@ -142,11 +142,11 @@ export async function waitHealthy(port, { timeoutMs = 20000, expectAuthStore } =
   throw new Error(`backend :${port} 在 ${timeoutMs}ms 内未就绪：${lastError?.message ?? 'unknown'}`);
 }
 
-export async function api(port, method, path, { token = null, body = undefined, headers = {}, raw = false } = {}) {
+export async function api(port, method, path, { token = null, body = undefined, headers = {}, raw = false, contentType = 'application/json' } = {}) {
   const init = { method, headers: { ...headers } };
   if (token) init.headers.authorization = `Bearer ${token}`;
   if (body !== undefined) {
-    init.headers['content-type'] = 'application/json';
+    init.headers['content-type'] = contentType;
     init.body = typeof body === 'string' ? body : JSON.stringify(body);
   }
   const res = await fetch(`http://127.0.0.1:${port}${path}`, init);
@@ -172,13 +172,16 @@ export async function loginUser(port, phone, name) {
 }
 
 /** 带浏览器证明的写请求（user actor）。proof 绑定 method/path/content-type/原始字节。 */
-export async function apiAsUser(port, method, path, { jwt, body = {}, tenant = 't_alpha', inst = 'inst_pgparity_test' } = {}) {
-  const rawBody = JSON.stringify(body);
-  const type = 'application/json';
+export async function apiAsUser(port, method, path, { jwt, body = {}, tenant = 't_alpha', inst = 'inst_pgparity_test', rawBody: rawOverride = null, contentType = null } = {}) {
+  // 证明绑定 method/path/content-type/正文字节——multipart 等非 JSON 上传
+  // 也必须按真实字节签名（rawBody 覆盖时 body 参数被忽略）。
+  const rawBody = rawOverride ?? JSON.stringify(body);
+  const type = contentType ?? 'application/json';
   const proof = mintBrowserProof({ tenant, inst, method, path, type, bodyBytes: rawBody });
   return api(port, method, path, {
     token: jwt,
     body: rawBody,
+    contentType: type,
     headers: { 'x-yx-browser-proof': proof },
   });
 }

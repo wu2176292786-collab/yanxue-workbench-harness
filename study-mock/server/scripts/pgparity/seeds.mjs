@@ -90,6 +90,51 @@ export async function seedApiWrites({ port, jwtAlpha }) {
   }), 'patch planning');
   void patch;
 
+  // ── planning：写方案模块正文（m01/m03/m06）——导出探针的 200 前提。
+  // user actor（带浏览器证明）不受阶段闸门限制；导出的 stage_blocked 只检查
+  // 有没有模块正文，不要求阶段确认。内容确定性、无表格（m06 行程表由程序生成，
+  // 正文抄表会被 duplicate_facts 拒——即使是 user 写，agent 限制在 user 不存在，
+  // 但程序事实块机制要求正文不重复）。programFacts 标记让事实块由程序现算。
+  const planGet2 = await getAsUser(port, '/api/projects/p_par_unicode/planning', jwtAlpha);
+  const rev2 = planGet2.json?.revision ?? 0;
+  must(await asUser('PATCH', '/api/projects/p_par_unicode/planning', {
+    expectedRevision: rev2,
+    proposal: {
+      sections: {
+        m01: '本次研学面向补种小学五年级学生。科学教育不是课堂的附属，而是孩子认识世界的另一双眼睛。北京科技馆的展品体系完整覆盖物质科学、生命科学、地球与宇宙三大领域，与五年级科学课标直接对应。',
+        m03: '课程主题：科学探索——从观察到求证。围绕「提出问题—动手实验—记录证据—得出结论」四步，设计一天的探究动线。',
+        m06: '课程安排按「入馆定向—展区探究—午间分享—深度实验—离馆总结」五个环节组织。各环节之间的衔接由带队教师按小组清点人数后口头交接，保证 96 名学生始终处于教师视线内。',
+      },
+    },
+  }), 'patch planning proposal sections');
+
+  // ── context references：给 tenant 作用域种可索引、可排序、可分页的真实参考文档。
+  // multipart 上传 .txt（UTF-8 纯文本可走索引链）；标题里嵌入确定性词供检索。
+  // 注意：updatedAt 是 seed 时刻墙钟，两侧吃同一份快照拷贝，排序证据一致。
+  const refDocs = [
+    { title: '科技馆研学方案参考甲', body: '研学实践活动方案参考。\n\n科技馆参观的组织要点：分组不超过十五人，每组配一名带队教师。\n\n安全预案包括集合点、紧急联系人与疏散路线三部分。' },
+    { title: '科技馆研学课程设计参考乙', body: '课程设计参考文档。\n\n探究式学习的四个环节：提出问题、动手实验、记录证据、得出结论。\n\n每个环节教师只做引导，不代替学生操作。' },
+    { title: '大巴运输合同范本参考丙', body: '运输服务合同参考。\n\n车辆要求：45 座以上旅游大巴，车况五年以内，司机持 A1 驾照满五年。\n\n保险要求：每座保额不低于五十万元。' },
+  ];
+  const seededReferenceIds = [];
+  for (const rd of refDocs) {
+    const boundary = 'parityboundary' + rd.title.length;
+    const textBody = rd.body;
+    const payload = [
+      `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\n${rd.title}`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="docType"\r\n\r\nproposal`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${encodeURIComponent(rd.title)}.txt"\r\nContent-Type: text/plain\r\n\r\n${textBody}`,
+      `--${boundary}--\r\n`,
+    ].join('\r\n');
+    const res = await apiAsUser(port, 'POST', '/api/context/references', {
+      jwt: jwtAlpha,
+      rawBody: payload,
+      contentType: `multipart/form-data; boundary=${boundary}`,
+    });
+    const created = must(res, `upload reference ${rd.title}`);
+    seededReferenceIds.push(created.document.documentId);
+  }
+
   // ── visual：给 unicode 项目写视觉规范 ──
   try {
     const visGet = await getAsUser(port, '/api/projects/p_par_unicode/visual', jwtAlpha);
@@ -109,7 +154,7 @@ export async function seedApiWrites({ port, jwtAlpha }) {
     throw new Error(`seed visual 失败：${err.message}`);
   }
 
-  return { seededSupplierId, seededServiceId, seededQuoteId };
+  return { seededSupplierId, seededServiceId, seededQuoteId, seededReferenceIds, seededReferenceId0: seededReferenceIds[0] };
 }
 
 /** GET + 浏览器证明（digest 为空字节 sha256）。 */
