@@ -71,15 +71,6 @@ function bootMemory(dir, port, usersFile) {
   });
 }
 
-function bootPg(dir, port) {
-  return spawn(TSX, [join(SERVER_ROOT, 'src', 'index.ts')], {
-    cwd: SERVER_ROOT,
-    env: bootEnv(dir, { PORT: String(port), HOST: '127.0.0.1', DATABASE_URL: TEST_URL }),
-    stdio: 'pipe',
-    detached: true,
-  });
-}
-
 async function api(port, method, path, { token, body } = {}) {
   const init = { method, headers: {} };
   if (token) init.headers.authorization = `Bearer ${token}`;

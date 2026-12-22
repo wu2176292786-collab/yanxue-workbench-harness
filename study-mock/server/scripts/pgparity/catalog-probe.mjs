@@ -32,7 +32,6 @@ function collectTsFiles(dir) {
 function scanRoutes() {
   const literals = [];
   const dynamics = [];
-  const re = /app\.(get|post|patch|put|delete)\(\s*(?:'([^']+)'|\n\s*'([^']+)')?/g;
   for (const file of collectTsFiles(SRC)) {
     const rel = file.slice(SRC.length);
     const text = readFileSync(file, 'utf8');

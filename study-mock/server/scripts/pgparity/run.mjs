@@ -17,7 +17,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setupParity, api } from './harness.mjs';
+import { setupParity } from './harness.mjs';
 import { seedApiWrites, resolveDynamicPath } from './seeds.mjs';
 import { PROBES, resolveIdentity } from './probes.mjs';
 // 比较模块可替换（PGPARITY_COMPARE_MODULE）——mutation 验证用：

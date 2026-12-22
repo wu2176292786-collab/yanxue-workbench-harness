@@ -18,7 +18,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, statSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -209,9 +209,8 @@ describe('PG 不可达/断开：如实失败、不回退 JSONL', () => {
       stdio: 'pipe',
       detached: true,
     });
-    let exited = null;
     const exitPromise = new Promise((resolve) => {
-      child.on('exit', (code) => { exited = code; resolve(code); });
+      child.on('exit', (code) => { resolve(code); });
     });
     const result = await Promise.race([
       exitPromise,
