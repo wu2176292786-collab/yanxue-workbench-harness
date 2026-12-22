@@ -48,6 +48,13 @@ const EXTRA = [
   // HOST_ROOT 逃逸/manifest 注入/fail-closed 与自愈）。env -i 范式无平台
   // 差异，全用例在所有平台执行。
   { id: 'repo:staging-env-guard-selftest', title: '预发隔离守卫自测（隔离穿透与 fail-closed 负例矩阵）', cmd: ['bash', 'deploy/cloud/staging-env-guard-selftest.sh'] },
+  // 发布脚本的离线自测（2026-12-22 排练修复）：mock 仓库 + 桩，不碰生产、不需要
+  // docker daemon（docker/curl 全桩）。lib-selftest 覆盖 SIGPIPE 竞态单元行为与
+  // 证书配方；smoke-wait 覆盖 spawner 就绪等待正/负控；release-selftest 覆盖
+  // release.sh 编排（含手工必填键扫描、占位渲染、runsc 检查端到端接线）。
+  { id: 'repo:lib-selftest', title: '发布脚本共享库自测（runsc SIGPIPE 竞态 / 自签证书配方）', cmd: ['bash', 'deploy/cloud/lib-selftest.sh'] },
+  { id: 'repo:smoke-wait-selftest', title: '冒烟就绪等待自测（启动窗口正例 + 超时负控）', cmd: ['bash', 'deploy/cloud/smoke-wait-selftest.sh'] },
+  { id: 'repo:release-selftest', title: '发布流程编排自测（锁/备份门禁/前置检查/runsc 端到端）', cmd: ['bash', 'deploy/cloud/release-selftest.sh'] },
 ]
 
 const baselineFile = join(root, 'scripts/check-baseline.json')

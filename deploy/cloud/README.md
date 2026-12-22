@@ -257,6 +257,12 @@ docker compose -f docker-compose.yml --env-file .env --env-file release-manifest
 ### 发布流程（2026-12-21 工作包 1-2）
 
 **发布（任何一次上生产的部署）走 `release.sh`，不要直接跑 `deploy.sh`。**
+**适用范围**：`release.sh` 是「已部署环境的再发布」——它的备份前置要求
+备份对象（数据卷、数据库、`/etc/yx`）已经存在，冷环境必然拒绝（这是
+「没有备份底牌不部署」的正确方向，不是缺陷）。**全新机器 / 灾难恢复的
+首次部署走 `deploy.sh`**（见下文「首次部署步骤」：它会自动生成四个分发/
+浏览器令牌并追加到 `.env`、生成自签证书），首次跑通之后的一切发布都走
+`release.sh`。
 `deploy.sh` 管「怎么构建部署」，`release.sh` 在它之上管「什么时候、谁能发、
 发前留什么底、发完怎么记」：
 
@@ -286,8 +292,16 @@ YX_OPERATOR=<你的名字> bash release.sh --mock         # 切回零费用 mock
    smoke.sh 就位、运行环境（Linux+root+docker+runsc，与 deploy.sh 硬失败面
    对齐）、构建种子 sha256 校验、build-provenance（干净+已推送）、
    A5 派生校验（write-release-manifest.sh --validate-only 纯校验：开关真值/
-   COMPOSE_PROFILES 一致性/密钥目录/镜像钉存在性）、compose config 用本批次
-   标签渲染通过、备份盘空间底线（默认 2GiB）。
+   COMPOSE_PROFILES 一致性/密钥目录/镜像钉存在性）、手工必填键静态扫描、
+   compose config 用本批次标签渲染通过、备份盘空间底线（默认 2GiB）。
+   **手工必填键扫描**（2026-12-22 排练修复）：compose 的 `:?` 必填变量分
+   三类——deploy.sh 自动生成令牌（`YX_PLATFORM_CONFIG_TOKEN`/`YX_BROWSER_TOKEN`/
+   `YX_BROWSER_PROXY_TOKEN`/`YX_BROWSER_PROOF_KEY`）缺失时用临时占位 env
+   补位渲染（不写 `.env`，前置零副作用语义不变；真实值由 deploy.sh 部署时
+   生成追加）；发布清单镜像变量由本批次临时清单供给；其余（PG 密码/
+   master key/会话与租户密钥/`YX_DECK_INTERNAL_SECRET`）是手工运维配置，
+   缺失时前置逐条点名并提示对照 `.env.example` 填写，不再让运维从一串
+   compose 插值报错里自己猜。
 3. **发布前备份**：ops/backup.sh（1-6，暖备份：两个 PG 库 + 全部数据卷 +
    /etc/yx）。产物在 `/root/yx-backups/release/`（与每日备份分开，不挤占
    保留名额；输出根经 CLI `--output-root` 传入，/etc/yx-backup.conf 无法
@@ -304,7 +318,14 @@ YX_OPERATOR=<你的名字> bash release.sh --mock         # 切回零费用 mock
    理由如上。
 4. `bash deploy.sh`（构建/起栈/迁移/nftables，含它自己的全部门禁）。
 5. **冒烟**：默认 `smoke.sh --quick`（栈健康 + 网关零费用接线验证 +
-   研学后端）。**默认冒烟零模型调用、零费用**：网关链只做 key 签发/
+   研学后端）。spawner 就绪探针是有界等待（默认 90s，间隔 2s，
+   `YX_SMOKE_SPAWNER_READY_TIMEOUT`/`_INTERVAL` 可覆盖）——重建 spawner 的
+   发布后冒烟会撞上启动窗口，等待只针对「启动就绪」这一件事，就绪后的功能
+   用例仍严格一次判定，超时仍然 FAIL 并给出最后一次失败原因（2026-12-22
+   排练实证过「发布成功却被冒烟假失败记成失败」）。启动期迁移竞态
+   （spawner 首轮「数据库表结构尚未初始化」后自愈，排练发现 #4）也被这段
+   有界等待自然覆盖——迁移完成前的 spawner 重启循环表现为未就绪，不需要
+   额外改动。**默认冒烟零模型调用、零费用**：网关链只做 key 签发/
    吊销/模型清单的接线验证（写 LiteLLM 数据库、不触上游）。`--llm-chain`
    追加真实上游探针（一次文本+一次 1024×1024 生图，生产配置下真实计费，
    与仓库「测试不生图」红线直接相关）——只能运维显式加，探针前静态断言
@@ -348,6 +369,15 @@ cd /root/yx-workbench-cloud/deploy/cloud
 [ -e .env ] || install -m 0600 .env.example .env
 bash deploy.sh    # 首次装机用 deploy.sh（备份系统未就位）；此后所有发布走 release.sh
 ```
+
+首次部署与再发布的分工（2026-12-22 排练修复后写实）：`deploy.sh` 会在
+部署时自动生成缺失的四个令牌（`YX_PLATFORM_CONFIG_TOKEN`/`YX_BROWSER_TOKEN`/
+`YX_BROWSER_PROXY_TOKEN`/`YX_BROWSER_PROOF_KEY`）并追加到 `.env`，生成
+自签通配证书（`caddy/certs/`，已存在不覆盖），spawner 镜像用的 docker CLI
+二进制默认取宿主机 CLI（跨架构场景用 `YX_DOCKER_CLI_BINARY` 显式指定目标
+架构的静态 CLI，与 `staging-up.sh` 同一开关语义）。所以**全新机器必须先
+跑通一次 `deploy.sh`**——直接上 `release.sh` 会在备份前置被正确拒绝
+（没有卷可备份 = 没有备份底牌不部署），这不是故障。
 
 浏览器证明配置验证通过后，`deploy.sh` 继续执行下列步骤。
 
@@ -502,7 +532,10 @@ bash staging-smoke.sh          # 完整冒烟（注册→实例→代理→隔�
 bash deploy.sh
 ```
 
-**日常启停**：`bash staging-up.sh`（起/更新，镜像沿用上次构建记录）；
+**日常启停**：首次在全新机器上跑 `staging-up.sh`（不带 `--build`）时，
+`release-manifest.env` 与 `release-manifest.staging.env` 都不存在会被拒绝——
+这是预期状态不是损坏：先 `bash staging-up.sh --build` 构建预发清单即可。
+`bash staging-up.sh`（起/更新，镜像沿用上次构建记录）；
 `bash staging-down.sh`（拆栈保数据）；`bash staging-down.sh --full`（连卷和
 宿主配置树一起删）。`staging-up.sh --build` 结束后实例镜像标签写在
 `staging-up.last-instance-image`（服务器本地，不进 git），后续不带 `--build`
@@ -536,7 +569,10 @@ bash deploy.sh
   也无法激活 a5-pilot（二审阻断项实测场景的直接修复）。预发渲染恒为 13
   个服务；付费 LLM/搜索/RAG 上游端点强制 mock 值。
 - **证书复用生产的自签证书**（`./caddy/certs` 只读共享）：预发访问一律
-  `curl -k`/`--resolve` 本机形态，不签独立证书。
+  `curl -k`/`--resolve` 本机形态，不签独立证书。`staging-up.sh` 每次运行
+  会在证书缺失时按与 `deploy.sh` 相同的配方（`lib-certs.sh` 唯一事实源）
+  自签补齐——全新机器「先预发后生产」不会再出现 caddy 永远 Restarting
+  （2026-12-22 排练发现 #1）；已存在不覆盖，不触碰生产激活的真证书。
 - **内存开销**：预发全套常驻服务实测常驻约 1.9GB（工作包验证实测；
   mem_limit 上限合计更高但通常不触及），实例另计（每个约 150-250MB）。
   `YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
@@ -565,6 +601,15 @@ bash staging-up.sh --init && bash staging-up.sh --build
 叠加层已入库：`deploy/cloud/validation-overlay-mixed-arch.yml`（仅验证用途，
 永不用于生产；生产 amd64 机器上不需要它）。注意 QEMU 仿真只验证编排/隔离
 语义，不代表生产性能；runsc（gVisor）在仿真下不可用属于已知限制。
+
+⚠️ **跨架构验证的边界写实**（2026-12-22 Lima arm64 排练实证）：gVisor runsc
+**不做架构模拟**——它只是内核拦截层，实例镜像的 CPU 架构必须与宿主一致
+（或依赖 QEMU binfmt 全仿真，那只覆盖 amd64-only 服务自身，覆盖不了
+实例层的 runsc 链路）。所以 arm64 验证机上能验证的**只有 quick 层**：
+栈健康、网关接线、研学后端、compose 编排/隔离偏移。**实例层（实例创建、
+bwrap/seccomp、实例间网络二层）在 arm64 验证机上不可验证**——实例镜像
+是 amd64 而 runsc 不做架构模拟，这条链只能在生产 amd64 实机上验证。
+不要在发布验证清单里写「arm64 预发验证实例层」这种做不到的承诺。
 
 ## 一·五、实例镜像盘点的正确口径（运行态兼容门槛，2026-12-22）
 
@@ -600,6 +645,7 @@ docker run --rm --entrypoint sh <镜像> -c \
 # 输出 >= 1 即收敛；0 或 grep 报错即未收敛，须按获批窗口 stop→ensure 滚动（卷保留）
 # 或书面记录接受退化（拖拽退回每帧全屏重排——性能退化，非功能错误）。
 ```
+
 
 ## 二、回滚
 

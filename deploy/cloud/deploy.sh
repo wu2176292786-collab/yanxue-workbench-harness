@@ -203,25 +203,27 @@ done
 
 # ── 1.5 自签通配证书（内测形态；生产换 DNS-01 真证书，见 README）────────────
 step "1.5/8 自签通配证书 *.anxinban.art"
-mkdir -p caddy/certs
-if [ ! -s caddy/certs/wildcard.crt ] || [ ! -s caddy/certs/wildcard.key ]; then
-  openssl req -x509 -newkey rsa:2048 -nodes \
-    -keyout caddy/certs/wildcard.key -out caddy/certs/wildcard.crt \
-    -days 825 -subj "/CN=anxinban.art" \
-    -addext "subjectAltName=DNS:anxinban.art,DNS:*.anxinban.art" 2>/dev/null \
-    || fail "openssl 证书生成失败"
-  chmod 0644 caddy/certs/wildcard.crt
-  chmod 0600 caddy/certs/wildcard.key
-  echo "  证书已生成（825 天；浏览器首访需点一次「继续」）"
-else
-  echo "  已存在，跳过（强制重签：rm caddy/certs/wildcard.* 后重跑）"
-fi
+# 配方唯一事实源在 lib-certs.sh（staging-up.sh 共用——2026-12-22 staging
+# 排练发现 #1：预发起栈没有这段配方，全新机器 caddy 永远 Restarting）。
+# shellcheck source=deploy/cloud/lib-certs.sh
+. "$CLOUD_DIR/lib-certs.sh"
+case "$(yx_selfsign_wildcard_cert caddy/certs)" in
+  created) echo "  证书已生成（825 天；浏览器首访需点一次「继续」）" ;;
+  present) echo "  已存在，跳过（强制重签：rm caddy/certs/wildcard.* 后重跑）" ;;
+  *)       fail "openssl 证书生成失败" ;;
+esac
 
 # ── 2. runsc 检查 ─────────────────────────────────────────────────────────
 step "2/7 检查 gVisor runsc"
-if ! docker info 2>/dev/null | grep -q runsc; then
+# capture-first 无 SIGPIPE 竞态；docker info 失败与「没有 runsc」分开报错
+#（2026-12-22 staging 排练发现 #10，见 lib-runsc.sh 头注）。
+# shellcheck source=deploy/cloud/lib-runsc.sh
+. "$CLOUD_DIR/lib-runsc.sh"
+check_runsc_registered || {
+  rc=$?
+  [ "$rc" = 1 ] && fail "docker 守护进程不可达（诊断见上方）——与 runsc 未注册是两回事，先恢复 docker"
   fail "runsc 未注册到 Docker（见 docs/deploy/spike-03-report.md 的安装步骤）"
-fi
+}
 echo "  runsc registered"
 
 # ── 3.1 实例镜像（按内容缓存；构建约 7 分钟）──────────────────────────────
@@ -288,9 +290,19 @@ echo "  发布清单已写入（批次标签 ${YX_TAG}）"
 # COMPOSE_PROFILES 一致性与镜像钉存在性。任何部署路径都必须过这道门，
 # 不能只靠激活时手工跑一次。
 bash "$CLOUD_DIR/write-release-manifest.sh" "$CLOUD_DIR"   || fail "A5 派生/校验未通过（见上方 FAIL 行），已停止部署"
-# spawner 镜像需要宿主机 docker CLI 二进制（客户端版本与 daemon 一致；
+# spawner 镜像需要 docker CLI 二进制（客户端版本与 daemon 一致；
 # download.docker.com 云上不稳定，见 services/spawner/Dockerfile 头注）。
-cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
+# 跨架构开关语义与 staging-up.sh 逐字一致（2026-12-22 staging 排练发现 #9）：
+# YX_DOCKER_CLI_BINARY 显式指定一个目标架构的静态 docker CLI；未设时默认用
+# 宿主机的 CLI——要求宿主与目标镜像同架构（生产 amd64 服务器天然满足，
+# 不设时行为与旧版逐字节相同）。显式指向不存在的文件在这里明确失败，
+# 而不是让 compose build 在几小时后才发现 COPY 缺失。
+if [ -n "${YX_DOCKER_CLI_BINARY:-}" ]; then
+  [ -f "${YX_DOCKER_CLI_BINARY}" ] || fail "YX_DOCKER_CLI_BINARY 指向的文件不存在：${YX_DOCKER_CLI_BINARY}（跨架构验证场景需要一个目标架构的静态 docker CLI；不设则用宿主机 CLI）"
+  cp "${YX_DOCKER_CLI_BINARY}" "$REPO_ROOT/services/spawner/docker-cli-binary"
+else
+  cp "$(command -v docker)" "$REPO_ROOT/services/spawner/docker-cli-binary"
+fi
 trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
 # 镜像钉与批次构建（评审 P1-2）：compose 把 image: 解析结果当构建产物的标签，
 # 若直接 build 带钉的服务，钉标签会被当前批次内容原地覆盖（digest 钉则
