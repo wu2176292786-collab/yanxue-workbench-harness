@@ -9,6 +9,28 @@
 - **旧机 `root@211.159.186.39` 只跑 `yx-ingress-relay.service`**（socat 把公网 `:9500` 转发到新机 `:443`）。DNS（`app.anxinban.art` 等）仍指旧 IP，因为新 IP 对外 TLS 握手会被网络策略间歇性 RST，relay 是用户拍板的临时方案。**旧机上所有 `yx-cloud-*` 应用容器已停止，relay 期间禁止启动——双写风险**。本条是红线，写进每次发布的检查单。
 - 冒烟和验收一律走真实入口路径（旧机 relay → 新机 Caddy），不要用新机 IP 直连绕过 relay 得出「可用」结论，relay 本身就是链路的组成部分。
 
+## 〇·五、阶段 0 勘察结果（2026-12-22 实测，修正上文假设）
+
+阶段 0 对生产机做了只读勘察，以下事实**覆盖**本文其余部分基于快照的假设：
+
+1. **实例实际是 6 个运行中**（无停止态遗留），不是口述的 14 个——不影响计划本身，重建范围以「试点成员账号」为准。
+2. **生产后端是 printpipe6**（在 printpipe5 上覆盖两个文件的热修复镜像，去除文字模型 max_tokens 上限），原未入库。已在 `dbaf2dd` 移植进 `task/learning-engine`（学习引擎对同文件的扩展保留，复盘显式 maxTokens 不受影响）。
+3. **服务端部署链落后主干一代**：`/root/yx-workbench-cloud` 不是 git 仓库、没有 `release.sh`/`ops/`/单文件 compose 链，`deploy.sh` 是 12-15 旧版，`.env` 无 `YX_HANDBOOK_ADMIN_TOKEN` 等新增必填项。服务端 compose 还是旧式多 overlay 形态。生产上 printpipe6、wave3、magazine photo-deck 均为手工热修复式发布。**「走 release.sh」需要先完成基础设施迁移，其本身是一次全栈部署**——路线选择待用户拍板（见第 2.5 节）。
+4. **金丝雀机制当前被占用**：`YX_INSTANCE_CANARY_USER_ID` 正钉着一个账号在实例镜像 `338f8401` 上（全部 6 个实例都在该镜像）。阶段 2 使用前必须先确认该固定的用途并记录原值。
+5. gateway-front 已是 `wave3`、photo-deck 是 `magazine-20261221-7fdde64c`、study-press 是 `printpipe3`——快照里的 gateway 版本顾虑已消失，但这些镜像与主干批次的对应关系仍需在发布前核对。
+6. 备份链在生产可用：`yx-backup.timer` systemd 计时器活跃（每日 03:39），产物在 `/var/backups/yx-cloud`。`ops/` 脚本不在服务端仓库树里，说明备份是独立配置的——发布前需确认其清单覆盖 `study-data` 卷。
+7. ubuntu 用户 SSH 直连、docker 免密可用、sudo 免密可用；仓库目录 `/root/yx-workbench-cloud` 属主 501（不是 ubuntu 也不是 root 可写缺省），发布操作需要 sudo 或调整属主。
+
+### 2.5、部署链路线（待用户拍板）
+
+| 路线 | 内容 | 代价/风险 |
+|---|---|---|
+| A 最小改动先行 | 沿用服务端现有旧式部署方式，只加学习变量、替换后端与 Spawner 镜像、逐账号切实例 | 学习上线快；但发布基础设施债务继续累积，与服务端树/主干差异更大 |
+| B 先迁移发布基础设施 | 先完成 1-1/1-2/1-3 迁移（单文件 compose 链、release.sh、备份进仓库），再用 release.sh 发布学习版 | 多一次全栈部署；之后所有发布（含学习）走规范链 |
+| C 两步并成一次 | 基础设施迁移与学习上线同一次发布 | 停机窗口最长、故障定位面最大，不推荐 |
+
+在路线拍板前，阶段 1 及之后不执行。阶段 0 已完成项：主干合并（`1479200`）、回归全绿、printpipe6 入库（`dbaf2dd`）、生产勘察。
+
 ## 一、上线对象与风险形态
 
 本次上线的是随实例镜像内置的 `dsh-study-learning` Host 插件及其后端能力。决定上线难度的事实：
