@@ -84,7 +84,9 @@ describeDb("instance lifecycle (fake runtime)", () => {
 
   async function makeManager(configOverrides = {}, runtimeOptions = {}) {
     const config = makeConfig(configOverrides);
-    const runtime = new FakeRuntime(runtimeOptions);
+    // 与真实接线（src/index.ts 把 config.instances.owner 传给 DockerRuntime）
+    // 对齐：runtime owner 默认跟随 config owner，runtimeOptions 显式传值时优先。
+    const runtime = new FakeRuntime({ owner: config.instances.owner, ...runtimeOptions });
     const keys = new MockVirtualKeyIssuer();
     const manager = new InstanceManager({
       config,
