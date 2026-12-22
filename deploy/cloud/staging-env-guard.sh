@@ -38,10 +38,81 @@ compose_whitelist_vars() {
     DOCKER_TLS_VERIFY
 }
 
+# ── release-manifest.env 白名单校验（三审 P2-2）──────────────────────
+# compose 语义后 --env-file 覆盖前文件：manifest 是生产/预发共享、0644，
+# 正常脚本只写镜像行+keydir，但文件损坏/误粘贴/未来脚本多写一行即可
+# 让 LITELLM_MASTER_KEY/COMPOSE_PROFILES/owner/付费端点整体覆盖分类强制
+# 的结果（评审实测 15 服务+A5 激活）。compose_isolated 每次调用前
+# fail-closed 校验：manifest 里出现的键必须在白名单内。
+# 白名单 = write-release-manifest.sh / deploy.sh / staging-up.sh --build
+# 真实写出的全部键：8 个镜像行 + YX_A5_KEYDIR_BIND_SOURCE。
+manifest_allowed_keys() {
+  printf '%s\n' \
+    YX_LITELLM_IMAGE \
+    YX_SPAWNER_IMAGE \
+    YX_GATEWAY_FRONT_IMAGE \
+    YX_WEB_PROXY_IMAGE \
+    YX_BROWSER_IMAGE \
+    YX_STUDY_BACKEND_IMAGE \
+    YX_STUDY_PRESS_IMAGE \
+    YX_PHOTO_DECK_IMAGE \
+    YX_A5_KEYDIR_BIND_SOURCE
+}
+
+validate_release_manifest() {
+  # $1 = manifest 路径。不存在时静默通过（后续 compose 自己会如实报错；
+  # staging-up.sh 在 up 前有显式的存在性检查）。
+  local manifest="$1"
+  [ -f "$manifest" ] || return 0
+  local bad
+  bad="$(python3 - "$manifest" <<'PYEOF'
+import re, sys
+path = sys.argv[1]
+allowed = set("""YX_LITELLM_IMAGE YX_SPAWNER_IMAGE YX_GATEWAY_FRONT_IMAGE
+YX_WEB_PROXY_IMAGE YX_BROWSER_IMAGE YX_STUDY_BACKEND_IMAGE
+YX_STUDY_PRESS_IMAGE YX_PHOTO_DECK_IMAGE YX_A5_KEYDIR_BIND_SOURCE""".split())
+assign = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
+bad, malformed = [], []
+try:
+    text = open(path, encoding="utf-8").read()
+except OSError as e:
+    print(f"UNREADABLE:{e}")
+    sys.exit(0)
+for lineno, line in enumerate(text.splitlines(), 1):
+    s = line.strip()
+    if not s or s.startswith("#"):
+        continue
+    m = assign.match(line)
+    if not m:
+        malformed.append(f"{lineno}")
+        continue
+    if m.group(1) not in allowed:
+        bad.append(f"{m.group(1)}(line {lineno})")
+out = []
+if bad:
+    out.append("KEYS:" + ",".join(bad))
+if malformed:
+    out.append("MALFORMED:" + ",".join(malformed))
+print(";".join(out))
+PYEOF
+)"
+  case "$bad" in
+    "") return 0 ;;
+    UNREADABLE:*)
+      echo "[staging-env-guard] FAIL: release-manifest.env 不可读（${bad#UNREADABLE:}）——fail-closed 拒绝 compose 调用" >&2
+      return 1 ;;
+    *)
+      echo "[staging-env-guard] FAIL: release-manifest.env 含白名单外键或畸形行（${bad}）——该文件后加载可整体覆盖 .env.staging 的分类强制，只允许 8 个镜像行 + YX_A5_KEYDIR_BIND_SOURCE。检查文件损坏/误粘贴后重跑 deploy.sh 或 staging-up.sh --build 重新生成。" >&2
+      return 1 ;;
+  esac
+}
+
 # compose_isolated <args...> —— 预发 compose 的唯一调用通道。
 # env -i 起干净环境（PATH/HOME 必备），只按白名单回注变量。
+# 每次调用前 fail-closed 校验 release-manifest.env 键白名单（三审 P2-2）。
 # STAGING_COMPOSE_EXTRA_ARGS 由调用方设置（验证叠加层 -f 参数，可空）。
 compose_isolated() {
+  validate_release_manifest release-manifest.env || return 1
   local -a env_args=("PATH=$PATH")
   [ -n "${HOME:-}" ] && env_args+=("HOME=$HOME")
   local v

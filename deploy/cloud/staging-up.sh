@@ -19,10 +19,12 @@
 #     密钥/DB    .env.staging 独立随机生成，spawner-pg/litellm-pg 是独立卷
 #   镜像来源：与生产同一份 release-manifest.env——预发验证的就是生产将跑的镜像。
 #
-# 零费用保证（二审范式）：两道防线。① .env.staging 是 staging-env-write.py
+# 零费用保证（三审范式）：三道防线。① .env.staging 是 staging-env-write.py
 # 的全量生成物——密钥独立随机（.env.staging.secrets 固定）、付费端点强制
-# mock、A5 强制清空、复制生产 .env/手改/dotenv 异形全部纠正（compose 91
-# 个插值变量的穷举归类表见该脚本 TABLE）。② 宿主配置树的
+# mock、A5 强制清空、复制生产 .env/手改/dotenv 异形全部纠正（穷举归类表
+# 91 键 = base compose 89 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2，
+# 见该脚本 TABLE）。② release-manifest.env 后加载但键白名单强制校验
+# （compose_isolated 每次调用前 fail-closed）。③ 宿主配置树的
 # provider-upstream.env 每次 up 强制重写为 mock 值。shell 环境面由
 # compose_isolated 的 env -i 白名单最小环境把守（非 YX_ 的
 # LITELLM_MASTER_KEY/COMPOSE_PROFILES 导出也进不来）。
@@ -64,8 +66,11 @@ if [ -n "${YX_STAGING_COMPOSE_EXTRA:-}" ]; then
   echo "[staging-up] 验证叠加层生效：${YX_STAGING_COMPOSE_EXTRA}（非生产路径）"
 fi
 # 预发 compose 唯一调用通道（staging-env-guard.sh）：
-#   - 每次调用前 env -u 屏蔽全部继承的 YX_* shell 变量——operator 环境残留/
-#     误 export 的生产值无法击穿 --env-file（PR #33 返修 P1-2 实证路径）；
+#   - compose_isolated 用 env -i 构造最小白名单环境——operator 环境残留/
+#     误 export 的生产值（含非 YX_ 前缀的 LITELLM_MASTER_KEY/COMPOSE_PROFILES）
+#     无法击穿 --env-file（PR #33 返修 P1-2、二审 2-1 env -i 范式）；
+#   - 每次调用前校验 release-manifest.env 键白名单（三审 P2-2——后加载的
+#     env-file 可整体覆盖分类强制，只允许 8 镜像行 + YX_A5_KEYDIR_BIND_SOURCE）；
 #   - 白名单旋钮（平台/镜像标签/超时等不触碰隔离边界的构建参数）原样透传。
 # shellcheck source=deploy/cloud/staging-env-guard.sh
 . "$CLOUD_DIR/staging-env-guard.sh"
@@ -105,8 +110,14 @@ init_env() {
   # PR #33 二审阻断项 1 范式改写：从「缺失才写」到「分类强制」。
   # 结构强制偏移 / 密钥独立随机固定（.env.staging.secrets）/ 付费强制 mock /
   # A5 强制清空 / 旋钮白名单保留 / 未知键丢弃警告 / 重复键与语法畸形拒绝。
-  # 穷举归类表（compose 91 个插值变量 + COMPOSE_PROFILES）在脚本 TABLE 里，
+  # 穷举归类表（91 键 = base compose 89 个插值〔含 COMPOSE_PROFILES〕+ handbook 独有 2）在脚本 TABLE 里，
   # python3 staging-env-write.py --print-table 打印评审核对清单。
+  # 三审 P3-2：覆盖率检查从 CI 门扩展为运行时 fail-closed——compose 新增
+  # 插值变量未归类时，writer 只丢弃+警告 rc0，变量静默回退 compose 默认值
+  #（若新变量是带真实默认值的付费端点即漏费）。直接跑 staging-up 也拦。
+  python3 -I -B "$CLOUD_DIR/staging-env-write.py" --check-coverage \
+    "$CLOUD_DIR/docker-compose.yml" "$CLOUD_DIR/docker-compose.handbook.yml" \
+    || fail "compose 插值变量归类覆盖不完整（新增变量必须先在 staging-env-write.py TABLE 归类）"
   python3 -I -B "$CLOUD_DIR/staging-env-write.py" \
     --env-file "$ENV_FILE" --secrets-file .env.staging.secrets --host-root "$HOST_ROOT" \
     || fail ".env.staging 生成失败（解析拒绝或写盘失败，详见上方输出）"
@@ -212,9 +223,13 @@ YX_STUDY_PRESS_IMAGE=yx-study-press:${YX_TAG}
 YX_PHOTO_DECK_IMAGE=yx-photo-deck:${YX_TAG}
 EOF_MANIFEST
   chmod 0644 release-manifest.env
-  # A5 派生校验（按 .env 的生产配置；预发默认态 = 关闭态派生，与生产默认一致）
-  bash "$CLOUD_DIR/write-release-manifest.sh" "$CLOUD_DIR" \
-    || fail "write-release-manifest 校验未通过"
+  # A5 keydir 派生（三审 P2-2 返修）：预发不承载 A5 试点，派生值恒为关闭态
+  # ./a5-vkey-placeholder（compose 无条件 :? 必填，关闭态 bind 源是仓库内空目录）。
+  # 不调 write-release-manifest.sh——它按「shell 环境优先、其次生产 .env」读取
+  # YX_A5_PILOT_ON 派生：操作员 shell 里的 A5 残留或生产 .env 的激活态会被
+  # 带进预发清单。预发的 A5 语义没有输入路径，直接写死关闭态是唯一正确值。
+  printf 'YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder\n' >> release-manifest.env
+  [ -d "$CLOUD_DIR/a5-vkey-placeholder" ] || mkdir -p "$CLOUD_DIR/a5-vkey-placeholder"
   # spawner 镜像需要 docker CLI 二进制（services/spawner/Dockerfile COPY 进镜像，
   # 实例创建是 docker CLI 驱动）。默认用宿主机的 CLI——要求宿主与目标镜像同架构
   #（生产 amd64 服务器天然满足）。跨架构验证场景（如 arm64 宿主机构建 amd64

@@ -14,7 +14,9 @@
 # 冒烟（能看到二层防线）与误跑预发（二层必然缺席）不能用同一个沉默结果。
 #
 # 全程 mock 上游零费用——预发的 provider-upstream.env 由 staging-up.sh 写成
-# mock 值，网关链的 key 签发/文本/生图全部打到 mock-upstream 容器。
+# mock 值。网关链默认只做零成本接线验证（key 签发→模型清单→吊销，不发
+# 模型请求，与 smoke.sh 的 PR #31 语义一致）；--llm-chain 显式付费探针
+# 打到 mock-upstream 容器，不计费。
 
 set -euo pipefail
 cd "$(dirname "$0")"

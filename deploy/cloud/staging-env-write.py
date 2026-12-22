@@ -16,9 +16,11 @@ dotenv 异形、上次残留，全部在这一步被纠正或拒绝：
                       等于让未分类变量逃逸归类）
 
 解析（宽容识别、规范重写）：
-  合法 dotenv 异形全部识别：export 前缀、等号两侧空格、单/双引号值。
-  重复键、语法畸形行、export 不带值等无法识别的形态——拒绝启动（非零退出），
-  不静默保留。.env.staging 是生成物，操作员修正后重跑即可。
+  合法 dotenv 异形全部识别：export 前缀、等号两侧空格、单/双引号值、
+  引号闭合后的行尾注释、双引号内转义（按 Docker Compose 实证语义）。
+  重复键按文件性质分层：.env.staging 是生成物——末行生效+警告并纠正重写；
+  .env.staging.secrets 是受控输入——重复即拒绝。语法畸形行拒绝启动（非零
+  退出），旧版改写器的双层引号坏值逐层剥壳自愈修复。
 
 用法：
   python3 staging-env-write.py --env-file .env.staging \
@@ -34,7 +36,7 @@ import secrets
 import stat
 import sys
 
-# ── 归类表（穷举 docker-compose.yml 全部 89 个插值变量 + COMPOSE_PROFILES）──
+# ── 归类表（91 键 = base docker-compose.yml 89 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
 # 评审核对口径：每个变量恰好一类；新增 compose 变量不在表内时 --check 报错。
 # 类别语义见文件头。structure 的取值在 STRUCTURE_VALUES；pin 在 PIN_KEYS；
 # mock 的取值在 MOCK_VALUES；a5/build/prod-pin 全部 force-empty。
@@ -185,28 +187,96 @@ MOCK_VALUES = {
 
 # ── 宽容 dotenv 解析 ─────────────────────────────────────────────────
 # 合法异形全覆盖：export 前缀 / 等号两侧空格 / 单双引号 / 行尾注释。
+# 解析语义按 Docker Compose 实证（compose-go dotenv，2026-12-22 实测）：
+#   双引号值：\" \\ \n \r \t 转义解码；未知转义（\x 等）保字面含反斜杠。
+#   单引号值：无转义，\ 是字面字符。
+#   引号闭合后的尾部只许 空白 或 空白+# 注释；其余内容=畸形硬错误。
+#   引号内的 # 是字面量不是注释；未闭合引号是硬错误。
+#   非引号值：空白+# 起注释；无空格前置的 # 是字面量。
 # 重复键与任何无法识别的非空非注释行都是硬错误。
 ASSIGN_RE = re.compile(
     r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$"
 )
 
+class MalformedValue(ValueError):
+    pass
+
+def _decode_dq_escapes(inner):
+    """双引号内部转义解码（compose 语义）：\\n \\r \\t \\" \\\\ 解码；
+    未知转义保字面（反斜杠+字符）；末尾孤立反斜杠保字面。"""
+    out = []
+    i = 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = inner[i + 1]
+            if nxt == "n":
+                out.append("\n")
+            elif nxt == "r":
+                out.append("\r")
+            elif nxt == "t":
+                out.append("\t")
+            elif nxt == '"':
+                out.append('"')
+            elif nxt == "\\":
+                out.append("\\")
+            else:
+                out.append("\\" + nxt)
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
 def unquote(raw):
-    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
-        return raw[1:-1]
-    # 行尾注释（值后空白+#）：dotenv 惯例只在非引号值上生效
-    m = re.match(r"^(.*?)\s+#.*$", raw)
-    if m and not raw.startswith(("'", '"')):
+    """解析等号右侧 raw → 值字符串。畸形（未闭合引号/引号闭合后的
+    非注释残留）抛 MalformedValue。"""
+    if not raw:
+        return ""
+    if raw[0] in ("'", '"'):
+        q = raw[0]
+        # 扫引号闭合位（双引号内 \ 转义下一字符；单引号无转义）
+        i = 1
+        close = -1
+        while i < len(raw):
+            ch = raw[i]
+            if q == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == q:
+                close = i
+                break
+            i += 1
+        if close < 0:
+            raise MalformedValue(f"未闭合的{q}引号")
+        inner = raw[1:close]
+        tail = raw[close + 1:]
+        if tail.strip():
+            ts = tail.lstrip()
+            if not ts.startswith("#"):
+                raise MalformedValue(f"引号闭合后的非注释残留：{tail.strip()[:30]!r}")
+        if q == '"':
+            return _decode_dq_escapes(inner)
+        return inner
+    # 非引号值：空白+# 起注释（无空格前置的 # 是字面量，实证 val#x → val#x）
+    m = re.match(r"^(.*?)\s+#.*$", raw, re.DOTALL)
+    if m:
         return m.group(1).strip()
     return raw
 
 def parse_env_text(text, source_name, dup_policy="reject"):
-    """宽容解析 → ({key: value}, dup_keys)。畸形行永远抛 ValueError；
-    重复键按 dup_policy：reject 抛错（受控文件，重复即损坏）；
+    """宽容解析 → ({key: value}, dup_keys, repaired_keys)。畸形行永远抛
+    ValueError；重复键按 dup_policy：reject 抛错（受控文件，重复即损坏）；
     last-wins 记录后后者生效（生成物 .env.staging——重写结果唯一，
     不残留歧义；评审点名的 export/空格异形注入正是以重复行形态出现，
-    必须纠正而不是拒绝）。"""
+    必须纠正而不是拒绝）。
+    自愈（PR #33 三审 P2-1）：旧版改写器的双层引号坏值（如 KEY=""1024" # c"，
+    由「引号值+行尾注释」输入触发）严格解析必然是畸形——对生成物逐层
+    剥外层引号重解析并标记 repaired；剥壳后仍畸形才拒绝。"""
     out = {}
     dups = []
+    repaired = []
     errors = []
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
@@ -217,19 +287,40 @@ def parse_env_text(text, source_name, dup_policy="reject"):
             errors.append(f"{source_name}:{lineno}: 无法识别的行（非注释非赋值）：{stripped[:60]}")
             continue
         key, raw = m.group(1), m.group(2)
+        try:
+            value = unquote(raw)
+        except MalformedValue as first_err:
+            if dup_policy != "last-wins":
+                errors.append(f"{source_name}:{lineno}: 值畸形（{first_err}）：{stripped[:60]}")
+                continue
+            # 自愈：逐层剥外层引号重解析（旧改写器损坏形态）
+            cur, fixed, peels = raw, None, 0
+            while peels < 3 and len(cur) >= 2 and cur[0] == '"' and cur[-1] == '"':
+                cur = cur[1:-1]
+                peels += 1
+                try:
+                    fixed = unquote(cur)
+                    break
+                except MalformedValue:
+                    continue
+            if fixed is None:
+                errors.append(f"{source_name}:{lineno}: 值畸形（{first_err}）：{stripped[:60]}")
+                continue
+            value = fixed
+            repaired.append(key)
         if key in out:
             if dup_policy == "reject":
                 errors.append(f"{source_name}:{lineno}: 重复键 {key}——受控文件不猜测哪一行生效")
                 continue
             dups.append(key)
-        out[key] = unquote(raw)
+        out[key] = value
     if errors:
         raise ValueError("\n".join(errors))
-    return out, dups
+    return out, dups, repaired
 
 def read_env_file(path, dup_policy="reject"):
     if not os.path.exists(path):
-        return {}, []
+        return {}, [], []
     with open(path, encoding="utf-8") as f:
         return parse_env_text(f.read(), os.path.basename(path), dup_policy)
 
@@ -237,11 +328,44 @@ def gen_hex():
     return secrets.token_hex(32)
 
 def write_key_value(fh, key, value):
-    # 统一规范形态 KEY=value；值含空白/#时双引号包裹（dotenv 合法）。
-    if re.search(r"[\s#]", value):
-        fh.write(f'{key}="{value}"\n')
-    else:
+    """统一规范形态：安全字符集直写；其余双引号包裹并转义编码
+    （\\→\\\\，"→\\"，换行/回车/制表→\\n\\r\\t——与解析侧的 compose
+    语义严格互逆，引号值+行尾注释的输入往返后值不变，三审 P2-1）。"""
+    if value and re.fullmatch(r"[A-Za-z0-9_./:@%+\-=,]+", value):
         fh.write(f"{key}={value}\n")
+        return
+    if value == "":
+        fh.write(f"{key}=\n")
+        return
+    esc = (value.replace("\\", "\\\\")
+                .replace('"', '\\"')
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t"))
+    fh.write(f'{key}="{esc}"\n')
+
+def write_secret_file(path, pin_keys, secrets_values):
+    """secrets 文件硬化写入（三审 P3-3）：O_NOFOLLOW 拒绝符号链接；
+    已存在时必须是 regular file。返回 False=拒绝（错误已打印）。"""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o600)
+    except OSError as e:
+        print(f"[staging-env-write] FAIL: {path} 打开被拒（符号链接或权限问题——secrets 是信任根，拒绝写入）：{e}", file=sys.stderr)
+        return False
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        print(f"[staging-env-write] FAIL: {path} 不是普通文件——拒绝写入", file=sys.stderr)
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("# 预发 pin 密钥（staging-env-write.py 生成一次后固定；删除即全部重新生成）\n")
+        f.write("# 信任边界：本文件是唯一持久权威输入——只能从「旧预发生成物」复制，\n")
+        f.write("# 绝不能从生产 .env 复制（那样预发与生产共享签名密钥，隔离失效）。\n")
+        for key in pin_keys:
+            write_key_value(f, key, secrets_values[key])
+    os.chmod(path, 0o600)
+    return True
 
 def cmd_write(args):
     host_root = args.host_root.rstrip("/")
@@ -250,9 +374,10 @@ def cmd_write(args):
     # 1) 宽容解析现有 .env.staging（不存在=全新初始化）
     existing = {}
     dup_keys = []
+    repaired_keys = []
     if os.path.exists(args.env_file):
         try:
-            existing, dup_keys = read_env_file(args.env_file, dup_policy="last-wins")
+            existing, dup_keys, repaired_keys = read_env_file(args.env_file, dup_policy="last-wins")
         except ValueError as e:
             print(f"[staging-env-write] FAIL: .env.staging 解析失败，拒绝启动（修正或删除后重跑）：\n{e}", file=sys.stderr)
             return 2
@@ -262,7 +387,7 @@ def cmd_write(args):
     secrets_values = {}
     if os.path.exists(args.secrets_file):
         try:
-            secrets_values, _ = read_env_file(args.secrets_file)
+            secrets_values, _, _ = read_env_file(args.secrets_file)
         except ValueError as e:
             print(f"[staging-env-write] FAIL: {args.secrets_file} 损坏（它是生成物，可删除后重跑重新生成）:\n{e}", file=sys.stderr)
             return 2
@@ -271,14 +396,10 @@ def cmd_write(args):
         if key not in secrets_values or not secrets_values[key]:
             secrets_values[key] = gen_hex() if key != "LITELLM_MASTER_KEY" else f"sk-{secrets.token_hex(16)}"
             regenerated.append(key)
-    # secrets 文件落盘（0600，必须先建后写权限收紧）
-    fd = os.open(args.secrets_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("# 预发 pin 密钥（staging-env-write.py 生成一次后固定；删除即全部重新生成）\n")
-        f.write("# 与生产 .env 必然不同的保证来自「生成物永不读生产值」——它只在本文件缺失时随机生成。\n")
-        for key in pin_keys:
-            write_key_value(f, key, secrets_values[key])
-    os.chmod(args.secrets_file, 0o600)
+    # secrets 文件落盘（0600；O_NOFOLLOW+regular file 校验，三审 P3-3 小硬化——
+    # 该文件是 pin 密钥的唯一持久权威输入，软链劫持会直接换掉预发信任根）。
+    if not write_secret_file(args.secrets_file, pin_keys, secrets_values):
+        return 2
 
     # 3) 密钥覆盖侦测：.env.staging 里既有 pin 值若与 secrets 文件不一致，
     #    说明是手改/复制生产残留——被纠正，记入警告（这正是二审阻断项的修复点）。
@@ -330,6 +451,8 @@ def cmd_write(args):
         print(f"  ⚠️  丢弃 {len(unknown)} 个不在归类表里的键（未分类变量不许逃逸）：{'、'.join(unknown[:8])}{'…' if len(unknown) > 8 else ''}")
     if dup_keys:
         print(f"  ⚠️  重复键 {len(set(dup_keys))} 个已按末行生效纠正（重写结果唯一，异形注入多以此形态出现）：{'、'.join(sorted(set(dup_keys))[:6])}")
+    if repaired_keys:
+        print(f"  ⚠️  自愈修复 {len(set(repaired_keys))} 个旧版改写器损坏键（双层引号坏值逐层剥壳重解析）：{'、'.join(sorted(set(repaired_keys))[:6])}")
     a5_count = sum(1 for k, (c, _) in TABLE.items() if c == "a5")  # COMPOSE_PROFILES 已在 a5 类中
     print(f"  .env.staging 已重写：结构 {len(sv)} 强制 / 密钥 {len(pin_keys)} 独立 / 付费 {len(MOCK_VALUES)} mock / A5 {a5_count} 显式清空 / 旋钮 {len(knobs)} 保留 / build+运营钉 {sum(1 for k,(c,_) in TABLE.items() if c in ('build','prod-pin'))} 不写入")
     return 0
@@ -352,7 +475,7 @@ def cmd_print_table():
         print(f"\n## {title}——{len(rows)} 个")
         for key, desc in rows:
             print(f"  {key} — {desc}")
-    print(f"\n合计 {total} 个变量（compose 插值 89 + COMPOSE_PROFILES 激活闸）")
+    print(f"\n合计 {total} 个变量（base compose 89 个插值〔已含 COMPOSE_PROFILES 激活闸〕+ handbook overlay 独有 2 个）")
 
 def cmd_list_compose_vars(compose_files):
     names = set()

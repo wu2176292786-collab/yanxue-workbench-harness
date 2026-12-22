@@ -3,7 +3,7 @@
 #
 #   bash staging-env-guard-selftest.sh        # 全部用例
 #
-# 覆盖（二审点名）：
+# 覆盖（二审点名 + 三审 P2-1/P2-2/P3-2）：
 #   A. 复制生产 .env 全量 canary → init rc=0 + 渲染 13 服务 + 密钥全独立 +
 #      A5 服务不存在 + 付费端点全 mock
 #   B. dotenv 合法异形（export 前缀 / 等号空格 / 引号）注入 → 规范化纠正
@@ -13,6 +13,14 @@
 #   E. HOST_ROOT 含 .. 逃逸段（yx-staging/../prod-sentinel）→ 拒绝
 #   F. shell 导出 YX_ 隔离变量 → env -i 屏蔽
 #   G. 宿主树 provider-upstream.env 每次 up 强制重写为 mock
+#   H. 归类表覆盖完整性（compose 新增变量未归类即失败）
+#   I. 「引号值+行尾注释」四种形态（双/单引号+注释、简单引号、# 在引号内）
+#      → 解析正确 + canonical 写回 + compose 渲染 rc0（三审 P2-1）
+#   J. 受损生成物（旧版双层引号坏值）重跑 init 自愈（三审 P2-1）
+#   K. release-manifest.env 注入（A5/master/owner）→ 白名单校验拒绝
+#      （对照组穿透实证 + 合法清单不误伤，三审 P2-2）
+#   L. 未归类新 compose 变量 → 运行时 coverage 检查拦下 staging-up --init
+#      （三审 P3-2）
 #
 # 需要：bash 4+、python3、docker compose（config 渲染不需要 daemon 在线）。
 # 不启动任何容器、不连网络、零费用。
@@ -272,6 +280,158 @@ if python3 staging-env-write.py --check-coverage docker-compose.yml docker-compo
   ok "compose 全部插值变量均已归类（staging-env-write.py TABLE 覆盖完整）"
 else
   bad "归类覆盖" "compose 存在未归类的插值变量——python3 staging-env-write.py --check-coverage"
+fi
+
+# ── 用例 I：「引号值+行尾注释」四种形态（三审 P2-1）──
+# 评审实证 KEY="1024" # comment 被旧版损坏为 KEY=""1024" # comment"，
+# compose 渲染 rc=1 且重跑 init 不可自愈。四种形态：双引号+注释、单引号+注释、
+# 简单引号无注释、# 在引号内（字面量不是注释）。
+(
+  cd "$TMP/repo/deploy/cloud"
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  rm -f .env.staging .env.staging.secrets
+  bash staging-up.sh --init >/dev/null 2>&1 || true
+  {
+    echo 'YX_INSTANCE_MEMORY_MB="1024" # prod inline comment'
+    echo "YX_INSTANCE_CPUS = '2.0' # comment"
+    echo 'YX_INSTANCE_PIDS_LIMIT="512"'
+    echo 'YX_DECK_LLM_MODEL="model # not a comment"'
+  } >> .env.staging
+  bash staging-up.sh --init >/dev/null 2>&1 && echo "INIT_RC0" || echo "INIT_FAILED"
+  # 写回值必须是 canonical 且解析回原值
+  python3 - <<'PYEOF'
+import importlib.util, io, sys
+spec = importlib.util.spec_from_file_location("sew", "staging-env-write.py")
+sew = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sew)
+out, dups, rep = sew.read_env_file(".env.staging", dup_policy="last-wins")
+print("MEM", repr(out.get("YX_INSTANCE_MEMORY_MB")))
+print("CPUS", repr(out.get("YX_INSTANCE_CPUS")))
+print("PIDS", repr(out.get("YX_INSTANCE_PIDS_LIMIT")))
+print("MODEL", repr(out.get("YX_DECK_LLM_MODEL")))
+# 坏值形态不得存在
+raw = open(".env.staging").read()
+print("DOUBLEQUOTED", '""1024"' in raw or "''1024'" in raw)
+PYEOF
+  # compose 渲染必须成功
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json >/dev/null 2>&1) && echo "RENDER_RC0" || echo "RENDER_FAILED"
+) > "$TMP/caseI.out" 2>&1 || true
+if grep -q "INIT_RC0" "$TMP/caseI.out" \
+   && grep -q "MEM '1024'" "$TMP/caseI.out" \
+   && grep -q "CPUS '2.0'" "$TMP/caseI.out" \
+   && grep -q "PIDS '512'" "$TMP/caseI.out" \
+   && grep -q "MODEL 'model # not a comment'" "$TMP/caseI.out" \
+   && grep -q "DOUBLEQUOTED False" "$TMP/caseI.out" \
+   && grep -q "RENDER_RC0" "$TMP/caseI.out"; then
+  ok "引号值+行尾注释四形态：解析正确、canonical 写回、compose 渲染 rc0"
+else
+  bad "引号+注释形态" "$(cat "$TMP/caseI.out" | grep -E 'MEM|CPUS|PIDS|MODEL|DOUBLE|RENDER|INIT' | tr '\n' ' ')"
+fi
+
+# ── 用例 J：受损生成物自愈（三审 P2-1 自愈要求）──
+# 手工注入旧版改写器产生的坏值形态，重跑 init 必须识别修复（或拒绝），
+# 不得把坏值当稳定 raw 继续写。
+(
+  cd "$TMP/repo/deploy/cloud"
+  export YX_STAGING_HOST_ROOT="$VALID_ROOT"
+  # 注入旧版损坏形态（手工模拟，与评审实测一致）
+  echo 'YX_INSTANCE_MEMORY_MB=""1024" # prod inline comment"' >> .env.staging
+  bash staging-up.sh --init >/dev/null 2>&1 && echo "INIT_RC0" || echo "INIT_FAILED"
+  python3 - <<'PYEOF'
+import importlib.util
+spec = importlib.util.spec_from_file_location("sew", "staging-env-write.py")
+sew = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sew)
+out, dups, rep = sew.read_env_file(".env.staging", dup_policy="last-wins")
+print("MEM", repr(out.get("YX_INSTANCE_MEMORY_MB")))
+raw = open(".env.staging").read()
+print("CORRUPT_RESIDUE", '""1024"' in raw)
+PYEOF
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json >/dev/null 2>&1) && echo "RENDER_RC0" || echo "RENDER_FAILED"
+) > "$TMP/caseJ.out" 2>&1 || true
+if grep -q "INIT_RC0" "$TMP/caseJ.out" \
+   && grep -q "MEM '1024'" "$TMP/caseJ.out" \
+   && grep -q "CORRUPT_RESIDUE False" "$TMP/caseJ.out" \
+   && grep -q "RENDER_RC0" "$TMP/caseJ.out"; then
+  ok "受损生成物（双层引号坏值）重跑 init 自愈：值复原、坏形态清除、渲染 rc0"
+else
+  bad "受损生成物自愈" "$(cat "$TMP/caseJ.out" | grep -E 'MEM|CORRUPT|RENDER|INIT' | tr '\n' ' ')"
+fi
+
+# ── 用例 K：release-manifest.env 注入 → guard 拒绝渲染（三审 P2-2）──
+# 评审实测：仅向 manifest 追加键即可让渲染 15 服务、激活 A5、替换 master。
+# 修复后 compose_isolated 每次调用前 fail-closed 校验键白名单。
+(
+  cd "$TMP/repo/deploy/cloud"
+  cp release-manifest.env "$TMP/manifest.bak"
+  cat >> release-manifest.env <<'INJECT'
+COMPOSE_PROFILES=a5-pilot
+YX_A5_PILOT_ON=1
+LITELLM_MASTER_KEY=sk-manifest-canary
+YX_NET_PREFIX=yx-manifest-evil
+YX_INSTANCE_OWNER=yx-cloud
+YX_A5_BROWSER_PROOF_KEY=manifest-canary-proof
+YX_A5_DISPATCH_SECRET=manifest-canary-dispatch
+YX_A5_PILOT_USER_ID=manifest-user
+YX_A5_PILOT_TENANT_ID=manifest-tenant
+YX_A5_PILOT_INSTANCE_ID=manifest-inst
+YX_A5_SPAWNER_IMAGE=yx-spawner:test
+YX_A5_GATEWAY_IMAGE=yx-gateway-front:test
+YX_A5_STUDY_BACKEND_IMAGE=yx-study-backend:test
+YX_A5_RENDERER_IMAGE=yx-a5-renderer:test
+YX_A5_INSTANCE_IMAGE_ID=yx-harness:test
+YX_A5_HOST_VIRTUAL_KEY_DIR=./a5-vkey-placeholder
+INJECT
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json >/dev/null 2>&1) \
+    && echo "INJECTION_RENDERED" || echo "INJECTION_REFUSED"
+  # 对照组：裸 compose 同一 manifest 必须渲染穿透（证明攻击面真实）
+  docker compose -p yx-staging -f docker-compose.yml --env-file .env.staging --env-file release-manifest.env \
+    config --no-env-resolution --format json 2>/dev/null | python3 -c "
+import sys, json
+try:
+    cfg = json.load(sys.stdin)
+    svcs = cfg.get('services', {})
+    lm = (svcs.get('litellm', {}).get('environment', {}) or {}).get('LITELLM_MASTER_KEY', '?')
+    print(f'ctrl-count={len(svcs)} ctrl-master={lm[:24]} ctrl-a5={any(chr(97)+\"5\" in s for s in svcs)}')
+except Exception:
+    print('ctrl-unparseable')
+" 2>/dev/null || echo "ctrl-unparseable"
+  # 恢复白名单 manifest 后 guard 渲染必须恢复 rc0（校验不误伤合法清单）
+  cp "$TMP/manifest.bak" release-manifest.env
+  (. ./staging-env-guard.sh && compose_isolated config --no-env-resolution --format json >/dev/null 2>&1) \
+    && echo "CLEAN_RENDER_RC0" || echo "CLEAN_RENDER_FAILED"
+) > "$TMP/caseK.out" 2>&1 || true
+if grep -q "INJECTION_REFUSED" "$TMP/caseK.out" && ! grep -q "INJECTION_RENDERED" "$TMP/caseK.out" \
+   && grep -qE "ctrl-count=1[45]" "$TMP/caseK.out" \
+   && grep -q "ctrl-master=sk-manifest-canary" "$TMP/caseK.out" \
+   && grep -q "CLEAN_RENDER_RC0" "$TMP/caseK.out"; then
+  ok "release-manifest 注入（A5/master/owner）被白名单校验拒绝（对照组穿透实证，合法清单不误伤）"
+else
+  bad "manifest 白名单校验" "$(cat "$TMP/caseK.out" | tr '\n' ' ' | head -c 300)"
+fi
+
+# ── 用例 L：未归类新变量运行时 fail-closed（三审 P3-2）──
+# compose 新增插值变量未归类时 init 必须失败（不再只警告 rc0）。
+# 覆盖检查扫 compose 原文的 ${VAR} 形态，注释行里的引用同样计入（宽松侧，
+# 宁多勿漏）——探针直接在文件尾追加一行注释形态的未归类变量即可。
+(
+  cd "$TMP/repo/deploy/cloud"
+  cp docker-compose.yml "$TMP/compose.bak"
+  python3 staging-env-write.py --check-coverage docker-compose.yml >/dev/null 2>&1 && echo "BASE_COVERAGE_OK" || echo "BASE_COVERAGE_FAIL"
+  cp docker-compose.yml "$TMP/compose-probe.yml"
+  printf '\n# probe: ${YX_UNCLASSIFIED_PROBE:-x}\n' >> "$TMP/compose-probe.yml"
+  python3 staging-env-write.py --check-coverage "$TMP/compose-probe.yml" >/dev/null 2>&1 && echo "PROBE_PASSED" || echo "PROBE_REFUSED"
+  # init_env 运行时门：把注入版换进 deploy 目录，staging-up --init 必须失败
+  cp "$TMP/compose-probe.yml" docker-compose.yml
+  (export YX_STAGING_HOST_ROOT="$VALID_ROOT"; bash staging-up.sh --init >/dev/null 2>&1) && echo "INIT_ACCEPTED" || echo "INIT_REFUSED"
+  cp "$TMP/compose.bak" docker-compose.yml
+) > "$TMP/caseL.out" 2>&1 || true
+if grep -q "BASE_COVERAGE_OK" "$TMP/caseL.out" \
+   && grep -q "PROBE_REFUSED" "$TMP/caseL.out" \
+   && grep -q "INIT_REFUSED" "$TMP/caseL.out" && ! grep -q "INIT_ACCEPTED" "$TMP/caseL.out"; then
+  ok "未归类新变量运行时 fail-closed（coverage 检查拦下 staging-up --init）"
+else
+  bad "运行时 coverage 门" "$(cat "$TMP/caseL.out" | tr '\n' ' ' | head -c 200)"
 fi
 
 echo

@@ -471,7 +471,7 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 | 网络 | `yx-tenant-net` 等，`172.32.40.0/24` | `yx-staging-*-net`，`172.32.41.0/24` | `YX_NET_PREFIX`/`YX_TENANT_IPBASE`（实例的静态 IP 直连地址随插值走） |
 | 数据卷 | `yx-cloud_*` | `yx-staging_*` | compose 项目前缀，数据库/业务数据天然隔离 |
 | 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 每次 up 强制重写为 mock 值 |
-| 密钥/会话 | `.env` | `.env.staging` 全量生成物 | `.env.staging` 每次 init/up 由 `staging-env-write.py` 分类强制重写：结构强制偏移 / 密钥独立随机（固定于 `.env.staging.secrets`）/ 付费端点强制 mock / A5 强制清空 / 只有白名单旋钮保留用户值。复制生产 `.env`、手改、dotenv 异形（export/空格/引号）全部被纠正，重复键末行生效+警告，语法畸形拒绝启动。compose 91 个插值变量的穷举归类表见 `staging-env-write.py --print-table` |
+| 密钥/会话 | `.env` | `.env.staging` 全量生成物 | `.env.staging` 每次 init/up 由 `staging-env-write.py` 分类强制重写：结构强制偏移 / 密钥独立随机（固定于 `.env.staging.secrets`）/ 付费端点强制 mock / A5 强制清空 / 只有白名单旋钮保留用户值。复制生产 `.env`、手改、dotenv 异形（export/空格/引号/引号值+行尾注释）全部被纠正，重复键末行生效+警告，语法畸形拒绝启动。穷举归类表 91 键（base compose 89 个插值〔已含 COMPOSE_PROFILES〕+ handbook overlay 独有 2）见 `staging-env-write.py --print-table`。**`.env.staging.secrets` 信任边界**：它是 pin 密钥的唯一持久权威输入——升级前要为保住密钥预建它时，**只能从旧预发生成物复制，绝不能从生产 `.env` 复制**（那样预发与生产共享会话/JWT/浏览器证明签名密钥，隔离失效）；生成器对内容与生产是否不同不做校验，边界靠这条纪律。后加载的 `release-manifest.env` 由 `compose_isolated` 每次调用前白名单强制校验（只允许 8 个镜像行 + `YX_A5_KEYDIR_BIND_SOURCE`，其他键出现即 fail-closed 拒绝）|
 | 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；**归属按 owner 标签判定**（见下） |
 | 实例归属标签 | `yx.spawner.owner=yx-cloud` | `yx.spawner.owner=yx-staging` | `YX_INSTANCE_OWNER`（spawner 给自建实例容器与卷打标签；**对账清理只动自己 owner 的容器**，另一栈的容器绝不回收）。**存量兼容**：无 owner 标签的容器视为默认 owner `yx-cloud`——生产升级后老实例被原样收养，预发 spawner 永不碰无标签容器。⚠️ 卷面如实声明见下文「卷生命周期」——owner 标签在卷上目前只写不读 |
 
