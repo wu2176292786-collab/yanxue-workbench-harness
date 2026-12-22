@@ -326,7 +326,9 @@ export async function setupParity({ databaseUrl, workDir, seedApiWrites = null, 
         '--database-url', scopedUrl,
         '--json',
         ...pgImportExtraArgs,
-      ], { cwd: SERVER_ROOT, env: { ...process.env } });
+      // 同 backendEnv 的白名单语义：导入器只需要 PATH（其余配置全部走 argv），
+      // 宿主 YX_IMPORT_* 等键漏进来会产生 argv 与环境变量双源矛盾。
+      ], { cwd: SERVER_ROOT, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...(process.env.HOME ? { HOME: process.env.HOME } : {}) } });
       let out = '';
       let err = '';
       child.stdout.on('data', (d) => { out += d; });
