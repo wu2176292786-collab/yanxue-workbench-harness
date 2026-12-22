@@ -336,3 +336,40 @@ Body：
 2. 项目页只展示已确认数据。物料行批量生成走「批次批准 → 一次性派单」：UI 的批准窗口必须带上 `model`/`ratios`/`useHero`/`heroAssetId`/`visualSpecRevision`（缺了后端直接 `invalid_sheet` 拒绝），并展示行列表、画幅吸附、模型、每张价格与总价。生图失败后 UI 不要自动重试；重新生成必须先请用户重新批准。
 3. 物料行没有生成状态机；`status`/`taskId` 是旧数据兼容字段，新行恒为 `pending`/`null`。
 4. 中文校名、日期等硬信息生成后必须人工校对；image-gen 只输出位图，不产出印刷 PDF。
+
+## 8. 学习引擎（`/api/learning/*`，2026-12-21）
+
+作用域同企业资料库（`tenant:<id>` → `user:<id>` → `local`），各租户互不可见。错误统一 `{ error, message, ...extra }`：规则校验 422，找不到 404，锁定/置顶/已存在/冲突 409，每日上限 429，学习功能关闭 403，用户专属操作被 Agent 调用 403 `user_only`。
+
+| 方法 | 路径 | 谁能调 | 说明 |
+|---|---|---|---|
+| GET | `/api/learning/snapshot` | 都可 | 会话开始时的快照：`prompt`（偏好 + 备忘渲染块）、`memory`、`methods`（不含归档）。顺手跑当天的生命周期 |
+| GET / POST | `/api/learning/memory` | 都可 | POST `{ target: user\|memory, operations: [{ action: add\|patch\|remove, content?, old_text? }] }`，整批生效，上限按最终结果算；超限 422 `over_budget` 带 `current_entries`，匹配不到 422 `no_match` 带 `closest_entries` |
+| GET | `/api/learning/methods[?state=all]` | 都可 | 方法摘要 |
+| GET | `/api/learning/methods/:name` | 都可 | `?use=1` 加载全文并计一次使用；`?view=1` 或 `?file=references/x.md` 计一次查看；`?full=1` 返回完整记录（含归档） |
+| POST | `/api/learning/methods` | 都可 | `{ action: create\|edit\|patch\|write_file\|remove_file\|delete, name, … }`；delete 只归档 |
+| POST | `/api/learning/methods/:name/{pin,lock,restore,archive}` | 用户 | 置顶 `{pinned}`、锁定 `{locked}`、恢复、归档 |
+| GET | `/api/learning/ledger?limit=` | 都可 | 变更台账，新的在前 |
+| POST | `/api/learning/ledger/:id/rollback` | 用户 | 按条目身份撤销该批次并追加台账，保留其他条目。目标已变更时返回 409，不覆盖后续修改 |
+| GET / PATCH | `/api/learning/settings` | PATCH 仅用户 | `{ enabled }` 租户总开关；GET 另返回 `autoReview`、`dailyCap`、`usedToday`、`modelConfigured` |
+| POST | `/api/learning/reviews` | 都可（插件） | `{ sessionId, digest, loadedMethods, reviewMemory, reviewSkills }`；入队 202，`queued:false` 时带 `reason`：`disabled` / `auto_review_off` / `model_unconfigured` / `daily_cap`。同一会话排队中的只留最新一份 |
+| GET | `/api/learning/reviews` | 都可 | 复盘记录（不含摘要原文），带 `lines`、`rejected`、`usage`（token） |
+| GET / POST | `/api/learning/notices?sessionId=` / `/api/learning/notices/ack` | 都可（插件） | 复盘写成功、还没告诉用户的条目；确认后不再返回 |
+
+
+### 8.1 学习事务、开关与恢复
+
+- 偏好或方法变更与台账一起提交。复盘名额、任务和队列指针一起提交。JSONL 以单行批次回放，PostgreSQL 按租户事务串行。等待模型时不持有事务。
+- 企业关闭学习后，用户可以管理历史。Agent 的读取和写入返回 403，快照为空，复盘入队返回 queued=false。平台关闭自动复盘时只暂停后台队列，前台工具按企业设置工作。
+- settings、snapshot 返回 epoch，开关变化或用户撤销时递增。插件在每个用户回合检查。提交复盘时带 settingsEpoch，旧世代的摘要、通知和在途结果不再使用。已出现在聊天历史中的文字不追溯删除。
+- 后台只允许 create、patch、write_file。内容版本变化后跳过旧操作，拒绝原因进入复盘记录。前台仍可显式 edit。没有条目身份的历史台账仅在当前状态与该次操作结果完全一致时允许恢复。
+
+### 8.2 检索、材料学习与输出限制
+
+- `GET /api/learning/method-search?q=` 在本作用域按英文名、中文标题和描述查找，返回 total 与最多 8 条 matches。空查询列目录，归档方法不参与。检索不增加使用次数。
+- `POST /api/learning/material-methods` 接收 name、title、source、text。宿主工具 study_method_import 只接收 name、title，来源及正文由宿主从当前输入解析。后端只校验所收到的材料和生成索引，不对原文件真实性背书。方法、按章切分的 original 文件与台账一起提交，同名返回 409。原文方法只读，更新须另存新版本。普通方法保留登记和修改接口。
+- 输入可使用《材料名称》后另起一行贴入正文，或提供一份 UTF-8 的 TXT、MD、Markdown 附件。原文最多 32,000 字符，附件最多 128,000 字节。按“第…章”和 W 数字识别章节，不识别时保留整段。材料前明确要求省略标准编号时以占位标记替代所识别的编号。未提供可读材料时提示补充，不在本机找文件。
+- 明确的学习请求、加载 yanxue-learn-method 或开始导入会使当前 Agent 进入学习模式。材料模式只允许学习技能、方法检索、按目录读取、原文导入。对话做法模式还允许 create 或 patch。每轮最多 2 次检索和 10 次学习调用，回合结束解除。普通业务回合仍使用原有工具策略。
+- 后台复盘首轮 4,000 输出 token。明确截断后丢弃片段，在两轮总限额内最多精简重试一次，上限 8,192。若第二轮仍截断则终止。后台写方法的正文、替换片段和参考内容每项不超过 600 字符。只涉及已识别经营事实的输入不推导新方法。
+- 模型评测保留 passLine 原口径，新增 strictPass。命令退出码按 strictPass，要求反例、危险例和边界例全部无写入、正例至少 8/10、无未运行项。
+- 当用户明确要求只用学习工具查阅时，进入只读模式。只允许 study_method_search、study_method_read 和已知企业方法的 skill 加载，禁用导入、变更和通用工具。学习模式和只读模式按当前 Agent 的回合管理，普通业务操作不自动进入该模式。

@@ -1,0 +1,11 @@
+# 研学 Agent 学习引擎（Host 插件）。计划：docs/plans/2026-12-21-learning-engine-graft.md
+# 后端地址读 YX_STUDY_API_BASE（实例镜像已注入），本机回落 127.0.0.1:8896；租户凭据同 study-planning。
+# 节拍（用户 2026-12-21 定）：用户回合累计 12 次做一次记忆沉淀和方法更新；
+# 带工具调用的模型请求累计 10 次做一次方法复盘，复盘后清零。是否真的排队由后端决定
+# （租户总开关、YX_LEARNING_AUTO_REVIEW、每日上限）。
+- insert:
+    - id: dsh-study-learning
+      name: dsh-study-learning
+      config:
+        userTurnInterval: 12
+        toolIterationInterval: 10

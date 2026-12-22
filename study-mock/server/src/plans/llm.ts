@@ -33,12 +33,17 @@ export function textLlmConfigured(cfg: TextLlmConfig = config.enhance): boolean 
 }
 
 export interface TextLlmResult {
+  truncated?: boolean;
   content: string;
   model: string;
   durationMs: number;
+  /** 上游返回的 token 用量；没有返回时为 null（学习引擎用它记录每次复盘的费用）。 */
+  usage: { promptTokens: number; completionTokens: number } | null;
 }
 
 export async function callTextLlm(opts: {
+  /** 后台复盘自行处理截断，并保留上游用量。 */
+  reportTruncation?: boolean;
   system: string;
   user: string;
   maxTokens?: number;
@@ -81,15 +86,22 @@ export async function callTextLlm(opts: {
     const text = (await resp.text().catch(() => '')).slice(0, 160);
     throw new TextLlmError(`文本模型服务返回 ${resp.status}：${text}`, 'upstream');
   }
-  const data = (await resp.json().catch(() => null)) as { choices?: { finish_reason?: string; message?: { content?: string } }[] } | null;
+  const data = (await resp.json().catch(() => null)) as {
+    choices?: { finish_reason?: string; message?: { content?: string } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  } | null;
   const choice = data?.choices?.[0];
   const content = choice?.message?.content?.trim() ?? '';
-  if (!content) {
+  const truncated = opts.reportTruncation && choice?.finish_reason === 'length';
+  if (!content && !truncated) {
     // 先推理后作答的模型撞上 max_tokens 时正文是空的；这时说「没写完」比「空内容」有用。
     const message = choice?.finish_reason === 'length' ? '文字模型这次没写完就断了，请再试一次' : '文本模型服务返回了空内容';
     throw new TextLlmError(message, 'upstream');
   }
-  return { content, model: cfg.model, durationMs: Date.now() - started };
+  const u = data?.usage;
+  const usage = u && Number.isFinite(u.prompt_tokens) && Number.isFinite(u.completion_tokens)
+    ? { promptTokens: Number(u.prompt_tokens), completionTokens: Number(u.completion_tokens) } : null;
+  return { content, ...(truncated ? { truncated: true } : {}), model: cfg.model, durationMs: Date.now() - started, usage };
 }
 
 /** Extract the first JSON object from model output — tolerates prose wrapping and code fences. */

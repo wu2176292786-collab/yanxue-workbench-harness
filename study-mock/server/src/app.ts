@@ -71,6 +71,10 @@ import { MATERIAL_BY_ID as STUDIO_MATERIAL_BY_ID } from './studio/materials.ts';
 import { registerTelemetry, type TelemetrySink } from './telemetry/index.ts';
 import type { VisualStore } from './visual/store.ts';
 import { registerContextRoutes } from './context/routes.ts';
+import { learningConfig } from './learning/model.ts';
+import type { LlmFn } from './learning/review.ts';
+import { registerLearningRoutes } from './learning/routes.ts';
+import { callTextLlm, studioLlmConfig, type TextLlmConfig } from './plans/llm.ts';
 import { contextHubBridge } from './context/planning-link.ts';
 import type { WorkspaceStore } from './workspaces/store.ts';
 import { ensurePersonalWorkspace } from './workspaces/service.ts';
@@ -134,6 +138,22 @@ export interface AppDeps {
   visualStore?: VisualStore;
   /** 使用埋点（只记元数据）；不提供时不记录。 */
   telemetry?: TelemetrySink;
+  /** 学习引擎的复盘模型；不传时用平台密钥（YX_LEARNING_LLM_* → STUDIO_LLM_* → ENHANCE_*），都没配为 null。 */
+  learningLlm?: LlmFn | null;
+  /** 是否在本进程跑后台复盘循环；默认非测试环境且 YX_LEARNING_WORKER 不是 off。 */
+  learningWorker?: boolean;
+  /** 学习引擎的时钟（测试注入）。 */
+  learningNow?: () => number;
+}
+
+/** 复盘模型：复用图像工作台的平台文字模型，可用 YX_LEARNING_LLM_* 单独指定（计划 §6）。不经租户虚拟密钥。 */
+function learningLlmConfig(): TextLlmConfig {
+  const base = studioLlmConfig();
+  return {
+    apiKey: process.env.YX_LEARNING_LLM_API_KEY?.trim() || base.apiKey,
+    baseUrl: process.env.YX_LEARNING_LLM_BASE_URL?.trim() || base.baseUrl,
+    model: process.env.YX_LEARNING_LLM_MODEL?.trim() || base.model,
+  };
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -1176,6 +1196,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     },
   });
   registerDeckProof(app);
+  const learningCfg = learningLlmConfig();
+  registerLearningRoutes(app, {
+    contextStore: deps.contextStore,
+    scopeOf: contextScopeOf,
+    review: {
+      now: deps.learningNow ?? (() => Date.now()),
+      config: learningConfig(),
+      llm: deps.learningLlm !== undefined ? deps.learningLlm : learningCfg.apiKey ? (opts) => callTextLlm({ ...opts, cfg: learningCfg }) : null,
+    },
+    startWorker: deps.learningWorker ?? (process.env.NODE_ENV !== 'test' && process.env.YX_LEARNING_WORKER !== 'off'),
+  });
   registerPlanningRoutes(app, {
     planningStore: deps.planningStore,
     hub: contextHub,

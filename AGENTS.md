@@ -406,3 +406,18 @@ bootRow 自动打戳 r45；发布日志新增「N 台活跃延迟补刷」计数
 - **前台批量生成必须有项目主视觉**：`!visual.hero && !background` 时 setup 抛错，确认按钮静默无效。无头 dev 环境后台执行器按设计不启动（NODE_ENV≠production），后台执行链路只能靠 `studio-background-e2e.mjs` 离线验证。
 - 物料清单在图像工作台「工作台」标签的物料选择器展开区（`.yx-ms-sheet`），窄布局三栏收起时也在那里；图库标签只是画布插件的图库，不是物料清单。
 - **2026-12-19 UI 端到端实证链**（项目 p_2a1ff014e6fa4eadaabc）：主视觉生成（1536×1024）→ 设为项目主视觉 → 批量 2 项前台串行出图 → 核对印刷稿（原尺寸/高清双版对比、PPI 不足警告、OCR 底图含字反检、条幅「已裁切核对四边」）→ 逐字核对勾选 → 保存选用稿 → 验收物料 → 归档；两行 state=done，printRecipe 随资产（条幅 6928×606 cropped=true，海报 2048×3072 cropped=false，baseScan=residue）。
+
+## 研学 Agent 学习引擎（2026-12-21，分支 task/learning-engine，未部署）
+
+- 计划和实施记录：`docs/plans/2026-12-21-learning-engine-graft.md`（第 12 节）；依据的审计：`docs/plans/2026-12-21-hermes-learning-audit.md`。只翻译 Hermes v1.0.8（`a6a7059`）用得到的组件，不运行 Hermes，每个译文件头部写明出处和 MIT 声明（`study-mock/server/src/learning/LICENSE-hermes.txt`）。
+- **节拍（用户定）**：用户回合累计 12 次 → 记忆沉淀 + 方法更新；带工具调用的模型请求累计 10 次 → 方法复盘，复盘后清零。只在有回复、未打断时上报。数值在 `plugins/study-learning/cordis.patch.yml`，逻辑在 `src/cadence.ts`。
+- 后端 `study-mock/server/src/learning/`，路由 `/api/learning/*`，存企业库泛型表（`learning_memory / method / ledger / review / settings`，队列指针在系统作用域 `system:learning`），按租户隔离。撤销、置顶、锁定、开关只有用户（浏览器证明）能做；Spawner 证明路径和插件透传前缀都已加 `learning`。
+- 偏好、经验、方法默认不审批，学到即生效、进台账、可回滚；价格、容量、师生比后端确定性拦截（`threats.ts`），档期只靠提示词。事实和规则仍走企业空间 / 本体的确认流程。
+- **自动复盘默认关**（`YX_LEARNING_AUTO_REVIEW=off`）：真实模型评测 `cd study-mock/server && node evals/learning-review.mjs --live --runs 3` 过线（严格三类零写入、正例 ≥ 8/10）后才打开。每日上限 `YX_LEARNING_DAILY_CAP`（暂定 20）。复盘模型复用 `STUDIO_LLM_*`（平台密钥），可用 `YX_LEARNING_LLM_*` 单独指定。
+- 测试：`cd study-mock/server && node --test --test-concurrency=1 test/learning.test.mjs test/learning-eval.test.mjs`；`cd plugins/study-learning && npm test && npm run typecheck`。企业空间「学到的内容」页在 `plugins/study-context-hub/src/client/LearningTab.tsx`。
+- G0 三项（surface 读取、运行时技能可见、插话方式）只核对了类型和文档，**还没在真实实例上实测**；本机没有模型密钥，真实评测也没跑。
+
+### 学习引擎本地复测补记（2026-12-21）
+
+- 更新上面的旧状态。G0 已用真实本机 Harness 0.2.3-alpha.4 验证，网关 MiniMax-M3.1-Flash 三轮回归均通过严格线。生产仍默认关闭。变更历史见 docs/plans/2026-12-21-learning-engine-graft.md §12.5，接口、工具限制和材料格式见 study-mock/server/API.md §8.2。
+- 检索走 study_method_search，材料用 study_method_import 生成只读原文索引。已增加档期等内容检查。测试学习插件需同时覆盖普通业务、资料学习和只读复用回合。

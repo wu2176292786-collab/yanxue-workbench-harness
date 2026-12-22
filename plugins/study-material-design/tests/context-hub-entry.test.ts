@@ -87,3 +87,8 @@ test('入口卡片：读取中/读取失败时不显示任何数字', () => {
   assert.equal(partial[1]!.figure, '2')
   assert.equal(partial[2]!.figure, null)
 })
+
+test('代理：/study/api/learning/* 原样透传（企业空间「学到的内容」）', () => {
+  for (const path of ['/study/api/learning/snapshot', '/study/api/learning/ledger/lg_1/rollback', '/study/api/learning']) assert.ok(PASSTHROUGH_PREFIX.test(path), path)
+  assert.equal(PASSTHROUGH_PREFIX.test('/study/api/learnings'), false)
+})

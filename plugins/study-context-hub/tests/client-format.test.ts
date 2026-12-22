@@ -102,3 +102,12 @@ test('整批指定类别后，「类别」不算缺', () => {
   assert.deepEqual(missingRequiredMapping({ 名称: 'supplierName' }, 'base'), [])
   assert.deepEqual(missingRequiredMapping({}, 'base'), ['供应商名称'])
 })
+
+test('学到的内容：入口能直接打开这个标签；复盘用量写成一句话', async () => {
+  const { takeInitialTab, reviewUsageText, LEARN_ACTOR } = await import('../src/client/format.ts')
+  const store = new Map([['yx:context-tab', 'learning']])
+  assert.equal(takeInitialTab({ getItem: (k: string) => store.get(k) ?? null, removeItem: (k: string) => { store.delete(k) } }), 'learning')
+  assert.equal(reviewUsageText(undefined), '')
+  assert.equal(reviewUsageText({ calls: 2, promptTokens: 12000, completionTokens: 800 }), '调用模型 2 次，输入 12,000 / 输出 800 tokens（平台承担）')
+  assert.equal(LEARN_ACTOR.review, '后台复盘')
+})

@@ -3,9 +3,9 @@ import { AUDIENCE, PRICE_STATE, priceText, yuan2, type PriceState } from '../sha
 
 export * from '../shared/labels.ts'
 
-export type TabKey = 'suppliers' | 'references' | 'profile'
+export type TabKey = 'suppliers' | 'references' | 'profile' | 'learning'
 export const TAB_STORAGE_KEY = 'yx:context-tab'
-const TABS: TabKey[] = ['suppliers', 'references', 'profile']
+const TABS: TabKey[] = ['suppliers', 'references', 'profile', 'learning']
 
 /** 读取项目空间入口卡片写下的默认标签，读后删除；值不对时回落到供应商。 */
 export function takeInitialTab(storage: Pick<Storage, 'getItem' | 'removeItem'> | null | undefined): TabKey {
@@ -213,4 +213,21 @@ export function takePendingImport(storage: Pick<Storage, 'getItem' | 'removeItem
     if (id) storage?.removeItem(IMPORT_PENDING_KEY)
     return id && /^ib_[A-Za-z0-9_-]{1,60}$/.test(id) ? id : null
   } catch { return null }
+}
+
+// ── 学到的内容（学习引擎） ─────────────────────────────────────
+
+/** 台账里谁做的改动。 */
+export const LEARN_ACTOR: Record<string, string> = { user: '你', agent: '研学 Agent', review: '后台复盘', lifecycle: '自动整理' }
+
+export const METHOD_STATE: Record<string, { text: string; tone: 'green' | 'orange' | 'gray' }> = {
+  active: { text: '在用', tone: 'green' }, stale: { text: '超过 14 天没用', tone: 'orange' }, archived: { text: '已归档', tone: 'gray' },
+}
+
+export const REVIEW_STATUS: Record<string, string> = { queued: '排队中', running: '复盘中', done: '已完成', failed: '没有成功', superseded: '已取消' }
+
+/** 复盘的 token 用量写成一句话；没有用量记录时返回空串。 */
+export function reviewUsageText(usage: { calls: number; promptTokens: number; completionTokens: number } | undefined | null): string {
+  if (!usage || !usage.calls) return ''
+  return `调用模型 ${usage.calls} 次，输入 ${usage.promptTokens.toLocaleString('zh-CN')} / 输出 ${usage.completionTokens.toLocaleString('zh-CN')} tokens（平台承担）`
 }

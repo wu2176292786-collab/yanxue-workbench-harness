@@ -1,9 +1,9 @@
 /**
- * 企业空间主页面：三个标签——供应商资源库 / 研学方案参考库 / 企业经营档案。
+ * 企业空间主页面：四个标签——供应商资源库 / 研学方案参考库 / 企业经营档案 / 学到的内容。
  * 打开时读取 sessionStorage 'yx:context-tab' 决定默认标签（读后删除）。顶部数字来自概览接口，失败时只是不显示数字。
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { BookOpenText, Building2, Truck } from 'lucide-react'
+import { BookOpenText, Brain, Building2, Truck } from 'lucide-react'
 import { ctxApi, type Overview } from './api.ts'
 import type { AskAgent } from './ask.ts'
 import { ACTION_STORAGE_KEY, TAB_STORAGE_KEY, takeEntry, type EntryAction, type TabKey } from './format.ts'
@@ -11,6 +11,7 @@ import { useLoad } from './parts.tsx'
 import { SuppliersTab } from './SuppliersTab.tsx'
 import { ReferencesTab } from './ReferencesTab.tsx'
 import { ProfileTab } from './ProfileTab.tsx'
+import { LearningTab } from './LearningTab.tsx'
 
 function readEntry(): { tab: TabKey; action: EntryAction | null } {
   try { return takeEntry(window.sessionStorage) } catch { return { tab: 'suppliers', action: null } }
@@ -41,6 +42,7 @@ export function ContextPage({ askAgent }: { askAgent?: AskAgent } = {}) {
     { key: 'suppliers', title: '供应商资源库', icon: <Truck size={20} />, sub: o ? <>{o.suppliers.count} 家供应商{o.suppliers.expiredQuotes ? <em>，{o.suppliers.expiredQuotes} 条报价已过期</em> : null}{o.suppliers.missingPrices ? <em>，{o.suppliers.missingPrices} 条缺价</em> : null}</> : '基地、交通、住宿、餐饮等合作单位与报价' },
     { key: 'references', title: '研学方案参考库', icon: <BookOpenText size={20} />, sub: o ? <>{o.references.count} 份资料，{o.references.indexed} 份可搜索</> : '往期方案、课程、手册、投标文件' },
     { key: 'profile', title: '企业经营档案', icon: <Building2 size={20} />, sub: o ? (o.profile.revision ? <>已填写 {o.profile.filledFields}/{o.profile.totalFields} 项</> : <em>还没有填写</em>) : '企业介绍、资质、品牌、规范' },
+    { key: 'learning', title: '学到的内容', icon: <Brain size={20} />, sub: 'Agent 学到的偏好与做法，可撤销' },
   ]
   return <div data-ctx="">
     <div className="cx-page">
@@ -61,6 +63,7 @@ export function ContextPage({ askAgent }: { askAgent?: AskAgent } = {}) {
         {tab === 'suppliers' && <SuppliersTab onChanged={overview.reload} openImport={action === 'import-suppliers'} onActionDone={() => setAction(null)} askAgent={askAgent} />}
         {tab === 'references' && <ReferencesTab onChanged={overview.reload} openUpload={action === 'upload-reference'} onActionDone={() => setAction(null)} />}
         {tab === 'profile' && <ProfileTab onChanged={overview.reload} />}
+        {tab === 'learning' && <LearningTab />}
       </div>
     </div>
   </div>
