@@ -19,6 +19,7 @@ import zlib from 'node:zlib'
 const PORT = Number(process.argv[2] || process.env.MOCK_LLM_PORT || 8899)
 const HOST = process.env.MOCK_LLM_HOST || '127.0.0.1'
 let requestCount = 0
+let imageGenerations = 0
 
 // ---------------------------------------------------------------- 本地 PNG
 
@@ -491,9 +492,17 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
+  // 生图调用计数（场景脚本断言用）：只计数，不含请求内容。
+  if (req.method === 'GET' && url.pathname === '/mock-stats') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ imageGenerations }))
+    return
+  }
+
   // OpenAI 兼容生图；prompt 含 FAILTEST 时注入网关式故障（502 + 机器码），验证人话展示链路
   if (req.method === 'POST' && (url.pathname === '/v1/images/generations' || url.pathname === '/v1/images/edits')) {
     requestCount += 1
+    imageGenerations += 1
     const body = await readBody(req)
     if (/FAILTEST/.test(String(body?.prompt ?? ''))) {
       console.log(`[mock-llm] req ${requestCount}: image FAILTEST -> injected 502`)

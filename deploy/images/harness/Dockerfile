@@ -77,6 +77,12 @@ RUN node /tmp/patch-composer-guard.mjs /src/runtime/node_modules/@deepseek-ai/ds
 COPY deploy/images/harness/patch-session-reopen.mjs /tmp/patch-session-reopen.mjs
 RUN node /tmp/patch-session-reopen.mjs /src/runtime/node_modules/@deepseek-ai/dsh-api-session-controller/lib/client.js
 
+# 分栏拖拽 120fps 零重排修复（原 spawner 在线补丁的 canonical 构建期归属）：
+# 上游 dsh-client-ui-layout 各发布版本都没有等价修复，按锚点改 runtime 里的
+# 客户端 bundle；锚点漂移即构建失败。详见 deploy/images/harness/patch-smooth-drag.mjs。
+COPY deploy/images/harness/patch-smooth-drag.mjs /tmp/patch-smooth-drag.mjs
+RUN node /tmp/patch-smooth-drag.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-layout/lib/client.js
+
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY deploy/profiles/study-lite/package.json ./deploy/profiles/study-lite/
 COPY services/spawner/scripts/study-plugins.mjs ./services/spawner/scripts/
@@ -103,12 +109,16 @@ RUN mkdir -p /export/plugins \
   && node -e "for (const p of ['dsh-tools','dsh-llm']) { const v = require('/export/plugins/node_modules/@deepseek-ai/' + p + '/package.json').version; if (v !== process.env.DSH_VERSION) { console.error(p + ' 版本不符：' + v + ' != ' + process.env.DSH_VERSION); process.exit(1) } }"
 
 # 4) profile 依赖（dsh-image-gen + 各 link: 插件）。
+# 供应链固定（2026-12-22，工作包 2-4）：pnpm-lock.yaml 进仓库，--frozen-lockfile
+# 安装——dsh-image-gen 与其唯一运行时依赖 undici 的版本与 integrity 哈希全部固定，
+# 上游重发同名版本或锁文件与 package.json 漂移时构建失败，不再每次重新解析。
 COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
 # pnpm 写的 .pnpm-workspace-state 是 0600；入口脚本要以非 root 复制整个
 # profile 到 /data，必须让运行用户可读。
 # npmjs 直连在国内云上仅约 50KB/s（31MB 的 dsh-image-gen 要 10 分钟以上）；
-# npmmirror CDN 实测 15MB/s。无锁文件（--no-frozen-lockfile 每次重新解析），registry 全覆盖。
-RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --no-frozen-lockfile --registry="${NPM_REGISTRY}" \
+# npmmirror CDN 实测 15MB/s。registry 全覆盖不影响固定性：锁文件里的 integrity
+# 哈希对 tarball 内容校验，与镜像站无关。
+RUN cd /src/deploy/profiles/study-lite && pnpm install --prod --frozen-lockfile --registry="${NPM_REGISTRY}" \
   && chmod -R a+rX node_modules
 
 # 4.1) dsh-image-gen 构建期补丁：
