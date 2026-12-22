@@ -35,7 +35,7 @@
 | # | 问题 | 来源 | 状态 |
 |---|---|---|---|
 | OOS-12 | 升级前已存在的 staging legacy 实例（无 owner 标签）会被升级后 yx-cloud spawner 收养并回收——部署操作注记：升级前 staging 实例视为可丢弃 | PR #33 返修披露 | 📥 写进 0-3 手册注意事项，非代码问题 |
-| OOS-13 | 逐接口对比读工具不存在（批次一明确排除）——2-1 PG 切换的前置依赖 | 2-1 手册骨架分析 | 🔧 已随 PR #43（task/2-1-pg-switch-infra）交付双端对拍工具 `study-mock/server/scripts/pgparity/`，截至 2026-12-22 PR #43 待 r2 评审裁决、未合入 |
+| OOS-13 | 逐接口对比读工具不存在（批次一明确排除）——2-1 PG 切换的前置依赖 | 2-1 手册骨架分析 | ✅ 已随 PR #43（merge `4d65998`，2026-12-22）合入 main 交付双端对拍工具 `study-mock/server/scripts/pgparity/`（PG 切换开关默认关闭，工具与 study-pg 服务已入库） |
 
 ## staging 排练发现（2026-12-22）
 
@@ -56,6 +56,7 @@
 | OOS-29 | `deploy/profiles/study-lite/README.md` 许可证段落称「当前镜像分发的是未修改的发布包」，与 `deploy/images/harness/Dockerfile` 在构建期对 `dsh-image-gen` bundle 打补丁（patch-image-gen.mjs/patch-image-host.mjs）的事实矛盾——镜像实际分发的是修改过的 bundle | PR #41 评审残余 P3 | 📥 文档事实错误，待小修 |
 | OOS-30 | `scripts/check-supply-chain.mjs` 函数头注释与实现不符（注释称「同一次运行里两份独立安装逐字节一致」，实际一次安装+对照表比对）；`known-good-sha256.json` 缺失/缺键时自愈放行（首次生成即 pass、缺键不参与比对）的弱路径 | PR #41 评审残余 P3 | 📥 硬化建议，待小修 |
 | OOS-31 | PR #40 合并后残余 P3 集合：① `deploy/cloud/staging-up.sh`（约 118 行）注释旧数字「91 键 = base compose 89 个插值」未同步（PR #40 引入 docker-api-proxy 后归类表实为 99 键，见 staging-env-write.py/README）；② `deploy/cloud/README.md`（约 507 行）「只允许 8 个镜像行」未含 docker-api-proxy（实际白名单 9 个镜像行，`YX_DOCKER_PROXY_IMAGE` 在列）；③ `services/docker-api-proxy/test/server.test.mjs` 新增 3 例的 `px.close()`/`combo.close()` 未放 finally（断言失败时句柄泄漏可致 node --test 挂起）；④ 可选：`deploy/cloud/test-write-release-manifest.sh` 接入 `scripts/check.mjs` EXTRA | PR #40 r3 复核评审残余 P3 | 📥 均不阻断，待小修（登记时已核对 main：四处现状均与描述一致） |
+| OOS-32 | PR #43 r2 复核评审残余 P2/P3 集合（均非阻断）。P2：① `study-mock/server/scripts/pgparity/harness.mjs`（约 :212）仍无条件 `rmSync(workDir,{recursive:true,force:true})`——默认 `--work-dir` 为 `/tmp/pgparity-<ts>` 正常用法安全，但误传既有目录有递归删除风险，README 无 `--work-dir` 清空警告（r1 P2-5 只修了一半：DROP SCHEMA public 已改随机隔离 schema，public 标记行两次基线后存活）；建议限定 tmpdir 前缀/自建 mkdtemp 或要求显式开关；② references `search-limited` 探针注释称三篇种子文档均含「研学」不实（实际仅 1 篇命中，`q=研学&limit=1` 未发生截断，护栏在该场景恒真；评审独立用 `q=参考` 实测两侧 3→1 截断正常），建议探针改 `q=参考&limit=1` 并同步注释；③ PR 正文「跨租户 401/403」措辞不实：三条实为无效签名 401、垃圾 JWT 401、只读 scope 写 403（探针本身真实有效），跨租户隔离探针是 404（`err-cross-tenant-project` 等），应改述为「鉴权失败 401 / scope 越权 403 + 跨租户 404」。P3：PR 正文一处「31 个 :? 变量」应为 32（笔误）；`pgparity/README.md` 仍有「会被 DROP SCHEMA 清空」旧措辞与现状矛盾；`probes.mjs` 个别旧注释（`context-references` 仍写空集合形态）与 `context-reference-detail-seeded` 可补必须 200/non-empty 护栏；同库并发对拍无锁/无存活检测（README 已建议串行但未显式警告）；`--database-url` 仍出现在迁移/导入子进程 argv（主进程已支持 `PGPARITY_DATABASE_URL`，测试库合成口令风险低）；`catalog.mjs` 文件头 auth 类别列 `agent` 与统计类别不一致（注释装饰） | PR #43 r2 复核评审残余 P2/P3 | 📥 非阻断，待小修 |
 
 ## 已解决销账
 
