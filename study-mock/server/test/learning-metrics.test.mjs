@@ -33,6 +33,53 @@ function fixture(t) {
 const call = { type: 'call', jobId: 'job-1', attempt: 1, round: 1, model: 'stub-flash',
   durationMs: 120, usage: { promptTokens: 1_000, completionTokens: 200 } };
 
+test('复盘按来源独立核算，重试只算一次失败，后续成功仅代表对应范围，日报不含原文', async t => {
+  const { ctx, report, store } = fixture(t);
+  const save = (id, sessionId, status, offset, fields = {}) => store.put(scope, 'learning_review', id, {
+    id, sessionId, status, createdAt: midnight - 10, finishedAt: midnight + offset, attempts: 1,
+    digest: '私人摘要', ...fields,
+  }, 0);
+  await save('job-1', 'itest-session-001', 'failed', 300, { attempts: 3, error: '模型预算已用完' });
+  for (const attempt of [1, 2, 3]) await recordMetric(ctx, {
+    ...call, attempt, at: midnight + attempt, failed: true, failure: 'budget', usage: null,
+  });
+  await save('ok', 'session-12345678-1234-4234-8234-123456789abc', 'done', 450);
+  await save('audit', 'codex-audit-pref-01', 'done', 500);
+  await save('future', 'itest-session-002', 'failed', 86400001);
+  await save('unknown', 'private-info', 'failed', 100, { error: '敏感报错' });
+  await store.put(scope, 'learning_candidate', 'proposal', { id: 'proposal', jobId: 'job-1',
+    createdAt: midnight, firstShownAt: midnight, decidedAt: now, decision: 'accept' }, 0);
+  await store.put(scope, 'learning_ledger', 'applied', { id: 'applied', jobId: 'job-1', at: now,
+    actor: 'user', action: 'memory', target: { kind: 'memory', id: 'user' } }, 0);
+  await recordMetric(ctx, { type: 'denied', reason: 'user_only' });
+  const result = await report();
+  const { business, test: sample, unknown } = result.bySource;
+  assert.equal(result.recovery.successes, 1);
+  assert.equal(sample.reviews.failed, 1);
+  assert.equal(sample.usage.failedCalls, 3);
+  assert.equal(sample.details.review_failed[0].reason, 'budget');
+  assert.equal(sample.details.review_failed[0].attempts, 3);
+  assert.equal(sample.details.call_failed.length, 3);
+  assert.ok(sample.details.call_failed.every(row => row.task === sample.details.review_failed[0].task));
+  assert.equal(sample.recovery.successes, 1);
+  assert.equal(sample.recovery.firstSuccessAt, midnight + 500);
+  assert.equal(sample.candidates.accepted, 1);
+  assert.equal(sample.changes.applied, 1);
+  assert.equal(business.reviews.completed, 1);
+  assert.equal(business.recovery, null);
+  assert.equal(unknown.recovery.successes, 0);
+  assert.equal(unknown.details.review_failed[0].reason, 'unknown');
+  assert.equal(unknown.details.unauthorized.length, 1);
+  assert.doesNotMatch(JSON.stringify(result), /job-1|itest-session|codex-audit|private-info|私人摘要|敏感报错|12345678-/);
+  await recordMetric(ctx, { type: 'candidate_shown', candidateId: 'proposal' });
+  await recordMetric(ctx, { type: 'decision', candidateId: 'proposal', decision: 'accept' });
+  await store.delete(scope, 'learning_candidate', 'proposal');
+  assert.equal((await report()).bySource.test.candidates.accepted, 1);
+  await save('new-failure', 'session-12345678-1234-4234-8234-123456789abc', 'failed', 600);
+  await save('test-only', 'codex-audit-pref-02', 'done', 700);
+  assert.equal((await report()).recovery.successes, 0);
+});
+
 test('调用按开始日归入北京时间，重放跨日不重复，补读、补救和重试各记一次', async t => {
   const { file, ctx, report } = fixture(t);
   await recordMetric(ctx, { ...call, at: midnight - 1, failed: true, usage: null });
@@ -305,6 +352,50 @@ test('候选原文到期清理后，按首次展示日仍能核对过期与已�
   assert.doesNotMatch(JSON.stringify(await store.list(scope, 'learning_event')), /应当消失的原文/);
   assert.equal((await purgeAccount(future, 'purge-1')).status, 'completed');
   assert.equal((await dailyMetrics(store, [scope], day, future.now())).candidates.shown, 0);
+});
+
+test('模型拒绝、超时和格式错误只保存安全分类，普通 422 不推测预算，历史核实不覆盖真实错误', async t => {
+  const { store } = fixture(t);
+  const { failureMessage } = await import('../src/learning/diagnostics.ts');
+  const { enrollFixture } = await import('../evals/pilot-fixture.mjs');
+  const { enqueueReview, runDueReviews } = await import('../src/learning/review.ts');
+  const { learningConfig } = await import('../src/learning/model.ts');
+  const old = process.env.YX_LEARNING_REVIEW_LABELS_JSON;
+  t.after(() => {
+    if (old === undefined) delete process.env.YX_LEARNING_REVIEW_LABELS_JSON;
+    else process.env.YX_LEARNING_REVIEW_LABELS_JSON = old;
+  });
+  assert.equal(failureMessage(Error('文本模型服务返回 422：参数错误')), '模型服务未接受请求');
+  assert.equal(failureMessage(Error('文本模型服务返回 429：slow down')), '模型请求过于频繁');
+  assert.equal(failureMessage(Error('复盘模型没有返回 JSON')), '模型回复格式异常');
+  assert.equal(failureMessage(Error('timeout')), '模型调用超时');
+  const tenant = 'tenant:diagnostics';
+  const user = { store, scope: tenant, principal: tenant, actor: 'user', origin: 'user', now: () => now };
+  const deps = { store, now: user.now, config: { ...learningConfig(), autoReview: true, maxAttempts: 1 },
+    llm: async () => { throw Error('文本模型服务返回 422：[YX:budget_exhausted] 私密网关原文'); } };
+  const access = await enrollFixture(user, deps, 'shadow');
+  const queued = await enqueueReview(user, deps, { ...access, reviewMemory: true, reviewSkills: true,
+    loadedMethods: [], digest: '用户：内部资料', sessionId: 'itest-fixture' });
+  assert.equal(queued.queued, true);
+  await runDueReviews(deps);
+  const read = () => dailyMetrics(store, [tenant], day, now);
+  const result = await read();
+  assert.equal(result.recovery.reason, 'budget');
+  assert.equal(result.details.call_failed[0].reason, 'budget');
+  assert.equal(result.recovery.successes, 0);
+  assert.doesNotMatch(JSON.stringify([result, await store.list(tenant, 'learning_review'),
+    await store.list(tenant, 'learning_event')]), /私密网关原文|内部资料/);
+  await store.put(tenant, 'learning_review', 'past', { id: 'past', createdAt: midnight, finishedAt: midnight + 1,
+    status: 'failed', error: '复盘未完成' }, 0);
+  await recordMetric(user, { ...call, jobId: 'past', failed: true, usage: null, at: midnight });
+  process.env.YX_LEARNING_REVIEW_LABELS_JSON = JSON.stringify({
+    past: { reason: 'budget', source: 'test', calls: { '1.1': 'budget' } }, [queued.jobId]: { reason: 'timeout' },
+  });
+  assert.equal((await read()).bySource.test.details.call_failed[1].confirmed, true);
+  const checked = (await read()).bySource.test.details.review_failed;
+  assert.deepEqual(checked.map(row => [row.reason, row.confirmed]), [['budget', false], ['budget', true]]);
+  process.env.YX_LEARNING_REVIEW_LABELS_JSON = 'invalid';
+  assert.equal((await read()).bySource.unknown.recovery.reason, 'unknown');
 });
 
 test('模拟模型跑真实复盘队列，跨日失败重试、截断补救和说明与业务拒绝分开', async t => {

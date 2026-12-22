@@ -9,6 +9,7 @@ import { registerLearningRoutes } from '../../../study-mock/server/src/learning/
 import { JsonlContextStore } from '../../../study-mock/server/src/context/store.ts'
 import { learningConfig } from '../../../study-mock/server/src/learning/model.ts'
 import { DIRECTORY, sharedScope } from '../../../study-mock/server/src/learning/identity.ts'
+import { recordMetric } from '../../../study-mock/server/src/learning/metrics.ts'
 
 const fastify = createRequire(new URL('../../../study-mock/server/package.json', import.meta.url))('fastify')
 
@@ -33,6 +34,55 @@ async function learningServer(t) {
   }
   return { call, store, principal, enroll }
 }
+
+test('企业日报区分来源、显示北京时间和重试详情，筛选导出不混入其他来源', async t => {
+  const { call, store, principal, enroll } = await learningServer(t)
+  await enroll()
+  const day = '2026-01-03'
+  const start = Date.parse(day + 'T12:41:41+08:00')
+  const task = (id, sessionId, status, finishedAt, extra = {}) => store.put(principal, 'learning_review', id,
+    { id, sessionId, status, createdAt: start - 200000, finishedAt, attempts: 1, digest: '私密摘要', ...extra }, 0)
+  await task('first', 'itest-session-001', 'failed', start, { error: '模型预算已用完', attempts: 3 })
+  for (const attempt of [1, 2, 3]) await recordMetric({ store, scope: principal, now: () => start }, {
+    type: 'call', jobId: 'first', attempt, round: 1, failed: true, failure: 'budget',
+    model: 'unknown', usage: null, durationMs: 30, at: start - (3 - attempt) * 30000,
+  })
+  await task('second', 'session-aaaaaaaa-1234-4567-8901-aaaaaaaaaaaa', 'done', start + 180000)
+  await task('third', 'private', 'failed', start - 300000, { error: '私密报错' })
+  await task('fourth', 'codex-audit-pref-01', 'done', start + 240000)
+  const { page, click, see, noOverflow } = await openLearning(t, call, 375)
+  await click('每日汇总')
+  await page.locator('input[type=date]').fill(day)
+  await see('当日已恢复')
+  await see(/连续完成 1 次/)
+  await click('测试数据')
+  await see('当日已恢复')
+  await see(/完成 1 次，失败 1 次/)
+  await page.locator('summary').filter({ hasText: '复盘失败' }).click()
+  await see('共尝试 3 次')
+  await see(/12:41:41/)
+  await page.locator('summary').filter({ hasText: '模型调用失败' }).click()
+  await see('第 3 次尝试')
+  await see('模型调用额度已用完')
+  await noOverflow()
+  const download = page.waitForEvent('download')
+  await click('导出 JSON')
+  const file = await download
+  const { readFile } = await import('node:fs/promises')
+  const report = JSON.parse(await readFile(await file.path(), 'utf8'))
+  assert.equal(report.source, 'test')
+  assert.equal(report.bySource, undefined)
+  assert.equal(report.reviews.completed, 1)
+  assert.doesNotMatch(JSON.stringify(report), /私密|itest-session/)
+  await click('业务会话')
+  await see(/完成 1 次，失败 0 次/)
+  await see('暂无异常记录')
+  await click('来源待确认')
+  await see('恢复待确认')
+  await see(/原因待确认/)
+  assert.doesNotMatch(await page.locator('body').innerText(), /私密/)
+  await noOverflow()
+})
 
 test('T1–T5 学习路由联调，授权后 Agent 只提建议，人工采纳、共享、撤销、查看日报、暂停并清除', async t => {
   const { call, enroll } = await learningServer(t)

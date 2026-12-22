@@ -37,6 +37,7 @@ import {
 import { reviewSystemPrompt, reviewUserPrompt } from './prompts.ts';
 import { readSettings, takeDailySlot } from './settings.ts';
 import { boundaryViolation, redactPii } from './threats.ts';
+import { failureCode, failureMessage } from './diagnostics.ts';
 
 export const QUEUE_SCOPE = 'system:learning';
 const LEASE_MS = 10 * 60_000;
@@ -417,7 +418,8 @@ async function runModel(
         reportTruncation: true,
       });
     } catch (err) {
-      await receipt({ ...event, failed: true, model: 'unknown', usage: null, durationMs: deps.now() - at });
+      await receipt({ ...event, failed: true, failure: failureCode(failureMessage(err)),
+        model: 'unknown', usage: null, durationMs: deps.now() - at });
       throw err;
     }
     await receipt({
@@ -649,12 +651,7 @@ export async function processPointer(deps: ReviewDeps, pointer: QueuePointer): P
     });
   } catch (error) {
     await settle(async () => {
-      const message =
-        error instanceof LearningRefusal
-          ? error.code
-          : error instanceof Error && /超时|timeout/i.test(error.message)
-            ? '模型调用超时'
-            : '复盘未完成';
+      const message = error instanceof LearningRefusal ? error.code : failureMessage(error);
       const permanent =
         error instanceof LearningRefusal && ['model_unconfigured', 'review_truncated'].includes(error.code);
       if (!permanent && job.attempts < deps.config.maxAttempts) {

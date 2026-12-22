@@ -243,6 +243,19 @@ export const CONTEXT_CSS = String.raw`
 .cx-learning summary { cursor: pointer; }
 .cx-learning .cx-card { min-width: 0; }
 .cx-learning .cx-kv { margin: 4px 0; }
+.cx-recovery { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--cx-orange-soft); }
+.cx-recovery svg { flex: none; color: var(--cx-orange); margin-top: 1px; }
+.cx-recovery.recovered { background: var(--cx-green-soft); }
+.cx-recovery.recovered svg { color: var(--cx-green); }
+[data-ctx] .cx-recovery p { margin-top: 3px; font-size: 13px; }
+.cx-incidents { border-block: 1px solid var(--cx-line); padding: 12px 0 6px; }
+.cx-incidents details { border-top: 1px solid var(--cx-line-soft); margin-top: 4px; }
+.cx-incidents summary { padding: 8px 0; font-size: 13.5px; }
+.cx-incidents summary::marker { color: var(--cx-blue-text); }
+.cx-incidents ul { padding: 0; margin: 6px 0 12px; background: #f7f9fc; border-radius: 8px; }
+.cx-incidents li { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 12px; font-size: 13px; }
+.cx-incidents li + li { border-top: 1px solid var(--cx-line); }
+.cx-incidents time { font-variant-numeric: tabular-nums; color: var(--cx-sub); }
 .cx-learning .cx-tag { height: auto; min-height: 21px; white-space: normal; }
 .cx-learning .cx-note, .cx-layer .cx-learn-text { overflow-wrap: anywhere; }
 @media (min-width: 901px) and (max-width: 1140px) {

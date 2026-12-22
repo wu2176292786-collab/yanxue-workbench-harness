@@ -5,6 +5,7 @@ import type { ContextStore } from '../context/store.ts';
 import type { TextLlmResult } from '../plans/llm.ts';
 import type { LearnCtx } from './ledger.ts';
 import { beijingDay, LearningRefusal, type LedgerEntry, type ReviewJob } from './model.ts';
+import { reviewLabels, safeFailure, type Failure, type Source } from './diagnostics.ts';
 
 type Decision = 'accept' | 'edit' | 'reject' | 'defer';
 type Reason = 'incorrect' | 'duplicate' | 'scope' | 'one_time';
@@ -14,7 +15,7 @@ type Purpose = 'initial' | 'read' | 'rescue';
 export type MetricEvent = { at?: number } & (
   | { type: 'call'; jobId: string; attempt: number; round: number; model: string; modelVersion?: string;
       usage: TextLlmResult['usage']; durationMs: number; purpose?: Purpose; truncated?: boolean; failed?: boolean;
-      billed?: { amount: number; currency: string } }
+      failure?: Failure; billed?: { amount: number; currency: string } }
   | { type: 'denied'; reason: string; requestId?: string }
   | { type: 'cleanup_failed'; requestId?: string }
   | { type: 'candidate_shown'; candidateId: string; createdAt?: number; expiresAt?: number }
@@ -62,7 +63,7 @@ type CallEvent = Extract<MetricEvent, { type: 'call' }>;
 /** 入库和导出都按白名单选取字段。读历史回执时只验证快照，绝不重新查价。 */
 function callReceipt(e: Pick<CallEvent, 'type' | 'attempt' | 'round' | 'usage' | 'truncated' | 'failed'> & {
   model: string | null; modelVersion?: string | null; durationMs: number | null;
-  purpose?: string; billed?: CallEvent['billed'] | null;
+  purpose?: string; failure?: Failure; billed?: CallEvent['billed'] | null;
 }, job: string, at: number, price: ReturnType<typeof priceSnapshot>) {
   const usage = e.usage && count(e.usage.promptTokens) && count(e.usage.completionTokens)
     ? { promptTokens: e.usage.promptTokens, completionTokens: e.usage.completionTokens } : null;
@@ -75,6 +76,7 @@ function callReceipt(e: Pick<CallEvent, 'type' | 'attempt' | 'round' | 'usage' |
     durationMs: count(e.durationMs) ? e.durationMs : null,
     purpose: e.purpose === 'rescue' || e.purpose === 'read' ? e.purpose : 'initial',
     truncated: e.truncated === true, failed: e.failed === true,
+    ...(e.failed === true ? { failure: safeFailure(e.failure) } : {}),
   };
 }
 type Call = ReturnType<typeof callReceipt>;
@@ -82,8 +84,8 @@ type Receipt = Call
   | { type: 'rejection'; at: number; job: string; attempt: number; count: number }
   | { type: 'denied'; at: number; reason: ReturnType<typeof denial> }
   | { type: 'cleanup_failed'; at: number }
-  | { type: 'candidate_shown'; at: number; candidate: string; createdAt?: number; expiresAt?: number }
-  | { type: 'decision'; at: number; candidate: string; decision: Decision; reason: Reason | 'unknown' };
+  | { type: 'candidate_shown'; at: number; candidate: string; job?: string; createdAt?: number; expiresAt?: number }
+  | { type: 'decision'; at: number; candidate: string; job?: string; decision: Decision; reason: Reason | 'unknown' };
 
 const rejectReason = (r: unknown) => r === 'incorrect' || r === 'duplicate' || r === 'scope' || r === 'one_time' ? r : 'unknown';
 
@@ -119,19 +121,22 @@ async function writeMetric(ctx: LearnCtx, event: MetricEvent): Promise<void> {
   } else if (event.type === 'rejection' && event.jobId && count(event.attempt) && count(event.count)) {
     await ctx.store.put(ctx.scope, 'learning_event', key(event.type, event.jobId, event.attempt),
       { type: event.type, at, job: key(event.jobId), attempt: event.attempt, count: event.count }, 0);
-  } else if (event.type === 'candidate_shown' && event.candidateId) {
+  } else if ((event.type === 'candidate_shown' || event.type === 'decision') && event.candidateId) {
+    const candidate = (await ctx.store.get<CandidateRow>(ctx.scope, 'learning_candidate', event.candidateId))?.record;
+    const job = candidate?.jobId ? key(candidate.jobId) : undefined;
+    if (event.type === 'decision') {
+      if (!['accept', 'edit', 'reject', 'defer'].includes(event.decision)) return;
+      const id = key(event.type, event.candidateId, event.decision === 'defer');
+      await ctx.store.put(ctx.scope, 'learning_event', id, { type: event.type, at, candidate: key(event.candidateId),
+        job, decision: event.decision, reason: rejectReason(event.reason) }, 0);
+      return;
+    }
     // 原文到期清理后仍能区分过期和未评价，主动清除会连同事件一起删除。
-    const dates = count(event.createdAt) && count(event.expiresAt) ? event
-      : (await ctx.store.get<CandidateRow>(ctx.scope, 'learning_candidate', event.candidateId))?.record;
+    const dates = count(event.createdAt) && count(event.expiresAt) ? event : candidate;
     const createdAt = count(dates?.createdAt) ? dates.createdAt : undefined;
     const expiresAt = count(dates?.expiresAt) ? dates.expiresAt : undefined;
     await ctx.store.put(ctx.scope, 'learning_event', key(event.type, event.candidateId),
-      { type: event.type, at, candidate: key(event.candidateId), createdAt, expiresAt }, 0);
-  } else if (event.type === 'decision' && event.candidateId && ['accept', 'edit', 'reject', 'defer'].includes(event.decision)) {
-    // 暂缓后允许一次最终判断，回放任一请求都不能改变最终结果。
-    const id = key(event.type, event.candidateId, event.decision === 'defer');
-    await ctx.store.put(ctx.scope, 'learning_event', id, { type: event.type, at, candidate: key(event.candidateId),
-      decision: event.decision, reason: rejectReason(event.reason) }, 0);
+      { type: event.type, at, candidate: key(event.candidateId), job, createdAt, expiresAt }, 0);
   } else if (event.type === 'denied' || event.type === 'cleanup_failed') {
     const id = key(event.type, event.requestId || randomUUID());
     const receipt = event.type === 'denied' ? { type: event.type, at, reason: denial(event.reason) } : { type: event.type, at };
@@ -218,13 +223,16 @@ function costReport(calls: Call[]) {
 
 const ratio = (n: number, total: number) => total ? n / total : null;
 
-type Review = Pick<ReviewJob, 'createdAt' | 'startedAt' | 'finishedAt'> & { status: string; hasContent: boolean };
+type Review = Pick<ReviewJob, 'createdAt' | 'startedAt' | 'finishedAt' | 'attempts'> & {
+  status: string; hasContent: boolean; reason: Failure; source: Source; confirmed: boolean; task: number;
+};
 
 /** 终态按完成日，队列取统计截止时仍在途的任务。延迟包括排队和重试。 */
 function reviewReport(jobs: Review[], start: number, end: number, rejectedOperations: number) {
   let completed = 0, failed = 0, cancelled = 0, expired = 0, noContent = 0, queued = 0, running = 0;
   let oldestQueuedMs: number | null = null;
   let consecutiveFailures = 0;
+  let recovery: { failedAt: number; reason: Failure; source: Source; confirmed: boolean; successes: number; firstSuccessAt?: number } | null = null;
   const latencies: number[] = [];
   jobs.sort((a, b) => (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity));
   for (const job of jobs) {
@@ -243,8 +251,15 @@ function reviewReport(jobs: Review[], start: number, end: number, rejectedOperat
     if (finish < start) continue;
     if (job.status === 'done') {
       completed++;
+      if (recovery && finish > recovery.failedAt && job.source === recovery.source) {
+        recovery.firstSuccessAt ??= finish;
+        recovery.successes++;
+      }
       if (!job.hasContent) noContent++;
-    } else if (job.status === 'failed') failed++;
+    } else if (job.status === 'failed') {
+      failed++;
+      recovery = { failedAt: finish, reason: job.reason, source: job.source, confirmed: job.confirmed, successes: 0 };
+    }
     else if (job.status === 'expired') expired++;
     else if (job.status === 'superseded' || job.status === 'cancelled') cancelled++;
     if ((job.status === 'done' || job.status === 'failed') && finish >= job.createdAt) latencies.push(finish - job.createdAt);
@@ -254,12 +269,13 @@ function reviewReport(jobs: Review[], start: number, end: number, rejectedOperat
   return {
     reviews: { completed, failed, completionRate: ratio(completed, completed + failed), cancelled, expired, queued, running, noContent, rejectedOperations },
     health: { oldestQueuedMs, p50Ms: percentile(0.5), p95Ms: percentile(0.95), consecutiveFailures },
+    recovery,
   };
 }
 
 // 仅使用候选库中的时间和枚举，原文、提交人、授权版本及完整决策回执不进入报表。
 type CandidateRow = {
-  id: string; createdAt: number; expiresAt: number; firstShownAt?: number;
+  id: string; jobId?: string; createdAt: number; expiresAt: number; firstShownAt?: number;
   decidedAt?: number; decision?: Decision; reason?: Reason;
 };
 type Candidate = {
@@ -375,23 +391,43 @@ export async function dailyMetrics(store: ContextStore, scopes: string[], day: s
   }
 }
 
+type Detail = { at: number; source: Source; task?: number; attempts?: number; reason?: Failure; confirmed?: boolean };
+function bucket() {
+  return {
+    calls: [] as Call[], jobs: [] as Review[], candidates: [] as Candidate[], changes: [] as Change[],
+    rejectedOperations: 0, cleanupFailures: 0, rollbacksToday: 0,
+    denied: { unauthorized: 0, daily_cap: 0, expired: 0, disabled: 0, system: 0, other: 0 },
+    details: {} as Record<string, Detail[]>,
+  };
+}
+
 async function aggregate(store: ContextStore, scopes: string[], day: string, start: number, now: number) {
   const end = Math.min(now, start + 86_400_000 - 1);
-  const calls: Call[] = [];
-  const jobs: Review[] = [];
-  const candidates = new Map<string, Candidate>();
-  const changes: Change[] = [];
-  let rejectedOperations = 0, cleanupFailures = 0, rollbacksToday = 0;
-  const denied = { unauthorized: 0, daily_cap: 0, expired: 0, disabled: 0, system: 0, other: 0 };
+  const labels = reviewLabels();
+  let taskNumber = 0;
+  const groups = { business: bucket(), test: bucket(), unknown: bucket() };
+  const all = bucket();
+  const targets = (source: Source) => [all, groups[source]];
+  function detail(code: string, row: Detail) {
+    for (const group of targets(row.source)) (group.details[code] ??= []).push(row);
+  }
   for (const scope of new Set(scopes)) {
-    const ledger = await store.list<LedgerRow>(scope, 'learning_ledger');
-    const applied = ledgerChanges(ledger.map(r => r.record), start, end, now);
-    for (const change of applied.changes) changes.push(change);
-    rollbacksToday += applied.rollbacksToday;
+    const tasks = new Map<string, { source: Source; task: number; callReason?: (attempt: number, round: number) => Failure }>();
+    const sourceOf = (jobId?: string) => jobId ? tasks.get(key(jobId))?.source ?? 'unknown' : 'unknown';
+    const candidates = new Map<string, Candidate & { source?: Source }>();
     const rejectionCounts = new Map<string, { total: number; notices: number }>();
     for (const { record: job } of await store.list<ReviewJob>(scope, 'learning_review')) {
       const { status, createdAt, startedAt, finishedAt, lines } = job;
-      jobs.push({ status, createdAt, startedAt, finishedAt, hasContent: !!lines?.length });
+      const { callReason, ...classification } = labels(job);
+      const task = ++taskNumber;
+      const attempts = count(job.attempts) ? job.attempts : 0;
+      if (job.id) tasks.set(key(job.id), { task, source: classification.source, callReason });
+      for (const group of targets(classification.source)) {
+        group.jobs.push({ status, createdAt, startedAt, finishedAt, task, attempts, hasContent: !!lines?.length, ...classification });
+      }
+      if (status === 'failed' && count(finishedAt) && finishedAt >= start && finishedAt <= end) {
+        detail('review_failed', { at: finishedAt, task, attempts, ...classification });
+      }
       // 兼容仍上报整个 rejected 长度的生产者。只移除明确的系统提示，不从数组推断拒绝事件。
       if (Array.isArray(job.rejected) && job.rejected.length) {
         const notices = job.rejected.filter(s => typeof s === 'string' &&
@@ -399,14 +435,25 @@ async function aggregate(store: ContextStore, scopes: string[], day: string, sta
         if (notices) rejectionCounts.set(key(key(job.id), job.attempts), { total: job.rejected.length, notices });
       }
     }
+    const ledger = (await store.list<LedgerRow>(scope, 'learning_ledger')).map(row => row.record);
+    const entrySources = new Map(ledger.map(row => [row.id, sourceOf(row.jobId)]));
+    for (const rows of groupBy(ledger, row => entrySources.get(row.rollbackOf ?? row.id) ?? 'unknown')) {
+      const first = rows[0]!;
+      const applied = ledgerChanges(rows, start, end, now);
+      for (const group of targets(entrySources.get(first.rollbackOf ?? first.id) ?? 'unknown')) {
+        for (const change of applied.changes) group.changes.push(change);
+        group.rollbacksToday += applied.rollbacksToday;
+      }
+    }
     for (const { record: c } of await store.list<CandidateRow>(scope, 'learning_candidate')) {
-      if (c.createdAt <= now) candidates.set(key(scope, key(c.id)), candidateState(c, now));
+      if (c.createdAt <= now) candidates.set(key(scope, key(c.id)), { ...candidateState(c, now), source: sourceOf(c.jobId) });
     }
     for (const { record: e } of await store.list<Receipt>(scope, 'learning_event')) {
       if (!count(e?.at) || e.at > now) continue;
       if (e.type === 'candidate_shown' || e.type === 'decision') {
         const id = key(scope, e.candidate);
         const c = candidates.get(id) ?? {};
+        if (e.job) c.source ??= tasks.get(e.job)?.source;
         if (e.type === 'candidate_shown') {
           c.shownAt ??= e.at;
           c.createdAt ??= e.createdAt;
@@ -418,17 +465,54 @@ async function aggregate(store: ContextStore, scopes: string[], day: string, sta
       }
       if (e.at < start || e.at > end) continue;
       if (e.type === 'call' && typeof e.job === 'string' && count(e.attempt) && count(e.round)) {
-        calls.push(callReceipt(e, key(scope, e.job), e.at, priceSnapshot(e.price)));
+        if (!tasks.has(e.job)) tasks.set(e.job, { source: 'unknown', task: ++taskNumber });
+        const { source, task, callReason } = tasks.get(e.job)!;
+        const call = callReceipt(e, key(scope, e.job), e.at, priceSnapshot(e.price));
+        for (const group of targets(source)) group.calls.push(call);
+        const verified = call.failure === 'unknown' ? callReason?.(e.attempt, e.round) : undefined;
+        const confirmed = !!verified && verified !== 'unknown';
+        const row = { source, task, at: e.at, attempts: e.attempt, reason: confirmed ? verified : call.failure, confirmed };
+        if (call.failed) detail('call_failed', row);
+        if (call.truncated) detail('truncated', row);
+        if (!call.usage) detail('missing_usage', row);
+        if (!call.price) detail('unpriced', row);
       }
       if (e.type === 'rejection' && count(e.count)) {
         const info = rejectionCounts.get(key(e.job, e.attempt));
-        rejectedOperations += info?.total === e.count ? e.count - info.notices : e.count;
+        for (const group of targets(tasks.get(e.job)?.source ?? 'unknown')) {
+          group.rejectedOperations += info?.total === e.count ? e.count - info.notices : e.count;
+        }
       }
-      if (e.type === 'cleanup_failed') cleanupFailures++;
-      if (e.type === 'denied') denied[denial(e.reason)]++;
+      if (e.type === 'cleanup_failed' || e.type === 'denied') {
+        for (const group of targets('unknown')) {
+          if (e.type === 'cleanup_failed') group.cleanupFailures++;
+          else group.denied[denial(e.reason)]++;
+        }
+        detail(e.type === 'denied' ? denial(e.reason) : e.type, { at: e.at, source: 'unknown' });
+      }
+    }
+    for (const candidate of candidates.values()) {
+      for (const group of targets(candidate.source ?? 'unknown')) group.candidates.push(candidate);
     }
   }
-  const { reviews, health } = reviewReport(jobs, start, end, rejectedOperations);
+  const summarize = (group: ReturnType<typeof bucket>) => summarizeDay(group, day, start, end, now);
+  return { ...summarize(all), bySource: {
+    business: summarize(groups.business), test: summarize(groups.test), unknown: summarize(groups.unknown),
+  } };
+}
+
+function summarizeDay(group: ReturnType<typeof bucket>, day: string, start: number, end: number, now: number) {
+  const { jobs, calls, changes, rollbacksToday, candidates, rejectedOperations, denied, cleanupFailures, details } = group;
+  const { reviews, health, recovery } = reviewReport(jobs, start, end, rejectedOperations);
+  if (health.consecutiveFailures > 1) {
+    details.consecutive_failures = jobs.filter(job => job.status === 'failed' && count(job.finishedAt) && job.finishedAt <= end)
+      .slice(-health.consecutiveFailures).map(({ finishedAt, attempts, reason, source, confirmed, task }) =>
+        ({ at: finishedAt!, attempts, reason, source, confirmed, task }));
+  }
+  for (const rows of Object.values(details)) {
+    rows.sort((left, right) => right.at - left.at);
+    rows.splice(20);
+  }
   const usage = usageReport(calls);
   const cost = costReport(calls);
   const anomalies = Object.entries({
@@ -436,6 +520,6 @@ async function aggregate(store: ContextStore, scopes: string[], day: string, sta
     call_failed: usage.failedCalls, truncated: usage.truncatedCalls, missing_usage: usage.missingUsage,
     unpriced: cost.unpricedCalls, cleanup_failed: cleanupFailures, ...denied,
   }).filter(([, n]) => n > 0).map(([code, count]) => ({ code, count }));
-  return { day, reviews, candidates: candidateReport([...candidates.values()], start, end, now),
+  return { day, reviews, recovery, details, candidates: candidateReport(candidates, start, end, now),
     changes: changeReport(changes, rollbacksToday), usage, cost, health: { ...health, denied, cleanupFailures }, anomalies };
 }

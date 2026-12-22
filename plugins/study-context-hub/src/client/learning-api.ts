@@ -73,7 +73,16 @@ export type Share = { reviewToken: string } & (
 )
 export interface PurgePreview { previewId: string; counts: Record<string, number>; expiresAt: number }
 export interface PurgeReceipt { id: string; status: 'completed' | 'pending' | 'failed'; counts: Record<string, number> }
+export type ReportSource = 'business' | 'test' | 'unknown'
+interface Incident {
+  source: ReportSource
+  reason?: string
+  confirmed?: boolean
+}
 export interface DailyMetrics {
+  bySource?: Record<ReportSource, DailyMetrics>
+  recovery?: (Incident & { failedAt: number; firstSuccessAt?: number; successes: number }) | null
+  details?: Record<string, (Incident & { at: number; task?: number; attempts?: number })[]>
   day: string
   reviews?: { completionRate: number | null; completed: number; failed: number }
   candidates?: { coverageRate: number | null; evaluated: number; shown: number; accepted: number; edited: number; rejected: number; deferred: number }

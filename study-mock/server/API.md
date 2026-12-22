@@ -390,6 +390,10 @@ Body：
 | POST methods/:name/{pin,lock,archive,restore} | 试点或成员关系变更后须提交当时的 reviewToken 和 fingerprint，冲突返回 409。共享方法只能通过共享台账管理 |
 | GET ledger、POST ledger/:id/rollback | 默认个人。企业管理员用 scope=shared 查询和撤销本组织共享变更。撤销原因 reason 可填 correction 或 cleanup |
 | POST purge/preview → POST purge → GET purge/:id | 先提交 scope（personal 或 shared）取得 5 分钟预览，再提交 scope、previewId、requestId、confirm=true。回执区分 pending、failed、completed。跨账号或预览过期要重新确认 |
-| GET metrics?day=YYYY-MM-DD | 企业管理员日汇总，按北京时间归日。未定价显示 null。模型真实账单差额只在已有账单回执时可用 |
+| GET metrics?day=YYYY-MM-DD | 企业管理员日汇总，按北京时间归日。含分来源统计、恢复记录和异常详情。未定价显示 null。模型真实账单差额只在已有账单回执时可用 |
+
+日报保留原有企业合计字段。新增 `bySource.business`、`bySource.test`、`bySource.unknown`，各组复用相同统计口径。复盘以任务结束日为准，调用以开始日为准。评价沿用首次展示日，撤销追溯原生效日。工作台标准会话归入业务，已标记的内测会话单列。无法关联复盘任务的记录归入来源待确认。详见[日报说明](../../docs/reports/learning-daily-report.md)。
+
+`recovery` 为所选日最近一次失败的时间、原因、来源和当日同来源的后续成功次数及首次成功时间。当天无失败时为 null。企业合计页面分别展示每组的恢复状态。`details` 按异常类型提供最近 20 条记录，毫秒时间戳，任务序号仅在本次响应中有效。汇总和分组共用序号，均不暴露真实任务号、会话号、个人内容或上游报错原文。
 
 共享方法在后端用 `shared.<name>`，与个人同名条目独立。Harness 目录按技能命名规则映射。个人类型限制继续生效。价格、容量等事实以及强制规则仍走原业务确认与发布流程。管理接口见 [Spawner 说明](../../services/spawner/README.md)，试点及离线恢复见[操作记录](../../docs/reports/learning-engine-enterprise-pilot.md)。
