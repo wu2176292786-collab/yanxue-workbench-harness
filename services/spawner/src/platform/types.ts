@@ -74,6 +74,45 @@ export interface PlatformModelRow {
   created_at: Date;
 }
 
+export type PlatformModelHealthStatus = "ok" | "bad";
+
+export interface PlatformModelHealthRow {
+  model_name: string;
+  status: PlatformModelHealthStatus;
+  latency_ms: number | null;
+  message: string | null;
+  checked_at: Date;
+  consecutive_failures: number;
+}
+
+export interface RouteMemberRow {
+  group_id: string;
+  model_name: string;
+  /** 非空 = 管理台添加的模型；空 = 内置模型（名字固定）。 */
+  platform_model_id: string | null;
+  priority: number;
+}
+
+export interface RouteGroupRow {
+  id: string;
+  name: string;
+  kind: "text";
+  created_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+  members: RouteMemberRow[];
+}
+
+export interface RouteGroupMemberInput {
+  modelName: string;
+  priority: number;
+}
+
+export interface RouteGroupInput {
+  name: string;
+  members: RouteGroupMemberInput[];
+}
+
 export interface PlatformPluginRow {
   id: string;
   package_name: string;

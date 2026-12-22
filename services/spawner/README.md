@@ -186,3 +186,15 @@ UPDATE users SET role = 'admin' WHERE lower(username) = lower('你的用户名')
   `docs/deploy/m3-wave4-report.md`。
 - **TASK-3.6（已完成）**：`InstanceManager.deleteUserData` 严格复核卷与密钥；
   `audit_log.actor_user_id` 不设外键，脱敏记录保留。
+
+## 管理台模型与路由组评测（eval）
+
+按功能重要性（P0 红线 / P1 核心 / P2 体验 / P3 细节）加权的自动化评测，含生命周期钩子与多轮循环：
+
+```sh
+npm run test:eval                 # 评估框架自测（不需要数据库）
+npm run eval:routes -- --list     # 查看用例与权重
+npm run eval:routes -- --loop 3 --out /tmp/yx-route-eval
+```
+
+测试计划、评分门禁、hooks / loop 说明与基线见 `evals/route-groups/TEST-PLAN.md`。
