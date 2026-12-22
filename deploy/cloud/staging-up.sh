@@ -21,7 +21,14 @@
 #
 # 零费用保证：staging-up.sh 写出的 provider-upstream.env 永远是 mock 值
 # （http://mock-upstream:18899/v1 + mock-upstream-key），且脚本不接受任何
-# 覆盖参数——预发没有真实上游密钥的输入路径，secret 面设计上就不存在。
+# 覆盖参数——配置面（.env.staging / 宿主配置树 / mock 上游）没有真实上游
+# 密钥的输入路径。
+#
+# ⚠️ 安全边界实话：这【不等于】预发是安全隔离边界。预发与生产挂同一个
+# /var/run/docker.sock——拿到预发 spawner 的执行权等于拿到宿主 root 等价
+# 能力，对生产容器/密钥卷为所欲为。docker.sock 这条宿主通道的残余风险待
+# 批次 4 问题 2-2（socket proxy / rootless）收口；在此之前预发机器的信任
+# 等级 = 生产机器，不要用预发验证不可信代码。详见 README「预发环境」节首。
 #
 # 有意不做（README「预发环境」一节有完整清单）：
 #   - nftables 二层白名单：表名 bridge yx_tenant 全局唯一，预发应用会覆盖生产
@@ -37,6 +44,9 @@ CLOUD_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$CLOUD_DIR/../.." && pwd)"
 cd "$CLOUD_DIR"
 
+fail() { echo "[staging-up] FAIL: $*" >&2; exit 1; }
+step() { echo; echo "==[staging-up]== $*"; }
+
 PROJECT=yx-staging
 ENV_FILE=.env.staging
 HOST_ROOT_DEFAULT=/var/lib/yx-staging
@@ -50,11 +60,13 @@ if [ -n "${YX_STAGING_COMPOSE_EXTRA:-}" ]; then
   EXTRA_COMPOSE_ARGS="-f ${YX_STAGING_COMPOSE_EXTRA}"
   echo "[staging-up] 验证叠加层生效：${YX_STAGING_COMPOSE_EXTRA}（非生产路径）"
 fi
-# shellcheck disable=SC2086
-COMPOSE="docker compose -p $PROJECT -f docker-compose.yml $EXTRA_COMPOSE_ARGS --env-file $ENV_FILE --env-file release-manifest.env"
-
-fail() { echo "[staging-up] FAIL: $*" >&2; exit 1; }
-step() { echo; echo "==[staging-up]== $*"; }
+# 预发 compose 唯一调用通道（staging-env-guard.sh）：
+#   - 每次调用前 env -u 屏蔽全部继承的 YX_* shell 变量——operator 环境残留/
+#     误 export 的生产值无法击穿 --env-file（PR #33 返修 P1-2 实证路径）；
+#   - 白名单旋钮（平台/镜像标签/超时等不触碰隔离边界的构建参数）原样透传。
+# shellcheck source=deploy/cloud/staging-env-guard.sh
+. "$CLOUD_DIR/staging-env-guard.sh"
+STAGING_COMPOSE_EXTRA_ARGS="$EXTRA_COMPOSE_ARGS"
 
 MODE=up
 for arg in "$@"; do
@@ -72,12 +84,25 @@ docker compose version >/dev/null 2>&1 || fail "docker compose（v2）不可用"
 # 宿主配置树根目录可用环境变量覆盖（本机验证用）：YX_STAGING_HOST_ROOT。
 # 该覆盖值同时写进 .env.staging 的 YX_HOST_ETC 等变量，保持一处来源。
 HOST_ROOT="${YX_STAGING_HOST_ROOT:-$HOST_ROOT_DEFAULT}"
+# fail-closed（PR #33 返修 P1-2）：宿主配置树根必须含 yx-staging 路径段——
+# 指到 /etc、/ 或生产树形状的路径直接拒绝，宁可不起栈也不能把 mock 密钥
+# 写进生产目录或把预发挂上生产配置。
+case "$HOST_ROOT" in
+  *yx-staging*) ;;
+  *) fail "宿主配置树根 $HOST_ROOT 不含 yx-staging 字样——拒绝继续（用默认 /var/lib/yx-staging 或含 yx-staging 的验证目录）" ;;
+esac
 
 gen_hex() { openssl rand -hex 32; }
 env_set() {
   # env_set <key> <value> —— 缺失或空值才写入，已有值保留（密钥不轮换）。
   local key="$1" val="$2"
   if grep -q "^${key}=.\\+" "$ENV_FILE" 2>/dev/null; then return 0; fi
+  env_force "$key" "$val"
+}
+env_force() {
+  # env_force <key> <value> —— 无条件覆盖：隔离变量专用（PR #33 返修 P1-2）。
+  # .env.staging 里的既有值不管是不是手改/误复制的生产值，一律回到预发偏移。
+  local key="$1" val="$2"
   if grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
     sed -i.bak -e "s|^${key}=.*|${key}=${val}|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
   else
@@ -110,20 +135,26 @@ init_env() {
   # 雷达默认 0：预发不接入真实数据源，额度关门双保险
   env_set YX_RADAR_DAILY_CALL_LIMIT "0"
   env_set YX_RADAR_DAILY_COIN_LIMIT "0"
-  # ── 隔离偏移（本文件存在的全部理由）──
-  env_set YX_NET_PREFIX "yx-staging"
-  env_set YX_TENANT_IPBASE "172.32.41"
-  env_set YX_CADDY_PORTMAP "127.0.0.1:19500:9500"
-  env_set YX_CADDY_RELAY_PORTMAP "127.0.0.1:19443:9500"
-  env_set YX_LITELLM_ADMIN_PORT "19511"
-  env_set YX_INSTANCE_PUBLIC_PORT "19500"
-  env_set YX_LITELLM_CONTAINER_NAME "yx-staging-litellm-1"
-  env_set YX_HOST_ETC "${HOST_ROOT}/etc"
-  env_set YX_HOST_INSPIRATION "${HOST_ROOT}/inspiration-mirror"
-  env_set YX_HOST_GATEWAY_DIR "${HOST_ROOT}/gateway"
+  # ── 隔离偏移（本文件存在的全部理由）：env_force 无条件覆盖——手改 .env.staging、
+  # 复制生产 .env、上次运行残留一律回到预发偏移值（PR #33 返修 P1-2：env_set 的
+  # 「非空保留」让 YX_HOST_ETC=/etc/yx 可存活，预发会真的去读生产密钥树）。
+  # 密钥保留 env_set 缺失才写：它们不是成本面（成本密钥在宿主树
+  # provider-upstream.env，每次 up 强制重写为 mock）。
+  env_force YX_NET_PREFIX "yx-staging"
+  env_force YX_TENANT_IPBASE "172.32.41"
+  env_force YX_CADDY_PORTMAP "127.0.0.1:19500:9500"
+  env_force YX_CADDY_RELAY_PORTMAP "127.0.0.1:19443:9500"
+  env_force YX_LITELLM_ADMIN_PORT "19511"
+  env_force YX_INSTANCE_PUBLIC_PORT "19500"
+  env_force YX_LITELLM_CONTAINER_NAME "yx-staging-litellm-1"
+  env_force YX_HOST_ETC "${HOST_ROOT}/etc"
+  env_force YX_HOST_INSPIRATION "${HOST_ROOT}/inspiration-mirror"
+  env_force YX_HOST_GATEWAY_DIR "${HOST_ROOT}/gateway"
+  # 实例归属（P0）：预发 spawner 对账只许清理 yx-staging 的实例容器。
+  env_force YX_INSTANCE_OWNER "yx-staging"
   # 预发规模：预热池关掉（省内存），实例上限调低——验证不需要容量。
-  env_set YX_PREWARM_SIZE "0"
-  env_set YX_MAX_INSTANCES "4"
+  env_force YX_PREWARM_SIZE "0"
+  env_force YX_MAX_INSTANCES "4"
   chmod 0600 "$ENV_FILE"
 }
 
@@ -161,9 +192,13 @@ EOF
   # seccomp profile：实例创建时 docker CLI 从容器内读宿主机同路径文件。
   install -m 0644 "$REPO_ROOT/deploy/security/seccomp-bwrap.json" "${HOST_ROOT}/etc/seccomp-bwrap.json"
   # gateway 目录副本：spawner 的定价双写目标是这个目录里的 litellm-config.yaml
-  #（rw 挂载）。必须独立副本——直挂生产仓库副本会让预发管理台改写生产网关配置。
-  cp -p "$REPO_ROOT/deploy/gateway/litellm-config.yaml" "${HOST_ROOT}/gateway/litellm-config.yaml" 2>/dev/null || true
-  cp -pr "$REPO_ROOT/deploy/gateway/hooks" "${HOST_ROOT}/gateway/hooks" 2>/dev/null || true
+  #（rw 挂载），litellm 容器也只读挂这副（PR #33 返修 P2-2）——预发管理台
+  # 改价写副本、重启 litellm 后真的生效，仓库/生产副本不被改。
+  # 只在缺失时播种：预发副本是「可改状态」，重跑 up 不得覆盖管理台的改价。
+  [ -f "${HOST_ROOT}/gateway/litellm-config.yaml" ] || \
+    cp -p "$REPO_ROOT/deploy/gateway/litellm-config.yaml" "${HOST_ROOT}/gateway/litellm-config.yaml" 2>/dev/null || true
+  [ -d "${HOST_ROOT}/gateway/hooks" ] || \
+    cp -pr "$REPO_ROOT/deploy/gateway/hooks" "${HOST_ROOT}/gateway/hooks" 2>/dev/null || true
   echo "  mock 密钥树就绪（provider-upstream/search-upstream/litellm-ui/seccomp/gateway 副本）"
 }
 
@@ -240,7 +275,7 @@ EOF_MANIFEST
   # 而预发验证的是默认链；带钉服务在生产由 deploy.sh 处理）。
   BUILD_LIST="web-proxy browser photo-deck study-press spawner gateway-front study-backend"
   # shellcheck disable=SC2086
-  $COMPOSE build $BUILD_LIST || fail "服务镜像构建失败"
+  compose_isolated build $BUILD_LIST || fail "服务镜像构建失败"
   sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "yx-spawner:$YX_TAG" \
     || fail "实例和管理台插件清单校验失败"
   rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"
@@ -263,9 +298,9 @@ fi
 
 # ── 起栈 ─────────────────────────────────────────────────────────────────
 step "起预发栈（compose 项目 $PROJECT）"
-$COMPOSE up -d litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
-  $COMPOSE up -d litellm-pg spawner-pg redis mock-upstream
-$COMPOSE up -d litellm
+compose_isolated up -d litellm-pg spawner-pg redis mock-upstream 2>/dev/null || \
+  compose_isolated up -d litellm-pg spawner-pg redis mock-upstream
+compose_isolated up -d litellm
 echo "  等待 litellm 就绪…"
 LITELLM_ADMIN_PORT="$(grep -E '^YX_LITELLM_ADMIN_PORT=' "$ENV_FILE" | tail -1 | cut -d= -f2)"
 LITELLM_ADMIN_PORT="${LITELLM_ADMIN_PORT:-19511}"
@@ -277,14 +312,14 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs ${PROJECT}-litellm-1）"
   sleep 2
 done
-$COMPOSE up -d gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy \
+compose_isolated up -d gateway-front study-backend browser web-proxy photo-deck study-press spawner caddy \
   || fail "compose up 失败"
 
 # ── 数据库迁移（与生产同一步骤）────────────────────────────────────────────
 step "Spawner 数据库迁移"
-$COMPOSE stop -t 10 spawner >/dev/null 2>&1 || true
-$COMPOSE run --rm --no-deps -T spawner node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
-$COMPOSE up -d spawner || fail "spawner 启动失败"
+compose_isolated stop -t 10 spawner >/dev/null 2>&1 || true
+compose_isolated run --rm --no-deps -T spawner node_modules/.bin/tsx src/migrate-cli.ts || fail "迁移失败"
+compose_isolated up -d spawner || fail "spawner 启动失败"
 
 # ── nftables 有意不做 ─────────────────────────────────────────────────────
 # bridge yx_tenant 表名全局唯一（模板硬编码），预发应用会覆盖生产的规则。

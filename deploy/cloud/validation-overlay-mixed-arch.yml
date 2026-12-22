@@ -1,0 +1,30 @@
+# 验证叠加层：混合架构验证机（如 Apple Silicon 上的 Lima arm64 VM）。
+#
+# ⚠️ 仅验证用途，永不用于生产。生产 amd64 服务器上 base 文件的
+# `platform: ${YX_TARGET_PLATFORM:-linux/amd64}` 默认链已经是全部真相。
+#
+# 什么时候需要它：验证机架构是 arm64，`YX_TARGET_PLATFORM=linux/arm64` 让
+# 大部分服务原生构建/运行——但 study-backend / study-press 的镜像内容语义
+# 是 amd64-only（ncnn 超分 wheelhouse 只产 x86_64 轮子）。不 pin 时 compose
+# 会以 linux/arm64 平台要求启动 amd64 镜像，containerd 拒绝创建。本叠加层
+# 把这两个服务钉回 amd64，容器经 QEMU binfmt 仿真运行（慢，仅验证编排/
+# 隔离语义，不代表生产性能）。
+#
+# 用法（与 staging-up.sh 的 YX_STAGING_COMPOSE_EXTRA 旋钮一致）：
+#   export YX_TARGET_PLATFORM=linux/arm64
+#   export YX_INSTANCE_START_TIMEOUT_MS=120000   # QEMU 仿真下实例启动慢
+#   export YX_STAGING_COMPOSE_EXTRA=deploy/cloud/validation-overlay-mixed-arch.yml
+#   bash staging-up.sh --init && bash staging-up.sh --build
+# prod-sim（yx-cloud 项目）侧同样以 -f 叠加：
+#   docker compose -p yx-cloud -f docker-compose.yml \
+#     -f validation-overlay-mixed-arch.yml \
+#     --env-file .env --env-file release-manifest.env up -d
+#
+# 验证过的环境（2026-12-21 工作包 1-5）：Lima vz VM「gvisor-spike」
+# （macOS arm64 宿主，6C/8G，QEMU binfmt 已注册），双栈全绿冒烟见
+# deploy/cloud/README.md「预发环境」节。
+services:
+  study-backend:
+    platform: linux/amd64
+  study-press:
+    platform: linux/amd64

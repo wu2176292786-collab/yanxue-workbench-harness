@@ -29,9 +29,11 @@ if [ -z "$HOST_ROOT" ] && [ -f "$ENV_FILE" ]; then
 fi
 HOST_ROOT="${HOST_ROOT:-/var/lib/yx-staging}"
 
-echo "==[staging-down]== 预发实例容器（按网络归属识别）"
+echo "==[staging-down]== 预发实例容器（按网络归属 + spawner 管理标签识别）"
 # 先记实例卷名再删容器：实例容器在 compose 项目之外，compose down 管不到。
-INSTANCES="$(docker ps -aq --filter "network=${PROJECT}-tenant-net" 2>/dev/null || true)"
+# 必须加 managed 标签过滤：spawner 等基建容器也接入 tenant-net，
+# 只按网络选会把基建容器提前 rm -f（compose down 失去对它们的账）。
+INSTANCES="$(docker ps -aq --filter "network=${PROJECT}-tenant-net" --filter "label=yx.spawner.managed=true" 2>/dev/null || true)"
 INST_VOLUMES=""
 if [ -n "$INSTANCES" ]; then
   for c in $INSTANCES; do

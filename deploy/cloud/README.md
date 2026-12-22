@@ -365,6 +365,15 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 在生产机上首次以真实形态运行——预发让「整栈起得来、冒烟过得了」这件事在
 生产部署之前就能验证。
 
+> ⚠️ **安全边界实话**：预发**不是安全隔离边界**。预发 spawner 与生产
+> spawner 挂载的是同一个 `/var/run/docker.sock`——拿到预发 spawner 的
+> 执行权等于拿到宿主 root 等价能力（可对生产容器/卷为所欲为）。「预发绝不
+> 读生产密钥」的保证只覆盖**配置面**（`.env.staging` 独立随机、宿主配置树
+> 偏移、mock 上游写死），不覆盖 docker.sock 这条宿主通道。该残余风险待
+> 批次 4 问题 2-2（socket proxy / rootless）收口，届时两栈共享的也只是
+> 一个无权 socket。在此之前：预发机器的信任等级 = 生产机器，不要拿预发做
+> 不可信代码的验证场。
+
 **不是**独立机器、不是第二份 compose 文件：预发复用同一个
 `docker-compose.yml`，隔离全部来自插值变量偏移（生产默认值逐字节不变，
 `scripts/check-compose.mjs` 检查 12 双向断言）。隔离面：
@@ -377,7 +386,14 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 | 数据卷 | `yx-cloud_*` | `yx-staging_*` | compose 项目前缀，数据库/业务数据天然隔离 |
 | 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 永远是 mock 值（staging-up.sh 写死，没有真实上游密钥的输入路径） |
 | 密钥/会话 | `.env` | `.env.staging` 独立随机 | 密码/令牌/签名密钥全部独立 |
-| 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；归属按网络判定，拆栈只删接入预发网络的 |
+| 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；**归属按 owner 标签判定**（见下） |
+| 实例归属标签 | `yx.spawner.owner=yx-cloud` | `yx.spawner.owner=yx-staging` | `YX_INSTANCE_OWNER`（spawner 给自建实例容器/卷打标签；**对账清理只动自己 owner 的**，另一栈的容器绝不回收）。**存量兼容**：无 owner 标签的容器视为默认 owner `yx-cloud`——生产升级后老实例被原样收养，预发 spawner 永不碰无标签容器 |
+
+**owner 标签是双栈共存的生死线**：spawner 启动对账（reconcile）语义是
+「我管理的容器里，凡是 DB 里没有行的，一律删除」。双栈同机时若只看
+`managed=true`，任何一栈重启都会把另一栈的实例当孤儿删光。owner 过滤
+保证：yx-cloud 的对账只看得见 yx-cloud（含无标签存量），yx-staging 只看
+得见 yx-staging。
 
 **镜像与生产同源**：预发与生产读同一份 `release-manifest.env`（标签=提交号
 批次标签），预发验证的就是生产将跑的镜像。「先预发后生产」的发布工作流：
@@ -399,18 +415,27 @@ bash deploy.sh
 
 **预发冒烟**（`staging-smoke.sh`）：生产同款 smoke.sh 经环境变量切换到预发
 项目（`YX_SMOKE_PROJECT/IPBASE/NET/PORT/ENV_FILE`，生产默认值不变）。
-`--quick` 无实例层；`--skip-l2` 跳过 nftables/bwrap 用例——**预发默认不加
-`--skip-l2`，二层用例会如实 FAIL**，理由：预发有意不配 nftables（见下），
-而「能跑二层」与「不能跑二层」不能用同一个沉默结果。验证预发时显式加
-`--skip-l2`，或把二层失败当作预期核对项。
+`--quick` 无实例层；`--skip-l2` **只**跳过依赖 nftables 的实例间二层
+互访断言（bwrap/seccomp 用例与 nftables 无关，任何模式下都照常执行）——
+且 SKIP 输出会如实写明「预发无 nftables，实例二层互访未隔离」。
+⚠️ **预发冒烟通过不能替代生产的二层验证**：未跳过的完整 smoke（含二层
+矩阵）必须在生产发布窗口内跑一遍——预发有意不配 nftables（见下），它
+永远证明不了生产的二层隔离。
 
 **有意不做 / 已知限制**：
 
 - **nftables 二层白名单预发不适用**：表名 `bridge yx_tenant` 全局唯一
   （`deploy/security/nftables` 模板硬编码），预发应用会覆盖生产规则——
   属范围外问题（该目录不在本工作包范围）。预发的实例互访隔离只有
-  internal 网络一层；smoke 的 nftables/bwrap 用例用 `--skip-l2` 跳过。
-  修它需要先参数化表名（连同 verify 脚本），建议单独立项。
+  internal 网络一层；smoke 里只有 nftables 用例受 `--skip-l2` 影响，
+  bwrap/seccomp 用例照常执行。修它需要先参数化表名（连同 verify 脚本），
+  建议单独立项。
+- **litellm 配置预发是独立副本**：litellm 的 config/hooks 挂载走
+  `YX_HOST_GATEWAY_DIR` 插值——预发指向宿主树里的副本（`staging-up.sh`
+  首次从仓库播种，之后不覆盖）。这样预发管理台改模型/价格写的是预发副本，
+  重启即生效，仓库与生产配置不受污染；生产默认值 `../gateway` 渲染逐字节
+  不变。代价：仓库网关配置的改动不会自动流进已存在的预发副本——改动后
+  手工删除 `$YX_STAGING_HOST_ROOT/gateway` 再 `staging-up.sh` 重新播种。
 - **A5 付费试点不承载**：预发不验证付费路径，`YX_A5_PILOT_ON` 不进
   `.env.staging`。共享 `release-manifest.env` 的关闭态派生使预发后端挂
   占位目录，与生产默认一致。
@@ -426,6 +451,23 @@ bash deploy.sh
 **什么必须在预发验证**（发布工作流建议）：compose 链改动、镜像构建链改动、
 spawner 迁移/实例生命周期改动、网关/计费接线改动、新服务加入。纯插件
 （实例镜像内）改动可以直接滚动实例验证，不必走整栈预发。
+
+**混合架构验证机复现步骤**（2026-12-21 实证环境：macOS arm64 上的 Lima vz
+VM，6C/8G，docker + QEMU binfmt）。验证机架构与生产不同（arm64）时：
+
+```sh
+export YX_TARGET_PLATFORM=linux/arm64          # 大部分服务原生构建/运行
+export YX_INSTANCE_START_TIMEOUT_MS=120000     # QEMU 仿真下实例启动慢
+# study-backend/study-press 是 amd64-only（ncnn wheelhouse x86_64），
+# 必须用验证叠加层 pin 回 amd64（QEMU 仿真运行）：
+export YX_STAGING_COMPOSE_EXTRA=<仓库>/deploy/cloud/validation-overlay-mixed-arch.yml
+bash staging-up.sh --init && bash staging-up.sh --build
+# prod-sim（yx-cloud 项目）侧用同一个叠加层文件作为 -f 参数。
+```
+
+叠加层已入库：`deploy/cloud/validation-overlay-mixed-arch.yml`（仅验证用途，
+永不用于生产；生产 amd64 机器上不需要它）。注意 QEMU 仿真只验证编排/隔离
+语义，不代表生产性能；runsc（gVisor）在仿真下不可用属于已知限制。
 
 ## 二、回滚
 

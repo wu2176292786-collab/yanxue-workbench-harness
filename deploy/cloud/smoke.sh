@@ -202,7 +202,9 @@ fetch('http://$IP2:3180/', {signal: ctl.signal})
   .catch(() => { console.log('BLOCKED'); process.exit(0) })
 " 2>/dev/null)
   if [ "${YX_SMOKE_SKIP_L2:-0}" = "1" ]; then
-    echo "SKIP  实例1→实例2 二层（nftables）用例（YX_SMOKE_SKIP_L2=1）"
+    # 如实说明缺口：跳过不是因为不可测，而是预发有意不配 nftables
+    #（表名全局唯一会覆盖生产），实例间网络层互访在预发确实未隔离。
+    echo "SKIP  实例1→实例2 二层（nftables）用例——本环境无 nftables，实例二层互访未隔离（YX_SMOKE_SKIP_L2=1）；该断言必须在生产发布窗口内跑未跳过冒烟验证"
   else
     [ "$ISO" = "BLOCKED" ] && ok "实例1→实例2 网络层不可达（nftables）" || bad "实例网络隔离" "实例1→实例2: $ISO（应为 BLOCKED）"
   fi
@@ -223,13 +225,10 @@ fetch('http://'+process.env.IPBASE+'.10:4000/v1/models').then(r => { console.log
 " 2>/dev/null)
   echo "$GW_IN" | grep -q REACHABLE && ok "实例→网关前端可达" || bad "实例→网关" "$GW_IN"
 
-  # bwrap 存活检查（Path B 终证）
+  # bwrap 存活检查（Path B 终证）：seccomp/bwrap 已部署即可验证，与 nftables
+  # 无关——不随 --skip-l2 跳过（PR #33 返修 P2-1：预发也必须测到它）。
   BWRAP=$(docker exec "$INST1" bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- /bin/true 2>&1 && echo BWRAP_OK || echo BWRAP_FAIL)
-  if [ "${YX_SMOKE_SKIP_L2:-0}" = "1" ]; then
-    echo "SKIP  实例内 bwrap 用例（YX_SMOKE_SKIP_L2=1）"
-  else
-    echo "$BWRAP" | grep -q BWRAP_OK && ok "实例内 bwrap 存活（Path B seccomp 生效）" || bad "bwrap" "$BWRAP"
-  fi
+  echo "$BWRAP" | grep -q BWRAP_OK && ok "实例内 bwrap 存活（Path B seccomp 生效）" || bad "bwrap" "$BWRAP"
 else
   bad "实例容器发现" "inst1=$INST1 inst2=$INST2"
 fi

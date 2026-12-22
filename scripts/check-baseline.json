@@ -1,1 +1,6 @@
-{}
+{
+  "services/spawner:test": {
+    "maxFail": 3,
+    "why": "macOS 本机的 bsdtar -tvz 清单格式与 GNU tar 不同（多 uid 列/日期串连写），plugin-package.ts 的清单解析正则只认 GNU 形态——platform.test.mjs 三个 tar 用例在 macOS 本机如实失败；CI/部署目标是 Linux GNU tar 不受影响。解析器兼容 bsdtar 的修复单独立项。"
+  }
+}

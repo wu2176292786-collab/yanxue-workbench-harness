@@ -198,8 +198,11 @@ services:
     pids_limit: 256
     logging: *default-logging
     volumes:
-      - ../gateway/litellm-config.yaml:/app/config.yaml:ro
-      - ../gateway/hooks:/app/hooks:ro
+      # 网关配置与钩子（PR #33 返修 P2-2）：与 spawner 的定价双写目标同源
+      # YX_HOST_GATEWAY_DIR——预发读写自己的副本，预发管理台改价重启后真的生效，
+      # 生产副本不被改。默认 ../gateway 与生产逐字节一致。
+      - ${YX_HOST_GATEWAY_DIR:-../gateway}/litellm-config.yaml:/app/config.yaml:ro
+      - ${YX_HOST_GATEWAY_DIR:-../gateway}/hooks:/app/hooks:ro
       - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:ro
     networks:
       - egress-net
@@ -820,6 +823,10 @@ services:
       YX_DECK_API_BASE: ${YX_DECK_API_BASE:-http://${YX_TENANT_IPBASE:-172.32.40}.2:8080/internal/photo-deck}
       YX_INSTANCE_ENDPOINT_MODE: ${YX_INSTANCE_ENDPOINT_MODE:-container-ip}
       YX_INSTANCE_NETWORK: ${YX_NET_PREFIX:-yx}-tenant-net
+      # 实例归属（PR #33 返修 P0）：同机多 compose 项目共用 Docker daemon 时，
+      # spawner 启动对账只许清理本 owner 的实例容器；无 owner 标签的存量容器
+      # 按默认 owner（yx-cloud）处理，生产升级不误删。
+      YX_INSTANCE_OWNER: ${YX_INSTANCE_OWNER:-yx-cloud}
       YX_INSTANCE_MEMORY_MB: ${YX_INSTANCE_MEMORY_MB:-768}
       YX_INSTANCE_PIDS_LIMIT: ${YX_INSTANCE_PIDS_LIMIT:-256}
       YX_MAX_INSTANCES: ${YX_MAX_INSTANCES:-10}

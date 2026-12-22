@@ -646,6 +646,18 @@ if (prod.status === 0) {
     if (!volumesJson.includes('/etc/yx') && !volumesJson.includes('etc/yx')) {
       prodProblems.push('生产渲染 spawner 没有挂载 /etc/yx——宿主配置路径默认值可能漂移')
     }
+    // P2-2 反向金丝雀：litellm 的 config/hooks 挂载默认值必须是仓库 ../gateway
+    // （与偏移前逐字节同形态）——若默认值漂移，生产部署链会被静默改写。
+    const litellmVolumes = JSON.stringify(prodCfg.services?.litellm?.volumes ?? [])
+    if (!litellmVolumes.includes('gateway/litellm-config.yaml') || !litellmVolumes.includes('gateway/hooks')) {
+      prodProblems.push(`生产渲染 litellm 没有挂载仓库 ../gateway 的 config/hooks：${litellmVolumes.slice(0, 200)}`)
+    }
+    // 注意：不能对 bind 源路径做「含 staging 即泄漏」断言——校验机的工作目录
+    // 可能本身就叫 wp-1-5-staging 之类，绝对路径天然含该子串（实证踩过）。
+    // 预发泄漏的可靠信号是 /var/lib/yx-staging 前缀（预发宿主树根），单独断言它。
+    if (litellmVolumes.includes('/var/lib/yx-staging')) {
+      prodProblems.push('生产渲染 litellm 挂载混入预发宿主树路径')
+    }
   }
   if (prodProblems.length) {
     for (const p of prodProblems) fail(`生产默认渲染回归：${p}`)
@@ -702,6 +714,12 @@ if (prod.status === 0) {
       const litellmEnvFile = JSON.stringify(stgCfg.services?.litellm?.env_file ?? '')
       if (!litellmEnvFile.includes('/var/lib/yx-staging/etc/provider-upstream.env')) problems.push(`预发 litellm env_file 不在预发宿主树：${litellmEnvFile.slice(0, 150)}`)
       if (litellmEnvFile.includes('/etc/yx/provider-upstream.env')) problems.push('预发 litellm 仍读生产 /etc/yx/provider-upstream.env——真实上游密钥穿透隔离')
+      // P2-2：litellm 的 config/hooks 必须挂预发宿主树副本（管理台改价写副本即生效），
+      // 不再读仓库 ../gateway（那种形态下改价报告成功但运行配置不变，假成功）。
+      const litellmVolumes = JSON.stringify(stgCfg.services?.litellm?.volumes ?? [])
+      if (!litellmVolumes.includes('/var/lib/yx-staging/gateway/litellm-config.yaml') || !litellmVolumes.includes('/var/lib/yx-staging/gateway/hooks')) {
+        problems.push(`预发 litellm 未挂预发宿主树的 config/hooks 副本：${litellmVolumes.slice(0, 200)}`)
+      }
       const spawnerVolumes = JSON.stringify(stgCfg.services?.spawner?.volumes ?? [])
       if (!spawnerVolumes.includes('/var/lib/yx-staging/etc')) problems.push('预发 spawner 宿主配置路径未偏移')
       if (!spawnerVolumes.includes('/var/lib/yx-staging/gateway')) problems.push('预发 spawner 定价双写目录未偏移——会改写生产网关配置')
