@@ -676,6 +676,9 @@ export function apply(ctx: Context, config: Config): void {
           const headers: Record<string, string> = authHeaders(req, resolveTenantToken())
           if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type'])
           if (req.headers.accept) headers.accept = String(req.headers.accept)
+          if (url.pathname.startsWith('/study/api/learning/') && req.headers['x-yx-learning-client'] === 'pilot-v1') {
+            headers['x-yx-learning-client'] = 'pilot-v1'
+          }
           const browser = req.headers['x-yx-browser-proof']
           if (typeof browser === 'string' && /^\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(browser))
             headers['x-yx-browser-proof'] = browser
@@ -714,7 +717,7 @@ export function apply(ctx: Context, config: Config): void {
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition
           // Keep tenant artwork and project handbooks private, including failed responses.
-          if (pressPath || /^\/study\/api\/assets\/[^/]+\/print-source$/.test(url.pathname) ||
+          if (pressPath || url.pathname.startsWith('/study/api/learning/') || /^\/study\/api\/assets\/[^/]+\/print-source$/.test(url.pathname) ||
               /^\/study\/api\/projects\/[^/]+\/studio\/sheet\/items\/[^/]+\/artwork$/.test(url.pathname) ||
               /^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname) ||
               /^\/study\/api\/projects\/[^/]+\/planning\/student-a5(?:\/|$)/.test(url.pathname)) {

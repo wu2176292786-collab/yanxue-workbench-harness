@@ -1,4 +1,3 @@
-import { invalidateSessionCacheForUser } from "../auth/sessions.ts";
 /**
  * 管理页与用户数据删除（TASK-3.5 / TASK-3.6）+ 运营控制台 v1。
  *
@@ -17,8 +16,10 @@ import type { InstanceManager } from "../instances/manager.ts";
 import type { InstanceStatus } from "../instances/status.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { AppError } from "../errors.ts";
-import { withTransaction } from "../db.ts";
+import { withTransaction, type Queryable } from "../db.ts";
 import { writeAudit } from "../audit.ts";
+import { manageLearning, type LearningConfig } from "./learning.ts";
+import { deliverLearningTask, enqueueLearningTask, hasLearningTasks, listLearningTasks, migrationRequired } from "./learning-tasks.ts";
 import { createInvite, revokeInvite, type CreatedInvite } from "../auth/invites.ts";
 import type { UsageReader, UsageSnapshot } from "./usage.ts";
 import { readLedgerUsage, type UsageStatsReader, type UserUsageRow } from "./stats.ts";
@@ -131,6 +132,7 @@ export interface DeleteUserResult {
   instanceDestroyed: boolean;
   volumeRemoved: boolean;
   keyRevoked: boolean;
+  learningPending: boolean;
 }
 
 /** 以 day（YYYY-MM-DD，北京时间自然日）为终点，向前取 N 天，新的在前。 */
@@ -151,6 +153,8 @@ export class AdminService {
   private readonly imageModels: string[];
   /** true = 用量面板从积分账本读取（与积分页同源，推荐）。 */
   private readonly usageFromLedger: boolean;
+  private readonly learningAdmin: LearningConfig | null;
+  private readonly disconnectUser?: (userId: string) => void;
 
   constructor(deps: {
     pool: Pool;
@@ -159,6 +163,8 @@ export class AdminService {
     stats?: UsageStatsReader | null;
     imageModels?: string[];
     usageFromLedger?: boolean;
+    learningAdmin?: LearningConfig | null;
+    disconnectUser?: (userId: string) => void;
   }) {
     this.pool = deps.pool;
     this.manager = deps.manager;
@@ -166,6 +172,47 @@ export class AdminService {
     this.statsReader = deps.stats ?? null;
     this.imageModels = deps.imageModels ?? [];
     this.usageFromLedger = deps.usageFromLedger ?? false;
+    this.learningAdmin = deps.learningAdmin ?? null;
+    this.disconnectUser = deps.disconnectUser;
+  }
+
+  async learning(actor: SessionUser, input: Record<string, unknown>) {
+    this.assertAdmin(actor);
+    if (!this.learningAdmin) throw new AppError("service_unavailable", { message: "尚未配置学习管理服务。" });
+    return manageLearning(this.pool, this.learningAdmin, actor.userId, input);
+  }
+
+  async learningTasks(actor: SessionUser) {
+    this.assertAdmin(actor);
+    return listLearningTasks(this.pool);
+  }
+
+  async retryLearningTask(actor: SessionUser, requestId: unknown) {
+    this.assertAdmin(actor);
+    if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId)) throw new AppError("invalid_request");
+    if (!this.learningAdmin) throw new AppError("service_unavailable");
+    if (!await hasLearningTasks(this.pool)) throw migrationRequired();
+    const status = await deliverLearningTask(this.pool, this.learningAdmin, requestId, actor.userId);
+    return { requestId, status };
+  }
+
+  private async syncPending(requestId: string | undefined): Promise<boolean> {
+    if (!requestId) return false;
+    if (!this.learningAdmin) return true;
+    // 本地变更已提交。网络故障、并发领取或更早的任务未完成时，留给后台重试。
+    return await deliverLearningTask(this.pool, this.learningAdmin, requestId).catch(() => "pending") !== "completed";
+  }
+
+  private async lockAccount(db: Queryable, userId: string) {
+    const queue = await hasLearningTasks(db);
+    const { rows } = await db.query<{ id: string; tenant_id: string; role: string; status: string; learning_exit_request_id?: string }>(
+      queue ? "SELECT id, tenant_id, role, status, learning_exit_request_id FROM users WHERE id = $1 FOR UPDATE"
+            : "SELECT id, tenant_id, role, status FROM users WHERE id = $1 FOR UPDATE", [userId],
+    );
+    const user = rows[0];
+    if (!user) throw new AppError("not_found");
+    if (user.role === "admin") throw new AppError("forbidden");
+    return { user, queue };
   }
 
   /** 删除确认页只需要最小身份信息，不返回用量或会话。 */
@@ -594,49 +641,45 @@ export class AdminService {
 
   // ── 停用 / 删除（TASK-3.5/3.6 既有能力） ─────────────────────────
 
+  /** 返回 true 表示平台已变更，学习服务仍待同步。 */
   async setDisabled(
     actor: SessionUser,
     targetId: string,
     disabled: boolean,
     ip: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     this.assertAdmin(actor);
-    const target = await this.loadUser(targetId);
-    if (!target) throw new AppError("not_found");
-    if (target.id === actor.userId) {
-      throw new AppError("invalid_request", { message: "不能停用自己的账号。" });
-    }
-    if (target.role === "admin") {
-      throw new AppError("forbidden", { message: "不能停用其他管理员。" });
-    }
-
-    await withTransaction(this.pool, async (client) => {
-      await client.query(
-        `UPDATE users SET status = $2, updated_at = now() WHERE id = $1`,
-        [target.id, disabled ? "disabled" : "active"],
-      );
-      if (disabled) {
-        await client.query(
-          `UPDATE sessions SET revoked_at = now()
-            WHERE user_id = $1 AND revoked_at IS NULL`,
-          [target.id],
-        );
+    if (targetId === actor.userId) throw new AppError("invalid_request", { message: "不能停用自己的账号。" });
+    const requestId = await withTransaction(this.pool, async client => {
+      const { user, queue } = await this.lockAccount(client, targetId);
+      if (!queue && this.learningAdmin) throw migrationRequired();
+      if (user.learning_exit_request_id) throw new AppError("forbidden", { message: "账号正在删除，不能更改状态。" });
+      const next = disabled ? "disabled" : "active";
+      if (user.status === next) {
+        if (!queue) return;
+        const pending = await client.query(`SELECT request_id FROM learning_account_tasks
+          WHERE user_id = $1 ORDER BY id DESC LIMIT 1`, [targetId]);
+        return pending.rows[0]?.request_id as string | undefined;
       }
+      await client.query("UPDATE users SET status = $2, updated_at = now() WHERE id = $1", [targetId, next]);
+      // 恢复时也清理旧部署可能留下的未撤销会话，要求重新登录。
+      await this.revokeSessions(client, targetId);
+      const requestId = queue ? await enqueueLearningTask(client, user, disabled ? "disable" : "enable",
+        actor.userId, disabled ? "管理员停用账号" : "管理员恢复账号") : undefined;
       await writeAudit(client, {
-        actorUserId: actor.userId,
-        actorIp: ip,
-        action: disabled ? "user.disabled" : "user.enabled",
-        targetType: "user",
-        targetId: target.id,
-        metadata: {},
+        actorUserId: actor.userId, actorIp: ip, action: disabled ? "user.disabled" : "user.enabled",
+        targetType: "user", targetId, metadata: { requestId },
       });
+      return requestId;
     });
+    if (disabled) this.disconnectUser?.(targetId);
+    const pending = this.syncPending(requestId);
+    if (disabled) await this.manager.stopInstance(targetId, "admin_disabled").catch(() => undefined);
+    return pending;
+  }
 
-    if (disabled) {
-      invalidateSessionCacheForUser(target.id);
-      // 停用立即生效；实例停机失败不影响账号已停用的事实，交给闲置回收兜底。
-      await this.manager.stopInstance(target.id, "admin_disabled").catch(() => undefined);
-    }
+  private async revokeSessions(client: Queryable, userId: string) {
+    await client.query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [userId]);
   }
 
   /**
@@ -668,10 +711,11 @@ export class AdminService {
           throw new AppError("forbidden", { message: "这是最后一位管理员，不能取消。请先让另一位用户成为管理员。" });
         }
       }
-      await client.query(
-        `UPDATE users SET role = $2, updated_at = now() WHERE id = $1`,
+      const changed = await client.query(
+        `UPDATE users SET role = $2, updated_at = now() WHERE id = $1 AND status = 'active'`,
         [target.id, role],
       );
+      if (!changed.rowCount) throw new AppError("forbidden");
       await writeAudit(client, {
         actorUserId: actor.userId,
         actorIp: ip,
@@ -681,7 +725,6 @@ export class AdminService {
         metadata: { from: target.role, to: role },
       });
     });
-    invalidateSessionCacheForUser(target.id);
   }
 
   /**
@@ -696,28 +739,40 @@ export class AdminService {
     if (requestedBy === "admin") this.assertAdmin(actor);
     else if (actor.userId !== targetId) throw new AppError("forbidden");
 
-    const target = await this.loadUser(targetId);
-    if (!target) throw new AppError("not_found");
-    if (target.role === "admin") {
-      throw new AppError("forbidden", { message: "管理员账号不能在页面删除。" });
-    }
+    // 独立提交退出意图，实例清理中断时保留停用状态和原始请求编号。
+    const requestId = await withTransaction(this.pool, async client => {
+      const { user, queue } = await this.lockAccount(client, targetId);
+      if (!queue) throw migrationRequired();
+      if (user.learning_exit_request_id) return user.learning_exit_request_id;
+      const requestId = await enqueueLearningTask(client, user, "exit", actor.userId,
+        requestedBy === "self" ? "本人注销账号" : "管理员删除账号");
+      await client.query(`UPDATE users SET status = 'disabled', updated_at = now(), learning_exit_request_id = $2
+        WHERE id = $1`, [targetId, requestId]);
+      await this.revokeSessions(client, targetId);
+      await writeAudit(client, { actorUserId: actor.userId, action: "user.disabled", targetType: "user", targetId,
+        metadata: { requestedBy, requestId, deleting: true } });
+      return requestId;
+    });
+    this.disconnectUser?.(targetId);
+    const learningPending = await this.syncPending(requestId);
+    const teardown = await this.manager.deleteUserData(targetId);
 
-    const teardown = await this.manager.deleteUserData(target.id);
-
-    await withTransaction(this.pool, async (client) => {
-      await client.query(`DELETE FROM users WHERE id = $1`, [target.id]);
+    await withTransaction(this.pool, async client => {
+      const deleted = await client.query(`DELETE FROM users WHERE id = $1 AND status = 'disabled'
+        AND role = 'user' AND learning_exit_request_id = $2`, [targetId, requestId]);
+      if (!deleted.rowCount) throw new AppError("not_found");
       // 商机雷达的租户数据（规则→执行记录/匹配级联、收藏、站内消息）随账号删除；共享公告库不动。
-      await client.query(`DELETE FROM radar_rules WHERE owner_id = $1`, [target.id]);
-      await client.query(`DELETE FROM radar_followups WHERE owner_id = $1`, [target.id]);
-      await client.query(`DELETE FROM radar_notifications WHERE recipient_id = $1`, [target.id]);
+      await client.query(`DELETE FROM radar_rules WHERE owner_id = $1`, [targetId]);
+      await client.query(`DELETE FROM radar_followups WHERE owner_id = $1`, [targetId]);
+      await client.query(`DELETE FROM radar_notifications WHERE recipient_id = $1`, [targetId]);
       // 脱敏：只有动作与计数，不含用户名、昵称、租户编号、IP 或任何密钥。
       await writeAudit(client, {
         actorUserId: actor.userId,
         action: "user.deleted",
         targetType: "user",
-        targetId: target.id,
+        targetId,
         metadata: {
-          requestedBy,
+          requestedBy, requestId, learningPending,
           instanceDestroyed: teardown.instanceDestroyed,
           volumeRemoved: teardown.volumeRemoved,
           keyRevoked: teardown.keyRevoked,
@@ -725,7 +780,7 @@ export class AdminService {
       });
     });
 
-    return teardown;
+    return { ...teardown, learningPending };
   }
 
   private assertAdmin(actor: SessionUser): void {

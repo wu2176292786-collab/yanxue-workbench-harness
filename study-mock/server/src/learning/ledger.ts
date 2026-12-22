@@ -9,7 +9,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import type { ContextKind, ContextStore } from '../context/store.ts';
-import { charLimit, LIMITS, LearningRefusal, type LedgerActor, type LedgerEntry, type MemoryRecord, type MethodRecord, type Origin } from './model.ts';
+import { charLimit, LIMITS, LearningRefusal, type LedgerActor, type LedgerEntry, type LearningSettings, type MemoryRecord, type MethodRecord, type Origin } from './model.ts';
 
 /** 一次学习库操作的上下文。scope 只由服务端决定。 */
 export interface LearnCtx {
@@ -19,6 +19,9 @@ export interface LearnCtx {
   actor: LedgerActor;
   origin: Origin;
   jobId?: string;
+  /** 来自已验证身份的账号作用域，后台任务同样固定这个身份。 */
+  principal?: string;
+  preview?: boolean;
 }
 
 let seq = 0;
@@ -57,6 +60,11 @@ export async function appendLedger(ctx: LearnCtx, entry: Omit<LedgerEntry, 'id' 
   const at = ctx.now();
   const full: LedgerEntry = { id: newId('lg', at), at, actor: entry.actor ?? ctx.actor, ...entry, ...(ctx.jobId && !entry.jobId ? { jobId: ctx.jobId } : {}) };
   if (await ctx.store.put(ctx.scope, 'learning_ledger', full.id, full, 0) === null) throw new Error('变更记录编号冲突');
+  if (!ctx.preview) {
+    await mutate<LearningSettings>(ctx.store,ctx.scope,'learning_settings','settings',row => ({
+      enabled:true, daily:{day:'',count:0}, ...row, contentRevision:full.id,
+    }));
+  }
   return full;
 }
 
@@ -73,7 +81,9 @@ function conflict(): never {
 function undoMemory(current: MemoryRecord | null, before: MemoryRecord, after: MemoryRecord): MemoryRecord {
   if (!current) return conflict();
   if (!before.entryIds || !after.entryIds || !current.entryIds) {
-    if (!isDeepStrictEqual(current, after)) return conflict();
+    if (current.target !== after.target || !isDeepStrictEqual(current.entries, after.entries) ||
+        (after.entryIds && !isDeepStrictEqual(current.entryIds, after.entryIds)) ||
+        (!after.entryIds && current.entryIds && !current.migratedIds)) return conflict();
     return before;
   }
   const ids = current.entryIds.slice();
@@ -118,7 +128,7 @@ function undoMethod(current: MethodRecord | null, before: MethodRecord | null, a
     usage: { ...current.usage, archivedAt: before.usage.archivedAt } };
 }
 
-export async function rollbackEntry(ctx: LearnCtx, entryId: string): Promise<LedgerEntry> {
+export async function rollbackEntry(ctx: LearnCtx, entryId: string, rollbackReason?: LedgerEntry['rollbackReason']): Promise<LedgerEntry> {
   const row = await ctx.store.get<LedgerEntry>(ctx.scope, 'learning_ledger', entryId);
   if (!row) throw new LearningRefusal('ledger_not_found', '找不到这条变更记录');
   const entry = row.record;
@@ -128,7 +138,7 @@ export async function rollbackEntry(ctx: LearnCtx, entryId: string): Promise<Led
     : await mutate<MethodRecord>(ctx.store, ctx.scope, 'learning_method', entry.target.id,
       current => undoMethod(current, entry.before as MethodRecord | null, entry.after as MethodRecord | null, ctx.now()));
   return appendLedger(ctx, {
-    action: 'rollback', target: entry.target, before: result.before, after: result.after, rollbackOf: entry.id,
+    action: 'rollback', ...(rollbackReason ? {rollbackReason} : {}), target: entry.target, before: result.before, after: result.after, rollbackOf: entry.id,
     summary: `撤销了「${entry.summary}」`,
   });
 }

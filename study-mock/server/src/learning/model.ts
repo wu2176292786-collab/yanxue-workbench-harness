@@ -1,8 +1,8 @@
 /**
  * 研学 Agent 学习引擎的数据契约与配置（计划：docs/plans/2026-12-21-learning-engine-graft.md）。
  *
- * 四类记录都存在企业库泛型表里（context/store.ts），按租户作用域隔离：
- *   learning_memory    两条：user（偏好）和 memory（企业备忘）
+ * 正式记录存在企业库泛型表里（context/store.ts），按成员私有库与组织共享库隔离：
+ *   learning_memory    两条：user（偏好）和 memory（经验/备忘）
  *   learning_method    一个方法（对应 Hermes 的一个技能目录 + .usage.json 里的一行）
  *   learning_ledger    一次变更，只追加，可按条回滚
  *   learning_review    一次后台复盘任务
@@ -20,6 +20,8 @@ export interface MemoryRecord {
   entries: string[];
   /** 与 entries 同序。旧记录在首次修改时补齐，文字相同的重新添加也有新身份。 */
   entryIds?: string[];
+  /** 仅原地补 ID 时设置。任何后续写操作均移除此标记，旧台账不能撤销同文的新条目。 */
+  migratedIds?: boolean;
 }
 
 export type MethodState = 'active' | 'stale' | 'archived';
@@ -80,9 +82,10 @@ export interface LedgerEntry {
   summary: string;
   jobId?: string;
   rollbackOf?: string;
+  rollbackReason?: 'correction' | 'cleanup';
 }
 
-export type ReviewStatus = 'queued' | 'running' | 'done' | 'failed' | 'superseded';
+export type ReviewStatus = 'queued' | 'running' | 'done' | 'failed' | 'superseded' | 'expired';
 
 export interface ReviewUsage {
   model: string;
@@ -94,6 +97,11 @@ export interface ReviewUsage {
 
 export interface ReviewJob {
   settingsEpoch?: number;
+  principal?: string;
+  reviewToken?: string;
+  mode?: 'shadow' | 'auto';
+  allowedTypes?: string[];
+  note?: string;
   id: string;
   sessionId: string;
   status: ReviewStatus;
@@ -122,6 +130,7 @@ export interface LearningSettings {
   epoch?: number;
   daily: { day: string; count: number };
   lifecycleDay?: string;
+  contentRevision?: string;
 }
 
 export const LIMITS = {

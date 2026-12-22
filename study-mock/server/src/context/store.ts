@@ -15,13 +15,21 @@ import type { PgPool } from '../db/pool.ts';
 
 export type ContextKind = 'supplier' | 'service' | 'quote' | 'import' | 'reference' | 'chunks' | 'profile'
   // 学习引擎（learning/model.ts）。learning_queue 只存在系统作用域 system:learning。
-  | 'learning_memory' | 'learning_method' | 'learning_ledger' | 'learning_review' | 'learning_settings' | 'learning_queue';
+  | 'learning_memory' | 'learning_method' | 'learning_ledger' | 'learning_review' | 'learning_settings' | 'learning_queue'
+  | 'learning_candidate' | 'learning_event' | 'learning_purge' | 'learning_consent'
+  | 'learning_receipt' | 'learning_policy' | 'learning_member';
 
 export interface Stored<T> { record: T; rev: number; updatedAt: number }
 
 export interface ContextStore {
   /** 同一业务作用域的短事务。内部只做存储操作，模型调用必须在事务之外。 */
-  transaction<T>(scope: string, run: () => Promise<T>): Promise<T>;
+  transaction<T>(scope: string, run: () => Promise<T>, locks?: string[]): Promise<T>;
+  entries<T>(scope: string, kind: ContextKind): Promise<Array<Stored<T> & { id: string }>>;
+  /** 仅供内部保留期清理发现已停用的作用域。 */
+  scopes(kind: ContextKind): Promise<string[]>;
+  compact?(): void;
+  /** PostgreSQL 事务内隔离非关键计量写入错误；调用者必须等待结束才能进行下一次操作。 */
+  savepoint?<T>(fn: () => Promise<T>): Promise<T>;
   list<T>(scope: string, kind: ContextKind): Promise<Stored<T>[]>;
   get<T>(scope: string, kind: ContextKind, id: string): Promise<Stored<T> | null>;
   /**
@@ -40,12 +48,14 @@ export class JsonlContextStore implements ContextStore {
   private rows = new Map<string, { scope: string; kind: ContextKind; id: string; rev: number; at: number; record: unknown }>();
   private lines = 0;
 
-  private batch = new AsyncLocalStorage<{ scope: string; changes: Map<string, Line> }>();
+  private batch = new AsyncLocalStorage<{ scopes: Set<string>; changes: Map<string, Line> }>();
   private tail: Promise<void> = Promise.resolve();
 
-  constructor(filePath: string) {
+  private readonly readOnly: boolean;
+  constructor(filePath: string, options: {readOnly?:boolean} = {}) {
+    this.readOnly = options.readOnly === true;
     this.filePath = filePath;
-    mkdirSync(dirname(filePath), { recursive: true });
+    if (!this.readOnly) mkdirSync(dirname(filePath), { recursive: true });
     if (existsSync(filePath)) {
       const contents = readFileSync(filePath, 'utf8');
       for (const raw of contents.split('\n')) {
@@ -57,6 +67,7 @@ export class JsonlContextStore implements ContextStore {
           for (const change of line.changes) this.apply(change);
         } else this.apply(line);
       }
+      if (this.readOnly) return;
       // 进程退出时的半行不能吞掉下一次完整提交。
       if (contents && !contents.endsWith('\n')) appendFileSync(filePath, '\n');
       this.compactIfNeeded();
@@ -70,10 +81,10 @@ export class JsonlContextStore implements ContextStore {
   }
 
   // JSONL 仅支持单进程写。事务内读取自己的暂存值，落盘成功才公布，重启按整行回放。
-  async transaction<T>(scope: string, run: () => Promise<T>): Promise<T> {
+  async transaction<T>(scope: string, run: () => Promise<T>, locks?: string[]): Promise<T> {
     const active = this.batch.getStore();
     if (active) {
-      if (scope !== active.scope) throw new Error('nested context scope mismatch');
+      if (![scope, ...(locks ?? [])].every(key => active.scopes.has(key))) throw new Error('nested context scope mismatch');
       return run();
     }
     const prior = this.tail;
@@ -82,7 +93,7 @@ export class JsonlContextStore implements ContextStore {
     await prior;
     try {
       const changes = new Map<string, Line>();
-      const result = await this.batch.run({ scope, changes }, run);
+      const result = await this.batch.run({ scopes: new Set([scope, ...(locks ?? [])]), changes }, run);
       if (changes.size) this.commit([...changes.values()]);
       return result;
     } finally {
@@ -92,6 +103,11 @@ export class JsonlContextStore implements ContextStore {
 
   private compactIfNeeded(): void {
     if (this.lines <= Math.max(500, this.rows.size * 10)) return;
+    this.compact();
+  }
+
+  compact(): void {
+    if (this.readOnly) throw new Error('只读盘点不能压缩');
     const tmp = `${this.filePath}.tmp`;
     writeFileSync(tmp, [...this.rows.values()].map((row) => JSON.stringify({ op: 'put', scope: row.scope, kind: row.kind, id: row.id, rev: row.rev, at: row.at, record: row.record })).join('\n') + (this.rows.size ? '\n' : ''));
     renameSync(tmp, this.filePath);
@@ -99,6 +115,7 @@ export class JsonlContextStore implements ContextStore {
   }
 
   private commit(changes: Line[]): void {
+    if (this.readOnly) throw new Error('只读盘点不能写入');
     // 压缩只处理已提交状态；避免刚追加的行被尚未更新的内存快照覆盖。
     this.compactIfNeeded();
     const line = changes.length === 1 ? changes[0] : { op: 'batch', changes };
@@ -114,6 +131,10 @@ export class JsonlContextStore implements ContextStore {
   }
 
   async list<T>(scope: string, kind: ContextKind): Promise<Stored<T>[]> {
+    return (await this.entries<T>(scope, kind)).map(({id: _id, ...row}) => row);
+  }
+
+  async entries<T>(scope: string, kind: ContextKind): Promise<Array<Stored<T> & { id: string }>> {
     const out = new Map<string, Stored<T>>();
     const staged = this.batch.getStore()?.changes;
     for (const row of this.rows.values()) {
@@ -124,7 +145,11 @@ export class JsonlContextStore implements ContextStore {
       if (row.op === 'del') out.delete(row.id);
       else out.set(row.id, { record: structuredClone(row.record) as T, rev: row.rev!, updatedAt: row.at! });
     }
-    return [...out.values()];
+    return [...out].map(([id, row]) => ({ id, ...row }));
+  }
+
+  async scopes(kind: ContextKind): Promise<string[]> {
+    return [...new Set([...this.rows.values()].filter(r => r.kind === kind).map(r => r.scope))];
   }
 
   async get<T>(scope: string, kind: ContextKind, id: string): Promise<Stored<T> | null> {
@@ -161,21 +186,42 @@ export class PostgresContextStore implements ContextStore {
     this.pool = pool;
   }
 
-  private tx = new AsyncLocalStorage<{ scope: string; client: PoolClient }>();
+  async scopes(kind: ContextKind): Promise<string[]> {
+    const { rows } = await this.db.query<{ scope: string }>('SELECT DISTINCT scope FROM context_entities WHERE kind = $1', [kind]);
+    return rows.map(row => row.scope);
+  }
+
+  private tx = new AsyncLocalStorage<{ scopes: Set<string>; client: PoolClient }>();
   private get db() { return this.tx.getStore()?.client ?? this.pool; }
 
-  async transaction<T>(scope: string, run: () => Promise<T>): Promise<T> {
+  async savepoint<T>(fn: () => Promise<T>): Promise<T> {
+    const client = this.tx.getStore()?.client;
+    if (!client) return fn();
+    await client.query('SAVEPOINT optional_write');
+    try {
+      return await fn();
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT optional_write');
+      throw error;
+    } finally {
+      await client.query('RELEASE SAVEPOINT optional_write');
+    }
+  }
+
+  async transaction<T>(scope: string, run: () => Promise<T>, locks?: string[]): Promise<T> {
     const active = this.tx.getStore();
     if (active) {
-      if (scope !== active.scope) throw new Error('nested context scope mismatch');
+      if (![scope, ...(locks ?? [])].every(key => active.scopes.has(key))) throw new Error('nested context scope mismatch');
       return run();
     }
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
       // 同一租户的学习事务串行，涵盖该租户在系统队列里的指针，跨实例有效。
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['learning:' + scope]);
-      const result = await this.tx.run({ scope, client }, run);
+      // 成员切换和共享同时涉及多个作用域，按固定顺序加锁，避免相互等待。
+      const scopes = new Set([scope, ...(locks ?? [])].sort());
+      for (const key of scopes) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['learning:' + key]);
+      const result = await this.tx.run({ scopes, client }, run);
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -187,10 +233,14 @@ export class PostgresContextStore implements ContextStore {
   }
 
   async list<T>(scope: string, kind: ContextKind): Promise<Stored<T>[]> {
-    const { rows } = await this.db.query<{ record: T; rev: number; updated_at: Date }>(
-      'SELECT record, rev, updated_at FROM context_entities WHERE scope = $1 AND kind = $2', [scope, kind],
+    return (await this.entries<T>(scope, kind)).map(({id: _id, ...row}) => row);
+  }
+
+  async entries<T>(scope: string, kind: ContextKind): Promise<Array<Stored<T> & { id: string }>> {
+    const { rows } = await this.db.query<{ id: string; record: T; rev: number; updated_at: Date }>(
+      'SELECT id, record, rev, updated_at FROM context_entities WHERE scope = $1 AND kind = $2', [scope, kind],
     );
-    return rows.map((row) => ({ record: row.record, rev: row.rev, updatedAt: new Date(row.updated_at).getTime() }));
+    return rows.map((row) => ({ id: row.id, record: row.record, rev: row.rev, updatedAt: new Date(row.updated_at).getTime() }));
   }
 
   async get<T>(scope: string, kind: ContextKind, id: string): Promise<Stored<T> | null> {

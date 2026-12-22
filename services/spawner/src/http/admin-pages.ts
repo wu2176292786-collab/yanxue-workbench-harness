@@ -405,7 +405,7 @@ function adminNavigation(activeTab: AdminTab): string {
     .join("");
 }
 
-function layout(
+export function layout(
   title: string,
   body: string,
   tab: AdminTab = "none",
@@ -505,6 +505,7 @@ function userRows(users: AdminUserView[]): string {
         ? `<details class="row-menu">
              <summary>更多操作</summary>
              <div class="menu">
+               <a href="/admin/users/${encodeURIComponent(view.id)}/learning"><button class="small" type="button">企业学习试点</button></a>
                <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/demote"
                      data-confirm="取消管理员后，该账号将不能再打开管理后台。确定取消？">
                  <button class="small" type="submit">取消管理员</button>
@@ -514,6 +515,7 @@ function userRows(users: AdminUserView[]): string {
         : `<details class="row-menu">
              <summary>更多操作</summary>
              <div class="menu">
+               <a href="/admin/users/${encodeURIComponent(view.id)}/learning"><button class="small" type="button">企业学习试点</button></a>
                <form class="inline" method="post" action="/admin/users/${encodeURIComponent(view.id)}/promote"
                      data-confirm="设为管理员后，该账号可以打开管理后台，拥有和你相同的全部管理权力（包括调整积分、停用账号）。确定设置？">
                  <button class="small" type="submit">设为管理员</button>
@@ -1596,7 +1598,7 @@ export function renderDeleteConfirmPage(options: {
         ? "你正在删除自己的账号，以及工作台里的全部文件和记录。"
         : `你正在删除 <strong>${escapeHtml(options.target.username)}</strong>${options.target.displayName ? `（${escapeHtml(options.target.displayName)}）` : ""} 的账号与数据。`}</p>
       <div class="warnbox">
-        删除后，工作台、文件、账号都会消失，不能恢复。我们会保留一条不带个人信息的操作记录（只有动作和时间，没有用户名、昵称、机构编号或 IP）。
+        删除后，工作台、文件、账号都会消失，不能恢复。个人学习数据由学习服务单独清理，企业共享资料保留。清理完成前保留必要的任务标识，完成后仅保留脱敏审计。
       </div>
       <form method="post" action="${action}" data-confirm="删除会立即执行且不能恢复。确认现在删除？">
         <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;margin:12px 0;color:#7d2a18">
@@ -1629,11 +1631,12 @@ export function renderAdminForbidden(): string {
   );
 }
 
-export function renderAccountDeletedPage(): string {
+export function renderAccountDeletedPage(learningPending = false): string {
   return layout(
     "账号已删除",
     `<div class="glass card" style="max-width:520px;margin:48px auto;text-align:center">
-      <h1>账号与数据已删除</h1>
+      <h1>工作台账号与数据已删除</h1>
+      <p>${learningPending ? "学习数据清理待重试，请联系管理员核对进度。" : "学习服务已确认个人退出。"}企业共享资料不随个人注销删除。</p>
       <p class="muted">数据卷与密钥已清除，审计记录已脱敏保留。如需再次使用，请向管理员索取新的邀请码。</p>
       <p><a href="/login">返回登录</a></p>
     </div>`,
@@ -1649,8 +1652,11 @@ export function adminFlash(code: string | null): { kind: "ok" | "err"; text: str
     invite: "邀请码已生成，请立刻记录。",
     invite_revoked: "邀请码已撤销，不能再用于注册。",
     disabled: "账号已停用，现有会话已失效。",
+    disabled_pending: "账号已停用，现有会话已失效。学习服务停用待重试。",
     enabled: "账号已恢复使用。",
-    deleted: "账号与数据已删除，审计记录已脱敏保留。",
+    enabled_pending: "账号已恢复登录，学习服务恢复待重试。",
+    deleted: "账号与工作台数据已删除，审计记录已脱敏保留。",
+    deleted_pending: "账号和工作台数据已删除，学习服务退出清理待重试。",
     promoted: "已设为管理员，该账号现在可以打开管理后台。",
     demoted: "已取消管理员，该账号不能再打开管理后台。",
     reclaimed: "实例已强制回收，用户数据保留，下次访问自动重启。",

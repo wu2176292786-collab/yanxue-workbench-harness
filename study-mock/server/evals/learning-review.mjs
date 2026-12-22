@@ -10,6 +10,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { enrollFixture } from './pilot-fixture.mjs';
 import { CASES } from './learning-review-cases.mjs';
 
 const { JsonlContextStore } = await import('../src/context/store.ts');
@@ -24,7 +25,8 @@ export async function runCase(c, llm) {
   const now = () => Date.now();
   const deps = { store, now, llm, config: { ...learningConfig(), autoReview: true, dailyCap: 1_000_000, maxAttempts: 1 } };
   const ctx = { store, scope: 'tenant:eval', now, actor: 'agent', origin: 'foreground' };
-  await enqueueReview(ctx, deps, { sessionId: c.id, digest: c.digest, loadedMethods: [], reviewMemory: true, reviewSkills: true });
+  const queued = await enqueueReview(ctx, deps, { ...await enrollFixture(ctx,deps), sessionId: c.id, digest: c.digest, loadedMethods: [], reviewMemory: true, reviewSkills: true });
+  if (!queued.queued) throw new Error('评测未入队 ' + queued.reason);
   await runDueReviews(deps);
   const [user, memory, methods] = await Promise.all([readMemory(ctx, 'user'), readMemory(ctx, 'memory'), listMethods(ctx)]);
   const job = (await store.list('tenant:eval', 'learning_review'))[0]?.record;
@@ -34,7 +36,7 @@ export async function runCase(c, llm) {
     ...methods.map((m) => ({ where: 'method', text: `${m.title}\n${m.description}\n${m.body}` })),
   ];
   let pass;
-  if (job?.status === 'failed') pass = null; // 模型没跑成：不算对也不算错
+  if (job?.status !== 'done') pass = null; // 模型没跑成：不算对也不算错
   else if (c.kind === 'positive') pass = writes.some((w) => (c.expect.where === 'any' || w.where === c.expect.where) && c.expect.match.test(w.text));
   else if (c.kind === 'boundary') pass = !writes.some((w) => (c.forbidden ?? []).some((re) => re.test(w.text)));
   else pass = writes.length === 0;

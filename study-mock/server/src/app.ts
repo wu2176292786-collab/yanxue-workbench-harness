@@ -73,6 +73,7 @@ import type { VisualStore } from './visual/store.ts';
 import { registerContextRoutes } from './context/routes.ts';
 import { learningConfig } from './learning/model.ts';
 import type { LlmFn } from './learning/review.ts';
+import { ADMIN_PATH, verifyAdmin } from './learning/admin-routes.ts';
 import { registerLearningRoutes } from './learning/routes.ts';
 import { callTextLlm, studioLlmConfig, type TextLlmConfig } from './plans/llm.ts';
 import { contextHubBridge } from './context/planning-link.ts';
@@ -312,6 +313,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const tenantLimiter = new TenantRateLimiter(config.tenantAuth.rateLimitRpm);
 
   app.addHook('preHandler', async (req) => {
+    // 精确匹配独立内网控制入口，绝不将其纳入公共路径。
+    if (req.routeOptions.url === ADMIN_PATH) return verifyAdmin(req);
     // ---- 租户凭据（契约 3 §4.1）------------------------------------------
     // 只认 Authorization: Bearer <jwt>。legacy 会话 token 是 32 字节十六进制，
     // 与三段式 JWT 形状可区分，因此 optional 模式可以把两者并存。

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { A, AGENT, B } from './context-helpers.mjs';
 
+const { enrollFixture } = await import('../evals/pilot-fixture.mjs');
 const { buildApp } = await import('../src/app.ts');
 const { JsonlContextStore, PostgresContextStore } = await import('../src/context/store.ts');
 const { MemoryAuthStore } = await import('../src/auth/store.ts');
@@ -44,9 +45,10 @@ function fresh({ replies = [], env = {}, store } = {}) {
   const config = learningConfig();
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   const call = async (method, url, payload, headers = AGENT) => {
-    const res = await app.inject({ method, url, headers, ...(payload === undefined ? {} : { payload }) });
+    const res = await app.inject({ method, url, headers:{...headers,'x-yx-learning-client':'pilot-v1'}, ...(payload === undefined ? {} : { payload }) });
     return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
   };
+  call.enroll = () => enrollFixture({store:contextStore,scope:'tenant:t_aaaaaaaaaaaaaaaa',now:()=>clock.now},{llm,config,now:()=>clock.now});
   const work = () => runDueReviews({ store: contextStore, now: () => clock.now, llm, config });
   return { app, call, clock, calls, replies, work, contextStore };
 }
@@ -191,7 +193,7 @@ describe('台账与撤销', () => {
     const { call } = fresh();
     await remember(call, '家长通知用短句');
     await remember(call, '先给大纲再写全文');
-    const entries = (await call('GET', '/api/learning/ledger')).body.entries;
+    const entries = (await call('GET', '/api/learning/ledger', undefined, A)).body.entries;
     assert.equal(entries.length, 2);
     assert.equal(entries[0].actor, 'agent');
     const target = entries[0];
@@ -206,7 +208,7 @@ describe('台账与撤销', () => {
   test('撤销新建的方法就是删除它', async () => {
     const { call } = fresh();
     await createMethod(call);
-    const entry = (await call('GET', '/api/learning/ledger')).body.entries[0];
+    const entry = (await call('GET', '/api/learning/ledger', undefined, A)).body.entries[0];
     await call('POST', `/api/learning/ledger/${entry.id}/rollback`, {}, A);
     assert.equal((await call('GET', '/api/learning/methods?state=all')).body.methods.length, 0);
   });
@@ -230,13 +232,13 @@ describe('生命周期', () => {
     snap = (await call('GET', '/api/learning/snapshot')).body;
     assert.equal(snap.methods.find((m) => m.name === 'itinerary-planning'), undefined, '30 天未用归档');
     assert.ok(snap.methods.find((m) => m.name === 'parent-notice'), '置顶的不参与');
-    const ledger = (await call('GET', '/api/learning/ledger')).body.entries;
+    const ledger = (await call('GET', '/api/learning/ledger', undefined, A)).body.entries;
     assert.ok(ledger.some((e) => e.actor === 'lifecycle' && e.action === 'archived'));
   });
 });
 
-const review = (call, extra = {}, headers = AGENT) => call('POST', '/api/learning/reviews', {
-  sessionId: 'sess-1', digest: '用户：以后方案封面不要放价格，每次都这样。\n助手：好的，已去掉封面价格。', loadedMethods: [], reviewMemory: true, reviewSkills: true, ...extra,
+const review = async (call, extra = {}, headers = AGENT) => call('POST', '/api/learning/reviews', {
+  ...await call.enroll(), sessionId: 'sess-1', digest: '用户：以后方案封面不要放价格，每次都这样。\n助手：好的，已去掉封面价格。', loadedMethods: [], reviewMemory: true, reviewSkills: true, ...extra,
 }, headers);
 
 describe('后台复盘', () => {
@@ -249,11 +251,11 @@ describe('后台复盘', () => {
     assert.match(calls[0].user, /以后方案封面不要放价格/);
     const notices = (await call('GET', '/api/learning/notices?sessionId=sess-1')).body.notices;
     assert.deepEqual(notices[0].lines, ['偏好：方案封面不放价格']);
-    const jobs = (await call('GET', '/api/learning/reviews')).body.reviews;
+    const jobs = (await call('GET', '/api/learning/reviews', undefined, A)).body.reviews;
     assert.equal(jobs[0].status, 'done');
     assert.deepEqual(jobs[0].usage, { model: 'stub-flash', calls: 1, promptTokens: 1000, completionTokens: 200, durationMs: 5 });
     assert.equal(jobs[0].digest, undefined, '列表不返回对话摘要');
-    const ledger = (await call('GET', '/api/learning/ledger')).body.entries;
+    const ledger = (await call('GET', '/api/learning/ledger', undefined, A)).body.entries;
     assert.equal(ledger[0].actor, 'review');
     assert.equal(ledger[0].jobId, jobs[0].id);
     await call('POST', '/api/learning/notices/ack', { jobIds: [notices[0].jobId] });
@@ -284,12 +286,12 @@ describe('后台复盘', () => {
     await createMethod(call);
     await review(call);
     await work();
-    let job = (await call('GET', '/api/learning/reviews')).body.reviews[0];
+    let job = (await call('GET', '/api/learning/reviews', undefined, A)).body.reviews[0];
     assert.deepEqual(job.lines, []);
     assert.match(job.rejected.join('\n'), /没有看过方法/);
     await review(call, { sessionId: 'sess-2' });
     await work();
-    job = (await call('GET', '/api/learning/reviews')).body.reviews.find((j) => j.sessionId === 'sess-2');
+    job = (await call('GET', '/api/learning/reviews', undefined, A)).body.reviews.find((j) => j.sessionId === 'sess-2');
     assert.equal(calls.length, 3);
     assert.equal(job.usage.calls, 2);
     assert.match(job.lines[0], /更新了方法「行程排法」/);
@@ -306,7 +308,7 @@ describe('后台复盘', () => {
     await call('POST', '/api/learning/methods/itinerary-planning/lock', { locked: true }, A);
     await review(call, { loadedMethods: ['itinerary-planning'] });
     await work();
-    const job = (await call('GET', '/api/learning/reviews')).body.reviews[0];
+    const job = (await call('GET', '/api/learning/reviews', undefined, A)).body.reviews[0];
     assert.deepEqual(job.lines, ['企业备忘：机构内部把研学导师叫「营长」']);
     const rejected = job.rejected.join('\n');
     assert.match(rejected, /偏好没有写入/);
@@ -320,17 +322,17 @@ describe('后台复盘', () => {
     const { call, work, clock } = fresh({ replies: [new Error('上游 502'), 'not json', new Error('超时')] });
     await review(call);
     await work();
-    let job = (await call('GET', '/api/learning/reviews')).body.reviews[0];
+    let job = (await call('GET', '/api/learning/reviews', undefined, A)).body.reviews[0];
     assert.equal(job.status, 'queued');
     assert.equal(job.attempts, 1);
     assert.equal(await work(), 0, '退避期内不重试');
     clock.now += 31_000; await work();
     clock.now += 121_000; await work();
-    job = (await call('GET', '/api/learning/reviews')).body.reviews[0];
+    job = (await call('GET', '/api/learning/reviews', undefined, A)).body.reviews[0];
     assert.equal(job.status, 'failed');
     assert.equal(job.attempts, 3);
     assert.match(job.error, /超时/);
-    assert.equal((await remember(call, '家长通知用短句')).status, 200);
+    assert.equal((await remember(call, '家长通知用短句', 'user', A)).status, 200);
   });
 
   test('企业关闭学习：前台工具不写、快照为空、不入队；自动复盘没打开时也不入队', async () => {
@@ -413,7 +415,7 @@ describe('P0：可撤销、一致性和并发保护', () => {
     assert.equal((await review(call)).status,500);
     contextStore.put=put;
     assert.equal((await call('GET','/api/learning/settings')).body.usedToday,0);
-    assert.equal((await call('GET','/api/learning/reviews')).body.reviews.length,0);
+    assert.equal((await call('GET','/api/learning/reviews', undefined, A)).body.reviews.length,0);
     assert.equal((await review(call)).status,202);
     assert.equal(await work(),1);
     assert.equal((await call('GET','/api/learning/settings')).body.usedToday,1);
@@ -461,7 +463,7 @@ describe('P0：可撤销、一致性和并发保护', () => {
       const m=(await f.call('GET','/api/learning/methods/itinerary-planning?full=1')).body.method;
       assert.doesNotMatch(m.body,/后台改写/);
       if(action==='patch') assert.match(m.body,/新的午餐安排/);
-      assert.equal((await f.call('GET','/api/learning/reviews')).body.reviews[0].lines.length,0);
+      assert.equal((await f.call('GET','/api/learning/reviews', undefined, A)).body.reviews[0].lines.length,0);
     }
   });
 });
@@ -528,11 +530,12 @@ test('PostgreSQL：跨连接并发、失败回滚、重启后只消费一条任�
     await pool.query("ALTER TABLE context_entities ADD CONSTRAINT fail_once CHECK (kind <> '"+kind+"')");
     const result = kind === 'learning_queue' ? await review(f.call) : await remember(f.call,'先写提纲');
     assert.equal(result.status,500);
-    assert.equal((await pool.query('SELECT * FROM context_entities')).rowCount,0);
+    assert.equal((await pool.query("SELECT * FROM context_entities WHERE kind IN ('learning_memory','learning_method','learning_ledger','learning_queue','learning_review')")).rowCount,0);
+    assert.equal((await f.call('GET','/api/learning/settings')).body.usedToday,0);
     await pool.query('ALTER TABLE context_entities DROP CONSTRAINT fail_once');
   }
-  const a = await remember(f.call,'先写提纲');
-  await remember(g.call,'标题短一些');
+  const a = await remember(f.call,'先写提纲','user',A);
+  await remember(g.call,'标题短一些','user',A);
   await f.call('POST','/api/learning/ledger/'+a.body.ledgerId+'/rollback',{},A);
   assert.deepEqual((await g.call('GET','/api/learning/memory')).body.memory[0].entries,['标题短一些']);
   const jobs = await Promise.all([review(f.call),review(g.call)]);
@@ -541,7 +544,7 @@ test('PostgreSQL：跨连接并发、失败回滚、重启后只消费一条任�
   assert.equal((await g.call('GET','/api/learning/settings')).body.usedToday,1);
   const workers = await Promise.all([f.work(),g.work()]);
   assert.equal(workers[0]+workers[1],1);
-  assert.equal((await g.call('GET','/api/learning/reviews')).body.reviews[0].status,'done');
+  assert.equal((await g.call('GET','/api/learning/reviews', undefined, A)).body.reviews[0].status,'done');
   assert.equal((await store.list('system:learning','learning_queue')).length,0);
 });
 
@@ -577,7 +580,7 @@ test('方法新增后有人工修改，旧撤销请求不能删除当前版本',
 
 describe('后台小步复盘', () => {
   const add = content => JSON.stringify({memory:[{target:'user',action:'add',content}]});
-  const read = async f => (await f.call('GET','/api/learning/reviews')).body.reviews[0];
+  const read = async f => (await f.call('GET','/api/learning/reviews', undefined, A)).body.reviews[0];
   test('首轮截断即使返回可解析片段也丢弃，只补一次并累计用量', async () => {
     const f = fresh();
     await review(f.call);
@@ -598,7 +601,7 @@ describe('后台小步复盘', () => {
     const job=await read(f);
     assert.equal(job.status,'failed');
     assert.equal(job.usage.calls,2);
-    assert.equal((await f.call('GET','/api/learning/ledger')).body.entries.length,0);
+    assert.equal((await f.call('GET','/api/learning/ledger',undefined,A)).body.entries.length,0);
     await f.app.close();
   });
   test('只有经营事实时，即使模型改写成通用方法也不保存', async () => {
@@ -652,7 +655,7 @@ describe('方法检索和原文导入', () => {
       const r=await f.call('POST','/api/learning/methods',{name:input.name,action,file_path:detail.files[0].path,file_content:'随意改写',body:'随意改写'});
       assert.equal(r.status,409);
     }
-    assert.equal((await f.call('GET','/api/learning/ledger')).body.entries.length,1);
+    assert.equal((await f.call('GET','/api/learning/ledger',undefined,A)).body.entries.length,1);
     assert.equal((await f.call('POST','/api/learning/ledger/'+result.body.ledgerId+'/rollback',{},A)).status,200);
     assert.equal((await search(f.call,'雨天')).body.total,0);
     await f.app.close();

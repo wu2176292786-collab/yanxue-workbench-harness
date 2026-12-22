@@ -224,7 +224,7 @@ export const METHOD_STATE: Record<string, { text: string; tone: 'green' | 'orang
   active: { text: '在用', tone: 'green' }, stale: { text: '超过 14 天没用', tone: 'orange' }, archived: { text: '已归档', tone: 'gray' },
 }
 
-export const REVIEW_STATUS: Record<string, string> = { queued: '排队中', running: '复盘中', done: '已完成', failed: '没有成功', superseded: '已取消' }
+export const REVIEW_STATUS: Record<string, string> = { queued: '排队中', running: '复盘中', done: '已完成', failed: '没有成功', superseded: '已取消', expired: '已过期' }
 
 /** 复盘的 token 用量写成一句话；没有用量记录时返回空串。 */
 export function reviewUsageText(usage: { calls: number; promptTokens: number; completionTokens: number } | undefined | null): string {

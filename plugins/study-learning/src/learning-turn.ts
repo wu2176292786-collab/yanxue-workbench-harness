@@ -40,7 +40,8 @@ export function pastedMaterial(input: string): Material | undefined {
 }
 
 /** 每个 Agent 的限制独立；工具目录收窄用于引导，执行守卫独立拒绝不在清单内的调用。 */
-export function learningTurns(ctx: Context, catalog: () => string[]) {
+export function learningTurns(ctx: Context, catalog: () => string[],
+  authorize: (agent: NonNullable<ToolExecution['agent']>, name: string, args: unknown) => string | undefined) {
   let attachments: Attachments | undefined
   ctx.inject(['attachments'], scope => {
     attachments = (scope as unknown as {attachments: Attachments}).attachments
@@ -75,15 +76,17 @@ export function learningTurns(ctx: Context, catalog: () => string[]) {
     const learning = explicit || text.includes(learnSkill) || /学成|存成.{0,8}方法|记为.{0,8}方法|整理成.{0,10}方法|学为.{0,10}方法|把.{0,15}做法存下来/.test(text)
       || (document && /学习(?!目标|成果|记录|任务|证据|评价)|学一下|学会|学下|记住|提炼|沉淀/.test(text))
     const readOnly = !learning && /只(?:能|允许)?(?:使用|用|调用).{0,15}(?:学习工具|skill)|(?:加载|查阅|读取|检索|复用).{0,18}(?:已学|企业方法|方法目录)|study_method_(?:read|search)/i.test(text)
-    const turn: Turn = { input, document, readOnly, restricted: false, allowed:new Set(catalog()), calls:0, searches:0 }
+    const turn: Turn = { input, document, readOnly, restricted: false, allowed:new Set(), calls:0, searches:0 }
     turns.set(agent, turn)
     if (learning || readOnly) enter(agent, turn)
   }
   ctx.tools.guard(exec => {
     if (!exec.agent) return
+    const {name} = exec
+    const denied = authorize(exec.agent, name, exec.arguments)
+    if (denied) return denied
     const turn = turns.get(exec.agent)
     if (!turn) return
-    const {name} = exec
     const args = exec.arguments as {name?: string; action?: string} | undefined
     if ((name === 'skill' && args?.name === learnSkill) || name === 'study_method_import') enter(exec.agent,turn)
     if (!turn.restricted) return

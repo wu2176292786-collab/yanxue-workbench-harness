@@ -22,6 +22,7 @@ import {
 import { GatewayAdminClient } from "./gateway/client.ts";
 import { loadGatewayConfig } from "./gateway/config.ts";
 import { AdminService } from "./admin/service.ts";
+import { startLearningWorker } from "./admin/learning-tasks.ts";
 import { PlatformService } from "./platform/service.ts";
 import { createModelListReader } from "./platform/catalog-file.ts";
 import { join } from "node:path";
@@ -185,8 +186,11 @@ async function main(): Promise<void> {
     creditsScheduler.start();
   }
 
+  const stopLearningWorker = config.learningAdmin && startLearningWorker(pool, config.learningAdmin);
   const admin = new AdminService({
     pool,
+    learningAdmin: config.learningAdmin,
+    disconnectUser: userId => proxy.disconnectUser(userId),
     manager: instances,
     usage: gateway.usage,
     stats: gateway.stats,
@@ -219,6 +223,7 @@ async function main(): Promise<void> {
     timer.unref();
     try {
       creditsScheduler?.stop();
+      stopLearningWorker?.();
       radarEngine.stop();
       await app.close();
       await instances.shutdown();

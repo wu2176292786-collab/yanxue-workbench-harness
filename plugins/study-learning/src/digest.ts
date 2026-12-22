@@ -8,9 +8,10 @@
 
 /** dsh 会话消息里用到的最小形状（@deepseek-ai/dsh-llm 的 Message）。 */
 export interface DigestMessage {
+  id?: string;
   role: string;
   content: readonly { type: string; text?: string; name?: string; arguments?: string; id?: string }[];
-  source?: { kind?: string; name?: string; summary?: string };
+  source?: { kind?: string; name?: string; summary?: string; studyLearningScope?: string };
   toolCallId?: string;
   isError?: boolean;
 }
@@ -37,8 +38,41 @@ function userLabel(m: DigestMessage): string | null {
   return (m.source?.kind ?? 'user') === 'user' ? '用户' : null;
 }
 
+/** 先按消息顺序剔除学习工具和回执，再做截断。学习工具返回后，助手可能逐字
+ * 复述反馈。写入或通知后的上下文只保留用户原话，查阅则跳过该轮余下内容。孤立工具结果无从
+ * 确认来源，一律跳过。技能的使用信息只通过 loadedMethods 的正式目录白名单上报。
+ */
+function reviewable(messages: readonly DigestMessage[]) {
+  const out: DigestMessage[] = []
+  const ordinary = new Set<string>()
+  let userOnly = false
+  let feedback = false
+  for (const m of messages) {
+    if (m.role === 'user') {
+      if (userLabel(m)) {
+        feedback = userOnly
+        ordinary.clear()
+        out.push(m)
+      } else if (m.source?.kind === 'study-learning') {
+        feedback = true
+        if (m.source.summary !== '学习工具范围') userOnly = true
+      } else if (m.source?.kind === 'skill-invocation') feedback = true
+    } else if (m.role === 'assistant' && !userOnly) {
+      const calls = toolCalls(m)
+      if (calls.some(b => b.name === 'study_memory' || b.name === 'study_method_manage' || b.name === 'study_method_import')) userOnly = true
+      if (userOnly || feedback || calls.some(b => b.name === 'skill' || b.name?.startsWith('study_method_'))) {
+        feedback = true
+        continue
+      }
+      for (const b of calls) if (b.id) ordinary.add(b.id)
+      out.push(m)
+    } else if (m.role === 'tool' && !feedback && m.toolCallId && ordinary.delete(m.toolCallId)) out.push(m)
+  }
+  return out
+}
+
 export function digestHistory(messages: readonly DigestMessage[], opts: DigestOptions = {}): string {
-  const msgs = messages.filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'tool');
+  const msgs = reviewable(messages);
   let tail = opts.tail ?? 24;
   while (msgs.length > tail && msgs[msgs.length - tail]?.role === 'tool') tail += 1;
   const keep = msgs.length > tail ? msgs.slice(-tail) : msgs;
@@ -81,7 +115,7 @@ export function digestHistory(messages: readonly DigestMessage[], opts: DigestOp
 }
 
 /** 这次对话里通过技能工具加载过的方法名（只算方法目录里有的）。 */
-export function loadedSkillNames(messages: readonly DigestMessage[], known: ReadonlySet<string>): string[] {
+export function loadedSkillNames(messages: readonly DigestMessage[], known: Pick<ReadonlySet<string>, 'has'>): string[] {
   const out = new Set<string>();
   for (const m of messages) {
     if (m.role === 'user' && m.source?.kind === 'skill-invocation' && m.source.name && known.has(m.source.name)) out.add(m.source.name);

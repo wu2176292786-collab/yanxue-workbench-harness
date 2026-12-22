@@ -421,3 +421,9 @@ bootRow 自动打戳 r45；发布日志新增「N 台活跃延迟补刷」计数
 
 - 更新上面的旧状态。G0 已用真实本机 Harness 0.2.3-alpha.4 验证，网关 MiniMax-M3.1-Flash 三轮回归均通过严格线。生产仍默认关闭。变更历史见 docs/plans/2026-12-21-learning-engine-graft.md §12.5，接口、工具限制和材料格式见 study-mock/server/API.md §8.2。
 - 检索走 study_method_search，材料用 study_method_import 生成只读原文索引。已增加档期等内容检查。测试学习插件需同时覆盖普通业务、资料学习和只读复用回合。
+
+### 企业学习试点（task/learning-engine，尚未部署）
+
+- 入口和验证见 docs/reports/learning-engine-enterprise-pilot.md、study-mock/server/API.md §8.3。Spawner 的迁移 016 先于账号退出流程。企业策略保存在 Study Backend 的 ContextStore。平台管理密钥不得传入实例或浏览器。
+- 未入选账号只保留主动手动能力。试点 Agent 写入要经候选确认。只有企业、个人均明确授权且平台允许时才可后台复盘。Shadow 的候选不进入正式台账、记忆、技能目录或下一轮提示。不要用旧 enabled 代替 canSubmitReview。
+- 维护工具位于 study-mock/server/scripts/learning-maintenance.mjs。JSONL 使用单进程，离线操作前停止写入。旧备份开放前需要重放独立保管的清除回执，并核对当前成员、停用状态与授权。测试只用隔离数据和端口。
