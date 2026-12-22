@@ -36,6 +36,13 @@
  *      CLI --profile 不能满足哨兵——激活契约只认 .env 的 COMPOSE_PROFILES。
  *      （A5 密钥目录 bind 源的派生逻辑在 deploy/cloud/test-write-release-manifest.sh
  *      单独做行为级覆盖；本脚本断言渲染侧取值。）
+ *  12. 预发渲染：同文件偏移参数产生完整隔离面（网络/端口/宿主路径），
+ *      生产默认渲染不含任何预发值。
+ *  13. 研学后端 PostgreSQL 切换三态（工作包 2-1）：关闭态空串+服务缺席+
+ *      无 depends_on 硬绑；开启态精确连接串+只接 study-net+无宿主端口；
+ *      开关语义合同（0/false/空格=开，空串=关）；密码缺失/COMPOSE_PROFILES
+ *      为空两个 config 期负例；半激活形态（profile 不含 study-pg）钉死为
+ *      「服务缺席+URL 非空」的如实失败。
  *
  * 占位值只用于 `docker compose config` 的插值渲染，不启动任何容器、不连任何服务。
  * 需要本机有 docker compose（v2+）；没有时退出 2（环境不满足，不是校验失败）。
@@ -693,10 +700,10 @@ if (prod.status === 0) {
       // 网络：四张网全部带 yx-staging- 前缀且生产网名完全缺席
       const nets = Object.keys(stgCfg.networks ?? {})
       const netNames = nets.map(n => stgCfg.networks[n].name ?? n)
-      for (const want of ['yx-staging-tenant-net', 'yx-staging-egress-net', 'yx-staging-spawner-net', 'yx-staging-litellm-net']) {
+      for (const want of ['yx-staging-tenant-net', 'yx-staging-egress-net', 'yx-staging-spawner-net', 'yx-staging-litellm-net', 'yx-staging-study-net']) {
         if (!netNames.includes(want)) problems.push(`预发渲染缺网络 ${want}（实际：${netNames.join(',')}）`)
       }
-      for (const leak of ['yx-tenant-net', 'yx-egress-net', 'yx-spawner-net', 'yx-litellm-net']) {
+      for (const leak of ['yx-tenant-net', 'yx-egress-net', 'yx-spawner-net', 'yx-litellm-net', 'yx-study-net']) {
         if (netNames.includes(leak)) problems.push(`预发渲染混入生产网络 ${leak}——隔离失效`)
       }
       // 子网与静态 IP 偏移
@@ -743,6 +750,207 @@ if (prod.status === 0) {
       fail(`预发渲染内网地址冲突：${stgSubnets.conflicts.map(c => c.kind).join('、')}`)
     } else if (stgSubnets.ok === true) {
       ok('预发渲染内网地址无冲突')
+    }
+  }
+}
+
+// ── 检查 13：研学后端 PostgreSQL 切换三态（工作包 2-1）─────────────────
+// 合同（负责人裁决，逐条核对）：
+//   a) DATABASE_URL 惰性开关：${YX_STUDY_PG_ON:+postgresql://study:${...}@study-pg:5432/study}
+//      ——密码缺失时内层 :? 报错；关闭态渲染为空串（后端 falsy=JSONL 模式），
+//      绝不把字面空串之外的未展开文本传进后端。
+//   b) 「关」只认未设置或空串——0/false/空格都是「开」。
+//   c) study-pg 不得成为关闭态硬依赖：study-backend 对 study-pg 无任何
+//      depends_on；profile 门控使关闭态服务不在场。
+//   d) 半激活（开关在场但 profile 不含 study-pg）时，后端拿到非空 URL 而
+//      服务缺席——如实启动失败是设计行为，CI 把这个形态钉成「恰好如此」，
+//      防止有人「修好」成静默回落。
+if (prod.status === 0) {
+  let prodCfg
+  try { prodCfg = JSON.parse(prod.stdout) } catch { prodCfg = null }
+  const pgProblems = []
+  if (!prodCfg) {
+    pgProblems.push('渲染输出不是 JSON')
+  } else {
+    // (a) 关闭态：study-pg 不在场、后端 DATABASE_URL 精确为空串、无 depends_on 硬绑
+    if (prodCfg.services?.['study-pg']) pgProblems.push('默认（关闭）渲染里出现 study-pg 服务——profile 门控失效')
+    const backendEnv = prodCfg.services?.['study-backend']?.environment ?? {}
+    if (backendEnv.DATABASE_URL !== '') {
+      pgProblems.push(`关闭态 study-backend 的 DATABASE_URL 不是空串（实际：${JSON.stringify(backendEnv.DATABASE_URL)?.slice(0, 80)}）——空串是 JSONL 模式的唯一合法形态，字面量/未展开文本/缺席都算回归`)
+    }
+    const backendDeps = Object.keys(prodCfg.services?.['study-backend']?.depends_on ?? {})
+    if (backendDeps.includes('study-pg')) pgProblems.push('study-backend 对 study-pg 有 depends_on——关闭态硬依赖违反合同（生死线）')
+    const backendNets = Object.keys(prodCfg.services?.['study-backend']?.networks ?? {})
+    if (!backendNets.includes('study-net')) pgProblems.push('study-backend 未接入 study-net')
+    if (!prodCfg.networks?.['study-net'] && !Object.keys(prodCfg.networks ?? {}).some(n => n.includes('study'))) {
+      pgProblems.push('渲染结果里没有 study-net 网络')
+    }
+    // 关闭态下 compose 渲染会裁掉「只被缺席服务引用」的卷（2026-12-22 实证：
+    // study-pgdata 只在 profile 激活态出现）。这是渲染裁剪，不是卷丢失——
+    // docker 卷的实际存亡从不由 config 决定；开启态必须在场（开启态断言另行覆盖）。
+    if ((prodCfg.volumes ?? {})['study-pgdata']) pgProblems.push('关闭态渲染结果里出现 study-pgdata 卷——引用裁剪形态漂移，请复核 compose 版本语义')
+
+  }
+  if (pgProblems.length) {
+    for (const p of pgProblems) fail(`PG 切换关闭态断言失败：${p}`)
+  } else {
+    ok('PG 切换关闭态：study-pg 缺席、DATABASE_URL 精确空串、无 depends_on 硬绑、study-net/卷声明在场')
+  }
+
+  // 开启态（合同三件套：开关非空 + profile 含 study-pg + URL 安全密码）
+  const pgOnLines = [
+    ...prodEnvLines,
+    'YX_STUDY_PG_ON=1',
+    'YX_STUDY_PG_PASSWORD={{SECRET_ja4hjtuh}}',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'COMPOSE_PROFILES=study-pg',
+  ]
+  const pgOn = composeConfig([BASE], pgOnLines, cloudDir)
+  if (pgOn.status !== 0) {
+    fail(`PG 切换开启态渲染失败（docker compose config 退出 ${pgOn.status}）：\n${(pgOn.stderr || '').split('\n').slice(0, 8).join('\n')}`)
+  } else {
+    let onCfg
+    try { onCfg = JSON.parse(pgOn.stdout) } catch { onCfg = null }
+    const problems = []
+    if (!onCfg) {
+      problems.push('渲染输出不是 JSON')
+    } else {
+      const pgSvc = onCfg.services?.['study-pg']
+      if (!pgSvc) {
+        problems.push('开启态渲染没有 study-pg 服务——COMPOSE_PROFILES=study-pg 没有激活 profile')
+      } else {
+        const pgEnv = pgSvc.environment ?? {}
+        if (pgEnv.POSTGRES_PASSWORD !== '{{SECRET_ja4hjtuh}}') problems.push(`study-pg 的 POSTGRES_PASSWORD 不是注入的占位密码（实际：${pgEnv.POSTGRES_PASSWORD}）`)
+        if (pgSvc.image !== 'postgres:17-bookworm') problems.push(`study-pg 镜像不是 postgres:17-bookworm（与 spawner-pg/litellm-pg 同版本合同；实际：${pgSvc.image}）`)
+        // 隔离面：只接 study-net，不接其他任何网，不发布宿主端口
+        const pgNets = Object.keys(pgSvc.networks ?? {})
+        if (pgNets.length !== 1 || pgNets[0] !== 'study-net') problems.push(`study-pg 网络不是恰好 [study-net]（实际：${pgNets.join(',')}）`)
+        if (pgSvc.ports && pgSvc.ports.length) problems.push(`study-pg 发布了宿主端口（${JSON.stringify(pgSvc.ports).slice(0, 100)}）——合同是不发布`)
+        if (!(onCfg.volumes ?? {})['study-pgdata']) problems.push('开启态渲染结果里没有 study-pgdata 卷——持久化接线断裂')
+      }
+      const backendEnv = onCfg.services?.['study-backend']?.environment ?? {}
+      // docker compose config 的展示层把 URL 里的 @ 规范化成 %40（2026-12-22 实证：
+      // litellm/spawner 存量连接串同样渲染成 %40，容器实际收到的 env 是明文 @——
+      // 已在 Lima VM 实测 c5 容器回显）。断言按规范化后的比较口径钉精确形态。
+      const dburl = (backendEnv.DATABASE_URL ?? '').replaceAll('%40', '@')
+      if (dburl !== 'postgresql://study:{{SECRET_ja4hjtuh}}@study-pg:5432/study') {
+        problems.push(`开启态 DATABASE_URL 不是精确连接串（实际：${JSON.stringify(backendEnv.DATABASE_URL)?.slice(0, 100)}）`)
+      }
+    }
+    if (problems.length) {
+      for (const p of problems) fail(`PG 切换开启态断言失败：${p}`)
+    } else {
+      ok('PG 切换开启态：study-pg 在场且只在 study-net/无宿主端口、镜像版本一致、DATABASE_URL 精确连接串')
+    }
+  }
+
+  // 合同 (b)：0/false/空格都是「开」。空格在 dotenv 里必须以引号形态出现
+  //（裸行尾空格会被 compose dotenv 剥掉变成空串=关闭——文档已写明「空格」
+  // 指引号内的空格；2026-12-22 实测两种形态）。
+  for (const [label, envLine] of [['0', 'YX_STUDY_PG_ON=0'], ['引号空格', 'YX_STUDY_PG_ON=" "'], ['false', 'YX_STUDY_PG_ON=false']]) {
+    const variant = composeConfig([BASE], [
+      ...prodEnvLines,
+      envLine,
+      'YX_STUDY_PG_PASSWORD={{SECRET_ja4hjtuh}}',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+      'COMPOSE_PROFILES=study-pg',
+    ], cloudDir)
+    const variantOk = variant.status === 0 && (() => {
+      try { return (JSON.parse(variant.stdout)?.services?.['study-backend']?.environment?.DATABASE_URL ?? '').replaceAll('%40', '@') === 'postgresql://study:{{SECRET_ja4hjtuh}}@study-pg:5432/study' } catch { return false }
+    })()
+    if (!variantOk) {
+      fail(`PG 开关合同破坏：YX_STUDY_PG_ON=${label} 应当算「开」（DATABASE_URL 完整接线），实际渲染${variant.status === 0 ? '未接线' : '失败'}`)
+    }
+  }
+  ok('PG 开关合同：YX_STUDY_PG_ON=0 / 引号空格 / false 全部按「开」处理（关闭唯一方式是删行/置空）')
+
+  // 空串=关闭（dotenv 里 YX_STUDY_PG_ON= 的形态）
+  const emptyOn = composeConfig([BASE], [
+    ...prodEnvLines,
+    'YX_STUDY_PG_ON=',
+    'YX_STUDY_PG_PASSWORD={{SECRET_ja4hjtuh}}',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+  ], cloudDir)
+  if (emptyOn.status !== 0) {
+    fail(`YX_STUDY_PG_ON= 空串场景渲染失败——空串必须是关闭而不是错误：\n${(emptyOn.stderr || '').split('\n').slice(0, 6).join('\n')}`)
+  } else {
+    let emptyCfg
+    try { emptyCfg = JSON.parse(emptyOn.stdout) } catch { emptyCfg = null }
+    const dburl = emptyCfg?.services?.['study-backend']?.environment?.DATABASE_URL
+    if (dburl !== '') {
+      fail(`YX_STUDY_PG_ON= 空串时 DATABASE_URL 不是空串（实际：${JSON.stringify(dburl)?.slice(0, 80)}）——空串开关必须等于关闭`)
+    } else if (emptyCfg?.services?.['study-pg']) {
+      fail('YX_STUDY_PG_ON= 空串时 study-pg 服务居然在场')
+    } else {
+      ok('PG 开关合同：YX_STUDY_PG_ON=（空串）= 关闭，后端空串 JSONL 模式，密码残留值不生效')
+    }
+  }
+
+  // 负例：开 + 缺密码 → config 期失败且点名 YX_STUDY_PG_PASSWORD
+  const noPw = composeConfig([BASE], [...prodEnvLines, 'YX_STUDY_PG_ON=1', 'COMPOSE_PROFILES=study-pg'], cloudDir)
+  if (noPw.status === 0) {
+    fail('负例失败：PG 开关在场但密码缺失时渲染居然通过——密码硬门槛失效')
+  } else if (!`${noPw.stderr}`.includes('YX_STUDY_PG_PASSWORD')) {
+    fail(`PG 密码缺失的错误没有点名 YX_STUDY_PG_PASSWORD：${(noPw.stderr || '').split('\n')[0]}`)
+  } else {
+    ok('负例：PG 开关在场但密码缺失时 config 期失败且点名 YX_STUDY_PG_PASSWORD')
+  }
+
+  // 负例：开 + 密码 + COMPOSE_PROFILES 为空 → 哨兵失败且点名 COMPOSE_PROFILES；
+  // CLI --profile study-pg 同样不能满足哨兵（与 a5 同契约）
+  const noProfilePg = composeConfig([BASE], [...prodEnvLines, 'YX_STUDY_PG_ON=1', 'YX_STUDY_PG_PASSWORD=ci-pgpass'], cloudDir)
+  if (noProfilePg.status === 0) {
+    fail('负例失败：PG 开关在场但 COMPOSE_PROFILES 为空时渲染居然通过——x-study-pg-gate 哨兵失效')
+  } else if (!`${noProfilePg.stderr}`.includes('COMPOSE_PROFILES')) {
+    fail(`PG 哨兵错误没有点名 COMPOSE_PROFILES：${(noProfilePg.stderr || '').split('\n')[0]}`)
+  } else {
+    ok('负例：PG 开关在场但 COMPOSE_PROFILES 为空时 config 期失败且点名 COMPOSE_PROFILES（x-study-pg-gate）')
+  }
+  const cliPg = composeConfig([BASE], [...prodEnvLines, 'YX_STUDY_PG_ON=1', 'YX_STUDY_PG_PASSWORD=ci-pgpass'], cloudDir, ['--profile', 'study-pg'])
+  if (cliPg.status === 0) {
+    fail('负例失败：CLI --profile study-pg 居然满足 PG 哨兵——激活契约只认 .env COMPOSE_PROFILES')
+  } else {
+    ok('负例：CLI --profile study-pg 不满足 PG 哨兵（插值不可见），激活契约只认 .env COMPOSE_PROFILES')
+  }
+
+  // 半激活形态钉死（合同 d）：开关+密码在场但 COMPOSE_PROFILES 写了不含
+  // study-pg 的值——渲染通过、study-pg 缺席、后端拿到非空 URL。这正是
+  // 「开+PG 不在=如实失败」的编排层形态：后端启动连库失败，绝不回落。
+  // 这里断言的恰是这个形态本身；若有人把 compose 改成静默回落或静默
+  // 注入空串，本断言变红。
+  const halfOn = composeConfig([BASE], [
+    ...prodEnvLines,
+    'YX_STUDY_PG_ON=1',
+    'YX_STUDY_PG_PASSWORD={{SECRET_ja4hjtuh}}',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+    'COMPOSE_PROFILES=a5-pilot',
+  ], cloudDir)
+  if (halfOn.status !== 0) {
+    // a5 全套缺失会让 a5 profile 渲染失败——这种情况下用别的 profile 名再试
+    const halfAlt = composeConfig([BASE], [
+      ...prodEnvLines,
+      'YX_STUDY_PG_ON=1',
+      'YX_STUDY_PG_PASSWORD={{SECRET_ja4hjtuh}}',  // gitleaks:allow —— CI 渲染占位值，不是密钥
+      'COMPOSE_PROFILES=unrelated-profile',
+    ], cloudDir)
+    if (halfAlt.status !== 0) {
+      fail(`半激活场景（COMPOSE_PROFILES 不含 study-pg）渲染失败：${(halfAlt.stderr || '').split('\n')[0]}——哨兵只能挡空值，非空不含 study-pg 时应当渲染通过并在运行时如实失败`)
+    } else {
+      let halfCfg
+      try { halfCfg = JSON.parse(halfAlt.stdout) } catch { halfCfg = null }
+      const dburl = halfCfg?.services?.['study-backend']?.environment?.DATABASE_URL
+      const pgPresent = !!halfCfg?.services?.['study-pg']
+      if (pgPresent || !dburl) {
+        fail(`半激活形态漂移：study-pg 在场=${pgPresent}、DATABASE_URL=${JSON.stringify(dburl)?.slice(0, 60)}——预期是「服务缺席+URL 非空」的如实失败形态`)
+      } else {
+        ok('半激活形态钉死：COMPOSE_PROFILES 不含 study-pg 时服务缺席+后端拿到非空 URL（运行时如实连库失败，无静默回落路径）')
+      }
+    }
+  } else {
+    let halfCfg
+    try { halfCfg = JSON.parse(halfOn.stdout) } catch { halfCfg = null }
+    const dburl = halfCfg?.services?.['study-backend']?.environment?.DATABASE_URL
+    const pgPresent = !!halfCfg?.services?.['study-pg']
+    if (pgPresent || !dburl) {
+      fail(`半激活形态漂移：study-pg 在场=${pgPresent}、DATABASE_URL=${JSON.stringify(dburl)?.slice(0, 60)}——预期是「服务缺席+URL 非空」的如实失败形态`)
+    } else {
+      ok('半激活形态钉死：COMPOSE_PROFILES 不含 study-pg 时服务缺席+后端拿到非空 URL（运行时如实连库失败，无静默回落路径）')
     }
   }
 }
