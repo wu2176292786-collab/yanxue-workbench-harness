@@ -101,6 +101,7 @@ async function main(): Promise<void> {
       publishHost: config.instances.publishHost,
       memoryMb: config.instances.memoryMb,
       pidsLimit: config.instances.pidsLimit,
+      owner: config.instances.owner,
     }),
     keys: gateway.keys,
   });

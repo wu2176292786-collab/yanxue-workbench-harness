@@ -112,6 +112,12 @@ export interface DockerRuntimeOptions {
   memoryMb: number;
   pidsLimit: number;
   endpointResolver?: EndpointResolver;
+  /**
+   * 实例归属（2026-12-21，PR #33 返修 P0）：写入实例容器与数据卷的
+   * `yx.spawner.owner` 标签。同机多 compose 项目共存时按它区分归属。
+   * 缺省 yx-cloud 与既有部署一致。
+   */
+  owner?: string;
 }
 
 interface RunResult {
@@ -142,6 +148,11 @@ export class DockerRuntime implements ContainerRuntime {
     this.resolveEndpoint = options.endpointResolver ?? defaultEndpointResolver;
   }
 
+  /** 本 runtime 写入的实例归属；未配置时与既有部署一致（yx-cloud）。 */
+  owner(): string {
+    return this.options.owner ?? "yx-cloud";
+  }
+
   private async run(args: string[], timeoutMs = 30_000): Promise<RunResult> {
     try {
       const result = await execFileAsync(this.dockerBin, args, {
@@ -167,7 +178,12 @@ export class DockerRuntime implements ContainerRuntime {
       if (!isNotFound(error)) { /* 继续尝试创建；创建失败会报真实原因 */ }
     }
     try {
-      await this.run(["volume", "create", "--label", "yx.spawner.managed=true", name], 20_000);
+      await this.run([
+        "volume", "create",
+        "--label", "yx.spawner.managed=true",
+        "--label", `yx.spawner.owner=${this.owner()}`,
+        name,
+      ], 20_000);
     } catch (error) {
       // 并发创建时另一个请求可能已成功；再 inspect 一次确认。
       try {
@@ -200,6 +216,7 @@ export class DockerRuntime implements ContainerRuntime {
     const envFile = join(tmpdir(), `yx-instance-env-${randomBytes(8).toString("hex")}`);
     const labels = [
       "yx.spawner.managed=true",
+      `yx.spawner.owner=${this.owner()}`,
       `yx.instance-id=${spec.instanceId}`,
       ...(spec.tenantId ? [`yx.tenant-id=${spec.tenantId}`] : ["yx.prewarm=true"]),
       ...Object.entries(spec.labels ?? {}).map(([key, value]) => `${key}=${value}`),

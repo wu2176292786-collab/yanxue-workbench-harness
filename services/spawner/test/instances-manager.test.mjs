@@ -84,7 +84,9 @@ describeDb("instance lifecycle (fake runtime)", () => {
 
   async function makeManager(configOverrides = {}, runtimeOptions = {}) {
     const config = makeConfig(configOverrides);
-    const runtime = new FakeRuntime(runtimeOptions);
+    // 与真实接线（src/index.ts 把 config.instances.owner 传给 DockerRuntime）
+    // 对齐：runtime owner 默认跟随 config owner，runtimeOptions 显式传值时优先。
+    const runtime = new FakeRuntime({ owner: config.instances.owner, ...runtimeOptions });
     const keys = new MockVirtualKeyIssuer();
     const manager = new InstanceManager({
       config,
@@ -531,6 +533,91 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const reused = await second.ensureInstance(user);
     assert.equal(reused.created, false);
     assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
+  });
+
+  // ── 对账归属过滤（2026-12-21，PR #33 返修 P0）──────────────────────────
+  // 场景：同一 Docker daemon 上跑多个 compose 项目（yx-cloud + yx-staging）。
+  // 每个 Spawner 启动对账只许清理本 owner 的无主容器；无 owner 标签的容器
+  // 是升级前创建的 legacy 容器，按默认 owner（yx-cloud）处理。
+
+  test("reconcile: legacy untagged containers are adopted by default owner, foreign-owner containers never touched", async () => {
+    // 用一份共享 runtime 模拟共享 daemon：容器分别扮演
+    //   legacy（无 owner 标签，升级前创建）、foreign（yx-staging 的）、own（本 owner 的孤儿）。
+    const runtime = new FakeRuntime();
+    const user = await makeUser("legacyrow");
+    const mk = async (instanceId, tenantId) => {
+      const publicHost = `i-${instanceId.slice(0, 10)}.instances.localhost`;
+      const created = await runtime.create({
+        name: `yx-inst-${instanceId}`,
+        image: "yx-harness:test",
+        instanceId,
+        tenantId,
+        volumeName: `yx-tenant-x-${instanceId}`,
+        publicHost,
+        env: {},
+      });
+      await runtime.start(created.id);
+      return { id: created.id, publicHost };
+    };
+    // legacy 活实例：无标签 + DB 有主（升级前登记的实例行——label/host/tenant 全对齐）。
+    const legacyOwned = await mk("legacyowned0a", user.tenantId);
+    const legacyOrphan = await mk("legacyorphan0a", "t_gone");  // 无标签 + DB 查不到（升级前的无主垃圾）
+    const foreign = await mk("foreign0000a", "t_foreign");      // yx-staging 的实例
+    const ownOrphan = await mk("ownorphan000a", "t_gone2");     // 本 owner 的无主垃圾
+    runtime.markOwner(legacyOwned.id, null);
+    runtime.markOwner(legacyOrphan.id, null);
+    runtime.markOwner(foreign.id, "yx-staging");
+    // ownOrphan 保持 runtime owner（yx-cloud）。
+
+    // legacy 活实例进 DB：行在、容器在、状态 ready（升级前的正常实例）。
+    await pool.query(
+      `INSERT INTO instances (id, user_id, tenant_id, status, container_id, host)
+       VALUES ($1, $2, $3, 'ready', $4, $5)`,
+      ["legacyowned0a", user.userId, user.tenantId, legacyOwned.id, legacyOwned.publicHost],
+    );
+
+    // 默认 owner（yx-cloud）的 Spawner 启动——这就是生产升级后的第一次重启。
+    const config = makeConfig();
+    const keys = new MockVirtualKeyIssuer();
+    const manager = new InstanceManager({
+      config, pool, runtime, keys, autoReaper: false, logger: () => undefined,
+    });
+    await manager.start();
+    cleanups.push(async () => { await manager.shutdown(); await runtime.shutdown(); });
+
+    assert.ok(!runtime.mustGet(legacyOwned.id).removed, "legacy 有主容器必须存活（升级不误删）");
+    assert.equal((await manager.getInstance(user.userId))?.status, "ready",
+      "legacy 有主实例升级后必须能正常重连（行保持 ready）");
+    assert.ok(runtime.mustGet(legacyOrphan.id).removed, "legacy 无主容器按默认 owner 正常清理");
+    assert.ok(!runtime.mustGet(foreign.id).removed, "yx-staging 的容器绝不被 yx-cloud 的对账删除");
+    assert.ok(runtime.mustGet(ownOrphan.id).removed, "本 owner 的无主容器正常清理");
+
+    // 对称方向：staging owner 的 Spawner 永远不得删除无标签 legacy 容器。
+    const runtime2 = new FakeRuntime();
+    const created2 = await runtime2.create({
+      name: "yx-inst-legacystg", image: "yx-harness:test", instanceId: "legacystg00a",
+      tenantId: "t_x", volumeName: "yx-tenant-x-legacystg",
+      publicHost: "i-legacystg.instances.localhost", env: {},
+    });
+    await runtime2.start(created2.id);
+    runtime2.markOwner(created2.id, null);
+    const stgManager = new InstanceManager({
+      config: makeConfig({ YX_INSTANCE_OWNER: "yx-staging" }),
+      pool, runtime: runtime2, keys: new MockVirtualKeyIssuer(), autoReaper: false, logger: () => undefined,
+    });
+    await stgManager.start();
+    cleanups.push(async () => { await stgManager.shutdown(); await runtime2.shutdown(); });
+    assert.ok(!runtime2.mustGet(created2.id).removed,
+      "非默认 owner（staging）的对账不得删除无 owner 标签的 legacy 容器");
+  });
+
+  test("new containers carry the owner label of their spawner", async () => {
+    const { manager, runtime } = await makeManager({ YX_INSTANCE_OWNER: "yx-staging" });
+    const user = await makeUser("ownerlabel");
+    const outcome = await manager.ensureInstance(user);
+    const row = (await pool.query("SELECT container_id FROM instances WHERE id=$1", [outcome.instance.id])).rows[0];
+    const info = await runtime.inspect(row.container_id);
+    assert.equal(info?.labels["yx.spawner.owner"], "yx-staging", "新实例容器必须带 spawner 的 owner 标签");
   });
 
   // 用可控时钟跨过真实的 24h 生命周期，不缩短生产 TTL。
