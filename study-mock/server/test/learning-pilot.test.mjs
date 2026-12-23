@@ -439,7 +439,7 @@ test('清除个人数据后未发布的共享建议不得复活，已采纳项�
 });
 
 test('新旧 Host 协商，未升级看不到可上报的 enabled，明确授权后也不能旧版上报', async (t) => {
-  const { a, grant, app, store } = await fixture(t);
+  const { grant, app, store } = await fixture(t);
   const headers = { authorization: 'Bearer ' + signToken('alpha'), 'x-yx-actor': 'agent' };
   async function read(path, modern = false) {
     return (
