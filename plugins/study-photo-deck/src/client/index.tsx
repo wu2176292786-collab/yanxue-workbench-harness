@@ -150,7 +150,7 @@ function Wizard({ project, intent, close, refresh }: { project: Project; intent:
         <label>自定义 <input aria-label="自定义页数" type="number" min={6} max={40} value={count} placeholder="6–40" onChange={e => setCount(e.target.value)} /></label></div>
       {!validCount(Number(count)) && <p role="alert">请填写 6 至 40 之间的整数。</p>}
       <label>设计要求<textarea rows={3} maxLength={800} value={focus} onChange={e => setFocus(e.target.value)} placeholder="可补充听众、活动安排和照片风格" /></label>
-      <p>根据项目策划资料生成文案。下一步再选配图页，确认前不会调用生图。</p>
+      <p>按校方稿制作，费用页不列金额。学生人数和行程以本次读取的项目资料为准。下一步再选配图页，确认前不会调用生图。</p>
       {existing && <div className="warn"><label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/> 同意替换现有 {deck?.pageCount} 页文案、排版及配图位置。旧照片保留在图库。</label></div>}
     </>}
     {stage === 'plan' && deck && <>

@@ -1,3 +1,5 @@
+import { review, reviewNotice, timelines, checkCapacity } from './ppt-review.ts'
+import { ReviewError, validateFacts, schoolText, type Facts } from '../src/school-copy.ts'
 import { classic, designCatalog, dress, editions, layoutsByKind, parseDesign, type Design } from '../src/magazine.ts'
 import { detailCenter, photoPaths, type Focus } from '../src/magazine.ts'
 import sharp from 'sharp'
@@ -66,6 +68,7 @@ export const THEMES: Record<string, { label: string; palette: Palette; swatch: s
 }
 
 interface State {
+  projectFacts?: Facts
   design?: Design
   theme: string
   seedColor?: string
@@ -408,6 +411,7 @@ function createWorkspace(userDir: string, tenantId: string) {
       palette: palette(),
       paletteOverrides: state.paletteOverrides ?? {},
       pageOverrides: state.pageOverrides ?? {},
+      needsReview: !state.projectFacts?.students || !state.projectFacts.stops.length,
       llmReady: llmReady(), revision: revision(),
       pageCount: state.pageCount,
       deckSeed: state.deckSeed,
@@ -491,16 +495,27 @@ function createWorkspace(userDir: string, tenantId: string) {
         if (generating || (b.expectedRevision !== undefined && original !== b.expectedRevision)) {
           json(req, res, { error: '已有生成任务或原稿已变化，请重新打开设计窗口' }, 409); return
         }
-        const brief = typeof b.brief === 'string' ? b.brief.trim() : ''
+        const rawBrief = typeof b.brief === 'string' ? b.brief.trim() : ''
+        const brief = schoolText(rawBrief)
         if (!brief) { json(req, res, { error: '先用一句话说清活动' }, 400); return }
-        if (brief.length > 4000) { json(req, res, { error: '活动描述过长（最多 4000 字）' }, 400); return }
+        if (rawBrief.length > 4000) { json(req, res, { error: '活动描述过长（最多 4000 字）' }, 400); return }
+        let facts: Facts
+        try {
+          // In-workspace rewrites keep the original reference, including after restart.
+          facts = b.projectFacts === undefined ? state.projectFacts ?? { stops: [] } : validateFacts(b.projectFacts)
+          checkCapacity(timelines([], facts).length, count as number | undefined)
+        } catch (e) {
+          if (!(e instanceof ReviewError)) throw e
+          json(req, res, { error: e.message, rule: e.rule.key }, e.status)
+          return
+        }
         if (!llmReady()) { json(req, res, { error: '未配置文本模型（YX_DECK_LLM_KEY）。生图密钥只含图像模型，不能写文案。' }, 503); return }
         const gate = quotaGate.acquirePaid(tenantId, 'llm')
         if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
         try {
           generating = true
-          const { content, retried } = await generateContent(brief, count as number | undefined)
-          const specs = contentToSpecs(content, count as number | undefined)
+          const { content, retried } = await generateContent(brief, count as number | undefined, facts)
+          const specs = contentToSpecs(content, count as number | undefined, facts)
           if (original !== revision()) { json(req, res, { error: '原稿已被修改，未覆盖新内容' }, 409); return }
           const rand = rng(Date.now() % 100000)
           const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
@@ -518,6 +533,7 @@ function createWorkspace(userDir: string, tenantId: string) {
             }
             return page
           })
+          state.projectFacts = facts
           state.pageCount = state.pages.length
           if (state.design) state.design.layouts = {}
           state.pageOverrides = undefined
@@ -527,7 +543,8 @@ function createWorkspace(userDir: string, tenantId: string) {
           const previews = await previewAll()
           json(req, res, { ok: true, retried, revision: revision(), pageCount: state.pages.length, title: content.cover.title, state: statePayload(), previews })
         } catch (error) {
-          json(req, res, { error: error instanceof Error ? error.message : '文案生成失败' }, 502)
+          if (error instanceof ReviewError) json(req, res, { error: error.message, rule: error.rule.key }, error.status)
+          else json(req, res, { error: error instanceof Error ? error.message : '文案生成失败' }, 502)
         } finally {
           generating = false
           gate.release()
@@ -822,6 +839,13 @@ function createWorkspace(userDir: string, tenantId: string) {
       if (path === '/api/export' && req.method === 'POST') {
         const options = await body(req)
         if (options.expectedRevision !== undefined && options.expectedRevision !== revision()) { json(req, res, { error: 'PPT 已更新，请重新核对后导出。' }, 409); return }
+        try {
+          review(state.pages, state.projectFacts)
+        } catch (e) {
+          if (!(e instanceof ReviewError)) throw e
+          json(req, res, { error: e.message, rule: e.rule.key }, e.status)
+          return
+        }
         const snapshot = revision()
         const resolved = await compose(resolvePhotos(state.pages, photoLibrary(userCacheDir)))
         if (snapshot !== revision()) { json(req,res,{error:'排版已更新，请重试导出'},409); return }
@@ -834,7 +858,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         pruneOldExports(outDir, MAX_EXPORTS_KEPT)
         const fileSize = existsSync(out) ? statSync(out).size : 0
         json(req, res, {
-          ok: true, file: out, sizeBytes: fileSize, pages: result.pages,
+          ok: true, reviewNotice: reviewNotice(state.projectFacts), file: out, sizeBytes: fileSize, pages: result.pages,
           copyIssues: result.copyIssues, warnings: result.warnings,
         })
         return

@@ -1000,7 +1000,7 @@ document.getElementById('content-gen-btn').onclick = async () => {
     const r = await api('api/content/generate', { brief, pageCount: state.pageCount, expectedRevision: current.revision })
     if (r.error) { status.textContent = '失败：' + r.error }
     else {
-      status.textContent = `已生成《${r.title}》${r.pageCount} 页${r.retried ? '（违禁词命中后已重写）' : ''}`
+      status.textContent = `已生成《${r.title}》${r.pageCount} 页${r.retried ? '（已重写一次）' : ''}`
       document.getElementById('content-panel').classList.remove('open')
       if (r.state && r.previews) applyFullState(r.state, r.previews)
       else await loadState()
@@ -2301,6 +2301,7 @@ document.getElementById('export-btn').onclick = async () => {
       else if ((p.photoScene || p.kind === 'cover') && !p.photo && !p.photosList?.some(Boolean)) missing.push(i + 1)
     })
     const warnings = []
+    if (latest.needsReview) warnings.push('缺少完整项目依据，请人工核对学生人数和全部行程。')
     if (unfinished.length) warnings.push('第 ' + unfinished.join('、') + ' 页仍待生成。')
     if (missing.length) warnings.push('第 ' + missing.join('、') + ' 页缺少建议配图。')
     if (warnings.length && !confirm(warnings.join('\n') + '\n仍要导出这份草稿吗？')) {
