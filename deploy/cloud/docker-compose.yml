@@ -538,6 +538,12 @@ services:
       STUDIO_LLM_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1
       STUDIO_LLM_MODEL: MiniMax-M3.1-Flash
       STUDIO_LLM_API_KEY: ${YX_STUDIO_LLM_KEY:-}
+      # 学习引擎后台复盘（docs/plans/2026-12-21-learning-engine-graft.md）：复用上面的平台文字模型，费用由平台承担。
+      # 自动复盘在真实模型评测过线前保持 off（只有前台工具能写）；每租户每天复盘上限按 §6.1 定。
+      YX_LEARNING_ADMIN_KEY: ${YX_LEARNING_ADMIN_KEY:-}
+      YX_LEARNING_PRICES_JSON: ${YX_LEARNING_PRICES_JSON:-}
+      YX_LEARNING_AUTO_REVIEW: ${YX_LEARNING_AUTO_REVIEW:-off}
+      YX_LEARNING_DAILY_CAP: ${YX_LEARNING_DAILY_CAP:-20}
       # 手册核验（2026-12-18）：验签公钥注册表只读挂载（渲染服务写）、
       # 入库文件写独立私有卷 handbook-store。
       YX_HANDBOOK_PUBLIC_KEYS_FILE: /data/registry/handbook-public-keys.json
@@ -884,6 +890,7 @@ services:
       retries: 10
     environment:
       NODE_ENV: production
+      YX_LEARNING_ADMIN_KEY: ${YX_LEARNING_ADMIN_KEY:-}
       YX_SPAWNER_PORT: "8080"
       YX_TRUST_PROXY: "true"
       YX_INSTANCE_CPUS: ${YX_INSTANCE_CPUS:-2.0}

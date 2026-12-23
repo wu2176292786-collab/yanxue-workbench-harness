@@ -24,8 +24,10 @@ export function inspectInput(file: Buffer) {
     throw new HttpError(400, 'invalid_image', 'PNG 文件不完整');
   }
   const { width: w, height: h } = size;
-  if (Math.min(w, h) < 8 || Math.max(w, h) > 8192 || w * h > 4194304) {
-    throw new HttpError(413, 'pixel_limit', '单边须在 8–8192 像素之间，总像素不得超过 4194304');
+  // 上限与入库归一化对齐：2K 原稿最大 12.6MP，attcap 后的存储天花板是 33.5MP——
+  // 印刷链必须能吞下平台可能存储的任何原稿（2026-12-22 前为 4194304，2K 全部撞墙）。
+  if (Math.min(w, h) < 8 || Math.max(w, h) > 8192 || w * h > 33554432) {
+    throw new HttpError(413, 'pixel_limit', '单边须在 8–8192 像素之间，总像素不得超过 33554432');
   }
   return size;
 }

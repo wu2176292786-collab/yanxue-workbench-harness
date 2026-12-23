@@ -4,7 +4,7 @@
  * 全部选择器挂在 [data-ctx] 下，不影响其他插件。
  */
 export const CONTEXT_CSS = String.raw`
-[data-ctx] {
+[data-ctx], .cx-layer {
   --cx-bg: #F2F3F6; --cx-panel: #FFFFFF; --cx-text: #1D1D1F; --cx-sub: #6E6E73; --cx-faint: #9AA0AA;
   --cx-line: #E6E9EF; --cx-line-soft: #EEF1F5;
   --cx-blue: #A8C5EE; --cx-blue-strong: #8FB4E8; --cx-blue-deep: #6A9BE0; --cx-blue-soft: #EAF1FB; --cx-blue-text: #3F68A8;
@@ -14,6 +14,8 @@ export const CONTEXT_CSS = String.raw`
   --cx-glass-blue: linear-gradient(180deg, #C6DAF5 0%, #A8C5EE 52%, #9ABCEA 100%);
   --cx-hi: inset 0 1px 0 rgba(255,255,255,.9);
   --cx-shadow: 0 1px 2px rgba(31,52,92,.04), 0 8px 24px rgba(31,52,92,.06);
+}
+[data-ctx] {
   height: 100%; overflow-y: auto; background:
     radial-gradient(1200px 380px at 70% -120px, rgba(168,197,238,.35), transparent 70%), var(--cx-bg);
   color: var(--cx-text); font-size: 14px; line-height: 1.5;
@@ -36,8 +38,9 @@ export const CONTEXT_CSS = String.raw`
 .cx-head h1 { font-size: 24px; font-weight: 700; letter-spacing: .02em; }
 .cx-head p { margin-top: 2px; color: var(--cx-sub); font-size: 13.5px; }
 
-/* 三个标签（玻璃卡片式，带概览数字） */
-.cx-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+/* 企业空间标签 */
+.cx-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+@media (min-width: 1141px) { .cx-standard-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .cx-tab { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 18px; text-align: left;
   background: var(--cx-glass); border: 1px solid rgba(214,222,234,.9); box-shadow: var(--cx-shadow), var(--cx-hi); }
 .cx-tab:hover { border-color: var(--cx-blue-strong); }
@@ -228,6 +231,37 @@ export const CONTEXT_CSS = String.raw`
 
 .cx-toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); z-index: 1100; padding: 10px 18px; border-radius: 999px; background: rgba(29,29,31,.9); color: #fff; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
 
+/* 学习设置、待核实与个人/共享记录 */
+.cx-learning { display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
+.cx-learning .cx-section-head { flex-wrap: wrap; }
+.cx-learning .cx-chip[aria-pressed=true] { color: #1D1D1F; background: var(--cx-blue); }
+.cx-learn-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cx-line-soft); }
+.cx-learn-row:last-child { border-bottom: 0; }
+.cx-learn-main { flex: 1 1 230px; min-width: 0; }
+.cx-learn-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.cx-learn-ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cx-learn-ops .cx-input { width: auto; max-width: 100%; }
+.cx-learning summary { cursor: pointer; }
+.cx-learning .cx-card { min-width: 0; }
+.cx-learning .cx-kv { margin: 4px 0; }
+.cx-recovery { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--cx-orange-soft); }
+.cx-recovery svg { flex: none; color: var(--cx-orange); margin-top: 1px; }
+.cx-recovery.recovered { background: var(--cx-green-soft); }
+.cx-recovery.recovered svg { color: var(--cx-green); }
+[data-ctx] .cx-recovery p { margin-top: 3px; font-size: 13px; }
+.cx-incidents { border-block: 1px solid var(--cx-line); padding: 12px 0 6px; }
+.cx-incidents details { border-top: 1px solid var(--cx-line-soft); margin-top: 4px; }
+.cx-incidents summary { padding: 8px 0; font-size: 13.5px; }
+.cx-incidents summary::marker { color: var(--cx-blue-text); }
+.cx-incidents ul { padding: 0; margin: 6px 0 12px; background: #f7f9fc; border-radius: 8px; }
+.cx-incidents li { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 12px; font-size: 13px; }
+.cx-incidents li + li { border-top: 1px solid var(--cx-line); }
+.cx-incidents time { font-variant-numeric: tabular-nums; color: var(--cx-sub); }
+.cx-learning .cx-tag { height: auto; min-height: 21px; white-space: normal; }
+.cx-learning .cx-note, .cx-layer .cx-learn-text { overflow-wrap: anywhere; }
+@media (min-width: 901px) and (max-width: 1140px) {
+  .cx-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) {
   .cx-page { padding: 14px 12px 28px; }
   .cx-tabs { grid-template-columns: 1fr; }

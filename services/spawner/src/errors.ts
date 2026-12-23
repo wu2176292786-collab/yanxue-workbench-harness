@@ -7,6 +7,7 @@
 
 export type ErrorCode =
   | "invalid_request"
+  | "revision_conflict"
   | "invalid_credentials"
   | "unauthenticated"
   | "forbidden"
@@ -34,6 +35,7 @@ export type ErrorCode =
 
 const STATUS_BY_CODE: Record<ErrorCode, number> = {
   invalid_request: 400,
+  revision_conflict: 409,
   invalid_credentials: 401,
   unauthenticated: 401,
   forbidden: 403,
@@ -62,6 +64,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
 
 const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   invalid_request: "请求内容不完整或格式不正确，请检查后重试。",
+  revision_conflict: "版本或请求编号冲突，请先核对当前状态和原请求回执。",
   invalid_credentials: "账号或密码不正确。",
   unauthenticated: "登录状态已失效，请重新登录。",
   forbidden: "没有权限执行该操作。",

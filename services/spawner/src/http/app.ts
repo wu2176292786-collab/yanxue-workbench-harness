@@ -24,7 +24,8 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createReadStream, readFileSync, statSync } from "node:fs";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { learningForm, learningPage } from "./learning-page.ts";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Pool } from "pg";
 import type { SpawnerConfig } from "../config.ts";
 import { pingDatabase } from "../db.ts";
@@ -514,6 +515,25 @@ export function createApp(deps: AppDeps): SpawnerApp {
   });
 
   // ---- JSON API ----
+  route("POST", "/api/admin/learning", async (req, res) => {
+    const actor = await adminUser(req);
+    assertSameOrigin(req, config);
+    sendJson(res, 200, await requireAdmin().learning(actor, await readJson(req, config.bodyLimitBytes)));
+  });
+
+  route("GET", "/api/admin/learning/tasks", async (req, res) => {
+    const actor = await adminUser(req);
+    sendJson(res, 200, await requireAdmin().learningTasks(actor));
+  });
+
+  route("POST", "/api/admin/learning/tasks/retry", async (req, res) => {
+    const actor = await adminUser(req);
+    assertSameOrigin(req, config);
+    const { requestId } = await readJson(req, config.bodyLimitBytes);
+    const result = await requireAdmin().retryLearningTask(actor, requestId);
+    sendJson(res, result.status === "completed" ? 200 : 202, result);
+  });
+
   route("GET", "/api/auth/me", async (req, res) => {
     const user = await requireUser(req);
     sendJson(res, 200, { user: publicUser(user) });
@@ -684,6 +704,32 @@ export function createApp(deps: AppDeps): SpawnerApp {
       const [users, summary] = await Promise.all([service.listUsers(200), service.summary()]);
       const flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
       sendAdminHtml(res, 200, renderAdminPage({ users, ...summary, flash }));
+      return true;
+    }
+
+    const learningUser = /^\/admin\/users\/([A-Za-z0-9_-]+)\/learning$/.exec(path)?.[1];
+    if (learningUser && (method === 'GET' || method === 'POST')) {
+      const actor = await adminUser(req);
+      const service = requireAdmin();
+      if (method === 'POST') {
+        assertSameOrigin(req, config);
+        const body = learningForm(learningUser,await readForm(req, config.bodyLimitBytes));
+        const receipt = await service.learning(actor,body);
+        redirect(res, path + '?receipt=' + encodeURIComponent(String(receipt.requestId)));
+        return true;
+      }
+      const report = url.searchParams.get('report');
+      const user = await service.getUser(learningUser);
+      if (!user) throw new AppError('not_found');
+      if (report === 'metrics' || report === 'expiring') {
+        const day = url.searchParams.get('day');
+        sendJson(res,200,await service.learning(actor,{action:report,userId:user.id,requestId:randomUUID(),...(day && report==='metrics' ? {day} : {})}));
+        return true;
+      }
+      const status = await service.learning(actor,{action:'status',userId:user.id,requestId:randomUUID()});
+      const receiptId = url.searchParams.get('receipt');
+      const receipt = receiptId ? await service.learning(actor,{action:'receipt',userId:user.id,receiptId,requestId:randomUUID()}) : null;
+      sendAdminHtml(res,200,learningPage(user,status,receipt ? String(receipt.requestId) : null));
       return true;
     }
 
@@ -1490,14 +1536,14 @@ export function createApp(deps: AppDeps): SpawnerApp {
       const [, targetId, action] = actionMatch;
       try {
         if (action === "delete") {
-          await service.deleteUser(user, targetId!, "admin", requestContext(req, config).ip);
-          redirect(res, "/admin?ok=deleted");
+          const result = await service.deleteUser(user, targetId!, "admin", requestContext(req, config).ip);
+          redirect(res, result.learningPending ? "/admin?ok=deleted_pending" : "/admin?ok=deleted");
         } else if (action === "promote" || action === "demote") {
           await service.setRole(user, targetId!, action === "promote" ? "admin" : "user", requestContext(req, config).ip);
           redirect(res, `/admin?ok=${action === "promote" ? "promoted" : "demoted"}`);
         } else {
-          await service.setDisabled(user, targetId!, action === "disable", requestContext(req, config).ip);
-          redirect(res, `/admin?ok=${action === "disable" ? "disabled" : "enabled"}`);
+          const pending = await service.setDisabled(user, targetId!, action === "disable", requestContext(req, config).ip);
+          redirect(res, `/admin?ok=${action === "disable" ? "disabled" : "enabled"}${pending ? "_pending" : ""}`);
         }
       } catch (error) {
         const code = isAppError(error) ? error.code : "internal_error";
@@ -1520,13 +1566,13 @@ export function createApp(deps: AppDeps): SpawnerApp {
       assertSameOrigin(req, config);
       const service = requireAdmin();
       try {
-        await service.deleteUser(user, user.userId, "self", requestContext(req, config).ip);
-        sendAdminHtml(res, 200, renderAccountDeletedPage(), { "set-cookie": clearSessionCookie(config) });
+        const result = await service.deleteUser(user, user.userId, "self", requestContext(req, config).ip);
+        sendAdminHtml(res, 200, renderAccountDeletedPage(result.learningPending), { "set-cookie": clearSessionCookie(config) });
       } catch (error) {
         const code = isAppError(error) ? error.code : "internal_error";
         sendAdminHtml(res, code === "forbidden" ? 403 : 503, renderSimplePage(
           "删除没有完成",
-          "数据仍保留在系统中，请稍后重试或联系管理员。",
+          "账号删除可能已开始，请联系管理员核对并继续清理。",
         ));
       }
       return true;

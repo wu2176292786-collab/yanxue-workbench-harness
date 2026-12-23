@@ -51,6 +51,7 @@ const REQUEST_SKIP = new Set([
   ...HOP_BY_HOP,
   "host",
   "cookie",
+  "x-yx-learning-admin-key",
   // 代理不做压缩转发：避免上游压缩与再编码，SSE 也能保持逐块可读。
   "accept-encoding",
 ]);
@@ -215,6 +216,29 @@ export class InstanceProxy {
 
   /** 每个实例当前存活的 WebSocket 所用的 apiCookie（只在内存里，连接断开即移除）。 */
   private readonly liveApiCookies = new Map<string, Set<string>>();
+  private readonly userConnections = new Map<string, Set<Duplex | ServerResponse>>();
+
+  /** 即便实例停机失败，也不能让旧 WebSocket 或事件流继续接收数据。 */
+  disconnectUser(userId: string): void {
+    const connections = this.userConnections.get(userId);
+    this.userConnections.delete(userId);
+    for (const connection of connections ?? []) connection.destroy();
+    for (const [host, cached] of this.instanceRowCache) {
+      if (cached.row.user_id === userId) this.instanceRowCache.delete(host);
+    }
+  }
+
+  private track(userId: string, connection: Duplex | ServerResponse): void {
+    if (connection.destroyed) return;
+    const connections = this.userConnections.get(userId) ?? new Set<Duplex | ServerResponse>();
+    this.userConnections.set(userId, connections);
+    connections.add(connection);
+    connection.once("close", () => {
+      connections.delete(connection);
+      if (!connections.size && this.userConnections.get(userId) === connections) this.userConnections.delete(userId);
+    });
+  }
+
   /** 兑换码防爆破滑窗限流（每用户/每 IP 每 10 分钟最多 10 次尝试）。 */
   private readonly redeemAttempts = new Map<string, number[]>();
   /** 复用到租户实例的持久 HTTP Keep-Alive 连接池，消除每请求 TCP 握手。 */
@@ -254,6 +278,7 @@ export class InstanceProxy {
       return;
     }
 
+    this.track(user.userId, res);
     // 积分桥：在解析实例之前应答，不把请求送进容器。
     const creditsRoute = matchCreditsBridge(req.method ?? "GET", new URL(req.url ?? "/", "http://local").pathname);
     if (creditsRoute) {
@@ -330,6 +355,7 @@ export class InstanceProxy {
       this.logger(`HTTP 代理准备失败 host=${hostname} kind=${error instanceof Error ? error.name : "unknown"}`);
       return writePlain(res, 503, "工作台暂时不可用，请稍后重试。");
     }
+    if (res.destroyed) return;
     if (!resolved) return writePlain(res, 404, "这个工作台不存在或已经删除。");
 
     const { row, session } = resolved;
@@ -435,6 +461,7 @@ export class InstanceProxy {
       socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
+    this.track(user.userId, socket);
     let resolved: ReadyInstance | null;
     try {
       resolved = await this.resolveInstance(user, hostname);
@@ -445,6 +472,7 @@ export class InstanceProxy {
       );
       return;
     }
+    if (socket.destroyed) return;
     if (!resolved) {
       socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
@@ -466,6 +494,7 @@ export class InstanceProxy {
 
     try {
       const api = await this.manager.issueApiCookie(row.id);
+      if (socket.destroyed) return;
       if (!api) throw new Error("无法获取 API Cookie");
       const live = this.liveApiCookies.get(row.id) ?? new Set<string>();
       this.liveApiCookies.set(row.id, live);
@@ -641,8 +670,9 @@ export class InstanceProxy {
       };
 
       upstream.on("upgrade", (upstreamRes, upstreamSocket, upstreamHead) => {
-        if (settled) {
+        if (settled || downstream.destroyed) {
           upstreamSocket.destroy();
+          resolve();
           return;
         }
         settled = true;

@@ -17,6 +17,8 @@ const { createPool } = await import("../src/db.ts");
 const { runMigrations } = await import("../src/migrate.ts");
 const { createApp } = await import("../src/http/app.ts");
 const { AuthService } = await import("../src/auth/service.ts");
+const { AdminService } = await import("../src/admin/service.ts");
+const { MockUsageReader } = await import("../src/admin/usage.ts");
 const { InstanceManager } = await import("../src/instances/manager.ts");
 const { InstanceProxy } = await import("../src/proxy/instance-proxy.ts");
 const { MockVirtualKeyIssuer } = await import("../src/instances/key-issuer.ts");
@@ -140,6 +142,8 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
       YX_PUBLIC_BASE_URL: `http://127.0.0.1:${port}`,
       YX_SESSION_SECRET: SECRET,
       YX_TENANT_TOKEN_SECRET: TENANT_SECRET,
+      YX_LEARNING_ADMIN_KEY: "z".repeat(48),
+      YX_LEARNING_ADMIN_BASE_URL: "http://127.0.0.1:1",
       YX_COOKIE_SECURE: "false",
       YX_GATEWAY_MODE: "mock",
       YX_INSTANCE_ENDPOINT_MODE: "published",
@@ -168,7 +172,9 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     await manager.start();
     const auth = new AuthService(pool, config);
     const proxy = new InstanceProxy({ config, pool, auth, manager, logger: () => undefined });
-    app = createApp({ config, pool, auth, instances: manager, proxy });
+    const admin = new AdminService({ pool, manager, usage: new MockUsageReader(),
+      disconnectUser: id => proxy.disconnectUser(id) });
+    app = createApp({ config, pool, auth, instances: manager, proxy, admin });
     await new Promise((resolve) => app.server.listen(port, "127.0.0.1", resolve));
     baseUrl = `http://127.0.0.1:${port}`;
     alice = await register("proxy_alice");
@@ -242,7 +248,7 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
   }
 
   test("proxies the page with server-side page cookie and strips browser cookies", async () => {
-    const response = await proxyGet(alice, "/");
+    const response = await proxyGet(alice, "/", { "x-yx-learning-admin-key": "untrusted" });
     assert.equal(response.status, 200);
     assert.equal(response.headers["x-fake-instance"], alice.instanceId);
     assert.match(response.body, new RegExp(alice.instanceId));
@@ -251,6 +257,9 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     const container = runtime.activeContainers().find((item) => item.spec.tenantId === alice.tenantId);
     const last = container.requests.filter((item) => item.method === "GET" && item.url === "/").at(-1);
     assert.equal(last.headers.host, alice.authority);
+    assert.equal(last.headers["x-yx-learning-admin-key"], undefined);
+    assert.equal(JSON.stringify(container.spec.env).includes(config.learningAdmin.key), false);
+    assert.equal(container.spec.env.YX_LEARNING_ADMIN_KEY, undefined);
     assert.ok(last.headers.cookie.startsWith(container.cookieName), "必须注入 Harness 页面 Cookie");
     assert.ok(!last.headers.cookie.includes(alice.cookie.split("=")[1]), "Spawner 会话 Cookie 不得进入实例");
   });
@@ -386,5 +395,22 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     assert.equal(runtime.createsForTenant(alice.tenantId).length, before + 1, "代理必须触发重建");
     const row = await pool.query("SELECT status FROM instances WHERE id = $1", [alice.instanceId]);
     assert.equal(row.rows[0].status, "ready");
+  });
+
+  test("停机失败也立即断开停用用户的 WebSocket，恢复后旧 Cookie 仍不能连接", async t => {
+    const ws = await openWebSocket(port, alice.authority, alice.cookie);
+    t.after(() => ws.socket.destroy());
+    const closed = new Promise(resolve => ws.socket.once("close", () => resolve(true)));
+    t.mock.method(manager, "stopInstance", async () => { throw new Error("offline"); });
+    await pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [bob.userId]);
+    const change = action => fetch(baseUrl + '/admin/users/' + alice.userId + '/' + action, {
+      method: 'POST', redirect: 'manual', headers: { cookie: bob.cookie },
+    });
+    assert.equal((await change('disable')).status, 303);
+    assert.equal(await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 1500, false).unref())]), true);
+    assert.equal((await proxyGet(alice, '/')).status, 303);
+    assert.equal((await change('enable')).status, 303);
+    await assert.rejects(openWebSocket(port, alice.authority, alice.cookie), /401/);
+    assert.equal((await proxyGet(bob, '/')).status, 200);
   });
 });
