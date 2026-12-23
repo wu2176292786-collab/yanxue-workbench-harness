@@ -6,7 +6,8 @@ import { resolvePolicy } from '../src/learning/policy.ts';
 export async function enrollFixture(ctx, deps, mode = 'auto') {
   const user = { ...ctx, principal: ctx.scope, actor: 'user', origin: 'user' };
   const current = await resolvePolicy(user, deps);
-  if (!current.policy && current.settings.enabled && deps.config.autoReview) {
+  // 是否入校与后台复盘开关无关：开关只控制后台任务，企业授权与手动学习不依赖它。
+  if (!current.policy && current.settings.enabled) {
     await manageLearning(ctx.store, deps, {
       actor: 'fixture',
       action: 'policy',

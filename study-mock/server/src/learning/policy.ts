@@ -82,7 +82,9 @@ export async function resolvePolicy(c: LearnCtx, runtime: Runtime, member?: Memb
   const personal = personalRow?.record.membershipRevision === m.revision ? personalRow.record : undefined;
   const orgMode = orgSettings.enabled ? (org?.mode ?? 'manual') : 'off';
   const memberMode = settings.enabled && personalRow?.record.mode !== 'off' ? (personal?.mode ?? 'manual') : 'off';
-  const maxMode: Mode = p?.maxMode === 'off' ? 'off' : valid ? p.maxMode : 'manual';
+  // 全局休眠：未入校的租户没有任何平台授权，上限直接为 off，而不是沿用入校前的手动能力。
+  // 已入校但授权过期/未开始的租户保留 manual 手动回落（见「过期降级」用例），只有未入校才是 off。
+  const maxMode: Mode = p?.maxMode === 'off' ? 'off' : !p ? 'off' : valid ? p.maxMode : 'manual';
   const platformTypes = p?.allowedTypes ?? [...TYPES];
   const orgTypes = org?.allowedTypes ?? platformTypes;
   // 成员版本变动使复盘资格失效，但保留本人此前明确排除的学习类型。
@@ -93,7 +95,8 @@ export async function resolvePolicy(c: LearnCtx, runtime: Runtime, member?: Memb
   if (!p) reasonCodes.push('not_enrolled');
   if (p && !valid) reasonCodes.push(p.startsAt > now ? 'not_started' : 'expired');
   if (p?.paused) reasonCodes.push('platform_paused');
-  if (maxMode === 'off') reasonCodes.push('platform_off');
+  // platform_off 只表示平台明确把该企业设为 off；未入校的 maxMode=off 是全局休眠缺省，原因已用 not_enrolled 表达。
+  if (p && maxMode === 'off') reasonCodes.push('platform_off');
   if (orgMode === 'off') reasonCodes.push('org_paused');
   if (memberMode === 'off') reasonCodes.push('member_paused');
   if (p && !org) reasonCodes.push('org_consent_required');
