@@ -1,9 +1,9 @@
 /**
  * 路由清单（受评审交付物，工作包 2-1）。
  *
- * 枚举 src/ 下全部 154 处路由注册（138 处字面量 + 16 处动态拼装）。动态拼装
- * 展开后的路由语义条目：DYNAMIC 18 条（一处循环/常量拼接注册可产多套路由），
- * 路由条目合计 138 + 18 = 156 条。
+ * 枚举 src/ 下全部 182 处路由注册（164 处字面量 + 18 处动态拼装，2026-12-23
+ * 学习引擎收编后实测）。动态拼装展开后的路由语义条目：DYNAMIC 23 条（一处
+ * 循环/常量拼接注册可产多套路由），路由条目合计 164 + 23 = 187 条。
  * 每条标注：method、路径模板、文件、认证类别、响应类型、覆盖状态。
  * 覆盖状态取值：
  *   probed          —— 有 service 级对拍探针（catalog-probe 校验探针真实存在）
@@ -24,7 +24,7 @@
  * 响应类型（response）：json / binary / export / csv / redirect-or-binary
  */
 
-/** 字面量注册清单（138 条）。按文件分组排序，probe 字段是探针 id 或 null。 */
+/** 字面量注册清单（164 条，2026-12-23 学习引擎合入后实测）。按文件分组排序，probe 字段是探针 id 或 null。 */
 export const LITERAL_ROUTES = [
   // ─────────── app.ts（28 条）───────────
   { file: 'app.ts', method: 'GET', path: '/api/health', auth: 'public', response: 'json', coverage: 'probed', probe: 'health', note: 'drivers.authStore 两侧分别断言 memory/postgres，不是忽略' },
@@ -66,7 +66,7 @@ export const LITERAL_ROUTES = [
   { file: 'assets/routes.ts', method: 'PATCH', path: '/api/assets/:id', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（assets-list/asset-detail 探针覆盖资产读面）' },
   { file: 'assets/routes.ts', method: 'DELETE', path: '/api/assets/:id', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（assets-list/asset-detail 探针覆盖资产读面）' },
   { file: 'assets/routes.ts', method: 'GET', path: '/api/assets/:id/print-source', auth: 'mixed', response: 'json', coverage: 'probed-error', probe: 'print-source-missing', note: '无印刷源时 404 两侧一致；印刷源文件属于二进制存储' },
-  // POST /:id/trash 与 /:id/restore 由 for-of 循环动态生成（assets/routes.ts:365）——
+  // POST /:id/trash 与 /:id/restore 由 for-of 循环动态生成（assets/routes.ts:402）——
   // 见 DYNAMIC_ROUTES；POST /:id/share 是字面量在下行。
   { file: 'assets/routes.ts', method: 'POST', path: '/api/assets/:id/share', auth: 'legacy', response: 'json', coverage: 'write', note: '团队库共享——legacy 体系专属（租户实例 401）' },
 
@@ -186,12 +186,43 @@ export const LITERAL_ROUTES = [
   { file: 'studio/routes.ts', method: 'POST', path: '/api/projects/:id/studio/sheet/runs/:runId/cancel', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（派发/批次状态读面由 studio-sheet 与 studio-background-pending 探针覆盖；批准指纹原子消费语义在 studio 测试验收）' },
   { file: 'studio/routes.ts', method: 'POST', path: '/api/projects/:id/studio/compose', auth: 'tenant', response: 'json', coverage: 'write', note: '合成是计算+二进制语义，不落业务 store 读面对拍' },
 
+  // ─────────── learning/routes.ts（26 条，2026-12-23 学习引擎合入）───────────
+  // out-of-scope 理由（逐条同一口径，2026-12-23 收编评审确认）：学习引擎为独立子系统，
+  // 其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖（test/learning*.test.mjs），
+  // PG 切换对拍（study-backend 主域）不含学习子系统路由；后续若做学习引擎 PG 对拍再单独立项。
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/snapshot', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/memory', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/memory', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/methods', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/method-search', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/material-methods', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/methods/:name', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/methods', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/methods/:name/restore', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/methods/:name/archive', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/ledger', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/ledger/:id/rollback', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/settings', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'PATCH', path: '/api/learning/settings', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/reviews', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/reviews', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/notices', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/notices/ack', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/', auth: 'tenant', response: 'json', coverage: 'out-of-scope', note: '机器扫描误读：实际注册是 for-of 循环拼装的 /api/learning/consent 与 /api/learning/pause（learning/routes.ts:521，路径前缀字面拼接），扫描器把前缀当成字面量；语义路由见 DYNAMIC_ROUTES。引擎子系统分类同本节上两条说明' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/share', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/candidates', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/candidates/:id/decision', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/purge/preview', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'POST', path: '/api/learning/purge', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/purge/:id', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', method: 'GET', path: '/api/learning/metrics', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+
 ];
 
 /**
  * 动态拼装路由（路径含模板变量或循环展开，机器扫描不认作字面量）。
  * 与 LITERAL_ROUTES 同一契约：method/路径模板/文件/认证类别/响应类型/覆盖状态。
- * 这些是「扫描到的 16 处动态注册」展开后的路由语义清单——一处注册可产多套路由。
+ * 这些是「扫描到的 18 处动态注册」展开后的路由语义清单——一处注册可产多套路由。
  */
 export const DYNAMIC_ROUTES = [
   // planning/routes.ts:182/186 —— handbooks 常量拼接 + for-of ['', '/render']
@@ -201,12 +232,12 @@ export const DYNAMIC_ROUTES = [
   // planning/handbook-files.ts:31/38 —— route 常量拼接
   { file: 'planning/handbook-files.ts', line: 31, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'binary', coverage: 'probed-error', probe: 'handbook-file-missing', note: 'fixture 无手册入库文件——错误形态两侧一致' },
   { file: 'planning/handbook-files.ts', line: 38, method: 'POST', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'json', coverage: 'write', reason: '手册文件入库是二进制存储语义（文件不落业务 store 读面）；缺失形态由 handbook-file-missing 负控探针覆盖' },
-  // assets/routes.ts:365 —— for-of ['trash','restore'] 循环展开
-  { file: 'assets/routes.ts', line: 365, method: 'POST', path: '/api/assets/:id/trash', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
-  { file: 'assets/routes.ts', line: 365, method: 'POST', path: '/api/assets/:id/restore', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
-  // studio/press.ts:181/191 —— path 常量拼接（mode-dependent）
-  { file: 'studio/press.ts', line: 181, method: 'POST', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/cancel', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '制版路由只在 YX_PRESS_DIR 配置时注册（harness 两侧同样不配）；spool 是 sqlite 独立通道，不属于 PG 切换的七域' },
-  { file: 'studio/press.ts', line: 191, method: 'GET', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/:file', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: '同上' },
+  // assets/routes.ts:402 —— for-of ['trash','restore'] 循环展开
+  { file: 'assets/routes.ts', line: 402, method: 'POST', path: '/api/assets/:id/trash', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
+  { file: 'assets/routes.ts', line: 402, method: 'POST', path: '/api/assets/:id/restore', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
+  // studio/press.ts:189/199 —— path 常量拼接（mode-dependent）
+  { file: 'studio/press.ts', line: 189, method: 'POST', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/cancel', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '制版路由只在 YX_PRESS_DIR 配置时注册（harness 两侧同样不配）；spool 是 sqlite 独立通道，不属于 PG 切换的七域' },
+  { file: 'studio/press.ts', line: 199, method: 'GET', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/:file', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: '同上' },
   // planning/student-a5/authoring-routes.ts:64/77 —— base 常量拼接（试点 mode-dependent）
   { file: 'planning/student-a5/authoring-routes.ts', line: 64, method: 'GET', path: '/api/projects/:id/planning/student-a5', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: 'A5 付费试点路由只在试点租户/实例配置时激活（harness 不配）；付费试点不属于本次切换验收范围' },
   { file: 'planning/student-a5/authoring-routes.ts', line: 77, method: 'PUT', path: '/api/projects/:id/planning/student-a5', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '同上' },
@@ -219,15 +250,23 @@ export const DYNAMIC_ROUTES = [
   { file: 'student-a5/delivery/paid-routes.ts', line: 89, method: 'POST', path: '/api/projects/:id/planning/student-a5/art/reconcile', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: 'A5 付费试点（同上）' },
   { file: 'student-a5/delivery/paid-routes.ts', line: 95, method: 'POST', path: '/api/projects/:id/planning/student-a5/art/decision', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: 'A5 付费试点（同上）' },
   { file: 'student-a5/delivery/paid-routes.ts', line: 107, method: 'GET', path: '/api/projects/:id/planning/student-a5/art/image/:sha', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: 'A5 付费试点（同上）' },
+  // learning/routes.ts:396 —— flagRoute 模板字面量展开（2026-12-23 学习引擎合入；out-of-scope 口径同 LITERAL 段）
+  { file: 'learning/routes.ts', line: 396, method: 'POST', path: '/api/learning/methods/:name/pin', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '学习引擎为独立子系统，其 JSONL/PG 双存储语义由 learning-* 专项测试覆盖；PG 切换对拍（study-backend 主域）不含学习子系统路由，后续若做学习引擎 PG 对拍再单独立项' },
+  { file: 'learning/routes.ts', line: 396, method: 'POST', path: '/api/learning/methods/:name/lock', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '同上' },
+  // learning/routes.ts:521 —— for-of ['consent','pause'] 前缀拼接（机器扫描把前缀误当字面量 POST /api/learning/，见 LITERAL 段说明）
+  { file: 'learning/routes.ts', line: 521, method: 'POST', path: '/api/learning/consent', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '同上' },
+  { file: 'learning/routes.ts', line: 521, method: 'POST', path: '/api/learning/pause', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: '同上' },
+  // learning/admin-routes.ts:273 —— ADMIN_PATH 常量拼接（x-yx-learning-admin-key 内部认证，不经租户/会话）
+  { file: 'learning/admin-routes.ts', line: 273, method: 'POST', path: '/internal/learning/admin', auth: 'internal', response: 'json', coverage: 'out-of-scope', reason: '学习引擎内部管理路由（x-yx-learning-admin-key 内部密钥认证，不经租户/会话身份）；引擎子系统分类同 LITERAL 段' },
 ];
 
 /** 机器枚举对照表：catalog 必须解释 grep 扫到的每一处注册（含动态）。
  *  catalog-probe.mjs 会重新扫描 src/ 并与本表对账——漏解释即失败。 */
 export const SCAN_EXPECTED = {
-  literalCount: 138,
+  literalCount: 164,
   dynamicSites: [
-    { file: 'studio/press.ts', line: 181, catalogedAs: 'POST …/press/:jobId/cancel（DYNAMIC_ROUTES）' },
-    { file: 'studio/press.ts', line: 191, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
+    { file: 'studio/press.ts', line: 189, catalogedAs: 'POST …/press/:jobId/cancel（DYNAMIC_ROUTES）' },
+    { file: 'studio/press.ts', line: 199, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 31, catalogedAs: 'GET …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 38, catalogedAs: 'POST …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/routes.ts', line: 182, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
@@ -241,9 +280,11 @@ export const SCAN_EXPECTED = {
     { file: 'student-a5/delivery/paid-routes.ts', line: 107, catalogedAs: 'GET …/art/image/:sha（DYNAMIC_ROUTES）' },
     { file: 'student-a5/delivery/render-routes.ts', line: 70, catalogedAs: 'POST …/student-a5/render（DYNAMIC_ROUTES）' },
     { file: 'student-a5/delivery/render-routes.ts', line: 93, catalogedAs: 'GET …/student-a5/files/:idKey/:digest（DYNAMIC_ROUTES）' },
-    { file: 'assets/routes.ts', line: 365, catalogedAs: 'POST /api/assets/:id/{trash,restore}（DYNAMIC_ROUTES，for-of 循环）' },
+    { file: 'assets/routes.ts', line: 402, catalogedAs: 'POST /api/assets/:id/{trash,restore}（DYNAMIC_ROUTES，for-of 循环）' },
+    { file: 'learning/routes.ts', line: 396, catalogedAs: 'POST /api/learning/methods/:name/{pin,lock}（DYNAMIC_ROUTES，flagRoute 模板字面量）' },
+    { file: 'learning/admin-routes.ts', line: 273, catalogedAs: 'POST /internal/learning/admin（DYNAMIC_ROUTES，ADMIN_PATH 常量拼接）' },
   ],
-  totalRegistrations: 154,
+  totalRegistrations: 182,
 };
 
 /** 统计（catalog-probe 输出与 PR 说明引用）。 */
