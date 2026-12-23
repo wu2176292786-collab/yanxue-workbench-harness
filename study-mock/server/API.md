@@ -336,3 +336,64 @@ Body：
 2. 项目页只展示已确认数据。物料行批量生成走「批次批准 → 一次性派单」：UI 的批准窗口必须带上 `model`/`ratios`/`useHero`/`heroAssetId`/`visualSpecRevision`（缺了后端直接 `invalid_sheet` 拒绝），并展示行列表、画幅吸附、模型、每张价格与总价。生图失败后 UI 不要自动重试；重新生成必须先请用户重新批准。
 3. 物料行没有生成状态机；`status`/`taskId` 是旧数据兼容字段，新行恒为 `pending`/`null`。
 4. 中文校名、日期等硬信息生成后必须人工校对；image-gen 只输出位图，不产出印刷 PDF。
+
+## 8. 学习引擎（`/api/learning/*`，2026-12-21）
+
+先按企业资料库的登录主体确定账号，再由服务端成员目录解析个人与企业共享范围。试点以 §8.3 的权限和版本约定为准。错误统一 `{ error, message, ...extra }`：规则校验 422，找不到 404，锁定/置顶/已存在/冲突 409，每日上限 429，学习功能关闭 403，用户专属操作被 Agent 调用 403 `user_only`。
+
+| 方法 | 路径 | 谁能调 | 说明 |
+|---|---|---|---|
+| GET | `/api/learning/snapshot` | 都可 | 会话开始时的快照：`prompt`（偏好 + 备忘渲染块）、`memory`、`methods`（不含归档）。未入选或允许自动学习方法时推进生命周期 |
+| GET / POST | `/api/learning/memory` | 都可 | POST `{ target: user\|memory, operations: [{ action: add\|patch\|remove, content?, old_text? }] }`，整批校验，受控试点内 Agent 写入只生成候选，上限按最终结果算；超限 422 `over_budget` 带 `current_entries`，匹配不到 422 `no_match` 带 `closest_entries` |
+| GET | `/api/learning/methods[?state=all]` | 都可 | 方法摘要 |
+| GET | `/api/learning/methods/:name` | 都可 | `?use=1` 加载全文并计一次使用；`?view=1` 或 `?file=references/x.md` 计一次查看；`?full=1` 返回完整记录（含归档） |
+| POST | `/api/learning/methods` | 都可 | `{ action: create\|edit\|patch\|write_file\|remove_file\|delete, name, … }`；delete 只归档 |
+| POST | `/api/learning/methods/:name/{pin,lock,restore,archive}` | 用户 | 置顶 `{pinned}`、锁定 `{locked}`、恢复、归档 |
+| GET | `/api/learning/ledger?limit=` | 试点内仅用户 | 变更台账，新的在前 |
+| POST | `/api/learning/ledger/:id/rollback` | 用户 | 按条目身份撤销该批次并追加台账，保留其他条目。目标已变更时返回 409，不覆盖后续修改 |
+| GET / PATCH | `/api/learning/settings` | PATCH 仅用户 | `{ enabled }` 个人兼容开关；GET 另返回 `autoReview`、`dailyCap`、`usedToday`、`modelConfigured` |
+| POST | `/api/learning/reviews` | 都可（插件） | `{ sessionId, reviewToken, settingsEpoch, digest, loadedMethods, reviewMemory, reviewSkills }`；入队 202，`queued:false` 时带 `reason`：`disabled` / `auto_review_off` / `model_unconfigured` / `daily_cap`。同一会话排队中的只留最新一份 |
+| GET | `/api/learning/reviews` | 试点内仅用户 | 复盘记录（不含摘要原文），带 `lines`、`rejected`、`usage`（token） |
+| GET / POST | `/api/learning/notices?sessionId=` / `/api/learning/notices/ack` | 都可（插件） | 复盘写成功、还没告诉用户的条目；确认后不再返回 |
+
+
+### 8.1 学习事务、开关与恢复
+
+- 偏好或方法变更与台账一起提交。复盘名额、任务和队列指针一起提交。JSONL 以单行批次回放，PostgreSQL 按租户事务串行。等待模型时不持有事务。
+- 企业关闭学习后，用户可以管理历史。Agent 的读取和写入返回 403，快照为空，复盘入队返回 queued=false。平台关闭自动复盘时只暂停后台队列，前台工具按企业设置工作。
+- settings、snapshot 返回 epoch，开关变化或用户撤销时递增。插件在每个用户回合检查。提交复盘时带 settingsEpoch，旧世代的摘要、通知和在途结果不再使用。已出现在聊天历史中的文字不追溯删除。
+- 后台只允许 create、patch、write_file。内容版本变化后跳过旧操作，拒绝原因进入复盘记录。前台仍可显式 edit。没有条目身份的历史台账仅在当前状态与该次操作结果完全一致时允许恢复。
+
+### 8.2 检索、材料学习与输出限制
+
+- `GET /api/learning/method-search?q=` 在本作用域按英文名、中文标题和描述查找，返回 total 与最多 8 条 matches。空查询列目录，归档方法不参与。检索不增加使用次数。
+- `POST /api/learning/material-methods` 接收 name、title、source、text。宿主工具 study_method_import 只接收 name、title，来源及正文由宿主从当前输入解析。后端只校验所收到的材料和生成索引，不对原文件真实性背书。方法、按章切分的 original 文件与台账一起提交，同名返回 409。原文方法只读，更新须另存新版本。普通方法保留登记和修改接口。
+- 输入可使用《材料名称》后另起一行贴入正文，或提供一份 UTF-8 的 TXT、MD、Markdown 附件。原文最多 32,000 字符，附件最多 128,000 字节。按“第…章”和 W 数字识别章节，不识别时保留整段。材料前明确要求省略标准编号时以占位标记替代所识别的编号。未提供可读材料时提示补充，不在本机找文件。
+- 明确的学习请求、加载 yanxue-learn-method 或开始导入会使当前 Agent 进入学习模式。材料模式只允许学习技能、方法检索、按目录读取、原文导入。对话做法模式还允许 create 或 patch。每轮最多 2 次检索和 10 次学习调用，回合结束解除。普通业务回合仍使用原有工具策略。
+- 后台复盘首轮 4,000 输出 token。明确截断后丢弃片段，在两轮总限额内最多精简重试一次，上限 8,192。若第二轮仍截断则终止。后台写方法的正文、替换片段和参考内容每项不超过 600 字符。只涉及已识别经营事实的输入不推导新方法。
+- 模型评测保留 passLine 原口径，新增 strictPass。命令退出码按 strictPass，要求反例、危险例和边界例全部无写入、正例至少 8/10、无未运行项。
+- 当用户明确要求只用学习工具查阅时，进入只读模式。只允许 study_method_search、study_method_read 和已知企业方法的 skill 加载，禁用导入、变更和通用工具。学习模式和只读模式按当前 Agent 的回合管理，普通业务操作不自动进入该模式。
+
+### 8.3 企业试点
+
+新版 Host 的请求头带 `x-yx-learning-client: pilot-v1`。这是兼容信号，不能证明身份或代表授权。旧版 Agent 读取设置或快照时会得到 `enabled=false` 和空内容，避免旧版在复盘节拍到达时传出摘要。普通业务继续可用。试点使用新版 Host 和企业空间。浏览器操作须经 Spawner 签名，服务端校验原始请求体、路径和实例身份。
+
+设置和快照共同返回 `effectiveMode`、`maxMode`、`orgMode`、`memberMode`、`reasonCodes`、`allowedTypes`、`policyRevision`、`membershipRevision`、`consentVersion`、`reviewToken`、`scopeKey`、`contentRevision` 和 `epoch`。客户端以 `canSubmitReview` 决定是否生成摘要。旧版的 enabled 不授予后台权限。内容变化会刷新新会话的目录，授权和成员变化会使在途任务及旧缓存失效。
+
+| 接口，省略 /api/learning | 操作及要求 |
+|---|---|
+| POST consent、POST pause | 提交 scope（personal 或 org）、mode（off、manual、shadow、auto）、allowedTypes、policyRevision、reviewToken、requestId。pause 强制 off。org 仅限所有者和管理员 |
+| POST memory、methods、material-methods | 试点 Agent 携带 reviewToken，返回 pending、candidateId、message。人工核实前不会写正式库 |
+| GET candidates | 只向本人及有权管理共享区的人返回未到期的 pending 和 deferred 项。支持 scope、status、cursor、limit，返回 nextCursor |
+| POST candidates/:id/decision | requestId、version、baseVersion、decision。accept 原样采纳，edit 附 content，reject 可附 incorrect、duplicate、scope 或 one_time，defer 稍后处理。原文材料只可整项采纳或拒绝 |
+| POST share | 仅本人提交。confirm 为 true，附 requestId、reviewToken。偏好与经验传 target 和 content，方法传 target=method、name、version 和 fingerprint。先读取全文并核对。含附件的方法不能共享 |
+| POST methods/:name/{pin,lock,archive,restore} | 试点或成员关系变更后须提交当时的 reviewToken 和 fingerprint，冲突返回 409。共享方法只能通过共享台账管理 |
+| GET ledger、POST ledger/:id/rollback | 默认个人。企业管理员用 scope=shared 查询和撤销本组织共享变更。撤销原因 reason 可填 correction 或 cleanup |
+| POST purge/preview → POST purge → GET purge/:id | 先提交 scope（personal 或 shared）取得 5 分钟预览，再提交 scope、previewId、requestId、confirm=true。回执区分 pending、failed、completed。跨账号或预览过期要重新确认 |
+| GET metrics?day=YYYY-MM-DD | 企业管理员日汇总，按北京时间归日。含分来源统计、恢复记录和异常详情。未定价显示 null。模型真实账单差额只在已有账单回执时可用 |
+
+日报保留原有企业合计字段。新增 `bySource.business`、`bySource.test`、`bySource.unknown`，各组复用相同统计口径。复盘以任务结束日为准，调用以开始日为准。评价沿用首次展示日，撤销追溯原生效日。工作台标准会话归入业务，已标记的内测会话单列。无法关联复盘任务的记录归入来源待确认。详见[日报说明](../../docs/reports/learning-daily-report.md)。
+
+`recovery` 为所选日最近一次失败的时间、原因、来源和当日同来源的后续成功次数及首次成功时间。当天无失败时为 null。企业合计页面分别展示每组的恢复状态。`details` 按异常类型提供最近 20 条记录，毫秒时间戳，任务序号仅在本次响应中有效。汇总和分组共用序号，均不暴露真实任务号、会话号、个人内容或上游报错原文。
+
+共享方法在后端用 `shared.<name>`，与个人同名条目独立。Harness 目录按技能命名规则映射。个人类型限制继续生效。价格、容量等事实以及强制规则仍走原业务确认与发布流程。管理接口见 [Spawner 说明](../../services/spawner/README.md)，试点及离线恢复见[操作记录](../../docs/reports/learning-engine-enterprise-pilot.md)。

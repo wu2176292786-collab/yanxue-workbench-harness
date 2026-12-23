@@ -23,6 +23,8 @@ export type AuditAction =
   | "user.demoted"
   | "user.enabled"
   | "user.deleted"
+  | "learning.admin"
+  | "learning.sync"
   | "instance.created"
   | "instance.started"
   | "instance.stopped"

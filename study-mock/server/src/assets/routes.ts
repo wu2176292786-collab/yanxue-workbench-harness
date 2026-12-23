@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize } from 'node:path';
@@ -103,6 +103,43 @@ export async function savePrintAsset(req: FastifyRequest, store:AssetStore|undef
     tenantId,anonKey:req.user?null:anonKeyOf(req),createdAt:now,updatedAt:now,trashedAt:null,
   };
   await persistAsset(store,asset,png);
+  return {id:asset.id,url:assetFileUrl(asset)};
+}
+
+/** 印刷 PDF 的素材 id 由任务 id 决定：同一任务无论被观察到多少次，归档出的都是同一个素材。 */
+export function pressAssetId(jobId: string): string {
+  const hex = createHash('sha256').update('yx-press-pdf:' + jobId).digest('hex');
+  return 'a_' + hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20, 32);
+}
+
+/**
+ * 把制版完成的印刷 PDF 归档进素材库。离线工人没有平台凭据，这一步只能由数据服务器
+ * 在物主本人的请求上下文里做（任务按物主哈希隔离，能观察到任务的就是物主）。
+ * 素材 id 确定性派生 + 文件 wx 创建容忍 EEXIST + store 按 id 覆盖，并发/重入收敛到同一份。
+ */
+export async function savePressPdfAsset(req: FastifyRequest, store:AssetStore|undefined, tenantId:string|null,
+  meta:{jobId:string;projectId:string;rowId:string;materialId:string;name:string;bleed:number;pageScale:number},
+  pdf:Buffer) {
+  if(!store)throw new HttpError(503,'asset_store_unavailable','素材存储未配置');
+  if(config.auth.required&&!req.user&&!tenantId)throw new HttpError(401,'auth_required','请先登录');
+  const now=new Date().toISOString();
+  const asset:Asset={
+    id:pressAssetId(meta.jobId),kind:'upload',source:'studio-press',
+    filename:meta.name.replaceAll('/','-').slice(0,80)+'-印刷PDF-出血'+meta.bleed+'mm'+(meta.pageScale===10?'-1比10':'')+'.pdf',
+    contentType:'application/pdf',mediaKind:'document',width:0,height:0,size:pdf.length,
+    projectId:meta.projectId,materialRowId:meta.rowId,materialId:meta.materialId,
+    tags:[meta.name,'印刷PDF'],folderId:null,workspaceId:null,ownerUserId:req.user?.id??null,
+    tenantId,anonKey:req.user?null:anonKeyOf(req),createdAt:now,updatedAt:now,trashedAt:null,
+  };
+  const path=join(FILES_DIR,key(asset));
+  await mkdir(dirname(path),{recursive:true});
+  try{
+    await writeFile(path,pdf,{flag:'wx'});
+  }catch(err){
+    if((err as NodeJS.ErrnoException).code!=='EEXIST')throw err;
+    // 同一任务的重复归档：文件内容相同，已存在即完成。
+  }
+  await store.create(asset);
   return {id:asset.id,url:assetFileUrl(asset)};
 }
 

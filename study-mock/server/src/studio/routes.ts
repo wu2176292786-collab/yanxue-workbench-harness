@@ -43,6 +43,8 @@ import { actorOf } from '../browser-proof.ts';
 export interface StudioRouteCtx {
   backgroundAsset?: (req:FastifyRequest,pid:string,row:MaterialRow,id:string,raw:boolean)=>Promise<string>;
   savePrint?: (req:FastifyRequest,materialId:string,name:string,recipe:PrintRecipe,png:Buffer)=>Promise<{id:string;url:string}>;
+  /** 把制版完成的印刷 PDF 归档进素材库；不配置时任务状态照常返回，只是素材库没有 PDF。 */
+  savePressPdf?: (req:FastifyRequest,meta:{jobId:string;projectId:string;rowId:string;materialId:string;name:string;bleed:number;pageScale:number},pdf:Buffer)=>Promise<{id:string;url:string}>;
   visualStore?: VisualStore;
   loadProject(req: FastifyRequest, projectId: string): Promise<{ project: ProjectRecord; projectStore: ProjectStore }>;
   assertProjectWrite(req: FastifyRequest, project: ProjectRecord): Promise<void>;
@@ -130,7 +132,7 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const rows = await projectStore.listMaterials(pid);
     const {doc,summary} = await visualOf(pid);
     const sheet = sheetView(rows,summary);
-    const jobs = press.list(req,pid,rows,doc);
+    const jobs = await press.list(req,pid,rows,doc);
     return { projectId:pid,...sheet,items:sheet.items.map(item=>({...item,press:jobs.get(item.rowId)})) };
   });
 
@@ -335,7 +337,8 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
   // Preview is read-only. Only an explicit save with a matching proof can create a draft asset.
   app.post(
     '/api/projects/:id/studio/sheet/items/:rowId/artwork',
-    { bodyLimit: 12 * 1024 * 1024 },
+    // 2K 原稿 PNG 可达 16MiB + multipart 开销余量（2026-12-22 前为 12MiB，装不下 2K）。
+    { bodyLimit: 18 * 1024 * 1024 },
     async (req, reply) => {
       const { project, projectStore } = await open(req, true);
       if (actorOf(req) !== 'user') throw new HttpError(403, 'user_only', '请在物料清单中选择素材处理');

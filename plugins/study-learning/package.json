@@ -1,0 +1,22 @@
+{
+  "name": "dsh-study-learning",
+  "version": "0.1.0",
+  "private": true,
+  "description": "研学 Agent 学习引擎（Host）：回合节拍、对话摘要与后台复盘上报，偏好进提示词，方法进技能目录，study_memory / study_method_manage 工具。只翻译 Hermes 的学习组件，不运行 Hermes。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": { ".": "./lib/index.js", "./package.json": "./package.json" },
+  "files": ["lib", "cordis.patch.yml", "skills"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "manifestVersion": 1 },
+  "scripts": { "build": "tsdown", "test": "npm run build && node --test test/*.test.mjs", "typecheck": "tsc --noEmit" },
+  "engines": { "dsh": "^0.2.3-alpha.2" },
+  "peerDependencies": { "@deepseek-ai/cordis": "~4.2.0-alpha.2" },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
+    "@types/node": "^24.19.4",
+    "tsdown": "0.22.14",
+    "typescript": "6.0.3"
+  }
+}

@@ -13,6 +13,9 @@ import time
 
 HERE = Path(__file__).resolve().parent
 TTL = 24*60*60*1000
+# 条幅类大幅面（800×70cm=49MP 输出）在限核容器里合法需要 20 分钟以上——
+# 超时是僵尸任务守卫，不是尺寸门；尺寸约束由渲染器自身的 16×/128MiB 上限承担。
+TIMEOUT_S = int(os.environ.get('YX_PRESS_TIMEOUT_S') or 2400)
 stop = False
 
 
@@ -73,7 +76,7 @@ def process(db, folder):
                 if stop or not db.execute("UPDATE jobs SET updated=? WHERE id=? AND state='running'", (now(), jid)).rowcount:
                     error = '任务已停止或服务重启，请重新提交'
                     break
-                if time.monotonic()-start > 600:
+                if time.monotonic()-start > TIMEOUT_S:
                     error = '处理超时，请缩小成品尺寸'
                     break
                 continue

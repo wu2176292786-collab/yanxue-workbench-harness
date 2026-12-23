@@ -178,6 +178,8 @@ export interface CreditsConfig {
 export interface SpawnerConfig {
   env: AppEnv;
   port: number;
+  /** 只供控制面访问研学后端，不能随 InstanceConfig 注入实例。 */
+  learningAdmin: { baseUrl: string; key: string } | null;
   /** PostgreSQL 连接串（含密码），只允许来自环境变量/secret。 */
   databaseUrl: string;
   /** 灵感图镜像根目录（控制面本机）。空 = 未配置，镜像桥一律 404。 */
@@ -693,11 +695,25 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     maxRetries: parseInteger(env, "YX_RADAR_MAX_RETRIES", DEFAULT_RADAR_CONFIG.maxRetries, { add }, 0, 5),
   };
 
+  const learningKey = env.YX_LEARNING_ADMIN_KEY?.trim();
+  const learningBase = env.YX_LEARNING_ADMIN_BASE_URL?.trim() || instances.studyApiBase;
+  if (learningKey) {
+    if (!/^[!-~]{32,}$/.test(learningKey) ||
+        [sessionSecret, tenantTokenSecret, platformToken, env.YX_BROWSER_PROOF_KEY?.trim(),
+          instances.handbookAdminToken, instances.webProxyToken, env.YX_DECK_INTERNAL_SECRET?.trim()].includes(learningKey)) {
+      add("YX_LEARNING_ADMIN_KEY 需要独立生成，至少 32 位可打印的非空格 ASCII 字符");
+    }
+    const base = URL.parse(learningBase);
+    if (!base || !["https:", "http:"].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
+      add("请为 YX_LEARNING_ADMIN_BASE_URL 配置研学后端的 HTTP(S) 内网地址");
+    }
+  }
   if (issues.length > 0) throw new ConfigError(issues);
 
   return {
     env: appEnv,
     port,
+    learningAdmin: learningKey ? { baseUrl: learningBase, key: learningKey } : null,
     databaseUrl,
     inspirationMirrorDir: env.INSPIRATION_MIRROR_DIR?.trim() || null,
     photoDeckUpstream: env.YX_PHOTO_DECK_UPSTREAM?.trim() || null,

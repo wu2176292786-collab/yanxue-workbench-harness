@@ -131,7 +131,7 @@ export function StudySidebar({ collapsed, usePanelInfo, select, openSettings }: 
   if (collapsed) return null
   return <aside className="st-side" data-study-shell="" aria-label="研学实践宝导航">
     <div className="st-brand"><span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span><div className="st-brand-text"><img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" /><small>AI 研学设计与运营平台</small></div></div>
-    {NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires)).map(item => <button key={item.label} type="button" className="st-nav" aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
+    {NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires)).map(item => <button key={item.label} type="button" className="st-nav" disabled={plugins === null && 'upgrade' in item} aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
       {Icon[item.icon]}{item.label}
     </button>)}
     <button type="button" className="st-nav st-settings" aria-current={active === 'study-settings' ? 'page' : undefined} onClick={openSettings} title="账号、积分与使用偏好（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>

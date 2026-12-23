@@ -146,16 +146,18 @@ function cap(text: string): string {
 
 /**
  * 云上实测（2026-12-09）：MiniMax-M3.1-Flash 默认先推理再作答，推理也算进 max_tokens。
- * 原来给 700，真实请求里推理就用了 699，正文一个字都没轮到——线上表现为每次都退回固定模板。
- * 答案本身只有两三百字，上限放到 3000 是给推理留余量；按量计费，上限高不等于每次都花到上限。
- * 超时按实测最慢的一次（41 秒）翻倍留余量；超时了会退回固定模板，不能让用户白等太久。
+ * 上限放到 3000 后仍间歇复现：2026-12-22 六种物料实测推理消耗 468~2436 tokens
+ * 随机波动（手举牌 2436 已占预算 81%），推理链稍长就顶到上限、正文未起被掐断
+ * （finish_reason=length + 空内容），用户看到「文字模型这次没写完就断了」。
+ * 同日用户决策：不再设任何人为上限——请求体不带 max_tokens，由上游按模型自身能力写完。
+ * 按量计费用多少花多少，上限本来就买不到东西；推理长度由任务复杂度决定，不随预算膨胀
+ * （mt=8000 对照实测推理仍是 860）。真正的兜底是超时：超时了退回固定模板，不能让用户白等太久。
  */
-const STUDIO_MAX_TOKENS = 3000
 const STUDIO_TIMEOUT_MS = 90_000
 
 export async function generateVisualSpec(facts: ProjectFacts, known: string): Promise<LlmOutcome<VisualSpecDraft>> {
   const user = cap([factsBlock(facts), '请为这个项目写一套视觉规范。'].join('\n\n'));
-  const result = await callTextLlm({ system: SPEC_SYSTEM, user, maxTokens: STUDIO_MAX_TOKENS, temperature: 0.4, timeoutMs: STUDIO_TIMEOUT_MS, cfg: studioLlmConfig() });
+  const result = await callTextLlm({ system: SPEC_SYSTEM, user, temperature: 0.4, timeoutMs: STUDIO_TIMEOUT_MS, cfg: studioLlmConfig() });
   const raw = salvageJson(result.content);
   if (raw === null) throw new HttpError(422, 'visual_invalid_output', '文字模型没有返回可用的视觉规范');
   return { value: normalizeVisualSpec(raw, known), model: result.model, durationMs: result.durationMs };
@@ -174,7 +176,7 @@ export async function generateScenePlan(input: ScenePlanInput): Promise<LlmOutco
     ].filter(Boolean).join('\n'),
     '请写这一张图的画面方案。',
   ].filter(Boolean).join('\n\n'));
-  const result = await callTextLlm({ system: PLAN_SYSTEM, user, maxTokens: STUDIO_MAX_TOKENS, temperature: 0.5, timeoutMs: STUDIO_TIMEOUT_MS, cfg: studioLlmConfig() });
+  const result = await callTextLlm({ system: PLAN_SYSTEM, user, temperature: 0.5, timeoutMs: STUDIO_TIMEOUT_MS, cfg: studioLlmConfig() });
   const raw = salvageJson(result.content);
   if (raw === null) throw new HttpError(422, 'visual_invalid_output', '文字模型没有返回可用的画面方案');
   return { value: normalizeScenePlan(raw, input.known), model: result.model, durationMs: result.durationMs };

@@ -9,4 +9,4 @@
  * `telemetry` = 使用埋点（界面事件上报与本租户的汇总；只有元数据）。
  * `image-capabilities` = 生图模型能力表（图像工作台按当前模型过滤比例用；不含租户数据）。
  */
-export const PASSTHROUGH_PREFIX = /^\/study\/api\/(templates|assets|projects|library|plans|workspace|workspaces|auth|health|context|image-capabilities|studio|telemetry)(\/|$)/
+export const PASSTHROUGH_PREFIX = /^\/study\/api\/(templates|assets|projects|library|plans|workspace|workspaces|auth|health|context|learning|image-capabilities|studio|telemetry)(\/|$)/

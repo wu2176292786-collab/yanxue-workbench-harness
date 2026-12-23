@@ -36,7 +36,7 @@ import secrets
 import stat
 import sys
 
-# ── 归类表（101 键 = base docker-compose.yml 99 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
+# ── 归类表（105 键 = base docker-compose.yml 103 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY，2026-12-23 合并学习引擎后为 103〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
 # 评审核对口径：每个变量恰好一类；新增 compose 变量不在表内时 --check 报错。
 # 类别语义见文件头。structure 的取值在 STRUCTURE_VALUES；pin 在 PIN_KEYS；
 # mock 的取值在 MOCK_VALUES；a5/build/prod-pin 全部 force-empty。
@@ -57,6 +57,7 @@ TABLE = {
     "YX_BROWSER_PROXY_TOKEN": ("pin", "web-proxy→browser 令牌"),
     "YX_DECK_INTERNAL_SECRET": ("pin", "photo-deck 内部密钥"),
     "YX_BUDGET_TOKEN": ("pin", "预算内部接口令牌"),
+    "YX_LEARNING_ADMIN_KEY": ("pin", "学习引擎平台管理密钥（签名类，预发独立随机，不复制生产）"),
 
     # ── 付费/上游（强制 mock 或空）──
     "YX_STUDIO_LLM_KEY": ("mock", "studio 付费 LLM 密钥→mock-upstream-key"),
@@ -66,6 +67,9 @@ TABLE = {
     "YX_PHOTO_DECK_API_BASE": ("mock", "photo-deck 生图端点（默认就是真实付费 tokenfree）→mock-upstream"),
     "YX_SEARCH_UPSTREAM_BASE": ("mock", "搜索/RAG 上游（默认真实付费 deepseek）→mock-upstream"),
     "YX_RADAR_PROXY": ("mock", "雷达数据源代理→空（provider=none 零费用）"),
+    "YX_LEARNING_AUTO_REVIEW": ("mock", "学习引擎后台自动复盘开关→强制 off（预发不许用平台密钥跑付费复盘）"),
+    "YX_LEARNING_PRICES_JSON": ("mock", "学习引擎复盘计价表 JSON→空（AUTO_REVIEW 强制 off，不产生复盘费用）"),
+    "YX_LEARNING_DAILY_CAP": ("mock", "学习引擎每租户每日复盘上限→空（AUTO_REVIEW 强制 off，compose 缺省值即可）"),
 
     # ── A5 付费试点（全部强制空）──
     "YX_A5_PILOT_ON": ("a5", "A5 总开关"),
@@ -199,6 +203,9 @@ MOCK_VALUES = {
     "YX_PHOTO_DECK_API_BASE": "http://mock-upstream:18899/v1",
     "YX_SEARCH_UPSTREAM_BASE": "http://mock-upstream:18899/v1",
     "YX_RADAR_PROXY": "",
+    "YX_LEARNING_AUTO_REVIEW": "off",
+    "YX_LEARNING_PRICES_JSON": "",
+    "YX_LEARNING_DAILY_CAP": "",
 }
 
 # ── 宽容 dotenv 解析 ─────────────────────────────────────────────────
@@ -549,7 +556,7 @@ def cmd_print_table():
         print(f"\n## {title}——{len(rows)} 个")
         for key, desc in rows:
             print(f"  {key} — {desc}")
-    print(f"\n合计 {total} 个变量（base compose 99 个插值〔已含 COMPOSE_PROFILES 激活闸〕+ handbook overlay 独有 2 个）")
+    print(f"\n合计 {total} 个变量（base compose 103 个插值〔已含 COMPOSE_PROFILES 激活闸，2026-12-23 合并学习引擎后为 103〕+ handbook overlay 独有 2 个）")
 
 def cmd_list_compose_vars(compose_files):
     names = set()

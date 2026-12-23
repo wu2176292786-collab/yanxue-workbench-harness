@@ -8,6 +8,7 @@
 
 import type { Pool } from "pg";
 import type { Queryable } from "../db.ts";
+import { AppError } from "../errors.ts";
 import { randomToken, sha256Hex } from "./tokens.ts";
 
 export interface SessionUser {
@@ -35,43 +36,13 @@ interface SessionJoinRow {
   revoked_at: Date | null;
 }
 
-interface CachedSessionEntry {
-  user: SessionUser;
-  expiresAtMs: number;
-  cachedUntilMs: number;
-}
-
-const sessionCacheRegistry = new Set<Map<string, CachedSessionEntry>>();
-
-/** 管理员停用用户或变更角色时立即清空该用户在进程内的所有会话缓存。 */
-export function invalidateSessionCacheForUser(userId: string): void {
-  for (const cache of sessionCacheRegistry) {
-    for (const [k, v] of cache) {
-      if (v.user.userId === userId) cache.delete(k);
-    }
-  }
-}
-
-function sessionCacheTtlMs(): number {
-  const raw = process.env.YX_SESSION_CACHE_TTL_MS;
-  if (raw !== undefined && raw !== "") {
-    const n = Number(raw);
-    return Number.isFinite(n) && n >= 0 ? n : 0;
-  }
-  return process.env.NODE_ENV === "production" ? 15_000 : 0;
-}
-
 export class SessionStore {
   private readonly pool: Pool;
   private readonly ttlSeconds: number;
-  private readonly cache = new Map<string, CachedSessionEntry>();
-  private readonly cacheTtlMs: number;
 
   constructor(pool: Pool, ttlSeconds: number) {
     this.pool = pool;
     this.ttlSeconds = ttlSeconds;
-    this.cacheTtlMs = sessionCacheTtlMs();
-    if (this.cacheTtlMs > 0) sessionCacheRegistry.add(this.cache);
   }
 
   /** 登录/注册成功后创建会话。 */
@@ -90,28 +61,21 @@ export class SessionStore {
   ): Promise<CreatedSession> {
     const token = randomToken(32);
     const expiresAt = new Date(Date.now() + this.ttlSeconds * 1000);
-    await db.query(
+    // 与停用事务的用户行锁互斥，避免校验密码后、插入会话前账号已被停用。
+    const created = await db.query(
       `INSERT INTO sessions (token_hash, user_id, expires_at, ip, user_agent)
-       VALUES ($1, $2, $3, $4, $5)`,
+       SELECT $1, id, $3, $4, $5 FROM users WHERE id = $2 AND status = 'active' FOR SHARE`,
       [sha256Hex(token), user.userId, expiresAt, meta.ip ?? null, truncate(meta.userAgent, 256)],
     );
+    if (!created.rowCount) throw new AppError("account_disabled");
     return { token, expiresAt, user };
   }
 
-  /** 解析 Cookie 中的 token；无效/过期/被撤销/用户停用都返回 null（生产态启用 15s 热路径缓存）。 */
+  /** 每次鉴权复核会话和账号，避免跨进程或并发查询缓存已撤销的登录态。 */
   async resolve(token: string): Promise<SessionUser | null> {
     if (!token) return null;
     const hash = sha256Hex(token);
     const now = Date.now();
-    if (this.cacheTtlMs > 0) {
-      const hit = this.cache.get(hash);
-      if (hit) {
-        if (hit.cachedUntilMs > now && hit.expiresAtMs > now) {
-          return hit.user;
-        }
-        this.cache.delete(hash);
-      }
-    }
     const { rows } = await this.pool.query<SessionJoinRow>(
       `SELECT s.user_id,
               u.tenant_id,
@@ -139,24 +103,12 @@ export class SessionStore {
       displayName: row.display_name,
       role: row.role,
     };
-    if (this.cacheTtlMs > 0) {
-      if (this.cache.size >= 2048) {
-        const oldest = this.cache.keys().next().value;
-        if (oldest !== undefined) this.cache.delete(oldest);
-      }
-      this.cache.set(hash, {
-        user,
-        expiresAtMs: expMs,
-        cachedUntilMs: Math.min(expMs, now + this.cacheTtlMs),
-      });
-    }
     return user;
   }
 
   async revoke(token: string): Promise<void> {
     if (!token) return;
     const hash = sha256Hex(token);
-    this.cache.delete(hash);
     await this.pool.query(
       `UPDATE sessions SET revoked_at = now()
         WHERE token_hash = $1 AND revoked_at IS NULL`,
@@ -165,7 +117,6 @@ export class SessionStore {
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
-    invalidateSessionCacheForUser(userId);
     await this.pool.query(
       `UPDATE sessions SET revoked_at = now()
         WHERE user_id = $1 AND revoked_at IS NULL`,

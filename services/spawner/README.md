@@ -119,9 +119,35 @@ YX_TEST_DATABASE_URL='postgres://.../yx_spawner' YX_SPAWNER_DOCKER_TESTS=1 \
 | GET | `/admin` | 管理台（仅管理员，非管理员 403） |
 | POST | `/admin/invites` | 生成邀请码（明文只显示一次） |
 | POST | `/admin/users/:id/disable` `/enable` | 停用/恢复用户；停用立即撤销会话 |
+| POST | `/api/admin/learning` | 以管理员会话查看策略、调整试点、关联成员、查询回执和日报 |
+| GET | `/api/admin/learning/tasks` | 最早的 100 条待同步账号任务，包括已删除账号的退出任务 |
+| POST | `/api/admin/learning/tasks/retry` | 管理员按 `requestId` 重试一条已保存的任务 |
 | GET/POST | `/admin/users/:id/delete` | 删除确认页 / 执行删除 |
-| GET/POST | `/account/delete` | 用户自服务删除账号与全部数据 |
+| GET/POST | `/account/delete` | 本人注销账号、清理工作台并发起个人学习数据清理，保留企业共享资料 |
 | * | `https://i-<id>.<YX_INSTANCE_DOMAIN>/**` | 反向代理到本人实例（HTTP + WebSocket，TASK-3.4） |
+
+### 企业学习试点
+
+在「用户管理 → 更多操作 → 企业学习试点」设置指定账号的上限、类型、有效期或成员关系。入口为 `GET /admin/users/:id/learning`。用户确认授权、采纳建议和管理个人或共享内容均在工作台「企业空间 → 学到的内容」完成。
+
+先运行 `npm run migrate`，确认 `016_learning_account_tasks.sql` 已应用。Spawner 和 Study Backend 各自配置相同的独立 `YX_LEARNING_ADMIN_KEY`（至少 32 个可打印非空格 ASCII 字符）。Spawner 从 `YX_LEARNING_ADMIN_BASE_URL` 指定的服务根地址调用 `POST /internal/learning/admin`，默认沿用 `YX_INSTANCE_STUDY_API_BASE`。管理密钥只放在这两个服务中，不向实例、前端和日志分发。内部调用超时为 5 秒，不跟随重定向。
+
+平台 JSON 接口使用现有管理员会话和同源校验。每次提供 `action`、`userId`（平台账号编号）和 `requestId`（建议 UUID）。Spawner 从账号表解析 JWT 的 `sub`，从会话取操作者。浏览器不得提交 `tenantId`、`orgTenantId` 或 `actor`。
+
+| action | 其他参数与含义 |
+|---|---|
+| `status` | 查实际模式、原因代码、策略和成员版本 |
+| `policy` | 用所有者账号设置 `maxMode`，可选 `allowedTypes`、`startsAt`、`expiresAt`。时间为 Unix 毫秒 |
+| `pause` / `resume` | 用所有者账号暂停或恢复企业学习 |
+| `member` | `userId` 指成员，`orgUserId` 指组织所有者。`role` 为 `owner/admin/editor/viewer/removed`，回到本人空间用 `owner` 且两个账号相同 |
+| `receipt` | `receiptId` 指原操作编号，省略时用 `requestId` |
+| `expiring` / `metrics` | 未来七天到期企业 / 账号所在企业的北京时间日报，日报可传 `day`（`YYYY-MM-DD`） |
+
+更新策略、暂停、恢复、设置成员均须附 `reason`（只填操作目的，最长 256 字符）和 `expectedRevision`。从 `status` 取成员的 `membershipRevision` 或策略的 `revision`，首次为 0。收到 409 时重读状态。超时后先查回执，重发时沿用原编号和参数。
+
+停用、恢复和删除沿用原账号入口，不能通过学习接口直接指定 `disable`、`enable`、`exit`。停用和删除先撤销平台会话、断开本进程代理连接，恢复后需重新登录。鉴权实时读库，不再使用 `YX_SESSION_CACHE_TTL_MS`。缺少 016 时拒绝删除。已迁移但未配置密钥时，账号操作和待同步任务仍一同落库。未确认前应按待重试处理，实例卷删除不代表学习数据已清理。实例处置失败时由管理员重试删除该停用账号。
+
+配好密钥后启动即扫描任务，每 30 秒最多处理 20 条，按账号顺序重试，失败退避最长 32 分钟。也可向重试接口提交 `{"requestId":"待同步任务编号"}`。200 表示已确认，202 表示待重试，409 表示正在执行或需先处理更早的任务。只有后端返回同编号、同动作的 `completed` 才从队列移除，结果保留在 `learning.sync` 脱敏审计中。
 
 ### 实例子域名代理（TASK-3.4）
 
@@ -159,9 +185,8 @@ UPDATE users SET role = 'admin' WHERE lower(username) = lower('你的用户名')
 ```
 
 管理台的「今日用量」在 `YX_GATEWAY_MODE=mock` 下是按账号派生的示例值，页面
-标注「示例」；真实模式通过 M2 网关 `/key/info` 读取并换算人民币。删除用户会先
-销毁实例、删除数据卷、吊销虚拟密钥，任一步未完成都不会删除用户，审计只保留
-动作与计数（无用户名、昵称、租户编号、IP）。
+标注「示例」；真实模式通过 M2 网关 `/key/info` 读取并换算人民币。删除用户时，平台先撤销访问并保存退出任务，
+再销毁实例、删除数据卷、吊销虚拟密钥。这三步完成后才移除账号。删除审计不包含用户名、昵称、租户编号或 IP。
 
 错误统一为 `{ "error": { "code": "...", "message": "中文提示" } }`。
 登录限流命中返回 `429` + `Retry-After`。

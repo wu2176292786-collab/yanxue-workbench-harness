@@ -9,6 +9,7 @@ import { measurePrint } from './check.ts';
 import { scanTextResidue } from './compositor/ocr.ts';
 import type { UpscaleDriver } from './compositor/upscale.ts';
 import { composeMaterial, composePrint, printPixels, imageSize } from './compositor/service.ts';
+import { modelTextMode } from './prompts.ts';
 import { contentKey, itemView, sizeFromSpec, studioSpecOf } from './sheet.ts';
 
 const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
@@ -127,7 +128,8 @@ export async function renderPrint(
     } catch {
       baseScan = 'unavailable';
     }
-    if (!result.slotsRendered && Object.values(spec.values).some(Boolean))
+    // 模型画字模式：slotsRendered 恒为 0 是设计使然（文字在底图里），不是模板故障。
+    if (!result.slotsRendered && Object.values(spec.values).some(Boolean) && !modelTextMode())
       throw new HttpError(422, 'no_text_rendered', '未能排入清单文字，请检查这张物料的模板');
     png = result.png;
     svg = result.svg;

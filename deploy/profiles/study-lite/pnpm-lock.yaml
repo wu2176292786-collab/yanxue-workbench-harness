@@ -26,6 +26,9 @@ importers:
       dsh-study-execution-canvas:
         specifier: link:../../../plugins/study-execution-canvas
         version: link:../../../plugins/study-execution-canvas
+      dsh-study-learning:
+        specifier: link:../../../plugins/study-learning
+        version: link:../../../plugins/study-learning
       dsh-study-manual:
         specifier: link:../../../plugins/study-manual
         version: link:../../../plugins/study-manual
