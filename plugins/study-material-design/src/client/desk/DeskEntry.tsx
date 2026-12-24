@@ -1,5 +1,6 @@
 import { GenerationJobs } from './GenerationJobs.tsx'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Maximize, Minimize, Moon, Send, Sun } from 'lucide-react'
+import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../pages/api.ts'
 import { deskEnabled, focusDesk, loadDesk, saveDesk, type DeskDoc } from './api.ts'
 import { OPEN_DESK, takeDeskTarget } from './entry.ts'
@@ -17,6 +18,36 @@ export function DeskEntry({ select, children }: Props) {
   const session = useRef<AbortController | null>(null)
   const root = useRef<HTMLElement>(null)
   const [checking, setChecking] = useState(false)
+  const [dark,setDark] = useState(false)
+  const [focus,setFocus] = useState(false)
+  const focusButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const node = root.current
+    if (!node || !focus) return
+    const button = focusButton.current
+    const siblings:HTMLElement[] = []
+    // 宿主导航仍然挂载。退出时只恢复由本工作台暂停的元素。
+    for (let child:HTMLElement = node; child.parentElement && child!==document.body; child=child.parentElement) {
+      for (const el of child.parentElement.children) {
+        if (el!==child && el instanceof HTMLElement && !el.inert) {
+          siblings.push(el)
+          el.inert=true
+        }
+      }
+    }
+    const escape = (e:KeyboardEvent) => {
+      if (e.key==='Escape' && !e.defaultPrevented && !node.querySelector('dialog[open]')) {
+        e.preventDefault()
+        setFocus(false)
+      }
+    }
+    node.addEventListener('keydown',escape)
+    return ()=>{
+      node.removeEventListener('keydown',escape)
+      siblings.forEach(el=>{el.inert=false})
+      button?.focus({preventScroll:true})
+    }
+  }, [mode,focus])
   const clear = () => {
     session.current?.abort()
     session.current = null
@@ -134,16 +165,18 @@ export function DeskEntry({ select, children }: Props) {
       doc={doc} run={run} reload={reload} entry="studio"/>}
     {children}
   </div>
-  return <section className="md-entry" aria-label="物料设计台" ref={root} style={{visibility: checking ? 'hidden' : 'visible'}}>
+  return <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{visibility: checking ? 'hidden' : 'visible'}}>
     <style>{deskCss}</style>
     <header className="md-head">
-      <strong>物料设计台</strong>
+      <strong><Send size={17}/>物料设计台</strong>
       {doc && <select aria-label="切换项目" value={doc.projectId} onChange={e => void enter(e.target.value)}>
         {data.projects.map(p => <option key={p.projectId} value={p.projectId}>{p.name}
           {p.deskUpdatedAt ? ' · 最近编辑 ' + new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN') : ''}</option>)}
       </select>}
+      <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}</button>
+      <button ref={focusButton} type="button" title={focus?'退出专注':'进入专注'} aria-label={focus?'退出专注':'进入专注'} onClick={()=>setFocus(!focus)}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}</button>
       <button type="button" onClick={openStudio}>原图像工作台</button>
-      <button type="button" onClick={() => select(null)}>返回对话</button>
+      <button type="button" onClick={() => select(null)}><ArrowLeft size={15}/>返回对话</button>
     </header>
     {doc ? <ProjectDesk proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
       : <div className="md-home">

@@ -1,4 +1,5 @@
 import { Delivery, filtered } from './Delivery.tsx'
+import { VisualSlot } from './VisualSlot.tsx'
 import { FactReview } from './FactReview.tsx'
 import { StyleBatch } from './StyleBatch.tsx'
 import { QuotePanel } from "./QuotePanel.tsx"
@@ -46,6 +47,10 @@ export function DesignSlot() {
   const editor = useDesignEditor(active,draft)
   const [zoom,setZoom] = useState(100)
   const focus = useRef<HTMLButtonElement>(null)
+  const selectedRow = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(()=>{
+    if (intent==='single') selectedRow.current?.scrollIntoView({block:'nearest',inline:'nearest'})
+  },[intent,active?.id,editor.left])
   const previous = useRef(intent)
   useLayoutEffect(()=>{
     if (intent!=='overview') setQuoteIds(undefined)
@@ -88,16 +93,25 @@ export function DesignSlot() {
   const overview = intent === 'overview'
   const visible = overview ? filtered(doc,filter) : all
   const frozen = busy || draft.saving
+  const fields = doc.brief?.fields
+  const summary = overview && <section className="md-summary" aria-label="项目与进度">
+    <strong>{fields?.name.value || doc.project.name}</strong>
+    <small>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate,
+      fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</small>
+    <FactReview draft={draft} choose={choose}/>
+    {!!all.length && <div className="md-counts">
+      {Object.entries(statuses).map(([key, label])=><span key={key}>{label} <b>{all.filter(i=>i.status===key).length}</b></span>)}
+    </div>}
+    <QuotePanel preset={quoteIds} dirty={draft.changes}/>
+  </section>
   return <section className="md-design">
     <style>{designCss}</style>
-    {overview && <FactReview draft={draft} choose={choose}/>}
-    {overview && <QuotePanel preset={quoteIds} dirty={draft.changes}/>}
-    <div className="md-tools">
+    <div className="md-tools md-actions">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
       {overview && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>{setIntent('overview');setQuoteIds(ids)}}/>
       <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
-      {doc.access.canWrite && <>
+      {doc.access.canWrite && <div className="md-create">
         {!!available?.length && <select aria-label="清单来源" value={rowId} onChange={e=>setRowId(e.target.value)}>
           <option value="">独立新增</option>
           {available.map(r=><option key={r.id} value={r.id}>清单 {r.id} · {r.quantity} 份</option>)}
@@ -115,14 +129,14 @@ export function DesignSlot() {
         </select>
         <button type="button" disabled={frozen} className="md-primary" onClick={()=>void command('createItem',
           {materialId, sizeIndex, rowId:rowId || null})}><Plus size={16}/>新增{format}</button>
-      </>}
+      </div>}
     </div>
     {error && <p role="alert">{error}</p>}
     {!overview && active && ((doc.state.jobs ?? []) as {itemId:string;status:string}[]).some(j=>
       j.itemId===active.id && ['queued','dispatched','processing','unknown'].includes(j.status)) &&
       <p role="status">此件有在途任务。改稿、锁定或移除后，已派单项仍按回执结算，结果只归原版本。</p>}
     {active && <DraftNotice item={active} draft={draft} choose={choose}/>}
-    {!all.length ? <p>尚无物料</p> : <div className="md-work" data-overview={overview}
+    {!all.length ? <><p>尚无物料</p><VisualSlot/>{summary}</> : <div className="md-work" data-overview={overview}
       data-left={overview || editor.left} data-right={editor.right}
       onKeyDown={e=>{
         if (overview || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase()!=='z') return
@@ -131,33 +145,38 @@ export function DesignSlot() {
         else editor.undo?.()
       }}>
       {(overview || editor.left) && <aside>
-        <strong>物料清单</strong>
-        {visible.map(i=><button key={i.id} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
-          {itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
-        </button>)}
+        <strong>物料清单 · {visible.length}</strong>
+        <div className="md-items">
+          {visible.map(i=><button key={i.id} ref={i===active?selectedRow:undefined} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
+            <span aria-hidden="true"><DesignPreview item={i} design={draft.changes[i.id]?.design}/></span>
+            <span>{itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small></span>
+          </button>)}
+        </div>
         {!overview && active && draft.design && <TemplateShelf item={active} design={draft.design}
           update={editor.update} disabled={draft.disabled}/>}
       </aside>}
-      {overview ? <section>
+      {overview ? <section className="md-board">
         <div className="md-tools">
-          {Object.entries(statuses).map(([key, label])=><span key={key}>{label} {all.filter(i=>i.status===key).length}</span>)}
+          <strong>设计画布</strong>
           <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>
           <button type="button" disabled={frozen || !doc.access.canWrite}
             onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
             {doc.state.layout==='list'?'切换网格':'切换主次'}</button>
         </div>
+        <VisualSlot/>
         {!visible.length && <p>当前筛选没有物料，请切换筛选范围</p>}
         <div className="md-art-grid" style={{gridTemplateColumns:
-          'repeat(auto-fill,minmax(min(100%,'+Math.round((doc.state.layout==='list'?1.68:2.12)*zoom)+'px),1fr))'}}
+          'repeat(auto-fill,minmax(min(100%,'+Math.round((doc.state.layout==='list'?1.4:1.6)*zoom)+'px),1fr))'}}
           data-primary={doc.state.layout==='list'}>
           {visible.map(item=><button key={item.id} disabled={frozen} type="button" data-format={item.materialId}
             aria-pressed={item===active} ref={item===active?focus:undefined}
             onClick={()=>choose(item)} onDoubleClick={()=>choose(item)}>
             <DesignPreview item={item} design={draft.changes[item.id]?.design}/>
             <span>{itemLabel(item)}<small>{dimensions(item)} · {item.quantity} 份</small></span>
-          </button>)}
+            </button>)}
         </div>
       </section> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove}/>}
+      {summary}
     </div>}
   </section>
 }

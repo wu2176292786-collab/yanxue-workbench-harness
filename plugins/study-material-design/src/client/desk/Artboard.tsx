@@ -44,7 +44,7 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
     </div>
     <small>{itemLabel(item)}　{dimensions(item)}</small>
     <div className="md-stage">
-      <div style={{width:'calc(min(100%, '+Math.round(510*width/height)+'px) * '+zoom/100+')',margin:'auto'}}>
+      <div style={{width:'calc(min(100%, '+(100*width/height)+'cqh) * '+zoom/100+')',flex:'none',margin:'auto'}}>
         <DesignPreview item={item} design={shown}>
           <rect width={width} height={height} fill="transparent" onClick={()=>select('background')}/>
           {safe && <rect x={margin} y={margin} width={width-2*margin} height={height-2*margin}
