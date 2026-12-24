@@ -364,6 +364,35 @@ test('无人工分组依据不允许并行，核实后的不同组可并行，�
   assert.equal((await submit({ ...COURSE.upsert[0], title: '集体观察' })).statusCode, 409);
 });
 
+test('只读核对不以同名课程认定成功，保留原保存版本并对比同事的新值', async () => {
+  const { call, send, snap, row, restart } = await courseProject();
+  const { projectId } = await snap();
+  const patch = (key, expectedRevision, itinerary) => call('PATCH', '', { courseDraft: true,
+    courseProjectId: projectId, expectedRevision, idempotencyKey: key, itinerary }, AGENT);
+  const check = (key, headers) => call('GET', '/course-check/' + key, undefined, headers);
+  assert.equal((await patch('lost-key', 1, COURSE)).statusCode, 409);
+  const lost = await check('lost-key');
+  assert.equal(lost.statusCode, 200, lost.body);
+  assert.match(lost.headers['cache-control'], /no-store/);
+  assert.equal(lost.json().unverified, true);
+  assert.equal(lost.json().savedRevision, undefined);
+  assert.ok(lost.json().changes.some(c => c.proposed === '湿地观鸟课' && c.current === undefined));
+  assert.equal((await check('lost-key', AGENT)).json().changes, undefined);
+  assert.equal((await patch('edit-key', 2, { upsert: [{ itemId: row.itemId, activity: '绘图' }] })).statusCode, 200);
+  await send('PATCH', '', { itinerary: { upsert: [{ itemId: row.itemId, activity: '放飞' }] } });
+  const before = await snap();
+  assert.equal((await check('edit-key?digest=wrong', AGENT)).statusCode, 409);
+  const saved = (await check('edit-key')).json();
+  assert.deepEqual([saved.savedRevision, saved.revision, saved.replayed], [3, 4, true]);
+  assert.ok(saved.changes.some(c => c.proposed === '绘图' && c.current === '放飞'));
+  assert.deepEqual((await snap()).events, before.events);
+  assert.equal((await snap()).revision, 4);
+  await restart();
+  assert.equal((await check('lost-key')).json().unverified, true);
+  assert.equal((await check('edit-key')).json().savedRevision, 3);
+  assert.equal((await check('edit-key')).json().changes, undefined);
+});
+
 test('场馆容量只认适用的人工依据，未知可存、80 阻断、120 解除容量限制，保留旧稿并标记复核', async () => {
   const { send, submit, snap, call } = await courseProject();
   const venue = { category: 'base', name: '候鸟馆', capacity: '宣传称可接待 200 人', availability: 'confirmed',
