@@ -534,9 +534,20 @@ async function planningHarness(t) {
   const {ctx,open,requests} = await harness(t, [], 0, {calls})
   const studyApiBase = 'http://study.invalid'
   const localFetch = globalThis.fetch
+  const faults = []
   t.mock.method(globalThis, 'fetch', async (url, {method,headers,body}) => {
     assert.equal(url.origin, studyApiBase)
+    const fault = method === 'PATCH' && faults.shift()
+    if (fault === 'switch') {
+      const switched = await localFetch(ctx.webServer.getOrigin() + '/study/api/workspace-focus', {
+        method:'POST', headers:{'content-type':'application/json'},
+        body:JSON.stringify({projectId:otherId, sessionId:'museum'}),
+      })
+      assert.equal(switched.status, 200)
+      throw new TypeError('fetch failed')
+    }
     const res = await app.inject({method, headers, url:url.pathname + url.search, payload:body})
+    if (fault === 'drop') throw new TypeError('fetch failed')
     return new Response(res.body, {status:res.statusCode})
   })
   const material = await import('../../../plugins/study-material-design/src/index.ts')
@@ -548,11 +559,11 @@ async function planningHarness(t) {
     body:JSON.stringify({projectId, sessionId:'museum'}),
   })
   assert.equal(focus.status, 200, await focus.text())
-  return {open, requests, calls, projectId, otherId, api}
+  return {open, requests, calls, projectId, otherId, api, faults}
 }
 
 test('方案策划师只在本项目提建议，用户采纳后切换手册设计师仍须遵守阶段和版本限制', async t => {
-  const {open, requests, calls, projectId, otherId, api} = await planningHarness(t)
+  const {open, requests, calls, projectId, otherId, api, faults} = await planningHarness(t)
   const a = await open('museum')
   a.workbench.summon('planning-designer')
   const path = '/api/projects/' + projectId + '/planning'
@@ -598,4 +609,28 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
   const current = await api('GET', path + '/handbooks/student')
   assert.equal(current.chapters.intro.content, '观察桥梁')
   assert.equal(current.version, 1)
+
+  await t.test('课程回执中断后只产生一个版本和一笔历史，项目切换后停止写入', async () => {
+    a.workbench.summon('course-designer')
+    const save = (expectedRevision, title) => ['study_planning_update', {projectId, expectedRevision,
+      itinerary:{upsert:[{kind:'course', title, day:1, startAt:'09:00', endAt:'10:00'}]}}]
+    const before = (await api('GET', path)).revision
+    const history = async () => (await api('GET', path + '/history')).versions.length
+    const count = await history()
+    const turns = requests.length
+    faults.push('drop')
+    calls.push([save(before, '观鸟')])
+    await a.prompt('增加观鸟课')
+    assert.match(requests.at(-1).results.at(-1), /上次修改已保存/)
+    assert.equal(requests.length, turns + 2)
+    assert.equal((await api('GET', path)).revision, before + 1)
+    assert.equal(await history(), count + 1)
+    faults.push('switch')
+    calls.push([save(before + 1, '不能写入')])
+    await a.prompt('改绑期间保存')
+    assert.match(requests.at(-1).results.at(-1), /无法继续/)
+    assert.equal((await api('GET', path)).revision, before + 1)
+    assert.equal(await history(), count + 1)
+    assert.equal((await api('GET', '/api/projects/' + otherId + '/planning')).revision, 0)
+  })
 })

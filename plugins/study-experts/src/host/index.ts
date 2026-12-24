@@ -58,6 +58,7 @@ interface Host {
   tools: {guard(check: (exec: {agent?: Agent; name: string; arguments: unknown}) => string | undefined): void}
   bail(name: 'study-experts/bound-project', input: {sessionId: string}): string | undefined
   bail(name: 'study-experts/authorize-tool', input: Authorization): unknown
+  on(name: 'study-experts/draft-task', callback: (input: {agent: Agent; name: string; args: unknown}) => string | undefined): void
   on(name: 'study-experts/active-role', callback: (input: {agent: Agent}) => string | undefined): void
   on(name: 'agent/pre-step', callback: (step: Step, next: () => Promise<unknown>) => Promise<unknown>): void
   on(name: 'study-experts/validate', callback: (submission: {sessionId: string; rpcId: string}) => true): void
@@ -147,10 +148,7 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
     return (ctx.bail('study-experts/bound-project', {sessionId}) ?? null) !== (projectId ?? null)
   }
   ctx.on('study-experts/active-role', ({agent}) => currentTask(agent.session)?.pack.card.id)
-  ctx.tools.guard(({agent, name, arguments:args}) => {
-    if (!agent) return
-    const task = currentTask(agent.session)
-    if (!task) return
+  function denied(agent: Agent, task: NonNullable<ReturnType<typeof currentTask>>, name: string, args: unknown) {
     const kind = toolKinds.find(k => task.pack.manifest.tools[k].includes(name))
     if (!kind) return '当前专家未声明此工具，不能执行。'
     const sessionId = agent.session.id
@@ -163,6 +161,16 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
     } catch {
       return unavailable
     }
+  }
+  ctx.tools.guard(({agent, name, arguments:args}) => {
+    if (!agent) return
+    const task = currentTask(agent.session)
+    if (task) return denied(agent, task, name, args)
+  })
+  // 恢复只重发已授权的请求。工具执行期间仍需核对原消息、岗位工具和工作台项目。
+  ctx.on('study-experts/draft-task', ({agent, name, args}) => {
+    const task = currentTask(agent.session)
+    if (task && !denied(agent, task, name, args)) return task.message.id
   })
   ctx.on('study-experts/project', ({signal, sessionId, messages, tools:requestTools = []}) => {
     const session = sessions.get(signal)
