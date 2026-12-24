@@ -1,3 +1,4 @@
+import { Delivery, filtered } from './Delivery.tsx'
 import { FactReview } from './FactReview.tsx'
 import { StyleBatch } from './StyleBatch.tsx'
 import { QuotePanel } from "./QuotePanel.tsx"
@@ -23,6 +24,7 @@ export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
 export function DesignSlot() {
   const {doc, intent, setIntent, run} = useDesk()
   const all = items(doc)
+  const [filter,setFilter] = useState('')
   const [quoteIds,setQuoteIds] = useState<string[]>()
   const [selected, setSelected] = useState('')
   const [materialId,setMaterialId] = useState('poster')
@@ -82,6 +84,7 @@ export function DesignSlot() {
   }
   if (intent === 'brief') return null
   const overview = intent === 'overview'
+  const visible = overview ? filtered(doc,filter) : all
   const frozen = busy || draft.saving
   return <section className="md-design">
     <style>{designCss}</style>
@@ -89,6 +92,7 @@ export function DesignSlot() {
     {overview && <QuotePanel preset={quoteIds} dirty={draft.changes}/>}
     <div className="md-tools">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
+      {overview && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>{setIntent('overview');setQuoteIds(ids)}}/>
       <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {doc.access.canWrite && <>
@@ -123,7 +127,7 @@ export function DesignSlot() {
       }}>
       {(overview || editor.left) && <aside>
         <strong>物料清单</strong>
-        {all.map(i=><button key={i.id} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
+        {visible.map(i=><button key={i.id} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
           {itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
         </button>)}
         {!overview && active && draft.design && <TemplateShelf item={active} design={draft.design}
@@ -137,10 +141,11 @@ export function DesignSlot() {
             onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
             {doc.state.layout==='list'?'切换网格':'切换主次'}</button>
         </div>
+        {!visible.length && <p>当前筛选没有物料，请切换筛选范围</p>}
         <div className="md-art-grid" style={{gridTemplateColumns:
           'repeat(auto-fill,minmax(min(100%,'+Math.round((doc.state.layout==='list'?1.68:2.12)*zoom)+'px),1fr))'}}
           data-primary={doc.state.layout==='list'}>
-          {all.map(item=><button key={item.id} disabled={frozen} type="button" data-format={item.materialId}
+          {visible.map(item=><button key={item.id} disabled={frozen} type="button" data-format={item.materialId}
             aria-pressed={item===active} ref={item===active?focus:undefined}
             onClick={()=>choose(item)} onDoubleClick={()=>choose(item)}>
             <DesignPreview item={item} design={draft.changes[item.id]?.design}/>

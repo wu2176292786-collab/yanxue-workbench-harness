@@ -1,3 +1,4 @@
+import { registerBundleRoute } from './bundle.ts';
 import { registerSampleRoute, type Delivery } from './sample.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
@@ -147,6 +148,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     };
   };
   registerSampleRoute(app,url,delivery);
+  registerBundleRoute(app,url,delivery);
 
   // 原文件地址只按租户隔离。设计台缩略图和旧链接每次还要检查当前项目、素材权限及版本。
   app.get(url + '/assets/:assetId', async (req, reply) => {

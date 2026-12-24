@@ -1,0 +1,117 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+import sharp from 'sharp';
+import { freshDesk } from './desk-fixture.mjs';
+
+async function setup(t) {
+  const desk = await freshDesk(t,{owner:true,memberRole:'admin',project:{activityDate:'2027-05-15'}});
+  const {post,app,url,get,A} = desk;
+  let doc = (await get()).json();
+  async function send(command,payload) {
+    const result = await post(doc.revision,command,payload);
+    assert.equal(result.statusCode,200,result.body.slice(0,220));
+    doc = result.json();
+  }
+  async function add(materialId,lock=false,extra={}) {
+    await send('createItem',{materialId});
+    const item = doc.state.items.at(-1);
+    const target = {itemId:item.id,version:1};
+    const design = {...item.versions[0].design,title:'湿地探索',...extra};
+    await send('saveDraft',{...target,version:0,design});
+    if (lock) {
+      await send('submitReview',target);
+      await send('commentReview',{...target,text:'COMMENT-12349',level:'suggestion'});
+      await send('waiveSchool',{...target,reason:'INTERNAL-55671'});
+      await send('lockFinal',target);
+    }
+    return {...target,status:lock?'locked':'editing'};
+  }
+  const download = (lines,mode='review',headers=A,extra={})=>app.inject({url:url+'/bundle',headers,method:'POST',
+    payload:{actorId:doc.access.actorId,revision:doc.revision,mode,lines,...extra}});
+  return {...desk,add,download,send,read:()=>doc};
+}
+
+test('审稿包只交付已选件，样张和单独下载完全一致，清单无内部信息',async t=>{
+  const {add,download,read,app,url,A} = await setup(t);
+  const one = await add('poster',true);
+  await add('badge');
+  const three = await add('handbook');
+  const lines = [one,three];
+  const res = await download(lines,'review',A,{prompt:'PROMPT-27654',draft:'DRAFT-72241',notes:'NOTES-10031'});
+  assert.equal(res.statusCode,200,res.statusCode===200?'':res.body);
+  const zip = await JSZip.loadAsync(res.rawPayload,{checkCRC32:true});
+  const names = ['001-宣传海报-第1版-审稿.png','003-手册封面-第1版-审稿.png','审稿清单.csv'];
+  assert.deepEqual(Object.keys(zip.files),names);
+  for (const [index,line] of lines.entries()) {
+    const {access,revision} = read();
+    const single = await app.inject({url:url+'/sample',headers:A,method:'POST',payload:{...line,actorId:access.actorId,revision}});
+    assert.equal(single.statusCode,200);
+    assert.deepEqual(await zip.file(names[index]).async('nodebuffer'),single.rawPayload);
+  }
+  const rows = (await zip.file(names[2]).async('string')).trim().split('\r\n');
+  assert.equal(rows.length,3);
+  assert.match(rows[1],/已定稿.*001-宣传海报-第1版-审稿.png/);
+  assert.match(rows[2],/草稿.*003-手册封面-第1版-审稿.png/);
+  assert.doesNotMatch(rows.join(''),/COMMENT|INTERNAL|PROMPT|DRAFT|NOTES/);
+});
+
+test('改期不改变工作区版本，旧清单仍整单拒绝，重新确认后只交付有效终稿',async t=>{
+  const {add,download,app,A,B,projectId,memberId} = await setup(t);
+  const poster = await add('poster',true);
+  const banner = await add('banner',true,{date:''});
+  const badge = await add('badge');
+  assert.equal((await download([banner,badge],'final')).statusCode,409);
+  assert.equal((await download([banner,banner],'review')).statusCode,409);
+  assert.equal((await download([banner],'final',B,{actorId:memberId})).statusCode,403);
+  const changed = await app.inject({method:'PATCH',url:'/api/projects/'+projectId,headers:A,payload:{activityDate:'2027-06-01'}});
+  assert.equal(changed.statusCode,200);
+  for (const mode of ['review','final']) {
+    const response = await download([poster,banner],mode);
+    assert.equal(response.statusCode,409);
+    assert.equal(response.headers['content-disposition'],undefined);
+  }
+  const result = await download([banner],'final');
+  assert.equal(result.statusCode,200);
+  assert.match(result.headers['content-type'],/^text\/csv/);
+  assert.match(result.body,/研学条幅.*800 × 70 cm.*已定稿/);
+  assert.doesNotMatch(result.body,/海报|胸牌|COMMENT|INTERNAL/);
+});
+
+test('浏览器收到文件后、保存前再次核对所选版本，已改版时拒绝',async t=>{
+  const {add,send,download,A} = await setup(t);
+  const item = await add('poster');
+  const verify = ()=>download([item],'review',A,{verifyOnly:true});
+  assert.equal((await verify()).statusCode,204);
+  await send('saveDraft',{...item,design:{title:'春日湿地',background:null}});
+  assert.equal((await verify()).statusCode,409);
+});
+
+for (const scenario of ['转出素材','改版','移除成员']) {
+  test('生成审稿包期间'+scenario+'，全包中止，不能跳过受影响件',async t=>{
+    const {add,download,assetStore,storage,workspaceStore,workspaceId,projectId,read,send} = await setup(t);
+    const first = await add('poster');
+    const logo = {id:'a_e913ad',ownerId:read().access.actorId,version:'2026-04-12T00:00:00Z'};
+    const bytes = await sharp({create:{width:8,height:8,channels:3,background:'#11aaaa'}}).png().toBuffer();
+    await storage.put('uploads-assets/'+logo.id+'.png',bytes,'image/png');
+    await assetStore.create({
+      id:logo.id,kind:'upload',filename:'PRIVATE-91238.png',contentType:'image/png',size:bytes.length,width:8,height:8,
+      folderId:null,tags:[],ownerUserId:logo.ownerId,projectId,workspaceId,trashedAt:null,
+      createdAt:logo.version,updatedAt:logo.version
+    });
+    const second = await add('badge',false,{logo});
+    const local = storage.localPath.bind(storage);
+    let change;
+    storage.localPath = key=>{
+      change ??= scenario==='改版' ? send('saveDraft',{...first,design:{title:'新版',background:null}})
+        : scenario==='转出素材' ? assetStore.patch(logo.id,logo.ownerId,{projectId:'p_other'},[workspaceId])
+        : workspaceStore.deleteMember(workspaceId,logo.ownerId);
+      return local(key);
+    };
+    const res = await download([first,second]);
+    assert.ok(change);
+    await change;
+    assert.equal(res.statusCode,scenario==='移除成员'?404:409);
+    assert.equal(res.headers['content-disposition'],undefined);
+  });
+}
