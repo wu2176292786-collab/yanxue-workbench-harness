@@ -15,6 +15,7 @@ export async function deskEnabled(signal?: AbortSignal) {
 type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'activityDate' | 'location' | 'audience' | 'headcount' | 'courses' | 'brandColor' | 'updatedAt'>
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
+  generation?: import("./quotes.ts").Generation
   brief?: Brief
   directions?: Direction[]
   projectId: string

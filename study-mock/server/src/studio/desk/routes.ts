@@ -1,3 +1,4 @@
+import { generationView, expireChangedQuote } from './quotes.ts';
 import { directions, redactVisuals } from './visual.ts';
 import { studioSpecOf } from '../sheet.ts';
 import type { WorkspaceStore } from '../../workspaces/store.ts';
@@ -19,7 +20,7 @@ import { actorOf } from '../../browser-proof.ts';
 import { redactItems } from './items.ts';
 import { commands } from './commands.ts';
 import { conflict, openDesk } from './store.ts';
-import type { DeskAccess, DeskAsset } from './types.ts';
+import type { DeskAccess, DeskAsset, DeskContext } from './types.ts';
 
 interface Dependencies extends Pick<StudioRouteCtx, 'loadProject' | 'assertProjectWrite'> {
   requireProjectStore(): ProjectStore;
@@ -143,9 +144,20 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       const view = () => {
         const facts = brief();
-        return {brief: facts, directions: directions(facts)};
+        return {generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts)};
+      };
+      const now = Date.now();
+      const context: DeskContext = {
+        brief: brief(),
+        state: snapshot.state, project, access, assets, sheetRows, now,
+        asset(id, version) {
+          const item = assets.find(a => a.id === id && a.version === version);
+          if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
+          return item;
+        },
       };
       if (!write) {
+        expireChangedQuote(context);
         redactItems(snapshot.state, assets);
         redactVisuals(snapshot.state, assets);
         return { ...details, ...snapshot, ...view() };
@@ -158,16 +170,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
       }
       if (revision !== snapshot.revision) conflict();
-      const now = Date.now();
-      handler({
-        brief: brief(),
-        state: snapshot.state, project, access, assets, sheetRows, now,
-        asset(id, version) {
-          const item = assets.find(a => a.id === id && a.version === version);
-          if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
-          return item;
-        },
-      }, payload as Record<string, unknown>);
+      handler(context, payload as Record<string, unknown>);
+      expireChangedQuote({...context, brief:brief()});
       const saved = store.save(projectId, snapshot, now);
       redactItems(saved.state, assets);
       redactVisuals(saved.state, assets);

@@ -1,3 +1,4 @@
+import { QuotePanel } from "./QuotePanel.tsx"
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
 import { DraftNotice } from './DraftNotice.tsx'
@@ -76,6 +77,7 @@ export function DesignSlot() {
   const frozen = busy || draft.saving
   return <section className="md-design">
     <style>{designCss}</style>
+    {overview && <QuotePanel dirty={draft.changes}/>}
     <div className="md-tools">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
       <ReviewPanel active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
