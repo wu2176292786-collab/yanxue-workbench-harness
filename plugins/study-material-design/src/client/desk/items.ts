@@ -3,7 +3,21 @@ import { MATERIAL_BY_ID, sizeLabel } from '../studio/materials.ts'
 
 type DeskAsset = DeskDoc['assets'][number]
 export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
+export type ElementLayer = 'title' | 'activity' | 'date' | 'logo';
+export interface LayerStyle {
+  x: number;
+  y: number;
+  size: number;
+  align: 'left' | 'center' | 'right';
+  color: string;
+  font: 'sans' | 'serif';
+}
 export interface Design {
+  activity?: string;
+  date?: string;
+  logo?: AssetRef | null;
+  template?: 'ridge' | 'orbit' | 'folio';
+  styles?: Partial<Record<ElementLayer, LayerStyle>>;
   title: string;
   background: AssetRef | null;
 }
@@ -43,6 +57,9 @@ export function recent(doc: DeskDoc) {
 }
 export function findAsset(doc: DeskDoc, ref: AssetRef | null) {
   return ref && doc.assets.find(a => a.id === ref.id && a.version === ref.version && a.ownerId === ref.ownerId)
+}
+export function designAvailable(doc: DeskDoc, design: Design) {
+  return [design.background, design.logo].every(ref => !ref || !!findAsset(doc, ref))
 }
 export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!
 export const dimensions = (item: DeskItem) => sizeLabel(itemSize(item))
