@@ -901,11 +901,11 @@ export function createApp(deps: AppDeps): SpawnerApp {
       const apiBase = (form.get("apiBase") ?? "").trim();
       const modelId = (form.get("modelId") ?? "").trim();
       let apiKey = (form.get("apiKey") ?? "").trim();
-      if (!apiKey && modelId) apiKey = (await service.readStoredKey(modelId)) ?? "";
+      if (!apiKey && modelId) apiKey = (await service.readStoredKey(modelId, apiBase)) ?? "";
       const noStore = { "cache-control": "no-store" };
       if (!apiBase || !apiKey) {
         const message = !apiKey && modelId && apiBase
-          ? "服务器上没有找到这个模型原来的密钥，请重新填写渠道密钥。"
+          ? "地址已更改或没有找到这个模型原来的密钥，请重新填写渠道密钥。"
           : "请先填写接口地址和 API Key（渠道密钥）。";
         sendJson(res, 200, { ok: false, message }, noStore);
         return true;

@@ -1,3 +1,4 @@
+import { PublicRadarScan } from "./public-scan.ts";
 /**
  * 商机雷达用户侧服务：规则 CRUD、商机列表/详情、收藏跟进、站内消息、执行记录。
  *
@@ -92,6 +93,7 @@ const visibleNotification = `NOT EXISTS (SELECT 1 FROM radar_followups f
   WHERE f.owner_id=$1 AND f.notice_id=radar_notifications.notice_id AND f.hidden_at IS NOT NULL)`;
 
 export class RadarService {
+  readonly publicScan = new PublicRadarScan();
   readonly #pool: Pool;
   readonly #engine: RadarEngine;
 

@@ -1,3 +1,5 @@
+import { SKILL_CSS } from './skill-styles.ts'
+
 /**
  * 商机雷达样式：沿用研学实践宝冰蓝 Liquid Glass（交互色 #A8C5EE / #8FB4E8 / #6A9BE0，
  * 实心蓝控件用深色字 #1D1D1F）。玻璃只用于页头、工具栏和主要按钮；业务表格用实色白底。
@@ -340,4 +342,4 @@ export const RADAR_CSS = String.raw`
   .rd-head p { display: none; }
   .rd-templates, .rd-row { grid-template-columns: 1fr; }
 }
-`
+` + SKILL_CSS

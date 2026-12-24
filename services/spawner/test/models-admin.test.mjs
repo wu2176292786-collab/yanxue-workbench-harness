@@ -272,7 +272,7 @@ describeDb("admin model management: add / adjust / probe", () => {
     assert.equal(page.status, 403);
   });
 
-  test("probe refuses internal addresses and never reflects the key; stored key is used when apiKey is blank in edit mode", async () => {
+  test("probe refuses internal addresses and only reuses saved keys for the original channel", async () => {
     const blocked = await postForm("/admin/models/probe", admin, { apiBase: "http://127.0.0.1:9/v1", apiKey: OLD_KEY });
     assert.equal(blocked.status, 200);
     assert.equal(blocked.json.ok, false);
@@ -285,11 +285,14 @@ describeDb("admin model management: add / adjust / probe", () => {
     assert.equal(metadata.json.code, "blocked_target");
     assert.equal(metadata.json.calledModel, undefined);
 
-    // 调整页：密钥留空 + 带 modelId → 用服务器上保存的那把密钥去探测，仍被安全策略挡住，而不是报「缺密钥」
+    // 调整页换地址时先要求重新填写，不能把已保存的密钥交给其他渠道。
     const [row] = await service.listModels(true);
     const viaStored = await postForm("/admin/models/test", admin, { apiBase: "http://127.0.0.1:9/v1", apiKey: "", modelId: row.id, upstreamModel: "deepseek-chat", kind: "text" });
     assert.equal(viaStored.json.ok, false);
-    assert.equal(viaStored.json.code, "blocked_target");
+    assert.match(viaStored.json.message, /地址已更改/);
+    assert.ok(!viaStored.body.includes(OLD_KEY));
+    assert.equal(await service.readStoredKey(row.id, row.api_base + "/"), OLD_KEY);
+    assert.equal(await service.readStoredKey(row.id, "https://changed.example/v1"), null);
 
     const unknownId = await postForm("/admin/models/probe", admin, { apiBase: "https://api.example.com/v1", apiKey: "", modelId: "pm_unknown" });
     assert.equal(unknownId.json.ok, false);
@@ -443,6 +446,19 @@ describeDb("admin model management: add / adjust / probe", () => {
     assert.equal(readFileSync(join(dir, "keys", before.api_key_file), "utf8").trim(), NEW_KEY, "key file untouched on failure");
   });
 
+  test("changing channels without a new key leaves the gateway and model unchanged", async () => {
+    const [row] = await service.listModels(true);
+    const calls = [gateway.calls.add.length, gateway.calls.delete.length];
+    await assert.rejects(
+      () => service.updateModel(row.id, { ...sampleModel, modelName: row.model_name,
+        apiBase: "https://image.example.com/v1", apiKey: "" }, admin.userId),
+      /更换渠道地址时请重新填写密钥/,
+    );
+    assert.deepEqual([gateway.calls.add.length, gateway.calls.delete.length], calls);
+    assert.equal((await service.findModel(row.id)).api_key_file, row.api_key_file);
+    assert.equal(await service.readStoredKey(row.id, row.api_base), NEW_KEY);
+  });
+
   test("image kind via update switches pricing unit to per-image and hides text-only pricing", async () => {
     const before = (await service.listModels(true))[0];
     const result = await postForm(`/admin/models/${encodeURIComponent(before.id)}/update`, admin, {
@@ -450,7 +466,7 @@ describeDb("admin model management: add / adjust / probe", () => {
       kind: "image",
       upstreamModel: "gpt-image-2.6-flare",
       apiBase: "https://image.example.com/v1",
-      apiKey: "",
+      apiKey: NEW_KEY,
       displayPrice: "0.5",
       inputPrice: "999",
       outputPrice: "999",

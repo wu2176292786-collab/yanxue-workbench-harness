@@ -348,13 +348,10 @@ export class PlatformService {
   }
 
   /** 读取已保存模型的渠道密钥（只在服务端用：探测/测试连接时管理员没重新输入密钥）。 */
-  async readStoredKey(id: string): Promise<string | null> {
-    const { rows } = await this.pool.query<{ api_key_file: string }>(
-      `SELECT api_key_file FROM platform_models WHERE id = $1`,
-      [id],
-    );
-    const row = rows[0];
-    return row ? this.readKeyFile(row.api_key_file) : null;
+  async readStoredKey(id: string, apiBase: string): Promise<string | null> {
+    const row = await this.findModel(id);
+    if (!row || row.api_base.replace(/\/+$/, "") !== apiBase.trim().replace(/\/+$/, "")) return null;
+    return this.readKeyFile(row.api_key_file);
   }
 
   async addModel(input: AddModelInput, actorId: string): Promise<PlatformModelRow> {
@@ -379,7 +376,7 @@ export class PlatformService {
       this.deps.usdPerCny,
     );
 
-    const keyFile = `${slugify(modelName)}.key`;
+    const keyFile = `${slugify(modelName)}-${randomBytes(12).toString("hex")}.key`;
     writeFileAtomic(join(this.keysDir(), keyFile), `${apiKey}\n`, 0o400);
 
     // 先写 LiteLLM：成功后才落库，避免库里有一条线上调不通的模型。
@@ -441,6 +438,9 @@ export class PlatformService {
     if (!existing) throw new AppError("not_found", { message: "没有找到这个模型。" });
     const { modelName, upstream, apiBase } = normalizeModelFields(input);
     const oldKey = this.readKeyFile(existing.api_key_file);
+    if (!input.apiKey.trim() && apiBase !== existing.api_base.replace(/\/+$/, "")) {
+      throw new AppError("invalid_request", { message: "更换渠道地址时请重新填写密钥。" });
+    }
     const newKey = input.apiKey.trim() || oldKey || "";
     if (!newKey) throw new AppError("invalid_request", { message: "请填写渠道密钥。" });
 
@@ -510,11 +510,10 @@ export class PlatformService {
       });
     }
 
-    const keyFile = `${slugify(modelName)}.key`;
-    if (newKey !== oldKey || keyFile !== existing.api_key_file) {
+    const keyFile = newKey === oldKey ? existing.api_key_file : `${slugify(modelName)}-${randomBytes(12).toString("hex")}.key`;
+    if (keyFile !== existing.api_key_file) {
       writeFileAtomic(join(this.keysDir(), keyFile), `${newKey}\n`, 0o400);
     }
-    if (keyFile !== existing.api_key_file) rmSync(join(this.keysDir(), existing.api_key_file), { force: true });
 
     const { rows } = await this.pool.query<PlatformModelRow>(
       `UPDATE platform_models SET
@@ -541,6 +540,10 @@ export class PlatformService {
         litellmModelId,
       ],
     );
+    if (rows[0] && keyFile !== existing.api_key_file) {
+      const refs = await this.pool.query("SELECT 1 FROM platform_models WHERE api_key_file=$1", [existing.api_key_file]);
+      if (!refs.rowCount) rmSync(join(this.keysDir(), existing.api_key_file), { force: true });
+    }
     // 模型改名后，成员记录里的模型名跟着改（路由组引用的是同一个模型，不因改名失效）。
     if (modelName !== existing.model_name) {
       await this.pool.query(
@@ -1047,7 +1050,7 @@ export class PlatformService {
       throw error;
     });
     this.deps.logger?.(
-      `[platform] 发布 r${revision}：密钥 ${keysUpdated} 把已同步，实例 ${instances ? `${instances.refreshed}/${instances.total}${instances.deferred ? `（${instances.deferred} 台活跃延迟补刷）` : ""}` : "未刷新"}`,
+      `[platform] 发布 r${revision}：密钥 ${keysUpdated} 把已同步，实例 ${instances ? `${instances.refreshed}/${instances.total} 已重建${instances.deferred > 0 ? `，${instances.deferred} 个在用延后` : ""}` : "未刷新"}`,
     );
     return { revision, keysUpdated, instances };
   }

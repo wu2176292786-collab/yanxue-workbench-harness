@@ -6,13 +6,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom'
 import {
   Bell, Bookmark, BookmarkCheck, Building2, CalendarClock, ChevronRight, Clock3, FilePlus2, Folder, History,
-  MapPin, Plus, RefreshCw, Search, Sparkles, TriangleAlert, Users,
+  MapPin, Plus, RefreshCw, ScanSearch, Search, Sparkles, TriangleAlert, Users,
 } from 'lucide-react'
 import {
   errText, radarApi, type Notification, type Opportunity, type OpportunityPage, type Overview, type Rule, type Run, type Templates,
 } from './api.ts'
 import { RUN_LABEL, unlockCopy, fmtBudget, fmtDateTime, fmtDay, unknownField, fmtRelative, ruleSummary, scheduleLabel, typeTone } from './format.ts'
 import { NoticeDrawer, agentPrompt } from './NoticeDrawer.tsx'
+import { SkillPanel } from './SkillPanel.tsx'
 import { RuleEditor } from './RuleEditor.tsx'
 import { Menu, RadarGlyph, ReasonList, SatelliteDish, useToast } from './parts.tsx'
 
@@ -48,7 +49,26 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return { data, error, loading, reload, setData }
 }
 
+export function RadarHero({ updated, onRefresh, onScan, onCreate }: {
+  updated?: string; onRefresh?: () => void; onScan: () => void; onCreate?: () => void
+}) {
+  return <header className="rd-hero">
+        <div className="rd-hero-text">
+          <h1>商机雷达</h1>
+          <p>跟踪中小学出行需求、校方遴选和场馆动态</p>
+          {updated && <span className="rd-hero-updated"><Clock3 size={13} />{updated}</span>}
+        </div>
+        <SatelliteDish />
+        <div className="rd-hero-actions">
+          {onRefresh && <button type="button" className="rd-hero-refresh" aria-label="刷新" title="刷新" onClick={onRefresh}><RefreshCw size={17} /></button>}
+          <button type="button" className="rd-hero-skill" title="打开中小学研学日报，检索校方需求、场馆与线路" onClick={onScan}><ScanSearch size={17} />Skill抓取 · 研学日报</button>
+          <button type="button" className="rd-hero-create" disabled={!onCreate} onClick={onCreate}><Plus size={17} />新建监测</button>
+        </div>
+      </header>
+}
+
 export function RadarPage({ startPrompt }: RadarPageProps) {
+  const [skillOpen, setSkillOpen] = useState(false)
   const [tab, setTab] = useState<Tab>('all')
   const [type, setType] = useState<string | null>(null)
   const [today, setToday] = useState(false)
@@ -165,18 +185,9 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
 
   return <div data-radar="">
     <div className="rd-page">
-      <header className="rd-hero">
-        <div className="rd-hero-text">
-          <h1>商机雷达</h1>
-          <p>持续发现适合你的研学业务机会</p>
-          {ov && <span className="rd-hero-updated"><Clock3 size={13} />{ov.provider.lastSuccessAt ? `数据更新于 ${fmtDateTime(ov.provider.lastSuccessAt)}` : '数据源尚未同步'}</span>}
-        </div>
-        <SatelliteDish />
-        <div className="rd-hero-actions">
-          <button type="button" className="rd-hero-refresh" aria-label="刷新" title="刷新" onClick={refreshAll}><RefreshCw size={17} /></button>
-          <button type="button" className="rd-hero-create" disabled={Boolean(unavailable)} onClick={() => setEditing('new')}><Plus size={17} />新建监测</button>
-        </div>
-      </header>
+      {skillOpen ? <SkillPanel onBack={() => setSkillOpen(false)} /> : <>
+      <RadarHero updated={ov ? (ov.provider.lastSuccessAt ? `数据更新于 ${fmtDateTime(ov.provider.lastSuccessAt)}` : '数据源尚未同步') : undefined}
+        onScan={() => setSkillOpen(true)} onRefresh={refreshAll} onCreate={unavailable ? undefined : () => setEditing('new')} />
 
       {unavailable && <div className="rd-banner" role="alert"><TriangleAlert size={16} /><div><b>商机雷达暂不可用。</b>{overview.error}<button type="button" className="rd-link" style={{ marginLeft: 8 }} onClick={refreshAll}>重试</button></div></div>}
       {ov && !ov.provider.configured && <div className="rd-banner"><TriangleAlert size={16} /><div>
@@ -271,6 +282,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
         </aside>
       </div>
       <div className="rd-foot">监测由平台后台按北京时间定时执行，与工作台是否在线无关。报名与投标时间均按北京时间显示，请以原公告为准。</div>
+      </>}
     </div>
 
     {openNotice && <NoticeDrawer key={openNotice} noticeId={openNotice} listed={list.data?.items.find(item => item.noticeId === openNotice)}
@@ -440,4 +452,3 @@ function RunsDialog({ rule, onClose }: { rule: Rule; onClose: () => void }) {
     </div>
   </div>, document.body)
 }
-
