@@ -235,9 +235,9 @@ export const DYNAMIC_ROUTES = [
   // assets/routes.ts:402 —— for-of ['trash','restore'] 循环展开
   { file: 'assets/routes.ts', line: 402, method: 'POST', path: '/api/assets/:id/trash', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
   { file: 'assets/routes.ts', line: 402, method: 'POST', path: '/api/assets/:id/restore', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
-  // studio/press.ts:189/199 —— path 常量拼接（mode-dependent）
-  { file: 'studio/press.ts', line: 189, method: 'POST', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/cancel', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '制版路由只在 YX_PRESS_DIR 配置时注册（harness 两侧同样不配）；spool 是 sqlite 独立通道，不属于 PG 切换的七域' },
-  { file: 'studio/press.ts', line: 199, method: 'GET', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/:file', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: '同上' },
+  // studio/press.ts:209/219 —— path 常量拼接（mode-dependent）
+  { file: 'studio/press.ts', line: 209, method: 'POST', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/cancel', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '制版路由只在 YX_PRESS_DIR 配置时注册（harness 两侧同样不配）；spool 是 sqlite 独立通道，不属于 PG 切换的七域' },
+  { file: 'studio/press.ts', line: 219, method: 'GET', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/:file', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: '同上' },
   // planning/student-a5/authoring-routes.ts:64/77 —— base 常量拼接（试点 mode-dependent）
   { file: 'planning/student-a5/authoring-routes.ts', line: 64, method: 'GET', path: '/api/projects/:id/planning/student-a5', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: 'A5 付费试点路由只在试点租户/实例配置时激活（harness 不配）；付费试点不属于本次切换验收范围' },
   { file: 'planning/student-a5/authoring-routes.ts', line: 77, method: 'PUT', path: '/api/projects/:id/planning/student-a5', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '同上' },
@@ -265,8 +265,8 @@ export const DYNAMIC_ROUTES = [
 export const SCAN_EXPECTED = {
   literalCount: 164,
   dynamicSites: [
-    { file: 'studio/press.ts', line: 189, catalogedAs: 'POST …/press/:jobId/cancel（DYNAMIC_ROUTES）' },
-    { file: 'studio/press.ts', line: 199, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
+    { file: 'studio/press.ts', line: 209, catalogedAs: 'POST …/press/:jobId/cancel（DYNAMIC_ROUTES）' },
+    { file: 'studio/press.ts', line: 219, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 31, catalogedAs: 'GET …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 38, catalogedAs: 'POST …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/routes.ts', line: 182, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
