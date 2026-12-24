@@ -31,7 +31,6 @@
 
 独立工作树执行 `node scripts/review-scope.mjs 020b72b`，5 个任务文件均已核对，无未跟踪项。`node scripts/check.mjs --changed 020b72b` 通过 9 项，无失败或跳过。暂存区密钥扫描未发现泄漏。以下为同步主干后的 PR 检查结果。
 
-
 ## 独立分支与 PR 验证
 
 2026-12-24 用户已授权推送独立分支、提 PR 和在灰度隔离验收通过后使用 wuliang 积分执行 28 个文本任务。未授权合并，未提交真实请求。原专家基准 020b72b 与 GitHub 主干 a6deaee 在任务分支汇合，保留主干二进制归档校验、镜像补丁和冻结锁。生产默认镜像配置保持不变。
@@ -39,3 +38,5 @@
 - 首轮检查发现 URL 编码路径导致中文目录下数据库测试无法启动，已改为按文件 URL 解析。复测 `node scripts/check.mjs --install`，72 项通过，无失败、无跳过。临时 PostgreSQL 17 下 JSONL 导入和数据库对拍专项 29 项通过。13 个新增注册点已纳入路由清单，目前没有独立逐接口双库对拍样本。
 - 浏览器测试宿主缺少事件注册与项目有效性检查，物料测试图片校验码错误。补齐测试环境并在收尾关闭 OCR，未放宽原断言。`npm --prefix plugins/study-planning run test:e2e` 全部 9 项通过，覆盖双设备、签名链路、课程锁定和解锁与项目切换。评测配对和隔离预检 7 项通过。
 - GitHub 首轮检查另暴露素材验收脚本缺少相同事件注册接口。修复限于测试宿主。上述测试均使用合成数据，未对生产工作台提交任何试题。
+
+- [PR #48](https://github.com/wu2176292786-collab/yanxue-workbench-harness/pull/48) 已创建，未合并。独立运行 `node --test scripts/verify-exp09-compat.mjs` 通过，生产文字路由仅在临时目录复原。限定本机字体目录后，学生与教师两版共 6 份手册文件通过回读。GitHub 首次 PR 的通用 live 作业因未配置 MINIMAX_CN_API_KEY 在调用前退出，不计入 EXP-09。
