@@ -1,3 +1,4 @@
+import { directions, redactVisuals } from './visual.ts';
 import { studioSpecOf } from '../sheet.ts';
 import type { WorkspaceStore } from '../../workspaces/store.ts';
 import type { PlanningStore } from '../../planning/store.ts';
@@ -140,9 +141,14 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
         });
       const details = { projectId, project: facts(project), access, assets, sheetRows };
+      const view = () => {
+        const facts = brief();
+        return {brief: facts, directions: directions(facts)};
+      };
       if (!write) {
         redactItems(snapshot.state, assets);
-        return { ...details, ...snapshot, brief: brief() };
+        redactVisuals(snapshot.state, assets);
+        return { ...details, ...snapshot, ...view() };
       }
 
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
@@ -164,7 +170,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       }, payload as Record<string, unknown>);
       const saved = store.save(projectId, snapshot, now);
       redactItems(saved.state, assets);
-      return { ...details, ...saved, brief: brief() };
+      redactVisuals(saved.state, assets);
+      return { ...details, ...saved, ...view() };
     },
   });
 }
