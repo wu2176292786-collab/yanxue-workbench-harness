@@ -1,3 +1,4 @@
+import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { generationView, expireChangedQuote } from './quotes.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
 import { directions, redactVisuals } from './visual.ts';
@@ -114,6 +115,18 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     return reply.header('X-Content-Type-Options', 'nosniff').type(asset.contentType).send(createReadStream(file));
   });
 
+  app.get(url + '/results/:resultId', async (req,reply) => {
+    reply.header('Cache-Control','private, no-store');
+    const {id,resultId}=req.params as {id:string; resultId:string};
+    const {access}=await authorize(req,id);
+    const {state}=store.load(id);
+    if (!generationView({state,access}).canQuote ||
+        !jobs(state).some(job=>job.status==='succeeded' && job.results.includes(resultId))) {
+      throw new HttpError(404,'result_not_found','找不到此测试结果');
+    }
+    return reply.header('X-Content-Type-Options','nosniff').type('image/png').send(testResultPng(resultId));
+  });
+
   app.route({
     method: ['GET', 'POST'], url,
     async handler(req, reply) {
@@ -134,8 +147,6 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       }));
       const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
       const planning = await ctx.planningStore?.get(projectId);
-      const snapshot = store.load(projectId);
-      const brief = () => briefView(project, planning, snapshot.state, team);
       const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
         .map(row => {
           const {id, materialId, quantity} = row;
@@ -143,48 +154,58 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
         });
       const details = { projectId, project: facts(project), access, assets, sheetRows };
-      const view = () => {
-        const facts = brief();
-        return {generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
-          proofs: proofs({brief:facts,state:snapshot.state,assets})};
-      };
-      const now = Date.now();
-      const context: DeskContext = {
-        brief: brief(),
-        state: snapshot.state, project, access, assets, sheetRows, now,
-        asset(id, version) {
-          const item = assets.find(a => a.id === id && a.version === version);
-          if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
-          return item;
-        },
-      };
-      if (!write) {
-        expireChangedQuote(context);
-        redactItems(snapshot.state, assets);
-        redactVisuals(snapshot.state, assets);
-        return { ...details, ...snapshot, ...view() };
-      }
-
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
-      const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
-      if ((!handler && command!=='checkPrint') || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
-          !payload || typeof payload !== 'object' || Array.isArray(payload)) {
-        throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
+      const submit = write && command==='submitGeneration';
+      return submit ? store.transaction(respond) : respond();
+
+      function respond() {
+        const snapshot = store.load(projectId);
+        const brief = () => briefView(project, planning, snapshot.state, team);
+        const view = () => {
+          const facts = brief();
+          return {generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
+            proofs: proofs({brief:facts,state:snapshot.state,assets})};
+        };
+        const now = Date.now();
+        const context: DeskContext = {
+          brief: brief(),
+          state: snapshot.state, project, access, assets, sheetRows, now,
+          asset(id, version) {
+            const item = assets.find(a => a.id === id && a.version === version);
+            if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
+            return item;
+          },
+        };
+        if (!write) {
+          expireChangedQuote(context);
+          redactItems(snapshot.state, assets);
+          redactVisuals(snapshot.state, assets);
+          return { ...details, ...snapshot, ...view() };
+        }
+
+        const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
+        if ((!handler && !submit && command!=='checkPrint') || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+            !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
+        }
+        if (!submit && revision !== snapshot.revision) conflict();
+        if (command==='checkPrint') {
+          const {itemId,version,print} = payload as {itemId:string;version:number;print:PrintInput};
+          const item = items(snapshot.state).find(i=>i.id===itemId && !i.removedAt);
+          if (!item || !version || current(item).version!==version) conflict();
+          if (!print || typeof print!=='object') throw new HttpError(400,'invalid_print','请填写制版参数');
+          return {issues:printIssues(item,print)};
+        }
+        const input = payload as Record<string, unknown>;
+        let changed = true;
+        if (submit) changed = submitGeneration(context,input,revision===snapshot.revision);
+        else handler!(context,input);
+        expireChangedQuote({...context, brief:brief()});
+        const saved = changed ? store.save(projectId, snapshot, now) : snapshot;
+        redactItems(saved.state, assets);
+        redactVisuals(saved.state, assets);
+        return { ...details, ...saved, ...view() };
       }
-      if (revision !== snapshot.revision) conflict();
-      if (command==='checkPrint') {
-        const {itemId,version,print} = payload as {itemId:string;version:number;print:PrintInput};
-        const item = items(snapshot.state).find(i=>i.id===itemId && !i.removedAt);
-        if (!item || !version || current(item).version!==version) conflict();
-        if (!print || typeof print!=='object') throw new HttpError(400,'invalid_print','请填写制版参数');
-        return {issues:printIssues(item,print)};
-      }
-      handler!(context, payload as Record<string, unknown>);
-      expireChangedQuote({...context, brief:brief()});
-      const saved = store.save(projectId, snapshot, now);
-      redactItems(saved.state, assets);
-      redactVisuals(saved.state, assets);
-      return { ...details, ...saved, ...view() };
     },
   });
 }
