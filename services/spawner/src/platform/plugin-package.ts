@@ -42,7 +42,8 @@ function validateAndExtractArchive(archive: string, extractDir: string): PluginP
   // 1) 完整校验 tar 清单（类型、路径穿越、条目数与解压总大小）。
   let verboseListing: string;
   try {
-    verboseListing = execFileSync("tar", ["-tvzf", archive], {
+    verboseListing = execFileSync("tar", ["--numeric-owner", "-tvzf", archive], {
+      env: { ...process.env, LC_ALL: "C" },
       encoding: "utf8",
       timeout: 20_000,
       maxBuffer: 16 * 1024 * 1024,
@@ -61,8 +62,10 @@ function validateAndExtractArchive(archive: string, extractDir: string): PluginP
     if (typeChar !== "-" && typeChar !== "d") {
       invalid("插件包包含不允许的链接或特殊文件类型。");
     }
-    // GNU/BSD tar -tvzf 标准格式：<mode> <owner/group> <size> <date> <time> <path>
-    const m = /^[-d]\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(.+)$/.exec(line);
+    // GNU tar prints uid/gid and an ISO date. BSD tar prints link count, uid, gid and a month name.
+    // Require a complete metadata prefix before reading the size or the remaining path.
+    const m = /^[-d]\S+\s+\d+\/\d+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$/.exec(line)
+      ?? /^[-d]\S+\s+\d+\s+\d+\s+\d+\s+(\d+)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4})\s+(.+)$/.exec(line);
     if (!m) invalid("插件包清单格式异常。");
     const size = Number(m[1]);
     const entry = m[2]!.trim();

@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const SECRET = "r".repeat(48);
 const b64url = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -26,7 +27,7 @@ function signToken(tenantId, inst = "inst_roundtrip") {
   return `${head}.${payload}.${createHmac("sha256", SECRET).update(`${head}.${payload}`).digest("base64url")}`;
 }
 
-const PYTHON = process.env.DSH_OFFICE_PYTHON || new URL("../../../.tools/office-venv/bin/python", import.meta.url).pathname;
+const PYTHON = process.env.DSH_OFFICE_PYTHON || fileURLToPath(new URL("../../../.tools/office-venv/bin/python", import.meta.url));
 
 async function setup() {
   const dir = mkdtempSync(join(tmpdir(), "hr-roundtrip-"));

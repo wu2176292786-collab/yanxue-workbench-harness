@@ -9,6 +9,8 @@
 - `task/<ID>-<简述>`：每个任务一个分支，例如 `task/0.1-git-init`、`task/3.3-instance-lifecycle`。
 - 一个任务 = 一个 worktree = 一个分支。任务完成后提 PR，合并前由评审智能体交叉评审。
 
+新任务按[任务登记与交付](docs/agents/issue-tracker.md)选择基准、创建工作树并记录验收结果。
+
 ## 2. 提交规范
 
 提交信息用 `type(scope): 摘要`，例如：
@@ -72,11 +74,25 @@ sh scripts/fetch-upstream.sh
 
 ## 6. PR 交付标准（DEPLOY-PLAN 第 7 节第 7 条）
 
+本机使用 Node 24。全新工作树的 Python 依赖与 CI 共用锁定版本，建议使用 Python 3.12。脚本会优先使用工作树内的图像环境，手册测试可通过 `DSH_OFFICE_PYTHON` 指定解释器。
+
+```sh
+python3.12 -m venv .tools/office-venv
+.tools/office-venv/bin/python -m pip install -r services/handbook-render/vendor/python/requirements.txt
+python3.12 -m venv .tools/artwork-venv
+.tools/artwork-venv/bin/python -m pip install Pillow==12.2.0 -r study-mock/server/artwork/press/requirements.txt
+node study-mock/server/scripts/fetch-fonts.mjs
+node study-mock/server/scripts/fetch-ocrdata.mjs
+```
+
+`--install` 只安装缺少依赖目录的包。已有目录但依赖不全时，在当前独立工作树的对应包运行 `npm ci`，避免在共享依赖的符号链接上重装。
+
 提 PR 前在仓库根目录跑一遍全仓库检查，结果贴进 PR 说明：
 
 ```sh
 node scripts/check.mjs --install          # 全部包的 test / typecheck / build + 跨包检查
-node scripts/check.mjs --changed origin/main   # 只跑有改动的包
+node scripts/review-scope.mjs <基准>      # 审查分支和本地变动，提示未跟踪文件
+node scripts/check.mjs --changed <基准>   # 含未提交文件，插件变动会检查所有插件
 ```
 
 GitHub 上每个 PR 会自动跑同一个脚本（`.github/workflows/check.yml`），另外用 gitleaks 扫这次改动里的密钥。
@@ -86,7 +102,7 @@ GitHub 上每个 PR 会自动跑同一个脚本（`.github/workflows/check.yml`�
 lint 用 Biome（`biome.json`，工具装在 `scripts/lint/`），只开了一小组「肯定是错」的规则，不管代码风格。
 
 某一步确实有暂时修不了的失败时，记进 `scripts/check-baseline.json`（`{ "<包>:<步骤>": { "maxFail": 数量, "why": "原因" } }`）。
-基线不是豁免：结果表每次都会列出来，失败数超过基线就算新增失败。目前基线是空的：全部通过。
+基线不是豁免：结果表每次都会列出来，失败数超过基线就算新增失败。基线文件仅记录允许的失败数，实际结果以本次运行报告为准。
 
 PR 说明必须包含：
 
