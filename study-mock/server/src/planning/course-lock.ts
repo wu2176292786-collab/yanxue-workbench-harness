@@ -17,9 +17,13 @@ function lockFor(doc: PlanningDoc, id: string) {
   return doc.courseLocks && Object.hasOwn(doc.courseLocks, id) ? doc.courseLocks[id] : undefined;
 }
 
-export function checkCourseLock(doc: PlanningDoc, id: string) {
+export function isCourseLocked(doc: PlanningDoc, id: string) {
   const lock = lockFor(doc, id);
-  if (lock && lock.status !== 'unlocked') {
+  return !!lock && lock.status !== 'unlocked';
+}
+
+export function checkCourseLock(doc: PlanningDoc, id: string) {
+  if (isCourseLocked(doc, id)) {
     throw new HttpError(409, 'course_locked', '整课已锁定，请先申请解锁。');
   }
 }

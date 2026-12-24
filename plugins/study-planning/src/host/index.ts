@@ -441,10 +441,14 @@ export function apply(ctx: Context, config: Config = {}): void {
           const current = await call('GET', path, undefined, exec)
           if (current.projectId !== args.projectId || current.revision < args.expectedRevision) throw new Error('策划项目或版本已变化，请重新读取。')
           stale = current.revision !== args.expectedRevision
-          if (!stale && edits.some(row => {
+          // 全部锁定时只提示解锁。混合批次原样交服务端核对，让用户能在工作台改选。
+          const locked = edits.filter(row => {
             const lock = current.courseLocks?.[row.itemId!]
             return lock && lock.status !== 'unlocked'
-          })) throw new Error(expertError('course_locked', 409))
+          })
+          if (!stale && locked.length === rows.length && !args.proposalSections?.length) {
+            throw new Error(expertError('course_locked', 409, locked.map(({ itemId }) => ({ itemId, reason: 'locked' }))))
+          }
           if (!stale && !edits.every(row => current.itinerary.find((item: any) => item.itemId === row.itemId)?.kind === 'course')) {
             throw new Error('课程研发师只能修改当前项目中的已有课程行程。')
           }

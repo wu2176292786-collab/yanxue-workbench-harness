@@ -159,6 +159,7 @@ export interface QualityReview { inputRevision: number; at: number; by: Actor; s
 
 export interface GateResult { status: 'pass' | 'fail'; blockers: number; warnings: number }
 export interface QualityReport {
+  courseChecks?: { kind: 'pending' | 'block' | 'advice'; message: string }[]
   checkedRevision?: number
   issues: QualityIssue[]
   hardPass: boolean
@@ -329,7 +330,7 @@ export interface CourseSuggestion {
     itemId?: string
     field?: string
     section?: string
-    restriction?: 'manual' | 'unknown' | 'schedule' | 'confirm'
+    restriction?: 'locked' | 'manual' | 'unknown' | 'schedule' | 'confirm'
     current?: CourseValue
     unavailable?: boolean
     conflict?: boolean
@@ -350,6 +351,9 @@ export interface CourseCheck {
 export const planningApi = {
   courseCheck: (id: string, batch: string) => request<CourseCheck>('GET',
     `projects/${encodeURIComponent(id)}/planning/course-check/${encodeURIComponent(batch)}`),
+  previewCourses: (id: string, { taskId, version, reviewRevision }: CourseSuggestion, selected: string[]) =>
+    request<{ pending: string[] }>('POST', draftPath(id) + '/suggestions',
+      { taskId, version, expectedRevision: reviewRevision, selected, action: 'accept', dryRun: true }),
   courseSuggestions: (id: string) => request<{ suggestions: CourseSuggestion[] }>('GET', draftPath(id) + '/suggestions'),
   drafts: (id: string) => request<{ drafts: CourseDraft[]; shared: SharedSummary[]; canShare: boolean }>('GET', draftPath(id)),
   members: (id: string, taskId: string) => request<{ members: DraftMember[] }>('GET', draftPath(id) + '/share?taskId=' + encodeURIComponent(taskId)),

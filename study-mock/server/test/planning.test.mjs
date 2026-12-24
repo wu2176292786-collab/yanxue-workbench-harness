@@ -908,3 +908,75 @@ test('删除、改为交通或草稿到期后，旧选择不能重建课程或�
     t.mock.timers.setTime(start);
   }
 });
+
+test('十节中两节锁定，改选八节仍与保留课程冲突，取消冲突字段后八节只写一次', async t => {
+  const { app, call, id } = await fresh();
+  t.after(() => app.close());
+  const snap = async () => (await call('GET', '')).json();
+  const list = async () => (await call('GET', suggestionsPath)).json().suggestions;
+  await call('POST', '/ahead', { expectedRevision: 0, through: 'curriculum' });
+  const lessons = Array.from({ length: 10 }, (_, i) => ({
+    title: '观察课' + (i + 1), day: 1, startAt: String(8 + i).padStart(2, '0') + ':00',
+    endAt: String(8 + i).padStart(2, '0') + ':40', objective: '原目标',
+  }));
+  const made = await call('PATCH', '', { expectedRevision: 1, itinerary: { upsert: lessons } }, AGENT);
+  assert.equal(made.statusCode, 200, made.body);
+  const rows = made.json().itinerary;
+  await call('PATCH', '', { expectedRevision: 2, itinerary: { upsert: [
+    { itemId: rows[0].itemId, prerequisite: { status: 'pending', basis: '待查课表', courseId: null } },
+    { day: 1, kind: 'transfer', title: '接驳', startAt: '07:00', endAt: '07:30' },
+    { day: 1, kind: 'meal', title: '午饭', startAt: '11:40', endAt: '12:00' },
+    { day: 1, kind: 'rest', title: '休息', startAt: '13:40', endAt: '14:00' },
+  ] } });
+  for (const i of [8, 9]) {
+    const lock = await call('POST', '/course-lock', { itemId: rows[i].itemId, action: 'lock', expectedRevision: i - 5 });
+    assert.equal(lock.statusCode, 200, lock.body);
+  }
+  const before = await snap();
+  const upsert = rows.map(({ itemId }, i) => ({ itemId, objective: '记录叶片' + i, ...(i === 7 && { endAt: '16:10' }) }));
+  const send = itinerary => call('PATCH', '', { expectedRevision: 5, courseProjectId: id, courseDraft: true,
+    idempotencyKey: 'ten-lessons', itinerary }, AGENT);
+  for (const invalid of [{ upsert, remove: [rows[0].itemId] }, { upsert: [...upsert, { itemId: before.itinerary[0].itemId }] },
+    { upsert: [...upsert, { itemId: rows[0].itemId, fieldSources: {} }] }]) {
+    assert.equal((await send(invalid)).json().error, 'invalid_course_draft');
+  }
+  assert.deepEqual(await list(), []);
+  const denied = (await send({ upsert })).json();
+  assert.equal(denied.error, 'course_locked');
+  assert.deepEqual(denied.restricted.filter(r => r.reason === 'locked').map(r => r.itemId), rows.slice(8).map(r => r.itemId));
+  assert.deepEqual((await snap()).itinerary, before.itinerary);
+  const [draft] = await list();
+  assert.equal(draft.changes.length, 11);
+  const decide = (selected, extra) => call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version,
+    expectedRevision: 5, action: 'accept', selected, ...extra });
+  assert.equal((await decide()).json().error, 'course_locked');
+  const eight = draft.changes.filter(c => c.restriction !== 'locked');
+  assert.equal(eight.length, 9);
+  const allFields = eight.map(c => c.id);
+  assert.equal((await decide(allFields, { dryRun: true })).json().error, 'course_infeasible');
+  const blocked = (await decide(allFields)).json();
+  assert.equal(blocked.error, 'course_infeasible');
+  assert.match(blocked.message, /观察课9.*观察课8.*重叠/);
+  assert.equal((await snap()).revision, 5);
+  assert.deepEqual((await snap()).itinerary, before.itinerary);
+  assert.deepEqual(await list(), [draft]);
+  const corrected = eight.filter(c => c.field === 'objective').map(c => c.id);
+  const preview = (await decide(corrected, { dryRun: true })).json();
+  assert.equal(preview.dryRun, true);
+  assert.match(preview.pending.join(' '), /先修.*待核实/);
+  assert.equal((await decide(corrected, { dryRun: true, action: 'reject' })).statusCode, 400);
+  assert.deepEqual(await list(), [draft]);
+  assert.equal((await snap()).revision, 5);
+  const saved = await decide(corrected);
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal((await decide(corrected)).statusCode, 409);
+  const final = await snap();
+  assert.equal(final.revision, 6);
+  assert.deepEqual(final.itinerary.filter(r => r.kind === 'course').map(r => r.objective),
+    ['记录叶片0', '记录叶片1', '记录叶片2', '记录叶片3', '记录叶片4', '记录叶片5', '记录叶片6', '记录叶片7', '原目标', '原目标']);
+  for (const row of before.itinerary.filter(r => r.kind !== 'course' || [rows[8].itemId, rows[9].itemId].includes(r.itemId)))
+    assert.deepEqual(final.itinerary.find(r => r.itemId === row.itemId), row);
+  assert.equal(final.itinerary.find(r => r.itemId === rows[7].itemId).endAt, '15:40');
+  assert.ok(final.quality.issues.some(i => i.deliveryOnly && /先修.*待核实/.test(i.message)));
+  assert.equal((await list())[0].changes.length, 3);
+});
