@@ -1,4 +1,6 @@
 import { courseChecks } from './course-checks.ts';
+import { CourseConfirmationRequired } from './course-fields.ts';
+import { decideSuggestion, keepSuggestion, type SuggestionDecision } from './course-suggestions.ts';
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
 import { registerCourseDrafts } from './course-drafts.ts';
 import { checkCourseDraft, courseBatch, replayCourse } from './course-receipt.ts';
@@ -50,7 +52,7 @@ export interface PlanningRouteCtx {
 /** 各类成果属于哪个阶段（「其他成果」不归任何阶段，不过闸门）。 */
 const ARTIFACT_STAGE: Record<string, StageKey> = { proposal: 'proposal', student_handbook: 'handbook', teacher_handbook: 'handbook', budget_sheet: 'resources' };
 
-type MutateResult = { doc: PlanningDoc; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
+type MutateResult = { doc: PlanningDoc; decision?: SuggestionDecision; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -69,7 +71,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     return { project, doc };
   };
 
-  registerCourseDrafts(app, ctx, load);
+  const draftAccess = registerCourseDrafts(app, ctx, load);
 
   const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
   const bookView = (doc: PlanningDoc, project: ProjectRecord, audience: Audience, render = false) => {
@@ -158,7 +160,17 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
     if (batch) checkCourseDraft(body, current.itinerary);
-    const result = await fn(current, body, actorOf(req), project);
+    let result: MutateResult;
+    try {
+      result = await fn(current, body, actorOf(req), project);
+    } catch (error) {
+      if (batch && batch.owner !== 'local' && body.dryRun !== true && error instanceof CourseConfirmationRequired) {
+        const { owner, scope } = batch;
+        await keepSuggestion(store().drafts, { projectId: project.projectId, owner, scope }, batch.batch,
+          current, body, error.restricted, now());
+      }
+      throw error;
+    }
     // 试运行：只校验、不保存。
     if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, revision: current.revision };
     if (!result && batch) return { projectId: project.projectId, revision: current.revision, changed: false };
@@ -166,7 +178,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (!batch && key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     if (!result.restored) carryStudentA5Review(current, result.doc);
     const receipt = batch ? { ...batch, expectedRevision: expected, savedRevision: result.doc.revision, savedAt: result.doc.updatedAt } : undefined;
-    if (!(await store().save(result.doc, expected, receipt))) {
+    if (!(await store().save(result.doc, expected, receipt, result.decision))) {
       const concurrent = await replay();
       if (concurrent) return concurrent;
       throw conflict();
@@ -216,6 +228,12 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const audience = audienceFor(req);
     const result = await mutate(req, (doc, body, actor) => editHandbook(doc, audience, body, actor, now()), audience);
     return result;
+  });
+
+  app.post('/api/projects/:id/planning/course-drafts/suggestions', async req => {
+    const access = await draftAccess(req);
+    if (bodyOf(req).idempotencyKey !== undefined) throw new HttpError(400, 'invalid_selection', '请按原建议提交。');
+    return mutate(req, (doc, body) => decideSuggestion(access, doc, body, now()));
   });
 
   app.post('/api/projects/:id/planning/course-lock', async req =>

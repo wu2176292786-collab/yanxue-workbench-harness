@@ -691,3 +691,81 @@ test('停机期间过期的试拟课程在重启时清理，已保存课程、�
   assert.doesNotMatch(snap.body, /仅供自己对比/);
   assert.equal(snap.json().itinerary[0].title, '保留的课程');
 });
+
+const suggestionsPath = '/course-drafts/suggestions';
+async function pendingCourse(t) {
+  const { app, call, id } = await fresh();
+  t.after(() => app.close());
+  await call('POST', '/ahead', { expectedRevision: 0, through: 'curriculum' });
+  const made = await call('PATCH', '', { expectedRevision: 1, itinerary: { upsert: [
+    { title: '物候', day: 1, startAt: '09:00', endAt: '10:00', objective: '观察' },
+  ] } });
+  const { itemId } = made.json().itinerary[0];
+  const patch = { expectedRevision: 2, courseProjectId: id, courseDraft: true, courseReason: '增加记录时间',
+    idempotencyKey: 'suggestion-lesson', itinerary: { upsert: [{ itemId, endAt: '10:20', objective: '详记叶色' }] } };
+  const response = await call('PATCH', '', patch, AGENT);
+  assert.equal(response.json().error, 'course_confirmation_required', response.body);
+  assert.doesNotMatch(response.body, /详记叶色|增加记录时间/);
+  const list = async () => (await call('GET', suggestionsPath)).json().suggestions;
+  return { call, patch, list, itemId };
+}
+
+test('整批暂停，只在本人工作台按字段对比建议，重试不新增草稿', async t => {
+  const { call, patch, list } = await pendingCourse(t);
+  const [draft] = await list();
+  assert.equal(draft.baseRevision, 2);
+  assert.equal(draft.reason, '增加记录时间');
+  assert.deepEqual(draft.changes.map(c => [c.title, c.label, c.original, c.proposed, c.restriction]), [
+    ['物候', '结束时间', '10:00', '10:20', 'manual'], ['物候', '学习目标', '观察', '详记叶色', 'manual'],
+  ]);
+  await call('PATCH', '', patch, AGENT);
+  assert.deepEqual(await list(), [draft]);
+  assert.equal((await call('GET', suggestionsPath, undefined, AGENT)).statusCode, 403);
+  assert.equal((await call('GET', suggestionsPath, undefined, B)).statusCode, 404);
+  assert.deepEqual((await call('GET', '/course-drafts')).json().drafts, []);
+  assert.doesNotMatch((await call('GET', '')).body, /详记叶色|增加记录时间/);
+  assert.equal((await call('GET', '')).json().revision, 2);
+});
+
+test('仅采纳选中的课程字段，不接受专家代办或夹带新值，余项拒绝后原值不变', async t => {
+  const { call, list } = await pendingCourse(t);
+  const [draft] = await list();
+  const select = { taskId: draft.taskId, version: draft.version, expectedRevision: 2,
+    action: 'accept', selected: [draft.changes[1].id] };
+  const decide = (body, headers) => call('POST', suggestionsPath, body, headers);
+  assert.equal((await decide(select, AGENT)).statusCode, 403);
+  assert.equal((await decide({ ...select, proposal: { sections: { m05: '替换' } } })).statusCode, 400);
+  assert.equal((await decide({ ...select, selected: [] })).statusCode, 400);
+  const result = await decide(select);
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(result.json().itinerary[0].objective, '详记叶色');
+  assert.equal(result.json().itinerary[0].endAt, '10:00');
+  assert.equal(result.json().revision, 3);
+  const [remaining] = await list();
+  assert.deepEqual(remaining.changes, [draft.changes[0]]);
+  assert.notEqual(remaining.version, draft.version);
+  assert.equal((await decide({ ...select, expectedRevision: 3 })).statusCode, 409);
+  const reject = { taskId: draft.taskId, version: remaining.version, expectedRevision: 3, action: 'reject' };
+  assert.equal((await decide(reject)).statusCode, 200);
+  assert.deepEqual(await list(), []);
+  assert.equal((await decide(reject)).statusCode, 404);
+  const snap = (await call('GET', '')).json();
+  assert.equal(snap.revision, 3);
+  assert.equal(snap.itinerary[0].endAt, '10:00');
+});
+
+test('全部采纳只写一次，提交时版本已变则暂停', async t => {
+  for (const stale of [false, true]) {
+    const { call, list, itemId } = await pendingCourse(t);
+    const [draft] = await list();
+    if (stale) await call('POST', '/course-lock', { itemId, action: 'lock', expectedRevision: 2 });
+    const accept = () => call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version, action: 'accept', expectedRevision: 2 });
+    const replies = await Promise.all([accept(), accept()]);
+    assert.equal(replies.filter(r => r.statusCode === 200).length, stale ? 0 : 1);
+    const snap = (await call('GET', '')).json();
+    assert.equal(snap.revision, 3);
+    assert.equal(snap.itinerary[0].objective, stale ? '观察' : '详记叶色');
+    assert.equal(snap.itinerary[0].endAt, stale ? '10:00' : '10:20');
+    assert.equal((await list()).length, stale ? 1 : 0);
+  }
+});
