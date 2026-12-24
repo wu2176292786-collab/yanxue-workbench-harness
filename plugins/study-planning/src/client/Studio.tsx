@@ -60,7 +60,9 @@ const toolActivity: Record<string, string> = {
 }
 
 // Subscribe here so streaming tool events do not re-render the entire editor.
-function AgentActivity({ useProjection, sessionId, projectId }: { useProjection: Projection; sessionId: string; projectId: string }) {
+export function AgentActivity({ useProjection, sessionId, projectId, revision, onLatest }: {
+  useProjection: Projection; sessionId: string; projectId: string; revision: number; onLatest: () => void
+}) {
   const exec = useProjection('studyExecution') as ExecutionState | null
   const call = exec?.sessionId === sessionId && exec.activeTurn != null
     ? exec.calls.find(c => c.turn === exec.activeTurn && c.status === 'running' && c.refs?.projectId === projectId && Object.hasOwn(toolActivity, c.name))
@@ -72,8 +74,22 @@ function AgentActivity({ useProjection, sessionId, projectId }: { useProjection:
     const timer = setTimeout(() => refresh(n => n + 1), remaining + 1)
     return () => clearTimeout(timer)
   }, [call?.startedAt])
-  if (!call || !(remaining > 0)) return null
-  return <div role="status" className="sp-live"><Sparkles size={14} />Agent 正在{toolActivity[call.name]}</div>
+  if (call && remaining > 0) return <div role="status" className="sp-live"><Sparkles size={14} />Agent 正在{toolActivity[call.name]}</div>
+  if (exec?.sessionId !== sessionId) return null
+  const update = exec.calls.findLast(c => c.refs.projectId === projectId && c.name === 'study_planning_update')
+  if (update?.status !== 'succeeded' || !update.output) return null
+  // 执行画布会压缩空白、截断长结果。只读完整的结构化回执，不从提示语提取版本。
+  const start = update.output.indexOf('{')
+  if (start < 0) return null
+  let result
+  try { result = JSON.parse(update.output.slice(start)) } catch { return null }
+  if (result?.projectId !== projectId || result.replayed !== true || !Number.isSafeInteger(result.revision)) return null
+  const saved = Number.isSafeInteger(result.savedRevision) && result.savedRevision > 0 && result.savedRevision <= result.revision
+    ? `（第 ${result.savedRevision} 版）` : ''
+  return <div role="status" className="sp-notice info">
+    <span>上次修改已保存{saved}，没有重复写入。当前为第 {Math.max(revision, result.revision)} 版。</span>
+    <button className="sp-link" type="button" onClick={onLatest}>查看最新内容</button>
+  </div>
 }
 
 export function PlanningStudio({ sessionId, askAgent, useProjection }: { sessionId?: string; askAgent: AskAgent; useProjection?: Projection }) {
@@ -386,7 +402,8 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       </nav>
     </header>
 
-    {sessionId && useProjection && <AgentActivity sessionId={sessionId} projectId={snap.projectId} useProjection={useProjection} />}
+    {sessionId && useProjection && <AgentActivity sessionId={sessionId} projectId={snap.projectId} useProjection={useProjection}
+      revision={snap.revision} onLatest={() => { ctx.refreshSnapshot(); ctx.goto('curriculum') }} />}
     {notice && <div className={`sp-notice ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
       {notice.revision ? <Sparkles size={15} /> : notice.tone !== 'info' && <CircleAlert size={15} />}
       <span title={notice.text} className={notice.revision ? 'sp-truncate' : ''}>{notice.revision && `第 ${notice.revision} 版 · `}{notice.text}</span>

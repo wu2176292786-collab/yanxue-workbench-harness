@@ -181,8 +181,9 @@ test('课程师修改已有行程先核对同版原类型，不能把交通改�
     [{ itemId: 'it_missing', kind: 'course' }],
     [{ itemId: 'it_1', kind: 'meal' }],
   ]) await assert.rejects(update(rows), /课程/)
-  await assert.rejects(update([{ itemId: 'it_1', title: '观鸟' }], 6), /版本/)
   assert.ok(!methods.includes('PATCH'))
+  await assert.rejects(update([{ itemId: 'it_1', title: '观鸟' }], 6), /版本/)
+  assert.deepEqual(methods.slice(-2), ['GET', 'PATCH'])
   methods.length = 0
   await update([{ itemId: 'it_1', title: '观鸟' }])
   await update([{ title: '测绘', kind: 'course' }])
@@ -237,4 +238,40 @@ test('课程工具保留整批暂停的具体原因，过滤错误中夹带的�
     })
   }
   assert.deepEqual(calls, ['GET', 'PATCH', 'GET', 'PATCH', 'GET', 'PATCH'])
+})
+
+test('课程回执区分原保存版本与最新版本，已有课和新增课均可重放', async () => {
+  const methods: string[] = []
+  const run = fixture({ ...snap, revision: 9, savedRevision: 8, replayed: true, changed: false }, 200, methods)
+  for (const row of [{ itemId: 'it_1', objective: '记录' }, { kind: 'course', title: '测绘' }]) {
+    const result = await run('course-designer', 'update', { expectedRevision: 7, itinerary: { upsert: [row] } })
+    assert.equal(result.savedRevision, 8)
+    assert.equal(result.revision, 9)
+    assert.match(result.text, /上次修改已保存.*第 8 版.*当前.*第 9 版/)
+    assert.doesNotMatch(JSON.stringify(result), privateData)
+  }
+  assert.equal(methods.filter(m => m === 'PATCH').length, 2)
+  const old = await fixture({ ...snap, revision: 9, replayed: true })('course-designer', 'update', {
+    expectedRevision: 7, itinerary: { upsert: [{ kind: 'course', title: '测绘' }] },
+  })
+  assert.doesNotMatch(old.text, /第 8 版/)
+})
+
+test('工作台在当前会话和项目中展示原回执与最新课程入口，不推测缺失版本', async () => {
+  const { registerTsx } = await import('./load-tsx.ts')
+  const hook = registerTsx()
+  const { AgentActivity } = await import('../src/client/Studio.tsx')
+  hook.deregister()
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const show = async (savedRevision?: number, sessionId = 's') => {
+    const { text } = await fixture({ ...snap, revision: 9, savedRevision, replayed: true, changed: false })(
+      'course-designer', 'update', { expectedRevision: 7, itinerary: { upsert: [{ kind: 'course', title: '测绘' }] } })
+    const call = { name: 'study_planning_update', refs: { projectId: 'p_1' }, status: 'succeeded', output: text.replace(/\s+/g, ' ') }
+    return renderToStaticMarkup(createElement(AgentActivity, { sessionId, projectId: 'p_1', revision: 9,
+      useProjection: () => ({ sessionId: 's', activeTurn: null, calls: [call] }), onLatest() {} }))
+  }
+  assert.match(await show(8), /上次修改已保存.*第 8 版.*当前.*第 9 版.*查看最新内容/)
+  assert.doesNotMatch(await show(), /第 8 版/)
+  assert.equal(await show(8, 'other'), '')
 })
