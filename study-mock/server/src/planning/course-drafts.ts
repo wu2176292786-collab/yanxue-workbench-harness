@@ -36,15 +36,55 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
       await running;
     });
   }
-  async function access(req: FastifyRequest) {
-    const { project, doc } = await load(req);
-    await ctx.assertProjectWrite(req, project);
+  function creator(req: FastifyRequest) {
     // Spawner users.tenant_id 唯一对应账号。实例、设备和短期令牌均不作为所有者。
     const owner = req.tenant ? 'tenant:' + req.tenant.sub : req.user ? 'user:' + req.user.id : null;
     if (!owner || (req.tenant ? actorOf(req) !== 'user' : req.headers['x-yx-actor'] === 'agent'))
       throw new HttpError(403, 'user_only', '请登录工作台再处理私有草稿。');
+    return owner;
+  }
+  function scopeFor(req: FastifyRequest, project: ProjectRecord, owner: string) {
     if (project.status !== 'active' || (!req.tenant && !project.workspaceId && project.userId !== req.user?.id)) throw missing();
-    const key = { projectId: project.projectId, owner, scope: project.workspaceId ? 'workspace:' + project.workspaceId : owner };
+    return project.workspaceId ? 'workspace:' + project.workspaceId : owner;
+  }
+  // 直接投影当前期限。两渠道使用各自的稳定编号，不写通知副本，不受刷新或设备数量影响。
+  app.get('/api/workspace/draft-reminders', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const owner = creator(req);
+    const at = now();
+    const due = await store?.due(owner, at, at + 86_400_000) ?? [];
+    const reminders: (Omit<(typeof due)[number], 'scope'> & { projectName: string })[] = [];
+    const groups = new Map<string, typeof due>();
+    for (const row of due) {
+      const rows = groups.get(row.projectId) ?? [];
+      rows.push(row);
+      groups.set(row.projectId, rows);
+    }
+    for (const [projectId, rows] of groups) {
+      try {
+        const { project } = await ctx.loadProject(req, projectId);
+        await ctx.assertProjectWrite(req, project);
+        const scope = scopeFor(req, project, owner);
+        for (const row of rows) {
+          if (row.scope !== scope || row.expiresAt <= now()) continue;
+          const { taskId, expiresAt, kind } = row;
+          reminders.push({ projectId, projectName: project.name, taskId, expiresAt, kind });
+        }
+      } catch (error) {
+        if (!(error instanceof HttpError) || ![403, 404].includes(error.status)) throw error;
+      }
+    }
+    reminders.sort((a, b) => a.expiresAt - b.expiresAt || a.taskId.localeCompare(b.taskId));
+    const channel = (name: string) => reminders.map(row => ({
+      ...row, id: [name, row.projectId, row.taskId, row.expiresAt].join(':'),
+    }));
+    return { todos: channel('todo'), messages: channel('message') };
+  });
+  async function access(req: FastifyRequest) {
+    const { project, doc } = await load(req);
+    await ctx.assertProjectWrite(req, project);
+    const owner = creator(req);
+    const key = { projectId: project.projectId, owner, scope: scopeFor(req, project, owner) };
     const store = ctx.planningStore!.drafts;
     const workspace = !req.tenant && req.user && project.workspaceId;
     const team = workspace && ctx.draftMembers ? await ctx.draftMembers(workspace) : [];

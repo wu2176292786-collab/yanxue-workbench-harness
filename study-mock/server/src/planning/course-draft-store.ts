@@ -20,7 +20,9 @@ export interface EditableCourse {
   expiresAt: number;
 }
 export interface DraftScope { projectId: string; scope: string; owner: string }
+interface Deadline { projectId: string; scope: string; taskId: string; expiresAt: number; kind: 'course' | 'suggestion' }
 export interface CourseDraftStore {
+  due(owner: string, now: number, until: number): Promise<Deadline[]>;
   purgeExpired(now: number): Promise<void>;
   deleteProject(projectId: string): Promise<void>;
   shared(key: DraftScope, recipient: DraftRecipient): Promise<EditableCourse[]>;
@@ -63,6 +65,19 @@ export function fileDrafts(path: string,
   const matches = (row: Row, key: DraftScope) =>
     row.projectId === key.projectId && row.owner === key.owner && row.scope === key.scope;
   return {
+    async due(owner, now, until) {
+      const rows: Deadline[] = [];
+      const prefix = basename(path) + '.';
+      for (const entry of readdirSync(dirname(path), { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.startsWith(prefix) || !/^[a-f0-9]{64}\.drafts$/.test(entry.name.slice(prefix.length))) continue;
+        for (const row of pending(join(dirname(path), entry.name))) {
+          const { taskId, expiresAt } = row.draft;
+          if (row.owner === owner && expiresAt > now && expiresAt <= until)
+            rows.push({ projectId: row.projectId, scope: row.scope, taskId, expiresAt, kind: 'changes' in row.draft ? 'suggestion' : 'course' });
+        }
+      }
+      return rows;
+    },
     async purgeExpired(now) {
       const dir = dirname(path);
       const prefix = basename(path) + '.';
@@ -112,6 +127,14 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
   const where = 'project_id=$1 AND scope=$2 AND owner_id=$3';
   const args = (key: DraftScope) => [key.projectId, key.scope, key.owner];
   return {
+    async due(owner, now, until) {
+      const { rows } = await pool.query<Deadline>(
+        `SELECT project_id AS "projectId", scope, task_id AS "taskId", (draft->>'expiresAt')::float8 AS "expiresAt",
+           CASE WHEN draft ? 'changes' THEN 'suggestion' ELSE 'course' END AS kind FROM course_drafts
+         WHERE owner_id=$1 AND (draft->>'expiresAt')::bigint > $2 AND (draft->>'expiresAt')::bigint <= $3`,
+        [owner, now, until]);
+      return rows;
+    },
     async purgeExpired(now) {
       // 在同一条 DELETE 中按当前版本的期限判断，并发续编后 PostgreSQL 会重查条件。
       await pool.query("DELETE FROM course_drafts WHERE (draft->>'expiresAt')::bigint <= $1", [now]);

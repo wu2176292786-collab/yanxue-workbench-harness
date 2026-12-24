@@ -723,7 +723,7 @@ export function apply(ctx: Context, config: Config): void {
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition
           // Keep tenant artwork and project handbooks private, including failed responses.
-          if (pressPath || /^\/study\/api\/projects\/[^/]+\/planning\/course-drafts(?:\/|$)/.test(url.pathname) ||
+          if (pressPath || url.pathname === '/study/api/workspace/draft-reminders' || /^\/study\/api\/projects\/[^/]+\/planning\/course-drafts(?:\/|$)/.test(url.pathname) ||
               url.pathname.startsWith('/study/api/learning/') || /^\/study\/api\/assets\/[^/]+\/print-source$/.test(url.pathname) ||
               /^\/study\/api\/projects\/[^/]+\/studio\/sheet\/items\/[^/]+\/artwork$/.test(url.pathname) ||
               /^\/study\/api\/projects\/[^/]+\/planning\/handbooks\/(?:student|teacher)\/files\/[^/]+(?:\/[^/]+)?$/.test(url.pathname) ||

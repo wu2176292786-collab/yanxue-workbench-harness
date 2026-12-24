@@ -100,7 +100,9 @@ export function AgentActivity({ useProjection, sessionId, projectId, revision, o
     result={result} revision={revision} onLatest={onLatest} />
 }
 
-export function PlanningStudio({ sessionId, askAgent, useProjection }: { sessionId?: string; askAgent: AskAgent; useProjection?: Projection }) {
+export interface DraftTarget { projectId: string; taskId: string; expiresAt: number; kind: 'course' | 'suggestion' }
+
+export function PlanningStudio({ sessionId, askAgent, useProjection, target }: { target?: DraftTarget; sessionId?: string; askAgent: AskAgent; useProjection?: Projection }) {
   const [projectId, setProjectId] = useState<string | null | undefined>(undefined)
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [snap, setSnap] = useState<Snapshot | null>(null)
@@ -110,7 +112,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   const [view, setView] = useState<StageKey | null>(null)
   const viewRef = useRef<StageKey | null>(null)
   // 用户停在哪个阶段：每次切换记一条，用来看各阶段的停留和折返。
-  useEffect(() => { viewRef.current = view; if (view && projectId) track('ui.stage_view', projectId, { stage: view }) }, [view, projectId])
+  useEffect(() => { viewRef.current = view; if (view && projectId && !target) track('ui.stage_view', projectId, { stage: view }) }, [view, projectId, target])
   const history = useRef<HTMLDetailsElement>(null)
   const body = useRef<HTMLElement>(null)
   const destination = useRef<EventItem | null>(null)
@@ -194,6 +196,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   }, [fence])
 
   const syncProject = useCallback(async () => {
+    if (target) return selectProject(target.projectId)
     if (focus.current.pending) return
     const serial = ++focus.current.serial
     try {
@@ -204,10 +207,11 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
     } catch (error) {
       if (serial === focus.current.serial && snapRef.current === null) setLoadError(errText(error))
     }
-  }, [selectProject])
+  }, [selectProject, target])
 
   useEffect(() => {
     void syncProject()
+    if (target) return
     let serial = 0
     const refreshList = () => {
       const request = ++serial
@@ -225,7 +229,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       window.removeEventListener('study:projects-changed', refreshList)
       window.removeEventListener('study:workspace-changed', onWorkspaceChanged)
     }
-  }, [syncProject])
+  }, [syncProject, target])
 
   useEffect(() => { projectIdRef.current = projectId }, [projectId])
 
@@ -373,6 +377,10 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   }
   if (!snap || snap.projectId !== projectId || !ctx || !view) return <div className="sp-root"><Skeleton /></div>
 
+  if (target) return <div className="sp-root" style={{ height: 'auto', padding: 12 }}>
+    {notice && <p role="status">{notice.text}</p>}
+    <CurriculumStage ctx={ctx} target={target} />
+  </div>
   const stage = snap.stages.find(s => s.key === view)!
   const index = ORDER.indexOf(view)
   const students = snap.requirements.students?.value

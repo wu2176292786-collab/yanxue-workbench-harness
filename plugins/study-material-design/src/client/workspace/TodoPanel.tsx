@@ -1,3 +1,4 @@
+import { ReminderList, type useDraftReminders } from './DraftReminders.tsx'
 import { AlertTriangle, ChevronRight, ClipboardCheck } from 'lucide-react'
 import { EmptyState, ListSkeleton } from './States.tsx'
 import type { LoadStatus, WorkspaceTodoRow } from './types.ts'
@@ -17,6 +18,7 @@ const KIND_TONE: Record<WorkspaceTodoRow['kind'], string> = {
 }
 
 interface Props {
+  reminders: ReturnType<typeof useDraftReminders>
   status: LoadStatus
   todos: WorkspaceTodoRow[] | null
   sessionsOf: (projectId: string) => string[]
@@ -25,7 +27,7 @@ interface Props {
   onStartConversation: () => void
 }
 
-export function TodoPanel({ status, todos, sessionsOf, onOpenProject, onAllProjects, onStartConversation }: Props) {
+export function TodoPanel({ reminders, status, todos, sessionsOf, onOpenProject, onAllProjects, onStartConversation }: Props) {
   const loading = status === 'loading' || (todos === null && status !== 'error' && status !== 'forbidden' && status !== 'expired')
   const failed = todos === null && (status === 'error' || status === 'forbidden' || status === 'expired')
   const rows = (todos ?? []).slice(0, 5)
@@ -33,10 +35,11 @@ export function TodoPanel({ status, todos, sessionsOf, onOpenProject, onAllProje
     <header className="ws-panel-head">
       <span className="ws-panel-ic tone-blue" aria-hidden><ClipboardCheck size={17} /></span>
       <h2 id="ws-todo-title">今日待办</h2>
-      {todos !== null && <b className="ws-count">{todos.length}</b>}
+      {todos !== null && <b className="ws-count">{todos.length + reminders.todos.length}</b>}
       <button type="button" className="ws-link" onClick={onAllProjects}>查看全部 <ChevronRight size={13} aria-hidden /></button>
     </header>
 
+    <ReminderList rows={reminders.todos} open={reminders.open} />
     {loading && <ListSkeleton rows={3} />}
 
     {failed && <EmptyState
@@ -45,7 +48,7 @@ export function TodoPanel({ status, todos, sessionsOf, onOpenProject, onAllProje
       description="工作台数据服务当前不可用，恢复连接后会自动刷新。"
     />}
 
-    {!loading && !failed && todos !== null && todos.length === 0 && <EmptyState
+    {!loading && !failed && todos !== null && todos.length === 0 && !reminders.todos.length && <EmptyState
       icon={<ClipboardCheck size={18} aria-hidden />}
       title="今天没有需要确认的任务"
       description="项目方案、物料清单和交付都会在这里提醒。"
@@ -69,6 +72,6 @@ export function TodoPanel({ status, todos, sessionsOf, onOpenProject, onAllProje
 
     {!loading && todos !== null && todos.length > rows.length && <p className="ws-panel-more">还有 {todos.length - rows.length} 项待办，去项目空间查看。</p>}
 
-    <p className="ws-panel-note">待办由项目与物料状态派生；审批请在项目工作区完成。</p>
+    <p className="ws-panel-note">待办包含项目、物料和即将到期的草稿；审批请在项目工作区完成。</p>
   </section>
 }

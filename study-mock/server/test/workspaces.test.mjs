@@ -610,3 +610,87 @@ test('创建者仅向指定在职编辑开放只读差异，撤销和撤权立�
   assert.equal(current.revision, 2);
   assert.deepEqual(current.itinerary, saved.itinerary);
 });
+
+test('草稿到期前 24 小时仅创建者的今日待办和站内消息各一条，编辑改期、放弃和撤权均撤回提醒', async t => {
+  const { app, req, checked, login, loginDirect } = await fixture();
+  t.after(() => app.close());
+  const admin = await login('13800007001');
+  const team = checked(await req('POST', '/api/workspaces', { name: '课程组' }, admin.token), 201).workspace;
+  const invite = checked(await req('POST', `/api/workspaces/${team.id}/invites`,
+    { phone: '13800007002', role: 'editor' }, admin.token), 201);
+  const creator = await login('13800007002');
+  const device = await loginDirect('13800007002');
+  const outsider = await login('13800007004');
+  checked(await req('POST', '/api/workspaces', { name: '其他企业' }, outsider.token), 201);
+  checked(await req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, creator.token), 200);
+  const { projectId } = checked(await req('POST', '/api/projects', { name: '湿地', workspaceId: team.id }, admin.token), 201).project;
+  const path = `/api/projects/${projectId}/planning/course-drafts`;
+  const inbox = '/api/workspace/draft-reminders';
+  const read = async account => checked(await req('GET', inbox, undefined, account.token), 200);
+  const empty = { todos: [], messages: [] };
+  const write = async (title, ref = {}) => checked(await req('POST', path,
+    { ...ref, day: 1, baseRevision: 0, values: { kind: 'course', title } }, creator.token), 200).draft;
+  const draft = await write('保密标题');
+  const shared = checked(await req('POST', path + '/share',
+    { taskId: draft.taskId, version: draft.version, userId: admin.user.id, grant: true }, creator.token), 200).draft;
+  t.mock.timers.enable({ apis: ['Date'], now: draft.expiresAt - 86400001 });
+  assert.deepEqual(await read(device), empty);
+  t.mock.timers.tick(1);
+  const first = await read(device);
+  assert.equal(first.todos.length, 1);
+  assert.equal(first.messages.length, 1);
+  assert.notEqual(first.todos[0].id, first.messages[0].id);
+  for (const { id, ...row } of [...first.todos, ...first.messages]) {
+    assert.deepEqual(row, { projectId, projectName: '湿地', taskId: draft.taskId, expiresAt: draft.expiresAt, kind: 'course' });
+  }
+  assert.deepEqual(await read(creator), first);
+  assert.deepEqual(await read(admin), empty);
+  assert.deepEqual(await read(outsider), empty);
+  assert.match((await req('GET', inbox, undefined, creator.token)).headers['cache-control'], /no-store/);
+  checked(await req('GET', inbox, undefined, creator.token, { 'x-yx-actor': 'agent' }), 403);
+  const updated = await write('改后标题', shared);
+  assert.deepEqual(await read(device), empty);
+  t.mock.timers.setTime(updated.expiresAt - 86400000);
+  const next = await read(creator);
+  assert.equal(next.todos[0].expiresAt, updated.expiresAt);
+  assert.notEqual(next.messages[0].id, first.messages[0].id);
+  checked(await req('POST', path + '/discard', updated, creator.token), 200);
+  assert.deepEqual(await read(device), empty);
+  const last = await write('第三次');
+  t.mock.timers.setTime(last.expiresAt - 1);
+  assert.equal((await read(device)).todos.length, 1);
+  checked(await req('DELETE', `/api/workspaces/${team.id}/members/${creator.user.id}`, undefined, admin.token), 200);
+  assert.deepEqual(await read(device), empty);
+});
+
+test('待采纳建议仅提醒创建者，到期或处理完成不再提醒', async t => {
+  const { app, req, checked, login } = await fixture();
+  t.after(() => app.close());
+  const { token } = await login('13800007003');
+  const { projectId } = checked(await req('POST', '/api/projects', { name: '湿地' }, token), 201).project;
+  const root = `/api/projects/${projectId}/planning`;
+  await openCurriculum({ req, checked }, root, token);
+  const agent = { 'x-yx-actor': 'agent' };
+  const saved = checked(await req('PATCH', root, { expectedRevision: 1, itinerary: { upsert: [
+    { day: 1, title: '项目原课', startAt: '09:00', endAt: '10:00' },
+  ] } }, token, agent), 200);
+  for (const endAt of ['10:30', '11:00', '11:30']) {
+    const pending = await req('PATCH', root, { expectedRevision: 2, courseDraft: true, courseProjectId: projectId,
+      idempotencyKey: 'due-' + endAt, itinerary: { upsert: [{ itemId: saved.itinerary[0].itemId, endAt }] } }, token, agent);
+    assert.equal(pending.json().error, 'course_confirmation_required');
+  }
+  const path = root + '/course-drafts/suggestions';
+  const { suggestions } = checked(await req('GET', path, undefined, token), 200);
+  const [first, second, last] = suggestions.sort((a, b) => a.expiresAt - b.expiresAt);
+  t.mock.timers.enable({ apis: ['Date'], now: last.expiresAt - 86400000 });
+  const read = async () => checked(await req('GET', '/api/workspace/draft-reminders', undefined, token), 200);
+  const due = await read();
+  assert.deepEqual(due.messages.map(d => d.kind), ['suggestion', 'suggestion', 'suggestion']);
+  assert.doesNotMatch(JSON.stringify(due), /项目原课|10:30|11:00|changes|digest|reason/);
+  checked(await req('POST', path, { taskId: first.taskId, version: first.version, expectedRevision: 2, action: 'reject' }, token), 200);
+  checked(await req('POST', path, { taskId: second.taskId, version: second.version, expectedRevision: 2, action: 'accept' }, token), 200);
+  assert.deepEqual((await read()).todos.map(d => d.taskId), [last.taskId]);
+  t.mock.timers.setTime(last.expiresAt);
+  assert.deepEqual(await read(), { todos: [], messages: [] });
+  assert.equal(checked(await req('GET', root, undefined, token), 200).revision, 3);
+});
