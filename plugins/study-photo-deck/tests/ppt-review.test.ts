@@ -134,3 +134,16 @@ test('指定不重试时，文案残缺只提交一次', async t => {
     else process.env.YX_DECK_LLM_KEY=key
   }
 })
+
+test('空白方案补齐学生数后，费用页的默认文字不会拦住草稿导出', async () => {
+  const { assembleDeck } = await import('../server/content-library.ts')
+  const draft = assembleDeck(11, 20260415)
+  const cost = draft.find(p => p.kicker === '费用说明')
+  assert.ok(cost && cost.kind === 'split' && cost.intro?.includes('校方稿不列金额'))
+  for (const p of draft) if (p.kind === 'stats') {
+    for (const stat of p.stats) if (stat.label === '参加学生') stat.value = '38人'
+  }
+  review(draft)
+  cost.intro = '内部采购成本617.89元'
+  assert.throws(() => review(draft), ReviewError)
+})

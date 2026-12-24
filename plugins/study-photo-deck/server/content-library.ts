@@ -337,7 +337,7 @@ export const PLACEHOLDER_TEMPLATES: ContentTemplate[] = [
       kind: 'split',
       kicker: '费用说明',
       heading: '费用与说明（待生成）',
-      intro: '费用包含/不包含/退费规则。策划里的成本明细会出现在这里。',
+      intro: '校方稿不列金额，费用与退改安排请向学校核实。',
       cards: [
         { title: '费用包含', body: '待生成。' },
         { title: '不包含', body: '待生成。' },
