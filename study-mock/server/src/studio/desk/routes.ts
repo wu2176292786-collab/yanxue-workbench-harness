@@ -1,4 +1,5 @@
 import { registerSampleRoute, type Delivery } from './sample.ts';
+import { registerDeskPress, type Press } from './press.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { effectiveFinalIds } from './final.ts';
@@ -28,6 +29,7 @@ import { conflict, openDesk } from './store.ts';
 import type { DeskAccess, DeskAsset, DeskContext } from './types.ts';
 
 interface Dependencies extends Pick<StudioRouteCtx, 'loadProject' | 'assertProjectWrite'> {
+  press?: Press;
   requireProjectStore(): ProjectStore;
   roleInWorkspace(req: FastifyRequest, id: string): Promise<WorkspaceRole | null>;
   workspaceIdsOf(req: FastifyRequest): Promise<string[]>;
@@ -138,6 +140,10 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           if (!asset) throw new HttpError(409,'asset_unavailable','项目图片授权已失效');
           return asset;
         }},
+      printSource(ref) {
+        const row = rows.find(a=>a.id===ref.id && a.updatedAt===ref.version);
+        return !!row && row.materialId!=='keyvisual' && ['upload','studio-background','studio-candidate'].includes(row.source ?? 'upload');
+      },
       file(ref) {
         const row = rows.find(a=>a.id===ref.id && a.updatedAt===ref.version);
         const path = row && ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
@@ -147,6 +153,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     };
   };
   registerSampleRoute(app,url,delivery);
+  registerDeskPress(app,url,delivery,ctx.press);
 
   // 原文件地址只按租户隔离。设计台缩略图和旧链接每次还要检查当前项目、素材权限及版本。
   app.get(url + '/assets/:assetId', async (req, reply) => {

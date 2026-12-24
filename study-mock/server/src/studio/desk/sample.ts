@@ -12,6 +12,7 @@ import type { DeskContext } from './types.ts';
 export interface DeliverySource {
   ctx: DeskContext;
   file(ref: AssetRef): string;
+  printSource(ref: AssetRef): boolean;
 }
 
 export type Delivery = (req:FastifyRequest)=>Promise<DeliverySource>;

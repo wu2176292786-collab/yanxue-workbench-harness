@@ -304,9 +304,93 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
       // 素材存储暂时不可用：清单上的任务状态不受影响，下一次轮询再归档。
     }
   };
+  // 两个入口共用事务、限流和 24 小时复用策略。设计台按物料版本隔离，
+  // 不进入原清单的按行查询、历史下载或自动归档。
+  function queue(req:FastifyRequest, project:string, item:string, contextKey:string, proofId:string,
+    plan:object, input:Buffer, outlines:string) {
+    const scope = owner(req), now = Date.now();
+    const fingerprint = createHash('sha256')
+      .update(proofId)
+      .update(JSON.stringify(plan))
+      .update(outlines)
+      .digest('hex');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const last = db
+        .prepare(
+          'SELECT ' +
+            fields +
+            ' FROM jobs WHERE owner=? AND project=? AND item=? AND updated>? ORDER BY created DESC,rowid DESC LIMIT 1'
+        )
+        .get(scope, project, item, now - day) as Job | undefined;
+      if (last && ['queued', 'running', 'ready'].includes(last.state)) {
+        if (last.fingerprint === fingerprint) {
+          db.exec('COMMIT');
+          return summary(last, true, online());
+        }
+        if (last.state !== 'ready') throw new HttpError(409, 'press_busy', '这一行还有任务，请先停止或等待完成');
+      }
+      if (!online()) throw unavailable();
+      const count = db
+        .prepare("SELECT COUNT(*) AS n, SUM(owner=?) AS mine FROM jobs WHERE state IN ('queued','running')")
+        .get(scope)!;
+      const kept = db
+        .prepare("SELECT COUNT(*) AS n FROM jobs WHERE state='ready' AND updated>?")
+        .get(now - day)!;
+      if (Number(count.n) >= 32 || Number(count.mine) >= 5 || Number(kept.n) >= 100)
+        throw new HttpError(429, 'press_full', '印刷队列或临时存储已满，请稍后再试');
+      const id = randomUUID();
+      db.prepare(
+        "INSERT INTO jobs(id,owner,project,item,context,fingerprint,created,updated,state,spec,source,outlines) VALUES(?,?,?,?,?,?,?,?,'queued',?,?,?)"
+      ).run(
+        id,
+        scope,
+        project,
+        item,
+        contextKey,
+        fingerprint,
+        now,
+        now,
+        JSON.stringify(plan),
+        input,
+        outlines
+      );
+      const job = db.prepare('SELECT ' + fields + ' FROM jobs WHERE id=?').get(id) as Job;
+      db.exec('COMMIT');
+      return summary(job, true, true);
+    } catch (e) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
   return {
     online,
     dualOnline,
+    deskOnline: () => !!db.prepare(
+      'SELECT 1 FROM desk_worker d JOIN worker w ON d.id=w.id AND d.heartbeat=w.heartbeat WHERE w.heartbeat>?'
+    ).get(Date.now()-15000),
+    desk(req:FastifyRequest, pid:string, key:string) {
+      const project = 'desk:'+pid;
+      const lookup = () => db.prepare('SELECT '+fields+
+        ' FROM jobs WHERE owner=? AND project=? AND item=? AND updated>? ORDER BY created DESC,rowid DESC LIMIT 1')
+        .get(owner(req),project,key,Date.now()-day) as Job | undefined;
+      return {
+        current() {
+          const job = lookup();
+          return job && summary(job,true,online());
+        },
+        enqueue(plan:object, png:Buffer) {
+          return queue(req,project,key,key,key,plan,png,'<svg xmlns="http://www.w3.org/2000/svg"/>');
+        },
+        pdf(id:unknown) {
+          const job = lookup();
+          if (!job || job.id!==id || job.state!=='ready') throw missing();
+          const file = join(root,job.id,'proof.pdf');
+          return {file,digest:JSON.parse(job.result ?? '{}').digest as unknown};
+        },
+      };
+    },
     async list(req: FastifyRequest, pid: string, rows: MaterialRow[], doc: VisualDoc | null) {
       const all = db
         .prepare(
@@ -337,62 +421,7 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
     ) {
       if (dual && !dualOnline()) throw new HttpError(503, 'dual_offline', '双阶段印刷增强暂不可用，请重新核对原稿');
       const { plan, outlines } = pressPlan(row, doc, recipe, bleed, dual);
-      const scope = owner(req),
-        project = recipe.projectId,
-        now = Date.now();
-      const fingerprint = createHash('sha256')
-        .update(recipe.proofId)
-        .update(JSON.stringify(plan))
-        .update(outlines)
-        .digest('hex');
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const last = db
-          .prepare(
-            'SELECT ' +
-              fields +
-              ' FROM jobs WHERE owner=? AND project=? AND item=? AND updated>? ORDER BY created DESC,rowid DESC LIMIT 1'
-          )
-          .get(scope, project, row.id, now - day) as Job | undefined;
-        if (last && ['queued', 'running', 'ready'].includes(last.state)) {
-          if (last.fingerprint === fingerprint) {
-            db.exec('COMMIT');
-            return summary(last, true, online());
-          }
-          if (last.state !== 'ready') throw new HttpError(409, 'press_busy', '这一行还有任务，请先停止或等待完成');
-        }
-        if (!online()) throw unavailable();
-        const count = db
-          .prepare("SELECT COUNT(*) AS n, SUM(owner=?) AS mine FROM jobs WHERE state IN ('queued','running')")
-          .get(scope)!;
-        const kept = db
-          .prepare("SELECT COUNT(*) AS n FROM jobs WHERE state='ready' AND updated>?")
-          .get(now - day)!;
-        if (Number(count.n) >= 32 || Number(count.mine) >= 5 || Number(kept.n) >= 100)
-          throw new HttpError(429, 'press_full', '印刷队列或临时存储已满，请稍后再试');
-        const id = randomUUID();
-        db.prepare(
-          "INSERT INTO jobs(id,owner,project,item,context,fingerprint,created,updated,state,spec,source,outlines) VALUES(?,?,?,?,?,?,?,?,'queued',?,?,?)"
-        ).run(
-          id,
-          scope,
-          project,
-          row.id,
-          recipe.contextKey,
-          fingerprint,
-          now,
-          now,
-          JSON.stringify(plan),
-          input,
-          outlines
-        );
-        const job = db.prepare('SELECT ' + fields + ' FROM jobs WHERE id=?').get(id) as Job;
-        db.exec('COMMIT');
-        return summary(job, true, true);
-      } catch (e) {
-        if (db.isTransaction) db.exec('ROLLBACK');
-        throw e;
-      }
+      return queue(req, recipe.projectId, row.id, recipe.contextKey, recipe.proofId, plan, input, outlines);
     },
   };
 }

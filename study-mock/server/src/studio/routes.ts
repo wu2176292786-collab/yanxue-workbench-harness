@@ -80,7 +80,7 @@ function scenePlanOf(raw: unknown): ScenePlan {
 }
 
 
-export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx): void {
+export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx) {
   const capabilities = loadImageCapabilities();
   // 超分驱动在进程级装配一次：没配置不等于不能用——原生分辨率合成照走，印刷级请求才如实 503
   const upscale = upscaleDriverFromEnv();
@@ -570,4 +570,5 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     void reply.type('image/png');
     return reply.send(result.png);
   });
+  return press;
 }
