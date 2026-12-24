@@ -1,0 +1,2555 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研学 PPT 工作区</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #E9F0F9; color: #1E2C55; height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+  button { font-family: inherit; cursor: pointer; }
+
+  /* 顶栏 */
+  #topbar { height: 52px; background: #FFFFFF; border-bottom: 1px solid #D8E3F2; display: flex; align-items: center; padding: 0 16px; flex-shrink: 0; }
+  #topbar .brand { font-size: 15px; font-weight: 700; letter-spacing: 1px; }
+  #topbar .brand em { color: #FF9A63; font-style: normal; }
+  .ctl-group { display: flex; align-items: center; gap: 8px; }
+  .ctl-label { font-size: 12px; color: #66779E; }
+  .stepper { display: flex; align-items: center; gap: 0; background: #EDF2FA; border-radius: 6px; overflow: hidden; }
+  .stepper button { width: 28px; height: 28px; border: none; background: transparent; color: #1E2C55; font-size: 15px; }
+  .stepper button:hover { background: #DDE8F6; }
+  .stepper .num { min-width: 40px; text-align: center; font-size: 13px; font-weight: 600; }
+  .theme-chip { width: 34px; height: 28px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; display: flex; overflow: hidden; }
+  .theme-chip.active { border-color: #4A74E8; }
+  .theme-chip i { flex: 1; }
+  .btn { background: #E3ECF8; color: #1E2C55; border: none; border-radius: 6px; padding: 7px 14px; font-size: 13px; }
+  .btn:hover { background: #CFE0F5; }
+  .btn.primary { background: #3B62D8; color: #FFFFFF; font-weight: 700; }
+  .btn.primary:hover { background: #4A74E8; }
+  #export-status { font-size: 12px; color: #7ED491; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* 主体三栏（GPU 图层隔离与渲染边界控制） */
+  #main { flex: 1; display: flex; min-height: 0; }
+  #thumbs { background: #F7FAFE; border-right: 1px solid #D8E3F2; flex-shrink: 0; contain: strict; }
+  .thumb { margin-bottom: 10px; cursor: pointer; border: 2px solid transparent; border-radius: 6px; overflow: hidden; position: relative; contain: layout style paint; }
+  .thumb.active { border-color: #4A74E8; }
+  .thumb .pv { overflow: hidden; position: relative; background: #D8E3F2; }
+  .thumb .idx { position: absolute; left: 4px; top: 4px; background: rgba(0,0,0,.55); color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 4px; z-index: 5; }
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; contain: layout style; }
+  #stage-inner { position: relative; box-shadow: 0 8px 40px rgba(0,0,0,.35); border-radius: 4px; overflow: hidden; background: #1E2C55; contain: layout style paint; }
+  #editor h3 { font-size: 13px; color: #66779E; margin: 16px 0 8px; font-weight: 600; }
+  #editor h3:first-child { margin-top: 0; }
+
+  /* 预览渲染 */
+  .slide-page { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; will-change: transform; }
+  .pv-item { position: absolute; }
+  .pv-text { display: flex; overflow: hidden; }
+  .pv-text > span { width: 100%; }
+
+  /* 编辑器控件 */
+  .treat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .treat-chip { cursor:pointer; font-family:inherit; background: #EDF2FA; border: 2px solid transparent; border-radius: 6px; color: #3A4E7E; font-size: 11.5px; padding: 7px 2px; text-align: center; }
+  .treat-chip.active { background: #E2EBFF; border-color: #4A74E8; color: #244EA8; }
+  .treat-chip:hover { background: #DDE8F6; }
+  .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .photo-opt { aspect-ratio: 1.5; border-radius: 5px; overflow: hidden; border: 2px solid transparent; cursor: pointer; position: relative; background: #E9EEF4; }
+  #photo-library:empty { display: none; }
+  #photo-library .photo-opt, #web-results .photo-opt { width: 100%; min-width: 0; padding: 0; }
+  .photo-opt[aria-busy="true"] { opacity: .56; cursor: progress; }
+  .photo-opt.active::after {
+    content: "✓"; position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; line-height: 18px;
+    border-radius: 50%; background: #2556cc; color: #fff; font-size: 13px; font-weight: 700;
+    text-align: center; box-shadow: 0 0 0 1px #fff;
+  }
+  #web-panel { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #C9D8EE; }
+  .web-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  #web-btn { padding: 5px 12px; font-size: 12px; background: #3D5A94; color: #fff; }
+  #web-close { border: 0; padding: 5px 4px; font-size: 12px; color: #3D5A94; background: transparent; }
+  #web-close:hover { text-decoration: underline; }
+  #web-status { color: #476195; margin: 6px 0; min-height: 15px; }
+  #web-results { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .photo-opt.active { border-color: #4A74E8; }
+  .photo-opt img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo-opt .plabel { position: absolute; inset: auto 0 0 0; background: rgba(0,0,0,.6); font-size: 9px; color: #fff; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .field { margin-bottom: 10px; }
+  .field label { display: block; font-size: 11px; color: #66779E; margin-bottom: 4px; }
+  .field input, .field textarea { width: 100%; background: #EDF2FA; border: 1px solid #C9D8EE; border-radius: 5px; color: #1E2C55; font-size: 12.5px; padding: 7px 9px; font-family: inherit; }
+  .field textarea { resize: vertical; min-height: 60px; line-height: 1.5; }
+  .field input:focus, .field textarea:focus { outline: none; border-color: #4A74E8; }
+  .hint { font-size: 10.5px; color: #8A97B8; margin-top: 3px; line-height: 1.4; }
+  #save-state { font-size: 11px; color: #7ED491; margin-top: 10px; min-height: 14px; }
+  .kind-badge { display: inline-block; background: #E3ECF8; font-size: 11px; color: #4A5E8E; padding: 2px 9px; border-radius: 10px; margin-bottom: 6px; }
+
+  /* 色板面板 */
+  #color-btn { display: flex; align-items: center; gap: 7px; background: #EDF2FA; border: none; border-radius: 6px; padding: 5px 10px; color: #3A4E7E; font-size: 12.5px; }
+  #color-btn:hover { background: #DDE8F6; }
+  #color-btn .trio { display: flex; width: 34px; height: 20px; border-radius: 4px; overflow: hidden; }
+  #color-btn .trio i { flex: 1; }
+  /* 编辑和调色占用同一栏。保留编辑器的尺寸、搜索结果和滚动位置。 */
+  #inspector {
+    display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr);
+    width: clamp(280px, 25vw, 352px); min-width: 0; min-height: 0; flex: none;
+    background: #FFF; border-left: 1px solid #D8E3F2;
+  }
+  #editor, #color-panel { grid-area: 1/1; min-height: 0; min-width: 0; }
+  #editor { padding: 14px; contain: layout style; overflow: hidden auto; overscroll-behavior: contain; }
+  #editor[inert] { visibility: hidden; }
+  #color-btn[aria-expanded=true] { background: #E4EDFF; box-shadow: inset 0 0 0 1px #97AFE9; color: #2550B8; }
+  #color-panel { display:none; flex-direction:column; color:#1C3357; --brand:#305ACB; }
+  #color-panel.open { display:flex; }
+  #color-panel [hidden] { display:none !important; }
+  #color-panel svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+  .palette-head { display:flex; align-items:center; justify-content:space-between; padding:8px 12px 4px 15px; }
+  .palette-head h3 { font-size:15px; font-weight:650; }
+  #palette-close { color:#607697; background:none; border:0; font-size:21px; border-radius:6px; width:28px; height:28px; line-height:1; }
+  #palette-close:hover { background:#ECF2FA; color:#203858; }
+  #palette-mode, #scope-switch { display:flex; background:#EDF2FA; border-radius:9px; padding:3px; gap:2px; }
+  #palette-mode { margin:0 13px 2px; }
+  #palette-mode button, #scope-switch button { flex:1; border:0; border-radius:6px; color:#516585; background:transparent; font-size:12px; white-space:nowrap; }
+  #palette-mode button { display:flex; align-items:center; justify-content:center; gap:6px; font-size:13px; height:30px; }
+  #palette-mode button:hover, #scope-switch button:hover { color:var(--brand); }
+  #palette-mode button[aria-pressed=true], #scope-switch button[aria-pressed=true] {
+    background:white; color:#224FC6; font-weight:600; box-shadow:0 1px 4px #22365A24;
+  }
+  #palette-scroll { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden auto; overscroll-behavior:contain; padding:0 14px 12px; scrollbar-width:thin; }
+  #palette-scroll > :not(#swatch-board) { flex:none; }
+  #color-panel h4 { display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:600; line-height:20px; margin:12px 0 7px; }
+  #color-panel h4 span, #role-help { font-size:11px; font-weight:400; color:#60728F; }
+  #color-panel button:focus-visible { outline:2px solid #184BC1; outline-offset:1px; }
+  .preset-row { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+  .preset-chip { position:relative; padding:4px; border:1px solid #DCE4F1; border-radius:9px; background:white; color:#354C6E; min-width:0; }
+  .preset-chip .sample { position:relative; display:block; width:100%; aspect-ratio:16/9; max-height:53px; border-radius:5px; background:var(--ink); overflow:hidden; }
+  .preset-chip .sample::after { content:""; position:absolute; top:-48%; right:-25%; width:57%; aspect-ratio:1; border:6px solid var(--accent); border-radius:50%; }
+  .preset-chip .sample::before { content:""; position:absolute; width:15%; height:6%; bottom:50%; left:10%; background:var(--accent); border-radius:1px; }
+  .preset-chip .sample i, .preset-chip .sample b { position:absolute; height:7%; bottom:31%; left:10%; width:53%; background:var(--light); border-radius:1px; }
+  .preset-chip .sample b { height:4%; bottom:18%; width:32%; opacity:.65; }
+  .preset-chip .lb { display:block; font-size:12px; line-height:18px; padding-top:4px; }
+  .preset-chip.active { box-shadow:inset 0 0 0 1px #3767DE; border-color:#3767DE; background:#F1F6FF; font-weight:600; color:#224DC2; }
+  .preset-chip.active::after { content:"✓"; display:grid; place-items:center; position:absolute; top:-5px; right:-4px; width:16px; height:16px; border-radius:50%; background:#305DCF; color:white; font:700 11px/1 system-ui; border:1.5px solid white; }
+  .keep-colors { display:flex; align-items:center; gap:5px; padding:9px 0 11px; font-size:11.5px; color:#42655F; border-bottom:1px solid #E4EBF5; }
+  .keep-colors svg { color:#158268; }
+  #theme-tools h4:last-of-type { margin-bottom:2px; }
+  #color-panel #seed-value { display:flex; align-items:center; gap:5px; color:#3D5679; font-variant-numeric:tabular-nums; }
+  #seed-value::before { content:""; width:12px; height:12px; background:var(--seed); border-radius:50%; box-shadow:inset 0 0 0 1px #16376122; }
+  .theme-tip, #swatch-hint { margin:0 0 10px; font-size:12px; color:#506886; line-height:18px; }
+  #swatch-hint:empty { display:none; }
+  #color-feedback { flex:none; padding:7px 12px; font-size:12px; line-height:18px; color:#825017; background:#FFF7E5; border-top:1px solid #F7E5C4; }
+  #color-feedback:empty { display:none; }
+  #swatch-hint[data-error] { color:#A42722; }
+  .range-row { margin:10px 0; display:flex; align-items:center; gap:8px; }
+  #color-panel .range-row h4 { margin:0; }
+  #scope-switch { flex:1; }
+  #scope-switch button { height:24px; padding:0 3px; }
+  #card-picker { max-width:70%; height:24px; padding:0 4px; font:inherit; font-size:12px; border-radius:5px; border:1px solid #BCD0EA; background:#F2F6FF; color:#264FAF; }
+  .role-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+  .role-chip { display:flex; align-items:center; color:#32496E; background:#F4F7FC; border:1px solid #E6ECF5; border-radius:7px; min-width:0; height:30px; }
+  .role-choice { border:0; background:transparent; display:flex; align-items:center; gap:5px; white-space:nowrap; color:inherit; font-size:12px; flex:1; height:100%; padding:0 6px; }
+  .role-chip.active { border-color:#4671DA; background:#EDF3FF; color:#1E4CAD; }
+  .role-chip .dot { width:14px; height:14px; border-radius:4px; box-shadow:inset 0 0 0 1px #1F345624; flex:none; }
+  .role-chip .rx { background:transparent; border:0; color:#335FC3; font-size:11px; padding:0 6px; height:100%; white-space:nowrap; }
+  .role-chip .rx:hover { text-decoration:underline; }
+  .role-chip:hover, .preset-chip:hover { border-color:#7093E6; }
+  #color-panel button:disabled { opacity:.52; cursor:default; }
+  #swatch-board {
+    --neutral-height:28px;
+    display:grid; grid-template-rows:var(--neutral-height); grid-auto-rows:minmax(0,1fr); gap:4px; flex:1 0 0;
+    min-height:calc(var(--hue-count) * 23px + var(--neutral-height));
+    max-height:calc(var(--hue-count) * 32px + var(--neutral-height));
+  }
+  #theme-tools:not([hidden]) ~ #swatch-board { --neutral-height:0px; grid-template-rows:none; }
+  #theme-tools:not([hidden]) ~ #swatch-board .neutral-row { display:none; }
+  .neutral-row { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .neutral-row .swatch { position:relative; color:white; font-size:12px; font-weight:600; line-height:1; }
+  .neutral-row [data-hex="FFFFFF"] { border-color:#A9B9D0; color:#233B64; }
+  .neutral-row .swatch.active::after { content:"✓"; position:absolute; right:9px; top:50%; transform:translateY(-50%); }
+  .swatch-row { display:grid; grid-template-columns:26px repeat(10,minmax(0,1fr)); gap:4px; align-items:center; }
+  .swatch-row .rlabel { font-size:11px; color:#566C93; white-space:nowrap; }
+  .swatch { width:100%; min-width:0; height:100%; border-radius:4px; padding:0; border:1px solid #102B5010; appearance:none; }
+  .swatch:hover, .swatch.active { box-shadow:inset 0 0 0 2px #fff; outline:1.5px solid #395BD0; outline-offset:0; }
+  .swatch:hover { outline-color:#142B55; }
+  @media (pointer: coarse), (max-width:609px) { #swatch-board { --neutral-height:32px; min-height:calc(var(--hue-count) * 30px + var(--neutral-height)); } }
+  @media (max-width:960px) {
+    #inspector { width:266px; }
+    .palette-head { padding:6px 9px 4px 11px; }
+    #editor { padding:10px; }
+    #palette-scroll { padding:0 10px 10px; }
+    #palette-mode { margin:0 9px 2px; }
+    .role-choice { font-size:11px; padding:0 4px; gap:4px; }
+    .role-chip .rx { padding:0 4px; }
+    .swatch-row { gap:3px; }
+  }
+  /* 给手机和低高度窗口的颜色选择留出空间。 */
+  @media (min-width:750px) and (min-height:716px) and (pointer:fine) {
+    #detail-tools:not([hidden]) ~ #swatch-board { min-height:calc(var(--hue-count) * 18px + var(--neutral-height)); }
+  }
+  @media (max-width:749px), (max-height:620px) {
+    #color-panel { position:relative; }
+    #color-panel .palette-head { position:absolute; right:8px; top:8px; padding:0; }
+    #palette-title { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    #palette-mode { margin:5px 44px 2px 10px; }
+    #color-panel h4 { margin:5px 0; }
+    .preset-chip .sample { max-height:32px; }
+    .preset-chip .lb { padding-top:2px; }
+    .keep-colors { padding:5px 0 6px; }
+    .theme-tip, #swatch-hint { margin-bottom:5px; }
+    .range-row { margin:6px 0; }
+    .role-row { gap:4px; }
+  }
+  @media (max-width:609px) and (max-height:720px) {
+    #main:has(#color-panel.open) { grid-template-rows:min(35%, 56.25vw + 16px) 49px minmax(0,1fr); }
+    #main:has(#color-panel.open) .thumb { flex-basis:66px; }
+  }
+  #stage-inner .slide-page { cursor: crosshair; }
+  .pv-item { pointer-events: auto; }
+  #content-panel { position: absolute; top: 52px; left: 300px; z-index: 100; background: #FFFFFF; border: 1px solid #D8E3F2; border-radius: 10px; padding: 14px; box-shadow: 0 12px 40px rgba(30,60,120,.18); display: none; width: 430px; }
+  #content-panel.open { display: block; }
+  #content-panel h4 { font-size: 12px; color: #66779E; margin: 0 0 8px; font-weight: 600; }
+  #content-brief { width: 100%; min-height: 74px; background: #EDF2FA; border: 1px solid #C9D8EE; border-radius: 6px; color: #1E2C55; font-size: 12.5px; padding: 8px 10px; font-family: inherit; resize: vertical; }
+  #content-brief:focus { outline: none; border-color: #4A74E8; }
+  .content-actions { display: flex; align-items: center; gap: 9px; margin-top: 9px; }
+  #content-status { font-size: 11px; color: #4A74E8; margin-top: 7px; min-height: 14px; }
+  .pv-text { pointer-events: none; }
+  .pv-text span { pointer-events: auto; }
+
+  /* 文本框拖拽：60fps GPU 合成 */
+  #stage-inner .pv-text span { cursor: move; }
+  #stage-inner .pv-text.drag-hover > span { outline: 1.5px dashed rgba(74,116,232,.75); outline-offset: 2px; border-radius: 2px; }
+  .pv-text.dragging { opacity: .78; z-index: 50; will-change: transform; }
+  .pv-text.dragging > span { outline: 1.5px dashed #4A74E8; outline-offset: 2px; }
+  #stage-inner.drag-active, #stage-inner.drag-active * { cursor: move !important; user-select: none; }
+  .drag-tip { position: absolute; background: rgba(30,44,85,.88); color: #fff; font-size: 10px; padding: 2px 7px; border-radius: 4px; pointer-events: none; z-index: 60; white-space: nowrap; will-change: transform; }
+
+  /* 边框强度滑杆 */
+  .intensity-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .intensity-row input[type=range] { flex: 1; accent-color: #4A74E8; height: 22px; }
+  .intensity-row .iv { font-size: 11px; color: #4A74E8; font-weight: 700; min-width: 38px; text-align: right; }
+  .treat-note { font-size: 10.5px; color: #8A97B8; margin-top: 4px; }
+  .reset-layout { background: none; border: none; color: #8A97B8; font-size: 11px; text-decoration: underline; padding: 0; margin-top: 4px; }
+  .reset-layout:hover { color: #E06C5C; }
+  #stage-area { flex:1; min-width:0; display:flex; flex-direction:column; align-items:stretch; container-type:inline-size; }
+  #stage { min-height:0; }
+  #stage-inner .pv-photo { cursor:grab; touch-action:none; user-select:none; }
+  #stage-inner .pv-photo:focus-visible { outline:3px solid #3561d7; outline-offset:-3px; }
+  #stage-inner .pv-photo.photo-dragging { cursor:grabbing; }
+  #stage-inner .photo-selected:not(:only-child):hover { outline:2px solid #628df7; outline-offset:-2px; }
+  .pv-photo img, .pv-scrim, .photo-live { pointer-events:none; user-select:none; -webkit-user-drag:none; }
+  .photo-live { position:absolute; inset:0; mask-size:100% 100%; mask-repeat:no-repeat; }
+  .photo-live img { width:100%; height:100%; display:block; object-fit:cover; }
+  #photo-tools { display:flex; align-items:center; justify-content:center; gap:10px; align-self:center; flex-shrink:0;
+    max-width:calc(100% - 20px); margin:0 0 14px; padding:7px 12px; background:#fff; color:#31496e; border:1px solid #d7e2f2;
+    box-shadow:0 2px 8px #2034580d; border-radius:10px; font-size:12px; white-space:nowrap; }
+  #photo-tools[hidden], #photo-slot[hidden] { display:none }
+  #photo-tools label { display:flex; align-items:center; gap:7px; }
+  #photo-hint { color:#516994; min-width:99px; text-align:center; }
+  #photo-hint.is-error { color:#b63c26; }
+  #photo-zoom { width:clamp(60px,17cqw,154px); cursor:pointer; accent-color:#345bd4; }
+  #photo-percent { width:34px; font-variant-numeric:tabular-nums; }
+  #photo-reset, #photo-slot { border:0; border-radius:5px; font:inherit; color:#2d54bc; background:#eef3ff; padding:5px 9px; }
+  #photo-reset:disabled { background:transparent; color:#8293ac; cursor:default; }
+  #photo-reset:enabled:hover { background:#dce6ff; }
+  @container (max-width:480px) { #photo-tools { gap:6px; flex-wrap:wrap; } #photo-hint { width:100%; } }
+
+  /* 依据嵌入工作区的可用空间分配画布与侧栏，不依赖外层窗口尺寸。 */
+  #topbar { white-space: nowrap; gap: clamp(8px, 1.35vw, 18px); }
+  #topbar .ctl-group, #export-btn { flex: none; }
+  #export-status { min-width: 0; }
+  #export-status:empty { display: none; }
+  #stage-area { min-height: 0; }
+  #stage { padding: var(--stage-gap); --stage-gap: clamp(8px, 1.2vw, 18px); }
+  #stage-inner { flex: none; }
+  #thumbs { width: clamp(96px, 11vw, 168px); padding: clamp(5px, .6vw, 10px); overflow: hidden auto; overscroll-behavior: contain; }
+  .thumb { width: 100%; }
+  .thumb .pv { width: 100%; height: auto; aspect-ratio: 16/9; }
+  .thumb .slide-page { transform: scale(var(--thumb-scale, .1)) !important; }
+  #photo-tools { max-width: calc(100% - 12px); flex-wrap: wrap; }
+  #content-panel { max-width: calc(100% - 20px); left: clamp(10px, 50% - 215px, 300px); max-height: calc(100% - 70px); overflow: auto; }
+  .content-actions button { flex: none; }
+  @media (max-width: 920px), (max-height: 540px) {
+    #topbar { height: 46px; padding: 0 10px; gap: 10px; }
+    #topbar .brand { display: none; }
+    #topbar .btn { padding: 7px 10px; }
+    #content-panel { top: 46px; }
+    #photo-tools { margin-bottom: 7px; padding: 4px 7px; gap: 6px; }
+  }
+  @media (max-width: 760px) {
+    #topbar .ctl-label { display: none; }
+    #topbar { gap: 7px; padding: 0 7px; }
+    #topbar .btn { padding: 7px 8px; font-size: 12px; }
+    #color-btn { padding: 5px 8px; }
+    #thumbs { width: 78px; }
+  }
+  @media (max-width: 749px) and (min-height: 650px), (max-width: 609px) {
+    #main { display: grid; grid-template-columns: 82px minmax(0,1fr); grid-template-rows: min(52%, 56.25vw + 32px) minmax(0,1fr); }
+    #thumbs { grid-row: 1/-1; width: auto; min-width: 0; }
+    #inspector { width: auto; border: 0; border-top: 1px solid #D8E3F2; }
+    .role-row { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
+    .palette-head { padding: 6px 10px; }
+    #swatch-board { --neutral-height: 32px; min-height: calc(var(--hue-count) * 29px + var(--neutral-height)); }
+    #photo-tools { margin-bottom: 5px; padding: 4px 7px; gap: 5px; }
+    #photo-hint:not(.is-error) { display: none; }
+  }
+  @media (max-width: 609px) {
+    #main { grid-template-columns: minmax(0,1fr); grid-template-rows: min(46%, 56.25vw + 58px) 63px minmax(0,1fr); }
+    #thumbs { grid-row: 2; display: flex; align-items: center; gap: 6px; padding: 4px 6px; overflow: auto hidden; border: 0; }
+    .thumb { flex: 0 0 90px; margin-bottom: 0; }
+    #stage-area { grid-row: 1; }
+    #inspector { grid-row: 3; }
+    #topbar .stepper .num { min-width: 22px; font-size: 12px; }
+    #topbar .stepper button { width: 24px; }
+    #topbar { gap: 5px; padding: 0 5px; }
+    #color-btn .trio, #topbar .secondary-word { display: none; }
+    #topbar .btn, #color-btn { padding: 7px; font-size: 12px; line-height: 16px; }
+    #export-status:not(:empty) { position: absolute; z-index: 10; right: 6px; top: 47px; background: white; border-radius: 4px; padding: 4px; }
+    #photo-zoom { width: 64px; }
+  }
+  @media (max-width: 609px) and (max-height: 410px) {
+    #main { grid-template-rows: 42% 48px minmax(0,1fr); }
+    .thumb { flex-basis: 66px; }
+    #stage { --stage-gap: 5px; }
+    #photo-tools { padding: 2px 6px; margin-bottom: 2px; }
+  }
+  /* 卡片只在工作画布标示，选中边框不会写入缩略图和 PPTX。 */
+  #stage-inner [data-card-index] { cursor: pointer; }
+  #stage-inner [data-card-index]:hover { outline: 2px dashed #7196EA; outline-offset: 2px; }
+  #stage-inner [data-card-index].card-picked, #stage-inner [data-card-index]:focus-visible {
+    outline: 3px solid #3769EA; outline-offset: 3px; box-shadow: 0 0 0 3px #fff;
+  }
+  #stage-inner .pv-text.card-copy > span { width: fit-content; max-width: 100%; }
+  #swatch-board .swatch:disabled { cursor: default; opacity: .6; }
+
+  #design-btn { display:flex;align-items:center;gap:7px;color:#264CA6;background:#ECF2FF;box-shadow:inset 0 0 0 1px #CDDDFB;font-weight:600 }
+  #design-btn:hover { background:#DFEBFF }
+  #design-btn svg { width:15px;height:15px;flex:none }
+  #topbar #reroll-deck[hidden] { display:none }
+  @media(max-width:1020px) {#topbar .brand {display:none}}
+  @media(max-width:810px) {#topbar .ctl-label {display:none}}
+  @media(max-width:655px) { #design-btn svg, #topbar .secondary-word {display:none} }
+  @media(max-width:410px) { #topbar .btn, #topbar #color-btn {padding-inline:5px} #topbar {gap:4px} }
+  @media(max-width:350px) { #topbar .btn, #topbar #color-btn {padding-inline:4px} #topbar {gap:2px} }
+  #design {
+    --edge:#dfe5ef; --blue:#315bc9;
+    padding:0;border:0;margin:auto;overflow:hidden;border-radius:15px;background:white;color:#172c49;
+    width:min(1110px,96vw);max-width:98vw;height:min(736px,94vh);height:min(736px,94dvh);max-height:98dvh;
+    box-shadow:0 25px 100px #08183642;font-size:13px;
+  }
+  #design[open] {display:flex;flex-direction:column}
+  #design::backdrop {background:rgb(17 34 59 / .44)}
+  #design header,#design footer {padding:12px 21px;display:flex;align-items:center;gap:12px;flex:none}
+  #design h2 {font-size:17px;margin-right:auto;font-weight:650}
+  #design .design-icon {font:22px/28px Arial;background:transparent;border:0;border-radius:6px;color:#3d5471;width:30px}
+  #design button:disabled {opacity:.44;cursor:default}
+  #design button:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+  #design .design-icon:hover {background:#dce6f5}
+  #design-presets {display:grid;grid-template-columns:repeat(5,1fr);gap:9px;padding:0 20px 14px}
+  #design-presets button {border:1px solid var(--edge);color:inherit;background:white;border-radius:8px;padding:11px 6px;display:flex;align-items:center;justify-content:center;gap:10px;font-size:13px}
+  #design-presets i {height:18px;width:33px;display:block;border-radius:3px}
+  #design-presets [aria-pressed=true], #design-tiles [aria-pressed=true] {color:#224db8;background:#f2f6ff;border-color:#4d74dc;box-shadow:inset 0 0 0 1px #4d74dc;font-weight:600}
+  #design-presets button:hover, #design-tiles button:hover {border-color:#7097e9}
+  .design-body {border-block:1px solid var(--edge);display:grid;grid-template-columns:minmax(0,1fr) clamp(256px,30%,329px);min-height:0;flex:1}
+  .design-left {display:flex;flex-direction:column;min-width:0;min-height:0;background:#edf2f9;padding:20px 20px 10px}
+  .design-stage {flex:1;min-height:0;display:grid;place-items:center;grid-template:100%/100%}
+  .proof {position:relative;overflow:hidden;aspect-ratio:16/9;max-width:100%;background:white;pointer-events:none}
+  .proof * {pointer-events:none!important}
+  #design-sheet {box-shadow:0 10px 30px #14305425}
+  .design-pager {display:flex;gap:15px;justify-content:center;align-items:center;font-size:12px;color:#536887;padding-top:8px}
+  .design-right {overflow-y:auto;overscroll-behavior:contain;border-left:1px solid var(--edge);padding:14px 15px 16px;min-height:0}
+  #design h3 {display:flex;align-items:center;font-size:13px;margin-bottom:9px;min-height:25px}
+  #design h3 button {margin-left:auto;border:none;color:var(--blue);background:none;font-size:12px;padding:4px 7px;border-radius:5px}
+  #design h3 button[aria-pressed=true] {background:#e6edff;font-weight:600}
+  #design-tiles,#design-fonts {display:grid;grid-template-columns:1fr 1fr;gap:8px;min-width:0;margin-bottom:13px}
+  #design-tiles button {padding:4px;font-size:11.5px;border:1px solid var(--edge);border-radius:7px;background:#fff;color:#425577;min-width:0}
+  #design-tiles .proof {width:100%;margin-bottom:4px;outline:1px solid #e8ebf1}
+  #design-fonts label {min-width:0;display:flex;flex-direction:column;color:#5b6e85;font-size:11px;gap:4px}
+  #design-fonts select {border:1px solid #dae2ee;border-radius:5px;background-color:white;color:#1c3551;padding:5px;font-size:12px;width:100%}
+  .design-checks {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .design-checks label {font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer}
+  #classic-note {line-height:1.7;color:#56677e}
+  #design footer {font-size:12px;color:#53677e}
+  #design-status {margin-right:auto}
+  #design-status.error {color:#B32731}
+  #design footer .btn {flex:none}
+  #design[data-loading] #design-sheet {opacity:.48}
+  @media(max-width:700px) {
+    #design-presets i {display:none}
+    #design-presets {gap:4px;padding:0 10px 10px}
+    #design-presets button {font-size:12px;padding:8px 1px}
+    #design header,#design footer {padding:8px 12px;gap:6px}
+    .design-left {padding:10px 10px 4px}
+    #design footer .btn {padding:7px 10px}
+  }
+  @media(max-width:650px) and (min-height:480px) {
+    .design-body {grid-template-columns:100%;grid-template-rows:min(51%, 53vw + 52px) minmax(0,1fr)}
+    .design-right {padding:9px 13px;border-left:none}
+    #design-tiles {grid-template-columns:repeat(3,1fr)}
+    .design-pager {padding-top:4px}
+  }
+  @media(max-height:479px) {
+    .design-body {grid-template-columns:minmax(0,1fr) minmax(188px,39%)}
+    #design header {display:none}
+    #design-presets,#design footer {padding:7px 9px}
+    .design-right {padding:7px}
+    #design-presets i {display:none}
+  }
+  .slot-tools {position:sticky;top:-14px;background:white;z-index:4;margin:9px 0;padding:7px 0;border-bottom:1px solid #e5ebf4}
+  .slot-tools>div {display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+  .slot-tools button {display:inline-flex;align-items:center;gap:4px;border:1px solid #d9e3ee;color:#274369;background:white;border-radius:5px;font-size:11px;padding:3px 5px;min-height:30px}
+  .slot-tools i {display:block;width:22px;height:20px;background:#eff4fb;overflow:hidden;border-radius:2px;line-height:20px;font-style:normal}
+  .slot-tools img {width:100%;height:100%;object-fit:cover}
+  .slot-tools button[aria-pressed=true] {background:#edf3ff;border-color:#3c67d7;color:#224ebc}
+  .slot-tools button:disabled {opacity:.42;cursor:default}
+  .slot-tools small {display:block;margin-top:5px;color:#61728e;font-size:11px}
+  .slide-page {width:var(--sheet-w,1280px);height:var(--sheet-h,720px)}
+  .thumb .pv,.proof {aspect-ratio:var(--sheet-ratio,16/9)}
+  #paper-control {align-items:center;display:flex;gap:5px;font-size:12px;flex:none;color:#516585}
+  #paper-control[hidden], .book #topbar .brand {display:none}
+  #paper-size {border:1px solid #cfdded;border-radius:7px;background:#f7faff;font-family:inherit;font-size:13px;font-weight:600;color:#1e3861;height:30px;padding:0 4px;max-width:86px;cursor:pointer}
+  .book #thumbs {width:clamp(88px,9vw,133px)}
+  .book #stage-inner {border-radius:2px;box-shadow:0 3px 5px #09244618,0 14px 34px #1d355928}
+  .book #design-tiles .proof {max-width:90px;margin:0 auto 5px}
+  .book #design-tiles {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .book #topbar {gap:clamp(6px,1vw,14px)}
+  #standalone {background:#f6f9ff;border-bottom:1px solid #dbe4ef;padding:7px 12px;font-size:13px;display:flex;align-items:center;gap:6px}
+  #standalone span {font-size:12px;margin-left:8px;color:#516585}
+  #standalone .btn[aria-pressed=true] {background:#2959ce;color:white;font-weight:600}
+  @media (max-width:750px){ .book #thumbs {width:auto} #standalone span{display:none} }
+  @media (max-width:609px){
+    .book #main {grid-template-rows:51% 74px minmax(0,1fr)}
+    .book .thumb {flex-basis:45px}
+    .book #topbar{gap:4px;overflow-x:auto;scrollbar-width:thin}
+    #paper-size {width:53px;font-size:11px;padding:0}
+    .book #design-btn svg {display:none}
+  }
+  @media(max-width:460px){
+    .book #topbar{height:auto;min-height:44px;padding:6px;flex-wrap:wrap}
+    .book #topbar .btn,.book #color-btn {padding:6px 5px}
+    .book #topbar .stepper button {width:20px}
+    .book #topbar .stepper .num {min-width:18px}
+    .book #reroll-deck {font-size:0}
+    .book #reroll-deck:after{content:"换框";font-size:12px}
+    .book #content-panel {top:80px}
+  }
+  #task-strip:not([hidden]) {display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 14px;background:#edf6ff;border-bottom:1px solid #cfdff5;font-size:13px;color:#174587}
+  #task-strip[data-warning=true]{background:#fff5e7;color:#874309}
+  #task-info{flex:1 1 190px;line-height:1.55}
+  #task-strip button{font-size:12px;min-height:28px;border:1px solid #c8dbed;background:white;color:inherit;border-radius:7px;padding:4px 9px;cursor:pointer}
+  #task-strip [hidden]{display:none}
+</style>
+</head>
+<body>
+  <dialog id="design" aria-labelledby="design-title">
+    <header>
+      <h2 id="design-title">风格与版式</h2>
+      <button class="design-icon" type="button" id="design-close" title="关闭" aria-label="取消并关闭">×</button>
+    </header>
+    <nav id="design-presets" aria-label="整本风格"></nav>
+    <div class="design-body">
+      <section class="design-left">
+        <div class="design-stage"><div class="proof" id="design-sheet" inert></div></div>
+        <div class="design-pager">
+          <button class="design-icon" id="design-prev" aria-label="上一页">‹</button>
+          <span id="design-folio"></span>
+          <button class="design-icon" id="design-next" aria-label="下一页">›</button>
+        </div>
+      </section>
+      <section class="design-right">
+        <div id="design-options">
+          <h3>本页版式<button type="button" id="design-auto">自动选择</button></h3>
+          <div id="design-tiles"></div>
+          <h3>整本字体<button id="default-fonts" type="button">恢复默认</button></h3>
+          <div id="design-fonts"></div>
+          <div class="design-checks">
+            <label><input type="checkbox" id="design-theme">沿用原色板</label>
+            <label><input type="checkbox" id="design-frames">沿用照片边框</label>
+          </div>
+        </div>
+        <p id="classic-note" hidden>使用原来的字体、卡片和照片边框。切换风格后可以随时回到经典版。</p>
+      </section>
+    </div>
+    <footer>
+      <span id="design-status" role="status"></span>
+      <button class="btn" type="button" id="design-cancel">取消</button>
+      <button class="btn primary" type="button" id="design-save" disabled>应用设计</button>
+    </footer>
+  </dialog>
+  <div id="topbar">
+    <div class="brand">研学 <em>PPT</em> 工作区</div>
+    <label id="paper-control" hidden><span class="ctl-label">纸张</span>
+      <select id="paper-size" aria-label="手册纸张" disabled>
+        <option value="A5" label="A5 竖版">A5 · 148 × 210 mm</option>
+        <option value="B5" label="B5 竖版">B5 · 176 × 250 mm</option>
+        <option value="A4" label="A4 竖版">A4 · 210 × 297 mm</option>
+      </select>
+    </label>
+    <div class="ctl-group">
+      <span class="ctl-label">页数</span>
+      <div class="stepper">
+        <button id="pg-minus">−</button>
+        <span class="num" id="pg-num">11</span>
+        <button id="pg-plus">+</button>
+      </div>
+    </div>
+    <button class="btn" type="button" id="design-btn" aria-haspopup="dialog" aria-controls="design" disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1.8" y="2.7" width="16.4" height="14.6" rx="2"/><path d="M8.2 3v14M8.2 10h10"/></svg><span>风格</span></button>
+    <div class="ctl-group">
+      <span class="ctl-label">配色</span>
+      <button id="color-btn" aria-controls="color-panel" aria-expanded="false"><span class="trio" id="trio"></span><span>色板</span></button>
+    </div>
+    <div class="ctl-group">
+      <button class="btn" id="content-btn" title="一句话说清活动, AI 写整本文案">内容</button>
+    </div>
+    <div class="ctl-group">
+      <button class="btn" id="reroll-deck" title="跨页边框特效重新随机">换<span class="secondary-word">一批</span>边框</button>
+    </div>
+    <div style="flex:1"></div>
+    <button class="btn" id="task-check" type="button">进度</button>
+    <span id="export-status"></span>
+    <button class="btn primary" id="export-btn">导出<span class="secondary-word"> PPTX</span></button>
+  </div>
+  <div id="content-panel">
+    <h4 style="margin-top:0">说清这次活动</h4>
+    <textarea id="content-brief" placeholder="例：四年级去西山茶园采茶炒茶一日研学，38人两个班，4月15日，含采茶、炒茶观摩、茶艺记录三个任务"></textarea>
+    <div class="content-actions">
+      <button class="btn primary" id="content-gen-btn">生成整本文案</button>
+      <span class="hint" id="content-hint">后台写文案 · 生成后整本重排，可逐页再改</span>
+    </div>
+    <div id="content-status"></div>
+  </div>
+  <section id="task-strip" aria-label="生成进度" hidden>
+    <span id="task-info" role="status"></span>
+    <button id="task-query">查询进度</button><button id="task-stop" hidden>停止后续配图</button>
+    <button id="task-open" hidden>查看最新稿件</button><button id="task-hide" hidden>收起</button>
+  </section>
+  <div id="main">
+    <div id="thumbs"></div>
+    <div id="stage-area">
+      <div id="stage"><div id="stage-inner"></div></div>
+      <div id="photo-tools" role="group" aria-label="图片取景" hidden>
+        <span id="photo-hint" role="status">拖动图片调整取景</span>
+        <select id="photo-slot" aria-label="选择要调整的图片" hidden></select>
+        <label>缩放 <input type="range" id="photo-zoom" min="100" max="300" step="1" value="100" aria-label="图片缩放"></label>
+        <output id="photo-percent" for="photo-zoom">100%</output>
+        <button type="button" id="photo-reset" title="恢复这张图片的默认取景">复位</button>
+      </div>
+    </div>
+    <aside id="inspector" aria-label="幻灯片编辑">
+      <section id="color-panel" aria-labelledby="palette-title">
+        <div class="palette-head">
+          <h3 id="palette-title">调色板</h3>
+          <button id="palette-close" type="button" aria-label="关闭调色板，返回编辑">×</button>
+        </div>
+        <div id="palette-mode" role="group" aria-label="配色方式">
+          <button type="button" data-mode="theme" aria-pressed="true" aria-controls="theme-tools">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M2 8h16M9 8v9"/></svg>主题配色
+          </button>
+          <button type="button" data-mode="detail" aria-pressed="false" aria-controls="detail-tools">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h5m4 0h7M2 14h9m4 0h3"/><circle cx="9" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg>单独调色
+          </button>
+        </div>
+        <div id="palette-scroll">
+          <div id="theme-tools">
+            <h4>预设主题<span>应用到全部页面</span></h4>
+            <div class="preset-row" id="preset-row" role="group" aria-label="预设主题"></div>
+            <div class="keep-colors">
+              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2 3.5 4.5v5c0 4 2.7 6.6 6.5 8.4 3.8-1.8 6.5-4.4 6.5-8.4v-5Z"/><path d="m7.3 9.7 1.8 1.8 3.9-4"/></svg>
+              <span id="theme-note">切换主题会保留手动设置的颜色</span>
+            </div>
+            <h4>自选主色<span id="seed-value" hidden></span></h4>
+            <p class="theme-tip">点选下方颜色，自动为整份 PPT 配色</p>
+          </div>
+          <div id="detail-tools" hidden>
+            <h4>调整对象<span id="role-help">也可直接点选画布</span><select id="card-picker" aria-label="选择一张卡片" hidden></select></h4>
+            <div class="role-row" id="role-row" role="group" aria-label="调整对象"></div>
+            <div class="range-row">
+              <h4>范围</h4>
+              <div id="scope-switch" role="group" aria-label="配色范围">
+                <button type="button" data-scope="card" hidden>单张卡片</button>
+                <button type="button" data-scope="page">仅本页</button>
+                <button type="button" data-scope="deck">全部页面</button>
+              </div>
+            </div>
+          </div>
+          <div id="swatch-hint" role="status" aria-live="polite"></div>
+          <div id="swatch-board" role="group" aria-label="选择颜色"></div>
+        </div>
+        <div id="color-feedback" role="status" aria-live="polite"></div>
+      </section>
+      <div id="editor"><div style="color:#8A97B8;font-size:12px;padding:20px 4px">加载中…</div></div>
+    </aside>
+  </div>
+
+<script>
+const DPI = 96
+const PT = DPI / 72
+const THUMB_SCALE = 148 / 1280
+const ROLES = [
+  { id: 'ink', label: '深色背景' },
+  { id: 'paper', label: '页面底色' },
+  { id: 'card', label: '卡片框架' },
+  { id: 'accent', label: '强调色' },
+  { id: 'accent2', label: '点缀色' },
+  { id: 'text', label: '正文文字' },
+  { id: 'muted', label: '次要文字' },
+  { id: 'onInk', label: '深底文字' },
+]
+
+let activeRole = null
+let activeScope = 'deck'
+let state = null
+let previews = []          // 全本 DisplayList 内存缓存（切页 0ms 零请求）
+let thumbsDOM = []         // 持久化缩略图节点池（按页精准更新，绝不整栏闪烁）
+let selected = 0
+let currentScale = 1
+let swatchBuilt = false
+const prefetchedUrls = new Set()
+
+const urlParams = new URLSearchParams(location.search)
+const PROJECT = urlParams.get('project') || ''
+const BOOK = urlParams.get('document') === 'handbook'
+const DOC = BOOK ? 'handbook' : 'proposal'
+const DOC_NAME = BOOK ? '研学手册' : '研学方案'
+const PAPER = { A5:[148,210],B5:[176,250],A4:[210,297] }
+let sheetW=1280, sheetH=720
+const paperSize = document.getElementById('paper-size')
+document.title=DOC_NAME+' · PPT 工作台'
+if(BOOK){
+  document.body.classList.add('book')
+  document.getElementById('paper-control').hidden=false
+  document.getElementById('content-gen-btn').textContent='生成手册文案'
+  document.getElementById('content-panel').querySelector('h4').textContent='这本手册给谁用？准备去哪儿？'
+  document.getElementById('content-brief').placeholder='例：四年级去湿地公园，观察水鸟、比较两种植物，留出写生和小组记录的位置'
+  document.querySelector('.theme-tip').textContent='点选下方颜色，为整本手册配色'
+}
+function withProject(path) {
+  const params = new URLSearchParams()
+  if(PROJECT)params.set('project',PROJECT)
+  if(BOOK)params.set('document',DOC)
+  return params.size ? path+(path.includes('?')?'&':'?')+params : path
+}
+function updateSize(data) {
+  if (!data?.pages || (data.document||'proposal')!==DOC) throw new Error(data?.error||'没有载入对应稿件，请刷新后重试')
+  if(!BOOK) return
+  const [w,h]=PAPER[data.paper]
+  paperSize.value=data.paper
+  paperSize.title=data.paper+' 竖版 · '+w+' × '+h+' mm，切换纸张将保留本册内容'
+  paperSize.disabled=false
+  sheetW=w*DPI/25.4
+  sheetH=h*DPI/25.4
+  document.body.style.setProperty('--sheet-w',sheetW+'px')
+  document.body.style.setProperty('--sheet-h',sheetH+'px')
+  document.body.style.setProperty('--sheet-ratio',w+'/'+h)
+}
+const pendingText = new Map()
+let writing = Promise.resolve()
+const unsaved = new Set()
+function queueText(idx,job) {
+  const prev=pendingText.get(idx)
+  if(prev)clearTimeout(prev.timer)
+  const commit=()=>{
+    pendingText.delete(idx)
+    const save=writing.then(job)
+    writing=save.then(()=>{unsaved.delete(idx)},()=>{
+      unsaved.add(idx)
+      const hint=document.getElementById('save-state')
+      if(hint)hint.textContent='保存失败，请重新编辑后再切换'
+    })
+  }
+  pendingText.set(idx,{commit,timer:setTimeout(commit,320)})
+}
+async function flushEdits(){
+  for (const entry of pendingText.values()) {clearTimeout(entry.timer);entry.commit()}
+  await writing
+  await viewQueue
+  if(unsaved.size)throw new Error('有文案尚未保存，请修改后再试。')
+  if(document.querySelector('#gen-btn:disabled,#export-btn:disabled') || document.getElementById('content-gen-btn').disabled || (BOOK&&paperSize.disabled)) throw new Error('请等待当前操作完成')
+}
+window.addEventListener('message',async ev=>{
+  if (ev.source!==window.parent || ev.data?.type!=='study-deck:flush' || !ev.ports[0]) return
+  try{await flushEdits();ev.ports[0].postMessage({ok:true})}
+  catch(e){ev.ports[0].postMessage({ok:false,message:e.message})}
+})
+if (window.parent===window) {
+  const tabs=document.createElement('nav')
+  tabs.id='standalone'
+  tabs.setAttribute('aria-label','项目稿件')
+  for(const [value,name] of [['proposal','研学方案'],['handbook','研学手册']]) {
+    const b=document.createElement('button')
+    b.textContent=name
+    b.className='btn'
+    b.setAttribute('aria-pressed',String(value===DOC))
+    b.onclick=async()=>{
+      if (value===DOC)return
+      try {
+        await flushEdits()
+        const url=new URL(location.href)
+        url.searchParams.set('document',value)
+        location.assign(url)
+      } catch(e){alert(e.message)}
+    }
+    tabs.appendChild(b)
+  }
+  const hint=document.createElement('span')
+  hint.textContent='当前项目的两份稿件分别保存'
+  tabs.appendChild(hint)
+  document.body.prepend(tabs)
+}
+paperSize.onchange=async()=>{
+  const next=paperSize.value
+  if(!state||next===state.paper)return
+  try{
+    await flushEdits()
+    paperSize.disabled=true
+    const current=await api('api/state')
+    if(current.paper!==state.paper)throw new Error('纸张已在其他窗口更改，请刷新')
+    const r=await api('api/config',{paper:next,expectedRevision:current.revision})
+    if(!r.ok)throw new Error(r.error||'换纸张失败')
+    applyConfigResult(r)
+    fitThumbs()
+    document.getElementById('export-status').replaceChildren()
+  }catch(e){paperSize.value=state.paper;alert(e.message)}
+  finally{paperSize.disabled=false}
+}
+// Progress belongs to the saved project and document, never to the lifetime of this tab.
+const taskStrip = document.getElementById('task-strip')
+const taskInfo = document.getElementById('task-info')
+const taskStop = document.getElementById('task-stop')
+const taskOpen = document.getElementById('task-open')
+let currentJob, taskTimer, lookupSeq=0, submitting=false
+function showTask(job) {
+  clearTimeout(taskTimer)
+  currentJob=job
+  taskStrip.hidden=!job
+  if (!job) return
+  const running=job.status==='running'
+  const photos=job.kind==='photos'
+  const prefix=photos?'配图 '+job.completed+' / '+job.total+' 张':'文案'
+  taskStrip.dataset.warning=String(!running && job.status!=='succeeded')
+  taskInfo.textContent=prefix+'　'+job.message+(running?' · 可关闭页面，稍后回来查看。':'')
+  taskStop.hidden=!(photos && running && job.total>job.completed+1)
+  taskStop.disabled=!!job.stopRequested
+  taskOpen.hidden=running || !job.revision || job.revision===state?.revision
+  document.getElementById('task-hide').hidden=running
+  if (running) taskTimer=setTimeout(queryTask,2500)
+}
+async function queryTask() {
+  const seq=++lookupSeq
+  try {
+    const data=await api('api/jobs/latest',null,AbortSignal.timeout(10000))
+    if (seq!==lookupSeq) return
+    if (data.error || data.document!==DOC) throw Error()
+    showTask(data.job)
+  } catch {
+    if (seq!==lookupSeq) return
+    taskStrip.hidden=false
+    taskStop.disabled=true
+    taskInfo.textContent='进度暂时无法读取。请勿重复提交，正在重新查询。'
+    clearTimeout(taskTimer)
+    taskTimer=setTimeout(queryTask,5000)
+  }
+}
+async function submitTask(kind,fields) {
+  if (submitting || currentJob?.status==='running') throw Error('已有任务，请先查看进度。')
+  const requestId=crypto.randomUUID()
+  submitting=true
+  try {
+    const prior=currentJob
+    let acknowledge
+    if (prior && (prior.status==='interrupted' || prior.kind===kind)) {
+      if (!confirm(prior.message+' 请核对原稿、图库及扣费。确认新建一次可能付费的生成任务？')) return
+      acknowledge=prior.id
+    }
+    ++lookupSeq
+    const data=await api('api/jobs/'+kind,{...fields,requestId,acknowledge},AbortSignal.timeout(15000))
+    if (data.job) showTask(data.job)
+    if (data.error || !data.job) throw Error(data.error || '请查看生成进度。')
+    return data.job
+  } catch(e) {
+    void queryTask()
+    throw Error(e.name==='TimeoutError'||e.name==='TypeError'?'未收到提交回执，请先查询进度，勿重复提交。':e.message)
+  } finally {submitting=false}
+}
+taskStop.onclick=async()=>{
+  taskStop.disabled=true
+  try {await api('api/jobs/'+currentJob.id+'/stop',{},AbortSignal.timeout(10000))}
+  catch {taskInfo.textContent='尚未确认停止，请核对进度。'}
+  finally {void queryTask()}
+}
+taskOpen.onclick=async()=>{
+  try {await flushEdits();await loadState();showTask(state.job)}
+  catch(e){taskInfo.textContent=e.message}
+}
+document.getElementById('task-query').onclick=queryTask
+document.getElementById('task-check').onclick=async()=>{
+  await queryTask()
+  if(taskStrip.hidden){taskStrip.hidden=false;taskInfo.textContent='当前稿件还没有生成任务。';document.getElementById('task-hide').hidden=false}
+}
+document.getElementById('task-hide').onclick=()=>{taskStrip.hidden=true}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) void queryTask()})
+
+async function api(path, bodyObj, signal) {
+  const r = await fetch(
+    withProject(path),
+    bodyObj ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bodyObj), signal } : { signal },
+  )
+  return r.json()
+}
+
+function imgUrl(src, targetW) {
+  return withProject('img?p=' + encodeURIComponent(src) + '&w=' + targetW)
+}
+
+/** 空闲预解码相邻页的大图（WebP 1024w 约 50KB），切页瞬间成图 */
+function prefetchAdjacent(idx) {
+  const run = () => {
+    for (const j of [idx + 1, idx - 1]) {
+      const list = previews[j]
+      if (!list) continue
+      for (const it of list.items) {
+        if (it.type !== 'image' || !it.src) continue
+        const u = imgUrl(it.src, 1024)
+        if (prefetchedUrls.has(u)) continue
+        prefetchedUrls.add(u)
+        const im = new Image()
+        im.decoding = 'async'
+        im.src = u
+      }
+    }
+  }
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 600 })
+  else setTimeout(run, 120)
+}
+
+/** 1 次请求完成全本冷启动（旧版需 22 次串并发请求） */
+async function loadState() {
+  const data = await api('api/state?withPreviews=1')
+  applyFullState(data, data.previews || [])
+}
+
+function applyFullState(newState, newPreviews) {
+  updateSize(newState)
+  state = newState
+  previews = Array.isArray(newPreviews) ? newPreviews : []
+  selected = Math.max(0, Math.min(selected, state.pages.length - 1))
+  document.getElementById('pg-num').textContent = state.pageCount
+  renderThemeChips()
+  syncThumbsAll()
+  fitThumbs()
+  selectPage(selected, true)
+}
+
+function renderThemeChips() {
+  syncDesignButton()
+  const trio = document.getElementById('trio')
+  if (state.derived) {
+    trio.innerHTML = ['#' + state.derived.ink, '#' + state.derived.accent, '#' + state.derived.accent2].map(c => `<i style="background:${c}"></i>`).join('')
+  }
+  const cards = document.getElementById('preset-row')
+  const focused = cards.contains(document.activeElement) ? document.activeElement.dataset.theme : null
+  cards.replaceChildren()
+  for (const t of state.themes) {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.dataset.theme = t.id
+    const chosen = t.id === state.theme && paletteThemeActive()
+    el.className = 'preset-chip' + (chosen ? ' active' : '')
+    el.setAttribute('aria-pressed', String(!!chosen))
+    el.style.setProperty('--ink', t.swatch[0])
+    el.style.setProperty('--accent', t.swatch[1])
+    el.style.setProperty('--light', t.swatch[2])
+    el.innerHTML = '<span class="sample" aria-hidden="true"><i></i><b></b></span><span class="lb"></span>'
+    el.lastElementChild.textContent = t.label
+    el.onclick = () => savePalette({theme:t.id})
+    cards.appendChild(el)
+    if (focused === t.id) el.focus({preventScroll:true})
+  }
+  if (!swatchBuilt) { renderSwatchBoard(); swatchBuilt = true }
+  renderRoleRow()
+}
+
+const HUE_ROWS = [
+  ['红', 352, .72], ['粉', 330, .6], ['紫', 282, .5], ['靛', 248, .45],
+  ['蓝', 214, .7], ['天蓝', 199, .78], ['青', 186, .8], ['碧', 172, .72],
+  ['绿', 134, .55], ['浅绿', 98, .5], ['黄绿', 72, .55], ['黄', 50, .8],
+  ['琥珀', 38, .85], ['橙', 24, .85], ['灰', 210, .05], ['蓝灰', 206, .16], ['棕', 24, .32],
+]
+const SHADE_L = [92, 84, 74, 64, 55, 47, 41, 35, 29, 22]
+
+function hslHex(h, s, l) {
+  s = Math.min(1, s); l = Math.min(1, l)
+  const c = (1 - Math.abs(2 * l - 1)) * s
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+  const m = l - c / 2
+  let r = 0, g = 0, b = 0
+  h = ((h % 360) + 360) % 360
+  if (h < 60) { r = c; g = x } else if (h < 120) { r = x; g = c }
+  else if (h < 180) { g = c; b = x } else if (h < 240) { g = x; b = c }
+  else if (h < 300) { r = x; b = c } else { r = c; b = x }
+  const to = v => Math.round((v + m) * 255).toString(16).padStart(2, '0').toUpperCase()
+  return to(r) + to(g) + to(b)
+}
+
+function effPalette() {
+  const pg = (state.pageOverrides || {})[selected] || {}
+  return { ...state.palette, ...pg }
+}
+
+const palettePanel = document.getElementById('color-panel')
+const paletteButton = document.getElementById('color-btn')
+const scopeSwitch = document.getElementById('scope-switch')
+const paletteScroll = document.getElementById('palette-scroll')
+
+// 卡片单独选取，批量修改必须显式切换范围。切页不继承另一页的卡片编号。
+const cardPicker = document.getElementById('card-picker')
+let cardTarget = null
+let bulkCards = false
+// Embedded in the same-origin workbench. Keep an accessible frame name without the native title tooltip.
+const deckFrame = window.frameElement
+if (deckFrame?.getAttribute('title') === '实景 PPT 工作区') {
+  if (!deckFrame.hasAttribute('aria-label')) deckFrame.setAttribute('aria-label', deckFrame.title)
+  deckFrame.removeAttribute('title')
+}
+
+let lastDetailRole = 'accent'
+const modeGroup = document.getElementById('palette-mode')
+modeGroup.onclick = event => {
+  const mode = event.target.closest('[data-mode]')?.dataset.mode
+  if (!state || !mode || (mode === 'theme') === !activeRole) return
+  if (activeRole) lastDetailRole = activeRole
+  activeRole = mode === 'theme' ? null : lastDetailRole
+  renderRoleRow()
+  paletteScroll.scrollTop = 0
+}
+
+// 用已有的编辑队列按点击顺序保存。导出也会等待所有改色请求。
+function savePalette(patch) {
+  viewQueue = viewQueue.then(async () => {
+    const result = await api('api/config', patch)
+    if (!result?.ok) throw new Error('palette update failed')
+    await applyConfigResult(result)
+  }).catch(() => {
+    const hint = document.getElementById('swatch-hint')
+    hint.dataset.error = 'true'
+    hint.textContent = '未能保存配色，请重试'
+  })
+  return viewQueue
+}
+
+function syncPaletteMode() {
+  const theme = !activeRole
+  for (const b of modeGroup.querySelectorAll('[data-mode]')) {
+    b.setAttribute('aria-pressed', String((b.dataset.mode === 'theme') === theme))
+  }
+  document.getElementById('theme-tools').hidden = !theme
+  document.getElementById('detail-tools').hidden = theme
+  if (!theme) return
+  const count = o => Object.keys(o || {}).length
+  const customCount = count(state.paletteOverrides)
+    + Object.values(state.pageOverrides || {}).reduce((n, page) => n + count(page), 0)
+    + state.pages.reduce((n, page) => n + count(page.cardColors), 0)
+  document.getElementById('theme-note').textContent = customCount
+    ? '切换主题会保留 ' + customCount + ' 处手动调色'
+    : '切换主题会保留手动设置的颜色'
+  const seed = document.getElementById('seed-value')
+  const custom = paletteThemeActive() && state.theme === 'custom' && state.seedColor
+  seed.hidden = !custom
+  seed.textContent = custom ? '#' + custom : ''
+  if (custom) seed.style.setProperty('--seed', '#' + custom)
+}
+function paletteThemeActive() {
+  return !state.design || state.design.style === 'classic' || state.design.useTheme
+}
+
+function editingCard() {
+  return activeRole === 'card' && !bulkCards
+}
+
+function markCard() {
+  const show = editingCard() && palettePanel.classList.contains('open')
+  for (const el of document.querySelectorAll('#stage-inner [data-card-index]')) {
+    const index = Number(el.dataset.cardIndex)
+    el.classList.toggle('card-picked', show && cardTarget?.page === selected && cardTarget.index === index)
+    el.tabIndex = 0
+    el.setAttribute('role', 'button')
+    el.setAttribute('aria-label', '单独调整第 ' + (index + 1) + ' 张卡片颜色')
+  }
+}
+
+function pickCard(index) {
+  activeRole = 'card'
+  bulkCards = false
+  cardTarget = { page: selected, index }
+  renderRoleRow()
+  setPaletteOpen(true)
+  paletteScroll.scrollTop = 0
+}
+
+cardPicker.onchange = () => {
+  if (cardPicker.value !== '') pickCard(Number(cardPicker.value))
+}
+
+function refreshCardPicker() {
+  const page = state.pages[selected]
+  const count = page?.cardCount || 0
+  const isCard = activeRole === 'card'
+  const one = editingCard()
+  if (cardTarget && (cardTarget.page !== selected || cardTarget.index >= count)) cardTarget = null
+  if (one && count === 1) cardTarget = { page: selected, index: 0 }
+  palettePanel.classList.toggle('has-cards', isCard)
+  scopeSwitch.querySelector('[data-scope=card]').hidden = !isCard
+  document.getElementById('role-help').hidden = one
+  cardPicker.hidden = !one
+  if (one) {
+    cardPicker.replaceChildren()
+    const prompt = new Option(count ? '点选画布中的卡片' : '本页没有卡片', '')
+    prompt.disabled = true
+    cardPicker.add(prompt)
+    for (let i = 0; i < count; i++) cardPicker.add(new Option('第 ' + (i + 1) + ' 张卡片', String(i)))
+    cardPicker.disabled = !count
+    cardPicker.value = cardTarget ? String(cardTarget.index) : ''
+  }
+  markCard()
+}
+
+function saveCardColor(hex) {
+  if (!editingCard() || !cardTarget || cardTarget.page !== selected) return
+  const { page: idx, index } = cardTarget
+  const page = state.pages[idx]
+  const patch = { index, hex, count: page.cardCount, kind: page.kind }
+  // 与取景共用队列，快速连点时保持写入顺序，导出等待写入完成。
+  viewQueue = viewQueue.then(async () => {
+    const r = await api('api/page/' + idx + '/card-color', patch)
+    if (!r.ok || !r.preview) throw new Error(r.error || '无法保存卡片颜色')
+    if (!state.pages[idx] || state.pages[idx].kind !== patch.kind) return
+    state.pages[idx] = r.page
+    applyVisualPreview(idx, r.preview)
+    if (selected === idx) renderRoleRow()
+  }).catch(() => {
+    if (selected === idx) document.getElementById('swatch-hint').textContent = '卡片颜色保存失败，请刷新重试'
+  })
+  return viewQueue
+}
+
+// 再次编辑列表时，旧编号可能已经指向另一行。清除选中框，颜色仍随原卡片保存。
+function updateEditedPage(idx, page) {
+  const previous = state.pages[idx]
+  state.pages[idx] = page
+  if (selected !== idx) return
+  if (['cardsText', 'rulesText', 'statsText'].some(key => previous?.[key] !== page[key])) {
+    cardTarget = null
+    renderRoleRow()
+  }
+}
+
+
+function setPaletteOpen(open) {
+  if (open) document.getElementById('content-panel').classList.remove('open')
+  palettePanel.classList.toggle('open', open)
+  markCard()
+  paletteButton.setAttribute('aria-expanded', String(open))
+  document.getElementById('editor').toggleAttribute('inert', open)
+}
+
+paletteButton.onclick = () => setPaletteOpen(!palettePanel.classList.contains('open'))
+function returnToEditor() {
+  setPaletteOpen(false)
+  paletteButton.focus({ preventScroll: true })
+}
+document.getElementById('palette-close').onclick = returnToEditor
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !photoDrag && palettePanel.classList.contains('open')) returnToEditor()
+})
+
+scopeSwitch.onclick = e => {
+  const scope = e.target.closest('button')?.dataset.scope
+  if (!scope || !state) return
+  if (activeRole === 'card') bulkCards = scope !== 'card'
+  if (scope !== 'card') activeScope = scope
+  renderRoleRow()
+}
+
+// Clickable text keeps its semantic role, including automatic tints and fallback whites.
+function updateColorFeedback() {
+  const note = document.getElementById('color-feedback')
+  const overridden = activeRole && activeScope === 'deck' && !editingCard() && state.pageOverrides?.[selected]?.[activeRole]
+  const faint = activeRole && [...document.querySelectorAll('#stage-inner .pv-text[data-low-contrast]')]
+    .some(el => el.dataset.role === activeRole)
+  note.textContent = overridden ? '本页已有单独配色，切到「仅本页」可修改'
+    : faint ? '文字与底色较接近，建议换一个颜色' : ''
+}
+
+function renderRoleRow() {
+  updateColorFeedback()
+  const row = document.getElementById('role-row')
+  refreshCardPicker()
+  const card = editingCard()
+  const single = activeScope === 'page'
+  const target = cardTarget?.index
+  const override = card && target != null ? state.pages[selected].cardColors?.[target] : undefined
+  const eff = single || card ? effPalette() : state.palette
+  if (override) eff.card = override
+  const overrides = single ? state.pageOverrides?.[selected] : state.paletteOverrides
+  const scope = card ? 'card' : activeScope
+  scopeSwitch.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.scope === scope)))
+  syncPaletteMode()
+  const hint = document.getElementById('swatch-hint')
+  delete hint.dataset.error
+  row.replaceChildren()
+  for (const r of ROLES) {
+    const chip = document.createElement('div')
+    const choice = document.createElement('button')
+    const color = '#' + eff[r.id]
+    chip.dataset.role = r.id
+    chip.className = 'role-chip' + (activeRole === r.id ? ' active' : '')
+    choice.type = 'button'
+    choice.className = 'role-choice'
+    choice.setAttribute('aria-pressed', String(activeRole === r.id))
+    const dot = document.createElement('span')
+    dot.className = 'dot'
+    dot.style.background = color
+    choice.append(dot, r.label)
+    choice.onclick = () => {
+      const keyboard = choice.matches(':focus-visible')
+      activeRole = r.id
+      bulkCards = false
+      renderRoleRow()
+      if (keyboard) palettePanel.querySelector('.role-chip.active button')?.focus({ preventScroll: true })
+    }
+    chip.appendChild(choice)
+    if (card ? (r.id === 'card' && override) : overrides?.[r.id]) {
+      const reset = document.createElement('button')
+      reset.type = 'button'
+      reset.className = 'rx'
+      reset.setAttribute('aria-label', card ? '还原第 ' + (target + 1) + ' 张卡片的颜色' : '还原' + (single ? '本页' : '全部页面') + '的' + r.label)
+      reset.textContent = '还原'
+      reset.onclick = () => {
+        if (card) return saveCardColor(null)
+        return savePalette({roleColor:{role:r.id, hex:null, scope:activeScope, page:selected}})
+      }
+      chip.appendChild(reset)
+    }
+    row.appendChild(chip)
+  }
+  const label = ROLES.find(r => r.id === activeRole)?.label
+  const want = activeRole ? eff[activeRole] : (paletteThemeActive() && state.theme === 'custom' ? state.seedColor : null)
+  const scopeLabel = single ? '第 ' + (selected + 1) + ' 页' : '全部页面'
+  hint.textContent = activeRole ? scopeLabel + ' · ' + label + '  #' + want : ''
+  if (card) {
+    hint.textContent = cardTarget
+      ? '第 ' + (selected + 1) + ' 页 · 第 ' + (target + 1) + ' 张  #' + want
+      : (state.pages[selected].cardCount ? '请先点选一张卡片' : '本页没有卡片')
+  }
+  document.querySelectorAll('#swatch-board .swatch').forEach(sw => {
+    sw.disabled = card && !cardTarget
+    const active = !sw.disabled && sw.dataset.hex === want
+    sw.classList.toggle('active', active)
+    sw.setAttribute('aria-pressed', String(active))
+  })
+}
+
+function applyConfigResult(res) {
+  if (!res || !res.state) return loadState()
+  if (typeof res.pageIdx === 'number' && res.preview) {
+    state = res.state
+    previews[res.pageIdx] = res.preview
+    renderThemeChips()
+    patchSingleSlide(res.pageIdx, res.preview)
+  } else if (res.previews) {
+    applyFullState(res.state, res.previews)
+  } else {
+    loadState()
+  }
+}
+
+function makeSwatch(hex, label, exact = false) {
+  const sw = document.createElement('button')
+  sw.type = 'button'
+  sw.className = 'swatch'
+  sw.dataset.hex = hex
+  sw.style.background = '#' + hex
+  sw.setAttribute('aria-label', label + ' · #' + hex)
+  if (exact) sw.textContent = label
+  sw.onclick = () => {
+    if (exact && !activeRole) return
+    if (editingCard()) return saveCardColor(hex)
+    const patch = activeRole
+      ? { roleColor: { role: activeRole, hex, scope: activeScope, page: selected } }
+      : { seedColor: hex }
+    return savePalette(patch)
+  }
+  return sw
+}
+
+function renderSwatchBoard() {
+  const board = document.getElementById('swatch-board')
+  board.style.setProperty('--hue-count', HUE_ROWS.length)
+  const frag = document.createDocumentFragment()
+  const neutrals = document.createElement('div')
+  neutrals.className = 'neutral-row'
+  neutrals.append(makeSwatch('FFFFFF', '纯白', true), makeSwatch('000000', '纯黑', true))
+  frag.appendChild(neutrals)
+  for (const [label, hue, sat] of HUE_ROWS) {
+    const row = document.createElement('div')
+    row.className = 'swatch-row'
+    row.innerHTML = `<span class="rlabel">${label}</span>`
+    SHADE_L.forEach((l, ci) => {
+      const sAdj = sat * (ci < 3 ? 0.55 + ci * 0.15 : 1)
+      row.appendChild(makeSwatch(hslHex(hue, sAdj, l / 100), label + ' ' + (ci + 1) + '00'))
+    })
+    frag.appendChild(row)
+  }
+  board.replaceChildren(frag)
+}
+
+// ── 内容生成面板 ──
+document.getElementById('content-btn').onclick = (e) => {
+  setPaletteOpen(false)
+  e.stopPropagation()
+  document.getElementById('content-panel').classList.toggle('open')
+}
+document.addEventListener('click', (e) => {
+  const cp = document.getElementById('content-panel')
+  if (!e.composedPath().includes(cp) && e.target.id !== 'content-btn') cp.classList.remove('open')
+})
+document.getElementById('content-gen-btn').onclick = async () => {
+  const brief = document.getElementById('content-brief').value.trim()
+  const status = document.getElementById('content-status')
+  const btn = document.getElementById('content-gen-btn')
+  if (!brief) { status.textContent = '先用一句话说清活动'; return }
+  try {await flushEdits()} catch(e){alert(e.message);return}
+  if (!confirm(`生成 ${state.pageCount} 页${DOC_NAME}，替换当前${DOC_NAME}的文案和版面？旧照片会保留在图库，本次不生图。`)) return
+  btn.disabled = true
+  status.textContent = '正在提交…'
+  try {
+    const current = await api('api/state')
+    if (!current.revision || JSON.stringify(current.pages) !== JSON.stringify(state.pages)) {
+      status.textContent = '原稿已变化，请刷新后重新确认。'
+      btn.disabled = false
+      return
+    }
+    const job=await submitTask('content',{brief,pageCount:state.pageCount,expectedRevision:current.revision})
+    status.textContent=''
+    if(job) document.getElementById('content-panel').classList.remove('open')
+  } catch (e) { status.textContent = '失败：' + e.message }
+  btn.disabled = false
+}
+
+function renderDisplayList(list, scale) {
+  const page = document.createElement('div')
+  page.className = 'slide-page'
+  page.style.background = '#' + list.background
+  page.dataset.fill = String(list.background).toUpperCase()
+  if (list.backgroundRole) page.dataset.role = list.backgroundRole
+  page.style.transform = `scale(${scale})`
+  const cards = list.items.filter(it => it.cardIndex != null)
+  const frag = document.createDocumentFragment()
+  for (const it of list.items) {
+    const el = document.createElement('div')
+    el.className = 'pv-item'
+    el.style.left = it.x * DPI + 'px'
+    el.style.top = it.y * DPI + 'px'
+    el.style.width = it.w * DPI + 'px'
+    el.style.height = it.h * DPI + 'px'
+    if (it.type === 'rect' || it.type === 'roundRect' || it.type === 'ellipse') {
+      if (it.fill) { el.style.background = '#' + it.fill; el.dataset.fill = it.fill.toUpperCase() }
+      if (it.role) el.dataset.role = it.role
+      if (it.cardIndex != null) {
+        el.dataset.cardIndex = it.cardIndex
+        el.title = '点击调整第 ' + (it.cardIndex + 1) + ' 张卡片颜色'
+      }
+      if (it.type === 'ellipse') el.style.borderRadius = '50%'
+      else if (it.type === 'roundRect') el.style.borderRadius = (it.rectRadius ? it.rectRadius * DPI : 8) + 'px'
+    } else if (it.type === 'image') {
+      if (!it.src) continue
+      el.dataset.norole = '1'
+      const img = document.createElement('img')
+      const targetW = scale < 0.2 ? 320 : 1024
+      img.src = imgUrl(it.src, targetW)
+      if (scale < 0.2) img.loading = 'lazy'
+      else img.fetchPriority = 'high'
+      img.decoding = 'async'
+      img.style.width = '100%'; img.style.height = '100%'
+      img.style.objectFit = 'cover'
+      img.style.objectPosition = `${(it.focusX * 100).toFixed(0)}% ${(it.focusY * 100).toFixed(0)}%`
+      img.style.display = 'block'
+      if (it.shadow) img.style.filter = 'drop-shadow(2px 4px 7px rgba(26,36,51,.45))'
+      el.appendChild(img)
+      if (it.frame) setupPhoto(el, img, it)
+    } else if (it.type === 'scrim') {
+      el.classList.add('pv-scrim')
+      el.dataset.norole = '1'
+      const img = document.createElement('img')
+      img.src = it.dataUri
+      img.style.width = '100%'; img.style.height = '100%'
+      img.style.display = 'block'
+      el.appendChild(img)
+    } else if (it.type === 'text') {
+      el.classList.add('pv-text')
+      if ((!it.align || it.align === 'left') && cards.some(c => it.x >= c.x && it.x < c.x + c.w && it.y >= c.y && it.y < c.y + c.h)) {
+        el.classList.add('card-copy')
+      }
+      if (it.itemId) el.dataset.itemId = it.itemId
+      if (it.fontFace && /^m/.test(it.itemId || '')) {
+        el.style.fontFamily = previewTypeface(it.fontFace)
+        el.style.overflowWrap = 'anywhere'
+      }
+      el.style.fontSize = (it.fontSize * PT) + 'px'
+      el.style.color = '#' + it.color
+      el.dataset.color = it.color.toUpperCase()
+      if (it.lowContrast) el.dataset.lowContrast = '1'
+      if (it.role) el.dataset.role = it.role
+      el.style.fontWeight = it.bold ? '700' : '400'
+      el.style.textAlign = it.align || 'left'
+      if (it.valign === 'middle') el.style.alignItems = 'center'
+      else if (it.valign === 'bottom') el.style.alignItems = 'flex-end'
+      else el.style.alignItems = 'flex-start'
+      if (it.charSpacing) el.style.letterSpacing = (it.charSpacing * PT) + 'px'
+      el.style.lineHeight = it.lineSpacingMultiple ? String(it.lineSpacingMultiple) : '1.25'
+      el.style.overflow = 'hidden'
+      const span = document.createElement('span')
+      span.textContent = it.text
+      span.style.whiteSpace = 'pre-wrap'
+      el.appendChild(span)
+    }
+    frag.appendChild(el)
+  }
+  page.appendChild(frag)
+  return page
+}
+
+// ── 缩略图池（持久化 DOM + 按页精准更新，绝不整栏重建闪烁） ──
+
+function syncThumbsAll() {
+  const box = document.getElementById('thumbs')
+  const count = state.pages.length
+  if (thumbsDOM.length !== count) {
+    const frag = document.createDocumentFragment()
+    thumbsDOM = []
+    for (let i = 0; i < count; i++) {
+      const t = document.createElement('div')
+      t.className = 'thumb' + (i === selected ? ' active' : '')
+      t.innerHTML = `<div class="idx">${i + 1}</div><div class="pv"></div>`
+      t.onclick = () => selectPage(i)
+      thumbsDOM.push(t)
+      frag.appendChild(t)
+    }
+    box.innerHTML = ''
+    box.appendChild(frag)
+    fitThumbs()
+  }
+  for (let i = 0; i < count; i++) {
+    thumbsDOM[i].classList.toggle('active', i === selected)
+    updateThumb(i, previews[i])
+  }
+}
+
+function updateThumb(idx, list) {
+  const t = thumbsDOM[idx]
+  if (!t || !list) return
+  const pv = t.querySelector('.pv')
+  const page = renderDisplayList(list, THUMB_SCALE)
+  page.style.position = 'absolute'
+  pv.replaceChildren(page)
+}
+
+function computeStageScale() {
+  const stage = document.getElementById('stage')
+  const gutter = 2 * parseFloat(getComputedStyle(stage).paddingLeft)
+  return Math.max(.01, Math.min((stage.clientWidth - gutter) / sheetW, (stage.clientHeight - gutter) / sheetH))
+}
+
+function updateStageDimensions() {
+  const scale = currentScale = computeStageScale()
+  const inner = document.getElementById('stage-inner')
+  inner.style.width = sheetW * scale + 'px'
+  inner.style.height = sheetH * scale + 'px'
+  const page = inner.querySelector('.slide-page')
+  if (page) page.style.transform = 'scale(' + scale + ')'
+}
+
+function renderStage(list) {
+  if (!list) return
+  updateStageDimensions()
+  const inner = document.getElementById('stage-inner')
+  inner.replaceChildren(renderDisplayList(list, currentScale))
+  updateColorFeedback()
+}
+
+/** 仅刷新当前页主舞台 + 当前页 1 张缩略图（0ms，零额外请求） */
+function patchSingleSlide(idx, list) {
+  if (!list) return
+  previews[idx] = list
+  if (idx === selected) renderStage(list)
+  updateThumb(idx, list)
+}
+
+/** 切页：纯内存 0ms 瞬切，无网络请求 */
+function selectPage(i, forceEditor = false) {
+  const changed = i !== selected || forceEditor
+  if (i !== selected) cardTarget = null
+  selected = i
+  for (let j = 0; j < thumbsDOM.length; j++) {
+    thumbsDOM[j].classList.toggle('active', j === i)
+  }
+  renderStage(previews[i])
+  if (changed) renderEditor()
+  prefetchAdjacent(i)
+}
+
+// 只调整显示比例，不在窗口变化时重建页面、编辑区或网络搜索结果。
+const stageResize = new ResizeObserver(() => {
+  if (state) updateStageDimensions()
+})
+stageResize.observe(document.getElementById('stage'))
+const thumbRail = document.getElementById('thumbs')
+function fitThumbs() {
+  const width = thumbRail.querySelector('.pv')?.getBoundingClientRect().width
+  if (!width) return
+  thumbRail.style.setProperty('--thumb-scale', width / sheetW)
+  const active = thumbRail.querySelector('.thumb.active')?.getBoundingClientRect()
+  if (!active) return
+  const rail = thumbRail.getBoundingClientRect()
+  if (active.top < rail.top || active.bottom > rail.bottom) thumbRail.scrollTop += active.top - rail.top - (rail.height - active.height) / 2
+  if (active.left < rail.left || active.right > rail.right) thumbRail.scrollLeft += active.left - rail.left - (rail.width - active.width) / 2
+}
+const thumbsResize = new ResizeObserver(fitThumbs)
+thumbsResize.observe(thumbRail)
+
+// ── 60fps 文本框拖拽（rAF 节流 + translate3d + 缓存 Rect，零布局抖动） ──
+// 调整照片在固定画框中的取景。仅主画布监听指针，缩略图沿用相同的裁切几何。
+const viewStage = document.getElementById('stage-inner')
+const viewTools = document.getElementById('photo-tools')
+const viewZoom = document.getElementById('photo-zoom')
+const viewReset = document.getElementById('photo-reset')
+const viewPicker = document.getElementById('photo-slot')
+const viewHint = document.getElementById('photo-hint')
+const clampView = (x, min = 0, max = 1) => Math.max(min, Math.min(max, x))
+let activePhoto = null
+let photoDrag = null
+let viewQueue = Promise.resolve()
+let hintTimer
+const pendingViews = new Map()
+
+function viewMessage(message, error = false) {
+  clearTimeout(hintTimer)
+  viewHint.textContent = message
+  viewHint.classList.toggle('is-error', error)
+  if (!error && message !== '保存中…') {
+    hintTimer = setTimeout(() => { viewHint.textContent = '拖动图片调整取景' }, 1800)
+  }
+}
+
+function paintCrop(img, view) {
+  const origin = (view.x * 100) + '% ' + (view.y * 100) + '%'
+  img.style.objectPosition = origin
+  img.style.transformOrigin = origin
+  img.style.transform = view.zoom === 1 ? '' : `scale(${view.zoom})`
+}
+
+function setupPhoto(el, img, it) {
+  el.classList.add('pv-photo')
+  img.draggable = false
+  el.dataset.photoSlot = it.frame.slot
+  el.photoItem = it
+  el.crop = { x: it.focusX, y: it.focusY, zoom: it.frame.zoom }
+  el.defaultCrop = { x: it.frame.defaultX, y: it.frame.defaultY, zoom: 1 }
+  if (it.shadow) img.style.objectFit = 'fill'
+  else {
+    el.style.overflow = 'hidden'
+    paintCrop(img, el.crop)
+  }
+}
+
+// 在带边框的预览中，只移动框内的原图。松手后由服务端重新生成带特效的预览。
+function liveCrop(el, view) {
+  if (!el.photoItem.shadow) return paintCrop(el.firstElementChild, view)
+  let raw = el.querySelector('.photo-live img')
+  if (!raw) {
+    const mask = document.createElement('div')
+    mask.className = 'photo-live'
+    mask.style.maskImage = 'url("' + el.firstElementChild.src + '")'
+    const inner = document.createElement('div')
+    inner.style.cssText = 'position:absolute;overflow:hidden'
+    inner.style.inset = el.photoItem.frame.inset.map(x => (100 * x) + '%').join(' ')
+    raw = new Image()
+    raw.draggable = false
+    raw.src = withProject('img?p=' + encodeURIComponent(el.photoItem.frame.source) + '&w=1024')
+    inner.appendChild(raw)
+    mask.appendChild(inner)
+    el.appendChild(mask)
+  }
+  paintCrop(raw, view)
+}
+
+function updateViewControls(el, view = el.crop) {
+  if (activePhoto !== el) return
+  viewZoom.value = Math.round(100 * view.zoom)
+  document.getElementById('photo-percent').textContent = viewZoom.value + '%'
+  viewReset.disabled = view.x === el.defaultCrop.x && view.y === el.defaultCrop.y && view.zoom === 1
+}
+
+function selectPhotoFrame(el) {
+  if (el !== activePhoto) {
+    activePhoto?.classList.remove('photo-selected')
+    activePhoto = el
+    if (!el) return
+    el.classList.add('photo-selected')
+    viewPicker.value = el.dataset.photoSlot
+  }
+  if (el) updateViewControls(el)
+}
+
+function syncViewTools() {
+  markCard()
+  const photos = [...viewStage.querySelectorAll('.pv-photo')]
+  if (photoDrag && !photoDrag.el.isConnected) cancelPhotoDrag()
+  viewTools.hidden = !photos.length
+  const slot = activePhoto?.viewPage === selected ? activePhoto.dataset.photoSlot : '0'
+  viewPicker.replaceChildren()
+  viewPicker.hidden = photos.length < 2
+  for (const el of photos) {
+    el.viewPage = selected
+    el.viewKey = photoKeysFor(state.pages[selected])[el.photoItem.frame.slot]
+    el.title = '拖动调整取景，双击复位'
+    el.tabIndex = 0
+    el.setAttribute('aria-label', '图片 ' + (el.photoItem.frame.slot + 1) + '，用方向键调整取景')
+    viewPicker.add(new Option(['主图', '图 2', '图 3'][el.photoItem.frame.slot], el.dataset.photoSlot))
+  }
+  if (activePhoto?.viewPage !== selected) viewMessage('拖动图片调整取景')
+  selectPhotoFrame(photos.find(el => Number(el.dataset.photoSlot)===targetSlot) || photos.find(el=>el.dataset.photoSlot===slot) || photos[0] || null)
+}
+new MutationObserver(syncViewTools).observe(viewStage, { childList: true })
+
+function shiftPhoto(el, origin, dx, dy) {
+  const rect = el.getBoundingClientRect()
+  const { aspect, inset } = el.photoItem.frame
+  const w = Math.max(1, rect.width * (1 - inset[1] - inset[3]))
+  const h = Math.max(1, rect.height * (1 - inset[0] - inset[2]))
+  const iw = Math.max(w, h * aspect), ih = Math.max(h, w / aspect)
+  let zoom = origin.zoom
+  // 某个方向刚好铺满时，按该方向的拖动距离适当放大，不露白边。
+  if (Math.abs(dx) > Math.abs(dy) && iw * zoom - w < 1) zoom = Math.min(3, (w + 2 * Math.abs(dx)) / iw)
+  else if (Math.abs(dy) >= Math.abs(dx) && ih * zoom - h < 1) zoom = Math.min(3, (h + 2 * Math.abs(dy)) / ih)
+  zoom = clampView(zoom, origin.zoom, 3)
+  function axis(start, base, length, delta) {
+    const extra = base * zoom - length
+    if (extra < 0.01) return start
+    return clampView((start * (base * origin.zoom - length) + base * (zoom - origin.zoom) / 2 - delta) / extra)
+  }
+  return { x: axis(origin.x, iw, w, dx), y: axis(origin.y, ih, h, dy), zoom }
+}
+function commitPhotoView(el, crop) {
+  const idx = el.viewPage, slot = el.photoItem.frame.slot, key = el.viewKey
+  if (!key || !el.isConnected || idx !== selected) return
+  const view = crop && { x: +crop.x.toFixed(5), y: +crop.y.toFixed(5), zoom: +crop.zoom.toFixed(3) }
+  const previous = el.crop
+  el.crop = view || { ...el.defaultCrop }
+  liveCrop(el, el.crop)
+  updateViewControls(el)
+  viewMessage('保存中…')
+  const id = idx + '/' + slot
+  const work = async () => {
+    try {
+      const r = await api('api/page/' + idx + '/photo-view', { slot, key, view })
+      if (!r.ok || !r.preview) throw new Error(r.error || '无法保存图片位置')
+      if (pendingViews.get(id) !== work || !state.pages[idx] || photoKeysFor(state.pages[idx])[slot] !== key) return
+      state.pages[idx] = r.page
+      const otherSave = [...pendingViews.keys()].some(k => k !== id && k.startsWith(idx + '/'))
+      const focused = activePhoto && document.activeElement === activePhoto
+      applyVisualPreview(idx, r.preview, otherSave)
+      if (focused && idx === selected) queueMicrotask(() => activePhoto?.focus({ preventScroll: true }))
+      if (idx === selected && !otherSave) viewMessage(view ? '取景已保存' : '已恢复默认取景')
+    } catch {
+      if (pendingViews.get(id) !== work) return
+      el.crop = previous
+      el.querySelector('.photo-live')?.remove()
+      if (!el.photoItem.shadow) paintCrop(el.firstElementChild, previous)
+      updateViewControls(el)
+      if (idx === selected) viewMessage('保存失败，请刷新重试', true)
+    } finally {
+      if (pendingViews.get(id) === work) pendingViews.delete(id)
+    }
+  }
+  pendingViews.set(id, work)
+  viewQueue = viewQueue.then(work)
+}
+
+function applyVisualPreview(idx, preview, otherSave) {
+  if (idx === selected && (photoDrag || otherSave)) {
+    previews[idx] = preview
+    updateThumb(idx, preview)
+  } else patchSingleSlide(idx, preview)
+}
+
+function cancelPhotoDrag() {
+  if (!photoDrag) return
+  const { el, pointerId } = photoDrag
+  photoDrag = null
+  el.classList.remove('photo-dragging')
+  if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId)
+  if (!el.isConnected) return
+  el.querySelector('.photo-live')?.remove()
+  if (!el.photoItem.shadow) paintCrop(el.firstElementChild, el.crop)
+  updateViewControls(el)
+  viewMessage('已取消调整')
+}
+
+viewStage.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.pv-photo')
+  if (!el || !e.isPrimary || e.button !== 0 || photoDrag) return
+  e.preventDefault()
+  selectSlot(Number(el.dataset.photoSlot))
+  el.setPointerCapture(e.pointerId)
+  photoDrag = { el, origin: el.crop, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, view: null }
+})
+function dragPhotoTo(e) {
+  const d = photoDrag
+  if (!d || d.pointerId !== e.pointerId) return
+  const dx = e.clientX - d.startX, dy = e.clientY - d.startY
+  if (!d.view && Math.hypot(dx, dy) < 3) return
+  d.view = shiftPhoto(d.el, d.origin, dx, dy)
+  d.el.classList.add('photo-dragging')
+  liveCrop(d.el, d.view)
+  updateViewControls(d.el, d.view)
+}
+viewStage.addEventListener('pointermove', dragPhotoTo)
+viewStage.addEventListener('pointerup', e => {
+  if (!photoDrag || e.pointerId !== photoDrag.pointerId) return
+  dragPhotoTo(e)
+  const { el, view } = photoDrag
+  photoDrag = null
+  el.classList.remove('photo-dragging')
+  if (view) commitPhotoView(el, view)
+})
+for (const name of ['pointercancel', 'lostpointercapture']) {
+  viewStage.addEventListener(name, e => {
+    if (photoDrag?.pointerId === e.pointerId) cancelPhotoDrag()
+  })
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') cancelPhotoDrag()
+})
+viewStage.addEventListener('dblclick', e => {
+  const el = e.target.closest('.pv-photo')
+  if (el) commitPhotoView(el, null)
+})
+viewStage.addEventListener('focusin', e => {
+  if (e.target.matches('.pv-photo')) selectSlot(Number(e.target.dataset.photoSlot))
+})
+viewStage.addEventListener('keydown', e => {
+  const el = e.target.closest('.pv-photo')
+  const delta = {ArrowUp:[0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0]}[e.key]
+  if (!el || !delta) return
+  e.preventDefault()
+  const step = e.shiftKey ? 24 : 5
+  commitPhotoView(el, shiftPhoto(el, el.crop, delta[0] * step, delta[1] * step))
+})
+viewPicker.onchange = () => selectSlot(Number(viewPicker.value))
+function zoomedCrop() {
+  return { ...activePhoto.crop, zoom: Number(viewZoom.value) / 100 }
+}
+viewZoom.oninput = () => {
+  if (!activePhoto) return
+  const view = zoomedCrop()
+  liveCrop(activePhoto, view)
+  updateViewControls(activePhoto, view)
+}
+viewZoom.onchange = () => {
+  if (activePhoto) commitPhotoView(activePhoto, zoomedCrop())
+}
+viewReset.onclick = () => {
+  if (activePhoto) commitPhotoView(activePhoto, null)
+}
+
+let dragState = null
+let dragRaf = 0
+let lastMouseX = 0
+let lastMouseY = 0
+
+function itemOv(pageIdx, itemId) {
+  return ((state.itemOverrides || {})[pageIdx] || {})[itemId] || { dx: 0, dy: 0 }
+}
+
+document.getElementById('stage-inner').addEventListener('mousedown', (e) => {
+  const span = e.target.closest ? e.target.closest('.pv-text > span') : null
+  if (!span) return
+  const box = span.parentElement
+  const itemId = box.dataset.itemId
+  if (!itemId) return
+  const ov = itemOv(selected, itemId)
+  const stageInner = document.getElementById('stage-inner')
+  const stageRect = stageInner.getBoundingClientRect()
+  const boxRect = box.getBoundingClientRect()
+  dragState = {
+    el: box, itemId, startX: e.clientX, startY: e.clientY,
+    oldDx: ov.dx, oldDy: ov.dy, moved: false, scale: currentScale || 1,
+    tip: null, stageRect,
+    tipBaseLeft: boxRect.left - stageRect.left + boxRect.width / 2 - 30,
+    tipBaseTop: boxRect.top - stageRect.top - 22,
+  }
+  e.preventDefault()
+})
+
+function flushDragFrame() {
+  dragRaf = 0
+  if (!dragState) return
+  const dxPx = lastMouseX - dragState.startX
+  const dyPx = lastMouseY - dragState.startY
+  if (!dragState.moved && Math.hypot(dxPx, dyPx) < 4) return
+  if (!dragState.moved) {
+    dragState.moved = true
+    dragState.el.classList.add('dragging')
+    document.getElementById('stage-inner').classList.add('drag-active')
+    const tip = document.createElement('div')
+    tip.className = 'drag-tip'
+    document.getElementById('stage-inner').appendChild(tip)
+    dragState.tip = tip
+  }
+  dragState.el.style.transform = `translate3d(${dxPx / dragState.scale}px, ${dyPx / dragState.scale}px, 0)`
+  if (dragState.tip) {
+    const dxIn = dragState.oldDx + dxPx / dragState.scale / DPI
+    const dyIn = dragState.oldDy + dyPx / dragState.scale / DPI
+    dragState.tip.style.transform = `translate3d(${dragState.tipBaseLeft + dxPx}px, ${dragState.tipBaseTop + dyPx}px, 0)`
+    dragState.tip.textContent = `${dxIn >= 0 ? '+' : ''}${dxIn.toFixed(1)}″ ${dyIn >= 0 ? '+' : ''}${dyIn.toFixed(1)}″`
+  }
+}
+
+window.addEventListener('mousemove', (e) => {
+  if (!dragState) return
+  lastMouseX = e.clientX
+  lastMouseY = e.clientY
+  if (!dragRaf) dragRaf = requestAnimationFrame(flushDragFrame)
+})
+
+window.addEventListener('mouseup', async (e) => {
+  if (!dragState) return
+  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0 }
+  const ds = dragState
+  dragState = null
+  if (!ds.moved) return
+  suppressNextClick()
+  ds.el.classList.remove('dragging')
+  document.getElementById('stage-inner').classList.remove('drag-active')
+  if (ds.tip) ds.tip.remove()
+  const dxPx = e.clientX - ds.startX
+  const dyPx = e.clientY - ds.startY
+  const dxIn = Math.round((ds.oldDx + dxPx / ds.scale / DPI) * 1000) / 1000
+  const dyIn = Math.round((ds.oldDy + dyPx / ds.scale / DPI) * 1000) / 1000
+  const targetPage = selected
+  try {
+    state.itemOverrides = state.itemOverrides || {}
+    state.itemOverrides[targetPage] = state.itemOverrides[targetPage] || {}
+    state.itemOverrides[targetPage][ds.itemId] = { dx: dxIn, dy: dyIn }
+    const r = await api('api/page/' + targetPage + '/item', { itemId: ds.itemId, dx: dxIn, dy: dyIn })
+    if (r.preview) patchSingleSlide(targetPage, r.preview)
+  } catch (err) {
+    console.error('拖拽保存失败', err)
+  }
+})
+
+document.getElementById('stage-inner').addEventListener('mouseover', (e) => {
+  const span = e.target.closest ? e.target.closest('.pv-text > span') : null
+  if (span) span.parentElement.classList.add('drag-hover')
+})
+document.getElementById('stage-inner').addEventListener('mouseout', (e) => {
+  const span = e.target.closest ? e.target.closest('.pv-text > span') : null
+  if (span) span.parentElement.classList.remove('drag-hover')
+})
+
+function suppressNextClick() {
+  const killer = (ev) => {
+    ev.stopPropagation()
+    ev.preventDefault()
+    window.removeEventListener('click', killer, true)
+  }
+  window.addEventListener('click', killer, true)
+  setTimeout(() => window.removeEventListener('click', killer, true), 200)
+}
+
+document.getElementById('stage-inner').addEventListener('keydown', e => {
+  const card = e.target.closest('[data-card-index]')
+  if (!card || !['Enter', ' '].includes(e.key)) return
+  e.preventDefault()
+  pickCard(Number(card.dataset.cardIndex))
+})
+
+document.getElementById('stage').addEventListener('click', (e) => {
+  if (!state || !state.palette) return
+  // 文字优先，点击卡片留白或装饰条仍选中单张卡片。
+  const textHit = e.target.closest('.pv-text')
+  let card = e.target.closest('[data-card-index]')
+  if (!card && !textHit && editingCard() && palettePanel.classList.contains('open')) {
+    card = document.elementsFromPoint(e.clientX, e.clientY).find(el => el.matches('#stage-inner [data-card-index]'))
+  }
+  if (card) {
+    pickCard(Number(card.dataset.cardIndex))
+    e.stopPropagation()
+    return
+  }
+
+  let node = e.target
+  let hexv = null, directRole = null
+  while (node && node !== document.getElementById('stage')) {
+    if (node.dataset && node.dataset.norole) return
+    if (node.dataset && node.dataset.role) { directRole = node.dataset.role; break }
+    if (node.dataset && node.dataset.fill) { hexv = node.dataset.fill; break }
+    if (node.dataset && node.dataset.color) { hexv = node.dataset.color; break }
+    node = node.parentElement
+  }
+  const eff = effPalette()
+  const order = textHit ? ['onInk', 'text', 'muted', 'accent', 'accent2', 'ink']
+    : ['accent', 'accent2', 'text', 'muted', 'ink', 'paper']
+  const role = directRole ?? (hexv ? order.find(r => (eff[r] || '').toUpperCase() === hexv) : null)
+  if (!role) return
+  if (textHit && state.pageOverrides?.[selected]?.[role]) activeScope = 'page'
+  activeRole = role
+  bulkCards = false
+  renderRoleRow()
+  setPaletteOpen(true)
+  paletteScroll.scrollTop = 0
+  e.stopPropagation()
+})
+
+// ── 编辑面板 ──────────────────────────────────────────────
+
+const FIELD_LABELS = {
+  kicker: '眉题（小字）', heading: '标题', title: '大标题', subtitle: '副标题',
+  intro: '引导段', body: '正文', note: '备注', footnote: '脚注', number: '章节编号',
+}
+const ARRAY_FIELDS = {
+  cardsText: '卡片（每行：标题|正文）', rulesText: '规则（每行：标题|说明）',
+  statsText: '数据（每行：数值|标签|说明）', entriesText: '日程（每行：时间|事项|明细）',
+  linesText: '信息行（每行：标签|内容）', itemsText: '列表项（每行一条）',
+  bulletsText: '要点（每行一条）', factsText: '封面事实条（每行一条）',
+}
+
+// 只在当前项目的工作区内保留一份搜索面板，切页复用节点，不重发搜索。
+const webPanel = document.createElement('section')
+webPanel.id = 'web-panel'
+webPanel.innerHTML = `
+  <div class="field"><label for="web-q">网络实景图（真实照片，零费用）</label>
+    <input id="web-q" type="search" placeholder="搜索实景，如：宏村月沼 / 景德镇古窑"></div>
+  <div class="web-controls">
+    <button class="btn" id="web-btn" type="button">搜索网络图</button>
+    <button id="web-close" type="button" hidden>关闭结果</button>
+  </div>
+  <div id="web-status" class="hint" role="status">点击图片入库并应用到本页</div>
+  <div id="web-results" class="photo-grid"></div>`
+const webQuery = webPanel.querySelector('#web-q')
+const webButton = webPanel.querySelector('#web-btn')
+const webClose = webPanel.querySelector('#web-close')
+const webStatus = webPanel.querySelector('#web-status')
+const webResults = webPanel.querySelector('#web-results')
+const importedPhotos = new Map()
+const photoSelections = new Map()
+let targetSlot=0, slotPage=-1
+function selectSlot(slot) {
+  targetSlot=slot
+  const frame=viewStage.querySelector('[data-photo-slot="'+slot+'"]')
+  if(frame) selectPhotoFrame(frame)
+  syncSelectedPhotos()
+}
+function syncSlotTools() {
+  const box=document.getElementById('slot-tools')
+  if(!box)return
+  const keys=photoKeysFor(state.pages[selected])
+  for(const btn of box.querySelectorAll('[data-target-slot]')) {
+    const i=Number(btn.dataset.targetSlot), photo=keys[i]||''
+    btn.setAttribute('aria-pressed',String(i===targetSlot))
+    const thumb=btn.querySelector('i')
+    if(thumb.dataset.key!==photo) {
+      thumb.dataset.key=photo
+      thumb.textContent='+'
+      if(photo) {
+        const img=new Image()
+        img.alt=''
+        img.src=withProject('img-key/'+encodeURIComponent(photo)+'?w=320')
+        thumb.replaceChildren(img)
+      }
+    }
+  }
+  box.querySelector('#clear-slot').disabled=!keys[targetSlot]
+  box.querySelector('small').textContent='图库和网络图将替换'+['主图','图 2','图 3'][targetSlot]+'，不影响其他图片'
+}
+let searchVersion = 0
+let displayedWebQuery = ''
+const webQueryKey = () => webQuery.value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+let latestAction = 0
+
+function photoKeysFor(page) {
+  return page.photosList || (page.photo ? [page.photo] : [])
+}
+
+// 图库在搜索栏上方。新增一排图片、切换页面时，让视口内的候选图留在原位置。
+function webAnchor() {
+  if (!webResults.isConnected || !webResults.childElementCount) return null
+  const rect = webResults.getBoundingClientRect()
+  const box = document.getElementById('editor').getBoundingClientRect()
+  return rect.top < box.bottom && rect.bottom > box.top ? rect.top : null
+}
+
+function restoreWebAnchor(top) {
+  if (top !== null && webResults.isConnected) {
+    document.getElementById('editor').scrollTop += webResults.getBoundingClientRect().top - top
+  }
+}
+
+function syncSelectedPhotos() {
+  syncSlotTools()
+  const keys = photoKeysFor(state.pages[selected])
+  document.querySelectorAll('#photo-library [data-photo], #web-results .photo-opt').forEach(el => {
+    const key = el.dataset.photo || el.dataset.webKey
+    const active = !!key && keys[targetSlot] === key
+    el.classList.toggle('active', active)
+    el.setAttribute('aria-pressed', String(active))
+  })
+}
+
+function renderPhotoLibrary() {
+  const box = document.getElementById('photo-library')
+  if (!box) return
+  const top = webAnchor()
+  const cards = state.photos.map(ph => `
+    <button type="button" class="photo-opt" data-photo="${escapeHtml(ph.key)}" title="${escapeHtml(ph.label)}">
+      <img src="${withProject('img-key/' + encodeURIComponent(ph.key) + '?w=320')}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">
+      <span class="plabel">${escapeHtml(ph.label)}</span></button>`).join('')
+  box.innerHTML = cards ? `<h3>配图（点击换图，零费用）</h3><div class="photo-grid">${cards}</div>` : ''
+  box.onclick = event => {
+    const cell = event.target.closest('[data-photo]')
+    if (cell) choosePhoto(cell)
+  }
+  syncSelectedPhotos()
+  restoreWebAnchor(top)
+}
+
+// 同一张图再次选择或跨页复用时直接使用入库的键，进行中的请求也只发一次。
+function importPhoto(candidate) {
+  if (!importedPhotos.has(candidate.url)) {
+    const pending = api('api/photos/web-import', { url: candidate.url, title: candidate.title }).then(r => {
+      if (r.error || !r.key) throw new Error(r.error || '图片未能入库')
+      const photo = r.photos.find(ph => ph.key === r.key)
+      if (!photo) throw new Error('图库中没有这张图片')
+      if (!state.photos.some(ph => ph.key === r.key)) state.photos.unshift(photo)
+      renderPhotoLibrary()
+      return r.key
+    }).catch(error => {
+      importedPhotos.delete(candidate.url)
+      throw error
+    })
+    importedPhotos.set(candidate.url, pending)
+  }
+  return importedPhotos.get(candidate.url)
+}
+
+async function choosePhoto(cell, candidate, clear = false) {
+  const idx = selected
+  const position = state.pages[idx].photosList ? targetSlot : 0
+  const target = idx + '/' + position
+  const pages = state.pages
+  const action = ++latestAction
+  const version = searchVersion
+  const tell = msg => {
+    if (version === searchVersion && action === latestAction) webStatus.textContent = msg
+  }
+  photoSelections.set(target, action)
+  cell.setAttribute('aria-busy', 'true')
+  tell(`正在为第 ${idx + 1} 页换图…`)
+  try {
+    let key = cell.dataset.photo || cell.dataset.webKey
+    if (clear) key = ''
+    else if (!key) {
+      key = await importPhoto(candidate)
+      cell.dataset.webKey = key
+    }
+    // 较慢的下载不覆盖该页后选的图片，切页也不会改变写入目标。
+    const write = viewQueue.then(async () => {
+      if (photoSelections.get(target) !== action) return
+      const page=pages[idx]
+      if (state.pages !== pages || !page) throw new Error('页面已更新，请重新选图')
+      const slots=Array.from({length:3},(_,i)=>i===position?key:(page.photosList?.[i]||''))
+      const patch=page.photosList?{photosList:slots}:{photo:key}
+      const result=await api('api/page/'+idx,patch)
+      if (result.error || !result.ok) throw new Error(result.error || '未能保存图片')
+      if (state.pages !== pages) return
+      pages[idx]=result.page
+      const preview=result.preview
+      if (state.pages!==pages) return
+      applyVisualPreview(idx,preview)
+      if (idx === selected) {
+        const anchor = webAnchor()
+        renderFrameTools()
+        restoreWebAnchor(anchor)
+      }
+      if (idx===selected && !clear && targetSlot===position) {
+        queueMicrotask(()=>{if (idx===selected) selectSlot(position)})
+      }
+    })
+    viewQueue=write.catch(()=>{})
+    await write
+    syncSelectedPhotos()
+    tell(clear ? '本页已移除，图片仍在图库中' : `已应用到第 ${idx + 1} 页，可继续选图`)
+  } catch (error) {
+    tell('换图失败，' + error.message)
+  } finally {
+    cell.removeAttribute('aria-busy')
+    if (photoSelections.get(target) === action) photoSelections.delete(target)
+  }
+}
+
+function createWebOption(candidate) {
+  const cell = document.createElement('button')
+  cell.type = 'button'
+  cell.className = 'photo-opt'
+  const source = ({ baidu: '百度图片', bing: '必应图片', so: '360 图片' })[candidate.provider]
+  cell.title = [candidate.title, candidate.host, source].filter(Boolean).join(' · ')
+  cell.setAttribute('aria-label', cell.title)
+  cell.setAttribute('aria-pressed', 'false')
+  const img = document.createElement('img')
+  img.alt = ''
+  img.loading = 'lazy'
+  img.decoding = 'async'
+  img.referrerPolicy = 'no-referrer'
+  img.onerror = () => {
+    if (!webResults.contains(cell)) return
+    cell.remove()
+    if (!webResults.childElementCount) {
+      displayedWebQuery = ''
+      webStatus.textContent = '图片预览暂时不可用，请换个关键词'
+    } else if (webStatus.textContent.includes('张候选')) {
+      webStatus.textContent = webResults.childElementCount + ' 张候选，点击换图，切页可复用'
+    }
+  }
+  img.src = candidate.thumb
+  const label = document.createElement('span')
+  label.className = 'plabel'
+  label.textContent = candidate.host
+  cell.append(img, label)
+  const saved = importedPhotos.get(candidate.url)
+  if (saved) saved.then(key => {
+    cell.dataset.webKey = key
+    if (cell.isConnected) syncSelectedPhotos()
+  }).catch(() => {}) // 失败后可点击重试
+  cell.onclick = () => choosePhoto(cell, candidate)
+  return cell
+}
+
+function suggestedWebQuery() {
+  return (state.pages[selected].photoScene || '').slice(0, 12)
+}
+
+webClose.onclick = () => {
+  ++searchVersion
+  displayedWebQuery = ''
+  webResults.replaceChildren()
+  webQuery.value = suggestedWebQuery()
+  webStatus.textContent = '点击图片入库并应用到本页'
+  webButton.disabled = false
+  webClose.hidden = true
+  webQuery.focus()
+}
+
+webQuery.onkeydown = e => {
+  if (e.key === 'Enter' && !e.isComposing) webButton.click()
+}
+
+webButton.onclick = async () => {
+  const query = webQuery.value.trim()
+  if (!query) { webStatus.textContent = '先写搜索词'; return }
+  const queryKey = webQueryKey()
+  if (displayedWebQuery === queryKey && webResults.childElementCount) {
+    webStatus.textContent = webResults.childElementCount + ' 张候选，已保留当前结果'
+    return
+  }
+  const version = ++searchVersion
+  displayedWebQuery = ''
+  webButton.disabled = true
+  webClose.hidden = false
+  webStatus.textContent = '正在检索多个图片来源…'
+  webResults.replaceChildren()
+  try {
+    const r = await api('api/photos/web-search', { query })
+    if (version !== searchVersion) return
+    if (r.error) throw new Error(r.error)
+    if (queryKey !== webQueryKey()) { webStatus.textContent = '搜索词已更改，请重新搜索'; return }
+    if (!r.candidates.length) { webStatus.textContent = '未找到相关实景图，请试试场馆全名或具体地点'; return }
+    displayedWebQuery = queryKey
+    webResults.replaceChildren(...r.candidates.map(createWebOption))
+    webStatus.textContent = `${r.candidates.length} 张候选，点击换图，切页可复用`
+  } catch (error) {
+    if (version === searchVersion) webStatus.textContent = '搜索失败，' + error.message
+  } finally {
+    if (version === searchVersion) webButton.disabled = false
+  }
+}
+
+
+// Frame changes share the photo queue so a late slider or preview can't paint a different page.
+function updateFrame(index, patch) {
+  const pages = state.pages
+  const reroll = patch === null
+  viewQueue = viewQueue.then(async () => {
+    if (pages !== state.pages || !pages[index]) return
+    const result = await api('api/page/' + index + (reroll ? '/reroll' : ''), patch || {})
+    if (!result.ok || !result.page) throw new Error(result.error || '边框未保存，请重试')
+    const preview = result.preview
+    if (!preview) throw new Error('暂时无法预览边框，请刷新')
+    if (pages !== state.pages) return
+    pages[index] = result.page
+    applyVisualPreview(index, preview)
+    if (selected === index && !patch?.treatmentIntensity) renderFrameTools()
+  }).catch(error => {
+    const note = document.getElementById('frame-status')
+    if (note && index === selected) note.textContent = error.message
+  })
+  return viewQueue
+}
+
+function renderFrameTools() {
+  const box = document.getElementById('frame-tools')
+  if (!box) return
+  const index = selected, page = state.pages[index]
+  const hasPhoto = previews[index]?.items.some(item => item.type === 'image')
+  const all = document.getElementById('reroll-deck')
+  all.disabled = !previews.some(list => list?.items.some(item => item.type === 'image'))
+  all.title = all.disabled ? '先为页面添加照片' : '为所有已配图的页面更换边框'
+  if (!hasPhoto) {
+    box.innerHTML = '<div class="treat-note" id="frame-status" role="status">添加照片后可设置本页边框</div>'
+    return
+  }
+  const design = state.design
+  const visible = !design || design.style === 'classic' || design.frames || page.frameStyle === design.style
+  const selectedFrame = visible && page.treatment || 'none'
+  let html = '<h3>照片边框</h3><div class="treat-grid" role="group" aria-label="本页照片边框">'
+  for (const t of state.treatments) {
+    const active = t.kind === selectedFrame
+    html += `<button type="button" class="treat-chip${active ? ' active' : ''}" aria-pressed="${active}" data-treat="${t.kind}">${t.label}</button>`
+  }
+  html += '<button type="button" class="treat-chip" data-treat="__reroll" style="grid-column:span 2">随机换一个</button></div>'
+  if (selectedFrame !== 'none') {
+    const percent = Math.round((page.treatmentIntensity ?? 1) * 100)
+    html += `<div class="intensity-row">
+      <span class="ctl-label">弱</span>
+      <input type="range" id="intensity-slider" aria-label="边框强度" min="30" max="150" step="5" value="${percent}">
+      <span class="ctl-label">强</span>
+      <span class="iv" id="intensity-val">${percent}%</span>
+    </div>`
+  }
+  box.innerHTML = html + '<div class="treat-note" id="frame-status" role="status">仅更改本页照片，选择「原边」可移除边框</div>'
+  for (const el of box.querySelectorAll('[data-treat]')) {
+    el.onclick = () => updateFrame(index, el.dataset.treat === '__reroll' ? null : {
+      treatment: el.dataset.treat, seed: 1000 + Math.floor(Math.random() * 9000)
+    })
+  }
+  const slider = box.querySelector('#intensity-slider')
+  if (!slider) return
+  const label = box.querySelector('#intensity-val')
+  let timer, last = slider.value
+  const commit = () => {
+    clearTimeout(timer)
+    if (last === slider.value || !slider.isConnected) return
+    last = slider.value
+    updateFrame(index, {treatmentIntensity: Number(last) / 100})
+  }
+  slider.oninput = () => {
+    label.textContent = slider.value + '%'
+    clearTimeout(timer)
+    timer = setTimeout(commit, 180)
+  }
+  slider.onchange = commit
+}
+
+
+function renderEditor() {
+  const anchor = webAnchor()
+  if (document.getElementById('role-row').children.length) renderRoleRow()
+  const p = state.pages[selected]
+  const ed = document.getElementById('editor')
+  const kindNames = BOOK ? {cover:'手册封面',split:'准备清单',timeline:'行程安排',rules:'安全约定',collage:p.kicker?.startsWith('观察记录')?'观察记录':'探究任务',closing:'研学回顾'} : { cover: '封面', section: '章节页', split: '左右分栏', stats: '数据速览', timeline: '时间线', collage: '照片拼贴', rules: '规则网格', closing: '尾页' }
+  let html = `<span class="kind-badge">第 ${selected + 1} 页 · ${kindNames[p.kind] || p.kind}</span>`
+
+  if (state.design && state.design.style !== 'classic') {
+    html += '<button type="button" class="btn" id="change-composition" style="margin-left:8px;padding:4px 8px;font-size:12px">调整版式</button>'
+  }
+  html += '<div id="frame-tools"></div>'
+
+  const pageOvs = (state.itemOverrides || {})[selected] || {}
+  const ovCount = Object.keys(pageOvs).length
+  if (ovCount) {
+    html += `<h3>文字位置</h3><div class="treat-note">本页有 ${ovCount} 个文本框被手动移动过（预览里直接拖动文字即可调整位置）</div>
+      <button class="reset-layout" id="reset-layout">↺ 重置本页全部文字位置</button>`
+  } else {
+    html += `<div class="treat-note" style="margin-top:10px">提示：拖动照片调整取景，拖动文字调整位置</div>`
+  }
+
+  if (slotPage!==selected || !p.photosList) {targetSlot=0;slotPage=selected}
+  if(p.photosList) html+='<div id="slot-tools" class="slot-tools"><div role="group" aria-label="选择换图位置">'+
+    ['主图','图 2','图 3'].map((name,i)=>'<button type="button" data-target-slot="'+i+'"><i aria-hidden="true"></i>'+name+'</button>').join('')+
+    '<button type="button" id="clear-slot" title="从本页移除，保留在图库">移除</button></div><small></small></div>'
+  const photoKeys = p.photosList ? p.photosList : p.photo ? [p.photo] : []
+  if (photoKeys.length || ['cover', 'section', 'split', 'stats', 'timeline', 'collage', 'rules', 'closing'].includes(p.kind)) {
+    html += '<div id="photo-library"></div>'
+    html += `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #C9D8EE">
+      <div class="field"><label>AI 生成新照片（实景抓拍风）</label>
+      <input id="gen-scene" placeholder="场景描述，如：学生在茶园体验采茶" value="${p.photoScene ? escapeHtml(p.photoScene) : ''}"></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:5px">
+        <button class="btn" id="gen-btn" style="flex-shrink:0;padding:5px 12px;font-size:12px">生成照片</button>
+        <span class="hint" style="margin:0">计费操作 · 约 20-60 秒</span>
+      </div><div id="gen-status" class="hint" style="color:#6C8FF0"></div></div>
+    <div id="web-slot"></div>`
+  }
+
+  html += `<h3>文案</h3>`
+  for (const [key, label] of Object.entries(FIELD_LABELS)) {
+    if (p[key] !== undefined) {
+      const long = ['intro', 'body', 'note'].includes(key)
+      html += `<div class="field"><label>${label}</label>${long
+        ? `<textarea data-f="${key}">${escapeHtml(p[key])}</textarea>`
+        : `<input data-f="${key}" value="${escapeHtml(p[key])}">`}</div>`
+    }
+  }
+  for (const [key, label] of Object.entries(ARRAY_FIELDS)) {
+    if (p[key] !== undefined) {
+      html += `<div class="field"><label>${label}</label><textarea data-f="${key}" style="min-height:90px">${escapeHtml(p[key])}</textarea></div>`
+    }
+  }
+  html += `<div id="save-state"></div>`
+  ed.innerHTML = html
+  renderFrameTools()
+  const slot = ed.querySelector('#web-slot')
+  if (slot) {
+    if (webClose.hidden) webQuery.value = suggestedWebQuery()
+    renderPhotoLibrary()
+    slot.replaceWith(webPanel)
+    ed.querySelectorAll('[data-target-slot]').forEach(btn=>{btn.onclick=()=>selectSlot(Number(btn.dataset.targetSlot))})
+    const clear=ed.querySelector('#clear-slot')
+    if(clear) clear.onclick=()=>choosePhoto(clear,null,true)
+    syncSelectedPhotos()
+    restoreWebAnchor(anchor)
+  }
+
+  ed.querySelector('#change-composition')?.addEventListener('click', () => document.getElementById('design-btn').click())
+  const resetLayout = ed.querySelector('#reset-layout')
+  if (resetLayout) resetLayout.onclick = async () => {
+    const pageIdx = selected
+    const r = await api('api/page/' + pageIdx + '/item', { resetAll: true })
+    if (state.itemOverrides) delete state.itemOverrides[pageIdx]
+    if (r.preview) patchSingleSlide(pageIdx, r.preview)
+    renderEditor()
+  }
+
+  const genBtn = ed.querySelector('#gen-btn')
+  if (genBtn) genBtn.onclick = async () => {
+    const scene = ed.querySelector('#gen-scene').value.trim()
+    const status = ed.querySelector('#gen-status')
+    if (!scene) { status.textContent = '先写场景描述'; return }
+    const targetPage = selected
+    const targetSpec = state.pages[targetPage]
+    if (!confirm(`为第 ${targetPage + 1} 页生成 1 张照片？此操作按张计费，实际费用以平台结算为准。`)) return
+    genBtn.disabled = true
+    status.textContent = '正在生成照片，请勿重复提交'
+    try {
+      const latest = await api('api/state')
+      if (!latest.revision || JSON.stringify(latest.pages[targetPage]) !== JSON.stringify(targetSpec)) throw new Error('原稿已变化，请刷新后重新确认。')
+      await submitTask('photos',{items:[{scene,targetPage}],expectedRevision:latest.revision})
+      status.textContent=''
+    } catch (e) { status.textContent = '失败：' + e.message }
+    genBtn.disabled = false
+  }
+
+  ed.querySelectorAll('[data-f]').forEach(el => {
+    el.oninput = () => {
+      const pageToSave = selected
+      const patch = {}
+      ed.querySelectorAll('[data-f]').forEach(e2 => { patch[e2.dataset.f] = e2.value })
+      queueText(pageToSave,async () => {
+        const pageIdx = pageToSave
+        const r = await api('api/page/' + pageIdx, patch)
+        if(!r.ok)throw new Error(r.error||'保存失败')
+        const ss = document.getElementById('save-state')
+        if (ss) {
+          ss.textContent = '已保存 ✓'
+          setTimeout(() => { const el2 = document.getElementById('save-state'); if (el2) el2.textContent = '' }, 1500)
+        }
+        if (r.page) updateEditedPage(pageIdx, r.page)
+        if (r.preview) patchSingleSlide(pageIdx, r.preview)
+      })
+    }
+  })
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+// ── 顶栏事件 ──────────────────────────────────────────────
+
+// Use native fallback names in the HTML proof. PowerPoint receives the original face.
+function previewTypeface(face) {
+  const names = {
+    'SimSun':'SimSun, "Songti SC", "STSong", "Noto Serif CJK SC", serif',
+    'KaiTi':'KaiTi, "Kaiti SC", "STKaiti", "Songti SC", serif',
+    'Microsoft YaHei':'"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif',
+    'SimHei':'SimHei,"Heiti SC","PingFang SC",sans-serif',
+    'Times New Roman':'"Times New Roman", Times, "Songti SC", serif',
+    'Arial':'Arial, "PingFang SC", sans-serif',
+    'Georgia':'Georgia, "Times New Roman", "Songti SC", serif',
+    'Calibri':'Calibri, Arial, "PingFang SC", sans-serif'
+  }
+  return names[face] || 'inherit'
+}
+function syncDesignButton() {
+  const style = state.design?.style
+  const name = state.designCatalog?.editions[style]?.name
+  const b = document.getElementById('design-btn')
+  b.disabled = !state.designCatalog
+  b.title = (name || '经典') + ' · 切换整本风格、字体和本页版式'
+  b.querySelector('span').textContent = name || '风格'
+}
+
+function bindDesignDialog() {
+  const get = id=>document.getElementById('design-'+id)
+  const dialog=document.getElementById('design'), sheet=get('sheet'), tiles=get('tiles')
+  const stage=sheet.parentElement, save=get('save')
+  let draft, idx, data, generation=0, updating=false, originalRevision, committed=false
+  const pressed = (el,value) => el.setAttribute('aria-pressed',String(value))
+  function message(t, error=false) {
+    get('status').textContent=t
+    get('status').classList.toggle('error',error)
+  }
+  function sizeProofs() {
+    if (!dialog.open) return
+    const width=Math.max(1,Math.min(stage.clientWidth,stage.clientHeight*sheetW/sheetH))
+    sheet.style.width=width+'px'
+    sheet.style.height=width*sheetH/sheetW+'px'
+    for (const node of dialog.querySelectorAll('.proof')) {
+      if (node.firstElementChild) node.firstElementChild.style.transform='scale(' + (node===sheet?width:node.clientWidth)/sheetW + ')'
+    }
+  }
+  const resize=new ResizeObserver(sizeProofs)
+  resize.observe(stage)
+  resize.observe(tiles)
+  function showChoice() {
+    if(!data) return
+    const manual = draft.style==='classic'?null:draft.layouts[idx]
+    const id=manual||data.automatic
+    const list = data.lists[Math.max(0,data.ids.indexOf(id))]
+    sheet.replaceChildren(renderDisplayList(list,1))
+    const name=state.designCatalog.layoutsByKind[state.pages[idx].kind]?.[id]
+    get('folio').textContent=(idx+1)+' / '+state.pages.length+'　'+(name? (manual?'':'自动 · ')+name:'经典')
+    pressed(get('auto'),!manual)
+    tiles.querySelectorAll('button').forEach(b=>pressed(b,b.dataset.layout===id))
+    sizeProofs()
+    const n=Object.keys(draft.layouts).length
+    message(draft.style==='classic'?'将恢复经典版式' : n ? '整本应用风格，'+n+' 页手选版式' : '整本应用风格，版式逐页自动选择')
+    save.disabled=false
+  }
+  function showFonts() {
+    const preset=state.designCatalog.editions[draft.style]
+    const container=get('fonts')
+    container.replaceChildren()
+    if (!preset) return
+    for(const [key,label] of Object.entries({title:'标题',body:'正文',latin:'英文眉题',number:'数字'})) {
+      const field=document.createElement('label')
+      const select=document.createElement('select')
+      select.dataset.font=key
+      for(const [face,name] of Object.entries(state.designCatalog.fontChoices)) {
+        const chinese=['SimSun','KaiTi','Microsoft YaHei','SimHei'].includes(face)
+        if (chinese===(key==='title'||key==='body')) select.add(new Option(name,face))
+      }
+      select.value=draft.fonts[key]||preset.fonts[key]
+      select.onchange=()=>{draft.fonts[key]=select.value; refresh()}
+      field.append(label,select); container.appendChild(field)
+    }
+  }
+  async function refresh() {
+    const current=++generation
+    save.disabled=true
+    data=null
+    tiles.replaceChildren()
+    dialog.dataset.loading=''
+    message('正在预览…')
+    get('prev').disabled=idx===0
+    get('next').disabled=idx>=state.pages.length-1
+    get('presets').querySelectorAll('button').forEach(b=>pressed(b,b.dataset.style===draft.style))
+    get('options').hidden=draft.style==='classic'
+    document.getElementById('classic-note').hidden=draft.style!=='classic'
+    get('frames').checked=draft.frames
+    get('theme').checked=draft.useTheme
+    try {
+      const result=await api('api/design',{action:'preview',design:draft,index:idx})
+      if (current!==generation||!dialog.open) return
+      if (!result.ok) throw new Error(result.error || '预览暂时不可用')
+      if (originalRevision && result.revision!==originalRevision) throw new Error('原稿已更新，请重新打开风格预览')
+      originalRevision=result.revision
+      data=result
+      result.ids.forEach((id,i)=>{
+        const tile=document.createElement('button')
+        tile.type='button'
+        tile.dataset.layout=id
+        const small=document.createElement('div')
+        small.className='proof';small.inert=true
+        small.appendChild(renderDisplayList(result.lists[i],.10))
+        tile.append(small,state.designCatalog.layoutsByKind[state.pages[idx].kind][id])
+        tile.onclick=()=>{if (data&&!updating){ draft.layouts[idx]=id;showChoice() }}
+        tiles.appendChild(tile)
+      })
+      showChoice()
+    } catch(err) {
+      if (current!==generation) return
+      sheet.replaceChildren()
+      message(err.message || '暂时无法预览，请重新打开',true)
+    } finally {
+      if (current===generation) delete dialog.dataset.loading
+    }
+  }
+  function jump(i) {
+    if (updating||i<0||i>=state.pages.length) return
+    idx=i
+    dialog.querySelector('.design-right').scrollTop=0
+    refresh()
+  }
+  get('prev').onclick=()=>jump(idx-1)
+  get('next').onclick=()=>jump(idx+1)
+  get('auto').onclick=()=>{if(!updating){delete draft.layouts[idx];showChoice()}}
+  get('frames').onchange=()=>{draft.frames=get('frames').checked;refresh()}
+  get('theme').onchange=()=>{draft.useTheme=get('theme').checked;refresh()}
+  document.getElementById('default-fonts').onclick=()=>{draft.fonts={};showFonts();refresh()}
+  dialog.oncancel=event=>{if(updating) event.preventDefault()}
+  get('cancel').onclick=get('close').onclick=()=>{if(!updating)dialog.close()}
+  dialog.onclose=()=>{++generation;data=null;sheet.replaceChildren();tiles.replaceChildren()}
+  get('btn').onclick=async()=>{
+    if(!state?.designCatalog||dialog.open) return
+    await viewQueue
+    const catalog=state.designCatalog
+    idx=selected
+    draft=JSON.parse(JSON.stringify(state.design))
+    originalRevision=null
+    committed=false
+    if(draft.style==='classic') draft.style='travel'
+    const controls=get('presets')
+    controls.replaceChildren()
+    const classic={name:'经典',palette:{ink:'0E2A47',accent:'F59E0B',accent2:'2EC4B6'}}
+    for (const [id,template] of Object.entries({...catalog.editions,classic})) {
+      const btn=document.createElement('button'), strip=document.createElement('i')
+      const pal=template.palette
+      strip.style.background='linear-gradient(90deg,#'+pal.ink+' 48%,#'+pal.accent+' 48% 76%,#'+pal.accent2+' 76%)'
+      btn.type='button';btn.dataset.style=id
+      btn.append(strip,template.name)
+      btn.onclick=()=>{
+        if(updating||id===draft.style)return
+        draft.style=id
+        draft.fonts=id===state.design.style?{...state.design.fonts}:{}
+        showFonts()
+        refresh()
+      }
+      controls.appendChild(btn)
+    }
+    showFonts()
+    dialog.showModal()
+    refresh()
+  }
+  save.onclick=async()=>{
+    if(updating||!data)return
+    updating=true
+    save.disabled=true
+    for(const node of dialog.querySelectorAll('nav,.design-body'))node.inert=true
+    message('正在应用…')
+    try {
+      if(!committed) {
+        const r=await api('api/design',{action:'apply',index:idx,design:draft,revision:data.revision})
+        if(!r.ok)throw new Error(r.error||'保存失败')
+        committed=true
+      }
+      if (selected!==idx) cardTarget=null
+      selected=idx
+      await loadState()
+      dialog.close()
+    } catch(err) {
+      message(committed?'设计已保存，请刷新工作台':err.message || '保存失败，请重试',true)
+      save.disabled=false
+    } finally {
+      updating=false
+      for(const node of dialog.querySelectorAll('nav,.design-body'))node.inert=false
+    }
+  }
+}
+bindDesignDialog()
+
+
+document.getElementById('pg-minus').onclick = async () => {
+  if (!state || state.pageCount <= (BOOK?6:5)) return
+  if(BOOK && !confirm('将移除第 '+(state.pageCount-1)+' 页，保留最后的研学回顾页。确定减少一页吗？'))return
+  try {await flushEdits()} catch(e){alert(e.message);return}
+  const r = await api('api/config', { pageCount: state.pageCount - 1 })
+  selected = Math.min(selected, (r.pageCount || state.pageCount) - 1)
+  applyConfigResult(r)
+}
+document.getElementById('pg-plus').onclick = async () => {
+  if (!state || state.pageCount >= 40) return
+  try {await flushEdits()} catch(e){alert(e.message);return}
+  const r = await api('api/config', { pageCount: state.pageCount + 1 })
+  applyConfigResult(r)
+}
+document.getElementById('reroll-deck').onclick = event => {
+  const button = event.currentTarget
+  const status = document.getElementById('export-status')
+  button.disabled = true
+  status.textContent = '正在更换边框…'
+  viewQueue = viewQueue.then(async () => {
+    const r = await api('api/reroll-deck', {})
+    if (!r.ok) throw new Error(r.error || '更换边框失败，请重试')
+    if (r.state && r.previews) applyFullState(r.state, r.previews)
+    else await loadState()
+    status.textContent = '已更换照片边框'
+    setTimeout(() => { if (status.textContent === '已更换照片边框') status.textContent = '' }, 2200)
+  }).catch(error => {
+    status.textContent = error.message
+  }).finally(() => { button.disabled = false })
+}
+document.getElementById('export-btn').onclick = async () => {
+  try {await flushEdits()} catch(e){alert(e.message);return}
+  const btn = document.getElementById('export-btn')
+  const st = document.getElementById('export-status')
+  btn.disabled = true
+  st.textContent = '核对页面中…'
+  st.style.color = '#345bd4'
+  try {
+    const latest = await api('api/state')
+    if (!latest.revision || latest.paper!==state.paper || JSON.stringify(latest.pages) !== JSON.stringify(state.pages)) throw new Error('原稿已变化，请刷新后查看最新内容。')
+    const unfinished = [], missing = []
+    latest.pages.forEach((p, i) => {
+      if (/待生成|这个项目还没有内容/.test(JSON.stringify(p))) unfinished.push(i + 1)
+      else if ((p.photoScene || p.kind === 'cover') && !p.photo && !p.photosList?.some(Boolean)) missing.push(i + 1)
+    })
+    const warnings = []
+    if (latest.needsReview) warnings.push('缺少完整项目依据，请人工核对学生人数和全部行程。')
+    if (unfinished.length) warnings.push('第 ' + unfinished.join('、') + ' 页仍待生成。')
+    if (missing.length) warnings.push('第 ' + missing.join('、') + ' 页缺少建议配图。')
+    if (warnings.length && !confirm(warnings.join('\n') + '\n仍要导出这份草稿吗？')) {
+      st.textContent = '已取消导出'
+      return
+    }
+    st.textContent = '正在导出…'
+    const r = await api('api/export', { expectedRevision: latest.revision })
+    if (!r.ok || !r.file) throw new Error(r.error || '导出失败')
+    const link = document.createElement('a')
+    link.href = withProject('img?p=' + encodeURIComponent(r.file))
+    link.download = r.file.split('/').pop()
+    link.textContent = `下载${DOC_NAME} · ${BOOK?state.paper+" · ":""}${r.pages} 页`
+    st.replaceChildren(link)
+    link.click()
+    if (r.warnings?.length || r.copyIssues?.length) alert(`有 ${r.copyIssues?.length || 0} 处文案提示。` + (r.warnings || []).join('\n'))
+  } catch (e) {
+    st.textContent = '导出失败'
+    st.style.color = '#b63c26'
+    alert(e.message)
+  } finally { btn.disabled = false }
+}
+
+loadState().then(()=>showTask(state.job)).catch(e=>{
+  const msg=document.createElement('p')
+  msg.setAttribute('role','alert')
+  msg.textContent='加载'+DOC_NAME+'失败，请刷新重试。'+e.message
+  document.getElementById('main').replaceChildren(msg)
+})
+</script>
+</body>
+</html>

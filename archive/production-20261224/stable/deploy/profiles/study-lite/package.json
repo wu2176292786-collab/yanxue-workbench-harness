@@ -1,0 +1,36 @@
+{
+  "name": "dsh-profile-study-lite",
+  "private": true,
+  "dependencies": {
+    "dsh-image-gen": "0.12.5",
+    "dsh-study-agui-bridge": "link:../../../plugins/study-agui-bridge",
+    "dsh-study-execution-canvas": "link:../../../plugins/study-execution-canvas",
+    "dsh-study-agent-guard": "link:../../../plugins/study-agent-guard",
+    "dsh-study-rag": "link:../../../plugins/study-rag",
+    "dsh-study-manual": "link:../../../plugins/study-manual",
+    "dsh-study-material-design": "link:../../../plugins/study-material-design",
+    "dsh-study-radar": "link:../../../plugins/study-radar",
+    "dsh-study-planning": "link:../../../plugins/study-planning",
+    "dsh-study-context-hub": "link:../../../plugins/study-context-hub",
+    "dsh-study-deck-studio": "link:../../../plugins/study-deck-studio"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "dsh-study-material-design",
+        "dsh-study-agui-bridge",
+        "dsh-study-manual",
+        "dsh-image-gen",
+        "dsh-study-execution-canvas",
+        "dsh-study-agent-guard",
+        "dsh-study-rag",
+        "dsh-study-radar",
+        "dsh-study-planning",
+        "dsh-study-context-hub",
+        "dsh-study-deck-studio"
+      ]
+    }
+  }
+}

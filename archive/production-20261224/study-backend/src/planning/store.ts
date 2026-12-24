@@ -1,0 +1,178 @@
+/**
+ * 策划文档存储，和项目存储同样的双驱动：
+ *   JsonlPlanningStore     — data/planning.jsonl，每次写入追加一行完整文档，启动时回放（最后一行为准）
+ *   PostgresPlanningStore  — project_planning 表（迁移 014），doc 存 JSONB
+ *
+ * save 是「比较并写入」：只有库里的版本等于 expectedRevision 时才写，否则返回 false。
+ */
+import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readSync, statSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { PgPool } from '../db/pool.ts';
+import type { PlanningDoc } from './model.ts';
+
+type Revision = Pick<PlanningDoc, 'revision' | 'updatedBy' | 'updatedAt'>;
+
+export interface PlanningStore {
+  history(projectId: string): Promise<Revision[]>;
+  snapshot(projectId: string, revision: number): Promise<PlanningDoc | null>;
+  get(projectId: string): Promise<PlanningDoc | null>;
+  /** 写入成功返回 true；版本已被别人推进返回 false（调用方回 409）。 */
+  save(doc: PlanningDoc, expectedRevision: number): Promise<boolean>;
+  delete(projectId: string): Promise<void>;
+  /** 某个租户的全部策划文档；tenantId = null 取非租户模式下的文档（调用方再按项目可见性过滤）。 */
+  listByTenant(tenantId: string | null): Promise<PlanningDoc[]>;
+}
+
+interface Line { kind: 'put' | 'delete'; projectId: string; doc?: PlanningDoc }
+
+export class JsonlPlanningStore implements PlanningStore {
+  private readonly filePath: string;
+  private docs = new Map<string, PlanningDoc>();
+  private positions = new Map<string, Map<number, Revision & { offset: number; length: number }>>();
+
+  constructor(filePath: string) {
+    this.filePath = filePath;
+    mkdirSync(dirname(filePath), { recursive: true });
+    if (!existsSync(filePath)) return;
+    // Index byte offsets rather than retaining every document in memory.
+    const fd = openSync(filePath, 'r');
+    const chunk = Buffer.alloc(256 * 1024);
+    let tail = Buffer.alloc(0), offset = 0;
+    const accept = (bytes: Buffer) => {
+      if (!bytes.length) return;
+      let line: Line;
+      try { line = JSON.parse(bytes.toString('utf8')); } catch { return; }
+      this.index(line, offset, bytes.length);
+    };
+    try {
+      for (;;) {
+        const n = readSync(fd, chunk, 0, chunk.length, null);
+        if (!n) break;
+        const data = Buffer.concat([tail, chunk.subarray(0, n)]);
+        let start = 0;
+        for (let end = data.indexOf(10); end !== -1; end = data.indexOf(10, start)) {
+          accept(data.subarray(start, end));
+          offset += end - start + 1;
+          start = end + 1;
+        }
+        tail = Buffer.from(data.subarray(start));
+      }
+      if (tail.length) {
+        // Keep an interrupted tail separate from the next append.
+        accept(tail);
+        appendFileSync(filePath, '\n');
+      }
+    } finally { closeSync(fd); }
+  }
+
+  private index(line: Line, offset: number, length: number) {
+    if (line.kind === 'delete') {
+      this.docs.delete(line.projectId);
+      this.positions.delete(line.projectId);
+    } else if (line.doc) {
+      this.docs.set(line.projectId, line.doc);
+      const { revision, updatedBy, updatedAt } = line.doc;
+      const index = this.positions.get(line.projectId) ?? new Map();
+      index.set(revision, { revision, updatedBy, updatedAt, offset, length });
+      this.positions.set(line.projectId, index);
+    }
+  }
+
+  private append(line: Line): void {
+    const offset = existsSync(this.filePath) ? statSync(this.filePath).size : 0;
+    const data = JSON.stringify(line);
+    appendFileSync(this.filePath, data + '\n');
+    this.index(line, offset, Buffer.byteLength(data));
+  }
+
+  async history(projectId: string) {
+    return [...(this.positions.get(projectId)?.values() ?? [])].reverse()
+      .map(({ revision, updatedAt, updatedBy }) => ({ revision, updatedAt, updatedBy }));
+  }
+
+  async snapshot(projectId: string, revision: number) {
+    const entry = this.positions.get(projectId)?.get(revision);
+    if (!entry) return null;
+    const fd = openSync(this.filePath, 'r');
+    try {
+      const data = Buffer.alloc(entry.length);
+      if (readSync(fd, data, 0, data.length, entry.offset) !== data.length) throw Error('Incomplete planning snapshot');
+      const line: Line = JSON.parse(data.toString('utf8'));
+      return line.doc?.revision === revision && line.doc.projectId === projectId ? line.doc : null;
+    } finally { closeSync(fd); }
+  }
+
+  async get(projectId: string): Promise<PlanningDoc | null> {
+    const doc = this.docs.get(projectId);
+    return doc ? structuredClone(doc) : null;
+  }
+
+  async save(doc: PlanningDoc, expectedRevision: number): Promise<boolean> {
+    const current = this.docs.get(doc.projectId)?.revision ?? 0;
+    if (current !== expectedRevision) return false;
+    const copy = structuredClone(doc);
+    this.append({ kind: 'put', projectId: doc.projectId, doc: copy });
+    return true;
+  }
+
+  async listByTenant(tenantId: string | null): Promise<PlanningDoc[]> {
+    return [...this.docs.values()].filter((doc) => (doc.tenantId ?? null) === tenantId).map((doc) => structuredClone(doc));
+  }
+
+  async delete(projectId: string): Promise<void> {
+    if (!this.docs.has(projectId)) return;
+    this.append({ kind: 'delete', projectId });
+  }
+}
+
+export class PostgresPlanningStore implements PlanningStore {
+  private readonly pool: PgPool;
+
+  constructor(pool: PgPool) {
+    this.pool = pool;
+  }
+
+  async history(projectId: string) {
+    const { rows } = await this.pool.query<Revision>(
+      `SELECT revision, (doc->>'updatedAt')::double precision AS "updatedAt", doc->>'updatedBy' AS "updatedBy"
+       FROM project_planning_history WHERE project_id = $1 ORDER BY revision DESC`, [projectId]);
+    return rows;
+  }
+
+  async snapshot(projectId: string, revision: number) {
+    const { rows } = await this.pool.query<{ doc: PlanningDoc }>(
+      'SELECT doc FROM project_planning_history WHERE project_id = $1 AND revision = $2', [projectId, revision]);
+    return rows[0]?.doc ?? null;
+  }
+
+  async get(projectId: string): Promise<PlanningDoc | null> {
+    const { rows } = await this.pool.query<{ doc: PlanningDoc }>('SELECT doc FROM project_planning WHERE project_id = $1', [projectId]);
+    return rows[0]?.doc ?? null;
+  }
+
+  async save(doc: PlanningDoc, expectedRevision: number): Promise<boolean> {
+    const json = JSON.stringify(doc);
+    if (expectedRevision === 0) {
+      const result = await this.pool.query(
+        `INSERT INTO project_planning (project_id, tenant_id, revision, doc, updated_at) VALUES ($1, $2, $3, $4::jsonb, now())
+         ON CONFLICT (project_id) DO NOTHING`,
+        [doc.projectId, doc.tenantId, doc.revision, json],
+      );
+      return result.rowCount === 1;
+    }
+    const result = await this.pool.query(
+      `UPDATE project_planning SET revision = $3, doc = $4::jsonb, tenant_id = $2, updated_at = now() WHERE project_id = $1 AND revision = $5`,
+      [doc.projectId, doc.tenantId, doc.revision, json, expectedRevision],
+    );
+    return result.rowCount === 1;
+  }
+
+  async listByTenant(tenantId: string | null): Promise<PlanningDoc[]> {
+    const { rows } = await this.pool.query<{ doc: PlanningDoc }>('SELECT doc FROM project_planning WHERE tenant_id IS NOT DISTINCT FROM $1', [tenantId]);
+    return rows.map((row) => row.doc);
+  }
+
+  async delete(projectId: string): Promise<void> {
+    await this.pool.query('DELETE FROM project_planning WHERE project_id = $1', [projectId]);
+  }
+}
