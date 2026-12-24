@@ -1,0 +1,48 @@
+import type { DeskDoc } from './api.ts'
+import { MATERIAL_BY_ID, sizeLabel } from '../studio/materials.ts'
+
+type DeskAsset = DeskDoc['assets'][number]
+export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
+export interface Design {
+  title: string;
+  background: AssetRef | null;
+}
+export interface DesignVersion {
+  version: number;
+  authorId: string;
+  createdAt: number;
+  design: Design;
+  blocked?: boolean;
+}
+export interface DeskItem {
+  id: string;
+  number: number;
+  rowId: string | null;
+  materialId: string;
+  sizeIndex: number;
+  quantity: number;
+  name: string;
+  status: 'pending' | 'editing' | 'review' | 'locked';
+  versions: DesignVersion[];
+  removedAt: number | null;
+}
+export const current = (item: DeskItem) => item.versions.at(-1)!;
+
+export const statuses = {pending: '待设计', editing: '编辑中', review: '待审稿', locked: '已定稿'}
+export const itemLabel = (item: DeskItem) => '#' + String(item.number).padStart(3, '0') + ' ' + item.name
+export const editable = (item: DeskItem) =>
+  !item.removedAt && !current(item).blocked && (item.status === 'pending' || item.status === 'editing')
+
+export function items(doc: DeskDoc) {
+  return ((doc.state.items ?? []) as DeskItem[]).filter(item => !item.removedAt)
+}
+export function recent(doc: DeskDoc) {
+  const saved = items(doc).filter(i => editable(i) && current(i).version > 0)
+  return saved.find(i => i.id === doc.state.recentId) ??
+    saved.sort((a,b) => current(b).createdAt - current(a).createdAt)[0]
+}
+export function findAsset(doc: DeskDoc, ref: AssetRef | null) {
+  return ref && doc.assets.find(a => a.id === ref.id && a.version === ref.version && a.ownerId === ref.ownerId)
+}
+export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!
+export const dimensions = (item: DeskItem) => sizeLabel(itemSize(item))

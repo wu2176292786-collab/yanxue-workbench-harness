@@ -18,6 +18,7 @@ export interface DeskDoc {
   projectId: string
   project: DeskProject
   access: { actorId: string; role: string; canWrite: boolean }
+  sheetRows?: Array<{ id: string; materialId: string; quantity: number }>
   assets: Array<{ id: string; filename: string; width: number; height: number; version: string; ownerId: string; url: string }>
   revision: number
   updatedAt: number | null

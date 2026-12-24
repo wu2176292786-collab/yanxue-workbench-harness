@@ -1,10 +1,96 @@
+import { useState } from 'react'
+import { Plus } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
+import { MATERIAL_BY_ID, defaultSizeIndex, sizeLabel } from '../studio/materials.ts'
+import { current, dimensions, itemLabel, items, recent, statuses, type DeskItem } from './items.ts'
+import { DesignPreview } from './DesignPreview.tsx'
+import { DesignEditor } from './DesignEditor.tsx'
+import { useDraft } from './useDraft.ts'
+import { designCss } from './designCss.ts'
 
-export function hasRecent(_doc: DeskDoc) { return false }
+export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
 
 export function DesignSlot() {
-  const { intent, openStudio } = useDesk()
-  if (intent === 'single') return <button type="button" onClick={openStudio}>去图像工作台试做单件</button>
-  return intent === 'overview' && <p>尚无物料</p>
+  const {doc, intent, setIntent, run} = useDesk()
+  const all = items(doc)
+  const [selected, setSelected] = useState('')
+  const poster = MATERIAL_BY_ID.get('poster')!
+  const [sizeIndex, setSizeIndex] = useState(defaultSizeIndex(poster))
+  const [rowId, setRowId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]
+  const draft = useDraft(active)
+  const available = doc.sheetRows?.filter(r => r.materialId === poster.id && !all.some(i=>i.rowId === r.id))
+  const choose = (item: DeskItem) => {
+    draft.clearError()
+    setSelected(item.id)
+    setIntent('single')
+  }
+  const command = async (name: string, payload: Record<string,unknown>) => {
+    setBusy(true)
+    setError('')
+    try {
+      const next = await run(name, payload)
+      if (name === 'createItem') {
+        choose(items(next).at(-1)!)
+        setRowId('')
+      }
+      if (name === 'removeItem') setIntent('overview')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '操作失败，请重试')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const remove = () => {
+    if (!active) return
+    if ((current(active).version || draft.dirty) && !window.confirm('从总览移除这一件？未保存的修改将丢失，已保存的历史仍保留。')) return
+    void command('removeItem', { itemId: active.id, version: current(active).version })
+  }
+  if (intent === 'brief') return null
+  const overview = intent === 'overview'
+  const frozen = busy || draft.saving
+  return <section className="md-design">
+    <style>{designCss}</style>
+    <div className="md-tools">
+      <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
+      {doc.access.canWrite && <>
+        {!!available?.length && <select aria-label="清单来源" value={rowId} onChange={e=>setRowId(e.target.value)}>
+          <option value="">独立新增</option>
+          {available.map(r=><option key={r.id} value={r.id}>清单 {r.id} · {r.quantity} 份</option>)}
+        </select>}
+        <small>新增规格</small>
+        <select aria-label="海报规格" value={sizeIndex} onChange={e=>setSizeIndex(Number(e.target.value))}>
+          {poster.sizes.map((size,index)=><option value={index} key={index}>{sizeLabel(size)}</option>)}
+        </select>
+        <button type="button" disabled={frozen} className="md-primary" onClick={()=>void command('createItem',
+          {materialId:poster.id, sizeIndex, rowId:rowId || null})}><Plus size={16}/>新增海报</button>
+      </>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {!all.length ? <p>尚无物料</p> : <div className="md-work" data-overview={overview}>
+      <aside>
+        <strong>物料清单</strong>
+        {all.map(i=><button key={i.id} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
+          {itemLabel(i)}<small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
+        </button>)}
+      </aside>
+      {overview ? <section>
+        <div className="md-tools">
+          {Object.entries(statuses).map(([key, label])=><span key={key}>{label} {all.filter(i=>i.status===key).length}</span>)}
+          <button type="button" disabled={frozen || !doc.access.canWrite}
+            onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
+            {doc.state.layout==='list'?'切换网格':'切换列表'}</button>
+        </div>
+        <div className="md-art-grid" data-list={doc.state.layout==='list'}>
+          {all.map(item=><button key={item.id} disabled={frozen} type="button" onClick={()=>choose(item)}>
+            <DesignPreview item={item}/>
+            <span>{itemLabel(item)}<small>{dimensions(item)} · {item.quantity} 份</small></span>
+          </button>)}
+        </div>
+      </section> : active && <DesignEditor item={active} draft={draft} remove={remove}/>}
+    </div>}
+  </section>
 }

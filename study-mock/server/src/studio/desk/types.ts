@@ -1,5 +1,5 @@
 import type { Brief } from './brief.ts';
-import type { ProjectRecord } from '../../projects/store.ts';
+import type { MaterialRow, ProjectRecord } from '../../projects/store.ts';
 import type { WorkspaceRole } from '../../workspaces/model.ts';
 
 export interface DeskAccess {
@@ -24,6 +24,7 @@ export interface DeskContext {
   project: ProjectRecord;
   access: DeskAccess;
   assets: DeskAsset[];
+  sheetRows: Pick<MaterialRow, 'id' | 'materialId' | 'quantity'>[];
   now: number;
   asset(id: unknown, version: unknown): DeskAsset;
 }

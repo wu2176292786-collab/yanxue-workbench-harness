@@ -14,6 +14,7 @@ import { hasScope } from '../../tenant/auth.ts';
 import type { WorkspaceRole } from '../../workspaces/model.ts';
 import type { StudioRouteCtx } from '../routes.ts';
 import { actorOf } from '../../browser-proof.ts';
+import { redactItems } from './items.ts';
 import { commands } from './commands.ts';
 import { conflict, openDesk } from './store.ts';
 import type { DeskAccess, DeskAsset } from './types.ts';
@@ -131,8 +132,13 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const planning = await ctx.planningStore?.get(projectId);
       const snapshot = store.load(projectId);
       const brief = () => briefView(project, planning, snapshot.state, team);
-      const details = { projectId, project: facts(project), access, assets };
-      if (!write) return { ...details, ...snapshot, brief: brief() };
+      const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
+        .map(({id, materialId, quantity}) => ({id, materialId, quantity}));
+      const details = { projectId, project: facts(project), access, assets, sheetRows };
+      if (!write) {
+        redactItems(snapshot.state, assets);
+        return { ...details, ...snapshot, brief: brief() };
+      }
 
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
       const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
@@ -144,14 +150,16 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const now = Date.now();
       handler({
         brief: brief(),
-        state: snapshot.state, project, access, assets, now,
+        state: snapshot.state, project, access, assets, sheetRows, now,
         asset(id, version) {
           const item = assets.find(a => a.id === id && a.version === version);
           if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
           return item;
         },
       }, payload as Record<string, unknown>);
-      return { ...details, ...store.save(projectId, snapshot, now), brief: brief() };
+      const saved = store.save(projectId, snapshot, now);
+      redactItems(saved.state, assets);
+      return { ...details, ...saved, brief: brief() };
     },
   });
 }
