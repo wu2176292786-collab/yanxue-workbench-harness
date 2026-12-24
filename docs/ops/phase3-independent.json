@@ -1,0 +1,155 @@
+{
+  "drillDate": "2026-12-24",
+  "base": "e6d57caba8f1e4d51d8c15a3bbeb1fc519d2edb5",
+  "deployed": false,
+  "guest": "linux/arm64",
+  "workload": "linux/amd64",
+  "runtime": "runc",
+  "nativeX86Runsc": "not_tested",
+  "sourceHostNeededAfterEscrow": false,
+  "escrow": "local non-synchronizing macOS keychain",
+  "backup": {
+    "ciphertextsVerified": 3,
+    "config": {
+      "files": 3068,
+      "linksNotActivated": 1,
+      "bytes": 748705304
+    },
+    "outer": {
+      "files": 78,
+      "linksNotActivated": 0,
+      "bytes": 6895650425
+    },
+    "originalStatus": "partial_warnings",
+    "verified": 39,
+    "press": {
+      "ready": 11
+    },
+    "pressFiles": 34,
+    "spawnerTablesCompared": 36,
+    "litellmTablesCompared": 122,
+    "migrations": 18,
+    "archives": 34,
+    "totals": {
+      "files": 31884,
+      "linksNotActivated": 304,
+      "bytes": 7124227378
+    },
+    "managedModelMapMatch": true,
+    "catalogMatches": true,
+    "revision": 99,
+    "checkedKeyRefs": 3,
+    "pluginFilesVerified": 6,
+    "pdfRead": 11,
+    "imageRoles": 17,
+    "uniqueImageIDs": 15
+  },
+  "history": {
+    "learning": {
+      "policy": 1,
+      "consent": 2,
+      "memory": 2,
+      "method": 1,
+      "ledger": 6,
+      "review": 6,
+      "candidate": 5,
+      "receipt": 3
+    },
+    "reviewStates": {
+      "failed": 1,
+      "done": 5
+    },
+    "consentModes": {
+      "shadow": 2
+    },
+    "policyLimits": {
+      "shadow": 1
+    },
+    "readableJournalLines": {
+      "projects": 300,
+      "assets": 212
+    },
+    "diskPackages": [
+      {
+        "revision": "98",
+        "verified": 6,
+        "exceptions": []
+      },
+      {
+        "revision": "99",
+        "verified": 6,
+        "exceptions": []
+      },
+      {
+        "revision": "99",
+        "verified": 6,
+        "exceptions": []
+      },
+      {
+        "revision": "99",
+        "verified": 6,
+        "exceptions": []
+      },
+      {
+        "revision": "99",
+        "verified": 6,
+        "exceptions": []
+      }
+    ]
+  },
+  "isolatedTests": {
+    "data": "synthetic",
+    "upstream": "mock",
+    "workbenchPluginCounts": [
+      13,
+      14
+    ],
+    "ontologyQueriesPerWorkbench": 5,
+    "routeCases": 4,
+    "learning": [
+      "off",
+      "manual",
+      "shadow"
+    ],
+    "autoApply": false,
+    "print": [
+      {
+        "engine": "standard",
+        "state": "ready",
+        "width": 8876,
+        "height": 1495,
+        "dpi": 75,
+        "bleed": 3,
+        "pages": 1
+      },
+      {
+        "engine": "dual-v1",
+        "state": "ready",
+        "width": 8876,
+        "height": 1495,
+        "dpi": 75,
+        "bleed": 3,
+        "pages": 1
+      }
+    ],
+    "dualPng": [
+      7680,
+      1280
+    ],
+    "pptSameId": [
+      "content",
+      "photos"
+    ],
+    "busy": [
+      "queued",
+      "running",
+      "content",
+      "photos",
+      "unknown"
+    ],
+    "canaryTests": {
+      "passed": 4,
+      "runtime": "fake"
+    }
+  }
+}
