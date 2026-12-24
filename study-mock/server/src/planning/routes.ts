@@ -1,3 +1,4 @@
+import { registerCourseDrafts } from './course-drafts.ts';
 import { restore } from './restore.ts';
 import { actorOf } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
@@ -63,6 +64,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const doc = stored ? upgradeDoc(stored) : seedDoc(project, now());
     return { project, doc };
   };
+
+  registerCourseDrafts(app, ctx, load);
 
   const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
   const bookView = (doc: PlanningDoc, project: ProjectRecord, audience: Audience, render = false) => {

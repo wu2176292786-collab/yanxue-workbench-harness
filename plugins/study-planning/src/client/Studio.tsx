@@ -418,7 +418,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
 
     <main ref={body} className="sp-body">
       {view === 'requirements' && <RequirementsStage ctx={ctx} />}
-      {view === 'curriculum' && <CurriculumStage ctx={ctx} />}
+      {view === 'curriculum' && <CurriculumStage key={snap.projectId} ctx={ctx} />}
       {view === 'resources' && <ResourcesStage ctx={ctx} />}
       {view === 'proposal' && <ProposalStage ctx={ctx} />}
       {view === 'handbook' && <ArtifactsStage ctx={ctx} />}

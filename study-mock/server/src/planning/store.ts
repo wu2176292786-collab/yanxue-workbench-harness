@@ -1,3 +1,4 @@
+import { fileDrafts, postgresDrafts, type CourseDraftStore } from './course-draft-store.ts';
 /**
  * 策划文档存储，和项目存储同样的双驱动：
  *   JsonlPlanningStore     — data/planning.jsonl，每次写入追加一行完整文档，启动时回放（最后一行为准）
@@ -13,6 +14,7 @@ import type { PlanningDoc } from './model.ts';
 type Revision = Pick<PlanningDoc, 'revision' | 'updatedBy' | 'updatedAt'>;
 
 export interface PlanningStore {
+  readonly drafts: CourseDraftStore;
   history(projectId: string): Promise<Revision[]>;
   snapshot(projectId: string, revision: number): Promise<PlanningDoc | null>;
   get(projectId: string): Promise<PlanningDoc | null>;
@@ -26,12 +28,14 @@ export interface PlanningStore {
 interface Line { kind: 'put' | 'delete'; projectId: string; doc?: PlanningDoc }
 
 export class JsonlPlanningStore implements PlanningStore {
+  readonly drafts: CourseDraftStore;
   private readonly filePath: string;
   private docs = new Map<string, PlanningDoc>();
   private positions = new Map<string, Map<number, Revision & { offset: number; length: number }>>();
 
   constructor(filePath: string) {
     this.filePath = filePath;
+    this.drafts = fileDrafts(filePath);
     mkdirSync(dirname(filePath), { recursive: true });
     if (!existsSync(filePath)) return;
     // Index byte offsets rather than retaining every document in memory.
@@ -120,16 +124,19 @@ export class JsonlPlanningStore implements PlanningStore {
   }
 
   async delete(projectId: string): Promise<void> {
+    await this.drafts.deleteProject(projectId);
     if (!this.docs.has(projectId)) return;
     this.append({ kind: 'delete', projectId });
   }
 }
 
 export class PostgresPlanningStore implements PlanningStore {
+  readonly drafts: CourseDraftStore;
   private readonly pool: PgPool;
 
   constructor(pool: PgPool) {
     this.pool = pool;
+    this.drafts = postgresDrafts(pool);
   }
 
   async history(projectId: string) {
@@ -173,6 +180,7 @@ export class PostgresPlanningStore implements PlanningStore {
   }
 
   async delete(projectId: string): Promise<void> {
+    await this.drafts.deleteProject(projectId);
     await this.pool.query('DELETE FROM project_planning WHERE project_id = $1', [projectId]);
   }
 }

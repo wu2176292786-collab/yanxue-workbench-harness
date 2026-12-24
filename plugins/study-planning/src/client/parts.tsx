@@ -17,13 +17,14 @@ export interface FormField {
  * 行内编辑表单。保存失败（比如版本冲突）时表单不关闭、输入不丢，用户核对后可以再提交。
  * onSave 返回 true 表示已保存。
  */
-export function EditForm({ title, fields, initial, busy, onSave, onCancel, onDelete }: {
+export function EditForm({ title, fields, initial, busy, onSave, onCancel, onKeep, onDelete }: {
   title: string
   fields: FormField[]
   initial: Record<string, string>
   busy: boolean
   onSave: (values: Record<string, string>) => Promise<boolean>
   onCancel: () => void
+  onKeep?: (values: Record<string, string>) => Promise<boolean>
   onDelete?: () => Promise<boolean>
 }) {
   const [values, setValues] = useState(initial)
@@ -56,6 +57,8 @@ export function EditForm({ title, fields, initial, busy, onSave, onCancel, onDel
     <div className="sp-form-actions">
       {onDelete && <button type="button" className="sp-btn danger" disabled={busy} onClick={() => { void onDelete().then(ok => { if (ok) onCancel() }) }}>删除</button>}
       <span className="sp-grow" />
+      {onKeep && values.kind === 'course' && <button type="button" className="sp-btn" disabled={busy}
+        onClick={() => void onKeep(values).then(ok => { if (ok) onCancel() })}>暂存私有草稿</button>}
       <button type="button" className="sp-btn" onClick={onCancel}>取消</button>
       <button type="submit" className="sp-btn primary" disabled={busy}>{busy ? '保存中…' : '保存'}</button>
     </div>
