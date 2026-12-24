@@ -64,6 +64,10 @@ WORKDIR /src
 COPY runtime/package.json runtime/package-lock.json ./runtime/
 RUN cd runtime && npm ci --omit=dev --no-audit --no-fund --fetch-retries=10 --fetch-timeout=120000
 
+# The pinned loader splits large plugin bundles without replaying scripts.
+COPY deploy/images/harness/patch-plugin-loading.mjs /tmp/patch-plugin-loading.mjs
+RUN node /tmp/patch-plugin-loading.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
+
 # Filter MiniMax tool markup at the assistant chat renderer (live and replay).
 COPY deploy/images/harness/patch-chat-text.mjs /tmp/patch-chat-text.mjs
 RUN node /tmp/patch-chat-text.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js \

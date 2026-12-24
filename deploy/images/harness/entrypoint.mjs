@@ -22,7 +22,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { composeProfilePatch, extractUserLayer } from './user-layer.mjs'
+import { composeProfilePatch, extractUserLayer, normalizeRoutedBase, routeProfile } from './user-layer.mjs'
 import { applyBuiltinPluginControls } from './plugin-controls.mjs'
 import { channelAspects, chooseEditModel, loadImageCapabilities, sizesTable } from './image-capabilities.mjs'
 
@@ -113,7 +113,7 @@ let imageProfilePatch = ''
 try {
   imageProfilePatch = readFileSync(join(IMAGE_PROFILE, 'cordis.patch.yml'), 'utf8')
 } catch { /* 下面按空处理；profile 缺失已在上面 fail */ }
-const extractedUserLayer = extractUserLayer(savedProfilePatch, imageProfilePatch)
+const extractedUserLayer = extractUserLayer(normalizeRoutedBase(savedProfilePatch, imageProfilePatch), imageProfilePatch)
 let savedUserPatch = extractedUserLayer.userLayer
 
 // profile 由镜像提供，但 dsh 每次启动都会重写 <profile>/cordis.yml（Loader 的
@@ -448,6 +448,11 @@ async function applyPlatformConfig() {
     rmSync(bundleLink, { recursive: true, force: true })
     symlinkSync(PLATFORM_BUNDLE_DIR, bundleLink, 'dir')
 
+    // 有路由才换默认值。原模板保留单模型，目录不可用时仍能启动。
+    const routed = routeProfile(imageProfilePatch, savedProfilePatch, fetched)
+    if (routed !== imageProfilePatch) {
+      writeFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), routed, { mode: 0o600 })
+    }
     restoreUserPatch(fetched)
     if (fetched !== null && fetched.revision !== undefined) {
       writeFileSync(PLATFORM_REVISION_FILE, `${String(fetched.revision)}\n`, { mode: 0o600 })

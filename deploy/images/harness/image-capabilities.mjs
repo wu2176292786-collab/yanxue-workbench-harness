@@ -88,10 +88,19 @@ export function channelAspects(caps, modelIds) {
     .map((aspect) => ({ ...aspect, ratio: ratioOf(aspect.label) ?? 1 }))
 }
 
-/** dsh-image-gen 的 openaiCompatSizes 形状：{ '1:1': { '1K': '1024x1024' } }。 */
+/**
+ * dsh-image-gen 的 openaiCompatSizes 形状：{ '1:1': { '1K': '1024x1024' } }。
+ * 2026-12-22 起带 size2k 的比例同时发 '2K' 档：宿主工作台的品质选择器会把
+ * 两档都列出来且默认选 2K（openAICompatStudioProfile 的既有逻辑），用户可手动
+ * 降回 1K；表内档位按 rank 升序排列，未指定档位时落在最低的 1K（预算语义）。
+ */
 export function sizesTable(aspects) {
   const table = {}
-  for (const aspect of aspects) table[aspect.label] = { '1K': aspect.size }
+  for (const aspect of aspects) {
+    const tiers = { '1K': aspect.size }
+    if (typeof aspect.size2k === 'string' && aspect.size2k.length > 0) tiers['2K'] = aspect.size2k
+    table[aspect.label] = tiers
+  }
   return table
 }
 

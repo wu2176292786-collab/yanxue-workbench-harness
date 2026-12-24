@@ -75,3 +75,40 @@ export function composeProfilePatch(imageBase, userLayer) {
   if (user === '') return `${base}\n`
   return `${base}\n\n${USER_LAYER_MARKER}\n${user}\n`
 }
+
+// dsh 的模型选择器会直接改 profile 的默认行。只从已知 provider 中取模型名，
+// 不把旧 profile 的其它设置带回新镜像。标记用于识别用户后来手动选回 Flash。
+const ROUTE_MARK = '# yx: text route enabled\n'
+const MODEL_ENTRY = /^- id: agent-default-model\n(?:[ #][^\n]*\n)*?    provider: minimax-cn\n    model: ["']?([A-Za-z0-9][A-Za-z0-9._:-]{0,127})["']? *$/gm
+const FLASH = 'MiniMax-M3.1-Flash'
+
+function selectedModel(text) {
+  return [...text.matchAll(MODEL_ENTRY)].at(-1)?.[1]
+}
+
+function replaceBaseModel(text, model) {
+  return text.replace(new RegExp(MODEL_ENTRY.source, 'm'), entry =>
+    entry.replace(/    model: .*$/, '    model: ' + JSON.stringify(model)))
+}
+
+/** 去掉本脚本写入的默认值，避免下次启动时被误判为损坏的历史副本。 */
+export function normalizeRoutedBase(text, base) {
+  if (!text.startsWith(ROUTE_MARK) || selectedModel(base) !== FLASH) return text
+  const original = text.slice(ROUTE_MARK.length)
+  const entry = [...base.matchAll(MODEL_ENTRY)][0][0]
+  const restored = original.replace(new RegExp(MODEL_ENTRY.source, 'm'), () => entry)
+  return restored.startsWith(base.trimEnd()) ? restored : text
+}
+
+/** 仅目录有相应文字模型时才启用。额外的用户层仍然最后生效。 */
+export function routeProfile(base, saved, catalog) {
+  if (selectedModel(base) !== FLASH || !Array.isArray(catalog?.models)) return base
+  const available = new Set(catalog.models.filter(m => m?.kind === 'text').map(m => m.id))
+  const previous = selectedModel(saved)
+  // 旧版选择器保存时会重排序列化 YAML。选回旧默认 Flash 后模型名与模板
+  // 相同，但已保存的 profile 不再以模板开头。无法区分时保留个人选择。
+  const manual = previous && (previous !== FLASH || !saved.trim().startsWith(base.trimEnd()))
+  const chosen = manual && available.has(previous) ? previous : 'yx-agent'
+  if (!available.has(chosen)) return base
+  return ROUTE_MARK + replaceBaseModel(base, chosen)
+}
