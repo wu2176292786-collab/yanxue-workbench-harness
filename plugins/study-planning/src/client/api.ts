@@ -1,7 +1,7 @@
 /**
  * 策划工作台数据层。全部走 dsh-study-material-design 已有的同源代理
  * `/study/api/projects/:id/planning/*`（实例里由它带上租户凭据转给研学数据后端），
- * 前端不传任何用户或租户编号。契约与 study-mock/server/src/planning 对齐。
+ * 账号身份由服务端确认，前端只在分享时选择接收成员。契约与 study-mock/server/src/planning 对齐。
  */
 
 export type StageKey = 'requirements' | 'curriculum' | 'resources' | 'proposal' | 'handbook' | 'delivery'
@@ -298,7 +298,11 @@ export interface Handbook {
   chapterFacts?: Record<string, string>
 }
 export type Version = Pick<Snapshot, 'revision' | 'updatedAt' | 'updatedBy'>
+export interface DraftMember { userId: string; name: string; shared: boolean }
+export type SharedSummary = Pick<CourseDraft, 'taskId' | 'day' | 'expiresAt'>
+export type SharedCourse = Omit<CourseDraft, 'shares' | 'version'>
 export interface CourseDraft {
+  shares?: { userId: string }[]
   taskId: string
   version: string
   baseRevision: number
@@ -342,7 +346,11 @@ export const planningApi = {
   courseCheck: (id: string, batch: string) => request<CourseCheck>('GET',
     `projects/${encodeURIComponent(id)}/planning/course-check/${encodeURIComponent(batch)}`),
   courseSuggestions: (id: string) => request<{ suggestions: CourseSuggestion[] }>('GET', draftPath(id) + '/suggestions'),
-  drafts: (id: string) => request<{ drafts: CourseDraft[] }>('GET', draftPath(id)),
+  drafts: (id: string) => request<{ drafts: CourseDraft[]; shared: SharedSummary[]; canShare: boolean }>('GET', draftPath(id)),
+  members: (id: string, taskId: string) => request<{ members: DraftMember[] }>('GET', draftPath(id) + '/share?taskId=' + encodeURIComponent(taskId)),
+  share: (id: string, { taskId, version }: CourseDraft, userId: string, grant: boolean) =>
+    request<{ draft: CourseDraft }>('POST', draftPath(id) + '/share', { taskId, version, userId, grant }),
+  shared: (id: string, taskId: string) => request<{ draft: SharedCourse }>('GET', draftPath(id) + '/shared/' + encodeURIComponent(taskId)),
   keepDraft: (id: string, body: Record<string, unknown>) => request<{ draft: CourseDraft }>('POST', draftPath(id), body),
   discardDraft: (id: string, { taskId, version }: CourseDraft) => request('POST', draftPath(id) + '/discard', { taskId, version }),
   history: (id: string) => request<{ versions: Version[] }>('GET', `projects/${encodeURIComponent(id)}/planning/history`),

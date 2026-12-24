@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { can } from '../workspaces/model.ts';
 import { actorOf } from '../browser-proof.ts';
 import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
@@ -44,14 +45,63 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     if (project.status !== 'active' || (!req.tenant && !project.workspaceId && project.userId !== req.user?.id)) throw missing();
     const key = { projectId: project.projectId, owner, scope: project.workspaceId ? 'workspace:' + project.workspaceId : owner };
     const store = ctx.planningStore!.drafts;
+    const workspace = !req.tenant && req.user && project.workspaceId;
+    const team = workspace && ctx.draftMembers ? await ctx.draftMembers(workspace) : [];
+    const members = team.filter(m => m.status === 'active' && can(m.role, 'write'));
     const active = (await store.list(key)).filter(d => d.expiresAt > now());
     const drafts = active.filter((d): d is EditableCourse => !('changes' in d));
     const suggestions = active.filter(d => 'changes' in d);
-    return { key, doc, drafts, store, suggestions };
+    for (const draft of drafts) {
+      if (draft.shares) draft.shares = draft.shares.filter(s => members.some(m => m.userId === s.userId && m.updatedAt === s.updatedAt));
+    }
+    return { key, doc, drafts, store, suggestions, members };
   }
+  async function shared(req: FastifyRequest, { key, members, store }: Awaited<ReturnType<typeof access>>) {
+    const member = members.find(m => m.userId === req.user?.id);
+    if (!member) return [];
+    // 绑定本次成员资格。退出再加入，或角色变化后重新获得写权，均需重新授权。
+    const rows = await store.shared(key, { userId: member.userId, updatedAt: member.updatedAt });
+    return rows.filter(d => d.expiresAt > now());
+  }
+  app.get(path + '/shared/:taskId', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { taskId } = req.params as { taskId: string };
+    const current = (await shared(req, await access(req))).find(d => d.taskId === taskId);
+    if (!current) throw missing();
+    const { shares, version, ...draft } = current;
+    return { draft };
+  });
+  app.get(path + '/share', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { drafts, members } = await access(req);
+    const draft = drafts.find(d => d.taskId === (req.query as { taskId?: string }).taskId);
+    if (!draft) throw missing();
+    const others = members.filter(m => m.userId !== req.user?.id);
+    return { members: await Promise.all(others.map(async ({ userId, updatedAt }) => ({
+      userId, name: await ctx.draftMemberName?.(userId) || '未命名成员',
+      shared: !!draft.shares?.some(m => m.userId === userId && m.updatedAt === updatedAt),
+    }))) };
+  });
+  app.post(path + '/share', async req => {
+    const { drafts, members, key, store } = await access(req);
+    const { taskId, version, userId, grant } = (req.body ?? {}) as Record<string, unknown>;
+    const before = drafts.find(d => d.taskId === taskId);
+    if (!before) throw missing();
+    if (before.version !== version) throw conflict();
+    const member = members.find(m => m.userId === userId);
+    if (!member || member.userId === req.user?.id || typeof grant !== 'boolean') throw invalid();
+    const shares = (before.shares ?? []).filter(m => m.userId !== userId);
+    if (grant) shares.push({ userId: member.userId, updatedAt: member.updatedAt });
+    const draft = { ...before, version: randomUUID(), shares };
+    if (before.expiresAt <= now() || !await store.replace(key, before, draft)) throw conflict();
+    return { draft };
+  });
   app.get(path, async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    return { drafts: (await access(req)).drafts };
+    const state = await access(req);
+    const received = await shared(req, state);
+    return { drafts: state.drafts, canShare: state.members.length > 0,
+      shared: received.map(({ taskId, day, expiresAt }) => ({ taskId, day, expiresAt })) };
   });
   app.get(path + '/suggestions', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
@@ -85,7 +135,7 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     if (before && isDeepStrictEqual(before.values, next)) return { draft: before };
     if (isDeepStrictEqual(original, next)) throw invalid();
     const editedAt = now();
-    const draft = { taskId: before?.taskId ?? randomUUID(), version: randomUUID(), baseRevision: baseRevision!,
+    const draft = { shares: before?.shares, taskId: before?.taskId ?? randomUUID(), version: randomUUID(), baseRevision: baseRevision!,
       day, itemId, original, values: next, editedAt, expiresAt: editedAt + 7 * 86400000 };
     if (!await store.replace(key, before, draft)) throw conflict();
     return { draft };

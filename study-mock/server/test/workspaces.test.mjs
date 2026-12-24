@@ -482,6 +482,19 @@ test('私有课程草稿仅同一成员可见，旧版本不能覆盖，撤权�
   f.checked(await update('哺乳动物', device.token), 404);
 });
 
+async function openCurriculum(f, path, token) {
+  const before = { NODE_ENV: process.env.NODE_ENV, YX_LOCAL_TRUST_BROWSER: process.env.YX_LOCAL_TRUST_BROWSER };
+  try {
+    Object.assign(process.env, { NODE_ENV: 'test', YX_LOCAL_TRUST_BROWSER: '1' });
+    f.checked(await f.req('POST', path + '/ahead', { expectedRevision: 0, through: 'curriculum' }, token), 200);
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 test('课程回执只允许原主体核对，降为只读后停止返回结果', async t => {
   const f = await fixture();
   t.after(() => f.app.close());
@@ -494,16 +507,7 @@ test('课程回执只允许原主体核对，降为只读后停止返回结果',
   const { projectId } = f.checked(await f.req('POST', '/api/projects',
     { name: '湿地观察', workspaceId: team.id }, owner.token), 201).project;
   const path = `/api/projects/${projectId}/planning`;
-  const before = { NODE_ENV: process.env.NODE_ENV, YX_LOCAL_TRUST_BROWSER: process.env.YX_LOCAL_TRUST_BROWSER };
-  try {
-    Object.assign(process.env, { NODE_ENV: 'test', YX_LOCAL_TRUST_BROWSER: '1' });
-    f.checked(await f.req('POST', path + '/ahead', { expectedRevision: 0, through: 'curriculum' }, owner.token), 200);
-  } finally {
-    for (const [key, value] of Object.entries(before)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
+  await openCurriculum(f, path, owner.token);
   const save = token => f.req('PATCH', path, {
     courseDraft: true, courseProjectId: projectId, expectedRevision: 1, idempotencyKey: 'course-identity',
     itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '10:00', title: '观察候鸟' }] },
@@ -521,4 +525,88 @@ test('课程回执只允许原主体核对，降为只读后停止返回结果',
   assert.equal(revoked.statusCode, 403);
   assert.doesNotMatch(revoked.body, /观察候鸟|savedRevision/);
   assert.equal(f.checked(await f.req('GET', path, undefined, owner.token), 200).revision, 2);
+});
+
+test('创建者仅向指定在职编辑开放只读差异，撤销和撤权立即阻断旧入口', async t => {
+  const { app, req, checked, login, loginDirect } = await fixture();
+  t.after(() => app.close());
+  const admin = await login('13800008001');
+  const team = checked(await req('POST', '/api/workspaces', { name: '课程组' }, admin.token), 201).workspace;
+  const member = async phone => {
+    const invite = checked(await req('POST', `/api/workspaces/${team.id}/invites`, { phone, role: 'editor' }, admin.token), 201);
+    const account = await login(phone);
+    checked(await req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, account.token), 200);
+    return account;
+  };
+  const creator = await member('13800008002');
+  const recipient = await member('13800008003');
+  const device = await loginDirect('13800008003');
+  const outsider = await login('13800008004');
+  checked(await req('POST', '/api/workspaces', { name: '其他企业' }, outsider.token), 201);
+  const project = checked(await req('POST', '/api/projects', { name: '试课', workspaceId: team.id }, admin.token), 201).project;
+  const root = `/api/projects/${project.projectId}/planning`;
+  const path = root + '/course-drafts';
+  await openCurriculum({ checked, req }, root, admin.token);
+  const agent = { 'x-yx-actor': 'agent' };
+  const saved = checked(await req('PATCH', root, { expectedRevision: 1, itinerary: { upsert: [
+    { day: 1, title: '项目原课', startAt: '09:00', endAt: '10:00' },
+  ] } }, admin.token, agent), 200);
+  const { itemId } = saved.itinerary[0];
+  const pending = await req('PATCH', root, { expectedRevision: 2, courseDraft: true, courseProjectId: project.projectId,
+    idempotencyKey: 'share-test', itinerary: { upsert: [{ itemId, endAt: '10:30' }] } }, creator.token, agent);
+  assert.equal(pending.json().error, 'course_confirmation_required');
+  const [suggestion] = checked(await req('GET', path + '/suggestions', undefined, creator.token), 200).suggestions;
+  checked(await req('POST', path + '/share', { taskId: suggestion.taskId, version: suggestion.version,
+    userId: recipient.user.id, grant: true }, creator.token), 404);
+  const body = { day: 1, baseRevision: 2, itemId, values: { kind: 'course', title: '私有目标' }, shares: [recipient.user.id] };
+  let { draft } = checked(await req('POST', path, body, creator.token), 200);
+  const list = async account => checked(await req('GET', path, undefined, account.token), 200);
+  const open = (account, headers) => req('GET', path + '/shared/' + draft.taskId, undefined, account.token, headers);
+  const share = (account, grant, userId = recipient.user.id) => req('POST', path + '/share',
+    { taskId: draft.taskId, version: draft.version, userId, grant, owner: creator.user.id }, account.token);
+  assert.deepEqual((await list(recipient)).shared, []);
+  checked(await open(recipient), 404);
+  const { members } = checked(await req('GET', path + '/share?taskId=' + draft.taskId, undefined, creator.token), 200);
+  assert.deepEqual(members.map(m => m.userId).sort(), [recipient.user.id, admin.user.id].sort());
+  checked(await share(creator, true, outsider.user.id), 400);
+  checked(await share(admin, true), 404);
+  const original = draft;
+  draft = checked(await share(creator, true), 200).draft;
+  assert.equal(draft.expiresAt, original.expiresAt);
+  assert.equal(draft.editedAt, original.editedAt);
+  assert.deepEqual((await list(admin)).shared, []);
+  const inbox = await list(device);
+  assert.deepEqual(inbox.drafts, []);
+  assert.deepEqual(inbox.shared.map(d => d.taskId), [draft.taskId]);
+  assert.deepEqual(checked(await req('GET', path + '/suggestions', undefined, device.token), 200).suggestions, []);
+  assert.doesNotMatch(JSON.stringify(inbox), /私有目标/);
+  assert.equal(checked(await open(device), 200).draft.values.title, '私有目标');
+  checked(await open(admin), 404);
+  checked(await open(outsider), 404);
+  checked(await open(device, { 'x-yx-actor': 'agent' }), 403);
+  checked(await share(recipient, true, admin.user.id), 404);
+  checked(await req('POST', path, draft, recipient.token), 404);
+  checked(await req('POST', path + '/discard', draft, recipient.token), 404);
+  draft = checked(await share(creator, false), 200).draft;
+  checked(await open(device), 404);
+  assert.deepEqual((await list(recipient)).shared, []);
+  draft = checked(await share(creator, true), 200).draft;
+  const changeRole = role => req('PATCH', `/api/workspaces/${team.id}/members/${recipient.user.id}`, { role }, admin.token);
+  checked(await changeRole('viewer'), 200);
+  checked(await open(device), 403);
+  assert.deepEqual((await list(creator)).drafts[0].shares, []);
+  checked(await share(creator, true), 400);
+  checked(await changeRole('editor'), 200);
+  checked(await open(device), 404);
+  draft = checked(await share(creator, true), 200).draft;
+  checked(await req('DELETE', `/api/workspaces/${team.id}/members/${recipient.user.id}`, undefined, admin.token), 200);
+  checked(await open(device), 404);
+  draft = checked(await share(creator, true, admin.user.id), 200).draft;
+  checked(await open(admin), 200);
+  t.mock.timers.enable({ apis: ['Date'], now: draft.expiresAt });
+  checked(await open(admin), 404);
+  assert.deepEqual((await list(admin)).shared, []);
+  const current = checked(await req('GET', root, undefined, admin.token), 200);
+  assert.equal(current.revision, 2);
+  assert.deepEqual(current.itinerary, saved.itinerary);
 });
