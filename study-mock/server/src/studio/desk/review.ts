@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
-import { assertAssets, appendVersion, assertEditable, current, getItem, itemCommands, items } from './items.ts';
+import { assertAssets, copyVersion, assertEditable, current, getItem, items } from './items.ts';
 import type { DeskCommands, DeskContext } from './types.ts';
 
 interface Stamp { authorId: string; createdAt: number }
@@ -78,12 +78,6 @@ export const reviewCommands: DeskCommands = {
     const source = item?.versions.find(v => v.version > 0 && v.version === version);
     if (!item || !source) throw new HttpError(409, 'version_unavailable', '找不到此件的已保存版本');
     assertAssets(ctx, source.design);
-    // 独立编号，不继承原清单行、审批记录或定稿状态。
-    itemCommands.createItem!(ctx, {materialId:item.materialId, sizeIndex:item.sizeIndex});
-    const copy = items(ctx.state).at(-1)!;
-    copy.quantity = item.quantity;
-    copy.perStudent = item.perStudent;
-    if (source.facts) copy.versions[0]!.facts=source.facts;
-    appendVersion(ctx, copy, structuredClone(source.design));
+    copyVersion(ctx,item,source,structuredClone(source.design));
   },
 };

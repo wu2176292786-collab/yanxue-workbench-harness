@@ -104,3 +104,21 @@ test('人工改成新简报值后再改回原校名，仍按本版实际核准�
   assert.deepEqual(after.effectiveFinalIds,[]);
   assert.equal(after.factChanges[target.itemId][0].from,'东湖小学');
 });
+
+test('按历史版本恢复胸牌和保留冲突副本，使用原版印量并重新提示复核',async t=>{
+  const {send,add,read}=await setup(t);
+  const badge=await add('badge');
+  const original=read().state.items[0].versions[1];
+  const after=await send('saveBrief',{version:read().brief.version,edits:{headcount:'130'},confirm:true});
+  const synced=await send('reviewFacts',{...badge,briefVersion:after.brief.version,action:'sync'});
+  assert.equal(synced.state.items[0].quantity,130);
+  for (const command of ['restoreCopy','copyDraft']) {
+    const copy=await send(command,{...badge,design:original.design,expectedActorId:synced.access.actorId});
+    const item=copy.state.items.at(-1);
+    assert.equal(item.quantity,120);
+    assert.equal(item.versions[1].quantity,120);
+    assert.equal(copy.factChanges[item.id][0].key,'headcount');
+    assert.equal(copy.factChanges[item.id][0].after,'130');
+  }
+  assert.deepEqual(synced.state.items[0].versions.map(v=>v.quantity),[120,120,130]);
+});

@@ -24,6 +24,7 @@ export interface Design {
   background: AssetRef | null;
 }
 export interface DesignVersion {
+  quantity?: number;
   facts?: Facts;
   version: number;
   authorId: string;
@@ -150,11 +151,23 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
     facts.name=latest.name;
   }
   if (design.date===latest.activityDate) facts.activityDate=latest.activityDate;
-  const next = {facts,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
+  const next = {facts,quantity:item.quantity,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
   item.versions.push(next);
   item.status = 'editing';
   ctx.state.recentId = item.id;
   return next;
+}
+
+// 副本使用独立编号，不继承原清单行、审批或定稿。旧库按人印制的胸牌从原版人数回填。
+export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,design:Design) {
+  itemCommands.createItem!(ctx,{materialId:item.materialId,sizeIndex:item.sizeIndex});
+  const copy=items(ctx.state).at(-1)!;
+  const count=Number(source.facts?.headcount);
+  copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
+  copy.perStudent=item.perStudent;
+  current(copy).quantity=copy.quantity;
+  if (source.facts) current(copy).facts=source.facts;
+  appendVersion(ctx,copy,design);
 }
 
 export const itemCommands: DeskCommands = {
@@ -179,12 +192,13 @@ export const itemCommands: DeskCommands = {
     const activity=activityLine(facts);
     const design = {title:'',background:null,activity:activity.length<=200 ? activity : '',
       date:facts.activityDate.length<=200 ? facts.activityDate : ''};
+    const quantity=row?.quantity ?? (perStudent ? Number(facts.headcount) : 1);
     all.push({
       id: randomUUID(), number: all.length + 1,
       name: materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name,
       materialId: material.id, sizeIndex,
-      rowId: row?.id ?? null, perStudent, quantity: row?.quantity ?? (perStudent ? Number(facts.headcount) : 1), status: 'pending', removedAt: null,
-      versions: [{version: 0, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
+      rowId: row?.id ?? null, perStudent, quantity, status: 'pending', removedAt: null,
+      versions: [{version: 0, quantity, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
     });
     ctx.state.items = all;
   },

@@ -22,6 +22,7 @@ export interface Design {
   background: AssetRef | null;
 }
 export interface DesignVersion {
+  quantity?: number;
   version: number;
   authorId: string;
   createdAt: number;

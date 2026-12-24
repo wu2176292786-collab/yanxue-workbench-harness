@@ -36,7 +36,7 @@ function differences(before:Design, after:Design) {
 
 function Proof({item, v}: {item:DeskItem; v:DesignVersion}) {
   return <div>
-    <b>第 {v.version} 版</b>
+    <b>第 {v.version} 版{v.quantity!=null && ' · '+v.quantity+' 份'}</b>
     <small>作者 {by(v)}</small>
     <DesignPreview item={{...item,versions:[v]}} design={v.design}/>
   </div>
