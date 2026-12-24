@@ -26,8 +26,9 @@ import { bindPhoto, checkCount, markFrameChoice, rollFrame } from './deck-plan.t
  * - 生产模式禁用 /test-slide 调试页；非预期 500 错误脱敏返回。
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createHash } from 'node:crypto'
-import { createReadStream, readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { GenerationJobs, atomicSave, type Context } from './generation-jobs.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, readFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join, dirname, extname, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
@@ -140,6 +141,15 @@ class TenantQuotaGate {
 }
 
 const quotaGate = new TenantQuotaGate()
+class JobError extends Error {
+  status:number
+  outcome:'conflict'|'failed'|'stopped'
+  constructor(message:string,status:number,outcome:'conflict'|'failed'|'stopped'=status===409?'conflict':'failed'){
+    super(message)
+    this.status=status
+    this.outcome=outcome
+  }
+}
 
 // ── HTTP 工具 ─────────────────────────────────────────────
 
@@ -310,9 +320,9 @@ function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
   }
   // Stable across restarts. Never attach a late result to a different revision.
   const revision = () => createHash('sha256').update(JSON.stringify(state)).digest('hex').slice(0, 24)
-  let generating = false
+  const jobs = new GenerationJobs(userDir)
   function saveState() {
-    writeFileSync(stateFile, JSON.stringify(state, null, 2))
+    atomicSave(stateFile,state)
   }
 
   function palette(design = state.design ?? classic): Palette {
@@ -428,7 +438,7 @@ function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
 
   function statePayload() {
     return {
-      document:doc, paper:book ? paper() : undefined, edited:state.edited,
+      job:jobs.get(), document:doc, paper:book ? paper() : undefined, edited:state.edited,
       design: state.design ?? classic, designCatalog:catalog, theme: state.theme,
       seedColor: state.seedColor,
       derived: { ink: palette().ink, accent: palette().accent, accent2: palette().accent2 },
@@ -511,117 +521,181 @@ function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
         return
       }
 
-      if (path === '/api/content/generate' && req.method === 'POST') {
-        const b = await body(req)
-        const count = b.pageCount
-        if (b.paper !== undefined && (!book || !isPaper(b.paper))) { json(req, res, {error:'纸张选择无效'},400);return }
-        if (book && count!==undefined && (!checkCount(count) || count<6)) { json(req, res, {error:'手册须为 6 至 40 页'},400);return }
-        if (count !== undefined && !checkCount(count)) { json(req, res, { error: '总页数须为 5 至 40 的整数' }, 400); return }
-        const original = revision()
-        if (generating || (b.expectedRevision !== undefined && original !== b.expectedRevision)) {
-          json(req, res, { error: '已有生成任务或原稿已变化，请重新打开设计窗口' }, 409); return
-        }
-        const rawBrief = typeof b.brief === 'string' ? b.brief.trim() : ''
-        const brief = book ? rawBrief : schoolText(rawBrief)
-        if (!brief) { json(req, res, { error: '先用一句话说清活动' }, 400); return }
-        if (rawBrief.length > 4000) { json(req, res, { error: '活动描述过长（最多 4000 字）' }, 400); return }
-        let facts: Facts
-        try {
-          // In-workspace rewrites keep the original reference, including after restart.
-          facts = book ? { stops: [] } : b.projectFacts === undefined ? state.projectFacts ?? { stops: [] } : validateFacts(b.projectFacts)
-          if (!book) checkCapacity(timelines([], facts).length, count as number | undefined)
-        } catch (e) {
-          if (!(e instanceof ReviewError)) throw e
-          json(req, res, { error: e.message, rule: e.rule.key }, e.status)
-          return
-        }
-        if (!llmReady()) { json(req, res, { error: '未配置文本模型（YX_DECK_LLM_KEY）。生图密钥只含图像模型，不能写文案。' }, 503); return }
-        const gate = quotaGate.acquirePaid(tenantId, 'llm')
-        if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
-        try {
-          generating = true
-          const { specs, retried } = book
-            ? await generateBook(brief,(count as number|undefined) ?? state.pageCount,chatOnce)
-            : await generateContent(brief,count as number|undefined,facts,b.retry !== false).then(({content,retried})=>({
-                specs:contentToSpecs(content,count as number|undefined,facts), retried
-              }))
-          if (original !== revision()) { json(req, res, { error: '原稿已被修改，未覆盖新内容' }, 409); return }
-          const rand = rng(Date.now() % 100000)
-          const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
-          let prevT: TreatmentKind | undefined
-          state.pages = specs.map((spec) => {
-            const page = { ...spec } as SlideSpec
-            if (page.kind !== 'cover' && page.kind !== 'closing') {
-              const pool = page.kind === 'collage' ? ['torn', 'stamp', 'polaroid'] as const : suitableTreatments(ASPECT[page.kind] ?? 1.2)
-              let t = pool[Math.floor(rand() * pool.length)]!
-              let guard = 0
-              while (t === prevT && guard++ < 6) t = pool[Math.floor(rand() * pool.length)]!
-              page.treatment = t
-              prevT = t
-              page.seed = Math.floor(rand() * 90000) + 1000
-            }
-            return page
-          })
-          if (!book) state.projectFacts = facts
-          if (book && isPaper(b.paper)) state.paper=b.paper
-          if (book) state.edited=true
-          state.pageCount = state.pages.length
-          if (state.design) state.design.layouts = {}
-          state.pageOverrides = undefined
-          state.itemOverrides = undefined
-          slideCache.clear()
-          saveState()
-          const previews = await previewAll()
-          json(req, res, { ok: true, retried, revision: revision(), pageCount: state.pages.length, title: (state.pages[0] as {title:string}).title, document:doc, state: statePayload(), previews })
-        } catch (error) {
-          if (error instanceof ReviewError) json(req, res, { error: error.message, rule: error.rule.key }, error.status)
-          else json(req, res, { error: error instanceof Error ? error.message : '文案生成失败' }, 502)
-        } finally {
-          generating = false
-          gate.release()
-        }
+      const lookup = /^\/api\/jobs\/(latest|[a-f0-9-]{36})(\/stop)?$/.exec(path)
+      if (lookup && ((!lookup[2] && req.method==='GET') || (lookup[2] && req.method==='POST'))) {
+        const id = lookup[1]!
+        if (lookup[2] && !jobs.stop(id)) { json(req,res,{error:'该配图任务已结束或不存在。'},409);return }
+        const job = jobs.get(id)
+        if (!job && id!=='latest') {json(req,res,{error:'未找到这次生成记录。'},404);return}
+        json(req,res,{document:doc,job})
         return
       }
 
-      if (path === '/api/photos/generate' && req.method === 'POST') {
+      const content = path==='/api/content/generate' || path==='/api/jobs/content'
+      const photos = path==='/api/photos/generate' || path==='/api/jobs/photos'
+      if ((content || photos) && req.method==='POST') {
+        const background = path.startsWith('/api/jobs/')
         const b = await body(req)
-        const target = b.targetPage
+        if (background && (typeof b.requestId!=='string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(b.requestId) ||
+            typeof b.expectedRevision!=='string')) {
+          json(req,res,{error:'请刷新工作台，重新确认当前稿件。'},400);return
+        }
         const original = revision()
-        if (generating) { json(req, res, { error: '当前项目正在生成，请勿重复提交' }, 409); return }
-        if (target !== undefined) {
-          if (typeof target !== 'number' || !Number.isInteger(target) || !state.pages[target]) {
-            json(req, res, { error: '配图页码无效' }, 400); return
-          }
-          if (b.expectedRevision !== original) { json(req, res, { error: '原稿已变化，本张未请求生图。' }, 409); return }
+        const decision = jobs.check(content?'content':'photos',b)
+        if (decision.error) { json(req,res,{error:decision.error,job:jobs.get()},409);return }
+        if (decision.replay) {
+          const job = decision.replay
+          if (background) json(req,res,{job,document:doc,reused:true},job.status==='running'?202:200)
+          else json(req,res,{job,error:'已有相同请求，请查看原任务，未重复生成。'},409)
+          return
         }
-        const scene = typeof b.scene === 'string' ? b.scene.trim() : ''
-        if (!scene) { json(req, res, { error: '场景描述不能为空' }, 400); return }
-        if (scene.length > 500) { json(req, res, { error: '场景描述过长（最多 500 字）' }, 400); return }
-        if (!process.env.YX_PHOTO_DECK_API_KEY?.trim()) {
-          json(req, res, { error: '服务器未配置生图密钥（YX_PHOTO_DECK_API_KEY）' }, 503); return
+        if (!decision.start || (b.expectedRevision!==undefined && b.expectedRevision!==original)) {
+          json(req,res,{error:'原稿已变化，请先刷新查看。'},409);return
         }
-        const gate = quotaGate.acquirePaid(tenantId, 'img')
-        if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
-        const orientation = (b.orientation === 'portrait' || (book && b.orientation === undefined && target===0 && state.design?.layouts[0]==='horizon')) ? 'portrait' as const : 'landscape' as const
-        try {
-          generating = true
-          const file = await generatePhoto({ scene, orientation, cacheDir: userCacheDir, singleAttempt: true })
-          const key = 'ai' + Date.now().toString(36)
-          const label = scene.length > 12 ? scene.slice(0, 12) + '…' : scene
-          addUserPhoto({ key, label, path: file }, userCacheDir)
-          if (typeof target === 'number') {
-            if (revision() !== original) { json(req, res, { error: '生成期间原稿已变化，图片已保存到图库，未覆盖原页。' }, 409); return }
-            bindPhoto(state.pages[target]!, key)
-            setView(state.pages[target]!, 0, null)
-            slideCache.delete(target)
-            saveState()
+        const conflict = '生成期间原稿已变化，未覆盖新内容。'
+        type Result = Record<string,unknown>
+        let total = 1
+        let execute:(ctx:Context)=>Promise<Result>
+        if (content) {
+          const count = b.pageCount
+          if (b.paper !== undefined && (!book || !isPaper(b.paper))) { json(req, res, {error:'纸张选择无效'},400);return }
+          if (book && count!==undefined && (!checkCount(count) || count<6)) { json(req, res, {error:'手册须为 6 至 40 页'},400);return }
+          if (count !== undefined && !checkCount(count)) { json(req, res, { error: '总页数须为 5 至 40 的整数' }, 400); return }
+          const rawBrief = typeof b.brief === 'string' ? b.brief.trim() : ''
+          const brief = book ? rawBrief : schoolText(rawBrief)
+          if (!brief) { json(req, res, { error: '先用一句话说清活动' }, 400); return }
+          if (rawBrief.length > 4000) { json(req, res, { error: '活动描述过长（最多 4000 字）' }, 400); return }
+          let facts: Facts
+          try {
+            // In-workspace rewrites keep the original reference, including after restart.
+            facts = book ? { stops: [] } : b.projectFacts === undefined ? state.projectFacts ?? { stops: [] } : validateFacts(b.projectFacts)
+            if (!book) checkCapacity(timelines([], facts).length, count as number | undefined)
+          } catch (e) {
+            if (!(e instanceof ReviewError)) throw e
+            json(req, res, { error: e.message, rule: e.rule.key }, e.status)
+            return
           }
-          json(req, res, { ok: true, key, label, page: target, revision: revision(), photos: photoLibrary(userCacheDir).map((p) => ({ key: p.key, label: p.label })) })
-        } catch (error) {
-          json(req, res, { error: error instanceof Error ? error.message : '图片生成失败' }, 502)
-        } finally {
-          generating = false
-          gate.release()
+          if (!llmReady()) { json(req, res, { error: '未配置文本模型（YX_DECK_LLM_KEY）。生图密钥只含图像模型，不能写文案。' }, 503); return }
+          execute = async ({report}) => {
+            const gate = quotaGate.acquirePaid(tenantId,'llm')
+            if (!gate.ok) throw new JobError(gate.message,429)
+            try {
+              const { specs, retried } = book
+                ? await generateBook(brief,(count as number|undefined) ?? state.pageCount,chatOnce,false)
+                : await generateContent(brief,count as number|undefined,facts,false).then(({content,retried})=>({
+                    specs:contentToSpecs(content,count as number|undefined,facts), retried
+                  }))
+              if (original!==revision()) throw new JobError(conflict,409)
+              report({message:'正在编排并保存稿件'})
+              const rand = rng(Date.now() % 100000)
+              const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
+              let prevT: TreatmentKind | undefined
+              state.pages = specs.map((spec) => {
+                const page = { ...spec } as SlideSpec
+                if (page.kind !== 'cover' && page.kind !== 'closing') {
+                  const pool = page.kind === 'collage' ? ['torn', 'stamp', 'polaroid'] as const : suitableTreatments(ASPECT[page.kind] ?? 1.2)
+                  let t = pool[Math.floor(rand() * pool.length)]!
+                  let guard = 0
+                  while (t === prevT && guard++ < 6) t = pool[Math.floor(rand() * pool.length)]!
+                  page.treatment = t
+                  prevT = t
+                  page.seed = Math.floor(rand() * 90000) + 1000
+                }
+                return page
+              })
+              if (!book) state.projectFacts = facts
+              if (book && isPaper(b.paper)) state.paper=b.paper
+              if (book) state.edited=true
+              state.pageCount = state.pages.length
+              if (state.design) state.design.layouts = {}
+              state.pageOverrides = undefined
+              state.itemOverrides = undefined
+              slideCache.clear()
+              saveState()
+              return {ok:true,retried,revision:revision(),pageCount:state.pageCount,title:(state.pages[0] as {title:string}).title,document:doc}
+            } finally { gate.release() }
+          }
+        } else {
+          const items = background && Array.isArray(b.items) ? b.items : [b]
+          if (!items.length || items.length>40) { json(req,res,{error:'请确认配图张数。'},400);return }
+          const plan: {scene:string;target?:number;orientation:'portrait'|'landscape'}[]=[]
+          const seen = new Set<number>()
+          for (const item of items) {
+            const target:unknown = item?.targetPage
+            if (background || target!==undefined) {
+              if (typeof target!=='number' || !Number.isInteger(target) || !state.pages[target] || seen.has(target)) {
+                json(req,res,{error:'配图页码无效或重复。'},400);return
+              }
+              if (b.expectedRevision!==original) { json(req,res,{error:'原稿已变化，本张未请求生图。'},409);return }
+              seen.add(target)
+            }
+            const scene = typeof item?.scene==='string' ? item.scene.trim() : ''
+            if (!scene || scene.length>500) { json(req,res,{error:'请填写 1 至 500 字的场景描述。'},400);return }
+            const portrait = item.orientation==='portrait' || (book && item.orientation===undefined && target===0 && state.design?.layouts[0]==='horizon')
+            plan.push({scene,target,orientation:portrait?'portrait':'landscape'})
+          }
+          if (!process.env.YX_PHOTO_DECK_API_KEY?.trim()) {json(req,res,{error:'尚未配置配图服务。'},503);return}
+          total=plan.length
+          execute=async ({report,stopping})=>{
+            let expected=original
+            let result:Result={}
+            for (const [index,{scene,target,orientation}] of plan.entries()) {
+              if (stopping()) throw new JobError('已停止后续配图。已完成的图片已保留。',409,'stopped')
+              if (revision()!==expected) throw new JobError(conflict,409)
+              const page = target===undefined ? undefined : target+1
+              report({page,message:page ? '正在为第 '+page+' 页配图' : '正在生成照片'})
+              let release:(()=>void)|undefined
+              try {
+                const file = await generatePhoto({
+                  scene,orientation,cacheDir:userCacheDir,singleAttempt:true,
+                  beforeRequest:()=>{
+                    const gate=quotaGate.acquirePaid(tenantId,'img')
+                    if (!gate.ok) throw new JobError(gate.message,429)
+                    release=gate.release
+                  }
+                })
+                const key = photoLibrary(userCacheDir).find(item=>item.path===file)?.key ?? ('ai'+randomUUID())
+                const label = scene.length>12 ? scene.slice(0,12)+'…' : scene
+                addUserPhoto({key,label,path:file},userCacheDir)
+                if (typeof target==='number') {
+                  if (revision()!==expected) throw new JobError('原稿已变化，图片已存入图库，未覆盖原页。',409)
+                  bindPhoto(state.pages[target]!,key)
+                  setView(state.pages[target]!,0,null)
+                  slideCache.delete(target)
+                  saveState()
+                }
+                expected=revision()
+                report({completed:index+1,revision:expected})
+                result={ok:true,key,label,page:target,revision:expected,photos:photoLibrary(userCacheDir).map(({key,label})=>({key,label}))}
+              } finally { release?.() }
+            }
+            return result
+          }
+        }
+        const ctx = decision.start(total)
+        const run = async () => {
+          try {
+            const value = await execute(ctx)
+            ctx.report({status:'succeeded',completed:total,revision:value.revision as string,
+              message:content?'文案已保存。':'配图已完成。'})
+            return {value,status:200}
+          } catch (e) {
+            const known = e instanceof ReviewError || e instanceof JobError
+            const rule = e instanceof ReviewError ? e.rule.key : undefined
+            const message = known ? e.message : '本次生成结果待核实。请检查稿件、图库与扣费，未自动重试。'
+            ctx.report({status:e instanceof JobError ? e.outcome : known ? 'failed' : 'interrupted',message,rule})
+            return {value:{error:message,rule},status:known ? e.status : 502}
+          }
+        }
+        if (background) {
+          // The saved receipt precedes both the HTTP acknowledgement and the paid request.
+          // Dropping the client connection never resubmits or cancels this job.
+          void run().catch(()=>console.error('PPT 任务记录写入失败，请核查工作区存储'))
+          json(req,res,{document:doc,job:jobs.get(ctx.id)},202)
+        } else {
+          const {value,status} = await run()
+          if (content && status===200) Object.assign(value,{state:statePayload(),previews:await previewAll()})
+          json(req,res,value,status)
         }
         return
       }
@@ -889,6 +963,7 @@ function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
 
       if (path === '/api/export' && req.method === 'POST') {
         const options = await body(req)
+        if (jobs.busy()) {json(req,res,{error:'当前稿件仍在生成，请查看进度，完成后再导出。'},409);return}
         if (options.expectedRevision !== undefined && options.expectedRevision !== revision()) { json(req, res, { error: 'PPT 已更新，请重新核对后导出。' }, 409); return }
         try {
           if (!book) review(state.pages, state.projectFacts)
@@ -928,6 +1003,9 @@ function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
         if (!p) { res.writeHead(404); res.end(); return }
         const norm = normalize(p)
         if (norm.startsWith(projectDir+'/') && book !== norm.startsWith(join(projectDir,'.handbook')+'/')) { res.writeHead(403); res.end(); return }
+        if (['.generation-jobs.json','.generation-jobs.json.tmp','workspace-state.json.tmp'].includes(norm.split('/').pop()!)) {
+          res.writeHead(404); res.end(); return
+        }
         const allowed =
           norm.startsWith(userDir + '/') ||
           norm.startsWith(join(pluginDir, '.photo-cache') + '/') ||
@@ -950,7 +1028,16 @@ function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
     }
   }
 
-  return { handle }
+  // Pin even while reading the POST body. Otherwise cache pressure could
+  // evict this writer before it has booked a job and create a second writer.
+  let serving = 0
+  return {
+    busy:()=>serving>0 || jobs.busy(),
+    async handle(...args:Parameters<typeof handle>) {
+      serving++
+      try { await handle(...args) } finally { serving-- }
+    }
+  }
 }
 
 // ── 路由与有界 LRU 工作区缓存 ───────────────────────────────
@@ -980,8 +1067,9 @@ function workspaceFor(tenant: string, project: string, doc: DocumentKind): Retur
   mkdirSync(userDir, { recursive: true })
   const ws = createWorkspace(userDir, tenant, doc)
   if (workspaces.size >= MAX_WORKSPACES_IN_MEM) {
-    const oldest = workspaces.keys().next().value
-    if (oldest !== undefined) workspaces.delete(oldest)
+    const oldest = [...workspaces].find(([,w])=>!w.busy())?.[0]
+    if (oldest === undefined) return null
+    workspaces.delete(oldest)
   }
   workspaces.set(key, ws)
   return ws
@@ -1063,7 +1151,7 @@ const server = createServer(async (req, res) => {
     }
     const ws = workspaceFor(identity.tenant, project, documentKind(docs[0]))
     if (!ws) {
-      json(req, res, { error: '项目工作区数量已达上限' }, 429)
+      json(req, res, { error: '工作区已满，请等待其他任务结束或联系管理员。' }, 429)
       return
     }
     await ws.handle(req, res, url, path)

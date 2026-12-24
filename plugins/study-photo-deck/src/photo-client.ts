@@ -26,6 +26,8 @@ export interface PhotoRequest {
   model?: string
   /** Only one upstream request for a user-confirmed slide, even on a timeout. */
   singleAttempt?: boolean
+  /** Reserve the workspace quota only on an actual cache miss. */
+  beforeRequest?: () => void
 }
 
 const SIZES = { landscape: '1536x1024', portrait: '1024x1536', square: '1024x1024' } as const
@@ -53,6 +55,7 @@ export async function generatePhoto(req: PhotoRequest): Promise<string> {
   if (existsSync(cachedJpg)) return cachedJpg
   if (existsSync(cachedPng)) return cachedPng
 
+  req.beforeRequest?.()
   if (req.singleAttempt) return requestOnce(model, size, prompt, cachedJpg)
   const chain = [model, model, ...(FALLBACK_MODELS[orientation] ?? []), model]
   let lastError = ''
@@ -69,10 +72,10 @@ export async function generatePhoto(req: PhotoRequest): Promise<string> {
 
 async function requestOnce(model: string, size: string, prompt: string, cachedJpg: string): Promise<string> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 120_000)
+  const timer = setTimeout(() => controller.abort(), 600_000)
   try {
     const response = await fetch(`${API_BASE()}/v1/images/generations`, {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: { authorization: `Bearer ${API_KEY()}`, 'content-type': 'application/json' },
       body: JSON.stringify({ model, prompt, size, n: 1 }),
       signal: controller.signal,
