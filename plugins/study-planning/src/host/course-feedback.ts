@@ -31,5 +31,6 @@ export function courseFeedback(checks: unknown) {
       if (code === 'transfer_pending') notes.push(`${leg}，车程待核实，请用户补充依据后再正式交付。`)
     }
   }
+  if (Array.isArray(checks) && notes.length < checks.length) notes.push('另有课程事项，请在工作台核对。')
   return notes
 }

@@ -221,7 +221,7 @@ export interface Snapshot {
   itinerary: ItineraryItem[]
   venues?: {
     itemId: string; name: string; date: string | null; capacity: number | null; availability: Availability
-    attending: number | null; incomplete: boolean; reason: string | null; basis?: string | null
+    attending: number | null; incomplete: boolean; conflictingLimits?: boolean; reason: string | null; basis?: string | null
   }[]
   transfers?: TransferView[]
   resources: ResourceSelection[]

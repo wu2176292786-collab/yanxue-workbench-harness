@@ -287,3 +287,11 @@ test('受限课程允许合法旧版编号，排除带分隔符或超长的编�
     return true
   })
 })
+
+test('服务端新增的核对项保留核对提示，不能原样转发未知字段', async () => {
+  const result = await fixture(async () => Response.json({ projectId: 'p_1', revision: 8, changed: true, savedRevision: 8,
+    courseChecks: [{ kind: 'pending', expert: { code: 'new_check', day: 1, startAt: '09:00', endAt: '10:00' }, message: '内部材料' }],
+  }))(draft())
+  assert.match(result.text, /工作台核对/)
+  assert.doesNotMatch(result.text, /内部材料|new_check/)
+})
