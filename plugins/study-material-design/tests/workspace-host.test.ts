@@ -278,6 +278,9 @@ test('课程研发只能增改课程行程和教学章节，不能删除行程�
   })
   const lesson = { day: 1, startAt: '09:00', endAt: '10:00', kind: 'course', title: '观察水鸟' }
   assert.equal(update({ itinerary: { upsert: [lesson] } }), true)
+  assert.equal(update({ requestUnlock: 'it_1' }), true)
+  assert.equal(typeof update({ requestUnlock: 'it_1', itinerary: { upsert: [lesson] } }), 'string')
+  assert.equal(typeof update({ unlock: 'it_1' }), 'string')
   const section = (key: string) => ({ key, content: '记录观察结果' })
   assert.equal(update({ proposalSections: ['m05', 'm07', 'm08', 'm11', 'm12'].map(section) }), true)
   for (const patch of [

@@ -5,8 +5,6 @@
  *
  * DEV_MODE makes send-code return the code, so the real SMS login flow runs.
  */
-process.env.NODE_ENV = 'test';
-process.env.YX_LOCAL_TRUST_BROWSER = '1';
 process.env.AUTH_DEV_MODE = 'true';
 import './suite-env.mjs';
 
@@ -405,7 +403,19 @@ test('整课锁定保护专家目标和删除，申请不改课，撤权后由�
   const read = async () => checked(await req('GET', path, undefined, manager.token), 200);
   const send = async (user, suffix, body, status = 200, headers) => checked(await req(suffix ? 'POST' : 'PATCH',
     path + suffix, { expectedRevision: (await read()).revision, ...body }, user.token, headers), status);
-  await send(manager, '/ahead', { through: 'curriculum' });
+  const browser = async action => {
+    const prior = { NODE_ENV: process.env.NODE_ENV, YX_LOCAL_TRUST_BROWSER: process.env.YX_LOCAL_TRUST_BROWSER };
+    try {
+      Object.assign(process.env, { NODE_ENV: 'test', YX_LOCAL_TRUST_BROWSER: '1' });
+      return await action();
+    } finally {
+      for (const [k, v] of Object.entries(prior)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  };
+  await browser(() => send(manager, '/ahead', { through: 'curriculum' }));
   const { itinerary } = await send(manager, '', { itinerary: { upsert: [
     { day: 1, title: '观鸟', startAt: '09:00', endAt: '10:00', objective: '观察' },
   ] } }, 200, agent);
@@ -418,7 +428,7 @@ test('整课锁定保护专家目标和删除，申请不改课，撤权后由�
     assert.equal((await send(manager, '', { itinerary: op }, 409, agent)).error, 'course_locked');
   }
   await command(manager, 'request', 200, agent);
-  await send(editor, '/restore', { revision: 1 }, 409);
+  await browser(() => send(editor, '/restore', { revision: 1 }, 409));
   await command(manager, 'unlock', 403, agent);
   await command(editor, 'unlock', 403, { 'x-platform-role': 'admin' });
   await command(outside, 'unlock', 404);

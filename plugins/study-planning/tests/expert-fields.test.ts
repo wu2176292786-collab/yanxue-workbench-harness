@@ -275,3 +275,20 @@ test('工作台在当前会话和项目中展示原回执与最新课程入口�
   assert.doesNotMatch(await show(), /第 8 版/)
   assert.equal(await show(8, 'other'), '')
 })
+
+test('整课锁定后课程研发师只能单独申请，不能修改目标或获取锁定者身份', async () => {
+  const methods: string[] = []
+  const run = fixture({ ...snap, itinerary: [{ itemId: 'it_1', kind: 'course' }],
+    courseLocks: { it_1: { status: 'locked', history: [{ by: '私人' }] } } }, 200, methods)
+  const view = await run('course-designer', 'get')
+  assert.equal(view.itinerary[0].lockStatus, 'locked')
+  assert.doesNotMatch(view.text, /私人/)
+  const update = (patch: object) => run('course-designer', 'update', { expectedRevision: 7, ...patch })
+  const itinerary = { upsert: [{ itemId: 'it_1', objective: '认识三种水鸟' }] }
+  await assert.rejects(update({ itinerary }), /锁定/)
+  await assert.rejects(update({ requestUnlock: 'it_1', itinerary }), /单独/)
+  const result = await update({ requestUnlock: 'it_1' })
+  assert.match(result.text, /已申请解锁/)
+  assert.doesNotMatch(result.text, /私人/)
+  assert.deepEqual(methods, ['GET', 'GET', 'POST'])
+})

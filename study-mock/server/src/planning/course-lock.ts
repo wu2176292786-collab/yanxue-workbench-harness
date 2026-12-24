@@ -26,9 +26,10 @@ export function checkCourseLock(doc: PlanningDoc, id: string) {
 
 export async function courseAccess(req: FastifyRequest, project: ProjectRecord,
   roleInWorkspace?: (req: FastifyRequest, id: string) => Promise<WorkspaceRole | null>) {
-  const actor = actorOf(req);
   const tenant = req.tenant?.sub;
   const user = req.user?.id;
+  // 与私有草稿一致，实例请求须有工作台签名，旧版使用服务端已验证的个人会话。
+  const actor: Actor = !tenant && user && req.headers['x-yx-actor'] !== 'agent' ? 'user' : actorOf(req);
   const by = tenant ? 'tenant:' + tenant : user ? 'user:' + user : null;
   // 租户凭据不提供代解授权。团队的项目归属和管理员能力只读服务端记录。
   const role = !tenant && user && project.workspaceId ? await roleInWorkspace?.(req, project.workspaceId) : null;
