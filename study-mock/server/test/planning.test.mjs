@@ -592,3 +592,43 @@ test('JSONL 保留超过旧压缩阈值的全部快照，删除后无法恢复',
   await reopened.delete('p_a');
   assert.equal(await new JsonlPlanningStore(path).snapshot('p_a', 1), null);
 });
+
+test('未完成课程跨设备取回，查看、暂存和放弃都不写策划历史', async t => {
+  const { app, build, call, base } = await fresh();
+  const other = build();
+  t.after(() => Promise.all([app.close(), other.close()]));
+  const path = '/course-drafts';
+  const payload = { baseRevision: 0, day: 1, values: { kind: 'course', title: '私有试拟' } };
+  const created = await call('POST', path, payload);
+  assert.equal(created.statusCode, 200, created.body);
+  const { draft } = created.json();
+  assert.equal(draft.expiresAt - draft.editedAt, 7 * 86400000);
+  const reopen = () => other.inject({ method: 'GET', url: base + path, headers: A });
+  assert.deepEqual((await reopen()).json().drafts, [draft]);
+  assert.equal((await call('GET', path, undefined, B)).statusCode, 404);
+  assert.equal((await call('GET', path, undefined, AGENT)).statusCode, 403);
+  const ref = { taskId: draft.taskId, version: draft.version };
+  assert.deepEqual((await call('POST', path, { ...payload, ...ref })).json().draft, draft);
+  assert.equal((await call('POST', path + '/discard', ref)).statusCode, 200);
+  assert.deepEqual((await reopen()).json().drafts, []);
+  assert.equal((await call('GET', '')).json().revision, 0);
+  assert.deepEqual((await call('GET', '/history')).json().versions, []);
+});
+
+test('暂存已有课程时保留服务端原值，放弃只移除试拟内容', async t => {
+  const { app, call } = await fresh();
+  t.after(() => app.close());
+  const saved = await call('PATCH', '', { expectedRevision: 0, itinerary: { upsert: [
+    { day: 1, startAt: '09:00', endAt: '10:30', title: '观察课', objective: '观察鸟类' },
+  ] } });
+  const itemId = saved.json().itinerary[0].itemId;
+  const body = { itemId, day: 1, baseRevision: 1, original: { objective: '篡改原值' },
+    values: { kind: 'course', objective: '记录三种候鸟' } };
+  const { draft } = (await call('POST', '/course-drafts', body)).json();
+  assert.equal(draft.original.objective, '观察鸟类');
+  assert.equal(draft.values.title, '观察课');
+  assert.equal((await call('POST', '/course-drafts/discard', { taskId: draft.taskId, version: draft.version })).statusCode, 200);
+  const doc = (await call('GET', '')).json();
+  assert.equal(doc.revision, 1);
+  assert.equal(doc.itinerary[0].objective, '观察鸟类');
+});

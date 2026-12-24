@@ -1,7 +1,7 @@
 /** 02 课程规划：按天的时间轴，课程卡片可编辑。时间冲突、超出天数由服务端确定性检查并标在条目上。 */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Clock, MapPin, Plus, Sparkles } from 'lucide-react'
-import type { ItineraryItem } from '../api.ts'
+import { errText, planningApi, type CourseDraft, type ItineraryItem } from '../api.ts'
 import { KIND_LABEL, KIND_OPTIONS } from '../format.ts'
 import { Chip, EditForm, Empty, IssueNotes, SectionHead, type FormField } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
@@ -30,17 +30,90 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
   const { snap } = ctx
   /** 正在编辑的条目编号，或 `new:<天>`。 */
   const [editing, setEditing] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<CourseDraft[]>([])
+  const [resume, setResume] = useState<CourseDraft | null>(null)
+  const [expanded, setExpanded] = useState('')
+  const [notice, setNotice] = useState('')
+  const [working, setWorking] = useState(false)
+  const [basis, setBasis] = useState(snap.revision)
+  const begin = (key: string) => { setBasis(snap.revision); setEditing(key); setResume(null) }
+  const project = snap.projectId
+  useEffect(() => {
+    let live = true
+    void planningApi.drafts(project).then(result => { if (live) setDrafts(list => list.length ? list : result.drafts) })
+      .catch(() => { if (live) setNotice('未能读取私有草稿，请检查登录和项目权限。') })
+    return () => { live = false }
+  }, [project])
   const days = Math.max(snap.tripDays ?? 0, ...snap.itinerary.map(i => i.day), 1)
   const startDate = snap.requirements.startDate?.value
-  const save = (day: number, itemId?: string) => (values: Record<string, string>) => ctx.patch({
-    itinerary: { upsert: [{ ...(itemId ? { itemId } : {}), day, ...Object.fromEntries(TEXT_KEYS.map(key => [key, values[key]?.trim() ? values[key]!.trim() : null])) }] },
-  })
+  const keep = (day: number, itemId?: string) => async (values: Record<string, string>) => {
+    setWorking(true)
+    setNotice('')
+    try {
+      const { draft } = await planningApi.keepDraft(project, { day, itemId, values, baseRevision: basis,
+        taskId: resume?.taskId, version: resume?.version })
+      setDrafts(list => [draft, ...list.filter(d => d.taskId !== draft.taskId)])
+      return true
+    } catch (e) { setNotice(errText(e)); return false }
+    finally { setWorking(false) }
+  }
+  const check = async (draft: CourseDraft) => {
+    const { drafts: fresh } = await planningApi.drafts(project)
+    setDrafts(fresh)
+    const current = fresh.find(d => d.taskId === draft.taskId)
+    if (!current || current.version !== draft.version) throw new ChangedDraft('草稿已变更或失效，请重新核对。')
+    return current
+  }
+  const discard = async (draft: CourseDraft) => {
+    await planningApi.discardDraft(project, draft)
+    setDrafts(list => list.filter(d => d.taskId !== draft.taskId))
+  }
+  const action = async (draft: CourseDraft, mode: Action) => {
+    setWorking(true)
+    setNotice('')
+    setExpanded('')
+    try {
+      if (mode === 'discard') return await discard(draft)
+      const current = await check(draft)
+      if (mode === 'diff') return setExpanded(expanded === current.taskId ? '' : current.taskId)
+      setBasis(current.baseRevision)
+      setResume(current)
+    } catch (e) {
+      setNotice(errText(e))
+      if (mode === 'discard' || !(e instanceof ChangedDraft)) setDrafts([])
+    }
+    finally { setWorking(false) }
+  }
+  const save = (day: number, itemId?: string) => async (values: Record<string, string>) => {
+    setWorking(true)
+    setNotice('')
+    try {
+      if (resume) await check(resume)
+      if (!await ctx.patch({
+        expectedRevision: basis,
+        itinerary: { upsert: [{ ...(itemId ? { itemId } : {}), day, ...Object.fromEntries(TEXT_KEYS.map(key => [key, values[key]?.trim() ? values[key]!.trim() : null])) }] },
+      })) return false
+      if (resume) {
+        try { await discard(resume) }
+        catch { setNotice('项目已保存，草稿未清除，请核对后再放弃。') }
+      }
+      return true
+    } catch (e) { setNotice(errText(e)); setResume(null); setDrafts([]); return false }
+    finally { setWorking(false) }
+  }
+  const busy = working || ctx.busy
   const ask = () => ctx.askAgent(`请按策划工作台里项目 ${snap.projectId} 已有的需求，起草一份${snap.tripDays ? ` ${snap.tripDays} 天的` : ''}课程行程填进策划工作台：按天按时段安排课程、交通和用餐，每门课程写学习目标、教学活动和学习评价。场馆开放时间等没有核实的信息请在风险提示里写明待核实。`)
   const general = snap.quality.issues.filter(i => i.stage === 'curriculum' && i.ref === null)
 
   return <section>
     <SectionHead title="课程规划" sub={snap.tripDays ? `活动共 ${snap.tripDays} 天。时间重叠和排到活动天数之外的条目会被标出来。` : '还没有起止日期，先按天排；补上日期后会核对天数。'}
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />
+    {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
+    {drafts.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
+      expanded={expanded === d.taskId} onAction={mode => void action(d, mode)} />)}
+    {resume && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}
+      initial={resume.values} onSave={save(resume.day, resume.itemId ?? undefined)}
+      onKeep={keep(resume.day, resume.itemId ?? undefined)} onCancel={() => setResume(null)} />}
     {general.map(i => <div key={i.id} className={`sp-callout ${i.severity === 'blocker' ? 'warn' : ''}`}>{i.message}</div>)}
     {Array.from({ length: days }, (_, index) => index + 1).map(day => {
       const items = snap.itinerary.filter(i => i.day === day)
@@ -48,16 +121,16 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
       return <div key={day} className={`sp-card sp-day${over ? ' over' : ''}`}>
         <div className="sp-day-head">
           <h4>第 {day} 天 <small>{over ? '超出活动天数' : dayLabel(startDate, day)}</small></h4>
-          <button type="button" className="sp-btn small" onClick={() => setEditing(`new:${day}`)}><Plus size={13} />添加</button>
+          <button type="button" className="sp-btn small" disabled={!!resume || busy} onClick={() => begin(`new:${day}`)}><Plus size={13} />添加</button>
         </div>
         {items.length === 0 && editing !== `new:${day}` && <p className="sp-muted">这一天还没有安排。</p>}
         <ol className="sp-timeline">
           {items.map(item => editing === item.itemId
-            ? <li key={item.itemId}><EditForm title={`编辑「${item.title}」`} fields={FIELDS} busy={ctx.busy} initial={toForm(item)}
+            ? <li key={item.itemId}><EditForm title={`编辑「${item.title}」`} fields={FIELDS} busy={busy} initial={toForm(item)} onKeep={item.kind === 'course' ? keep(day, item.itemId) : undefined}
                 onSave={save(day, item.itemId)} onCancel={() => setEditing(null)} onDelete={() => ctx.patch({ itinerary: { remove: [item.itemId] } })} /></li>
-            : <li key={item.itemId}><ItemCard item={item} ctx={ctx} onEdit={() => setEditing(item.itemId)} /></li>)}
+            : <li key={item.itemId}><ItemCard item={item} ctx={ctx} onEdit={() => begin(item.itemId)} disabled={!!resume || busy} /></li>)}
         </ol>
-        {editing === `new:${day}` && <EditForm title={`第 ${day} 天新增安排`} fields={FIELDS} busy={ctx.busy}
+        {editing === `new:${day}` && <EditForm title={`第 ${day} 天新增安排`} fields={FIELDS} busy={busy} onKeep={keep(day)}
           initial={{ title: '', startAt: nextStart(items), endAt: '', kind: 'course' }} onSave={save(day)} onCancel={() => setEditing(null)} />}
       </div>
     })}
@@ -87,7 +160,7 @@ function CourseProtection({ item }: { item: ItineraryItem }) {
   </details>
 }
 
-function ItemCard({ item, ctx, onEdit }: { item: ItineraryItem; ctx: StudioCtx; onEdit: () => void }) {
+function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: ItineraryItem; ctx: StudioCtx; onEdit: () => void }) {
   const issues = ctx.issuesFor(item.itemId)
   return <article className={`sp-item${issues.some(i => i.severity === 'blocker') ? ' bad' : ''}`}>
     <div className="sp-item-time"><Clock size={12} />{item.startAt}–{item.endAt}</div>
@@ -106,6 +179,23 @@ function ItemCard({ item, ctx, onEdit }: { item: ItineraryItem; ctx: StudioCtx; 
       {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
     </div>
-    <button type="button" className="sp-btn small" onClick={onEdit}>编辑</button>
+    <button type="button" className="sp-btn small" disabled={disabled} onClick={onEdit}>编辑</button>
+  </article>
+}
+
+class ChangedDraft extends Error {}
+
+type Action = 'resume' | 'diff' | 'discard'
+export function DraftCard({ draft, expanded, busy, onAction }: {
+  draft: CourseDraft; expanded: boolean; busy: boolean; onAction: (action: Action) => void
+}) {
+  return <article className="sp-card">
+    <b>第 {draft.day} 天 · {draft.values.title || '未命名课程'} · 私有草稿</b>
+    <p className="sp-muted">最后编辑后保留七天，{new Date(draft.expiresAt).toLocaleString('zh-CN')} 到期</p>
+    {expanded && FIELDS.filter(f => draft.original[f.key] !== draft.values[f.key]).map(f =>
+      <p key={f.key}><b>{f.label}</b>　原值 {draft.original[f.key] || '空'} → 草稿 {draft.values[f.key] || '空'}</p>)}
+    <button type="button" className="sp-btn primary" disabled={busy} onClick={() => onAction('resume')}>继续处理</button>
+    <button type="button" className="sp-btn" disabled={busy} onClick={() => onAction('diff')}>{expanded ? '收起差异' : '查看差异'}</button>
+    <button type="button" className="sp-btn danger" disabled={busy} onClick={() => onAction('discard')}>放弃草稿</button>
   </article>
 }

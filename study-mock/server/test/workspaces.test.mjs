@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const { buildApp } = await import('../src/app.ts');
+const { JsonlPlanningStore } = await import('../src/planning/store.ts');
 const { JsonlProjectStore } = await import('../src/projects/store.ts');
 const { JsonlTemplateStore } = await import('../src/templates/store.ts');
 const { JsonlAssetStore } = await import('../src/assets/store.ts');
@@ -42,6 +43,7 @@ async function fixture() {
     authStore,
     smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' },
+    planningStore: new JsonlPlanningStore(join(dir, 'planning.jsonl')),
     projectStore,
     templateStore,
     assetStore,
@@ -376,4 +378,32 @@ test('deleting a team workspace requires owner; personal space is protected', as
   f.checked(await f.req('DELETE', `/api/workspaces/${team.id}`, undefined, a.token), 200);
   const gone = await f.req('GET', `/api/workspaces/${team.id}`, undefined, a.token);
   assert.equal(gone.statusCode, 404);
+});
+
+test('私有课程草稿仅同一成员可见，旧版本不能覆盖，撤权后旧入口失效', async t => {
+  const f = await fixture();
+  t.after(() => f.app.close());
+  const a = await f.login('13800009001');
+  const team = f.checked(await f.req('POST', '/api/workspaces', { name: '合作组' }, a.token), 201).workspace;
+  const invite = f.checked(await f.req('POST', `/api/workspaces/${team.id}/invites`,
+    { phone: '13800009002', role: 'editor' }, a.token), 201);
+  const b = await f.login('13800009002');
+  f.checked(await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, b.token), 200);
+  const project = f.checked(await f.req('POST', '/api/projects', { name: '湿地', workspaceId: team.id }, a.token), 201).project;
+  const path = `/api/projects/${project.projectId}/planning/course-drafts`;
+  const body = { values: { kind: 'course', title: '试拟' }, day: 1, baseRevision: 0 };
+  const { draft } = f.checked(await f.req('POST', path, body, b.token), 200);
+  const device = await f.loginDirect('13800009002');
+  const read = token => f.req('GET', path, undefined, token);
+  assert.deepEqual(f.checked(await read(a.token), 200).drafts, []);
+  assert.deepEqual(f.checked(await read(device.token), 200).drafts, [draft]);
+  const ref = { version: draft.version, taskId: draft.taskId };
+  f.checked(await f.req('POST', path + '/discard', ref, a.token), 404);
+  const update = (title, token) => f.req('POST', path, { ...body, ...ref, values: { kind: 'course', title } }, token);
+  const results = await Promise.all([update('鸟类', device.token), update('昆虫', b.token)]);
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 409]);
+  f.checked(await f.req('POST', path + '/discard', ref, b.token), 409);
+  f.checked(await f.req('DELETE', `/api/workspaces/${team.id}/members/${b.user.id}`, undefined, a.token), 200);
+  f.checked(await read(device.token), 404);
+  f.checked(await update('哺乳动物', device.token), 404);
 });
