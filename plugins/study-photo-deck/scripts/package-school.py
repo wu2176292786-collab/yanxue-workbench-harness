@@ -1,4 +1,4 @@
-"""Build the 0.3.3 proposal overlay on the authenticated 0.3.2 handbook package.
+"""Build the 0.3.4 proposal overlay on the authenticated 0.3.3 handbook package.
 
 Run npm run build first. Until the handbook client sources land upstream, keep
 the exact deployed client and handbook code. Refuse any other baseline.
@@ -8,13 +8,13 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 old = Path(sys.argv[1]).read_bytes()
-if hashlib.sha256(old).hexdigest() != '72f723f70e290ec3f12f26057a9ddb5b9d6757b5ca8bd4160dbf4a23f99eca69':
-    raise ValueError('Expected deployed dsh-study-photo-deck 0.3.2')
+if hashlib.sha256(old).hexdigest() != '248e7bfda1aa4a6c08b8270b01b16be9100328e1593750cc8cb844528d02e582':
+    raise ValueError('Expected deployed dsh-study-photo-deck 0.3.3')
 with tarfile.open(fileobj=io.BytesIO(old)) as archive:
     files = {f.name: archive.extractfile(f).read() for f in archive if f.isfile()}
 
 manifest = json.loads(files['package/package.json'])
-manifest['version'] = '0.3.3'
+manifest['version'] = '0.3.4'
 files['package/package.json'] = (json.dumps(manifest, ensure_ascii=False, indent=2)+'\n').encode()
 
 def part(s, start, end):
@@ -30,7 +30,7 @@ def once(s, a, b):
 key = 'package/lib/index.js'
 host = files[key].decode()
 proposal = (root/'lib/index.js').read_text()
-# 0.3.2 already ships proposalBrief and all document routing. Replace only
+# 0.3.3 already ships proposalBrief and all document routing. Replace only
 # the shared school-copy section. No rewrites of the handbook, client or skill.
 start = '// src/school-copy.ts'
 updated = part(proposal, start, '\n// ')
