@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
@@ -7,6 +7,9 @@ import { current, dimensions, itemLabel, items, recent, statuses, type DeskItem 
 import { DesignPreview } from './DesignPreview.tsx'
 import { DesignEditor } from './DesignEditor.tsx'
 import { useDraft } from './useDraft.ts'
+import { Zoom } from './Artboard.tsx'
+import { TemplateShelf } from './TemplateShelf.tsx'
+import { useDesignEditor } from './useDesignEditor.ts'
 import { designCss } from './designCss.ts'
 
 export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
@@ -22,6 +25,17 @@ export function DesignSlot() {
   const [error, setError] = useState('')
   const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]
   const draft = useDraft(active)
+  const editor = useDesignEditor(active,draft)
+  const [zoom,setZoom] = useState(100)
+  const focus = useRef<HTMLButtonElement>(null)
+  const previous = useRef(intent)
+  useLayoutEffect(()=>{
+    if (intent==='overview' && previous.current!=='overview') {
+      focus.current?.focus({preventScroll:true})
+      focus.current?.scrollIntoView({block:'nearest'})
+    }
+    previous.current = intent
+  },[intent])
   const available = doc.sheetRows?.filter(r => r.materialId === poster.id && !all.some(i=>i.rowId === r.id))
   const choose = (item: DeskItem) => {
     draft.clearError()
@@ -70,27 +84,41 @@ export function DesignSlot() {
       </>}
     </div>
     {error && <p role="alert">{error}</p>}
-    {!all.length ? <p>尚无物料</p> : <div className="md-work" data-overview={overview}>
-      <aside>
+    {!all.length ? <p>尚无物料</p> : <div className="md-work" data-overview={overview}
+      data-left={overview || editor.left} data-right={editor.right}
+      onKeyDown={e=>{
+        if (overview || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase()!=='z') return
+        e.preventDefault()
+        if (e.shiftKey) editor.redo?.()
+        else editor.undo?.()
+      }}>
+      {(overview || editor.left) && <aside>
         <strong>物料清单</strong>
         {all.map(i=><button key={i.id} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
           {itemLabel(i)}<small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
         </button>)}
-      </aside>
+        {!overview && active && draft.design && <TemplateShelf item={active} design={draft.design}
+          update={editor.update} disabled={draft.disabled}/>}
+      </aside>}
       {overview ? <section>
         <div className="md-tools">
           {Object.entries(statuses).map(([key, label])=><span key={key}>{label} {all.filter(i=>i.status===key).length}</span>)}
+          <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>
           <button type="button" disabled={frozen || !doc.access.canWrite}
             onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
             {doc.state.layout==='list'?'切换网格':'切换列表'}</button>
         </div>
-        <div className="md-art-grid" data-list={doc.state.layout==='list'}>
-          {all.map(item=><button key={item.id} disabled={frozen} type="button" onClick={()=>choose(item)}>
-            <DesignPreview item={item}/>
+        <div className="md-art-grid" style={{gridTemplateColumns:doc.state.layout==='list' ?
+          '1fr' : 'repeat(auto-fill,minmax(min(100%,'+Math.round(2.12*zoom)+'px),1fr))'}} data-list={doc.state.layout==='list'}>
+          {all.map(item=><button key={item.id} disabled={frozen} type="button"
+            aria-pressed={item===active} ref={item===active?focus:undefined}
+            style={doc.state.layout==='list'?{gridTemplateColumns:Math.round(.64*zoom)+'px 1fr'}:undefined}
+            onClick={()=>choose(item)} onDoubleClick={()=>choose(item)}>
+            <DesignPreview item={item} design={draft.changes[item.id]?.design}/>
             <span>{itemLabel(item)}<small>{dimensions(item)} · {item.quantity} 份</small></span>
           </button>)}
         </div>
-      </section> : active && <DesignEditor item={active} draft={draft} remove={remove}/>}
+      </section> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove}/>}
     </div>}
   </section>
 }
