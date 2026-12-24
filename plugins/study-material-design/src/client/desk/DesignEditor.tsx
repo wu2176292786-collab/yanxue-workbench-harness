@@ -43,12 +43,12 @@ function NumberField({value,min,max,change}:{value:number;min:number;max:number;
     }}/>
 }
 
-function Properties({design,editor,disabled}:{design:Design;editor:Editor;disabled:boolean}) {
+function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
   const {layer,update} = editor
   if (layer==='background') return <small>底图按比例铺满画幅，替换后保留文字和标识。</small>
   if (layer==='logo' && !design.logo) return <small>请从当前项目获准素材中选择标识。</small>
-  const style = styleOf(design,layer)
-  const patch = (next:Partial<typeof style>)=>update(changeStyle(design,layer,next))
+  const style = styleOf(design,layer,item)
+  const patch = (next:Partial<typeof style>)=>update(changeStyle(design,layer,next,item))
   const limit = layer==='logo'?500:200
   return <fieldset className="md-properties" disabled={disabled}>
     <legend>{layerNames[layer]}属性</legend>
@@ -69,7 +69,7 @@ function Properties({design,editor,disabled}:{design:Design;editor:Editor;disabl
     <div className="md-line">
       {([['left','居左',AlignLeft],['center','居中',AlignCenter],['right','居右',AlignRight]] as const).map(([align,label,Icon])=>
         <button type="button" key={align} aria-label={label+'对齐'} title={label+'对齐'} aria-pressed={style.align===align}
-          onClick={()=>update(alignLayer(design,layer,align))}><Icon size={16}/></button>)}
+          onClick={()=>update(alignLayer(design,layer,align,item))}><Icon size={16}/></button>)}
     </div>
   </fieldset>
 }
@@ -83,6 +83,8 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
     <Artboard key={item.id} item={item} design={design} editor={editor} disabled={disabled}/>
     {editor.right && <section className="md-inspector">
       <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statuses[item.status]}</small></div>
+      {item.materialId==='badge' && <small>仅制作胸牌母版，姓名、编号与分组为占位内容。请勿填写实名信息。</small>}
+      {item.materialId==='handbook' && <small>仅设计手册封面，活动名可填写项目名称。</small>}
       <div className="md-line md-tabs">
         {(Object.keys(layerNames) as Layer[]).map(layer=>
           <button type="button" key={layer} onClick={()=>editor.select(layer)} aria-pressed={editor.layer===layer}>{layerNames[layer]}</button>)}
@@ -93,7 +95,7 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
             onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
             placeholder={'填写'+layerNames[layer]}/>
         </label>)}
-      <Properties design={design} editor={editor} disabled={disabled}/>
+      <Properties item={item} design={design} editor={editor} disabled={disabled}/>
       <AssetPicker source="logo" design={design} editor={editor} disabled={disabled}/>
       <AssetPicker source="background" design={design} editor={editor} disabled={disabled}/>
       {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}

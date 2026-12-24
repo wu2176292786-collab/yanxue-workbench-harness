@@ -15,9 +15,9 @@ export function Zoom({name,zoom,setZoom}:{name:string;zoom:number;setZoom(n:numb
 
 type Drag = {layer:ElementLayer; from:Design; startX:number; startY:number; rect:DOMRect; preview:Design}
 const clamp = (n:number)=>Math.max(0,Math.min(100,Math.round(n*10)/10))
-function move(design:Design,layer:ElementLayer,dx:number,dy:number){
-  const style = styleOf(design,layer)
-  return changeStyle(design,layer,{x:clamp(style.x+dx),y:clamp(style.y+dy)})
+function move(item:DeskItem,design:Design,layer:ElementLayer,dx:number,dy:number){
+  const style = styleOf(design,layer,item)
+  return changeStyle(design,layer,{x:clamp(style.x+dx),y:clamp(style.y+dy)},item)
 }
 
 export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
@@ -57,7 +57,7 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
               onDoubleClick={()=>document.getElementById('md-input-'+layer)?.focus()}
               onPointerMove={e=>{
                 if (!drag || drag.layer!==layer || drag.from!==design) return
-                const preview=move(design,layer,(e.clientX-drag.startX)*100/drag.rect.width,(e.clientY-drag.startY)*100/drag.rect.height)
+                const preview=move(item,design,layer,(e.clientX-drag.startX)*100/drag.rect.width,(e.clientY-drag.startY)*100/drag.rect.height)
                 setDrag({...drag,preview})
               }}
               onPointerCancel={()=>setDrag(undefined)}

@@ -14,7 +14,7 @@ export function DesignSvg({item,design,assets,children}: Artwork) {
   if ((design.background && !background) || (design.logo && !logo)) throw Error('素材失效，无法绘制')
   return <svg xmlns="http://www.w3.org/2000/svg" viewBox={'0 0 '+width+' '+height} width="100%" height="100%"
     aria-label={design.title || item.name} role="img" style={{display:'block'}}>
-    <Scenery template={design.template ?? 'ridge'} width={width} height={height} url={background || undefined}/>
+    <Scenery format={item.materialId} template={design.template ?? 'ridge'} width={width} height={height} url={background || undefined}/>
     {boxes.map(({layer,lines,style,x,left,top})=>layer==='logo' ?
       <image key={layer} href={logo!} x={left} y={top} width={style.size} height={style.size} preserveAspectRatio="xMidYMid meet"/> :
       <g key={layer} fill={style.color} textAnchor={({left:'start',center:'middle',right:'end'} as const)[style.align]}

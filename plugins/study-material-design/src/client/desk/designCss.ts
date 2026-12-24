@@ -16,9 +16,14 @@ export const designCss = `
 .md-inspector label,.md-inspector details{display:grid;gap:6px;min-width:0}
 .md-inspector input,.md-inspector select{width:100%}
 .md-art-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,212px),1fr));gap:18px}
-.md-art-grid button{display:grid;gap:12px;text-align:left;padding:12px}
-.md-art-grid[data-list=true]{grid-template-columns:1fr}
-.md-art-grid[data-list=true] button{grid-template-columns:64px 1fr;align-items:center}
+.md-art-grid button{display:grid;gap:12px;text-align:left;padding:12px;grid-template-rows:1fr auto;grid-template-columns:minmax(0,1fr)}
+.md-art-grid [data-format=banner]{grid-column:1/-1;order:1}
+.md-art-grid[data-primary=true] [aria-pressed=true]{order:-1}
+.md-art-grid[data-primary=true] button{align-self:start}
+@container (min-width:980px){
+.md-art-grid[data-primary=true] [aria-pressed=true]:not([data-format=banner]){grid-column:span 2;grid-row:span 2}
+}
+.md-thumbs[data-format=banner]{grid-template-columns:1fr}
 .md-line,.md-art-tools{display:flex;align-items:center;gap:6px}
 .md-design .md-line button,.md-art-tools button{display:flex;align-items:center;justify-content:center;padding:6px;gap:5px;font-size:12px;white-space:nowrap}
 .md-design .md-line>label,.md-design .md-line>select,.md-inspector .md-line button{flex:1;min-width:0}

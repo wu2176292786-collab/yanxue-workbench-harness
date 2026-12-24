@@ -10,6 +10,7 @@ import { DesignPreview } from './DesignPreview.tsx'
 import { DesignEditor } from './DesignEditor.tsx'
 import { useDraft } from './useDraft.ts'
 import { Zoom } from './Artboard.tsx'
+import { formatNames } from './formats.ts'
 import { TemplateShelf } from './TemplateShelf.tsx'
 import { useDesignEditor } from './useDesignEditor.ts'
 import { designCss } from './designCss.ts'
@@ -20,8 +21,11 @@ export function DesignSlot() {
   const {doc, intent, setIntent, run} = useDesk()
   const all = items(doc)
   const [selected, setSelected] = useState('')
-  const poster = MATERIAL_BY_ID.get('poster')!
-  const [sizeIndex, setSizeIndex] = useState(defaultSizeIndex(poster))
+  const [materialId,setMaterialId] = useState('poster')
+  const material = MATERIAL_BY_ID.get(materialId)!
+  const format = formatNames[materialId]
+  const fixedSize = materialId==='banner' || materialId==='handbook'
+  const [sizeIndex, setSizeIndex] = useState(defaultSizeIndex(material))
   const [rowId, setRowId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -44,7 +48,7 @@ export function DesignSlot() {
     }
     previous.current = intent
   },[intent])
-  const available = doc.sheetRows?.filter(r => r.materialId === poster.id && !all.some(i=>i.rowId === r.id))
+  const available = doc.sheetRows?.filter(r => r.materialId === materialId && !all.some(i=>i.rowId === r.id))
   const choose = (item: DeskItem) => {
     draft.clearError()
     setSelected(item.id)
@@ -84,12 +88,19 @@ export function DesignSlot() {
           <option value="">独立新增</option>
           {available.map(r=><option key={r.id} value={r.id}>清单 {r.id} · {r.quantity} 份</option>)}
         </select>}
-        <small>新增规格</small>
-        <select aria-label="海报规格" value={sizeIndex} onChange={e=>setSizeIndex(Number(e.target.value))}>
-          {poster.sizes.map((size,index)=><option value={index} key={index}>{sizeLabel(size)}</option>)}
+        <select aria-label="新增品类" disabled={frozen} value={materialId} onChange={e=>{
+          setMaterialId(e.target.value)
+          setSizeIndex(defaultSizeIndex(MATERIAL_BY_ID.get(e.target.value)!))
+          setRowId('')
+        }}>
+          {Object.entries(formatNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+        </select>
+        <select aria-label={format+'规格'} disabled={frozen} value={sizeIndex} onChange={e=>setSizeIndex(Number(e.target.value))}>
+          {material.sizes.map((size,index)=>(!fixedSize || index===defaultSizeIndex(material)) &&
+            <option value={index} key={index}>{sizeLabel(size)}</option>)}
         </select>
         <button type="button" disabled={frozen} className="md-primary" onClick={()=>void command('createItem',
-          {materialId:poster.id, sizeIndex, rowId:rowId || null})}><Plus size={16}/>新增海报</button>
+          {materialId, sizeIndex, rowId:rowId || null})}><Plus size={16}/>新增{format}</button>
       </>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -105,7 +116,7 @@ export function DesignSlot() {
       {(overview || editor.left) && <aside>
         <strong>物料清单</strong>
         {all.map(i=><button key={i.id} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
-          {itemLabel(i)}<small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
+          {itemLabel(i)}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
         </button>)}
         {!overview && active && draft.design && <TemplateShelf item={active} design={draft.design}
           update={editor.update} disabled={draft.disabled}/>}
@@ -116,13 +127,13 @@ export function DesignSlot() {
           <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>
           <button type="button" disabled={frozen || !doc.access.canWrite}
             onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
-            {doc.state.layout==='list'?'切换网格':'切换列表'}</button>
+            {doc.state.layout==='list'?'切换网格':'切换主次'}</button>
         </div>
-        <div className="md-art-grid" style={{gridTemplateColumns:doc.state.layout==='list' ?
-          '1fr' : 'repeat(auto-fill,minmax(min(100%,'+Math.round(2.12*zoom)+'px),1fr))'}} data-list={doc.state.layout==='list'}>
-          {all.map(item=><button key={item.id} disabled={frozen} type="button"
+        <div className="md-art-grid" style={{gridTemplateColumns:
+          'repeat(auto-fill,minmax(min(100%,'+Math.round((doc.state.layout==='list'?1.68:2.12)*zoom)+'px),1fr))'}}
+          data-primary={doc.state.layout==='list'}>
+          {all.map(item=><button key={item.id} disabled={frozen} type="button" data-format={item.materialId}
             aria-pressed={item===active} ref={item===active?focus:undefined}
-            style={doc.state.layout==='list'?{gridTemplateColumns:Math.round(.64*zoom)+'px 1fr'}:undefined}
             onClick={()=>choose(item)} onDoubleClick={()=>choose(item)}>
             <DesignPreview item={item} design={draft.changes[item.id]?.design}/>
             <span>{itemLabel(item)}<small>{dimensions(item)} · {item.quantity} 份</small></span>
