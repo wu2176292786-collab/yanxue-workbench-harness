@@ -146,3 +146,16 @@ test('核对服务暂不可用仍待核实，撤权则立即停止并隐藏所�
     else await assert.rejects(run(draft()), (e: Error) => !/内部详情|观鸟|第 8 版/.test(e.message))
   }
 })
+
+test('原批建议因同字段冲突或无关变化暂停，专家只获知核对方式，不重写', async () => {
+  for (const [error, expected] of [['course_review_conflict', /同一字段.*重新勾选/],
+    ['course_review_updated', /其他内容.*核对后采纳/]] as const) {
+    let count = 0
+    const run = fixture(async () => {
+      count++
+      return Response.json({ error, message: '同事原文' }, { status: 409 })
+    })
+    await assert.rejects(run(draft()), (e: Error) => expected.test(e.message) && !e.message.includes('同事原文'))
+    assert.equal(count, 1)
+  }
+})
