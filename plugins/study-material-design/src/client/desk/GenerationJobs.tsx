@@ -80,9 +80,9 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
         onClick={()=>void perform('submitBatch',{quoteId:q.id,lineIds:q.lines.map(l=>l.id),entry})}>
         提交整套模拟生成 · {q.lines.length} 件 · 上限 {q.cap} 分</button>
     </div> : available && <p>
-      {line.name} · 第 {line.version} 版 · {line.spec} · {line.quantity} 张 · 上限 {line.cost} 测试积分
+      {line.name} · 第 {line.version} 版 · {line.spec} · {line.quantity} {q?.mode==='text'?'条':'张'} · 上限 {line.cost} 测试积分
       {' '}<button type="button" className="md-primary" disabled={busy||dirty||blocked}
-        onClick={()=>void perform('submitGeneration',{quoteId:q!.id,lineId:line.id,entry})}>提交模拟生成</button>
+        onClick={()=>void perform('submitGeneration',{quoteId:q!.id,lineId:line.id,entry})}>{q?.mode==='text'?'提交模拟文案':'提交模拟生成'}</button>
     </p>}
     <button type="button" disabled={busy} onClick={()=>void perform()}>刷新任务</button>
     {error && <p role="alert">{error}</p>}
@@ -106,7 +106,7 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
         <small>批准行 {j.lineId}</small>
         {j.receiptId && <div>模拟回执 {j.receiptId}</div>}
         {j.status==='unknown' && <div>
-          {j.receivedAmount!==undefined && <p role="alert">已收到 {j.results.length} 张候选。回执 {j.receivedAmount} 分与批准 {j.cost} 分不符，费用待核实。</p>}
+          {j.receivedAmount!==undefined && <p role="alert">已收到 {j.results.length} {batch?.mode==='text'?'条':'张'}候选。回执 {j.receivedAmount} 分与批准 {j.cost} 分不符，费用待核实。</p>}
           {j.checks?.at(-1)?.amount===null && <small>未查到回执，稍后再核对。</small>}
           {doc.generation?.canApprove ? <button type="button" disabled={busy}
             onClick={()=>void perform('reconcileGeneration',{jobId:j.id})}>核对模拟回执</button> : '请由预算授权人核对回执'}
@@ -117,6 +117,9 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
         {j.status==='succeeded' && j.results.map((id,i)=>{
           const saved=library.find(e=>e.resultId===id)
           const url='/study/api/projects/'+encodeURIComponent(doc.projectId)+'/studio/desk/results/'+encodeURIComponent(id)
+          if (batch?.mode==='text') return <div key={id}>
+            <a href={url} download={'模拟文案-'+id+'.txt'}>下载模拟文案建议</a>
+          </div>
           return <div key={id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:8,marginBlock:6}}>
             <img src={url} width={84} height={56} alt="隔离测试色卡"/>
             <a href={url} download={'模拟样图-'+id+'.png'}>下载模拟样图 {i+1} · {id}</a>

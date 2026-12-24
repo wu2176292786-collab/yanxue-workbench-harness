@@ -1,3 +1,6 @@
+import {openStyleBatch} from './StyleBatch.tsx'
+import {useDesk} from './context.tsx'
+import {quotes} from './quotes.ts'
 import {flushSync} from 'react-dom'
 import {useEffect,useRef} from 'react'
 import type {DeskItem, Design} from './items.ts'
@@ -7,6 +10,9 @@ import {layerNames} from './layout.ts'
 
 export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
   const {chat,setChat,layer,update} = editor
+  const {doc} = useDesk()
+  const quote = quotes(doc.state).at(-1)
+  const active = quote?.status==='approved' || quote?.status==='pending'
   const log = useRef<HTMLDivElement>(null)
   useEffect(()=>{
     if (log.current) log.current.scrollTop=log.current.scrollHeight
@@ -37,6 +43,13 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       })
       document.getElementById('md-input-'+intent)?.focus()
     }}>选用获准{layerNames[intent]}</button>}
+    {intent==='preview' && <button type="button" disabled={disabled} onClick={openStyleBatch}>预览整套差异</button>}
+    {(intent==='backgroundQuote'||intent==='textQuote') && (doc.generation?.canQuote ? <>
+      {active && <small>本项目已有有效清单。请核对物料与用途，另行报价前须先处理原清单。</small>}
+      <button type="button" disabled={disabled} onClick={()=>editor.openQuote({
+        mode:intent==='textQuote'?'text':'single',ids:[item.id]
+      })}>{active?'查看原报价与任务':intent==='textQuote'?'核对文案报价':'核对底图报价'}</button>
+    </> : <small>当前账号没有报价权限。</small>)}
     <div className="md-line">
       {['放大一点','改成蓝色','换底图'].map(label=><button key={label} type="button"
         disabled={disabled || !!chat.input} onClick={()=>setChat({...chat,input:label})}>{label}</button>)}

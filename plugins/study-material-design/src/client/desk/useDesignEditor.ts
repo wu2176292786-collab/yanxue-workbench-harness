@@ -1,3 +1,4 @@
+import type {QuotePreset} from './quotes.ts'
 import type {AssistantIntent} from './assistant.ts'
 import {useState} from 'react'
 import {useDesk} from './context.tsx'
@@ -21,7 +22,7 @@ function canonical(design?:Design) {
 }
 
 // 每件独立记录会话。项目切换时由 ProjectDesk 重挂载，外部版本替换后不沿用旧撤销栈。
-export function useDesignEditor(item:DeskItem|undefined,draft:Draft) {
+export function useDesignEditor(item:DeskItem|undefined,draft:Draft,openQuote:(preset:QuotePreset)=>void) {
   const {doc} = useDesk()
   const [sessions,setSessions] = useState<Record<string,Session>>({})
   const [left,setLeft] = useState(true)
@@ -49,7 +50,7 @@ export function useDesignEditor(item:DeskItem|undefined,draft:Draft) {
     ? ()=>apply(before.at(-1)!,before.slice(0,-1),[...after,design]) : undefined
   const redo = after.length && design && !draft.disabled && designAvailable(doc,after.at(-1)!)
     ? ()=>apply(after.at(-1)!,[...before,design],after.slice(0,-1)) : undefined
-  return {left,setLeft,right,setRight,safe,setSafe,zoom:session.zoom,setZoom:(zoom:number)=>set({zoom}),
+  return {openQuote,left,setLeft,right,setRight,safe,setSafe,zoom:session.zoom,setZoom:(zoom:number)=>set({zoom}),
     chat:session.chat ?? blank, setChat:(chat:Conversation)=>set({chat}),
     layer:session.layer,select,undo,redo,update}
 }

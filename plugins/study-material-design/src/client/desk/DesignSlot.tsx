@@ -2,6 +2,7 @@ import { Delivery, filtered } from './Delivery.tsx'
 import { VisualSlot } from './VisualSlot.tsx'
 import { FactReview } from './FactReview.tsx'
 import { StyleBatch } from './StyleBatch.tsx'
+import type { QuotePreset } from "./quotes.ts"
 import { QuotePanel } from "./QuotePanel.tsx"
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
@@ -26,7 +27,7 @@ export function DesignSlot() {
   const {doc, intent, setIntent, run} = useDesk()
   const all = items(doc)
   const [filter,setFilter] = useState('')
-  const [quoteIds,setQuoteIds] = useState<string[]>()
+  const [preset,setPreset] = useState<QuotePreset>()
   const [selected, setSelected] = useState('')
   const [materialId,setMaterialId] = useState('poster')
   const material = MATERIAL_BY_ID.get(materialId)!
@@ -44,7 +45,8 @@ export function DesignSlot() {
       setIntent('single')
     }
   },[intent,active,setIntent])
-  const editor = useDesignEditor(active,draft)
+  const openQuote = (selection:QuotePreset)=>{setIntent('overview');setPreset(selection)}
+  const editor = useDesignEditor(active,draft,openQuote)
   const [zoom,setZoom] = useState(100)
   const focus = useRef<HTMLButtonElement>(null)
   const selectedRow = useRef<HTMLButtonElement>(null)
@@ -53,7 +55,7 @@ export function DesignSlot() {
   },[intent,active?.id,editor.left])
   const previous = useRef(intent)
   useLayoutEffect(()=>{
-    if (intent!=='overview') setQuoteIds(undefined)
+    if (intent!=='overview') setPreset(undefined)
     if (intent==='overview' && previous.current!=='overview') {
       focus.current?.focus({preventScroll:true})
       focus.current?.scrollIntoView({block:'nearest'})
@@ -102,14 +104,14 @@ export function DesignSlot() {
     {!!all.length && <div className="md-counts">
       {Object.entries(statuses).map(([key, label])=><span key={key}>{label} <b>{all.filter(i=>i.status===key).length}</b></span>)}
     </div>}
-    <QuotePanel preset={quoteIds} dirty={draft.changes}/>
+    <QuotePanel preset={preset} dirty={draft.changes}/>
   </section>
   return <section className="md-design">
     <style>{designCss}</style>
     <div className="md-tools md-actions">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
       {overview && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
-      <StyleBatch dirty={draft.changes} onQuote={ids=>{setIntent('overview');setQuoteIds(ids)}}/>
+      <StyleBatch dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
       <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {doc.access.canWrite && <div className="md-create">
         {!!available?.length && <select aria-label="清单来源" value={rowId} onChange={e=>setRowId(e.target.value)}>
