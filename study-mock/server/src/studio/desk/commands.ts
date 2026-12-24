@@ -1,3 +1,4 @@
+import { recoveryCommands } from './recovery.ts';
 import { reviewCommands } from './review.ts';
 import { briefCommands } from './brief.ts';
 import { itemCommands } from './items.ts';
@@ -8,6 +9,7 @@ import type { DeskCommands } from './types.ts';
 export const commands: DeskCommands = {
   ...briefCommands,
   ...itemCommands,
+  ...recoveryCommands,
   ...reviewCommands,
   setLayout({ state }, { layout }) {
     if (layout !== 'grid' && layout !== 'list') throw new HttpError(400, 'invalid_layout', '请选择列表或网格');
