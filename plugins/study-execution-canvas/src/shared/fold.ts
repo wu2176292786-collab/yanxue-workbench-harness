@@ -66,8 +66,27 @@ function imagePrompts(args: any): CallRecord['prompts'] {
   return list.map((prompt: string, i: number) => ({ taskId: `#${i + 1}`, materialId: '', role: 'image', prompt: sanitize(prompt, PROMPT_LIMIT) }))
 }
 
+// 策划工具的参数可能是还未采纳、随后会到期的草稿。投影与重放只保留定位信息和回执。
+const planningUpdate = 'study_planning_update'
+const safeProject = (value: unknown) => typeof value === 'string' && /^p_[A-Za-z0-9]{1,40}$/.test(value) ? value : undefined
+
+function planningReceipt(text: string, projectId?: string) {
+  const raw = parseArgs(text.slice(text.indexOf('{')))
+  if (!projectId || raw?.projectId !== projectId) return '请在策划工作台核对结果'
+  const receipt: Record<string, unknown> = { projectId }
+  for (const key of ['revision', 'savedRevision']) {
+    if (Number.isSafeInteger(raw[key]) && raw[key] >= 0) receipt[key] = raw[key]
+  }
+  for (const key of ['changed', 'replayed', 'unverified']) {
+    if (typeof raw[key] === 'boolean') receipt[key] = raw[key]
+  }
+  if (typeof raw.batch === 'string' && /^update:[a-f0-9]{40}$/.test(raw.batch)) receipt.batch = raw.batch
+  return JSON.stringify(receipt)
+}
+
 function summarizeInput(name: string, args: any): string {
   switch (name) {
+    case planningUpdate: return '更新策划数据'
     case 'study_confirm_plan': {
       const count = Array.isArray(args.materials) ? args.materials.length : 0
       return sanitize(`${args.name ?? '未命名项目'} · ${args.school ?? '学校未填'} · 物料 ${count} 项`)
@@ -197,7 +216,8 @@ export function foldEvent(state: ExecutionState, event: FoldEvent): ExecutionSta
     }
     case 'tool/call': {
       const name = String(data.name ?? '')
-      const args = parseArgs(data.arguments)
+      const parsed = parseArgs(data.arguments)
+      const args = name === planningUpdate ? { projectId: safeProject(parsed?.projectId) } : parsed
       const materialIds = uniq([
         ...(Array.isArray(args.items) ? args.items.map((i: any) => String(i.materialId)) : []),
         ...(Array.isArray(args.materials) ? args.materials.map((m: any) => String(m.materialId)) : []),
@@ -218,8 +238,9 @@ export function foldEvent(state: ExecutionState, event: FoldEvent): ExecutionSta
     }
     case 'approval/asked': {
       const callId = String(data.callId)
-      if (!state.calls.some(c => c.callId === callId)) return state
-      const approval = { id: String(data.id), reason: sanitize(String(data.reason ?? '')), askedAt: time, decidedAt: null, outcome: null }
+      const call = state.calls.find(c => c.callId === callId)
+      if (!call) return state
+      const approval = { id: String(data.id), reason: call.name === planningUpdate ? '更新策划数据' : sanitize(String(data.reason ?? '')), askedAt: time, decidedAt: null, outcome: null }
       return withEvents({ ...state, calls: replaceCall(state.calls, callId, c => ({ ...c, status: 'awaiting_approval', approval })) },
         emit('approval.requested', { toolCallId: callId, toolName: String(data.toolName ?? ''), status: 'pending', inputSummary: approval.reason }))
     }
@@ -239,10 +260,11 @@ export function foldEvent(state: ExecutionState, event: FoldEvent): ExecutionSta
       const callId = String(message.toolCallId ?? message.source?.callId ?? '')
       const call = state.calls.find(c => c.callId === callId)
       if (!call) return state
+      const planning = call.name === planningUpdate
       const text = resultText(message)
       const failed = message.isError === true || Boolean(data.error)
       const errorText = data.error ? `${data.error.code ?? data.error.name ?? 'error'}${data.error.reason ? `：${data.error.reason}` : ''}` : text
-      const meta = data.meta && typeof data.meta === 'object' ? data.meta : null
+      const meta = !planning && data.meta && typeof data.meta === 'object' ? data.meta : null
       const metaTasks: any[] = Array.isArray(meta?.tasks) ? meta.tasks : []
       const prompts = metaTasks.map(t => ({ taskId: String(t.taskId), materialId: String(t.materialId), role: String(t.role ?? 'suite'), prompt: sanitize(String(t.prompt ?? ''), PROMPT_LIMIT) }))
       const taskIds = uniq([...call.taskIds, ...prompts.map(p => p.taskId)])
@@ -252,8 +274,8 @@ export function foldEvent(state: ExecutionState, event: FoldEvent): ExecutionSta
       const denied = call.status === 'denied' || code === 'APPROVAL_REJECTED'
       const status: CallStatus = denied ? 'denied' : failed ? 'failed' : 'succeeded'
       const artifacts = artifactsOf(meta, `svg:${state.sessionId}:${callId}`)
-      const error = failed && !denied ? (code ? toolErrorLabel(code) : sanitize(errorText)) : null
-      const output = denied ? toolErrorLabel('APPROVAL_REJECTED') : code ? toolErrorLabel(code)
+      const error = failed && !denied ? (planning ? '请在策划工作台核对结果' : code ? toolErrorLabel(code) : sanitize(errorText)) : null
+      const output = denied ? toolErrorLabel('APPROVAL_REJECTED') : planning ? planningReceipt(text, call.refs.projectId) : code ? toolErrorLabel(code)
         : artifacts.length ? `${artifacts.length} 张图片 · ${artifacts[0]!.provider ?? ''}/${artifacts[0]!.model ?? ''}` : summarizeOutput(call.name, text)
       const projectId = typeof meta?.projectId === 'string' ? meta.projectId
         : (!failed && call.name === 'study_create_project' && /（(p_[A-Za-z0-9]+)）/.exec(text)?.[1]) || state.projectId
