@@ -36,7 +36,7 @@ export function VisualArt({direction:d}: {direction:Direction}) {
     <g fill={ink} textAnchor={ridge?'start':'middle'}>
       <text x={x} y={y} fontFamily={d.font==='serif'?'Songti SC,serif':'sans-serif'} fontWeight="800"
         fontSize={Math.min(ridge?36:29,(ridge?222:300)/Math.min(12,Array.from(d.title).length))}>{clip(d.title,12)}</text>
-      <text x={x} y={ridge?32:193} fontSize="11" letterSpacing="1">{clip(d.subtitle,ridge?19:24)}</text>
+      <text x={x} y={ridge?32:193} fontSize={ridge?10:11} letterSpacing={ridge?0.5:1}>{clip(d.subtitle,24)}</text>
     </g>
   </svg>
 }
