@@ -6,7 +6,7 @@ import { registerDeskPress, type Press } from './press.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { effectiveFinalIds } from './final.ts';
-import { generationView, expireChangedQuote } from './quotes.ts';
+import { generationView, expireChangedQuote, quotes } from './quotes.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
 import { directions, redactVisuals } from './visual.ts';
 import { studioSpecOf } from '../sheet.ts';
@@ -180,7 +180,12 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     if (!job || !resultVisible({state,access,assets:deskAssets(await images(req,id),id)},job)) {
       throw new HttpError(404,'result_not_found','找不到此测试结果');
     }
-    return reply.header('X-Content-Type-Options','nosniff').type('image/png').send(testResultPng(resultId));
+    reply.header('X-Content-Type-Options','nosniff');
+    if (quotes(state).find(q=>q.id===job.quoteId)?.mode==='text') {
+      // 与测试色卡一样使用隔离样本，不读取对话、名单或稿件正文。
+      return reply.type('text/plain; charset=utf-8').send('模拟文案建议 · 把课堂搬到自然里，带着问题去探索。');
+    }
+    return reply.type('image/png').send(testResultPng(resultId));
   });
 
   app.route({

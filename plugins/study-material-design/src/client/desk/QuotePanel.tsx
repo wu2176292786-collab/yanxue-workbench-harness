@@ -2,10 +2,10 @@ import { useState, useRef, useEffect } from 'react'
 import { GenerationJobs } from './GenerationJobs.tsx'
 import { useDesk } from './context.tsx'
 import { current, dimensions, editable, itemLabel, items, itemSize } from './items.ts'
-import { incompatible, quotes, type Mode, type Quote } from './quotes.ts'
+import { incompatible, quotes, type Mode, type Quote, type QuotePreset } from './quotes.ts'
 import { visuals } from './visual.ts'
 
-const modes = {single:'单件底图',batch:'整套衍生',visual:'单独创建主视觉'}
+const modes = {text:'单件文案',single:'单件底图',batch:'整套衍生',visual:'单独创建主视觉'}
 const status = {pending:'待确认',approved:'已批准',expired:'已失效',rejected:'已拒绝'}
 type Choice = {selected:boolean,model:string,quantity:number,useReference:boolean}
 function readChoices(quote?:Quote):Record<string,Choice> {
@@ -14,7 +14,7 @@ function readChoices(quote?:Quote):Record<string,Choice> {
   }]))
 }
 
-export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:string[]}) {
+export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:QuotePreset}) {
   const {doc,run,reload} = useDesk()
   const {generation} = doc
   const all = items(doc)
@@ -27,8 +27,8 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
   const panel = useRef<HTMLDetailsElement>(null)
   useEffect(()=>{
     if (!preset || !panel.current) return
-    setMode('batch')
-    setChoices(Object.fromEntries(preset.map(id=>[id,{selected:true,model:'',quantity:1,useReference:false}])))
+    setMode(preset.mode)
+    setChoices(Object.fromEntries(preset.ids.map(id=>[id,{selected:true,model:'',quantity:1,useReference:false}])))
     panel.current.open=true
     panel.current.scrollIntoView({block:'start'})
   },[preset])
@@ -47,6 +47,7 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
     } catch (e) {setError(e instanceof Error?e.message:'操作失败，请重试')}
     finally {setBusy(false)}
   }
+  const text = mode==='text'
   const targets = mode==='visual'?[null]:all
   const rows = targets.map(item=>{
     const id = item?.id ?? 'visual'
@@ -57,25 +58,28 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
     const choice = choices[id] ?? {selected:!item,model:'',quantity:1,useReference:false}
     const update = (change:Partial<Choice>)=>{
       const next = {...choices}
-      if (mode==='single' && change.selected) {
+      if ((mode==='single'||text) && change.selected) {
         for (const key of Object.keys(next)) next[key]={...next[key]!,selected:false}
       }
       next[id]={...choice,...change}
       setChoices(next)
     }
     const blocked = item && (!editable(item) || !version || dirty[id])
-    const {model,quantity,selected,useReference} = choice
+    const {selected,useReference} = choice
+    const model = text ? 'copy' : choice.model
+    const quantity = text ? 1 : choice.quantity
     const ref = mode==='batch' && useReference
-    const reason = blocked ? '请先保存可编辑版本' : ref && !visual?.reference ? '缺少已确认的参考图' :
+    const reason = blocked ? '请先保存可编辑版本' : text ? (generation.textPrice?'':'暂时无法报价') : ref && !visual?.reference ? '缺少已确认的参考图' :
       incompatible(models.find(m=>m.id===model),ratio,ref) ||
       (!Number.isInteger(quantity) || quantity<1 || quantity>10 ? '请选择 1–10 张' : '')
     const line = {itemId:item?.id ?? null,version,model,quantity,useReference:ref}
     return {line,selected,reason,ui:<div key={id} className="md-tools">
-      <label>{item && <input type={mode==='single'?'radio':'checkbox'} checked={selected}
+      <label>{item && <input type={mode==='single'||text?'radio':'checkbox'} checked={selected}
         onChange={e=>update({selected:e.target.checked})}/>} {name}
         <small>{item?'第 '+version+' 版 · '+dimensions(item):'1536 × 1024 px'}</small>
       </label>
-      {selected && <>
+      {selected && text && <small>{reason || '1 条模拟文案建议 · '+generation.textPrice+' 测试积分 · 仅提供示例，不读取对话或稿件文字'}</small>}
+      {selected && !text && <>
         <select value={model} aria-label={name+'模型'} onChange={e=>update({model:e.target.value})}>
           <option value="">手选测试模型</option>
           {models.map(m=>{
@@ -92,7 +96,7 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
     </div>}
   })
   const chosen = rows.filter(r=>r.selected)
-  const visualVersion = mode==='single' ? 0 : visual?.version ?? 0
+  const visualVersion = mode==='single' || text ? 0 : visual?.version ?? 0
   const missing = mode==='batch' && (!visual || visual.blocked)
   const dirtyLine = q?.lines.some(l=>l.itemId && dirty[l.itemId])
   return <details ref={panel} className="md-quote" style={{borderBlock:'1px solid var(--md-line)',padding:'12px 0',overflowWrap:'anywhere'}}>
@@ -103,10 +107,12 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
       {q.lines.map(l=>{
         const m=models.find(m=>m.id===l.model)
         return <div key={l.id} className="md-tools">
+          {q.mode==='text' ? <span>{l.name} · 第 {l.version} 版 · 1 条模拟文案建议 · {l.cost} 分
+            <small>仅提供隔离示例，不读取对话、图片或稿件文字。</small></span> : <>
           <span>{l.name} · 第 {l.version} 版 · {l.spec}
             <small>{m?.name ?? l.model} · {m?.reference?'支持':'不支持'}参考图 · {l.useReference?'使用参考':'不用参考'} · 预计时间未知</small>
           </span>
-          <span>预计得到 {l.quantity} 张{l.itemId?'候选底图':'主视觉参考稿'} · {l.unitPrice} 分 × {l.quantity} = {l.cost} 分</span>
+          <span>预计得到 {l.quantity} 张{l.itemId?'候选底图':'主视觉参考稿'} · {l.unitPrice} 分 × {l.quantity} = {l.cost} 分</span></>}
         </div>
       })}
       <div className="md-tools">

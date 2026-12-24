@@ -5,7 +5,7 @@ import { assertAssets, assertEditable, current, getItem } from './items.ts';
 import type { DeskCommands, DeskContext } from './types.ts';
 import { requireVisual, visuals } from './visual.ts';
 
-export type Mode = 'single' | 'batch' | 'visual';
+export type Mode = 'single' | 'batch' | 'visual' | 'text';
 export interface QuoteLine {
   id: string;
   itemId: string | null;
@@ -48,7 +48,10 @@ export function generationView({state,access}: Pick<DeskContext,'state'|'access'
     const price = prices[i] ?? 0;
     return {...m, price:Number.isSafeInteger(price) && price>0 && price<=100000 ? price : null};
   });
-  return {canApprove, canQuote, balance:Number.isSafeInteger(balance) ? Math.max(0,balance) : 0, models:canQuote ? models : []};
+  const rate = Number(process.env.YX_DESK_TEST_TEXT_PRICE ?? 1);
+  const textPrice = canQuote && process.env.YX_DESK_TEST_PRICES !== 'off' &&
+    Number.isSafeInteger(rate) && rate>0 && rate<=100000 ? rate : null;
+  return {canApprove, canQuote, textPrice, balance:Number.isSafeInteger(balance) ? Math.max(0,balance) : 0, models:canQuote ? models : []};
 }
 
 function outdated(): never {
@@ -57,15 +60,15 @@ function outdated(): never {
 
 function calculate(ctx: DeskContext, input: Record<string,unknown> | Quote) {
   const {mode,lines,visualVersion} = input;
-  const {models,canQuote} = generationView(ctx);
+  const {models,canQuote,textPrice} = generationView(ctx);
   if (!canQuote) throw new HttpError(403,'quote_forbidden','仅项目负责人和编辑可发起报价');
-  if ((mode !== 'visual' && mode !== 'batch' && mode !== 'single') || typeof visualVersion !== 'number' ||
+  if ((mode !== 'visual' && mode !== 'batch' && mode !== 'single' && mode !== 'text') || typeof visualVersion !== 'number' ||
       !Array.isArray(lines) || !lines.length || (mode !== 'batch' && lines.length !== 1)) {
     throw new HttpError(400,'invalid_quote','请逐件选择，主视觉需单独报价');
   }
   const visual = mode === 'batch' ? requireVisual(ctx,visualVersion) : null;
   if (mode==='visual' && visualVersion !== (visuals(ctx.state).at(-1)?.version ?? 0) ||
-      mode==='single' && visualVersion !== 0) outdated();
+      (mode==='single' || mode==='text') && visualVersion !== 0) outdated();
   const seen = new Set<string | null>();
   const result: QuoteLine[] = lines.map(raw => {
     const {itemId,version,model,quantity,useReference} = raw ?? {};
@@ -81,7 +84,10 @@ function calculate(ctx: DeskContext, input: Record<string,unknown> | Quote) {
       assertAssets(ctx,current(item).design);
     }
     const size = MATERIAL_BY_ID.get(item?.materialId ?? 'keyvisual')?.sizes[item?.sizeIndex ?? 0];
-    const choice = models.find(m=>m.id===model);
+    if (mode==='text' && (model!=='copy' || quantity!==1 || useReference)) {
+      throw new HttpError(400,'invalid_text_quote','文案测试仅支持一条建议，不用参考图');
+    }
+    const choice = mode==='text' ? {maxRatio:Infinity,reference:false,price:textPrice} : models.find(m=>m.id===model);
     if (!choice || !size || size.w/size.h>choice.maxRatio) {
       throw new HttpError(400,'model_incompatible','模型未授权或不支持此画幅与规格，请手动改选');
     }
@@ -90,7 +96,7 @@ function calculate(ctx: DeskContext, input: Record<string,unknown> | Quote) {
     }
     if (!choice.price) throw new HttpError(409,'price_missing','暂时无法报价，请稍后重试');
     const name = item ? '#'+String(item.number).padStart(3,'0')+' '+item.name : '项目主视觉';
-    return {id:randomUUID(),itemId,version,name,model,spec:sizeLabel(size),quantity,useReference,
+    return {id:randomUUID(),itemId,version,name,model,spec:mode==='text'?'模拟文案建议':sizeLabel(size),quantity,useReference,
       unitPrice:choice.price,cost:quantity*choice.price};
   });
   const cap = result.reduce((sum,l)=>sum+l.cost,0);

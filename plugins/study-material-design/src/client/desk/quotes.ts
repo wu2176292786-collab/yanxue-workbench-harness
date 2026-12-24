@@ -1,4 +1,5 @@
-export type Mode = 'single' | 'batch' | 'visual';
+export type Mode = 'single' | 'batch' | 'visual' | 'text';
+export interface QuotePreset {mode:'single'|'batch'|'text'; ids:string[]}
 export interface QuoteLine {
   id: string;
   itemId: string | null;
@@ -34,6 +35,7 @@ export interface TestModel {
   reference:boolean
 }
 export interface Generation {
+  textPrice?:number|null
   balance:number
   canQuote:boolean
   canApprove:boolean
