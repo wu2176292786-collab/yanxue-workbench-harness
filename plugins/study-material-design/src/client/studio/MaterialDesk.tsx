@@ -1,3 +1,4 @@
+import { DeskEntry } from '../desk/DeskEntry.tsx'
 import { useSyncExternalStore, type ComponentType } from 'react'
 import { currentStudySession } from '../session-focus.ts'
 
@@ -43,7 +44,7 @@ export function MaterialDesk({ studio, useSessionList, useWorkspaceList, select 
     <button type="button" onClick={() => select(null)}>返回研学 Agent</button>
   </section>
   const Studio = entry.component
-  return <section className="st-material-desk" aria-label="物料设计台">
+  return <DeskEntry select={select}><section className="st-material-desk" aria-label="物料设计台">
     <Studio {...entry.inject?.()} sessionId={currentStudySession()} useSessions={useSessionList} useWorkspaces={useWorkspaceList} />
-  </section>
+  </section></DeskEntry>
 }

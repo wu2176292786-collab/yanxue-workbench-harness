@@ -11,6 +11,7 @@ import { PAGE_CSS } from './page-css.ts'
 import { CONTEXT_HUB_CARDS_CSS } from './pages/context-hub.css.ts'
 import { MATERIAL_STUDIO_CSS } from './studio/studio.css.ts'
 import { MaterialDesk, studioSource } from './studio/MaterialDesk.tsx'
+import { OPEN_DESK, requestDesk } from './desk/entry.ts'
 import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudySettingsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
@@ -115,6 +116,14 @@ export function apply(ctx: Context): void {
     return () => window.removeEventListener('study:open-planning-project', onOpen)
   }, 'study: shared project navigation')
   const select = (panelId: string | null) => { navigation.cancel(); c.layout.selectPanel(panelId) }
+  ctx.effect(() => {
+    const onOpen = (event: Event) => {
+      requestDesk(event)
+      select('study-material-studio')
+    }
+    window.addEventListener(OPEN_DESK, onOpen)
+    return () => window.removeEventListener(OPEN_DESK, onOpen)
+  }, 'study: open project material desk')
   const openSession = (sessionId: string) => { navigation.cancel(); c.uiWorkspace.openSession(sessionId); rememberStudySession(sessionId) }
   /** 从工作台面板进入会话：先退出面板，再打开已有会话（恢复 sessionId，不新建）。 */
   const openConversation = (sessionId: string) => { select(null); openSession(sessionId) }
@@ -237,7 +246,7 @@ export function apply(ctx: Context): void {
   }))
   c.slots.inject('conversation.hero.brand.mark', () => c.slots.register({ name: 'conversation.hero.brand.mark' }, () => BrandMark({ size: 56 })))
 
-  // 主区页面。物料设计台直接使用图像插件提供的工作台。
+  // 主区页面。物料设计台可切回图像插件提供的工作台。
   const page = (key: string, component: unknown, extra: Record<string, unknown> = {}) => c.slots.inject('main', () => c.slots.register({ name: 'main', key, inject: () => ({ select, ...extra }) }, component))
   page('study-dashboard', WorkspacePage, {
     hooks: { sessionList: c.sessions.list },

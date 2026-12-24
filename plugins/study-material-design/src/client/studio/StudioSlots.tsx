@@ -33,6 +33,8 @@ import { PrintQuick } from './PrintQuick.tsx'
 import { ArtworkPanel } from './ArtworkPanel.tsx'
 import { SheetBlock } from './SheetBlock.tsx'
 import { BannerStudio, bannerModel, bannerRatio, type BannerRequest } from './BannerStudio.tsx'
+import { deskEnabled } from '../desk/api.ts'
+import { openDesk } from '../desk/entry.ts'
 import { track } from '../telemetry.ts'
 
 interface Option { value: string; label: string }
@@ -314,6 +316,14 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     <span><b>自定义创建</b></span>
   </button>
 
+  const [deskAvailable, setDeskAvailable] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    void deskEnabled(controller.signal).then(ok => { if (!controller.signal.aborted) setDeskAvailable(ok) })
+    return () => controller.abort()
+  }, [])
+  const deskLink = deskAvailable && scope && <button type="button" className="yx-ms-link"
+    onClick={() => { setMenu(false); openDesk(scope.projectId) }}>打开物料设计台</button>
   if (!scope) return <aside ref={root} className="yx-ms-library" aria-busy="true" />
   if (narrow) {
     const tab = (view: StudioState['view'], label: string) => <button type="button" role="tab" aria-selected={s.view === view} className={s.view === view ? 'is-active' : ''} onClick={() => update({ view })}>{label}</button>
@@ -331,6 +341,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       {menu && <>
         <div className="yx-ms-menu-backdrop" onClick={() => setMenu(false)} />
         <div className="yx-ms-menu" role="dialog" aria-label="选择物料">
+          {deskLink}
           {searchBox}
           <div className="yx-ms-menu-scroll">{sheetBlock(() => setMenu(false))}{groups(() => { setMenu(false); update({ query: '' }) })}</div>
           {batchBar}
@@ -355,6 +366,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       <b>研学物料</b>
       <button type="button" className="yx-ms-icon-btn" title="收起物料库" onClick={() => update({ libraryOpen: false })}><PanelLeftClose size={15} /></button>
     </div>
+    {deskLink}
     {searchBox}
     <div className="yx-ms-library-scroll">{sheetBlock()}{groups()}</div>
     {batchBar}
