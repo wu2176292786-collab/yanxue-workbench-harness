@@ -1,15 +1,15 @@
 /** 研学左侧导航的条目与跳转规则（纯数据，便于单测；shell.tsx 负责渲染）。 */
 
 export const NAV = [
-  { id: 'study-dashboard', label: '工作台', icon: 'home' },
-  { id: null, label: '研学 Agent', icon: 'agent' },
+  { id: 'study-dashboard', label: '工作看板', icon: 'home' },
   // 由 dsh-study-radar 插件提供页面；未安装该插件时不显示入口（不做死按钮）。
   { id: 'study-radar', label: '商机雷达', icon: 'radar', requires: 'dsh-study-radar' },
+  { id: null, label: '研学 Agent 的工作台', icon: 'agent' },
   // 由 dsh-study-photo-deck 插件提供页面（iframe 嵌入实景 PPT 工作区）；未安装不显示。
   { id: 'study-deck', label: 'PPT工作台', icon: 'deck', requires: 'dsh-study-photo-deck' },
   { id: 'study-projects', label: '研学项目', icon: 'folder' },
   { id: 'study-templates', label: '模板中心', icon: 'template' },
-  { id: 'study-assets', label: '素材中心', icon: 'assets' },
+  { id: 'study-assets', label: '素材库', icon: 'assets' },
   { id: 'study-team', label: '团队协作', icon: 'team' },
   // 企业空间：装了 dsh-study-context-hub 时打开它注册的 'study-context' 页面（供应商库 / 方案参考库 / 企业档案）；
   // 没装时仍是原来的 'study-org' 预览页，入口始终可点，不做死按钮。

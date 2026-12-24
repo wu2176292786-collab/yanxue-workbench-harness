@@ -27,6 +27,9 @@ import { loadImageCapabilities } from '../templates/image-capabilities.ts';
 import { VISUAL_LIMITS, type ScenePlan } from '../visual/model.ts';
 import type { VisualStore } from '../visual/store.ts';
 import { buildStudioPrompt, studioCatalog } from './service.ts';
+import { bannerModel, bannerPrompt, bannerSize, bannerType } from './banner-press.ts';
+import { dualOffer, dualOrder } from './dual-press.ts';
+import { modelTextMode } from './prompts.ts';
 import { registerPress } from './press.ts';
 import { printContext, renderPrint, staleProof, type PrintRecipe } from './print-proof.ts';
 import { titleBanner } from './artwork-banner.ts';
@@ -189,10 +192,24 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
     const row = await rowOf(req, projectStore, project.projectId);
     const body = bodyOf(req);
     const actor = actorOf(req);
-    const { spec, body: content, claim } = requestInput(row, actor, body.expectedRevision);
+    const { material, spec, body: content, claim } = requestInput(row, actor, body.expectedRevision);
     const { doc } = await visualOf(project.projectId);
     const scenePlan = body.scenePlan === undefined || body.scenePlan === null ? null : scenePlanOf(body.scenePlan);
-    const built = buildStudioPrompt({ ...content, model: body.model, ratios: body.ratios }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });
+    const separate = body.bannerLayout === true;
+    const offered = Array.isArray(body.ratios) ? body.ratios : [];
+    const bannerAspect = ['3:1','2:1','16:9','3:2'].find(r => offered.includes(r));
+    if (separate) {
+      if (actor !== 'user') throw new HttpError(403,'user_only','请在条幅面板中确认生图');
+      if (!press?.dualOnline()) throw new HttpError(503,'dual_offline','双阶段制版服务暂不可用，未发起生图');
+      if (body.model !== bannerModel || !bannerAspect)
+        throw new HttpError(422,'banner_model','请选择支持横向画幅的 GPT Image 2.6 Flare');
+      const size=bannerSize(material.id,sizeFromSpec(material,spec.size),spec.values);
+      bannerType(spec.values,size.trimW,size.trimH);
+    }
+    const built = separate ? {
+      bannerLayout:true, prompt:bannerPrompt(spec.values,spec.extra,bannerAspect!),aspectRatio:bannerAspect!,exactRatio:false,
+      notes:[],visualSpecRevision:doc?.spec?.revision??null
+    } : buildStudioPrompt({ ...content, model: body.model, ratios: body.ratios }, { capabilities, facts: project, visualSpec: doc?.spec ?? null, scenePlan });
     const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null;
     // 助手预览是只读的：不再记「已发起」。真正的付费授权由一次性派单消费，
     // 防止“先读提示词”和“实际交给生图工具”在并发或中断后被拆成两次扣费。
@@ -367,23 +384,29 @@ export function registerStudioRoutes(app: FastifyInstance, ctx: StudioRouteCtx):
       if (form.fields.printAction!==undefined) {
         reply.header('Cache-Control','private, no-store');
         const action=form.fields.printAction;
+        const dual=dualOrder(form.fields);
         if(action!=='preview'&&action!=='save'&&action!=='press') throw new HttpError(400,'invalid_print_action','未知操作');
         const pid=project.projectId;
         const row=await rowOf(req,projectStore,pid);
         const {doc}=await visualOf(pid);
-        const start=printContext(pid,row,doc);
+        const independent=form.fields.mode==='banner';
+        const start=printContext(pid,row,doc,false,independent);
         if(String(start.spec.rev)!==form.fields.expectedRevision) throw stale();
-        if(action==='press'&&(!press||form.fields.mode!=='standard'||!['0','3','5'].includes(form.fields.bleed??'')))
+        if(form.fields.mode==='banner' && (action==='save'||(action==='press'&&(!dual||form.fields.checked!=='yes'))))
+          throw new HttpError(422,'banner_check','请核对独立排版后提交双阶段制版');
+        if(action==='press'&&(!press||!['standard','banner'].includes(form.fields.mode??'')||!['0','3','5'].includes(form.fields.bleed??'')))
           throw new HttpError(422,'invalid_press','请在已启用的印刷服务中选择原底图及出血');
         if(action==='save' && (!/^[0-9a-f]{64}$/.test(form.fields.proofId??'') || form.fields.checked!=='yes'))
           throw new HttpError(409,'proof_required','请先预览并逐字核对成稿');
-        const {meta,recipe,png}=await renderPrint(pid,row,doc,form.fields.mode??'',file.data,upscale);
+        const {meta,recipe,png,paper}=await renderPrint(pid,row,doc,form.fields.mode??'',file.data,upscale);
         const latest=await rowOf(req,projectStore,pid);
-        if (printContext(pid,latest,(await visualOf(pid)).doc).key!==recipe.contextKey) throw staleProof();
-        if(action==='preview') return {...meta,pressAvailable:press?.online(),data:png.toString('base64'),vector:meta.mode==='ink'?recipe.svg:undefined};
+        if (printContext(pid,latest,(await visualOf(pid)).doc,false,independent).key!==recipe.contextKey) throw staleProof();
+        if(action==='preview') return {...meta,pressAvailable:press?.online(),
+          dualPress:press?.dualOnline()?dualOffer(start.material.id,start.placement,recipe):undefined,
+          modelText:!independent && modelTextMode(),data:png.toString('base64'),vector:meta.mode==='ink'?recipe.svg:undefined};
         if(meta.proofId!==form.fields.proofId)throw staleProof();
         if(action==='press'&&press){
-          const job=press.enqueue(req,latest,doc,recipe,file.data,Number(form.fields.bleed));
+          const job=press.enqueue(req,latest,doc,recipe,paper??file.data,Number(form.fields.bleed),dual);
           return reply.code(202).send({...meta,job});
         }
         if(!ctx.savePrint)throw new HttpError(503,'asset_store_unavailable','素材存储未配置');

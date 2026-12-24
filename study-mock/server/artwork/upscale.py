@@ -10,7 +10,9 @@ import os
 import sys
 from pathlib import Path
 
-os.environ["OPENCV_IO_MAX_IMAGE_PIXELS"] = "4194304"
+# 与入库归一化天花板对齐（attcap 后 4096×8192=33.5MP）——印刷链必须能 decode
+# 平台可能存储的任何原稿；1K 时代的 4194304 在 2K 原稿（12.6MP）上全部撞墙。
+os.environ["OPENCV_IO_MAX_IMAGE_PIXELS"] = "33554432"
 os.environ["OPENCV_IO_MAX_IMAGE_WIDTH"] = "8192"
 os.environ["OPENCV_IO_MAX_IMAGE_HEIGHT"] = "8192"
 import cv2 as cv

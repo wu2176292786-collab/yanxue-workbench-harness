@@ -11,3 +11,4 @@ CREATE TABLE IF NOT EXISTS jobs(
 CREATE INDEX IF NOT EXISTS press_owner ON jobs(owner,project,item,created DESC);
 CREATE INDEX IF NOT EXISTS press_queue ON jobs(state,created);
 CREATE TABLE IF NOT EXISTS worker(id INTEGER PRIMARY KEY, heartbeat INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS dual_worker(id INTEGER PRIMARY KEY, heartbeat INTEGER NOT NULL);

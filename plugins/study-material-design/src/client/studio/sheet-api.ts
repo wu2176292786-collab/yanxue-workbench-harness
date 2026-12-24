@@ -9,7 +9,7 @@ export type SheetState = 'unconfirmed' | 'incomplete' | 'ready' | 'requested' | 
 export interface SheetItem {
   rowId: string
   artworkEnabled?: boolean
-  press?: {id:string;state:'queued'|'running'|'failed'|'ready'|'stale'|'cancelled';active:boolean;progress:number
+  press?: {bannerLayout?:boolean;engine?:'dual-v1';compensate?:boolean;hasType?:boolean;asset?:{id:string;url:string};id:string;state:'queued'|'running'|'failed'|'ready'|'stale'|'cancelled';active:boolean;progress:number
     crop?:[number,number];online:boolean;error:string|null;expiresAt:number|null;width:number;height:number;dpi:number;bleed:number;pageScale:number;baseScan:string}
   supported: boolean
   materialId?: string
@@ -50,7 +50,7 @@ export interface Sheet {
   /** 交给助手生成的批次进度；没有批次时为 null。 */
   run?: { id: string; total: number; claimed: number; archived: number; remaining: number; outdated: number } | null
 }
-export interface SheetPromptReply { prompt: string; aspectRatio: string; exactRatio: boolean; visualSpecRevision: number | null; notes: string[]; item: SheetItem }
+export interface SheetPromptReply { bannerLayout?: boolean; prompt: string; aspectRatio: string; exactRatio: boolean; visualSpecRevision: number | null; notes: string[]; item: SheetItem }
 
 export class SheetError extends Error {
   readonly status: number
@@ -99,7 +99,7 @@ export const confirmSheet = (projectId: string, signal?: AbortSignal, f: Fetch =
   call<{ confirmed: number; sheet: Sheet }>('POST', projectId, '/confirm', {}, signal, f)
 export const reopenSheetItem = (projectId: string, rowId: string, expectedRevision: number, signal?: AbortSignal, f: Fetch = fetch) =>
   call<{ changed: boolean; item: SheetItem }>('POST', projectId, row(rowId, '/reopen'), { expectedRevision }, signal, f)
-export const sheetItemPrompt = (projectId: string, rowId: string, body: { expectedRevision?: number; model?: string; ratios?: string[]; scenePlan?: ScenePlan }, signal?: AbortSignal, f: Fetch = fetch) =>
+export const sheetItemPrompt = (projectId: string, rowId: string, body: { expectedRevision?: number; model?: string; ratios?: string[]; scenePlan?: ScenePlan; bannerLayout?: boolean }, signal?: AbortSignal, f: Fetch = fetch) =>
   call<SheetPromptReply>('POST', projectId, row(rowId, '/prompt'), body, signal, f)
 /** 批准一个批次的完整上下文：界面必须按它当前看到的模型、比例、视觉规范和主视觉提交，服务端据此构造权威提示词和派单指纹。 */
 export interface SheetRunApproval {

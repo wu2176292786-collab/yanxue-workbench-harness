@@ -19,7 +19,6 @@ import {
 } from './api.ts'
 import {
   loadCreditPricing,
-  loadCreditTransactions,
   refreshCredits,
   useCreditPricing,
   useCreditTransactions,
@@ -124,7 +123,6 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
 
   useEffect(() => {
     if (!open) return
-    if (view === 'detail') loadCreditTransactions()
     if (view === 'rules') loadCreditPricing()
   }, [open, view])
 
@@ -176,7 +174,7 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
           error={credits.error}
           summary={summary}
           accountUrl={accountUrl}
-          onDetail={() => { setView('detail'); loadCreditTransactions() }}
+          onDetail={() => setView('detail')}
           onRules={() => { setView('rules'); loadCreditPricing() }}
           onTopUp={topUp}
           onRetry={() => void refreshCredits()}
@@ -325,7 +323,7 @@ function Detail({ onBack }: { onBack: () => void }) {
     </div>
     {ledger.status === 'error' && <div className="stcr-empty">
       <b>明细暂时读不到</b><span>{ledger.error}</span>
-      <div className="stcr-empty-actions"><button type="button" className="stcr-linkbtn" onClick={() => loadCreditTransactions(true)}>{IconRefresh}重试</button></div>
+      <div className="stcr-empty-actions"><button type="button" className="stcr-linkbtn" onClick={() => void refreshCredits()}>{IconRefresh}重试</button></div>
     </div>}
     {ledger.status === 'loading' && rows.length === 0 && <div className="stcr-skel" aria-hidden><span /><span /><span /></div>}
     {ledger.status !== 'error' && rows.length === 0 && ledger.status === 'ready' && <div className="stcr-empty">

@@ -247,3 +247,57 @@ test('留白方向按成品与画布相对宽高比计算，而不是看横版�
   assert.equal(paddingEdges({ w: 1080, h: 1440 }, '9:16'), '上下')
   assert.match(buildPrompt({ materialId: 'certificate', size: { w: 297, h: 210, unit: 'mm' }, values: { title: '研学证书' }, canvasRatio: '3:2' }), /上下撑满画布高度，左右/)
 })
+
+test('模型画字模式（YX_STUDIO_MODEL_TEXT）：逐字照写回提示词，指令用倒置前版本，无程序叠加语义', () => {
+  process.env.YX_STUDIO_MODEL_TEXT = '1'
+  try {
+    const size = MATERIALS.find(m => m.id === 'banner')!.sizes[0]!
+    const prompt = buildPrompt({ materialId: 'banner', size, values: { title: '六朝古都文化寻根', organization: '演示实验小学', date: '2027年4月15日' } })
+    // 逐字照写恢复：填写的精确文字全部进提示词
+    assert.match(prompt, /准确文字：画面中只出现下面这些文字，逐字照写，不增加、不删改、不翻译/)
+    assert.ok(prompt.includes('活动主标题「六朝古都文化寻根」'), prompt)
+    assert.ok(prompt.includes('学校 / 机构名称「演示实验小学」'), '校名进提示词')
+    assert.ok(prompt.includes('日期「2027年4月15日」'), '日期进提示词')
+    // 倒置语义全部撤场：无分工说明、无文字排版预留区、无纯插画禁止
+    assert.ok(!prompt.includes('分工说明'), '无分工说明')
+    assert.ok(!prompt.includes('文字排版预留区'), '无程序叠加预留区')
+    assert.ok(!prompt.includes('仅输出纯插画'), '无纯插画禁止')
+    // 倒置前的物料指令恢复：艺术字指令回来了
+    assert.match(prompt, /中文艺术字作为视觉中心/)
+    assert.ok(!prompt.includes('后续程序在此叠加'), '程序叠加语义退出指令')
+    // 任务行与融合指令恢复倒置前
+    assert.match(prompt, /生成最终的平面设计画面/)
+    assert.match(prompt, /让中文艺术字与插画、色彩、造型和空间深度融合/)
+    assert.match(prompt, /不编造学校、机构、日期/)
+    // 没有文字字段的物料（主视觉）仍是纯插画——模式不改变它的本性
+    const hero = buildPrompt({ materialId: 'keyvisual', size: MATERIALS.find(m => m.id === 'keyvisual')!.sizes[0]!, values: { title: '湿地观鸟' } })
+    assert.match(hero, /准确文字：画面中不出现任何文字。/)
+    assert.match(hero, /仅输出纯插画/)
+  } finally {
+    delete process.env.YX_STUDIO_MODEL_TEXT
+  }
+  // 开关关闭后回到倒置世界（默认行为不变）
+  const size = MATERIALS.find(m => m.id === 'banner')!.sizes[0]!
+  const back = buildPrompt({ materialId: 'banner', size, values: { title: '六朝古都文化寻根', organization: '演示实验小学' } })
+  assert.ok(!back.includes('逐字照写'))
+  assert.match(back, /分工说明：/)
+  assert.ok(!back.includes('演示实验小学'), '校名重新退出提示词')
+})
+
+test('模型画字模式：标题风格与标题设计方向重新进提示词；inkedDirective 占位符与字段一致', () => {
+  for (const [id, spec] of Object.entries(MATERIAL_PROMPTS)) {
+    if (!spec.inkedDirective) continue
+    for (const key of spec.inkedDirective.match(/\{\{([^}]+)\}\}/g) ?? []) {
+      const name = key.slice(2, -2)
+      assert.ok(name === '比例' || spec.fields.some(f => f.key === name), `${id} 的 inkedDirective 引用了不存在的字段 ${name}`)
+    }
+  }
+  process.env.YX_STUDIO_MODEL_TEXT = '1'
+  try {
+    const prompt = buildPrompt({ materialId: 'banner', size: bannerSize, values: bannerValues, scenePlan: PLAN, visualSpec: SPEC })
+    assert.match(prompt, /标题风格/, '视觉规范的标题风格回来')
+    assert.match(prompt, /标题设计方向/, '画面方案的标题设计方向回来')
+  } finally {
+    delete process.env.YX_STUDIO_MODEL_TEXT
+  }
+})

@@ -155,7 +155,7 @@ export function apply(ctx: Context): void {
     if (disposeStudySidebar) return
     disposeStudySidebar = c.slots.inject('sidebar', () => c.slots.register({
       name: 'sidebar', priority: SHADOW,
-      inject: () => ({ hooks: { panelInfo: c.layout.panelInfo }, select, openSettings }),
+      inject: () => ({ hooks: { panelInfo: c.layout.panelInfo }, select, openSettings, toggleSidebar: () => c.layout.toggleSidebar() }),
     }, StudySidebar))
   }
   // 平台账号接管：宿主账号菜单的「登录」走 DeepSeek 账号体系，本部署没有该后端、

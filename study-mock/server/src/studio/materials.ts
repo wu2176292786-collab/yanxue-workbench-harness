@@ -59,7 +59,7 @@ export const MATERIALS: MaterialSpec[] = [
     sizes: [px(1536, 1024), px(1920, 1080), px(1024, 1024)] },
 
   { id: 'banner', name: '研学条幅', group: 'onsite', ppi: '75–100', minPpi: 75, delivery: '超宽平面稿',
-    sizes: [cm(500, 70), cm(300, 50), cm(400, 60), cm(600, 70), cm(800, 80), cm(1000, 100), cm(700, 70), cm(800, 70)], defaultSize: 7 },
+    sizes: [cm(500, 70), cm(300, 50), cm(400, 60), cm(600, 70), cm(800, 80), cm(1000, 100), cm(700, 70), cm(800, 70), cm(1200, 100)], defaultSize: 7 },
   { id: 'backdrop', name: '活动背景板', group: 'onsite', ppi: '75–100', minPpi: 75, delivery: '大幅面平面稿',
     sizes: [cm(600, 300), cm(300, 200), cm(400, 300), cm(500, 300), cm(800, 400)] },
   { id: 'flag', name: '队旗 / 营旗', group: 'onsite', ppi: '100–150', minPpi: 100, delivery: '平面旗面稿', needsStructure: true,

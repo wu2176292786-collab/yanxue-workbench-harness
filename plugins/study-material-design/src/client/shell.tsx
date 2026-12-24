@@ -119,23 +119,70 @@ import { NAV, navActive, navTarget } from './nav.ts'
 
 export interface SidebarProps {
   collapsed: boolean
+  drawer?: boolean
+  width?: number
+  toggleSidebar: () => void
   usePanelInfo: <T>(select: (info: { activePanelId: string | null }) => T) => T
   select: (panelId: string | null) => void
   openSettings: () => void
 }
 
-export function StudySidebar({ collapsed, usePanelInfo, select, openSettings }: SidebarProps) {
+export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanelInfo, select, openSettings }: SidebarProps) {
   const active = usePanelInfo(info => info.activePanelId)
   const [plugins, setPlugins] = useState<{ name: string; version: string }[] | null>(null)
-  useEffect(() => { api<{ plugins: { name: string; version: string }[]; harness: string }>('plugins').then(r => { setPlugins(r.plugins) }, () => setPlugins([])) }, [])
-  if (collapsed) return null
-  return <aside className="st-side" data-study-shell="" aria-label="研学实践宝导航">
-    <div className="st-brand"><span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span><div className="st-brand-text"><img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" /><small>AI 研学设计与运营平台</small></div></div>
-    {NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires)).map(item => <button key={item.label} type="button" className="st-nav" disabled={plugins === null && 'upgrade' in item} aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
-      {Icon[item.icon]}{item.label}
-    </button>)}
-    <button type="button" className="st-nav st-settings" aria-current={active === 'study-settings' ? 'page' : undefined} onClick={openSettings} title="账号、积分与使用偏好（模型由机构统一配置，老师不能自己改）">{Icon.org}<span>设置</span></button>
-    <div className="st-plugsec">
+  const list = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    let disposed = false
+    api<{ plugins: { name: string; version: string }[]; harness: string }>('plugins').then(data => {
+      if (!disposed) setPlugins(data.plugins)
+    }, () => {
+      if (!disposed) setPlugins([])
+    })
+    return () => { disposed = true }
+  }, [])
+  useEffect(() => {
+    (list.current?.querySelector('[aria-current="page"]'))?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [active, collapsed, plugins])
+  if (collapsed && (drawer || width === 0)) return null
+  const toggleLabel = drawer ? '关闭导航' : collapsed ? '展开导航' : '收起导航'
+  const headings: Record<string, string> = {
+    'study-dashboard': '工作区',
+    'study-projects': '项目与资源',
+    'study-team': '组织与协作',
+  }
+  const visible = NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires))
+  return <aside className="st-side" data-study-shell="" data-rail={collapsed || undefined} aria-label="研学实践宝导航" onKeyDown={event => {
+    if (drawer && event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault()
+      event.stopPropagation()
+      toggleSidebar()
+    }
+  }}>
+    <div className="st-brand">
+      <span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span>
+      <div className="st-brand-text"><img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" /><small>AI 研学设计与运营平台</small></div>
+      <button className="st-side-toggle" type="button" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} data-sidebar-toggle="" data-modal-autofocus={drawer || undefined} onClick={toggleSidebar}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" {...p}>{drawer
+          ? <path d="m6 6 12 12M6 18 18 6" />
+          : <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /><path d={collapsed ? 'm13 9 3 3-3 3' : 'm16 9-3 3 3 3'} /></>}</svg>
+      </button>
+    </div>
+    <nav className="st-side-list" aria-label="功能导航" ref={list}>
+      {visible.map(item => {
+        const heading = item.id && headings[item.id]
+        return <div key={item.label} className="st-side-entry">
+          {heading && <div className="st-side-heading">{heading}</div>}
+          <button type="button" className="st-nav" aria-label={item.label} title={collapsed ? item.label : undefined} aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
+            {Icon[item.icon]}<span>{item.label}</span>
+          </button>
+        </div>
+      })}
+    </nav>
+    <div className="st-side-footer">
+      <button type="button" className="st-nav st-settings" aria-label="设置" aria-current={active === 'study-settings' ? 'page' : undefined} onClick={openSettings} title={collapsed ? '设置' : '账号、积分与使用偏好（模型由机构统一配置，老师不能自己改）'}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" {...p}><path d="M10 3h4l.6 2.4 1.9 1.1 2.4-.7 2 3.5-1.8 1.7v2l1.8 1.7-2 3.5-2.4-.7-1.9 1.1L14 21h-4l-.6-2.4-1.9-1.1-2.4.7-2-3.5L4.9 13v-2L3.1 9.3l2-3.5 2.4.7 1.9-1.1Z" /><circle cx="12" cy="12" r="3.1" /></svg>
+        <span>设置</span>
+      </button>
     </div>
   </aside>
 }
@@ -398,7 +445,7 @@ export function StudyTopBar({ select, back, openWorkspace, useSessionList, openS
   const status = !ws?.projectId ? '待开始' : '已立项'
   return <div data-study-shell="" style={{ width: '100%' }}>
     <div className="st-top">
-      <button type="button" className="st-iconbtn" aria-label="返回工作台" onClick={back}>{Icon.back}</button>
+      <button type="button" className="st-iconbtn" aria-label="返回工作看板" onClick={back}>{Icon.back}</button>
       <span className="st-proj" aria-hidden>{Icon.folder}</span>
       <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>

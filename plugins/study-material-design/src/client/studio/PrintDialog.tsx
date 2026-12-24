@@ -124,7 +124,7 @@ export function PrintDialog(props: Props) {
     const render = async (kind: PrintMode) => {
       setBusy(
         kind === 'standard'
-          ? '正在排入清单文字…'
+          ? '正在准备原稿…'
           : kind === 'ink'
           ? '正在描摹字样并套版…'
           : '正在按成品比例裁切并放大…'
@@ -215,14 +215,14 @@ export function PrintDialog(props: Props) {
         </button>
       </header>
       <section className="yx-b-list">
-        <p>仅使用清单已保存的文字。低于建议精度或比例不符时，自动准备高清候选。放大后仍需核对细节。</p>
+        <p>请核对原稿文字和清单内容。低于建议精度或比例不符时，自动准备高清候选。放大后仍需核对细节。</p>
         <div className="yx-print-options">
           {original && (
             <a target="_blank" href={original} rel="noreferrer">
               查看原底图
             </a>
           )}
-          {!image && upload('standard', '上传无字底图')}
+          {!image && upload('standard', '上传原稿')}
           {allowTitle && upload('ink', '上传独立艺术字')}
           {standard?.physical && !proofs.some((p) => p.mode === 'physical') && !busy && (
             <button type="button" className="yx-b-save" onClick={() => void calculate(standard.input, 'physical')}>
@@ -274,7 +274,7 @@ export function PrintDialog(props: Props) {
           />
           {selected ? '我已逐字核对' + selected.label + '，检查过版式和裁切范围' : '请先选择一版成稿'}
         </label>
-        <p>保存后仍须确认验收才会归档。高清版的像素增加不保证细节真实。</p>
+        <p>保存成稿后仍须确认验收，后台印刷 PDF 单独管理。高清版的像素增加不保证细节真实。</p>
         <div className="yx-b-actions">
           {props.skip ? (
             <button type="button" disabled={saving.current} onClick={props.skip}>

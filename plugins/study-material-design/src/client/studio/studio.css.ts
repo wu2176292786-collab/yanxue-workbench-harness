@@ -56,6 +56,17 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-press-state div{display:flex;flex-wrap:wrap;gap:8px}
 .yx-press-state strong,.yx-press-state [role=alert]{color:#a44906}
 .yx-press-order{margin:12px 0;padding:12px;border:1px solid #ccd8e4;border-radius:10px}
+.yx-banner-flow{display:grid;gap:8px;padding:12px;border:1px solid currentColor;border-radius:10px;margin:12px 0}
+.yx-banner-flow input[type=file]{display:block;width:100%;margin-top:6px;font:inherit}
+.yx-banner-flow p{margin:0;line-height:1.6}
+.yx-dual{margin:12px 0;padding:12px;background:rgba(29,111,128,.06);border:1px solid rgba(29,111,128,.28);border-radius:8px}
+.yx-dual .yx-b-primary{margin-top:10px}
+.yx-dual[open] summary{margin-bottom:8px}
+.yx-dual summary{cursor:pointer;font-weight:600}
+.yx-dual img{margin:12px 0;width:100%;display:block;object-fit:cover;max-height:none;border-radius:3px}
+.yx-dual label{display:block;margin:10px 0;font-size:13px;line-height:1.6}
+.yx-dual input[type=range]{display:block;width:100%;margin:6px 0}
+.yx-dual input[type=checkbox]{margin-right:6px}
 .yx-press-order select{margin-right:12px;font:inherit}
 .yx-ms-sheet-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px;border-radius:8px}
 .yx-ms-sheet-actions{display:flex;align-items:center;gap:2px;margin-left:auto}
@@ -134,7 +145,7 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-copy:hover{background:rgba(120,140,170,.12)}
 .yx-ms-copy.is-done{color:#1a7f37;border-color:#1a7f37}
 .yx-ms-footer{flex:0 0 auto;padding:10px 15px 12px;border-top:1px solid var(--ig-line,#E3E6EC);display:flex;flex-direction:column;gap:6px}
-.yx-ms-generate{height:42px;display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:10px;background:linear-gradient(135deg,#4F7FE8,#6B5FE0);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.yx-ms-generate{min-height:42px;display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:10px;background:linear-gradient(135deg,#4F7FE8,#6B5FE0);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .yx-ms-generate:disabled{opacity:.45;cursor:not-allowed}
 .yx-ms-blocked{margin:0;font-size:12px;color:#8A4B0B}
 .yx-ms-error{margin:0;padding:7px 9px;border-radius:8px;background:#FDECEC;color:#A4000F;font-size:12px;line-height:1.5}
@@ -217,6 +228,17 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-fix button{height:36px;padding:0 14px;border:0;border-radius:9px;background:#EAF1FB;color:#35588F;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .yx-ms-fix button:disabled{opacity:.45;cursor:not-allowed}
 .yx-ms-generate small{margin-left:4px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.22);font-size:11px;font-weight:500}
+/* 生成 + 超分印刷 PDF 并排：两按钮都设宽度下限，印刷列的状态长文折行在列内——
+   列宽永远由弹性分配决定，不被提示长文撑开去压扁生成按钮（压扁后竖排碎片溢出重叠的实证教训）。 */
+.yx-ms-actions{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
+.yx-ms-actions .yx-ms-generate{flex:1 1 170px;min-width:140px}
+.yx-ms-printquick{display:flex;flex-direction:column;gap:4px;min-width:0}
+.yx-ms-actions .yx-ms-printquick{flex:1 1 150px;justify-content:center}
+.yx-ms-printquick-btn{height:42px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #4F7FE8;border-radius:10px;background:#fff;color:#3D5FD6;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.yx-ms-printquick-btn:hover:not(:disabled){background:#F2F6FF}
+.yx-ms-printquick-btn:disabled{opacity:.5;cursor:not-allowed;border-color:#C3CBD9;color:#7A8598}
+.yx-ms-printquick-done{height:42px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:10px;background:linear-gradient(135deg,#2E9E6B,#1F8A5C);color:#fff;font:inherit;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
+.yx-ms-printquick-done:hover{filter:brightness(1.06)}
 .yx-ms-footer{gap:8px}
 .yx-ms-stage{gap:12px}
 

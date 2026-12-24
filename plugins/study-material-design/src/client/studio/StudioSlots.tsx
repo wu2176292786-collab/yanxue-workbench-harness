@@ -27,10 +27,12 @@ import { addSheetItems, confirmSheetItem, formFromItem, patchSheetItem, reopenSh
 import { createSheetStore } from './sheet-store.ts'
 import { BatchDialog } from './BatchDialog.tsx'
 import { HandoverDialog } from './HandoverDialog.tsx'
-import { eligible, entryFor, FACT_KEY, type BatchEntry } from './batch.ts'
+import { unitPrice, eligible, entryFor, FACT_KEY, type BatchEntry } from './batch.ts'
 import { PrintExisting } from './PrintDialog.tsx'
+import { PrintQuick } from './PrintQuick.tsx'
 import { ArtworkPanel } from './ArtworkPanel.tsx'
 import { SheetBlock } from './SheetBlock.tsx'
+import { BannerStudio, bannerModel, bannerRatio, type BannerRequest } from './BannerStudio.tsx'
 import { track } from '../telemetry.ts'
 
 interface Option { value: string; label: string }
@@ -448,6 +450,8 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   /** 准备包括构思和读参考图；同步锁要覆盖宿主接手前的间隙。 */
   const [preparing, setPreparing] = useState(false)
   const pending = useRef<AbortController | null>(null)
+  const [bannerRequest,setBannerRequest]=useState<BannerRequest>()
+  const [bannerInput,setBannerInput]=useState<{rowId:string; revision:number; blob:Blob}>()
   const [awaitingHost, setAwaitingHost] = useState(false)
   const lock = useRef(false)
   const busy = api.generating || preparing || awaitingHost
@@ -581,7 +585,17 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const selected = api.selected?.projectId === projectId ? api.selected : null
   const shown = selected ? findGeneration(storage, selected.prompt, KNOWN) : null
 
-  const run = async () => {
+  const mm = size?.unit === 'cm' ? 10 : 1
+  const bw = (size?.w ?? 0)*mm, bh = (size?.h ?? 0)*mm
+  const bannerReason = !size || size.unit==='px' || bw < 3000 || bh<=0 || bh>1000 ||
+    (bw>10000 && !(bw===12000 && bh===1000)) || bw/bh<5 || bw/bh>12
+    ? '请选择 3 至 10 米或 12 米 × 1 米条幅，高度最多 1 米，宽高比 5∶1 至 12∶1。'
+    : !values.title?.trim() || !values.organization?.trim() || !values.date?.trim()
+    ? '请填写主标题、学校或机构名称和日期。'
+    : activeRow?.press?.active ? '请先等待当前制版完成或停止任务。' : ''
+  const run = async (banner = false, file?: Blob) => {
+    if (banner && (bannerReason || !activeRow || !projectId || sheetBusy)) return
+    if (banner && !file && (api.model!==bannerModel || !bannerRatio(usableRatios) || cost===undefined)) return
     if (signal.aborted || busy || pending.current || lock.current || visualLoading || heroBusy || specBusy) return
     if (activeRow && activeRow.revision !== sheetSnap.openedRevision) {
       setPlanNote('这行物料已经更新，请重新打开清单行核对后再生成。')
@@ -594,7 +608,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       target?.focus()
       return
     }
-    if (!api.configured || readingCaps || caveat?.kind === 'rejects') return
+    if (!file && (!api.configured || readingCaps || (!banner && caveat?.kind === 'rejects'))) return
     track('ui.generate_click', projectId, { materialId: id, fromSheet: activeRow !== null, smart: s.smart })
     const controller = pending.current = new AbortController()
     const abort = () => controller.abort()
@@ -607,7 +621,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       const notes: string[] = []
       let scenePlan: ScenePlan | null = null
       let spec = projectSpec
-      if (s.smart) {
+      if (!banner && s.smart) {
         if (!projectId) notes.push('还没有选择项目，这次按固定模板生成。')
         else if (planState?.key === inputKey && planState.edited) scenePlan = planState.plan
         else {
@@ -625,7 +639,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       }
       // 有项目主视觉时把它作为参考图一起发出去；读不到就退回纯文字描述，并说明。
       let reference: File | undefined
-      if (id !== 'keyvisual' && s.useHero && hero && canReference) {
+      if (!banner && id !== 'keyvisual' && s.useHero && hero && canReference) {
         try {
           const blob = await fetchHeroBlob(hero, controller.signal)
           reference = new File([blob], 'key-visual.png', { type: blob.type || 'image/png' })
@@ -638,16 +652,33 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       let built: { prompt: string; aspectRatio: string; visualSpecRevision: number | null }
       try {
         if (activeRow && projectId) {
+          if (banner) {
+            setBannerInput(undefined)
+            setBannerRequest(undefined)
+            if (!file && await unitPrice(bannerModel,controller.signal)!==cost) throw Error('积分单价已变化，请刷新后核对')
+            if (!current()) return
+          }
           // 用户自己点生成，就是确认要做这一种。
           let { item } = await patchSheetItem(projectId, activeRow.rowId, sheetPatchFromForm(activeRow, sheetForm()), controller.signal)
           if (!current()) return
           if (!item.confirmed) item = (await confirmSheetItem(projectId, item.rowId, controller.signal, fetch, item.revision)).item
           if (!current()) return
+          if (banner && file) {
+            sheets.put(projectId,item,activeRow.revision)
+            setBannerInput({rowId:item.rowId,revision:item.revision!,blob:file})
+            return
+          }
           const reply = await sheetItemPrompt(projectId, item.rowId, {
-            expectedRevision: item.revision,
+            expectedRevision: item.revision, ...(banner ? { bannerLayout: true } : {}),
             ...(api.model ? { model: api.model } : {}), ...(usableRatios.length ? { ratios: usableRatios } : {}), ...(scenePlan ? { scenePlan } : {}),
           }, controller.signal)
+          if (!current()) return
           sheets.put(projectId, reply.item, activeRow.revision)
+          if (banner) {
+            if (!reply.bannerLayout || reply.aspectRatio!==bannerRatio(usableRatios) || reply.item.rowId!==item.rowId || reply.item.revision===undefined)
+              throw Error('当前服务未返回独立排版方案，请刷新后重试')
+            setBannerRequest({rowId:item.rowId,revision:reply.item.revision,prompt:reply.prompt,before:selected?.id})
+          }
           built = reply
         } else {
           built = await requestStudioPrompt(studioPromptBody({
@@ -795,6 +826,12 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
         : <ProjectHeader projectName={projectName} spec={projectSpec} busy={specBusy || busy || visualLoading} onEdit={() => { setSpecError(null); setEditingSpec(true) }} onCreate={createSpec} />}
       {specError && !editingSpec && <p className="yx-ms-error" role="alert">{specError}</p>}
 
+      {projectId && id==='banner' && !activeRow && <p className="yx-ms-hint">要用 GPT Image 2.6 独立排字并制作印刷 PDF，请先加入物料清单。</p>}
+      {projectId && id==='banner' && activeRow?.artworkEnabled && !activeRow.assetId &&
+        <BannerStudio key={activeRow.rowId} projectId={projectId} row={activeRow} api={api} signal={signal}
+          reason={bannerReason} busy={busy || sheetBusy || readingCaps || visualLoading || heroBusy || specBusy}
+          price={price?.[bannerModel]} request={bannerRequest} input={bannerInput}
+          clear={() => {setBannerRequest(undefined); setBannerInput(undefined)}} start={file => void run(true, file)} />}
       {projectId && activeRow?.artworkEnabled && <ArtworkPanel key={JSON.stringify([projectId,activeRow.rowId,activeRow.revision,selected?.id])}
         projectId={projectId} row={activeRow} readCanvas={selected && !busy ? api.selectedBlob : undefined} />}
       {projectId && activeRow?.artworkEnabled && !busy && <PrintExisting key={JSON.stringify([projectId,activeRow.rowId,activeRow.revision])} projectId={projectId} row={activeRow} signal={signal}/>}
@@ -897,13 +934,29 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
           }} />
         <button type="button" disabled={!fix.trim() || busy || !api.configured} onClick={refine}>修改{cost !== undefined && <> · {cost} 积分</>}</button>
       </div>}
-      {api.generating
-        ? <button type="button" className="yx-ms-generate is-cancel" onClick={() => api.cancel()}>取消</button>
-        : preparing || awaitingHost || visualLoading || readingCaps
-          ? <button type="button" className="yx-ms-generate" disabled>{visualLoading || readingCaps ? '正在读取设置…' : awaitingHost ? '正在提交…' : '正在准备画面…'}</button>
-          : <button type="button" className="yx-ms-generate" disabled={!api.configured || heroBusy || specBusy || caveat?.kind === 'rejects'} title="Ctrl / ⌘ + Enter" onClick={() => void run()}>
-              <Sparkles size={16} />{hasResult ? '换一版' : '生成'}{cost !== undefined && <small>1 张 · {cost} 积分</small>}
-            </button>}
+      <div className="yx-ms-actions">
+        {api.generating
+          ? <button type="button" className="yx-ms-generate is-cancel" onClick={() => api.cancel()}>取消</button>
+          : preparing || awaitingHost || visualLoading || readingCaps
+            ? <button type="button" className="yx-ms-generate" disabled>{visualLoading || readingCaps ? '正在读取设置…' : awaitingHost ? '正在提交…' : '正在准备画面…'}</button>
+            : <button type="button" className="yx-ms-generate" disabled={!api.configured || heroBusy || specBusy || caveat?.kind === 'rejects'} title="Ctrl / ⌘ + Enter" onClick={() => void run()}>
+                <Sparkles size={16} />{hasResult ? '换一版' : '生成'}{cost !== undefined && <small>1 张 · {cost} 积分</small>}
+              </button>}
+        {projectId && id !== 'keyvisual' && <PrintQuick
+          key={id}
+          projectId={projectId} row={activeRow} form={sheetForm}
+          ensureRow={async () => {
+            const { added, sheet } = await addSheetItems(projectId, [sheetAddFromForm(sheetForm())], signal)
+            if (signal.aborted) return null
+            sheets.replace(sheet)
+            sheets.open(added[0]?.rowId ?? null)
+            return added[0] ?? null
+          }}
+          selected={selected ? { id: selected.id } : null}
+          readCanvas={selected && !busy ? api.selectedBlob : undefined}
+          openedRevision={sheetSnap.openedRevision}
+          signal={signal} disabled={busy || heroBusy || specBusy} />}
+      </div>
     </div>
   </div>
 }

@@ -13,6 +13,8 @@ import { FILES_DIR } from '../config.ts';
 import { HttpError } from '../errors.ts';
 import type { MaterialRow } from '../projects/store.ts';
 import type { VisualDoc } from '../visual/model.ts';
+import { letteredPng } from './banner-press.ts';
+import { dualOffer, type DualOrder } from './dual-press.ts';
 import { artworkEnabled } from './artwork.ts';
 import { DEFAULT_PALETTE, expandNodes } from './compositor/compose.ts';
 import { requiredFontFiles, FONT_REGISTRY } from './compositor/fonts.ts';
@@ -50,7 +52,7 @@ type Job = {
 };
 const fields = 'id,item,state,context,fingerprint,spec,progress,updated,error,result';
 function summary(job: Job, fresh: boolean, online: boolean) {
-  const { width, height, pageScale, dpi, bleed, baseScan } = JSON.parse(job.spec);
+  const { width, height, pageScale, dpi, bleed, baseScan, engine, compensate, lines, bannerLayout } = JSON.parse(job.spec);
   const result = job.result ? JSON.parse(job.result) : {};
   const crop = result.crop;
   const active = job.state === 'queued' || job.state === 'running';
@@ -58,6 +60,8 @@ function summary(job: Job, fresh: boolean, online: boolean) {
     id: job.id,
     state: fresh ? job.state : 'stale',
     progress: job.progress,
+    ...(engine === 'dual-v1' ? { engine, compensate, hasType: lines > 0 } : {}),
+    ...(bannerLayout ? {bannerLayout:true} : {}),
     active,
     online,
     width,
@@ -73,29 +77,39 @@ function summary(job: Job, fresh: boolean, online: boolean) {
   };
 }
 
-export function pressPlan(row: MaterialRow, visual: VisualDoc | null, recipe: PrintRecipe, bleed: number) {
+export function pressPlan(row: MaterialRow, visual: VisualDoc | null, recipe: PrintRecipe, bleed: number, dual?: DualOrder) {
   if (![0, 3, 5].includes(bleed)) throw new HttpError(400, 'bad_bleed', '出血只能选择 0、3 或 5 毫米');
-  const { material, spec, placement, key } = printContext(recipe.projectId, row, visual);
-  if (key !== recipe.contextKey || recipe.mode !== 'standard' || row.id !== recipe.rowId) throw staleProof();
+  const { material, spec, placement, key } = printContext(recipe.projectId, row, visual, false, recipe.mode==='banner');
+  const separate=recipe.mode==='banner';
+  if (key !== recipe.contextKey || (separate ? !dual : recipe.mode !== 'standard') || row.id !== recipe.rowId) throw staleProof();
   const template = MATERIAL_TEMPLATES[material.id];
-  const dpi = material.minPpi;
+  const hd = dual?.dpi === 150;
+  const dpi = hd ? 150 : material.minPpi;
   if (!template || !dpi) throw new HttpError(422, 'no_print_template', '当前物料没有印刷模板');
   const factor = placement.unit === 'cm' ? 10 : 1;
   const mmW = placement.w * factor,
     mmH = placement.h * factor;
-  const trimW = Math.ceil((mmW * dpi) / 25.4),
-    trimH = Math.ceil((mmH * dpi) / 25.4);
+  // The approved SVG retains its original coordinate system at either raster density.
+  const vectorDpi = hd ? 75 : dpi;
+  const trimW = Math.ceil((mmW * vectorDpi) / 25.4),
+    trimH = Math.ceil((mmH * vectorDpi) / 25.4);
   const width = Math.ceil(((mmW + 2 * bleed) * dpi) / 25.4),
     height = Math.ceil(((mmH + 2 * bleed) * dpi) / 25.4);
-  if (Math.min(trimW, trimH) < 8 || Math.max(width, height) > 32000 || width * height > PRINT_PIXEL_CAP)
+  const offer = dual && dualOffer(material.id, placement, recipe);
+  if (dual && (!offer || offer.reason || material.minPpi !== 75 ||
+      (dual.dpi !== undefined && dual.dpi !== 75 && !hd) || (hd && (!offer.hd || dual.top !== 0 || dual.compensate)) ||
+      bleed !== 3 || !Number.isInteger(dual.top) ||
+      dual.top < 0 || dual.top > offer.maxTop || dual.compensate !== offer.compensate))
+    throw new HttpError(422, 'dual_invalid', offer?.reason || '请重新确认条幅裁切位置、3 mm 出血和放大方式');
+  if (Math.min(trimW, trimH) < 8 || (hd ? (width > 70902 || height > 5941) : !offer?.large && (Math.max(width, height) > 32000 || width * height > PRINT_PIXEL_CAP)))
     throw new HttpError(413, 'press_limit', '超出单页 1 亿像素或单边 32000 像素的限制，请分幅制作或使用矢量源稿');
-  if (width > recipe.sourceWidth * 16 || height > recipe.sourceHeight * 16)
+  if (!dual && (width > recipe.sourceWidth * 16 || height > recipe.sourceHeight * 16))
     throw new HttpError(422, 'press_scale', '原底图需放大超过 16 倍，请换较大底图或用矢量稿');
   const palette = { ...DEFAULT_PALETTE, ...paletteFromSpec(visual?.spec) };
   const aspect = trimW / trimH;
   // 模型画字模式：文字由模型画进底图，制版不再叠加程序文字——衬底与文字层全空，
   // 工人只把超分底图铺进 PDF（空 outlines 走零条矢量路径，渲染链天然容忍）。
-  const modelText = modelTextMode();
+  const modelText = separate || modelTextMode();
   const scrims = modelText ? [] : expandNodes({ ...template, slots: [] }, spec.values, palette, aspect);
   const fields = MATERIAL_PROMPTS[material.id]!.fields;
   const layers = modelText
@@ -109,7 +123,7 @@ export function pressPlan(row: MaterialRow, visual: VisualDoc | null, recipe: Pr
           nodes: expandNodes({ ...template, scrims: [], slots: [slot] }, spec.values, palette, aspect),
         };
       });
-  const lines = layers.reduce((n, layer) => n + layer.nodes.length, 0);
+  const lines = separate ? 2 : layers.reduce((n, layer) => n + layer.nodes.length, 0);
   if (!lines && !modelText) throw new HttpError(422, 'press_blank', '没有可排入的文字，请核对清单');
   const svg = buildSvg({
     width: trimW,
@@ -117,7 +131,7 @@ export function pressPlan(row: MaterialRow, visual: VisualDoc | null, recipe: Pr
     nodes: [],
     layers: [{ id: 'scrims', nodes: scrims }, ...layers],
   });
-  const outlines = new Resvg(svg, {
+  const outlines = separate ? recipe.svg : new Resvg(svg, {
     font: {
       fontFiles: requiredFontFiles(),
       loadSystemFonts: false,
@@ -128,6 +142,8 @@ export function pressPlan(row: MaterialRow, visual: VisualDoc | null, recipe: Pr
     throw new HttpError(422, 'press_outline', '无法安全转曲，请检查文字与字体');
   const pageScale = Math.max(mmW, mmH) + bleed * 2 > 5080 ? 10 : 1;
   const plan = {
+    ...(separate ? {bannerLayout:true} : {}),
+    ...(dual ? { engine: 'dual-v1', dualTop: dual.top, compensate: dual.compensate } : {}),
     width,
     height,
     trimW,
@@ -161,14 +177,18 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
     db.close();
   });
   const online = () => !!db.prepare('SELECT 1 FROM worker WHERE heartbeat>?').get(Date.now() - 15000);
+  const dualOnline = () => process.env.YX_PRESS_DUAL === 'on' && !!db.prepare(
+    'SELECT 1 FROM dual_worker d JOIN worker w ON d.id=w.id AND d.heartbeat=w.heartbeat WHERE w.heartbeat>?'
+  ).get(Date.now() - 15000);
   const fresh = (pid: string, row: MaterialRow, doc: VisualDoc | null, job: Job) => {
     try {
-      return job.context === printContext(pid, row, doc, true).key;
+      return job.context === printContext(pid, row, doc, true, JSON.parse(job.spec).bannerLayout===true).key;
     } catch (e) {
       if (e instanceof HttpError) return false;
       throw e;
     }
   };
+  let composing = false;
   const path = '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId';
   async function lookup(req: FastifyRequest, write: boolean) {
     const { id, rowId, jobId } = req.params as { id: string; rowId: string; jobId: string };
@@ -200,16 +220,31 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
     const { job, current } = await lookup(req, false);
     if (!current) throw staleProof();
     const { file } = req.params as { file: string };
-    if (job.state !== 'ready' || !['proof.pdf', 'base.jpg', 'type.svg'].includes(file)) throw missing();
+    const spec = JSON.parse(job.spec);
+    const split = spec.bannerLayout && spec.dpi === 150;
+    const dualPng = file === 'base-8k.png' && spec.engine === 'dual-v1';
+    const rasterFile = split ? ['base-0.jpg', 'base-1.jpg'].includes(file) : file === 'base.jpg';
+    const finished = file === 'banner-8k.png' && JSON.parse(job.spec).bannerLayout === true;
+    if (job.state !== 'ready' || (!dualPng && !finished && !rasterFile && !['proof.pdf', 'type.svg'].includes(file))) throw missing();
     const { pageScale, bleed, mmW, mmH } = JSON.parse(job.spec);
-    const name = 'press-' + job.id + '-1to' + pageScale + '-bleed' + bleed + 'mm-' + file;
+    const name = 'press-' + job.id + (spec.bannerLayout ? '-' + spec.dpi + 'dpi' : '') + '-1to' + pageScale + '-bleed' + bleed + 'mm-' + file;
     reply
       .header('Content-Disposition', 'attachment; filename="' + name + '"')
       .header('Cache-Control', 'private, no-store')
       .header('X-Content-Type-Options', 'nosniff');
-    if (file === 'type.svg') {
+    if (file === 'type.svg' || finished) {
       const rec = db.prepare('SELECT outlines FROM jobs WHERE id=?').get(job.id);
       if (typeof rec?.outlines !== 'string') throw missing();
+      if (finished) {
+        const base=join(root,job.id,'base-8k.png');
+        if (!existsSync(base)) throw missing();
+        if (composing) throw new HttpError(429,'banner_busy','正在合成高清图，请稍后再下载');
+        composing=true;
+        try {
+          const png=await letteredPng(readFileSync(base),rec.outlines,7680,Math.round(7680*mmH/mmW));
+          return reply.type('image/png').send(png);
+        } finally { composing=false; }
+      }
       const svg = rec.outlines.replace(
         /^<svg width="[^"]+" height="[^"]+"/,
         '<svg width="' + mmW + 'mm" height="' + mmH + 'mm"'
@@ -218,7 +253,7 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
     }
     const target = join(root, job.id, file);
     if (!existsSync(target)) throw missing();
-    return reply.type(file === 'proof.pdf' ? 'application/pdf' : 'image/jpeg').send(createReadStream(target));
+    return reply.type(file === 'proof.pdf' ? 'application/pdf' : dualPng ? 'image/png' : 'image/jpeg').send(createReadStream(target));
   });
   /**
    * 制版完成的 PDF 归档进素材库。任务按物主哈希隔离，能列出任务的就是物主本人，
@@ -246,7 +281,8 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
           projectId: pid,
           rowId: job.item,
           materialId: materialId ?? '',
-          name: MATERIALS.find((m) => m.id === materialId)?.name ?? materialId ?? '物料',
+          name: (MATERIALS.find((m) => m.id === materialId)?.name ?? materialId ?? '物料') +
+            (spec.bannerLayout ? '-' + spec.dpi + 'DPI' : ''),
           bleed: spec.bleed,
           pageScale: spec.pageScale,
         },
@@ -261,6 +297,7 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
   };
   return {
     online,
+    dualOnline,
     async list(req: FastifyRequest, pid: string, rows: MaterialRow[], doc: VisualDoc | null) {
       const all = db
         .prepare(
@@ -286,9 +323,11 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
       doc: VisualDoc | null,
       recipe: PrintRecipe,
       input: Buffer,
-      bleed: number
+      bleed: number,
+      dual?: DualOrder
     ) {
-      const { plan, outlines } = pressPlan(row, doc, recipe, bleed);
+      if (dual && !dualOnline()) throw new HttpError(503, 'dual_offline', '双阶段印刷增强暂不可用，请重新核对原稿');
+      const { plan, outlines } = pressPlan(row, doc, recipe, bleed, dual);
       const scope = owner(req),
         project = recipe.projectId,
         now = Date.now();
