@@ -132,7 +132,7 @@ async function fixture(t, pg = false) {
     await a.consent('org', mode);
     await a.consent('personal', mode);
   };
-  return { a, b, other, manage, policy, member, grant, run, store, clock, app, file, calls: () => calls };
+  return { a, b, other, client, manage, policy, member, grant, run, store, clock, app, file, calls: () => calls };
 }
 
 test('全局休眠：未入校租户 settings 关闭、快照为空、Agent 写入与复盘全部拒绝', async (t) => {
@@ -623,4 +623,84 @@ test('旧条目原地盘点和迁移可重放，撤销链可用，外存回执�
   assert.equal((await replayReceipts(restored, output)).replayed, 1);
   assert.deepEqual(await restored.list('tenant:alpha', 'learning_memory'), []);
   assert.deepEqual(await restored.list('tenant:alpha', 'learning_ledger'), []);
+});
+
+function enableBeta(t) {
+  const prior = process.env.YX_LEARNING_BETA_OPT_IN;
+  t.after(() => {
+    if (prior === undefined) delete process.env.YX_LEARNING_BETA_OPT_IN;
+    else process.env.YX_LEARNING_BETA_OPT_IN = prior;
+  });
+  process.env.YX_LEARNING_BETA_OPT_IN = 'on';
+}
+
+test('内测入口只展示选择。企业及个人分别同意前，学习关闭且禁止写入、复盘和自动采纳', async (t) => {
+  const { client, other, calls, store } = await fixture(t);
+  const tenant = 't_1234567890abcdef';
+  const a = client(tenant);
+  assert.equal((await a.get()).enrolled, false);
+  enableBeta(t);
+  for (const outside of [other, client('__prewarm__')]) assert.equal((await outside.get()).enrolled, false);
+  const first = await a.get();
+  assert.equal(first.enrolled, true);
+  assert.equal(first.canManageOrg, true);
+  assert.equal(first.enabled, false);
+  assert.equal(first.effectiveMode, 'off');
+  assert.equal(first.canAutoApply, false);
+  assert.equal(first.orgMode, 'off');
+  assert.equal(first.memberMode, 'off');
+  assert.equal(first.maxMode, 'shadow');
+  assert.ok(first.reasonCodes.includes('org_consent_required'));
+  assert.ok(first.reasonCodes.includes('member_consent_required'));
+  assert.equal((await store.scopes('learning_policy')).length, 0);
+  assert.equal((await store.scopes('learning_consent')).length, 0);
+  const post = (scope, mode, agent = false) =>
+    a.call('consent', { ...request(), scope, mode, reviewToken: first.reviewToken, policyRevision: 0 }, 403, agent);
+  await post('org', 'shadow', true);
+  await post('org', 'auto');
+  await post('personal', 'shadow');
+  await a.call('memory', { target: 'user', operations: [add(secret)] }, 403, true);
+  assert.equal((await a.queue(200)).queued, false);
+  await a.consent('org', 'shadow');
+  assert.equal((await a.get()).enabled, false);
+  assert.equal((await a.queue(200)).queued, false);
+  await a.call('consent', { ...request(), scope: 'personal', mode: 'shadow', reviewToken: first.reviewToken, policyRevision: 0 }, 409);
+  await a.consent('personal', 'manual');
+  assert.equal((await a.get()).effectiveMode, 'manual');
+  assert.equal((await a.get()).canSubmitReview, false);
+  await a.consent('personal', 'shadow', ['preference']);
+  const both = await a.get();
+  assert.equal(both.canSubmitReview, true);
+  assert.equal(both.canAutoApply, false);
+  assert.deepEqual(both.allowedTypes, ['preference']);
+  assert.equal((await client('t_fedcba0987654321').get()).enabled, false);
+  await a.consent('personal', 'off');
+  assert.equal((await a.get()).enabled, false);
+  await a.consent('personal', 'shadow');
+  await a.consent('org', 'off');
+  assert.equal((await a.get()).enabled, false);
+  assert.equal(calls(), 0);
+});
+
+test('已授权的云租户保留观察模式，尊重平台暂停、关闭及成员停用', async (t) => {
+  const { client, manage } = await fixture(t);
+  const tenantId = 't_abcdef1234567890';
+  const a = client(tenantId);
+  await manage('policy', { tenantId, expectedRevision: 0, maxMode: 'shadow' });
+  await a.consent('org');
+  await a.consent('personal');
+  const old = await a.get();
+  enableBeta(t);
+  assert.deepEqual(await a.get(), old);
+  await manage('pause', { tenantId, expectedRevision: 1 });
+  assert.equal((await a.get()).enabled, false);
+  await manage('resume', { tenantId, expectedRevision: 2 });
+  await manage('policy', { tenantId, expectedRevision: 3, maxMode: 'off' });
+  assert.equal((await a.get()).enabled, false);
+  const otherId = 't_aaaaaaaaaaaaaaaa';
+  await manage('disable', { tenantId: otherId, expectedRevision: 0 });
+  const stopped = await client(otherId).get();
+  assert.equal(stopped.enrolled, false);
+  assert.equal(stopped.canManageOrg, false);
+  assert.equal(stopped.enabled, false);
 });

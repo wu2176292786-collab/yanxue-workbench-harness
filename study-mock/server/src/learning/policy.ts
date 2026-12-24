@@ -80,11 +80,20 @@ export async function resolvePolicy(c: LearnCtx, runtime: Runtime, member?: Memb
   const valid = p && p.startsAt <= now && (p.expiresAt === null || p.expiresAt > now);
   const org = orgRow?.record;
   const personal = personalRow?.record.membershipRevision === m.revision ? personalRow.record : undefined;
-  const orgMode = orgSettings.enabled ? (org?.mode ?? 'manual') : 'off';
-  const memberMode = settings.enabled && personalRow?.record.mode !== 'off' ? (personal?.mode ?? 'manual') : 'off';
-  // 全局休眠：未入校的租户没有任何平台授权，上限直接为 off，而不是沿用入校前的手动能力。
-  // 已入校但授权过期/未开始的租户保留 manual 手动回落（见「过期降级」用例），只有未入校才是 off。
-  const maxMode: Mode = p?.maxMode === 'off' ? 'off' : !p ? 'off' : valid ? p.maxMode : 'manual';
+  // 内测仅向平台已认证的云租户展示入口。预热、匿名、本地和已停用身份不自动取得资格。
+  // 不写入试点策略或同意记录。已有策略的关闭、暂停、期限和类型限制优先。
+  const beta =
+    process.env.YX_LEARNING_BETA_OPT_IN === 'on' &&
+    /^tenant:t_[0-9a-f]{16}$/.test(m.principal) &&
+    /^tenant:t_[0-9a-f]{16}$/.test(m.org);
+  const invited = beta && active && !p;
+  const enrolled = !!p || invited;
+  const missing = beta ? 'off' : 'manual';
+  const orgMode = orgSettings.enabled ? (org?.mode ?? missing) : 'off';
+  const memberMode = settings.enabled && personalRow?.record.mode !== 'off' ? (personal?.mode ?? missing) : 'off';
+  // 未获平台授权仍然关闭。内测默认只提供选择，企业与个人分别确认后才生效。
+  const ceiling: Mode = p ? (p.maxMode === 'off' || valid ? p.maxMode : 'manual') : invited ? 'shadow' : 'off';
+  const maxMode = beta ? lowerMode(ceiling, 'shadow') : ceiling;
   const platformTypes = p?.allowedTypes ?? [...TYPES];
   const orgTypes = org?.allowedTypes ?? platformTypes;
   // 成员版本变动使复盘资格失效，但保留本人此前明确排除的学习类型。
@@ -92,15 +101,15 @@ export async function resolvePolicy(c: LearnCtx, runtime: Runtime, member?: Memb
   const allowedTypes = platformTypes.filter((t) => orgTypes.includes(t) && memberTypes.includes(t));
   const reasonCodes: string[] = [];
   if (!active) reasonCodes.push('membership_inactive');
-  if (!p) reasonCodes.push('not_enrolled');
+  if (!enrolled) reasonCodes.push('not_enrolled');
   if (p && !valid) reasonCodes.push(p.startsAt > now ? 'not_started' : 'expired');
   if (p?.paused) reasonCodes.push('platform_paused');
   // platform_off 只表示平台明确把该企业设为 off；未入校的 maxMode=off 是全局休眠缺省，原因已用 not_enrolled 表达。
   if (p && maxMode === 'off') reasonCodes.push('platform_off');
-  if (orgMode === 'off') reasonCodes.push('org_paused');
-  if (memberMode === 'off') reasonCodes.push('member_paused');
-  if (p && !org) reasonCodes.push('org_consent_required');
-  if (p && !personal) reasonCodes.push('member_consent_required');
+  if (orgMode === 'off' && (!beta || org)) reasonCodes.push('org_paused');
+  if (memberMode === 'off' && (!beta || personal)) reasonCodes.push('member_paused');
+  if (enrolled && !org) reasonCodes.push('org_consent_required');
+  if (enrolled && !personal) reasonCodes.push('member_consent_required');
   if (!allowedTypes.length) reasonCodes.push('no_allowed_types');
   if (!runtime.config.autoReview) reasonCodes.push('auto_review_off');
   if (!runtime.llm) reasonCodes.push('model_unconfigured');
@@ -126,8 +135,8 @@ export async function resolvePolicy(c: LearnCtx, runtime: Runtime, member?: Memb
       memberMode,
       orgMode,
       maxMode,
-      enrolled: !!p,
-      canManageOrg: !!p && active && canManage(m),
+      enrolled,
+      canManageOrg: enrolled && active && canManage(m),
       reasonCodes,
       policyRevision: p?.revision ?? 0,
       requiresBoundSession: m.revision > 0,
@@ -146,7 +155,7 @@ export async function resolvePolicy(c: LearnCtx, runtime: Runtime, member?: Memb
       expiresAt: p?.expiresAt ?? null,
       autoReview: canSubmitReview,
       modelConfigured: !!runtime.llm,
-      canShare: !!valid && !!org && effectiveMode !== 'off' && m.role !== 'viewer',
+      canShare: (!!valid || invited) && !!org && effectiveMode !== 'off' && m.role !== 'viewer',
     },
   };
 }
