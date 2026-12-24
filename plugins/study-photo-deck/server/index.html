@@ -1336,7 +1336,7 @@ function commitPhotoView(el, crop) {
       applyVisualPreview(idx, r.preview, otherSave)
       if (focused && idx === selected) queueMicrotask(() => activePhoto?.focus({ preventScroll: true }))
       if (idx === selected && !otherSave) viewMessage(view ? '取景已保存' : '已恢复默认取景')
-    } catch (error) {
+    } catch {
       if (pendingViews.get(id) !== work) return
       el.crop = previous
       el.querySelector('.photo-live')?.remove()
