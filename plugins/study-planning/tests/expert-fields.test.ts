@@ -8,7 +8,7 @@ function fixture(data: unknown, status = 200, methods: string[] = []) {
   apply({
     tools: { register: (tool: any) => tools.set(tool.name, tool) },
     skills: { register: () => () => {} }, effect: (fn: () => void) => fn(),
-    bail: (event: string, { agent }: any) => event === 'study-experts/active-role' ? roles.get(agent) : undefined,
+    bail: (event: string, { agent }: any) => event === 'study-experts/active-role' ? roles.get(agent) : event === 'study-experts/draft-task' ? 'message-1' : undefined,
   } as any, { studyApiBase: 'http://backend.test', fetchImpl: async (_, init) => {
     assert.equal(new Headers(init?.headers).get('x-yx-actor'), 'agent')
     methods.push(init!.method!)
@@ -216,7 +216,7 @@ test('课程工具保留整批暂停的具体原因，过滤错误中夹带的�
   apply({
     tools: { register: (tool: any) => tools.set(tool.name, tool) },
     skills: { register: () => () => {} }, effect: (fn: () => void) => fn(),
-    bail: () => 'course-designer',
+    bail: (event: string) => event === 'study-experts/draft-task' ? 'message-1' : 'course-designer',
   } as any, { studyApiBase: 'http://backend.test', fetchImpl: async (_, init) => {
     calls.push(init!.method!)
     if (init?.method === 'GET') return Response.json({ ...snap, itinerary: [{ ...snap.itinerary[0], kind: 'course' }] })
