@@ -13,6 +13,7 @@ export async function downloadDesk(doc:DeskDoc,route:string,payload:Record<strin
   }
   const blob = await response.blob()
   signal.throwIfAborted()
+  if (route==='press/pdf' && blob.type!=='application/pdf') throw Error('PDF 格式异常，请重新下载')
   if (!blob.size || (route==='sample' && blob.type!=='image/png')) throw Error('文件异常，请重新下载')
   if (route==='bundle') {
     const expected = payload.mode==='final' ? 'text/csv' : 'application/zip'

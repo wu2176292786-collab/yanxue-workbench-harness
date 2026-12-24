@@ -140,7 +140,19 @@ def render(folder, jid):
     paths = vectors(row[2], spec)
     progress(8)
     w, h = spec['width'], spec['height']
-    if spec.get('engine') == 'dual-v1':
+    if spec.get('engine') == 'desk-banner-v1':
+        # Server-rendered, exact-size RGB only. Keep OpenCV's upload limits intact.
+        from io import BytesIO
+        from PIL import Image
+        if (w, h, spec['mmW'], spec['mmH'], spec['bleed'], spec['dpi'], spec['pageScale']) != (
+                23640, 2085, 8000, 700, 3, 75, 10) or paths:
+            raise Rejected('条幅尺寸、出血或分辨率不符合要求')
+        with Image.open(BytesIO(row[1]), formats=['PNG']) as src:
+            if src.size != (w, h) or src.mode != 'RGB':
+                raise Rejected('条幅底图像素或色彩不符合要求')
+            image = cv.cvtColor(np.asarray(src), cv.COLOR_RGB2BGR)
+        scale, crop = 1, [w, h]
+    elif spec.get('engine') == 'dual-v1':
         if os.environ.get('YX_PRESS_DUAL') != 'on':
             raise Rejected('双阶段印刷增强未启用，请使用标准制版或稍后重试')
         from dual import raster as dual_raster
@@ -162,7 +174,10 @@ def render(folder, jid):
     pdf = work/'proof.pdf'
     c = canvas.Canvas(str(pdf), pagesize=(pw, ph), pageCompression=1, invariant=1,
                       trimBox=(bleed, bleed, pw-bleed, ph-bleed), bleedBox=(0, 0, pw, ph))
-    c.setTitle('Image Studio RGB proof 1:'+str(spec['pageScale']))
+    if spec.get('engine') == 'desk-banner-v1':
+        c.setTitle('Banner RGB 8000 x 700 mm + 3 mm bleed | 1:10 | Print at 1000%')
+    else:
+        c.setTitle('Image Studio RGB proof 1:'+str(spec['pageScale']))
     if split:
         boundary = pw * (w//2) / w
         c.drawImage(str(work/'base-0.jpg'), 0, 0, boundary, ph)
@@ -177,7 +192,11 @@ def render(folder, jid):
     if pdf.stat().st_size > 128*1024*1024:
         raise Rejected('文件超过 128 MiB，请缩小尺寸')
     progress(98)
-    print(json.dumps(dict(bytes=pdf.stat().st_size, scale=scale, crop=crop, paths=len(paths))))
+    result = dict(bytes=pdf.stat().st_size, scale=scale, crop=crop, paths=len(paths))
+    if spec.get('engine') == 'desk-banner-v1':
+        import hashlib
+        result['digest'] = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    print(json.dumps(result))
 
 
 if __name__ == '__main__':

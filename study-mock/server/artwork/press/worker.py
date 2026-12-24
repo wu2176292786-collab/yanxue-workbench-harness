@@ -41,6 +41,7 @@ def beat(db):
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT OR REPLACE INTO worker VALUES(1,?)", (stamp,))
+        db.execute("INSERT OR REPLACE INTO desk_worker VALUES(1,?)", (stamp,))
         if dual_ready:
             db.execute("INSERT OR REPLACE INTO dual_worker VALUES(1,?)", (stamp,))
         else:
