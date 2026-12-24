@@ -301,7 +301,18 @@ export interface CourseDraft {
   expiresAt: number
 }
 const draftPath = (id: string) => `projects/${encodeURIComponent(id)}/planning/course-drafts`
+export interface CourseCheck {
+  projectId: string
+  revision: number
+  savedRevision?: number
+  replayed?: boolean
+  expiresAt?: number
+  changes?: { label: string; proposed: string | number | null; current?: string | number | null }[]
+  latest?: Pick<ItineraryItem, 'day' | 'startAt' | 'endAt' | 'title'>[]
+}
 export const planningApi = {
+  courseCheck: (id: string, batch: string) => request<CourseCheck>('GET',
+    `projects/${encodeURIComponent(id)}/planning/course-check/${encodeURIComponent(batch)}`),
   drafts: (id: string) => request<{ drafts: CourseDraft[] }>('GET', draftPath(id)),
   keepDraft: (id: string, body: Record<string, unknown>) => request<{ draft: CourseDraft }>('POST', draftPath(id), body),
   discardDraft: (id: string, { taskId, version }: CourseDraft) => request('POST', draftPath(id) + '/discard', { taskId, version }),
