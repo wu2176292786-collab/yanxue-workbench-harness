@@ -55,7 +55,7 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
   });
   app.get(path + '/suggestions', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    return { suggestions: (await access(req)).suggestions };
+    return { suggestions: (await access(req)).suggestions.map(({ digest, ...draft }) => draft) };
   });
   async function change(req: FastifyRequest, discard: boolean) {
     const { key, doc, drafts, store } = await access(req);

@@ -220,14 +220,16 @@ test('课程工具保留整批暂停的具体原因，过滤错误中夹带的�
   } as any, { studyApiBase: 'http://backend.test', fetchImpl: async (_, init) => {
     calls.push(init!.method!)
     if (init?.method === 'GET') return Response.json({ ...snap, itinerary: [{ ...snap.itinerary[0], kind: 'course' }] })
-    const [{ endAt }] = JSON.parse(String(init?.body)).itinerary.upsert
+    const payload = JSON.parse(String(init?.body))
+    assert.equal(payload.courseReason, '增加观察时间')
+    const [{ endAt }] = payload.itinerary.upsert
     if (!endAt) return Response.json({ ...snap, revision: 8, changed: true })
     return Response.json({ error: 'course_confirmation_required', message: '私人号码',
       restricted: [{ itemId: 'it_1', field: 'endAt', reason: 'schedule' }, { itemId: 'it_1', field: '私人', reason: '内部' }],
     }, { status: 409 })
   } })
   const update = (patch: object) => tools.get('study_planning_update').execute({
-    projectId: 'p_1', expectedRevision: 7, itinerary: { upsert: [{ itemId: 'it_1', ...patch }] },
+    projectId: 'p_1', expectedRevision: 7, courseReason: '增加观察时间', itinerary: { upsert: [{ itemId: 'it_1', ...patch }] },
   }, { agent: {} })
   assert.match((await update({ objective: '辨认候鸟' })).text, /已保存/)
   for (const patch of [{ endAt: '11:30' }, { objective: '辨认候鸟', endAt: '11:30' }]) {

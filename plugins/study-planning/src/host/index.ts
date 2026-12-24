@@ -295,6 +295,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     parameters: {
       projectId: PROJECT_ID,
       expectedRevision: REVISION,
+      courseReason: str('课程研发师请填写本批课程修改理由，最多 500 字，供用户在课程规划对比卡中核对。'),
       requestUnlock: str('仅课程研发师可单独传入锁定课程的 itemId 申请解锁。申请不会解锁或提交课程改动。'),
       requirements: { type: 'object', additionalProperties: false, properties: REQUIREMENT_PROPS, description: '要填或要改的需求字段。把某项设为空字符串可以清空。' },
       requirementSource: str('这些需求信息的出处，例如「用户在对话里说的」「招标文件第 3 页」'),
@@ -399,7 +400,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (course) args = structuredClone(args)
       const check = course ? draftGuard(exec, args) : undefined
       const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args),
-        ...(course ? { courseDraft: true, courseProjectId: args.projectId } : {}) }
+        ...(course ? { courseDraft: true, courseProjectId: args.projectId, courseReason: args.courseReason } : {}) }
       // 同版预查可提前拦截越权。版本已前进时仅服务端能核对原批次，绝不升级依据版本。
       let stale = false
       if (course && args.itinerary && Object.keys(args.itinerary).some(key => key !== 'upsert')) {

@@ -1,4 +1,5 @@
 /** 02 课程规划：按天的时间轴，课程卡片可编辑。时间冲突、超出天数由服务端确定性检查并标在条目上。 */
+import { CourseSuggestions } from './CourseSuggestions.tsx'
 import { useEffect, useState } from 'react'
 import { Clock, MapPin, Plus, Sparkles } from 'lucide-react'
 import { errText, planningApi, type CourseDraft, type ItineraryItem } from '../api.ts'
@@ -130,6 +131,7 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
     <SectionHead title="课程规划" sub={snap.tripDays ? `活动共 ${snap.tripDays} 天。时间重叠和排到活动天数之外的条目会被标出来。` : '还没有起止日期，先按天排；补上日期后会核对天数。'}
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />
     {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
+    <CourseSuggestions key={project} ctx={ctx} disabled={busy || !!resume || !!editing} />
     {drafts.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
       expanded={expanded === d.taskId} onAction={mode => void action(d, mode)} />)}
     {resume && resume.expiresAt > Date.now() && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}

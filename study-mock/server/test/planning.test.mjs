@@ -769,3 +769,26 @@ test('全部采纳只写一次，提交时版本已变则暂停', async t => {
     assert.equal((await list()).length, stale ? 1 : 0);
   }
 });
+
+test('全部采纳遇到时间冲突保持整批待处理，明确缩小范围后仅写所选', async t => {
+  const { call, patch, list, itemId } = await pendingCourse(t);
+  const body = { ...patch, idempotencyKey: 'another-lesson', itinerary: { upsert: [
+    { itemId, endAt: '10:20' }, { day: 1, startAt: '10:10', endAt: '10:40', title: '树叶拓印' },
+  ] } };
+  await call('PATCH', '', body, AGENT);
+  const draft = (await list()).find(d => d.changes.some(c => c.title === '树叶拓印'));
+  const decide = selected => call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version, action: 'accept', expectedRevision: 2, selected });
+  assert.equal((await decide()).json().error, 'course_infeasible');
+  assert.equal((await call('GET', '')).json().revision, 2);
+  assert.equal((await list()).length, 2);
+  const result = await decide([draft.changes.find(c => c.title === '树叶拓印').id]);
+  assert.equal(result.statusCode, 200, result.body);
+  assert.deepEqual(result.json().itinerary.map(i => [i.title, i.endAt]), [['物候', '10:00'], ['树叶拓印', '10:40']]);
+});
+
+test('同一待确认批次不能替换原始建议或理由', async t => {
+  const { call, patch, list } = await pendingCourse(t);
+  const original = await list();
+  assert.equal((await call('PATCH', '', { ...patch, courseReason: '其他理由' }, AGENT)).json().error, 'course_batch_conflict');
+  assert.deepEqual(await list(), original);
+});

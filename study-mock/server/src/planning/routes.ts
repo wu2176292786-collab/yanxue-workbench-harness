@@ -1,6 +1,6 @@
 import { courseChecks } from './course-checks.ts';
 import { CourseConfirmationRequired } from './course-fields.ts';
-import { decideSuggestion, keepSuggestion, type SuggestionDecision } from './course-suggestions.ts';
+import { checkPendingBatch, decideSuggestion, keepSuggestion, type SuggestionDecision } from './course-suggestions.ts';
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
 import { registerCourseDrafts } from './course-drafts.ts';
 import { checkCourseDraft, courseBatch, replayCourse } from './course-receipt.ts';
@@ -159,15 +159,16 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
-    if (batch) checkCourseDraft(body, current.itinerary);
+    if (batch) {
+      checkCourseDraft(body, current.itinerary);
+      if (batch.owner !== 'local') await checkPendingBatch(store().drafts, project.projectId, batch);
+    }
     let result: MutateResult;
     try {
       result = await fn(current, body, actorOf(req), project);
     } catch (error) {
       if (batch && batch.owner !== 'local' && body.dryRun !== true && error instanceof CourseConfirmationRequired) {
-        const { owner, scope } = batch;
-        await keepSuggestion(store().drafts, { projectId: project.projectId, owner, scope }, batch.batch,
-          current, body, error.restricted, now());
+        await keepSuggestion(store().drafts, batch, current, body, error.restricted, now());
       }
       throw error;
     }

@@ -1,5 +1,5 @@
 import { checkCourseLock } from './course-lock.ts';
-import { checkCourseDraft } from './course-receipt.ts';
+import { checkCourseDraft, type courseBatch } from './course-receipt.ts';
 import { applyPatch, beijingDay, stageGate } from './service.ts';
 import { assertCourseFeasible } from './course-checks.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -19,6 +19,7 @@ type Change = {
 
 export interface CourseSuggestion {
   taskId: string;
+  digest: string;
   version: string;
   baseRevision: number;
   editedAt: number;
@@ -27,7 +28,22 @@ export interface CourseSuggestion {
   changes: Change[];
 }
 
-export async function keepSuggestion(store: CourseDraftStore, key: DraftScope, batch: string, current: PlanningDoc,
+type Batch = ReturnType<typeof courseBatch>;
+function identity(projectId: string, { scope, owner, batch }: Batch) {
+  const key = { projectId, owner, scope };
+  const taskId = createHash('sha256').update(JSON.stringify([projectId, owner, scope, batch])).digest('hex');
+  return { key, taskId };
+}
+
+export async function checkPendingBatch(store: CourseDraftStore, projectId: string, batch: Batch) {
+  const { key, taskId } = identity(projectId, batch);
+  const previous = (await store.list(key)).find(draft => draft.taskId === taskId);
+  if (previous && (!('digest' in previous) || previous.digest !== batch.digest)) {
+    throw new HttpError(409, 'course_batch_conflict', '课程修改批次不匹配，请核对原修改内容与版本。');
+  }
+}
+
+export async function keepSuggestion(store: CourseDraftStore, batch: Batch, current: PlanningDoc,
   body: Record<string, unknown>, restricted: CourseRestriction[], now: number) {
   const changes: Change[] = [];
   const fields = Object.keys(COURSE_LABELS) as CourseField[];
@@ -60,10 +76,10 @@ export async function keepSuggestion(store: CourseDraftStore, key: DraftScope, b
       section, original, proposed });
   }
   if (!changes.length) return;
-  const taskId = createHash('sha256').update(JSON.stringify([key.projectId, key.owner, key.scope, batch])).digest('hex');
-  const draft = { taskId, version: randomUUID(), baseRevision: current.revision, editedAt: now, expiresAt: now + 7 * 86400000,
+  const { key, taskId } = identity(current.projectId, batch);
+  const draft = { taskId, digest: batch.digest, version: randomUUID(), baseRevision: current.revision, editedAt: now, expiresAt: now + 7 * 86400000,
     reason: String(body.courseReason ?? '').trim() || '专家未提供修改理由', changes };
-  await store.replace(key, null, draft);
+  if (!await store.replace(key, null, draft)) await checkPendingBatch(store, current.projectId, batch);
 }
 
 export type SuggestionDecision = { key: DraftScope; before: CourseSuggestion; after: CourseSuggestion | null };
