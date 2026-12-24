@@ -176,7 +176,10 @@ export const itemCommands: DeskCommands = {
       ctx.state.recentId = remaining.sort((a,b) => current(b).createdAt - current(a).createdAt)[0]?.id ?? null;
     }
   },
-  saveDraft(ctx, { itemId, version, design }) {
+  saveDraft(ctx, { itemId, version, design, expectedActorId }) {
+    if (expectedActorId !== undefined && expectedActorId !== ctx.access.actorId) {
+      throw new HttpError(403, 'actor_changed', '登录账号已变更');
+    }
     appendVersion(ctx, getItem(ctx, itemId, version), readDesign(ctx, design));
   },
 };

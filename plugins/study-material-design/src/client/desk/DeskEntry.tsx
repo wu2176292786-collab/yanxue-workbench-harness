@@ -115,7 +115,7 @@ export function DeskEntry({ select, children }: Props) {
   </div>
   if (mode === 'loading') return <p role="status">正在读取工作台…</p>
   if (mode === 'failed' || !data || !signal) return <section className="st-desk-unavailable" role="alert">
-    <p>项目暂不可用，请检查网络或访问权限。</p>
+    <p>项目暂不可用，请检查网络或访问权限。登录过期请重新登录并选择原项目，未同步修改仅能在本机恢复。</p>
     <button type="button" onClick={() => void enter()}>重新选择项目</button>
     <button type="button" onClick={() => select(null)}>返回对话</button>
   </section>
