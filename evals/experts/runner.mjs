@@ -136,6 +136,16 @@ export async function request(alias, body, path, reviewOnly = false) {
       redirect: 'error',
     })
     row.status = response.status
+    if (response.status === 429) {
+      const retry = response.headers.get('retry-after')
+      if (retry && /^\d+$/.test(retry)) row.retryAfter = Number(retry)
+      const message = await response.text()
+      row.limitKind = /daily|per.day|free-models-per-day|每天|每日/i.test(message)
+        ? 'daily'
+        : /minute|per.min|每分钟/i.test(message)
+        ? 'minute'
+        : 'unknown'
+    }
     if (!response.ok) throw Error('HTTP ' + response.status)
     const json = await response.json()
     const choice = json.choices?.[0],

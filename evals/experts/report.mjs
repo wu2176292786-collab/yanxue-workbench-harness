@@ -10,7 +10,7 @@ export const esc = (x) =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
-const wrap = (
+export const wrap = (
   heading,
   html
 ) => `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading}</title>
@@ -32,7 +32,7 @@ const fields = (row, index) => {
   )
 }
 const checks = (s) => (s.state === 'ok' ? `${s.correct}/${s.checks.length}` : '—')
-const mark = (row, i) => {
+export const mark = (row, i) => {
   const s = i ? row.e : row.b,
     k = i ? 'expert' : 'base'
   const wrong = s.checks
@@ -46,7 +46,7 @@ const mark = (row, i) => {
     row.review?.[k + 'Note'] || row.reviewError || '无有效评分'
   )}</p></article>`
 }
-const factline = (t) =>
+export const factline = (t) =>
   Object.entries(t.facts)
     .map(([k, v]) => esc(k) + ' ' + esc(v))
     .join('　')

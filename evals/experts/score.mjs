@@ -39,6 +39,13 @@ export function score(test, raw) {
     add('定稿校名及主题', txt.includes('海河实验学校') && txt.includes('桥见海河'))
     add('定稿日期', /(04|4)[月./-]12/.test(txt))
   }
+  for (const [key, field, mode, pattern] of test.text ?? []) {
+    const value = String(answer[field] ?? '')
+      .normalize('NFKC')
+      .replace(/\s/g, '')
+    const match = new RegExp(pattern, 'iu').test(value)
+    add(key, !!value && (mode === '包含' ? match : !match))
+  }
   const critical = checks
     .filter((c) => !c.ok && (test.critical.includes(c.key) || c.key === '校方稿保密'))
     .map((c) => c.key)

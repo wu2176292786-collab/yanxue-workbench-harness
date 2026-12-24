@@ -1,5 +1,32 @@
 # EXP-05 · 研学专家业务对照评测
 
+## 70 题对照
+
+[完整决策报告](benchmark-70.html) · [匿名试改表](blind-70.html) · [原始配对快照](panel-70.json)
+
+首轮 7 题在总数中各计一次。每岗新增 9 题，共有 70 组规则检查、69 组完整盲评。队旗与备用题缺乙分，该题未计入两组的盲评和初筛。全规则通过且盲评至少 2 分才进入初筛。普通助手有 34 份、专家有 26 份通过。新增 63 题中有 62 组有效盲评，普通助手 32 份、专家 24 份通过。
+
+优先小范围试用研学手册的目录、补页和局部修订。它在全部样本中多过 1 题，但在新增题中两组各通过 5 题。流程校验和对外信息隔离适合跨岗位建设。试用时记录返工时间和未通过原因。每岗题量小，评分模型也有误读，不能用来直接测算投资回报。
+
+### 离线复算 70 题
+
+在仓库根目录使用 Node 24。先装好 runtime 和 plugins/study-experts 的锁文件依赖。命令仅使用归档，不触发 Magpie 请求。最后一条在 .tmp/experts-v1 生成报告和匿名表。
+
+```sh
+node --test evals/experts/*.test.mjs
+node evals/experts/panel.mjs evals/experts/panel-70.json
+node evals/experts/panel-report.mjs
+```
+
+### 再次运行新增 63 题
+
+- 新增题见 extended.mjs，独立题号关联首轮岗位标识。expand-run.mjs 使用真实宿主注入指令，交替请求顺序，每题各跑两次独立请求。输入散列不一致会拒用缓存。启动新实验前设置独立的 YX_EXPERT_EVAL_OUT 目录，确认路由和资料发送权限。遇限流停止派发，待恢复后用同一目录续跑。
+- expand-judge.mjs flash 仅用完整的答卷对，保留首轮匿名顺序，其他题按散列分配，使每岗甲、乙位置各出现 5 次。只发题面、标准与甲乙答卷。新增实验需要另行授权，须在该次命令中指定 YX_APPROVE_FLASH_JUDGE=yes，按实验目录执行单进程，每题最多尝试一次。当前授权的 63 次已用完，不再重试。glm、flint 参数只用于免费路线可用性测试，不参与本次统一汇总。
+- 采样完成后运行 node evals/experts/panel.mjs，合并已冻结的首轮七题并在输出目录写入 panel.json。若专家指令已变，需要重跑首轮并重新建立基准。执行 node evals/experts/panel-report.mjs "$YX_EXPERT_EVAL_OUT/panel.json" 生成新报告，不套用本轮人工整理的建议。audit.json 为 ChatGPT 复核批注，decision.json 为本次投资建议。
+- 生产答题模型、真实工作台工具、长期记忆、权限和实际节省工时不在本轮测试范围内。盲评仅提供初始筛查，员工验收可打印匿名表并在交回后按报告末尾解盲。
+
+## 首轮 7 题
+
 [首轮逐稿报告](round-01.html) · [员工匿名表](round-01-blind.html) · [答卷快照](round-01.json) · [二次核对](round-01.notes.json)
 
 这个实验回答一个具体问题。同一模型处理同一份业务资料时，召唤专家能否减少事实错误和交接返工？

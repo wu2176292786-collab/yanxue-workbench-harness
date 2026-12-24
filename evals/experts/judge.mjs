@@ -15,7 +15,16 @@ const shape = {
 }
 export const reviewBody = (judge, messages) => bodyFor(judge, messages, shape, 900)
 export function judgeInputs(test, base, expert, n, model) {
-  const first = fingerprint([test.id, n, model]).charCodeAt(0) % 2 === 0
+  let first = fingerprint([test.id, n, model]).charCodeAt(0) % 2 === 0
+  // Balance positions within each ten-case panel while preserving the original pair.
+  if (test.roleId) {
+    const originalFirst = fingerprint([test.roleId, '1', model]).charCodeAt(0) % 2 === 0
+    const order = Array.from({ length: 9 }, (_, i) => test.roleId + '-' + String(i + 2).padStart(2, '0'))
+    const rank = (id) => fingerprint([id, n, model])
+    order.sort((a, b) => (rank(a) < rank(b) ? -1 : 1))
+    if (!order.includes(test.id)) throw Error('未知题号')
+    first = order.indexOf(test.id) < 5 - Number(originalFirst)
+  }
   const [甲, 乙] = first ? [expert, base] : [base, expert]
   const messages = [
     {
