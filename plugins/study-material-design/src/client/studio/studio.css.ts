@@ -1,6 +1,10 @@
 import { BATCH_CSS } from './batch.css.ts'
-/** 图像工作台里物料库与物料面板的样式。选择器都以 yx-ms- 开头，不影响 dsh-image-gen 自己的界面。 */
+/** 图像工作台里物料库与物料面板的样式。物料设计台的布局仅作用于主区。 */
 export const MATERIAL_STUDIO_CSS = `
+.st-material-desk{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
+.st-material-desk>.dsh-ig-gallery-page{flex:1;min-height:0}
+.st-desk-unavailable{margin:auto;padding:32px;text-align:center}
+.st-desk-unavailable button{border:0;border-radius:8px;padding:10px 18px;background:#235bdd;color:white;cursor:pointer}
 .yx-quality{width:min(900px,92vw);max-height:90vh;border:0;border-radius:18px;padding:0;background:white;color:#1e293b;box-shadow:0 22px 80px #11264133;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
 .yx-quality::backdrop{background:#14223970}
 .yx-quality header,.yx-quality footer,.yx-quality-tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
