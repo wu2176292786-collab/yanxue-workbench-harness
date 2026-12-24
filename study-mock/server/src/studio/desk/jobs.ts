@@ -65,7 +65,21 @@ export function dispatchTest(state:State, job:GenerationJob, now:number, deferre
   if (calls.some(row=>row.lineId===job.lineId)) return;
   state.testDispatches=[...calls,{id:randomUUID(),jobId:job.id,lineId:job.lineId,at:now}];
   state.testHeld=Number(state.testHeld ?? 0)+job.cost;
-  if (deferred || process.env.YX_DESK_TEST_OUTCOME==='unknown') return;
+  if (!deferred) finishTest(state,job,now);
+}
+
+export function finishTest(state:State, job:GenerationJob, now:number, outcome=process.env.YX_DESK_TEST_OUTCOME ?? 'success') {
+  if (outcome==='failed') {
+    state.testHeld=Number(state.testHeld)-job.cost;
+    job.reason='模拟服务明确拒绝，未扣款';
+    job.receiptId=randomUUID();
+    job.status='failed';
+    return;
+  }
+  if (outcome!=='success') {
+    job.status='unknown';
+    return;
+  }
   const receiptId=randomUUID();
   settleTest(state,job,receiptId,now);
   if (process.env.YX_DESK_TEST_REPEAT_RECEIPT==='1') settleTest(state,job,receiptId,now);

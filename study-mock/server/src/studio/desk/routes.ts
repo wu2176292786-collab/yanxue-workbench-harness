@@ -6,7 +6,7 @@ import { registerDeskPress, type Press } from './press.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { effectiveFinalIds } from './final.ts';
-import { generationView, expireChangedQuote, quotes } from './quotes.ts';
+import { generationView, expireChangedQuote, expireRepriced, quotes, verifiedApproval } from './quotes.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
 import { directions, redactVisuals } from './visual.ts';
 import { studioSpecOf } from '../sheet.ts';
@@ -211,6 +211,11 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
       const submit = write && (command==='submitGeneration' || command==='submitBatch');
+      // 异步核对绑定批准编号，事务内重读同一编号；重放在复核前直接返回已建任务。
+      const verifiedQuoteId = submit ? await verifiedApproval(project,ctx.workspaceStore,store.load(projectId).state) : undefined;
+      // 先独立提交目录变价事件，之后即使旧版请求被拒绝，也不能回滚失效记录。
+      const pricing=store.load(projectId);
+      if (expireRepriced(pricing.state)) store.save(projectId,pricing,Date.now());
       return submit ? store.transaction(respond) : respond();
 
       function respond() {
@@ -225,7 +230,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const now = Date.now();
         const context: DeskContext = {
           brief: brief(),
-          state: snapshot.state, project, access, assets, sheetRows, now,
+          state: snapshot.state, project, access, assets, sheetRows, now, verifiedQuoteId,
           asset(id, version) {
             const item = assets.find(a => a.id === id && a.version === version);
             if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');

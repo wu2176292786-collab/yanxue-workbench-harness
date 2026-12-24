@@ -2,15 +2,17 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDesk} from './desk-fixture.mjs';
 
-async function setup(t) {
+async function setup(t,rowId) {
   const api=await freshDesk(t,{owner:true,memberRole:'viewer'});
+  if (rowId) await api.projectStore.addMaterials(api.projectId,[{id:rowId,materialId:'poster',quantity:8,
+    specs:{},status:'pending',taskId:null,assetId:null,createdAt:1,updatedAt:1}]);
   const read=async()=> (await api.get()).json();
   async function run(command,payload) {
     const res=await api.post((await read()).revision,command,payload);
     assert.equal(res.statusCode,200,res.body);
     return res.json();
   }
-  const itemId=(await run('createItem',{sizeIndex:3})).state.items[0].id;
+  const itemId=(await run('createItem',{sizeIndex:3,rowId})).state.items[0].id;
   await run('saveDraft',{itemId,version:0,design:{title:'海河探索',background:null}});
   async function approve() {
     const doc=await run('quoteGeneration',{mode:'single',visualVersion:0,
@@ -100,4 +102,87 @@ test('模拟样图按结果编号取回，重启后内容一致，查看者与�
   assert.deepEqual((await open().inject({url:path,headers:A})).rawPayload,first.rawPayload);
   assert.equal((await app.inject({url:path,headers:B})).statusCode,404);
   assert.equal((await app.inject({url:path+'x',headers:A})).statusCode,404);
+});
+
+test('单件明确失败释放占额，重复提交不派单，原模式重报需重新批准',async t=>{
+  const {post,run,request,revision}=await setup(t);
+  process.env.YX_DESK_TEST_OUTCOME='failed';
+  t.after(()=>{delete process.env.YX_DESK_TEST_OUTCOME});
+  await run('submitGeneration',request);
+  const {state,generation}=(await post(revision,'submitGeneration',request)).json();
+  assert.equal(state.jobs[0].status,'failed');
+  assert.deepEqual(state.jobs[0].results,[]);
+  assert.equal(state.testHeld,0);
+  assert.equal(state.testLedger,undefined);
+  assert.equal(state.testDispatches.length,1);
+  assert.equal(generation.balance,100);
+  const {mode,visualVersion,lines}=state.quotes[0];
+  const next=await run('quoteGeneration',{mode,visualVersion,lines});
+  assert.equal(next.state.quotes.at(-1).status,'pending');
+  assert.equal(next.state.quotes.at(-1).mode,'single');
+});
+
+for (const mode of ['single','text','visual','batch']) {
+  test(mode+' 批准人降为编辑后旧批准不能新派单', async t=>{
+    const {get,post,workspaceStore,workspaceId,memberId,B}=await freshDesk(t,{owner:true,memberRole:'admin'});
+    let doc=(await get()).json();
+    async function run(command,payload,headers) {
+      const res=await post(doc.revision,command,payload,headers);
+      assert.equal(res.statusCode,200,res.body);
+      doc=res.json();
+    }
+    await run('createItem',{sizeIndex:3});
+    const itemId=doc.state.items[0].id;
+    await run('saveDraft',{itemId,version:0,design:{title:'海河探索',background:null}});
+    if (mode==='batch') await run('confirmVisual',{template:'ridge',briefVersion:doc.brief.version,previousVersion:0,reference:null,logo:null});
+    const line=mode==='visual' ? {itemId:null,version:0,model:'tone'} : {itemId,version:1,model:mode==='text'?'copy':'ink'};
+    await run('quoteGeneration',{mode,visualVersion:mode==='batch'?1:0,lines:[{...line,quantity:1,useReference:false}]});
+    const q=doc.state.quotes[0];
+    await run('approveGeneration',{quoteId:q.id,cap:q.cap},B);
+    const member=await workspaceStore.getMember(workspaceId,memberId);
+    await workspaceStore.putMember({...member,role:'editor',updatedAt:Date.now()});
+    const res=await post(doc.revision,mode==='batch'?'submitBatch':'submitGeneration',
+      {quoteId:q.id,lineId:q.lines[0].id,lineIds:[q.lines[0].id],entry:'desk'});
+    assert.equal(res.statusCode,409);
+    const {state}=(await get()).json();
+    assert.equal(state.jobs,undefined);
+    assert.equal(state.testDispatches,undefined);
+  });
+}
+
+for (const removed of [true,false]) {
+  test('绑定来源'+(removed?'移除':'改量')+'后拒绝旧授权派单',async t=>{
+    const row='pm_poster';
+    const {projectStore,projectId,post,read,revision,request}=await setup(t,row);
+    if (removed) await projectStore.deleteMaterial(projectId,row);
+    else await projectStore.patchMaterial(projectId,row,{quantity:9});
+    assert.equal((await post(revision,'submitGeneration',request)).statusCode,409);
+    assert.equal((await read()).state.testDispatches,undefined);
+  });
+}
+
+test('价格变动使旧批准永久失效，恢复原价及重启后均不可派单',async t=>{
+  const {get,open,A,url,post,request,revision}=await setup(t);
+  process.env.YX_DESK_TEST_PRICES='4,3,5';
+  try {
+    assert.equal((await get()).json().state.quotes[0].status,'expired');
+  } finally {delete process.env.YX_DESK_TEST_PRICES;}
+  const next=(await open().inject({url,headers:A})).json();
+  assert.equal(next.state.quotes[0].status,'expired');
+  assert.equal(next.revision,revision+1);
+  assert.equal((await post(next.revision,'submitGeneration',request)).statusCode,409);
+  assert.equal((await get()).json().state.testDispatches,undefined);
+});
+
+test('查看者只读设计稿，不能读取报价、账本、派单或结果库',async t=>{
+  const {get,B,request,run}=await setup(t);
+  const {state:{jobs:[job]}}=await run('submitGeneration',request);
+  await run('adoptGeneration',{jobId:job.id,resultId:job.results[0],itemId:job.itemId,version:job.version});
+  const {state,generation}=(await get(B)).json();
+  assert.equal(state.items.length,1);
+  for (const key of ['quotes','jobs','resultLibrary','testDispatches','testLedger','testSpent','testHeld']) {
+    assert.equal(state[key],undefined,key);
+  }
+  assert.equal(generation.balance,0);
+  assert.equal((await get()).json().state.resultLibrary.length,1);
 });

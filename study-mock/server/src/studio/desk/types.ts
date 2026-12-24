@@ -24,6 +24,7 @@ export interface DeskContext {
   project: ProjectRecord;
   access: DeskAccess;
   assets: DeskAsset[];
+  verifiedQuoteId?: string;
   sheetRows: Pick<MaterialRow, 'id' | 'materialId' | 'quantity'>[];
   now: number;
   asset(id: unknown, version: unknown): DeskAsset;

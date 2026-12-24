@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { WorkspaceStore } from '../../workspaces/store.ts';
 import type { ProjectStore } from '../../projects/store.ts';
@@ -6,8 +5,8 @@ import type { PlanningStore } from '../../planning/store.ts';
 import type { AssetStore } from '../../assets/store.ts';
 import { briefView } from './brief.ts';
 import { HttpError } from '../../errors.ts';
-import { createJob, dispatchTest, settleTest, jobs, unresolved, type GenerationJob } from './jobs.ts';
-import { generationView, quotes, requireApprovedLine } from './quotes.ts';
+import { createJob, dispatchTest, finishTest, jobs, unresolved, type GenerationJob } from './jobs.ts';
+import { currentRole, generationView, quotes, requireApprovedLine, verifiedApproval } from './quotes.ts';
 import { conflict, type openDesk } from './store.ts';
 import type { DeskContext } from './types.ts';
 
@@ -55,17 +54,11 @@ interface Dependencies {
 // 后台不保存请求凭据。派单前以原操作者和批准人的当前成员身份重新核对。
 async function review(deps:Dependencies,id:string,state:DeskContext['state'],job:GenerationJob) {
   const project=await deps.requireProjectStore().getProject(id);
-  const approver=quotes(state).find(q=>q.id===job.quoteId)?.approvedBy;
-  if (!project || project.status!=='active' || project.tenantId || !approver) return null;
+  if (!project) return null;
   const ws=project.workspaceId;
-  async function roleOf(actor:string) {
-    if (!ws) return project?.userId===actor ? 'owner' : null;
-    const member=await deps.workspaceStore?.getMember(ws,actor);
-    return member?.status==='active' ? member.role : null;
-  }
-  const role=await roleOf(job.actorId);
-  const budget=await roleOf(approver);
-  if (!role || role==='viewer' || (budget!=='admin' && budget!=='owner')) return null;
+  const role=await currentRole(project,deps.workspaceStore,job.actorId);
+  const verifiedQuoteId=await verifiedApproval(project,deps.workspaceStore,state);
+  if (!role || role==='viewer' || !verifiedQuoteId) return null;
   const rows=await deps.assetStore?.list(job.actorId,{projectId:id,workspaceIds:ws?[ws]:[],trashed:false}) ?? [];
   const assets=rows.filter(a=>a.projectId===id && !a.tenantId && !a.trashedAt &&
     ['image/png','image/jpeg'].includes(a.contentType)).map(a=>({
@@ -74,8 +67,8 @@ async function review(deps:Dependencies,id:string,state:DeskContext['state'],job
   }));
   const team=ws ? await deps.workspaceStore?.getWorkspace(ws) : null;
   const plan=await deps.planningStore?.get(id);
-  return {state,project,access:{role,canWrite:true,actorId:job.actorId},assets,
-    brief:briefView(project,plan,state,team),sheetRows:[],now:Date.now(),
+  return {state,project,verifiedQuoteId,access:{role,canWrite:true,actorId:job.actorId},assets,
+    brief:briefView(project,plan,state,team),sheetRows:await deps.requireProjectStore().listMaterials(id),now:Date.now(),
     asset(assetId:unknown,version:unknown) {
       const asset=assets.find(a=>a.id===assetId && a.version===version);
       if (!asset) throw new HttpError(409,'asset_unavailable','素材失效');
@@ -108,17 +101,8 @@ function step(state:DeskContext['state'],job:GenerationJob,ctx:DeskContext|null,
   } else {
     const index=quotes(state).find(q=>q.id===job.quoteId)!.lines.findIndex(l=>l.id===job.lineId);
     const outcome=process.env.YX_DESK_TEST_BATCH_OUTCOMES?.split(',')[index] ?? process.env.YX_DESK_TEST_OUTCOME;
-    if (outcome==='failed') {
-      state.testHeld=Number(state.testHeld)-job.cost;
-      job.reason='模拟服务明确拒绝，未扣款';
-      job.receiptId=randomUUID();
-      mark(job,'failed',now);
-    } else if (outcome==='unknown') {
-      mark(job,'unknown',now);
-    } else {
-      settleTest(state,job,randomUUID(),now);
-      mark(job,'succeeded',now);
-    }
+    finishTest(state,job,now,outcome);
+    mark(job,job.status,now);
   }
 }
 

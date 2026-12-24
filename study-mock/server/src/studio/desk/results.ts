@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
 import { changesFor } from './factReview.ts';
-import { current, items, visible } from './items.ts';
+import { current, items, visible, sourceCurrent } from './items.ts';
 import { visuals } from './visual.ts';
 import { briefKey, jobs, settleTest, type GenerationJob } from './jobs.ts';
 import { generationView } from './quotes.ts';
@@ -57,8 +57,7 @@ function unavailable(ctx:DeskContext,job:GenerationJob) {
   if (job.itemId!==null) {
     const item=items(ctx.state).find(i=>i.id===job.itemId);
     if (!item || item.removedAt) return '原件已移除';
-    if (item.rowId && !ctx.sheetRows.some(r=>r.id===item.rowId && r.materialId===item.materialId &&
-      r.quantity===item.quantity)) return '清单来源已变更或移除';
+    if (!sourceCurrent(ctx,item)) return '清单来源已变更或移除';
     if (current(item).version!==job.version) return '已更新至第 '+current(item).version+' 版';
     if (item.status!=='editing') return '原件已送审或锁定';
     if (changesFor(ctx,item).length) return '项目资料待复核';
@@ -68,6 +67,12 @@ function unavailable(ctx:DeskContext,job:GenerationJob) {
 
 // 只改返回给当前用户的快照，历史记录和流水始终保留。
 export function redactResults(ctx:DeskContext) {
+  if (!generationView(ctx).canQuote) {
+    for (const key of ['quotes','jobs','resultLibrary','testDispatches','testLedger','testSpent','testHeld']) {
+      delete ctx.state[key];
+    }
+    return;
+  }
   const hidden=new Set<string>();
   for (const job of jobs(ctx.state)) {
     if (!job.results.length) continue;

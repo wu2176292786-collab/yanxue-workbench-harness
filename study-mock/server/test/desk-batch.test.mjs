@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
 import {freshDesk} from './desk-fixture.mjs';
 
-async function setup(t) {
+async function setup(t,rowId) {
   const api=await freshDesk(t,{owner:true,memberRole:'viewer'});
+  if (rowId) await api.projectStore.addMaterials(api.projectId,[{id:rowId,materialId:'poster',quantity:8,
+    specs:{},status:'pending',taskId:null,assetId:null,createdAt:1,updatedAt:1}]);
   const read=async()=> (await api.get()).json();
   async function run(command,payload) {
     const res=await api.post((await read()).revision,command,payload);
@@ -13,7 +15,7 @@ async function setup(t) {
   }
   const lines=[];
   for (const model of ['ink','tone','wide','tone']) {
-    const itemId=(await run('createItem',{sizeIndex:3})).state.items.at(-1).id;
+    const itemId=(await run('createItem',{sizeIndex:3,rowId:model==='ink'?rowId:null})).state.items.at(-1).id;
     await run('saveDraft',{itemId,version:0,design:{title:'河流',background:null}});
     lines.push({itemId,version:1,model,quantity:1,useReference:false});
   }
@@ -43,9 +45,11 @@ test('只能提交整份已批准清单，重复并发请求取回同一批任�
 test('重启后无人在线仍逐项完成，派单前取消不收费，失败释放预留，超时保留待核实',async t=>{
   process.env.YX_DESK_TEST_BATCH_OUTCOMES='success,success,failed,unknown';
   t.after(()=>{delete process.env.YX_DESK_TEST_BATCH_OUTCOMES});
-  const {app,open,A,url,run,request}=await setup(t);
+  const {app,open,A,url,run,request}=await setup(t,'pm_poster');
   const jobs=(await run('submitBatch',request)).state.jobs;
   await run('cancelBatchJob',{jobId:jobs[1].id});
+  const edited=await run('saveDraft',{itemId:jobs[1].itemId,version:1,design:{title:'取消后另改',background:null}});
+  assert.equal(edited.state.quotes[0].status,'approved');
   await app.close();
   const second=open();
   await second.ready();
@@ -99,4 +103,16 @@ test('派单后不得撤回，两实例接续处理与超时重报拦截',async 
   const {revision}=await run('approveGeneration',{quoteId:quote.id,cap:2});
   assert.equal((await post(revision,'submitBatch',{quoteId:quote.id,lineIds:[quote.lines[0].id],entry:'desk'})).statusCode,409);
   assert.equal((await read()).state.testDispatches.length,4);
+});
+
+test('后台派单重新读取清单，关联行移除后停止原批',async t=>{
+  process.env.YX_DESK_TEST_STEP_MS='120';
+  t.after(()=>{delete process.env.YX_DESK_TEST_STEP_MS});
+  const {projectStore,projectId,run,request,read}=await setup(t,'pm_poster');
+  await run('submitBatch',request);
+  await projectStore.deleteMaterial(projectId,'pm_poster');
+  await wait(400);
+  const {state}=await read();
+  assert.equal(state.jobs[0].status,'cancelled');
+  assert.equal(state.testDispatches,undefined);
 });

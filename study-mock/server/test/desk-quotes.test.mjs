@@ -18,7 +18,8 @@ async function setup(t) {
     lines.push({itemId,version:1,model,quantity:1,useReference:false});
   }
   const confirm=()=>run('confirmVisual',{template:'ridge',briefVersion:doc.brief.version,previousVersion:0,reference:null,logo:null});
-  return {run,confirm,get,B,batch:{mode:'batch',lines,visualVersion:1}};
+  const read=async()=>doc=(await get()).json();
+  return {run,confirm,read,B,batch:{mode:'batch',lines,visualVersion:1}};
 }
 
 test('衍生先确认主视觉，三件报价由服务端核价，编辑无权批准，确认不扣款',async t=>{
@@ -40,7 +41,7 @@ test('衍生先确认主视觉，三件报价由服务端核价，编辑无权�
 });
 
 test('单独主视觉、拒绝、改价、余额不足与失效审批都不触发执行',async t=>{
-  const {run,batch,get}=await setup(t);
+  const {run,batch,read}=await setup(t);
   const line={...batch.lines[0],itemId:null,version:0};
   const payload={mode:'visual',visualVersion:0,lines:[line]};
   await run('quoteGeneration',payload,undefined,400);
@@ -59,7 +60,7 @@ test('单独主视觉、拒绝、改价、余额不足与失效审批都不触�
     delete process.env.YX_DESK_TEST_BALANCE;
     process.env.YX_DESK_TEST_PRICES='4,3,5';
     await run('approveGeneration',first,undefined,409);
-    assert.equal((await get()).json().state.quotes.at(-1).status,'expired');
+    assert.equal((await read()).state.quotes.at(-1).status,'expired');
     process.env.YX_DESK_TEST_PRICES='off';
     await run('quoteGeneration',single,undefined,409);
   } finally {

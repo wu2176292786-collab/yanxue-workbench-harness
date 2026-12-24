@@ -58,6 +58,11 @@ export function getItem(ctx: DeskContext, itemId: unknown, version: unknown) {
   return item;
 }
 
+export function sourceCurrent(ctx:DeskContext,item:DeskItem) {
+  return !item.rowId || ctx.sheetRows.some(r=>r.id===item.rowId && r.materialId===item.materialId &&
+    r.quantity===item.quantity);
+}
+
 export function assertEditable(item: DeskItem) {
   if (item.removedAt || (item.status !== 'pending' && item.status !== 'editing')) {
     throw new HttpError(409, 'item_readonly', '此件暂不可修改，请核对审稿和定稿状态');

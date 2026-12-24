@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
 import { MATERIAL_BY_ID, sizeLabel } from '../materials.ts';
-import { assertAssets, assertEditable, current, getItem } from './items.ts';
+import { assertAssets, assertEditable, current, getItem, sourceCurrent } from './items.ts';
+import type { GenerationJob } from './jobs.ts';
+import type { WorkspaceStore } from '../../workspaces/store.ts';
 import type { DeskCommands, DeskContext } from './types.ts';
 import { requireVisual, visuals } from './visual.ts';
 
@@ -34,12 +36,32 @@ export interface Quote {
 }
 export const quotes = (state: DeskContext['state']) => (state.quotes ?? []) as Quote[];
 
+export async function currentRole(project:DeskContext['project'], store:WorkspaceStore|undefined, actor:string) {
+  if (project.tenantId || project.status!=='active') return null;
+  if (!project.workspaceId) return project.userId===actor ? 'owner' : null;
+  const member=await store?.getMember(project.workspaceId,actor);
+  return member?.status==='active' ? member.role : null;
+}
+
+export async function verifiedApproval(project:DeskContext['project'], store:WorkspaceStore|undefined, state:DeskContext['state']) {
+  const quote=quotes(state).at(-1);
+  if (quote?.status!=='approved' || !quote.approvedBy) return;
+  const role=await currentRole(project,store,quote.approvedBy);
+  return role==='admin' || role==='owner' ? quote.id : undefined;
+}
+
 // 本机隔离目录和测试账本，价格缺失时绝不回退到真实计价。
 export function generationView({state,access}: Pick<DeskContext,'state'|'access'>) {
   const canApprove = access.role === 'owner' || access.role === 'admin';
   const canQuote = canApprove || access.role === 'editor';
-  const prices = (process.env.YX_DESK_TEST_PRICES ?? '2,3,5').split(',').map(Number);
   const balance = Number(process.env.YX_DESK_TEST_BALANCE ?? 100) - Number(state.testSpent ?? 0) - Number(state.testHeld ?? 0);
+  const {models,textPrice}=catalog();
+  return {canApprove,canQuote,textPrice:canQuote?textPrice:null,
+    balance:canQuote && Number.isSafeInteger(balance) ? Math.max(0,balance) : 0, models:canQuote ? models : []};
+}
+
+function catalog() {
+  const prices = (process.env.YX_DESK_TEST_PRICES ?? '2,3,5').split(',').map(Number);
   const models = [
     {id:'ink', name:'墨线', reference:false, maxRatio:1},
     {id:'tone', name:'彩绘', reference:true, maxRatio:2},
@@ -49,16 +71,33 @@ export function generationView({state,access}: Pick<DeskContext,'state'|'access'
     return {...m, price:Number.isSafeInteger(price) && price>0 && price<=100000 ? price : null};
   });
   const rate = Number(process.env.YX_DESK_TEST_TEXT_PRICE ?? 1);
-  const textPrice = canQuote && process.env.YX_DESK_TEST_PRICES !== 'off' &&
+  const textPrice = process.env.YX_DESK_TEST_PRICES !== 'off' &&
     Number.isSafeInteger(rate) && rate>0 && rate<=100000 ? rate : null;
-  return {canApprove, canQuote, textPrice, balance:Number.isSafeInteger(balance) ? Math.max(0,balance) : 0, models:canQuote ? models : []};
+  return {models,textPrice};
 }
 
 function outdated(): never {
   throw new HttpError(409,'approval_outdated','报价或确认已失效，请重新核对清单与费用');
 }
 
-function calculate(ctx: DeskContext, input: Record<string,unknown> | Quote) {
+function cancelledLines(state:DeskContext['state'],q:Quote) {
+  const jobs=(state.jobs ?? []) as GenerationJob[];
+  return new Set(jobs.filter(j=>j.quoteId===q.id && j.status==='cancelled').map(j=>j.lineId));
+}
+
+// 只有与当前操作者无关的目录变价才在读取时落库。不得将个人素材可见性写成全局失效。
+export function expireRepriced(state:DeskContext['state']) {
+  const q=quotes(state).at(-1);
+  if (!q || (q.status!=='pending' && q.status!=='approved')) return false;
+  const {models,textPrice}=catalog();
+  const cancelled=cancelledLines(state,q);
+  const changed=q.lines.some(line=>!cancelled.has(line.id) && line.unitPrice!==
+    (q.mode==='text' ? textPrice : models.find(model=>model.id===line.model)?.price));
+  if (changed) q.status='expired';
+  return changed;
+}
+
+function calculate(ctx: DeskContext, input: Record<string,unknown> | Quote, cancelled=new Set<string>()) {
   const {mode,lines,visualVersion} = input;
   const {models,canQuote,textPrice} = generationView(ctx);
   if (!canQuote) throw new HttpError(403,'quote_forbidden','仅项目负责人和编辑可发起报价');
@@ -71,6 +110,8 @@ function calculate(ctx: DeskContext, input: Record<string,unknown> | Quote) {
       (mode==='single' || mode==='text') && visualVersion !== 0) outdated();
   const seen = new Set<string | null>();
   const result: QuoteLine[] = lines.map(raw => {
+    // 只有已入库的批准清单会传入取消编号。保留原行参与指纹，跳过已取消件的动态校验。
+    if (cancelled.has(raw?.id)) return raw;
     const {itemId,version,model,quantity,useReference} = raw ?? {};
     if (seen.has(itemId) || !Number.isSafeInteger(quantity) || quantity<1 || quantity>10 ||
         typeof useReference !== 'boolean' || (mode==='visual' && (itemId!==null || version!==0))) {
@@ -80,6 +121,7 @@ function calculate(ctx: DeskContext, input: Record<string,unknown> | Quote) {
     const item = mode==='visual' ? null : getItem(ctx,itemId,version);
     if (item) {
       assertEditable(item);
+      if (!sourceCurrent(ctx,item)) throw new HttpError(409,'source_outdated','清单来源已变更或移除，请重新核对');
       if (!version) throw new HttpError(409,'draft_required','请先保存设计稿');
       assertAssets(ctx,current(item).design);
     }
@@ -151,7 +193,7 @@ export function expireChangedQuote(ctx: DeskContext) {
   const q = quotes(ctx.state).at(-1);
   if (!q || !generationView(ctx).canQuote || (q.status!=='pending' && q.status!=='approved')) return;
   try {
-    if (calculate(ctx,q).fingerprint === q.fingerprint) return;
+    if (calculate(ctx,q,cancelledLines(ctx.state,q)).fingerprint === q.fingerprint) return;
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
   }
@@ -162,8 +204,8 @@ export function expireChangedQuote(ctx: DeskContext) {
 export function requireApprovedLine(ctx: DeskContext, quoteId: unknown, lineId: unknown) {
   const quote = quotes(ctx.state).at(-1);
   const line = quote?.lines.find(l=>l.id===lineId);
-  if (!quote || quote.id!==quoteId || !line || quote.status!=='approved' || !quote.approvedBy ||
-      calculate(ctx,quote).fingerprint!==quote.fingerprint) outdated();
+  if (!quote || quote.id!==quoteId || !line || quote.status!=='approved' || !quote.approvedBy || quote.id!==ctx.verifiedQuoteId ||
+      calculate(ctx,quote,cancelledLines(ctx.state,quote)).fingerprint!==quote.fingerprint) outdated();
   checkBalance(ctx,line.cost);
   return {quote,line};
 }

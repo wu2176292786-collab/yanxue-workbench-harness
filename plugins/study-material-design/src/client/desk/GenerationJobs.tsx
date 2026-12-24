@@ -98,7 +98,7 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
         {j.status==='queued' && <button type="button" disabled={busy} onClick={()=>void perform('cancelBatchJob',{jobId:j.id})}>取消排队</button>}
         {j.status==='failed' && batch && source && entry==='desk' && !active && !available && q?.status!=='pending' &&
           <button type="button" disabled={busy||dirty} onClick={()=>void perform('quoteGeneration',{
-            mode:'batch',visualVersion:batch.visualVersion,lines:[source],
+            mode:batch.mode,visualVersion:batch.visualVersion,lines:[source],
           })}>仅此件重新报价</button>}
         {batch?.mode==='batch' && <div>批次 {batch.id}</div>}
         {j.timeline && <small>{j.timeline.map(e=>labels[e.status]+' '+new Date(e.at).toLocaleTimeString('zh-CN')).join(' → ')}</small>}
