@@ -334,6 +334,15 @@ describe("volume create", () => {
 });
 
 describe("exec create", () => {
+  test("只准读固定目录版本文件，沿用无用户、无 stdin 约束", () => {
+    const file = "/data/dsh-home/platform/catalog-revision";
+    const input = { User:"", Privileged:false, Tty:false, AttachStdin:false, AttachStderr:true,
+      AttachStdout:true, DetachKeys:"", Env:null, WorkingDir:"", Cmd:["cat", file] };
+    assert.equal(validateExecCreate(input).ok, true);
+    for (const patch of [{User:"root"}, {AttachStdin:true}, {Cmd:["cat",file+".bak"]}, {Cmd:["cat", file, file]}]) {
+      assert.equal(validateExecCreate({...input,...patch}).ok, false);
+    }
+  });
   test("cat launch-token（无用户、无 stdin）放行", () => {
     const verdict = validateExecCreate({
       User: "", Privileged: false, Tty: false,

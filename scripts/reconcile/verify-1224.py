@@ -32,10 +32,27 @@ def main():
     parser.add_argument('--archive', type=Path, help='second checkout of the archive branch')
     parser.add_argument('--models', action='store_true', help='also check locally staged weights')
     parser.add_argument('--material', type=Path, help='rebuilt 0.4.10 tgz')
+    parser.add_argument('--phase3', action='store_true', help='check only the reviewed stage 3 overrides against the recovery baseline')
     args = parser.parse_args()
+    overrides = {}
+    if args.phase3:
+        overrides = json.loads((ROOT / 'docs/ops/phase3-guard.json').read_text())['sourceSha256']
+        if set(overrides) != {
+            'services/spawner/src/instances/manager.ts',
+            'study-mock/server/src/studio/press.ts',
+            'plugins/study-photo-deck/server/workspace.ts',
+            'services/docker-api-proxy/src/shapes.ts',
+            'services/docker-api-proxy/src/validate.ts',
+        }:
+            raise SystemExit('Unexpected phase 3 override list')
+        check(ROOT, overrides, 'phase3')
     for label, group in LOCK['sourceSets'].items():
         expected = dict(group['observed'])
         expected.update(group['candidateExceptions'])
+        for name in expected:
+            key = str(Path(group['root']) / name)
+            if key in overrides:
+                expected[name] = overrides[key]
         check(ROOT / group['root'], expected, label)
     if args.archive:
         archive = args.archive.resolve()

@@ -1135,6 +1135,15 @@ const server = createServer(async (req, res) => {
       json(req, res, { error: '无效的租户标识' }, 400)
       return
     }
+    // 查询不打开稿件、不改变 LRU，也不消耗用户的生成或访问额度。
+    // 正在接收提交的工作区也必须保留，避免写入任务之前的短暂空窗。
+    if (path === '/api/jobs/pending' && req.method === 'GET') {
+      const prefix = identity.tenant + '/'
+      const active = [...workspaces].some(([key, workspace]) => key.startsWith(prefix) && workspace.busy())
+      res.setHeader('Cache-Control', 'private, no-store')
+      json(req, res, { active })
+      return
+    }
     if (!quotaGate.checkRpm(identity.tenant)) {
       json(req, res, { error: '请求过于频繁，请稍后再试' }, 429)
       return

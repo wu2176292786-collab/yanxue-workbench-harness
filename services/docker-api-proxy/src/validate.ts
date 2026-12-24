@@ -18,6 +18,7 @@ import {
   CONTAINER_ID_PATTERN,
   INSTANCE_ID_PATTERN,
   INSTANCE_NAME_PATTERN,
+  CATALOG_REVISION_CAT_ARGV,
   LAUNCH_TOKEN_CAT_ARGV,
   REPLACE_TOKEN_SCRIPT,
   TENANT_ID_PATTERN,
@@ -478,7 +479,7 @@ export function validateVolumeCreate(rawBody: unknown, config: ProxyConfig): Ver
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// exec create —— 两种合法 argv 之一，字段枚举 + 用户约束。
+// exec create —— 三种合法 argv 之一，字段枚举 + 用户约束。
 // ────────────────────────────────────────────────────────────────────────────
 
 const EXEC_CREATE_KEYS = new Set([
@@ -509,10 +510,10 @@ export function validateExecCreate(rawBody: unknown): Verdict {
 
   const cmd = rawBody.Cmd;
   const user = rawBody.User;
-  const isLaunchTokenRead = argvEquals(cmd, LAUNCH_TOKEN_CAT_ARGV);
+  const isFixedRead = argvEquals(cmd, LAUNCH_TOKEN_CAT_ARGV) || argvEquals(cmd, CATALOG_REVISION_CAT_ARGV);
   // 凭据替换的真实形状（CLI 29.10.2 抓包实证）：["node","-e",<script>,<len>] 四元。
   const isTokenReplace =
-    !isLaunchTokenRead &&
+    !isFixedRead &&
     Array.isArray(cmd) &&
     cmd.length === 4 &&
     cmd[0] === "node" &&
@@ -521,10 +522,10 @@ export function validateExecCreate(rawBody: unknown): Verdict {
     typeof cmd[3] === "string" &&
     TOKEN_LEN_PATTERN.test(cmd[3]) &&
     Number(cmd[3]) <= 8192;
-  if (!isLaunchTokenRead && !isTokenReplace) return reject("exec_argv");
+  if (!isFixedRead && !isTokenReplace) return reject("exec_argv");
 
-  if (isLaunchTokenRead) {
-    // 读取 launch-token：不可指定用户（镜像默认用户），不可 stdin。
+  if (isFixedRead) {
+    // 读取固定文件：不可指定用户（镜像默认用户），不可 stdin。
     if (!emptyOrNull(user)) return reject("exec_user_cat");
     if (rawBody.AttachStdin === true) return reject("exec_cat_stdin");
   } else {

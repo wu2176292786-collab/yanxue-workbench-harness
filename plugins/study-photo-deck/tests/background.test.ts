@@ -83,6 +83,8 @@ test('文案和配图均可超过原 120 秒，提交立即返回，关页后只
   assert.equal(first.code,202);assert.equal(img.code,202)
   t.diagnostic('accept ms '+(Date.now()-start))
   assert(Date.now()-start<2000)
+  assert.equal((await api('jobs/pending',undefined,'p_new','local','handbook')).active,true)
+  assert.equal((await api('jobs/pending',undefined,'p_one','other')).active,false)
   const dup=await api('jobs/content',{...text,requestId:'other-click-1234'})
   assert.equal(dup.job.id,first.job.id)
   assert.equal((await api('jobs/photos',photos)).code,409)
@@ -90,6 +92,7 @@ test('文案和配图均可超过原 120 秒，提交立即返回，关页后只
     assert.equal((await api('jobs/'+first.job.id,undefined,...scope)).code,404)
   }
   const [a,b]=await Promise.all([finish(first.job.id),finish(img.job.id,'p_other')])
+  assert.equal((await api('jobs/pending')).active,false)
   t.diagnostic(JSON.stringify({elapsedMs:Date.now()-start,text:a.status,image:b.status,hits:hits.length}))
   assert.equal(a.status,'succeeded');assert.equal(b.status,'succeeded')
   assert.equal(hits.length,2)
@@ -165,7 +168,12 @@ test('敏感字段拒绝落稿，不回显金额。断线、结构错误不重�
   const bad=await finish(first.job.id)
   assert.equal(bad.status,'failed')
   assert.equal(bad.rule,'POL_AGENT_READ_REDACTED')
-  assert(!JSON.stringify(bad).includes('617'))
+  // UUID 和毫秒时间戳可能随机包含 617，只排除已核对格式的系统字段。
+  const {id,started,updated,...receipt}=bad
+  assert.equal(id,first.job.id)
+  assert.match(id,/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/)
+  assert(Number.isSafeInteger(started) && Number.isSafeInteger(updated))
+  assert(!JSON.stringify(receipt).includes('617'))
   assert.equal((await api('state')).revision,text.expectedRevision)
   const partial=await api('jobs/photos',{...photos,items:[photos.items[0],{targetPage:1,scene:'断线'},{targetPage:2,scene:'请勿发出'}]})
   const result=await finish(partial.job.id)

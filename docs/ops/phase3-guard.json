@@ -1,0 +1,466 @@
+{
+  "base": "b3dab403b91eb07c740fb0596fd4a42aea80bcd3",
+  "scope": "isolated synthetic fixtures only",
+  "sourceSha256": {
+    "services/spawner/src/instances/manager.ts": "5d7c8cedd71fd528e8c4ed1e08926e7a70b2f1731b43320ebfce3a4f4d0ebde6",
+    "plugins/study-photo-deck/server/workspace.ts": "23764c08505074c9343e7648194e5e0acb48577f671a873265b4f5e276aaa342",
+    "study-mock/server/src/studio/press.ts": "bcf4faa6fcfbe556010bcf296855d99d655c8fc084512cbe9b89f9b63b781061",
+    "services/docker-api-proxy/src/shapes.ts": "f9a3445097b557b1fd1f6e562dcfaab90ad2507e180fba3e2255ad8a21d36565",
+    "services/docker-api-proxy/src/validate.ts": "84806586113cb86ff56337a18f862765f1a181fbc1ac9d2c159afa8a92aa6123"
+  },
+  "passes": {
+    "manager": 191,
+    "dockerLifecycle": 2,
+    "proxy": 152,
+    "studio": 101,
+    "ppt": 66,
+    "ppt035": 24,
+    "ppt036": 24
+  },
+  "compatibility": {
+    "samples": [
+      "stable",
+      "canary"
+    ],
+    "radar": "3bd163bf04bef86cc9e12f40be1a7103bd4d1e415a77997359c83360465c56a9",
+    "layout": "38efbb227e4c8d89fb8a14b47af51156dd2f8188d6b07a68104c06dabf7bdf50",
+    "pptUpgrade": [
+      "0.3.4",
+      "0.3.6"
+    ],
+    "ppt034Package": "b56fcbd099645fc0497ec7826b7aeecfce9f7a6ae2003d666e910ec107566ad6",
+    "ppt036Package": "1698ebf1a308298b56c38e8c933bcd4166e9e9479afb15089a9cdc5252c2189e"
+  },
+  "print": [
+    {
+      "engine": "standard",
+      "width": 8876,
+      "height": 1495,
+      "dpi": 75,
+      "bleed": 3,
+      "state": "ready",
+      "baseScan": "residue"
+    },
+    {
+      "engine": "dual-v1",
+      "width": 8876,
+      "height": 1495,
+      "dpi": 75,
+      "bleed": 3,
+      "state": "ready",
+      "baseScan": "residue"
+    }
+  ],
+  "tasksBusy": [
+    {
+      "state": "pressQueued",
+      "tenantA": true,
+      "tenantB": false
+    },
+    {
+      "state": "pressRunning",
+      "tenantA": true,
+      "tenantB": false
+    },
+    {
+      "state": "pressReady",
+      "tenantA": false,
+      "tenantB": false
+    },
+    {
+      "state": "contentRunning",
+      "tenantA": true,
+      "tenantB": false
+    },
+    {
+      "state": "contentSucceeded",
+      "tenantA": false,
+      "tenantB": false
+    },
+    {
+      "state": "photosRunning",
+      "tenantA": true,
+      "tenantB": false
+    },
+    {
+      "state": "photosSucceeded",
+      "tenantA": false,
+      "tenantB": false
+    },
+    {
+      "state": "pptTimeout",
+      "tenantA": true,
+      "tenantB": true
+    }
+  ],
+  "scenarios": {
+    "db46_live99": {
+      "stamp": 46,
+      "loaded": 99,
+      "mode": "none",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "db46_live98": {
+      "stamp": 46,
+      "loaded": 98,
+      "mode": "none",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 98
+      }
+    },
+    "null_live99": {
+      "stamp": null,
+      "loaded": 99,
+      "mode": "none",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": null
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": null
+      }
+    },
+    "matches": {
+      "stamp": 99,
+      "loaded": 99,
+      "mode": "none",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 99
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 99
+      }
+    },
+    "connected": {
+      "stamp": 46,
+      "loaded": 98,
+      "mode": "none",
+      "connected": true,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "connected_restart": {
+      "stamp": 46,
+      "loaded": 99,
+      "mode": "none",
+      "connected": true,
+      "restart": true,
+      "gate": true,
+      "phase2": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "studio_on": {
+      "stamp": 46,
+      "loaded": 98,
+      "mode": "studio",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "studio_restart": {
+      "stamp": 46,
+      "loaded": 99,
+      "mode": "studio",
+      "connected": false,
+      "restart": true,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "unknown": {
+      "stamp": 46,
+      "loaded": 98,
+      "mode": "unknown",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "unknown_off": {
+      "stamp": 46,
+      "loaded": 98,
+      "mode": "unknown",
+      "connected": false,
+      "restart": false,
+      "gate": false,
+      "phase2": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "ppt_only": {
+      "stamp": 46,
+      "loaded": 99,
+      "mode": "ppt",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "press_only": {
+      "stamp": 46,
+      "loaded": 99,
+      "mode": "press",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": true,
+        "status": "ready",
+        "recorded": 99
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "idle_timeout": {
+      "stamp": 46,
+      "loaded": 98,
+      "mode": "none",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "stopped",
+        "recorded": 46
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "stopped",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "stopped",
+        "recorded": 46
+      }
+    },
+    "idle_connected": {
+      "stamp": 46,
+      "loaded": 99,
+      "mode": "none",
+      "connected": true,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "ready",
+        "recorded": 46
+      }
+    },
+    "prewarm": {
+      "stamp": null,
+      "loaded": 99,
+      "mode": "none",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "prewarmed",
+        "recorded": null
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "prewarmed",
+        "recorded": null
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "prewarmed",
+        "recorded": null
+      }
+    },
+    "sleeping": {
+      "stamp": 46,
+      "loaded": 98,
+      "mode": "none",
+      "connected": false,
+      "restart": false,
+      "gate": true,
+      "phase2": {
+        "rebuilt": false,
+        "status": "stopped",
+        "recorded": 46
+      },
+      "sweep": {
+        "rebuilt": false,
+        "status": "stopped",
+        "recorded": 46
+      },
+      "publishExceptIdleTimeout": {
+        "rebuilt": false,
+        "status": "stopped",
+        "recorded": 46
+      }
+    }
+  }
+}

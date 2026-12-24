@@ -854,6 +854,78 @@ describeDb("instance lifecycle (fake runtime)", () => {
   );
 
 
+  test("旧库版本不会触发补刷，发布按工作台实读版本，任务未知、重连和换代均延期", async t => {
+    const { createServer } = await import('node:http');
+    let busy = '', race = false, loaded = '99';
+    const server = createServer((req, res) => {
+      if (race) {
+        manager.beginConnection(id);
+        manager.endConnection(id);
+      }
+      if (busy === 'http-error') res.statusCode = 503;
+      res.end(JSON.stringify({active: busy === req.url}));
+    });
+    await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+    t.after(()=>server.close());
+    const base = 'http://127.0.0.1:' + server.address().port;
+    await pool.query("UPDATE platform_meta SET value='99' WHERE key='config_revision'");
+    const {manager,runtime} = await makeManager({YX_PLATFORM_CONFIG_TOKEN:'z'.repeat(48),
+      YX_INSTANCE_STUDY_API_BASE:base, YX_PHOTO_DECK_UPSTREAM:base, YX_STUDIO_BACKGROUND:'off'});
+    const read = runtime.readFile.bind(runtime);
+    runtime.readFile = (container,path) => path === '/data/dsh-home/platform/catalog-revision' ? Promise.resolve(loaded) : read(container,path);
+    const user = await makeUser('legacy');
+    const {instance:{id}} = await manager.ensureInstance(user);
+    const count = () => runtime.createsForTenant(user.tenantId).length;
+    await pool.query('UPDATE instances SET config_revision=46 WHERE id=$1',[id]);
+    await manager.sweepIdle();
+    assert.equal((await manager.refreshLiveInstances()).refreshed,0);
+    assert.equal(count(),1);
+    assert.equal((await pool.query('SELECT config_revision FROM instances WHERE id=$1',[id])).rows[0].config_revision,46);
+    for (loaded of ['','98invalid','-2','999999999999999999']) {
+      assert.equal((await manager.refreshLiveInstances()).deferred,1);
+    }
+    loaded='98';
+    for (busy of ['/api/jobs/pending','/api/studio/press/pending','/api/studio/background/pending','http-error']) {
+      assert.equal((await manager.refreshLiveInstances()).deferred,1);
+      await manager.sweepIdle(Date.now()+3600000);
+      await assert.rejects(manager.stopInstance(user.userId,'user_requested'),{code:'service_unavailable'});
+      assert.equal((await pool.query('SELECT status FROM instances WHERE id=$1',[id])).rows[0].status,'ready');
+    }
+    busy='';race=true;
+    assert.equal((await manager.refreshLiveInstances()).deferred,1);
+    assert.equal(count(),1);
+    race=false;
+    await manager.sweepIdle();
+    assert.equal(count(),2);
+    // A stale post-boot read cannot cause a loop without a new publish.
+    await manager.sweepIdle();
+    assert.equal(count(),2);
+    assert.equal((await pool.query('SELECT config_revision FROM instances WHERE id=$1',[id])).rows[0].config_revision,98);
+  });
+
+  test("回收切换状态时收到请求会恢复就绪，启动失败重试也须等任务结束", async () => {
+    const { manager, runtime } = await makeManager();
+    const user = await makeUser("revisit");
+    const { instance: { id } } = await manager.ensureInstance(user);
+    const transition = manager.transition.bind(manager);
+    manager.transition = async (...args) => {
+      const row = await transition(...args);
+      if (args[1] === "idle") manager.touch(id);
+      return row;
+    };
+    assert.equal(await manager.sweepIdle(Date.now() + 86400000), 0);
+    const row = await manager.repo.findById(id);
+    assert.equal(row.status, "ready");
+    await pool.query("UPDATE instances SET status='failed' WHERE id=$1", [id]);
+    manager.tasksBusy = async () => true;
+    await assert.rejects(manager.ensureInstance(user), { code: "service_unavailable" });
+    assert.equal((await manager.repo.findById(id)).container_id, row.container_id);
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
+    manager.tasksBusy = async () => false;
+    await manager.ensureInstance(user);
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 2);
+  });
+
   test("platform refresh defers instances with active connections, sweep converges them later", async () => {
     await pool.query("UPDATE platform_meta SET value='1' WHERE key='config_revision'");
     const { manager, runtime } = await makeManager();

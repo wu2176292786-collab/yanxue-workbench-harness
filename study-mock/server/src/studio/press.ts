@@ -188,6 +188,15 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
       throw e;
     }
   };
+  // 与排队、下载使用相同的租户身份。探测只读 SQLite，不触发轮询归档。
+  app.get('/api/studio/press/pending', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    if (!req.tenant?.sub || req.headers['x-yx-actor'] !== 'agent')
+      throw new HttpError(403, 'tenant_required', '请从工作台查看任务。');
+    const active = !!db.prepare("SELECT 1 FROM jobs WHERE owner=? AND state IN ('queued','running') LIMIT 1")
+      .get(owner(req));
+    return { active };
+  });
   let composing = false;
   const path = '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId';
   async function lookup(req: FastifyRequest, write: boolean) {

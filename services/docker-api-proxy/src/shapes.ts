@@ -1,5 +1,5 @@
 /**
- * 共享常量：实例生命周期里两种合法 exec 的判定素材。
+ * 共享常量：实例生命周期里三种合法 exec 的判定素材。
  *
  * replaceTenantToken 脚本必须与 spawner（services/spawner/src/instances/
  * docker-runtime.ts 的 replaceTokenScript）逐字节一致——脚本内容由代理做
@@ -30,7 +30,8 @@ try {
   process.exit(1);
 }`;
 
-/** readFile 唯一合法用途：读实例的 launch-token（manager.ts 的 LAUNCH_TOKEN_PATH）。 */
+/** 只允许这两个完整的固定读命令，不接受参数、其他路径或 shell。 */
+export const CATALOG_REVISION_CAT_ARGV = ["cat", "/data/dsh-home/platform/catalog-revision"];
 export const LAUNCH_TOKEN_CAT_ARGV = ["cat", "/data/dsh-home/run/launch-token"];
 
 export const INSTANCE_ID_PATTERN = /^inst_[0-9a-f]{16}$/;

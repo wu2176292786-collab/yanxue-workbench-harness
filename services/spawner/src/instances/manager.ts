@@ -210,6 +210,10 @@ export class InstanceManager {
   private renewalTimer: NodeJS.Timeout | null = null;
   private renewalRunning: Promise<void> | null = null;
   private readonly activeConnections = new Map<string, number>();
+  // 只有本次发布主动延后的原容器才允许补刷。旧库版本、进程重启均不构成发布指令。
+  private readonly pendingRefresh = new Map<string, { container: string; target: number }>();
+  private readonly reconnectUntil = new Map<string, number>();
+  private readonly connectionEpoch = new Map<string, number>();
   private readonly lastTouched = new Map<string, number>();
   private readonly keysByUser = new Map<string, IssuedVirtualKey>();
   private readonly userLocks = new Map<string, Promise<unknown>>();
@@ -574,48 +578,30 @@ export class InstanceManager {
 
   // ── 闲置回收 / 统计 ─────────────────────────────────────────────
 
-  /**
-   * 停止闲置实例，顺带收敛版本落后的在役实例；返回本次停止的数量。
-   * 测试可直接注入 now。
-   *
-   * 收敛通道（2026-12-17）：发布时活跃连接中的实例被 refreshLiveInstances 跳过，
-   * 它们的 config_revision 仍旧落后。这里趁「无活跃连接」的空档补刷——
-   * level-triggered，不依赖内存标记，进程重启也不丢。闲置到期的实例优先
-   * 正常回收：反正要停，下一次 ensure 重建容器自然拿到最新配置，补刷无意义。
-   */
+  /** 到期时优先正常休眠。只重试明确延后的发布，重启后等下一次发布或自然启动。 */
   async sweepIdle(nowMs: number = Date.now()): Promise<number> {
-    // 一次 sweep 只读一次版本，逐行比较。
-    const currentRevision = await this.readConfigRevision();
-    const rows = await this.repo.listByStatuses(["ready", "idle"]);
     let stopped = 0;
-    for (const row of rows) {
-      if (!row.user_id || this.userLocks.has(row.user_id)) continue;
-      if (this.activeConnectionCount(row.id) > 0) continue;
-      const last = (row.last_active_at ?? row.created_at).getTime();
-      const idleDue = nowMs - last >= this.instances.idleStopMs;
-      // NULL 版本视为落后（本功能上线前的行）。只处理 ready——idle 行
-      // 紧接着就会被回收或已经停了，下次 ensure 自然收敛。
-      const stale = currentRevision !== null && row.status === "ready" &&
-        (row.config_revision === null || row.config_revision < currentRevision);
-      if (!idleDue && !stale) continue;
+    for (const row of await this.repo.listByStatuses(["ready", "idle"])) {
+      if (!row.user_id || this.userLocks.has(row.user_id) || this.activeConnectionCount(row.id)) continue;
+      if (!this.pendingRefresh.has(row.id) &&
+          nowMs - (row.last_active_at ?? row.created_at).getTime() < this.instances.idleStopMs) continue;
       try {
         await this.withUserLock(row.user_id, async () => {
-          // 续期、手动停启与闲置停机共用同一把锁。等待期间可能重新活跃或更换容器。
           const current = await this.repo.findById(row.id);
           if (!current || current.container_id !== row.container_id || current.user_id !== row.user_id ||
-              (current.status !== "ready" && current.status !== "idle") || this.activeConnectionCount(row.id) > 0) return;
-          if (await this.studioBusy(current) || this.activeConnectionCount(current.id)>0) return;
+              (current.status !== "ready" && current.status !== "idle")) return;
           if (nowMs - (current.last_active_at ?? current.created_at).getTime() >= this.instances.idleStopMs) {
+            const epoch = this.connectionEpoch.get(current.id);
+            if (!await this.canPause(current, epoch)) return;
             const idle = current.status === "ready" ? await this.transition(current, "idle") : current;
-            if (await this.stopRow(idle, "idle_timeout")) stopped += 1;
-            return;
+            if (!this.stillQuiet(current, epoch)) {
+              await this.transition(idle, "ready");
+              return;
+            }
+            if (await this.stopRow(idle, "idle_timeout")) stopped++;
+          } else if (this.pendingRefresh.has(current.id)) {
+            await this.tryRefresh(current);
           }
-          const stillStale = currentRevision !== null && current.status === "ready" &&
-            (current.config_revision === null || current.config_revision < currentRevision);
-          if (!stillStale) return;
-          this.logger(`实例 ${current.id} 配置落后（r${current.config_revision ?? "∅"}→r${currentRevision}），空闲补刷`);
-          await this.stopRow(current, "platform_refresh");
-          await this.bootRow(current, { userId: current.user_id!, tenantId: current.tenant_id! });
         });
       } catch (error) {
         this.logger(`回收/补刷实例 ${row.id} 失败：${safeErrorText(error)}`);
@@ -748,24 +734,20 @@ export class InstanceManager {
     let refreshed = 0;
     let failed = 0;
     let deferred = 0;
+    const target = await this.readConfigRevision();
+    if (target === null) return { total: rows.length, refreshed, failed, deferred: rows.length };
     for (const row of rows) {
       const userId = row.user_id!;
-      // 活跃会话中的实例不硬重启（2026-12-17 事故修复：此前发布会把正在
-      // 使用的用户当场踢断——庞超 6 分钟内被连踢 3 次）。它们的
-      // config_revision 仍旧落后，sweepIdle 的收敛通道会在连接排空后补刷。
-      if (this.activeConnectionCount(row.id) > 0) {
-        deferred += 1;
-        continue;
-      }
       try {
-        const outcome = await this.withUserLock(userId, async (): Promise<"refreshed" | "skipped" | "deferred"> => {
+        const outcome = await this.withUserLock(userId, async () => {
           const latest = await this.repo.findLiveByUser(userId);
-          if (!latest || (latest.status !== "ready" && latest.status !== "idle")) return "skipped";
-          // 等锁期间用户可能重新连上——锁内复核，宁可再跳一次也不踢人。
-          if (await this.studioBusy(latest) || this.activeConnectionCount(latest.id) > 0) return "deferred";
-          await this.stopRow(latest, "platform_refresh");
-          await this.bootRow(latest, { userId, tenantId: latest.tenant_id! });
-          return "refreshed";
+          if (!latest || latest.id !== row.id || latest.container_id !== row.container_id ||
+              !latest.container_id || latest.tenant_id !== row.tenant_id ||
+              (latest.status !== "ready" && latest.status !== "idle")) return "skipped";
+          const pending = this.pendingRefresh.get(latest.id);
+          if (pending && pending.container === latest.container_id && pending.target > target) return "deferred";
+          this.pendingRefresh.set(latest.id, { container: latest.container_id, target });
+          return this.tryRefresh(latest);
         });
         if (outcome === "refreshed") refreshed += 1;
         else if (outcome === "deferred") deferred += 1;
@@ -779,6 +761,8 @@ export class InstanceManager {
 
   /** 记录最近活跃（30 秒节流，避免每个静态资源都写库）。 */
   touch(instanceId: string): void {
+    // 请求即使未升级成长连接，也应打断正在进行的回收判断。
+    this.connectionEpoch.set(instanceId, (this.connectionEpoch.get(instanceId) ?? 0) + 1);
     const now = Date.now();
     const last = this.lastTouched.get(instanceId) ?? 0;
     if (now - last < 30_000) return;
@@ -788,6 +772,7 @@ export class InstanceManager {
 
   /** 长连接（WS/SSE）存活期间禁止闲置回收。 */
   beginConnection(instanceId: string): void {
+    this.connectionEpoch.set(instanceId, (this.connectionEpoch.get(instanceId) ?? 0) + 1);
     this.activeConnections.set(instanceId, (this.activeConnections.get(instanceId) ?? 0) + 1);
   }
 
@@ -797,19 +782,79 @@ export class InstanceManager {
     else this.activeConnections.set(instanceId, next);
   }
 
-  // The last browser socket may close as soon as approval returns. Ask the authoritative
-  // tenant sheet before idle recycling or a rolling refresh, including after a Spawner restart.
-  private async studioBusy(row: InstanceRow): Promise<boolean> {
-    if (!this.instances.studioBackground || !row.tenant_id) return false;
-    const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config: this.instances });
+  /** 仅在持有用户锁时调用。已加载的目录可能与旧库记录不同。 */
+  private async tryRefresh(row: InstanceRow): Promise<"refreshed" | "deferred" | "skipped"> {
+    const request = this.pendingRefresh.get(row.id);
+    if (!request || request.container !== row.container_id || !row.user_id || !row.tenant_id) {
+      this.pendingRefresh.delete(row.id);
+      return "skipped";
+    }
+    if (this.activeConnectionCount(row.id) || this.reconnecting(row)) return "deferred";
+    const epoch = this.connectionEpoch.get(row.id);
+    const loaded = !this.instances.platformConfigToken && this.config.env !== "production"
+      ? row.config_revision : await this.loadedRevision(request.container);
+    if (loaded === null) return "deferred";
+    if (loaded >= request.target) {
+      this.pendingRefresh.delete(row.id);
+      return "skipped";
+    }
+    if (await this.readConfigRevision() !== request.target || !await this.canPause(row, epoch)) return "deferred";
+    if (!await this.stopRow(row, "platform_refresh")) return "deferred";
+    await this.bootRow(row, { userId: row.user_id, tenantId: row.tenant_id });
+    return "refreshed";
+  }
+
+  private reconnecting(row: InstanceRow): boolean {
+    return Date.now() < (this.reconnectUntil.get(row.id) ?? 0);
+  }
+
+  private async loadedRevision(container: string): Promise<number | null> {
+    // 不接平台目录的独立本地环境没有目录文件。
+    if (!this.instances.platformConfigToken && this.config.env !== "production") return this.readConfigRevision();
     try {
-      const response = await fetch(new URL("/api/studio/background/pending", this.instances.studyApiBase), {
-        headers: { authorization: `Bearer ${token}`, "x-yx-actor": "agent" },
-        redirect: "error", signal: AbortSignal.timeout(3000),
-      });
-      if (response.ok && (await response.json() as { active?: boolean }).active === false) return false;
-    } catch { /* availability unknown, defer until the next sweep */ }
-    return true;
+      const value = await this.runtime.readFile(container, "/data/dsh-home/platform/catalog-revision");
+      return parseRevision(value);
+    } catch {
+      return null;
+    }
+  }
+
+  private stillQuiet(row: InstanceRow, epoch: number | undefined): boolean {
+    return !this.shuttingDown && !this.reconnecting(row) && !this.activeConnectionCount(row.id)
+      && this.connectionEpoch.get(row.id) === epoch;
+  }
+
+  private async canPause(row: InstanceRow, epoch: number | undefined): Promise<boolean> {
+    if (!this.stillQuiet(row, epoch) || await this.tasksBusy(row)) return false;
+    return this.stillQuiet(row, epoch);
+  }
+
+  /** 未部署、超时、鉴权失败、格式错误均按未知处理。与启用图像生成的开关解耦。 */
+  private async tasksBusy(row: InstanceRow): Promise<boolean> {
+    const deck = this.config.photoDeckUpstream;
+    if (this.config.env !== "production" && !deck && !this.instances.platformConfigToken) return false;
+    if (!row.tenant_id) return true;
+    try {
+      const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config: this.instances });
+      const signal = AbortSignal.timeout(3000);
+      const busy = async (base: string, path: string) => {
+        const response = await fetch(new URL(path, base), {
+          headers: { authorization: `Bearer ${token}`, "x-yx-actor": "agent", "cache-control": "no-cache" },
+          redirect: "error", signal,
+        });
+        if (response.status !== 200) return true;
+        const value = await response.json() as { active?: boolean };
+        return value?.active !== false;
+      };
+      const results = await Promise.all([
+        busy(this.instances.studyApiBase, "/api/studio/background/pending"),
+        busy(this.instances.studyApiBase, "/api/studio/press/pending"),
+        deck ? busy(deck, "/api/jobs/pending") : true,
+      ]);
+      return results.some(Boolean);
+    } catch {
+      return true;
+    }
   }
 
   activeConnectionCount(instanceId: string): number {
@@ -818,16 +863,14 @@ export class InstanceManager {
 
   /**
    * 当前平台配置版本（platform_meta.config_revision）。读不到（表不在、行不在、
-   * 值非法）时返回 null——语义是「版本未知」，bootRow 会照样落 null，sweep
-   * 的收敛比较把 null 当落后处理，不影响正确性。
+   * 值非法）时返回 null，延后更新。
    */
   async readConfigRevision(): Promise<number | null> {
     try {
       const { rows } = await this.pool.query<{ value: string }>(
         `SELECT value FROM platform_meta WHERE key = 'config_revision'`,
       );
-      const parsed = Number.parseInt(rows[0]?.value ?? "", 10);
-      return Number.isFinite(parsed) ? parsed : null;
+      return parseRevision(rows[0]?.value);
     } catch {
       return null;
     }
@@ -942,6 +985,8 @@ export class InstanceManager {
 
   private async bootRow(row: InstanceRow, user: InstanceUser): Promise<InstanceRow> {
     if (row.user_id !== user.userId || row.tenant_id !== user.tenantId) throw new AppError("forbidden");
+    // 失败行可能仍有旧容器，重试启动同样会删除它。
+    if (row.status === "failed" && row.container_id) await this.requireTasksIdle(row);
     // 只读服务端配置和已绑定的实例行。切换配置不会触碰仍在运行的实例。
     const pin = this.instances.canary;
     const pinnedImage = pin?.userId === row.user_id ? pin.imageId : null;
@@ -1016,9 +1061,8 @@ export class InstanceManager {
         clearError: true,
       }) as InstanceRow;
       if (!current) throw new Error("实例行在就绪时消失");
-      // 收敛式刷新（migration 015）：容器此刻拉取的是当前配置，打上版本戳；
-      // 失败不阻断启动——戳缺失只意味着下一次 sweep 会补刷一次。
-      await this.repo.setConfigRevision(current.id, await this.readConfigRevision()).catch(() => undefined);
+      // 记录容器实际读到的目录，不能把平台当前目标冒充为已加载版本。
+      await this.repo.setConfigRevision(current.id, current.container_id ? await this.loadedRevision(current.container_id) : null).catch(() => undefined);
       await this.repo.markActive(current.id);
       current = (await this.repo.findById(current.id)) ?? current;
 
@@ -1139,7 +1183,17 @@ export class InstanceManager {
 
   // ── 停止 / 销毁 ─────────────────────────────────────────────────
 
+  private async requireTasksIdle(row: InstanceRow): Promise<void> {
+    if (await this.tasksBusy(row)) {
+      throw new AppError("service_unavailable", { message: "工作台仍有任务，或暂时无法确认进度。请稍后再试。" });
+    }
+  }
+
   private async stopRow(row: InstanceRow, reason: string): Promise<InstanceRow | null> {
+    // 发布和闲置已由 canPause 检查，封禁和显式销毁优先。
+    if (!["platform_refresh", "idle_timeout", "admin_disabled", "destroy"].includes(reason)) {
+      await this.requireTasksIdle(row);
+    }
     let current = row;
     if (current.status === "stopping") {
       const settled = await this.waitForRow(current.id);
@@ -1156,6 +1210,9 @@ export class InstanceManager {
       });
     }
     this.states.delete(current.id);
+    this.pendingRefresh.delete(current.id);
+    this.reconnectUntil.delete(current.id);
+    this.connectionEpoch.delete(current.id);
     this.renewalDue.delete(current.id);
     const stopped = await this.transition(current, "stopped");
     await this.audit("instance.stopped", stopped, { reason });
@@ -1451,6 +1508,8 @@ export class InstanceManager {
       }
     }
 
+    for (const row of rows) this.reconnectUntil.set(row.id, Date.now() + 90_000);
+
     let managed: Awaited<ReturnType<ContainerRuntime["listManaged"]>> = [];
     try {
       managed = await this.runtime.listManaged();
@@ -1527,4 +1586,11 @@ export class InstanceManager {
     this.userLocks.set(userId, tail);
     return result;
   }
+}
+
+function parseRevision(value: string | undefined): number | null {
+  const text = value?.trim();
+  if (!text || !/^[1-9][0-9]*$/.test(text)) return null;
+  const n = Number(text);
+  return Number.isSafeInteger(n) && n <= 2147483647 ? n : null;
 }
