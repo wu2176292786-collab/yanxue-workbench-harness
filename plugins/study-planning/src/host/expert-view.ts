@@ -167,8 +167,26 @@ export function expertBook(book: any) {
 }
 
 // 后端拒绝修改已确认项时可能回显原值。只按错误码说明下一步。
-export function expertError(code: unknown, status: number) {
+function courseConfirmation(restricted: unknown) {
+  const fields = new Map(Object.entries({
+    day: '活动日', startAt: '开始时间', endAt: '结束时间', location: '地点', resourceNeeds: '所需资源',
+    title: '课程名称', risk: '风险提示', activity: '教学活动', objective: '学习目标', assessment: '学习评价',
+  }))
+  const reasons = new Map(Object.entries({
+    manual: '用户已修改', unknown: '原字段来源不明', schedule: '影响行程或时长', confirm: '需核对',
+  }))
+  const details: string[] = []
+  for (const row of Array.isArray(restricted) ? restricted : []) {
+    if (typeof row?.itemId !== 'string' || !/^it_[A-Za-z0-9_-]{1,37}$/.test(row.itemId)) continue
+    const field = fields.get(row.field), reason = reasons.get(row.reason)
+    if (field && reason) details.push(`${row.itemId} 的${field}（${reason}）`)
+  }
+  return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + '请用户确认改动范围，不要自行拆批或重试。'
+}
+
+export function expertError(code: unknown, status: number, restricted?: unknown) {
   switch (code) {
+    case 'course_confirmation_required': return courseConfirmation(restricted)
     case 'confirmed_field': return '已确认的需求只能由用户本人修改。'
     case 'user_only': return '此操作需要用户本人在策划工作台完成。'
     case 'user_edited_section': return '此处已有用户手改内容，不能覆盖。'
