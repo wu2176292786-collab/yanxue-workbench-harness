@@ -1,3 +1,4 @@
+import { studioSpecOf } from '../sheet.ts';
 import type { WorkspaceStore } from '../../workspaces/store.ts';
 import type { PlanningStore } from '../../planning/store.ts';
 import { briefView } from './brief.ts';
@@ -133,7 +134,11 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const snapshot = store.load(projectId);
       const brief = () => briefView(project, planning, snapshot.state, team);
       const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
-        .map(({id, materialId, quantity}) => ({id, materialId, quantity}));
+        .map(row => {
+          const {id, materialId, quantity} = row;
+          const spec = studioSpecOf(row)?.spec;
+          return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
+        });
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       if (!write) {
         redactItems(snapshot.state, assets);

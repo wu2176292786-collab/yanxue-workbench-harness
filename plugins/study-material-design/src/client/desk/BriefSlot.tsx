@@ -22,7 +22,7 @@ function Sources({brief}: {brief: Brief}) {
 }
 
 export function BriefSlot() {
-  const { doc, run, intent, openStudio, reload } = useDesk()
+  const { doc, run, intent, openStudio, reload, proposalRowId } = useDesk()
   const [draft, setDraft] = useState<Draft>()
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
@@ -30,6 +30,7 @@ export function BriefSlot() {
   const brief = doc.brief
   if (intent !== 'brief') return null
   if (!brief) return <p role="alert">未能读取设计简报，请刷新项目。</p>
+  const proposal = doc.sheetRows?.find(row => row.id === proposalRowId && row.proposed)
   const write = doc.access.canWrite
   const canConfirm = ['owner','admin'].includes(doc.access.role)
   const stale = draft && (draft.revision !== doc.revision || draft.version !== brief.version)
@@ -62,6 +63,10 @@ export function BriefSlot() {
   return <div className="md-brief">
     <style>{briefCss}</style>
     <section>
+      {proposalRowId && (proposal ? <p role="status">
+        助手提议 · {brief.materialNames[proposal.materialId] ?? proposal.materialId} · {proposal.quantity} 份
+        <small>原物料清单 {proposal.id} · 仅定位，未确认或派单</small>
+      </p> : <p role="alert">原提议已处理或移除</p>)}
       <h3>核实设计简报</h3>
       <p>修改仅用于本次设计。核准前请比对下方来源，空白项仍待确认。</p>
       <div className="md-brief-grid">

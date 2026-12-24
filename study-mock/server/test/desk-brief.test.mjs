@@ -78,3 +78,16 @@ test('团队配置与场景分开呈现，无据只提问，可增删建议，�
   assert.equal((await post(3,'setBriefItem',{id:'poster',include:true,quantity:-1})).statusCode,400);
   assert.equal((await get()).json().project.theme,'不分组，无结营仪式');
 });
+
+test('提议只能定位真实助手清单行，保留待确认状态', async t => {
+  const {get,app,A,projectId} = await freshDesk(t);
+  const url = '/api/projects/'+projectId+'/studio/sheet';
+  const create = await app.inject({method:'POST',url:url+'/items',headers:{...A,'x-yx-actor':'agent'},
+    payload:{items:[{materialId:'badge',quantity:130}]}});
+  assert.equal(create.statusCode,201,create.body);
+  const {sheetRows,revision} = (await get()).json();
+  assert.equal(sheetRows[0].id,create.json().added[0].rowId);
+  assert.equal(sheetRows[0].proposed,true);
+  assert.equal(revision,0);
+  assert.equal((await app.inject({url,headers:A})).json().items[0].confirmed,false);
+});

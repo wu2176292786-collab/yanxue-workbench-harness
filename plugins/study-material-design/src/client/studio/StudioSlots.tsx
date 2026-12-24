@@ -210,7 +210,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       void sheets.reload()
     }}
     onClose={clear => { setReview(false); if (clear) setSelection([]); else if (narrow) setMenu(true) }} />
-  const sheetBlock = (onPicked?: () => void) => <SheetBlock store={sheets} snap={sheetSnap} checkbox={row => eligible(row) ? checkbox(MATERIAL_BY_ID.get(row.materialId!)!, row) : null} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
+  const sheetBlock = (onPicked?: () => void) => <SheetBlock onLocate={deskAvailable ? openDesk : undefined} store={sheets} snap={sheetSnap} checkbox={row => eligible(row) ? checkbox(MATERIAL_BY_ID.get(row.materialId!)!, row) : null} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
 
   // 切换项目时清空旧预览，不中断已发出的任务；旧任务回来的图同样不能挂到新项目。
   const previous = useRef<string | null | undefined>(undefined)

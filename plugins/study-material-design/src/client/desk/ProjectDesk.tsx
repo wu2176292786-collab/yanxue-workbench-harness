@@ -6,7 +6,7 @@ import { DesignSlot, hasRecent } from './DesignSlot.tsx'
 
 export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
   const { doc } = props
-  const [intent, setIntent] = useState<DeskIntent>('overview')
+  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : 'overview')
   return <DeskContext.Provider value={{...props, intent, setIntent}}>
     <div className="md-home">
       <h2>{doc.project.name}</h2>

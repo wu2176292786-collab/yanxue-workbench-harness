@@ -11,6 +11,7 @@ interface Props { select(panel: string | null): void; children: ReactNode }
 export function DeskEntry({ select, children }: Props) {
   const [mode, setMode] = useState<'loading' | 'legacy' | 'studio' | 'desk' | 'failed'>('loading')
   const [data, setData] = useState<Snapshot | null>(null)
+  const proposal = useRef<string | undefined>(undefined)
   const selected = useRef<string | undefined>(undefined)
   const session = useRef<AbortController | null>(null)
   const root = useRef<HTMLElement>(null)
@@ -21,7 +22,8 @@ export function DeskEntry({ select, children }: Props) {
     setData(null)
   }
   const fail = () => { clear(); setMode('failed') }
-  const enter = async (target?: string) => {
+  const enter = async (target?: string, rowId?: string) => {
+    proposal.current = rowId
     clear()
     selected.current = target
     setChecking(false)
@@ -33,6 +35,10 @@ export function DeskEntry({ select, children }: Props) {
       if (!enabled) { setMode('legacy'); return }
       const next = await loadDesk(target, signal)
       if (signal.aborted) return
+      if (rowId !== undefined && !next.doc?.sheetRows?.some(r => r.id === rowId && r.proposed)) {
+        fail()
+        return
+      }
       if (next.doc && target) {
         await focusDesk(target, signal)
         if (signal.aborted) return
@@ -48,11 +54,15 @@ export function DeskEntry({ select, children }: Props) {
 
   useEffect(() => {
     let live = true
-    const open = () => { if (live) void enter(takeDeskTarget()) }
+    const open = () => {
+      if (!live) return
+      const target = takeDeskTarget()
+      void enter(target?.projectId, target?.rowId)
+    }
     // 让宿主先处理跳转，再读取一次性目标。
     const jump = () => queueMicrotask(open)
-    selected.current ??= takeDeskTarget()
-    void enter(selected.current)
+    const initial = takeDeskTarget()
+    void enter(initial?.projectId ?? selected.current, initial?.rowId ?? proposal.current)
     window.addEventListener(OPEN_DESK, jump)
     return () => {
       live = false
@@ -132,7 +142,7 @@ export function DeskEntry({ select, children }: Props) {
       <button type="button" onClick={openStudio}>原图像工作台</button>
       <button type="button" onClick={() => select(null)}>返回对话</button>
     </header>
-    {doc ? <ProjectDesk key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
+    {doc ? <ProjectDesk proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
       : <div className="md-home">
         <h2>还没有可用项目</h2>
         <p>先创建研学项目，或在原图像工作台自由创作。</p>
