@@ -1,4 +1,6 @@
 /** 02 课程规划：按天的时间轴，课程卡片可编辑。时间冲突、超出天数由服务端确定性检查并标在条目上。 */
+import { ShareControls, SharedDraftCard } from './DraftSharing.tsx'
+import type { SharedSummary } from '../api.ts'
 import { CourseSuggestions } from './CourseSuggestions.tsx'
 import { useEffect, useState } from 'react'
 import { Clock, MapPin, Plus, Sparkles } from 'lucide-react'
@@ -33,6 +35,8 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
   /** 正在编辑的条目编号，或 `new:<天>`。 */
   const [editing, setEditing] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<CourseDraft[]>([])
+  const [shared, setShared] = useState<SharedSummary[]>([])
+  const [canShare, setCanShare] = useState(false)
   const [resume, setResume] = useState<CourseDraft | null>(null)
   const [expanded, setExpanded] = useState('')
   const [notice, setNotice] = useState('')
@@ -42,7 +46,12 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
   const project = snap.projectId
   useEffect(() => {
     let live = true
-    void planningApi.drafts(project).then(result => { if (live) setDrafts(list => list.length ? list : result.drafts) })
+    void planningApi.drafts(project).then(result => {
+      if (!live) return
+      setDrafts(list => list.length ? list : result.drafts)
+      setShared(result.shared ?? [])
+      setCanShare(result.canShare)
+    })
       .catch(() => { if (live) setNotice('未能读取私有草稿，请检查登录和项目权限。') })
     return () => { live = false }
   }, [project])
@@ -132,8 +141,12 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />
     {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
     <CourseSuggestions key={project} ctx={ctx} disabled={busy || !!resume || !!editing} />
+    {shared.map(d => <SharedDraftCard key={d.taskId} project={project} summary={d} fields={FIELDS} />)}
     {drafts.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
-      expanded={expanded === d.taskId} onAction={mode => void action(d, mode)} />)}
+      expanded={expanded === d.taskId} onAction={mode => void action(d, mode)}>
+      {canShare && <ShareControls key={d.version} project={project} draft={d} disabled={busy || !!resume || !!editing}
+        onChange={updated => setDrafts(list => list.map(item => item.taskId === updated.taskId ? updated : item))} />}
+    </DraftCard>)}
     {resume && resume.expiresAt > Date.now() && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}
       initial={resume.values} onSave={save(resume.day, resume.itemId ?? undefined)}
       onKeep={keep(resume.day, resume.itemId ?? undefined)} onCancel={() => setResume(null)} />}
@@ -202,6 +215,7 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
       {item.kind === 'course' && <CourseLockControls ctx={ctx} itemId={item.itemId} />}
       {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
+      {item.kind === 'course' && <PrerequisiteEditor item={item} ctx={ctx} disabled={disabled} />}
       <GroupEditor item={item} ctx={ctx} disabled={disabled} />
       {ctx.snap.venues?.filter(v => v.itemId === item.itemId).map(v => {
         const status = !v.attending || !v.capacity ? '容量待核实' : v.attending > v.capacity ? '容量不足' : '容量满足'
@@ -224,18 +238,20 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
 class ChangedDraft extends Error {}
 
 type Action = 'resume' | 'diff' | 'discard'
-export function DraftCard({ draft, expanded, busy, onAction }: {
+export function DraftCard({ draft, expanded, busy, onAction, children }: {
+  children?: React.ReactNode
   draft: CourseDraft; expanded: boolean; busy: boolean; onAction: (action: Action) => void
 }) {
   if (draft.expiresAt <= Date.now()) return null
   return <article className="sp-card">
-    <b>第 {draft.day} 天 · {draft.values.title || '未命名课程'} · 私有草稿</b>
+    <b>第 {draft.day} 天 · {draft.values.title || '未命名课程'} · {draft.shares?.length ? '已分享草稿' : '私有草稿'}</b>
     <p className="sp-muted">最后编辑后保留七天，{new Date(draft.expiresAt).toLocaleString('zh-CN')} 到期</p>
     {expanded && FIELDS.filter(f => draft.original[f.key] !== draft.values[f.key]).map(f =>
       <p key={f.key}><b>{f.label}</b>　原值 {draft.original[f.key] || '空'} → 草稿 {draft.values[f.key] || '空'}</p>)}
     <button type="button" className="sp-btn primary" disabled={busy} onClick={() => onAction('resume')}>继续处理</button>
     <button type="button" className="sp-btn" disabled={busy} onClick={() => onAction('diff')}>{expanded ? '收起差异' : '查看差异'}</button>
     <button type="button" className="sp-btn danger" disabled={busy} onClick={() => onAction('discard')}>放弃草稿</button>
+    {children}
   </article>
 }
 
@@ -263,4 +279,33 @@ function CourseLockControls({ ctx, itemId }: { ctx: StudioCtx; itemId: string })
       </p>)}
     </details>}
   </div>
+}
+
+function PrerequisiteEditor({ item, ctx, disabled }: { item: ItineraryItem; ctx: StudioCtx; disabled: boolean }) {
+  const [revision, setRevision] = useState<number | null>(null)
+  const rule = item.prerequisite
+  const courses = ctx.snap.itinerary.filter(i => i.kind === 'course' && i.itemId !== item.itemId)
+  const prior = courses.find(i => i.itemId === rule?.courseId)
+  if (revision === null) return <>
+    {rule && <p>先修课 · {prior?.title ?? '未关联'} · {rule.status === 'verified' ? '要求已核实' : '待核实'} · {rule.basis}</p>}
+    <button type="button" className="sp-btn small" disabled={disabled} onClick={() => setRevision(ctx.snap.revision)}>
+      {rule ? '核对先修' : '设置先修'}
+    </button>
+  </>
+  return <EditForm title={`核对「${item.title}」的先修要求`} busy={disabled} onCancel={() => setRevision(null)}
+    fields={[
+      { key: 'courseId', label: '先修课程', type: 'select', wide: true, options: [
+        { value: '', label: '尚未安排或关联' },
+        ...courses.map(i => ({ value: i.itemId, label: `第 ${i.day} 天 ${i.startAt}–${i.endAt} · ${i.title}` })),
+      ] },
+      { key: 'status', label: '核实状态', type: 'select', wide: true, options: [
+        { value: 'pending', label: '待核实' }, { value: 'verified', label: '已核实，必须先完成' },
+        { value: 'none', label: '无先修要求（清除记录）' },
+      ] },
+      { key: 'basis', label: '先修要求及依据', type: 'text', wide: true, hint: '有先修要求时请填写课程名称和依据，如校方要求先完成安全讲解。请勿填写联系方式。' },
+    ]}
+    initial={{ courseId: prior?.itemId ?? '', status: rule?.status ?? 'pending', basis: rule?.basis ?? '' }}
+    onSave={v => ctx.patch({ expectedRevision: revision, itinerary: { upsert: [{
+      itemId: item.itemId, prerequisite: v.status === 'none' ? null : { ...v, courseId: v.courseId || null },
+    }] } })} />
 }
