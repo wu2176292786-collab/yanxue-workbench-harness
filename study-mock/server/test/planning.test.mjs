@@ -41,12 +41,12 @@ const A = { authorization: `Bearer ${signToken('t_aaaaaaaaaaaaaaaa')}` };
 const B = { authorization: `Bearer ${signToken('t_bbbbbbbbbbbbbbbb')}` };
 const AGENT = { ...A, 'x-yx-actor': 'agent' };
 
-async function fresh() {
+async function fresh(store) {
   const dir = mkdtempSync(join(tmpdir(), 'yx-planning-app-'));
   const planningFile = join(dir, 'planning.jsonl');
   const build = () => buildApp({
     projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')),
-    planningStore: new JsonlPlanningStore(planningFile),
+    planningStore: store ?? new JsonlPlanningStore(planningFile),
     storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' },
   });
@@ -671,6 +671,8 @@ test('满七天立即禁止继续处理，后台在无人访问时清理，保�
   assert.deepEqual(await list(), [edited]);
   assert.equal((await call('POST', path, { ...payload, ...ref }, headers())).statusCode, 404);
   assert.equal((await call('POST', path + '/discard', ref, headers())).statusCode, 404);
+  assert.equal((await call('POST', path + '/save', { ...ref, expectedRevision: 0,
+    values: { ...payload.values, startAt: '09:00', endAt: '10:00' } }, headers())).statusCode, 404);
   t.mock.timers.tick(600000);
   // 回拨时钟，区分仅隐藏与确实清理。此期间不再请求服务。
   t.mock.timers.setTime(start + 604800000 - 1);
@@ -1007,5 +1009,75 @@ test('已拒绝和已到期的建议在重启及版本变化后不可重建或�
     assert.equal((await retry(reopened)).json().error, 'course_batch_closed');
     assert.doesNotMatch((await read('/course-check/' + patch.idempotencyKey)).body, /详记叶色|增加记录时间/);
     assert.equal((await read('')).json().revision, 3);
+  }
+});
+
+test('第零版从私有草稿提交，草稿和项目版本同时核对且只消费一次', async t => submitFirstDraft(t));
+test('PostgreSQL 第零版并发提交私有草稿', { skip: !process.env.YX_TEST_DATABASE_URL }, async t => {
+  const { createPool, runMigrations } = await import('../src/db/pool.ts');
+  const { PostgresPlanningStore } = await import('../src/planning/store.ts');
+  const schema = 'draft_test_' + crypto.randomUUID().replaceAll('-', '');
+  const pool = createPool(process.env.YX_TEST_DATABASE_URL, { options: '-c search_path=' + schema });
+  t.after(async () => {
+    try { await pool.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); }
+    finally { await pool.end(); }
+  });
+  await pool.query('CREATE SCHEMA ' + schema);
+  await runMigrations(pool, join(import.meta.dirname, '..', 'migrations'));
+  await submitFirstDraft(t, new PostgresPlanningStore(pool));
+});
+
+async function submitFirstDraft(t, store) {
+  const { app, call } = await fresh(store);
+  t.after(() => app.close());
+  const path = '/course-drafts';
+  const values = { kind: 'course', title: '观察课', startAt: '09:00', endAt: '10:00' };
+  const { draft } = (await call('POST', path, { baseRevision: 0, day: 1, values })).json();
+  const ref = { taskId: draft.taskId, version: draft.version };
+  const save = (version, headers) => call('POST', path + '/save', { ...ref, version, expectedRevision: 0, values }, headers);
+  assert.equal((await save(ref.version, AGENT)).statusCode, 403);
+  const edited = (await call('POST', path, { ...ref, baseRevision: 0, day: 1,
+    values: { ...values, objective: '设备二续编' } })).json().draft;
+  assert.equal((await save(ref.version)).statusCode, 409);
+  assert.equal((await call('GET', '')).json().revision, 0);
+  const replies = await Promise.all([save(edited.version), save(edited.version)]);
+  assert.equal(replies.filter(r => r.statusCode === 200).length, 1);
+  const current = (await call('GET', '')).json();
+  assert.equal(current.revision, 1);
+  assert.equal(current.itinerary.length, 1);
+  assert.equal(current.itinerary[0].objective, '设备二续编');
+  assert.deepEqual((await call('GET', path)).json().drafts, []);
+}
+
+test('私有草稿显式核对新版本，只合并无关改动，不覆盖同字段、不延长有效期', async t => {
+  for (const concurrent of [{ location: '乙馆' }, { objective: '同事目标' }, { kind: 'transfer' }]) {
+    const { app, call } = await fresh();
+    t.after(() => app.close());
+    const path = '/course-drafts';
+    const create = await call('PATCH', '', { expectedRevision: 0, itinerary: { upsert: [
+      { day: 1, title: '观鸟', startAt: '09:00', endAt: '10:00', objective: '原目标', location: '甲馆' },
+    ] } });
+    const { itemId } = create.json().itinerary[0];
+    const { draft } = (await call('POST', path, { baseRevision: 1, itemId, day: 1,
+      values: { kind: 'course', objective: '我的目标' } })).json();
+    await call('PATCH', '', { expectedRevision: 1, itinerary: { upsert: [{ itemId, ...concurrent }] } });
+    const ref = { taskId: draft.taskId, version: draft.version, expectedRevision: 2 };
+    assert.equal((await call('POST', path + '/save', { ...ref, values: draft.values })).statusCode, 409);
+    const response = await call('POST', path + '/rebase', ref);
+    assert.equal((await call('GET', '')).json().revision, 2);
+    if (!concurrent.location) {
+      assert.equal(response.statusCode, 409);
+      assert.deepEqual((await call('GET', path)).json().drafts, [draft]);
+      continue;
+    }
+    assert.equal(response.statusCode, 200, response.body);
+    const revised = response.json().draft;
+    assert.deepEqual([revised.baseRevision, revised.expiresAt, revised.values.location], [2, draft.expiresAt, '乙馆']);
+    assert.notEqual(revised.version, draft.version);
+    const result = await call('POST', path + '/save', { ...ref, version: revised.version, values: revised.values });
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.json().itinerary[0].location, '乙馆');
+    assert.equal(result.json().itinerary[0].objective, '我的目标');
+    assert.equal(result.json().revision, 3);
   }
 });

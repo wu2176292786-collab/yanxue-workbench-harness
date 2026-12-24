@@ -1,8 +1,9 @@
 import { courseChecks } from './course-checks.ts';
 import { CourseConfirmationRequired } from './course-fields.ts';
-import { checkPendingBatch, suggestionIdentity, decideSuggestion, keepSuggestion, suggestionView, type SuggestionDecision } from './course-suggestions.ts';
+import { checkPendingBatch, suggestionIdentity, decideSuggestion, keepSuggestion, suggestionView } from './course-suggestions.ts';
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
-import { registerCourseDrafts } from './course-drafts.ts';
+import type { DraftDecision } from './store.ts';
+import { registerCourseDrafts, saveCourseDraft } from './course-drafts.ts';
 import { checkCourseDraft, courseBatch, courseIdentity, courseComparisons, replayCourse } from './course-receipt.ts';
 import { restore } from './restore.ts';
 import { actorOf } from '../browser-proof.ts';
@@ -54,7 +55,7 @@ export interface PlanningRouteCtx {
 /** 各类成果属于哪个阶段（「其他成果」不归任何阶段，不过闸门）。 */
 const ARTIFACT_STAGE: Record<string, StageKey> = { proposal: 'proposal', student_handbook: 'handbook', teacher_handbook: 'handbook', budget_sheet: 'resources' };
 
-type MutateResult = { doc: PlanningDoc; decision?: SuggestionDecision; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
+type MutateResult = { doc: PlanningDoc; decision?: DraftDecision; skipSync?: boolean; restored?: boolean; extra?: Record<string, unknown> } | null;
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
@@ -266,6 +267,12 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const audience = audienceFor(req);
     const result = await mutate(req, (doc, body, actor) => editHandbook(doc, audience, body, actor, now()), audience);
     return result;
+  });
+
+  app.post('/api/projects/:id/planning/course-drafts/save', async req => {
+    const access = await draftAccess(req);
+    if (bodyOf(req).idempotencyKey !== undefined) throw new HttpError(400, 'invalid_course_draft', '请按原草稿提交。');
+    return mutate(req, (doc, body) => saveCourseDraft(access, doc, body, now()));
   });
 
   app.post('/api/projects/:id/planning/course-drafts/suggestions', async req => {

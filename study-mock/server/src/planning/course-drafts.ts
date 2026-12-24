@@ -1,3 +1,5 @@
+import { applyPatch } from './service.ts';
+import { checkCourseLock } from './course-lock.ts';
 import { suggestionView } from './course-suggestions.ts';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -8,12 +10,42 @@ import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { LIMITS, type PlanningDoc } from './model.ts';
 import type { PlanningRouteCtx } from './routes.ts';
-import { DRAFT_LIFETIME, type EditableCourse } from './course-draft-store.ts';
+import { DRAFT_LIFETIME, type DraftScope, type EditableCourse } from './course-draft-store.ts';
 
 const fields = ['kind', 'title', 'startAt', 'endAt', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'] as const;
 const conflict = () => new HttpError(409, 'draft_conflict', '草稿已更新，请重新查看差异。');
 const missing = () => new HttpError(404, 'draft_unavailable', '当前无法继续处理这项修改。');
 const invalid = () => new HttpError(400, 'invalid_course_draft', '请核对本次课程改动。');
+
+function currentDraft(drafts: EditableCourse[], body: Record<string, unknown>, now: number) {
+  const draft = drafts.find(d => d.taskId === body.taskId);
+  if (!draft || draft.expiresAt <= now) throw missing();
+  if (draft.version !== body.version) throw conflict();
+  return draft;
+}
+
+export function saveCourseDraft(access: { drafts: EditableCourse[]; key: DraftScope },
+  doc: PlanningDoc, body: Record<string, unknown>, now: number) {
+  const before = currentDraft(access.drafts, body, now);
+  if (before.baseRevision !== doc.revision) throw new HttpError(409, 'draft_conflict', '请先核对最新项目再继续处理。');
+  const values = body.values as Record<string, unknown> | undefined;
+  if (!values || values.kind !== 'course' || Object.keys(values).some(k => !fields.includes(k as typeof fields[number])) ||
+      Object.keys(body).some(k => !['taskId', 'version', 'expectedRevision', 'values'].includes(k))) throw invalid();
+  const { itemId, day } = before;
+  if (itemId) {
+    if (!doc.itinerary.some(i => i.itemId === itemId && i.kind === 'course' && i.day === day)) throw conflict();
+    checkCourseLock(doc, itemId);
+  }
+  const row: Record<string, unknown> = itemId ? { itemId } : { day, kind: 'course' };
+  for (const field of fields) {
+    const value = values[field] ?? before.values[field];
+    if (typeof value !== 'string') throw invalid();
+    if (value !== before.original[field]) row[field] = value.trim() || null;
+  }
+  const result = applyPatch(doc, { itinerary: { upsert: [row] } }, 'user', now);
+  if (!result) throw new HttpError(409, 'draft_unchanged', '本次没有改动，如不再需要可放弃草稿。');
+  return { doc: result.doc, extra: { impact: result.impact }, decision: { key: access.key, before, after: null } };
+}
 
 export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx,
   load: (req: FastifyRequest) => Promise<{ project: ProjectRecord; doc: PlanningDoc }>) {
@@ -148,6 +180,27 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     reply.header('Cache-Control', 'private, no-store');
     const { suggestions, doc } = await access(req);
     return { suggestions: suggestions.map(draft => suggestionView(draft, doc)) };
+  });
+  // 用户查看差异后才更新私有草稿的依据。此步不改项目，也不重置保留期限。
+  app.post(path + '/rebase', async req => {
+    const { drafts, key, store, doc } = await access(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const before = currentDraft(drafts, body, now());
+    if (body.expectedRevision !== doc.revision || before.baseRevision >= doc.revision) throw conflict();
+    const item = doc.itinerary.find(i => i.itemId === before.itemId);
+    if (before.itemId && (item?.kind !== 'course' || item.day !== before.day))
+      throw new HttpError(409, 'draft_conflict', '原课程已删除、改期或改为其他行程，不能合并。');
+    const original = Object.fromEntries(fields.map(k => [k, item?.[k] ?? '']));
+    const values = { ...original };
+    for (const field of fields) {
+      if (before.original[field] === before.values[field]) continue;
+      if (original[field] !== before.original[field])
+        throw new HttpError(409, 'draft_conflict', '同一字段已被修改，请对照最新课程另行编辑。');
+      values[field] = before.values[field]!;
+    }
+    const draft = { ...before, version: randomUUID(), original, values, baseRevision: doc.revision };
+    if (!await store.replace(key, before, draft)) throw conflict();
+    return { draft };
   });
   async function change(req: FastifyRequest, discard: boolean) {
     const { key, doc, drafts, store } = await access(req);

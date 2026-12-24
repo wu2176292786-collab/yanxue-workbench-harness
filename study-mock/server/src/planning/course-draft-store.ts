@@ -48,7 +48,8 @@ export function fileDrafts(path: string,
   // 项目追加成功后可能来不及替换草稿。读取和比较版本时均回放已确认的采纳。
   function pending(file: string) {
     return read(file).filter(row => {
-      if (!('changes' in row.draft)) return true;
+      if (!openDraft(row.draft)) return true;
+      if (!('changes' in row.draft)) return !accepted(row.projectId, row.draft.version);
       const draft = row.draft;
       for (;;) {
         const receipt = accepted(row.projectId, draft.version);
@@ -127,7 +128,7 @@ export function fileDrafts(path: string,
       const rows = pending(filename(key));
       if (before) {
         const i = rows.findIndex(row => matches(row, key) && row.draft.taskId === before.taskId && openDraft(row.draft) && row.draft.version === before.version);
-        if (i < 0) return false;
+        if (i < 0 || before.expiresAt <= Date.now()) return false;
         rows.splice(i, 1);
         if (!after && 'changes' in before) rows.push({ ...key, draft: closeBatch(before) });
       }
@@ -183,7 +184,7 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
         return result.rowCount === 1;
       }
       if (!before) return false;
-      const condition = where + " AND task_id=$4 AND draft->>'version'=$5";
+      const condition = where + " AND task_id=$4 AND draft->>'version'=$5 AND (draft->>'expiresAt')::bigint > EXTRACT(EPOCH FROM clock_timestamp()) * 1000";
       const params = [...args(key), before.taskId, before.version];
       const next = after ?? ('changes' in before ? closeBatch(before) : null);
       const result = next

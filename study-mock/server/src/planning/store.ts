@@ -1,5 +1,5 @@
 import type { SuggestionDecision } from './course-suggestions.ts';
-import { fileDrafts, postgresDrafts, type CourseDraftStore, type AcceptedSuggestion } from './course-draft-store.ts';
+import { fileDrafts, postgresDrafts, type CourseDraftStore, type AcceptedSuggestion, type DraftScope, type EditableCourse } from './course-draft-store.ts';
 /**
  * 策划文档存储，和项目存储同样的双驱动：
  *   JsonlPlanningStore     — data/planning.jsonl，每次写入追加一行完整文档，启动时回放（最后一行为准）
@@ -25,6 +25,8 @@ export interface CourseReceipt {
   savedAt: number;
 }
 
+export type DraftDecision = SuggestionDecision | { key: DraftScope; before: EditableCourse; after: null };
+
 export interface PlanningStore {
   readonly drafts: CourseDraftStore;
   courseReceipt(projectId: string, batch: string): Promise<CourseReceipt | null>;
@@ -32,7 +34,7 @@ export interface PlanningStore {
   snapshot(projectId: string, revision: number): Promise<PlanningDoc | null>;
   get(projectId: string): Promise<PlanningDoc | null>;
   /** 写入成功返回 true；版本已被别人推进返回 false（调用方回 409）。 */
-  save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: SuggestionDecision): Promise<boolean>;
+  save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: DraftDecision): Promise<boolean>;
   delete(projectId: string): Promise<void>;
   /** 某个租户的全部策划文档；tenantId = null 取非租户模式下的文档（调用方再按项目可见性过滤）。 */
   listByTenant(tenantId: string | null): Promise<PlanningDoc[]>;
@@ -143,13 +145,15 @@ export class JsonlPlanningStore implements PlanningStore {
     return doc ? structuredClone(doc) : null;
   }
 
-  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: SuggestionDecision): Promise<boolean> {
+  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: DraftDecision): Promise<boolean> {
     const current = this.docs.get(doc.projectId)?.revision ?? 0;
     if (current !== expectedRevision) return false;
     const copy = structuredClone(doc);
     // 同一日志行只保留已采纳项的随机编号，避免把剩余草稿写入历史。
     const accepted = decision && { version: decision.before.version, next: decision.after?.version,
-      ids: decision.before.changes.filter(c => !decision.after?.changes.some(d => d.id === c.id)).map(c => c.id) };
+      ids: 'changes' in decision.before
+        ? decision.before.changes.filter(c => !decision.after?.changes.some(d => d.id === c.id)).map(c => c.id)
+        : [] };
     const append = () => this.append({ kind: 'put', projectId: doc.projectId, doc: copy, receipt, accepted });
     if (decision) return this.drafts.replace(decision.key, decision.before, decision.after, append);
     append();
@@ -200,23 +204,25 @@ export class PostgresPlanningStore implements PlanningStore {
     return rows[0]?.doc ?? null;
   }
 
-  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: SuggestionDecision): Promise<boolean> {
+  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: DraftDecision): Promise<boolean> {
     const values = [doc.projectId, doc.tenantId, doc.revision, JSON.stringify(doc)];
+    const guard = decision ? ' WHERE EXISTS (SELECT 1 FROM pending)' : '';
     const write = expectedRevision === 0
-      ? `INSERT INTO project_planning (project_id, tenant_id, revision, doc, updated_at) VALUES ($1, $2, $3, $4::jsonb, now())
+      ? `INSERT INTO project_planning (project_id, tenant_id, revision, doc, updated_at) SELECT $1, $2, $3, $4::jsonb, now()${guard}
          ON CONFLICT (project_id) DO NOTHING`
-      : `UPDATE project_planning SET revision = $3, doc = $4::jsonb, tenant_id = $2, updated_at = now() WHERE project_id = $1 AND revision = $5`;
+      : `UPDATE project_planning SET revision = $3, doc = $4::jsonb, tenant_id = $2, updated_at = now() WHERE project_id = $1 AND revision = $5${decision ? ' AND EXISTS (SELECT 1 FROM pending)' : ''}`;
     if (expectedRevision !== 0) values.push(expectedRevision);
     if (decision) {
       const { key, before, after } = decision;
       const scope = values.push(key.scope), owner = values.push(key.owner);
       const task = values.push(before.taskId), version = values.push(before.version);
-      const next = after ?? { taskId: before.taskId, closed: true };
-      const finish = `UPDATE course_drafts SET draft=$${values.push(JSON.stringify(next))}::jsonb`;
+      const next = after ?? ('changes' in before ? { taskId: before.taskId, closed: true } : null);
+      const finish = next ? `UPDATE course_drafts SET draft=$${values.push(JSON.stringify(next))}::jsonb` : 'DELETE FROM course_drafts';
       const result = await this.pool.query(
-        `WITH pending AS (SELECT task_id FROM course_drafts WHERE project_id=$1 AND scope=$${scope} AND owner_id=$${owner}
+        `WITH locked AS (SELECT task_id, (draft->>'expiresAt')::bigint AS deadline FROM course_drafts WHERE project_id=$1 AND scope=$${scope} AND owner_id=$${owner}
           AND task_id=$${task} AND draft->>'version'=$${version} FOR UPDATE),
-          saved AS (${write} AND EXISTS (SELECT 1 FROM pending) RETURNING project_id)
+          pending AS (SELECT task_id FROM locked WHERE deadline > EXTRACT(EPOCH FROM clock_timestamp()) * 1000),
+          saved AS (${write} RETURNING project_id)
           ${finish} WHERE task_id IN (SELECT task_id FROM pending) AND EXISTS (SELECT 1 FROM saved)`, values);
       return result.rowCount === 1;
     }
