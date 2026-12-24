@@ -292,3 +292,13 @@ test('整课锁定后课程研发师只能单独申请，不能修改目标或�
   assert.doesNotMatch(result.text, /私人/)
   assert.deepEqual(methods, ['GET', 'GET', 'POST'])
 })
+
+test('仅剩项目内容时专家只读核对当前课程，不推测原批次的保存结果', async () => {
+  const methods: string[] = []
+  const run = fixture(snap, 200, methods)
+  const result = await run('course-designer', 'get')
+  assert.deepEqual(methods, ['GET'])
+  assert.equal(result.itinerary[0].title, '观鸟')
+  assert.equal(result.savedRevision, undefined)
+  assert.doesNotMatch(result.text, /上次修改已保存|保存失败|私人/)
+})

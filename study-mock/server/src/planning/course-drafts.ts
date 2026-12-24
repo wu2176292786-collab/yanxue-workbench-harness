@@ -16,7 +16,24 @@ const invalid = () => new HttpError(400, 'invalid_course_draft', '请核对本�
 export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx,
   load: (req: FastifyRequest) => Promise<{ project: ProjectRecord; doc: PlanningDoc }>) {
   const path = '/api/projects/:id/planning/course-drafts';
-  const now = ctx.now ?? Date.now;
+  const now = ctx.now ?? (() => Date.now());
+  const store = ctx.planningStore?.drafts;
+  if (store) {
+    let running: Promise<void> | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const sweep = () => running ??= store.purgeExpired(now())
+      .catch(() => { app.log.warn('课程草稿清理未完成，将在下一轮重试。'); })
+      .finally(() => { running = undefined; });
+    app.addHook('onReady', async () => {
+      await sweep();
+      timer = setInterval(sweep, 5 * 60_000);
+      timer.unref();
+    });
+    app.addHook('onClose', async () => {
+      clearInterval(timer);
+      await running;
+    });
+  }
   async function access(req: FastifyRequest) {
     const { project, doc } = await load(req);
     await ctx.assertProjectWrite(req, project);
