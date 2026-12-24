@@ -4,7 +4,7 @@
 
 **Blocked by:** [04 字段保护与自动保存](04-field-protection.md)、[05 整课锁定与解锁权限](05-course-lock.md)
 
-**Status:** 本地接口和离线工作台操作已验证，待浏览器和 PostgreSQL 联验
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q3、Q7、Q10、Q12、Q13、Q14
 
@@ -31,3 +31,7 @@
 - `node scripts/check.mjs --only plugins/study-planning` 与 `node scripts/check.mjs --only plugins/study-material-design` 各通过 10 项，含测试、类型检查和构建。仓库 lint 与镜像脚本因依赖未安装跳过。
 - 使用本地模拟租户、测试模式浏览器身份、临时 JSONL、真实课程工具、Fastify 注入和 happy-dom 运行 React。点击勾选采纳、拒绝余项、刷新及全部采纳，核对第 4 版项目字段与界面一致。补充了 studio.e2e.mjs，未在 Chromium 运行，未联验代理签名和 PostgreSQL。
 - 当前项目版本与建议依据版本不同时先暂停。07 继续处理无关变更和三值对比，11 扩展选择后的整批校验。JSONL 版在同一进程同步比较草稿版本和项目版本，进程异常中断时仍可能在项目保存后遗留旧草稿。
+
+## 集成核验
+
+在真实课程工具和临时项目上核对原值、建议与理由，逐项采纳、整批采纳和拒绝均按所选范围生效。07 已补充并发处理与中断恢复，11 已补充整表试算。

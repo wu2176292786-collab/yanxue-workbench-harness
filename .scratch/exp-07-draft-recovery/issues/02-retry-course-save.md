@@ -4,7 +4,7 @@
 
 **Blocked by:** [01 保存回执与重复提交识别](01-course-receipt.md)
 
-**Status:** 已通过本地工具、项目服务和工作台静态渲染验证
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q1、Q2、Q5
 
@@ -30,3 +30,7 @@
 - `node --test plugins/study-planning/tests/course-retry.test.ts` 6 项通过。覆盖发送失败、回执中断和截断、原参数不变、三次中断、明确拒绝、换任务、授权撤销、取消及排除操作。工作台用工具输出与 React 静态渲染核对“保存结果待核实”，回执原版本和当前版本沿用 01 的展示。
 - `node scripts/check.mjs --only plugins/study-experts,plugins/study-planning` 15 项通过，含两插件测试、类型检查、构建和实例镜像脚本。真实 Harness 使用离线模型与 JSONL 临时项目，保存后丢回执只新增一个版本和一笔历史，模型仍只经历正常工具调用与结果回复。改绑后两个项目版本均不变。
 - 未做浏览器点击、PostgreSQL 实库、付费模型或部署验证。三次中断后只提示待核实，差异核对由 03 接续。
+
+## 集成核验
+
+预查和重试绑定原任务、会话与项目。撤权、改绑、取消或达到截止时间时停止写入，预查等待期间跨过期限也不会补写。

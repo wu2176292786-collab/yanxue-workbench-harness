@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** 本地已验证回执重放，待 PostgreSQL 与浏览器联验
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q1、Q2、Q4、Q20
 
@@ -32,3 +32,7 @@
 - 工作台用真实工具裁剪结果与 React 静态渲染验证版本和按钮。未做浏览器点击、PostgreSQL 实库、付费调用或部署。自动恢复及待核实交互由 02、03 跟进。
 
 合入集成基准 `205780d` 后重跑 `node --test study-mock/server/test/planning*.test.mjs` 通过 103 项，`node --test study-mock/server/test/workspaces.test.mjs` 通过 8 项，包含冒用他人批次和降为只读后的权限拒绝。服务构建及 `node scripts/check.mjs --only plugins/study-planning` 12 项均通过。
+
+## 集成核验
+
+独立回执区分原保存版本与当前版本。第 7 版保存至第 8 版、同事再改至第 9 版后，重查不增加版本。不完整回执保留待核实状态。

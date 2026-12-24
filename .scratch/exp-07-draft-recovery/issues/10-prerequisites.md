@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** 本地实现并通过组件交互，浏览器待验证
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q8、Q11
 
@@ -30,3 +30,7 @@
 - Node 24 项目服务构建和 `node --test --test-concurrency=1 test/planning*.test.mjs` 通过 122 项。已审核全部必需成果的本地项目中，普通教学建议允许交付，待核先修阻止交付。
 - 策划插件测试通过 109 项，类型检查和构建通过。`node scripts/check.mjs --only plugins/study-planning` 通过 9 项，仓库 lint、评测自检及镜像脚本因缺少其他目录依赖未运行。
 - 临时 happy-dom 运行真实课程规划组件，接入本地项目 API，录入安全讲解要求、查看逆序提示、调整时段并确认提示消失。Playwright 的转场和新增先修用例均因 macOS 拒绝 Chromium 注册 Mach 端口未能启动。未调用外部模型或线上服务。
+
+## 集成核验
+
+课程组件与本地接口核对明确先修冲突、待核要求和普通教学建议。前者阻止整批写入，待核要求限制交付，普通建议不阻断。

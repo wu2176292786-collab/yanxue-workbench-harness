@@ -4,7 +4,7 @@
 
 **Blocked by:** [14 七天到期与自动清理](14-expire-draft.md)
 
-**Status:** 本地接口和工作台组件已验证，待浏览器、真实专家会话和 PostgreSQL 联验
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q16、Q19
 
@@ -17,7 +17,7 @@
 
 ## 三层验收
 
-- [ ] **专家工具**　提醒不触发专家任务或计费。
+- [x] **专家工具**　提醒不触发专家任务或计费。
 - [x] **项目服务**　验证提醒去重、两渠道独立、编辑后改期与撤权。
 - [x] **工作台**　从今日待办和站内消息打开同一草稿，各只有一条有效提醒。
 
@@ -29,3 +29,7 @@
 - 首页今日待办和顶部铃铛均打开对应项目的草稿弹窗，复核任务与期限。查看不绑定会话、不提交、不启动专家。平台实例需同步更新 Spawner 的精确签名路径与两个插件。已核对 study-lite 配置与镜像打包入口。
 - Node 24 下运行项目服务 `node --test --test-concurrency=1 test/planning.test.mjs test/workspaces.test.mjs test/planning-stage-gate.test.mjs`，合入 `9f3568e` 后 76 项通过。覆盖两次登录、跨团队、已分享成员、撤权、改期、放弃、采纳与拒绝建议、到期边界、禁止专家标记访问。Spawner 的 browser-proof-path 三项及两个服务构建通过。
 - `node scripts/check.mjs --only plugins/study-material-design,plugins/study-planning` 通过 13 项，仓库 lint 与镜像测试因本地缺依赖跳过。临时 DOM 挂载真实首页和策划插件，模拟接口点击两个入口，分别核对课程和建议、旧入口失效、无其他草稿内容、全部请求均为 GET。新增浏览器用例 draft-reminders.e2e.mjs，Chromium 启动所需 Mach 端口被沙箱拒绝。未运行真实浏览器交互、专家会话、计费链路或 PostgreSQL，未调用外部服务。
+
+## 集成核验
+
+同一草稿的今日待办与站内消息分别定位原任务和期限。模拟点击两条渠道的请求全部为 GET，未调用专家、付费服务或站外通知。旧期限失效后不展示其他建议。

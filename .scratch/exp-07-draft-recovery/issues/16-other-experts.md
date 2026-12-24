@@ -4,7 +4,7 @@
 
 **Blocked by:** [02 自动重试与异常恢复](02-retry-course-save.md)、[03 保存结果待核实](03-verify-uncertain-save.md)
 
-**Status:** 已通过本地工具、项目服务和工作台静态渲染验证
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q5
 
@@ -40,3 +40,7 @@
 - `node --test deploy/images/harness/experts.test.mjs plugins/study-planning/tests/{course-retry,expert-fields}.test.ts plugins/study-manual/tests/simple-doc.test.ts plugins/study-material-design/tests/{image-dispatch,workspace-host}.test.ts study-mock/server/test/planning-{suggestions,handbook,stage-gate}.test.mjs` 通过 136 项。使用真实工具、离线模型、临时项目和本地替身。两项草稿均覆盖取消、改绑、撤权、版本冲突、截断回执、普通助手不重试。React 静态渲染核对两位专家的草稿状态与人工处理提示。
 - `node scripts/check.mjs --only plugins/study-planning` 通过 12 项，包括类型检查、构建、镜像脚本与 lint。
 - 未验证浏览器点击、PostgreSQL 实库、外部查询、真实出件、生图、外发或部署。
+
+## 集成核验
+
+方案建议和手册分章草稿到期后仅提示待核实，课程仅查原回执。3 个新增用例在旧版复现越期写入风险，`4eb5dd2` 上重跑 course-retry 和 expert-fields 共 37 项通过，类型检查和构建通过。其余四个岗位维持不重试。

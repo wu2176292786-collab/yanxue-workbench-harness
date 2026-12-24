@@ -4,7 +4,7 @@
 
 **Blocked by:** [06 修改对比与建议采纳](06-accept-changes.md)、[08 行程时间与转场校验](08-schedule-transfer.md)、[09 场馆容量与档期校验](09-venue-capacity.md)、[10 课程先修与教学质量校验](10-prerequisites.md)
 
-**Status:** 本地三层已验证，待真实浏览器和 PostgreSQL 联验
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q3、Q8、Q10、Q11、Q12
 
@@ -30,3 +30,7 @@
 - Node 24，`node --test --test-concurrency=1 study-mock/server/test/planning*.test.mjs study-mock/server/test/workspaces.test.mjs` 通过 139 项，服务端构建通过。十节实测含两节锁定课、接驳、午餐、休息和待核先修。第 5 版拒绝原批次与冲突的八节，撤掉与第九节冲突的时间改动后，八节目标一次写入第 6 版。重复提交、混入删除、交通或来源字段均被拒绝。
 - `plugins/study-planning` 的 `npm test` 通过 115 项，类型检查及构建通过。验证工具不拆批、准确列出两节受限原因，单独锁定和普通助手限制仍有效。
 - 离线 happy-dom、React、真实工具与 Fastify 注入配合测试租户和临时 JSONL，点击改选、试算冲突、取消时间、再次试算、采纳，核对保存范围与先修待核提示。未连接真实浏览器、代理签名、PostgreSQL 或线上服务。
+
+## 集成核验
+
+整批 10 节中有 2 节锁定时不写入。用户改选 8 节后与保留项重新试算，排除冲突后仅推进一个版本。合并后确认锁定、改选及到期提醒定位可共存。

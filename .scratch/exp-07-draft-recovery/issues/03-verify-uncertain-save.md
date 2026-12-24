@@ -4,7 +4,7 @@
 
 **Blocked by:** [01 保存回执与重复提交识别](01-course-receipt.md)
 
-**Status:** 已通过本地工具、项目服务及模拟 DOM 验证，待浏览器复验
+**Status:** 本地已关闭，已合入 `task/exp-07-integration`。环境限制见[集成报告](../../../docs/plans/exp-07-integration-report.md)。
 
 **所属任务**　[EXP-07 · 专家草稿保存与异常恢复](../README.md) · Q2、Q4、Q20
 
@@ -30,3 +30,7 @@
 - `node --test study-mock/server/test/{planning-stage-gate,workspaces,planning}.test.mjs` 57 项通过，覆盖同名无凭据、回执与最新内容不同、重启、换主体和降权。服务端构建通过。
 - `node scripts/check.mjs --only plugins/study-planning` 12 项通过，含工具测试、类型、构建和镜像脚本。
 - 本地 jsdom 加载实际工作台组件，点击差异、取消、查看最新、再核对和撤权，共 3 次 GET，未写入。新增 Playwright 用例在本机 Chromium 启动时因 macOS 沙箱拒绝 Mach 端口而无法执行。未核验 PostgreSQL 实库和线上部署。
+
+## 集成核验
+
+模拟工作台用只读请求核对差异、退出及查看最新课程。原改动不可用时不推断成功，执行画布只投影项目编号和结构化回执。
