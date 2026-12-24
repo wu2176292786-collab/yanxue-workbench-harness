@@ -41,7 +41,7 @@ function scheduleChecks(doc: PlanningDoc) {
     const label = `第 ${day} 天${date ? '（' + date + '）' : ''}「${item.title}」（${startAt}–${endAt}）`;
     const block = (code: string, reason: string, prev?: ItineraryItem) => checks.push({
       kind: 'block', ref, message: '保存阻断 · ' + label + reason,
-      expert: { code, day, startAt, endAt, previousStartAt: prev?.startAt, previousEndAt: prev?.endAt },
+      expert: { code, day, startAt, endAt, ...(prev && { previousStartAt: prev.startAt, previousEndAt: prev.endAt }) },
     });
     if (days !== null && day > days) block('outside', `超出活动日期，活动只有 ${days} 天，请调整活动日`);
     if (endAt <= startAt) {

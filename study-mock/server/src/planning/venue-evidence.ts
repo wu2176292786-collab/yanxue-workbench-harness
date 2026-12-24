@@ -26,9 +26,9 @@ export function venueViews(doc: PlanningDoc, today: string) {
         : !applicable.length ? '依据未覆盖本次时段'
         : r.venueValidUntil < today || r.venueValidUntil < date ? '依据已过期或未覆盖活动日' : null;
       const capacity = !reason && r?.capacity?.match(/^([1-9]\d{0,5})\s*人?$/);
-      return { itemId, day, startAt, endAt, date, title, resourceId: r?.resourceId, name, reason,
-        basis: r?.evidenceRef, size: verifiedGroup(item) ? item.groupSize ?? null : total,
-        capacity: capacity ? Number(capacity[1]) : null, availability: reason ? 'unknown' : r?.availability };
+      return { itemId, day, startAt, endAt, date, title, ...(r && { resourceId: r.resourceId }), name, reason,
+        ...(r?.evidenceRef && { basis: r.evidenceRef }), size: verifiedGroup(item) ? item.groupSize ?? null : total,
+        capacity: capacity ? Number(capacity[1]) : null, availability: reason ? 'unknown' : r?.availability ?? 'unknown' };
     });
   });
   // 入场时刻才会增加人数。只合计此刻在场的人，避免把首尾相接的两批都计入中间的长课。
@@ -49,7 +49,7 @@ export function venueChecks(doc: PlanningDoc, today: string): CourseCheck[] {
     function add(kind: 'block' | 'pending', code: string, detail: string) {
       checks.push({ kind, ref: v.itemId, message: (kind === 'block' ? '保存阻断 · ' : '') + label + '，' + detail +
         (v.reason ? `（${v.reason}）` : `（依据：${v.basis}）`), expert: { code, day, startAt, endAt,
-          available: capacity ?? undefined, required: attending ?? undefined } });
+          ...(capacity !== null && { available: capacity }), ...(attending !== null && { required: attending }) } });
     }
     if (!capacity || !attending) add('pending', 'capacity_pending', '容量待核实，请在资源计调核实人数及接待上限');
     else if (attending > capacity) add('block', 'capacity_short', `容量仅 ${capacity} 人，请调整场馆或核实分组轮转`);

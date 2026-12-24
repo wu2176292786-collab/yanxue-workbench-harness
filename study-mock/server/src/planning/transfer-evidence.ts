@@ -71,7 +71,7 @@ export function transferViews(doc: PlanningDoc, today: string) {
       : !Object.entries(current).every(([k, v]) => evidence[k as keyof TransferEvidence] === v) ? '原依据已失效'
       : evidence.validUntil < today || current.date && evidence.validUntil < current.date ? '依据已过期或未覆盖活动日'
       : evidence.status !== 'verified' ? '仅有估算' : null;
-    return { ...current, available: minute(to.startAt) - minute(from.endAt), reason, evidence,
+    return { ...current, available: minute(to.startAt) - minute(from.endAt), reason, ...(evidence && { evidence }),
       fromTitle: from.title, toTitle: to.title, startAt: to.startAt, endAt: to.endAt };
   });
 }

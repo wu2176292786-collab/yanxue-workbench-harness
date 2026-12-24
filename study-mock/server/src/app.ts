@@ -1,3 +1,4 @@
+import type {} from './request-identity.ts';
 /**
  * Fastify application for the 研学 data backend.
  *
@@ -94,15 +95,6 @@ import {
 
 // Re-exported for callers/tests that imported HttpError from the app module.
 export { HttpError };
-
-declare module 'fastify' {
-  interface FastifyRequest {
-    user: AuthUser | null;
-    sessionToken: string | null;
-    /** 已验签的租户凭据 claims；null = 未携带或租户模式关闭。 */
-    tenant: TenantClaims | null;
-  }
-}
 
 /**
  * 无需租户凭据的公开面（契约 §6.6）：

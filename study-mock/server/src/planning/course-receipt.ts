@@ -1,3 +1,4 @@
+import type {} from '../request-identity.ts';
 import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import { actorOf } from '../browser-proof.ts';
