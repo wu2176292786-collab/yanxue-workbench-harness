@@ -7,11 +7,12 @@ import { DesignSlot, hasRecent } from './DesignSlot.tsx'
 
 export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
   const { doc } = props
+  const fields = doc.brief?.fields
   const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : 'overview')
   return <DeskContext.Provider value={{...props, intent, setIntent}}>
     <div className="md-home">
-      <h2>{doc.project.name}</h2>
-      <p>{[doc.project.school, doc.project.activityDate, doc.project.location].filter(Boolean).join(' · ')}</p>
+      <h2>{fields?.name.value || doc.project.name}</h2>
+      <p>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate, fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</p>
       <div className="md-paths">
         <button type="button" aria-pressed={intent === 'brief'} onClick={() => setIntent('brief')}>
           <Layers size={18}/>整套设计<small>核对简报，再准备物料清单</small>

@@ -1,3 +1,4 @@
+import { factCommands } from './factReview.ts';
 import { finalCommands } from './final.ts';
 import { quoteCommands } from './quotes.ts';
 import { proofCommands } from './proof.ts';
@@ -19,6 +20,7 @@ export const commands: DeskCommands = {
   ...recoveryCommands,
   ...reviewCommands,
   ...finalCommands,
+  ...factCommands,
   setLayout({ state }, { layout }) {
     if (layout !== 'grid' && layout !== 'list') throw new HttpError(400, 'invalid_layout', '请选择列表或网格');
     state.layout = layout;

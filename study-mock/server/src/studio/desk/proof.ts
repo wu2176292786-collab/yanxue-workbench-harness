@@ -1,3 +1,4 @@
+import { usesFact } from './factBindings.ts';
 import { HttpError } from '../../errors.ts';
 import { MATERIAL_BY_ID } from '../materials.ts';
 import { assertAssets, current, getItem, items, type DeskItem } from './items.ts';
@@ -35,6 +36,8 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
   if (!design.title.trim()) add('error','title','title','请填写主标题');
   const fields = ctx.brief.fields;
   for (const key of ['name','school','activityDate'] as const) {
+    // 既有终稿只重验画稿实际引用的资料。新送审仍要求完整简报。
+    if (item.status==='locked' && !usesFact(item,design,key)) continue;
     const fact = fields[key];
     if (!fact.confirmed || !fact.value.trim()) add('error','fact-'+key,'brief','请在简报补充并核准'+fact.label);
   }

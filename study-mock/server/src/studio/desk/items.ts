@@ -1,3 +1,4 @@
+import { activityLine, projectFacts, type Facts } from './factBindings.ts';
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
 import { defaultSizeIndex, MATERIAL_BY_ID } from '../materials.ts';
@@ -23,6 +24,7 @@ export interface Design {
   background: AssetRef | null;
 }
 export interface DesignVersion {
+  facts?: Facts;
   version: number;
   authorId: string;
   createdAt: number;
@@ -36,6 +38,7 @@ export interface DeskItem {
   materialId: string;
   sizeIndex: number;
   quantity: number;
+  perStudent?: boolean;
   name: string;
   status: 'pending' | 'editing' | 'review' | 'locked';
   versions: DesignVersion[];
@@ -134,7 +137,15 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
   assertEditable(item);
   assertAssets(ctx, current(item).design);
   assertAssets(ctx, design);
-  const next = {version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
+  const latest = projectFacts(ctx.brief);
+  const facts = {...(current(item).facts ?? latest)};
+  // 人工对齐简报的层也更新基准，其余层仍与原值比较，防止普通保存抹去待复核标记。
+  if (design.activity===activityLine(latest)) {
+    facts.school=latest.school;
+    facts.name=latest.name;
+  }
+  if (design.date===latest.activityDate) facts.activityDate=latest.activityDate;
+  const next = {facts,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
   item.versions.push(next);
   item.status = 'editing';
   ctx.state.recentId = item.id;
@@ -157,12 +168,18 @@ export const itemCommands: DeskCommands = {
     if (row && all.some(i => i.rowId === row.id && !i.removedAt)) {
       throw new HttpError(409, 'duplicate_row', '此行已有设计，请打开原稿');
     }
+    const facts = projectFacts(ctx.brief);
+    const perStudent = !row && materialId==='badge' && ctx.brief.fields.headcount.confirmed &&
+      Number.isSafeInteger(Number(facts.headcount)) && Number(facts.headcount)>0;
+    const activity=activityLine(facts);
+    const design = {title:'',background:null,activity:activity.length<=200 ? activity : '',
+      date:facts.activityDate.length<=200 ? facts.activityDate : ''};
     all.push({
       id: randomUUID(), number: all.length + 1,
       name: materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name,
       materialId: material.id, sizeIndex,
-      rowId: row?.id ?? null, quantity: row?.quantity ?? 1, status: 'pending', removedAt: null,
-      versions: [{version: 0, authorId: ctx.access.actorId, createdAt: ctx.now, design: {title: '', background: null}}],
+      rowId: row?.id ?? null, perStudent, quantity: row?.quantity ?? (perStudent ? Number(facts.headcount) : 1), status: 'pending', removedAt: null,
+      versions: [{version: 0, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
     });
     ctx.state.items = all;
   },

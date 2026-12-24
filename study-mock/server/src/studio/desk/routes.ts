@@ -1,3 +1,4 @@
+import { factChanges } from './factReview.ts';
 import { effectiveFinalIds } from './final.ts';
 import { generationView, expireChangedQuote } from './quotes.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
@@ -148,7 +149,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const facts = brief();
         const source = {brief:facts,state:snapshot.state,assets};
         return {generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
-          proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
+          factChanges:factChanges(source), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
       };
       const now = Date.now();
       const context: DeskContext = {

@@ -1,3 +1,4 @@
+import { FactReview } from './FactReview.tsx'
 import { QuotePanel } from "./QuotePanel.tsx"
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
@@ -81,6 +82,7 @@ export function DesignSlot() {
   const frozen = busy || draft.saving
   return <section className="md-design">
     <style>{designCss}</style>
+    {overview && <FactReview draft={draft} choose={choose}/>}
     {overview && <QuotePanel dirty={draft.changes}/>}
     <div className="md-tools">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
@@ -118,7 +120,7 @@ export function DesignSlot() {
       {(overview || editor.left) && <aside>
         <strong>物料清单</strong>
         {all.map(i=><button key={i.id} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
-          {itemLabel(i)}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
+          {itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small>
         </button>)}
         {!overview && active && draft.design && <TemplateShelf item={active} design={draft.design}
           update={editor.update} disabled={draft.disabled}/>}

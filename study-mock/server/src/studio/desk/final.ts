@@ -1,3 +1,5 @@
+import { changesFor } from './factReview.ts';
+import { projectFacts } from './factBindings.ts';
 import { HttpError } from '../../errors.ts';
 import { appendVersion, current, getItem, items, type DeskItem } from './items.ts';
 import { assertProof, proof } from './proof.ts';
@@ -16,8 +18,7 @@ const stamp = (ctx:DeskContext,item:DeskItem):Stamp => ({
 });
 
 function facts(ctx:Source) {
-  const {name,school,activityDate,headcount}=ctx.brief.fields;
-  return {name:name.value,school:school.value,activityDate:activityDate.value,headcount:headcount.value};
+  return projectFacts(ctx.brief);
 }
 
 function required(value:unknown,max=500) {
@@ -29,7 +30,7 @@ function required(value:unknown,max=500) {
 // 只判断内容是否有效。下载时仍须按请求单独检查交付权限。
 export function isEffectiveFinal(ctx:Source,item:DeskItem) {
   const v = current(item);
-  return !item.removedAt && item.status==='locked' && !v.blocked && locks(ctx).some(matches(item)) &&
+  return !item.removedAt && item.status==='locked' && !v.blocked && !changesFor(ctx,item).length && locks(ctx).some(matches(item)) &&
     confirmations(ctx).some(matches(item)) && !proof(ctx,item).blocked &&
     [v.design.logo,v.design.background].every(ref=>!ref || ctx.assets.some(a=>
       a.id===ref.id && a.version===ref.version && a.ownerId===ref.ownerId));
@@ -42,6 +43,7 @@ export function effectiveFinalIds(ctx:Source) {
 function forConfirmation(ctx:DeskContext,itemId:unknown,version:unknown) {
   const {item}=activeReview(ctx,itemId,version);
   assertProof(ctx,item);
+  if (changesFor(ctx,item).length) throw new HttpError(409,'facts_changed','资料已变更，请退回修改并复核');
   if (confirmations(ctx).some(matches(item))) throw new HttpError(409,'already_confirmed','本版已有确认记录');
   return item;
 }
@@ -76,6 +78,7 @@ export const finalCommands: DeskCommands = {
   lockFinal(ctx,{itemId,version}) {
     const {item,review}=activeReview(ctx,itemId,version);
     assertProof(ctx,item);
+    if (changesFor(ctx,item).length) throw new HttpError(409,'facts_changed','资料已变更，请退回修改并复核');
     if (review.comments.some(c=>c.level==='blocking' && !c.resolution))
       throw new HttpError(409,'blocking_review','请先处理本版阻断意见');
     const confirmation=confirmations(ctx).find(matches(item));
