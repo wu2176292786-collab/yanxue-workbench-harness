@@ -91,7 +91,13 @@ export const COURSE_LABELS = {
   objective: '学习目标', activity: '教学活动', assessment: '学习评价', resourceNeeds: '所需资源', risk: '风险提示',
 } as const;
 export type CourseField = keyof typeof COURSE_LABELS;
+export function verifiedGroup(item: ItineraryItem) {
+  return item.groupId && item.groupEvidence ? item.groupId : null;
+}
+
 export interface ItineraryItem {
+  groupId?: string;
+  groupEvidence?: string;
   itemId: string;
   /** 第几天，从 1 开始。 */
   day: number;
@@ -353,6 +359,7 @@ export interface PlanningDoc {
   updatedBy: Actor;
   requirements: Record<string, RequirementField>;
   itinerary: ItineraryItem[];
+  transferEvidence?: import('./transfer-evidence.ts').TransferEvidence[];
   resources: ResourceSelection[];
   budgetItems: BudgetItem[];
   artifacts: Artifact[];
@@ -453,7 +460,12 @@ export function normalizeFieldValue(key: string, value: unknown): string | numbe
 
 export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: ItineraryItem): ItineraryItem {
   if (typeof raw !== 'object' || raw === null) return bad('行程条目格式不正确');
+  if (actor === 'agent' && ('groupId' in raw || 'groupEvidence' in raw))
+    throw new HttpError(403, 'user_only', '分组与轮转依据须由用户核实');
   const r = { ...existing, ...(raw as Record<string, unknown>) };
+  const groupId = optText(r.groupId, 32, '组别');
+  const groupEvidence = groupId && (groupId === existing?.groupId || 'groupEvidence' in raw)
+    ? optText(r.groupEvidence, 160, '分组依据') : null;
   const day = r.day;
   if (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > LIMITS.tripDays) return bad(`行程的天数需要是 1–${LIMITS.tripDays} 的整数`);
   const startAt = typeof r.startAt === 'string' && TIME_RE.test(r.startAt) ? r.startAt : bad('开始时间需要是 HH:MM（24 小时制）');
@@ -461,6 +473,8 @@ export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: It
   return {
     itemId: idOf(r.itemId, 'it', '行程'),
     day, startAt, endAt,
+    ...(groupId ? { groupId } : {}),
+    ...(groupEvidence ? { groupEvidence } : {}),
     kind: oneOf(r.kind, ITEM_KINDS, '行程类型', 'course'),
     title: reqText(r.title, 80, '行程名称'),
     location: optText(r.location, 100, '地点'),

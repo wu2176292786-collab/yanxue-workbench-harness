@@ -21,3 +21,18 @@ test('课程卡区分草稿来源和人工保护，旧字段也显示需确认�
   assert.match(html, /来源不明.*学习评价/)
   assert.doesNotMatch(html, /待采纳|人工修改[^<]*学习目标/)
 })
+
+test('转场依据按条目展示，核实不足时阻断，留足时间只解除该项', () => {
+  for (const [reason, minutes, expected] of [['原依据已失效', 30, '转场待核实'], [null, 30, '转场阻断'], [null, 20, '转场时间充足']]) {
+    const ctx = { issuesFor: () => [], snap: {
+      requirements: {}, quality: { issues: [] }, tripDays: 1,
+      itinerary: [{ day: 1, itemId: 'it_b', kind: 'course', title: '辨鸟', startAt: '11:20', endAt: '12:00' }],
+      transfers: [{ fromId: 'it_a', toId: 'it_b', origin: '甲馆', destination: '乙馆', available: 20, reason,
+        evidence: { basis: '车队踏勘', validUntil: '2099-12-31', minutes } }],
+    } } as unknown as StudioCtx
+    const html = renderToStaticMarkup(createElement(CurriculumStage, { ctx }))
+    assert.match(html, new RegExp(String(expected)))
+    assert.match(html, /甲馆.*乙馆.*20 分钟.*车队踏勘.*核对车程/)
+    assert.doesNotMatch(html, /可正式交付/)
+  }
+})

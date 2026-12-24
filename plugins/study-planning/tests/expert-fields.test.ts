@@ -275,3 +275,23 @@ test('工作台在当前会话和项目中展示原回执与最新课程入口�
   assert.doesNotMatch(await show(), /第 8 版/)
   assert.equal(await show(8, 'other'), '')
 })
+
+test('课程工具只解释白名单冲突时段和转场分钟，不回显核实备注', async () => {
+  const input = { expectedRevision: 7, itinerary: { upsert: [{ title: '观鸟', day: 1, startAt: '10:00', endAt: '11:00' }] } }
+  const expert = { day: 1, startAt: '10:00', endAt: '11:00', previousStartAt: '09:00', previousEndAt: '10:30', note: '私人号码' }
+  const denied = fixture({ error: 'course_infeasible', message: '内部金额', courseChecks: [
+    { kind: 'block', message: '私人依据', expert: { ...expert, code: 'overlap' } },
+    { kind: 'block', expert: { ...expert, code: 'transfer_short', previousEndAt: '09:40', required: 30, available: 20 } },
+    { kind: 'block', expert: { ...expert, code: 'overlap', startAt: '私人号码' } },
+  ] }, 409)
+  await assert.rejects(denied('course-designer', 'update', input), (err: Error) => {
+    assert.match(err.message, /未保存.*09:00.*10:30.*10:00.*11:00.*重叠.*20 分钟.*30 分钟.*调整/)
+    assert.doesNotMatch(err.message, privateData)
+    return true
+  })
+  const pending = fixture({ ...snap, changed: true, courseChecks: [{ kind: 'pending', message: '内部备注',
+    expert: { ...expert, code: 'transfer_pending', previousEndAt: '09:40', available: 20 } }] })
+  const receipt = await pending('course-designer', 'update', input)
+  assert.match(receipt.text, /已保存.*转场.*待核实/s)
+  assert.doesNotMatch(JSON.stringify(receipt), privateData)
+})

@@ -1,3 +1,5 @@
+import { recordTransfer, transferViews } from './transfer-evidence.ts';
+import { assertCourseFeasible } from './course-checks.ts';
 import type { StudentA5Summary } from './student-a5/state.ts';
 /**
  * 策划文档的写入规则：把一次修改请求应用到文档上，算出影响并推进版本。
@@ -145,6 +147,11 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (dirty) { changed.add('itinerary'); sections.push('课程行程'); }
   }
 
+  if (body.transferEvidence !== undefined && recordTransfer(doc, body.transferEvidence, actor)) {
+    changed.add('itinerary');
+    sections.push('转场依据');
+  }
+
   // 以写入前的快照为准：同一批请求也不能通过先删关联资源、降级价格来源再改价。
   const lockedCosts = actor === 'agent'
     ? current.budgetItems.filter(item => hubLocked(item.hubRef ? current : { confirmations: {} }, item))
@@ -282,6 +289,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   // 按阶段顺序过闸门：报的是最靠前那个没确认的阶段。
   for (const stage of STAGES) if (gated.has(stage)) stageGate(current, actor, stage);
   if (restricted.length) throw new CourseConfirmationRequired(restricted);
+  if (courseDraft && itineraryOp) assertCourseFeasible(doc, beijingDay(now));
   computeBudget(doc); // 提前触发溢出检查，坏数据不落盘。
   doc.revision = current.revision + 1;
   doc.updatedAt = now;
@@ -290,7 +298,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const impact = propagate(doc, changed, freshSections, current);
   if (current.revision === 0) appendEvent(doc, 'created', actor, '建立策划文档', now);
   const first = sections[0]!;
-  const type = first.startsWith('需求') ? 'requirements' : first === '课程行程' ? 'itinerary' : first === '资源' ? 'resources' : first.startsWith('方案') ? 'proposal' : 'budget';
+  const type = first.startsWith('需求') ? 'requirements' : first === '课程行程' || first === '转场依据' ? 'itinerary' : first === '资源' ? 'resources' : first.startsWith('方案') ? 'proposal' : 'budget';
   const staleList = [...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleSections.map((m) => `方案${m.title}`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)];
   const tail = staleList.length ? `；因此过期：${staleList.join('、')}` : '';
   const detail = savedFields.size ? `（课程草稿已自动保存：${[...savedFields].join('、')}）` : '';
@@ -445,6 +453,7 @@ export interface Snapshot {
   tripDays: number | null;
   budget: BudgetSummary;
   quality: QualityReport;
+  transfers: ReturnType<typeof transferViews>;
   stages: StageView[];
   /** 用户允许助手不等逐步确认、连续做到的阶段；null = 没有允许（到用户下一次确认或重开阶段为止）。 */
   ahead: AheadStage | null;
@@ -462,7 +471,7 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
     review: doc.review,
     tripDays: tripDays(doc),
     budget: computeBudget(doc),
-    quality,
+    quality, transfers: transferViews(doc, beijingDay(now)),
     ...(a5 ? { studentA5Summary: a5 } : {}),
     stages: stageViews(doc, quality, a5),
     ahead: doc.ahead?.through ?? null,

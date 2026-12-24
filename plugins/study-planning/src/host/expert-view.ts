@@ -1,3 +1,4 @@
+import { courseFeedback } from './course-feedback.ts'
 /** 只在已通过工具准入和业务权限检查后，按岗位缩减给模型的返回值。 */
 function fields(row: any, keys: string[]) {
   return Object.fromEntries(keys.filter(key => row?.[key] === null || ['number', 'boolean', 'string'].includes(typeof row?.[key]))
@@ -128,6 +129,10 @@ export function expertPlan(snap: any, access: PlanningAccess, includeProposal: b
 
 export function expertReceipt(snap: any, { action }: PlanningAccess) {
   const receipt = fields(snap, receiptFields)
+  if (action === 'course') {
+    const notes = courseFeedback(snap.courseChecks)
+    if (notes.length) receipt.courseChecks = notes
+  }
   if (action === 'course' && Number.isSafeInteger(snap.savedRevision) && snap.savedRevision > 0 &&
     snap.savedRevision <= snap.revision) receipt.savedRevision = snap.savedRevision
   if (action === 'handbook' && snap.artifact) {
@@ -186,8 +191,9 @@ function courseConfirmation(restricted: unknown) {
   return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + '请用户确认改动范围，不要自行拆批或重试。'
 }
 
-export function expertError(code: unknown, status: number, restricted?: unknown) {
+export function expertError(code: unknown, status: number, restricted?: unknown, checks?: unknown) {
   switch (code) {
+    case 'course_infeasible': return '整批课程未保存。' + courseFeedback(checks).join('') + '请在工作台核对后调整，不要自动拆批。'
     case 'invalid_course_draft': return '课程研发师只能新增课程、修改已有课程和教学内容。'
     case 'course_batch_conflict': return '课程修改批次不匹配，请核对原修改内容与版本。'
     case 'course_confirmation_required': return courseConfirmation(restricted)
