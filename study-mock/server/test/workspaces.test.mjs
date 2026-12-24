@@ -514,8 +514,16 @@ test('课程回执只允许原主体核对，降为只读后停止返回结果',
   }, token, { 'x-yx-actor': 'agent' });
   assert.equal(f.checked(await save(editor.token), 200).savedRevision, 2);
   assert.equal(f.checked(await save(owner.token), 409).savedRevision, undefined);
+  const check = token => f.req('GET', path + '/course-check/course-identity', undefined, token);
+  assert.equal(f.checked(await check(editor.token), 200).savedRevision, 2);
+  const wrongOwner = await check(owner.token);
+  assert.equal(wrongOwner.statusCode, 409);
+  assert.doesNotMatch(wrongOwner.body, /观察候鸟|savedRevision/);
   f.checked(await f.req('PATCH', `/api/workspaces/${team.id}/members/${editor.user.id}`, { role: 'viewer' }, owner.token), 200);
   assert.equal(f.checked(await save(editor.token), 403).savedRevision, undefined);
+  const revoked = await check(editor.token);
+  assert.equal(revoked.statusCode, 403);
+  assert.doesNotMatch(revoked.body, /观察候鸟|savedRevision/);
   assert.equal(f.checked(await f.req('GET', path, undefined, owner.token), 200).revision, 2);
 });
 

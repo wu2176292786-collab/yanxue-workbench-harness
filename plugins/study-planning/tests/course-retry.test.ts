@@ -81,6 +81,8 @@ test('三次断网后停止写入，工作台只提示待核实', async () => {
   const html = renderToStaticMarkup(createElement(AgentActivity, { sessionId: 's', projectId: 'p_1', revision: 9,
     useProjection: () => ({ sessionId: 's', activeTurn: null, calls: [call] }), onLatest() {} }))
   assert.match(html, /保存结果待核实/)
+  assert.match(html, /查看差异/)
+  assert.match(html, /取消处理/)
   assert.doesNotMatch(html, /内部数据|观鸟|保存失败|已保存/)
 })
 
@@ -107,5 +109,40 @@ test('解锁申请、普通助手及其他专家的工具断网时不自动重�
     const run = fixture(async () => { count++; throw new TypeError('fetch failed') }, undefined, role)
     await assert.rejects(run(args, undefined, name), /连不上/)
     assert.equal(count, 1)
+  }
+})
+
+test('版本冲突或回执三次中断后只读核对，内容相同不足以确认保存，回执可证实原版本', async () => {
+  for (const saved of [false, true]) {
+    const calls: string[] = []
+    let key = ''
+    const run = fixture(async (url, init) => {
+      calls.push(init!.method!)
+      if (init?.method === 'PATCH') {
+        key = JSON.parse(String(init.body)).idempotencyKey
+        if (saved) throw new TypeError('断线')
+        return Response.json({ error: 'revision_conflict' }, { status: 409 })
+      }
+      assert.equal(new URL(String(url)).pathname, '/api/projects/p_1/planning/course-check/' + key)
+      return Response.json({ projectId: 'p_1', revision: 9, itinerary: [{ title: '观鸟' }], contact: '私人联系人',
+        ...(saved ? { replayed: true, savedRevision: 8, changed: false } : { unverified: true }) })
+    })
+    const result = await run(draft())
+    assert.deepEqual(calls, saved ? ['PATCH', 'PATCH', 'PATCH', 'GET'] : ['PATCH', 'GET'])
+    assert.equal(result.batch, key)
+    assert.equal(result.revision, 9)
+    assert.match(result.text, saved ? /上次修改已保存.*第 8 版.*第 9 版/ : /保存结果待核实/)
+    assert.doesNotMatch(result.text, /观鸟|私人联系人/)
+  }
+})
+
+test('核对服务暂不可用仍待核实，撤权则立即停止并隐藏所有详情', async () => {
+  for (const status of [503, 403]) {
+    const run = fixture(async (_, init) => {
+      if (init?.method === 'PATCH') throw new TypeError('断线')
+      return Response.json({ message: '内部详情', savedRevision: 8 }, { status })
+    })
+    if (status === 503) assert.equal((await run(draft())).unverified, true)
+    else await assert.rejects(run(draft()), (e: Error) => !/内部详情|观鸟|第 8 版/.test(e.message))
   }
 })
