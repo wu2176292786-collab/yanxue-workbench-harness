@@ -134,7 +134,7 @@ test('教师手册读取和逐章写入保留版本与手改标识，不回传�
     } }
   const run = fixture(book)
   for (const result of [await run('handbook-designer', 'get_handbook', { audience: 'teacher' }),
-    await run('handbook-designer', 'write_handbook', { audience: 'teacher', chapter: 'schedule', content: '按时集合', expectedRevision: 8 })]) {
+    await fixture({ ...book, changed: true })('handbook-designer', 'write_handbook', { audience: 'teacher', chapter: 'schedule', content: '按时集合', expectedRevision: 8 })]) {
     assert.doesNotMatch(JSON.stringify(result), privateData)
     assert.equal(result.version, 4)
     assert.equal(result.revision, 9)

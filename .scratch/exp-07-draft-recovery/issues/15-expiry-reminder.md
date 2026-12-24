@@ -27,5 +27,5 @@
 
 - 基准 `58e4c68`。工作台按当前账号读取未来 24 小时内到期的课程私有草稿和待采纳建议，每 30 秒及返回页面时刷新。每条提醒按渠道、项目、任务、到期时刻生成稳定编号，不另外持久化通知或发送站外消息。登录、归属、工作台证明和项目写权沿用原入口，响应禁止缓存。
 - 首页今日待办和顶部铃铛均打开对应项目的草稿弹窗，复核任务与期限。查看不绑定会话、不提交、不启动专家。平台实例需同步更新 Spawner 的精确签名路径与两个插件。已核对 study-lite 配置与镜像打包入口。
-- Node 24 下运行项目服务 `node --test --test-concurrency=1 test/planning.test.mjs test/workspaces.test.mjs test/planning-stage-gate.test.mjs`，72 项通过。覆盖两次登录、跨团队、已分享成员、撤权、改期、放弃、建议处理、到期边界、禁止专家标记访问。Spawner 的 browser-proof-path 三项及两个服务构建通过。
+- Node 24 下运行项目服务 `node --test --test-concurrency=1 test/planning.test.mjs test/workspaces.test.mjs test/planning-stage-gate.test.mjs`，合入 `9f3568e` 后 76 项通过。覆盖两次登录、跨团队、已分享成员、撤权、改期、放弃、采纳与拒绝建议、到期边界、禁止专家标记访问。Spawner 的 browser-proof-path 三项及两个服务构建通过。
 - `node scripts/check.mjs --only plugins/study-material-design,plugins/study-planning` 通过 13 项，仓库 lint 与镜像测试因本地缺依赖跳过。临时 DOM 挂载真实首页和策划插件，模拟接口点击两个入口，分别核对课程和建议、旧入口失效、无其他草稿内容、全部请求均为 GET。新增浏览器用例 draft-reminders.e2e.mjs，Chromium 启动所需 Mach 端口被沙箱拒绝。未运行真实浏览器交互、专家会话、计费链路或 PostgreSQL，未调用外部服务。

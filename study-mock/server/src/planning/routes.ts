@@ -1,6 +1,6 @@
 import { courseChecks } from './course-checks.ts';
 import { CourseConfirmationRequired } from './course-fields.ts';
-import { checkPendingBatch, decideSuggestion, keepSuggestion, type SuggestionDecision } from './course-suggestions.ts';
+import { checkPendingBatch, decideSuggestion, keepSuggestion, suggestionView, type SuggestionDecision } from './course-suggestions.ts';
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
 import { registerCourseDrafts } from './course-drafts.ts';
 import { checkCourseDraft, courseBatch, courseIdentity, courseComparisons, replayCourse } from './course-receipt.ts';
@@ -178,7 +178,15 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
-    if (batch && expected < current.revision) comparisons.remember(project.projectId, batch, body);
+    if (batch && expected < current.revision) {
+      const pending = batch.owner === 'local' ? null : await checkPendingBatch(store().drafts, project.projectId, batch);
+      if (pending && pending.expiresAt > now()) {
+        if (suggestionView(pending, current).changes.some(c => c.conflict))
+          throw new HttpError(409, 'course_review_conflict', '建议涉及的课程内容已变化，请用户重新核对。');
+        throw new HttpError(409, 'course_review_updated', '项目其他内容已变化，请用户在最新版本核对后采纳。');
+      }
+      comparisons.remember(project.projectId, batch, body);
+    }
     if (expected !== current.revision) throw conflict();
     if (batch) {
       checkCourseDraft(body, current.itinerary);

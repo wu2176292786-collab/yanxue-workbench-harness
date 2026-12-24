@@ -674,22 +674,23 @@ test('待采纳建议仅提醒创建者，到期或处理完成不再提醒', as
   const saved = checked(await req('PATCH', root, { expectedRevision: 1, itinerary: { upsert: [
     { day: 1, title: '项目原课', startAt: '09:00', endAt: '10:00' },
   ] } }, token, agent), 200);
-  for (const endAt of ['10:30', '11:00']) {
+  for (const endAt of ['10:30', '11:00', '11:30']) {
     const pending = await req('PATCH', root, { expectedRevision: 2, courseDraft: true, courseProjectId: projectId,
       idempotencyKey: 'due-' + endAt, itinerary: { upsert: [{ itemId: saved.itinerary[0].itemId, endAt }] } }, token, agent);
     assert.equal(pending.json().error, 'course_confirmation_required');
   }
   const path = root + '/course-drafts/suggestions';
   const { suggestions } = checked(await req('GET', path, undefined, token), 200);
-  const [first, last] = suggestions.sort((a, b) => a.expiresAt - b.expiresAt);
+  const [first, second, last] = suggestions.sort((a, b) => a.expiresAt - b.expiresAt);
   t.mock.timers.enable({ apis: ['Date'], now: last.expiresAt - 86400000 });
   const read = async () => checked(await req('GET', '/api/workspace/draft-reminders', undefined, token), 200);
   const due = await read();
-  assert.deepEqual(due.messages.map(d => d.kind), ['suggestion', 'suggestion']);
+  assert.deepEqual(due.messages.map(d => d.kind), ['suggestion', 'suggestion', 'suggestion']);
   assert.doesNotMatch(JSON.stringify(due), /项目原课|10:30|11:00|changes|digest|reason/);
   checked(await req('POST', path, { taskId: first.taskId, version: first.version, expectedRevision: 2, action: 'reject' }, token), 200);
+  checked(await req('POST', path, { taskId: second.taskId, version: second.version, expectedRevision: 2, action: 'accept' }, token), 200);
   assert.deepEqual((await read()).todos.map(d => d.taskId), [last.taskId]);
   t.mock.timers.setTime(last.expiresAt);
   assert.deepEqual(await read(), { todos: [], messages: [] });
-  assert.equal(checked(await req('GET', root, undefined, token), 200).revision, 2);
+  assert.equal(checked(await req('GET', root, undefined, token), 200).revision, 3);
 });
