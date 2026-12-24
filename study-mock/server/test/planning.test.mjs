@@ -632,3 +632,62 @@ test('暂存已有课程时保留服务端原值，放弃只移除试拟内容',
   assert.equal(doc.revision, 1);
   assert.equal(doc.itinerary[0].objective, '观察鸟类');
 });
+
+test('满七天立即禁止继续处理，后台在无人访问时清理，保留另一设备刚续编的草稿', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
+  const { app, build, call, base } = await fresh();
+  const device = build();
+  t.after(() => Promise.all([app.close(), device.close()]));
+  const path = '/course-drafts';
+  const headers = () => ({ authorization: 'Bearer ' + signToken('t_aaaaaaaaaaaaaaaa') });
+  const list = async () => (await call('GET', path, undefined, headers())).json().drafts;
+  const payload = { baseRevision: 0, day: 1, values: { kind: 'course', title: '私有目标' } };
+  const { draft } = (await call('POST', path, payload)).json();
+  const { draft: other } = (await call('POST', path, payload)).json();
+  const ref = { taskId: draft.taskId, version: draft.version };
+  t.mock.timers.setTime(start + 604800000 - 1);
+  assert.deepEqual(await list(), [draft, other]);
+  assert.deepEqual((await call('POST', path, { ...payload, ...ref }, headers())).json().draft, draft);
+  const { draft: edited } = (await device.inject({ method: 'POST', url: base + path, headers: headers(),
+    payload: { ...payload, taskId: other.taskId, version: other.version, values: { kind: 'course', title: '跨设备续编' } } })).json();
+  assert.equal(edited.expiresAt, start + 1209600000 - 1);
+  t.mock.timers.setTime(start + 604800000);
+  assert.deepEqual(await list(), [edited]);
+  assert.equal((await call('POST', path, { ...payload, ...ref }, headers())).statusCode, 404);
+  assert.equal((await call('POST', path + '/discard', ref, headers())).statusCode, 404);
+  t.mock.timers.tick(600000);
+  // 回拨时钟，区分仅隐藏与确实清理。此期间不再请求服务。
+  t.mock.timers.setTime(start + 604800000 - 1);
+  assert.deepEqual(await list(), [edited]);
+  assert.equal((await call('GET', '', undefined, headers())).json().revision, 0);
+});
+
+test('停机期间过期的试拟课程在重启时清理，已保存课程、历史和回执独立保留', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const { app, id, build, base, call } = await fresh();
+  await call('POST', '/ahead', { expectedRevision: 0, through: 'curriculum' });
+  const batch = { courseDraft: true, courseProjectId: id, expectedRevision: 1, idempotencyKey: 'course-expiry',
+    itinerary: { upsert: [{ day: 1, title: '保留的课程', startAt: '09:00', endAt: '10:00' }] } };
+  assert.equal((await call('PATCH', '', batch, AGENT)).json().savedRevision, 2);
+  const { itemId } = (await call('GET', '')).json().itinerary[0];
+  const history = (await call('GET', '/history')).json().versions;
+  const saved = await call('POST', '/course-drafts', { day: 1, baseRevision: 2, itemId,
+    values: { kind: 'course', title: '仅供自己对比' } });
+  assert.equal(saved.statusCode, 200);
+  await app.close();
+  t.mock.timers.setTime(start + 8 * 86400000);
+  const reopened = build();
+  t.after(() => reopened.close());
+  await reopened.ready();
+  t.mock.timers.setTime(start);
+  const read = path => reopened.inject({ method: 'GET', url: base + path, headers: A });
+  assert.deepEqual((await read('/course-drafts')).json().drafts, []);
+  const result = await reopened.inject({ method: 'PATCH', url: base, payload: batch, headers: AGENT });
+  assert.deepEqual(result.json(), { projectId: id, revision: 2, savedRevision: 2, changed: false, replayed: true });
+  assert.deepEqual((await read('/history')).json().versions, history);
+  const snap = await read('');
+  assert.doesNotMatch(snap.body, /仅供自己对比/);
+  assert.equal(snap.json().itinerary[0].title, '保留的课程');
+});

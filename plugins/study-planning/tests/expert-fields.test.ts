@@ -275,3 +275,13 @@ test('工作台在当前会话和项目中展示原回执与最新课程入口�
   assert.doesNotMatch(await show(), /第 8 版/)
   assert.equal(await show(8, 'other'), '')
 })
+
+test('仅剩项目内容时专家只读核对当前课程，不推测原批次的保存结果', async () => {
+  const methods: string[] = []
+  const run = fixture(snap, 200, methods)
+  const result = await run('course-designer', 'get')
+  assert.deepEqual(methods, ['GET'])
+  assert.equal(result.itinerary[0].title, '观鸟')
+  assert.equal(result.savedRevision, undefined)
+  assert.doesNotMatch(result.text, /上次修改已保存|保存失败|私人/)
+})

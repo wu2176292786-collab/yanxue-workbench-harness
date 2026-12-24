@@ -44,6 +44,26 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
       .catch(() => { if (live) setNotice('未能读取私有草稿，请检查登录和项目权限。') })
     return () => { live = false }
   }, [project])
+  useEffect(() => {
+    if (!drafts.length && !resume) return
+    const deadline = Math.min(resume?.expiresAt ?? Infinity, ...drafts.map(d => d.expiresAt))
+    let timer: ReturnType<typeof setTimeout>
+    const expire = () => {
+      clearTimeout(timer)
+      const now = Date.now()
+      if (deadline > now) {
+        timer = setTimeout(expire, deadline - now)
+        return
+      }
+      setDrafts(list => list.filter(d => d.expiresAt > now))
+      setResume(current => current && current.expiresAt > now ? current : null)
+      setExpanded(id => drafts.some(d => d.taskId === id && d.expiresAt > now) ? id : '')
+      setNotice('有未完成的草稿已到期，已保存的课程和修改记录仍可查看。')
+    }
+    expire()
+    document.addEventListener('visibilitychange', expire)
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', expire) }
+  }, [drafts, resume])
   const days = Math.max(snap.tripDays ?? 0, ...snap.itinerary.map(i => i.day), 1)
   const startDate = snap.requirements.startDate?.value
   const keep = (day: number, itemId?: string) => async (values: Record<string, string>) => {
@@ -61,7 +81,7 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
     const { drafts: fresh } = await planningApi.drafts(project)
     setDrafts(fresh)
     const current = fresh.find(d => d.taskId === draft.taskId)
-    if (!current || current.version !== draft.version) throw new ChangedDraft('草稿已变更或失效，请重新核对。')
+    if (!current || current.expiresAt <= Date.now() || current.version !== draft.version) throw new ChangedDraft('草稿已变更或失效，请重新核对。')
     return current
   }
   const discard = async (draft: CourseDraft) => {
@@ -111,7 +131,7 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
     {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
     {drafts.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
       expanded={expanded === d.taskId} onAction={mode => void action(d, mode)} />)}
-    {resume && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}
+    {resume && resume.expiresAt > Date.now() && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}
       initial={resume.values} onSave={save(resume.day, resume.itemId ?? undefined)}
       onKeep={keep(resume.day, resume.itemId ?? undefined)} onCancel={() => setResume(null)} />}
     {general.map(i => <div key={i.id} className={`sp-callout ${i.severity === 'blocker' ? 'warn' : ''}`}>{i.message}</div>)}
@@ -189,6 +209,7 @@ type Action = 'resume' | 'diff' | 'discard'
 export function DraftCard({ draft, expanded, busy, onAction }: {
   draft: CourseDraft; expanded: boolean; busy: boolean; onAction: (action: Action) => void
 }) {
+  if (draft.expiresAt <= Date.now()) return null
   return <article className="sp-card">
     <b>第 {draft.day} 天 · {draft.values.title || '未命名课程'} · 私有草稿</b>
     <p className="sp-muted">最后编辑后保留七天，{new Date(draft.expiresAt).toLocaleString('zh-CN')} 到期</p>
