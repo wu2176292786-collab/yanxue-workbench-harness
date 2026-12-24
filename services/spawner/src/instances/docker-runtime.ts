@@ -199,7 +199,10 @@ export class DockerRuntime implements ContainerRuntime {
       await this.run(["volume", "inspect", name], 10_000);
       return true;
     } catch (error) {
-      if (isNotFound(error)) return false;
+      // 代理对不存在和其他归属的卷统一返回 404。本查询仅表示本归属是否可见。
+      // 仅匹配代理固定回执，不将权限、网络或删除命令错误解释为成功。
+      const detail = error instanceof Error ? error.message.trim() : "";
+      if (isNotFound(error) || /(?:^|: )yx-proxy: volume_not_found$/.test(detail)) return false;
       throw safeError(`检查数据卷 ${name}`, error);
     }
   }

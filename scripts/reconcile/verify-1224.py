@@ -32,10 +32,12 @@ def main():
     parser.add_argument('--archive', type=Path, help='second checkout of the archive branch')
     parser.add_argument('--models', action='store_true', help='also check locally staged weights')
     parser.add_argument('--material', type=Path, help='rebuilt 0.4.10 tgz')
-    parser.add_argument('--phase3', action='store_true', help='check only the reviewed stage 3 overrides against the recovery baseline')
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument('--phase3b', action='store_true', help='also check the Docker volume verification fix')
+    stage.add_argument('--phase3', action='store_true', help='check only the reviewed stage 3 overrides against the recovery baseline')
     args = parser.parse_args()
     overrides = {}
-    if args.phase3:
+    if args.phase3 or args.phase3b:
         overrides = json.loads((ROOT / 'docs/ops/phase3-guard.json').read_text())['sourceSha256']
         if set(overrides) != {
             'services/spawner/src/instances/manager.ts',
@@ -45,7 +47,13 @@ def main():
             'services/docker-api-proxy/src/validate.ts',
         }:
             raise SystemExit('Unexpected phase 3 override list')
-        check(ROOT, overrides, 'phase3')
+        if args.phase3b:
+            path = 'services/spawner/src/instances/docker-runtime.ts'
+            extra = json.loads((ROOT / 'docs/ops/phase3-recovery.json').read_text())['sourceSha256']
+            if set(extra) != {path}:
+                raise SystemExit('Unexpected phase 3b override list')
+            overrides.update(extra)
+        check(ROOT, overrides, 'phase3b' if args.phase3b else 'phase3')
     for label, group in LOCK['sourceSets'].items():
         expected = dict(group['observed'])
         expected.update(group['candidateExceptions'])

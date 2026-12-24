@@ -1,0 +1,113 @@
+{
+  "scope": "2026-12-24 isolated checks",
+  "base": "ee87182d37b3746a41836d074ba07844c76b1db6",
+  "sourceSha256": {
+    "services/spawner/src/instances/docker-runtime.ts": "8233ffd7dfec1e6b01c1dd5d4a93f322620f4df2e8fc49bf505ffbb7ae732312"
+  },
+  "readOnlyProduction": {
+    "matchingArchiveImages": [
+      "spawner",
+      "study-backend",
+      "photo-deck",
+      "study-press"
+    ],
+    "workbenches": 3,
+    "runtime": {
+      "runsc": 3
+    },
+    "instanceOwners": {
+      "legacy": 3
+    },
+    "attachedVolumeOwners": {
+      "legacy": 3
+    },
+    "spawnerDockerSocket": true,
+    "spawnerProxyConfigured": false,
+    "spawnerLearningAdminConfigured": false
+  },
+  "passed": {
+    "manager": 40,
+    "learning": 114,
+    "proxy": 152
+  },
+  "management": {
+    "defaultOwner": "yx-cloud",
+    "isolatedContainerRuntime": "runc",
+    "nativeRunscVerified": false,
+    "legacyVolumeReattached": true,
+    "otherOwnerFiltered": true,
+    "temporaryVolumeRemovedAndChecked": true
+  },
+  "learning": {
+    "queuedInOrder": [
+      "disable",
+      "enable"
+    ],
+    "oldSession": 401,
+    "outOfOrderRetry": 409,
+    "alreadyCompletedRetry": 404,
+    "automaticRetrySeconds": [
+      53,
+      40
+    ],
+    "afterEnable": "manual",
+    "afterReconsent": "shadow",
+    "pending": 0
+  },
+  "historicalCounts": {
+    "policy": 1,
+    "consent": 2,
+    "memory": 2,
+    "method": 1,
+    "ledger": 6,
+    "review": 6,
+    "candidate": 5,
+    "receipt": 3
+  },
+  "reviews": {
+    "failed": 1,
+    "done": 5
+  },
+  "historicalModes": {
+    "enrolled": "shadow",
+    "unenrolled": "off",
+    "autoApply": false
+  },
+  "volumeReadback": {
+    "workbenchSQLite": 3,
+    "archives": 34,
+    "ignoredProc": 1,
+    "image": 205,
+    "internal": 98,
+    "readBack": 22,
+    "sessions": 183,
+    "workspaceFiles": 102,
+    "unchanged": 1,
+    "entriesWithModeChecked": 1843,
+    "sessionErrors": 0,
+    "stable": 21,
+    "canary": 1
+  },
+  "rollback": {
+    "adminRevertedDuringTasks": true,
+    "pptAndBackendRevertedAfterDrain": true,
+    "candidateRestored": true,
+    "receiptAndRevisionPreserved": [
+      "content",
+      "photos"
+    ],
+    "mockCalls": {
+      "text": 1,
+      "image": 1
+    },
+    "realCalls": 0,
+    "archivedPDFs": [
+      "standard",
+      "dual-v1"
+    ],
+    "stablePlugins": 13,
+    "canaryPlugins": 14,
+    "unchangedInstancesAndWorkers": true,
+    "mockRouteChecks": 4
+  }
+}

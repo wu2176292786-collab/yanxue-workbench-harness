@@ -159,3 +159,24 @@ describe("container hardening args", () => {
     await assert.rejects(runtime.replaceTenantToken(cid, "not-a-jwt"));
   });
 });
+
+test("代理核验本归属的数据卷，只有明确的卷缺失回执才算不可见", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "yx-volume-check-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dockerBin = join(dir, "docker");
+  const runtime = new DockerRuntime({ dockerBin });
+  function reply(code) {
+    writeFileSync(dockerBin, `#!/bin/sh
+echo "Error response from daemon: yx-proxy: ${code}" >&2
+exit 1
+`, { mode: 0o700 });
+  }
+  const name = "yx-tenant-t_unit-data";
+  for (const code of ["volume_target_invalid", "container_not_found", "backend_error", "volume_not_found_extra"]) {
+    reply(code);
+    await assert.rejects(runtime.volumeExists(name), /检查数据卷/);
+  }
+  reply("volume_not_found");
+  assert.equal(await runtime.volumeExists(name), false);
+  await assert.rejects(runtime.removeVolume(name), /删除数据卷/);
+});
