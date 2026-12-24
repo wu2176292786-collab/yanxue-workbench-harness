@@ -1,3 +1,4 @@
+import { effectiveFinalIds } from './final.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
 import { directions, redactVisuals } from './visual.ts';
 import { studioSpecOf } from '../sheet.ts';
@@ -144,7 +145,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       const view = () => {
         const facts = brief();
-        return {brief: facts, directions: directions(facts), proofs: proofs({brief:facts,state:snapshot.state,assets})};
+        const source = {brief:facts,state:snapshot.state,assets};
+        return {brief:facts, directions:directions(facts), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
       };
       if (!write) {
         redactItems(snapshot.state, assets);
