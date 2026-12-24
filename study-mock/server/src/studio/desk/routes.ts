@@ -1,3 +1,6 @@
+import type { WorkspaceStore } from '../../workspaces/store.ts';
+import type { PlanningStore } from '../../planning/store.ts';
+import { briefView } from './brief.ts';
 import { createReadStream } from 'node:fs';
 import { assetFileUrl } from '../../assets/routes.ts';
 import { isAbsolute } from 'node:path';
@@ -19,6 +22,8 @@ interface Dependencies extends Pick<StudioRouteCtx, 'loadProject' | 'assertProje
   requireProjectStore(): ProjectStore;
   roleInWorkspace(req: FastifyRequest, id: string): Promise<WorkspaceRole | null>;
   workspaceIdsOf(req: FastifyRequest): Promise<string[]>;
+  workspaceStore?: WorkspaceStore;
+  planningStore?: PlanningStore;
   assetStore?: AssetStore;
   storage: StorageDriver;
 }
@@ -122,9 +127,12 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
           '?version=' + encodeURIComponent(a.updatedAt),
       }));
+      const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
+      const planning = await ctx.planningStore?.get(projectId);
       const snapshot = store.load(projectId);
+      const brief = () => briefView(project, planning, snapshot.state, team);
       const details = { projectId, project: facts(project), access, assets };
-      if (!write) return { ...details, ...snapshot };
+      if (!write) return { ...details, ...snapshot, brief: brief() };
 
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
       const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
@@ -135,6 +143,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       if (revision !== snapshot.revision) conflict();
       const now = Date.now();
       handler({
+        brief: brief(),
         state: snapshot.state, project, access, assets, now,
         asset(id, version) {
           const item = assets.find(a => a.id === id && a.version === version);
@@ -142,7 +151,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           return item;
         },
       }, payload as Record<string, unknown>);
-      return { ...details, ...store.save(projectId, snapshot, now) };
+      return { ...details, ...store.save(projectId, snapshot, now), brief: brief() };
     },
   });
 }

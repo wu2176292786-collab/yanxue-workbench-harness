@@ -1,3 +1,4 @@
+import type { Brief } from './brief.ts'
 import type { Project } from '../pages/api-projects.ts'
 import { ApiError, request } from '../pages/api.ts'
 
@@ -13,6 +14,7 @@ export async function deskEnabled(signal?: AbortSignal) {
 type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'activityDate' | 'location' | 'audience' | 'headcount' | 'courses' | 'brandColor' | 'updatedAt'>
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
+  brief?: Brief
   projectId: string
   project: DeskProject
   access: { actorId: string; role: string; canWrite: boolean }

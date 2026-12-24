@@ -1,3 +1,4 @@
+import type { Brief } from './brief.ts';
 import type { ProjectRecord } from '../../projects/store.ts';
 import type { WorkspaceRole } from '../../workspaces/model.ts';
 
@@ -18,6 +19,7 @@ export interface DeskAsset {
 }
 
 export interface DeskContext {
+  brief: Brief;
   state: Record<string, unknown>;
   project: ProjectRecord;
   access: DeskAccess;
