@@ -537,3 +537,42 @@ test('另一组的讲解不能满足本组先修，跨日全员讲解可以满�
   assert.ok(unknown.some(i => i.kind === 'pending' && /先修.*分组/.test(i.message)));
   assert.deepEqual(await check({ itemId: courseId, groupId: null }), []);
 });
+
+test('缺地点的休息不抹掉前后地点，扣除休息后可用于转场的时间必须足够', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  const plan = await send('PATCH', '', { itinerary: { upsert: [
+    { itemId: row.itemId, location: '甲地' },
+    { day: 1, title: '辨鸟', location: '乙地', startAt: '11:30', endAt: '12:00' },
+  ] } });
+  const toId = plan.json().itinerary.at(-1).itemId;
+  await send('PATCH', '', { transferEvidence: { fromId: row.itemId, toId, minutes: 30,
+    basis: '车队踏勘', validUntil: '2099-12-31', status: 'verified' } });
+  const rest = await send('PATCH', '', { itinerary: { upsert: [
+    { day: 1, title: '休息', kind: 'rest', startAt: '11:00', endAt: '11:10' },
+  ] } });
+  assert.equal(rest.statusCode, 200, rest.body);
+  const denied = await submit({ itemId: row.itemId, assessment: '分享观察' });
+  assert.equal(denied.statusCode, 409);
+  assert.match(denied.json().message, /20 分钟.*30 分钟.*车队踏勘/);
+  assert.equal((await snap()).revision, rest.json().revision);
+});
+
+test('同场馆多份有效依据不能解除已核实的限额与不可用档期', async () => {
+  const { send, submit, row } = await courseProject();
+  const venue = { name: '候鸟馆', category: 'base', capacity: '80', availability: 'confirmed',
+    venueDate: '2027-04-12', venueValidUntil: '2099-12-31' };
+  const result = await send('PATCH', '', { itinerary: { upsert: [{ itemId: row.itemId, location: '候鸟馆' }] },
+    resources: { upsert: ['预约单甲', '预约单乙'].map(evidenceRef => ({ ...venue, evidenceRef })) } });
+  const edit = () => submit({ itemId: row.itemId, assessment: '分享观察' });
+  const denied = await edit();
+  assert.equal(denied.statusCode, 409);
+  assert.match(denied.json().message, /120 人.*80 人/);
+  const [a,b] = result.json().resources;
+  await send('PATCH', '', { resources: { upsert: [{ resourceId: a.resourceId, capacity: '120' },
+    { resourceId: b.resourceId, capacity: '150', availability: 'unavailable' }] } });
+  const unavailable = await edit();
+  assert.equal(unavailable.statusCode, 409);
+  assert.match(unavailable.json().message, /档期不可用/);
+  const pending = await send('PATCH', '', { resources: { upsert: [{ resourceId: b.resourceId, availability: 'confirmed' }] } });
+  assert.equal(pending.json().quality.courseChecks[0].kind, 'pending');
+});

@@ -18,17 +18,24 @@ export function venueViews(doc: PlanningDoc, today: string) {
       const dated = matches.filter(r => r.venueDate === date);
       const applicable = dated.filter(r => !r.venueStart || !r.venueEnd || (r.availability === 'unavailable'
         ? startAt < r.venueEnd && endAt > r.venueStart : startAt >= r.venueStart && endAt <= r.venueEnd));
-      const r = applicable.length === 1 ? applicable[0] : dated.length === 1 ? dated[0] : matches.length === 1 ? matches[0] : undefined;
-      const reason = !matches.length ? '请在资源计调登记同名场馆'
-        : !r ? '同名场馆依据不唯一'
-        : !r.evidenceRef || !r.venueDate || !r.venueValidUntil ? '缺少场馆核实依据或适用日期'
-        : date !== r.venueDate ? '依据不适用于活动日期'
+      const valid = applicable.filter(r => r.evidenceRef && r.venueValidUntil && date &&
+        r.venueValidUntil >= today && r.venueValidUntil >= date);
+      const reason = valid.length ? null : !matches.length ? '请在资源计调登记同名场馆'
+        : !dated.length ? '依据不适用于活动日期'
         : !applicable.length ? '依据未覆盖本次时段'
-        : r.venueValidUntil < today || r.venueValidUntil < date ? '依据已过期或未覆盖活动日' : null;
-      const capacity = !reason && r?.capacity?.match(/^([1-9]\d{0,5})\s*人?$/);
+        : applicable.some(r => r.evidenceRef && r.venueValidUntil) ? '依据已过期或未覆盖活动日'
+        : '缺少场馆核实依据或适用日期';
+      const limits = new Set(valid.flatMap(r => {
+        const match = r.capacity?.match(/^([1-9]\d{0,5})\s*人?$/);
+        return match ? [Number(match[1])] : [];
+      }));
+      const r = valid.length === 1 ? valid[0] : matches.length === 1 ? matches[0] : undefined;
+      const basis = valid.map(v => v.evidenceRef).join('、');
       return { itemId, day, startAt, endAt, date, title, ...(r && { resourceId: r.resourceId }), name, reason,
-        ...(r?.evidenceRef && { basis: r.evidenceRef }), size: verifiedGroup(item) ? item.groupSize ?? null : total,
-        capacity: capacity ? Number(capacity[1]) : null, availability: reason ? 'unknown' : r?.availability ?? 'unknown' };
+        ...(basis && { basis }), size: verifiedGroup(item) ? item.groupSize ?? null : total,
+        capacity: limits.size ? Math.min(...limits) : null, conflictingLimits: limits.size > 1,
+        availability: valid.some(v => v.availability === 'unavailable') ? 'unavailable'
+          : valid.some(v => v.availability === 'confirmed') ? 'confirmed' : 'unknown' };
     });
   });
   // 入场时刻才会增加人数。只合计此刻在场的人，避免把首尾相接的两批都计入中间的长课。
@@ -53,6 +60,7 @@ export function venueChecks(doc: PlanningDoc, today: string): CourseCheck[] {
     }
     if (!capacity || !attending) add('pending', 'capacity_pending', '容量待核实，请在资源计调核实人数及接待上限');
     else if (attending > capacity) add('block', 'capacity_short', `容量仅 ${capacity} 人，请调整场馆或核实分组轮转`);
+    else if (v.conflictingLimits) add('pending', 'capacity_pending', '多份容量依据不一致，请核实接待上限');
     if (availability === 'unavailable') add('block', 'venue_unavailable', '档期不可用，请调整日期或更换场馆');
     else if (availability !== 'confirmed') add('pending', 'venue_pending', '档期待核实，请联系场馆确认');
   }
