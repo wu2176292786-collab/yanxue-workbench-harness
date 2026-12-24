@@ -187,7 +187,7 @@ function courseConfirmation(restricted: unknown, locked = false) {
   }))
   const details: string[] = []
   for (const row of Array.isArray(restricted) ? restricted : []) {
-    if (typeof row?.itemId !== 'string' || !/^it_[A-Za-z0-9_-]{1,37}$/.test(row.itemId)) continue
+    if (typeof row?.itemId !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(row.itemId)) continue
     if (row.reason === 'locked') {
       details.push(`${row.itemId}（整课已锁定）`)
       continue

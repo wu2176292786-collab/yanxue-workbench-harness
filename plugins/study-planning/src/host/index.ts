@@ -102,6 +102,16 @@ async function retryDraftSave<T>(check: () => void, save: () => Promise<T>) {
   }
 }
 
+function validCourseReceipt(snap: any, expected: number) {
+  if (!Number.isSafeInteger(snap?.revision) || !Number.isSafeInteger(expected) || expected < 0 || snap.error || snap.unverified) return false
+  if (snap.replayed === true) return (snap.changed === false || snap.changed === undefined) &&
+    snap.savedRevision === expected + 1 && snap.revision >= snap.savedRevision
+  if (snap.replayed !== undefined && snap.replayed !== false) return false
+  if (snap.changed === false) return snap.revision === expected && snap.savedRevision === undefined
+  return snap.changed === true && snap.revision === expected + 1 &&
+    (snap.savedRevision === undefined || snap.savedRevision === snap.revision)
+}
+
 export function apply(ctx: Context, config: Config = {}): void {
   const base = config.studyApiBase ?? process.env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896'
   // confirmMode 以前控制「覆盖已确认内容」的审批弹窗。那条路已经取消（已确认的内容只能由用户在工作台里改），
@@ -455,7 +465,10 @@ export function apply(ctx: Context, config: Config = {}): void {
         }
       }
       let snap = check
-        ? await retryDraftSave(check, () => write('PATCH', path, body, { ...exec, draftProjectId: args.projectId }))
+        ? await retryDraftSave(check, async () => {
+            const raw = await call('PATCH', path, body, { ...exec, draftProjectId: args.projectId })
+            return validCourseReceipt(raw, args.expectedRevision) ? expertReceipt(raw, exec.access!) : undefined
+          })
         : await write('PATCH', path, body, exec)
       if (check && snap === undefined) {
         check()
@@ -471,8 +484,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         } finally { check() }
         if (evidence?.projectId && evidence.projectId !== args.projectId) throw new Error('当前无法继续处理这项修改。')
         const revision = evidence?.projectId && Number.isSafeInteger(evidence.revision) ? evidence.revision : undefined
-        if (revision === undefined || evidence.replayed !== true || evidence.savedRevision !== args.expectedRevision + 1 ||
-            evidence.savedRevision > revision) {
+        if (revision === undefined || evidence.replayed !== true || !validCourseReceipt(evidence, args.expectedRevision)) {
           return expertResult({ projectId: args.projectId, unverified: true, batch: body.idempotencyKey,
             ...(revision === undefined ? {} : { revision }) },
             '保存结果待核实。请先核对当前课程，不要自动重新提交或重新生成。')

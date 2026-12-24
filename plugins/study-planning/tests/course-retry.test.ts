@@ -264,3 +264,26 @@ test('原批建议因同字段冲突或无关变化暂停，专家只获知核�
     assert.equal(count, 1)
   }
 })
+
+test('缺少结果或项目版本不一致的课程回执只能只读核对，不能宣告已保存或无变化', async () => {
+  for (const result of [{}, { changed: true, revision: 9 }, { changed: false }, { replayed: true, savedRevision: 4 },
+    { changed: true, savedRevision: 9 }, { changed: true, replayed: true, savedRevision: 8 }]) {
+    const run = fixture(async (_, init) => Response.json({ projectId: 'p_1', revision: 8,
+      ...(init?.method === 'GET' ? { unverified: true } : result) }))
+    const response = await run(draft())
+    assert.equal(response.unverified, true)
+    assert.doesNotMatch(response.text, /已保存|没有变化/)
+  }
+})
+
+test('受限课程允许合法旧版编号，排除带分隔符或超长的编号', async () => {
+  const run = fixture(async () => Response.json({ error: 'course_locked', restricted: [
+    { itemId: 'legacy-001', reason: 'locked' }, { itemId: 'legacy/002', reason: 'locked' },
+    { itemId: 'x'.repeat(41), reason: 'locked' },
+  ] }, { status: 409 }))
+  await assert.rejects(run(draft()), (error: Error) => {
+    assert.match(error.message, /legacy-001.*锁定/)
+    assert.doesNotMatch(error.message, /002|xxx/)
+    return true
+  })
+})

@@ -172,7 +172,7 @@ test('显式复制到正文的联系方式与报价不能从允许的方案和�
 
 test('课程师修改已有行程先核对同版原类型，不能把交通改为课程或混入越权项', async () => {
   const methods: string[] = []
-  const run = fixture({ ...snap, itinerary: [{ itemId: 'it_1', kind: 'course' }, { itemId: 'it_2', kind: 'transfer' }] }, 200, methods)
+  const run = fixture({ ...snap, changed: false, itinerary: [{ itemId: 'it_1', kind: 'course' }, { itemId: 'it_2', kind: 'transfer' }] }, 200, methods)
   const update = (upsert: unknown[], expectedRevision = 7) =>
     run('course-designer', 'update', { expectedRevision, itinerary: { upsert } })
   for (const rows of [
@@ -182,8 +182,8 @@ test('课程师修改已有行程先核对同版原类型，不能把交通改�
     [{ itemId: 'it_1', kind: 'meal' }],
   ]) await assert.rejects(update(rows), /课程/)
   assert.ok(!methods.includes('PATCH'))
-  await assert.rejects(update([{ itemId: 'it_1', title: '观鸟' }], 6), /版本/)
-  assert.deepEqual(methods.slice(-2), ['GET', 'PATCH'])
+  assert.equal((await update([{ itemId: 'it_1', title: '观鸟' }], 6)).unverified, true)
+  assert.deepEqual(methods.slice(-3), ['GET', 'PATCH', 'GET'])
   methods.length = 0
   await update([{ itemId: 'it_1', title: '观鸟' }])
   await update([{ title: '测绘', kind: 'course' }])
@@ -291,7 +291,7 @@ test('课程工具只解释白名单冲突时段和转场分钟，不回显核�
     assert.doesNotMatch(err.message, privateData)
     return true
   })
-  const pending = fixture({ ...snap, changed: true, courseChecks: [{ kind: 'pending', message: '内部备注',
+  const pending = fixture({ ...snap, revision: 8, changed: true, courseChecks: [{ kind: 'pending', message: '内部备注',
     expert: { ...expert, code: 'transfer_pending', previousEndAt: '09:40', available: 20 } }] })
   const receipt = await pending('course-designer', 'update', input)
   assert.match(receipt.text, /已保存.*转场.*待核实/s)
@@ -328,13 +328,13 @@ test('仅剩项目内容时专家只读核对当前课程，不推测原批次�
 test('课程工具区分容量未知、超限和通过，不能替人核实或读取依据', async () => {
   const input = { expectedRevision: 7, itinerary: { upsert: [{ title: '标本课', location: '候鸟馆', day: 1, startAt: '10:00', endAt: '11:00' }] } }
   const expert = { day: 1, startAt: '10:00', endAt: '11:00', required: 120, basis: '内部备注' }
-  const pending = fixture({ ...snap, changed: true, courseChecks: ['capacity_pending', 'venue_pending'].map(code => ({ expert: { ...expert, code } })) })
+  const pending = fixture({ ...snap, revision: 8, changed: true, courseChecks: ['capacity_pending', 'venue_pending'].map(code => ({ expert: { ...expert, code } })) })
   const receipt = await pending('course-designer', 'update', input)
   assert.match(receipt.text, /120 人.*容量待核实.*档期待核实/s)
   assert.doesNotMatch(receipt.text, /内部备注/)
   const denied = fixture({ error: 'course_infeasible', courseChecks: [{ expert: { ...expert, code: 'capacity_short', available: 80 } }] }, 409)
   await assert.rejects(denied('course-designer', 'update', input), /120 人.*80 人.*轮转/)
-  const approved = fixture({ ...snap, changed: true, courseChecks: [] })
+  const approved = fixture({ ...snap, revision: 8, changed: true, courseChecks: [] })
   assert.doesNotMatch((await approved('course-designer', 'update', input)).text, /容量待核实|容量不足/)
   await assert.rejects(approved('course-designer', 'update', { ...input, resources: { upsert: [{ availability: 'confirmed' }] } }))
 })
@@ -350,7 +350,7 @@ test('课程工具区分先修缺失、逆序、待核实和教学建议，不�
       return true
     })
   }
-  const save = fixture({ ...snap, changed: true, courseChecks: ['prerequisite_pending', 'objective_vague', 'activity_single'].map(check) })
+  const save = fixture({ ...snap, revision: 8, changed: true, courseChecks: ['prerequisite_pending', 'objective_vague', 'activity_single'].map(check) })
   const receipt = await save('course-designer', 'update', input)
   assert.match(receipt.text, /已保存.*先修.*待核实.*交付.*教学建议.*目标.*活动/s)
   assert.doesNotMatch(receipt.text, /内部/)
