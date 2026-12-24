@@ -1,3 +1,7 @@
+import { studioSpecOf } from '../sheet.ts';
+import type { WorkspaceStore } from '../../workspaces/store.ts';
+import type { PlanningStore } from '../../planning/store.ts';
+import { briefView } from './brief.ts';
 import { createReadStream } from 'node:fs';
 import { assetFileUrl } from '../../assets/routes.ts';
 import { isAbsolute } from 'node:path';
@@ -20,6 +24,8 @@ interface Dependencies extends Pick<StudioRouteCtx, 'loadProject' | 'assertProje
   requireProjectStore(): ProjectStore;
   roleInWorkspace(req: FastifyRequest, id: string): Promise<WorkspaceRole | null>;
   workspaceIdsOf(req: FastifyRequest): Promise<string[]>;
+  workspaceStore?: WorkspaceStore;
+  planningStore?: PlanningStore;
   assetStore?: AssetStore;
   storage: StorageDriver;
 }
@@ -123,13 +129,20 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
           '?version=' + encodeURIComponent(a.updatedAt),
       }));
-      const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
-        .map(({id, materialId, quantity}) => ({id, materialId, quantity}));
+      const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
+      const planning = await ctx.planningStore?.get(projectId);
       const snapshot = store.load(projectId);
+      const brief = () => briefView(project, planning, snapshot.state, team);
+      const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
+        .map(row => {
+          const {id, materialId, quantity} = row;
+          const spec = studioSpecOf(row)?.spec;
+          return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
+        });
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       if (!write) {
         redactItems(snapshot.state, assets);
-        return { ...details, ...snapshot };
+        return { ...details, ...snapshot, brief: brief() };
       }
 
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
@@ -141,6 +154,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       if (revision !== snapshot.revision) conflict();
       const now = Date.now();
       handler({
+        brief: brief(),
         state: snapshot.state, project, access, assets, sheetRows, now,
         asset(id, version) {
           const item = assets.find(a => a.id === id && a.version === version);
@@ -150,7 +164,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       }, payload as Record<string, unknown>);
       const saved = store.save(projectId, snapshot, now);
       redactItems(saved.state, assets);
-      return { ...details, ...saved };
+      return { ...details, ...saved, brief: brief() };
     },
   });
 }

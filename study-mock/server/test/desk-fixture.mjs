@@ -13,6 +13,7 @@ Object.assign(process.env, {
   AUTH_REQUIRED: 'false', NODE_ENV: 'test', YX_LOCAL_TRUST_BROWSER: '1', YX_DATA_DIR: root,
 });
 const { buildApp } = await import('../src/app.ts');
+const { JsonlPlanningStore } = await import('../src/planning/store.ts');
 const { JsonlProjectStore } = await import('../src/projects/store.ts');
 const { JsonlAssetStore } = await import('../src/assets/store.ts');
 const { JsonlWorkspaceStore } = await import('../src/workspaces/store.ts');
@@ -40,6 +41,7 @@ export async function freshDesk(t, options = {}) {
   const workspaceStore = new JsonlWorkspaceStore(join(dir, 'workspaces.jsonl'));
   const deps = {
     workspaceStore,
+    planningStore: new JsonlPlanningStore(join(dir,'planning.jsonl')),
     projectStore, assetStore, storage, authStore: new MemoryAuthStore(),
     smsSender: new LogSmsSender(), drivers: { storage:'local', authStore:'memory' },
   };

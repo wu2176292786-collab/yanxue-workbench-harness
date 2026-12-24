@@ -1221,6 +1221,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   registerTelemetry(app, { sink: deps.telemetry, tenantIdOf });
   registerDeskRoutes(app, {
+    workspaceStore: deps.workspaceStore,
+    planningStore: deps.planningStore,
     loadProject, assertProjectWrite, requireProjectStore, workspaceIdsOf, roleInWorkspace,
     assetStore: deps.assetStore, storage,
   });
