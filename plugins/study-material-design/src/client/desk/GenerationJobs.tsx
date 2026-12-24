@@ -1,14 +1,21 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import type { DeskContextValue } from './context.tsx'
 import { quotes } from './quotes.ts'
 
+const labels={
+  succeeded:'模拟完成', unknown:'待核实，禁止重发', queued:'排队中', dispatched:'已派单',
+  processing:'处理中', failed:'明确失败', cancelled:'已取消',
+}
 interface Job {
   id:string
   quoteId:string
   lineId:string
   itemId:string|null
   version:number
-  status:'succeeded'|'unknown'
+  createdAt:number
+  status:keyof typeof labels
+  timeline?: {at:number; status:keyof typeof labels}[]
+  reason?:string
   results:string[]
   receiptId?:string
   cost:number
@@ -24,34 +31,69 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
   const q=history.at(-1)
   const jobs=(doc.state.jobs ?? []) as Job[]
   const ledger=(doc.state.testLedger ?? []) as Charge[]
-  const line=q?.status==='approved' && q.mode!=='batch' ? q.lines[0] : undefined
+  const line=q?.status==='approved' ? q.lines[0] : undefined
   const available=line && !jobs.some(j=>j.lineId===line.id)
-  const blocked=available && jobs.some(j=>j.itemId===line.itemId && j.status==='unknown')
+  const active=jobs.some(j=>['queued','dispatched','processing'].includes(j.status))
+  const blocked=available && (q!.cap>(doc.generation?.balance ?? 0) ||
+    jobs.some(j=>q!.lines.some(l=>l.itemId===j.itemId) && ['queued','dispatched','processing','unknown'].includes(j.status)))
+  const [offline,setOffline]=useState(false)
+  useEffect(()=>{
+    if (!active || !doc.generation?.canQuote) return
+    let live=true
+    const lost=()=>setOffline(true)
+    const sync=()=>{ void reload().then(()=>{if(live)setOffline(false)},()=>{if(live)lost()}) }
+    const timer=window.setInterval(sync,800)
+    window.addEventListener('online',sync)
+    window.addEventListener('offline',lost)
+    return ()=>{
+      live=false
+      window.clearInterval(timer)
+      window.removeEventListener('online',sync)
+      window.removeEventListener('offline',lost)
+    }
+  },[active,reload,doc.generation?.canQuote])
   if (!doc.generation?.canQuote || (!jobs.length && !available)) return null
 
-  const perform=async (submit:boolean)=>{
+  const perform=async (command?:string,payload:Record<string,unknown>={})=>{
     setBusy(true)
     setError('')
     try {
-      if (submit && q && line) await run('submitGeneration',{quoteId:q.id,lineId:line.id,entry})
+      if (command) await run(command,payload)
       else await reload()
     } catch (err) {
       setError((err instanceof Error ? err.message : '连接中断')+'。请先刷新任务核对结果。')
     } finally {setBusy(false)}
   }
   const content=<>
-    {available && <p>
+    {active && <p role="status">{offline?'离线，任务进度暂未同步，重连后自动查询':'可关闭页面，后台将继续执行。已派单以实际回执为准，不保证退款。'}</p>}
+    {available && q?.mode==='batch' ? <div>
+      {entry==='studio' && q.lines.map(l=><p key={l.id}>{l.name} · 第 {l.version} 版 · {l.spec} · {l.model} · {l.quantity} 张 · {l.cost} 分</p>)}
+      <button type="button" className="md-primary" disabled={busy||dirty||blocked}
+        onClick={()=>void perform('submitBatch',{quoteId:q.id,lineIds:q.lines.map(l=>l.id),entry})}>
+        提交整套模拟生成 · {q.lines.length} 件 · 上限 {q.cap} 分</button>
+    </div> : available && <p>
       {line.name} · 第 {line.version} 版 · {line.spec} · {line.quantity} 张 · 上限 {line.cost} 测试积分
       {' '}<button type="button" className="md-primary" disabled={busy||dirty||blocked}
-        onClick={()=>void perform(true)}>提交模拟生成</button>
+        onClick={()=>void perform('submitGeneration',{quoteId:q!.id,lineId:line.id,entry})}>提交模拟生成</button>
     </p>}
-    <button type="button" disabled={busy} onClick={()=>void perform(false)}>刷新任务</button>
+    <button type="button" disabled={busy} onClick={()=>void perform()}>刷新任务</button>
     {error && <p role="alert">{error}</p>}
-    {jobs.slice().reverse().map(j=>{
-      const source=history.find(h=>h.id===j.quoteId)?.lines.find(l=>l.id===j.lineId)
+    {blocked && <p role="alert">请检查余额及执行中、待核实的任务。</p>}
+    {jobs.slice().sort((a,b)=>b.createdAt-a.createdAt).map(j=>{
+      const batch=history.find(h=>h.id===j.quoteId)
+      const source=batch?.lines.find(l=>l.id===j.lineId)
+      const held=['dispatched','processing','unknown'].includes(j.status)
       const charge=ledger.find(c=>c.jobId===j.id)
       return <article key={j.id} style={{paddingBlock:10,borderBottom:'1px solid #d9e2f2'}}>
-        <strong>{source?.name} · 第 {j.version} 版 · {j.status==='unknown'?'待核实，禁止重发':'模拟完成'}</strong>
+        <strong>{source?.name} · 第 {j.version} 版 · {labels[j.status]}</strong>
+        {j.reason && <p>{j.reason}</p>}
+        {j.status==='queued' && <button type="button" disabled={busy} onClick={()=>void perform('cancelBatchJob',{jobId:j.id})}>取消排队</button>}
+        {j.status==='failed' && batch && source && entry==='desk' && !active && !available && q?.status!=='pending' &&
+          <button type="button" disabled={busy||dirty} onClick={()=>void perform('quoteGeneration',{
+            mode:'batch',visualVersion:batch.visualVersion,lines:[source],
+          })}>仅此件重新报价</button>}
+        {batch?.mode==='batch' && <div>批次 {batch.id}</div>}
+        {j.timeline && <small>{j.timeline.map(e=>labels[e.status]+' '+new Date(e.at).toLocaleTimeString('zh-CN')).join(' → ')}</small>}
         <div>任务 {j.id}</div>
         <small>批准行 {j.lineId}</small>
         {j.receiptId && <div>模拟回执 {j.receiptId}</div>}
@@ -63,7 +105,7 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
           </div>
         })}
         {charge ? <small>流水 {charge.id} · 已扣 {charge.amount} 测试积分</small>
-          : <small>尚未扣款，预留 {j.cost} 测试积分</small>}
+          : held ? <small>尚未扣款，预留 {j.cost} 测试积分</small> : <small>未扣款，未占额</small>}
       </article>
     })}
   </>

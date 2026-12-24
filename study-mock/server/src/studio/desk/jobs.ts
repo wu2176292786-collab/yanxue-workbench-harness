@@ -15,7 +15,9 @@ export interface GenerationJob {
   actorId: string;
   entry: 'studio' | 'desk';
   createdAt: number;
-  status: 'succeeded' | 'unknown';
+  status: 'succeeded' | 'unknown' | 'queued' | 'dispatched' | 'processing' | 'failed' | 'cancelled';
+  timeline?: {status: GenerationJob['status']; at:number}[];
+  reason?: string;
   cost: number;
   receiptId?: string;
   results: string[];
@@ -23,6 +25,8 @@ export interface GenerationJob {
 interface Dispatch { id:string; jobId:string; lineId:string; at:number }
 interface Charge extends Dispatch { receiptId:string; amount:number }
 export const jobs = (state:State) => (state.jobs ?? []) as GenerationJob[];
+
+export const unresolved = (job:GenerationJob) => ['queued','dispatched','processing','unknown'].includes(job.status);
 
 export function createJob(ctx:DeskContext, quote:Quote, line:QuoteLine, entry:GenerationJob['entry']) {
   const job: GenerationJob = {
@@ -47,12 +51,12 @@ export function settleTest(state:State, job:GenerationJob, receiptId:string, now
 }
 
 // 本地模拟器只产出测试结果编号。调用记录、回执和流水随同一次 SQLite 事务提交，无网络副作用。
-export function dispatchTest(state:State, job:GenerationJob, now:number) {
+export function dispatchTest(state:State, job:GenerationJob, now:number, deferred=false) {
   const calls=(state.testDispatches ?? []) as Dispatch[];
   if (calls.some(row=>row.lineId===job.lineId)) return;
   state.testDispatches=[...calls,{id:randomUUID(),jobId:job.id,lineId:job.lineId,at:now}];
   state.testHeld=Number(state.testHeld ?? 0)+job.cost;
-  if (process.env.YX_DESK_TEST_OUTCOME==='unknown') return;
+  if (deferred || process.env.YX_DESK_TEST_OUTCOME==='unknown') return;
   const receiptId=randomUUID();
   settleTest(state,job,receiptId,now);
   if (process.env.YX_DESK_TEST_REPEAT_RECEIPT==='1') settleTest(state,job,receiptId,now);
@@ -65,8 +69,8 @@ export function submitGeneration(ctx:DeskContext, {quoteId,lineId,entry}:Record<
   if (!current) throw new HttpError(409,'revision_conflict','项目已修改，请刷新核对批准内容');
   const {quote,line}=requireApprovedLine(ctx,quoteId,lineId);
   if (quote.mode==='batch') throw new HttpError(409,'batch_required','请从整套清单提交');
-  if (jobs(ctx.state).some(j=>j.itemId===line.itemId && j.status==='unknown')) {
-    throw new HttpError(409,'generation_unknown','此件接单情况待核实，暂不可重发');
+  if (jobs(ctx.state).some(j=>j.itemId===line.itemId && unresolved(j))) {
+    throw new HttpError(409,'generation_unknown','此件仍在执行或待核实，暂不可重发');
   }
   dispatchTest(ctx.state,createJob(ctx,quote,line,entry),ctx.now);
   return true;
