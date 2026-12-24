@@ -1,3 +1,4 @@
+import { courseChecks } from './course-checks.ts';
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
 import { registerCourseDrafts } from './course-drafts.ts';
 import { checkCourseDraft, courseBatch, replayCourse } from './course-receipt.ts';
@@ -185,7 +186,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
         }
       }
     }
-    if (receipt) return { projectId: project.projectId, revision: result.doc.revision, savedRevision: receipt.savedRevision, changed: true };
+    if (receipt) return { projectId: project.projectId, revision: result.doc.revision, savedRevision: receipt.savedRevision, changed: true,
+      courseChecks: courseChecks(result.doc, beijingDay(now())).map(({ kind, expert }) => ({ kind, expert })) };
     return { ...await planningView(req, project, result.doc), changed: true, projectSync, ...result.extra };
   };
 

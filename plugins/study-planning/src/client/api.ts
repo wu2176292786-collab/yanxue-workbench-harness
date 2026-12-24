@@ -25,7 +25,19 @@ export interface RequirementField {
   updatedAt: number
 }
 
+export interface TransferView {
+  fromId: string
+  toId: string
+  origin: string
+  destination: string
+  available: number
+  reason: string | null
+  evidence?: { minutes: number; basis: string; validUntil: string }
+}
+
 export interface ItineraryItem {
+  groupId?: string
+  groupEvidence?: string
   itemId: string
   day: number
   startAt: string
@@ -200,6 +212,7 @@ export interface Snapshot {
   fields: Record<string, FieldSpec>
   requirements: Record<string, RequirementField>
   itinerary: ItineraryItem[]
+  transfers?: TransferView[]
   resources: ResourceSelection[]
   budgetItems: BudgetItem[]
   /** 路线车程查询记录（真实地图查询结果）；旧后端没有这个字段。 */

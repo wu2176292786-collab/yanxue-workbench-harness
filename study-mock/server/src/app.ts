@@ -20,6 +20,7 @@ import { extname, join, normalize } from 'node:path';
 import { config, DATA_DIR, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
 import { negotiateImageFile } from './image-opt.ts';
 import { HttpError } from './errors.ts';
+import { CourseInfeasible } from './planning/course-checks.ts';
 import { CourseConfirmationRequired } from './planning/course-fields.ts';
 import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
 import type { StorageDriver, CosStorageDriver } from './storage/index.ts';
@@ -255,6 +256,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError || err instanceof AuthError || err instanceof ProjectError) {
       void reply.status(err.status).send({ error: err.code, message: err.message,
+        ...(err instanceof CourseInfeasible ? { courseChecks: err.courseChecks } : {}),
         ...(err instanceof CourseConfirmationRequired ? { restricted: err.restricted } : {}),
       });
       return;

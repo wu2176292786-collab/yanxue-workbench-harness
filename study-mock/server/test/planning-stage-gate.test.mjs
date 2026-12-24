@@ -290,3 +290,76 @@ test('课程批次拒绝替换内容、版本、项目、主体以及删除或�
   }
   assert.equal((await snap()).revision, 3);
 });
+
+test('课程试算覆盖整天的嵌套、交通、餐饮、休息及天数边界，冲突整批不落盘', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  const manual = await send('PATCH', '', { requirements: { endDate: '2027-04-12' }, itinerary: { upsert: [
+    { day: 1, kind: 'transfer', title: '接驳', startAt: '11:00', endAt: '11:30' },
+    { day: 1, kind: 'meal', title: '午饭', startAt: '11:30', endAt: '12:00' },
+    { day: 1, kind: 'rest', title: '休息', startAt: '12:00', endAt: '13:00' },
+  ] } });
+  assert.equal(manual.statusCode, 200);
+  const before = await snap();
+  const rejected = await submit({ itemId: row.itemId, objective: '调整' },
+    { day: 1, title: '全天', startAt: '08:00', endAt: '13:00' });
+  assert.equal(rejected.statusCode, 409);
+  assert.equal(rejected.json().error, 'course_infeasible');
+  const details = rejected.json().courseChecks.map(i => i.message).join(' ');
+  for (const name of ['接驳', '午饭', '休息', '湿地观鸟课', '08:00', '2027-04-12']) assert.ok(details.includes(name), details);
+  for (const invalid of [{ startAt: '11:00' }, { startAt: '12:00' }, { day: 2 }]) {
+    const result = await submit({ ...COURSE.upsert[0], ...invalid });
+    assert.equal(result.statusCode, 409, result.body);
+  }
+  const after = await snap();
+  for (const field of ['revision', 'itinerary', 'events']) assert.deepEqual(after[field], before[field]);
+});
+
+test('转场待核只暂停交付，人工核实后重算时长，含交通段不重复扣减，地点改变证据失效', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  await send('PATCH', '', { itinerary: { upsert: [
+    { itemId: row.itemId, location: '甲馆' },
+    { day: 1, title: '乘车', kind: 'transfer', startAt: '11:00', endAt: '11:20' },
+  ] } });
+  const saved = await submit({ day: 1, title: '辨鸟', location: '乙馆', startAt: '11:20', endAt: '12:00' });
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.json().courseChecks[0].expert.code, 'transfer_pending');
+  const initial = await snap();
+  const toId = initial.itinerary.at(-1).itemId;
+  assert.ok(initial.quality.issues.some(i => i.deliveryOnly && i.ref === toId && /转场.*20 分钟.*待核实/.test(i.message)));
+  assert.equal((await send('POST', '/stages/curriculum/confirm', {})).statusCode, 200);
+  assert.equal((await send('POST', '/stages/delivery/confirm', {})).statusCode, 409);
+  await send('POST', '/ahead', { through: 'curriculum' });
+  const evidence = { fromId: row.itemId, toId, minutes: 30, basis: '车队踏勘', validUntil: '2099-12-31', status: 'verified' };
+  const verify = (patch, headers) => send('PATCH', '', { transferEvidence: { ...evidence, ...patch } }, headers);
+  assert.equal((await verify({}, AGENT)).statusCode, 403);
+  for (const patch of [{ status: 'estimate' }, { validUntil: '2020-01-01' }]) {
+    const res = await verify(patch);
+    assert.equal(res.json().quality.courseChecks[0].kind, 'pending');
+  }
+  const verified = await verify({});
+  assert.equal(verified.json().quality.courseChecks[0].kind, 'block');
+  const fail = await submit({ itemId: row.itemId, assessment: '分享观察' });
+  assert.equal(fail.statusCode, 409);
+  assert.match(fail.json().message, /20 分钟.*30 分钟.*车队踏勘/);
+  assert.equal((await snap()).revision, verified.json().revision);
+  const edit = patch => send('PATCH', '', { itinerary: { upsert: [{ itemId: toId, ...patch }] } });
+  const ok = await edit({ startAt: '11:30' });
+  assert.ok(!ok.json().quality.issues.some(i => i.ref === toId && /转场/.test(i.message)));
+  assert.equal((await submit({ itemId: row.itemId, assessment: '分享观察' })).statusCode, 200);
+  const moved = await edit({ location: '丙馆' });
+  assert.match(moved.json().quality.courseChecks[0].message, /失效/);
+});
+
+test('无人工分组依据不允许并行，核实后的不同组可并行，全员活动仍需检查', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  const items = [{ itemId: row.itemId, groupId: '甲' }, { ...COURSE.upsert[0], groupId: '乙', title: '画鸟' }];
+  const manual = await send('PATCH', '', { itinerary: { upsert: items } });
+  assert.equal(manual.statusCode, 200);
+  const edit = { itemId: row.itemId, assessment: '展示' };
+  assert.equal((await submit(edit)).statusCode, 409);
+  const upsert = (await snap()).itinerary.map(({ itemId }) => ({ itemId, groupEvidence: '校方排班表' }));
+  assert.equal((await send('PATCH', '', { itinerary: { upsert } }, AGENT)).statusCode, 403);
+  assert.equal((await send('PATCH', '', { itinerary: { upsert } })).statusCode, 200);
+  assert.equal((await submit(edit)).statusCode, 200);
+  assert.equal((await submit({ ...COURSE.upsert[0], title: '集体观察' })).statusCode, 409);
+});

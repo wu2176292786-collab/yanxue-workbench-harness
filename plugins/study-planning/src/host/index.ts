@@ -115,7 +115,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     let json: any = {}
     try { json = text ? JSON.parse(text) : {} } catch { json = {} }
     if (!response.ok) throw new Error(access !== undefined
-      ? expertError(json?.error, response.status, access.action === 'course' ? json?.restricted : undefined)
+      ? expertError(json?.error, response.status, access.action === 'course' ? json?.restricted : undefined,
+          access.action === 'course' ? json?.courseChecks : undefined)
       : String(json.message ?? `研学数据后端返回 ${response.status}`))
     return json
   }

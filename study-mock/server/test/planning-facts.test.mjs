@@ -159,7 +159,7 @@ test('新增的确定性规则：师生比、周一闭馆、天数和住宿、�
   assert.ok(messages(planned({ activityDate: '2027-04-13 至 2027-04-14' })).includes('G1 warning 活动共 2 天，资源和预算里都没有住宿'));
   // 两个环节地点不同、首尾相接。
   const jump = applyPatch(planned(), { itinerary: { upsert: [{ day: 1, startAt: '11:40', endAt: '12:30', title: '午餐', kind: 'meal', location: '园区外餐厅' }] } }, 'user', 5).doc;
-  assert.ok(messages(jump).includes('G1 warning 第 1 天「湿地观鸟课」（东滩湿地公园）一结束就是「午餐」（园区外餐厅），两处地点不同，中间没有留路上的时间'));
+  assert.ok(messages(jump).some(m => /G1 blocker .*湿地观鸟课.*午餐.*转场.*可用 0 分钟.*待核实/.test(m)));
 });
 
 test('助手在课程安排里再抄一张行程表会被拒绝；写叙述、用户自己写表格不受影响', () => {

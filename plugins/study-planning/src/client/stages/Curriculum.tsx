@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { Clock, MapPin, Plus, Sparkles } from 'lucide-react'
 import { errText, planningApi, type CourseDraft, type ItineraryItem } from '../api.ts'
+import { TransferCard, GroupEditor } from './Transfer.tsx'
 import { KIND_LABEL, KIND_OPTIONS } from '../format.ts'
 import { Chip, EditForm, Empty, IssueNotes, SectionHead, type FormField } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
@@ -199,6 +200,9 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
       {item.kind === 'course' && <CourseLockControls ctx={ctx} itemId={item.itemId} />}
       {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
+      <GroupEditor item={item} ctx={ctx} disabled={disabled} />
+      {ctx.snap.transfers?.filter(leg => leg.toId === item.itemId).map(leg =>
+        <TransferCard key={leg.fromId} leg={leg} ctx={ctx} disabled={disabled} />)}
     </div>
     <button type="button" className="sp-btn small" disabled={disabled} onClick={onEdit}>编辑</button>
   </article>

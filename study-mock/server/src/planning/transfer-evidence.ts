@@ -1,0 +1,92 @@
+import { HttpError } from '../errors.ts';
+import { isIsoDate, verifiedGroup, type Actor, type ItineraryItem, type PlanningDoc } from './model.ts';
+import type { CourseCheck } from './course-checks.ts';
+
+export interface TransferEvidence {
+  fromId: string; toId: string; day: number; date: string | null; departure: string;
+  origin: string; destination: string; status: 'verified' | 'estimate';
+  minutes: number; validUntil: string; basis: string;
+}
+
+export function activityDate(doc: PlanningDoc, day: number) {
+  const start = doc.requirements.startDate?.value;
+  return isIsoDate(start) ? new Date(Date.parse(start) + (day - 1) * 86400000).toISOString().slice(0, 10) : null;
+}
+const minute = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
+// 两个活动之间的交通段本身就是可用车程的一部分。只在有地点的活动之间核对，不拿路线估值充当实测。
+function legs(doc: PlanningDoc) {
+  const result = new Map<string, { from: ItineraryItem; to: ItineraryItem }>();
+  const stops = doc.itinerary.filter(i => i.kind !== 'transfer')
+    .sort((a, b) => a.day - b.day || a.startAt.localeCompare(b.startAt));
+  for (const day of new Set(stops.map(i => i.day))) {
+    const items = stops.filter(i => i.day === day);
+    const groups = new Set(items.map(verifiedGroup).filter(Boolean));
+    if (!groups.size) groups.add(null);
+    for (const group of groups) {
+      let from: ItineraryItem | undefined;
+      for (const to of items) {
+        if (verifiedGroup(to) && verifiedGroup(to) !== group) continue;
+        if (from?.location && to.location && from.location !== to.location && from.endAt <= to.startAt)
+          result.set(from.itemId + ':' + to.itemId, { from, to });
+        from = to;
+      }
+    }
+  }
+  return [...result.values()];
+}
+
+function context(doc: PlanningDoc, from: ItineraryItem, to: ItineraryItem) {
+  return { fromId: from.itemId, toId: to.itemId, day: from.day, date: activityDate(doc, from.day),
+    origin: from.location!, destination: to.location!, departure: from.endAt };
+}
+
+export function recordTransfer(doc: PlanningDoc, value: unknown, actor: Actor) {
+  if (actor !== 'user') throw new HttpError(403, 'user_only', '转场依据须由用户核实');
+  const raw = value as Partial<TransferEvidence> | null;
+  const currentLegs = legs(doc);
+  const leg = currentLegs.find(({ from, to }) => from.itemId === raw?.fromId && to.itemId === raw?.toId);
+  if (!leg || !raw || !isIsoDate(raw.validUntil) || typeof raw.minutes !== 'number' ||
+      !Number.isInteger(raw.minutes) || raw.minutes <= 0 || raw.minutes > 1440 ||
+      typeof raw.basis !== 'string' || !raw.basis.trim() || raw.basis.length > 160 ||
+      (raw.status !== 'verified' && raw.status !== 'estimate'))
+    throw new HttpError(400, 'invalid_planning', '请核对转场条目、分钟数、依据、核实状态和有效日期');
+  const next = { ...context(doc, leg.from, leg.to), minutes: raw.minutes, basis: raw.basis.trim(),
+    validUntil: raw.validUntil, status: raw.status };
+  const records = doc.transferEvidence ?? [];
+  const index = records.findIndex(r => r.fromId === raw.fromId && r.toId === raw.toId);
+  if (index >= 0 && Object.entries(next).every(([key, v]) => records[index]![key as keyof TransferEvidence] === v)) return false;
+  if (index >= 0) records[index] = next;
+  else records.push(next);
+  // 仅保存当前相邻的转场依据，其他记录可从原策划版本核对。
+  doc.transferEvidence = records.filter(r => currentLegs.some(({ from, to }) => r.fromId === from.itemId && r.toId === to.itemId));
+  return true;
+}
+
+export function transferViews(doc: PlanningDoc, today: string) {
+  return legs(doc).map(({ from, to }) => {
+    const current = context(doc, from, to);
+    const evidence = doc.transferEvidence?.find(e => e.fromId === from.itemId && e.toId === to.itemId);
+    const reason = !evidence ? '缺少车程依据'
+      : !Object.entries(current).every(([k, v]) => evidence[k as keyof TransferEvidence] === v) ? '原依据已失效'
+      : evidence.validUntil < today || current.date && evidence.validUntil < current.date ? '依据已过期或未覆盖活动日'
+      : evidence.status !== 'verified' ? '仅有估算' : null;
+    return { ...current, available: minute(to.startAt) - minute(from.endAt), reason, evidence,
+      fromTitle: from.title, toTitle: to.title, startAt: to.startAt, endAt: to.endAt };
+  });
+}
+
+export function transferChecks(doc: PlanningDoc, today: string): CourseCheck[] {
+  const checks: CourseCheck[] = [];
+  for (const leg of transferViews(doc, today)) {
+    const { day, date, evidence, reason, available, startAt, endAt } = leg;
+    if (!reason && evidence && available >= evidence.minutes) continue;
+    const detail = `第 ${day} 天${date ? '（' + date + '）' : ''}「${leg.fromTitle}」（${leg.origin}）到「${leg.toTitle}」（${leg.destination}）转场 ${leg.departure}–${startAt}，可用 ${available} 分钟`;
+    checks.push({ kind: reason ? 'pending' : 'block', ref: leg.toId,
+      message: reason ? `${detail}，待核实（${reason}），请补充依据后再正式交付`
+        : `保存阻断 · ${detail}，已核实需 ${evidence!.minutes} 分钟（${evidence!.basis}），请延后下一项`,
+      expert: { code: reason ? 'transfer_pending' : 'transfer_short', day, startAt, endAt,
+        previousEndAt: leg.departure, available, ...(!reason ? { required: evidence!.minutes } : {}) } });
+  }
+  return checks;
+}
