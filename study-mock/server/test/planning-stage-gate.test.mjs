@@ -159,3 +159,62 @@ test('确认过期后（上游改了）闸门重新关上', async () => {
   assert.equal(res.json().error, 'stage_not_confirmed');
   assert.match(res.json().message, /已经过期/);
 });
+
+test('课程批次并发提交只推进一次，重启及后续变更不覆盖原保存回执', async () => {
+  const { call, send, snap, restart } = await fresh();
+  await send('POST', '/ahead', { through: 'curriculum' });
+  const courseProjectId = (await snap()).projectId;
+  const save = body => call('PATCH', '', { courseDraft: true, courseProjectId, ...body }, AGENT);
+  const add = { idempotencyKey: 'course-001', expectedRevision: 1, itinerary: COURSE };
+  const [a, b] = await Promise.all([save(add), save(add)]);
+  assert.deepEqual([a.json().savedRevision, b.json().savedRevision], [2, 2]);
+  assert.equal([a, b].filter(r => r.json().changed).length, 1);
+  const { itemId } = (await snap()).itinerary[0];
+  const mixed = { idempotencyKey: 'course-002', expectedRevision: 2, itinerary: { upsert: [
+    { itemId, activity: '绘图' }, { day: 1, startAt: '13:00', endAt: '14:00', title: '标本课' },
+  ] } };
+  assert.equal((await save(mixed)).json().savedRevision, 3);
+  assert.equal((await save(mixed)).json().replayed, true);
+  for (let i = 0; i < 3; i++) await send('PATCH', '', { requirements: { teachers: i + 1 } });
+  const proposal = await send('POST', '/artifacts', { type: 'proposal', title: '湿地方案' });
+  assert.equal(proposal.json().artifact.stale, false);
+  const edit = { expectedRevision: 7, idempotencyKey: 'course-003', itinerary: { upsert: [{ itemId, activity: '观察' }] } };
+  assert.equal((await save(edit)).json().savedRevision, 8);
+  assert.equal((await snap()).artifacts[0].stale, true);
+  await send('PATCH', '', { itinerary: { upsert: [{ itemId, activity: '同事的修改' }] } });
+  const latest = await snap();
+  const replay = (await save(edit)).json();
+  assert.deepEqual(replay, { projectId: courseProjectId, revision: 9, savedRevision: 8, changed: false, replayed: true });
+  assert.equal((await snap()).itinerary[0].activity, '同事的修改');
+  assert.equal((await snap()).itinerary.length, 2);
+  assert.deepEqual((await snap()).artifacts, latest.artifacts);
+  assert.equal((await call('GET', '/history')).json().versions.length, 9);
+  for (let i = 0; i < 31; i++) {
+    const change = await send('PATCH', '', { idempotencyKey: 'next-change-' + i, requirements: { teachers: 5 + i } });
+    assert.equal(change.json().changed, true);
+  }
+  await restart();
+  assert.deepEqual((await save(edit)).json(), { ...replay, revision: 40 });
+  assert.equal((await save(add)).json().savedRevision, 2);
+});
+
+test('课程批次拒绝替换内容、版本、项目、主体以及删除或改写交通行', async () => {
+  const { call, send, snap } = await fresh();
+  await send('POST', '/ahead', { through: 'curriculum' });
+  const traffic = await send('PATCH', '', { itinerary: { upsert: [{ ...COURSE.upsert[0], kind: 'transfer' }] } });
+  const { itemId } = traffic.json().itinerary[0];
+  const batch = { courseDraft: true, courseProjectId: (await snap()).projectId, expectedRevision: 2,
+    idempotencyKey: 'course-batch', itinerary: { upsert: [{ ...COURSE.upsert[0], startAt: '12:00', endAt: '13:00' }] } };
+  const save = (overrides, headers = AGENT) => call('PATCH', '', { ...batch, ...overrides }, headers);
+  assert.equal((await save({})).json().changed, true);
+  assert.equal((await save({ expectedRevision: 3 })).statusCode, 409);
+  assert.equal((await save({ itinerary: COURSE })).statusCode, 409);
+  assert.equal((await save({ courseProjectId: 'p_other' })).statusCode, 403);
+  assert.equal((await save({}, {})).statusCode, 403);
+  assert.equal((await save({ idempotencyKey: 'unproven' })).json().error, 'revision_conflict');
+  for (const itinerary of [{ remove: [itemId] }, { upsert: [{ itemId, kind: 'course' }] },
+    { upsert: [{ ...COURSE.upsert[0], itemId: 'it_deleted' }] }]) {
+    assert.equal((await save({ expectedRevision: 3, idempotencyKey: 'new-batch', itinerary })).statusCode, 403);
+  }
+  assert.equal((await snap()).revision, 3);
+});
