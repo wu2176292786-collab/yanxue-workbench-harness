@@ -87,6 +87,19 @@ const REQUIREMENT_PROPS = {
 
 const removeList = (what: string) => ({ type: 'array', items: { type: 'string' }, description: `要删除的${what}编号` }) as const
 
+class TransportError extends Error {}
+
+async function retryDraftSave<T>(check: () => void, save: () => Promise<T>) {
+  for (let attempt = 0; ; attempt++) {
+    check()
+    try { return await save() }
+    catch (error) {
+      if (!(error instanceof TransportError)) throw error
+      if (attempt === 2) return undefined
+    } finally { check() }
+  }
+}
+
 export function apply(ctx: Context, config: Config = {}): void {
   const base = config.studyApiBase ?? process.env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896'
   // confirmMode 以前控制「覆盖已确认内容」的审批弹窗。那条路已经取消（已确认的内容只能由用户在工作台里改），
@@ -96,7 +109,20 @@ export function apply(ctx: Context, config: Config = {}): void {
   resolveTenantToken() // 启动时先校验，不能缓存首签。
   const doFetch = config.fetchImpl ?? fetch
   // 发请求前从当前执行上下文锁定岗位，异步响应不能借用下一条消息的权限。
-  type RequestContext = { signal?: AbortSignal; access?: PlanningAccess }
+  type RequestContext = { signal?: AbortSignal; access?: PlanningAccess; draftTask: (args: unknown) => unknown }
+
+  const draftGuard = ({ signal, draftTask }: RequestContext, args: unknown) => {
+    const authorize = () => {
+      if (signal?.aborted) throw new DOMException('操作已取消。', 'AbortError')
+      const task = draftTask(args)
+      if (typeof task !== 'string' || !task) throw new Error('当前无法继续处理这项修改。')
+      return task
+    }
+    const original = authorize()
+    return () => {
+      if (authorize() !== original) throw new Error('当前无法继续处理这项修改。')
+    }
+  }
 
   /** 调研学后端。x-yx-actor 只用于标记「这是 Agent 改的」，让后端收紧权限；它不是凭据。 */
   const call = async (method: string, path: string, body: unknown, { signal, access }: RequestContext): Promise<any> => {
@@ -104,20 +130,32 @@ export function apply(ctx: Context, config: Config = {}): void {
     const tenantToken = resolveTenantToken()
     if (tenantToken) headers.authorization = `Bearer ${tenantToken}`
     if (body !== undefined) headers['content-type'] = 'application/json'
+    const url = new URL(path, base)
+    const payload = body === undefined ? undefined : JSON.stringify(body)
     let response: Response
     try {
-      response = await doFetch(new URL(path, base), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
+      response = await doFetch(url, { method, headers, body: payload, signal })
     } catch (error) {
       if ((error as Error)?.name === 'AbortError') throw error
-      throw new Error('连不上研学数据后端，策划数据暂时读写不了。这不是参数问题，不要换参数重试。')
+      throw new TransportError('连不上研学数据后端，策划数据暂时读写不了。这不是参数问题，不要换参数重试。')
     }
-    const text = await response.text()
+    let text = ''
+    try { text = await response.text() }
+    catch (error) {
+      if ((error as Error)?.name === 'AbortError') throw error
+      if (response.ok) throw new TransportError('研学数据后端的响应传输中断。')
+      // 已收到拒绝状态，错误正文传输失败也不能重试。
+    }
     let json: any = {}
     try { json = text ? JSON.parse(text) : {} } catch { json = {} }
     if (!response.ok) throw new Error(access !== undefined
       ? expertError(json?.error, response.status, access.action === 'course' ? json?.restricted : undefined,
           access.action === 'course' ? json?.courseChecks : undefined)
       : String(json.message ?? `研学数据后端返回 ${response.status}`))
+    if (method === 'PATCH' && access?.action === 'course') {
+      if (json?.projectId && json.projectId !== (body as any).courseProjectId) throw new Error('当前无法继续处理这项修改。')
+      if (!json?.projectId || !Number.isSafeInteger(json.revision)) throw new TransportError('未收到完整保存回执。')
+    }
     return json
   }
   const planningPath = (projectId: unknown, tail = '') => {
@@ -133,7 +171,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       const role = exec.agent ? (ctx as any).bail?.('study-experts/active-role', { agent: exec.agent }) : undefined
       const access = role === undefined ? undefined : planningAccess(role)
       if (access && action !== 'read' && access.action !== action) throw new Error('当前专家没有这项策划操作的权限。')
-      return options.execute(args, { signal: exec.signal, access })
+      const draftTask = (input: unknown) => (ctx as any).bail?.('study-experts/draft-task', {
+        agent: exec.agent, name: options.name, args: input,
+      })
+      return options.execute(args, { signal: exec.signal, access, draftTask })
     },
     output: { schema: OUTPUT, render: (_args: unknown, value: any) => [{ type: 'text', text: value.text }] },
   }))
@@ -355,6 +396,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         }, exec)
         return expertResult(result, '已申请解锁，课程仍锁定，未提交任何课程改动。')
       }
+      if (course) args = structuredClone(args)
+      const check = course ? draftGuard(exec, args) : undefined
       const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args),
         ...(course ? { courseDraft: true, courseProjectId: args.projectId } : {}) }
       // 同版预查可提前拦截越权。版本已前进时仅服务端能核对原批次，绝不升级依据版本。
@@ -379,7 +422,13 @@ export function apply(ctx: Context, config: Config = {}): void {
           }
         }
       }
-      const snap = await write('PATCH', path, body, exec)
+      const snap = check
+        ? await retryDraftSave(check, () => write('PATCH', path, body, exec))
+        : await write('PATCH', path, body, exec)
+      if (check && snap === undefined) {
+        return expertResult({ projectId: args.projectId, unverified: true },
+          '保存结果待核实。请先核对当前课程，不要自动重新提交或重新生成。')
+      }
       if (stale && !snap.replayed) throw new Error('策划项目或版本已变化，请重新读取。')
       if (course && snap.replayed) {
         const original = snap.savedRevision ? `（第 ${snap.savedRevision} 版）` : ''

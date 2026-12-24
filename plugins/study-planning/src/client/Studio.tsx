@@ -83,7 +83,12 @@ export function AgentActivity({ useProjection, sessionId, projectId, revision, o
   if (start < 0) return null
   let result
   try { result = JSON.parse(update.output.slice(start)) } catch { return null }
-  if (result?.projectId !== projectId || result.replayed !== true || !Number.isSafeInteger(result.revision)) return null
+  if (result?.projectId !== projectId) return null
+  if (result.unverified === true) return <div role="status" className="sp-notice info">
+    <span>保存结果待核实。请先核对当前课程。</span>
+    <button className="sp-link" type="button" onClick={onLatest}>查看最新内容</button>
+  </div>
+  if (result.replayed !== true || !Number.isSafeInteger(result.revision)) return null
   const saved = Number.isSafeInteger(result.savedRevision) && result.savedRevision > 0 && result.savedRevision <= result.revision
     ? `（第 ${result.savedRevision} 版）` : ''
   return <div role="status" className="sp-notice info">
