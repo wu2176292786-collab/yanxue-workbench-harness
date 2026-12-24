@@ -33,7 +33,8 @@
 
 - 工作台 31895f6 保留默认路由、用户手选、启动补丁及正式和试点两套输入。两套配置分别通过离线锁文件安装，基础包数为 10、12。正式工作台不内置学习和 PPT，PPT 由平台分发。正式与试点尺寸表分别有 12、0 个 size2k 项。不可直接拿默认试点配置批量构建正式镜像。
 - 本体 cde097f 只读，0.1.0 复建包匹配。PPT 19a8461 收入 dc0de00 的服务和发布脚本，12 个运行服务文件均匹配。0.3.6 复建包匹配，仍需原 0.3.5 包，不能单凭源码目录中的版本号发布。保留引入文件的原始尾部空行，跨主线 diff --check 会报告 3 处格式提示。
-- 目录 r99 的 6 个包均已保全。采样时三台工作台为 r99，另一台为 r98。策划 0.1.2、行程 0.2.0、企业空间 0.1.1 沿用原包。deck-studio、manual、execution-canvas 的正式及试点同号异包，雷达的试点版本亦待验，现阶段继续保留原镜像。
+- 目录 r99 的 6 个包均已保全。采样时三台工作台为 r99，另一台为 r98。策划 0.1.2、行程 0.2.0、企业空间 0.1.1 沿用原包。现阶段继续保留原镜像。
+- 同号异包的 4 个内置插件已用两套源码分别离线复建，合计 68 个已记录文件摘要相符。试点的 deck-studio、manual、execution-canvas、radar 对应 a6deaee。正式版前三项取 b27c6e0，执行画布再应用历史拖动补丁，正式雷达取 9d54d98。独立复现工具只用于还原旧版，不会自动修改默认工作台构建流程。仍需验证整镜像装载和旧实例实际访问时的代理行为。
 - 用生产运行结构对照本地主线 Compose。启用 A5 配置组，关闭业务 PostgreSQL，填入现有镜像引用和无效占位值，仅渲染结构。清单 compareCompose 对比服务、网络、命名卷、挂载目标和变量名。未展开敏感环境文件，模型网关和网络代理中只在线上出现的变量名需另核对。未修改 Compose 或真实配置。
 - 主线会引入 docker-api-proxy、变更管理服务挂载，并增加 A5、手册卷及网关配置，模拟上游也有变化。不能据此启动整个主线。必须显式保留两端 YX_PRESS_DUAL=on、后端 YX_STUDIO_MODEL_TEXT=1、制版 YX_PRESS_TIMEOUT_S=2400 和 YX_NCNN_THREADS=2。学习后台复盘开关维持原值，未入校企业默认关闭，试点仍需授权。保留模型配置、密钥、主备路由和账单。
 
@@ -60,6 +61,7 @@
 python3 scripts/reconcile/material-0410.py
 python3 scripts/reconcile/verify-1224.py --archive ../production-archive --models \
   --material dist/material-design/dsh-study-material-design-0.4.10.tgz
+python3 scripts/reconcile/replay-builtins.py ../new-builtins-replay
 python3 scripts/reconcile/workbench.py stable ../new-stable-context
 python3 scripts/reconcile/workbench.py canary ../new-canary-context
 ```
