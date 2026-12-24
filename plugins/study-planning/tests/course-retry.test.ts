@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { apply } from '../src/host/index.ts'
+
+function fixture(fetchImpl: typeof fetch, task = () => 'message-1', role: string | null = 'course-designer') {
+  const tools = new Map<string, any>()
+  apply({
+    tools: { register: (tool: any) => tools.set(tool.name, tool) },
+    skills: { register: () => () => {} }, effect: (fn: () => void) => fn(),
+    bail: (event: string) => event === 'study-experts/draft-task' ? task() : role ?? undefined,
+  } as any, { studyApiBase: 'http://backend.test', fetchImpl })
+  return (args: object, signal?: AbortSignal, name = 'update') =>
+    tools.get('study_planning_' + name).execute(args, { agent: {}, signal })
+}
+
+const draft = () => ({ projectId: 'p_1', expectedRevision: 7, itinerary: { upsert: [{ kind: 'course', title: '观鸟' }] } })
+const saved = () => Response.json({ projectId: 'p_1', revision: 8, savedRevision: 8, changed: true })
+
+test('课程发送中断后只恢复已提交的参数，第一次恢复成功即停', async () => {
+  const args = draft()
+  const bodies: string[] = []
+  const run = fixture(async (_, init) => {
+    bodies.push(String(init?.body))
+    if (bodies.length === 1) {
+      args.itinerary.upsert[0].title = '新编辑'
+      throw new TypeError('fetch failed')
+    }
+    return saved()
+  })
+  assert.equal((await run(args)).savedRevision, 8)
+  assert.equal(bodies.length, 2)
+  assert.equal(bodies[0], bodies[1])
+  assert.equal(JSON.parse(bodies[0]).itinerary.upsert[0].title, '观鸟')
+})
+
+test('回执传输中断或内容截断后，第二次恢复仍能核实原保存版本', async () => {
+  let count = 0
+  const run = fixture(async () => {
+    if (++count === 1) return new Response(new ReadableStream({ start(c) { c.error(new TypeError('terminated')) } }))
+    if (count === 2) return new Response('{"projectId":"p_1",')
+    return Response.json({ projectId: 'p_1', replayed: true, revision: 9, savedRevision: 8 })
+  })
+  assert.match((await run(draft())).text, /上次修改已保存.*第 8 版.*第 9 版/)
+  assert.equal(count, 3)
+})
+
+test('原任务或授权失效、取消时停止，不能读到回执或后端原文', async () => {
+  for (const change of ['授权失效', '切换任务', '取消', '响应时撤权']) {
+    const controller = new AbortController()
+    let task = 'message-1'
+    let count = 0
+    const run = fixture(async () => {
+      count++
+      if (change === '取消') controller.abort()
+      task = change === '切换任务' ? 'message-2' : ''
+      if (change === '响应时撤权') return saved()
+      throw new TypeError('内部数据')
+    }, () => task)
+    await assert.rejects(run(draft(), controller.signal), change === '取消' ? { name: 'AbortError' } : /无法继续/)
+    assert.equal(count, 1)
+  }
+})
+
+test('三次断网后停止写入，工作台只提示待核实', async () => {
+  let count = 0
+  const run = fixture(async (_, init) => {
+    if (init?.method === 'PATCH') count++
+    throw new TypeError('内部数据')
+  })
+  const result = await run(draft())
+  assert.equal(count, 3)
+  assert.match(result.text, /保存结果待核实/)
+  assert.doesNotMatch(result.text, /内部数据|观鸟|保存失败|已保存/)
+  const { registerTsx } = await import('./load-tsx.ts')
+  const hook = registerTsx()
+  const { AgentActivity } = await import('../src/client/Studio.tsx')
+  hook.deregister()
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const call = { name: 'study_planning_update', refs: { projectId: 'p_1' }, status: 'succeeded', output: result.text }
+  const html = renderToStaticMarkup(createElement(AgentActivity, { sessionId: 's', projectId: 'p_1', revision: 9,
+    useProjection: () => ({ sessionId: 's', activeTurn: null, calls: [call] }), onLatest() {} }))
+  assert.match(html, /保存结果待核实/)
+  assert.doesNotMatch(html, /内部数据|观鸟|保存失败|已保存/)
+})
+
+test('权限、参数、阶段、版本拒绝以及回执项目不符直接停止，不显示受限信息', async () => {
+  for (const [status, error] of [[403, 'forbidden'], [400, 'invalid'], [409, 'stage_locked'],
+    [409, 'revision_conflict'], [200, 'wrong_project']] as const) {
+    let count = 0
+    const run = fixture(async () => {
+      count++
+      return Response.json({ error, projectId: 'p_2', revision: 8, message: '内部数据' }, { status })
+    })
+    await assert.rejects(run(draft()), (e: Error) => !/内部数据|观鸟/.test(e.message))
+    assert.equal(count, 1)
+  }
+})
+
+test('解锁申请、普通助手及其他专家的工具断网时不自动重试', async () => {
+  for (const [role, name, args] of [
+    ['course-designer', 'update', { projectId: 'p_1', expectedRevision: 7, requestUnlock: 'it_1' }],
+    [null, 'update', draft()],
+    ['safety-reviewer', 'record_review', { projectId: 'p_1', expectedRevision: 7, summary: '复核' }],
+  ] as const) {
+    let count = 0
+    const run = fixture(async () => { count++; throw new TypeError('fetch failed') }, undefined, role)
+    await assert.rejects(run(args, undefined, name), /连不上/)
+    assert.equal(count, 1)
+  }
+})
