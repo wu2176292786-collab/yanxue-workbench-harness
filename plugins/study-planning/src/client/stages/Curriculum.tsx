@@ -1,4 +1,5 @@
 /** 02 课程规划：按天的时间轴，课程卡片可编辑。时间冲突、超出天数由服务端确定性检查并标在条目上。 */
+import { CourseSuggestions } from './CourseSuggestions.tsx'
 import { useEffect, useState } from 'react'
 import { Clock, MapPin, Plus, Sparkles } from 'lucide-react'
 import { errText, planningApi, type CourseDraft, type ItineraryItem } from '../api.ts'
@@ -130,6 +131,7 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
     <SectionHead title="课程规划" sub={snap.tripDays ? `活动共 ${snap.tripDays} 天。时间重叠和排到活动天数之外的条目会被标出来。` : '还没有起止日期，先按天排；补上日期后会核对天数。'}
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />
     {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
+    <CourseSuggestions key={project} ctx={ctx} disabled={busy || !!resume || !!editing} />
     {drafts.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
       expanded={expanded === d.taskId} onAction={mode => void action(d, mode)} />)}
     {resume && resume.expiresAt > Date.now() && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}
@@ -201,6 +203,17 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
       {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
       <GroupEditor item={item} ctx={ctx} disabled={disabled} />
+      {ctx.snap.venues?.filter(v => v.itemId === item.itemId).map(v => {
+        const status = !v.attending || !v.capacity ? '容量待核实' : v.attending > v.capacity ? '容量不足' : '容量满足'
+        return <div key={v.name} className="sp-callout">
+          <b>{v.name} · {v.date || '日期待核实'}</b>
+          <p>{v.attending ? `同时入场${v.incomplete ? '至少' : ''} ${v.attending} 人` : '入场人数待核实'}
+            {' · '}{status}{v.capacity && `（上限 ${v.capacity} 人）`}
+            {' · '}{v.availability === 'confirmed' ? '档期已确认' : v.availability === 'unavailable' ? '档期不可用' : '档期待核实'}</p>
+          <p>{v.reason || v.basis}</p>
+          <button type="button" className="sp-btn small" disabled={disabled} onClick={() => ctx.goto('resources')}>核对场馆</button>
+        </div>
+      })}
       {ctx.snap.transfers?.filter(leg => leg.toId === item.itemId).map(leg =>
         <TransferCard key={leg.fromId} leg={leg} ctx={ctx} disabled={disabled} />)}
     </div>

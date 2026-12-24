@@ -1,3 +1,4 @@
+import { venueChecks } from './venue-evidence.ts';
 import { activityDate, transferChecks } from './transfer-evidence.ts';
 import { HttpError } from '../errors.ts';
 import { verifiedGroup, type ItineraryItem, type PlanningDoc } from './model.ts';
@@ -27,7 +28,7 @@ export function assertCourseFeasible(doc: PlanningDoc, today: string) {
 }
 
 export function courseChecks(doc: PlanningDoc, today: string): CourseCheck[] {
-  return [...scheduleChecks(doc), ...transferChecks(doc, today)];
+  return [...scheduleChecks(doc), ...transferChecks(doc, today), ...venueChecks(doc, today)];
 }
 
 function scheduleChecks(doc: PlanningDoc) {

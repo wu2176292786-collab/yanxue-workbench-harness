@@ -392,3 +392,87 @@ test('只读核对不以同名课程认定成功，保留原保存版本并对�
   assert.equal((await check('edit-key')).json().savedRevision, 3);
   assert.equal((await check('edit-key')).json().changes, undefined);
 });
+
+test('场馆容量只认适用的人工依据，未知可存、80 阻断、120 解除容量限制，保留旧稿并标记复核', async () => {
+  const { send, submit, snap, call } = await courseProject();
+  const venue = { category: 'base', name: '候鸟馆', capacity: '宣传称可接待 200 人', availability: 'confirmed',
+    evidenceRef: '预约单甲', venueDate: '2027-04-12', venueValidUntil: '2099-12-31' };
+  const resource = (patch, headers) => send('PATCH', '', { resources: { upsert: [patch] } }, headers);
+  const { resourceId } = (await resource(venue)).json().resources[0];
+  const saved = await submit({ day: 1, title: '标本课', location: '候鸟馆', startAt: '11:00', endAt: '12:00' });
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.json().courseChecks[0]?.expert.code, 'capacity_pending');
+  const previous = await snap();
+  const itemId = previous.itinerary[1].itemId;
+  assert.ok(previous.quality.issues.some(i => i.deliveryOnly && i.ref === itemId && /候鸟馆.*120 人.*容量待核实/.test(i.message)));
+  await send('POST', '/artifacts', { type: 'proposal', title: '观鸟方案' });
+  const limited = (await resource({ resourceId, capacity: '80 人' })).json();
+  assert.equal(limited.artifacts[0].stale, true);
+  let step = 0;
+  const change = () => submit({ itemId, objective: '观察鸟喙' + ++step });
+  const denied = await change();
+  assert.equal(denied.statusCode, 409);
+  assert.match(denied.json().message, /候鸟馆.*120 人.*80 人.*预约单甲/);
+  assert.deepEqual((await snap()).itinerary, previous.itinerary);
+  assert.equal((await snap()).revision, limited.revision);
+  assert.ok((await call('GET', '/history')).json().versions.some(v => v.revision === previous.revision));
+  const pending = (await resource({ resourceId, capacity: '120', availability: 'pending' })).json();
+  assert.deepEqual(pending.quality.courseChecks.map(c => c.expert.code), ['venue_pending']);
+  assert.equal((await change()).statusCode, 200);
+  await resource({ resourceId, availability: 'unavailable' });
+  assert.equal((await change()).json().courseChecks[0].expert.code, 'venue_unavailable');
+  await resource({ resourceId, availability: 'confirmed' });
+  assert.deepEqual((await snap()).quality.courseChecks, []);
+  assert.equal((await change()).statusCode, 200);
+  assert.equal((await send('POST', '/stages/delivery/confirm', {})).statusCode, 409);
+});
+
+test('场馆按同一时刻统计，首尾相接轮转不重复，交叠合计，未核实的分组不能减员', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  const group = { location: '候鸟馆', groupEvidence: '排班表', groupSize: 60 };
+  const itinerary = { upsert: [
+    { itemId: row.itemId, ...group, groupId: '甲' },
+    { day: 1, startAt: '11:00', endAt: '12:00', title: '观鸟', ...group, groupId: '乙' },
+  ] };
+  const initial = await send('PATCH', '', { itinerary, resources: { upsert: [{ name: '候鸟馆', category: 'base',
+    availability: 'confirmed', venueDate: '2027-04-12', venueValidUntil: '2099-12-31', evidenceRef: '预约单甲', capacity: '80' }] } });
+  assert.deepEqual(initial.json().quality.courseChecks, []);
+  const itemId = (await snap()).itinerary[1].itemId;
+  const edit = (patch, headers) => send('PATCH', '', { itinerary: { upsert: [{ itemId, ...patch }] } }, headers);
+  assert.equal((await edit({ groupSize: 1 }, AGENT)).statusCode, 403);
+  assert.equal((await submit({ itemId: row.itemId, assessment: '画鸟' })).statusCode, 200);
+  await edit({ startAt: '10:40' });
+  const blocked = await submit({ itemId: row.itemId, assessment: '认鸟' });
+  assert.equal(blocked.statusCode, 409);
+  assert.match(blocked.json().message, /同时入场 120 人.*80 人/);
+  const unknown = await edit({ startAt: '11:00', groupSize: null });
+  assert.equal(unknown.json().quality.courseChecks[0].kind, 'pending');
+  const unverified = await edit({ groupEvidence: '', groupSize: 60 });
+  assert.equal(unverified.json().quality.courseChecks[0].expert.code, 'capacity_short');
+});
+
+test('未登记场馆、过期或日期不符均待核实，无关资源不干扰，专家不能更改场馆依据', async () => {
+  const { send, submit, snap } = await courseProject();
+  const saved = await submit({ day: 1, title: '标本课', location: '候鸟博物馆', startAt: '11:00', endAt: '12:00' });
+  assert.deepEqual(saved.json().courseChecks.map(c => c.expert.code), ['capacity_pending', 'venue_pending']);
+  const venue = { category: 'base', name: '候鸟博物馆', availability: 'unavailable',
+    evidenceRef: '预约单甲', venueDate: '2027-04-13', venueValidUntil: '2099-12-31', capacity: '50' };
+  const resource = (patch, headers) => send('PATCH', '', { resources: { upsert: [patch] } }, headers);
+  assert.equal((await resource(venue, AGENT)).statusCode, 403);
+  const { resourceId } = (await resource(venue)).json().resources[0];
+  assert.equal((await resource({ resourceId, capacity: '200' }, AGENT)).statusCode, 403);
+  assert.equal((await send('PATCH', '', { resources: { remove: [resourceId] } }, AGENT)).statusCode, 403);
+  assert.ok((await snap()).quality.courseChecks.every(c => c.kind === 'pending'));
+  assert.ok(!(await snap()).quality.issues.some(i => i.ref === resourceId && i.severity === 'blocker'));
+  await resource({ resourceId, venueDate: '2027-04-12', venueValidUntil: '2020-01-01' });
+  assert.match((await snap()).quality.courseChecks[0].message, /过期/);
+  await resource({ resourceId, venueValidUntil: '2099-12-31', availability: 'confirmed', capacity: '120' });
+  await resource({ ...venue, name: '其他馆', venueDate: '2027-04-12', availability: 'confirmed' });
+  assert.deepEqual((await snap()).quality.courseChecks, []);
+  await resource({ resourceId, venueStart: '09:00', venueEnd: '11:30' });
+  assert.match((await snap()).quality.courseChecks[0].message, /未覆盖.*时段/);
+  await resource({ resourceId, venueEnd: '12:00' });
+  assert.deepEqual((await snap()).quality.courseChecks, []);
+  await resource({ resourceId, provider: '另一家供应方' });
+  assert.equal((await snap()).quality.courseChecks[0].kind, 'pending');
+});

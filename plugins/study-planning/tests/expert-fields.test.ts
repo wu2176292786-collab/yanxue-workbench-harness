@@ -220,14 +220,16 @@ test('课程工具保留整批暂停的具体原因，过滤错误中夹带的�
   } as any, { studyApiBase: 'http://backend.test', fetchImpl: async (_, init) => {
     calls.push(init!.method!)
     if (init?.method === 'GET') return Response.json({ ...snap, itinerary: [{ ...snap.itinerary[0], kind: 'course' }] })
-    const [{ endAt }] = JSON.parse(String(init?.body)).itinerary.upsert
+    const payload = JSON.parse(String(init?.body))
+    assert.equal(payload.courseReason, '增加观察时间')
+    const [{ endAt }] = payload.itinerary.upsert
     if (!endAt) return Response.json({ ...snap, revision: 8, changed: true })
     return Response.json({ error: 'course_confirmation_required', message: '私人号码',
       restricted: [{ itemId: 'it_1', field: 'endAt', reason: 'schedule' }, { itemId: 'it_1', field: '私人', reason: '内部' }],
     }, { status: 409 })
   } })
   const update = (patch: object) => tools.get('study_planning_update').execute({
-    projectId: 'p_1', expectedRevision: 7, itinerary: { upsert: [{ itemId: 'it_1', ...patch }] },
+    projectId: 'p_1', expectedRevision: 7, courseReason: '增加观察时间', itinerary: { upsert: [{ itemId: 'it_1', ...patch }] },
   }, { agent: {} })
   assert.match((await update({ objective: '辨认候鸟' })).text, /已保存/)
   for (const patch of [{ endAt: '11:30' }, { objective: '辨认候鸟', endAt: '11:30' }]) {
@@ -321,4 +323,18 @@ test('仅剩项目内容时专家只读核对当前课程，不推测原批次�
   assert.equal(result.itinerary[0].title, '观鸟')
   assert.equal(result.savedRevision, undefined)
   assert.doesNotMatch(result.text, /上次修改已保存|保存失败|私人/)
+})
+
+test('课程工具区分容量未知、超限和通过，不能替人核实或读取依据', async () => {
+  const input = { expectedRevision: 7, itinerary: { upsert: [{ title: '标本课', location: '候鸟馆', day: 1, startAt: '10:00', endAt: '11:00' }] } }
+  const expert = { day: 1, startAt: '10:00', endAt: '11:00', required: 120, basis: '内部备注' }
+  const pending = fixture({ ...snap, changed: true, courseChecks: ['capacity_pending', 'venue_pending'].map(code => ({ expert: { ...expert, code } })) })
+  const receipt = await pending('course-designer', 'update', input)
+  assert.match(receipt.text, /120 人.*容量待核实.*档期待核实/s)
+  assert.doesNotMatch(receipt.text, /内部备注/)
+  const denied = fixture({ error: 'course_infeasible', courseChecks: [{ expert: { ...expert, code: 'capacity_short', available: 80 } }] }, 409)
+  await assert.rejects(denied('course-designer', 'update', input), /120 人.*80 人.*轮转/)
+  const approved = fixture({ ...snap, changed: true, courseChecks: [] })
+  assert.doesNotMatch((await approved('course-designer', 'update', input)).text, /容量待核实|容量不足/)
+  await assert.rejects(approved('course-designer', 'update', { ...input, resources: { upsert: [{ availability: 'confirmed' }] } }))
 })

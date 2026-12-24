@@ -3,7 +3,10 @@ import { basename, dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PgPool } from '../db/pool.ts';
 
-export interface CourseDraft {
+import type { CourseSuggestion } from './course-suggestions.ts';
+
+export type CourseDraft = EditableCourse | CourseSuggestion;
+export interface EditableCourse {
   taskId: string;
   version: string;
   baseRevision: number;
@@ -19,7 +22,7 @@ export interface CourseDraftStore {
   purgeExpired(now: number): Promise<void>;
   deleteProject(projectId: string): Promise<void>;
   list(key: DraftScope): Promise<CourseDraft[]>;
-  replace(key: DraftScope, before: CourseDraft | null, after: CourseDraft | null): Promise<boolean>;
+  replace(key: DraftScope, before: CourseDraft | null, after: CourseDraft | null, onMatch?: () => void): Promise<boolean>;
 }
 
 // 和 JSONL 项目一样用于单进程。同步比较后原子替换，避免把旧正文留在追加日志中。
@@ -64,14 +67,16 @@ export function fileDrafts(path: string): CourseDraftStore {
       if (existsSync(file)) unlinkSync(file);
     },
     async list(key) { return read(filename(key)).filter(row => matches(row, key)).map(row => row.draft); },
-    async replace(key, before, after) {
+    async replace(key, before, after, onMatch?: () => void) {
       const rows = read(filename(key));
       if (before) {
         const i = rows.findIndex(row => matches(row, key) && row.draft.taskId === before.taskId && row.draft.version === before.version);
         if (i < 0) return false;
         rows.splice(i, 1);
       }
+      if (after && rows.some(row => row.draft.taskId === after.taskId)) return false;
       if (after) rows.push({ ...key, draft: after });
+      onMatch?.();
       write(filename(key), rows);
       return true;
     },
@@ -95,9 +100,9 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
     },
     async replace(key, before, after) {
       if (!before && after) {
-        await pool.query('INSERT INTO course_drafts(project_id,scope,owner_id,task_id,draft) VALUES ($1,$2,$3,$4,$5)',
+        const result = await pool.query('INSERT INTO course_drafts(project_id,scope,owner_id,task_id,draft) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',
           [...args(key), after.taskId, JSON.stringify(after)]);
-        return true;
+        return result.rowCount === 1;
       }
       if (!before) return false;
       const condition = where + " AND task_id=$4 AND draft->>'version'=$5";

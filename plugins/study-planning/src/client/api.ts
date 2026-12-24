@@ -37,6 +37,7 @@ export interface TransferView {
 
 export interface ItineraryItem {
   groupId?: string
+  groupSize?: number
   groupEvidence?: string
   itemId: string
   day: number
@@ -64,6 +65,10 @@ export interface ResourceSelection {
   name: string
   provider: string | null
   capacity: string | null
+  venueDate?: string
+  venueStart?: string
+  venueEnd?: string
+  venueValidUntil?: string
   availability: Availability
   contact: string | null
   evidenceRef: string | null
@@ -212,6 +217,10 @@ export interface Snapshot {
   fields: Record<string, FieldSpec>
   requirements: Record<string, RequirementField>
   itinerary: ItineraryItem[]
+  venues?: {
+    itemId: string; name: string; date: string | null; capacity: number | null; availability: Availability
+    attending: number | null; incomplete: boolean; reason: string | null; basis?: string | null
+  }[]
   transfers?: TransferView[]
   resources: ResourceSelection[]
   budgetItems: BudgetItem[]
@@ -300,6 +309,25 @@ export interface CourseDraft {
   editedAt: number
   expiresAt: number
 }
+type CourseValue = string | number | null
+export interface CourseSuggestion {
+  taskId: string
+  version: string
+  baseRevision: number
+  expiresAt: number
+  reason: string
+  changes: {
+    id: string
+    title: string
+    label: string
+    itemId?: string
+    field?: string
+    section?: string
+    restriction?: 'manual' | 'unknown' | 'schedule' | 'confirm'
+    original: CourseValue
+    proposed: CourseValue | Record<string, CourseValue>
+  }[]
+}
 const draftPath = (id: string) => `projects/${encodeURIComponent(id)}/planning/course-drafts`
 export interface CourseCheck {
   projectId: string
@@ -313,6 +341,7 @@ export interface CourseCheck {
 export const planningApi = {
   courseCheck: (id: string, batch: string) => request<CourseCheck>('GET',
     `projects/${encodeURIComponent(id)}/planning/course-check/${encodeURIComponent(batch)}`),
+  courseSuggestions: (id: string) => request<{ suggestions: CourseSuggestion[] }>('GET', draftPath(id) + '/suggestions'),
   drafts: (id: string) => request<{ drafts: CourseDraft[] }>('GET', draftPath(id)),
   keepDraft: (id: string, body: Record<string, unknown>) => request<{ draft: CourseDraft }>('POST', draftPath(id), body),
   discardDraft: (id: string, { taskId, version }: CourseDraft) => request('POST', draftPath(id) + '/discard', { taskId, version }),

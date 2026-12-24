@@ -29,7 +29,7 @@ export function replayCourse(receipt: CourseReceipt, batch: ReturnType<typeof co
 }
 
 const courseFields = ['itemId', 'day', 'startAt', 'endAt', 'kind', 'title', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'];
-const courseKeys = ['expectedRevision', 'idempotencyKey', 'courseDraft', 'courseProjectId', 'itinerary', 'proposal', 'dryRun'];
+const courseKeys = ['expectedRevision', 'idempotencyKey', 'courseDraft', 'courseProjectId', 'itinerary', 'proposal', 'dryRun', 'courseReason'];
 const teachingSections = ['m05', 'm07', 'm08', 'm11', 'm12'];
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -38,7 +38,8 @@ function record(value: unknown): value is Record<string, unknown> {
 export function checkCourseDraft(body: Record<string, unknown>, itinerary: { itemId: string; kind: string }[]) {
   const rows = body.itinerary;
   const proposal = body.proposal;
-  if (Object.keys(body).some(k => !courseKeys.includes(k)) ||
+  if ((body.courseReason !== undefined && (typeof body.courseReason !== 'string' || body.courseReason.length > 500)) ||
+      Object.keys(body).some(k => !courseKeys.includes(k)) ||
       (rows !== undefined && (!record(rows) || Object.keys(rows).some(k => k !== 'upsert') ||
         !Array.isArray(rows.upsert) || !rows.upsert.every(row => record(row) &&
           Object.keys(row).every(k => courseFields.includes(k)) &&

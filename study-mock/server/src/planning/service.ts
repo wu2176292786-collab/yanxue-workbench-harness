@@ -1,3 +1,4 @@
+import { venueViews } from './venue-evidence.ts';
 import { recordTransfer, transferViews } from './transfer-evidence.ts';
 import { assertCourseFeasible } from './course-checks.ts';
 import type { StudentA5Summary } from './student-a5/state.ts';
@@ -170,7 +171,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   if (resourceOp) {
     let dirty = false;
     for (const id of resourceOp.remove) {
-      if (actor === 'agent' && doc.resources.some(r => r.resourceId === id && r.availability === 'confirmed')) {
+      if (actor === 'agent' && doc.resources.some(r => r.resourceId === id && (r.availability === 'confirmed' || r.venueDate))) {
         throw new HttpError(403, 'user_only', '已核实档期的资源需由用户撤销。');
       }
       if (linkedIds.has(id)) requireUserForLockedCost();
@@ -456,6 +457,7 @@ export interface Snapshot {
   tripDays: number | null;
   budget: BudgetSummary;
   quality: QualityReport;
+  venues: ReturnType<typeof venueViews>;
   transfers: ReturnType<typeof transferViews>;
   stages: StageView[];
   /** 用户允许助手不等逐步确认、连续做到的阶段；null = 没有允许（到用户下一次确认或重开阶段为止）。 */
@@ -474,7 +476,7 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
     review: doc.review,
     tripDays: tripDays(doc),
     budget: computeBudget(doc),
-    quality, transfers: transferViews(doc, beijingDay(now)),
+    quality, venues: venueViews(doc, beijingDay(now)), transfers: transferViews(doc, beijingDay(now)),
     ...(a5 ? { studentA5Summary: a5 } : {}),
     stages: stageViews(doc, quality, a5),
     ahead: doc.ahead?.through ?? null,
