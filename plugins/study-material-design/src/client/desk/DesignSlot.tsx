@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
+import { DraftNotice } from './DraftNotice.tsx'
 import { Plus } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
@@ -26,6 +27,12 @@ export function DesignSlot() {
   const [error, setError] = useState('')
   const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]
   const draft = useDraft(active)
+  useLayoutEffect(()=>{
+    if (intent==='recent' && active) {
+      setSelected(active.id)
+      setIntent('single')
+    }
+  },[intent,active,setIntent])
   const editor = useDesignEditor(active,draft)
   const [zoom,setZoom] = useState(100)
   const focus = useRef<HTMLButtonElement>(null)
@@ -52,7 +59,7 @@ export function DesignSlot() {
         choose(items(next).at(-1)!)
         setRowId('')
       }
-      if (name === 'removeItem') setIntent('overview')
+      if (name === 'removeItem') { draft.discard(); setIntent('overview') }
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请重试')
     } finally {
@@ -60,7 +67,7 @@ export function DesignSlot() {
     }
   }
   const remove = () => {
-    if (!active) return
+    if (!active || draft.saving) return
     if ((current(active).version || draft.dirty) && !window.confirm('从总览移除这一件？未保存的修改将丢失，已保存的历史仍保留。')) return
     void command('removeItem', { itemId: active.id, version: current(active).version })
   }
@@ -86,6 +93,7 @@ export function DesignSlot() {
       </>}
     </div>
     {error && <p role="alert">{error}</p>}
+    {active && <DraftNotice item={active} draft={draft} choose={choose}/>}
     {!all.length ? <p>尚无物料</p> : <div className="md-work" data-overview={overview}
       data-left={overview || editor.left} data-right={editor.right}
       onKeyDown={e=>{

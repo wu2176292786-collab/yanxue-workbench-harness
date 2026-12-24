@@ -98,13 +98,13 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
       <AssetPicker source="background" design={design} editor={editor} disabled={disabled}/>
       {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}
       <div className="md-save">
-        <button type="button" className="md-primary" disabled={disabled || (!dirty && version.version>0)}
+        <button type="button" className="md-primary" disabled={disabled || saving || draft.conflict || (!dirty && version.version>0)}
           onClick={()=>void save()}>保存草稿</button>
         {error ? <span role="alert">{error}</span> : <small role="status">
           {saving?'正在保存…':dirty?'有未保存修改':version.version?'已保存 · 第 '+version.version+' 版':'尚未保存草稿'}
         </small>}
       </div>
-      {!disabled && <button type="button" onClick={remove}>{version.version?'移除此件':'撤销新增'}</button>}
+      {!disabled && <button type="button" disabled={saving} onClick={remove}>{version.version?'移除此件':'撤销新增'}</button>}
     </section>}
   </>
 }
