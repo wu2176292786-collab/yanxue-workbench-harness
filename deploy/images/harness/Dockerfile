@@ -135,6 +135,7 @@ RUN set -eux; \
       mkdir -p "/export/plugins/$p"; \
       cd "/src/plugins/$p"; \
       cp -a package.json cordis.patch.yml lib /export/plugins/$p/; \
+      if [ "$p" = study-experts ]; then cp -a packs inspect.mjs "/export/plugins/$p/"; fi; \
       for extra in vendor references skills; do \
         if [ -d "$extra" ]; then cp -a "$extra" "/export/plugins/$p/"; fi; \
       done; \

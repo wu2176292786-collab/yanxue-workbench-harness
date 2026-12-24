@@ -1,8 +1,9 @@
-import { experts, type ExpertId } from '../shared/catalog.ts'
+import { expertId, type ExpertCard } from '../shared/catalog.ts'
 
 interface Draft { draft: string; draftRev?: number; phase?: string }
 
 interface Workspace {
+  cards(): readonly ExpertCard[]
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
   current(): string | undefined
   input(id: string): {
@@ -15,23 +16,25 @@ interface Workspace {
 
 export function createExpertWorkbench(host: Workspace) {
   // Only the chosen public ID survives a tab reload. Never persist the draft or attachment IDs here.
-  const selections = new Map<string, ExpertId | undefined>()
+  const selections = new Map<string, string | undefined>()
   const slot = (id: string) => 'study.expert.v1:' + id
   function selection(id: string) {
     if (!selections.has(id)) {
       let saved: string | null | undefined
       try { saved = host.storage?.getItem(slot(id)) } catch { /* Browser storage is optional. */ }
-      selections.set(id, saved && Object.hasOwn(experts, saved) ? saved as ExpertId : undefined)
+      selections.set(id, saved && expertId.test(saved) ? saved : undefined)
     }
     return selections.get(id)
   }
-  function choose(id: string, key?: ExpertId) {
+  function choose(id: string, key?: string) {
     selections.set(id, key)
     try {
       if (key) host.storage?.setItem(slot(id), key)
       else host.storage?.removeItem(slot(id))
     } catch { /* Keep the in-memory selection if storage is unavailable. */ }
   }
+  const find = (key: string) => host.cards().find(card => card.id === key)
+  const unavailable = {name:'专家暂不可用，请重选或移除'}
   const recommended = new Map<string, Draft>()
   function untouched(id: string, state: Draft) {
     const original = recommended.get(id)
@@ -43,13 +46,13 @@ export function createExpertWorkbench(host: Workspace) {
       // does not. Without revisions, protect any later retyped text.
       if (recommended.get(id)?.draftRev === undefined) recommended.delete(id)
       const key = selection(id)
-      return key ? `study-expert/v1/${encodeURIComponent(id)}/${key}/${experts[key].version}/` : ''
+      return key ? `study-expert/v1/${encodeURIComponent(id)}/${key}/${find(key)?.version ?? 'unavailable'}/` : ''
     },
     selected(id: string) {
       const key = selection(id)
-      return key && experts[key]
+      return key ? find(key) ?? unavailable : undefined
     },
-    summon(key: ExpertId) {
+    summon(key: string, example = 0) {
       const id = host.current()
       if (!id && host.openBlank) return host.openBlank(prepare)
       if (!id) throw new Error('请先打开一个工作区')
@@ -57,11 +60,12 @@ export function createExpertWorkbench(host: Workspace) {
       host.showChat()
 
       function prepare(id: string) {
+        const prompt = find(key)?.quickPrompts[example]
+        if (!prompt) throw new Error('该专家暂不可用，请重新选择')
         const input = host.input(id)
         if (!input) throw new Error('当前对话不可用，请重新打开工作台')
         const state = input.state.getSnapshot()
         if ((!state.phase || state.phase === 'plain') && (!state.draft || untouched(id, state))) {
-          const prompt = experts[key].prompt
           input.setDraft(prompt)
           recommended.set(id, { draft: prompt, draftRev: input.state.getSnapshot().draftRev })
         }

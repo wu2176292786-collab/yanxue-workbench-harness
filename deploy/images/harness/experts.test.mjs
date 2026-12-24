@@ -4,7 +4,9 @@ import { createRequire, registerHooks } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
-import { experts } from '../../../plugins/study-experts/src/shared/catalog.ts'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { catalogPath } from '../../../plugins/study-experts/src/shared/catalog.ts'
 import { createExpertWorkbench } from '../../../plugins/study-experts/src/client/workbench.ts'
 
 const root = process.env.HROOT || fileURLToPath(new URL('../../../runtime/node_modules/@deepseek-ai/', import.meta.url))
@@ -13,6 +15,7 @@ const use = name => import(load.resolve('@deepseek-ai/' + name))
 
 import { patchAdmission, patchProjection } from './patch-experts.mjs'
 import * as plugin from '../../../plugins/study-experts/src/host/index.ts'
+const official = plugin.createCatalog().refresh().cards
 const controllerUrl = pathToFileURL(load.resolve('@deepseek-ai/dsh-api-session-controller')).href
 const llmUrl = pathToFileURL(load.resolve('@deepseek-ai/dsh-llm')).href
 // Apply exactly the deployment patch in this process only. Never edit an installed dependency.
@@ -27,7 +30,7 @@ const {Context} = await use('cordis')
 const { SessionCommandController } = await use('dsh-api-session-controller')
 const {LlmAdapter, LlmError, createUserMessage} = await use('dsh-llm')
 
-async function harness(t, expectedErrors = [], failures = 0, {enabled = true} = {}) {
+async function harness(t, expectedErrors = [], failures = 0, {enabled = true, directory} = {}) {
   const ctx = new Context()
   const handles = [], requests = [], errors = []
   t.after(async () => {
@@ -39,7 +42,23 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true} = 
     const mod = await use('dsh-' + name)
     await ctx.plugin(mod.default ?? mod, {}).inertia
   }
-  if (enabled) await ctx.plugin(plugin, {}).inertia
+  const {WebServer} = await use('dsh-host-webserver')
+  await ctx.plugin(WebServer, {host:'127.0.0.1',port:0}).inertia
+  const peer = {signal:new AbortController().signal}
+  ctx.on('webserver/authorize', (request, policy) => {
+    assert.equal(policy, 'required')
+    return {kind:'allow', peer}
+  })
+  if (enabled) await ctx.plugin(plugin, {directory}).inertia
+  let cards = official
+  async function refresh() {
+    const url = ctx.webServer.getOrigin() + catalogPath
+    const result = await fetch(url)
+    assert.equal(result.status, 200)
+    assert.equal((await fetch(url, {headers:{'If-None-Match':result.headers.get('etag')}})).status, 304)
+    cards = await result.json()
+    return cards
+  }
   ctx.on('agent/error', ({error}) => errors.push(error))
   class OfflineModel extends LlmAdapter {
     async *stream({messages, sessionId}) {
@@ -65,7 +84,7 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true} = 
   async function open(sessionId) {
     const h = await ctx.agents.create({sessionId, agentOptions:{provider:'offline', model:'demo'}})
     handles.push(h)
-    const workbench = createExpertWorkbench({ current:()=>sessionId, showChat(){},
+    const workbench = createExpertWorkbench({ cards:()=>cards, current:()=>sessionId, showChat(){},
       input:()=>({state:{getSnapshot:()=>({draft:''})},setDraft(){}}) })
     function send(text, rpcId = workbench.submission(sessionId) + crypto.randomUUID()) {
       h.agent.followup(createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text}]}))
@@ -80,7 +99,7 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true} = 
     }
     return { workbench, send, prompt, retry: () => prompt('', crypto.randomUUID()) }
   }
-  return { open, requests }
+  return { open, requests, refresh }
 }
 
 test('真实 Harness 在发送后切换专家，排队消息仍按提交时的角色执行，移除后保留会话', async t => {
@@ -177,7 +196,8 @@ test('普通咨询失败后选中专家再继续，重试仍为普通咨询，�
   assert.deepEqual(requests.at(-1).history, ['普通咨询', '分组轮转'])
 })
 
-for (const [key, expert] of Object.entries(experts)) {
+for (const expert of official) {
+  const key = expert.id
   test(expert.name + '：网络中断、重复提交和移除后继续都保留原任务身份', async t => {
     const {open, requests} = await harness(t, ['网络中断'], 1)
     const a = await open('五年级/海河')
@@ -227,4 +247,45 @@ test('服务端两个补丁可重复应用，遇到不支持的 Harness 版本�
     assert.equal(patch(updated) === updated, true)
     assert.throws(() => patch('unsupported version'), /Harness 版本不符/)
   }
+})
+
+test('同一实例发现第八个包、隔离损坏包、升级和移除，重试仍用发送时的指令', async t => {
+  const directory = mkdtempSync(resolve(tmpdir(), 'expert-live-'))
+  t.after(() => rmSync(directory, {recursive:true, force:true}))
+  cpSync(new URL('../../../plugins/study-experts/packs/', import.meta.url), directory, {recursive:true})
+  const {open, requests, refresh} = await harness(t, ['网络中断'], 1, {directory})
+  assert.equal((await refresh()).length, 7)
+  const a = await open('海河')
+  const id = 'bridge-guide'
+  const folder = resolve(directory, id)
+  cpSync(resolve(directory, 'course-designer'), folder, {recursive:true})
+  const file = resolve(folder, '.study-plugin/plugin.json')
+  const pack = {...JSON.parse(readFileSync(file, 'utf8')), id, displayName:'桥梁讲解员', entry:'agents/bridge-guide.md'}
+  function publish(version, text) {
+    writeFileSync(file, JSON.stringify({...pack, version}))
+    writeFileSync(resolve(folder, pack.entry), '---\nname: bridge-guide\ndescription: 讲解\n---\n' + text)
+  }
+  publish('1.0.0','原版内部教案')
+  const cards = await refresh()
+  assert.equal(cards.length, 8)
+  assert.doesNotMatch(JSON.stringify(cards), /原版内部教案|study_planning_get|\.md/)
+  a.workbench.summon(id)
+  await a.prompt('第一轮')
+  publish('2.0.0','新版内部教案')
+  writeFileSync(resolve(directory, 'planning-designer/.study-plugin/plugin.json'), 'bad')
+  assert.equal((await refresh()).length, 7)
+  await a.retry()
+  await assert.rejects(a.prompt('旧版本新请求','study-expert/v1/' + encodeURIComponent('海河') + '/bridge-guide/1.0.0/stale'), /版本不可用/)
+  await a.prompt('第二轮')
+  rmSync(folder, {recursive:true})
+  await assert.rejects(a.prompt('过期卡片'), /专家任务/)
+  assert.equal((await refresh()).length, 6)
+  assert.match(a.workbench.selected('海河').name, /不可用/)
+  await assert.rejects(a.prompt('下架后'), /专家任务/)
+  a.workbench.summon('cost-estimator')
+  await a.prompt('第三轮')
+  assert.deepEqual(requests.map(r => r.roles[0]), [[id,'1.0.0'],[id,'1.0.0'],[id,'2.0.0'],['cost-estimator','1.0.0']])
+  assert.match(requests[1].instructions[0], /原版内部教案/)
+  assert.match(requests[2].instructions[0], /新版内部教案/)
+  assert.match(requests[3].instructions[0], /不按零计算/)
 })

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "material-designer",
+  "version": "1.0.0",
+  "expertType": "agent",
+  "order": 70,
+  "displayName": "研学物料设计师",
+  "profession": "成套活动物料规划与印前核对",
+  "description": "从定稿提取统一文案，核对条幅、胸牌和队旗的尺寸与数量。",
+  "category": "物料设计",
+  "tags": [
+    "物料清单",
+    "视觉规范",
+    "印前检查"
+  ],
+  "avatar": "avatars/expert.webp",
+  "entry": "agents/material-designer.md",
+  "quickPrompts": [
+    "按定稿整理物料清单、尺寸和数量。",
+    "帮我核对条幅、队旗和胸牌上的校名与日期。",
+    "给这次活动拟一套统一的物料设计说明。"
+  ],
+  "skills": {
+    "shared": [],
+    "local": []
+  },
+  "tools": {
+    "read": [
+      "study_get_project"
+    ],
+    "write": [
+      "study_register_asset"
+    ],
+    "generate": [
+      "study_generate_approved_image"
+    ]
+  },
+  "context": {
+    "projectForWrite": true,
+    "fields": [
+      "approvedPlan",
+      "brand",
+      "headcount",
+      "materials"
+    ]
+  },
+  "modelPreferences": [
+    "multimodal"
+  ],
+  "outputs": [
+    "material_list",
+    "design_brief"
+  ]
+}

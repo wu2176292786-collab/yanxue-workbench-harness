@@ -12,6 +12,8 @@
   },
   "files": [
     "lib",
+    "packs",
+    "inspect.mjs",
     "cordis.patch.yml"
   ],
   "dsh": {
@@ -31,6 +33,7 @@
   },
   "scripts": {
     "build": "tsdown",
+    "inspect": "node inspect.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/*.test.ts"
   },

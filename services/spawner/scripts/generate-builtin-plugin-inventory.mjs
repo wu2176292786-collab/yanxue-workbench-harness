@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { root as repoRoot, profileDirs } from './study-plugins.mjs'
@@ -83,6 +83,10 @@ function walk(root, exported = false) {
   // Do not publish local development scripts from the source checkout.
   const allowed = new Set(['src','lib','package.json','cordis.patch.yml','skills','references','vendor'])
   if (exported) allowed.add('scripts')
+  if (basename(root) === 'study-experts') {
+    allowed.add('packs')
+    allowed.add('inspect.mjs')
+  }
   const files = []
   function visit(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
@@ -97,6 +101,8 @@ function walk(root, exported = false) {
       const size = statSync(absolute).size
       const ext = extension(entry.name)
       const item = { path: rel, size, kind: BINARY_EXTENSIONS.has(ext) ? 'binary' : TEXT_EXTENSIONS.has(ext) ? 'text' : 'data' }
+      // Verify expert pack bytes without duplicating host instructions in the control plane.
+      if (rel.startsWith('packs/') && item.kind === 'text') item.kind = 'data'
       if (item.kind === 'text') {
         const content = readFileSync(absolute, 'utf8')
         item.sha256 = sha256(content)

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "cost-estimator",
+  "version": "1.0.0",
+  "expertType": "agent",
+  "order": 50,
+  "displayName": "研学成本报价师",
+  "profession": "项目成本核算与校方报价",
+  "description": "分开测算内部成本和校方报价，列出还需询价的项目。",
+  "category": "成本报价",
+  "tags": [
+    "成本拆分",
+    "人均测算",
+    "报价草案"
+  ],
+  "avatar": "avatars/expert.webp",
+  "entry": "agents/cost-estimator.md",
+  "quickPrompts": [
+    "核算人均成本，单列缺失报价。",
+    "分别按 180 人和 220 人测算包车成本。",
+    "把内部测算整理成可给学校审核的报价草案。"
+  ],
+  "skills": {
+    "shared": [],
+    "local": []
+  },
+  "tools": {
+    "read": [
+      "study_planning_get",
+      "study_get_supplier_quotes"
+    ],
+    "write": [],
+    "generate": [
+      "study_generate_document"
+    ]
+  },
+  "context": {
+    "projectForWrite": true,
+    "fields": [
+      "headcount",
+      "budget",
+      "supplierQuotes",
+      "schedule"
+    ]
+  },
+  "modelPreferences": [
+    "long-context",
+    "document"
+  ],
+  "outputs": [
+    "internal_costs",
+    "school_quote"
+  ]
+}

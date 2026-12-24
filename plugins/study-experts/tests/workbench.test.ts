@@ -2,10 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createExpertWorkbench } from '../src/client/workbench.ts'
 
+import { createCatalog } from '../src/host/catalog.ts'
+const official = createCatalog().refresh().cards
+const cards = () => official
+
 function workspace(draft = '') {
   const chat = { project: '海河', draft, attachments: ['已确认方案.pdf'] }
   const screen = { panel: 'study-experts' as string | null, session: 'A' }
-  const workbench = createExpertWorkbench({
+  const workbench = createExpertWorkbench({ cards,
     current: () => screen.session,
     input: (id: string) => {
       assert.equal(id, screen.session)
@@ -78,7 +82,7 @@ test('同一会话发送后重新手写相同文字，移除专家不能误删�
 test('没有当前对话时通过工作区的空白会话咨询，不关联项目，不覆盖该会话原稿', async () => {
   let panel = 'study-experts'
   let text = '先咨询，不归档'
-  const wb = createExpertWorkbench({
+  const wb = createExpertWorkbench({ cards,
     current: () => undefined,
     openBlank: async prepare => { prepare('blank'); panel = 'chat' },
     input: id => id === 'blank' ? {
@@ -102,7 +106,7 @@ test('手动改回推荐语原文时，用户编辑版本优先', () => {
 
 test('同一标签页恢复对话时记得选中的专家，移除后刷新不再带回，草稿不写入专家存储', () => {
   const entries = new Map<string,string>()
-  const connect = () => createExpertWorkbench({
+  const connect = () => createExpertWorkbench({ cards,
     current: () => 'A',
     input: () => ({state:{getSnapshot:()=>({draft:'未公开报价'})},setDraft:()=>assert.fail()}),
     showChat() {},
@@ -131,4 +135,15 @@ test('请求未被接收时保留推荐语来源，换专家可替换未编辑�
   workbench.summon('resource-coordinator')
   assert.equal(chat.draft, '核对场馆容量，安排车辆和分组轮转。')
   assert.deepEqual(chat.attachments, ['已确认方案.pdf'])
+})
+
+test('点击第三条示例仅填入选中的推荐，已写文本不变', () => {
+  const {chat, workbench} = workspace()
+  workbench.summon('cost-estimator', 2)
+  assert.equal(chat.draft, '把内部测算整理成可给学校审核的报价草案。')
+  chat.draft = '只算交通'
+  workbench.summon('resource-coordinator', 1)
+  assert.equal(chat.draft, '只算交通')
+  assert.throws(() => workbench.summon('unknown'), /不可用/)
+  assert.equal(workbench.selected('A')?.name, '研学资源计调师')
 })
