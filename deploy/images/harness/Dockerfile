@@ -77,6 +77,9 @@ RUN node /tmp/patch-composer-guard.mjs /src/runtime/node_modules/@deepseek-ai/ds
 COPY deploy/images/harness/patch-session-reopen.mjs /tmp/patch-session-reopen.mjs
 RUN node /tmp/patch-session-reopen.mjs /src/runtime/node_modules/@deepseek-ai/dsh-api-session-controller/lib/client.js
 
+COPY deploy/images/harness/patch-experts.mjs /tmp/patch-experts.mjs
+RUN node /tmp/patch-experts.mjs /src/runtime/node_modules/@deepseek-ai
+
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
 COPY deploy/profiles/study-lite/package.json ./deploy/profiles/study-lite/
 COPY services/spawner/scripts/study-plugins.mjs ./services/spawner/scripts/
