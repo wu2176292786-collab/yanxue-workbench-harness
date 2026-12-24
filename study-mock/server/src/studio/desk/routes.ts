@@ -1,0 +1,148 @@
+import { createReadStream } from 'node:fs';
+import { assetFileUrl } from '../../assets/routes.ts';
+import { isAbsolute } from 'node:path';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { AssetStore } from '../../assets/store.ts';
+import { config } from '../../config.ts';
+import { HttpError } from '../../errors.ts';
+import type { ProjectRecord, ProjectStore } from '../../projects/store.ts';
+import type { StorageDriver } from '../../storage/index.ts';
+import { hasScope } from '../../tenant/auth.ts';
+import type { WorkspaceRole } from '../../workspaces/model.ts';
+import type { StudioRouteCtx } from '../routes.ts';
+import { actorOf } from '../../browser-proof.ts';
+import { commands } from './commands.ts';
+import { conflict, openDesk } from './store.ts';
+import type { DeskAccess, DeskAsset } from './types.ts';
+
+interface Dependencies extends Pick<StudioRouteCtx, 'loadProject' | 'assertProjectWrite'> {
+  requireProjectStore(): ProjectStore;
+  roleInWorkspace(req: FastifyRequest, id: string): Promise<WorkspaceRole | null>;
+  workspaceIdsOf(req: FastifyRequest): Promise<string[]>;
+  assetStore?: AssetStore;
+  storage: StorageDriver;
+}
+
+function facts(project: ProjectRecord) {
+  const {projectId,name,school,theme,activityDate,location,audience,headcount,courses,brandColor,updatedAt} = project;
+  return {projectId,name,school,theme,activityDate,location,audience,headcount,courses,brandColor,updatedAt};
+}
+
+export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
+  const path = process.env.YX_DESK_DB ?? '';
+  const enabled = ['test', 'development'].includes(process.env.NODE_ENV ?? '') && isAbsolute(path);
+  app.get('/api/studio/desk', async (_, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { enabled };
+  });
+  if (!enabled) return;
+  const store = openDesk(path);
+  app.addHook('onClose', async () => store.close());
+
+  async function authorize(req: FastifyRequest, id: string) {
+    const {project} = await ctx.loadProject(req, id);
+    const role = req.tenant ? 'tenant' : project.workspaceId
+      ? await ctx.roleInWorkspace(req, project.workspaceId)
+      : req.user ? 'owner' : 'local';
+    if (!role || project.status !== 'active' ||
+        (!project.workspaceId && !req.tenant && project.userId !== (req.user?.id ?? null))) {
+      throw new HttpError(404, 'project_not_found', '找不到项目');
+    }
+    if (req.tenant && !hasScope(req.tenant, 'study:read')) {
+      throw new HttpError(403, 'tenant_scope_forbidden', '租户凭据的权限范围不足');
+    }
+    const access: DeskAccess = {
+      actorId: req.tenant?.sub ?? req.user?.id ?? 'local',
+      role, canWrite: role !== 'viewer' && (!req.tenant || hasScope(req.tenant, 'study:write')),
+    };
+    return { project, access };
+  }
+
+  app.get('/api/studio/desk/projects', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    if (config.auth.required && !req.user && !req.tenant) throw new HttpError(401, 'auth_required', '请先登录');
+    const projectStore = ctx.requireProjectStore();
+    const workspaceIds = await ctx.workspaceIdsOf(req);
+    const projects = [];
+    for (let offset = 0; ; offset += 100) {
+      const page = await projectStore.listProjects({
+        status: 'active', tenantId: req.tenant?.sub, userId: req.user?.id, workspaceIds, limit: 100, offset,
+      });
+      for (const item of page.projects) {
+        try {
+          const {project} = await authorize(req, item.projectId);
+          projects.push({...facts(project), deskUpdatedAt: store.updatedAt(project.projectId)});
+        } catch (err) {
+          if (!(err instanceof HttpError && err.status === 404)) throw err;
+        }
+      }
+      if (offset + 100 >= page.total) break;
+    }
+    return { projects };
+  });
+
+  const url = '/api/projects/:id/studio/desk';
+  async function images(req: FastifyRequest, projectId: string) {
+    if (!ctx.assetStore) return [];
+    const tenantId = req.tenant?.sub ?? null;
+    const rows = await ctx.assetStore.list(req.user?.id ?? null, {
+      tenantId, projectId, workspaceIds: await ctx.workspaceIdsOf(req), trashed: false,
+    });
+    return rows.filter(a => a.projectId === projectId && (a.tenantId ?? null) === tenantId &&
+      !a.trashedAt && /^a_[0-9a-f-]+$/.test(a.id) && ['image/png', 'image/jpeg'].includes(a.contentType));
+  }
+
+  // 原文件地址只按租户隔离。设计台缩略图和旧链接每次还要检查当前项目、素材权限及版本。
+  app.get(url + '/assets/:assetId', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const {id, assetId} = req.params as {id:string; assetId:string};
+    await authorize(req, id);
+    const {version} = req.query as {version?:string};
+    const asset = (await images(req, id)).find(a => a.id === assetId && a.updatedAt === version);
+    const file = asset && ctx.storage.localPath(assetFileUrl(asset).slice('/api/files/'.length));
+    if (!asset || !file) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
+    return reply.header('X-Content-Type-Options', 'nosniff').type(asset.contentType).send(createReadStream(file));
+  });
+
+  app.route({
+    method: ['GET', 'POST'], url,
+    async handler(req, reply) {
+      reply.header('Cache-Control', 'private, no-store');
+      const {project, access} = await authorize(req, (req.params as {id:string}).id);
+      const {projectId} = project;
+      const write = req.method === 'POST';
+      if (write) {
+        await ctx.assertProjectWrite(req, project);
+        if (actorOf(req) !== 'user') throw new HttpError(403, 'user_only', '请在设计台中操作');
+      }
+      const assets: DeskAsset[] = (await images(req, projectId)).map(a => ({
+        id: a.id, filename: a.filename, width: a.width, height: a.height,
+        ownerId: a.tenantId ?? a.ownerUserId ?? a.workspaceId ?? 'local',
+        version: a.updatedAt,
+        url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
+          '?version=' + encodeURIComponent(a.updatedAt),
+      }));
+      const snapshot = store.load(projectId);
+      const details = { projectId, project: facts(project), access, assets };
+      if (!write) return { ...details, ...snapshot };
+
+      const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
+      const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
+      if (!handler || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+          !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
+      }
+      if (revision !== snapshot.revision) conflict();
+      const now = Date.now();
+      handler({
+        state: snapshot.state, project, access, assets, now,
+        asset(id, version) {
+          const item = assets.find(a => a.id === id && a.version === version);
+          if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
+          return item;
+        },
+      }, payload as Record<string, unknown>);
+      return { ...details, ...store.save(projectId, snapshot, now) };
+    },
+  });
+}

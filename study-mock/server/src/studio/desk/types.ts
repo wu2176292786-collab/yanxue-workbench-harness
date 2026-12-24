@@ -1,0 +1,29 @@
+import type { ProjectRecord } from '../../projects/store.ts';
+import type { WorkspaceRole } from '../../workspaces/model.ts';
+
+export interface DeskAccess {
+  actorId: string;
+  role: WorkspaceRole | 'tenant' | 'local';
+  canWrite: boolean;
+}
+
+export interface DeskAsset {
+  id: string;
+  filename: string;
+  width: number;
+  height: number;
+  ownerId: string;
+  version: string;
+  url: string;
+}
+
+export interface DeskContext {
+  state: Record<string, unknown>;
+  project: ProjectRecord;
+  access: DeskAccess;
+  assets: DeskAsset[];
+  now: number;
+  asset(id: unknown, version: unknown): DeskAsset;
+}
+
+export type DeskCommands = Record<string, (ctx: DeskContext, payload: Record<string, unknown>) => void>;
