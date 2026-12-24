@@ -17,6 +17,7 @@ type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'ac
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
   effectiveFinalIds?: string[]
+  factChanges?: Record<string,import('./FactReview.tsx').FactChange[]>
   generation?: import("./quotes.ts").Generation
   proofs?: Record<string,ProofResult>
   brief?: Brief

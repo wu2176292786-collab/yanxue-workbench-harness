@@ -82,6 +82,8 @@ export const reviewCommands: DeskCommands = {
     itemCommands.createItem!(ctx, {materialId:item.materialId, sizeIndex:item.sizeIndex});
     const copy = items(ctx.state).at(-1)!;
     copy.quantity = item.quantity;
+    copy.perStudent = item.perStudent;
+    if (source.facts) copy.versions[0]!.facts=source.facts;
     appendVersion(ctx, copy, structuredClone(source.design));
   },
 };
