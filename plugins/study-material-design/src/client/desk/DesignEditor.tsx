@@ -1,40 +1,110 @@
-import { useDesk } from './context.tsx'
-import { current, dimensions, itemLabel, findAsset, statuses, type DeskItem } from './items.ts'
-import type { Draft } from './useDraft.ts'
-import { DesignPreview } from './DesignPreview.tsx'
+import {useState} from 'react'
+import {AlignCenter, AlignLeft, AlignRight} from 'lucide-react'
+import {useDesk} from './context.tsx'
+import {current, dimensions, itemLabel, findAsset, designAvailable, statuses, type DeskItem, type Design} from './items.ts'
+import type {Draft} from './useDraft.ts'
+import type {Editor} from './useDesignEditor.ts'
+import {alignLayer, changeStyle, layerNames, styleOf, type Layer} from './layout.ts'
+import {Artboard} from './Artboard.tsx'
 
-export function DesignEditor({item, draft, remove}: {item: DeskItem; draft: Draft; remove(): void}) {
+function AssetPicker({source,design,editor,disabled}:{source:'background'|'logo';design:Design;editor:Editor;disabled:boolean}) {
   const {doc} = useDesk()
-  const {design, disabled, saving, error, dirty, save, update} = draft
-  const version = current(item)
-  const asset = design && findAsset(doc, design.background)
-  if (!design) return <p role="alert">素材已变更或失去使用权限，暂时无法查看此稿。</p>
-  return <>
-    <div className="md-artboard"><DesignPreview item={item} design={design}/></div>
-    <section className="md-inspector">
-      <strong>{itemLabel(item)}</strong>
-      <small>{dimensions(item)} · {statuses[item.status]}</small>
-      <label>主标题<input disabled={disabled} maxLength={200} value={design.title}
-        onChange={e=>update({...design, title:e.target.value})} placeholder="填写海报标题"/></label>
-      <label>底图<select aria-label="底图" disabled={disabled} value={asset?.id ?? ''}
-        onChange={e=>{
+  const asset = findAsset(doc,design[source] ?? null)
+  return <div>
+    <label>{layerNames[source]}
+      <select id={'md-input-'+source} aria-label={layerNames[source]} disabled={disabled}
+        value={asset?.id ?? ''} onFocus={()=>editor.select(source)} onChange={e=>{
           const selected = doc.assets.find(a => a.id === e.target.value)
-          const background = selected ? {id:selected.id, ownerId:selected.ownerId, version:selected.version} : null
-          update({...design, background})
+          const ref = selected ? {id:selected.id, ownerId:selected.ownerId, version:selected.version} : null
+          editor.select(source)
+          editor.update({...design, [source]:ref})
         }}>
-        <option value="">纯色背景</option>
+        <option value="">{source==='logo'?'不添加标识':'模板插图'}</option>
         {doc.assets.map(a=><option value={a.id} key={a.id}>{a.filename}</option>)}
-      </select></label>
-      {asset && <details><summary>素材来源 · {asset.filename}</summary>
-        <small>所有者　{asset.ownerId}<br/>版本　{asset.version}</small>
-      </details>}
-      {!doc.assets.length && <small>本项目暂无可用图片，可先保存标题。</small>}
-      <button type="button" className="md-primary" disabled={disabled || (!dirty && version.version>0)}
-        onClick={()=>void save()}>保存草稿</button>
-      {error ? <span role="alert">{error}</span> : <small role="status">
-        {saving ? '正在保存…' : dirty ? '有未保存修改' : version.version ? '已保存 · 第 ' + version.version + ' 版' : '尚未保存草稿'}
-      </small>}
-      {!disabled && <button type="button" onClick={remove}>{version.version ? '移除此件' : '撤销新增'}</button>}
-    </section>
+      </select>
+    </label>
+    {asset && <details><summary>素材来源 · {asset.filename}</summary>
+      <small>所有者　{asset.ownerId}<br/>版本　{asset.version}</small>
+    </details>}
+    {source==='background' && asset && <small>合成图中的文字不能单独编辑，可另加标题、活动名和日期。</small>}
+  </div>
+}
+
+function NumberField({value,min,max,change}:{value:number;min:number;max:number;change(n:number):void}) {
+  // 允许逐位输入，临时空值及未达下限的首位不写入草稿。
+  const [pending,setPending] = useState<string>()
+  return <input type="number" min={min} max={max} step="any" value={pending ?? value}
+    onBlur={()=>setPending(undefined)} onChange={e=>{
+      const n=e.target.valueAsNumber
+      if (n>=min && n<=max) {
+        change(n)
+        setPending(undefined)
+      } else setPending(e.target.value)
+    }}/>
+}
+
+function Properties({design,editor,disabled}:{design:Design;editor:Editor;disabled:boolean}) {
+  const {layer,update} = editor
+  if (layer==='background') return <small>底图按比例铺满画幅，替换后保留文字和标识。</small>
+  if (layer==='logo' && !design.logo) return <small>请从当前项目获准素材中选择标识。</small>
+  const style = styleOf(design,layer)
+  const patch = (next:Partial<typeof style>)=>update(changeStyle(design,layer,next))
+  const limit = layer==='logo'?500:200
+  return <fieldset className="md-properties" disabled={disabled}>
+    <legend>{layerNames[layer]}属性</legend>
+    <div className="md-line">
+      {layer!=='logo' && <label>字体<select value={style.font} onChange={e=>patch({font:e.target.value as typeof style.font})}>
+        <option value="sans">系统黑体</option><option value="serif">系统宋体</option>
+      </select></label>}
+      <label>{layer==='logo'?'标识大小':'字号'}
+        <NumberField min={12} max={limit} value={style.size} change={size=>patch({size})}/>
+      </label>
+      {layer!=='logo' && <label>颜色<input type="color" value={style.color} onChange={e=>patch({color:e.target.value})}/></label>}
+    </div>
+    <div className="md-line">
+      {(['x','y'] as const).map(key=><label key={key}>{key==='x'?'横向 %':'纵向 %'}
+        <NumberField min={0} max={100} value={style[key]} change={n=>patch({[key]:n})}/>
+      </label>)}
+    </div>
+    <div className="md-line">
+      {([['left','居左',AlignLeft],['center','居中',AlignCenter],['right','居右',AlignRight]] as const).map(([align,label,Icon])=>
+        <button type="button" key={align} aria-label={label+'对齐'} title={label+'对齐'} aria-pressed={style.align===align}
+          onClick={()=>update(alignLayer(design,layer,align))}><Icon size={16}/></button>)}
+    </div>
+  </fieldset>
+}
+
+export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Draft;editor:Editor;remove():void}) {
+  const {doc} = useDesk()
+  const {design,disabled,saving,error,dirty,save} = draft
+  const version = current(item)
+  if (!design || !designAvailable(doc,design)) return <p role="alert">素材已变更或失去使用权限，暂时无法查看此稿。</p>
+  return <>
+    <Artboard key={item.id} item={item} design={design} editor={editor} disabled={disabled}/>
+    {editor.right && <section className="md-inspector">
+      <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statuses[item.status]}</small></div>
+      <div className="md-line md-tabs">
+        {(Object.keys(layerNames) as Layer[]).map(layer=>
+          <button type="button" key={layer} onClick={()=>editor.select(layer)} aria-pressed={editor.layer===layer}>{layerNames[layer]}</button>)}
+      </div>
+      {(['title','activity','date'] as const).map(layer=>
+        <label key={layer}>{layerNames[layer]}
+          <input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
+            onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
+            placeholder={'填写'+layerNames[layer]}/>
+        </label>)}
+      <Properties design={design} editor={editor} disabled={disabled}/>
+      <AssetPicker source="logo" design={design} editor={editor} disabled={disabled}/>
+      <AssetPicker source="background" design={design} editor={editor} disabled={disabled}/>
+      {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}
+      <div className="md-save">
+        <button type="button" className="md-primary" disabled={disabled || saving || draft.conflict || (!dirty && version.version>0)}
+          onClick={()=>void save()}>保存草稿</button>
+        {error ? <span role="alert">{error}</span> : <small role="status">
+          {saving?'正在保存…':dirty?'有未保存修改':version.version?'已保存 · 第 '+version.version+' 版':'尚未保存草稿'}
+        </small>}
+      </div>
+      {!disabled && <button type="button" disabled={saving} onClick={remove}>{version.version?'移除此件':'撤销新增'}</button>}
+    </section>}
   </>
 }

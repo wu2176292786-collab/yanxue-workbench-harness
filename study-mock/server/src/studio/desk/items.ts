@@ -4,7 +4,21 @@ import { defaultSizeIndex, MATERIAL_BY_ID } from '../materials.ts';
 import type { DeskCommands, DeskContext, DeskAsset } from './types.ts';
 
 export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
+export type ElementLayer = 'title' | 'activity' | 'date' | 'logo';
+export interface LayerStyle {
+  x: number;
+  y: number;
+  size: number;
+  align: 'left' | 'center' | 'right';
+  color: string;
+  font: 'sans' | 'serif';
+}
 export interface Design {
+  activity?: string;
+  date?: string;
+  logo?: AssetRef | null;
+  template?: 'ridge' | 'orbit' | 'folio';
+  styles?: Partial<Record<ElementLayer, LayerStyle>>;
   title: string;
   background: AssetRef | null;
 }
@@ -47,8 +61,8 @@ export function assertEditable(item: DeskItem) {
 }
 
 function visible(assets: DeskAsset[], design: Design) {
-  const ref = design.background;
-  return !ref || assets.some(a => a.id === ref.id && a.ownerId === ref.ownerId && a.version === ref.version);
+  return [design.background, design.logo].every(ref => !ref ||
+    assets.some(a => a.id === ref.id && a.ownerId === ref.ownerId && a.version === ref.version));
 }
 
 export function assertAssets(ctx: DeskContext, design: Design) {
@@ -67,14 +81,50 @@ export function redactItems(state: DeskContext['state'], assets: DeskAsset[]) {
   }
 }
 
+function invalidDesign(): never {
+  throw new HttpError(400, 'invalid_design', '请核对模板、文字、图片及各层位置');
+}
+
+function readRef(ref: AssetRef | null | undefined) {
+  if (ref === null) return null;
+  if (!ref || typeof ref !== 'object') invalidDesign();
+  return {id: ref.id, version: ref.version, ownerId: ref.ownerId};
+}
+
+function readStyle(layer: ElementLayer, style: LayerStyle): LayerStyle {
+  const {x, y, size, align, color, font} = style;
+  if (![x,y,size].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 ||
+      size < 12 || size > (layer === 'logo' ? 500 : 200) ||
+      !['left','center','right'].includes(align) || !['serif','sans'].includes(font) ||
+      typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) invalidDesign();
+  return {x, y, size, align, color, font};
+}
+
 export function readDesign(ctx: DeskContext, input: unknown): Design {
   const data = input as Partial<Design> | null;
-  if (typeof data?.title !== 'string' || data.title.length > 200 ||
-      (data.background !== null && typeof data.background !== 'object')) {
-    throw new HttpError(400, 'invalid_design', '请核对标题与底图');
+  if (typeof data?.title !== 'string' || data.title.length > 200) invalidDesign();
+  const design: Design = {title:data.title, background:readRef(data.background)};
+  if (data.logo !== undefined) design.logo = readRef(data.logo);
+  for (const key of ['date', 'activity'] as const) {
+    const value = data[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || value.length > 200) invalidDesign();
+    design[key] = value;
   }
-  const ref = data.background;
-  const design = {title: data.title, background: ref && {id: ref.id, version: ref.version, ownerId: ref.ownerId}};
+  if (data.template !== undefined) {
+    if (!['ridge','orbit','folio'].includes(data.template)) invalidDesign();
+    design.template = data.template;
+  }
+  if (data.styles !== undefined) {
+    if (!data.styles || typeof data.styles !== 'object' || Array.isArray(data.styles)) invalidDesign();
+    design.styles = {};
+    for (const layer of ['title','activity','date','logo'] as const) {
+      const style = data.styles[layer];
+      if (style === undefined) continue;
+      if (!style || typeof style !== 'object') invalidDesign();
+      design.styles[layer] = readStyle(layer, style);
+    }
+  }
   assertAssets(ctx, design);
   return design;
 }

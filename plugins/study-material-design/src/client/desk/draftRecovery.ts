@@ -1,5 +1,5 @@
 import type { DeskDoc } from './api.ts'
-import { current, findAsset, items, type AssetRef, type Design, type DeskItem } from './items.ts'
+import { current, designAvailable, items, type Design, type DeskItem } from './items.ts'
 
 export interface Change {
   version:number
@@ -15,9 +15,8 @@ const key = (doc:DeskDoc,id:string) => 'desk.draft.v1.'+JSON.stringify([doc.acce
 // 只在拿到本次已授权的项目快照后读取，底图和标识只存引用。
 export function readable(doc:DeskDoc,item:DeskItem,change:Change) {
   const base = item.versions.find(v=>v.version===change.version)
-  const logo = (change.design as Design & {logo?:AssetRef|null}).logo
   return doc.access.canWrite && base && !base.blocked && !current(item).blocked &&
-    (!change.design.background || findAsset(doc,change.design.background)) && (!logo || findAsset(doc,logo))
+    designAvailable(doc,change.design)
 }
 
 export function recover(doc:DeskDoc) {

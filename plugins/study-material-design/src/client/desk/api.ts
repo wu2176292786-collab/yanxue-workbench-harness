@@ -1,3 +1,4 @@
+import type { Direction } from './visual.ts'
 import type { Brief } from './brief.ts'
 import type { Project } from '../pages/api-projects.ts'
 import { ApiError, request } from '../pages/api.ts'
@@ -15,6 +16,7 @@ type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'ac
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
   brief?: Brief
+  directions?: Direction[]
   projectId: string
   project: DeskProject
   access: { actorId: string; role: string; canWrite: boolean }

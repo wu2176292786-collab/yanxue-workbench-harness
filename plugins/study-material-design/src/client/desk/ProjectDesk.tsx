@@ -1,3 +1,4 @@
+import { VisualSlot } from './VisualSlot.tsx'
 import { useState } from 'react'
 import { Layers, Image, History } from 'lucide-react'
 import { DeskContext, type DeskIntent, type DeskContextValue } from './context.tsx'
@@ -24,6 +25,7 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
       </div>
       {intent !== 'overview' && <button type="button" onClick={() => setIntent('overview')}>返回整套总览</button>}
       <BriefSlot />
+      <VisualSlot />
       <DesignSlot />
     </div>
   </DeskContext.Provider>
