@@ -22,7 +22,11 @@ export function openDesk(path: string) {
   const stamp = db.prepare('SELECT updatedAt FROM desks WHERE project=?');
   const insert = db.prepare('INSERT INTO desks VALUES (?,1,?,?) ON CONFLICT(project) DO NOTHING');
   const update = db.prepare('UPDATE desks SET revision=revision+1, updatedAt=?, state=? WHERE project=? AND revision=?');
+  const active = db.prepare(`SELECT project FROM desks WHERE EXISTS (
+    SELECT 1 FROM json_each(state,'$.jobs') WHERE json_extract(value,'$.status') IN ('queued','dispatched','processing')
+  )`);
   return {
+    activeProjects: () => active.all().map(row=>String(row.project)),
     close: () => db.close(),
     transaction<T>(work: () => T): T {
       db.exec('BEGIN IMMEDIATE');
