@@ -1,3 +1,4 @@
+import { ReviewPanel } from './ReviewPanel.tsx'
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
@@ -56,6 +57,7 @@ export function DesignSlot() {
     <style>{designCss}</style>
     <div className="md-tools">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
+      <ReviewPanel active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {doc.access.canWrite && <>
         {!!available?.length && <select aria-label="清单来源" value={rowId} onChange={e=>setRowId(e.target.value)}>
           <option value="">独立新增</option>

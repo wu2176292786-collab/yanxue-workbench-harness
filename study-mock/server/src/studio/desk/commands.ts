@@ -1,4 +1,5 @@
 import { visualCommands } from './visual.ts';
+import { reviewCommands } from './review.ts';
 import { briefCommands } from './brief.ts';
 import { itemCommands } from './items.ts';
 import { HttpError } from '../../errors.ts';
@@ -9,6 +10,7 @@ export const commands: DeskCommands = {
   ...briefCommands,
   ...visualCommands,
   ...itemCommands,
+  ...reviewCommands,
   setLayout({ state }, { layout }) {
     if (layout !== 'grid' && layout !== 'list') throw new HttpError(400, 'invalid_layout', '请选择列表或网格');
     state.layout = layout;
