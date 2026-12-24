@@ -3,11 +3,43 @@ import { rules } from './ppt-rules.ts'
 // Local PPT policy derived from the redacted-read principle. The project data
 // model has no trusted public-price field here. Do not infer one from budget.
 const compact = (s: string) => s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g, '')
+// Match business terms and money on the entire field first. An activity
+// quantity or a word boundary must never whitelist the rest of a sentence.
+export function priceReason(text: string) {
+  const value = compact(text)
+  if (/毛利|净利|利润|返佣|返点|佣金|预算|报价|单价|采购金额|采购费/.test(value) ||
+      /(?:拿货|进货|含税|净|差|折扣|渠道|底|进|批发|内部|结算|协议|采购)价|内部.{0,6}(?:金额|价格|费用)|供应商.{0,6}价/.test(value)) {
+    return '内部经营信息'
+  }
+  // “完成 / 本次” crosses a word boundary. Keep every other 成本, even
+  // another occurrence in the very same field.
+  const prose = value.replace(/完成本(?=次|组|页|节|课|轮|项|单元|阶段)/g, '完成这')
+  if (prose.includes('成本')) return '内部经营信息'
+  if (/[¥$€]|[0-9零一二三四五六七八九十百千万两]+(?:万元|元|块钱)|\d+\/(?:人|车|份|天)/i.test(value) ||
+      /(?:车费|人民币|收费|价格|费用|RMB|CNY|采购|供应商|结算|另收|另付)[:约为含]*\d/i.test(value)) {
+    return '金额或计价单位'
+  }
+
+  // Only clearly counted items/time qualify. Ambiguous amounts, decimal
+  // prices, money context and additional bare numbers still require review.
+  const perPerson = /(?:人均|每人)[:约为含]*\d/
+  if (prose === value && !perPerson.test(value)) return null
+  const rest = prose.replace(/(?:人均|每人)[:约为含]*\d+(?:分钟|小时|秒|次|份|张|支|本|瓶|个|项|条|页|册|套|种|组|幅|件|只|枚|台|双|袋|根|把|段|道|处)/g, '')
+  // Host prompts combine day, time, numbered activity and description.
+  // Allow those identifiers without discarding an unrelated bare amount.
+  const unclassified = rest
+    .replace(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g, '')
+    .replace(/(?:环节|任务|活动|观察点?|站点|小组|课程|实验|步骤)\d{1,2}(?![\d.])/g, '')
+    .replace(/\d+(?:名|人|位|组|次|分钟|小时|天|年级|页|项|条|张|份|种)/g, '')
+  const financial = /(?<!评)价|费|款|币|钱|返现|收取|另收|另付|支付|补贴|补助|采购|供应商|结算|总计|合计|人民币|RMB|CNY/i
+  if (perPerson.test(rest) || financial.test(value) || /\d/.test(unclassified)) {
+    return '疑似金额，请核对数字和单位'
+  }
+  return null
+}
+
 export function privatePrice(s: string) {
-  const value = compact(s)
-  return /成本|毛利|净利|利润|返佣|返点|佣金|预算|报价|单价|采购金额|采购费/.test(value) ||
-    /(?:拿货|进货|含税|净|差|折扣|渠道|底|进|批发|内部|结算|协议|采购)价|内部.{0,6}(?:金额|价格|费用)|供应商.{0,6}价/.test(value) ||
-    /[¥$€]|(?:车费|人民币|人均|每人|收费|价格|费用|RMB|CNY)[:约为含]*\d|[0-9零一二三四五六七八九十百千万两]+(?:万元|元|块钱)|\d+\/(?:人|车|份|天)/i.test(value)
+  return priceReason(s) !== null
 }
 
 // Remove the entire fragment, not just the label in front of a price.

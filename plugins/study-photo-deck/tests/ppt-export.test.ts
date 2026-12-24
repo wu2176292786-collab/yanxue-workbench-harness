@@ -64,6 +64,9 @@ test('重启后仍按原项目校验，三类手动改错都不能写出文件�
   await reject(0,'title','内部采购成本617.89元','POL_AGENT_READ_REDACTED')
   await reject(0,'factsText','83名学生','R_FACTS_BY_PROGRAM')
   await reject(last,'entriesText',pages[last].entriesText.split('\n').slice(0,-1).join('\n'),'R_FACTS_BY_PROGRAM')
+  await reject(0,'subtitle','每人1份记录单，内部采购价617.89元','POL_AGENT_READ_REDACTED')
+  const safe='每人1份记录单，完成本次观察任务'
+  assert.equal((await api('page/0',{subtitle:safe})).status,200)
   const done=await api('export',{expectedRevision:(await api('state')).revision})
   assert.equal(done.status,200,done.error)
   const zip=await JSZip.loadAsync(readFileSync(done.file))
@@ -72,6 +75,7 @@ test('重启后仍按原项目校验，三类手动改错都不能写出文件�
   assert.equal(slides.length,7)
   assert.equal(text.split('返校交接终点').length,2)
   assert.match(text,/47名学生/)
+  assert.ok(text.includes(safe))
   assert.doesNotMatch(text,/采购成本|617\.89|83名学生|38名学生/)
   instance.child.kill()
   await once(instance.child,'exit')
