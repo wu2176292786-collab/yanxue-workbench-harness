@@ -17,9 +17,21 @@
 
 ARG HARNESS_IMAGE=yx-harness:cloud-amd64
 ARG NODE_IMAGE=node:24-bookworm-slim
+# Reconstruct the isolated PDF reader used by the public school notice feed.
+# Only the reader and its linked libraries enter the restricted file tree.
+FROM ${NODE_IMAGE} AS radar-reader
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends poppler-utils; \
+    mkdir -p /pdf; \
+    cp --parents /usr/bin/pdftotext $(ldd /usr/bin/pdftotext | awk '/=> \// {print $3} $1 ~ /^\// {print $1}') /pdf/; \
+    /usr/sbin/chroot --userspec=65534:65534 --groups=65534 /pdf /usr/bin/pdftotext -v
+
 FROM ${HARNESS_IMAGE} AS harness
 FROM ${NODE_IMAGE}
 
+COPY --from=radar-reader /pdf/ /opt/radar-pdf/
+RUN test -x /usr/bin/prlimit && test -x /usr/sbin/chroot
 COPY spawner/docker-cli-binary /usr/local/bin/docker
 RUN chmod +x /usr/local/bin/docker && docker --version
 
