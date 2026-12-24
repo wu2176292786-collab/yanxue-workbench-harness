@@ -5,10 +5,11 @@ export type TemplateId = NonNullable<Design['template']>
 export const layerNames: Record<Layer,string> = {
   title:'主标题', activity:'活动名', date:'日期', logo:'标识', background:'底图'
 }
+const materials = ['poster','banner','badge','handbook']
 export const templates = [
-  {id:'ridge', name:'听山观水', theme:'自然', materials:['poster']},
-  {id:'orbit', name:'星夜漫游', theme:'科学', materials:['poster']},
-  {id:'folio', name:'古城拾影', theme:'人文', materials:['poster']},
+  {id:'ridge', name:'听山观水', theme:'自然', materials},
+  {id:'orbit', name:'星夜漫游', theme:'科学', materials},
+  {id:'folio', name:'古城拾影', theme:'人文', materials},
 ] satisfies {id:TemplateId; name:string; theme:string; materials:string[]}[]
 
 function style(x:number, y:number, size:number, color:string, align:LayerStyle['align']='left', font:LayerStyle['font']='sans'): LayerStyle {
@@ -29,14 +30,32 @@ const defaults: Record<TemplateId,Record<ElementLayer, LayerStyle>> = {
   }
 }
 
-export function styleOf(design: Design, layer: ElementLayer) {
-  return design.styles?.[layer] ?? defaults[design.template ?? 'ridge'][layer]
+// 画幅取自物料，切换模板或清空自定义样式后仍按目标件排版。
+type Format = Pick<DeskItem,'materialId'>
+export function styleOf(design: Design, layer: ElementLayer, item?: Format): LayerStyle {
+  const custom = design.styles?.[layer]
+  if (custom) return custom
+  const base = defaults[design.template ?? 'ridge'][layer]
+  if (item?.materialId==='banner') {
+    const [x,y,size] = ({title:[50,34,200],activity:[50,11,114],date:[50,68,108],logo:[8,28,420]} as const)[layer]
+    return {...base,x,y,size,align:'center'}
+  }
+  if (item?.materialId==='badge') {
+    const [x,y,size] = ({title:[50,17,88],activity:[50,8,36],date:[50,35,39],logo:[87,6,92]} as const)[layer]
+    return {...base,x,y,size,align:'center'}
+  }
+  if (item?.materialId==='handbook') {
+    // 书脊留白。上下两行之间为主题留出两行空间。
+    const [x,y,size] = ({title:[53,15,83],activity:[53,8,35],date:[53,32,38],logo:[88,6,86]} as const)[layer]
+    return {...base,x,y,size,align:'center'}
+  }
+  return base
 }
-export function changeStyle(design: Design, layer: ElementLayer, patch: Partial<LayerStyle>): Design {
-  return {...design, styles:{...design.styles,[layer]:{...styleOf(design,layer), ...patch}}}
+export function changeStyle(design: Design, layer: ElementLayer, patch: Partial<LayerStyle>, item?:Format): Design {
+  return {...design, styles:{...design.styles,[layer]:{...styleOf(design,layer,item), ...patch}}}
 }
-export function alignLayer(design:Design, layer:ElementLayer, align:LayerStyle['align']) {
-  return changeStyle(design,layer,{align,x:{left:8,center:50,right:92}[align]})
+export function alignLayer(design:Design, layer:ElementLayer, align:LayerStyle['align'], item?:Format) {
+  return changeStyle(design,layer,{align,x:{left:8,center:50,right:92}[align]},item)
 }
 export function switchTemplate(design:Design, template:TemplateId): Design {
   return {...design,template,styles:{}}
@@ -69,9 +88,9 @@ export function layout(item:DeskItem, design:Design) {
   const margin = 50
   const boxes = (['title','activity','date','logo'] as const).flatMap(layer => {
     if (!design[layer]) return []
-    const style = styleOf(design,layer)
+    const style = styleOf(design,layer,item)
     const {size,align} = style
-    const lines = layer==='logo' ? [] : wrap(design[layer]!, size, width * .84)
+    const lines = layer==='logo' ? [] : wrap(design[layer]!, size, width * (item.materialId==='handbook' ? .78 : .84))
     const boxWidth = lines.length ? Math.max(...lines.map(l=>l.width)) : size
     const boxHeight = lines.length ? size * lineHeight * lines.length : size
     const x = width * style.x / 100

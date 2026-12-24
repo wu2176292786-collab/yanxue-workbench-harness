@@ -27,3 +27,23 @@ test('三种 A2 构图保持底图和文案，居中标题、长文溢出提示�
   assert.ok(title.overflow)
   assert.equal(title.lines.map(l=>l.text).join(''),long)
 })
+
+test('四类画幅保留标题、活动、日期与标识，条幅标题居中，胸牌下半部留给占位信息', () => {
+  for (const [materialId,sizeIndex] of [['poster',3],['banner',7],['badge',3],['handbook',0]] as const) {
+    const item = {materialId,sizeIndex} as DeskItem
+    for (const template of templates) {
+      assert.ok(template.materials.includes(materialId))
+      const {width,height,boxes} = layout(item,{template:template.id,title:'海河探索记',activity:'五年级研学实践',
+        date:'2026.05.23',background:null,logo:{id:'a_cd',ownerId:'local',version:'1'}})
+      assert.equal(boxes.length,4)
+      assert.ok(boxes.every(b=>!b.overflow))
+      if (materialId==='banner') {
+        const title = boxes.find(b=>b.layer==='title')!
+        assert.ok(Math.abs(width/height-800/70)<.001)
+        assert.equal(title.left+title.width/2,width/2)
+        assert.equal(title.lines.length,1)
+      }
+      if (materialId==='badge') assert.ok(boxes.every(b=>b.top+b.height<height*.5))
+    }
+  }
+})
