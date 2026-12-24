@@ -16,14 +16,14 @@ test('A2 分层稿重新打开后保留文字、模板和位置，标识失效�
   const design = {title:'听风', date:'5月1日', activity:'春季研学', template:'orbit', logo, background:null, styles:{title}};
   const save = (patch={}) => post(1,'saveDraft',{itemId, version:0, design:{...design,...patch}});
   assert.equal((await save({logo:{...logo,ownerId:'other'}})).statusCode,409);
-  for (const patch of [{template:'bad'}, {date:42}, ...[{color:'url(x)'},{size:0},{y:-1},{font:'other'},{align:'bad'}]
+  for (const patch of [{template:'bad'}, {date:42}, {palette:['#ffffff']}, {palette:['url(x)','#ffffff','#ffffff']}, ...[{color:'url(x)'},{size:0},{y:-1},{font:'other'},{align:'bad'}]
     .map(change => ({styles:{title:{...title,...change}}}))]) {
     assert.equal((await save(patch)).statusCode,400);
   }
   const saved = await save({logo:{...logo,url:'untrusted'}, styles:{title:{...title,extra:'ignored'}}});
   assert.equal(saved.statusCode,200,saved.body);
   const latest = async () => (await get()).json().state.items[0].versions.at(-1);
-  assert.deepEqual((await latest()).design,design);
+  assert.deepEqual((await latest()).design,{...design,palette:['#fff2d0','#fcb650','#142654']});
   await assetStore.patch(logo.id,ownerId,{filename:'新版.png'},[workspaceId]);
   assert.equal((await latest()).blocked,true);
   assert.deepEqual((await latest()).design,{title:'',background:null});

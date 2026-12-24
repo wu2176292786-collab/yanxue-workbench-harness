@@ -1,3 +1,4 @@
+import { paletteOf } from './palette.ts';
 import { usesFact } from './factBindings.ts';
 import { HttpError } from '../../errors.ts';
 import { MATERIAL_BY_ID } from '../materials.ts';
@@ -54,7 +55,7 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
     const {width,height,boxes} = layout(item,design);
     for (const box of boxes) {
       if (!design.background && box.layer!=='logo') {
-        const paper = luminance({ridge:'#fff2cf',orbit:'#142950',folio:'#a93e2a'}[design.template ?? 'ridge']);
+        const paper = luminance(paletteOf(design)[2]);
         const ink = luminance(box.style.color);
         if ((Math.max(paper,ink)+.05)/(Math.min(paper,ink)+.05)<3) {
           add('advice','contrast',box.layer,'与模板底色对比低于 3∶1，建议换色并核对插图上的实际效果');

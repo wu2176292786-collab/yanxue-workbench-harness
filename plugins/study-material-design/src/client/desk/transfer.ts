@@ -1,3 +1,4 @@
+import { paletteOf } from './palette.ts'
 import { current, type Design, type DeskItem } from './items.ts'
 import { changeStyle, styleOf } from './layout.ts'
 
@@ -9,8 +10,9 @@ export function transfer(item:DeskItem, source:Design, chosen:Field[]) {
   const before = current(item).design
   let next = before
   const palette = chosen.includes('palette')
-  const template = source.template ?? 'ridge'
-  if (palette && (before.template ?? 'ridge') !== template) next = {...next,template}
+  const colors=paletteOf(source)
+  const previous=paletteOf(before)
+  if (palette && colors.some((color,i)=>color!==previous[i])) next = {...next,palette:colors}
   // 活动名可能包含学校和项目绑定，只允许显式同步主标题。
   if (chosen.includes('title') && source.title && before.title !== source.title) next = {...next,title:source.title}
   const logo = source.logo

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useDesk } from './context.tsx'
 import { current, dimensions, editable, itemLabel, items, statuses, type Design, type DeskItem } from './items.ts'
 import { DesignSvg } from './DesignPreview.tsx'
-import { layerNames, styleOf, templates } from './layout.ts'
+import { paletteOf } from './palette.ts'
+import { layerNames, styleOf } from './layout.ts'
 import { visuals } from './visual.ts'
 import { transfer, type Field } from './transfer.ts'
 import { quotes } from './quotes.ts'
@@ -16,10 +17,10 @@ export const openStyleBatch = () => window.dispatchEvent(new Event('desk:open-st
 
 function differences(item:DeskItem,next:Design) {
   const before = current(item).design
-  const name = (d:Design) => templates.find(t=>t.id===(d.template??'ridge'))?.name
   const font = {sans:'黑体',serif:'宋体'}
   const changes:string[] = []
-  if (name(before)!==name(next)) changes.push('模板 '+name(before)+' → '+name(next))
+  const oldColors=paletteOf(before), colors=paletteOf(next)
+  if (colors.some((color,i)=>color!==oldColors[i])) changes.push('色板 '+oldColors.join('、')+' → '+colors.join('、'))
   for (const key of ['title','activity','date'] as const) {
     const a = styleOf(before,key,item), b = styleOf(next,key,item)
     if (a.color!==b.color) changes.push(layerNames[key]+' '+a.color+' → '+b.color)

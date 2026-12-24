@@ -13,6 +13,7 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  palette?: [string,string,string];
   activity?: string;
   date?: string;
   logo?: AssetRef | null;

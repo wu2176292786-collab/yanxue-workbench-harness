@@ -1,3 +1,4 @@
+import { palettes } from './palette.ts';
 import { HttpError } from '../../errors.ts';
 import type { DeskAsset, DeskCommands, DeskContext } from './types.ts';
 import type { AssetRef } from './items.ts';
@@ -22,13 +23,13 @@ export function directions({fields}: Brief): Direction[] {
   const where = fields.location.value || title;
   const subject = fields.courses.value.split('、')[0] || title;
   return [
-    {template:'ridge', name:'听山观水', title, subtitle, font:'serif', palette:['#0b4561','#137879','#d9f2e6'],
+    {template:'ridge', name:'听山观水', title, subtitle, font:'serif', palette:palettes.ridge,
       composition:'左上留白', motif:'山水与飞鸟', hierarchy:'大宋体题名',
       reason:'以层叠山水引出「'+where+'」的探索路线，留白让活动主题从远处也清晰。'},
-    {template:'orbit', name:'星夜漫游', title, subtitle, font:'sans', palette:['#fff2d0','#fcb650','#142654'],
+    {template:'orbit', name:'星夜漫游', title, subtitle, font:'sans', palette:palettes.orbit,
       composition:'下方居中', motif:'星球与轨道', hierarchy:'粗黑体与小字',
       reason:'用环绕轨道表现「'+subject+'」的发现过程，适合强调观察与提问。'},
-    {template:'folio', name:'古城拾影', title, subtitle, font:'serif', palette:['#fff0cd','#f3b467','#9c392b'],
+    {template:'folio', name:'古城拾影', title, subtitle, font:'serif', palette:palettes.folio,
       composition:'中轴对称', motif:'城门与瓦檐', hierarchy:'宋体题签与落款',
       reason:'为「'+title+'」设计一页纪念册，城门框景突出集体出行的仪式感。'},
   ];

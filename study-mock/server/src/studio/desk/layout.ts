@@ -1,3 +1,4 @@
+import { palettes } from './palette.ts'
 import { itemSize, type DeskItem, type Design, type ElementLayer, type LayerStyle } from './items.ts'
 
 export type Layer = ElementLayer | 'background'
@@ -35,7 +36,9 @@ type Format = Pick<DeskItem,'materialId'>
 export function styleOf(design: Design, layer: ElementLayer, item?: Format): LayerStyle {
   const custom = design.styles?.[layer]
   if (custom) return custom
-  const base = defaults[design.template ?? 'ridge'][layer]
+  const preset = defaults[design.template ?? 'ridge'][layer]
+  const base = design.palette && layer!=='logo'
+    ? {...preset,color:design.palette[layer==='activity'?1:0]} : preset
   if (item?.materialId==='banner') {
     const [x,y,size] = ({title:[50,34,200],activity:[50,11,114],date:[50,68,108],logo:[8,28,420]} as const)[layer]
     return {...base,x,y,size,align:'center'}
@@ -58,7 +61,7 @@ export function alignLayer(design:Design, layer:ElementLayer, align:LayerStyle['
   return changeStyle(design,layer,{align,x:{left:8,center:50,right:92}[align]},item)
 }
 export function switchTemplate(design:Design, template:TemplateId): Design {
-  return {...design,template,styles:{}}
+  return {...design,template,palette:palettes[template],styles:{}}
 }
 
 // 使用相同的行宽排版、测边和绘制 SVG，避免预览、导出随运行环境字体度量改变断行。

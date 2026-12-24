@@ -1,4 +1,5 @@
 import type { DeskItem, Design } from './items.ts'
+import { paletteOf } from './palette.ts'
 import { layout, lineHeight, type TemplateId } from './layout.ts'
 
 // 浏览器和后端分别编译。两端只把同一棵受控的图形树转换为 React 节点或转义的 XML。
@@ -61,10 +62,9 @@ function City() {
     el("rect", { x: "68", y: "939", width: "864", height: "79", fill: "#174654" }),
     el("path", { fill: "none", stroke: "#fcb650", strokeWidth: "4", d: "M42 42H958V1358H42Z" }));
 }
-function scenery(template:TemplateId, width:number, height:number, url:string|null, format:string) {
-  const paper = { ridge: '#fff2cf', orbit: '#142950', folio: '#a93e2a' }[template];
-  const ink = template === 'ridge' ? '#0b4561' : '#fff0cd';
-  const accent = { ridge: '#137879', orbit: '#ee9e45', folio: '#f5c877' }[template];
+function scenery(design:Design, width:number, height:number, url:string|null, format:string) {
+  const template:TemplateId = design.template ?? 'ridge'
+  const [ink,accent,paper] = paletteOf(design)
   const scene = template === 'ridge' ? Lake() : template === 'orbit' ? Orbit() : City();
   const banner = format === 'banner';
   const book = format === 'handbook';
@@ -95,7 +95,7 @@ function scenery(template:TemplateId, width:number, height:number, url:string|nu
 
 export function artwork(item:DeskItem, design:Design, url:(ref:NonNullable<Design['background']>)=>string) {
   const {width,height,boxes} = layout(item,design)
-  const base = scenery(design.template ?? 'ridge', width, height, design.background && url(design.background), item.materialId)
+  const base = scenery(design, width, height, design.background && url(design.background), item.materialId)
   const layers = boxes.map(({layer,lines,style,x,left,top})=>layer==='logo'
     ? el('image',{href:url(design.logo!),x:left,y:top,width:style.size,height:style.size,preserveAspectRatio:'xMidYMid meet'})
     : el('g',{

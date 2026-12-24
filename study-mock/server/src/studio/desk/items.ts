@@ -1,3 +1,4 @@
+import { palettes } from './palette.ts';
 import { activityLine, projectFacts, type Facts } from './factBindings.ts';
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
@@ -15,6 +16,7 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  palette?: [string,string,string];
   activity?: string;
   date?: string;
   logo?: AssetRef | null;
@@ -125,6 +127,11 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
     if (!['ridge','orbit','folio'].includes(data.template)) invalidDesign();
     design.template = data.template;
   }
+  if (data.palette !== undefined) {
+    if (!Array.isArray(data.palette) || data.palette.length!==3 ||
+      data.palette.some(c=>typeof c!=='string' || !/^#[0-9a-f]{6}$/i.test(c))) invalidDesign();
+    design.palette=[...data.palette];
+  }
   if (data.styles !== undefined) {
     if (!data.styles || typeof data.styles !== 'object' || Array.isArray(data.styles)) invalidDesign();
     design.styles = {};
@@ -216,6 +223,11 @@ export const itemCommands: DeskCommands = {
     if (expectedActorId !== undefined && expectedActorId !== ctx.access.actorId) {
       throw new HttpError(403, 'actor_changed', '登录账号已变更');
     }
-    appendVersion(ctx, getItem(ctx, itemId, version), readDesign(ctx, design));
+    const item=getItem(ctx,itemId,version);
+    const draft=readDesign(ctx,design);
+    if (!draft.palette && draft.template && draft.template!==current(item).design.template) {
+      draft.palette=palettes[draft.template];
+    }
+    appendVersion(ctx,item,draft);
   },
 };

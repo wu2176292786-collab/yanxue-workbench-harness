@@ -47,3 +47,18 @@ test('四类画幅保留标题、活动、日期与标识，条幅标题居中�
     }
   }
 })
+
+import {transfer} from '../src/client/desk/transfer.ts'
+test('单独套用主视觉配色不移动标题、日期或活动名，不改变字体和字号',()=>{
+  const design:Design={title:'原题',activity:'原活动',date:'2027-05-15',background:null,template:'ridge'}
+  const item={materialId:'poster',sizeIndex:3,versions:[{design}]} as DeskItem
+  const source={template:'folio',title:'新题',background:null,palette:['#111111','#222222','#eeeeee']} as Design
+  const next=transfer(item,source,['palette'])
+  assert.equal(next.template,'ridge')
+  assert.equal(next.title,'原题')
+  const layers=layout(item,next).boxes
+  assert.deepEqual(layers.map(b=>b.style.color),['#111111','#222222','#111111'])
+  assert.equal(layers[0]!.style.x,8)
+  const geometry=(d:Design)=>layout(item,d).boxes.map(({style:{color,...rest}})=>rest)
+  assert.deepEqual(geometry(next),geometry(design))
+})
