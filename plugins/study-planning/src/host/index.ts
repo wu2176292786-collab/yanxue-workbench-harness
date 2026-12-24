@@ -88,12 +88,14 @@ const REQUIREMENT_PROPS = {
 const removeList = (what: string) => ({ type: 'array', items: { type: 'string' }, description: `要删除的${what}编号` }) as const
 
 class TransportError extends Error {}
+class CourseRevisionConflict extends Error {}
 
 async function retryDraftSave<T>(check: () => void, save: () => Promise<T>) {
   for (let attempt = 0; ; attempt++) {
     check()
     try { return await save() }
     catch (error) {
+      if (error instanceof CourseRevisionConflict) return undefined
       if (!(error instanceof TransportError)) throw error
       if (attempt === 2) return undefined
     } finally { check() }
@@ -148,6 +150,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     let json: any = {}
     try { json = text ? JSON.parse(text) : {} } catch { json = {} }
+    if (method === 'PATCH' && access?.action === 'course' && response.status === 409 && json?.error === 'revision_conflict' &&
+        (!json.projectId || json.projectId === (body as any).courseProjectId)) throw new CourseRevisionConflict()
+    if (method === 'GET' && path.includes('/course-check/') && response.status >= 500) throw new TransportError('暂时无法核对课程。')
     if (!response.ok) throw new Error(access !== undefined
       ? expertError(json?.error, response.status, access.action === 'course' ? json?.restricted : undefined,
           access.action === 'course' ? json?.courseChecks : undefined)
@@ -423,17 +428,35 @@ export function apply(ctx: Context, config: Config = {}): void {
           }
         }
       }
-      const snap = check
+      let snap = check
         ? await retryDraftSave(check, () => write('PATCH', path, body, exec))
         : await write('PATCH', path, body, exec)
       if (check && snap === undefined) {
-        return expertResult({ projectId: args.projectId, unverified: true },
-          '保存结果待核实。请先核对当前课程，不要自动重新提交或重新生成。')
+        check()
+        let evidence
+        try {
+          // 用与服务端相同的规范化摘要核对原请求。正文不进入 URL、会话回执或执行画布。
+          const digest = createHash('sha256').update(JSON.stringify(body, (_, value) =>
+            value && typeof value === 'object' && !Array.isArray(value)
+              ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)).digest('hex')
+          evidence = await call('GET', path + '/course-check/' + body.idempotencyKey + '?digest=' + digest, undefined, exec)
+        } catch (error) {
+          if (!(error instanceof TransportError)) throw error
+        } finally { check() }
+        if (evidence?.projectId && evidence.projectId !== args.projectId) throw new Error('当前无法继续处理这项修改。')
+        const revision = evidence?.projectId && Number.isSafeInteger(evidence.revision) ? evidence.revision : undefined
+        if (revision === undefined || evidence.replayed !== true || evidence.savedRevision !== args.expectedRevision + 1 ||
+            evidence.savedRevision > revision) {
+          return expertResult({ projectId: args.projectId, unverified: true, batch: body.idempotencyKey,
+            ...(revision === undefined ? {} : { revision }) },
+            '保存结果待核实。请先核对当前课程，不要自动重新提交或重新生成。')
+        }
+        snap = expertReceipt(evidence, exec.access!)
       }
       if (stale && !snap.replayed) throw new Error('策划项目或版本已变化，请重新读取。')
       if (course && snap.replayed) {
         const original = snap.savedRevision ? `（第 ${snap.savedRevision} 版）` : ''
-        return writeResult(snap, `上次修改已保存${original}，没有重复写入。当前为第 ${snap.revision} 版。`, exec)
+        return writeResult({ ...snap, batch: body.idempotencyKey }, `上次修改已保存${original}，没有重复写入。当前为第 ${snap.revision} 版。`, exec)
       }
       const lead = snap.replayed ? '这次修改之前已经保存过，没有重复写入。' : snap.changed ? `已保存，策划数据现在是第 ${snap.revision} 版。${impactText(snap.impact)}` : '内容和现有数据一样，没有变化。'
       return writeResult(snap, lead, exec)

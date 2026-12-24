@@ -3,7 +3,7 @@ import { CourseConfirmationRequired } from './course-fields.ts';
 import { checkPendingBatch, decideSuggestion, keepSuggestion, type SuggestionDecision } from './course-suggestions.ts';
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
 import { registerCourseDrafts } from './course-drafts.ts';
-import { checkCourseDraft, courseBatch, replayCourse } from './course-receipt.ts';
+import { checkCourseDraft, courseBatch, courseIdentity, courseComparisons, replayCourse } from './course-receipt.ts';
 import { restore } from './restore.ts';
 import { actorOf } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
@@ -72,6 +72,24 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   };
 
   const draftAccess = registerCourseDrafts(app, ctx, load);
+
+  const comparisons = courseComparisons(now);
+  app.get('/api/projects/:id/planning/course-check/:batch', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { batch } = req.params as { batch: string };
+    const { project } = await load(req);
+    await ctx.assertProjectWrite(req, project);
+    const receipt = await store().courseReceipt(project.projectId, batch);
+    const latest = await load(req);
+    await ctx.assertProjectWrite(req, latest.project);
+    const identity = { batch, ...courseIdentity(req, latest.project) };
+    const { projectId, revision } = latest.doc;
+    const browser = (await courseAccess(req, latest.project, ctx.roleInWorkspace)).actor === 'user';
+    const { digest } = req.query as { digest?: string };
+    const result = receipt ? replayCourse(receipt, { ...identity, actor: 'agent', digest: digest ?? receipt.digest }, projectId, revision)
+      : { projectId, revision, unverified: true };
+    return browser ? { ...result, ...comparisons.view(latest.doc, identity) } : result;
+  });
 
   const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
   const bookView = (doc: PlanningDoc, project: ProjectRecord, audience: Audience, render = false) => {
@@ -158,6 +176,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
+    if (batch && expected < current.revision) comparisons.remember(project.projectId, batch, body);
     if (expected !== current.revision) throw conflict();
     if (batch) {
       checkCourseDraft(body, current.itinerary);
@@ -179,6 +198,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (!batch && key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     if (!result.restored) carryStudentA5Review(current, result.doc);
     const receipt = batch ? { ...batch, expectedRevision: expected, savedRevision: result.doc.revision, savedAt: result.doc.updatedAt } : undefined;
+    if (batch) comparisons.remember(project.projectId, batch, body);
     if (!(await store().save(result.doc, expected, receipt, result.decision))) {
       const concurrent = await replay();
       if (concurrent) return concurrent;

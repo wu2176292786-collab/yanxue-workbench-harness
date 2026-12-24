@@ -22,6 +22,7 @@ import { ArtifactsStage } from './stages/Artifacts.tsx'
 import { ProposalStage } from './stages/Proposal.tsx'
 import { DeliveryStage, deliveryReason } from './stages/Delivery.tsx'
 import { track } from './telemetry.ts'
+import { CourseCheckNotice } from './CourseCheckNotice.tsx'
 import { Versions } from './History.tsx'
 
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
@@ -84,17 +85,9 @@ export function AgentActivity({ useProjection, sessionId, projectId, revision, o
   let result
   try { result = JSON.parse(update.output.slice(start)) } catch { return null }
   if (result?.projectId !== projectId) return null
-  if (result.unverified === true) return <div role="status" className="sp-notice info">
-    <span>保存结果待核实。请先核对当前课程。</span>
-    <button className="sp-link" type="button" onClick={onLatest}>查看最新内容</button>
-  </div>
-  if (result.replayed !== true || !Number.isSafeInteger(result.revision)) return null
-  const saved = Number.isSafeInteger(result.savedRevision) && result.savedRevision > 0 && result.savedRevision <= result.revision
-    ? `（第 ${result.savedRevision} 版）` : ''
-  return <div role="status" className="sp-notice info">
-    <span>上次修改已保存{saved}，没有重复写入。当前为第 {Math.max(revision, result.revision)} 版。</span>
-    <button className="sp-link" type="button" onClick={onLatest}>查看最新内容</button>
-  </div>
+  if (result.unverified !== true && (result.replayed !== true || !Number.isSafeInteger(result.revision))) return null
+  return <CourseCheckNotice key={JSON.stringify([sessionId, projectId, update.callId, result.batch, revision])}
+    result={result} revision={revision} onLatest={onLatest} />
 }
 
 export function PlanningStudio({ sessionId, askAgent, useProjection }: { sessionId?: string; askAgent: AskAgent; useProjection?: Projection }) {
