@@ -1,4 +1,4 @@
-import { privatePrice, ReviewError, type Facts, type Stop } from '../src/school-copy.ts'
+import { priceReason, ReviewError, type Facts, type Stop } from '../src/school-copy.ts'
 import { rules } from '../src/ppt-rules.ts'
 import type { GeneratedContent } from './content-gen.ts'
 import type { SlideSpec } from '../src/deck-builder.ts'
@@ -11,10 +11,32 @@ function counts(text: string) {
   return Array.from(s.matchAll(re), m => Number(m[1] ?? m[2]))
 }
 
-function strings(value: unknown): string[] {
-  if (typeof value === 'string') return [value]
-  if (!value || typeof value !== 'object') return []
-  return Object.values(value).flatMap(strings)
+// Only known labels and array positions may reach the client. Never
+// reproduce user/model values or untrusted object keys in a rejection.
+const fields = new Map(Object.entries({
+  title: '标题', heading: '标题', subtitle: '副标题', kicker: '栏目名', intro: '导语',
+  body: '正文', note: '备注', footnote: '脚注', photoScene: '配图说明', caption: '说明',
+  value: '数值', label: '标签', detail: '说明', time: '时间',
+}))
+function checkedText(page: unknown, where: string) {
+  const text: string[] = []
+  function visit(value: unknown, position = '', key = '') {
+    if (typeof value === 'string') {
+      const reason = priceReason(value)
+      if (reason) {
+        const location = position + (fields.get(key) ?? '') || '页面内容'
+        throw new ReviewError(where + '的' + location + '含' + reason + '。请确认校方稿中没有内部价格或未核准金额。', rules.privacy)
+      }
+      text.push(value)
+    } else if (Array.isArray(value)) {
+      const label = key === 'cards' ? '张卡片' : key === 'entries' ? '条行程' : '项'
+      value.forEach((item,i) => visit(item, '第 ' + (i + 1) + ' ' + label))
+    } else if (value && typeof value === 'object') {
+      for (const [name, item] of Object.entries(value)) visit(item, position, name)
+    }
+  }
+  visit(page)
+  return text
 }
 
 // Prefer structured facts. Narrative contradictions must be reviewed, never
@@ -82,9 +104,7 @@ export function review(pages: readonly unknown[], facts?: Facts) {
   let row = 0
   for (const [i, page] of slides.entries()) {
     const where = '第 ' + (i + 1) + ' 页'
-    const text = strings(page)
-    if (text.some(privatePrice)) throw new ReviewError(where + '含内部价格或未核准金额，请移除后再导出。', rules.privacy)
-    const seen = text.flatMap(counts)
+    const seen = checkedText(page, where).flatMap(counts)
     if (page.kind === 'cover') {
       for (const fact of page.facts) {
         const match = plain(fact).match(/^(?:学生人数:?)?(\d+)人$/)
