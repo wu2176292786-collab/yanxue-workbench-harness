@@ -1,10 +1,15 @@
+import type {AssistantIntent} from './assistant.ts'
 import {useState} from 'react'
 import {useDesk} from './context.tsx'
 import {current, designAvailable, type Design, type DeskItem} from './items.ts'
 import type {Layer} from './layout.ts'
 import type {Draft} from './useDraft.ts'
 
+export type Conversation = {open:boolean; input:string; turns:{request:string; reply:string; intent?:AssistantIntent}[]}
+const blank:Conversation = {open:false,input:'',turns:[]}
+
 type Session = {
+  chat?:Conversation
   layer: Layer; zoom:number; before:Design[]; after:Design[]; last?:Design; version?:number
 }
 const initial:Session = {layer:'title',zoom:100,before:[],after:[]}
@@ -45,6 +50,7 @@ export function useDesignEditor(item:DeskItem|undefined,draft:Draft) {
   const redo = after.length && design && !draft.disabled && designAvailable(doc,after.at(-1)!)
     ? ()=>apply(after.at(-1)!,[...before,design],after.slice(0,-1)) : undefined
   return {left,setLeft,right,setRight,safe,setSafe,zoom:session.zoom,setZoom:(zoom:number)=>set({zoom}),
+    chat:session.chat ?? blank, setChat:(chat:Conversation)=>set({chat}),
     layer:session.layer,select,undo,redo,update}
 }
 export type Editor = ReturnType<typeof useDesignEditor>

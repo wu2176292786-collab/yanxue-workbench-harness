@@ -1,3 +1,4 @@
+import {DesignAssistant} from './DesignAssistant.tsx'
 import {useState} from 'react'
 import {AlignCenter, AlignLeft, AlignRight} from 'lucide-react'
 import {useDesk} from './context.tsx'
@@ -79,26 +80,35 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
   const {design,disabled,saving,error,dirty,save} = draft
   const version = current(item)
   if (!design || !designAvailable(doc,design)) return <p role="alert">素材已变更或失去使用权限，暂时无法查看此稿。</p>
+  const {chat,setChat} = editor
+  const show = (open:boolean)=>setChat({...chat,open})
   return <>
-    <Artboard key={item.id} item={item} design={design} editor={editor} disabled={disabled}/>
+    <Artboard key={item.id} item={item} design={design} disabled={disabled}
+      editor={{...editor,select:layer=>{show(false); editor.select(layer)}}}/>
     {editor.right && <section className="md-inspector">
       <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statuses[item.status]}</small></div>
       {item.materialId==='badge' && <small>仅制作胸牌母版，姓名、编号与分组为占位内容。请勿填写实名信息。</small>}
       {item.materialId==='handbook' && <small>仅设计手册封面，活动名可填写项目名称。</small>}
+      <div className="md-line">
+        <button type="button" aria-pressed={!chat.open} onClick={()=>show(false)}>编辑属性</button>
+        <button type="button" aria-pressed={chat.open} onClick={()=>show(true)}>设计助手</button>
+      </div>
       <div className="md-line md-tabs">
         {(Object.keys(layerNames) as Layer[]).map(layer=>
           <button type="button" key={layer} onClick={()=>editor.select(layer)} aria-pressed={editor.layer===layer}>{layerNames[layer]}</button>)}
       </div>
-      {(['title','activity','date'] as const).map(layer=>
-        <label key={layer}>{layerNames[layer]}
-          <input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
-            onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
-            placeholder={'填写'+layerNames[layer]}/>
-        </label>)}
-      <Properties item={item} design={design} editor={editor} disabled={disabled}/>
-      <AssetPicker source="logo" design={design} editor={editor} disabled={disabled}/>
-      <AssetPicker source="background" design={design} editor={editor} disabled={disabled}/>
-      {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}
+      {chat.open ? <DesignAssistant key={item.id} item={item} design={design} editor={editor} disabled={disabled}/> : <>
+        {(['title','activity','date'] as const).map(layer=>
+          <label key={layer}>{layerNames[layer]}
+            <input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
+              onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
+              placeholder={'填写'+layerNames[layer]}/>
+          </label>)}
+        <Properties item={item} design={design} editor={editor} disabled={disabled}/>
+        <AssetPicker source="logo" design={design} editor={editor} disabled={disabled}/>
+        <AssetPicker source="background" design={design} editor={editor} disabled={disabled}/>
+        {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}
+      </>}
       <div className="md-save">
         <button type="button" className="md-primary" disabled={disabled || saving || draft.conflict || (!dirty && version.version>0)}
           onClick={()=>void save()}>保存草稿</button>
