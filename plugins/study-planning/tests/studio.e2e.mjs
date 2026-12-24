@@ -128,7 +128,7 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   await page.route('**/*', route => {
     const u = new URL(route.request().url())
     if (fault && /^\/study\/api\/projects\/[^/]+\/planning(?:\/revision)?$/.test(u.pathname)) return route.abort()
-    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:course-lock|course-drafts(?:\/discard)?|ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
+    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:course-lock|course-drafts(?:\/(?:discard|suggestions))?|ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
       blocked.push(u.pathname)
       return route.abort()
     }
@@ -243,6 +243,21 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   await page.getByText('继续处理').waitFor({ state: 'detached' })
   await device.close()
   assert.equal((await store.get(second)).itinerary[0].objective, null)
+
+  const snap = await tools.get('study_planning_get').execute({ projectId: second }, { agent: expert })
+  await assert.rejects(ask({ expectedRevision: snap.revision, courseReason: '增加观察时间',
+    itinerary: { upsert: [{ itemId, endAt: '11:20', objective: '观察水鸟觅食' }] } }), /整批课程未保存/)
+  await page.getByText('刷新课程建议').click()
+  await page.getByText(/增加观察时间/).waitFor()
+  await page.getByRole('checkbox', { name: /学习目标/ }).check()
+  await page.getByText('采纳所选（1）').click()
+  await page.getByText(/已采纳，课程草稿已更新/).waitFor()
+  const accepted = (await store.get(second)).itinerary[0]
+  assert.equal(accepted.objective, '观察水鸟觅食')
+  assert.equal(accepted.endAt, '11:00')
+  await page.getByText('拒绝整批').click()
+  await page.getByText(/已拒绝，原内容不变/).waitFor()
+  assert.equal((await store.get(second)).itinerary[0].endAt, '11:00')
 
   const contact = { name: '模拟基地', category: 'base', contact: { person: '测试', address: '合成地址' } }
   const tenant = { authorization: 'Bearer ' + token }

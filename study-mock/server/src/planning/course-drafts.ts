@@ -6,7 +6,7 @@ import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { LIMITS, type PlanningDoc } from './model.ts';
 import type { PlanningRouteCtx } from './routes.ts';
-import type { CourseDraft } from './course-draft-store.ts';
+import type { EditableCourse } from './course-draft-store.ts';
 
 const fields = ['kind', 'title', 'startAt', 'endAt', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'] as const;
 const conflict = () => new HttpError(409, 'draft_conflict', '草稿已更新，请重新查看差异。');
@@ -44,16 +44,22 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     if (project.status !== 'active' || (!req.tenant && !project.workspaceId && project.userId !== req.user?.id)) throw missing();
     const key = { projectId: project.projectId, owner, scope: project.workspaceId ? 'workspace:' + project.workspaceId : owner };
     const store = ctx.planningStore!.drafts;
-    const drafts = (await store.list(key)).filter(d => d.expiresAt > now());
-    return { key, doc, drafts, store };
+    const active = (await store.list(key)).filter(d => d.expiresAt > now());
+    const drafts = active.filter((d): d is EditableCourse => !('changes' in d));
+    const suggestions = active.filter(d => 'changes' in d);
+    return { key, doc, drafts, store, suggestions };
   }
   app.get(path, async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     return { drafts: (await access(req)).drafts };
   });
+  app.get(path + '/suggestions', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { suggestions: (await access(req)).suggestions.map(({ digest, ...draft }) => draft) };
+  });
   async function change(req: FastifyRequest, discard: boolean) {
     const { key, doc, drafts, store } = await access(req);
-    const body = (req.body ?? {}) as Partial<CourseDraft>;
+    const body = (req.body ?? {}) as Partial<EditableCourse>;
     const before = drafts.find(d => d.taskId === body.taskId) ?? null;
     if (discard || body.taskId !== undefined || body.version !== undefined) {
       if (!before) throw missing();
@@ -86,4 +92,5 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
   }
   app.post(path, req => change(req, false));
   app.post(path + '/discard', req => change(req, true));
+  return access;
 }

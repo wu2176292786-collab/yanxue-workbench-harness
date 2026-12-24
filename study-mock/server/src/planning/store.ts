@@ -1,3 +1,4 @@
+import type { SuggestionDecision } from './course-suggestions.ts';
 import { fileDrafts, postgresDrafts, type CourseDraftStore } from './course-draft-store.ts';
 /**
  * 策划文档存储，和项目存储同样的双驱动：
@@ -31,7 +32,7 @@ export interface PlanningStore {
   snapshot(projectId: string, revision: number): Promise<PlanningDoc | null>;
   get(projectId: string): Promise<PlanningDoc | null>;
   /** 写入成功返回 true；版本已被别人推进返回 false（调用方回 409）。 */
-  save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt): Promise<boolean>;
+  save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: SuggestionDecision): Promise<boolean>;
   delete(projectId: string): Promise<void>;
   /** 某个租户的全部策划文档；tenantId = null 取非租户模式下的文档（调用方再按项目可见性过滤）。 */
   listByTenant(tenantId: string | null): Promise<PlanningDoc[]>;
@@ -135,11 +136,13 @@ export class JsonlPlanningStore implements PlanningStore {
     return doc ? structuredClone(doc) : null;
   }
 
-  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt): Promise<boolean> {
+  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: SuggestionDecision): Promise<boolean> {
     const current = this.docs.get(doc.projectId)?.revision ?? 0;
     if (current !== expectedRevision) return false;
     const copy = structuredClone(doc);
-    this.append({ kind: 'put', projectId: doc.projectId, doc: copy, receipt });
+    const append = () => this.append({ kind: 'put', projectId: doc.projectId, doc: copy, receipt });
+    if (decision) return this.drafts.replace(decision.key, decision.before, decision.after, append);
+    append();
     return true;
   }
 
@@ -187,13 +190,25 @@ export class PostgresPlanningStore implements PlanningStore {
     return rows[0]?.doc ?? null;
   }
 
-  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt): Promise<boolean> {
+  async save(doc: PlanningDoc, expectedRevision: number, receipt?: CourseReceipt, decision?: SuggestionDecision): Promise<boolean> {
     const values = [doc.projectId, doc.tenantId, doc.revision, JSON.stringify(doc)];
     const write = expectedRevision === 0
       ? `INSERT INTO project_planning (project_id, tenant_id, revision, doc, updated_at) VALUES ($1, $2, $3, $4::jsonb, now())
          ON CONFLICT (project_id) DO NOTHING`
       : `UPDATE project_planning SET revision = $3, doc = $4::jsonb, tenant_id = $2, updated_at = now() WHERE project_id = $1 AND revision = $5`;
     if (expectedRevision !== 0) values.push(expectedRevision);
+    if (decision) {
+      const { key, before, after } = decision;
+      const scope = values.push(key.scope), owner = values.push(key.owner);
+      const task = values.push(before.taskId), version = values.push(before.version);
+      const finish = after ? `UPDATE course_drafts SET draft=$${values.push(JSON.stringify(after))}::jsonb` : 'DELETE FROM course_drafts';
+      const result = await this.pool.query(
+        `WITH pending AS (SELECT task_id FROM course_drafts WHERE project_id=$1 AND scope=$${scope} AND owner_id=$${owner}
+          AND task_id=$${task} AND draft->>'version'=$${version} FOR UPDATE),
+          saved AS (${write} AND EXISTS (SELECT 1 FROM pending) RETURNING project_id)
+          ${finish} WHERE task_id IN (SELECT task_id FROM pending) AND EXISTS (SELECT 1 FROM saved)`, values);
+      return result.rowCount === 1;
+    }
     // 同一个 SQL 语句，版本竞争失败时没有 RETURNING 行，回执也不落库。
     if (!receipt) return (await this.pool.query(write, values)).rowCount === 1;
     const batch = values.push(receipt.batch);

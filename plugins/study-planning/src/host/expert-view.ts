@@ -191,7 +191,7 @@ function courseConfirmation(restricted: unknown) {
     const field = fields.get(row.field), reason = reasons.get(row.reason)
     if (field && reason) details.push(`${row.itemId} 的${field}（${reason}）`)
   }
-  return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + '请用户确认改动范围，不要自行拆批或重试。'
+  return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + '请用户确认改动范围，在工作台的课程规划中处理建议，不要自行拆批或重试。'
 }
 
 export function expertError(code: unknown, status: number, restricted?: unknown, checks?: unknown) {
