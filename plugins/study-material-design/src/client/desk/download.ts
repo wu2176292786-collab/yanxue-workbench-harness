@@ -1,0 +1,22 @@
+import type {DeskDoc} from './api.ts'
+
+export async function downloadDesk(doc:DeskDoc,route:string,payload:Record<string,unknown>,filename:string,signal:AbortSignal) {
+  const response = await fetch('/study/api/projects/'+encodeURIComponent(doc.projectId)+'/studio/desk/'+route,{
+    method:'POST',credentials:'same-origin',cache:'no-store',signal,redirect:'error',
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({...payload,actorId:doc.access.actorId,revision:doc.revision})
+  })
+  if (!response.ok) {
+    const problem = await response.json().catch(()=>null)
+    throw Error(problem?.message || '下载失败，请刷新后重试')
+  }
+  const blob = await response.blob()
+  signal.throwIfAborted()
+  if (!blob.size || (route==='sample' && blob.type!=='image/png')) throw Error('文件异常，请重新下载')
+  const link = document.createElement('a')
+  const url = URL.createObjectURL(blob)
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),30000)
+}

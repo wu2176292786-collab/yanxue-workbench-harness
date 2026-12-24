@@ -1,4 +1,5 @@
 import { startQueue, submitBatch } from './batch.ts';
+import { registerSampleRoute, type Delivery } from './sample.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { effectiveFinalIds } from './final.ts';
@@ -106,6 +107,48 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       !a.trashedAt && /^a_[0-9a-f-]+$/.test(a.id) && ['image/png', 'image/jpeg'].includes(a.contentType));
   }
 
+  function deskAssets(rows:Awaited<ReturnType<typeof images>>, projectId:string):DeskAsset[] {
+    return rows.map(a=>({
+      id: a.id, filename: a.filename, width: a.width, height: a.height,
+      ownerId: a.tenantId ?? a.ownerUserId ?? a.workspaceId ?? 'local',
+      version: a.updatedAt,
+      url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
+        '?version=' + encodeURIComponent(a.updatedAt),
+    }));
+  }
+
+
+  const delivery:Delivery = async req=>{
+    const {id} = req.params as {id:string};
+    const {revision,actorId} = (req.body ?? {}) as Record<string,unknown>;
+    const {project,access} = await authorize(req,id);
+    if (actorOf(req)!=='user' || access.role!=='owner' || actorId!==access.actorId) {
+      throw new HttpError(403,'download_forbidden','仅项目所有者可下载，请核对账号和权限');
+    }
+    const planning = await ctx.planningStore?.get(id);
+    const team = project.workspaceId ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
+    const rows = await images(req,id);
+    const assets = deskAssets(rows,id);
+    const snapshot = store.load(id);
+    if (snapshot.revision!==revision) conflict();
+    const brief = briefView(project,planning,snapshot.state,team);
+    return {
+      ctx:{project,access,assets,state:snapshot.state,brief,sheetRows:[],now:Date.now(),
+        asset(assetId,version) {
+          const asset = assets.find(a=>a.id===assetId && a.version===version);
+          if (!asset) throw new HttpError(409,'asset_unavailable','项目图片授权已失效');
+          return asset;
+        }},
+      file(ref) {
+        const row = rows.find(a=>a.id===ref.id && a.updatedAt===ref.version);
+        const path = row && ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
+        if (!path) throw new HttpError(409,'asset_unavailable','项目图片授权已失效');
+        return path;
+      },
+    };
+  };
+  registerSampleRoute(app,url,delivery);
+
   // 原文件地址只按租户隔离。设计台缩略图和旧链接每次还要检查当前项目、素材权限及版本。
   app.get(url + '/assets/:assetId', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
@@ -141,13 +184,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         await ctx.assertProjectWrite(req, project);
         if (actorOf(req) !== 'user') throw new HttpError(403, 'user_only', '请在设计台中操作');
       }
-      const assets: DeskAsset[] = (await images(req, projectId)).map(a => ({
-        id: a.id, filename: a.filename, width: a.width, height: a.height,
-        ownerId: a.tenantId ?? a.ownerUserId ?? a.workspaceId ?? 'local',
-        version: a.updatedAt,
-        url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
-          '?version=' + encodeURIComponent(a.updatedAt),
-      }));
+      const assets = deskAssets(await images(req,projectId),projectId);
       const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
       const planning = await ctx.planningStore?.get(projectId);
       const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
