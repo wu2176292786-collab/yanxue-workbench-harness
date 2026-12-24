@@ -42,8 +42,8 @@ const EXTRA = [
   { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['study-mock/server', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
   { id: 'repo:evals-gate', title: '评测门槛判定的测试', cmd: ['node', '--test', 'evals/gate.test.mjs'] },
   { id: 'repo:gateway-hook', title: '网关钩子（白名单与错误映射）', cmd: ['python3', '-m', 'unittest', 'discover', '-s', 'deploy/gateway/hooks', '-p', 'test_*.py'] },
-  // 镜像测试还会导入专家宿主源码。即使 --only 未选中插件，也需要其锁文件依赖。
-  { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime', 'plugins/study-experts'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
+  // 镜像测试还会导入专家、工作台、策划插件和本地后端源码。即使 --only 未选中插件，也需要其锁文件依赖。
+  { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime', 'plugins/study-experts', 'plugins/study-material-design', 'plugins/study-planning', 'study-mock/server'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
   // 生产 compose 链校验：要 docker compose（本机没有时该步按环境不满足退出 2，记 fail——CI 必跑）。
   { id: 'repo:compose-validatable', title: '生产 compose 链可校验（变量覆盖/渲染/内网地址）', cmd: ['node', 'scripts/check-compose.mjs'] },
   { id: 'repo:compose-addresses-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-addresses.mjs', '--self-test'] },

@@ -76,8 +76,9 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
       if (requests.length <= failures) throw new LlmError('网络中断', 'TRANSPORT')
       const batch = calls.shift()
       if (batch) {
-        for (const [index,name] of batch.entries()) {
-          const block = {type:'tool-call',id:crypto.randomUUID(),name,arguments:'{"projectId":"p1"}'}
+        for (const [index,call] of batch.entries()) {
+          const [name, args] = typeof call === 'string' ? [call, {projectId:'p1'}] : call
+          const block = {type:'tool-call',id:crypto.randomUUID(),name,arguments:JSON.stringify(args)}
           yield {type:'block-start',index,blockType:'tool-call'}
           yield {type:'block-end',index,block}
         }
@@ -447,4 +448,119 @@ test('平台没有明确批准或校验异常时禁止执行，不向模型泄�
     assert.match(result, /授权不可用/)
     assert.doesNotMatch(result, /内部诊断信息/)
   }
+})
+
+async function planningHarness(t) {
+  const dir = mkdtempSync(resolve(tmpdir(), 'expert-planning-'))
+  const {signTenantToken} = await import('../../../services/spawner/src/tenant-token.ts')
+  const config = {
+    tenantTokenSecret:crypto.randomUUID(), tenantTokenTtlSeconds:600,
+    tenantTokenIssuer:'yanxue-spawner', tenantTokenAudience:'yanxue-study-backend',
+  }
+  const {token} = signTenantToken({tenantId:'t_aaaaaaaaaaaaaaaa', instanceId:'fixture', config})
+  // The backend reads its configuration on import. Use a disposable tenant and local test browser.
+  const env = {
+    DSH_HOME:dir, YX_DATA_DIR:dir, NODE_ENV:'test', YX_LOCAL_TRUST_BROWSER:'1',
+    TENANT_AUTH_MODE:'required', TENANT_TOKEN_SECRET:config.tenantTokenSecret,
+    TENANT_TOKEN_ISSUER:config.tenantTokenIssuer, TENANT_TOKEN_AUDIENCE:config.tenantTokenAudience,
+    YX_TENANT_TOKEN_FILE:'', YX_TENANT_TOKEN:token,
+  }
+  const previous = {...process.env}
+  Object.assign(process.env, env)
+  t.after(() => {
+    for (const key of Object.keys(env)) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
+    rmSync(dir, {recursive:true, force:true})
+  })
+  const {buildApp} = await import('../../../study-mock/server/src/app.ts')
+  const {JsonlProjectStore} = await import('../../../study-mock/server/src/projects/store.ts')
+  const {JsonlPlanningStore} = await import('../../../study-mock/server/src/planning/store.ts')
+  const {MemoryAuthStore} = await import('../../../study-mock/server/src/auth/store.ts')
+  const {LocalStorageDriver} = await import('../../../study-mock/server/src/storage/index.ts')
+  const {LogSmsSender} = await import('../../../study-mock/server/src/auth/sms.ts')
+  const app = buildApp({
+    projectStore:new JsonlProjectStore(resolve(dir,'projects.jsonl')),
+    planningStore:new JsonlPlanningStore(resolve(dir,'planning.jsonl')),
+    authStore:new MemoryAuthStore(), storage:new LocalStorageDriver(), smsSender:new LogSmsSender(),
+    drivers:{storage:'local', authStore:'memory'},
+  })
+  t.after(() => app.close())
+  async function api(method, url, payload, status = 200, headers = {}) {
+    const res = await app.inject({method, url, payload, headers:{authorization:'Bearer ' + token, ...headers}})
+    assert.equal(res.statusCode, status, res.body)
+    return res.json()
+  }
+  const create = async name => (await api('POST', '/api/projects', {name}, 201)).project.projectId
+  const projectId = await create('科技探索')
+  const otherId = await create('另一个项目')
+  const calls = []
+  const {ctx,open,requests} = await harness(t, [], 0, {calls})
+  const studyApiBase = 'http://study.invalid'
+  const localFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, {method,headers,body}) => {
+    assert.equal(url.origin, studyApiBase)
+    const res = await app.inject({method, headers, url:url.pathname + url.search, payload:body})
+    return new Response(res.body, {status:res.statusCode})
+  })
+  const material = await import('../../../plugins/study-material-design/src/index.ts')
+  const planning = await import('../../../plugins/study-planning/src/host/index.ts')
+  await ctx.plugin(material, {studyApiBase, stateFile:resolve(dir,'workspace.json')}).inertia
+  await ctx.plugin(planning, {studyApiBase}).inertia
+  const focus = await localFetch(ctx.webServer.getOrigin() + '/study/api/workspace-focus', {
+    method:'POST', headers:{'content-type':'application/json'},
+    body:JSON.stringify({projectId, sessionId:'museum'}),
+  })
+  assert.equal(focus.status, 200, await focus.text())
+  return {open, requests, calls, projectId, otherId, api}
+}
+
+test('方案策划师只在本项目提建议，用户采纳后切换手册设计师仍须遵守阶段和版本限制', async t => {
+  const {open, requests, calls, projectId, otherId, api} = await planningHarness(t)
+  const a = await open('museum')
+  a.workbench.summon('planning-designer')
+  const path = '/api/projects/' + projectId + '/planning'
+  const seeded = await api('PATCH', path, {expectedRevision:0, requirements:{contact:'内部联络人', notes:'非公开记录'}})
+  const suggestions = [{kind:'requirement', field:'students', value:'95', sourceRef:'活动单', excerpt:'95 名学生'}]
+  const suggest = (id, expectedRevision) => ['study_planning_suggest', {projectId:id, expectedRevision, suggestions}]
+  calls.push([[read, {projectId}], [read, {projectId:otherId}]], [suggest(otherId,0)], [suggest(projectId,seeded.revision)])
+  await a.prompt('活动单写了 95 名学生，请核对并提交建议')
+  assert.deepEqual(requests[0].tools, [read, 'study_planning_suggest'])
+  const [result, foreignRead, foreignWrite, draft] = requests.at(-1).results
+  assert.match(result, /科技探索/)
+  assert.doesNotMatch(result, /内部联络人|非公开记录|另一个项目/)
+  assert.match(foreignRead, /只能操作当前对话已关联的项目/)
+  assert.match(foreignWrite, /只能操作当前对话已关联的项目/)
+  assert.match(draft, /建议已提交/)
+  assert.deepEqual((await api('GET', '/api/projects/' + otherId + '/planning')).suggestions, [])
+  const saved = await api('GET', path)
+  assert.equal(saved.revision, 2)
+  assert.equal(saved.requirements.contact.value, '内部联络人')
+  assert.equal(saved.suggestions[0].after, '95')
+  assert.notEqual(saved.requirements.students?.value, 95)
+  const decision = path + '/suggestions/' + saved.suggestions[0].suggestionId + '/decision'
+  const accept = {expectedRevision:saved.revision, decision:'accept'}
+  await api('POST', decision, accept, 403, {'x-yx-actor':'agent'})
+  const approved = await api('POST', decision, accept)
+  assert.equal(approved.requirements.students.value, 95)
+  assert.equal(approved.requirements.students.status, 'confirmed')
+  assert.deepEqual(approved.suggestions, [])
+
+  a.workbench.summon('handbook-designer')
+  const book = {projectId, audience:'student'}
+  const chapter = (expectedRevision, content) => [write, {...book, expectedRevision, chapter:'intro', content}]
+  calls.push([chapter(approved.revision,'尚未授权')])
+  await a.prompt('请开始手册')
+  assert.match(requests.at(-1).results.at(-1), /还没有经用户确认/)
+  const ahead = await api('POST', path + '/ahead', {through:'handbook', expectedRevision:approved.revision})
+  calls.push([['study_planning_get_handbook', book]], [chapter(ahead.revision,'观察桥梁')], [chapter(ahead.revision,'旧版本覆盖')])
+  await a.prompt('请先读手册再写导言')
+  const [before, written, stale] = requests.at(-1).results.slice(-3)
+  assert.equal(JSON.parse(before).version, 0)
+  assert.equal(JSON.parse(written).version, 1)
+  assert.match(stale, /策划版本已变更/)
+  const current = await api('GET', path + '/handbooks/student')
+  assert.equal(current.chapters.intro.content, '观察桥梁')
+  assert.equal(current.version, 1)
 })
