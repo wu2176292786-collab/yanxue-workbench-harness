@@ -35,7 +35,7 @@ node --test deploy/images/harness/*.test.mjs
 node scripts/check.mjs --only plugins/study-experts,plugins/study-material-design
 ```
 
-本次分别通过 10、164、68 条测试。两个插件的类型检查和构建通过。全仓静态检查发现一处存量问题，位于学习引擎测试 learning-pilot.test.mjs 第 442 行，变量 a 未使用。
+当前独立工作树分别通过 10、162、73 条测试。原工作区的两项印刷相关测试保留在印刷任务内。宿主接入测试共 12 条，已包含在镜像测试中。新增专家会自动参加中断、重复提交和移除后继续的回归验证。跨包检查的安装与验收见 [EXP-01](../../docs/deploy/taskspecs/exp-01-experts.md)。
 
 ## 本轮边界
 

@@ -4,6 +4,7 @@ import { createRequire, registerHooks } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
+import { experts } from '../../../plugins/study-experts/src/shared/catalog.ts'
 import { createExpertWorkbench } from '../../../plugins/study-experts/src/client/workbench.ts'
 
 const root = process.env.HROOT || fileURLToPath(new URL('../../../runtime/node_modules/@deepseek-ai/', import.meta.url))
@@ -26,7 +27,7 @@ const {Context} = await use('cordis')
 const { SessionCommandController } = await use('dsh-api-session-controller')
 const {LlmAdapter, LlmError, createUserMessage} = await use('dsh-llm')
 
-async function harness(t, expectedErrors = [], failures = 0) {
+async function harness(t, expectedErrors = [], failures = 0, {enabled = true} = {}) {
   const ctx = new Context()
   const handles = [], requests = [], errors = []
   t.after(async () => {
@@ -38,7 +39,7 @@ async function harness(t, expectedErrors = [], failures = 0) {
     const mod = await use('dsh-' + name)
     await ctx.plugin(mod.default ?? mod, {}).inertia
   }
-  await ctx.plugin(plugin, {}).inertia
+  if (enabled) await ctx.plugin(plugin, {}).inertia
   ctx.on('agent/error', ({error}) => errors.push(error))
   class OfflineModel extends LlmAdapter {
     async *stream({messages, sessionId}) {
@@ -58,7 +59,7 @@ async function harness(t, expectedErrors = [], failures = 0) {
   const controller = new SessionCommandController({
     agents: ctx.agents, sessionProjections: ctx.sessionProjections, bail: ctx.bail.bind(ctx),
     attachments: { async admitPromptContent(content) { return content } },
-    fileUploads: { bindPrompt() { return {commit() {}, [Symbol.dispose]() {}} } },
+    fileUploads: { resolve() { return undefined }, bindPrompt() { return {commit() {}, [Symbol.dispose]() {}} } },
   }, { resolveAgent: async id => ({agent: handles.find(h => h.agent.session.id === id).agent}) })
   await controller.initialize()
   async function open(sessionId) {
@@ -70,8 +71,9 @@ async function harness(t, expectedErrors = [], failures = 0) {
       h.agent.followup(createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text}]}))
       return h.agent.whenIdle()
     }
-    async function prompt(text, requestId = workbench.submission(sessionId) + crypto.randomUUID()) {
+    async function prompt(text, requestId = workbench.submission(sessionId) + crypto.randomUUID(), receiptId) {
       const content = text ? [{type:'text', text}] : []
+      if (receiptId) content.push({type:'file', receiptId})
       await controller.prompt({sessionId, mode:'queue', requestId, content},
         {kind: text ? 'user' : 'retry', rpcId: requestId})
       await h.agent.whenIdle()
@@ -173,4 +175,56 @@ test('普通咨询失败后选中专家再继续，重试仍为普通咨询，�
   await a.prompt('分组轮转', requestId)
   assert.deepEqual(requests.map(r => r.roles), [[], [], [['resource-coordinator', '1.0.0']]])
   assert.deepEqual(requests.at(-1).history, ['普通咨询', '分组轮转'])
+})
+
+for (const [key, expert] of Object.entries(experts)) {
+  test(expert.name + '：网络中断、重复提交和移除后继续都保留原任务身份', async t => {
+    const {open, requests} = await harness(t, ['网络中断'], 1)
+    const a = await open('五年级/海河')
+    a.workbench.summon(key)
+    const requestId = a.workbench.submission('五年级/海河') + crypto.randomUUID()
+    await a.prompt('核对本次任务', requestId)
+    await a.prompt('核对本次任务', requestId)
+    assert.equal(requests.length, 1)
+    a.workbench.remove('五年级/海河')
+    await a.retry()
+    await a.prompt('新咨询')
+    const role = [[key, expert.version]]
+    assert.deepEqual(requests.map(r => r.roles), [role, role, []])
+    assert.ok(requests[1].instructions[0].includes(expert.name))
+    assert.deepEqual(requests[2].history, ['核对本次任务', '新咨询'])
+  })
+}
+
+test('专家宿主未启用时拒绝带标签的请求，普通助手仍可用', async t => {
+  const {open, requests} = await harness(t, [], 0, {enabled:false})
+  const a = await open('haihe')
+  a.workbench.summon('handbook-designer')
+  await assert.rejects(a.prompt('只交给专家'), /专家服务不可用/)
+  a.workbench.remove('haihe')
+  await a.prompt('普通提问')
+  assert.deepEqual(requests.map(r => r.history), [['普通提问']])
+})
+
+test('先校验专家再接收附件，失效附件与被拒的原文不写入下一轮', async t => {
+  const {open, requests} = await harness(t)
+  const a = await open('museum')
+  const unknown = 'study-expert/v1/museum/unknown/1.0.0/' + crypto.randomUUID()
+  await assert.rejects(a.prompt('无效专家', unknown, 'expired'), /专家任务与当前消息不匹配/)
+  a.workbench.summon('resource-coordinator')
+  await assert.rejects(a.prompt('无效附件', undefined, 'expired'), /File was not uploaded/)
+  await a.prompt('重新核对容量')
+  assert.deepEqual(requests.map(r => r.history), [['重新核对容量']])
+  assert.deepEqual(requests[0].roles, [['resource-coordinator', '1.0.0']])
+})
+
+test('服务端两个补丁可重复应用，遇到不支持的 Harness 版本拒绝构建', async () => {
+  const { readFileSync } = await import('node:fs')
+  for (const [url, patch] of [[controllerUrl, patchAdmission], [llmUrl, patchProjection]]) {
+    const original = readFileSync(new URL(url), 'utf8')
+    const updated = patch(original)
+    assert.notEqual(updated, original)
+    assert.equal(patch(updated) === updated, true)
+    assert.throws(() => patch('unsupported version'), /Harness 版本不符/)
+  }
 })
