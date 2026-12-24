@@ -295,3 +295,66 @@ test('服务端新增的核对项保留核对提示，不能原样转发未知�
   assert.match(result.text, /工作台核对/)
   assert.doesNotMatch(result.text, /内部材料|new_check/)
 })
+
+test('同一调用满七天只核对回执，前一毫秒仍可原样重试，重试不续期', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  for (const boundary of ['到期', '超过一毫秒', '前一毫秒', '第二次断线'] as const) {
+    const deadline = Date.now() + 604800000
+    const methods: string[] = []
+    const run = fixture(async (url, init) => {
+      methods.push(init!.method!)
+      if (init?.method === 'GET') {
+        assert.match(String(url), /\/course-check\/update:/)
+        return Response.json({ projectId: 'p_1', revision: 9, changes: [{ proposed: '待清理正文' }],
+          ...(boundary === '超过一毫秒' ? { replayed: true, savedRevision: 8 } : { unverified: true }) })
+      }
+      if (methods.length === 1) {
+        t.mock.timers.setTime(deadline + (boundary === '到期' ? 0 : boundary === '超过一毫秒' ? 1 : -1))
+        throw new TypeError('中断')
+      }
+      if (methods.length === 2 && boundary === '第二次断线') {
+        t.mock.timers.setTime(deadline)
+        throw new TypeError('再次中断')
+      }
+      return saved()
+    })
+    const result = await run(draft())
+    assert.deepEqual(methods, boundary === '前一毫秒' ? ['PATCH', 'PATCH']
+      : boundary === '第二次断线' ? ['PATCH', 'PATCH', 'GET'] : ['PATCH', 'GET'])
+    if (boundary === '前一毫秒' || boundary === '超过一毫秒') assert.equal(result.savedRevision, 8)
+    else assert.equal(result.unverified, true)
+    assert.doesNotMatch(result.text, /待清理正文|观鸟/)
+  }
+})
+
+test('已有课程在同版预查期间到期，不再写入，只查询原批次保存证据', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const requests: string[] = []
+  const run = fixture(async (url, init) => {
+    requests.push(init!.method! + ' ' + new URL(String(url)).pathname)
+    if (requests.length === 1) {
+      t.mock.timers.tick(604800000)
+      return Response.json({ projectId: 'p_1', revision: 7, itinerary: [{ itemId: 'it_1', kind: 'course' }] })
+    }
+    return Response.json({ projectId: 'p_1', revision: 7, unverified: true })
+  })
+  const result = await run({ ...draft(), itinerary: { upsert: [{ itemId: 'it_1', activity: '观察叶脉' }] } })
+  assert.equal(result.unverified, true)
+  assert.deepEqual(requests, ['GET /api/projects/p_1/planning', 'GET /api/projects/p_1/planning/course-check/' + result.batch])
+})
+
+test('方案建议和手册分章在七天边界停止补写，仅提示待核实', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  for (const { role, name, args } of otherDrafts) {
+    const methods: string[] = []
+    const run = fixture(async (_, init) => {
+      methods.push(init!.method!)
+      t.mock.timers.tick(604800000)
+      throw new TypeError('断线')
+    }, undefined, role)
+    const result = await run(args, undefined, name)
+    assert.deepEqual(methods, [name === 'suggest' ? 'POST' : 'PATCH'])
+    assert.equal(result.unverified, true)
+    assert.doesNotMatch(result.text, /已保存|已采纳|已发送|95 人|观察桥梁/)
+  }
+})

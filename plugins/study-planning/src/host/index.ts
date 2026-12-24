@@ -90,9 +90,11 @@ const removeList = (what: string) => ({ type: 'array', items: { type: 'string' }
 class TransportError extends Error {}
 class DraftRevisionConflict extends Error {}
 
-async function retryDraftSave<T>(check: () => void, save: () => Promise<T>) {
+type DraftGuard = { check: () => void; expiresAt: number }
+async function retryDraftSave<T>({ check, expiresAt }: DraftGuard, save: () => Promise<T>) {
   for (let attempt = 0; ; attempt++) {
     check()
+    if (Date.now() >= expiresAt) return undefined
     try { return await save() }
     catch (error) {
       if (error instanceof DraftRevisionConflict) return undefined
@@ -123,7 +125,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   // 发请求前从当前执行上下文锁定岗位，异步响应不能借用下一条消息的权限。
   type RequestContext = { draftProjectId?: string; signal?: AbortSignal; access?: PlanningAccess; draftTask: (args: unknown) => unknown }
 
-  const draftGuard = ({ signal, draftTask }: RequestContext, args: unknown) => {
+  const draftGuard = ({ signal, draftTask }: RequestContext, args: unknown): DraftGuard => {
+    // 预查和断线重试共用同一截止时间。到期后仍须检查权限，才能只读核对原回执。
+    const expiresAt = Date.now() + 7 * 86_400_000
     const authorize = () => {
       if (signal?.aborted) throw new DOMException('操作已取消。', 'AbortError')
       const task = draftTask(args)
@@ -131,9 +135,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       return task
     }
     const original = authorize()
-    return () => {
+    const check = () => {
       if (authorize() !== original) throw new Error('当前无法继续处理这项修改。')
     }
+    return { check, expiresAt }
   }
 
   /** 调研学后端。x-yx-actor 只用于标记「这是 Agent 改的」，让后端收紧权限；它不是凭据。 */
@@ -435,7 +440,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         return expertResult(result, '已申请解锁，课程仍锁定，未提交任何课程改动。')
       }
       if (course) args = structuredClone(args)
-      const check = course ? draftGuard(exec, args) : undefined
+      const guard = course ? draftGuard(exec, args) : undefined
       const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args),
         ...(course ? { courseDraft: true, courseProjectId: args.projectId, courseReason: args.courseReason } : {}) }
       // 同版预查可提前拦截越权。版本已前进时仅服务端能核对原批次，绝不升级依据版本。
@@ -464,14 +469,14 @@ export function apply(ctx: Context, config: Config = {}): void {
           }
         }
       }
-      let snap = check
-        ? await retryDraftSave(check, async () => {
+      let snap = guard
+        ? await retryDraftSave(guard, async () => {
             const raw = await call('PATCH', path, body, { ...exec, draftProjectId: args.projectId })
             return validCourseReceipt(raw, args.expectedRevision) ? expertReceipt(raw, exec.access!) : undefined
           })
         : await write('PATCH', path, body, exec)
-      if (check && snap === undefined) {
-        check()
+      if (guard && snap === undefined) {
+        guard.check()
         let evidence
         try {
           // 用与服务端相同的规范化摘要核对原请求。正文不进入 URL、会话回执或执行画布。
@@ -481,7 +486,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           evidence = await call('GET', path + '/course-check/' + body.idempotencyKey + '?digest=' + digest, undefined, exec)
         } catch (error) {
           if (!(error instanceof TransportError)) throw error
-        } finally { check() }
+        } finally { guard.check() }
         if (evidence?.projectId && evidence.projectId !== args.projectId) throw new Error('当前无法继续处理这项修改。')
         const revision = evidence?.projectId && Number.isSafeInteger(evidence.revision) ? evidence.revision : undefined
         if (revision === undefined || evidence.replayed !== true || !validCourseReceipt(evidence, args.expectedRevision)) {
