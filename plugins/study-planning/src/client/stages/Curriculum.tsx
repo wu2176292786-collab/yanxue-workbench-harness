@@ -167,7 +167,7 @@ export function CurriculumStage({ ctx, target }: { ctx: StudioCtx; target?: Draf
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />}
     {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
     {target && loaded && !visible.length && <p role="status">提醒已失效，草稿已变更或已处理。</p>}
-    {target?.kind !== 'course' && <CourseSuggestions key={project} ctx={ctx} target={target} disabled={busy || !!resume || !!editing} />}
+    {target?.kind !== 'course' && <CourseSuggestions key={project} ctx={ctx} canShare={canShare} target={target} disabled={busy || !!resume || !!editing} />}
     {shared.map(d => <SharedDraftCard key={d.taskId} project={project} summary={d} fields={FIELDS} />)}
     {visible.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
       revision={snap.revision} item={snap.itinerary.find(i => i.itemId === d.itemId)} expanded={expanded === d.taskId} onAction={mode => void action(d, mode)}>

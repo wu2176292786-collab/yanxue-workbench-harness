@@ -1,9 +1,28 @@
 import { useEffect, useState } from 'react'
-import { errText, planningApi, type CourseDraft, type DraftMember, type SharedCourse, type SharedSummary } from '../api.ts'
+import { errText, planningApi, type CourseDraft, type DraftMember, type CourseSuggestion, type SharedSuggestion, type SharedCourse, type SharedSummary } from '../api.ts'
 import type { FormField } from '../parts.tsx'
 
-export function ShareControls({ project, draft, disabled, onChange }: {
-  project: string; draft: CourseDraft; disabled: boolean; onChange: (draft: CourseDraft) => void
+const labels: Record<string, string> = {
+  day: '活动日', startAt: '开始', endAt: '结束', title: '名称', location: '地点',
+  objective: '学习目标', activity: '教学活动', assessment: '学习评价', resourceNeeds: '所需资源', risk: '风险提示',
+}
+export function display(value: CourseSuggestion['changes'][number]['proposed']) {
+  if (value === null || value === '') return '（空）'
+  if (typeof value !== 'object') return String(value)
+  return Object.entries(value).filter(([, v]) => v != null).map(([k, v]) => labels[k] + ' · ' + v).join('，')
+}
+
+export function SharedSuggestionDiff({ draft }: { draft: SharedSuggestion }) {
+  if (draft.expiresAt <= Date.now()) return null
+  return <>
+    <p>修改理由　{draft.reason}</p>
+    {draft.changes.map((change, index) => <p key={index}><b>{change.title} · {change.label}</b>
+      原值 {display(change.original)} → 专家建议 {display(change.proposed)}</p>)}
+  </>
+}
+
+export function ShareControls<T extends CourseDraft | CourseSuggestion>({ project, draft, disabled, onChange }: {
+  project: string; draft: T; disabled: boolean; onChange: (draft: T) => void
 }) {
   const [members, setMembers] = useState<DraftMember[] | null>(null)
   const [selected, select] = useState('')
@@ -47,7 +66,7 @@ export function SharedDraftCard({ project, summary, fields }: {
 }) {
   const [open, setOpen] = useState(false)
   const [expired, setExpired] = useState(false)
-  const [draft, setDraft] = useState<SharedCourse | null>(null)
+  const [draft, setDraft] = useState<SharedCourse | SharedSuggestion | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
     let live = true
@@ -73,13 +92,14 @@ export function SharedDraftCard({ project, summary, fields }: {
   }, [project, summary, open])
   if (expired || Date.now() >= summary.expiresAt) return null
   return <article className="sp-card">
-    <b>第 {summary.day} 天 · 同事分享的课程草稿（只读）</b>
+    <b>{'day' in summary ? `第 ${summary.day} 天 · 同事分享的课程草稿` : '同事分享的课程建议'}（只读）</b>
     <p className="sp-muted">{new Date(summary.expiresAt).toLocaleString('zh-CN')} 到期</p>
     <button type="button" className="sp-btn" onClick={() => { setDraft(null); setError(''); setOpen(!open) }}>
       {open ? '收起共享差异' : '查看共享差异'}
     </button>
     {error && <p role="alert">{error}</p>}
-    {open && draft && fields.filter(f => draft.original[f.key] !== draft.values[f.key]).map(f =>
+    {open && draft && 'changes' in draft && <SharedSuggestionDiff draft={draft} />}
+    {open && draft && 'values' in draft && fields.filter(f => draft.original[f.key] !== draft.values[f.key]).map(f =>
       <p key={f.key}><b>{f.label}</b>　原值 {draft.original[f.key] || '空'} → 草稿 {draft.values[f.key] || '空'}</p>)}
   </article>
 }

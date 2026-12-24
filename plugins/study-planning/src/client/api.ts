@@ -301,7 +301,10 @@ export interface Handbook {
 }
 export type Version = Pick<Snapshot, 'revision' | 'updatedAt' | 'updatedBy'>
 export interface DraftMember { userId: string; name: string; shared: boolean }
-export type SharedSummary = Pick<CourseDraft, 'taskId' | 'day' | 'expiresAt'>
+export type SharedSummary = Pick<CourseDraft, 'taskId' | 'expiresAt'> & ({ day: number } | { kind: 'suggestion' })
+export type SharedSuggestion = Pick<CourseSuggestion, 'taskId' | 'expiresAt' | 'reason'> & {
+  changes: Pick<CourseSuggestion['changes'][number], 'title' | 'label' | 'original' | 'proposed'>[]
+}
 export type SharedCourse = Omit<CourseDraft, 'shares' | 'version'>
 export interface CourseDraft {
   shares?: { userId: string }[]
@@ -317,6 +320,7 @@ export interface CourseDraft {
 }
 type CourseValue = string | number | null
 export interface CourseSuggestion {
+  shares?: { userId: string }[]
   reviewRevision: number
   taskId: string
   version: string
@@ -357,9 +361,9 @@ export const planningApi = {
   courseSuggestions: (id: string) => request<{ suggestions: CourseSuggestion[] }>('GET', draftPath(id) + '/suggestions'),
   drafts: (id: string) => request<{ drafts: CourseDraft[]; shared: SharedSummary[]; canShare: boolean }>('GET', draftPath(id)),
   members: (id: string, taskId: string) => request<{ members: DraftMember[] }>('GET', draftPath(id) + '/share?taskId=' + encodeURIComponent(taskId)),
-  share: (id: string, { taskId, version }: CourseDraft, userId: string, grant: boolean) =>
-    request<{ draft: CourseDraft }>('POST', draftPath(id) + '/share', { taskId, version, userId, grant }),
-  shared: (id: string, taskId: string) => request<{ draft: SharedCourse }>('GET', draftPath(id) + '/shared/' + encodeURIComponent(taskId)),
+  share: <T extends CourseDraft | CourseSuggestion>(id: string, { taskId, version }: T, userId: string, grant: boolean) =>
+    request<{ draft: T }>('POST', draftPath(id) + '/share', { taskId, version, userId, grant }),
+  shared: (id: string, taskId: string) => request<{ draft: SharedCourse | SharedSuggestion }>('GET', draftPath(id) + '/shared/' + encodeURIComponent(taskId)),
   keepDraft: (id: string, body: Record<string, unknown>) => request<{ draft: CourseDraft }>('POST', draftPath(id), body),
   rebaseDraft: (id: string, { taskId, version }: CourseDraft, expectedRevision: number) =>
     request<{ draft: CourseDraft }>('POST', draftPath(id) + '/rebase', { taskId, version, expectedRevision }),

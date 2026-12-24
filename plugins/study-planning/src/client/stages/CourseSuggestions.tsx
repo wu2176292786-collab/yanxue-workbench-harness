@@ -1,3 +1,4 @@
+import { display, ShareControls } from './DraftSharing.tsx'
 import { useEffect, useState } from 'react'
 import { planningApi, type CourseSuggestion } from '../api.ts'
 import type { DraftTarget, StudioCtx } from '../Studio.tsx'
@@ -5,21 +6,12 @@ import type { DraftTarget, StudioCtx } from '../Studio.tsx'
 const restrictions = {
   locked: '整课已锁定，须先申请解锁', manual: '人工修改过，需确认', unknown: '来源不明，默认保护', schedule: '影响行程或时长，需确认', confirm: '需用户确认',
 }
-const labels: Record<string, string> = {
-  day: '活动日', startAt: '开始', endAt: '结束', title: '名称', location: '地点',
-  objective: '学习目标', activity: '教学活动', assessment: '学习评价', resourceNeeds: '所需资源', risk: '风险提示',
-}
-function display(value: CourseSuggestion['changes'][number]['proposed']) {
-  if (value === null || value === '') return '（空）'
-  if (typeof value !== 'object') return String(value)
-  return Object.entries(value).filter(([, v]) => v != null).map(([k, v]) => labels[k] + ' · ' + v).join('，')
-}
-
 type Decision = (action: 'accept' | 'reject', selected?: string[]) => void
 type Changes = CourseSuggestion['changes']
 const courseCount = (changes: Changes) => new Set(changes.filter(c => !c.section).map(c => c.itemId ?? c.id)).size
 
-export function SuggestionCard({ draft, busy, onDecision, projectId }: {
+export function SuggestionCard({ draft, busy, onDecision, projectId, onShare }: {
+  onShare?: (draft: CourseSuggestion) => void
   projectId: string
   draft: CourseSuggestion; busy: boolean; onDecision: Decision
 }) {
@@ -78,11 +70,12 @@ export function SuggestionCard({ draft, busy, onDecision, projectId }: {
       <button type="button" className="sp-btn" disabled={busy || conflicts || locked} onClick={() => onDecision('accept')}>全部采纳</button>
       <button type="button" className="sp-btn ghost" disabled={busy || !selected.length} onClick={() => onDecision('reject', selected)}>拒绝所选</button>
       <button type="button" className="sp-btn ghost" disabled={busy} onClick={() => onDecision('reject')}>拒绝整批</button>
+      {onShare && <ShareControls project={projectId} draft={draft} disabled={busy} onChange={onShare} />}
     </div>
   </article>
 }
 
-export function CourseSuggestions({ ctx, disabled, target }: { ctx: StudioCtx; target?: DraftTarget; disabled: boolean }) {
+export function CourseSuggestions({ ctx, disabled, target, canShare }: { ctx: StudioCtx; canShare?: boolean; target?: DraftTarget; disabled: boolean }) {
   const { projectId, revision } = ctx.snap
   const [suggestions, setSuggestions] = useState<CourseSuggestion[]>([])
   const [refresh, setRefresh] = useState(0)
@@ -134,6 +127,8 @@ export function CourseSuggestions({ ctx, disabled, target }: { ctx: StudioCtx; t
     {notice && <p role="status">{notice}</p>}
     {notice && ctx.snap.quality.courseChecks?.filter(c => c.kind === 'pending').map((c, i) =>
       <p key={i}>相关交付仍受限。{c.message}</p>)}
-    {suggestions.map(draft => <SuggestionCard projectId={projectId} key={draft.version + draft.reviewRevision} draft={draft} busy={disabled || draft.reviewRevision < revision} onDecision={decide(draft)} />)}
+    {suggestions.map(draft => <SuggestionCard projectId={projectId} key={draft.version + draft.reviewRevision} draft={draft} busy={disabled || draft.reviewRevision < revision}
+      onShare={canShare ? updated => setSuggestions(rows => rows.map(s => s.version === draft.version ? updated : s)) : undefined}
+      onDecision={decide(draft)} />)}
   </>
 }

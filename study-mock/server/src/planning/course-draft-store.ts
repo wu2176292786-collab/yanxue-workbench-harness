@@ -31,7 +31,7 @@ export interface CourseDraftStore {
   due(owner: string, now: number, until: number): Promise<Deadline[]>;
   purgeExpired(now: number): Promise<void>;
   deleteProject(projectId: string): Promise<void>;
-  shared(key: DraftScope, recipient: DraftRecipient): Promise<EditableCourse[]>;
+  shared(key: DraftScope, recipient: DraftRecipient): Promise<CourseDraft[]>;
   get(key: DraftScope, taskId: string): Promise<Stored | undefined>;
   list(key: DraftScope): Promise<CourseDraft[]>;
   replace(key: DraftScope, before: CourseDraft | null, after: CourseDraft | null, onMatch?: () => void): Promise<boolean>;
@@ -116,8 +116,8 @@ export function fileDrafts(path: string,
       if (existsSync(file)) unlinkSync(file);
     },
     async shared(key, recipient) {
-      return read(filename(key)).filter(row => row.projectId === key.projectId && row.scope === key.scope)
-        .map(row => row.draft).filter((d): d is EditableCourse => openDraft(d) && !('changes' in d) &&
+      return pending(filename(key)).filter(row => row.projectId === key.projectId && row.scope === key.scope)
+        .map(row => row.draft).filter((d): d is CourseDraft => openDraft(d) &&
           !!d.shares?.some(m => m.userId === recipient.userId && m.updatedAt === recipient.updatedAt));
     },
     async get(key, taskId) {
@@ -163,8 +163,8 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
       await pool.query('DELETE FROM course_drafts WHERE project_id=$1', [projectId]);
     },
     async shared(key, recipient) {
-      const { rows } = await pool.query<{ draft: EditableCourse }>(
-        "SELECT draft FROM course_drafts WHERE project_id=$1 AND scope=$2 AND NOT (draft ? 'changes') AND draft @> $3::jsonb",
+      const { rows } = await pool.query<{ draft: CourseDraft }>(
+        "SELECT draft FROM course_drafts WHERE project_id=$1 AND scope=$2 AND draft @> $3::jsonb",
         [key.projectId, key.scope, JSON.stringify({ shares: [recipient] })]);
       return rows.map(row => row.draft);
     },

@@ -556,8 +556,26 @@ test('创建者仅向指定在职编辑开放只读差异，撤销和撤权立�
     idempotencyKey: 'share-test', itinerary: { upsert: [{ itemId, endAt: '10:30' }] } }, creator.token, agent);
   assert.equal(pending.json().error, 'course_confirmation_required');
   const [suggestion] = checked(await req('GET', path + '/suggestions', undefined, creator.token), 200).suggestions;
-  checked(await req('POST', path + '/share', { taskId: suggestion.taskId, version: suggestion.version,
-    userId: recipient.user.id, grant: true }, creator.token), 404);
+  const viewSuggestion = (user, headers) => req('GET', path + '/shared/' + suggestion.taskId, undefined, user.token, headers);
+  const shareSuggestion = (version, grant) => req('POST', path + '/share', { taskId: suggestion.taskId, version,
+    userId: recipient.user.id, grant }, creator.token);
+  checked(await viewSuggestion(recipient), 404);
+  const granted = checked(await shareSuggestion(suggestion.version, true), 200).draft;
+  assert.equal(granted.expiresAt, suggestion.expiresAt);
+  assert.equal(granted.digest, undefined);
+  const readOnly = checked(await viewSuggestion(device), 200).draft;
+  assert.equal(readOnly.changes[0].proposed, '10:30');
+  assert.doesNotMatch(JSON.stringify(readOnly), /"version"|"digest"|"shares"|"id"/);
+  const inboxBeforeRevoke = checked(await req('GET', path, undefined, device.token), 200).shared;
+  assert.deepEqual(inboxBeforeRevoke, [{ taskId: suggestion.taskId, kind: 'suggestion', expiresAt: suggestion.expiresAt }]);
+  checked(await viewSuggestion(admin), 404);
+  checked(await viewSuggestion(device, agent), 403);
+  checked(await req('POST', path + '/share', { taskId: granted.taskId, version: granted.version,
+    userId: admin.user.id, grant: true }, recipient.token), 404);
+  for (const action of ['accept', 'reject']) checked(await req('POST', path + '/suggestions',
+    { taskId: granted.taskId, version: granted.version, expectedRevision: 2, action }, recipient.token), 404);
+  const revoked = checked(await shareSuggestion(granted.version, false), 200).draft;
+  checked(await viewSuggestion(device), 404);
   const body = { day: 1, baseRevision: 2, itemId, values: { kind: 'course', title: '私有目标' }, shares: [recipient.user.id] };
   let { draft } = checked(await req('POST', path, body, creator.token), 200);
   const list = async account => checked(await req('GET', path, undefined, account.token), 200);
@@ -591,12 +609,14 @@ test('创建者仅向指定在职编辑开放只读差异，撤销和撤权立�
   checked(await open(device), 404);
   assert.deepEqual((await list(recipient)).shared, []);
   draft = checked(await share(creator, true), 200).draft;
+  checked(await shareSuggestion(revoked.version, true), 200);
   const changeRole = role => req('PATCH', `/api/workspaces/${team.id}/members/${recipient.user.id}`, { role }, admin.token);
   checked(await changeRole('viewer'), 200);
   checked(await open(device), 403);
   assert.deepEqual((await list(creator)).drafts[0].shares, []);
   checked(await share(creator, true), 400);
   checked(await changeRole('editor'), 200);
+  checked(await viewSuggestion(device), 404);
   checked(await open(device), 404);
   draft = checked(await share(creator, true), 200).draft;
   checked(await req('DELETE', `/api/workspaces/${team.id}/members/${recipient.user.id}`, undefined, admin.token), 200);

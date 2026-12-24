@@ -48,3 +48,15 @@ test('锁定课程不能全部采纳，改选可处理项和整表试算需用�
   assert.match(html, /<button[^>]*disabled[^>]*>全部采纳/)
   assert.doesNotMatch(html, /checked=""/)
 })
+
+test('共享专家建议只展示理由、原值与改动，接收方没有采纳或转分享操作', async () => {
+  const hook = registerTsx()
+  const { SharedSuggestionDiff } = await import('../src/client/stages/DraftSharing.tsx')
+  hook.deregister()
+  const draft = { taskId: 't', reason: '留出观察时间', expiresAt: Date.now() + 60000, changes: [
+    { title: '观鸟', label: '结束时间', original: '10:00', proposed: '10:30' },
+  ] }
+  const html = renderToStaticMarkup(createElement(SharedSuggestionDiff, { draft }))
+  assert.match(html, /留出观察时间.*观鸟.*结束时间.*10:00.*10:30/)
+  assert.doesNotMatch(html, /button|input|采纳|拒绝|分享草稿/)
+})

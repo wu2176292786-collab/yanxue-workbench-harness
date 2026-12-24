@@ -124,10 +124,10 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     const active = (await store.list(key)).filter(d => d.expiresAt > now());
     const drafts = active.filter((d): d is EditableCourse => !('changes' in d));
     const suggestions = active.filter(d => 'changes' in d);
-    for (const draft of drafts) {
+    for (const draft of active) {
       if (draft.shares) draft.shares = draft.shares.filter(s => members.some(m => m.userId === s.userId && m.updatedAt === s.updatedAt));
     }
-    return { key, doc, drafts, store, suggestions, members };
+    return { key, doc, active, drafts, store, suggestions, members };
   }
   async function shared(req: FastifyRequest, { key, members, store }: Awaited<ReturnType<typeof access>>) {
     const member = members.find(m => m.userId === req.user?.id);
@@ -139,15 +139,21 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
   app.get(path + '/shared/:taskId', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     const { taskId } = req.params as { taskId: string };
-    const current = (await shared(req, await access(req))).find(d => d.taskId === taskId);
+    const state = await access(req);
+    const current = (await shared(req, state)).find(d => d.taskId === taskId);
     if (!current) throw missing();
+    if ('changes' in current) {
+      const { reason, changes, expiresAt } = suggestionView(current, state.doc);
+      return { draft: { taskId, reason, expiresAt, changes: changes.map(({ title, label, original, proposed }) =>
+        ({ title, label, original, proposed })) } };
+    }
     const { shares, version, ...draft } = current;
     return { draft };
   });
   app.get(path + '/share', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    const { drafts, members } = await access(req);
-    const draft = drafts.find(d => d.taskId === (req.query as { taskId?: string }).taskId);
+    const { active, members } = await access(req);
+    const draft = active.find(d => d.taskId === (req.query as { taskId?: string }).taskId);
     if (!draft) throw missing();
     const others = members.filter(m => m.userId !== req.user?.id);
     return { members: await Promise.all(others.map(async ({ userId, updatedAt }) => ({
@@ -156,9 +162,9 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     }))) };
   });
   app.post(path + '/share', async req => {
-    const { drafts, members, key, store } = await access(req);
+    const { active, members, key, store, doc } = await access(req);
     const { taskId, version, userId, grant } = (req.body ?? {}) as Record<string, unknown>;
-    const before = drafts.find(d => d.taskId === taskId);
+    const before = active.find(d => d.taskId === taskId);
     if (!before) throw missing();
     if (before.version !== version) throw conflict();
     const member = members.find(m => m.userId === userId);
@@ -167,14 +173,15 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     if (grant) shares.push({ userId: member.userId, updatedAt: member.updatedAt });
     const draft = { ...before, version: randomUUID(), shares };
     if (before.expiresAt <= now() || !await store.replace(key, before, draft)) throw conflict();
-    return { draft };
+    return { draft: 'changes' in draft ? suggestionView(draft, doc) : draft };
   });
   app.get(path, async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     const state = await access(req);
     const received = await shared(req, state);
     return { drafts: state.drafts, canShare: state.members.length > 0,
-      shared: received.map(({ taskId, day, expiresAt }) => ({ taskId, day, expiresAt })) };
+      shared: received.map(d => ({ taskId: d.taskId, expiresAt: d.expiresAt,
+        ...('changes' in d ? { kind: 'suggestion' } : { day: d.day }) })) };
   });
   app.get(path + '/suggestions', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');

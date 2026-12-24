@@ -3,7 +3,7 @@ import { checkCourseDraft, type courseBatch } from './course-receipt.ts';
 import { applyPatch, beijingDay, stageGate } from './service.ts';
 import { assertCourseFeasible } from './course-checks.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { DRAFT_LIFETIME, type CourseDraftStore, type DraftScope } from './course-draft-store.ts';
+import { DRAFT_LIFETIME, type CourseDraftStore, type DraftRecipient, type DraftScope } from './course-draft-store.ts';
 import { restrictionFor, type CourseRestriction } from './course-fields.ts';
 import { HttpError } from '../errors.ts';
 import { COURSE_LABELS, PROPOSAL_MODULE_BY_KEY, normalizeItineraryItem, type CourseField, type PlanningDoc } from './model.ts';
@@ -18,6 +18,7 @@ type Change = {
 );
 
 export interface CourseSuggestion {
+  shares?: DraftRecipient[];
   taskId: string;
   digest: string;
   version: string;
