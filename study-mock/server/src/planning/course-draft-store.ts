@@ -28,11 +28,28 @@ export interface CourseDraftStore {
   replace(key: DraftScope, before: CourseDraft | null, after: CourseDraft | null, onMatch?: () => void): Promise<boolean>;
 }
 
+export interface AcceptedSuggestion { version: string; next?: string; ids: string[] }
+
 // 和 JSONL 项目一样用于单进程。同步比较后原子替换，避免把旧正文留在追加日志中。
-export function fileDrafts(path: string): CourseDraftStore {
+export function fileDrafts(path: string,
+  accepted: (projectId: string, version: string) => AcceptedSuggestion | undefined): CourseDraftStore {
   const filename = (key: Pick<DraftScope, 'projectId'>) => path + '.' + createHash('sha256').update(key.projectId).digest('hex') + '.drafts';
   type Row = DraftScope & { draft: CourseDraft };
   const read = (file: string): Row[] => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  // 项目追加成功后可能来不及替换草稿。读取和比较版本时均回放已确认的采纳。
+  function pending(file: string) {
+    return read(file).filter(row => {
+      if (!('changes' in row.draft)) return true;
+      const draft = row.draft;
+      for (;;) {
+        const receipt = accepted(row.projectId, draft.version);
+        if (!receipt) return true;
+        if (!receipt.next) return false;
+        draft.version = receipt.next;
+        draft.changes = draft.changes.filter(c => !receipt.ids.includes(c.id));
+      }
+    });
+  }
   function write(file: string, rows: Row[]) {
     if (!rows.length) return unlinkSync(file);
     const tmp = file + '.' + randomUUID();
@@ -74,9 +91,9 @@ export function fileDrafts(path: string): CourseDraftStore {
         .map(row => row.draft).filter((d): d is EditableCourse => !('changes' in d) &&
           !!d.shares?.some(m => m.userId === recipient.userId && m.updatedAt === recipient.updatedAt));
     },
-    async list(key) { return read(filename(key)).filter(row => matches(row, key)).map(row => row.draft); },
+    async list(key) { return pending(filename(key)).filter(row => matches(row, key)).map(row => row.draft); },
     async replace(key, before, after, onMatch?: () => void) {
-      const rows = read(filename(key));
+      const rows = pending(filename(key));
       if (before) {
         const i = rows.findIndex(row => matches(row, key) && row.draft.taskId === before.taskId && row.draft.version === before.version);
         if (i < 0) return false;
