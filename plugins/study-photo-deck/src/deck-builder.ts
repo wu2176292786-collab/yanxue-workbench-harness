@@ -12,15 +12,25 @@ import { prepareExportPhotoAsync, prepareTreatmentsParallel, type TreatmentKind 
 import { lintCopy, type CopyIssue } from './copy-lint.ts'
 import type { Palette } from './palette.ts'
 
-export type SlideSpec =
+import { drawEdition, layoutNumber, type Edition } from './magazine.ts'
+import type { PhotoViews } from './photo-view.ts'
+
+export type SlideSpec = {
+  treatment?: TreatmentKind
+  seed?: number
+  treatmentIntensity?: number
+  /** A manual choice in a style that otherwise hides inherited frames. */
+  frameStyle?: Edition['style']
+  edition?: Edition; photoViews?: PhotoViews; cardColors?: Record<number, string> } & (
   | { kind: 'cover'; kicker: string; title: string; subtitle?: string; facts: string[]; photo: string; photoScene?: string }
   | { kind: 'section'; number: string; title: string; items: string[]; photo: string }
-  | { kind: 'split'; kicker?: string; heading: string; intro?: string; cards: Array<{ title: string; body: string }>; photo: string; photoSide?: 'left' | 'right'; treatment?: TreatmentKind; seed?: number; treatmentIntensity?: number; photoScene?: string }
-  | { kind: 'stats'; heading: string; stats: Array<{ value: string; label: string; caption?: string }>; photo: string; note?: string; kicker?: string; treatment?: TreatmentKind; seed?: number; treatmentIntensity?: number; photoScene?: string }
-  | { kind: 'timeline'; heading: string; entries: Array<{ time: string; title: string; detail?: string }>; photo: string; kicker?: string; treatment?: TreatmentKind; seed?: number; treatmentIntensity?: number; photoScene?: string }
-  | { kind: 'collage'; kicker?: string; heading: string; body: string; bullets?: string[]; photos: [string, string, string]; treatment?: TreatmentKind; seed?: number; treatmentIntensity?: number; photoScene?: string }
-  | { kind: 'rules'; kicker?: string; heading: string; rules: Array<{ title: string; body: string }>; photo: string; treatment?: TreatmentKind; seed?: number; treatmentIntensity?: number; photoScene?: string }
+  | { kind: 'split'; kicker?: string; heading: string; intro?: string; cards: Array<{ title: string; body: string }>; photo: string; photoSide?: 'left' | 'right'; photoScene?: string }
+  | { kind: 'stats'; heading: string; stats: Array<{ value: string; label: string; caption?: string }>; photo: string; note?: string; kicker?: string; photoScene?: string }
+  | { kind: 'timeline'; heading: string; entries: Array<{ time: string; title: string; detail?: string }>; photo: string; kicker?: string; photoScene?: string }
+  | { kind: 'collage'; kicker?: string; heading: string; body: string; bullets?: string[]; photos: [string, string, string]; photoScene?: string }
+  | { kind: 'rules'; kicker?: string; heading: string; rules: Array<{ title: string; body: string }>; photo: string; photoScene?: string }
   | { kind: 'closing'; title: string; lines: Array<{ label: string; value: string }>; footnote?: string; photo: string; photoScene?: string }
+)
 
 export interface DeckResult {
   path: string
@@ -81,7 +91,13 @@ const ovAt = (src: OverridesSource | undefined, idx: number): ItemOverrides => {
 }
 
 function renderSpec(canvas: PptxCanvas | SpecCanvas | TreatmentCollectorCanvas, spec: SlideSpec, palette: Palette, itemOverrides: ItemOverrides = {}) {
-  const wrapped = wrapWithOverrides(canvas, itemOverrides)
+  const wrapped: import('./canvas.ts').Canvas = wrapWithOverrides(canvas, itemOverrides)
+  wrapped.photoViews = spec.photoViews
+  wrapped.cardColors = spec.cardColors
+  if (spec.edition) {
+    wrapped.textPrefix = 'm' + layoutNumber(spec.edition.layout)
+    return drawEdition(wrapped, spec, palette, spec.edition)
+  }
   switch (spec.kind) {
     case 'cover': layouts.cover(wrapped, palette, spec); break
     case 'section': layouts.sectionDivider(wrapped, palette, spec); break

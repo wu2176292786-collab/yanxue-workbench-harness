@@ -1,4 +1,9 @@
-import { bindPhoto, checkCount } from './deck-plan.ts'
+import { classic, designCatalog, dress, editions, layoutsByKind, parseDesign, type Design } from '../src/magazine.ts'
+import { detailCenter, photoPaths, type Focus } from '../src/magazine.ts'
+import sharp from 'sharp'
+import { cardCount, setCardColor, reconcileCards } from '../src/card-colors.ts'
+import { setView, photoKey, clearChangedViews, readView } from '../src/photo-view.ts'
+import { bindPhoto, checkCount, markFrameChoice, rollFrame } from './deck-plan.ts'
 /**
  * PPT 工作区服务器（高性能原生 sharp 架构 + 安全与配额加固）。
  *
@@ -27,7 +32,7 @@ import { embedEastAsianFont } from '../src/postprocess-font.ts'
 import { deepSpace, forest, kiln, derivePalette } from '../src/palette.ts'
 import type { Palette } from '../src/palette.ts'
 import { TREATMENTS, suitableTreatments, rng, type TreatmentKind } from '../src/treatments.ts'
-import { assembleDeck, photoLibrary, resolvePhotos, addUserPhoto } from './content-library.ts'
+import { assembleDeck, photoLibrary, resolvePhotos, addUserPhoto, type DeckState } from './content-library.ts'
 import { generatePhoto } from '../src/photo-client.ts'
 import { generateContent, contentToSpecs, llmReady } from './content-gen.ts'
 import { resolveIdentity, productionMode } from './auth.ts'
@@ -61,6 +66,7 @@ export const THEMES: Record<string, { label: string; palette: Palette; swatch: s
 }
 
 interface State {
+  design?: Design
   theme: string
   seedColor?: string
   paletteOverrides?: Partial<Palette>
@@ -186,7 +192,7 @@ async function body(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Re
 function serializePage(spec: SlideSpec): Record<string, unknown> {
   const s = spec as unknown as Record<string, unknown>
   const out: Record<string, unknown> = { kind: spec.kind }
-  for (const key of ['kicker', 'heading', 'title', 'subtitle', 'intro', 'body', 'note', 'footnote', 'number', 'photo', 'photoSide', 'treatment', 'seed', 'photoScene', 'photos', 'treatmentIntensity'] as const) {
+  for (const key of ['kicker', 'heading', 'title', 'subtitle', 'intro', 'body', 'note', 'footnote', 'number', 'photo', 'photoSide', 'treatment', 'seed', 'photoScene', 'photos', 'treatmentIntensity', 'frameStyle'] as const) {
     if (s[key] !== undefined) out[key] = s[key]
   }
   if (Array.isArray(s.cards)) out.cardsText = (s.cards as Array<{ title: string; body: string }>).map((c) => `${c.title}|${c.body}`).join('\n')
@@ -197,6 +203,9 @@ function serializePage(spec: SlideSpec): Record<string, unknown> {
   if (Array.isArray(s.items)) out.itemsText = (s.items as string[]).join('\n')
   if (Array.isArray(s.bullets)) out.bulletsText = (s.bullets as string[]).join('\n')
   if (Array.isArray(s.facts)) out.factsText = (s.facts as string[]).join('\n')
+  if (s.photoViews) out.photoViews = s.photoViews
+  out.cardCount = cardCount(spec)
+  if (spec.cardColors) out.cardColors = spec.cardColors
   if (Array.isArray(s.photos)) out.photosList = s.photos
   else if (s.kind === 'collage') out.photosList = [s.photo || '', '', '']
   return out
@@ -209,7 +218,7 @@ function applyPagePatch(spec: SlideSpec, patch: Record<string, unknown>): SlideS
   }
   if (typeof patch.photo === 'string') bindPhoto(out as SlideSpec, patch.photo)
   if (Array.isArray(patch.photosList)) out.photos = patch.photosList
-  if (typeof patch.treatment === 'string') out.treatment = patch.treatment
+  if (TREATMENTS.some(t => t.kind === patch.treatment)) out.treatment = patch.treatment
   if (typeof patch.seed === 'number') out.seed = patch.seed
   if (typeof patch.treatmentIntensity === 'number') out.treatmentIntensity = Math.max(0.3, Math.min(1.5, patch.treatmentIntensity))
   const pairs = (text: string, fields: string[]) =>
@@ -227,6 +236,10 @@ function applyPagePatch(spec: SlideSpec, patch: Record<string, unknown>): SlideS
   if (typeof patch.itemsText === 'string') out.items = patch.itemsText.split('\n').map((l) => l.trim()).filter(Boolean)
   if (typeof patch.bulletsText === 'string') out.bullets = patch.bulletsText.split('\n').map((l) => l.trim()).filter(Boolean)
   if (typeof patch.factsText === 'string') out.facts = patch.factsText.split('\n').map((l) => l.trim()).filter(Boolean)
+  clearChangedViews(spec, out as SlideSpec)
+  if (['cardsText', 'statsText', 'rulesText'].some(key => typeof patch[key] === 'string')) {
+    reconcileCards(spec, out as SlideSpec)
+  }
   return out as SlideSpec
 }
 
@@ -277,13 +290,16 @@ function createWorkspace(userDir: string, tenantId: string) {
     writeFileSync(stateFile, JSON.stringify(state, null, 2))
   }
 
-  function palette(): Palette {
+  function palette(design = state.design ?? classic): Palette {
+    if (design.style !== 'classic' && !design.useTheme) {
+      return { ...editions[design.style].palette, ...state.paletteOverrides }
+    }
     const base = state.theme === 'custom' && state.seedColor ? derivePalette(state.seedColor) : (THEMES[state.theme]?.palette ?? deepSpace)
     return state.paletteOverrides ? { ...base, ...state.paletteOverrides } : base
   }
 
-  function pagePalette(idx: number): Palette {
-    const deck = palette()
+  function pagePalette(idx: number, design = state.design ?? classic): Palette {
+    const deck = palette(design)
     const pg = state.pageOverrides?.[idx]
     return pg ? { ...deck, ...pg } : deck
   }
@@ -295,10 +311,42 @@ function createWorkspace(userDir: string, tenantId: string) {
     return JSON.stringify([spec, pal, ov ?? null])
   }
 
+  // Per-project bounded cache. Only a tiny grayscale thumbnail is analysed locally.
+  const anchors = new Map<string, Promise<Focus | undefined>>()
+  function focalPoint(path:string): Promise<Focus | undefined> | undefined {
+    if (!path || !existsSync(path)) return
+    const st = statSync(path)
+    const key = path+'|'+st.size+'|'+st.mtimeMs
+    const hit = anchors.get(key)
+    if (hit) return hit
+    const run = sharp(path,{limitInputPixels:48000000}).resize(36,24,{fit:'fill'}).removeAlpha().greyscale().raw().toBuffer()
+      .then(buf=>detailCenter(buf,36,24)).catch(()=>undefined)
+    if (anchors.size >= 160) anchors.delete(anchors.keys().next().value!)
+    anchors.set(key,run)
+    return run
+  }
+
+  async function compose(pages: SlideSpec[], start=0, design=state.design ?? classic) {
+    if (design.style === 'classic') return pages
+    const total = state.pageCount
+    const result: SlideSpec[] = []
+    for (let k=0;k<pages.length;k+=4) {
+      const group = await Promise.all(pages.slice(k,k+4).map(async (s,i)=>{
+        const idx = start+k+i
+        const manual = { ...state.paletteOverrides, ...state.pageOverrides?.[idx] }
+        const focus = await Promise.all(photoPaths(s).map(focalPoint))
+        return dress(s, idx, total, design, Boolean(manual.card), focus, manual)
+      }))
+      result.push(...group)
+    }
+    return result
+  }
+
+
   async function previewPage(idx: number): Promise<DisplayList | null> {
     if (idx < 0 || idx >= state.pages.length) return null
     const lib = photoLibrary(userCacheDir)
-    const resolved = resolvePhotos([state.pages[idx]!], lib)[0]!
+    const resolved = (await compose(resolvePhotos([state.pages[idx]!], lib),idx))[0]!
     const pal = pagePalette(idx)
     const ov = state.itemOverrides?.[idx]
     const h = slideHash(resolved, pal, ov)
@@ -311,7 +359,7 @@ function createWorkspace(userDir: string, tenantId: string) {
 
   async function previewAll(): Promise<DisplayList[]> {
     const lib = photoLibrary(userCacheDir)
-    const resolvedAll = resolvePhotos(state.pages, lib)
+    const resolvedAll = await compose(resolvePhotos(state.pages, lib))
     const result = new Array<DisplayList>(resolvedAll.length)
     const dirtyIndices: number[] = []
     const dirtySpecs: SlideSpec[] = []
@@ -354,7 +402,7 @@ function createWorkspace(userDir: string, tenantId: string) {
 
   function statePayload() {
     return {
-      theme: state.theme,
+      design: state.design ?? classic, designCatalog, theme: state.theme,
       seedColor: state.seedColor,
       derived: { ink: palette().ink, accent: palette().accent, accent2: palette().accent2 },
       palette: palette(),
@@ -471,6 +519,7 @@ function createWorkspace(userDir: string, tenantId: string) {
             return page
           })
           state.pageCount = state.pages.length
+          if (state.design) state.design.layouts = {}
           state.pageOverrides = undefined
           state.itemOverrides = undefined
           slideCache.clear()
@@ -515,6 +564,7 @@ function createWorkspace(userDir: string, tenantId: string) {
           if (typeof target === 'number') {
             if (revision() !== original) { json(req, res, { error: '生成期间原稿已变化，图片已保存到图库，未覆盖原页。' }, 409); return }
             bindPhoto(state.pages[target]!, key)
+            setView(state.pages[target]!, 0, null)
             slideCache.delete(target)
             saveState()
           }
@@ -533,7 +583,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         const q = typeof b.query === 'string' ? b.query.trim() : ''
         if (!q || q.length > 200) { json(req, res, { error: '搜索词不能为空且不超过 200 字' }, 400); return }
         try {
-          const candidates = await searchWebPhotos(q, 24)
+          const candidates = await searchWebPhotos(q, 24, userCacheDir)
           json(req, res, { ok: true, candidates })
         } catch (error) {
           json(req, res, { error: error instanceof Error ? error.message : '图片搜索失败' }, 502)
@@ -559,15 +609,50 @@ function createWorkspace(userDir: string, tenantId: string) {
         return
       }
 
+      // A preview only uses the current project. No model calls, saves or changes to page content.
+      if (path === '/api/design' && req.method === 'POST') {
+        const b = await body(req)
+        const idx = b?.index
+        const chosen = parseDesign(b?.design, state.pages)
+        if (!chosen || typeof idx !== 'number' || typeof b.action !== 'string' || !Number.isInteger(idx) || !state.pages[idx] || !['preview','apply'].includes(b.action)) {
+          json(req, res, { error: '风格或页面选项无效' },400); return
+        }
+        const before = revision()
+        if (b.action === 'apply') {
+          if (before !== b.revision) {
+            json(req, res, { error: '页面已经更新，请重新打开风格预览' },409); return
+          }
+          const previous = state.design
+          state.design = chosen
+          try { saveState() } catch (error) { state.design = previous; throw error }
+          json(req, res, {ok:true,revision:revision()})
+          return
+        }
+        const pal = pagePalette(idx,chosen)
+        const ov = state.itemOverrides?.[idx]
+        const base = resolvePhotos([state.pages[idx]!],photoLibrary(userCacheDir))
+        const [automatic] = await compose(base,idx,{...chosen,layouts:{}})
+        const edition = automatic?.edition
+        const ids = edition ? Object.keys(layoutsByKind[automatic.kind]) : []
+        const batch = edition ? ids.map(layout=>({...automatic!,edition:{...edition,layout}})) : base
+        const lists = await buildDisplayListsAsync(batch, pal, () => ov, treatmentDir)
+        if (revision() !== before) { json(req, res, {error:'页面已经更新，请重试'},409); return }
+        json(req, res, {ok:true,revision:before,automatic:edition?.layout,ids,lists})
+        return
+      }
+
       if (path === '/api/config' && req.method === 'POST') {
         const b = await body(req)
         let singlePageIdx: number | null = null
-        if (typeof b.theme === 'string' && THEMES[b.theme]) { state.theme = b.theme; state.paletteOverrides = {}; state.pageOverrides = undefined }
+        // 主题只替换基础色板，保留整份、单页及卡片的手动配色。
+        if (typeof b.theme === 'string' && Object.hasOwn(THEMES, b.theme)) {
+          if (state.design) state.design.useTheme = true
+          state.theme = b.theme
+        }
         if (typeof b.seedColor === 'string' && /^[0-9A-Fa-f]{6}$/.test(b.seedColor)) {
+          if (state.design) state.design.useTheme = true
           state.theme = 'custom'
           state.seedColor = b.seedColor.toUpperCase()
-          state.paletteOverrides = {}
-          state.pageOverrides = undefined
         }
         if (b.roleColor && typeof b.roleColor === 'object') {
           const rc = b.roleColor as { role?: string; hex?: string | null; scope?: string; page?: number }
@@ -598,6 +683,14 @@ function createWorkspace(userDir: string, tenantId: string) {
           if (n !== state.pageCount) {
             state.pageCount = n
             state.pages = assembleDeck(n, state.deckSeed, state.pages)
+            if (state.design) {
+              const picks: Record<number,string> = {}
+              for (const [i, value] of Object.entries(state.design.layouts)) {
+                const page = state.pages[Number(i)]
+                if (page && Object.hasOwn(layoutsByKind[page.kind],value)) picks[Number(i)]=value
+              }
+              state.design.layouts=picks
+            }
           }
         }
         saveState()
@@ -612,13 +705,65 @@ function createWorkspace(userDir: string, tenantId: string) {
       }
 
       if (path === '/api/reroll-deck' && req.method === 'POST') {
+        const loaded = resolvePhotos(state.pages, photoLibrary(userCacheDir))
+        const indices = loaded.flatMap((p, idx) => {
+          const photos = p.kind === 'collage' ? (p.photos ?? []) : [p.photo]
+          return photos.some(file => file && existsSync(file)) ? [idx] : []
+        })
+        if (!indices.length) {
+          json(req, res, {error:'请先为页面添加照片，再换边框。'}, 400)
+          return
+        }
         state.deckSeed = Math.floor(Math.random() * 1000000)
-        for (const p of state.pages) { delete p.treatment; delete p.seed }
-        state.pages = assembleDeck(state.pageCount, state.deckSeed, state.pages)
+        const random = rng(state.deckSeed)
+        let previous: TreatmentKind | undefined
+        for (const idx of indices) {
+          const page = state.pages[idx]!
+          rollFrame(page, random, previous)
+          markFrameChoice(page, state.design)
+          previous = page.treatment
+        }
         slideCache.clear()
         saveState()
         const previews = await previewAll()
         json(req, res, { ok: true, deckSeed: state.deckSeed, state: statePayload(), previews })
+        return
+      }
+
+      const viewMatch = path.match(/^\/api\/page\/(\d+)\/(photo-view|card-color)$/)
+      if (viewMatch && req.method === 'POST') {
+        const idx = Number(viewMatch[1])
+        const b = await body(req)
+        const page = state.pages[idx]
+        if (!page) { json(req, res, { error: '页码越界' }, 404); return }
+        const updated = { ...page }
+        if (viewMatch[2] === 'card-color') {
+          if (b.kind !== page.kind || b.count !== cardCount(page)) {
+            json(req, res, { error: '本页卡片已变化，请刷新后重新选择' }, 409); return
+          }
+          if (!setCardColor(updated, b.index, b.hex)) {
+            json(req, res, { error: '卡片或颜色无效' }, 400); return
+          }
+        } else {
+          const slot = b.slot
+          const view = b.view === null ? null : readView(b.view)
+          if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot > 2 || view === undefined) {
+            json(req, res, { error: '取景参数无效' }, 400); return
+          }
+          if (typeof b.key !== 'string' || !b.key || b.key !== photoKey(page, slot)) {
+            json(req, res, { error: '本页图片已更换，请刷新后重新调整' }, 409); return
+          }
+          setView(updated, slot, view)
+        }
+        state.pages[idx] = updated
+        try {
+          saveState()
+        } catch (error) {
+          state.pages[idx] = page
+          throw error
+        }
+        const preview = await previewPage(idx)
+        json(req, res, { ok: true, page: serializePage(state.pages[idx]!), preview })
         return
       }
 
@@ -631,7 +776,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         if (b.resetAll === true) {
           delete state.itemOverrides[idx]
         } else {
-          const itemId = typeof b.itemId === 'string' && /^t\d{1,2}$/.test(b.itemId) ? b.itemId : null
+          const itemId = typeof b.itemId === 'string' && /^(?:m\d{1,2})?t\d{1,2}$/.test(b.itemId) ? b.itemId : null
           if (!itemId) { json(req, res, { error: '无效的 itemId' }, 400); return }
           const cur = { ...(state.itemOverrides[idx] ?? {}) }
           if (b.reset === true) {
@@ -657,18 +802,16 @@ function createWorkspace(userDir: string, tenantId: string) {
         const idx = Number(pageMatch[1])
         if (idx < 0 || idx >= state.pages.length) { json(req, res, { error: '页码越界' }, 404); return }
         if (pageMatch[2] === '/reroll') {
-          const rand = rng(Math.floor(Math.random() * 1000000))
-          const cur = state.pages[idx]!.treatment
-          const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
-          const pool = state.pages[idx]!.kind === 'collage' ? ['torn', 'stamp', 'polaroid'] as const : suitableTreatments(ASPECT[state.pages[idx]!.kind] ?? 1.2)
-          let t: TreatmentKind = pool[Math.floor(rand() * pool.length)]!
-          let guard = 0
-          while (t === cur && guard++ < 6) t = pool[Math.floor(rand() * pool.length)]!
-          state.pages[idx]!.treatment = t
-          state.pages[idx]!.seed = Math.floor(rand() * 90000) + 1000
+          rollFrame(state.pages[idx]!, rng(Math.floor(Math.random() * 1000000)))
+          markFrameChoice(state.pages[idx]!, state.design)
         } else {
           const b = await body(req)
+          if (b.treatment !== undefined && !TREATMENTS.some(t => t.kind === b.treatment)) {
+            json(req, res, {error:'未知的照片边框'}, 400)
+            return
+          }
           state.pages[idx] = applyPagePatch(state.pages[idx]!, b)
+          if (b.treatment !== undefined) markFrameChoice(state.pages[idx]!, state.design)
         }
         saveState()
         const preview = await previewPage(idx)
@@ -679,11 +822,14 @@ function createWorkspace(userDir: string, tenantId: string) {
       if (path === '/api/export' && req.method === 'POST') {
         const options = await body(req)
         if (options.expectedRevision !== undefined && options.expectedRevision !== revision()) { json(req, res, { error: 'PPT 已更新，请重新核对后导出。' }, 409); return }
-        const resolved = resolvePhotos(state.pages, photoLibrary(userCacheDir))
+        const snapshot = revision()
+        const resolved = await compose(resolvePhotos(state.pages, photoLibrary(userCacheDir)))
+        if (snapshot !== revision()) { json(req,res,{error:'排版已更新，请重试导出'},409); return }
         const rawTitle = state.pages[0] && 'title' in state.pages[0] ? String((state.pages[0] as { title?: string }).title ?? '研学') : '研学'
         const safeTitle = rawTitle.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 60) || '研学'
         const out = join(outDir, `${safeTitle}-工作区导出.pptx`)
-        const result = await buildDeck(resolved, pagePalette, out, (idx) => state.itemOverrides?.[idx], treatmentDir)
+        const palettes = resolved.map((_,i) => pagePalette(i))
+        const result = await buildDeck(resolved, i => palettes[i]!, out, { ...state.itemOverrides }, treatmentDir)
         await embedEastAsianFont(out)
         pruneOldExports(outDir, MAX_EXPORTS_KEPT)
         const fileSize = existsSync(out) ? statSync(out).size : 0
