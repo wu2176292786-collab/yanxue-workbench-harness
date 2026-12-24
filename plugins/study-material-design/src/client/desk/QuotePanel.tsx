@@ -3,6 +3,7 @@ import { GenerationJobs } from './GenerationJobs.tsx'
 import { useDesk } from './context.tsx'
 import { current, dimensions, editable, itemLabel, items, itemSize } from './items.ts'
 import { incompatible, quotes, type Mode, type Quote, type QuotePreset } from './quotes.ts'
+import { FormatAdvice } from './FitOptions.tsx'
 import { visuals } from './visual.ts'
 
 const modes = {text:'单件文案',single:'单件底图',batch:'整套衍生',visual:'单独创建主视觉'}
@@ -80,6 +81,7 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
       </label>
       {selected && text && <small>{reason || '1 条模拟文案建议 · '+generation.textPrice+' 测试积分 · 仅提供示例，不读取对话或稿件文字'}</small>}
       {selected && !text && <>
+        <FormatAdvice item={item}/>
         <select value={model} aria-label={name+'模型'} onChange={e=>update({model:e.target.value})}>
           <option value="">手选测试模型</option>
           {models.map(m=>{
@@ -112,6 +114,7 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
           <span>{l.name} · 第 {l.version} 版 · {l.spec}
             <small>{m?.name ?? l.model} · {m?.reference?'支持':'不支持'}参考图 · {l.useReference?'使用参考':'不用参考'} · 预计时间未知</small>
           </span>
+          <FormatAdvice item={all.find(item=>item.id===l.itemId)}/>
           <span>预计得到 {l.quantity} 张{l.itemId?'候选底图':'主视觉参考稿'} · {l.unitPrice} 分 × {l.quantity} = {l.cost} 分</span></>}
         </div>
       })}

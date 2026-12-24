@@ -1,3 +1,5 @@
+import { frameFor } from './framing.ts';
+import { measureFrame } from './measure.ts';
 import { registerBundleRoute } from './bundle.ts';
 import { redactResults, resultVisible } from './results.ts';
 import { startQueue, submitBatch } from './batch.ts';
@@ -26,7 +28,7 @@ import { hasScope } from '../../tenant/auth.ts';
 import type { WorkspaceRole } from '../../workspaces/model.ts';
 import type { StudioRouteCtx } from '../routes.ts';
 import { actorOf } from '../../browser-proof.ts';
-import { current, items, redactItems } from './items.ts';
+import { current, items, redactItems, type Design } from './items.ts';
 import { commands } from './commands.ts';
 import { conflict, openDesk } from './store.ts';
 import type { DeskAccess, DeskAsset, DeskContext } from './types.ts';
@@ -199,7 +201,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         await ctx.assertProjectWrite(req, project);
         if (actorOf(req) !== 'user') throw new HttpError(403, 'user_only', '请在设计台中操作');
       }
-      const assets = deskAssets(await images(req,projectId),projectId);
+      const rows = await images(req,projectId);
+      const assets = deskAssets(rows,projectId);
       const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
       const planning = await ctx.planningStore?.get(projectId);
       const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
@@ -210,6 +213,29 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         });
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
+      let measured:DeskContext['measured'];
+      if (write && (command==='saveDraft' || command==='copyDraft') && access.canWrite) {
+        const request=payload as {itemId?:string;design?:Design}|null;
+        const design=request?.design, ref=design?.background;
+        if (ref && design.fit!=='cover') {
+          const basis=store.load(projectId);
+          if (basis.revision!==revision) conflict();
+          const item=items(basis.state).find(i=>i.id===request?.itemId && !i.removedAt);
+          const index=assets.findIndex(a=>a.id===ref.id && a.ownerId===ref.ownerId && a.version===ref.version);
+          const row=rows[index];
+          if (row && item && ['banner','handbook'].includes(item.materialId) && !frameFor(item,{...design,fit:'safe'})) {
+            const file=ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
+            if (file) {
+              measured=await measureFrame(file).catch(()=>undefined);
+              // 解码大图期间可能撤权或换版。只认重新授权后仍可见的同一素材。
+              const live=await authorize(req,projectId);
+              await ctx.assertProjectWrite(req,live.project);
+              if (!live.access.canWrite || live.access.actorId!==access.actorId ||
+                !(await images(req,projectId)).some(a=>a.id===row.id && a.updatedAt===row.updatedAt)) conflict();
+            }
+          }
+        }
+      }
       const submit = write && (command==='submitGeneration' || command==='submitBatch');
       // 异步核对绑定批准编号，事务内重读同一编号；重放在复核前直接返回已建任务。
       const verifiedQuoteId = submit ? await verifiedApproval(project,ctx.workspaceStore,store.load(projectId).state) : undefined;
@@ -230,7 +256,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const now = Date.now();
         const context: DeskContext = {
           brief: brief(),
-          state: snapshot.state, project, access, assets, sheetRows, now, verifiedQuoteId,
+          state: snapshot.state, project, access, assets, sheetRows, now, verifiedQuoteId, measured,
           asset(id, version) {
             const item = assets.find(a => a.id === id && a.version === version);
             if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');

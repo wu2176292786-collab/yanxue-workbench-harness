@@ -13,6 +13,7 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
   activity?: string;
   date?: string;
@@ -23,6 +24,7 @@ export interface Design {
   background: AssetRef | null;
 }
 export interface DesignVersion {
+  frame?: import('./framing.ts').Frame;
   quantity?: number;
   version: number;
   authorId: string;

@@ -1,3 +1,4 @@
+import { frameFor, supportsFit } from './framing.ts';
 import { palettes } from './palette.ts';
 import { activityLine, projectFacts, type Facts } from './factBindings.ts';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +17,7 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
   activity?: string;
   date?: string;
@@ -26,6 +28,7 @@ export interface Design {
   background: AssetRef | null;
 }
 export interface DesignVersion {
+  frame?: import('./framing.ts').Frame;
   quantity?: number;
   facts?: Facts;
   version: number;
@@ -116,6 +119,10 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
   const data = input as Partial<Design> | null;
   if (typeof data?.title !== 'string' || data.title.length > 200) invalidDesign();
   const design: Design = {title:data.title, background:readRef(data.background)};
+  if (data.fit!==undefined) {
+    if (!['safe','cover','inset'].includes(data.fit)) invalidDesign();
+    if (design.background) design.fit=data.fit;
+  }
   if (data.logo !== undefined) design.logo = readRef(data.logo);
   for (const key of ['date', 'activity'] as const) {
     const value = data[key];
@@ -158,7 +165,11 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
     facts.name=latest.name;
   }
   if (design.date===latest.activityDate) facts.activityDate=latest.activityDate;
-  const next = {facts,quantity:item.quantity,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
+  if (design.fit && (!supportsFit(item.materialId) || (design.fit==='inset' && item.materialId!=='banner'))) invalidDesign();
+  const frame=frameFor(item,design) ?? (design.fit && design.fit!=='cover' ? ctx.measured : undefined);
+  if (design.fit && design.fit!=='cover' && item.materialId!=='badge' && !frame)
+    throw new HttpError(409,'frame_unavailable','无法测量底图，请重新选择或改用居中铺满');
+  const next = {...(frame ? {frame}:{}),facts,quantity:item.quantity,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
   item.versions.push(next);
   item.status = 'editing';
   ctx.state.recentId = item.id;
@@ -174,7 +185,7 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
   copy.perStudent=item.perStudent;
   current(copy).quantity=copy.quantity;
   if (source.facts) current(copy).facts=source.facts;
-  appendVersion(ctx,copy,design);
+  appendVersion({...ctx,measured:frameFor(item,design) ?? ctx.measured},copy,design);
 }
 
 export const itemCommands: DeskCommands = {
@@ -225,6 +236,11 @@ export const itemCommands: DeskCommands = {
     }
     const item=getItem(ctx,itemId,version);
     const draft=readDesign(ctx,design);
+    const old=current(item).design.background;
+    if (!draft.fit && draft.background && supportsFit(item.materialId) &&
+      (old?.id!==draft.background.id || old.version!==draft.background.version || old.ownerId!==draft.background.ownerId)) {
+      draft.fit='safe';
+    }
     if (!draft.palette && draft.template && draft.template!==current(item).design.template) {
       draft.palette=palettes[draft.template];
     }

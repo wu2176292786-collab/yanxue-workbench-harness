@@ -1,3 +1,4 @@
+import { frameFor, placement } from './framing.ts';
 import { paletteOf } from './palette.ts';
 import { usesFact } from './factBindings.ts';
 import { HttpError } from '../../errors.ts';
@@ -54,6 +55,9 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
   } else {
     const {width,height,boxes} = layout(item,design);
     for (const box of boxes) {
+      if (item.materialId==='badge' && design.background && design.fit==='safe' &&
+        box.left+box.width>80 && box.left<920 && box.top+box.height>height*.405 && box.top<height*.62)
+        add('advice','badge-overlap',box.layer,'与姓名区重叠，请调整位置或将姓名区移到下方');
       if (!design.background && box.layer!=='logo') {
         const paper = luminance(paletteOf(design)[2]);
         const ink = luminance(box.style.color);
@@ -74,9 +78,15 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
     const size = material?.sizes[item.sizeIndex];
     if (!asset) add('error','asset','background','底图不可用，请重新选择');
     else if (size && size.unit!=='px' && material?.minPpi) {
-      const ppi = Math.min(asset.width/size.w,asset.height/size.h)*(size.unit==='cm'?2.54:25.4);
+      const frame=frameFor(item,design);
+      const plan=frame && placement(item,design.fit,frame);
+      const ppi = plan?.ppi ?? Math.min(asset.width/size.w,asset.height/size.h)*(size.unit==='cm'?2.54:25.4);
       if (ppi<material.minPpi) add('advice','resolution','background',
-        '铺满后约 '+Math.floor(ppi)+' PPI，建议换用至少 '+material.minPpi+' PPI 的底图，制版需另检');
+        (plan?.split?'两端插画约 ':'铺满后约 ')+Math.floor(ppi)+' PPI，建议换用至少 '+material.minPpi+' PPI 的底图，制版需另检');
+      if (item.materialId==='banner' && plan?.split && design.fit!=='inset' && ppi>=75 && frame && (frame.w<23622 || frame.h<2067))
+        add('advice','full-size','background','大幅排法仍需 23622 × 2067 像素的画面，可改选两端小幅插画');
+      if (item.materialId==='banner' && plan?.split)
+        add('unknown','split','background','插画在中间分开，请确认两端主体完整，未被标识或文字遮挡');
     }
   }
   if (print) issues.push(...printIssues(item,print));

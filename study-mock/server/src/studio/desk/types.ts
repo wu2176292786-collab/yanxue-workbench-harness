@@ -24,6 +24,7 @@ export interface DeskContext {
   project: ProjectRecord;
   access: DeskAccess;
   assets: DeskAsset[];
+  measured?: import('./framing.ts').Frame;
   verifiedQuoteId?: string;
   sheetRows: Pick<MaterialRow, 'id' | 'materialId' | 'quantity'>[];
   now: number;

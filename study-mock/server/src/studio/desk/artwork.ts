@@ -1,4 +1,5 @@
 import type { DeskItem, Design } from './items.ts'
+import { frameFor, placement } from './framing.ts'
 import { paletteOf } from './palette.ts'
 import { layout, lineHeight, type TemplateId } from './layout.ts'
 
@@ -62,31 +63,56 @@ function City() {
     el("rect", { x: "68", y: "939", width: "864", height: "79", fill: "#174654" }),
     el("path", { fill: "none", stroke: "#fcb650", strokeWidth: "4", d: "M42 42H958V1358H42Z" }));
 }
-function scenery(design:Design, width:number, height:number, url:string|null, format:string) {
+function background(item:DeskItem,design:Design,url:string,width:number,height:number) {
+  const f=frameFor(item,design)
+  if(!f) return el('image',{href:url,width,height,preserveAspectRatio:'xMidYMid slice'})
+  const plan=placement(item,design.fit,f)
+  const image=el('image',{href:url,width:f.width,height:f.height})
+  if(!plan.split) return el('svg',{width,height,overflow:'hidden',
+    viewBox:[f.x,f.y,f.w,f.h].join(' '),preserveAspectRatio:'xMidYMid slice'},image)
+  const w=width*plan.w/2,h=height*plan.h,y=(height-h)/2
+  const [ink,accent]=paletteOf(design)
+  const margin=height*(design.fit==='inset' ? .36 : .12)
+  // 按原图坐标分窗，不压扁插画，不把同一个主体复制到两边。
+  return el('g',{},
+    el('path',{d:'M0 30H'+width+' M0 970H'+width,stroke:accent,strokeWidth:14}),
+    design.fit==='inset' && el('path',{d:'M'+width*.155+' 500H'+width*.32+' M'+width*.68+' 500H'+width*.845,
+      stroke:accent,strokeWidth:5}),
+    [0,1].map(i=>{
+      const x=i ? width-margin-w : margin
+      return el('g',{},
+        el('rect',{x:x-7,y:y-7,width:w+14,height:h+14,fill:ink,opacity:'.16'}),
+        el('svg',{x,y,width:w,height:h,overflow:'hidden',viewBox:[f.x+i*f.w/2,f.y,f.w/2,f.h].join(' ')},image))
+    }))
+}
+
+function scenery(design:Design, width:number, height:number, url:string|null, item:DeskItem) {
+  const format=item.materialId
   const template:TemplateId = design.template ?? 'ridge'
   const [ink,accent,paper] = paletteOf(design)
   const scene = template === 'ridge' ? Lake() : template === 'orbit' ? Orbit() : City();
   const banner = format === 'banner';
   const book = format === 'handbook';
   const badge = format === 'badge';
+  const raised=badge && !!url && design.fit==='safe'
   const cropTop = { ridge: 400, orbit: 0, folio: 210 }[template];
   return el("g", {},
     el("rect", { width: width, height: height, fill: paper }),
-    url ? el("image", { href: url, width: width, height: height, preserveAspectRatio: "xMidYMid slice" }) :
+    url ? background(item,design,url,width,height) :
       banner ? el("g", {},
         el("path", { d: 'M0 32H' + width + 'M0 968H' + width, stroke: accent, strokeWidth: "16" }),
         el("path", { d: 'M' + width * .14 + ' 500H' + width * .27 + ' M' + width * .73 + ' 500H' + width * .86, stroke: accent, strokeWidth: "8" }),
         el("svg", { x: width - height, width: height, height: height, viewBox: '0 ' + cropTop + ' 1000 1000' }, scene)) : badge || book ?
         el("svg", { y: height * .44, width: width, height: height * .56, viewBox: '0 ' + cropTop + ' 1000 1000', preserveAspectRatio: "xMidYMid slice" }, scene) :
         el("svg", { width: width, height: height, viewBox: "0 0 1000 1400", preserveAspectRatio: "none" }, scene),
-    badge && el("g", { fontFamily: "PingFang SC, Microsoft YaHei, sans-serif", transform: 'translate(80 ' + height * .54 + ')' },
-      el("rect", { width: "840", height: height * .37, rx: "28", fill: "#fffdf5", opacity: ".97" }),
-      el("text", { x: "420", y: "98", fontSize: "38", fontWeight: "700", fill: "#385069", textAnchor: "middle" }, "胸牌母版"),
-      el("text", { x: "420", y: "264", fontSize: "108", fontWeight: "700", fill: "#15304c", textAnchor: "middle" }, "〔姓名〕"),
-      el("path", { d: "M60 332H780", stroke: "#a0b1bf", strokeWidth: "3" }),
+    badge && el("g", { fontFamily: "PingFang SC, Microsoft YaHei, sans-serif", transform: 'translate(80 ' + height * (raised ? .405 : .54) + ')' },
+      el("rect", { width: "840", height: height * (raised ? .215 : .37), rx: "28", fill: "#fffdf5", opacity: ".97" }),
+      el("text", { x: "420", y: raised?54:98, fontSize: "38", fontWeight: "700", fill: "#385069", textAnchor: "middle" }, "胸牌母版"),
+      el("text", { x: "420", y: raised?159:264, fontSize: raised?92:108, fontWeight: "700", fill: "#15304c", textAnchor: "middle" }, "〔姓名〕"),
+      el("path", { d: raised?"M60 195H780":"M60 332H780", stroke: "#a0b1bf", strokeWidth: "3" }),
       el("g", { fontSize: "45", fill: "#385069" },
-        el("text", { x: "66", y: "438" }, "编号　____"),
-        el("text", { x: "466", y: "438" }, "分组　____"))),
+        el("text", { x: "66", y: raised?262:438 }, "编号　____"),
+        el("text", { x: "466", y: raised?262:438 }, "分组　____"))),
     book && el("g", {},
       el("rect", { width: "46", height: height, fill: accent }),
       el("rect", { x: "76", y: height * .85, width: "368", height: "114", fill: paper }),
@@ -95,7 +121,7 @@ function scenery(design:Design, width:number, height:number, url:string|null, fo
 
 export function artwork(item:DeskItem, design:Design, url:(ref:NonNullable<Design['background']>)=>string) {
   const {width,height,boxes} = layout(item,design)
-  const base = scenery(design, width, height, design.background && url(design.background), item.materialId)
+  const base = scenery(design, width, height, design.background && url(design.background), item)
   const layers = boxes.map(({layer,lines,style,x,left,top})=>layer==='logo'
     ? el('image',{href:url(design.logo!),x:left,y:top,width:style.size,height:style.size,preserveAspectRatio:'xMidYMid meet'})
     : el('g',{

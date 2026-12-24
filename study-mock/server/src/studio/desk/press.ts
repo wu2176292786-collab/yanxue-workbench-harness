@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { frameFor, placement } from './framing.ts';
+import { measureFrame } from './measure.ts';
 import { verifiedBanner } from './verifyBanner.ts';
 import { styleOf } from './layout.ts';
 import { renderAsync } from '@resvg/resvg-js';
@@ -39,9 +41,23 @@ async function checkPixels(source:DeliverySource,item:DeskItem) {
     const meta = await sharp(source.file(ref)).metadata().catch(()=>null);
     if (!meta) throw new HttpError(422,'press_image','无法读取图片，请核对后重新锁定');
     const {width,height} = meta.autoOrient;
-    // 底图按 slice 铺满，标识按 meet 放入正方形，长边达到方框边长即可。
-    if (layer==='background' && (width<plan.trimW || height<plan.trimH))
-      throw new HttpError(422,'press_pixels','底图像素不足，请换用至少 23622 × 2067 px 的图片或模板');
+    if (layer==='background') {
+      const f=frameFor(item,design);
+      if (design.fit && design.fit!=='cover' && !f)
+        throw new HttpError(422,'press_image','未测量底图，请重新保存并核对排版');
+      if (f) {
+        const actual=await measureFrame(source.file(ref)).catch(()=>null);
+        if (!actual || (Object.keys(actual) as (keyof typeof actual)[]).some(k=>actual[k]!==f[k]))
+          throw new HttpError(422,'press_image','底图已变化，请重新核对排版');
+      }
+      // 仅明确选择小幅插画时按插画实际大小验收。整幅背景仍须覆盖净尺寸。
+      if (design.fit==='inset' && f) {
+        if (placement(item,design.fit,f).ppi<plan.dpi)
+          throw new HttpError(422,'press_pixels','两端插画不足 75 PPI，请换高清底图或改用模板');
+      } else if ((f?.w ?? width)<plan.trimW || (f?.h ?? height)<plan.trimH) {
+        throw new HttpError(422,'press_pixels','底图像素不足，请换用至少 23622 × 2067 px 的图片或模板');
+      }
+    }
     const side = Math.ceil(styleOf(design,'logo',item).size*plan.trimH/1000);
     if (layer==='logo' && Math.max(width,height)<side)
       throw new HttpError(422,'press_pixels','标识像素不足，请换用长边至少 '+side+' px 的图片或缩小标识');

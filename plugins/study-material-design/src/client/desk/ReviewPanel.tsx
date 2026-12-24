@@ -27,7 +27,7 @@ function by(stamp:Stamp) {
 
 function differences(before:Design, after:Design) {
   const fields:Record<string,string> = {
-    title:'主标题', background:'底图', activity:'活动名', date:'日期', logo:'标识', template:'模板', styles:'图层样式',
+    title:'主标题', background:'底图', fit:'底图排法', activity:'活动名', date:'日期', logo:'标识', template:'模板', styles:'图层样式',
   }
   const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof Design)[])
   const changed = [...keys].filter(key=>JSON.stringify(before[key])!==JSON.stringify(after[key]))

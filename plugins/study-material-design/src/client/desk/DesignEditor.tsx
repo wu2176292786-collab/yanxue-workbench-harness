@@ -1,3 +1,5 @@
+import {supportsFit} from './framing.ts'
+import {FitOptions} from './FitOptions.tsx'
 import {DesignAssistant} from './DesignAssistant.tsx'
 import {useState} from 'react'
 import {AlignCenter, AlignLeft, AlignRight} from 'lucide-react'
@@ -8,7 +10,7 @@ import type {Editor} from './useDesignEditor.ts'
 import {alignLayer, changeStyle, layerNames, styleOf, type Layer} from './layout.ts'
 import {Artboard} from './Artboard.tsx'
 
-function AssetPicker({source,design,editor,disabled}:{source:'background'|'logo';design:Design;editor:Editor;disabled:boolean}) {
+function AssetPicker({source,design,editor,disabled,item}:{item:DeskItem;source:'background'|'logo';design:Design;editor:Editor;disabled:boolean}) {
   const {doc} = useDesk()
   const asset = findAsset(doc,design[source] ?? null)
   return <div>
@@ -18,7 +20,12 @@ function AssetPicker({source,design,editor,disabled}:{source:'background'|'logo'
           const selected = doc.assets.find(a => a.id === e.target.value)
           const ref = selected ? {id:selected.id, ownerId:selected.ownerId, version:selected.version} : null
           editor.select(source)
-          editor.update({...design, [source]:ref})
+          const next={...design,[source]:ref}
+          if (source==='background') {
+            if (ref && supportsFit(item.materialId)) next.fit=design.fit ?? 'safe'
+            else delete next.fit
+          }
+          editor.update(next)
         }}>
         <option value="">{source==='logo'?'不添加标识':'模板插图'}</option>
         {doc.assets.map(a=><option value={a.id} key={a.id}>{a.filename}</option>)}
@@ -46,7 +53,7 @@ function NumberField({value,min,max,change}:{value:number;min:number;max:number;
 
 function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
   const {layer,update} = editor
-  if (layer==='background') return <small>底图按比例铺满画幅，替换后保留文字和标识。</small>
+  if (layer==='background') return <small>替换底图保留文字和标识，可在下方核对排版。</small>
   if (layer==='logo' && !design.logo) return <small>请从当前项目获准素材中选择标识。</small>
   const style = styleOf(design,layer,item)
   const patch = (next:Partial<typeof style>)=>update(changeStyle(design,layer,next,item))
@@ -105,8 +112,9 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
               placeholder={'填写'+layerNames[layer]}/>
           </label>)}
         <Properties item={item} design={design} editor={editor} disabled={disabled}/>
-        <AssetPicker source="logo" design={design} editor={editor} disabled={disabled}/>
-        <AssetPicker source="background" design={design} editor={editor} disabled={disabled}/>
+        <AssetPicker item={item} source="logo" design={design} editor={editor} disabled={disabled}/>
+        <AssetPicker item={item} source="background" design={design} editor={editor} disabled={disabled}/>
+        <FitOptions item={item} design={design} editor={editor} disabled={disabled}/>
         {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}
       </>}
       <div className="md-save">

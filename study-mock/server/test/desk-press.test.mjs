@@ -30,10 +30,19 @@ async function setup(t,materialId='banner',asset) {
       size:bytes.length,width:30000,height:3000,folderId:null,tags:[],ownerUserId:ref.ownerId,projectId:desk.projectId,
       workspaceId:desk.workspaceId,trashedAt:null,createdAt:version,updatedAt:version});
     design[asset.layer] = ref;
+    if (asset.fit) design.fit=asset.fit;
   }
   await send('saveDraft',{itemId,version:0,design});
   const lock = async () => {
     await send('submitReview',target);
+    if (asset?.layer==='background' && asset.fit!=='cover') {
+      // 换图时已按真实像素给出建议。保留低清稿继续验证正式制版仍拒绝。
+      assert.ok(doc.proofs[itemId].issues.some(issue=>issue.code==='resolution'));
+      const held=await desk.post(doc.revision,'confirmSchool',{...target,confirmer:'陈老师',confirmedAt:Date.now(),evidence:'合成回执'});
+      assert.equal(held.statusCode,409);
+      assert.equal(held.json().error,'proof_blocked');
+      await send('acceptProof',{...target,reason:'仅留审稿，不送印'});
+    }
     await send('confirmSchool',{...target,confirmer:'陈老师',confirmedAt:Date.now(),evidence:'合成回执'});
     await send('lockFinal',target);
   };
@@ -117,10 +126,11 @@ test('原离线工人按当前锁定条幅出单页 RGB，重试复用，改期�
 test('原文件实测拒绝低像素底图、标识和效果模拟图，元数据不能代替实际像素',
   {skip:!process.env.PRESS_PYTHON && '需本机制版工人'},async t=>{
   const work = isolate(t);
-  for (const [layer,source,width,reason] of [
+  for (const [layer,source,width,reason,fit] of [
+    ['background','upload',12,/底图/,'cover'],['background','upload',12,/插画/,'inset'],
     ['logo','upload',12,/标识/],['background','upload',12,/底图/],['logo','mockup',980,/模拟/],
   ]) {
-    const {request,lock} = await setup(t,'banner',{layer,source,width});
+    const {request,lock} = await setup(t,'banner',{layer,source,width,fit});
     await lock();
     work();
     const rejected = await request();
