@@ -7,7 +7,7 @@ import type { StudentA5Summary } from './student-a5/state.ts';
  * 这里是纯函数（不碰存储、不碰 HTTP），路由负责权限和版本比较。
  */
 import { artifactAudience, handbookSummaries, invalidateDelivery, verifyHandbookFile } from './handbook.ts';
-import { checkCourseLock } from './course-lock.ts';
+import { checkCourseLock, isCourseLocked } from './course-lock.ts';
 import { CourseConfirmationRequired, recordCourseFields, type CourseRestriction } from './course-fields.ts';
 import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
@@ -138,6 +138,11 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
       const index = id ? doc.itinerary.findIndex((item) => item.itemId === id) : -1;
       const next = normalizeItineraryItem(raw, actor, index >= 0 ? doc.itinerary[index] : undefined);
+      // 课程草稿收集整批受限原因，锁定行不进入试算文档，提交前统一拒绝。
+      if (courseDraft && isCourseLocked(current, next.itemId)) {
+        restricted.push({ itemId: next.itemId, reason: 'locked' });
+        continue;
+      }
       if (actor === 'agent' || next.kind !== 'course') checkCourseLock(current, next.itemId);
       recordCourseFields(doc.itinerary[index], next, actor, courseDraft, restricted, savedFields);
       if (index >= 0) { if (same(doc.itinerary[index], next)) continue; doc.itinerary[index] = next; } else doc.itinerary.push(next);
@@ -289,7 +294,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (touched.length) { changed.add('proposal'); sections.push(`方案（${touched.join('、')}）`); }
   }
 
-  if (sections.length === 0) return null;
+  if (sections.length === 0 && !restricted.length) return null;
   // 按阶段顺序过闸门：报的是最靠前那个没确认的阶段。
   for (const stage of STAGES) if (gated.has(stage)) stageGate(current, actor, stage);
   if (restricted.length) throw new CourseConfirmationRequired(restricted);

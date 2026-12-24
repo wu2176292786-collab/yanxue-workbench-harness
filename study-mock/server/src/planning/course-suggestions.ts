@@ -1,4 +1,4 @@
-import { checkCourseLock } from './course-lock.ts';
+import { checkCourseLock, isCourseLocked } from './course-lock.ts';
 import { checkCourseDraft, type courseBatch } from './course-receipt.ts';
 import { applyPatch, beijingDay, stageGate } from './service.ts';
 import { assertCourseFeasible } from './course-checks.ts';
@@ -64,7 +64,7 @@ export async function keepSuggestion(store: CourseDraftStore, batch: Batch, curr
     }
     for (const field of fields) {
       if (before[field] === next[field]) continue;
-      const restriction = restricted.find(r => r.itemId === itemId && r.field === field)?.reason;
+      const restriction = restricted.find(r => r.itemId === itemId && (r.reason === 'locked' || r.field === field))?.reason;
       changes.push({ id: randomUUID(), itemId, title: before.title, label: COURSE_LABELS[field], field,
         original: before[field], proposed: next[field], restriction });
     }
@@ -89,7 +89,8 @@ export function suggestionView({ digest, changes, ...draft }: CourseSuggestion, 
     const row = 'itemId' in change ? doc.itinerary.find(i => i.itemId === change.itemId && i.kind === 'course') : undefined;
     if ('itemId' in change && !row) return { ...change, unavailable: true, conflict: true };
     const current = 'section' in change ? doc.proposal[change.section]?.content ?? '' : row![change.field];
-    const restriction = 'section' in change ? change.restriction : restrictionFor(row!, change.field);
+    const restriction = 'section' in change ? change.restriction
+      : isCourseLocked(doc, change.itemId) ? 'locked' : restrictionFor(row!, change.field);
     const conflict = change.original !== current || restriction !== change.restriction;
     // 发生冲突时，原勾选失效。只有查看过当前项目版本的新选项才能提交。
     const id = conflict ? createHash('sha256').update(JSON.stringify([digest, change.id, doc.revision])).digest('hex') : change.id;
@@ -106,7 +107,8 @@ export async function decideSuggestion(access: { suggestions: CourseSuggestion[]
   const invalid = () => new HttpError(400, 'invalid_selection', '请选择本批建议中的改动。');
   const conflict = () => new HttpError(409, 'draft_conflict', '建议已变化，请重新查看。');
   if ((action !== 'accept' && action !== 'reject') ||
-    Object.keys(body).some(k => !['taskId', 'version', 'expectedRevision', 'selected', 'action'].includes(k))) throw invalid();
+    (body.dryRun !== undefined && (body.dryRun !== true || action !== 'accept')) ||
+    Object.keys(body).some(k => !['taskId', 'version', 'expectedRevision', 'selected', 'action', 'dryRun'].includes(k))) throw invalid();
   const before = suggestions.find(s => s.taskId === taskId);
   if (!before || before.expiresAt <= now) throw new HttpError(404, 'draft_unavailable', '这批建议已处理或已失效。');
   if (before.version !== version) throw conflict();

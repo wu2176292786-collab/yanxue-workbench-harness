@@ -202,7 +202,11 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
       throw error;
     }
     // 试运行：只校验、不保存。
-    if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, revision: current.revision };
+    if (body.dryRun === true) return {
+      dryRun: true, wouldChange: result !== null, revision: current.revision,
+      ...(result?.decision && { pending: courseChecks(result.doc, beijingDay(now()))
+        .filter(c => c.kind === 'pending').map(c => c.message) }),
+    };
     if (!result && batch) return { projectId: project.projectId, revision: current.revision, changed: false };
     if (!result) return { ...await view(current), changed: false };
     if (!batch && key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);

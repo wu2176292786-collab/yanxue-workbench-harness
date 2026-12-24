@@ -16,6 +16,27 @@ function fixture(fetchImpl: typeof fetch, task = () => 'message-1', role: string
 const draft = () => ({ projectId: 'p_1', expectedRevision: 7, itinerary: { upsert: [{ kind: 'course', title: '观鸟' }] } })
 const saved = () => Response.json({ projectId: 'p_1', revision: 8, savedRevision: 8, changed: true })
 
+test('两节锁定时十节原样提交核对，只报告可见的受限项，不拆批重试', async () => {
+  const upsert = Array.from({ length: 10 }, (_, i) => ({ itemId: 'it_' + i, objective: '观察叶片' }))
+  const attempts: object[] = []
+  const run = fixture(async (_, init) => {
+    if (init?.method === 'GET') return Response.json({ projectId: 'p_1', revision: 7,
+      itinerary: upsert.map(({ itemId }) => ({ itemId, kind: 'course' })),
+      courseLocks: { it_8: { status: 'locked' }, it_9: { status: 'pending' } } })
+    attempts.push(JSON.parse(String(init?.body)).itinerary)
+    return Response.json({ error: 'course_locked', restricted: [
+      { itemId: 'it_8', reason: 'locked', by: '私人' }, { itemId: 'it_9', reason: 'locked' },
+      { itemId: '私人', reason: 'locked' }, { itemId: 'it_0', field: 'endAt', reason: 'schedule' },
+    ] }, { status: 409 })
+  })
+  await assert.rejects(run({ ...draft(), itinerary: { upsert } }), (err: Error) => {
+    assert.match(err.message, /整批.*未保存.*it_8.*锁定.*it_9.*锁定.*it_0.*结束时间.*改选/)
+    assert.doesNotMatch(err.message, /私人/)
+    return true
+  })
+  assert.deepEqual(attempts, [{ upsert }])
+})
+
 test('课程发送中断后只恢复已提交的参数，第一次恢复成功即停', async () => {
   const args = draft()
   const bodies: string[] = []

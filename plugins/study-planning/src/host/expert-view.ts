@@ -177,7 +177,7 @@ export function expertBook(book: any) {
 }
 
 // 后端拒绝修改已确认项时可能回显原值。只按错误码说明下一步。
-function courseConfirmation(restricted: unknown) {
+function courseConfirmation(restricted: unknown, locked = false) {
   const fields = new Map(Object.entries({
     day: '活动日', startAt: '开始时间', endAt: '结束时间', location: '地点', resourceNeeds: '所需资源',
     title: '课程名称', risk: '风险提示', activity: '教学活动', objective: '学习目标', assessment: '学习评价',
@@ -188,10 +188,16 @@ function courseConfirmation(restricted: unknown) {
   const details: string[] = []
   for (const row of Array.isArray(restricted) ? restricted : []) {
     if (typeof row?.itemId !== 'string' || !/^it_[A-Za-z0-9_-]{1,37}$/.test(row.itemId)) continue
+    if (row.reason === 'locked') {
+      details.push(`${row.itemId}（整课已锁定）`)
+      continue
+    }
     const field = fields.get(row.field), reason = reasons.get(row.reason)
     if (field && reason) details.push(`${row.itemId} 的${field}（${reason}）`)
   }
-  return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + '请用户确认改动范围，在工作台的课程规划中处理建议，不要自行拆批或重试。'
+  return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + (locked
+    ? '锁定课程只能单独通过 requestUnlock 申请解锁。混合批次请用户在工作台改选，不要自行拆批或重试。'
+    : '请用户确认改动范围，在工作台的课程规划中处理建议，不要自行拆批或重试。')
 }
 
 export function expertError(code: unknown, status: number, restricted?: unknown, checks?: unknown) {
@@ -199,7 +205,7 @@ export function expertError(code: unknown, status: number, restricted?: unknown,
     case 'course_infeasible': return '整批课程未保存。' + courseFeedback(checks).join('') + '请在工作台核对后调整，不要自动拆批。'
     case 'invalid_course_draft': return '课程研发师只能新增课程、修改已有课程和教学内容。'
     case 'course_batch_conflict': return '课程修改批次不匹配，请核对原修改内容与版本。'
-    case 'course_locked': return '整课已锁定，整批未保存。请单独通过 requestUnlock 申请解锁。'
+    case 'course_locked': return courseConfirmation(restricted, true)
     case 'course_lock_state': return '锁定状态已变化，请重新核对课程。'
     case 'course_review_conflict': return '同一字段或课程状态已变化，请用户在工作台核对当前值后重新勾选可用建议。'
     case 'course_review_updated': return '项目其他内容已变化，请用户在工作台按最新版本核对后采纳。'

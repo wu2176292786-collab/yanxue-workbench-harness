@@ -1,7 +1,7 @@
 import { HttpError } from '../errors.ts';
 import { COURSE_LABELS, type Actor, type CourseField, type ItineraryItem } from './model.ts';
 
-export interface CourseRestriction {
+export type CourseRestriction = { itemId: string; reason: 'locked' } | {
   itemId: string;
   field: CourseField;
   reason: 'manual' | 'unknown' | 'schedule' | 'confirm';
@@ -10,7 +10,10 @@ export interface CourseRestriction {
 export class CourseConfirmationRequired extends HttpError {
   readonly restricted: CourseRestriction[];
   constructor(restricted: CourseRestriction[]) {
-    super(409, 'course_confirmation_required', '整批课程尚未保存，请用户核对受保护的字段后决定是否采纳。');
+    const locked = restricted.some(r => r.reason === 'locked');
+    super(409, locked ? 'course_locked' : 'course_confirmation_required', locked
+      ? '整批课程尚未保存，含锁定课程。请申请解锁或由用户改选其他课程。'
+      : '整批课程尚未保存，请用户核对受保护的字段后决定是否采纳。');
     this.restricted = restricted;
   }
 }
