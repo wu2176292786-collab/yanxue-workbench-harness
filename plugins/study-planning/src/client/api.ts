@@ -181,7 +181,15 @@ export interface TransportRoute {
   outdated: boolean
 }
 
+export interface CourseLock {
+  status: 'locked' | 'pending' | 'rejected' | 'unlocked'
+  canLock?: boolean
+  canUnlock?: boolean
+  history?: { action: 'lock' | 'request' | 'reject' | 'unlock'; actor: Actor; by: string; at: number }[]
+}
+
 export interface Snapshot {
+  courseLocks?: Record<string, CourseLock>
   projectId: string
   projectName: string
   suggestions?: import('./suggestions.ts').Suggestion[]

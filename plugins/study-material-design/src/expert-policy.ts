@@ -55,7 +55,7 @@ const policies = new Map<string, Policy>([
   ['study_get_project', { kind: 'read', fields: ['projectId'] }],
   ['study_planning_get', { kind: 'read', fields: ['projectId', 'includeProposal'] }],
   ['study_planning_get_handbook', { kind: 'read', fields: ['projectId', 'audience'] }],
-  ['study_planning_update', { kind: 'write', fields: [...versioned, 'itinerary', 'proposalSections'] }],
+  ['study_planning_update', { kind: 'write', fields: [...versioned, 'itinerary', 'proposalSections', 'requestUnlock'] }],
   ['study_planning_suggest', { kind: 'write', fields: [...versioned, 'suggestions'] }],
   ['study_planning_query_route', { kind: 'write', fields: [...versioned, 'stops', 'label', 'mode', 'city', 'note'] }],
   ['study_planning_record_review', { kind: 'write', fields: [...versioned, 'inputRevision', 'summary', 'issues'] }],
@@ -111,7 +111,9 @@ function record(value: unknown): value is Record<string, unknown> {
 const lessonFields = ['itemId', 'day', 'startAt', 'endAt', 'kind', 'title', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk']
 const teachingSections = new Set(['m05', 'm07', 'm08', 'm11', 'm12'])
 
-function courseDraft({ itinerary, proposalSections }: Record<string, unknown>) {
+function courseDraft({ itinerary, proposalSections, requestUnlock }: Record<string, unknown>) {
+  if (requestUnlock !== undefined) return typeof requestUnlock === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(requestUnlock) &&
+    itinerary === undefined && proposalSections === undefined
   if (itinerary === undefined && proposalSections === undefined) return false
   if (itinerary !== undefined) {
     if (!record(itinerary) || Object.keys(itinerary).some(key => key !== 'upsert') ||

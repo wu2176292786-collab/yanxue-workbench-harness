@@ -106,7 +106,10 @@ export function expertPlan(snap: any, access: PlanningAccess, includeProposal: b
     ...receipt,
     ...protect(fields(snap, ['projectName', 'persisted', 'tripDays', 'ahead']), ['projectName']),
     requirements,
-    itinerary: snap.itinerary.map((item: any) => protect(fields(item, schedule), ['title', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'])),
+    itinerary: snap.itinerary.map((item: any) => protect({
+      ...fields(item, schedule),
+      ...(access.action === 'course' && snap.courseLocks?.[item.itemId] ? { lockStatus: snap.courseLocks[item.itemId].status } : {}),
+    }, ['title', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'])),
     stages: snap.stages.map((stage: any) => fields(stage, ['key', 'label', 'status', 'confirmedRevision', 'draftOnly'])),
     quality: {
       ...fields(snap.quality, ['hardPass', 'checkedRevision']),
@@ -190,6 +193,8 @@ export function expertError(code: unknown, status: number, restricted?: unknown)
   switch (code) {
     case 'invalid_course_draft': return '课程研发师只能新增课程、修改已有课程和教学内容。'
     case 'course_batch_conflict': return '课程修改批次不匹配，请核对原修改内容与版本。'
+    case 'course_locked': return '整课已锁定，整批未保存。请单独通过 requestUnlock 申请解锁。'
+    case 'course_lock_state': return '锁定状态已变化，请重新核对课程。'
     case 'course_confirmation_required': return courseConfirmation(restricted)
     case 'confirmed_field': return '已确认的需求只能由用户本人修改。'
     case 'user_only': return '此操作需要用户本人在策划工作台完成。'

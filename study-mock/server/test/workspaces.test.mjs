@@ -380,6 +380,80 @@ test('deleting a team workspace requires owner; personal space is protected', as
   assert.equal(gone.statusCode, 404);
 });
 
+test('整课锁定保护专家目标和删除，申请不改课，撤权后由项目负责人或本企业管理员处理', async t => {
+  const { app, req, checked, login } = await fixture();
+  t.after(() => app.close());
+  const owner = await login('13800006001');
+  const team = checked(await req('POST', '/api/workspaces', { name: '研学团队' }, owner.token), 201).workspace;
+  const member = async (phone, role) => {
+    const invite = checked(await req('POST', `/api/workspaces/${team.id}/invites`, { phone, role }, owner.token), 201);
+    const account = await login(phone);
+    checked(await req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, account.token), 200);
+    return account;
+  };
+  const manager = await member('13800006002', 'editor');
+  const locker = await member('13800006003', 'editor');
+  const editor = await member('13800006004', 'editor');
+  const admin = await member('13800006005', 'admin');
+  const outside = await login('13800006006');
+  checked(await req('POST', '/api/workspaces', { name: '其他企业' }, outside.token), 201);
+  const { project } = checked(await req('POST', '/api/projects', { name: '观察课', workspaceId: team.id }, manager.token), 201);
+  const path = `/api/projects/${project.projectId}/planning`;
+  const agent = { 'x-yx-actor': 'agent' };
+  const read = async () => checked(await req('GET', path, undefined, manager.token), 200);
+  const send = async (user, suffix, body, status = 200, headers) => checked(await req(suffix ? 'POST' : 'PATCH',
+    path + suffix, { expectedRevision: (await read()).revision, ...body }, user.token, headers), status);
+  const browser = async action => {
+    const prior = { NODE_ENV: process.env.NODE_ENV, YX_LOCAL_TRUST_BROWSER: process.env.YX_LOCAL_TRUST_BROWSER };
+    try {
+      Object.assign(process.env, { NODE_ENV: 'test', YX_LOCAL_TRUST_BROWSER: '1' });
+      return await action();
+    } finally {
+      for (const [k, v] of Object.entries(prior)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  };
+  await browser(() => send(manager, '/ahead', { through: 'curriculum' }));
+  const { itinerary } = await send(manager, '', { itinerary: { upsert: [
+    { day: 1, title: '观鸟', startAt: '09:00', endAt: '10:00', objective: '观察' },
+  ] } }, 200, agent);
+  const { itemId } = itinerary[0];
+  const command = (user, action, status, headers) => send(user, '/course-lock', {
+    itemId, action, role: 'admin', actor: 'user', userId: manager.user.id,
+  }, status, headers);
+  await command(locker, 'lock');
+  for (const op of [{ upsert: [{ itemId, objective: '覆盖' }] }, { remove: [itemId] }]) {
+    assert.equal((await send(manager, '', { itinerary: op }, 409, agent)).error, 'course_locked');
+  }
+  await command(manager, 'request', 200, agent);
+  await browser(() => send(editor, '/restore', { revision: 1 }, 409));
+  await command(manager, 'unlock', 403, agent);
+  await command(editor, 'unlock', 403, { 'x-platform-role': 'admin' });
+  await command(outside, 'unlock', 404);
+  checked(await req('DELETE', `/api/workspaces/${team.id}/members/${locker.user.id}`, undefined, owner.token), 200);
+  await command(locker, 'unlock', 404);
+  assert.equal((await read()).courseLocks[itemId].status, 'pending');
+  await command(manager, 'reject');
+  assert.equal((await read()).courseLocks[itemId].status, 'rejected');
+  await command(manager, 'request', 200, agent);
+  await command(manager, 'unlock');
+  await command(editor, 'lock');
+  await command(editor, 'unlock');
+  await command(editor, 'lock');
+  await command(admin, 'unlock');
+  const latest = await read();
+  assert.deepEqual(latest.itinerary, itinerary);
+  const { status, history } = latest.courseLocks[itemId];
+  assert.equal(status, 'unlocked');
+  assert.deepEqual(history.map(e => e.action), ['lock', 'request', 'reject', 'request', 'unlock', 'lock', 'unlock', 'lock', 'unlock']);
+  assert.equal(history[0].by, 'user:' + locker.user.id);
+  assert.equal(history[1].actor, 'agent');
+  assert.equal(history.at(-1).by, 'user:' + admin.user.id);
+  assert.ok(history.every(e => e.at > 0 && e.itemId === itemId));
+});
+
 test('私有课程草稿仅同一成员可见，旧版本不能覆盖，撤权后旧入口失效', async t => {
   const f = await fixture();
   t.after(() => f.app.close());

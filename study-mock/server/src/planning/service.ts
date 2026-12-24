@@ -4,6 +4,7 @@ import type { StudentA5Summary } from './student-a5/state.ts';
  * 这里是纯函数（不碰存储、不碰 HTTP），路由负责权限和版本比较。
  */
 import { artifactAudience, handbookSummaries, invalidateDelivery, verifyHandbookFile } from './handbook.ts';
+import { checkCourseLock } from './course-lock.ts';
 import { CourseConfirmationRequired, recordCourseFields, type CourseRestriction } from './course-fields.ts';
 import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
@@ -124,6 +125,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   if (itineraryOp) {
     let dirty = false;
     for (const id of itineraryOp.remove) {
+      checkCourseLock(current, id);
       const before = doc.itinerary.length;
       doc.itinerary = doc.itinerary.filter((item) => item.itemId !== id);
       dirty ||= doc.itinerary.length !== before;
@@ -133,6 +135,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
       const index = id ? doc.itinerary.findIndex((item) => item.itemId === id) : -1;
       const next = normalizeItineraryItem(raw, actor, index >= 0 ? doc.itinerary[index] : undefined);
+      if (actor === 'agent' || next.kind !== 'course') checkCourseLock(current, next.itemId);
       recordCourseFields(doc.itinerary[index], next, actor, courseDraft, restricted, savedFields);
       if (index >= 0) { if (same(doc.itinerary[index], next)) continue; doc.itinerary[index] = next; } else doc.itinerary.push(next);
       dirty = true;

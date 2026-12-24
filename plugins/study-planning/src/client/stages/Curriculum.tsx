@@ -196,6 +196,7 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
       {item.assessment && <p><span className="sp-k">评价</span>{item.assessment}</p>}
       {item.resourceNeeds && <p><span className="sp-k">资源</span>{item.resourceNeeds}</p>}
       {item.risk && <p><span className="sp-k">风险</span>{item.risk}</p>}
+      {item.kind === 'course' && <CourseLockControls ctx={ctx} itemId={item.itemId} />}
       {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
     </div>
@@ -219,4 +220,30 @@ export function DraftCard({ draft, expanded, busy, onAction }: {
     <button type="button" className="sp-btn" disabled={busy} onClick={() => onAction('diff')}>{expanded ? '收起差异' : '查看差异'}</button>
     <button type="button" className="sp-btn danger" disabled={busy} onClick={() => onAction('discard')}>放弃草稿</button>
   </article>
+}
+
+const lockActions = { lock: '锁定整课', request: '申请解锁', reject: '拒绝申请', unlock: '解除锁定' }
+const lockStates = { locked: '整课已锁定', pending: '解锁申请待处理', rejected: '申请已拒绝，整课仍锁定', unlocked: '整课已解锁' }
+
+function CourseLockControls({ ctx, itemId }: { ctx: StudioCtx; itemId: string }) {
+  const lock = ctx.snap.courseLocks?.[itemId]
+  if (!lock) return null
+  const pending = lock.status === 'pending'
+  const history = lock.history ?? []
+  const button = (action: keyof typeof lockActions, label = lockActions[action]) =>
+    <button type="button" className="sp-btn small" disabled={ctx.busy}
+      onClick={() => void ctx.post('course-lock', { itemId, action })}>{label}</button>
+  return <div>
+    {(lock.status !== 'unlocked' || history.length > 0) && <p><b>{lockStates[lock.status]}</b>
+      {lock.status !== 'unlocked' && ' · 专家不能修改此课。解锁后仍保留字段保护，草稿需另行提交。'}</p>}
+    {lock.canLock && button('lock')}
+    {lock.canUnlock && button('unlock', pending ? '同意解锁' : '解除锁定')}
+    {lock.canUnlock && pending && button('reject')}
+    {history.length > 0 && <details className="sp-muted">
+      <summary>锁定记录</summary>
+      {history.slice().reverse().map((e, i) => <p key={i}>
+        {new Date(e.at).toLocaleString('zh-CN')} · {e.actor === 'agent' ? '专家' : '用户'}（{e.by}）· {lockActions[e.action]}
+      </p>)}
+    </details>}
+  </div>
 }
