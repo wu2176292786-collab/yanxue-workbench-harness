@@ -1,4 +1,5 @@
 import { finalCommands } from './final.ts';
+import { quoteCommands } from './quotes.ts';
 import { proofCommands } from './proof.ts';
 import { recoveryCommands } from './recovery.ts';
 import { visualCommands } from './visual.ts';
@@ -10,6 +11,7 @@ import type { DeskCommands } from './types.ts';
 
 // 只注册服务端定义的操作。校验指定字段后修改本次请求的独立快照。
 export const commands: DeskCommands = {
+  ...quoteCommands,
   ...proofCommands,
   ...briefCommands,
   ...visualCommands,
