@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+const {chromium}=createRequire(import.meta.url)(process.argv[2] || 'playwright')
+const browser=await chromium.launch({channel:'chrome'})
+try {
+  const page=await browser.newPage({offline:true})
+  page.setDefaultTimeout(1800)
+  await page.goto(new URL('index.html',import.meta.url).href)
+  const result=()=>page.locator('output').innerText()
+  assert.match(await result(),/未验证.*0\/5/)
+  await page.emulateMedia({media:'print'})
+  assert.ok(await page.getByText(/春日海河行/).first().isVisible())
+  assert.ok(!await page.locator('output').isVisible())
+  console.log('离线打开，无记录不计分，默认只印任务卡')
+  await page.emulateMedia({media:'screen'})
+  const forms=page.locator('fieldset')
+  const choose=(i,label,value)=>forms.nth(i).getByLabel(label).selectOption({label:value})
+  for(let i=0;i<5;i++){
+    const row=forms.nth(i)
+    await row.getByLabel('首次点击').fill('测试占位')
+    await row.getByLabel('秒').fill(i===4?'301':'300')
+    for(const field of await row.locator('select').all())await field.selectOption({index:1})
+    await row.getByLabel('观察').fill('仅用于自动化测试')
+    if(i<4)assert.match(await result(),/未验证/)
+  }
+  assert.match(await result(),/通过.*4\/5/)
+  await choose(0,'辨识','否')
+  assert.match(await result(),/未通过/)
+  await choose(0,'辨识','是')
+  await choose(2,'演示排除','否')
+  assert.match(await result(),/未通过/)
+  await choose(2,'演示排除','是')
+  await choose(3,'独立','否')
+  assert.match(await result(),/未通过.*3\/5/)
+  await forms.nth(1).getByLabel('秒').fill('-1')
+  assert.match(await result(),/未验证/)
+  for(const accident of ['误交付','误派单']){
+    await choose(0,'事故',accident)
+    assert.match(await result(),/失败.*复测/)
+  }
+  const [file]=await Promise.all([page.waitForEvent('download'),page.getByText('导出匿名记录').click()])
+  const records=JSON.parse(await (await import('node:fs/promises')).readFile(await file.path(),'utf8'))
+  assert.equal(records.rows.length,5)
+  assert.equal(records.result,await result())
+  console.log('仅用内存测试值校验 300 秒边界、人数、独立、收费、锁定、事故优先级与匿名导出')
+} finally { await browser.close() }

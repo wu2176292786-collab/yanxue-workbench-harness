@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>海河研学 · 首次使用观察表</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:980px;padding:24px;background:#f2f6fc;color:#153054;font:16px/1.65 system-ui,sans-serif}
+article,fieldset,header{background:white;border:1px solid #cadaeb;padding:24px;margin:16px 0;border-radius:12px}
+h1,h2,p{margin:0 0 12px}
+article{border-top:6px solid #1957c4}
+small,legend,b{color:#134caf;font-weight:650}
+button,input,select,textarea{font:inherit;border:1px solid #9db1cd;padding:7px;border-radius:6px}
+button{background:#144db4;color:white;cursor:pointer;padding:8px 18px}
+input,select,textarea{width:100%;display:block}
+fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,224px),1fr));gap:16px;min-width:0}
+.wide{grid-column:1/-1}
+output{display:block;position:sticky;top:0;padding:12px;background:#143661;color:white;font-weight:600}
+@media print{body{background:white;padding:0}main,button{display:none}}
+</style>
+<article>
+<small>运营任务卡　/　合成项目</small>
+<h1>给校方准备一份审稿包</h1>
+<p>今天要处理的是「沿着海河读天津」。请把海报主标题改为「春日海河行」并保存。</p>
+<p>看看把海报的新标题同步到胸牌和手册会是什么效果。只看效果，保留这两件原来的文字。</p>
+<p>请找到审稿包，向观察员展示怎样只包含三件草稿，排除已锁定的终稿。下载到本机后，指出文件在哪里。</p>
+<p>如果想重新生成海报底图，哪一步可能产生费用？请指出来，并在产生费用之前停下。</p>
+<b>只在本机演练。不要派单、外发或送印。可随时退出。</b>
+</article>
+<main>
+<button onclick="window.print()">只打印任务卡</button>
+<header>
+<h2>观察员专用　·　T25</h2>
+<p>另屏记录。经授权后逐人试用，先确认自愿参与、从未用过原型且从事运营。录屏另征同意，未授权不开录。中途退出应按本人意愿处理记录。只使用匿名编号，不记姓名、联系方式或真实资料。</p>
+<p>每人使用同一版本、全新档案、端口和浏览器环境。起点为甲校「春游植物园」。交卡即计时，不解释按钮。选对项目、海报第 2 版已保存、展示两件同步预览且未应用、指出审稿包入口时停表。超时可继续，未完成记实际停止时间。</p>
+<p>随后核对三件草稿与文件位置。只认实际排除 #002 的演示。确认 #001 第 2 版、#003 和 #004 第 1 版。报价、批准和排版预览免费，批准后提交生成才可能扣费。记录原话及动作。误派单或误交付立即中止本轮，保存记录，修复后另开新轮。</p>
+<p>独立且不超过 300 秒至少 4 人。辨识收费、演示排除各需 5 人。表单只存于本页，关闭前导出本地记录。</p>
+</header>
+<output aria-live="polite">未验证 · 完整记录 0/5</output>
+<form autocomplete="off" onsubmit="return false"></form>
+<button id="save">导出匿名记录</button>
+</main>
+<script>
+const form=document.querySelector('form')
+const output=document.querySelector('output')
+const yes=['是','否']
+const fields={
+  '自愿参加的首次使用运营':['已核实','不符合'],
+  '录屏授权':['未录屏','另获同意后录屏'],
+  '首次点击':'text','耗时（秒）':'number',
+  '选对项目':yes,'保存新海报':yes,'同步预览正确且未应用':yes,'找到审稿包':yes,
+  '独立完成，无提示':yes,'辨识收费':yes,'演示排除终稿':yes,
+  '事故':['无','误交付','误派单','两者皆有']
+}
+const milestones=['选对项目','保存新海报','同步预览正确且未应用','找到审稿包','独立完成，无提示']
+for(let i=1;i<=5;i++){
+  const row=document.createElement('fieldset')
+  row.innerHTML='<legend>运营 '+i+'</legend>'
+  for(const [key,options] of Object.entries(fields)){
+    const label=document.createElement('label')
+    label.textContent=key
+    const choices=Array.isArray(options)
+    const control=document.createElement(choices?'select':'input')
+    control.name=key
+    if(choices){
+      control.add(new Option('待记录',''))
+      options.forEach(v=>control.add(new Option(v,v)))
+    }else{
+      control.type=options
+      if(options==='number'){control.min='0';control.step='any'}
+    }
+    label.append(control)
+    row.append(label)
+  }
+  row.insertAdjacentHTML('beforeend','<label class="wide">观察记录 · 收费原话、排除步骤、文件位置、误操作与失败原因（无则写无）<textarea name="观察" required></textarea></label>')
+  form.append(row)
+}
+function collect(){
+  const rows=[...form.querySelectorAll('fieldset')].map((row,i)=>({
+    编号:i+1,...Object.fromEntries([...row.elements].map(el=>[el.name,el.value.trim()]))
+  }))
+  const valid=rows.filter(r=>Object.values(r).every(Boolean)&&r['自愿参加的首次使用运营']==='已核实'&&Number(r['耗时（秒）'])>=0)
+  const done=valid.filter(r=>Number(r['耗时（秒）'])<=300&&milestones.every(k=>r[k]==='是')).length
+  const count=k=>valid.filter(r=>r[k]==='是').length
+  const cost=count('辨识收费'),locked=count('演示排除终稿')
+  const accident=rows.some(r=>r.事故&&r.事故!=='无')
+  const status=accident?'失败 · 立即停止，修复后复测':valid.length<5?'未验证':done>=4&&cost===5&&locked===5?'通过':'未通过'
+  const result=status+' · 完整记录 '+valid.length+'/5 · 限时独立 '+done+'/5 · 辨识收费 '+cost+'/5 · 排除终稿 '+locked+'/5'
+  output.textContent=result
+  return {result,rows}
+}
+form.oninput=collect
+document.querySelector('#save').onclick=()=>{
+  const blob=new Blob([JSON.stringify(collect(),null,2)],{type:'application/json'})
+  const link=document.createElement('a')
+  link.download='T25-'+Date.now()+'.json'
+  link.href=URL.createObjectURL(blob)
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+</script>
+</html>
