@@ -63,13 +63,37 @@ function City() {
   </>
 }
 
-export function Scenery({template,width,height,url}:{template:TemplateId; width:number; height:number; url?:string}) {
+export function Scenery({template,width,height,url,format}:{format:string; template:TemplateId; width:number; height:number; url?:string}) {
   const paper = {ridge:'#fff2cf', orbit:'#142950', folio:'#a93e2a'}[template]
+  const ink = template==='ridge' ? '#0b4561' : '#fff0cd'
+  const accent = {ridge:'#137879',orbit:'#ee9e45',folio:'#f5c877'}[template]
+  const scene = template==='ridge' ? <Lake/> : template==='orbit' ? <Orbit/> : <City/>
+  const banner = format==='banner'
+  const book = format==='handbook'
+  const badge = format==='badge'
+  const cropTop = {ridge:400,orbit:0,folio:210}[template]
   return <>
     <rect width={width} height={height} fill={paper}/>
     {url ? <image href={url} width={width} height={height} preserveAspectRatio="xMidYMid slice"/> :
-      <svg width={width} height={height} viewBox="0 0 1000 1400" preserveAspectRatio="none">
-        {template==='ridge' ? <Lake/> : template==='orbit' ? <Orbit/> : <City/>}
-      </svg>}
+      banner ? <>
+        <path d={'M0 32H'+width+'M0 968H'+width} stroke={accent} strokeWidth="16"/>
+        <path d={'M'+width*.14+' 500H'+width*.27+' M'+width*.73+' 500H'+width*.86} stroke={accent} strokeWidth="8"/>
+        <svg x={width-height} width={height} height={height} viewBox={'0 '+cropTop+' 1000 1000'}>{scene}</svg>
+      </> : badge || book ?
+        <svg y={height*.44} width={width} height={height*.56} viewBox={'0 '+cropTop+' 1000 1000'}
+          preserveAspectRatio="xMidYMid slice">{scene}</svg> :
+        <svg width={width} height={height} viewBox="0 0 1000 1400" preserveAspectRatio="none">{scene}</svg>}
+    {badge && <g fontFamily="PingFang SC, Microsoft YaHei, sans-serif" transform={'translate(80 '+height*.54+')'}>
+      <rect width="840" height={height*.37} rx="28" fill="#fffdf5" opacity=".97"/>
+      <text x="420" y="98" fontSize="38" fontWeight="700" fill="#385069" textAnchor="middle">胸牌母版</text>
+      <text x="420" y="264" fontSize="108" fontWeight="700" fill="#15304c" textAnchor="middle">〔姓名〕</text>
+      <path d="M60 332H780" stroke="#a0b1bf" strokeWidth="3"/>
+      <g fontSize="45" fill="#385069"><text x="66" y="438">编号　____</text><text x="466" y="438">分组　____</text></g>
+    </g>}
+    {book && <>
+      <rect width="46" height={height} fill={accent}/>
+      <rect x="76" y={height*.85} width="368" height="114" fill={paper}/>
+      <text x="260" y={height*.85+75} textAnchor="middle" fontSize="48" fontWeight="700" letterSpacing="12" fill={ink}>研学手册</text>
+    </>}
   </>
 }

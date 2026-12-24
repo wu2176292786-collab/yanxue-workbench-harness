@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {Star} from 'lucide-react'
-import {MATERIAL_BY_ID} from '../studio/materials.ts'
+import {formatNames} from './formats.ts'
 import {useDesk} from './context.tsx'
 import {type Design,type DeskItem} from './items.ts'
 import {switchTemplate,templates} from './layout.ts'
@@ -33,7 +33,7 @@ export function TemplateShelf({item,design,update,disabled}:{
     <select aria-label="适用品类" value={category} onChange={e=>setCategory(e.target.value)}>
       <option value="">全部品类</option>
       {[...new Set(templates.flatMap(t=>t.materials))].map(m=>
-        <option value={m} key={m}>{MATERIAL_BY_ID.get(m)?.name}</option>)}
+        <option value={m} key={m}>{formatNames[m]}</option>)}
     </select>
     <div className="md-line">
       <select aria-label="模板主题" value={theme} onChange={e=>setTheme(e.target.value)}>
@@ -44,7 +44,7 @@ export function TemplateShelf({item,design,update,disabled}:{
         <Star size={15} fill={only?'currentColor':'none'}/>
       </button>
     </div>
-    <div className="md-thumbs">
+    <div className="md-thumbs" data-format={item.materialId}>
       {filtered.map(t=>{
         const favorite = favorites.includes(t.id)
         const active = t.id===(design.template ?? 'ridge')

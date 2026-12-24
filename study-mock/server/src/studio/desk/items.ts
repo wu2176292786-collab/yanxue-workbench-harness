@@ -41,6 +41,7 @@ export interface DeskItem {
   versions: DesignVersion[];
   removedAt: number | null;
 }
+export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!;
 export const current = (item: DeskItem) => item.versions.at(-1)!;
 
 export function items(state: DeskContext['state']) {
@@ -142,9 +143,11 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
 
 export const itemCommands: DeskCommands = {
   createItem(ctx, { materialId = 'poster', sizeIndex, rowId }) {
-    const material = materialId === 'poster' && MATERIAL_BY_ID.get(materialId);
+    const material = typeof materialId === 'string' && ['poster','banner','badge','handbook'].includes(materialId)
+      && MATERIAL_BY_ID.get(materialId);
     if (material && sizeIndex === undefined) sizeIndex = defaultSizeIndex(material);
-    if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex]) {
+    if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex] ||
+        ((materialId === 'banner' || materialId === 'handbook') && sizeIndex !== defaultSizeIndex(material))) {
       throw new HttpError(400, 'invalid_item', '请选择适用的物料和规格');
     }
     const all = items(ctx.state);
@@ -155,7 +158,9 @@ export const itemCommands: DeskCommands = {
       throw new HttpError(409, 'duplicate_row', '此行已有设计，请打开原稿');
     }
     all.push({
-      id: randomUUID(), number: all.length + 1, name: material.name, materialId: material.id, sizeIndex,
+      id: randomUUID(), number: all.length + 1,
+      name: materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name,
+      materialId: material.id, sizeIndex,
       rowId: row?.id ?? null, quantity: row?.quantity ?? 1, status: 'pending', removedAt: null,
       versions: [{version: 0, authorId: ctx.access.actorId, createdAt: ctx.now, design: {title: '', background: null}}],
     });

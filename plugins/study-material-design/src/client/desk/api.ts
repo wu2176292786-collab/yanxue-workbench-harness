@@ -1,3 +1,4 @@
+import type { ProofResult } from './ProofChecks.tsx'
 import type { Direction } from './visual.ts'
 import type { Brief } from './brief.ts'
 import type { Project } from '../pages/api-projects.ts'
@@ -16,6 +17,7 @@ type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'ac
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
   generation?: import("./quotes.ts").Generation
+  proofs?: Record<string,ProofResult>
   brief?: Brief
   directions?: Direction[]
   projectId: string

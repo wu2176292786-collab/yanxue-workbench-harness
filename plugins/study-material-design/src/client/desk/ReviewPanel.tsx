@@ -1,3 +1,5 @@
+import { ProofChecks } from './ProofChecks.tsx'
+import type { Layer } from './layout.ts'
 import { useRef, useState } from 'react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
@@ -38,14 +40,15 @@ function Proof({item, v}: {item:DeskItem; v:DesignVersion}) {
 }
 
 interface Props {
+  selectLayer(layer:Layer):void
   active?:DeskItem
   dirty:boolean
   frozen:boolean
   choose(item:DeskItem):void
 }
 
-export function ReviewPanel({active,dirty,frozen,choose}:Props) {
-  const {doc} = useDesk()
+export function ReviewPanel({selectLayer,active,dirty,frozen,choose}:Props) {
+  const {doc,setIntent} = useDesk()
   const dialog = useRef<HTMLDialogElement>(null)
   const [id, setId] = useState('')
   const all = (doc.state.items ?? []) as DeskItem[]
@@ -70,7 +73,12 @@ export function ReviewPanel({active,dirty,frozen,choose}:Props) {
       {!!item?.removedAt && <select aria-label="已移除物料" value={item.id} onChange={e=>setId(e.target.value)}>
         {removed.map(i=><option key={i.id} value={i.id}>{itemLabel(i)}</option>)}
       </select>}
-      {item && <ReviewBody key={item.id} item={item} dirty={dirty || frozen} onCopy={i=>{
+      {item && <ReviewBody locate={layer=>{
+        dialog.current?.close()
+        if (layer==='brief') return setIntent('brief')
+        selectLayer(layer)
+        requestAnimationFrame(()=>document.getElementById('md-input-'+layer)?.focus())
+      }} key={item.id} item={item} dirty={dirty || frozen} onCopy={i=>{
         dialog.current?.close()
         choose(i)
       }}/>}
@@ -78,7 +86,7 @@ export function ReviewPanel({active,dirty,frozen,choose}:Props) {
   </>
 }
 
-function ReviewBody({item, dirty, onCopy}:{item:DeskItem; dirty:boolean; onCopy(item:DeskItem):void}) {
+function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:Layer|'brief'):void; dirty:boolean; onCopy(item:DeskItem):void}) {
   const {doc, run} = useDesk()
   const [version, select] = useState(current(item).version)
   const saved = item.versions.filter(v=>v.version)
@@ -125,6 +133,9 @@ function ReviewBody({item, dirty, onCopy}:{item:DeskItem; dirty:boolean; onCopy(
         {other && !other.blocked && !v.blocked && <p>第 {other.version} 版与第 {version} 版 · {differences(other.design,v.design)}</p>}
       </section>
       <section key={version} className="md-comments">
+        {latest && !v.blocked && !item.removedAt && <ProofChecks item={item} locate={locate}
+          writable={writable && !busy && !dirty && item.status!=='locked'}
+          accept={reason=>void act('acceptProof',{reason})}/>}
         {!review ? <b>{label}未送审</b> : <>
           <b>{label}{review.returned ? '已退回' : latest && item.status==='review' ? '待审稿' : '审稿记录'}</b>
           <small>送审 {by(review)}</small>
