@@ -6,14 +6,20 @@ import { createCatalog } from './catalog.ts'
 
 export { createCatalog }
 
-interface Message { id: string; source: { kind: string; rpcId?: string } }
-interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[] }
+interface Message { id: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
+interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[]; tools?: readonly {name: string}[] }
 interface Session { id: string }
-interface Step extends Omit<Request, 'sessionId'> { agent: { session: Session }; turn: number }
+interface Agent { session: Session }
+interface Step { agent: Agent; signal: AbortSignal; messages: readonly Message[] }
+const toolKinds = ['read','write','generate'] as const
+interface Authorization { sessionId: string; name: string; args: unknown; kind: typeof toolKinds[number] }
 
 // Host-only projection. Replay restores the exact message binding, never text or attachments.
 // The controller decides whether retry is allowed. Only a failed turn is resumable.
-const binding = z.object({ id: z.string(), source: z.object({ kind: z.literal('user'), rpcId: z.string().optional() }) })
+const binding = z.object({
+  id: z.string(), source: z.object({ kind: z.literal('user'), rpcId: z.string().optional() }),
+  projectId: z.string().nullish(),
+})
 const stateSchema = z.object({ current: binding.nullable(), failed: binding.nullable() })
 type BindingState = z.infer<typeof stateSchema>
 type SessionEvent =
@@ -22,7 +28,7 @@ type SessionEvent =
   | { type: 'user/message'; surfaceOp?: string; data: Message }
 
 const taskProjection = {
-  key: 'studyExpertTask', stateVersion: 1, stateSchema,
+  key: 'studyExpertTask', stateVersion: 2, stateSchema,
   init: (): BindingState => ({ current: null, failed: null }),
   apply(state: BindingState, event: SessionEvent): BindingState {
     if (event.type === 'turn/start') return { current: null, failed: state.failed }
@@ -33,7 +39,9 @@ const taskProjection = {
     const {id, source} = event.data
     if (source.kind === 'retry') return { current: state.failed, failed: null }
     if (source.kind !== 'user') return state
-    return { current: {id, source: {kind: 'user', rpcId: source.rpcId}}, failed: null }
+    return { current: {
+      id, source: {kind: 'user', rpcId: source.rpcId}, projectId: source.studyExpertProjectId ?? null,
+    }, failed: null }
   },
 }
 
@@ -46,6 +54,11 @@ interface Host {
   sessionProjections: {
     register(projection: typeof taskProjection): PromiseLike<{ stateOf(session: Session): BindingState }>
   }
+  events: {dispatch(type: 'bail', args: string[]): unknown[]}
+  tools: {guard(check: (exec: {agent?: Agent; name: string; arguments: unknown}) => string | undefined): void}
+  bail(name: 'study-experts/bound-project', input: {sessionId: string}): string | undefined
+  bail(name: 'study-experts/authorize-tool', input: Authorization): unknown
+  on(name: 'study-experts/active-role', callback: (input: {agent: Agent}) => string | undefined): void
   on(name: 'agent/pre-step', callback: (step: Step, next: () => Promise<unknown>) => Promise<unknown>): void
   on(name: 'study-experts/validate', callback: (submission: {sessionId: string; rpcId: string}) => true): void
   on(name: 'study-experts/project', callback: (request: Request) => unknown): void
@@ -60,7 +73,7 @@ function parseSelection(sessionId: string, rpcId: string) {
   return {id:key, version}
 }
 
-export const inject = ['llm', 'sessionProjections', 'webServer']
+export const inject = ['llm', 'tools', 'sessionProjections', 'webServer']
 export async function apply(ctx: Host, config?: {directory?: string}) {
   const catalog = createCatalog(config?.directory)
   const refresh = () => catalog.refresh(message => (ctx.logger ?? console).warn('study-experts: ' + message))
@@ -90,37 +103,72 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
     catalog.active(id, version)
     return true
   })
-  // A driver can reuse its signal across queued turns. Rebind only on a new turn or new input.
-  const active = new WeakMap<AbortSignal, { turn: number; session: string; message?: Message }>()
-  ctx.on('agent/pre-step', async ({agent, messages, signal, turn}, next) => {
+  // Read the same admitted message for both model dispatch and execution. A driver
+  // may reuse a signal across turns, so only use it to locate the owning session.
+  const sessions = new WeakMap<AbortSignal, Session>()
+  const offered = new WeakMap<Session, Set<string>>()
+  ctx.on('agent/pre-step', async ({agent, messages, signal}, next) => {
     const decision = await next()
     const input = messages.findLast(m => m.source.kind === 'user' || m.source.kind === 'retry')
-    let message = input
-    if (input?.source.kind === 'retry') {
-      const original = tasks.stateOf(agent.session).failed
-      if (!original) throw new Error('无法恢复原任务，请重新发送')
-      message = original
+    if (input?.source.kind === 'retry' && !tasks.stateOf(agent.session).failed) {
+      throw new Error('无法恢复原任务，请重新发送')
     }
-    if (message || active.get(signal)?.turn !== turn) {
-      active.set(signal, {turn, session: agent.session.id, message})
-    }
+    offered.delete(agent.session)
+    sessions.set(signal, agent.session)
     return decision
   })
-  ctx.on('study-experts/project', ({signal, sessionId, messages}) => {
-    const current = active.get(signal)
-    const message = current?.message
+  function currentTask(session: Session) {
+    const message = tasks.stateOf(session).current
     const rpcId = message?.source.rpcId
     if (!message || !rpcId?.startsWith('study-expert/')) return
-    if (current.session !== sessionId ||
-        !messages.some(m => m.id === message.id && m.source.rpcId === rpcId)) {
+    const {id, version} = parseSelection(session.id, rpcId)
+    return {message, pack:catalog.forTask(id, version)}
+  }
+  const projectChanged = '项目关联已变化，请确认项目后重新发送。'
+  function projectHasChanged(sessionId: string, projectId?: string | null) {
+    return (ctx.bail('study-experts/bound-project', {sessionId}) ?? null) !== (projectId ?? null)
+  }
+  ctx.on('study-experts/active-role', ({agent}) => currentTask(agent.session)?.pack.card.id)
+  ctx.tools.guard(({agent, name, arguments:args}) => {
+    if (!agent) return
+    const task = currentTask(agent.session)
+    if (!task) return
+    const kind = toolKinds.find(k => task.pack.manifest.tools[k].includes(name))
+    if (!kind) return '当前专家未声明此工具，不能执行。'
+    const sessionId = agent.session.id
+    const unavailable = '专家工具授权不可用，请先咨询。'
+    try {
+      if (projectHasChanged(sessionId, task.message.projectId)) return projectChanged
+      if (!offered.get(agent.session)?.has(name)) return unavailable
+      const decision = ctx.bail('study-experts/authorize-tool', {sessionId, name, args, kind})
+      if (decision !== true) return typeof decision === 'string' && decision ? decision : unavailable
+    } catch {
+      return unavailable
+    }
+  })
+  ctx.on('study-experts/project', ({signal, sessionId, messages, tools:requestTools = []}) => {
+    const session = sessions.get(signal)
+    const task = session && currentTask(session)
+    if (!session || !task) return
+    const {message, pack} = task
+    if (session.id !== sessionId ||
+        !messages.some(m => m.id === message.id && m.source.rpcId === message.source.rpcId)) {
       throw new Error('专家任务与当前消息不匹配，请重新发送')
     }
-    const {id, version} = parseSelection(sessionId, rpcId)
-    const {card, instructions} = catalog.forTask(id, version)
+    const {card, instructions, manifest} = pack
+    const allowed = new Set(Object.values(manifest.tools).flat())
+    const installed = ctx.events.dispatch('bail', ['study-experts/authorize-tool']).length > 0
+    const moved = projectHasChanged(sessionId, message.projectId)
+    const project = moved ? projectChanged : message.projectId
+      ? '当前任务关联的项目编号为 ' + JSON.stringify(message.projectId) + '，只能使用此编号。'
+      : '当前未关联项目，可先咨询。如需保存，请用户在工作台关联项目后重新发送。'
+    const tools = installed && !moved ? requestTools.filter(tool => allowed.has(tool.name)) : []
+    offered.set(session, new Set(tools.map(tool => tool.name)))
     return {
-      source: { kind: 'study-expert', expert: id, version, messageId: message.id },
+      tools,
+      source: { kind: 'study-expert', expert: card.id, version: card.version, messageId: message.id },
       content: [{ type: 'text', text: '本次任务的专业角色为' + card.name + '。\n' + instructions + '\n' +
-        '仅提供建议或草稿，遵守原有权限、审批与费用确认要求。' }],
+        project + '\n仅提供建议或草稿，遵守原有权限、审批与费用确认要求。' }],
     }
   })
 }

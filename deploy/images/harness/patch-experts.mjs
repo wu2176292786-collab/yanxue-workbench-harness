@@ -6,13 +6,18 @@ function replaceOnce(source, from, to) {
   return source.replace(from, () => to)
 }
 export function patchProjection(source) {
-  return replaceOnce(source, 'let projectedMessages = resolvedOptions.messages;', `let projectedMessages = resolvedOptions.messages;
+  source = replaceOnce(source, 'let projectedMessages = resolvedOptions.messages;', `let projectedMessages = resolvedOptions.messages;
         const expert = isAgentLoopRequest(options) && this.ctx.bail(this, "study-experts/project", options);
         if (expert) {
           const index = projectedMessages.findIndex(m => m.id === expert.source.messageId);
           if (index < 0) throw new Error("专家消息已失效");
-          projectedMessages = [...projectedMessages.slice(0, index), createUserMessage(expert), ...projectedMessages.slice(index)];
+          projectedMessages = [...projectedMessages.slice(0, index), createUserMessage({source:expert.source, content:expert.content}), ...projectedMessages.slice(index)];
         }`)
+  // A route with incremental tool updates can reintroduce previous declarations.
+  // For an expert, project a fresh list from the current step without historical deltas.
+  const call = 'projectToolUpdates(projectedMessages, resolvedOptions.tools, modelInfo.toolUpdate, resolvedOptions.toolHistory)'
+  source = replaceOnce(source, 'const projectedTools = ' + call, 'const projectedTools = expert ? projectToolUpdates(projectedMessages, expert.tools) : ' + call)
+  return replaceOnce(source, 'messages: projectedMessages,', 'messages: projectedMessages, ...expert ? {toolHistory: undefined} : {},')
 }
 
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -42,6 +47,8 @@ export function patchAdmission(source) {
       try {
         if (this.ctx.bail("study-experts/validate", {sessionId:agent.session.id, rpcId:request.requestId}) !== true)
           throw new Error("专家服务不可用，请刷新工作台");
+        const projectId = this.ctx.bail("study-experts/bound-project", {sessionId:agent.session.id});
+        source = {...source, studyExpertProjectId: projectId ?? null};
       } catch (error) {
         throw new RemoteError("gateway/bad-request", error.message, {});
       }

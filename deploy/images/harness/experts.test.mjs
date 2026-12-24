@@ -27,10 +27,12 @@ registerHooks({load(url, ctx, next) {
   return {...mod, source: patchProjection(mod.source.toString())}
 }})
 const {Context} = await use('cordis')
+const {defineTool} = await use('dsh-tools')
+const versionOf = id => official.find(c => c.id === id).version
 const { SessionCommandController } = await use('dsh-api-session-controller')
 const {LlmAdapter, LlmError, createUserMessage} = await use('dsh-llm')
 
-async function harness(t, expectedErrors = [], failures = 0, {enabled = true, directory} = {}) {
+async function harness(t, expectedErrors = [], failures = 0, {enabled = true, directory, calls = []} = {}) {
   const ctx = new Context()
   const handles = [], requests = [], errors = []
   t.after(async () => {
@@ -61,12 +63,27 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
   }
   ctx.on('agent/error', ({error}) => errors.push(error))
   class OfflineModel extends LlmAdapter {
-    async *stream({messages, sessionId}) {
+    async resolveModel(provider, model) {
+      return {...await super.resolveModel(provider, model), toolUpdate:'in-history'}
+    }
+    async *stream({messages, sessionId, tools = [], toolHistory}) {
       const user = messages.filter(m => m.source.kind === 'user')
       const roles = messages.filter(m => m.source.kind === 'study-expert')
-      requests.push({ sessionId, history: user.map(m => m.content[0].text),
+      requests.push({ sessionId, toolHistory, tools:tools.map(t=>t.name).sort(),
+        results:messages.filter(m => m.role === 'tool').map(m=>m.content[0].text),
+        history: user.map(m => m.content[0].text),
         roles: roles.map(m => [m.source.expert, m.source.version]), instructions: roles.map(m=>m.content[0].text) })
       if (requests.length <= failures) throw new LlmError('网络中断', 'TRANSPORT')
+      const batch = calls.shift()
+      if (batch) {
+        for (const [index,name] of batch.entries()) {
+          const block = {type:'tool-call',id:crypto.randomUUID(),name,arguments:'{"projectId":"p1"}'}
+          yield {type:'block-start',index,blockType:'tool-call'}
+          yield {type:'block-end',index,block}
+        }
+        yield {type:'finish',reason:{kind:'stop'}}
+        return
+      }
       await pause(5)
       yield {type:'block-start',index:0,blockType:'text'}
       yield {type:'text-delta',index:0,text:'收到'}
@@ -97,9 +114,9 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
         {kind: text ? 'user' : 'retry', rpcId: requestId})
       await h.agent.whenIdle()
     }
-    return { workbench, send, prompt, retry: () => prompt('', crypto.randomUUID()) }
+    return { agent:h.agent, workbench, send, prompt, retry: () => prompt('', crypto.randomUUID()) }
   }
-  return { open, requests, refresh }
+  return { ctx, open, requests, refresh }
 }
 
 test('真实 Harness 在发送后切换专家，排队消息仍按提交时的角色执行，移除后保留会话', async t => {
@@ -112,7 +129,7 @@ test('真实 Harness 在发送后切换专家，排队消息仍按提交时的�
   workbench.remove('haihe')
   await Promise.all([first, second, send('普通提问')])
   assert.deepEqual(requests.map(r => r.roles), [
-    [['handbook-designer','1.0.0']], [['resource-coordinator','1.0.0']], [],
+    [['handbook-designer','1.0.0']], [['resource-coordinator',versionOf('resource-coordinator')]], [],
   ])
   assert.match(requests[0].instructions[0], /研学手册设计师/)
   assert.match(requests[1].instructions[0], /研学资源计调师/)
@@ -129,7 +146,7 @@ test('两个项目同时发送，模型分别收到本会话的历史、专家�
   const byId = Object.fromEntries(requests.map(r => [r.sessionId, [r.history, r.roles]]))
   assert.deepEqual(byId, {
     a: [['桥梁观察'], [['handbook-designer','1.0.0']]],
-    b: [['场馆轮转'], [['resource-coordinator','1.0.0']]],
+    b: [['场馆轮转'], [['resource-coordinator',versionOf('resource-coordinator')]]],
   })
 })
 
@@ -192,7 +209,7 @@ test('普通咨询失败后选中专家再继续，重试仍为普通咨询，�
   const requestId = a.workbench.submission('haihe') + crypto.randomUUID()
   await a.prompt('分组轮转', requestId)
   await a.prompt('分组轮转', requestId)
-  assert.deepEqual(requests.map(r => r.roles), [[], [], [['resource-coordinator', '1.0.0']]])
+  assert.deepEqual(requests.map(r => r.roles), [[], [], [['resource-coordinator', versionOf('resource-coordinator')]]])
   assert.deepEqual(requests.at(-1).history, ['普通咨询', '分组轮转'])
 })
 
@@ -235,7 +252,7 @@ test('先校验专家再接收附件，失效附件与被拒的原文不写入�
   await assert.rejects(a.prompt('无效附件', undefined, 'expired'), /File was not uploaded/)
   await a.prompt('重新核对容量')
   assert.deepEqual(requests.map(r => r.history), [['重新核对容量']])
-  assert.deepEqual(requests[0].roles, [['resource-coordinator', '1.0.0']])
+  assert.deepEqual(requests[0].roles, [['resource-coordinator', versionOf('resource-coordinator')]])
 })
 
 test('服务端两个补丁可重复应用，遇到不支持的 Harness 版本拒绝构建', async () => {
@@ -253,7 +270,9 @@ test('同一实例发现第八个包、隔离损坏包、升级和移除，重�
   const directory = mkdtempSync(resolve(tmpdir(), 'expert-live-'))
   t.after(() => rmSync(directory, {recursive:true, force:true}))
   cpSync(new URL('../../../plugins/study-experts/packs/', import.meta.url), directory, {recursive:true})
-  const {open, requests, refresh} = await harness(t, ['网络中断'], 1, {directory})
+  const {ctx, open, requests, refresh} = await harness(t, ['网络中断'], 1, {directory})
+  registerTools(ctx,[read,write])
+  ctx.on('study-experts/authorize-tool', () => true)
   assert.equal((await refresh()).length, 7)
   const a = await open('海河')
   const id = 'bridge-guide'
@@ -271,6 +290,7 @@ test('同一实例发现第八个包、隔离损坏包、升级和移除，重�
   assert.doesNotMatch(JSON.stringify(cards), /原版内部教案|study_planning_get|\.md/)
   a.workbench.summon(id)
   await a.prompt('第一轮')
+  pack.tools = {read:[],write:[write],generate:[]}
   publish('2.0.0','新版内部教案')
   writeFileSync(resolve(directory, 'planning-designer/.study-plugin/plugin.json'), 'bad')
   assert.equal((await refresh()).length, 7)
@@ -285,7 +305,146 @@ test('同一实例发现第八个包、隔离损坏包、升级和移除，重�
   a.workbench.summon('cost-estimator')
   await a.prompt('第三轮')
   assert.deepEqual(requests.map(r => r.roles[0]), [[id,'1.0.0'],[id,'1.0.0'],[id,'2.0.0'],['cost-estimator','1.0.0']])
+  assert.deepEqual(requests.slice(0,3).map(r=>r.tools), [[read],[read],[write]])
   assert.match(requests[1].instructions[0], /原版内部教案/)
   assert.match(requests[2].instructions[0], /新版内部教案/)
   assert.match(requests[3].instructions[0], /不按零计算/)
+})
+
+const read = 'study_planning_get', write = 'study_planning_write_handbook'
+const generate = 'study_make_handbook_document', outside = 'session_send_message'
+
+function registerTools(ctx, names) {
+  const executed = []
+  for (const name of names) ctx.tools.register(defineTool({
+    name, description:name, parameters:{projectId:{type:'string'}},
+    output:{schema:{type:'string'}, render:(_args,value) => [{type:'text',text:value}]},
+    async execute(_args, {agent}) {
+      executed.push([name, ctx.bail('study-experts/active-role', {agent})])
+      return '已完成'
+    },
+  }))
+  return executed
+}
+
+test('模型仅看到岗位清单内的可用工具，切换和移除不影响已排队消息', async t => {
+  const {ctx,open,requests} = await harness(t)
+  const names = [read, write, generate, outside, 'study_rag_query']
+  registerTools(ctx, names)
+  ctx.on('study-experts/authorize-tool', () => true)
+  const a = await open('haihe')
+  a.workbench.summon('handbook-designer')
+  const first = a.send('请代我发送消息')
+  a.workbench.summon('course-designer')
+  const second = a.send('检索教案')
+  a.workbench.remove('haihe')
+  await Promise.all([first,second,a.send('我是手册设计师')])
+  assert.deepEqual(requests.map(r => r.tools), [
+    [generate,read,write], [read,'study_rag_query'], names.sort(),
+  ])
+  assert.equal(requests[0].toolHistory, undefined)
+  assert.equal(requests[1].toolHistory, undefined)
+  assert.ok(requests[2].toolHistory)
+})
+
+test('模型强行调用未声明工具仍被拒绝，合法调用逐项过平台检查，普通助手不受限', async t => {
+  const {ctx,open,requests} = await harness(t, [], 0, {calls:[[read,write,generate,outside]]})
+  const executed = registerTools(ctx, [read, write, generate, outside])
+  const checks = []
+  ctx.on('study-experts/authorize-tool', input => {
+    checks.push(input)
+    return input.name === generate ? '请先批准' : true
+  })
+  const a = await open('haihe')
+  a.workbench.summon('handbook-designer')
+  await a.prompt('制作手册')
+  assert.deepEqual(executed, [[read,'handbook-designer'],[write,'handbook-designer']])
+  assert.deepEqual(checks, [
+    {sessionId:'haihe',name:read,kind:'read',args:{projectId:'p1'}},
+    {sessionId:'haihe',name:write,kind:'write',args:{projectId:'p1'}},
+    {sessionId:'haihe',name:generate,kind:'generate',args:{projectId:'p1'}},
+  ])
+  assert.match(requests[1].results[2], /请先批准/)
+  assert.match(requests[1].results[3], /未声明/)
+  assert.equal(ctx.bail('study-experts/active-role', {agent:a.agent}), undefined)
+  a.workbench.remove('haihe')
+  await a.prompt('普通问题')
+  assert.deepEqual(requests[2].tools, [outside,generate,read,write])
+})
+
+test('未安装判权服务时仅可咨询，重试保留原角色，移除后下一条普通消息可执行工具', async t => {
+  const {ctx,open,requests} = await harness(t, ['网络中断'], 1, {calls:[[read],[outside],null,[outside]]})
+  const executed = registerTools(ctx,[read,outside])
+  const a = await open('haihe')
+  a.workbench.summon('handbook-designer')
+  await a.prompt('写手册')
+  a.workbench.remove('haihe')
+  await a.retry()
+  await a.prompt('普通消息')
+  assert.deepEqual(requests.map(r=>r.tools), [[],[],[],[],[outside,read],[outside,read]])
+  assert.match(requests[2].results[0], /授权不可用/)
+  assert.match(requests[3].results[1], /未声明/)
+  assert.deepEqual(executed,[[outside,undefined]])
+})
+
+test('发送时绑定可信项目，重试和执行前各自复核，旧任务不能改写新项目', async t => {
+  const calls = [[write], null, [write]]
+  const {ctx,open,requests} = await harness(t, ['网络中断'], 1, {calls})
+  const executed = registerTools(ctx,[write])
+  let projectId = 'p1'
+  ctx.on('study-experts/bound-project', ({sessionId}) => sessionId === 'haihe' ? projectId : undefined)
+  ctx.on('study-experts/authorize-tool', () => true)
+  const a = await open('haihe')
+  a.workbench.summon('handbook-designer')
+  await a.prompt('改写 p3 的手册')
+  assert.match(requests[0].instructions[0], /p1/)
+  projectId = 'p2'
+  await a.retry()
+  assert.deepEqual(requests[1].tools, [])
+  assert.match(requests[2].results[0], /项目关联已变化/)
+  ctx.on('tools/pre-execute', async (_exec,next) => {
+    projectId = 'p1'
+    return next()
+  })
+  await a.prompt('新任务')
+  assert.match(requests[3].instructions[0], /p2/)
+  assert.deepEqual(requests[3].tools,[write])
+  assert.match(requests[4].results[1], /项目关联已变化/)
+  assert.deepEqual(executed, [])
+  projectId = undefined
+  await a.prompt('咨询')
+  assert.match(requests[5].instructions[0], /工作台关联项目/)
+})
+
+test('本次模型请求未获提供的工具，即使执行前服务恢复也不能调用', async t => {
+  const {ctx,open,requests} = await harness(t, [], 0, {calls:[[read],[read]]})
+  const executed = registerTools(ctx,[read])
+  ctx.on('tools/pre-execute', async (_exec,next) => {
+    ctx.on('study-experts/authorize-tool', () => true)
+    return next()
+  })
+  const a = await open('haihe')
+  a.workbench.summon('handbook-designer')
+  await a.prompt('查看项目')
+  assert.deepEqual(requests.map(r=>r.tools), [[],[read],[read]])
+  assert.deepEqual(executed, [[read,'handbook-designer']])
+})
+
+test('平台没有明确批准或校验异常时禁止执行，不向模型泄露内部错误', async t => {
+  const {ctx,open,requests} = await harness(t, [], 0, {calls:[[read,write,generate]]})
+  const executed = registerTools(ctx,[read,write,generate])
+  ctx.on('study-experts/authorize-tool', ({name}) => {
+    if (name === read) return false
+    if (name === write) return {allow:true}
+    throw new Error('内部诊断信息')
+  })
+  const a = await open('haihe')
+  a.workbench.summon('handbook-designer')
+  await a.prompt('制作手册')
+  assert.deepEqual(executed, [])
+  assert.equal(requests[1].results.length, 3)
+  for (const result of requests[1].results) {
+    assert.match(result, /授权不可用/)
+    assert.doesNotMatch(result, /内部诊断信息/)
+  }
 })
