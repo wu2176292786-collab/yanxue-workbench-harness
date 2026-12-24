@@ -64,6 +64,7 @@ import { mapClientFromEnv, type MapClient } from './planning/map-client.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
+import { registerDeskRoutes } from './studio/desk/routes.ts';
 import { registerStudioRoutes } from './studio/routes.ts';
 import { pendingJobs,visualMatches } from './studio/background.ts';
 import { backgroundOf, studioSpecOf, itemView, withOutputCheck } from './studio/sheet.ts';
@@ -1219,6 +1220,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
   registerTelemetry(app, { sink: deps.telemetry, tenantIdOf });
+  registerDeskRoutes(app, {
+    loadProject, assertProjectWrite, requireProjectStore, workspaceIdsOf, roleInWorkspace,
+    assetStore: deps.assetStore, storage,
+  });
   registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite,
     backgroundAsset: async (req,pid,row,id,raw)=>{
       if(!deps.assetStore || !/^a_[a-f0-9-]+$/.test(id)) throw new HttpError(400,'invalid_asset','素材无效');
