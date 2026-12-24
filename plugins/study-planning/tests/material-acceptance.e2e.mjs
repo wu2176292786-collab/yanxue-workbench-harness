@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { closeOcr } from '../../../study-mock/server/src/studio/compositor/ocr.ts'
 import { apply } from '../../study-material-design/src/index.ts'
 
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64')
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64')
 
 test('物料验收由用户逐张确认，保留未验收的素材并支持返回素材中心完成', {timeout: 60000}, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'material-acceptance-'))
@@ -24,6 +25,7 @@ test('物料验收由用户逐张确认，保留未验收的素材并支持返�
     await browser?.close()
     server?.closeAllConnections(); server?.close()
     await backend?.close()
+    await closeOcr()
     process.env = original
     rmSync(dir, { recursive: true, force: true })
   })
@@ -44,7 +46,7 @@ test('物料验收由用户逐张确认，保留未验收的素材并支持返�
   } })).json().added
   assert.equal(rows.length, 3)
   let handler
-  apply({ inject() {}, effect: f => f(), tools: { register() {} }, systemPrompt: { context() {} }, skills: { register() {} },
+  apply({ on() {}, inject() {}, effect: f => f(), tools: { register() {} }, systemPrompt: { context() {} }, skills: { register() {} },
     webServer: { register: route => { handler = route.handler } } }, { studyApiBase, stateFile: join(dir, 'state.json') })
   const modules = resolve('node_modules')
   const bundle = await build({ write: false, bundle: true, platform: 'browser', jsx: 'automatic', define: { __COLLAB_DEMO__: 'false' },

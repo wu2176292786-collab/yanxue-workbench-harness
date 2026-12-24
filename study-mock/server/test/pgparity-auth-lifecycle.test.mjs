@@ -12,6 +12,7 @@
  *      这不是缺陷报告对象（内存模式本来就声明数据随进程死亡），
  *      是两种模式的语义对照证据。
  */
+import { fileURLToPath } from 'node:url';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -20,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeParitySnapshot, FIXTURE_USERS } from '../scripts/pgparity/fixture.mjs';
 
-const SERVER_ROOT = new URL('..', import.meta.url).pathname;
+const SERVER_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TSX = join(SERVER_ROOT, 'node_modules', '.bin', 'tsx');
 process.env.NODE_ENV = 'test';
 const TEST_URL = process.env.YX_TEST_DATABASE_URL;

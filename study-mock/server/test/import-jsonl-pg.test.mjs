@@ -11,6 +11,7 @@
  * - 负向：schema 矛盾、源中途被改、金额精度溢出、形状错误、租户矛盾、迁移缺件、
  *   缺引用用户、同键异值、坏行、外键失败——全部非零退出且不留半批。
  */
+import { fileURLToPath } from 'node:url';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -24,11 +25,11 @@ import { runMigrations } from '../src/db/pool.ts';
 import { subtotalMinor } from '../src/planning/budget.ts';
 import { writeSnapshotDir, TRUSTED_USERS, encode, T0 } from './import-jsonl-fixture.mjs';
 
-const MIGRATIONS_DIR = new URL('../migrations', import.meta.url).pathname;
+const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url));
 
 const TEST_URL = process.env.YX_TEST_DATABASE_URL;
 const describe = TEST_URL ? test : test.skip;
-const CLI = new URL('../scripts/import-jsonl-to-pg.mjs', import.meta.url).pathname;
+const CLI = fileURLToPath(new URL('../scripts/import-jsonl-to-pg.mjs', import.meta.url));
 
 const schema = 'import_test_' + randomUUID().replaceAll('-', '');
 let admin;

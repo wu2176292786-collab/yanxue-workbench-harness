@@ -15,6 +15,7 @@
  *
  * 这些测试不连任何外部服务、不调模型。
  */
+import { fileURLToPath } from 'node:url';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -25,7 +26,7 @@ import { createHash } from 'node:crypto';
 import { writeParitySnapshot, FIXTURE_USERS } from '../scripts/pgparity/fixture.mjs';
 import { mintTenantJwt, mintBrowserProof, TENANT_SECRET, BROWSER_PROOF_KEY } from '../scripts/pgparity/mint.mjs';
 
-const SERVER_ROOT = new URL('..', import.meta.url).pathname;
+const SERVER_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TSX = join(SERVER_ROOT, 'node_modules', '.bin', 'tsx');
 process.env.NODE_ENV = 'test';
 

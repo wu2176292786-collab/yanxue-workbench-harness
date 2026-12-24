@@ -9,7 +9,7 @@ test('工作台关联先修课程，定位逆序提示，编辑讲解时间后�
       import { createRoot } from 'react-dom/client'
       import { CurriculumStage } from './src/client/stages/Curriculum.tsx'
       const root = createRoot(document.getElementById('app'))
-      window.render = snap => root.render(<CurriculumStage ctx={{ snap,
+      window.render = snap => root.render(<CurriculumStage ctx={{ snap, isCurrent: () => snap.projectId === "p_test",
         issuesFor: id => snap.quality.issues.filter(issue => issue.ref === id),
         patch: async body => { window.render(await window.patchProject(body)); return true }
       }} />)

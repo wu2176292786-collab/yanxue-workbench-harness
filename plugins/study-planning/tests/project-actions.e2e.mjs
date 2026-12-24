@@ -46,7 +46,7 @@ test('Agent 顶栏新建、切换、取消删除、删除其它项目、当前�
   const second = await create('从一滴水到一条河', '青禾中学')
   writeFileSync(stateFile,JSON.stringify({projectId:first,links:{[first]:['session-first']}}))
   let handler
-  apply({ inject(){}, effect:f=>f(), tools:{register(){}}, systemPrompt:{context(){}},skills:{register(){}},webServer:{register:h=>{handler=h.handler}} },{studyApiBase,stateFile})
+  apply({ on() {}, inject(){}, effect:f=>f(), tools:{register(){}}, systemPrompt:{context(){}},skills:{register(){}},webServer:{register:h=>{handler=h.handler}} },{studyApiBase,stateFile})
   const moduleDir = resolve('node_modules')
   const bundle = await build({write:false,bundle:true,platform:'browser',jsx:'automatic',define:{__COLLAB_DEMO__:'false'},
     alias:{react:join(moduleDir,'react'),'react-dom':join(moduleDir,'react-dom')},

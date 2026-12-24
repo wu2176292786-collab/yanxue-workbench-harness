@@ -13,6 +13,7 @@
  * - 错误输出只有文件/行号/真实表名/错误类别/计数：连接串、手机号、用户 id、
  *   邀请凭证、键名、业务原文一律不外泄。
  */
+import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -151,7 +152,7 @@ export async function importJsonlToPg(opts) {
   if (!sourceDir) throw new ImportConfigError('缺少源目录（--source 或 YX_IMPORT_SOURCE_DIR）');
   if (!databaseUrl) throw new ImportConfigError('缺少目标连接（--database-url 或 YX_IMPORT_DATABASE_URL）');
   if (!existsSync(sourceDir)) throw new ImportConfigError(`源目录不存在：${sourceDir}`);
-  const migrationsDir = opts.migrationsDir ?? new URL('../migrations', import.meta.url).pathname;
+  const migrationsDir = opts.migrationsDir ?? fileURLToPath(new URL('../migrations', import.meta.url));
   if (!existsSync(migrationsDir)) throw new ImportConfigError(`迁移目录不存在：${migrationsDir}`);
   if (opts.schema !== undefined && !/^[a-z_][a-z0-9_]{0,62}$/.test(opts.schema)) {
     throw new ImportConfigError('schema 名必须是合法的小写标识符');
