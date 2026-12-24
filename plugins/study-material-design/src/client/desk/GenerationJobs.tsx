@@ -19,6 +19,11 @@ interface Job {
   results:string[]
   receiptId?:string
   cost:number
+  visualVersion:number
+  actorId:string
+  receivedAmount?:number
+  candidateReason?:string
+  checks?:{amount:number|null;at:number}[]
 }
 interface Charge {id:string; jobId:string; amount:number}
 
@@ -30,6 +35,7 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
   const history=quotes(doc.state)
   const q=history.at(-1)
   const jobs=(doc.state.jobs ?? []) as Job[]
+  const library=(doc.state.resultLibrary ?? []) as {resultId:string;adoptedBy:string}[]
   const ledger=(doc.state.testLedger ?? []) as Charge[]
   const line=q?.status==='approved' ? q.lines[0] : undefined
   const available=line && !jobs.some(j=>j.lineId===line.id)
@@ -65,6 +71,8 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
     } finally {setBusy(false)}
   }
   const content=<>
+    {(available || active || jobs.some(j=>j.status==='unknown')) &&
+      <p>改稿、锁定或移除后，已派单任务仍按回执结算。迟到结果只归原版本，撤权后隐藏。</p>}
     {active && <p role="status">{offline?'离线，任务进度暂未同步，重连后自动查询':'可关闭页面，后台将继续执行。已派单以实际回执为准，不保证退款。'}</p>}
     {available && q?.mode==='batch' ? <div>
       {entry==='studio' && q.lines.map(l=><p key={l.id}>{l.name} · 第 {l.version} 版 · {l.spec} · {l.model} · {l.quantity} 张 · {l.cost} 分</p>)}
@@ -97,11 +105,25 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
         <div>任务 {j.id}</div>
         <small>批准行 {j.lineId}</small>
         {j.receiptId && <div>模拟回执 {j.receiptId}</div>}
-        {j.results.map((id,i)=>{
+        {j.status==='unknown' && <div>
+          {j.receivedAmount!==undefined && <p role="alert">已收到 {j.results.length} 张候选。回执 {j.receivedAmount} 分与批准 {j.cost} 分不符，费用待核实。</p>}
+          {j.checks?.at(-1)?.amount===null && <small>未查到回执，稍后再核对。</small>}
+          {doc.generation?.canApprove ? <button type="button" disabled={busy}
+            onClick={()=>void perform('reconcileGeneration',{jobId:j.id})}>核对模拟回执</button> : '请由预算授权人核对回执'}
+        </div>}
+        {j.candidateReason && <p>{j.candidateReason} · 仅保留原版本候选</p>}
+        {j.status==='succeeded' && j.results.length>0 && <small>生成发起人 {j.actorId}
+          {j.visualVersion>0 && ' · 主视觉第 '+j.visualVersion+' 版'}</small>}
+        {j.status==='succeeded' && j.results.map((id,i)=>{
+          const saved=library.find(e=>e.resultId===id)
           const url='/study/api/projects/'+encodeURIComponent(doc.projectId)+'/studio/desk/results/'+encodeURIComponent(id)
-          return <div key={id} style={{display:'flex',alignItems:'center',gap:8,marginBlock:6}}>
+          return <div key={id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:8,marginBlock:6}}>
             <img src={url} width={84} height={56} alt="隔离测试色卡"/>
             <a href={url} download={'模拟样图-'+id+'.png'}>下载模拟样图 {i+1} · {id}</a>
+            {saved ? <small>项目结果库 · 已入库 · 采纳人 {saved.adoptedBy}</small> :
+              j.candidateReason==='' && <button type="button" disabled={busy||dirty}
+                onClick={()=>void perform('adoptGeneration',{jobId:j.id,resultId:id,itemId:j.itemId,version:j.version})}>
+                采纳入库</button>}
           </div>
         })}
         {charge ? <small>流水 {charge.id} · 已扣 {charge.amount} 测试积分</small>

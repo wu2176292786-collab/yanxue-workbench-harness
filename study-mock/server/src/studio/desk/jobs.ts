@@ -1,5 +1,5 @@
 import { Resvg } from '@resvg/resvg-js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
 import { generationView, requireApprovedLine, type Quote, type QuoteLine } from './quotes.ts';
 import type { DeskContext } from './types.ts';
@@ -12,6 +12,7 @@ export interface GenerationJob {
   itemId: string | null;
   version: number;
   visualVersion: number;
+  sourceBrief?: string;
   actorId: string;
   entry: 'studio' | 'desk';
   createdAt: number;
@@ -20,6 +21,8 @@ export interface GenerationJob {
   reason?: string;
   cost: number;
   receiptId?: string;
+  receivedAmount?: number;
+  checks?: {actorId:string; at:number; amount:number|null}[];
   results: string[];
 }
 interface Dispatch { id:string; jobId:string; lineId:string; at:number }
@@ -28,23 +31,29 @@ export const jobs = (state:State) => (state.jobs ?? []) as GenerationJob[];
 
 export const unresolved = (job:GenerationJob) => ['queued','dispatched','processing','unknown'].includes(job.status);
 
+export function briefKey(ctx:DeskContext) {
+  return createHash('sha256').update(JSON.stringify(ctx.brief.fields)).digest('hex');
+}
+
 export function createJob(ctx:DeskContext, quote:Quote, line:QuoteLine, entry:GenerationJob['entry']) {
   const job: GenerationJob = {
     id:randomUUID(), quoteId:quote.id, lineId:line.id, itemId:line.itemId, version:line.version,
-    visualVersion:quote.visualVersion, actorId:ctx.access.actorId, entry, createdAt:ctx.now,
+    sourceBrief:briefKey(ctx),visualVersion:quote.visualVersion, actorId:ctx.access.actorId, entry, createdAt:ctx.now,
     status:'unknown', cost:line.cost, results:[],
   };
   ctx.state.jobs=[...jobs(ctx.state),job];
   return job;
 }
 
-export function settleTest(state:State, job:GenerationJob, receiptId:string, now:number) {
+export function settleTest(state:State, job:GenerationJob, receiptId:string, now:number, amount=job.cost) {
   const ledger=(state.testLedger ?? []) as Charge[];
   if (ledger.some(row=>row.jobId===job.id)) return;
   const line=(state.quotes as Quote[]).find(q=>q.id===job.quoteId)!.lines.find(l=>l.id===job.lineId)!;
   job.receiptId=receiptId;
+  job.receivedAmount=amount;
+  if (!job.results.length) job.results=Array.from({length:line.quantity},()=>randomUUID());
+  if (amount!==job.cost) return;
   job.status='succeeded';
-  job.results=Array.from({length:line.quantity},()=>randomUUID());
   state.testLedger=[...ledger,{id:randomUUID(),jobId:job.id,lineId:job.lineId,receiptId,amount:job.cost,at:now}];
   state.testHeld=Math.max(0,Number(state.testHeld ?? 0)-job.cost);
   state.testSpent=Number(state.testSpent ?? 0)+job.cost;
