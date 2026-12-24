@@ -135,6 +135,55 @@ async function fixture(t, pg = false) {
   return { a, b, other, manage, policy, member, grant, run, store, clock, app, file, calls: () => calls };
 }
 
+test('全局休眠：未入校租户 settings 关闭、快照为空、Agent 写入与复盘全部拒绝', async (t) => {
+  const { app, manage } = await fixture(t);
+  // 未入校（无平台策略行）的租户是评审探针场景：默认全局休眠。
+  const headers = { authorization: 'Bearer ' + signToken('other'), 'x-yx-actor': 'agent', 'x-yx-learning-client': 'pilot-v1' };
+  const read = async (path) => (await app.inject({ method: 'GET', url: '/api/learning/' + path, headers })).json();
+  const write = async (path, payload) =>
+    app.inject({ method: 'POST', url: '/api/learning/' + path, headers, payload });
+
+  const settings = await read('settings');
+  assert.equal(settings.enabled, false);
+  assert.equal(settings.effectiveMode, 'off');
+  assert.equal(settings.enrolled, false);
+  assert.ok(settings.reasonCodes.includes('not_enrolled'));
+  assert.equal(settings.canSubmitReview, false);
+
+  // 快照不注入任何内容。
+  const snap = await read('snapshot');
+  assert.equal(snap.prompt, '');
+  assert.deepEqual(snap.methods, []);
+  assert.deepEqual(snap.memory, []);
+  assert.equal(snap.enabled, false);
+
+  // Agent 写 memory 被拒绝，且不留任何内容。
+  const mem = await write('memory', { target: 'user', operations: [{ action: 'add', content: '以后方案封面不放价格' }] });
+  assert.equal(mem.statusCode, 403);
+  assert.equal(mem.json().error, 'learning_disabled');
+  // 用户身份读取库内容确认没有任何残留（Agent 的读取本身也被休眠拦截）。
+  const mine = (await app.inject({ method: 'GET', url: '/api/learning/memory', headers: { authorization: headers.authorization } })).json();
+  assert.deepEqual(mine.memory[0].entries, []);
+
+  // Agent 建方法被拒绝。
+  const method = await write('methods', { action: 'create', name: 'probe-method', title: '测试方法', description: '测试用', body: '步骤一。' });
+  assert.equal(method.statusCode, 403);
+
+  // 复盘不入队。
+  const review = await write('reviews', { sessionId: 'session', digest: '【用户】以后都要先发通知单', reviewMemory: true, reviewSkills: false });
+  assert.equal(review.statusCode, 200);
+  assert.equal(review.json().queued, false);
+  assert.equal(review.json().reason, 'disabled');
+
+  // 未升级的旧客户端同样看到关闭状态。
+  const legacy = (await app.inject({ method: 'GET', url: '/api/learning/snapshot', headers: { authorization: headers.authorization, 'x-yx-actor': 'agent' } })).json();
+  assert.equal(legacy.enabled, false);
+  assert.equal(legacy.prompt, '');
+
+  // 管理动作的对象是入校企业，未入校租户的目录全程为空。
+  assert.deepEqual((await manage('expiring')).items, []);
+});
+
 test('G1 平台授权、企业选择和本人选择独立，旧客户端不入队，过期降级，回执可重试', async (t) => {
   const { a, b, other, manage, policy, clock, store } = await fixture(t);
   await other.call('settings', { enabled: false }, 200, false, 'PATCH');
@@ -151,12 +200,15 @@ test('G1 平台授权、企业选择和本人选择独立，旧客户端不入�
   await a.consent('personal', 'shadow');
   assert.equal((await a.queue(200, { reviewToken: undefined })).queued, false);
   assert.equal((await store.list('tenant:alpha', 'learning_review')).length, 0);
+  // 全局休眠：未入校的 b 与 other 都没有平台授权，effectiveMode 一律 off；Agent 写入被拒绝。
   assert.deepEqual(await Promise.all([a, b, other].map(async (c) => (await c.get()).effectiveMode)), [
     'shadow',
-    'manual',
+    'off',
     'off',
   ]);
-  await b.call('memory', add('主动保存'), 200, true);
+  assert.equal((await b.get()).enabled, false);
+  assert.ok((await b.get()).reasonCodes.includes('not_enrolled'));
+  await b.call('memory', add('主动保存'), 403, true);
   assert.equal((await b.queue(200)).queued, false);
   await a.call('consent', { scope: 'org' }, 403, true);
   await a.call('metrics', undefined, 403, true);
@@ -206,7 +258,8 @@ for (const pg of [false, true])
 
 test('G3 私有记忆与同名方法隔离，主动共享后管理员核实，撤权对下载、目录、会话及任务同时生效', async (t) => {
   const { a, b, other, member, grant, run, calls } = await fixture(t);
-  await b.call('memory', add('加入前的个人资料'));
+  // 未入校的 b 处于全局休眠，写入被拒绝，任何内容都不会残留。
+  await b.call('memory', add('加入前的个人资料'), 403);
   await grant();
   await member('editor');
   await b.consent('personal');
@@ -372,7 +425,8 @@ test('组织选择 Auto 需要个人单独同意，不能自动发布旧建议',
 test('账号停用、恢复、删除和同一请求重试只作用于目标成员', async (t) => {
   const { a, b, grant, manage, member, store } = await fixture(t);
   await grant();
-  await b.call('memory', add('旧版个人记录'));
+  // 未入校的 b 处于全局休眠，写入被 403 拒绝（409 只用于已入校未同意的拦截）。
+  await b.call('memory', add('旧版个人记录'), 403);
   await member('editor');
   await b.consent('personal');
   await b.call('memory', add('新机构笔记'));
@@ -392,10 +446,12 @@ test('账号停用、恢复、删除和同一请求重试只作用于目标成�
 });
 
 test('改组后旧候选不能发布，返回原账号只取回原来的私有数据，原关闭状态不变', async (t) => {
-  const { grant, a, b, member, manage } = await fixture(t);
-  await grant();
-  await b.call('memory', add('旧账号专属'));
+  const { grant, a, b, member, manage, store } = await fixture(t);
+  // 全局休眠后未入校不能写入，而「返回原账号只取回原来的私有数据」依赖试点前的遗留数据。
+  // 已入校的账号不能离开自己企业加入别家（admin 明确拒绝），所以这里直接落库模拟试点前的既有数据。
+  await store.put('tenant:beta', 'learning_memory', 'user', { target: 'user', entries: ['旧账号专属'] }, 0);
   await b.call('settings', { enabled: false }, 200, false, 'PATCH');
+  await grant();
   await member('editor');
   assert.equal((await b.get()).effectiveMode, 'off');
   await b.consent('personal', 'manual');
@@ -458,7 +514,8 @@ test('新旧 Host 协商，未升级看不到可上报的 enabled，明确授权
       assert.equal(legacy.canSubmitReview, false);
       assert.ok(!legacy.reviewToken);
       const current = await read(path, true);
-      assert.equal(current.enabled, true);
+      // 全局休眠：未入校时新客户端同样看到 enabled false，入校后才按三层模式生效。
+      assert.equal(current.enabled, enrolled);
       assert.equal(current.canSubmitReview, enrolled);
     }
   }
@@ -521,7 +578,8 @@ test('平台授权到期时在途任务计入过期，不与人工暂停混算',
 test('旧条目原地盘点和迁移可重放，撤销链可用，外存回执可清理旧备份', async (t) => {
   const { inventory, exportReceipts, replayReceipts } = await import('../scripts/learning-maintenance.mjs');
   const { copyFileSync } = await import('node:fs');
-  const { a, store, file } = await fixture(t);
+  const { a, store, file, grant } = await fixture(t);
+  await grant();
   const before = { target: 'user', entries: [] },
     after = { target: 'user', entries: [secret] };
   await store.put('tenant:alpha', 'learning_memory', 'user', after, 0);

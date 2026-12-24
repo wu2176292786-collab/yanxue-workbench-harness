@@ -2,7 +2,7 @@
 
 - 日期：2026-12-21
 - 基线：远端 `main` 的 `50d74d2`；生产现状见 `deploy/cloud/prod-snapshot/2026-12-21/README.md`，架构说明见 `docs/architecture/overview.md`
-- 状态：计划和模型分配已定，尚未派工
+- 状态：批次一~三已合入；2-4（PR #39/#41）、发布脚本健壮性修复（PR #42）、2-2（PR #40）、2-1（PR #43）已完成并合入 main；0-3 staging 排练收尾完整成功（`4d65998`，prod-sim `release.sh --mock` 终态 success），生产发布被阻塞（OOS-33：生产非 git 树、现有镜像来自未并入 main 的分支、他会话并行部署），待收敛后进生产；批次五暂停（2026-12-22 更新）
 - 不在本计划内：新业务功能、研学业务本体上线（排在本计划之后）
 
 ## 1　要解决的问题
@@ -201,14 +201,33 @@ PR 链接；每条验收标准的证据；没做的和发现的范围外问题
 
 | 工作包 | 状态 | 说明 |
 |---|---|---|
-| 0-1 | 进行中 | 集成负责人已做的本地改动：带字检测用例改用仓库字体（本机通过）；`handbook-render` 补锁文件（带 Python 依赖时本机 16 个用例通过）；验收回归用例关掉印前核对（尚未跑完）。这些改动先提交到分支，剩余的 CI 配置和验证交给实现者·修复 |
-| 其余 | 未开始 | 等本计划获批 |
+| 0-1 | ✅ 已合并（PR #24，2026-12-21） | 双车道评审通过；main 分支保护已开（strict、六个必检 job） |
+| 0-2 | ✅ 已合并（PR #23，2026-12-21） | 一轮返修：静态 IP 冲突检测、默认链关闭手册调用、变量清单合同化 |
+| 1-4 | ✅ 已合并（PR #26，2026-12-21） | 评审通过+M1-M3 合并前修复；变异测试证明预留/结算断言真实 |
+| 2-1（导入工具） | ✅ 已合并（PR #25 + 边缘补丁 PR #28） | 一轮返修 8 条（schema 覆盖/假回滚/金额舍入/坏记录静默）；N1-N5 边缘修复合并 |
+| 1-6 | ✅ 已合并（PR #27，2026-12-21） | 四轮评审：异地 manifest、卷名前缀、verify 假绿、gzip 截断假绿等逐一修复 |
+| 1-1 | ✅ 已合并（PR #30，2026-12-21） | 三轮评审：溯源闸 eval 绕过、干净构建回归（seeds 供应链）、npm9 锁文件污染 |
+| 1-3 | ✅ 已合并（PR #29，2026-12-21） | 三轮评审：首部署死锁、付费路径五层穿透、镜像钉被覆盖、profile 激活合同 |
+| 1-2 | ✅ 已合并（PR #31，2026-12-22） | 六轮评审逐层深入（付费默认→不阻断→Unicode→帧错位→stdout 污染/超时）全部修复确认；严格单帧+8s 超时+完美伪帧残余风险裁决可接受；残余 2 条 P3（URL 边角/披露持久化）记后续 |
+| 1-5 | ✅ 已合并（PR #33，2026-12-22） | 五轮评审：P0 对账 owner 边界、强制密钥隔离范式、dotenv 引号/注释解析重写、manifest 白名单门、单引号损坏值自愈、keydir 值锁、预发独立清单逐轮修复确认；残余非阻断项登记 OOS-14~17；真实 `--build` 端到端未跑列为 staging 排练前置步骤 |
+| bsdtar 增补包 | ✅ 已合并（PR #35，2026-12-22） | 三轮评审：GNU.sparse 拒绝/pax 白名单/base256 溢出/连续 x 状态机拒绝/未决零块拦截/details 1MiB 截断逐一修复实证；122KB P1 构件 GNU 实测解出 120MiB+隐藏条目确认分歧真实；合法 tar（bsdtar xattr/GNU posix/npm pack）无误拒实证；变异三处转红；残余 P3（ENOTEMPTY 清理）登记 OOS-18 |
+| flaky 增补包 | ✅ 已合并（PR #32，2026-12-21） | stdin EPIPE 竞态一行修复；评审独立复验：旧码 200 轮挂 4 次、修复后 100/100+全量 229×25 零失败；残余 P3（超时只 SIGTERM 不升级、PR 说明对 CI 日志描述不准）记入后续 |
+| 0-3 | 🔧 staging 排练收尾完整成功；生产发布被阻塞（OOS-33） | 2026-12-22 staging 排练发现 #1~#10 已登记 OOS-19~28；PR #42（merge `123425e`）、PR #40（merge `29aac32`）、PR #43（merge `4d65998`）均已合入 main。阶段一 staging 排练收尾（VM 同步 main `4d65998`）完整成功：`staging-up.sh --build` rc=0（新批次镜像 `4d659986-arm64`，14 容器全 healthy 含 docker-api-proxy）；`staging-smoke.sh --quick` PASS=3 FAIL=0；prod-sim `release.sh --mock` rc=0（前置全过、备份 spawner 35 表/litellm 125 表/17 卷、冒烟 quick PASS=3——spawner 首次 502 等待 2s 就绪，F2 有界等待实证生效、发布日志恰好追加 1 条、终态 success）。**生产发布被阻塞（OOS-33）**：实际生产在新机 106.52.74.173 且 `/root/yx-workbench-cloud` 非 git 树（release.sh 的 build-provenance 前置要求 git 干净树+已推送提交）；生产现有镜像来自 main 未并入分支（spawner `fix/learning-page-proxy`、study-backend `task/learning-daily-report` +11 提交、wave3/ncnn-printpipe3/borders/sec 系列均非 main 产物）；其他会话当日仍在生产并行部署。集成负责人只读盘点后按红线中止，未对生产做任何写操作。待生产领先变更收敛进 main、确定生产 git 化构建方式并约定生产冻结窗口后再按手册执行。连锁依赖已落地：main 上 release.sh 契约检查现覆盖五张名单、32 个 `:?` 变量 |
+| 2-4 | ✅ 已完成并合并（PR #39 merge `eb4c7be`；评审返修 PR #41 merge `aa4145d`，2026-12-22） | 首轮评审通过（无 P0/P1；4 P2 + 3 P3 已在 PR #41 闭环：供应链检查去假绿变异矩阵、协议回归基线双跑旧实现 3pass/4fail 新实现 7/7、s7 E2E 门禁加固、盘点口径入册、patcher realpath、overview 文档、许可证表述）；残余 P3 文档/注释 nit 记 OOS-29/30。含运行态兼容门槛：先滚实例镜像（新 harness 镜像自带构建期 smooth-drag 补丁）再重建 spawner 撤在线分支；生产快照 3 实例 `yx-harness:smooth-drag-amd64` + 1 实例无标签 `sha256:e5426c4b4c38` 需 stop→ensure 滚动（保留卷）；盘点须 canary pin + 预热池 + container_id→docker inspect digest |
+| 发布脚本健壮性修复（staging 排练发现 #1/#2/#5/#6/#7/#9/#10） | ✅ 已合并 PR #42（分支 task/release-hardening，merge `123425e`，2026-12-22T14:38:58Z） | 两轮独立评审：r1 不通过（P1：合并树上 release.sh 的 MANIFEST_VARS 漏了 PR #40 新增的 `YX_DOCKER_PROXY_IMAGE`）→ 返修 `7ef8dbc`（MANIFEST_VARS 补该变量；新增 `scripts/check-release-env-contract.mjs` 进 CI 强制名单互斥且覆盖 compose 全部 `:?` 变量；lib-certs.sh 半残留三态 `incomplete` 拒绝覆盖；若干 P3）→ r2 通过（无 P0/P1）。CI push run 51079725817 与 pull_request run 51079757373 在 head `7ef8dbc` 上 6/6 全绿。自测：lib-selftest 15/15、release-selftest 47/47、smoke-wait 5/5、staging-env-guard 17/17。已知残留 P3：SIGKILL 私有临时目录残留、契约检查对 heredoc 文本的静态耦合、release-selftest 22b 仅扫日志文件未扫 stdout、`--compose/--release` 缺参数回退默认路径等（r2 报告第 3 节） |
+| 2-2 | ✅ 已完成并合并 PR #40（分支 task/2-2-socket-proxy，merge `29aac32`，2026-12-22T16:00:08Z） | 交付：独立 `docker-api-proxy` 容器（正向白名单、仅 internal 网络、只挂真实 docker.sock、read_only/cap_drop/内存限额）+ spawner 移除 docker.sock 与 /etc/yx 父挂载、改走 `YX_DOCKER_PROXY_URL`；litellm 重启走代理；release 清单/部署/预发链适配第九镜像 `YX_DOCKER_PROXY_IMAGE`。三轮评审：r1 → 返修 `bc3f6a5`（夹具补代理 URL、release.sh TMP_MANIFEST 补第九镜像行）；r2 不通过（P1-1 exec hijack 非 101 升级裸透传可夹带任意 Docker 请求绕过白名单达宿主 root，评审 VM 实证；P2×5/P3×4）→ 返修 `1551fba`（101 闸门：先判 daemon 响应严格 `HTTP/1.x 101` 才裸透传，非 101 回传后双侧销毁、缓冲字节永不到 daemon、grant 先消费；validate 收紧 P2×3；P2-4/P2-5/P3×4）、`c02f782`（真 daemon E2E D8）、`3c85d2f`（lint）、`85735a3`（测试退出修复）、`5d1eb57`（merge main `123425e`）→ r3 通过（无 P0/P1）：评审独立复现旧版走私 exploit 成功而修复版拦截；单测 151/151、VM E2E 91/91、变异 M1–M4 均转红、`test-write-release-manifest.sh` 35/35、合并树契约检查 31 个 `:?` 变量通过、双 run CI（51098157488 / 51098175509）12/12 全绿。残余 P3 记 OOS-31。合并后 main push CI run 51103217237 success |
+| 2-1 | ✅ 已完成并合并 PR #43（分支 task/2-1-pg-switch-infra，merge `4d65998`，2026-12-22T16:32:43Z） | 交付：study-pg 服务（`postgres:17.7-alpine3.23`、独立卷、只挂 internal study-net、零宿主端口、profiles 门控+哨兵）+ 惰性开关 `YX_STUDY_PG_ON`（唯一关闭=未设/空串；`0`/`false`/空格都算开）+ 后端 DATABASE_URL 条件接线 + 双端对拍工具 `study-mock/server/scripts/pgparity/` + staging 分类链/README/backup。两轮评审：r1 不通过（无 P0；P1×3：覆盖声明与实测不符、store/import 验收缺失、write 路由理由缺失+陈旧计数；P2×5/P3）→ 返修链 `dd3830c`→`9c236e4`→`79801f9`（94 条 write 逐条非空理由 + catalog-probe 强制对账 + 计数订正 138 字面+18 动态=156 + 新增第五张条件门名单 STUDY_PG_GATED_VARS）→ `4cc7bf2`→`1b95667`（随机隔离 schema 替代 DROP public）→ `62aa5bf`/`a1f9cbf`/`234d00c`→`1f9ac80`（merge main `29aac32`，4 文件冲突保留双方语义，101 键 = 99 插值 + handbook 2）→ r2 复核**通过（无 P0/P1 阻断）**：评审独立以代码审阅 + VM 真 PG 实跑 + 自做阴性对照确认 r1 三项 P1 关闭——真实覆盖（proposal.docx/md 真 200 且 zip 归一化/逐字节比较真实生效、references 非空分页/截断实跑、401/403/legacy Bearer 探针真实）；PG workspaces 往返、七域写后重启读回且 JSONL hash/mtime 不变无新增、导入器幂等 18/18；94 条 write 逐条非空理由 + catalog-probe 剥理由负控 FAIL。合并树集成复核成立：契约检查 32 个 `:?` 变量通过、新增第五名单 STUDY_PG_GATED_VARS 负控有效、check-compose 28/28、guard-selftest 18/18、manifest 35/35、CI 双 run（push 51105147956 / pull_request 51105161631）12/12 绿、gitleaks 无泄漏。合并；残余非阻断 P2/P3 记 OOS-32 |
+| 批次五 | ⏸ 暂停 | 用户决定（2026-12-21） |
 
-## 6　需要用户决定
+注明：PR #38（模型路由组，其他线并入 main，含 spawner 迁移 `016_route_groups.sql`）随 0-3 批次镜像一起上线（不属本计划工作包）。
 
-1. 是否启动第一批派工。模型分配已定（见 4.1）。
-2. 0-3 的发布窗口。
-3. 1-6 的异地备份放哪里（对象存储的桶和凭据）。
-4. 2-3 雷达后台的去向：并入研学后端，还是独立服务。
-5. 2-6 PPT 三套实现留哪一套。
-6. 2-1 切换 PostgreSQL 的窗口。
+## 6　需要用户决定（2026-12-21 已全部决定）
+
+1. ~~是否启动第一批派工~~ —— 已启动。
+2. ~~0-3 的发布窗口~~ —— **已批**：现在可动生产，一次一个发布，生产写操作由集成负责人执行。
+3. ~~1-6 异地备份去向~~ —— 用户稍后安排；exit-3 告警为预期行为。
+4. ~~2-3 雷达后台去向~~ —— **并入研学后端**（业务意图：雷达抓招投标信息 → 研学 agent 写标书）。
+5. ~~2-6 PPT 三套留哪套~~ —— 批次五整体暂停，随批次五一起再议。
+6. ~~2-1 PG 切换窗口~~ —— **已批**：批次四可直接执行。
+7. 批次五（2-3/2-5/2-6/2-7/2-8）整体**暂停**。
+8. 预发 docker.sock 共享残余风险（PR #33 评审 P1-1，2026-12-22）——**用户签收**：接受 2-2 socket 代理落地前的窗口期风险（预计几天，staging 只在发布验证时短期起栈）；文档必须诚实声明 staging 不是安全隔离边界；**批次四 2-2 的代理设计必须同时覆盖生产和预发两个 spawner**（这是签收的条件）。

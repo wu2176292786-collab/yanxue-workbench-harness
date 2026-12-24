@@ -159,7 +159,7 @@ else
     yx-cloud_spawner-pgdata yx-cloud_litellm-pgdata yx-cloud_image-quota-redis
     yx-cloud_study-data yx-cloud_web-proxy-log yx-cloud_press-spool
     yx-cloud_browser-log yx-cloud_photo-deck-data yx-cloud_caddy-data
-    "yx-cloud_handbook-registry?" "yx-cloud_handbook-store?"
+    "yx-cloud_handbook-registry?" "yx-cloud_handbook-store?" "yx-cloud_study-pgdata?"
     "yx-cloud_a5-paid-receipts?" "yx-cloud_handbook-keys?"
   )
 fi

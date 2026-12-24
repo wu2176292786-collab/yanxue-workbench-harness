@@ -135,6 +135,8 @@
 6. 发现的代码瑕疵（不阻塞、待修）：`migrate-cli.ts` 头注释声称「只读取 YX_DATABASE_URL」，实际 `loadConfig()` 走完整生产校验，需要补 8 个占位环境变量才能跑迁移。迁移本身只用数据库连接。建议后续把迁移配置与运行时配置解耦。
 7. **当前状态：学习引擎全部能力已在后端就位但全局休眠**——没有任何入学企业，实例插件还是旧镜像（无学习代码）。对现有用户完全中性。下一步见第六节附注的 Spawner 合并。
 
+**⚠️ 勘误（2026-12-23，PR #45 评审 W1 返修）：** 本节及阶段 1 验收里「未入学企业 enabled:false、effectiveMode:off、行为中性」的测量结论，只对**未声明 pilot-v1 的旧客户端**成立——那个 off 是新旧 Host 协商的兼容兜底硬编码，不是真实策略。现代客户端（声明 `x-yx-learning-client: pilot-v1`）在当时的构建上看到的未入学租户实际是 `enabled:true、effectiveMode:"manual"`：`resolvePolicy` 对无平台策略行的 maxMode 缺省值为 manual，Agent 可以直接写记忆/方法、快照注入学习提示词。即「镜像发布对学习功能中性」在当时并不成立。**修复（用户拍板的全局休眠口径）**：未入校租户的 maxMode 缺省改为 off——settings 返回 `enabled:false, effectiveMode:"off"`、Agent 写入 403 `learning_disabled`、快照为空不注入；已入校未同意维持 409 拦截；已入校企业的三层模式取最小值语义不变。修复后本文 §一的休眠论断和阶段 1 验收结论才对全部客户端如实成立。
+
 ### 6.1、原 release.sh 链路步骤（基础设施迁移后适用，本次未走）
 
 1. 在部署机 `deploy/cloud` 下执行 `release.sh`（它串起前置检查 → 锁 → 备份 → deploy.sh 构建并启动 → 冒烟 → 写发布日志）。发布窗口选用户低峰，14 个实例在线期间 Spawner 重建会短暂断开代理连接。

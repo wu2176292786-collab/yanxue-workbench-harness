@@ -360,6 +360,8 @@ describeDb("auth HTTP integration", () => {
       YX_LITELLM_DATABASE_URL: "postgres://litellm@litellm-pg:5432/litellm",
       LITELLM_MASTER_KEY: `sk-${"t".repeat(40)}`, // 测试夹具，不是凭据
       YX_PLATFORM_CONFIG_TOKEN: "p".repeat(64), // 测试夹具
+      // 工作包 2-2：生产形态必须有 docker-api-proxy 通道配置。
+      YX_DOCKER_PROXY_URL: "http://docker-api-proxy:2375",
     });
     const secureApp = createApp({ config: secureConfig, pool });
     await new Promise((resolve) => secureApp.server.listen(0, "127.0.0.1", resolve));

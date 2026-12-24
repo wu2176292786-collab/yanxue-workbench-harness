@@ -107,6 +107,8 @@ describe("loadConfig", () => {
       YX_REDIS_URL: "redis://redis:6379/0",
       YX_LITELLM_DATABASE_URL: "postgres://litellm@litellm-pg:5432/litellm",
       YX_PLATFORM_CONFIG_TOKEN: "p".repeat(64), // 测试夹具
+      // 工作包 2-2：生产唯一 Docker 通道是 docker-api-proxy。
+      YX_DOCKER_PROXY_URL: "http://docker-api-proxy:2375",
     });
     assert.equal(ok.publicBaseUrl, "https://spawner.example.com");
     assert.equal(ok.cookieSecure, true);

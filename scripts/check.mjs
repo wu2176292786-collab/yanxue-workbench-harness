@@ -47,6 +47,25 @@ const EXTRA = [
   // 生产 compose 链校验：要 docker compose（本机没有时该步按环境不满足退出 2，记 fail——CI 必跑）。
   { id: 'repo:compose-validatable', title: '生产 compose 链可校验（变量覆盖/渲染/内网地址）', cmd: ['node', 'scripts/check-compose.mjs'] },
   { id: 'repo:compose-addresses-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-addresses.mjs', '--self-test'] },
+  // 插件供应链固定（工作包 2-4）：锁文件与 frozen 安装可复现、许可证随包分发。需要联网下 npm 包。
+  { id: 'repo:supply-chain', title: 'dsh-image-gen 供应链可复现（pnpm-lock + frozen 安装）', cmd: ['node', 'scripts/check-supply-chain.mjs'] },
+  // PG 对拍路由清单对账：src/ 扫描 ↔ catalog.mjs ↔ probes.mjs 三向一致（不连库，全平台）。
+  { id: 'repo:pgparity-catalog', title: 'PG 对拍路由清单三向对账', needs: ['study-mock/server'], cmd: ['node', 'study-mock/server/scripts/pgparity/catalog-probe.mjs'] },
+  // 预发隔离守卫的负例自测（生产 canary 复制/dotenv 异形/shell 导出穿透/
+  // HOST_ROOT 逃逸/manifest 注入/fail-closed 与自愈）。env -i 范式无平台
+  // 差异，全用例在所有平台执行。
+  { id: 'repo:staging-env-guard-selftest', title: '预发隔离守卫自测（隔离穿透与 fail-closed 负例矩阵）', cmd: ['bash', 'deploy/cloud/staging-env-guard-selftest.sh'] },
+  // 发布脚本的离线自测（2026-12-22 排练修复）：mock 仓库 + 桩，不碰生产、不需要
+  // docker daemon（docker/curl 全桩）。lib-selftest 覆盖 SIGPIPE 竞态单元行为与
+  // 证书配方；smoke-wait 覆盖 spawner 就绪等待正/负控；release-selftest 覆盖
+  // release.sh 编排（含手工必填键扫描、占位渲染、runsc 检查端到端接线）。
+  { id: 'repo:lib-selftest', title: '发布脚本共享库自测（runsc SIGPIPE 竞态 / 自签证书配方）', cmd: ['bash', 'deploy/cloud/lib-selftest.sh'] },
+  { id: 'repo:smoke-wait-selftest', title: '冒烟就绪等待自测（启动窗口正例 + 超时负控）', cmd: ['bash', 'deploy/cloud/smoke-wait-selftest.sh'] },
+  { id: 'repo:release-selftest', title: '发布流程编排自测（锁/备份门禁/前置检查/runsc 端到端）', cmd: ['bash', 'deploy/cloud/release-selftest.sh'] },
+  // release.sh 前置扫描的四张变量名单 vs 真实 compose 的 ${VAR:?} 集合：
+  // 互斥/并集覆盖/TMP_MANIFEST 写入断言（评审 P2-2——PR #40 引入第九个镜像
+  // 变量时名单漏跟、合并后所有再发布被误拦，是这条契约缺位的代价）。
+  { id: 'repo:release-env-contract', title: '发布环境变量归类契约（五名单互斥覆盖 compose :? 全集）', cmd: ['node', 'scripts/check-release-env-contract.mjs'] },
 ]
 
 const baselineFile = join(root, 'scripts/check-baseline.json')

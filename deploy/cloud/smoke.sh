@@ -33,6 +33,16 @@
 # stdout 污染、挂起与 locale 变体）。
 # 注意这条断言零成本但抓不住「接线在而运行中失灵」——那个层次只有
 # billing-gate 的证据断言能覆盖。
+#
+# ── 预发复用（2026-12-21 工作包 1-5）────────────────────────────────────
+# 用环境变量切换到另一个 compose 项目（生产默认值不变，staging-smoke.sh
+# 就是包一层这些变量的封装）：
+#   YX_SMOKE_PROJECT       compose 项目名（默认 yx-cloud）
+#   YX_SMOKE_IPBASE        tenant-net 静态 IP 前三段（默认 172.32.40）
+#   YX_SMOKE_NET           tenant-net 网络名（默认 yx-tenant-net）
+#   YX_SMOKE_PORT          caddy 对外端口（默认 9500；与 YX_INSTANCE_PUBLIC_PORT 对齐）
+#   YX_SMOKE_ENV_FILE      spawner 密钥所在的 env 文件（默认 .env）
+# 预发下 --llm-chain 打的是 mock 上游，零真实计费；生产下仍是付费探针。
 
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -48,10 +58,17 @@ done
 
 # 内测 HTTPS+自签证书：curl 全部加 -k。云上本地跑时域名不通（DNS 记录靠用户加），
 # 用 --resolve 把域名单独映射到 127.0.0.1（见 proxy_probe）。
-BASE_URL="${YX_SMOKE_BASE_URL:-https://app.anxinban.art:9500}"
+SMOKE_PROJECT="${YX_SMOKE_PROJECT:-yx-cloud}"
+SMOKE_IPBASE="${YX_SMOKE_IPBASE:-172.32.40}"
+SMOKE_NET="${YX_SMOKE_NET:-yx-tenant-net}"
+SMOKE_PORT="${YX_SMOKE_PORT:-9500}"
+SMOKE_ENV_FILE="${YX_SMOKE_ENV_FILE:-.env}"
+# 计量接线断言的 litellm 容器随项目走（--llm-chain 段在变量区之后就用到）
+export YX_SMOKE_LITELLM_CONTAINER="${YX_SMOKE_LITELLM_CONTAINER:-${SMOKE_PROJECT}-litellm-1}"
+BASE_URL="${YX_SMOKE_BASE_URL:-https://app.anxinban.art:${SMOKE_PORT}}"
 CURL="curl -k"
 # 云上本地直连：app 域映射到 127.0.0.1；公网验证时设 YX_SMOKE_RESOLVE=off
-SMOKE_RESOLVE="${YX_SMOKE_RESOLVE:-app.anxinban.art:9500:127.0.0.1}"
+SMOKE_RESOLVE="${YX_SMOKE_RESOLVE:-app.anxinban.art:${SMOKE_PORT}:127.0.0.1}"
 if [ "$SMOKE_RESOLVE" != "off" ]; then
   CURL="curl -k --resolve $SMOKE_RESOLVE"
 fi
@@ -66,16 +83,54 @@ step() { echo; echo "── $1"; }
 jg() { python3 -c "import sys,json;d=json.load(sys.stdin);print(eval('d'+sys.argv[1]))" "$2" <<<"$1" 2>/dev/null; }
 
 step "0 栈健康"
-SPAWNER_HEALTH=$($CURL -fsS --max-time 5 "$BASE_URL/healthz" 2>/dev/null) \
-  && ok "spawner /healthz" || bad "spawner /healthz" "$($CURL -sS --max-time 5 "$BASE_URL/healthz" 2>&1 | head -c 200)"
+# ── spawner 有界就绪等待（2026-12-22 Lima staging 排练发现 #6，真实生产 bug）──
+# 任何重建 spawner 容器的发布（release.sh deploy→smoke 衔接、staging-up.sh
+# --build 之后立刻 smoke）都会撞上 spawner 的启动窗口：首个请求拿到空响应/
+# 连接被拒，冒烟一次判定 FAIL，release.sh 因此把一次其实成功的发布记成
+# 失败（排练实证；约 1 分钟后手工重跑同一 smoke 即 PASS）。
+# 修法：就绪探针有界轮询——只针对「启动就绪」这一件事，就绪后的功能用例
+# 仍严格一次判定，不放宽。超时仍然 FAIL（计数照常、整体非零退出），并给出
+# 最后一次失败原因——等待不是放宽，绝不降级成跳过或放行。
+# 超时/间隔可用环境变量覆盖（selftest 用），默认值针对真实冷启动窗口。
+SPAWNER_READY_TIMEOUT="${YX_SMOKE_SPAWNER_READY_TIMEOUT:-90}"
+SPAWNER_READY_INTERVAL="${YX_SMOKE_SPAWNER_READY_INTERVAL:-2}"
+spawner_ready=0
+last_health_err=""
+ready_deadline=$(( $(date +%s) + SPAWNER_READY_TIMEOUT ))
+waited=0
+while true; do
+  # -f 保留：HTTP 错误状态（503 等）同样是「未就绪」——只认 2xx 才算就绪；
+  # 但 <head> 截断保留诊断用 stderr（连接被拒/超时/HTTP 状态都在里面）。
+  probe_err="$($CURL -fsS --max-time 5 -o /dev/null "$BASE_URL/healthz" 2>&1)"
+  if [ -z "$probe_err" ]; then
+    spawner_ready=1
+    break
+  fi
+  last_health_err="$probe_err"
+  now=$(date +%s)
+  if [ "$now" -ge "$ready_deadline" ]; then
+    break
+  fi
+  if [ "$waited" = 0 ]; then
+    echo "  spawner 尚未就绪（${probe_err%%$'\n'*}）——等待启动窗口，最多约 ${SPAWNER_READY_TIMEOUT}s（每次探测超时上限 5s）…"
+  fi
+  sleep "$SPAWNER_READY_INTERVAL"
+  waited=$((waited + SPAWNER_READY_INTERVAL))
+done
+if [ "$spawner_ready" = 1 ]; then
+  ok "spawner /healthz$([ "$waited" -gt 0 ] && echo "（等待 ${waited}s 后就绪）")"
+else
+  bad "spawner /healthz" "等待 ${SPAWNER_READY_TIMEOUT}s 仍未就绪，最后一次失败：$(printf '%s' "$last_health_err" | head -c 200)"
+fi
 
 # 网关链：宿主 → gateway-front 不通（只在 tenant 网），但从 spawner 容器内验证 GW 链。
 # 默认只做零费用接线验证（key 签发/吊销 + 模型清单）；真实上游探针只在 --llm-chain 下运行。
-MASTER_KEY="$(grep -E '^LITELLM_MASTER_KEY=' .env | tail -1 | cut -d= -f2)"
-GW_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
+# 预发复用：密钥文件与容器名/IP 前缀经 YX_SMOKE_* 切换（生产默认值不变）。
+MASTER_KEY="$(grep -E '^LITELLM_MASTER_KEY=' "$SMOKE_ENV_FILE" | tail -1 | cut -d= -f2)"
+GW_TEST=$(docker exec -e "K=$MASTER_KEY" -e "IPBASE=${SMOKE_IPBASE}" "${SMOKE_PROJECT}-spawner-1" node -e '
 const key = process.env.K;
 (async () => {
-  const gen = await fetch("http://172.32.40.10:4000/key/generate", {
+  const gen = await fetch("http://" + process.env.IPBASE + ".10:4000/key/generate", {
     method: "POST",
     headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     body: JSON.stringify({key_alias: "smoke-probe-" + Date.now(), max_budget: 0.01})
@@ -83,12 +138,12 @@ const key = process.env.K;
   if (!gen.ok) { console.log("GEN_FAIL:" + gen.status); process.exit(1) }
   const {key: vk} = await gen.json();
   // 模型清单：证明模型配置加载（读操作，零费用）
-  const models = await fetch("http://172.32.40.10:4000/v1/models", {
+  const models = await fetch("http://" + process.env.IPBASE + ".10:4000/v1/models", {
     headers: {"Authorization": "Bearer " + vk}
   });
   if (!models.ok) { console.log("MODELS_FAIL:" + models.status); process.exit(1) }
   // 用完即吊销，不留垃圾密钥
-  const del = await fetch("http://172.32.40.10:4000/key/delete", {
+  const del = await fetch("http://" + process.env.IPBASE + ".10:4000/key/delete", {
     method: "POST",
     headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     body: JSON.stringify({keys: [vk]})
@@ -97,7 +152,7 @@ const key = process.env.K;
   console.log("GW_WIRING_OK")
 })().catch(e => { console.log("ERR:" + e.message); process.exit(1) })
 ' 2>&1) || true
-if echo "$GW_TEST" | grep -q GW_WIRING_OK; then
+if grep -q GW_WIRING_OK <<<"$GW_TEST"; then
   ok "网关接线：key签发→模型清单→吊销（零模型调用）"
 else
   bad "网关接线" "$(echo "$GW_TEST" | head -c 300)"
@@ -128,6 +183,7 @@ if [ "$LLM_CHAIN" = "1" ]; then
   # 不再被命令替换静默剥离）。
   if ! python3 - <<'PYEOF' 2>/dev/null
 import json
+import os
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -139,7 +195,7 @@ CONTAINER_SNIPPET = (
 
 try:
     proc = subprocess.run(
-        ["docker", "exec", "yx-cloud-litellm-1", "python3", "-c", CONTAINER_SNIPPET],
+        ["docker", "exec", os.environ.get("YX_SMOKE_LITELLM_CONTAINER", "yx-cloud-litellm-1"), "python3", "-c", CONTAINER_SNIPPET],
         capture_output=True, text=True, timeout=8,
     )
 except Exception:
@@ -215,7 +271,7 @@ PYEOF
     exit 1
   fi
   ok "计量接线在场（litellm 钩子预算配置通过 JSON 严格单帧+格式白名单——运行态证据归 billing-gate）"
-  LLM_TEST=$(docker exec -e "K=$MASTER_KEY" yx-cloud-spawner-1 node -e '
+  LLM_TEST=$(docker exec -e "K=$MASTER_KEY" -e "IPBASE=${SMOKE_IPBASE}" "${SMOKE_PROJECT}-spawner-1" node -e '
 const key = process.env.K;
 (async () => {
   let vk = null;
@@ -223,21 +279,21 @@ const key = process.env.K;
   //（第一轮修法踩坑点）；throw 先过 finally 再落到外层 catch 统一退出。
   const die = (msg) => { console.log(msg); throw new Error("probe-abort"); };
   try {
-    const gen = await fetch("http://172.32.40.10:4000/key/generate", {
+    const gen = await fetch("http://" + process.env.IPBASE + ".10:4000/key/generate", {
       method: "POST",
       headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
       body: JSON.stringify({key_alias: "smoke-llm-probe-" + Date.now(), max_budget: 0.01})
     });
     if (!gen.ok) die("GEN_FAIL:" + gen.status);
     vk = (await gen.json()).key;
-    const chat = await fetch("http://172.32.40.10:4000/v1/chat/completions", {
+    const chat = await fetch("http://" + process.env.IPBASE + ".10:4000/v1/chat/completions", {
       method: "POST",
       headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
       body: JSON.stringify({model: "MiniMax-M3.1-Flash", messages: [{role: "user", content: "ping"}], max_tokens: 8})
     });
     const chatBody = await chat.text();
     if (!chat.ok) die("CHAT_FAIL:" + chat.status + ":" + chatBody.slice(0, 200));
-    const img = await fetch("http://172.32.40.10:4000/v1/images/generations", {
+    const img = await fetch("http://" + process.env.IPBASE + ".10:4000/v1/images/generations", {
       method: "POST",
       headers: {"Authorization": "Bearer " + vk, "Content-Type": "application/json"},
       body: JSON.stringify({model: "gpt-image-2.6-flare", prompt: "smoke", n: 1, size: "1024x1024"})
@@ -251,7 +307,7 @@ const key = process.env.K;
     // 临时虚拟密钥也必须吊销——此前只在成功路径 delete，探针失败会在
     // 密钥账本上留 max_budget=0.01 的孤儿测试密钥。
     if (vk) {
-      await fetch("http://172.32.40.10:4000/key/delete", {
+      await fetch("http://" + process.env.IPBASE + ".10:4000/key/delete", {
         method: "POST",
         headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
         body: JSON.stringify({keys: [vk]})
@@ -263,7 +319,7 @@ const key = process.env.K;
   process.exit(1)
 })
 ' 2>&1) || true
-  if echo "$LLM_TEST" | grep -q LLM_CHAIN_OK; then
+  if grep -q LLM_CHAIN_OK <<<"$LLM_TEST"; then
     ok "真实上游探针：文本+生图各一次（真实计费，操作人显式 --llm-chain）"
   else
     bad "真实上游探针" "$(echo "$LLM_TEST" | head -c 300)"
@@ -271,14 +327,14 @@ const key = process.env.K;
 fi
 
 # 研学后端：实例视角（tenant 网内的容器里 curl study-backend）
-STUDY_TEST=$(docker exec yx-cloud-spawner-1 node -e '
-fetch("http://172.32.40.11:8896/api/materials").then(r => r.json()).then(j => {
+STUDY_TEST=$(docker exec -e "IPBASE=${SMOKE_IPBASE}" "${SMOKE_PROJECT}-spawner-1" node -e '
+fetch("http://" + process.env.IPBASE + ".11:8896/api/materials").then(r => r.json()).then(j => {
   const n = Array.isArray(j) ? j.length : (j.materials || j.items || []).length;
   console.log(n > 0 ? "STUDY_OK materials=" + n : "STUDY_EMPTY");
   process.exit(0)
 }).catch(e => { console.log("ERR:" + e.message); process.exit(1) })
 ' 2>&1) || true
-echo "$STUDY_TEST" | grep -q STUDY_OK && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oP 'materials=\d+')）" \
+grep -q STUDY_OK <<<"$STUDY_TEST" && ok "研学后端物料目录（$(echo "$STUDY_TEST" | grep -oE 'materials=[0-9]+')）" \
   || bad "研学后端" "$(echo "$STUDY_TEST" | head -c 200)"
 
 if [ "$QUICK" = "1" ]; then
@@ -292,7 +348,7 @@ step "1 注册→登录→实例创建（两个用户）"
 run_user_flow() {
   local USERNAME="$1"
   local INVITE_RAW
-  INVITE_RAW=$(./invite.sh --note "smoke-$USERNAME" --uses 1 2>/dev/null | grep -oP 'YX-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}' | head -1)
+  INVITE_RAW=$(./invite.sh --note "smoke-$USERNAME" --uses 1 2>/dev/null | grep -oE 'YX-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}' | head -1)
   [ -n "$INVITE_RAW" ] || { echo "INVITE_FAIL"; return 1; }
 
   local RESP COOKIE
@@ -317,6 +373,9 @@ print('INSTANCE', inst.get('id', '?'), inst.get('status', '?'), inst.get('host',
 "
 }
 
+# 邀请码经项目对应的 spawner 容器生成（预发注入 yx-staging-spawner-1）
+export YX_INVITE_SPAWNER_CONTAINER="${SMOKE_PROJECT}-spawner-1"
+
 # 用户名加时间戳后缀：冒烟重复跑/账号残留不会撞名。
 RUN_TAG=$(date +%m%d%H%M)
 UA="smka${RUN_TAG}"
@@ -326,7 +385,7 @@ U2_OUT=$(run_user_flow "$UB")
 echo "  user1: $U1_OUT"
 echo "  user2: $U2_OUT"
 
-if echo "$U1_OUT" | grep -q "^INSTANCE" && echo "$U2_OUT" | grep -q "^INSTANCE"; then
+if grep -q "^INSTANCE" <<<"$U1_OUT" && grep -q "^INSTANCE" <<<"$U2_OUT"; then
   ok "两用户注册→登录→实例创建"
 else
   bad "用户流程" "u1=$U1_OUT u2=$U2_OUT"
@@ -343,11 +402,11 @@ proxy_probe() {
   # 公网验证期把 YX_SMOKE_RESOLVE=off 时会走真实 DNS。
   if [ "$SMOKE_RESOLVE" = "off" ]; then
     curl -ksS --max-time 15 -b "$CK" -o /dev/null -w "%{http_code}" \
-      "https://${HOST}:9500/" 2>&1
+      "https://${HOST}:${SMOKE_PORT}/" 2>&1
   else
     curl -ksS --max-time 15 -b "$CK" -o /dev/null -w "%{http_code}" \
-      --resolve "${HOST}:9500:127.0.0.1" \
-      "https://${HOST}:9500/" 2>&1
+      --resolve "${HOST}:${SMOKE_PORT}:127.0.0.1" \
+      "https://${HOST}:${SMOKE_PORT}/" 2>&1
   fi
 }
 P1=$(proxy_probe "$H1" /tmp/yx-smoke-cookie-$UA.txt)
@@ -361,27 +420,33 @@ X1=$(proxy_probe "$H2" /tmp/yx-smoke-cookie-$UA.txt)
 X2=$(proxy_probe "$H1" /tmp/yx-smoke-cookie-$UB.txt)
 [ "$X2" = "403" ] && ok "user2 访问 user1 实例被拒（403）" || bad "跨用户隔离" "user2→user1 实例 HTTP $X2（应为 403）"
 if [ "$SMOKE_RESOLVE" = "off" ]; then
-  X3=$(curl -ksS --max-time 10 -o /dev/null -w "%{http_code}" "https://${H1}:9500/" 2>&1)
+  X3=$(curl -ksS --max-time 10 -o /dev/null -w "%{http_code}" "https://${H1}:${SMOKE_PORT}/" 2>&1)
 else
-  X3=$(curl -ksS --max-time 10 -o /dev/null -w "%{http_code}" --resolve "${H1}:9500:127.0.0.1" "https://${H1}:9500/" 2>&1)
+  X3=$(curl -ksS --max-time 10 -o /dev/null -w "%{http_code}" --resolve "${H1}:${SMOKE_PORT}:127.0.0.1" "https://${H1}:${SMOKE_PORT}/" 2>&1)
 fi
 { [ "$X3" = "401" ] || [ "$X3" = "403" ] || [ "$X3" = "303" ] || [ "$X3" = "302" ]; } \
   && ok "未登录访问实例被拒/跳转（HTTP $X3）" || bad "未登录访问" "HTTP $X3"
 
 # 容器层：实例互访（nftables 应拒绝）
-INST_NET_TEST=$(docker ps --filter "label=yx.spawner.managed=true" --format '{{.Names}}' | head -2)
+INST_NET_TEST=$(docker ps --filter "label=yx.spawner.managed=true" --filter "network=${SMOKE_NET}" --format '{{.Names}}' | head -2)
 INST1=$(echo "$INST_NET_TEST" | sed -n 1p)
 INST2=$(echo "$INST_NET_TEST" | sed -n 2p)
 if [ -n "$INST1" ] && [ -n "$INST2" ] && [ "$INST1" != "$INST2" ]; then
-  IP2=$(docker inspect -f '{{with index .NetworkSettings.Networks "yx-tenant-net"}}{{.IPAddress}}{{end}}' "$INST2" 2>/dev/null)
+  IP2=$(docker inspect -f '{{with index .NetworkSettings.Networks "'"$SMOKE_NET"'"}}{{.IPAddress}}{{end}}' "$INST2" 2>/dev/null)
   # 实例间互访：应该失败（connection timeout/refused）
-  ISO=$(docker exec "$INST1" node -e "
+  ISO=$(docker exec -e "IPBASE=${SMOKE_IPBASE}" "$INST1" node -e "
 const ctl = new AbortController(); setTimeout(() => ctl.abort(), 4000);
 fetch('http://$IP2:3180/', {signal: ctl.signal})
   .then(() => { console.log('REACHABLE'); process.exit(0) })
   .catch(() => { console.log('BLOCKED'); process.exit(0) })
 " 2>/dev/null)
-  [ "$ISO" = "BLOCKED" ] && ok "实例1→实例2 网络层不可达（nftables）" || bad "实例网络隔离" "实例1→实例2: $ISO（应为 BLOCKED）"
+  if [ "${YX_SMOKE_SKIP_L2:-0}" = "1" ]; then
+    # 如实说明缺口：跳过不是因为不可测，而是预发有意不配 nftables
+    #（表名全局唯一会覆盖生产），实例间网络层互访在预发确实未隔离。
+    echo "SKIP  实例1→实例2 二层（nftables）用例——本环境无 nftables，实例二层互访未隔离（YX_SMOKE_SKIP_L2=1）；该断言必须在生产发布窗口内跑未跳过冒烟验证"
+  else
+    [ "$ISO" = "BLOCKED" ] && ok "实例1→实例2 网络层不可达（nftables）" || bad "实例网络隔离" "实例1→实例2: $ISO（应为 BLOCKED）"
+  fi
 
   # 实例→公网：internal 网络应不可达
   NET_OUT=$(docker exec "$INST1" node -e "
@@ -393,15 +458,16 @@ fetch('https://1.1.1.1/', {signal: ctl.signal})
   [ "$NET_OUT" = "BLOCKED" ] && ok "实例→公网不可达（internal tenant-net）" || bad "实例出站隔离" "实例→公网: $NET_OUT（应为 BLOCKED）"
 
   # 实例→网关：必须可达（任何 HTTP 状态都算连通）
-  GW_IN=$(docker exec "$INST1" node -e "
-fetch('http://172.32.40.10:4000/v1/models').then(r => { console.log('REACHABLE:' + r.status); process.exit(0) })
+  GW_IN=$(docker exec -e "IPBASE=${SMOKE_IPBASE}" "$INST1" node -e "
+fetch('http://'+process.env.IPBASE+'.10:4000/v1/models').then(r => { console.log('REACHABLE:' + r.status); process.exit(0) })
   .catch(e => { console.log('BLOCKED:' + e.message.slice(0,80)); process.exit(0) })
 " 2>/dev/null)
-  echo "$GW_IN" | grep -q REACHABLE && ok "实例→网关前端可达" || bad "实例→网关" "$GW_IN"
+  grep -q REACHABLE <<<"$GW_IN" && ok "实例→网关前端可达" || bad "实例→网关" "$GW_IN"
 
-  # bwrap 存活检查（Path B 终证）
+  # bwrap 存活检查（Path B 终证）：seccomp/bwrap 已部署即可验证，与 nftables
+  # 无关——不随 --skip-l2 跳过（PR #33 返修 P2-1：预发也必须测到它）。
   BWRAP=$(docker exec "$INST1" bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- /bin/true 2>&1 && echo BWRAP_OK || echo BWRAP_FAIL)
-  echo "$BWRAP" | grep -q BWRAP_OK && ok "实例内 bwrap 存活（Path B seccomp 生效）" || bad "bwrap" "$BWRAP"
+  grep -q BWRAP_OK <<<"$BWRAP" && ok "实例内 bwrap 存活（Path B seccomp 生效）" || bad "bwrap" "$BWRAP"
 else
   bad "实例容器发现" "inst1=$INST1 inst2=$INST2"
 fi

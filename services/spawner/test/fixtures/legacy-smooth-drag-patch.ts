@@ -95,3 +95,12 @@ export function shouldInspectPluginBundle(reqUrl: string | undefined): boolean {
     reqUrl.startsWith("/plugins/??")
   );
 }
+
+// ── 以下为测试夹具追加的导出（非原文件内容）────────────────────────────────
+// 原文件逐字节 frozen 自 commit 5b75e9c 的 services/spawner/src/proxy/smooth-drag-patch.ts
+//（该实现已删除）。测试用它构造「旧实现一定会改写」的 bundle 字节并自证命中。
+export const FIXTURE_ANCHORS = {
+  dragHandle: OLD_DRAG_HANDLE,
+  handlesJsx: OLD_HANDLES_JSX,
+  layoutCssTail: OLD_LAYOUT_CSS_TAIL,
+};

@@ -43,6 +43,13 @@ export interface InstanceConfig {
   /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
   network: string;
   /**
+   * 实例归属标签（2026-12-21，PR #33 返修 P0）：`yx.spawner.owner` 的值。
+   * 默认 yx-cloud；同机第二 compose 项目（预发）必须设成自己的项目名。
+   * 升级前创建的无 owner 标签容器按默认 owner（yx-cloud）处理——生产升级
+   * 后现存的未标签实例不会被对账误删。
+   */
+  owner: string;
+  /**
    * 容器运行时（TASK-4.1）：生产用 runsc（gVisor），开发/测试默认 runc
    * （Linux 开发机未必安装 runsc）。生产环境强制 runsc。
    */
@@ -152,6 +159,12 @@ export interface CreditsConfig {
   litellmAdminUrl: string;
   /** 允许通过 Docker API 重启的网关容器名；空串表示不提供「应用并重启」。 */
   litellmContainer: string;
+  /**
+   * docker-api-proxy 的基址（http://host:port，工作包 2-2）。
+   * 生产形态下 LiteLLM 重启与实例 Docker 操作都经代理；空串 = 直连 unix
+   * socket 的旧路径（仅本机开发）。
+   */
+  dockerProxyUrl: string;
   /** 云上 LiteLLM 配置文件的绝对路径（双写目标）；空串表示仅写积分库。 */
   litellmConfigPath: string;
   /** 生图记账事件 Redis Stream；与 gateway-front 约定一致。 */
@@ -430,11 +443,12 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     add("生产环境 YX_INSTANCE_RUNTIME 必须是 runsc（gVisor）；runc 只允许本机开发/测试");
   }
 
-  // Path B（R3 §6.1）：默认指向宿主机固定路径的自定义 seccomp；空串显式关闭。
-  const seccompProfile =
-    env.YX_INSTANCE_SECCOMP_PROFILE === undefined || env.YX_INSTANCE_SECCOMP_PROFILE === null
-      ? "/etc/yx/seccomp-bwrap.json"
-      : env.YX_INSTANCE_SECCOMP_PROFILE.trim();
+  // Path B（R3 §6.1）→ 工作包 2-2 变更：seccomp 不再经 spawner 传给 CLI。
+  // 生产形态下 spawner 不挂 /etc/yx（除 agent-config），profile 由
+  // docker-api-proxy sidecar 代持并在 /containers/create 强制注入——所以
+  // 这里的默认是空串（关闭客户端侧 seccomp 路径）。只有直连 docker.sock 的
+  // 本机开发场景才需要显式设置 YX_INSTANCE_SECCOMP_PROFILE。
+  const seccompProfile = (env.YX_INSTANCE_SECCOMP_PROFILE ?? "").trim();
 
   const gatewayModeRaw = env.YX_GATEWAY_MODE?.trim().toLowerCase() ?? "mock";
   let gatewayMode: InstanceConfig["gatewayMode"];
@@ -503,6 +517,16 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     add("生产环境必须设置 YX_INSTANCE_NETWORK（实例隔离网络，通常为 tenant-net）；空网络只允许本机调试");
   }
 
+  // 实例归属（2026-12-21，PR #33 返修 P0）：同一 Docker daemon 上跑多个
+  // compose 项目（生产 yx-cloud + 预发 yx-staging）时，启动对账只许清理本
+  // owner 的受管容器。空串表示默认/legacy owner——升级前创建的实例容器没有
+  // owner 标签，按默认 owner 处理，这样生产升级后现存实例不被误删。
+  const instanceOwnerRaw = env.YX_INSTANCE_OWNER?.trim() ?? "";
+  if (instanceOwnerRaw && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(instanceOwnerRaw)) {
+    add("YX_INSTANCE_OWNER 只能是小写字母/数字/连字符（如 yx-staging）");
+  }
+  const instanceOwner = instanceOwnerRaw || "yx-cloud";
+
   // ── 平台级模型/插件分发（2026-12-04）───────────────────────────
   const platformDir = env.YX_PLATFORM_DIR?.trim() || "/etc/yx/agent-config";
   if (!platformDir.startsWith("/")) {
@@ -539,6 +563,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     image: instanceImage,
     canary,
     network: instanceNetwork,
+    owner: instanceOwner,
     runtime,
     seccompProfile,
     endpointMode,
@@ -626,6 +651,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     usdPerCny: parseDecimal(env, "YX_USD_PER_CNY", 0.139, { add }, 0.0001, 1),
     litellmAdminUrl: (env.YX_LITELLM_ADMIN_URL?.trim() || "http://litellm:4000").replace(/\/+$/, ""),
     litellmContainer: env.YX_LITELLM_CONTAINER?.trim() ?? "",
+    dockerProxyUrl: (env.YX_DOCKER_PROXY_URL?.trim() ?? "").replace(/\/+$/, ""),
     litellmConfigPath: env.YX_LITELLM_CONFIG_PATH?.trim() ?? "",
     imageStreamKey: env.YX_CREDITS_IMAGE_STREAM?.trim() || "yx:credits:image",
     syncIntervalMs: parseInteger(env, "YX_CREDITS_SYNC_INTERVAL_MS", 60_000, { add }, 5_000, 3_600_000),
@@ -637,6 +663,15 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     if (credits.litellmContainer && !credits.litellmConfigPath) {
       add("配置了 YX_LITELLM_CONTAINER 但没有 YX_LITELLM_CONFIG_PATH（无处双写成本配置）");
     }
+  }
+  if (credits.dockerProxyUrl && !/^http:\/\/[a-zA-Z0-9.-]+:\d{2,5}$/.test(credits.dockerProxyUrl)) {
+    add("YX_DOCKER_PROXY_URL 必须是 http://host:port 形态（内网明文通道，不允许 https/路径）");
+  }
+  // 生产形态下 Docker 通道必须经代理（工作包 2-2）：spawner 不再挂真实
+  // docker.sock，CLI 经 DOCKER_HOST、LiteLLM 重启经 YX_DOCKER_PROXY_URL 走代理。
+  // 缺配意味着会回落到不存在的 /var/run/docker.sock——启动期就报出来，不允许半可用。
+  if (appEnv === "production" && !credits.dockerProxyUrl) {
+    add("生产环境缺少 YX_DOCKER_PROXY_URL（docker-api-proxy sidecar 地址，工作包 2-2 降权后的唯一 Docker 通道）");
   }
 
   const providerRaw = env.YX_RADAR_PROVIDER?.trim() || "none";

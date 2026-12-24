@@ -21,6 +21,8 @@ services:
       MOCK_LLM_PORT: "8899"
     volumes:
       - ./mock-llm-issue-loop.mjs:/opt/harness/mocks/mock-llm-issue-loop.mjs:ro
+    ports:
+      - "127.0.0.1:${YX_MOCK_PORT:-8899}:8899"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m
@@ -37,7 +39,7 @@ services:
     build:
       context: ../../study-mock
       dockerfile: server/Dockerfile
-    image: yx-study-backend:issueloop
+    image: ${YX_STUDY_BACKEND_IMAGE:-yx-study-backend:issueloop}
     environment:
       PORT: "8896"
       HOST: 0.0.0.0
@@ -72,6 +74,10 @@ services:
       YX_STUDY_API_BASE: http://study-backend:8896
       YX_WORKSPACE_DIR: /data/workspace
       YX_DEFAULT_LOCALE: zh
+      # 本地回归没有 Spawner 签发租户凭据：注入一个格式合法的一次性 JWT，
+      # entrypoint 会落到 /data/tenant/token，否则三个研学插件启动失败、/study/api 全 404。
+      # study-backend 跑 TENANT_AUTH_MODE=off，值的内容从不被验签，它只是占位。
+      YX_TENANT_TOKEN: ${YX_TENANT_TOKEN:-issueloop.localtoken.devsign}
     volumes:
       - instance-data:/data
     read_only: true

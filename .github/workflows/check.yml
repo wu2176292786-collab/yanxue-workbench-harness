@@ -91,6 +91,11 @@ jobs:
           cache-dependency-path: services/spawner/package-lock.json
       - name: Spawner（连数据库）
         run: node scripts/check.mjs --install --only services/spawner
+      - name: 学习引擎 PG 用例（study-mock，连数据库）
+        # learning*.test.mjs 里带 YX_TEST_DATABASE_URL 门控的 PostgreSQL 用例：本地无库时 skip，这里必须真实执行。
+        run: |
+          cd study-mock/server && npm ci --no-audit --no-fund
+          node --test --test-concurrency=1 test/learning.test.mjs test/learning-pilot.test.mjs test/learning-candidates.test.mjs test/learning-metrics.test.mjs test/learning-purge.test.mjs test/learning-eval.test.mjs
 
   manual-layout:
     # 手册排版的 Python 测试：要 python-docx 等依赖，所以单独一个任务。
@@ -118,7 +123,7 @@ jobs:
         with:
           node-version: '24'
       - run: |
-          for package in study-mock/server services/spawner plugins/study-material-design plugins/study-deck-studio plugins/study-planning; do
+          for package in study-mock/server services/spawner plugins/study-material-design plugins/study-deck-studio plugins/study-planning plugins/study-context-hub; do
             (cd "$package" && npm ci --no-audit --no-fund)
           done
       # 文字合成（batch.ts）要仓库自带字体，缺字体时后端 503 fonts_missing，验收回归会超时。
@@ -128,6 +133,10 @@ jobs:
         run: |
           npx playwright install chromium --only-shell
           npm run test:e2e
+      - name: 学习入口与企业空间浏览器回归
+        # 学习 UI e2e：learning-entry（覆盖/试点入口可见性）、learning（候选与授权交互）、learning-server（真实路由联调）。
+        working-directory: plugins/study-context-hub
+        run: npm run test:e2e
 
   compose:
     # 生产 compose 链校验：.env.example 覆盖必填变量、生产同款变量集（不含

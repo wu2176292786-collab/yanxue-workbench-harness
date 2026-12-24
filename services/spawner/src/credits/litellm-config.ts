@@ -119,6 +119,11 @@ export interface LitellmPricingSyncOptions {
   /** 健康检查基址（重启后轮询 /health/liveliness）。 */
   adminUrl: string;
   dockerSocketPath?: string;
+  /**
+   * docker-api-proxy 基址（http://host:port，工作包 2-2）。非空时重启经
+   * 代理的 TCP 通道而不是 unix socket——spawner 生产形态不再挂 docker.sock。
+   */
+  dockerProxyUrl?: string;
   logger?: (line: string) => void;
   /** 测试用：替换文件写入/容器重启。 */
   writeFileImpl?: (path: string, text: string) => Promise<void>;
@@ -188,7 +193,11 @@ export class LitellmConfigPricingSync implements PricingSync {
     }
     if (this.#options.restartImpl) return this.#options.restartImpl();
     try {
-      await dockerRestart(this.#options.containerName, this.#options.dockerSocketPath ?? "/var/run/docker.sock");
+      if (this.#options.dockerProxyUrl) {
+        await dockerRestartViaProxy(this.#options.containerName, this.#options.dockerProxyUrl);
+      } else {
+        await dockerRestart(this.#options.containerName, this.#options.dockerSocketPath ?? "/var/run/docker.sock");
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, detail: `重启容器失败：${message.slice(0, 200)}` };
@@ -218,6 +227,35 @@ function dockerRestart(container: string, socketPath: string): Promise<void> {
       },
     );
     req.on("timeout", () => req.destroy(new Error("docker API timeout")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/**
+ * 经 docker-api-proxy 的重启通道（工作包 2-2）：与 dockerRestart 同一语义，
+ * 只是走内网 TCP 代理。代理侧只放行服务端固定配置的 LiteLLM 容器名。
+ */
+export function dockerRestartViaProxy(container: string, proxyBase: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(`${proxyBase}/containers/${encodeURIComponent(container)}/restart?t=10`);
+    const req = httpRequest(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname + url.search,
+        method: "POST",
+        timeout: 30_000,
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => {
+          if (res.statusCode === 204 || res.statusCode === 200) resolve();
+          else reject(new Error(`docker proxy API HTTP ${res.statusCode ?? 0}`));
+        });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("docker proxy API timeout")));
     req.on("error", reject);
     req.end();
   });

@@ -16,9 +16,30 @@
 
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { FIXTURE_ANCHORS } from "../fixtures/legacy-smooth-drag-patch.ts";
 
 const TOKEN_PATH = "/data/dsh-home/run/launch-token";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+// 插件 bundle 夹具的两半外壳。legacy bundle 由冻结夹具 fixtures/legacy-smooth-drag-patch.ts
+//（逐字节复制自已删除的旧实现在线补丁，commit 5b75e9c）的 OLD 锚点整段拼出——旧实现
+// patchSmoothDragJs 对它必然 patched:true（测试里有自证用例），而不是只含截断片段的近似物。
+
+const PLUGIN_BUNDLE_PREFIX = 'function boot(){const root=document.getElementById("root");';
+// 兼容导出：旧调用方只用到这个片段；完整 legacy bundle 用 buildLegacyBundle()。
+const LEGACY_DRAG_HANDLE_SNIPPET = FIXTURE_ANCHORS.dragHandle.slice(0, 200);
+const PLUGIN_BUNDLE_SUFFIX = "root.textContent=bundleReady;export{boot}}";
+
+/** 「旧实现在线补丁必然改写」的完整合成 bundle：三个真实锚点 + 外壳。 */
+function buildLegacyBundle() {
+  return (
+    PLUGIN_BUNDLE_PREFIX +
+    FIXTURE_ANCHORS.dragHandle +
+    FIXTURE_ANCHORS.handlesJsx +
+    FIXTURE_ANCHORS.layoutCssTail +
+    PLUGIN_BUNDLE_SUFFIX
+  );
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -89,12 +110,28 @@ export class FakeRuntime {
   constructor(options = {}) {
     this.startupDelayMs = options.startupDelayMs ?? 0;
     this.healthy = options.healthy ?? true;
+    // 与真实 docker-runtime 对齐：实例容器创建时打上 owner 归属标签
+    //（2026-12-21，PR #33 返修 P0）。
+    this.owner = options.owner ?? "yx-cloud";
     this.containers = new Map();
     this.volumes = new Set();
     this.removedVolumes = [];
     this.creates = [];
     this.seq = 0;
     this.failNextCreate = null;
+  }
+
+  /** 测试仪表：改写某容器的 owner 标签——模拟共享 daemon 上其他项目的容器；
+   * 传 null 表示剥掉标签，模拟升级前创建的 legacy 容器。 */
+  markOwner(containerId, owner) {
+    const container = this.mustGet(containerId);
+    container.ownerLabel = owner;
+  }
+
+  /** undefined → runtime owner（创建行为）；null → 无标签；其余 → 覆盖值。 */
+  ownerLabelOf(container) {
+    if (container.ownerLabel === undefined) return this.owner;
+    return container.ownerLabel;
   }
 
   async ping() {
@@ -230,6 +267,51 @@ export class FakeRuntime {
         res.end();
         return;
       }
+      if (url.pathname.startsWith("/plugins/") && (isPage || isApi)) {
+        // 插件 bundle：?legacy=1 时返回「含旧版 DragHandle 片段」的合成 JS（即在线
+        // smooth-drag 补丁会命中的那种字节），否则返回不含该片段的普通 JS。
+        // 分块发送、不写 content-length，模拟 cordis 的流式 bundle 响应。
+        // 两份负载各带自己的 ETag 并响应 If-None-Match，用于协议级透传回归。
+        const legacy = url.searchParams.get("legacy") === "1";
+        const body = legacy
+          ? buildLegacyBundle()
+          : `${PLUGIN_BUNDLE_PREFIX}${PLUGIN_BUNDLE_SUFFIX}`;
+        const etag = `"fake-plugin-${legacy ? "legacy" : "plain"}-${Buffer.byteLength(body).toString(36)}"`;
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          res.writeHead(405, { "content-type": "text/plain" });
+          res.end("method not allowed");
+          return;
+        }
+        if (req.headers["if-none-match"] === etag) {
+          res.writeHead(304, {
+            etag,
+            "cache-control": "public, max-age=31536000, immutable",
+            "x-plugin-fixture": legacy ? "legacy" : "plain",
+          });
+          res.end();
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "application/javascript; charset=utf-8",
+          etag,
+          "cache-control": "public, max-age=31536000, immutable",
+          "x-plugin-fixture": legacy ? "legacy" : "plain",
+        });
+        if (req.method === "HEAD") {
+          res.end();
+          return;
+        }
+        const buf = Buffer.from(body, "utf8");
+        const half = Math.floor(buf.length / 2);
+        res.write(buf.subarray(0, half));
+        const timer = setTimeout(() => {
+          res.write(buf.subarray(half));
+          res.end();
+        }, 30);
+        timer.unref();
+        return;
+      }
+
       if (isPage || isApi) {
         res.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
@@ -352,6 +434,9 @@ export class FakeRuntime {
       endpoint: container.endpoint,
       labels: {
         "yx.spawner.managed": "true",
+        // ownerLabel 初值 undefined → 用 runtime owner（创建时的真实行为）；
+        // 显式 null → 无 owner 标签（升级前的 legacy 容器）。
+        ...(this.ownerLabelOf(container) ? { "yx.spawner.owner": this.ownerLabelOf(container) } : {}),
         "yx.instance-id": container.spec.instanceId,
         ...(container.spec.tenantId
           ? { "yx.tenant-id": container.spec.tenantId }
@@ -412,4 +497,4 @@ export class FakeRuntime {
   }
 }
 
-export { sleep, TOKEN_PATH };
+export { sleep, TOKEN_PATH, PLUGIN_BUNDLE_PREFIX, LEGACY_DRAG_HANDLE_SNIPPET, PLUGIN_BUNDLE_SUFFIX, buildLegacyBundle };

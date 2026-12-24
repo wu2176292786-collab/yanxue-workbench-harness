@@ -6,6 +6,7 @@
  */
 
 import { ConfigError, describeConfig, loadConfig, type SpawnerConfig } from "./config.ts";
+import { assertDockerProxyOwner } from "./docker-proxy-check.ts";
 import { redactText } from "../../shared/log-redact.ts";
 import { createPool } from "./db.ts";
 import { requireMigratedSchema } from "./migrate.ts";
@@ -87,6 +88,9 @@ function createGatewayWiring(config: SpawnerConfig): GatewayWiring {
 
 async function main(): Promise<void> {
   const config = loadConfig();
+  if (config.credits.dockerProxyUrl) {
+    await assertDockerProxyOwner(config.credits.dockerProxyUrl, config.instances.owner);
+  }
   const pool = createPool(config);
   const schemaVersion = await requireMigratedSchema(pool);
 
@@ -102,6 +106,7 @@ async function main(): Promise<void> {
       publishHost: config.instances.publishHost,
       memoryMb: config.instances.memoryMb,
       pidsLimit: config.instances.pidsLimit,
+      owner: config.instances.owner,
     }),
     keys: gateway.keys,
   });
@@ -132,6 +137,7 @@ async function main(): Promise<void> {
     configPath: config.credits.litellmConfigPath,
     containerName: config.credits.litellmContainer,
     adminUrl: config.credits.litellmAdminUrl,
+    dockerProxyUrl: config.credits.dockerProxyUrl || undefined,
   });
   const credits = new CreditsService({
     pool,

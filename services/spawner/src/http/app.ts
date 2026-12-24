@@ -38,6 +38,7 @@ import type { InstanceProxy } from "../proxy/instance-proxy.ts";
 import type { AdminService } from "../admin/service.ts";
 import type { PlatformService } from "../platform/service.ts";
 import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
+import { ProbeError, listUpstreamModels, testUpstreamModel } from "../platform/probe.ts";
 import { inspectPluginTarball, inspectPluginTarballDetails } from "../platform/plugin-package.ts";
 import type { CreditsService, PricingUpdateInput } from "../credits/service.ts";
 import { BudgetError, type CreditBudgetService } from "../credits/budget.ts";
@@ -48,7 +49,9 @@ import {
   renderAdminForbidden,
   renderAdminInstancesPage,
   renderAdminInvitesPage,
+  renderAdminModelEditPage,
   renderAdminModelsPage,
+  renderAdminRoutesPage,
   renderAdminPage,
   renderAdminBuiltinPluginPage,
   renderAdminPluginsPage,
@@ -236,6 +239,19 @@ export function createApp(deps: AppDeps): SpawnerApp {
       "content-security-policy": ADMIN_CSP,
       ...extra,
     });
+  }
+
+  // 探测接口会让服务器对外发请求，按管理员限流：每分钟最多 20 次。
+  const probeHits = new Map<string, number[]>();
+  function allowProbe(userId: string, now = Date.now()): boolean {
+    const recent = (probeHits.get(userId) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= 20) {
+      probeHits.set(userId, recent);
+      return false;
+    }
+    recent.push(now);
+    probeHits.set(userId, recent);
+    return true;
   }
 
   async function adminUser(req: IncomingMessage): Promise<SessionUser> {
@@ -822,8 +838,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (path === "/admin/models" && method === "GET") {
       await adminUser(req);
       const service = requirePlatform();
-      const [models, summary] = await Promise.all([
+      const [models, health, summary] = await Promise.all([
         service.listModels(true),
+        service.listModelHealth(),
         // 发布确认要说清会重启多少个在线工作台；读不到就显示通用文案。
         admin ? admin.summary().catch(() => null) : Promise.resolve(null),
       ]);
@@ -832,6 +849,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
         builtinText: service.builtinText(),
         builtinImage: service.builtinImage(),
         liveInstances: summary?.liveInstances ?? null,
+        health,
         flash: adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error")),
       }));
       return true;
@@ -868,6 +886,106 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
+    // 添加/调整模型时的探测：按管理员填的地址和密钥，问上游有哪些模型 / 做一次最小连通测试。
+    // 只回 JSON；密钥只在本次请求的内存里用，不落盘、不进日志、不回显。
+    // 调整已有模型时密钥可以留空：填了 modelId 就用服务器上已保存的那把密钥（不会发回浏览器）。
+    if ((path === "/admin/models/probe" || path === "/admin/models/test") && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      if (!allowProbe(user.userId)) {
+        sendJson(res, 429, { ok: false, message: "探测太频繁了，请等一分钟再试。" }, { "cache-control": "no-store" });
+        return true;
+      }
+      const form = await readForm(req, config.bodyLimitBytes);
+      const apiBase = (form.get("apiBase") ?? "").trim();
+      const modelId = (form.get("modelId") ?? "").trim();
+      let apiKey = (form.get("apiKey") ?? "").trim();
+      if (!apiKey && modelId) apiKey = (await service.readStoredKey(modelId)) ?? "";
+      const noStore = { "cache-control": "no-store" };
+      if (!apiBase || !apiKey) {
+        const message = !apiKey && modelId && apiBase
+          ? "服务器上没有找到这个模型原来的密钥，请重新填写渠道密钥。"
+          : "请先填写接口地址和 API Key（渠道密钥）。";
+        sendJson(res, 200, { ok: false, message }, noStore);
+        return true;
+      }
+      try {
+        if (path === "/admin/models/probe") {
+          const found = await listUpstreamModels({ apiBase, apiKey });
+          sendJson(res, 200, { ok: true, models: found.models, durationMs: found.durationMs }, noStore);
+        } else {
+          const result = await testUpstreamModel({
+            apiBase,
+            apiKey,
+            model: (form.get("upstreamModel") ?? "").trim(),
+            kind: form.get("kind") === "image" ? "image" : "text",
+          });
+          sendJson(res, 200, result, noStore);
+        }
+      } catch (error) {
+        // ProbeError 的文案本身就是写给管理员看的；其余错误不外泄细节（更不能带出密钥）。
+        const message = error instanceof ProbeError ? error.message : "探测失败了，请稍后再试。";
+        sendJson(res, 200, { ok: false, message, code: error instanceof ProbeError ? error.code : "internal" }, noStore);
+      }
+      return true;
+    }
+
+    // 调整已添加的模型：打开带现有配置的编辑页（密钥不回显）。
+    const editModelMatch = /^\/admin\/models\/([^/]+)\/edit$/.exec(path);
+    if (editModelMatch && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const model = await service.findModel(decodeURIComponent(editModelMatch[1]!));
+      if (!model) {
+        redirect(res, "/admin/models?error=not_found");
+        return true;
+      }
+      const summary = admin ? await admin.summary().catch(() => null) : null;
+      sendAdminHtml(res, 200, renderAdminModelEditPage({
+        model,
+        usdPerCny: service.usdPerCny(),
+        liveInstances: summary?.liveInstances ?? null,
+        flash: adminFlash(url.searchParams.get("error")),
+      }));
+      return true;
+    }
+
+    const updateModelMatch = /^\/admin\/models\/([^/]+)\/update$/.exec(path);
+    if (updateModelMatch && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const id = decodeURIComponent(updateModelMatch[1]!);
+      const form = await readForm(req, config.bodyLimitBytes);
+      const kind = form.get("kind") === "image" ? "image" : "text";
+      try {
+        await service.updateModel(id, {
+          modelName: (form.get("modelName") ?? "").trim(),
+          kind,
+          upstreamModel: (form.get("upstreamModel") ?? "").trim(),
+          apiBase: (form.get("apiBase") ?? "").trim(),
+          apiKey: (form.get("apiKey") ?? "").trim(),
+          displayPriceCny: parseMoneyField(form.get("displayPrice")) ?? 0,
+          inputPriceCny: parseMoneyField(form.get("inputPrice")),
+          outputPriceCny: parseMoneyField(form.get("outputPrice")),
+          contextWindow: parseIntField(form.get("contextWindow")),
+          maxTokens: parseIntField(form.get("maxTokens")),
+          supportsImage: kind === "image",
+        }, user.userId);
+        redirect(res, "/admin/models?ok=model_updated");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        const code = isAppError(error)
+          ? (error.code === "invalid_request"
+              ? (message.includes("正在被路由组") ? "model_in_use" : "invalid_model")
+              : error.code)
+          : "key_sync_failed";
+        redirect(res, `/admin/models/${encodeURIComponent(id)}/edit?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
     // 发布失败（例如同步存量密钥时网关抖动）后的重试入口：模型已入库，
     // 只需重新物化 + 刷新实例 + 对齐密钥。
     if (path === "/admin/models/republish" && method === "POST") {
@@ -893,8 +1011,126 @@ export function createApp(deps: AppDeps): SpawnerApp {
         await service.deleteModel(decodeURIComponent(deleteModelMatch[1]!));
         redirect(res, "/admin/models?ok=model_deleted");
       } catch (error) {
-        const code = isAppError(error) ? error.code : "internal_error";
+        const message = error instanceof Error ? error.message : "";
+        const code = isAppError(error)
+          ? (error.code === "invalid_request" && message.includes("正在被路由组") ? "model_in_use" : error.code)
+          : "internal_error";
         redirect(res, `/admin/models?error=${encodeURIComponent(code)}`);
+      }
+      return true;
+    }
+
+    // ── 路由组（主备 / 渠道池）与渠道体检（2026-12-18）──────────────
+    if (path === "/admin/routes" && method === "GET") {
+      await adminUser(req);
+      const service = requirePlatform();
+      const [groups, models, health, summary] = await Promise.all([
+        service.listRouteGroups(),
+        service.listModels(true),
+        service.listModelHealth(),
+        admin ? admin.summary().catch(() => null) : Promise.resolve(null),
+      ]);
+      let flash = adminFlash(url.searchParams.get("ok") ?? url.searchParams.get("error"));
+      if (url.searchParams.get("ok") === "health_checked") {
+        const checked = Math.max(0, Math.min(500, Number(url.searchParams.get("checked") ?? "0") || 0));
+        const bad = Math.max(0, Math.min(checked, Number(url.searchParams.get("bad") ?? "0") || 0));
+        flash = checked === 0
+          ? { kind: "ok", text: "体检完成：当前没有已添加的模型需要体检。" }
+          : {
+              kind: bad > 0 ? "err" : "ok",
+              text: `体检完成：检查了 ${checked} 个已添加模型，${checked - bad} 个正常，${bad} 个异常。结果见「模型管理」和路由组成员列表。`,
+            };
+      }
+      sendAdminHtml(res, 200, renderAdminRoutesPage({
+        groups,
+        models,
+        builtinText: service.builtinText(),
+        builtinImage: service.builtinImage(),
+        health,
+        liveInstances: summary?.liveInstances ?? null,
+        flash,
+      }));
+      return true;
+    }
+
+    // 表单里同名 checkbox（name=member）可重复出现；每个成员的优先级放在 priority:<模型名> 字段里。
+    const readRouteMembers = (form: URLSearchParams): Array<{ modelName: string; priority: number }> =>
+      form.getAll("member").map((modelName) => {
+        const raw = form.get(`priority:${modelName}`);
+        const priority = raw === null || raw.trim() === "" ? Number.NaN : Number(raw);
+        return { modelName, priority };
+      });
+    const routeGroupErrorCode = (error: unknown): string => {
+      if (isAppError(error)) {
+        if (error.code === "not_found") return "not_found";
+        if (error.code === "invalid_request") {
+          const text = error instanceof Error ? error.message : "";
+          if (text.includes("网关")) return "route_gateway_failed";
+          if (text.includes("这个名字")) return "route_name_taken";
+          return "invalid_route";
+        }
+        return error.code;
+      }
+      return "invalid_route";
+    };
+
+    if (path === "/admin/routes" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const form = await readForm(req, config.bodyLimitBytes);
+      try {
+        await service.createRouteGroup({ name: (form.get("name") ?? "").trim(), members: readRouteMembers(form) }, user.userId);
+        redirect(res, "/admin/routes?ok=route_added");
+      } catch (error) {
+        redirect(res, `/admin/routes?error=${encodeURIComponent(routeGroupErrorCode(error))}`);
+      }
+      return true;
+    }
+
+    if (path === "/admin/routes/health" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      if (!allowProbe(user.userId)) {
+        redirect(res, "/admin/routes?error=too_many_probes");
+        return true;
+      }
+      try {
+        const result = await service.checkModelsHealth();
+        redirect(res, `/admin/routes?ok=health_checked&checked=${result.checked}&bad=${result.bad}`);
+      } catch {
+        redirect(res, "/admin/routes?error=service_unavailable");
+      }
+      return true;
+    }
+
+    const updateRouteMatch = /^\/admin\/routes\/([^/]+)\/update$/.exec(path);
+    if (updateRouteMatch && method === "POST") {
+      await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      const id = decodeURIComponent(updateRouteMatch[1]!);
+      const form = await readForm(req, config.bodyLimitBytes);
+      try {
+        await service.updateRouteGroup(id, { name: "", members: readRouteMembers(form) });
+        redirect(res, "/admin/routes?ok=route_updated");
+      } catch (error) {
+        redirect(res, `/admin/routes?error=${encodeURIComponent(routeGroupErrorCode(error))}`);
+      }
+      return true;
+    }
+
+    const deleteRouteMatch = /^\/admin\/routes\/([^/]+)\/delete$/.exec(path);
+    if (deleteRouteMatch && method === "POST") {
+      await adminUser(req);
+      assertSameOrigin(req, config);
+      const service = requirePlatform();
+      try {
+        await service.deleteRouteGroup(decodeURIComponent(deleteRouteMatch[1]!));
+        redirect(res, "/admin/routes?ok=route_deleted");
+      } catch (error) {
+        redirect(res, `/admin/routes?error=${encodeURIComponent(routeGroupErrorCode(error))}`);
       }
       return true;
     }

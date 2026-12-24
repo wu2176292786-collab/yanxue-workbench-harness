@@ -25,8 +25,10 @@
   │  https://i-<随机>.i.anxinban.art:9500     （实例反代，D2 随机子域）
   ▼  TLS（Let's Encrypt 真证书，DNS-01 签发）
 yx-cloud-caddy-1 :9500（唯一对外端口）──► yx-cloud-spawner-1 :8080
-                                           │ docker.sock
-                                           ▼
+                                           │ DOCKER_HOST=tcp://docker-api-proxy:2375
+                                           ▼  （docker-net internal，仅代理+spawner 两成员）
+                                yx-cloud-docker-api-proxy-1（持真实 docker.sock，正向白名单）
+                                           │
                                 yx-tenant-net（internal，无外网路由）
                                   172.32.40.2   spawner
                                   172.32.40.10  gateway-front
@@ -117,6 +119,40 @@ python3 -I -B prepare-proof-env.py .env --a5-pilot
 ```
 
 `YX_A5_BROWSER_PROOF_KEY` 配给 Spawner 和研学后端，`YX_A5_DISPATCH_SECRET` 配给研学后端和网关前置。两个值彼此独立，也不得与通用证明相同。试点还需单独核对用户、租户、实例、固定镜像和专用目录。默认部署 `YX_STUDENT_A5_PAID_PILOT_ON` 保持默认的 `0`。本地回归使用 `bash test-prepare-proof-env.sh`，仅操作临时目录。
+
+### 研学后端 PostgreSQL 切换（2026-12-22 工作包 2-1，默认关闭）
+
+研学后端的数据面有两种存储形态：`DATABASE_URL` 未设置时走 JSONL 文件 + 内存 auth（当前生产形态）；设置后走 PostgreSQL + PG auth（boot 自动跑迁移）。compose 里 `DATABASE_URL` 用 `${YX_STUDY_PG_ON:+…}` 惰性展开接线，**默认关闭、生产行为零变化**。study-pg 是研学后端自己的库（业务七域 + auth），与 spawner-pg（实例编排）、litellm-pg（密钥账本）互不共享，只在 `internal` 的 study-net 入网、不发布宿主端口、独立卷 `study-pgdata`。
+
+**开关三态语义（重要，compose 插值只有有值/无值两种状态）**：
+
+- **关闭的唯一方式**：`YX_STUDY_PG_ON` 行不存在或为空串。此时 `DATABASE_URL`/`POSTGRES_PASSWORD` 渲染为空串，study-pg 服务因 profile 不在场不存在，后端照常走 JSONL。
+- **任何非空值都算「开」**：`YX_STUDY_PG_ON=0`、`=false`、`=空格` 全部是「开」。要关必须清空整行，不是改值。
+- **半激活态没有兜底**：开关在场而密码缺失 → `docker compose config` 阶段直接失败；开关在场而 study-pg 不在场（profile 未激活/容器停止）→ 后端如实连不上库启动失败，**绝不回落 JSONL**——回落会造成双写分裂，这是切换的生死线，不是故障。
+
+**激活三件套缺一不可**（`.env`）：
+
+```sh
+YX_STUDY_PG_ON=1
+COMPOSE_PROFILES=study-pg            # 与 a5-pilot 共存时逗号并列：a5-pilot,study-pg
+YX_STUDY_PG_PASSWORD=$(openssl rand -hex 32)   # URL 安全随机值，字符集限 [A-Za-z0-9._~-]——它内联进 postgresql:// 连接串
+```
+
+**启动顺序**：study-pg 与 study-backend 之间**故意没有 depends_on 硬依赖**（若有，关闭态下不存在的 study-pg 会拖死 study-backend）。开启时先起库待 healthy 再起后端：
+
+```sh
+docker compose … up -d study-pg        # 待 healthy（healthcheck pg_isready，最多约 150s）
+docker compose … up -d study-backend   # 偶发竞态只表现为后端重启后自愈，不会写坏数据
+```
+
+**切换的正确姿势（先验证，后切换）**：
+
+1. **预发排练**：staging 的 `staging-env-write.py` 旋钮 `YX_STUDY_PG_ON` 非空时会自动把 `study-pg` 编进 COMPOSE_PROFILES（密码独立 pin，不复制生产值）——半激活态不能靠运维记忆回避。
+2. **数据导入**：JSONL 快照导入用 `study-mock/server/scripts/import-jsonl-to-pg.mjs`（迁移先行、单事务整体回滚、`ON CONFLICT DO NOTHING` + SQL 内整行比较——**同快照重跑幂等，同键异值报错整批回滚**，从不 UPDATE/DELETE 既有业务行）。导入器只做初次装载，不做跨快照增量同步。
+3. **对拍验证**：切换前用 `study-mock/server/scripts/pgparity/` 双端对拍工具验证「同一份数据两种模式对外行为一致」（156 条路由清单全条目对账 + 探针对拍 + 阴性对照），用法见该目录 README。对拍库会被 DROP SCHEMA——只能用一次性测试库。
+4. **健康证据**：`/api/health` 的 `drivers.authStore` 如实报告 `memory`（JSONL 态）或 `postgres`（PG 态）——切换后第一件事是看它。
+
+**回滚语义（如实，不可逆性要想清楚）**：PG 态的写入**不会**回写 JSONL。开关一旦开过、后端在 PG 态接受过任何写入，再把 `YX_STUDY_PG_ON` 清空回滚，JSONL 目录里只有切换前的旧数据——PG 期间的写入全部丢失（PG 卷仍在，可再切回）。因此：切换后想保留回滚能力，窗口期内业务写入即构成沉没；安全的回滚只在「开启后验证未通过、尚无真实写入」时成立。备份照常：study-pgdata 卷纳入卷备份清单（`docker compose` 卷），导入前的 JSONL 快照本身是最好的回滚保险。
 
 ### 学生 A5 试点（2026-12-21 并入 base；第三轮评审返修后双层硬门控）
 
@@ -257,6 +293,12 @@ docker compose -f docker-compose.yml --env-file .env --env-file release-manifest
 ### 发布流程（2026-12-21 工作包 1-2）
 
 **发布（任何一次上生产的部署）走 `release.sh`，不要直接跑 `deploy.sh`。**
+**适用范围**：`release.sh` 是「已部署环境的再发布」——它的备份前置要求
+备份对象（数据卷、数据库、`/etc/yx`）已经存在，冷环境必然拒绝（这是
+「没有备份底牌不部署」的正确方向，不是缺陷）。**全新机器 / 灾难恢复的
+首次部署走 `deploy.sh`**（见下文「首次部署步骤」：它会自动生成四个分发/
+浏览器令牌并追加到 `.env`、生成自签证书），首次跑通之后的一切发布都走
+`release.sh`。
 `deploy.sh` 管「怎么构建部署」，`release.sh` 在它之上管「什么时候、谁能发、
 发前留什么底、发完怎么记」：
 
@@ -286,8 +328,16 @@ YX_OPERATOR=<你的名字> bash release.sh --mock         # 切回零费用 mock
    smoke.sh 就位、运行环境（Linux+root+docker+runsc，与 deploy.sh 硬失败面
    对齐）、构建种子 sha256 校验、build-provenance（干净+已推送）、
    A5 派生校验（write-release-manifest.sh --validate-only 纯校验：开关真值/
-   COMPOSE_PROFILES 一致性/密钥目录/镜像钉存在性）、compose config 用本批次
-   标签渲染通过、备份盘空间底线（默认 2GiB）。
+   COMPOSE_PROFILES 一致性/密钥目录/镜像钉存在性）、手工必填键静态扫描、
+   compose config 用本批次标签渲染通过、备份盘空间底线（默认 2GiB）。
+   **手工必填键扫描**（2026-12-22 排练修复）：compose 的 `:?` 必填变量分
+   三类——deploy.sh 自动生成令牌（`YX_PLATFORM_CONFIG_TOKEN`/`YX_BROWSER_TOKEN`/
+   `YX_BROWSER_PROXY_TOKEN`/`YX_BROWSER_PROOF_KEY`）缺失时用临时占位 env
+   补位渲染（不写 `.env`，前置零副作用语义不变；真实值由 deploy.sh 部署时
+   生成追加）；发布清单镜像变量由本批次临时清单供给；其余（PG 密码/
+   master key/会话与租户密钥/`YX_DECK_INTERNAL_SECRET`）是手工运维配置，
+   缺失时前置逐条点名并提示对照 `.env.example` 填写，不再让运维从一串
+   compose 插值报错里自己猜。
 3. **发布前备份**：ops/backup.sh（1-6，暖备份：两个 PG 库 + 全部数据卷 +
    /etc/yx）。产物在 `/root/yx-backups/release/`（与每日备份分开，不挤占
    保留名额；输出根经 CLI `--output-root` 传入，/etc/yx-backup.conf 无法
@@ -304,7 +354,14 @@ YX_OPERATOR=<你的名字> bash release.sh --mock         # 切回零费用 mock
    理由如上。
 4. `bash deploy.sh`（构建/起栈/迁移/nftables，含它自己的全部门禁）。
 5. **冒烟**：默认 `smoke.sh --quick`（栈健康 + 网关零费用接线验证 +
-   研学后端）。**默认冒烟零模型调用、零费用**：网关链只做 key 签发/
+   研学后端）。spawner 就绪探针是有界等待（默认 90s，间隔 2s，
+   `YX_SMOKE_SPAWNER_READY_TIMEOUT`/`_INTERVAL` 可覆盖）——重建 spawner 的
+   发布后冒烟会撞上启动窗口，等待只针对「启动就绪」这一件事，就绪后的功能
+   用例仍严格一次判定，超时仍然 FAIL 并给出最后一次失败原因（2026-12-22
+   排练实证过「发布成功却被冒烟假失败记成失败」）。启动期迁移竞态
+   （spawner 首轮「数据库表结构尚未初始化」后自愈，排练发现 #4）也被这段
+   有界等待自然覆盖——迁移完成前的 spawner 重启循环表现为未就绪，不需要
+   额外改动。**默认冒烟零模型调用、零费用**：网关链只做 key 签发/
    吊销/模型清单的接线验证（写 LiteLLM 数据库、不触上游）。`--llm-chain`
    追加真实上游探针（一次文本+一次 1024×1024 生图，生产配置下真实计费，
    与仓库「测试不生图」红线直接相关）——只能运维显式加，探针前静态断言
@@ -348,6 +405,16 @@ cd /root/yx-workbench-cloud/deploy/cloud
 [ -e .env ] || install -m 0600 .env.example .env
 bash deploy.sh    # 首次装机用 deploy.sh（备份系统未就位）；此后所有发布走 release.sh
 ```
+
+首次部署与再发布的分工（2026-12-22 排练修复后写实）：`deploy.sh` 会在
+部署时自动生成缺失的四个令牌（`YX_PLATFORM_CONFIG_TOKEN`/`YX_BROWSER_TOKEN`/
+`YX_BROWSER_PROXY_TOKEN`/`YX_BROWSER_PROOF_KEY`）并追加到 `.env`，生成
+自签通配证书（`caddy/certs/`，两份都在不覆盖、只缺一份拒绝覆盖并报错、
+两份都缺才生成），spawner 镜像用的 docker CLI
+二进制默认取宿主机 CLI（跨架构场景用 `YX_DOCKER_CLI_BINARY` 显式指定目标
+架构的静态 CLI，与 `staging-up.sh` 同一开关语义）。所以**全新机器必须先
+跑通一次 `deploy.sh`**——直接上 `release.sh` 会在备份前置被正确拒绝
+（没有卷可备份 = 没有备份底牌不部署），这不是故障。
 
 浏览器证明配置验证通过后，`deploy.sh` 继续执行下列步骤。
 
@@ -443,6 +510,185 @@ docker exec -it yx-cloud-spawner-pg-1 psql -U yx -d yx_spawner \
 「进入工作台」跳转实例子域。该页面是唯一放宽 CSP（`script-src 'unsafe-inline'`
 + `connect-src 'self'`）的页面，用于同源轮询实例 API；登录/注册/管理页仍是无脚本 CSP。
 
+
+### 预发环境（staging，2026-12-21 工作包 1-5）
+
+预发是**同一台机上的第二个 compose 项目**（`yx-staging`），与生产（`yx-cloud`）
+同时运行互不影响。它存在的理由（架构计划问题 4）：没有预发时所有变更只能
+在生产机上首次以真实形态运行——预发让「整栈起得来、冒烟过得了」这件事在
+生产部署之前就能验证。
+
+> ⚠️ **安全边界实话（2026-12-22 工作包 2-2 收口后）**：预发与生产 spawner
+> 都**不再**挂载 `/var/run/docker.sock`——全部 Docker 操作经各自栈的
+> docker-api-proxy（正向白名单 sidecar，owner 固定，跨 owner 操作拒绝/隐藏）。
+> 拿到预发 spawner 执行权**不再**等价宿主 root，也动不了生产对象。
+> **残余风险如实登记**：①两栈共享同一个宿主 daemon，代理代码自身的漏洞
+> （白名单绕过）仍是共用通道；②spawner 仍持 LITELLM_MASTER_KEY/平台签名密钥
+> 等运营必要密钥（与 docker 降权无关）。预发机器的信任等级仍按生产对待，
+> 但「预发被打穿即宿主 root」这条已关闭。
+
+**不是**独立机器、不是第二份 compose 文件：预发复用同一个
+`docker-compose.yml`，隔离全部来自插值变量偏移（生产默认值逐字节不变，
+`scripts/check-compose.mjs` 检查 12 双向断言）。隔离面：
+
+| 面 | 生产 | 预发 | 机制 |
+|---|---|---|---|
+| compose 项目 | `yx-cloud` | `yx-staging`（CLI `-p`，覆盖文件内 `name:`） | 容器/卷自动带项目前缀 |
+| 端口 | `443:9500`、`9500:9500`、`127.0.0.1:9511` | `127.0.0.1:19443/19500/19511` | `YX_CADDY_*PORTMAP`/`YX_LITELLM_ADMIN_PORT`。**预发只绑回环**，不占公网 |
+| 网络 | `yx-tenant-net` 等，`172.32.40.0/24` | `yx-staging-*-net`，`172.32.41.0/24` | `YX_NET_PREFIX`/`YX_TENANT_IPBASE`（实例的静态 IP 直连地址随插值走） |
+| 数据卷 | `yx-cloud_*` | `yx-staging_*` | compose 项目前缀，数据库/业务数据天然隔离 |
+| 宿主配置 | `/etc/yx` | `/var/lib/yx-staging/etc` | `YX_HOST_ETC` 等。预发 `provider-upstream.env` 每次 up 强制重写为 mock 值 |
+| 密钥/会话 | `.env` | `.env.staging` 全量生成物 | `.env.staging` 每次 init/up 由 `staging-env-write.py` 分类强制重写：结构强制偏移 / 密钥独立随机（固定于 `.env.staging.secrets`）/ 付费端点强制 mock / A5 强制清空 / 只有白名单旋钮保留用户值。复制生产 `.env`、手改、dotenv 异形（export/空格/引号/引号值+行尾注释）全部被纠正，重复键末行生效+警告，语法畸形拒绝启动。穷举归类表 99 键（base compose 97 个插值〔已含 COMPOSE_PROFILES〕+ handbook overlay 独有 2）见 `staging-env-write.py --print-table`。**`.env.staging.secrets` 信任边界**：它是 pin 密钥的唯一持久权威输入——升级前要为保住密钥预建它时，**只能从旧预发生成物复制，绝不能从生产 `.env` 复制**（那样预发与生产共享会话/JWT/浏览器证明签名密钥，隔离失效）；生成器对内容与生产是否不同不做校验，边界靠这条纪律。后加载的清单是**预发独立文件 `release-manifest.staging.env`**（镜像行继承生产共享清单、keydir 恒为关闭态占位，预发绝不直接消费生产共享清单——生产 A5 激活态清单的绝对密钥目录会被拒绝）；`compose_isolated` 每次调用前白名单强制校验（只允许 8 个镜像行 + `YX_A5_KEYDIR_BIND_SOURCE`，且 keydir 值必须逐字符等于 `./a5-vkey-placeholder`，其他键/值出现即 fail-closed 拒绝）|
+| 实例 | `yx-inst-*` 接入 `yx-tenant-net` | 同型命名接入 `yx-staging-tenant-net` | 实例命名池跨项目共享（已知妥协）；**归属按 owner 标签判定**（见下） |
+| 实例归属标签 | `yx.spawner.owner=yx-cloud` | `yx.spawner.owner=yx-staging` | `YX_INSTANCE_OWNER`（spawner 给自建实例容器与卷打标签；**对账清理只动自己 owner 的容器**，另一栈的容器绝不回收）。**存量兼容**：无 owner 标签的容器视为默认 owner `yx-cloud`——生产升级后老实例被原样收养，预发 spawner 永不碰无标签容器。⚠️ 卷面如实声明见下文「卷生命周期」——owner 标签在卷上目前只写不读 |
+
+**owner 标签是双栈共存的生死线**：spawner 启动对账（reconcile）语义是
+「我管理的容器里，凡是 DB 里没有行的，一律删除」。双栈同机时若只看
+`managed=true`，任何一栈重启都会把另一栈的实例当孤儿删光。owner 过滤
+保证：yx-cloud 的对账只看得见 yx-cloud（含无标签存量），yx-staging 只看
+得见 yx-staging。
+
+**卷生命周期（如实声明，2026-12-21 二审 P2）**：owner 标签在卷上**只写
+不读**——对账只清理孤儿容器，不回收任何卷；孤儿容器被清理后其卷作为
+孤儿残留（数据安全优先：宁可残留不可误删）。升级前已存在的卷不补标签；
+`removeVolume` 不做 owner 校验（其全部调用点只来自本库实例行或本次创建
+的回滚对象，不存在按标签扫描清理的路径）。孤儿卷清理由运维定期处理
+（`docker volume ls --filter label=yx.spawner.managed=true` 盘点，按 owner
+标签归属判断）。对账回收卷如果将来要做，应只对「owner 明确匹配本栈且
+无任何容器引用」的受管卷保守回收，存疑一律保留。
+
+**镜像与生产同源**：预发与生产读同一份 `release-manifest.env`（标签=提交号
+批次标签），预发验证的就是生产将跑的镜像。「先预发后生产」的发布工作流：
+
+```sh
+cd /root/yx-workbench-cloud/deploy/cloud
+bash staging-up.sh --init      # 仅首次：生成 .env.staging 与 /var/lib/yx-staging 宿主树
+bash staging-up.sh --build     # 按提交号构建（与 deploy.sh 同一批标签）并起栈
+bash staging-smoke.sh          # 完整冒烟（注册→实例→代理→隔离矩阵），mock 上游零费用
+# 冒烟通过后跑生产 deploy.sh——它重建同一批标签镜像（缓存全命中，秒级）并滚动
+bash deploy.sh
+```
+
+**日常启停**：首次在全新机器上跑 `staging-up.sh`（不带 `--build`）时，
+`release-manifest.env` 与 `release-manifest.staging.env` 都不存在会被拒绝——
+这是预期状态不是损坏：先 `bash staging-up.sh --build` 构建预发清单即可。
+`bash staging-up.sh`（起/更新，镜像沿用上次构建记录）；
+`bash staging-down.sh`（拆栈保数据）；`bash staging-down.sh --full`（连卷和
+宿主配置树一起删）。`staging-up.sh --build` 结束后实例镜像标签写在
+`staging-up.last-instance-image`（服务器本地，不进 git），后续不带 `--build`
+的起栈自动沿用。
+
+**预发冒烟**（`staging-smoke.sh`）：生产同款 smoke.sh 经环境变量切换到预发
+项目（`YX_SMOKE_PROJECT/IPBASE/NET/PORT/ENV_FILE`，生产默认值不变）。
+`--quick` 无实例层；`--skip-l2` **只**跳过依赖 nftables 的实例间二层
+互访断言（bwrap/seccomp 用例与 nftables 无关，任何模式下都照常执行）——
+且 SKIP 输出会如实写明「预发无 nftables，实例二层互访未隔离」。
+⚠️ **预发冒烟通过不能替代生产的二层验证**：未跳过的完整 smoke（含二层
+矩阵）必须在生产发布窗口内跑一遍——预发有意不配 nftables（见下），它
+永远证明不了生产的二层隔离。
+
+**有意不做 / 已知限制**：
+
+- **nftables 二层白名单预发不适用**：表名 `bridge yx_tenant` 全局唯一
+  （`deploy/security/nftables` 模板硬编码），预发应用会覆盖生产规则——
+  属范围外问题（该目录不在本工作包范围）。预发的实例互访隔离只有
+  internal 网络一层；smoke 里只有 nftables 用例受 `--skip-l2` 影响，
+  bwrap/seccomp 用例照常执行。修它需要先参数化表名（连同 verify 脚本），
+  建议单独立项。
+- **litellm 配置预发是独立副本**：litellm 的 config/hooks 挂载走
+  `YX_HOST_GATEWAY_DIR` 插值——预发指向宿主树里的副本（`staging-up.sh`
+  首次从仓库播种，之后不覆盖）。这样预发管理台改模型/价格写的是预发副本，
+  重启即生效，仓库与生产配置不受污染；生产默认值 `../gateway` 渲染逐字节
+  不变。代价：仓库网关配置的改动不会自动流进已存在的预发副本——改动后
+  手工删除 `$YX_STAGING_HOST_ROOT/gateway` 再 `staging-up.sh` 重新播种。
+- **A5 付费试点强制不承载**：`YX_A5_PILOT_ON`/`COMPOSE_PROFILES` 及全部
+  `YX_*A5*` 密钥与开关在 `.env.staging` 生成时被强制清空——复制生产 `.env`
+  也无法激活 a5-pilot（二审阻断项实测场景的直接修复）。预发渲染恒为 13
+  个服务；付费 LLM/搜索/RAG 上游端点强制 mock 值。
+- **证书复用生产的自签证书**（`./caddy/certs` 只读共享）：预发访问一律
+  `curl -k`/`--resolve` 本机形态，不签独立证书。`staging-up.sh` 每次运行
+  会在证书缺失时按与 `deploy.sh` 相同的配方（`lib-certs.sh` 唯一事实源）
+  自签补齐——全新机器「先预发后生产」不会再出现 caddy 永远 Restarting
+  （2026-12-22 排练发现 #1）；已存在不覆盖，不触碰生产激活的真证书。
+  **生成条件是三态的**：两份（wildcard.crt + wildcard.key）都不在/为空才
+  生成；两份都在就不碰；**只缺一份（半残留）时拒绝覆盖、明确失败**——
+  预发与生产共享证书目录，生产真证书若只剩一半，静默重签会把尚存那份
+  也换成自签。半残留时报错点名缺哪份，人工核实缺失原因后恢复，或确认
+  两份都可以重签再删掉现存那份重跑。
+- **内存开销**：预发全套常驻服务实测常驻约 1.9GB（工作包验证实测；
+  mem_limit 上限合计更高但通常不触及），实例另计（每个约 150-250MB）。
+  `YX_PREWARM_SIZE=0`、`YX_MAX_INSTANCES=4` 已在
+  `.env.staging` 默认调低；内存紧张的生产机考虑闲时 `staging-down.sh`。
+- **预热池与实例命名**：实例名跨项目不区分（`yx-inst-<随机>`），这是既有
+  命名设计；`staging-down.sh` 按网络归属 + `yx.spawner.managed` 标签双重
+  识别（基建容器也接入 tenant-net，只按网络会误伤——已修复），不会误删生产实例。
+
+**什么必须在预发验证**（发布工作流建议）：compose 链改动、镜像构建链改动、
+spawner 迁移/实例生命周期改动、网关/计费接线改动、新服务加入。纯插件
+（实例镜像内）改动可以直接滚动实例验证，不必走整栈预发。
+
+**混合架构验证机复现步骤**（2026-12-21 实证环境：macOS arm64 上的 Lima vz
+VM，6C/8G，docker + QEMU binfmt）。验证机架构与生产不同（arm64）时：
+
+```sh
+export YX_TARGET_PLATFORM=linux/arm64          # 大部分服务原生构建/运行
+export YX_INSTANCE_START_TIMEOUT_MS=120000     # QEMU 仿真下实例启动慢
+# study-backend/study-press 是 amd64-only（ncnn wheelhouse x86_64），
+# 必须用验证叠加层 pin 回 amd64（QEMU 仿真运行）：
+export YX_STAGING_COMPOSE_EXTRA=<仓库>/deploy/cloud/validation-overlay-mixed-arch.yml
+bash staging-up.sh --init && bash staging-up.sh --build
+# prod-sim（yx-cloud 项目）侧用同一个叠加层文件作为 -f 参数。
+```
+
+叠加层已入库：`deploy/cloud/validation-overlay-mixed-arch.yml`（仅验证用途，
+永不用于生产；生产 amd64 机器上不需要它）。注意 QEMU 仿真只验证编排/隔离
+语义，不代表生产性能；runsc（gVisor）在仿真下不可用属于已知限制。
+
+⚠️ **跨架构验证的边界写实**（2026-12-22 Lima arm64 排练实证）：gVisor runsc
+**不做架构模拟**——它只是内核拦截层，实例镜像的 CPU 架构必须与宿主一致
+（或依赖 QEMU binfmt 全仿真，那只覆盖 amd64-only 服务自身，覆盖不了
+实例层的 runsc 链路）。所以 arm64 验证机上能验证的**只有 quick 层**：
+栈健康、网关接线、研学后端、compose 编排/隔离校验。**实例层（实例创建、
+bwrap/seccomp、实例间网络二层）在 arm64 验证机上不可验证**——实例镜像
+是 amd64 而 runsc 不做架构模拟，这条链只能在生产 amd64 实机上验证。
+不要在发布验证清单里写「arm64 预发验证实例层」这种做不到的承诺。
+
+## 一·五、实例镜像盘点的正确口径（运行态兼容门槛，2026-12-22）
+
+凡是「换实例镜像」或「撤 spawner 侧实例兼容层」的发布，上线前的实例盘点必须按
+下面的口径做。只看 `docker ps` 的镜像 tag 或只查数据库都会漏，原因有三：
+
+1. **`instances` 表没有镜像列**。`migrations/001_init.sql` 的实例行只存
+   `container_id`；镜像要以容器为准：`docker inspect <container_id>`
+   的 `.Image`（运行时 digest，containerd 存储里是 `sha256:…`）与
+   `.Config.Image`（创建时用的标签）。盘点脚本必须逐行 `container_id` →
+   inspect，不得用 `docker ps` 的 tag 列代替——无标签镜像（只剩 digest 的）
+   在 ps 里显示 `<none>` 或旧 tag，会被误读。
+2. **canary pin 用户不受 `.env` 的 `YX_INSTANCE_IMAGE` 约束**。spawner 在
+   `instances/manager.ts` 里用 `pin.imageId` 覆盖实例镜像（`pin.userId` 命中
+   该实例用户时）；pin 又常是不可变 digest（`docker-runtime.ts` 对 `sha256:`
+   pin 用 `--pull=never` 并核对实际 imageId）。只改 `.env` 滚动对被 pin 的
+   用户**完全无效**——他们的实例盘点要按 pin digest 单独列出、单独处理。
+3. **预热池实例创建时就固定用当前 `YX_INSTANCE_IMAGE`**，认领时容器/镜像原样
+   继承（重建不可变）。撤兼容层时预热池里的旧镜像实例会原样发给下一个新用户，
+   必须显式回收重建（admin reclaim；回收/重建保留卷语义不动），不能假设它
+   「反正没人用」。
+
+**撤在线兼容层的两步顺序不可合并**（实例镜像内构建期修复与 spawner 在线改写
+是同一个修复的两份实现）：第一步先滚实例镜像——新镜像自带构建期补丁，
+此时 spawner 在线补丁对新实例本就不命中；第二步再重建 spawner 撤在线分支。
+同一次上线两步一起做，归因不清且窗口期内的旧实例既没滚到新镜像、又失去在线补丁。
+
+**收敛判定**：实例镜像已带构建期修复 ⇔ 镜像内 layout bundle 含标记：
+
+```sh
+docker run --rm --entrypoint sh <镜像> -c \
+  'grep -c "yx-smooth-drag-v2" /opt/harness/runtime/node_modules/@deepseek-ai/dsh-client-ui-layout/lib/client.js'
+# 输出 >= 1 即收敛；0 或 grep 报错即未收敛，须按获批窗口 stop→ensure 滚动（卷保留）
+# 或书面记录接受退化（拖拽退回每帧全屏重排——性能退化，非功能错误）。
+```
+
+
 ## 二、回滚
 
 | 粒度 | 操作 | 数据 |
@@ -498,7 +744,7 @@ cd deploy/cloud && bash deploy.sh                # 重建 yx-*:<短SHA>-amd64 �
 | 端口 | 非标准 9500 | 备案后 443 |
 | 速率限制 | **标定 v2**：2M TPM / 60 RPM（2026-12-04 返工；首轮 200k/20 误伤已修正，见下注） | 按 M6 容量实测再调 |
 | 实例上限 | 10（`YX_MAX_INSTANCES`） | 按 M6 容量实测 |
-| spawner 容器 | root 运行（docker.sock 所需） | rootless 或 socket proxy |
+| spawner 容器 | root 运行（socket proxy 已于 2026-12-22 工作包 2-2 落地：docker.sock 已移出 spawner，经 docker-api-proxy 白名单 sidecar） | 进程降权为非 root 用户 |
 | 数据库备份 | 无 | TASK-7.4 |
 | 多副本 | 不支持（进程内队列/限流，M3 R5） | DB 租约/Redis |
 | 汇率 | 0.1390 占位 | 运营确认固定值（D8） |

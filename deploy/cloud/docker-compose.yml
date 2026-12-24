@@ -19,7 +19,7 @@
 #   yx-spawner-net Spawner ↔ 自己的 PostgreSQL 的私有网段。
 #
 # 端口：只有 Spawner 9500 对外开放；LiteLLM 管理面绑 127.0.0.1:9511（排障用）。
-# 上游永远是 mock（docs/deploy/mock-openai-upstream.py），不产生任何费用。
+# 上游永远是 mock（billing-gate/mock-upstream.mjs 的服务形态），不产生任何费用。
 
 name: yx-cloud
 
@@ -40,28 +40,87 @@ x-logging: &default-logging
 # 注意 CLI --profile 路径因此不可用：带上它只会更早撞到这同一个错误。
 x-a5-profile-gate: ${YX_A5_PILOT_ON:+${COMPOSE_PROFILES:?YX_A5_PILOT_ON is set but COMPOSE_PROFILES is empty - pilot activation requires COMPOSE_PROFILES=a5-pilot in .env (CLI --profile cannot satisfy this gate)}}
 
+# study-pg（研学后端 PostgreSQL，2026-12-22 工作包 2-1）与 A5 同一哨兵范式：
+# 开关打开而 COMPOSE_PROFILES 为空时 config 期直接失败——激活契约是 .env 里写
+# COMPOSE_PROFILES=study-pg（与 a5-pilot 共存时逗号并列：a5-pilot,study-pg）。
+# compose 插值层无法检测列表内容（没有 substring 运算），哨兵只能保证
+# 「开关在场时 profile 机制也被启用」；「开关在场但 COMPOSE_PROFILES 写了别的
+# 不含 study-pg 的值」的半激活态由 scripts/check-compose.mjs 的结构断言钉住，
+# 运行时表现为 study-backend 如实连不上库而失败（切换生死线，不作 fallback）。
+x-study-pg-gate: ${YX_STUDY_PG_ON:+${COMPOSE_PROFILES:?YX_STUDY_PG_ON is set but COMPOSE_PROFILES is empty - PG switch activation requires study-pg in COMPOSE_PROFILES in .env}}
+
 networks:
   tenant-net:
-    name: yx-tenant-net
+    name: ${YX_NET_PREFIX:-yx}-tenant-net
     internal: true
     ipam:
       config:
-        - subnet: 172.32.40.0/24
+        - subnet: ${YX_TENANT_IPBASE:-172.32.40}.0/24
   egress-net:
-    name: yx-egress-net
+    name: ${YX_NET_PREFIX:-yx}-egress-net
     driver: bridge
   spawner-net:
-    name: yx-spawner-net
+    name: ${YX_NET_PREFIX:-yx}-spawner-net
     driver: bridge
     internal: true
   litellm-net:
-    name: yx-litellm-net
+    name: ${YX_NET_PREFIX:-yx}-litellm-net
+    driver: bridge
+    internal: true
+  # study-pg 专用私有网段（2026-12-22 工作包 2-1）：只有 study-backend 和
+  # study-pg 入网。PG 切换的是研学后端自己的元数据+auth，和 spawner-pg
+  # （实例编排）/litellm-pg（密钥账本）无共享；不发布宿主端口。
+  study-net:
+    name: ${YX_NET_PREFIX:-yx}-study-net
+    driver: bridge
+    internal: true
+  # docker 控制通道（2026-12-22 工作包 2-2）：只有本栈的 spawner 与
+  # docker-api-proxy 两个成员。internal、不发布任何宿主端口——同机共享
+  # Docker 网络的裸 TCP Docker API 无鉴权，所以这个网段必须是成员最少的
+  # 专用网。tenant-net/egress/litellm 网络一律不接。
+  docker-net:
+    name: ${YX_NET_PREFIX:-yx}-docker-net
     driver: bridge
     internal: true
 
 services:
+  # ── 研学数据后端的 PostgreSQL（工作包 2-1；profile study-pg 门控，默认不启动）──
+  # 惰性三层门：开关 YX_STUDY_PG_ON 为空（未设置或空串——0/false/空格都算「开」，
+  # 关闭的唯一方式是删行/置空）时，POSTGRES_PASSWORD 渲染为空串且服务因
+  # profile 不在场；开关在场时缺密码在 config 期即失败。密码必须是 URL 安全
+  # 随机值（compose DATABASE_URL 内联拼装，见 study-backend）。
+  # 启动顺序不由 depends_on 硬绑（开关关闭时依赖会拖死 study-backend——
+  # 生死线：study-pg 不得成为关闭态硬依赖）：开启时先 `up -d study-pg`
+  # 待 healthy 再起后端，偶发竞态只会表现为后端重启后自愈，不会写坏数据。
+  study-pg:
+    profiles: [study-pg]
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: study
+      POSTGRES_DB: study
+      POSTGRES_PASSWORD: ${YX_STUDY_PG_ON:+${YX_STUDY_PG_PASSWORD:?YX_STUDY_PG_PASSWORD must be set when YX_STUDY_PG_ON is set}}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U study -d study"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: "1024m"
+    pids_limit: 256
+    logging: *default-logging
+    volumes:
+      - study-pgdata:/var/lib/postgresql/data
+    networks:
+      - study-net
+
   # ── Spawner 的 PostgreSQL ────────────────────────────────────────────────
   spawner-pg:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: postgres:17-bookworm
     restart: unless-stopped
     environment:
@@ -83,6 +142,11 @@ services:
 
   # ── LiteLLM 的 PostgreSQL（密钥账本）────────────────────────────────────
   litellm-pg:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: postgres:17-bookworm
     restart: unless-stopped
     environment:
@@ -105,20 +169,34 @@ services:
 
   # ── mock 上游（唯一上游；文本+生图都不产生费用）────────────────────────
   mock-upstream:
-    image: python:3.12-alpine
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    # node 承载：mock 实现是计费门禁的 mock-upstream.mjs——图片内联 b64_json
+    #（与生产上游同形态）。不用 docs/deploy/mock-openai-upstream.py：它返回
+    # http://mock.local/* 的 URL 形态，gateway-front 的防 SSRF 内联器解析不到
+    # 该域名，全链路生图在 mock 下必然 502（mock-upstream.mjs 头部注释有载）。
+    # python mock 只服务 deploy/gateway 的独立验证脚本，compose 栈不依赖其
+    # JSONL 证据日志。已知差异：本 mock 不支持 stream 与非流式模型名录，
+    # 预发/冒烟链路均不走流式。
+    image: node:24-alpine
     restart: unless-stopped
-    command: ["python3", "/opt/mock-openai-upstream.py"]
+    command: ["node", "/opt/mock-upstream-serve.mjs"]
     environment:
       MOCK_PORT: "18899"
-    mem_limit: "128m"
+    # node 运行时基线 RSS 约 90-110MB（VM 实测 128m OOM 循环重启）；256m 有余量。
+    mem_limit: "256m"
     pids_limit: 64
     logging: *default-logging
     volumes:
-      - ../../docs/deploy/mock-openai-upstream.py:/opt/mock-openai-upstream.py:ro
+      - ./billing-gate/mock-upstream.mjs:/opt/mock-upstream.mjs:ro
+      - ./billing-gate/mock-upstream-serve.mjs:/opt/mock-upstream-serve.mjs:ro
     networks:
       - egress-net
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:18899/health',timeout=3)"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18899/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -132,14 +210,19 @@ services:
   # 镜像选择由 deploy.sh 决定（ghcr 官方 / PyPI 本地兜底），经 YX_LITELLM_IMAGE
   # 环境变量插值——不再 sed -i 就地改写本文件。第三方镜像，不参与批次标签。
   litellm:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: ${YX_LITELLM_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     env_file:
-      - /etc/yx/provider-upstream.env
+      - ${YX_HOST_ETC:-/etc/yx}/provider-upstream.env
       # LiteLLM 原生 Dashboard 的登录账号（UI_USERNAME/UI_PASSWORD，
       # 0400 root）；deploy.sh 首次部署时生成，密码不进 git/日志。
-      - /etc/yx/litellm-ui.env
+      - ${YX_HOST_ETC:-/etc/yx}/litellm-ui.env
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
       DATABASE_URL: postgresql://litellm:${YX_LITELLM_PG_PASSWORD:?set in .env}@litellm-pg:5432/litellm
@@ -164,14 +247,17 @@ services:
       # 管理台添加的模型目录；白名单 hook 按 mtime 读取，无需重启。
       YX_PLATFORM_CATALOG_PATH: /etc/yx/agent-config/catalog.json
     ports:
-      - "127.0.0.1:9511:4000"
+      - "127.0.0.1:${YX_LITELLM_ADMIN_PORT:-9511}:4000"
     mem_limit: "1536m"
     pids_limit: 256
     logging: *default-logging
     volumes:
-      - ../gateway/litellm-config.yaml:/app/config.yaml:ro
-      - ../gateway/hooks:/app/hooks:ro
-      - /etc/yx/agent-config:/etc/yx/agent-config:ro
+      # 网关配置与钩子（PR #33 返修 P2-2）：与 spawner 的定价双写目标同源
+      # YX_HOST_GATEWAY_DIR——预发读写自己的副本，预发管理台改价重启后真的生效，
+      # 生产副本不被改。默认 ../gateway 与生产逐字节一致。
+      - ${YX_HOST_GATEWAY_DIR:-../gateway}/litellm-config.yaml:/app/config.yaml:ro
+      - ${YX_HOST_GATEWAY_DIR:-../gateway}/hooks:/app/hooks:ro
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:ro
     networks:
       - egress-net
       - litellm-net
@@ -185,6 +271,11 @@ services:
 
   # ── 生图张数配额存储 ─────────────────────────────────────────────────────
   redis:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--requirepass", "${YX_REDIS_PASSWORD:?set in .env}", "--appendonly", "yes", "--appendfsync", "everysec"]
@@ -205,6 +296,11 @@ services:
 
   # ── 网关前端（契约信封/白名单/并发闸/生图配额；实例访问的网关入口）────
   gateway-front:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: gateway-front/Dockerfile
@@ -251,12 +347,12 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - /etc/yx/agent-config:/etc/yx/agent-config:ro
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:ro
       # A5 付费回执卷（默认空目录；有内容只在 pilot profile 激活后由渲染链写入）。
       - a5-paid-receipts:/var/lib/yx-a5-receipts
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.10
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.10
       egress-net: {}
     depends_on:
       - litellm
@@ -271,6 +367,11 @@ services:
   # 条数上限和审计。审计日志写 named volume（谁、搜了什么词/抓了什么 URL，
   # 不记正文）。
   web-proxy:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: web-proxy/Dockerfile
@@ -279,7 +380,7 @@ services:
     image: ${YX_WEB_PROXY_IMAGE:?set by deploy.sh in release-manifest.env}
     restart: unless-stopped
     env_file:
-      - /etc/yx/search-upstream.env
+      - ${YX_HOST_ETC:-/etc/yx}/search-upstream.env
     environment:
       YX_WEB_PROXY_PORT: "8099"
       # 与实例共用的平台统一令牌；实例侧只拿这一个值。
@@ -294,7 +395,7 @@ services:
       # 浏览器引擎（2026-12-05）：轻量抓取内容过薄时自动降级到 Chromium。
       # 浏览器容器没有默认路由；它只经本服务的 8098 CONNECT 代理出网。
       YX_BROWSER_ENABLED: "true"
-      YX_BROWSER_BASE: http://172.32.40.13:8097
+      YX_BROWSER_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.13:8097
       YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
       YX_BROWSER_PROXY_PORT: "8098"
       YX_BROWSER_PROXY_USER: yx
@@ -321,7 +422,7 @@ services:
       - web-proxy-log:/var/log/yx-web-proxy
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.12
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.12
       egress-net: {}
     depends_on:
       - browser
@@ -333,6 +434,11 @@ services:
   # 内存上限 1.5GB：实测单实例约 300–600MB，2 并发 + 系统余量在 15GB 机器上
   # 可承受（见 docs/deploy/web-browser-proxy.md §2）。
   browser:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: browser/Dockerfile
@@ -348,7 +454,7 @@ services:
       YX_BROWSER_PORT: "8097"
       YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
       YX_CHROMIUM_PATH: /usr/bin/chromium
-      YX_BROWSER_PROXY_URL: http://172.32.40.12:8098
+      YX_BROWSER_PROXY_URL: http://${YX_TENANT_IPBASE:-172.32.40}.12:8098
       YX_BROWSER_PROXY_USER: yx
       YX_BROWSER_PROXY_PASS: ${YX_BROWSER_PROXY_TOKEN:?set in .env}
       YX_BROWSER_TIMEOUT_MS: "30000"
@@ -372,7 +478,7 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=256m
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.13
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.13
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8097/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s
@@ -386,6 +492,11 @@ services:
 
   # ── 研学数据后端（mock 单机版，JSONL 存储，tenant auth optional）────────
   study-backend:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../study-mock
       dockerfile: server/Dockerfile
@@ -424,7 +535,7 @@ services:
       # 图像工作台「画面方案 / 视觉规范」用的文字模型：走内网网关（只有 MiniMax-M3.1-Flash）。
       # key 只存在于云上 .env（YX_STUDIO_LLM_KEY），不入库；没配 key 时后端自动退回固定模板。
       # 预算扣在 key 绑定的那个账号的钱包上（见 deploy/cloud/README.md）。
-      STUDIO_LLM_BASE_URL: http://172.32.40.10:4000/v1
+      STUDIO_LLM_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1
       STUDIO_LLM_MODEL: MiniMax-M3.1-Flash
       STUDIO_LLM_API_KEY: ${YX_STUDIO_LLM_KEY:-}
       # 学习引擎后台复盘（docs/plans/2026-12-21-learning-engine-graft.md）：复用上面的平台文字模型，费用由平台承担。
@@ -440,7 +551,7 @@ services:
 
       # 策划工作台的路线/车程查询：经内网 web-proxy 访问高德（密钥只在 web-proxy 进程里）。
       # 与实例共用平台统一令牌；没配时查询端点如实 503，不影响其他功能。
-      YX_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
+      YX_WEB_PROXY_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.12:8099/v1/tools
       YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
 
       # 印刷管线（2026-12-21 ncnn 超分换血上线）：素材印前处理链总开关；
@@ -449,6 +560,16 @@ services:
       YX_UPSCALE_LOCAL: "on"
       # 制版队列 spool：与 study-press 工人共享的纯 sqlite 通道。
       YX_PRESS_DIR: /press-spool
+
+      # PostgreSQL 切换（2026-12-22 工作包 2-1）：惰性开关——YX_STUDY_PG_ON
+      # 为空时本行渲染为空串，后端按「未设置 DATABASE_URL」走 JSONL+内存 auth
+      #（空串在 config.ts 是 falsy，不会把字面量/未展开文本传进连接串）；
+      # 开关在场时密码缺失在 config 期失败（内层 :?），密码正确则切 PG。
+      # 「关」的唯一方式是删行/置空 YX_STUDY_PG_ON——0/false/空格都算「开」
+      #（compose 插值不区分这些值，文档见 .env.example 与 README）。
+      # 开关在场而 study-pg 不在场（profile 未激活/容器停止）时如实连不上库、
+      # 后端启动失败——绝不回落 JSONL 造成双写分裂。
+      DATABASE_URL: ${YX_STUDY_PG_ON:+postgresql://study:${YX_STUDY_PG_PASSWORD:?YX_STUDY_PG_PASSWORD must be set when YX_STUDY_PG_ON is set}@study-pg:5432/study}
 
       # ── 学生 A5 付费试点（2026-12-21 并入；评审返修后由总开关硬门控）──────────
       # 单一硬门：YX_A5_PILOT_ON=1。所有试点接线（含常数项）都用惰性展开
@@ -466,7 +587,7 @@ services:
       YX_STUDENT_A5_PAID_PILOT_ON: ${YX_A5_PILOT_ON:+${YX_STUDENT_A5_PAID_PILOT_ON:-0}}
       YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_A5_PILOT_ON:+${YX_A5_BROWSER_PROOF_KEY:?A5 proof key required when YX_A5_PILOT_ON set}}
       YX_STUDENT_A5_DISPATCH_SECRET: ${YX_A5_PILOT_ON:+${YX_A5_DISPATCH_SECRET:?A5 dispatch secret required when YX_A5_PILOT_ON set}}
-      YX_STUDENT_A5_IMAGE_GATEWAY_URL: ${YX_A5_PILOT_ON:+http://172.32.40.10:4000/v1}
+      YX_STUDENT_A5_IMAGE_GATEWAY_URL: ${YX_A5_PILOT_ON:+http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1}
       YX_STUDENT_A5_VIRTUAL_KEY_FILE: ${YX_A5_PILOT_ON:+/run/student-a5-keys/virtual_key}
       YX_STUDENT_A5_ART_ROOT: ${YX_A5_PILOT_ON:+/data/student-a5-art}
       # 仅为 config 期硬门槛存在：开关为 1 而密钥轮换目录未配时渲染直接失败。
@@ -501,7 +622,10 @@ services:
           create_host_path: false
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.11
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.11
+      # study-net 常驻入网（PG 开关关闭时只是多了一个 internal 网段，
+      # 无任何成员可达性变化——study-pg 是唯一其他成员且默认不在场）。
+      study-net: {}
 
   # ── 制版工人（印刷 PDF 终稿渲染；2026-12-21 首部署）─────────────────
   # 安全隔离：无网络/只读/全 drop cap/no-new-privileges。与 study-backend 仅共享
@@ -509,6 +633,11 @@ services:
   # ⚠️ uid 0 偏离模板（模板为 1000）：study-backend 以 root+cap_drop ALL 运行，
   # 非 root 工人无法写 root 创建的 sqlite——硬化收口留作后续。
   study-press:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../study-mock/server
       dockerfile: artwork/press/Dockerfile
@@ -541,6 +670,11 @@ services:
   # 激活试点时先只起 a5-volume-init 完成属主修正再全量 up（README 有命令）；
   # 偶发竞态只会表现为后端/网关重启后自愈，不会写坏数据。
   a5-volume-init:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     # 不开关时展开为空串：若此时 profile 被激活（显式 --profile 或 .env 里写了
     # COMPOSE_PROFILES），compose 在 config 期直接报 invalid compose project——
     # 这是有意的 fail-fast，取代原先到 pull/start 才失败的镜像哨兵（评审 P1）。
@@ -565,6 +699,11 @@ services:
       - a5-paid-receipts:/var/lib/yx-a5-receipts
 
   a5-renderer:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     # 镜像钉硬门槛与 a5-volume-init 相同（见该处注释）；「只用已验证镜像」的
     # 原 overlay 警告不变，缺失在 config 期报错而非启动期。
     image: ${YX_A5_PILOT_ON:+${YX_A5_RENDERER_IMAGE:?set tested A5 renderer when YX_A5_PILOT_ON set}}
@@ -591,6 +730,11 @@ services:
   # 外网需求：MiniMax 文案 / 生图中转 / Bing 实景图抓取——所以挂 egress-net。
   # 数据按 租户×项目 隔离在 photo-deck-data 卷 /workspaces/<tenant>/<project>/。
   photo-deck:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../
       dockerfile: deploy/images/photo-deck/Dockerfile
@@ -633,9 +777,14 @@ services:
       egress-net: {}
       tenant-net:
         # .14：browser 已占 .13；实例 runsc 无 DNS 必须用静态 IP 直连
-        ipv4_address: 172.32.40.14
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.14
 
   caddy:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     image: caddy:2-alpine
     restart: unless-stopped
     mem_limit: "256m"
@@ -649,15 +798,79 @@ services:
       - caddy-data:/data
     ports:
       # 443 是生死线：旧机 ingress relay 把生产流量打到新机 443，丢了全站黑
-      - "443:9500"
-      - "9500:9500"
+      - "${YX_CADDY_RELAY_PORTMAP:-443:9500}"
+      - "${YX_CADDY_PORTMAP:-9500:9500}"
     networks:
       - egress-net
     depends_on:
       - spawner
 
+  # ── docker-api-proxy（工作包 2-2）：spawner 降权的唯一 Docker 通道 ───────
+  # 这是新的高权限组件：持有真实 docker.sock。隔离面：
+  # - 专用 internal 网络 docker-net 只有它和本栈 spawner 两个成员，不发布
+  #   宿主端口、不接 tenant/egress/litellm——其他容器与实例摸不到它；
+  # - 只读 rootfs、全 drop cap、no-new-privileges、无 tmpfs 外写权限；
+  # - 除 socket 与只读 seccomp JSON 外不挂任何业务文件、无任何密钥 env。
+  # owner 与实例镜像允许集是服务端固定配置（env），绝不来自请求。
+  docker-api-proxy:
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    build:
+      context: ../../services/docker-api-proxy
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: ${YX_DOCKER_PROXY_IMAGE:?set by deploy.sh in release-manifest.env}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "128m"
+    pids_limit: 64
+    logging: *default-logging
+    environment:
+      # owner 是服务端固定归属：与本栈 spawner 的 YX_INSTANCE_OWNER 必须一致，
+      # spawner 启动期会拉 /yx-proxy-meta 比对，错配即 fail-fast。
+      YX_PROXY_OWNER: ${YX_INSTANCE_OWNER:-yx-cloud}
+      YX_PROXY_TENANT_NETWORK: ${YX_NET_PREFIX:-yx}-tenant-net
+      YX_PROXY_RUNTIME: ${YX_PROXY_RUNTIME:-runsc}
+      # 实例镜像允许集 = 当前 tag + 金丝雀不可变 ID。与 spawner 侧同一插值链：
+      # 金丝雀默认只在 A5 门内，但显式钉不受限——两处必须同步演进。
+      YX_PROXY_ALLOWED_IMAGES: "${YX_INSTANCE_IMAGE:-yx-harness:untagged} ${YX_INSTANCE_CANARY_IMAGE_ID:-${YX_A5_PILOT_ON:+${YX_A5_INSTANCE_IMAGE_ID:-}}}"
+      YX_PROXY_SECCOMP_FILE: /run/seccomp/seccomp-bwrap.json
+      # LiteLLM 唯一固定重启许可：与 spawner 的 YX_LITELLM_CONTAINER 同源同值。
+      YX_PROXY_LITELLM_CONTAINER: ${YX_LITELLM_CONTAINER_NAME:-yx-cloud-litellm-1}
+      # 资源上下限：实例调参空间（spawner 侧 YX_INSTANCE_MEMORY_MB 等）必须
+      # 落在窗口内，否则合法创建被代理拒绝——放开窗口时同步改 .env。
+      YX_PROXY_MEMORY_MIN_MB: ${YX_PROXY_MEMORY_MIN_MB:-128}
+      YX_PROXY_MEMORY_MAX_MB: ${YX_PROXY_MEMORY_MAX_MB:-4096}
+      YX_PROXY_CPUS_MIN_MC: ${YX_PROXY_CPUS_MIN_MC:-100}
+      YX_PROXY_CPUS_MAX_MC: ${YX_PROXY_CPUS_MAX_MC:-8000}
+      YX_PROXY_PIDS_MIN: ${YX_PROXY_PIDS_MIN:-16}
+      YX_PROXY_PIDS_MAX: ${YX_PROXY_PIDS_MAX:-4096}
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:2375/yx-proxy-meta').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      # 高权限点：真实 daemon socket。只读挂载无意义（Docker API 是读写通道），
+      # 降权全部来自代理进程的正向白名单。
+      - /var/run/docker.sock:/var/run/docker.sock
+      # seccomp JSON 由代理代持注入（spawner 不再读这个文件）。
+      - ${YX_HOST_ETC:-/etc/yx}/seccomp-bwrap.json:/run/seccomp/seccomp-bwrap.json:ro
+    networks:
+      - docker-net
+
   # ── Spawner（注册/登录/实例调度/反代；唯一对外端口）─────────────────────
   spawner:
+    # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
+    # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
+    # compose build/up 没有第二个跨平台机制，钉在这里是唯一诚实形态。
+    # 生产 amd64 服务器上是无操作。
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
       context: ../../services
       dockerfile: spawner/Dockerfile
@@ -706,11 +919,18 @@ services:
       # YX_STUDENT_A5_PILOT_USER_ID 在门内继续兜底（评审 P2 修复）。
       YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-${YX_A5_PILOT_ON:+${YX_A5_PILOT_USER_ID:-${YX_STUDENT_A5_PILOT_USER_ID:-}}}}
       YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-${YX_A5_PILOT_ON:+${YX_A5_INSTANCE_IMAGE_ID:?pilot instance image pin required when YX_A5_PILOT_ON set}}}
-      YX_INSTANCE_RUNTIME: runsc
-      YX_INSTANCE_SECCOMP_PROFILE: /etc/yx/seccomp-bwrap.json
+      YX_INSTANCE_RUNTIME: ${YX_INSTANCE_RUNTIME:-runsc}
+      # 工作包 2-2：seccomp 不再经 spawner 传递。docker CLI 客户端侧读
+      # /etc/yx/seccomp-bwrap.json 的旧路径已废弃——spawner 不再挂 /etc/yx
+      #（除 agent-config），profile 由 docker-api-proxy 代持并在
+      # /containers/create 强制注入。YX_INSTANCE_SECCOMP_PROFILE 留空。
+      # Docker 通道：CLI 经 DOCKER_HOST 走专用 internal 网络的代理；
+      # 代理不可达 = 连接失败，没有直连回落（spawner 里根本没有 socket）。
+      DOCKER_HOST: tcp://docker-api-proxy:2375
+      YX_DOCKER_PROXY_URL: http://docker-api-proxy:2375
       YX_GATEWAY_MODE: real
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set in .env}
-      YX_GATEWAY_BASE_URL: http://172.32.40.10:4000
+      YX_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000
       # 真实链路标定 v2（2026-12-04 返工，首轮标定误伤线上用户后修正）：
       # 【RPM 60】实测 agentic 串行步速 ~31 req/min（15 请求/32.6s 与 25 请求/48.8s
       #   两组独立测量一致）；工具调用链一轮用户操作可达数倍，60 = 峰值×2 余量。
@@ -722,9 +942,9 @@ services:
       YX_RPM_LIMIT: "60"
       YX_TPM_LIMIT: "2000000"
       YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
-      YX_INSTANCE_DOMAIN: i.anxinban.art
-      YX_INSTANCE_PUBLIC_PORT: "9500"
-      YX_SESSION_COOKIE_DOMAIN: anxinban.art
+      YX_INSTANCE_DOMAIN: ${YX_INSTANCE_DOMAIN:-i.anxinban.art}
+      YX_INSTANCE_PUBLIC_PORT: ${YX_INSTANCE_PUBLIC_PORT:-9500}
+      YX_SESSION_COOKIE_DOMAIN: ${YX_SESSION_COOKIE_DOMAIN:-anxinban.art}
       # 商机雷达按北京时间每天同时限制调用次数和预估剑鱼币成本，任一为 0 则暂停新增请求。
       # 检索每页 20 币，详情每次 100 币。失败与重试计入预算，已缓存的详情不重复计入。
       # 官方公告核验单独限额，0 关闭。每次最多一次搜索和两页正文。
@@ -740,24 +960,31 @@ services:
       # 桥→photo-deck 内网共享密钥（与 photo-deck 服务同名变量必须一致）
       YX_DECK_INTERNAL_SECRET: ${YX_DECK_INTERNAL_SECRET:?set in .env}
       # 实例内 Agent 工具访问 photo-deck 的中继地址（spawner:8080 /internal/photo-deck——runsc 实证直连新端点不通）
-      YX_DECK_API_BASE: ${YX_DECK_API_BASE:-http://172.32.40.2:8080/internal/photo-deck}
-      YX_INSTANCE_ENDPOINT_MODE: container-ip
-      YX_INSTANCE_NETWORK: yx-tenant-net
-      YX_INSTANCE_MEMORY_MB: "768"
-      YX_INSTANCE_PIDS_LIMIT: "256"
-      YX_MAX_INSTANCES: "10"
-      YX_PREWARM_SIZE: "2"
+      YX_DECK_API_BASE: ${YX_DECK_API_BASE:-http://${YX_TENANT_IPBASE:-172.32.40}.2:8080/internal/photo-deck}
+      YX_INSTANCE_ENDPOINT_MODE: ${YX_INSTANCE_ENDPOINT_MODE:-container-ip}
+      YX_INSTANCE_NETWORK: ${YX_NET_PREFIX:-yx}-tenant-net
+      # 实例归属（PR #33 返修 P0）：同机多 compose 项目共用 Docker daemon 时，
+      # spawner 启动对账只许清理本 owner 的实例容器；无 owner 标签的存量容器
+      # 按默认 owner（yx-cloud）处理，生产升级不误删。
+      YX_INSTANCE_OWNER: ${YX_INSTANCE_OWNER:-yx-cloud}
+      YX_INSTANCE_MEMORY_MB: ${YX_INSTANCE_MEMORY_MB:-768}
+      YX_INSTANCE_PIDS_LIMIT: ${YX_INSTANCE_PIDS_LIMIT:-256}
+      YX_MAX_INSTANCES: ${YX_MAX_INSTANCES:-10}
+      YX_PREWARM_SIZE: ${YX_PREWARM_SIZE:-2}
       YX_IDLE_STOP_SECONDS: "1800"
+      # 实例启动超时（默认 15s 在 spawner 代码里）：compose 不注入即默认。
+      # 预发/慢速验证环境可调大（QEMU 模拟、机械盘等），生产不建议改。
+      YX_INSTANCE_START_TIMEOUT_MS: ${YX_INSTANCE_START_TIMEOUT_MS:-15000}
       # 实例内直连静态 IP（runsc 无内嵌 DNS）
-      YX_INSTANCE_GATEWAY_BASE_URL: http://172.32.40.10:4000
-      YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://172.32.40.10:4000/v1
-      YX_INSTANCE_STUDY_API_BASE: http://172.32.40.11:8896
+      YX_INSTANCE_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000
+      YX_INSTANCE_IMAGE_GATEWAY_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.10:4000/v1
+      YX_INSTANCE_STUDY_API_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.11:8896
       # 手册隔离渲染签名服务（2026-12-18）：两项配置（YX_HANDBOOK_RENDER_BASE /
       # YX_HANDBOOK_ADMIN_TOKEN）只在可选 overlay docker-compose.handbook.yml 里注入。
       # 默认链缺省即空值，spawner 按「未开通」处理，不会把手册服务地址下发给实例——
       # 不能靠「地址无人应答」实现禁用（凭据误投风险）。
       # 内网 web 代理（2026-12-05）：实例搜索/抓取走 .12；令牌复用平台分发令牌。
-      YX_INSTANCE_WEB_PROXY_BASE: http://172.32.40.12:8099/v1/tools
+      YX_INSTANCE_WEB_PROXY_BASE: http://${YX_TENANT_IPBASE:-172.32.40}.12:8099/v1/tools
       # 运营控制台 v1：用量面板数据源（文本 LiteLLM 账本 / 生图 Redis 计数）
       YX_REDIS_URL: redis://:${YX_REDIS_PASSWORD:?set in .env}@redis:6379/0
       YX_LITELLM_DATABASE_URL: postgresql://litellm:${YX_LITELLM_PG_PASSWORD:?set in .env}@litellm-pg:5432/litellm
@@ -767,7 +994,7 @@ services:
       # 全局模型/插件分发（2026-12-04）：catalog 与密钥文件都在宿主机
       # /etc/yx/agent-config（密钥 0400）；实例经内网 GET /internal/* 拉取。
       YX_PLATFORM_DIR: /etc/yx/agent-config
-      YX_PLATFORM_INTERNAL_BASE_URL: http://172.32.40.2:8080
+      YX_PLATFORM_INTERNAL_BASE_URL: http://${YX_TENANT_IPBASE:-172.32.40}.2:8080
       YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
       YX_STUDIO_BACKGROUND: ${YX_STUDIO_BACKGROUND:-off}
       YX_STUDIO_BACKGROUND_CONCURRENCY: ${YX_STUDIO_BACKGROUND_CONCURRENCY:-1}
@@ -779,7 +1006,7 @@ services:
       # 模型价格同步使用 LiteLLM 管理面（spawner 与 litellm 同在 egress-net）。
       YX_LITELLM_ADMIN_URL: http://litellm:4000
       # 定价双写：写入云上配置副本，再由管理员在页面确认重启网关生效。
-      YX_LITELLM_CONTAINER: yx-cloud-litellm-1
+      YX_LITELLM_CONTAINER: ${YX_LITELLM_CONTAINER_NAME:-yx-cloud-litellm-1}
       YX_LITELLM_CONFIG_PATH: /app/deploy-gateway/litellm-config.yaml
       YX_CREDITS_IMAGE_STREAM: yx:credits:image
       YX_CREDITS_SYNC_INTERVAL_MS: "60000"
@@ -787,28 +1014,33 @@ services:
     expose:
       - "8080"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      # 工作包 2-2（2026-12-22）：docker.sock 挂载已删除——spawner 被攻破后
+      # 不再等价宿主 root。全部 Docker 操作经 docker-net 上的 docker-api-proxy
+      # 正向白名单代理（见上方该服务注释）。
       # 灵感图镜像（2026-12-07）：公开案例库整库镜像，控制面代实例发图。
-      - /root/yx-workbench-cloud/data/inspiration-mirror:/inspiration-mirror:ro
-      # seccomp profile 由 docker CLI 在客户端侧（即本容器内）读取，
-      # 所以宿主机的 /etc/yx 必须挂进来（R3 §6.1 落地细节）。
-      - /etc/yx:/etc/yx:ro
-      # 全局模型/插件管理台需要写 catalog 与密钥文件；只放开这一个子目录，
-      # 其余密钥文件（minimax.env 等）仍保持只读。密钥文件以 0400 落盘。
-      - /etc/yx/agent-config:/etc/yx/agent-config:rw
-      # 薄积分层定价双写目标：LiteLLM 成本配置（YAML）。spawner 已有
-      # docker.sock（root 等价），此处只多给一个配置文件目录的写权限。
-      - ../gateway:/app/deploy-gateway:rw
+      - ${YX_HOST_INSPIRATION:-/root/yx-workbench-cloud/data/inspiration-mirror}:/inspiration-mirror:ro
+      # /etc/yx 父挂载已删除（工作包 2-2）：seccomp 由 docker-api-proxy 代持
+      # 注入，spawner 不再需要读它。上游模型密钥文件（provider-upstream.env /
+      # minimax/tokenfree 等）在 spawner 内不可读。只保留 agent-config 子目录：
+      # 全局模型/插件管理台需要写 catalog 与密钥文件（platform/service.ts 与
+      # radar/provider-store.ts 实读确认需要 rw），密钥文件以 0400 落盘。
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:rw
+      # 薄积分层定价双写目标：LiteLLM 成本配置（YAML）。这是计费管理台既有
+      # 权力（残余风险如实登记在 PR/交接文档），与 docker 降权无关。
+      - ${YX_HOST_GATEWAY_DIR:-../gateway}:/app/deploy-gateway:rw
     networks:
       tenant-net:
-        ipv4_address: 172.32.40.2
+        ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.2
       egress-net: {}
       spawner-net: {}
       litellm-net: {}
+      docker-net: {}
     depends_on:
       spawner-pg:
         condition: service_healthy
       gateway-front:
+        condition: service_started
+      docker-api-proxy:
         condition: service_started
 
 volumes:
@@ -816,6 +1048,10 @@ volumes:
   caddy-data:
   spawner-pgdata:
   litellm-pgdata:
+  # study-pg 独立数据卷（PG 切换目标）。默认链 study-pg 不在场时只是空卷声明，
+  # compose 对未用卷不分配成本；开启切换后卷内是全部业务元数据+auth，备份/迁移
+  # 口径见 OPS-HANDOVER 与 deploy/cloud/README。
+  study-pgdata:
   image-quota-redis:
   study-data:
   web-proxy-log:

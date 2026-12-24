@@ -8,7 +8,7 @@ import { openLearning } from './learning-browser.mjs'
 import { registerLearningRoutes } from '../../../study-mock/server/src/learning/routes.ts'
 import { JsonlContextStore } from '../../../study-mock/server/src/context/store.ts'
 import { learningConfig } from '../../../study-mock/server/src/learning/model.ts'
-import { DIRECTORY, sharedScope } from '../../../study-mock/server/src/learning/identity.ts'
+import { DIRECTORY, sharedScope, personalScope } from '../../../study-mock/server/src/learning/identity.ts'
 import { recordMetric } from '../../../study-mock/server/src/learning/metrics.ts'
 
 const fastify = createRequire(new URL('../../../study-mock/server/package.json', import.meta.url))('fastify')
@@ -137,9 +137,24 @@ test('真实路由校验方法指纹和弹窗授权，跨企业同名同版不�
     if (pilot) {
       await enroll(org)
       await store.put(sharedScope(org), 'learning_consent', 'consent', { mode: 'manual', allowedTypes: ['method'], version: 1 }, 0)
+      // 同意书绑定成员版本：个人同意种子必须带本次加入的 revision，否则按成员版本变动失效。
+      await store.put(personalScope({ org, principal }), 'learning_consent', 'consent',
+        { mode: 'manual', allowedTypes: ['method'], version: 1, membershipRevision: revision, policyRevision: 1 }, 0)
     }
     assert.ok(await store.put(DIRECTORY, 'learning_member', principal, { principal, org, role: 'editor', revision }, revision - 1))
-    await call({ path: 'methods', method: 'POST', body: { ...method, body } }, false, 201)
+    if (pilot) {
+      await call({ path: 'methods', method: 'POST', body: { ...method, body } }, false, 201)
+    } else {
+      // 全局休眠：退出试点的成员不能再写方法（403 learning_disabled）。测试所需的既有方法按「休眠前遗留数据」直接落库，
+      // 管理操作（置顶/锁定/归档/恢复）对这些遗留数据的版本绑定是本用例要验证的对象。
+      await call({ path: 'methods', method: 'POST', body: { ...method, body } }, false, 403)
+      const now = Date.now()
+      await store.put(personalScope({ org, principal }), 'learning_method', method.name, {
+        name: method.name, title: method.title, description: method.description, body, files: [],
+        state: 'active', pinned: false, locked: false, createdBy: 'user', createdAt: now, updatedAt: now, version: 1,
+        usage: { useCount: 0, viewCount: 0 },
+      }, 0)
+    }
     return (await call({ path: 'settings', client: 'pilot-v1' })).json
   }
   const current = async () => (await call({ path: 'methods/rain?full=1' })).json.method
