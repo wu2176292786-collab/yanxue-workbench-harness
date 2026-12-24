@@ -1,4 +1,6 @@
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
+import { registerCourseDrafts } from './course-drafts.ts';
+import { checkCourseDraft, courseBatch, replayCourse } from './course-receipt.ts';
 import { restore } from './restore.ts';
 import { actorOf } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
@@ -65,6 +67,8 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const doc = stored ? upgradeDoc(stored) : seedDoc(project, now());
     return { project, doc };
   };
+
+  registerCourseDrafts(app, ctx, load);
 
   const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
   const bookView = (doc: PlanningDoc, project: ProjectRecord, audience: Audience, render = false) => {
@@ -135,18 +139,37 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const key = typeof body.idempotencyKey === 'string' && /^[A-Za-z0-9_.:-]{8,80}$/.test(body.idempotencyKey) ? body.idempotencyKey : null;
     if (body.idempotencyKey !== undefined && key === null) throw new HttpError(400, 'invalid_planning', 'idempotencyKey 需要是 8–80 位的字母、数字或 _ . : -');
     const view = async (doc: PlanningDoc) => audience ? bookView(doc, project, audience) : planningView(req, project, doc);
-    if (key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
+    const batch = req.method === 'PATCH' && req.routeOptions.url === '/api/projects/:id/planning' && body.courseDraft === true
+      ? courseBatch(req, project, body, key) : null;
+    const replay = async () => {
+      if (!batch) return null;
+      const receipt = await store().courseReceipt(project.projectId, batch.batch);
+      if (!receipt) return null;
+      const latest = await load(req);
+      await ctx.assertProjectWrite(req, latest.project);
+      return replayCourse(receipt, courseBatch(req, latest.project, body, key), latest.project.projectId, latest.doc.revision);
+    };
+    const previous = await replay();
+    if (previous) return previous;
+    if (!batch && key && current.idempotency.includes(key)) return { ...await view(current), changed: false, replayed: true };
     const expected = body.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
+    if (batch) checkCourseDraft(body, current.itinerary);
     const result = await fn(current, body, actorOf(req), project);
     // 试运行：只校验、不保存。
     if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, revision: current.revision };
+    if (!result && batch) return { projectId: project.projectId, revision: current.revision, changed: false };
     if (!result) return { ...await view(current), changed: false };
-    if (key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
+    if (!batch && key) result.doc.idempotency = [...result.doc.idempotency, key].slice(-LIMITS.idempotency);
     if (!result.restored) carryStudentA5Review(current, result.doc);
-    if (!(await store().save(result.doc, expected))) throw conflict();
+    const receipt = batch ? { ...batch, expectedRevision: expected, savedRevision: result.doc.revision, savedAt: result.doc.updatedAt } : undefined;
+    if (!(await store().save(result.doc, expected, receipt))) {
+      const concurrent = await replay();
+      if (concurrent) return concurrent;
+      throw conflict();
+    }
     if (audience) return { ...bookView(result.doc, project, audience), changed: true };
     // 策划数据已经保存成功；回写项目资料失败不回滚它，只如实告诉界面，下次保存会再试。
     let projectSync: { updated: string[]; failed: boolean } = { updated: [], failed: false };
@@ -162,6 +185,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
         }
       }
     }
+    if (receipt) return { projectId: project.projectId, revision: result.doc.revision, savedRevision: receipt.savedRevision, changed: true };
     return { ...await planningView(req, project, result.doc), changed: true, projectSync, ...result.extra };
   };
 

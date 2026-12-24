@@ -342,22 +342,33 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     async execute(args: any, exec: RequestContext) {
       const path = planningPath(args.projectId)
-      const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args) }
-      // 后端按 itemId 合并旧值。即使传入 kind=course，也不能把别的行程改成课程。
-      // PATCH 仍带原 expectedRevision，核对与写入之间的并发修改由后端拒绝。
-      if (exec.access?.action === 'course' && args.itinerary?.upsert) {
+      const course = exec.access?.action === 'course'
+      const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args),
+        ...(course ? { courseDraft: true, courseProjectId: args.projectId } : {}) }
+      // 同版预查可提前拦截越权。版本已前进时仅服务端能核对原批次，绝不升级依据版本。
+      let stale = false
+      if (course && args.itinerary && Object.keys(args.itinerary).some(key => key !== 'upsert')) {
+        throw new Error('课程研发师只能增改课程行程。')
+      }
+      if (course && args.itinerary?.upsert) {
         const rows: { itemId?: string; kind?: string }[] = args.itinerary.upsert
         if (rows.some(row => row.kind !== undefined && row.kind !== 'course')) throw new Error('课程研发师只能修改课程行程。')
         const edits = rows.filter(row => row.itemId !== undefined)
         if (edits.length) {
           const current = await call('GET', path, undefined, exec)
-          if (current.projectId !== args.projectId || current.revision !== args.expectedRevision) throw new Error('策划项目或版本已变化，请重新读取。')
-          if (!edits.every(row => current.itinerary.find((item: any) => item.itemId === row.itemId)?.kind === 'course')) {
+          if (current.projectId !== args.projectId || current.revision < args.expectedRevision) throw new Error('策划项目或版本已变化，请重新读取。')
+          stale = current.revision !== args.expectedRevision
+          if (!stale && !edits.every(row => current.itinerary.find((item: any) => item.itemId === row.itemId)?.kind === 'course')) {
             throw new Error('课程研发师只能修改当前项目中的已有课程行程。')
           }
         }
       }
       const snap = await write('PATCH', path, body, exec)
+      if (stale && !snap.replayed) throw new Error('策划项目或版本已变化，请重新读取。')
+      if (course && snap.replayed) {
+        const original = snap.savedRevision ? `（第 ${snap.savedRevision} 版）` : ''
+        return writeResult(snap, `上次修改已保存${original}，没有重复写入。当前为第 ${snap.revision} 版。`, exec)
+      }
       const lead = snap.replayed ? '这次修改之前已经保存过，没有重复写入。' : snap.changed ? `已保存，策划数据现在是第 ${snap.revision} 版。${impactText(snap.impact)}` : '内容和现有数据一样，没有变化。'
       return writeResult(snap, lead, exec)
     },

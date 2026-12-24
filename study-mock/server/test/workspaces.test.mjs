@@ -443,3 +443,64 @@ test('整课锁定保护专家目标和删除，申请不改课，撤权后由�
   assert.equal(history.at(-1).by, 'user:' + admin.user.id);
   assert.ok(history.every(e => e.at > 0 && e.itemId === itemId));
 });
+
+test('私有课程草稿仅同一成员可见，旧版本不能覆盖，撤权后旧入口失效', async t => {
+  const f = await fixture();
+  t.after(() => f.app.close());
+  const a = await f.login('13800009001');
+  const team = f.checked(await f.req('POST', '/api/workspaces', { name: '合作组' }, a.token), 201).workspace;
+  const invite = f.checked(await f.req('POST', `/api/workspaces/${team.id}/invites`,
+    { phone: '13800009002', role: 'editor' }, a.token), 201);
+  const b = await f.login('13800009002');
+  f.checked(await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, b.token), 200);
+  const project = f.checked(await f.req('POST', '/api/projects', { name: '湿地', workspaceId: team.id }, a.token), 201).project;
+  const path = `/api/projects/${project.projectId}/planning/course-drafts`;
+  const body = { values: { kind: 'course', title: '试拟' }, day: 1, baseRevision: 0 };
+  const { draft } = f.checked(await f.req('POST', path, body, b.token), 200);
+  const device = await f.loginDirect('13800009002');
+  const read = token => f.req('GET', path, undefined, token);
+  assert.deepEqual(f.checked(await read(a.token), 200).drafts, []);
+  assert.deepEqual(f.checked(await read(device.token), 200).drafts, [draft]);
+  const ref = { version: draft.version, taskId: draft.taskId };
+  f.checked(await f.req('POST', path + '/discard', ref, a.token), 404);
+  const update = (title, token) => f.req('POST', path, { ...body, ...ref, values: { kind: 'course', title } }, token);
+  const results = await Promise.all([update('鸟类', device.token), update('昆虫', b.token)]);
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 409]);
+  f.checked(await f.req('POST', path + '/discard', ref, b.token), 409);
+  f.checked(await f.req('DELETE', `/api/workspaces/${team.id}/members/${b.user.id}`, undefined, a.token), 200);
+  f.checked(await read(device.token), 404);
+  f.checked(await update('哺乳动物', device.token), 404);
+});
+
+test('课程回执只允许原主体核对，降为只读后停止返回结果', async t => {
+  const f = await fixture();
+  t.after(() => f.app.close());
+  const owner = await f.login('13800006001');
+  const team = f.checked(await f.req('POST', '/api/workspaces', { name: '课程团队' }, owner.token), 201).workspace;
+  const invite = f.checked(await f.req('POST', `/api/workspaces/${team.id}/invites`,
+    { phone: '13800006002', role: 'editor' }, owner.token), 201);
+  const editor = await f.login('13800006002');
+  f.checked(await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, editor.token), 200);
+  const { projectId } = f.checked(await f.req('POST', '/api/projects',
+    { name: '湿地观察', workspaceId: team.id }, owner.token), 201).project;
+  const path = `/api/projects/${projectId}/planning`;
+  const before = { NODE_ENV: process.env.NODE_ENV, YX_LOCAL_TRUST_BROWSER: process.env.YX_LOCAL_TRUST_BROWSER };
+  try {
+    Object.assign(process.env, { NODE_ENV: 'test', YX_LOCAL_TRUST_BROWSER: '1' });
+    f.checked(await f.req('POST', path + '/ahead', { expectedRevision: 0, through: 'curriculum' }, owner.token), 200);
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  const save = token => f.req('PATCH', path, {
+    courseDraft: true, courseProjectId: projectId, expectedRevision: 1, idempotencyKey: 'course-identity',
+    itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '10:00', title: '观察候鸟' }] },
+  }, token, { 'x-yx-actor': 'agent' });
+  assert.equal(f.checked(await save(editor.token), 200).savedRevision, 2);
+  assert.equal(f.checked(await save(owner.token), 409).savedRevision, undefined);
+  f.checked(await f.req('PATCH', `/api/workspaces/${team.id}/members/${editor.user.id}`, { role: 'viewer' }, owner.token), 200);
+  assert.equal(f.checked(await save(editor.token), 403).savedRevision, undefined);
+  assert.equal(f.checked(await f.req('GET', path, undefined, owner.token), 200).revision, 2);
+});

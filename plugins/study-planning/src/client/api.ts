@@ -268,7 +268,22 @@ export interface Handbook {
   chapterFacts?: Record<string, string>
 }
 export type Version = Pick<Snapshot, 'revision' | 'updatedAt' | 'updatedBy'>
+export interface CourseDraft {
+  taskId: string
+  version: string
+  baseRevision: number
+  day: number
+  itemId: string | null
+  original: Record<string, string>
+  values: Record<string, string>
+  editedAt: number
+  expiresAt: number
+}
+const draftPath = (id: string) => `projects/${encodeURIComponent(id)}/planning/course-drafts`
 export const planningApi = {
+  drafts: (id: string) => request<{ drafts: CourseDraft[] }>('GET', draftPath(id)),
+  keepDraft: (id: string, body: Record<string, unknown>) => request<{ draft: CourseDraft }>('POST', draftPath(id), body),
+  discardDraft: (id: string, { taskId, version }: CourseDraft) => request('POST', draftPath(id) + '/discard', { taskId, version }),
   history: (id: string) => request<{ versions: Version[] }>('GET', `projects/${encodeURIComponent(id)}/planning/history`),
   handbook: (id: string, audience: Audience) => request<Handbook>('GET', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`),
   saveHandbook: (id: string, audience: Audience, body: { expectedRevision: number; chapters: Record<string, string>; keep?: string[] }) =>

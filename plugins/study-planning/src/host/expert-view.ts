@@ -128,6 +128,8 @@ export function expertPlan(snap: any, access: PlanningAccess, includeProposal: b
 
 export function expertReceipt(snap: any, { action }: PlanningAccess) {
   const receipt = fields(snap, receiptFields)
+  if (action === 'course' && Number.isSafeInteger(snap.savedRevision) && snap.savedRevision > 0 &&
+    snap.savedRevision <= snap.revision) receipt.savedRevision = snap.savedRevision
   if (action === 'handbook' && snap.artifact) {
     receipt.artifact = fields(snap.artifact, ['artifactId', 'type', 'version', 'inputRevision', 'handbookVersion', 'stale', 'reviewStatus'])
   }
@@ -186,6 +188,8 @@ function courseConfirmation(restricted: unknown) {
 
 export function expertError(code: unknown, status: number, restricted?: unknown) {
   switch (code) {
+    case 'invalid_course_draft': return '课程研发师只能新增课程、修改已有课程和教学内容。'
+    case 'course_batch_conflict': return '课程修改批次不匹配，请核对原修改内容与版本。'
     case 'course_confirmation_required': return courseConfirmation(restricted)
     case 'confirmed_field': return '已确认的需求只能由用户本人修改。'
     case 'user_only': return '此操作需要用户本人在策划工作台完成。'
