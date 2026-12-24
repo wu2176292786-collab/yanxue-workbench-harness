@@ -128,7 +128,7 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   await page.route('**/*', route => {
     const u = new URL(route.request().url())
     if (fault && /^\/study\/api\/projects\/[^/]+\/planning(?:\/revision)?$/.test(u.pathname)) return route.abort()
-    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:course-lock|course-drafts(?:\/(?:discard|suggestions))?|ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
+    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:course-lock|course-drafts(?:\/(?:discard|suggestions|save|rebase))?|ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
       blocked.push(u.pathname)
       return route.abort()
     }

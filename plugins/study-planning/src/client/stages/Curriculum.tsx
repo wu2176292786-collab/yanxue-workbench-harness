@@ -82,11 +82,13 @@ export function CurriculumStage({ ctx, target }: { ctx: StudioCtx; target?: Draf
   const days = Math.max(snap.tripDays ?? 0, ...snap.itinerary.map(i => i.day), 1)
   const startDate = snap.requirements.startDate?.value
   const keep = (day: number, itemId?: string) => async (values: Record<string, string>) => {
+    if (!ctx.isCurrent()) return false
     setWorking(true)
     setNotice('')
     try {
       const { draft } = await planningApi.keepDraft(project, { day, itemId, values, baseRevision: basis,
         taskId: resume?.taskId, version: resume?.version })
+      if (!ctx.isCurrent()) return false
       setDrafts(list => [draft, ...list.filter(d => d.taskId !== draft.taskId)])
       return true
     } catch (e) { setNotice(errText(e)); return false }
@@ -94,6 +96,7 @@ export function CurriculumStage({ ctx, target }: { ctx: StudioCtx; target?: Draf
   }
   const check = async (draft: CourseDraft) => {
     const { drafts: fresh } = await planningApi.drafts(project)
+    if (!ctx.isCurrent()) throw new ChangedDraft('项目已切换。')
     setDrafts(fresh)
     const current = fresh.find(d => d.taskId === draft.taskId)
     if (!current || current.expiresAt <= Date.now() || current.version !== draft.version) throw new ChangedDraft('草稿已变更或失效，请重新核对。')
@@ -101,38 +104,56 @@ export function CurriculumStage({ ctx, target }: { ctx: StudioCtx; target?: Draf
   }
   const discard = async (draft: CourseDraft) => {
     await planningApi.discardDraft(project, draft)
+    if (!ctx.isCurrent()) return
     setDrafts(list => list.filter(d => d.taskId !== draft.taskId))
   }
   const action = async (draft: CourseDraft, mode: Action) => {
+    if (!ctx.isCurrent()) return false
     setWorking(true)
     setNotice('')
     setExpanded('')
     try {
       if (mode === 'discard') return await discard(draft)
-      const current = await check(draft)
+      const current = mode === 'rebase' ? (await planningApi.rebaseDraft(project, draft, snap.revision)).draft : await check(draft)
+      if (!ctx.isCurrent() || current.expiresAt <= Date.now()) return
+      if (mode === 'rebase') setDrafts(list => list.map(d => d.taskId === current.taskId ? current : d))
       if (mode === 'diff') return setExpanded(expanded === current.taskId ? '' : current.taskId)
       setBasis(current.baseRevision)
       setResume(current)
     } catch (e) {
       setNotice(errText(e))
-      if (mode === 'discard' || !(e instanceof ChangedDraft)) setDrafts([])
+      if (!(e instanceof ChangedDraft) && ctx.isCurrent()) {
+        setDrafts([])
+        ctx.refreshSnapshot()
+        try { const result = await planningApi.drafts(project); if (ctx.isCurrent()) setDrafts(result.drafts) } catch { /* 无权时保持隐藏 */ }
+      }
     }
     finally { setWorking(false) }
   }
   const save = (day: number, itemId?: string) => async (values: Record<string, string>) => {
+    if (!ctx.isCurrent()) return false
     setWorking(true)
     setNotice('')
     try {
-      if (resume) await check(resume)
-      if (!await ctx.patch({
+      if (resume) {
+        if (resume.expiresAt <= Date.now()) throw new ChangedDraft('草稿已到期。')
+        const ok = await ctx.post('course-drafts/save', {
+          taskId: resume.taskId, version: resume.version, expectedRevision: basis, values,
+        })
+        if (!ctx.isCurrent()) return false
+        if (ok) setDrafts(list => list.filter(d => d.taskId !== resume.taskId))
+        else if (['draft_unavailable', 'draft_conflict', 'forbidden', 'not_found'].includes(ctx.lastFailure()?.code ?? '')) {
+          setResume(null)
+          setDrafts([])
+          const fresh = await planningApi.drafts(project)
+          if (ctx.isCurrent()) setDrafts(fresh.drafts)
+        }
+        return ok
+      }
+      return await ctx.patch({
         expectedRevision: basis,
         itinerary: { upsert: [{ ...(itemId ? { itemId } : {}), day, ...Object.fromEntries(TEXT_KEYS.map(key => [key, values[key]?.trim() ? values[key]!.trim() : null])) }] },
-      })) return false
-      if (resume) {
-        try { await discard(resume) }
-        catch { setNotice('项目已保存，草稿未清除，请核对后再放弃。') }
-      }
-      return true
+      })
     } catch (e) { setNotice(errText(e)); setResume(null); setDrafts([]); return false }
     finally { setWorking(false) }
   }
@@ -149,7 +170,7 @@ export function CurriculumStage({ ctx, target }: { ctx: StudioCtx; target?: Draf
     {target?.kind !== 'course' && <CourseSuggestions key={project} ctx={ctx} target={target} disabled={busy || !!resume || !!editing} />}
     {shared.map(d => <SharedDraftCard key={d.taskId} project={project} summary={d} fields={FIELDS} />)}
     {visible.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
-      expanded={expanded === d.taskId} onAction={mode => void action(d, mode)}>
+      revision={snap.revision} item={snap.itinerary.find(i => i.itemId === d.itemId)} expanded={expanded === d.taskId} onAction={mode => void action(d, mode)}>
       {canShare && <ShareControls key={d.version} project={project} draft={d} disabled={busy || !!resume || !!editing}
         onChange={updated => setDrafts(list => list.map(item => item.taskId === updated.taskId ? updated : item))} />}
     </DraftCard>)}
@@ -245,18 +266,31 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
 
 class ChangedDraft extends Error {}
 
-type Action = 'resume' | 'diff' | 'discard'
-export function DraftCard({ draft, expanded, busy, onAction, children }: {
+type Action = 'resume' | 'diff' | 'discard' | 'rebase'
+export function DraftCard({ draft, expanded, busy, onAction, children, item, revision }: {
+  item?: ItineraryItem; revision?: number
   children?: React.ReactNode
   draft: CourseDraft; expanded: boolean; busy: boolean; onAction: (action: Action) => void
 }) {
   if (draft.expiresAt <= Date.now()) return null
+  const stale = revision !== undefined && draft.baseRevision !== revision
+  const unavailable = draft.itemId && (item?.kind !== 'course' || item.day !== draft.day)
+  const latest = item ? toForm(item) : {}
+  const differences = FIELDS.filter(({ key }) => draft.original[key] !== draft.values[key] ||
+    (stale && (latest[key] ?? '') !== (draft.original[key] ?? '')))
+  const conflict = unavailable || differences.some(({ key }) => draft.values[key] !== draft.original[key] &&
+    (latest[key] ?? '') !== (draft.original[key] ?? ''))
   return <article className="sp-card">
     <b>第 {draft.day} 天 · {draft.values.title || '未命名课程'} · {draft.shares?.length ? '已分享草稿' : '私有草稿'}</b>
     <p className="sp-muted">最后编辑后保留七天，{new Date(draft.expiresAt).toLocaleString('zh-CN')} 到期</p>
-    {expanded && FIELDS.filter(f => draft.original[f.key] !== draft.values[f.key]).map(f =>
-      <p key={f.key}><b>{f.label}</b>　原值 {draft.original[f.key] || '空'} → 草稿 {draft.values[f.key] || '空'}</p>)}
-    <button type="button" className="sp-btn primary" disabled={busy} onClick={() => onAction('resume')}>继续处理</button>
+    {stale && <p>草稿依据第 {draft.baseRevision} 版，项目已更新至第 {revision} 版。请先查看差异。</p>}
+    {expanded && differences.map(({ key, label }) =>
+      <p key={key}><b>{label}</b>　原值 {draft.original[key] || '空'}
+        {stale && <>　当前值 {latest[key] || '空'}</>}　草稿 {draft.values[key] || '空'}</p>)}
+    {stale ? expanded && (conflict
+      ? <p role="alert">{unavailable ? '原课程已删除、改期或改为其他行程。' : '同一字段已被修改。'}请对照最新课程另行编辑。</p>
+      : <button type="button" className="sp-btn primary" disabled={busy} onClick={() => onAction('rebase')}>确认合并到第 {revision} 版草稿并继续处理</button>)
+      : <button type="button" className="sp-btn primary" disabled={busy} onClick={() => onAction('resume')}>继续处理</button>}
     <button type="button" className="sp-btn" disabled={busy} onClick={() => onAction('diff')}>{expanded ? '收起差异' : '查看差异'}</button>
     <button type="button" className="sp-btn danger" disabled={busy} onClick={() => onAction('discard')}>放弃草稿</button>
     {children}

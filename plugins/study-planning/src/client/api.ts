@@ -361,6 +361,8 @@ export const planningApi = {
     request<{ draft: CourseDraft }>('POST', draftPath(id) + '/share', { taskId, version, userId, grant }),
   shared: (id: string, taskId: string) => request<{ draft: SharedCourse }>('GET', draftPath(id) + '/shared/' + encodeURIComponent(taskId)),
   keepDraft: (id: string, body: Record<string, unknown>) => request<{ draft: CourseDraft }>('POST', draftPath(id), body),
+  rebaseDraft: (id: string, { taskId, version }: CourseDraft, expectedRevision: number) =>
+    request<{ draft: CourseDraft }>('POST', draftPath(id) + '/rebase', { taskId, version, expectedRevision }),
   discardDraft: (id: string, { taskId, version }: CourseDraft) => request('POST', draftPath(id) + '/discard', { taskId, version }),
   history: (id: string) => request<{ versions: Version[] }>('GET', `projects/${encodeURIComponent(id)}/planning/history`),
   handbook: (id: string, audience: Audience) => request<Handbook>('GET', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`),

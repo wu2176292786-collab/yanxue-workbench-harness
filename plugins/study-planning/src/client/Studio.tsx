@@ -10,7 +10,7 @@ import { createProjectFence } from './project-fence.ts'
  *   自动载入最新数据并提示，用户没保存的输入留在输入框里。
  * - 每 5 秒查一次版本号（页面不可见时不查），有新版本才重新取数据，所以 Agent 在对话里的修改会自己出现。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, CircleAlert, ChevronDown, CloudOff, History, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react'
 import { PlanningApiError, errText, planningApi, type ProjectOption, type QualityIssue, type Snapshot, type StageKey, type StageView } from './api.ts'
 import { STATUS_LABEL, timeAgo } from './format.ts'
@@ -29,6 +29,7 @@ export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
 
 export interface StudioCtx {
   snap: Snapshot
+  isCurrent: () => boolean
   busy: boolean
   /** 修改策划数据；返回是否已保存。 */
   patch: (body: Record<string, unknown>) => Promise<boolean>
@@ -102,7 +103,12 @@ export function AgentActivity({ useProjection, sessionId, projectId, revision, o
 
 export interface DraftTarget { projectId: string; taskId: string; expiresAt: number; kind: 'course' | 'suggestion' }
 
-export function PlanningStudio({ sessionId, askAgent, useProjection, target }: { target?: DraftTarget; sessionId?: string; askAgent: AskAgent; useProjection?: Projection }) {
+type StudioProps = { target?: DraftTarget; sessionId?: string; askAgent: AskAgent; useProjection?: Projection }
+export function PlanningStudio(props: StudioProps) {
+  return <StudioSession key={JSON.stringify([props.sessionId, props.target?.projectId, props.target?.taskId])} {...props} />
+}
+
+function StudioSession({ sessionId, askAgent, useProjection, target }: StudioProps) {
   const [projectId, setProjectId] = useState<string | null | undefined>(undefined)
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [snap, setSnap] = useState<Snapshot | null>(null)
@@ -152,6 +158,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection, target }: {
   /** projectId 的镜像，给轮询闭包读（轮询的依赖里不放 projectId，否则每次切换都重建计时器）。 */
   const projectIdRef = useRef<string | null | undefined>(undefined)
   const fence = useMemo(createProjectFence, [])
+  useLayoutEffect(() => () => { fence.select(null); snapRef.current = null }, [fence])
   const focus = useRef({ serial: 0, pending: false })
   const selectProject = useCallback((id: string | null) => {
     if (!fence.select(id)) return
@@ -269,11 +276,11 @@ export function PlanningStudio({ sessionId, askAgent, useProjection, target }: {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
   }, [fence, loadSnapshot, syncProject])
 
+  const stamp = snap && fence.capture(snap.projectId)
+  const isCurrent = useCallback(() => stamp !== null && fence.isCurrent(stamp) && !focus.current.pending, [fence, stamp])
   const run = useCallback(async (fn: (snapshot: Snapshot) => Promise<Snapshot>): Promise<boolean> => {
     const current = snapRef.current
-    if (!current || saving.current) return false
-    const stamp = fence.capture(current.projectId)
-    if (stamp === null) return false
+    if (!current || saving.current || stamp === null || !isCurrent()) return false
     const attempt = {}
     saving.current = attempt
     setSave('saving')
@@ -318,7 +325,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection, target }: {
     } finally {
       if (saving.current === attempt) saving.current = null
     }
-  }, [fence, loadSnapshot])
+  }, [fence, loadSnapshot, stamp, isCurrent])
 
   const say = useCallback((text: string) => {
     const result = askAgent(text)
@@ -331,9 +338,10 @@ export function PlanningStudio({ sessionId, askAgent, useProjection, target }: {
 
   const ctx = useMemo<StudioCtx | null>(() => snap && {
     snap,
+    isCurrent,
     busy: save === 'saving',
-    patch: body => run(s => planningApi.patch(s.projectId, { expectedRevision: s.revision, ...body })),
-    post: (path, body = {}) => run(s => planningApi.post(s.projectId, path, { expectedRevision: s.revision, ...body })),
+    patch: body => run(s => planningApi.patch(snap.projectId, { expectedRevision: s.revision, ...body })),
+    post: (path, body = {}) => run(s => planningApi.post(snap.projectId, path, { expectedRevision: s.revision, ...body })),
     patchArtifact: (artifactId, body) => run(s => planningApi.patchArtifact(s.projectId, artifactId, { expectedRevision: s.revision, ...body })),
     refreshSnapshot: () => {
       if (snapRef.current?.projectId === snap.projectId) void loadSnapshot(snap.projectId, true)
@@ -342,7 +350,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection, target }: {
     goto: setView,
     issuesFor: ref => snap.quality.issues.filter(i => i.ref === ref),
     lastFailure: () => failure.current,
-  }, [snap, save, run, say, loadSnapshot])
+  }, [snap, save, run, say, loadSnapshot, isCurrent])
 
   const switchProject = async (id: string) => {
     if (focus.current.pending) return
