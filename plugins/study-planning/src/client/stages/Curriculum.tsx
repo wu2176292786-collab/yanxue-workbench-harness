@@ -74,6 +74,19 @@ const toForm = (item: ItineraryItem): Record<string, string> => Object.fromEntri
 /** 新增时默认接在当天最后一项之后。 */
 const nextStart = (items: ItineraryItem[]) => items.length ? items[items.length - 1]!.endAt : '09:00'
 
+const protectedFields = [{ key: 'day', label: '活动日' }, ...FIELDS.filter(f => f.key !== 'kind')]
+
+function CourseProtection({ item }: { item: ItineraryItem }) {
+  const manual = protectedFields.filter(f => item.fieldSources?.[f.key] === 'user')
+  const unknown = protectedFields.filter(f => !item.fieldSources?.[f.key])
+  return <details className="sp-muted">
+    <summary>专家修改前需确认{manual.length ? ` · 人工修改 ${manual.length} 项` : ''}{unknown.length ? ` · 来源不明 ${unknown.length} 项` : ''}</summary>
+    {manual.length > 0 && <p>人工修改过的字段有{manual.map(f => f.label).join('、')}。</p>}
+    {unknown.length > 0 && <p>来源不明的字段有{unknown.map(f => f.label).join('、')}。</p>}
+    <p>调整活动日、起止时间、时长、地点、所需资源、名称或风险提示，都需先由你确认。</p>
+  </details>
+}
+
 function ItemCard({ item, ctx, onEdit }: { item: ItineraryItem; ctx: StudioCtx; onEdit: () => void }) {
   const issues = ctx.issuesFor(item.itemId)
   return <article className={`sp-item${issues.some(i => i.severity === 'blocker') ? ' bad' : ''}`}>
@@ -90,6 +103,7 @@ function ItemCard({ item, ctx, onEdit }: { item: ItineraryItem; ctx: StudioCtx; 
       {item.assessment && <p><span className="sp-k">评价</span>{item.assessment}</p>}
       {item.resourceNeeds && <p><span className="sp-k">资源</span>{item.resourceNeeds}</p>}
       {item.risk && <p><span className="sp-k">风险</span>{item.risk}</p>}
+      {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
     </div>
     <button type="button" className="sp-btn small" onClick={onEdit}>编辑</button>

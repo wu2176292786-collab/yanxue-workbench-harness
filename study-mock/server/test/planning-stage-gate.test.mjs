@@ -28,11 +28,20 @@ const COURSE = { upsert: [{ day: 1, startAt: '09:00', endAt: '11:00', title: '�
 const RESOURCE = { upsert: [{ category: 'base', name: '东滩湿地公园', availability: 'pending' }] };
 const COST = { upsert: [{ category: 'base', name: '门票', quantity: '120', unit: '人', unitPrice: '40' }] };
 
-async function fresh() {
+async function fresh({ legacy = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'yx-gate-app-'));
   const file = join(dir, 'planning.jsonl');
   const projectStore = new JsonlProjectStore(join(dir, 'projects.jsonl'));
-  const make = () => buildApp({ projectStore, planningStore: new JsonlPlanningStore(file), storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(), drivers: { storage: 'local', authStore: 'memory' } });
+  // 模拟旧版策划服务读取没有字段来源的历史课程。只从公开项目接口验证写入结果。
+  class LegacyStore extends JsonlPlanningStore {
+    async get(id) {
+      const doc = await super.get(id);
+      for (const item of doc?.itinerary ?? []) delete item.fieldSources;
+      return doc;
+    }
+  }
+  const Store = legacy ? LegacyStore : JsonlPlanningStore;
+  const make = () => buildApp({ projectStore, planningStore: new Store(file), storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(), drivers: { storage: 'local', authStore: 'memory' } });
   let app = make();
   const created = await app.inject({ method: 'POST', url: '/api/projects', payload: { name: '湿地观鸟自然探索研学营', school: '阳光实验小学', theme: '湿地生态与候鸟观察', activityDate: '2027年4月12日', location: '崇明东滩湿地公园', audience: '小学四年级', headcount: 120 } });
   const base = `/api/projects/${created.json().project.projectId}/planning`;
@@ -158,6 +167,69 @@ test('确认过期后（上游改了）闸门重新关上', async () => {
   const res = await send('PATCH', '', { itinerary: { upsert: [{ day: 1, startAt: '13:00', endAt: '15:00', title: '滩涂生物观察' }] } }, AGENT);
   assert.equal(res.json().error, 'stage_not_confirmed');
   assert.match(res.json().message, /已经过期/);
+});
+
+async function courseProject(options) {
+  const api = await fresh(options);
+  await api.send('POST', '/ahead', { through: 'curriculum' });
+  const { projectId } = await api.snap();
+  let batch = 0;
+  const submit = (...upsert) => api.send('PATCH', '', {
+    courseDraft: true, courseProjectId: projectId, idempotencyKey: 'course-test-' + ++batch, itinerary: { upsert },
+  }, AGENT);
+  const saved = await submit({ ...COURSE.upsert[0], kind: 'course' });
+  assert.equal(saved.statusCode, 200, saved.body);
+  return { ...api, submit, row: (await api.snap()).itinerary[0] };
+}
+
+test('老师整行提交只保护实际修改的字段，课程专家仍能补充其他教学内容', async () => {
+  const { send, snap, restart, submit, row } = await courseProject();
+  const { itemId } = row;
+  await send('PATCH', '', { itinerary: { upsert: [{ ...row, startAt: '09:10', activity: '老师安排的任务' }] } });
+  await restart();
+  const saved = await submit({ itemId, objective: '辨认水鸟', assessment: '展示记录' });
+  assert.equal(saved.statusCode, 200);
+  const before = await snap();
+  assert.equal(before.itinerary[0].startAt, '09:10');
+  assert.equal(before.itinerary[0].objective, '辨认水鸟');
+  const denied = await submit({ itemId, activity: '替换任务' });
+  assert.equal(denied.statusCode, 409);
+  assert.equal(denied.json().error, 'course_confirmation_required');
+  assert.deepEqual(denied.json().restricted, [{ itemId, field: 'activity', reason: 'manual' }]);
+  assert.deepEqual((await snap()).itinerary, before.itinerary);
+  assert.match(before.events.find(e => e.type === 'itinerary' && e.revision === before.revision).summary, /学习目标.*学习评价/);
+});
+
+test('已有课程变更时长和混合提交都先确认，列出全部原因且不写部分内容', async () => {
+  const { submit, snap, row, send } = await courseProject();
+  const { itemId } = row;
+  await send('PATCH', '', { itinerary: { upsert: [{ itemId, objective: '' }] } });
+  const before = await snap();
+  const duration = await submit({ itemId, endAt: '11:30' });
+  assert.deepEqual(duration.json().restricted, [{ itemId, field: 'endAt', reason: 'schedule' }]);
+  const denied = await submit({ ...COURSE.upsert[0], kind: 'course', day: 2 },
+    { itemId, objective: '覆盖人工清空', activity: '补充内容', day: 2, startAt: '10:00', location: '新地点', resourceNeeds: '望远镜' });
+  assert.equal(denied.statusCode, 409);
+  assert.deepEqual(denied.json().restricted, [
+    { itemId, field: 'day', reason: 'schedule' },
+    { itemId, field: 'startAt', reason: 'schedule' },
+    { itemId, field: 'location', reason: 'schedule' },
+    { itemId, field: 'objective', reason: 'manual' },
+    { itemId, field: 'resourceNeeds', reason: 'schedule' },
+  ]);
+  const after = await snap();
+  assert.equal(after.revision, before.revision);
+  assert.deepEqual(after.itinerary, before.itinerary);
+  assert.deepEqual(after.events, before.events);
+});
+
+test('旧课即便由助手起草也不推断字段来源，人工确认前保留目标', async () => {
+  const { submit, snap, row } = await courseProject({ legacy: true });
+  const before = await snap();
+  assert.equal(row.source, 'agent');
+  const denied = await submit({ itemId: row.itemId, objective: '覆盖旧目标' });
+  assert.deepEqual(denied.json().restricted, [{ itemId: row.itemId, field: 'objective', reason: 'unknown' }]);
+  assert.deepEqual((await snap()).itinerary, before.itinerary);
 });
 
 test('课程批次并发提交只推进一次，重启及后续变更不覆盖原保存回执', async () => {
