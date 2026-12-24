@@ -208,3 +208,33 @@ test('未知岗位不能借用课程修改或读取手册，拒绝发生在请�
   await assert.rejects(run('unknown', 'get_handbook', { audience: 'teacher' }), /权限/)
   assert.deepEqual(methods, [])
 })
+
+test('课程工具保留整批暂停的具体原因，过滤错误中夹带的敏感信息', async () => {
+  const tools = new Map<string, any>()
+  const calls: string[] = []
+  apply({
+    tools: { register: (tool: any) => tools.set(tool.name, tool) },
+    skills: { register: () => () => {} }, effect: (fn: () => void) => fn(),
+    bail: () => 'course-designer',
+  } as any, { studyApiBase: 'http://backend.test', fetchImpl: async (_, init) => {
+    calls.push(init!.method!)
+    if (init?.method === 'GET') return Response.json({ ...snap, itinerary: [{ ...snap.itinerary[0], kind: 'course' }] })
+    const [{ endAt }] = JSON.parse(String(init?.body)).itinerary.upsert
+    if (!endAt) return Response.json({ ...snap, revision: 8, changed: true })
+    return Response.json({ error: 'course_confirmation_required', message: '私人号码',
+      restricted: [{ itemId: 'it_1', field: 'endAt', reason: 'schedule' }, { itemId: 'it_1', field: '私人', reason: '内部' }],
+    }, { status: 409 })
+  } })
+  const update = (patch: object) => tools.get('study_planning_update').execute({
+    projectId: 'p_1', expectedRevision: 7, itinerary: { upsert: [{ itemId: 'it_1', ...patch }] },
+  }, { agent: {} })
+  assert.match((await update({ objective: '辨认候鸟' })).text, /已保存/)
+  for (const patch of [{ endAt: '11:30' }, { objective: '辨认候鸟', endAt: '11:30' }]) {
+    await assert.rejects(update(patch), (err: Error) => {
+      assert.match(err.message, /整批.*未保存.*it_1.*结束时间.*时长.*用户确认/)
+      assert.doesNotMatch(err.message, privateData)
+      return true
+    })
+  }
+  assert.deepEqual(calls, ['GET', 'PATCH', 'GET', 'PATCH', 'GET', 'PATCH'])
+})

@@ -86,6 +86,11 @@ export interface RequirementField {
 }
 
 export const ITEM_KINDS = ['course', 'transfer', 'meal', 'rest', 'other'] as const;
+export const COURSE_LABELS = {
+  day: '活动日', startAt: '开始时间', endAt: '结束时间', title: '课程名称', location: '地点',
+  objective: '学习目标', activity: '教学活动', assessment: '学习评价', resourceNeeds: '所需资源', risk: '风险提示',
+} as const;
+export type CourseField = keyof typeof COURSE_LABELS;
 export interface ItineraryItem {
   itemId: string;
   /** 第几天，从 1 开始。 */
@@ -101,6 +106,8 @@ export interface ItineraryItem {
   resourceNeeds: string | null;
   risk: string | null;
   source: Actor;
+  /** 创建者不等于字段最后编辑者。缺失表示旧数据来源不明。 */
+  fieldSources?: Partial<Record<CourseField, Actor | 'empty'>>;
 }
 
 export const RESOURCE_CATEGORIES = ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other'] as const;

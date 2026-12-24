@@ -4,6 +4,7 @@ import type { StudentA5Summary } from './student-a5/state.ts';
  * 这里是纯函数（不碰存储、不碰 HTTP），路由负责权限和版本比较。
  */
 import { artifactAudience, handbookSummaries, invalidateDelivery, verifyHandbookFile } from './handbook.ts';
+import { CourseConfirmationRequired, recordCourseFields, type CourseRestriction } from './course-fields.ts';
 import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
@@ -115,6 +116,9 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (touched.length) sections.push(`需求（${touched.join('、')}）`);
   }
 
+  const courseDraft = actor === 'agent' && body.courseDraft === true;
+  const restricted: CourseRestriction[] = [];
+  const savedFields = new Set<string>();
   const itineraryOp = listOp(body.itinerary, 'itinerary');
   if (itineraryOp && itineraryOp.upsert.length + itineraryOp.remove.length > 0) gated.add('curriculum');
   if (itineraryOp) {
@@ -129,6 +133,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
       const index = id ? doc.itinerary.findIndex((item) => item.itemId === id) : -1;
       const next = normalizeItineraryItem(raw, actor, index >= 0 ? doc.itinerary[index] : undefined);
+      recordCourseFields(doc.itinerary[index], next, actor, courseDraft, restricted, savedFields);
       if (index >= 0) { if (same(doc.itinerary[index], next)) continue; doc.itinerary[index] = next; } else doc.itinerary.push(next);
       dirty = true;
       } catch (error) {
@@ -276,6 +281,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   if (sections.length === 0) return null;
   // 按阶段顺序过闸门：报的是最靠前那个没确认的阶段。
   for (const stage of STAGES) if (gated.has(stage)) stageGate(current, actor, stage);
+  if (restricted.length) throw new CourseConfirmationRequired(restricted);
   computeBudget(doc); // 提前触发溢出检查，坏数据不落盘。
   doc.revision = current.revision + 1;
   doc.updatedAt = now;
@@ -287,7 +293,8 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const type = first.startsWith('需求') ? 'requirements' : first === '课程行程' ? 'itinerary' : first === '资源' ? 'resources' : first.startsWith('方案') ? 'proposal' : 'budget';
   const staleList = [...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleSections.map((m) => `方案${m.title}`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)];
   const tail = staleList.length ? `；因此过期：${staleList.join('、')}` : '';
-  appendEvent(doc, type, actor, `修改了${sections.join('、')}${tail}`, now);
+  const detail = savedFields.size ? `（课程草稿已自动保存：${[...savedFields].join('、')}）` : '';
+  appendEvent(doc, type, actor, `修改了${sections.join('、')}${detail}${tail}`, now);
   return { doc, impact, changedSections: sections };
 }
 

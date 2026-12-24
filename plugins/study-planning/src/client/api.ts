@@ -39,6 +39,7 @@ export interface ItineraryItem {
   resourceNeeds: string | null
   risk: string | null
   source: Actor
+  fieldSources?: Partial<Record<string, Actor | 'empty'>>
 }
 
 export type Category = 'base' | 'transport' | 'lodging' | 'catering' | 'mentor' | 'insurance' | 'materials' | 'other'
