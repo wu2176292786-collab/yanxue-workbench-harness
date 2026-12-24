@@ -537,7 +537,7 @@ async function planningHarness(t) {
   const faults = []
   t.mock.method(globalThis, 'fetch', async (url, {method,headers,body}) => {
     assert.equal(url.origin, studyApiBase)
-    const fault = method === 'PATCH' && faults.shift()
+    const fault = (method === 'PATCH' || method === 'POST' && url.pathname.endsWith('/suggestions')) && faults.shift()
     if (fault === 'switch') {
       const switched = await localFetch(ctx.webServer.getOrigin() + '/study/api/workspace-focus', {
         method:'POST', headers:{'content-type':'application/json'},
@@ -571,6 +571,7 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
   const suggestions = [{kind:'requirement', field:'students', value:'95', sourceRef:'活动单', excerpt:'95 名学生'}]
   const suggest = (id, expectedRevision) => ['study_planning_suggest', {projectId:id, expectedRevision, suggestions}]
   calls.push([[read, {projectId}], [read, {projectId:otherId}]], [suggest(otherId,0)], [suggest(projectId,seeded.revision)])
+  faults.push('drop')
   await a.prompt('活动单写了 95 名学生，请核对并提交建议')
   assert.deepEqual(requests[0].tools, [read, 'study_planning_suggest'])
   const [result, foreignRead, foreignWrite, draft] = requests.at(-1).results
@@ -579,10 +580,13 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
   assert.match(foreignRead, /只能操作当前对话已关联的项目/)
   assert.match(foreignWrite, /只能操作当前对话已关联的项目/)
   assert.match(draft, /建议已提交/)
+  assert.match(draft, /没有重复/)
+  assert.equal(requests.length, 4)
   assert.deepEqual((await api('GET', '/api/projects/' + otherId + '/planning')).suggestions, [])
   const saved = await api('GET', path)
   assert.equal(saved.revision, 2)
   assert.equal(saved.requirements.contact.value, '内部联络人')
+  assert.equal(saved.suggestions.length, 1)
   assert.equal(saved.suggestions[0].after, '95')
   assert.notEqual(saved.requirements.students?.value, 95)
   const decision = path + '/suggestions/' + saved.suggestions[0].suggestionId + '/decision'
@@ -601,14 +605,25 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
   assert.match(requests.at(-1).results.at(-1), /还没有经用户确认/)
   const ahead = await api('POST', path + '/ahead', {through:'handbook', expectedRevision:approved.revision})
   calls.push([['study_planning_get_handbook', book]], [chapter(ahead.revision,'观察桥梁')], [chapter(ahead.revision,'旧版本覆盖')])
+  faults.push('drop')
   await a.prompt('请先读手册再写导言')
   const [before, written, stale] = requests.at(-1).results.slice(-3)
   assert.equal(JSON.parse(before).version, 0)
   assert.equal(JSON.parse(written).version, 1)
+  assert.equal(JSON.parse(written).replayed, true)
   assert.match(stale, /策划版本已变更/)
   const current = await api('GET', path + '/handbooks/student')
   assert.equal(current.chapters.intro.content, '观察桥梁')
   assert.equal(current.version, 1)
+  assert.equal(current.revision, ahead.revision + 1)
+  const edited = await api('PATCH', path + '/handbooks/student', {expectedRevision:current.revision, chapters:{intro:'人工修改'}})
+  calls.push([chapter(ahead.revision,'观察桥梁')], [chapter(edited.revision,'不能覆盖')])
+  await a.prompt('核对先前章节')
+  const [repeated, blocked] = requests.at(-1).results.slice(-2)
+  assert.equal(JSON.parse(repeated).replayed, true)
+  assert.match(blocked, /手改内容/)
+  assert.equal((await api('GET', path + '/handbooks/student')).chapters.intro.content, '人工修改')
+  assert.deepEqual((await api('GET', path)).artifacts, [])
 
   await t.test('课程回执中断后只产生一个版本和一笔历史，项目切换后停止写入', async () => {
     a.workbench.summon('course-designer')
