@@ -1,3 +1,4 @@
+import type { ProofResult } from './ProofChecks.tsx'
 import type { Direction } from './visual.ts'
 import type { Brief } from './brief.ts'
 import type { Project } from '../pages/api-projects.ts'
@@ -15,6 +16,7 @@ export async function deskEnabled(signal?: AbortSignal) {
 type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'activityDate' | 'location' | 'audience' | 'headcount' | 'courses' | 'brandColor' | 'updatedAt'>
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
+  proofs?: Record<string,ProofResult>
   brief?: Brief
   directions?: Direction[]
   projectId: string
