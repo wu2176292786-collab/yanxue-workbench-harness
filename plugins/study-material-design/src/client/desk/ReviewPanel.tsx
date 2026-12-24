@@ -1,3 +1,4 @@
+import { SampleDownload } from './SampleDownload.tsx'
 import { FinalPanel } from './FinalPanel.tsx'
 import { ProofChecks } from './ProofChecks.tsx'
 import type { Layer } from './layout.ts'
@@ -138,6 +139,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
         {latest && !v.blocked && !item.removedAt && <ProofChecks item={item} locate={locate}
           writable={writable && !busy && !dirty && item.status!=='locked'}
           accept={reason=>void act('acceptProof',{reason})}/>}
+        {latest && !item.removedAt && <SampleDownload item={item} disabled={busy || dirty}/>}
         {!review ? <b>{label}未送审</b> : <>
           <b>{label}{review.returned ? '已退回' : latest && item.status==='review' ? '待审稿' : '审稿记录'}</b>
           <small>送审 {by(review)}</small>
