@@ -1,3 +1,4 @@
+import { FinalPanel } from './FinalPanel.tsx'
 import { ProofChecks } from './ProofChecks.tsx'
 import type { Layer } from './layout.ts'
 import { useRef, useState } from 'react'
@@ -105,6 +106,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
     try {
       const next = await run(command,{itemId:item.id,version,...payload})
       form?.reset()
+      if (command==='reopenFinal') select(version+1)
       if (command==='restoreCopy') onCopy(items(next).at(-1)!)
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请重试')
@@ -166,6 +168,8 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
             </form>
             <button type="button" disabled={busy} onClick={()=>void act('returnReview')}>退回修改</button>
           </>}
+          <FinalPanel item={item} version={version} act={act} disabled={busy || dirty}
+            blocking={review.comments.some(c=>c.level==='blocking' && !c.resolution)}/>
         </>}
       </section>
     </div>
@@ -181,6 +185,10 @@ const reviewCss = `
 .md-proofs small{margin:4px 0 8px}
 .md-comments,.md-comments form{display:grid;align-content:start;gap:8px}
 .md-comments article,.md-comments form{padding-top:12px;border-top:1px solid var(--md-line)}
+.md-review .md-final{min-width:0;padding:14px;background:var(--md-soft,#eef5ff);border-radius:10px}
+.md-review .md-final label{display:grid;gap:4px}
+.md-review .md-final input{box-sizing:border-box;width:100%;min-width:0}
+.md-review .md-final summary{cursor:pointer;font-size:13px}
 .md-comments p{margin:6px 0;white-space:pre-wrap}
 .md-comments textarea{resize:vertical;box-sizing:border-box;width:100%;font:inherit;color:inherit;background:var(--md-paper);padding:10px;border:1px solid var(--md-line);border-radius:8px}
 @media(max-width:720px){.md-compare{grid-template-columns:minmax(0,1fr)}}
