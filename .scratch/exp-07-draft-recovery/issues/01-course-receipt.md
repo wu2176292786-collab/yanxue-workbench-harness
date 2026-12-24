@@ -13,7 +13,7 @@
 - [x] 修改已有课、新增课、混合批次都使用同一判定。重放同一批次只生效一次，修改参数或依据版本不能借用旧回执。
 - [x] 依据第 7 版保存为第 8 版后丢失响应，同事再保存第 9 版。重查原批次不覆盖同事的内容，只产生一次原批次修改和一次相应的成果状态变化。
 - [x] 保留与实际保存一致的独立回执。超过最近 30 次变更后仍能核对新机制下的原保存结果。旧记录缺乏证据时不推断成功，不记录草稿全文。
-- [ ] 查询结果前复查所属范围、操作主体、项目与写权。拒绝跨项目、撤权、伪造批次、旧版新写、删除行程和把交通行改成课程。
+- [x] 查询结果前复查所属范围、操作主体、项目与写权。拒绝跨项目、撤权、伪造批次、旧版新写、删除行程和把交通行改成课程。
 
 ## 三层验收
 
@@ -29,4 +29,6 @@
 
 - `node --test study-mock/server/test/planning{,-stage-gate,-handbook,-suggestions,-transport}.test.mjs` 通过 58 项。包含并发重放、原第 8 版与当前第 9 版、成果过期、重启后第 40 版核对、同标识改载荷、跨项目标记及改写交通拒绝。
 - `npm --prefix study-mock/server run build` 通过。离线 `node scripts/check.mjs --only plugins/study-planning --install` 通过 16 项，含插件 91 个用例、类型、构建与 Harness。
-- 工作台用真实工具裁剪结果与 React 静态渲染验证版本和按钮。未做浏览器点击、PostgreSQL 实库、真实撤权、付费调用或部署。自动恢复及待核实交互由 02、03 跟进。
+- 工作台用真实工具裁剪结果与 React 静态渲染验证版本和按钮。未做浏览器点击、PostgreSQL 实库、付费调用或部署。自动恢复及待核实交互由 02、03 跟进。
+
+合入集成基准 `205780d` 后重跑 `node --test study-mock/server/test/planning*.test.mjs` 通过 103 项，`node --test study-mock/server/test/workspaces.test.mjs` 通过 8 项，包含冒用他人批次和降为只读后的权限拒绝。服务构建及 `node scripts/check.mjs --only plugins/study-planning` 12 项均通过。

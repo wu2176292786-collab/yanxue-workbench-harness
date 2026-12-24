@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const { buildApp } = await import('../src/app.ts');
+const { JsonlPlanningStore } = await import('../src/planning/store.ts');
 const { JsonlProjectStore } = await import('../src/projects/store.ts');
 const { JsonlTemplateStore } = await import('../src/templates/store.ts');
 const { JsonlAssetStore } = await import('../src/assets/store.ts');
@@ -43,6 +44,7 @@ async function fixture() {
     smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' },
     projectStore,
+    planningStore: new JsonlPlanningStore(join(dir, 'planning.jsonl')),
     templateStore,
     assetStore,
     workspaceStore,
@@ -376,4 +378,37 @@ test('deleting a team workspace requires owner; personal space is protected', as
   f.checked(await f.req('DELETE', `/api/workspaces/${team.id}`, undefined, a.token), 200);
   const gone = await f.req('GET', `/api/workspaces/${team.id}`, undefined, a.token);
   assert.equal(gone.statusCode, 404);
+});
+
+test('课程回执只允许原主体核对，降为只读后停止返回结果', async t => {
+  const f = await fixture();
+  t.after(() => f.app.close());
+  const owner = await f.login('13800006001');
+  const team = f.checked(await f.req('POST', '/api/workspaces', { name: '课程团队' }, owner.token), 201).workspace;
+  const invite = f.checked(await f.req('POST', `/api/workspaces/${team.id}/invites`,
+    { phone: '13800006002', role: 'editor' }, owner.token), 201);
+  const editor = await f.login('13800006002');
+  f.checked(await f.req('POST', `/api/workspaces/invites/${invite.token}/accept`, {}, editor.token), 200);
+  const { projectId } = f.checked(await f.req('POST', '/api/projects',
+    { name: '湿地观察', workspaceId: team.id }, owner.token), 201).project;
+  const path = `/api/projects/${projectId}/planning`;
+  const before = { NODE_ENV: process.env.NODE_ENV, YX_LOCAL_TRUST_BROWSER: process.env.YX_LOCAL_TRUST_BROWSER };
+  try {
+    Object.assign(process.env, { NODE_ENV: 'test', YX_LOCAL_TRUST_BROWSER: '1' });
+    f.checked(await f.req('POST', path + '/ahead', { expectedRevision: 0, through: 'curriculum' }, owner.token), 200);
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  const save = token => f.req('PATCH', path, {
+    courseDraft: true, courseProjectId: projectId, expectedRevision: 1, idempotencyKey: 'course-identity',
+    itinerary: { upsert: [{ day: 1, startAt: '09:00', endAt: '10:00', title: '观察候鸟' }] },
+  }, token, { 'x-yx-actor': 'agent' });
+  assert.equal(f.checked(await save(editor.token), 200).savedRevision, 2);
+  assert.equal(f.checked(await save(owner.token), 409).savedRevision, undefined);
+  f.checked(await f.req('PATCH', `/api/workspaces/${team.id}/members/${editor.user.id}`, { role: 'viewer' }, owner.token), 200);
+  assert.equal(f.checked(await save(editor.token), 403).savedRevision, undefined);
+  assert.equal(f.checked(await f.req('GET', path, undefined, owner.token), 200).revision, 2);
 });
