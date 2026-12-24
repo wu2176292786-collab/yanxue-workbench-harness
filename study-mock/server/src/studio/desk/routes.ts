@@ -1,3 +1,4 @@
+import { printIssues, proofs, type PrintInput } from './proof.ts';
 import { directions, redactVisuals } from './visual.ts';
 import { studioSpecOf } from '../sheet.ts';
 import type { WorkspaceStore } from '../../workspaces/store.ts';
@@ -16,7 +17,7 @@ import { hasScope } from '../../tenant/auth.ts';
 import type { WorkspaceRole } from '../../workspaces/model.ts';
 import type { StudioRouteCtx } from '../routes.ts';
 import { actorOf } from '../../browser-proof.ts';
-import { redactItems } from './items.ts';
+import { current, items, redactItems } from './items.ts';
 import { commands } from './commands.ts';
 import { conflict, openDesk } from './store.ts';
 import type { DeskAccess, DeskAsset } from './types.ts';
@@ -143,7 +144,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       const view = () => {
         const facts = brief();
-        return {brief: facts, directions: directions(facts)};
+        return {brief: facts, directions: directions(facts), proofs: proofs({brief:facts,state:snapshot.state,assets})};
       };
       if (!write) {
         redactItems(snapshot.state, assets);
@@ -153,13 +154,20 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
 
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
       const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
-      if (!handler || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+      if ((!handler && command!=='checkPrint') || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
           !payload || typeof payload !== 'object' || Array.isArray(payload)) {
         throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
       }
       if (revision !== snapshot.revision) conflict();
       const now = Date.now();
-      handler({
+      if (command==='checkPrint') {
+        const {itemId,version,print} = payload as {itemId:string;version:number;print:PrintInput};
+        const item = items(snapshot.state).find(i=>i.id===itemId && !i.removedAt);
+        if (!item || !version || current(item).version!==version) conflict();
+        if (!print || typeof print!=='object') throw new HttpError(400,'invalid_print','请填写制版参数');
+        return {issues:printIssues(item,print)};
+      }
+      handler!({
         brief: brief(),
         state: snapshot.state, project, access, assets, sheetRows, now,
         asset(id, version) {
