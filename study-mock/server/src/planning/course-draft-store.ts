@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PgPool } from '../db/pool.ts';
 
@@ -15,6 +16,7 @@ export interface CourseDraft {
 }
 export interface DraftScope { projectId: string; scope: string; owner: string }
 export interface CourseDraftStore {
+  purgeExpired(now: number): Promise<void>;
   deleteProject(projectId: string): Promise<void>;
   list(key: DraftScope): Promise<CourseDraft[]>;
   replace(key: DraftScope, before: CourseDraft | null, after: CourseDraft | null): Promise<boolean>;
@@ -24,29 +26,53 @@ export interface CourseDraftStore {
 export function fileDrafts(path: string): CourseDraftStore {
   const filename = (key: Pick<DraftScope, 'projectId'>) => path + '.' + createHash('sha256').update(key.projectId).digest('hex') + '.drafts';
   type Row = DraftScope & { draft: CourseDraft };
-  const read = (key: DraftScope): Row[] => existsSync(filename(key)) ? JSON.parse(readFileSync(filename(key), 'utf8')) : [];
+  const read = (file: string): Row[] => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  function write(file: string, rows: Row[]) {
+    if (!rows.length) return unlinkSync(file);
+    const tmp = file + '.' + randomUUID();
+    try {
+      writeFileSync(tmp, JSON.stringify(rows), { mode: 0o600, flag: 'wx' });
+      renameSync(tmp, file);
+    } finally {
+      if (existsSync(tmp)) unlinkSync(tmp);
+    }
+  }
   const matches = (row: Row, key: DraftScope) =>
     row.projectId === key.projectId && row.owner === key.owner && row.scope === key.scope;
   return {
+    async purgeExpired(now) {
+      const dir = dirname(path);
+      const prefix = basename(path) + '.';
+      let failed = false;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
+        const suffix = entry.name.slice(prefix.length);
+        if (!/^[a-f0-9]{64}\.drafts(?:\.[a-f0-9-]{36})?$/.test(suffix)) continue;
+        const file = join(dir, entry.name);
+        try {
+          // 单进程同步写入，遗留的临时文件来自中断的替换，不用于恢复。
+          if (!suffix.endsWith('.drafts')) { unlinkSync(file); continue; }
+          const rows = read(file);
+          const live = rows.filter(row => row.draft.expiresAt > now);
+          if (live.length !== rows.length) write(file, live);
+        } catch { failed = true; }
+      }
+      if (failed) throw new Error('部分课程草稿未能清理');
+    },
     async deleteProject(projectId) {
       const file = filename({ projectId });
       if (existsSync(file)) unlinkSync(file);
     },
-    async list(key) { return read(key).filter(row => matches(row, key)).map(row => row.draft); },
+    async list(key) { return read(filename(key)).filter(row => matches(row, key)).map(row => row.draft); },
     async replace(key, before, after) {
-      const rows = read(key);
+      const rows = read(filename(key));
       if (before) {
         const i = rows.findIndex(row => matches(row, key) && row.draft.taskId === before.taskId && row.draft.version === before.version);
         if (i < 0) return false;
         rows.splice(i, 1);
       }
       if (after) rows.push({ ...key, draft: after });
-      const file = filename(key);
-      if (rows.length) {
-        const tmp = file + '.' + randomUUID();
-        writeFileSync(tmp, JSON.stringify(rows), { mode: 0o600 });
-        renameSync(tmp, file);
-      } else unlinkSync(file);
+      write(filename(key), rows);
       return true;
     },
   };
@@ -56,6 +82,10 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
   const where = 'project_id=$1 AND scope=$2 AND owner_id=$3';
   const args = (key: DraftScope) => [key.projectId, key.scope, key.owner];
   return {
+    async purgeExpired(now) {
+      // 在同一条 DELETE 中按当前版本的期限判断，并发续编后 PostgreSQL 会重查条件。
+      await pool.query("DELETE FROM course_drafts WHERE (draft->>'expiresAt')::bigint <= $1", [now]);
+    },
     async deleteProject(projectId) {
       await pool.query('DELETE FROM course_drafts WHERE project_id=$1', [projectId]);
     },
