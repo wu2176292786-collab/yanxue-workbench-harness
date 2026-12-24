@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { HttpError } from '../../errors.ts';
 import { requiredFontFiles } from '../compositor/fonts.ts';
 import { artwork, type Graphic } from './artwork.ts';
-import { assertAssets, current, getItem, type AssetRef, type DeskItem } from './items.ts';
+import { assertAssets, current, getItem, itemSize, type AssetRef, type DeskItem } from './items.ts';
 import { sampleName } from './sampleName.ts';
 import type { DeskContext } from './types.ts';
 
@@ -78,8 +78,11 @@ export async function samplePng(source:DeliverySource, item:DeskItem) {
     '<rect width="674" height="56" rx="8" fill="#10254b" opacity=".9"/>'+
     '<text x="337" y="38" text-anchor="middle" font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" '+
     'font-size="26" font-weight="700" fill="#fff">'+escape(mark)+'</text></g>';
+  // 像素宽、高都取规格的同一整数倍，避免 A2 或胸牌各边独立取整后改变比例。
+  const {w} = itemSize(item);
+  const pixels = w * Math.round((banner ? 4000 : 1200)/w);
   const rendered = await renderAsync(svg.slice(0,-6)+stamp+'</svg>',{
-    font:artworkFont(),fitTo:{mode:'width',value:banner?4000:1200}
+    font:artworkFont(),fitTo:{mode:'width',value:pixels}
   });
   return rendered.asPng();
 }
