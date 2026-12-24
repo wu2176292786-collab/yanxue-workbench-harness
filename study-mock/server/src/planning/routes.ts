@@ -1,3 +1,4 @@
+import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
 import { restore } from './restore.ts';
 import { actorOf } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
@@ -29,6 +30,7 @@ import type { MapClient } from './map-client.ts';
 import type { PlanningStore } from './store.ts';
 
 export interface PlanningRouteCtx {
+  roleInWorkspace?: Parameters<typeof courseAccess>[2];
   planningStore?: PlanningStore;
   loadProject(req: FastifyRequest, projectId: string): Promise<{ project: ProjectRecord }>;
   assertProjectWrite(req: FastifyRequest, project: ProjectRecord): Promise<void>;
@@ -97,6 +99,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     transport: transportViews(doc),
     mapConfigured: ctx.map?.configured ?? false,
     suggestions: suggestionViews(doc),
+    courseLocks: courseLockView(doc, await courseAccess(req, project, ctx.roleInWorkspace)),
   });
   const hub = (): PlanningHubBridge => {
     if (!ctx.hub) throw new HttpError(503, 'context_store_unavailable', '企业资料库没有配置');
@@ -123,7 +126,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
    */
   const mutate = async (
     req: FastifyRequest,
-    fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor) => MutateResult | Promise<MutateResult>,
+    fn: (doc: PlanningDoc, body: Record<string, unknown>, actor: Actor, project: ProjectRecord) => MutateResult | Promise<MutateResult>,
     audience?: Audience,
   ) => {
     const { project, doc: current } = await load(req);
@@ -137,7 +140,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (expected !== current.revision) throw conflict();
-    const result = await fn(current, body, actorOf(req));
+    const result = await fn(current, body, actorOf(req), project);
     // 试运行：只校验、不保存。
     if (body.dryRun === true) return { dryRun: true, wouldChange: result !== null, revision: current.revision };
     if (!result) return { ...await view(current), changed: false };
@@ -188,6 +191,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const result = await mutate(req, (doc, body, actor) => editHandbook(doc, audience, body, actor, now()), audience);
     return result;
   });
+
+  app.post('/api/projects/:id/planning/course-lock', async req =>
+    mutate(req, async (doc, body, _actor, project) =>
+      changeCourseLock(doc, body, await courseAccess(req, project, ctx.roleInWorkspace), now())));
 
   app.post('/api/projects/:id/planning/suggestions', async req =>
     mutate(req, (doc, body, actor) => propose(doc, body, actor, now(), ref => hub().lookup(req, ref))));
