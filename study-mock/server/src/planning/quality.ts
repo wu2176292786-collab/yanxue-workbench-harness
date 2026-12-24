@@ -111,7 +111,8 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
   if (budget.remainingMinor !== null && budget.remainingMinor < 0) add('G1', 'blocker', 'resources', '已核算成本超过项目预算');
   const unsettled = doc.resources.filter((r) => r.availability === 'unknown' || r.availability === 'pending');
   if (unsettled.length) add('G1', 'warning', 'resources', `有 ${unsettled.length} 个资源的档期还没确认：${unsettled.slice(0, 5).map((r) => r.name).join('、')}`);
-  for (const r of doc.resources.filter((r) => r.availability === 'unavailable')) add('G1', 'blocker', 'resources', `资源「${r.name}」已标记为档期不可用，需要更换`, r.resourceId);
+  // 有适用日期的场馆按上面的具体行程检查，其他日期的闭馆记录不覆盖本次安排。
+  for (const r of doc.resources.filter((r) => r.availability === 'unavailable' && !r.venueDate)) add('G1', 'blocker', 'resources', `资源「${r.name}」已标记为档期不可用，需要更换`, r.resourceId);
 
   // ── 成果 ─────────────────────────────────────────────
   // 预算表等导出件是确认之后才生成的下游成果：过期只拦正式交付，不拦上游阶段重新确认。

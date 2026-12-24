@@ -33,11 +33,12 @@ export function TransferCard({ leg, ctx, disabled }: { leg: TransferView; ctx: S
 export function GroupEditor({ item, ctx, disabled }: { item: ItineraryItem; ctx: StudioCtx; disabled: boolean }) {
   const [basis, setBasis] = useState<number | null>(null)
   if (basis === null) return <button type="button" className="sp-btn small" disabled={disabled} onClick={() => setBasis(ctx.snap.revision)}>
-    {item.groupId ? item.groupId + (item.groupEvidence ? ' · 已核实分组' : ' · 缺少分组依据') : '设置分组'}
+    {item.groupId ? item.groupId + (item.groupSize ? ` · ${item.groupSize} 人` : '') + (item.groupEvidence ? ' · 已核实分组' : ' · 缺少分组依据') : '设置分组'}
   </button>
   return <EditForm title="核对分组" busy={disabled} onCancel={() => setBasis(null)}
     fields={[{ key: 'groupId', label: '组别', type: 'text' },
+      { key: 'groupSize', label: '分组人数', type: 'decimal', hint: '填写本组实际入场总人数，含随行教师。' },
       { key: 'groupEvidence', label: '分组依据', type: 'text', hint: '同时填写组别和轮转依据后才允许不同组并行。' }]}
-    initial={{ groupId: item.groupId ?? '', groupEvidence: item.groupEvidence ?? '' }}
-    onSave={values => ctx.patch({ expectedRevision: basis, itinerary: { upsert: [{ itemId: item.itemId, ...values }] } })} />
+    initial={{ groupSize: String(item.groupSize ?? ''), groupId: item.groupId ?? '', groupEvidence: item.groupEvidence ?? '' }}
+    onSave={values => ctx.patch({ expectedRevision: basis, itinerary: { upsert: [{ itemId: item.itemId, ...values, groupSize: values.groupSize?.trim() ? Number(values.groupSize) : null }] } })} />
 }

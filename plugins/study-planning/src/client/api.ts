@@ -37,6 +37,7 @@ export interface TransferView {
 
 export interface ItineraryItem {
   groupId?: string
+  groupSize?: number
   groupEvidence?: string
   itemId: string
   day: number
@@ -64,6 +65,10 @@ export interface ResourceSelection {
   name: string
   provider: string | null
   capacity: string | null
+  venueDate?: string
+  venueStart?: string
+  venueEnd?: string
+  venueValidUntil?: string
   availability: Availability
   contact: string | null
   evidenceRef: string | null
@@ -212,6 +217,10 @@ export interface Snapshot {
   fields: Record<string, FieldSpec>
   requirements: Record<string, RequirementField>
   itinerary: ItineraryItem[]
+  venues?: {
+    itemId: string; name: string; date: string | null; capacity: number | null; availability: Availability
+    attending: number | null; incomplete: boolean; reason: string | null; basis?: string | null
+  }[]
   transfers?: TransferView[]
   resources: ResourceSelection[]
   budgetItems: BudgetItem[]
