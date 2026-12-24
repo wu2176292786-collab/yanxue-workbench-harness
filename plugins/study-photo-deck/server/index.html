@@ -399,6 +399,36 @@
   .slot-tools button[aria-pressed=true] {background:#edf3ff;border-color:#3c67d7;color:#224ebc}
   .slot-tools button:disabled {opacity:.42;cursor:default}
   .slot-tools small {display:block;margin-top:5px;color:#61728e;font-size:11px}
+  .slide-page {width:var(--sheet-w,1280px);height:var(--sheet-h,720px)}
+  .thumb .pv,.proof {aspect-ratio:var(--sheet-ratio,16/9)}
+  #paper-control {align-items:center;display:flex;gap:5px;font-size:12px;flex:none;color:#516585}
+  #paper-control[hidden], .book #topbar .brand {display:none}
+  #paper-size {border:1px solid #cfdded;border-radius:7px;background:#f7faff;font-family:inherit;font-size:13px;font-weight:600;color:#1e3861;height:30px;padding:0 4px;max-width:86px;cursor:pointer}
+  .book #thumbs {width:clamp(88px,9vw,133px)}
+  .book #stage-inner {border-radius:2px;box-shadow:0 3px 5px #09244618,0 14px 34px #1d355928}
+  .book #design-tiles .proof {max-width:90px;margin:0 auto 5px}
+  .book #design-tiles {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .book #topbar {gap:clamp(6px,1vw,14px)}
+  #standalone {background:#f6f9ff;border-bottom:1px solid #dbe4ef;padding:7px 12px;font-size:13px;display:flex;align-items:center;gap:6px}
+  #standalone span {font-size:12px;margin-left:8px;color:#516585}
+  #standalone .btn[aria-pressed=true] {background:#2959ce;color:white;font-weight:600}
+  @media (max-width:750px){ .book #thumbs {width:auto} #standalone span{display:none} }
+  @media (max-width:609px){
+    .book #main {grid-template-rows:51% 74px minmax(0,1fr)}
+    .book .thumb {flex-basis:45px}
+    .book #topbar{gap:4px;overflow-x:auto;scrollbar-width:thin}
+    #paper-size {width:53px;font-size:11px;padding:0}
+    .book #design-btn svg {display:none}
+  }
+  @media(max-width:460px){
+    .book #topbar{height:auto;min-height:44px;padding:6px;flex-wrap:wrap}
+    .book #topbar .btn,.book #color-btn {padding:6px 5px}
+    .book #topbar .stepper button {width:20px}
+    .book #topbar .stepper .num {min-width:18px}
+    .book #reroll-deck {font-size:0}
+    .book #reroll-deck:after{content:"换框";font-size:12px}
+    .book #content-panel {top:80px}
+  }
 </style>
 </head>
 <body>
@@ -439,6 +469,13 @@
   </dialog>
   <div id="topbar">
     <div class="brand">研学 <em>PPT</em> 工作区</div>
+    <label id="paper-control" hidden><span class="ctl-label">纸张</span>
+      <select id="paper-size" aria-label="手册纸张" disabled>
+        <option value="A5" label="A5 竖版">A5 · 148 × 210 mm</option>
+        <option value="B5" label="B5 竖版">B5 · 176 × 250 mm</option>
+        <option value="A4" label="A4 竖版">A4 · 210 × 297 mm</option>
+      </select>
+    </label>
     <div class="ctl-group">
       <span class="ctl-label">页数</span>
       <div class="stepper">
@@ -554,12 +591,112 @@ let currentScale = 1
 let swatchBuilt = false
 const prefetchedUrls = new Set()
 
-const PROJECT = new URLSearchParams(location.search).get('project') || ''
-function withProject(path) {
-  if (!PROJECT) return path
-  return path + (path.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(PROJECT)
+const urlParams = new URLSearchParams(location.search)
+const PROJECT = urlParams.get('project') || ''
+const BOOK = urlParams.get('document') === 'handbook'
+const DOC = BOOK ? 'handbook' : 'proposal'
+const DOC_NAME = BOOK ? '研学手册' : '研学方案'
+const PAPER = { A5:[148,210],B5:[176,250],A4:[210,297] }
+let sheetW=1280, sheetH=720
+const paperSize = document.getElementById('paper-size')
+document.title=DOC_NAME+' · PPT 工作台'
+if(BOOK){
+  document.body.classList.add('book')
+  document.getElementById('paper-control').hidden=false
+  document.getElementById('content-gen-btn').textContent='生成手册文案'
+  document.getElementById('content-panel').querySelector('h4').textContent='这本手册给谁用？准备去哪儿？'
+  document.getElementById('content-brief').placeholder='例：四年级去湿地公园，观察水鸟、比较两种植物，留出写生和小组记录的位置'
+  document.querySelector('.theme-tip').textContent='点选下方颜色，为整本手册配色'
 }
-
+function withProject(path) {
+  const params = new URLSearchParams()
+  if(PROJECT)params.set('project',PROJECT)
+  if(BOOK)params.set('document',DOC)
+  return params.size ? path+(path.includes('?')?'&':'?')+params : path
+}
+function updateSize(data) {
+  if (!data?.pages || (data.document||'proposal')!==DOC) throw new Error(data?.error||'没有载入对应稿件，请刷新后重试')
+  if(!BOOK) return
+  const [w,h]=PAPER[data.paper]
+  paperSize.value=data.paper
+  paperSize.title=data.paper+' 竖版 · '+w+' × '+h+' mm，切换纸张将保留本册内容'
+  paperSize.disabled=false
+  sheetW=w*DPI/25.4
+  sheetH=h*DPI/25.4
+  document.body.style.setProperty('--sheet-w',sheetW+'px')
+  document.body.style.setProperty('--sheet-h',sheetH+'px')
+  document.body.style.setProperty('--sheet-ratio',w+'/'+h)
+}
+const pendingText = new Map()
+let writing = Promise.resolve()
+const unsaved = new Set()
+function queueText(idx,job) {
+  const prev=pendingText.get(idx)
+  if(prev)clearTimeout(prev.timer)
+  const commit=()=>{
+    pendingText.delete(idx)
+    const save=writing.then(job)
+    writing=save.then(()=>{unsaved.delete(idx)},()=>{
+      unsaved.add(idx)
+      const hint=document.getElementById('save-state')
+      if(hint)hint.textContent='保存失败，请重新编辑后再切换'
+    })
+  }
+  pendingText.set(idx,{commit,timer:setTimeout(commit,320)})
+}
+async function flushEdits(){
+  for (const entry of pendingText.values()) {clearTimeout(entry.timer);entry.commit()}
+  await writing
+  await viewQueue
+  if(unsaved.size)throw new Error('有文案尚未保存，请修改后再试。')
+  if(document.querySelector('#gen-btn:disabled,#export-btn:disabled') || document.getElementById('content-gen-btn').disabled || (BOOK&&paperSize.disabled)) throw new Error('请等待当前操作完成')
+}
+window.addEventListener('message',async ev=>{
+  if (ev.source!==window.parent || ev.data?.type!=='study-deck:flush' || !ev.ports[0]) return
+  try{await flushEdits();ev.ports[0].postMessage({ok:true})}
+  catch(e){ev.ports[0].postMessage({ok:false,message:e.message})}
+})
+if (window.parent===window) {
+  const tabs=document.createElement('nav')
+  tabs.id='standalone'
+  tabs.setAttribute('aria-label','项目稿件')
+  for(const [value,name] of [['proposal','研学方案'],['handbook','研学手册']]) {
+    const b=document.createElement('button')
+    b.textContent=name
+    b.className='btn'
+    b.setAttribute('aria-pressed',String(value===DOC))
+    b.onclick=async()=>{
+      if (value===DOC)return
+      try {
+        await flushEdits()
+        const url=new URL(location.href)
+        url.searchParams.set('document',value)
+        location.assign(url)
+      } catch(e){alert(e.message)}
+    }
+    tabs.appendChild(b)
+  }
+  const hint=document.createElement('span')
+  hint.textContent='当前项目的两份稿件分别保存'
+  tabs.appendChild(hint)
+  document.body.prepend(tabs)
+}
+paperSize.onchange=async()=>{
+  const next=paperSize.value
+  if(!state||next===state.paper)return
+  try{
+    await flushEdits()
+    paperSize.disabled=true
+    const current=await api('api/state')
+    if(current.paper!==state.paper)throw new Error('纸张已在其他窗口更改，请刷新')
+    const r=await api('api/config',{paper:next,expectedRevision:current.revision})
+    if(!r.ok)throw new Error(r.error||'换纸张失败')
+    applyConfigResult(r)
+    fitThumbs()
+    document.getElementById('export-status').replaceChildren()
+  }catch(e){paperSize.value=state.paper;alert(e.message)}
+  finally{paperSize.disabled=false}
+}
 async function api(path, bodyObj, signal) {
   const r = await fetch(
     withProject(path),
@@ -600,12 +737,14 @@ async function loadState() {
 }
 
 function applyFullState(newState, newPreviews) {
+  updateSize(newState)
   state = newState
   previews = Array.isArray(newPreviews) ? newPreviews : []
   selected = Math.max(0, Math.min(selected, state.pages.length - 1))
   document.getElementById('pg-num').textContent = state.pageCount
   renderThemeChips()
   syncThumbsAll()
+  fitThumbs()
   selectPage(selected, true)
 }
 
@@ -987,7 +1126,8 @@ document.getElementById('content-gen-btn').onclick = async () => {
   const status = document.getElementById('content-status')
   const btn = document.getElementById('content-gen-btn')
   if (!brief) { status.textContent = '先用一句话说清活动'; return }
-  if (!confirm(`按当前页数生成 ${state.pageCount} 页文案并替换现有版面？旧照片会保留在图库，本次不生图。`)) return
+  try {await flushEdits()} catch(e){alert(e.message);return}
+  if (!confirm(`生成 ${state.pageCount} 页${DOC_NAME}，替换当前${DOC_NAME}的文案和版面？旧照片会保留在图库，本次不生图。`)) return
   btn.disabled = true
   status.textContent = 'AI 写文案中…（15-40 秒）'
   try {
@@ -1132,14 +1272,14 @@ function updateThumb(idx, list) {
 function computeStageScale() {
   const stage = document.getElementById('stage')
   const gutter = 2 * parseFloat(getComputedStyle(stage).paddingLeft)
-  return Math.max(.01, Math.min((stage.clientWidth - gutter) / 1280, (stage.clientHeight - gutter) / 720))
+  return Math.max(.01, Math.min((stage.clientWidth - gutter) / sheetW, (stage.clientHeight - gutter) / sheetH))
 }
 
 function updateStageDimensions() {
   const scale = currentScale = computeStageScale()
   const inner = document.getElementById('stage-inner')
-  inner.style.width = 1280 * scale + 'px'
-  inner.style.height = 720 * scale + 'px'
+  inner.style.width = sheetW * scale + 'px'
+  inner.style.height = sheetH * scale + 'px'
   const page = inner.querySelector('.slide-page')
   if (page) page.style.transform = 'scale(' + scale + ')'
 }
@@ -1182,7 +1322,7 @@ const thumbRail = document.getElementById('thumbs')
 function fitThumbs() {
   const width = thumbRail.querySelector('.pv')?.getBoundingClientRect().width
   if (!width) return
-  thumbRail.style.setProperty('--thumb-scale', width / 1280)
+  thumbRail.style.setProperty('--thumb-scale', width / sheetW)
   const active = thumbRail.querySelector('.thumb.active')?.getBoundingClientRect()
   if (!active) return
   const rail = thumbRail.getBoundingClientRect()
@@ -1941,7 +2081,7 @@ function renderEditor() {
   if (document.getElementById('role-row').children.length) renderRoleRow()
   const p = state.pages[selected]
   const ed = document.getElementById('editor')
-  const kindNames = { cover: '封面', section: '章节页', split: '左右分栏', stats: '数据速览', timeline: '时间线', collage: '照片拼贴', rules: '规则网格', closing: '尾页' }
+  const kindNames = BOOK ? {cover:'手册封面',split:'准备清单',timeline:'行程安排',rules:'安全约定',collage:p.kicker?.startsWith('观察记录')?'观察记录':'探究任务',closing:'研学回顾'} : { cover: '封面', section: '章节页', split: '左右分栏', stats: '数据速览', timeline: '时间线', collage: '照片拼贴', rules: '规则网格', closing: '尾页' }
   let html = `<span class="kind-badge">第 ${selected + 1} 页 · ${kindNames[p.kind] || p.kind}</span>`
 
   if (state.design && state.design.style !== 'classic') {
@@ -2037,16 +2177,15 @@ function renderEditor() {
     genBtn.disabled = false
   }
 
-  let saveTimer = null
   ed.querySelectorAll('[data-f]').forEach(el => {
     el.oninput = () => {
-      clearTimeout(saveTimer)
       const pageToSave = selected
       const patch = {}
       ed.querySelectorAll('[data-f]').forEach(e2 => { patch[e2.dataset.f] = e2.value })
-      saveTimer = setTimeout(async () => {
+      queueText(pageToSave,async () => {
         const pageIdx = pageToSave
         const r = await api('api/page/' + pageIdx, patch)
+        if(!r.ok)throw new Error(r.error||'保存失败')
         const ss = document.getElementById('save-state')
         if (ss) {
           ss.textContent = '已保存 ✓'
@@ -2054,7 +2193,7 @@ function renderEditor() {
         }
         if (r.page) updateEditedPage(pageIdx, r.page)
         if (r.preview) patchSingleSlide(pageIdx, r.preview)
-      }, 320)
+      })
     }
   })
 }
@@ -2100,11 +2239,11 @@ function bindDesignDialog() {
   }
   function sizeProofs() {
     if (!dialog.open) return
-    const width=Math.max(1,Math.min(stage.clientWidth,stage.clientHeight*16/9))
+    const width=Math.max(1,Math.min(stage.clientWidth,stage.clientHeight*sheetW/sheetH))
     sheet.style.width=width+'px'
-    sheet.style.height=width*9/16+'px'
+    sheet.style.height=width*sheetH/sheetW+'px'
     for (const node of dialog.querySelectorAll('.proof')) {
-      if (node.firstElementChild) node.firstElementChild.style.transform='scale(' + (node===sheet?width:node.clientWidth)/1280 + ')'
+      if (node.firstElementChild) node.firstElementChild.style.transform='scale(' + (node===sheet?width:node.clientWidth)/sheetW + ')'
     }
   }
   const resize=new ResizeObserver(sizeProofs)
@@ -2259,13 +2398,16 @@ bindDesignDialog()
 
 
 document.getElementById('pg-minus').onclick = async () => {
-  if (!state || state.pageCount <= 5) return
+  if (!state || state.pageCount <= (BOOK?6:5)) return
+  if(BOOK && !confirm('将移除第 '+(state.pageCount-1)+' 页，保留最后的研学回顾页。确定减少一页吗？'))return
+  try {await flushEdits()} catch(e){alert(e.message);return}
   const r = await api('api/config', { pageCount: state.pageCount - 1 })
   selected = Math.min(selected, (r.pageCount || state.pageCount) - 1)
   applyConfigResult(r)
 }
 document.getElementById('pg-plus').onclick = async () => {
   if (!state || state.pageCount >= 40) return
+  try {await flushEdits()} catch(e){alert(e.message);return}
   const r = await api('api/config', { pageCount: state.pageCount + 1 })
   applyConfigResult(r)
 }
@@ -2286,7 +2428,7 @@ document.getElementById('reroll-deck').onclick = event => {
   }).finally(() => { button.disabled = false })
 }
 document.getElementById('export-btn').onclick = async () => {
-  await viewQueue
+  try {await flushEdits()} catch(e){alert(e.message);return}
   const btn = document.getElementById('export-btn')
   const st = document.getElementById('export-status')
   btn.disabled = true
@@ -2294,7 +2436,7 @@ document.getElementById('export-btn').onclick = async () => {
   st.style.color = '#345bd4'
   try {
     const latest = await api('api/state')
-    if (!latest.revision || JSON.stringify(latest.pages) !== JSON.stringify(state.pages)) throw new Error('原稿已变化，请刷新后查看最新内容。')
+    if (!latest.revision || latest.paper!==state.paper || JSON.stringify(latest.pages) !== JSON.stringify(state.pages)) throw new Error('原稿已变化，请刷新后查看最新内容。')
     const unfinished = [], missing = []
     latest.pages.forEach((p, i) => {
       if (/待生成|这个项目还没有内容/.test(JSON.stringify(p))) unfinished.push(i + 1)
@@ -2314,7 +2456,7 @@ document.getElementById('export-btn').onclick = async () => {
     const link = document.createElement('a')
     link.href = withProject('img?p=' + encodeURIComponent(r.file))
     link.download = r.file.split('/').pop()
-    link.textContent = `下载 ${r.pages} 页 PPTX`
+    link.textContent = `下载${DOC_NAME} · ${BOOK?state.paper+" · ":""}${r.pages} 页`
     st.replaceChildren(link)
     link.click()
     if (r.warnings?.length || r.copyIssues?.length) alert(`有 ${r.copyIssues?.length || 0} 处文案提示。` + (r.warnings || []).join('\n'))
@@ -2325,7 +2467,12 @@ document.getElementById('export-btn').onclick = async () => {
   } finally { btn.disabled = false }
 }
 
-loadState()
+loadState().catch(e=>{
+  const msg=document.createElement('p')
+  msg.setAttribute('role','alert')
+  msg.textContent='加载'+DOC_NAME+'失败，请刷新重试。'+e.message
+  document.getElementById('main').replaceChildren(msg)
+})
 </script>
 </body>
 </html>

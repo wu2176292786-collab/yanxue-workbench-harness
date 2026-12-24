@@ -1,5 +1,8 @@
 import { review, reviewNotice, timelines, checkCapacity } from './ppt-review.ts'
 import { ReviewError, validateFacts, schoolText, type Facts } from '../src/school-copy.ts'
+import { bookPage, bookDefault, bookCatalog } from '../src/handbook.ts'
+import { documentKind, docName, isPaper, pageSize, type Paper, type DocumentKind } from '../src/documents.ts'
+import { blankBook, generateBook, resizeBook } from './handbook-content.ts'
 import { classic, designCatalog, dress, editions, layoutsByKind, parseDesign, type Design } from '../src/magazine.ts'
 import { detailCenter, photoPaths, type Focus } from '../src/magazine.ts'
 import sharp from 'sharp'
@@ -36,7 +39,7 @@ import type { Palette } from '../src/palette.ts'
 import { TREATMENTS, suitableTreatments, rng, type TreatmentKind } from '../src/treatments.ts'
 import { assembleDeck, photoLibrary, resolvePhotos, addUserPhoto } from './content-library.ts'
 import { generatePhoto } from '../src/photo-client.ts'
-import { generateContent, contentToSpecs, llmReady } from './content-gen.ts'
+import { chatOnce, generateContent, contentToSpecs, llmReady } from './content-gen.ts'
 import { resolveIdentity, productionMode } from './auth.ts'
 import { searchWebPhotos, downloadWebPhoto } from './web-photo.ts'
 import { scaledImageAsync, clampWidth, mimeOf } from '../src/scale-cache.ts'
@@ -69,6 +72,8 @@ export const THEMES: Record<string, { label: string; palette: Palette; swatch: s
 
 interface State {
   projectFacts?: Facts
+  paper?: Paper
+  edited?: boolean
   design?: Design
   theme: string
   seedColor?: string
@@ -262,7 +267,10 @@ function pruneOldExports(outDir: string, keep = MAX_EXPORTS_KEPT) {
 }
 
 /** 单个用户的工作区：状态/照片缓存/导出全部按用户隔离 + 按页增量缓存 */
-function createWorkspace(userDir: string, tenantId: string) {
+function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
+  const book = doc === 'handbook'
+  const projectDir = userDir
+  if (book) userDir = join(projectDir, '.handbook')
   const stateFile = join(userDir, 'workspace-state.json')
   const outDir = join(userDir, 'out')
   const userCacheDir = join(userDir, '.photo-cache')
@@ -277,15 +285,29 @@ function createWorkspace(userDir: string, tenantId: string) {
       try { return JSON.parse(readFileSync(stateFile, 'utf8')) as State } catch { /* 损坏重建 */ }
     }
     const deckSeed = 20260415
+    if (book) return { theme:'forest', design:structuredClone(bookDefault), pageCount:12, deckSeed, paper:'A5', pages:blankBook() }
     const pages = assembleDeck(11, deckSeed)
     return { theme: 'deepSpace', pageCount: 11, deckSeed, pages }
   }
 
   const state = loadState()
   if (state.pages.length !== state.pageCount) {
-    state.pages = assembleDeck(state.pageCount, state.deckSeed)
+    state.pages = book ? blankBook(state.pageCount) : assembleDeck(state.pageCount, state.deckSeed)
   }
 
+  const catalog = book ? bookCatalog : designCatalog
+  const paper = () => state.paper ?? 'A5'
+  function changePaper(value:Paper) {
+    if (paper()===value) return
+    const from = pageSize(paper()), to = pageSize(value)
+    for (const group of Object.values(state.itemOverrides ?? {})) {
+      for (const pos of Object.values(group)) {
+        pos.dx *= to.w/from.w
+        pos.dy *= to.h/from.h
+      }
+    }
+    state.paper = value
+  }
   // Stable across restarts. Never attach a late result to a different revision.
   const revision = () => createHash('sha256').update(JSON.stringify(state)).digest('hex').slice(0, 24)
   let generating = false
@@ -330,7 +352,7 @@ function createWorkspace(userDir: string, tenantId: string) {
   }
 
   async function compose(pages: SlideSpec[], start=0, design=state.design ?? classic) {
-    if (design.style === 'classic') return pages
+    if (!book && design.style === 'classic') return pages
     const total = state.pageCount
     const result: SlideSpec[] = []
     for (let k=0;k<pages.length;k+=4) {
@@ -338,6 +360,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         const idx = start+k+i
         const manual = { ...state.paletteOverrides, ...state.pageOverrides?.[idx] }
         const focus = await Promise.all(photoPaths(s).map(focalPoint))
+        if (book) return bookPage(s,paper(),idx,total,design,manual,focus)
         return dress(s, idx, total, design, Boolean(manual.card), focus, manual)
       }))
       result.push(...group)
@@ -405,13 +428,14 @@ function createWorkspace(userDir: string, tenantId: string) {
 
   function statePayload() {
     return {
-      design: state.design ?? classic, designCatalog, theme: state.theme,
+      document:doc, paper:book ? paper() : undefined, edited:state.edited,
+      design: state.design ?? classic, designCatalog:catalog, theme: state.theme,
       seedColor: state.seedColor,
       derived: { ink: palette().ink, accent: palette().accent, accent2: palette().accent2 },
       palette: palette(),
       paletteOverrides: state.paletteOverrides ?? {},
       pageOverrides: state.pageOverrides ?? {},
-      needsReview: !state.projectFacts?.students || !state.projectFacts.stops.length,
+      needsReview: !book && (!state.projectFacts?.students || !state.projectFacts.stops.length),
       llmReady: llmReady(), revision: revision(),
       pageCount: state.pageCount,
       deckSeed: state.deckSeed,
@@ -490,20 +514,22 @@ function createWorkspace(userDir: string, tenantId: string) {
       if (path === '/api/content/generate' && req.method === 'POST') {
         const b = await body(req)
         const count = b.pageCount
+        if (b.paper !== undefined && (!book || !isPaper(b.paper))) { json(req, res, {error:'纸张选择无效'},400);return }
+        if (book && count!==undefined && (!checkCount(count) || count<6)) { json(req, res, {error:'手册须为 6 至 40 页'},400);return }
         if (count !== undefined && !checkCount(count)) { json(req, res, { error: '总页数须为 5 至 40 的整数' }, 400); return }
         const original = revision()
         if (generating || (b.expectedRevision !== undefined && original !== b.expectedRevision)) {
           json(req, res, { error: '已有生成任务或原稿已变化，请重新打开设计窗口' }, 409); return
         }
         const rawBrief = typeof b.brief === 'string' ? b.brief.trim() : ''
-        const brief = schoolText(rawBrief)
+        const brief = book ? rawBrief : schoolText(rawBrief)
         if (!brief) { json(req, res, { error: '先用一句话说清活动' }, 400); return }
         if (rawBrief.length > 4000) { json(req, res, { error: '活动描述过长（最多 4000 字）' }, 400); return }
         let facts: Facts
         try {
           // In-workspace rewrites keep the original reference, including after restart.
-          facts = b.projectFacts === undefined ? state.projectFacts ?? { stops: [] } : validateFacts(b.projectFacts)
-          checkCapacity(timelines([], facts).length, count as number | undefined)
+          facts = book ? { stops: [] } : b.projectFacts === undefined ? state.projectFacts ?? { stops: [] } : validateFacts(b.projectFacts)
+          if (!book) checkCapacity(timelines([], facts).length, count as number | undefined)
         } catch (e) {
           if (!(e instanceof ReviewError)) throw e
           json(req, res, { error: e.message, rule: e.rule.key }, e.status)
@@ -514,8 +540,11 @@ function createWorkspace(userDir: string, tenantId: string) {
         if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
         try {
           generating = true
-          const { content, retried } = await generateContent(brief, count as number | undefined, facts, b.retry !== false)
-          const specs = contentToSpecs(content, count as number | undefined, facts)
+          const { specs, retried } = book
+            ? await generateBook(brief,(count as number|undefined) ?? state.pageCount,chatOnce)
+            : await generateContent(brief,count as number|undefined,facts,b.retry !== false).then(({content,retried})=>({
+                specs:contentToSpecs(content,count as number|undefined,facts), retried
+              }))
           if (original !== revision()) { json(req, res, { error: '原稿已被修改，未覆盖新内容' }, 409); return }
           const rand = rng(Date.now() % 100000)
           const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
@@ -533,7 +562,9 @@ function createWorkspace(userDir: string, tenantId: string) {
             }
             return page
           })
-          state.projectFacts = facts
+          if (!book) state.projectFacts = facts
+          if (book && isPaper(b.paper)) state.paper=b.paper
+          if (book) state.edited=true
           state.pageCount = state.pages.length
           if (state.design) state.design.layouts = {}
           state.pageOverrides = undefined
@@ -541,7 +572,7 @@ function createWorkspace(userDir: string, tenantId: string) {
           slideCache.clear()
           saveState()
           const previews = await previewAll()
-          json(req, res, { ok: true, retried, revision: revision(), pageCount: state.pages.length, title: content.cover.title, state: statePayload(), previews })
+          json(req, res, { ok: true, retried, revision: revision(), pageCount: state.pages.length, title: (state.pages[0] as {title:string}).title, document:doc, state: statePayload(), previews })
         } catch (error) {
           if (error instanceof ReviewError) json(req, res, { error: error.message, rule: error.rule.key }, error.status)
           else json(req, res, { error: error instanceof Error ? error.message : '文案生成失败' }, 502)
@@ -571,7 +602,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         }
         const gate = quotaGate.acquirePaid(tenantId, 'img')
         if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
-        const orientation = b.orientation === 'portrait' ? 'portrait' as const : 'landscape' as const
+        const orientation = (b.orientation === 'portrait' || (book && b.orientation === undefined && target===0 && state.design?.layouts[0]==='horizon')) ? 'portrait' as const : 'landscape' as const
         try {
           generating = true
           const file = await generatePhoto({ scene, orientation, cacheDir: userCacheDir, singleAttempt: true })
@@ -631,7 +662,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         const b = await body(req)
         const idx = b?.index
         const chosen = parseDesign(b?.design, state.pages)
-        if (!chosen || typeof idx !== 'number' || typeof b.action !== 'string' || !Number.isInteger(idx) || !state.pages[idx] || !['preview','apply'].includes(b.action)) {
+        if (!chosen || (book && Object.entries(chosen.layouts).some(([i,id])=>!Object.hasOwn(catalog.layoutsByKind[state.pages[Number(i)]!.kind],id))) || typeof idx !== 'number' || typeof b.action !== 'string' || !Number.isInteger(idx) || !state.pages[idx] || !['preview','apply'].includes(b.action)) {
           json(req, res, { error: '风格或页面选项无效' },400); return
         }
         const before = revision()
@@ -650,8 +681,8 @@ function createWorkspace(userDir: string, tenantId: string) {
         const base = resolvePhotos([state.pages[idx]!],photoLibrary(userCacheDir))
         const [automatic] = await compose(base,idx,{...chosen,layouts:{}})
         const edition = automatic?.edition
-        const ids = edition ? Object.keys(layoutsByKind[automatic.kind]) : []
-        const batch = edition ? ids.map(layout=>({...automatic!,edition:{...edition,layout}})) : base
+        const ids = edition ? Object.keys(catalog.layoutsByKind[automatic.kind]) : []
+        const batch = edition ? ids.map(layout=>({...automatic!,edition:{...edition,layout}})) : [automatic!]
         const lists = await buildDisplayListsAsync(batch, pal, () => ov, treatmentDir)
         if (revision() !== before) { json(req, res, {error:'页面已经更新，请重试'},409); return }
         json(req, res, {ok:true,revision:before,automatic:edition?.layout,ids,lists})
@@ -660,6 +691,11 @@ function createWorkspace(userDir: string, tenantId: string) {
 
       if (path === '/api/config' && req.method === 'POST') {
         const b = await body(req)
+        if (b.paper !== undefined) {
+          if (!book || !isPaper(b.paper)) { json(req, res, {error:'纸张选择无效'},400);return }
+          if (b.expectedRevision !== undefined && b.expectedRevision !== revision()) { json(req, res, {error:'手册已更新，请刷新后再换纸张'},409);return }
+          changePaper(b.paper)
+        }
         let singlePageIdx: number | null = null
         // 主题只替换基础色板，保留整份、单页及卡片的手动配色。
         if (typeof b.theme === 'string' && Object.hasOwn(THEMES, b.theme)) {
@@ -696,10 +732,20 @@ function createWorkspace(userDir: string, tenantId: string) {
         }
         if (typeof b.pageCount === 'number') {
           const maxPages = 40
-          const n = Math.max(5, Math.min(maxPages, Math.round(b.pageCount)))
+          const n = Math.max(book ? 6 : 5, Math.min(maxPages, Math.round(b.pageCount)))
           if (n !== state.pageCount) {
             state.pageCount = n
-            state.pages = assembleDeck(n, state.deckSeed, state.pages)
+            if (book) {
+              // The last sheet is always the reflection, even after resizing.
+              const end = state.pages.length-1
+              for (const map of [state.itemOverrides, state.pageOverrides, state.design?.layouts]) {
+                if (!map) continue
+                const last = map[end]
+                for (const i of Object.keys(map)) if (Number(i)>=Math.min(n-1,end)) delete map[Number(i)]
+                if (last) (map as Record<number,unknown>)[n-1] = last
+              }
+            }
+            state.pages = book ? resizeBook(state.pages,n) : assembleDeck(n,state.deckSeed,state.pages)
             if (state.design) {
               const picks: Record<number,string> = {}
               for (const [i, value] of Object.entries(state.design.layouts)) {
@@ -827,7 +873,12 @@ function createWorkspace(userDir: string, tenantId: string) {
             json(req, res, {error:'未知的照片边框'}, 400)
             return
           }
+          const refs = [b.photo,...(Array.isArray(b.photosList)?b.photosList:[])]
+          if (refs.some(v=>v!==undefined && v!=='' && (typeof v!=='string'||!photoLibrary(userCacheDir).some(p=>p.key===v)))) {
+            json(req, res, {error:'请从当前稿件的图库选择照片'},400);return
+          }
           state.pages[idx] = applyPagePatch(state.pages[idx]!, b)
+          if (book) state.edited=true
           if (b.treatment !== undefined) markFrameChoice(state.pages[idx]!, state.design)
         }
         saveState()
@@ -840,7 +891,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         const options = await body(req)
         if (options.expectedRevision !== undefined && options.expectedRevision !== revision()) { json(req, res, { error: 'PPT 已更新，请重新核对后导出。' }, 409); return }
         try {
-          review(state.pages, state.projectFacts)
+          if (!book) review(state.pages, state.projectFacts)
         } catch (e) {
           if (!(e instanceof ReviewError)) throw e
           json(req, res, { error: e.message, rule: e.rule.key }, e.status)
@@ -851,14 +902,14 @@ function createWorkspace(userDir: string, tenantId: string) {
         if (snapshot !== revision()) { json(req,res,{error:'排版已更新，请重试导出'},409); return }
         const rawTitle = state.pages[0] && 'title' in state.pages[0] ? String((state.pages[0] as { title?: string }).title ?? '研学') : '研学'
         const safeTitle = rawTitle.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 60) || '研学'
-        const out = join(outDir, `${safeTitle}-工作区导出.pptx`)
+        const out = join(outDir, `${safeTitle}-${docName(doc)}${book?'-'+paper():''}.pptx`)
         const palettes = resolved.map((_,i) => pagePalette(i))
         const result = await buildDeck(resolved, i => palettes[i]!, out, { ...state.itemOverrides }, treatmentDir)
         await embedEastAsianFont(out)
         pruneOldExports(outDir, MAX_EXPORTS_KEPT)
         const fileSize = existsSync(out) ? statSync(out).size : 0
         json(req, res, {
-          ok: true, reviewNotice: reviewNotice(state.projectFacts), file: out, sizeBytes: fileSize, pages: result.pages,
+          ok: true, reviewNotice: book ? undefined : reviewNotice(state.projectFacts), file: out, sizeBytes: fileSize, pages: result.pages,
           copyIssues: result.copyIssues, warnings: result.warnings,
         })
         return
@@ -876,6 +927,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         const p = url.searchParams.get('p') ?? ''
         if (!p) { res.writeHead(404); res.end(); return }
         const norm = normalize(p)
+        if (norm.startsWith(projectDir+'/') && book !== norm.startsWith(join(projectDir,'.handbook')+'/')) { res.writeHead(403); res.end(); return }
         const allowed =
           norm.startsWith(userDir + '/') ||
           norm.startsWith(join(pluginDir, '.photo-cache') + '/') ||
@@ -908,8 +960,8 @@ export const SCRATCH_PROJECT = '_scratch'
 
 const workspaces = new Map<string, ReturnType<typeof createWorkspace>>()
 
-function workspaceFor(tenant: string, project: string): ReturnType<typeof createWorkspace> | null {
-  const key = `${tenant}/${project}`
+function workspaceFor(tenant: string, project: string, doc: DocumentKind): ReturnType<typeof createWorkspace> | null {
+  const key = `${tenant}/${project}/${doc}`
   const existing = workspaces.get(key)
   if (existing) {
     // LRU 刷新
@@ -926,7 +978,7 @@ function workspaceFor(tenant: string, project: string): ReturnType<typeof create
     if (existingCount >= MAX_PROJECTS_PER_TENANT) return null
   }
   mkdirSync(userDir, { recursive: true })
-  const ws = createWorkspace(userDir, tenant)
+  const ws = createWorkspace(userDir, tenant, doc)
   if (workspaces.size >= MAX_WORKSPACES_IN_MEM) {
     const oldest = workspaces.keys().next().value
     if (oldest !== undefined) workspaces.delete(oldest)
@@ -1005,7 +1057,11 @@ const server = createServer(async (req, res) => {
       json(req, res, { error: '无效的项目标识' }, 400)
       return
     }
-    const ws = workspaceFor(identity.tenant, project)
+    const docs=url.searchParams.getAll('document')
+    if (docs.length>1 || docs.some(v=>v!=='proposal' && v!=='handbook')) {
+      json(req, res, {error:'文档类型无效'},400);return
+    }
+    const ws = workspaceFor(identity.tenant, project, documentKind(docs[0]))
     if (!ws) {
       json(req, res, { error: '项目工作区数量已达上限' }, 429)
       return

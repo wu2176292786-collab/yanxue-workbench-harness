@@ -1,3 +1,5 @@
+import { pageSize } from './documents.ts'
+import { drawBook, type BookPage } from './handbook.ts'
 /**
  * 组装器：把「内容大纲 + 版式分配 + 照片资产」拼成 PPTX 或显示列表。
  *
@@ -16,6 +18,7 @@ import { drawEdition, layoutNumber, type Edition } from './magazine.ts'
 import type { PhotoViews } from './photo-view.ts'
 
 export type SlideSpec = {
+  book?: BookPage
   treatment?: TreatmentKind
   seed?: number
   treatmentIntensity?: number
@@ -94,6 +97,10 @@ function renderSpec(canvas: PptxCanvas | SpecCanvas | TreatmentCollectorCanvas, 
   const wrapped: import('./canvas.ts').Canvas = wrapWithOverrides(canvas, itemOverrides)
   wrapped.photoViews = spec.photoViews
   wrapped.cardColors = spec.cardColors
+  if (spec.book) {
+    wrapped.textPrefix = 'm' + (spec.edition ? layoutNumber(spec.edition.layout) : 0)
+    return drawBook(wrapped,spec,palette,spec.book)
+  }
   if (spec.edition) {
     wrapped.textPrefix = 'm' + layoutNumber(spec.edition.layout)
     return drawEdition(wrapped, spec, palette, spec.edition)
@@ -138,8 +145,11 @@ export async function buildDeck(
   // 阶段 2：命中 100% 磁盘缓存，毫秒级写入 PPTX
   setTreatmentCacheDir(dir)
   const pptx = new PptxGenJS()
-  pptx.defineLayout({ name: 'WIDE', width: PAGE.w, height: PAGE.h })
-  pptx.layout = 'WIDE'
+  const paper = specs[0]?.book?.paper
+  if (specs.some(s=>s.book?.paper!==paper)) throw new Error('同份文档须使用同一种纸张')
+  const dims = paper ? pageSize(paper) : PAGE
+  pptx.defineLayout({ name: paper || 'WIDE', width:dims.w, height:dims.h })
+  pptx.layout = paper || 'WIDE'
 
   const warnings: string[] = []
   const allTexts: string[] = []
@@ -147,7 +157,7 @@ export async function buildDeck(
   for (const [idx, spec] of specs.entries()) {
     const slide = pptx.addSlide()
     allTexts.push(...collectTexts(spec))
-    warnings.push(...overflowWarnings(spec))
+    if (!spec.book) warnings.push(...overflowWarnings(spec))
     renderSpec(new PptxCanvas(slide as never, exportMap), spec, palAt(palette, idx), ovAt(overrides, idx))
   }
 

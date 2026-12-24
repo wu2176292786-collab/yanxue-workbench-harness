@@ -78,7 +78,7 @@ export function llmReady(): boolean {
   return Boolean(llmConfig().key) || process.env.YX_DECK_LLM_MOCK === '1'
 }
 
-async function chatOnce(system: string, user: string): Promise<string> {
+export async function chatOnce(system: string, user: string): Promise<string> {
   if (process.env.YX_DECK_LLM_MOCK === '1') return mockFixture()
   const { key, base, model } = llmConfig()
   if (!key) throw new Error('未配置文本模型。设置 YX_DECK_LLM_KEY / YX_DECK_LLM_BASE / YX_DECK_LLM_MODEL 后重试。')

@@ -133,7 +133,7 @@ const seq = (v:number) => String(v).padStart(2,'0')
 const ownLayoutIds = Object.values(layoutsByKind).flatMap(group => Object.keys(group))
 export const layoutNumber = (id:string) => ownLayoutIds.indexOf(id) + 1
 
-function mix(a:string, b:string, t:number) {
+export function mix(a:string, b:string, t:number) {
   return [0,2,4].map(i => Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('').toUpperCase()
 }
 function brightness(hex:string) {
@@ -142,16 +142,16 @@ function brightness(hex:string) {
     return sum + fraction * (v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4)
   }, 0)
 }
-function lowContrast(color:string, bg:string) {
+export function lowContrast(color:string, bg:string) {
   const b = brightness(bg), f = brightness(color)
   return (Math.max(b,f)+.05)/(Math.min(b,f)+.05) < 3.9
 }
-function readable(color:string, bg:string) {
+export function readable(color:string, bg:string) {
   return lowContrast(color,bg) ? (brightness(bg) > .18 ? '10212A' : 'FFFFFF') : color
 }
 
 /** Conservative line fitting in points. Preserve the entire text in its native text box. */
-function fit(text:string, box:Rect, size:number, tracking:number) {
+export function fit(text:string, box:Rect, size:number, tracking:number) {
   const widths = Array.from(text, c => c === '\n' ? -1 : /[ il.,:!|]/.test(c) ? .34 : /[A-ZMW0-9]/.test(c) ? .73 : c.charCodeAt(0)<128 ? .57 : 1.035)
   const maxW = box[2]*72*.975
   for (let pt = size; pt >= 5; pt -= .5) {
