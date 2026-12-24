@@ -1,7 +1,16 @@
+import { isDeepStrictEqual } from 'node:util';
+import { checkCourseLock } from './course-lock.ts';
 import { DEP_KEYS, appendEvent, type PlanningDoc } from './model.ts';
 
 export function restore(current: PlanningDoc, snapshot: PlanningDoc, now: number) {
   const doc = structuredClone(snapshot);
+  // 恢复业务内容不能回滚锁定授权、处理结果或操作记录。
+  for (const item of current.itinerary) {
+    if (!isDeepStrictEqual(item, snapshot.itinerary.find(old => old.itemId === item.itemId))) {
+      checkCourseLock(current, item.itemId);
+    }
+  }
+  doc.courseLocks = structuredClone(current.courseLocks);
   doc.revision = current.revision + 1;
   doc.updatedAt = now;
   doc.updatedBy = 'user';

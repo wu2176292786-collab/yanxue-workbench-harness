@@ -295,3 +295,30 @@ test('课程工具只解释白名单冲突时段和转场分钟，不回显核�
   assert.match(receipt.text, /已保存.*转场.*待核实/s)
   assert.doesNotMatch(JSON.stringify(receipt), privateData)
 })
+
+test('整课锁定后课程研发师只能单独申请，不能修改目标或获取锁定者身份', async () => {
+  const methods: string[] = []
+  const run = fixture({ ...snap, itinerary: [{ itemId: 'it_1', kind: 'course' }],
+    courseLocks: { it_1: { status: 'locked', history: [{ by: '私人' }] } } }, 200, methods)
+  const view = await run('course-designer', 'get')
+  assert.equal(view.itinerary[0].lockStatus, 'locked')
+  assert.doesNotMatch(view.text, /私人/)
+  const update = (patch: object) => run('course-designer', 'update', { expectedRevision: 7, ...patch })
+  const itinerary = { upsert: [{ itemId: 'it_1', objective: '认识三种水鸟' }] }
+  await assert.rejects(update({ itinerary }), /锁定/)
+  await assert.rejects(update({ requestUnlock: 'it_1', itinerary }), /单独/)
+  const result = await update({ requestUnlock: 'it_1' })
+  assert.match(result.text, /已申请解锁/)
+  assert.doesNotMatch(result.text, /私人/)
+  assert.deepEqual(methods, ['GET', 'GET', 'POST'])
+})
+
+test('仅剩项目内容时专家只读核对当前课程，不推测原批次的保存结果', async () => {
+  const methods: string[] = []
+  const run = fixture(snap, 200, methods)
+  const result = await run('course-designer', 'get')
+  assert.deepEqual(methods, ['GET'])
+  assert.equal(result.itinerary[0].title, '观鸟')
+  assert.equal(result.savedRevision, undefined)
+  assert.doesNotMatch(result.text, /上次修改已保存|保存失败|私人/)
+})

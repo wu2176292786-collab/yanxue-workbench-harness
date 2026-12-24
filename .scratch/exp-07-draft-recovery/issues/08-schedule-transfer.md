@@ -30,3 +30,5 @@
 
 - Node 24 运行 `node --test --test-concurrency=1 test/planning*.test.mjs` 通过 108 项，服务构建通过。验证嵌套与整批零写入、人工分组、20 和 30 分钟边界、过期和估算、待核实时的交付限制。
 - 策划插件 96 项测试、类型和构建通过，离线 `node scripts/check.mjs --only plugins/study-planning --install` 通过 16 项。工具只根据结构化时段和分钟数返回提示。工作台 React 静态渲染通过三种状态，`course-transfer.e2e.mjs` 因 macOS 沙箱拒绝 Chromium Mach 端口未能完成。未连接线上服务、地图、模型或 PostgreSQL 实库。
+
+合入集成基准 `0399f7c` 后，策划和工作区 API 共 120 项、插件 99 项通过。服务构建通过，`node scripts/check.mjs --only plugins/study-planning` 12 项均通过。

@@ -347,6 +347,7 @@ export interface PlanningEvent {
 }
 
 export interface PlanningDoc {
+  courseLocks?: Record<string, import('./course-lock.ts').CourseLock>;
   transport?: TransportRoute[];
   studentA5?: import('./student-a5/draft-store.ts').StudentA5State;
   suggestions?: import('./suggestions.ts').Suggestion[];

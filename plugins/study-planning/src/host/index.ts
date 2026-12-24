@@ -254,6 +254,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     parameters: {
       projectId: PROJECT_ID,
       expectedRevision: REVISION,
+      requestUnlock: str('仅课程研发师可单独传入锁定课程的 itemId 申请解锁。申请不会解锁或提交课程改动。'),
       requirements: { type: 'object', additionalProperties: false, properties: REQUIREMENT_PROPS, description: '要填或要改的需求字段。把某项设为空字符串可以清空。' },
       requirementSource: str('这些需求信息的出处，例如「用户在对话里说的」「招标文件第 3 页」'),
       fromDocument: { type: 'boolean', description: '这些需求是不是从用户上传的文件里提取的' },
@@ -344,6 +345,16 @@ export function apply(ctx: Context, config: Config = {}): void {
     async execute(args: any, exec: RequestContext) {
       const path = planningPath(args.projectId)
       const course = exec.access?.action === 'course'
+      if (args.requestUnlock !== undefined) {
+        if (!course || typeof args.requestUnlock !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(args.requestUnlock) ||
+            Object.keys(args).some(key => !['projectId', 'expectedRevision', 'requestUnlock'].includes(key))) {
+          throw new Error('仅课程研发师可单独申请解锁。')
+        }
+        const result = await write('POST', path + '/course-lock', {
+          expectedRevision: args.expectedRevision, action: 'request', itemId: args.requestUnlock,
+        }, exec)
+        return expertResult(result, '已申请解锁，课程仍锁定，未提交任何课程改动。')
+      }
       const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args),
         ...(course ? { courseDraft: true, courseProjectId: args.projectId } : {}) }
       // 同版预查可提前拦截越权。版本已前进时仅服务端能核对原批次，绝不升级依据版本。
@@ -359,6 +370,10 @@ export function apply(ctx: Context, config: Config = {}): void {
           const current = await call('GET', path, undefined, exec)
           if (current.projectId !== args.projectId || current.revision < args.expectedRevision) throw new Error('策划项目或版本已变化，请重新读取。')
           stale = current.revision !== args.expectedRevision
+          if (!stale && edits.some(row => {
+            const lock = current.courseLocks?.[row.itemId!]
+            return lock && lock.status !== 'unlocked'
+          })) throw new Error(expertError('course_locked', 409))
           if (!stale && !edits.every(row => current.itinerary.find((item: any) => item.itemId === row.itemId)?.kind === 'course')) {
             throw new Error('课程研发师只能修改当前项目中的已有课程行程。')
           }

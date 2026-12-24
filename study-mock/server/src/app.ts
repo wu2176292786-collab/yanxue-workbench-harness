@@ -1216,6 +1216,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     startWorker: deps.learningWorker ?? (process.env.NODE_ENV !== 'test' && process.env.YX_LEARNING_WORKER !== 'off'),
   });
   registerPlanningRoutes(app, {
+    roleInWorkspace,
     planningStore: deps.planningStore,
     hub: contextHub,
     map: deps.mapClient ?? mapClientFromEnv(),
