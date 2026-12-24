@@ -6,7 +6,9 @@ import type { PgPool } from '../db/pool.ts';
 import type { CourseSuggestion } from './course-suggestions.ts';
 
 export type CourseDraft = EditableCourse | CourseSuggestion;
+export interface DraftRecipient { userId: string; updatedAt: number }
 export interface EditableCourse {
+  shares?: DraftRecipient[];
   taskId: string;
   version: string;
   baseRevision: number;
@@ -21,6 +23,7 @@ export interface DraftScope { projectId: string; scope: string; owner: string }
 export interface CourseDraftStore {
   purgeExpired(now: number): Promise<void>;
   deleteProject(projectId: string): Promise<void>;
+  shared(key: DraftScope, recipient: DraftRecipient): Promise<EditableCourse[]>;
   list(key: DraftScope): Promise<CourseDraft[]>;
   replace(key: DraftScope, before: CourseDraft | null, after: CourseDraft | null, onMatch?: () => void): Promise<boolean>;
 }
@@ -66,6 +69,11 @@ export function fileDrafts(path: string): CourseDraftStore {
       const file = filename({ projectId });
       if (existsSync(file)) unlinkSync(file);
     },
+    async shared(key, recipient) {
+      return read(filename(key)).filter(row => row.projectId === key.projectId && row.scope === key.scope)
+        .map(row => row.draft).filter((d): d is EditableCourse => !('changes' in d) &&
+          !!d.shares?.some(m => m.userId === recipient.userId && m.updatedAt === recipient.updatedAt));
+    },
     async list(key) { return read(filename(key)).filter(row => matches(row, key)).map(row => row.draft); },
     async replace(key, before, after, onMatch?: () => void) {
       const rows = read(filename(key));
@@ -93,6 +101,12 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
     },
     async deleteProject(projectId) {
       await pool.query('DELETE FROM course_drafts WHERE project_id=$1', [projectId]);
+    },
+    async shared(key, recipient) {
+      const { rows } = await pool.query<{ draft: EditableCourse }>(
+        "SELECT draft FROM course_drafts WHERE project_id=$1 AND scope=$2 AND NOT (draft ? 'changes') AND draft @> $3::jsonb",
+        [key.projectId, key.scope, JSON.stringify({ shares: [recipient] })]);
+      return rows.map(row => row.draft);
     },
     async list(key) {
       const { rows } = await pool.query<{ draft: CourseDraft }>('SELECT draft FROM course_drafts WHERE ' + where, args(key));

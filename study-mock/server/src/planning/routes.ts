@@ -35,6 +35,8 @@ import type { MapClient } from './map-client.ts';
 import type { PlanningStore } from './store.ts';
 
 export interface PlanningRouteCtx {
+  draftMembers?: (workspaceId: string) => Promise<import('../workspaces/model.ts').WorkspaceMember[]>;
+  draftMemberName?: (userId: string) => Promise<string>;
   roleInWorkspace?: Parameters<typeof courseAccess>[2];
   planningStore?: PlanningStore;
   loadProject(req: FastifyRequest, projectId: string): Promise<{ project: ProjectRecord }>;

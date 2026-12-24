@@ -1216,6 +1216,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     startWorker: deps.learningWorker ?? (process.env.NODE_ENV !== 'test' && process.env.YX_LEARNING_WORKER !== 'off'),
   });
   registerPlanningRoutes(app, {
+    draftMembers: async id => {
+      const store = deps.workspaceStore;
+      return store && (await store.getWorkspace(id))?.kind === 'team' ? store.listMembers(id) : [];
+    },
+    draftMemberName: async id => (await authStore.findUserById(id))?.name || '未命名成员',
     roleInWorkspace,
     planningStore: deps.planningStore,
     hub: contextHub,

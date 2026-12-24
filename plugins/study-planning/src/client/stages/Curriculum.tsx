@@ -1,4 +1,6 @@
 /** 02 课程规划：按天的时间轴，课程卡片可编辑。时间冲突、超出天数由服务端确定性检查并标在条目上。 */
+import { ShareControls, SharedDraftCard } from './DraftSharing.tsx'
+import type { SharedSummary } from '../api.ts'
 import { CourseSuggestions } from './CourseSuggestions.tsx'
 import { useEffect, useState } from 'react'
 import { Clock, MapPin, Plus, Sparkles } from 'lucide-react'
@@ -33,6 +35,8 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
   /** 正在编辑的条目编号，或 `new:<天>`。 */
   const [editing, setEditing] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<CourseDraft[]>([])
+  const [shared, setShared] = useState<SharedSummary[]>([])
+  const [canShare, setCanShare] = useState(false)
   const [resume, setResume] = useState<CourseDraft | null>(null)
   const [expanded, setExpanded] = useState('')
   const [notice, setNotice] = useState('')
@@ -42,7 +46,12 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
   const project = snap.projectId
   useEffect(() => {
     let live = true
-    void planningApi.drafts(project).then(result => { if (live) setDrafts(list => list.length ? list : result.drafts) })
+    void planningApi.drafts(project).then(result => {
+      if (!live) return
+      setDrafts(list => list.length ? list : result.drafts)
+      setShared(result.shared ?? [])
+      setCanShare(result.canShare)
+    })
       .catch(() => { if (live) setNotice('未能读取私有草稿，请检查登录和项目权限。') })
     return () => { live = false }
   }, [project])
@@ -132,8 +141,12 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />
     {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
     <CourseSuggestions key={project} ctx={ctx} disabled={busy || !!resume || !!editing} />
+    {shared.map(d => <SharedDraftCard key={d.taskId} project={project} summary={d} fields={FIELDS} />)}
     {drafts.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
-      expanded={expanded === d.taskId} onAction={mode => void action(d, mode)} />)}
+      expanded={expanded === d.taskId} onAction={mode => void action(d, mode)}>
+      {canShare && <ShareControls key={d.version} project={project} draft={d} disabled={busy || !!resume || !!editing}
+        onChange={updated => setDrafts(list => list.map(item => item.taskId === updated.taskId ? updated : item))} />}
+    </DraftCard>)}
     {resume && resume.expiresAt > Date.now() && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}
       initial={resume.values} onSave={save(resume.day, resume.itemId ?? undefined)}
       onKeep={keep(resume.day, resume.itemId ?? undefined)} onCancel={() => setResume(null)} />}
@@ -224,18 +237,20 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
 class ChangedDraft extends Error {}
 
 type Action = 'resume' | 'diff' | 'discard'
-export function DraftCard({ draft, expanded, busy, onAction }: {
+export function DraftCard({ draft, expanded, busy, onAction, children }: {
+  children?: React.ReactNode
   draft: CourseDraft; expanded: boolean; busy: boolean; onAction: (action: Action) => void
 }) {
   if (draft.expiresAt <= Date.now()) return null
   return <article className="sp-card">
-    <b>第 {draft.day} 天 · {draft.values.title || '未命名课程'} · 私有草稿</b>
+    <b>第 {draft.day} 天 · {draft.values.title || '未命名课程'} · {draft.shares?.length ? '已分享草稿' : '私有草稿'}</b>
     <p className="sp-muted">最后编辑后保留七天，{new Date(draft.expiresAt).toLocaleString('zh-CN')} 到期</p>
     {expanded && FIELDS.filter(f => draft.original[f.key] !== draft.values[f.key]).map(f =>
       <p key={f.key}><b>{f.label}</b>　原值 {draft.original[f.key] || '空'} → 草稿 {draft.values[f.key] || '空'}</p>)}
     <button type="button" className="sp-btn primary" disabled={busy} onClick={() => onAction('resume')}>继续处理</button>
     <button type="button" className="sp-btn" disabled={busy} onClick={() => onAction('diff')}>{expanded ? '收起差异' : '查看差异'}</button>
     <button type="button" className="sp-btn danger" disabled={busy} onClick={() => onAction('discard')}>放弃草稿</button>
+    {children}
   </article>
 }
 
