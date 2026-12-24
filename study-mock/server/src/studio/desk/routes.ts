@@ -1,4 +1,5 @@
 import { registerBundleRoute } from './bundle.ts';
+import { redactResults, resultVisible } from './results.ts';
 import { startQueue, submitBatch } from './batch.ts';
 import { registerSampleRoute, type Delivery } from './sample.ts';
 import { registerDeskPress, type Press } from './press.ts';
@@ -175,8 +176,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     const {id,resultId}=req.params as {id:string; resultId:string};
     const {access}=await authorize(req,id);
     const {state}=store.load(id);
-    if (!generationView({state,access}).canQuote ||
-        !jobs(state).some(job=>job.status==='succeeded' && job.results.includes(resultId))) {
+    const job=jobs(state).find(job=>job.status==='succeeded' && job.results.includes(resultId));
+    if (!job || !resultVisible({state,access,assets:deskAssets(await images(req,id),id)},job)) {
       throw new HttpError(404,'result_not_found','找不到此测试结果');
     }
     return reply.header('X-Content-Type-Options','nosniff').type('image/png').send(testResultPng(resultId));
@@ -228,6 +229,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         };
         if (!write) {
           expireChangedQuote(context);
+          redactResults(context);
           redactItems(snapshot.state, assets);
           redactVisuals(snapshot.state, assets);
           return { ...details, ...snapshot, ...view() };
@@ -252,6 +254,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         else handler!(context,input);
         expireChangedQuote({...context, brief:brief()});
         const saved = changed ? store.save(projectId, snapshot, now) : snapshot;
+        redactResults({...context,state:saved.state,brief:brief()});
         redactItems(saved.state, assets);
         redactVisuals(saved.state, assets);
         return { ...details, ...saved, ...view() };
