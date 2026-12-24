@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { apply } from '../src/host/index.ts'
+
+function fixture(data: unknown, status = 200, methods: string[] = []) {
+  const tools = new Map<string, any>()
+  const roles = new WeakMap<object, string>()
+  apply({
+    tools: { register: (tool: any) => tools.set(tool.name, tool) },
+    skills: { register: () => () => {} }, effect: (fn: () => void) => fn(),
+    bail: (event: string, { agent }: any) => event === 'study-experts/active-role' ? roles.get(agent) : undefined,
+  } as any, { studyApiBase: 'http://backend.test', fetchImpl: async (_, init) => {
+    assert.equal(new Headers(init?.headers).get('x-yx-actor'), 'agent')
+    methods.push(init!.method!)
+    return Response.json(data, { status })
+  } })
+  return async (role: string | undefined, name: string, args = {}) => {
+    const agent = {}
+    if (role) roles.set(agent, role)
+    const tool = tools.get('study_planning_' + name)
+    const input = { projectId: 'p_1', ...args }
+    const result = await tool.execute(input, { agent })
+    assert.deepEqual(tool.output.render(input, result), [{ type: 'text', text: result.text }])
+    assert.deepEqual(result, JSON.parse(JSON.stringify(result)))
+    return result
+  }
+}
+
+const snap = {
+  projectId: 'p_1', projectName: '湿地', revision: 7, persisted: true, ahead: 'handbook',
+  fields: { grade: { label: '年级' }, contact: { label: '联系人' }, budgetPerHead: { label: '预算', type: 'money' } },
+  requirements: {
+    grade: { value: '五年级', status: 'confirmed', source: 'user', sourceRef: '私人来源' },
+    contact: { value: '私人号码', status: 'confirmed' }, specialCare: { value: '私人照护' },
+    budgetPerHead: { value: 30000, status: 'confirmed' }, students: { value: 60 },
+  },
+  itinerary: [{ itemId: 'it_1', title: '观鸟', day: 1, objective: '辨识水鸟' }],
+  resources: [{ resourceId: 'rs_1', name: '观鸟站', capacity: '60人', contact: '私人电话', note: '私人备注' }],
+  budgetItems: [{ itemId: 'bi_1', name: '门票', quantityMilli: 1000, unit: '人', unitPriceMinor: 87654,
+    priceSource: 'quote', note: '私人出处', hubRef: { quoteId: 'q_1', snapshot: { supplierName: '私人供应商' } } }],
+  budget: { costMinor: 87654, remainingMinor: 12345, subtotals: { bi_1: 87654 }, complete: true },
+  proposal: [
+    { key: 'm06', title: '课程安排', facts: '行程表', section: { content: '观察记录', source: 'user', revision: 6 } },
+    { key: 'm09', title: '活动准备', facts: '内部成本表', section: { content: '准备望远镜', programFacts: true } },
+    { key: 'm10', title: '安全', facts: '私人号码', section: { content: '私人号码', source: 'user' } },
+  ],
+  stages: [{ key: 'proposal', status: 'done', confirmedRevision: 6 }],
+  artifacts: [{ type: 'budget_sheet', title: '内部表', url: '/内部链接' }],
+  quality: { hardPass: false, issues: [{ severity: 'blocker', message: '内部金额', gate: 'G1' }] },
+  review: { issues: [], summary: '内部审查' }, events: [{ detail: '私人事件' }], extra: '内部新增字段',
+}
+const privateData = /私人|内部|87654|876\.54|12345|123\.45/
+
+test('手册、课程和安全专家只读取必要方案与确认状态，普通会话仍按原样返回', async () => {
+  const run = fixture(snap)
+  for (const role of ['handbook-designer', 'course-designer', 'safety-reviewer']) {
+    const plan = await run(role, 'get', { includeProposal: true, role: 'cost-estimator' })
+    assert.doesNotMatch(JSON.stringify(plan), privateData)
+    assert.equal(plan.requirements.budgetPerHead, undefined)
+    assert.equal(plan.revision, 7)
+    assert.equal(plan.projectId, 'p_1')
+    assert.equal(plan.itinerary[0].itemId, 'it_1')
+    assert.equal(plan.stages[0].confirmedRevision, 6)
+    assert.equal(plan.quality.hardPass, false)
+    assert.match(plan.text, /行程表/)
+    assert.match(plan.text, /观察记录/)
+    assert.equal(plan.proposal[0].section.source, 'user')
+  }
+  assert.doesNotMatch(JSON.stringify(await run('course-designer', 'get')), /观察记录/)
+  const normal = await run(undefined, 'get', { includeProposal: true })
+  assert.match(normal.text, /私人号码/)
+  assert.equal(normal.budget.costMinor, 87654)
+})
+
+test('策划师看校方预算，成本师能核算明细，计调师看点位，安全员核查应急安排', async () => {
+  const run = fixture(snap)
+  const planner = await run('planning-designer', 'get')
+  assert.equal(planner.requirements.budgetPerHead.value, 30000)
+  assert.doesNotMatch(JSON.stringify(planner), privateData)
+  const cost = await run('cost-estimator', 'get', { includeProposal: true })
+  assert.equal(cost.budgetItems[0].unitPriceMinor, 87654)
+  assert.equal(cost.budgetItems[0].hubRef.quoteId, 'q_1')
+  assert.equal(cost.budget.subtotals.bi_1, 87654)
+  assert.match(cost.text, /87654/)
+  assert.doesNotMatch(JSON.stringify(cost), /私人|内部|观察记录/)
+  const route = await run('resource-coordinator', 'get', { includeProposal: true })
+  assert.equal(route.revision, 7)
+  assert.equal(route.resources[0].capacity, '60人')
+  assert.doesNotMatch(JSON.stringify(route), /私人|内部|观察记录|87654|12345/)
+  const safety = await run('safety-reviewer', 'get')
+  assert.equal(safety.emergency.contactRegistered, true)
+  assert.equal(safety.emergency.insuranceListed, false)
+  assert.doesNotMatch(JSON.stringify(await run('unknown', 'get')), /五年级|观鸟|私人|内部/)
+})
+
+test('课程修改、安全审查和手册登记只返回保存结果，计调仅附本次路线', async () => {
+  const transportRoute = {
+    routeId: 'tr_1', mode: 'driving', totalDistanceMeters: 5000, totalDurationSeconds: 600, totalBusMinutes: 12,
+    stops: [{ name: '学校' }, { name: '湿地' }], legs: [{ from: '学校', to: '湿地', distanceMeters: 5000, durationSeconds: 600 }],
+    note: '私人备注',
+  }
+  const run = fixture({ ...snap, changed: true, artifact: { artifactId: 'a_1', stale: true, staleReason: '内部原因' },
+    transportRoute, impact: { staleArtifacts: [{ title: '内部表' }] } })
+  const version = { expectedRevision: 6 }
+  const updated = await run('course-designer', 'update', { ...version, proposalSections: [{ key: 'm05', content: '目标' }] })
+  const review = await run('safety-reviewer', 'record_review', { ...version, summary: '复核' })
+  const file = await run('handbook-designer', 'record_artifact', { ...version, inputRevision: 6,
+    type: 'teacher_handbook', title: '教师', handbookVersion: 2, url: '/files/t.pdf' })
+  const route = await run('resource-coordinator', 'query_route', { ...version, stops: ['学校', '湿地'] })
+  for (const output of [updated, review, file, route]) {
+    assert.doesNotMatch(JSON.stringify(output), privateData)
+    assert.equal(output.revision, 7)
+    assert.equal(output.changed, true)
+    assert.equal(output.requirements, undefined)
+  }
+  assert.match(review.text, /不是系统检查通过/)
+  assert.equal(file.artifact.artifactId, 'a_1')
+  assert.equal(file.artifact.stale, true)
+  assert.equal(route.transportRoute.routeId, 'tr_1')
+  assert.match(route.text, /大巴按 12 分钟/)
+  assert.match(route.text, /估/)
+  const replay = await fixture({ ...snap, replayed: true })('resource-coordinator', 'query_route', { ...version, stops: ['学校', '湿地'] })
+  assert.doesNotMatch(JSON.stringify(replay), privateData)
+  assert.match(replay.text, /没有重复查询/)
+})
+
+test('教师手册读取和逐章写入保留版本与手改标识，不回传联络人、照护及旧版混排内容', async () => {
+  const book = { projectId: 'p_1', audience: 'teacher', revision: 9, version: 4, ready: false,
+    keys: ['staffing', 'schedule', 'emergency'], facts: { contact: '私人号码', students: 60, fees: '内部表' },
+    chapterFacts: { staffing: '项目联系人：私人号码', emergency: '特殊照护要求：私人照护', schedule: '行程表' },
+    chapters: {
+      staffing: { content: '私人号码', source: 'user', stale: true },
+      schedule: { content: '按时集合', programFacts: true, extra: '内部新增字段' },
+    } }
+  const run = fixture(book)
+  for (const result of [await run('handbook-designer', 'get_handbook', { audience: 'teacher' }),
+    await run('handbook-designer', 'write_handbook', { audience: 'teacher', chapter: 'schedule', content: '按时集合', expectedRevision: 8 })]) {
+    assert.doesNotMatch(JSON.stringify(result), privateData)
+    assert.equal(result.version, 4)
+    assert.equal(result.revision, 9)
+    assert.equal(result.facts.students, 60)
+    assert.equal(result.chapterFacts.schedule, '行程表')
+    assert.equal(result.chapters.staffing.source, 'user')
+    assert.equal(result.chapters.schedule.content, '按时集合')
+  }
+  assert.equal((await run(undefined, 'get_handbook', { audience: 'teacher' })).facts.contact, '私人号码')
+})
+
+test('业务拒绝仍然生效，专家只取得可操作的原因，不回显原有私密值', async () => {
+  const run = fixture({ error: 'confirmed_field', message: '已确认为「私人号码」' }, 409)
+  await assert.rejects(run('course-designer', 'update', { expectedRevision: 6 }), (e: Error) => {
+    assert.doesNotMatch(e.message, /私人号码/)
+    assert.match(e.message, /已确认/)
+    return true
+  })
+  await assert.rejects(run(undefined, 'update', { expectedRevision: 6 }), /私人号码/)
+})
+
+test('显式复制到正文的联系方式与报价不能从允许的方案和手册字段回流', async () => {
+  const run = fixture({ ...snap, proposal: [{ key: 'm05', title: '学习目标', section: {
+    content: '观察候鸟。\n值班：私人号码\n采购成本 876.54 元，毛利 123.45 元。', source: 'user', programFacts: true,
+  } }] })
+  const result = await run('handbook-designer', 'get', { includeProposal: true })
+  assert.doesNotMatch(JSON.stringify(result), privateData)
+  assert.match(result.text, /观察候鸟/)
+  const book = await fixture({ projectId: 'p_1', audience: 'teacher', revision: 9, version: 4, keys: ['guidance'],
+    facts: { contact: '私人号码' }, chapters: { guidance: { content: '老师到场。\n值班：私人号码', source: 'user' } } })
+    ('handbook-designer', 'get_handbook', { audience: 'teacher' })
+  assert.doesNotMatch(JSON.stringify(book), privateData)
+  assert.match(book.text, /老师到场/)
+})
+
+test('课程师修改已有行程先核对同版原类型，不能把交通改为课程或混入越权项', async () => {
+  const methods: string[] = []
+  const run = fixture({ ...snap, itinerary: [{ itemId: 'it_1', kind: 'course' }, { itemId: 'it_2', kind: 'transfer' }] }, 200, methods)
+  const update = (upsert: unknown[], expectedRevision = 7) =>
+    run('course-designer', 'update', { expectedRevision, itinerary: { upsert } })
+  for (const rows of [
+    [{ itemId: 'it_2', title: '改名' }],
+    [{ itemId: 'it_1', title: '观鸟' }, { itemId: 'it_2', kind: 'course' }],
+    [{ itemId: 'it_missing', kind: 'course' }],
+    [{ itemId: 'it_1', kind: 'meal' }],
+  ]) await assert.rejects(update(rows), /课程/)
+  await assert.rejects(update([{ itemId: 'it_1', title: '观鸟' }], 6), /版本/)
+  assert.ok(!methods.includes('PATCH'))
+  methods.length = 0
+  await update([{ itemId: 'it_1', title: '观鸟' }])
+  await update([{ title: '测绘', kind: 'course' }])
+  await run(undefined, 'update', { expectedRevision: 7, itinerary: { upsert: [{ itemId: 'it_2', title: '乘车' }] } })
+  assert.deepEqual(methods, ['GET', 'PATCH', 'PATCH', 'PATCH'])
+})
