@@ -1,6 +1,6 @@
 {
   "name": "dsh-study-photo-deck",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "description": "实景照片 PPT 工作区：纪实摄影图+渐变压暗+花式边框+原生可编辑文字。界面以 iframe 嵌入，渲染服务独立运行。",
   "type": "module",

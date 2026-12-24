@@ -1,4 +1,24 @@
 import type { SlideSpec } from '../src/deck-builder.ts'
+import type { Design } from '../src/magazine.ts'
+import { suitableTreatments, type TreatmentKind } from '../src/treatments.ts'
+
+/** A direct edit must not enable every other page's automatically assigned frame. */
+export function markFrameChoice(page: SlideSpec, design?: Design) {
+  if (design && design.style !== 'classic' && !design.frames && page.treatment !== 'none') {
+    page.frameStyle = design.style
+  } else delete page.frameStyle
+}
+
+/** Change a visible frame on every click. Preserve the photo, crop, intensity and all text. */
+export function rollFrame(page: SlideSpec, random: () => number, prev?: TreatmentKind) {
+  const aspects: Partial<Record<SlideSpec['kind'], number>> = {split:.69, timeline:.55, stats:4.84, rules:6.5}
+  const pool: TreatmentKind[] = page.kind === 'collage'
+    ? ['torn','stamp','polaroid'] : suitableTreatments(aspects[page.kind] ?? 1.2)
+  const choices = pool.filter(t => t !== page.treatment && t !== prev)
+  page.treatment = choices[Math.floor(random() * choices.length)]!
+  page.seed = Math.floor(random() * 90000) + 1000
+}
+
 type Slide = Omit<SlideSpec, 'treatment' | 'seed'>
 /** Preserve chapter order, the opening and conclusion, the itinerary, an activity and safety.
  * A missing chapter is a model validation error, never an excuse to clone slides. */

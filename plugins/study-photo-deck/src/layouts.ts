@@ -1,3 +1,4 @@
+import { photoInset } from './photo-view.ts'
 /**
  * 版式系统：8 种结构化版式（Canvas 抽象版）。
  *
@@ -32,7 +33,7 @@ export function getTreatmentCacheDir() { return treatmentCacheDir }
 const sizeCache = new Map<string, { w: number; h: number }>()
 
 /** 零拷贝读 PNG/JPEG/WebP 像素尺寸（仅读头部字节并缓存，避免 readFileSync 吞整张 2.6MB 图） */
-function imageSize(path: string): { w: number; h: number } {
+export function imageSize(path: string): { w: number; h: number } {
   try {
     const st = statSync(path)
     const ck = `${path}|${st.size}|${Math.round(st.mtimeMs)}`
@@ -82,6 +83,7 @@ function imageSize(path: string): { w: number; h: number } {
 }
 
 export interface PhotoOptions {
+  slot?: number
   focusX?: number
   focusY?: number
   treatment?: TreatmentKind
@@ -90,7 +92,7 @@ export interface PhotoOptions {
   intensity?: number
 }
 
-function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w: number, h: number, opts?: PhotoOptions) {
+export function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w: number, h: number, opts?: PhotoOptions) {
   if (!path || !existsSync(path)) {
     canvas.addShape('rect', { x, y, w, h, fill: { color: 'E9EEF4' }, line: { color: 'C3CEDD', width: 1 } })
     if (w >= 1.8 && h >= 1.1) {
@@ -106,8 +108,11 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
     }
     return
   }
-  const fx = opts?.focusX ?? 0.5
-  const fy = opts?.focusY ?? 0.5
+  const slot = opts?.slot ?? 0
+  const view = canvas.photoViews?.[slot]
+  const defaultX = opts?.focusX ?? 0.5, defaultY = opts?.focusY ?? 0.5
+  const fx = view?.x ?? defaultX, fy = view?.y ?? defaultY
+  const zoom = view?.zoom ?? 1
   const intensity = opts?.intensity ?? opts?.treatmentIntensity
 
   // 干跑预扫描阶段：仅收集待计算特效与全幅底图路径，不做任何像素处理
@@ -115,7 +120,7 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
     if (opts?.treatment && opts.treatment !== 'none') {
       canvas.collectTreatment?.({
         photoPath: path, kind: opts.treatment, aspect: w / h,
-        focusX: fx, focusY: fy, seed: opts.seed ?? 1, cacheDir: treatmentCacheDir,
+        focusX: fx, focusY: fy, zoom, seed: opts.seed ?? 1, cacheDir: treatmentCacheDir,
         intensity, outputMode: canvas.treatmentMode ?? 'preview',
       })
     } else {
@@ -129,7 +134,7 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
   if (opts?.treatment && opts.treatment !== 'none') {
     finalPath = applyTreatment({
       photoPath: path, kind: opts.treatment, aspect: w / h,
-      focusX: fx, focusY: fy, seed: opts.seed ?? 1, cacheDir: treatmentCacheDir,
+      focusX: fx, focusY: fy, zoom, seed: opts.seed ?? 1, cacheDir: treatmentCacheDir,
       intensity, outputMode: canvas.treatmentMode ?? 'preview',
     })
     treated = true
@@ -138,7 +143,14 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
   }
 
   const anyCanvas = canvas as { imageExtras?: Record<string, unknown> }
-  if (anyCanvas.imageExtras !== undefined) anyCanvas.imageExtras = { src: finalPath, focusX: fx, focusY: fy }
+  if (anyCanvas.imageExtras !== undefined) {
+    const raw = imageSize(path)
+    anyCanvas.imageExtras = {
+      src: finalPath, focusX: fx, focusY: fy,
+      frame: { slot, source: path, aspect: raw.w / raw.h, zoom, defaultX, defaultY,
+        inset: photoInset(opts?.treatment ?? 'none', w / h, opts?.intensity ?? opts?.treatmentIntensity) },
+    }
+  }
 
   if (treated) {
     canvas.addImageRaw({
@@ -152,6 +164,8 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
   const boxAspect = w / h
   let W: number, H: number
   if (imgAspect > boxAspect) { H = h; W = h * imgAspect } else { W = w; H = w / imgAspect }
+  W *= zoom
+  H *= zoom
   const cropX = (W - w) * fx
   const cropY = (H - h) * fy
   canvas.addImageRaw({
@@ -161,7 +175,7 @@ function photo(canvas: Canvas, path: string | undefined, x: number, y: number, w
 }
 
 /** 渐变衬底（透明 PNG 拉伸） */
-function scrim(canvas: Canvas, x: number, y: number, w: number, h: number, direction: 'bottom' | 'top' | 'left' | 'right', inkHex: string, maxAlpha = 0.85) {
+export function scrim(canvas: Canvas, x: number, y: number, w: number, h: number, direction: 'bottom' | 'top' | 'left' | 'right', inkHex: string, maxAlpha = 0.85) {
   const rgb: [number, number, number] = [
     parseInt(inkHex.slice(0, 2), 16),
     parseInt(inkHex.slice(2, 4), 16),
@@ -178,9 +192,14 @@ function accentBar(canvas: Canvas, x: number, y: number, color: string, w = 0.5,
 }
 
 // ────────────────────────────────────────────────────────────
-// 1. 封面：全幅照片 + 底部渐变 + 多层文字结构（叙事大图，无特效）
+// 全幅照片同样走照片处理管线。蒙层、文案和取景仍由原版式控制。
+function frameOptions(s: PhotoOptions): PhotoOptions {
+  return { treatment: s.treatment, seed: s.seed, intensity: s.treatmentIntensity }
+}
+
+// 1. 封面：全幅照片 + 底部渐变 + 多层文字结构（默认无边框）
 // ────────────────────────────────────────────────────────────
-export function cover(canvas: Canvas, p: Palette, content: {
+export function cover(canvas: Canvas, p: Palette, content: Pick<PhotoOptions, 'treatment' | 'seed' | 'treatmentIntensity'> & {
   kicker: string
   title: string
   subtitle?: string
@@ -188,7 +207,7 @@ export function cover(canvas: Canvas, p: Palette, content: {
   photo?: string
 }) {
   if (content.photo) {
-    photo(canvas, content.photo, 0, 0, PAGE.w, PAGE.h)
+    photo(canvas, content.photo, 0, 0, PAGE.w, PAGE.h, frameOptions(content))
     scrim(canvas, 0, PAGE.h * 0.38, PAGE.w, PAGE.h * 0.62, 'bottom', p.ink, 0.88)
   } else {
     // 无照片封面(初始占位):品牌墨水底 + 左上 logo 锁标 + 装饰圆,
@@ -198,7 +217,7 @@ export function cover(canvas: Canvas, p: Palette, content: {
     canvas.addShape('ellipse', { x: 9.7, y: -1.3, w: 5.4, h: 5.4, fill: { color: p.ink }, line: { type: 'none' } })
     canvas.addShape('rect', { x: 0.9, y: 0.72, w: 0.34, h: 0.34, fill: { color: p.accent }, line: { type: 'none' }, rectRadius: 0.06 })
     canvas.addText('研学实践宝', {
-      x: 1.36, y: 0.72, w: 4, h: 0.36, fontFace: FONT, fontSize: 15, color: 'FFFFFF', bold: true, align: 'left', charSpacing: 2,
+      x: 1.36, y: 0.72, w: 4, h: 0.36, fontFace: FONT, fontSize: 15, color: p.onInk, _textRole: 'onInk', bold: true, align: 'left', charSpacing: 2,
     })
   }
   accentBar(canvas, 0.9, 4.35, p.accent, 0.62, 0.07)
@@ -207,7 +226,7 @@ export function cover(canvas: Canvas, p: Palette, content: {
     bold: true, charSpacing: 6, align: 'left',
   })
   canvas.addText(content.title, {
-    x: 0.86, y: 4.86, w: 11.6, h: 1.2, fontFace: FONT, fontSize: 42, color: 'FFFFFF',
+    x: 0.86, y: 4.86, w: 11.6, h: 1.2, fontFace: FONT, fontSize: 42, color: p.onInk, _textRole: 'onInk',
     bold: true, align: 'left',
   })
   if (content.subtitle) {
@@ -225,14 +244,14 @@ export function cover(canvas: Canvas, p: Palette, content: {
 // ────────────────────────────────────────────────────────────
 // 2. 章节页：左照片右深色的版式（大编号，叙事大图无特效）
 // ────────────────────────────────────────────────────────────
-export function sectionDivider(canvas: Canvas, p: Palette, content: {
+export function sectionDivider(canvas: Canvas, p: Palette, content: Pick<PhotoOptions, 'treatment' | 'seed' | 'treatmentIntensity'> & {
   number: string
   title: string
   items: string[]
   photo?: string
 }) {
   canvas.setBackground(p.ink)
-  photo(canvas, content.photo, 0, 0, 7.5, PAGE.h)
+  photo(canvas, content.photo, 0, 0, 7.5, PAGE.h, frameOptions(content))
   scrim(canvas, 5.1, 0, 2.4, PAGE.h, 'right', p.ink, 0.95)
   canvas.addText(content.number, {
     x: 8.0, y: 1.5, w: 4.6, h: 1.9, fontFace: FONT, fontSize: 110, color: p.accent,
@@ -240,7 +259,7 @@ export function sectionDivider(canvas: Canvas, p: Palette, content: {
   })
   accentBar(canvas, 8.08, 3.62, p.accent, 0.55, 0.06)
   canvas.addText(content.title, {
-    x: 8.0, y: 3.78, w: 4.8, h: 0.85, fontFace: FONT, fontSize: 32, color: 'FFFFFF', bold: true, align: 'left',
+    x: 8.0, y: 3.78, w: 4.8, h: 0.85, fontFace: FONT, fontSize: 32, color: p.onInk, _textRole: 'onInk', bold: true, align: 'left',
   })
   const runs: Array<{ text: string; options: object }> = []
   for (const item of content.items) {
@@ -306,8 +325,8 @@ export function splitContent(canvas: Canvas, p: Palette, content: {
     const card = content.cards[i]!
     const cy = y + i * (cardH + 0.24)
     canvas.addShape('roundRect', {
-      x: textX, y: cy, w: textW, h: cardH, fill: { color: p.card }, line: { type: 'none' }, rectRadius: 0.09,
-    })
+      x: textX, y: cy, w: textW, h: cardH, fill: { color: canvas.cardColors?.[i] ?? p.card }, line: { type: 'none' }, rectRadius: 0.09,
+    }, i)
     canvas.addShape('rect', {
       x: textX, y: cy, w: 0.07, h: cardH, fill: { color: i % 2 === 0 ? p.accent : p.accent2 }, line: { type: 'none' },
     })
@@ -374,8 +393,8 @@ export function statGrid(canvas: Canvas, p: Palette, content: {
     const cy = startY + row * (cardH + 0.24)
     const stat = content.stats[i]!
     canvas.addShape('roundRect', {
-      x: cx, y: cy, w: cardW, h: cardH, fill: { color: p.card }, line: { type: 'none' }, rectRadius: 0.08,
-    })
+      x: cx, y: cy, w: cardW, h: cardH, fill: { color: canvas.cardColors?.[i] ?? p.card }, line: { type: 'none' }, rectRadius: 0.08,
+    }, i)
     canvas.addShape('rect', {
       x: cx, y: cy, w: cardW, h: 0.07, fill: { color: i % 2 === 0 ? p.accent : p.accent2 }, line: { type: 'none' },
     })
@@ -489,21 +508,21 @@ export function collage(canvas: Canvas, p: Palette, content: {
   const g = 0.22 // 照片间隔
   if (main && !sub1 && !sub2) {
     // One generated photo fills the canvas. Never show two empty frames or bill for extra images.
-    photo(canvas, main, 0, 0, PAGE.w, PAGE.h)
+    photo(canvas, main, 0, 0, PAGE.w, PAGE.h, frameOptions(content))
     scrim(canvas, 4.6, 0, PAGE.w - 4.6, PAGE.h, 'right', p.ink, 0.55)
   } else if (anyPhoto) {
     // 主图左侧大图 + 右侧上下两张，均嵌框（墨水底衬出边框剪影）
     photo(canvas, main, g, g, 7.3, PAGE.h - g * 2, { treatment: content.treatment, seed: (content.seed ?? 1), intensity: content.treatmentIntensity })
-    photo(canvas, sub1, 7.3 + g * 2, g, PAGE.w - 7.3 - g * 3, (PAGE.h - g * 3) / 2, { treatment: content.treatment, seed: (content.seed ?? 1) + 1, intensity: content.treatmentIntensity })
-    photo(canvas, sub2, 7.3 + g * 2, (PAGE.h - g * 3) / 2 + g * 2, PAGE.w - 7.3 - g * 3, (PAGE.h - g * 3) / 2, { treatment: content.treatment, seed: (content.seed ?? 1) + 2, intensity: content.treatmentIntensity })
+    photo(canvas, sub1, 7.3 + g * 2, g, PAGE.w - 7.3 - g * 3, (PAGE.h - g * 3) / 2, { slot: 1, treatment: content.treatment, seed: (content.seed ?? 1) + 1, intensity: content.treatmentIntensity })
+    photo(canvas, sub2, 7.3 + g * 2, (PAGE.h - g * 3) / 2 + g * 2, PAGE.w - 7.3 - g * 3, (PAGE.h - g * 3) / 2, { slot: 2, treatment: content.treatment, seed: (content.seed ?? 1) + 2, intensity: content.treatmentIntensity })
     scrim(canvas, 4.6, 0, 3.3, PAGE.h, 'right', p.ink, 0.6)
   }
   // 悬浮内容卡——无图时居中（整页就是墨底+卡片，干净利落）
   const cardW = 5.35, cardH = 5.4
   const cardX = main && !sub1 && !sub2 ? PAGE.w - cardW - 0.65 : anyPhoto ? 4.75 : (PAGE.w - cardW) / 2, cardY = 1.05
   canvas.addShape('roundRect', {
-    x: cardX, y: cardY, w: cardW, h: cardH, fill: { color: p.card, transparency: 4 }, line: { type: 'none' }, rectRadius: 0.1,
-  })
+    x: cardX, y: cardY, w: cardW, h: cardH, fill: { color: canvas.cardColors?.[0] ?? p.card, transparency: 4 }, line: { type: 'none' }, rectRadius: 0.1,
+  }, 0)
   canvas.addShape('rect', {
     x: cardX, y: cardY, w: cardW, h: 0.08, fill: { color: p.accent }, line: { type: 'none' },
   })
@@ -584,13 +603,13 @@ export function ruleGrid(canvas: Canvas, p: Palette, content: {
     const cy = y + row * (cardH + 0.22)
     const rule = content.rules[i]!
     canvas.addShape('roundRect', {
-      x: cx, y: cy, w: cardW, h: cardH, fill: { color: p.card }, line: { type: 'none' }, rectRadius: 0.08,
-    })
+      x: cx, y: cy, w: cardW, h: cardH, fill: { color: canvas.cardColors?.[i] ?? p.card }, line: { type: 'none' }, rectRadius: 0.08,
+    }, i)
     canvas.addShape('roundRect', {
       x: cx + 0.18, y: cy + 0.18, w: 0.48, h: 0.48, fill: { color: i % 2 === 0 ? p.ink : p.accent }, line: { type: 'none' }, rectRadius: 0.06,
     })
     canvas.addText(String(i + 1).padStart(2, '0'), {
-      x: cx + 0.18, y: cy + 0.24, w: 0.48, h: 0.36, fontFace: FONT, fontSize: 13.5, color: 'FFFFFF', bold: true, align: 'center',
+      x: cx + 0.18, y: cy + 0.24, w: 0.48, h: 0.36, fontFace: FONT, fontSize: 13.5, color: p.onInk, _textRole: 'onInk', bold: true, align: 'center',
     })
     canvas.addText(rule.title, {
       x: cx + 0.8, y: cy + 0.18, w: cardW - 1.0, h: 0.46, fontFace: FONT, fontSize: 13, color: p.text, bold: true, valign: 'middle',
@@ -603,16 +622,16 @@ export function ruleGrid(canvas: Canvas, p: Palette, content: {
 }
 
 // ────────────────────────────────────────────────────────────
-// 8. 尾页：全幅照片 + 深色玻璃信息卡（叙事大图，无特效）
+// 8. 尾页：全幅照片 + 深色玻璃信息卡（默认无边框）
 // ────────────────────────────────────────────────────────────
-export function closing(canvas: Canvas, p: Palette, content: {
+export function closing(canvas: Canvas, p: Palette, content: Pick<PhotoOptions, 'treatment' | 'seed' | 'treatmentIntensity'> & {
   title: string
   lines: Array<{ label: string; value: string }>
   footnote?: string
   photo?: string
 }) {
   if (content.photo) {
-    photo(canvas, content.photo, 0, 0, PAGE.w, PAGE.h)
+    photo(canvas, content.photo, 0, 0, PAGE.w, PAGE.h, frameOptions(content))
     scrim(canvas, 0, PAGE.h * 0.3, PAGE.w, PAGE.h * 0.7, 'bottom', p.ink, 0.75)
   } else {
     canvas.setBackground(p.ink)
@@ -628,7 +647,7 @@ export function closing(canvas: Canvas, p: Palette, content: {
     x: cardX, y: cardY, w: 0.08, h: cardH, fill: { color: p.accent }, line: { type: 'none' },
   })
   canvas.addText(content.title, {
-    x: cardX + 0.5, y: cardY + 0.28, w: cardW - 1, h: 0.6, fontFace: FONT, fontSize: 22, color: 'FFFFFF', bold: true,
+    x: cardX + 0.5, y: cardY + 0.28, w: cardW - 1, h: 0.6, fontFace: FONT, fontSize: 22, color: p.onInk, _textRole: 'onInk', bold: true,
   })
   for (let i = 0; i < content.lines.length; i++) {
     const line = content.lines[i]!
@@ -637,7 +656,7 @@ export function closing(canvas: Canvas, p: Palette, content: {
       x: cardX + 0.55, y: ly, w: 1.6, h: 0.4, fontFace: FONT, fontSize: 11.5, color: '9FB3CC', align: 'left',
     })
     canvas.addText(line.value, {
-      x: cardX + 2.2, y: ly, w: cardW - 2.7, h: 0.4, fontFace: FONT, fontSize: 12, color: 'FFFFFF', bold: true, align: 'left',
+      x: cardX + 2.2, y: ly, w: cardW - 2.7, h: 0.4, fontFace: FONT, fontSize: 12, color: p.onInk, _textRole: 'onInk', bold: true, align: 'left',
     })
   }
   if (content.footnote) {

@@ -9,6 +9,8 @@
  */
 import type { SlideSpec } from '../src/deck-builder.ts'
 import { fitPages, taskHeadings } from './deck-plan.ts'
+import { checkCapacity, review, timelines, useFacts } from './ppt-review.ts'
+import { ReviewError, type Facts } from '../src/school-copy.ts'
 import { lintCopy } from '../src/copy-lint.ts'
 
 export interface GenBrief {
@@ -22,7 +24,7 @@ const SCHEMA_HINT = `{
   "background": { "heading": "为什么安排这次研学", "intro": "40-60字平实说明", "cards": [{"title":"如：课标要求/学情需要/地方资源","body":"50-70字具体说明"}×3] },
   "goals": { "heading": "学生能带走的三样东西", "intro": "30-50字", "cards": [{"title":"具体可检查的目标","body":"50-70字, 写清怎么算做到"}×3] },
   "venue": { "heading": "目的地名字", "body": "80-120字介绍场地为什么适合这次研学, 有什么设施和资源", "bullets": ["场地特点1","特点2","特点3","特点4"], "photoScene": "场地全景场景" },
-  "schedule": { "entries": [{"time":"08:00","title":"环节","detail":"20-35字具体说明"}×9到11条] },
+  "schedule": { "entries": [{"time":"08:00","title":"环节","detail":"20-35字具体说明"}×按原行程逐条填写，保留所有天数与返程] },
   "tasks": [ {"heading":"任务名","body":"90-130字任务说明, 口语化, 写清怎么做/什么标准/老师怎么验收","bullets":["要求1","要求2","要求3","要求4"],"photoScene":"中文场景短句(学生+动作+环境)"} ×4个, 其中至少1个改用 "cards":[{"title":"步骤名","body":"50-70字"}×3] 替换 body+bullets ],
   "grouping": { "heading": "分组与职责", "cards": [{"title":"如：组长/记录员/安全员","body":"45-65字职责说明"}×3] },
   "preparation": { "heading": "行前准备", "cards": [{"title":"如：知识准备/物资准备/纪律预告","body":"50-70字"}×3] },
@@ -76,12 +78,12 @@ export function llmReady(): boolean {
   return Boolean(llmConfig().key) || process.env.YX_DECK_LLM_MOCK === '1'
 }
 
-async function chatOnce(system: string, user: string): Promise<string> {
+export async function chatOnce(system: string, user: string): Promise<string> {
   if (process.env.YX_DECK_LLM_MOCK === '1') return mockFixture()
   const { key, base, model } = llmConfig()
   if (!key) throw new Error('未配置文本模型。设置 YX_DECK_LLM_KEY / YX_DECK_LLM_BASE / YX_DECK_LLM_MODEL 后重试。')
   const r = await fetch(`${base}/v1/chat/completions`, {
-    method: 'POST',
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(600_000),
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model,
@@ -120,7 +122,7 @@ function extractJson(text: string): GeneratedContent {
  * 最多两次尝试：任何一类失败（JSON 解析/结构残缺/违禁词）都把问题清单反馈给模型重写。
  * 小参数模型截断 JSON、漏字段是常态，只重试违禁词是不够的——压测实测结论。
  */
-export async function generateContent(brief: string, pageCount?: number): Promise<{ content: GeneratedContent; retried: boolean }> {
+export async function generateContent(brief: string, pageCount?: number, facts: Facts = { stops: [] }, retry = true): Promise<{ content: GeneratedContent; retried: boolean }> {
   const extras = Math.max(0, (pageCount ?? 20) - 20)
   const lengthRule = extras
     ? `还须提供 details 数组，恰好 ${extras} 个独立的研学观察或实操要点，按活动顺序排列。每项有 heading（不超过14字）、body（50至70字具体做法）、bullets（两条注意事项）、photoScene（人物、动作与场地）。避免重复，不编造新行程。`
@@ -130,31 +132,34 @@ export async function generateContent(brief: string, pageCount?: number): Promis
 ${SCHEMA_HINT}
 
 ${STYLE_RULES}
-每个实践任务的 heading 要用具体动作区分，不能重复课程主题。生成素材时要写齐上述章节与四个不同的实践任务，版式程序会按用户确认的总页数选取内容。各页 photoScene 应延续用户指定的摄影风格。涉及时间、人数和费用只可用提供的资料，未知时不得自行填写。
+每个实践任务的 heading 要用具体动作区分，不能重复课程主题。生成素材时要写齐上述章节与四个不同的实践任务，版式程序会按用户确认的总页数选取内容。各页 photoScene 应延续用户指定的摄影风格。只使用项目中的时间和学生人数。费用以学校通知为准，所有页面都不要出现金额和内部价格。
 ${lengthRule}`
   const user = `活动描述：${brief}`
   let lastError: Error | null = null
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
     const feedback = lastError
       ? `\n\n上次输出的问题：${lastError.message}。重写全部文案，严格遵守文案纪律和 schema，只输出 JSON。`
       : ''
     try {
       const content = extractJson(await chatOnce(system, user + feedback))
+      useFacts(content, facts)
       const issues = lintCopy([JSON.stringify(content)])
-      if (pageCount !== undefined) contentToSpecs(content, pageCount)
+      contentToSpecs(content, pageCount, facts)
       if (!issues.length) return { content, retried: attempt > 0 }
       lastError = new Error(`命中违禁词/感叹号：${issues.slice(0, 3).map((i) => `「${i.phrase}」`).join('、')}`)
     } catch (e) {
+      if (e instanceof ReviewError) throw e
       lastError = e instanceof Error ? e : new Error(String(e))
     }
   }
+  if (!retry) throw new Error('本次文案生成未完成，已停止，未重试。')
   throw new Error(`内容生成失败（已重试一次）：${lastError?.message ?? '未知错误'}`)
 }
 
 /** 把生成内容装配成页面 spec（版式结构程序定，照片 key 留待绑定）
  *  20 页业务章节流：封面→速览→背景→目标→目的地→日程→任务×4→分组→准备→安全→应急→师资→家校→评价→费用→FAQ→尾页
  *  split 页 photoSide 左右交替防单调；任务页按内容形态选版式 */
-export function contentToSpecs(content: GeneratedContent, pageCount?: number): Array<Omit<SlideSpec, 'treatment' | 'seed'>> {
+export function contentToSpecs(content: GeneratedContent, pageCount?: number, facts: Facts = { stops: [] }): Array<Omit<SlideSpec, 'treatment' | 'seed'>> {
   const specs: Array<Omit<SlideSpec, 'treatment' | 'seed'>> = []
   let splitFlip = false
   // split 辅助：左右交替 + 统一 kicker
@@ -188,10 +193,9 @@ export function contentToSpecs(content: GeneratedContent, pageCount?: number): A
       photoScene: content.venue.photoScene,
     })
   }
-  specs.push({
-    kind: 'timeline', kicker: '日程安排', heading: '当天日程',
-    entries: content.schedule.entries.slice(0, 11),
-  })
+  const schedule = timelines(content.schedule.entries, facts)
+  checkCapacity(schedule.length, pageCount)
+  specs.push(...schedule)
   const titles = taskHeadings(content.tasks.slice(0, 4))
   content.tasks.slice(0, 4).forEach((task, i) => {
     if (task.cards?.length) {
@@ -238,10 +242,11 @@ export function contentToSpecs(content: GeneratedContent, pageCount?: number): A
   })
   const selected = fitPages(specs, pageCount)
   if (pageCount !== undefined && (selected.some(p => !String((p as any).title || (p as any).heading || '').trim()) ||
-    !content.rules.rules.length || !content.schedule.entries.length || !content.tasks.length || !content.closing.lines.length ||
+    !content.rules.rules.length || !schedule.length || !content.tasks.length || !content.closing.lines.length ||
     selected.some(p => /待生成|这个项目还没有内容/.test(JSON.stringify(p))))) {
     throw new Error('文案含占位符或缺少标题、日程、任务、安全、结尾内容')
   }
+  review(selected, facts)
   return selected
 }
 

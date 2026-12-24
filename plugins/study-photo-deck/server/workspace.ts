@@ -1,4 +1,14 @@
-import { bindPhoto, checkCount } from './deck-plan.ts'
+import { review, reviewNotice, timelines, checkCapacity } from './ppt-review.ts'
+import { ReviewError, validateFacts, schoolText, type Facts } from '../src/school-copy.ts'
+import { bookPage, bookDefault, bookCatalog } from '../src/handbook.ts'
+import { documentKind, docName, isPaper, pageSize, type Paper, type DocumentKind } from '../src/documents.ts'
+import { blankBook, generateBook, resizeBook } from './handbook-content.ts'
+import { classic, designCatalog, dress, editions, layoutsByKind, parseDesign, type Design } from '../src/magazine.ts'
+import { detailCenter, photoPaths, type Focus } from '../src/magazine.ts'
+import sharp from 'sharp'
+import { cardCount, setCardColor, reconcileCards } from '../src/card-colors.ts'
+import { setView, photoKey, clearChangedViews, readView } from '../src/photo-view.ts'
+import { bindPhoto, checkCount, markFrameChoice, rollFrame } from './deck-plan.ts'
 /**
  * PPT 工作区服务器（高性能原生 sharp 架构 + 安全与配额加固）。
  *
@@ -16,8 +26,9 @@ import { bindPhoto, checkCount } from './deck-plan.ts'
  * - 生产模式禁用 /test-slide 调试页；非预期 500 错误脱敏返回。
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createHash } from 'node:crypto'
-import { createReadStream, readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { GenerationJobs, atomicSave, type Context } from './generation-jobs.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, readFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join, dirname, extname, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
@@ -29,7 +40,7 @@ import type { Palette } from '../src/palette.ts'
 import { TREATMENTS, suitableTreatments, rng, type TreatmentKind } from '../src/treatments.ts'
 import { assembleDeck, photoLibrary, resolvePhotos, addUserPhoto } from './content-library.ts'
 import { generatePhoto } from '../src/photo-client.ts'
-import { generateContent, contentToSpecs, llmReady } from './content-gen.ts'
+import { chatOnce, generateContent, contentToSpecs, llmReady } from './content-gen.ts'
 import { resolveIdentity, productionMode } from './auth.ts'
 import { searchWebPhotos, downloadWebPhoto } from './web-photo.ts'
 import { scaledImageAsync, clampWidth, mimeOf } from '../src/scale-cache.ts'
@@ -61,6 +72,10 @@ export const THEMES: Record<string, { label: string; palette: Palette; swatch: s
 }
 
 interface State {
+  projectFacts?: Facts
+  paper?: Paper
+  edited?: boolean
+  design?: Design
   theme: string
   seedColor?: string
   paletteOverrides?: Partial<Palette>
@@ -126,6 +141,15 @@ class TenantQuotaGate {
 }
 
 const quotaGate = new TenantQuotaGate()
+class JobError extends Error {
+  status:number
+  outcome:'conflict'|'failed'|'stopped'
+  constructor(message:string,status:number,outcome:'conflict'|'failed'|'stopped'=status===409?'conflict':'failed'){
+    super(message)
+    this.status=status
+    this.outcome=outcome
+  }
+}
 
 // ── HTTP 工具 ─────────────────────────────────────────────
 
@@ -186,7 +210,7 @@ async function body(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Re
 function serializePage(spec: SlideSpec): Record<string, unknown> {
   const s = spec as unknown as Record<string, unknown>
   const out: Record<string, unknown> = { kind: spec.kind }
-  for (const key of ['kicker', 'heading', 'title', 'subtitle', 'intro', 'body', 'note', 'footnote', 'number', 'photo', 'photoSide', 'treatment', 'seed', 'photoScene', 'photos', 'treatmentIntensity'] as const) {
+  for (const key of ['kicker', 'heading', 'title', 'subtitle', 'intro', 'body', 'note', 'footnote', 'number', 'photo', 'photoSide', 'treatment', 'seed', 'photoScene', 'photos', 'treatmentIntensity', 'frameStyle'] as const) {
     if (s[key] !== undefined) out[key] = s[key]
   }
   if (Array.isArray(s.cards)) out.cardsText = (s.cards as Array<{ title: string; body: string }>).map((c) => `${c.title}|${c.body}`).join('\n')
@@ -197,6 +221,9 @@ function serializePage(spec: SlideSpec): Record<string, unknown> {
   if (Array.isArray(s.items)) out.itemsText = (s.items as string[]).join('\n')
   if (Array.isArray(s.bullets)) out.bulletsText = (s.bullets as string[]).join('\n')
   if (Array.isArray(s.facts)) out.factsText = (s.facts as string[]).join('\n')
+  if (s.photoViews) out.photoViews = s.photoViews
+  out.cardCount = cardCount(spec)
+  if (spec.cardColors) out.cardColors = spec.cardColors
   if (Array.isArray(s.photos)) out.photosList = s.photos
   else if (s.kind === 'collage') out.photosList = [s.photo || '', '', '']
   return out
@@ -209,7 +236,7 @@ function applyPagePatch(spec: SlideSpec, patch: Record<string, unknown>): SlideS
   }
   if (typeof patch.photo === 'string') bindPhoto(out as SlideSpec, patch.photo)
   if (Array.isArray(patch.photosList)) out.photos = patch.photosList
-  if (typeof patch.treatment === 'string') out.treatment = patch.treatment
+  if (TREATMENTS.some(t => t.kind === patch.treatment)) out.treatment = patch.treatment
   if (typeof patch.seed === 'number') out.seed = patch.seed
   if (typeof patch.treatmentIntensity === 'number') out.treatmentIntensity = Math.max(0.3, Math.min(1.5, patch.treatmentIntensity))
   const pairs = (text: string, fields: string[]) =>
@@ -227,6 +254,10 @@ function applyPagePatch(spec: SlideSpec, patch: Record<string, unknown>): SlideS
   if (typeof patch.itemsText === 'string') out.items = patch.itemsText.split('\n').map((l) => l.trim()).filter(Boolean)
   if (typeof patch.bulletsText === 'string') out.bullets = patch.bulletsText.split('\n').map((l) => l.trim()).filter(Boolean)
   if (typeof patch.factsText === 'string') out.facts = patch.factsText.split('\n').map((l) => l.trim()).filter(Boolean)
+  clearChangedViews(spec, out as SlideSpec)
+  if (['cardsText', 'statsText', 'rulesText'].some(key => typeof patch[key] === 'string')) {
+    reconcileCards(spec, out as SlideSpec)
+  }
   return out as SlideSpec
 }
 
@@ -246,7 +277,10 @@ function pruneOldExports(outDir: string, keep = MAX_EXPORTS_KEPT) {
 }
 
 /** 单个用户的工作区：状态/照片缓存/导出全部按用户隔离 + 按页增量缓存 */
-function createWorkspace(userDir: string, tenantId: string) {
+function createWorkspace(userDir: string, tenantId: string, doc: DocumentKind) {
+  const book = doc === 'handbook'
+  const projectDir = userDir
+  if (book) userDir = join(projectDir, '.handbook')
   const stateFile = join(userDir, 'workspace-state.json')
   const outDir = join(userDir, 'out')
   const userCacheDir = join(userDir, '.photo-cache')
@@ -261,29 +295,46 @@ function createWorkspace(userDir: string, tenantId: string) {
       try { return JSON.parse(readFileSync(stateFile, 'utf8')) as State } catch { /* 损坏重建 */ }
     }
     const deckSeed = 20260415
+    if (book) return { theme:'forest', design:structuredClone(bookDefault), pageCount:12, deckSeed, paper:'A5', pages:blankBook() }
     const pages = assembleDeck(11, deckSeed)
     return { theme: 'deepSpace', pageCount: 11, deckSeed, pages }
   }
 
   const state = loadState()
   if (state.pages.length !== state.pageCount) {
-    state.pages = assembleDeck(state.pageCount, state.deckSeed)
+    state.pages = book ? blankBook(state.pageCount) : assembleDeck(state.pageCount, state.deckSeed)
   }
 
+  const catalog = book ? bookCatalog : designCatalog
+  const paper = () => state.paper ?? 'A5'
+  function changePaper(value:Paper) {
+    if (paper()===value) return
+    const from = pageSize(paper()), to = pageSize(value)
+    for (const group of Object.values(state.itemOverrides ?? {})) {
+      for (const pos of Object.values(group)) {
+        pos.dx *= to.w/from.w
+        pos.dy *= to.h/from.h
+      }
+    }
+    state.paper = value
+  }
   // Stable across restarts. Never attach a late result to a different revision.
   const revision = () => createHash('sha256').update(JSON.stringify(state)).digest('hex').slice(0, 24)
-  let generating = false
+  const jobs = new GenerationJobs(userDir)
   function saveState() {
-    writeFileSync(stateFile, JSON.stringify(state, null, 2))
+    atomicSave(stateFile,state)
   }
 
-  function palette(): Palette {
+  function palette(design = state.design ?? classic): Palette {
+    if (design.style !== 'classic' && !design.useTheme) {
+      return { ...editions[design.style].palette, ...state.paletteOverrides }
+    }
     const base = state.theme === 'custom' && state.seedColor ? derivePalette(state.seedColor) : (THEMES[state.theme]?.palette ?? deepSpace)
     return state.paletteOverrides ? { ...base, ...state.paletteOverrides } : base
   }
 
-  function pagePalette(idx: number): Palette {
-    const deck = palette()
+  function pagePalette(idx: number, design = state.design ?? classic): Palette {
+    const deck = palette(design)
     const pg = state.pageOverrides?.[idx]
     return pg ? { ...deck, ...pg } : deck
   }
@@ -295,10 +346,43 @@ function createWorkspace(userDir: string, tenantId: string) {
     return JSON.stringify([spec, pal, ov ?? null])
   }
 
+  // Per-project bounded cache. Only a tiny grayscale thumbnail is analysed locally.
+  const anchors = new Map<string, Promise<Focus | undefined>>()
+  function focalPoint(path:string): Promise<Focus | undefined> | undefined {
+    if (!path || !existsSync(path)) return
+    const st = statSync(path)
+    const key = path+'|'+st.size+'|'+st.mtimeMs
+    const hit = anchors.get(key)
+    if (hit) return hit
+    const run = sharp(path,{limitInputPixels:48000000}).resize(36,24,{fit:'fill'}).removeAlpha().greyscale().raw().toBuffer()
+      .then(buf=>detailCenter(buf,36,24)).catch(()=>undefined)
+    if (anchors.size >= 160) anchors.delete(anchors.keys().next().value!)
+    anchors.set(key,run)
+    return run
+  }
+
+  async function compose(pages: SlideSpec[], start=0, design=state.design ?? classic) {
+    if (!book && design.style === 'classic') return pages
+    const total = state.pageCount
+    const result: SlideSpec[] = []
+    for (let k=0;k<pages.length;k+=4) {
+      const group = await Promise.all(pages.slice(k,k+4).map(async (s,i)=>{
+        const idx = start+k+i
+        const manual = { ...state.paletteOverrides, ...state.pageOverrides?.[idx] }
+        const focus = await Promise.all(photoPaths(s).map(focalPoint))
+        if (book) return bookPage(s,paper(),idx,total,design,manual,focus)
+        return dress(s, idx, total, design, Boolean(manual.card), focus, manual)
+      }))
+      result.push(...group)
+    }
+    return result
+  }
+
+
   async function previewPage(idx: number): Promise<DisplayList | null> {
     if (idx < 0 || idx >= state.pages.length) return null
     const lib = photoLibrary(userCacheDir)
-    const resolved = resolvePhotos([state.pages[idx]!], lib)[0]!
+    const resolved = (await compose(resolvePhotos([state.pages[idx]!], lib),idx))[0]!
     const pal = pagePalette(idx)
     const ov = state.itemOverrides?.[idx]
     const h = slideHash(resolved, pal, ov)
@@ -311,7 +395,7 @@ function createWorkspace(userDir: string, tenantId: string) {
 
   async function previewAll(): Promise<DisplayList[]> {
     const lib = photoLibrary(userCacheDir)
-    const resolvedAll = resolvePhotos(state.pages, lib)
+    const resolvedAll = await compose(resolvePhotos(state.pages, lib))
     const result = new Array<DisplayList>(resolvedAll.length)
     const dirtyIndices: number[] = []
     const dirtySpecs: SlideSpec[] = []
@@ -354,12 +438,14 @@ function createWorkspace(userDir: string, tenantId: string) {
 
   function statePayload() {
     return {
-      theme: state.theme,
+      job:jobs.get(), document:doc, paper:book ? paper() : undefined, edited:state.edited,
+      design: state.design ?? classic, designCatalog:catalog, theme: state.theme,
       seedColor: state.seedColor,
       derived: { ink: palette().ink, accent: palette().accent, accent2: palette().accent2 },
       palette: palette(),
       paletteOverrides: state.paletteOverrides ?? {},
       pageOverrides: state.pageOverrides ?? {},
+      needsReview: !book && (!state.projectFacts?.students || !state.projectFacts.stops.length),
       llmReady: llmReady(), revision: revision(),
       pageCount: state.pageCount,
       deckSeed: state.deckSeed,
@@ -435,95 +521,181 @@ function createWorkspace(userDir: string, tenantId: string) {
         return
       }
 
-      if (path === '/api/content/generate' && req.method === 'POST') {
-        const b = await body(req)
-        const count = b.pageCount
-        if (count !== undefined && !checkCount(count)) { json(req, res, { error: '总页数须为 5 至 40 的整数' }, 400); return }
-        const original = revision()
-        if (generating || (b.expectedRevision !== undefined && original !== b.expectedRevision)) {
-          json(req, res, { error: '已有生成任务或原稿已变化，请重新打开设计窗口' }, 409); return
-        }
-        const brief = typeof b.brief === 'string' ? b.brief.trim() : ''
-        if (!brief) { json(req, res, { error: '先用一句话说清活动' }, 400); return }
-        if (brief.length > 4000) { json(req, res, { error: '活动描述过长（最多 4000 字）' }, 400); return }
-        if (!llmReady()) { json(req, res, { error: '未配置文本模型（YX_DECK_LLM_KEY）。生图密钥只含图像模型，不能写文案。' }, 503); return }
-        const gate = quotaGate.acquirePaid(tenantId, 'llm')
-        if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
-        try {
-          generating = true
-          const { content, retried } = await generateContent(brief, count as number | undefined)
-          const specs = contentToSpecs(content, count as number | undefined)
-          if (original !== revision()) { json(req, res, { error: '原稿已被修改，未覆盖新内容' }, 409); return }
-          const rand = rng(Date.now() % 100000)
-          const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
-          let prevT: TreatmentKind | undefined
-          state.pages = specs.map((spec) => {
-            const page = { ...spec } as SlideSpec
-            if (page.kind !== 'cover' && page.kind !== 'closing') {
-              const pool = page.kind === 'collage' ? ['torn', 'stamp', 'polaroid'] as const : suitableTreatments(ASPECT[page.kind] ?? 1.2)
-              let t = pool[Math.floor(rand() * pool.length)]!
-              let guard = 0
-              while (t === prevT && guard++ < 6) t = pool[Math.floor(rand() * pool.length)]!
-              page.treatment = t
-              prevT = t
-              page.seed = Math.floor(rand() * 90000) + 1000
-            }
-            return page
-          })
-          state.pageCount = state.pages.length
-          state.pageOverrides = undefined
-          state.itemOverrides = undefined
-          slideCache.clear()
-          saveState()
-          const previews = await previewAll()
-          json(req, res, { ok: true, retried, revision: revision(), pageCount: state.pages.length, title: content.cover.title, state: statePayload(), previews })
-        } catch (error) {
-          json(req, res, { error: error instanceof Error ? error.message : '文案生成失败' }, 502)
-        } finally {
-          generating = false
-          gate.release()
-        }
+      const lookup = /^\/api\/jobs\/(latest|[a-f0-9-]{36})(\/stop)?$/.exec(path)
+      if (lookup && ((!lookup[2] && req.method==='GET') || (lookup[2] && req.method==='POST'))) {
+        const id = lookup[1]!
+        if (lookup[2] && !jobs.stop(id)) { json(req,res,{error:'该配图任务已结束或不存在。'},409);return }
+        const job = jobs.get(id)
+        if (!job && id!=='latest') {json(req,res,{error:'未找到这次生成记录。'},404);return}
+        json(req,res,{document:doc,job})
         return
       }
 
-      if (path === '/api/photos/generate' && req.method === 'POST') {
+      const content = path==='/api/content/generate' || path==='/api/jobs/content'
+      const photos = path==='/api/photos/generate' || path==='/api/jobs/photos'
+      if ((content || photos) && req.method==='POST') {
+        const background = path.startsWith('/api/jobs/')
         const b = await body(req)
-        const target = b.targetPage
+        if (background && (typeof b.requestId!=='string' || !/^[a-zA-Z0-9_-]{12,80}$/.test(b.requestId) ||
+            typeof b.expectedRevision!=='string')) {
+          json(req,res,{error:'请刷新工作台，重新确认当前稿件。'},400);return
+        }
         const original = revision()
-        if (generating) { json(req, res, { error: '当前项目正在生成，请勿重复提交' }, 409); return }
-        if (target !== undefined) {
-          if (typeof target !== 'number' || !Number.isInteger(target) || !state.pages[target]) {
-            json(req, res, { error: '配图页码无效' }, 400); return
-          }
-          if (b.expectedRevision !== original) { json(req, res, { error: '原稿已变化，本张未请求生图。' }, 409); return }
+        const decision = jobs.check(content?'content':'photos',b)
+        if (decision.error) { json(req,res,{error:decision.error,job:jobs.get()},409);return }
+        if (decision.replay) {
+          const job = decision.replay
+          if (background) json(req,res,{job,document:doc,reused:true},job.status==='running'?202:200)
+          else json(req,res,{job,error:'已有相同请求，请查看原任务，未重复生成。'},409)
+          return
         }
-        const scene = typeof b.scene === 'string' ? b.scene.trim() : ''
-        if (!scene) { json(req, res, { error: '场景描述不能为空' }, 400); return }
-        if (scene.length > 500) { json(req, res, { error: '场景描述过长（最多 500 字）' }, 400); return }
-        if (!process.env.YX_PHOTO_DECK_API_KEY?.trim()) {
-          json(req, res, { error: '服务器未配置生图密钥（YX_PHOTO_DECK_API_KEY）' }, 503); return
+        if (!decision.start || (b.expectedRevision!==undefined && b.expectedRevision!==original)) {
+          json(req,res,{error:'原稿已变化，请先刷新查看。'},409);return
         }
-        const gate = quotaGate.acquirePaid(tenantId, 'img')
-        if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
-        const orientation = b.orientation === 'portrait' ? 'portrait' as const : 'landscape' as const
-        try {
-          generating = true
-          const file = await generatePhoto({ scene, orientation, cacheDir: userCacheDir, singleAttempt: true })
-          const key = 'ai' + Date.now().toString(36)
-          const label = scene.length > 12 ? scene.slice(0, 12) + '…' : scene
-          addUserPhoto({ key, label, path: file }, userCacheDir)
-          if (typeof target === 'number') {
-            if (revision() !== original) { json(req, res, { error: '生成期间原稿已变化，图片已保存到图库，未覆盖原页。' }, 409); return }
-            bindPhoto(state.pages[target]!, key)
-            slideCache.delete(target)
-            saveState()
+        const conflict = '生成期间原稿已变化，未覆盖新内容。'
+        type Result = Record<string,unknown>
+        let total = 1
+        let execute:(ctx:Context)=>Promise<Result>
+        if (content) {
+          const count = b.pageCount
+          if (b.paper !== undefined && (!book || !isPaper(b.paper))) { json(req, res, {error:'纸张选择无效'},400);return }
+          if (book && count!==undefined && (!checkCount(count) || count<6)) { json(req, res, {error:'手册须为 6 至 40 页'},400);return }
+          if (count !== undefined && !checkCount(count)) { json(req, res, { error: '总页数须为 5 至 40 的整数' }, 400); return }
+          const rawBrief = typeof b.brief === 'string' ? b.brief.trim() : ''
+          const brief = book ? rawBrief : schoolText(rawBrief)
+          if (!brief) { json(req, res, { error: '先用一句话说清活动' }, 400); return }
+          if (rawBrief.length > 4000) { json(req, res, { error: '活动描述过长（最多 4000 字）' }, 400); return }
+          let facts: Facts
+          try {
+            // In-workspace rewrites keep the original reference, including after restart.
+            facts = book ? { stops: [] } : b.projectFacts === undefined ? state.projectFacts ?? { stops: [] } : validateFacts(b.projectFacts)
+            if (!book) checkCapacity(timelines([], facts).length, count as number | undefined)
+          } catch (e) {
+            if (!(e instanceof ReviewError)) throw e
+            json(req, res, { error: e.message, rule: e.rule.key }, e.status)
+            return
           }
-          json(req, res, { ok: true, key, label, page: target, revision: revision(), photos: photoLibrary(userCacheDir).map((p) => ({ key: p.key, label: p.label })) })
-        } catch (error) {
-          json(req, res, { error: error instanceof Error ? error.message : '图片生成失败' }, 502)
-        } finally {
-          generating = false
-          gate.release()
+          if (!llmReady()) { json(req, res, { error: '未配置文本模型（YX_DECK_LLM_KEY）。生图密钥只含图像模型，不能写文案。' }, 503); return }
+          execute = async ({report}) => {
+            const gate = quotaGate.acquirePaid(tenantId,'llm')
+            if (!gate.ok) throw new JobError(gate.message,429)
+            try {
+              const { specs, retried } = book
+                ? await generateBook(brief,(count as number|undefined) ?? state.pageCount,chatOnce,false)
+                : await generateContent(brief,count as number|undefined,facts,false).then(({content,retried})=>({
+                    specs:contentToSpecs(content,count as number|undefined,facts), retried
+                  }))
+              if (original!==revision()) throw new JobError(conflict,409)
+              report({message:'正在编排并保存稿件'})
+              const rand = rng(Date.now() % 100000)
+              const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
+              let prevT: TreatmentKind | undefined
+              state.pages = specs.map((spec) => {
+                const page = { ...spec } as SlideSpec
+                if (page.kind !== 'cover' && page.kind !== 'closing') {
+                  const pool = page.kind === 'collage' ? ['torn', 'stamp', 'polaroid'] as const : suitableTreatments(ASPECT[page.kind] ?? 1.2)
+                  let t = pool[Math.floor(rand() * pool.length)]!
+                  let guard = 0
+                  while (t === prevT && guard++ < 6) t = pool[Math.floor(rand() * pool.length)]!
+                  page.treatment = t
+                  prevT = t
+                  page.seed = Math.floor(rand() * 90000) + 1000
+                }
+                return page
+              })
+              if (!book) state.projectFacts = facts
+              if (book && isPaper(b.paper)) state.paper=b.paper
+              if (book) state.edited=true
+              state.pageCount = state.pages.length
+              if (state.design) state.design.layouts = {}
+              state.pageOverrides = undefined
+              state.itemOverrides = undefined
+              slideCache.clear()
+              saveState()
+              return {ok:true,retried,revision:revision(),pageCount:state.pageCount,title:(state.pages[0] as {title:string}).title,document:doc}
+            } finally { gate.release() }
+          }
+        } else {
+          const items = background && Array.isArray(b.items) ? b.items : [b]
+          if (!items.length || items.length>40) { json(req,res,{error:'请确认配图张数。'},400);return }
+          const plan: {scene:string;target?:number;orientation:'portrait'|'landscape'}[]=[]
+          const seen = new Set<number>()
+          for (const item of items) {
+            const target:unknown = item?.targetPage
+            if (background || target!==undefined) {
+              if (typeof target!=='number' || !Number.isInteger(target) || !state.pages[target] || seen.has(target)) {
+                json(req,res,{error:'配图页码无效或重复。'},400);return
+              }
+              if (b.expectedRevision!==original) { json(req,res,{error:'原稿已变化，本张未请求生图。'},409);return }
+              seen.add(target)
+            }
+            const scene = typeof item?.scene==='string' ? item.scene.trim() : ''
+            if (!scene || scene.length>500) { json(req,res,{error:'请填写 1 至 500 字的场景描述。'},400);return }
+            const portrait = item.orientation==='portrait' || (book && item.orientation===undefined && target===0 && state.design?.layouts[0]==='horizon')
+            plan.push({scene,target,orientation:portrait?'portrait':'landscape'})
+          }
+          if (!process.env.YX_PHOTO_DECK_API_KEY?.trim()) {json(req,res,{error:'尚未配置配图服务。'},503);return}
+          total=plan.length
+          execute=async ({report,stopping})=>{
+            let expected=original
+            let result:Result={}
+            for (const [index,{scene,target,orientation}] of plan.entries()) {
+              if (stopping()) throw new JobError('已停止后续配图。已完成的图片已保留。',409,'stopped')
+              if (revision()!==expected) throw new JobError(conflict,409)
+              const page = target===undefined ? undefined : target+1
+              report({page,message:page ? '正在为第 '+page+' 页配图' : '正在生成照片'})
+              let release:(()=>void)|undefined
+              try {
+                const file = await generatePhoto({
+                  scene,orientation,cacheDir:userCacheDir,singleAttempt:true,
+                  beforeRequest:()=>{
+                    const gate=quotaGate.acquirePaid(tenantId,'img')
+                    if (!gate.ok) throw new JobError(gate.message,429)
+                    release=gate.release
+                  }
+                })
+                const key = photoLibrary(userCacheDir).find(item=>item.path===file)?.key ?? ('ai'+randomUUID())
+                const label = scene.length>12 ? scene.slice(0,12)+'…' : scene
+                addUserPhoto({key,label,path:file},userCacheDir)
+                if (typeof target==='number') {
+                  if (revision()!==expected) throw new JobError('原稿已变化，图片已存入图库，未覆盖原页。',409)
+                  bindPhoto(state.pages[target]!,key)
+                  setView(state.pages[target]!,0,null)
+                  slideCache.delete(target)
+                  saveState()
+                }
+                expected=revision()
+                report({completed:index+1,revision:expected})
+                result={ok:true,key,label,page:target,revision:expected,photos:photoLibrary(userCacheDir).map(({key,label})=>({key,label}))}
+              } finally { release?.() }
+            }
+            return result
+          }
+        }
+        const ctx = decision.start(total)
+        const run = async () => {
+          try {
+            const value = await execute(ctx)
+            ctx.report({status:'succeeded',completed:total,revision:value.revision as string,
+              message:content?'文案已保存。':'配图已完成。'})
+            return {value,status:200}
+          } catch (e) {
+            const known = e instanceof ReviewError || e instanceof JobError
+            const rule = e instanceof ReviewError ? e.rule.key : undefined
+            const message = known ? e.message : '本次生成结果待核实。请检查稿件、图库与扣费，未自动重试。'
+            ctx.report({status:e instanceof JobError ? e.outcome : known ? 'failed' : 'interrupted',message,rule})
+            return {value:{error:message,rule},status:known ? e.status : 502}
+          }
+        }
+        if (background) {
+          // The saved receipt precedes both the HTTP acknowledgement and the paid request.
+          // Dropping the client connection never resubmits or cancels this job.
+          void run().catch(()=>console.error('PPT 任务记录写入失败，请核查工作区存储'))
+          json(req,res,{document:doc,job:jobs.get(ctx.id)},202)
+        } else {
+          const {value,status} = await run()
+          if (content && status===200) Object.assign(value,{state:statePayload(),previews:await previewAll()})
+          json(req,res,value,status)
         }
         return
       }
@@ -533,7 +705,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         const q = typeof b.query === 'string' ? b.query.trim() : ''
         if (!q || q.length > 200) { json(req, res, { error: '搜索词不能为空且不超过 200 字' }, 400); return }
         try {
-          const candidates = await searchWebPhotos(q, 24)
+          const candidates = await searchWebPhotos(q, 24, userCacheDir)
           json(req, res, { ok: true, candidates })
         } catch (error) {
           json(req, res, { error: error instanceof Error ? error.message : '图片搜索失败' }, 502)
@@ -559,15 +731,55 @@ function createWorkspace(userDir: string, tenantId: string) {
         return
       }
 
+      // A preview only uses the current project. No model calls, saves or changes to page content.
+      if (path === '/api/design' && req.method === 'POST') {
+        const b = await body(req)
+        const idx = b?.index
+        const chosen = parseDesign(b?.design, state.pages)
+        if (!chosen || (book && Object.entries(chosen.layouts).some(([i,id])=>!Object.hasOwn(catalog.layoutsByKind[state.pages[Number(i)]!.kind],id))) || typeof idx !== 'number' || typeof b.action !== 'string' || !Number.isInteger(idx) || !state.pages[idx] || !['preview','apply'].includes(b.action)) {
+          json(req, res, { error: '风格或页面选项无效' },400); return
+        }
+        const before = revision()
+        if (b.action === 'apply') {
+          if (before !== b.revision) {
+            json(req, res, { error: '页面已经更新，请重新打开风格预览' },409); return
+          }
+          const previous = state.design
+          state.design = chosen
+          try { saveState() } catch (error) { state.design = previous; throw error }
+          json(req, res, {ok:true,revision:revision()})
+          return
+        }
+        const pal = pagePalette(idx,chosen)
+        const ov = state.itemOverrides?.[idx]
+        const base = resolvePhotos([state.pages[idx]!],photoLibrary(userCacheDir))
+        const [automatic] = await compose(base,idx,{...chosen,layouts:{}})
+        const edition = automatic?.edition
+        const ids = edition ? Object.keys(catalog.layoutsByKind[automatic.kind]) : []
+        const batch = edition ? ids.map(layout=>({...automatic!,edition:{...edition,layout}})) : [automatic!]
+        const lists = await buildDisplayListsAsync(batch, pal, () => ov, treatmentDir)
+        if (revision() !== before) { json(req, res, {error:'页面已经更新，请重试'},409); return }
+        json(req, res, {ok:true,revision:before,automatic:edition?.layout,ids,lists})
+        return
+      }
+
       if (path === '/api/config' && req.method === 'POST') {
         const b = await body(req)
+        if (b.paper !== undefined) {
+          if (!book || !isPaper(b.paper)) { json(req, res, {error:'纸张选择无效'},400);return }
+          if (b.expectedRevision !== undefined && b.expectedRevision !== revision()) { json(req, res, {error:'手册已更新，请刷新后再换纸张'},409);return }
+          changePaper(b.paper)
+        }
         let singlePageIdx: number | null = null
-        if (typeof b.theme === 'string' && THEMES[b.theme]) { state.theme = b.theme; state.paletteOverrides = {}; state.pageOverrides = undefined }
+        // 主题只替换基础色板，保留整份、单页及卡片的手动配色。
+        if (typeof b.theme === 'string' && Object.hasOwn(THEMES, b.theme)) {
+          if (state.design) state.design.useTheme = true
+          state.theme = b.theme
+        }
         if (typeof b.seedColor === 'string' && /^[0-9A-Fa-f]{6}$/.test(b.seedColor)) {
+          if (state.design) state.design.useTheme = true
           state.theme = 'custom'
           state.seedColor = b.seedColor.toUpperCase()
-          state.paletteOverrides = {}
-          state.pageOverrides = undefined
         }
         if (b.roleColor && typeof b.roleColor === 'object') {
           const rc = b.roleColor as { role?: string; hex?: string | null; scope?: string; page?: number }
@@ -594,10 +806,28 @@ function createWorkspace(userDir: string, tenantId: string) {
         }
         if (typeof b.pageCount === 'number') {
           const maxPages = 40
-          const n = Math.max(5, Math.min(maxPages, Math.round(b.pageCount)))
+          const n = Math.max(book ? 6 : 5, Math.min(maxPages, Math.round(b.pageCount)))
           if (n !== state.pageCount) {
             state.pageCount = n
-            state.pages = assembleDeck(n, state.deckSeed, state.pages)
+            if (book) {
+              // The last sheet is always the reflection, even after resizing.
+              const end = state.pages.length-1
+              for (const map of [state.itemOverrides, state.pageOverrides, state.design?.layouts]) {
+                if (!map) continue
+                const last = map[end]
+                for (const i of Object.keys(map)) if (Number(i)>=Math.min(n-1,end)) delete map[Number(i)]
+                if (last) (map as Record<number,unknown>)[n-1] = last
+              }
+            }
+            state.pages = book ? resizeBook(state.pages,n) : assembleDeck(n,state.deckSeed,state.pages)
+            if (state.design) {
+              const picks: Record<number,string> = {}
+              for (const [i, value] of Object.entries(state.design.layouts)) {
+                const page = state.pages[Number(i)]
+                if (page && Object.hasOwn(layoutsByKind[page.kind],value)) picks[Number(i)]=value
+              }
+              state.design.layouts=picks
+            }
           }
         }
         saveState()
@@ -612,13 +842,65 @@ function createWorkspace(userDir: string, tenantId: string) {
       }
 
       if (path === '/api/reroll-deck' && req.method === 'POST') {
+        const loaded = resolvePhotos(state.pages, photoLibrary(userCacheDir))
+        const indices = loaded.flatMap((p, idx) => {
+          const photos = p.kind === 'collage' ? (p.photos ?? []) : [p.photo]
+          return photos.some(file => file && existsSync(file)) ? [idx] : []
+        })
+        if (!indices.length) {
+          json(req, res, {error:'请先为页面添加照片，再换边框。'}, 400)
+          return
+        }
         state.deckSeed = Math.floor(Math.random() * 1000000)
-        for (const p of state.pages) { delete p.treatment; delete p.seed }
-        state.pages = assembleDeck(state.pageCount, state.deckSeed, state.pages)
+        const random = rng(state.deckSeed)
+        let previous: TreatmentKind | undefined
+        for (const idx of indices) {
+          const page = state.pages[idx]!
+          rollFrame(page, random, previous)
+          markFrameChoice(page, state.design)
+          previous = page.treatment
+        }
         slideCache.clear()
         saveState()
         const previews = await previewAll()
         json(req, res, { ok: true, deckSeed: state.deckSeed, state: statePayload(), previews })
+        return
+      }
+
+      const viewMatch = path.match(/^\/api\/page\/(\d+)\/(photo-view|card-color)$/)
+      if (viewMatch && req.method === 'POST') {
+        const idx = Number(viewMatch[1])
+        const b = await body(req)
+        const page = state.pages[idx]
+        if (!page) { json(req, res, { error: '页码越界' }, 404); return }
+        const updated = { ...page }
+        if (viewMatch[2] === 'card-color') {
+          if (b.kind !== page.kind || b.count !== cardCount(page)) {
+            json(req, res, { error: '本页卡片已变化，请刷新后重新选择' }, 409); return
+          }
+          if (!setCardColor(updated, b.index, b.hex)) {
+            json(req, res, { error: '卡片或颜色无效' }, 400); return
+          }
+        } else {
+          const slot = b.slot
+          const view = b.view === null ? null : readView(b.view)
+          if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot > 2 || view === undefined) {
+            json(req, res, { error: '取景参数无效' }, 400); return
+          }
+          if (typeof b.key !== 'string' || !b.key || b.key !== photoKey(page, slot)) {
+            json(req, res, { error: '本页图片已更换，请刷新后重新调整' }, 409); return
+          }
+          setView(updated, slot, view)
+        }
+        state.pages[idx] = updated
+        try {
+          saveState()
+        } catch (error) {
+          state.pages[idx] = page
+          throw error
+        }
+        const preview = await previewPage(idx)
+        json(req, res, { ok: true, page: serializePage(state.pages[idx]!), preview })
         return
       }
 
@@ -631,7 +913,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         if (b.resetAll === true) {
           delete state.itemOverrides[idx]
         } else {
-          const itemId = typeof b.itemId === 'string' && /^t\d{1,2}$/.test(b.itemId) ? b.itemId : null
+          const itemId = typeof b.itemId === 'string' && /^(?:m\d{1,2})?t\d{1,2}$/.test(b.itemId) ? b.itemId : null
           if (!itemId) { json(req, res, { error: '无效的 itemId' }, 400); return }
           const cur = { ...(state.itemOverrides[idx] ?? {}) }
           if (b.reset === true) {
@@ -657,18 +939,21 @@ function createWorkspace(userDir: string, tenantId: string) {
         const idx = Number(pageMatch[1])
         if (idx < 0 || idx >= state.pages.length) { json(req, res, { error: '页码越界' }, 404); return }
         if (pageMatch[2] === '/reroll') {
-          const rand = rng(Math.floor(Math.random() * 1000000))
-          const cur = state.pages[idx]!.treatment
-          const ASPECT: Record<string, number> = { split: 0.69, timeline: 0.55, stats: 4.84, rules: 6.5 }
-          const pool = state.pages[idx]!.kind === 'collage' ? ['torn', 'stamp', 'polaroid'] as const : suitableTreatments(ASPECT[state.pages[idx]!.kind] ?? 1.2)
-          let t: TreatmentKind = pool[Math.floor(rand() * pool.length)]!
-          let guard = 0
-          while (t === cur && guard++ < 6) t = pool[Math.floor(rand() * pool.length)]!
-          state.pages[idx]!.treatment = t
-          state.pages[idx]!.seed = Math.floor(rand() * 90000) + 1000
+          rollFrame(state.pages[idx]!, rng(Math.floor(Math.random() * 1000000)))
+          markFrameChoice(state.pages[idx]!, state.design)
         } else {
           const b = await body(req)
+          if (b.treatment !== undefined && !TREATMENTS.some(t => t.kind === b.treatment)) {
+            json(req, res, {error:'未知的照片边框'}, 400)
+            return
+          }
+          const refs = [b.photo,...(Array.isArray(b.photosList)?b.photosList:[])]
+          if (refs.some(v=>v!==undefined && v!=='' && (typeof v!=='string'||!photoLibrary(userCacheDir).some(p=>p.key===v)))) {
+            json(req, res, {error:'请从当前稿件的图库选择照片'},400);return
+          }
           state.pages[idx] = applyPagePatch(state.pages[idx]!, b)
+          if (book) state.edited=true
+          if (b.treatment !== undefined) markFrameChoice(state.pages[idx]!, state.design)
         }
         saveState()
         const preview = await previewPage(idx)
@@ -678,17 +963,28 @@ function createWorkspace(userDir: string, tenantId: string) {
 
       if (path === '/api/export' && req.method === 'POST') {
         const options = await body(req)
+        if (jobs.busy()) {json(req,res,{error:'当前稿件仍在生成，请查看进度，完成后再导出。'},409);return}
         if (options.expectedRevision !== undefined && options.expectedRevision !== revision()) { json(req, res, { error: 'PPT 已更新，请重新核对后导出。' }, 409); return }
-        const resolved = resolvePhotos(state.pages, photoLibrary(userCacheDir))
+        try {
+          if (!book) review(state.pages, state.projectFacts)
+        } catch (e) {
+          if (!(e instanceof ReviewError)) throw e
+          json(req, res, { error: e.message, rule: e.rule.key }, e.status)
+          return
+        }
+        const snapshot = revision()
+        const resolved = await compose(resolvePhotos(state.pages, photoLibrary(userCacheDir)))
+        if (snapshot !== revision()) { json(req,res,{error:'排版已更新，请重试导出'},409); return }
         const rawTitle = state.pages[0] && 'title' in state.pages[0] ? String((state.pages[0] as { title?: string }).title ?? '研学') : '研学'
         const safeTitle = rawTitle.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 60) || '研学'
-        const out = join(outDir, `${safeTitle}-工作区导出.pptx`)
-        const result = await buildDeck(resolved, pagePalette, out, (idx) => state.itemOverrides?.[idx], treatmentDir)
+        const out = join(outDir, `${safeTitle}-${docName(doc)}${book?'-'+paper():''}.pptx`)
+        const palettes = resolved.map((_,i) => pagePalette(i))
+        const result = await buildDeck(resolved, i => palettes[i]!, out, { ...state.itemOverrides }, treatmentDir)
         await embedEastAsianFont(out)
         pruneOldExports(outDir, MAX_EXPORTS_KEPT)
         const fileSize = existsSync(out) ? statSync(out).size : 0
         json(req, res, {
-          ok: true, file: out, sizeBytes: fileSize, pages: result.pages,
+          ok: true, reviewNotice: book ? undefined : reviewNotice(state.projectFacts), file: out, sizeBytes: fileSize, pages: result.pages,
           copyIssues: result.copyIssues, warnings: result.warnings,
         })
         return
@@ -706,6 +1002,10 @@ function createWorkspace(userDir: string, tenantId: string) {
         const p = url.searchParams.get('p') ?? ''
         if (!p) { res.writeHead(404); res.end(); return }
         const norm = normalize(p)
+        if (norm.startsWith(projectDir+'/') && book !== norm.startsWith(join(projectDir,'.handbook')+'/')) { res.writeHead(403); res.end(); return }
+        if (['.generation-jobs.json','.generation-jobs.json.tmp','workspace-state.json.tmp'].includes(norm.split('/').pop()!)) {
+          res.writeHead(404); res.end(); return
+        }
         const allowed =
           norm.startsWith(userDir + '/') ||
           norm.startsWith(join(pluginDir, '.photo-cache') + '/') ||
@@ -728,7 +1028,16 @@ function createWorkspace(userDir: string, tenantId: string) {
     }
   }
 
-  return { handle }
+  // Pin even while reading the POST body. Otherwise cache pressure could
+  // evict this writer before it has booked a job and create a second writer.
+  let serving = 0
+  return {
+    busy:()=>serving>0 || jobs.busy(),
+    async handle(...args:Parameters<typeof handle>) {
+      serving++
+      try { await handle(...args) } finally { serving-- }
+    }
+  }
 }
 
 // ── 路由与有界 LRU 工作区缓存 ───────────────────────────────
@@ -738,8 +1047,8 @@ export const SCRATCH_PROJECT = '_scratch'
 
 const workspaces = new Map<string, ReturnType<typeof createWorkspace>>()
 
-function workspaceFor(tenant: string, project: string): ReturnType<typeof createWorkspace> | null {
-  const key = `${tenant}/${project}`
+function workspaceFor(tenant: string, project: string, doc: DocumentKind): ReturnType<typeof createWorkspace> | null {
+  const key = `${tenant}/${project}/${doc}`
   const existing = workspaces.get(key)
   if (existing) {
     // LRU 刷新
@@ -756,10 +1065,11 @@ function workspaceFor(tenant: string, project: string): ReturnType<typeof create
     if (existingCount >= MAX_PROJECTS_PER_TENANT) return null
   }
   mkdirSync(userDir, { recursive: true })
-  const ws = createWorkspace(userDir, tenant)
+  const ws = createWorkspace(userDir, tenant, doc)
   if (workspaces.size >= MAX_WORKSPACES_IN_MEM) {
-    const oldest = workspaces.keys().next().value
-    if (oldest !== undefined) workspaces.delete(oldest)
+    const oldest = [...workspaces].find(([,w])=>!w.busy())?.[0]
+    if (oldest === undefined) return null
+    workspaces.delete(oldest)
   }
   workspaces.set(key, ws)
   return ws
@@ -835,9 +1145,13 @@ const server = createServer(async (req, res) => {
       json(req, res, { error: '无效的项目标识' }, 400)
       return
     }
-    const ws = workspaceFor(identity.tenant, project)
+    const docs=url.searchParams.getAll('document')
+    if (docs.length>1 || docs.some(v=>v!=='proposal' && v!=='handbook')) {
+      json(req, res, {error:'文档类型无效'},400);return
+    }
+    const ws = workspaceFor(identity.tenant, project, documentKind(docs[0]))
     if (!ws) {
-      json(req, res, { error: '项目工作区数量已达上限' }, 429)
+      json(req, res, { error: '工作区已满，请等待其他任务结束或联系管理员。' }, 429)
       return
     }
     await ws.handle(req, res, url, path)

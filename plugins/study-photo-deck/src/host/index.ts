@@ -14,6 +14,7 @@
  * - AI 生图按张真实计费，每次调用前必须明确告知用户并得到同意；批量配图要一次报清总张数
  * - 网络实景图搜索/入库零费用，但实景适合知名地标，「学生做任务」的场景网上没有，得用 AI 生图
  */
+import { projectFacts, schoolText } from '../school-copy.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -90,7 +91,7 @@ export const assembleProjectBrief = (snap: any, handbook: any, projectName: stri
   const facts = [
     ['学校', rv('school')], ['年级', rv('grade')], ['学生人数', rv('students')], ['带队教师', rv('teachers')],
     ['日期', [rv('startDate'), rv('endDate')].filter(Boolean).join(' 至 ')], ['出发地', rv('departure')],
-    ['目的地', rv('destination')], ['课程主题', rv('theme')], ['人均预算', rv('budgetPerHead')],
+    ['目的地', rv('destination')], ['课程主题', rv('theme')],
     ['特殊照护', rv('specialCare')], ['餐饮偏好', rv('mealPref')], ['交通偏好', rv('transportPref')],
   ].filter(([, v]) => v)
   if (facts.length) {
@@ -99,13 +100,10 @@ export const assembleProjectBrief = (snap: any, handbook: any, projectName: stri
   } else missing.push('需求采集')
 
   // 课程行程（itinerary 是结构化的时段表——PPT 日程页的直接原料）
-  const items = Array.isArray(snap?.itinerary) ? snap.itinerary : []
+  const items = projectFacts(snap).stops
   if (items.length) {
     used.push('课程行程')
-    const lines = items.slice(0, 30).map((it: any) => {
-      const day = items.some((x: any) => x.day > 1) ? `第${it.day}天 ` : ''
-      return `${day}${it.startAt ?? ''}-${it.endAt ?? ''} ${clip(it.title, 30)}${it.location ? '@' + clip(it.location, 20) : ''}${it.activity ? '：' + clip(it.activity, 60) : ''}`
-    })
+    const lines = items.map(it => '第' + it.day + '天 ' + it.time + ' ' + it.title + ' ' + it.detail)
     sections.push('【课程行程】\n' + lines.join('\n'))
   } else missing.push('课程行程')
 
@@ -124,32 +122,26 @@ export const assembleProjectBrief = (snap: any, handbook: any, projectName: stri
       if (content.trim()) moduleList.push({ key: k, title: k, content })
     }
   }
-  if (moduleList.length) {
-    used.push(`研学方案${moduleList.length}/12模块`)
-    const parts = moduleList.map(m => `◇${m.title.replace(/^\S+、/, '')}◇\n${clip(m.content, 420)}`)
+  // m09 combines resources with an internal budget, including unlabelled table cells.
+  const narrative = moduleList.filter(m => m.key !== 'm09' && schoolText(m.title) && schoolText(m.content))
+  if (narrative.length) {
+    used.push(`研学方案${narrative.length}/12模块`)
+    const parts = narrative.map(m => `◇${m.title.replace(/^\S+、/, '')}◇\n${clip(schoolText(m.content), 420)}`)
     sections.push('【研学方案正文摘录】\n' + parts.join('\n'))
   } else missing.push('研学方案')
 
   // 学生手册章节——任务说明/安全约定最口语化的版本
   const chapters = handbook?.chapters && typeof handbook.chapters === 'object' ? handbook.chapters : {}
-  const writtenCh = Object.keys(chapters).filter(k => typeof chapters[k]?.content === 'string' && chapters[k].content.trim())
+  const writtenCh = Object.keys(chapters).filter(k => typeof chapters[k]?.content === 'string' && schoolText(chapters[k].content))
   if (writtenCh.length) {
     used.push(`学生手册${writtenCh.length}章`)
-    const parts = writtenCh.slice(0, 8).map(k => `◇${chapters[k].title ?? k}◇\n${clip(chapters[k].content, 300)}`)
+    const parts = writtenCh.slice(0, 8).map(k => `◇${chapters[k].title ?? k}◇\n${clip(schoolText(chapters[k].content), 300)}`)
     sections.push('【学生手册摘录】\n' + parts.join('\n'))
-  }
-
-  // 费用（系统算好的整数分,模型不算钱,照抄事实即可）
-  const budget = Array.isArray(snap?.budgetItems) ? snap.budgetItems : []
-  const priced = budget.filter((b: any) => typeof b.unitPriceMinor === 'number')
-  if (priced.length) {
-    const lines = priced.slice(0, 12).map((b: any) => `${clip(b.name, 20)}:${(b.unitPriceMinor / 100).toFixed(2)}元/${b.unit ?? '份'}`)
-    sections.push('【费用明细(事实,照抄不加工)】' + lines.join('；'))
   }
 
   const header = projectName ? `研学项目「${projectName}」的演示 PPT。` : ''
   const note = '\n\n以上素材全部来自该项目的策划工作台/研学方案/学生手册正文——演示文案必须与它们一致，数字、日期、地点、任务名称照抄不改写；素材里没说的不要编。'
-  return { brief: header + '\n' + sections.join('\n\n') + note, used, missing }
+  return { brief: schoolText(header + '\n' + sections.join('\n\n')) + note, used, missing }
 }
 
 
@@ -272,7 +264,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   tool({
     name: 'study_deck_generate',
-    description: '按一句话描述生成整本 PPT 文案（封面/行程/课程目标/任务/安全/费用等全套章节，按确认页数生成），写进该项目的 PPT 工作区。会覆盖工作区现有文案（旧照片保存在图库）。文本模型调用，成本极微。brief 要带上：年级/学段、目的地或基地、人数、日期、特色活动——信息越实，文案越贴。',
+    description: '按一句话描述生成整本 PPT 文案（封面/行程/课程目标/任务/安全/费用说明等章节，校方稿不展示金额，按确认页数生成），写进该项目的 PPT 工作区。会覆盖工作区现有文案（旧照片保存在图库）。文本模型调用，成本极微。brief 要带上：年级/学段、目的地或基地、人数、日期、特色活动——信息越实，文案越贴。',
     parameters: {
       projectId: PROJECT_ID,
       pageCount: PAGE_COUNT,
@@ -281,8 +273,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     async execute(args: any, exec: any) {
       const brief = typeof args.brief === 'string' ? args.brief.trim() : ''
       if (brief.length < 8) throw new Error('brief 太短了——至少带上年级、目的地和大致安排')
-      const r = await call('POST', '/api/content/generate', args.projectId, { brief, pageCount: countOf(args) }, exec.signal, 120000)
-      return { ok: true, pageCount: r.pageCount, title: r.title, retried: r.retried === true, text: `整本文案已生成（${r.pageCount} 页${r.retried ? '，经一次重写' : ''}）：${r.title}。可以到「PPT工作台」查看，接下来可以逐页配图。` }
+      // The free-text tool must use the same project facts as the confirmed UI route.
+      return buildFromProject(args.projectId, countOf(args), brief, exec.signal)
     },
   })
 
@@ -293,10 +285,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const handbook = await studyCall(`/api/projects/${projectId}/planning/handbooks/student`, signal)
     const materials = assembleProjectBrief(snap, handbook, snap.projectName ?? snap.name ?? '')
     const { used, missing } = materials
-    if (!used.length && focus.trim().length < 8) throw Object.assign(new Error('暂无策划资料，请在设计要求里补充年级、地点、人数和活动安排。'), { status: 400 })
-    const extra = focus.trim() ? `\n【用户要求】${focus.trim().slice(0, 800)}` : ''
+    const request = schoolText(focus)
+    if (!used.length && request.length < 8) throw Object.assign(new Error('暂无策划资料，请在设计要求里补充年级、地点、人数和活动安排。'), { status: 400 })
+    const extra = request ? `\n【用户要求】${request.slice(0, 800)}` : ''
     const brief = materials.brief.slice(0, 3890 - extra.length) + extra + '\n仅按项目已知事实撰写，未提供的安排不要编造。'
-    const r = await call('POST', '/api/content/generate', projectId, { brief, pageCount, expectedRevision: revision }, signal, 120000)
+    const r = await call('POST', '/api/content/generate', projectId, { brief, pageCount, projectFacts: projectFacts(snap), expectedRevision: revision }, signal, 120000)
     if (r.pageCount !== pageCount) throw new Error('生成页数不符，请检查 PPT 服务版本。已停止配图。')
     return { ok: true, pageCount, title: r.title, revision: r.revision, used, missing,
       text: `已生成《${r.title}》文案，共 ${pageCount} 页。${missing.length ? '项目缺少' + missing.join('、') + '。' : ''}请在 PPT 工作台确认配图页和张数。` }
@@ -372,7 +365,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const r = await call('POST', '/api/export', args.projectId, { expectedRevision: state.revision }, exec.signal, 90000)
       const issues = Array.isArray(r.copyIssues) && r.copyIssues.length ? `注意有 ${r.copyIssues.length} 处文案问题` : '文案检查通过'
       const downloadUrl = typeof r.file === 'string' && r.file ? `/__yx/photo-deck/img?p=${encodeURIComponent(r.file)}&project=${encodeURIComponent(args.projectId)}` : null
-      return { ok: true, pages: r.pages, file: r.file, downloadUrl, text: `已导出 ${r.pages} 页 PPTX（${issues}）。文件在「PPT工作台」顶栏「导出 PPTX」处可下载。可以用 study_planning_record_artifact 把它登记为项目成果，下载地址用 ${downloadUrl ?? '（这次导出没返回文件路径，不要登记）'}。` }
+      return { ok: true, pages: r.pages, file: r.file, downloadUrl, text: `已导出 ${r.pages} 页 PPTX（${issues}）。${r.reviewNotice ?? ''}文件在「PPT工作台」顶栏「导出 PPTX」处可下载。可以用 study_planning_record_artifact 把它登记为项目成果，下载地址用 ${downloadUrl ?? '（这次导出没返回文件路径，不要登记）'}。` }
     },
   })
 

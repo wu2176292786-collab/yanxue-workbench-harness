@@ -1,3 +1,4 @@
+import { cropBox } from './photo-view.ts'
 /**
  * 照片花式边框引擎（高性能原生 sharp/libvips 异步管线 + 智能空间压缩）。
  *
@@ -92,14 +93,9 @@ function pasteOpaque(dst: RgbaImage, src: RgbaImage, ox: number, oy: number) {
 }
 
 /** 像素级 cover 裁切到目标宽高比（保留导出兼容） */
-export function cropToAspect(img: RgbaImage, aspect: number, fx = 0.5, fy = 0.5): RgbaImage {
-  const cur = img.width / img.height
-  if (Math.abs(cur - aspect) < 0.005) return img
-  let cw: number, ch: number
-  if (cur > aspect) { ch = img.height; cw = Math.max(1, Math.round(img.height * aspect)) }
-  else { cw = img.width; ch = Math.max(1, Math.round(img.width / aspect)) }
-  const ox = Math.max(0, Math.min(img.width - cw, Math.round((img.width - cw) * fx)))
-  const oy = Math.max(0, Math.min(img.height - ch, Math.round((img.height - ch) * fy)))
+export function cropToAspect(img: RgbaImage, aspect: number, fx = 0.5, fy = 0.5, zoom = 1): RgbaImage {
+  const { cw, ch, ox, oy } = cropBox(img.width, img.height, aspect, fx, fy, zoom)
+  if (cw === img.width && ch === img.height) return img
   const out = Buffer.allocUnsafe(cw * ch * 4)
   const srcStride = img.width * 4
   const dstStride = cw * 4
@@ -442,6 +438,7 @@ export interface TreatmentRequest {
   aspect: number
   focusX?: number
   focusY?: number
+  zoom?: number
   seed: number
   cacheDir: string
   /** 效果强弱 0.3-1.5（默认 1） */
@@ -469,6 +466,7 @@ export function treatmentCachePath(req: TreatmentRequest): string {
   } catch { /* fallback */ }
   const key = createHash('sha1')
     .update(`v3|${mode}|${req.photoPath}|${sig}|${req.kind}|${req.aspect.toFixed(4)}|${req.focusX ?? 0.5}|${req.focusY ?? 0.5}|${req.seed}|${intensity.toFixed(2)}`)
+    .update(req.zoom && req.zoom !== 1 ? '|zoom=' + req.zoom : '')
     .digest('hex')
     .slice(0, 16)
   if (mode === 'preview') {
@@ -512,12 +510,7 @@ export async function applyTreatmentAsync(req: TreatmentRequest): Promise<string
     const meta = await sharp(req.photoPath).metadata()
     const origW = meta.width ?? 1536
     const origH = meta.height ?? 1024
-    const curAspect = origW / origH
-    let cw: number, ch: number
-    if (curAspect > preAspect) { ch = origH; cw = Math.max(1, Math.min(origW, Math.round(origH * preAspect))) }
-    else { cw = origW; ch = Math.max(1, Math.min(origH, Math.round(origW / preAspect))) }
-    const ox = Math.max(0, Math.min(origW - cw, Math.round((origW - cw) * fx)))
-    const oy = Math.max(0, Math.min(origH - ch, Math.round((origH - ch) * fy)))
+    const { cw, ch, ox, oy } = cropBox(origW, origH, preAspect, fx, fy, req.zoom)
 
     const mode = req.outputMode ?? 'preview'
     const maxDim = mode === 'preview' ? MAX_PREVIEW_DIM : MAX_EXPORT_DIM
@@ -644,7 +637,7 @@ export function applyTreatment(req: TreatmentRequest): string {
   const A = req.aspect
   let img = decodePng(readFileSync(req.photoPath))
   const preAspect = preAspectFor(req.kind, A, intensity)
-  img = cropToAspect(img, preAspect, req.focusX ?? 0.5, req.focusY ?? 0.5)
+  img = cropToAspect(img, preAspect, req.focusX ?? 0.5, req.focusY ?? 0.5, req.zoom)
   if (req.kind !== 'none') img = EFFECTS[req.kind](img, rng(req.seed), intensity)
   const outAspect = img.width / img.height
   if (Math.abs(outAspect - A) > 0.003) img = cropToAspect(img, A, 0.5, 0.5)
