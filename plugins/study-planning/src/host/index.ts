@@ -88,14 +88,14 @@ const REQUIREMENT_PROPS = {
 const removeList = (what: string) => ({ type: 'array', items: { type: 'string' }, description: `要删除的${what}编号` }) as const
 
 class TransportError extends Error {}
-class CourseRevisionConflict extends Error {}
+class DraftRevisionConflict extends Error {}
 
 async function retryDraftSave<T>(check: () => void, save: () => Promise<T>) {
   for (let attempt = 0; ; attempt++) {
     check()
     try { return await save() }
     catch (error) {
-      if (error instanceof CourseRevisionConflict) return undefined
+      if (error instanceof DraftRevisionConflict) return undefined
       if (!(error instanceof TransportError)) throw error
       if (attempt === 2) return undefined
     } finally { check() }
@@ -111,7 +111,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   resolveTenantToken() // 启动时先校验，不能缓存首签。
   const doFetch = config.fetchImpl ?? fetch
   // 发请求前从当前执行上下文锁定岗位，异步响应不能借用下一条消息的权限。
-  type RequestContext = { signal?: AbortSignal; access?: PlanningAccess; draftTask: (args: unknown) => unknown }
+  type RequestContext = { draftProjectId?: string; signal?: AbortSignal; access?: PlanningAccess; draftTask: (args: unknown) => unknown }
 
   const draftGuard = ({ signal, draftTask }: RequestContext, args: unknown) => {
     const authorize = () => {
@@ -127,7 +127,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   /** 调研学后端。x-yx-actor 只用于标记「这是 Agent 改的」，让后端收紧权限；它不是凭据。 */
-  const call = async (method: string, path: string, body: unknown, { signal, access }: RequestContext): Promise<any> => {
+  const call = async (method: string, path: string, body: unknown, { signal, access, draftProjectId }: RequestContext): Promise<any> => {
     const headers: Record<string, string> = { 'x-yx-actor': 'agent' }
     const tenantToken = resolveTenantToken()
     if (tenantToken) headers.authorization = `Bearer ${tenantToken}`
@@ -150,15 +150,15 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     let json: any = {}
     try { json = text ? JSON.parse(text) : {} } catch { json = {} }
-    if (method === 'PATCH' && access?.action === 'course' && response.status === 409 && json?.error === 'revision_conflict' &&
-        (!json.projectId || json.projectId === (body as any).courseProjectId)) throw new CourseRevisionConflict()
+    if (draftProjectId && response.status === 409 && json?.error === 'revision_conflict' &&
+        (!json.projectId || json.projectId === draftProjectId)) throw new DraftRevisionConflict()
     if (method === 'GET' && path.includes('/course-check/') && response.status >= 500) throw new TransportError('暂时无法核对课程。')
     if (!response.ok) throw new Error(access !== undefined
       ? expertError(json?.error, response.status, access.action === 'course' ? json?.restricted : undefined,
           access.action === 'course' ? json?.courseChecks : undefined)
       : String(json.message ?? `研学数据后端返回 ${response.status}`))
-    if (method === 'PATCH' && access?.action === 'course') {
-      if (json?.projectId && json.projectId !== (body as any).courseProjectId) throw new Error('当前无法继续处理这项修改。')
+    if (draftProjectId) {
+      if (json?.projectId && json.projectId !== draftProjectId) throw new Error('当前无法继续处理这项修改。')
       if (!json?.projectId || !Number.isSafeInteger(json.revision)) throw new TransportError('未收到完整保存回执。')
     }
     return json
@@ -190,6 +190,22 @@ export function apply(ctx: Context, config: Config = {}): void {
   const write = async (method: string, path: string, body: unknown, exec: RequestContext) => {
     const snap = await call(method, path, body, exec)
     return exec.access === undefined ? snap : expertReceipt(snap, exec.access)
+  }
+
+  // 只供待核对建议和分章草稿使用，生成、登记、审批等操作不能进入此路径。
+  const saveExpertDraft = (exec: RequestContext, args: any, path: string, body: unknown) => {
+    const chapter = exec.access?.action === 'handbook'
+    return retryDraftSave(draftGuard(exec, args), async () => {
+      const snap = await call(chapter ? 'PATCH' : 'POST', path, body, { ...exec, draftProjectId: args.projectId })
+      if (chapter && snap.audience && snap.audience !== args.audience) throw new Error('手册受众不匹配，请重新读取。')
+      if (chapter && (!snap.audience || !Number.isSafeInteger(snap.version) || !snap.chapters || !Array.isArray(snap.keys))) {
+        throw new TransportError('未收到完整章节回执。')
+      }
+      if (snap.replayed === true) return snap.revision > args.expectedRevision ? snap : undefined
+      if (snap.changed === true) return snap.revision === args.expectedRevision + 1 ? snap : undefined
+      if (chapter && snap.changed === false && snap.revision === args.expectedRevision) return snap
+      return undefined
+    })
   }
 
   const audience = { type: 'string', required: true, enum: ['student', 'teacher'], description: '学生版选 student，教师版选 teacher。' }
@@ -254,6 +270,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       } },
     },
     async execute(args: any, exec: RequestContext) {
+      if (exec.access) args = structuredClone(args)
       if (!Array.isArray(args.suggestions) || !args.suggestions.length || args.suggestions.length > 12) throw new Error('每次请提交 1 至 12 条建议')
       const suggestions = args.suggestions.map((row: any) => {
         const { kind, field, unit, itemId, quantity, sourceRef, excerpt } = row ?? {}
@@ -279,9 +296,14 @@ export function apply(ctx: Context, config: Config = {}): void {
         return { ...common, itemId, unit, unitPriceMinor: yuanToMinor(row.unitPrice, '单价'), ...(quantity === undefined ? {} : {quantity}), ...(row.requestOnly === undefined ? {} : {requestOnly:row.requestOnly}), ...(row.validUntil === undefined ? {} : {validUntil:row.validUntil}) }
       })
       const body = { expectedRevision: args.expectedRevision, suggestions }
-      const snap = await write('POST', planningPath(args.projectId, '/suggestions'), {
-        ...body, idempotencyKey: idempotencyKey('suggest', body),
-      }, exec)
+      const path = planningPath(args.projectId, '/suggestions')
+      const payload = { ...body, idempotencyKey: idempotencyKey('suggest', body) }
+      if (exec.access) {
+        const snap = await saveExpertDraft(exec, args, path, payload)
+        if (!snap) return expertResult({ projectId: args.projectId, draft: 'suggestion', unverified: true }, '建议保存结果待核实，可能断线或策划版本已变更，请人工核对，不要重新提交。')
+        return expertResult({ ...expertReceipt(snap, exec.access), draft: 'suggestion' }, '建议已提交，' + (snap.replayed ? '没有重复写入，' : '') + '请用户在工作台核对，本操作不会采纳建议。')
+      }
+      const snap = await write('POST', path, payload, exec)
       return { revision: snap.revision, text: '建议已提交，请用户到需求采集或资源计调逐项核对，尚未改动表内数据。策划版本：' + snap.revision }
     },
   })
@@ -429,7 +451,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         }
       }
       let snap = check
-        ? await retryDraftSave(check, () => write('PATCH', path, body, exec))
+        ? await retryDraftSave(check, () => write('PATCH', path, body, { ...exec, draftProjectId: args.projectId }))
         : await write('PATCH', path, body, exec)
       if (check && snap === undefined) {
         check()
@@ -500,7 +522,16 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (typeof args.chapter !== 'string' || !/^[a-z]{1,32}$/.test(args.chapter) ||
         typeof args.content !== 'string' || !args.content.trim()) throw new Error('请填写章节和正文。')
       const body = { expectedRevision: args.expectedRevision, chapters: { [args.chapter]: args.content } }
-      return bookResult(await call('PATCH', path, { ...body, idempotencyKey: idempotencyKey('handbook', [path, body]) }, exec), args.audience, exec)
+      const payload = { ...body, idempotencyKey: idempotencyKey('handbook', [path, body]) }
+      if (!exec.access) return bookResult(await call('PATCH', path, payload, exec), args.audience, exec)
+      args = structuredClone(args)
+      const book = await saveExpertDraft(exec, args, path, payload)
+      if (!book) return expertResult({ projectId: args.projectId, draft: 'chapter', unverified: true }, '章节保存结果待核实，可能断线或策划版本已变更，请人工核对，不要重新提交或出件。')
+      const result = bookResult(book, args.audience, exec)
+      // 执行画布会截断长文本，写入时只在文本回执里提供当前版本，正文另行读取。
+      const { projectId, revision, version, audience, changed, replayed } = result
+      return { ...result, text: JSON.stringify({ draft: 'chapter', projectId, revision, version, audience, changed, replayed,
+        message: replayed ? '章节草稿已保存，没有重复写入，请以当前版本为准。' : changed ? '章节草稿已保存。' : '章节无变化。' }) }
     },
   })
 

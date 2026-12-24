@@ -103,6 +103,11 @@ test('解锁申请、普通助手及其他专家的工具断网时不自动重�
   for (const [role, name, args] of [
     ['course-designer', 'update', { projectId: 'p_1', expectedRevision: 7, requestUnlock: 'it_1' }],
     [null, 'update', draft()],
+    [null, 'suggest', otherDrafts[0].args],
+    [null, 'write_handbook', otherDrafts[1].args],
+    ['resource-coordinator', 'query_route', { projectId: 'p_1', expectedRevision: 7, stops: ['学校', '湿地'] }],
+    ['handbook-designer', 'record_artifact', { projectId: 'p_1', expectedRevision: 7, inputRevision: 7,
+      type: 'student_handbook', handbookVersion: 1, title: '学生版', url: '/files/s.pdf' }],
     ['safety-reviewer', 'record_review', { projectId: 'p_1', expectedRevision: 7, summary: '复核' }],
   ] as const) {
     let count = 0
@@ -144,5 +149,84 @@ test('核对服务暂不可用仍待核实，撤权则立即停止并隐藏所�
     })
     if (status === 503) assert.equal((await run(draft())).unverified, true)
     else await assert.rejects(run(draft()), (e: Error) => !/内部详情|观鸟|第 8 版/.test(e.message))
+  }
+})
+
+const otherDrafts = [
+  { role: 'planning-designer', name: 'suggest', args: { projectId: 'p_1', expectedRevision: 7,
+    suggestions: [{ kind: 'requirement', field: 'students', value: '95', sourceRef: '原单', excerpt: '95 人' }] } },
+  { role: 'handbook-designer', name: 'write_handbook', args: { projectId: 'p_1', expectedRevision: 7,
+    audience: 'student', chapter: 'intro', content: '观察桥梁' } },
+]
+
+for (const { role, name, args } of otherDrafts) {
+  test(role + ' 断线和截断回执只重试原批次，版本冲突不补写', async () => {
+    for (const conflict of [false, true]) {
+      const requests: string[] = []
+      const input = structuredClone(args)
+      const run = fixture(async (url, init) => {
+        requests.push([url, init?.method, init?.body].join(' '))
+        if (conflict) return Response.json({ error: 'revision_conflict' }, { status: 409 })
+        input.projectId = 'p_2'
+        if (input.suggestions) input.suggestions[0].value = '200'
+        if (input.content) input.content = '新稿'
+        if (requests.length === 1) throw new TypeError('断网')
+        return new Response('{"projectId":"p_1",')
+      }, undefined, role)
+      const result = await run(input, undefined, name)
+      assert.equal(requests.length, conflict ? 1 : 3)
+      assert.equal(new Set(requests).size, 1)
+      assert.match(requests[0], /"expectedRevision":7/)
+      assert.match(requests[0], /"idempotencyKey":/)
+      assert.equal(result.unverified, true)
+      assert.match(result.text, /保存结果待核实/)
+      assert.doesNotMatch(result.text, /已保存|已采纳|已发送|95 人|观察桥梁/)
+    }
+  })
+}
+
+test('两位专家取消、改绑、撤权、明确拒绝和错误项目回执均立即停止', async () => {
+  for (const { role, name, args } of otherDrafts) {
+    for (const reason of ['取消', '改绑', '撤权', '拒绝', '其他项目']) {
+      const ctrl = new AbortController()
+      let count = 0, binding = 'p_1', allowed = true
+      const run = fixture(async () => {
+        count++
+        if (reason === '取消') ctrl.abort()
+        if (reason === '改绑') binding = 'p_2'
+        if (reason === '撤权') { allowed = false; return saved() }
+        if (reason === '拒绝') return Response.json({ message: '原文' }, { status: 403 })
+        if (reason === '其他项目') return Response.json({ projectId: 'p_2', revision: 8, changed: true })
+        throw new TypeError('原文')
+      }, () => binding === args.projectId && allowed ? 'message-1' : '', role)
+      await assert.rejects(run(args, ctrl.signal, name), /操作已取消|无法继续|拒绝/)
+      assert.equal(count, 1)
+    }
+  }
+})
+
+test('工作台区分建议与分章保存状态，不把草稿当作采纳或出件', async () => {
+  const { registerTsx } = await import('./load-tsx.ts')
+  const hook = registerTsx()
+  const { AgentActivity } = await import('../src/client/Studio.tsx')
+  hook.deregister()
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  for (const { role, name, args } of otherDrafts) {
+    for (const offline of [false, true]) {
+      const run = fixture(async () => {
+        if (offline) throw new TypeError('断网')
+        return Response.json({ projectId: 'p_1', revision: 8, changed: true, audience: 'student', version: 1,
+          keys: ['intro'], chapters: { intro: { content: '观察桥梁'.repeat(100) } } })
+      }, undefined, role)
+      const result = await run(args, undefined, name)
+      assert.ok(result.text.length < 280)
+      const call = { name: 'study_planning_' + name, refs: { projectId: 'p_1' }, status: 'succeeded', output: result.text }
+      const html = renderToStaticMarkup(createElement(AgentActivity, { sessionId: 's', projectId: 'p_1', revision: 8,
+        useProjection: () => ({ sessionId: 's', activeTurn: null, calls: [call] }), onLatest() {} }))
+      assert.match(html, name === 'suggest' ? /方案策划师.*建议/ : /手册设计师.*章节/)
+      assert.match(html, offline ? /保存结果待核实/ : /已保存/)
+      assert.doesNotMatch(html, /观察桥梁|已采纳|已审批|已发送|已出件|当前课程/)
+    }
   }
 })

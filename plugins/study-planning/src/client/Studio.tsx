@@ -77,7 +77,8 @@ export function AgentActivity({ useProjection, sessionId, projectId, revision, o
   }, [call?.startedAt])
   if (call && remaining > 0) return <div role="status" className="sp-live"><Sparkles size={14} />Agent 正在{toolActivity[call.name]}</div>
   if (exec?.sessionId !== sessionId) return null
-  const update = exec.calls.findLast(c => c.refs.projectId === projectId && c.name === 'study_planning_update')
+  const update = exec.calls.findLast(c => c.refs.projectId === projectId && (
+    c.name === 'study_planning_update' || c.name === 'study_planning_suggest' || c.name === 'study_planning_write_handbook'))
   if (update?.status !== 'succeeded' || !update.output) return null
   // 执行画布会压缩空白、截断长结果。只读完整的结构化回执，不从提示语提取版本。
   const start = update.output.indexOf('{')
@@ -85,6 +86,15 @@ export function AgentActivity({ useProjection, sessionId, projectId, revision, o
   let result
   try { result = JSON.parse(update.output.slice(start)) } catch { return null }
   if (result?.projectId !== projectId) return null
+  if (update.name !== 'study_planning_update') {
+    const suggestion = update.name === 'study_planning_suggest'
+    if (result.draft !== (suggestion ? 'suggestion' : 'chapter')) return null
+    const label = suggestion ? '方案策划师的建议' : '手册设计师的章节草稿'
+    const next = suggestion ? '请在需求采集或资源计调中核对，采纳由你决定。' : '请在研学手册中核对，出件需另行操作。'
+    const status = result.unverified === true ? '保存结果待核实' : !Number.isSafeInteger(result.revision) ? null
+      : result.replayed === true || result.changed === true ? '已保存' : result.changed === false ? '无变化' : null
+    return status && <div className="sp-notice info" role="status">{label}{status}。{next}</div>
+  }
   if (result.unverified !== true && (result.replayed !== true || !Number.isSafeInteger(result.revision))) return null
   return <CourseCheckNotice key={JSON.stringify([sessionId, projectId, update.callId, result.batch, revision])}
     result={result} revision={revision} onLatest={onLatest} />
