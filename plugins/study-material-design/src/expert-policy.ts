@@ -1,0 +1,111 @@
+import type { SessionLinks } from './workspace-links.ts'
+
+interface ToolRequest {
+  sessionId: string
+  name: string
+  kind: 'read' | 'write' | 'generate'
+  args: unknown
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'study-experts/authorize-tool'(request: ToolRequest): true | string
+    'study-experts/bound-project'(request: { sessionId: string }): string | undefined
+  }
+}
+
+// 只信任工作台已记录的唯一关联。导航使用的历史回填和全局焦点不能授予项目权限。
+export function boundProject(state: { links?: SessionLinks; deletedProjectIds?: string[] }, sessionId: string) {
+  if (typeof sessionId !== 'string' || !sessionId.trim() || !state?.links) return
+  const owners = Object.entries(state.links).filter(([, sessions]) => Array.isArray(sessions) && sessions.includes(sessionId))
+    .map(([id]) => id)
+  if (owners.length !== 1 || !/^p_[A-Za-z0-9]{1,40}$/.test(owners[0])) return
+  const deleted = state.deletedProjectIds
+  if (deleted !== undefined && (!Array.isArray(deleted) || deleted.includes(owners[0]))) return
+  return owners[0]
+}
+
+// 包声明只表达依赖。此处按真实工具行为限制参数与目标，业务校验仍由原工具和后端执行。
+interface Policy {
+  kind: ToolRequest['kind']
+  fields: string[]
+  independent?: boolean
+}
+
+const versioned = ['projectId', 'expectedRevision']
+const policies = new Map<string, Policy>([
+  ['study_search_reference_plans', { kind: 'read', independent: true, fields: ['query', 'limit'] }],
+  ['study_match_suppliers', { kind: 'read', independent: true, fields: ['category', 'region', 'headcount', 'ageGroup', 'limit'] }],
+  ['study_get_supplier_quotes', { kind: 'read', independent: true, fields: ['supplierId', 'serviceId'] }],
+  ['study_rag_query', { kind: 'read', independent: true, fields: ['query'] }],
+  ['study_get_project', { kind: 'read', fields: ['projectId'] }],
+  ['study_planning_get', { kind: 'read', fields: ['projectId', 'includeProposal'] }],
+  ['study_planning_get_handbook', { kind: 'read', fields: ['projectId', 'audience'] }],
+  ['study_planning_update', { kind: 'write', fields: [...versioned, 'itinerary', 'proposalSections'] }],
+  ['study_planning_suggest', { kind: 'write', fields: [...versioned, 'suggestions'] }],
+  ['study_planning_query_route', { kind: 'write', fields: [...versioned, 'stops', 'label', 'mode', 'city', 'note'] }],
+  ['study_planning_record_review', { kind: 'write', fields: [...versioned, 'inputRevision', 'summary', 'issues'] }],
+  ['study_planning_write_handbook', { kind: 'write', fields: [...versioned, 'audience', 'chapter', 'content'] }],
+  ['study_make_handbook_document', { kind: 'generate', fields: [...versioned, 'audience', 'handbookVersion', 'format'] }],
+  ['study_planning_record_artifact', { kind: 'write', fields: [...versioned, 'type', 'title', 'url', 'handbookVersion', 'inputRevision', 'note'] }],
+  ['study_generate_document', { kind: 'generate', fields: ['document', 'maxPages', 'filename'] }],
+  ['study_generate_approved_image', { kind: 'generate', fields: ['projectId', 'rowId'] }],
+])
+
+export function authorizeTool({ name, kind, args }: ToolRequest, projectId: string | undefined): true | string {
+  const policy = policies.get(name)
+  if (!policy || policy.kind !== kind) return '专家没有执行这项操作的权限。'
+  if (!record(args)) return '工具参数无效。'
+  if (Object.keys(args).some(key => !policy.fields.includes(key))) return '工具参数超出专家权限。'
+  if (policy.independent) return true
+  if (!projectId) return '请先在工作台将当前对话关联到一个项目，未关联时仍可咨询。'
+  // 通用公文没有 projectId。只能在已关联会话排版内联正文，绝不能按 fromTrip 读取其他团单。
+  if (name === 'study_generate_document') return args.document != null || '请提供要排版的公文正文。'
+  if (args.projectId !== projectId) return '只能操作当前对话已关联的项目。'
+  if (policy.fields.includes('expectedRevision') &&
+      !validVersion(args.expectedRevision)) return '请先读取当前策划版本。'
+  // 这里只允许进入原派单流程，由 executeApproved 校验真实批准、行状态和执行工具。
+  if (name === 'study_generate_approved_image' &&
+      (typeof args.rowId !== 'string' || !/^pm_[A-Za-z0-9]+$/.test(args.rowId))) return '请使用物料清单中的行编号。'
+  if (name === 'study_make_handbook_document' &&
+      (!validVersion(args.handbookVersion, 1) || !validVersion(args.expectedRevision, 1))) {
+    return '请先核对策划版本和手册版本。'
+  }
+  if (name === 'study_planning_record_artifact') {
+    const audience = args.type === 'student_handbook' ? 'student' : args.type === 'teacher_handbook' ? 'teacher' : undefined
+    if (!audience || !validVersion(args.handbookVersion, 1) || !validVersion(args.inputRevision, 1)) {
+      return '只能登记带有策划版本和手册版本的学生或教师手册。'
+    }
+    // 后端还会检验完整文件名、实际文件和版本。禁止换成通用成果类型绕过手册校验。
+    const prefix = `/study/api/projects/${projectId}/planning/handbooks/${audience}/files/v${args.handbookVersion}-r${args.inputRevision}-`
+    if (typeof args.url !== 'string' || !args.url.startsWith(prefix)) return '请登记本项目对应版本和受众的手册文件。'
+  }
+  if (name === 'study_planning_update' && !courseDraft(args)) {
+    return '课程研发只可增改课程行程、目标、亮点、内容、评价和任务单。'
+  }
+  return true
+}
+
+function validVersion(value: unknown, min = 0) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+const lessonFields = ['itemId', 'day', 'startAt', 'endAt', 'kind', 'title', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk']
+const teachingSections = new Set(['m05', 'm07', 'm08', 'm11', 'm12'])
+
+function courseDraft({ itinerary, proposalSections }: Record<string, unknown>) {
+  if (itinerary === undefined && proposalSections === undefined) return false
+  if (itinerary !== undefined) {
+    if (!record(itinerary) || Object.keys(itinerary).some(key => key !== 'upsert') ||
+        !Array.isArray(itinerary.upsert) || !itinerary.upsert.every(item =>
+          record(item) && (item.kind === undefined || item.kind === 'course') &&
+          Object.keys(item).every(key => lessonFields.includes(key)))) return false
+  }
+  return proposalSections === undefined || (Array.isArray(proposalSections) && proposalSections.every(section =>
+    record(section) && typeof section.key === 'string' && teachingSections.has(section.key) &&
+    typeof section.content === 'string' && !!section.content.trim()))
+}

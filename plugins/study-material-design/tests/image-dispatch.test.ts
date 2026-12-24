@@ -81,7 +81,7 @@ function host(t: TestContext, base: string, defs: Record<string, { parameters?: 
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const tools = new Map<string, any>()
   apply({
-    inject() {}, effect: (f: Function) => f(),
+    on() {}, inject() {}, effect: (f: Function) => f(),
     tools: {
       register: (tool: any) => tools.set(tool.name, tool),
       get: (name: string) => defs[name],

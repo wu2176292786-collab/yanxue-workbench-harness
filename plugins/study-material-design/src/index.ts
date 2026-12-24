@@ -26,6 +26,7 @@ import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type 
 import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
 import { cropToRatio } from './crop-ratio.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
+import { authorizeTool, boundProject } from './expert-policy.ts'
 import { linkExclusive } from './workspace-links.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
 import { studioTools } from './studio-tools.ts'
@@ -158,6 +159,9 @@ export function apply(ctx: Context, config: Config): void {
     if (!existsSync(stateFile)) return { projectId: null }
     try { return JSON.parse(readFileSync(stateFile, 'utf8')) as WorkspaceState } catch { return { projectId: null } }
   }
+  ctx.on('study-experts/authorize-tool', request => authorizeTool(request, boundProject(readState(), request.sessionId)))
+  ctx.on('study-experts/bound-project', ({ sessionId }) => boundProject(readState(), sessionId))
+
   /** 合并写入：只改传入的字段，保留项目与对话的关联。 */
   const saveState = (patch: Partial<WorkspaceState>) => { writeFileSync(stateFile, JSON.stringify({ ...readState(), ...patch }, null, 2)) }
   let focusRequest = 0

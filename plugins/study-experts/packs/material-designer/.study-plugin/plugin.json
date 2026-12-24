@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "material-designer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "expertType": "agent",
   "order": 70,
   "displayName": "研学物料设计师",
@@ -28,9 +28,7 @@
     "read": [
       "study_get_project"
     ],
-    "write": [
-      "study_register_asset"
-    ],
+    "write": [],
     "generate": [
       "study_generate_approved_image"
     ]

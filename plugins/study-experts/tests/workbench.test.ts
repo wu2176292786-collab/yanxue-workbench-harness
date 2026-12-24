@@ -62,7 +62,7 @@ test('发送时保存专家标识和版本，切换不改变已发请求，移�
   const sent = workbench.submission('A')
   workbench.summon('resource-coordinator')
   assert.equal(sent, 'study-expert/v1/A/handbook-designer/1.0.0/')
-  assert.equal(workbench.submission('A'), 'study-expert/v1/A/resource-coordinator/1.0.0/')
+  assert.equal(workbench.submission('A'), 'study-expert/v1/A/resource-coordinator/1.0.1/')
   assert.equal(workbench.submission('B'), '')
   workbench.remove('A')
   assert.equal(workbench.submission('A'), '')

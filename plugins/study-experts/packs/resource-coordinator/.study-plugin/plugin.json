@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "resource-coordinator",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "expertType": "agent",
   "order": 40,
   "displayName": "研学资源计调师",
@@ -28,9 +28,11 @@
     "read": [
       "study_match_suppliers",
       "study_get_supplier_quotes",
+      "study_planning_get"
+    ],
+    "write": [
       "study_planning_query_route"
     ],
-    "write": [],
     "generate": []
   },
   "context": {
