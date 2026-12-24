@@ -1,4 +1,5 @@
 import { registerBundleRoute } from './bundle.ts';
+import { startQueue, submitBatch } from './batch.ts';
 import { registerSampleRoute, type Delivery } from './sample.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
@@ -52,7 +53,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
   });
   if (!enabled) return;
   const store = openDesk(path);
-  app.addHook('onClose', async () => store.close());
+  startQueue(app,store,ctx);
 
   async function authorize(req: FastifyRequest, id: string) {
     const {project} = await ctx.loadProject(req, id);
@@ -196,7 +197,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         });
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
-      const submit = write && command==='submitGeneration';
+      const submit = write && (command==='submitGeneration' || command==='submitBatch');
       return submit ? store.transaction(respond) : respond();
 
       function respond() {
@@ -240,7 +241,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         }
         const input = payload as Record<string, unknown>;
         let changed = true;
-        if (submit) changed = submitGeneration(context,input,revision===snapshot.revision);
+        if (submit) changed = (command==='submitBatch' ? submitBatch : submitGeneration)(context,input,revision===snapshot.revision);
         else handler!(context,input);
         expireChangedQuote({...context, brief:brief()});
         const saved = changed ? store.save(projectId, snapshot, now) : snapshot;
