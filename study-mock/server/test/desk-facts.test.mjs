@@ -24,7 +24,7 @@ async function setup(t) {
     await send('saveDraft',{...target,version:0,design});
     if (lock) {
       await send('submitReview',target);
-      await send('waiveSchool',{...target,reason:'内部核准'});
+      await send('confirmSchool',{...target,confirmer:'合成代表',confirmedAt:Date.now(),evidence:'合成校方回执'});
       await send('lockFinal',target);
     }
     return target;
@@ -98,7 +98,7 @@ test('人工改成新简报值后再改回原校名，仍按本版实际核准�
   await send('saveDraft',{...target,design});
   const next={...target,version:2};
   await send('submitReview',next);
-  await send('waiveSchool',{...next,reason:'内部核准'});
+  await send('confirmSchool',{...next,confirmer:'合成代表',confirmedAt:Date.now(),evidence:'合成校方回执'});
   await send('lockFinal',next);
   const after=await patch({school:'阳光小学'});
   assert.deepEqual(after.effectiveFinalIds,[]);

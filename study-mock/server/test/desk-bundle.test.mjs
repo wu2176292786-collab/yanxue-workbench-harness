@@ -22,7 +22,7 @@ async function setup(t) {
     if (lock) {
       await send('submitReview',target);
       await send('commentReview',{...target,text:'COMMENT-12349',level:'suggestion'});
-      await send('waiveSchool',{...target,reason:'INTERNAL-55671'});
+      await send('confirmSchool',{...target,confirmer:'合成代表',confirmedAt:Date.now(),evidence:'合成回执-INTERNAL-55671'});
       await send('lockFinal',target);
     }
     return {...target,status:lock?'locked':'editing'};

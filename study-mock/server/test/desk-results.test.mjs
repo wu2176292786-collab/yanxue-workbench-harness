@@ -96,7 +96,7 @@ for (const change of ['改稿','改期','定稿','移除并重建']) {
     }
     if (change==='定稿') {
       await run('submitReview',target);
-      await run('waiveSchool',{...target,reason:'内部核准'});
+      await run('confirmSchool',{...target,confirmer:'合成代表',confirmedAt:Date.now(),evidence:'合成校方回执'});
       await run('lockFinal',target);
     }
     if (change==='移除并重建') {

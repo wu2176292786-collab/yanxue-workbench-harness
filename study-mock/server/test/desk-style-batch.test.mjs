@@ -45,7 +45,7 @@ test('来源海报仅同步勾选的标题，拒绝改日期、空选和已锁�
   assert.deepEqual(state.items[1].versions.at(-1).design,{...state.items[1].versions[1].design,title:'观星'});
   const locked={...target,version:2};
   await send('submitReview',locked);
-  await send('waiveSchool',{...locked,reason:'内部评审'});
+  await send('confirmSchool',{...locked,confirmer:'合成代表',confirmedAt:Date.now(),evidence:'合成校方回执'});
   await send('lockFinal',locked);
   await send('applyStyleBatch',{...input,targets:[other]},409);
   await send('applyStyleBatch',{...input,fields:['palette'],targets:[{...other,version:2},locked]},409);

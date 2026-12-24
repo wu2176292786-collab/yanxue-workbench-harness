@@ -17,7 +17,7 @@ const by = (r:Stamp) => r.authorId+' · '+time(r.createdAt)
 export function FinalPanel({item,version,blocking,disabled,act}:Props) {
   const {doc}=useDesk()
   const record = <T extends Stamp,>(key:string) =>
-    ((doc.state[key] ?? []) as T[]).find(r=>r.itemId===item.id && r.version===version)
+    ((doc.state[key] ?? []) as T[]).findLast(r=>r.itemId===item.id && r.version===version)
   const confirmation=record<Confirmation>('schoolConfirmations')
   const lock=record('finalLocks')
   const reopen=record<Stamp & {nextVersion:number;reason:string}>('finalReopens')
@@ -32,7 +32,7 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
   return <section className="md-comments md-final" aria-label="终稿记录">
     <strong>{label}{lock?'已锁定':'确认凭据'}</strong>
     {confirmation && <>
-      {'reason' in confirmation ? <p>内部审稿免确认 · {confirmation.reason}</p> : <>
+      {'reason' in confirmation ? <p>旧版内部审稿 · {confirmation.reason}。缺少校方确认，不能正式交付或制版。</p> : <>
         <b>校方确认 · {confirmation.confirmer}</b>
         <small>{time(confirmation.confirmedAt)}</small>
         <p>{confirmation.evidence}</p>
@@ -55,7 +55,7 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
     </form>}
     {reviewing && <>
       {blocking && <small>请先处理阻断意见再锁定。</small>}
-      {proofBlocked ? <small>请先处理校稿必改项和建议。</small> : confirmation ?
+      {proofBlocked ? <small>请先处理校稿必改项和建议。</small> : confirmation && 'confirmer' in confirmation ?
         <button type="button" className="md-primary" disabled={disabled || blocking}
           onClick={()=>void act('lockFinal')}>锁定{label}终稿</button> : <>
         <form onSubmit={e=>{
@@ -69,16 +69,6 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
           <textarea rows={2} required name="evidence" aria-label="线下凭据" maxLength={500} placeholder="线下回执编号或凭据说明"/>
           <button className="md-primary" disabled={disabled}>登记校方确认</button>
         </form>
-        {owner && <details>
-          <summary>仅内部审稿，无需校方确认</summary>
-          <form onSubmit={e=>{
-            e.preventDefault()
-            void act('waiveSchool',{reason:new FormData(e.currentTarget).get('reason')})
-          }}>
-            <input required maxLength={500} name="reason" aria-label="免确认理由" placeholder="填写本版免确认理由"/>
-            <button disabled={disabled}>登记免确认理由</button>
-          </form>
-        </details>}
       </>}
     </>}
   </section>

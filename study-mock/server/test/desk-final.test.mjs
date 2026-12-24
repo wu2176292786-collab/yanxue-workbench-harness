@@ -66,16 +66,15 @@ test('有必改问题不能确认或锁定', async t=>{
   await send('lockFinal',target,409);
 });
 
-test('只允许 owner 说明内部审稿免校方确认，管理员不得自行免除', async t=>{
+test('负责人和管理员都不能用内部理由代替校方确认', async t=>{
   const {send,target,B}=await review(t,'admin');
   const payload={...target,reason:'仅内部活动'};
-  await send('waiveSchool',payload,403,B);
-  await send('waiveSchool',{...target,reason:'  '},400);
-  await send('waiveSchool',payload);
-  await send('confirmSchool',{...target,...receipt()},409);
+  await send('waiveSchool',payload,400,B);
+  await send('waiveSchool',payload,400);
+  await send('lockFinal',target,409);
+  await send('confirmSchool',{...target,...receipt()},200,B);
   const locked=await send('lockFinal',target,200,B);
   assert.equal(locked.access.role,'admin');
-  assert.equal(locked.state.schoolConfirmations[0].reason,payload.reason);
   assert.deepEqual(locked.effectiveFinalIds,[target.itemId]);
 });
 

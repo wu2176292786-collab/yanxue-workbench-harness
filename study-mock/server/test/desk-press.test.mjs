@@ -181,3 +181,24 @@ test('同一原队列内较早的清单任务继续出件，关闭新增入口�
   assert.equal(completed.state,'ready');
   console.log({legacyJob:old.id,deskJob:completed.id,archived,legacyBytes:resp.rawPayload.length});
 });
+
+test('旧版内部免确认锁定稿保留记录，不得交付定稿清单或制版',async t=>{
+  const {request,lock,get,app,url,A,projectId,target}=await setup(t);
+  await lock();
+  // 只在隔离夹具中准备升级前的持久记录，保持旧修订号，所有断言走公开 API。
+  const {DatabaseSync}=await import('node:sqlite');
+  const db=new DatabaseSync(process.env.YX_DESK_DB);
+  try {
+    const doc=(await get()).json();
+    const {confirmer,confirmedAt,evidence,...stamp}=doc.state.schoolConfirmations[0];
+    db.prepare("UPDATE desks SET state=json_set(state,'$.schoolConfirmations',json(?)) WHERE project=?")
+      .run(JSON.stringify([{...stamp,reason:'仅内部'}]),projectId);
+  } finally {db.close();}
+  const legacy=(await get()).json();
+  assert.deepEqual(legacy.effectiveFinalIds,[]);
+  assert.equal(legacy.state.schoolConfirmations[0].reason,'仅内部');
+  const bundle=await app.inject({url:url+'/bundle',method:'POST',headers:A,
+    payload:{actorId:legacy.access.actorId,revision:legacy.revision,mode:'final',lines:[{...target,status:'locked'}]}});
+  assert.equal(bundle.statusCode,409);
+  assert.equal((await request()).statusCode,409);
+});

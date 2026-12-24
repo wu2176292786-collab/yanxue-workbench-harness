@@ -306,8 +306,9 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
   };
   // 两个入口共用事务、限流和 24 小时复用策略。设计台按物料版本隔离，
   // 不进入原清单的按行查询、历史下载或自动归档。
-  function queue(req:FastifyRequest, project:string, item:string, contextKey:string, proofId:string,
+  function queue(req:FastifyRequest, source:{project:string; item:string; contextKey:string; proofId:string},
     plan:object, input:Buffer, outlines:string) {
+    const {project,item,contextKey,proofId}=source;
     const scope = owner(req), now = Date.now();
     const fingerprint = createHash('sha256')
       .update(proofId)
@@ -381,7 +382,7 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
           return job && summary(job,true,online());
         },
         enqueue(plan:object, png:Buffer) {
-          return queue(req,project,key,key,key,plan,png,'<svg xmlns="http://www.w3.org/2000/svg"/>');
+          return queue(req,{project,item:key,contextKey:key,proofId:key},plan,png,'<svg xmlns="http://www.w3.org/2000/svg"/>');
         },
         pdf(id:unknown) {
           const job = lookup();
@@ -421,7 +422,9 @@ export function registerPress(app: FastifyInstance, ctx: StudioRouteCtx) {
     ) {
       if (dual && !dualOnline()) throw new HttpError(503, 'dual_offline', '双阶段印刷增强暂不可用，请重新核对原稿');
       const { plan, outlines } = pressPlan(row, doc, recipe, bleed, dual);
-      return queue(req, recipe.projectId, row.id, recipe.contextKey, recipe.proofId, plan, input, outlines);
+      return queue(req, {
+        project:recipe.projectId, item:row.id, contextKey:recipe.contextKey, proofId:recipe.proofId,
+      }, plan, input, outlines);
     },
   };
 }

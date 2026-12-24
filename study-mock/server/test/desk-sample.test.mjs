@@ -38,7 +38,7 @@ test('审稿人可以锁定，但不能下载。换号、代理、旧版与移�
   assert.equal((await download(A,{actorId:memberId})).statusCode,403);
   assert.equal((await download({...A,'x-yx-actor':'agent'})).statusCode,403);
   assert.equal((await post(2,'submitReview',target)).statusCode,200);
-  assert.equal((await post(3,'waiveSchool',{...target,reason:'内部审稿'})).statusCode,200);
+  assert.equal((await post(3,'confirmSchool',{...target,confirmer:'合成代表',confirmedAt:Date.now(),evidence:'合成校方回执'})).statusCode,200);
   assert.equal((await post(4,'lockFinal',target,B)).statusCode,200);
   assert.equal((await download(B,{actorId:memberId,revision:5})).statusCode,403);
   assert.equal((await download(A,{revision:5})).statusCode,200);
