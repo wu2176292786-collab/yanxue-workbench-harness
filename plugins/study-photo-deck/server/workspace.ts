@@ -514,7 +514,7 @@ function createWorkspace(userDir: string, tenantId: string) {
         if (!gate.ok) { json(req, res, { error: gate.message }, 429); return }
         try {
           generating = true
-          const { content, retried } = await generateContent(brief, count as number | undefined, facts)
+          const { content, retried } = await generateContent(brief, count as number | undefined, facts, b.retry !== false)
           const specs = contentToSpecs(content, count as number | undefined, facts)
           if (original !== revision()) { json(req, res, { error: '原稿已被修改，未覆盖新内容' }, 409); return }
           const rand = rng(Date.now() % 100000)

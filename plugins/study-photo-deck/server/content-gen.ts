@@ -122,7 +122,7 @@ function extractJson(text: string): GeneratedContent {
  * 最多两次尝试：任何一类失败（JSON 解析/结构残缺/违禁词）都把问题清单反馈给模型重写。
  * 小参数模型截断 JSON、漏字段是常态，只重试违禁词是不够的——压测实测结论。
  */
-export async function generateContent(brief: string, pageCount?: number, facts: Facts = { stops: [] }): Promise<{ content: GeneratedContent; retried: boolean }> {
+export async function generateContent(brief: string, pageCount?: number, facts: Facts = { stops: [] }, retry = true): Promise<{ content: GeneratedContent; retried: boolean }> {
   const extras = Math.max(0, (pageCount ?? 20) - 20)
   const lengthRule = extras
     ? `还须提供 details 数组，恰好 ${extras} 个独立的研学观察或实操要点，按活动顺序排列。每项有 heading（不超过14字）、body（50至70字具体做法）、bullets（两条注意事项）、photoScene（人物、动作与场地）。避免重复，不编造新行程。`
@@ -136,7 +136,7 @@ ${STYLE_RULES}
 ${lengthRule}`
   const user = `活动描述：${brief}`
   let lastError: Error | null = null
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
     const feedback = lastError
       ? `\n\n上次输出的问题：${lastError.message}。重写全部文案，严格遵守文案纪律和 schema，只输出 JSON。`
       : ''
@@ -152,6 +152,7 @@ ${lengthRule}`
       lastError = e instanceof Error ? e : new Error(String(e))
     }
   }
+  if (!retry) throw new Error('本次文案生成未完成，已停止，未重试。')
   throw new Error(`内容生成失败（已重试一次）：${lastError?.message ?? '未知错误'}`)
 }
 

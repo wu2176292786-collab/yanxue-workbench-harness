@@ -117,3 +117,20 @@ test('只有一句话、无项目行程时也完整拆分页', async () => {
   const pages=contentToSpecs(c,6) as any[]
   assert.equal(pages.filter(p=>p.kind==='timeline').flatMap(p=>p.entries).length,16)
 })
+
+test('指定不重试时，文案残缺只提交一次', async t => {
+  const before = process.env.YX_DECK_LLM_MOCK
+  const key = process.env.YX_DECK_LLM_KEY
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json({choices:[{message:{content:'{}'}}]}))
+  try {
+    delete process.env.YX_DECK_LLM_MOCK
+    process.env.YX_DECK_LLM_KEY = 'fixture'
+    await assert.rejects(generateContent('只提交一次',12,{stops:[]},false),/未重试/)
+    assert.equal(fetchMock.mock.callCount(),1)
+  } finally {
+    if (before === undefined) delete process.env.YX_DECK_LLM_MOCK
+    else process.env.YX_DECK_LLM_MOCK=before
+    if (key === undefined) delete process.env.YX_DECK_LLM_KEY
+    else process.env.YX_DECK_LLM_KEY=key
+  }
+})
