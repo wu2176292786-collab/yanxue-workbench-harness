@@ -36,6 +36,7 @@ export interface TransferView {
 }
 
 export interface ItineraryItem {
+  prerequisite?: { courseId: string | null; status: 'verified' | 'pending'; basis: string }
   groupId?: string
   groupSize?: number
   groupEvidence?: string
