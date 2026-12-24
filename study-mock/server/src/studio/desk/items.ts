@@ -64,7 +64,7 @@ export function assertEditable(item: DeskItem) {
   }
 }
 
-function visible(assets: DeskAsset[], design: Design) {
+export function visible(assets: DeskAsset[], design: Design) {
   return [design.background, design.logo].every(ref => !ref ||
     assets.some(a => a.id === ref.id && a.ownerId === ref.ownerId && a.version === ref.version));
 }

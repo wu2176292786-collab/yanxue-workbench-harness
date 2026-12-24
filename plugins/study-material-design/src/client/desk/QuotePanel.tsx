@@ -1,5 +1,5 @@
+import { useState, useRef, useEffect } from 'react'
 import { GenerationJobs } from './GenerationJobs.tsx'
-import { useState } from 'react'
 import { useDesk } from './context.tsx'
 import { current, dimensions, editable, itemLabel, items, itemSize } from './items.ts'
 import { incompatible, quotes, type Mode, type Quote } from './quotes.ts'
@@ -14,7 +14,7 @@ function readChoices(quote?:Quote):Record<string,Choice> {
   }]))
 }
 
-export function QuotePanel({dirty}:{dirty:Record<string,unknown>}) {
+export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:string[]}) {
   const {doc,run,reload} = useDesk()
   const {generation} = doc
   const all = items(doc)
@@ -24,6 +24,14 @@ export function QuotePanel({dirty}:{dirty:Record<string,unknown>}) {
   const [choices,setChoices] = useState(()=>readChoices(q))
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
+  const panel = useRef<HTMLDetailsElement>(null)
+  useEffect(()=>{
+    if (!preset || !panel.current) return
+    setMode('batch')
+    setChoices(Object.fromEntries(preset.map(id=>[id,{selected:true,model:'',quantity:1,useReference:false}])))
+    panel.current.open=true
+    panel.current.scrollIntoView({block:'start'})
+  },[preset])
   if (!generation?.canQuote) return null
   const {models,balance,canApprove} = generation
   const active = q && (q.status==='pending' || q.status==='approved')
@@ -87,7 +95,7 @@ export function QuotePanel({dirty}:{dirty:Record<string,unknown>}) {
   const visualVersion = mode==='single' ? 0 : visual?.version ?? 0
   const missing = mode==='batch' && (!visual || visual.blocked)
   const dirtyLine = q?.lines.some(l=>l.itemId && dirty[l.itemId])
-  return <details className="md-quote" style={{borderBlock:'1px solid var(--md-line)',padding:'12px 0',overflowWrap:'anywhere'}}>
+  return <details ref={panel} className="md-quote" style={{borderBlock:'1px solid var(--md-line)',padding:'12px 0',overflowWrap:'anywhere'}}>
     <summary>生成报价 · 隔离测试 {q && ' · '+status[q.status]+' · '+q.cap+' 分'}</summary>
     <p>排版预览免费。仅模拟生成，原图不外传。报价和批准均不派单、不扣款。测试余额 {balance} 分。</p>
     {active && q ? <>

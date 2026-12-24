@@ -1,4 +1,5 @@
 import { FactReview } from './FactReview.tsx'
+import { StyleBatch } from './StyleBatch.tsx'
 import { QuotePanel } from "./QuotePanel.tsx"
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
@@ -22,6 +23,7 @@ export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
 export function DesignSlot() {
   const {doc, intent, setIntent, run} = useDesk()
   const all = items(doc)
+  const [quoteIds,setQuoteIds] = useState<string[]>()
   const [selected, setSelected] = useState('')
   const [materialId,setMaterialId] = useState('poster')
   const material = MATERIAL_BY_ID.get(materialId)!
@@ -44,6 +46,7 @@ export function DesignSlot() {
   const focus = useRef<HTMLButtonElement>(null)
   const previous = useRef(intent)
   useLayoutEffect(()=>{
+    if (intent!=='overview') setQuoteIds(undefined)
     if (intent==='overview' && previous.current!=='overview') {
       focus.current?.focus({preventScroll:true})
       focus.current?.scrollIntoView({block:'nearest'})
@@ -83,9 +86,10 @@ export function DesignSlot() {
   return <section className="md-design">
     <style>{designCss}</style>
     {overview && <FactReview draft={draft} choose={choose}/>}
-    {overview && <QuotePanel dirty={draft.changes}/>}
+    {overview && <QuotePanel preset={quoteIds} dirty={draft.changes}/>}
     <div className="md-tools">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
+      <StyleBatch dirty={draft.changes} onQuote={ids=>{setIntent('overview');setQuoteIds(ids)}}/>
       <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {doc.access.canWrite && <>
         {!!available?.length && <select aria-label="清单来源" value={rowId} onChange={e=>setRowId(e.target.value)}>
