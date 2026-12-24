@@ -3,6 +3,7 @@ import type { DeskDoc } from './api.ts'
 
 export type DeskIntent = 'overview' | 'brief' | 'single' | 'recent'
 export interface DeskContextValue {
+  proposalRowId?: string
   doc: DeskDoc
   run(command: string, payload: Record<string, unknown>, revision?: number): Promise<DeskDoc>
   reload(): Promise<void>
