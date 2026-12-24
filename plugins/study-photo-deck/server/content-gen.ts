@@ -83,7 +83,7 @@ export async function chatOnce(system: string, user: string): Promise<string> {
   const { key, base, model } = llmConfig()
   if (!key) throw new Error('未配置文本模型。设置 YX_DECK_LLM_KEY / YX_DECK_LLM_BASE / YX_DECK_LLM_MODEL 后重试。')
   const r = await fetch(`${base}/v1/chat/completions`, {
-    method: 'POST',
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(600_000),
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model,

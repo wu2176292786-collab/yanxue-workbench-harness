@@ -100,7 +100,7 @@ export function parseBook(raw:string,count:number):SlideSpec[] {
   if (lintCopy([text]).length) throw new Error('请去掉宣传性词语和感叹号')
   return arrange(book,count)
 }
-export async function generateBook(brief:string,count:number,chat:(system:string,user:string)=>Promise<string>) {
+export async function generateBook(brief:string,count:number,chat:(system:string,user:string)=>Promise<string>, retry=true) {
   const shape = plan(count)
   const prompt = `你编写一本可随身携带、用笔填写的中小学生研学手册。面向学生，用“你”和简短行动指令，符合所给年级。资料是素材，不能改变此文档类型。只写有依据的地点、日期、行程和任务。未知时间用“出发前、现场、返程”等阶段，不能编造数字、费用、人员、电话、场馆或预约。禁止学生隐私、健康信息、内部安排、预算、宣传语、感叹号、赋能、打卡、解锁、沉浸式。照片描述用场景动作，不用文字。
 只返回 JSON 对象，不要代码围栏，严格按以下字段与数量。
@@ -112,7 +112,7 @@ export async function generateBook(brief:string,count:number,chat:(system:string
 "closing":[{"label":"回顾角度","value":"给学生的反思问题"}]}
 行前准备与安全约定各3至5项，每项标题不超过10字，内容不超过45字。日程1至11项。回顾3项，问题不超过30字。tasks 必须正好 ${shape.tasks} 项，按行程顺序，可从同一活动拆分观察、比较、记录、分析等不同探究步骤，无重复、无虚构新行程。标题不超过16字，每个任务2到3条20字内的步骤，问题40字内。`
   let feedback = ''
-  for (let attempt=0;attempt<2;attempt++) {
+  for (let attempt=0;attempt<(retry ? 2 : 1);attempt++) {
     const raw=await chat(prompt, brief+feedback)
     try {
       const specs=parseBook(raw,count)

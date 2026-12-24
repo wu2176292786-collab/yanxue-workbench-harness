@@ -429,6 +429,11 @@
     .book #reroll-deck:after{content:"换框";font-size:12px}
     .book #content-panel {top:80px}
   }
+  #task-strip:not([hidden]) {display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 14px;background:#edf6ff;border-bottom:1px solid #cfdff5;font-size:13px;color:#174587}
+  #task-strip[data-warning=true]{background:#fff5e7;color:#874309}
+  #task-info{flex:1 1 190px;line-height:1.55}
+  #task-strip button{font-size:12px;min-height:28px;border:1px solid #c8dbed;background:white;color:inherit;border-radius:7px;padding:4px 9px;cursor:pointer}
+  #task-strip [hidden]{display:none}
 </style>
 </head>
 <body>
@@ -496,6 +501,7 @@
       <button class="btn" id="reroll-deck" title="跨页边框特效重新随机">换<span class="secondary-word">一批</span>边框</button>
     </div>
     <div style="flex:1"></div>
+    <button class="btn" id="task-check" type="button">进度</button>
     <span id="export-status"></span>
     <button class="btn primary" id="export-btn">导出<span class="secondary-word"> PPTX</span></button>
   </div>
@@ -504,10 +510,15 @@
     <textarea id="content-brief" placeholder="例：四年级去西山茶园采茶炒茶一日研学，38人两个班，4月15日，含采茶、炒茶观摩、茶艺记录三个任务"></textarea>
     <div class="content-actions">
       <button class="btn primary" id="content-gen-btn">生成整本文案</button>
-      <span class="hint" id="content-hint">AI 写文案约 15-40 秒 · 生成后整本重排，可逐页再改</span>
+      <span class="hint" id="content-hint">后台写文案 · 生成后整本重排，可逐页再改</span>
     </div>
     <div id="content-status"></div>
   </div>
+  <section id="task-strip" aria-label="生成进度" hidden>
+    <span id="task-info" role="status"></span>
+    <button id="task-query">查询进度</button><button id="task-stop" hidden>停止后续配图</button>
+    <button id="task-open" hidden>查看最新稿件</button><button id="task-hide" hidden>收起</button>
+  </section>
   <div id="main">
     <div id="thumbs"></div>
     <div id="stage-area">
@@ -697,6 +708,83 @@ paperSize.onchange=async()=>{
   }catch(e){paperSize.value=state.paper;alert(e.message)}
   finally{paperSize.disabled=false}
 }
+// Progress belongs to the saved project and document, never to the lifetime of this tab.
+const taskStrip = document.getElementById('task-strip')
+const taskInfo = document.getElementById('task-info')
+const taskStop = document.getElementById('task-stop')
+const taskOpen = document.getElementById('task-open')
+let currentJob, taskTimer, lookupSeq=0, submitting=false
+function showTask(job) {
+  clearTimeout(taskTimer)
+  currentJob=job
+  taskStrip.hidden=!job
+  if (!job) return
+  const running=job.status==='running'
+  const photos=job.kind==='photos'
+  const prefix=photos?'配图 '+job.completed+' / '+job.total+' 张':'文案'
+  taskStrip.dataset.warning=String(!running && job.status!=='succeeded')
+  taskInfo.textContent=prefix+'　'+job.message+(running?' · 可关闭页面，稍后回来查看。':'')
+  taskStop.hidden=!(photos && running && job.total>job.completed+1)
+  taskStop.disabled=!!job.stopRequested
+  taskOpen.hidden=running || !job.revision || job.revision===state?.revision
+  document.getElementById('task-hide').hidden=running
+  if (running) taskTimer=setTimeout(queryTask,2500)
+}
+async function queryTask() {
+  const seq=++lookupSeq
+  try {
+    const data=await api('api/jobs/latest',null,AbortSignal.timeout(10000))
+    if (seq!==lookupSeq) return
+    if (data.error || data.document!==DOC) throw Error()
+    showTask(data.job)
+  } catch {
+    if (seq!==lookupSeq) return
+    taskStrip.hidden=false
+    taskStop.disabled=true
+    taskInfo.textContent='进度暂时无法读取。请勿重复提交，正在重新查询。'
+    clearTimeout(taskTimer)
+    taskTimer=setTimeout(queryTask,5000)
+  }
+}
+async function submitTask(kind,fields) {
+  if (submitting || currentJob?.status==='running') throw Error('已有任务，请先查看进度。')
+  const requestId=crypto.randomUUID()
+  submitting=true
+  try {
+    const prior=currentJob
+    let acknowledge
+    if (prior && (prior.status==='interrupted' || prior.kind===kind)) {
+      if (!confirm(prior.message+' 请核对原稿、图库及扣费。确认新建一次可能付费的生成任务？')) return
+      acknowledge=prior.id
+    }
+    ++lookupSeq
+    const data=await api('api/jobs/'+kind,{...fields,requestId,acknowledge},AbortSignal.timeout(15000))
+    if (data.job) showTask(data.job)
+    if (data.error || !data.job) throw Error(data.error || '请查看生成进度。')
+    return data.job
+  } catch(e) {
+    void queryTask()
+    throw Error(e.name==='TimeoutError'||e.name==='TypeError'?'未收到提交回执，请先查询进度，勿重复提交。':e.message)
+  } finally {submitting=false}
+}
+taskStop.onclick=async()=>{
+  taskStop.disabled=true
+  try {await api('api/jobs/'+currentJob.id+'/stop',{},AbortSignal.timeout(10000))}
+  catch {taskInfo.textContent='尚未确认停止，请核对进度。'}
+  finally {void queryTask()}
+}
+taskOpen.onclick=async()=>{
+  try {await flushEdits();await loadState();showTask(state.job)}
+  catch(e){taskInfo.textContent=e.message}
+}
+document.getElementById('task-query').onclick=queryTask
+document.getElementById('task-check').onclick=async()=>{
+  await queryTask()
+  if(taskStrip.hidden){taskStrip.hidden=false;taskInfo.textContent='当前稿件还没有生成任务。';document.getElementById('task-hide').hidden=false}
+}
+document.getElementById('task-hide').onclick=()=>{taskStrip.hidden=true}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) void queryTask()})
+
 async function api(path, bodyObj, signal) {
   const r = await fetch(
     withProject(path),
@@ -1129,7 +1217,7 @@ document.getElementById('content-gen-btn').onclick = async () => {
   try {await flushEdits()} catch(e){alert(e.message);return}
   if (!confirm(`生成 ${state.pageCount} 页${DOC_NAME}，替换当前${DOC_NAME}的文案和版面？旧照片会保留在图库，本次不生图。`)) return
   btn.disabled = true
-  status.textContent = 'AI 写文案中…（15-40 秒）'
+  status.textContent = '正在提交…'
   try {
     const current = await api('api/state')
     if (!current.revision || JSON.stringify(current.pages) !== JSON.stringify(state.pages)) {
@@ -1137,16 +1225,9 @@ document.getElementById('content-gen-btn').onclick = async () => {
       btn.disabled = false
       return
     }
-    const r = await api('api/content/generate', { brief, pageCount: state.pageCount, expectedRevision: current.revision })
-    if (r.error) { status.textContent = '失败：' + r.error }
-    else {
-      status.textContent = `已生成《${r.title}》${r.pageCount} 页${r.retried ? '（已重写一次）' : ''}`
-      document.getElementById('content-panel').classList.remove('open')
-      if (r.state && r.previews) applyFullState(r.state, r.previews)
-      else await loadState()
-      status.textContent = ''
-      document.getElementById('content-brief').value = ''
-    }
+    const job=await submitTask('content',{brief,pageCount:state.pageCount,expectedRevision:current.revision})
+    status.textContent=''
+    if(job) document.getElementById('content-panel').classList.remove('open')
   } catch (e) { status.textContent = '失败：' + e.message }
   btn.disabled = false
 }
@@ -2167,12 +2248,8 @@ function renderEditor() {
     try {
       const latest = await api('api/state')
       if (!latest.revision || JSON.stringify(latest.pages[targetPage]) !== JSON.stringify(targetSpec)) throw new Error('原稿已变化，请刷新后重新确认。')
-      const r = await api('api/photos/generate', { scene, targetPage, expectedRevision: latest.revision })
-      if (r.error) { status.textContent = '失败：' + r.error }
-      else {
-        status.textContent = ''
-        await loadState()
-      }
+      await submitTask('photos',{items:[{scene,targetPage}],expectedRevision:latest.revision})
+      status.textContent=''
     } catch (e) { status.textContent = '失败：' + e.message }
     genBtn.disabled = false
   }
@@ -2467,7 +2544,7 @@ document.getElementById('export-btn').onclick = async () => {
   } finally { btn.disabled = false }
 }
 
-loadState().catch(e=>{
+loadState().then(()=>showTask(state.job)).catch(e=>{
   const msg=document.createElement('p')
   msg.setAttribute('role','alert')
   msg.textContent='加载'+DOC_NAME+'失败，请刷新重试。'+e.message
