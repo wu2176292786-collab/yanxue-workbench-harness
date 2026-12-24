@@ -211,7 +211,8 @@ export class PostgresPlanningStore implements PlanningStore {
       const { key, before, after } = decision;
       const scope = values.push(key.scope), owner = values.push(key.owner);
       const task = values.push(before.taskId), version = values.push(before.version);
-      const finish = after ? `UPDATE course_drafts SET draft=$${values.push(JSON.stringify(after))}::jsonb` : 'DELETE FROM course_drafts';
+      const next = after ?? { taskId: before.taskId, closed: true };
+      const finish = `UPDATE course_drafts SET draft=$${values.push(JSON.stringify(next))}::jsonb`;
       const result = await this.pool.query(
         `WITH pending AS (SELECT task_id FROM course_drafts WHERE project_id=$1 AND scope=$${scope} AND owner_id=$${owner}
           AND task_id=$${task} AND draft->>'version'=$${version} FOR UPDATE),

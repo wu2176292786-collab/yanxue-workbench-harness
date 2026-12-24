@@ -980,3 +980,32 @@ test('十节中两节锁定，改选八节仍与保留课程冲突，取消冲�
   assert.ok(final.quality.issues.some(i => i.deliveryOnly && /先修.*待核实/.test(i.message)));
   assert.equal((await list())[0].changes.length, 3);
 });
+
+test('已拒绝和已到期的建议在重启及版本变化后不可重建或进入短期对比缓存', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  for (const mode of ['reject', 'expire']) {
+    t.mock.timers.setTime(start);
+    const { app, build, base, call, patch, list } = await pendingCourse(t);
+    const [draft] = await list();
+    if (mode === 'reject') {
+      assert.equal((await call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version,
+        action: 'reject', expectedRevision: 2 })).statusCode, 200);
+    } else t.mock.timers.setTime(draft.expiresAt);
+    const headers = { authorization: 'Bearer ' + signToken('t_aaaaaaaaaaaaaaaa') };
+    const agent = { ...headers, 'x-yx-actor': 'agent' };
+    const retry = async server => server.inject({ method: 'PATCH', url: base, headers: agent, payload: patch });
+    assert.equal((await retry(app)).json().error, 'course_batch_closed');
+    await app.close();
+    const reopened = build();
+    t.after(() => reopened.close());
+    assert.equal((await retry(reopened)).json().error, 'course_batch_closed');
+    const read = path => reopened.inject({ method: 'GET', url: base + path, headers });
+    assert.deepEqual((await read(suggestionsPath)).json().suggestions, []);
+    assert.equal((await reopened.inject({ method: 'PATCH', url: base, headers,
+      payload: { expectedRevision: 2, requirements: { teachers: 9 } } })).statusCode, 200);
+    assert.equal((await retry(reopened)).json().error, 'course_batch_closed');
+    assert.doesNotMatch((await read('/course-check/' + patch.idempotencyKey)).body, /详记叶色|增加记录时间/);
+    assert.equal((await read('')).json().revision, 3);
+  }
+});

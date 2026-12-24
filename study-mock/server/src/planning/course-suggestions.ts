@@ -3,7 +3,7 @@ import { checkCourseDraft, type courseBatch } from './course-receipt.ts';
 import { applyPatch, beijingDay, stageGate } from './service.ts';
 import { assertCourseFeasible } from './course-checks.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import type { CourseDraftStore, DraftScope } from './course-draft-store.ts';
+import { DRAFT_LIFETIME, type CourseDraftStore, type DraftScope } from './course-draft-store.ts';
 import { restrictionFor, type CourseRestriction } from './course-fields.ts';
 import { HttpError } from '../errors.ts';
 import { COURSE_LABELS, PROPOSAL_MODULE_BY_KEY, normalizeItineraryItem, type CourseField, type PlanningDoc } from './model.ts';
@@ -29,15 +29,17 @@ export interface CourseSuggestion {
 }
 
 type Batch = ReturnType<typeof courseBatch>;
-function identity(projectId: string, { scope, owner, batch }: Batch) {
+export function suggestionIdentity(projectId: string, { scope, owner, batch }: Pick<Batch, 'scope' | 'owner' | 'batch'>) {
   const key = { projectId, owner, scope };
   const taskId = createHash('sha256').update(JSON.stringify([projectId, owner, scope, batch])).digest('hex');
   return { key, taskId };
 }
 
-export async function checkPendingBatch(store: CourseDraftStore, projectId: string, batch: Batch) {
-  const { key, taskId } = identity(projectId, batch);
-  const previous = (await store.list(key)).find(draft => draft.taskId === taskId);
+export async function checkPendingBatch(store: CourseDraftStore, projectId: string, batch: Batch, now: number) {
+  const { key, taskId } = suggestionIdentity(projectId, batch);
+  const previous = await store.get(key, taskId);
+  if (previous && ('closed' in previous || previous.expiresAt <= now))
+    throw new HttpError(409, 'course_batch_closed', '本批课程建议已处理或已到期，不能重新提交。');
   if (previous && (!('digest' in previous) || previous.digest !== batch.digest)) {
     throw new HttpError(409, 'course_batch_conflict', '课程修改批次不匹配，请核对原修改内容与版本。');
   }
@@ -77,10 +79,10 @@ export async function keepSuggestion(store: CourseDraftStore, batch: Batch, curr
       section, original, proposed });
   }
   if (!changes.length) return;
-  const { key, taskId } = identity(current.projectId, batch);
-  const draft = { taskId, digest: batch.digest, version: randomUUID(), baseRevision: current.revision, editedAt: now, expiresAt: now + 7 * 86400000,
+  const { key, taskId } = suggestionIdentity(current.projectId, batch);
+  const draft = { taskId, digest: batch.digest, version: randomUUID(), baseRevision: current.revision, editedAt: now, expiresAt: now + DRAFT_LIFETIME,
     reason: String(body.courseReason ?? '').trim() || '专家未提供修改理由', changes };
-  if (!await store.replace(key, null, draft)) await checkPendingBatch(store, current.projectId, batch);
+  if (!await store.replace(key, null, draft)) await checkPendingBatch(store, current.projectId, batch, now);
 }
 
 export function suggestionView({ digest, changes, ...draft }: CourseSuggestion, doc: PlanningDoc) {

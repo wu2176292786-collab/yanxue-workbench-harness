@@ -5,6 +5,12 @@ import type { PgPool } from '../db/pool.ts';
 
 import type { CourseSuggestion } from './course-suggestions.ts';
 
+export const DRAFT_LIFETIME = 7 * 86400000;
+type ClosedBatch = { taskId: string; closed: true };
+type Stored = CourseDraft | ClosedBatch;
+const openDraft = (draft: Stored): draft is CourseDraft => !('closed' in draft);
+const closeBatch = ({ taskId }: CourseSuggestion): ClosedBatch => ({ taskId, closed: true });
+
 export type CourseDraft = EditableCourse | CourseSuggestion;
 export interface DraftRecipient { userId: string; updatedAt: number }
 export interface EditableCourse {
@@ -26,6 +32,7 @@ export interface CourseDraftStore {
   purgeExpired(now: number): Promise<void>;
   deleteProject(projectId: string): Promise<void>;
   shared(key: DraftScope, recipient: DraftRecipient): Promise<EditableCourse[]>;
+  get(key: DraftScope, taskId: string): Promise<Stored | undefined>;
   list(key: DraftScope): Promise<CourseDraft[]>;
   replace(key: DraftScope, before: CourseDraft | null, after: CourseDraft | null, onMatch?: () => void): Promise<boolean>;
 }
@@ -36,7 +43,7 @@ export interface AcceptedSuggestion { version: string; next?: string; ids: strin
 export function fileDrafts(path: string,
   accepted: (projectId: string, version: string) => AcceptedSuggestion | undefined): CourseDraftStore {
   const filename = (key: Pick<DraftScope, 'projectId'>) => path + '.' + createHash('sha256').update(key.projectId).digest('hex') + '.drafts';
-  type Row = DraftScope & { draft: CourseDraft };
+  type Row = DraftScope & { draft: Stored };
   const read = (file: string): Row[] => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
   // 项目追加成功后可能来不及替换草稿。读取和比较版本时均回放已确认的采纳。
   function pending(file: string) {
@@ -46,7 +53,7 @@ export function fileDrafts(path: string,
       for (;;) {
         const receipt = accepted(row.projectId, draft.version);
         if (!receipt) return true;
-        if (!receipt.next) return false;
+        if (!receipt.next) { row.draft = closeBatch(draft); return true; }
         draft.version = receipt.next;
         draft.changes = draft.changes.filter(c => !receipt.ids.includes(c.id));
       }
@@ -71,6 +78,7 @@ export function fileDrafts(path: string,
       for (const entry of readdirSync(dirname(path), { withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.startsWith(prefix) || !/^[a-f0-9]{64}\.drafts$/.test(entry.name.slice(prefix.length))) continue;
         for (const row of pending(join(dirname(path), entry.name))) {
+          if (!openDraft(row.draft)) continue;
           const { taskId, expiresAt } = row.draft;
           if (row.owner === owner && expiresAt > now && expiresAt <= until)
             rows.push({ projectId: row.projectId, scope: row.scope, taskId, expiresAt, kind: 'changes' in row.draft ? 'suggestion' : 'course' });
@@ -91,8 +99,13 @@ export function fileDrafts(path: string,
           // 单进程同步写入，遗留的临时文件来自中断的替换，不用于恢复。
           if (!suffix.endsWith('.drafts')) { unlinkSync(file); continue; }
           const rows = read(file);
-          const live = rows.filter(row => row.draft.expiresAt > now);
-          if (live.length !== rows.length) write(file, live);
+          if (!rows.some(row => openDraft(row.draft) && row.draft.expiresAt <= now)) continue;
+          write(file, rows.filter(row => {
+            if (!openDraft(row.draft) || row.draft.expiresAt > now) return true;
+            if (!('changes' in row.draft)) return false;
+            row.draft = closeBatch(row.draft);
+            return true;
+          }));
         } catch { failed = true; }
       }
       if (failed) throw new Error('部分课程草稿未能清理');
@@ -103,16 +116,20 @@ export function fileDrafts(path: string,
     },
     async shared(key, recipient) {
       return read(filename(key)).filter(row => row.projectId === key.projectId && row.scope === key.scope)
-        .map(row => row.draft).filter((d): d is EditableCourse => !('changes' in d) &&
+        .map(row => row.draft).filter((d): d is EditableCourse => openDraft(d) && !('changes' in d) &&
           !!d.shares?.some(m => m.userId === recipient.userId && m.updatedAt === recipient.updatedAt));
     },
-    async list(key) { return pending(filename(key)).filter(row => matches(row, key)).map(row => row.draft); },
+    async get(key, taskId) {
+      return pending(filename(key)).find(row => matches(row, key) && row.draft.taskId === taskId)?.draft;
+    },
+    async list(key) { return pending(filename(key)).filter(row => matches(row, key)).map(row => row.draft).filter(openDraft); },
     async replace(key, before, after, onMatch?: () => void) {
       const rows = pending(filename(key));
       if (before) {
-        const i = rows.findIndex(row => matches(row, key) && row.draft.taskId === before.taskId && row.draft.version === before.version);
+        const i = rows.findIndex(row => matches(row, key) && row.draft.taskId === before.taskId && openDraft(row.draft) && row.draft.version === before.version);
         if (i < 0) return false;
         rows.splice(i, 1);
+        if (!after && 'changes' in before) rows.push({ ...key, draft: closeBatch(before) });
       }
       if (after && rows.some(row => row.draft.taskId === after.taskId)) return false;
       if (after) rows.push({ ...key, draft: after });
@@ -136,8 +153,10 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
       return rows;
     },
     async purgeExpired(now) {
-      // 在同一条 DELETE 中按当前版本的期限判断，并发续编后 PostgreSQL 会重查条件。
-      await pool.query("DELETE FROM course_drafts WHERE (draft->>'expiresAt')::bigint <= $1", [now]);
+      // 保留经散列的批次编号，防止过期重试重建建议；不保留正文和分享关系。
+      await pool.query(`UPDATE course_drafts SET draft=jsonb_build_object('taskId',task_id,'closed',true)
+        WHERE draft ? 'changes' AND (draft->>'expiresAt')::bigint <= $1`, [now]);
+      await pool.query("DELETE FROM course_drafts WHERE NOT (draft ? 'changes') AND (draft->>'expiresAt')::bigint <= $1", [now]);
     },
     async deleteProject(projectId) {
       await pool.query('DELETE FROM course_drafts WHERE project_id=$1', [projectId]);
@@ -148,8 +167,13 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
         [key.projectId, key.scope, JSON.stringify({ shares: [recipient] })]);
       return rows.map(row => row.draft);
     },
+    async get(key, taskId) {
+      const { rows } = await pool.query<{ draft: Stored }>('SELECT draft FROM course_drafts WHERE ' + where + ' AND task_id=$4',
+        [...args(key), taskId]);
+      return rows[0]?.draft;
+    },
     async list(key) {
-      const { rows } = await pool.query<{ draft: CourseDraft }>('SELECT draft FROM course_drafts WHERE ' + where, args(key));
+      const { rows } = await pool.query<{ draft: CourseDraft }>("SELECT draft FROM course_drafts WHERE NOT (draft ? 'closed') AND " + where, args(key));
       return rows.map(row => row.draft);
     },
     async replace(key, before, after) {
@@ -161,8 +185,9 @@ export function postgresDrafts(pool: PgPool): CourseDraftStore {
       if (!before) return false;
       const condition = where + " AND task_id=$4 AND draft->>'version'=$5";
       const params = [...args(key), before.taskId, before.version];
-      const result = after
-        ? await pool.query('UPDATE course_drafts SET draft=$6 WHERE ' + condition, [...params, JSON.stringify(after)])
+      const next = after ?? ('changes' in before ? closeBatch(before) : null);
+      const result = next
+        ? await pool.query('UPDATE course_drafts SET draft=$6 WHERE ' + condition, [...params, JSON.stringify(next)])
         : await pool.query('DELETE FROM course_drafts WHERE ' + condition, params);
       return result.rowCount === 1;
     },

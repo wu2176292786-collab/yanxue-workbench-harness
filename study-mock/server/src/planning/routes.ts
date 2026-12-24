@@ -1,6 +1,6 @@
 import { courseChecks } from './course-checks.ts';
 import { CourseConfirmationRequired } from './course-fields.ts';
-import { checkPendingBatch, decideSuggestion, keepSuggestion, suggestionView, type SuggestionDecision } from './course-suggestions.ts';
+import { checkPendingBatch, suggestionIdentity, decideSuggestion, keepSuggestion, suggestionView, type SuggestionDecision } from './course-suggestions.ts';
 import { changeCourseLock, courseAccess, courseLockView } from './course-lock.ts';
 import { registerCourseDrafts } from './course-drafts.ts';
 import { checkCourseDraft, courseBatch, courseIdentity, courseComparisons, replayCourse } from './course-receipt.ts';
@@ -90,7 +90,10 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     const { digest } = req.query as { digest?: string };
     const result = receipt ? replayCourse(receipt, { ...identity, actor: 'agent', digest: digest ?? receipt.digest }, projectId, revision)
       : { projectId, revision, unverified: true };
-    return browser ? { ...result, ...comparisons.view(latest.doc, identity) } : result;
+    if (!browser) return result;
+    const { key, taskId } = suggestionIdentity(projectId, identity);
+    if (!receipt && await store().drafts.get(key, taskId)) return result;
+    return { ...result, ...comparisons.view(latest.doc, identity) };
   });
 
   const a5DraftTenant = process.env.YX_STUDENT_A5_DRAFT_TENANT?.trim();
@@ -179,7 +182,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw new HttpError(400, 'invalid_planning', '需要带上 expectedRevision（你读到的策划版本号）');
     const conflict = () => new HttpError(409, 'revision_conflict', `策划数据已更新到第 ${current.revision} 版，你依据的是第 ${expected} 版。请重新读取后再修改。`);
     if (batch && expected < current.revision) {
-      const pending = batch.owner === 'local' ? null : await checkPendingBatch(store().drafts, project.projectId, batch);
+      const pending = batch.owner === 'local' ? null : await checkPendingBatch(store().drafts, project.projectId, batch, now());
       if (pending && pending.expiresAt > now()) {
         if (suggestionView(pending, current).changes.some(c => c.conflict))
           throw new HttpError(409, 'course_review_conflict', '建议涉及的课程内容已变化，请用户重新核对。');
@@ -190,7 +193,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (expected !== current.revision) throw conflict();
     if (batch) {
       checkCourseDraft(body, current.itinerary);
-      if (batch.owner !== 'local') await checkPendingBatch(store().drafts, project.projectId, batch);
+      if (batch.owner !== 'local') await checkPendingBatch(store().drafts, project.projectId, batch, now());
     }
     let result: MutateResult;
     try {

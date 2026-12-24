@@ -204,6 +204,7 @@ export function expertError(code: unknown, status: number, restricted?: unknown,
   switch (code) {
     case 'course_infeasible': return '整批课程未保存。' + courseFeedback(checks).join('') + '请在工作台核对后调整，不要自动拆批。'
     case 'invalid_course_draft': return '课程研发师只能新增课程、修改已有课程和教学内容。'
+    case 'course_batch_closed': return '本批课程建议已处理或已到期，请勿重新提交。'
     case 'course_batch_conflict': return '课程修改批次不匹配，请核对原修改内容与版本。'
     case 'course_locked': return courseConfirmation(restricted, true)
     case 'course_lock_state': return '锁定状态已变化，请重新核对课程。'

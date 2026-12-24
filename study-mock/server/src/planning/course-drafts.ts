@@ -8,7 +8,7 @@ import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { LIMITS, type PlanningDoc } from './model.ts';
 import type { PlanningRouteCtx } from './routes.ts';
-import type { EditableCourse } from './course-draft-store.ts';
+import { DRAFT_LIFETIME, type EditableCourse } from './course-draft-store.ts';
 
 const fields = ['kind', 'title', 'startAt', 'endAt', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'] as const;
 const conflict = () => new HttpError(409, 'draft_conflict', '草稿已更新，请重新查看差异。');
@@ -178,7 +178,7 @@ export function registerCourseDrafts(app: FastifyInstance, ctx: PlanningRouteCtx
     if (isDeepStrictEqual(original, next)) throw invalid();
     const editedAt = now();
     const draft = { shares: before?.shares, taskId: before?.taskId ?? randomUUID(), version: randomUUID(), baseRevision: baseRevision!,
-      day, itemId, original, values: next, editedAt, expiresAt: editedAt + 7 * 86400000 };
+      day, itemId, original, values: next, editedAt, expiresAt: editedAt + DRAFT_LIFETIME };
     if (!await store.replace(key, before, draft)) throw conflict();
     return { draft };
   }
