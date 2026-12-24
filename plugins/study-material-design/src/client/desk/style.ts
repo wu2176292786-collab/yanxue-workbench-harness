@@ -29,7 +29,7 @@ export const deskCss = `
 @container(max-width:780px){
 .md-head{gap:5px;padding:8px}
 .md-head strong{font-size:14px}
-.md-head>select{max-width:calc(100% - 204px);flex:1}
+.md-head>select{max-width:calc(100% - 122px);flex:1 0 min(59%,220px)}
 .md-head button:last-child{margin-left:auto}
 .md-head button,.md-head select{font-size:12px;padding:7px}
 .md-home[data-intro=false]>.md-paths button{padding:8px 5px;font-size:12px}
