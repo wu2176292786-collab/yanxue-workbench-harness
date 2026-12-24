@@ -1,3 +1,4 @@
+import { GenerationJobs } from './GenerationJobs.tsx'
 import { useState } from 'react'
 import { useDesk } from './context.tsx'
 import { current, dimensions, editable, itemLabel, items, itemSize } from './items.ts'
@@ -14,7 +15,7 @@ function readChoices(quote?:Quote):Record<string,Choice> {
 }
 
 export function QuotePanel({dirty}:{dirty:Record<string,unknown>}) {
-  const {doc,run} = useDesk()
+  const {doc,run,reload} = useDesk()
   const {generation} = doc
   const all = items(doc)
   const visual = visuals(doc).at(-1)
@@ -122,5 +123,6 @@ export function QuotePanel({dirty}:{dirty:Record<string,unknown>}) {
         onClick={()=>void submit('quoteGeneration',{mode,visualVersion,lines:chosen.map(r=>r.line)})}>核对报价</button>
     </>}
     {error && <p role="alert">{error}</p>}
+    <GenerationJobs doc={doc} run={run} reload={reload} entry="desk" dirty={!!dirtyLine}/>
   </details>
 }

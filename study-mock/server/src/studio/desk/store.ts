@@ -24,6 +24,17 @@ export function openDesk(path: string) {
   const update = db.prepare('UPDATE desks SET revision=revision+1, updatedAt=?, state=? WHERE project=? AND revision=?');
   return {
     close: () => db.close(),
+    transaction<T>(work: () => T): T {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const result=work();
+        db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
     updatedAt: (id: string) => (stamp.get(id)?.updatedAt as number | undefined) ?? null,
     load(id: string): Snapshot {
       const row = read.get(id);

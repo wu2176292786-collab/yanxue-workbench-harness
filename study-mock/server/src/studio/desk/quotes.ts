@@ -39,7 +39,7 @@ export function generationView({state,access}: Pick<DeskContext,'state'|'access'
   const canApprove = access.role === 'owner' || access.role === 'admin';
   const canQuote = canApprove || access.role === 'editor';
   const prices = (process.env.YX_DESK_TEST_PRICES ?? '2,3,5').split(',').map(Number);
-  const balance = Number(process.env.YX_DESK_TEST_BALANCE ?? 100) - Number(state.testSpent ?? 0);
+  const balance = Number(process.env.YX_DESK_TEST_BALANCE ?? 100) - Number(state.testSpent ?? 0) - Number(state.testHeld ?? 0);
   const models = [
     {id:'ink', name:'墨线', reference:false, maxRatio:1},
     {id:'tone', name:'彩绘', reference:true, maxRatio:2},

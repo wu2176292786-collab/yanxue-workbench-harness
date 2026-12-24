@@ -1,3 +1,4 @@
+import { GenerationJobs } from './GenerationJobs.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../pages/api.ts'
 import { deskEnabled, focusDesk, loadDesk, saveDesk, type DeskDoc } from './api.ts'
@@ -86,7 +87,7 @@ export function DeskEntry({ select, children }: Props) {
     }
   }
   useEffect(() => {
-    if (mode !== 'desk') return
+    if (mode !== 'desk' && mode !== 'studio') return
     const node = root.current
     let serial = 0
     const hide = () => { ++serial; if (node) node.style.visibility = 'hidden'; setChecking(true) }
@@ -107,12 +108,8 @@ export function DeskEntry({ select, children }: Props) {
     }
   }, [mode, signal, doc?.projectId])
 
-  const openStudio = () => { clear(); setMode('studio') }
+  const openStudio = () => setMode('studio')
   if (mode === 'legacy') return children
-  if (mode === 'studio') return <div className="st-material-desk">
-    <button type="button" onClick={() => void enter(selected.current)}>返回物料设计台</button>
-    {children}
-  </div>
   if (mode === 'loading') return <p role="status">正在读取工作台…</p>
   if (mode === 'failed' || !data || !signal) return <section className="st-desk-unavailable" role="alert">
     <p>项目暂不可用，请检查网络或访问权限。登录过期请重新登录并选择原项目，未同步修改仅能在本机恢复。</p>
@@ -131,6 +128,12 @@ export function DeskEntry({ select, children }: Props) {
       throw err
     }
   }
+  if (mode === 'studio') return <div className="st-material-desk">
+    <button type="button" onClick={() => void enter(selected.current)}>返回物料设计台</button>
+    {doc && !checking && <GenerationJobs key={JSON.stringify([doc.projectId,doc.access.actorId])}
+      doc={doc} run={run} reload={reload} entry="studio"/>}
+    {children}
+  </div>
   return <section className="md-entry" aria-label="物料设计台" ref={root} style={{visibility: checking ? 'hidden' : 'visible'}}>
     <style>{deskCss}</style>
     <header className="md-head">
