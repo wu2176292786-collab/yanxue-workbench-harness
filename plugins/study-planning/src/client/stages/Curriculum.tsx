@@ -215,6 +215,7 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
       {item.kind === 'course' && <CourseLockControls ctx={ctx} itemId={item.itemId} />}
       {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
+      {item.kind === 'course' && <PrerequisiteEditor item={item} ctx={ctx} disabled={disabled} />}
       <GroupEditor item={item} ctx={ctx} disabled={disabled} />
       {ctx.snap.venues?.filter(v => v.itemId === item.itemId).map(v => {
         const status = !v.attending || !v.capacity ? '容量待核实' : v.attending > v.capacity ? '容量不足' : '容量满足'
@@ -278,4 +279,33 @@ function CourseLockControls({ ctx, itemId }: { ctx: StudioCtx; itemId: string })
       </p>)}
     </details>}
   </div>
+}
+
+function PrerequisiteEditor({ item, ctx, disabled }: { item: ItineraryItem; ctx: StudioCtx; disabled: boolean }) {
+  const [revision, setRevision] = useState<number | null>(null)
+  const rule = item.prerequisite
+  const courses = ctx.snap.itinerary.filter(i => i.kind === 'course' && i.itemId !== item.itemId)
+  const prior = courses.find(i => i.itemId === rule?.courseId)
+  if (revision === null) return <>
+    {rule && <p>先修课 · {prior?.title ?? '未关联'} · {rule.status === 'verified' ? '要求已核实' : '待核实'} · {rule.basis}</p>}
+    <button type="button" className="sp-btn small" disabled={disabled} onClick={() => setRevision(ctx.snap.revision)}>
+      {rule ? '核对先修' : '设置先修'}
+    </button>
+  </>
+  return <EditForm title={`核对「${item.title}」的先修要求`} busy={disabled} onCancel={() => setRevision(null)}
+    fields={[
+      { key: 'courseId', label: '先修课程', type: 'select', wide: true, options: [
+        { value: '', label: '尚未安排或关联' },
+        ...courses.map(i => ({ value: i.itemId, label: `第 ${i.day} 天 ${i.startAt}–${i.endAt} · ${i.title}` })),
+      ] },
+      { key: 'status', label: '核实状态', type: 'select', wide: true, options: [
+        { value: 'pending', label: '待核实' }, { value: 'verified', label: '已核实，必须先完成' },
+        { value: 'none', label: '无先修要求（清除记录）' },
+      ] },
+      { key: 'basis', label: '先修要求及依据', type: 'text', wide: true, hint: '有先修要求时请填写课程名称和依据，如校方要求先完成安全讲解。请勿填写联系方式。' },
+    ]}
+    initial={{ courseId: prior?.itemId ?? '', status: rule?.status ?? 'pending', basis: rule?.basis ?? '' }}
+    onSave={v => ctx.patch({ expectedRevision: revision, itinerary: { upsert: [{
+      itemId: item.itemId, prerequisite: v.status === 'none' ? null : { ...v, courseId: v.courseId || null },
+    }] } })} />
 }

@@ -274,7 +274,7 @@ describe('策划文档 API', () => {
 
 describe('变更传播与质量门', () => {
   /** 建一份走到「方案 + 两本手册 + 预算表都已登记、前三个阶段已确认」的项目。 */
-  async function prepared() {
+  async function prepared(firstCourse = {}) {
     const ctx = await fresh();
     const { call } = ctx;
     let rev = 0;
@@ -287,7 +287,7 @@ describe('变更传播与质量门', () => {
     await ok('PATCH', '', {
       requirements: { teachers: 20, budgetPerHead: 150000, budgetBasis: 'students', contact: '王老师', schoolStage: 'primary' },
       itinerary: { upsert: [
-        { day: 1, startAt: '09:00', endAt: '11:30', title: '科技馆探究课', kind: 'course', objective: '理解能量转换' },
+        { day: 1, startAt: '09:00', endAt: '11:30', title: '科技馆探究课', kind: 'course', objective: '理解能量转换', ...firstCourse },
         { day: 2, startAt: '09:00', endAt: '11:00', title: '航天基地参访', kind: 'course', objective: '了解航天史' },
         { day: 3, startAt: '09:00', endAt: '10:30', title: '成果汇报', kind: 'course', objective: '表达与复盘' },
       ] },
@@ -440,6 +440,21 @@ describe('变更传播与质量门', () => {
       await ok('PATCH', '', { requirements: { students: 190 } });
       assert.match((await call('GET', '/export/proposal.md')).body, /草案/);
     } finally { await app.close(); }
+  });
+
+  test('普通实践课的目标笼统和单一讲授只提醒，人工登记待核先修时才阻止正式交付', async t => {
+    for (const prerequisite of [null, { status: 'pending', basis: '待确认安全讲解要求' }]) {
+      const { app, ok, call, rev } = await prepared({ title: '野外实践', objective: '了解自然', activity: '教师讲解', prerequisite });
+      t.after(() => app.close());
+      let snap = (await call('GET', '')).json();
+      for (const a of snap.artifacts) snap = await ok('PATCH', `/artifacts/${a.artifactId}`, { reviewStatus: 'approved' });
+      const issues = snap.quality.issues.filter(i => i.ref === snap.itinerary[0].itemId);
+      assert.ok(issues.some(i => i.severity === 'warning' && /目标.*具体/.test(i.message)));
+      assert.ok(issues.some(i => i.severity === 'warning' && /活动.*单一/.test(i.message)));
+      const delivery = await call('POST', '/stages/delivery/confirm', { expectedRevision: rev() });
+      assert.equal(delivery.statusCode, prerequisite ? 409 : 200, delivery.body);
+      if (prerequisite) assert.match(delivery.json().message, /先修/);
+    }
   });
 
   test('时间冲突与超出天数是确定性阻断；正式交付要过硬门槛', async () => {

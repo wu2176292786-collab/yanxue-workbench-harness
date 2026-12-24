@@ -338,3 +338,20 @@ test('课程工具区分容量未知、超限和通过，不能替人核实或�
   assert.doesNotMatch((await approved('course-designer', 'update', input)).text, /容量待核实|容量不足/)
   await assert.rejects(approved('course-designer', 'update', { ...input, resources: { upsert: [{ availability: 'confirmed' }] } }))
 })
+
+test('课程工具区分先修缺失、逆序、待核实和教学建议，不转发人工依据', async () => {
+  const input = { expectedRevision: 7, itinerary: { upsert: [{ title: '实践', day: 1, startAt: '10:00', endAt: '11:00' }] } }
+  const check = (code: string) => ({ message: '内部要求', expert: { code, day: 1, startAt: '10:00', endAt: '11:00', basis: '内部依据' } })
+  for (const code of ['prerequisite_missing', 'prerequisite_order']) {
+    const denied = fixture({ error: 'course_infeasible', courseChecks: [check(code)] }, 409)
+    await assert.rejects(denied('course-designer', 'update', input), (error: Error) => {
+      assert.match(error.message, code === 'prerequisite_missing' ? /未保存.*10:00.*先修.*缺失/ : /未保存.*10:00.*先修.*顺序/)
+      assert.doesNotMatch(error.message, /内部/)
+      return true
+    })
+  }
+  const save = fixture({ ...snap, changed: true, courseChecks: ['prerequisite_pending', 'objective_vague', 'activity_single'].map(check) })
+  const receipt = await save('course-designer', 'update', input)
+  assert.match(receipt.text, /已保存.*先修.*待核实.*交付.*教学建议.*目标.*活动/s)
+  assert.doesNotMatch(receipt.text, /内部/)
+})

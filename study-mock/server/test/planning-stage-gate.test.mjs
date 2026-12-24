@@ -476,3 +476,64 @@ test('未登记场馆、过期或日期不符均待核实，无关资源不干�
   await resource({ resourceId, provider: '另一家供应方' });
   assert.equal((await snap()).quality.courseChecks[0].kind, 'pending');
 });
+
+test('已核实先修按课程编号和结束时刻核对，缺课、逆序均阻断整批，修正后重算', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  const practice = row.itemId;
+  const change = () => submit({ itemId: practice, assessment: '完成实践记录' },
+    { day: 1, startAt: '13:00', endAt: '14:00', title: '分享' });
+  const patch = (...upsert) => send('PATCH', '', { itinerary: { upsert } });
+  const requirement = { status: 'verified', courseId: null, basis: '安全规范要求先完成安全讲解' };
+  await patch({ itemId: practice, prerequisite: requirement });
+  const before = await snap();
+  const missing = await change();
+  assert.equal(missing.statusCode, 409);
+  assert.match(missing.json().message, /湿地观鸟课.*安全规范.*先修.*缺失.*补/);
+  assert.deepEqual((await snap()).itinerary, before.itinerary);
+  const later = await patch({ day: 1, startAt: '11:00', endAt: '12:00', title: '安全讲解' });
+  const courseId = later.json().itinerary[1].itemId;
+  const reversed = await patch({ itemId: practice, prerequisite: { ...requirement, courseId } });
+  const rejected = await change();
+  assert.equal(rejected.statusCode, 409);
+  assert.match(rejected.json().message, /安全讲解.*12:00.*09:00.*调整/);
+  assert.equal((await snap()).revision, reversed.json().revision);
+  await patch({ itemId: courseId, startAt: '08:00', endAt: '09:00' });
+  assert.equal((await change()).statusCode, 200);
+  await send('PATCH', '', { itinerary: { remove: [courseId] } });
+  assert.ok((await snap()).quality.issues.some(i => i.ref === practice && /先修.*缺失/.test(i.message)));
+});
+
+test('先修只接受人工登记，待核实可存草稿但阻止交付，解除后仍核对独立冲突', async () => {
+  const { send, submit, snap, row: { itemId } } = await courseProject();
+  const patch = (prerequisite, headers) => send('PATCH', '', { itinerary: { upsert: [{ itemId, prerequisite }] } }, headers);
+  const pending = { courseId: null, status: 'pending', basis: '安全讲解要求待老师确认' };
+  assert.equal((await patch(pending, AGENT)).statusCode, 403);
+  assert.equal((await patch(pending)).statusCode, 200);
+  assert.equal((await patch(null, AGENT)).statusCode, 403);
+  const saved = await submit({ itemId, activity: '先完成安全讲解后实践' });
+  assert.equal(saved.statusCode, 200);
+  assert.ok(saved.json().courseChecks.some(c => c.kind === 'pending' && c.expert.code === 'prerequisite_pending'));
+  assert.ok((await snap()).quality.issues.some(i => i.deliveryOnly && i.ref === itemId && i.severity === 'blocker' && /先修.*待核实/.test(i.message)));
+  assert.equal((await send('POST', '/stages/curriculum/confirm', {})).statusCode, 200);
+  assert.equal((await send('POST', '/stages/delivery/confirm', {})).statusCode, 409);
+  await send('PATCH', '', { itinerary: { upsert: [{ day: 1, startAt: '10:00', endAt: '11:00', title: '冲突课程' }] } });
+  const cleared = (await patch(null)).json().quality.courseChecks;
+  assert.ok(!cleared.some(c => /先修/.test(c.message)));
+  assert.ok(cleared.some(c => c.kind === 'block' && /重叠/.test(c.message)));
+});
+
+test('另一组的讲解不能满足本组先修，跨日全员讲解可以满足', async () => {
+  const { send, row } = await courseProject();
+  const groupEvidence = '轮转确认单';
+  const first = await send('PATCH', '', { requirements: { endDate: '2027-04-13' }, itinerary: { upsert: [
+    { day: 1, startAt: '15:00', endAt: '16:00', title: '安全讲解', groupId: '甲', groupEvidence },
+  ] } });
+  const courseId = first.json().itinerary[1].itemId;
+  const check = async patch => (await send('PATCH', '', { itinerary: { upsert: [patch] } })).json().quality.courseChecks;
+  const mismatch = await check({ itemId: row.itemId, groupId: '乙', groupEvidence, day: 2,
+    prerequisite: { courseId, status: 'verified', basis: '先听安全讲解' } });
+  assert.ok(mismatch.some(i => i.kind === 'block' && /先修.*分组/.test(i.message)));
+  const unknown = await check({ itemId: courseId, groupEvidence: null });
+  assert.ok(unknown.some(i => i.kind === 'pending' && /先修.*分组/.test(i.message)));
+  assert.deepEqual(await check({ itemId: courseId, groupId: null }), []);
+});

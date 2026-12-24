@@ -96,6 +96,7 @@ export function verifiedGroup(item: ItineraryItem) {
 }
 
 export interface ItineraryItem {
+  prerequisite?: { courseId: string | null; status: 'verified' | 'pending'; basis: string };
   groupId?: string;
   groupSize?: number;
   groupEvidence?: string;
@@ -464,11 +465,26 @@ export function normalizeFieldValue(key: string, value: unknown): string | numbe
   }
 }
 
+function normalizePrerequisite(raw: unknown): ItineraryItem['prerequisite'] {
+  if (raw == null) return;
+  if (typeof raw !== 'object') return bad('先修要求格式不正确');
+  const r = raw as Record<string, unknown>;
+  return {
+    courseId: r.courseId == null || r.courseId === '' ? null : idOf(r.courseId, 'it', '先修课程'),
+    status: oneOf(r.status, ['verified', 'pending'] as const, '先修核实状态'),
+    basis: reqText(r.basis, 160, '先修要求及依据'),
+  };
+}
+
 export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: ItineraryItem): ItineraryItem {
   if (typeof raw !== 'object' || raw === null) return bad('行程条目格式不正确');
+  if (actor === 'agent' && 'prerequisite' in raw)
+    throw new HttpError(403, 'user_only', '先修要求须由用户核实');
   if (actor === 'agent' && ('groupId' in raw || 'groupEvidence' in raw || 'groupSize' in raw))
     throw new HttpError(403, 'user_only', '分组与轮转依据须由用户核实');
   const r = { ...existing, ...(raw as Record<string, unknown>) };
+  const kind = oneOf(r.kind, ITEM_KINDS, '行程类型', 'course');
+  const prerequisite = kind === 'course' ? normalizePrerequisite(r.prerequisite) : undefined;
   const groupId = optText(r.groupId, 32, '组别');
   const groupEvidence = groupId && (groupId === existing?.groupId || 'groupEvidence' in raw)
     ? optText(r.groupEvidence, 160, '分组依据') : null;
@@ -485,7 +501,8 @@ export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: It
     ...(groupId ? { groupId } : {}),
     ...(groupSize ? { groupSize } : {}),
     ...(groupEvidence ? { groupEvidence } : {}),
-    kind: oneOf(r.kind, ITEM_KINDS, '行程类型', 'course'),
+    kind,
+    ...(prerequisite ? { prerequisite } : {}),
     title: reqText(r.title, 80, '行程名称'),
     location: optText(r.location, 100, '地点'),
     objective: optText(r.objective, 400, '学习目标'),

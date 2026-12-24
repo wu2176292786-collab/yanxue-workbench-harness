@@ -9,6 +9,12 @@ export function courseFeedback(checks: unknown) {
     const { code, day, startAt, endAt, previousStartAt, previousEndAt, available, required } = row?.expert ?? {}
     if (!Number.isInteger(day) || day < 1 || day > 60 || !time(startAt) || !time(endAt)) continue
     const when = `第 ${day} 天 ${startAt}–${endAt}`
+    if (code === 'prerequisite_missing') notes.push(`${when} 先修课缺失，请用户补排并关联先修课程。`)
+    if (code === 'prerequisite_group') notes.push(`${when} 先修课未覆盖本课分组，请用户核对先修安排。`)
+    if (code === 'prerequisite_order') notes.push(`${when} 先修顺序冲突，请将先修课调整到本课开始前完成。`)
+    if (code === 'prerequisite_pending') notes.push(`${when} 先修要求待核实，请用户核对后再正式交付。`)
+    if (code === 'objective_vague') notes.push(`${when} 教学建议：学习目标可补充学生能展示的具体成果。`)
+    if (code === 'activity_single') notes.push(`${when} 教学建议：活动形式较单一，可增加观察或练习。`)
     const entry = people(required) ? `${when} 同时入场 ${required} 人` : `${when} 入场人数待核实`
     if (code === 'capacity_pending') notes.push(`${entry}，容量待核实，请用户补充接待依据。`)
     if (code === 'capacity_short' && people(required) && people(available))
