@@ -1,0 +1,6453 @@
+{
+  "sourceCommit": "da90cf3c60a7d8d41c9d45aa0b984720c5ea61f1",
+  "registry": {
+    "version": "0.7.0",
+    "principles": [
+      {
+        "key": "ontology_first",
+        "name": "Ontology-first",
+        "label": "业务语义优先",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "产品架构原则"
+          }
+        ],
+        "statement": "先定义业务对象、关系、行动和规则，再做工具和界面；工具、规则、事件、指标都必须挂在已登记的业务对象上，且每条定义都有依据。",
+        "constraints": [
+          {
+            "key": "refs_resolve",
+            "label": "行动、规则、事件、指标引用的对象都已登记",
+            "kind": "enforced"
+          },
+          {
+            "key": "provenance_required",
+            "label": "每条定义都有依据（资料库证据、代码、文档或企业经验值）",
+            "kind": "enforced"
+          },
+          {
+            "key": "tool_coverage",
+            "label": "Agent 工具中已映射到业务行动的比例",
+            "kind": "measured"
+          }
+        ]
+      },
+      {
+        "key": "agent_native",
+        "name": "Agent-native",
+        "label": "以 Agent 为业务执行主体",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "产品架构原则"
+          }
+        ],
+        "statement": "可以自动执行、预授权或按授权执行的业务行动，由 Agent 通过工具完成；Agent 按本体理解业务，而不是只调独立工具。",
+        "constraints": [
+          {
+            "key": "agent_executable_actions",
+            "label": "可由 Agent 执行的已实现行动中，绑定了 Agent 工具的比例",
+            "kind": "measured"
+          },
+          {
+            "key": "agent_reads_ontology",
+            "label": "Agent 能否通过工具直接读取本体（对象、关系、规则）",
+            "kind": "measured"
+          }
+        ]
+      },
+      {
+        "key": "event_driven",
+        "name": "Event-driven",
+        "label": "由真实业务变化驱动执行",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "产品架构原则"
+          },
+          {
+            "kind": "doc",
+            "section": "08. 业务事件"
+          }
+        ],
+        "statement": "会改变业务状态的行动都要产生领域事件；后续动作由事件触发（订阅、分发），而不是等用户重新提出要求。",
+        "constraints": [
+          {
+            "key": "writes_emit_events",
+            "label": "会改变状态的行动至少产生一个领域事件",
+            "kind": "enforced"
+          },
+          {
+            "key": "subscriptions_push",
+            "label": "事件订阅中已实现的比例（现有实现都是拉取，不是推送）",
+            "kind": "measured"
+          }
+        ]
+      },
+      {
+        "key": "human_in_the_loop",
+        "name": "Human-in-the-loop",
+        "label": "关键经营与安全决策由人确认",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "产品架构原则"
+          },
+          {
+            "kind": "doc",
+            "section": "三、行动层：人工审批 / 财务确认"
+          }
+        ],
+        "statement": "确认报价、转订单、确认采购、结算、阶段确认、改价、审核成果等决策必须由人确认；安全类规则必须是硬拒绝或阻断，不能只是提示。",
+        "constraints": [
+          {
+            "key": "approval_actions_guarded",
+            "label": "人工审批和财务确认类行动，必须挂一条不允许 Agent 单独执行的权限",
+            "kind": "enforced"
+          },
+          {
+            "key": "safety_rules_block",
+            "label": "已实现的安全类规则必须是硬拒绝或质量门阻断",
+            "kind": "enforced"
+          }
+        ]
+      },
+      {
+        "key": "data_flywheel",
+        "name": "Data flywheel",
+        "label": "通过真实业务持续积累数据和经验",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "产品架构原则"
+          },
+          {
+            "kind": "doc",
+            "section": "九、Enterprise Memory"
+          }
+        ],
+        "statement": "每次写操作都留执行记录；项目的实际成本、客户反馈、历史方案要回流到下一次报价、资源选择和策划。",
+        "constraints": [
+          {
+            "key": "writes_audited",
+            "label": "会改变状态的行动都写明执行记录落在哪里",
+            "kind": "enforced"
+          },
+          {
+            "key": "feedback_loops",
+            "label": "回流关系（实际成本、反馈、推荐、历史报价）已打通的比例",
+            "kind": "measured"
+          }
+        ]
+      },
+      {
+        "key": "business_outcome_first",
+        "name": "Business outcome-first",
+        "label": "以客户经营结果衡量产品价值",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "产品架构原则"
+          },
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向：优先验证"
+          }
+        ],
+        "statement": "每个业务 Agent 都有经营结果指标；产品价值按商机转化、报价准确、成交、毛利、复购这些结果衡量，不按生成了多少文档衡量。",
+        "constraints": [
+          {
+            "key": "every_agent_has_metric",
+            "label": "文档第七节的四个业务 Agent 都登记了经营指标",
+            "kind": "enforced"
+          },
+          {
+            "key": "metrics_computable",
+            "label": "经营指标中现有数据就能算出来的比例",
+            "kind": "measured"
+          }
+        ]
+      }
+    ],
+    "metrics": [
+      {
+        "key": "valid_opportunities",
+        "label": "有效商机数",
+        "agent": "opportunity",
+        "unit": "count",
+        "objects": [
+          "Opportunity"
+        ],
+        "maturity": "external",
+        "formula": "命中订阅规则且未隐藏的商机数",
+        "missing": "数据在 Spawner 商机雷达，研学后端读不到",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "opportunity_conversion",
+        "label": "商机转化率",
+        "agent": "opportunity",
+        "unit": "ratio",
+        "objects": [
+          "Opportunity",
+          "Order"
+        ],
+        "maturity": "planned",
+        "formula": "中标或成交的商机 ÷ 跟进的商机",
+        "missing": "雷达只有跟进状态，商机和项目、订单没有关联（C8）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "acquisition_cost",
+        "label": "获客成本",
+        "agent": "opportunity",
+        "unit": "money_minor",
+        "objects": [
+          "Opportunity",
+          "Customer"
+        ],
+        "maturity": "planned",
+        "formula": "（解锁原文、投标、销售投入）÷ 新客户数",
+        "missing": "没有获客投入的记录，也没有客户对象（C6）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "quote_accuracy",
+        "label": "报价准确率",
+        "agent": "resource",
+        "unit": "ratio",
+        "objects": [
+          "Quotation",
+          "ActualCost"
+        ],
+        "maturity": "planned",
+        "formula": "1 − |实际成本 − 核算成本| ÷ 核算成本",
+        "missing": "没有实际成本对象",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "resource_match_success",
+        "label": "资源匹配成功率",
+        "agent": "resource",
+        "unit": "ratio",
+        "objects": [
+          "Resource",
+          "Project"
+        ],
+        "maturity": "planned",
+        "formula": "匹配后被选用且档期确认的资源 ÷ 匹配次数",
+        "missing": "匹配不留记录（MatchResources 只读不记事件）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "procurement_cost",
+        "label": "采购成本",
+        "agent": "resource",
+        "unit": "money_minor",
+        "objects": [
+          "PurchaseOrder",
+          "Supplier"
+        ],
+        "maturity": "planned",
+        "formula": "已确认采购单金额合计",
+        "missing": "没有采购单对象",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "sales_cycle",
+        "label": "销售周期",
+        "agent": "sales",
+        "unit": "days",
+        "objects": [
+          "Opportunity",
+          "Order"
+        ],
+        "maturity": "planned",
+        "formula": "从商机建立到订单建立的天数中位数",
+        "missing": "没有订单对象，商机和项目不连",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "proposal_win_rate",
+        "label": "方案成交率",
+        "agent": "sales",
+        "unit": "ratio",
+        "objects": [
+          "Project",
+          "Order"
+        ],
+        "maturity": "planned",
+        "formula": "成交的项目 ÷ 出过方案的项目",
+        "missing": "项目没有成交/未成交状态",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "customer_retention",
+        "label": "客户留存",
+        "agent": "sales",
+        "unit": "ratio",
+        "objects": [
+          "Customer",
+          "Project"
+        ],
+        "maturity": "planned",
+        "formula": "上一学年有项目且本学年仍有项目的客户 ÷ 上一学年的客户",
+        "missing": "项目没有可靠的成交日期；客户只是从校名派生",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "gross_margin",
+        "label": "毛利率",
+        "agent": "analytics",
+        "unit": "ratio",
+        "objects": [
+          "Quotation",
+          "ActualCost"
+        ],
+        "maturity": "planned",
+        "formula": "（对客报价 − 实际成本）÷ 对客报价",
+        "missing": "项目报价没有对客价（C7），也没有实际成本",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "budget_variance",
+        "label": "预算偏差",
+        "agent": "analytics",
+        "unit": "ratio",
+        "objects": [
+          "Quotation",
+          "ActualCost"
+        ],
+        "maturity": "planned",
+        "formula": "（实际成本 − 核算成本）÷ 核算成本",
+        "missing": "没有实际成本对象",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "repeat_customer_rate",
+        "label": "客户复购率",
+        "agent": "analytics",
+        "unit": "ratio",
+        "objects": [
+          "Customer",
+          "Project",
+          "HistoricalPlan"
+        ],
+        "maturity": "derived",
+        "formula": "有 2 个及以上项目或历史方案的客户 ÷ 客户数（客户按规范化校名派生）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "七、下一阶段最值得开发的四个方向"
+          }
+        ]
+      },
+      {
+        "key": "project_stage_funnel",
+        "label": "项目阶段分布",
+        "agent": "sales",
+        "unit": "count",
+        "objects": [
+          "Project"
+        ],
+        "maturity": "derived",
+        "formula": "按当前阶段（第一个未确认的阶段）计数",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "八、Phase 1 最小业务本体"
+          }
+        ]
+      },
+      {
+        "key": "quote_check_pass_rate",
+        "label": "历史报价复核通过率",
+        "agent": "analytics",
+        "unit": "ratio",
+        "objects": [
+          "HistoricalQuote"
+        ],
+        "maturity": "derived",
+        "formula": "所有复核都对得上的历史报价 ÷ 历史报价数",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "资料类别：历史业务资料"
+          }
+        ]
+      },
+      {
+        "key": "refund_terms_coverage",
+        "label": "报价含退改说明的比例",
+        "agent": "analytics",
+        "unit": "ratio",
+        "objects": [
+          "HistoricalQuote"
+        ],
+        "maturity": "derived",
+        "formula": "写了取消/退款/改期说明的历史报价 ÷ 历史报价数",
+        "provenance": [
+          {
+            "kind": "library",
+            "evidenceId": "10-E0008"
+          }
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "key": "Customer",
+        "label": "客户（学校）",
+        "core": true,
+        "phase": 1,
+        "maturity": "derived",
+        "definition": "组织或委托研学活动的学校。现在没有客户存储，按作用域内规范化后的校名把项目和历史方案归到同一个客户。",
+        "backing": {
+          "system": "study-backend",
+          "store": null
+        },
+        "identity": "cust_ + sha256(作用域 + 规范化校名) 前 16 位；校名写法不同会被当成两个客户（冲突 C6）",
+        "properties": [
+          {
+            "key": "name",
+            "label": "学校名称",
+            "type": "text",
+            "source": "planning.requirements.school ?? projects.school"
+          },
+          {
+            "key": "gradeBands",
+            "label": "服务过的学段",
+            "type": "list",
+            "source": "planning.requirements.schoolStage"
+          },
+          {
+            "key": "projectCount",
+            "label": "项目数",
+            "type": "int",
+            "source": "derived"
+          },
+          {
+            "key": "lastActivityDate",
+            "label": "最近活动日期",
+            "type": "date",
+            "source": "planning.requirements.startDate"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0011"
+          },
+          {
+            "kind": "doc",
+            "section": "一、对学校的理解：一个持续存在的客户对象"
+          }
+        ],
+        "conflicts": [
+          "C1",
+          "C6"
+        ]
+      },
+      {
+        "key": "Opportunity",
+        "label": "商机",
+        "core": true,
+        "phase": 1,
+        "maturity": "external",
+        "definition": "采购、招标或公开需求中值得跟进的研学业务机会。数据在 Spawner 的商机雷达，研学后端不读取。",
+        "backing": {
+          "system": "spawner",
+          "store": "radar_notices + radar_matches + radar_followups"
+        },
+        "identity": "radar_notices.notice_id（按公告来源与版本去重），跟进状态按平台用户 owner_id 记",
+        "properties": [
+          {
+            "key": "title",
+            "label": "公告标题",
+            "type": "text",
+            "source": "radar_notices.title"
+          },
+          {
+            "key": "buyer",
+            "label": "采购单位",
+            "type": "text",
+            "source": "radar_notices.buyer",
+            "note": "只是文本，没有连到客户"
+          },
+          {
+            "key": "budgetCny",
+            "label": "预算（元）",
+            "type": "money_minor",
+            "source": "radar_notices.budget_cny",
+            "note": "雷达存的是元，不是分"
+          },
+          {
+            "key": "deadlineDate",
+            "label": "截止日期",
+            "type": "date",
+            "source": "radar_notices.deadline_date"
+          },
+          {
+            "key": "followupStatus",
+            "label": "跟进状态",
+            "type": "enum",
+            "source": "radar_followups.followup_status"
+          }
+        ],
+        "lifecycle": {
+          "field": "followupStatus",
+          "states": [
+            {
+              "key": "none",
+              "label": "未跟进"
+            },
+            {
+              "key": "following",
+              "label": "跟进中"
+            },
+            {
+              "key": "bidding",
+              "label": "投标中"
+            },
+            {
+              "key": "won",
+              "label": "中标"
+            },
+            {
+              "key": "lost",
+              "label": "未中标"
+            },
+            {
+              "key": "dropped",
+              "label": "放弃"
+            }
+          ]
+        },
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-009"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-001"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ADP-002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0012"
+          },
+          {
+            "kind": "code",
+            "path": "services/spawner/src/radar/service.ts",
+            "symbol": "FOLLOWUP_STATUSES"
+          }
+        ],
+        "conflicts": [
+          "C8"
+        ]
+      },
+      {
+        "key": "Project",
+        "label": "研学项目",
+        "core": true,
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "为一个客户交付的一次研学活动，从需求采集到质检交付。基本资料在项目记录，业务事实在策划文档。",
+        "backing": {
+          "system": "study-backend",
+          "store": "projects.jsonl / projects 表 + planning.jsonl / project_planning 表"
+        },
+        "identity": "ProjectRecord.projectId（p_ 前缀）；一个项目一份策划文档",
+        "properties": [
+          {
+            "key": "name",
+            "label": "项目名称",
+            "type": "text",
+            "source": "projects.name"
+          },
+          {
+            "key": "customer",
+            "label": "客户",
+            "type": "ref",
+            "ref": "Customer",
+            "source": "planning.requirements.school ?? projects.school"
+          },
+          {
+            "key": "gradeBand",
+            "label": "学段",
+            "type": "enum",
+            "source": "planning.requirements.schoolStage",
+            "note": "策划里叫 audience（冲突 C4）"
+          },
+          {
+            "key": "grade",
+            "label": "年级",
+            "type": "text",
+            "source": "planning.requirements.grade"
+          },
+          {
+            "key": "students",
+            "label": "学生人数",
+            "type": "int",
+            "source": "planning.requirements.students ?? projects.headcount"
+          },
+          {
+            "key": "teachers",
+            "label": "带队教师人数",
+            "type": "int",
+            "source": "planning.requirements.teachers"
+          },
+          {
+            "key": "startDate",
+            "label": "开始日期",
+            "type": "date",
+            "source": "planning.requirements.startDate"
+          },
+          {
+            "key": "endDate",
+            "label": "结束日期",
+            "type": "date",
+            "source": "planning.requirements.endDate"
+          },
+          {
+            "key": "destination",
+            "label": "目的地",
+            "type": "text",
+            "source": "planning.requirements.destination ?? projects.location"
+          },
+          {
+            "key": "theme",
+            "label": "课程主题",
+            "type": "text",
+            "source": "planning.requirements.theme ?? projects.theme"
+          },
+          {
+            "key": "budgetPerHeadMinor",
+            "label": "客户人均预算（分）",
+            "type": "money_minor",
+            "source": "planning.requirements.budgetPerHead"
+          },
+          {
+            "key": "stage",
+            "label": "当前阶段",
+            "type": "enum",
+            "source": "planning.confirmations（第一个未确认的阶段）"
+          },
+          {
+            "key": "status",
+            "label": "项目状态",
+            "type": "enum",
+            "source": "projects.status"
+          }
+        ],
+        "lifecycle": {
+          "field": "stage",
+          "states": [
+            {
+              "key": "requirements",
+              "label": "需求采集"
+            },
+            {
+              "key": "curriculum",
+              "label": "课程规划"
+            },
+            {
+              "key": "resources",
+              "label": "资源计调"
+            },
+            {
+              "key": "proposal",
+              "label": "研学方案"
+            },
+            {
+              "key": "handbook",
+              "label": "研学手册"
+            },
+            {
+              "key": "delivery",
+              "label": "质检交付"
+            }
+          ]
+        },
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0009"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "STAGES"
+          },
+          {
+            "kind": "doc",
+            "section": "一、对研学项目的理解：有完整生命周期的业务对象"
+          }
+        ],
+        "conflicts": [
+          "C1",
+          "C4"
+        ]
+      },
+      {
+        "key": "Requirement",
+        "label": "研学需求",
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "客户提出的研学需求事实，每个字段带来源和确认状态；已确认的值是项目信息的准绳。",
+        "backing": {
+          "system": "study-backend",
+          "store": "planning.requirements"
+        },
+        "identity": "项目 id + 字段键（REQUIREMENT_FIELDS 的 18 个键）",
+        "properties": [
+          {
+            "key": "field",
+            "label": "字段",
+            "type": "enum",
+            "source": "REQUIREMENT_FIELDS 的键"
+          },
+          {
+            "key": "value",
+            "label": "值",
+            "type": "text",
+            "source": "planning.requirements[field].value"
+          },
+          {
+            "key": "source",
+            "label": "来源",
+            "type": "enum",
+            "source": "planning.requirements[field].source"
+          },
+          {
+            "key": "status",
+            "label": "确认状态",
+            "type": "enum",
+            "source": "planning.requirements[field].status"
+          }
+        ],
+        "lifecycle": {
+          "field": "status",
+          "states": [
+            {
+              "key": "pending",
+              "label": "待确认"
+            },
+            {
+              "key": "confirmed",
+              "label": "已确认"
+            }
+          ]
+        },
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "REQUIREMENT_FIELDS"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-005"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "02-E0008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0005"
+          }
+        ]
+      },
+      {
+        "key": "CourseActivity",
+        "label": "课程与行程",
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "项目里按天排的课程、交通、用餐和休息安排。",
+        "backing": {
+          "system": "study-backend",
+          "store": "planning.itinerary"
+        },
+        "identity": "项目 id + itemId",
+        "properties": [
+          {
+            "key": "day",
+            "label": "第几天",
+            "type": "int",
+            "source": "planning.itinerary[].day"
+          },
+          {
+            "key": "kind",
+            "label": "类型",
+            "type": "enum",
+            "source": "planning.itinerary[].kind"
+          },
+          {
+            "key": "title",
+            "label": "名称",
+            "type": "text",
+            "source": "planning.itinerary[].title"
+          },
+          {
+            "key": "location",
+            "label": "地点",
+            "type": "text",
+            "source": "planning.itinerary[].location"
+          },
+          {
+            "key": "objective",
+            "label": "学习目标",
+            "type": "text",
+            "source": "planning.itinerary[].objective"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-012"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-023"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "01-E0005"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0006"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0004"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "ItineraryItem"
+          }
+        ]
+      },
+      {
+        "key": "Supplier",
+        "label": "供应商",
+        "core": true,
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "向机构提供研学资源的合作单位（基地、车队、酒店、餐饮、导师、保险、物料、地接等）。",
+        "backing": {
+          "system": "study-backend",
+          "store": "context.jsonl kind=supplier / context_entities"
+        },
+        "identity": "Supplier.supplierId（企业作用域内），判重用规范化名称",
+        "properties": [
+          {
+            "key": "name",
+            "label": "名称",
+            "type": "text",
+            "source": "context.supplier.name"
+          },
+          {
+            "key": "category",
+            "label": "类别",
+            "type": "enum",
+            "source": "context.supplier.category",
+            "note": "12 类，比策划多 4 类（冲突 C2）"
+          },
+          {
+            "key": "region",
+            "label": "所在地",
+            "type": "text",
+            "source": "context.supplier.region ?? deriveRegion(address)"
+          },
+          {
+            "key": "status",
+            "label": "合作状态",
+            "type": "enum",
+            "source": "context.supplier.status"
+          },
+          {
+            "key": "qualifications",
+            "label": "资质",
+            "type": "list",
+            "source": "context.supplier.qualifications"
+          },
+          {
+            "key": "contact",
+            "label": "联系方式",
+            "type": "object",
+            "source": "context.supplier.contact",
+            "sensitivity": "agent_hidden"
+          },
+          {
+            "key": "registry",
+            "label": "收款台账",
+            "type": "object",
+            "source": "context.supplier.registry",
+            "sensitivity": "agent_hidden"
+          }
+        ],
+        "lifecycle": {
+          "field": "status",
+          "states": [
+            {
+              "key": "active",
+              "label": "合作中"
+            },
+            {
+              "key": "paused",
+              "label": "暂停"
+            },
+            {
+              "key": "blocked",
+              "label": "停用"
+            }
+          ]
+        },
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-006"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0015"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0008"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "Supplier"
+          },
+          {
+            "kind": "doc",
+            "section": "一、对供应商的理解：有价格、容量、档期的业务实体"
+          }
+        ],
+        "conflicts": [
+          "C2"
+        ]
+      },
+      {
+        "key": "Resource",
+        "label": "研学资源",
+        "core": true,
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "可以用到项目里的具体服务：企业库的服务商品，或项目里手填、还没进企业库的资源。",
+        "backing": {
+          "system": "study-backend",
+          "store": "context kind=service + planning.resources"
+        },
+        "identity": "企业库服务 svc:<serviceId>；项目手填资源 sel:<projectId>:<resourceId>",
+        "properties": [
+          {
+            "key": "name",
+            "label": "名称",
+            "type": "text",
+            "source": "context.service.name / planning.resources[].name"
+          },
+          {
+            "key": "category",
+            "label": "类别",
+            "type": "enum",
+            "source": "context.supplier.category / planning.resources[].category"
+          },
+          {
+            "key": "billingUnit",
+            "label": "计价单位",
+            "type": "enum",
+            "source": "context.service.billingUnit"
+          },
+          {
+            "key": "capacity",
+            "label": "容量",
+            "type": "int",
+            "source": "context.service.capacity",
+            "note": "策划手填资源的容量是文字"
+          },
+          {
+            "key": "gradeBands",
+            "label": "适用学段",
+            "type": "list",
+            "source": "context.service.ageGroups"
+          },
+          {
+            "key": "availability",
+            "label": "档期",
+            "type": "enum",
+            "source": "planning.resources[].availability",
+            "note": "档期只在项目选用时有，企业库没有档期"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-015"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-007"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-016"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-017"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-018"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-019"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0008"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "SupplierService"
+          }
+        ],
+        "conflicts": [
+          "C2"
+        ]
+      },
+      {
+        "key": "SupplierQuote",
+        "label": "供应商报价",
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "供应商对一项服务的报价，按版本追加，旧版本永不改写。",
+        "backing": {
+          "system": "study-backend",
+          "store": "context kind=quote"
+        },
+        "identity": "quoteId + revision",
+        "properties": [
+          {
+            "key": "priceState",
+            "label": "价格状态",
+            "type": "enum",
+            "source": "context.quote.revisions[-1].priceState"
+          },
+          {
+            "key": "amountMinor",
+            "label": "金额（分）",
+            "type": "money_minor",
+            "source": "context.quote.revisions[-1].amountMinor"
+          },
+          {
+            "key": "priceSource",
+            "label": "价格来源",
+            "type": "enum",
+            "source": "context.quote.revisions[-1].priceSource"
+          },
+          {
+            "key": "priceAudience",
+            "label": "适用对象",
+            "type": "enum",
+            "source": "context.quote.audience",
+            "note": "企业库里叫 audience（冲突 C4）"
+          },
+          {
+            "key": "validUntil",
+            "label": "有效期至",
+            "type": "date",
+            "source": "context.quote.revisions[-1].validUntil"
+          },
+          {
+            "key": "status",
+            "label": "确认状态",
+            "type": "enum",
+            "source": "context.quote.revisions[-1].status"
+          }
+        ],
+        "lifecycle": {
+          "field": "status",
+          "states": [
+            {
+              "key": "pending",
+              "label": "待确认"
+            },
+            {
+              "key": "confirmed",
+              "label": "已确认"
+            }
+          ]
+        },
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "QuoteRevision"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-009"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "02-E0011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0007"
+          }
+        ],
+        "conflicts": [
+          "C3",
+          "C4"
+        ]
+      },
+      {
+        "key": "Quotation",
+        "label": "项目报价",
+        "core": true,
+        "phase": 1,
+        "maturity": "derived",
+        "definition": "一个项目的成本核算和对客报价。现在只有成本表；销售价、利润和报价版本都还没有建模。",
+        "backing": {
+          "system": "study-backend",
+          "store": "planning.budgetItems（computeBudget 现算）"
+        },
+        "identity": "quo:<projectId>@<策划版本>",
+        "properties": [
+          {
+            "key": "costMinor",
+            "label": "已核算成本（分）",
+            "type": "money_minor",
+            "source": "computeBudget().costMinor"
+          },
+          {
+            "key": "unpricedCount",
+            "label": "未核算项数",
+            "type": "int",
+            "source": "computeBudget().unpricedCount"
+          },
+          {
+            "key": "clientBudgetMinor",
+            "label": "客户预算（分）",
+            "type": "money_minor",
+            "source": "computeBudget().budgetMinor",
+            "note": "人均预算 × 收费人数，是客户的钱，不是我方报价"
+          },
+          {
+            "key": "headroomMinor",
+            "label": "预算余量（分）",
+            "type": "money_minor",
+            "source": "computeBudget().remainingMinor"
+          },
+          {
+            "key": "marginTargetPercent",
+            "label": "企业利润目标",
+            "type": "percent",
+            "source": "context.profile.marginTargetPercent",
+            "note": "现在只展示，不参与计算"
+          },
+          {
+            "key": "priceMinor",
+            "label": "对客报价（分）",
+            "type": "money_minor",
+            "source": "none",
+            "note": "未建模，恒为 null（冲突 C7）"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-020"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0008"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/budget.ts",
+            "symbol": "computeBudget"
+          },
+          {
+            "kind": "doc",
+            "section": "一、对报价的理解：有成本、利润、版本的经营对象"
+          }
+        ],
+        "conflicts": [
+          "C3",
+          "C7"
+        ]
+      },
+      {
+        "key": "Deliverable",
+        "label": "方案与交付成果",
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "研学方案（12 模块）、学生手册、教师带队手册、预算表等成果，带依据版本和审核状态。",
+        "backing": {
+          "system": "study-backend",
+          "store": "planning.proposal / handbooks / artifacts"
+        },
+        "identity": "artifactId + version；方案模块按 m01–m12",
+        "properties": [
+          {
+            "key": "type",
+            "label": "类型",
+            "type": "enum",
+            "source": "planning.artifacts[].type"
+          },
+          {
+            "key": "inputRevision",
+            "label": "依据的策划版本",
+            "type": "int",
+            "source": "planning.artifacts[].inputRevision"
+          },
+          {
+            "key": "stale",
+            "label": "已过期",
+            "type": "bool",
+            "source": "planning.artifacts[].stale"
+          },
+          {
+            "key": "reviewStatus",
+            "label": "审核状态",
+            "type": "enum",
+            "source": "planning.artifacts[].reviewStatus"
+          }
+        ],
+        "lifecycle": {
+          "field": "reviewStatus",
+          "states": [
+            {
+              "key": "draft",
+              "label": "草稿"
+            },
+            {
+              "key": "approved",
+              "label": "已审核"
+            }
+          ]
+        },
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-013"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-030"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "01-E0009"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "Artifact"
+          }
+        ]
+      },
+      {
+        "key": "EnterpriseProfile",
+        "label": "企业经营档案",
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "机构自己的经营范围、服务区域、优势、利润目标、报价规则和制度条目。",
+        "backing": {
+          "system": "study-backend",
+          "store": "context kind=profile"
+        },
+        "identity": "每个企业作用域一份",
+        "properties": [
+          {
+            "key": "marginTargetPercent",
+            "label": "利润目标",
+            "type": "percent",
+            "source": "context.profile.marginTargetPercent"
+          },
+          {
+            "key": "quoteRules",
+            "label": "报价规则",
+            "type": "text",
+            "source": "context.profile.quoteRules"
+          },
+          {
+            "key": "policies",
+            "label": "制度条目",
+            "type": "list",
+            "source": "context.profile.policies",
+            "note": "kind 区分经营偏好和硬规则"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "01-E0012"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "02-E0001"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "EnterpriseProfile"
+          }
+        ]
+      },
+      {
+        "key": "ReferencePlan",
+        "label": "历史方案参考",
+        "phase": 1,
+        "maturity": "implemented",
+        "definition": "机构上传的历史方案、课程、手册、预算、标书，可全文检索并带出处。",
+        "backing": {
+          "system": "study-backend",
+          "store": "context kind=reference + chunks"
+        },
+        "identity": "documentId；出处按「第 N 段」",
+        "properties": [
+          {
+            "key": "docType",
+            "label": "文档类型",
+            "type": "enum",
+            "source": "context.reference.docType"
+          },
+          {
+            "key": "meta",
+            "label": "学段/地区/天数/规模",
+            "type": "object",
+            "source": "context.reference.meta"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/references.ts",
+            "symbol": "ReferenceDocument"
+          },
+          {
+            "kind": "doc",
+            "section": "九、Enterprise Memory"
+          }
+        ]
+      },
+      {
+        "key": "HistoricalPlan",
+        "label": "历史方案文档",
+        "phase": 1,
+        "maturity": "external",
+        "definition": "机构做过的真实研学方案、手册、行程和报价单，存在研学智库（PageIndex 知识库），按页取正文。",
+        "backing": {
+          "system": "external",
+          "store": "研学智库 /app/docs（GET /api/documents、GET /api/preview）"
+        },
+        "identity": "zk:<智库文档 id>",
+        "properties": [
+          {
+            "key": "title",
+            "label": "标题",
+            "type": "text",
+            "source": "zhiku.documents[].title"
+          },
+          {
+            "key": "category",
+            "label": "类别",
+            "type": "text",
+            "source": "zhiku.documents[].category",
+            "note": "智库用模型生成，未核实"
+          },
+          {
+            "key": "region",
+            "label": "地区",
+            "type": "text",
+            "source": "zhiku.documents[].region",
+            "note": "同上"
+          },
+          {
+            "key": "daysParsed",
+            "label": "天数",
+            "type": "int",
+            "source": "zhiku.documents[].days（取第一个「N天」）"
+          },
+          {
+            "key": "staffRoles",
+            "label": "出现的岗位",
+            "type": "list",
+            "source": "正文关键词（研学导师、带队教师、安全员、队医、领队、教官、讲解员、摄影）"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/adapters/zhiku.ts",
+            "symbol": "extractPlanFacts"
+          },
+          {
+            "kind": "doc",
+            "section": "资料类别：历史业务资料 → 数据映射"
+          },
+          {
+            "kind": "doc",
+            "section": "九、Enterprise Memory"
+          }
+        ]
+      },
+      {
+        "key": "HistoricalQuote",
+        "label": "历史对客报价",
+        "phase": 1,
+        "maturity": "external",
+        "definition": "历史方案里给学校的报价：人均售价、分项明细（含内容、口径、单价、数量、人数）、不含项。这是项目报价目前缺的那一半（冲突 C7）。",
+        "backing": {
+          "system": "external",
+          "store": "研学智库文档正文中的报价页"
+        },
+        "identity": "zk:<文档 id>#q<序号>",
+        "properties": [
+          {
+            "key": "pricePerHeadMinor",
+            "label": "人均售价（分）",
+            "type": "money_minor",
+            "source": "报价单「报价标准 / 人均单价 / 售价」"
+          },
+          {
+            "key": "lines",
+            "label": "分项",
+            "type": "list",
+            "source": "报价表逐行"
+          },
+          {
+            "key": "basisHeadcount",
+            "label": "核算人数",
+            "type": "int",
+            "source": "「按 N 人核算」"
+          },
+          {
+            "key": "excludes",
+            "label": "不含项",
+            "type": "list",
+            "source": "「不含…」"
+          },
+          {
+            "key": "checks",
+            "label": "复核结果",
+            "type": "list",
+            "source": "程序按单价×数量×人数复算"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/adapters/zhiku.ts",
+            "symbol": "quotesIn"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-020"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0008"
+          }
+        ],
+        "conflicts": [
+          "C7"
+        ]
+      },
+      {
+        "key": "Trip",
+        "label": "团单",
+        "phase": 0,
+        "maturity": "external",
+        "definition": "团单工作流插件里的团单和文件包，和项目没有关联字段，是孤岛。",
+        "backing": {
+          "system": "plugin:study-trip-workflow",
+          "store": "<插件数据目录>/<tripId>/trip.json"
+        },
+        "identity": "trip.id",
+        "properties": [
+          {
+            "key": "locked",
+            "label": "团单已锁定",
+            "type": "bool",
+            "source": "trip.locked"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "plugins/study-trip-workflow/src/trips.js",
+            "symbol": "createTripStore"
+          }
+        ],
+        "conflicts": [
+          "C1"
+        ]
+      },
+      {
+        "key": "StaffAssignment",
+        "label": "服务人员配置",
+        "phase": 3,
+        "maturity": "planned",
+        "definition": "项目团队里研学指导、随团服务、安全员等岗位的人数和人选。现行标准按这些岗位核配比，现在没有数据承载。",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-014"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-001"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "02-E0002"
+          }
+        ],
+        "conflicts": [
+          "C5"
+        ]
+      },
+      {
+        "key": "Order",
+        "label": "订单",
+        "definition": "学校确认采购后形成的订单，关联合同、团号、人数和收款。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-022"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0009"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0018"
+          }
+        ]
+      },
+      {
+        "key": "Contract",
+        "label": "研学旅游合同",
+        "definition": "与学校或旅游者/监护人签订的书面合同，含行程、费用、解除扣费和违约责任。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-021"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0019"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0020"
+          }
+        ]
+      },
+      {
+        "key": "PurchaseOrder",
+        "label": "采购单",
+        "definition": "向供应商确认采购的单据，确认档期、价格和数量。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-009"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "02-E0011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0015"
+          }
+        ]
+      },
+      {
+        "key": "Settlement",
+        "label": "项目结算",
+        "definition": "验收后按实际人数和实际服务项目结算，含收付款和发票。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-026"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-021"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0016"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0012"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0003"
+          }
+        ]
+      },
+      {
+        "key": "ActualCost",
+        "label": "实际成本",
+        "definition": "项目执行后的实际发生成本，用来对比预算和测算实际利润。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-026"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0004"
+          }
+        ]
+      },
+      {
+        "key": "CustomerFeedback",
+        "label": "客户反馈",
+        "definition": "学校、学生和家长的评价与整改意见。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-027"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-022"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0017"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0018"
+          }
+        ]
+      },
+      {
+        "key": "Recommendation",
+        "label": "后续推荐",
+        "definition": "根据反馈和历史项目给出的下一次方案、资源和报价建议。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层：客户反馈影响后续推荐"
+          }
+        ]
+      },
+      {
+        "key": "FilingRecord",
+        "label": "审批备案记录",
+        "definition": "学校向教育行政部门报批报备的记录，地方要求差异大。",
+        "phase": 4,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-024"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-012"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0014"
+          }
+        ]
+      },
+      {
+        "key": "Incident",
+        "label": "异常事件",
+        "definition": "供应商违约、天气变化、客户取消、事故投诉等执行中发生的事件。",
+        "phase": 2,
+        "maturity": "planned",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "未定",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-028"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0013"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0018"
+          }
+        ]
+      },
+      {
+        "key": "Participant",
+        "label": "学生与监护人",
+        "phase": 4,
+        "maturity": "planned",
+        "definition": "参加活动的学生和他们的监护人。平台按最小必要原则不保存学生个人档案，特殊照护只记带队必须知道的信息。",
+        "backing": {
+          "system": "none",
+          "store": null
+        },
+        "identity": "不建个人身份",
+        "properties": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-002"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "OBJ-003"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-020"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0012"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0021"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "REQUIREMENT_FIELDS.specialCare"
+          },
+          {
+            "kind": "practice",
+            "note": "平台不保存学生个人健康档案"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "key": "customer_raises_requirement",
+        "from": "Customer",
+        "to": "Requirement",
+        "label": "学校提出研学需求",
+        "cardinality": "1:N",
+        "maturity": "derived",
+        "resolvedBy": "需求字段 school 规范化后等于客户校名",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0001"
+          }
+        ]
+      },
+      {
+        "key": "opportunity_converts_to_order",
+        "from": "Opportunity",
+        "to": "Order",
+        "label": "商机转化为订单",
+        "cardinality": "1:N",
+        "maturity": "planned",
+        "resolvedBy": "缺订单对象；商机在 Spawner、项目在研学后端，中间没有关联键（冲突 C8）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0002"
+          }
+        ]
+      },
+      {
+        "key": "order_for_project",
+        "from": "Order",
+        "to": "Project",
+        "label": "订单对应研学项目",
+        "cardinality": "1:1",
+        "maturity": "planned",
+        "resolvedBy": "缺订单对象",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-017"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0009"
+          }
+        ]
+      },
+      {
+        "key": "project_contains_course",
+        "from": "Project",
+        "to": "CourseActivity",
+        "label": "研学项目包含课程",
+        "cardinality": "1:N",
+        "maturity": "implemented",
+        "resolvedBy": "planning.itinerary（kind=course 是课程，其余是交通/用餐/休息）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-007"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-009"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0016"
+          }
+        ]
+      },
+      {
+        "key": "course_uses_resource",
+        "from": "CourseActivity",
+        "to": "Resource",
+        "label": "课程使用研学资源",
+        "cardinality": "N:M",
+        "maturity": "derived",
+        "resolvedBy": "行程地点与项目资源名称相同才算（没有显式外键；只连有把握的）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-010"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0005"
+          }
+        ]
+      },
+      {
+        "key": "supplier_provides_resource",
+        "from": "Supplier",
+        "to": "Resource",
+        "label": "供应商提供研学资源",
+        "cardinality": "1:N",
+        "maturity": "implemented",
+        "resolvedBy": "context.service.supplierId",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-014"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0015"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0009"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "SupplierService"
+          }
+        ]
+      },
+      {
+        "key": "quotation_cites_supplier_quote",
+        "from": "Quotation",
+        "to": "SupplierQuote",
+        "label": "报价单引用供应商报价",
+        "cardinality": "N:M",
+        "maturity": "implemented",
+        "resolvedBy": "planning.budgetItems[].hubRef.quoteId + quoteRevision（选用时的快照，企业库再改价不跟着变）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/hub.ts",
+            "symbol": "BudgetHubRef"
+          }
+        ]
+      },
+      {
+        "key": "project_incurs_actual_cost",
+        "from": "Project",
+        "to": "ActualCost",
+        "label": "项目产生实际成本",
+        "cardinality": "1:N",
+        "maturity": "planned",
+        "resolvedBy": "缺实际成本对象；PRICE_SOURCES 有 actual，但没有结算流程写入它（冲突 C3）",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0016"
+          }
+        ]
+      },
+      {
+        "key": "project_yields_feedback",
+        "from": "Project",
+        "to": "CustomerFeedback",
+        "label": "项目形成客户反馈",
+        "cardinality": "1:N",
+        "maturity": "planned",
+        "resolvedBy": "缺反馈对象",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-023"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0017"
+          }
+        ]
+      },
+      {
+        "key": "feedback_influences_recommendation",
+        "from": "CustomerFeedback",
+        "to": "Recommendation",
+        "label": "客户反馈影响后续推荐",
+        "cardinality": "N:M",
+        "maturity": "planned",
+        "resolvedBy": "缺反馈和推荐对象",
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "二、关系层 Link Types"
+          }
+        ]
+      },
+      {
+        "key": "customer_has_project",
+        "from": "Customer",
+        "to": "Project",
+        "label": "客户的研学项目",
+        "cardinality": "1:N",
+        "maturity": "derived",
+        "resolvedBy": "项目的校名规范化后等于客户校名",
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0007"
+          }
+        ]
+      },
+      {
+        "key": "project_has_requirement",
+        "from": "Project",
+        "to": "Requirement",
+        "label": "项目的需求事实",
+        "cardinality": "1:N",
+        "maturity": "implemented",
+        "resolvedBy": "planning.requirements（一个项目一份策划文档）",
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningDoc"
+          }
+        ]
+      },
+      {
+        "key": "project_selects_resource",
+        "from": "Project",
+        "to": "Resource",
+        "label": "项目选用资源",
+        "cardinality": "N:M",
+        "maturity": "implemented",
+        "resolvedBy": "planning.resources[]；从企业库选的带 hubRef.serviceId",
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "ResourceSelection"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-009"
+          }
+        ]
+      },
+      {
+        "key": "project_has_quotation",
+        "from": "Project",
+        "to": "Quotation",
+        "label": "项目的报价核算",
+        "cardinality": "1:1",
+        "maturity": "derived",
+        "resolvedBy": "按策划当前版本现算",
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/budget.ts",
+            "symbol": "computeBudget"
+          }
+        ]
+      },
+      {
+        "key": "project_produces_deliverable",
+        "from": "Project",
+        "to": "Deliverable",
+        "label": "项目产出方案与成果",
+        "cardinality": "1:N",
+        "maturity": "implemented",
+        "resolvedBy": "planning.artifacts / proposal / handbooks",
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "Artifact"
+          }
+        ]
+      },
+      {
+        "key": "resource_has_quote",
+        "from": "Resource",
+        "to": "SupplierQuote",
+        "label": "资源的供应商报价",
+        "cardinality": "1:N",
+        "maturity": "implemented",
+        "resolvedBy": "context.quote.serviceId",
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "StoredQuote"
+          }
+        ]
+      },
+      {
+        "key": "opportunity_from_customer",
+        "from": "Opportunity",
+        "to": "Customer",
+        "label": "商机来自学校",
+        "cardinality": "N:1",
+        "maturity": "planned",
+        "resolvedBy": "雷达公告的采购单位是文本，没有和客户对齐（冲突 C6、C8）",
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0001"
+          }
+        ]
+      },
+      {
+        "key": "project_assigns_staff",
+        "from": "Project",
+        "to": "StaffAssignment",
+        "label": "项目配置服务人员",
+        "cardinality": "1:N",
+        "maturity": "planned",
+        "resolvedBy": "缺人员调度数据（冲突 C5）",
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-012"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0013"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0007"
+          }
+        ]
+      },
+      {
+        "key": "project_requires_filing",
+        "from": "FilingRecord",
+        "to": "Project",
+        "label": "审批备案后才能实施",
+        "cardinality": "N:1",
+        "maturity": "planned",
+        "resolvedBy": "缺备案记录；地方要求不同",
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-018"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-019"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0016"
+          }
+        ]
+      },
+      {
+        "key": "historical_plan_for_customer",
+        "from": "HistoricalPlan",
+        "to": "Customer",
+        "label": "历史方案服务过的学校",
+        "cardinality": "N:M",
+        "maturity": "external",
+        "resolvedBy": "标题或智库元数据里能认出的校名（带学校/中学/小学等后缀才算）",
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/adapters/zhiku.ts",
+            "symbol": "schoolsIn"
+          }
+        ]
+      },
+      {
+        "key": "historical_plan_has_quote",
+        "from": "HistoricalPlan",
+        "to": "HistoricalQuote",
+        "label": "历史方案的对客报价",
+        "cardinality": "1:N",
+        "maturity": "external",
+        "resolvedBy": "方案正文里能解析出的报价页",
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/adapters/zhiku.ts",
+            "symbol": "quotesIn"
+          }
+        ]
+      },
+      {
+        "key": "incident_affects_project",
+        "from": "Incident",
+        "to": "Project",
+        "label": "异常事件影响项目",
+        "cardinality": "N:1",
+        "maturity": "planned",
+        "resolvedBy": "缺异常事件对象",
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "LINK-024"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0013"
+          }
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "key": "CreateOpportunity",
+        "label": "创建商机",
+        "permission": "pre_authorized",
+        "effect": "write",
+        "maturity": "external",
+        "objects": [
+          "Opportunity"
+        ],
+        "contract": {
+          "input": "订阅规则（关键词、地区、预算、截止日期）或用户手动关注的公告",
+          "output": "匹配到的商机与匹配理由",
+          "preconditions": [
+            "数据源已配置（生产默认 YX_RADAR_PROVIDER=none 时跳过，不产生费用、不造数据）"
+          ],
+          "stateChange": "radar_matches 新增匹配；关注后 radar_followups.followup_status 变化",
+          "failure": [
+            "数据源未配置 → 本次执行记为 skipped",
+            "上游限流/超时 → partial/failed，按运行记录重试"
+          ],
+          "audit": "radar_runs + radar_notice_versions"
+        },
+        "implementedBy": {
+          "routes": [
+            "Spawner /__yx/radar/*"
+          ],
+          "tools": []
+        },
+        "rules": [],
+        "policies": [
+          "POL_RADAR_UNLOCK"
+        ],
+        "emits": [
+          "OpportunityMatched"
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0011"
+          },
+          {
+            "kind": "code",
+            "path": "services/spawner/src/radar/engine.ts"
+          }
+        ]
+      },
+      {
+        "key": "MatchResources",
+        "label": "匹配研学资源",
+        "permission": "auto",
+        "effect": "read",
+        "maturity": "implemented",
+        "objects": [
+          "Resource",
+          "Supplier",
+          "SupplierQuote"
+        ],
+        "contract": {
+          "input": "类别、地区、学段、人数（容量）、条数上限",
+          "output": "合作中的供应商服务及其当前报价、容量说明（不含电话、地址、收款信息）",
+          "preconditions": [
+            "只查当前企业作用域",
+            "只返回合作状态为合作中的供应商"
+          ],
+          "stateChange": "无（只读）",
+          "failure": [
+            "参数不合法 → 400 invalid_context"
+          ],
+          "audit": "无写入，不记事件"
+        },
+        "implementedBy": {
+          "routes": [
+            "GET /api/ontology/actions/MatchResources/query",
+            "GET /api/context/match"
+          ],
+          "tools": [
+            "study_action_query",
+            "study_match_suppliers",
+            "study_list_suppliers",
+            "study_list_supplier_services",
+            "study_get_supplier_quotes"
+          ]
+        },
+        "rules": [
+          "R_AGENT_NO_CONTACT"
+        ],
+        "policies": [
+          "POL_CONTEXT_SCOPE",
+          "POL_AGENT_READ_REDACTED"
+        ],
+        "emits": [],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "02-E0018"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/routes.ts",
+            "symbol": "GET /api/context/match"
+          }
+        ]
+      },
+      {
+        "key": "CalculateQuotation",
+        "label": "核算项目报价",
+        "permission": "auto",
+        "effect": "read",
+        "maturity": "implemented",
+        "objects": [
+          "Quotation",
+          "Project"
+        ],
+        "contract": {
+          "input": "可见项目编号 projectId，成本项、人数和收费口径从当前策划文档读取",
+          "output": "已核算成本、未核算项数、客户预算、预算余量、分类小计（整数分）",
+          "preconditions": [
+            "项目在请求身份的可见范围内"
+          ],
+          "stateChange": "无（每次读取现算）",
+          "failure": [
+            "缺单价的项记为未核算，不当作 0",
+            "缺人均预算或收费口径时客户预算为 null，并列出缺什么"
+          ],
+          "audit": "不单独记录；结果随策划版本变化"
+        },
+        "implementedBy": {
+          "routes": [
+            "GET /api/ontology/actions/CalculateQuotation/query",
+            "GET /api/projects/:id/planning",
+            "GET /api/projects/:id/planning/budget.csv"
+          ],
+          "tools": [
+            "study_action_query",
+            "study_planning_get"
+          ]
+        },
+        "rules": [
+          "R_MONEY_INTEGER",
+          "R_UNPRICED_NOT_ZERO",
+          "R_COST_WITHIN_BUDGET",
+          "R_SOFT_PRICE_BEFORE_CONTRACT"
+        ],
+        "policies": [
+          "POL_PROJECT_VISIBILITY",
+          "POL_AGENT_READ_REDACTED"
+        ],
+        "emits": [],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0003"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/budget.ts",
+            "symbol": "computeBudget"
+          }
+        ]
+      },
+      {
+        "key": "RequestSupplierQuote",
+        "label": "向供应商询价",
+        "permission": "authorized",
+        "effect": "write",
+        "maturity": "planned",
+        "objects": [
+          "Supplier",
+          "SupplierQuote"
+        ],
+        "contract": {
+          "input": "供应商、服务、日期、人数、特殊要求",
+          "output": "询价记录；供应商回复后追加报价版本",
+          "preconditions": [
+            "用户授权对外联系该供应商"
+          ],
+          "stateChange": "新增 pending_inquiry 状态的报价版本",
+          "failure": [
+            "供应商未回复 → 保持待询价，不估值"
+          ],
+          "audit": "报价版本历史"
+        },
+        "implementedBy": {
+          "routes": [],
+          "tools": []
+        },
+        "rules": [],
+        "policies": [
+          "POL_EXTERNAL_CONTACT"
+        ],
+        "emits": [
+          "SupplierQuoteChanged"
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-009"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "02-E0011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0007"
+          },
+          {
+            "kind": "doc",
+            "section": "八、Phase 5 跨组织协作：供应商询价试点"
+          }
+        ]
+      },
+      {
+        "key": "GenerateProposal",
+        "label": "生成研学方案",
+        "permission": "auto",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Deliverable",
+          "Project"
+        ],
+        "contract": {
+          "input": "方案模块正文（m01–m12，Markdown 叙述）",
+          "output": "更新后的方案；人数、行程、费用、安全等事实由程序从策划数据生成，排在正文前",
+          "preconditions": [
+            "前一阶段已确认或用户允许连续做到研学方案",
+            "带 expectedRevision"
+          ],
+          "stateChange": "planning.proposal[mXX] 更新，revision + 1；相关成果标记过期",
+          "failure": [
+            "阶段未确认 → 409 stage_not_confirmed",
+            "覆盖用户改过的模块 → 409 user_edited_section，需用户在工作台操作",
+            "在 m06 再抄一张行程表 → 400 duplicate_facts",
+            "版本不一致 → 409"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/GenerateProposal/execute",
+            "PATCH /api/projects/:id/planning"
+          ],
+          "tools": [
+            "study_action_execute",
+            "study_planning_update",
+            "study_generate_proposal_deck"
+          ]
+        },
+        "rules": [
+          "R_STAGE_GATE",
+          "R_EXPECTED_REVISION",
+          "R_FACTS_BY_PROGRAM",
+          "R_PROPOSAL_COMPLETE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_OVERRIDE_USER_EDIT"
+        ],
+        "emits": [
+          "ProposalUpdated"
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-006"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-010"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0006"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0011"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/facts.ts"
+          }
+        ]
+      },
+      {
+        "key": "ConfirmQuotation",
+        "label": "确认正式报价",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Quotation",
+          "Project"
+        ],
+        "contract": {
+          "input": "用户在工作台确认「资源计调」阶段",
+          "output": "阶段确认记录（依据的策划版本）",
+          "preconditions": [
+            "请求带实例代理签名（浏览器操作证明）",
+            "资源计调阶段的硬门槛已过"
+          ],
+          "stateChange": "planning.confirmations.resources 写入；Agent 之后改资源计调内容会让确认过期。确认价、合同价、实际成本的成本项本来就只有用户能改（cost lock）",
+          "failure": [
+            "Agent 调用 → 403 user_only",
+            "还有阻断问题 → 409 stage_blocked",
+            "上游数据又改了 → 确认过期，需要重新确认"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/ConfirmQuotation/execute",
+            "POST /api/projects/:id/planning/stages/:stage/confirm"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_STAGE_CONFIRM_USER_ONLY",
+          "R_COST_LOCK"
+        ],
+        "policies": [
+          "POL_STAGE_CONFIRM"
+        ],
+        "emits": [
+          "StageConfirmed"
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "stages/:stage/confirm"
+          },
+          {
+            "kind": "code",
+            "path": "test/planning-cost-lock.test.mjs"
+          }
+        ]
+      },
+      {
+        "key": "ConvertToOrder",
+        "label": "将商机转为订单",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "planned",
+        "objects": [
+          "Opportunity",
+          "Order",
+          "Project"
+        ],
+        "contract": {
+          "input": "中标或学校确认的商机、确认的报价版本",
+          "output": "订单，关联合同、项目和收款计划",
+          "preconditions": [
+            "报价已确认",
+            "用户审批"
+          ],
+          "stateChange": "商机 won → 新建订单 → 订单对应项目",
+          "failure": [
+            "商机与客户未对齐 → 先确认客户"
+          ],
+          "audit": "订单事件"
+        },
+        "implementedBy": {
+          "routes": [],
+          "tools": []
+        },
+        "rules": [],
+        "policies": [
+          "POL_ORDER_APPROVAL"
+        ],
+        "emits": [
+          "OrderCreated"
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0010"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0008"
+          }
+        ]
+      },
+      {
+        "key": "ApprovePurchase",
+        "label": "确认采购",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "planned",
+        "objects": [
+          "PurchaseOrder",
+          "Supplier",
+          "Resource"
+        ],
+        "contract": {
+          "input": "项目已选资源、确认的供应商报价、数量与日期",
+          "output": "采购单，档期与价格锁定",
+          "preconditions": [
+            "用户审批",
+            "供应商合作状态为合作中",
+            "资质在有效期内"
+          ],
+          "stateChange": "资源档期 confirmed，成本项价格来源升为 contract",
+          "failure": [
+            "档期不可用 → 换资源"
+          ],
+          "audit": "采购单历史"
+        },
+        "implementedBy": {
+          "routes": [],
+          "tools": []
+        },
+        "rules": [
+          "R_SUPPLIER_QUALIFICATION"
+        ],
+        "policies": [
+          "POL_PURCHASE_APPROVAL"
+        ],
+        "emits": [
+          "PurchaseApproved"
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-009"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "04-E0015"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0008"
+          }
+        ]
+      },
+      {
+        "key": "SettleProject",
+        "label": "项目结算",
+        "permission": "finance_confirm",
+        "effect": "write",
+        "maturity": "planned",
+        "objects": [
+          "Settlement",
+          "ActualCost",
+          "Project"
+        ],
+        "contract": {
+          "input": "验收结果、实际人数、实际服务项目、供应商账单",
+          "output": "结算单、实际成本、实际利润",
+          "preconditions": [
+            "服务验收合格",
+            "财务确认"
+          ],
+          "stateChange": "项目进入已结算；实际成本写入",
+          "failure": [
+            "账单与采购单不符 → 退回核对"
+          ],
+          "audit": "结算记录"
+        },
+        "implementedBy": {
+          "routes": [],
+          "tools": []
+        },
+        "rules": [],
+        "policies": [
+          "POL_FINANCE_CONFIRM"
+        ],
+        "emits": [
+          "ProjectSettled"
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "三、行动层 Action Types"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-021"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "POL-008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0016"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0012"
+          }
+        ]
+      },
+      {
+        "key": "CreateProject",
+        "label": "创建研学项目",
+        "permission": "auto",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Project",
+          "Customer"
+        ],
+        "contract": {
+          "input": "项目名称、学校、主题、日期、地点、学段、人数",
+          "output": "项目记录和种子策划文档（项目资料作为 source=project 的待确认需求）",
+          "preconditions": [
+            "登录或租户凭据"
+          ],
+          "stateChange": "新建项目；首次打开策划时建策划文档",
+          "failure": [
+            "未登录且要求登录 → 401"
+          ],
+          "audit": "项目记录 createdAt"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/CreateProject/execute",
+            "POST /api/projects"
+          ],
+          "tools": [
+            "study_action_execute",
+            "study_create_project"
+          ]
+        },
+        "rules": [],
+        "policies": [
+          "POL_PROJECT_VISIBILITY"
+        ],
+        "emits": [
+          "ProjectCreated"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/app.ts",
+            "symbol": "POST /api/projects"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "seedDoc"
+          }
+        ]
+      },
+      {
+        "key": "UpdateRequirements",
+        "label": "采集与修改需求",
+        "permission": "auto",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Requirement",
+          "Project"
+        ],
+        "contract": {
+          "input": "需求字段的新值、来源、出处",
+          "output": "更新后的需求和受影响的成果清单",
+          "preconditions": [
+            "带 expectedRevision",
+            "Agent 不能改已确认的值（改为提建议）"
+          ],
+          "stateChange": "需求字段更新，依赖它的方案模块、成果、阶段确认按依赖键过期；已确认值回写项目资料",
+          "failure": [
+            "Agent 改已确认值 → 409 confirmed_field，改用 study_planning_suggest",
+            "版本不一致 → 409 revision_conflict"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/UpdateRequirements/execute",
+            "PATCH /api/projects/:id/planning",
+            "POST /api/projects/:id/planning/suggestions"
+          ],
+          "tools": [
+            "study_planning_update",
+            "study_planning_suggest"
+          ]
+        },
+        "rules": [
+          "R_EXPECTED_REVISION",
+          "R_AGENT_NO_CONFIRMED_EDIT",
+          "R_DEPENDENCY_STALE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_CONFIRMED_EDIT"
+        ],
+        "emits": [
+          "RequirementChanged"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "applyPatch"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/dependency.ts"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-005"
+          }
+        ]
+      },
+      {
+        "key": "PlanItinerary",
+        "label": "规划课程行程",
+        "permission": "auto",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "CourseActivity",
+          "Project"
+        ],
+        "contract": {
+          "input": "按天的课程、交通、用餐、休息条目",
+          "output": "更新后的行程和质量门提示",
+          "preconditions": [
+            "需求采集已确认或用户允许连续做",
+            "带 expectedRevision"
+          ],
+          "stateChange": "planning.itinerary 更新；依赖行程的方案模块和手册过期",
+          "failure": [
+            "阶段未确认 → 409",
+            "时间重叠、超出天数 → 质量门阻断"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/PlanItinerary/execute",
+            "PATCH /api/projects/:id/planning"
+          ],
+          "tools": [
+            "study_planning_update",
+            "study_map_route"
+          ]
+        },
+        "rules": [
+          "R_STAGE_GATE",
+          "R_ITINERARY_TIME",
+          "R_MONDAY_CLOSURE",
+          "R_TRANSFER_GAP"
+        ],
+        "policies": [],
+        "emits": [
+          "ItineraryChanged"
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-006"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-007"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          }
+        ]
+      },
+      {
+        "key": "SelectHubResource",
+        "label": "从企业库选用资源",
+        "permission": "auto",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Resource",
+          "Quotation",
+          "SupplierQuote"
+        ],
+        "contract": {
+          "input": "企业库服务 id、报价 id、数量",
+          "output": "项目资源和带快照的成本项",
+          "preconditions": [
+            "服务和报价在当前企业作用域内",
+            "带数量"
+          ],
+          "stateChange": "新增 planning.resources 与 budgetItems，写入 hubRef 快照",
+          "failure": [
+            "跨作用域或不存在 → 404 service_not_found / quote_not_found",
+            "报价没有金额 → 成本项单价为空（未核算），备注写明"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/SelectHubResource/execute",
+            "POST /api/projects/:id/planning/hub-select"
+          ],
+          "tools": [
+            "study_planning_add_supplier_resource"
+          ]
+        },
+        "rules": [
+          "R_SNAPSHOT_STABLE",
+          "R_UNPRICED_NOT_ZERO"
+        ],
+        "policies": [
+          "POL_CONTEXT_SCOPE"
+        ],
+        "emits": [
+          "ResourcesChanged",
+          "BudgetChanged"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "hub-select"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/hub.ts"
+          }
+        ]
+      },
+      {
+        "key": "AdoptNewSupplierQuote",
+        "label": "采用企业库新报价",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Quotation",
+          "SupplierQuote"
+        ],
+        "contract": {
+          "input": "成本项 id（用户点「采用新报价」）",
+          "output": "按企业库最新版本更新的快照",
+          "preconditions": [
+            "企业库报价已有新版本",
+            "成本项未锁定"
+          ],
+          "stateChange": "budgetItems[].hubRef 换成新版本快照；金额变化时预算重算",
+          "failure": [
+            "Agent → 403 user_only",
+            "已确认的项 → 409 snapshot_locked",
+            "企业库报价已删除 → 409 hub_source_removed"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/AdoptNewSupplierQuote/execute",
+            "POST /api/projects/:id/planning/hub-refresh"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_SNAPSHOT_STABLE",
+          "R_COST_LOCK"
+        ],
+        "policies": [
+          "POL_QUOTE_ADOPT"
+        ],
+        "emits": [
+          "BudgetChanged"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "hub-refresh"
+          }
+        ]
+      },
+      {
+        "key": "ConfirmStage",
+        "label": "确认策划阶段",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Project"
+        ],
+        "contract": {
+          "input": "阶段键",
+          "output": "阶段确认（依据的策划版本）",
+          "preconditions": [
+            "浏览器操作证明",
+            "本阶段硬门槛已过"
+          ],
+          "stateChange": "planning.confirmations[stage] 写入；用户的「连续做」授权作废",
+          "failure": [
+            "Agent → 403 user_only",
+            "硬门槛未过或阶段没有内容 → 409 stage_blocked"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/ConfirmStage/execute",
+            "POST /api/projects/:id/planning/stages/:stage/confirm",
+            "POST /api/projects/:id/planning/stages/:stage/reopen"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_STAGE_CONFIRM_USER_ONLY"
+        ],
+        "policies": [
+          "POL_STAGE_CONFIRM"
+        ],
+        "emits": [
+          "StageConfirmed",
+          "StageReopened"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts"
+          }
+        ]
+      },
+      {
+        "key": "MaintainSupplierLibrary",
+        "label": "维护供应商库",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Supplier",
+          "Resource",
+          "SupplierQuote"
+        ],
+        "contract": {
+          "input": "供应商、服务、报价版本，或 Excel/CSV 导入批次",
+          "output": "更新后的企业库；导入有预览、失败行 CSV",
+          "preconditions": [
+            "浏览器操作证明（Agent 一律 403；导入表头映射建议除外）"
+          ],
+          "stateChange": "企业库记录新增或更新；报价只追加版本",
+          "failure": [
+            "Agent 写入 → 403",
+            "重名供应商 → 预览里提示判重"
+          ],
+          "audit": "记录 revision + 报价版本历史"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/MaintainSupplierLibrary/execute",
+            "POST /api/context/suppliers",
+            "PATCH /api/context/suppliers/:id",
+            "DELETE /api/context/suppliers/:id",
+            "POST /api/context/suppliers/batch-delete",
+            "POST /api/context/suppliers/:id/services",
+            "PATCH /api/context/services/:serviceId",
+            "DELETE /api/context/services/:serviceId",
+            "POST /api/context/services/:serviceId/quotes",
+            "POST /api/context/quotes/:quoteId/revisions",
+            "POST /api/context/quotes/:quoteId/confirm",
+            "POST /api/context/imports",
+            "DELETE /api/context/imports/:batchId",
+            "PATCH /api/context/imports/:batchId",
+            "POST /api/context/imports/:batchId/confirm-quotes",
+            "POST /api/context/imports/:batchId/commit"
+          ],
+          "tools": [
+            "study_import_sheet",
+            "study_import_propose_mapping"
+          ]
+        },
+        "rules": [
+          "R_QUOTE_APPEND_ONLY",
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "SupplierQuoteChanged"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/routes.ts"
+          },
+          {
+            "kind": "code",
+            "path": "docs/context-hub/CONTRACT.md"
+          }
+        ]
+      },
+      {
+        "key": "RecordDeliverable",
+        "label": "登记成果",
+        "permission": "auto",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Deliverable"
+        ],
+        "contract": {
+          "input": "成果类型、标题、文件地址、依据的策划版本",
+          "output": "成果记录（版本、依据的策划版本），状态为草稿",
+          "preconditions": [
+            "策划已保存过",
+            "成果所属阶段过阶段闸门"
+          ],
+          "stateChange": "planning.artifacts 新增一个版本（草稿）",
+          "failure": [
+            "阶段未确认 → 409 stage_not_confirmed",
+            "还没有策划数据 → 409 stage_blocked",
+            "链接或类型不对 → 400"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/RecordDeliverable/execute",
+            "POST /api/projects/:id/planning/artifacts"
+          ],
+          "tools": [
+            "study_planning_record_artifact",
+            "study_planning_write_handbook",
+            "study_make_handbook_document"
+          ]
+        },
+        "rules": [
+          "R_STAGE_GATE"
+        ],
+        "policies": [],
+        "emits": [
+          "DeliverableRecorded",
+          "HandbookUpdated"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "registerArtifact"
+          }
+        ]
+      },
+      {
+        "key": "ReviewDeliverable",
+        "label": "审核成果",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "Deliverable"
+        ],
+        "contract": {
+          "input": "成果编号、通过 / 撤回",
+          "output": "成果的审核状态",
+          "preconditions": [
+            "浏览器操作证明",
+            "过期的成果不能通过审核"
+          ],
+          "stateChange": "planning.artifacts[].reviewStatus；撤回手册审核会让交付确认过期",
+          "failure": [
+            "Agent → 403 user_only",
+            "成果已过期 → 409 stage_blocked"
+          ],
+          "audit": "策划事件（planning.events，每项目保留最近 100 条）+ 埋点 telemetry.jsonl（只记元数据）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/ReviewDeliverable/execute",
+            "PATCH /api/projects/:id/planning/artifacts/:artifactId"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_DELIVERABLE_REVIEWED"
+        ],
+        "policies": [
+          "POL_REVIEW_USER_ONLY"
+        ],
+        "emits": [
+          "DeliverableRecorded"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "artifacts/:artifactId"
+          }
+        ]
+      },
+      {
+        "key": "AnalyzeQuoteImpact",
+        "label": "分析报价变更影响",
+        "permission": "auto",
+        "effect": "read",
+        "maturity": "implemented",
+        "objects": [
+          "SupplierQuote",
+          "Project",
+          "Quotation"
+        ],
+        "contract": {
+          "input": "企业库报价 id",
+          "output": "当前请求能看到的、用了这条报价的项目和成本项",
+          "preconditions": [
+            "只看请求可见的项目"
+          ],
+          "stateChange": "无（只读）",
+          "failure": [
+            "报价不存在或跨作用域 → 404"
+          ],
+          "audit": "不记录"
+        },
+        "implementedBy": {
+          "routes": [
+            "GET /api/ontology/actions/AnalyzeQuoteImpact/query",
+            "GET /api/context/quotes/:quoteId/impact",
+            "GET /api/projects/:id/planning/hub-status"
+          ],
+          "tools": [
+            "study_action_query",
+            "study_check_dependencies"
+          ]
+        },
+        "rules": [],
+        "policies": [
+          "POL_PROJECT_VISIBILITY",
+          "POL_CONTEXT_SCOPE",
+          "POL_AGENT_READ_REDACTED"
+        ],
+        "emits": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/routes.ts",
+            "symbol": "quotes/:quoteId/impact"
+          },
+          {
+            "kind": "doc",
+            "section": "08. 业务事件：检查受影响项目"
+          }
+        ]
+      },
+      {
+        "key": "MapHistoricalPlans",
+        "label": "把历史方案映射到本体",
+        "permission": "auto",
+        "effect": "read",
+        "maturity": "implemented",
+        "objects": [
+          "HistoricalPlan",
+          "HistoricalQuote",
+          "Customer"
+        ],
+        "contract": {
+          "input": "当前作用域的服务端专属智库绑定，不接收请求地址",
+          "output": "历史方案、对客报价、化名客户关联和复核发现代码",
+          "preconditions": [
+            "只用智库的只读接口；不上传、不编译、不调问答"
+          ],
+          "stateChange": "无（只读）",
+          "failure": [
+            "智库不可达 → 报错退出，不输出部分结果",
+            "报价版式认不出 → 不输出这份报价，不猜"
+          ],
+          "audit": "网关不写入，离线报告由管理员本地保管"
+        },
+        "implementedBy": {
+          "routes": [
+            "GET /api/ontology/actions/MapHistoricalPlans/query",
+            "研学智库 GET /api/documents",
+            "研学智库 GET /api/preview"
+          ],
+          "tools": [
+            "study_action_query",
+            "study-mock/server/src/ontology/report.ts --zhiku"
+          ]
+        },
+        "rules": [
+          "R_QUOTE_ARITHMETIC",
+          "R_PRICE_DISCLOSURE"
+        ],
+        "policies": [
+          "POL_CONTEXT_SCOPE",
+          "POL_AGENT_READ_REDACTED"
+        ],
+        "emits": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/adapters/zhiku.ts",
+            "symbol": "fetchZhiku"
+          },
+          {
+            "kind": "doc",
+            "section": "资料类别：历史业务资料 → 数据映射"
+          }
+        ]
+      },
+      {
+        "key": "MaintainEnterpriseOntology",
+        "label": "维护企业专属本体",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "白名单内的配置：师生比、关闭的提示类规则、加严审批、学校审核物料、定价策略、交付清单、成本分类、外部数据源",
+          "output": "新的覆盖层和生效本体",
+          "preconditions": [
+            "浏览器操作证明，租户须绑定负责人实例",
+            "负责人签认、分域复核、影响分析及版本指纹",
+            "安全合规类只能收紧"
+          ],
+          "stateChange": "企业库 ontology_overlay 记录修订号 + 1；之后的质量门、行动预检按新的生效本体执行",
+          "failure": [
+            "Agent → 403 user_only",
+            "放宽安全合规或不在白名单 → 400 invalid_overlay",
+            "版本不一致 → 409 revision_conflict"
+          ],
+          "audit": "领域事件 OntologyOverlayChanged（与覆盖层同一行 / 同一事务）"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/MaintainEnterpriseOntology/execute",
+            "POST /api/context/enterprise/:org/changes/:id/publish"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "OntologyOverlayChanged",
+          "OntologyPublished",
+          "OntologyRestored"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/overlay.ts",
+            "symbol": "normalizeOverlay"
+          },
+          {
+            "kind": "doc",
+            "section": "三层本体：L2 企业专属本体"
+          }
+        ]
+      },
+      {
+        "key": "DraftOntologyChange",
+        "label": "发起本体变更",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/DraftOntologyChange/execute",
+            "POST /api/context/enterprise/:org/changes"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "OntologyReviewStarted"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "SaveOntologyChange",
+        "label": "保存逐项意见",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/SaveOntologyChange/execute",
+            "POST /api/context/enterprise/:org/changes/:id/save"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "OntologyReviewSaved"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "SubmitOntologyChange",
+        "label": "提交审核",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/SubmitOntologyChange/execute",
+            "POST /api/context/enterprise/:org/changes/:id/submit"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "OntologyReviewSubmitted"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "ReviewOntologyDomain",
+        "label": "专业复核",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/ReviewOntologyDomain/execute",
+            "POST /api/context/enterprise/:org/changes/:id/approve"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "OntologyDomainReviewed"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "ReturnOntologyChange",
+        "label": "退回修订",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/ReturnOntologyChange/execute",
+            "POST /api/context/enterprise/:org/changes/:id/return"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "OntologyReviewReturned"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "CloseOntologyChange",
+        "label": "关闭变更单",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/CloseOntologyChange/execute",
+            "POST /api/context/enterprise/:org/changes/:id/cancel"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "OntologyReviewClosed"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "ChangeEnterpriseMember",
+        "label": "调整资料成员",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/ChangeEnterpriseMember/execute",
+            "PUT /api/context/enterprise/:org/members"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "EnterpriseMembershipChanged"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/enterprise.ts"
+          }
+        ]
+      },
+      {
+        "key": "SelectEnterprise",
+        "label": "切换企业",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/SelectEnterprise/execute",
+            "PUT /api/context/enterprise/active"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "EnterpriseSelected"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/enterprise.ts"
+          }
+        ]
+      },
+      {
+        "key": "QueueEnterpriseBatch",
+        "label": "企业资料排队",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/QueueEnterpriseBatch/execute",
+            "POST /api/context/enterprise/:org/queue"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "EnterpriseBatchQueued"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/enterprise.ts"
+          }
+        ]
+      },
+      {
+        "key": "ProcessEnterpriseBatch",
+        "label": "提取企业资料",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/ProcessEnterpriseBatch/execute",
+            "POST /api/context/enterprise/:org/batches"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "EnterpriseBatchProcessed"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/enterprise.ts"
+          }
+        ]
+      },
+      {
+        "key": "RemoveEnterpriseBatch",
+        "label": "移除企业资料候选",
+        "permission": "human_approval",
+        "effect": "write",
+        "maturity": "implemented",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "contract": {
+          "input": "企业、成员或资料及预期版本",
+          "output": "授权结果或候选记录",
+          "preconditions": [
+            "用户身份、企业成员关系及对应岗位能力"
+          ],
+          "stateChange": "对应企业记录修订号递增",
+          "failure": [
+            "无权限拒绝，版本冲突重新读取"
+          ],
+          "audit": "变更记录与领域事件同行提交"
+        },
+        "implementedBy": {
+          "routes": [
+            "POST /api/ontology/actions/RemoveEnterpriseBatch/execute",
+            "DELETE /api/context/enterprise/:org/batches/:id"
+          ],
+          "tools": []
+        },
+        "rules": [
+          "R_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "policies": [
+          "POL_AGENT_NO_ENTERPRISE_WRITE"
+        ],
+        "emits": [
+          "EnterpriseBatchRemoved"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/enterprise.ts"
+          }
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "key": "R_EXPECTED_REVISION",
+        "label": "写入必须带读到的版本号",
+        "category": "integrity",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "策划和企业库的写入要带 expectedRevision，对不上返回 409，旧结果不能覆盖新编辑。",
+        "appliesTo": [
+          "Project",
+          "Supplier",
+          "SupplierQuote"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "revision_conflict"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/store.ts",
+            "symbol": "put"
+          }
+        ]
+      },
+      {
+        "key": "R_MONEY_INTEGER",
+        "label": "金额用整数分",
+        "category": "cost",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "金额一律整数「分」、数量整数「千分之一」，用 BigInt 计算，不出现浮点。",
+        "appliesTo": [
+          "Quotation",
+          "SupplierQuote"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/budget.ts",
+            "symbol": "divRoundHalfUp"
+          }
+        ]
+      },
+      {
+        "key": "R_UNPRICED_NOT_ZERO",
+        "label": "没有价格不是 0",
+        "category": "cost",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "没有单价的成本项是「未核算」，不计入合计也不当作 0；企业库「写的是 0」单列为未核实。",
+        "appliesTo": [
+          "Quotation",
+          "SupplierQuote"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/budget.ts",
+            "symbol": "computeBudget"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "PRICE_STATES"
+          }
+        ]
+      },
+      {
+        "key": "R_QUOTE_APPEND_ONLY",
+        "label": "报价只追加版本",
+        "category": "integrity",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "企业库报价改价是追加新版本，旧版本永不改写。",
+        "appliesTo": [
+          "SupplierQuote"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "newQuoteRevision"
+          }
+        ]
+      },
+      {
+        "key": "R_SNAPSHOT_STABLE",
+        "label": "项目报价快照不随企业库变化",
+        "category": "cost",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "项目选用企业库报价时留快照；企业库之后改价，项目里的数字不变，只有用户点「采用新报价」才更新。",
+        "appliesTo": [
+          "Quotation",
+          "SupplierQuote"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/hub.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "hub-refresh"
+          }
+        ]
+      },
+      {
+        "key": "R_DEPENDENCY_STALE",
+        "label": "上游事实变了，相关成果过期",
+        "category": "integrity",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "需求、行程、资源、费用按依赖键变化时，只让依赖它的方案模块、成果和阶段确认过期；校名、联系人、人数、日期的小改动在程序事实块里自动刷新。",
+        "appliesTo": [
+          "Project",
+          "Deliverable"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/dependency.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PROPOSAL_MODULES"
+          }
+        ]
+      },
+      {
+        "key": "R_FACTS_BY_PROGRAM",
+        "label": "事实由程序生成，叙述由模型写",
+        "category": "integrity",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "方案和手册里查得到、算得出的人数、行程、费用、安全信息由程序从策划数据生成；Agent 在 m06 再抄行程表会被拒绝。",
+        "appliesTo": [
+          "Deliverable"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/facts.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "duplicate_facts"
+          }
+        ]
+      },
+      {
+        "key": "R_STAGE_GATE",
+        "label": "前一阶段确认后才能做后一阶段",
+        "category": "approval",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "需求采集→课程规划→资源计调→研学方案→研学手册：前一阶段没经用户确认或确认已过期时，Agent 写后一阶段返回 409 stage_not_confirmed；用户可授权「连续做到某阶段」。",
+        "appliesTo": [
+          "Project"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "stageGate"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0013"
+          }
+        ]
+      },
+      {
+        "key": "R_STAGE_CONFIRM_USER_ONLY",
+        "label": "阶段只有用户能确认",
+        "category": "approval",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "阶段确认、撤回、恢复历史版本只认带实例代理签名的用户请求；本阶段还有阻断问题时不能确认。",
+        "appliesTo": [
+          "Project"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/browser-proof.ts",
+            "symbol": "actorOf"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "stage_blocked"
+          }
+        ]
+      },
+      {
+        "key": "R_AGENT_NO_CONFIRMED_EDIT",
+        "label": "Agent 不改已确认的需求",
+        "category": "approval",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "用户已确认的需求值，Agent 写入返回 409 confirmed_field；要改只能提建议由用户采纳。",
+        "appliesTo": [
+          "Requirement"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "confirmed_field"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/suggestions.ts"
+          }
+        ]
+      },
+      {
+        "key": "R_COST_LOCK",
+        "label": "确认过的价格和档期只有用户能改",
+        "category": "cost",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "价格来源为确认价、合同价、实际成本的成本项，以及已确认档期的资源，只有用户能改或删除；Agent 也不能把价格或档期标成已核实。",
+        "appliesTo": [
+          "Quotation",
+          "Resource"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "user_only"
+          },
+          {
+            "kind": "code",
+            "path": "test/planning-cost-lock.test.mjs"
+          }
+        ]
+      },
+      {
+        "key": "R_DELIVERABLE_REVIEWED",
+        "label": "交付文件须人工审核",
+        "category": "approval",
+        "enforcement": "gate_blocker",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "手册等交付文件要登记当前版本并全部人工审核通过；过期成果不能通过审核。",
+        "appliesTo": [
+          "Deliverable"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "artifacts/:artifactId"
+          }
+        ]
+      },
+      {
+        "key": "R_PROPOSAL_COMPLETE",
+        "label": "方案 12 模块齐全且未过期",
+        "category": "approval",
+        "enforcement": "gate_blocker",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "研学方案按现行课程方案规范 12 个模块齐全，过期模块须核对后重写或确认。",
+        "appliesTo": [
+          "Deliverable"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PROPOSAL_MODULES"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "05-E0011"
+          }
+        ]
+      },
+      {
+        "key": "R_FILING_BEFORE_TRIP",
+        "label": "报批报备后才能实施",
+        "category": "compliance",
+        "enforcement": "not_enforced",
+        "scope": "地方规定（各地时限不同：柳城县 7 个工作日、许昌 10 个工作日、岳阳 5 个工作日等）",
+        "maturity": "planned",
+        "statement": "学校确定方案后按管理权限报教育行政部门审批或备案，未通过不得实施。系统里没有备案记录，也不检查。",
+        "appliesTo": [
+          "Project",
+          "FilingRecord"
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0014"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0016"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0017"
+          }
+        ]
+      },
+      {
+        "key": "R_COST_WITHIN_BUDGET",
+        "label": "已核算成本不超过客户预算",
+        "category": "cost",
+        "enforcement": "gate_blocker",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "成本预算表不能为空，不能有未核算项；已核算成本超过「人均预算 × 收费人数」时阻断。",
+        "appliesTo": [
+          "Quotation"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/budget.ts",
+            "symbol": "computeBudget"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0008"
+          }
+        ]
+      },
+      {
+        "key": "R_SOFT_PRICE_BEFORE_CONTRACT",
+        "label": "签约前把估算换成报价",
+        "category": "cost",
+        "enforcement": "gate_warning",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "用估算或参考价的成本项在签约前要换成供应商报价；报价过期、企业库有新版本或被删除时提示。",
+        "appliesTo": [
+          "Quotation",
+          "SupplierQuote"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          }
+        ]
+      },
+      {
+        "key": "R_MARGIN_IS_PREFERENCE",
+        "label": "利润目标不压过安全与合规",
+        "category": "cost",
+        "enforcement": "advisory",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "企业利润目标是经营偏好，不能覆盖安全、合同、法规与平台规则。现在利润目标不参与任何计算。",
+        "appliesTo": [
+          "Quotation",
+          "EnterpriseProfile"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "PROFILE_NOTICE"
+          }
+        ]
+      },
+      {
+        "key": "R_PRICE_DISCLOSURE",
+        "label": "产品说明含费用构成和退款规则",
+        "category": "contract",
+        "enforcement": "advisory",
+        "scope": "全国行业标准 LB/T 054-2025",
+        "maturity": "implemented",
+        "statement": "研学旅游产品说明应有价格信息和费用标准（课程、指导人员、材料装备、用具用书及其他费用），并说明取消订单的条件、方式和退款规则。现在只在历史方案上提示（有报价却没有取消/退款说明）；策划方案模块不检查。",
+        "appliesTo": [
+          "HistoricalQuote",
+          "Quotation",
+          "Deliverable"
+        ],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0008"
+          },
+          {
+            "kind": "code",
+            "path": "src/ontology/adapters/zhiku.ts",
+            "symbol": "quote_without_refund_terms"
+          }
+        ]
+      },
+      {
+        "key": "R_QUOTE_ARITHMETIC",
+        "label": "报价单要算得对",
+        "category": "cost",
+        "enforcement": "advisory",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "单价 × 数量 = 小计，小计 × 人数 = 合计，分项加总 = 总计，（总计 − 不含项）÷ 核算人数 = 人均。历史报价单逐项复算并报出不符；策划里的预算由程序计算，天然一致。",
+        "appliesTo": [
+          "HistoricalQuote",
+          "Quotation"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/adapters/zhiku.ts",
+            "symbol": "unitTable"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/budget.ts",
+            "symbol": "computeBudget"
+          }
+        ]
+      },
+      {
+        "key": "R_CANCELLATION_TIERS",
+        "label": "境内行程前解除合同的扣费比例",
+        "category": "contract",
+        "enforcement": "not_enforced",
+        "scope": "全国示范合同（2026 年版《研学旅游合同（示范文本）》，推荐性，2026-03-31 起推行）",
+        "maturity": "planned",
+        "statement": "行程开始前 6–4 日扣旅游费用总额的 20%，3–1 日扣 40%，当日扣 60%。没有合同和订单对象，无处适用。",
+        "appliesTo": [
+          "Contract",
+          "Order"
+        ],
+        "parameters": {
+          "days6to4Percent": 20,
+          "days3to1Percent": 40,
+          "sameDayPercent": 60
+        },
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-017"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0020"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0018"
+          }
+        ]
+      },
+      {
+        "key": "R_TEACHER_RATIO",
+        "label": "带队教师师生比",
+        "category": "capacity",
+        "enforcement": "gate_blocker",
+        "scope": "企业经验值（同事 YanxueAgent 项目的取值，可按部署用环境变量改），不是现行行业标准",
+        "maturity": "implemented",
+        "statement": "学校带队教师与学生之比：小学不超过 1:15，其余不超过 1:20；未识别学段按较严格的值核对。",
+        "appliesTo": [
+          "Project"
+        ],
+        "parameters": {
+          "primaryStudentsPerTeacher": 15,
+          "secondaryStudentsPerTeacher": 20
+        },
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/standards.ts",
+            "symbol": "standards"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "practice",
+            "note": "取值沿用同事 YanxueAgent 项目（AGENTS.md「方案和手册」一节）"
+          }
+        ]
+      },
+      {
+        "key": "R_SERVICE_STAFF_RATIO",
+        "label": "服务人员配比（现行行业标准）",
+        "category": "capacity",
+        "enforcement": "not_enforced",
+        "scope": "全国行业标准 LB/T 054-2025（2025-05-19 起实施，代替 LB/T 054-2016）",
+        "maturity": "planned",
+        "statement": "承担研学指导岗位职责的人员与参与者配比不低于 1:30，随团服务人员与参与者配比不低于 1:20。它约束的是服务方的岗位人员，和学校带队教师比不是同一条规则；现在没有人员配置数据，无法检查。",
+        "appliesTo": [
+          "StaffAssignment",
+          "Project"
+        ],
+        "parameters": {
+          "participantsPerInstructor": 30,
+          "participantsPerServiceStaff": 20
+        },
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-001"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-002"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0004"
+          }
+        ]
+      },
+      {
+        "key": "R_LODGING_MATCHES_DAYS",
+        "label": "天数与住宿对得上",
+        "category": "capacity",
+        "enforcement": "gate_warning",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "optional": true,
+        "statement": "一天往返却有住宿，或多天却没有住宿时提示。",
+        "appliesTo": [
+          "Project",
+          "Resource"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          }
+        ]
+      },
+      {
+        "key": "R_RESOURCE_AVAILABLE",
+        "label": "资源档期可用",
+        "category": "capacity",
+        "enforcement": "gate_blocker",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "标记为档期不可用的资源必须更换；档期未确认的资源提示。企业库服务的容量还没有和人数比对。",
+        "appliesTo": [
+          "Resource"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "AVAILABILITY"
+          }
+        ]
+      },
+      {
+        "key": "R_SUPPLIER_QUALIFICATION",
+        "label": "供应商资质在有效期内",
+        "category": "compliance",
+        "enforcement": "not_enforced",
+        "scope": "平台规则（全部租户）",
+        "maturity": "planned",
+        "statement": "企业库记录了资质名称、有效期和核验状态，但选用资源和质量门都不检查。",
+        "appliesTo": [
+          "Supplier"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "Supplier.qualifications"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0008"
+          }
+        ]
+      },
+      {
+        "key": "R_ITINERARY_TIME",
+        "label": "行程时间合理",
+        "category": "schedule",
+        "enforcement": "gate_blocker",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "结束时间要晚于开始时间，条目不能超出活动天数，同一天的条目不能重叠。助手新增或调整时段时直接拒绝重叠和非正时长；人工草稿仍由质量门检查。",
+        "appliesTo": [
+          "CourseActivity"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "checkAgentItinerary"
+          }
+        ]
+      },
+      {
+        "key": "R_MONDAY_CLOSURE",
+        "label": "周一博物馆类场馆闭馆",
+        "category": "schedule",
+        "enforcement": "gate_warning",
+        "scope": "企业经验值",
+        "maturity": "implemented",
+        "optional": true,
+        "statement": "行程排在周一、地点或名称含博物馆、博物院、科技馆、纪念馆、美术馆、展览馆的条目，提示向场馆确认能否入场。",
+        "appliesTo": [
+          "CourseActivity"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          }
+        ]
+      },
+      {
+        "key": "R_TRANSFER_GAP",
+        "label": "换地点要留路上的时间",
+        "category": "schedule",
+        "enforcement": "gate_warning",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "optional": true,
+        "statement": "同一天前后两个条目地点不同却首尾相接时提示；地图实测车程要高德 Web 服务密钥。",
+        "appliesTo": [
+          "CourseActivity"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ADP-007"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0013"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "09-E0014"
+          }
+        ]
+      },
+      {
+        "key": "R_EMERGENCY_CONTACT",
+        "label": "必须有项目联系人",
+        "category": "safety",
+        "enforcement": "gate_blocker",
+        "scope": "全国政策（活动有方案，行前有备案，应急有预案）",
+        "maturity": "implemented",
+        "statement": "没有项目联系人（应急联络人）时阻断交付。完整的应急预案对象还没有。",
+        "appliesTo": [
+          "Project"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0007"
+          }
+        ]
+      },
+      {
+        "key": "R_INSURANCE_REQUIRED",
+        "label": "必须有保险",
+        "category": "safety",
+        "enforcement": "gate_blocker",
+        "scope": "全国政策与行业要求",
+        "maturity": "implemented",
+        "statement": "预算和资源里都没有保险时阻断交付；保额标准是各校采购条件，不做全国统一检查。",
+        "appliesTo": [
+          "Project",
+          "Resource"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/quality.ts"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-010"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0010"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "06-E0011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0010"
+          }
+        ]
+      },
+      {
+        "key": "R_AGENT_NO_CONTACT",
+        "label": "Agent 读不到联系方式和收款信息",
+        "category": "privacy",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "Agent 读到的供应商没有电话、地址和收款台账；本体实例视图对任何人都不输出这些字段。",
+        "appliesTo": [
+          "Supplier"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "agentSupplier"
+          }
+        ]
+      },
+      {
+        "key": "R_AGENT_NO_ENTERPRISE_WRITE",
+        "label": "Agent 不写企业库",
+        "category": "approval",
+        "enforcement": "hard",
+        "scope": "平台规则（全部租户）",
+        "maturity": "implemented",
+        "statement": "Agent 写企业库一律 403；唯一例外是提交导入表头映射建议，提交导入仍由用户做。",
+        "appliesTo": [
+          "Supplier",
+          "Resource",
+          "SupplierQuote",
+          "EnterpriseProfile"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/routes.ts"
+          },
+          {
+            "kind": "code",
+            "path": "docs/context-hub/CONTRACT.md"
+          }
+        ]
+      },
+      {
+        "key": "R_STUDENT_PRIVACY",
+        "label": "未成年人个人信息最小必要",
+        "category": "privacy",
+        "enforcement": "hard",
+        "scope": "全国法规（《未成年人学校保护规定》《个人信息保护法》）",
+        "maturity": "implemented",
+        "statement": "不保存学生个人健康档案，特殊照护只写带队必须知道的信息；学生手册逐行过隐私检查。",
+        "appliesTo": [
+          "Participant",
+          "Deliverable"
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/facts.ts"
+          },
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "REQUIREMENT_FIELDS.specialCare"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "RULE-020"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0012"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0021"
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "key": "OntologyReviewStarted",
+        "label": "创建变更单",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "OntologyReviewSaved",
+        "label": "保存变更意见",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "OntologyReviewSubmitted",
+        "label": "提交专业复核",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "OntologyDomainReviewed",
+        "label": "专业复核通过",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "OntologyReviewReturned",
+        "label": "退回修订",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "OntologyReviewClosed",
+        "label": "撤销变更",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "OntologyPublished",
+        "label": "发布企业本体",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "OntologyRestored",
+        "label": "恢复企业历史版本",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/ontology/release.ts"
+          }
+        ]
+      },
+      {
+        "key": "EnterpriseMembershipChanged",
+        "label": "成员权限变更",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/events.ts"
+          }
+        ]
+      },
+      {
+        "key": "EnterpriseBatchProcessed",
+        "label": "资料批次处理完成",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/events.ts"
+          }
+        ]
+      },
+      {
+        "key": "EnterpriseBatchRemoved",
+        "label": "移除资料批次",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/events.ts"
+          }
+        ]
+      },
+      {
+        "key": "EnterpriseBatchQueued",
+        "label": "企业批次入队",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/events.ts"
+          }
+        ]
+      },
+      {
+        "key": "EnterpriseBatchClaimed",
+        "label": "领取企业批次",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/events.ts"
+          }
+        ]
+      },
+      {
+        "key": "EnterpriseSelected",
+        "label": "切换企业",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/events.ts"
+          }
+        ]
+      },
+      {
+        "key": "ProjectCreated",
+        "label": "项目建立",
+        "maturity": "implemented",
+        "carriedBy": "projects.record",
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/app.ts",
+            "symbol": "POST /api/projects"
+          }
+        ]
+      },
+      {
+        "key": "PlanningStarted",
+        "label": "建立策划文档",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "created"
+        ],
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "RequirementChanged",
+        "label": "需求变化",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "requirements"
+        ],
+        "objects": [
+          "Requirement",
+          "Project"
+        ],
+        "subscriptions": [
+          {
+            "key": "mark_dependents_stale",
+            "label": "依赖它的方案模块、成果、阶段确认过期",
+            "maturity": "implemented",
+            "implementedBy": "src/planning/dependency.ts"
+          },
+          {
+            "key": "write_back_project",
+            "label": "已确认的值回写项目资料",
+            "maturity": "implemented",
+            "implementedBy": "src/planning/service.ts projectWriteBack"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "ItineraryChanged",
+        "label": "行程变化",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "itinerary"
+        ],
+        "objects": [
+          "CourseActivity"
+        ],
+        "subscriptions": [
+          {
+            "key": "mark_dependents_stale",
+            "label": "依赖它的方案模块、成果、阶段确认过期",
+            "maturity": "implemented",
+            "implementedBy": "src/planning/dependency.ts"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "ResourcesChanged",
+        "label": "资源配置变化",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "resources"
+        ],
+        "objects": [
+          "Resource"
+        ],
+        "subscriptions": [
+          {
+            "key": "mark_dependents_stale",
+            "label": "依赖它的方案模块、成果、阶段确认过期",
+            "maturity": "implemented",
+            "implementedBy": "src/planning/dependency.ts"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "BudgetChanged",
+        "label": "成本预算变化",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "budget"
+        ],
+        "objects": [
+          "Quotation"
+        ],
+        "subscriptions": [
+          {
+            "key": "mark_dependents_stale",
+            "label": "依赖它的方案模块、成果、阶段确认过期",
+            "maturity": "implemented",
+            "implementedBy": "src/planning/dependency.ts"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "ProposalUpdated",
+        "label": "方案正文更新",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "proposal"
+        ],
+        "objects": [
+          "Deliverable"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "HandbookUpdated",
+        "label": "手册更新",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "handbook"
+        ],
+        "objects": [
+          "Deliverable"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "DeliverableRecorded",
+        "label": "成果登记或审核",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "artifact"
+        ],
+        "objects": [
+          "Deliverable"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "ReviewRecorded",
+        "label": "教学质量审查意见",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "review"
+        ],
+        "objects": [
+          "Deliverable"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "SuggestionRaised",
+        "label": "待核对建议新增或处理",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "suggestion"
+        ],
+        "objects": [
+          "Requirement"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "StageConfirmed",
+        "label": "阶段确认",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "stage_confirmed"
+        ],
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "StageReopened",
+        "label": "阶段撤回确认",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "stage_reopened"
+        ],
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "AheadGranted",
+        "label": "用户允许助手连续往下做",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "ahead"
+        ],
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "PlanningRestored",
+        "label": "恢复历史版本",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "restored"
+        ],
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "ApprovalRequestChanged",
+        "label": "审批请求提交、批准、拒绝或作废",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "approval"
+        ],
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "ConfirmationRecorded",
+        "label": "确认记录（绑定操作者身份、对象版本）",
+        "maturity": "implemented",
+        "carriedBy": "planning.events",
+        "planningEventTypes": [
+          "decision"
+        ],
+        "objects": [
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningEvent"
+          }
+        ]
+      },
+      {
+        "key": "SupplierQuoteChanged",
+        "label": "供应商报价发生变化",
+        "maturity": "implemented",
+        "carriedBy": "context.quote.revisions",
+        "objects": [
+          "SupplierQuote",
+          "Quotation",
+          "Project"
+        ],
+        "subscriptions": [
+          {
+            "key": "find_impacted_projects",
+            "label": "检查受影响项目",
+            "maturity": "implemented",
+            "implementedBy": "GET /api/context/quotes/:quoteId/impact（拉取，不是推送）"
+          },
+          {
+            "key": "flag_snapshot_outdated",
+            "label": "项目打开时提示有新版本报价",
+            "maturity": "implemented",
+            "implementedBy": "GET /api/projects/:id/planning/hub-status + quality.ts"
+          },
+          {
+            "key": "recompute_margin",
+            "label": "重新测算利润",
+            "maturity": "planned",
+            "implementedBy": null
+          },
+          {
+            "key": "notify_project_owner",
+            "label": "通知项目负责人",
+            "maturity": "implemented",
+            "implementedBy": "ontology/bus：事件总线推送到项目待办（planning/inbox），界面在策划视图里展示"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "08. 业务事件：SupplierQuoteChanged → 领域事件分发"
+          },
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "QuoteRevision"
+          }
+        ]
+      },
+      {
+        "key": "OntologyOverlayChanged",
+        "label": "企业专属本体变更",
+        "maturity": "implemented",
+        "carriedBy": "context.records",
+        "objects": [
+          "EnterpriseProfile"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/context/events.ts",
+            "symbol": "contextDomainEvents"
+          },
+          {
+            "kind": "code",
+            "path": "src/ontology/overlay.ts"
+          }
+        ]
+      },
+      {
+        "key": "OpportunityMatched",
+        "label": "商机命中订阅规则",
+        "maturity": "external",
+        "carriedBy": "radar.versions",
+        "objects": [
+          "Opportunity"
+        ],
+        "subscriptions": [
+          {
+            "key": "notify_subscriber",
+            "label": "通知订阅人",
+            "maturity": "external",
+            "implementedBy": "services/spawner/src/radar/engine.ts radar_notifications"
+          },
+          {
+            "key": "create_project_from_opportunity",
+            "label": "商机转项目",
+            "maturity": "planned",
+            "implementedBy": null
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "services/spawner/src/radar/engine.ts"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-001"
+          }
+        ]
+      },
+      {
+        "key": "TripBriefLocked",
+        "label": "团单锁定",
+        "maturity": "external",
+        "carriedBy": "trip.history",
+        "objects": [
+          "Trip"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "plugins/study-trip-workflow/src/trips.js",
+            "symbol": "lock"
+          }
+        ]
+      },
+      {
+        "key": "OrderCreated",
+        "label": "订单建立",
+        "maturity": "planned",
+        "carriedBy": "none",
+        "objects": [
+          "Order"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "《研学agent本体论》资料类别：异常案例 → Event"
+          }
+        ]
+      },
+      {
+        "key": "PurchaseApproved",
+        "label": "采购确认",
+        "maturity": "planned",
+        "carriedBy": "none",
+        "objects": [
+          "PurchaseOrder"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "doc",
+            "section": "《研学agent本体论》资料类别：异常案例 → Event"
+          }
+        ]
+      },
+      {
+        "key": "ProjectSettled",
+        "label": "项目结算完成",
+        "maturity": "planned",
+        "carriedBy": "none",
+        "objects": [
+          "Settlement"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-021"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0016"
+          },
+          {
+            "kind": "doc",
+            "section": "《研学agent本体论》资料类别：异常案例 → Event"
+          }
+        ]
+      },
+      {
+        "key": "SupplierDefaulted",
+        "label": "供应商违约",
+        "maturity": "planned",
+        "carriedBy": "none",
+        "objects": [
+          "Incident",
+          "Supplier"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "EVT-006"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "EVT-011"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0010"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0016"
+          },
+          {
+            "kind": "doc",
+            "section": "《研学agent本体论》资料类别：异常案例 → Event"
+          }
+        ]
+      },
+      {
+        "key": "WeatherChanged",
+        "label": "天气变化影响行程",
+        "maturity": "planned",
+        "carriedBy": "none",
+        "objects": [
+          "Incident",
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "EVT-009"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "EVT-013"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0013"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0019"
+          },
+          {
+            "kind": "doc",
+            "section": "《研学agent本体论》资料类别：异常案例 → Event"
+          }
+        ]
+      },
+      {
+        "key": "CustomerCancelled",
+        "label": "客户取消或解除合同",
+        "maturity": "planned",
+        "carriedBy": "none",
+        "objects": [
+          "Contract",
+          "Project"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "EVT-014"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0018"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0020"
+          },
+          {
+            "kind": "doc",
+            "section": "《研学agent本体论》资料类别：异常案例 → Event"
+          }
+        ]
+      },
+      {
+        "key": "SafetyIncident",
+        "label": "安全事故",
+        "maturity": "planned",
+        "carriedBy": "none",
+        "objects": [
+          "Incident",
+          "Participant"
+        ],
+        "subscriptions": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "EVT-001"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "EVT-003"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "08-E0005"
+          },
+          {
+            "kind": "doc",
+            "section": "《研学agent本体论》资料类别：异常案例 → Event"
+          }
+        ]
+      }
+    ],
+    "policies": [
+      {
+        "key": "POL_USER_IDENTITY",
+        "label": "谁算用户",
+        "maturity": "implemented",
+        "statement": "只有带实例代理（Spawner）签名的请求是用户；签名绑定租户、实例、方法、路径、正文，75 秒有效、用一次作废。其余一律按 Agent。",
+        "effects": {
+          "user": "allow",
+          "agent": "deny"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/browser-proof.ts",
+            "symbol": "actorOf"
+          },
+          {
+            "kind": "code",
+            "path": "services/spawner/src/proxy/browser-proof.ts",
+            "symbol": "proofPath"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/browser-proof.ts",
+            "symbol": "actorOf"
+          }
+        ]
+      },
+      {
+        "key": "POL_PROJECT_VISIBILITY",
+        "label": "项目可见性",
+        "maturity": "implemented",
+        "statement": "租户凭据优先且唯一；没有租户时按团队空间成员资格，再按项目所有人。跨租户和不存在返回同一个 404。",
+        "effects": {
+          "user": "allow",
+          "agent": "allow"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/app.ts",
+            "symbol": "loadProject"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/app.ts",
+            "symbol": "loadProject"
+          }
+        ]
+      },
+      {
+        "key": "POL_CONTEXT_SCOPE",
+        "label": "企业库作用域",
+        "maturity": "implemented",
+        "statement": "企业库的作用域只由服务端定（租户凭据 → user:<id> → local），请求里带的 tenantId 一律不看，跨作用域 404。",
+        "effects": {
+          "user": "allow",
+          "agent": "allow"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/app.ts",
+            "symbol": "contextScopeOf"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "docs/context-hub/CONTRACT.md",
+            "symbol": "§0"
+          }
+        ]
+      },
+      {
+        "key": "POL_AGENT_READ_REDACTED",
+        "label": "查询敏感字段脱敏",
+        "maturity": "implemented",
+        "statement": "Agent 和受委托成员只能读经过脱敏的供应商、报价和策划资料，历史方案只返回化名关联和限定字段。",
+        "effects": {
+          "user": "allow",
+          "agent": "allow"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/context/model.ts",
+            "symbol": "agentSupplier"
+          },
+          {
+            "kind": "code",
+            "path": "src/ontology/read-privacy.ts",
+            "symbol": "publicCopy"
+          },
+          {
+            "kind": "code",
+            "path": "src/ontology/read-gateway.ts",
+            "symbol": "history"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "library",
+            "evidenceId": "10-E0012"
+          }
+        ]
+      },
+      {
+        "key": "POL_AGENT_NO_ENTERPRISE_WRITE",
+        "label": "企业库只有用户能写",
+        "maturity": "implemented",
+        "statement": "新增、修改、删除供应商、服务、报价，确认报价，提交导入，都只认用户。Agent 只能提交导入表头映射建议。",
+        "effects": {
+          "user": "allow",
+          "agent": "deny"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/context/routes.ts"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "docs/context-hub/CONTRACT.md"
+          }
+        ]
+      },
+      {
+        "key": "POL_STAGE_CONFIRM",
+        "label": "阶段确认只有用户能做",
+        "maturity": "implemented",
+        "statement": "确认、撤回阶段，恢复历史版本，只认用户。",
+        "effects": {
+          "user": "allow",
+          "agent": "deny"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "userOnly"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/browser-proof.ts",
+            "symbol": "actorOf"
+          }
+        ]
+      },
+      {
+        "key": "POL_AHEAD_USER_ONLY",
+        "label": "「连续做到某阶段」只有用户能开",
+        "maturity": "implemented",
+        "statement": "Agent 没有任何参数能打开连续做；超出用户选的阶段照样拒绝，用户下一次确认或撤回时作废。",
+        "effects": {
+          "user": "allow",
+          "agent": "deny"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "POST /planning/ahead"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "PlanningDoc.ahead"
+          }
+        ]
+      },
+      {
+        "key": "POL_AGENT_NO_CONFIRMED_EDIT",
+        "label": "已确认的需求 Agent 只能提建议",
+        "maturity": "implemented",
+        "statement": "Agent 改已确认的需求值被拒绝；用 study_planning_suggest 提建议，由用户采纳。",
+        "effects": {
+          "user": "allow",
+          "agent": "requires_user"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "confirmed_field"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/suggestions.ts"
+          }
+        ]
+      },
+      {
+        "key": "POL_AGENT_NO_OVERRIDE_USER_EDIT",
+        "label": "用户改过的方案模块 Agent 不能覆盖",
+        "maturity": "implemented",
+        "statement": "用户亲手改过的方案模块，Agent 写入被拒绝，改由用户在工作台里改。",
+        "effects": {
+          "user": "allow",
+          "agent": "requires_user"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "user_edited_section"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "ProposalSection.source"
+          }
+        ]
+      },
+      {
+        "key": "POL_COST_CONFIRMATION",
+        "label": "价格和档期只有用户能标成已核实",
+        "maturity": "implemented",
+        "statement": "Agent 只能写估算、参考价、供应商报价和待确认档期；确认价、合同价、实际成本、已确认档期只有用户能标和改。",
+        "effects": {
+          "user": "allow",
+          "agent": "requires_user"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/planning/service.ts",
+            "symbol": "user_only"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "test/planning-cost-lock.test.mjs"
+          }
+        ]
+      },
+      {
+        "key": "POL_QUOTE_ADOPT",
+        "label": "采用新报价只有用户能做",
+        "maturity": "implemented",
+        "statement": "企业库报价有新版本时，项目快照只在用户点「采用新报价」时更新。",
+        "effects": {
+          "user": "allow",
+          "agent": "deny"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "hub-refresh"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/hub.ts"
+          }
+        ]
+      },
+      {
+        "key": "POL_REVIEW_USER_ONLY",
+        "label": "成果审核只有用户能做",
+        "maturity": "implemented",
+        "statement": "成果审核通过或撤回只认用户；Agent 的教学质量审查只是建议，不参与硬门槛。",
+        "effects": {
+          "user": "allow",
+          "agent": "deny"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/planning/routes.ts",
+            "symbol": "artifacts/:artifactId"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/planning/model.ts",
+            "symbol": "QualityReview"
+          }
+        ]
+      },
+      {
+        "key": "POL_GENERATION_APPROVAL",
+        "label": "生图批次要用户批准",
+        "maturity": "implemented",
+        "statement": "项目物料生图要用户勾选行并「交给助手生成」；批准后内容变了作废，同一行只能派发一次。",
+        "effects": {
+          "user": "allow",
+          "agent": "requires_approval"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "src/studio/routes.ts",
+            "symbol": "sheet/runs"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "src/studio/sheet.ts"
+          }
+        ]
+      },
+      {
+        "key": "POL_RADAR_UNLOCK",
+        "label": "解锁商机原文由用户付费",
+        "maturity": "external",
+        "statement": "商机雷达只有界面没有 Agent 工具；解锁原文按平台积分计费，只由用户操作。",
+        "effects": {
+          "user": "allow",
+          "agent": "not_modeled"
+        },
+        "enforcedAt": [
+          {
+            "kind": "code",
+            "path": "services/spawner/src/radar/service.ts",
+            "symbol": "adoptNotice"
+          }
+        ],
+        "provenance": [
+          {
+            "kind": "code",
+            "path": "services/spawner/src/radar/bridge.ts"
+          }
+        ]
+      },
+      {
+        "key": "POL_EXTERNAL_CONTACT",
+        "label": "对外联系供应商要授权",
+        "maturity": "planned",
+        "statement": "Agent 代表机构向供应商询价前需要用户授权；现在没有对外联系的通道。",
+        "effects": {
+          "user": "allow",
+          "agent": "requires_approval"
+        },
+        "enforcedAt": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-009"
+          }
+        ]
+      },
+      {
+        "key": "POL_ORDER_APPROVAL",
+        "label": "商机转订单要人工审批",
+        "maturity": "planned",
+        "statement": "形成订单涉及合同和收款，必须人工审批。",
+        "effects": {
+          "user": "requires_approval",
+          "agent": "deny"
+        },
+        "enforcedAt": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-004"
+          }
+        ]
+      },
+      {
+        "key": "POL_PURCHASE_APPROVAL",
+        "label": "采购要人工审批",
+        "maturity": "planned",
+        "statement": "确认采购锁定档期和价格，必须人工审批。",
+        "effects": {
+          "user": "requires_approval",
+          "agent": "deny"
+        },
+        "enforcedAt": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "ACT-009"
+          }
+        ]
+      },
+      {
+        "key": "POL_FINANCE_CONFIRM",
+        "label": "结算要财务确认",
+        "maturity": "planned",
+        "statement": "项目结算要财务角色确认；系统里没有财务角色。",
+        "effects": {
+          "finance": "requires_approval",
+          "agent": "deny",
+          "user": "not_modeled"
+        },
+        "enforcedAt": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "POL-008"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0012"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "03-E0016"
+          }
+        ]
+      },
+      {
+        "key": "POL_SCHOOL_DECISION",
+        "label": "学校内部集体决策",
+        "maturity": "planned",
+        "statement": "研学重大事项由学校集体决策；方案变更、更换随行导师要经学校同意。这是客户侧的权限，系统里没有学校角色。",
+        "effects": {
+          "school": "requires_approval",
+          "agent": "deny"
+        },
+        "enforcedAt": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "POL-001"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "POL-004"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0001"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0005"
+          }
+        ]
+      },
+      {
+        "key": "POL_REGULATOR_FILING",
+        "label": "教育行政部门审批备案",
+        "maturity": "planned",
+        "statement": "按管理权限报教育行政部门审批或备案；实施中原则上不得更换人员、变更时间、调整行程和经费，特殊情况报告后按批复执行。地方规定不同。",
+        "effects": {
+          "regulator": "requires_approval",
+          "agent": "deny"
+        },
+        "enforcedAt": [],
+        "provenance": [
+          {
+            "kind": "library_draft",
+            "draftId": "POL-005"
+          },
+          {
+            "kind": "library_draft",
+            "draftId": "POL-009"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0006"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "07-E0013"
+          },
+          {
+            "kind": "library",
+            "evidenceId": "10-E0002"
+          }
+        ]
+      }
+    ]
+  },
+  "overlay": {
+    "fields": [
+      "ratio",
+      "disabledRules",
+      "approvalTightening",
+      "schoolReviewMaterials",
+      "pricing",
+      "deliveryChecklist",
+      "costCategories",
+      "externalSources"
+    ],
+    "optionalRules": [
+      "R_LODGING_MATCHES_DAYS",
+      "R_MONDAY_CLOSURE",
+      "R_TRANSFER_GAP"
+    ],
+    "approvalActions": [
+      "GenerateProposal",
+      "CreateProject",
+      "UpdateRequirements",
+      "PlanItinerary",
+      "SelectHubResource",
+      "RecordDeliverable"
+    ],
+    "schoolReview": [
+      "handbook",
+      "certificate",
+      "award",
+      "itinerary",
+      "banner",
+      "backdrop"
+    ],
+    "provenance": [
+      {
+        "kind": "code",
+        "path": "src/ontology/overlay.ts",
+        "symbol": "OntologyOverlay"
+      },
+      {
+        "kind": "code",
+        "path": "src/ontology/overlay.ts",
+        "symbol": "normalizeOverlay"
+      },
+      {
+        "kind": "code",
+        "path": "src/ontology/overlay.ts",
+        "symbol": "effectiveOntology"
+      }
+    ]
+  }
+}

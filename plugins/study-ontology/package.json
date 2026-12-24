@@ -1,0 +1,59 @@
+{
+  "name": "dsh-study-ontology",
+  "version": "0.1.0",
+  "private": true,
+  "description": "研学业务手册，查询业务定义、规则依据与审批要求。仅供参考，不读写项目或企业数据。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "src/snapshot.json",
+    "skills"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    },
+    "manifestVersion": 1
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsdown",
+    "snapshot": "node scripts/snapshot.mjs",
+    "release": "npm run typecheck && npm test && npm run build && python3 scripts/package.py",
+    "test:panel": "node tests/panel.mjs"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
+    "@types/node": "^24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "^19.0.2",
+    "esbuild": "0.25.12",
+    "playwright": "1.66.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsdown": "0.22.14",
+    "typescript": "6.0.3"
+  }
+}
