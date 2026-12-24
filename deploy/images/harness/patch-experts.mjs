@@ -7,7 +7,9 @@ function replaceOnce(source, from, to) {
 }
 export function patchProjection(source) {
   source = replaceOnce(source, 'let projectedMessages = resolvedOptions.messages;', `let projectedMessages = resolvedOptions.messages;
-        const expert = isAgentLoopRequest(options) && this.ctx.bail(this, "study-experts/project", options);
+        const projection = isAgentLoopRequest(options) && this.ctx.bail(this, "study-experts/project", options);
+        if (projection) projectedMessages = projection.messages;
+        const expert = projection?.source && projection;
         if (expert) {
           const index = projectedMessages.findIndex(m => m.id === expert.source.messageId);
           if (index < 0) throw new Error("专家消息已失效");

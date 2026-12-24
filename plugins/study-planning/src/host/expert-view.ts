@@ -12,16 +12,29 @@ export function expertResult(data: object, lead = '') {
 }
 
 // 额外遮盖被抄入叙述的已知私人资料和常见联系方式、金额。字段白名单仍是主要边界。
-function protectText(values: unknown[]) {
+function protectText(values: unknown[], budgetItems: {name: string; itemId: string; unitPriceMinor: number | null}[] = [], subtotals: Record<string, number> = {}) {
   const compact = (s: string) => s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g, '')
   const known = values.filter((v): v is string => typeof v === 'string').map(compact).filter(v => v.length >= 2)
+  const prices = budgetItems.map(item => ({
+    name: compact(item.name), amounts: [item.unitPriceMinor, subtotals[item.itemId]],
+  }))
+  function containsPrice(text: string) {
+    for (const match of text.matchAll(/\d+(?:,\d{3})*(?:\.\d+)?/g)) {
+      if (/^(?:张|份|次|米|公里|分钟|小时|人(?!民币)|名|位|页|年|月|日)/.test(text.slice(match.index + match[0].length))) continue
+      const before = text.slice(0, match.index).replace(/(?:合计|总计|预计|共计|为|约|共|每人|人民币|[:=()元,]){1,6}$/, '')
+      if (/(?:报价|预算|成本|费用|总价|金额|收费|票价|团费|餐费|车费|服务费|人均|分摊)$/.test(before)) return true
+      const minor = Math.round(Number(match[0].replaceAll(',', '')) * 100)
+      if (prices.some(item => item.name && before.endsWith(item.name) && item.amounts.includes(minor))) return true
+    }
+    return false
+  }
   const sensitive = /1[3-9]\d{9}|0\d{9,11}|[\w.+-]+@[\w.-]+\.[a-z]+|[¥￥$]\d|\d(?:万|千)?元(?!素)|毛利|采购价|底价|单价|成本[:：]?\d/i
   return (row: Record<string, any>, keys: string[]) => {
     for (const key of keys) {
       if (typeof row[key] !== 'string') continue
       row[key] = row[key].split('\n').map((line: string) => {
         const text = compact(line)
-        return sensitive.test(text.replace(/(\d)-(?=\d)/g, '$1')) || known.some(v => text.includes(v)) ? '（此行含敏感信息，已隐藏）' : line
+        return sensitive.test(text.replace(/(\d)-(?=\d)/g, '$1')) || containsPrice(text) || known.some(v => text.includes(v)) ? '（此行含敏感信息，已隐藏）' : line
       }).join('\n')
     }
     return row
@@ -52,24 +65,43 @@ function costs(snap: any) {
   return { budgetItems, budget }
 }
 
-export function expertPlan(snap: any, role: string, includeProposal: boolean) {
+export interface PlanningAccess {
+  action?: 'suggest' | 'course' | 'handbook' | 'route' | 'review'
+  plan?: boolean
+  school?: boolean
+  resources?: boolean
+  budget?: boolean
+  cost?: boolean
+}
+
+const roles = new Map<string, PlanningAccess>([
+  ['planning-designer', { action: 'suggest', plan: true, school: true, resources: true, budget: true }],
+  ['course-designer', { action: 'course', plan: true }],
+  ['handbook-designer', { action: 'handbook', plan: true, school: true }],
+  ['resource-coordinator', { action: 'route', school: true, resources: true }],
+  ['cost-estimator', { budget: true, cost: true }],
+  ['safety-reviewer', { action: 'review', plan: true, resources: true }],
+])
+
+export function planningAccess(role: string): PlanningAccess {
+  return roles.get(role) ?? {}
+}
+
+export function expertPlan(snap: any, access: PlanningAccess, includeProposal: boolean) {
   const receipt = fields(snap, receiptFields)
-  const plan = ['handbook-designer', 'course-designer', 'safety-reviewer', 'planning-designer'].includes(role)
-  const cost = role === 'cost-estimator'
-  const logistics = role === 'resource-coordinator'
-  if (!plan && !cost && !logistics) return expertResult(receipt)
+  const { plan, cost, resources, budget, school } = access
+  if (!plan && !cost && !resources) return expertResult(receipt)
 
   const protect = protectText([snap.requirements?.contact?.value, snap.requirements?.specialCare?.value,
-    ...snap.resources.map((item: any) => item.contact)])
+    ...snap.resources.map((item: any) => item.contact)], snap.budgetItems, snap.budget?.subtotals)
   const keys = ['students', 'teachers', 'startDate', 'endDate', 'departure', 'destination']
   if (plan) keys.push('schoolStage', 'grade', 'theme')
-  if (cost || role === 'planning-designer') keys.push('budgetPerHead', 'budgetBasis')
-  if (role === 'handbook-designer' || role === 'planning-designer' || logistics) keys.push('school')
+  if (budget) keys.push('budgetPerHead', 'budgetBasis')
+  if (school) keys.push('school')
   const requirements = Object.fromEntries(keys.filter(key => snap.requirements?.[key])
     .map(key => [key, protect(fields(snap.requirements[key], ['value', 'status', 'source']), ['value'])]))
   const schedule = ['itemId', 'day', 'startAt', 'endAt', 'kind', 'title', 'location', 'source']
   if (plan) schedule.push('objective', 'activity', 'assessment', 'resourceNeeds', 'risk')
-  const safety = role === 'safety-reviewer'
   const data = {
     ...receipt,
     ...protect(fields(snap, ['projectName', 'persisted', 'tripDays', 'ahead']), ['projectName']),
@@ -81,29 +113,29 @@ export function expertPlan(snap: any, role: string, includeProposal: boolean) {
       issues: snap.quality.issues.map((issue: any) => fields(issue, ['gate', 'stage', 'severity', 'deliveryOnly'])),
     },
     ...(plan ? { proposal: snap.proposal.map((module: any) => proposalModule(module, includeProposal, protect)) } : {}),
-    ...(logistics || safety || role === 'planning-designer' ? {
+    ...(resources ? {
       resources: snap.resources.map((item: any) => protect(fields(item, ['resourceId', 'name', 'category', 'capacity', 'availability']), ['name', 'capacity'])),
     } : {}),
-    ...(safety ? { emergency: {
+    ...(access.action === 'review' ? { emergency: {
       contactRegistered: Boolean(snap.requirements.contact?.value),
       insuranceListed: [...snap.resources, ...snap.budgetItems].some(item => item.category === 'insurance'),
     } } : {}),
     ...(cost ? costs(snap) : {}),
   }
-  const money = cost || role === 'planning-designer' ? '金额单位为分，quantityMilli 为数量的千倍。缺价不能按零计算。' : ''
+  const money = budget ? '金额单位为分，quantityMilli 为数量的千倍。缺价不能按零计算。' : ''
   return expertResult(data, '仅列岗位所需字段。缺省内容不代表原文为空。修改时请用 revision 作为 expectedRevision，用户手改内容须保留。' + money)
 }
 
-export function expertReceipt(snap: any, role: string) {
+export function expertReceipt(snap: any, { action }: PlanningAccess) {
   const receipt = fields(snap, receiptFields)
-  if (role === 'handbook-designer' && snap.artifact) {
+  if (action === 'handbook' && snap.artifact) {
     receipt.artifact = fields(snap.artifact, ['artifactId', 'type', 'version', 'inputRevision', 'handbookVersion', 'stale', 'reviewStatus'])
   }
-  if (role === 'safety-reviewer' && snap.review) {
+  if (action === 'review' && snap.review) {
     receipt.review = fields(snap.review, ['inputRevision', 'stale'])
   }
   const route = snap.transportRoute
-  if (role === 'resource-coordinator' && route) {
+  if (action === 'route' && route) {
     receipt.transportRoute = {
       ...fields(route, ['routeId', 'mode', 'label', 'totalDistanceMeters', 'totalDurationSeconds', 'totalBusMinutes', 'tollsYuan', 'outdated']),
       stops: route.stops.map((stop: any) => fields(stop, ['name'])),

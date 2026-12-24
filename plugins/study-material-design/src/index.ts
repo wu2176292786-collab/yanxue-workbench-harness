@@ -26,7 +26,7 @@ import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type 
 import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
 import { cropToRatio } from './crop-ratio.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
-import { authorizeTool, boundProject } from './expert-policy.ts'
+import { authorizeTool, boundProject, materialProject } from './expert-policy.ts'
 import { linkExclusive } from './workspace-links.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
 import { studioTools } from './studio-tools.ts'
@@ -427,14 +427,16 @@ export function apply(ctx: Context, config: Config): void {
     parameters: { projectId: { type: 'string', required: true, description: '项目 id' } },
     output: {
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value: any) => [{ type: 'text', text: `${value.project.name}：${value.materials.map((m: any) => `${m.materialId}×${m.quantity}`).join('，') || '物料清单为空'}` }],
+      render: (_args, value: any) => [{ type: 'text', text: value.expertText ?? `${value.project.name}：${value.materials.map((m: any) => `${m.materialId}×${m.quantity}`).join('，') || '物料清单为空'}` }],
     },
     async execute(args, exec) {
       // 读取不产生归属：Agent 常为「参考另一个项目的物料/做法」读旧项目，
       // 若读取即关联，当前对话会被判给被参考的项目（feature-test 问题 3）。
       // 归属只在创建项目、写物料、用户从项目进入对话时建立（那三处 linkSession）。
+      const role = exec.agent ? ctx.bail('study-experts/active-role', { agent: exec.agent }) : undefined
+      if (role !== undefined && role !== 'material-designer') throw new Error('当前专家无权查看物料清单。')
       const detail = await api.project(args.projectId, exec.signal)
-      return detail as any
+      return role === undefined ? detail as any : materialProject(detail)
     },
   }))
 

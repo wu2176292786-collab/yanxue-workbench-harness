@@ -6,7 +6,7 @@ import { createCatalog } from './catalog.ts'
 
 export { createCatalog }
 
-interface Message { id: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
+interface Message { id: string; role: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
 interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[]; tools?: readonly {name: string}[] }
 interface Session { id: string }
 interface Agent { session: Session }
@@ -20,7 +20,7 @@ const binding = z.object({
   id: z.string(), source: z.object({ kind: z.literal('user'), rpcId: z.string().optional() }),
   projectId: z.string().nullish(),
 })
-const stateSchema = z.object({ current: binding.nullable(), failed: binding.nullable() })
+const stateSchema = z.object({ current: binding.nullable(), failed: binding.nullable(), hasExpert: z.boolean() })
 type BindingState = z.infer<typeof stateSchema>
 type SessionEvent =
   | { type: 'turn/start' }
@@ -28,18 +28,18 @@ type SessionEvent =
   | { type: 'user/message'; surfaceOp?: string; data: Message }
 
 const taskProjection = {
-  key: 'studyExpertTask', stateVersion: 2, stateSchema,
-  init: (): BindingState => ({ current: null, failed: null }),
+  key: 'studyExpertTask', stateVersion: 3, stateSchema,
+  init: (): BindingState => ({ current: null, failed: null, hasExpert: false }),
   apply(state: BindingState, event: SessionEvent): BindingState {
-    if (event.type === 'turn/start') return { current: null, failed: state.failed }
+    if (event.type === 'turn/start') return { ...state, current: null }
     if (event.type === 'turn/end') {
-      return { current: null, failed: event.data.reason.kind === 'error' ? state.current : null }
+      return { ...state, current: null, failed: event.data.reason.kind === 'error' ? state.current : null }
     }
     if (event.type !== 'user/message' || event.surfaceOp !== 'append') return state
     const {id, source} = event.data
-    if (source.kind === 'retry') return { current: state.failed, failed: null }
+    if (source.kind === 'retry') return { ...state, current: state.failed, failed: null }
     if (source.kind !== 'user') return state
-    return { current: {
+    return { hasExpert: state.hasExpert || !!source.rpcId?.startsWith('study-expert/'), current: {
       id, source: {kind: 'user', rpcId: source.rpcId}, projectId: source.studyExpertProjectId ?? null,
     }, failed: null }
   },
@@ -71,6 +71,24 @@ function parseSelection(sessionId: string, rpcId: string) {
     throw new Error('专家任务与当前消息不匹配，请重新发送')
   }
   return {id:key, version}
+}
+
+// A checkpoint can mix roles and replace the original user messages. Remember that
+// this session used experts even after compaction, and only replay attributable turns.
+function projectHistory(messages: readonly Message[], current: BindingState['current']) {
+  const scope = (rpcId?: string) => rpcId?.startsWith('study-expert/') ? rpcId.slice(0, rpcId.lastIndexOf('/')) : undefined
+  const active = scope(current?.source.rpcId)
+  let visible = false
+  return messages.filter(({role, source}) => {
+    if (role === 'system' || role === 'developer') return true
+    if (source.kind === 'user') {
+      visible = scope(source.rpcId) === active &&
+        (source.studyExpertProjectId ?? null) === (current?.projectId ?? null)
+      return true
+    }
+    if (source.kind === 'compact-checkpoint') visible = false
+    return visible
+  })
 }
 
 export const inject = ['llm', 'tools', 'sessionProjections', 'webServer']
@@ -148,8 +166,12 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
   })
   ctx.on('study-experts/project', ({signal, sessionId, messages, tools:requestTools = []}) => {
     const session = sessions.get(signal)
-    const task = session && currentTask(session)
-    if (!session || !task) return
+    if (!session) return
+    const state = tasks.stateOf(session)
+    if (!state.hasExpert) return
+    const history = projectHistory(messages, state.current)
+    const task = currentTask(session)
+    if (!task) return {messages:history}
     const {message, pack} = task
     if (session.id !== sessionId ||
         !messages.some(m => m.id === message.id && m.source.rpcId === message.source.rpcId)) {
@@ -165,7 +187,7 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
     const tools = installed && !moved ? requestTools.filter(tool => allowed.has(tool.name)) : []
     offered.set(session, new Set(tools.map(tool => tool.name)))
     return {
-      tools,
+      messages:history, tools,
       source: { kind: 'study-expert', expert: card.id, version: card.version, messageId: message.id },
       content: [{ type: 'text', text: '本次任务的专业角色为' + card.name + '。\n' + instructions + '\n' +
         project + '\n仅提供建议或草稿，遵守原有权限、审批与费用确认要求。' }],

@@ -39,6 +39,7 @@ function setup(t: TestContext, current: string | null, backend: (key: string) =>
     events.get('study-experts/authorize-tool')!({ sessionId, name, kind, args })
   const mount = () => apply({
     on: (name: string, callback: Function) => events.set(name, callback),
+    bail: (name: string, input: unknown) => events.get(name)?.(input),
     inject() {}, effect: (f: Function) => f(), tools: { register: (tool: any) => tools.set(tool.name, tool) },
     systemPrompt: { context() {} }, skills: { register() {} },
     webServer: { register: (route: any) => { handler = route.handler } },
@@ -53,7 +54,7 @@ function setup(t: TestContext, current: string | null, backend: (key: string) =>
     return { status, data }
   }
   const focus = (projectId: string, sessionId?: string) => send('POST', 'workspace-focus', { projectId, sessionId })
-  return { home, stateFile, state, send, focus, calls, mount, tools, bound, authorize }
+  return { home, stateFile, state, send, focus, calls, mount, tools, bound, authorize, events }
 }
 
 test('工作区读取失败只有 404 会回退，最后一个项目已删除时清空选择', async t => {
@@ -333,4 +334,28 @@ test('物料专家只能请求原派单工具，未经批准不领取、不生�
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'session-a', header: { cwd: host.home } } } }
   await assert.rejects(host.tools.get(name).execute(args, exec), /不在用户批准/)
   assert.deepEqual(host.calls, [`GET /api/projects/${a}/studio/sheet`])
+})
+
+test('物料专家的项目回执只列文案所需事实和清单行，普通调用仍返回完整数据', async t => {
+  const facts = { projectId: a, name: '湿地调查', school: '第三小学', theme: '观察候鸟', activityDate: '2027-05-10', headcount: 80 }
+  const row = { id: 'pm_1', materialId: 'banner', quantity: 2, status: 'pending' }
+  const full = {
+    project: { ...facts, userId: '私人账号', tenantId: '私人租户', workspaceId: '私人空间', anonKey: '私人标识', extra: '私人来源' },
+    materials: [{ ...row, specs: { note: '私人备注' }, assetId: '私人文件' }],
+    extra: '私人字段',
+  }
+  const host = setup(t, a, () => Response.json(full))
+  const tool = host.tools.get('study_get_project')
+  const args = { projectId: a }
+  const agent = { session: { id: 'session-a' } }
+  host.events.set('study-experts/active-role', ({ agent: owner }: any) => owner === agent ? 'material-designer' : undefined)
+  const value = await tool.execute(args, { agent })
+  assert.deepEqual(value.project, facts)
+  assert.deepEqual(value.materials, [row])
+  const text = tool.output.render(args, value)[0].text
+  assert.doesNotMatch(JSON.stringify([value, text]), /私人/)
+  for (const field of ['湿地调查', '第三小学', '观察候鸟', '2027-05-10', 'pm_1', 'banner']) assert.ok(text.includes(field))
+  const ordinary = await tool.execute(args, { agent: { session: { id: 'session-a' } } })
+  assert.deepEqual(ordinary, full)
+  assert.equal(tool.output.render(args, ordinary)[0].text, '湿地调查：banner×2')
 })

@@ -32,7 +32,7 @@ const versionOf = id => official.find(c => c.id === id).version
 const { SessionCommandController } = await use('dsh-api-session-controller')
 const {LlmAdapter, LlmError, createUserMessage} = await use('dsh-llm')
 
-async function harness(t, expectedErrors = [], failures = 0, {enabled = true, directory, calls = []} = {}) {
+async function harness(t, expectedErrors = [], failures = 0, {enabled = true, directory, calls = [], replies = []} = {}) {
   const ctx = new Context()
   const handles = [], requests = [], errors = []
   t.after(async () => {
@@ -69,7 +69,7 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
     async *stream({messages, sessionId, tools = [], toolHistory}) {
       const user = messages.filter(m => m.source.kind === 'user')
       const roles = messages.filter(m => m.source.kind === 'study-expert')
-      requests.push({ sessionId, toolHistory, tools:tools.map(t=>t.name).sort(),
+      requests.push({ sessionId, messages, toolHistory, tools:tools.map(t=>t.name).sort(),
         results:messages.filter(m => m.role === 'tool').map(m=>m.content[0].text),
         history: user.map(m => m.content[0].text),
         roles: roles.map(m => [m.source.expert, m.source.version]), instructions: roles.map(m=>m.content[0].text) })
@@ -85,10 +85,11 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
         yield {type:'finish',reason:{kind:'stop'}}
         return
       }
+      const text = replies.shift() ?? '收到'
       await pause(5)
       yield {type:'block-start',index:0,blockType:'text'}
-      yield {type:'text-delta',index:0,text:'收到'}
-      yield {type:'block-end',index:0,block:{type:'text',text:'收到'}}
+      yield {type:'text-delta',index:0,text}
+      yield {type:'block-end',index:0,block:{type:'text',text}}
       yield {type:'finish',reason:{kind:'stop'}}
     }
   }
@@ -130,7 +131,7 @@ test('真实 Harness 在发送后切换专家，排队消息仍按提交时的�
   workbench.remove('haihe')
   await Promise.all([first, second, send('普通提问')])
   assert.deepEqual(requests.map(r => r.roles), [
-    [['handbook-designer','1.0.0']], [['resource-coordinator',versionOf('resource-coordinator')]], [],
+    [['handbook-designer',versionOf('handbook-designer')]], [['resource-coordinator',versionOf('resource-coordinator')]], [],
   ])
   assert.match(requests[0].instructions[0], /研学手册设计师/)
   assert.match(requests[1].instructions[0], /研学资源计调师/)
@@ -146,7 +147,7 @@ test('两个项目同时发送，模型分别收到本会话的历史、专家�
   await Promise.all([a.send('桥梁观察'), b.send('场馆轮转')])
   const byId = Object.fromEntries(requests.map(r => [r.sessionId, [r.history, r.roles]]))
   assert.deepEqual(byId, {
-    a: [['桥梁观察'], [['handbook-designer','1.0.0']]],
+    a: [['桥梁观察'], [['handbook-designer',versionOf('handbook-designer')]]],
     b: [['场馆轮转'], [['resource-coordinator',versionOf('resource-coordinator')]]],
   })
 })
@@ -185,7 +186,7 @@ test('网络中断后连续两次继续，沿用原任务专家和版本，切�
   a.workbench.remove('haihe')
   await a.retry()
   await a.prompt('普通咨询')
-  const original = [['handbook-designer', '1.0.0']]
+  const original = [['handbook-designer', versionOf('handbook-designer')]]
   assert.deepEqual(requests.map(r => r.roles), [original, original, original, []])
   assert.deepEqual(requests.at(-1).history, ['先列提纲', '普通咨询'])
 })
@@ -305,7 +306,7 @@ test('同一实例发现第八个包、隔离损坏包、升级和移除，重�
   await assert.rejects(a.prompt('下架后'), /专家任务/)
   a.workbench.summon('cost-estimator')
   await a.prompt('第三轮')
-  assert.deepEqual(requests.map(r => r.roles[0]), [[id,'1.0.0'],[id,'1.0.0'],[id,'2.0.0'],['cost-estimator','1.0.0']])
+  assert.deepEqual(requests.map(r => r.roles[0]), [[id,'1.0.0'],[id,'1.0.0'],[id,'2.0.0'],['cost-estimator',versionOf('cost-estimator')]])
   assert.deepEqual(requests.slice(0,3).map(r=>r.tools), [[read],[read],[write]])
   assert.match(requests[1].instructions[0], /原版内部教案/)
   assert.match(requests[2].instructions[0], /新版内部教案/)
@@ -315,18 +316,51 @@ test('同一实例发现第八个包、隔离损坏包、升级和移除，重�
 const read = 'study_planning_get', write = 'study_planning_write_handbook'
 const generate = 'study_make_handbook_document', outside = 'session_send_message'
 
-function registerTools(ctx, names) {
+function registerTools(ctx, names, result = '已完成') {
   const executed = []
   for (const name of names) ctx.tools.register(defineTool({
     name, description:name, parameters:{projectId:{type:'string'}},
     output:{schema:{type:'string'}, render:(_args,value) => [{type:'text',text:value}]},
     async execute(_args, {agent}) {
       executed.push([name, ctx.bail('study-experts/active-role', {agent})])
-      return '已完成'
+      return result
     },
   }))
   return executed
 }
+
+test('跨岗位、跨项目及移除后仅继承用户原文，不把旧工具结果、回答或摘要交给新任务', async t => {
+  const {ctx, open, requests} = await harness(t, [], 0, {
+    calls:[[read], null, [[read, {projectId:'p2'}]]], replies:['核算结果八百七十六', '这个项目的内部结论', '本次教案', '普通回答'],
+  })
+  let project = 'p1'
+  ctx.on('study-experts/bound-project', () => project)
+  ctx.on('study-experts/authorize-tool', () => true)
+  registerTools(ctx, [read], '内部成本87654')
+  const a = await open('museum')
+  a.workbench.summon('cost-estimator')
+  await a.prompt('核算成本')
+  assert.deepEqual(requests.at(-1).results, ['内部成本87654'])
+  project = 'p2'
+  await a.prompt('核算新项目')
+  assert.doesNotMatch(JSON.stringify(requests[2].messages), /tool-call|内部成本87654|八百七十六/)
+  assert.deepEqual(requests.at(-1).results, ['内部成本87654'])
+  a.agent.session.append('user/message', createUserMessage({
+    source:{kind:'compact-checkpoint',compactionId:crypto.randomUUID()}, content:[{type:'text',text:'旧成本摘要'}],
+  }), {surfaceOp:'append'})
+  a.workbench.summon('course-designer')
+  await a.prompt('设计课程')
+  assert.deepEqual(requests.at(-1).history, ['核算成本', '核算新项目', '设计课程'])
+  a.workbench.remove('museum')
+  await a.prompt('普通咨询')
+  await a.prompt('继续咨询')
+  for (const request of requests.slice(4)) {
+    assert.doesNotMatch(JSON.stringify(request.messages), /tool-call|内部成本87654|八百七十六|内部结论|旧成本摘要|本次教案/)
+  }
+  assert.match(JSON.stringify(requests.at(-1).messages), /普通回答/)
+  const history = JSON.stringify(a.agent.session.deriveMessages())
+  for (const text of ['内部成本87654', '八百七十六', '内部结论', '旧成本摘要', '本次教案']) assert.ok(history.includes(text))
+})
 
 test('模型仅看到岗位清单内的可用工具，切换和移除不影响已排队消息', async t => {
   const {ctx,open,requests} = await harness(t)
@@ -410,7 +444,8 @@ test('发送时绑定可信项目，重试和执行前各自复核，旧任务�
   await a.prompt('新任务')
   assert.match(requests[3].instructions[0], /p2/)
   assert.deepEqual(requests[3].tools,[write])
-  assert.match(requests[4].results[1], /项目关联已变化/)
+  assert.equal(requests[4].results.length, 1)
+  assert.match(requests[4].results[0], /项目关联已变化/)
   assert.deepEqual(executed, [])
   projectId = undefined
   await a.prompt('咨询')

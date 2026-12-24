@@ -89,12 +89,13 @@ test('运维检查返回可用列表和隔离原因，目录恢复后消除重�
 
 test('计调查路线需先读策划并按写入管控，物料专家不接收任意文件路径', () => {
   const catalog = createCatalog()
-  catalog.refresh()
-  const resource = catalog.active('resource-coordinator', '1.0.1').manifest.tools
+  const { cards } = catalog.refresh()
+  const toolsFor = (id: string) => catalog.active(id, cards.find(card => card.id === id)!.version).manifest.tools
+  const resource = toolsFor('resource-coordinator')
   assert.ok(resource.read.includes('study_planning_get'))
   assert.ok(!resource.read.includes('study_planning_query_route'))
   assert.deepEqual(resource.write, ['study_planning_query_route'])
-  const material = catalog.active('material-designer', '1.0.1').manifest.tools
+  const material = toolsFor('material-designer')
   assert.deepEqual(material.write, [])
   assert.deepEqual(material.generate, ['study_generate_approved_image'])
 })

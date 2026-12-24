@@ -1,3 +1,4 @@
+import type { ProjectDetail } from './study-api.ts'
 import type { SessionLinks } from './workspace-links.ts'
 
 interface ToolRequest {
@@ -9,9 +10,22 @@ interface ToolRequest {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    'study-experts/active-role'(request: { agent: object }): string | undefined
     'study-experts/authorize-tool'(request: ToolRequest): true | string
     'study-experts/bound-project'(request: { sessionId: string }): string | undefined
   }
+}
+
+// 后端项目还含账号、租户和自由填写的备注。结构化回执与模型正文来自同一份筛选结果。
+export function materialProject({ project, materials }: ProjectDetail) {
+  function pick<T extends object>(row: T, keys: (keyof T)[]) {
+    return Object.fromEntries(keys.filter(key => ['string', 'number'].includes(typeof row[key])).map(key => [key, row[key]]))
+  }
+  const view = {
+    project: pick(project, ['projectId', 'name', 'school', 'theme', 'activityDate', 'location', 'audience', 'headcount']),
+    materials: materials.map(row => pick(row, ['id', 'materialId', 'quantity', 'status'])),
+  }
+  return { ...view, expertText: JSON.stringify(view) }
 }
 
 // 只信任工作台已记录的唯一关联。导航使用的历史回填和全局焦点不能授予项目权限。

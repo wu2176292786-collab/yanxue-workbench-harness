@@ -189,3 +189,22 @@ test('课程师修改已有行程先核对同版原类型，不能把交通改�
   await run(undefined, 'update', { expectedRevision: 7, itinerary: { upsert: [{ itemId: 'it_2', title: '乘车' }] } })
   assert.deepEqual(methods, ['GET', 'PATCH', 'PATCH', 'PATCH'])
 })
+
+test('省略货币符号的报价和匹配成本行的单价、小计仍隐藏，教学数量与日期保留', async () => {
+  const run = fixture({ ...snap, budget: { ...snap.budget, subtotals: { bi_1: 175308 } },
+    proposal: [{ key: 'm05', title: '学习目标', section: {
+      content: '门票 876.54\n门票合计 1,753.08\n内部报价：876.54\n车费 381\n门票 60 张，6 月 15 日观察水鸟。\n人均 2 张记录纸。',
+    } }] })
+  const result = await run('course-designer', 'get', { includeProposal: true })
+  assert.doesNotMatch(JSON.stringify(result), /876|753|381/)
+  assert.match(result.text, /门票 60 张，6 月 15 日观察水鸟。/)
+  assert.match(result.text, /人均 2 张记录纸。/)
+})
+
+test('未知岗位不能借用课程修改或读取手册，拒绝发生在请求业务后端之前', async () => {
+  const methods: string[] = []
+  const run = fixture(snap, 200, methods)
+  await assert.rejects(run('unknown', 'update', { expectedRevision: 7, itinerary: { upsert: [{ kind: 'course' }] } }), /权限/)
+  await assert.rejects(run('unknown', 'get_handbook', { audience: 'teacher' }), /权限/)
+  assert.deepEqual(methods, [])
+})

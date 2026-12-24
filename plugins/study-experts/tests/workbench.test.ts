@@ -5,6 +5,7 @@ import { createExpertWorkbench } from '../src/client/workbench.ts'
 import { createCatalog } from '../src/host/catalog.ts'
 const official = createCatalog().refresh().cards
 const cards = () => official
+const versionOf = (id: string) => official.find(card => card.id === id)!.version
 
 function workspace(draft = '') {
   const chat = { project: '海河', draft, attachments: ['已确认方案.pdf'] }
@@ -61,8 +62,8 @@ test('发送时保存专家标识和版本，切换不改变已发请求，移�
   workbench.summon('handbook-designer')
   const sent = workbench.submission('A')
   workbench.summon('resource-coordinator')
-  assert.equal(sent, 'study-expert/v1/A/handbook-designer/1.0.0/')
-  assert.equal(workbench.submission('A'), 'study-expert/v1/A/resource-coordinator/1.0.1/')
+  assert.equal(sent, `study-expert/v1/A/handbook-designer/${versionOf('handbook-designer')}/`)
+  assert.equal(workbench.submission('A'), `study-expert/v1/A/resource-coordinator/${versionOf('resource-coordinator')}/`)
   assert.equal(workbench.submission('B'), '')
   workbench.remove('A')
   assert.equal(workbench.submission('A'), '')
@@ -120,7 +121,7 @@ test('同一标签页恢复对话时记得选中的专家，移除后刷新不�
   const restored = connect()
   assert.equal(restored.selected('A')?.name, '研学手册设计师')
   assert.equal(restored.selected('B'), undefined)
-  assert.equal(restored.submission('A'), 'study-expert/v1/A/handbook-designer/1.0.0/')
+  assert.equal(restored.submission('A'), `study-expert/v1/A/handbook-designer/${versionOf('handbook-designer')}/`)
   assert.deepEqual([...entries.values()], ['handbook-designer'])
   restored.remove('A')
   assert.equal(connect().selected('A'), undefined)
