@@ -192,10 +192,13 @@ test('生图失败：错误明示已领取派单、不要重试', async t => {
     [sheetPath]: { json: sheetOf(runOf()) },
     [dispatchPath]: { json: dispatchPayload() },
   })
+  let attempts = 0
   const h = host(t, be.base, {
-    generate_image: { parameters: genSchema, execute: async () => { throw new Error('上游 500') } },
+    generate_image: { parameters: genSchema, execute: async () => { attempts++; throw new Error('上游 500') } },
   })
   await assert.rejects(h.call({ projectId: PROJECT, rowId: ROW }), /已领取派单，但生图提交失败：上游 500。不要重试/)
+  assert.equal(be.hits[dispatchPath], 1)
+  assert.equal(attempts, 1)
 })
 
 test('参考主视觉：走 edit_image 并带 source_path', async t => {
