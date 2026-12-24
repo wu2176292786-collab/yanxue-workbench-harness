@@ -49,3 +49,19 @@ test('课程卡显示待处理申请与操作记录，按服务端授权提供�
   assert.match(show(true, 'rejected'), /申请已拒绝/)
   assert.match(show(false, 'unlocked'), /整课已解锁/)
 })
+
+test('课程卡显示场馆同场人数、实际容量、独立档期及核实入口', () => {
+  for (const [capacity, availability, expected] of [[null, 'unknown', '容量待核实'], [80, 'confirmed', '容量不足'], [120, 'pending', '容量满足']]) {
+    const ctx = { issuesFor: () => [], snap: { requirements: {}, quality: { issues: [] }, tripDays: 1,
+      itinerary: [{ day: 1, itemId: 'it_b', kind: 'course', title: '辨鸟', startAt: '11:20', endAt: '12:00',
+        groupId: '甲', groupEvidence: '轮转表', groupSize: 60 }],
+      venues: [{ itemId: 'it_b', name: '候鸟馆', date: '2027-04-12', attending: 120, capacity, availability }],
+    } } as unknown as StudioCtx
+    const html = renderToStaticMarkup(createElement(CurriculumStage, { ctx }))
+    assert.match(html, /甲.*60 人.*候鸟馆.*120 人/)
+    assert.ok(html.includes(String(expected)))
+    assert.ok(html.includes(availability === 'confirmed' ? '档期已确认' : '档期待核实'))
+    assert.match(html, /核对场馆/)
+    assert.doesNotMatch(html, /可正式交付/)
+  }
+})

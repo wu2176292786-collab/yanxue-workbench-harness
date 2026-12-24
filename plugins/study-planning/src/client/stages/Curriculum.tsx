@@ -201,6 +201,17 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
       {item.kind === 'course' && <CourseProtection item={item} />}
       <IssueNotes issues={issues} />
       <GroupEditor item={item} ctx={ctx} disabled={disabled} />
+      {ctx.snap.venues?.filter(v => v.itemId === item.itemId).map(v => {
+        const status = !v.attending || !v.capacity ? '容量待核实' : v.attending > v.capacity ? '容量不足' : '容量满足'
+        return <div key={v.name} className="sp-callout">
+          <b>{v.name} · {v.date || '日期待核实'}</b>
+          <p>{v.attending ? `同时入场${v.incomplete ? '至少' : ''} ${v.attending} 人` : '入场人数待核实'}
+            {' · '}{status}{v.capacity && `（上限 ${v.capacity} 人）`}
+            {' · '}{v.availability === 'confirmed' ? '档期已确认' : v.availability === 'unavailable' ? '档期不可用' : '档期待核实'}</p>
+          <p>{v.reason || v.basis}</p>
+          <button type="button" className="sp-btn small" disabled={disabled} onClick={() => ctx.goto('resources')}>核对场馆</button>
+        </div>
+      })}
       {ctx.snap.transfers?.filter(leg => leg.toId === item.itemId).map(leg =>
         <TransferCard key={leg.fromId} leg={leg} ctx={ctx} disabled={disabled} />)}
     </div>
