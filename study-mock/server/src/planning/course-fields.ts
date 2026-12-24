@@ -34,7 +34,7 @@ export function recordCourseFields(
   }
 }
 
-function restrictionFor(before: ItineraryItem, field: CourseField): CourseRestriction['reason'] | undefined {
+export function restrictionFor(before: ItineraryItem, field: CourseField): CourseRestriction['reason'] | undefined {
   const source = before.fieldSources?.[field];
   if (source === 'user') return 'manual';
   if (source !== 'agent' && !(source === 'empty' && before[field] == null)) return 'unknown';

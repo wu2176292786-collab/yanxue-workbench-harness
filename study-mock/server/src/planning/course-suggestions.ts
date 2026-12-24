@@ -4,7 +4,7 @@ import { applyPatch, beijingDay, stageGate } from './service.ts';
 import { assertCourseFeasible } from './course-checks.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { CourseDraftStore, DraftScope } from './course-draft-store.ts';
-import type { CourseRestriction } from './course-fields.ts';
+import { restrictionFor, type CourseRestriction } from './course-fields.ts';
 import { HttpError } from '../errors.ts';
 import { COURSE_LABELS, PROPOSAL_MODULE_BY_KEY, normalizeItineraryItem, type CourseField, type PlanningDoc } from './model.ts';
 
@@ -41,6 +41,7 @@ export async function checkPendingBatch(store: CourseDraftStore, projectId: stri
   if (previous && (!('digest' in previous) || previous.digest !== batch.digest)) {
     throw new HttpError(409, 'course_batch_conflict', '课程修改批次不匹配，请核对原修改内容与版本。');
   }
+  return previous;
 }
 
 export async function keepSuggestion(store: CourseDraftStore, batch: Batch, current: PlanningDoc,
@@ -82,6 +83,20 @@ export async function keepSuggestion(store: CourseDraftStore, batch: Batch, curr
   if (!await store.replace(key, null, draft)) await checkPendingBatch(store, current.projectId, batch);
 }
 
+export function suggestionView({ digest, changes, ...draft }: CourseSuggestion, doc: PlanningDoc) {
+  return { ...draft, reviewRevision: doc.revision, changes: changes.map(change => {
+    if (!('itemId' in change || 'section' in change)) return { ...change, conflict: false };
+    const row = 'itemId' in change ? doc.itinerary.find(i => i.itemId === change.itemId && i.kind === 'course') : undefined;
+    if ('itemId' in change && !row) return { ...change, unavailable: true, conflict: true };
+    const current = 'section' in change ? doc.proposal[change.section]?.content ?? '' : row![change.field];
+    const restriction = 'section' in change ? change.restriction : restrictionFor(row!, change.field);
+    const conflict = change.original !== current || restriction !== change.restriction;
+    // 发生冲突时，原勾选失效。只有查看过当前项目版本的新选项才能提交。
+    const id = conflict ? createHash('sha256').update(JSON.stringify([digest, change.id, doc.revision])).digest('hex') : change.id;
+    return { ...change, id, restriction, current, conflict };
+  }) };
+}
+
 export type SuggestionDecision = { key: DraftScope; before: CourseSuggestion; after: CourseSuggestion | null };
 
 export async function decideSuggestion(access: { suggestions: CourseSuggestion[]; store: CourseDraftStore; key: DraftScope },
@@ -95,17 +110,21 @@ export async function decideSuggestion(access: { suggestions: CourseSuggestion[]
   const before = suggestions.find(s => s.taskId === taskId);
   if (!before || before.expiresAt <= now) throw new HttpError(404, 'draft_unavailable', '这批建议已处理或已失效。');
   if (before.version !== version) throw conflict();
-  const ids = selected === undefined ? before.changes.map(c => c.id) : selected;
+  const view = suggestionView(before, doc);
+  const ids = selected === undefined ? view.changes.map(c => c.id) : selected;
   if (!Array.isArray(ids) || !ids.length) throw invalid();
-  const chosen = before.changes.filter(c => ids.includes(c.id));
+  const chosen = before.changes.filter((_, i) => ids.includes(view.changes[i]!.id));
+  if (action === 'accept' && view.changes.some(c => c.conflict &&
+      (selected === undefined || ('unavailable' in c && ids.includes(c.id)) || chosen.length !== ids.length))) {
+    throw new HttpError(409, 'draft_conflict', '课程已变更，请核对当前内容并重新勾选。已删除或转为其他行程的课程无法采纳。');
+  }
   if (chosen.length !== ids.length) throw invalid();
-  const changes = before.changes.filter(c => !ids.includes(c.id));
+  const changes = before.changes.filter(c => !chosen.includes(c));
   const after = changes.length ? { ...before, version: randomUUID(), changes } : null;
   if (action === 'reject') {
     if (!await store.replace(key, before, after)) throw conflict();
     return null;
   }
-  if (before.baseRevision !== doc.revision) throw new HttpError(409, 'revision_conflict', '项目已更新，请重新核对建议。');
   const upsert: Record<string, unknown>[] = [];
   const sections: Record<string, string> = {};
   for (const change of chosen) {
@@ -125,6 +144,5 @@ export async function decideSuggestion(access: { suggestions: CourseSuggestion[]
   const result = applyPatch(doc, patch, 'user', now);
   if (!result) throw conflict();
   assertCourseFeasible(result.doc, beijingDay(now));
-  if (after) after.baseRevision = result.doc.revision;
   return { doc: result.doc, extra: { impact: result.impact }, decision: { key, before, after } };
 }

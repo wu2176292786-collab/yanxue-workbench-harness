@@ -311,6 +311,7 @@ export interface CourseDraft {
 }
 type CourseValue = string | number | null
 export interface CourseSuggestion {
+  reviewRevision: number
   taskId: string
   version: string
   baseRevision: number
@@ -324,6 +325,9 @@ export interface CourseSuggestion {
     field?: string
     section?: string
     restriction?: 'manual' | 'unknown' | 'schedule' | 'confirm'
+    current?: CourseValue
+    unavailable?: boolean
+    conflict?: boolean
     original: CourseValue
     proposed: CourseValue | Record<string, CourseValue>
   }[]

@@ -14,8 +14,8 @@ process.env.AUTH_REQUIRED = 'false';
 import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 process.env.YX_DATA_DIR = mkdtempSync(join(tmpdir(), 'yx-planning-'));
@@ -694,7 +694,7 @@ test('停机期间过期的试拟课程在重启时清理，已保存课程、�
 
 const suggestionsPath = '/course-drafts/suggestions';
 async function pendingCourse(t) {
-  const { app, call, id } = await fresh();
+  const { app, call, id, build, base, planningFile } = await fresh();
   t.after(() => app.close());
   await call('POST', '/ahead', { expectedRevision: 0, through: 'curriculum' });
   const made = await call('PATCH', '', { expectedRevision: 1, itinerary: { upsert: [
@@ -707,7 +707,7 @@ async function pendingCourse(t) {
   assert.equal(response.json().error, 'course_confirmation_required', response.body);
   assert.doesNotMatch(response.body, /详记叶色|增加记录时间/);
   const list = async () => (await call('GET', suggestionsPath)).json().suggestions;
-  return { call, patch, list, itemId };
+  return { app, build, base, planningFile, call, patch, list, itemId };
 }
 
 test('整批暂停，只在本人工作台按字段对比建议，重试不新增草稿', async t => {
@@ -791,4 +791,105 @@ test('同一待确认批次不能替换原始建议或理由', async t => {
   const original = await list();
   assert.equal((await call('PATCH', '', { ...patch, courseReason: '其他理由' }, AGENT)).json().error, 'course_batch_conflict');
   assert.deepEqual(await list(), original);
+});
+
+test('同字段并发显示三值，旧选项和全部采纳均不能覆盖，复核后仍按查看版本提交', async t => {
+  const { call, patch, list, itemId } = await pendingCourse(t);
+  const payload = { ...patch, idempotencyKey: 'start-time', itinerary: { upsert: [{ itemId, startAt: '09:30' }] } };
+  await call('PATCH', '', payload, AGENT);
+  const review = async () => (await list()).find(s => s.changes[0].field === 'startAt');
+  const original = await review();
+  const edit = (expectedRevision, startAt) => call('PATCH', '', { expectedRevision,
+    itinerary: { upsert: [{ itemId, startAt, endAt: '11:00' }] } });
+  await edit(2, '10:00');
+  const latest = await review();
+  const [change] = latest.changes;
+  assert.deepEqual([latest.reviewRevision, change.original, change.current, change.proposed, change.conflict],
+    [3, '09:00', '10:00', '09:30', true]);
+  const submit = (selected, expectedRevision) => call('POST', suggestionsPath, { taskId: original.taskId,
+    version: original.version, action: 'accept', expectedRevision, selected });
+  assert.equal((await submit(undefined, 3)).statusCode, 409);
+  assert.equal((await submit([original.changes[0].id], 3)).statusCode, 409);
+  await edit(3, '10:10');
+  assert.equal((await submit([change.id], 3)).statusCode, 409);
+  assert.equal((await submit([change.id], 4)).statusCode, 409);
+  assert.equal((await call('GET', '')).json().itinerary[0].startAt, '10:10');
+  const reviewed = await review();
+  const result = await submit([reviewed.changes[0].id], reviewed.reviewRevision);
+  assert.equal(result.json().itinerary[0].startAt, '09:30');
+});
+
+test('重送原建议时，专家能区分同字段冲突和无关修改，用户可在最新版本只采纳未冲突项', async t => {
+  const { call, patch, list, itemId } = await pendingCourse(t);
+  await call('PATCH', '', { expectedRevision: 2, itinerary: { upsert: [{ itemId, location: '西门' }] } });
+  assert.equal((await call('PATCH', '', patch, AGENT)).json().error, 'course_review_updated');
+  const [review] = await list();
+  assert.ok(review.changes.every(c => !c.conflict));
+  await call('PATCH', '', { expectedRevision: 3, itinerary: { upsert: [{ itemId, endAt: '10:30' }] } });
+  const response = await call('PATCH', '', patch, AGENT);
+  assert.equal(response.json().error, 'course_review_conflict');
+  assert.doesNotMatch(response.body, /西门|10:30|详记叶色/);
+  const [latest] = await list();
+  const result = await call('POST', suggestionsPath, { expectedRevision: 4, taskId: latest.taskId,
+    version: latest.version, action: 'accept', selected: [latest.changes.find(c => !c.conflict).id] });
+  const [row] = result.json().itinerary;
+  assert.deepEqual([row.location, row.endAt, row.objective], ['西门', '10:30', '详记叶色']);
+  const [remaining] = await list();
+  assert.equal(remaining.changes[0].conflict, true);
+  assert.equal(remaining.baseRevision, 2);
+});
+
+test('新增课程采纳后进程中断，重启时只保留未采纳的字段，拒绝旧批次重放', async t => {
+  const { app, build, base, planningFile, call, patch, list, itemId } = await pendingCourse(t);
+  await call('PATCH', '', { ...patch, idempotencyKey: 'mixed-suggestion', itinerary: { upsert: [
+    { itemId, objective: '对比叶脉' }, { day: 1, startAt: '11:00', endAt: '11:30', title: '树叶拓印' },
+  ] } }, AGENT);
+  const draft = (await list()).find(d => d.changes.some(c => c.title === '树叶拓印'));
+  const dir = dirname(planningFile);
+  const file = join(dir, readdirSync(dir).find(name => name.endsWith('.drafts')));
+  const staleFile = readFileSync(file);
+  const action = { taskId: draft.taskId, version: draft.version, expectedRevision: 2, action: 'accept',
+    selected: [draft.changes.find(c => c.title === '树叶拓印').id] };
+  assert.equal((await call('POST', suggestionsPath, action)).statusCode, 200);
+  await app.close();
+  // 模拟项目日志已落盘、私有草稿文件尚未替换时断电。
+  writeFileSync(file, staleFile);
+  const reopened = build();
+  t.after(() => reopened.close());
+  const url = base + suggestionsPath;
+  const cards = (await reopened.inject({ method: 'GET', url, headers: A })).json().suggestions;
+  const remaining = cards.find(d => d.taskId === draft.taskId);
+  assert.deepEqual(remaining.changes.map(c => c.proposed), ['对比叶脉']);
+  const submit = payload => reopened.inject({ method: 'POST', url, headers: A, payload });
+  assert.equal((await submit({ ...action, expectedRevision: 3 })).statusCode, 409);
+  const saved = await submit({ taskId: draft.taskId, version: remaining.version, action: 'accept', expectedRevision: 3 });
+  assert.equal(saved.json().itinerary.length, 2);
+  assert.equal(saved.json().itinerary[0].objective, '对比叶脉');
+});
+
+test('删除、改为交通或草稿到期后，旧选择不能重建课程或覆盖新行程', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  for (const mode of ['remove', 'transfer', 'expire']) {
+    const { call: request, list, itemId } = await pendingCourse(t);
+    const call = (method, path, payload) => request(method, path, payload, {
+      authorization: 'Bearer ' + signToken('t_aaaaaaaaaaaaaaaa'),
+    });
+    const [before] = await list();
+    if (mode === 'expire') {
+      t.mock.timers.setTime(before.expiresAt);
+      assert.deepEqual((await call('GET', suggestionsPath)).json().suggestions, []);
+    } else {
+      const itinerary = mode === 'remove' ? { remove: [itemId] } : { upsert: [{ itemId, kind: 'transfer' }] };
+      await call('PATCH', '', { expectedRevision: 2, itinerary });
+      const [review] = await list();
+      assert.ok(review.changes.every(c => c.unavailable));
+    }
+    const latest = (await call('GET', '')).json();
+    const result = await call('POST', suggestionsPath, { taskId: before.taskId, version: before.version,
+      action: 'accept', selected: [before.changes[0].id], expectedRevision: latest.revision });
+    assert.equal(result.statusCode, mode === 'expire' ? 404 : 409, result.body);
+    assert.deepEqual((await call('GET', '')).json().itinerary, latest.itinerary);
+    t.mock.timers.setTime(start);
+  }
 });

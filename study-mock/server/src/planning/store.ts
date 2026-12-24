@@ -1,5 +1,5 @@
 import type { SuggestionDecision } from './course-suggestions.ts';
-import { fileDrafts, postgresDrafts, type CourseDraftStore } from './course-draft-store.ts';
+import { fileDrafts, postgresDrafts, type CourseDraftStore, type AcceptedSuggestion } from './course-draft-store.ts';
 /**
  * 策划文档存储，和项目存储同样的双驱动：
  *   JsonlPlanningStore     — data/planning.jsonl，每次写入追加一行完整文档，启动时回放（最后一行为准）
@@ -38,12 +38,13 @@ export interface PlanningStore {
   listByTenant(tenantId: string | null): Promise<PlanningDoc[]>;
 }
 
-interface Line { kind: 'put' | 'delete'; projectId: string; doc?: PlanningDoc; receipt?: CourseReceipt }
+interface Line { kind: 'put' | 'delete'; projectId: string; doc?: PlanningDoc; receipt?: CourseReceipt; accepted?: AcceptedSuggestion }
 
 export class JsonlPlanningStore implements PlanningStore {
   readonly drafts: CourseDraftStore;
   private readonly filePath: string;
   private docs = new Map<string, PlanningDoc>();
+  private accepted = new Map<string, Map<string, AcceptedSuggestion>>();
   private receipts = new Map<string, Map<string, CourseReceipt>>();
 
   async courseReceipt(projectId: string, batch: string) {
@@ -54,7 +55,7 @@ export class JsonlPlanningStore implements PlanningStore {
 
   constructor(filePath: string) {
     this.filePath = filePath;
-    this.drafts = fileDrafts(filePath);
+    this.drafts = fileDrafts(filePath, (projectId, version) => this.accepted.get(projectId)?.get(version));
     mkdirSync(dirname(filePath), { recursive: true });
     if (!existsSync(filePath)) return;
     // Index byte offsets rather than retaining every document in memory.
@@ -93,8 +94,14 @@ export class JsonlPlanningStore implements PlanningStore {
       this.docs.delete(line.projectId);
       this.positions.delete(line.projectId);
       this.receipts.delete(line.projectId);
+      this.accepted.delete(line.projectId);
     } else if (line.doc) {
       this.docs.set(line.projectId, line.doc);
+      if (line.accepted) {
+        const index = this.accepted.get(line.projectId) ?? new Map<string, AcceptedSuggestion>();
+        index.set(line.accepted.version, line.accepted);
+        this.accepted.set(line.projectId, index);
+      }
       if (line.receipt?.savedRevision === line.doc.revision && line.receipt) {
         const receipts = this.receipts.get(line.projectId) ?? new Map<string, CourseReceipt>();
         receipts.set(line.receipt.batch, line.receipt);
@@ -140,7 +147,10 @@ export class JsonlPlanningStore implements PlanningStore {
     const current = this.docs.get(doc.projectId)?.revision ?? 0;
     if (current !== expectedRevision) return false;
     const copy = structuredClone(doc);
-    const append = () => this.append({ kind: 'put', projectId: doc.projectId, doc: copy, receipt });
+    // 同一日志行只保留已采纳项的随机编号，避免把剩余草稿写入历史。
+    const accepted = decision && { version: decision.before.version, next: decision.after?.version,
+      ids: decision.before.changes.filter(c => !decision.after?.changes.some(d => d.id === c.id)).map(c => c.id) };
+    const append = () => this.append({ kind: 'put', projectId: doc.projectId, doc: copy, receipt, accepted });
     if (decision) return this.drafts.replace(decision.key, decision.before, decision.after, append);
     append();
     return true;
