@@ -3,7 +3,7 @@
  * 不改左侧导航和中间对话区，不新增一级页面；和「项目数据」「灵感库」一样是右侧栏的一个标签类型。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { PlanningStudio, type AskAgent, type Projection } from './Studio.tsx'
+import { PlanningStudio, type AskAgent, type DraftTarget, type Projection } from './Studio.tsx'
 import { STUDIO_CSS } from './styles.ts'
 
 export const TAB_ID = 'dsh-study-planning/studio'
@@ -20,6 +20,16 @@ export function apply(ctx: Context): void {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study-planning: stylesheet')
+
+  ctx.effect(() => {
+    const review = (event: Event) => {
+      const detail = (event as CustomEvent<{ row: DraftTarget; content: React.ReactNode }>).detail
+      if (!detail?.row) return
+      detail.content = <PlanningStudio target={detail.row} askAgent={() => 'failed'} />
+    }
+    window.addEventListener('study:review-course-draft', review)
+    return () => window.removeEventListener('study:review-course-draft', review)
+  }, 'study-planning: draft reminder')
 
   /**
    * 把一段话填进当前对话的输入框（接在已有草稿后面），由用户确认后发送。

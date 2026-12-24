@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { planningApi, type CourseSuggestion } from '../api.ts'
-import type { StudioCtx } from '../Studio.tsx'
+import type { DraftTarget, StudioCtx } from '../Studio.tsx'
 
 const restrictions = {
   manual: '人工修改过，需确认', unknown: '来源不明，默认保护', schedule: '影响行程或时长，需确认', confirm: '需用户确认',
@@ -42,11 +42,12 @@ export function SuggestionCard({ draft, busy, onDecision }: {
   </article>
 }
 
-export function CourseSuggestions({ ctx, disabled }: { ctx: StudioCtx; disabled: boolean }) {
+export function CourseSuggestions({ ctx, disabled, target }: { ctx: StudioCtx; target?: DraftTarget; disabled: boolean }) {
   const { projectId, revision } = ctx.snap
   const [suggestions, setSuggestions] = useState<CourseSuggestion[]>([])
   const [refresh, setRefresh] = useState(0)
   const [notice, setNotice] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(false)
   // 受保护字段暂停后策划版本不会变化，因此要独立刷新。
   useEffect(() => {
@@ -55,7 +56,11 @@ export function CourseSuggestions({ ctx, disabled }: { ctx: StudioCtx; disabled:
     const load = async () => {
       try {
         const result = await planningApi.courseSuggestions(projectId)
-        if (active) { setSuggestions(result.suggestions); setError(false) }
+        if (active) {
+          setSuggestions(result.suggestions.filter(d => !target || (d.taskId === target.taskId && d.expiresAt === target.expiresAt)))
+          setLoaded(true)
+          setError(false)
+        }
       } catch {
         if (active) { setSuggestions([]); setError(true) }
       }
@@ -63,7 +68,7 @@ export function CourseSuggestions({ ctx, disabled }: { ctx: StudioCtx; disabled:
     }
     void load()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, revision, refresh])
+  }, [projectId, revision, refresh, target])
   useEffect(() => {
     if (!suggestions.length) return
     const deadline = Math.min(...suggestions.map(d => d.expiresAt))
@@ -81,6 +86,7 @@ export function CourseSuggestions({ ctx, disabled }: { ctx: StudioCtx; disabled:
   }
   return <>
     <button type="button" className="sp-btn small" disabled={disabled} onClick={() => setRefresh(n => n + 1)}>刷新课程建议</button>
+    {target && loaded && !suggestions.length && !error && !notice && <p role="status">提醒已失效，建议已变更或已处理。</p>}
     {error && <p role="alert">无法读取课程建议，请核对登录及项目权限。</p>}
     {notice && <p role="status">{notice}</p>}
     {suggestions.map(draft => <SuggestionCard key={draft.version} draft={draft} busy={disabled} onDecision={decide(draft)} />)}

@@ -8,7 +8,7 @@ import { errText, planningApi, type CourseDraft, type ItineraryItem } from '../a
 import { TransferCard, GroupEditor } from './Transfer.tsx'
 import { KIND_LABEL, KIND_OPTIONS } from '../format.ts'
 import { Chip, EditForm, Empty, IssueNotes, SectionHead, type FormField } from '../parts.tsx'
-import type { StudioCtx } from '../Studio.tsx'
+import type { DraftTarget, StudioCtx } from '../Studio.tsx'
 
 const FIELDS: FormField[] = [
   { key: 'title', label: '名称', type: 'text', required: true, wide: true },
@@ -30,10 +30,11 @@ const dayLabel = (startDate: unknown, day: number): string => {
   return `${date.getUTCMonth() + 1}月${date.getUTCDate()}日 周${'日一二三四五六'[date.getUTCDay()]}`
 }
 
-export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
+export function CurriculumStage({ ctx, target }: { ctx: StudioCtx; target?: DraftTarget }) {
   const { snap } = ctx
   /** 正在编辑的条目编号，或 `new:<天>`。 */
   const [editing, setEditing] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const [drafts, setDrafts] = useState<CourseDraft[]>([])
   const [shared, setShared] = useState<SharedSummary[]>([])
   const [canShare, setCanShare] = useState(false)
@@ -45,16 +46,19 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
   const begin = (key: string) => { setBasis(snap.revision); setEditing(key); setResume(null) }
   const project = snap.projectId
   useEffect(() => {
+    if (target?.kind === 'suggestion') return
     let live = true
     void planningApi.drafts(project).then(result => {
       if (!live) return
       setDrafts(list => list.length ? list : result.drafts)
+      setLoaded(true)
+      if (target) return
       setShared(result.shared ?? [])
       setCanShare(result.canShare)
     })
       .catch(() => { if (live) setNotice('未能读取私有草稿，请检查登录和项目权限。') })
     return () => { live = false }
-  }, [project])
+  }, [project, target])
   useEffect(() => {
     if (!drafts.length && !resume) return
     const deadline = Math.min(resume?.expiresAt ?? Infinity, ...drafts.map(d => d.expiresAt))
@@ -136,13 +140,15 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
   const ask = () => ctx.askAgent(`请按策划工作台里项目 ${snap.projectId} 已有的需求，起草一份${snap.tripDays ? ` ${snap.tripDays} 天的` : ''}课程行程填进策划工作台：按天按时段安排课程、交通和用餐，每门课程写学习目标、教学活动和学习评价。场馆开放时间等没有核实的信息请在风险提示里写明待核实。`)
   const general = snap.quality.issues.filter(i => i.stage === 'curriculum' && i.ref === null)
 
+  const visible = target ? drafts.filter(d => d.taskId === target.taskId && d.expiresAt === target.expiresAt) : drafts
   return <section>
-    <SectionHead title="课程规划" sub={snap.tripDays ? `活动共 ${snap.tripDays} 天。时间重叠和排到活动天数之外的条目会被标出来。` : '还没有起止日期，先按天排；补上日期后会核对天数。'}
-      right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />
+    {!target && <SectionHead title="课程规划" sub={snap.tripDays ? `活动共 ${snap.tripDays} 天。时间重叠和排到活动天数之外的条目会被标出来。` : '还没有起止日期，先按天排；补上日期后会核对天数。'}
+      right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />请 Agent 起草行程</button>} />}
     {notice && <div className="sp-callout warn" role="alert">{notice}</div>}
-    <CourseSuggestions key={project} ctx={ctx} disabled={busy || !!resume || !!editing} />
+    {target && loaded && !visible.length && <p role="status">提醒已失效，草稿已变更或已处理。</p>}
+    {target?.kind !== 'course' && <CourseSuggestions key={project} ctx={ctx} target={target} disabled={busy || !!resume || !!editing} />}
     {shared.map(d => <SharedDraftCard key={d.taskId} project={project} summary={d} fields={FIELDS} />)}
-    {drafts.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
+    {visible.map(d => <DraftCard key={d.taskId} draft={d} busy={busy || !!resume || !!editing}
       expanded={expanded === d.taskId} onAction={mode => void action(d, mode)}>
       {canShare && <ShareControls key={d.version} project={project} draft={d} disabled={busy || !!resume || !!editing}
         onChange={updated => setDrafts(list => list.map(item => item.taskId === updated.taskId ? updated : item))} />}
@@ -150,6 +156,7 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
     {resume && resume.expiresAt > Date.now() && <EditForm title={`继续处理第 ${resume.day} 天课程（依据第 ${basis} 版）`} fields={FIELDS} busy={busy}
       initial={resume.values} onSave={save(resume.day, resume.itemId ?? undefined)}
       onKeep={keep(resume.day, resume.itemId ?? undefined)} onCancel={() => setResume(null)} />}
+    {!target && <>
     {general.map(i => <div key={i.id} className={`sp-callout ${i.severity === 'blocker' ? 'warn' : ''}`}>{i.message}</div>)}
     {Array.from({ length: days }, (_, index) => index + 1).map(day => {
       const items = snap.itinerary.filter(i => i.day === day)
@@ -176,6 +183,7 @@ export function CurriculumStage({ ctx }: { ctx: StudioCtx }) {
         ? '你确认过的需求都在「需求采集」里存着，随时点上面的阶段标签回去看。这里点某一天的「添加」手动排，或者请研学 Agent 按需求起草一版，再在这里调整。'
         : '点某一天的「添加」手动排，或者请研学 Agent 按需求起草一版，再在这里调整。'}
     </Empty>}
+    </>}
   </section>
 }
 

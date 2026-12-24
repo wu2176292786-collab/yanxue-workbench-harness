@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Bell, ChevronDown } from 'lucide-react'
 import { CreditsPill } from '../credits/CreditsPill.tsx'
 
-export function WorkspaceTopBar() {
+export function WorkspaceTopBar({ messages, showMessages }: { messages: number; showMessages: () => void }) {
   const [spaceOpen, setSpaceOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
 
@@ -26,8 +26,8 @@ export function WorkspaceTopBar() {
     </p>
     <div className="ws-top-right">
       <CreditsPill />
-      <button type="button" className="ws-icon-btn" disabled title="通知中心即将上线" aria-label="通知，功能即将上线">
-        <Bell size={18} aria-hidden />
+      <button type="button" className="ws-btn ws-btn-ghost" title="站内消息" aria-label="站内消息" onClick={showMessages}>
+        <Bell size={18} aria-hidden />{messages > 0 && <b>{messages}</b>}
       </button>
       <div className="ws-space-wrap" ref={wrap}>
         <button
