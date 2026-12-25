@@ -100,7 +100,7 @@ export function createProxyServer(options: ProxyServerOptions): Server {
       const mount = info.mounts[0];
       const rebuilt = info.labels["yx.spawner.owner"] === config.owner && info.labels["yx.spawner.historical"] === "true";
       if ((!previous && !rebuilt) ||
-          !matchesIdentity(grant, info.labels, previous) || !config.allowedImages.includes(info.image) ||
+          !matchesIdentity(grant, info.labels, previous) || info.image !== grant.image || !config.allowedImages.includes(info.image) ||
           info.name !== `yx-inst-${grant.instance}` || info.mounts.length !== 1 || !mount ||
           mount.Type !== "volume" || mount.Name !== grant.volume || mount.Destination !== "/data" || !mount.RW) return null;
       const volume = await inspectVolume(config.socketPath, grant.volume, config.upstreamTimeoutMs);
@@ -256,7 +256,7 @@ export function createProxyServer(options: ProxyServerOptions): Server {
       }
       // Docker would implicitly create a missing volume, or reuse an existing
       // foreign one. The validated request contains exactly one /data bind.
-      const create = verdict.body as { Env?: string[]; Labels: Record<string,string>; HostConfig: { Binds: [string] } };
+      const create = verdict.body as { Image: string; Env?: string[]; Labels: Record<string,string>; HostConfig: { Binds: [string] } };
       const volumeName = create.HostConfig.Binds[0].split(":")[0]!;
       const volume = await inspectVolume(config.socketPath, volumeName, config.upstreamTimeoutMs);
       const binding = volume?.labels["yx.adopted-tenant-id"];
@@ -264,7 +264,7 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         g.instance === create.Labels["yx.instance-id"] ||
         g.tenant === (create.Labels["yx.tenant-id"] ?? create.Labels["yx.adopted-tenant-id"]));
       const allowed = volume && volume.name === volumeName && (grant
-        ? matchesVolume(grant, volume) && matchesIdentity(grant, create.Labels) &&
+        ? create.Image === grant.image && matchesVolume(grant, volume) && matchesIdentity(grant, create.Labels) &&
           create.Env?.includes(`YX_TENANT_ID=${grant.tenant}`) && create.Env.includes(`YX_INSTANCE_ID=${grant.instance}`) &&
           await exclusiveMount(config.socketPath, volumeName, config.upstreamTimeoutMs)
         : ownerMatches(volume.labels, config) &&

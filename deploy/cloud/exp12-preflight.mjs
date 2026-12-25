@@ -20,7 +20,21 @@ function immutableBind(service, target) {
   return !!target && matches.length === 1 && matches[0].type === 'bind' && matches[0].read_only === true
 }
 
-export function verify({services, networks}, ref) {
+function sameMounts(service, volumes, expected, root) {
+  if (!expected?.some(v => v.target === root && !v.read_only)) return false
+  const actual = service.volumes.filter(v => v.target === root || v.target.startsWith(root + '/'))
+  if (actual.length !== expected.length) return false
+  return expected.every(({type, source, target, read_only}) => {
+    const matches = actual.filter(v => v.target === target)
+    if (matches.length !== 1) return false
+    const [v] = matches
+    const name = type === 'volume' ? volumes?.[v.source]?.name : v.source
+    return !!source && name === source && v.type === type && !v.volume?.subpath &&
+      (v.read_only ?? false) === read_only
+  })
+}
+
+export function verify({services, networks, volumes}, ref) {
   const failures = []
   function check(ok, reason) { if (!ok) failures.push(reason) }
   const scheduler = services.spawner, proxy = services['docker-api-proxy'], backend = services['study-backend']
@@ -31,6 +45,9 @@ export function verify({services, networks}, ref) {
       config.instances.deskPilot && s.YX_INSTANCE_CATALOG_TOKEN, 'pilot-only')
     check(equal(config.instances.prewarmHoldIds.slice().sort(),ref.heldPool.slice().sort()), 'held-pool')
   } catch { failures.push('scheduler-config') }
+  check(s.YX_PLATFORM_DIR === '/etc/yx/agent-config' && b.YX_DATA_DIR === '/data' &&
+    sameMounts(scheduler, volumes, ref.mounts?.spawner, s.YX_PLATFORM_DIR) &&
+    sameMounts(backend, volumes, ref.mounts?.backend, '/data'), 'data-mounts')
   const pins = [ref.defaultImage, ref.canaryImage]
   check([...pins,scheduler.image,proxy.image,backend.image].every(value => image.test(value)) &&
     pins[0] === s.YX_INSTANCE_IMAGE && pins[1] === s.YX_INSTANCE_CANARY_IMAGE_ID &&
@@ -92,7 +109,10 @@ export function verifyInventory({services}, ref) {
     const info = lstatSync(grant.source)
     if (!info.isFile() || info.size>1_048_576 || (info.mode & 0o777)!==0o400 ||
         hash(readFileSync(grant.source))!==ref.grantsDigest) throw Error()
-    readGrants(grant.source,p.environment.YX_PROXY_OWNER)
+    const grants = readGrants(grant.source,p.environment.YX_PROXY_OWNER)
+    if (grants.some(g => g.image !== (g.instance === ref.pilotInstance ? ref.canaryImage : ref.defaultImage))) {
+      throw Error()
+    }
   } catch { failures.push('grants') }
   return failures
 }

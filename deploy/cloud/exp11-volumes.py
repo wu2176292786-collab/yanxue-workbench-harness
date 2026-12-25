@@ -282,6 +282,18 @@ def volume_grants(state, result):
         values = [r[index] for r in live if r[index]]
         if len(values) != len(set(values)):
             raise ValueError("ambiguous binding")
+    default = docker("image", "inspect", env["YX_INSTANCE_IMAGE"], "--format", "{{.Id}}")
+    pin = env.get("YX_INSTANCE_CANARY_IMAGE_ID")
+    pilot = env.get("YX_DESK_PILOT_INSTANCE")
+    user = env.get("YX_INSTANCE_CANARY_USER_ID")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", default):
+        raise ValueError("invalid default image")
+    if any((pin, pilot, user, env.get("YX_DESK_PILOT_TENANT"), env.get("YX_STUDENT_A5_PILOT_USER_ID"))):
+        if (not re.fullmatch(r"sha256:[0-9a-f]{64}", pin or "") or not user or not pilot
+                or user != env.get("YX_STUDENT_A5_PILOT_USER_ID")
+                or not any(r[1] == pilot and r[2] == user and r[3] == env.get("YX_DESK_PILOT_TENANT")
+                           and r[6] and r[3] for r in live)):
+            raise ValueError("unverified pilot image binding")
     entries = []
     for name in sorted(volumes):
         retired = result[name] == "quarantine"
@@ -292,6 +304,7 @@ def volume_grants(state, result):
             raise ValueError("unexpected historical labels")
         entries.append({
             "volume": name, "created": vol["CreatedAt"], "instance": row[1],
+            "image": pin if row[1] == pilot else default,
             "tenant": row[3], "original": row[5] if mounts[name] else None,
             "mode": "use" if row[7] == "active" and result[name] in ("tenant", "adopted") else "hold",
         })
@@ -328,7 +341,7 @@ def verify_grants(state, result):
         if entry["original"]:
             c, = json.loads(docker("inspect", entry["original"]))
             host = c["HostConfig"]
-            if (c["Image"] not in images.split() or host["NetworkMode"] != network or
+            if (c["Image"] != entry["image"] or c["Image"] not in images.split() or host["NetworkMode"] != network or
                     host["Runtime"] != "runsc" or not host["ReadonlyRootfs"] or host["Privileged"] or
                     host["CapDrop"] != ["ALL"] or not any(
                         s.startswith("seccomp=") and s != "seccomp=unconfined"

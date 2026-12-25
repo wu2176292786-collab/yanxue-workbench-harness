@@ -4,6 +4,7 @@ import type { InspectedVolume } from "./backend.ts";
 
 export interface Grant {
   volume: string;
+  image: string;
   created: string;
   instance: string;
   tenant: string | null;
@@ -20,7 +21,8 @@ export function readGrants(path: string, owner: string): Grant[] {
   if (data.owner !== owner || !Array.isArray(data.volumes) || !data.volumes.length) throw Error();
   const grants: Grant[] = data.volumes;
   for (const g of grants) {
-    if (Object.keys(g).sort().join() !== "created,instance,mode,original,tenant,volume" ||
+    if (Object.keys(g).sort().join() !== "created,image,instance,mode,original,tenant,volume" ||
+        typeof g.image !== "string" || !/^sha256:[0-9a-f]{64}$/.test(g.image) ||
         typeof g.instance !== "string" || !INSTANCE_ID_PATTERN.test(g.instance) ||
         typeof g.created !== "string" || !Number.isFinite(Date.parse(g.created)) ||
         !(g.mode === "use" || g.mode === "hold") ||

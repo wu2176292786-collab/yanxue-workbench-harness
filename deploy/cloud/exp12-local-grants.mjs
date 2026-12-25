@@ -63,7 +63,7 @@ async function rehearse(adopted) {
   let id;
   try {
     const created = docker("volume", "inspect", volume, "--format", "{{.CreatedAt}}");
-    const grant = { volume, created, instance, tenant, original: null, mode: "use" };
+    const grant = { image, volume, created, instance, tenant, original: null, mode: "use" };
     docker(...run, "-v", volume + ":/data", "--entrypoint", "sh", image, "-c", 'echo "$1" >/data/check', "_", marker);
     const body = create(grant, image, "none", "");
     await withProxy(grant, async check => {

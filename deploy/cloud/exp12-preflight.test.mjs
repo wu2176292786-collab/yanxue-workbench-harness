@@ -74,9 +74,35 @@ test('control gate rejects a changed pin, socket, stale pool list, extra member 
     spawner:{ipv4_address:'172.32.40.2',mac_address:env.YX_EXP12_SPAWNER_MAC},
     backend:{ipv4_address:'172.32.40.11',mac_address:env.YX_EXP12_BACKEND_MAC},
     heldPool:[held], deskPaid:'on',
+    mounts:{
+      spawner:[{type:'bind',source:'/etc/yx/agent-config',target:'/etc/yx/agent-config',read_only:false}],
+      backend:[
+        {type:'volume',source:'yx-cloud_study-data',target:'/data',read_only:false},
+        {type:'volume',source:'yx-cloud_handbook-registry',target:'/data/registry',read_only:true},
+        {type:'volume',source:'yx-cloud_handbook-store',target:'/data/handbook-store',read_only:false},
+      ],
+    },
   }
   assert.deepEqual(verify(stack,ref),[])
+  for (const [service,target] of [['spawner','/etc/yx/agent-config'],['study-backend','/data']]) {
+    for (const mutate of [
+      v => v.source='/tmp/empty',
+      v => v.target+='/wrong',
+      v => v.read_only=true,
+      v => v.type='tmpfs',
+      v => v.volume={subpath:'empty'},
+    ]) {
+      const changed=structuredClone(stack)
+      mutate(changed.services[service].volumes.find(v=>v.target===target))
+      assert.ok(verify(changed,ref).includes('data-mounts'), service+' '+mutate)
+    }
+  }
+  const alias=structuredClone(stack)
+  alias.volumes['study-data'].name='yx-cloud_empty'
+  assert.ok(verify(alias,ref).includes('data-mounts'))
   for (const mutate of [
+    x => x['study-backend'].volumes.push({type:'bind',source:'/tmp',target:'/data/projects'}),
+    x => x.spawner.volumes.push({type:'bind',source:'/tmp',target:'/etc/yx/agent-config/plugins'}),
     x => x.spawner.environment.YX_INSTANCE_CANARY_IMAGE_ID=pin(),
     x => x.spawner.environment.YX_PREWARM_HOLD_IDS='inst_0000000000000000',
     x => x.spawner.environment.YX_INSTANCE_CATALOG_TOKEN=x.spawner.environment.YX_PLATFORM_CONFIG_TOKEN,
@@ -116,16 +142,19 @@ test('private preflight binds the grants file and retained service settings to t
   const proxy = stack.services['docker-api-proxy']
   proxy.volumes.find(v=>v.target.includes('grants')).source = path
   const grant = { owner:'yx-cloud',volumes:[{volume:'yx-prewarm-'+held+'-data', instance:held, original:key(),
-    tenant:null, mode:'hold', created:'2026-12-25T00:00:00Z'}] }
+    image:stack.services.spawner.environment.YX_INSTANCE_IMAGE, tenant:null, mode:'hold', created:'2026-12-25T00:00:00Z'}] }
   writeFileSync(path, JSON.stringify(grant), { mode:0o400 })
   const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex')
-  const ref = {grantsDigest:hash(grant),retained:{}}
+  const ref = {grantsDigest:hash(grant),retained:{},defaultImage:grant.volumes[0].image,
+    pilotInstance:stack.services.spawner.environment.YX_DESK_PILOT_INSTANCE,
+    canaryImage:stack.services.spawner.environment.YX_INSTANCE_CANARY_IMAGE_ID}
   for (const name of ['spawner','web-proxy','study-backend']) {
     const env = stack.services[name].environment
     const names = Object.keys(env).sort()
     ref.retained[name] = [names,hash(names.map(k=>env[k]))]
   }
   assert.deepEqual(verifyInventory(stack,ref),[])
+  assert.ok(verifyInventory(stack,{...ref,defaultImage:ref.canaryImage}).includes('grants'))
   stack.services.spawner.environment.YX_SESSION_SECRET=key()
   assert.ok(verifyInventory(stack,ref).includes('retained-settings'))
   chmodSync(path,0o600)
