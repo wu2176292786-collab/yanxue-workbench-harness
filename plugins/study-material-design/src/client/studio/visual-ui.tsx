@@ -39,14 +39,14 @@ export function ProjectHeader({ projectName, spec, onEdit, onCreate, busy }: {
   }
   if (!spec) {
     return <div className="yx-ms-project">
-      <div className="yx-ms-project-head"><b title={projectName}>{projectName}</b><span className="yx-ms-chip">还没有视觉规范</span></div>
-      <p className="yx-ms-hint">第一次生成物料时会自动创建一套；也可以<button type="button" className="yx-ms-link" disabled={busy} onClick={onCreate}>现在创建</button>。</p>
+      <div className="yx-ms-project-head"><b title={projectName}>{projectName}</b><span className="yx-ms-chip">未设风格</span></div>
+      <p className="yx-ms-hint">首次生成时自动创建，也可<button type="button" className="yx-ms-link" disabled={busy} onClick={onCreate}>现在创建</button>。</p>
     </div>
   }
   return <div className="yx-ms-project">
     <div className="yx-ms-project-head">
       <b title={projectName}>{projectName}</b>
-      <span className="yx-ms-chip">{spec.source === 'ai' ? 'AI 规范' : '已修改'} v{spec.revision}</span>
+      <span className="yx-ms-version" title={(spec.source === 'ai' ? '自动创建' : '已修改') + ' · 第 ' + spec.revision + ' 版'}>项目风格</span>
       <button type="button" className="yx-ms-icon-btn" title="编辑视觉规范" aria-label="编辑视觉规范" onClick={onEdit}><Pencil size={13} /></button>
     </div>
     <div className="yx-ms-project-spec">

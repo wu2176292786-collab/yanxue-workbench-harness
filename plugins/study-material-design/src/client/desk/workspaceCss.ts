@@ -16,9 +16,7 @@ export const workspaceCss=`
 .dw .md-head{padding:0 var(--pad);height:64px;gap:10px;flex:none;flex-wrap:nowrap;white-space:nowrap}
 .dw .md-head strong{font-size:17px;order:0}
 .dw .md-head strong svg{fill:none;background:#00796e;padding:7px;border-radius:10px;color:#fff}
-.dw .md-head:not(:has(.dw-sync))>select{margin-right:auto}
-.dw .md-head>select{font-size:14px;font-weight:600;max-width:min(25%,280px);border-radius:0;border:none;border-left:1px solid var(--md-line);order:1;padding:2px 12px;margin:0 0 0 6px;text-overflow:ellipsis}
-.dw .md-head button:not(.md-primary,.dw-review-open){padding:7px;border-color:transparent;color:var(--md-muted)}
+.dw .md-head>button:not(.md-primary,.dw-review-open){padding:7px;border-color:transparent;color:var(--md-muted)}
 .dw .md-head>button{order:3;flex:none}
 .dw .md-head>.dw-sync{order:2;color:var(--md-muted);opacity:1;font-size:12px;margin-right:auto}
 .dw .md-head>.dw-review-open{order:4;padding:9px 14px;font-weight:600}
@@ -213,13 +211,11 @@ export const workspaceCss=`
   .dw .dw-backdrop{position:absolute;inset:0;background:#172f3c60!important;z-index:6;width:100%;border:none;border-radius:0}
   .dw .md-head{flex-wrap:wrap;height:auto;min-height:54px;padding:7px 10px}
   .dw .md-head>.dw-removed{font-size:11px}
-  .dw .md-head>select{max-width:26%}
   .dw .dw-empty{padding:6cqw}
 }
 @container (max-width:655px){
   .dw .md-head strong{font-size:14px;margin-right:auto}
   .dw .md-head strong svg{width:16px;height:16px;padding:5px}
-  .dw .md-head>select{order:4;width:auto;max-width:42%;margin:0 auto 0 0;padding:2px 6px;font-size:12px}
   .dw .md-head>.dw-sync{order:5;margin:0;padding:2px;font-size:10px}
   .dw .md-head>.dw-removed{order:7}
   .dw .md-head>.dw-review-open,.dw .md-head>.dw-export{order:6;font-size:12px;padding:7px 9px}
@@ -240,7 +236,6 @@ export const workspaceCss=`
 }
 @container (max-width:379px){
   .dw .md-head>.dw-sync,.dw .dw-zoom>button,.dw .dw-tools button[aria-label=安全线]{display:none}
-  .dw .md-head>select{max-width:52%}
   .dw .dw-tools button{padding:4px}
 }
 `

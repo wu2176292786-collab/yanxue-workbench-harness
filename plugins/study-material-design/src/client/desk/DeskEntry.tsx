@@ -1,3 +1,5 @@
+import { ProjectPicker, ProjectList } from './ProjectPicker.tsx'
+import { projectPickerCss } from './projectPickerCss.ts'
 import { GenerationJobs } from './GenerationJobs.tsx'
 import { ArrowLeft, Maximize, Minimize, Moon, Layers, Sun, Image as ImageIcon } from 'lucide-react'
 import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -177,36 +179,35 @@ export function DeskEntry({ select, children }: Props) {
       throw err
     }
   }
-  if (mode === 'studio') return <div className="st-material-desk">
-    <button type="button" onClick={() => void enter(selected.current)}>返回物料设计台</button>
+  if (mode === 'studio') return <div className="st-material-desk yx-studio-frame" data-night={dark}>
     {doc && !checking && <GenerationJobs key={JSON.stringify([doc.projectId,doc.access.actorId])}
       doc={doc} run={run} reload={reload} entry="studio"/>}
-    {children}
+    <div className="yx-studio-main">
+      <header className="yx-studio-path">
+        <button type="button" title="返回物料设计台" aria-label="返回物料设计台" onClick={() => void enter(selected.current)}>
+          <ArrowLeft size={16}/><span>物料设计台</span>
+        </button>
+        <b>图像工作台</b>
+      </header>
+      {children}
+    </div>
   </div>
   const head = <>
       <strong><Layers size={20} strokeWidth={2.4}/>物料设计台</strong>
-      {doc && <select aria-label="切换项目" value={doc.projectId} onChange={e => void enter(e.target.value)}>
-        {data.projects.map(p => <option key={p.projectId} value={p.projectId}>{p.name}
-          {p.deskUpdatedAt ? ' · 最近编辑 ' + new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN') : ''}</option>)}
-      </select>}
+      {doc && <ProjectPicker current={doc.projectId} projects={data.projects} choose={id => void enter(id)}/>}
       <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}</button>
       <button ref={focusButton} type="button" title={focus?'退出专注（Esc）':'全屏专注'} aria-label={focus?'退出专注':'进入专注'} onClick={toggleFocus}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}</button>
       <button type="button" title="原图像工作台" aria-label="原图像工作台" onClick={openStudio}><ImageIcon size={16}/><span>图像工作台</span></button>
       <button type="button" aria-label="返回对话" title="返回对话" onClick={() => select(null)}><ArrowLeft size={16}/><span>返回对话</span></button>
     </>
   return <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{visibility: checking ? 'hidden' : 'visible'}}>
-    <style>{deskCss}</style>
+    <style>{deskCss + projectPickerCss}</style>
     {!doc && <header className="md-head">{head}</header>}
     {doc ? <ProjectDesk head={head} focus={focus} proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
       : data.projects.length ? <div className="md-home md-start">
         <h2>选择研学项目</h2>
         <p>选好项目后，可以做整套物料、单件设计或继续草稿。</p>
-        <div className="md-paths">
-          {data.projects.map(p => <button type="button" key={p.projectId} onClick={() => void enter(p.projectId)}>
-            {p.name}<small>{[p.school, p.activityDate, p.location].filter(Boolean).join(' · ')}</small>
-            {p.deskUpdatedAt && <small>最近编辑 {new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN')}</small>}
-          </button>)}
-        </div>
+        <ProjectList projects={data.projects} choose={id => void enter(id)}/>
       </div> : <div className="md-home md-start">
         <h2>还没有可用项目</h2>
         <p>先创建研学项目，或在原图像工作台自由创作。</p>

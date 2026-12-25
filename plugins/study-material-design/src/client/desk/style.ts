@@ -7,10 +7,8 @@ export const deskCss = `
 .md-head strong,.md-head button,.md-paths>button{display:flex;align-items:center;gap:6px}
 .md-head strong{font-size:18px;gap:10px}
 .md-head strong svg{background:#145df8;box-sizing:content-box;padding:7px;border-radius:8px;color:white;fill:white}
-.md-head>select{margin-right:auto;max-width:min(28%,230px);min-width:0;text-overflow:ellipsis}
-.md-head>button,.md-head>select,.md-paths>button{background:var(--md-paper);color:inherit;border:1px solid var(--md-line);border-radius:8px;padding:7px 10px;cursor:pointer;font:inherit;font-size:13px}
-.md-head>select{border:none;border-left:1px solid var(--md-line);border-radius:0;font-size:15px;font-weight:600;padding:4px 10px}
-.md-head>strong:not(:has(+select)){margin-right:auto}
+.md-head>button,.md-paths>button{background:var(--md-paper);color:inherit;border:1px solid var(--md-line);border-radius:8px;padding:7px 10px;cursor:pointer;font:inherit;font-size:13px}
+.md-head>strong:not(:has(+.dp-picker)){margin-right:auto}
 .md-home{padding:clamp(14px,2vw,32px);min-width:0;overflow-wrap:anywhere}
 .md-home h2{margin:0;font-size:22px}
 .md-home>p{color:var(--md-muted)}
@@ -49,14 +47,12 @@ export const deskCss = `
 .md-home[data-intro=false]>.md-paths button[aria-pressed=true]{background:var(--md-paper);color:var(--md-accent);box-shadow:0 1px 5px #1c418529}
 @container(min-width:1180px){
 .md-home[data-intro=false]>.md-paths{position:absolute;left:50%;top:10px;transform:translateX(-50%)}
-.md-head>select{max-width:min(17%,calc(50% - 395px))}
 }
 @container(max-width:780px){
 .md-head{gap:5px;padding:8px}
 .md-head strong{font-size:14px}
-.md-head>select{max-width:calc(100% - 122px);flex:1 0 calc(100% - 122px)}
-.md-head button:last-child{margin-left:auto}
-.md-head button,.md-head select{font-size:12px;padding:7px}
+.md-head>button:last-child{margin-left:auto}
+.md-head>button{font-size:12px;padding:7px}
 .md-home[data-intro=false]>.md-paths>button{padding:8px 5px;font-size:12px}
 .md-home[data-intro=false]>.md-paths svg{display:none}
 .md-home[data-intro=false]:not([data-view=brief]){flex:none}
@@ -73,7 +69,6 @@ export const deskCss = `
 .md-views button:hover,.md-output button:first-child:hover{color:var(--md-accent)}
 @container(min-width:1120px){
 .md-head:has(+.md-home[data-workspace=true]){padding-right:198px}
-.md-head:has(+.md-home[data-workspace=true])>select{max-width:calc(36cqw - 202px)}
 .md-home[data-workspace=true][data-intro=false]{display:grid;grid-template-columns:70px minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .md-home[data-workspace=true]>.md-paths{flex-direction:column;flex-wrap:nowrap;padding:14px 4px;border-right:1px solid var(--md-line);gap:10px}
 .md-home[data-workspace=true]>.md-paths>button{align-items:center;justify-content:center;font-size:12px;gap:6px;padding:10px 3px}

@@ -1,3 +1,4 @@
+import { STUDIO_FRAME_CSS } from './studioFrame.css.ts'
 import { BATCH_CSS } from './batch.css.ts'
 /** 图像工作台里物料库与物料面板的样式。物料设计台的布局仅作用于主区。 */
 export const MATERIAL_STUDIO_CSS = `
@@ -131,7 +132,7 @@ export const MATERIAL_STUDIO_CSS = `
 .yx-ms-field{display:flex;flex-direction:column;gap:4px}
 .yx-ms-field>span{display:flex;align-items:center;font-size:12px;opacity:.85}
 .yx-ms-field>span i{color:#D70015;font-style:normal}
-.yx-ms-field>span em{margin-left:auto;font-style:normal;font-size:11px;opacity:.55}
+.yx-ms-field>span em{margin-left:auto;font-style:normal;font-weight:400;font-size:11px;color:var(--yx-muted,var(--ig-fg-2))}
 .yx-ms-preview{display:flex;flex-direction:column;gap:5px}
 .yx-ms-preview-box{height:64px;display:flex;align-items:center;justify-content:center;padding:6px;border-radius:9px;background:repeating-conic-gradient(rgba(120,140,170,.10) 0 25%,transparent 0 50%) 0 0/12px 12px}
 .yx-ms-preview-box>div{max-width:100%;max-height:100%;border:1.5px solid #6A9BE0;border-radius:3px;background:rgba(234,241,251,.9)}
@@ -200,14 +201,46 @@ export const MATERIAL_STUDIO_CSS = `
 .dsh-ig-workbench-grid[data-yx-narrow="1"] .dsh-ig-canvas-toolbar.is-compact .dsh-ig-toolbar-divider{display:block}
 
 /* 还没生成时的画布：成品比例的虚线框 + 一句引导 */
-.yx-ms-stage{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;cursor:default;user-select:none;min-height:0}
-.yx-ms-artboard{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:2px dashed #8FB4E8;border-radius:10px;background:rgba(234,241,251,.55);color:#35588F;text-align:center;overflow:hidden;min-width:0;min-height:0}
-.yx-ms-artboard.is-wide{width:min(100%,760px);max-height:62%}
-.yx-ms-artboard.is-tall{height:min(62%,520px);max-width:100%}
-.yx-ms-artboard span{font-size:22px;line-height:1}
-.yx-ms-artboard b{font-size:14px}
-.yx-ms-artboard small{font-size:11.5px;opacity:.8;padding:0 8px}
-.yx-ms-stage-hint{margin:0;max-width:420px;text-align:center;font-size:13px;line-height:1.6;opacity:.78}
+/* 尺寸与状态放在成品框外。长条、竖版均按实际比例缩放。 */
+.yx-ms-stage{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:default;user-select:none;min-height:0;box-sizing:border-box;container-type:size;background:var(--yx-floor,var(--ig-bg-panel,#edf1f2));color:var(--yx-ink,var(--ig-fg))}
+.yx-size-proof{display:flex;flex-direction:column;align-items:center;gap:clamp(7px,3cqh,22px);justify-content:center;max-height:100%;min-height:0;width:92%;margin:0}
+.yx-size-proof figcaption{width:100%;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;column-gap:12px;font-size:13px;font-weight:600}
+.yx-size-proof figcaption span:last-child{font-weight:400;font-variant-numeric:tabular-nums;color:var(--yx-muted,var(--ig-fg-2))}
+.yx-proof-area{height:min(70cqh,var(--size-height));display:grid;place-items:center;width:100%;min-height:0;flex-shrink:1;container-type:size}
+.yx-proof-sheet{box-shadow:0 1px 3px #152a3512,0 8px 18px #152a3514;position:relative}
+.yx-proof-sheet svg{display:block;width:100%;height:100%;position:absolute;inset:0}
+.yx-proof-note,.yx-proof-blank{display:flex;align-items:center;justify-content:center;gap:7px;font-size:12px;color:var(--yx-muted,var(--ig-fg-2))}
+.yx-proof-note{flex-wrap:wrap;gap:4px 14px}
+.yx-proof-note span,.yx-proof-note button,.yx-proof-dialog button{display:inline-flex;align-items:center;gap:5px}
+.yx-proof-note button,.yx-proof-dialog button{color:var(--yx-accent,var(--ig-blue));background:transparent;border:none;border-radius:5px;padding:5px;font:inherit;cursor:pointer}
+.yx-proof-note button:hover,.yx-proof-dialog button:hover{background:var(--yx-paper,var(--ig-soft))}
+.yx-proof-dialog{width:96vw;max-width:none;max-height:96dvh;border:1px solid var(--ig-line);border-radius:12px;background:var(--yx-floor,var(--ig-bg-panel));padding:0;color:inherit;touch-action:auto}
+.yx-proof-dialog::backdrop{background:#0e232f82}
+.yx-proof-dialog header{background:var(--ig-bg);color:var(--ig-fg);display:flex;justify-content:space-between;align-items:center;padding:10px 18px;font-size:14px;border-bottom:1px solid var(--ig-line)}
+.yx-proof-zoom{container-type:size;display:grid;place-items:center;min-height:118px}
+.yx-proof-zoom>.yx-proof-area{width:94%;height:94%}
+.yx-proof-dialog footer{text-align:center;font-size:12px;line-height:1.7;word-break:break-word;user-select:text;padding:12px 20px 20px;color:var(--ig-fg-2)}
+.yx-proof-dialog footer b{display:block;font-size:16px;font-weight:600;color:var(--ig-fg);margin-bottom:4px}
+.yx-proof-blank{flex-direction:column;text-align:center}
+.yx-ms-stage .yx-ms-stage-btn{flex:none;margin:10px auto}
+.yx-ms-item-icon,.yx-ms-mini{flex:none}
+.yx-ms-item-icon{display:inline-flex;align-items:center;justify-content:center;min-height:19px}
+:is(.yx-ms-item-icon,.yx-ms-picker,.yx-ms-mini) svg{width:16px;height:16px;stroke-width:1.65;flex:none}
+.yx-ms-sheet-row[hidden]{display:none}
+.yx-ms-catalog{display:flex;flex:none;gap:5px;align-items:center;border-bottom:1px solid var(--ig-line)}
+.yx-ms-catalog button{flex:1;border:none;background:none;font:inherit;font-size:12px;cursor:pointer;color:var(--yx-muted,var(--ig-fg-2));padding:8px 0 10px}
+.yx-ms-catalog button[aria-pressed=true]{font-weight:600;color:var(--yx-accent,var(--ig-blue));box-shadow:inset 0 -2px currentColor}
+.yx-ms-catalog button span{font-size:11px;font-variant-numeric:tabular-nums}
+.yx-ms-catalog~div .yx-ms-sheet-head:not(:has(button)){display:none}
+.yx-ms-catalog~div .yx-ms-sheet-head b{display:none}
+.yx-ms-catalog~div .yx-ms-sheet-head{justify-content:flex-end}
+.yx-ms-billing-hint{font-size:11.5px;color:var(--yx-muted,var(--ig-fg-2));margin:0;line-height:1.45}
+.yx-ms-types{display:flex;flex-direction:column;gap:6px}
+.yx-ms-types>b{font-size:12px;padding:0 6px}
+.yx-ms-version{font-size:12px;flex:none;color:var(--yx-muted,var(--ig-fg-2))}
+.yx-ms-ratio{font-size:12px;line-height:1.6;color:var(--yx-warn,var(--ig-warn))}
+.yx-ms-ratio summary{cursor:pointer}
+.yx-ms-ratio p{margin:5px 0 0;color:var(--yx-muted,var(--ig-fg-2))}
 .yx-ms-stage-btn{height:34px;padding:0 16px;border:0;border-radius:9px;background:#EAF1FB;color:#35588F;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 
 /* 设置面板的新增部分 */
@@ -287,4 +320,5 @@ export const MATERIAL_STUDIO_CSS = `
 .dsh-ig-workbench-grid[data-yx-mode="material"] .dsh-ig-result-actions>p,
 .dsh-ig-workbench-grid[data-yx-mode="material"] .dsh-ig-result-meta{display:none}
 ${BATCH_CSS}
+${STUDIO_FRAME_CSS}
 `

@@ -7,11 +7,13 @@
  *
  * 交互主线：选物料 → 填内容 → 生成 → 挑一张 → 导出。任何时刻只有一个明显的下一步：
  * - 选了物料就切到「预览」画布并打开设置面板（预览画布自带生成中状态、结果操作和缩放）；
- * - 没生成时画布上是成品比例的虚线框和一句引导，不留空白；
+ * - 没生成时按成品比例展示尺寸示意，只排入标题；
  * - 宽度不够摆三栏时，物料库收成顶部的选择框，下面用「设置 / 画布 / 历史」页签切换。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, ChevronRight, Info, PanelLeftClose, PanelLeftOpen, Plus, Search, Sparkles, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
+import { MATERIAL_ICON } from './materialIcons.tsx'
+import { SizeProof } from './SizeProof.tsx'
 import { fetchCreditPricing } from '../credits/api.ts'
 import { MATERIALS, MATERIAL_BY_ID, defaultSizeIndex, materialsByGroup, ratioLabel, sizeLabel, type MaterialSize, type MaterialSpec, type SizeUnit } from './materials.ts'
 import { MATERIAL_PROMPTS, STYLE_CHOICES, buildPrompt, materialBrief, nearestRatio, paddingEdges, type FieldSpec, type ScenePlan } from './prompts.ts'
@@ -87,10 +89,6 @@ const useSheet = () => useSyncExternalStore(sheets.subscribe, sheets.getSnapshot
 export const SHEET_CHANGED = 'study:sheet-changed'
 const SHEET_POLL_MS = 5000
 
-const MATERIAL_ICON: Record<string, string> = {
-  keyvisual: '🌟', banner: '🚩', backdrop: '🖼️', flag: '🏳️', sign: '🪧', rollup: '📜', badge: '🪪', wristband: '➰', certificate: '📃',
-  award: '🏅', 'tent-card': '🔖', handbook: '📘', itinerary: '🗓️', checkin: '✅', poster: '📰', social: '📱',
-}
 /** ≥900 三栏；560–900 上面选择框、下面「设置 | 画布」两栏；更窄才用页签。 */
 const NARROW_WIDTH = 900
 const TABS_WIDTH = 560
@@ -126,6 +124,13 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const sections = useMemo(() => materialsByGroup(s.query), [s.query])
   const current = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
   const sheetSnap = useSheet()
+  const [catalog, setCatalog] = useState(false)
+  const hasSheet = !!sheetSnap.sheet?.items.length
+  const searching = !!s.query.trim()
+  const scroll = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { setCatalog(false) }, [scope?.epoch])
+  useLayoutEffect(() => { if (sheetSnap.activeRowId) setCatalog(false) }, [sheetSnap.activeRowId])
+  useLayoutEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [s.query, catalog])
 
   // 物料清单跟着当前项目走；回到窗口、或被告知清单变了，就重读一次；平时每隔几秒静默对一次。
   const sheetProject = scope ? scope.projectId : undefined
@@ -210,7 +215,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       void sheets.reload()
     }}
     onClose={clear => { setReview(false); if (clear) setSelection([]); else if (narrow) setMenu(true) }} />
-  const sheetBlock = (onPicked?: () => void) => <SheetBlock onLocate={deskAvailable ? openDesk : undefined} store={sheets} snap={sheetSnap} checkbox={row => eligible(row) ? checkbox(MATERIAL_BY_ID.get(row.materialId!)!, row) : null} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
+  const sheetBlock = (onPicked?: () => void) => <SheetBlock query={s.query} onLocate={deskAvailable ? openDesk : undefined} store={sheets} snap={sheetSnap} checkbox={row => eligible(row) ? checkbox(MATERIAL_BY_ID.get(row.materialId!)!, row) : null} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
 
   // 切换项目时清空旧预览，不中断已发出的任务；旧任务回来的图同样不能挂到新项目。
   const previous = useRef<string | null | undefined>(undefined)
@@ -287,19 +292,24 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
 
   const item = (m: MaterialSpec, onPicked?: () => void) => <div key={m.id} className="yx-b-pick">
     {checkbox(m)}
-    <button type="button" className={`yx-ms-item${s.materialId === m.id ? ' is-active' : ''}`}
-    aria-pressed={s.materialId === m.id} title={`${sizeLabel(m.sizes[defaultSizeIndex(m)]!)} · ${m.delivery}`} onClick={() => { pickMaterial(api, m.id); onPicked?.() }}>
+    <button type="button" className={`yx-ms-item${!sheetSnap.activeRowId && s.materialId === m.id ? ' is-active' : ''}`}
+    aria-pressed={!sheetSnap.activeRowId && s.materialId === m.id} title={`${sizeLabel(m.sizes[defaultSizeIndex(m)]!)} · ${m.delivery}`} onClick={() => {
+      // 从品类创建新稿，即使上一行也是同品类，也不能把改动写回那一行。
+      if (sheets.active()?.materialId === m.id) sheets.open(null)
+      pickMaterial(api, m.id)
+      onPicked?.()
+    }}>
     <span className="yx-ms-item-icon" aria-hidden="true">{MATERIAL_ICON[m.id]}</span><span className="yx-ms-item-name">{m.name}</span>
     {hasDraft(s, m.id) && <i className="yx-ms-draft" title="填过内容" />}
     </button>
   </div>
   const searchBox = <label className="yx-ms-search"><Search size={13} />
-    <input ref={search} value={s.query} placeholder="搜索" aria-label="搜索研学物料" onChange={e => update({ query: e.target.value })}
+    <input ref={search} value={s.query} placeholder="搜索物料或标题" aria-label="搜索研学物料" onChange={e => update({ query: e.target.value })}
       onKeyDown={e => { if (e.key === 'Escape') { update({ query: '' }); (e.target as HTMLInputElement).blur() } }} />
     {s.query && <button type="button" className="yx-ms-clear" aria-label="清空搜索" onClick={() => update({ query: '' })}><X size={12} /></button>}
   </label>
   const groups = (onPicked?: () => void) => <>
-    {sections.length === 0 && <p className="yx-ms-empty">没有叫「{s.query}」的物料。可以用「自定义创建」。</p>}
+    {sections.length === 0 && <p className="yx-ms-empty">未找到匹配的物料类型。</p>}
     {sections.map(sec => {
       const open = !closed.has(sec.group) || s.query !== ''
       return <div key={sec.group} className="yx-ms-group">
@@ -316,13 +326,27 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     <span><b>自定义创建</b></span>
   </button>
 
+  const library = (onPicked?: () => void) => <>
+    {searchBox}
+    {hasSheet && !searching && <div className="yx-ms-catalog" role="group" aria-label="物料来源">
+      <button type="button" aria-pressed={!catalog} onClick={() => setCatalog(false)}>项目清单 <span>{sheetSnap.sheet?.items.length}</span></button>
+      <button type="button" aria-pressed={catalog} onClick={() => setCatalog(true)}>新建物料</button>
+    </div>}
+    <div className={narrow ? 'yx-ms-menu-scroll' : 'yx-ms-library-scroll'} ref={scroll}>
+      <div hidden={hasSheet && catalog && !searching}>{sheetBlock(onPicked)}</div>
+      {(!hasSheet || (searching ? sections.length > 0 : catalog)) && <div className="yx-ms-types">
+        {searching && <b>物料类型</b>}
+        {groups(() => { onPicked?.(); update({ query: '' }) })}
+      </div>}
+    </div>
+  </>
   const [deskAvailable, setDeskAvailable] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     void deskEnabled(controller.signal).then(ok => { if (!controller.signal.aborted) setDeskAvailable(ok) })
     return () => controller.abort()
   }, [])
-  const deskLink = deskAvailable && scope && <button type="button" className="yx-ms-link"
+  const deskLink = deskAvailable && scope && <button type="button" className="yx-ms-link yx-ms-open-desk"
     onClick={() => { setMenu(false); openDesk(scope.projectId) }}>打开物料设计台</button>
   if (!scope) return <aside ref={root} className="yx-ms-library" aria-busy="true" />
   if (narrow) {
@@ -340,10 +364,14 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       </div>
       {menu && <>
         <div className="yx-ms-menu-backdrop" onClick={() => setMenu(false)} />
-        <div className="yx-ms-menu" role="dialog" aria-label="选择物料">
+        <div className="yx-ms-menu" role="dialog" aria-label="选择物料" onKeyDown={e => {
+          if (e.key !== 'Escape' || e.nativeEvent.isComposing || s.query) return
+          e.preventDefault()
+          setMenu(false)
+          root.current?.querySelector<HTMLButtonElement>('.yx-ms-picker')?.focus()
+        }}>
           {deskLink}
-          {searchBox}
-          <div className="yx-ms-menu-scroll">{sheetBlock(() => setMenu(false))}{groups(() => { setMenu(false); update({ query: '' }) })}</div>
+          {library(() => setMenu(false))}
           {batchBar}
           {customButton(() => setMenu(false))}
         </div>
@@ -367,8 +395,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       <button type="button" className="yx-ms-icon-btn" title="收起物料库" onClick={() => update({ libraryOpen: false })}><PanelLeftClose size={15} /></button>
     </div>
     {deskLink}
-    {searchBox}
-    <div className="yx-ms-library-scroll">{sheetBlock()}{groups()}</div>
+    {library()}
     {batchBar}
     {customButton()}
   </aside>
@@ -379,14 +406,9 @@ export function CanvasEmpty({ api }: { api: StudioApi }) {
   const { state: s } = useStudio()
   const material = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
   const size = material ? currentSize(s, material) : null
-  return <div className="yx-ms-stage">
-    <div className={`yx-ms-artboard${!size || size.w >= size.h ? ' is-wide' : ' is-tall'}`} style={size ? { aspectRatio: `${size.w} / ${size.h}` } : undefined}>
-      <span aria-hidden="true">{material ? MATERIAL_ICON[material.id] : '＋'}</span>
-      <b>{material ? material.name : '自定义创建'}</b>
-      {size && <small>目标 {size.w} × {size.h} {size.unit}</small>}
-    </div>
-    {!api.panelOpen && <button type="button" className="yx-ms-stage-btn" onClick={() => api.openPanel()}>设置</button>}
-  </div>
+  return <SizeProof size={size} name={material?.name ?? '自定义创建'}
+    title={material ? s.values[material.id]?.title : undefined}
+    openPanel={!api.panelOpen ? () => api.openPanel() : undefined}/>
 }
 
 // ── 右：物料生成面板 ────────────────────────────────────────────
@@ -499,6 +521,10 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const [capabilities, setCapabilities] = useState<ImageCapabilities | null>(null)
   const [readingCaps, setReadingCaps] = useState(true)
   const form = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // 从其他行或其他品类切进来时，先让用户看到当前尺寸与标题。
+    if (form.current) form.current.scrollTop = 0
+  }, [s.materialId, sheetSnap.activeRowId])
   // 只显示本项目、这种物料发起的任务错误，不把旧项目的错误认给当前项目。
   const submittedMaterial = useRef<string | null>(null)
   const [errorOwner, setErrorOwner] = useState<{ error: string; materialId: string | null } | null>(null)
@@ -506,7 +532,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchCreditPricing(controller.signal).then(p => setPrice(Object.fromEntries(p.imageModels.map(m => [m.model, m.creditsPerImage])))).catch(() => {})
+    fetchCreditPricing(controller.signal).then(p => setPrice(Object.fromEntries(p.imageModels.map(m => [m.model, m.creditsPerImage])))).catch(() => { if (!controller.signal.aborted) setPrice({}) })
     // 哪些比例在当前模型下真的能用（7:1 在 minimax-H3 下必然被上游拒绝）。
     fetchImageCapabilities(controller.signal).then(setCapabilities).finally(() => setReadingCaps(false))
     return () => controller.abort()
@@ -592,6 +618,8 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const promptInput = { materialId: id, size: size!, values, style: s.style, extra, ...(model && !model.exact ? { canvasRatio: model.value } : {}) }
   const prompt = ready ? buildPrompt({ ...promptInput, visualSpec: projectSpec, scenePlan: currentPlan }) : ''
   const cost = price?.[api.model]
+  const usesText = projectId && s.smart && !(currentPlan && planState?.edited)
+  const existing = sheetSnap.projectId === projectId && sheetSnap.sheet?.items.some(row => row.materialId === id)
 
   // 相同提示词可能被多个项目复用，不能把相同文字当作图片归属证明。
   const selected = api.selected?.projectId === projectId ? api.selected : null
@@ -814,9 +842,9 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const shownDiffers = selected && shown !== null && selected.prompt !== prompt
   const hasResult = selected !== null
   // 成品比例和生成比例不一致时要说清楚；当前模型还会把这个比例改掉（flare 压超宽）时也说出来。
-  const ratioNote = caveat?.kind === 'rejects' ? caveat.reason : size && model && !model.exact
-    ? `模型没有 ${ratioLabel(size)} 这个比例，将按 ${model.value} 请求，并要求${paddingEdges(size, model.value)}留白${caveat?.kind === 'distorts' ? `；注意：${caveat.reason}` : ''}`
-    : caveat ? `注意：${caveat.reason}` : ''
+  const ratioNote = size && model && !model.exact
+    ? '成品 ' + ratioLabel(size) + '，先按 ' + model.value + ' 出图，需裁去' + paddingEdges(size, model.value) + '留白。'
+    : ''
   // 改了视觉规范之后，之前生成的图不自动重做，只如实标出来。
   const staleNote = shown && projectSpec && shown.specRevision !== projectSpec.revision
     ? shown.specRevision === null
@@ -838,7 +866,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
         : <ProjectHeader projectName={projectName} spec={projectSpec} busy={specBusy || busy || visualLoading} onEdit={() => { setSpecError(null); setEditingSpec(true) }} onCreate={createSpec} />}
       {specError && !editingSpec && <p className="yx-ms-error" role="alert">{specError}</p>}
 
-      {projectId && id==='banner' && !activeRow && <p className="yx-ms-hint">要用 GPT Image 2.6 独立排字并制作印刷 PDF，请先加入物料清单。</p>}
+      {projectId && id==='banner' && !activeRow && <p className="yx-ms-hint">从清单打开条幅，可单独排字并制作印刷 PDF。</p>}
       {projectId && id==='banner' && activeRow?.artworkEnabled && !activeRow.assetId &&
         <BannerStudio key={activeRow.rowId} projectId={projectId} row={activeRow} api={api} signal={signal}
           reason={bannerReason} busy={busy || sheetBusy || readingCaps || visualLoading || heroBusy || specBusy}
@@ -850,15 +878,20 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
       {shownDiffers && <button type="button" className="yx-ms-restore" onClick={() => update(applyGeneration(s, shown))}>载入这张图的内容</button>}
 
       <div className={`yx-ms-field${invalid.includes('__size') ? ' is-invalid' : ''}`} data-field="__size">
-        <span>目标尺寸{ratioNote && <i className="yx-ms-note" title={ratioNote} aria-label={ratioNote}><Info size={12} /></i>}</span>
+        <span>成品尺寸</span>
         <select aria-label="尺寸" value={String(picked)} onChange={e => update({ sizeIndex: { ...s.sizeIndex, [id]: e.target.value === 'custom' ? 'custom' : Number(e.target.value) } })}>
           {material.sizes.map((option, index) => <option key={index} value={index}>{sizeLabel(option)}</option>)}
           <option value="custom">自定义</option>
         </select>
-        {size && <p className="yx-ms-hint">{ratioNote && <>{ratioNote}。<br /></>}
-          {size.unit === 'px' ? '按目标比例构图，实际像素以出图为准。' : '按成品比例构图，送印前请核对分辨率和裁切。'}
-          {selected?.width && selected?.height ? <> 当前图：{selected.width} × {selected.height} px</> : null}
-        </p>}
+        {caveat?.kind === 'rejects' ? <p className="yx-ms-error" role="alert">{caveat.reason}</p> : size && <>
+          <p className="yx-ms-hint">{ratioNote || (size.unit === 'px' ? '实际像素以出图为准。' : '送印前请核对分辨率和裁切。')}
+            {selected?.width && selected?.height ? <> 当前图片 {selected.width} × {selected.height} px</> : null}
+          </p>
+          {caveat?.kind === 'distorts' && <details className="yx-ms-ratio">
+            <summary>实际比例可能有偏差，{size.unit === 'px' ? '使用' : '送印'}前请核对裁切</summary>
+            <p>{caveat.reason}</p>
+          </details>}
+        </>}
         {size?.unit === 'px' && selected?.width && selected.height && api.selectedBlob && !busy
           ? <PixelDownload key={JSON.stringify([selected.id, id, size.w, size.h])} name={material.name} read={api.selectedBlob} signal={signal}
               source={{ width: selected.width, height: selected.height }} target={{ width: size.w, height: size.h }} />
@@ -873,7 +906,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
         </div>}
       </div>
 
-      {spec.fields.map(field => <Field key={field.key} field={field} value={values[field.key] ?? ''} flash={filledKeys.includes(field.key)} invalid={invalid.includes(field.key)} onChange={v => setValue(field.key, v)} />)}
+      {spec.fields.map(field => <Field key={id + ':' + field.key} field={field} value={values[field.key] ?? ''} flash={filledKeys.includes(field.key)} invalid={invalid.includes(field.key)} onChange={v => setValue(field.key, v)} />)}
 
       <div className="yx-ms-field">
         <span>风格</span>
@@ -905,11 +938,11 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
           <input type="checkbox" checked={s.smart} onChange={e => update({ smart: e.target.checked })} />
           <span>智能构思</span>
         </label>
-        <p className="yx-ms-hint">生成前先让文字模型根据项目资料和这种物料的规则写一份画面方案。每次生成会多调用一次文字模型，按平台的文字计费。关掉就按固定模板生成，只带上项目视觉规范。</p>
+        <p className="yx-ms-hint">生成前根据项目资料构思画面，文字用量另计。已改过的方案会直接沿用。关闭后使用固定模板和项目风格。</p>
         {currentPlan && <PlanEditor noText={id === 'keyvisual'} plan={currentPlan} edited={planState!.edited} onChange={next => setPlanState({ key: inputKey, plan: next, edited: true })} />}
         {id !== 'keyvisual' && (hero
           ? <HeroBlock hero={hero} specRevision={projectSpec?.revision ?? null} useHero={s.useHero} canReference={canReference} busy={heroBusy || busy} onToggle={next => update({ useHero: next })} onClear={dropHero} />
-          : <p className="yx-ms-hint">还没有项目主视觉：在「项目主视觉」里生成一张并设为项目主视觉后，其他物料会参考它。</p>)}
+          : <p className="yx-ms-hint">可在「项目主视觉」中设一张参考图，统一整套物料的风格。</p>)}
         <label className="yx-ms-field"><span>补充要求</span>
           <textarea rows={2} maxLength={200} value={extra} onChange={e => update({ extras: { ...s.extras, [id]: e.target.value } })} />
         </label>
@@ -931,7 +964,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
             {activeRow.state === 'done' && <button type="button" className="yx-ms-link" disabled={sheetBusy || busy} onClick={() => void reopenRow()}>撤回归档</button>}
           </p>
         : <p className="yx-ms-sheet-status">
-            <span>这份内容还不在物料清单里</span>
+            <span>{existing ? '新稿 · 清单中已有同类物料' : '新稿 · 尚未加入清单'}</span>
             <button type="button" className="yx-ms-link" disabled={sheetBusy || busy || !size} onClick={() => void addToSheet()}>加入清单</button>
           </p>)}
       {planNote && !api.generating && <p className="yx-ms-warn" role="status">{planNote}</p>}
@@ -946,13 +979,16 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
           }} />
         <button type="button" disabled={!fix.trim() || busy || !api.configured} onClick={refine}>修改{cost !== undefined && <> · {cost} 积分</>}</button>
       </div>}
+      {!api.generating && (usesText || cost === undefined) && <p className="yx-ms-billing-hint">
+        {cost === undefined && (price ? '暂时未查到图片价格。' : '正在查询图片价格…')}{usesText && '已开启智能构思，文字用量另计。'}
+      </p>}
       <div className="yx-ms-actions">
         {api.generating
           ? <button type="button" className="yx-ms-generate is-cancel" onClick={() => api.cancel()}>取消</button>
           : preparing || awaitingHost || visualLoading || readingCaps
             ? <button type="button" className="yx-ms-generate" disabled>{visualLoading || readingCaps ? '正在读取设置…' : awaitingHost ? '正在提交…' : '正在准备画面…'}</button>
             : <button type="button" className="yx-ms-generate" disabled={!api.configured || heroBusy || specBusy || caveat?.kind === 'rejects'} title="Ctrl / ⌘ + Enter" onClick={() => void run()}>
-                <Sparkles size={16} />{hasResult ? '换一版' : '生成'}{cost !== undefined && <small>1 张 · {cost} 积分</small>}
+                {hasResult ? '换一版' : '生成图片'}{cost !== undefined && <small>1 张 · {cost} 积分</small>}
               </button>}
         {projectId && id !== 'keyvisual' && <PrintQuick
           key={id}
@@ -974,8 +1010,12 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
 }
 
 function Field({ field, value, flash, invalid, onChange }: { field: FieldSpec; value: string; flash?: boolean; invalid?: boolean; onChange(value: string): void }) {
+  const [overflow, setOverflow] = useState(false)
   const cls = `yx-ms-field${flash ? ' is-flash' : ''}${invalid ? ' is-invalid' : ''}`
-  const label = <span>{field.label}{field.required && <i aria-hidden="true"> *</i>}</span>
+  const counted = field.key === 'title' && !!field.max
+  const label = <span>{field.label}{field.required && <i aria-hidden="true"> *</i>}
+    {counted && <em aria-hidden="true">{value.length} / {field.max}</em>}
+  </span>
   if (field.options) return <label className={cls} data-field={field.key}>{label}
     <select value={value} onChange={e => onChange(e.target.value)}><option value="">请选择</option>{field.options.map(o => <option key={o} value={o}>{o}</option>)}</select>
   </label>
@@ -983,7 +1023,19 @@ function Field({ field, value, flash, invalid, onChange }: { field: FieldSpec; v
     <textarea rows={2} value={value} maxLength={field.max} onChange={e => onChange(e.target.value)} />
   </label>
   return <label className={cls} data-field={field.key}>{label}
-    <input value={value} maxLength={field.max} onChange={e => onChange(e.target.value)} />
+    <input value={value} maxLength={field.max} onChange={e => { setOverflow(false); onChange(e.target.value) }}
+      onBlur={() => setOverflow(false)}
+      onPaste={e => {
+        if (!counted || !field.max) return
+        const el = e.currentTarget
+        const replaced = (el.selectionEnd ?? 0) - (el.selectionStart ?? 0)
+        const inserted = e.clipboardData.getData('text/plain').replace(/[\r\n]/g, '')
+        if (value.length - replaced + inserted.length > field.max) {
+          e.preventDefault()
+          setOverflow(true)
+        }
+      }}/>
+    {overflow && <small className="yx-ms-ratio" role="alert">最多 {field.max} 字，超出后未粘贴。请缩短文字再试。</small>}
   </label>
 }
 

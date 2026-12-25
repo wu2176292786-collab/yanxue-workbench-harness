@@ -3,7 +3,7 @@
  * 助手提议的行在这里等用户确认；点一行就把它的内容放进右边的表单。
  */
 import { useEffect, useRef, useState } from 'react'
-import { Check, Trash2 } from 'lucide-react'
+import { Check, Trash2, Package } from 'lucide-react'
 import { cancelSheetRun, confirmSheet, confirmSheetItem, removeSheetItem, type SheetItem } from './sheet-api.ts'
 import type { SheetSnapshot, SheetStore } from './sheet-store.ts'
 import { BackgroundResult } from './BackgroundResult.tsx'
@@ -12,10 +12,11 @@ import { track } from '../telemetry.ts'
 
 const STATE_TONE: Record<string, string> = { unconfirmed: 'warn', incomplete: 'warn', ready: 'go', requested: 'info', changed: 'warn', done: 'ok' }
 
-export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
+export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate, query }: {
   store: SheetStore
   snap: SheetSnapshot
-  icons: Record<string, string>
+  icons: Record<string, React.ReactNode>
+  query: string
   onOpen(item: SheetItem): void
   onLocate?(projectId: string, rowId: string): void
   checkbox?(item: SheetItem): React.ReactNode
@@ -24,6 +25,9 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
   const [error, setError] = useState<string | null>(null)
   const projectId = snap.projectId
   const items = snap.sheet?.items ?? []
+  const filter = query.trim().toLowerCase()
+  const matches = (row: SheetItem) => !filter || [row.name, row.values?.title, row.stateLabel].some(v => v?.toLowerCase().includes(filter))
+  const found = filter ? items.filter(matches).length : items.length
   const pending = snap.sheet?.counts.unconfirmed ?? 0
 
   // 待确认的行是什么时候出现在用户眼前的：用来算「看了多久才点确认」。
@@ -55,8 +59,8 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
 
   return <section className="yx-ms-sheet" aria-label="本项目物料清单">
     <div className="yx-ms-sheet-head">
-      <b>物料清单{items.length > 0 && <small> {items.length}</small>}</b>
-      {pending > 0 && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={confirmAll}>全部确认（{pending}）</button>}
+      <b>物料清单{items.length > 0 && <small> {filter ? found + ' / ' : ''}{items.length}</small>}</b>
+      {pending > 0 && !filter && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={confirmAll}>全部确认（{pending}）</button>}
     </div>
     {run && !items.some(i=>i.run?.id===run.id && i.run.background) && <p className="yx-ms-sheet-run" role="status">
       <span>已交给助手生成 {run.total} 张：已发起 {run.claimed}，已归档 {run.archived}{run.outdated > 0 && `，${run.outdated} 行内容改过需重新批准`}</span>
@@ -66,11 +70,12 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
     {error && <p className="yx-ms-error" role="alert">{error}</p>}
     {!snap.sheet && snap.loading && <p className="yx-ms-hint" role="status">正在读取物料清单…</p>}
     {snap.sheet && items.length === 0 && <p className="yx-ms-hint">还没有物料。选一种物料填好后点「加入清单」，或让助手按项目提议。</p>}
-    {items.map(item => <div key={item.rowId} className={`yx-ms-sheet-row${snap.activeRowId === item.rowId ? ' is-active' : ''}`} data-state={item.state ?? 'unsupported'}>
+    {filter && items.length > 0 && !found && <p className="yx-ms-hint">清单中没有匹配的物料。</p>}
+    {items.map(item => <div hidden={!matches(item)} key={item.rowId} className={`yx-ms-sheet-row${snap.activeRowId === item.rowId ? ' is-active' : ''}`} data-state={item.state ?? 'unsupported'}>
       {checkbox?.(item)}
       <button type="button" className="yx-ms-sheet-open" disabled={!item.supported} title={item.supported ? item.values?.title || '打开这一行' : item.note}
         aria-pressed={snap.activeRowId === item.rowId} onClick={() => { track('ui.sheet_open_row', projectId, { state: item.state ?? 'unsupported' }); onOpen(item) }}>
-        <span className="yx-ms-item-icon" aria-hidden="true">{(item.materialId && icons[item.materialId]) || '📦'}</span>
+        <span className="yx-ms-item-icon" aria-hidden="true">{(item.materialId && icons[item.materialId]) || <Package/>}</span>
         <span className="yx-ms-sheet-text">
           <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>
           {item.values?.title && item.values.title !== item.name && <small className="yx-ms-sheet-title">{item.values.title}</small>}
