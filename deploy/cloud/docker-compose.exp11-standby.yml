@@ -1,0 +1,52 @@
+# Standby only. Use a private env file containing the three image IDs.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+networks:
+  docker-net:
+    name: yx-docker-net
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+services:
+  docker-api-proxy:
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    image: ${YX_DOCKER_PROXY_IMAGE:?set by deploy.sh in release-manifest.env}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "128m"
+    pids_limit: 64
+    logging: *default-logging
+    environment:
+      YX_PROXY_LEGACY_OWNER: exp10-unowned
+      YX_PROXY_OWNER: yx-cloud
+      YX_PROXY_TENANT_NETWORK: yx-tenant-net
+      YX_PROXY_RUNTIME: runsc
+      YX_PROXY_ALLOWED_IMAGES: "${YX_INSTANCE_IMAGE:?pin default image ID} ${YX_INSTANCE_CANARY_IMAGE_ID:?pin canary image ID}"
+      YX_PROXY_SECCOMP_FILE: /run/seccomp/seccomp-bwrap.json
+      YX_PROXY_MEMORY_MIN_MB: ${YX_PROXY_MEMORY_MIN_MB:-128}
+      YX_PROXY_MEMORY_MAX_MB: ${YX_PROXY_MEMORY_MAX_MB:-4096}
+      YX_PROXY_CPUS_MIN_MC: ${YX_PROXY_CPUS_MIN_MC:-100}
+      YX_PROXY_CPUS_MAX_MC: ${YX_PROXY_CPUS_MAX_MC:-8000}
+      YX_PROXY_PIDS_MIN: ${YX_PROXY_PIDS_MIN:-16}
+      YX_PROXY_PIDS_MAX: ${YX_PROXY_PIDS_MAX:-4096}
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:2375/yx-proxy-meta').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc/yx/seccomp-bwrap.json:/run/seccomp/seccomp-bwrap.json:ro
+    networks:
+      - docker-net
