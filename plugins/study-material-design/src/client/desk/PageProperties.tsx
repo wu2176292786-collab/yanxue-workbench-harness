@@ -25,8 +25,9 @@ export function PageProperties({item,design,disabled,copy}:Props) {
   const [sizeIndex,select] = useState(item.sizeIndex)
   const {w,h,unit}=itemSize(item)
   const template = templates.find(t=>t.id===(design.template ?? 'ridge'))
-  const bleed = item.materialId==='banner' && w===800 && h===70 && unit==='cm' ? '四边各 3 mm' : '待核实'
-  const options = sizeOptions(item.materialId)
+  const bleed = item.materialId==='banner' && unit==='cm' &&
+    ((w===800 && h===70) || (doc.longBanner && w===1200 && h===100)) ? '四边各 3 mm' : '待核实'
+  const options = sizeOptions(item.materialId,doc.longBanner)
   return <details>
     <summary>页面属性</summary>
     <small>成品 {dimensions(item)} · {w>h?'横向':'竖向'} · {item.quantity} 份</small>

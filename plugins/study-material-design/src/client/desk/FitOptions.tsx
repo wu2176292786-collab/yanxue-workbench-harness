@@ -10,7 +10,7 @@ export function FormatAdvice({item}:{item?:DeskItem|null}) {
   if(item.materialId!=='banner') return null
   const {w,h}=itemSize(item)
   return <small>整幅按 75 PPI 需约 {Math.round(w*75/2.54)} × {Math.round(h*75/2.54)} 像素。模型返回尺寸可能不同。
-    比例不符时居中铺满会裁掉上下或左右画面，可改用两端插画。{item.sizeIndex!==7 && '本台仅支持 800 × 70 厘米条幅制版。'}</small>
+    比例不符时居中铺满会裁掉上下或左右画面，可改用两端插画。</small>
 }
 
 export function FitOptions({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
@@ -19,6 +19,8 @@ export function FitOptions({item,design,editor,disabled}:{item:DeskItem;design:D
   if(!asset || !supportsFit(item.materialId)) return null
   const {materialId}=item
   const banner=materialId==='banner', badge=materialId==='badge'
+  const {w,h}=itemSize(item)
+  const minW=Math.round(w*75/2.54), minH=Math.round(h*75/2.54)
   const mode=design.fit ?? 'cover'
   const f=frameFor(item,design)
   const measured=mode==='cover'?{width:asset.width,height:asset.height,x:0,y:0,w:asset.width,h:asset.height}:f
@@ -41,8 +43,8 @@ export function FitOptions({item,design,editor,disabled}:{item:DeskItem;design:D
     </small>}
     {plan && !badge && <small>当前约 {Math.floor(plan.ppi)} PPI。
       {banner && plan.ppi<75 ? '低于 75 PPI，不能按当前排法制版。' : ''}
-      {banner && mode==='safe' && plan.split && plan.ppi>=75 && f && (f.w<23622 || f.h<2067) &&
-        '大幅排法需 23622 × 2067 像素，请改选两端小幅插画。'}
+      {banner && mode==='safe' && plan.split && plan.ppi>=75 && f && (f.w<minW || f.h<minH) &&
+        '大幅排法需 '+minW+' × '+minH+' 像素，请改选两端小幅插画。'}
       {banner && mode==='safe' && plan.ppi<75 && inset && inset.ppi>=75 && '可选两端小幅插画，预计约 '+Math.floor(inset.ppi)+' PPI。'}
       {!banner && plan.ppi<300 && '手册建议至少 300 PPI。'}
     </small>}

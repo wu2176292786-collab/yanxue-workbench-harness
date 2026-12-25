@@ -82,7 +82,6 @@ export function ReviewPanel({selectLayer,active,dirty,frozen,choose}:Props) {
   const removed = all.filter(i=>i.removedAt && current(i).version)
   const item = all.find(i=>i.id===id)
   const open = (i:DeskItem) => {
-    if (i===active) choose(i)
     setId(i.id)
     dialog.current?.showModal()
   }
@@ -160,7 +159,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
         </div>
         {other && !other.blocked && !v.blocked && <p>第 {other.version} 版与第 {version} 版 · {differences(other.design,v.design)}</p>}
         {!v.blocked && <VersionJobs itemId={item.id} version={version}/>}
-        {latest && !dirty && !busy && item.materialId==='banner' && item.sizeIndex===7 &&
+        {latest && !dirty && !busy && item.materialId==='banner' && (item.sizeIndex===7 || (doc.longBanner && item.sizeIndex===8)) &&
           doc.access.role==='owner' && doc.effectiveFinalIds?.includes(item.id) && <BannerPress item={item}/>}
       </section>
       <section key={version} className="md-comments">

@@ -1,3 +1,4 @@
+import { bannerSpec, type standardBanner } from './bannerSpec.ts';
 import { createHash } from 'node:crypto';
 import { frameFor, placement } from './framing.ts';
 import { measureFrame } from './measure.ts';
@@ -16,24 +17,27 @@ import { current, itemSize, type DeskItem } from './items.ts';
 function check(source:DeliverySource, input:Record<string,unknown>) {
   const item = sampleItem(source,input.itemId,input.version);
   const size = itemSize(item);
-  if (item.materialId!=='banner' || item.sizeIndex!==7 || size.w!==800 || size.h!==70 || size.unit!=='cm')
-    throw new HttpError(422,'press_format','仅支持 800 × 70 厘米条幅');
+  const spec = bannerSpec(item.sizeIndex);
+  if (!spec || item.materialId!=='banner' || size.w*10!==spec.mmW || size.h*10!==spec.mmH || size.unit!=='cm')
+    throw new HttpError(422,'press_format','当前条幅规格未开放制版，请核对尺寸');
   if (!isEffectiveFinal(source.ctx,item))
     throw new HttpError(409,'press_final','请先复核资料并锁定本版条幅');
   const {background,logo} = current(item).design;
   if ([background,logo].some(ref=>ref && !source.printSource(ref)))
     throw new HttpError(422,'press_source','模拟效果、主视觉或不明来源图片不能进入条幅制版');
-  return item;
+  return {item,plan:pressPlan(spec)};
 }
 
 export type Press = ReturnType<typeof registerPress>;
-const plan = {
-  engine:'desk-banner-v1', mmW:8000, mmH:700, bleed:3, dpi:75, pageScale:10, trimW:23622, trimH:2067,
-  width:23640, height:2085, lines:0, scrims:0,
-};
+// 键由计划序列化而来，保留标准条幅的字段顺序，以便找回原有任务。
+function pressPlan({mmW,mmH,trimW,trimH,width,height}:typeof standardBanner) {
+  return {engine:'desk-banner-v1', mmW, mmH, bleed:3, dpi:75, pageScale:10, trimW, trimH,
+    width, height, lines:0, scrims:0};
+}
+type Plan = ReturnType<typeof pressPlan>;
 const offline = () => new HttpError(503,'press_offline','条幅制版未连接，请使用原制版或下载审稿 PNG');
 
-async function checkPixels(source:DeliverySource,item:DeskItem) {
+async function checkPixels(source:DeliverySource,item:DeskItem,plan:Plan) {
   const {design} = current(item);
   for (const layer of ['background','logo'] as const) {
     const ref = design[layer];
@@ -55,7 +59,7 @@ async function checkPixels(source:DeliverySource,item:DeskItem) {
         if (placement(item,design.fit,f).ppi<plan.dpi)
           throw new HttpError(422,'press_pixels','两端插画不足 75 PPI，请换高清底图或改用模板');
       } else if ((f?.w ?? width)<plan.trimW || (f?.h ?? height)<plan.trimH) {
-        throw new HttpError(422,'press_pixels','底图像素不足，请换用至少 23622 × 2067 px 的图片或模板');
+        throw new HttpError(422,'press_pixels','底图像素不足，请换用至少 '+plan.trimW+' × '+plan.trimH+' px 的图片或模板');
       }
     }
     const side = Math.ceil(styleOf(design,'logo',item).size*plan.trimH/1000);
@@ -66,7 +70,7 @@ async function checkPixels(source:DeliverySource,item:DeskItem) {
 
 // 与审稿 PNG 共享未加标记的设计图。按成品像素直接绘制，再延展净边，避免裁掉终稿内容。
 // 旧工人的标准 RGB 流程接收整张 1 倍底图，既不超分，也不再叠字。
-async function render(source:DeliverySource,item:DeskItem) {
+async function render(source:DeliverySource,item:DeskItem,plan:Plan) {
   const svg = await artworkSvg(source,item);
   const img = await renderAsync(svg,{font:artworkFont(),fitTo:{mode:'width',value:plan.trimW}});
   if (img.width!==plan.trimW || img.height!==plan.trimH)
@@ -86,7 +90,7 @@ export function registerDeskPress(app:FastifyInstance,url:string,delivery:Delive
       reply.header('Cache-Control','private, no-store');
       const input = (req.body ?? {}) as Record<string,unknown>;
       const source = await delivery(req);
-      const item = check(source,input);
+      const {item,plan} = check(source,input);
       const allowed = ['actorId','revision','itemId','version','confirmed','bleedMm','jobId'];
       if (Object.keys(input).some(k=>!allowed.includes(k)) ||
           (action==='submit' && (input.confirmed!==true || input.bleedMm!==3)))
@@ -99,18 +103,18 @@ export function registerDeskPress(app:FastifyInstance,url:string,delivery:Delive
       if (action==='pdf' && (!job || job.state!=='ready' || job.id!==input.jobId))
         throw new HttpError(409,'press_pending','本版 PDF 尚不可用，请核对任务');
       if (job?.state==='ready') {
-        const pdf = await verifiedBanner(queue.pdf(job.id));
+        const pdf = await verifiedBanner(queue.pdf(job.id),plan);
         check(await delivery(req),input);
         if (action!=='pdf') return job;
         return reply.header('Content-Disposition','attachment; filename="banner-v'+current(item).version+
           '-1to10-1000pct-3mm.pdf"').header('X-Content-Type-Options','nosniff').type('application/pdf').send(pdf);
       }
       if (job) return job;
-      await checkPixels(source,item);
+      await checkPixels(source,item,plan);
       if (action==='status') return {state:'idle'};
       // 大画布单次渲染限流。同版并发共用一次绘图，各请求在入队前各自复核。
       if (rendering && rendering.key!==key) throw new HttpError(429,'press_busy','正在绘制其他条幅，请稍后重试');
-      rendering ??= {key,data:render(source,item).finally(()=>{rendering=undefined;})};
+      rendering ??= {key,data:render(source,item,plan).finally(()=>{rendering=undefined;})};
       const png = await rendering.data;
       check(await delivery(req),input);
       if (process.env.YX_DESK_PRESS!=='on' || !press.deskOnline()) throw offline();

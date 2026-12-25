@@ -1,3 +1,4 @@
+import { longBannerEnabled } from './bannerSpec.ts';
 import {paidPilot} from './paid.ts';
 import { frameFor } from './framing.ts';
 import { measureFrame } from './measure.ts';
@@ -261,7 +262,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           const spec = studioSpecOf(row)?.spec;
           return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
         });
-      const details = { projectId, project: facts(project), access, assets, sheetRows };
+      const details = { projectId, project: facts(project), access, assets, sheetRows, longBanner:longBannerEnabled() || undefined };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
       if (!local && write && typeof command==='string' && (Object.hasOwn(quoteCommands,command) ||
           ['submitGeneration','submitBatch','cancelBatchJob','reconcileGeneration','adoptGeneration'].includes(command))) {

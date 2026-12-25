@@ -21,6 +21,14 @@ export function DeskEntry({ select, children }: Props) {
   const [dark,setDark] = useState(false)
   const [focus,setFocus] = useState(false)
   const focusButton = useRef<HTMLButtonElement>(null)
+  const toggleFocus = () => {
+    const node = root.current
+    if (!focus && node && document.fullscreenEnabled && !document.fullscreenElement) {
+      // 宿主或浏览器不允许原生全屏时，仍在当前窗口内专注。
+      void node.requestFullscreen().catch(()=>{})
+    }
+    setFocus(!focus)
+  }
   useLayoutEffect(() => {
     const node = root.current
     if (!node || !focus) return
@@ -41,11 +49,17 @@ export function DeskEntry({ select, children }: Props) {
         setFocus(false)
       }
     }
+    const syncFullscreen = () => {
+      if (document.fullscreenElement!==node) setFocus(false)
+    }
+    node.addEventListener('fullscreenchange',syncFullscreen)
     node.addEventListener('keydown',escape)
     return ()=>{
       node.removeEventListener('keydown',escape)
+      node.removeEventListener('fullscreenchange',syncFullscreen)
+      if (document.fullscreenElement===node) void document.exitFullscreen().catch(()=>{})
       siblings.forEach(el=>{el.inert=false})
-      button?.focus({preventScroll:true})
+      queueMicrotask(()=>button?.focus({preventScroll:true}))
     }
   }, [mode,focus])
   const clear = () => {
@@ -174,11 +188,11 @@ export function DeskEntry({ select, children }: Props) {
           {p.deskUpdatedAt ? ' · 最近编辑 ' + new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN') : ''}</option>)}
       </select>}
       <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}</button>
-      <button ref={focusButton} type="button" title={focus?'退出专注':'进入专注'} aria-label={focus?'退出专注':'进入专注'} onClick={()=>setFocus(!focus)}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}</button>
+      <button ref={focusButton} type="button" title={focus?'退出专注（Esc）':'全屏专注'} aria-label={focus?'退出专注':'进入专注'} onClick={toggleFocus}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}</button>
       <button type="button" onClick={openStudio}>原图像工作台</button>
       <button type="button" onClick={() => select(null)}><ArrowLeft size={15}/>返回对话</button>
     </header>
-    {doc ? <ProjectDesk proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
+    {doc ? <ProjectDesk focus={focus} proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
       : data.projects.length ? <div className="md-home md-start">
         <h2>选择研学项目</h2>
         <p>选好项目后，可以做整套物料、单件设计或继续草稿。</p>

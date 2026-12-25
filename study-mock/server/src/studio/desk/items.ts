@@ -1,3 +1,4 @@
+import { longBannerEnabled } from './bannerSpec.ts';
 import { frameFor, supportsFit } from './framing.ts';
 import { palettes } from './palette.ts';
 import { activityLine, projectFacts, type Facts } from './factBindings.ts';
@@ -197,7 +198,8 @@ export const itemCommands: DeskCommands = {
       && MATERIAL_BY_ID.get(materialId);
     if (material && sizeIndex === undefined) sizeIndex = defaultSizeIndex(material);
     if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex] ||
-        ((materialId === 'banner' || materialId === 'handbook') && sizeIndex !== defaultSizeIndex(material))) {
+        ((materialId === 'banner' || materialId === 'handbook') && sizeIndex !== defaultSizeIndex(material) &&
+          !(materialId==='banner' && sizeIndex===8 && longBannerEnabled()))) {
       throw new HttpError(400, 'invalid_item', '请选择适用的物料和规格');
     }
     let name = materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name;

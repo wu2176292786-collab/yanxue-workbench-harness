@@ -1,3 +1,4 @@
+import { bannerSpec, standardBanner } from './bannerSpec.ts';
 import { frameFor, placement } from './framing.ts';
 import { paletteOf } from './palette.ts';
 import { usesFact } from './factBindings.ts';
@@ -148,8 +149,9 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
       const ppi = plan?.ppi ?? Math.min(asset.width/size.w,asset.height/size.h)*(size.unit==='cm'?2.54:25.4);
       if (ppi<material.minPpi) add('advice','resolution','background',
         (plan?.split?'两端插画约 ':'铺满后约 ')+Math.floor(ppi)+' PPI，建议换用至少 '+material.minPpi+' PPI 的底图，制版需另检');
-      if (item.materialId==='banner' && plan?.split && design.fit!=='inset' && ppi>=75 && frame && (frame.w<23622 || frame.h<2067))
-        add('advice','full-size','background','大幅排法仍需 23622 × 2067 像素的画面，可改选两端小幅插画');
+      const spec = item.materialId==='banner' && bannerSpec(item.sizeIndex);
+      if (spec && plan?.split && design.fit!=='inset' && ppi>=75 && frame && (frame.w<spec.trimW || frame.h<spec.trimH))
+        add('advice','full-size','background','大幅排法仍需 '+spec.trimW+' × '+spec.trimH+' 像素的画面，可改选两端小幅插画');
       if (item.materialId==='banner' && plan?.split)
         add('unknown','split','background','插画在中间分开，请确认两端主体完整，未被标识或文字遮挡');
     }
@@ -192,18 +194,19 @@ export interface PrintInput {
   widthMm:number; heightMm:number; bleedMm?:number; widthPx:number; heightPx:number;
 }
 
-// 只对照首期条幅样例试算，不出件。制版时由制版方传入实测的尺寸与像素。
+// 按选定规格试算，不出件。制版时由制版方传入实测的尺寸与像素。
 export function printIssues(item:DeskItem, input:PrintInput):Issue[] {
   const issues:Issue[] = [];
   const error = (code:string,message:string) => issues.push({level:'error',layer:'spec',code,message});
-  if (item.materialId!=='banner' || item.sizeIndex!==7 || input.widthMm!==8000 || input.heightMm!==700) {
-    error('spec','仅支持条幅净尺寸 8000 × 700 mm，请核对物料及尺寸');
+  const spec = item.materialId==='banner' && bannerSpec(item.sizeIndex);
+  const {mmW,mmH,width,height} = spec || standardBanner;
+  if (!spec || input.widthMm!==mmW || input.heightMm!==mmH) {
+    error('spec','仅支持条幅净尺寸 '+mmW+' × '+mmH+' mm，请核对物料及尺寸');
   }
   if (input.bleedMm!==3) error('bleed','请设置四边各 3 mm 出血');
-  const pixels = (mm:number) => Math.round((mm+6)*75/25.4);
   if (![input.widthPx,input.heightPx].every(Number.isSafeInteger) ||
-    input.widthPx<pixels(8000) || input.heightPx<pixels(700)) {
-    error('pixels','含出血像素不足，请按 75 PPI 准备至少 '+pixels(8000)+' × '+pixels(700)+' px');
+    input.widthPx<width || input.heightPx<height) {
+    error('pixels','含出血像素不足，请按 75 PPI 准备至少 '+width+' × '+height+' px');
   }
   return issues;
 }

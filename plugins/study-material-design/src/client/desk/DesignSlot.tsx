@@ -186,7 +186,7 @@ export function DesignSlot() {
           {choices.map(label=><option key={label}>{label}</option>)}
         </select>}
         <select aria-label={format+'规格'} disabled={frozen} value={sizeIndex} onChange={e=>setSizeIndex(Number(e.target.value))}>
-          {sizeOptions(materialId).map(({index,label})=><option value={index} key={index}>{label}</option>)}
+          {sizeOptions(materialId,doc.longBanner).map(({index,label})=><option value={index} key={index}>{label}</option>)}
         </select>
         <label>印刷份数 <input type="number" min={1} max={100000} required disabled={frozen || !!source}
           value={source?.quantity ?? printCount ?? studentCount} onChange={e=>setPrintCount(e.target.value)}/></label>
