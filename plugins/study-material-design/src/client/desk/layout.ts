@@ -1,3 +1,4 @@
+import {printed} from './pictureText.ts'
 import { palettes } from './palette.ts'
 import { itemSize, type DeskItem, type Design, type ElementLayer, type LayerStyle } from './items.ts'
 
@@ -113,7 +114,7 @@ export function layout(item:DeskItem, design:Design) {
   const width = w * unit, height = h * unit
   const margin = 50
   const boxes = (['title','subtitle','body','activity','date','logo'] as const).flatMap(layer => {
-    if (!design[layer]) return []
+    if (!design[layer] || printed(design,layer)) return []
     const style = styleOf(design,layer,item)
     const {size,align} = style
     const lines = layer==='logo' ? [] : wrap(design[layer]!, size, width * (item.materialId==='handbook' ? .78 : .84), layer==='title',design.coast!==undefined)
