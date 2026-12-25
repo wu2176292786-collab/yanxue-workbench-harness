@@ -49,7 +49,7 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       <button type="button" disabled={disabled} onClick={()=>editor.openQuote({
         mode:intent==='textQuote'?'text':'single',ids:[item.id]
       })}>{active?'查看原报价与任务':intent==='textQuote'?'核对文案报价':'核对底图报价'}</button>
-    </> : <small>{doc.generation?.models.length?'当前账号没有报价权限。':'本次试用暂未开放付费生成，可先使用模板或已有图片。'}</small>)}
+    </> : <small>{doc.access.role==='owner'?'本次试用暂未开放付费生成，可先使用模板或已有图片。':'当前账号没有报价权限。'}</small>)}
     <div className="md-line">
       {['放大一点','改成蓝色','换底图'].map(label=><button key={label} type="button"
         disabled={disabled || !!chat.input} onClick={()=>setChat({...chat,input:label})}>{label}</button>)}
