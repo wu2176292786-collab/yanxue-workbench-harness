@@ -59,7 +59,7 @@ export function SuggestionCard({ draft, busy, onDecision, projectId, onShare }: 
       <br /><span className="sp-muted">原内容　{display(c.original)}</span>
       {c.unavailable ? <strong>　原课程已删除或转为其他行程，仅可拒绝</strong>
         : c.current !== undefined && <><br /><strong>当前值　{display(c.current)}{c.conflict && '（已变化）'}</strong></>}
-      <br />专家建议　{display(c.proposed)}
+      <br />建议值　{display(c.proposed)}
     </label>)}
     <p className="sp-muted">已选 {courseCount(chosen)} 节课程，共 {selected.length} 项。只采纳所选时，其余建议保留。采纳只更新项目草稿。</p>
     {preview && <p role="status">{preview}</p>}

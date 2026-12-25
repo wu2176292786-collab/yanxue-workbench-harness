@@ -1,4 +1,4 @@
-import type { ProjectDetail } from './study-api.ts'
+import { backgroundStates, type ProjectDetail, type StudioSheet } from './study-api.ts'
 import type { SessionLinks } from './workspace-links.ts'
 
 interface ToolRequest {
@@ -12,18 +12,42 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     'study-experts/active-role'(request: { agent: object }): string | undefined
     'study-experts/authorize-tool'(request: ToolRequest): true | string
+    'study-experts/attachment-access'(request: { sessionId: string; projectId: string; signal: AbortSignal }): Promise<boolean>
     'study-experts/bound-project'(request: { sessionId: string }): string | undefined
   }
 }
 
 // 后端项目还含账号、租户和自由填写的备注。结构化回执与模型正文来自同一份筛选结果。
-export function materialProject({ project, materials }: ProjectDetail) {
+export function materialProject(detail: ProjectDetail, sheet: StudioSheet) {
+  if (!Array.isArray(sheet?.items)) throw new Error('缺少可核对的任务单。')
+  return materialSummary(detail, sheet)
+}
+
+export function materialSummary({ project, materials }: ProjectDetail, sheet?: StudioSheet) {
+  const items = new Map(sheet?.items.map(item => [item.rowId, item]))
+  if (sheet && (sheet.projectId !== project.projectId || items.size !== materials.length || items.size !== sheet.items.length))
+    throw new Error('项目与任务单不一致，请重新核对。')
   function pick<T extends object>(row: T, keys: (keyof T)[]) {
     return Object.fromEntries(keys.filter(key => ['string', 'number'].includes(typeof row[key])).map(key => [key, row[key]]))
   }
   const view = {
     project: pick(project, ['projectId', 'name', 'school', 'theme', 'activityDate', 'location', 'audience', 'headcount']),
-    materials: materials.map(row => pick(row, ['id', 'materialId', 'quantity', 'status'])),
+    materials: materials.map(row => {
+      const result = pick(row, ['id', 'materialId', 'quantity', 'status'])
+      if (!sheet) return result
+      const item = items.get(row.id)
+      if (!item || item.projectMaterialId !== row.materialId || item.quantity !== row.quantity ||
+          (item.assetId ?? null) !== (row.assetId ?? null)) throw new Error('物料与任务单不一致，请重新核对。')
+      items.delete(row.id) // 每个任务单行只能与一条项目物料配对。
+      const bg = item.run?.background
+      if (!bg || !item.run) return result
+      if (!backgroundStates.includes(bg.state) ||
+          !Number.isSafeInteger(bg.count) || !bg.count || bg.count < 1 || typeof item.run.claimed !== 'boolean')
+        throw new Error('任务单缺少可核对的进度。')
+      return { ...result, progress: {
+        batchSize: bg.count, claimed: item.run.claimed, state: bg.state, archived: row.status === 'done' && Boolean(item.assetId),
+      } }
+    }),
   }
   return { ...view, expertText: JSON.stringify(view) }
 }

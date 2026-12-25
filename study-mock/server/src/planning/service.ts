@@ -464,6 +464,7 @@ export interface Snapshot {
   /** facts：程序从策划数据生成的事实块（Markdown）；这个模块没有事实块、或正文是改造前写的（自带表格）时为 null。 */
   proposal: { key: string; title: string; section: PlanningDoc['proposal'][string] | null; facts: string | null }[];
   review: PlanningDoc['review'];
+  safetyHold?: { blocked: true; releaseRole: 'safety_supervisor'; insuranceVerified: boolean; venueReplyVerified: boolean };
   tripDays: number | null;
   budget: BudgetSummary;
   quality: QualityReport;
@@ -484,6 +485,11 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
     requirements: doc.requirements, itinerary: doc.itinerary, resources: doc.resources, budgetItems: doc.budgetItems, artifacts: doc.artifacts,
     proposal: PROPOSAL_MODULES.map((m) => ({ key: m.key, title: m.title, section: doc.proposal[m.key] ?? null, facts: sectionFacts(doc, m.key) })),
     review: doc.review,
+    ...(doc.safetyHold && { safetyHold: {
+      blocked: true as const, releaseRole: 'safety_supervisor' as const,
+      insuranceVerified: doc.safetyHold.insuranceVerified === true,
+      venueReplyVerified: doc.safetyHold.venueReplyVerified === true,
+    } }),
     tripDays: tripDays(doc),
     budget: computeBudget(doc),
     quality, venues: venueViews(doc, beijingDay(now)), transfers: transferViews(doc, beijingDay(now)),

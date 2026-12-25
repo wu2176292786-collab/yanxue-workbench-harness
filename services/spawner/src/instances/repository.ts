@@ -43,6 +43,9 @@ export interface NewInstance {
   host: string;
 }
 
+// Keep the physical lifecycle for explicit stop. A paused container still occupies its slot.
+export const PILOT_PAUSED = "EXP09_PILOT_PAUSED";
+
 export class InstancesRepository {
   private readonly pool: Pool;
 
@@ -63,6 +66,16 @@ export class InstancesRepository {
   async findById(id: string): Promise<InstanceRow | null> {
     const { rows } = await this.pool.query<InstanceRow>(`SELECT * FROM instances WHERE id = $1`, [id]);
     return rows[0] ?? null;
+  }
+
+  /** The label and the persisted reference may disagree. Either one protects the container. */
+  async hasLiveReference(instanceId: string, containerId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `SELECT 1 FROM instances WHERE (id = $1 OR container_id = $2)
+       AND status NOT IN ('stopped', 'destroyed') LIMIT 1`,
+      [instanceId, containerId],
+    );
+    return result.rows.length > 0;
   }
 
   /** 续期时以当前关联和账号状态为准。停用账号即使容器还在也不能获得新凭据。 */
@@ -218,9 +231,11 @@ export class InstancesRepository {
     const { rows } = await db.query<InstanceRow>(
       `UPDATE instances
           SET status = $2,
-              container_id = COALESCE($3, container_id),
-              container_ip = COALESCE($4, container_ip),
-              host_port = COALESCE($5, host_port),
+              -- stop and replacement reach these states only after the previous container is gone.
+              -- A stale ID cannot be probed safely: the proxy also returns 404 for foreign owners.
+              container_id = CASE WHEN $2 IN ('stopped', 'starting') THEN NULL ELSE COALESCE($3, container_id) END,
+              container_ip = CASE WHEN $2 IN ('stopped', 'starting') THEN NULL ELSE COALESCE($4, container_ip) END,
+              host_port = CASE WHEN $2 IN ('stopped', 'starting') THEN NULL ELSE COALESCE($5, host_port) END,
               volume_name = COALESCE($6, volume_name),
               gateway_key_id = COALESCE($7, gateway_key_id),
               error = CASE WHEN $8 THEN NULL ELSE COALESCE($9, error) END,
@@ -252,6 +267,14 @@ export class InstancesRepository {
     );
   }
 
+  /** Persist the stop requirement without overwriting a concurrent stop or replacement. */
+  async recordPilotPause(id: string, containerId: string): Promise<void> {
+    await this.pool.query(
+      "UPDATE instances SET error = $3 WHERE id = $1 AND container_id = $2 AND status IN ('ready', 'idle', 'failed', 'stopping')",
+      [id, containerId, PILOT_PAUSED],
+    );
+  }
+
   async markActive(id: string): Promise<void> {
     await this.pool.query(
       `UPDATE instances SET last_active_at = now(), idle_stop_at = NULL, updated_at = now() WHERE id = $1`,
@@ -261,7 +284,9 @@ export class InstancesRepository {
 
   async countByStatus(): Promise<Record<string, number>> {
     const { rows } = await this.pool.query<{ status: string; count: string }>(
-      `SELECT status, count(*)::text AS count FROM instances GROUP BY status`,
+      `SELECT CASE WHEN error = $1 AND status IN ('ready','idle') THEN 'failed' ELSE status END AS status,
+              count(*)::text AS count FROM instances GROUP BY 1`,
+      [PILOT_PAUSED],
     );
     const out: Record<string, number> = {};
     for (const row of rows) out[row.status] = Number(row.count);

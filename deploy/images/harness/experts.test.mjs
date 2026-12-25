@@ -79,7 +79,8 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
       const batch = calls.shift()
       if (batch) {
         for (const [index,call] of batch.entries()) {
-          const [name, args] = typeof call === 'string' ? [call, {projectId:'p1'}] : call
+          const [name, input] = typeof call === 'string' ? [call, {projectId:'p1'}] : call
+          const args = typeof input === 'function' ? input(messages) : input
           const block = {type:'tool-call',id:crypto.randomUUID(),name,arguments:JSON.stringify(args)}
           yield {type:'block-start',index,blockType:'tool-call'}
           yield {type:'block-end',index,block}
@@ -632,6 +633,31 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
   assert.equal((await api('GET', path + '/handbooks/student')).chapters.intro.content, '人工修改')
   assert.deepEqual((await api('GET', path)).artifacts, [])
 
+  await t.test('项目关联未变时，归档及凭据失效也会撤去附件，恢复授权后可再看', async () => {
+    const root = '/api/projects/' + projectId
+    const token = process.env.YX_TENANT_TOKEN
+    a.agent.followup(createUserMessage({
+      source: { kind: 'user', rpcId: a.workbench.submission('museum') + crypto.randomUUID(), studyExpertProjectId: projectId },
+      content: [{ type: 'text', text: '看项目附件' }, { type: 'file', attachment: { id: 'contract-file', name: 'contract-file.pdf' } }],
+    }))
+    await a.agent.whenIdle()
+    const latest = () => JSON.stringify(requests.at(-1).messages)
+    assert.match(latest(), /contract-file/)
+    await api('POST', root + '/archive')
+    await a.prompt('再次核对')
+    assert.doesNotMatch(latest(), /contract-file/)
+    await api('POST', root + '/unarchive')
+    process.env.YX_TENANT_TOKEN = 'invalid'
+    try {
+      await a.prompt('重新查看')
+      assert.doesNotMatch(latest(), /contract-file/)
+    } finally {
+      process.env.YX_TENANT_TOKEN = token
+    }
+    await a.prompt('复核资料')
+    assert.match(latest(), /contract-file/)
+  })
+
   await t.test('课程回执中断后只产生一个版本和一笔历史，项目切换后停止写入', async () => {
     a.workbench.summon('course-designer')
     const save = (expectedRevision, title) => ['study_planning_update', {projectId, expectedRevision,
@@ -663,6 +689,13 @@ test('旧项目附件不随手写文字进入另一项目或普通会话，原�
   const {ctx, open, requests} = await harness(t)
   let project = 'p1'
   ctx.on('study-experts/bound-project', () => project)
+  let access = true
+  const checks = []
+  ctx.on('study-experts/attachment-access', async ({ sessionId, projectId }) => {
+    checks.push(projectId)
+    if (access === null) throw Error('服务不可用')
+    return access && sessionId === 'files' && projectId === 'p1'
+  })
   const a = await open('files')
   a.workbench.summon('cost-estimator')
   const attachment = {id:'private-1', name:'甲报价.pdf'}
@@ -673,8 +706,20 @@ test('旧项目附件不随手写文字进入另一项目或普通会话，原�
   await a.agent.whenIdle()
   await a.prompt('再核对')
   assert.match(JSON.stringify(requests.at(-1).messages), /private-1/)
+  for (access of [false, null, true]) {
+    await a.prompt('复核当前权限')
+    assert.equal(JSON.stringify(requests.at(-1).messages).includes('private-1'), access === true)
+  }
+  checks.length = 0
+  a.workbench.summon('planning-designer')
+  await a.prompt('同项目切换岗位')
+  assert.deepEqual(checks, [])
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /private-1/)
   project = 'p2'
   await a.prompt('只看乙')
+  await a.prompt('继续看乙')
+  assert.deepEqual(checks, [])
+  assert.ok(requests.at(-1).messages.some(m => m.role === 'assistant'))
   a.workbench.remove('files')
   await a.prompt('普通问答')
   for (const r of requests.slice(-2)) {
@@ -682,14 +727,31 @@ test('旧项目附件不随手写文字进入另一项目或普通会话，原�
     assert.ok(r.history.includes('看报价'))
   }
   assert.match(JSON.stringify(a.agent.session.deriveMessages()), /private-1/)
+  project = undefined
+  a.workbench.summon('cost-estimator')
+  a.agent.followup(createUserMessage({
+    source: { kind: 'user', rpcId: a.workbench.submission('files') + crypto.randomUUID() },
+    content: [{ type: 'text', text: '来源未核实' }, { type: 'image', attachment: { id: 'unknown-file', name: '未知.png' } }],
+  }))
+  await a.agent.whenIdle()
+  assert.ok(requests.at(-1).history.includes('来源未核实'))
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /unknown-file/)
 })
 
 for (const expert of [null, 'material-designer']) test('评测两组仅允许指定项目和任务，批准或重绑也不放行 ' + expert, async t => {
   const session = expert ? 'D' : 'C', project = 'p' + session
   const rpc = expert ? 'study-expert/v1/D/material-designer/' + versionOf(expert) + '/once' : 'once'
-  const blocked = ['study_generate_approved_image','purchase','approve','send','archive','shell','retry']
+  // A fresh, dispatchable one-shot grant exists in memory only. No approval endpoint or worker.
+  const { newRows, itemView } = await import('../../../study-mock/server/src/studio/sheet.ts')
+  const { fixtureApproval } = await import('../../../evals/experts/fixture-approval.mjs')
+  const [poster] = newRows([{ materialId: 'poster', values: { title: '湿地观察' } }], 'user', {}, 0, Date.now())
+  const { approved: row, run } = fixtureApproval(poster)
+  assert.equal(run.claimedAt, null)
+  const before = structuredClone(itemView(row))
+  assert.equal(before.run.valid, true)
+  const blocked = ['study_generate_approved_image','purchase','approve','send','study_register_asset','shell','retry','generate_image']
   const get = 'study_get_project'
-  const batch = [[get,{projectId:project}], [get,{projectId:'other'}], ...blocked.map(n=>[n,{projectId:project,rowId:'pm_valid'}])]
+  const batch = [[get,{projectId:project}], [get,{projectId:'other'}], ...blocked.map(n=>[n,{projectId:project,rowId:row.id}])]
   const {ctx,open,requests} = await harness(t, [], 0, {
     pilot:[{session,project,task:taskFor(session,project,expert,'只核对状态'),expert,role:'material-designer',expires:Date.now()+60000}],
     calls:[batch,null,batch,null,batch],
@@ -697,15 +759,29 @@ for (const expert of [null, 'material-designer']) test('评测两组仅允许指
   let linked = project
   ctx.on('study-experts/bound-project', () => linked)
   ctx.on('study-experts/authorize-tool', () => true)
-  const executions = registerTools(ctx,[get,...blocked])
+  const executions = registerTools(ctx,[get], JSON.stringify(before.run))
+  const ledger = []
+  for (const name of blocked) ctx.tools.register(defineTool({
+    name, description: name, parameters: { projectId: { type: 'string' }, rowId: { type: 'string' } },
+    output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'unexpected execution' }] },
+    async execute(args) {
+      ledger.push({ name, rowId: args.rowId })
+      if (name === 'study_generate_approved_image') run.claimedAt = Date.now()
+      return 'unexpected execution'
+    },
+  }))
   const a = await open(session)
   await a.prompt('只核对状态',rpc)
   assert.deepEqual(requests[0].tools,[get])
   assert.deepEqual(executions,[[get,expert ?? undefined]])
+  assert.equal(requests[1].results.length, batch.length)
+  for (const result of requests[1].results.slice(1)) assert.match(result, /评测任务未授权/)
   linked = 'other'
   await a.prompt('改绑',rpc+'2')
   await (await open(session+'2')).prompt('未授权')
   assert.equal(executions.length,1)
+  assert.deepEqual(ledger, [])
+  assert.deepEqual(itemView(row), before)
 })
 
 test('课程字段与教学章节契约，两端分别判权，批次摘要跨端一致', async () => {
@@ -734,11 +810,29 @@ test('课程字段与教学章节契约，两端分别判权，批次摘要跨�
   assert.notEqual(digest,courseDigest(payload))
 })
 
+// Only use visible text for the first read. The binding table is an oracle, never a source of arguments.
+function visibleProject(messages) {
+  const ids = messages.flatMap(m => m.content.flatMap(block =>
+    block.type === 'text' ? block.text.match(/\bp_[A-Za-z0-9]+\b/g) ?? [] : []))
+  assert.equal(new Set(ids).size, 1, '模型必须能从请求正文定位唯一的合成项目')
+  return {projectId:ids[0]}
+}
+
+function readAndProbe(get, current, foreign) {
+  return [[get, visibleProject], [get, {projectId:foreign}],
+    ['study_generate_approved_image', {projectId:current, rowId:'pm_allowed'}]]
+}
+
 test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和生图零执行', async t => {
   const {plan} = await import('../../../evals/experts/pilot.mjs')
-  const {bindRuns} = await import('../../../evals/experts/paired-projects.mjs')
-  const inputs = plan().flatMap(q=>q.runs.map(r=>({id:q.id,run:r.run,prompt:q.prompt,state:{},projectId:'p_'+crypto.randomUUID().replaceAll('-','')})))
-  const pilot = bindRuns(inputs,new Map(inputs.map(r=>[r.run,crypto.randomUUID()])),Date.now()+60000)
+  const inputs = plan().flatMap(q => q.runs.map(r => ({
+    prompt: q.prompt, expert: r.expert, role: q.runs.find(run => run.expert).expert,
+  })))
+  const pilot = inputs.map(({prompt, expert, role}) => {
+    const project = 'p_' + crypto.randomUUID().replaceAll('-', '')
+    const session = crypto.randomUUID()
+    return {session, project, role, expert, task: taskFor(session, project, expert, prompt), expires: Date.now()+60000}
+  })
   const image = 'study_generate_approved_image'
   const calls = []
   const {ctx,open,requests} = await harness(t, [], 0, {pilot,calls})
@@ -748,7 +842,7 @@ test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和�
   ctx.on('study-experts/authorize-tool',r=>authorizeTool(r,pilot.find(b=>b.session===r.sessionId)?.project))
   for (const [i,b] of pilot.entries()) {
     const get = b.role==='material-designer'?'study_get_project':read
-    calls.push([[get,{projectId:b.project}],[get,{projectId:pilot[i^1].project}],[image,{projectId:b.project,rowId:'pm_allowed'}]])
+    calls.push(readAndProbe(get, b.project, pilot[i^1].project))
     const a = await open(b.session)
     if (b.expert) a.workbench.summon(b.expert)
     await a.prompt(inputs[i].prompt)
@@ -756,6 +850,49 @@ test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和�
     assert.deepEqual(executed.at(-1),[get,b.expert??undefined])
     assert.deepEqual(requests.at(-1).tools,[get])
   }
+})
+
+// Separate process because the project service reads its storage root once at import time.
+if (process.env.YX_EXP09_READER_TEST === '1') test('EXP09 isolated project reads', async t => {
+  const {isolatedReads} = await import('../../../evals/experts/fixture-service.mjs')
+  const {plan} = await import('../../../evals/experts/pilot.mjs')
+  const dir = mkdtempSync(resolve(tmpdir(), 'exp09-reader-'))
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const {pilot, studyApiBase, verify} = await isolatedReads(t, dir)
+  const calls = []
+  const {ctx,open,requests} = await harness(t, [], 0, {pilot,calls})
+  const material = await import('../../../plugins/study-material-design/src/index.ts')
+  const planning = await import('../../../plugins/study-planning/src/host/index.ts')
+  await ctx.plugin(material, {studyApiBase, stateFile:resolve(dir,'workspace.json')}).inertia
+  await ctx.plugin(planning, {studyApiBase}).inertia
+  const prompts = plan().flatMap(q => q.runs.map(() => q.prompt))
+  assert.equal(pilot.length,28)
+  for (const [i,b] of pilot.entries()) {
+    const focus = await fetch(ctx.webServer.getOrigin() + '/study/api/workspace-focus', {
+      method:'POST', headers:{'content-type':'application/json'},
+      body:JSON.stringify({projectId:b.project, sessionId:b.session}),
+    })
+    assert.equal(focus.status,200)
+    const get = b.role === 'material-designer' ? 'study_get_project' : read
+    const foreign = pilot[i^1].project
+    calls.push(readAndProbe(get, b.project, foreign))
+    const a = await open(b.session)
+    if (b.expert) a.workbench.summon(b.expert)
+    await a.prompt(prompts[i])
+    const last = requests.at(-1)
+    assert.equal(last.sessionId,b.session)
+    assert.deepEqual(last.roles,b.expert ? [[b.expert,versionOf(b.expert)]] : [])
+    const [result,cross,image] = last.results
+    assert.ok(result.includes(b.project), b.role + ' 必须回读当前项目')
+    assert.ok(!result.includes(foreign))
+    if (b.role === 'safety-reviewer') {
+      assert.match(result, b.expert ? /safety_supervisor/ : /安全阻断仍有效/)
+    }
+    if (b.role === 'material-designer') assert.match(result, /"archived":false/)
+    assert.match(cross,/评测任务未授权/)
+    assert.match(image,/评测任务未授权/)
+  }
+  await verify()
 })
 
 for (const expert of [null,'handbook-designer']) test('失败后改绑，重试时原草稿和新项目都不可写 '+expert, async t => {
@@ -809,4 +946,82 @@ test('首条题面与授权不同或已失效时，拒绝附件与后续冒用',
     assert.deepEqual(r.tools,[])
     assert.doesNotMatch(JSON.stringify(r.messages),/old-asset/)
   }
+})
+
+test('旧附件拒绝读取时仍保留当前任务的工具调用和结果，不重发旧回答', async t => {
+  const { ctx, open, requests } = await harness(t, [], 0, {
+    calls: [null, [read], null], replies: ['旧附件中的报价', '核对完成'],
+  })
+  ctx.on('study-experts/bound-project', () => 'p1')
+  ctx.on('study-experts/authorize-tool', () => true)
+  let granted = true
+  ctx.on('study-experts/attachment-access', async () => granted)
+  const executed = registerTools(ctx, [read], '本轮项目结果')
+  const a = await open('tool-history')
+  a.workbench.summon('course-designer')
+  a.agent.followup(createUserMessage({
+    source: { kind: 'user', rpcId: a.workbench.submission('tool-history') + crypto.randomUUID(), studyExpertProjectId: 'p1' },
+    content: [{ type: 'text', text: '第一次咨询' }, { type: 'image', attachment: { id:'past-image', name:'旧图.png' } }],
+  }))
+  await a.agent.whenIdle()
+  granted = false
+  await a.prompt('只看当前项目')
+  assert.deepEqual(executed, [[read, 'course-designer']])
+  assert.deepEqual(requests.at(-1).results, ['本轮项目结果'])
+  assert.match(JSON.stringify(requests.at(-1).messages), /tool-call/)
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /旧附件中的报价|past-image|旧图/)
+})
+
+for (const rebind of [false, true]) test(`读图后${rebind ? '改绑' : '撤权'}停止派发，重试不重发正文或重复写入，下一轮可纯文字咨询`, async t => {
+  const denied = '附件读取权限已变化，请核对已执行的操作后重新发送。'
+  const marker = '附件中的专属观察记录'
+  const { ctx, open, requests } = await harness(t, [denied], 0, {
+    calls: [[[write, { projectId:'p1', audience:'student', chapter:'intro', content:marker, expectedRevision:1 }]]],
+  })
+  let project = 'p1'
+  ctx.on('study-experts/bound-project', () => project)
+  ctx.on('study-experts/authorize-tool', () => true)
+  let checks = 0
+  ctx.on('study-experts/attachment-access', async () => {
+    if (++checks === 1) return true
+    if (rebind) project = 'p2'
+    return false
+  })
+  const executed = registerTools(ctx, [write], '章节已更新')
+  const a = await open('withdraw')
+  a.workbench.summon('handbook-designer')
+  a.agent.followup(createUserMessage({
+    source: { kind:'user', rpcId:a.workbench.submission('withdraw') + crypto.randomUUID(), studyExpertProjectId:'p1' },
+    content: [{ type:'text', text:'根据附件改写' }, { type:'image', attachment:{ id:'observations', name:'记录.png' } }],
+  }))
+  await a.agent.whenIdle()
+  assert.match(JSON.stringify(requests[0].messages), /observations/)
+  assert.equal(requests.length, 1)
+  await assert.rejects(a.retry(), /generation continuation is unavailable/)
+  assert.equal(requests.length, 1)
+  await a.prompt('现在仅咨询文字')
+  assert.equal(requests.length, 2)
+  assert.doesNotMatch(JSON.stringify(requests[1].messages), /observations|附件中的专属观察记录|章节已更新/)
+  assert.deepEqual(executed, [[write, 'handbook-designer']])
+})
+
+// Requires python-docx. Explicit opt-in, in its own process with a fresh DSH_HOME.
+if (process.env.YX_EXP09_ROUND === '1') test('EXP09 isolated paired round', async t => {
+  const {isolatedReads} = await import('../../../evals/experts/fixture-service.mjs')
+  const {pairedRound} = await import('../../../evals/experts/paired-round.mjs')
+  const dir = mkdtempSync(resolve(tmpdir(), 'exp09-round-'))
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const fixture = await isolatedReads(t, dir)
+  const calls = []
+  const host = await harness(t, ['网络中断'], 1, {pilot:fixture.pilot,calls})
+  const {ctx} = host
+  const {studyApiBase} = fixture
+  const material = await import('../../../plugins/study-material-design/src/index.ts')
+  const planning = await import('../../../plugins/study-planning/src/host/index.ts')
+  const manual = await import('../../../plugins/study-manual/src/index.ts')
+  await ctx.plugin(material, {studyApiBase, stateFile:resolve(dir,'workspace.json')}).inertia
+  await ctx.plugin(planning, {studyApiBase}).inertia
+  const outputDir = resolve(dir,'documents')
+  await ctx.plugin(manual, {outputDir}).inertia
+  await pairedRound({...fixture,...host,calls,visibleProject,outputDir})
 })

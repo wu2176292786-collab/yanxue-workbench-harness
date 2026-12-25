@@ -13,6 +13,11 @@
 
 import { DEFAULT_RADAR_CONFIG, type RadarConfig } from "./radar/engine.ts";
 
+export const PILOT_ROLES: readonly string[] = Object.freeze([
+  "material-designer", "resource-coordinator", "planning-designer", "course-designer",
+  "handbook-designer", "cost-estimator", "safety-reviewer",
+]);
+
 export class ConfigError extends Error {
   readonly issues: string[];
 
@@ -528,8 +533,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
         if (!Array.isArray(entries) || entries.length > 28 ||
             entries.some(b => !b || ![b.session,b.project,b.task,b.role].every(v => typeof v === "string" && v.trim()) ||
               Object.keys(b).length !== 6 || !/^[a-f0-9]{64}$/.test(b.task) ||
-              !["resource-coordinator","cost-estimator","planning-designer","course-designer",
-                "handbook-designer","safety-reviewer","material-designer"].includes(b.role) ||
+              !PILOT_ROLES.includes(b.role) ||
               !(b.expert === null || b.expert === b.role) || !Number.isSafeInteger(b.expires)) ||
             ["session","project","task"].some(k => new Set(entries.map(b => b[k])).size !== entries.length)) {
           throw Error();

@@ -510,11 +510,11 @@ export function validateExecCreate(rawBody: unknown): Verdict {
   const cmd = rawBody.Cmd;
   const user = rawBody.User;
   const isLaunchTokenRead = argvEquals(cmd, LAUNCH_TOKEN_CAT_ARGV);
-  // 凭据替换的真实形状（CLI 29.10.2 抓包实证）：["node","-e",<script>,<len>] 四元。
+  // 凭据替换的真实形状（CLI 29.10.2 抓包实证）：["node","-e",<script>,<len>] 四元。试点仅允许额外的固定参数 pilot。
   const isTokenReplace =
     !isLaunchTokenRead &&
     Array.isArray(cmd) &&
-    cmd.length === 4 &&
+    (cmd.length === 4 || (cmd.length === 5 && cmd[4] === "pilot")) &&
     cmd[0] === "node" &&
     cmd[1] === "-e" &&
     cmd[2] === REPLACE_TOKEN_SCRIPT &&

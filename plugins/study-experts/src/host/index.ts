@@ -9,7 +9,7 @@ export { createCatalog }
 
 interface Message { content?: readonly { type: string; text?: string }[]; id: string; role: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
 interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[]; tools?: readonly {name: string}[] }
-interface Session { id: string }
+interface Session { id: string; deriveMessages(): readonly Message[] }
 interface Agent { session: Session }
 interface Step { agent: Agent; signal: AbortSignal; messages: readonly Message[] }
 const toolKinds = ['read','write','generate'] as const
@@ -61,6 +61,7 @@ interface Host {
   events: {dispatch(type: 'bail', args: string[]): unknown[]}
   tools: {guard(check: (exec: {agent?: Agent; name: string; arguments: unknown}) => string | undefined): void}
   bail(name: 'study-experts/bound-project', input: {sessionId: string}): string | undefined
+  bail(name: 'study-experts/attachment-access', input: { sessionId: string; projectId: string; signal: AbortSignal }): Promise<boolean> | undefined
   bail(name: 'study-experts/authorize-tool', input: Authorization): unknown
   on(name: 'study-experts/draft-task', callback: (input: {agent: Agent; name: string; args: unknown}) => string | undefined): void
   on(name: 'study-experts/active-role', callback: (input: {agent: Agent}) => string | undefined): void
@@ -78,20 +79,34 @@ function parseSelection(sessionId: string, rpcId: string) {
   return {id:key, version}
 }
 
+function projectHint(id: string) {
+  return '当前任务关联的项目编号为 ' + JSON.stringify(id) + '，只能使用此编号。'
+}
+
+function roleScope(rpcId?: string) {
+  return rpcId?.startsWith('study-expert/') ? rpcId.slice(0, rpcId.lastIndexOf('/')) : undefined
+}
+
+function hasProjectFiles(messages: readonly Message[], projectId: string, rpcId?: string) {
+  const role = roleScope(rpcId)
+  return messages.some(m => m.source.kind === 'user' && m.source.studyExpertProjectId === projectId &&
+    roleScope(m.source.rpcId) === role && m.content?.some(block => block.type !== 'text'))
+}
+
 // A checkpoint can mix roles and replace the original user messages. Remember that
 // this session used experts even after compaction, and only replay attributable turns.
-function projectHistory(messages: readonly Message[], current: BindingState['current'], moved: boolean) {
-  const scope = (rpcId?: string) => rpcId?.startsWith('study-expert/') ? rpcId.slice(0, rpcId.lastIndexOf('/')) : undefined
-  const active = scope(current?.source.rpcId)
+function projectHistory(messages: readonly Message[], current: BindingState['current'], moved: boolean, inaccessible: boolean) {
+  const active = roleScope(current?.source.rpcId)
   let visible = false
   return messages.flatMap((message): Message[] => {
     const {role, source} = message
     if (role === 'system' || role === 'developer') return [message]
     if (source.kind === 'user') {
-      visible = !moved && scope(source.rpcId) === active &&
+      // Failed attachment checks hide earlier replies, but the live turn still needs its tool results.
+      visible = !moved && (!inaccessible || message.id === current?.id) && roleScope(source.rpcId) === active &&
         (source.studyExpertProjectId ?? null) === (current?.projectId ?? null)
       // Keep only authored text outside the live project and role. Never edit the log.
-      if (visible && (current?.projectId || message.id === current?.id)) return [message]
+      if (visible && !inaccessible && (current?.projectId || (!active && message.id === current?.id))) return [message]
       const content = message.content?.filter(block => block.type === 'text')
         .map(({text}) => ({type:'text', text}))
       return content?.length ? [{...message, content}] : []
@@ -145,6 +160,9 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
   // Read the same admitted message for both model dispatch and execution. A driver
   // may reuse a signal across turns, so only use it to locate the owning session.
   const sessions = new WeakMap<AbortSignal, Session>()
+  const verifiedFiles = new WeakMap<AbortSignal, string>()
+  // Retry uses the same user message. Remember exposure, never attachment contents.
+  const fileTurn = new WeakMap<Session, { id: string; exposed: boolean }>()
   const offered = new WeakMap<Session, Set<string>>()
   ctx.on('agent/pre-step', async ({agent, messages, signal}, next) => {
     const decision = await next()
@@ -154,6 +172,22 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     }
     offered.delete(agent.session)
     sessions.set(signal, agent.session)
+    verifiedFiles.delete(signal)
+    // The incoming turn has not been appended to the session yet.
+    const state = tasks.stateOf(agent.session)
+    const prior = input?.source.kind === 'retry' ? state.failed : state.current
+    const user = input?.source.kind === 'user' ? input.source : undefined
+    const projectId = user ? user.studyExpertProjectId : prior?.projectId
+    const rpcId = user ? user.rpcId : prior?.source.rpcId
+    if (!pilot && projectId && (hasProjectFiles(messages, projectId, rpcId) ||
+        hasProjectFiles(agent.session.deriveMessages(), projectId, rpcId))) {
+      try {
+        const allowed = await ctx.bail('study-experts/attachment-access', {
+          sessionId: agent.session.id, projectId, signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+        })
+        if (allowed === true) verifiedFiles.set(signal, projectId)
+      } catch { /* Fail closed, without exposing project errors to the model. */ }
+    }
     return decision
   })
   function currentTask(session: Session) {
@@ -226,12 +260,38 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
         (m.source.kind === 'user' && m.id !== state.current?.id && m.content?.some(b => b.type !== 'text')))) return
     const moved = projectHasChanged(sessionId, state.current?.projectId)
     const role = pilot && session.id === sessionId && pilotRole(session)
-    const history = projectHistory(messages, state.current, moved || (!!pilot && !role))
+    const inaccessible = !!state.current?.projectId && verifiedFiles.get(signal) !== state.current.projectId &&
+      hasProjectFiles(messages, state.current.projectId, state.current.source.rpcId)
+    if (!pilot && state.current?.projectId) {
+      const id = state.current.id
+      const previous = fileTurn.get(session)
+      if (!moved && verifiedFiles.get(signal) === state.current.projectId) {
+        fileTurn.set(session, { id, exposed: true })
+      } else if (inaccessible || (previous?.id === id && previous.exposed)) {
+        // After a session reload, existing calls may already contain extracted text.
+        const index = messages.findIndex(m => m.id === id)
+        const exposed = previous?.id === id ? previous.exposed : index < 0 ||
+          messages.slice(index + 1).some(m => m.role === 'assistant' || m.role === 'tool')
+        if (exposed) throw new Error('附件读取权限已变化，请核对已执行的操作后重新发送。')
+        fileTurn.set(session, { id, exposed: false })
+      }
+    }
+    const history = projectHistory(messages, state.current, moved || (!!pilot && !role), inaccessible)
     const task = currentTask(session)
     if (pilot) {
       requestTools = role ? requestTools.filter(tool => pilotKind(role, tool.name)) : []
       offered.set(session, new Set(requestTools.map(tool => tool.name)))
-      if (!task) return {messages:history, tools:requestTools}
+      if (!task) {
+        // Project only the verified binding. Do not change the signed prompt, log or role.
+        const current = state.current
+        if (role && current?.projectId) {
+          const hint = {type:'text', text:'\n' + projectHint(current.projectId)}
+          const projected = history.map(m => m.id === current.id && m.source.kind === 'user' &&
+            m.source.rpcId === current.source.rpcId ? {...m, content:[...m.content ?? [], hint]} : m)
+          return {messages:projected, tools:requestTools}
+        }
+        return {messages:history, tools:requestTools}
+      }
     }
     if (!task) return {messages:history}
     const {message, pack} = task
@@ -243,7 +303,7 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     const allowed = new Set(Object.values(manifest.tools).flat())
     const installed = ctx.events.dispatch('bail', ['study-experts/authorize-tool']).length > 0
     const project = moved ? projectChanged : message.projectId
-      ? '当前任务关联的项目编号为 ' + JSON.stringify(message.projectId) + '，只能使用此编号。'
+      ? projectHint(message.projectId)
       : '当前未关联项目，可先咨询。如需保存，请用户在工作台关联项目后重新发送。'
     const tools = installed && !moved ? requestTools.filter(tool => allowed.has(tool.name)) : []
     offered.set(session, new Set(tools.map(tool => tool.name)))

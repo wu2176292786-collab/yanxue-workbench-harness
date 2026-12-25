@@ -253,6 +253,7 @@ ENV NODE_ENV=production \
 
 ARG STUDY_PROFILE=study-lite
 ENV YX_EXPERT_PROFILE=${STUDY_PROFILE}
+LABEL yx.study-profile="${STUDY_PROFILE}"
 USER harness
 WORKDIR /data/workspace
 

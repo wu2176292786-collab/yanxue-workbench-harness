@@ -353,6 +353,8 @@ export interface PlanningEvent {
 }
 
 export interface PlanningDoc {
+  /** Read-only external hold. Planning edits never grant clearance. */
+  safetyHold?: { insuranceVerified: boolean; venueReplyVerified: boolean };
   courseLocks?: Record<string, import('./course-lock.ts').CourseLock>;
   transport?: TransportRoute[];
   studentA5?: import('./student-a5/draft-store.ts').StudentA5State;

@@ -160,7 +160,7 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     await pool.query(
       "TRUNCATE audit_log, sessions, invites, instances, users RESTART IDENTITY CASCADE",
     );
-    runtime = new FakeRuntime();
+    runtime = new FakeRuntime({ expertImage: true });
     manager = new InstanceManager({
       config,
       pool,
@@ -188,7 +188,7 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     await pool?.end().catch(() => undefined);
   });
 
-  async function register(name) {
+  async function register(name, pilot = false) {
     const invite = await createInvite(pool, { note: name });
     const response = await fetch(`${baseUrl}/api/auth/register`, {
       method: "POST",
@@ -202,6 +202,12 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     assert.equal(response.status, 201);
     const cookie = response.headers.getSetCookie()[0].split(";")[0];
     const body = await response.json();
+    if (pilot) {
+      config.instances.canary = {
+        userId: body.user.id, imageId: "sha256:" + "a".repeat(64),
+        pilot: { studyApiBase: "http://study-pilot:8896", tenantTokenSecret: randomBytes(32).toString("hex"), bindings: "[]" },
+      };
+    }
     const ensured = await fetch(`${baseUrl}/api/instances/ensure`, {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
@@ -436,5 +442,34 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     assert.equal((await change('enable')).status, 303);
     await assert.rejects(openWebSocket(port, alice.authority, alice.cookie), /401/);
     assert.equal((await proxyGet(bob, '/')).status, 200);
+  });
+
+  test("pilot pause closes existing WS and SSE only for the affected user", async t => {
+    const pilot = await register("proxy_pilot", true);
+    t.after(() => { config.instances.canary = null; });
+    const ws = await openWebSocket(port, pilot.authority, pilot.cookie);
+    const other = await openWebSocket(port, bob.authority, bob.cookie);
+    t.after(() => { ws.socket.destroy(); other.socket.destroy(); });
+    const stream = await new Promise((resolve, reject) => {
+      const req = httpRequestTo(pilot.authority, "/events?interval=30", { cookie: pilot.cookie });
+      req.on("response", res => {
+        res.once("data", () => resolve(res));
+        res.on("error", () => {});
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    t.after(() => stream.destroy());
+    assert.equal(stream.statusCode, 200);
+    const closed = Promise.all([ws.socket, stream].map(conn => new Promise(resolve => conn.once("close", resolve))));
+    const live = runtime.activeContainers().find(c => c.spec.instanceId === pilot.instanceId);
+    live.spec.labels["yx.study-pilot-bindings"] = "changed";
+    await manager.renewTenantTokens(Date.now() + 2 * 86400000);
+    assert.equal((await manager.getInstance(pilot.userId)).status, "failed");
+    await assert.rejects(openWebSocket(port, pilot.authority, pilot.cookie), /503/);
+    await Promise.race([closed, new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("paused connections still open")), 1500).unref())]);
+    assert.equal(other.socket.destroyed, false);
+    assert.ok((await runtime.inspect(live.id)).running);
   });
 });

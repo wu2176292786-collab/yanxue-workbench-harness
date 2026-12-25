@@ -160,10 +160,15 @@ describeDb("instance lifecycle (fake runtime)", () => {
     YX_INSTANCE_CANARY_IMAGE_ID: "sha256:" + hash.repeat(64),
   });
 
-  async function restartManager(previous, runtime, keys, overrides) {
+  const pilotPin = (user, hash) => ({
+    ...pin(user, hash), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+    YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48),
+  });
+
+  async function restartManager(previous, runtime, keys, overrides, database = pool) {
     await previous.shutdown();
     const next = new InstanceManager({
-      config: makeConfig(overrides), pool, runtime, keys, autoReaper: false, logger: () => undefined,
+      config: makeConfig(overrides), pool: database, runtime, keys, autoReaper: false, logger: () => undefined,
     });
     await next.start();
     cleanups.push(() => next.shutdown());
@@ -196,38 +201,338 @@ describeDb("instance lifecycle (fake runtime)", () => {
     }
   });
 
+  test("changing pilot scope does not recreate an active ordinary container during reconciliation", async () => {
+    const target = await makeUser("pilotBusy001");
+    const { manager, runtime, keys } = await makeManager(pin(target));
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const next = await restartManager(manager, runtime, keys, pilotPin(target, "b"));
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+  });
+
+  test("reconnecting a pilot with cleared bindings preserves the container without granting access", async () => {
+    const target = await makeUser("pilotRebind1");
+    const binding = { session: "old-session", project: "old-project", role: "course-designer", expert: null,
+      task: "a".repeat(64), expires: Date.now() + 60000 };
+    const overrides = { ...pilotPin(target), YX_INSTANCE_CANARY_BINDINGS: JSON.stringify([binding]) };
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const same = await restartManager(manager, runtime, keys, overrides);
+    assert.ok(await same.refreshSession(instance.id));
+    const changed = await restartManager(same, runtime, keys, { ...overrides, YX_INSTANCE_CANARY_BINDINGS: "[]" });
+    assert.equal(Boolean(await changed.refreshSession(instance.id)), false);
+    assert.equal(changed.getRuntimeSession(instance.id), null);
+    await assert.rejects(changed.ensureInstance(target), /试点配置/);
+    assert.equal(await changed.sweepIdle(Date.now() + 86400000), 0);
+    assert.equal((await changed.refreshLiveInstances()).deferred, 1);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+    assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    assert.match(live.spec.labels["yx.study-pilot-bindings"], /^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(live.spec.labels).includes("old-session"));
+    delete live.spec.labels["yx.study-pilot-bindings"];
+    const legacy = await restartManager(changed, runtime, keys, overrides);
+    await assert.rejects(legacy.ensureInstance(target), /试点配置/);
+    assert.equal(legacy.getRuntimeSession(instance.id), null);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+  });
+
+  async function restartDuringOutage(manager, runtime, keys) {
+    let unavailable = true;
+    const recoveringPool = { query: async (...args) => {
+      if (unavailable) throw new Error("database unavailable");
+      return pool.query(...args);
+    } };
+    const next = await restartManager(manager, runtime, keys, {}, recoveringPool);
+    unavailable = false;
+    return next;
+  }
+
+  test("ordinary idle recovery can resume after a temporary startup database outage", async () => {
+    const user = await makeUser("idleRecovery");
+    const { manager, runtime, keys } = await makeManager();
+    await manager.ensureInstance(user);
+    const next = await restartDuringOutage(manager, runtime, keys);
+    assert.equal(await next.sweepIdle(Date.now() + 86400000), 1);
+    assert.equal((await next.getInstance(user.userId)).status, "stopped");
+  });
+
+  test("failed reconciliation cannot let an automatic sweep or refresh replace a withdrawn pilot", async () => {
+    const target = await makeUser("pilotSweep01");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const next = await restartDuringOutage(manager, runtime, keys);
+    const inspect = runtime.inspect.bind(runtime);
+    runtime.inspect = async () => { throw new Error("docker temporarily unavailable"); };
+    await assert.rejects(next.ensureInstance(target), /实例身份/);
+    runtime.inspect = async id => ({ ...await inspect(id), endpoint: null });
+    assert.equal(await next.sweepIdle(Date.now() + 86400000), 0);
+    assert.equal((await next.refreshLiveInstances()).deferred, 1);
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+  });
+
+  for (const mismatch of ["bindings", "managed", "id"]) test(`renewal mismatch (${mismatch}) pauses access until explicit stop, including after a restart`, async () => {
+    const target = await makeUser("pilotRenew01");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const inspect = runtime.inspect.bind(runtime);
+    runtime.inspect = async id => {
+      const info = await inspect(id);
+      info.labels["yx.tenant-token-file"] = "1";
+      if (mismatch === "bindings") delete info.labels["yx.study-pilot-bindings"];
+      if (mismatch === "managed") delete info.labels["yx.spawner.managed"];
+      if (mismatch === "id") info.id = "wrong-container";
+      return info;
+    };
+    let writes = 0;
+    runtime.replaceTenantToken = async () => { writes++; };
+    await manager.renewTenantTokens(Date.now() + 365 * 86400000);
+    assert.equal(writes, 0);
+    assert.ok(!manager.getRuntimeSession(instance.id));
+    runtime.inspect = inspect;
+    assert.equal((await manager.getInstance(target.userId)).ready, false);
+    assert.equal((await manager.getInstance(target.userId)).status, "failed");
+    assert.equal((await manager.stats()).ready, 0);
+    assert.equal(await manager.issueApiCookie(instance.id), null);
+    const next = await restartManager(manager, runtime, keys, overrides);
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.equal(await next.refreshSession(instance.id), null);
+    assert.equal((await next.refreshLiveInstances()).deferred, 1);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+    await next.stopInstance(target.userId);
+    await next.ensureInstance(target);
+    assert.notEqual(runtime.activeContainers()[0].id, live.id);
+  });
+
+  test("pilot protection: a conflicting container reference never removes either tenant", async () => {
+    const target = await makeUser("pilotCheck01");
+    const other = await makeUser("otherCheck02");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    await manager.ensureInstance(other);
+    const [original, foreign] = runtime.activeContainers();
+    await pool.query("UPDATE instances SET container_id=$1 WHERE id=$2", [foreign.id, instance.id]);
+    const next = await restartManager(manager, runtime, keys, overrides);
+    assert.equal((await next.getInstance(target.userId)).status, "failed");
+    await assert.rejects(next.stopInstance(target.userId), /归属/);
+    await assert.rejects(next.destroyInstance(target.userId), /归属/);
+    assert.ok((await runtime.inspect(foreign.id))?.running);
+    assert.ok((await runtime.inspect(original.id))?.running);
+    assert.ok((await next.ensureInstance(other)).instance.ready);
+  });
+
+  test("pilot protection: a conflicting instance label cannot orphan a referenced container", async () => {
+    const target = await makeUser("pilotCheck01");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    live.spec.instanceId = "inst_0000000000000000";
+    const next = await restartManager(manager, runtime, keys, overrides);
+    assert.equal((await next.getInstance(target.userId)).status, "failed");
+    assert.ok((await runtime.inspect(live.id))?.running);
+    await assert.rejects(next.stopInstance(target.userId), /归属/);
+  });
+
+  for (const fault of ["stop", "remove"]) test(`pilot protection: failed ${fault} preserves pause and allows explicit retry`, async t => {
+    const target = await makeUser("pilotCheck01");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    live.spec.labels["yx.study-pilot-bindings"] = "changed";
+    const next = await restartManager(manager, runtime, keys, overrides);
+    const unavailable = async () => { throw new Error("offline"); };
+    if (fault === "stop") t.mock.method(runtime, "stop", unavailable);
+    t.mock.method(runtime, "remove", unavailable);
+    await assert.rejects(next.stopInstance(target.userId));
+    assert.equal((await next.getInstance(target.userId)).status, "failed");
+    assert.equal((await runtime.inspect(live.id)).running, fault === "stop");
+    t.mock.restoreAll();
+    const restarted = await restartManager(next, runtime, keys, overrides);
+    await assert.rejects(restarted.recoverInstance(target), /试点配置/);
+    await assert.rejects(restarted.ensureInstance(target), /试点配置/);
+    assert.ok(await runtime.inspect(live.id));
+    assert.equal((await restarted.stopInstance(target.userId)).status, "stopped");
+    assert.equal(await runtime.inspect(live.id), null);
+  });
+
+  test("pilot protection: stopping is visible before shutdown and a failed removal can be retried", async t => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime } = await makeManager(pilotPin(target), { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    const stop = runtime.stop.bind(runtime);
+    t.mock.method(runtime, "stop", async (...args) => {
+      assert.equal((await manager.getInstance(target.userId)).status, "stopping");
+      assert.equal(manager.getRuntimeSession(instance.id), null);
+      assert.equal(await manager.issueApiCookie(instance.id), null);
+      await stop(...args);
+    });
+    t.mock.method(runtime, "remove", async () => { throw new Error("remove unavailable"); });
+    await assert.rejects(manager.stopInstance(target.userId), /remove unavailable/);
+    const instanceRow = async () => (await pool.query(
+      "SELECT container_id FROM instances WHERE id=$1", [instance.id],
+    )).rows[0];
+    assert.ok((await instanceRow()).container_id);
+    assert.equal((await manager.getInstance(target.userId)).ready, false);
+    t.mock.restoreAll();
+    assert.equal((await manager.stopInstance(target.userId)).status, "stopped");
+    assert.equal((await instanceRow()).container_id, null);
+  });
+
+  test("pilot protection: a failed replacement cannot revive the removed container reference", async t => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime } = await makeManager(
+      { ...pilotPin(target), YX_INSTANCE_START_TIMEOUT_MS: "1000" }, { expertImage: true, healthy: false },
+    );
+    await assert.rejects(manager.ensureInstance(target), /启动没有完成/);
+    const [previous] = runtime.activeContainers();
+    runtime.healthy = true;
+    const create = t.mock.method(runtime, "create", async () => { throw new Error("temporary create outage"); });
+    await assert.rejects(manager.ensureInstance(target), /启动没有完成/);
+    assert.equal(create.mock.callCount(), 1);
+    assert.equal(await runtime.inspect(previous.id), null);
+    const { rows } = await pool.query(
+      "SELECT status, container_id, container_ip, host_port FROM instances WHERE user_id=$1", [target.userId],
+    );
+    assert.deepEqual(rows, [{ status: "failed", container_id: null, container_ip: null, host_port: null }]);
+    create.mock.restore();
+    assert.equal((await manager.ensureInstance(target)).instance.status, "ready");
+  });
+
+  test("pilot protection: a failed health check cannot authorize automatic replacement after withdrawal", async () => {
+    const target = await makeUser("pilotCheck01");
+    const overrides = { ...pilotPin(target), YX_INSTANCE_START_TIMEOUT_MS: "1000" };
+    const { manager, keys, runtime } = await makeManager(overrides, { expertImage: true, healthy: false });
+    await assert.rejects(manager.ensureInstance(target), /启动没有完成/);
+    const [live] = runtime.activeContainers();
+    assert.ok(live.running);
+    runtime.healthy = true;
+    const next = await restartManager(manager, runtime, keys, {});
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.ok((await runtime.inspect(live.id))?.running);
+    const restored = await restartManager(next, runtime, keys, overrides);
+    await assert.rejects(restored.ensureInstance(target), /试点配置/);
+    assert.equal((await restored.stopInstance(target.userId)).status, "stopped");
+    assert.equal(await runtime.inspect(live.id), null);
+  });
+
+  test("pilot protection: pool cleanup cannot remove a tenant through a stale reference", async () => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime } = await makeManager(
+      { ...pilotPin(target), YX_PREWARM_SIZE: "1" }, { expertImage: true },
+    );
+    await manager.ensureInstance(target);
+    await manager.prewarmNow();
+    const [live] = runtime.createsForTenant(target.tenantId);
+    const warm = runtime.activeContainers().find(c => !c.spec.tenantId);
+    await pool.query("UPDATE instances SET container_id=$1 WHERE id=$2", [live.id, warm.spec.instanceId]);
+    await assert.rejects(manager.destroyPrewarmInstance(warm.spec.instanceId), /归属/);
+    assert.ok((await runtime.inspect(live.id))?.running);
+    assert.ok((await runtime.inspect(warm.id))?.running);
+  });
+
+  test("pilot protection: full-pool eviction cannot remove a different tenant", async () => {
+    const target = await makeUser("pilotCheck01");
+    const other = await makeUser("otherCheck02");
+    const { manager, runtime } = await makeManager({
+      ...pilotPin(target), YX_MAX_INSTANCES: "2", YX_PREWARM_SIZE: "1", YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    }, { expertImage: true });
+    const { instance } = await manager.ensureInstance(other);
+    await manager.prewarmNow();
+    const live = runtime.activeContainers().find(c => c.spec.instanceId === instance.id);
+    const warm = runtime.activeContainers().find(c => c.id !== live.id);
+    await pool.query("UPDATE instances SET container_id=$1 WHERE id=$2", [live.id, warm.spec.instanceId]);
+    await assert.rejects(manager.ensureInstance(target), /资源紧张/);
+    assert.ok((await runtime.inspect(live.id))?.running);
+    assert.ok((await runtime.inspect(warm.id))?.running);
+  });
+
+  test("pilot protection: adopted ordinary container can be explicitly stopped after pinning", async () => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1", YX_MAX_INSTANCES: "1" });
+    await manager.prewarmNow();
+    const [warm] = runtime.activeContainers();
+    const { instance } = await manager.ensureInstance(target);
+    assert.equal(instance.id, warm.spec.instanceId);
+    const next = await restartManager(manager, runtime, keys, pilotPin(target));
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.equal((await next.stopInstance(target.userId)).status, "stopped");
+    assert.equal(await runtime.inspect(warm.id), null);
+  });
+
+  test("pilot rejects an ordinary image even with a healthy login page", async () => {
+    const target = await makeUser("badPilot0001");
+    const overrides = { ...pilotPin(target), YX_MAX_INSTANCES: "1" };
+    const { manager, keys, runtime } = await makeManager(overrides);
+    await assert.rejects(manager.ensureInstance(target), /工作台启动没有完成/);
+    const [created] = runtime.createsForTenant(target.tenantId);
+    assert.equal((await runtime.inspect(created.id)).running, false);
+    assert.equal(created.spec.env.YX_TENANT_TOKEN, undefined);
+    const next = await restartManager(manager, runtime, keys, overrides);
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.ok(await runtime.inspect(created.id));
+    assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    const waiting = await makeUser("pilotWaiting");
+    const queued = next.ensureInstance(waiting);
+    for (let i = 0; i < 50 && !(await next.stats()).queueDepth; i++) await sleep(10);
+    assert.equal((await next.stats()).queueDepth, 1);
+    await next.stopInstance(target.userId);
+    assert.equal((await queued).instance.ready, true);
+    assert.equal(await runtime.inspect(created.id), null);
+    assert.equal((await next.getInstance(target.userId)).status, "stopped");
+  });
+
   test("canary uses isolated project service and disjoint credentials, rollback restores the original route", async () => {
     const target = await makeUser("canaryTest01");
     const other = await makeUser("canaryTest02");
     const base = "http://study-pilot:8896";
     const secret = "x".repeat(48);
-    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret };
-    const { manager, runtime, keys, config } = await makeManager(overrides);
+    const overrides = { ...pin(target), YX_STUDIO_BACKGROUND: "on", YX_PLATFORM_CONFIG_TOKEN: "p".repeat(48),
+      YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret };
+    const { manager, runtime, keys, config } = await makeManager(overrides, { expertImage: true });
     await manager.ensureInstance(target);
     await manager.ensureInstance(other);
     const [test] = runtime.createsForTenant(target.tenantId);
     const [normal] = runtime.createsForTenant(other.tenantId);
     const scoped = { ...config.instances, tenantTokenSecret: secret };
     assert.equal(test.spec.env.YX_STUDY_API_BASE, base);
+    assert.equal(test.spec.env.YX_STUDIO_BACKGROUND, "off");
+    assert.equal(test.spec.env.YX_TENANT_TOKEN, undefined);
+    assert.equal(normal.spec.env.YX_EXPERT_PILOT_TOKEN, undefined);
+    assert.equal(test.spec.env.YX_GATEWAY_VIRTUAL_KEY, "");
+    assert.notEqual(test.spec.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY, test.spec.env.MINIMAX_CN_API_KEY);
+    assert.equal(test.spec.env.YX_IMAGE_GATEWAY_BASE_URL, "http://127.0.0.1:1");
+    assert.equal(normal.spec.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY, normal.spec.env.MINIMAX_CN_API_KEY);
+    assert.equal(normal.spec.env.YX_STUDIO_BACKGROUND, "on");
     assert.equal(normal.spec.env.YX_STUDY_API_BASE, config.instances.studyApiBase);
-    assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).sub, target.tenantId);
+    assert.equal(verifyTenantToken(test.spec.env.YX_EXPERT_PILOT_TOKEN, scoped).sub, target.tenantId);
     assert.equal(verifyTenantToken(normal.spec.env.YX_TENANT_TOKEN, scoped), null);
-    assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, config.instances), null);
+    assert.equal(verifyTenantToken(test.spec.env.YX_EXPERT_PILOT_TOKEN, config.instances), null);
     assert.ok(!JSON.stringify(test.spec.env).includes(secret));
     const inspect = runtime.inspect.bind(runtime);
     runtime.inspect = async id => {
       const info = await inspect(id);
-      if (id === test.id) {
+      if (info && id === test.id) {
         info.imageId = test.spec.image;
         Object.assign(info.labels,test.spec.labels,{"yx.tenant-token-file":"1"});
       }
       return info;
     };
     const writes = [];
-    runtime.replaceTenantToken = async (id,value) => writes.push({id,value});
-    const expiry = verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).exp;
+    runtime.replaceTenantToken = async (id,value,scope) => writes.push({id,value,scope});
+    const expiry = verifyTenantToken(test.spec.env.YX_EXPERT_PILOT_TOKEN, scoped).exp;
     await manager.renewTenantTokens(expiry * 1000);
     assert.equal(writes[0].id,test.id);
+    assert.equal(writes[0].scope, "pilot");
     assert.equal(verifyTenantToken(writes[0].value, scoped,expiry).sub,target.tenantId);
     assert.equal(verifyTenantToken(writes[0].value,config.instances,expiry),null);
     await manager.stopInstance(target.userId);
@@ -319,6 +624,10 @@ describeDb("instance lifecycle (fake runtime)", () => {
 
     const stopped = await manager.getInstance(user.userId);
     assert.equal(stopped.status, "stopped");
+    const { rows: [stored] } = await pool.query(
+      "SELECT container_id, container_ip, host_port, volume_name FROM instances WHERE id=$1", [first.instance.id],
+    );
+    assert.deepEqual(stored, { container_id: null, container_ip: null, host_port: null, volume_name: volume });
     assert.equal(runtime.activeContainers().length, 0);
     assert.ok(runtime.volumes.has(volume), "闲置停机不得删除用户数据卷");
     assert.equal(manager.getRuntimeSession(first.instance.id), null);

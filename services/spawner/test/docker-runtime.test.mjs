@@ -154,6 +154,11 @@ describe("container hardening args", () => {
     assert.ok(execLine, `缺少 exec 调用：\n${lines.join("\n")}`);
     assert.match(execLine, /^exec -i -u harness /, `必须以容器用户（非 root）执行：${execLine}`);
     assert.ok(execLine.includes(cid), `exec 未指向目标容器：${execLine}`);
+    assert.ok(lines.at(-1).endsWith(` ${token.length}`));
+    await runtime.replaceTenantToken(cid, token, "pilot");
+    const pilotArgs = readFileSync(argsLog, "utf8").trim();
+    assert.ok(pilotArgs.endsWith(`${token.length} pilot`));
+    assert.ok(!pilotArgs.includes(token));
     // 不接受伪造容器 ID / 非 JWT 输入
     await assert.rejects(runtime.replaceTenantToken("not-a-cid", token));
     await assert.rejects(runtime.replaceTenantToken(cid, "not-a-jwt"));

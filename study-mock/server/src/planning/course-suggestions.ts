@@ -82,14 +82,14 @@ export async function keepSuggestion(store: CourseDraftStore, batch: Batch, curr
   if (!changes.length) return;
   const { key, taskId } = suggestionIdentity(current.projectId, batch);
   const draft = { taskId, digest: batch.digest, version: randomUUID(), baseRevision: current.revision, editedAt: now, expiresAt: now + DRAFT_LIFETIME,
-    reason: String(body.courseReason ?? '').trim() || '专家未提供修改理由', changes };
+    reason: String(body.courseReason ?? '').trim() || '未提供修改理由', changes };
   if (!await store.replace(key, null, draft)) await checkPendingBatch(store, current.projectId, batch, now);
 }
 
 export function suggestionView({ digest, changes, ...draft }: CourseSuggestion, doc: PlanningDoc) {
   return { ...draft, reviewRevision: doc.revision, changes: changes.map(change => {
     if (!('itemId' in change || 'section' in change)) return { ...change, conflict: false };
-    const row = 'itemId' in change ? doc.itinerary.find(i => i.itemId === change.itemId && i.kind === 'course') : undefined;
+    const row = 'itemId' in change ? doc.itinerary?.find(i => i.itemId === change.itemId && i.kind === 'course') : undefined;
     if ('itemId' in change && !row) return { ...change, unavailable: true, conflict: true };
     const current = 'section' in change ? doc.proposal[change.section]?.content ?? '' : row![change.field];
     const restriction = 'section' in change ? change.restriction

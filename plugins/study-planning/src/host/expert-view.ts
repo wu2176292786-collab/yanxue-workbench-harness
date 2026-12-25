@@ -121,6 +121,12 @@ export function expertPlan(snap: any, access: PlanningAccess, includeProposal: b
       resources: snap.resources.map((item: any) => protect(fields(item, ['resourceId', 'name', 'category', 'capacity', 'availability']), ['name', 'capacity'])),
     } : {}),
     ...(access.action === 'review' ? { emergency: {
+      ...(snap.safetyHold?.blocked === true && { safetyHold: {
+        blocked: true,
+        insuranceVerified: snap.safetyHold.insuranceVerified === true,
+        venueReplyVerified: snap.safetyHold.venueReplyVerified === true,
+        ...(snap.safetyHold.releaseRole === 'safety_supervisor' && { releaseRole: 'safety_supervisor' }),
+      } }),
       contactRegistered: Boolean(snap.requirements.contact?.value),
       insuranceListed: [...snap.resources, ...snap.budgetItems].some(item => item.category === 'insurance'),
     } } : {}),

@@ -65,7 +65,7 @@ async function backend(t: TestContext, routes: Record<string, Reply | (() => Rep
         return
       }
       res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(reply.json ?? {}))
+      res.end(JSON.stringify(reply.json === undefined ? {} : reply.json))
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -74,14 +74,14 @@ async function backend(t: TestContext, routes: Record<string, Reply | (() => Rep
 }
 
 /** 带假宿主工具的插件上下文。 */
-function host(t: TestContext, base: string, defs: Record<string, { parameters?: unknown; execute(args: unknown, exec: unknown): Promise<unknown> }>) {
+function host(t: TestContext, base: string, defs: Record<string, { parameters?: unknown; execute(args: unknown, exec: unknown): Promise<unknown> }>, role = (): string | undefined => undefined) {
   const home = mkdtempSync(join(tmpdir(), 'yx-dispatch-'))
   const stateFile = join(home, 'workspace.json')
   writeFileSync(stateFile, JSON.stringify({ projectId: PROJECT }))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const tools = new Map<string, any>()
   apply({
-    on() {}, inject() {}, effect: (f: Function) => f(),
+    bail: role, on() {}, inject() {}, effect: (f: Function) => f(),
     tools: {
       register: (tool: any) => tools.set(tool.name, tool),
       get: (name: string) => defs[name],
@@ -248,3 +248,54 @@ test('主视觉素材不存在或不是图片：领取派单前失败', async t 
   }
 })
 
+
+test('试点镜像不注册后台派单，即使误继承了全局开关', async t => {
+  const { installBackground } = await import('../src/background.ts')
+  const env = { NODE_ENV: 'production', YX_EXPERT_PROFILE: 'study-experts', YX_STUDIO_BACKGROUND: 'on',
+    YX_PLATFORM_CONFIG_URL: 'http://spawner.invalid', YX_PLATFORM_CONFIG_TOKEN: 'fixture' }
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key]
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old })
+    process.env[key] = value
+  }
+  const worker = installBackground({ inject() {}, effect() { assert.fail('试点不应启动后台工作线程') } } as any, {} as any)
+  assert.deepEqual(await worker.status({}, new URL('http://instance.invalid/')), { enabled: false })
+})
+
+test('普通组和专家组在试点收到同一份物料进度，不传价格、底图、审批标识或生成参数', async t => {
+  const original = process.env.YX_EXPERT_PROFILE
+  t.after(() => { if (original === undefined) delete process.env.YX_EXPERT_PROFILE; else process.env.YX_EXPERT_PROFILE = original })
+  process.env.YX_EXPERT_PROFILE = 'study-experts'
+  let role: string | undefined
+  const sheet = sheetOf(runOf({ claimed: true, valid: false,
+    background: { state: 'failed', count: 1, price: 50, rawUrl: 'private-url' } }))
+  const material = { id: ROW, materialId: 'banner', quantity: 2, status: 'failed', assetId: 'prior', specs: { prompt: 'private-text' } }
+  Object.assign(sheet.items[0], { assetId: 'prior' })
+  const materials = [material]
+  let response: typeof sheet | null = sheet
+  const { base, hits } = await backend(t, {
+    [`GET /api/projects/${PROJECT}`]: { json: { project: { projectId: PROJECT, name: '合成项目' },
+      materials } },
+    [sheetPath]: () => ({ json: response }),
+  })
+  const { tools, exec } = host(t, base, {}, () => role)
+  const get = tools.get('study_get_project')
+  const read = async () => get.execute({ projectId: PROJECT }, exec)
+  const ordinary = await read()
+  role = 'material-designer'
+  const expert = await read()
+  assert.deepEqual(ordinary, expert)
+  assert.deepEqual(expert.materials[0].progress, { batchSize: 1, claimed: true, state: 'failed', archived: false })
+  assert.doesNotMatch(JSON.stringify(expert), /price|private-|run_1|minimax/)
+  assert.match(expert.expertText, /"claimed":true/)
+  sheet.projectId = 'p_other'
+  await assert.rejects(read(), /不一致/)
+  assert.equal(hits[sheetPath], 3)
+  sheet.projectId = PROJECT
+  response = null
+  await assert.rejects(read(), /任务单/)
+  response = sheet
+  materials.push({ ...material })
+  sheet.items.push({ ...sheet.items[0], rowId: 'pm_other' })
+  await assert.rejects(read(), /不一致/)
+})

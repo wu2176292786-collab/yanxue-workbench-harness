@@ -25,6 +25,7 @@ export interface KeyInfo {
   tpmLimit: number | null;
   models: string[];
   blocked: boolean;
+  modelScope: "pilot-text" | "ordinary" | "unknown";
 }
 
 export interface GatewayErrorDetails {

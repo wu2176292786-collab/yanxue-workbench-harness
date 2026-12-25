@@ -27,7 +27,7 @@ test('冲突卡同时显示三值，禁止直接全部采纳，可退出核对',
     expiresAt: Date.now() + 10000, reason: '错峰',
     changes: [{ id: '2', title: '观鸟', label: '开始时间', original: '09:00', proposed: '09:30', current: '10:00', conflict: true }] }
   const html = renderToStaticMarkup(createElement(SuggestionCard, { draft, projectId: 'p_1', busy: false, onDecision: () => {} }))
-  assert.match(html, /第 4 版.*原内容.*09:00.*当前值.*10:00.*专家建议.*09:30/)
+  assert.match(html, /第 4 版.*原内容.*09:00.*当前值.*10:00.*建议值.*09:30/)
   assert.match(html, /重新核对/)
   assert.match(html, /退出核对/)
   assert.match(html, /<button[^>]*disabled[^>]*>全部采纳/)
@@ -49,7 +49,7 @@ test('锁定课程不能全部采纳，改选可处理项和整表试算需用�
   assert.doesNotMatch(html, /checked=""/)
 })
 
-test('共享专家建议只展示理由、原值与改动，接收方没有采纳或转分享操作', async () => {
+test('共享建议值只展示理由、原值与改动，接收方没有采纳或转分享操作', async () => {
   const hook = registerTsx()
   const { SharedSuggestionDiff } = await import('../src/client/stages/DraftSharing.tsx')
   hook.deregister()

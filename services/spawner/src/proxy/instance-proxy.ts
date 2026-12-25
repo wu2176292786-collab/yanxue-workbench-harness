@@ -201,6 +201,7 @@ export class InstanceProxy {
     this.config = deps.config;
     this.auth = deps.auth;
     this.manager = deps.manager;
+    this.manager.onPilotPause?.(userId => this.disconnectUser(userId));
     this.repo = deps.repo ?? new InstancesRepository(deps.pool);
     this.credits = deps.credits ?? null;
     this.radar = deps.radar ?? null;

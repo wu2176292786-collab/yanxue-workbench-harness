@@ -30,8 +30,27 @@ test('EXP-09 仅在临时副本复原原镜像两份脚本，验证文字路由�
   for (const [name, expected] of Object.entries(hashes)) {
     const path = join(dir, name)
     // Verify the historical routing bytes separately from the new catalog check.
-    const original = readFileSync(path, 'utf8').replace(
-      "  const { assertExpertCatalog } = await import('./plugin-controls.mjs')\n  assertExpertCatalog(profileManifest, fetched)\n", '')
+    const config = `const PLATFORM_CONFIG_URL = (process.env.YX_PLATFORM_CONFIG_URL ?? '').trim()
+const PLATFORM_CONFIG_TOKEN = (process.env.YX_PLATFORM_CONFIG_TOKEN ?? '').trim()
+`
+    const preflight = `// 先核验镜像与平台目录。拒绝试点时不能覆盖原卷上的模型选择和用户设置。
+${config}const profileManifest = JSON.parse(readFileSync(join(IMAGE_PROFILE, 'package.json'), 'utf8'))
+const { assertExpertCatalog } = await import('./plugin-controls.mjs')
+const fetched = await fetchCatalog()
+assertExpertCatalog(profileManifest, fetched)
+
+`
+    const original = readFileSync(path, 'utf8')
+      .replace(preflight, '')
+      .replace('const PLATFORM_DIR =', config + 'const PLATFORM_DIR =')
+      .replace('for (const [name, spec] of Object.entries(profileManifest',
+        "const profileManifest = JSON.parse(readFileSync(join(PROFILE_LINK, 'package.json'), 'utf8'))\nfor (const [name, spec] of Object.entries(profileManifest")
+      .replace('async function applyPlatformConfig() {', '$&\n  const fetched = await fetchCatalog()')
+      .replace(
+      `if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
+  const { installPilotToken } = await import('./plugin-controls.mjs')
+  await installPilotToken(process.env, mkdirSync, writeReadOnlyFile)
+} else `, '')
     assert.equal(createHash('sha256').update(original).digest('hex'), expected, name)
     execFileSync(process.execPath, ['--check', path])
   }

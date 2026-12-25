@@ -26,7 +26,7 @@ import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type 
 import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
 import { cropToRatio } from './crop-ratio.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
-import { authorizeTool, boundProject, materialProject } from './expert-policy.ts'
+import { authorizeTool, boundProject, materialProject, materialSummary } from './expert-policy.ts'
 import { linkExclusive } from './workspace-links.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
 import { studioTools } from './studio-tools.ts'
@@ -160,6 +160,12 @@ export function apply(ctx: Context, config: Config): void {
     try { return JSON.parse(readFileSync(stateFile, 'utf8')) as WorkspaceState } catch { return { projectId: null } }
   }
   ctx.on('study-experts/authorize-tool', request => authorizeTool(request, boundProject(readState(), request.sessionId)))
+  ctx.on('study-experts/attachment-access', async ({ sessionId, projectId, signal }) => {
+    if (boundProject(readState(), sessionId) !== projectId) return false
+    const { project } = await api.project(projectId, signal)
+    return project.projectId === projectId && project.status === 'active' &&
+      boundProject(readState(), sessionId) === projectId
+  })
   ctx.on('study-experts/bound-project', ({ sessionId }) => boundProject(readState(), sessionId))
 
   /** 合并写入：只改传入的字段，保留项目与对话的关联。 */
@@ -436,7 +442,11 @@ export function apply(ctx: Context, config: Config): void {
       const role = exec.agent ? ctx.bail('study-experts/active-role', { agent: exec.agent }) : undefined
       if (role !== undefined && role !== 'material-designer') throw new Error('当前专家无权查看物料清单。')
       const detail = await api.project(args.projectId, exec.signal)
-      return role === undefined ? detail as any : materialProject(detail)
+      if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
+        if (detail.project.projectId !== args.projectId) throw new Error('返回的项目不一致。')
+        return materialProject(detail, await api.sheet(args.projectId, exec.signal))
+      }
+      return role === undefined ? detail as any : materialSummary(detail)
     },
   }))
 

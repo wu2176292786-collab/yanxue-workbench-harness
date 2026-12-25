@@ -343,12 +343,12 @@ describe("exec create", () => {
     assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
   });
 
-  test("token 替换（harness 用户、stdin、字节级脚本）放行", () => {
+  for (const scope of [[], ["pilot"]]) test(`token 替换（harness 用户、stdin、字节级脚本）放行 ${scope[0] ?? "regular"}`, () => {
     const verdict = validateExecCreate({
       User: "harness", Privileged: false, Tty: false,
       AttachStdin: true, AttachStderr: true, AttachStdout: true,
       DetachKeys: "", Env: null, WorkingDir: "",
-      Cmd: ["node", "-e", REPLACE_TOKEN_SCRIPT, "412"],
+      Cmd: ["node", "-e", REPLACE_TOKEN_SCRIPT, "412", ...scope],
     });
     assert.equal(verdict.ok, true, `实际 ${verdict.code}`);
   });
@@ -356,6 +356,8 @@ describe("exec create", () => {
   const rejects = [
     ["任意命令", { Cmd: ["/bin/sh", "-c", "id"] }],
     ["cat 其他路径", { Cmd: ["cat", "/etc/passwd"] }],
+    ["自定义令牌路径", { User: "harness", AttachStdin: true, Cmd: ["node", "-e", REPLACE_TOKEN_SCRIPT, "412", "/data"] }],
+    ["试点多余参数", { User: "harness", AttachStdin: true, Cmd: ["node", "-e", REPLACE_TOKEN_SCRIPT, "412", "pilot", "extra"] }],
     ["脚本差一个字符", { User: "harness", AttachStdin: true, Cmd: ["node", "-e", REPLACE_TOKEN_SCRIPT + " ", "412"] }],
     ["token 替换 root 用户", { User: "root", AttachStdin: true, Cmd: ["node", "-e", REPLACE_TOKEN_SCRIPT, "412"] }],
     ["token 替换无用户", { User: "", AttachStdin: true, Cmd: ["node", "-e", REPLACE_TOKEN_SCRIPT, "412"] }],

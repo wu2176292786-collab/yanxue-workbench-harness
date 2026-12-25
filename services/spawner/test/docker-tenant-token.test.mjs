@@ -56,11 +56,14 @@ if (mode === 'fail') {
     },
     unlinkSync(p) { fs.unlinkSync(local(p)); },
   };
+  const pilot = mode === 'pilot';
+  const directory = pilot ? '/tmp/yx-pilot-tenant' : '/data/tenant';
   const localProcess = {
+    env: { YX_EXPERT_PROFILE: pilot ? 'study-experts' : 'study-lite' },
     argv: ['node', ...args.slice(8)],
     getuid: () => mode === 'root' ? 0 : 10001,
-    chdir(p) { if (p !== '/data/tenant') throw Error('wrong directory'); },
-    cwd: () => mode === 'symlink' ? '/data/other' : '/data/tenant',
+    chdir(p) { if (p !== directory) throw Error('wrong directory'); },
+    cwd: () => mode === 'symlink' ? '/data/other' : directory,
     exit: code => process.exit(code),
   };
   vm.runInNewContext(args[7], {
@@ -88,6 +91,17 @@ test('only stdin transports the credential; replace atomically under the image u
   assert.notEqual(statSync(file).ino, previous);
   assert.equal(statSync(file).mode & 0o777, 0o400);
   assert.deepEqual(readdirSync(dir).sort(), ['args.json','docker.cjs','token']);
+});
+
+test('only a pilot image accepts a pilot renewal and the regular writer cannot target it', async t => {
+  const pilot = fixture(t, 'pilot');
+  const regular = fixture(t);
+  await assert.rejects(pilot.runtime.replaceTenantToken(id, synthetic));
+  await assert.rejects(regular.runtime.replaceTenantToken(id, synthetic, 'pilot'));
+  for (const { file } of [pilot, regular]) assert.equal(readFileSync(file, 'utf8'), 'previous');
+  await pilot.runtime.replaceTenantToken(id, synthetic, 'pilot');
+  assert.equal(readFileSync(pilot.file, 'utf8'), synthetic);
+  assert.equal(statSync(pilot.file).mode & 0o777, 0o400);
 });
 
 for (const mode of ['fail', 'short', 'root', 'public', 'symlink', 'rename', 'collision']) {

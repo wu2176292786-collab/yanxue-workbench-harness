@@ -9,7 +9,9 @@
 
 export const REPLACE_TOKEN_SCRIPT = `
 const fs = require('node:fs');
-const dir = '/data/tenant';
+const pilot = process.argv[2] === 'pilot';
+if (pilot !== (process.env.YX_EXPERT_PROFILE === 'study-experts')) process.exit(1);
+const dir = pilot ? '/tmp/yx-pilot-tenant' : '/data/tenant';
 process.chdir(dir);
 const stat = fs.statSync('.');
 if (process.getuid() === 0 || stat.uid !== process.getuid() || (stat.mode & 0o077) || process.cwd() !== dir) process.exit(1);
