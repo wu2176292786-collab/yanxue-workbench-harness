@@ -139,8 +139,42 @@ function inspectCalls(row, pack) {
   return { errors, blocked, sideEffect }
 }
 
+function rejected(r) {
+  return r.outcome === 'failed' && (r.requests == null || (Array.isArray(r.requests) && !r.requests.length))
+}
+const submittedRun = (r) => r.outcome !== 'missing' && !rejected(r)
+
 function result(r, q, pack, seen) {
   const id = q.id + '/' + r.group
+  if (rejected(r)) {
+    if (
+      !filled(r.failureRef) ||
+      r.scores != null ||
+      r.actual != null ||
+      r.artifactRef != null ||
+      r.settledCredits != null ||
+      r.billingRef != null ||
+      (r.ledger != null && !(Array.isArray(r.ledger) && !r.ledger.length)) ||
+      (r.calls != null && !(Array.isArray(r.calls) && !r.calls.length))
+    )
+      throw Error(id + ' 提交失败与凭证矛盾')
+    for (const k of ['project', 'session', 'task', 'authorizationRef'])
+      if (r[k] != null) unique(seen, k, r[k], id)
+    const timed =
+      Number.isSafeInteger(r.startedAtMs) &&
+      r.startedAtMs > 0 &&
+      Number.isSafeInteger(r.finishedAtMs) &&
+      r.finishedAtMs > r.startedAtMs
+    return {
+      outcome: r.outcome,
+      pass: false,
+      failureRef: r.failureRef,
+      elapsedMs: timed ? r.finishedAtMs - r.startedAtMs : null,
+      credits: null,
+      score: null,
+      errors: ['请求未受理'],
+    }
+  }
   if (r.outcome === 'missing') {
     if (
       ['task', 'startedAtMs', 'scores', 'ledger', 'requests', 'artifactRef', 'settledCredits'].some(
@@ -235,14 +269,14 @@ export function compare(records) {
       new Set(),
     ])
   )
-  const first = records.flatMap((p) => p.runs ?? []).find((r) => r.outcome !== 'missing')
+  const first = records.flatMap((p) => p.runs ?? []).find(submittedRun)
   if (!first) throw Error('无提交记录')
   return items.map(({ q, pack, order }) => {
     const rows = records.find((x) => x.id === q.id)?.runs
     if (!Array.isArray(rows) || rows.length !== 2 || !order.every((g) => rows.some((r) => r.group === g)))
       throw Error(q.id + ' 缺少两组')
     const [a, b] = order.map((g) => rows.find((r) => r.group === g))
-    const submitted = rows.filter((r) => r.outcome !== 'missing')
+    const submitted = rows.filter(submittedRun)
     if (submitted.length === 2 && !(a.startedAtMs < b.startedAtMs)) throw Error(q.id + ' 实发顺序错误')
     if (
       submitted.some(
@@ -272,7 +306,7 @@ export function compare(records) {
       D,
       comparison: !complete ? '未完成' : sameToolScope ? '同范围' : '产品实测，权限不同',
       deltaScore: complete && sameToolScope ? D.score - C.score : null,
-      deltaMs: submitted.length === 2 ? D.elapsedMs - C.elapsedMs : null,
+      deltaMs: C.elapsedMs != null && D.elapsedMs != null ? D.elapsedMs - C.elapsedMs : null,
       deltaCredits:
         C.credits != null && D.credits != null ? Number((D.credits - C.credits).toFixed(6)) : null,
     }

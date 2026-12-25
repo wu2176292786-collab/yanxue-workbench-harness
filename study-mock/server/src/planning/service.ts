@@ -303,7 +303,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   // 按阶段顺序过闸门：报的是最靠前那个没确认的阶段。
   for (const stage of STAGES) if (gated.has(stage)) stageGate(current, actor, stage);
   if (restricted.length) throw new CourseConfirmationRequired(restricted);
-  if (courseDraft && itineraryOp) assertCourseFeasible(doc, beijingDay(now));
+  if (actor === 'agent' && itineraryOp) assertCourseFeasible(doc, beijingDay(now));
   computeBudget(doc); // 提前触发溢出检查，坏数据不落盘。
   doc.revision = current.revision + 1;
   doc.updatedAt = now;

@@ -17,7 +17,7 @@
 |---|---|---|
 | 虚拟密钥 | 实例内唯一模型凭据；文本与生图共用同一 key | [spawner-instance.md](spawner-instance.md) §4.3、[instance-gateway.md](instance-gateway.md) §2 |
 | 租户凭据 | 只在实例环境变量中；插件附加到研学后端请求 | [spawner-instance.md](spawner-instance.md) §4.2、[instance-backend.md](instance-backend.md) §3/§5 |
-| 实例出站 | 只允许 `gateway:4000` 与 `study-backend:8896` | [spawner-instance.md](spawner-instance.md) §6 |
+| 实例出站 | 默认业务地址为 `gateway:4000` 与 `study-backend:8896`。EXP-09 待验证例外仅替换目标的项目地址，见[单实例契约](exp-09-pilot.md) | [spawner-instance.md](spawner-instance.md) §6 |
 | 实例 token | 只由 Spawner 持有；浏览器与研学后端都看不到 | [spawner-instance.md](spawner-instance.md) §8 |
 | 错误可识别性 | 网关错误码必须能被前端从字符串中还原（`[YX:<code>]`） | [instance-gateway.md](instance-gateway.md) §6 |
 | 真实密钥 | 只允许存在网关；实例与研学后端都不得持有上游真实密钥 | 三份契约 |

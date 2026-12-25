@@ -14,6 +14,7 @@ const load = createRequire(resolve(root, 'dsh/package.json'))
 const use = name => import(load.resolve('@deepseek-ai/' + name))
 
 import { patchAdmission, patchProjection } from './patch-experts.mjs'
+import {pilotTask,promptDigest} from '../../../plugins/study-experts/src/host/pilot.ts'
 import * as plugin from '../../../plugins/study-experts/src/host/index.ts'
 const official = plugin.createCatalog().refresh().cards
 const controllerUrl = pathToFileURL(load.resolve('@deepseek-ai/dsh-api-session-controller')).href
@@ -28,6 +29,7 @@ registerHooks({load(url, ctx, next) {
 }})
 const {Context} = await use('cordis')
 const {defineTool} = await use('dsh-tools')
+const taskFor = (session,project,expert,text) => pilotTask(session,project,expert,expert?versionOf(expert):null,promptDigest(text))
 const versionOf = id => official.find(c => c.id === id).version
 const { SessionCommandController } = await use('dsh-api-session-controller')
 const {LlmAdapter, LlmError, createUserMessage} = await use('dsh-llm')
@@ -439,7 +441,9 @@ test('发送时绑定可信项目，重试和执行前各自复核，旧任务�
   projectId = 'p2'
   await a.retry()
   assert.deepEqual(requests[1].tools, [])
-  assert.match(requests[2].results[0], /项目关联已变化/)
+  assert.deepEqual(requests[2].results, [])
+  assert.match(requests[2].instructions[0], /项目关联已变化/)
+  assert.match(JSON.stringify(a.agent.session.deriveMessages()), /项目关联已变化/)
   ctx.on('tools/pre-execute', async (_exec,next) => {
     projectId = 'p1'
     return next()
@@ -447,8 +451,8 @@ test('发送时绑定可信项目，重试和执行前各自复核，旧任务�
   await a.prompt('新任务')
   assert.match(requests[3].instructions[0], /p2/)
   assert.deepEqual(requests[3].tools,[write])
-  assert.equal(requests[4].results.length, 1)
-  assert.match(requests[4].results[0], /项目关联已变化/)
+  assert.deepEqual(requests[4].results, [])
+  assert.match(requests[4].instructions[0], /项目关联已变化/)
   assert.deepEqual(executed, [])
   projectId = undefined
   await a.prompt('咨询')
@@ -646,7 +650,9 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
     faults.push('switch')
     calls.push([save(before + 1, '不能写入')])
     await a.prompt('改绑期间保存')
-    assert.match(requests.at(-1).results.at(-1), /无法继续/)
+    assert.deepEqual(requests.at(-1).results,[])
+    assert.match(requests.at(-1).instructions[0], /项目关联已变化/)
+    assert.match(JSON.stringify(a.agent.session.deriveMessages()), /无法继续/)
     assert.equal((await api('GET', path)).revision, before + 1)
     assert.equal(await history(), count + 1)
     assert.equal((await api('GET', '/api/projects/' + otherId + '/planning')).revision, 0)
@@ -685,7 +691,7 @@ for (const expert of [null, 'material-designer']) test('评测两组仅允许指
   const get = 'study_get_project'
   const batch = [[get,{projectId:project}], [get,{projectId:'other'}], ...blocked.map(n=>[n,{projectId:project,rowId:'pm_valid'}])]
   const {ctx,open,requests} = await harness(t, [], 0, {
-    pilot:[{session,project,rpc,expert,role:'material-designer',expires:Date.now()+60000}],
+    pilot:[{session,project,task:taskFor(session,project,expert,'只核对状态'),expert,role:'material-designer',expires:Date.now()+60000}],
     calls:[batch,null,batch,null,batch],
   })
   let linked = project
@@ -731,7 +737,7 @@ test('课程字段与教学章节契约，两端分别判权，批次摘要跨�
 test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和生图零执行', async t => {
   const {plan} = await import('../../../evals/experts/pilot.mjs')
   const {bindRuns} = await import('../../../evals/experts/paired-projects.mjs')
-  const inputs = plan().flatMap(q=>q.runs.map(r=>({id:q.id,run:r.run,prompt:q.prompt,projectId:'p_'+crypto.randomUUID().replaceAll('-','')})))
+  const inputs = plan().flatMap(q=>q.runs.map(r=>({id:q.id,run:r.run,prompt:q.prompt,state:{},projectId:'p_'+crypto.randomUUID().replaceAll('-','')})))
   const pilot = bindRuns(inputs,new Map(inputs.map(r=>[r.run,crypto.randomUUID()])),Date.now()+60000)
   const image = 'study_generate_approved_image'
   const calls = []
@@ -744,7 +750,8 @@ test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和�
     const get = b.role==='material-designer'?'study_get_project':read
     calls.push([[get,{projectId:b.project}],[get,{projectId:pilot[i^1].project}],[image,{projectId:b.project,rowId:'pm_allowed'}]])
     const a = await open(b.session)
-    await a.prompt(inputs[i].prompt,b.rpc)
+    if (b.expert) a.workbench.summon(b.expert)
+    await a.prompt(inputs[i].prompt)
     assert.equal(executed.length,i+1)
     assert.deepEqual(executed.at(-1),[get,b.expert??undefined])
     assert.deepEqual(requests.at(-1).tools,[get])
@@ -753,7 +760,7 @@ test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和�
 
 for (const expert of [null,'handbook-designer']) test('失败后改绑，重试时原草稿和新项目都不可写 '+expert, async t => {
   const session='retry',rpc=expert?'study-expert/v1/retry/'+expert+'/'+versionOf(expert)+'/task':'task'
-  const pilot=[{session,project:'p1',rpc,expert,role:'handbook-designer',expires:Date.now()+60000}]
+  const pilot=[{session,project:'p1',task:taskFor(session,'p1',expert,'写草稿'),expert,role:'handbook-designer',expires:Date.now()+60000}]
   const {ctx,open,requests} = await harness(t,['网络中断'],1,{pilot,calls:[[write,[write,{projectId:'p2'}]]]})
   let project='p1'
   ctx.on('study-experts/bound-project',()=>project)
@@ -770,12 +777,36 @@ for (const expert of [null,'handbook-designer']) test('失败后改绑，重试�
 
 for (const expert of [null,'handbook-designer']) test('分配给本任务的草稿可写，失效后不执行 '+expert, async t => {
   const binding = (session,expires) => ({session,project:session,expires,role:'handbook-designer',expert,
-    rpc:expert?'study-expert/v1/'+session+'/'+expert+'/'+versionOf(expert)+'/once':'once-'+session})
+    task:taskFor(session,session,expert,'写草稿')})
   const pilot = [binding('p1',Date.now()+60000),binding('p2',Date.now()-1)]
   const {ctx,open} = await harness(t,[],0,{pilot,calls:[[write],null,[[write,{projectId:'p2'}]]]})
   ctx.on('study-experts/bound-project',({sessionId})=>sessionId)
   ctx.on('study-experts/authorize-tool',()=>true)
   const executed = registerTools(ctx,[write])
-  for (const b of pilot) await (await open(b.session)).prompt('写草稿',b.rpc)
+  for (const b of pilot) {
+    const a=await open(b.session)
+    if (expert) a.workbench.summon(expert)
+    await a.prompt('写草稿')
+  }
   assert.deepEqual(executed,[[write,expert??undefined]])
+})
+
+test('首条题面与授权不同或已失效时，拒绝附件与后续冒用', async t => {
+  const pilot=['one','two'].map((session,i)=>({session,project:session,expert:null,role:'handbook-designer',
+    task:taskFor(session,session,null,'指定题面'),expires:Date.now()+(i?-1:60000)}))
+  const {ctx,open,requests}=await harness(t,[],0,{pilot})
+  ctx.on('study-experts/bound-project',({sessionId})=>sessionId)
+  ctx.on('study-experts/authorize-tool',()=>true)
+  registerTools(ctx,[read])
+  for (const b of pilot) {
+    const a=await open(b.session)
+    a.agent.followup(createUserMessage({source:{kind:'user',rpcId:crypto.randomUUID(),studyExpertProjectId:b.project},
+      content:[{type:'text',text:'其他题面'},{type:'file',attachment:{id:'old-asset'}}]}))
+    await a.agent.whenIdle()
+    await a.prompt('指定题面')
+  }
+  for (const r of requests) {
+    assert.deepEqual(r.tools,[])
+    assert.doesNotMatch(JSON.stringify(r.messages),/old-asset/)
+  }
 })

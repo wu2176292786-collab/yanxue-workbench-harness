@@ -526,9 +526,12 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
       try {
         const entries = JSON.parse(bindings);
         if (!Array.isArray(entries) || entries.length > 28 ||
-            entries.some(b => !b || ![b.session,b.project,b.rpc,b.role].every(v => typeof v === "string" && v.trim()) ||
+            entries.some(b => !b || ![b.session,b.project,b.task,b.role].every(v => typeof v === "string" && v.trim()) ||
+              Object.keys(b).length !== 6 || !/^[a-f0-9]{64}$/.test(b.task) ||
+              !["resource-coordinator","cost-estimator","planning-designer","course-designer",
+                "handbook-designer","safety-reviewer","material-designer"].includes(b.role) ||
               !(b.expert === null || b.expert === b.role) || !Number.isSafeInteger(b.expires)) ||
-            ["session","project","rpc"].some(k => new Set(entries.map(b => b[k])).size !== entries.length)) {
+            ["session","project","task"].some(k => new Set(entries.map(b => b[k])).size !== entries.length)) {
           throw Error();
         }
         canary = { ...canary, pilot: { studyApiBase: pilotBase, tenantTokenSecret: pilotSecret, bindings } };

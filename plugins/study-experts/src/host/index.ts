@@ -1,4 +1,4 @@
-import { pilotKind, type PilotBinding } from './pilot.ts'
+import { pilotKind, pilotTask, promptDigest, type PilotBinding } from './pilot.ts'
 import { z } from 'zod'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
@@ -19,9 +19,9 @@ interface Authorization { sessionId: string; name: string; args: unknown; kind: 
 // The controller decides whether retry is allowed. Only a failed turn is resumable.
 const binding = z.object({
   id: z.string(), source: z.object({ kind: z.literal('user'), rpcId: z.string().optional() }),
-  projectId: z.string().nullish(),
+  projectId: z.string().nullish(), digest: z.string().optional(),
 })
-const stateSchema = z.object({ current: binding.nullable(), failed: binding.nullable(), hasExpert: z.boolean() })
+const stateSchema = z.object({ current: binding.nullable(), failed: binding.nullable(), firstId: z.string().optional(), hasExpert: z.boolean() })
 type BindingState = z.infer<typeof stateSchema>
 type SessionEvent =
   | { type: 'turn/start' }
@@ -29,7 +29,7 @@ type SessionEvent =
   | { type: 'user/message'; surfaceOp?: string; data: Message }
 
 const taskProjection = {
-  key: 'studyExpertTask', stateVersion: 3, stateSchema,
+  key: 'studyExpertTask', stateVersion: 4, stateSchema,
   init: (): BindingState => ({ current: null, failed: null, hasExpert: false }),
   apply(state: BindingState, event: SessionEvent): BindingState {
     if (event.type === 'turn/start') return { ...state, current: null }
@@ -40,8 +40,11 @@ const taskProjection = {
     const {id, source} = event.data
     if (source.kind === 'retry') return { ...state, current: state.failed, failed: null }
     if (source.kind !== 'user') return state
-    return { hasExpert: state.hasExpert || !!source.rpcId?.startsWith('study-expert/'), current: {
-      id, source: {kind: 'user', rpcId: source.rpcId}, projectId: source.studyExpertProjectId ?? null,
+    const content = event.data.content
+    const digest = content?.length === 1 && content[0]?.type === 'text' && content[0].text
+      ? promptDigest(content[0].text) : undefined
+    return { firstId:state.firstId ?? id, hasExpert: state.hasExpert || !!source.rpcId?.startsWith('study-expert/'), current: {
+      id, digest, source: {kind: 'user', rpcId: source.rpcId}, projectId: source.studyExpertProjectId ?? null,
     }, failed: null }
   },
 }
@@ -85,10 +88,10 @@ function projectHistory(messages: readonly Message[], current: BindingState['cur
     const {role, source} = message
     if (role === 'system' || role === 'developer') return [message]
     if (source.kind === 'user') {
-      visible = scope(source.rpcId) === active &&
+      visible = !moved && scope(source.rpcId) === active &&
         (source.studyExpertProjectId ?? null) === (current?.projectId ?? null)
       // Keep only authored text outside the live project and role. Never edit the log.
-      if (visible && !moved && (current?.projectId || message.id === current?.id)) return [message]
+      if (visible && (current?.projectId || message.id === current?.id)) return [message]
       const content = message.content?.filter(block => block.type === 'text')
         .map(({text}) => ({type:'text', text}))
       return content?.length ? [{...message, content}] : []
@@ -104,11 +107,11 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     ? JSON.parse(process.env.YX_EXPERT_PILOT_BINDINGS || '[]') : config?.pilot
   if (process.env.YX_EXPERT_PROFILE === 'study-experts' || pilot) {
     const rows = z.array(z.object({
-      session:z.string().min(1), project:z.string().min(1), rpc:z.string().min(1), expires:z.number().int(),
+      session:z.string().min(1), project:z.string().min(1), task:z.string().regex(/^[a-f0-9]{64}$/), expires:z.number().int(),
       role:z.enum(['material-designer','cost-estimator','resource-coordinator','planning-designer',
         'course-designer','handbook-designer','safety-reviewer']), expert:z.string().nullable(),
     }).strict()).max(28).parse(pilot)
-    for (const key of ['session','project','rpc'] as const)
+    for (const key of ['session','project','task'] as const)
       if (new Set(rows.map(b => b[key])).size !== rows.length) throw Error('评测配置存在重复授权')
   }
   const catalog = createCatalog(config?.directory)
@@ -180,11 +183,13 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     }
   }
   function pilotRole(session: Session) {
-    const message = tasks.stateOf(session).current
-    const role = currentTask(session)?.pack.card.id ?? null
+    const {current:message,firstId} = tasks.stateOf(session)
+    const card = currentTask(session)?.pack.card
+    const role = card?.id ?? null
     const match = pilot?.find(b => b.session === session.id)
     if (match && message?.projectId && match.project === message.projectId &&
-        message.source.rpcId && message.source.rpcId === match.rpc &&
+        message.source.rpcId && message.id === firstId && message.digest &&
+        pilotTask(session.id, message.projectId, role, card?.version ?? null, message.digest) === match.task &&
         match.expert === role && (!role || match.role === role) &&
         Number.isSafeInteger(match.expires) && match.expires > Date.now() &&
         !projectHasChanged(session.id, message.projectId)) return match.role
@@ -220,10 +225,10 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     if (!pilot && !state.hasExpert && !messages.some(m => m.source.studyExpertProjectId ||
         (m.source.kind === 'user' && m.id !== state.current?.id && m.content?.some(b => b.type !== 'text')))) return
     const moved = projectHasChanged(sessionId, state.current?.projectId)
-    const history = projectHistory(messages, state.current, moved)
+    const role = pilot && session.id === sessionId && pilotRole(session)
+    const history = projectHistory(messages, state.current, moved || (!!pilot && !role))
     const task = currentTask(session)
     if (pilot) {
-      const role = session.id === sessionId && pilotRole(session)
       requestTools = role ? requestTools.filter(tool => pilotKind(role, tool.name)) : []
       offered.set(session, new Set(requestTools.map(tool => tool.name)))
       if (!task) return {messages:history, tools:requestTools}

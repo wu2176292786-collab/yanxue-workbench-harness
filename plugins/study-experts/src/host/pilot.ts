@@ -1,3 +1,12 @@
+import { createHash } from 'node:crypto'
+
+export const promptDigest = (text: string) => createHash('sha256').update(text).digest('hex')
+
+// Browser request IDs are random. Match the first admitted message, including the pinned role.
+export function pilotTask(session: string, project: string, expert: string | null, version: string | null, digest: string) {
+  return createHash('sha256').update(JSON.stringify([session, project, expert, version, digest])).digest('hex')
+}
+
 // Both groups use the same task-specific ceiling, including when an image is already approved.
 const drafts: Record<string, string> = {
   'cost-estimator': 'study_generate_document',
@@ -15,7 +24,7 @@ export function pilotKind(role: string, name: string) {
 export interface PilotBinding {
   session: string
   project: string
-  rpc: string
+  task: string
   expires: number
   role: string
   expert: string | null

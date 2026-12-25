@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { contentKey } from '../../study-mock/server/src/studio/sheet.ts'
+import { pilotTask, promptDigest } from '../../plugins/study-experts/src/host/pilot.ts'
 import { plan } from './pilot.mjs'
 
 const inputs = {
@@ -80,6 +81,8 @@ async function seed(call, store, id, project) {
     ...(upsert.length && { itinerary: { upsert } }),
   })
   let revision = 1
+  if (upsert.length)
+    await call('POST', path + '/ahead', { expectedRevision: revision, through: 'curriculum' })
   if (id.startsWith('handbook-')) {
     const book = path + '/handbooks/student'
     const pages = id.endsWith('05')
@@ -190,10 +193,9 @@ export function bindRuns(rows, sessions, expires) {
       const row = rows.find((r) => r.run === run)
       assert.ok(session && row?.projectId && row.id === q.id)
       const role = q.runs.find((r) => r.expert).expert
-      const prefix = expert
-        ? ['study-expert', 'v1', encodeURIComponent(session), expert, version, ''].join('/')
-        : ''
-      return { session, project: row.projectId, role, expert, rpc: prefix + randomUUID(), expires }
+      assert.ok(row.state && !row.state.blocked, q.id + ' 尚未通过业务回读')
+      const task = pilotTask(session, row.projectId, expert, version, promptDigest(q.prompt))
+      return { session, project: row.projectId, role, expert, task, expires }
     })
   )
   assert.equal(new Set(bindings.map((b) => b.session)).size, 28)

@@ -589,6 +589,9 @@ test('分时限额按证据边界生效，即使该时刻无人新入场也阻�
     { ...venue, venueStart:'09:30', venueEnd:'10:00', capacity:'80' }] } });
   assert.equal(res.statusCode, 200);
   const before = await snap();
+  const ordinary = await send('PATCH','',{itinerary:{upsert:[{itemId:row.itemId,assessment:'认鸟'}]}},AGENT);
+  assert.equal(ordinary.statusCode,409);
+  assert.deepEqual((await snap()).itinerary,before.itinerary);
   const blocked = await submit({ itemId:row.itemId, assessment:'认鸟' });
   assert.equal(blocked.statusCode, 409);
   assert.match(blocked.json().message, /09:30–10:00.*120 人.*80 人.*40 人/);

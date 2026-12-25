@@ -173,3 +173,14 @@ test('零消耗需有原始流水，跨题凭证冲突不得复用', () => {
   b.billingRef = a.billingRef
   assert.throws(() => compare(data), /billingRef/)
 })
+
+test('提交被拒未产生请求，仍保留其余 13 对和原失败凭证', async () => {
+  const data = fixtures()
+  data[0].runs[0] = { group: 'C', outcome: 'failed', failureRef: 'admission', requests: [] }
+  const { report } = await import('./pilot.mjs')
+  const summary = report(data)
+  assert.equal(summary.comparable, 13)
+  assert.equal(summary.roles.length, 7)
+  assert.equal(summary.pairs[0].C.failureRef, 'admission')
+  for (const key of ['deltaScore', 'deltaCredits', 'deltaMs']) assert.equal(summary.pairs[0][key], null)
+})
