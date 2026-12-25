@@ -897,6 +897,43 @@ describeDb("instance lifecycle (fake runtime)", () => {
     await pool.query("UPDATE instances SET status = 'destroyed' WHERE status = 'prewarmed'");
   }
 
+  test("a held legacy pool cannot be claimed and does not prevent safe pool replenishment", async () => {
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1" });
+    await manager.prewarmNow();
+    const legacy = runtime.activeContainers()[0];
+    const next = await restartManager(manager, runtime, keys, {
+      YX_PREWARM_SIZE: "1", YX_PREWARM_HOLD_IDS: legacy.spec.instanceId,
+    });
+    await next.prewarmNow();
+    const fresh = runtime.activeContainers().find(c => c.id !== legacy.id);
+    assert.ok(fresh);
+    const { instance } = await next.ensureInstance(await makeUser("safePool"));
+    assert.equal(instance.id, fresh.spec.instanceId);
+    assert.ok(runtime.activeContainers().includes(legacy));
+    await next.prewarmNow();
+  });
+
+  test("a held legacy pool occupies capacity without eviction, even with prewarming disabled", async () => {
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1" });
+    await manager.prewarmNow();
+    const legacy = runtime.activeContainers()[0];
+    const next = await restartManager(manager, runtime, keys, {
+      YX_PREWARM_SIZE: "0", YX_PREWARM_HOLD_IDS: legacy.spec.instanceId,
+      YX_MAX_INSTANCES: "1", YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    });
+    await assert.rejects(next.ensureInstance(await makeUser("atCapacity")), /资源紧张/);
+    assert.deepEqual(runtime.activeContainers(), [legacy]);
+  });
+
+  test("administrator cannot reclaim a held legacy pool through the scheduler", async () => {
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1" });
+    await manager.prewarmNow();
+    const legacy = runtime.activeContainers()[0];
+    const next = await restartManager(manager, runtime, keys, { YX_PREWARM_HOLD_IDS: legacy.spec.instanceId });
+    await assert.rejects(next.destroyPrewarmInstance(legacy.spec.instanceId), /隔离/);
+    assert.deepEqual(runtime.activeContainers(), [legacy]);
+  });
+
   test("prewarm pool fills to 2 and a brand-new user adopts one in place", async () => {
     await drainPrewarm();
     const { manager, runtime, config } = await makeManager({

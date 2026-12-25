@@ -745,6 +745,9 @@ export class InstanceManager {
    * 预热实例不属于任何租户，没有可保留的数据卷；销毁后预热池自动补齐。
    */
   async destroyPrewarmInstance(instanceId: string): Promise<boolean> {
+    if (this.instances.prewarmHoldIds.includes(instanceId)) {
+      throw new AppError("forbidden", { message: "该预热实例已隔离，禁止回收。" });
+    }
     const disposed = await this.prewarmMutex.run(async () => {
       const row = await this.repo.findById(instanceId);
       if (!row || row.user_id !== null || row.status === "destroyed") return false;
@@ -965,7 +968,7 @@ export class InstanceManager {
     // 金丝雀用户的固定镜像与预热实例的标准镜像不一致，跳过认领走常规创建。
     if (this.instances.canary?.userId === user.userId) return null;
     return this.prewarmMutex.run(async () => {
-      const row = await this.repo.adoptPrewarmed(user.userId, user.tenantId);
+      const row = await this.repo.adoptPrewarmed(user.userId, user.tenantId, this.instances.prewarmHoldIds);
       if (!row || !row.container_id) return null;
       const containerId = row.container_id;
       const finish = async (): Promise<EnsureOutcome | null> => {
@@ -1435,7 +1438,7 @@ export class InstanceManager {
     return this.prewarmMutex.run(async () => {
       let created = 0;
       while (!this.shuttingDown) {
-        const current = await this.repo.countPrewarmed();
+        const current = await this.repo.countPrewarmed(this.instances.prewarmHoldIds);
         if (current >= this.instances.prewarmSize) break;
         const load = await this.computeLoad();
         if (load >= this.instances.maxInstances) break;
@@ -1570,7 +1573,7 @@ export class InstanceManager {
   /** 上限告急时回收最旧的预热实例，为真实租户腾出槽位。 */
   private async evictOnePrewarm(): Promise<boolean> {
     return this.prewarmMutex.run(async () => {
-      const row = await this.repo.oldestPrewarmed();
+      const row = await this.repo.oldestPrewarmed(this.instances.prewarmHoldIds);
       if (!row || row.user_id || row.tenant_id || row.volume_name !== prewarmVolumeName(row.id)) return false;
       let current = row;
       try {

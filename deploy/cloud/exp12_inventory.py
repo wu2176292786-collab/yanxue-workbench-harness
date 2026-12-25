@@ -1,0 +1,121 @@
+"""Read-only comparison source for the EXP-12 Compose preflight. Never authorizes rollout."""
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def write_private(directory, reference, grants):
+    directory.mkdir(mode=0o700)
+    for name, data in (("grants", grants), ("reference", reference)):
+        fd = os.open(directory / (name + ".json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        with os.fdopen(fd, "w") as out:
+            json.dump(data, out, separators=(",", ":"))
+
+
+def snapshot(s, b, grants, users, running, default, version):
+    pilot = s["YX_DESK_PILOT_INSTANCE"]
+    user = s["YX_INSTANCE_CANARY_USER_ID"]
+    tenant = s["YX_DESK_PILOT_TENANT"]
+    pin = s["YX_INSTANCE_CANARY_IMAGE_ID"]
+    if (user != s["YX_STUDENT_A5_PILOT_USER_ID"] or user != users.get(pilot)
+            or tenant != b["YX_DESK_PILOT_TENANT"] or pilot != b["YX_DESK_PILOT_INSTANCE"]
+            or s["YX_DESK_PILOT_TOKEN"] == s["YX_PLATFORM_CONFIG_TOKEN"]):
+        raise ValueError("pilot identity")
+    assigned, = [g for g in grants["volumes"] if g["instance"] == pilot]
+    if assigned["mode"] != "use" or assigned["tenant"] != tenant:
+        raise ValueError("pilot grant")
+    held = []
+    for g in grants["volumes"]:
+        if not g["original"]:
+            continue
+        if g["mode"] == "hold" and g["tenant"] is None:
+            held.append(g["instance"])
+            continue
+        # An older ordinary workbench carries the shared credential. Never silently
+        # rotate its catalog or rebuild a non-target account to make it compatible.
+        if g is not assigned:
+            raise ValueError("other live account")
+        image, e = running[g["original"]]
+        if (image != pin or e.get("YX_WEB_PROXY_TOKEN") != s["YX_PLATFORM_CONFIG_TOKEN"]
+                or e.get("YX_PLATFORM_CONFIG_TOKEN") != s["YX_DESK_PILOT_TOKEN"]
+                or e.get("YX_DESK_WORKER_TOKEN") != s.get("YX_DESK_WORKER_TOKEN")):
+            raise ValueError("live pilot configuration")
+    return dict(defaultImage=default, canaryImage=pin, pilotUser=user, pilotTenant=tenant,
+                pilotInstance=pilot, pilotDigest=s["YX_DESK_PILOT_SHA256"],
+                pilotVersion=version, heldPool=sorted(held), deskPaid=b.get("YX_DESK_PAID"))
+
+
+def digest(data):
+    return hashlib.sha256(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def collect(host):
+    import tarfile
+
+    state = host.inventory()
+    classes, stats = host.classify(*state)
+    if stats["missing"]:
+        raise ValueError("missing volume")
+    grants = host.volume_grants(state, classes)
+    s, rows, _, _ = state
+    scheduler, backend = host.one("spawner"), host.one("study-backend")
+    b = host.environ(backend)
+    web = host.environ(host.one("web-proxy"))["YX_WEB_PROXY_TOKEN"]
+    if not web or web != s["YX_PLATFORM_CONFIG_TOKEN"] or s != host.environ(scheduler):
+        raise ValueError("unexpected credential layout")
+    users = {r[1]: r[2] for r in rows if r[0] != "destroyed"}
+    running = {}
+    for g in grants["volumes"]:
+        if g["original"] and g["mode"] == "use":
+            c = json.loads(host.docker("inspect", g["original"]))[0]
+            running[g["original"]] = c["Image"], host.environ(c)
+    directory, = [m["Source"] for m in scheduler["Mounts"] if m["Destination"] == s["YX_PLATFORM_DIR"]]
+    files = (Path(directory) / "desk-pilot").glob("*.tgz")
+    pilot, = [f for f in files if not f.is_symlink() and
+              hashlib.sha256(f.read_bytes()).hexdigest() == s["YX_DESK_PILOT_SHA256"]]
+    with tarfile.open(pilot, "r:gz") as tar:
+        package = json.loads(tar.extractfile("package/package.json").read())
+        if package["name"] != "dsh-study-material-design":
+            raise ValueError("pilot package")
+    default = host.docker("image", "inspect", s["YX_INSTANCE_IMAGE"], "--format", "{{.Id}}")
+    data = snapshot(s, b, grants, users, running, default, package["version"])
+    for key, container in [("spawner", scheduler), ("backend", backend)]:
+        ep = container["NetworkSettings"]["Networks"]["yx-tenant-net"]
+        data[key] = dict(ipv4_address=ep["IPAddress"], mac_address=ep["MacAddress"])
+    data["grantsDigest"] = digest(grants)
+    # Compare existing settings without exporting their values. Secret inputs stay on the host.
+    data["retained"] = {}
+    for service, env in [("spawner", s), ("study-backend", b), ("web-proxy", {"YX_WEB_PROXY_TOKEN": web})]:
+        keys = sorted(k for k in env if k.startswith(("YX_", "TENANT_", "LITELLM_", "STUDIO_"))
+                      and k not in ("YX_PLATFORM_CONFIG_TOKEN", "YX_INSTANCE_IMAGE",
+                                    "YX_INSTANCE_SECCOMP_PROFILE", "YX_DESK_DB"))
+        data["retained"][service] = [keys, digest([env[k] for k in keys])]
+    return data, grants
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--private-dir", type=Path, help="only after write freeze, new private directory")
+    args = parser.parse_args()
+    spec = importlib.util.spec_from_file_location("inventory", Path(__file__).with_name("exp11-volumes.py"))
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    ref, grants = collect(host)
+    if args.private_dir:
+        if collect(host) != (ref, grants):
+            raise ValueError("inventory changed")
+        write_private(args.private_dir, ref, grants)
+    print(json.dumps(dict(scope="inventory-only", heldPool=len(ref["heldPool"]),
+                          pilotVersion=ref["pilotVersion"], volumes=len(grants["volumes"]))))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        sys.exit("EXP-12 inventory inconsistent or incomplete, do not switch")

@@ -85,6 +85,8 @@ export interface InstanceConfig {
   idleStopMs: number;
   maxInstances: number;
   prewarmSize: number;
+  /** 迁移期间保留的旧池仍计入物理容量，不能参与认领或回收。 */
+  prewarmHoldIds: string[];
   queueWaitMs: number;
   queueCapacity: number;
   hostDomain: string;
@@ -500,6 +502,11 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
 
   const maxInstances = parseInteger(env, "YX_MAX_INSTANCES", 40, { add }, 1, 10_000);
   const prewarmSize = parseInteger(env, "YX_PREWARM_SIZE", 2, { add }, 0, 1_000);
+  const prewarmHoldIds = env.YX_PREWARM_HOLD_IDS?.split(",") ?? [];
+  if (prewarmHoldIds.some(id => !/^inst_[a-f0-9]{16}$/.test(id)) ||
+      new Set(prewarmHoldIds).size !== prewarmHoldIds.length) {
+    add("YX_PREWARM_HOLD_IDS 必须逐项列出不重复的预热实例 ID");
+  }
   if (prewarmSize > maxInstances) {
     add("YX_PREWARM_SIZE 不能大于 YX_MAX_INSTANCES");
   }
@@ -601,24 +608,34 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     add("YX_INSTANCE_WEB_PROXY_BASE 必须是 http(s):// 开头的地址");
   }
   const deskPilot = readPilot(env, canary, platformToken);
-  const hasDeskInput = ["TENANT", "INSTANCE", "TOKEN", "SHA256"].some(k => env["YX_DESK_PILOT_" + k]);
-  if (hasDeskInput && (!deskPilot || canary?.pilot ||
-      [sessionSecret, tenantTokenSecret, env.YX_BROWSER_PROOF_KEY?.trim(), env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim()]
-        .includes(deskPilot.token))) {
+  const hasDeskInput = ["TENANT", "INSTANCE", "TOKEN", "SHA256"].some(k => env["YX_DESK_PILOT_" + k]) ||
+    ["WORKER_TOKEN", "BILLING_TOKEN", "REVIEW_TOKEN", "REVIEW_URL", "ROTATING", "GATEWAY_KEY_HASH"]
+      .some(k => env["YX_DESK_" + k]);
+  const deskCredentials = [deskPilot?.token, deskPilot?.paid?.worker, deskPilot?.paid?.billing, deskPilot?.paid?.review];
+  const protectedKeys = [sessionSecret, tenantTokenSecret, env.YX_BROWSER_PROOF_KEY?.trim(),
+    env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim(), env.YX_STUDENT_A5_BROWSER_PROOF_KEY?.trim(),
+    env.YX_BUDGET_TOKEN?.trim(), env.YX_DECK_INTERNAL_SECRET?.trim(), env.YX_LEARNING_ADMIN_KEY?.trim()];
+  if (hasDeskInput && (!deskPilot || canary?.pilot || deskCredentials.some(k => k && protectedKeys.includes(k)))) {
     add("YX_DESK_PILOT 需要完整独立的单实例绑定，不能与专家试点同时启用");
   }
   const webProxyToken = env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim() || platformToken;
 
   // 旧工作台保持原目录与插件版本，但只接收独立的只读凭据。未切换的环境沿用原配置。
   const reader = env.YX_INSTANCE_CATALOG_TOKEN?.trim();
+  if ((env.YX_DESK_PILOT_VERSION !== undefined || (reader && deskPilot)) &&
+      (!deskPilot || !reader || env.YX_DESK_PILOT_VERSION !== deskPilot.version)) {
+    add("YX_DESK_PILOT_VERSION 必须与调度器支持的设计台试点版本一致，且保留原绑定和独立目录凭据");
+  }
   if (env.YX_INSTANCE_CATALOG_TOKEN !== undefined) {
     const browserKey = env.YX_BROWSER_PROOF_KEY?.trim();
     const keys = [reader, webProxyToken, platformToken, sessionSecret, tenantTokenSecret, browserKey];
-    const scoped = [deskPilot?.token, env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim(),
-      env.YX_INSTANCE_CANARY_BROWSER_PROOF_KEY?.trim(), pilotSecret];
-    if (keys.some(k => !k) || new Set(keys).size !== keys.length ||
+    const scoped = [...deskCredentials, env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim(),
+      env.YX_INSTANCE_CANARY_BROWSER_PROOF_KEY?.trim(), pilotSecret, env.YX_STUDENT_A5_BROWSER_PROOF_KEY?.trim(),
+      env.YX_BUDGET_TOKEN?.trim(), env.YX_DECK_INTERNAL_SECRET?.trim(), env.YX_LEARNING_ADMIN_KEY?.trim()];
+    const credentials = [...keys, ...scoped.filter(Boolean)];
+    if (keys.some(k => !k) || new Set(credentials).size !== credentials.length ||
         !/^[a-f0-9]{64}$/.test(reader ?? "") || !/^[a-f0-9]{64}$/.test(webProxyToken) ||
-        !/^[a-f0-9]{64,128}$/.test(browserKey ?? "") || scoped.some(k => k && k === reader)) {
+        !/^[a-f0-9]{64,128}$/.test(browserKey ?? "")) {
       add("YX_INSTANCE_CATALOG_TOKEN 需要独立的目录、平台、联网、租户、浏览器与会话凭据");
     }
   }
@@ -663,6 +680,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     idleStopMs: parseInteger(env, "YX_IDLE_STOP_SECONDS", 1_800, { add }, 1, 86_400) * 1000,
     maxInstances,
     prewarmSize,
+    prewarmHoldIds,
     queueWaitMs: parseInteger(env, "YX_INSTANCE_QUEUE_WAIT_SECONDS", 30, { add }, 1, 600) * 1000,
     queueCapacity: parseInteger(env, "YX_INSTANCE_QUEUE_CAPACITY", 100, { add }, 1, 10_000),
     hostDomain,
