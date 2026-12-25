@@ -177,8 +177,7 @@ def render(folder, jid):
                       trimBox=(bleed, bleed, pw-bleed, ph-bleed), bleedBox=(0, 0, pw, ph))
     if spec.get('engine') == 'desk-banner-v1':
         c.setTitle(f"Banner RGB {spec['mmW']} x {spec['mmH']} mm + 3 mm bleed | 1:10 | Print at 1000%")
-        if spec['mmW'] == 12000:
-            c.setSubject('Print at 1000%, disable fit to page. Trim to 12000 x 1000 mm.')
+        c.setSubject(f"Print at 1000%, disable fit to page. Trim to {spec['mmW']} x {spec['mmH']} mm.")
     else:
         c.setTitle('Image Studio RGB proof 1:'+str(spec['pageScale']))
     if split:

@@ -3,7 +3,7 @@ import {flushSync} from 'react-dom'
 import {uploadImage} from '../studio/visual.ts'
 import {useDesk} from './context.tsx'
 import {DesignPreview} from './DesignPreview.tsx'
-import {supportsFit} from './framing.ts'
+import {originalFrame,supportsFit} from './framing.ts'
 import {findAsset, type DeskItem, type Design} from './items.ts'
 import {layerNames} from './layout.ts'
 import type {Editor} from './useDesignEditor.ts'
@@ -70,6 +70,7 @@ export function AssetPicker({source,design,editor,disabled,item}:Props) {
   const preview = pending!==undefined && !disabled && (!pending || !!findAsset(doc,pending))
   const asset = findAsset(doc,preview ? pending : design[source] ?? null)
   const next = {...design,background:pending ?? null}
+  const measured=source==='background' ? originalFrame(item,preview ? next : design) : undefined
   if (pending && supportsFit(item.materialId)) next.fit=design.fit ?? 'safe'
   else delete next.fit
 
@@ -119,7 +120,7 @@ export function AssetPicker({source,design,editor,disabled,item}:Props) {
     {checking && <small role="status">正在核对素材权限…</small>}
     {error && <small role="alert">{error}</small>}
     {asset && <details><summary>素材来源 · {asset.filename}</summary>
-      <small>{sources[asset.source ?? ''] ?? '项目图片'} · {disabled?'当前仅可查看':'当前项目可用'} · {asset.width} × {asset.height} px</small>
+      <small>{sources[asset.source ?? ''] ?? '项目图片'} · {disabled?'当前仅可查看':'当前项目可用'} · {measured?.width ?? asset.width} × {measured?.height ?? asset.height} px</small>
       <small>所有者　{asset.ownerId}<br/>版本　{asset.version}</small>
     </details>}
     {source==='background' && asset && <small>合成图中的文字不能单独编辑，可另加标题、活动名和日期。</small>}

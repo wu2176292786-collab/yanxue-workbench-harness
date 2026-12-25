@@ -35,7 +35,7 @@ async function setup(t,materialId='banner',asset) {
   await send('saveDraft',{itemId,version:0,design});
   const lock = async () => {
     await send('submitReview',target);
-    if (asset?.layer==='background' && asset.fit!=='cover') {
+    if (asset?.layer==='background') {
       // 换图时已按真实像素给出建议。保留低清稿继续验证正式制版仍拒绝。
       assert.ok(doc.proofs[itemId].issues.some(issue=>issue.code==='resolution'));
       const held=await desk.post(doc.revision,'confirmSchool',{...target,confirmer:'陈老师',confirmedAt:Date.now(),evidence:'合成回执'});
