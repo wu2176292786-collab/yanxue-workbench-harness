@@ -178,7 +178,7 @@ export function validateContainerCreate(
   if (!isPlainObject(labels)) return reject("create_labels_missing");
   for (const [key, value] of Object.entries(labels)) {
     if (typeof value !== "string") return reject("create_label_value_type");
-    if (key === "yx.study-profile" || key === "yx.tenant-token-file") return reject("create_image_label_override");
+    if (key === "yx.spawner.historical" || key === "yx.study-profile" || key === "yx.tenant-token-file") return reject("create_image_label_override");
     for (const prefix of FORBIDDEN_LABEL_PREFIXES) {
       if (key.startsWith(prefix)) return reject("create_label_forbidden_prefix");
     }
