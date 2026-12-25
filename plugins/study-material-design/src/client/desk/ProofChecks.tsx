@@ -12,6 +12,7 @@ export interface ProofResult {
   issues:Issue[]
   version:number
   blocked:boolean
+  externalBlocked?:boolean
   decision?:{reason:string;authorId:string;createdAt:number}
 }
 
