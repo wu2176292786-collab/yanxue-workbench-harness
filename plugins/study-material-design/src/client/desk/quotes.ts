@@ -1,5 +1,5 @@
 export type Mode = 'single' | 'batch' | 'visual' | 'text';
-export interface QuotePreset {mode:'single'|'batch'|'text'; ids:string[]}
+export interface QuotePreset {mode:'single'|'batch'|'text'; ids:string[]; edit?:boolean; topic?:string}
 export interface QuoteLine {
   id: string;
   itemId: string | null;

@@ -1,3 +1,4 @@
+import {MessageSquareText} from "lucide-react"
 import { jobStatusLabels, type Job, type Charge } from './GenerationJobs.tsx'
 import { paidModeNames, paidStatusLabels } from './PaidPanel.tsx'
 import { SampleDownload } from './SampleDownload.tsx'
@@ -68,6 +69,7 @@ function VersionJobs({itemId, version}:{itemId:string; version:number}) {
 }
 
 interface Props {
+  trigger?: React.Ref<HTMLButtonElement>
   selectLayer(layer:Layer):void
   active?:DeskItem
   dirty:boolean
@@ -75,7 +77,7 @@ interface Props {
   choose(item:DeskItem):void
 }
 
-export function ReviewPanel({selectLayer,active,dirty,frozen,choose}:Props) {
+export function ReviewPanel({trigger,selectLayer,active,dirty,frozen,choose}:Props) {
   const {doc,setIntent} = useDesk()
   const dialog = useRef<HTMLDialogElement>(null)
   const [id, setId] = useState('')
@@ -88,9 +90,9 @@ export function ReviewPanel({selectLayer,active,dirty,frozen,choose}:Props) {
   }
   return <>
     {active && <button type="button" disabled={frozen || !current(active).version}
-      onClick={()=>open(active)}>版本与审稿</button>}
+      ref={trigger} className="dw-review-open" aria-label="审稿" title="版本与审稿" onClick={()=>open(active)}><MessageSquareText size={16}/>审稿</button>}
     {!!removed.length && <button type="button" disabled={frozen}
-      onClick={()=>open(removed.at(-1)!)}>已移除记录 · {removed.length}</button>}
+      className="dw-removed" onClick={()=>open(removed.at(-1)!)}>已移除记录 · {removed.length}</button>}
     <dialog className="md-review" aria-label="版本与审稿" ref={dialog} onClose={()=>setId('')}>
       <style>{reviewCss}</style>
       <div className="md-tools">

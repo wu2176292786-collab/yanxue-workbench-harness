@@ -30,7 +30,7 @@ export function Delivery({activeId,filter,change,dirty}:{activeId?:string;filter
   </>
 }
 
-function DeliveryDialog({activeId,filter,dirty,close}:{activeId?:string;filter:string;dirty:Draft['changes'];close:()=>void}) {
+export function DeliveryDialog({activeId,filter,dirty,close}:{activeId?:string;filter:string;dirty:Draft['changes'];close:()=>void}) {
   const {doc,reload,run} = useDesk()
   const [snapshot] = useState(doc)
   const [expanded,setExpanded] = useState(false)
@@ -48,6 +48,7 @@ function DeliveryDialog({activeId,filter,dirty,close}:{activeId?:string;filter:s
     const saved = current(item)
     if (dirty[item.id]) return '本地修改尚未保存'
     if (snapshot.proofs?.[item.id]?.externalBlocked) return '含禁出信息，请先清除'
+    if (snapshot.factChanges?.[item.id] || itemStage(snapshot,item)==='recheck') return '请先核对资料与版本'
     if (!saved.version) return '请先保存首版'
     if (saved.blocked || !designAvailable(snapshot,saved.design)) return '素材不可用'
     return ''

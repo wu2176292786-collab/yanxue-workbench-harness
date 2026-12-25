@@ -25,7 +25,10 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
   const {userId,tenantId}=target
   const key='sk-'+randomUUID().replaceAll('-','')
   const hash=createHash('sha256').update(key).digest('hex')
-  process.env.YX_DESK_GATEWAY_KEY_HASH=hash
+  process.env.YX_DESK_ROTATING='on'
+  process.env.YX_INSTANCE_CANARY_USER_ID=userId
+  process.env.YX_DESK_PILOT_INSTANCE=pilot.instance
+  const previous=(await pool.query('SELECT gateway_key_id FROM instances WHERE id=$1',[pilot.instance])).rows[0].gateway_key_id
   const text='MiniMax-M3.1-Flash',base='gpt-image-2.6-flare',edit='gpt-image-2.6-sunburst'
   const redisUrl=config.usage.redisUrl,streamKey=config.credits.imageStreamKey
   const redis=new RedisClient({url:redisUrl})
@@ -71,6 +74,7 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
     await pool.query("INSERT INTO credit_wallets(user_id,tenant_id,balance_credits,reserved_credits) VALUES($1,$2,100,3)",[userId,tenantId])
     for(const model of [base,edit])await pool.query("INSERT INTO credit_pricing(model,kind,image_credits) VALUES($1,'image',10) ON CONFLICT(model) DO UPDATE SET image_credits=10",[model])
     await pool.query("INSERT INTO credit_pricing(model,kind,input_credits_per_mtok,output_credits_per_mtok) VALUES($1,'text',12,48) ON CONFLICT(model) DO UPDATE SET input_credits_per_mtok=12,output_credits_per_mtok=48",[text])
+    await pool.query('UPDATE instances SET gateway_key_id=$1 WHERE id=$2',[hash,pilot.instance])
     const prices=await read({})
     assert.equal(prices.available,97);assert.deepEqual(prices.rates[base],[10])
     const credits=new CreditsService({pool,config:config.credits,logger:()=>{}})
@@ -94,6 +98,9 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
         const url=task.model===text?'chat/completions':task.model===edit?'images/edits':'images/generations'
         return fetch(gateway+'/v1/'+url,{method:'POST',headers,body})
       }
+      assert.equal((await send(textTask)).status,403)
+      assert.equal(requests,0)
+      await read({prepare:id})
       assert.equal((await (await send(textTask)).json()).id,answerId)
       assert.equal((await send(textTask)).status,409)
       assert.equal((await send({...textTask,id:'bad-task'})).status,400)
@@ -146,6 +153,8 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
   }finally{
     await front.close();await redis.close()
     for(const s of [upstream,reviewTarget]){s.closeAllConnections();s.close()}
-    delete process.env.YX_DESK_REVIEW_URL;delete process.env.YX_DESK_GATEWAY_KEY_HASH
+    await pool.query('UPDATE instances SET gateway_key_id=$1 WHERE id=$2',[previous,pilot.instance])
+    delete process.env.YX_DESK_REVIEW_URL;delete process.env.YX_DESK_ROTATING
+    delete process.env.YX_INSTANCE_CANARY_USER_ID;delete process.env.YX_DESK_PILOT_INSTANCE
   }
 }

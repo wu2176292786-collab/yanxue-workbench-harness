@@ -1,4 +1,4 @@
-"""Build the 0.4.15 trial from the hash-checked 0.4.12 overlay. Never runs on a live tree."""
+"""Build the 0.4.16 trial from the hash-checked 0.4.12 overlay. Never runs on a live tree."""
 from pathlib import Path
 import hashlib,sys,shutil,subprocess,tempfile
 here=Path(__file__).resolve().parent
@@ -41,9 +41,9 @@ replace('instances/manager.ts','env.YX_PLATFORM_CONFIG_TOKEN = pilot.token;',"""
         if(/^[a-f0-9]{64}$/.test(worker) && worker!==pilot.token && worker!==this.instances.platformConfigToken && worker!==process.env.YX_DESK_BILLING_TOKEN){
           env.YX_DESK_WORKER_TOKEN=worker;
         }""")
-replace('http/app.ts','version:"0.4.12"','version:"0.4.15"')
-replace('platform/desk-pilot.ts','const version = "0.4.12";','const version = "0.4.15";')
-replace('platform/desk-pilot.ts','info.version === version;','(info.version === version || info.version === "0.4.14" || info.version === "0.4.13" || info.version === "0.4.12");')
+replace('http/app.ts','version:"0.4.12"','version:"0.4.16"')
+replace('platform/desk-pilot.ts','const version = "0.4.12";','const version = "0.4.16";')
+replace('platform/desk-pilot.ts','info.version === version;','(info.version === version || info.version === "0.4.15" || info.version === "0.4.14" || info.version === "0.4.13" || info.version === "0.4.12");')
 replace('platform/desk-pilot.ts','!reserved(inspectPluginTarball(bytes))','!reserved(inspectPluginTarball(bytes)) || inspectPluginTarball(bytes).version!==version')
 
 replace('platform/desk-pilot.ts','  if (!pin || !common',"""  const worker = env.YX_DESK_WORKER_TOKEN;
@@ -74,5 +74,7 @@ if hashlib.sha256(ingest.read_bytes()).hexdigest()!='8de9c54b6577bad657180bece7a
 (out/'src/credits').mkdir(exist_ok=True)
 shutil.copy(ingest,out/'src/credits')
 replace('credits/ingest.ts','detail: { streamId: event.streamId, requestedModel:',"""detail: { streamId: event.streamId,
-            ...(event.keyHash===process.env.YX_DESK_GATEWAY_KEY_HASH && event.idem && /^[a-f0-9]{32}$/.test(event.idem)
+            ...((process.env.YX_DESK_ROTATING==='on'
+              ? userId===process.env.YX_INSTANCE_CANARY_USER_ID && !!process.env.YX_DESK_PILOT_INSTANCE
+              : event.keyHash===process.env.YX_DESK_GATEWAY_KEY_HASH) && event.idem && /^[a-f0-9]{32}$/.test(event.idem)
               ? {deskEvent:event.idem} : {}), requestedModel:""")

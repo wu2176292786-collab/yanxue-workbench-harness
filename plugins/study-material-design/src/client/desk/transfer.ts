@@ -11,6 +11,8 @@ export function transfer(item:DeskItem, source:Design, chosen:Field[]) {
   const before = current(item).design
   let next = before
   const palette = chosen.includes('palette')
+  if (palette && source.coast!==undefined && before.coast!==source.coast && !before.background)
+    next={...next,template:'ridge',coast:source.coast}
   const colors=paletteOf(source)
   const previous=paletteOf(before)
   if (palette && colors.some((color,i)=>color!==previous[i])) next = {...next,palette:colors}

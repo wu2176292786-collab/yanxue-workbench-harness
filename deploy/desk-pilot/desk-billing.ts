@@ -1,4 +1,4 @@
-// 只读。按既有网关的请求标识匹配唯一账单，绝不用最近一条或金额猜测。
+// 账本只读。仅在文案派单时暂存 120 秒的实例凭据指纹，供网关核对。
 import {createHash} from 'node:crypto';
 import type {Pool} from 'pg';
 import type {SpawnerConfig} from '../config.ts';
@@ -14,10 +14,21 @@ export function billingAuth(header:string|undefined,p:DeskPilot,common:string){
 
 export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,input:Record<string,unknown>) {
   if(!config.credits.enabled||!await bound(pool,p,typeof input.id==='string'))throw Error('inactive');
-  const hash=process.env.YX_DESK_GATEWAY_KEY_HASH??'';
-  if(!/^[a-f0-9]{64}$/.test(hash)||!(await pool.query(
-    'SELECT 1 FROM user_key_hashes WHERE user_id=$1 AND key_hash=$2',[p.user,hash])).rowCount)throw Error('account binding');
-  if(!Object.keys(input).length) {
+  const rotating=process.env.YX_DESK_ROTATING==='on';
+  let hash=process.env.YX_DESK_GATEWAY_KEY_HASH??'';
+  const binds=async (value:string)=>/^[a-f0-9]{64}$/.test(value)&&!!(await pool.query(
+    'SELECT 1 FROM user_key_hashes WHERE user_id=$1 AND key_hash=$2',[p.user,value])).rowCount;
+  if(!rotating&&!await binds(hash))throw Error('account binding');
+  if(rotating&&(p.user!==process.env.YX_INSTANCE_CANARY_USER_ID||p.instance!==process.env.YX_DESK_PILOT_INSTANCE))throw Error('unbound instance');
+  const prepare=input.prepare;
+  if(!Object.keys(input).length || (rotating && Object.keys(input).length===1 && typeof prepare==='string' && /^[a-f0-9-]{36}$/.test(prepare))) {
+    if(rotating){
+      const boundKey=await pool.query(`SELECT h.key_hash FROM instances i JOIN user_key_hashes h
+        ON h.user_id=i.user_id AND h.key_id=i.gateway_key_id
+        WHERE i.id=$1 AND i.user_id=$2 AND i.tenant_id=$3 AND i.status='ready' LIMIT 2`,[p.instance,p.user,p.tenant]);
+      if(boundKey.rowCount!==1||!/^[a-f0-9]{64}$/.test(boundKey.rows[0].key_hash))throw Error('account binding');
+      hash=boundKey.rows[0].key_hash;
+    }
     const prices=await pool.query('SELECT model,kind,image_credits,input_credits_per_mtok,output_credits_per_mtok FROM credit_pricing WHERE model=ANY($1::text[])',[ids]);
     const wallet=await pool.query(`SELECT balance_credits-reserved_credits+
       CASE WHEN free_day=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') THEN free_remaining ELSE 0 END AS available
@@ -26,6 +37,14 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
     for(const r of prices.rows){
       if(r.kind==='image')rates[r.model]=[Number(r.image_credits)];
       if(r.kind==='text')rates[r.model]=[Number(r.input_credits_per_mtok),Number(r.output_credits_per_mtok)];
+    }
+    if(typeof prepare==='string'){
+      const redis=new RedisClient({url:config.usage.redisUrl});
+      try{
+        const permit='yx:desk:permit:'+p.instance+':'+prepare;
+        const set=await redis.command(['SET',permit,hash,'NX','EX',120]);
+        if(set!=='OK'&&await redis.command(['GET',permit])!==hash)throw Error('binding changed');
+      }finally{await redis.close()}
     }
     return {rates,available:Number(wallet.rows[0]?.available??0)};
   }
@@ -46,7 +65,7 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
       const saved=await redis.command(['GET','yx:desk:v1:'+id]);
       if(typeof saved!=='string'||saved==='pending')return {};
       const binding=JSON.parse(saved);
-      if(binding.hash!==hash||binding.model!==model||!Array.isArray(binding.refs)||
+      if((rotating?!await binds(binding.hash):binding.hash!==hash)||binding.model!==model||!Array.isArray(binding.refs)||
          binding.refs.length>2||!binding.refs.every((v:unknown)=>typeof v==='string'&&/^[\w.:/-]{1,200}$/.test(v)))return {};
       refs=binding.refs;
     }finally{await redis.close()}

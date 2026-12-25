@@ -86,14 +86,14 @@ function Compare({last,done,preview}:{last?:VisualVersion; done:()=>void; previe
   </>
 }
 
-export function VisualSlot({preview}:{preview?:Preview}) {
+export function VisualSlot({preview,standalone}:{preview?:Preview;standalone?:boolean}) {
   const {doc,intent} = useDesk()
   const history = visuals(doc)
   const last = history.at(-1)
   const [expanded,setExpanded] = useState<boolean>()
   const [showHistory,toggle] = useState(false)
-  if (!doc.directions?.length || (intent!=='overview' && intent!=='brief')) return null
-  const open = expanded ?? (intent==='brief' && !last)
+  if (!doc.directions?.length || (!standalone && intent!=='overview' && intent!=='brief')) return null
+  const open = expanded ?? ((standalone || intent==='brief') && !last)
   return <section className="md-visual" aria-label="项目主视觉">
     <style>{visualCss}</style>
     {preview && !open && !showHistory && <>

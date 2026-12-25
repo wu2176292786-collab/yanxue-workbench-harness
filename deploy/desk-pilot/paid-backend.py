@@ -15,7 +15,10 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([sys.executable,here/'backend.py',base],check=True)
     d=out/'src/studio/desk'
     d.mkdir(parents=True)
-    for name in ['routes.ts','store.ts','paid.ts','desk-approval.ts']:
+    files=git('diff','--name-only','162d1d3','HEAD','--',prefix).decode().splitlines()
+    for path in files:
+        name=path[len(prefix):]
+        if not name.endswith('.ts') or '/' in name: raise ValueError('unexpected file: '+name)
         text=git('show','HEAD:'+prefix+name).decode()
         if name=='routes.ts':
             old=(base/'src/studio/desk/routes.ts').read_text()

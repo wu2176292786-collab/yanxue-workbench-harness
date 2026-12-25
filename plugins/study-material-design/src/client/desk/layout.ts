@@ -65,12 +65,13 @@ export function alignLayer(design:Design, layer:ElementLayer, align:LayerStyle['
 }
 export function switchTemplate(design:Design, template:TemplateId, item?:Format): Design {
   const styles = design.logo ? {logo:styleOf(design,'logo',item)} : {}
-  return {...design,template,palette:palettes[template],styles}
+  const {coast:oldScene,...rest}=design
+  return {...rest,template,palette:palettes[template],styles}
 }
 
 // 使用相同的行宽排版、测边和绘制 SVG，避免预览、导出随运行环境字体度量改变断行。
 const segmenter = new Intl.Segmenter('zh',{granularity:'grapheme'})
-function wrap(text:string, size:number, maxWidth:number, balance=false): {text:string; width:number}[] {
+function wrap(text:string, size:number, maxWidth:number, balance=false, words=false): {text:string; width:number}[] {
   const lines: {text:string; width:number}[] = []
   let line = {text:'',width:0}
   for (const {segment} of segmenter.segment(text)) {
@@ -87,6 +88,15 @@ function wrap(text:string, size:number, maxWidth:number, balance=false): {text:s
   // 只收窄自动断行的标题，保留手工换行与原行数。
   if (balance && lines.length>1 && !text.includes('\n')) {
     const total = lines.reduce((n,row)=>n+row.width,0)
+    // 双行中文标题先按词组断开。只在同样行数、每行都放得下时采用。
+    if (words && lines.length===2 && /^[\u3400-\u9fff]+$/.test(text)) {
+      let split=0
+      for (const {index} of new Intl.Segmenter('zh',{granularity:'word'}).segment(text)) {
+        if (index<2 || index>text.length-2 || Math.max(index,text.length-index)*size>maxWidth)continue
+        if (!split || Math.abs(index-text.length/2)<Math.abs(split-text.length/2))split=index
+      }
+      if (split) return [text.slice(0,split),text.slice(split)].map(line=>({text:line,width:line.length*size}))
+    }
     const target = Math.ceil(total / lines.length / size) * size
     if (target < maxWidth) {
       const balanced = wrap(text,size,target)
@@ -106,7 +116,7 @@ export function layout(item:DeskItem, design:Design) {
     if (!design[layer]) return []
     const style = styleOf(design,layer,item)
     const {size,align} = style
-    const lines = layer==='logo' ? [] : wrap(design[layer]!, size, width * (item.materialId==='handbook' ? .78 : .84), layer==='title')
+    const lines = layer==='logo' ? [] : wrap(design[layer]!, size, width * (item.materialId==='handbook' ? .78 : .84), layer==='title',design.coast!==undefined)
     const boxWidth = lines.length ? Math.max(...lines.map(l=>l.width)) : size
     const boxHeight = lines.length ? size * lineHeight * lines.length : size
     const x = width * style.x / 100

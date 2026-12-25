@@ -56,59 +56,98 @@ function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;e
   </fieldset>
 }
 
-export function DesignEditor({item,draft,editor,remove,copy,busy}:{item:DeskItem;draft:Draft;editor:Editor;remove():void;copy(sizeIndex:number):void;busy:boolean}) {
-  const {doc} = useDesk()
-  const {design,disabled,saving,error,dirty,save} = draft
-  const version = current(item)
-  if (!design || !designAvailable(doc,design)) return <p role="alert">素材已变更或失去使用权限，暂时无法查看此稿。</p>
-  const {chat,setChat} = editor
-  const show = (open:boolean)=>setChat({...chat,open})
-  return <>
-    <Artboard key={item.id} item={item} design={design} disabled={disabled}
-      editor={{...editor,select:layer=>{show(false); editor.select(layer)}}}/>
-    {editor.right && <section className="md-inspector">
-      <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statusLabel(doc,item)}</small></div>
-      <style>{`
-        .md-inspector textarea{box-sizing:border-box;width:100%;font:inherit;resize:vertical;min-height:58px;
-          padding:7px 8px;border:1px solid var(--md-line);background:var(--md-paper);color:inherit;border-radius:8px}
-        .md-inspector .md-tabs{flex-wrap:wrap}
-        .md-inspector .md-tabs button{flex-basis:20%}
-      `}</style>
-      {item.materialId==='badge' && <small>仅制作胸牌母版，姓名、编号与分组为占位内容。请勿填写实名信息。</small>}
-      {item.materialId==='handbook' && <small>仅设计手册封面，活动名可填写项目名称。</small>}
-      <div className="md-line">
-        <button type="button" aria-pressed={!chat.open} onClick={()=>show(false)}>编辑属性</button>
-        <button type="button" aria-pressed={chat.open} onClick={()=>show(true)}>设计助手</button>
-      </div>
-      <div className="md-line md-tabs">
-        {(Object.keys(layerNames) as Layer[]).map(layer=>
-          <button type="button" key={layer} onClick={()=>editor.select(layer)} aria-pressed={editor.layer===layer}>{layerNames[layer]}</button>)}
-      </div>
-      {chat.open ? <DesignAssistant key={item.id} item={item} design={design} editor={editor} disabled={disabled}/> : <>
-        <PageProperties key={item.id} item={item} design={design} disabled={busy || dirty || saving} copy={copy}/>
-        {textLayers.map(layer=>{
-          const Input = layer==='body' ? 'textarea' : 'input'
-          return <label key={layer}>{layerNames[layer]}
-            <Input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
-              onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
-              placeholder={'填写'+layerNames[layer]}/>
-          </label>
-        })}
+import {CalendarDays,ChevronRight,Copy,Image,ImagePlus,PanelsTopLeft,Paintbrush,PenLine,SlidersHorizontal,Sparkles,PanelRight} from 'lucide-react'
+import {TemplateShelf} from './TemplateShelf.tsx'
+import {openStyleBatch} from './StyleBatch.tsx'
+import {Themes,Swatches} from './Starter.tsx'
+import {withCoast} from './coast.ts'
+
+interface Props {
+  item: DeskItem
+  draft: Draft
+  editor: Editor
+  remove():void
+  copy(index:number):void
+  busy:boolean
+  collapse():void
+  reschedule():void
+  review():void
+}
+export function DesignEditor({item,draft,editor,remove,copy,busy,collapse,reschedule,review}:Props){
+  const {doc}=useDesk()
+  const {design,disabled,dirty,saving}=draft
+  const {chat,layer}=editor
+  const version=current(item).version
+  const tab=chat.template?'template':chat.open?'ai':'properties'
+  const show=(mode:string)=>{
+    editor.setChat({...chat,open:mode==='ai',template:mode==='template'})
+  }
+  const changeLayer=(key:Layer)=>{show('properties');editor.select(key)}
+  const ask=(kind:'text'|'base'|'edit')=>editor.openQuote({
+    mode:kind==='text'?'text':'single',ids:[item.id],edit:kind==='edit',
+    topic:chat.input.trim().length<=100?chat.input.trim():''
+  })
+  const enabled=doc.paid?.accepting||doc.generation?.canQuote
+  const canGenerate=!disabled&&!dirty&&!saving&&!!version&&!!enabled
+  return <section className="md-inspector dw-inspector" aria-label="设计工具">
+    <div className="dw-tabs">
+      <button aria-pressed={tab==='ai'} onClick={()=>show('ai')}><Sparkles size={16}/>AI 助手</button>
+      <button aria-pressed={tab==='properties'} onClick={()=>show('properties')}><SlidersHorizontal size={16}/>属性</button>
+      <button aria-pressed={tab==='template'} onClick={()=>show('template')}><PanelsTopLeft size={16}/>模板</button>
+      <button aria-label="收起右栏" title="收起右栏" onClick={collapse}><PanelRight size={16}/></button>
+    </div>
+    {!design||!designAvailable(doc,design)?<p role="alert">素材已变更或无权使用，请核对。</p>:
+    <div className="dw-inside" data-tab={tab}>
+      {tab==='ai'?<>
+        <div className="dw-greeting"><h3>{disabled?'此稿暂时只读':'想怎么调整这'+(item.materialId==='poster'?'张':item.materialId==='banner'?'条':'件')+item.name+'？'}</h3>
+          <small>选中「{item.name}」　·　第 {version} 版　·　{statusLabel(doc,item)}</small>
+        </div>
+        {disabled?<button onClick={review}>查看版本与审稿</button>:<>
+          <div className="dw-quick">
+            <button disabled={!canGenerate} onClick={()=>ask('text')}><PenLine size={16}/>生成文案</button>
+            <button disabled={!canGenerate} onClick={()=>ask('base')}><ImagePlus size={16}/>生成底图</button>
+            <button disabled={!canGenerate} onClick={()=>design.background?ask('edit'):changeLayer('background')}><Paintbrush size={16}/>智能改图</button>
+            <button onClick={reschedule}><CalendarDays size={16}/>项目改期</button>
+          </div>
+          {!enabled?<small>当前未开放付费生成，可先排版或使用项目素材。</small>:!canGenerate&&<small>请先保存当前稿件，再查看生成报价。</small>}
+          {!version&&<button className="md-primary" disabled={saving} onClick={()=>void draft.save()}>保存首版</button>}
+          {!chat.turns.length&&<>
+            <div className="dw-stylehead"><b>画面风格</b><button onClick={openStyleBatch}>整套应用<ChevronRight size={14}/></button></div>
+            <Themes index={design.coast} change={i=>editor.update(withCoast(design,i))}/>
+            {design.coast!==undefined&&<Swatches index={design.coast}/>}
+            {design.background&&<small>保留当前底图，只调整文字配色。</small>}
+            <button className="dw-assets" onClick={()=>changeLayer('background')}><Image size={16}/>换用项目素材</button>
+          </>}
+        </>}
+        <DesignAssistant item={item} design={design} editor={editor} disabled={disabled}/>
+        {!!chat.turns.length&&<button type="button" onClick={()=>editor.setChat({...chat,turns:[],input:''})}>返回画面风格</button>}
+      </>:tab==='template'?<>
+        <strong>插画风格</strong>
+        <Themes index={design.coast} disabled={disabled} change={i=>editor.update(withCoast(design,i))}/>
+        <TemplateShelf item={item} design={design} update={editor.update} disabled={disabled}/>
+        <PageProperties item={item} design={design} copy={copy} disabled={busy||dirty||saving}/>
+      </>:<>
+        <strong>{item.name}　{dimensions(item)}</strong>
+        <PageProperties item={item} design={design} copy={copy} disabled={busy||dirty||saving}/>
+        {item.materialId==='badge'&&<small>仅制作胸牌母版，姓名、编号与分组留空，请勿输入实名信息。</small>}
+        {item.materialId==='handbook'&&<small>仅设计手册封面，活动名可填写项目名称。</small>}
+        <div className="dw-fields">
+          {(Object.keys(layerNames) as Layer[]).map(k=><button key={k} onClick={()=>editor.select(k)} aria-pressed={layer===k}>{layerNames[k]}</button>)}
+        </div>
+        {layer==='logo'||layer==='background'?<>
+          <AssetPicker key={item.id+layer} item={item} source={layer} design={design} editor={editor} disabled={disabled}/>
+          {layer==='background'&&<FitOptions item={item} design={design} editor={editor} disabled={disabled}/>}
+          <AssetUpload disabled={disabled}/>
+          {!doc.assets.length&&<small>上传底图后可返回 AI 助手，选择智能改图。</small>}
+          {layer==='background'&&design.background&&<button onClick={()=>ask('edit')} disabled={!canGenerate}>修改当前底图</button>}
+        </>:<label>{layerNames[layer]}<textarea id={'md-input-'+layer} rows={layer==='body'?5:3} disabled={disabled} maxLength={200}
+              value={design[layer]??''} onChange={e=>editor.update({...design,[layer]:e.target.value})} placeholder={'填写'+layerNames[layer]}/></label>}
         <Properties item={item} design={design} editor={editor} disabled={disabled}/>
-        <AssetUpload disabled={disabled}/>
-        <AssetPicker key={item.id+"-logo"} item={item} source="logo" design={design} editor={editor} disabled={disabled}/>
-        <AssetPicker key={item.id+"-background"} item={item} source="background" design={design} editor={editor} disabled={disabled}/>
-        <FitOptions item={item} design={design} editor={editor} disabled={disabled}/>
-        {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}
+        {!disabled&&<button className="md-primary" disabled={saving||draft.conflict||(!dirty&&version>0)}
+          onClick={()=>void draft.save()}>{saving?'正在保存…':'保存草稿'}</button>}
+        {doc.access.canWrite&&<button disabled={busy||dirty||saving} onClick={()=>copy(item.sizeIndex)}><Copy size={15}/>复制此件</button>}
+        {!disabled&&<button disabled={saving||busy} onClick={remove}>{version?'移除此件':'撤销新增'}</button>}
       </>}
-      <div className="md-save">
-        <button type="button" className="md-primary" disabled={disabled || saving || draft.conflict || (!dirty && version.version>0)}
-          onClick={()=>void save()}>保存草稿</button>
-        {error ? <span role="alert">{error}</span> : <small role="status">
-          {saving?'正在保存…':dirty?'有未保存修改':version.version?'已保存 · 第 '+version.version+' 版':'尚未保存草稿'}
-        </small>}
-      </div>
-      {!disabled && <button type="button" disabled={saving} onClick={remove}>{version.version?'移除此件':'撤销新增'}</button>}
-    </section>}
-  </>
+    </div>}
+  </section>
 }

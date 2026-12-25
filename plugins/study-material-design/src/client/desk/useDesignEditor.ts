@@ -6,8 +6,8 @@ import {current, designAvailable, type Design, type DeskItem} from './items.ts'
 import type {Layer} from './layout.ts'
 import type {Draft} from './useDraft.ts'
 
-export type Conversation = {open:boolean; input:string; turns:{request:string; reply:string; intent?:AssistantIntent}[]}
-const blank:Conversation = {open:false,input:'',turns:[]}
+export type Conversation = {open:boolean; template?:boolean; input:string; turns:{request:string; reply:string; intent?:AssistantIntent}[]}
+const blank:Conversation = {open:true,input:'',turns:[]}
 
 type Session = {
   chat?:Conversation

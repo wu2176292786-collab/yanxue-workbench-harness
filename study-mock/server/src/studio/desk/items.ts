@@ -18,6 +18,7 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  coast?: 0|1|2;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
   subtitle?: string;
@@ -141,6 +142,10 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
     if (value === undefined) continue;
     if (typeof value !== 'string' || value.length > 200) invalidDesign();
     design[key] = value;
+  }
+  if (data.coast!==undefined) {
+    if (![0,1,2].includes(data.coast) || data.template!=='ridge') invalidDesign();
+    design.coast=data.coast;
   }
   if (data.template !== undefined) {
     if (!['ridge','orbit','folio'].includes(data.template)) invalidDesign();

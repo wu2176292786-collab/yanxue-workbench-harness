@@ -17,7 +17,7 @@ export function ProjectAssetsButton({editor}:{editor:Editor}) {
   return <button type="button" style={{whiteSpace:'nowrap'}} onClick={()=>{
     flushSync(()=>{
       editor.select('background')
-      editor.setChat({...editor.chat,open:false})
+      editor.setChat({...editor.chat,open:false,template:false})
     })
     const input=document.getElementById('md-input-background')
     input?.focus()

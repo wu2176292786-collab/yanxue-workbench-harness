@@ -1,242 +1,238 @@
-import { Overview } from './Overview.tsx'
-import { visuals, type Direction } from './visual.ts'
-import { VisualArt } from './VisualArt.tsx'
-import { DeliveryList } from './DeliveryList.tsx'
-import { Delivery, filtered } from './Delivery.tsx'
-import { VisualSlot } from './VisualSlot.tsx'
-import { FactReview } from './FactReview.tsx'
-import { StyleBatch } from './StyleBatch.tsx'
-import type { QuotePreset } from "./quotes.ts"
-import { PaidPanel } from "./PaidPanel.tsx"
-import { QuotePanel } from "./QuotePanel.tsx"
-import { useLayoutEffect, useRef, useState } from 'react'
-import { ReviewPanel } from './ReviewPanel.tsx'
-import { DraftNotice } from './DraftNotice.tsx'
-import { Plus, Sparkles, ArrowRight } from 'lucide-react'
-import type { DeskDoc } from './api.ts'
-import { useDesk } from './context.tsx'
-import { MATERIAL_BY_ID, defaultSizeIndex } from '../studio/materials.ts'
-import { current, dimensions, itemLabel, items, recent, itemStage, statusLabel, statuses, type DeskItem } from './items.ts'
-import { DesignPreview } from './DesignPreview.tsx'
-import { DesignEditor } from './DesignEditor.tsx'
-import { useDraft } from './useDraft.ts'
-import { Zoom } from './Artboard.tsx'
-import { formatNames, sizeOptions } from './formats.ts'
-import { ProjectAssetsButton } from './AssetPicker.tsx'
-import { TemplateShelf } from './TemplateShelf.tsx'
-import { useDesignEditor } from './useDesignEditor.ts'
-import { designCss } from './designCss.ts'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {ArrowRight,CalendarDays,Check,ChevronRight,Clock,Cloud,CloudUpload,Download,Eye,History,LayoutGrid,Layers,List,Palette,PanelLeft,PanelRight,Plus,Printer,Redo2,Scan,ScanLine,SquarePen,Undo2,Wallet,X} from 'lucide-react'
+import {useDesk} from './context.tsx'
+import {items,current,itemLabel,itemStage,recent,statusLabel,dimensions,type DeskItem} from './items.ts'
+import {useDraft} from './useDraft.ts'
+import {useDesignEditor} from './useDesignEditor.ts'
+import type {QuotePreset} from './quotes.ts'
+import {ReviewPanel} from './ReviewPanel.tsx'
+import {StyleBatch,openStyleBatch} from './StyleBatch.tsx'
+import {DeliveryDialog,filtered} from './Delivery.tsx'
+import {FactReview} from './FactReview.tsx'
+import {VisualSlot} from './VisualSlot.tsx'
+import {BriefSlot} from './BriefSlot.tsx'
+import {visuals,type Direction} from './visual.ts'
+import {DraftNotice} from './DraftNotice.tsx'
+import {PaidPanel,paidStatusLabels} from './PaidPanel.tsx'
+import {QuotePanel} from './QuotePanel.tsx'
+import {DesignPreview} from './DesignPreview.tsx'
+import {Cover,Starter,Swatches} from './Starter.tsx'
+import {DesignEditor} from './DesignEditor.tsx'
+import {Artboard,Zoom} from './Artboard.tsx'
+import {DeskDialog} from './DeskDialog.tsx'
+import {designCss} from './designCss.ts'
+import {workspaceCss} from './workspaceCss.ts'
+import {Reschedule} from './Reschedule.tsx'
+import type {Layer} from './layout.ts'
 
-const purposes: Record<string,string[]> = {
-  poster:['活动海报','招生海报'], banner:['欢迎条幅'], badge:['学生','教师','工作人员']
-}
-
-export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
-
-export function DesignSlot() {
-  const {doc, intent, setIntent, run, proposalRowId} = useDesk()
-  const all = items(doc)
-  const [filter,setFilter] = useState('')
-  const [preset,setPreset] = useState<QuotePreset>()
-  const [selected, setSelected] = useState('')
-  const proposal = doc.sheetRows?.find(row => row.id === proposalRowId && row.proposed &&
-    Object.hasOwn(formatNames, row.materialId) && !all.some(item => item.rowId === row.id))
-  const [materialId,setMaterialId] = useState(proposal?.materialId ?? 'poster')
-  const material = MATERIAL_BY_ID.get(materialId)!
-  const format = formatNames[materialId]
-  const [sizeIndex, setSizeIndex] = useState(defaultSizeIndex(material))
-  const [rowId, setRowId] = useState(proposal?.id ?? '')
-  const [purpose,setPurpose] = useState<string>()
-  const choices = purposes[materialId]
-  const selectedPurpose = purpose ?? choices?.[0]
-  const [printCount,setPrintCount] = useState<string>()
-  const headcount = doc.brief?.fields.headcount
-  const studentCount = selectedPurpose==='学生' && headcount?.confirmed && Number(headcount.value)>0
-    ? Number(headcount.value) : 1
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]
-  const draft = useDraft(active)
-  useLayoutEffect(()=>{
-    if (intent==='recent' && active) {
-      setSelected(active.id)
-      setIntent('single')
-    }
-  },[intent,active,setIntent])
-  const openQuote = (selection:QuotePreset)=>{setIntent('overview');setPreset(selection)}
-  const editor = useDesignEditor(active,draft,openQuote)
-  const [zoom,setZoom] = useState(100)
-  const position=useRef({x:0,y:0})
-  const selectedRow = useRef<HTMLButtonElement>(null)
-  const summaryPanel = useRef<HTMLElement>(null)
+type Modal='add'|'set'|'tasks'|'visual'|'export'|'preview'|'date'|'progress'|''
+export function DesignSlot(){
+  const {doc,head,intent,setIntent,run,reload}=useDesk()
+  const all=items(doc)
+  const [id,select]=useState('')
+  const [modal,open]=useState<Modal>('')
+  const [error,report]=useState('')
+  const [busy,wait]=useState(false)
+  const [preset,setPreset]=useState<QuotePreset>()
   const [preview,change]=useState<Direction>()
-  const direction=preview ?? visuals(doc).at(-1) ?? doc.directions?.[0]
-  const showVisual=()=>{
-    const panel=summaryPanel.current
-    panel?.scrollTo(0,0)
-    panel?.querySelector<HTMLButtonElement>('.md-visual button[aria-pressed=true],.md-visual .mv-primary')?.focus()
-  }
-  useLayoutEffect(()=>{
-    if (intent!=='overview') setPreset(undefined)
-    selectedRow.current?.scrollIntoView({block:'nearest',inline:'nearest'})
-  },[intent,active?.id,editor.left])
-  const available = doc.sheetRows?.filter(r => r.materialId === materialId && !all.some(i=>i.rowId === r.id))
-  const source = available?.find(r=>r.id===rowId)
-  const quantity = source?.quantity ?? Number(printCount ?? studentCount)
-  const choose = (item: DeskItem) => {
+  const [filter,setFilter]=useState('')
+  const [list,setList]=useState(doc.state.layout==='list')
+  const [zoom,setZoom]=useState(100)
+  const [narrow,compact]=useState(false)
+  const root=useRef<HTMLElement>(null)
+  const selected=useRef<HTMLButtonElement>(null)
+  const reviewButton=useRef<HTMLButtonElement>(null)
+  const [drawer,setDrawer]=useState<'left'|'right'|''>('')
+  const overview=intent==='overview'
+  const active=all.find(i=>i.id===id)??recent(doc)??all[0]
+  const draft=useDraft(active)
+  const openQuote=(next?:QuotePreset)=>{setPreset(next);open('tasks')}
+  const editor=useDesignEditor(active,draft,openQuote)
+  const visible=filtered(doc,filter)
+  const version=active?current(active).version:0
+  const frozen=busy||draft.saving
+  const fields=doc.brief?.fields
+  const direction=preview??visuals(doc).at(-1)??doc.directions?.[0]
+  const left=narrow?drawer==='left':editor.left
+  const right=narrow?drawer==='right':editor.right
+  const toggleLeft=()=>narrow?setDrawer(left?'':'left'):editor.setLeft(!left)
+  const toggleRight=()=>narrow?setDrawer(right?'':'right'):editor.setRight(!right)
+  const pending=doc.paid?.history.filter(t=>['queued','sent','checking','unknown'].includes(t.status))??[]
+  const changes=Object.keys(doc.factChanges??{}).length
+  const tasks=doc.paid?.history??[]
+  const choose=(item:DeskItem)=>{
     draft.clearError()
-    setSelected(item.id)
+    report('')
+    select(item.id)
     setIntent('single')
+    setDrawer('')
+    open('')
   }
-  const command = async (name: string, payload: Record<string,unknown>) => {
-    setBusy(true)
-    setError('')
-    try {
-      const next = await run(name, payload)
-      if (name === 'createItem' || name === 'copyDraft') choose(items(next).at(-1)!)
-      if (name === 'createItem') {
-        setRowId('')
-        setPrintCount(undefined)
-      }
-      if (name === 'removeItem') { draft.discard(); setIntent('overview') }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败，请重试')
-    } finally {
-      setBusy(false)
-    }
+  const close=()=>open('')
+  const properties=(layer:Layer)=>{
+    setIntent('single')
+    editor.setChat({...editor.chat,open:false,template:false})
+    editor.select(layer)
+    if(narrow)setDrawer('right')
   }
-  const copy = (sizeIndex:number) => {
-    if (!active || draft.dirty || !draft.design) return
+  const review=()=>reviewButton.current?.click()
+  const showFacts=()=>{close();setDrawer('');setIntent('brief')}
+  useLayoutEffect(()=>{
+    const listener=new ResizeObserver(([entry])=>compact(entry.contentRect.width<900))
+    listener.observe(root.current!)
+    return ()=>listener.disconnect()
+  },[])
+  useLayoutEffect(()=>{selected.current?.scrollIntoView({block:'nearest',inline:'nearest'})},[active?.id,left])
+  useEffect(()=>{
+    if(!pending.length||modal==='tasks')return
+    let stop=false,reading=false
+    const timer=setInterval(()=>{
+      if(stop||reading)return
+      reading=true
+      void reload().catch(()=>{if(!stop)report('任务进度暂时不可用，请打开后台任务刷新。')}).finally(()=>{reading=false})
+    },pending.some(t=>t.status!=='unknown')?3500:20000)
+    return ()=>{stop=true;clearInterval(timer)}
+  },[pending.length,modal,reload])
+  async function command(name:string,payload:Record<string,unknown>){
+    wait(true);report('')
+    try{
+      const next=await run(name,payload)
+      if(name==='copyDraft')choose(items(next).at(-1)!)
+      if(name==='removeItem'){draft.discard();setIntent('overview');setDrawer('')}
+    }catch(e){report(e instanceof Error?e.message:'操作失败，请重试')}
+    finally{wait(false)}
+  }
+  const copy=(sizeIndex:number)=>{
+    if(!active||draft.dirty||!draft.design)return
     void command('copyDraft',{expectedActorId:doc.access.actorId,itemId:active.id,
-      version:current(active).version,design:current(active).design,sizeIndex})
+      version,design:current(active).design,sizeIndex})
   }
-  const remove = () => {
-    if (!active || draft.saving) return
-    const linked=((doc.state.jobs ?? []) as {itemId:string}[]).filter(j=>j.itemId===active.id)
-    const paid = doc.paid?.history.filter(task=>task.item===active.id && !['quoted','cancelled'].includes(task.status)) ?? []
-    const count = linked.length + paid.length
-    const notice=count ? '\n关联 '+count+' 个任务。排队项会停止，已派单项仍按回执结算，结果只归原版本，不转给新件。' : ''
-    if (!window.confirm('从总览移除 '+itemLabel(active)+'？未保存的修改将丢失，已保存的历史仍保留。'+notice)) return
-    void command('removeItem', { itemId: active.id, version: current(active).version })
+  const remove=()=>{
+    if(!active||frozen)return
+    const linked=((doc.state.jobs??[]) as {itemId:string}[]).filter(j=>j.itemId===active.id)
+    const count=linked.length+tasks.filter(t=>t.item===active.id&&!['quoted','cancelled'].includes(t.status)).length
+    const note=count?'关联 '+count+' 个任务。已发出请求仍按实际消费核账，结果保留在原版本。':''
+    if(window.confirm('移除 '+itemLabel(active)+'？已保存的历史保留，未保存的修改会丢失。'+note))
+      void command('removeItem',{itemId:active.id,version})
   }
-  if (intent === 'brief') return null
-  const overview = intent === 'overview'
-  const ledger = intent==='delivery' || intent==='review'
-  const visible = overview || ledger ? filtered(doc,filter) : all
-  const frozen = busy || draft.saving
-  const fields = doc.brief?.fields
-  const openInspector=(chat:boolean)=>{
-    editor.setRight(true)
-    editor.setChat({...editor.chat,open:chat})
-    setIntent('single')
-  }
-  const summary = overview && <section className="md-summary" aria-label="项目与进度" ref={summaryPanel}>
-    {active && <>
-      <div className="md-side-actions">
-        <button type="button" onClick={()=>openInspector(true)}><Sparkles size={18}/>AI 设计助手</button>
-        <button type="button" onClick={()=>openInspector(false)}>属性</button>
-      </div>
-      <div className="md-current">当前选择　<strong>{itemLabel(active)}</strong></div>
-    </>}
-    <VisualSlot preview={direction && {direction,change}}/>
-    {active && <form className="md-request" onSubmit={e=>{e.preventDefault();openInspector(true)}}>
-      <input aria-label="设计要求" value={editor.chat.input} maxLength={240} autoComplete="off"
-        placeholder="说说你想怎么改…" disabled={draft.disabled}
-        onChange={e=>editor.setChat({...editor.chat,input:e.target.value})}/>
-      <button type="submit" className="md-primary" aria-label="打开设计助手" title="打开设计助手，核对后发送"><ArrowRight size={17}/></button>
-    </form>}
-    <strong>{fields?.name.value || doc.project.name}</strong>
-    <small>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate,
-      fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</small>
-    <FactReview draft={draft} choose={choose}/>
-    {!!all.length && <div className="md-counts">
-      {Object.entries(statuses).map(([key, label])=><span key={key}>{label} <b>{all.filter(i=>itemStage(doc,i)===key).length}</b></span>)}
+  const running=pending.find(t=>t.item===active?.id)
+  const row=(item:DeskItem,grid=false)=><button type="button" key={item.id} ref={!grid&&active===item?selected:undefined}
+    className="dw-item" data-shape={item.materialId} disabled={frozen} aria-label={itemLabel(item)+' · 第 '+current(item).version+' 版 · '+statusLabel(doc,item)} title={itemLabel(item)+' · '+dimensions(item)}
+    aria-pressed={active===item && !overview} onClick={()=>choose(item)}>
+    <span className="dw-thumb"><DesignPreview item={item} design={draft.changes[item.id]?.design}/></span>
+    <span className="dw-desc"><b>{item.name}</b><small>{grid?dimensions(item)+' · ':''}第 {current(item).version} 版　{item.quantity} 份</small>
+      <span className="dw-status" data-state={doc.factChanges?.[item.id]?'recheck':itemStage(doc,item)}>
+        {draft.changes[item.id]?'尚未同步':doc.factChanges?.[item.id]?'资料有变更':statusLabel(doc,item)}
+      </span>
+    </span>
+  </button>
+  const keyed={...editor,select:properties}
+  const progress=<FactReview draft={draft} choose={choose}/>
+  return <section ref={root} className="md-design dw" aria-label="设计工作区"
+    onKeyDown={e=>{
+      if(e.key==='Escape'&&!document.querySelector('dialog[open]'))setDrawer('')
+      if(overview||e.defaultPrevented||!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='z'||
+        (e.target as Element).closest('input,textarea,select,dialog,[contenteditable]'))return
+      e.preventDefault()
+      if(e.shiftKey)editor.redo?.();else editor.undo?.()
+    }}>
+    <style>{designCss+workspaceCss}</style>
+    <header className="md-head">
+      {head}
+      {active&&<button className="dw-sync" type="button" disabled={!draft.dirty||frozen||draft.conflict||draft.disabled}
+        onClick={()=>void draft.save()} title="保存当前草稿" aria-label={!draft.dirty&&!draft.error&&version?'已保存 · 第 '+version+' 版':undefined} role="button">
+        {draft.dirty?<CloudUpload size={16}/>:<Cloud size={16}/>}
+        {draft.saving?'保存中…':draft.conflict?'待处理冲突':draft.error?'保存未完成':draft.dirty?'立即保存':version?'已保存':'新稿'}
+      </button>}
+      <ReviewPanel trigger={reviewButton} selectLayer={properties} active={active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
+      {!!active&&<button type="button" className="md-primary dw-export" title="导出交付" aria-label="导出交付" disabled={doc.access.role!=='owner'||frozen}
+        onClick={()=>open('export')}><Download size={16}/><span>导出交付</span></button>}
+    </header>
+    {error&&<div className="dw-warning" role="alert">{error}<button aria-label="关闭提示" onClick={()=>report('')}><X size={14}/></button></div>}
+    {active&&(draft.conflict||draft.error||draft.local?.stored===false)&&<div className="dw-warning">
+      <DraftNotice item={active} draft={draft} choose={choose}/>{draft.error&&<span role="alert">{draft.error}</span>}
     </div>}
-    {doc.paid?<PaidPanel preset={preset} dirty={draft.changes}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
-  </section>
-  return <section className="md-design" data-overview={overview}>
-    <style>{designCss}</style>
-    <div className="md-tools md-actions">
-      <strong>{overview ? '整套总览' : ledger ? '物料清单' : '单件设计'} · {all.length} 件</strong>
-      {(overview || ledger) && !!all.length && <Delivery activeId={active?.id} filter={filter} change={setFilter} dirty={draft.changes}/>}
-      {overview && <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>}
-      <StyleBatch direction={overview ? direction : undefined} dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
-      <ReviewPanel selectLayer={layer=>{openInspector(false); editor.select(layer)}} active={overview || !visible.includes(active) ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
-      {!overview && !ledger && active && doc.access.canWrite && !current(active).blocked &&
-        <button type="button" disabled={frozen || draft.dirty || !draft.design} onClick={()=>copy(active.sizeIndex)}>复制此件</button>}
-      {!overview && !ledger && doc.access.canWrite && <div className="md-create">
-        {!!available?.length && <select aria-label="清单来源" value={rowId} disabled={frozen} onChange={e=>{setRowId(e.target.value);setPrintCount(undefined)}}>
-          <option value="">独立新增</option>
-          {available.map(r=><option key={r.id} value={r.id}>清单 {r.id} · {r.quantity} 份</option>)}
-        </select>}
-        <select aria-label="新增品类" disabled={frozen} value={materialId} onChange={e=>{
-          setMaterialId(e.target.value)
-          setSizeIndex(defaultSizeIndex(MATERIAL_BY_ID.get(e.target.value)!))
-          setRowId('')
-          setPurpose(undefined)
-          setPrintCount(undefined)
-        }}>
-          {Object.entries(formatNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-        </select>
-        {choices && choices.length>1 && <select aria-label={materialId==='badge'?'胸牌角色':'海报用途'}
-          value={selectedPurpose} disabled={frozen} onChange={e=>{
-            setPurpose(e.target.value)
-            if (materialId==='badge') setPrintCount(undefined)
-          }}>
-          {choices.map(label=><option key={label}>{label}</option>)}
-        </select>}
-        <select aria-label={format+'规格'} disabled={frozen} value={sizeIndex} onChange={e=>setSizeIndex(Number(e.target.value))}>
-          {sizeOptions(materialId,doc.longBanner).map(({index,label})=><option value={index} key={index}>{label}</option>)}
-        </select>
-        <label>印刷份数 <input type="number" min={1} max={100000} required disabled={frozen || !!source}
-          value={source?.quantity ?? printCount ?? studentCount} onChange={e=>setPrintCount(e.target.value)}/></label>
-        <button type="button" disabled={frozen || !Number.isInteger(quantity) || quantity<1 || quantity>100000}
-          className="md-primary" onClick={()=>void command('createItem',
-          {materialId, sizeIndex, purpose:selectedPurpose, rowId:rowId || null,
-            quantity:printCount===undefined ? undefined : quantity})}><Plus size={16}/>新增{format}</button>
-      </div>}
-    </div>
-    {error && <p role="alert">{error}</p>}
-    {!overview && active && ((doc.state.jobs ?? []) as {itemId:string;status:string}[]).some(j=>
-      j.itemId===active.id && ['queued','dispatched','processing','unknown'].includes(j.status)) &&
-      <p role="status">此件有在途任务。改稿、锁定或移除后，已派单项仍按回执结算，结果只归原版本。</p>}
-    {active && <DraftNotice item={active} draft={draft} choose={choose}/>}
-    {!all.length ? <><p>尚无物料</p><VisualSlot/>{summary}</> : <div className="md-work" data-overview={overview} data-ledger={ledger}
-      data-left={overview || ledger || editor.left} data-right={!ledger && editor.right}
-      onKeyDown={e=>{
-        if (overview || ledger || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase()!=='z') return
-        e.preventDefault()
-        if (e.shiftKey) editor.redo?.()
-        else editor.undo?.()
-      }}>
-      {(overview || ledger || editor.left) && <aside>
-        <strong>物料清单 · {visible.length}</strong>
-        {overview && direction && <button type="button" className="md-hero-row" onClick={showVisual}>
-          <VisualArt direction={direction} wide/>项目主视觉
-        </button>}
-        <div className="md-items">
-          {visible.map(i=><button key={i.id} ref={i===active?selectedRow:undefined} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>ledger ? setSelected(i.id) : choose(i)}>
-            <span aria-hidden="true"><DesignPreview item={i} design={draft.changes[i.id]?.design}/></span>
-            <span>{itemLabel(i)}
-              {doc.factChanges?.[i.id] && i.status!=='locked' && <small style={{color:'#954800'}}>资料有变更</small>}
-              <small>{dimensions(i)} · {i.quantity} 份</small>
-              <small style={itemStage(doc,i)==='recheck'?{color:'#954800'}:undefined}>
-                {statusLabel(doc,i)} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}
-              </small>
-            </span>
-          </button>)}
+    {!active?<div className="dw-empty"><div>
+      <small>物料设计台　/　{fields?.school.value||'当前项目'}</small>
+      <h1>{fields?.name.value||doc.project.name}</h1>
+      <p>{[fields?.activityDate.value,fields?.location.value,fields?.headcount.value&&fields.headcount.value+' 人'].filter(Boolean).join('　·　')}</p>
+      {doc.access.canWrite?<><button type="button" className="md-primary" onClick={()=>open('set')}><Layers size={18}/>设计一整套<ArrowRight size={17}/></button>
+        <button onClick={()=>open('add')}><Plus size={18}/>只做一件</button><p>先用项目资料排版。使用 AI 生成前会单独报价。</p></>:<p>当前为只读，项目暂无稿件。</p>}
+      <button onClick={showFacts}><CalendarDays size={15}/>核对项目信息</button>
+      <button onClick={()=>open('visual')}><Palette size={15}/>比较风格</button>
+    </div><div className="dw-cover"><Cover title={fields?.name.value||doc.project.name} date={fields?.activityDate.value}/></div></div>:
+    <div className="dw-work" data-left={left} data-right={right}>
+      {narrow&&drawer&&<button type="button" aria-label="返回画布" className="dw-backdrop" onClick={()=>setDrawer('')}/>}
+      {left&&<aside className="dw-left" aria-label="物料清单">
+        <div className="dw-listhead"><strong>物料清单</strong><b>{all.length}</b><button aria-label="收起左栏" title="收起左栏" onClick={toggleLeft}><PanelLeft size={16}/></button></div>
+        {doc.access.canWrite&&<button className="dw-add" onClick={()=>open('add')}><Plus size={16}/>添加物料</button>}
+        <div className="dw-rows">{all.map(item=>row(item))}</div>
+        <div className="dw-project">
+          <button onClick={showFacts}><CalendarDays size={17}/><span>项目信息<small>{[fields?.activityDate.value,fields?.headcount.value&&fields.headcount.value+' 人'].filter(Boolean).join('　')||'核对资料'}</small></span><ChevronRight size={15}/></button>
+          <button onClick={()=>open('visual')}><Palette size={17}/><span>整套风格{draft.design?.coast!==undefined?<Swatches index={draft.design.coast}/>:<small>{direction?.name||'选择主视觉'}</small>}</span><ChevronRight size={15}/></button>
         </div>
-        {intent==='single' && active && !draft.disabled && <ProjectAssetsButton editor={editor}/>}
-        {overview && doc.access.canWrite && <button className="md-add" type="button" onClick={()=>setIntent('single')}><Plus size={16}/>添加物料</button>}
-        {!overview && !ledger && active && draft.design && <TemplateShelf item={active} design={draft.design}
-          update={editor.update} disabled={draft.disabled}/>}
       </aside>}
-      {ledger && active ? <DeliveryList rows={visible} active={active} select={setSelected} changes={draft.changes} disabled={frozen}/> : overview ?
-        <Overview rows={visible} active={active} changes={draft.changes} direction={direction}
-          disabled={frozen} select={setSelected} choose={choose} position={position} zoom={zoom}
-          reset={()=>setZoom(100)} showVisual={showVisual}
-          toggle={()=>void command('setLayout',{layout:doc.state.layout==='grid'?'list':'grid'})}/> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove} copy={copy} busy={busy}/>}
-      {summary}
+      <main className="dw-middle">
+        <nav className="dw-tools" aria-label="画布工具">
+          {!left&&<button aria-label="展开左栏" title="展开物料清单" onClick={toggleLeft}><PanelLeft size={17}/></button>}
+          <div className="dw-toggle">
+            <button aria-pressed={!overview} onClick={()=>setIntent('single')}><SquarePen size={15}/>单件编辑</button>
+            <button aria-pressed={overview} onClick={()=>setIntent('overview')}><LayoutGrid size={15}/>整套总览</button>
+          </div>
+          {overview?<button aria-label="切换列表网格" title="切换列表网格" onClick={()=>setList(!list)}>{list?<LayoutGrid size={17}/>:<List size={17}/>}</button>:<>
+            <button aria-label="撤销修改" title="撤销修改" disabled={!editor.undo} onClick={editor.undo}><Undo2 size={16}/></button>
+            <button aria-label="重做修改" title="重做修改" disabled={!editor.redo} onClick={editor.redo}><Redo2 size={16}/></button>
+            <em/><button className="dw-hide-small" aria-label="版本历史" title="版本与历史" disabled={!version||frozen} onClick={review}><History size={16}/></button>
+            <button aria-label="安全线" aria-pressed={editor.safe} title="印刷安全线" onClick={()=>editor.setSafe(!editor.safe)}><ScanLine size={16}/></button>
+            <button title="预览" aria-label="预览" onClick={()=>open('preview')}><Eye size={17}/></button>
+          </>}
+          {!right&&<button aria-label="展开右栏" title="打开工具栏" onClick={toggleRight}><PanelRight size={17}/></button>}
+        </nav>
+        {!!changes&&<button className="dw-warning" onClick={()=>open('progress')}>项目资料有变化，{changes} 件待复核 <ChevronRight size={15}/></button>}
+        {running&&<button className="dw-running" onClick={()=>openQuote()}><Clock size={15}/>第 {running.version} 版 · {paidStatusLabels[running.status]}　查看进度</button>}
+        {overview?<section className="dw-overview">
+          <header><b>{doc.project.name}</b>
+            <select aria-label="筛选物料" value={filter} onChange={e=>setFilter(e.target.value)}>
+              {Object.entries({'':'全部物料',editing:'编辑中',pending:'待设计',review:'待审稿',locked:'已定稿',recheck:'终稿待复核'}).map(([k,v])=>
+                <option key={k} value={k}>{v} · {filtered(doc,k).length}</option>)}
+            </select></header>
+          <div className="dw-grid" data-list={list} style={{'--tile':(180*zoom/100)+'px'} as React.CSSProperties}>
+            {visible.map(item=>row(item,true))}{!visible.length&&<small>没有符合条件的物料</small>}
+          </div>
+        </section>:draft.design?<Artboard key={active.id} item={active} design={draft.design} editor={keyed} disabled={draft.disabled}/>:<p role="alert">素材不可用，请核对项目权限。</p>}
+      </main>
+      {right&&(overview?<aside className="dw-summary">
+        <div className="dw-listhead"><strong>整套进度</strong><button aria-label="收起右栏" onClick={toggleRight}><PanelRight size={16}/></button></div>
+        {progress}<button onClick={()=>openQuote()}>后台任务与费用</button><button onClick={()=>openStyleBatch()}>预览整套风格</button>
+        <button onClick={showFacts}>项目简报与建议</button>{doc.access.canWrite&&<button onClick={()=>open('set')}>再设计一套</button>}
+      </aside>:<DesignEditor key={active.id} item={active} draft={draft} editor={editor} remove={remove} copy={copy} busy={busy}
+        collapse={toggleRight} reschedule={()=>open('date')} review={review}/>)}
     </div>}
+    <footer className="dw-foot">
+      <button onClick={()=>openQuote()}><Clock size={15}/>后台任务{pending.length>0&&<b>{pending.length}</b>}</button>
+      {active&&<button disabled={!version||frozen} onClick={review}><Printer size={15}/>印刷检查</button>}
+      {doc.paid&&<button className="dw-fees" onClick={()=>openQuote()}><Wallet size={15}/>试用可用 {Number(doc.paid.remaining.toFixed(3))} 积分</button>}
+      <div className="dw-batch"><StyleBatch direction={overview?direction:undefined} dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/></div>
+      <small>{!active?'免费建稿':overview?'点选物料继续编辑':draft.disabled?'当前版本只读 · 可在审稿中另存副本':'点选修改属性，双击编辑文字'}</small>
+      {active&&<div className="dw-zoom"><Zoom name={overview?'总览':'画布'} zoom={overview?zoom:editor.zoom} setZoom={overview?setZoom:editor.setZoom}/>
+        <button title="适合画布" aria-label="适合画布" onClick={()=>overview?setZoom(100):editor.setZoom(100)}><Scan size={16}/></button></div>}
+    </footer>
+    {intent==='brief'&&<DeskDialog title="项目信息与物料建议" close={()=>setIntent('single')} suit="dw-wide">
+      <BriefSlot/><button className="md-primary" onClick={()=>{setIntent('single');open('set')}} disabled={!doc.access.canWrite}>选择要制作的物料</button>
+    </DeskDialog>}
+    {(modal==='add'||modal==='set')&&<Starter kit={modal==='set'} close={close} choose={choose}/>}
+    {modal==='tasks'&&<DeskDialog title="后台任务与费用" close={close}>
+      {doc.paid?<PaidPanel dirty={draft.changes} preset={preset} choose={choose}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
+    </DeskDialog>}
+    {modal==='date'&&<Reschedule close={close} facts={showFacts} changed={()=>open('progress')} dirty={draft.changes}/>}
+    {modal==='export'&&<DeliveryDialog dirty={draft.changes} activeId={active?.id} filter={overview?filter:''} close={close}/>}
+    {modal==='progress'&&<DeskDialog title="逐件复核" close={close}>{progress}</DeskDialog>}
+    {modal==='visual'&&<DeskDialog title="整套风格" close={close} suit="dw-wide">
+      <VisualSlot standalone preview={direction&&{direction,change}}/>
+      {!!all.length&&<button className="md-primary" onClick={()=>{close();setIntent('overview');requestAnimationFrame(()=>openStyleBatch())}}>预览套用到其他物料</button>}
+    </DeskDialog>}
+    {modal==='preview'&&active&&<DeskDialog title={itemLabel(active)+' · 效果预览'} close={close} suit="dw-proof">
+      <DesignPreview item={active} design={draft.design}/><small>{dimensions(active)}　{statusLabel(doc,active)}　预览不用于印刷</small>
+    </DeskDialog>}
   </section>
 }

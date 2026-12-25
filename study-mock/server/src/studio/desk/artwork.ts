@@ -1,3 +1,4 @@
+import {coast} from './coast.ts'
 import type { DeskItem, Design } from './items.ts'
 import { frameFor, placement } from './framing.ts'
 import { paletteOf } from './palette.ts'
@@ -90,7 +91,8 @@ function scenery(design:Design, width:number, height:number, url:string|null, it
   const format=item.materialId
   const template:TemplateId = design.template ?? 'ridge'
   const [ink,accent,paper] = paletteOf(design)
-  const scene = template === 'ridge' ? Lake() : template === 'orbit' ? Orbit() : City();
+  const scene = design.coast!==undefined && !url ?
+    el("g",{transform:"scale(1.666667 1.555556)"},coast(design.coast)) : template === 'ridge' ? Lake() : template === 'orbit' ? Orbit() : City();
   const banner = format === 'banner';
   const book = format === 'handbook';
   const badge = format === 'badge';

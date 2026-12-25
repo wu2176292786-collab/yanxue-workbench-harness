@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { changesFor } from './factReview.ts';
 import { isEffectiveFinal } from './final.ts';
 import JSZip from 'jszip';
 import { HttpError } from '../../errors.ts';
@@ -16,6 +17,8 @@ function selection(source:Pick<DeliverySource,'ctx'>, lines:unknown,final:boolea
   return lines.map(line=>{
     const item = sampleItem(source,line?.itemId,line?.version);
     const status = item.status==='locked' && !isEffectiveFinal(source.ctx,item) ? 'recheck' : item.status;
+    if (status==='recheck' || changesFor(source.ctx,item).length)
+      throw new HttpError(409,'facts_changed','请先核对已变更的项目资料和版本');
     if (ids.has(item.id) || line.status!==status || (final && status!=='locked'))
       throw new HttpError(409,'selection_changed','所选物料或状态有变化，请重新核对');
     if (!final) {

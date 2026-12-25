@@ -5,6 +5,7 @@ export type DeskIntent = 'overview' | 'brief' | 'single' | 'recent' | 'review' |
 export interface DeskContextValue {
   proposalRowId?: string
   focus: boolean
+  head: React.ReactNode
   doc: DeskDoc
   run(command: string, payload: Record<string, unknown>, revision?: number): Promise<DeskDoc>
   reload(): Promise<void>

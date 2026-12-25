@@ -1,3 +1,7 @@
+import {uploadImage} from '../studio/visual.ts'
+import {loadDesk} from './api.ts'
+import type {DeskItem} from './items.ts'
+import {supportsFit} from './framing.ts'
 import {useEffect,useRef,useState} from 'react'
 import {items,current,itemLabel,editable} from './items.ts'
 import type {QuotePreset} from './quotes.ts'
@@ -11,18 +15,19 @@ interface Task{
   cap:number;actual?:number;result?:string;model:string;size:string;prompt:string;reason?:string;stale:boolean;expired:boolean
 }
 export interface PaidView{models:Record<keyof typeof names,string>;accepting:boolean;online:boolean;remaining:number;history:Task[]}
-export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:QuotePreset}) {
+export function PaidPanel({dirty,preset,choose:focus}:{choose?(item:DeskItem):void;dirty:Record<string,unknown>;preset?:QuotePreset}) {
   const {doc,run,reload}=useDesk()
   const view=doc.paid!
   const rows=items(doc)
-  const [selection,select]=useState('')
-  const [mode,choose]=useState<keyof typeof names>('base')
-  const [picks,setPicks]=useState<Partial<PaidView['models']>>({})
+  const [selection,select]=useState(preset?.ids[0]??'')
+  const [mode,choose]=useState<keyof typeof names>(preset?.mode==='text'?'text':preset?.edit?'edit':'base')
+  const [picks,setPicks]=useState<Partial<PaidView['models']>>(view.models)
   const model=picks[mode]===view.models?.[mode]?picks[mode]:undefined
-  const [topic,write]=useState('')
+  const [topic,write]=useState(preset?.topic??'')
   const [reviewed,setReviewed]=useState('')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
+  const [copy,editCopy]=useState<{id:string;title:string;subtitle:string}>()
   const [progressUnavailable,setProgressUnavailable]=useState(false)
   // 重连或切回页面也会重新读取任务，保留独立的操作错误。
   useEffect(()=>setProgressUnavailable(false),[view])
@@ -37,7 +42,8 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
   useEffect(()=>{
     if (!preset||!panel.current)return
     select(preset.ids[0]??'')
-    choose(preset.mode==='text'?'text':'base')
+    choose(preset.mode==='text'?'text':preset.edit?'edit':'base')
+    write(preset.topic??'')
     panel.current.open=true
     panel.current.scrollIntoView({block:'nearest'})
   },[preset])
@@ -59,8 +65,54 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
     catch(e){setError((e instanceof Error?e.message:'未收到响应')+'。请先刷新核对。')}
     finally{setBusy(false)}
   }
-  return <details ref={panel} className="md-quote" style={{borderTop:'1px solid var(--md-line)',paddingBlock:12,overflowWrap:'anywhere'}}>
+  async function readCopy(t:Task,url:string) {
+    setBusy(true);setError('')
+    try {
+      const res=await fetch(url,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
+      if(!res.ok || !res.headers.get('content-type')?.startsWith('text/plain'))throw Error()
+      const lines=(await res.text()).trim().split(/\r?\n/).map(s=>s.trim().replace(/^(?:主?标题|副标题)[：:]\s*/, '')).filter(Boolean)
+      if(!lines.length)throw Error()
+      editCopy({id:t.id,title:lines[0],subtitle:lines.slice(1).join('\n')})
+    } catch {setError('无法查看文案，请重新打开任务核对。')}
+    finally{setBusy(false)}
+  }
+  async function apply(t:Task,url:string){
+    if(busy||t.stale||dirty[t.item]||!t.result)return
+    setBusy(true)
+    setError('')
+    try {
+      const row=rows.find(r=>r.id===t.item)
+      if(!row||current(row).version!==t.version||!editable(row))throw Error('稿件有变化，请先核对')
+      const signal=AbortSignal.timeout(45000)
+      if(t.mode==='text'){
+        if(!copy||copy.id!==t.id||!copy.title.trim()||copy.title.length>200||copy.subtitle.length>200)return
+        const design={...current(row).design,title:copy.title.trim(),subtitle:copy.subtitle.trim()}
+        const saved=await run('saveDraft',{expectedActorId:doc.access.actorId,version:t.version,itemId:t.item,design},doc.revision)
+        const target=items(saved).find(r=>r.id===t.item)
+        if(target)focus?.(target)
+        return
+      }
+      const result=await fetch(url,{credentials:'same-origin',redirect:'error',cache:'no-store',signal})
+      if(!result.ok || !result.headers.get('content-type')?.startsWith('image/png'))throw Error('无法读取候选图')
+      const file=await result.blob()
+      if(!file.size||file.size>32*1024*1024)throw Error('文件大小超出可用范围')
+      const asset=await uploadImage(file,names[t.mode]+'-'+t.id.slice(0,8)+'.png',doc.projectId,signal,['生成底图'])
+      const next=(await loadDesk(doc.projectId,signal)).doc
+      const ref=next?.assets.find(a=>a.id===asset.id)
+      if(!next||!ref||next.access.actorId!==doc.access.actorId||next.revision!==doc.revision||
+        !next.paid?.history.some(j=>j.id===t.id&&!j.stale&&j.result===t.result&&j.status==='ready'))
+        throw Error('项目有变化，未覆盖原稿。请在项目素材中核对候选图')
+      const {id,version,ownerId}=ref
+      const design={...current(row).design,background:{id,version,ownerId},fit:supportsFit(row.materialId)?'safe':undefined}
+      const saved=await run('saveDraft',{expectedActorId:doc.access.actorId,version:t.version,itemId:t.item,design},next.revision)
+      const target=items(saved).find(r=>r.id===t.item)
+      if(target)focus?.(target)
+    } catch(e) {setError(e instanceof Error?e.message:'应用失败，请在项目素材中核对。');await reload().catch(()=>{})}
+    finally{setBusy(false)}
+  }
+  return <details open ref={panel} className="md-quote" style={{borderTop:'1px solid var(--md-line)',paddingBlock:12,overflowWrap:'anywhere'}}>
     <summary>AI 生成与费用{first?' · '+(first.expired?'报价已过期':labels[first.status]):''}</summary>
+    {preset?.mode==='batch'&&<p>真实生成需逐件核价，请选择一件并核对费用。</p>}
     <p>排版预览和询价免费。按件确认后才收费，关页后可查进度。试用剩余额度 {Number(view.remaining.toFixed(6))} 积分。</p>
     {!view.accepting&&<p>已暂停新生成。已发出的任务仍会接收结果并核账。</p>}
     {view.accepting&&!view.online&&!active&&<small>暂未连接生成服务，请稍后刷新。</small>}
@@ -110,6 +162,7 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
       </select></label>
       <label>设计要求<input maxLength={100} value={topic} placeholder="例如，海河帆影，清晨水彩" onChange={e=>write(e.target.value)}/></label>
       <small>不要填写个人资料。只发送确认页所列内容。改图需要已授权底图，条幅只生成装饰小景。</small>
+      {mode==='edit'&&item&&!current(item).design.background&&<small>请先在属性中选择已授权底图，保存后再改图。</small>}
       <button disabled={!view.online||busy||!canSelect||!model||!topic.trim()||(mode==='edit'&&!current(item!).design.background)}
         onClick={()=>void send('paidQuote',{mode,model,topic,item:selection,version:current(item!).version})}>查看报价 · 免费</button>
     </div>}
@@ -124,7 +177,18 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
         {(t.status==='unknown'||t.status==='invalid'||t.status==='closed')&&<p>请保留任务号 {t.id} 联系管理员核账。</p>}
         {t.status==='ready'&&t.result&&<>
           {t.stale&&<small>原稿已变化，结果只归原版本。</small>}
+          {t.mode==='text'&&(copy?.id!==t.id?<button type="button" disabled={busy} onClick={()=>void readCopy(t,url)}>查看文案</button>:<>
+            <label>候选标题<textarea rows={2} value={copy.title} onChange={e=>editCopy({...copy,title:e.target.value})}/></label>
+            <label>候选副标题<textarea rows={3} value={copy.subtitle} onChange={e=>editCopy({...copy,subtitle:e.target.value})}/></label>
+            {focus&&!t.stale&&<>
+              <small>请核对文字。保存会替换当前标题和副标题，原版保留。每项限 200 字。</small>
+              <button type="button" className="md-primary" disabled={busy||!!dirty[t.item]||!copy.title.trim()||copy.title.length>200||copy.subtitle.length>200}
+                onClick={()=>void apply(t,url)}>应用文案并保存新版</button>
+            </>}
+          </>)}
           {t.mode!=='text'&&<img loading="lazy" src={url} width={132} alt="候选图"/>}
+          {t.mode!=='text'&&focus&&!t.stale&&<button type="button" className="md-primary" disabled={busy||!!dirty[t.item]}
+            onClick={()=>void apply(t,url)}>用作底图并保存新版</button>}
           <a href={url} download={names[t.mode]+'-第'+t.version+'版.'+(t.mode==='text'?'txt':'png')}>下载{names[t.mode]}</a>
         </>}
       </article>

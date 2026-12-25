@@ -1,3 +1,4 @@
+import {ArrowUp,Sparkles} from 'lucide-react'
 import {openStyleBatch} from './StyleBatch.tsx'
 import {useDesk} from './context.tsx'
 import {quotes} from './quotes.ts'
@@ -84,8 +85,6 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       .md-chat-diff figcaption{margin-top:4px}
       .md-inspector .md-chat-input{display:grid;gap:8px}
     `}</style>
-    <strong>当前选择 · {layerNames[layer]} · {version?'第 '+version+' 版':'新稿'}</strong>
-    <small>本地指令免费，不学习偏好。支持改字、放大和改色。对话仅留在本页。</small>
     <div role="log" ref={log} className="md-chat-log">{chat.turns.map(({request,reply},i)=>
       <div key={i}><p>{request}</p><p>{reply}</p></div>)}</div>
     {check==='preview' && <small role="status">正在核对素材权限…</small>}
@@ -123,7 +122,7 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
     {(intent==='background'||(intent==='logo' && !doc.assets.length)) && <button type="button" disabled={disabled} onClick={()=>{
       flushSync(()=>{
         editor.select(intent)
-        setChat({...chat,open:false})
+        setChat({...chat,open:false,template:false})
       })
       document.getElementById('md-input-'+intent)?.focus()
     }}>选用获准{layerNames[intent]}</button>}
@@ -134,18 +133,19 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
         mode:intent==='textQuote'?'text':'single',ids:[item.id]
       })}>{active?'查看原报价与任务':intent==='textQuote'?'核对文案报价':'核对底图报价'}</button>
     </> : <small>{doc.access.role==='owner'?'本次试用暂未开放付费生成，可先使用模板或已有图片。':'当前账号没有报价权限。'}</small>)}
-    <div className="md-line">
-      <button type="button" onClick={()=>{
-        flushSync(()=>setIntent('brief'))
-        document.getElementById('md-recommendations')?.focus()
-      }}>推荐物料</button>
-      {['放大一点','改成蓝色','换底图'].map(label=><button key={label} type="button"
-        disabled={disabled || !!chat.input} onClick={()=>setChat({...chat,input:label})}>{label}</button>)}
+    <div className="dw-message">
+      <div className="dw-hints">
+        {['标题小一点','改成深蓝色','标题居中'].map(label=><button key={label} type="button"
+          disabled={disabled||checking||!!chat.input} onClick={()=>respond(label,assistantReply(label,item,design,layer,doc),true)}>{label}</button>)}
+      </div>
+      <form className="md-chat-input" onSubmit={e=>{e.preventDefault();submit()}}>
+        <textarea aria-label="设计要求" disabled={disabled} value={chat.input} maxLength={240} rows={2}
+          autoComplete="off" placeholder="说说你想怎么改…" onChange={e=>setChat({...chat,input:e.target.value})}
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
+        <div><small><Sparkles size={13}/>改字调色免费</small>
+          <button className="md-primary" type="submit" title="发送要求" aria-label="发送要求" disabled={!chat.input.trim() || disabled || checking}><ArrowUp size={17}/></button>
+        </div>
+      </form>
     </div>
-    <form className="md-chat-input" onSubmit={e=>{e.preventDefault();submit()}}>
-      <input aria-label="设计要求" disabled={disabled} value={chat.input} maxLength={240}
-        autoComplete="off" placeholder="例如，标题改为海河探索记" onChange={e=>setChat({...chat,input:e.target.value})}/>
-      <button className="md-primary" type="submit" disabled={!chat.input.trim() || disabled || checking}>发送要求</button>
-    </form>
   </>
 }

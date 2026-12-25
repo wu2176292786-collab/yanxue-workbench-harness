@@ -1,3 +1,4 @@
+import {localImageHost} from './desk-image-fixture.mjs';
 import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -28,7 +29,7 @@ export async function setup(t) {
     assert.equal(req.headers.authorization,'Bearer '+key);
     assert(!body.includes('阳光小学')&&!body.includes('学生名单'));
     assert(req.headers['idempotency-key']);
-    records.push({url:req.url,id:req.headers['idempotency-key'],multipart:body.includes('filename="background.png"')});
+    records.push({url:req.url,id:req.headers['idempotency-key'],multipart:body.includes('name="image"; filename=')&&body.includes('image/png')});
     // 让浏览器用例能在已接单、尚未返回结果时关闭页面。
     if(fixture.responseGate)await fixture.responseGate;
     if(fixture.reject)return reply({error:{code:'budget_exhausted'}},422);
@@ -42,7 +43,7 @@ export async function setup(t) {
     YX_DESK_WORKER_TOKEN:token,YX_DESK_BILLING_TOKEN:billing,YX_DESK_BILLING_URL:gateway});
   const f=await pilot(t);
   const api=await f.app.listen({host:'127.0.0.1',port:0});
-  const env={api,token,key,gateway,imageGateway:gateway+'/v1',tenant:()=>f.A.authorization.slice(7)};
+  const env={host:await localImageHost(gateway+'/v1',key),api,token,key,gateway,imageGateway:gateway+'/v1',tenant:()=>f.A.authorization.slice(7)};
   const step=()=>paidStep(env,new AbortController().signal);
   const read=async()=> (await f.get()).json();
   const work=async(command,payload,code=200)=>{

@@ -179,3 +179,12 @@ test('疑似个人或内部字样须逐件人工确认，不能沿用另一版�
   await check({itemId:line.itemId,version:2},409);
   await check({itemId:line.itemId,version:1},200);
 });
+
+test('改期后整套下载要先复核，不能直接交付旧日期',async t=>{
+  const {add,download,send,read}=await setup(t);
+  const one=await add('poster');
+  await send('saveBrief',{version:read().brief.version,edits:{activityDate:'2027-06-15'},confirm:true});
+  const res=await download([one],'review');
+  assert.equal(res.statusCode,409);
+  assert.match(res.body,/facts_changed/);
+});

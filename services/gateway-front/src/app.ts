@@ -529,7 +529,8 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
   // 生图记账事件出口：与配额共用 Redis；测试可注入。
   const deskHash=process.env.YX_DESK_GATEWAY_KEY_HASH;
-  const deskRedis=deskHash&&/^[a-f0-9]{64}$/.test(deskHash)&&config.creditEvents
+  const deskInstance=process.env.YX_DESK_ROTATING==='on'?process.env.YX_DESK_PILOT_INSTANCE:undefined;
+  const deskRedis=(deskInstance?/^inst_[a-f0-9]{16}$/.test(deskInstance):deskHash&&/^[a-f0-9]{64}$/.test(deskHash))&&config.creditEvents
     ?new RedisClient({url:config.creditEvents.redisUrl}):null;
   let creditSink: CreditEventSink | null = deps.creditSink ?? null;
   let creditRedis: RedisClient | null = null;
@@ -1214,6 +1215,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     // The opt-in single-item pilot uses the same admission, authentication and credit path.
     // Keep the join independent of the worker-reported response id. No prompts in Redis.
     let receiptKey:string|undefined;
+    let receiptHash=deskHash;
     if(headerValue(req,'x-yx-desk')==='v1'){
       const task=headerValue(req,'idempotency-key')??'';
       if(!deskRedis){sendError(res,{status:503,code:'upstream_error',details:{}},id);return}
@@ -1221,7 +1223,11 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
          !jsonModel(body)||JSON.parse(body.toString()).stream!==false){
         sendError(res,{status:400,code:'invalid_request',details:{}},id);return;
       }
-      if(!key||createHash('sha256').update(key).digest('hex')!==deskHash||jsonModel(body)!=='MiniMax-M3.1-Flash'){
+      if(deskInstance){
+        const issued=await deskRedis.command(['GET','yx:desk:permit:'+deskInstance+':'+task]);
+        receiptHash=typeof issued==='string'?issued:undefined;
+      }
+      if(!key||createHash('sha256').update(key).digest('hex')!==receiptHash||jsonModel(body)!=='MiniMax-M3.1-Flash'){
         sendError(res,{status:403,code:'model_not_allowed',details:{}},id);return;
       }
       receiptKey='yx:desk:v1:'+task;
@@ -1279,7 +1285,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       const refs=[upstream.headers.get('x-litellm-call-id'),jsonString(bytes,'id')]
         .filter((v):v is string=>typeof v==='string'&&/^[\w.:/-]{1,200}$/.test(v));
       if(refs.length){
-        const record=JSON.stringify({refs:[...new Set(refs)],hash:deskHash,model:'MiniMax-M3.1-Flash'});
+        const record=JSON.stringify({refs:[...new Set(refs)],hash:receiptHash,model:'MiniMax-M3.1-Flash'});
         await deskRedis.command(['SET',receiptKey,record,'XX','EX',2592000]);
       }
       delete headersOut['content-encoding'];

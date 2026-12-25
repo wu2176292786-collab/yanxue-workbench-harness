@@ -37,24 +37,15 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
   const {width,height,margin,boxes} = layout(item,shown)
   const {left,setLeft,right,setRight,safe,setSafe,zoom,setZoom,undo,redo,update,select} = editor
   function start(e:PointerEvent<SVGRectElement>,layer:ElementLayer) {
-    select(layer)
-    if (disabled || e.button!==0) return
+    if (disabled || e.button!==0) { select(layer); return }
     e.preventDefault()
     const rect=e.currentTarget.ownerSVGElement!.getBoundingClientRect()
     e.currentTarget.setPointerCapture(e.pointerId)
     setDrag({layer,from:design,startX:e.clientX,startY:e.clientY,rect,preview:design})
   }
   return <div className="md-artboard">
-    <div className="md-art-tools">
-      <button type="button" aria-label={left?'收起左栏':'展开左栏'} title="物料与模板" onClick={()=>setLeft(!left)}><PanelLeft size={16}/></button>
-      <button type="button" disabled={!undo} onClick={undo} title="撤销修改" aria-label="撤销修改"><Undo2 size={16}/></button>
-      <button type="button" disabled={!redo} onClick={redo} title="重做修改" aria-label="重做修改"><Redo2 size={16}/></button>
-      <button type="button" onClick={()=>setSafe(!safe)} aria-pressed={safe}><Scan size={15}/>安全线</button>
-      <Zoom name="画布" zoom={zoom} setZoom={setZoom}/>
-      <button type="button" aria-label={right?'收起右栏':'展开右栏'} title="属性" onClick={()=>setRight(!right)}><PanelRight size={16}/></button>
-    </div>
-    <small>{itemLabel(item)}　{dimensions(item)}</small>
-    <div ref={stage} role="region" aria-label="单件画布" className="md-stage">
+    <div className="dw-paper-name"><strong>{item.name}</strong><small>{dimensions(item)}　·　第 {item.versions.at(-1)?.version} 版</small></div>
+    <div ref={stage} role="region" aria-label="单件画布" className="md-stage" style={{"--page-ratio":width/height} as React.CSSProperties}>
       <div style={{width:'calc(min(100%, '+(100*width/height)+'cqh) * '+zoom/100+')',flex:'none',margin:'auto'}}>
         <DesignPreview item={item} design={shown}>
           <rect width={width} height={height} fill="transparent" onClick={()=>select('background')}/>
@@ -66,7 +57,7 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
           </g>}
           {boxes.map(({layer,left,top,width,height})=>
             <rect key={layer} data-layer={layer} x={left-6} y={top-6} width={width+12} height={height+12}
-              stroke={editor.layer===layer?'#236bff':'none'} fill="transparent" strokeWidth="4"
+              stroke={!editor.chat.open && editor.layer===layer?'#078b82':'none'} fill="transparent" strokeWidth="4"
               style={{cursor:disabled?'pointer':'move',touchAction:'none'}}
               onPointerDown={e=>start(e,layer)}
               onDoubleClick={()=>document.getElementById('md-input-'+layer)?.focus()}
@@ -77,13 +68,13 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
               }}
               onPointerCancel={()=>setDrag(undefined)}
               onPointerUp={()=>{
-                if (drag?.from===design) update(drag.preview)
+                if (drag?.from===design) { update(drag.preview); select(layer) }
                 setDrag(undefined)
               }}/>)}
         </DesignPreview>
       </div>
     </div>
     <LayoutWarning boxes={boxes}/>
-    <small>拖动元素可移动，双击修改文字 · 本地排版免费</small>
+
   </div>
 }

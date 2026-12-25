@@ -111,8 +111,8 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     if(!r.ok)throw Error('billing');
     return await r.json() as T;
   }
-  async function price(mode:Mode) {
-    const v=await billing<Price>({}).catch(()=>null);
+  async function price(mode:Mode,dispatch?:string) {
+    const v=await billing<Price>(dispatch&&mode==='text'&&env.YX_DESK_ROTATING==='on'?{prepare:dispatch}:{}).catch(()=>null);
     if(!v||!Number.isFinite(v.available)||JSON.stringify(v.rates?.[models[mode]])!==JSON.stringify(rates[mode])) {
       return deny('暂时不能核实单价或模型已调价，未提交生成');
     }
@@ -198,7 +198,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     if(!t)return {};
     let s:Snapshot,reference:string|undefined;
     try {
-      await price(t.mode);
+      await price(t.mode,t.id);
       s=await load(t.project);
       if(!t.approvedAt||t.approvedBy!==s.ctx.access.actorId||!active(t,s))throw Error('expired');
       if(t.source){

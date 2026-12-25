@@ -4,12 +4,12 @@ import {paletteOf} from './palette.ts'
 import {formatNames} from './formats.ts'
 import type {DeskDoc} from './api.ts'
 import {findAsset,type DeskItem,type Design} from './items.ts'
-import {changeStyle,layerNames,styleOf,type Layer} from './layout.ts'
+import {alignLayer,changeStyle,layerNames,styleOf,type Layer} from './layout.ts'
 
 export type AssistantIntent = 'preview'|'backgroundQuote'|'textQuote'|'background'|'logo'|'palette'
 export type Answer = {reply:string; next?:Design; intent?:AssistantIntent}
 const colors = new Map(Object.entries({
-  蓝:'#245bea', 红:'#d83b3b', 绿:'#137879', 黑:'#000000', 白:'#ffffff', 黄:'#fcb650', 橙:'#ee701a', 紫:'#804dc7'
+  蓝:'#245bea', 深蓝:'#063d5b', 红:'#d83b3b', 绿:'#137879', 黑:'#000000', 白:'#ffffff', 黄:'#fcb650', 橙:'#ee701a', 紫:'#804dc7'
 }))
 const fields = new Map<string,Layer>([['主标题','title'],['标题','title'],['副标题','subtitle'],['正文','body'],['活动名','activity'],['日期','date'],['标识','logo']])
 
@@ -42,7 +42,7 @@ export function assistantReply(request:string, item:DeskItem, design:Design, lay
   if (/^(?:AI|智能)?(?:改写|润色|生成|扩写)(?:标题|文案|文字)$/.test(request))
     return {intent:'textQuote',reply:'生成文案可能收费，须先查看报价并确认。尚未发起处理。'}
   if (/^(?:确认|同意|批准|直接生成|立即生成|开始生成)/.test(request))
-    return {reply:'对话不能代替付费确认。请在总览的报价页核对物料、发送内容和费用上限，再单独确认。'}
+    return {reply:'对话不能代替付费确认。请在后台任务中核对物料、发送内容和费用上限，再单独确认。'}
   if (/删除|去掉|去除|擦掉|移除|抹掉|消除/.test(request) && /图|画|背景|照片/.test(request))
     return {intent:'background',reply:'无法直接删除合成图里的文字或物体。可换用获准底图，再单独添加文字。'}
   if (/^(?:替换|更换|换)(?:背景|图片|图|标识)$/.test(request))
@@ -61,6 +61,14 @@ export function assistantReply(request:string, item:DeskItem, design:Design, lay
     return logoReply(matches[0],design,doc)
   }
 
+  if (/^(?:主?标题)?(?:居中|缩小一点|小一点)$/.test(request)) {
+    const target=request.includes('标题')?'title':layer
+    if(target==='background'||!design[target])return {reply:'请先选择有内容的图层。'}
+    const size=styleOf(design,target,item).size
+    if(request.endsWith('居中'))return {reply:layerNames[target]+'水平居中',next:alignLayer(design,target,'center',item)}
+    if(size<=12)return {reply:'已经是最小字号。'}
+    return {reply:layerNames[target]+'大小 · '+size+' → '+Math.max(12,size-8),next:changeStyle(design,target,{size:Math.max(12,size-8)},item)}
+  }
   const instruction = request.replace(/^(?:请)?放大(?:选中的?)?(主标题|标题|副标题|正文|活动名|日期|标识|文字)(一点)?$/,
     (_,name)=> (name==='文字'?'选中文字':name)+'放大')
   const match = /^(?:请)?(?:把)?(?:选中的?)?(主标题|标题|副标题|正文|活动名|日期|标识|选中文字|选中的文字)?(放大(?:一点)?|(?:颜色)?(?:改为|改成|换成|设为).+)$/.exec(instruction)

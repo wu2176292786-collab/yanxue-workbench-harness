@@ -15,7 +15,7 @@ export async function paidHost(t) {
   const errors=[],commands=[]
   const proxy=createServer(async(req,res)=>{
     const url=new URL(req.url,origin);
-    if(url.pathname==='/'){res.setHeader('content-type','text/html;charset=utf-8');return res.end('<!doctype html><body style="margin:0;height:100vh;font:14px system-ui"><div style="padding:9px 14px;background:#fdf0d9;color:#744a12">物料设计台 0.4.15　·　隔离演练　·　以下为模拟模型和账单，未产生真实费用</div><div id="root" style="height:calc(100vh - 40px);"></div><script src="/desk.js"></script>')}
+    if(url.pathname==='/'){res.setHeader('content-type','text/html;charset=utf-8');return res.end('<!doctype html><body style="margin:0;height:100vh;font:14px system-ui"><div style="padding:9px 14px;background:#fdf0d9;color:#744a12">物料设计台 0.4.16　·　隔离演练　·　以下为模拟模型和账单，未产生真实费用</div><div id="root" style="height:calc(100vh - 40px);"></div><script src="/desk.js"></script>')}
     if(url.pathname==='/desk.js'){
       res.setHeader('content-type','text/javascript;charset=utf-8')
       return res.end(bundled.outputFiles[0].text)
@@ -26,9 +26,11 @@ export async function paidHost(t) {
     if(path==='/api/workspace')return res.end(JSON.stringify({projectId:x.projectId}))
     if(path==='/api/workspace-focus')return res.end('{"ok":true}')
     const parts=[];for await(const part of req)parts.push(part)
-    const body=parts.length?JSON.parse(Buffer.concat(parts).toString()):undefined
+    const file=path==='/api/assets/upload'
+    const body=parts.length&&!file?JSON.parse(Buffer.concat(parts).toString()):undefined
     if(body?.command)commands.push(body.command)
-    const q=path.startsWith(x.url)?await x.signed(path,body):await x.app.inject({url:path,headers:x.A})
+    const q=file?await x.app.inject({url:path,method:req.method,headers:{...x.A,'content-type':req.headers['content-type']},payload:Buffer.concat(parts)})
+      :path.startsWith(x.url)?await x.signed(path,body):await x.app.inject({url:path,headers:x.A})
     if(q.statusCode>399)errors.push([path,q.statusCode])
     res.writeHead(q.statusCode,{'content-type':q.headers['content-type'],'cache-control':'no-store'})
     res.end(q.rawPayload)
