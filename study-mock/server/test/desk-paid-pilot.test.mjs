@@ -300,7 +300,7 @@ test('0.4.18 含字报价绑定逐项原文，拒绝隐私、隐藏字段和改�
   assert.deepEqual(await claim(),{});
 });
 
-test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨租户拒绝', async t => {
+test('三稿五账单整库迁移后，逐稿认证回读、原文下载和跨租户拒绝', async t => {
   const f = await fixture(t);
   const tenant = env.YX_DESK_PILOT_TENANT;
   const projects = [{id:f.projectId,url:f.url,item:f.item}];
@@ -321,11 +321,13 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
   const db = new DatabaseSync(f.source);
   try {
     const insert = db.prepare('INSERT INTO desk_paid(id,project,task,topic,receipt,output) VALUES(?,?,?,?,?,?)');
-    for (const {id,item} of projects) {
-      const receipt = 'receipt-'+id;
-      const task = {id:'job-'+id,project:id,item,version:1,status:'ready',mode:'text',approvedBy:tenant,
-        created:100,sent:120,actual:0.0144,receipt,evidence:{receipt,charge:0.0144},result:'result-'+id};
-      insert.run(task.id,id,JSON.stringify(task),'合成记录',receipt,Buffer.from('结果-'+id));
+    // Match the approved distribution. Two projects have no paid history.
+    const {id,item} = projects[0];
+    for (let i=1;i<=5;i++) {
+      const receipt = 'receipt-'+i;
+      const task = {id:'job-'+i,project:id,item,version:1,status:'ready',mode:'text',approvedBy:tenant,
+        created:100,sent:120,actual:0.0144,receipt,evidence:{receipt,charge:0.0144},result:'result-'+i};
+      insert.run(task.id,id,JSON.stringify(task),'合成记录',receipt,Buffer.from('结果-'+i));
     }
   } finally { db.close(); }
   async function readAll(server, firstRevision = 2) {
@@ -343,14 +345,17 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
       assert.equal(access.actorId,tenant);
       assert.equal(revision,id===f.projectId ? firstRevision : 2);
       assert.ok(updatedAt>0);
-      assert.equal(paid.history.length,1);
-      assert.equal(paid.history[0].id,'job-'+id);
-      const result = url+'/results/'+paid.history[0].result;
-      const download = await f.signed(result,undefined,server);
-      assert.equal(download.statusCode,200);
-      assert.equal(download.body,'结果-'+id);
-      const downloads = {[paid.history[0].result]:createHash('sha256').update(download.rawPayload).digest('hex')};
-      for (const path of [url,result]) {
+      assert.equal(paid.history.length,id===f.projectId ? 5 : 0);
+      const downloads = {};
+      for(const task of paid.history) {
+        const i = Number(task.id.slice(4));
+        assert.equal(task.result,'result-'+i);
+        const download = await f.signed(url+'/results/'+task.result,undefined,server);
+        assert.equal(download.statusCode,200);
+        assert.equal(download.body,'结果-'+i);
+        downloads[task.result]=createHash('sha256').update(download.rawPayload).digest('hex');
+      }
+      for (const path of [url,...Object.keys(downloads).map(result=>url+'/results/'+result)]) {
         const denied = await server.inject(f.request(path,undefined,'t_bbbbbbbbbbbbbbbb'));
         assert.equal(denied.statusCode,404);
       }
@@ -362,10 +367,21 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
   const previous = await readAll(old);
   await old.close();
   const original = readFileSync(f.source);
+  const cwd = fileURLToPath(new URL('../../../deploy/cloud/',import.meta.url));
+  const pinned = spawnSync('python3',['-B','-c',`
+import sqlite3, sys
+from contextlib import closing
+from exp12_recovery import t04_baseline
+with closing(sqlite3.connect(sys.argv[1])) as db:
+    print(t04_baseline(db, sys.argv[2]))
+`,f.source,tenant],{cwd,encoding:'utf8'});
+  assert.equal(pinned.status,0,pinned.stderr);
+  const baseline = pinned.stdout.trim();
+  assert.match(baseline,/^[a-f0-9]{64}$/);
   const migrated = f.migrate();
   assert.equal(migrated.status,0,migrated.stderr);
   const {count,paid,reviews} = JSON.parse(migrated.stdout);
-  assert.deepEqual([count,paid,reviews],[3,3,0]);
+  assert.deepEqual([count,paid,reviews],[3,5,0]);
   env.YX_DESK_DB = f.target;
   env.YX_DESK_TENANT_MODE = 'pilot';
   const next = f.buildApp(f.deps);
@@ -384,8 +400,8 @@ try:
 except ValueError:
     sys.exit(1)
 `, ...paths, ...(rollback ? [restored] : [])], {
-    cwd:fileURLToPath(new URL('../../../deploy/cloud/',import.meta.url)),
-    input:JSON.stringify({tenant,previous:before,current:reads}), encoding:'utf8',
+    cwd,
+    input:JSON.stringify({tenant,baseline,previous:before,current:reads}), encoding:'utf8',
   });
   const checked = verify(current);
   assert.equal(checked.status,0,checked.stderr);
@@ -411,9 +427,9 @@ except ValueError:
     rows => rows[0].desk.access.role='viewer',
     rows => rows[2].desk.revision++,
     rows => rows[1].desk.state={},
-    rows => rows[1].desk.paid.history[0].actual++,
-    rows => rows[1].downloads=rows[2].downloads,
-    rows => rows[2].downloads[rows[2].desk.paid.history[0].result]='0'.repeat(64),
+    rows => rows[0].desk.paid.history[4].actual++,
+    rows => rows[0].downloads=rows[2].downloads,
+    rows => rows[0].downloads[rows[0].desk.paid.history[4].result]='0'.repeat(64),
   ]) {
     const bad = structuredClone(current);
     mutate(bad);
@@ -432,11 +448,28 @@ except ValueError:
   });
   const omit = records => {
     const clone = structuredClone(records);
-    clone[0].desk.paid.history = [];
-    clone[0].downloads = {};
+    const removed = clone[0].desk.paid.history.shift();
+    delete clone[0].downloads[removed.result];
     return clone;
   };
-  reject(verify(omit(current),true,omit(previous),missing),'two settlements');
+  // Even replacing both copies and both reads consistently cannot change the pin.
+  const replaced = [f.source,f.target].map((input,i) => {
+    const path = join(f.dir,'replaced-'+i+'.sqlite');
+    writeFileSync(path,readFileSync(input),{flag:'wx'});
+    const db = new DatabaseSync(path);
+    try { db.prepare("UPDATE desk_paid SET output=? WHERE id=?").run(Buffer.from('替换'),job(current).id); }
+    finally { db.close(); }
+    return path;
+  });
+  const replace = records => {
+    const clone = structuredClone(records);
+    clone[0].downloads[job(clone).result]=createHash('sha256').update('替换').digest('hex');
+    return clone;
+  };
+  for(const rollback of [false,true]) {
+    reject(verify(omit(current),rollback,omit(previous),missing),'four settlements');
+    reject(verify(replace(current),rollback,replace(previous),replaced),'same count, different settlement bytes');
+  }
   const editing = f.buildApp(f.deps);
   let latest;
   try {

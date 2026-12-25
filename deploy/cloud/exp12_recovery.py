@@ -119,6 +119,10 @@ def _snapshot(db, tenant, prefix, evidence):
         raise ValueError("missing desk")
     if schema.keys() == {"desks"}:
         return rows, None
+    return rows, _ledger(db, tenant, prefix, rows)
+
+
+def _ledger(db, tenant, prefix, rows):
     digest = sha256()
     receipts = {}
     for order, job, owner, raw, topic, receipt, ref, output in db.execute(
@@ -143,7 +147,7 @@ def _snapshot(db, tenant, prefix, evidence):
                 or not 0 < cost["charge"] <= 2**53 - 1):
             raise ValueError("orphaned or inconsistent review")
         digest.update(json.dumps(review).encode())
-    return rows, digest.digest()
+    return digest.digest()
 
 
 def _index(records):
@@ -244,6 +248,33 @@ _PRIVATE = {"batch", "fingerprint", "receipt", "project", "source", "evidence",
 _DISPLAY = {"label", "stale", "expired"}
 
 
+_T04_SETTLEMENTS = 5
+
+
+def _pin(tenant, projects, ledger):
+    payload = ["exp12-t04-v1", tenant, sorted(projects), ledger.hex()]
+    return sha256(_canonical(payload).encode()).hexdigest()
+
+
+def t04_baseline(db, tenant):
+    """Measure a private read-only old-key snapshot, never authorize it here.
+
+    Compare with the separately approved fingerprint *before* migration.
+    This measurement contains no desk state and cannot replace HTTP evidence.
+    """
+    if not _text(tenant) or not re.fullmatch(r"t_[0-9a-f]{16}", tenant):
+        raise ValueError("unknown tenant")
+    projects = {row[0] for row in db.execute("SELECT project FROM desks")}
+    if (len(projects) != 3 or any(not re.fullmatch(r"p_[0-9a-zA-Z]{1,40}", pid) for pid in projects)
+            or db.execute("SELECT 1 FROM desk_reviews LIMIT 1").fetchone()):
+        raise ValueError("unexpected T04 scope")
+    tasks = [_object(raw) for raw, in db.execute("SELECT task FROM desk_paid")]
+    if (len(tasks) != _T04_SETTLEMENTS or any(t.get("status") != "ready" for t in tasks)
+            or len({t.get("result") for t in tasks}) != _T04_SETTLEMENTS):
+        raise ValueError("expected five settled tasks")
+    return _pin(tenant, projects, _ledger(db, tenant, "", projects))
+
+
 def _t04_snapshot(db, tenant, prefix, reads):
     if not isinstance(reads, list) or len(reads) != 3:
         raise ValueError("expected three independent reads")
@@ -273,8 +304,8 @@ def _t04_snapshot(db, tenant, prefix, reads):
             results.add(result)
             stable = {k: v for k, v in job.items() if k not in _DISPLAY}
             observed[key] = (pid, _canonical(stable), downloads[result])
-    if len(observed) != 3:
-        raise ValueError("expected three settled tasks")
+    if len(observed) != _T04_SETTLEMENTS:
+        raise ValueError("expected five settled tasks")
     for raw, output in db.execute("SELECT task,output FROM desk_paid"):
         task = _object(raw)
         public = {k: v for k, v in task.items() if k not in _PRIVATE}
@@ -286,7 +317,7 @@ def _t04_snapshot(db, tenant, prefix, reads):
     return snapshot, projects, docs
 
 
-def _t04_pair(source, target, tenant, previous, current):
+def _t04_pair(source, target, tenant, previous, current, baseline):
     if not _text(tenant) or not re.fullmatch(r"t_[0-9a-f]{16}", tenant):
         raise ValueError("unknown tenant")
     try:
@@ -294,24 +325,26 @@ def _t04_pair(source, target, tenant, previous, current):
         latest, owners, saved = _t04_snapshot(target, tenant, tenant + ":", current)
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("incomplete T04 evidence") from exc
+    if not isinstance(baseline, str) or _pin(tenant, projects, prior[1]) != baseline:
+        raise ValueError("T04 settlement baseline changed")
     if projects != owners or prior[1] != latest[1]:
         raise ValueError("project or payment history changed")
     return prior, latest, saved
 
 
-def verify_stopped_migration(before, after, tenant, previous, current):
+def verify_stopped_migration(before, after, tenant, previous, current, *, baseline):
     """Caller authenticates both sets of reads and checks all HTTP statuses."""
     paths = (before, after)
     identities = tuple(map(_identity, paths))
     with _open(before) as source, _open(after) as target:
-        prior, latest, _ = _t04_pair(source, target, tenant, previous, current)
+        prior, latest, _ = _t04_pair(source, target, tenant, previous, current, baseline)
         if prior != latest:
             raise ValueError("migration changed a desk or ledger")
     if identities != tuple(map(_identity, paths)):
         raise ValueError("snapshot changed during verification")
 
 
-def recover_t04(before, after, output, tenant, previous, current):
+def recover_t04(before, after, output, tenant, previous, current, *, baseline):
     """Use the approved pre-cutover snapshot and fresh authenticated reads.
 
     Each read must contain project, desk and per-result download SHA-256s.
@@ -321,5 +354,5 @@ def recover_t04(before, after, output, tenant, previous, current):
     paths = (before, after)
     identities = tuple(map(_identity, paths))
     with _open(before) as source, _open(after) as target:
-        prior, latest, saved = _t04_pair(source, target, tenant, previous, current)
+        prior, latest, saved = _t04_pair(source, target, tenant, previous, current, baseline)
         _publish(source, paths, identities, output, tenant, prior, latest, saved)

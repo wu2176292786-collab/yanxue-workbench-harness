@@ -8,7 +8,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from exp12_recovery import recover_pilot, recover_t04
+from exp12_recovery import recover_pilot, recover_t04, t04_baseline
 from hashlib import sha256
 
 
@@ -35,7 +35,7 @@ class Recovery(unittest.TestCase):
         recover_pilot(self.before, self.after, self.out, self.tenant,
                       self.receipt(self.first), self.receipt(self.last))
 
-    def migrate_projects(self, extra=()):
+    def migrate_projects(self, extra=(), extra_bills=()):
         self.after.unlink()
         self.add_paid_history(source_only=True)
         other = ("p_B", 1, 210, '{"layout":"list","items":[]}')
@@ -47,7 +47,7 @@ class Recovery(unittest.TestCase):
         root = self.before.parent
         with closing(sqlite3.connect(self.before)) as db, db:
             db.executemany("INSERT INTO desks VALUES(?,?,?,?)", projects[1:])
-            for i, project in enumerate((other[0], projects[-1][0] if extra else self.project), 2):
+            for i, project in enumerate((other[0], projects[-1][0] if extra else self.project, *extra_bills), 2):
                 cost = dict(receipt=f"fixture-{i}", charge=0.0144)
                 task = dict(id=f"job-{i}", project=project, status="ready", approvedBy=self.tenant,
                             created=90, item=f"item-{i}", version=1, mode="text",
@@ -63,7 +63,7 @@ class Recovery(unittest.TestCase):
                                          PATH=os.environ["PATH"]))
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual((report["count"], report["paid"], report["reviews"]), (len(projects), 3, 0))
+        self.assertEqual((report["count"], report["paid"], report["reviews"]), (len(projects), 3 + len(extra_bills), 0))
         with closing(sqlite3.connect(self.after)) as db, db:
             db.execute("UPDATE desks SET revision=?,updatedAt=?,state=? WHERE project=?",
                        (*self.last[1:], self.tenant + ":" + self.project))
@@ -85,7 +85,9 @@ class Recovery(unittest.TestCase):
 
     def test_three_project_cutover_requires_each_owner_and_both_sets_of_receipts(self):
         third = ("p_C", 2, 260, '{"layout":"grid","items":[]}')
-        other = self.migrate_projects(extra=(third,))
+        other = self.migrate_projects(extra=(third,), extra_bills=(self.project, self.project))
+        with closing(sqlite3.connect(self.before)) as db:
+            baseline = t04_baseline(db, self.tenant)
         before = self.before.read_bytes(), self.after.read_bytes()
         def reads(records):
             proof = {}
@@ -100,11 +102,16 @@ class Recovery(unittest.TestCase):
                 proof[project] = dict(project=owner, downloads={result: sha256(output).hexdigest()},
                                       desk=dict(next(r for r in records if r["projectId"] == project),
                                                 paid=dict(history=[task])))
+            for i in (4, 5):
+                proof[self.project]["desk"]["paid"]["history"].append(
+                    dict(id=f"job-{i}", item=f"item-{i}", version=1, status="ready", mode="text",
+                         result=f"result-{i}", created=90, sent=120, actual=0.0144))
+                proof[self.project]["downloads"][f"result-{i}"] = sha256(f"text-{i}".encode()).hexdigest()
             return list(proof.values())
 
         previous, current = reads(self.prev), reads(self.saved)
         def restore():
-            recover_t04(self.before, self.after, self.out, self.tenant, previous, current)
+            recover_t04(self.before, self.after, self.out, self.tenant, previous, current, baseline=baseline)
 
         with self.assertRaisesRegex(ValueError, "recover_t04"):
             self.restore_projects()
@@ -124,6 +131,19 @@ class Recovery(unittest.TestCase):
                              [self.last, other, third])
             self.assertEqual(db.execute("SELECT rowid,* FROM desk_paid ORDER BY rowid").fetchall(), self.paid)
         self.assertEqual(before, (self.before.read_bytes(), self.after.read_bytes()))
+
+    def test_t04_baseline_rejects_three_four_six_or_duplicate_results(self):
+        for count in (3, 4, 6, 5):
+            fixture = Recovery()
+            fixture.setUp()
+            self.addCleanup(fixture.doCleanups)
+            fixture.migrate_projects(extra=(("p_C", 2, 260, '{"items":[]}'),),
+                                     extra_bills=(fixture.project,) * (count - 3))
+            with closing(sqlite3.connect(fixture.before)) as db:
+                if count == 5:
+                    db.execute("UPDATE desk_paid SET task=json_set(task,'$.result','file') WHERE id='job-5'")
+                with self.assertRaises(ValueError):
+                    t04_baseline(db, fixture.tenant)
 
     def test_three_desk_legacy_entry_cannot_bypass_payment_proof(self):
         self.migrate_projects(extra=(("p_C", 2, 260, '{"layout":"grid","items":[]}'),))
