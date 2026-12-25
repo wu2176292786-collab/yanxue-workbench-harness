@@ -1,5 +1,5 @@
 import { longBannerEnabled } from './bannerSpec.ts';
-import { frameFor, supportsFit } from './framing.ts';
+import { originalFrame, supportsFit } from './framing.ts';
 import { palettes } from './palette.ts';
 import { activityLine, projectFacts, type Facts } from './factBindings.ts';
 import { randomUUID } from 'node:crypto';
@@ -169,7 +169,7 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
   }
   if (design.date===latest.activityDate) facts.activityDate=latest.activityDate;
   if (design.fit && (!supportsFit(item.materialId) || (design.fit==='inset' && item.materialId!=='banner'))) invalidDesign();
-  const frame=frameFor(item,design) ?? (design.fit && design.fit!=='cover' ? ctx.measured : undefined);
+  const frame=originalFrame(item,design) ?? ctx.measured;
   if (design.fit && design.fit!=='cover' && item.materialId!=='badge' && !frame)
     throw new HttpError(409,'frame_unavailable','无法测量底图，请重新选择或改用居中铺满');
   const next = {...(frame ? {frame}:{}),facts,quantity:item.quantity,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
@@ -189,7 +189,7 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
   copy.perStudent=item.perStudent;
   current(copy).quantity=copy.quantity;
   if (source.facts) current(copy).facts=source.facts;
-  appendVersion({...ctx,measured:frameFor(item,design) ?? ctx.measured},copy,design);
+  appendVersion({...ctx,measured:originalFrame(item,design) ?? ctx.measured},copy,design);
 }
 
 export const itemCommands: DeskCommands = {

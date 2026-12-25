@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import {readFileSync} from 'node:fs'
+import {bannerDraft,worker,needsWorker} from './banner-browser.mjs'
 import {join,resolve} from 'node:path'
 import test from 'node:test'
 import {freshDesk} from '../../study-mock/server/test/desk-fixture.mjs'
@@ -42,49 +42,14 @@ test('本地加长条幅可独立建稿并核对整幅规格，默认只开放�
   assert.deepEqual(await check({widthMm:8000,bleedMm:0,widthPx:23640}),['spec','bleed','pixels'])
 })
 
-function worker(t) {
-  const dir=mkdtempSync(join(tmpdir(),'desk-long-'))
-  Object.assign(process.env,{YX_PRESS_DIR:dir,YX_DESK_PRESS:'on',YX_STUDIO_ARTWORK:'on',YX_DESK_PRESS_LONG:'on'})
-  t.after(()=>{
-    for(const name of ['YX_PRESS_DIR','YX_DESK_PRESS','YX_STUDIO_ARTWORK','YX_DESK_PRESS_LONG']) delete process.env[name]
-    rmSync(dir,{recursive:true,force:true})
-  })
-  return ()=>execFileSync(process.env.PRESS_PYTHON,[resolve(import.meta.dirname,'../../study-mock/server/artwork/press/worker.py'),'--once'])
-}
-
 async function locked(x,asset) {
-  let doc=(await x.get()).json()
-  const send=async (command,payload)=>{
-    const r=await x.post(doc.revision,command,payload)
-    assert.equal(r.statusCode,200,r.body)
-    doc=r.json()
-  }
-  await send('createItem',{materialId:'banner',sizeIndex:8})
-  const itemId=doc.state.items[0].id
-  const target={itemId,version:1}
-  const design={title:'循着候鸟的足迹 · 湿地自然研学',activity:'阳光小学 · 湿地探索营',date:'2027-05-15',background:null}
-  if(asset) {
-    const version='2027-03-01T00:00:00Z'
-    const ref={id:'a_000a12',version,ownerId:doc.access.actorId}
-    await x.storage.put('uploads-assets/'+ref.id+'.png',asset.bytes,'image/png')
-    await x.assetStore.create({id:ref.id,kind:'upload',source:asset.source,materialId:asset.materialId,
-      filename:'合成图.png',contentType:'image/png',size:asset.bytes.length,width:36000,height:3000,
-      folderId:null,tags:[],ownerUserId:ref.ownerId,projectId:x.projectId,workspaceId:x.workspaceId,
-      trashedAt:null,createdAt:version,updatedAt:version})
-    design.background=ref
-    design.fit='cover'
-  }
-  await send('saveDraft',{itemId,version:0,design})
-  await send('submitReview',target)
-  await send('confirmSchool',{...target,confirmer:'陈老师',confirmedAt:Date.now(),evidence:'合成回执'})
-  await send('lockFinal',target)
-  return (action,patch={})=>x.app.inject({method:'POST',url:x.url+'/press/'+action,headers:x.A,
-    payload:{...target,actorId:doc.access.actorId,revision:doc.revision,confirmed:true,bleedMm:3,...patch}})
+  const {lock,request}=await bannerDraft(x,8,asset)
+  await lock()
+  return request
 }
 
-const needsWorker={skip:!process.env.PRESS_PYTHON && '需本地制版工人及 Poppler'}
 test('12 米锁定稿整幅出件并下载，按 1000% 输出核对页框、内嵌图与有效 PPI',needsWorker,async t=>{
-  const work=worker(t)
+  const work=worker(t,true)
   let request
   const {page,x}=await designBrowser(t,{owner:true,project:{activityDate:'2027-05-15'},prepare:async x=>{
     request=await locked(x)
@@ -146,7 +111,7 @@ test('12 米锁定稿整幅出件并下载，按 1000% 输出核对页框、内�
 })
 
 test('加长条幅按真实像素拦截低清底图，拒绝主视觉与模拟图',needsWorker,async t=>{
-  const work=worker(t)
+  const work=worker(t,true)
   const {createRequire}=await import('node:module')
   const sharp=createRequire(resolve(import.meta.dirname,'../../study-mock/server/package.json'))('sharp')
   const bytes=await sharp({create:{width:1440,height:120,channels:3,background:'#225566'}}).png().toBuffer()

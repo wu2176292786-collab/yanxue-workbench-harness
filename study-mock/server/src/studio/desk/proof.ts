@@ -1,5 +1,5 @@
 import { bannerSpec, standardBanner } from './bannerSpec.ts';
-import { frameFor, placement } from './framing.ts';
+import { frameFor, originalFrame, placement } from './framing.ts';
 import { paletteOf } from './palette.ts';
 import { usesFact } from './factBindings.ts';
 import { HttpError } from '../../errors.ts';
@@ -146,7 +146,8 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
     else if (size && size.unit!=='px' && material?.minPpi) {
       const frame=frameFor(item,design);
       const plan=frame && placement(item,design.fit,frame);
-      const ppi = plan?.ppi ?? Math.min(asset.width/size.w,asset.height/size.h)*(size.unit==='cm'?2.54:25.4);
+      const original=originalFrame(item,design) ?? asset;
+      const ppi = plan?.ppi ?? Math.min(original.width/size.w,original.height/size.h)*(size.unit==='cm'?2.54:25.4);
       if (ppi<material.minPpi) add('advice','resolution','background',
         (plan?.split?'两端插画约 ':'铺满后约 ')+Math.floor(ppi)+' PPI，建议换用至少 '+material.minPpi+' PPI 的底图，制版需另检');
       const spec = item.materialId==='banner' && bannerSpec(item.sizeIndex);

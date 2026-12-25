@@ -1,6 +1,6 @@
 import { longBannerEnabled } from './bannerSpec.ts';
 import {paidPilot} from './paid.ts';
-import { frameFor } from './framing.ts';
+import { originalFrame } from './framing.ts';
 import { measureFrame } from './measure.ts';
 import { registerBundleRoute } from './bundle.ts';
 import { redactResults, resultVisible } from './results.ts';
@@ -272,13 +272,13 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       if (write && (command==='saveDraft' || command==='copyDraft') && access.canWrite) {
         const request=payload as {itemId?:string;design?:Design}|null;
         const design=request?.design, ref=design?.background;
-        if (ref && design.fit!=='cover') {
+        if (ref) {
           const basis=store.load(projectId);
           if (basis.revision!==revision) conflict();
           const item=items(basis.state).find(i=>i.id===request?.itemId && !i.removedAt);
           const index=assets.findIndex(a=>a.id===ref.id && a.ownerId===ref.ownerId && a.version===ref.version);
           const row=rows[index];
-          if (row && item && ['banner','handbook'].includes(item.materialId) && !frameFor(item,{...design,fit:'safe'})) {
+          if (row && item && (item.materialId==='banner' || (item.materialId==='handbook' && design.fit!=='cover')) && !originalFrame(item,design)) {
             const file=ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
             if (file) {
               measured=await measureFrame(file).catch(()=>undefined);

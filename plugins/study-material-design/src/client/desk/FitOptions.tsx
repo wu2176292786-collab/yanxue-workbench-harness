@@ -1,6 +1,6 @@
 import {useDesk} from './context.tsx'
 import {current,findAsset,itemSize,type DeskItem,type Design} from './items.ts'
-import {frameFor,placement,supportsFit,type Fit} from './framing.ts'
+import {frameFor,originalFrame,placement,supportsFit,type Fit} from './framing.ts'
 import type {Editor} from './useDesignEditor.ts'
 
 export function FormatAdvice({item}:{item?:DeskItem|null}) {
@@ -23,7 +23,8 @@ export function FitOptions({item,design,editor,disabled}:{item:DeskItem;design:D
   const minW=Math.round(w*75/2.54), minH=Math.round(h*75/2.54)
   const mode=design.fit ?? 'cover'
   const f=frameFor(item,design)
-  const measured=mode==='cover'?{width:asset.width,height:asset.height,x:0,y:0,w:asset.width,h:asset.height}:f
+  const {width,height}=originalFrame(item,design) ?? asset
+  const measured=mode==='cover'?{width,height,x:0,y:0,w:width,h:height}:f
   const plan=measured && placement(item,mode,measured)
   const inset=f && placement(item,'inset',f)
   return <div className="md-tools">
@@ -34,7 +35,7 @@ export function FitOptions({item,design,editor,disabled}:{item:DeskItem;design:D
         <option value="cover">{badge?'靠下 · 原版':'居中铺满 · 不去白边'}</option>
       </select>
     </label>
-    {!badge && <small>原图 {asset.width} × {asset.height} 像素。
+    {!badge && <small>原图 {width} × {height} 像素。
       {f && (f.x || f.y || f.w!==f.width || f.h!==f.height) ? '去边后 '+f.w+' × '+f.h+' 像素。' : ''}
       {!plan ? (current(item).design===design?'未能测量白边，请核对原图。':'保存后显示测量结果。') :
         plan.split ? '图片从中间分开，请核对两端主体。' :
