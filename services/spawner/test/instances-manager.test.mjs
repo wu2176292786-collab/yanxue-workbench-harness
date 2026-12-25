@@ -365,6 +365,85 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(await runtime.inspect(live.id), null);
   });
 
+  test("pilot protection: stopping is visible before shutdown and a failed removal can be retried", async t => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime } = await makeManager(pilotPin(target), { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    const stop = runtime.stop.bind(runtime);
+    t.mock.method(runtime, "stop", async (...args) => {
+      assert.equal((await manager.getInstance(target.userId)).status, "stopping");
+      assert.equal(manager.getRuntimeSession(instance.id), null);
+      assert.equal(await manager.issueApiCookie(instance.id), null);
+      await stop(...args);
+    });
+    t.mock.method(runtime, "remove", async () => { throw new Error("remove unavailable"); });
+    await assert.rejects(manager.stopInstance(target.userId), /remove unavailable/);
+    assert.equal((await manager.getInstance(target.userId)).ready, false);
+    t.mock.restoreAll();
+    assert.equal((await manager.stopInstance(target.userId)).status, "stopped");
+  });
+
+  test("pilot protection: a failed health check cannot authorize automatic replacement after withdrawal", async () => {
+    const target = await makeUser("pilotCheck01");
+    const overrides = { ...pilotPin(target), YX_INSTANCE_START_TIMEOUT_MS: "1000" };
+    const { manager, keys, runtime } = await makeManager(overrides, { expertImage: true, healthy: false });
+    await assert.rejects(manager.ensureInstance(target), /启动没有完成/);
+    const [live] = runtime.activeContainers();
+    assert.ok(live.running);
+    runtime.healthy = true;
+    const next = await restartManager(manager, runtime, keys, {});
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.ok((await runtime.inspect(live.id))?.running);
+    const restored = await restartManager(next, runtime, keys, overrides);
+    await assert.rejects(restored.ensureInstance(target), /试点配置/);
+    assert.equal((await restored.stopInstance(target.userId)).status, "stopped");
+    assert.equal(await runtime.inspect(live.id), null);
+  });
+
+  test("pilot protection: pool cleanup cannot remove a tenant through a stale reference", async () => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime } = await makeManager(
+      { ...pilotPin(target), YX_PREWARM_SIZE: "1" }, { expertImage: true },
+    );
+    await manager.ensureInstance(target);
+    await manager.prewarmNow();
+    const [live] = runtime.createsForTenant(target.tenantId);
+    const warm = runtime.activeContainers().find(c => !c.spec.tenantId);
+    await pool.query("UPDATE instances SET container_id=$1 WHERE id=$2", [live.id, warm.spec.instanceId]);
+    await assert.rejects(manager.destroyPrewarmInstance(warm.spec.instanceId), /归属/);
+    assert.ok((await runtime.inspect(live.id))?.running);
+    assert.ok((await runtime.inspect(warm.id))?.running);
+  });
+
+  test("pilot protection: full-pool eviction cannot remove a different tenant", async () => {
+    const target = await makeUser("pilotCheck01");
+    const other = await makeUser("otherCheck02");
+    const { manager, runtime } = await makeManager({
+      ...pilotPin(target), YX_MAX_INSTANCES: "2", YX_PREWARM_SIZE: "1", YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    }, { expertImage: true });
+    const { instance } = await manager.ensureInstance(other);
+    await manager.prewarmNow();
+    const live = runtime.activeContainers().find(c => c.spec.instanceId === instance.id);
+    const warm = runtime.activeContainers().find(c => c.id !== live.id);
+    await pool.query("UPDATE instances SET container_id=$1 WHERE id=$2", [live.id, warm.spec.instanceId]);
+    await assert.rejects(manager.ensureInstance(target), /资源紧张/);
+    assert.ok((await runtime.inspect(live.id))?.running);
+    assert.ok((await runtime.inspect(warm.id))?.running);
+  });
+
+  test("pilot protection: adopted ordinary container can be explicitly stopped after pinning", async () => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1", YX_MAX_INSTANCES: "1" });
+    await manager.prewarmNow();
+    const [warm] = runtime.activeContainers();
+    const { instance } = await manager.ensureInstance(target);
+    assert.equal(instance.id, warm.spec.instanceId);
+    const next = await restartManager(manager, runtime, keys, pilotPin(target));
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.equal((await next.stopInstance(target.userId)).status, "stopped");
+    assert.equal(await runtime.inspect(warm.id), null);
+  });
+
   test("pilot rejects an ordinary image even with a healthy login page", async () => {
     const target = await makeUser("badPilot0001");
     const overrides = { ...pilotPin(target), YX_MAX_INSTANCES: "1" };

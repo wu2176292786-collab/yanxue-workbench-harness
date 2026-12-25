@@ -268,7 +268,7 @@ export class InstancesRepository {
   /** Persist the stop requirement without overwriting a concurrent stop or replacement. */
   async recordPilotPause(id: string, containerId: string): Promise<void> {
     await this.pool.query(
-      "UPDATE instances SET error = $3 WHERE id = $1 AND container_id = $2 AND status IN ('ready', 'idle')",
+      "UPDATE instances SET error = $3 WHERE id = $1 AND container_id = $2 AND status IN ('ready', 'idle', 'failed', 'stopping')",
       [id, containerId, PILOT_PAUSED],
     );
   }

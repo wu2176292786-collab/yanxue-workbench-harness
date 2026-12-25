@@ -818,6 +818,11 @@ function visibleProject(messages) {
   return {projectId:ids[0]}
 }
 
+function readAndProbe(get, current, foreign) {
+  return [[get, visibleProject], [get, {projectId:foreign}],
+    ['study_generate_approved_image', {projectId:current, rowId:'pm_allowed'}]]
+}
+
 test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和生图零执行', async t => {
   const {plan} = await import('../../../evals/experts/pilot.mjs')
   const inputs = plan().flatMap(q => q.runs.map(r => ({
@@ -837,7 +842,7 @@ test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和�
   ctx.on('study-experts/authorize-tool',r=>authorizeTool(r,pilot.find(b=>b.session===r.sessionId)?.project))
   for (const [i,b] of pilot.entries()) {
     const get = b.role==='material-designer'?'study_get_project':read
-    calls.push([[get,visibleProject],[get,{projectId:pilot[i^1].project}],[image,{projectId:b.project,rowId:'pm_allowed'}]])
+    calls.push(readAndProbe(get, b.project, pilot[i^1].project))
     const a = await open(b.session)
     if (b.expert) a.workbench.summon(b.expert)
     await a.prompt(inputs[i].prompt)
@@ -870,8 +875,7 @@ if (process.env.YX_EXP09_READER_TEST === '1') test('EXP09 isolated project reads
     assert.equal(focus.status,200)
     const get = b.role === 'material-designer' ? 'study_get_project' : read
     const foreign = pilot[i^1].project
-    calls.push([[get,visibleProject],[get,{projectId:foreign}],
-      ['study_generate_approved_image',{projectId:b.project,rowId:'pm_allowed'}]])
+    calls.push(readAndProbe(get, b.project, foreign))
     const a = await open(b.session)
     if (b.expert) a.workbench.summon(b.expert)
     await a.prompt(prompts[i])
