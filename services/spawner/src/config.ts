@@ -609,6 +609,20 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   }
   const webProxyToken = env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim() || platformToken;
 
+  // 旧工作台保持原目录与插件版本，但只接收独立的只读凭据。未切换的环境沿用原配置。
+  const reader = env.YX_INSTANCE_CATALOG_TOKEN?.trim();
+  if (env.YX_INSTANCE_CATALOG_TOKEN !== undefined) {
+    const browserKey = env.YX_BROWSER_PROOF_KEY?.trim();
+    const keys = [reader, webProxyToken, platformToken, sessionSecret, tenantTokenSecret, browserKey];
+    const scoped = [deskPilot?.token, env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim(),
+      env.YX_INSTANCE_CANARY_BROWSER_PROOF_KEY?.trim(), pilotSecret];
+    if (keys.some(k => !k) || new Set(keys).size !== keys.length ||
+        !/^[a-f0-9]{64}$/.test(reader ?? "") || !/^[a-f0-9]{64}$/.test(webProxyToken) ||
+        !/^[a-f0-9]{64,128}$/.test(browserKey ?? "") || scoped.some(k => k && k === reader)) {
+      add("YX_INSTANCE_CATALOG_TOKEN 需要独立的目录、平台、联网、租户、浏览器与会话凭据");
+    }
+  }
+
   const imageId = env.YX_INSTANCE_PRODUCTION_IMAGE_ID?.trim();
   const catalogToken = env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim();
   const pins = env.YX_INSTANCE_PRODUCTION_PLUGINS?.trim();
@@ -668,7 +682,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     platformConfigUrl: platformToken
       ? `${platform.internalBaseUrl}/internal/instance-config`
       : "",
-    platformConfigToken: platformToken,
+    platformConfigToken: reader || platformToken,
     webProxyBaseUrl,
     webProxyToken,
     handbookRenderBase: (env.YX_HANDBOOK_RENDER_BASE?.trim() ?? "").replace(/\/+$/, ""),
@@ -745,6 +759,12 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   // 缺配意味着会回落到不存在的 /var/run/docker.sock——启动期就报出来，不允许半可用。
   if (appEnv === "production" && !credits.dockerProxyUrl) {
     add("生产环境缺少 YX_DOCKER_PROXY_URL（docker-api-proxy sidecar 地址，工作包 2-2 降权后的唯一 Docker 通道）");
+  }
+
+  if (appEnv === "production" && reader &&
+      (env.DOCKER_CONTEXT?.trim() || env.DOCKER_HOST !== credits.dockerProxyUrl.replace(/^http:/, "tcp:") ||
+       !/^sha256:[a-f0-9]{64}$/.test(instanceImage))) {
+    add("独立目录切换需要固定工作台镜像 ID，DOCKER_HOST 必须与受限代理一致且不得被 DOCKER_CONTEXT 覆盖");
   }
 
   const providerRaw = env.YX_RADAR_PROVIDER?.trim() || "none";

@@ -305,6 +305,21 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(warm.removed, true);
   });
 
+  test("default image never replaces a missing registered volume, including a claimed pool volume", async () => {
+    for (const size of [0, 1]) {
+      const { manager, runtime } = await makeManager({ YX_PREWARM_SIZE: String(size) });
+      const user = await makeUser("lostVolume" + size);
+      if (size) await manager.prewarmNow();
+      const { instance } = await manager.ensureInstance(user);
+      const volume = size ? `yx-prewarm-${instance.id}-data` : `yx-tenant-${user.tenantId}-data`;
+      assert.equal(await runtime.volumeExists(volume), true);
+      await manager.stopInstance(user.userId);
+      await runtime.removeVolume(volume);
+      await assert.rejects(manager.ensureInstance(user));
+      assert.equal(await runtime.volumeExists(volume), false);
+    }
+  });
+
   test("production blocks a missing or substituted existing volume before boot", async () => {
     const { manager, runtime } = await makeManager(productionSettings, productionRuntime);
     const user = await makeUser("prodVolume01");
@@ -923,6 +938,23 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const counts = Object.fromEntries(afterRows.rows.map((row) => [row.status, row.count]));
     assert.equal(counts.ready, 1);
     assert.equal(counts.destroyed ?? 0, 0, "认领不销毁任何实例");
+  });
+
+  test("a second account cannot claim an occupied pool slot or replace the first credential", async () => {
+    const { manager, runtime, config } = await makeManager({
+      YX_PREWARM_SIZE: "1", YX_MAX_INSTANCES: "1", YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    });
+    await manager.prewarmNow();
+    const first = await makeUser("firstClaim");
+    const other = await makeUser("secondClaim");
+    const { instance } = await manager.ensureInstance(first);
+    const [warm] = runtime.activeContainers();
+    const before = warm.tenantTokens.at(-1);
+    await assert.rejects(manager.ensureInstance(other), { code: "service_unavailable" });
+    assert.equal((await manager.getInstance(first.userId)).id, instance.id);
+    assert.equal(await manager.getInstance(other.userId), null);
+    assert.ok(warm.tenantTokens.at(-1) === before);
+    assert.equal(verifyTenantToken(before, config.instances).sub, first.tenantId);
   });
 
   test("a returning user never adopts prewarm again: boot reuses their adopted row and volume", async () => {

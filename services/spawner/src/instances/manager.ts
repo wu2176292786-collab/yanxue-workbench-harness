@@ -1100,7 +1100,7 @@ export class InstanceManager {
 
       const host = current.host ?? generateHost("i", this.instances.hostDomain);
       const authority = this.publicAuthority(host);
-      if (config.production && current.volume_name) {
+      if (current.volume_name) {
         if (!await this.runtime.volumeExists(volume)) throw new Error("原实例数据卷不存在，停止重建");
       } else {
         await this.runtime.ensureVolume(volume);

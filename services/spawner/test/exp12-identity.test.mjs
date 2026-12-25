@@ -1,0 +1,78 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHmac, randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import { createApp } from '../src/http/app.ts'
+import { loadConfig } from '../src/config.ts'
+import { signTenantToken } from '../src/tenant-token.ts'
+
+const key = () => randomBytes(32).toString('hex')
+const settings = {
+  YX_DATABASE_URL: 'postgres://localhost/test', YX_PUBLIC_BASE_URL: 'http://localhost',
+  YX_SESSION_SECRET: key(), YX_TENANT_TOKEN_SECRET: key(), YX_BROWSER_PROOF_KEY: key(),
+  YX_INSTANCE_WEB_PROXY_TOKEN: key(), YX_PLATFORM_CONFIG_TOKEN: key(), YX_INSTANCE_CATALOG_TOKEN: key(),
+}
+async function listen(server) {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  return 'http://127.0.0.1:' + server.address().port
+}
+
+test('scheduler relay checks read/write scopes before forwarding tenant requests', async t => {
+  const forwarded = []
+  const relay = createServer((req, res) => { forwarded.push(req.method); res.end() })
+  const upstream = await listen(relay)
+  t.after(() => relay.close())
+  const config = loadConfig({ ...settings, YX_PHOTO_DECK_UPSTREAM: upstream })
+  const app = createApp({ config, pool: {}, logger() {} })
+  const url = await listen(app.server) + '/internal/photo-deck/boards'
+  t.after(() => app.close())
+  const { token, claims } = signTenantToken({tenantId: 't_a', instanceId: 'inst_a', config: config.instances})
+  function signed(patch) {
+    const body = token.split('.')[0] + '.' + Buffer.from(JSON.stringify({...claims, ...patch})).toString('base64url')
+    return body + '.' + createHmac('sha256', settings.YX_TENANT_TOKEN_SECRET).update(body).digest('base64url')
+  }
+  const request = async (method, credential) =>
+    (await fetch(url, {method, headers: { authorization: 'Bearer ' + credential }})).status
+  assert.equal(await request('GET', signed({scope: 'study:read'})), 200)
+  assert.equal(await request('POST', signed({scope: 'study:read'})), 403)
+  for (const scope of [null, [], 'study:read-all', undefined, 'study:write']) {
+    assert.equal(await request('GET', signed({scope})), 403)
+  }
+  for (const invalid of [token + 'x', signed({iss: 'other'}), signed({aud: 'other'}), signed({exp: 1})])
+    assert.equal(await request('GET', invalid), 401)
+  assert.equal(await request('POST', token), 200)
+  assert.deepEqual(forwarded, ['GET', 'POST'])
+})
+
+test('default workbench uses a separate read-only catalog with only published packages', async t => {
+  const config = loadConfig(settings)
+  const catalog = { plugins: [], revision: 1 }
+  const app = createApp({config, pool: {}, logger() {}, platform: {readCatalog: () => catalog}})
+  const origin = await listen(app.server)
+  t.after(() => app.close())
+  const get = (credential, path = '/internal/instance-config', method = 'GET') =>
+    fetch(origin + path, {method, headers: {authorization: 'Bearer ' + credential}})
+  const token = settings.YX_INSTANCE_CATALOG_TOKEN
+  assert.deepEqual(await (await get(token)).json(), catalog)
+  assert.equal((await get(token, undefined, 'POST')).status, 404)
+  assert.equal((await get(token, '/internal/plugins/pp_1111111111111111.tgz')).status, 404)
+  assert.equal((await get(settings.YX_INSTANCE_WEB_PROXY_TOKEN)).status, 404)
+  assert.equal(config.instances.platformConfigToken, token)
+  for (const name of ['YX_SESSION_SECRET','YX_TENANT_TOKEN_SECRET','YX_BROWSER_PROOF_KEY',
+    'YX_INSTANCE_WEB_PROXY_TOKEN','YX_PLATFORM_CONFIG_TOKEN'])
+    assert.throws(() => loadConfig({...settings, [name]:token}))
+  assert.throws(() => loadConfig({...settings, YX_INSTANCE_WEB_PROXY_TOKEN: ''}))
+})
+
+test('cutover requires Docker CLI and the proxy owner check to target the same endpoint and pins the default image', () => {
+  const production = {...settings, NODE_ENV:'production', YX_GATEWAY_MODE:'real', YX_PUBLIC_BASE_URL:'https://app.invalid',
+    YX_INSTANCE_NETWORK:'tenant-test', YX_REDIS_URL:'redis://redis:6379',
+    YX_LITELLM_DATABASE_URL:'postgres://llm@pg:5432/llm', YX_INSTANCE_IMAGE:'sha256:'+key(),
+    YX_DOCKER_PROXY_URL:'http://docker-api-proxy:2375', DOCKER_HOST:'tcp://docker-api-proxy:2375'}
+  assert.equal(loadConfig(production).instances.runtime, 'runsc')
+  for (const patch of [{DOCKER_HOST:''}, {DOCKER_HOST:'unix:///var/run/docker.sock'},
+    {DOCKER_HOST:'tcp://other:2375'}, {DOCKER_CONTEXT:'another-daemon'}, {YX_INSTANCE_IMAGE:'yx-harness:latest'},
+    {YX_BROWSER_PROOF_KEY:'weak'}]) {
+    assert.throws(() => loadConfig({...production,...patch}))
+  }
+})
