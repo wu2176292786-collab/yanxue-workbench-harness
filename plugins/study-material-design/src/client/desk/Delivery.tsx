@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { PackageOpen } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
+import { useImageReview } from './ImageReview.tsx'
 import { current, designAvailable, dimensions, itemLabel, items, itemStage, type DeskItem } from './items.ts'
 import { sampleName } from './sampleName.ts'
 import { downloadDesk } from './download.ts'
@@ -47,7 +48,9 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
     return ''
   }
   const available = rows.filter(i=>!reason(i))
-  const [ids,setIds] = useState(()=>available.map(i=>i.id))
+  const images = useImageReview()
+  const [ids,selectIds] = useState(()=>available.map(i=>i.id))
+  const setIds=(next:string[])=>{images.reset();selectIds(next)}
   const selected = rows.filter(i=>ids.includes(i.id))
   const finals = selected.filter(i=>itemStage(snapshot,i)==='locked')
   const stale = doc!==snapshot
@@ -64,7 +67,8 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
     pending.current = request
     setBusy(true)
     try {
-      const lines = (final?finals:selected).map(i=>({itemId:i.id,version:current(i).version,status:itemStage(snapshot,i)}))
+      const lines = (final?finals:selected).map(i=>({itemId:i.id,version:current(i).version,status:itemStage(snapshot,i),
+        reviewedImages:final?undefined:images.payload(i)}))
       await downloadDesk(snapshot,'bundle',{mode:final?'final':'review',lines},
         final?'定稿清单.csv':'物料审稿包.zip',request.signal)
     } catch (e) {
@@ -79,7 +83,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
       .md-delivery::backdrop{background:#0b1d426b}
       .md-delivery section{max-height:50vh;overflow:auto;border-block:1px solid var(--md-line)}
       .md-delivery label{display:grid;align-items:center;gap:8px;grid-template-columns:auto 1fr 1fr 1.5fr;cursor:pointer;padding:12px 6px}
-      .md-delivery label+label{border-top:1px solid var(--md-line)}
+      .md-delivery section>div+div{border-top:1px solid var(--md-line)}
       .md-delivery label:has(:checked){background:#245bea08}
       .md-delivery input{accent-color:#245bea;width:17px;height:17px}
       .md-delivery b{color:var(--md-accent)}
@@ -101,7 +105,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
       {rows.map(i=>{
         const state = itemStage(snapshot,i)
         const checked = ids.includes(i.id)
-        return <label key={i.id}>
+        return <div key={i.id}><label>
           <input type="checkbox" disabled={disabled || !!reason(i)} checked={checked}
             onChange={()=>setIds(checked ? ids.filter(id=>id!==i.id) : [...ids,i.id])}/>
           <span>{itemLabel(i)}<small>{dimensions(i)} · {i.quantity} 份</small></span>
@@ -110,6 +114,8 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
           </span>
           <small>{reason(i) || sampleName(i)}</small>
         </label>
+          {checked && images.controls(i,disabled)}
+        </div>
       })}
     </section>
     {(stale || error) ? <div role="alert">{error || '项目已更新'}，请重新确认范围和版本。
@@ -118,7 +124,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
       <div className="md-tools">
         <span style={{marginRight:'auto'}}>含草稿 {selected.filter(i=>i.status==='editing').length} 件 · 有效定稿 {finals.length} 件</span>
         <button type="button" disabled={disabled || !finals.length} onClick={()=>void save(true)}>导出定稿清单 · {finals.length} 件</button>
-        <button type="button" className="md-primary" disabled={disabled || !selected.length} onClick={()=>void save(false)}>
+        <button type="button" className="md-primary" disabled={disabled || !selected.length || selected.some(images.pending)} onClick={()=>void save(false)}>
           {busy?'正在核对权限与版本…':'下载审稿包 · '+selected.length+' 件'}
         </button>
       </div>
