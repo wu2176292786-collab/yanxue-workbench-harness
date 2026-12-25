@@ -42,7 +42,10 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
     }
   }
   const quote = quotes(doc.state).at(-1)
-  const active = quote?.status==='approved' || quote?.status==='pending'
+  const paid = doc.paid?.history[0]
+  const active = paid ? (paid.status==='quoted' && !paid.expired) || ['queued','sent','checking','unknown'].includes(paid.status)
+    : quote?.status==='approved' || quote?.status==='pending'
+  const canQuote = !!doc.paid || doc.generation?.canQuote
   const log = useRef<HTMLDivElement>(null)
   useEffect(()=>{
     if (log.current) log.current.scrollTop=log.current.scrollHeight
@@ -50,7 +53,16 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
   function submit() {
     const request = chat.input.trim()
     if (!request || disabled || checking) return
-    respond(request,assistantReply(request,item,design,layer,doc),true)
+    const answer=assistantReply(request,item,design,layer,doc)
+    respond(request,answer,true)
+    if (answer.intent==='preview') previewSet()
+    if (answer.intent==='backgroundQuote' && canQuote && !active)
+      editor.openQuote({mode:'single',ids:[item.id]})
+  }
+  function previewSet() {
+    // 总览保留用户选中的方向，单件视图默认从已保存的海报套用。
+    flushSync(()=>setIntent('overview'))
+    openStyleBatch()
   }
   function respond(request:string,{next,reply,intent}:Answer,submitted=false) {
     const replaceLogo=next?.logo && next.logo.id!==design.logo?.id
@@ -115,8 +127,8 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       })
       document.getElementById('md-input-'+intent)?.focus()
     }}>选用获准{layerNames[intent]}</button>}
-    {intent==='preview' && <button type="button" disabled={disabled} onClick={openStyleBatch}>预览整套差异</button>}
-    {(intent==='backgroundQuote'||intent==='textQuote') && (doc.paid||doc.generation?.canQuote ? <>
+    {intent==='preview' && <button type="button" disabled={disabled} onClick={previewSet}>预览整套差异</button>}
+    {(intent==='backgroundQuote'||intent==='textQuote') && (canQuote ? <>
       {active && <small>本项目已有有效清单。请核对物料与用途，另行报价前须先处理原清单。</small>}
       <button type="button" disabled={disabled} onClick={()=>editor.openQuote({
         mode:intent==='textQuote'?'text':'single',ids:[item.id]
