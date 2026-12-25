@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { request } from '../pages/api.ts'
 import { useDesk } from './context.tsx'
 import { downloadDesk } from './download.ts'
-import { current, type DeskItem } from './items.ts'
+import { current, itemSize, type DeskItem } from './items.ts'
 
 interface Job {
   id?:string
@@ -19,6 +19,7 @@ export function BannerPress({item}:{item:DeskItem}) {
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const session = useRef<AbortController|null>(null)
+  const {w,h} = itemSize(item)
   const version = current(item).version
   const target = {itemId:item.id,version}
   const call = (action:'status'|'submit',signal:AbortSignal)=>request<Job>(
@@ -76,10 +77,11 @@ export function BannerPress({item}:{item:DeskItem}) {
   if (!job) return <small>正在核对条幅制版条件…</small>
   return <div className="md-final" style={{display:'grid',gap:8,marginTop:16}}>
     <strong>条幅制版 · 第 {version} 版</strong>
-    <span>净尺寸 800 × 70 cm，四边各延展 3 mm 出血</span>
-    <small>单页 RGB · 含出血 23640 × 2085 px · 成品约 75 PPI</small>
+    <span>净尺寸 {w} × {h} cm，四边各延展 3 mm 出血</span>
+    <small>单页 RGB · 含出血 {item.sizeIndex===8?'35451 × 2971':'23640 × 2085'} px · 成品约 75 PPI</small>
     <b>页框 1∶10，按 1000% 输出</b>
     <small>关闭适合纸张，按 TrimBox 裁切。仅生成文件，未送厂。面料与颜色需另行打样。</small>
+    {item.sizeIndex===8 && <small>达到目标像素不代表原图细节已恢复。</small>}
     {job.id && <small>任务 {job.id}</small>}
     {job.state==='idle' && <>
       <label style={{display:'flex',alignItems:'center',gap:8}}>

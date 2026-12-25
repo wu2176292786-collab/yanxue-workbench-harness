@@ -144,8 +144,9 @@ def render(folder, jid):
         # Server-rendered, exact-size RGB only. Keep OpenCV's upload limits intact.
         from io import BytesIO
         from PIL import Image
-        if (w, h, spec['mmW'], spec['mmH'], spec['bleed'], spec['dpi'], spec['pageScale']) != (
-                23640, 2085, 8000, 700, 3, 75, 10) or paths:
+        sizes = {(8000, 700): (23640, 2085), (12000, 1000): (35451, 2971)}
+        if (sizes.get((spec['mmW'], spec['mmH'])) != (w, h) or paths or
+                (spec['bleed'], spec['dpi'], spec['pageScale']) != (3, 75, 10)):
             raise Rejected('条幅尺寸、出血或分辨率不符合要求')
         with Image.open(BytesIO(row[1]), formats=['PNG']) as src:
             if src.size != (w, h) or src.mode != 'RGB':
@@ -175,7 +176,9 @@ def render(folder, jid):
     c = canvas.Canvas(str(pdf), pagesize=(pw, ph), pageCompression=1, invariant=1,
                       trimBox=(bleed, bleed, pw-bleed, ph-bleed), bleedBox=(0, 0, pw, ph))
     if spec.get('engine') == 'desk-banner-v1':
-        c.setTitle('Banner RGB 8000 x 700 mm + 3 mm bleed | 1:10 | Print at 1000%')
+        c.setTitle(f"Banner RGB {spec['mmW']} x {spec['mmH']} mm + 3 mm bleed | 1:10 | Print at 1000%")
+        if spec['mmW'] == 12000:
+            c.setSubject('Print at 1000%, disable fit to page. Trim to 12000 x 1000 mm.')
     else:
         c.setTitle('Image Studio RGB proof 1:'+str(spec['pageScale']))
     if split:
