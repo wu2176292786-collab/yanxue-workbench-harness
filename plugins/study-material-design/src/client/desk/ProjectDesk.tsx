@@ -1,7 +1,7 @@
 import { VisualArt } from './VisualArt.tsx'
 import { VisualSlot } from './VisualSlot.tsx'
 import { useState } from 'react'
-import { Layers, Image, History, LayoutGrid } from 'lucide-react'
+import { Layers, Image, History, LayoutGrid, Download } from 'lucide-react'
 import { DeskContext, type DeskIntent, type DeskContextValue } from './context.tsx'
 import { BriefSlot } from './BriefSlot.tsx'
 import { DesignSlot, hasRecent } from './DesignSlot.tsx'
@@ -39,12 +39,23 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
   const { doc } = props
   const fields = doc.brief?.fields
   const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : 'overview')
-  const intro = !items(doc).length && intent==='overview'
+  const populated = !!items(doc).length
+  const intro = !populated && intent==='overview'
+  const workspace = populated && intent!=='brief'
   return <DeskContext.Provider value={{...props, intent, setIntent}}>
-    <div className="md-home" data-intro={intro} data-view={intent}>
+    <div className="md-home" data-intro={intro} data-workspace={workspace} data-view={intent}>
       {intro && <StartProject doc={doc}/>}
       <div className="md-paths" role="navigation" aria-label="设计视图">
-        {!intro && <button type="button" aria-pressed={intent==='overview'} onClick={()=>setIntent('overview')}>
+        {workspace && <div className="md-views">
+          <button type="button" aria-pressed={intent==='overview'} aria-label={intent==='overview'?'整套总览':'返回整套总览'} onClick={()=>setIntent('overview')}>整套总览</button>
+          <button type="button" aria-pressed={intent==='single'} onClick={()=>setIntent('single')}>单件编辑</button>
+          <button type="button" aria-pressed={intent==='delivery' || intent==='review'} onClick={()=>setIntent('delivery')}>交付清单</button>
+        </div>}
+        {workspace && <div className="md-output">
+          <button type="button" onClick={()=>setIntent('review')}>审稿</button>
+          <button type="button" onClick={()=>setIntent('delivery')}><Download size={16}/>导出</button>
+        </div>}
+        {!intro && !workspace && <button type="button" aria-pressed={intent==='overview'} onClick={()=>setIntent('overview')}>
           <LayoutGrid size={16}/>{intent==='overview'?'整套总览':'返回整套总览'}
         </button>}
         <button type="button" aria-pressed={intent === 'brief'} onClick={() => setIntent('brief')}>

@@ -1,4 +1,4 @@
-import {useState, type PointerEvent} from 'react'
+import {useLayoutEffect,useRef,useState, type PointerEvent} from 'react'
 import {Minus,Plus,Undo2,Redo2,PanelLeft,PanelRight,Scan} from 'lucide-react'
 import {DesignPreview} from './DesignPreview.tsx'
 import {dimensions,itemLabel,type DeskItem,type Design,type ElementLayer} from './items.ts'
@@ -8,6 +8,8 @@ import type {Editor} from './useDesignEditor.ts'
 export function Zoom({name,zoom,setZoom}:{name:string;zoom:number;setZoom(n:number):void}) {
   return <div className="md-line">
     <button type="button" aria-label={'缩小'+name} disabled={zoom<=40} onClick={()=>setZoom(zoom-20)}><Minus size={14}/></button>
+    {name==='总览' && <input type="range" aria-label="总览缩放" min={40} max={220} step={20}
+      value={zoom} onChange={e=>setZoom(e.target.valueAsNumber)}/>}
     <button type="button" aria-label={'重置'+name+'缩放'} onClick={()=>setZoom(100)}>{zoom}%</button>
     <button type="button" aria-label={'放大'+name} disabled={zoom>=220} onClick={()=>setZoom(zoom+20)}><Plus size={14}/></button>
   </div>
@@ -21,6 +23,14 @@ function move(item:DeskItem,design:Design,layer:ElementLayer,dx:number,dy:number
 }
 
 export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
+  const stage=useRef<HTMLDivElement>(null)
+  const {positions}=editor
+  useLayoutEffect(()=>{
+    const node=stage.current!
+    const previous=positions.current.get(item.id)
+    if (previous) node.scrollTo(previous.x,previous.y)
+    return ()=>{positions.current.set(item.id,{x:node.scrollLeft,y:node.scrollTop})}
+  },[positions,item.id])
   const [drag,setDrag] = useState<Drag>()
   const shown = drag?.from===design ? drag.preview : design
   const {width,height,margin,boxes} = layout(item,shown)
@@ -29,6 +39,7 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
   function start(e:PointerEvent<SVGRectElement>,layer:ElementLayer) {
     select(layer)
     if (disabled || e.button!==0) return
+    e.preventDefault()
     const rect=e.currentTarget.ownerSVGElement!.getBoundingClientRect()
     e.currentTarget.setPointerCapture(e.pointerId)
     setDrag({layer,from:design,startX:e.clientX,startY:e.clientY,rect,preview:design})
@@ -43,12 +54,16 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
       <button type="button" aria-label={right?'收起右栏':'展开右栏'} title="属性" onClick={()=>setRight(!right)}><PanelRight size={16}/></button>
     </div>
     <small>{itemLabel(item)}　{dimensions(item)}</small>
-    <div className="md-stage">
+    <div ref={stage} role="region" aria-label="单件画布" className="md-stage">
       <div style={{width:'calc(min(100%, '+(100*width/height)+'cqh) * '+zoom/100+')',flex:'none',margin:'auto'}}>
         <DesignPreview item={item} design={shown}>
           <rect width={width} height={height} fill="transparent" onClick={()=>select('background')}/>
-          {safe && <rect x={margin} y={margin} width={width-2*margin} height={height-2*margin}
-            stroke="#ff5278" strokeWidth={4} strokeDasharray="16 9" fill="none" pointerEvents="none"/>}
+          {(safe || drag) && <g fill="none" pointerEvents="none" stroke="#236bff" strokeWidth={1.25} strokeDasharray="5 4">
+            <rect aria-label="安全线" x={margin} y={margin} width={width-2*margin} height={height-2*margin}
+              stroke="#ff5278" vectorEffect="non-scaling-stroke"/>
+            <line aria-label="水平中线" y1={height/2} y2={height/2} x2={width} vectorEffect="non-scaling-stroke"/>
+            <line aria-label="垂直中线" x1={width/2} x2={width/2} y2={height} vectorEffect="non-scaling-stroke"/>
+          </g>}
           {boxes.map(({layer,left,top,width,height})=>
             <rect key={layer} data-layer={layer} x={left-6} y={top-6} width={width+12} height={height+12}
               stroke={editor.layer===layer?'#236bff':'none'} fill="transparent" strokeWidth="4"

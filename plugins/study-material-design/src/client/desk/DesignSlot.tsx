@@ -1,3 +1,7 @@
+import { Overview } from './Overview.tsx'
+import { visuals, type Direction } from './visual.ts'
+import { VisualArt } from './VisualArt.tsx'
+import { DeliveryList } from './DeliveryList.tsx'
 import { Delivery, filtered } from './Delivery.tsx'
 import { VisualSlot } from './VisualSlot.tsx'
 import { FactReview } from './FactReview.tsx'
@@ -8,7 +12,7 @@ import { QuotePanel } from "./QuotePanel.tsx"
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
 import { DraftNotice } from './DraftNotice.tsx'
-import { Plus } from 'lucide-react'
+import { Plus, Sparkles, ArrowRight } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
 import { MATERIAL_BY_ID, defaultSizeIndex } from '../studio/materials.ts'
@@ -62,20 +66,20 @@ export function DesignSlot() {
   const openQuote = (selection:QuotePreset)=>{setIntent('overview');setPreset(selection)}
   const editor = useDesignEditor(active,draft,openQuote)
   const [zoom,setZoom] = useState(100)
-  const focus = useRef<HTMLButtonElement>(null)
+  const position=useRef({x:0,y:0})
   const selectedRow = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(()=>{
-    if (intent==='single') selectedRow.current?.scrollIntoView({block:'nearest',inline:'nearest'})
-  },[intent,active?.id,editor.left])
-  const previous = useRef(intent)
+  const summaryPanel = useRef<HTMLElement>(null)
+  const [preview,change]=useState<Direction>()
+  const direction=preview ?? visuals(doc).at(-1) ?? doc.directions?.[0]
+  const showVisual=()=>{
+    const panel=summaryPanel.current
+    panel?.scrollTo(0,0)
+    panel?.querySelector<HTMLButtonElement>('.md-visual button[aria-pressed=true],.md-visual .mv-primary')?.focus()
+  }
   useLayoutEffect(()=>{
     if (intent!=='overview') setPreset(undefined)
-    if (intent==='overview' && previous.current!=='overview') {
-      focus.current?.focus({preventScroll:true})
-      focus.current?.scrollIntoView({block:'nearest'})
-    }
-    previous.current = intent
-  },[intent])
+    selectedRow.current?.scrollIntoView({block:'nearest',inline:'nearest'})
+  },[intent,active?.id,editor.left])
   const available = doc.sheetRows?.filter(r => r.materialId === materialId && !all.some(i=>i.rowId === r.id))
   const source = available?.find(r=>r.id===rowId)
   const quantity = source?.quantity ?? Number(printCount ?? studentCount)
@@ -117,10 +121,30 @@ export function DesignSlot() {
   }
   if (intent === 'brief') return null
   const overview = intent === 'overview'
-  const visible = overview ? filtered(doc,filter) : all
+  const ledger = intent==='delivery' || intent==='review'
+  const visible = overview || ledger ? filtered(doc,filter) : all
   const frozen = busy || draft.saving
   const fields = doc.brief?.fields
-  const summary = overview && <section className="md-summary" aria-label="项目与进度">
+  const openInspector=(chat:boolean)=>{
+    editor.setRight(true)
+    editor.setChat({...editor.chat,open:chat})
+    setIntent('single')
+  }
+  const summary = overview && <section className="md-summary" aria-label="项目与进度" ref={summaryPanel}>
+    {active && <>
+      <div className="md-side-actions">
+        <button type="button" onClick={()=>openInspector(true)}><Sparkles size={18}/>AI 设计助手</button>
+        <button type="button" onClick={()=>openInspector(false)}>属性</button>
+      </div>
+      <div className="md-current">当前选择　<strong>{itemLabel(active)}</strong></div>
+    </>}
+    <VisualSlot preview={direction && {direction,change}}/>
+    {active && <form className="md-request" onSubmit={e=>{e.preventDefault();openInspector(true)}}>
+      <input aria-label="设计要求" value={editor.chat.input} maxLength={240} autoComplete="off"
+        placeholder="说说你想怎么改…" disabled={draft.disabled}
+        onChange={e=>editor.setChat({...editor.chat,input:e.target.value})}/>
+      <button type="submit" className="md-primary" aria-label="打开设计助手" title="打开设计助手，核对后发送"><ArrowRight size={17}/></button>
+    </form>}
     <strong>{fields?.name.value || doc.project.name}</strong>
     <small>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate,
       fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</small>
@@ -130,16 +154,17 @@ export function DesignSlot() {
     </div>}
     {doc.paid?<PaidPanel preset={preset} dirty={draft.changes}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
   </section>
-  return <section className="md-design">
+  return <section className="md-design" data-overview={overview}>
     <style>{designCss}</style>
     <div className="md-tools md-actions">
-      <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
-      {overview && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
+      <strong>{overview ? '整套总览' : ledger ? '物料清单' : '单件设计'} · {all.length} 件</strong>
+      {(overview || ledger) && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
+      {overview && <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
-      <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
-      {!overview && active && doc.access.canWrite && !current(active).blocked &&
+      <ReviewPanel selectLayer={editor.select} active={overview || !visible.includes(active) ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
+      {!overview && !ledger && active && doc.access.canWrite && !current(active).blocked &&
         <button type="button" disabled={frozen || draft.dirty || !draft.design} onClick={()=>copy(active.sizeIndex)}>复制此件</button>}
-      {doc.access.canWrite && <div className="md-create">
+      {!overview && !ledger && doc.access.canWrite && <div className="md-create">
         {!!available?.length && <select aria-label="清单来源" value={rowId} disabled={frozen} onChange={e=>{setRowId(e.target.value);setPrintCount(undefined)}}>
           <option value="">独立新增</option>
           {available.map(r=><option key={r.id} value={r.id}>清单 {r.id} · {r.quantity} 份</option>)}
@@ -176,47 +201,35 @@ export function DesignSlot() {
       j.itemId===active.id && ['queued','dispatched','processing','unknown'].includes(j.status)) &&
       <p role="status">此件有在途任务。改稿、锁定或移除后，已派单项仍按回执结算，结果只归原版本。</p>}
     {active && <DraftNotice item={active} draft={draft} choose={choose}/>}
-    {!all.length ? <><p>尚无物料</p><VisualSlot/>{summary}</> : <div className="md-work" data-overview={overview}
-      data-left={overview || editor.left} data-right={editor.right}
+    {!all.length ? <><p>尚无物料</p><VisualSlot/>{summary}</> : <div className="md-work" data-overview={overview} data-ledger={ledger}
+      data-left={overview || ledger || editor.left} data-right={!ledger && editor.right}
       onKeyDown={e=>{
-        if (overview || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase()!=='z') return
+        if (overview || ledger || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase()!=='z') return
         e.preventDefault()
         if (e.shiftKey) editor.redo?.()
         else editor.undo?.()
       }}>
-      {(overview || editor.left) && <aside>
+      {(overview || ledger || editor.left) && <aside>
         <strong>物料清单 · {visible.length}</strong>
+        {overview && direction && <button type="button" className="md-hero-row" onClick={showVisual}>
+          <VisualArt direction={direction} wide/>项目主视觉
+        </button>}
         <div className="md-items">
-          {visible.map(i=><button key={i.id} ref={i===active?selectedRow:undefined} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
+          {visible.map(i=><button key={i.id} ref={i===active?selectedRow:undefined} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>ledger ? setSelected(i.id) : choose(i)}>
             <span aria-hidden="true"><DesignPreview item={i} design={draft.changes[i.id]?.design}/></span>
             <span>{itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small></span>
           </button>)}
         </div>
         {intent==='single' && active && !draft.disabled && <ProjectAssetsButton editor={editor}/>}
-        {!overview && active && draft.design && <TemplateShelf item={active} design={draft.design}
+        {overview && doc.access.canWrite && <button className="md-add" type="button" onClick={()=>setIntent('single')}><Plus size={16}/>添加物料</button>}
+        {!overview && !ledger && active && draft.design && <TemplateShelf item={active} design={draft.design}
           update={editor.update} disabled={draft.disabled}/>}
       </aside>}
-      {overview ? <section className="md-board">
-        <div className="md-tools">
-          <strong>设计画布</strong>
-          <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>
-          <button type="button" disabled={frozen || !doc.access.canWrite}
-            onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
-            {doc.state.layout==='list'?'切换网格':'切换主次'}</button>
-        </div>
-        <VisualSlot/>
-        {!visible.length && <p>当前筛选没有物料，请切换筛选范围</p>}
-        <div className="md-art-grid" style={{gridTemplateColumns:
-          'repeat(auto-fill,minmax(min(100%,'+Math.round((doc.state.layout==='list'?1.4:1.6)*zoom)+'px),1fr))'}}
-          data-primary={doc.state.layout==='list'}>
-          {visible.map(item=><button key={item.id} disabled={frozen} type="button" data-format={item.materialId}
-            aria-pressed={item===active} ref={item===active?focus:undefined}
-            onClick={()=>choose(item)} onDoubleClick={()=>choose(item)}>
-            <DesignPreview item={item} design={draft.changes[item.id]?.design}/>
-            <span>{itemLabel(item)}<small>{dimensions(item)} · {item.quantity} 份</small></span>
-            </button>)}
-        </div>
-      </section> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove} copy={copy} busy={busy}/>}
+      {ledger && active ? <DeliveryList rows={visible} active={active} select={setSelected} changes={draft.changes} disabled={frozen}/> : overview ?
+        <Overview rows={visible} active={active} changes={draft.changes} direction={direction}
+          disabled={frozen} select={setSelected} choose={choose} position={position} zoom={zoom}
+          reset={()=>setZoom(100)} showVisual={showVisual}
+          toggle={()=>void command('setLayout',{layout:doc.state.layout==='grid'?'list':'grid'})}/> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove} copy={copy} busy={busy}/>}
       {summary}
     </div>}
   </section>
