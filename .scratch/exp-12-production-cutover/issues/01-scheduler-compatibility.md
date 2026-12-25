@@ -51,3 +51,11 @@ T03 需显式注入独立的 YX_INSTANCE_CATALOG_TOKEN 和 YX_INSTANCE_WEB_PROXY
 - Node 24.15.0 和独立 PostgreSQL 17。临时 DSH_HOME，数据库仅监听独立 Unix socket。设置 YX_TEST_DATABASE_URL 指向可清空的测试库后，`node scripts/check.mjs --changed 7dc82aa` 通过 19 项，未执行 0 项。含调度器数据库测试、类型检查、构建和跨包检查，未执行全仓 PR 检查。依赖安装期间上游 DSH 声明的 Node 最低补丁版本高于本机，已记录引擎警告。
 - `node --test study-mock/server/test/{tenant-auth,desk-tenants,planning-student-a5,student-a5-render}.test.mjs` 通过 32 项。另运行 workspaces.test.mjs 的私稿与撤权测试 2 项、联网代理本地替身测试 4 项，均通过。
 - `node scripts/review-scope.mjs 7dc82aa` 共 9 条，未跟踪 0 条。去敏包装脚本另用离线 SSH 替身验证打包，两个入口均成功，仅验证归档和退出状态，未重跑线上命令。
+
+### 2026-12-25 · Devin 交叉评审补测
+
+在 `task/exp-12-review`（基准 `7d4a4b8`）补足非空目录的正向下载用例。只读目录与正式目录凭据同时配置时，默认实例可用只读凭据按清单下载合成插件包，返回 200 且内容一致。清单撤下后，保留同一文件及数据库替身记录，平台凭据仍能读取，只读凭据返回 404。两种目录凭据对已发布包的 POST 请求均返回 404。
+
+Node 24.15.0 下运行 `node --test services/spawner/test/{exp12-identity,production-catalog}.test.mjs` 通过 5/5，使用本机回环端口和临时文件。未改调度器运行逻辑，未重跑主机演练，未验证线上容器隔离、续签或账号状态。
+
+在独立 DSH_HOME、PostgreSQL 17 测试库（仅临时 Unix socket）下执行 `node scripts/check.mjs --changed 7d4a4b8`，19/19 通过，未跳过检查项。范围含 T06 的同批修订，未执行全仓 PR 检查。

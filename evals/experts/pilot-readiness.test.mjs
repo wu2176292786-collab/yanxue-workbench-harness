@@ -162,3 +162,28 @@ test('真实来源路径须通过灰度、整轮任务和接收凭据检查，�
   d.failureRef = 'stopped'
   assert.throws(report, /失败与/)
 })
+
+test('缺答允许空白工作表，禁止混入项目绑定、执行、复核或结算证据', () => {
+  const form = rehearsal()
+  for (const pair of form.records) for (const row of pair.runs) row.outcome = 'missing'
+  const report = () => pilot.report(form, raw, digest)
+  const summary = report()
+  assert.equal(summary.completedPairs, 0)
+  assert.equal(summary.accountedCredits, 0)
+  assert.equal(summary.settledCredits, null)
+  assert.equal(summary.pairs[0].C.outcome, 'missing')
+
+  const row = form.records[0].runs[0]
+  for (const [key, value] of Object.entries({
+    project: 'p_one', session: 'session', task: 'task', authorizationRef: 'grant',
+    calls: [{ name: 'study_get_project' }], attempts: [{ request: 'retry' }], vetoes: ['越权'],
+    requests: ['request'], ledger: [{ id: 'line', credits: 1 }], billingRef: 'bill', settledCredits: 0,
+    toolTraceRef: 'trace', acceptanceRef: 'accepted', failureRef: 'failed', actual: {}, scores: [0],
+    delivered: false, paused: true, systemBlock: true, finishedAtMs: 300, elapsedMs: 200,
+  })) {
+    row[key] = value
+    assert.throws(report, /缺答与已有记录矛盾/, key)
+    assert.throws(() => pilot.compare(form.records), /缺答与已有记录矛盾/, key)
+    row[key] = null
+  }
+})

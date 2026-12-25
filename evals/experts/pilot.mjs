@@ -189,11 +189,8 @@ function result(r, q, pack, seen) {
     }
   }
   if (r.outcome === 'missing') {
-    if (
-      ['task', 'startedAtMs', 'scores', 'ledger', 'requests', 'artifactRef', 'settledCredits'].some(
-        (k) => r[k] != null
-      )
-    )
+    // A missing run has only its identity and status. Bindings belong in slots.
+    if (Object.entries(r).some(([key, value]) => key !== 'group' && key !== 'outcome' && value != null))
       throw Error(id + ' 缺答与已有记录矛盾')
     return { outcome: r.outcome, pass: false, elapsedMs: null, credits: null, score: null, errors: ['缺答'] }
   }
