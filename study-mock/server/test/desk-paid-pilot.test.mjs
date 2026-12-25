@@ -181,3 +181,47 @@ test('来源含未核实的 SQLite 日志时不生成目标库', async t => {
   assert.equal(existsSync(f.target),false);
   assert.equal(readFileSync(f.source+'-shm','utf8'),'preserve');
 });
+
+test('迁移严格核实已派单的审批、原始金额类型与结果，保留未审批的取消报价', async t => {
+  const f=await fixture(t);
+  const id=await f.queue();
+  assert.equal((await service(f.app,f.A,'claim',worker)).json().id,id);
+  await f.app.close();
+  const db=new DatabaseSync(f.source);
+  t.after(()=>db.close());
+  const sent=JSON.parse(db.prepare('SELECT task FROM desk_paid').get().task);
+  const ready={...sent,status:'ready',receipt:'r1',actual:0.0144,
+    evidence:{receipt:'r1',charge:0.0144},result:'text-result'};
+  const change=db.prepare('UPDATE desk_paid SET task=?,receipt=?,output=?');
+  for (const patch of [
+    {approvedBy:undefined}, {sent:true}, {sent:'123'}, {result:true},
+    {actual:'10',evidence:{receipt:'r1',charge:'10'}},
+    {actual:true,evidence:{receipt:'r1',charge:true}},
+    {evidence:{charge:0.0144,receipt:'other'}}, {status:'cancelled'},
+  ]) {
+    change.run(JSON.stringify({...ready,...patch}),ready.receipt,Buffer.from('结果'));
+    assert.equal(f.migrate().status,1,JSON.stringify(patch));
+    assert.equal(existsSync(f.target),false);
+  }
+  change.run(JSON.stringify({...sent,status:'cancelled',approvedBy:undefined,sent:undefined}),null,null);
+  const migrated=f.migrate();
+  assert.equal(migrated.status,0,migrated.stderr);
+  assert.equal(JSON.parse(migrated.stdout).paid,1);
+});
+
+test('复核回执必须与任务一致，不接受另一个任务的收费记录', async t => {
+  const f=await fixture(t);
+  const id=await f.queue();
+  assert.equal((await service(f.app,f.A,'claim',worker)).json().id,id);
+  await f.app.close();
+  const db=new DatabaseSync(f.source);
+  t.after(()=>db.close());
+  const sent=JSON.parse(db.prepare('SELECT task FROM desk_paid').get().task);
+  const task={...sent,status:'closed',receipt:'original',actual:0.0144,
+    evidence:{receipt:'original',charge:0.0144}};
+  db.prepare('UPDATE desk_paid SET task=?,receipt=?').run(JSON.stringify(task),task.receipt);
+  db.prepare("INSERT INTO desk_reviews VALUES(1,?,'admin',?,'close','FIN-1','已核实账单无结果',?)")
+    .run(id,Date.now(),JSON.stringify({status:'closed',cost:{receipt:'foreign',charge:0.0144}}));
+  assert.equal(f.migrate().status,1);
+  assert.equal(existsSync(f.target),false);
+});

@@ -1,7 +1,7 @@
-"""Offline EXP-12 exercise for one confirmed pilot row and one accepted edit.
+"""Offline EXP-12 exercise for the confirmed personal pilot desks.
 
 Requires quiescent, private copies, externally verified tenant/project ownership,
-and both original HTTP save responses. Never merge unrelated rows or issue writes
+and authenticated before/after readbacks or save responses. Never merge unrelated rows or issue writes
 to an application. This does not authorize a production rollback.
 """
 from contextlib import closing
@@ -14,81 +14,216 @@ import sqlite3
 import tempfile
 
 
-def _open(path):
-    if not path.is_file() or path.is_symlink() or any(
-            os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+def _sidecars(path):
+    return [path.with_name(path.name + suffix) for suffix in ("-wal", "-shm", "-journal")]
+
+
+def _identity(path):
+    if not path.is_file() or path.is_symlink() or any(map(os.path.lexists, _sidecars(path))):
         raise ValueError("expected a standalone offline snapshot")
-    return closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True))
+    info = path.stat()
+    if info.st_nlink != 1:
+        raise ValueError("shared snapshot")
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size
 
 
-def _snapshot(db, key, tenant, project):
+def _open(path):
+    # Read quiescent copies without creating any SQLite journals alongside them.
+    return closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True))
+
+
+def _positive_integer(value):
+    return type(value) is int and 0 < value <= 2**53 - 1
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _object(raw):
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("ambiguous JSON")
+        return result
+
+    value = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(value, dict):
+        raise ValueError("expected JSON object")
+    return value
+
+
+def _canonical(state):
+    # Python equality aliases booleans to numbers, including in nested dicts.
+    return json.dumps(state, sort_keys=True, allow_nan=False)
+
+
+def _validate_task(task, tenant, receipt, output):
+    status = task.get("status")
+    if (status not in ("ready", "invalid", "rejected", "cancelled", "closed")
+            or "waiting" in task or (status == "closed" and "lateAt" in task)
+            or task.get("approvedBy", tenant) != tenant or task.get("receipt") != receipt):
+        raise ValueError("unresolved or foreign paid task")
+    if status == "cancelled":
+        if "sent" in task:
+            raise ValueError("cancelled quote already sent")
+    elif not _positive_integer(task.get("sent")) or task.get("approvedBy") != tenant:
+        raise ValueError("missing dispatch approval")
+    if status in ("cancelled", "rejected"):
+        if receipt is not None or any(k in task for k in ("actual", "evidence", "result")) or output is not None:
+            raise ValueError("unexpected settlement")
+        return
+    cost = task.get("evidence")
+    actual = task.get("actual")
+    if (not _text(receipt) or not isinstance(cost, dict) or cost.get("receipt") != receipt
+            or type(actual) not in (int, float) or not 0 < actual <= 2**53 - 1
+            or type(cost.get("charge")) not in (int, float) or cost["charge"] != actual):
+        raise ValueError("missing or inconsistent settlement")
+    if status == "ready" and (not _text(task.get("result")) or not output):
+        raise ValueError("missing paid result")
+
+
+# Match inspectDesk in store.ts. An unexpected column would otherwise be left
+# at its old value when copying updated desks into the previous release.
+_DESK = "CREATE TABLE desks ( project TEXT PRIMARY KEY, revision INTEGER NOT NULL, updatedAt INTEGER NOT NULL, state TEXT NOT NULL ) STRICT"
+_PAID = {
+    "desks": _DESK,
+    "desk_paid": ("CREATE TABLE desk_paid ( id TEXT PRIMARY KEY,project TEXT NOT NULL,task TEXT NOT NULL,"
+                  "topic TEXT NOT NULL, receipt TEXT UNIQUE,ref TEXT,output BLOB) STRICT"),
+    "desk_reviews": ("CREATE TABLE desk_reviews ( seq INTEGER PRIMARY KEY, task TEXT NOT NULL,actor TEXT NOT NULL,"
+                     "at INTEGER NOT NULL, action TEXT NOT NULL,ticket TEXT NOT NULL,reason TEXT NOT NULL,"
+                     "record TEXT NOT NULL) STRICT"),
+}
+for _name, _operation in (("desk_reviews_immutable", "UPDATE"), ("desk_reviews_retain", "DELETE")):
+    _PAID[_name] = (f"CREATE TRIGGER {_name} BEFORE {_operation} ON desk_reviews "
+                    "BEGIN SELECT RAISE(ABORT,'immutable'); END")
+
+
+def _snapshot(db, tenant, prefix, evidence):
     if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise ValueError("invalid pilot snapshot")
-    schema = dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL"))
-    row, = db.execute("SELECT project, revision, updatedAt, state FROM desks").fetchall()
-    if row[0] != key:
-        raise ValueError("unexpected project")
-    if schema.keys() == {"desks"}:
-        return row, None
-    if schema.keys() != {"desks", "desk_paid", "desk_reviews", "desk_reviews_immutable", "desk_reviews_retain"}:
+    schema = {name: " ".join(sql.split()) for name, sql in db.execute(
+        "SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL")}
+    if schema not in ({"desks": _DESK}, _PAID):
         raise ValueError("unexpected desk schema")
-    for trigger, operation in (("immutable", "UPDATE"), ("retain", "DELETE")):
-        name = "desk_reviews_" + trigger
-        expected = (f"CREATE TRIGGER {name} BEFORE {operation} ON desk_reviews "
-                    "BEGIN SELECT RAISE(ABORT,'immutable'); END")
-        if " ".join(schema[name].split()) != expected:
-            raise ValueError("unexpected review protection")
+    rows = {}
+    for key, revision, timestamp, raw in db.execute("SELECT project, revision, updatedAt, state FROM desks"):
+        project = key.removeprefix(prefix)
+        receipt = evidence.get(project)
+        if (key != prefix + project or not receipt or project in rows
+                or (revision, timestamp) != (receipt["revision"], receipt["updatedAt"])
+                or _canonical(_object(raw)) != _canonical(receipt["state"])):
+            raise ValueError("receipt mismatch")
+        rows[project] = (revision, timestamp, raw)
+    if rows.keys() != evidence.keys():
+        raise ValueError("missing desk")
+    if schema.keys() == {"desks"}:
+        return rows, None
     digest = sha256()
-    ids = set()
+    receipts = {}
     for order, job, owner, raw, topic, receipt, ref, output in db.execute(
             "SELECT rowid,* FROM desk_paid ORDER BY rowid"):
-        task = json.loads(raw)
-        if (owner != key or task["project"] != project or task["id"] != job
-                or task.get("approvedBy", tenant) != tenant or task.get("receipt") != receipt
-                or task.get("status") not in {"ready", "invalid", "rejected", "cancelled", "closed"}
-                or task.get("waiting") or (task["status"] == "closed" and task.get("lateAt"))):
+        task = _object(raw)
+        project = owner.removeprefix(prefix)
+        if (owner != prefix + project or project not in rows or task.get("project") != project
+                or not _text(job) or task.get("id") != job):
             raise ValueError("unresolved or foreign paid task")
-        ids.add(job)
+        _validate_task(task, tenant, receipt, output)
+        receipts[job] = receipt
         blob = sha256(output).hexdigest() if output is not None else None
-        digest.update(json.dumps([order, job, raw, topic, receipt, ref, blob]).encode())
+        digest.update(json.dumps([order, job, project, raw, topic, receipt, ref, blob]).encode())
     for review in db.execute("SELECT * FROM desk_reviews ORDER BY seq"):
-        if review[1] not in ids:
-            raise ValueError("orphaned review")
+        _, job, _, at, action, _, _, raw = review
+        record = _object(raw)
+        cost = record.get("cost")
+        if (not _positive_integer(at) or action not in ("close", "recheck")
+                or record.get("status") != ("closed" if action == "close" else "ready")
+                or not _text(receipts.get(job)) or not isinstance(cost, dict)
+                or cost.get("receipt") != receipts[job] or type(cost.get("charge")) not in (int, float)
+                or not 0 < cost["charge"] <= 2**53 - 1):
+            raise ValueError("orphaned or inconsistent review")
         digest.update(json.dumps(review).encode())
-    return row, (schema, digest.digest())
+    return rows, digest.digest()
 
 
-def recover_pilot(before, after, output, tenant, previous, saved):
-    project = previous["projectId"]
-    if not re.fullmatch(r"t_[0-9a-f]{16}", tenant) or not re.fullmatch(r"p_[0-9a-zA-Z]{1,40}", project):
-        raise ValueError("unknown identity")
-    if saved["projectId"] != project or saved["revision"] != previous["revision"] + 1:
-        raise ValueError("unexpected edit")
-    if saved["updatedAt"] <= previous["updatedAt"]:
-        raise ValueError("non-increasing timestamp")
-    history = []
-    for source, key, receipt in [(before, project, previous), (after, tenant + ":" + project, saved)]:
-        with _open(source) as db:
-            record, ledger = _snapshot(db, key, tenant, project)
-            history.append(ledger)
-        name, revision, timestamp, raw = record
-        if ((name, revision, timestamp) != (key, receipt["revision"], receipt["updatedAt"])
-                or json.loads(raw) != receipt["state"]):
-            raise ValueError("receipt mismatch")
-    if history[0] != history[1]:
-        raise ValueError("paid history changed, keep both snapshots")
-    expected = project, revision, timestamp, raw
-    with tempfile.TemporaryDirectory(dir=output.parent) as work:
-        staged = Path(work) / "desk.sqlite"
-        with _open(before) as source, closing(sqlite3.connect(staged)) as db:
-            source.backup(db)
-            db.execute("UPDATE desks SET revision=?, updatedAt=?, state=? WHERE project=?",
-                       (revision, timestamp, raw, project))
-            db.commit()
-        staged.chmod(0o600)
-        with _open(staged) as db:
-            if _snapshot(db, project, tenant, project) != (expected, history[0]):
-                raise ValueError("failed readback")
-        if any(os.path.lexists(str(output) + suffix) for suffix in ("-wal", "-shm", "-journal")):
-            raise FileExistsError("destination has database sidecars")
-        os.link(staged, output)
+def _index(records):
+    indexed = {}
+    if not isinstance(records, list) or not records:
+        raise ValueError("expected a nonempty list")
+    for record in records:
+        project = record.get("projectId") if isinstance(record, dict) else None
+        if not _text(project) or not re.fullmatch(r"p_[0-9a-zA-Z]{1,40}", project) or project in indexed:
+            raise ValueError("unknown or duplicate project")
+        indexed[project] = record
+    return indexed
+
+
+def _evidence(records, tenant, single):
+    indexed = _index(records)
+    for r in indexed.values():
+        if (not _positive_integer(r.get("revision")) or not _positive_integer(r.get("updatedAt"))
+                or not isinstance(r.get("state"), dict)):
+            raise ValueError("invalid readback")
+        if not single or "access" in r:
+            access = r.get("access")
+            if not isinstance(access, dict) or access.get("actorId") != tenant or access.get("role") != "owner":
+                raise ValueError("not the pilot owner")
+    return indexed
+
+
+def recover_pilot(before, after, output, tenant, previous, saved, *, owners=None):
+    """Publish a fresh old-key copy. Caller authenticates the responses and
+    verifies the same personal project owners at both capture points. Never
+    derive the evidence from the two SQLite files under comparison.
+    """
+    if not _text(tenant) or not re.fullmatch(r"t_[0-9a-f]{16}", tenant):
+        raise ValueError("unknown tenant")
+    # Preserve the narrower T03 exercise: two receipts for one accepted save.
+    single = owners is None and isinstance(previous, dict) and isinstance(saved, dict)
+    old = _evidence([previous] if single else previous, tenant, single)
+    new = _evidence([saved] if single else saved, tenant, single)
+    if old.keys() != new.keys():
+        raise ValueError("unexpected project change")
+    if single:
+        if saved["revision"] != previous["revision"] + 1:
+            raise ValueError("unexpected edit")
+    else:
+        expected = _index(owners)
+        if expected.keys() != old.keys() or any(
+                p.get("tenantId") != tenant or p.get("workspaceId") is not None or p.get("userId") is not None
+                for p in expected.values()):
+            raise ValueError("unexpected owner")
+
+    inputs = (before, after)
+    identities = tuple(map(_identity, inputs))
+    if output.resolve() in [p.resolve() for source in inputs for p in _sidecars(source)]:
+        raise ValueError("destination conflicts with a source sidecar")
+    with _open(before) as source, _open(after) as current:
+        original, ledger = _snapshot(source, tenant, "", old)
+        latest, changed = _snapshot(current, tenant, tenant + ":", new)
+        if ledger != changed:
+            raise ValueError("paid history changed, keep both snapshots")
+        edits = []
+        for project, (revision, timestamp, raw) in latest.items():
+            prior = original[project]
+            if prior == (revision, timestamp, raw):
+                continue
+            if revision <= prior[0] or timestamp <= prior[1]:
+                raise ValueError("unexpected change to desk history")
+            edits.append((revision, timestamp, raw, project))
+        with tempfile.TemporaryDirectory(dir=output.parent) as work:
+            staged = Path(work) / "desk.sqlite"
+            with closing(sqlite3.connect(staged)) as db:
+                source.backup(db)
+                db.executemany("UPDATE desks SET revision=?, updatedAt=?, state=? WHERE project=?", edits)
+                db.commit()
+            staged.chmod(0o600)
+            _identity(staged)
+            with _open(staged) as db:
+                if _snapshot(db, tenant, "", new) != (latest, ledger):
+                    raise ValueError("failed readback")
+            if identities != tuple(map(_identity, inputs)):
+                raise ValueError("source changed during recovery")
+            if any(map(os.path.lexists, _sidecars(output))):
+                raise FileExistsError("destination has database sidecars")
+            os.link(staged, output)
