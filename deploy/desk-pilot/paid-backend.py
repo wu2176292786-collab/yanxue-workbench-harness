@@ -1,6 +1,6 @@
 """Build only the changed service files from a clean paid release, retaining the frozen pilot adapter."""
 from pathlib import Path
-import subprocess,sys,tempfile
+import hashlib,subprocess,sys,tempfile
 here=Path(__file__).resolve().parent
 root=here.parents[1]
 out=Path(sys.argv[1]).resolve()
@@ -25,6 +25,13 @@ with tempfile.TemporaryDirectory() as tmp:
             a=text.index('  const path = process.env.YX_DESK_DB')
             b=text.index('  const unavailable =',a)
             gate=text[a:b]
-            if gate not in old: raise ValueError('pilot access gate changed')
+            # The local signed trial has a different gate. Only accept the reviewed source
+            # and always replace the entire gate with the frozen production adapter.
+            approved=git('show','f022815f9c06b2b2c4fec3b4d046d6b155bae94a:'+prefix+name).decode()
+            approved=approved[approved.index('  const path = process.env.YX_DESK_DB'):approved.index('  const unavailable =')]
+            if approved not in old or (gate != approved and hashlib.sha256(gate.encode()).hexdigest() != "cab10ce486b276e059e1194155e176eddda71dbb0f65af9e8097c6dd45c6db69"):
+                raise ValueError('pilot access gate changed')
             text=text[:a]+'  const {path,local,pilot,enabled,allowed,tenant} = deskAccess();\n'+text[b:]+'\nexport function deskAccess() {'+old.split('export function deskAccess() {')[1]
+        if 'YX_DESK_LOCAL_SIGNED' in text or 'signedLocal' in text:
+            raise ValueError('local trial gate must never be deployed')
         (d/name).write_text(text)
