@@ -16,7 +16,7 @@ type Session = {
 const initial:Session = {layer:'title',zoom:100,before:[],after:[]}
 
 // 服务端按白名单重建属性，JSON 字段顺序可能变化。
-function canonical(design?:Design) {
+export function canonical(design?:Design) {
   return JSON.stringify(design,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v)
 }

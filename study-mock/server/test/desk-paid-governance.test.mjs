@@ -123,3 +123,36 @@ test('结案后的首份迟到结果单独留存，恢复仍须管理员重读�
   assert.equal((await review(id,'recheck',next)).statusCode,200);
   assert.equal(get(id).status,'ready');assert.equal(x.records.length,1);
 });
+
+test('管理员查看账单满十分钟后，即使实扣未变也须重查再确认',async t=>{
+  const {x,review,disputed}=await trial(t),id=await disputed();
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const args={ticket:'FIN-612',reason:'已核实图片对应的超额账单'};
+  const {stamp}=(await review(id)).json();
+  now+=600_000;
+  assert.equal((await review(id,'close',{...args,stamp})).statusCode,409);
+  assert.equal((await x.top()).status,'unknown');
+  const fresh=(await review(id)).json();
+  assert.equal((await review(id,'close',{...args,stamp:fresh.stamp})).statusCode,200);
+  assert.equal((await x.top()).status,'closed');
+  assert.equal(x.records.length,1);
+});
+
+test('文案实扣即使唯一，缺少实际用量也不能结案或恢复',async t=>{
+  const {x,review,approve}=await trial(t);
+  x.fail=true;
+  x.usage={input:1000};
+  const id=await approve('text');
+  await x.step();
+  const view=(await review(id)).json();
+  assert.equal(view.charge,0.0144);
+  assert.equal(view.expectedCharge,null);
+  const args={stamp:view.stamp,ticket:'FIN-613',reason:'仅有实扣，缺少文案输出用量'};
+  for(const action of ['recheck','close'])assert.equal((await review(id,action,args)).statusCode,409);
+  assert.equal(view.canClose,false);
+  assert.equal((await x.top()).status,'unknown');
+  await x.work('paidQuote',{item:x.item,version:1,topic:'海河',mode:'text'},409);
+  await x.step();
+  assert.equal(x.records.length,1);
+});
