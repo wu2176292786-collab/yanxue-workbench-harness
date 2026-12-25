@@ -30,3 +30,7 @@ bash deploy/desk-pilot/test-paid.sh "$BASE" "$STABLE_TGZ" "$TRIAL_TGZ"
 ```
 
 第一行会还原并逐字节核对 0.4.12 覆盖文件。第三行仅用独立临时数据库及本地事件流测试，不能代替线上消费回执检查。
+
+## 0.4.15 隔离复核
+
+沿用上文流程，管理副本还需包含冻结的 src/credits/ingest.ts。仅本地使用 test-paid.sh 启动临时数据库、独立事件流和假上游，实跑网关、费用归集和积分账本。管理端路径为 /admin/plugins/desk-review。管理服务的 YX_DESK_REVIEW_URL 只指向研学后端内部服务，不允许重定向。管理和研学后端使用独立 YX_DESK_REVIEW_TOKEN，禁止下发工作台。网关和管理服务的 YX_DESK_GATEWAY_KEY_HASH 对应试点账号当前虚拟密钥的摘要，轮换后需要重新核实。未批准上线，禁止用普通上传入口发布。

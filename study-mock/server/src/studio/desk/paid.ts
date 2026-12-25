@@ -1,3 +1,4 @@
+import {approveItem,consumeItem,type Batch} from './desk-approval.ts';
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
@@ -12,13 +13,13 @@ import type {DeskContext} from './types.ts';
 
 type Store=ReturnType<typeof openDesk>;
 type Mode='text'|'base'|'edit';
-type Status='quoted'|'queued'|'sent'|'checking'|'ready'|'invalid'|'rejected'|'unknown'|'cancelled';
+type Status='closed'|'quoted'|'queued'|'sent'|'checking'|'ready'|'invalid'|'rejected'|'unknown'|'cancelled';
 const models={text:'MiniMax-M3.1-Flash',base:'gpt-image-2.6-flare',edit:'gpt-image-2.6-sunburst'};
 const rates={text:[12,48],base:[10],edit:[10]} as const;
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 type Task={id:string; project:string; item:string; version:number; mode:Mode; model:string; size:string;
   cap:number; status:Status; prompt:string; fingerprint:string; created:number; sent?:number;
-  approvedBy?:string; approvedAt?:number; invalidOutput?:boolean;
+  batch?:Batch;approvedBy?:string; approvedAt?:number; invalidOutput?:boolean;
   waiting?:'result'|'receipt'; evidence?:Reply;
   receipt?:string; actual?:number; reason?:string; result?:string; source?:string};
 type Snapshot={ctx:DeskContext; file:(id:string,version:string)=>string;revision:number};
@@ -64,7 +65,7 @@ function calculate(s:Pick<Snapshot,'ctx'>,id:string,version:number,mode:Mode,top
     (ref?'在提供的底图基础上调整，保留主体与构图。':'绘制研学活动印刷品的无字插画底图。')+
     (item.materialId==='banner'?'只画适合放在长条幅两端的装饰小景，留白，非整幅成品。':'主体避开标题区，保留排版留白。')+
     '不画文字、二维码、商标或真实人物。')+'设计要求：'+topic.trim();
-  const fingerprint=digest(JSON.stringify([ctx.project.projectId,ctx.access.actorId,id,version,design,visuals(ctx.state).at(-1),ctx.brief.fields,mode,spec,prompt,models[mode],rates[mode]]));
+  const fingerprint=digest(JSON.stringify([ctx.project.projectId,ctx.access.actorId,id,version,design,item.rowId,item.quantity,item.sizeIndex,item.rowId?ctx.sheetRows.find(r=>r.id===item.rowId):null,visuals(ctx.state).at(-1),ctx.brief.fields,mode,spec,prompt,models[mode],rates[mode]]));
   return {id,version,mode,model:models[mode],size:spec,prompt,fingerprint,cap:mode==='text'?1:10,source:ref?.id};
 }
 
@@ -122,7 +123,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       const item=items(s.ctx.state).find(i=>i.id===t.item);
       const v=item?.versions.find(v=>v.version===t.version);
       if(!v||v.blocked||!visible(s.ctx.assets,v.design))return null;
-      const {fingerprint,receipt,project,source,evidence,approvedBy,waiting,invalidOutput,...row}=t;
+      const {batch,fingerprint,receipt,project,source,evidence,approvedBy,waiting,invalidOutput,...row}=t;
       return {...row,label:'#'+String(item!.number).padStart(3,'0')+' '+item!.name,stale:item?.removedAt!=null||current(item!).version!==t.version||item?.status!=='editing'
         ||!sourceCurrent(s.ctx,item!)||changesFor(s.ctx,item!).length>0,
         expired:t.status==='quoted'&&!active(t,s)};
@@ -172,7 +173,9 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       if(t.status!=='quoted')return;
       if(s.revision!==store.load(project).revision)conflict();
       if(!active(t,s)||available()<t.cap||Date.now()-heartbeat>=30000||list().some(j=>pending.includes(j.status)))deny('报价、余额或连接已变化，请核实后再提交');
-      t.approvedBy=s.ctx.access.actorId;t.approvedAt=Date.now();t.status='queued';save(t);
+      t.approvedBy=s.ctx.access.actorId;t.approvedAt=Date.now();
+      if(t.mode!=='text')t.batch=approveItem(s.ctx,t);
+      t.status='queued';save(t);
     });
   }
   function auth(req:FastifyRequest){
@@ -206,7 +209,12 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     return store.transaction(()=>{
       if(get(t.id).task.status!=='queued')return {};
       if(store.load(t.project).revision!==s.revision||!active(t,s)){t.status='cancelled';save(t);return {}}
-      t.status='sent';t.sent=Date.now();save(t);
+      const at=Date.now();
+      if(t.mode!=='text'){
+        try{t.batch=consumeItem(s.ctx,t,t.batch,at)}
+        catch{t.status='cancelled';t.reason='单件批准已失效，未派单';save(t);return {}}
+      }
+      t.status='sent';t.sent=at;save(t);
       return {id:t.id,mode:t.mode,model:t.model,prompt:t.prompt,size:t.size,reference};
     });
   });
@@ -216,7 +224,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
   }
   app.post(route+'/result',{bodyLimit:24*1024*1024},async(req)=>{
     auth(req);
-    const input=req.body as {id:string;data?:string;ref?:string;rejection?:string};
+    const input=req.body as {id:string;data?:string;rejection?:string};
     const {task:t}=get(input.id);
     if(!awaitingResult(t))return {accepted:false};
     let data:Buffer|undefined;
@@ -224,7 +232,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       'image_quota_exhausted','model_not_allowed'].includes(input.rejection??'');
     if(input.data)try {
       if(t.mode==='text'){
-        if(!/^[\w.-]{8,150}$/.test(input.ref??'')||typeof input.data!=='string'||!input.data.trim()||input.data.length>4096)throw Error('text');
+        if(typeof input.data!=='string'||!input.data.trim()||input.data.length>4096)throw Error('text');
         data=Buffer.from(input.data);
       }else{
         const image=sharp(Buffer.from(input.data,'base64'),{limitInputPixels:33554432});
@@ -243,7 +251,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
         t.status='unknown';t.waiting='result';t.reason='没有取得可验证的结果，请先核账，禁止重发';
       }else{
         t.status='checking';t.invalidOutput=!data;
-        db.prepare('UPDATE desk_paid SET output=?,ref=? WHERE id=?').run(data??null,t.mode==='text'&&typeof input.ref==='string'?input.ref:null,t.id);
+        db.prepare('UPDATE desk_paid SET output=?,ref=? WHERE id=?').run(data??null,null,t.id);
       }
       save(t);
       return {accepted:true};
@@ -265,6 +273,53 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     }
     save(t);
   }
+  async function lookup(t:Task){
+    return billing<Reply>({id:t.id,model:t.model,sent:t.sent}).catch(()=>null);
+  }
+  const reviewKey=env.YX_DESK_REVIEW_TOKEN??'';
+  db.exec(`CREATE TABLE IF NOT EXISTS desk_reviews (
+    seq INTEGER PRIMARY KEY, task TEXT NOT NULL,actor TEXT NOT NULL,at INTEGER NOT NULL,
+    action TEXT NOT NULL,ticket TEXT NOT NULL,reason TEXT NOT NULL,record TEXT NOT NULL) STRICT;
+    CREATE TRIGGER IF NOT EXISTS desk_reviews_immutable BEFORE UPDATE ON desk_reviews BEGIN SELECT RAISE(ABORT,'immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS desk_reviews_retain BEFORE DELETE ON desk_reviews BEGIN SELECT RAISE(ABORT,'immutable'); END;`);
+  app.post(route+'/review',{bodyLimit:4096},async(req,reply)=>{
+    const supplied=Buffer.from(String(req.headers['x-desk-review']??''));
+    if(!allowed(req)||!/^[a-f0-9]{64}$/.test(reviewKey)||[worker,token].includes(reviewKey)||
+       supplied.length!==64||!timingSafeEqual(supplied,Buffer.from(reviewKey)))throw new HttpError(404,'not_found','未开放');
+    reply.header('Cache-Control','private, no-store');
+    const {id,actor,action,ticket,reason,stamp}=(req.body??{}) as Record<string,string>;
+    if(!id||!actor||!/^[-\w]{3,96}$/.test(actor))return deny('请核对账号及任务号');
+    const {task:t}=get(id);
+    if(t.status!=='unknown'||!t.sent||t.approvedBy!==req.tenant?.sub)return deny('此任务不在待核实名单中');
+    const cost=await lookup(t);
+    const amount=cost?.charge;
+    const receipt=cost?.receipt;
+    return store.transaction(()=>{
+      if(JSON.stringify(get(id).task)!==JSON.stringify(t))return deny('任务有变，请重新查看');
+      const unique=!!receipt&&(!t.receipt||receipt===t.receipt)&&
+        !db.prepare('SELECT 1 FROM desk_paid WHERE receipt=? AND id<>?').get(receipt,id);
+      const evidenced=unique&&typeof amount==='number'&&Number.isFinite(amount)&&amount>0&&
+        (cost?.uncovered??0)===0;
+      const output=!!db.prepare('SELECT 1 FROM desk_paid WHERE id=? AND output IS NOT NULL').get(id);
+      const canRecheck=!!(evidenced&&cost&&matchesQuote(t,cost)&&output);
+      const canClose=evidenced&&!canRecheck;
+      const expected=digest(JSON.stringify([actor,t,cost,canClose,canRecheck]));
+      if(action==='inspect')return {id,stamp:expected,model:t.model,cap:t.cap,charge:amount??null,
+        recorded:t.actual??null,reason:t.reason,output,canClose,canRecheck};
+      if(!action||!stamp||expected!==stamp||!ticket||!/^[-A-Za-z0-9_]{4,60}$/.test(ticket)||
+        typeof reason!=='string'||reason.trim().length<6||reason.length>180||privateTopic(reason)||
+        !(action==='close'?canClose:action==='recheck'&&canRecheck)||!receipt||!cost)return deny('凭据不全或已变化，请重新查账');
+      const before={status:t.status,reason:t.reason,evidence:t.evidence};
+      if(action==='recheck')settle(t,{...cost,receipt});
+      else{
+        t.status='closed';t.evidence=cost;t.receipt=receipt;t.actual=amount;
+        delete t.waiting;t.reason='管理员已登记账差并结案，按原账单保留费用，未退款或重新生成';save(t);
+      }
+      db.prepare('INSERT INTO desk_reviews(task,actor,at,action,ticket,reason,record) VALUES(?,?,?,?,?,?,?)')
+        .run(id,actor,Date.now(),action,ticket,reason.trim(),JSON.stringify({before,cost,status:t.status}));
+      return {id,status:t.status,charge:t.actual};
+    });
+  });
   async function check(){
     const t=list().find(t=>['checking','sent','queued'].includes(t.status)||t.waiting==='receipt');
     if(!t)return;
@@ -273,8 +328,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       return;
     }
     if(t.status==='checking'||t.waiting==='receipt'){
-      const ref=db.prepare('SELECT ref FROM desk_paid WHERE id=?').get(t.id)?.ref;
-      const cost=await billing<Reply>({id:t.id,model:t.model,sent:t.sent,ref}).catch(()=>null);
+      const cost=await lookup(t);
       const latest=get(t.id).task;
       if(latest.status!==t.status||latest.waiting!==t.waiting)return;
       if(typeof cost?.receipt==='string'&&cost.receipt){

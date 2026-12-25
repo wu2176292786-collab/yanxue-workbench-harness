@@ -4,7 +4,7 @@ import type {QuotePreset} from './quotes.ts'
 import {useDesk} from './context.tsx'
 
 const names={text:'文案',base:'底图',edit:'改图'}
-const labels={quoted:'待确认',queued:'已排队',sent:'正在生成',checking:'正在核账',invalid:'结果不合格',rejected:'未受理',unknown:'待核实',ready:'已完成',cancelled:'已取消'}
+const labels={closed:'账差已登记',quoted:'待确认',queued:'已排队',sent:'正在生成',checking:'正在核账',invalid:'结果不合格',rejected:'未受理',unknown:'待核实',ready:'已完成',cancelled:'已取消'}
 interface Task{
   id:string;item:string;label:string;version:number;mode:keyof typeof names;status:keyof typeof labels
   cap:number;actual?:number;result?:string;model:string;size:string;prompt:string;reason?:string;stale:boolean;expired:boolean

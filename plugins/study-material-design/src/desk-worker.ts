@@ -22,12 +22,13 @@ export async function paidStep(env:Env,signal:AbortSignal) {
   const job=await post(env,'claim',{},signal) as Ticket
   if (!job.id) return
   const {id,mode,model,prompt,size,reference}=job
-  let result:{data?:string;ref?:string;rejection?:string}={}
+  let result:{data?:string;rejection?:string}={}
   try {
     if(!/^[\da-f-]{36}$/.test(id)||!Object.hasOwn(models,mode)||model!==models[mode]||
        typeof prompt!=='string'||!prompt||prompt.length>600||!!reference!==(mode==='edit')||
        (mode!=='text'&&!['1536x1024','1024x1536'].includes(size)))throw Error('任务不匹配')
     const headers:Record<string,string>={authorization:'Bearer '+env.key,'idempotency-key':id}
+    if(mode==='text')headers['x-yx-desk']='v1'
     let body:FormData|string
     if(mode==='edit'){
       body=new FormData()
@@ -58,7 +59,7 @@ export async function paidStep(env:Env,signal:AbortSignal) {
     const data=await res.json() as {id?:string;choices?:{message?:{content?:string}}[];data?:{b64_json?:string}[]}
     if(mode==='text'){
       const text=data.choices?.[0]?.message?.content
-      if(typeof text==='string'&&text.trim()&&text.length<=4096)result={data:text,ref:data.id}
+      if(typeof text==='string'&&text.trim()&&text.length<=4096)result={data:text}
     }else if(data.data?.length===1){
       const png=data.data[0]?.b64_json
       if(typeof png==='string'&&png.length<=23*1024*1024)result={data:png}

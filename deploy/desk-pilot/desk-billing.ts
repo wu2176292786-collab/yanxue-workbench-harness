@@ -5,14 +5,18 @@ import type {SpawnerConfig} from '../config.ts';
 import {RedisClient} from '../../../image-quota/src/redis.ts';
 import {bound,scopedToken,type DeskPilot} from './desk-pilot.ts';
 
-const ids=['MiniMax-M3.1-Flash','gpt-image-2.6-flare','gpt-image-2.6-sunburst'];
+const textModel='MiniMax-M3.1-Flash';
+const ids=[textModel,'gpt-image-2.6-flare','gpt-image-2.6-sunburst'];
 export function billingAuth(header:string|undefined,p:DeskPilot,common:string){
   const token=process.env.YX_DESK_BILLING_TOKEN??'';
   return /^[0-9a-f]{64}$/.test(token)&&token!==common&&token!==process.env.YX_DESK_WORKER_TOKEN&&token!==p.token&&scopedToken(header,{...p,token});
 }
 
 export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,input:Record<string,unknown>) {
-  if(!config.credits.enabled||!await bound(pool,p))throw Error('inactive');
+  if(!config.credits.enabled||!await bound(pool,p,typeof input.id==='string'))throw Error('inactive');
+  const hash=process.env.YX_DESK_GATEWAY_KEY_HASH??'';
+  if(!/^[a-f0-9]{64}$/.test(hash)||!(await pool.query(
+    'SELECT 1 FROM user_key_hashes WHERE user_id=$1 AND key_hash=$2',[p.user,hash])).rowCount)throw Error('account binding');
   if(!Object.keys(input).length) {
     const prices=await pool.query('SELECT model,kind,image_credits,input_credits_per_mtok,output_credits_per_mtok FROM credit_pricing WHERE model=ANY($1::text[])',[ids]);
     const wallet=await pool.query(`SELECT balance_credits-reserved_credits+
@@ -25,36 +29,34 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
     }
     return {rates,available:Number(wallet.rows[0]?.available??0)};
   }
-  const {id,model,sent,ref}=input;
+  const {id,model,sent}=input;
   if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||typeof model!=='string'||!ids.includes(model)||
     typeof sent!=='number'||!Number.isSafeInteger(sent)||sent>Date.now()+5000||sent<=0)return {};
-  let key:string;
-  if(model===ids[0]){
-    if(typeof ref!=='string'||!/^[-\w.]{8,150}$/.test(ref))return {};
-    key='litellm:'+ref;
-  }else{
+  const isText=model===textModel;
+  const args=[p.user,p.tenant,model,sent];
+  const base=`SELECT id,price_credits,input_tokens,output_tokens,uncovered_credits FROM credit_ledger
+    WHERE user_id=$1 AND tenant_id=$2 AND kind='consume' AND model=$3
+    AND created_at>=to_timestamp($4::float8/1000)-interval '5 seconds'`;
+  let refs:string[]=[];
+  if(isText){
     const redis=new RedisClient({url:config.usage.redisUrl});
-    const idem=createHash('sha256').update(id).digest('hex').slice(0,32);
-    const matches:string[]=[];
     try{
-      const events=await redis.command(['XRANGE',config.credits.imageStreamKey,String(sent-5000),'+','COUNT',1000]);
-      if(!Array.isArray(events)||events.length===1000)return {};
-      for(const row of events){
-        if(!Array.isArray(row)||typeof row[0]!=='string'||!Array.isArray(row[1]))continue;
-        const fields=new Map();
-        for(let i=0;i<row[1].length;i+=2)fields.set(row[1][i],row[1][i+1]);
-        if(fields.get('idem')===idem&&fields.get('model')===model&&Number(fields.get('count'))===1)matches.push(row[0]);
-      }
+      const saved=await redis.command(['GET','yx:desk:v1:'+id]);
+      if(typeof saved!=='string'||saved==='pending')return {};
+      const binding=JSON.parse(saved);
+      if(binding.hash!==hash||binding.model!==model||!Array.isArray(binding.refs)||
+         binding.refs.length>2||!binding.refs.every((v:unknown)=>typeof v==='string'&&/^[\w.:/-]{1,200}$/.test(v)))return {};
+      refs=binding.refs;
     }finally{await redis.close()}
-    if(matches.length!==1)return {};
-    key='image:'+matches[0];
   }
-  const r=await pool.query(`SELECT id,price_credits,input_tokens,output_tokens,uncovered_credits FROM credit_ledger
-    WHERE user_id=$1 AND tenant_id=$2 AND kind='consume' AND source=$3 AND model=$4 AND idempotency_key=$5
-      AND created_at>=to_timestamp($6::float8/1000)-interval '5 seconds'
-      AND (source='text_token' OR image_count=1)`,[p.user,p.tenant,model===ids[0]?'text_token':'image_count',model,key,sent]);
+  // Refuse ambiguous references, including cases where both upstream ids billed separately.
+  const r=isText?await pool.query(base+` AND source='text_token' AND ref_id=ANY($5::text[])
+    AND idempotency_key='litellm:'||ref_id LIMIT 2`,[...args,refs]):
+    await pool.query(base+` AND source='image_count' AND detail->>'deskEvent'=$5
+      AND idempotency_key='image:'||(detail->>'streamId') AND image_count=1 LIMIT 2`,
+      [...args,createHash('sha256').update(id).digest('hex').slice(0,32)]);
   if(r.rowCount!==1)return {};
   const row=r.rows[0];
   return {receipt:String(row.id),charge:Number(row.price_credits),uncovered:Number(row.uncovered_credits),
-    ...(model===ids[0]?{input:Number(row.input_tokens),output:Number(row.output_tokens)}:{})};
+    ...(isText?{input:Number(row.input_tokens),output:Number(row.output_tokens)}:{})};
 }

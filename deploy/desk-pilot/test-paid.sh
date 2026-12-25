@@ -9,18 +9,20 @@ test -f "$OLD" && test -f "$NEXT"
 python3 "$here/paid-overlay.py" "$1" "$LAB/delta"
 mkdir "$LAB/lab"
 cp -RP "$1" "$LAB/lab/spawner"
-for pkg in shared gateway-front image-quota; do ln -s "$1/../$pkg" "$LAB/lab/$pkg"; done
+cp -RP "$here/../../services/gateway-front" "$LAB/lab/gateway-front"
+for pkg in shared image-quota; do ln -s "$1/../$pkg" "$LAB/lab/$pkg"; done
 cd "$LAB/lab/spawner"
 cp -R "$LAB/delta/src/." src/
 cp "$here/integration.mjs" test/desk-pilot.test.mjs
 cp "$here/pilot-install.mjs" test/
 sed 's|platform/plugin-package.ts|platform/desk-package.ts|' test/platform.test.mjs > test/desk-package.test.mjs
 cp "$here/check-billing.mjs" test/
-sed -i.bak -e 's/0\.4\.12/0.4.14/g' -e '/await platform.init();/a\
-    await (await import("./check-billing.mjs")).checkBilling({origin,pool,config,target,other,fresh,calls,privateToken,common});
+sed -i.bak -e 's/0\.4\.12/0.4.15/g' -e '/const privileged=await cookie(admin),ordinary=await cookie(other);/a\
+    await (await import("./check-billing.mjs")).checkBilling({origin,pool,config,target,other,fresh,calls,privateToken,common,privileged,ordinary});
 ' test/desk-pilot.test.mjs
-export YX_DESK_WORKER_TOKEN="$(openssl rand -hex 32)" YX_DESK_BILLING_TOKEN="$(openssl rand -hex 32)"
+export YX_DESK_REVIEW_TOKEN="$(openssl rand -hex 32)" YX_DESK_WORKER_TOKEN="$(openssl rand -hex 32)" YX_DESK_BILLING_TOKEN="$(openssl rand -hex 32)"
 npm run typecheck
+node_modules/.bin/tsc -p ../gateway-front/tsconfig.json --noEmit --typeRoots "$PWD/node_modules/@types"
 initdb -D "$LAB/db" -A trust -U "$(whoami)" -E UTF8 --locale=C > "$LAB/init.log"
 pg_ctl -D "$LAB/db" -o "-h '' -k $LAB -p 58813" -l "$LAB/db.log" start
 trap 'pg_ctl -D "$LAB/db" -m fast stop' EXIT

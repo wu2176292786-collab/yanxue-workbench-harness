@@ -225,7 +225,7 @@ function forwardedHeaders(req: IncomingMessage, id: string): Record<string, stri
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
-    if (HOP_BY_HOP.has(name) || name === "x-yx-a5-time" || name === "x-yx-a5-dispatch") continue;
+    if (HOP_BY_HOP.has(name) || name === "x-yx-desk" || name === "x-yx-a5-time" || name === "x-yx-a5-dispatch") continue;
     headers[name] = Array.isArray(value) ? value.join(", ") : value;
   }
   headers["x-request-id"] = id;
@@ -528,6 +528,9 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
 
 
   // 生图记账事件出口：与配额共用 Redis；测试可注入。
+  const deskHash=process.env.YX_DESK_GATEWAY_KEY_HASH;
+  const deskRedis=deskHash&&/^[a-f0-9]{64}$/.test(deskHash)&&config.creditEvents
+    ?new RedisClient({url:config.creditEvents.redisUrl}):null;
   let creditSink: CreditEventSink | null = deps.creditSink ?? null;
   let creditRedis: RedisClient | null = null;
   if (!sharedStream && !creditSink && config.creditEvents) {
@@ -1203,6 +1206,20 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
   ): Promise<void> {
     const upstreamUrl = `${config.upstreamBase}${req.url ?? "/"}`;
     const headers = forwardedHeaders(req, id);
+    // The opt-in single-item pilot uses the same admission, authentication and credit path.
+    // Keep the join independent of the worker-reported response id. No prompts in Redis.
+    let receiptKey:string|undefined;
+    if(headerValue(req,'x-yx-desk')==='v1'){
+      const task=headerValue(req,'idempotency-key')??'';
+      if(!deskRedis||!key||!body||req.url!=='/v1/chat/completions'||req.method!=='POST'||
+         createHash('sha256').update(key).digest('hex')!==deskHash||
+         !/^[a-f0-9-]{36}$/.test(task)||jsonModel(body)!=='MiniMax-M3.1-Flash'||JSON.parse(body.toString()).stream!==false){
+        sendError(res,{status:403,code:'model_not_allowed',details:{}},id);return;
+      }
+      receiptKey='yx:desk:v1:'+task;
+      const ok=await deskRedis.command(['SET',receiptKey,'pending','NX','EX',2592000]);
+      if(ok!=='OK'){sendError(res,{status:409,code:'invalid_request',details:{}},id);return}
+    }
     let upstream: Response;
     try {
       upstream = await fetch(upstreamUrl, {
@@ -1242,6 +1259,25 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
       if (remaining !== null) headersOut["x-yanxue-budget-remaining-cny"] = remaining;
     }
 
+    if(receiptKey&&deskRedis){
+      const chunks:Buffer[]=[];
+      let size=0;
+      if(upstream.body)for await(const chunk of Readable.fromWeb(upstream.body as never)){
+        size+=chunk.length;
+        if(size>1024*1024)throw Error('oversize desk response');
+        chunks.push(Buffer.from(chunk));
+      }
+      const bytes=Buffer.concat(chunks);
+      const refs=[upstream.headers.get('x-litellm-call-id'),jsonString(bytes,'id')]
+        .filter((v):v is string=>typeof v==='string'&&/^[\w.:/-]{1,200}$/.test(v));
+      if(refs.length){
+        const record=JSON.stringify({refs:[...new Set(refs)],hash:deskHash,model:'MiniMax-M3.1-Flash'});
+        await deskRedis.command(['SET',receiptKey,record,'XX','EX',2592000]);
+      }
+      delete headersOut['content-encoding'];
+      headersOut['content-length']=String(bytes.length);
+      res.writeHead(upstream.status,headersOut);res.end(bytes);return;
+    }
     res.writeHead(upstream.status, headersOut);
     if (!upstream.body) {
       res.end();
@@ -1271,6 +1307,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
         server.closeIdleConnections();
       });
       await quotaRedis?.close().catch(() => undefined);
+      if (deskRedis) await deskRedis.close().catch(()=>undefined);
       if (creditRedis) await creditRedis.close().catch(() => undefined);
       else await creditSink?.close?.().catch(() => undefined);
     },
