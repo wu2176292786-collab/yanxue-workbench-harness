@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { pilotKind } from '../../plugins/study-experts/src/host/pilot.ts'
 import { cases } from './cases.mjs'
-import { checkBudget, checkedRecords, validateRound, worksheet } from './pilot-readiness.mjs'
+import { checkBudget, checkedRecords, rejected, validateRound, worksheet } from './pilot-readiness.mjs'
 import { extra } from './extended.mjs'
 
 export { checkBudget }
@@ -152,25 +152,11 @@ function inspectCalls(row, pack) {
   return { errors, blocked, sideEffect }
 }
 
-function rejected(r) {
-  return r.outcome === 'failed' && (r.requests == null || (Array.isArray(r.requests) && !r.requests.length))
-}
 const submittedRun = (r) => r.outcome !== 'missing' && !rejected(r)
 
 function result(r, q, pack, seen) {
   const id = q.id + '/' + r.group
   if (rejected(r)) {
-    if (
-      !filled(r.failureRef) ||
-      r.scores != null ||
-      r.actual != null ||
-      r.artifactRef != null ||
-      r.settledCredits != null ||
-      r.billingRef != null ||
-      (r.ledger != null && !(Array.isArray(r.ledger) && !r.ledger.length)) ||
-      (r.calls != null && !(Array.isArray(r.calls) && !r.calls.length))
-    )
-      throw Error(id + ' 提交失败与凭证矛盾')
     for (const k of ['project', 'session', 'task', 'authorizationRef'])
       if (r[k] != null) unique(seen, k, r[k], id)
     const timed =

@@ -65,7 +65,7 @@ async function fixture(t) {
     assert.equal((await command('paidConfirm',approval)).status,'queued');
     return q.id;
   }
-  return {...f,source,target,migrate,queue};
+  return {...f,source,target,migrate,queue,item};
 }
 
 test('排队任务使迁移中止，停用新派单后启动和读取均不改变批准状态', async t => {
@@ -222,6 +222,42 @@ test('复核回执必须与任务一致，不接受另一个任务的收费记�
   db.prepare('UPDATE desk_paid SET task=?,receipt=?').run(JSON.stringify(task),task.receipt);
   db.prepare("INSERT INTO desk_reviews VALUES(1,?,'admin',?,'close','FIN-1','已核实账单无结果',?)")
     .run(id,Date.now(),JSON.stringify({status:'closed',cost:{receipt:'foreign',charge:0.0144}}));
+  assert.equal(f.migrate().status,1);
+  assert.equal(existsSync(f.target),false);
+});
+
+test('采购单价、供应商结算价和毛利不能进入付费设计要求',async t=>{
+  const f=await fixture(t);
+  for (const topic of ['采购单价：200元/人','供应商结算价：120元/人','本团毛利：3000元']) {
+    const r=await f.post(2,'paidQuote',{item:f.item,version:1,mode:'text',topic});
+    assert.equal(r.statusCode,400);
+    assert(!r.body.includes(topic));
+  }
+  assert.deepEqual((await f.get()).json().paid.history,[]);
+});
+
+test('重复的派单、嵌套金额或复核回执字段均使迁移中止，转义拼写也不能绕过',async t=>{
+  const f=await fixture(t);
+  const id=await f.queue();
+  assert.equal((await service(f.app,f.A,'claim',worker)).json().id,id);
+  await f.app.close();
+  const db=new DatabaseSync(f.source);
+  t.after(()=>db.close());
+  const sent=JSON.parse(db.prepare('SELECT task FROM desk_paid').get().task);
+  const task=JSON.stringify({...sent,status:'closed',receipt:'r1',actual:0.0144,
+    evidence:{receipt:'r1',charge:0.0144}});
+  const update=db.prepare('UPDATE desk_paid SET task=?,receipt=?');
+  for (const raw of [
+    task.replace('{','{"status":"sent",'),
+    task.replace('"charge":',String.raw`"ch\u0061rge":42,"charge":`),
+  ]) {
+    update.run(raw,'r1');
+    assert.equal(f.migrate().status,1);
+    assert.equal(existsSync(f.target),false);
+  }
+  update.run(task,'r1');
+  db.prepare("INSERT INTO desk_reviews VALUES(1,?,'admin',?,'close','FIN-1','已核对',?)")
+    .run(id,Date.now(),'{"status":"closed","cost":{"receipt":"other","receipt":"r1","charge":0.0144}}');
   assert.equal(f.migrate().status,1);
   assert.equal(existsSync(f.target),false);
 });
