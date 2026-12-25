@@ -63,8 +63,9 @@ export function changeStyle(design: Design, layer: ElementLayer, patch: Partial<
 export function alignLayer(design:Design, layer:ElementLayer, align:LayerStyle['align'], item?:Format) {
   return changeStyle(design,layer,{align,x:{left:8,center:50,right:92}[align]},item)
 }
-export function switchTemplate(design:Design, template:TemplateId): Design {
-  return {...design,template,palette:palettes[template],styles:{}}
+export function switchTemplate(design:Design, template:TemplateId, item?:Format): Design {
+  const styles = design.logo ? {logo:styleOf(design,'logo',item)} : {}
+  return {...design,template,palette:palettes[template],styles}
 }
 
 // 使用相同的行宽排版、测边和绘制 SVG，避免预览、导出随运行环境字体度量改变断行。

@@ -26,6 +26,8 @@ export const designCss = `
 .md-properties legend{font-weight:bold;color:var(--md-accent);padding:0 6px 0 0}
 .md-properties .md-line button{padding:5px}
 .md-save{display:grid;gap:4px;text-align:center;position:sticky;bottom:-14px;z-index:1;background:var(--md-paper);padding:8px 0 12px}
+.md-template-preview{width:min(90vw,560px);padding:8px 20px;border:1px solid var(--md-line);border-radius:14px;background:var(--md-paper);color:inherit;font-size:14px}
+.md-template-preview::backdrop{background:#0b1c4359}
 .md-thumbs{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-width:0}
 .md-thumbs>div{min-width:0}
 .md-thumbs>div>button{width:100%;padding:2px;overflow:hidden;border-radius:6px}

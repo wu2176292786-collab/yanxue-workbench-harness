@@ -1,8 +1,9 @@
 import {useLayoutEffect,useRef,useState, type PointerEvent} from 'react'
 import {Minus,Plus,Undo2,Redo2,PanelLeft,PanelRight,Scan} from 'lucide-react'
+import {LayoutWarning} from './LayoutWarning.tsx'
 import {DesignPreview} from './DesignPreview.tsx'
 import {dimensions,itemLabel,type DeskItem,type Design,type ElementLayer} from './items.ts'
-import {changeStyle,layerNames,layout,styleOf} from './layout.ts'
+import {changeStyle,layout,styleOf} from './layout.ts'
 import type {Editor} from './useDesignEditor.ts'
 
 export function Zoom({name,zoom,setZoom}:{name:string;zoom:number;setZoom(n:number):void}) {
@@ -35,7 +36,6 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
   const shown = drag?.from===design ? drag.preview : design
   const {width,height,margin,boxes} = layout(item,shown)
   const {left,setLeft,right,setRight,safe,setSafe,zoom,setZoom,undo,redo,update,select} = editor
-  const outside = boxes.filter(b=>b.overflow)
   function start(e:PointerEvent<SVGRectElement>,layer:ElementLayer) {
     select(layer)
     if (disabled || e.button!==0) return
@@ -83,7 +83,7 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
         </DesignPreview>
       </div>
     </div>
-    {outside.length>0 && <span role="alert">{outside.map(b=>layerNames[b.layer]).join('、')}超出安全线，请移动或缩小。</span>}
+    <LayoutWarning boxes={boxes}/>
     <small>拖动元素可移动，双击修改文字 · 本地排版免费</small>
   </div>
 }
