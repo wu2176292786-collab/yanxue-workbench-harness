@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.ts";
+import { candidate } from "../src/platform/desk-pilot.ts";
 import { createPool } from "../src/db.ts";
 import { createApp } from "../src/http/app.ts";
 import { runMigrations } from "../src/migrate.ts";
@@ -22,7 +23,7 @@ function paidSettings() {
   };
 }
 
-for (const version of ["0.4.12", "0.4.17"]) test(`desktop ${version} stays scoped to the bound instance and never changes shared downloads`, {
+for (const version of ["0.4.12", "0.4.17", "0.4.18"]) test(`desktop ${version} stays scoped to the bound instance and never changes shared downloads`, {
   skip: !databaseUrl,
 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "yx-desk-"));
@@ -41,7 +42,13 @@ for (const version of ["0.4.12", "0.4.17"]) test(`desktop ${version} stays scope
   const instance = "inst_0123456789abcdef";
   const tenant = "t_0123456789abcdef";
   const config = loadConfig({
-    ...version === "0.4.17" ? paidSettings() : {},
+    ...version !== "0.4.12" ? paidSettings() : {},
+    ...version === "0.4.18" ? {
+      YX_DESK_PILOT_VERSION: version,
+      YX_INSTANCE_CATALOG_TOKEN: randomBytes(32).toString("hex"),
+      YX_INSTANCE_WEB_PROXY_TOKEN: randomBytes(32).toString("hex"),
+      YX_BROWSER_PROOF_KEY: randomBytes(32).toString("hex"),
+    } : {},
     YX_DATABASE_URL: databaseUrl,
     YX_PUBLIC_BASE_URL: "http://127.0.0.1:1",
     YX_SESSION_SECRET: "s".repeat(48),
@@ -95,6 +102,7 @@ for (const version of ["0.4.12", "0.4.17"]) test(`desktop ${version} stays scope
   const admin = "/admin/plugins/desk-pilot";
   const catalogPath = "/internal/instance-config";
   const pilotPath = "/internal/desk-pilot/" + sha + ".tgz";
+  const reader = config.instances.platformConfigToken;
   const get = (path, key = token) => fetch(origin + path, { headers: { authorization: "Bearer " + key } });
   const post = (path, action, data, requestOrigin = origin) => {
     const body = new FormData();
@@ -115,6 +123,8 @@ for (const version of ["0.4.12", "0.4.17"]) test(`desktop ${version} stays scope
   assert.equal(published, false);
   const stage = await post(admin, "stage", bytes);
   assert.equal(stage.status, 200);
+  assert.equal(candidate(config, {...config.instances.deskPilot,
+    version:version === "0.4.18" ? "0.4.17" : "0.4.18"},catalog),null);
   assert.deepEqual(await stage.json(), { staged: true, instance, sha256: sha, globalPublish: false });
   assert.equal((await get(pilotPath)).status, 404);
   await db.query("UPDATE instances SET status='booting' WHERE id=$1", [instance]);
@@ -125,7 +135,7 @@ for (const version of ["0.4.12", "0.4.17"]) test(`desktop ${version} stays scope
   const scoped = await (await get(catalogPath)).json();
   assert.deepEqual(scoped.plugins[0], { name, version, url: config.platform.internalBaseUrl + pilotPath });
   assert.deepEqual(scoped.plugins[1], globalCatalog.plugins[1]);
-  assert.deepEqual(await (await get(catalogPath, common)).json(), globalCatalog);
+  assert.deepEqual(await (await get(catalogPath, reader)).json(), globalCatalog);
   assert.equal((await get(pilotPath, common)).status, 404);
   assert.equal((await get(pilotPath, "unknown")).status, 404);
   assert.equal((await get(globalPath)).status, 404);
@@ -139,7 +149,12 @@ for (const version of ["0.4.12", "0.4.17"]) test(`desktop ${version} stays scope
   await db.query("UPDATE instances SET tenant_id=$2 WHERE id=$1", [instance, tenant]);
   assert.equal((await post(admin, "remove")).status, 200);
   assert.equal((await get(pilotPath)).status, 404);
-  assert.deepEqual(await (await get(catalogPath)).json(), globalCatalog);
+  if (version === "0.4.18") {
+    assert.equal((await get(catalogPath)).status, 503);
+    assert.deepEqual(await (await get(catalogPath, reader)).json(), globalCatalog);
+  } else {
+    assert.deepEqual(await (await get(catalogPath)).json(), globalCatalog);
+  }
   const events = await db.query("SELECT action FROM audit_log WHERE target_type='desk_pilot' AND target_id=$1 ORDER BY id", [instance]);
   assert.deepEqual(events.rows.map(row => row.action), ["plugin.uploaded", "plugin.disabled"]);
 });

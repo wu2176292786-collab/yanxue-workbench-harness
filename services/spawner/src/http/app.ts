@@ -1717,6 +1717,11 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (method === "GET" && (path === "/internal/instance-config" || pilotDownload || (reader && pluginMatch))) {
       const catalog = platform.readCatalog() ?? (await platform.materialize());
       const choice = pilot ? desk.candidate(config, pilot, catalog) : null;
+      // Once the reader is separated, do not silently downgrade the bound
+      // workbench to the global plugin if its pinned package is unavailable.
+      if (pilot && config.instances.platformConfigToken !== config.platform.token && !choice) {
+        throw new AppError(pilotDownload ? "not_found" : "service_unavailable");
+      }
       const visible = choice?.catalog ?? catalog;
       if (path === "/internal/instance-config") {
         sendJson(res, 200, visible, { "cache-control": "private, no-store" });

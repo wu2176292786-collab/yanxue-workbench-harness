@@ -78,15 +78,15 @@ test('成本、内部备注、评语、提示词、旧草稿和其他项目素�
   assert.deepEqual(second.rawPayload,baseline.rawPayload);
 });
 
-async function withLogo(t) {
+async function withLogo(t,height=8) {
   const desk = await poster(t);
   const {doc,itemId,projectId,workspaceId,assetStore,storage,post,A,download} = desk;
   const logo = {id:'a_cdb201',ownerId:doc.access.actorId,version:'2026-04-12T00:00:00Z'};
-  const bytes = await sharp({create:{width:8,height:8,channels:3,background:'#ff00ff'}})
+  const bytes = await sharp({create:{width:8,height,channels:3,background:'#ff00ff'}})
     .withExif({IFD0:{ImageDescription:'FORBIDDEN-81235'}}).png().toBuffer();
   await storage.put('uploads-assets/'+logo.id+'.png',bytes,'image/png');
   await assetStore.create({
-    id:logo.id,kind:'upload',filename:'PRIVATE-91238.png',contentType:'image/png',size:bytes.length,width:8,height:8,
+    id:logo.id,kind:'upload',filename:'PRIVATE-91238.png',contentType:'image/png',size:bytes.length,width:8,height,
     folderId:null,tags:[],ownerUserId:logo.ownerId,projectId,workspaceId,trashedAt:null,
     createdAt:logo.version,updatedAt:logo.version
   });
@@ -207,4 +207,21 @@ test('带国家码的联系方式和内部字段标签不能作为画面文字�
   const issues=saved.json().proofs[itemId].issues;
   assert.deepEqual(issues.filter(i=>['internal','personal'].includes(i.code)).map(i=>i.layer).sort(),
     ['activity','body','date','subtitle']);
+});
+
+test('图内文字审稿保留原比例，警示独占一栏，不压住原画上边缘',async t=>{
+  const {post,download,A,logo,itemId}=await withLogo(t,12);
+  const pictureText={kind:'all',words:{title:'海河研学'}};
+  const design={title:'海河研学',pictureText,background:logo};
+  const changed=await post(3,'saveDraft',{itemId,version:2,design}); assert.equal(changed.statusCode,200,changed.body.slice(0,180));
+  const sample=await download(A,{revision:4,version:3,reviewedImages:{itemId,version:3,background:logo}});
+  assert.equal(sample.statusCode,200);
+  const {data,info:{width,height}}=await sharp(sample.rawPayload).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  assert.equal(width*3,height*2);
+  const rgb=(x,y)=>[...data.subarray((x+y*width)*3,(x+y*width)*3+3)];
+  assert.deepEqual(rgb(width-2,2),[16,37,75]);
+  const boundary=Math.ceil(48/1000*width)+2;
+  assert.deepEqual(rgb(Math.round(width/2),boundary),[255,0,255]);
+  assert.deepEqual(rgb(Math.round(width/2),height-2),[255,0,255]);
+  assert.ok(!sample.rawPayload.includes(Buffer.from('FORBIDDEN-81235')));
 });

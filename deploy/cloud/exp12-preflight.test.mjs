@@ -96,6 +96,18 @@ test('control gate rejects a changed pin, socket, stale pool list, extra member 
     },
   }
   assert.deepEqual(verify(stack,ref),[])
+  const next = structuredClone(stack)
+  const pilot18 = {...ref, pilotVersion:'0.4.18'}
+  next.services.spawner.environment.YX_DESK_PILOT_VERSION = pilot18.pilotVersion
+  assert.deepEqual(verify(next,pilot18),[])
+  assert.ok(verify(next,ref).includes('pilot'))
+  for (const key of ['WORKER_TOKEN','REVIEW_TOKEN','BILLING_TOKEN','ROTATING','PAID','BILLING_URL','SPEND_LIMIT']) {
+    const bad = structuredClone(next)
+    delete bad.services['study-backend'].environment['YX_DESK_'+key]
+    assert.ok(verify(bad,pilot18).includes('desk-accounting'),key)
+  }
+  next.services.spawner.environment.YX_DESK_PILOT_VERSION = '0.4.19'
+  assert.ok(verify(next,{...ref,pilotVersion:'0.4.19'}).includes('scheduler-config'))
   for (const [service,target] of [['spawner','/etc/yx/agent-config'],['study-backend','/data']]) {
     for (const mutate of [
       v => v.source='/tmp/empty',

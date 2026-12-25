@@ -58,7 +58,7 @@ export function verify({services, networks, volumes}, ref) {
       e.YX_DESK_PILOT_INSTANCE === ref.pilotInstance && e.YX_DESK_PILOT_TENANT === ref.pilotTenant) &&
     b.YX_DESK_TENANT_MODE === 'pilot' && b.YX_DESK_DB === '/data/tenant-desks.sqlite' &&
     b.NODE_ENV === 'production' && b.YX_LOCAL_TRUST_BROWSER !== '1' && b.TENANT_AUTH_MODE === 'required', 'pilot')
-  if (ref.pilotVersion === '0.4.17') {
+  if (ref.pilotVersion === '0.4.17' || ref.pilotVersion === '0.4.18') {
     check(['WORKER_TOKEN','BILLING_TOKEN','REVIEW_TOKEN','ROTATING'].every(k=>
       s['YX_DESK_'+k] && s['YX_DESK_'+k]===b['YX_DESK_'+k]) &&
       b.YX_DESK_PAID===ref.deskPaid && b.YX_DESK_BILLING_URL==='http://spawner:8080' &&

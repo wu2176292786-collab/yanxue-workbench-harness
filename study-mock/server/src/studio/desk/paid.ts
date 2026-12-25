@@ -1,3 +1,4 @@
+import {permitsLettering,pictureKeys,pictureLabels,wordsFrom,validWords,type PictureText} from './pictureText.ts';
 import {textRisks} from './privacy.ts';
 import {approveItem,consumeItem,type Batch,type ApprovalInput} from './desk-approval.ts';
 import {createHash, createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
@@ -19,7 +20,7 @@ type Status='closed'|'quoted'|'queued'|'sent'|'checking'|'ready'|'invalid'|'reje
 const models={text:'MiniMax-M3.1-Flash',base:'gpt-image-2.6-flare',edit:'gpt-image-2.6-sunburst'};
 const rates={text:[12,48],base:[10],edit:[10]} as const;
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
-type Task=ApprovalInput & {project:string; mode:Mode; status:Status; sent?:number;
+type Task=ApprovalInput & {pictureText?:PictureText;project:string; mode:Mode; status:Status; sent?:number;
   batch?:Batch;approvedBy?:string; invalidOutput?:boolean;lateAt?:number;
   waiting?:'result'|'receipt'; evidence?:Reply;
   receipt?:string; actual?:number; reason?:string; result?:string};
@@ -51,7 +52,7 @@ function privateTopic(topic:string) {
 const deny=(message:string):never=>{throw new HttpError(409,'desk_paid_unavailable',message)};
 const pending=['queued','sent','checking','unknown'];
 const ttl=10*60_000;
-function calculate(s:Pick<Snapshot,'ctx'>,id:string,version:number,mode:Mode,topic:string) {
+function calculate(s:Pick<Snapshot,'ctx'>,id:string,version:number,mode:Mode,topic:string,request?:unknown) {
   const {ctx}=s;
   const item=getItem(ctx,id,version);
   assertEditable(item);
@@ -67,12 +68,42 @@ function calculate(s:Pick<Snapshot,'ctx'>,id:string,version:number,mode:Mode,top
   if(mode==='edit'&&!ref)deny('改图需要此版本的已授权底图');
   const landscape=size.w>size.h;
   const spec=mode==='text'?'一条文字建议':landscape?'1536x1024':'1024x1536';
-  const prompt=(mode==='text'?'为研学活动写一条简短的中文宣传文案。只输出标题和一句副标题，不虚构学校、日期、价格或人数。':
-    (ref?'在提供的底图基础上调整，保留主体与构图。':'绘制研学活动印刷品的无字插画底图。')+
+  let pictureText:PictureText|undefined;
+  if(request!==undefined){
+    if(mode==='text'||!permitsLettering(item.materialId)||!validWords(request))
+      throw new HttpError(400,'desk_lettering','请选择海报或手册封面，填写画面主标题');
+    // 只取界面逐项列出的入画原文，不把项目其他字段带入提示词。
+    const {kind,words}=request;
+    pictureText=wordsFrom({background:null,title:words.title!,...words},kind);
+    if(pictureKeys.some(k=>words[k]!==pictureText!.words[k]))
+      throw new HttpError(409,'desk_words_changed','入画文字与本版不一致，请刷新后核对');
+    const lines=pictureKeys.flatMap(k=>words[k]?[words[k]!]:[]);
+    const confidential=pictureKeys.some(k=>{
+      const text=words[k];
+      // 只豁免日期栏内独立的年月日，其他数字组合仍按原有隐私检查执行。
+      if(k==='date'&&text&&/^\d{4}[-./年]\d{1,2}[-./月]\d{1,2}日?$/.test(text))return false;
+      return text && privateTopic(text);
+    });
+    const combined=pictureKeys.filter(k=>k!=='date').map(k=>words[k]??'').join('');
+    const joined=pictureKeys.map(k=>words[k]??'').join('')+topic;
+    const risks=textRisks(joined);
+    if(confidential||risks.personal||risks.internal||risks.uncertain||privateTopic(combined+topic)||lines.join('').length>150)
+      throw new HttpError(400,'desk_words','请将入画文字精简到 150 字以内，去掉个人资料、内部信息和换行，或改用无字底图');
+  }
+  const copy=pictureText&&pictureKeys.flatMap(k=>pictureText.words[k]?[pictureLabels[k]+'「'+pictureText.words[k]+'」']:[]).join('，');
+  const prompt=pictureText?
+    (ref?'编辑这张原图，保留城市或场景主体和画面风格，完整替换旧字，不残留重影。':'创作一张竖版研学'+(item.materialId==='handbook'?'手册封面':'活动海报')+'，满版印刷画面。')+
+    '画面要求：'+topic.trim().replace(/[。！!]+$/,'')+'。画面文案只允许以下简体中文及数字，逐字准确，每句只出现一次，不印标签和引号。'+copy+'。'+
+    '主标题最大，采用有设计感且清晰易读的中文美术字，副标题次之，插图与字自然融合。四边各留出 10% 的文字安全距离，背景延伸到底。'+
+    (pictureText.kind==='heading'?'底部四分之一保持深色、平静、无字，留给后期添加信息。':'所有指定文字直接在画面中排好。')+
+    '不要额外文字、字母、水印、二维码、商标、真实人物或成品样机。':
+    (mode==='text'?'为研学活动写一条简短的中文宣传文案。只输出标题和一句副标题，不虚构学校、日期、价格或人数。':
+    (ref?(design.pictureText?'去掉原图中的全部文字，修复背景，保留插画构图。':'在提供的底图基础上调整，保留主体与构图。'):'绘制研学活动印刷品的无字插画底图。')+
     (item.materialId==='banner'?'只画适合放在长条幅两端的装饰小景，留白，非整幅成品。':'主体避开标题区，保留排版留白。')+
     '不画文字、二维码、商标或真实人物。')+'设计要求：'+topic.trim();
+  if(prompt.length>600)throw new HttpError(400,'desk_prompt','文字过长，请精简后重新询价');
   const fingerprint=digest(JSON.stringify([ctx.project.projectId,ctx.access.actorId,id,version,design,item.rowId,item.quantity,item.sizeIndex,item.rowId?ctx.sheetRows.find(r=>r.id===item.rowId):null,visuals(ctx.state).at(-1),ctx.brief.fields,mode,spec,prompt,models[mode],rates[mode]]));
-  return {id,version,mode,model:models[mode],size:spec,prompt,fingerprint,cap:mode==='text'?1:10,source:ref?.id};
+  return {id,version,mode,...(pictureText?{pictureText}:{}),model:models[mode],size:spec,prompt,fingerprint,cap:mode==='text'?1:10,source:ref?.id};
 }
 
 export function paidSettings(pilot:boolean) {
@@ -125,7 +156,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
   }
   function active(t:Task,s:Pick<Snapshot,'ctx'>) {
     try{return t.project===s.ctx.project.projectId && Date.now()-t.created<ttl &&
-      calculate(s,t.item,t.version,t.mode,get(t.id).topic).fingerprint===t.fingerprint}catch{return false}
+      calculate(s,t.item,t.version,t.mode,get(t.id).topic,t.pictureText).fingerprint===t.fingerprint}catch{return false}
   }
   let heartbeat=0;
   function view(s:Pick<Snapshot,'ctx'>) {
@@ -139,14 +170,14 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
         ||!sourceCurrent(s.ctx,item!)||changesFor(s.ctx,item!).length>0,
         expired:t.status==='quoted'&&!active(t,s)};
     }).filter(Boolean);
-    return {models,accepting,online:accepting&&Date.now()-heartbeat<30000,remaining:available(),history};
+    return {models,lettering:true,accepting,online:accepting&&Date.now()-heartbeat<30000,remaining:available(),history};
   }
   async function action(s:Snapshot,cmd:string,payload:Record<string,unknown>) {
     const project=s.ctx.project.projectId;
     if(s.ctx.access.role!=='owner')deny('仅限本项目负责人');
     if(!accepting&&cmd!=='paidCancel')deny('已暂停新生成，原任务仍会核账');
     if(cmd==='paidQuote') {
-      const q=calculate(s,String(payload.item),Number(payload.version),String(payload.mode) as Mode,payload.topic as string);
+      const q=calculate(s,String(payload.item),Number(payload.version),String(payload.mode) as Mode,payload.topic as string,payload.pictureText);
       if(payload.model!==undefined&&payload.model!==q.model)deny('当前用途不支持所选模型，请重新选择');
       await price(q.mode);
       store.transaction(()=>{
@@ -168,6 +199,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       if(!['quoted','queued'].includes(task.status))deny('已派单，不能取消，请核对结果');
       task.status='cancelled';save(task);return;
     }
+    if(JSON.stringify(task.pictureText)!==JSON.stringify(payload.pictureText))deny('请重新核对本次入画文字');
     if(payload.topic!==undefined&&payload.topic!==topic)deny('设计要求已变化，请取消原报价后重新核价');
     if(cmd!=='paidConfirm'||payload.cap!==task.cap||payload.model!==task.model||payload.version!==task.version||
        payload.item!==task.item||payload.consent!==true||payload.privacyChecked!==true)deny('请逐项确认版本、发送内容与费用上限');

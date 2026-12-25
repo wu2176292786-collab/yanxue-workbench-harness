@@ -1,3 +1,4 @@
+import {consistentWords,permitsLettering,validWords} from './pictureText.ts';
 import { bannerSpec } from './bannerSpec.ts';
 import { originalFrame, supportsFit } from './framing.ts';
 import { palettes } from './palette.ts';
@@ -18,6 +19,7 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  pictureText?: import('./pictureText.ts').PictureText;
   coast?: 0|1|2;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
@@ -166,12 +168,20 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
       design.styles[layer] = readStyle(layer, style);
     }
   }
+  if(data.pictureText!==undefined){
+    if(!validWords(data.pictureText))invalidDesign();
+    design.pictureText=data.pictureText;
+    delete design.fit;
+    if(!consistentWords(design))invalidDesign();
+  }
   assertAssets(ctx, design);
   return design;
 }
 
 export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) {
   assertEditable(item);
+  if(design.pictureText&&(!permitsLettering(item.materialId)||!consistentWords(design)))
+    throw new HttpError(409,'image_words_fixed','图内文字需通过改图修改，也可更换无字底图后重新排版');
   assertAssets(ctx, current(item).design);
   assertAssets(ctx, design);
   const latest = projectFacts(ctx.brief);
@@ -275,7 +285,7 @@ export const itemCommands: DeskCommands = {
     const item=getItem(ctx,itemId,version);
     const draft=readDesign(ctx,design);
     const old=current(item).design.background;
-    if (!draft.fit && draft.background && supportsFit(item.materialId) &&
+    if (!draft.pictureText && !draft.fit && draft.background && supportsFit(item.materialId) &&
       (old?.id!==draft.background.id || old.version!==draft.background.version || old.ownerId!==draft.background.ownerId)) {
       draft.fit='safe';
     }
