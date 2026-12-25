@@ -23,9 +23,13 @@ function RecordLine({version:v}:{version:VisualVersion}) {
   </div>
 }
 
-function Compare({last,done}:{last?:VisualVersion; done:()=>void}) {
+interface Preview {
+  direction:Direction
+  change(direction?:Direction):void
+}
+function Compare({last,done,preview}:{last?:VisualVersion; done:()=>void; preview?:Preview}) {
   const {doc,run} = useDesk()
-  const [template, choose] = useState(last?.template ?? 'ridge')
+  const [template, choose] = useState(preview?.direction.template ?? last?.template ?? 'ridge')
   const [reference,setRef] = useState(last?.reference ?? null)
   const [logo,setLogo] = useState(last?.logo ?? null)
   const [busy,setBusy] = useState(false)
@@ -58,7 +62,7 @@ function Compare({last,done}:{last?:VisualVersion; done:()=>void}) {
   return <>
     <div className="mv-grid">
       {doc.directions?.map((d,i)=><button key={d.template} type="button" className="mv-card" disabled={busy}
-        aria-pressed={template===d.template} onClick={()=>choose(d.template)}>
+        aria-pressed={template===d.template} onClick={()=>{choose(d.template);preview?.change(d)}}>
         <VisualArt direction={d}/>
         <span className="mv-row"><strong>{'ABC'[i]} · {d.name}</strong><Palette direction={d}/></span>
         <small>{d.composition} · {d.motif} · {d.hierarchy}</small>
@@ -80,7 +84,7 @@ function Compare({last,done}:{last?:VisualVersion; done:()=>void}) {
   </>
 }
 
-export function VisualSlot() {
+export function VisualSlot({preview}:{preview?:Preview}) {
   const {doc,intent} = useDesk()
   const history = visuals(doc)
   const last = history.at(-1)
@@ -90,6 +94,16 @@ export function VisualSlot() {
   const open = expanded ?? (intent==='brief' && !last)
   return <section className="md-visual" aria-label="项目主视觉">
     <style>{visualCss}</style>
+    {preview && !open && !showHistory && <>
+      <div className="mv-options">{doc.directions.map(d=>
+        <button type="button" key={d.template} aria-pressed={d.template===preview.direction.template}
+          aria-label={'预览'+d.name} title={d.reason} onClick={()=>preview.change(d)}>
+          <span><VisualArt direction={d}/></span>{d.name}
+        </button>)}</div>
+      <div className="mv-swatches"><strong>主题配色</strong>
+        {preview.direction.palette.map(color=><span style={{background:color}} key={color} title={color}/>)}
+      </div>
+    </>}
     <div className="mv-row">
       <strong>项目主视觉</strong>
       <b>{last ? (last.blocked?'待更换':'已确认')+' · 第 '+last.version+' 版':'待确认'}</b>
@@ -98,8 +112,8 @@ export function VisualSlot() {
         {last?'更换主视觉':'比较三个方向'}</button>}
       {last && <button type="button" aria-expanded={showHistory} onClick={()=>toggle(!showHistory)}>确认历史（{history.length}）</button>}
     </div>
-    {last && !showHistory && <RecordLine version={last}/>}
+    {last && !showHistory && (preview ? <small>当前版本 · {last.name}</small> : <RecordLine version={last}/>)}
     {showHistory && [...history].reverse().map(v=><RecordLine key={v.version} version={v}/>)}
-    {open && <Compare key={last?.version ?? 0} last={last} done={()=>setExpanded(false)}/>}
+    {open && <Compare key={last?.version ?? 0} last={last} preview={preview} done={()=>{setExpanded(false);preview?.change()}}/>}
   </section>
 }

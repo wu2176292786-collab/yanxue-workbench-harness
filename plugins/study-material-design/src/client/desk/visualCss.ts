@@ -19,4 +19,18 @@ export const visualCss = `
 .md-visual img{width:52px;height:40px;object-fit:contain;vertical-align:middle;margin-right:6px}
 .md-visual p{margin:0}
 @container(max-width:740px){.md-visual .mv-grid{grid-template-columns:minmax(0,1fr)}}
+
+.md-summary .md-visual{padding:0 0 16px;border:none;border-bottom:1px solid var(--md-line);border-radius:0;margin:14px 0 18px}
+.mv-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.md-visual .mv-options button{border:none;padding:0;font-weight:600;background:none;color:inherit;box-shadow:none}
+.mv-options button>span{display:block;aspect-ratio:4/5;position:relative;overflow:hidden;border-radius:9px;margin:0 0 6px}
+.mv-options button svg text{display:none}
+.mv-options button svg{height:100%;width:auto;position:absolute;right:0}
+.mv-options button:nth-child(2) svg{right:50%;transform:translateX(50%)}
+.mv-options button[aria-pressed=true]>span{outline:2px solid var(--md-accent);outline-offset:1px}
+.mv-options button[aria-pressed=true]>span::after{content:'✓';position:absolute;top:6px;right:6px;color:#fff;background:#145df8;border-radius:50%;font-size:14px;width:22px;line-height:22px;box-shadow:0 0 0 1px white}
+.mv-swatches{display:flex;align-items:center;gap:10px;border-block:1px solid var(--md-line);padding:14px 0}
+.mv-swatches strong{margin-right:auto}
+.mv-swatches span{width:min(16cqw,46px);aspect-ratio:1;border-radius:8px;border:1px solid #0001}
+.md-summary .md-visual .mv-primary{width:100%;font-weight:600;padding:10px;font-size:15px}
 `
