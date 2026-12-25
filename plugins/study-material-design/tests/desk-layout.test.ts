@@ -62,3 +62,20 @@ test('单独套用主视觉配色不移动标题、日期或活动名，不改�
   const geometry=(d:Design)=>layout(item,d).boxes.map(({style:{color,...rest}})=>rest)
   assert.deepEqual(geometry(next),geometry(design))
 })
+
+test('条幅套用海报主题保留文案和标识，换模板后仍按条幅原尺寸摆放标识',()=>{
+  const design:Design={title:'潮间带课堂',subtitle:'认识潮汐',body:'观察招潮蟹',background:null,
+    logo:{id:'a_cd',ownerId:'local',version:'1'}}
+  const item={materialId:'banner',sizeIndex:7,versions:[{design}]} as DeskItem
+  const source:Design={title:'海岸观察',template:'ridge',coast:0,background:null,palette:['#123456','#087f86','#fff3d8']}
+  const next=transfer(item,source,['palette'])
+  assert.equal(next.coast,0)
+  const {boxes}=layout(item,next)
+  assert.deepEqual(boxes.filter(b=>b.layer!=='logo').map(b=>[b.lines[0].text,b.style.color]),
+    [['潮间带课堂','#123456'],['认识潮汐','#123456'],['观察招潮蟹','#123456']])
+  const changed=switchTemplate(next,'orbit',item)
+  assert.equal(changed.coast,undefined)
+  const logo=layout(item,changed).boxes.find(b=>b.layer==='logo')!
+  assert.equal(logo.style.size,420)
+  assert.equal(logo.style.x,8)
+})

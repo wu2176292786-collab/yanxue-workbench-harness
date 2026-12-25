@@ -3,7 +3,7 @@ import { MATERIAL_BY_ID, sizeLabel } from '../studio/materials.ts'
 
 type DeskAsset = DeskDoc['assets'][number]
 export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
-export type ElementLayer = 'title' | 'activity' | 'date' | 'logo';
+export type ElementLayer = 'title' | 'subtitle' | 'body' | 'activity' | 'date' | 'logo';
 export interface LayerStyle {
   x: number;
   y: number;
@@ -13,8 +13,11 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  coast?: 0|1|2;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
+  subtitle?: string;
+  body?: string;
   activity?: string;
   date?: string;
   logo?: AssetRef | null;

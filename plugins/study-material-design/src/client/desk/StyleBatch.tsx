@@ -5,7 +5,8 @@ import { DesignSvg } from './DesignPreview.tsx'
 import { paletteOf } from './palette.ts'
 import { layerNames, styleOf } from './layout.ts'
 import { visuals } from './visual.ts'
-import { transfer, type Field } from './transfer.ts'
+import { themes } from './coast.ts'
+import { textLayers, transfer, type Field } from './transfer.ts'
 import { quotes } from './quotes.ts'
 import type { DeskDoc } from './api.ts'
 
@@ -21,7 +22,9 @@ function differences(item:DeskItem,next:Design) {
   const changes:string[] = []
   const oldColors=paletteOf(before), colors=paletteOf(next)
   if (colors.some((color,i)=>color!==oldColors[i])) changes.push('色板 '+oldColors.join('、')+' → '+colors.join('、'))
-  for (const key of ['title','activity','date'] as const) {
+  if (next.coast!==undefined && before.coast!==next.coast) changes.push('插图主题改为'+themes[next.coast].name)
+  for (const key of textLayers) {
+    if (!next[key]) continue
     const a = styleOf(before,key,item), b = styleOf(next,key,item)
     if (a.color!==b.color) changes.push(layerNames[key]+' '+a.color+' → '+b.color)
     if (a.font!==b.font) changes.push(layerNames[key]+' '+font[a.font]+' → '+font[b.font])
