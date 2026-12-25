@@ -179,7 +179,16 @@ export function DeskEntry({ select, children }: Props) {
       <button type="button" onClick={() => select(null)}><ArrowLeft size={15}/>返回对话</button>
     </header>
     {doc ? <ProjectDesk proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
-      : <div className="md-home">
+      : data.projects.length ? <div className="md-home md-start">
+        <h2>选择研学项目</h2>
+        <p>选好项目后，可以做整套物料、单件设计或继续草稿。</p>
+        <div className="md-paths">
+          {data.projects.map(p => <button type="button" key={p.projectId} onClick={() => void enter(p.projectId)}>
+            {p.name}<small>{[p.school, p.activityDate, p.location].filter(Boolean).join(' · ')}</small>
+            {p.deskUpdatedAt && <small>最近编辑 {new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN')}</small>}
+          </button>)}
+        </div>
+      </div> : <div className="md-home md-start">
         <h2>还没有可用项目</h2>
         <p>先创建研学项目，或在原图像工作台自由创作。</p>
         <div className="md-paths">

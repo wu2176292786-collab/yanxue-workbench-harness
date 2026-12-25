@@ -53,8 +53,8 @@ export async function loadDesk(target?: string, signal?: AbortSignal) {
   if (target !== undefined && !projects.some(p => p.projectId === target)) throw new ApiError(404, 'project_not_found', '项目已移除或无权访问')
   if (!projects.length) return { projects, doc: null }
   const current = target ?? (await request<{ projectId: string | null }>('/api/workspace', read(signal))).projectId
-  const id = projects.find(p => p.projectId === current)?.projectId ?? projects[0]!.projectId
-  return { projects, doc: await readDoc(id, read(signal)) }
+  if (!current || !projects.some(p => p.projectId === current)) return { projects, doc: null }
+  return { projects, doc: await readDoc(current, read(signal)) }
 }
 
 const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
