@@ -127,11 +127,12 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       const v=item?.versions.find(v=>v.version===t.version);
       if(!v||v.blocked||!visible(s.ctx.assets,v.design))return null;
       const {batch,fingerprint,receipt,project,source,evidence,approvedBy,waiting,invalidOutput,...row}=t;
-      return {...row,label:'#'+String(item!.number).padStart(3,'0')+' '+item!.name,stale:item?.removedAt!=null||current(item!).version!==t.version||item?.status!=='editing'
+      const quote=t.status==='quoted'?{topic:get(t.id).topic,unitRates:rates[t.mode],expiresAt:t.created+ttl}:{};
+      return {...row,...quote,label:'#'+String(item!.number).padStart(3,'0')+' '+item!.name,stale:item?.removedAt!=null||current(item!).version!==t.version||item?.status!=='editing'
         ||!sourceCurrent(s.ctx,item!)||changesFor(s.ctx,item!).length>0,
         expired:t.status==='quoted'&&!active(t,s)};
     }).filter(Boolean);
-    return {accepting,online:accepting&&Date.now()-heartbeat<30000,remaining:available(),history};
+    return {models,accepting,online:accepting&&Date.now()-heartbeat<30000,remaining:available(),history};
   }
   async function action(s:Snapshot,cmd:string,payload:Record<string,unknown>) {
     const project=s.ctx.project.projectId;
@@ -139,6 +140,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     if(!accepting&&cmd!=='paidCancel')deny('已暂停新生成，原任务仍会核账');
     if(cmd==='paidQuote') {
       const q=calculate(s,String(payload.item),Number(payload.version),String(payload.mode) as Mode,payload.topic as string);
+      if(payload.model!==undefined&&payload.model!==q.model)deny('当前用途不支持所选模型，请重新选择');
       await price(q.mode);
       store.transaction(()=>{
         if(s.revision!==store.load(project).revision)conflict();
@@ -153,12 +155,13 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       });
       return;
     }
-    const id=String(payload.id),{task}=get(id);
+    const id=String(payload.id),{task,topic}=get(id);
     if(task.project!==project)deny('此报价不属于当前项目');
     if(cmd==='paidCancel'){
       if(!['quoted','queued'].includes(task.status))deny('已派单，不能取消，请核对结果');
       task.status='cancelled';save(task);return;
     }
+    if(payload.topic!==undefined&&payload.topic!==topic)deny('设计要求已变化，请取消原报价后重新核价');
     if(cmd!=='paidConfirm'||payload.cap!==task.cap||payload.model!==task.model||payload.version!==task.version||
        payload.item!==task.item||payload.consent!==true||payload.privacyChecked!==true)deny('请逐项确认版本、发送内容与费用上限');
     if(task.status==='cancelled')deny('此报价已取消，请重新核价');
