@@ -220,6 +220,8 @@
 
 ### 6.2 枚举表
 
+设计台单实例试点文案请求带 `x-yx-desk: v1` 和任务号 `idempotency-key`。仅允许绑定账号通过 POST /v1/chat/completions 非流式请求 MiniMax-M3.1-Flash，标记不转发上游。参数不符返回 400 invalid_request，账号或模型不在许可范围返回 403 model_not_allowed，关联服务未配置返回 503 upstream_error。重复任务返回 409 invalid_request。以上均不得自动重试。以 yx:desk:v1: 加任务号作为关联键，有效期 30 天，仅记录账号摘要、模型和上游请求号，不含正文。
+
 | `code` | HTTP | 含义 | 可重试 | `Retry-After` | 前端文案 key（建议） |
 |---|---|---|---|---|---|
 | `invalid_request` | 400 | 请求体/参数/端点与模型类别不匹配 | 否 | — | `gateway.invalid_request` |

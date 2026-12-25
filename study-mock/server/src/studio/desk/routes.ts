@@ -251,7 +251,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const assets = deskAssets(rows,projectId);
       const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
       const planning = await ctx.planningStore?.get(projectId);
-      const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
+      const originals = await ctx.requireProjectStore().listMaterials(projectId);
+      const sheetRows = originals
         .map(row => {
           const {id, materialId, quantity} = row;
           const spec = studioSpecOf(row)?.spec;
@@ -306,7 +307,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const view = () => {
           const facts = brief();
           const source = {brief:facts,state:snapshot.state,assets};
-          return {paid:paid?.view({ctx:context}),generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
+          return {paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
             factChanges:factChanges(source), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
         };
         const now = Date.now();

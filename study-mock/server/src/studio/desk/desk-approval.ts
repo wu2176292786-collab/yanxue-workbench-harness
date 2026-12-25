@@ -6,14 +6,14 @@ import {current,getItem} from './items.ts';
 import type {DeskContext} from './types.ts';
 import {visuals} from './visual.ts';
 
-interface Input {
+export interface ApprovalInput {
   id:string;item:string;version:number;model:string;size:string;prompt:string;cap:number;
   fingerprint:string;created:number;source?:string;approvedAt?:number;
 }
 export type Batch={run:NonNullable<StudioRowSpec['run']>;rowId:string};
 const stale=():never=>{throw new HttpError(409,'approval_outdated','清单或视觉已变更，请重新核对后批准')};
 
-function snapshot(ctx:DeskContext,t:Input) {
+function snapshot(ctx:DeskContext,t:ApprovalInput) {
   const item=getItem(ctx,t.item,t.version);
   const design=current(item).design;
   const visual=visuals(ctx.state).at(-1);
@@ -36,7 +36,7 @@ function snapshot(ctx:DeskContext,t:Input) {
   return {params,row,aspectRatio,key};
 }
 
-export function approveItem(ctx:DeskContext,t:Input):Batch {
+export function approveItem(ctx:DeskContext,t:ApprovalInput):Batch {
   const {params,row,aspectRatio,key}=snapshot(ctx,t);
   const [approved]=approveRun([row],{...params,rows:[{rowId:row.id,expectedRevision:t.version}],
     ratios:[aspectRatio],useHero:!!t.source},'user',t.id,t.approvedAt!);
@@ -45,7 +45,7 @@ export function approveItem(ctx:DeskContext,t:Input):Batch {
   return {rowId:row.id,run:(specs.studio as StudioRowSpec).run!};
 }
 
-export function consumeItem(ctx:DeskContext,t:Input,batch:Batch|undefined,at:number):Batch {
+export function consumeItem(ctx:DeskContext,t:ApprovalInput,batch:Batch|undefined,at:number):Batch {
   const {row,params,aspectRatio,key}=snapshot(ctx,t);
   if(!batch||batch.rowId!==row.id||batch.run.id!==t.id||batch.run.approvedAt!==t.approvedAt||
     batch.run.generationKey!==key)return stale();

@@ -87,3 +87,35 @@ test('缺少结果时只能对确实存在的实扣结案，不得补造结果',
   assert.equal(get(id).status,'closed');assert.equal(get(id).result,undefined);
   assert.equal(x.records.length,1);
 });
+
+test('清单来源的图片报价在响应和刷新后均可确认，派单不改原清单',async t=>{
+  const {x}=await trial(t);
+  const row={id:'row-test',materialId:'poster',quantity:8,specs:{},status:'pending',taskId:null,assetId:null,createdAt:1,updatedAt:1};
+  await x.store.addMaterials(x.projectId,[row]);
+  const before=await x.store.listMaterials(x.projectId);
+  const item=(await x.work('createItem',{materialId:'poster',rowId:row.id})).state.items.find(i=>i.rowId===row.id).id;
+  await x.work('saveDraft',{itemId:item,version:0,design:{title:'天津',background:null}});
+  const q=(await x.work('paidQuote',{item,version:1,mode:'base',topic:'海河'})).paid.history[0];
+  assert.equal(q.expired,false);assert.equal((await x.top()).expired,false);
+  await x.work('paidConfirm',{...x.approve(q),item});
+  await x.step();assert.equal(x.records.length,1);
+  assert.deepEqual(await x.store.listMaterials(x.projectId),before);
+});
+
+test('结案后的首份迟到结果单独留存，恢复仍须管理员重读账单',async t=>{
+  const {x,review,get,approve}=await trial(t);
+  x.fail=true;const id=await approve('text');await x.step();
+  const args={ticket:'FIN-503',reason:'已核对文字账单，无返回结果'};
+  const view=(await review(id)).json();
+  assert.deepEqual([view.input,view.outputTokens,view.expectedCharge,view.uncovered,view.output],[1000,50,0.0144,0,false]);
+  assert.equal((await review(id,'close',{...args,stamp:view.stamp})).statusCode,200);
+  const late=()=>x.app.inject({method:'POST',url:'/api/studio/desk-worker/result',
+    headers:{...x.A,'x-desk-worker':x.env.token},payload:{id,data:'迟到的文案'}});
+  assert.equal((await late()).json().accepted,true);
+  assert.equal((await late()).json().accepted,false);
+  assert.equal(get(id).status,'closed');assert.equal(get(id).result,undefined);
+  const v=(await review(id)).json();
+  assert.ok(v.lateAt);assert.equal(v.canClose,false);assert.equal(v.canRecheck,true);
+  assert.equal((await review(id,'recheck',{...args,stamp:v.stamp})).statusCode,200);
+  assert.equal(get(id).status,'ready');assert.equal(x.records.length,1);
+});

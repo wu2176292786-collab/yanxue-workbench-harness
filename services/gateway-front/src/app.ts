@@ -1211,9 +1211,12 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     let receiptKey:string|undefined;
     if(headerValue(req,'x-yx-desk')==='v1'){
       const task=headerValue(req,'idempotency-key')??'';
-      if(!deskRedis||!key||!body||req.url!=='/v1/chat/completions'||req.method!=='POST'||
-         createHash('sha256').update(key).digest('hex')!==deskHash||
-         !/^[a-f0-9-]{36}$/.test(task)||jsonModel(body)!=='MiniMax-M3.1-Flash'||JSON.parse(body.toString()).stream!==false){
+      if(!deskRedis){sendError(res,{status:503,code:'upstream_error',details:{}},id);return}
+      if(!body||req.url!=='/v1/chat/completions'||req.method!=='POST'||!/^[a-f0-9-]{36}$/.test(task)||
+         !jsonModel(body)||JSON.parse(body.toString()).stream!==false){
+        sendError(res,{status:400,code:'invalid_request',details:{}},id);return;
+      }
+      if(!key||createHash('sha256').update(key).digest('hex')!==deskHash||jsonModel(body)!=='MiniMax-M3.1-Flash'){
         sendError(res,{status:403,code:'model_not_allowed',details:{}},id);return;
       }
       receiptKey='yx:desk:v1:'+task;

@@ -51,7 +51,11 @@ async function run(action){
   if(action!=='inspect'){out.textContent=v.status==='ready'?'原结果已核实，可回到设计台下载。':'账差已登记，保留原费用，没有退款或重新生成。';return}
   current=v
   out.textContent=[v.model+'　报价上限 '+v.cap+' 积分','原记录 '+(v.recorded??'未知')+'　最新账单 '+(v.charge??'无法唯一核实'),v.reason,
-   v.canClose?'结案会保留实扣，不会交付未核实的结果。':v.canRecheck?'原结果与账单相符，可重新核实。':'证据不足或仍有欠款，保持冻结。'].join('\\n')
+   v.lateAt?'已保留结案后迟到的结果':v.output?'已收到原结果':'未收到有效结果',
+   v.input!=null?'文案用量　输入 '+v.input+' / 输出 '+(v.outputTokens??'缺失'):'',
+   '按报价复算 '+(v.expectedCharge??'未知')+'　欠费 '+(v.uncovered??'未知'),
+   v.expectedCharge!=null&&v.charge!=null?'实扣与复算相差 '+Number((v.charge-v.expectedCharge).toFixed(6))+' 积分':'',
+   v.canClose?'结案会保留实扣，不会交付未核实的结果。':v.canRecheck?'原结果与账单相符，可重新核实。':v.lateAt?'暂无法恢复，保留原结案记录。':'证据不足或仍有欠款，保持冻结。'].filter(Boolean).join('\\n')
   box.hidden=!(v.canClose||v.canRecheck)
   el('confirm').textContent=v.canRecheck?'核实并恢复原结果':'保留实扣并登记结案'
  }catch{out.textContent='未能确认处理结果。请核对任务号、权限和工单信息，重新查询后再决定。'}

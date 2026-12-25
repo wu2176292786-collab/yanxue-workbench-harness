@@ -95,7 +95,8 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
         return fetch(gateway+'/v1/'+url,{method:'POST',headers,body})
       }
       assert.equal((await (await send(textTask)).json()).id,answerId)
-      assert(!(await send(textTask)).ok)
+      assert.equal((await send(textTask)).status,409)
+      assert.equal((await send({...textTask,id:'bad-task'})).status,400)
       assert.equal(requests,1)
       assert.deepEqual(await read(textTask),{})
       await db.query('INSERT INTO "LiteLLM_SpendLogs" VALUES($1,$2,$3,0.001,1000,50,1050,now(),$4)',[callId,hash,text,'false'])
@@ -120,6 +121,16 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
       assert.equal(requests,3)
       const total=await pool.query("SELECT count(*) n,sum(price_credits) actual FROM credit_ledger WHERE user_id=$1 AND kind='consume'",[userId])
       assert.deepEqual([Number(total.rows[0].n),Number(total.rows[0].actual)],[3,20.0144])
+      // Inject an inconsistent second row only after validating the ingestion totals.
+      const conflict=await pool.query(`INSERT INTO credit_ledger
+        (user_id,tenant_id,kind,source,price_credits,model,image_count,day,idempotency_key,detail)
+        SELECT user_id,tenant_id,kind,source,20,model,2,day,'image:second-test',
+          detail||jsonb_build_object('streamId','second-test')
+        FROM credit_ledger WHERE user_id=$1 AND model=$2 AND kind='consume'`,[userId,base])
+      assert.equal(conflict.rowCount,1)
+      assert.deepEqual(await read(images[0]),{})
+      assert.equal((await read(images[1])).charge,10)
+      console.log('DESK conflicting single and multi-image charges refused')
       console.log('DESK 3 requests, 3 ledger rows, 20.0144 synthetic credits; response ID differs; image events removed; review auth ok')
     }finally{db.release()}
   }finally{

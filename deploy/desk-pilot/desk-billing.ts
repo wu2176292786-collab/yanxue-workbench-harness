@@ -34,7 +34,8 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
     typeof sent!=='number'||!Number.isSafeInteger(sent)||sent>Date.now()+5000||sent<=0)return {};
   const isText=model===textModel;
   const args=[p.user,p.tenant,model,sent];
-  const base=`SELECT id,price_credits,input_tokens,output_tokens,uncovered_credits FROM credit_ledger
+  const base=`SELECT id,price_credits,input_tokens,output_tokens,uncovered_credits,image_count,
+      idempotency_key,ref_id,detail->>'streamId' AS stream FROM credit_ledger
     WHERE user_id=$1 AND tenant_id=$2 AND kind='consume' AND model=$3
     AND created_at>=to_timestamp($4::float8/1000)-interval '5 seconds'`;
   let refs:string[]=[];
@@ -51,12 +52,14 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
   }
   // Refuse ambiguous references, including cases where both upstream ids billed separately.
   const r=isText?await pool.query(base+` AND source='text_token' AND ref_id=ANY($5::text[])
-    AND idempotency_key='litellm:'||ref_id LIMIT 2`,[...args,refs]):
+    LIMIT 2`,[...args,refs]):
     await pool.query(base+` AND source='image_count' AND detail->>'deskEvent'=$5
-      AND idempotency_key='image:'||(detail->>'streamId') AND image_count=1 LIMIT 2`,
+      LIMIT 2`,
       [...args,createHash('sha256').update(id).digest('hex').slice(0,32)]);
   if(r.rowCount!==1)return {};
   const row=r.rows[0];
+  if(isText?row.idempotency_key!=='litellm:'+row.ref_id:
+    !row.stream||row.idempotency_key!=='image:'+row.stream||row.image_count!==1)return {};
   return {receipt:String(row.id),charge:Number(row.price_credits),uncovered:Number(row.uncovered_credits),
     ...(isText?{input:Number(row.input_tokens),output:Number(row.output_tokens)}:{})};
 }

@@ -1,4 +1,4 @@
-import {approveItem,consumeItem,type Batch} from './desk-approval.ts';
+import {approveItem,consumeItem,type Batch,type ApprovalInput} from './desk-approval.ts';
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
@@ -17,24 +17,27 @@ type Status='closed'|'quoted'|'queued'|'sent'|'checking'|'ready'|'invalid'|'reje
 const models={text:'MiniMax-M3.1-Flash',base:'gpt-image-2.6-flare',edit:'gpt-image-2.6-sunburst'};
 const rates={text:[12,48],base:[10],edit:[10]} as const;
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
-type Task={id:string; project:string; item:string; version:number; mode:Mode; model:string; size:string;
-  cap:number; status:Status; prompt:string; fingerprint:string; created:number; sent?:number;
-  batch?:Batch;approvedBy?:string; approvedAt?:number; invalidOutput?:boolean;
+type Task=ApprovalInput & {project:string; mode:Mode; status:Status; sent?:number;
+  batch?:Batch;approvedBy?:string; invalidOutput?:boolean;lateAt?:number;
   waiting?:'result'|'receipt'; evidence?:Reply;
-  receipt?:string; actual?:number; reason?:string; result?:string; source?:string};
+  receipt?:string; actual?:number; reason?:string; result?:string};
 type Snapshot={ctx:DeskContext; file:(id:string,version:string)=>string;revision:number};
 type Price={available:number;rates:Record<string,number[]>};
 type Reply={charge?:number;receipt?:string;input?:number;output?:number;uncovered?:number};
 
 // Ledger amounts use millionths of a credit. A ceiling alone cannot confirm a token price.
+function expectedCharge(t:Task,{input,output}:Reply){
+  if(t.mode!=='text')return t.cap;
+  if(typeof input!=='number'||!Number.isSafeInteger(input)||input<=0||
+    typeof output!=='number'||!Number.isSafeInteger(output)||output<=0)return null;
+  return (input*rates.text[0]+output*rates.text[1])/1_000_000;
+}
+
 function matchesQuote(t:Task,cost:Reply) {
-  const {charge,input,output}=cost;
+  const {charge,output}=cost;
   if(typeof charge!=='number'||!Number.isFinite(charge)||charge<=0||charge>t.cap||
     (cost.uncovered!==undefined && cost.uncovered!==0))return false;
-  if(t.mode!=='text')return charge===t.cap;
-  if(typeof input!=='number'||!Number.isSafeInteger(input)||input<=0||
-    typeof output!=='number'||!Number.isSafeInteger(output)||output<=0||output>768)return false;
-  return charge===(input*rates.text[0]+output*rates.text[1])/1_000_000;
+  return (t.mode!=='text'||(output??0)<=768)&&charge===expectedCharge(t,cost);
 }
 
 function privateTopic(topic:string) {
@@ -220,7 +223,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
   });
   // A timeout is not a receipt. Keep accepting the first late result, never a replacement.
   function awaitingResult(t:Task) {
-    return t.status==='sent'||(t.status==='unknown'&&t.waiting==='result');
+    return t.status==='sent'||(['unknown','closed'].includes(t.status)&&t.waiting==='result');
   }
   app.post(route+'/result',{bodyLimit:24*1024*1024},async(req)=>{
     auth(req);
@@ -243,7 +246,17 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       }
     }catch{data=undefined}
     return store.transaction(()=>{
-      if(!awaitingResult(get(t.id).task))return {accepted:false};
+      // An admin may have closed this task while the decoder was running.
+      const latest=get(t.id).task;
+      if(!awaitingResult(latest))return {accepted:false};
+      if(latest.status==='closed'){
+        if(!data)return {accepted:false};
+        db.prepare('UPDATE desk_paid SET output=? WHERE id=?').run(data,t.id);
+        latest.lateAt=Date.now();delete latest.waiting;
+        latest.reason='结案后收到迟到结果，已单独保留。请联系管理员重新核对。';
+        save(latest);
+        return {accepted:true};
+      }
       delete t.waiting;delete t.reason;
       if(rejected){
         t.status='rejected';t.reason='网关拒绝受理，请检查额度或模型权限。重新生成需再次确认。';
@@ -290,7 +303,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     const {id,actor,action,ticket,reason,stamp}=(req.body??{}) as Record<string,string>;
     if(!id||!actor||!/^[-\w]{3,96}$/.test(actor))return deny('请核对账号及任务号');
     const {task:t}=get(id);
-    if(t.status!=='unknown'||!t.sent||t.approvedBy!==req.tenant?.sub)return deny('此任务不在待核实名单中');
+    if((t.status!=='unknown'&&!(t.status==='closed'&&t.lateAt))||!t.sent||t.approvedBy!==req.tenant?.sub)return deny('此任务不在待核实名单中');
     const cost=await lookup(t);
     const amount=cost?.charge;
     const receipt=cost?.receipt;
@@ -302,10 +315,12 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
         (cost?.uncovered??0)===0;
       const output=!!db.prepare('SELECT 1 FROM desk_paid WHERE id=? AND output IS NOT NULL').get(id);
       const canRecheck=!!(evidenced&&cost&&matchesQuote(t,cost)&&output);
-      const canClose=evidenced&&!canRecheck;
+      const canClose=t.status==='unknown'&&evidenced&&!canRecheck;
       const expected=digest(JSON.stringify([actor,t,cost,canClose,canRecheck]));
       if(action==='inspect')return {id,stamp:expected,model:t.model,cap:t.cap,charge:amount??null,
-        recorded:t.actual??null,reason:t.reason,output,canClose,canRecheck};
+        recorded:t.actual??null,reason:t.reason,output,canClose,canRecheck,lateAt:t.lateAt,
+        input:cost?.input,outputTokens:cost?.output,expectedCharge:cost?expectedCharge(t,cost):null,
+        uncovered:receipt?(cost?.uncovered??0):null};
       if(!action||!stamp||expected!==stamp||!ticket||!/^[-A-Za-z0-9_]{4,60}$/.test(ticket)||
         typeof reason!=='string'||reason.trim().length<6||reason.length>180||privateTopic(reason)||
         !(action==='close'?canClose:action==='recheck'&&canRecheck)||!receipt||!cost)return deny('凭据不全或已变化，请重新查账');
@@ -313,7 +328,8 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       if(action==='recheck')settle(t,{...cost,receipt});
       else{
         t.status='closed';t.evidence=cost;t.receipt=receipt;t.actual=amount;
-        delete t.waiting;t.reason='管理员已登记账差并结案，按原账单保留费用，未退款或重新生成';save(t);
+        if(t.waiting!=='result')delete t.waiting;
+        t.reason='管理员已登记账差并结案，按原账单保留费用，未退款或重新生成';save(t);
       }
       db.prepare('INSERT INTO desk_reviews(task,actor,at,action,ticket,reason,record) VALUES(?,?,?,?,?,?,?)')
         .run(id,actor,Date.now(),action,ticket,reason.trim(),JSON.stringify({before,cost,status:t.status}));
