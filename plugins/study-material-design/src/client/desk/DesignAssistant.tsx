@@ -44,12 +44,12 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       document.getElementById('md-input-'+intent)?.focus()
     }}>选用获准{layerNames[intent]}</button>}
     {intent==='preview' && <button type="button" disabled={disabled} onClick={openStyleBatch}>预览整套差异</button>}
-    {(intent==='backgroundQuote'||intent==='textQuote') && (doc.generation?.canQuote ? <>
+    {(intent==='backgroundQuote'||intent==='textQuote') && (doc.paid||doc.generation?.canQuote ? <>
       {active && <small>本项目已有有效清单。请核对物料与用途，另行报价前须先处理原清单。</small>}
       <button type="button" disabled={disabled} onClick={()=>editor.openQuote({
         mode:intent==='textQuote'?'text':'single',ids:[item.id]
       })}>{active?'查看原报价与任务':intent==='textQuote'?'核对文案报价':'核对底图报价'}</button>
-    </> : <small>当前账号没有报价权限。</small>)}
+    </> : <small>{doc.generation?.models.length?'当前账号没有报价权限。':'本次试用暂未开放付费生成，可先使用模板或已有图片。'}</small>)}
     <div className="md-line">
       {['放大一点','改成蓝色','换底图'].map(label=><button key={label} type="button"
         disabled={disabled || !!chat.input} onClick={()=>setChat({...chat,input:label})}>{label}</button>)}

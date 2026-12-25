@@ -12,7 +12,7 @@ const fields = new Map<string,Layer>([['主标题','title'],['标题','title'],[
 export function assistantReply(request:string, item:DeskItem, design:Design, layer:Layer):Answer {
   if (/^(?:预览整套|整套预览|套用整套|应用到整套)$/.test(request))
     return {intent:'preview',reply:'整套预览免费。请核对来源和逐件差异，确认前不会改稿。'}
-  if (/^(?:重做|重画|生成|重新生成|换个)(?:背景|底图|图片)$/.test(request))
+  if (/^(?:重做|重画|生成|重新生成|换个)(?:一张)?(?:新的)?(?:宣传海报|海报|胸牌|手册|条幅)?(?:背景|底图|图片)$/.test(request))
     return {intent:'backgroundQuote',reply:'重新生成背景可能收费，须先查看报价并确认。尚未发起生成。'}
   if (/^(?:AI|智能)?(?:改写|润色|生成|扩写)(?:标题|文案|文字)$/.test(request))
     return {intent:'textQuote',reply:'生成文案可能收费，须先查看报价并确认。尚未发起处理。'}

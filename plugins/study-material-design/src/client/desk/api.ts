@@ -27,6 +27,7 @@ export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
   effectiveFinalIds?: string[]
   factChanges?: Record<string,import('./FactReview.tsx').FactChange[]>
+  paid?: import("./PaidPanel.tsx").PaidView
   generation?: import("./quotes.ts").Generation
   proofs?: Record<string,ProofResult>
   brief?: Brief

@@ -3,6 +3,7 @@ import { VisualSlot } from './VisualSlot.tsx'
 import { FactReview } from './FactReview.tsx'
 import { StyleBatch } from './StyleBatch.tsx'
 import type { QuotePreset } from "./quotes.ts"
+import { PaidPanel } from "./PaidPanel.tsx"
 import { QuotePanel } from "./QuotePanel.tsx"
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
@@ -104,7 +105,7 @@ export function DesignSlot() {
     {!!all.length && <div className="md-counts">
       {Object.entries(statuses).map(([key, label])=><span key={key}>{label} <b>{all.filter(i=>i.status===key).length}</b></span>)}
     </div>}
-    <QuotePanel preset={preset} dirty={draft.changes}/>
+    {doc.paid?<PaidPanel preset={preset} dirty={draft.changes}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
   </section>
   return <section className="md-design">
     <style>{designCss}</style>

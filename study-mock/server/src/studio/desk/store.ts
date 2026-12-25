@@ -26,6 +26,7 @@ export function openDesk(path: string) {
     SELECT 1 FROM json_each(state,'$.jobs') WHERE json_extract(value,'$.status') IN ('queued','dispatched','processing')
   )`);
   return {
+    paidDb: () => db,
     activeProjects: () => active.all().map(row=>String(row.project)),
     close: () => db.close(),
     transaction<T>(work: () => T): T {

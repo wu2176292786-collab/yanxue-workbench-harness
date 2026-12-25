@@ -16,6 +16,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join, resolve, sep } from 'node:path'
 import { executeApproved } from './approved-image.ts'
+import {installPaidDesk} from './desk-worker.ts'
 import { installBackground } from './background.ts'
 import { createRequire } from 'node:module'
 import { zstdDecompressSync } from 'node:zlib'
@@ -153,6 +154,7 @@ export function apply(ctx: Context, config: Config): void {
   const api = new StudyApi({ baseUrl: config.studyApiBase, tenantToken: resolveTenantToken })
 
   const background = installBackground(ctx, api)
+  installPaidDesk(ctx, config.studyApiBase)
   const stateFile = config.stateFile ?? join(here, '..', '.workspace-state.json')
   const readState = (): WorkspaceState => {
     if (!existsSync(stateFile)) return { projectId: null }
