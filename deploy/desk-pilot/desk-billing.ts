@@ -34,10 +34,11 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
     typeof sent!=='number'||!Number.isSafeInteger(sent)||sent>Date.now()+5000||sent<=0)return {};
   const isText=model===textModel;
   const args=[p.user,p.tenant,model,sent];
+  // Check chronology only after counting all exact matches. An older row can still make the request ambiguous.
   const base=`SELECT id,price_credits,input_tokens,output_tokens,uncovered_credits,image_count,
+      created_at>=to_timestamp($4::float8/1000)-interval '5 seconds' AS valid_time,
       idempotency_key,ref_id,detail->>'streamId' AS stream FROM credit_ledger
-    WHERE user_id=$1 AND tenant_id=$2 AND kind='consume' AND model=$3
-    AND created_at>=to_timestamp($4::float8/1000)-interval '5 seconds'`;
+    WHERE user_id=$1 AND tenant_id=$2 AND kind='consume' AND model=$3`;
   let refs:string[]=[];
   if(isText){
     const redis=new RedisClient({url:config.usage.redisUrl});
@@ -56,7 +57,7 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
     await pool.query(base+` AND source='image_count' AND detail->>'deskEvent'=$5
       LIMIT 2`,
       [...args,createHash('sha256').update(id).digest('hex').slice(0,32)]);
-  if(r.rowCount!==1)return {};
+  if(r.rowCount!==1||!r.rows[0].valid_time)return {};
   const row=r.rows[0];
   if(isText?row.idempotency_key!=='litellm:'+row.ref_id:
     !row.stream||row.idempotency_key!=='image:'+row.stream||row.image_count!==1)return {};

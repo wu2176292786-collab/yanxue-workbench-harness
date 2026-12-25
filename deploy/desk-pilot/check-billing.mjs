@@ -132,6 +132,15 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
       assert.deepEqual(await read(images[0]),{})
       assert.equal((await read(images[1])).charge,10)
       console.log('DESK conflicting single and multi-image charges refused')
+      // The reply and call IDs can both appear in the ledger. A clock offset cannot resolve that ambiguity.
+      const duplicate=await pool.query(`INSERT INTO credit_ledger
+        (user_id,tenant_id,kind,source,price_credits,model,input_tokens,output_tokens,day,ref_id,idempotency_key,created_at)
+        SELECT user_id,tenant_id,kind,source,price_credits,model,input_tokens,output_tokens,day,$3,'litellm:'||$3,
+          created_at - interval '1 hour'
+        FROM credit_ledger WHERE user_id=$1 AND ref_id=$2 AND kind='consume'`,[userId,callId,answerId])
+      assert.equal(duplicate.rowCount,1)
+      assert.deepEqual(await read(textTask),{},'two matching IDs must remain disputed regardless of timestamps')
+      console.log('DESK conflicting text charges with different timestamps refused')
       console.log('DESK 3 requests, 3 ledger rows, 20.0144 synthetic credits; response ID differs; image events removed; review auth ok')
     }finally{db.release()}
   }finally{
