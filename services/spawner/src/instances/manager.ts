@@ -1129,6 +1129,7 @@ export class InstanceManager {
         env: {
           ...this.buildTenantEnv(current.id, host, user.tenantId, key.key),
           ...(desk && { YX_PLATFORM_CONFIG_TOKEN: desk.token }),
+          ...(desk?.paid && { YX_DESK_WORKER_TOKEN: desk.paid.worker }),
           ...(config.production && { YX_STUDY_PRODUCTION: "1", YX_PLATFORM_CONFIG_TOKEN: config.production.catalogToken }),
           ...(config.pilot ? {
             YX_EXPERT_PILOT_TOKEN: tenantToken,

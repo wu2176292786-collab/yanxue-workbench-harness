@@ -176,7 +176,9 @@ async function main(): Promise<void> {
       application_name: "yx-credits",
     });
     creditsRedis = config.usage.redisUrl ? new RedisClient({ url: config.usage.redisUrl }) : null;
+    const pilot = config.instances.deskPilot;
     const ingest = new CreditIngest({
+      deskPilot: pilot?.paid ? { user: pilot.user, gatewayHash: pilot.paid.gatewayHash } : undefined,
       pool,
       litellmPool: creditsLitellmPool,
       redis: creditsRedis,

@@ -361,13 +361,20 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const { instance } = await manager.ensureInstance(user);
     await manager.stopInstance(user.userId, "manual");
     const desk = { user: user.userId, tenant: user.tenantId, instance: instance.id,
-      token: "c".repeat(64), sha: "d".repeat(64) };
+      token: "c".repeat(64), sha: "d".repeat(64), version: "0.4.17",
+      paid: { worker: "e".repeat(64), billing: "f".repeat(64), review: "1".repeat(64) } };
     config.instances.deskPilot = desk;
     await manager.ensureInstance(user);
     await manager.ensureInstance(other);
     const [original, restarted] = runtime.createsForTenant(user.tenantId);
     assert.equal(restarted.spec.volumeName, original.spec.volumeName);
     assert.equal(restarted.spec.env.YX_PLATFORM_CONFIG_TOKEN, desk.token);
+    assert.equal(restarted.spec.env.YX_DESK_WORKER_TOKEN, desk.paid.worker);
+    for (const { spec } of [original, restarted, runtime.createsForTenant(other.tenantId)[0]]) {
+      const values = Object.values(spec.env);
+      assert.equal(values.includes(desk.paid.worker), spec === restarted.spec);
+      assert.equal(values.includes(desk.paid.billing) || values.includes(desk.paid.review), false);
+    }
     assert.equal(runtime.createsForTenant(other.tenantId)[0].spec.env.YX_PLATFORM_CONFIG_TOKEN, common);
     await manager.stopInstance(user.userId, "manual");
     desk.instance = "inst_0123456789abcdef";

@@ -12,7 +12,17 @@ import { runMigrations } from "../src/migrate.ts";
 
 const databaseUrl = process.env.YX_TEST_DATABASE_URL;
 
-test("desktop package stays scoped to the bound instance and never changes shared downloads", {
+function paidSettings() {
+  return {
+    YX_DESK_WORKER_TOKEN: randomBytes(32).toString("hex"),
+    YX_DESK_BILLING_TOKEN: randomBytes(32).toString("hex"),
+    YX_DESK_REVIEW_TOKEN: randomBytes(32).toString("hex"),
+    YX_DESK_REVIEW_URL: "http://study-backend:8896",
+    YX_DESK_ROTATING: "on",
+  };
+}
+
+for (const version of ["0.4.12", "0.4.17"]) test(`desktop ${version} stays scoped to the bound instance and never changes shared downloads`, {
   skip: !databaseUrl,
 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "yx-desk-"));
@@ -20,7 +30,7 @@ test("desktop package stays scoped to the bound instance and never changes share
   const name = "dsh-study-material-design";
   mkdirSync(join(dir, "package"));
   writeFileSync(join(dir, "package/package.json"), JSON.stringify({
-    name, version: "0.4.12", dsh: { bundle: { patch: "./cordis.patch.yml" } },
+    name, version, dsh: { bundle: { patch: "./cordis.patch.yml" } },
   }));
   writeFileSync(join(dir, "package/cordis.patch.yml"), "- insert: []\n");
   const bytes = execFileSync("tar", ["-czf", "-", "-C", dir, "package"]);
@@ -31,6 +41,7 @@ test("desktop package stays scoped to the bound instance and never changes share
   const instance = "inst_0123456789abcdef";
   const tenant = "t_0123456789abcdef";
   const config = loadConfig({
+    ...version === "0.4.17" ? paidSettings() : {},
     YX_DATABASE_URL: databaseUrl,
     YX_PUBLIC_BASE_URL: "http://127.0.0.1:1",
     YX_SESSION_SECRET: "s".repeat(48),
@@ -112,7 +123,7 @@ test("desktop package stays scoped to the bound instance and never changes share
   assert.equal((await get("/internal/plugins/pp_1111111111111111.tgz")).status, 404);
   assert.equal((await fetch(origin + catalogPath, { method: "POST", headers: { authorization: "Bearer " + token } })).status, 404);
   const scoped = await (await get(catalogPath)).json();
-  assert.deepEqual(scoped.plugins[0], { name, version: "0.4.12", url: config.platform.internalBaseUrl + pilotPath });
+  assert.deepEqual(scoped.plugins[0], { name, version, url: config.platform.internalBaseUrl + pilotPath });
   assert.deepEqual(scoped.plugins[1], globalCatalog.plugins[1]);
   assert.deepEqual(await (await get(catalogPath, common)).json(), globalCatalog);
   assert.equal((await get(pilotPath, common)).status, 404);
@@ -131,4 +142,31 @@ test("desktop package stays scoped to the bound instance and never changes share
   assert.deepEqual(await (await get(catalogPath)).json(), globalCatalog);
   const events = await db.query("SELECT action FROM audit_log WHERE target_type='desk_pilot' AND target_id=$1 ORDER BY id", [instance]);
   assert.deepEqual(events.rows.map(row => row.action), ["plugin.uploaded", "plugin.disabled"]);
+});
+
+test("paid desk refuses partial binding, shared credentials and off-origin review", () => {
+  const env = {
+    YX_DATABASE_URL: "postgres://127.0.0.1/test",
+    YX_PUBLIC_BASE_URL: "http://127.0.0.1:1",
+    YX_SESSION_SECRET: "s".repeat(48),
+    YX_TENANT_TOKEN_SECRET: "h".repeat(48),
+    YX_INSTANCE_CANARY_USER_ID: "u_123456789012",
+    YX_INSTANCE_CANARY_IMAGE_ID: "sha256:" + "1".repeat(64),
+    YX_PLATFORM_CONFIG_TOKEN: randomBytes(32).toString("hex"),
+    YX_DESK_PILOT_TOKEN: randomBytes(32).toString("hex"),
+    YX_DESK_PILOT_TENANT: "t_0123456789abcdef",
+    YX_DESK_PILOT_INSTANCE: "inst_0123456789abcdef",
+    YX_DESK_PILOT_SHA256: "2".repeat(64),
+    ...paidSettings(),
+  };
+  assert.equal(loadConfig(env).instances.deskPilot.version, "0.4.17");
+  for (const bad of [
+    ...Object.keys(paidSettings()).map(k => ({ [k]: undefined })),
+    { YX_DESK_BILLING_TOKEN: env.YX_DESK_PILOT_TOKEN },
+    { YX_DESK_WORKER_TOKEN: env.YX_DESK_BILLING_TOKEN },
+    { YX_DESK_WORKER_TOKEN: env.YX_PLATFORM_CONFIG_TOKEN },
+    { YX_DESK_REVIEW_TOKEN: env.YX_DESK_WORKER_TOKEN },
+    { YX_DESK_REVIEW_TOKEN: "invalid" },
+    { YX_DESK_REVIEW_URL: "https://external.invalid" },
+  ]) assert.throws(() => loadConfig({ ...env, ...bad }), /YX_DESK_PILOT/);
 });
