@@ -281,7 +281,7 @@ function checkedPairs(call, tenantId, rows) {
 function bindRuns(rows, sessions, expires) {
   assert.equal(rows.length, 28)
   assert.equal(new Set(rows.map((r) => r.projectId)).size, 28)
-  assert.ok(Number.isSafeInteger(expires) && expires > Date.now())
+  assert.ok(Number.isSafeInteger(expires) && expires > Date.now(), '绑定有效期无效或已过期')
   const bindings = plan().flatMap((q) =>
     q.runs.map(({ run, expert, version }) => {
       const session = sessions.get(run)

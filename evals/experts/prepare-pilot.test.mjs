@@ -42,6 +42,7 @@ test('仅在全新隔离目录构造 28 个项目，重启核验后输出私有�
   assert.throws(() => reopen(original, { tenantId, instanceId: 'inst_bbbbbbbbbbbbbbbb' }), /归属/)
   const pairs = reopen(original)
   const sessions = new Map(rows.map(r => [r.run, crypto.randomUUID()]))
+  await assert.rejects(pairs.bindRuns(sessions, Date.now() - 1), /绑定有效期/)
   const bindings = await pairs.bindRuns(sessions, Date.now() + 60000)
   assert.equal(bindings.length, 28)
   const path = '/api/projects/' + rows[0].projectId + '/planning'
