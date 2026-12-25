@@ -6,6 +6,7 @@ import {arrange,bounds,displaySize,sizeError,sizeText,type Fit,type Point,type R
 export type Source=
   | {kind:'item';id:string;version?:number}
   | {kind:'asset';ref:AssetRef}
+  | {kind:'candidate';task:string}
   | {kind:'photo';file:File;width:number;height:number}
   | {kind:'text';value:string;color:string}
   | Frame
@@ -34,13 +35,37 @@ export function material(doc:DeskDoc,s:Extract<Source,{kind:'item'}>,changes:Cha
   const design=(s.version===undefined?changes[item.id]?.design:undefined)??v.design
   if(designAvailable(doc,design))return {item,design,version:v.version}
 }
+// 画布只存任务引用。每次显示从当前项目的已核账结果中解析，换项目或失去授权即不可见。
+export function candidate(doc:DeskDoc,id:string){
+  const task=doc.paid?.history.find(t=>t.id===id&&t.mode!=='text'&&t.status==='ready'&&t.result)
+  if(!task||!items(doc).some(i=>i.id===task.item&&i.versions.some(v=>v.version===task.version&&!v.blocked)))return
+  const [w,h]=task.size.split('x').map(Number)
+  if(!w||!h||w<0||h<0||!Number.isFinite(w/h))return
+  const size:Size={w,h,unit:'px'}
+  return {task,size,url:'/study/api/projects/'+encodeURIComponent(doc.projectId)+'/studio/desk/results/'+encodeURIComponent(task.result!)}
+}
+export function candidateCards(doc:DeskDoc){
+  return (doc.paid?.history??[]).flatMap(t=>{
+    const data=candidate(doc,t.id)
+    return data?[{...makeCard({kind:'candidate',task:t.id},data.size.w/data.size.h),id:'result-'+t.id}]:[]
+  })
+}
 export function describe(doc:DeskDoc,source:Source){
   switch(source.kind){
     case 'item':{
       const data=material(doc,source)
       if(!data)return {title:'原稿不可用',spec:'请核对权限和素材'}
       const size=itemSize(data.item)
-      return {title:data.item.name,spec:sizeText(size),size,version:data.version}
+      const pic=data.design.pictureText
+      const label=pic?.kind==='all'?'整张含字 · ':pic?.kind==='heading'?'正文可改 · ':''
+      return {title:pic?.words.title||data.item.name,spec:label+sizeText(size),size,version:data.version}
+    }
+    case 'candidate':{
+      const data=candidate(doc,source.task)
+      if(!data)return {title:'候选图不可用',spec:'请核对任务和原稿'}
+      const {task,size}=data
+      return {title:task.pictureText?.words.title??(task.mode==='edit'?'改图':'生成底图'),
+        spec:(task.mode==='edit'?'改图':'生图')+' · '+sizeText(size),size}
     }
     case 'asset':{
       const asset=findAsset(doc,source.ref)
@@ -59,6 +84,7 @@ export function describe(doc:DeskDoc,source:Source){
 export function available(doc:DeskDoc,source:Source):boolean {
   switch(source.kind){
     case 'item':return !!material(doc,source)
+    case 'candidate':return !!candidate(doc,source.task)
     case 'asset':return !!findAsset(doc,source.ref)
     case 'frame':return source.layers.every(c=>available(doc,c.source))
     default:return true
@@ -130,6 +156,7 @@ export function boardError(board:Board) {
     const s=card.source
     switch(s.kind){
       case 'item':if(typeof s.id==='string'&&(s.version===undefined||Number.isInteger(s.version)))return '';break
+      case 'candidate':if(typeof s.task==='string'&&/^[a-f0-9-]{36}$/.test(s.task))return '';break
       case 'asset':if([s.ref.id,s.ref.ownerId,s.ref.version].every(v=>typeof v==='string'))return '';break
       case 'photo':if(s.file instanceof File&&[s.width,s.height].every(v=>Number.isInteger(v)&&v>0)){images.add(s.file);return checkFile(s.file)}break
       case 'text':if(typeof s.value==='string'&&s.value.length<=180&&color.test(s.color))return '';break

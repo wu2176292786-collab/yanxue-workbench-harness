@@ -2,6 +2,7 @@ import {memo,useEffect,useState} from 'react'
 import {DesignSvg} from '../DesignPreview.tsx'
 import {useDesk} from '../context.tsx'
 import {findAsset} from '../items.ts'
+import {candidate} from './model.ts'
 import {bounds,position} from './geometry.ts'
 import {material,type Card,type Changes,type Source} from './model.ts'
 
@@ -20,6 +21,11 @@ function Picture({source,changes,w,h}:{source:Source;changes:Changes;w:number;h:
     case 'item':{
       const ref=material(doc,source,changes)
       if(ref)return <DesignSvg item={ref.item} design={ref.design} assets={doc.assets}/>
+      break
+    }
+    case 'candidate':{
+      const data=candidate(doc,source.task)
+      if(data)return <image href={data.url} width="100%" height="100%"/>
       break
     }
     case 'asset':{

@@ -53,10 +53,12 @@ function facts(project: ProjectRecord) {
 
 export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
   const path = process.env.YX_DESK_DB ?? '';
-  const local = ['test', 'development'].includes(process.env.NODE_ENV ?? '');
+  // 本地真机联调也要求独立身份、签名、逐笔授权和核账。配置缺失时不退回模拟队列。
+  const signedLocal = process.env.NODE_ENV==='development' && process.env.YX_DESK_LOCAL_SIGNED==='on';
+  const local = !signedLocal && ['test', 'development'].includes(process.env.NODE_ENV ?? '');
   const tenant = process.env.YX_DESK_PILOT_TENANT ?? '';
   const instance = process.env.YX_DESK_PILOT_INSTANCE ?? '';
-  const pilot = process.env.NODE_ENV === 'production' && config.tenantAuth.mode === 'required' &&
+  const pilot = (process.env.NODE_ENV === 'production'||signedLocal) && config.tenantAuth.mode === 'required' &&
     /^t_[a-f0-9]{16}$/.test(tenant) && /^inst_[a-f0-9]{16}$/.test(instance) &&
     /^[a-f0-9]{64,128}$/.test(process.env.YX_BROWSER_PROOF_KEY?.trim() ?? '');
   const enabled = isAbsolute(path) && (local || pilot);
@@ -278,7 +280,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           const item=items(basis.state).find(i=>i.id===request?.itemId && !i.removedAt);
           const index=assets.findIndex(a=>a.id===ref.id && a.ownerId===ref.ownerId && a.version===ref.version);
           const row=rows[index];
-          if (row && item && (item.materialId==='banner' || (item.materialId==='handbook' && design.fit!=='cover')) && !originalFrame(item,design)) {
+          if (row && item && (item.materialId==='banner' || (item.materialId==='handbook' && !design.pictureText && design.fit!=='cover')) && !originalFrame(item,design)) {
             const file=ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
             if (file) {
               measured=await measureFrame(file).catch(()=>undefined);

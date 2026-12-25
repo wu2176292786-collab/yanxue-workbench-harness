@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {PanelsTopLeft,ArrowRight,CalendarDays,Check,ChevronRight,Clock,Cloud,CloudUpload,Download,Eye,History,LayoutGrid,Layers,List,Palette,PanelLeft,PanelRight,Plus,Printer,Redo2,Scan,ScanLine,SquarePen,Undo2,Wallet,X} from 'lucide-react'
+import {Image,PanelsTopLeft,ArrowRight,CalendarDays,Check,ChevronRight,Clock,Cloud,CloudUpload,Download,Eye,History,LayoutGrid,Layers,List,Palette,PanelLeft,PanelRight,Plus,Printer,Redo2,Scan,ScanLine,SquarePen,Undo2,Wallet,X} from 'lucide-react'
 import {useDesk} from './context.tsx'
 import {items,current,itemLabel,itemStage,recent,statusLabel,dimensions,type DeskItem} from './items.ts'
 import {useDraft} from './useDraft.ts'
@@ -23,11 +23,12 @@ import {DesignEditor} from './DesignEditor.tsx'
 import {Artboard,Zoom} from './Artboard.tsx'
 import {DeskDialog} from './DeskDialog.tsx'
 import {designCss} from './designCss.ts'
+import {imageCss} from './ImageWords.tsx'
 import {workspaceCss} from './workspaceCss.ts'
 import {Reschedule} from './Reschedule.tsx'
 import type {Layer} from './layout.ts'
 
-type Modal='add'|'set'|'tasks'|'visual'|'export'|'preview'|'date'|'progress'|''
+type Modal='firstImage'|'add'|'set'|'tasks'|'visual'|'export'|'preview'|'date'|'progress'|''
 export function DesignSlot(){
   const {doc,head,intent,setIntent,run,reload}=useDesk()
   const all=items(doc)
@@ -47,7 +48,8 @@ export function DesignSlot(){
   const [drawer,setDrawer]=useState<'left'|'right'|''>('')
   const overview=intent==='overview'
   const workspace=intent==='workspace'
-  const [board,setBoard]=useState({used:false,blank:0,overview:false})
+  const [board,setBoard]=useState({used:workspace,blank:0,overview:false})
+  const [bring,put]=useState<{id:string}>()
   const [fromBoard,setFromBoard]=useState<{id:string;index:number}>()
   const enterBoard=(blank=false)=>{
     setBoard({used:true,blank:board.blank+Number(blank),overview})
@@ -62,6 +64,18 @@ export function DesignSlot(){
   const active=all.find(i=>i.id===id)??recent(doc)??all[0]
   const draft=useDraft(active)
   const openQuote=(next?:QuotePreset)=>{setPreset(next);open('tasks')}
+  const generate=doc.paid?.lettering&&doc.access.canWrite?(item?:DeskItem,task?:string)=>{
+    const target=item??active
+    if(task||doc.paid?.history.some(t=>(t.status==='quoted'&&!t.expired)||['queued','sent','checking','unknown'].includes(t.status))){
+      openQuote({mode:'single',ids:[],showTask:task})
+      return
+    }
+    if(!target){
+      open('firstImage')
+      return
+    }
+    openQuote({mode:'single',ids:[target.id],lettering:'all'})
+  }:undefined
   const editor=useDesignEditor(active,draft,openQuote)
   const visible=filtered(doc,filter)
   const version=active?current(active).version:0
@@ -136,7 +150,7 @@ export function DesignSlot(){
     className="dw-item" data-shape={item.materialId} disabled={frozen} aria-label={itemLabel(item)+' · 第 '+current(item).version+' 版 · '+statusLabel(doc,item)} title={itemLabel(item)+' · '+dimensions(item)}
     aria-pressed={active===item && !overview} onClick={()=>choose(item)}>
     <span className="dw-thumb"><DesignPreview item={item} design={draft.changes[item.id]?.design}/></span>
-    <span className="dw-desc"><b>{item.name}</b><small>{grid?dimensions(item)+' · ':''}第 {current(item).version} 版　{item.quantity} 份</small>
+    <span className="dw-desc"><b>{current(item).design.pictureText?.words.title||item.name}</b><small>{grid?dimensions(item)+' · ':''}第 {current(item).version} 版　{item.quantity} 份</small>
       <span className="dw-status" data-state={doc.factChanges?.[item.id]?'recheck':itemStage(doc,item)}>
         {draft.changes[item.id]?'尚未同步':doc.factChanges?.[item.id]?'资料有变更':statusLabel(doc,item)}
       </span>
@@ -152,7 +166,7 @@ export function DesignSlot(){
       e.preventDefault()
       if(e.shiftKey)editor.redo?.();else editor.undo?.()
     }}>
-    <style>{designCss+workspaceCss}</style>
+    <style>{designCss+workspaceCss+imageCss}</style>
     <header className="md-head">
       {head}
       {!workspace&&<>
@@ -170,7 +184,8 @@ export function DesignSlot(){
     {active&&(draft.conflict||draft.error||draft.local?.stored===false)&&<div className="dw-warning">
       <DraftNotice item={active} draft={draft} choose={choose}/>{draft.error&&<span role="alert">{draft.error}</span>}
     </div>}
-    {board.used&&<Workspace key={scopeKey(doc)} active={workspace} newSheet={board.blank} navigation={navigation}
+    {board.used&&<Workspace key={scopeKey(doc)} active={workspace} newSheet={board.blank} bring={bring} generate={generate} navigation={navigation}
+      history={doc.paid?()=>openQuote({mode:'single',ids:[],history:true}):undefined}
       changes={draft.changes} choose={choose} back={()=>setIntent(board.overview?'overview':'single')}
       begin={preset=>{setFromBoard(preset);open('add')}}/>}
     {!workspace&&<>{!active?<div className="dw-empty"><div>
@@ -179,6 +194,7 @@ export function DesignSlot(){
       <p>{[fields?.activityDate.value,fields?.location.value,fields?.headcount.value&&fields.headcount.value+' 人'].filter(Boolean).join('　·　')}</p>
       {doc.access.canWrite?<><button type="button" className="md-primary" onClick={()=>open('set')}><Layers size={18}/>设计一整套<ArrowRight size={17}/></button>
         <button onClick={()=>open('add')}><Plus size={18}/>只做一件</button>
+        {generate&&<button onClick={()=>generate()}><Image size={17}/>AI 生图</button>}
         <button aria-label="自由工作区" onClick={()=>enterBoard()}><PanelsTopLeft size={17}/>自由工作区</button><p>先用项目资料排版。使用 AI 生成前会单独报价。</p></>:<p>当前为只读，项目暂无稿件。</p>}
       <button onClick={showFacts}><CalendarDays size={15}/>核对项目信息</button>
       <button onClick={()=>open('visual')}><Palette size={15}/>比较风格</button>
@@ -232,17 +248,34 @@ export function DesignSlot(){
       {active&&<button disabled={!version||frozen} onClick={review}><Printer size={15}/>印刷检查</button>}
       {doc.paid&&<button className="dw-fees" onClick={()=>openQuote()}><Wallet size={15}/>试用可用 {Number(doc.paid.remaining.toFixed(3))} 积分</button>}
       <div className="dw-batch"><StyleBatch direction={overview?direction:undefined} dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/></div>
-      <small>{!active?'免费建稿':overview?'点选物料继续编辑':draft.disabled?'当前版本只读 · 可在审稿中另存副本':'点选修改属性，双击编辑文字'}</small>
+      <small>{!active?'免费建稿':overview?'点选物料继续编辑':draft.disabled?'当前版本只读 · 可在审稿中另存副本':draft.design?.pictureText?.kind==='all'?'图中文字请用「修改图内文字」调整':
+        draft.design?.pictureText?'双击正文、活动名或日期即可修改':'点选修改属性，双击编辑文字'}</small>
       {active&&<div className="dw-zoom"><Zoom name={overview?'总览':'画布'} zoom={overview?zoom:editor.zoom} setZoom={overview?setZoom:editor.setZoom}/>
         <button title="适合画布" aria-label="适合画布" onClick={()=>overview?setZoom(100):editor.setZoom(100)}><Scan size={16}/></button></div>}
     </footer></>}
     {intent==='brief'&&<DeskDialog title="项目信息与物料建议" close={()=>setIntent('single')} suit="dw-wide">
       <BriefSlot/><button className="md-primary" onClick={()=>{setIntent('single');open('set')}} disabled={!doc.access.canWrite}>选择要制作的物料</button>
     </DeskDialog>}
+    {modal==='firstImage'&&<DeskDialog title="从 AI 海报开始" close={close} busy={busy}>
+      <p>先保存一份海报草稿，再选择要画进图片的文字。出图后可在工作区对比方案、调整尺寸。只有确认报价后才会生成。</p>
+      {error&&<small role="alert">{error}</small>}
+      <button disabled={busy} className="md-primary" onClick={async()=>{
+        wait(true);report('')
+        try{
+          const next=await run('createSet',{expectedActorId:doc.access.actorId,briefVersion:doc.brief?.version,theme:0,
+            rows:[{materialId:'poster',purpose:'活动海报',sizeIndex:0,quantity:1}]})
+          const made=items(next).at(-1)!
+          select(made.id)
+          openQuote({mode:'single',ids:[made.id],lettering:'all'})
+        }catch(e){report(e instanceof Error?e.message:'请先核对稿件。')}
+        finally{wait(false)}
+      }}>建立草稿并继续 · 免费</button>
+    </DeskDialog>}
     {(modal==='add'||modal==='set')&&<Starter kit={modal==='set'} close={close} choose={choose} preset={fromBoard}
       workspace={workspace?undefined:()=>enterBoard(true)}/>}
-    {modal==='tasks'&&<DeskDialog title="后台任务与费用" close={close}>
-      {doc.paid?<PaidPanel dirty={draft.changes} preset={preset} choose={choose}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
+    {modal==='tasks'&&<DeskDialog suit="ink-dialog" title={preset?.lettering?'AI 生图与改图':'后台任务与费用'} close={close}>
+      {doc.paid?<PaidPanel dirty={draft.changes} preset={preset} choose={choose}
+        place={doc.access.canWrite?t=>{put({id:t.id});enterBoard()}:undefined}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
     </DeskDialog>}
     {modal==='date'&&<Reschedule close={close} facts={showFacts} changed={()=>open('progress')} dirty={draft.changes}/>}
     {modal==='export'&&<DeliveryDialog dirty={draft.changes} activeId={active?.id} filter={overview?filter:''} close={close}/>}

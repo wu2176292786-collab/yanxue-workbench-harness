@@ -1,5 +1,6 @@
 import {useState} from 'react'
 import {useDesk} from './context.tsx'
+import {printed} from './pictureText.ts'
 import {current, items, itemLabel, itemStage, statusLabel, type DeskItem} from './items.ts'
 import type {Draft} from './useDraft.ts'
 
@@ -68,6 +69,7 @@ export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):voi
     {affected.map(item=>{
       const changes=doc.factChanges![item.id]!
       const manual=changes.some(c=>c.conflict)
+      const baked=changes.filter(c=>c.layer!=='quantity'&&printed(current(item).design,c.layer)&&c.after!==c.value)
       const disabled=busy || draft.saving
       return <article className="md-tools" key={item.id}>
         <div><b>{itemLabel(item)} · {statusLabel(doc,item)}</b>
@@ -81,8 +83,9 @@ export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):voi
           : !owner ? <span>请负责人复核</span>
           : changes.some(c=>!c.confirmed) ? <button type="button" onClick={()=>setIntent('brief')}>先核准简报</button>
           : <>
-            {manual && <button type="button" disabled={disabled} onClick={()=>void review(item,'keep')}>保留手改，同步其余</button>}
-            <button type="button" disabled={disabled} className="md-primary" onClick={()=>void review(item,'sync',manual)}>
+            {!!baked.length&&<small>画面中的{baked.map(c=>c.label).join('、')}无法直接替换。请先换成无字底图并保存，再同步资料。旧版会保留。</small>}
+            {manual && <button type="button" disabled={disabled||baked.some(c=>!c.conflict)} onClick={()=>void review(item,'keep')}>保留手改，同步其余</button>}
+            <button type="button" disabled={disabled||!!baked.length} className="md-primary" onClick={()=>void review(item,'sync',manual)}>
               {manual?'替换本件手改并同步':'确认同步'}</button>
           </>}
         <button type="button" disabled={disabled} onClick={()=>choose(item)}>查看此件</button>

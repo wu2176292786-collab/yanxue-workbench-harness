@@ -1,3 +1,4 @@
+import {items} from './items.ts'
 import { ProjectPicker, ProjectList } from './ProjectPicker.tsx'
 import { projectPickerCss } from './projectPickerCss.ts'
 import { GenerationJobs } from './GenerationJobs.tsx'
@@ -10,9 +11,9 @@ import { ProjectDesk } from './ProjectDesk.tsx'
 import { deskCss } from './style.ts'
 
 type Snapshot = Awaited<ReturnType<typeof loadDesk>>
-interface Props { select(panel: string | null): void; children: ReactNode }
+interface Props { trial?:ReactNode; select(panel: string | null): void; children: ReactNode }
 
-export function DeskEntry({ select, children }: Props) {
+export function DeskEntry({ select, children, trial }: Props) {
   const [mode, setMode] = useState<'loading' | 'legacy' | 'studio' | 'desk' | 'failed'>('loading')
   const [data, setData] = useState<Snapshot | null>(null)
   const proposal = useRef<string | undefined>(undefined)
@@ -197,13 +198,13 @@ export function DeskEntry({ select, children }: Props) {
       {doc && <ProjectPicker current={doc.projectId} projects={data.projects} choose={id => void enter(id)}/>}
       <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}</button>
       <button ref={focusButton} type="button" title={focus?'退出专注（Esc）':'全屏专注'} aria-label={focus?'退出专注':'进入专注'} onClick={toggleFocus}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}</button>
-      <button type="button" title="原图像工作台" aria-label="原图像工作台" onClick={openStudio}><ImageIcon size={16}/><span>图像工作台</span></button>
-      <button type="button" aria-label="返回对话" title="返回对话" onClick={() => select(null)}><ArrowLeft size={16}/><span>返回对话</span></button>
+      {trial??<><button type="button" title="原图像工作台" aria-label="原图像工作台" onClick={openStudio}><ImageIcon size={16}/><span>图像工作台</span></button>
+      <button type="button" aria-label="返回对话" title="返回对话" onClick={() => select(null)}><ArrowLeft size={16}/><span>返回对话</span></button></>}
     </>
   return <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{visibility: checking ? 'hidden' : 'visible'}}>
     <style>{deskCss + projectPickerCss}</style>
     {!doc && <header className="md-head">{head}</header>}
-    {doc ? <ProjectDesk head={head} focus={focus} proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
+    {doc ? <ProjectDesk startBoard={!!trial&&items(doc).length>1} head={head} focus={focus} proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
       : data.projects.length ? <div className="md-home md-start">
         <h2>选择研学项目</h2>
         <p>选好项目后，可以做整套物料、单件设计或继续草稿。</p>

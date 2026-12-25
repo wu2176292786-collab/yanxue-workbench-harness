@@ -16,6 +16,7 @@ export function FormatAdvice({item}:{item?:DeskItem|null}) {
 export function FitOptions({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
   const {doc}=useDesk()
   const asset=findAsset(doc,design.background)
+  if(asset&&design.pictureText)return <small>完整显示含字原图，不裁边。原图 {asset.width} × {asset.height} 像素，与成品比例不同时会留边。</small>
   if(!asset || !supportsFit(item.materialId)) return null
   const {materialId}=item
   const banner=materialId==='banner', badge=materialId==='badge'

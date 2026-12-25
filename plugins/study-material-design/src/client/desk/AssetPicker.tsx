@@ -1,3 +1,4 @@
+import {onNewPicture} from './pictureText.ts'
 import {useEffect, useState} from 'react'
 import {flushSync} from 'react-dom'
 import {uploadImage} from '../studio/visual.ts'
@@ -69,7 +70,7 @@ export function AssetPicker({source,design,editor,disabled,item}:Props) {
   const [pending,setPending] = useState<Design['background']>()
   const preview = pending!==undefined && !disabled && (!pending || !!findAsset(doc,pending))
   const asset = findAsset(doc,preview ? pending : design[source] ?? null)
-  const next = {...design,background:pending ?? null}
+  const next = onNewPicture(design,pending??null)
   const measured=source==='background' ? originalFrame(item,preview ? next : design) : undefined
   if (pending && supportsFit(item.materialId)) next.fit=design.fit ?? 'safe'
   else delete next.fit

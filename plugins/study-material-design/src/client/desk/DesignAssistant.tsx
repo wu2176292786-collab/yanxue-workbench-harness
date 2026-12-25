@@ -1,4 +1,5 @@
 import {ArrowUp,Sparkles} from 'lucide-react'
+import {printed,consistentWords} from './pictureText.ts'
 import {openStyleBatch} from './StyleBatch.tsx'
 import {useDesk} from './context.tsx'
 import {quotes} from './quotes.ts'
@@ -54,6 +55,11 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
   function submit() {
     const request = chat.input.trim()
     if (!request || disabled || checking) return
+    if(design.pictureText&&/图内|画面|标题|改图|生图|重新画/.test(request)){
+      respond(request,{reply:'图里的文字需要重新绘制。请核对改图内容和单价，确认后才会发送。'},true)
+      editor.openQuote({mode:'single',ids:[item.id],edit:true,lettering:design.pictureText.kind,topic:request.length<=100?request:''})
+      return
+    }
     const answer=assistantReply(request,item,design,layer,doc)
     respond(request,answer,true)
     if (answer.intent==='preview') previewSet()
@@ -66,6 +72,10 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
     openStyleBatch()
   }
   function respond(request:string,{next,reply,intent}:Answer,submitted=false) {
+    if(next&&(!consistentWords(next)||(printed(design,layer)&&next.styles?.[layer as keyof NonNullable<Design['styles']>]!==design.styles?.[layer as keyof NonNullable<Design['styles']>]))){
+      next=undefined
+      reply='当前文字画在图片中，请使用改图，或选择未画入图片的正文和日期。'
+    }
     const replaceLogo=next?.logo && next.logo.id!==design.logo?.id
     const target=replaceLogo ? 'logo' : layer
     if (target!==layer) editor.select(target)
@@ -135,14 +145,14 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
     </> : <small>{doc.access.role==='owner'?'本次试用暂未开放付费生成，可先使用模板或已有图片。':'当前账号没有报价权限。'}</small>)}
     <div className="dw-message">
       <div className="dw-hints">
-        {['标题小一点','改成深蓝色','标题居中'].map(label=><button key={label} type="button"
-          disabled={disabled||checking||!!chat.input} onClick={()=>respond(label,assistantReply(label,item,design,layer,doc),true)}>{label}</button>)}
+        {(design.pictureText?['修改图内标题','改图为暖色'] : ['标题小一点','改成深蓝色','标题居中']).map(label=><button key={label} type="button"
+          disabled={disabled||checking||!!chat.input} onClick={()=>design.pictureText?editor.openQuote({mode:'single',ids:[item.id],edit:true,lettering:design.pictureText.kind,topic:label}):respond(label,assistantReply(label,item,design,layer,doc),true)}>{label}</button>)}
       </div>
       <form className="md-chat-input" onSubmit={e=>{e.preventDefault();submit()}}>
         <textarea aria-label="设计要求" disabled={disabled} value={chat.input} maxLength={240} rows={2}
           autoComplete="off" placeholder="说说你想怎么改…" onChange={e=>setChat({...chat,input:e.target.value})}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
-        <div><small><Sparkles size={13}/>改字调色免费</small>
+        <div><small><Sparkles size={13}/>{design.pictureText?'单独排版免费 · 改图计费':'改字调色免费'}</small>
           <button className="md-primary" type="submit" title="发送要求" aria-label="发送要求" disabled={!chat.input.trim() || disabled || checking}><ArrowUp size={17}/></button>
         </div>
       </form>

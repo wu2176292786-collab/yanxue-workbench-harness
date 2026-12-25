@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
-import {Layers,ArrowLeft,CheckSquare2,Columns2,Copy,Frame,Hand,HardDrive,ImagePlus,LayoutGrid,MousePointer2,PanelLeft,Plus,Redo2,SquarePen,Trash2,Type,Undo2,X} from 'lucide-react'
+import {History,Image,Layers,ArrowLeft,CheckSquare2,Columns2,Copy,Frame,Hand,HardDrive,ImagePlus,LayoutGrid,MousePointer2,PanelLeft,Plus,Redo2,SquarePen,Trash2,Type,Undo2,X} from 'lucide-react'
 import {useDesk} from '../context.tsx'
 import {items,type DeskItem} from '../items.ts'
 import {ProjectCopy} from './ProjectCopy.tsx'
@@ -8,14 +8,15 @@ import {useBoard} from './useBoard.ts'
 import {SizeDialog} from './SizeDialog.tsx'
 import {Compare,LayerDialog,Library,localPhoto,NoteDialog} from './Tools.tsx'
 import {SheetArt} from './Picture.tsx'
-import {addCards,available,boardError,describe,material,moveCards,moveToLayer,removeCards,unique,type Card,type Changes} from './model.ts'
+import {addCards,available,boardError,candidateCards,describe,material,moveCards,moveToLayer,removeCards,unique,type Card,type Changes} from './model.ts'
 import {arrange,bounds,displaySize,presets,sameSize,type Point} from './geometry.ts'
 import {boardCss} from './style.ts'
 
-type Props={active:boolean;newSheet:number;changes:Changes;navigation:ReactNode;choose(item:DeskItem):void;
+type Props={active:boolean;history?():void;bring?:{id:string};generate?(item?:DeskItem,task?:string):void;
+  newSheet:number;changes:Changes;navigation:ReactNode;choose(item:DeskItem):void;
   begin(preset:{id:string;index:number}):void;back():void}
 type Tool='layer'|'copy'|'library'|'compare'|'size'|'blank'|'note'|'edit'|''
-export function Workspace({active,newSheet,changes,navigation,choose,begin,back}:Props){
+export function Workspace({active,history,bring,generate,newSheet,changes,navigation,choose,begin,back}:Props){
   const {doc}=useDesk()
   const [portrait,setPortrait]=useState(false)
   const store=useBoard(portrait)
@@ -115,8 +116,19 @@ export function Workspace({active,newSheet,changes,navigation,choose,begin,back}
     highlight([made])
     return ''
   }
+  const lastBring=useRef<Props['bring']>(undefined)
+  useEffect(()=>{
+    if(!active||!bring||lastBring.current===bring||!now||waiting)return
+    lastBring.current=bring
+    const c=cards.find(c=>c.source.kind==='candidate'&&c.source.task===bring.id)
+    if(c){highlight([c]);fit(cards);return}
+    const entry=candidateCards(doc).find(c=>c.source.kind==='candidate'&&c.source.task===bring.id)
+    if(entry&&!readonly)add([entry])
+    else show('无法放入候选图，请核对账号、素材和原版本。')
+  })
   function inspect(card:Card){
     select([card.id])
+    if(card.source.kind==='candidate'&&generate){generate(undefined,card.source.task);return}
     if(card.source.kind==='item'&&card.source.version===undefined){
       const ref=material(doc,card.source)
       if(ref)choose(ref.item)
@@ -199,7 +211,10 @@ export function Workspace({active,newSheet,changes,navigation,choose,begin,back}
         <button type="button" aria-label="重做工作区操作" title="重做工作区操作" disabled={!redo||waiting} onClick={()=>{redo?.();reset()}}><Redo2 size={16}/></button>
       </div>
       <div className="wb-create">
+        {history&&<button type="button" onClick={history} title="后台任务与费用" aria-label="后台任务与费用"><History size={16}/><span>后台任务</span></button>}
         {!readonly&&<>
+          {generate&&<button type="button" className="wb-ai" onClick={()=>generate(currentItem)}
+            aria-label="AI 生图" title="AI 生图或修改原图"><Image size={16}/><span>AI 生图</span></button>}
           <button type="button" disabled={waiting} onClick={()=>open('library')} title="放入素材" aria-label="放入素材"><ImagePlus size={16}/><span>放入素材</span></button>
           <button type="button" disabled={waiting} onClick={()=>open('note')} title="添加文字" aria-label="添加文字"><Type size={16}/><span>文字</span></button>
         </>}
@@ -220,7 +235,8 @@ export function Workspace({active,newSheet,changes,navigation,choose,begin,back}
         <div className="wb-scroll">
           {entries(cards.filter(c=>c.source.kind==='frame'),'我的画板')}
           {entries(cards.filter(c=>c.source.kind==='item'),'项目稿件')}
-          {entries(cards.filter(c=>!['frame','item'].includes(c.source.kind)),'素材与文字')}
+          {entries(cards.filter(c=>c.source.kind==='candidate'),'AI 候选图')}
+          {entries(cards.filter(c=>!['frame','item','candidate'].includes(c.source.kind)),'素材与文字')}
           {now&&!cards.length&&<small>还没有放入内容</small>}
           {!readonly&&!!now?.hidden.length&&<button className="wb-restore" onClick={()=>open('library')}>找回移出的稿件 · {now.hidden.length}</button>}
         </div>
@@ -236,6 +252,7 @@ export function Workspace({active,newSheet,changes,navigation,choose,begin,back}
           }}><LayoutGrid size={15}/><span>整理</span></button>
           {!selection.length?<small>{hand?'拖动画布浏览全部稿件':multi?'依次点选要组合或比较的稿件':'拖动摆放，按住 Shift 多选，双击稿件编辑'}</small>:
             <div className="wb-selection"><small>{info?info.title+'　·　'+info.spec:'已选 '+selection.length+' 项'}</small>
+              {chosen?.source.kind==='candidate'&&generate&&<button aria-label="查看生成结果" title="查看生成结果" onClick={()=>inspect(chosen)}><Image size={15}/><span>查看结果</span></button>}
               {currentItem&&<button title="编辑原稿" aria-label="编辑原稿" onClick={()=>choose(currentItem)}><SquarePen size={15}/><span>编辑原稿</span></button>}
               {single==='text'&&!readonly&&<button title="编辑文字" aria-label="编辑文字" onClick={()=>open('edit')}><SquarePen size={15}/><span>编辑文字</span></button>}
               {supported&&!readonly&&<button disabled={!canSet} title={canCopy?'保留原稿内容，按新规格另建可编辑副本':'仅沿用尺寸，使用项目资料另建草稿'} aria-label="按此规格建稿" onClick={()=>canCopy?open('copy'):begin(supported)}><Plus size={15}/><span>按此规格建稿</span></button>}

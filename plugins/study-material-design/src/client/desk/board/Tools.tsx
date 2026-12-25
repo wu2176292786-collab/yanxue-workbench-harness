@@ -3,7 +3,7 @@ import {ArrowDownToLine,ArrowUpToLine,PanelsTopLeft,Check,FolderOpen,ImagePlus,S
 import {useDesk} from '../context.tsx'
 import {DeskDialog} from '../DeskDialog.tsx'
 import {current,items,itemSize} from '../items.ts'
-import {available,checkFile,describe,makeCard,projectCards,type Card,type Changes} from './model.ts'
+import {available,candidateCards,checkFile,describe,makeCard,projectCards,type Card,type Changes} from './model.ts'
 import {Colors} from './SizeDialog.tsx'
 import {SheetArt} from './Picture.tsx'
 
@@ -39,7 +39,8 @@ export function Library({changes,close,importFiles,add,hidden}:Props & {
     return available(doc,card.source)?[{...card,id:'version:'+item.id+':'+v.version}]:[]
   }))
   const existing=projectCards(doc).filter(c=>hidden.includes(c.id))
-  const choices=[...existing,...assets,...versions]
+  const generated=candidateCards(doc)
+  const choices=[...existing,...generated,...assets,...versions]
   return <DeskDialog title="放入素材" close={close} suit="wb-library">
     <label className="wb-upload"><Upload size={21}/><b>从本机选择图片</b>
       <small>也可以直接拖入工作区。文件只留在此浏览器，每张最大 16 MB。</small>
@@ -50,7 +51,7 @@ export function Library({changes,close,importFiles,add,hidden}:Props & {
     </label>
     {choices.length?<><label className="wb-search"><Search size={16}/><input type="search" value={query} placeholder="搜索项目图片或稿件名称" aria-label="搜索素材" onChange={e=>search(e.target.value)}/></label>
       <div className="wb-shelf">
-        {([['已移出的项目稿件',existing],['项目图片',assets],['历史版本',versions]] as [string,Card[]][]).map(([title,list])=>{
+        {([['已移出的项目稿件',existing],['AI 生成记录',generated],['项目图片',assets],['历史版本',versions]] as [string,Card[]][]).map(([title,list])=>{
           const shown=list.filter(c=>describe(doc,c.source).title.toLowerCase().includes(query.trim().toLowerCase()))
           return shown.length?<section key={title}><strong><FolderOpen size={16}/>{title}</strong><div>
             {shown.map(card=>{

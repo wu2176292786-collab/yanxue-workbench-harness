@@ -65,6 +65,8 @@ function City() {
     el("path", { fill: "none", stroke: "#fcb650", strokeWidth: "4", d: "M42 42H958V1358H42Z" }));
 }
 function background(item:DeskItem,design:Design,url:string,width:number,height:number) {
+  // 图中文字已经成为像素，规格变更时优先保全原图，避免裁掉标题和日期。
+  if(design.pictureText)return el('image',{href:url,width,height,preserveAspectRatio:'xMidYMid meet'})
   const f=frameFor(item,design)
   if(!f) return el('image',{href:url,width,height,preserveAspectRatio:'xMidYMid slice'})
   const plan=placement(item,design.fit,f)
@@ -115,7 +117,7 @@ function scenery(design:Design, width:number, height:number, url:string|null, it
       el("g", { fontSize: "45", fill: "#385069" },
         el("text", { x: "66", y: raised?262:438 }, "编号　____"),
         el("text", { x: "466", y: raised?262:438 }, "分组　____"))),
-    book && el("g", {},
+    book && !design.pictureText && el("g", {},
       el("rect", { width: "46", height: height, fill: accent }),
       el("rect", { x: "76", y: height * .85, width: "368", height: "114", fill: paper }),
       el("text", { x: "260", y: height * .85 + 75, textAnchor: "middle", fontSize: "48", fontWeight: "700", letterSpacing: "12", fill: ink }, "研学手册")));

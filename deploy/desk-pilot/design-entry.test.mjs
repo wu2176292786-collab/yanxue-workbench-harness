@@ -16,20 +16,24 @@ test('未选项目先选择，返回对话再打开仍是刚才的项目，不�
   assert.deepEqual(writes, ['/study/api/workspace-focus'])
 })
 
-test('首次使用先看项目及三种起点，展开引导后从整套核对简报或直接做单件', async t => {
-  const {page} = await designBrowser(t, {project:{theme:'自然笔记', activityDate:'2026-06-03', location:'天津'}})
-  const paths = page.getByRole('navigation', {name:'设计视图'})
-  await paths.getByRole('button',{name:/继续设计/}).waitFor()
-  assert(await paths.getByRole('button',{name:/继续设计/}).isDisabled())
-  assert.match(await paths.innerText(), /保存第一份草稿后即可续作/)
-  await page.getByText('新手引导', {exact:true}).click()
-  await page.getByText(/确认报价/).waitFor()
-  await page.getByRole('definition').getByText('自然笔记',{exact:true}).waitFor()
-  assert.equal(await page.getByRole('combobox',{name:'新增品类'}).count(),0)
-  await paths.getByRole('button',{name:/整套设计/}).click()
-  await page.getByRole('heading',{name:'核实设计简报'}).waitFor()
-  await paths.getByRole('button',{name:/单件设计/}).click()
-  await page.getByRole('combobox',{name:'新增品类'}).waitFor()
+test('首次使用从项目资料直接选择整套、单件或工作区，未确认前不写入或发起生成', async t => {
+  const {page,x} = await designBrowser(t, {project:{theme:'自然笔记', activityDate:'2026-06-03', location:'天津'}})
+  const btn=name=>page.getByRole('button',{name,exact:true})
+  const initial=(await x.get()).json().state
+  await btn('设计一整套').waitFor()
+  assert.match(await page.locator('.dw-empty').innerText(), /2026-06-03.*天津/)
+  assert.match(await page.locator('.dw-empty').innerText(), /报价/)
+  for(const route of ['设计一整套','只做一件']){
+    await btn(route).click()
+    const dlg=page.getByRole('dialog')
+    await dlg.getByText(/免费/).waitFor()
+    await dlg.getByRole('combobox',{name:/海报规格/}).waitFor()
+    await page.keyboard.press('Escape')
+    await dlg.waitFor({state:'hidden'})
+  }
+  await btn('自由工作区').click()
+  await page.getByRole('region',{name:'自由画布'}).waitFor()
+  assert.deepEqual((await x.get()).json().state,initial)
 })
 
 test('原图像工作台往返保留最近草稿，老用户回来可直接续作', async t => {
@@ -42,8 +46,8 @@ test('原图像工作台往返保留最近草稿，老用户回来可直接续�
   await page.getByRole('button', {name:'原图像工作台'}).click()
   await page.getByText('图像工作台原入口').waitFor()
   await page.getByRole('button', {name:'返回物料设计台'}).click()
-  await page.getByRole('button', {name:'继续设计'}).click()
-  await page.getByRole('button', {name:'编辑属性'}).click()
+  await page.getByRole('button', {name:'已保存 · 第 1 版'}).waitFor()
+  await page.getByRole('button', {name:'属性',exact:true}).click()
   assert.equal(await page.getByRole('textbox',{name:'主标题',exact:true}).inputValue(),'春日听鸟')
 })
 

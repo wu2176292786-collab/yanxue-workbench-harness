@@ -1,3 +1,4 @@
+import {permitsLettering,printed} from './pictureText.ts'
 import {textLayers} from './transfer.ts'
 import {PageProperties} from './PageProperties.tsx'
 import {AssetPicker, AssetUpload} from './AssetPicker.tsx'
@@ -56,7 +57,7 @@ function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;e
   </fieldset>
 }
 
-import {CalendarDays,ChevronRight,Copy,Image,ImagePlus,PanelsTopLeft,Paintbrush,PenLine,SlidersHorizontal,Sparkles,PanelRight} from 'lucide-react'
+import {CalendarDays,ChevronRight,LockKeyhole,Copy,Image,ImagePlus,PanelsTopLeft,Paintbrush,PenLine,SlidersHorizontal,Sparkles,PanelRight} from 'lucide-react'
 import {TemplateShelf} from './TemplateShelf.tsx'
 import {openStyleBatch} from './StyleBatch.tsx'
 import {Themes,Swatches} from './Starter.tsx'
@@ -83,7 +84,9 @@ export function DesignEditor({item,draft,editor,remove,copy,busy,collapse,resche
     editor.setChat({...chat,open:mode==='ai',template:mode==='template'})
   }
   const changeLayer=(key:Layer)=>{show('properties');editor.select(key)}
-  const ask=(kind:'text'|'base'|'edit')=>editor.openQuote({
+  const withWords=doc.paid?.lettering&&permitsLettering(item.materialId)
+  const ask=(kind:'text'|'base'|'edit'|'art')=>editor.openQuote({
+    lettering:kind==='text'?undefined:kind==='art'?'all':kind==='edit'?design?.pictureText?.kind:'clean',
     mode:kind==='text'?'text':'single',ids:[item.id],edit:kind==='edit',
     topic:chat.input.trim().length<=100?chat.input.trim():''
   })
@@ -103,15 +106,22 @@ export function DesignEditor({item,draft,editor,remove,copy,busy,collapse,resche
           <small>选中「{item.name}」　·　第 {version} 版　·　{statusLabel(doc,item)}</small>
         </div>
         {disabled?<button onClick={review}>查看版本与审稿</button>:<>
+          {withWords&&<button className="ink-entry md-primary" disabled={!canGenerate} onClick={()=>ask('art')} aria-label="AI 生图">
+            <span>AI 生图<small>GPT Image 2.6 · 画面与中文一起设计</small></span><ChevronRight size={17}/>
+          </button>}
           <div className="dw-quick">
             <button disabled={!canGenerate} onClick={()=>ask('text')}><PenLine size={16}/>生成文案</button>
             <button disabled={!canGenerate} onClick={()=>ask('base')}><ImagePlus size={16}/>生成底图</button>
-            <button disabled={!canGenerate} onClick={()=>design.background?ask('edit'):changeLayer('background')}><Paintbrush size={16}/>智能改图</button>
+            <button disabled={!canGenerate} onClick={()=>design.background?ask('edit'):changeLayer('background')}><Paintbrush size={16}/>{design.pictureText?'修改图内文字':'智能改图'}</button>
             <button onClick={reschedule}><CalendarDays size={16}/>项目改期</button>
           </div>
           {!enabled?<small>当前未开放付费生成，可先排版或使用项目素材。</small>:!canGenerate&&<small>请先保存当前稿件，再查看生成报价。</small>}
           {!version&&<button className="md-primary" disabled={saving} onClick={()=>void draft.save()}>保存首版</button>}
-          {!chat.turns.length&&<>
+          {design.pictureText&&<div className="ink-locked">
+            <b>文字已画入图片</b><small>{design.pictureText.kind==='heading'?'主副标题随画面生成。正文、活动名和日期仍可单独修改。':'请核对图内文字。未画进图里的内容可在属性中添加。'}</small>
+            <button onClick={()=>changeLayer((['date','activity','body','subtitle'] as const).find(k=>!printed(design,k))??'title')}>查看文字与排版</button>
+          </div>}
+          {!chat.turns.length&&!design.pictureText&&<>
             <div className="dw-stylehead"><b>画面风格</b><button onClick={openStyleBatch}>整套应用<ChevronRight size={14}/></button></div>
             <Themes index={design.coast} change={i=>editor.update(withCoast(design,i))}/>
             {design.coast!==undefined&&<Swatches index={design.coast}/>}
@@ -132,7 +142,11 @@ export function DesignEditor({item,draft,editor,remove,copy,busy,collapse,resche
         {item.materialId==='badge'&&<small>仅制作胸牌母版，姓名、编号与分组留空，请勿输入实名信息。</small>}
         {item.materialId==='handbook'&&<small>仅设计手册封面，活动名可填写项目名称。</small>}
         <div className="dw-fields">
-          {(Object.keys(layerNames) as Layer[]).map(k=><button key={k} onClick={()=>editor.select(k)} aria-pressed={layer===k}>{layerNames[k]}</button>)}
+          {(Object.keys(layerNames) as Layer[]).map(k=><button key={k} onClick={()=>editor.select(k)}
+            title={printed(design,k)?'已画在图中，选择后可用模型改字':layerNames[k]}
+            aria-label={layerNames[k]+(printed(design,k)?' · 图内':'')} aria-pressed={layer===k}>
+            {layerNames[k]}{printed(design,k)&&<LockKeyhole size={12} aria-hidden="true"/>}
+          </button>)}
         </div>
         {layer==='logo'||layer==='background'?<>
           <AssetPicker key={item.id+layer} item={item} source={layer} design={design} editor={editor} disabled={disabled}/>
@@ -140,9 +154,15 @@ export function DesignEditor({item,draft,editor,remove,copy,busy,collapse,resche
           <AssetUpload disabled={disabled}/>
           {!doc.assets.length&&<small>上传底图后可返回 AI 助手，选择智能改图。</small>}
           {layer==='background'&&design.background&&<button onClick={()=>ask('edit')} disabled={!canGenerate}>修改当前底图</button>}
-        </>:<label>{layerNames[layer]}<textarea id={'md-input-'+layer} rows={layer==='body'?5:3} disabled={disabled} maxLength={200}
+        </>:printed(design,layer)?<div className="ink-locked">
+          <b>{layerNames[layer]} · 已画入图片</b>
+          <span>{design[layer]}</span>
+          <small>这是生图时指定的原文，请与画面逐字对照。修改图内文字会重新生成一张图，确认费用后才发送。</small>
+          <button disabled={!canGenerate} onClick={()=>ask('edit')}>用模型改字</button>
+          <button disabled={!canGenerate} onClick={()=>ask('base')}>重新生成无字底图</button>
+        </div>:<label>{layerNames[layer]}<textarea id={'md-input-'+layer} rows={layer==='body'?5:3} disabled={disabled} maxLength={200}
               value={design[layer]??''} onChange={e=>editor.update({...design,[layer]:e.target.value})} placeholder={'填写'+layerNames[layer]}/></label>}
-        <Properties item={item} design={design} editor={editor} disabled={disabled}/>
+        {!printed(design,layer)&&<Properties item={item} design={design} editor={editor} disabled={disabled}/>}
         {!disabled&&<button className="md-primary" disabled={saving||draft.conflict||(!dirty&&version>0)}
           onClick={()=>void draft.save()}>{saving?'正在保存…':'保存草稿'}</button>}
         {doc.access.canWrite&&<button disabled={busy||dirty||saving} onClick={()=>copy(item.sizeIndex)}><Copy size={15}/>复制此件</button>}
