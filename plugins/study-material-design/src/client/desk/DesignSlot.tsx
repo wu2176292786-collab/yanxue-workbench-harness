@@ -11,16 +11,20 @@ import { DraftNotice } from './DraftNotice.tsx'
 import { Plus } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
-import { MATERIAL_BY_ID, defaultSizeIndex, sizeLabel } from '../studio/materials.ts'
+import { MATERIAL_BY_ID, defaultSizeIndex } from '../studio/materials.ts'
 import { current, dimensions, itemLabel, items, recent, statuses, type DeskItem } from './items.ts'
 import { DesignPreview } from './DesignPreview.tsx'
 import { DesignEditor } from './DesignEditor.tsx'
 import { useDraft } from './useDraft.ts'
 import { Zoom } from './Artboard.tsx'
-import { formatNames } from './formats.ts'
+import { formatNames, sizeOptions } from './formats.ts'
 import { TemplateShelf } from './TemplateShelf.tsx'
 import { useDesignEditor } from './useDesignEditor.ts'
 import { designCss } from './designCss.ts'
+
+const purposes: Record<string,string[]> = {
+  poster:['活动海报','招生海报'], banner:['欢迎条幅'], badge:['学生','教师','工作人员']
+}
 
 export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
 
@@ -35,9 +39,15 @@ export function DesignSlot() {
   const [materialId,setMaterialId] = useState(proposal?.materialId ?? 'poster')
   const material = MATERIAL_BY_ID.get(materialId)!
   const format = formatNames[materialId]
-  const fixedSize = materialId==='banner' || materialId==='handbook'
   const [sizeIndex, setSizeIndex] = useState(defaultSizeIndex(material))
   const [rowId, setRowId] = useState(proposal?.id ?? '')
+  const [purpose,setPurpose] = useState<string>()
+  const choices = purposes[materialId]
+  const selectedPurpose = purpose ?? choices?.[0]
+  const [printCount,setPrintCount] = useState<string>()
+  const headcount = doc.brief?.fields.headcount
+  const studentCount = selectedPurpose==='学生' && headcount?.confirmed && Number(headcount.value)>0
+    ? Number(headcount.value) : 1
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]
@@ -66,6 +76,8 @@ export function DesignSlot() {
     previous.current = intent
   },[intent])
   const available = doc.sheetRows?.filter(r => r.materialId === materialId && !all.some(i=>i.rowId === r.id))
+  const source = available?.find(r=>r.id===rowId)
+  const quantity = source?.quantity ?? Number(printCount ?? studentCount)
   const choose = (item: DeskItem) => {
     draft.clearError()
     setSelected(item.id)
@@ -76,9 +88,10 @@ export function DesignSlot() {
     setError('')
     try {
       const next = await run(name, payload)
+      if (name === 'createItem' || name === 'copyDraft') choose(items(next).at(-1)!)
       if (name === 'createItem') {
-        choose(items(next).at(-1)!)
         setRowId('')
+        setPrintCount(undefined)
       }
       if (name === 'removeItem') { draft.discard(); setIntent('overview') }
     } catch (err) {
@@ -87,11 +100,18 @@ export function DesignSlot() {
       setBusy(false)
     }
   }
+  const copy = (sizeIndex:number) => {
+    if (!active || draft.dirty || !draft.design) return
+    void command('copyDraft',{expectedActorId:doc.access.actorId,itemId:active.id,
+      version:current(active).version,design:current(active).design,sizeIndex})
+  }
   const remove = () => {
     if (!active || draft.saving) return
     const linked=((doc.state.jobs ?? []) as {itemId:string}[]).filter(j=>j.itemId===active.id)
-    const notice=linked.length ? '\n关联 '+linked.length+' 个任务。排队项会停止，已派单项仍按回执结算，结果只归原版本，不转给新件。' : ''
-    if ((current(active).version || draft.dirty) && !window.confirm('从总览移除这一件？未保存的修改将丢失，已保存的历史仍保留。'+notice)) return
+    const paid = doc.paid?.history.filter(task=>task.item===active.id && !['quoted','cancelled'].includes(task.status)) ?? []
+    const count = linked.length + paid.length
+    const notice=count ? '\n关联 '+count+' 个任务。排队项会停止，已派单项仍按回执结算，结果只归原版本，不转给新件。' : ''
+    if (!window.confirm('从总览移除 '+itemLabel(active)+'？未保存的修改将丢失，已保存的历史仍保留。'+notice)) return
     void command('removeItem', { itemId: active.id, version: current(active).version })
   }
   if (intent === 'brief') return null
@@ -116,8 +136,10 @@ export function DesignSlot() {
       {overview && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
       <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
+      {!overview && active && doc.access.canWrite && !current(active).blocked &&
+        <button type="button" disabled={frozen || draft.dirty || !draft.design} onClick={()=>copy(active.sizeIndex)}>复制此件</button>}
       {doc.access.canWrite && <div className="md-create">
-        {!!available?.length && <select aria-label="清单来源" value={rowId} onChange={e=>setRowId(e.target.value)}>
+        {!!available?.length && <select aria-label="清单来源" value={rowId} disabled={frozen} onChange={e=>{setRowId(e.target.value);setPrintCount(undefined)}}>
           <option value="">独立新增</option>
           {available.map(r=><option key={r.id} value={r.id}>清单 {r.id} · {r.quantity} 份</option>)}
         </select>}
@@ -125,15 +147,27 @@ export function DesignSlot() {
           setMaterialId(e.target.value)
           setSizeIndex(defaultSizeIndex(MATERIAL_BY_ID.get(e.target.value)!))
           setRowId('')
+          setPurpose(undefined)
+          setPrintCount(undefined)
         }}>
           {Object.entries(formatNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}
         </select>
+        {choices && choices.length>1 && <select aria-label={materialId==='badge'?'胸牌角色':'海报用途'}
+          value={selectedPurpose} disabled={frozen} onChange={e=>{
+            setPurpose(e.target.value)
+            if (materialId==='badge') setPrintCount(undefined)
+          }}>
+          {choices.map(label=><option key={label}>{label}</option>)}
+        </select>}
         <select aria-label={format+'规格'} disabled={frozen} value={sizeIndex} onChange={e=>setSizeIndex(Number(e.target.value))}>
-          {material.sizes.map((size,index)=>(!fixedSize || index===defaultSizeIndex(material)) &&
-            <option value={index} key={index}>{sizeLabel(size)}</option>)}
+          {sizeOptions(materialId).map(({index,label})=><option value={index} key={index}>{label}</option>)}
         </select>
-        <button type="button" disabled={frozen} className="md-primary" onClick={()=>void command('createItem',
-          {materialId, sizeIndex, rowId:rowId || null})}><Plus size={16}/>新增{format}</button>
+        <label>印刷份数 <input type="number" min={1} max={100000} required disabled={frozen || !!source}
+          value={source?.quantity ?? printCount ?? studentCount} onChange={e=>setPrintCount(e.target.value)}/></label>
+        <button type="button" disabled={frozen || !Number.isInteger(quantity) || quantity<1 || quantity>100000}
+          className="md-primary" onClick={()=>void command('createItem',
+          {materialId, sizeIndex, purpose:selectedPurpose, rowId:rowId || null,
+            quantity:printCount===undefined ? undefined : quantity})}><Plus size={16}/>新增{format}</button>
       </div>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -180,7 +214,7 @@ export function DesignSlot() {
             <span>{itemLabel(item)}<small>{dimensions(item)} · {item.quantity} 份</small></span>
             </button>)}
         </div>
-      </section> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove}/>}
+      </section> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove} copy={copy} busy={busy}/>}
       {summary}
     </div>}
   </section>

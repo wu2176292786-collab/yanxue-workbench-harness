@@ -50,6 +50,8 @@ export const designCss = `
 .md-actions strong{font-size:15px;margin-right:12px}
 .md-create{display:flex;gap:6px;align-items:center;margin-left:auto}
 .md-create select{max-width:155px;min-width:0;text-overflow:ellipsis}
+.md-create label{white-space:nowrap}
+.md-create input{width:86px}
 .md-create button{flex:none}
 .md-work{--left:clamp(210px,19cqw,294px);--right:clamp(278px,24cqw,364px);display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right);flex:1;min-height:365px;grid-template-rows:minmax(0,1fr)}
 .md-work[data-overview=false][data-left=false]{grid-template-columns:minmax(0,1fr) var(--right)}
