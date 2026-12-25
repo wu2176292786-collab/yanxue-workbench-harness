@@ -150,16 +150,17 @@ export class InstancesRepository {
     return rows;
   }
 
-  async oldestPrewarmed(): Promise<InstanceRow | null> {
+  async oldestPrewarmed(held: string[]): Promise<InstanceRow | null> {
     const { rows } = await this.pool.query<InstanceRow>(
-      `SELECT * FROM instances WHERE status = 'prewarmed' ORDER BY created_at ASC LIMIT 1`,
+      `SELECT * FROM instances WHERE status = 'prewarmed' AND id <> ALL($1::text[])
+       ORDER BY created_at ASC LIMIT 1`, [held],
     );
     return rows[0] ?? null;
   }
 
-  async countPrewarmed(): Promise<number> {
+  async countPrewarmed(held: string[]): Promise<number> {
     const { rows } = await this.pool.query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM instances WHERE status = 'prewarmed'`,
+      `SELECT count(*)::text AS count FROM instances WHERE status = 'prewarmed' AND id <> ALL($1::text[])`, [held],
     );
     return Number(rows[0]?.count ?? 0);
   }
@@ -169,19 +170,20 @@ export class InstancesRepository {
    * 绑定任何用户。只有一行受影响才算成功——并发认领、 eviction 或中途被回收
    * 都让第二个请求拿到 null，调用方回落到常规冷启动。
    */
-  async adoptPrewarmed(userId: string, tenantId: string): Promise<InstanceRow | null> {
+  async adoptPrewarmed(userId: string, tenantId: string, held: string[]): Promise<InstanceRow | null> {
     const { rows } = await this.pool.query<InstanceRow>(
       `UPDATE instances
           SET user_id = $1, tenant_id = $2, status = 'ready', last_active_at = now(), updated_at = now()
         WHERE id = (
           SELECT id FROM instances
            WHERE status = 'prewarmed' AND user_id IS NULL AND tenant_id IS NULL
+             AND id <> ALL($3::text[])
            ORDER BY created_at ASC
            LIMIT 1
            FOR UPDATE SKIP LOCKED
         )
         RETURNING *`,
-      [userId, tenantId],
+      [userId, tenantId, held],
     );
     return rows[0] ?? null;
   }

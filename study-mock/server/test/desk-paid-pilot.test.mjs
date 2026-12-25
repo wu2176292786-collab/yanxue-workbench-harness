@@ -1,0 +1,269 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { pilot } from './desk-pilot-fixture.mjs';
+
+const secret = () => randomBytes(32).toString('hex');
+const env = process.env;
+const worker = secret(), review = secret(), billing = secret();
+Object.assign(env, {
+  YX_DESK_SPEND_LIMIT: '30', YX_DESK_BILLING_URL: 'http://127.0.0.1:1',
+  YX_DESK_WORKER_TOKEN: worker, YX_DESK_REVIEW_TOKEN: review, YX_DESK_BILLING_TOKEN: billing,
+});
+delete env.YX_DESK_PAID;
+
+function service(server, auth, path, key, body = {}) {
+  const header = path === 'review' ? 'x-desk-review' : 'x-desk-worker';
+  return server.inject({url:'/api/studio/desk-worker/' + path, method:'POST',
+    headers:{...auth, [header]:key}, payload:body});
+}
+
+test('独立工人和复核凭据均绑定原租户与原实例，未开启时不派单', async t => {
+  const {app,A,B,C,get,post} = await pilot(t);
+  const paid = (await get()).json().paid;
+  assert.equal(paid?.accepting, false);
+  assert.equal((await post(0, 'paidQuote', {})).statusCode, 409);
+  assert.deepEqual((await service(app,A,'claim',worker)).json(), {});
+  for (const [path, right, wrong] of [['claim',worker,review],['result',worker,review],['review',review,worker]]) {
+    for (const [auth,key] of [[B,right],[C,right],[A,billing],[A,wrong]]) {
+      assert.equal((await service(app,auth,path,key)).statusCode,404);
+    }
+  }
+});
+
+async function fixture(t) {
+  env.YX_DESK_PAID = 'on';
+  t.after(() => { delete env.YX_DESK_PAID; });
+  t.mock.method(globalThis,'fetch', async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:1/internal/desk-paid');
+    assert.equal(options.headers.authorization, 'Bearer ' + billing);
+    const {id} = JSON.parse(options.body);
+    return Response.json(id ? {receipt:'fixture-' + id, charge:0.0144, input:1000, output:50}
+      : {available:50, rates:{'MiniMax-M3.1-Flash':[12,48]}});
+  });
+  const f = await pilot(t);
+  const source = env.YX_DESK_DB, target = join(f.dir,'tenant.sqlite');
+  const migrate = () => spawnSync(process.execPath, [
+    fileURLToPath(new URL('../src/studio/desk/migrate.mjs',import.meta.url)), source, target,
+  ], {encoding:'utf8',env:{YX_DATA_DIR:f.dir,YX_DESK_PILOT_TENANT:env.YX_DESK_PILOT_TENANT}});
+  const item = (await f.post(0,'createItem',{materialId:'poster'})).json().state.items[0].id;
+  await f.post(1,'saveDraft',{itemId:item,version:0,design:{title:'海河',background:null}});
+  async function queue(server = f.app) {
+    const command = async (command, payload) => {
+      const r = await f.signed(f.url, {revision:2,command,payload}, server);
+      assert.equal(r.statusCode,200,r.body.slice(0,140));
+      return r.json().paid.history[0];
+    };
+    const q = await command('paidQuote',{item,version:1,mode:'text',topic:'海河晨光'});
+    assert.deepEqual((await service(server,f.A,'claim',worker)).json(), {});
+    const approval = {item,version:1,consent:true,privacyChecked:true,id:q.id,model:q.model,cap:q.cap};
+    assert.equal((await command('paidConfirm',approval)).status,'queued');
+    return q.id;
+  }
+  return {...f,source,target,migrate,queue,item};
+}
+
+test('排队任务使迁移中止，停用新派单后启动和读取均不改变批准状态', async t => {
+  const f = await fixture(t);
+  await f.queue();
+  await f.app.close();
+  const bytes = readFileSync(f.source);
+  assert.equal(f.migrate().status,1);
+  assert.equal(existsSync(f.target),false);
+  env.YX_DESK_PAID = 'off';
+  const off = f.open();
+  assert.deepEqual((await service(off,f.A,'claim',worker)).json(), {});
+  assert.equal((await f.signed(f.url,undefined,off)).json().paid.history[0].status, 'queued');
+  await off.close();
+  assert.deepEqual(readFileSync(f.source),bytes);
+});
+
+test('已复核结果迁入租户库，重启后原人可下载，继续派单仍需独立批准', async t => {
+  const f = await fixture(t);
+  const id = await f.queue();
+  const claim = server => service(server,f.A,'claim',worker);
+  assert.equal((await claim(f.app)).json().id,id);
+  assert.deepEqual((await claim(f.app)).json(),{});
+  const send = data => service(f.app,f.A,'result',worker,{id,data});
+  assert.equal((await send()).json().accepted,true);
+  const inspect = (action='inspect',args={}) => service(f.app,f.A,'review',review,
+    {id,action,actor:'operator-test',...args});
+  const close = (await inspect()).json();
+  assert.equal(close.canClose,true);
+  assert.equal((await inspect('close',{stamp:close.stamp,ticket:'CASE-01',reason:'已核对账单但无结果'})).json().status,'closed');
+  assert.equal((await send('迟到的文案')).json().accepted,true);
+  const recheck = (await inspect()).json();
+  assert.equal(recheck.canRecheck,true);
+  assert.equal((await inspect('recheck',{stamp:recheck.stamp,ticket:'CASE-02',reason:'已核实迟到的文案与账单'})).json().status,'ready');
+  const saved = (await f.get()).json();
+  const result = f.url + '/results/' + saved.paid.history[0].result;
+  await f.app.close();
+  const bytes = readFileSync(f.source);
+  const migrated = f.migrate();
+  assert.equal(migrated.status,0,migrated.stderr);
+  assert.deepEqual(readFileSync(f.source),bytes);
+  const report = JSON.parse(migrated.stdout);
+  assert.equal(report.paid,1);
+  assert.equal(report.reviews,2);
+  assert.match(report.paidSha256,/^[a-f0-9]{64}$/);
+  env.YX_DESK_DB = f.target;
+  env.YX_DESK_TENANT_MODE = 'pilot';
+  for (let i=0;i<2;i++) {
+    const next = f.buildApp(f.deps);
+    t.after(() => next.close());
+    const data = (await f.signed(f.url,undefined,next)).json();
+    assert.deepEqual(data.paid.history,saved.paid.history);
+    assert.deepEqual(data.state,saved.state);
+    assert.equal((await f.signed(result,undefined,next)).body,'迟到的文案');
+    for (const headers of [f.A,f.B,f.C]) {
+      assert.equal((await next.inject({url:result,headers})).statusCode,404);
+    }
+    if (i) {
+      const second = await f.queue(next);
+      assert.equal((await claim(next)).json().id,second);
+      assert.deepEqual((await claim(next)).json(),{});
+    }
+    await next.close();
+  }
+});
+
+test('没有完整付费账本或凭据复用，试点必须拒绝启动', async t => {
+  const f = await fixture(t);
+  await f.app.close();
+  assert.equal(f.migrate().status,0);
+  env.YX_DESK_DB=f.target;
+  env.YX_DESK_TENANT_MODE='pilot';
+  for (const replacement of ['',worker,billing,env.YX_BROWSER_PROOF_KEY,env.TENANT_TOKEN_SECRET]) {
+    try {
+      env.YX_DESK_REVIEW_TOKEN=replacement;
+      assert.throws(() => f.buildApp(f.deps),/独立/);
+    } finally { env.YX_DESK_REVIEW_TOKEN=review; }
+  }
+  env.YX_STUDENT_A5_BROWSER_PROOF_KEY=worker;
+  try { assert.throws(() => f.buildApp(f.deps),/独立/); }
+  finally { delete env.YX_STUDENT_A5_BROWSER_PROOF_KEY; }
+  const db=new DatabaseSync(f.target);
+  db.exec('DROP TRIGGER desk_reviews_retain');
+  db.close();
+  assert.throws(() => f.buildApp(f.deps),/YX_DESK_TENANT_MODE/);
+});
+
+test('无效归属、在途账单和额外表不能作为已停写快照发布', async t => {
+  const f = await fixture(t);
+  const id = await f.queue();
+  assert.equal((await service(f.app,f.A,'claim',worker)).json().id,id);
+  await f.app.close();
+  const reject = () => {
+    assert.equal(f.migrate().status,1);
+    assert.equal(existsSync(f.target),false);
+  };
+  reject();
+  const db=new DatabaseSync(f.source);
+  t.after(() => db.close());
+  db.exec("UPDATE desk_paid SET task=json_set(task,'$.status','rejected','$.approvedBy','other')");
+  reject();
+  db.prepare("UPDATE desk_paid SET task=json_set(task,'$.approvedBy',?)").run(env.YX_DESK_PILOT_TENANT);
+  db.exec('CREATE TABLE another(id INTEGER)');
+  reject();
+});
+
+
+test('来源含未核实的 SQLite 日志时不生成目标库', async t => {
+  const f=await fixture(t);
+  await f.app.close();
+  writeFileSync(f.source+'-shm','preserve');
+  assert.equal(f.migrate().status,1);
+  assert.equal(existsSync(f.target),false);
+  assert.equal(readFileSync(f.source+'-shm','utf8'),'preserve');
+});
+
+test('迁移严格核实已派单的审批、原始金额类型与结果，保留未审批的取消报价', async t => {
+  const f=await fixture(t);
+  const id=await f.queue();
+  assert.equal((await service(f.app,f.A,'claim',worker)).json().id,id);
+  await f.app.close();
+  const db=new DatabaseSync(f.source);
+  t.after(()=>db.close());
+  const sent=JSON.parse(db.prepare('SELECT task FROM desk_paid').get().task);
+  const ready={...sent,status:'ready',receipt:'r1',actual:0.0144,
+    evidence:{receipt:'r1',charge:0.0144},result:'text-result'};
+  const change=db.prepare('UPDATE desk_paid SET task=?,receipt=?,output=?');
+  for (const patch of [
+    {approvedBy:undefined}, {sent:true}, {sent:'123'}, {result:true},
+    {actual:'10',evidence:{receipt:'r1',charge:'10'}},
+    {actual:true,evidence:{receipt:'r1',charge:true}},
+    {evidence:{charge:0.0144,receipt:'other'}}, {status:'cancelled'},
+  ]) {
+    change.run(JSON.stringify({...ready,...patch}),ready.receipt,Buffer.from('结果'));
+    assert.equal(f.migrate().status,1,JSON.stringify(patch));
+    assert.equal(existsSync(f.target),false);
+  }
+  change.run(JSON.stringify({...sent,status:'cancelled',approvedBy:undefined,sent:undefined}),null,null);
+  const migrated=f.migrate();
+  assert.equal(migrated.status,0,migrated.stderr);
+  assert.equal(JSON.parse(migrated.stdout).paid,1);
+});
+
+test('复核回执必须与任务一致，不接受另一个任务的收费记录', async t => {
+  const f=await fixture(t);
+  const id=await f.queue();
+  assert.equal((await service(f.app,f.A,'claim',worker)).json().id,id);
+  await f.app.close();
+  const db=new DatabaseSync(f.source);
+  t.after(()=>db.close());
+  const sent=JSON.parse(db.prepare('SELECT task FROM desk_paid').get().task);
+  const task={...sent,status:'closed',receipt:'original',actual:0.0144,
+    evidence:{receipt:'original',charge:0.0144}};
+  db.prepare('UPDATE desk_paid SET task=?,receipt=?').run(JSON.stringify(task),task.receipt);
+  db.prepare("INSERT INTO desk_reviews VALUES(1,?,'admin',?,'close','FIN-1','已核实账单无结果',?)")
+    .run(id,Date.now(),JSON.stringify({status:'closed',cost:{receipt:'foreign',charge:0.0144}}));
+  assert.equal(f.migrate().status,1);
+  assert.equal(existsSync(f.target),false);
+});
+
+test('采购单价、供应商结算价和毛利不能进入付费设计要求',async t=>{
+  const f=await fixture(t);
+  for (const topic of ['采购单价：200元/人','供应商结算价：120元/人','本团毛利：3000元',
+      '供应商结算：120元/人','采购金额：200元','毛利合计：3000元','地接结算每人128','采购共计350',
+      '供应商应付共计￥８８．５０','结算总额：1,500元','净利润为2.5万元','采购（含税）每生九十元',
+      '采购流程体验课','供应商结算规则讲解','毛利分析课']) {
+    const r=await f.post(2,'paidQuote',{item:f.item,version:1,mode:'text',topic});
+    assert.equal(r.statusCode,400);
+    assert(!r.body.includes(topic));
+  }
+  assert.deepEqual((await f.get()).json().paid.history,[]);
+  const school=await f.post(2,'paidQuote',{item:f.item,version:1,mode:'text',topic:'校方活动费：200元/人，含午餐，师生共120人'});
+  assert.equal(school.statusCode,200);
+  assert.equal(school.json().paid.history[0].status,'quoted');
+});
+
+test('重复的派单、嵌套金额或复核回执字段均使迁移中止，转义拼写也不能绕过',async t=>{
+  const f=await fixture(t);
+  const id=await f.queue();
+  assert.equal((await service(f.app,f.A,'claim',worker)).json().id,id);
+  await f.app.close();
+  const db=new DatabaseSync(f.source);
+  t.after(()=>db.close());
+  const sent=JSON.parse(db.prepare('SELECT task FROM desk_paid').get().task);
+  const task=JSON.stringify({...sent,status:'closed',receipt:'r1',actual:0.0144,
+    evidence:{receipt:'r1',charge:0.0144}});
+  const update=db.prepare('UPDATE desk_paid SET task=?,receipt=?');
+  for (const raw of [
+    task.replace('{','{"status":"sent",'),
+    task.replace('"charge":',String.raw`"ch\u0061rge":42,"charge":`),
+  ]) {
+    update.run(raw,'r1');
+    assert.equal(f.migrate().status,1);
+    assert.equal(existsSync(f.target),false);
+  }
+  update.run(task,'r1');
+  db.prepare("INSERT INTO desk_reviews VALUES(1,?,'admin',?,'close','FIN-1','已核对',?)")
+    .run(id,Date.now(),'{"status":"closed","cost":{"receipt":"other","receipt":"r1","charge":0.0144}}');
+  assert.equal(f.migrate().status,1);
+  assert.equal(existsSync(f.target),false);
+});

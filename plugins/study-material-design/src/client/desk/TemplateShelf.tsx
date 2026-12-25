@@ -47,8 +47,8 @@ export function TemplateShelf({item,design,update,disabled}:{
     <div className="md-thumbs" data-format={item.materialId}>
       {filtered.map(t=>{
         const favorite = favorites.includes(t.id)
-        const active = t.id===(design.template ?? 'ridge')
-        const preview = switchTemplate(design,t.id)
+        const active = design.coast===undefined && t.id===(design.template ?? 'ridge')
+        const preview = switchTemplate(design,t.id,item)
         const applicable = t.materials.includes(item.materialId)
         return <div key={t.id}>
           <button type="button" disabled={disabled || !applicable} aria-label={'选用'+t.name} aria-pressed={active}
@@ -65,6 +65,6 @@ export function TemplateShelf({item,design,update,disabled}:{
     </div>
     {!filtered.length && <small>当前条件下没有模板。</small>}
     {temporary && <small>本机无法保存收藏，本次仅临时可用。</small>}
-    <small>套版保留文案和图片，重设各层位置与样式。</small>
+    <small>套版保留文案、底图和标识位置，重设文字排版。</small>
   </section>
 }

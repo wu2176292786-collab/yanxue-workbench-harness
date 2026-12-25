@@ -67,10 +67,16 @@ test('简报改期逐件复核，拒绝越权、旧事实和未确认手改，�
   assert.deepEqual(Object.keys(synced.factChanges),[poster.itemId]);
   await send('reopenFinal',{...poster,reason:'改期'});
   assert.ok(read().factChanges[poster.itemId]);
-  const updated=await send('reviewFacts',{...payload,...poster,version:2,briefVersion:read().brief.version});
-  assert.equal(updated.state.items[0].versions[1].design.date,may);
-  assert.equal(updated.state.items[0].versions[3].design.date,june);
-  assert.deepEqual(updated.factChanges,{});
+  const copy=read().state.items.at(-1);
+  assert.notEqual(copy.id,poster.itemId);
+  assert.ok(read().factChanges[copy.id]);
+  await send('reviewFacts',{...payload,...poster,briefVersion:read().brief.version},409);
+  const updated=await send('reviewFacts',{...payload,itemId:copy.id,version:1,briefVersion:read().brief.version});
+  assert.equal(updated.state.items[0].status,'locked');
+  assert.equal(updated.state.items[0].versions.at(-1).design.date,may);
+  assert.equal(updated.state.items.at(-1).versions[2].design.date,june);
+  assert.deepEqual(Object.keys(updated.factChanges),[poster.itemId]);
+  assert.deepEqual(updated.effectiveFinalIds,[]);
 });
 
 test('校名和项目名变动可保留手改，独立胸牌按学生人数同步，副本不丢失复核标记',async t=>{

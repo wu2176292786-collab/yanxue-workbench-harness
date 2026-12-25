@@ -38,6 +38,8 @@ import type { InstanceProxy } from "../proxy/instance-proxy.ts";
 import type { AdminService } from "../admin/service.ts";
 import type { PlatformService } from "../platform/service.ts";
 import { productionDistribution } from "../platform/production.ts";
+import { readBilling } from "../platform/desk-billing.ts";
+import { deskReview, reviewPage } from "../platform/desk-review.ts";
 import * as desk from "../platform/desk-pilot.ts";
 import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
 import { ProbeError, listUpstreamModels, testUpstreamModel } from "../platform/probe.ts";
@@ -1223,6 +1225,21 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
+    if (path === "/admin/plugins/desk-review") {
+      const admin = await adminUser(req);
+      const pilot = config.instances.deskPilot;
+      if (!pilot?.paid || !await desk.bound(pool, pilot, true)) throw new AppError("forbidden");
+      if (method === "GET") {
+        sendAdminHtml(res, 200, reviewPage);
+        return true;
+      }
+      if (method !== "POST" || !req.headers.origin) throw new AppError("forbidden");
+      assertSameOrigin(req, config);
+      const result = await deskReview(config, pilot, admin.userId, await readJson(req, 4096));
+      sendJson(res, 200, result, { "cache-control": "private, no-store" });
+      return true;
+    }
+
     if (path === "/admin/plugins/desk-pilot" && method === "POST") {
       const user = await adminUser(req);
       assertSameOrigin(req, config);
@@ -1251,7 +1268,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
         action: data ? "plugin.uploaded" : "plugin.disabled",
         targetType: "desk_pilot",
         targetId: pilot.instance,
-        metadata: { version: desk.version, sha256: pilot.sha, globalPublish: false },
+        metadata: { version: pilot.version, sha256: pilot.sha, globalPublish: false },
       }));
       sendJson(res, 200, { staged: Boolean(data), instance: pilot.instance, sha256: pilot.sha, globalPublish: false });
       return true;
@@ -1642,10 +1659,26 @@ export function createApp(deps: AppDeps): SpawnerApp {
     // 由 x-yx-budget-token 独立鉴权——与平台分发令牌是两套语义，此处放行。
     if (path.startsWith("/internal/credits/")) return false;
     const configured = config.instances.deskPilot;
+    if (path === "/internal/desk-paid") {
+      res.setHeader("cache-control", "no-store");
+      if (!configured?.paid || req.method !== "POST" || !distributionAuthorized(req, configured.paid.billing)) {
+        sendJson(res, 404, {});
+        return true;
+      }
+      try {
+        const body = await readJson(req, 2048);
+        sendJson(res, 200, await readBilling(config, pool, configured, body));
+      } catch {
+        sendJson(res, 503, {});
+      }
+      return true;
+    }
     const pilot = configured && desk.scopedToken(req.headers.authorization, configured) ? configured : null;
     const profile = config.instances.production;
     const production = profile && distributionAuthorized(req, profile.catalogToken) ? profile : null;
-    const allowed = production ? req.method === "GET" : pilot
+    const reader = config.instances.platformConfigToken !== config.platform.token &&
+      distributionAuthorized(req, config.instances.platformConfigToken);
+    const allowed = production || reader ? req.method === "GET" : pilot
       ? req.method === "GET" && await desk.bound(pool, pilot)
       : distributionAuthorized(req);
     if (!allowed) {
@@ -1681,7 +1714,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
     const pilotDownload = pilot && (pluginMatch || path === desk.downloadPath(pilot));
-    if (method === "GET" && (path === "/internal/instance-config" || pilotDownload)) {
+    if (method === "GET" && (path === "/internal/instance-config" || pilotDownload || (reader && pluginMatch))) {
       const catalog = platform.readCatalog() ?? (await platform.materialize());
       const choice = pilot ? desk.candidate(config, pilot, catalog) : null;
       const visible = choice?.catalog ?? catalog;

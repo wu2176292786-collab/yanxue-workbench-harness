@@ -72,6 +72,12 @@ export async function servePhotoDeckRelay(
     return true;
   }
 
+  const needed = req.method === "GET" || req.method === "HEAD" ? "study:read" : "study:write";
+  if (typeof claims.scope !== "string" || !claims.scope.split(/\s+/).includes(needed)) {
+    writeJson(res, 403, "forbidden");
+    return true;
+  }
+
   const tail = url.pathname.slice(PHOTO_DECK_RELAY_PREFIX.length);
   const path = (tail === "" ? "/" : tail) + (url.search ?? "");
 

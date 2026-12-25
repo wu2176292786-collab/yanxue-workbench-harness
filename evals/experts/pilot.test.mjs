@@ -184,3 +184,22 @@ test('提交被拒未产生请求，仍保留其余 13 对和原失败凭证', a
   assert.equal(summary.pairs[0].C.failureRef, 'admission')
   for (const key of ['deltaScore', 'deltaCredits', 'deltaMs']) assert.equal(summary.pairs[0][key], null)
 })
+
+test('400 积分为整轮含重试上限，未结算须有足额预留，下一步可能超额即暂停', async () => {
+  const { checkBudget } = await import('./pilot.mjs')
+  const account = {
+    authorizedCredits: 400, availableCredits: 100,
+    charges: [
+      { request: 'one', credits: 375 },
+      { request: 'retry', credits: 5 },
+      { request: 'other', credits: null, reservedCredits: 16, reservationRef: 'hold' },
+    ],
+    nextMaxCredits: 4,
+  }
+  assert.equal(checkBudget(account).remainingCredits, 4)
+  assert.throws(() => checkBudget({ ...account, nextMaxCredits: 4.000001 }), /暂停/)
+  assert.throws(() => checkBudget({ ...account, authorizedCredits: 401 }), /暂停/)
+  assert.throws(() => checkBudget({ ...account, availableCredits: 3 }), /暂停/)
+  account.charges[2].reservedCredits = null
+  assert.throws(() => checkBudget(account), /未结算/)
+})

@@ -305,6 +305,21 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(warm.removed, true);
   });
 
+  test("default image never replaces a missing registered volume, including a claimed pool volume", async () => {
+    for (const size of [0, 1]) {
+      const { manager, runtime } = await makeManager({ YX_PREWARM_SIZE: String(size) });
+      const user = await makeUser("lostVolume" + size);
+      if (size) await manager.prewarmNow();
+      const { instance } = await manager.ensureInstance(user);
+      const volume = size ? `yx-prewarm-${instance.id}-data` : `yx-tenant-${user.tenantId}-data`;
+      assert.equal(await runtime.volumeExists(volume), true);
+      await manager.stopInstance(user.userId);
+      await runtime.removeVolume(volume);
+      await assert.rejects(manager.ensureInstance(user));
+      assert.equal(await runtime.volumeExists(volume), false);
+    }
+  });
+
   test("production blocks a missing or substituted existing volume before boot", async () => {
     const { manager, runtime } = await makeManager(productionSettings, productionRuntime);
     const user = await makeUser("prodVolume01");
@@ -346,13 +361,20 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const { instance } = await manager.ensureInstance(user);
     await manager.stopInstance(user.userId, "manual");
     const desk = { user: user.userId, tenant: user.tenantId, instance: instance.id,
-      token: "c".repeat(64), sha: "d".repeat(64) };
+      token: "c".repeat(64), sha: "d".repeat(64), version: "0.4.17",
+      paid: { worker: "e".repeat(64), billing: "f".repeat(64), review: "1".repeat(64) } };
     config.instances.deskPilot = desk;
     await manager.ensureInstance(user);
     await manager.ensureInstance(other);
     const [original, restarted] = runtime.createsForTenant(user.tenantId);
     assert.equal(restarted.spec.volumeName, original.spec.volumeName);
     assert.equal(restarted.spec.env.YX_PLATFORM_CONFIG_TOKEN, desk.token);
+    assert.equal(restarted.spec.env.YX_DESK_WORKER_TOKEN, desk.paid.worker);
+    for (const { spec } of [original, restarted, runtime.createsForTenant(other.tenantId)[0]]) {
+      const values = Object.values(spec.env);
+      assert.equal(values.includes(desk.paid.worker), spec === restarted.spec);
+      assert.equal(values.includes(desk.paid.billing) || values.includes(desk.paid.review), false);
+    }
     assert.equal(runtime.createsForTenant(other.tenantId)[0].spec.env.YX_PLATFORM_CONFIG_TOKEN, common);
     await manager.stopInstance(user.userId, "manual");
     desk.instance = "inst_0123456789abcdef";
@@ -875,6 +897,43 @@ describeDb("instance lifecycle (fake runtime)", () => {
     await pool.query("UPDATE instances SET status = 'destroyed' WHERE status = 'prewarmed'");
   }
 
+  test("a held legacy pool cannot be claimed and does not prevent safe pool replenishment", async () => {
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1" });
+    await manager.prewarmNow();
+    const legacy = runtime.activeContainers()[0];
+    const next = await restartManager(manager, runtime, keys, {
+      YX_PREWARM_SIZE: "1", YX_PREWARM_HOLD_IDS: legacy.spec.instanceId,
+    });
+    await next.prewarmNow();
+    const fresh = runtime.activeContainers().find(c => c.id !== legacy.id);
+    assert.ok(fresh);
+    const { instance } = await next.ensureInstance(await makeUser("safePool"));
+    assert.equal(instance.id, fresh.spec.instanceId);
+    assert.ok(runtime.activeContainers().includes(legacy));
+    await next.prewarmNow();
+  });
+
+  test("a held legacy pool occupies capacity without eviction, even with prewarming disabled", async () => {
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1" });
+    await manager.prewarmNow();
+    const legacy = runtime.activeContainers()[0];
+    const next = await restartManager(manager, runtime, keys, {
+      YX_PREWARM_SIZE: "0", YX_PREWARM_HOLD_IDS: legacy.spec.instanceId,
+      YX_MAX_INSTANCES: "1", YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    });
+    await assert.rejects(next.ensureInstance(await makeUser("atCapacity")), /资源紧张/);
+    assert.deepEqual(runtime.activeContainers(), [legacy]);
+  });
+
+  test("administrator cannot reclaim a held legacy pool through the scheduler", async () => {
+    const { manager, runtime, keys } = await makeManager({ YX_PREWARM_SIZE: "1" });
+    await manager.prewarmNow();
+    const legacy = runtime.activeContainers()[0];
+    const next = await restartManager(manager, runtime, keys, { YX_PREWARM_HOLD_IDS: legacy.spec.instanceId });
+    await assert.rejects(next.destroyPrewarmInstance(legacy.spec.instanceId), /隔离/);
+    assert.deepEqual(runtime.activeContainers(), [legacy]);
+  });
+
   test("prewarm pool fills to 2 and a brand-new user adopts one in place", async () => {
     await drainPrewarm();
     const { manager, runtime, config } = await makeManager({
@@ -923,6 +982,23 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const counts = Object.fromEntries(afterRows.rows.map((row) => [row.status, row.count]));
     assert.equal(counts.ready, 1);
     assert.equal(counts.destroyed ?? 0, 0, "认领不销毁任何实例");
+  });
+
+  test("a second account cannot claim an occupied pool slot or replace the first credential", async () => {
+    const { manager, runtime, config } = await makeManager({
+      YX_PREWARM_SIZE: "1", YX_MAX_INSTANCES: "1", YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    });
+    await manager.prewarmNow();
+    const first = await makeUser("firstClaim");
+    const other = await makeUser("secondClaim");
+    const { instance } = await manager.ensureInstance(first);
+    const [warm] = runtime.activeContainers();
+    const before = warm.tenantTokens.at(-1);
+    await assert.rejects(manager.ensureInstance(other), { code: "service_unavailable" });
+    assert.equal((await manager.getInstance(first.userId)).id, instance.id);
+    assert.equal(await manager.getInstance(other.userId), null);
+    assert.ok(warm.tenantTokens.at(-1) === before);
+    assert.equal(verifyTenantToken(before, config.instances).sub, first.tenantId);
   });
 
   test("a returning user never adopts prewarm again: boot reuses their adopted row and volume", async () => {

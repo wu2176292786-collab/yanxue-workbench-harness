@@ -31,6 +31,7 @@ export interface CreditIngestDeps {
   redis: RedisClient | null;
   credits: CreditsService;
   config: CreditsConfig;
+  deskPilot?: { user: string; gatewayHash: string | null };
   logger?: (line: string) => void;
   now?: () => Date;
 }
@@ -283,6 +284,10 @@ export class CreditIngest {
       }
       const unitPrice = row?.imageCredits ?? 10;
       const unitCost = row?.costImageCny ?? 0;
+      // 轮换前已派单的事件仍按原指纹归属，账本只保留试点任务的匿名关联值。
+      const pilot = this.#deps.deskPilot;
+      const deskEvent = pilot?.user === userId && (!pilot.gatewayHash || pilot.gatewayHash === event.keyHash)
+        && event.idem && /^[a-f0-9]{32}$/.test(event.idem) ? event.idem : null;
       try {
         const result = await this.#deps.credits.charge({
           userId,
@@ -294,7 +299,7 @@ export class CreditIngest {
           imageCount: event.count,
           day: event.day || shanghaiDayKey(this.#now()),
           idempotencyKey: `image:${event.streamId}`,
-          detail: { streamId: event.streamId, requestedModel: event.model, pricingModel: row?.model ?? null },
+          detail: { streamId: event.streamId, ...(deskEvent && { deskEvent }), requestedModel: event.model, pricingModel: row?.model ?? null },
         });
         maxId = event.streamId;
         if (result.applied) {

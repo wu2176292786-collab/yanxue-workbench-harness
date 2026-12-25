@@ -11,9 +11,11 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import { matchesVolume, matchesIdentity } from "./grants.ts";
 import type { ProxyConfig } from "./config.ts";
 import {
   backendRequest,
+  exclusiveMount,
   inspectContainer,
   inspectVolume,
   openDaemonSocket,
@@ -66,6 +68,8 @@ function writeError(res: ServerResponse, status: number, code: string): void {
 /** 端点裁决日志：不写正文、token、env。 */
 export function createProxyServer(options: ProxyServerOptions): Server {
   const { config } = options;
+  const reserved = (name: string) => config.volumeGrants?.find(g =>
+    g.volume === name || name === `yx-prewarm-${g.instance}-data` || (g.tenant && name === `yx-tenant-${g.tenant}-data`));
   const log = options.logger ?? ((line: string) => console.log(line));
   const execGrants = new Map<string, ExecGrant>();
 
@@ -88,7 +92,21 @@ export function createProxyServer(options: ProxyServerOptions): Server {
   ): Promise<{ info: InspectedObject; immutableId: string } | null> {
     const info = await inspectContainer(config.socketPath, target, config.upstreamTimeoutMs);
     if (!info) return null;
-    if (!ownerMatches(info.labels, config)) return null;
+    const grant = config.volumeGrants?.find(g =>
+      g.original === info.id || g.instance === info.labels["yx.instance-id"] ||
+      info.mounts.some(m => m.Name === g.volume));
+    if (grant) {
+      const previous = grant.original === info.id && !("yx.spawner.owner" in info.labels);
+      const mount = info.mounts[0];
+      const rebuilt = info.labels["yx.spawner.owner"] === config.owner && info.labels["yx.spawner.historical"] === "true";
+      if ((!previous && !rebuilt) ||
+          !matchesIdentity(grant, info.labels, previous) || info.image !== grant.image || !config.allowedImages.includes(info.image) ||
+          info.name !== `yx-inst-${grant.instance}` || info.mounts.length !== 1 || !mount ||
+          mount.Type !== "volume" || mount.Name !== grant.volume || mount.Destination !== "/data" || !mount.RW) return null;
+      const volume = await inspectVolume(config.socketPath, grant.volume, config.upstreamTimeoutMs);
+      if (!volume || !matchesVolume(grant, volume) ||
+          !await exclusiveMount(config.socketPath, grant.volume, config.upstreamTimeoutMs, info.id)) return null;
+    } else if (!ownerMatches(info.labels, config) || "yx.spawner.historical" in info.labels) return null;
     // 短 ID 前缀校验：防止把短 hex 前缀解析到非预期对象。
     if (/^[0-9a-f]{12,63}$/.test(target) && !info.id.startsWith(target)) return null;
     return { info, immutableId: info.id };
@@ -184,7 +202,7 @@ export function createProxyServer(options: ProxyServerOptions): Server {
           res.end(response.body);
           return;
         }
-        let items: Array<{ Labels?: Record<string, string> }>;
+        let items: Array<{ Id?: string; Labels?: Record<string, string> }>;
         try {
           items = JSON.parse(response.body.toString("utf8"));
         } catch {
@@ -195,10 +213,14 @@ export function createProxyServer(options: ProxyServerOptions): Server {
           writeError(res, 502, "upstream_bad_json");
           return;
         }
-        const visible = items.filter((item) => {
-          const owner = item.Labels?.["yx.spawner.owner"]?.trim() || config.legacyOwner;
-          return owner === config.owner;
-        });
+        const visible = [];
+        for (const item of items) {
+          if (config.volumeGrants) {
+            if (item.Id && /^[a-f0-9]{64}$/.test(item.Id) && await resolveContainer(item.Id)) visible.push(item);
+          } else if (ownerMatches(item.Labels, config) && !item.Labels?.["yx.spawner.historical"]) {
+            visible.push(item);
+          }
+        }
         const body = Buffer.from(JSON.stringify(visible), "utf8");
         audit(method, path, "allow_list", `visible=${visible.length}/${items.length}`);
         res.writeHead(200, { "Content-Type": "application/json", "Content-Length": body.length });
@@ -234,16 +256,25 @@ export function createProxyServer(options: ProxyServerOptions): Server {
       }
       // Docker would implicitly create a missing volume, or reuse an existing
       // foreign one. The validated request contains exactly one /data bind.
-      const create = verdict.body as { Labels: Record<string,string>; HostConfig: { Binds: [string] } };
+      const create = verdict.body as { Image: string; Env?: string[]; Labels: Record<string,string>; HostConfig: { Binds: [string] } };
       const volumeName = create.HostConfig.Binds[0].split(":")[0]!;
       const volume = await inspectVolume(config.socketPath, volumeName, config.upstreamTimeoutMs);
       const binding = volume?.labels["yx.adopted-tenant-id"];
-      if (!volume || volume.name !== volumeName || !ownerMatches(volume.labels, config) ||
-          (binding !== undefined && (!binding || binding !== create.Labels["yx.adopted-tenant-id"]))) {
+      const grant = reserved(volumeName) ?? config.volumeGrants?.find(g =>
+        g.instance === create.Labels["yx.instance-id"] ||
+        g.tenant === (create.Labels["yx.tenant-id"] ?? create.Labels["yx.adopted-tenant-id"]));
+      const allowed = volume && volume.name === volumeName && (grant
+        ? create.Image === grant.image && matchesVolume(grant, volume) && matchesIdentity(grant, create.Labels) &&
+          create.Env?.includes(`YX_TENANT_ID=${grant.tenant}`) && create.Env.includes(`YX_INSTANCE_ID=${grant.instance}`) &&
+          await exclusiveMount(config.socketPath, volumeName, config.upstreamTimeoutMs)
+        : ownerMatches(volume.labels, config) &&
+          (binding === undefined || (binding && binding === create.Labels["yx.adopted-tenant-id"])));
+      if (!allowed) {
         audit(method, logPath, "reject_mount_owner");
         writeError(res, 403, "mount_unavailable");
         return;
       }
+      if (grant) create.Labels["yx.spawner.historical"] = "true";
       const rewritten = Buffer.from(JSON.stringify(verdict.body), "utf8");
       audit(method, logPath, "allow_create");
       await forward(res, method, `/containers/create?name=${encodeURIComponent(name ?? "")}`, rewritten);
@@ -275,7 +306,7 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         }
         const name = (verdict.body as { Name: string }).Name;
         const existing = await inspectVolume(config.socketPath, name, config.upstreamTimeoutMs);
-        if (existing && (existing.name !== name || !ownerMatches(existing.labels, config))) {
+        if (reserved(name) || (existing && (existing.name !== name || !ownerMatches(existing.labels, config)))) {
           audit(method, path, "reject_volume_collision");
           writeError(res, 403, "volume_unavailable");
           return;
@@ -291,7 +322,8 @@ export function createProxyServer(options: ProxyServerOptions): Server {
       }
       if (method === "GET") {
         const volume = await inspectVolume(config.socketPath, target, config.upstreamTimeoutMs);
-        if (!volume || !ownerMatches(volume.labels, config)) {
+        const grant = reserved(target);
+        if (!volume || !(grant ? matchesVolume(grant, volume) : ownerMatches(volume.labels, config))) {
           audit(method, logPath, "hide_volume");
           writeError(res, 404, "volume_not_found");
           return;
@@ -307,7 +339,7 @@ export function createProxyServer(options: ProxyServerOptions): Server {
           return;
         }
         const volume = await inspectVolume(config.socketPath, target, config.upstreamTimeoutMs);
-        if (!volume || !ownerMatches(volume.labels, config)) {
+        if (reserved(target) || !volume || !ownerMatches(volume.labels, config)) {
           audit(method, logPath, "reject_volume_rm_owner");
           writeError(res, 404, "volume_not_found");
           return;

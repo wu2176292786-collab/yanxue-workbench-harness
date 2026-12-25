@@ -3,7 +3,7 @@ import { MATERIAL_BY_ID, sizeLabel } from '../studio/materials.ts'
 
 type DeskAsset = DeskDoc['assets'][number]
 export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
-export type ElementLayer = 'title' | 'activity' | 'date' | 'logo';
+export type ElementLayer = 'title' | 'subtitle' | 'body' | 'activity' | 'date' | 'logo';
 export interface LayerStyle {
   x: number;
   y: number;
@@ -13,8 +13,11 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  coast?: 0|1|2;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
+  subtitle?: string;
+  body?: string;
   activity?: string;
   date?: string;
   logo?: AssetRef | null;
@@ -67,3 +70,12 @@ export function designAvailable(doc: DeskDoc, design: Design) {
 }
 export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!
 export const dimensions = (item: DeskItem) => sizeLabel(itemSize(item))
+
+// Changing identity, a saved version or any selected asset invalidates local review.
+export function deliveryKey(doc:DeskDoc,item:DeskItem) {
+  const {actorId,role,canWrite}=doc.access
+  const {version,design,blocked}=current(item)
+  const ref=(value?:AssetRef|null)=>value && [value.id,value.version,value.ownerId,!!findAsset(doc,value)]
+  return JSON.stringify([doc.projectId,doc.revision,actorId,role,canWrite,item.id,version,item.status,
+    item.quantity,item.sizeIndex,blocked,ref(design.background),ref(design.logo)])
+}

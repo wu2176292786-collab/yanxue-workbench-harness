@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { freshDesk } from './desk-fixture.mjs';
 
-async function setup(t,materialId='banner',asset) {
+async function setup(t,materialId='banner',asset,body) {
   const desk = await freshDesk(t,{owner:true,memberRole:'editor',project:{activityDate:'2027-05-15'}});
   let doc = (await desk.get()).json();
   const send = async (command,payload) => {
@@ -19,7 +19,7 @@ async function setup(t,materialId='banner',asset) {
   const itemId = doc.state.items[0].id;
   const target = {itemId,version:1};
   const design = {
-    title:'循着候鸟的足迹 · 湿地自然研学',activity:'阳光小学 · 湿地探索营',date:'2027-05-15',background:null,
+    title:'循着候鸟的足迹 · 湿地自然研学',body,activity:'阳光小学 · 湿地探索营',date:'2027-05-15',background:null,
   };
   if (asset) {
     const version='2027-01-01T00:00:00Z';
@@ -35,7 +35,7 @@ async function setup(t,materialId='banner',asset) {
   await send('saveDraft',{itemId,version:0,design});
   const lock = async () => {
     await send('submitReview',target);
-    if (asset?.layer==='background' && asset.fit!=='cover') {
+    if (asset?.layer==='background') {
       // 换图时已按真实像素给出建议。保留低清稿继续验证正式制版仍拒绝。
       assert.ok(doc.proofs[itemId].issues.some(issue=>issue.code==='resolution'));
       const held=await desk.post(doc.revision,'confirmSchool',{...target,confirmer:'陈老师',confirmedAt:Date.now(),evidence:'合成回执'});
@@ -211,4 +211,14 @@ test('旧版内部免确认锁定稿保留记录，不得交付定稿清单或�
     payload:{actorId:legacy.access.actorId,revision:legacy.revision,mode:'final',lines:[{...target,status:'locked'}]}});
   assert.equal(bundle.statusCode,409);
   assert.equal((await request()).statusCode,409);
+});
+
+test('条幅疑似内部字样制版和下载前须核对本版文字',async t=>{
+  const {lock,request,target}=await setup(t,'banner',undefined,'成本分析课程');
+  await lock();
+  for (const action of ['submit','pdf']) {
+    assert.equal((await request(action)).json().error,'text_review_required');
+    assert.equal((await request(action,{reviewedText:{...target,version:2}})).statusCode,409);
+    assert.equal((await request(action,{reviewedText:target})).json().error,'press_offline');
+  }
 });

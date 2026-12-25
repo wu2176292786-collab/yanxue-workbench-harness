@@ -9,6 +9,8 @@
 
 import { readFileSync } from "node:fs";
 
+import { readGrants, type Grant } from "./grants.ts";
+
 export class ProxyConfigError extends Error {}
 
 export interface ProxyConfig {
@@ -16,6 +18,7 @@ export interface ProxyConfig {
   owner: string;
   /** 规范化 owner 规则的默认归属：无 owner 标签的 legacy 对象按此计。 */
   legacyOwner: string;
+  volumeGrants?: Grant[];
   listenHost: string;
   listenPort: number;
   /** 真实 Docker daemon 的 unix socket。 */
@@ -102,6 +105,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
     }
   }
 
+  let volumeGrants: Grant[] | undefined;
+  if (env.YX_PROXY_VOLUME_GRANTS_FILE !== undefined) {
+    try {
+      if (owner === legacyOwner || images.some(image => !SHA256_ID.test(image))) throw Error();
+      volumeGrants = readGrants(env.YX_PROXY_VOLUME_GRANTS_FILE, owner);
+      if (volumeGrants.some(g => !images.includes(g.image))) throw Error();
+    } catch {
+      throw new ProxyConfigError("历史数据卷授权清单不合法");
+    }
+  }
+
   const tenantNetwork = requireEnv(env, "YX_PROXY_TENANT_NETWORK");
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(tenantNetwork)) {
     throw new ProxyConfigError("YX_PROXY_TENANT_NETWORK 不是合法 Docker 网络名");
@@ -153,6 +167,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
   return {
     owner,
     legacyOwner,
+    volumeGrants,
     listenHost: (env.YX_PROXY_HOST ?? "0.0.0.0").trim() || "0.0.0.0",
     listenPort,
     socketPath: (env.YX_PROXY_SOCKET ?? "/var/run/docker.sock").trim(),

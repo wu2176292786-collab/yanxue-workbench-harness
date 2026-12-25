@@ -37,6 +37,8 @@ class Classification(unittest.TestCase):
             "Driver": "local",
             "Labels": {"yx.spawner.owner": owner},
         }
+        if len(row) == 8:
+            row = [*row, False]
         rows = [row]
         if duplicate:
             rows.append(row)
@@ -63,6 +65,43 @@ class Classification(unittest.TestCase):
         self.assertEqual(self.classify(row, duplicate=True), "ambiguous")
         row[6] = False
         self.assertEqual(self.classify(row), "binding_conflict")
+
+    def test_unsafe_attribution_is_not_a_grant(self):
+        row = ["destroyed", inst, None, None, warm, None, False, None, True]
+        self.assertEqual(self.classify(row, warm, None), "unresolved")
+        row = ["stopped", inst, "u", tenant, volume, None, True, "unknown"]
+        self.assertEqual(self.classify(row), "binding_conflict")
+        row[0], row[7] = "ready", "disabled"
+        self.assertEqual(self.classify(row), "binding_conflict")
+
+    @patch.object(audit, "docker", return_value="sha256:" + "a" * 64)
+    def test_only_active_verified_users_receive_mount_rights(self, docker):
+        row = ["stopped", inst, "u", tenant, warm, None, True, "active", True]
+        vol = {"CreatedAt": "2026-12-25T01:02:03Z", "Labels": None}
+        env = {"YX_INSTANCE_IMAGE":"yx-harness:original"}
+        state = (env, [row], {warm: vol}, {warm: []})
+        manifest = audit.volume_grants(state, {warm: "adopted"})
+        self.assertEqual(manifest["volumes"], [{
+            "volume": warm, "instance": inst, "tenant": tenant, "mode": "use",
+            "created": vol["CreatedAt"], "original": None, "image": "sha256:" + "a" * 64,
+        }])
+        pin = "sha256:" + "b" * 64
+        env.update(YX_INSTANCE_CANARY_USER_ID="u", YX_INSTANCE_CANARY_IMAGE_ID=pin,
+                   YX_DESK_PILOT_INSTANCE=inst, YX_DESK_PILOT_TENANT=tenant, YX_STUDENT_A5_PILOT_USER_ID="u")
+        self.assertEqual(audit.volume_grants(state, {warm:"adopted"})["volumes"][0]["image"], pin)
+        for key in ("YX_INSTANCE_CANARY_USER_ID","YX_DESK_PILOT_INSTANCE","YX_DESK_PILOT_TENANT",
+                    "YX_STUDENT_A5_PILOT_USER_ID", "YX_INSTANCE_CANARY_IMAGE_ID"):
+            with self.assertRaises(ValueError):
+                audit.volume_grants(({**env, key:"wrong"}, *state[1:]), {warm:"adopted"})
+        row[7] = "disabled"
+        self.assertEqual(audit.volume_grants(state, {warm: "adopted"})["volumes"][0]["mode"], "hold")
+        with self.assertRaises(ValueError):
+            audit.volume_grants(state, {warm: "receipt_mismatch"})
+        state[1].append(["stopped", "inst_fedcba9876543210", "u", tenant, volume, None, True, "active", True])
+        state[2][volume] = vol
+        state[3][volume] = []
+        with self.assertRaises(ValueError):
+            audit.volume_grants(state, {warm: "adopted", volume: "tenant"})
 
     def test_pool(self):
         row = ["prewarmed", inst, None, None, warm, "id", False, None]

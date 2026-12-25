@@ -1,0 +1,80 @@
+# Final overlay for the verified running service definitions, never a standalone release.
+# Preserve the existing web token. Replace the old shared token only at the platform consumer.
+networks:
+  docker-net:
+    name: yx-docker-net
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+services:
+  docker-api-proxy:
+    image: ${YX_EXP12_PROXY_IMAGE:?verified proxy ID required}
+    environment:
+      YX_PROXY_OWNER: yx-cloud
+      YX_PROXY_LEGACY_OWNER: exp10-unowned
+      YX_PROXY_RUNTIME: runsc
+      YX_PROXY_ALLOWED_IMAGES: "${YX_EXP12_DEFAULT_IMAGE:?original image ID required} ${YX_EXP12_CANARY_IMAGE:?original pin required}"
+      YX_PROXY_VOLUME_GRANTS_FILE: /run/exp12/grants.json
+      YX_PROXY_LITELLM_CONTAINER: ""
+    volumes:
+      - type: bind
+        source: ${YX_EXP12_GRANTS_FILE:?private verified 0400 grants required}
+        target: /run/exp12/grants.json
+        read_only: true
+        bind:
+          create_host_path: false
+  spawner:
+    image: ${YX_EXP12_SPAWNER_IMAGE:?verified scheduler ID required}
+    networks:
+      tenant-net:
+        mac_address: ${YX_EXP12_SPAWNER_MAC:?original scheduler MAC required}
+      docker-net: {}
+    # Replace legacy mounts including the socket and the broad /etc/yx bind.
+    volumes: !override
+      - ${YX_HOST_INSPIRATION:-/root/yx-workbench-cloud/data/inspiration-mirror}:/inspiration-mirror:ro
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:rw
+      - ${YX_HOST_GATEWAY_DIR:-../gateway}:/app/deploy-gateway:rw
+      - type: bind
+        source: ${YX_EXP12_RADAR_FILE:?verified radar upgrade file required}
+        target: /app/spawner/radar-upgrade/new.txt
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      DOCKER_HOST: tcp://docker-api-proxy:2375
+      YX_DOCKER_PROXY_URL: http://docker-api-proxy:2375
+      YX_BAKED_INVENTORY: "1"
+      YX_INSTANCE_OWNER: yx-cloud
+      YX_INSTANCE_RUNTIME: runsc
+      YX_INSTANCE_SECCOMP_PROFILE: ""
+      YX_INSTANCE_IMAGE: ${YX_EXP12_DEFAULT_IMAGE}
+      YX_INSTANCE_CANARY_IMAGE_ID: ${YX_EXP12_CANARY_IMAGE}
+      YX_INSTANCE_CANARY_USER_ID: ${YX_EXP12_PILOT_USER:?preserve original pilot}
+      YX_STUDENT_A5_PILOT_USER_ID: ${YX_EXP12_PILOT_USER}
+      YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_STUDENT_A5_BROWSER_PROOF_KEY:?preserve A5 proof}
+      YX_PREWARM_HOLD_IDS: ${YX_EXP12_HOLD_IDS:?verified legacy pool required}
+      YX_RADAR_PUBLIC_DAILY: "on"
+      YX_PLATFORM_CONFIG_TOKEN: ${YX_EXP12_PLATFORM_TOKEN:?new platform credential required}
+      YX_INSTANCE_CATALOG_TOKEN: ${YX_INSTANCE_CATALOG_TOKEN:?new reader required}
+      YX_INSTANCE_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?preserve web proxy credential}
+      YX_DESK_PILOT_TOKEN: ${YX_DESK_PILOT_TOKEN:?existing scoped reader required}
+      YX_DESK_PILOT_TENANT: ${YX_DESK_PILOT_TENANT:?existing pilot tenant required}
+      YX_DESK_PILOT_INSTANCE: ${YX_DESK_PILOT_INSTANCE:?existing pilot instance required}
+      YX_DESK_PILOT_SHA256: ${YX_DESK_PILOT_SHA256:?existing pilot package digest required}
+      YX_DESK_PILOT_VERSION: ${YX_DESK_PILOT_VERSION:?actual installed package version required}
+  study-backend:
+    image: ${YX_EXP12_BACKEND_IMAGE:?verified backend ID required}
+    networks:
+      tenant-net:
+        mac_address: ${YX_EXP12_BACKEND_MAC:?original backend MAC required}
+    environment:
+      NODE_ENV: production
+      YX_DESK_TENANT_MODE: pilot
+      YX_DESK_DB: /data/tenant-desks.sqlite
+      YX_DESK_PILOT_TENANT: ${YX_DESK_PILOT_TENANT}
+      YX_DESK_PILOT_INSTANCE: ${YX_DESK_PILOT_INSTANCE}
+      YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN}
+      # Both values come from the current backend image and must match the frozen inventory.
+      YX_LEARNING_BETA_OPT_IN: ${YX_EXP12_LEARNING_BETA_OPT_IN:?preserve learning opt-in from live backend}
+      YX_LEARNING_REVIEW_LABELS_JSON: ${YX_EXP12_LEARNING_REVIEW_LABELS_JSON:?preserve review labels from live backend}
