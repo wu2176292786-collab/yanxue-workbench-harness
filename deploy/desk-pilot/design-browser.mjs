@@ -9,9 +9,7 @@ const require = createRequire(resolve(process.env.DESK_TEST_TOOLS ?? '.', 'packa
 const {chromium} = require('playwright')
 const {build} = require('esbuild')
 const origin = 'http://127.0.0.1:4081'
-const bundle = await build({
-  stdin: {
-    contents: `import {createRoot} from 'react-dom/client'
+const defaultShell = `import {createRoot} from 'react-dom/client'
 import {useState} from 'react'
 import {DeskEntry} from './src/client/desk/DeskEntry.tsx'
 function Shell() {
@@ -22,15 +20,21 @@ function Shell() {
   </>
   return <DeskEntry select={select}><p>图像工作台原入口</p></DeskEntry>
 }
-createRoot(document.getElementById('root')).render(<Shell/>)`,
-    resolveDir: resolve(import.meta.dirname, '../../plugins/study-material-design'), loader: 'tsx'
+createRoot(document.getElementById('root')).render(<Shell/>)`
+
+const buildShell = contents => build({
+  stdin: {
+    contents, resolveDir: resolve(import.meta.dirname, '../../plugins/study-material-design'), loader: 'tsx'
   },
   platform: 'browser', jsx: 'automatic', define: {__COLLAB_DEMO__: 'false'}, bundle: true, write: false
 })
 
-export async function designBrowser(t, {actor = 'A', focused = true, prepare, ...options} = {}) {
+const bundle = await buildShell(defaultShell)
+
+export async function designBrowser(t, {actor = 'A', focused = true, prepare, shell, ...options} = {}) {
   const x = await freshDesk(t, options)
   await prepare?.(x)
+  const client = shell ? await buildShell(await shell(x)) : bundle
   const browser = await chromium.launch({channel: 'chrome', headless: true})
   const errors = []
   t.after(async () => {
@@ -52,7 +56,7 @@ export async function designBrowser(t, {actor = 'A', focused = true, prepare, ..
       contentType: 'text/html;charset=utf-8',
       body: '<!doctype html><html lang="zh-CN"><body style="margin:0"><div id="root" style="height:100vh"></div><script src="/desk.js"></script></body></html>'
     })
-    if (url.pathname === '/desk.js') return route.fulfill({contentType: 'text/javascript', body: bundle.outputFiles[0].text})
+    if (url.pathname === '/desk.js') return route.fulfill({contentType: 'text/javascript', body: client.outputFiles[0].text})
     if (!url.pathname.startsWith('/study/api/')) return route.fulfill({status:404})
     const path = url.pathname.slice('/study'.length) + url.search
     if (path === '/api/workspace') return route.fulfill({json:{projectId}})

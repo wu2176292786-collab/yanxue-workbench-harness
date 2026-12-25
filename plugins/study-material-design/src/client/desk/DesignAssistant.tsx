@@ -10,7 +10,7 @@ import {layerNames} from './layout.ts'
 
 export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
   const {chat,setChat,layer,update} = editor
-  const {doc} = useDesk()
+  const {doc,setIntent} = useDesk()
   const quote = quotes(doc.state).at(-1)
   const active = quote?.status==='approved' || quote?.status==='pending'
   const log = useRef<HTMLDivElement>(null)
@@ -51,6 +51,10 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       })}>{active?'查看原报价与任务':intent==='textQuote'?'核对文案报价':'核对底图报价'}</button>
     </> : <small>{doc.access.role==='owner'?'本次试用暂未开放付费生成，可先使用模板或已有图片。':'当前账号没有报价权限。'}</small>)}
     <div className="md-line">
+      <button type="button" onClick={()=>{
+        flushSync(()=>setIntent('brief'))
+        document.getElementById('md-recommendations')?.focus()
+      }}>推荐物料</button>
       {['放大一点','改成蓝色','换底图'].map(label=><button key={label} type="button"
         disabled={disabled || !!chat.input} onClick={()=>setChat({...chat,input:label})}>{label}</button>)}
     </div>

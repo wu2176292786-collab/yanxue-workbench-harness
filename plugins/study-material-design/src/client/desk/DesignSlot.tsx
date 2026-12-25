@@ -25,17 +25,19 @@ import { designCss } from './designCss.ts'
 export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
 
 export function DesignSlot() {
-  const {doc, intent, setIntent, run} = useDesk()
+  const {doc, intent, setIntent, run, proposalRowId} = useDesk()
   const all = items(doc)
   const [filter,setFilter] = useState('')
   const [preset,setPreset] = useState<QuotePreset>()
   const [selected, setSelected] = useState('')
-  const [materialId,setMaterialId] = useState('poster')
+  const proposal = doc.sheetRows?.find(row => row.id === proposalRowId && row.proposed &&
+    Object.hasOwn(formatNames, row.materialId) && !all.some(item => item.rowId === row.id))
+  const [materialId,setMaterialId] = useState(proposal?.materialId ?? 'poster')
   const material = MATERIAL_BY_ID.get(materialId)!
   const format = formatNames[materialId]
   const fixedSize = materialId==='banner' || materialId==='handbook'
   const [sizeIndex, setSizeIndex] = useState(defaultSizeIndex(material))
-  const [rowId, setRowId] = useState('')
+  const [rowId, setRowId] = useState(proposal?.id ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]

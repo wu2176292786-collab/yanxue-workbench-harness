@@ -163,6 +163,10 @@ export function studioTools(api: StudioToolApi) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
+        presentationMeta: (_args, value: any) => ({
+          projectId: value.sheet.projectId,
+          rows: value.added.map(({rowId, name, quantity}: StudioSheetItem) => ({rowId, name, quantity})),
+        }),
         render: (_args, value: any) => [{ type: 'text', text: `已提议 ${value.added.length} 种物料，都是「待确认」：请用户在图像工作台的物料清单里确认。\n${describeSheet(value.sheet as StudioSheet)}` }],
       },
       async execute(args, exec) {

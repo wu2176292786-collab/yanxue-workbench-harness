@@ -40,7 +40,7 @@ export async function freshDesk(t, options = {}) {
   const storage = new LocalStorageDriver();
   const workspaceStore = new JsonlWorkspaceStore(join(dir, 'workspaces.jsonl'));
   const deps = {
-    workspaceStore,
+    workspaceStore, contextStore:options.contextStore, learningLlm:null, learningWorker:false,
     planningStore: new JsonlPlanningStore(join(dir,'planning.jsonl')),
     projectStore, assetStore, storage, authStore: new MemoryAuthStore(),
     smsSender: new LogSmsSender(), drivers: { storage:'local', authStore:'memory' },

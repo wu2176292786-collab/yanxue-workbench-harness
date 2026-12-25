@@ -99,7 +99,7 @@ export function BriefSlot() {
       {status && <p role="status">{status}</p>}
     </section>
     <section>
-      <h3>建议清单</h3>
+      <h3 id="md-recommendations" tabIndex={-1}>建议清单</h3>
       <p>供核对用途和印量。增删建议不会生成设计稿或修改原清单。</p>
       {draft && <p>先保存简报，再更新建议。</p>}
       {!brief.items.length && <p>活动会分组或举行结营仪式吗？请补充使用场景。</p>}

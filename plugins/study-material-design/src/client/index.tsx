@@ -11,6 +11,7 @@ import { PAGE_CSS } from './page-css.ts'
 import { CONTEXT_HUB_CARDS_CSS } from './pages/context-hub.css.ts'
 import { MATERIAL_STUDIO_CSS } from './studio/studio.css.ts'
 import { MaterialDesk, studioSource } from './studio/MaterialDesk.tsx'
+import { ProposalCard } from './desk/ProposalCard.tsx'
 import { OPEN_DESK, requestDesk } from './desk/entry.ts'
 import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudySettingsPage, StudyTemplatesPage } from './pages/index.tsx'
@@ -226,6 +227,10 @@ export function apply(ctx: Context): void {
     }
     if (!c.sidebarRight.isExpanded()) c.sidebarRight.toggleExpanded()
   }
+
+  c.slots.inject('tool.call.toolview', () => c.slots.register({
+    name: 'tool.call.toolview', key: 'study_sheet_add',
+  }, ProposalCard))
 
   // 顶栏 + 页签：替换会话头部。
   c.slots.inject('conversation.session.header', () => c.slots.register({

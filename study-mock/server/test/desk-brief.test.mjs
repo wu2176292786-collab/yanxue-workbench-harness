@@ -91,3 +91,30 @@ test('提议只能定位真实助手清单行，保留待确认状态', async t 
   assert.equal(revision,0);
   assert.equal((await app.inject({url,headers:A})).json().items[0].confirmed,false);
 });
+
+test('核对建议不更改已授权的学习设置和历史，不接受实名名单或企业案例字段', async t => {
+  const {JsonlContextStore} = await import('../src/context/store.ts');
+  const {learningConfig} = await import('../src/learning/model.ts');
+  const {enrollFixture} = await import('../evals/pilot-fixture.mjs');
+  const store = new JsonlContextStore(process.env.YX_DATA_DIR+'/brief-context.jsonl');
+  const {app,A,get,post} = await freshDesk(t, {contextStore:store,project:{courses:['结营仪式']}});
+  const now = Date.now;
+  await enrollFixture({store,scope:'tenant:t_aaaaaaaaaaaaaaaa',now},{llm:null,config:learningConfig(),now},'manual');
+  async function learning(path, payload) {
+    const res = await app.inject({url:'/api/learning/'+path,headers:{...A,'x-yx-learning-client':'pilot-v1'},
+      method:payload?'POST':'GET',payload});
+    assert.equal(res.statusCode,200,res.body);
+    return res.json();
+  }
+  await learning('memory',{target:'user',operations:[{action:'add',content:'合成测试偏好：行程按日期排列'}]});
+  const snapshot = () => Promise.all([learning('settings'),learning('ledger'),learning('snapshot')]);
+  const before = await snapshot();
+  assert.ok(before[1].entries.length);
+  const {brief} = (await get()).json();
+  for (const edits of [{studentRoster:['合成学生']},{companyCase:'合成案例'}]) {
+    assert.equal((await post(0,'saveBrief',{version:brief.version,edits,confirm:false})).statusCode,400);
+  }
+  assert.equal((await post(0,'saveBrief',{version:brief.version,edits:{scene:'分组观察'},confirm:false})).statusCode,200);
+  assert.equal((await post(1,'setBriefItem',{id:'certificate',include:false})).statusCode,200);
+  assert.deepEqual(await snapshot(),before);
+});
