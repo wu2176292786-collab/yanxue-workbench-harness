@@ -161,7 +161,7 @@ export function DesignSlot() {
       {(overview || ledger) && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
       {overview && <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
-      <ReviewPanel selectLayer={editor.select} active={overview || !visible.includes(active) ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
+      <ReviewPanel selectLayer={layer=>{openInspector(false); editor.select(layer)}} active={overview || !visible.includes(active) ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {!overview && !ledger && active && doc.access.canWrite && !current(active).blocked &&
         <button type="button" disabled={frozen || draft.dirty || !draft.design} onClick={()=>copy(active.sizeIndex)}>复制此件</button>}
       {!overview && !ledger && doc.access.canWrite && <div className="md-create">

@@ -6,6 +6,7 @@ import { HttpError } from '../../errors.ts';
 import { requiredFontFiles } from '../compositor/fonts.ts';
 import { artwork, type Graphic } from './artwork.ts';
 import { assertAssets, current, getItem, itemSize, type AssetRef, type DeskItem } from './items.ts';
+import { externalIssues } from './proof.ts';
 import { sampleName } from './sampleName.ts';
 import type { DeskContext } from './types.ts';
 
@@ -22,6 +23,7 @@ export function sampleItem({ctx}:DeliverySource, itemId:unknown, version:unknown
   const saved = current(item);
   if (!saved.version || saved.blocked) throw new HttpError(409,'sample_unavailable','请先保存可用版本');
   assertAssets(ctx,saved.design);
+  if (externalIssues(saved.design).length) throw new HttpError(409,'external_content','含禁出信息，请先清除再下载');
   return item;
 }
 
