@@ -1,5 +1,6 @@
 import type {Direction} from './visual.ts'
 import {paletteOf} from './palette.ts'
+import {formatNames} from './formats.ts'
 import type {DeskDoc} from './api.ts'
 import {findAsset,type DeskItem,type Design} from './items.ts'
 import {changeStyle,layerNames,styleOf,type Layer} from './layout.ts'
@@ -29,15 +30,21 @@ export function paletteReply({name,palette}:Direction,design:Design):Answer {
 
 // 只执行完整匹配的单条本地指令。报价意向不包含原始输入，也不授权任何操作。
 export function assistantReply(request:string, item:DeskItem, design:Design, layer:Layer, doc:DeskDoc):Answer {
-  if (/^(?:预览整套|整套预览|套用整套|应用到整套)$/.test(request))
+  if (/^(?:请|帮我|我想)?(?:(?:看(?:看|一下)?|预览)整套(?:效果)?|整套预览|套用整套|应用到整套)[。！!]?$/.test(request))
     return {intent:'preview',reply:'整套预览免费。请核对来源和逐件差异，确认前不会改稿。'}
-  if (/^(?:重做|重画|生成|重新生成|换个)(?:一张)?(?:新的)?(?:宣传海报|海报|胸牌|手册|条幅)?(?:背景|底图|图片)$/.test(request))
+  const generate=/^(?:重做|重画|生成|重新生成|换个)(?:一张)?(?:新的)?((?:宣传)?海报|胸牌|手册|条幅)?(?:背景|底图|图片)$/.exec(request)
+  const material=generate?.[1]?.replace(/^宣传/,'')
+  if (material && !formatNames[item.materialId]?.includes(material))
+    return {reply:'当前选中的是'+item.name+'。请先选中'+material+'，再发送要求。'}
+  if (generate || /^(?:请|帮我|我想)?(?:更换|替换|换个?)(?:一张|张)?(?:新的?)?底图[。！!]?$/.test(request))
     return {intent:'backgroundQuote',reply:'重新生成背景可能收费，须先查看报价并确认。尚未发起生成。'}
   if (/^(?:AI|智能)?(?:改写|润色|生成|扩写)(?:标题|文案|文字)$/.test(request))
     return {intent:'textQuote',reply:'生成文案可能收费，须先查看报价并确认。尚未发起处理。'}
+  if (/^(?:确认|同意|批准|直接生成|立即生成|开始生成)/.test(request))
+    return {reply:'对话不能代替付费确认。请在总览的报价页核对物料、发送内容和费用上限，再单独确认。'}
   if (/删除|去掉|去除|擦掉|移除|抹掉|消除/.test(request) && /图|画|背景|照片/.test(request))
     return {intent:'background',reply:'无法直接删除合成图里的文字或物体。可换用获准底图，再单独添加文字。'}
-  if (/^(?:替换|更换|换)(?:背景|底图|图片|图|标识)$/.test(request))
+  if (/^(?:替换|更换|换)(?:背景|图片|图|标识)$/.test(request))
     return {intent:request.endsWith('标识')?'logo':'background',reply:'请从当前项目选择获准图片，保留其他图层。'}
 
   const palette=/^(?:请)?(?:换个?配色|更换配色|配色(?:换成|改为|改成)(.+))$/.exec(request)
