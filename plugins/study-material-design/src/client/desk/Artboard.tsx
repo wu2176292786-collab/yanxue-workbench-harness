@@ -29,6 +29,7 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
   function start(e:PointerEvent<SVGRectElement>,layer:ElementLayer) {
     select(layer)
     if (disabled || e.button!==0) return
+    e.preventDefault()
     const rect=e.currentTarget.ownerSVGElement!.getBoundingClientRect()
     e.currentTarget.setPointerCapture(e.pointerId)
     setDrag({layer,from:design,startX:e.clientX,startY:e.clientY,rect,preview:design})
@@ -47,8 +48,12 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
       <div style={{width:'calc(min(100%, '+(100*width/height)+'cqh) * '+zoom/100+')',flex:'none',margin:'auto'}}>
         <DesignPreview item={item} design={shown}>
           <rect width={width} height={height} fill="transparent" onClick={()=>select('background')}/>
-          {safe && <rect x={margin} y={margin} width={width-2*margin} height={height-2*margin}
-            stroke="#ff5278" strokeWidth={4} strokeDasharray="16 9" fill="none" pointerEvents="none"/>}
+          {(safe || drag) && <g fill="none" pointerEvents="none" stroke="#236bff" strokeWidth={1.25} strokeDasharray="5 4">
+            <rect aria-label="安全线" x={margin} y={margin} width={width-2*margin} height={height-2*margin}
+              stroke="#ff5278" vectorEffect="non-scaling-stroke"/>
+            <line aria-label="水平中线" y1={height/2} y2={height/2} x2={width} vectorEffect="non-scaling-stroke"/>
+            <line aria-label="垂直中线" x1={width/2} x2={width/2} y2={height} vectorEffect="non-scaling-stroke"/>
+          </g>}
           {boxes.map(({layer,left,top,width,height})=>
             <rect key={layer} data-layer={layer} x={left-6} y={top-6} width={width+12} height={height+12}
               stroke={editor.layer===layer?'#236bff':'none'} fill="transparent" strokeWidth="4"
