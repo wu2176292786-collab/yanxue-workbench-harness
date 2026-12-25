@@ -1,0 +1,415 @@
+"""Run as root on the Docker host. Only aggregate diagnostics leave the host."""
+
+import argparse
+import collections
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+
+import jwt
+
+
+def docker(*argv):
+    return subprocess.check_output(
+        ["docker", *argv], text=True, timeout=45, stderr=subprocess.DEVNULL
+    ).strip()
+
+
+def one(service):
+    ids = docker(
+        "ps",
+        "-q",
+        "--filter",
+        "label=com.docker.compose.project=yx-cloud",
+        "--filter",
+        "label=com.docker.compose.service=" + service,
+    ).split()
+    if len(ids) != 1:
+        raise ValueError("ambiguous service")
+    return json.loads(docker("inspect", ids[0]))[0]
+
+
+def environ(c):
+    return dict(item.split("=", 1) for item in c["Config"]["Env"])
+
+
+def signed_owner(path, env):
+    # A stopped instance can have an expired receipt. Never use it for authentication.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME
+    try:
+        with open_dir(path, flags) as root, open_dir("tenant", flags, root) as tenant:
+            fd = os.open("token", flags | os.O_NONBLOCK, dir_fd=tenant)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_mode & 0o077
+            or info.st_size > 8192
+        ):
+            raise ValueError("unexpected token file")
+        claims = jwt.decode(
+            fh.read().strip(),
+            env["YX_TENANT_TOKEN_SECRET"],
+            algorithms=["HS256"],
+            audience=env["YX_TENANT_TOKEN_AUDIENCE"],
+            issuer=env["YX_TENANT_TOKEN_ISSUER"],
+            options={
+                "verify_exp": False,
+                "require": ["exp", "iat", "nbf", "sub", "inst"],
+            },
+        )
+    if type(claims["exp"]) is not int or claims["exp"] <= claims["iat"]:
+        raise ValueError("invalid receipt lifetime")
+    return claims["sub"], claims["inst"], claims["exp"] <= time.time()
+
+
+@contextmanager
+def open_dir(path, flags, base=None):
+    fd = os.open(path, flags | os.O_DIRECTORY, dir_fd=base)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def inventory():
+    spawner = one("spawner")
+    env = environ(spawner)
+    database = one("spawner-pg")
+    backend = environ(one("study-backend"))
+    if not env.get("YX_TENANT_TOKEN_SECRET") or env[
+        "YX_TENANT_TOKEN_SECRET"
+    ] != backend.get("TENANT_TOKEN_SECRET"):
+        raise ValueError("different signer")
+    query = """BEGIN READ ONLY;
+      SELECT json_build_array(i.status,i.id,i.user_id,i.tenant_id,i.volume_name,i.container_id,
+                  u.tenant_id=i.tenant_id,u.status)
+      FROM instances i LEFT JOIN users u ON u.id=i.user_id WHERE i.volume_name IS NOT NULL;
+      COMMIT;"""
+    rows = [
+        json.loads(row)
+        for row in docker(
+            "exec",
+            database["Id"],
+            "psql",
+            "-XqAt",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            "yx",
+            "-d",
+            "yx_spawner",
+            "-c",
+            query,
+        ).splitlines()
+    ]
+    names = [
+        n
+        for n in docker("volume", "ls", "-q").splitlines()
+        if n.startswith(("yx-tenant-", "yx-prewarm-")) and n.endswith("-data")
+    ]
+    if not names:
+        raise ValueError("empty host")
+    vols = {v["Name"]: v for v in json.loads(docker("volume", "inspect", *names))}
+    mounts = collections.defaultdict(list)
+    ids = docker("ps", "-aq").split()
+    # Avoid loading other applications' container environments.
+    template = (
+        "{{json .Id}} {{json .State.Running}} {{json .Config.Labels}} {{json .Mounts}}"
+    )
+    for record in docker("inspect", "--format", template, *ids).splitlines():
+        cid, running, details = record.split(" ", 2)
+        labels, end = json.JSONDecoder().raw_decode(details)
+        c = {
+            "Id": json.loads(cid),
+            "State": {"Running": json.loads(running)},
+            "Config": {"Labels": labels},
+            "Mounts": json.loads(details[end:]),
+        }
+        for m in c["Mounts"]:
+            if m.get("Name") in vols:
+                mounts[m["Name"]].append(
+                    (
+                        c["Id"],
+                        m["Destination"],
+                        c["Config"]["Labels"] or {},
+                        c["State"]["Running"],
+                    )
+                )
+    return env, rows, vols, mounts
+
+
+def classify(env, rows, vols, mounts):
+    result = {}
+    stats = collections.Counter()
+    live = [r for r in rows if r[0] != "destroyed"]
+    stats["missing"] = sum(r[4] not in vols for r in live)
+    for name, v in vols.items():
+        current = [r for r in live if r[4] == name]
+        historic = [r for r in rows if r[0] == "destroyed" and r[4] == name]
+        stats["volumes"] += 1
+        owner = (v.get("Labels") or {}).get("yx.spawner.owner")
+        if not owner:
+            stats["legacy"] += 1
+        if (
+            (owner and owner != (env.get("YX_INSTANCE_OWNER") or "yx-cloud"))
+            or v["Driver"] != "local"
+            or v.get("Options")
+        ):
+            result[name] = "foreign"
+            continue
+        path = v["Mountpoint"]
+        if (
+            path != "/var/lib/docker/volumes/" + name + "/_data"
+            or os.path.realpath(path) != path
+            or not os.path.isdir(path)
+        ):
+            result[name] = "invalid_path"
+            continue
+        try:
+            proof = signed_owner(v["Mountpoint"], env)
+        except (jwt.InvalidTokenError, ValueError, OSError):
+            result[name] = "invalid_receipt"
+            continue
+        if not current:
+            stats["retired_db_match"] += bool(historic)
+            stats["retired_mounted"] += bool(mounts[name])
+            stats["retired_signed"] += bool(proof)
+            stats["retired_instance_match"] += bool(
+                proof and any(r[1] == proof[1] for r in historic)
+            )
+            result[name] = (
+                "quarantine"
+                if len(historic) == 1
+                and not mounts[name]
+                and not proof
+                and not historic[0][2]
+                and not historic[0][3]
+                and name == f"yx-prewarm-{historic[0][1]}-data"
+                else "unresolved"
+            )
+            continue
+        if len(current) != 1:
+            result[name] = "ambiguous"
+            continue
+        status, inst, user, tenant, _, cid, matched, account = current[0]
+        warm = name == f"yx-prewarm-{inst}-data"
+        pool = status == "prewarmed" and not user and not tenant and warm
+        if status not in ("stopped", "ready", "prewarmed") or (
+            status == "prewarmed" and not pool
+        ):
+            result[name] = "transitional"
+            continue
+        if not re.fullmatch(r"inst_[0-9a-f]{16}", inst) or not (
+            pool
+            or (
+                matched
+                and user
+                and tenant
+                and (warm or name == f"yx-tenant-{tenant}-data")
+            )
+        ):
+            result[name] = "binding_conflict"
+            continue
+        if pool and proof or not pool and (not proof or proof[:2] != (tenant, inst)):
+            result[name] = "receipt_mismatch" if proof else "no_receipt"
+            continue
+        if proof:
+            if status == "ready" and proof[2]:
+                result[name] = "expired_live"
+                continue
+            stats["expired_historical"] += proof[2]
+            stats["disabled"] += account == "disabled"
+        if mounts[name]:
+            if len(mounts[name]) != 1:
+                result[name] = "duplicate_mount"
+                continue
+            actual, dest, labels, running = mounts[name][0]
+            if (
+                cid != actual
+                or dest != "/data"
+                or labels.get("yx.instance-id") != inst
+                or labels.get("yx.spawner.owner", "yx-cloud")
+                != (env.get("YX_INSTANCE_OWNER") or "yx-cloud")
+                or (pool and labels.get("yx.prewarm") != "true")
+                or (labels.get("yx.prewarm") == "true" and "yx.tenant-id" in labels)
+                or labels.get("yx.spawner.managed") != "true"
+                or (
+                    labels.get("yx.prewarm") == "true"
+                    and (
+                        not warm or labels.get("yx.adopted-tenant-id", tenant) != tenant
+                    )
+                )
+                or (
+                    labels.get("yx.prewarm") != "true"
+                    and labels.get("yx.tenant-id") != tenant
+                )
+                or running != (status in ("prewarmed", "ready"))
+            ):
+                result[name] = "mount_conflict"
+                continue
+        elif status != "stopped":
+            result[name] = "missing_mount"
+            continue
+        result[name] = "pool" if pool else ("adopted" if warm else "tenant")
+    return result, stats
+
+
+def run(*command):
+    return subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=120)
+
+
+@contextmanager
+def mountpoint():
+    # Never recurse into a mount after a failed unmount.
+    root = tempfile.mkdtemp(dir="/run", prefix="exp11-")
+    try:
+        yield root
+    finally:
+        os.rmdir(root)
+
+
+def rehearse(state, result):
+    # Only run inside a new private mount namespace. No bind is ever writable by rsync.
+    if os.readlink("/proc/self/ns/mnt") == os.readlink(
+        "/proc/1/ns/mnt"
+    ) or not os.path.ismount("/run"):
+        raise RuntimeError("requires a private mount namespace")
+    for path in ("/", "/run"):
+        if (
+            run("findmnt", "-n", "-o", "PROPAGATION", "--target", path).strip()
+            != b"private"
+        ):
+            raise RuntimeError("mounts can propagate")
+    env, rows, volumes, mounts = state
+    totals = collections.Counter()
+    flags = ["rsync", "-aHAXSx", "--numeric-ids", "--no-devices", "--no-specials"]
+    for name, role in result.items():
+        if role not in ("tenant", "adopted") or mounts[name]:
+            continue
+        rows_for_name = [r for r in rows if r[4] == name and r[0] != "destroyed"]
+        if len(rows_for_name) != 1 or rows_for_name[0][0] != "stopped":
+            continue
+        vol = volumes[name]
+        source = vol["Mountpoint"]
+        if (
+            source != "/var/lib/docker/volumes/" + name + "/_data"
+            or os.path.realpath(source) != source
+        ):
+            raise ValueError("untrusted path")
+        with mountpoint() as root:
+            run(
+                "mount",
+                "-t",
+                "tmpfs",
+                "-o",
+                "size=1536M,mode=0700,nosuid,nodev,noexec",
+                "tmpfs",
+                root,
+            )
+            try:
+                snapshot, stage, back = [
+                    root + "/" + d for d in ["snapshot", "stage", "back"]
+                ]
+                os.mkdir(snapshot)
+                run("mount", "--bind", source, snapshot)
+                try:
+                    run(
+                        "mount",
+                        "-o",
+                        "remount,bind,ro,nodev,nosuid,noexec,noatime",
+                        snapshot,
+                    )
+                    if not os.statvfs(snapshot).f_flag & os.ST_RDONLY:
+                        raise ValueError("writable source")
+                    if run(
+                        "find",
+                        snapshot,
+                        "-xdev",
+                        "!",
+                        "-type",
+                        "f",
+                        "!",
+                        "-type",
+                        "d",
+                        "!",
+                        "-type",
+                        "l",
+                        "-print",
+                        "-quit",
+                    ):
+                        raise ValueError("special file on source")
+                    for a, b in [(snapshot, stage), (stage, back)]:
+                        run(*flags, a + "/", b + "/")
+                        # --dry-run reports excess files too. No production path is a destination.
+                        if run(
+                            *flags,
+                            "--dry-run",
+                            "--delete",
+                            "--checksum",
+                            "--itemize-changes",
+                            snapshot + "/",
+                            b + "/",
+                        ):
+                            raise RuntimeError("copy mismatch")
+                    if signed_owner(back, env)[:2] != signed_owner(snapshot, env)[:2]:
+                        raise ValueError("receipt changed")
+                    totals[role] += 1
+                finally:
+                    run("umount", snapshot)
+            finally:
+                run("umount", root)
+    fresh = inventory()
+    fresh_result, stats = classify(*fresh)
+    if (
+        not totals
+        or fresh_result != result
+        or stats["missing"]
+        or sorted(rows) != sorted(fresh[1])
+    ):
+        raise RuntimeError("inventory changed, recheck before proceeding")
+    return {"offline_verified": totals, "excluded": len(result) - sum(totals.values())}
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Attribution and offline verification only. Never authorizes cutover."
+    )
+    parser.add_argument("--rehearse", action="store_true")
+    args = parser.parse_args()
+    state = inventory()
+    result, stats = classify(*state)
+    blocked = stats["missing"] or set(result.values()) - {
+        "tenant",
+        "adopted",
+        "pool",
+        "quarantine",
+    }
+    if args.rehearse and not blocked:
+        print(json.dumps(rehearse(state, result), sort_keys=True), flush=True)
+    print(
+        json.dumps(
+            {
+                "scope": "attribution-only",
+                "stats": stats,
+                "classification": collections.Counter(result.values()),
+            },
+            sort_keys=True,
+        )
+    )
+    return int(bool(blocked))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:  # noqa: BLE001 - never print paths or credentials from the exception
+        sys.exit("incomplete host audit: " + type(error).__name__)
