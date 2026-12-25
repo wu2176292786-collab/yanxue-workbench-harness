@@ -1,43 +1,15 @@
 import {PageProperties} from './PageProperties.tsx'
-import {supportsFit} from './framing.ts'
+import {AssetPicker, AssetUpload} from './AssetPicker.tsx'
 import {FitOptions} from './FitOptions.tsx'
 import {DesignAssistant} from './DesignAssistant.tsx'
 import {useState} from 'react'
 import {AlignCenter, AlignLeft, AlignRight} from 'lucide-react'
 import {useDesk} from './context.tsx'
-import {current, dimensions, itemLabel, findAsset, designAvailable, statuses, type DeskItem, type Design} from './items.ts'
+import {current, dimensions, itemLabel, designAvailable, statuses, type DeskItem, type Design} from './items.ts'
 import type {Draft} from './useDraft.ts'
 import type {Editor} from './useDesignEditor.ts'
 import {alignLayer, changeStyle, layerNames, styleOf, type Layer} from './layout.ts'
 import {Artboard} from './Artboard.tsx'
-
-function AssetPicker({source,design,editor,disabled,item}:{item:DeskItem;source:'background'|'logo';design:Design;editor:Editor;disabled:boolean}) {
-  const {doc} = useDesk()
-  const asset = findAsset(doc,design[source] ?? null)
-  return <div>
-    <label>{layerNames[source]}
-      <select id={'md-input-'+source} aria-label={layerNames[source]} disabled={disabled}
-        value={asset?.id ?? ''} onFocus={()=>editor.select(source)} onChange={e=>{
-          const selected = doc.assets.find(a => a.id === e.target.value)
-          const ref = selected ? {id:selected.id, ownerId:selected.ownerId, version:selected.version} : null
-          editor.select(source)
-          const next={...design,[source]:ref}
-          if (source==='background') {
-            if (ref && supportsFit(item.materialId)) next.fit=design.fit ?? 'safe'
-            else delete next.fit
-          }
-          editor.update(next)
-        }}>
-        <option value="">{source==='logo'?'不添加标识':'模板插图'}</option>
-        {doc.assets.map(a=><option value={a.id} key={a.id}>{a.filename}</option>)}
-      </select>
-    </label>
-    {asset && <details><summary>素材来源 · {asset.filename}</summary>
-      <small>所有者　{asset.ownerId}<br/>版本　{asset.version}</small>
-    </details>}
-    {source==='background' && asset && <small>合成图中的文字不能单独编辑，可另加标题、活动名和日期。</small>}
-  </div>
-}
 
 function NumberField({value,min,max,change}:{value:number;min:number;max:number;change(n:number):void}) {
   // 允许逐位输入，临时空值及未达下限的首位不写入草稿。
@@ -65,7 +37,7 @@ function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;e
       {layer!=='logo' && <label>字体<select value={style.font} onChange={e=>patch({font:e.target.value as typeof style.font})}>
         <option value="sans">系统黑体</option><option value="serif">系统宋体</option>
       </select></label>}
-      <label>{layer==='logo'?'标识大小':'字号'}
+      <label>{layer==='logo'?'标识大小（等比）':'字号'}
         <NumberField min={12} max={limit} value={style.size} change={size=>patch({size})}/>
       </label>
       {layer!=='logo' && <label>颜色<input type="color" value={style.color} onChange={e=>patch({color:e.target.value})}/></label>}
@@ -114,8 +86,9 @@ export function DesignEditor({item,draft,editor,remove,copy,busy}:{item:DeskItem
               placeholder={'填写'+layerNames[layer]}/>
           </label>)}
         <Properties item={item} design={design} editor={editor} disabled={disabled}/>
-        <AssetPicker item={item} source="logo" design={design} editor={editor} disabled={disabled}/>
-        <AssetPicker item={item} source="background" design={design} editor={editor} disabled={disabled}/>
+        <AssetUpload disabled={disabled}/>
+        <AssetPicker key={item.id+"-logo"} item={item} source="logo" design={design} editor={editor} disabled={disabled}/>
+        <AssetPicker key={item.id+"-background"} item={item} source="background" design={design} editor={editor} disabled={disabled}/>
         <FitOptions item={item} design={design} editor={editor} disabled={disabled}/>
         {!doc.assets.length && <small>本项目暂无可用图片，可以先排版。</small>}
       </>}

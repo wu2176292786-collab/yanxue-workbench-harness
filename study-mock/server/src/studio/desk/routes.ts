@@ -137,6 +137,9 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       id: a.id, filename: a.filename, width: a.width, height: a.height,
       ownerId: a.tenantId ?? a.ownerUserId ?? a.workspaceId ?? 'local',
       version: a.updatedAt,
+      // 只提供素材登记类别，不向设计台透传任意标签或备注。
+      source: ['studio-background','studio-candidate','studio-print','agent','upload'].includes(a.source ?? '')
+        ? a.source : 'other',
       url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
         '?version=' + encodeURIComponent(a.updatedAt),
     }));
