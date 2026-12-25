@@ -30,7 +30,7 @@ import type { StudioRouteCtx } from '../routes.ts';
 import { actorOf } from '../../browser-proof.ts';
 import { current, items, redactItems, type Design } from './items.ts';
 import { commands } from './commands.ts';
-import { assertPrivateDesk, conflict, openDesk, tenantDeskKey } from './store.ts';
+import { assertMigratedPilot, assertPrivateDesk, conflict, openDesk, tenantDeskKey } from './store.ts';
 import type { DeskAccess, DeskAsset, DeskContext } from './types.ts';
 
 interface Dependencies extends Pick<StudioRouteCtx, 'loadProject' | 'assertProjectWrite'> {
@@ -55,22 +55,24 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
   const tenant = process.env.YX_DESK_PILOT_TENANT ?? '';
   const instance = process.env.YX_DESK_PILOT_INSTANCE ?? '';
   const mode = process.env.YX_DESK_TENANT_MODE || 'off';
-  const allTenants = mode === 'on';
+  const tenantKeys = mode === 'on' || mode === 'pilot';
   const key = process.env.YX_BROWSER_PROOF_KEY?.trim() ?? '';
   const production = process.env.NODE_ENV === 'production' && config.tenantAuth.mode === 'required' &&
     /^[a-f0-9]{64,128}$/.test(key);
-  if ((mode !== 'off' && !allTenants) || (allTenants && (!production || !isAbsolute(path) ||
-      tenant || instance || process.env.YX_LOCAL_TRUST_BROWSER === '1' ||
-      key === config.tenantAuth.secret || key === config.tenantAuth.previousSecret))) {
-    throw new Error('YX_DESK_TENANT_MODE 需独立的生产库、租户凭据和浏览器密钥，不可混用个人试点');
-  }
   const pilot = production && /^t_[a-f0-9]{16}$/.test(tenant) && /^inst_[a-f0-9]{16}$/.test(instance);
-  const enabled = isAbsolute(path) && (local || pilot || allTenants);
+  // The storage key changes before the rollout audience does. A missing migration must not open a blank pilot.
+  if ((mode !== 'off' && !tenantKeys) || (mode === 'on' && (tenant || instance)) ||
+      (mode === 'pilot' && !pilot) ||
+      (tenantKeys && (!production || !isAbsolute(path) || process.env.YX_LOCAL_TRUST_BROWSER === '1' ||
+        key === config.tenantAuth.secret || key === config.tenantAuth.previousSecret))) {
+    throw new Error('YX_DESK_TENANT_MODE 需独立生产库和浏览器密钥，迁移试点须绑定原租户与实例');
+  }
+  const enabled = isAbsolute(path) && (local || pilot || mode === 'on');
   function allowed(req: FastifyRequest) {
     if (!enabled || local) return enabled;
     const claims = req.tenant;
     if (!claims || !hasScope(claims,'study:read') || !hasScope(claims,'study:write')) return false;
-    if (pilot) return claims.sub === tenant && claims.inst === instance;
+    if (pilot) return claims.sub === tenant && claims.inst === instance && (!tenantKeys || actorOf(req) === 'user');
     return /^t_[a-f0-9]{16}$/.test(claims.sub) && /^inst_[a-f0-9]{16}$/.test(claims.inst ?? '') &&
       actorOf(req) === 'user';
   }
@@ -80,8 +82,9 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     return local ? {enabled} : {enabled:allowed(req), hidden:!allowed(req)};
   });
   if (!enabled) return;
-  if (allTenants) assertPrivateDesk(path, FILES_DIR);
-  const store = openDesk(path, allTenants);
+  if (tenantKeys) assertPrivateDesk(path, FILES_DIR);
+  if (mode === 'pilot') assertMigratedPilot(path, tenant);
+  const store = openDesk(path, tenantKeys);
   if (local) startQueue(app,store,ctx);
   else app.addHook('onClose',async () => store.close());
 
@@ -105,7 +108,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       actorId: req.tenant?.sub ?? req.user?.id ?? 'local',
       role, canWrite: role !== 'viewer' && (!req.tenant || hasScope(req.tenant, 'study:write')),
     };
-    return { project, access, deskKey: allTenants ? tenantDeskKey(access.actorId, project.projectId) : project.projectId };
+    return { project, access, deskKey: tenantKeys ? tenantDeskKey(access.actorId, project.projectId) : project.projectId };
   }
 
   app.get('/api/studio/desk/projects', async (req, reply) => {

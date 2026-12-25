@@ -104,3 +104,47 @@ test('全员桌面拒绝与试点混用、无效签名配置、相对路径与�
     }
   }
 });
+
+test('试点换用租户键库后仅原租户和原实例可打开，保留浏览器证明与原稿', async t => {
+  const { app, request, signed, url, buildApp, deps, dir } = await pilot(t, { allTenants: true });
+  const saved = (await signed(url, layout('grid'))).json();
+  await app.close();
+  const env = process.env;
+  const pin = {
+    YX_DESK_TENANT_MODE: 'pilot',
+    YX_DESK_PILOT_TENANT: 't_aaaaaaaaaaaaaaaa',
+    YX_DESK_PILOT_INSTANCE: 'inst_1111111111111111',
+  };
+  const previous = Object.fromEntries(Object.keys(pin).map(name => [name, env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete env[name];
+      else env[name] = value;
+    }
+  });
+  Object.assign(env, pin);
+  const restricted = buildApp(deps);
+  t.after(() => restricted.close());
+  const read = async () => (await restricted.inject(request(url))).json();
+  assert.deepEqual((await read()).state, saved.state);
+  assert.equal((await read()).revision, 1);
+  for (const [tenant, instance] of [[other[0], pin.YX_DESK_PILOT_INSTANCE], [pin.YX_DESK_PILOT_TENANT, other[1]], other]) {
+    const call = (path, body) => restricted.inject(request(path, body, tenant, instance));
+    assert.equal((await call(flag)).json().enabled, false);
+    assert.equal((await call(list)).statusCode, 404);
+    assert.equal((await call(url)).statusCode, 404);
+    assert.equal((await call(url, { ...layout('list'), revision: 1 })).statusCode, 404);
+  }
+  const unsigned = request(flag);
+  delete unsigned.headers['x-yx-browser-proof'];
+  assert.equal((await restricted.inject(unsigned)).json().enabled, false);
+  assert.deepEqual((await read()).state, saved.state);
+  for (const [name, value] of Object.entries({
+    YX_DESK_PILOT_TENANT: other[0], YX_DESK_PILOT_INSTANCE: '', YX_DESK_DB: join(dir, 'absent.sqlite'),
+  })) {
+    const old = env[name];
+    env[name] = value;
+    try { assert.throws(() => buildApp(deps), /YX_DESK_TENANT_MODE/); }
+    finally { env[name] = old; }
+  }
+});
