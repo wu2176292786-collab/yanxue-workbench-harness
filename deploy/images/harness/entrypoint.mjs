@@ -493,7 +493,10 @@ function writeReadOnlyFile(target, content) {
 
 // 首签只用于引导。插件按请求读取同一路径，Spawner 可在容器运行时原子替换文件。
 const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
-{
+if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
+  const { installPilotToken } = await import('./plugin-controls.mjs')
+  await installPilotToken(process.env, mkdirSync, writeReadOnlyFile)
+} else {
   // 路径是内部契约，不可配置：容器内续签脚本固定替换 /data/tenant/token。
   // 自定义路径会让插件读自定义文件而 Spawner 续签默认路径，等于静默失去续期。
   const custom = (process.env.YX_TENANT_TOKEN_FILE ?? '').trim()
@@ -517,12 +520,7 @@ const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
   }
   let existing = ''
   try { existing = readFileSync(target, 'utf8').trim() } catch { /* 没有旧文件 */ }
-  const keepRenewal = existing && expiryOf(existing) > expiryOf(tenantToken)
-  if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
-    const { checkPilotService } = await import('./plugin-controls.mjs')
-    await checkPilotService(process.env, keepRenewal ? existing : tenantToken)
-  }
-  if (keepRenewal) {
+  if (existing && expiryOf(existing) > expiryOf(tenantToken)) {
     console.error('[entrypoint] 数据卷里的租户凭据比容器首签更新（在线续签的结果）：保留卷内凭据，不回滚')
   } else {
     writeReadOnlyFile(target, tenantToken)

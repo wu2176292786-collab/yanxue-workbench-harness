@@ -47,7 +47,8 @@ export function assertExpertCatalog(profile, catalog, env = process.env) {
 }
 
 // This read requires tenant authentication but neither lists projects nor starts a job.
-export async function checkPilotService(env, token = env.YX_TENANT_TOKEN?.trim()) {
+export async function checkPilotService(env) {
+  const token = env.YX_TENANT_TOKEN?.trim()
   if (env.YX_EXPERT_PROFILE !== 'study-experts') return
   const base = 'http://study-pilot:8896'
   if (env.YX_STUDY_API_BASE !== base || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token ?? ''))
@@ -64,4 +65,17 @@ export async function checkPilotService(env, token = env.YX_TENANT_TOKEN?.trim()
     }
   } catch { /* never log credentials, response bodies or underlying transport errors */ }
   throw new Error('隔离项目服务不可用、鉴权失败或存在后台任务，停止试点启动')
+}
+
+// The persistent tenant volume may still contain a valid credential for the regular backend.
+export async function installPilotToken(env, mkdir, write) {
+  const directory = '/tmp/yx-pilot-tenant'
+  const target = directory + '/token'
+  if (env.YX_EXPERT_PROFILE !== 'study-experts' || env.YX_TENANT_TOKEN_FILE?.trim())
+    throw new Error('试点凭据路径不可自定义')
+  await checkPilotService(env)
+  mkdir(directory, { mode: 0o700 })
+  write(target, env.YX_TENANT_TOKEN.trim())
+  delete env.YX_TENANT_TOKEN
+  env.YX_TENANT_TOKEN_FILE = target
 }

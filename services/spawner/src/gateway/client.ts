@@ -164,13 +164,13 @@ export interface KeySelector {
 }
 
 // LiteLLM can return metadata as an object or JSON string. Missing scope is not authorization.
-function pilotTextOnly(metadata: unknown): boolean | null {
+function modelScope(metadata: unknown): KeyInfo["modelScope"] {
   if (typeof metadata === "string") {
-    try { metadata = JSON.parse(metadata); } catch { return null; }
+    try { metadata = JSON.parse(metadata); } catch { return "unknown"; }
   }
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
-  if (!("yx_exp09_text_only" in metadata)) return false;
-  return metadata.yx_exp09_text_only === true ? true : null;
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return "unknown";
+  if (!("yx_exp09_text_only" in metadata)) return "ordinary";
+  return metadata.yx_exp09_text_only === true ? "pilot-text" : "unknown";
 }
 
 export class GatewayAdminClient {
@@ -306,7 +306,7 @@ export class GatewayAdminClient {
       tpmLimit: typeof info.tpm_limit === "number" ? info.tpm_limit : null,
       models: Array.isArray(info.models) ? (info.models as string[]) : [],
       blocked: info.blocked === true,
-      pilotTextOnly: pilotTextOnly(info.metadata),
+      modelScope: modelScope(info.metadata),
     };
   }
 
@@ -392,12 +392,13 @@ export class GatewayAdminClient {
           continue;
         }
         // Never widen a pilot key if the bulk listing omits its metadata.
-        let restricted = pilotTextOnly(record.metadata);
-        if (restricted === null && current.length && current.every(id => this.#config.textModels.includes(id))) {
-          restricted = (await this.getKeyInfo({ keyId: token })).pilotTextOnly;
-          if (restricted !== false) continue;
+        let scope = modelScope(record.metadata);
+        if (scope === "unknown") {
+          const info = await this.getKeyInfo({ keyId: token }).catch(() => null);
+          if (!info || info.keyId !== token) continue;
+          scope = info.modelScope;
         }
-        if (restricted) continue;
+        if (scope !== "ordinary") continue;
         await this.#request("POST", "/key/update", { key: token, models: desired });
         updated += 1;
       }

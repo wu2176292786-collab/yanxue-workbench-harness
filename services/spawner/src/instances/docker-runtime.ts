@@ -32,7 +32,9 @@ const execFileAsync = promisify(execFile);
 // 长度校验防止 Docker 输入流提前关闭时把半截凭据写回去。
 const replaceTokenScript = `
 const fs = require('node:fs');
-const dir = '/data/tenant';
+const pilot = process.argv[2] === 'pilot';
+if (pilot !== (process.env.YX_EXPERT_PROFILE === 'study-experts')) process.exit(1);
+const dir = pilot ? '/tmp/yx-pilot-tenant' : '/data/tenant';
 process.chdir(dir);
 const stat = fs.statSync('.');
 if (process.getuid() === 0 || stat.uid !== process.getuid() || (stat.mode & 0o077) || process.cwd() !== dir) process.exit(1);
@@ -349,7 +351,7 @@ export class DockerRuntime implements ContainerRuntime {
     }
   }
 
-  async replaceTenantToken(containerId: string, token: string): Promise<void> {
+  async replaceTenantToken(containerId: string, token: string, scope?: "pilot"): Promise<void> {
     if (!/^[a-f0-9]{64}$/.test(containerId) || token.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
       throw new ContainerRuntimeError("replaceTenantToken", "容器 ID 或租户凭据格式错误");
     }
@@ -367,6 +369,7 @@ export class DockerRuntime implements ContainerRuntime {
     }
     // 仅 stdin 传值。Docker 或实例可能回显输入，禁止透传错误、stdout 或 stderr。
     const args = ["exec", "-i", "-u", user, containerId, "node", "-e", replaceTokenScript, String(token.length)];
+    if (scope === "pilot") args.push(scope);
     try {
       await new Promise<void>((resolve, reject) => {
         const child = execFile(this.dockerBin, args, { timeout: 15_000, maxBuffer: 8192, windowsHide: true },

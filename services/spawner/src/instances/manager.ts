@@ -19,7 +19,7 @@
  * 详见 docs/deploy/m3-wave2-report.md。
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Pool } from "pg";
 import { createRedactingLogger } from "../../../shared/log-redact.ts";
 import type { SpawnerConfig } from "../config.ts";
@@ -34,6 +34,7 @@ import {
 import {
   LAUNCH_TOKEN_PATH,
   type ContainerEndpoint,
+  type ContainerInfo,
   type ContainerRuntime,
 } from "./runtime.ts";
 import {
@@ -170,6 +171,10 @@ function keySubject(instanceId: string): string {
 // A configuration change is not a container failure or permission to stop an active session.
 class PilotScopeMismatch extends Error {}
 
+function bindingsDigest(bindings: string): string {
+  return createHash("sha256").update(bindings).digest("hex");
+}
+
 function safeErrorText(error: unknown): string {
   const raw = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   return raw.replace(/\s+/g, " ").slice(0, 300);
@@ -206,6 +211,7 @@ export class InstanceManager {
   private readonly autoReaper: boolean;
 
   private readonly states = new Map<string, RuntimeSession>();
+  private readonly pausedPilots = new Map<string, string>();
   // 只留签发时间推算的期限，不缓存 JWT。页面重连、长连接活动均不改变续期时间。
   private readonly renewalDue = new Map<string, { containerId: string; at: number }>();
   // 续期连续失败的次数：失败按指数退避延后下一次尝试，成功清零。
@@ -336,12 +342,11 @@ export class InstanceManager {
           const tenantId = await this.repo.renewableOwner(id, userId, containerId);
           if (!tenantId || tenantId !== row.tenant_id || this.shuttingDown) return;
           const config = this.projectConfig(row);
-          if (Boolean(config.pilot) !== (info.labels["yx.study-pilot"] === "1") ||
-              (config.pilot && info.imageId !== this.instances.canary?.imageId)) throw Error("pilot scope changed");
+          if (!this.matchesPilotScope(row, info)) throw new PilotScopeMismatch();
           const { token, claims } = signTenantToken({
             tenantId, instanceId: id, config, nowSeconds: Math.floor(nowMs / 1000),
           });
-          await replace(containerId, token);
+          await replace(containerId, token, config.pilot ? "pilot" : undefined);
           this.scheduleRenewal(id, containerId, claims.exp);
           this.renewalFailures.delete(id);
         });
@@ -815,16 +820,25 @@ export class InstanceManager {
     }) };
   }
 
+  private matchesPilotScope(row: InstanceRow, info: ContainerInfo): boolean {
+    const pilot = this.projectConfig(row).pilot;
+    if (!pilot) return info.labels["yx.study-pilot"] !== "1";
+    return info.labels["yx.study-pilot"] === "1" && info.imageId === this.instances.canary?.imageId &&
+      info.labels["yx.study-pilot-bindings"] === bindingsDigest(pilot.bindings) &&
+      info.labels["yx.instance-id"] === row.id && info.labels["yx.tenant-id"] === row.tenant_id;
+  }
+
   // The last browser socket may close as soon as approval returns. Ask the authoritative
   // tenant sheet before idle recycling or a rolling refresh, including after a Spawner restart.
   private async studioBusy(row: InstanceRow): Promise<boolean> {
+    // A failed handover has no accepted session. Neither a sweep nor a refresh should replace it.
+    if (row.container_id && this.pausedPilots.get(row.id) === row.container_id) return true;
     if (!this.instances.studioBackground || !row.tenant_id) return false;
     const config = this.projectConfig(row);
     try {
       if (config.pilot) {
         const info = row.container_id && await this.runtime.inspect(row.container_id);
-        if (!info || info.labels["yx.study-pilot"] !== "1" ||
-            info.imageId !== this.instances.canary?.imageId) return true;
+        if (!info || !this.matchesPilotScope(row, info)) return true;
       }
       const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config });
       const response = await fetch(new URL("/api/studio/background/pending", config.studyApiBase), {
@@ -1004,7 +1018,10 @@ export class InstanceManager {
         tenantId: user.tenantId,
         volumeName: volume,
         publicHost: authority,
-        ...(config.pilot && { labels: { "yx.study-pilot": "1" } }),
+        ...(config.pilot && { labels: {
+          "yx.study-pilot": "1",
+          "yx.study-pilot-bindings": bindingsDigest(config.pilot.bindings),
+        } }),
         env: {
           ...this.buildTenantEnv(current.id, host, user.tenantId, tenantToken, key.key),
           ...(config.pilot && {
@@ -1196,6 +1213,7 @@ export class InstanceManager {
       });
     }
     this.states.delete(current.id);
+    this.pausedPilots.delete(current.id);
     this.renewalDue.delete(current.id);
     const stopped = await this.transition(current, "stopped");
     await this.audit("instance.stopped", stopped, { reason });
@@ -1221,9 +1239,8 @@ export class InstanceManager {
 
   private async checkPilot(row: InstanceRow, endpoint: ContainerEndpoint, host: string, cookie: string): Promise<void> {
     const info = row.container_id && await this.runtime.inspect(row.container_id);
-    if (!info || info.id !== row.container_id || !info.running || info.imageId !== this.instances.canary?.imageId ||
-        info.labels["yx.study-pilot"] !== "1" || info.labels["yx.instance-id"] !== row.id ||
-        info.labels["yx.tenant-id"] !== row.tenant_id) throw new Error("试点实例身份不匹配");
+    if (!info || info.id !== row.container_id || !info.running || !this.matchesPilotScope(row, info))
+      throw new PilotScopeMismatch("试点实例身份或任务绑定不匹配");
     const response = await httpGet(endpoint, "/study-experts/catalog", { hostHeader: host, cookie, timeoutMs: 3000 });
     const expected = ["material-designer", "resource-coordinator", "planning-designer", "course-designer",
       "handbook-designer", "cost-estimator", "safety-reviewer"];
@@ -1239,17 +1256,22 @@ export class InstanceManager {
     if (!row.container_id || !row.host) throw new Error("实例缺少容器信息");
     const info = await this.runtime.inspect(row.container_id);
     if (!info?.running || !info.endpoint) throw new Error("容器不在运行");
+    if (!this.matchesPilotScope(row, info)) {
+      this.pausedPilots.set(row.id, row.container_id);
+      this.states.delete(row.id);
+      throw new PilotScopeMismatch();
+    }
     const token = await this.runtime.readFile(row.container_id, LAUNCH_TOKEN_PATH);
     if (!token) throw new Error("未读到 launch-token");
     const authority = this.publicAuthority(row.host);
     await checkLiveness(info.endpoint, authority);
     const { pageCookie } = await establishPageSession(info.endpoint, authority, token);
     await checkReadyPage(info.endpoint, authority, pageCookie);
-    if (this.projectConfig(row).pilot || info.labels["yx.study-pilot"] === "1") {
+    if (this.projectConfig(row).pilot) {
       try {
-        if (!this.projectConfig(row).pilot) throw new Error("试点配置已撤销");
         await this.checkPilot(row, info.endpoint, authority, pageCookie);
       } catch {
+        this.pausedPilots.set(row.id, row.container_id);
         this.states.delete(row.id);
         throw new PilotScopeMismatch();
       }
@@ -1263,6 +1285,7 @@ export class InstanceManager {
       launchToken: token,
       pageCookie,
     };
+    this.pausedPilots.delete(row.id);
     this.states.set(row.id, session);
     return session;
   }

@@ -885,3 +885,27 @@ test('首条题面与授权不同或已失效时，拒绝附件与后续冒用',
     assert.doesNotMatch(JSON.stringify(r.messages),/old-asset/)
   }
 })
+
+test('旧附件拒绝读取时仍保留当前任务的工具调用和结果，不重发旧回答', async t => {
+  const { ctx, open, requests } = await harness(t, [], 0, {
+    calls: [null, [read], null], replies: ['旧附件中的报价', '核对完成'],
+  })
+  ctx.on('study-experts/bound-project', () => 'p1')
+  ctx.on('study-experts/authorize-tool', () => true)
+  let granted = true
+  ctx.on('study-experts/attachment-access', async () => granted)
+  const executed = registerTools(ctx, [read], '本轮项目结果')
+  const a = await open('tool-history')
+  a.workbench.summon('course-designer')
+  a.agent.followup(createUserMessage({
+    source: { kind: 'user', rpcId: a.workbench.submission('tool-history') + crypto.randomUUID(), studyExpertProjectId: 'p1' },
+    content: [{ type: 'text', text: '第一次咨询' }, { type: 'image', attachment: { id:'past-image', name:'旧图.png' } }],
+  }))
+  await a.agent.whenIdle()
+  granted = false
+  await a.prompt('只看当前项目')
+  assert.deepEqual(executed, [[read, 'course-designer']])
+  assert.deepEqual(requests.at(-1).results, ['本轮项目结果'])
+  assert.match(JSON.stringify(requests.at(-1).messages), /tool-call/)
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /旧附件中的报价|past-image|旧图/)
+})

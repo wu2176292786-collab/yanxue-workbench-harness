@@ -26,7 +26,7 @@ import { generationAdvice, StudyApi, StudyApiError, type MaterialRowInput, type 
 import { readGeneratedFile, resolveExistingFile, resolveManualFileUrl } from './asset-file.ts'
 import { cropToRatio } from './crop-ratio.ts'
 import { buildBackendHeaders, resolveTenantToken } from './tenant-headers.ts'
-import { authorizeTool, boundProject, materialProject } from './expert-policy.ts'
+import { authorizeTool, boundProject, materialProject, materialSummary } from './expert-policy.ts'
 import { linkExclusive } from './workspace-links.ts'
 import { PASSTHROUGH_PREFIX } from './passthrough.ts'
 import { studioTools } from './studio-tools.ts'
@@ -446,7 +446,7 @@ export function apply(ctx: Context, config: Config): void {
         if (detail.project.projectId !== args.projectId) throw new Error('返回的项目不一致。')
         return materialProject(detail, await api.sheet(args.projectId, exec.signal))
       }
-      return role === undefined ? detail as any : materialProject(detail)
+      return role === undefined ? detail as any : materialSummary(detail)
     },
   }))
 

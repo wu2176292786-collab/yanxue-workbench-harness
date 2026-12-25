@@ -32,12 +32,10 @@ test('EXP-09 仅在临时副本复原原镜像两份脚本，验证文字路由�
     // Verify the historical routing bytes separately from the new catalog check.
     const original = readFileSync(path, 'utf8').replace(
       "  const { assertExpertCatalog } = await import('./plugin-controls.mjs')\n  assertExpertCatalog(profileManifest, fetched)\n", '').replace(
-      `  const keepRenewal = existing && expiryOf(existing) > expiryOf(tenantToken)
-  if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
-    const { checkPilotService } = await import('./plugin-controls.mjs')
-    await checkPilotService(process.env, keepRenewal ? existing : tenantToken)
-  }
-  if (keepRenewal) {`, '  if (existing && expiryOf(existing) > expiryOf(tenantToken)) {')
+      `if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
+  const { installPilotToken } = await import('./plugin-controls.mjs')
+  await installPilotToken(process.env, mkdirSync, writeReadOnlyFile)
+} else `, '')
     assert.equal(createHash('sha256').update(original).digest('hex'), expected, name)
     execFileSync(process.execPath, ['--check', path])
   }

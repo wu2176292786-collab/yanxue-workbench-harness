@@ -80,3 +80,21 @@ test('试点启动用独立凭据只查隔离服务，断连、重定向、拒�
     assert.equal(options.headers['x-yx-actor'], 'agent')
   }
 })
+
+test('试点只探测本次首签，强制使用临时目录，拒绝指向正式卷的路径', async t => {
+  const { installPilotToken } = await import('./plugin-controls.mjs')
+  const env = { YX_EXPERT_PROFILE: 'study-experts', YX_STUDY_API_BASE: 'http://study-pilot:8896', YX_TENANT_TOKEN: 'new.pilot.token' }
+  const writes = []
+  const request = t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.equal(options.headers.authorization, 'Bearer new.pilot.token')
+    return Response.json({ active: false, jobs: [] })
+  })
+  const install = options => installPilotToken(options, (dir, options) => writes.push([dir, options.mode]), (file, value) => writes.push([file, value]))
+  await assert.rejects(install({ ...env, YX_TENANT_TOKEN_FILE: '/data/tenant/token' }), /路径/)
+  assert.equal(request.mock.callCount(), 0)
+  await install(env)
+  assert.equal(request.mock.callCount(), 1)
+  assert.deepEqual(writes, [['/tmp/yx-pilot-tenant', 0o700], ['/tmp/yx-pilot-tenant/token', 'new.pilot.token']])
+  assert.equal(env.YX_TENANT_TOKEN_FILE, '/tmp/yx-pilot-tenant/token')
+  assert.equal(env.YX_TENANT_TOKEN, undefined)
+})

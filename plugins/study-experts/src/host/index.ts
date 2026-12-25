@@ -91,17 +91,18 @@ function hasProjectFiles(messages: readonly Message[], projectId: string, rpcId?
 
 // A checkpoint can mix roles and replace the original user messages. Remember that
 // this session used experts even after compaction, and only replay attributable turns.
-function projectHistory(messages: readonly Message[], current: BindingState['current'], moved: boolean) {
+function projectHistory(messages: readonly Message[], current: BindingState['current'], moved: boolean, inaccessible: boolean) {
   const active = roleScope(current?.source.rpcId)
   let visible = false
   return messages.flatMap((message): Message[] => {
     const {role, source} = message
     if (role === 'system' || role === 'developer') return [message]
     if (source.kind === 'user') {
-      visible = !moved && roleScope(source.rpcId) === active &&
+      // Failed attachment checks hide earlier replies, but the live turn still needs its tool results.
+      visible = !moved && (!inaccessible || message.id === current?.id) && roleScope(source.rpcId) === active &&
         (source.studyExpertProjectId ?? null) === (current?.projectId ?? null)
       // Keep only authored text outside the live project and role. Never edit the log.
-      if (visible && (current?.projectId || (!active && message.id === current?.id))) return [message]
+      if (visible && !inaccessible && (current?.projectId || (!active && message.id === current?.id))) return [message]
       const content = message.content?.filter(block => block.type === 'text')
         .map(({text}) => ({type:'text', text}))
       return content?.length ? [{...message, content}] : []
@@ -255,7 +256,7 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     const role = pilot && session.id === sessionId && pilotRole(session)
     const inaccessible = !!state.current?.projectId && verifiedFiles.get(signal) !== state.current.projectId &&
       hasProjectFiles(messages, state.current.projectId, state.current.source.rpcId)
-    const history = projectHistory(messages, state.current, moved || inaccessible || (!!pilot && !role))
+    const history = projectHistory(messages, state.current, moved || (!!pilot && !role), inaccessible)
     const task = currentTask(session)
     if (pilot) {
       requestTools = role ? requestTools.filter(tool => pilotKind(role, tool.name)) : []

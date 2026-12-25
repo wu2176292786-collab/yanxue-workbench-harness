@@ -18,7 +18,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 // 后端项目还含账号、租户和自由填写的备注。结构化回执与模型正文来自同一份筛选结果。
-export function materialProject({ project, materials }: ProjectDetail, sheet?: StudioSheet) {
+export function materialProject(detail: ProjectDetail, sheet: StudioSheet) {
+  if (!Array.isArray(sheet?.items)) throw new Error('缺少可核对的任务单。')
+  return materialSummary(detail, sheet)
+}
+
+export function materialSummary({ project, materials }: ProjectDetail, sheet?: StudioSheet) {
   const items = new Map(sheet?.items.map(item => [item.rowId, item]))
   if (sheet && (sheet.projectId !== project.projectId || items.size !== materials.length || items.size !== sheet.items.length))
     throw new Error('项目与任务单不一致，请重新核对。')
@@ -33,6 +38,7 @@ export function materialProject({ project, materials }: ProjectDetail, sheet?: S
       const item = items.get(row.id)
       if (!item || item.projectMaterialId !== row.materialId || item.quantity !== row.quantity ||
           (item.assetId ?? null) !== (row.assetId ?? null)) throw new Error('物料与任务单不一致，请重新核对。')
+      items.delete(row.id) // 每个任务单行只能与一条项目物料配对。
       const bg = item.run?.background
       if (!bg || !item.run) return result
       if (!backgroundStates.includes(bg.state) ||

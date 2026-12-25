@@ -322,3 +322,44 @@ test("pilot keys stay text-only through issue, rotation, catalog sync and failed
   await assert.rejects(issuer.issue("pilot", "pilot-text"), /文字/);
   assert.equal(requests.at(-1).path, "/key/delete");
 });
+
+test("model changes never widen pilot keys or keys with unresolved scope", async () => {
+  requests = [];
+  const rows = ["pilot", "unavailable", "unknown", "wrong-id", "ordinary"];
+  routes.set("GET /key/list", (_, res) => json(res, 200, {
+    keys: rows.map(token => ({ token, models: ["retired-text"] })),
+  }));
+  routes.set("GET /key/info", (_, res, { query: { key } }) => {
+    if (key === "unavailable") return json(res, 503, {});
+    return json(res, 200, { info: {
+      token: key === "wrong-id" ? "other" : key,
+      metadata: key === "pilot" ? { yx_exp09_text_only: true } : key === "unknown" ? null : {},
+    } });
+  });
+  routes.set("POST /key/update", (_, res) => json(res, 200, {}));
+  assert.equal(await client().syncKeyModels(["new-text", "catalog-image"]), 1);
+  assert.deepEqual(requests.filter(r => r.path === "/key/info").map(r => r.query.key), rows);
+  assert.deepEqual(requests.filter(r => r.path === "/key/update").map(r => r.body.key), ["ordinary"]);
+});
+
+test("pilot keys reject duplicate configuration before issue and duplicate results after issue", async () => {
+  const { GatewayVirtualKeyIssuer } = await import("../src/instances/key-issuer.ts");
+  const issuer = ids => new GatewayVirtualKeyIssuer(new GatewayAdminClient(loadGatewayConfig({
+    ...ENV, YX_GATEWAY_BASE_URL: baseUrl, YX_TEXT_MODEL_IDS: ids, YX_IMAGE_MODEL_IDS: "image",
+  })));
+  requests = [];
+  let reported = ["text", "image"];
+  routes.set("POST /key/generate", (_, res) => json(res, 200, { key: KEY_A, token: HASH_A }));
+  routes.set("POST /key/delete", (_, res) => json(res, 200, {}));
+  routes.set("GET /key/info", (_, res) => json(res, 200, { info: {
+    token: HASH_A, user_id: "pilot", key_alias: "yx-user-pilot", models: reported, metadata: { yx_exp09_text_only: true },
+  } }));
+  await assert.rejects(issuer("text,text").rotate("pilot", HASH_A, "pilot-text"), /文字/);
+  assert.equal(requests.length, 0);
+  const valid = issuer("text,second");
+  reported = ["text", "text"];
+  await assert.rejects(valid.issue("pilot", "pilot-text"), /文字/);
+  assert.equal(requests.at(-1).path, "/key/delete");
+  reported = ["second", "text"];
+  await valid.issue("pilot", "pilot-text");
+});

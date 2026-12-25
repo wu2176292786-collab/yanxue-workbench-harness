@@ -65,7 +65,7 @@ async function backend(t: TestContext, routes: Record<string, Reply | (() => Rep
         return
       }
       res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(reply.json ?? {}))
+      res.end(JSON.stringify(reply.json === undefined ? {} : reply.json))
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -271,10 +271,12 @@ test('普通组和专家组在试点收到同一份物料进度，不传价格�
     background: { state: 'failed', count: 1, price: 50, rawUrl: 'private-url' } }))
   const material = { id: ROW, materialId: 'banner', quantity: 2, status: 'failed', assetId: 'prior', specs: { prompt: 'private-text' } }
   Object.assign(sheet.items[0], { assetId: 'prior' })
+  const materials = [material]
+  let response: typeof sheet | null = sheet
   const { base, hits } = await backend(t, {
     [`GET /api/projects/${PROJECT}`]: { json: { project: { projectId: PROJECT, name: '合成项目' },
-      materials: [material] } },
-    [sheetPath]: { json: sheet },
+      materials } },
+    [sheetPath]: () => ({ json: response }),
   })
   const { tools, exec } = host(t, base, {}, () => role)
   const get = tools.get('study_get_project')
@@ -289,4 +291,11 @@ test('普通组和专家组在试点收到同一份物料进度，不传价格�
   sheet.projectId = 'p_other'
   await assert.rejects(read(), /不一致/)
   assert.equal(hits[sheetPath], 3)
+  sheet.projectId = PROJECT
+  response = null
+  await assert.rejects(read(), /任务单/)
+  response = sheet
+  materials.push({ ...material })
+  sheet.items.push({ ...sheet.items[0], rowId: 'pm_other' })
+  await assert.rejects(read(), /不一致/)
 })

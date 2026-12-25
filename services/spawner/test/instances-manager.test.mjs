@@ -210,6 +210,34 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(runtime.activeContainers()[0].id, live.id);
   });
 
+  test("reconnecting a pilot with cleared bindings preserves the container without granting access", async () => {
+    const target = await makeUser("pilotRebind1");
+    const binding = { session: "old-session", project: "old-project", role: "course-designer", expert: null,
+      task: "a".repeat(64), expires: Date.now() + 60000 };
+    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48), YX_INSTANCE_CANARY_BINDINGS: JSON.stringify([binding]) };
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const same = await restartManager(manager, runtime, keys, overrides);
+    assert.ok(await same.refreshSession(instance.id));
+    const changed = await restartManager(same, runtime, keys, { ...overrides, YX_INSTANCE_CANARY_BINDINGS: "[]" });
+    assert.equal(Boolean(await changed.refreshSession(instance.id)), false);
+    assert.equal(changed.getRuntimeSession(instance.id), null);
+    await assert.rejects(changed.ensureInstance(target), /试点配置/);
+    assert.equal(await changed.sweepIdle(Date.now() + 86400000), 0);
+    assert.equal((await changed.refreshLiveInstances()).deferred, 1);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+    assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    assert.match(live.spec.labels["yx.study-pilot-bindings"], /^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(live.spec.labels).includes("old-session"));
+    delete live.spec.labels["yx.study-pilot-bindings"];
+    const legacy = await restartManager(changed, runtime, keys, overrides);
+    await assert.rejects(legacy.ensureInstance(target), /试点配置/);
+    assert.equal(legacy.getRuntimeSession(instance.id), null);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+  });
+
   test("pilot rejects an ordinary image even with a healthy login page", async () => {
     const target = await makeUser("badPilot0001");
     const { manager } = await makeManager({ ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
@@ -252,10 +280,11 @@ describeDb("instance lifecycle (fake runtime)", () => {
       return info;
     };
     const writes = [];
-    runtime.replaceTenantToken = async (id,value) => writes.push({id,value});
+    runtime.replaceTenantToken = async (id,value,scope) => writes.push({id,value,scope});
     const expiry = verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).exp;
     await manager.renewTenantTokens(expiry * 1000);
     assert.equal(writes[0].id,test.id);
+    assert.equal(writes[0].scope, "pilot");
     assert.equal(verifyTenantToken(writes[0].value, scoped,expiry).sub,target.tenantId);
     assert.equal(verifyTenantToken(writes[0].value,config.instances,expiry),null);
     await manager.stopInstance(target.userId);

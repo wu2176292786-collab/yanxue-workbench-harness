@@ -111,7 +111,8 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
 
   private async mint(userId: string, scope?: "pilot-text", oldKeyId?: string | null): Promise<IssuedVirtualKey> {
     const { textModels, imageModels } = this.client.config;
-    if (scope && (!textModels.length || textModels.some(id => !id.trim() || id.includes("*") ||
+    if (scope && (!textModels.length || new Set(textModels).size !== textModels.length ||
+        textModels.some(id => !id.trim() || id.includes("*") ||
         id === "all-team-models" || id === "all-proxy-models" || imageModels.includes(id)))) {
       throw new Error("试点需要明确的文字模型范围");
     }
@@ -124,8 +125,9 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
     if (scope) {
       try {
         const actual = await this.client.getKeyInfo({ keyId: issued.keyId });
-        if (actual.pilotTextOnly !== true || actual.blocked || actual.keyId !== issued.keyId || actual.userId !== userId || actual.alias !== alias ||
-            actual.models.length !== textModels.length || !textModels.every(id => actual.models.includes(id))) {
+        if (actual.modelScope !== "pilot-text" || actual.blocked || actual.keyId !== issued.keyId || actual.userId !== userId || actual.alias !== alias ||
+            actual.models.length !== textModels.length || new Set(actual.models).size !== textModels.length ||
+            !textModels.every(id => actual.models.includes(id))) {
           throw new Error("scope mismatch");
         }
       } catch {

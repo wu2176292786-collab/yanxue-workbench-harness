@@ -1,7 +1,7 @@
 # 用户 Harness 实例镜像（TASK-1.2）
 
 一个用户一个容器：Node 24 + `@deepseek-ai/dsh@0.2.3-alpha.3` + `study-lite` profile。
-根文件系统只读，`/data` 是唯一可写目录，进程以非 root（uid 10001）运行。
+根文件系统只读，`/data` 是持久化可写目录，进程以非 root（uid 10001）运行。
 
 ## 构建
 
@@ -55,12 +55,13 @@ docker run --rm -p 127.0.0.1:3181:3180 \
 
 | 路径 | 权限 | 说明 |
 |---|---|---|
-| `/data` | rw（命名卷） | 唯一可写目录 |
+| `/data` | rw（命名卷） | 持久化可写目录 |
 | `/data/dsh-home` | rw | `DSH_HOME`：会话、凭据、缓存、日志 |
 | `/data/workspace` | rw | 进程 cwd |
 | `/data/home` | rw | `HOME` |
 | `/data/manual` | rw | 手册输出 |
-| `/data/tenant/token` | 0400 | 租户 JWT（若注入） |
+| `/data/tenant/token` | 0400 | 普通实例租户 JWT（若注入），保留有效期更长的在线续签 |
+| `/tmp/yx-pilot-tenant/token` | 0400 | 仅试点。首签和续签写入容器私有的 tmpfs，目录权限 0700。停机后由调度器重建并重新签发 |
 | `/data/dsh-home/profiles/study-lite` | rw | profile 副本（约 40 MB）；dsh 每次启动都会重写其中的 `cordis.yml`，所以不能指向只读 `/opt` |
 | `/opt/harness` | ro | runtime、插件、profile 原件、入口脚本 |
 
