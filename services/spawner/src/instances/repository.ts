@@ -43,6 +43,9 @@ export interface NewInstance {
   host: string;
 }
 
+// Keep the physical lifecycle for explicit stop. A paused container still occupies its slot.
+export const PILOT_PAUSED = "EXP09_PILOT_PAUSED";
+
 export class InstancesRepository {
   private readonly pool: Pool;
 
@@ -253,10 +256,10 @@ export class InstancesRepository {
   }
 
   /** Persist the stop requirement without overwriting a concurrent stop or replacement. */
-  async recordPilotPause(id: string, containerId: string, reason: string): Promise<void> {
+  async recordPilotPause(id: string, containerId: string): Promise<void> {
     await this.pool.query(
       "UPDATE instances SET error = $3 WHERE id = $1 AND container_id = $2 AND status IN ('ready', 'idle')",
-      [id, containerId, reason],
+      [id, containerId, PILOT_PAUSED],
     );
   }
 
@@ -269,7 +272,9 @@ export class InstancesRepository {
 
   async countByStatus(): Promise<Record<string, number>> {
     const { rows } = await this.pool.query<{ status: string; count: string }>(
-      `SELECT status, count(*)::text AS count FROM instances GROUP BY status`,
+      `SELECT CASE WHEN error = $1 AND status IN ('ready','idle') THEN 'failed' ELSE status END AS status,
+              count(*)::text AS count FROM instances GROUP BY 1`,
+      [PILOT_PAUSED],
     );
     const out: Record<string, number> = {};
     for (const row of rows) out[row.status] = Number(row.count);

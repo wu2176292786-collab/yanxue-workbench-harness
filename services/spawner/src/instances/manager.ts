@@ -26,7 +26,7 @@ import type { SpawnerConfig } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { writeAuditBestEffort, type AuditAction } from "../audit.ts";
 import { signTenantToken } from "../tenant-token.ts";
-import { InstancesRepository, type InstanceRow } from "./repository.ts";
+import { InstancesRepository, PILOT_PAUSED, type InstanceRow } from "./repository.ts";
 import {
   canTransition,
   type InstanceStatus,
@@ -171,6 +171,7 @@ function keySubject(instanceId: string): string {
 // A configuration change is not a container failure or permission to stop an active session.
 const pilotPaused = "试点配置与运行实例不符，请在安全窗口明确停止后重建。";
 class PilotScopeMismatch extends Error {}
+class ContainerInspectionFailed extends Error {}
 
 function bindingsDigest(bindings: string): string {
   return createHash("sha256").update(bindings).digest("hex");
@@ -393,8 +394,8 @@ export class InstanceManager {
           try {
             session = await this.rehydrate(row);
           } catch (error) {
-            if (error instanceof PilotScopeMismatch) {
-              throw new AppError("service_unavailable", { message: "试点配置与运行实例不符，请在安全窗口完成切换。" });
+            if (error instanceof PilotScopeMismatch || error instanceof ContainerInspectionFailed) {
+              throw new AppError("service_unavailable", { message: error.message });
             }
             this.logger(`实例 ${row.id} 会话重建失败，将重启容器：${safeErrorText(error)}`);
             await this.stopRow(row, "rehydrate_failed");
@@ -442,7 +443,8 @@ export class InstanceManager {
 
   async getInstance(userId: string): Promise<InstanceView | null> {
     const row = await this.repo.findLatestByUser(userId);
-    return row ? toView(row) : null;
+    if (!row) return null;
+    return this.isPilotPaused(row) ? toView({ ...row, status: "failed" }) : toView(row);
   }
 
   /** 停止实例：保留数据卷与虚拟密钥，下次访问可快速重启。 */
@@ -454,10 +456,7 @@ export class InstanceManager {
       if (row.status === "failed" && row.container_id && this.isPilotPaused(row)) {
         await this.runtime.stop(row.container_id, this.instances.stopGraceSeconds);
         await this.runtime.remove(row.container_id);
-        this.pausedPilots.delete(row.id);
-        const stopped = await this.transition(row, "stopped", { clearError: true });
-        await this.audit("instance.stopped", stopped, { reason });
-        return toView(stopped);
+        return toView(await this.finishStop(row, reason));
       }
       if (["ready", "idle"].includes(row.status)) {
         const stopped = await this.stopRow(row, reason);
@@ -831,7 +830,7 @@ export class InstanceManager {
   }
 
   private isPilotPaused(row: InstanceRow): boolean {
-    return !!row.container_id && (row.error === pilotPaused || this.pausedPilots.get(row.id) === row.container_id);
+    return !!row.container_id && (row.error === PILOT_PAUSED || this.pausedPilots.get(row.id) === row.container_id);
   }
 
   private async pausePilot(row: InstanceRow): Promise<void> {
@@ -839,22 +838,26 @@ export class InstanceManager {
     this.pausedPilots.set(row.id, row.container_id);
     this.states.delete(row.id);
     this.renewalDue.delete(row.id);
-    await this.repo.recordPilotPause(row.id, row.container_id, pilotPaused)
+    await this.repo.recordPilotPause(row.id, row.container_id)
       .catch(() => this.logger(`实例 ${row.id} 试点暂停状态写入失败，当前进程已拒绝接入`));
   }
 
   private matchesPilotScope(row: InstanceRow, info: ContainerInfo): boolean {
     const pilot = this.projectConfig(row).pilot;
-    if (!pilot) return info.labels["yx.study-pilot"] !== "1";
+    if (!pilot) return info.labels["yx.study-pilot"] !== "1" && info.labels["yx.study-profile"] !== "study-experts";
+    if (info.id !== row.container_id || info.labels["yx.spawner.managed"] !== "true" ||
+        info.labels["yx.spawner.owner"] !== this.instances.owner) return false;
     return info.labels["yx.study-profile"] === "study-experts" && info.labels["yx.study-pilot"] === "1" && info.imageId === this.instances.canary?.imageId &&
       info.labels["yx.study-pilot-bindings"] === bindingsDigest(pilot.bindings) &&
       info.labels["yx.instance-id"] === row.id && info.labels["yx.tenant-id"] === row.tenant_id;
   }
 
   private async deferAutomaticStop(row: InstanceRow): Promise<boolean> {
-    // A failed startup reconciliation leaves no trusted session, even after pilot config is removed.
-    if (this.started && this.states.get(row.id)?.containerId !== row.container_id) return true;
     if (this.isPilotPaused(row)) return true;
+    // Re-check rows missed during startup, including former pilots. Only recycle after a trusted handover.
+    if (this.started && this.states.get(row.id)?.containerId !== row.container_id) {
+      try { await this.rehydrate(row); } catch { return true; }
+    }
     if (this.projectConfig(row).pilot) {
       const info = row.container_id && await this.runtime.inspect(row.container_id).catch(() => null);
       if (!info) return true;
@@ -1130,7 +1133,7 @@ export class InstanceManager {
       this.logger(`实例 ${current.id} ready（租户 ${user.tenantId}）`);
       return current;
     } catch (error) {
-      const message = error instanceof PilotScopeMismatch ? pilotPaused : safeErrorText(error);
+      const message = error instanceof PilotScopeMismatch ? PILOT_PAUSED : safeErrorText(error);
       this.logger(`实例 ${current.id} 启动失败：${message}`);
       if (canTransition(current.status, "failed")) {
         const failed = await this.repo.updateStatus(current.id, "failed", { error: message });
@@ -1248,10 +1251,15 @@ export class InstanceManager {
         this.logger(`移除容器失败：${safeErrorText(error)}`);
       });
     }
+    return this.finishStop(current, reason);
+  }
+
+  private async finishStop(current: InstanceRow, reason: string): Promise<InstanceRow> {
+    const clearError = this.isPilotPaused(current);
     this.states.delete(current.id);
     this.pausedPilots.delete(current.id);
     this.renewalDue.delete(current.id);
-    const stopped = await this.transition(current, "stopped", { clearError: this.isPilotPaused(current) });
+    const stopped = await this.transition(current, "stopped", { clearError });
     await this.audit("instance.stopped", stopped, { reason });
     this.logger(`实例 ${stopped.id} stopped（${reason}）`);
     this.pumpSlots();
@@ -1290,13 +1298,17 @@ export class InstanceManager {
 
   private async rehydrate(row: InstanceRow): Promise<RuntimeSession> {
     if (this.isPilotPaused(row)) throw new PilotScopeMismatch(pilotPaused);
-    if (!row.container_id || !row.host) throw new Error("实例缺少容器信息");
-    const info = await this.runtime.inspect(row.container_id);
-    if (!info?.running || !info.endpoint) throw new Error("容器不在运行");
-    if (!this.matchesPilotScope(row, info)) {
+    if (!row.container_id) throw new Error("实例缺少容器信息");
+    const info = await this.runtime.inspect(row.container_id).catch(() => {
+      this.states.delete(row.id);
+      throw new ContainerInspectionFailed("暂时无法核对实例身份，请稍后重试。");
+    });
+    // An absent endpoint does not make it safe to remove a container from a different scope.
+    if (info && !this.matchesPilotScope(row, info)) {
       await this.pausePilot(row);
       throw new PilotScopeMismatch(pilotPaused);
     }
+    if (!row.host || !info?.running || !info.endpoint) throw new Error("容器不在运行");
     const token = await this.runtime.readFile(row.container_id, LAUNCH_TOKEN_PATH);
     if (!token) throw new Error("未读到 launch-token");
     const authority = this.publicAuthority(row.host);
@@ -1567,8 +1579,8 @@ export class InstanceManager {
       try {
         await this.rehydrate(row);
       } catch (error) {
-        if (error instanceof PilotScopeMismatch) {
-          this.logger(`对账：实例 ${row.id} 未通过试点检查，保留原容器，暂停连接`);
+        if (error instanceof PilotScopeMismatch || error instanceof ContainerInspectionFailed) {
+          this.logger(`对账：实例 ${row.id} 身份未确认，保留原容器，暂停连接`);
           continue;
         }
         this.logger(`对账：实例 ${row.id} 不可用，标记 failed（${safeErrorText(error)}）`);

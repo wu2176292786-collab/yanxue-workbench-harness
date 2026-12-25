@@ -910,16 +910,21 @@ test('旧附件拒绝读取时仍保留当前任务的工具调用和结果，�
   assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /旧附件中的报价|past-image|旧图/)
 })
 
-test('同一轮读图后撤权时停止派发，重试不重发附件正文或重复写入，下一轮可纯文字咨询', async t => {
+for (const rebind of [false, true]) test(`读图后${rebind ? '改绑' : '撤权'}停止派发，重试不重发正文或重复写入，下一轮可纯文字咨询`, async t => {
   const denied = '附件读取权限已变化，请核对已执行的操作后重新发送。'
   const marker = '附件中的专属观察记录'
   const { ctx, open, requests } = await harness(t, [denied], 0, {
     calls: [[[write, { projectId:'p1', audience:'student', chapter:'intro', content:marker, expectedRevision:1 }]]],
   })
-  ctx.on('study-experts/bound-project', () => 'p1')
+  let project = 'p1'
+  ctx.on('study-experts/bound-project', () => project)
   ctx.on('study-experts/authorize-tool', () => true)
   let checks = 0
-  ctx.on('study-experts/attachment-access', async () => ++checks === 1)
+  ctx.on('study-experts/attachment-access', async () => {
+    if (++checks === 1) return true
+    if (rebind) project = 'p2'
+    return false
+  })
   const executed = registerTools(ctx, [write], '章节已更新')
   const a = await open('withdraw')
   a.workbench.summon('handbook-designer')

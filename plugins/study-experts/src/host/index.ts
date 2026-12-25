@@ -258,10 +258,10 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     const role = pilot && session.id === sessionId && pilotRole(session)
     const inaccessible = !!state.current?.projectId && verifiedFiles.get(signal) !== state.current.projectId &&
       hasProjectFiles(messages, state.current.projectId, state.current.source.rpcId)
-    if (!pilot && !moved && state.current?.projectId) {
+    if (!pilot && state.current?.projectId) {
       const id = state.current.id
       const previous = fileTurn.get(session)
-      if (verifiedFiles.get(signal) === state.current.projectId) {
+      if (!moved && verifiedFiles.get(signal) === state.current.projectId) {
         fileTurn.set(session, { id, exposed: true })
       } else if (inaccessible || (previous?.id === id && previous.exposed)) {
         // After a session reload, existing calls may already contain extracted text.

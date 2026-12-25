@@ -160,10 +160,15 @@ describeDb("instance lifecycle (fake runtime)", () => {
     YX_INSTANCE_CANARY_IMAGE_ID: "sha256:" + hash.repeat(64),
   });
 
-  async function restartManager(previous, runtime, keys, overrides) {
+  const pilotPin = (user, hash) => ({
+    ...pin(user, hash), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+    YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48),
+  });
+
+  async function restartManager(previous, runtime, keys, overrides, database = pool) {
     await previous.shutdown();
     const next = new InstanceManager({
-      config: makeConfig(overrides), pool, runtime, keys, autoReaper: false, logger: () => undefined,
+      config: makeConfig(overrides), pool: database, runtime, keys, autoReaper: false, logger: () => undefined,
     });
     await next.start();
     cleanups.push(() => next.shutdown());
@@ -201,10 +206,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const { manager, runtime, keys } = await makeManager(pin(target));
     await manager.ensureInstance(target);
     const [live] = runtime.activeContainers();
-    const next = await restartManager(manager, runtime, keys, {
-      ...pin(target, "b"), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
-      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48),
-    });
+    const next = await restartManager(manager, runtime, keys, pilotPin(target, "b"));
     await assert.rejects(next.ensureInstance(target), /试点配置/);
     assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
     assert.equal(runtime.activeContainers()[0].id, live.id);
@@ -214,8 +216,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const target = await makeUser("pilotRebind1");
     const binding = { session: "old-session", project: "old-project", role: "course-designer", expert: null,
       task: "a".repeat(64), expires: Date.now() + 60000 };
-    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
-      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48), YX_INSTANCE_CANARY_BINDINGS: JSON.stringify([binding]) };
+    const overrides = { ...pilotPin(target), YX_INSTANCE_CANARY_BINDINGS: JSON.stringify([binding]) };
     const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
     const { instance } = await manager.ensureInstance(target);
     const [live] = runtime.activeContainers();
@@ -238,45 +239,67 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(runtime.activeContainers()[0].id, live.id);
   });
 
-  test("failed reconciliation cannot let an automatic sweep or refresh replace a withdrawn pilot", async () => {
-    const target = await makeUser("pilotSweep01");
-    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
-      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) };
-    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
-    await manager.ensureInstance(target);
-    const [live] = runtime.activeContainers();
-    await manager.shutdown();
+  async function restartDuringOutage(manager, runtime, keys) {
     let unavailable = true;
     const recoveringPool = { query: async (...args) => {
       if (unavailable) throw new Error("database unavailable");
       return pool.query(...args);
     } };
-    const next = new InstanceManager({ config: makeConfig(), pool: recoveringPool, runtime, keys,
-      autoReaper: false, logger: () => undefined });
-    await next.start();
-    cleanups.push(() => next.shutdown());
+    const next = await restartManager(manager, runtime, keys, {}, recoveringPool);
     unavailable = false;
+    return next;
+  }
+
+  test("ordinary idle recovery can resume after a temporary startup database outage", async () => {
+    const user = await makeUser("idleRecovery");
+    const { manager, runtime, keys } = await makeManager();
+    await manager.ensureInstance(user);
+    const next = await restartDuringOutage(manager, runtime, keys);
+    assert.equal(await next.sweepIdle(Date.now() + 86400000), 1);
+    assert.equal((await next.getInstance(user.userId)).status, "stopped");
+  });
+
+  test("failed reconciliation cannot let an automatic sweep or refresh replace a withdrawn pilot", async () => {
+    const target = await makeUser("pilotSweep01");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const next = await restartDuringOutage(manager, runtime, keys);
+    const inspect = runtime.inspect.bind(runtime);
+    runtime.inspect = async () => { throw new Error("docker temporarily unavailable"); };
+    await assert.rejects(next.ensureInstance(target), /实例身份/);
+    runtime.inspect = async id => ({ ...await inspect(id), endpoint: null });
     assert.equal(await next.sweepIdle(Date.now() + 86400000), 0);
     assert.equal((await next.refreshLiveInstances()).deferred, 1);
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
     assert.equal(runtime.activeContainers()[0].id, live.id);
   });
 
-  test("renewal mismatch pauses all access until explicit stop, including after a restart", async () => {
+  for (const mismatch of ["bindings", "managed", "id"]) test(`renewal mismatch (${mismatch}) pauses access until explicit stop, including after a restart`, async () => {
     const target = await makeUser("pilotRenew01");
-    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
-      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) };
+    const overrides = pilotPin(target);
     const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
     const { instance } = await manager.ensureInstance(target);
     const [live] = runtime.activeContainers();
-    const original = live.spec.labels["yx.study-pilot-bindings"];
-    live.spec.labels["yx.tenant-token-file"] = "1";
-    delete live.spec.labels["yx.study-pilot-bindings"];
+    const inspect = runtime.inspect.bind(runtime);
+    runtime.inspect = async id => {
+      const info = await inspect(id);
+      info.labels["yx.tenant-token-file"] = "1";
+      if (mismatch === "bindings") delete info.labels["yx.study-pilot-bindings"];
+      if (mismatch === "managed") delete info.labels["yx.spawner.managed"];
+      if (mismatch === "id") info.id = "wrong-container";
+      return info;
+    };
     let writes = 0;
     runtime.replaceTenantToken = async () => { writes++; };
     await manager.renewTenantTokens(Date.now() + 365 * 86400000);
     assert.equal(writes, 0);
     assert.ok(!manager.getRuntimeSession(instance.id));
-    live.spec.labels["yx.study-pilot-bindings"] = original;
+    runtime.inspect = inspect;
+    assert.equal((await manager.getInstance(target.userId)).ready, false);
+    assert.equal((await manager.getInstance(target.userId)).status, "failed");
+    assert.equal((await manager.stats()).ready, 0);
     assert.equal(await manager.issueApiCookie(instance.id), null);
     const next = await restartManager(manager, runtime, keys, overrides);
     await assert.rejects(next.ensureInstance(target), /试点配置/);
@@ -290,8 +313,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
 
   test("pilot rejects an ordinary image even with a healthy login page", async () => {
     const target = await makeUser("badPilot0001");
-    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
-      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) };
+    const overrides = { ...pilotPin(target), YX_MAX_INSTANCES: "1" };
     const { manager, keys, runtime } = await makeManager(overrides);
     await assert.rejects(manager.ensureInstance(target), /工作台启动没有完成/);
     const [created] = runtime.createsForTenant(target.tenantId);
@@ -301,7 +323,12 @@ describeDb("instance lifecycle (fake runtime)", () => {
     await assert.rejects(next.ensureInstance(target), /试点配置/);
     assert.ok(await runtime.inspect(created.id));
     assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    const waiting = await makeUser("pilotWaiting");
+    const queued = next.ensureInstance(waiting);
+    for (let i = 0; i < 50 && !(await next.stats()).queueDepth; i++) await sleep(10);
+    assert.equal((await next.stats()).queueDepth, 1);
     await next.stopInstance(target.userId);
+    assert.equal((await queued).instance.ready, true);
     assert.equal(await runtime.inspect(created.id), null);
     assert.equal((await next.getInstance(target.userId)).status, "stopped");
   });
