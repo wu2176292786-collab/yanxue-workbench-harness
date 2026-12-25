@@ -82,7 +82,6 @@ export function ReviewPanel({selectLayer,active,dirty,frozen,choose}:Props) {
   const removed = all.filter(i=>i.removedAt && current(i).version)
   const item = all.find(i=>i.id===id)
   const open = (i:DeskItem) => {
-    if (i===active) choose(i)
     setId(i.id)
     dialog.current?.showModal()
   }
