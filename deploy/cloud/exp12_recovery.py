@@ -227,3 +227,56 @@ def recover_pilot(before, after, output, tenant, previous, saved, *, owners=None
             if any(map(os.path.lexists, _sidecars(output))):
                 raise FileExistsError("destination has database sidecars")
             os.link(staged, output)
+
+
+def verify_stopped_migration(before, after, tenant, previous, current):
+    """Compare two offline copies and independent authenticated server reads.
+
+    Each read contains the project, desk and per-result download SHA-256s.
+    The caller authenticates and checks HTTP status before passing the records.
+    No data is written. This is a migration check, not authorization to reopen.
+    """
+    if not _text(tenant) or not re.fullmatch(r"t_[0-9a-f]{16}", tenant):
+        raise ValueError("unknown tenant")
+    paths = (before, after)
+    identities = tuple(map(_identity, paths))
+
+    def check(path, prefix, reads):
+        if not isinstance(reads, list) or len(reads) != 3:
+            raise ValueError("expected three independent reads")
+        docs = _evidence([read["desk"] for read in reads], tenant, False)
+        observed = {}
+        for read in reads:
+            project, desk = read["project"], read["desk"]
+            pid = desk["projectId"]
+            if (project["projectId"] != pid or project["tenantId"] != tenant
+                    or project["status"] != "active" or project.get("userId") is not None
+                    or project.get("workspaceId") is not None):
+                raise ValueError("unexpected project owner")
+            history = desk["paid"]["history"]
+            downloads = read["downloads"]
+            if not isinstance(history, list) or not isinstance(downloads, dict) or len(history) != len(downloads):
+                raise ValueError("missing results")
+            for job in history:
+                key = job["id"]
+                if (key in observed or job["status"] != "ready" or type(job["actual"]) not in (int, float)
+                        or not _text(job["result"]) or job["result"] not in downloads):
+                    raise ValueError("unexpected paid history")
+                observed[key] = (pid, job["actual"], job["result"], downloads[job["result"]])
+        with _open(path) as db:
+            snapshot = _snapshot(db, tenant, prefix, docs)
+            if len(observed) != 3 or db.execute("SELECT 1 FROM desk_reviews LIMIT 1").fetchone():
+                raise ValueError("unexpected settlement count")
+            for raw, output in db.execute("SELECT task,output FROM desk_paid"):
+                task = _object(raw)
+                if (task["status"] != "ready" or observed.pop(task["id"], None) !=
+                        (task["project"], task["actual"], task["result"], sha256(output).hexdigest())):
+                    raise ValueError("settlement or result mismatch")
+            if observed:
+                raise ValueError("extra result")
+            return snapshot
+
+    if check(before, "", previous) != check(after, tenant + ":", current):
+        raise ValueError("migration changed a desk or ledger")
+    if identities != tuple(map(_identity, paths)):
+        raise ValueError("snapshot changed during verification")

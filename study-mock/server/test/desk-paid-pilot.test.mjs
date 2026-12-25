@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { pilot } from './desk-pilot-fixture.mjs';
@@ -330,7 +330,11 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
     for (const {id,url} of projects) {
       const response = await f.signed(url,undefined,server);
       assert.equal(response.statusCode,200);
-      const {projectId,access,revision,updatedAt,state,paid} = response.json();
+      const desk = response.json();
+      const {projectId,access,revision,updatedAt,paid} = desk;
+      const owner = await server.inject({url:'/api/projects/'+id,headers:f.A});
+      assert.equal(owner.statusCode,200);
+      const {project} = owner.json();
       assert.equal(projectId,id);
       assert.equal(access.role,'owner');
       assert.equal(access.actorId,tenant);
@@ -339,12 +343,15 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
       assert.equal(paid.history.length,1);
       assert.equal(paid.history[0].id,'job-'+id);
       const result = url+'/results/'+paid.history[0].result;
-      assert.equal((await f.signed(result,undefined,server)).body,'结果-'+id);
+      const download = await f.signed(result,undefined,server);
+      assert.equal(download.statusCode,200);
+      assert.equal(download.body,'结果-'+id);
+      const downloads = {[paid.history[0].result]:createHash('sha256').update(download.rawPayload).digest('hex')};
       for (const path of [url,result]) {
         const denied = await server.inject(f.request(path,undefined,'t_bbbbbbbbbbbbbbbb'));
         assert.equal(denied.statusCode,404);
       }
-      docs.push({projectId,access,revision,updatedAt,state,history:paid.history});
+      docs.push({project,desk,downloads});
     }
     return docs;
   }
@@ -359,7 +366,38 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
   env.YX_DESK_DB = f.target;
   env.YX_DESK_TENANT_MODE = 'pilot';
   const next = f.buildApp(f.deps);
-  try { assert.deepEqual(await readAll(next),previous); }
+  let current;
+  try { current = await readAll(next); }
   finally { await next.close(); }
+  const verify = (reads) => spawnSync('python3',['-B','-c',`
+import json, sys
+from pathlib import Path
+from exp12_recovery import verify_stopped_migration
+try:
+    verify_stopped_migration(Path(sys.argv[1]), Path(sys.argv[2]), **json.load(sys.stdin))
+except ValueError:
+    sys.exit(1)
+`, f.source, f.target], {
+    cwd:fileURLToPath(new URL('../../../deploy/cloud/',import.meta.url)),
+    input:JSON.stringify({tenant,previous,current:reads}), encoding:'utf8',
+  });
+  const checked = verify(current);
+  assert.equal(checked.status,0,checked.stderr);
+  for (const mutate of [
+    rows => rows.pop(),
+    rows => rows[0].project.tenantId='t_bbbbbbbbbbbbbbbb',
+    rows => rows[0].desk.access.role='viewer',
+    rows => rows[2].desk.revision++,
+    rows => rows[1].desk.state={},
+    rows => rows[1].desk.paid.history[0].actual++,
+    rows => rows[1].downloads=rows[2].downloads,
+    rows => rows[2].downloads[rows[2].desk.paid.history[0].result]='0'.repeat(64),
+  ]) {
+    const bad = structuredClone(current);
+    mutate(bad);
+    const rejected = verify(bad);
+    assert.equal(rejected.status,1,String(mutate));
+    assert.equal(rejected.stderr,'');
+  }
   assert.deepEqual(readFileSync(f.source),original);
 });
