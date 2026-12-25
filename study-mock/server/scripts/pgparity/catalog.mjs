@@ -264,7 +264,7 @@ export const DYNAMIC_ROUTES = [
   { file: 'studio/desk/routes.ts', line: 244, method: 'GET', path: '/api/projects/:id/studio/desk/results/:resultId', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
   { file: 'studio/desk/routes.ts', line: 268, method: 'GET', path: '/api/projects/:id/studio/desk', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: deskScope },
   { file: 'studio/desk/routes.ts', line: 268, method: 'POST', path: '/api/projects/:id/studio/desk', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: deskScope },
-  { file: 'studio/desk/sample.ts', line: 127, method: 'POST', path: '/api/projects/:id/studio/desk/sample', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/sample.ts', line: 141, method: 'POST', path: '/api/projects/:id/studio/desk/sample', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
   // studio/press.ts:218/228 —— path 常量拼接（mode-dependent）
   { file: 'studio/press.ts', line: 218, method: 'POST', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/cancel', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '制版路由只在 YX_PRESS_DIR 配置时注册（harness 两侧同样不配）；spool 是 sqlite 独立通道，不属于 PG 切换的七域' },
   { file: 'studio/press.ts', line: 228, method: 'GET', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/:file', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: '同上' },
@@ -303,7 +303,7 @@ export const SCAN_EXPECTED = {
     { file: 'studio/desk/routes.ts', line: 233, catalogedAs: 'GET …/desk/assets/:assetId' },
     { file: 'studio/desk/routes.ts', line: 244, catalogedAs: 'GET …/desk/results/:resultId' },
     { file: 'studio/desk/routes.ts', line: 268, catalogedAs: 'GET …/desk, POST …/desk' },
-    { file: 'studio/desk/sample.ts', line: 127, catalogedAs: 'POST …/desk/sample' },
+    { file: 'studio/desk/sample.ts', line: 141, catalogedAs: 'POST …/desk/sample' },
     { file: 'planning/course-drafts.ts', line: 139, catalogedAs: 'GET …/course-drafts/shared/:taskId（DYNAMIC_ROUTES）' },
     { file: 'planning/course-drafts.ts', line: 153, catalogedAs: 'GET …/course-drafts/share（DYNAMIC_ROUTES）' },
     { file: 'planning/course-drafts.ts', line: 164, catalogedAs: 'POST …/course-drafts/share（DYNAMIC_ROUTES）' },
