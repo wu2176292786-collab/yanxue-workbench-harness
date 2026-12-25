@@ -378,9 +378,34 @@ describeDb("instance lifecycle (fake runtime)", () => {
     });
     t.mock.method(runtime, "remove", async () => { throw new Error("remove unavailable"); });
     await assert.rejects(manager.stopInstance(target.userId), /remove unavailable/);
+    const instanceRow = async () => (await pool.query(
+      "SELECT container_id FROM instances WHERE id=$1", [instance.id],
+    )).rows[0];
+    assert.ok((await instanceRow()).container_id);
     assert.equal((await manager.getInstance(target.userId)).ready, false);
     t.mock.restoreAll();
     assert.equal((await manager.stopInstance(target.userId)).status, "stopped");
+    assert.equal((await instanceRow()).container_id, null);
+  });
+
+  test("pilot protection: a failed replacement cannot revive the removed container reference", async t => {
+    const target = await makeUser("pilotCheck01");
+    const { manager, runtime } = await makeManager(
+      { ...pilotPin(target), YX_INSTANCE_START_TIMEOUT_MS: "1000" }, { expertImage: true, healthy: false },
+    );
+    await assert.rejects(manager.ensureInstance(target), /启动没有完成/);
+    const [previous] = runtime.activeContainers();
+    runtime.healthy = true;
+    const create = t.mock.method(runtime, "create", async () => { throw new Error("temporary create outage"); });
+    await assert.rejects(manager.ensureInstance(target), /启动没有完成/);
+    assert.equal(create.mock.callCount(), 1);
+    assert.equal(await runtime.inspect(previous.id), null);
+    const { rows } = await pool.query(
+      "SELECT status, container_id, container_ip, host_port FROM instances WHERE user_id=$1", [target.userId],
+    );
+    assert.deepEqual(rows, [{ status: "failed", container_id: null, container_ip: null, host_port: null }]);
+    create.mock.restore();
+    assert.equal((await manager.ensureInstance(target)).instance.status, "ready");
   });
 
   test("pilot protection: a failed health check cannot authorize automatic replacement after withdrawal", async () => {
@@ -599,6 +624,10 @@ describeDb("instance lifecycle (fake runtime)", () => {
 
     const stopped = await manager.getInstance(user.userId);
     assert.equal(stopped.status, "stopped");
+    const { rows: [stored] } = await pool.query(
+      "SELECT container_id, container_ip, host_port, volume_name FROM instances WHERE id=$1", [first.instance.id],
+    );
+    assert.deepEqual(stored, { container_id: null, container_ip: null, host_port: null, volume_name: volume });
     assert.equal(runtime.activeContainers().length, 0);
     assert.ok(runtime.volumes.has(volume), "闲置停机不得删除用户数据卷");
     assert.equal(manager.getRuntimeSession(first.instance.id), null);

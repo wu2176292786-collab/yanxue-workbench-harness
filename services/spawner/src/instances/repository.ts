@@ -231,9 +231,11 @@ export class InstancesRepository {
     const { rows } = await db.query<InstanceRow>(
       `UPDATE instances
           SET status = $2,
-              container_id = COALESCE($3, container_id),
-              container_ip = COALESCE($4, container_ip),
-              host_port = COALESCE($5, host_port),
+              -- stop and replacement reach these states only after the previous container is gone.
+              -- A stale ID cannot be probed safely: the proxy also returns 404 for foreign owners.
+              container_id = CASE WHEN $2 IN ('stopped', 'starting') THEN NULL ELSE COALESCE($3, container_id) END,
+              container_ip = CASE WHEN $2 IN ('stopped', 'starting') THEN NULL ELSE COALESCE($4, container_ip) END,
+              host_port = CASE WHEN $2 IN ('stopped', 'starting') THEN NULL ELSE COALESCE($5, host_port) END,
               volume_name = COALESCE($6, volume_name),
               gateway_key_id = COALESCE($7, gateway_key_id),
               error = CASE WHEN $8 THEN NULL ELSE COALESCE($9, error) END,

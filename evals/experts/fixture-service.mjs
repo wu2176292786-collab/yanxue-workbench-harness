@@ -112,5 +112,5 @@ export async function isolatedReads(t, dir) {
     YX_TENANT_TOKEN_FILE: '',
     YX_TENANT_TOKEN: service.token,
   })
-  return { pilot, verify: pairs.verify, studyApiBase: await service.listen() }
+  return { pilot, verify: pairs.verify, rows: pairs.rows, call: service.call, restart: service.restart, studyApiBase: await service.listen() }
 }

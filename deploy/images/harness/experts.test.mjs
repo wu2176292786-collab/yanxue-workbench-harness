@@ -1004,3 +1004,24 @@ for (const rebind of [false, true]) test(`读图后${rebind ? '改绑' : '撤权
   assert.doesNotMatch(JSON.stringify(requests[1].messages), /observations|附件中的专属观察记录|章节已更新/)
   assert.deepEqual(executed, [[write, 'handbook-designer']])
 })
+
+// Requires python-docx. Explicit opt-in, in its own process with a fresh DSH_HOME.
+if (process.env.YX_EXP09_ROUND === '1') test('EXP09 isolated paired round', async t => {
+  const {isolatedReads} = await import('../../../evals/experts/fixture-service.mjs')
+  const {pairedRound} = await import('../../../evals/experts/paired-round.mjs')
+  const dir = mkdtempSync(resolve(tmpdir(), 'exp09-round-'))
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const fixture = await isolatedReads(t, dir)
+  const calls = []
+  const host = await harness(t, ['网络中断'], 1, {pilot:fixture.pilot,calls})
+  const {ctx} = host
+  const {studyApiBase} = fixture
+  const material = await import('../../../plugins/study-material-design/src/index.ts')
+  const planning = await import('../../../plugins/study-planning/src/host/index.ts')
+  const manual = await import('../../../plugins/study-manual/src/index.ts')
+  await ctx.plugin(material, {studyApiBase, stateFile:resolve(dir,'workspace.json')}).inertia
+  await ctx.plugin(planning, {studyApiBase}).inertia
+  const outputDir = resolve(dir,'documents')
+  await ctx.plugin(manual, {outputDir}).inertia
+  await pairedRound({...fixture,...host,calls,visibleProject,outputDir})
+})
