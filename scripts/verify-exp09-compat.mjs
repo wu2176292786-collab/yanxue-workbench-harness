@@ -40,7 +40,14 @@ const fetched = await fetchCatalog()
 assertExpertCatalog(profileManifest, fetched)
 
 `
+    // 当前入口还包含生产专用校验和预下载。仅还原灰度运行路径，再与原始摘要比对。
     const original = readFileSync(path, 'utf8')
+      .replace(/^const imageMode = .*\nif \(imageMode .*\nconst production = .*\n/m, '')
+      .replace(/^let productionArchives\n/m, '')
+      .replace(/^if \(production\) \{\n(?:  .*\n)+\}\n/gm, '')
+      .replace(/^ *(?:if \(production(?: && .*?)?\) (?!\{)|\.\.\.\(production && ).*\n/gm, '')
+      .replace(/^      let buffer\n      if \(production\) \{\n        buffer = .*\n      \} else \{\n((?:        .*\n)+)      \}\n/m,
+        (_, ordinary) => ordinary.replace(/^  /gm, '').replace('buffer = Buffer.from', 'const buffer = Buffer.from'))
       .replace(preflight, '')
       .replace('const PLATFORM_DIR =', config + 'const PLATFORM_DIR =')
       .replace('for (const [name, spec] of Object.entries(profileManifest',

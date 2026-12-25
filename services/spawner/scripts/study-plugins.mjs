@@ -19,6 +19,7 @@ export function studyPlugins(profile) {
   })
 }
 export function profileDirs(profile = 'study-lite') {
+  if (profile === 'study-production') profile = 'study-experts'
   if (!['study-lite', 'study-experts'].includes(profile)) throw new Error('未知工作台配置')
   return studyPlugins(JSON.parse(readFileSync(join(root, 'deploy/profiles', profile, 'package.json'), 'utf8')))
 }

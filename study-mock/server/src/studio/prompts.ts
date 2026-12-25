@@ -88,7 +88,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
   banner: {
     mode: 'ai_creative',
     fields: [title(), { key: 'subtitle', label: '副标题 / 口号', strategy: 'text', max: 30 }, org, date],
-    directive: '设计一张用于集体合影的超宽研学条幅插画底稿，成品比例 {{比例}}，主题为「{{title}}」。两端和中下部使用与活动主题相关的插画与装饰元素，色彩明快、远距离有气势；画面中部横贯的主标题横带保持干净平整（后续程序在此叠加标题大字），不画任何文字。',
+    directive: '设计一张用于集体合影的超宽研学条幅插画底稿，成品比例 {{比例}}，主题为「{{title}}」。把完整的插画主体分别放在成品左右各约五分之一的区域，距离上下边至少一成，不让人物、船或建筑跨过中线，色彩明快、远距离有气势；画面中部横贯的主标题横带保持干净平整（后续程序在此叠加标题大字），不画任何文字。',
     inkedDirective: '设计一张用于集体合影的超宽研学条幅平面稿，成品比例 {{比例}}，主题为「{{title}}」。以专业定制中文艺术字作为视觉中心，艺术字与插画、色彩、空间关系融为一体，远距离清楚可读；主标题艺术字在画面中部横贯居中，学校名称在主标题下方居中，日期在学校名称下方居中，全部文字竖向居中叠排成一组；两端使用与活动主题相关的视觉元素，不把画面挤满，避免多行细小文字。',
     craft: '四周保留缝边和安装安全区；不出现旗杆、挂绳、人物持旗等实体效果。',
     reserved: ['真实 Logo'],
@@ -134,7 +134,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
     mode: 'batch_template',
     fields: [{ key: 'title', label: '活动名称', required: true, strategy: 'art', max: 24, from: 'projectName' },
       { key: 'role', label: '角色', strategy: 'text', required: true, options: ['学生', '带队教师', '研学导师', '工作人员', '安全员'] }],
-    directive: '生成「{{title}}」的研学身份胸牌插画底稿，竖版卡片，具有统一视觉主题与精致装饰边框。顶部标识带保持平整（后续程序叠加活动标识），中部大面积区域干净平整（后续叠加姓名与角色信息），不画任何文字。',
+    directive: '生成「{{title}}」的研学身份胸牌插画底稿，竖版卡片，具有统一视觉主题与精致装饰边框。顶部标识带保持平整（后续程序叠加活动标识），成品上部至高度的 63% 保持低细节，尤其 40% 到 62% 高度会覆盖姓名与角色信息。主插画完整放在底部三分之一，不画任何文字。',
     inkedDirective: '生成「{{title}}」的研学身份胸牌平面设计，具有统一视觉主题和精致艺术标题，以「{{role}}」角色标识、姓名及小队为信息中心。竖版卡片，姓名和角色所在区域最突出。',
     craft: '按卡套和打孔位置避让；正视平面卡片，无挂绳、无阴影。',
     reserved: ['姓名', '学校 / 班级', '小队', '编号', '带队老师联系电话'],
@@ -177,7 +177,7 @@ export const MATERIAL_PROMPTS: Record<string, MaterialPrompt> = {
   handbook: {
     mode: 'ai_precise',
     fields: [title('研学主题'), { key: 'audience', label: '年龄段 / 年级', strategy: 'text', max: 20, from: 'audience' }, org],
-    directive: '为「{{title}}」设计研学手册的封面插画底稿，主题插画与装饰适合{{audience}}学生，画面上部标题区保持干净平整（后续程序叠加书名）。封面与内页是同一套色彩和绘画语言，这次只生成封面这一页，不画任何文字。',
+    directive: '为「{{title}}」设计研学手册的封面插画底稿，主题插画与装饰适合{{audience}}学生，画面上部标题区保持干净平整（后续程序叠加书名）。成品区内的背景色和纹理延伸到四边，不留白条、白框或装订空带。封面与内页是同一套色彩和绘画语言，这次只生成封面这一页，不画任何文字。',
     inkedDirective: '为「{{title}}」设计研学手册的封面，主标题使用与主题融合的中文艺术字，画面适合{{audience}}学生。封面与内页是同一套色彩和绘画语言，这次只生成封面这一页。',
     craft: '竖版封面，装订边一侧留出安全距离；不生成密集正文，不出现书本透视样机。',
     reserved: ['真实 Logo'],
@@ -349,6 +349,11 @@ const REDUNDANT_BAN = /学校|机构|日期|时间|电话|联系方式|网址|�
 const promptForbidden = (items: string[]): string[] => items.filter(item => !REDUNDANT_BAN.test(item))
 
 // 成品比请求画布更宽时才上下留白。例如 A4 横版放在 3:2 画布里，反而要左右留白。
+function sameCanvas(size:Pick<MaterialSize,'w'|'h'>, ratio:string) {
+  const [w,h]=ratio.split(':').map(Number)
+  return !!w && !!h && w*size.h===h*size.w
+}
+
 export function paddingEdges(size: Pick<MaterialSize, 'w' | 'h'>, ratio: string): '上下' | '左右' {
   const [w, h] = ratio.split(':').map(Number)
   return size.w * h! > size.h * w! ? '上下' : '左右'
@@ -400,7 +405,7 @@ export function buildPrompt(input: PromptInput): string {
     `成品规格：宽 ${input.size.w} × 高 ${input.size.h} ${input.size.unit}，成品比例 ${ratio}。`,
     // 模型给不出成品比例时，让它把成品画面完整摆在画布里、四周留白，而不是把构图硬撑满——
     // 这样裁下来的仍是一张比例正确的设计稿（分辨率会比较低，界面上另有说明）。
-    input.canvasRatio
+    input.canvasRatio && !sameCanvas(input.size,input.canvasRatio)
       ? `输出画布：这次输出的画布比例是 ${input.canvasRatio}，和成品比例不同。请把比例为 ${ratio} 的成品画面完整、居中地放在画布里，${paddingEdges(input.size, input.canvasRatio) === '上下' ? '左右撑满画布宽度，上下' : '上下撑满画布高度，左右'}多出来的部分留纯白空白，不要在空白处画任何内容，也不要拉伸变形。`
       : '',
     spec.craft ? `工艺限制：${spec.craft}` : '',

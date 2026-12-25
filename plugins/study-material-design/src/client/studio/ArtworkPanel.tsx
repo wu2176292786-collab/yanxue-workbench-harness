@@ -81,9 +81,9 @@ function Compare({ projectId, row, readCanvas, close }: Props & { close: () => v
   }
   function choose(blob: Blob | null) {
     reset()
-    if (!blob || !['image/png', 'image/jpeg'].includes(blob.type) || blob.size > 11 * 1024 ** 2 || !blob.size) {
+    if (!blob || !['image/png', 'image/jpeg'].includes(blob.type) || blob.size > 16 * 1024 ** 2 || !blob.size) {
       setFile(null)
-      setError('请选择 11 MB 以内的 PNG 或 JPEG。')
+      setError('请选择 16 MB 以内的 PNG 或 JPEG。')
       return
     }
     setFile(blob)

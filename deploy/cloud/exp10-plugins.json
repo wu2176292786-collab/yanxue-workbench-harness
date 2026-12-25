@@ -1,0 +1,32 @@
+[
+  {
+    "name": "dsh-study-trip-workflow",
+    "version": "0.2.0",
+    "sha256": "bb9ecf08e6518d56cc7f52d5658ac0eec8539b99d0730f404ff6a0e2aff5a466"
+  },
+  {
+    "name": "dsh-study-material-design",
+    "version": "0.4.10",
+    "sha256": "1687294a84f50fd3597a6ca16d6d392268a0fd90411b835fa204a75e49a42bdd"
+  },
+  {
+    "name": "dsh-study-photo-deck",
+    "version": "0.3.6",
+    "sha256": "1698ebf1a308298b56c38e8c933bcd4166e9e9479afb15089a9cdc5252c2189e"
+  },
+  {
+    "name": "dsh-study-planning",
+    "version": "0.1.2",
+    "sha256": "ce41e424ab029bffc99006cbbf4b01b877b7ef3750c8596ea0e3026839a7e8b2"
+  },
+  {
+    "name": "dsh-study-ontology",
+    "version": "0.1.0",
+    "sha256": "21494cedf10e5361ffb0dd7242f5a138b4662d8666bf7493d48f72c00b9714ae"
+  },
+  {
+    "name": "dsh-study-context-hub",
+    "version": "0.1.1",
+    "sha256": "9935c3b19f1c9596ac4d9f8887eedfc3600dbff8d2a9b43c503855a9962f93b1"
+  }
+]

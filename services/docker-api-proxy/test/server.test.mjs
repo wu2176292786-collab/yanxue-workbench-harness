@@ -106,6 +106,15 @@ function startFakeDaemon(socketPath, requests) {
     if (path === "/volumes/yx-tenant-abc-data" && method === "GET") {
       return { status: 200, body: JSON.stringify({ Name: "yx-tenant-abc-data", Labels: { "yx.spawner.owner": "yx-cloud" } }) };
     }
+    if (path === "/volumes/yx-tenant-t1-data" || path === "/volumes/yx-tenant-other-data") {
+      const owner = path.includes("-t1-") ? "yx-cloud" : "yx-staging";
+      return { status: 200, body: JSON.stringify({ Name: path.split("/").pop(), Labels: { "yx.spawner.owner": owner } }) };
+    }
+    if (path === "/volumes/yx-prewarm-inst_0123456789abcdef-data") {
+      return { status: 200, body: JSON.stringify({ Name: path.split("/").pop(), Labels: {
+        "yx.spawner.owner": "yx-cloud", "yx.adopted-tenant-id": "t1",
+      } }) };
+    }
     if (path === "/volumes/foreign-vol" && method === "GET") {
       return { status: 200, body: JSON.stringify({ Name: "foreign-vol", Labels: { "yx.spawner.owner": "yx-staging" } }) };
     }
@@ -274,6 +283,44 @@ describe("proxy server（假 daemon 集成）", () => {
     assert.equal(sent.Labels["yx.spawner.owner"], "yx-cloud", "owner 必须由代理注入");
     assert.ok(sent.HostConfig.SecurityOpt.some((o) => o.startsWith("seccomp=")), "seccomp 必须由代理注入");
     assert.equal(sent.HostConfig.Runtime, "runsc");
+    const start = requests.length;
+    for (const tenant of ["other", "missing"]) {
+      body.Labels["yx.tenant-id"] = tenant;
+      body.HostConfig.Binds = [`yx-tenant-${tenant}-data:/data`];
+      const denied = await httpRequest(port, "POST", "/containers/create?name=yx-inst-inst_0123456789abcdef", body);
+      assert.equal(denied.status, 403);
+      assert.match(denied.body, /mount_unavailable/);
+    }
+    assert.equal((await httpRequest(port, "POST", "/volumes/create", { Name: "yx-tenant-other-data" })).status, 403);
+    assert.ok(requests.slice(start).every(r => r.method === "GET"));
+  });
+
+  test("reject same-owner tenant swap, instance mismatch and readoption", async () => {
+    const lines = readFileSync(join(here, "fixtures", "cli-shapes.jsonl"), "utf8").trim().split("\n");
+    const body = JSON.parse(lines.map(l => JSON.parse(l)).find(r => r.head.includes("containers/create")).body);
+    const path = "/containers/create?name=yx-inst-inst_0123456789abcdef";
+    body.Image = "yx-harness:test-tag";
+    body.Labels = { "yx.spawner.managed":"true", "yx.instance-id":"inst_0123456789abcdef", "yx.tenant-id":"t2" };
+    body.HostConfig.NetworkMode = "yx-tenant-net";
+    body.HostConfig.Binds = ["yx-tenant-t1-data:/data"];
+    const submit = () => httpRequest(port, "POST", path, body);
+    assert.match((await submit()).body, /volume_tenant_mismatch/);
+    body.Labels["yx.tenant-id"] = "t1";
+    body.Env = ["YX_TENANT_ID=t2"];
+    assert.match((await submit()).body, /tenant_identity/);
+    body.Env = ["YX_INSTANCE_ID=inst_ffffffffffffffff"];
+    assert.match((await submit()).body, /instance_identity/);
+    delete body.Labels["yx.tenant-id"];
+    body.Labels["yx.prewarm"] = "true";
+    body.HostConfig.Binds = ["yx-prewarm-inst_0123456789abcdef-data:/data"];
+    body.Env = ["YX_TENANT_ID=__prewarm__"];
+    assert.match((await submit()).body, /mount_unavailable/);
+    body.Labels["yx.adopted-tenant-id"] = "t2";
+    body.Env = ["YX_TENANT_ID=t2"];
+    assert.match((await submit()).body, /mount_unavailable/);
+    body.Labels["yx.adopted-tenant-id"] = "t1";
+    body.Env = ["YX_TENANT_ID=t1"];
+    assert.equal((await submit()).status, 204);
   });
 
   test("create 越权矩阵抽查（host bind / privileged / 镜像）拒绝且不转发", async () => {

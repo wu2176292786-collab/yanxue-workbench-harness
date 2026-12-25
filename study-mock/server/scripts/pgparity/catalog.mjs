@@ -1,8 +1,8 @@
 /**
  * 路由清单（受评审交付物，工作包 2-1）。
  *
- * EXP-09 合入后共 195 处注册。169 处字面量和 26 处动态拼装
- * 展开为 169 + 31 = 200 条路由。
+ * EXP-10 合入后共 204 处注册。172 处字面量和 32 处动态拼装
+ * 展开为 172 + 40 = 212 条路由。
  * 每条标注：method、路径模板、文件、认证类别、响应类型、覆盖状态。
  * 覆盖状态取值：
  *   probed          —— 有 service 级对拍探针（catalog-probe 校验探针真实存在）
@@ -25,8 +25,12 @@
 
 const courseStateReason = '草稿、锁与回执依赖独立用户身份、批次及手改历史，当前 PG 对拍样本没有这些状态。权限与并发另见 planning.test.mjs，尚未做逐接口双库对拍。';
 
-/** 字面量注册清单（169 条）。按文件分组排序，probe 字段是探针 id 或 null。 */
+/** 字面量注册清单（172 条）。按文件分组排序，probe 字段是探针 id 或 null。 */
+const deskScope = '独立桌面库按租户授权，使用 desk-tenants.test.mjs 验证。未做双库对拍。';
 export const LITERAL_ROUTES = [
+  { file: 'studio/desk/routes.ts', method: 'GET', path: '/api/studio/desk', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: deskScope },
+  { file: 'studio/desk/routes.ts', method: 'GET', path: '/api/studio/desk/projects', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/press.ts', method: 'GET', path: '/api/studio/press/pending', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '离线制版队列在专用 SQLite 中，另测待处理任务。' },
   { file: 'planning/course-drafts.ts', method: 'GET', path: '/api/workspace/draft-reminders', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
   { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/course-check/:batch', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
   { file: 'planning/routes.ts', method: 'POST', path: '/api/projects/:id/planning/course-drafts/save', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
@@ -228,7 +232,7 @@ export const LITERAL_ROUTES = [
 /**
  * 动态拼装路由（路径含模板变量或循环展开，机器扫描不认作字面量）。
  * 与 LITERAL_ROUTES 同一契约：method/路径模板/文件/认证类别/响应类型/覆盖状态。
- * 这些是「扫描到的 26 处动态注册」展开后的路由语义清单——一处注册可产多套路由。
+ * 这些是「扫描到的 32 处动态注册」展开后的路由语义清单——一处注册可产多套路由。
  */
 export const DYNAMIC_ROUTES = [
   { file: 'planning/course-drafts.ts', line: 139, method: 'GET', path: '/api/projects/:id/planning/course-drafts/shared/:taskId', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
@@ -249,9 +253,18 @@ export const DYNAMIC_ROUTES = [
   // assets/routes.ts:402 —— for-of ['trash','restore'] 循环展开
   { file: 'assets/routes.ts', line: 402, method: 'POST', path: '/api/assets/:id/trash', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
   { file: 'assets/routes.ts', line: 402, method: 'POST', path: '/api/assets/:id/restore', auth: 'mixed', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（回收站状态由 assets-list 探针覆盖；动态路由由 trash/restore 循环展开，业务测试验收其写语义）' },
-  // studio/press.ts:189/199 —— path 常量拼接（mode-dependent）
-  { file: 'studio/press.ts', line: 189, method: 'POST', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/cancel', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '制版路由只在 YX_PRESS_DIR 配置时注册（harness 两侧同样不配）；spool 是 sqlite 独立通道，不属于 PG 切换的七域' },
-  { file: 'studio/press.ts', line: 199, method: 'GET', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/:file', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: '同上' },
+  { file: 'studio/desk/bundle.ts', line: 43, method: 'POST', path: '/api/projects/:id/studio/desk/bundle', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/press.ts', line: 85, method: 'POST', path: '/api/projects/:id/studio/desk/press/status', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/press.ts', line: 85, method: 'POST', path: '/api/projects/:id/studio/desk/press/submit', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/press.ts', line: 85, method: 'POST', path: '/api/projects/:id/studio/desk/press/pdf', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/routes.ts', line: 195, method: 'GET', path: '/api/projects/:id/studio/desk/assets/:assetId', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/routes.ts', line: 206, method: 'GET', path: '/api/projects/:id/studio/desk/results/:resultId', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/routes.ts', line: 224, method: 'GET', path: '/api/projects/:id/studio/desk', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/routes.ts', line: 224, method: 'POST', path: '/api/projects/:id/studio/desk', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: deskScope },
+  { file: 'studio/desk/sample.ts', line: 92, method: 'POST', path: '/api/projects/:id/studio/desk/sample', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: deskScope },
+  // studio/press.ts:218/228 —— path 常量拼接（mode-dependent）
+  { file: 'studio/press.ts', line: 218, method: 'POST', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/cancel', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '制版路由只在 YX_PRESS_DIR 配置时注册（harness 两侧同样不配）；spool 是 sqlite 独立通道，不属于 PG 切换的七域' },
+  { file: 'studio/press.ts', line: 228, method: 'GET', path: '/api/projects/:id/studio/sheet/items/:rowId/press/:jobId/:file', auth: 'tenant', response: 'binary', coverage: 'mode-dependent', reason: '同上' },
   // planning/student-a5/authoring-routes.ts:64/77 —— base 常量拼接（试点 mode-dependent）
   { file: 'planning/student-a5/authoring-routes.ts', line: 64, method: 'GET', path: '/api/projects/:id/planning/student-a5', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: 'A5 付费试点路由只在试点租户/实例配置时激活（harness 不配）；付费试点不属于本次切换验收范围' },
   { file: 'planning/student-a5/authoring-routes.ts', line: 77, method: 'PUT', path: '/api/projects/:id/planning/student-a5', auth: 'tenant', response: 'json', coverage: 'mode-dependent', reason: '同上' },
@@ -277,8 +290,14 @@ export const DYNAMIC_ROUTES = [
 /** 机器枚举对照表：catalog 必须解释 grep 扫到的每一处注册（含动态）。
  *  catalog-probe.mjs 会重新扫描 src/ 并与本表对账——漏解释即失败。 */
 export const SCAN_EXPECTED = {
-  literalCount: 169,
+  literalCount: 172,
   dynamicSites: [
+    { file: 'studio/desk/bundle.ts', line: 43, catalogedAs: 'POST …/desk/bundle' },
+    { file: 'studio/desk/press.ts', line: 85, catalogedAs: 'POST …/desk/press/status, POST …/desk/press/submit, POST …/desk/press/pdf' },
+    { file: 'studio/desk/routes.ts', line: 195, catalogedAs: 'GET …/desk/assets/:assetId' },
+    { file: 'studio/desk/routes.ts', line: 206, catalogedAs: 'GET …/desk/results/:resultId' },
+    { file: 'studio/desk/routes.ts', line: 224, catalogedAs: 'GET …/desk, POST …/desk' },
+    { file: 'studio/desk/sample.ts', line: 92, catalogedAs: 'POST …/desk/sample' },
     { file: 'planning/course-drafts.ts', line: 139, catalogedAs: 'GET …/course-drafts/shared/:taskId（DYNAMIC_ROUTES）' },
     { file: 'planning/course-drafts.ts', line: 153, catalogedAs: 'GET …/course-drafts/share（DYNAMIC_ROUTES）' },
     { file: 'planning/course-drafts.ts', line: 164, catalogedAs: 'POST …/course-drafts/share（DYNAMIC_ROUTES）' },
@@ -287,8 +306,8 @@ export const SCAN_EXPECTED = {
     { file: 'planning/course-drafts.ts', line: 192, catalogedAs: 'POST …/course-drafts/rebase（DYNAMIC_ROUTES）' },
     { file: 'planning/course-drafts.ts', line: 245, catalogedAs: 'POST …/course-drafts（DYNAMIC_ROUTES）' },
     { file: 'planning/course-drafts.ts', line: 246, catalogedAs: 'POST …/course-drafts/discard（DYNAMIC_ROUTES）' },
-    { file: 'studio/press.ts', line: 189, catalogedAs: 'POST …/press/:jobId/cancel（DYNAMIC_ROUTES）' },
-    { file: 'studio/press.ts', line: 199, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
+    { file: 'studio/press.ts', line: 218, catalogedAs: 'POST …/press/:jobId/cancel（DYNAMIC_ROUTES）' },
+    { file: 'studio/press.ts', line: 228, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 31, catalogedAs: 'GET …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 38, catalogedAs: 'POST …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/routes.ts', line: 274, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
@@ -306,7 +325,7 @@ export const SCAN_EXPECTED = {
     { file: 'learning/routes.ts', line: 396, catalogedAs: 'POST /api/learning/methods/:name/{pin,lock}（DYNAMIC_ROUTES，flagRoute 模板字面量）' },
     { file: 'learning/admin-routes.ts', line: 273, catalogedAs: 'POST /internal/learning/admin（DYNAMIC_ROUTES，ADMIN_PATH 常量拼接）' },
   ],
-  totalRegistrations: 195,
+  totalRegistrations: 204,
 };
 
 /** 统计（catalog-probe 输出与 PR 说明引用）。 */

@@ -13,6 +13,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.pdfgen import canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from upscale import cv, np, load_net, enhance4, crop_print
 
 rl_config.useA85 = 0
@@ -23,13 +24,17 @@ class Rejected(Exception):
     pass
 
 
-def raster(source, w, h, progress):
+def decode(source):
     src = cv.imdecode(np.frombuffer(source, np.uint8), cv.IMREAD_UNCHANGED)
     if src is None or src.dtype != np.uint8 or src.ndim != 3 or src.shape[2] not in (3, 4):
         raise Rejected("请换用完整的 8 位彩色 PNG 或 JPEG 底图")
     if src.shape[2] == 4 and np.any(src[:, :, 3] < 255):
         raise Rejected("透明底图无法直接送印，请先铺底色")
-    base = crop_print(src[:, :, :3], w / h)
+    return src[:, :, :3]
+
+
+def raster(source, w, h, progress):
+    base = crop_print(decode(source), w / h)
     bh, bw = base.shape[:2]
     need = max(w / bw, h / bh)
     if need > 16:
@@ -135,13 +140,32 @@ def render(folder, jid):
     paths = vectors(row[2], spec)
     progress(8)
     w, h = spec['width'], spec['height']
-    image, scale, crop = raster(row[1], w, h, progress)
+    if spec.get('engine') == 'desk-banner-v1':
+        # Server-rendered, exact-size RGB only. Keep OpenCV's upload limits intact.
+        from io import BytesIO
+        from PIL import Image
+        if (w, h, spec['mmW'], spec['mmH'], spec['bleed'], spec['dpi'], spec['pageScale']) != (
+                23640, 2085, 8000, 700, 3, 75, 10) or paths:
+            raise Rejected('条幅尺寸、出血或分辨率不符合要求')
+        with Image.open(BytesIO(row[1]), formats=['PNG']) as src:
+            if src.size != (w, h) or src.mode != 'RGB':
+                raise Rejected('条幅底图像素或色彩不符合要求')
+            image = cv.cvtColor(np.asarray(src), cv.COLOR_RGB2BGR)
+        scale, crop = 1, [w, h]
+    elif spec.get('engine') == 'dual-v1':
+        if os.environ.get('YX_PRESS_DUAL') != 'on':
+            raise Rejected('双阶段印刷增强未启用，请使用标准制版或稍后重试')
+        from dual import raster as dual_raster
+        image, scale, crop = dual_raster(decode(row[1]), spec, folder/jid, progress, Rejected)
+    else:
+        image, scale, crop = raster(row[1], w, h, progress)
     progress(86)
     work = folder / jid
     jpeg = str(work/'base.jpg')
     opts = [cv.IMWRITE_JPEG_QUALITY, 96, cv.IMWRITE_JPEG_SAMPLING_FACTOR, cv.IMWRITE_JPEG_SAMPLING_FACTOR_444]
-    if not cv.imwrite(jpeg, image, opts):
+    if image is not None and not cv.imwrite(jpeg, image, opts):
         raise Rejected('底图写入失败，请检查印刷服务存储')
+    split = image is None
     del image
     # Physical trim is exact in PDF units, independent of integer raster rounding.
     unit = MM / spec['pageScale']
@@ -150,8 +174,16 @@ def render(folder, jid):
     pdf = work/'proof.pdf'
     c = canvas.Canvas(str(pdf), pagesize=(pw, ph), pageCompression=1, invariant=1,
                       trimBox=(bleed, bleed, pw-bleed, ph-bleed), bleedBox=(0, 0, pw, ph))
-    c.setTitle('Image Studio RGB proof 1:'+str(spec['pageScale']))
-    c.drawImage(jpeg, 0, 0, pw, ph)
+    if spec.get('engine') == 'desk-banner-v1':
+        c.setTitle('Banner RGB 8000 x 700 mm + 3 mm bleed | 1:10 | Print at 1000%')
+    else:
+        c.setTitle('Image Studio RGB proof 1:'+str(spec['pageScale']))
+    if split:
+        boundary = pw * (w//2) / w
+        c.drawImage(str(work/'base-0.jpg'), 0, 0, boundary, ph)
+        c.drawImage(str(work/'base-1.jpg'), boundary, 0, pw-boundary, ph)
+    else:
+        c.drawImage(jpeg, 0, 0, pw, ph)
     c.translate(bleed, th + bleed)
     c.scale(tw / spec['trimW'], -th / spec['trimH'])
     draw_paths(c, paths)
@@ -160,7 +192,11 @@ def render(folder, jid):
     if pdf.stat().st_size > 128*1024*1024:
         raise Rejected('文件超过 128 MiB，请缩小尺寸')
     progress(98)
-    print(json.dumps(dict(bytes=pdf.stat().st_size, scale=scale, crop=crop, paths=len(paths))))
+    result = dict(bytes=pdf.stat().st_size, scale=scale, crop=crop, paths=len(paths))
+    if spec.get('engine') == 'desk-banner-v1':
+        import hashlib
+        result['digest'] = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    print(json.dumps(result))
 
 
 if __name__ == '__main__':

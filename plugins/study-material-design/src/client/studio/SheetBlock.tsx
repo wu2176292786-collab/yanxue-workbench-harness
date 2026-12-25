@@ -12,11 +12,12 @@ import { track } from '../telemetry.ts'
 
 const STATE_TONE: Record<string, string> = { unconfirmed: 'warn', incomplete: 'warn', ready: 'go', requested: 'info', changed: 'warn', done: 'ok' }
 
-export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
+export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
   store: SheetStore
   snap: SheetSnapshot
   icons: Record<string, string>
   onOpen(item: SheetItem): void
+  onLocate?(projectId: string, rowId: string): void
   checkbox?(item: SheetItem): React.ReactNode
 }) {
   const [busy, setBusy] = useState<string | null>(null)
@@ -86,6 +87,8 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox }: {
       </button>
       <span className="yx-ms-sheet-actions">
       {item.assetId && item.acceptance?.vector && <a className="yx-ms-link" download="研学条幅.svg" href={'/study/api/assets/'+encodeURIComponent(item.assetId)+'/print-source'} aria-label="下载归档条幅矢量源文件">SVG</a>}
+      {onLocate && item.addedBy === 'agent' && !item.confirmed && <button type="button" className="yx-ms-link"
+        aria-label={'在设计台核对提议' + item.name} onClick={() => onLocate(projectId,item.rowId)}>核对简报</button>}
       {item.supported && !item.confirmed && <button type="button" className="yx-ms-icon-btn" title="确认要做这种物料" aria-label={`确认${item.name}`} disabled={busy !== null} onClick={() => void confirmOne(item)}><Check size={14} /></button>}
       <button type="button" className="yx-ms-icon-btn" title="从清单里删掉" aria-label={`删除${item.name}`} disabled={busy !== null || ['running','queued'].includes(item.run?.background?.state??'')} onClick={() => void remove(item)}><Trash2 size={13} /></button>
       </span>

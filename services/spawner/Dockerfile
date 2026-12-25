@@ -1,6 +1,6 @@
 # Spawner 镜像（Wave2 云上部署）。
 #
-# 需要 Docker CLI 在容器里创建/管理实例容器（挂载宿主 /var/run/docker.sock）。
+# 需要 Docker CLI 在容器里创建/管理实例容器（经专用 Docker API 代理）。
 # 构建上下文必须是 services/ 目录：spawner 依赖 ../shared/log-redact.ts。
 #
 # 构建前必须先把宿主机的 docker CLI 二进制复制到 services/spawner/docker-cli-binary
@@ -18,7 +18,7 @@
 ARG HARNESS_IMAGE=yx-harness:cloud-amd64
 ARG NODE_IMAGE=node:24-bookworm-slim
 FROM ${HARNESS_IMAGE} AS harness
-FROM ${NODE_IMAGE}
+FROM ${NODE_IMAGE} AS spawner
 
 COPY spawner/docker-cli-binary /usr/local/bin/docker
 RUN chmod +x /usr/local/bin/docker && docker --version
@@ -49,6 +49,19 @@ ENV NODE_ENV=production
 ARG YX_REVISION=
 LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 8080
-# 以 root 运行：docker.sock 的属主组在容器里不可预知，内测阶段不处理
-# group 映射；实例容器本身仍然是完整加固。风险已写入 deploy/cloud/README.md。
 CMD ["node_modules/.bin/tsx", "src/index.ts"]
+
+# Only the opt-in production target needs the sandboxed public-radar reader.
+FROM ${NODE_IMAGE} AS radar-pdf
+RUN set -eu; apt-get update; apt-get install -y --no-install-recommends poppler-utils; \
+    mkdir -p /pdf; \
+    ldd /usr/bin/pdftotext | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}' > /deps; \
+    cp -L --parents /usr/bin/pdftotext $(cat /deps) /pdf; \
+    chmod -R a-w /pdf; \
+    chroot --userspec=65534:65534 --groups=65534 /pdf /usr/bin/pdftotext -v
+
+FROM spawner AS study-production
+COPY --from=radar-pdf /pdf /opt/radar-pdf
+RUN test -x /usr/bin/prlimit && test -x /usr/sbin/chroot
+
+FROM spawner AS default

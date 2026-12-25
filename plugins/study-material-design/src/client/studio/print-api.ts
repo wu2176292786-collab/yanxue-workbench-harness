@@ -1,10 +1,13 @@
 import type { SheetItem, Fetch } from './sheet-api.ts'
 
-export type PrintMode = 'standard' | 'upscale' | 'ink' | 'physical'
+export type PrintMode = 'banner' | 'standard' | 'upscale' | 'ink' | 'physical'
 export type PrintTarget = { projectId: string; rowId: string; revision: number }
 export type PrintProof = PrintTarget & {
   mode: PrintMode
   pressAvailable?: boolean
+  modelText?: boolean
+  sourceWidth?: number
+  dualPress?: { cropHeight: number; maxTop: number; reason: string; compensate: boolean; large: boolean; hd?: boolean }
   label: string
   title: string
   proofId: string
@@ -37,21 +40,30 @@ async function send(
   signal: AbortSignal,
   proofId?: string,
   f: Fetch = fetch,
-  bleed?: number
+  bleed?: number,
+  dualTop?: number,
+  compensate = false,
+  dpi: 75 | 150 = 75
 ) {
   signal.throwIfAborted()
   if (!Number.isInteger(target.revision)) throw Error('清单版本缺失，请重新打开物料')
-  if (!input.size || input.size > 11 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(input.type))
-    throw Error('请使用 11 MiB 以内的 PNG 或 JPEG 素材')
+  if (!input.size || input.size > 16 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(input.type))
+    throw Error('请使用 16 MiB 以内的 PNG 或 JPEG 素材')
   const form = new FormData()
   form.set('file', input, 'source')
   form.set('mode', mode)
   form.set('expectedRevision', String(target.revision))
   form.set('printAction', bleed !== undefined ? 'press' : proofId ? 'save' : 'preview')
   if (bleed !== undefined) form.set('bleed', String(bleed))
+  if (dualTop !== undefined) {
+    if (dpi === 150) form.set('pressDpi', '150')
+    form.set('pressEngine', 'dual-v1')
+    form.set('dualTop', String(dualTop))
+    if (compensate) form.set('compensate', 'yes')
+  }
   if (proofId) {
     form.set('proofId', proofId)
-    if (bleed === undefined) form.set('checked', 'yes')
+    if (bleed === undefined || mode === 'banner') form.set('checked', 'yes')
   }
   const response = await f(
     '/study/api/projects/' +
@@ -113,10 +125,18 @@ export async function queuePress(
   proof: PrintProof,
   bleed: number,
   signal: AbortSignal,
-  f?: Fetch
+  f?: Fetch,
+  dualTop?: number,
+  dpi: 75 | 150 = 75
 ): Promise<NonNullable<SheetItem['press']>> {
-  if (proof.mode !== 'standard' || !proof.proofId) throw Error('请先核对原尺寸版')
-  const result = await send(proof, proof.input, 'standard', signal, proof.proofId, f, bleed)
+  if ((proof.mode !== 'standard' && !(proof.mode === 'banner' && dualTop === 0)) || !proof.proofId) throw Error('请先核对原尺寸版')
+  if (dualTop !== undefined && (!proof.dualPress || proof.dualPress.reason || bleed !== 3 ||
+    !Number.isInteger(dualTop) || dualTop < 0 || dualTop > proof.dualPress.maxTop))
+    throw Error('请重新核对增强选项与裁切范围')
+  if (dpi !== 75 && (dpi !== 150 || proof.mode !== 'banner' || !proof.dualPress?.hd))
+    throw Error('当前校样不支持高清印刷，请重新排版')
+  const result = await send(proof, proof.input, proof.mode, signal, proof.proofId, f, bleed, dualTop, proof.dualPress?.compensate, dpi)
+  if (dpi === 150 && result.job?.dpi !== dpi) throw Error('印刷分辨率未确认，请检查清单')
   if (!result.job?.id) throw Error('无法确认印刷任务')
   return result.job
 }

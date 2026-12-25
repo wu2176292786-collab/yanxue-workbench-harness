@@ -29,7 +29,7 @@ function collectTsFiles(dir) {
   return out;
 }
 
-/** 扫描所有 app.(get|post|patch|put|delete) 注册。返回 { literals, dynamics }。 */
+/** 扫描所有 app.(get|post|patch|put|delete|route) 注册。返回 { literals, dynamics }。 */
 function scanRoutes() {
   const literals = [];
   const dynamics = [];
@@ -39,7 +39,7 @@ function scanRoutes() {
     const lines = text.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const m = /app\.(get|post|patch|put|delete)\(/.exec(line);
+      const m = /app\.(get|post|patch|put|delete|route)\(/.exec(line);
       if (!m) continue;
       const lineNo = i + 1;
       // 单行字面量：app.get('/path'

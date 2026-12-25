@@ -1,0 +1,249 @@
+import { frameFor, supportsFit } from './framing.ts';
+import { palettes } from './palette.ts';
+import { activityLine, projectFacts, type Facts } from './factBindings.ts';
+import { randomUUID } from 'node:crypto';
+import { HttpError } from '../../errors.ts';
+import { defaultSizeIndex, MATERIAL_BY_ID } from '../materials.ts';
+import type { DeskCommands, DeskContext, DeskAsset } from './types.ts';
+
+export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
+export type ElementLayer = 'title' | 'activity' | 'date' | 'logo';
+export interface LayerStyle {
+  x: number;
+  y: number;
+  size: number;
+  align: 'left' | 'center' | 'right';
+  color: string;
+  font: 'sans' | 'serif';
+}
+export interface Design {
+  fit?: import('./framing.ts').Fit;
+  palette?: [string,string,string];
+  activity?: string;
+  date?: string;
+  logo?: AssetRef | null;
+  template?: 'ridge' | 'orbit' | 'folio';
+  styles?: Partial<Record<ElementLayer, LayerStyle>>;
+  title: string;
+  background: AssetRef | null;
+}
+export interface DesignVersion {
+  frame?: import('./framing.ts').Frame;
+  quantity?: number;
+  facts?: Facts;
+  version: number;
+  authorId: string;
+  createdAt: number;
+  design: Design;
+  blocked?: boolean;
+}
+export interface DeskItem {
+  id: string;
+  number: number;
+  rowId: string | null;
+  materialId: string;
+  sizeIndex: number;
+  quantity: number;
+  perStudent?: boolean;
+  name: string;
+  status: 'pending' | 'editing' | 'review' | 'locked';
+  versions: DesignVersion[];
+  removedAt: number | null;
+}
+export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!;
+export const current = (item: DeskItem) => item.versions.at(-1)!;
+
+export function items(state: DeskContext['state']) {
+  return (state.items ?? []) as DeskItem[];
+}
+
+export function getItem(ctx: DeskContext, itemId: unknown, version: unknown) {
+  const item = items(ctx.state).find(i => i.id === itemId && !i.removedAt);
+  if (!item) throw new HttpError(409, 'item_unavailable', '此件已移除或不属于当前项目');
+  if (version !== current(item).version) throw new HttpError(409, 'version_conflict', '此件已有新版本，请核对修改');
+  return item;
+}
+
+export function sourceCurrent(ctx:DeskContext,item:DeskItem) {
+  return !item.rowId || ctx.sheetRows.some(r=>r.id===item.rowId && r.materialId===item.materialId &&
+    r.quantity===item.quantity);
+}
+
+export function assertEditable(item: DeskItem) {
+  if (item.removedAt || (item.status !== 'pending' && item.status !== 'editing')) {
+    throw new HttpError(409, 'item_readonly', '此件暂不可修改，请核对审稿和定稿状态');
+  }
+}
+
+export function visible(assets: DeskAsset[], design: Design) {
+  return [design.background, design.logo].every(ref => !ref ||
+    assets.some(a => a.id === ref.id && a.ownerId === ref.ownerId && a.version === ref.version));
+}
+
+export function assertAssets(ctx: DeskContext, design: Design) {
+  if (!visible(ctx.assets, design)) {
+    throw new HttpError(409, 'asset_unavailable', '素材已变更或失去使用权限，请重新核对');
+  }
+}
+
+// 仅处理响应快照。不能把脱敏结果写回原历史。
+export function redactItems(state: DeskContext['state'], assets: DeskAsset[]) {
+  for (const item of items(state)) {
+    item.versions = item.versions.map(v => visible(assets, v.design) ? v : {
+      version: v.version, authorId: v.authorId, createdAt: v.createdAt, blocked: true,
+      design: {title: '', background: null},
+    });
+  }
+}
+
+function invalidDesign(): never {
+  throw new HttpError(400, 'invalid_design', '请核对模板、文字、图片及各层位置');
+}
+
+function readRef(ref: AssetRef | null | undefined) {
+  if (ref === null) return null;
+  if (!ref || typeof ref !== 'object') invalidDesign();
+  return {id: ref.id, version: ref.version, ownerId: ref.ownerId};
+}
+
+function readStyle(layer: ElementLayer, style: LayerStyle): LayerStyle {
+  const {x, y, size, align, color, font} = style;
+  if (![x,y,size].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 ||
+      size < 12 || size > (layer === 'logo' ? 500 : 200) ||
+      !['left','center','right'].includes(align) || !['serif','sans'].includes(font) ||
+      typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) invalidDesign();
+  return {x, y, size, align, color, font};
+}
+
+export function readDesign(ctx: DeskContext, input: unknown): Design {
+  const data = input as Partial<Design> | null;
+  if (typeof data?.title !== 'string' || data.title.length > 200) invalidDesign();
+  const design: Design = {title:data.title, background:readRef(data.background)};
+  if (data.fit!==undefined) {
+    if (!['safe','cover','inset'].includes(data.fit)) invalidDesign();
+    if (design.background) design.fit=data.fit;
+  }
+  if (data.logo !== undefined) design.logo = readRef(data.logo);
+  for (const key of ['date', 'activity'] as const) {
+    const value = data[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || value.length > 200) invalidDesign();
+    design[key] = value;
+  }
+  if (data.template !== undefined) {
+    if (!['ridge','orbit','folio'].includes(data.template)) invalidDesign();
+    design.template = data.template;
+  }
+  if (data.palette !== undefined) {
+    if (!Array.isArray(data.palette) || data.palette.length!==3 ||
+      data.palette.some(c=>typeof c!=='string' || !/^#[0-9a-f]{6}$/i.test(c))) invalidDesign();
+    design.palette=[...data.palette];
+  }
+  if (data.styles !== undefined) {
+    if (!data.styles || typeof data.styles !== 'object' || Array.isArray(data.styles)) invalidDesign();
+    design.styles = {};
+    for (const layer of ['title','activity','date','logo'] as const) {
+      const style = data.styles[layer];
+      if (style === undefined) continue;
+      if (!style || typeof style !== 'object') invalidDesign();
+      design.styles[layer] = readStyle(layer, style);
+    }
+  }
+  assertAssets(ctx, design);
+  return design;
+}
+
+export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) {
+  assertEditable(item);
+  assertAssets(ctx, current(item).design);
+  assertAssets(ctx, design);
+  const latest = projectFacts(ctx.brief);
+  const facts = {...(current(item).facts ?? latest)};
+  // 人工对齐简报的层也更新基准，其余层仍与原值比较，防止普通保存抹去待复核标记。
+  if (design.activity===activityLine(latest)) {
+    facts.school=latest.school;
+    facts.name=latest.name;
+  }
+  if (design.date===latest.activityDate) facts.activityDate=latest.activityDate;
+  if (design.fit && (!supportsFit(item.materialId) || (design.fit==='inset' && item.materialId!=='banner'))) invalidDesign();
+  const frame=frameFor(item,design) ?? (design.fit && design.fit!=='cover' ? ctx.measured : undefined);
+  if (design.fit && design.fit!=='cover' && item.materialId!=='badge' && !frame)
+    throw new HttpError(409,'frame_unavailable','无法测量底图，请重新选择或改用居中铺满');
+  const next = {...(frame ? {frame}:{}),facts,quantity:item.quantity,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
+  item.versions.push(next);
+  item.status = 'editing';
+  ctx.state.recentId = item.id;
+  return next;
+}
+
+// 副本使用独立编号，不继承原清单行、审批或定稿。旧库按人印制的胸牌从原版人数回填。
+export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,design:Design) {
+  itemCommands.createItem!(ctx,{materialId:item.materialId,sizeIndex:item.sizeIndex});
+  const copy=items(ctx.state).at(-1)!;
+  const count=Number(source.facts?.headcount);
+  copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
+  copy.perStudent=item.perStudent;
+  current(copy).quantity=copy.quantity;
+  if (source.facts) current(copy).facts=source.facts;
+  appendVersion({...ctx,measured:frameFor(item,design) ?? ctx.measured},copy,design);
+}
+
+export const itemCommands: DeskCommands = {
+  createItem(ctx, { materialId = 'poster', sizeIndex, rowId }) {
+    const material = typeof materialId === 'string' && ['poster','banner','badge','handbook'].includes(materialId)
+      && MATERIAL_BY_ID.get(materialId);
+    if (material && sizeIndex === undefined) sizeIndex = defaultSizeIndex(material);
+    if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex] ||
+        ((materialId === 'banner' || materialId === 'handbook') && sizeIndex !== defaultSizeIndex(material))) {
+      throw new HttpError(400, 'invalid_item', '请选择适用的物料和规格');
+    }
+    const all = items(ctx.state);
+    // 仅引用获准项目中的原行。独立新增与移除均不改写旧工作台清单或任务。
+    const row = ctx.sheetRows.find(r => r.id === rowId && r.materialId === material.id);
+    if (rowId != null && !row) throw new HttpError(400, 'invalid_row', '请核对来源清单');
+    if (row && all.some(i => i.rowId === row.id && !i.removedAt)) {
+      throw new HttpError(409, 'duplicate_row', '此行已有设计，请打开原稿');
+    }
+    const facts = projectFacts(ctx.brief);
+    const perStudent = !row && materialId==='badge' && ctx.brief.fields.headcount.confirmed &&
+      Number.isSafeInteger(Number(facts.headcount)) && Number(facts.headcount)>0;
+    const activity=activityLine(facts);
+    const design = {title:'',background:null,activity:activity.length<=200 ? activity : '',
+      date:facts.activityDate.length<=200 ? facts.activityDate : ''};
+    const quantity=row?.quantity ?? (perStudent ? Number(facts.headcount) : 1);
+    all.push({
+      id: randomUUID(), number: all.length + 1,
+      name: materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name,
+      materialId: material.id, sizeIndex,
+      rowId: row?.id ?? null, perStudent, quantity, status: 'pending', removedAt: null,
+      versions: [{version: 0, quantity, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
+    });
+    ctx.state.items = all;
+  },
+  removeItem(ctx, { itemId, version }) {
+    const item = getItem(ctx, itemId, version);
+    assertEditable(item);
+    assertAssets(ctx, current(item).design);
+    item.removedAt = ctx.now;
+    if (ctx.state.recentId === item.id) {
+      const remaining = items(ctx.state).filter(i => !i.removedAt && current(i).version > 0);
+      ctx.state.recentId = remaining.sort((a,b) => current(b).createdAt - current(a).createdAt)[0]?.id ?? null;
+    }
+  },
+  saveDraft(ctx, { itemId, version, design, expectedActorId }) {
+    if (expectedActorId !== undefined && expectedActorId !== ctx.access.actorId) {
+      throw new HttpError(403, 'actor_changed', '登录账号已变更');
+    }
+    const item=getItem(ctx,itemId,version);
+    const draft=readDesign(ctx,design);
+    const old=current(item).design.background;
+    if (!draft.fit && draft.background && supportsFit(item.materialId) &&
+      (old?.id!==draft.background.id || old.version!==draft.background.version || old.ownerId!==draft.background.ownerId)) {
+      draft.fit='safe';
+    }
+    if (!draft.palette && draft.template && draft.template!==current(item).design.template) {
+      draft.palette=palettes[draft.template];
+    }
+    appendVersion(ctx,item,draft);
+  },
+};

@@ -87,6 +87,18 @@ describeDb("instance lifecycle (fake runtime)", () => {
     // 与真实接线（src/index.ts 把 config.instances.owner 传给 DockerRuntime）
     // 对齐：runtime owner 默认跟随 config owner，runtimeOptions 显式传值时优先。
     const runtime = new FakeRuntime({ owner: config.instances.owner, ...runtimeOptions });
+    if (runtimeOptions.productionImage) {
+      const inspect = runtime.inspect.bind(runtime);
+      runtime.inspect = async id => {
+        const info = await inspect(id);
+        if (info && info.imageId === runtimeOptions.productionImage) {
+          info.labels["yx.study-profile"] = "study-production";
+          info.labels["yx.tenant-token-file"] = "1";
+          info.dataVolume = runtime.containers.get(id).spec.volumeName;
+        }
+        return info;
+      };
+    }
     const keys = new MockVirtualKeyIssuer();
     const manager = new InstanceManager({
       config,
@@ -174,6 +186,157 @@ describeDb("instance lifecycle (fake runtime)", () => {
     cleanups.push(() => next.shutdown());
     return next;
   }
+
+  const productionImage = "sha256:" + "4".repeat(64);
+  const productionSettings = {
+    YX_INSTANCE_IMAGE: productionImage,
+    YX_INSTANCE_PRODUCTION_IMAGE_ID: productionImage,
+    YX_INSTANCE_PRODUCTION_PLUGINS: "[]",
+    YX_INSTANCE_WEB_PROXY_TOKEN: "5".repeat(64),
+    YX_INSTANCE_PRODUCTION_CATALOG_TOKEN: "6".repeat(64),
+    YX_PLATFORM_CONFIG_TOKEN: "7".repeat(64),
+    YX_BROWSER_PROOF_KEY: "8".repeat(64),
+  };
+  const productionRuntime = { expertImage: true, productionImage };
+
+  test("production desktop separates two tenant sessions, credentials and volume mounts", async () => {
+    const { manager, runtime, keys, config } = await makeManager(productionSettings, productionRuntime);
+    const users = await Promise.all(["prodFirst001", "prodOther001"].map(key => makeUser(key)));
+    const outcomes = await Promise.all(users.map(user => manager.ensureInstance(user)));
+    const [first, second] = users.map(user => runtime.activeContainers().find(c => c.spec.tenantId === user.tenantId));
+    assert.notEqual(first.spec.volumeName, second.spec.volumeName);
+    assert.notEqual(first.spec.env.YX_GATEWAY_VIRTUAL_KEY, second.spec.env.YX_GATEWAY_VIRTUAL_KEY);
+    for (const [index, { spec }] of [first, second].entries()) {
+      const { env } = spec;
+      assert.equal(env.YX_STUDY_PRODUCTION, "1");
+      assert.equal(env.YX_PLATFORM_CONFIG_TOKEN, productionSettings.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN);
+      assert.equal(env.YX_STUDY_API_BASE, config.instances.studyApiBase);
+      assert.equal(env.YX_EXPERT_PILOT_BINDINGS, undefined);
+      assert.equal(env.YX_EXPERT_PILOT_TOKEN, undefined);
+      const claims = verifyTenantToken(env.YX_TENANT_TOKEN, config.instances);
+      assert.equal(claims.sub, users[index].tenantId);
+      assert.equal(claims.inst, outcomes[index].instance.id);
+    }
+    await assert.rejects(manager.ensureInstance({ ...users[0], tenantId: users[1].tenantId }));
+    const exp = verifyTenantToken(first.spec.env.YX_TENANT_TOKEN, config.instances).exp;
+    await manager.renewTenantTokens((exp+1)*1000);
+    assert.equal(verifyTenantToken(first.tenantTokens.at(-1),config.instances,exp+1).sub, users[0].tenantId);
+    first.spec.volumeName = second.spec.volumeName;
+    const restarted = await restartManager(manager, runtime, keys, productionSettings);
+    await assert.rejects(restarted.ensureInstance(users[0]));
+    assert.equal((await restarted.ensureInstance(users[1])).created, false);
+    assert.equal(runtime.activeContainers().length, 2);
+  });
+
+  test("production desktop canary keeps ordinary defaults and does not authorize a stale profile", async () => {
+    const user = await makeUser("prodPinned01");
+    const peer = await makeUser("prodNormal01");
+    const canary = { ...productionSettings, ...pin(user, "4"), YX_INSTANCE_IMAGE: "ordinary:test" };
+    const { manager, runtime, keys } = await makeManager(canary, productionRuntime);
+    await manager.ensureInstance(user);
+    await manager.ensureInstance(peer);
+    const active = runtime.createsForTenant(user.tenantId)[0];
+    const normal = runtime.createsForTenant(peer.tenantId)[0];
+    assert.equal(active.spec.env.YX_STUDY_PRODUCTION, "1");
+    assert.equal(normal.spec.env.YX_STUDY_PRODUCTION, undefined);
+    assert.equal(normal.spec.env.YX_PLATFORM_CONFIG_TOKEN, productionSettings.YX_PLATFORM_CONFIG_TOKEN);
+    const next = await restartManager(manager, runtime, keys, {});
+    await assert.rejects(next.ensureInstance(user));
+    assert.equal((await next.ensureInstance(peer)).created, false);
+    await next.stopInstance(user.userId);
+    await next.ensureInstance(user);
+    assert.equal(runtime.createsForTenant(user.tenantId).at(-1).spec.volumeName, active.spec.volumeName);
+  });
+
+  test("production desktop refuses wrong image labels before starting and missing expert catalog before routing", async () => {
+    for (const [key, runtimeOptions] of [["prodLabel001", {}], ["prodCards001", { productionImage }]]) {
+      const user = await makeUser(key);
+      const { manager, runtime } = await makeManager(productionSettings, runtimeOptions);
+      await assert.rejects(manager.ensureInstance(user));
+      const [created] = runtime.createsForTenant(user.tenantId);
+      if (!runtimeOptions.productionImage) assert.equal(runtime.containers.get(created.id).running, false);
+      assert.equal(manager.getRuntimeSession(created.spec.instanceId), null);
+      await manager.shutdown();
+    }
+  });
+
+  test("production prewarm validates a real tenant before adoption and preserves its volume across restarts", async t => {
+    const { createServer } = await import("node:http");
+    let auth;
+    const backend = createServer((req,res) => {
+      auth = req.headers.authorization;
+      res.end(JSON.stringify({ active:false,jobs:[] }));
+    });
+    await new Promise(resolve => backend.listen(0,"127.0.0.1",resolve));
+    t.after(() => backend.close());
+    const settings = { ...productionSettings, YX_PREWARM_SIZE: "1", YX_MAX_INSTANCES: "1",
+      YX_INSTANCE_STUDY_API_BASE: "http://127.0.0.1:" + backend.address().port };
+    const { manager, runtime, config } = await makeManager(settings, productionRuntime);
+    await manager.prewarmNow();
+    const [warm] = runtime.activeContainers();
+    assert.equal(warm.spec.env.YX_STUDY_PRODUCTION, "1");
+    assert.equal(warm.spec.env.YX_TENANT_TOKEN, undefined);
+    assert.equal(warm.spec.env.YX_PLATFORM_CONFIG_TOKEN, productionSettings.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN);
+    const user = await makeUser("prodWarm0001");
+    const outcome = await manager.ensureInstance(user);
+    assert.equal(outcome.instance.id, warm.spec.instanceId);
+    assert.equal(auth, 'Bearer ' + warm.tenantTokens.at(-1));
+    assert.equal(verifyTenantToken(warm.tenantTokens.at(-1),config.instances).sub,user.tenantId);
+    await manager.stopInstance(user.userId);
+    await manager.ensureInstance(user);
+    const [cold] = runtime.activeContainers();
+    assert.equal(cold.spec.volumeName, warm.spec.volumeName);
+    assert.equal(cold.spec.env.YX_TENANT_ID, user.tenantId);
+  });
+
+  test("production never injects a warm token into a different image or tenant", async () => {
+    const { manager, runtime } = await makeManager({
+      ...productionSettings, YX_PREWARM_SIZE: "1", YX_MAX_INSTANCES: "1",
+    }, productionRuntime);
+    await manager.prewarmNow();
+    const [warm] = runtime.activeContainers();
+    const user = await makeUser("prodBadWarm1");
+    await assert.rejects(manager.ensureInstance({ ...user, tenantId: "t_other" }), /权限|forbidden|无权/);
+    assert.equal(warm.running, true);
+    warm.spec.image = "sha256:" + "5".repeat(64);
+    const result = await manager.ensureInstance(user);
+    assert.notEqual(result.instance.id, warm.spec.instanceId);
+    assert.equal(warm.tenantTokens, undefined);
+    assert.equal(warm.removed, true);
+  });
+
+  test("production blocks a missing or substituted existing volume before boot", async () => {
+    const { manager, runtime } = await makeManager(productionSettings, productionRuntime);
+    const user = await makeUser("prodVolume01");
+    const { instance } = await manager.ensureInstance(user);
+    await manager.stopInstance(user.userId);
+    const [original] = runtime.createsForTenant(user.tenantId);
+    await runtime.removeVolume(original.spec.volumeName);
+    await assert.rejects(manager.ensureInstance(user));
+    assert.equal(await runtime.volumeExists(original.spec.volumeName), false);
+    const other = "yx-prewarm-inst_aaaaaaaaaaaaaaaa-data";
+    await runtime.ensureVolume(other);
+    await pool.query("UPDATE instances SET volume_name=$1 WHERE id=$2", [other, instance.id]);
+    await assert.rejects(manager.ensureInstance(user));
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 1);
+    assert.equal(await runtime.volumeExists(other), true);
+  });
+
+  test("production pool never removes another volume if a stale container cannot be inspected", async () => {
+    const user = await makeUser("prodPoolFail");
+    const { manager, runtime } = await makeManager({
+      ...productionSettings, ...pin(user, "4"), YX_MAX_INSTANCES: "1", YX_PREWARM_SIZE: "1",
+      YX_INSTANCE_QUEUE_WAIT_SECONDS: "1",
+    }, productionRuntime);
+    await manager.prewarmNow();
+    const [warm] = runtime.activeContainers();
+    const foreignVolume = "yx-tenant-t_other-data";
+    await runtime.ensureVolume(foreignVolume);
+    await pool.query("UPDATE instances SET container_id=NULL, volume_name=$1 WHERE id=$2", [foreignVolume, warm.spec.instanceId]);
+    await assert.rejects(manager.ensureInstance(user), /资源紧张/);
+    assert.equal(await runtime.volumeExists(foreignVolume), true);
+    assert.equal(warm.running, true);
+  });
 
   test("desk token survives a pinned restart only on the matching original volume", async () => {
     const user = await makeUser("deskTest0001");

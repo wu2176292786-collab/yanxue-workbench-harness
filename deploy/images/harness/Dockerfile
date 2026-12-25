@@ -79,7 +79,7 @@ RUN node /tmp/patch-session-reopen.mjs /src/runtime/node_modules/@deepseek-ai/ds
 
 COPY deploy/images/harness/patch-experts.mjs /tmp/patch-experts.mjs
 ARG STUDY_PROFILE=study-lite
-RUN case "$STUDY_PROFILE" in study-lite) : ;; study-experts) node /tmp/patch-experts.mjs /src/runtime/node_modules/@deepseek-ai ;; *) exit 1 ;; esac
+RUN case "$STUDY_PROFILE" in study-lite) : ;; study-experts|study-production) node /tmp/patch-experts.mjs /src/runtime/node_modules/@deepseek-ai ;; *) exit 1 ;; esac
 
 # 分栏拖拽 120fps 零重排修复（原 spawner 在线补丁的 canonical 构建期归属）：
 # 上游 dsh-client-ui-layout 各发布版本都没有等价修复，按锚点改 runtime 里的
@@ -88,7 +88,9 @@ COPY deploy/images/harness/patch-smooth-drag.mjs /tmp/patch-smooth-drag.mjs
 RUN node /tmp/patch-smooth-drag.mjs /src/runtime/node_modules/@deepseek-ai/dsh-client-ui-layout/lib/client.js
 
 # 2) 研学插件：构建 lib/（tsdown）。package-lock 保证可复现。
-COPY deploy/profiles/${STUDY_PROFILE}/package.json ./deploy/profiles/study-lite/
+COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
+COPY deploy/profiles/study-experts /tmp/experts-profile
+RUN if [ "$STUDY_PROFILE" != study-lite ]; then cp /tmp/experts-profile/package.json /tmp/experts-profile/pnpm-lock.yaml ./deploy/profiles/study-lite/; fi
 COPY services/spawner/scripts/study-plugins.mjs ./services/spawner/scripts/
 RUN node services/spawner/scripts/study-plugins.mjs > /tmp/study-plugins
 COPY plugins ./plugins
@@ -116,8 +118,6 @@ RUN mkdir -p /export/plugins \
 # 供应链固定（2026-12-22，工作包 2-4）：pnpm-lock.yaml 进仓库，--frozen-lockfile
 # 安装——dsh-image-gen 与其唯一运行时依赖 undici 的版本与 integrity 哈希全部固定，
 # 上游重发同名版本或锁文件与 package.json 漂移时构建失败，不再每次重新解析。
-COPY deploy/profiles/study-lite ./deploy/profiles/study-lite
-COPY deploy/profiles/${STUDY_PROFILE}/package.json deploy/profiles/${STUDY_PROFILE}/pnpm-lock.yaml ./deploy/profiles/study-lite/
 # pnpm 写的 .pnpm-workspace-state 是 0600；入口脚本要以非 root 复制整个
 # profile 到 /data，必须让运行用户可读。
 # npmjs 直连在国内云上仅约 50KB/s（31MB 的 dsh-image-gen 要 10 分钟以上）；
@@ -220,7 +220,7 @@ COPY --from=export /src/deploy/profiles/study-lite /opt/harness/deploy/profiles/
 # 镜像内副本保证实例与后端短暂断连时模板卡片仍能渲染。
 COPY template-refs /opt/harness/template-refs
 COPY --from=export /src/deploy/images/harness/entrypoint.mjs /src/deploy/images/harness/user-layer.mjs /opt/harness/bin/
-COPY deploy/images/harness/plugin-controls.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
+COPY deploy/images/harness/plugin-controls.mjs deploy/images/harness/production.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
 # 生图能力表：全仓库唯一的一份（研学后端与模板中心读的是同一个文件），入口脚本
 # 从同目录读它来生成 openaiCompatSizes。漏了这一行实例仍能启动，但不会下发比例表。
 COPY study-mock/server/src/image-model-capabilities.json /opt/harness/bin/image-model-capabilities.json
@@ -252,6 +252,7 @@ ENV NODE_ENV=production \
     YX_MANUAL_OUTPUT_DIR=/data/manual
 
 ARG STUDY_PROFILE=study-lite
+RUN printf '%s\n' "$STUDY_PROFILE" > /opt/harness/bin/study-profile
 ENV YX_EXPERT_PROFILE=${STUDY_PROFILE}
 LABEL yx.study-profile="${STUDY_PROFILE}"
 USER harness

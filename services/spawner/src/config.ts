@@ -11,6 +11,7 @@
  * 网关密钥托管配置见 src/gateway/config.ts（M2 所有权，本任务不改）。
  */
 
+import { readPins, type ProductionProfile } from "./platform/production.ts";
 import { readPilot, type DeskPilot } from "./platform/desk-pilot.ts";
 import { DEFAULT_RADAR_CONFIG, type RadarConfig } from "./radar/engine.ts";
 
@@ -46,6 +47,7 @@ export interface InstanceConfig {
   image: string;
   /** 单账号灰度，仅影响新建容器。两项均未配置时关闭。 */
   deskPilot: DeskPilot | null;
+  production?: ProductionProfile;
   canary: Readonly<{ userId: string; imageId: string;
     pilot?: { browserProofKey: string; studyApiBase: string; tenantTokenSecret: string; bindings: string } }> | null;
   /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
@@ -607,7 +609,29 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   }
   const webProxyToken = env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim() || platformToken;
 
+  const imageId = env.YX_INSTANCE_PRODUCTION_IMAGE_ID?.trim();
+  const catalogToken = env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim();
+  const pins = env.YX_INSTANCE_PRODUCTION_PLUGINS?.trim();
+  const studyApiBase = (env.YX_INSTANCE_STUDY_API_BASE?.trim() || "http://study-backend:8896").replace(/\/+$/, "");
+  let production: ProductionProfile | undefined;
+  if (imageId || catalogToken || pins) {
+    const proof = env.YX_BROWSER_PROOF_KEY?.trim();
+    const plugins = readPins(pins ?? "");
+    const base = URL.canParse(studyApiBase) && new URL(studyApiBase);
+    const secrets = [catalogToken, proof, platformToken, tenantTokenSecret, sessionSecret, webProxyToken];
+    if (!imageId || !/^sha256:[a-f0-9]{64}$/.test(imageId) ||
+        (imageId !== instanceImage && imageId !== canary?.imageId) || deskPilot || canary?.pilot ||
+        !base || !["http:", "https:"].includes(base.protocol) || base.origin !== studyApiBase ||
+        base.hostname.replace(/\.$/, "") === "study-pilot" || !plugins || !platformToken ||
+        !catalogToken || !/^[a-f0-9]{64}$/.test(catalogToken) || !proof || !/^[a-f0-9]{64,128}$/.test(proof) ||
+        !/^[a-f0-9]{64}$/.test(webProxyToken) || secrets.length !== new Set(secrets).size ||
+        plugins.some(p => secrets.includes(p.sha256))) {
+      add("YX_INSTANCE_PRODUCTION 需要固定镜像、独立凭据、正式项目服务及已核对的插件清单，不能混用试点配置");
+    } else production = { imageId, catalogToken, plugins };
+  }
+
   const instances: InstanceConfig = {
+    production,
     image: instanceImage,
     canary,
     deskPilot,
@@ -634,7 +658,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
     imageGatewayBaseUrl: (env.YX_INSTANCE_IMAGE_GATEWAY_BASE_URL?.trim() || "http://gateway:4000/v1").replace(/\/+$/, ""),
     studioBackground: env.YX_STUDIO_BACKGROUND === "on" && Boolean(platformToken),
     studioBackgroundConcurrency: parseInteger(env, "YX_STUDIO_BACKGROUND_CONCURRENCY", 1, { add }, 1, 3),
-    studyApiBase: (env.YX_INSTANCE_STUDY_API_BASE?.trim() || "http://study-backend:8896").replace(/\/+$/, ""),
+    studyApiBase,
     deckApiBase: (env.YX_DECK_API_BASE?.trim() || "http://172.32.40.2:8080/internal/photo-deck").replace(/\/+$/, ""),
     studyTenantHeader: env.YX_STUDY_TENANT_HEADER?.trim() || "authorization",
     tenantTokenSecret,

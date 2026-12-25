@@ -31,41 +31,103 @@ export const SHELL_CSS = `
 [data-study-shell] h1,[data-study-shell] h2,[data-study-shell] h3,[data-study-shell] h4 { letter-spacing:-0.37px; line-height:1.15 }
 [data-study-shell] :focus-visible { outline:2px solid rgba(143,180,232,.72); outline-offset:2px }
 
-/* 左栏：浅蓝灰渐变上的磨砂玻璃板；导航每项都是独立玻璃胶囊 */
-.st-side {
-  height:calc(100% - 20px); width:calc(100% - 20px); margin:10px; border-radius:24px;
-  background:
-    radial-gradient(120% 55% at 20% 0%, rgba(168,197,238,.30), transparent 62%),
-    radial-gradient(90% 40% at 100% 100%, rgba(143,180,232,.16), transparent 60%),
-    linear-gradient(180deg, #f8fafd 0%, #eef2f9 55%, #e9eef6 100%);
-  border:1px solid rgba(255,255,255,.78);
-  box-shadow:0 1px 2px rgba(56,84,130,.10), 0 18px 44px -26px rgba(70,110,170,.38), inset 0 1px 0 rgba(255,255,255,.92);
-  display:flex; flex-direction:column; padding:18px 14px 14px; overflow:hidden; gap:6px;
-  -webkit-backdrop-filter:blur(22px) saturate(1.35); backdrop-filter:blur(22px) saturate(1.35);
+/* 左侧导航使用宿主分配的列宽，标题和设置固定，仅中间菜单滚动。 */
+.st-side[data-study-shell] {
+  --nav-fg:#34445c; --nav-icon:#61738d; --nav-blue:#2556ca; --nav-line:#e2e8f0;
+  width:100%; height:100%; min-height:0; display:flex; flex-direction:column;
+  background:#f8fafd; color:var(--nav-fg); overflow:hidden;
+  container:study-sidebar / size;
 }
-.st-brand { display:flex; align-items:center; gap:12px; padding:4px 6px 20px; flex:none }
-.st-brand-mark { width:46px; height:46px; border-radius:14px; display:grid; place-items:center; flex:none;
-  background:var(--st-glass-fill); border:1px solid rgba(255,255,255,.9);
-  box-shadow:0 1px 2px rgba(56,84,130,.10), 0 8px 18px -12px rgba(70,110,170,.30), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -1px 0 rgba(84,116,166,.10);
-  -webkit-backdrop-filter:blur(16px) saturate(1.3); backdrop-filter:blur(16px) saturate(1.3) }
-.st-brand b { display:block; font-size:22px; font-weight:700; letter-spacing:-0.5px }
-.st-brand small { display:block; font-size:12.5px; color:var(--st-sub); margin-top:3px; letter-spacing:0 }
-.st-nav { all:unset; display:flex; align-items:center; gap:12px; height:44px; padding:0 14px; border-radius:99999px; font-size:15px; font-weight:500; color:var(--st-text); cursor:pointer; flex:none;
-  background:var(--st-glass-fill); border:1px solid var(--st-glass-edge);
-  box-shadow:var(--st-shadow-sm), var(--st-glass-hi), var(--st-glass-lo);
-  -webkit-backdrop-filter:blur(16px) saturate(1.3); backdrop-filter:blur(16px) saturate(1.3);
-  transition:background .16s,color .16s,box-shadow .16s,border-color .16s }
-.st-nav:hover { background:linear-gradient(180deg, rgba(255,255,255,.96), rgba(244,248,254,.74)); border-color:rgba(143,180,232,.45); box-shadow:var(--st-shadow), var(--st-glass-hi) }
-.st-nav[aria-current="page"] {
-  background:var(--st-glass-blue); color:var(--st-accent-ink); font-weight:600; border-color:rgba(255,255,255,.62);
-  box-shadow:var(--st-shadow-blue), inset 0 1px 0 rgba(255,255,255,.9), inset 0 -1px 0 rgba(106,155,224,.18)
+.st-side .st-brand {
+  flex:none; min-width:0; display:flex; align-items:center; gap:10px; padding:21px 15px 20px 21px;
 }
-.st-nav-sub { background:rgba(255,255,255,.42); border-color:rgba(255,255,255,.62); box-shadow:0 1px 2px rgba(56,84,130,.05), inset 0 1px 0 rgba(255,255,255,.72); font-weight:400 }
-.st-nav-sub:hover { background:rgba(255,255,255,.72); border-color:rgba(143,180,232,.4); box-shadow:0 1px 2px rgba(56,84,130,.06), 0 8px 18px -14px rgba(70,110,170,.26), inset 0 1px 0 rgba(255,255,255,.8) }
-.st-nav svg { width:19px; height:19px; flex:none }
-/* 设置与模型：比主导航更大、更醒目，固定在导航区 */
-.st-settings { height:56px; font-size:17px; font-weight:700; gap:13px; padding:0 17px; margin:4px 0 2px; letter-spacing:-0.2px; box-shadow:var(--st-shadow), var(--st-glass-hi), var(--st-glass-lo) }
-.st-settings svg { width:24px; height:24px; color:var(--st-accent-text) }
+.st-side .st-brand-mark {
+  display:grid; place-items:center; flex:none; width:39px; height:39px;
+  border:1px solid var(--nav-line); border-radius:12px; background:#fff;
+}
+.st-side .st-brand-mark img {
+  width:33px; height:33px; object-fit:contain;
+  filter:grayscale(1) sepia(1) hue-rotate(176deg) saturate(.62) brightness(1.02);
+}
+.st-side .st-brand-text { display:flex; flex-direction:column; min-width:0; align-items:flex-start; gap:4px }
+.st-side .st-brand-word {
+  width:109px; max-width:100%; height:22px; object-fit:contain; object-position:left;
+  mix-blend-mode:multiply; filter:grayscale(1) contrast(1.06);
+}
+.st-side .st-brand-text small {
+  max-width:100%; color:#61718a; font-size:12px; line-height:16px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.st-side .st-nav, .st-side .st-side-toggle {
+  all:unset; box-sizing:border-box; cursor:pointer; flex:none; display:flex; align-items:center;
+  border-radius:9px; user-select:none; -webkit-user-select:none; touch-action:manipulation;
+  transition:background-color .14s ease,color .14s ease;
+}
+.st-side .st-side-toggle { margin-left:auto; width:32px; height:32px; justify-content:center; color:var(--nav-icon) }
+.st-side .st-side-toggle svg { width:19px; height:19px }
+.st-side .st-side-list {
+  flex:1 1 auto; min-height:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain;
+  padding:0 14px 10px; scroll-padding-block:8px; scrollbar-width:thin; scrollbar-color:#c8d3e2 transparent;
+}
+.st-side .st-side-heading {
+  color:#5f7189; font-size:12px; font-weight:500; letter-spacing:.07em; line-height:18px;
+  padding:22px 14px 8px;
+}
+.st-side .st-side-entry:first-child .st-side-heading { padding-top:6px }
+.st-side .st-side-entry + .st-side-entry { margin-top:3px }
+.st-side .st-nav {
+  position:relative; width:100%; gap:12px; padding:0 13px; height:43px; color:var(--nav-fg);
+  line-height:1.45; font-size:15px; font-weight:500; text-align:left;
+}
+.st-side .st-nav span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-autospace:ideograph-alpha }
+.st-side .st-nav svg { width:22px; height:22px; flex:none; color:var(--nav-icon) }
+.st-side .st-nav[aria-current="page"] { background:#e4edff; color:var(--nav-blue); font-weight:600 }
+.st-side .st-nav[aria-current="page"]::before {
+  content:""; position:absolute; left:0; top:calc(50% - 9px); width:3px; height:18px;
+  background:currentColor; border-radius:3px;
+}
+.st-side .st-nav[aria-current="page"] svg { color:inherit; stroke-width:1.9 }
+.st-side .st-side-footer { margin:0 14px; padding:11px 0 max(14px,env(safe-area-inset-bottom)); border-top:1px solid var(--nav-line); flex:none }
+.st-side[data-rail] .st-brand { padding:17px 0; justify-content:center }
+.st-side[data-rail] .st-brand-mark, .st-side[data-rail] .st-brand-text, .st-side[data-rail] .st-nav span { display:none }
+.st-side[data-rail] .st-side-toggle { margin:0; width:40px; height:40px }
+.st-side[data-rail] .st-side-list { padding:0 6px 6px; scrollbar-width:none }
+.st-side[data-rail] .st-side-heading { padding:0; height:1px; margin:13px 8px; overflow:hidden; background:var(--nav-line); font-size:0 }
+.st-side[data-rail] .st-side-entry:first-child .st-side-heading { display:none }
+.st-side[data-rail] .st-nav { justify-content:center; padding:0; height:42px }
+.st-side[data-rail] .st-side-footer { margin:0 6px }
+@media (hover:hover) {
+  .st-side .st-side-toggle:hover, .st-side .st-nav:not([aria-current]):hover { background:#edf1f7; color:#162944 }
+  .st-side .st-nav:not([aria-current]):hover svg { color:#354965 }
+  .st-side .st-nav[aria-current]:hover { background:#dce8ff }
+}
+.st-side .st-side-toggle:active, .st-side .st-nav:active { background:#dce6f6 }
+.st-side .st-nav:focus-visible, .st-side .st-side-toggle:focus-visible { outline:2px solid var(--nav-blue); outline-offset:-2px }
+@container study-sidebar (max-height:710px) {
+  .st-side .st-brand { padding-block:12px }
+  .st-side .st-side-heading { padding-block:13px 5px }
+  .st-side .st-nav { height:39px }
+  .st-side .st-side-entry + .st-side-entry { margin-top:2px }
+  .st-side .st-side-footer { padding-block:7px max(8px,env(safe-area-inset-bottom)) }
+}
+@container study-sidebar (max-height:595px) {
+  .st-side .st-brand, .st-side[data-rail] .st-brand { padding-block:6px }
+  .st-side .st-side-entry:first-child .st-side-heading { display:none }
+  .st-side .st-side-heading, .st-side[data-rail] .st-side-heading { margin:7px 9px; height:1px; padding:0; font-size:0; background:var(--nav-line); overflow:hidden }
+}
+@container study-sidebar (max-width:250px) {
+  .st-side:not([data-rail]) .st-brand { padding-inline:14px 8px; gap:8px }
+  .st-side .st-brand-text small { display:none }
+}
+@media (pointer:coarse) {
+  .st-side .st-nav, .st-side .st-side-toggle { min-width:40px; min-height:44px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .st-side .st-nav, .st-side .st-side-toggle { transition:none }
+}
+@media (forced-colors:active) {
+  .st-side .st-nav[aria-current="page"] { outline:2px solid Highlight; outline-offset:-3px }
+}
 /* 最近对话入口（顶栏 tab 区）与玻璃弹层 */
 .st-tab-actions { margin-left:auto; display:flex; align-items:center; gap:8px; flex:none }
 .st-newchat-btn { all:unset; display:inline-flex; align-items:center; justify-content:center; gap:7px; height:34px; padding:0 14px; border-radius:99999px; font-size:14px; font-weight:600; color:var(--st-accent-ink); cursor:pointer; flex:none;
@@ -111,8 +173,6 @@ export const SHELL_CSS = `
 .st-recent-pop-empty > svg { width:30px; height:30px; color:#9db6d8; margin-bottom:2px }
 .st-recent-pop-empty b { font-size:14px; font-weight:600; color:var(--st-text) }
 .st-recent-pop-empty span { font-size:12.5px; line-height:1.5; max-width:230px }
-.st-plugsec { flex:none; display:flex; flex-direction:column; gap:4px; margin-top:auto }
-.st-brand-mark svg { width:30px; height:30px }
 .st-grow { flex:1; min-height:12px }
 .st-foot { display:flex; align-items:center; gap:12px; background:var(--st-glass-fill-soft); border:1px solid var(--st-glass-edge); border-radius:20px; padding:14px; font-size:14px; font-weight:600; color:var(--st-text); box-shadow:var(--st-shadow-sm), var(--st-glass-hi) }
 .st-foot small { display:block; font-weight:400; color:var(--st-sub); font-size:12px; margin-top:2px }
@@ -492,12 +552,6 @@ export const EXECUTION_CANVAS_CSS = `
 .xc-root .insp-swatch { box-shadow:none }
 .xc-root .insp-use { border-radius:99999px; background:#eaf1fb; color:#3c5f8e }
 .xc-root .insp-heart[data-on="true"] { color:#d70015 }
-.st-brand-mark img { width: 34px; height: 34px; object-fit: contain;
-  /* 官方标志原色含橙，按 P8 规约去橙改蓝灰：灰阶后做轻微蓝调 */
-  filter: grayscale(1) sepia(1) hue-rotate(176deg) saturate(.62) brightness(1.02) }
-.st-brand-text { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
-.st-brand-word { height: 22px; width: auto; object-fit: contain; mix-blend-mode: multiply; filter: grayscale(1) contrast(1.06) }
-.st-brand-text small { color: var(--st-sub); font-size: 12px; letter-spacing: 0 }
 .st-avatar--menu { position: relative }
 .st-avatar-btn { display: flex; align-items: center; gap: 7px; background: none; border: 0; cursor: pointer; padding: 3px 6px; border-radius: 9px; font: inherit; color: inherit }
 .st-avatar-btn:hover { background: rgba(30,60,120,.07) }

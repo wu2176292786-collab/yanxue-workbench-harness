@@ -65,13 +65,13 @@ try {
     process.exit(1)
   }
 
-  if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
+  if (['study-experts', 'study-production'].includes(process.env.YX_EXPERT_PROFILE)) {
     const response = await fetch(`${base}/study-experts/catalog`, {redirect:'error', headers:{cookie}, signal:timeout})
     const cards = response.ok && await response.json()
     const expected = ['resource-coordinator','cost-estimator','planning-designer','course-designer',
       'handbook-designer','safety-reviewer','material-designer']
     if (!Array.isArray(cards) || cards.length !== expected.length ||
-        !expected.every(id => cards.some(card => card.id === id && card.version))) throw Error('试点专家目录不完整')
+        !expected.every(id => cards.some(card => card.id === id && card.version))) throw Error('工作台专家目录不完整')
   }
   process.stdout.write('ok\n')
 } catch (error) {

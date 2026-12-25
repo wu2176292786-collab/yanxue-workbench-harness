@@ -10,6 +10,8 @@ import { CreditsPill } from './credits/CreditsPill.tsx'
 import { PAGE_CSS } from './page-css.ts'
 import { CONTEXT_HUB_CARDS_CSS } from './pages/context-hub.css.ts'
 import { MATERIAL_STUDIO_CSS } from './studio/studio.css.ts'
+import { MaterialDesk, studioSource } from './studio/MaterialDesk.tsx'
+import { OPEN_DESK, requestDesk } from './desk/entry.ts'
 import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudySettingsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
@@ -114,6 +116,14 @@ export function apply(ctx: Context): void {
     return () => window.removeEventListener('study:open-planning-project', onOpen)
   }, 'study: shared project navigation')
   const select = (panelId: string | null) => { navigation.cancel(); c.layout.selectPanel(panelId) }
+  ctx.effect(() => {
+    const onOpen = (event: Event) => {
+      requestDesk(event)
+      select('study-material-studio')
+    }
+    window.addEventListener(OPEN_DESK, onOpen)
+    return () => window.removeEventListener(OPEN_DESK, onOpen)
+  }, 'study: open project material desk')
   const openSession = (sessionId: string) => { navigation.cancel(); c.uiWorkspace.openSession(sessionId); rememberStudySession(sessionId) }
   /** 从工作台面板进入会话：先退出面板，再打开已有会话（恢复 sessionId，不新建）。 */
   const openConversation = (sessionId: string) => { select(null); openSession(sessionId) }
@@ -155,7 +165,7 @@ export function apply(ctx: Context): void {
     if (disposeStudySidebar) return
     disposeStudySidebar = c.slots.inject('sidebar', () => c.slots.register({
       name: 'sidebar', priority: SHADOW,
-      inject: () => ({ hooks: { panelInfo: c.layout.panelInfo }, select, openSettings }),
+      inject: () => ({ hooks: { panelInfo: c.layout.panelInfo }, select, openSettings, toggleSidebar: () => c.layout.toggleSidebar() }),
     }, StudySidebar))
   }
   // 平台账号接管：宿主账号菜单的「登录」走 DeepSeek 账号体系，本部署没有该后端、
@@ -236,7 +246,7 @@ export function apply(ctx: Context): void {
   }))
   c.slots.inject('conversation.hero.brand.mark', () => c.slots.register({ name: 'conversation.hero.brand.mark' }, () => BrandMark({ size: 56 })))
 
-  // 主区页面。生成工作台与批量生成页已下线：一切生图在对话里用 image-gen 完成。
+  // 主区页面。物料设计台可切回图像插件提供的工作台。
   const page = (key: string, component: unknown, extra: Record<string, unknown> = {}) => c.slots.inject('main', () => c.slots.register({ name: 'main', key, inject: () => ({ select, ...extra }) }, component))
   page('study-dashboard', WorkspacePage, {
     hooks: { sessionList: c.sessions.list },
@@ -244,6 +254,11 @@ export function apply(ctx: Context): void {
     openSession: openConversation,
     newSession,
     startPrompt,
+  })
+  const workspaces = c.get('workspaces')?.list
+  page('study-material-studio', MaterialDesk, {
+    studio: studioSource(c.slots),
+    hooks: { sessionList: c.sessions.list, ...(workspaces ? { workspaceList: workspaces } : {}) },
   })
   page('study-projects', StudyProjectsPage, { openProject: openFromPage, hooks: { sessionList: c.sessions.list } })
   // 模板中心需要注入能力：把提示词包写回当前会话的输入框。
@@ -269,7 +284,7 @@ export function apply(ctx: Context): void {
   )
   page('study-settings', StudySettingsPage, { theme: c.theme, useThemeRevision })
   for (const item of NAV) {
-    // 'requires' 项的页面由对应插件注册，这里不放占位页。
+    // 依赖插件的入口不放占位页。
     if (item.id && !('requires' in item) && !['study-dashboard', 'study-projects', 'study-templates', 'study-assets', 'study-team', 'study-org'].includes(item.id)) {
       page(item.id, (props: { select: (id: string | null) => void }) => ComingSoon({ title: item.label, select: props.select }))
     }

@@ -155,11 +155,29 @@ test('两个项目同时发送，模型分别收到本会话的历史、专家�
   })
 })
 
-test('仅灰度镜像同时启用专家客户端与宿主，发送请求必须经过版本匹配的接入层', async () => {
+test('生产专家不接收评测绑定或目录覆盖，普通与专家请求均无需评测会话', async t => {
+  const previous = process.env.YX_EXPERT_PROFILE
+  t.after(() => {
+    if (previous === undefined) delete process.env.YX_EXPERT_PROFILE
+    else process.env.YX_EXPERT_PROFILE = previous
+  })
+  process.env.YX_EXPERT_PROFILE = 'study-production'
+  await assert.rejects(plugin.apply({}, { pilot: [] }), /试点评测/)
+  await assert.rejects(plugin.apply({}, { directory: 'other' }), /试点评测/)
+  const { open, requests } = await harness(t)
+  const session = await open('production')
+  await session.send('普通问题')
+  session.workbench.summon('safety-reviewer')
+  await session.send('安全检查')
+  assert.deepEqual(requests.map(r => r.roles), [[], [['safety-reviewer',versionOf('safety-reviewer')]]])
+})
+
+test('灰度与生产镜像同时启用专家客户端与宿主，发送请求必须经过版本匹配的接入层', async () => {
   const { profileDirs } = await import('../../../services/spawner/scripts/study-plugins.mjs')
   assert.ok(!profileDirs().includes('study-experts'))
   const pilot = profileDirs('study-experts')
   assert.ok(pilot.includes('study-experts'))
+  assert.deepEqual(profileDirs('study-production'), pilot)
   assert.deepEqual(pilot.filter(name => name !== 'study-experts'), profileDirs())
   const { readFileSync } = await import('node:fs')
   const { patchClient, patchController } = await import('./patch-experts.mjs')

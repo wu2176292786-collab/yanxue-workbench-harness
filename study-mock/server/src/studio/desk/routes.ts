@@ -1,0 +1,335 @@
+import { frameFor } from './framing.ts';
+import { measureFrame } from './measure.ts';
+import { registerBundleRoute } from './bundle.ts';
+import { redactResults, resultVisible } from './results.ts';
+import { startQueue, submitBatch } from './batch.ts';
+import { registerSampleRoute, type Delivery } from './sample.ts';
+import { registerDeskPress, type Press } from './press.ts';
+import { factChanges } from './factReview.ts';
+import { jobs, submitGeneration, testResultPng } from './jobs.ts';
+import { effectiveFinalIds } from './final.ts';
+import { quoteCommands, generationView, expireChangedQuote, expireRepriced, quotes, verifiedApproval } from './quotes.ts';
+import { printIssues, proofs, type PrintInput } from './proof.ts';
+import { directions, redactVisuals } from './visual.ts';
+import { studioSpecOf } from '../sheet.ts';
+import type { WorkspaceStore } from '../../workspaces/store.ts';
+import type { PlanningStore } from '../../planning/store.ts';
+import { briefView } from './brief.ts';
+import { createReadStream } from 'node:fs';
+import { assetFileUrl } from '../../assets/routes.ts';
+import { isAbsolute } from 'node:path';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { AssetStore } from '../../assets/store.ts';
+import { config, FILES_DIR } from '../../config.ts';
+import { HttpError } from '../../errors.ts';
+import type { ProjectRecord, ProjectStore } from '../../projects/store.ts';
+import type { StorageDriver } from '../../storage/index.ts';
+import { hasScope } from '../../tenant/auth.ts';
+import type { WorkspaceRole } from '../../workspaces/model.ts';
+import type { StudioRouteCtx } from '../routes.ts';
+import { actorOf } from '../../browser-proof.ts';
+import { current, items, redactItems, type Design } from './items.ts';
+import { commands } from './commands.ts';
+import { assertPrivateDesk, conflict, openDesk, tenantDeskKey } from './store.ts';
+import type { DeskAccess, DeskAsset, DeskContext } from './types.ts';
+
+interface Dependencies extends Pick<StudioRouteCtx, 'loadProject' | 'assertProjectWrite'> {
+  press?: Press;
+  requireProjectStore(): ProjectStore;
+  roleInWorkspace(req: FastifyRequest, id: string): Promise<WorkspaceRole | null>;
+  workspaceIdsOf(req: FastifyRequest): Promise<string[]>;
+  workspaceStore?: WorkspaceStore;
+  planningStore?: PlanningStore;
+  assetStore?: AssetStore;
+  storage: StorageDriver;
+}
+
+function facts(project: ProjectRecord) {
+  const {projectId,name,school,theme,activityDate,location,audience,headcount,courses,brandColor,updatedAt} = project;
+  return {projectId,name,school,theme,activityDate,location,audience,headcount,courses,brandColor,updatedAt};
+}
+
+export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
+  const path = process.env.YX_DESK_DB ?? '';
+  const local = ['test', 'development'].includes(process.env.NODE_ENV ?? '');
+  const tenant = process.env.YX_DESK_PILOT_TENANT ?? '';
+  const instance = process.env.YX_DESK_PILOT_INSTANCE ?? '';
+  const mode = process.env.YX_DESK_TENANT_MODE || 'off';
+  const allTenants = mode === 'on';
+  const key = process.env.YX_BROWSER_PROOF_KEY?.trim() ?? '';
+  const production = process.env.NODE_ENV === 'production' && config.tenantAuth.mode === 'required' &&
+    /^[a-f0-9]{64,128}$/.test(key);
+  if ((mode !== 'off' && !allTenants) || (allTenants && (!production || !isAbsolute(path) ||
+      tenant || instance || process.env.YX_LOCAL_TRUST_BROWSER === '1' ||
+      key === config.tenantAuth.secret || key === config.tenantAuth.previousSecret))) {
+    throw new Error('YX_DESK_TENANT_MODE 需独立的生产库、租户凭据和浏览器密钥，不可混用个人试点');
+  }
+  const pilot = production && /^t_[a-f0-9]{16}$/.test(tenant) && /^inst_[a-f0-9]{16}$/.test(instance);
+  const enabled = isAbsolute(path) && (local || pilot || allTenants);
+  function allowed(req: FastifyRequest) {
+    if (!enabled || local) return enabled;
+    const claims = req.tenant;
+    if (!claims || !hasScope(claims,'study:read') || !hasScope(claims,'study:write')) return false;
+    if (pilot) return claims.sub === tenant && claims.inst === instance;
+    return /^t_[a-f0-9]{16}$/.test(claims.sub) && /^inst_[a-f0-9]{16}$/.test(claims.inst ?? '') &&
+      actorOf(req) === 'user';
+  }
+  const unavailable = () => new HttpError(404,'desk_unavailable','物料设计台暂未开放');
+  app.get('/api/studio/desk', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return local ? {enabled} : {enabled:allowed(req), hidden:!allowed(req)};
+  });
+  if (!enabled) return;
+  if (allTenants) assertPrivateDesk(path, FILES_DIR);
+  const store = openDesk(path, allTenants);
+  if (local) startQueue(app,store,ctx);
+  else app.addHook('onClose',async () => store.close());
+
+  async function authorize(req: FastifyRequest, id: string, listing = false) {
+    if (!allowed(req)) throw unavailable();
+    const {project} = await ctx.loadProject(req, id);
+    // A signed personal instance owns only its non-team tenant projects.
+    if (!local && (project.workspaceId || project.userId || project.tenantId !== req.tenant?.sub ||
+        (!listing && actorOf(req) !== 'user'))) throw unavailable();
+    const role = !local && !listing ? 'owner' : req.tenant ? 'tenant' : project.workspaceId
+      ? await ctx.roleInWorkspace(req, project.workspaceId)
+      : req.user ? 'owner' : 'local';
+    if (!role || project.status !== 'active' ||
+        (!project.workspaceId && !req.tenant && project.userId !== (req.user?.id ?? null))) {
+      throw new HttpError(404, 'project_not_found', '找不到项目');
+    }
+    if (req.tenant && !hasScope(req.tenant, 'study:read')) {
+      throw new HttpError(403, 'tenant_scope_forbidden', '租户凭据的权限范围不足');
+    }
+    const access: DeskAccess = {
+      actorId: req.tenant?.sub ?? req.user?.id ?? 'local',
+      role, canWrite: role !== 'viewer' && (!req.tenant || hasScope(req.tenant, 'study:write')),
+    };
+    return { project, access, deskKey: allTenants ? tenantDeskKey(access.actorId, project.projectId) : project.projectId };
+  }
+
+  app.get('/api/studio/desk/projects', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    if (!allowed(req)) throw unavailable();
+    if (config.auth.required && !req.user && !req.tenant) throw new HttpError(401, 'auth_required', '请先登录');
+    const projectStore = ctx.requireProjectStore();
+    const workspaceIds = await ctx.workspaceIdsOf(req);
+    const projects = [];
+    for (let offset = 0; ; offset += 100) {
+      const page = await projectStore.listProjects({
+        status: 'active', tenantId: req.tenant?.sub, userId: req.user?.id, workspaceIds, limit: 100, offset,
+      });
+      for (const item of page.projects) {
+        try {
+          const {project, deskKey} = await authorize(req, item.projectId, true);
+          projects.push({...facts(project), deskUpdatedAt: store.updatedAt(deskKey)});
+        } catch (err) {
+          if (!(err instanceof HttpError && err.status === 404)) throw err;
+        }
+      }
+      if (offset + 100 >= page.total) break;
+    }
+    return { projects };
+  });
+
+  const url = '/api/projects/:id/studio/desk';
+  async function images(req: FastifyRequest, projectId: string) {
+    if (!ctx.assetStore) return [];
+    const tenantId = req.tenant?.sub ?? null;
+    const rows = await ctx.assetStore.list(req.user?.id ?? null, {
+      tenantId, projectId, workspaceIds: await ctx.workspaceIdsOf(req), trashed: false,
+    });
+    return rows.filter(a => a.projectId === projectId && (a.tenantId ?? null) === tenantId &&
+      !a.trashedAt && /^a_[0-9a-f-]+$/.test(a.id) && ['image/png', 'image/jpeg'].includes(a.contentType));
+  }
+
+  function deskAssets(rows:Awaited<ReturnType<typeof images>>, projectId:string):DeskAsset[] {
+    return rows.map(a=>({
+      id: a.id, filename: a.filename, width: a.width, height: a.height,
+      ownerId: a.tenantId ?? a.ownerUserId ?? a.workspaceId ?? 'local',
+      version: a.updatedAt,
+      url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
+        '?version=' + encodeURIComponent(a.updatedAt),
+    }));
+  }
+
+
+  const delivery:Delivery = async req=>{
+    const {id} = req.params as {id:string};
+    const {revision,actorId} = (req.body ?? {}) as Record<string,unknown>;
+    const {project,access,deskKey} = await authorize(req,id);
+    if (actorOf(req)!=='user' || access.role!=='owner' || actorId!==access.actorId) {
+      throw new HttpError(403,'download_forbidden','仅项目所有者可下载，请核对账号和权限');
+    }
+    const planning = await ctx.planningStore?.get(id);
+    const team = project.workspaceId ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
+    const rows = await images(req,id);
+    const assets = deskAssets(rows,id);
+    const snapshot = store.load(deskKey);
+    if (snapshot.revision!==revision) conflict();
+    const brief = briefView(project,planning,snapshot.state,team);
+    return {
+      ctx:{project,access,assets,state:snapshot.state,brief,sheetRows:[],now:Date.now(),
+        asset(assetId,version) {
+          const asset = assets.find(a=>a.id===assetId && a.version===version);
+          if (!asset) throw new HttpError(409,'asset_unavailable','项目图片授权已失效');
+          return asset;
+        }},
+      printSource(ref) {
+        const row = rows.find(a=>a.id===ref.id && a.updatedAt===ref.version);
+        return !!row && row.materialId!=='keyvisual' && ['upload','studio-background','studio-candidate'].includes(row.source ?? 'upload');
+      },
+      file(ref) {
+        const row = rows.find(a=>a.id===ref.id && a.updatedAt===ref.version);
+        const path = row && ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
+        if (!path) throw new HttpError(409,'asset_unavailable','项目图片授权已失效');
+        return path;
+      },
+    };
+  };
+  registerSampleRoute(app,url,delivery);
+  registerBundleRoute(app,url,delivery);
+  registerDeskPress(app,url,delivery,ctx.press);
+
+  // 原文件地址只按租户隔离。设计台缩略图和旧链接每次还要检查当前项目、素材权限及版本。
+  app.get(url + '/assets/:assetId', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const {id, assetId} = req.params as {id:string; assetId:string};
+    await authorize(req, id);
+    const {version} = req.query as {version?:string};
+    const asset = (await images(req, id)).find(a => a.id === assetId && a.updatedAt === version);
+    const file = asset && ctx.storage.localPath(assetFileUrl(asset).slice('/api/files/'.length));
+    if (!asset || !file) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
+    return reply.header('X-Content-Type-Options', 'nosniff').type(asset.contentType).send(createReadStream(file));
+  });
+
+  app.get(url + '/results/:resultId', async (req,reply) => {
+    reply.header('Cache-Control','private, no-store');
+    if (!local) throw unavailable();
+    const {id,resultId}=req.params as {id:string; resultId:string};
+    const {access}=await authorize(req,id);
+    const {state}=store.load(id);
+    const job=jobs(state).find(job=>job.status==='succeeded' && job.results.includes(resultId));
+    if (!job || !resultVisible({state,access,assets:deskAssets(await images(req,id),id)},job)) {
+      throw new HttpError(404,'result_not_found','找不到此测试结果');
+    }
+    reply.header('X-Content-Type-Options','nosniff');
+    if (quotes(state).find(q=>q.id===job.quoteId)?.mode==='text') {
+      // 与测试色卡一样使用隔离样本，不读取对话、名单或稿件正文。
+      return reply.type('text/plain; charset=utf-8').send('模拟文案建议 · 把课堂搬到自然里，带着问题去探索。');
+    }
+    return reply.type('image/png').send(testResultPng(resultId));
+  });
+
+  app.route({
+    method: ['GET', 'POST'], url,
+    async handler(req, reply) {
+      reply.header('Cache-Control', 'private, no-store');
+      const {project, access, deskKey} = await authorize(req, (req.params as {id:string}).id);
+      const {projectId} = project;
+      const write = req.method === 'POST';
+      if (write) {
+        await ctx.assertProjectWrite(req, project);
+        if (actorOf(req) !== 'user') throw new HttpError(403, 'user_only', '请在设计台中操作');
+      }
+      const rows = await images(req,projectId);
+      const assets = deskAssets(rows,projectId);
+      const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
+      const planning = await ctx.planningStore?.get(projectId);
+      const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
+        .map(row => {
+          const {id, materialId, quantity} = row;
+          const spec = studioSpecOf(row)?.spec;
+          return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
+        });
+      const details = { projectId, project: facts(project), access, assets, sheetRows };
+      const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
+      if (!local && write && typeof command==='string' && (Object.hasOwn(quoteCommands,command) ||
+          ['submitGeneration','submitBatch','cancelBatchJob','reconcileGeneration','adoptGeneration'].includes(command))) {
+        throw new HttpError(403,'generation_disabled','请使用原图像工作台生成图片');
+      }
+      let measured:DeskContext['measured'];
+      if (write && (command==='saveDraft' || command==='copyDraft') && access.canWrite) {
+        const request=payload as {itemId?:string;design?:Design}|null;
+        const design=request?.design, ref=design?.background;
+        if (ref && design.fit!=='cover') {
+          const basis=store.load(deskKey);
+          if (basis.revision!==revision) conflict();
+          const item=items(basis.state).find(i=>i.id===request?.itemId && !i.removedAt);
+          const index=assets.findIndex(a=>a.id===ref.id && a.ownerId===ref.ownerId && a.version===ref.version);
+          const row=rows[index];
+          if (row && item && ['banner','handbook'].includes(item.materialId) && !frameFor(item,{...design,fit:'safe'})) {
+            const file=ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
+            if (file) {
+              measured=await measureFrame(file).catch(()=>undefined);
+              // 解码大图期间可能撤权或换版。只认重新授权后仍可见的同一素材。
+              const live=await authorize(req,projectId);
+              await ctx.assertProjectWrite(req,live.project);
+              if (!live.access.canWrite || live.access.actorId!==access.actorId ||
+                !(await images(req,projectId)).some(a=>a.id===row.id && a.updatedAt===row.updatedAt)) conflict();
+            }
+          }
+        }
+      }
+      const submit = write && (command==='submitGeneration' || command==='submitBatch');
+      // 异步核对绑定批准编号，事务内重读同一编号；重放在复核前直接返回已建任务。
+      const verifiedQuoteId = submit ? await verifiedApproval(project,ctx.workspaceStore,store.load(deskKey).state) : undefined;
+      // 先独立提交目录变价事件，之后即使旧版请求被拒绝，也不能回滚失效记录。
+      const pricing=store.load(deskKey);
+      if (local && expireRepriced(pricing.state)) store.save(deskKey,pricing,Date.now());
+      return submit ? store.transaction(respond) : respond();
+
+      function respond() {
+        const snapshot = store.load(deskKey);
+        const brief = () => briefView(project, planning, snapshot.state, team);
+        const view = () => {
+          const facts = brief();
+          const source = {brief:facts,state:snapshot.state,assets};
+          return {generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
+            factChanges:factChanges(source), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
+        };
+        const now = Date.now();
+        const context: DeskContext = {
+          brief: brief(),
+          state: snapshot.state, project, access, assets, sheetRows, now, verifiedQuoteId, measured,
+          asset(id, version) {
+            const item = assets.find(a => a.id === id && a.version === version);
+            if (!item) throw new HttpError(404, 'asset_not_found', '找不到此版本的项目素材');
+            return item;
+          },
+        };
+        if (!write) {
+          if (local) expireChangedQuote(context);
+          redactResults(context);
+          redactItems(snapshot.state, assets);
+          redactVisuals(snapshot.state, assets);
+          return { ...details, ...snapshot, ...view() };
+        }
+
+        const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
+        if ((!handler && !submit && command!=='checkPrint') || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+            !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
+        }
+        if (!submit && revision !== snapshot.revision) conflict();
+        if (command==='checkPrint') {
+          const {itemId,version,print} = payload as {itemId:string;version:number;print:PrintInput};
+          const item = items(snapshot.state).find(i=>i.id===itemId && !i.removedAt);
+          if (!item || !version || current(item).version!==version) conflict();
+          if (!print || typeof print!=='object') throw new HttpError(400,'invalid_print','请填写制版参数');
+          return {issues:printIssues(item,print)};
+        }
+        const input = payload as Record<string, unknown>;
+        let changed = true;
+        if (submit) changed = (command==='submitBatch' ? submitBatch : submitGeneration)(context,input,revision===snapshot.revision);
+        else handler!(context,input);
+        if (local) expireChangedQuote({...context, brief:brief()});
+        const saved = changed ? store.save(deskKey, snapshot, now) : snapshot;
+        redactResults({...context,state:saved.state,brief:brief()});
+        redactItems(saved.state, assets);
+        redactVisuals(saved.state, assets);
+        return { ...details, ...saved, ...view() };
+      }
+    },
+  });
+}

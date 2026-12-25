@@ -53,6 +53,13 @@ export class InstancesRepository {
     this.pool = pool;
   }
 
+  async activeTenantUser(userId: string, tenantId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      "SELECT 1 FROM users WHERE id=$1 AND tenant_id=$2 AND status='active'", [userId, tenantId],
+    );
+    return result.rowCount === 1;
+  }
+
   async createRequested(input: NewInstance, db: Queryable = this.pool): Promise<InstanceRow> {
     const { rows } = await db.query<InstanceRow>(
       `INSERT INTO instances (id, user_id, tenant_id, status, host)

@@ -3,7 +3,8 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 export const browserHeader = 'x-yx-browser-proof';
 
 export function proofPath(url = '') {
-  if (url === '/study/api/workspace/draft-reminders') return url.slice(6);
+  if (url === '/study/api/workspace/draft-reminders' || url === '/study/api/studio/desk' ||
+      url === '/study/api/studio/desk/projects') return url.slice(6);
   // 策划、物料任务单、物料归档、企业资料库、学习库（撤销、置顶、锁定、开关）：这些接口里有「只有用户能做」的操作。
   if (/^\/study\/api\/(context|learning|projects\/[^/?]+\/(planning|studio|materials))(?:[/?]|$)/.test(url)) return url.slice(6);
   return url.startsWith('/study-deck/api/') ? url : null;

@@ -1,3 +1,4 @@
+import { bannerSize, bannerPaper, bannerType, letteredPng } from './banner-press.ts';
 import { createHash } from 'node:crypto';
 import { Resvg } from '@resvg/resvg-js';
 import { HttpError } from '../errors.ts';
@@ -16,7 +17,7 @@ const digest = (data: Buffer | string) => createHash('sha256').update(data).dige
 export const staleProof = () =>
   new HttpError(409, 'stale_proof', '清单、视觉规范或选用的图片已变化，请重新核对成稿');
 
-export function printContext(projectId: string, row: MaterialRow, visual: VisualDoc | null, readingExport = false) {
+export function printContext(projectId: string, row: MaterialRow, visual: VisualDoc | null, readingExport = false, independent = false) {
   const studio = studioSpecOf(row);
   const item = itemView(row);
   if (!studio || !item.supported || !item.confirmed || item.missing.length || (!readingExport && (row.assetId || row.status === 'done')))
@@ -27,7 +28,9 @@ export function printContext(projectId: string, row: MaterialRow, visual: Visual
     throw new HttpError(422, 'print_only', '该物料不适用印刷套版');
   const visualRevision = visual?.spec?.revision ?? null;
   if (
-    spec.request &&
+    // An explicitly supplied blank illustration can be re-typeset after copy edits.
+    // Its preview still binds the latest row, visual revision and image bytes below.
+    !(independent && material.id==='banner') && spec.request &&
     (spec.request.contentKey !== contentKey(spec) || spec.request.visualSpecRevision !== visualRevision)
   )
     throw staleProof();
@@ -57,9 +60,9 @@ export async function renderPrint(
   driver: UpscaleDriver | null
 ) {
   if (!artworkEnabled()) throw new HttpError(503, 'artwork_off', '当前环境未开放素材处理');
-  if (mode !== 'standard' && mode !== 'upscale' && mode !== 'ink' && mode !== 'physical')
+  if (mode !== 'standard' && mode !== 'upscale' && mode !== 'ink' && mode !== 'physical' && mode !== 'banner')
     throw new HttpError(400, 'print_mode', '未知的成稿类型');
-  const { key, placement, material, spec, visualRevision } = printContext(projectId, row, visual);
+  const { key, placement, material, spec, visualRevision } = printContext(projectId, row, visual, false, mode==='banner');
   const source = inspectInput(input);
   const ratio = placement.w / placement.h;
   // Only the explicitly enabled CPU driver may handle interactive proofs. Never send originals to HTTP.
@@ -70,7 +73,7 @@ export async function renderPrint(
   // Pixel rounding can put one edge just below the required PPI.
   let dpi = material.minPpi;
   let physical: { width: number; height: number; dpi: number } | null = null;
-  if (local && mode !== 'ink') {
+  if (local && mode !== 'ink' && mode !== 'banner') {
     try {
       let px = printPixels(physicalSize, dpi);
       if (!measurePrint(material.id, placement, px.trimW, px.trimH)?.pass) px = printPixels(physicalSize, ++dpi);
@@ -90,7 +93,16 @@ export async function renderPrint(
   let png: Buffer,
     svg: string,
     cropped = false;
-  if (mode === 'ink') {
+  let paper: Buffer | undefined;
+  if (mode === 'banner') {
+    const {trimW,trimH}=bannerSize(material.id, placement, spec.values);
+    svg=bannerType(spec.values,trimW,trimH);
+    paper=await bannerPaper(input, ratio);
+    png=await letteredPng(paper,svg,3072,Math.round(3072/ratio));
+    try {
+      baseScan = (await scanTextResidue(input)).words > 0 ? 'residue' : 'clean';
+    } catch { baseScan='unavailable'; }
+  } else if (mode === 'ink') {
     if (material.id !== 'banner' || !spec.values.title || ratio < 3 || ratio > 20)
       throw new HttpError(422, 'invalid_banner', '艺术字套版仅适用于有标题的 3∶1 至 20∶1 印刷条幅');
     const layer = await processArtwork(input, 'ink', material.id, placement);
@@ -140,7 +152,7 @@ export async function renderPrint(
   const originalHash = digest(input),
     outputHash = digest(png);
   const proofId = digest(JSON.stringify([key, mode, originalHash, outputHash, digest(svg), baseScan]));
-  const label =
+  const label = mode === 'banner' ? '条幅独立排版' :
     mode === 'physical'
       ? '成品尺寸版'
       : mode === 'ink'
@@ -160,8 +172,8 @@ export async function renderPrint(
     proofId,
     width,
     height,
-    sourceWidth: source.width,
-    sourceHeight: source.height,
+    sourceWidth: paper ? imageSize(paper).width : source.width,
+    sourceHeight: paper ? imageSize(paper).height : source.height,
     cropped,
     print: measurePrint(material.id, placement, width, height),
     offRatio: Math.abs(width / height / ratio - 1) > 0.01,
@@ -183,6 +195,6 @@ export async function renderPrint(
         ? 'ncnn-animevideov3-x4x2+resvg'
         : 'resvg-1',
   };
-  return { meta, recipe, png };
+  return { meta, recipe, png, paper };
 }
 export type PrintRecipe = Awaited<ReturnType<typeof renderPrint>>['recipe'];

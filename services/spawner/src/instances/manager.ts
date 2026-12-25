@@ -328,7 +328,7 @@ export class InstanceManager {
         await this.withUserLock(userId, async () => {
           if (this.shuttingDown || this.states.get(id)?.containerId !== containerId) return;
           const info = await this.runtime.inspect(containerId);
-          if (info && !this.matchesPilotScope(row, info)) return this.pauseForInspection(row);
+          if (info && !this.matchesRuntimeScope(row, info)) return this.pauseForInspection(row);
           // 预热实例被原地认领后容器不换：label 里 yx.prewarm=true 且没有 yx.tenant-id。
           // 实例身份由 yx.instance-id 与 renewableOwner 的数据库核对保证，label 的租户比对
           // 对预热出身的实例按「无租户 label」豁免；正常实例仍要求租户 label 完全一致。
@@ -372,6 +372,8 @@ export class InstanceManager {
     }
     const startedAt = Date.now();
     return this.withUserLock(user.userId, async () => {
+      if (this.instances.production && !await this.repo.activeTenantUser(user.userId, user.tenantId))
+        throw new AppError("forbidden");
       let row = await this.repo.findLatestByUser(user.userId);
 
       if (!row) {
@@ -381,7 +383,7 @@ export class InstanceManager {
         if (adopted) return adopted;
         return this.createAndBoot(user, startedAt);
       }
-      if (row.user_id !== user.userId) {
+      if (row.user_id !== user.userId || row.tenant_id !== user.tenantId) {
         // 只可能是同一用户的旧行；防御性检查，不泄露其他租户信息。
         throw new AppError("forbidden");
       }
@@ -828,8 +830,11 @@ export class InstanceManager {
 
   private projectConfig(row: InstanceRow) {
     const pin = this.instances.canary;
-    const pilot = pin && pin.userId === row.user_id ? pin.pilot : undefined;
-    return { ...this.instances, pilot, ...(pilot && {
+    const selected = pin && pin.userId === row.user_id ? pin : null;
+    const pilot = selected?.pilot;
+    const image = selected?.imageId ?? this.instances.image;
+    const production = this.instances.production?.imageId === image ? this.instances.production : undefined;
+    return { ...this.instances, image, production, pilot, ...(pilot && {
       studyApiBase: pilot.studyApiBase, tenantTokenSecret: pilot.tenantTokenSecret,
     }) };
   }
@@ -858,19 +863,29 @@ export class InstanceManager {
     const labels = info.labels;
     // Only ordinary legacy containers can omit the owner. An adopted pool container keeps
     // its original volume and labels even when the user is subsequently pinned.
-    const legacy = !labels["yx.study-pilot"] && labels["yx.study-profile"] !== "study-experts";
-    const owner = labels["yx.spawner.owner"] ?? (legacy ? "yx-cloud" : undefined);
+    const profile = labels["yx.study-profile"];
+    const ordinary = !labels["yx.study-pilot"] && (!profile || profile === "study-lite");
+    const owner = labels["yx.spawner.owner"] ?? (ordinary ? "yx-cloud" : undefined);
     if (info.id !== row.container_id || labels["yx.spawner.managed"] !== "true" ||
         owner !== this.instances.owner || labels["yx.instance-id"] !== row.id) return false;
     if (labels["yx.prewarm"] === "true") {
-      return legacy && !labels["yx.tenant-id"] && row.volume_name === prewarmVolumeName(row.id);
+      const adopted = labels["yx.adopted-tenant-id"];
+      return !labels["yx.tenant-id"] && row.volume_name === prewarmVolumeName(row.id) &&
+        (adopted ? adopted === row.tenant_id : ordinary || profile === "study-production");
     }
     return !!row.tenant_id && labels["yx.tenant-id"] === row.tenant_id;
   }
 
-  private matchesPilotScope(row: InstanceRow, info: ContainerInfo): boolean {
-    const pilot = this.projectConfig(row).pilot;
-    if (!pilot) return info.labels["yx.study-pilot"] !== "1" && info.labels["yx.study-profile"] !== "study-experts";
+  private matchesRuntimeScope(row: InstanceRow, info: ContainerInfo): boolean {
+    const { pilot, production } = this.projectConfig(row);
+    const profile = info.labels["yx.study-profile"];
+    if (production) {
+      return this.matchesOwner(row, info) && profile === "study-production" && info.imageId === production.imageId &&
+        !info.labels["yx.study-pilot"] && !info.labels["yx.study-pilot-bindings"] &&
+        info.labels["yx.tenant-token-file"] === "1" && !!row.volume_name && info.dataVolume === row.volume_name &&
+        (row.volume_name === prewarmVolumeName(row.id) || (!!row.tenant_id && row.volume_name === tenantVolumeName(row.tenant_id)));
+    }
+    if (!pilot) return info.labels["yx.study-pilot"] !== "1" && profile !== "study-experts" && profile !== "study-production";
     return this.matchesOwner(row, info) && info.labels["yx.study-profile"] === "study-experts" &&
       info.labels["yx.study-pilot"] === "1" && info.imageId === this.instances.canary?.imageId &&
       info.labels["yx.study-pilot-bindings"] === bindingsDigest(pilot.bindings);
@@ -882,10 +897,11 @@ export class InstanceManager {
     if (this.started && this.states.get(row.id)?.containerId !== row.container_id) {
       try { await this.rehydrate(row); } catch { return true; }
     }
-    if (this.projectConfig(row).pilot) {
+    const { pilot, production } = this.projectConfig(row);
+    if (pilot || production) {
       const info = row.container_id && await this.runtime.inspect(row.container_id).catch(() => null);
       if (!info) return true;
-      if (!this.matchesPilotScope(row, info)) {
+      if (!this.matchesRuntimeScope(row, info)) {
         await this.pauseForInspection(row);
         return true;
       }
@@ -958,9 +974,24 @@ export class InstanceManager {
             tenantId: user.tenantId, instanceId: row.id, config: this.instances,
           });
           const info = await this.ownedContainer(row);
-          if (info?.labels["yx.prewarm"] !== "true") throw new Error("预热容器归属不符");
+          if (info?.labels["yx.prewarm"] !== "true" || info.labels["yx.adopted-tenant-id"] ||
+              !this.matchesRuntimeScope(row, info)) throw new Error("预热容器归属不符");
+          let verified: RuntimeSession | undefined;
+          if (this.projectConfig(row).production) {
+            if (await this.repo.renewableOwner(row.id, user.userId, containerId) !== user.tenantId)
+              throw new Error("预热认领归属已失效");
+            const pending = await fetch(new URL("/api/studio/background/pending", this.instances.studyApiBase), {
+              headers: { authorization: `Bearer ${token}`, "x-yx-actor": "agent" },
+              redirect: "error", signal: AbortSignal.timeout(3000),
+            });
+            if (pending.status !== 200 || typeof (await pending.json() as { active?: boolean }).active !== "boolean")
+              throw new Error("预热认领前项目服务未通过鉴权检查");
+            // Validate the pool container and its authenticated catalog before the first tenant credential is written.
+            verified = await this.rehydrate(row, false);
+          }
           if (!this.runtime.replaceTenantToken) throw new Error("运行时不支持凭据注入");
           await this.runtime.replaceTenantToken(containerId, token);
+          if (verified) this.states.set(row.id, verified);
           // 用量归属：预热密钥的明文只在签发它的进程内存里。同一进程认领时
           // 按指纹登记到真实用户；明文缺失（跨重启认领）时如实跳过，归属面板
           // 会显示未映射，功能与计费通道不受影响。
@@ -1043,12 +1074,17 @@ export class InstanceManager {
     // 只读服务端配置和已绑定的实例行。切换配置不会触碰仍在运行的实例。
     const pin = this.instances.canary;
     const pinnedImage = pin?.userId === row.user_id ? pin.imageId : null;
+    const config = this.projectConfig(row);
     const desk = pinnedImage ? this.instances.deskPilot : null;
+    if (config.production && (config.pilot || desk)) throw new AppError("forbidden");
     if (desk && (desk.user !== row.user_id || desk.tenant !== row.tenant_id || desk.instance !== row.id || pin?.pilot)) {
       throw new AppError("forbidden");
     }
     let current = row;
     const volume = current.volume_name ?? tenantVolumeName(user.tenantId);
+    if (volume !== tenantVolumeName(user.tenantId) && volume !== prewarmVolumeName(current.id)) {
+      throw new AppError("forbidden");
+    }
     try {
       if (current.status === "requested") {
         current = await this.transition(current, "creating");
@@ -1064,8 +1100,11 @@ export class InstanceManager {
 
       const host = current.host ?? generateHost("i", this.instances.hostDomain);
       const authority = this.publicAuthority(host);
-      await this.runtime.ensureVolume(volume);
-      const config = this.projectConfig(row);
+      if (config.production && current.volume_name) {
+        if (!await this.runtime.volumeExists(volume)) throw new Error("原实例数据卷不存在，停止重建");
+      } else {
+        await this.runtime.ensureVolume(volume);
+      }
       const key = await this.getKey(user.userId, current, config.pilot ? "pilot-text" : undefined);
       const { token: tenantToken, claims } = signTenantToken({
         tenantId: user.tenantId,
@@ -1075,7 +1114,7 @@ export class InstanceManager {
 
       const container = await this.runtime.create({
         name: containerName(current.id),
-        image: pinnedImage ?? this.instances.image,
+        image: config.image,
         instanceId: current.id,
         tenantId: user.tenantId,
         volumeName: volume,
@@ -1087,6 +1126,7 @@ export class InstanceManager {
         env: {
           ...this.buildTenantEnv(current.id, host, user.tenantId, key.key),
           ...(desk && { YX_PLATFORM_CONFIG_TOKEN: desk.token }),
+          ...(config.production && { YX_STUDY_PRODUCTION: "1", YX_PLATFORM_CONFIG_TOKEN: config.production.catalogToken }),
           ...(config.pilot ? {
             YX_EXPERT_PILOT_TOKEN: tenantToken,
             YX_STUDY_API_BASE: config.studyApiBase,
@@ -1109,9 +1149,9 @@ export class InstanceManager {
       }) as InstanceRow;
       if (!current) throw new Error("实例行在启动过程中消失");
 
-      if (config.pilot) {
+      if (config.pilot || config.production) {
         const info = await this.runtime.inspect(container.id).catch(() => null);
-        if (!info || info.id !== container.id || !this.matchesPilotScope(current, info)) {
+        if (!info || info.id !== container.id || !this.matchesRuntimeScope(current, info)) {
           throw new PilotScopeMismatch(pilotPaused);
         }
       }
@@ -1133,8 +1173,8 @@ export class InstanceManager {
         tokenPath: LAUNCH_TOKEN_PATH,
       });
 
-      if (config.pilot) {
-        await this.checkPilot(current, session.endpoint, authority, session.pageCookie);
+      if (config.pilot || config.production) {
+        await this.checkExpertCatalog(current, session.endpoint, authority, session.pageCookie);
       }
       current = await this.repo.updateStatus(current.id, "ready", {
         container_ip: session.endpoint.host,
@@ -1269,7 +1309,7 @@ export class InstanceManager {
     if (!row.container_id) return null;
     const info = await this.runtime.inspect(row.container_id);
     if (!info) return null;
-    if (automatic && !this.matchesPilotScope(row, info)) {
+    if (automatic && !this.matchesRuntimeScope(row, info)) {
       await this.pauseForInspection(row);
       throw new PilotScopeMismatch(pilotPaused);
     }
@@ -1331,9 +1371,9 @@ export class InstanceManager {
     });
   }
 
-  private async checkPilot(row: InstanceRow, endpoint: ContainerEndpoint, host: string, cookie: string): Promise<void> {
+  private async checkExpertCatalog(row: InstanceRow, endpoint: ContainerEndpoint, host: string, cookie: string): Promise<void> {
     const info = row.container_id && await this.runtime.inspect(row.container_id);
-    if (!info || info.id !== row.container_id || !info.running || !this.matchesPilotScope(row, info))
+    if (!info || info.id !== row.container_id || !info.running || !this.matchesRuntimeScope(row, info))
       throw new PilotScopeMismatch("试点实例身份或任务绑定不匹配");
     const response = await httpGet(endpoint, "/study-experts/catalog", { hostHeader: host, cookie, timeoutMs: 3000 });
     let cards: unknown;
@@ -1344,7 +1384,7 @@ export class InstanceManager {
     }
   }
 
-  private async rehydrate(row: InstanceRow): Promise<RuntimeSession> {
+  private async rehydrate(row: InstanceRow, publish = true): Promise<RuntimeSession> {
     if (row.status !== "ready" && row.status !== "idle") throw new Error("工作台未就绪");
     if (this.isPilotPaused(row)) throw new PilotScopeMismatch(pilotPaused);
     if (!row.container_id) throw new Error("实例缺少容器信息");
@@ -1353,7 +1393,7 @@ export class InstanceManager {
       throw new ContainerInspectionFailed("暂时无法核对实例身份，请稍后重试。");
     });
     // An absent endpoint does not make it safe to remove a container from a different scope.
-    if (info && !this.matchesPilotScope(row, info)) {
+    if (info && !this.matchesRuntimeScope(row, info)) {
       await this.pauseForInspection(row);
       throw new PilotScopeMismatch(pilotPaused);
     }
@@ -1364,9 +1404,10 @@ export class InstanceManager {
     await checkLiveness(info.endpoint, authority);
     const { pageCookie } = await establishPageSession(info.endpoint, authority, token);
     await checkReadyPage(info.endpoint, authority, pageCookie);
-    if (this.projectConfig(row).pilot) {
+    const { pilot, production } = this.projectConfig(row);
+    if (pilot || production) {
       try {
-        await this.checkPilot(row, info.endpoint, authority, pageCookie);
+        await this.checkExpertCatalog(row, info.endpoint, authority, pageCookie);
       } catch {
         await this.pauseForInspection(row);
         throw new PilotScopeMismatch(pilotPaused);
@@ -1382,7 +1423,7 @@ export class InstanceManager {
       pageCookie,
     };
     if (this.isPilotPaused(row)) throw new PilotScopeMismatch(pilotPaused);
-    this.states.set(row.id, session);
+    if (publish) this.states.set(row.id, session);
     return session;
   }
 
@@ -1429,6 +1470,8 @@ export class InstanceManager {
     try {
       let current = await this.transition(row, "creating");
       current = await this.transition(current, "booting");
+      const { production } = this.projectConfig(row);
+      if (production && await this.runtime.volumeExists(volume)) throw new Error("预热数据卷已存在");
       await this.runtime.ensureVolume(volume);
       // 预热实例签发真实密钥（实例作用域）：容器 env 创建后不可变，原地认领
       // 无法更换密钥，所以预热时就要是真钥。明文留在签发主体缓存里，认领时
@@ -1462,7 +1505,8 @@ export class InstanceManager {
           ...(this.instances.platformConfigUrl
             ? {
                 YX_PLATFORM_CONFIG_URL: this.instances.platformConfigUrl,
-                YX_PLATFORM_CONFIG_TOKEN: this.instances.platformConfigToken,
+                YX_PLATFORM_CONFIG_TOKEN: production?.catalogToken ?? this.instances.platformConfigToken,
+                ...(production && { YX_STUDY_PRODUCTION: "1" }),
                 ...(this.instances.studioBackground ? {
                   YX_STUDIO_BACKGROUND: "on",
                   YX_STUDIO_BACKGROUND_CONCURRENCY: String(this.instances.studioBackgroundConcurrency),
@@ -1478,9 +1522,13 @@ export class InstanceManager {
         volume_name: volume,
         gateway_key_id: key.keyId,
       })) as InstanceRow;
+      if (production) {
+        const info = await this.runtime.inspect(container.id);
+        if (!info || !this.matchesRuntimeScope(current, info)) throw new PilotScopeMismatch(pilotPaused);
+      }
       await this.runtime.start(container.id);
       const endpoint = await this.resolveStartedEndpoint(container.id, container.endpoint);
-      await waitForReady({
+      const session = await waitForReady({
         runtime: this.runtime,
         containerId: container.id,
         endpoint,
@@ -1489,6 +1537,7 @@ export class InstanceManager {
         pollMs: this.instances.healthPollMs,
         tokenPath: LAUNCH_TOKEN_PATH,
       });
+      if (production) await this.checkExpertCatalog(current, session.endpoint, authority, session.pageCookie);
       const ready = await this.repo.updateStatus(current.id, "prewarmed", { clearError: true });
       if (!ready) throw new Error("预热实例行消失");
       this.logger(`预热实例 ${ready.id} 就绪`);
@@ -1503,7 +1552,10 @@ export class InstanceManager {
   private async disposePrewarmRow(id: string): Promise<void> {
     const row = await this.repo.findById(id);
     if (!row) return;
-    await this.removeContainer(row, await this.ownedContainer(row), 3);
+    if (row.volume_name && row.volume_name !== prewarmVolumeName(row.id)) throw new Error("预热卷归属不符");
+    const info = await this.ownedContainer(row);
+    if (info?.labels["yx.adopted-tenant-id"]) throw new Error("禁止回收已认领实例");
+    await this.removeContainer(row, info, 3);
     if (row.volume_name) {
       await this.runtime.removeVolume(row.volume_name).catch(() => undefined);
     }
@@ -1518,7 +1570,7 @@ export class InstanceManager {
   private async evictOnePrewarm(): Promise<boolean> {
     return this.prewarmMutex.run(async () => {
       const row = await this.repo.oldestPrewarmed();
-      if (!row) return false;
+      if (!row || row.user_id || row.tenant_id || row.volume_name !== prewarmVolumeName(row.id)) return false;
       let current = row;
       try {
         const info = await this.ownedContainer(row);
