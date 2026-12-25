@@ -27,8 +27,8 @@ export function externalIssues(design:Design) {
     const text = design[layer]?.normalize('NFKC').replace(/[\s\p{Cf}]/gu,'');
     if (!text) continue;
     const personal = /身份证|证件号|学生名单|实名名单|家长名单|通讯录|家庭住址|学号[:\d]|姓名:|[\w.+-]+@[\w.-]+\.\w+/i.test(text)
-      || /(?:^|\D)(?:1[3-9]\d{9}|\d{17}[\dXx]|\d{15})(?!\d)/.test(text.replace(/[-()]/g,''));
-    const internal = /内部(?:成本|价|报价|备注|信息|资料|预算|核算)|成本(?:价|预算|合计|[:¥\d])|采购价|供应商报价|毛利率|底价[:¥\d]|提示词:/.test(text);
+      || /(?:^|\D)(?:(?:86)?1[3-9]\d{9}|\d{17}[\dXx]|\d{15})(?!\d)/.test(text.replace(/[-()]/g,''));
+    const internal = /内部(?:成本|价|报价|备注|批注|意见|评语|信息|资料|预算|核算)|成本(?:价|预算|合计|[:¥\d])|采购价|供应商报价|毛利率|底价[:¥\d]|提示词[:=]|(?:internal[_-]?(?:cost|price|notes?|comments?)|prompt)[:=]/i.test(text);
     if (personal) issues.push({level:'error',layer,code:'personal',message:'含个人资料，禁止对外下载。请移除姓名、名单或联系方式。'});
     if (internal) issues.push({level:'error',layer,code:'internal',message:'含内部字段，禁止对外下载。请移除内部成本、备注等信息。'});
   }

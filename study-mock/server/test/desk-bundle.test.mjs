@@ -100,6 +100,7 @@ for (const scenario of ['转出素材','改版','移除成员']) {
       createdAt:logo.version,updatedAt:logo.version
     });
     const second = await add('badge',false,{logo});
+    second.reviewedImages={itemId:second.itemId,version:second.version,logo};
     const local = storage.localPath.bind(storage);
     let change;
     storage.localPath = key=>{
