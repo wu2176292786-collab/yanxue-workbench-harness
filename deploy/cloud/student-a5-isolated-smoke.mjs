@@ -1,7 +1,7 @@
 // Runs inside the release-candidate study backend image, with only a local
 // offline renderer socket and temporary test data. Never use a production volume.
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -34,7 +34,20 @@ function headers(inst=instance){
 }
 const auth=headers();
 function call(method,url,payload,override=auth){
-  return app.inject({method,url,headers:override,...(payload===undefined?{}:{payload})});
+  // Simulate the authenticated browser bridge. Bind the exact wire bytes and use a fresh nonce on each request.
+  const key = process.env.YX_BROWSER_PROOF_KEY;
+  assert.ok(/^[a-f0-9]{64,128}$/.test(key ?? ''));
+  assert.ok(key !== process.env.TENANT_TOKEN_SECRET);
+  const raw = payload === undefined ? '' : JSON.stringify(payload);
+  const type = raw ? 'application/json' : '';
+  const stamp = String(Math.floor(Date.now()/1000)), nonce = randomBytes(16).toString('hex');
+  const inst = JSON.parse(Buffer.from(override.authorization.split('.')[1], 'base64url')).inst;
+  const digest = createHash('sha256').update(raw).digest('hex');
+  const mac = createHmac('sha256',key).update(JSON.stringify([
+    'study-browser-v1',tenant,inst,method,url,type,stamp,nonce,digest,
+  ])).digest('hex');
+  return app.inject({method,url,headers:{...override,'x-yx-browser-proof':[stamp,nonce,mac].join('.'),
+    ...(type ? {'content-type':type} : {})},...(raw ? {payload:raw} : {})});
 }
 try{
   const made=await call('POST','/api/projects',{name:'合成项目：一滴水的旅程',school:'仿真小学',theme:'湿地探索',location:'虚构湿地'});
@@ -49,6 +62,7 @@ try{
   for(const stage of ['curriculum','proposal'])doc.confirmations[stage]={revision:1,at:Date.now(),stale:false,staleReason:null};
   assert.equal(await planningStore.save(doc,0),true);
   const root='/api/projects/'+project.projectId+'/planning/student-a5';
+  assert.equal((await app.inject({method:'GET',url:root+'/draft',headers:auth})).statusCode,404);
   const first=await call('GET',root+'/draft');
   assert.equal(first.statusCode,200,first.body);
   assert.equal(first.json().canRender,true);

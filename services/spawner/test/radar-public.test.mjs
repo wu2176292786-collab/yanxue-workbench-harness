@@ -97,3 +97,40 @@ test("校方模式只读取学校来源，限流后不重试也不伪装为空�
   await assert.rejects(scan.search("alice", { schoolOnly: true, days: 90 }), { code: "rate_limited" });
   assert.deepEqual(requests, ["https://school.example/"]);
 });
+
+test("daily scan shares the 30-day list, restricts verification to each account and validates school attachments", async t => {
+  const { PublicRadarScan } = await import("../src/radar/public-scan.ts");
+  const { attachmentOf } = await import("../src/radar/public-notice.ts");
+  const item = {
+    id: "demo-school", section: "招标商机", kind: "招标采购", school: true,
+    title: "合成学校研学采购项目招标公告", published: "2026-12-24",
+    url: "https://zbcg.buaa.edu.cn/info/123/456.htm", province: "北京",
+  };
+  const frame = '<iframe src="/_mediafile/zbcg_new/2026/12/24/school.vsb"></iframe>';
+  const page = '<title>' + item.title + '</title><p>发布时间：2026-12-24</p>' + frame;
+  for (const invalid of [frame + frame, frame.replace("/24/", "/23/"), frame.replace(".vsb", ".html")])
+    assert.equal(attachmentOf(item, invalid), null);
+  let now = new Date("2026-12-24T23:29:00Z");
+  const lists = [], details = [];
+  const scan = new PublicRadarScan(async url => {
+    details.push(url);
+    if (url === item.url) return page;
+    return item.title + "\n项目编号：DEMO-42";
+  }, () => now, [{
+    name: "合成采购站", scope: "校馆", school: true,
+    async run(ctx) { lists.push([ctx.from, ctx.to]); ctx.emit(item); },
+  }]);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  scan.startDaily();
+  t.after(() => scan.stopDaily());
+  t.mock.timers.tick(5000);
+  assert.deepEqual(lists, [["2026-11-26", "2026-12-25"]]);
+  const result = await scan.search("alice", {days:30});
+  const input = {scanId:result.scanId, ids:[item.id]};
+  await assert.rejects(scan.verify("bob", input), {code:"invalid_request"});
+  assert.equal((await scan.verify("alice",input)).items[0].project, "DEMO-42");
+  assert.deepEqual(details, [item.url, "https://zbcg.buaa.edu.cn/_mediafile/zbcg_new/2026/12/24/school.vsb"]);
+  now = new Date("2026-12-24T23:30:01Z");
+  t.mock.timers.tick(61_000);
+  assert.equal(lists.length, 2);
+});

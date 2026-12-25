@@ -1645,7 +1645,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
     const pilot = configured && desk.scopedToken(req.headers.authorization, configured) ? configured : null;
     const profile = config.instances.production;
     const production = profile && distributionAuthorized(req, profile.catalogToken) ? profile : null;
-    const allowed = production ? req.method === "GET" : pilot
+    const reader = config.instances.platformConfigToken !== config.platform.token &&
+      distributionAuthorized(req, config.instances.platformConfigToken);
+    const allowed = production || reader ? req.method === "GET" : pilot
       ? req.method === "GET" && await desk.bound(pool, pilot)
       : distributionAuthorized(req);
     if (!allowed) {
@@ -1681,7 +1683,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
     const pilotDownload = pilot && (pluginMatch || path === desk.downloadPath(pilot));
-    if (method === "GET" && (path === "/internal/instance-config" || pilotDownload)) {
+    if (method === "GET" && (path === "/internal/instance-config" || pilotDownload || (reader && pluginMatch))) {
       const catalog = platform.readCatalog() ?? (await platform.materialize());
       const choice = pilot ? desk.candidate(config, pilot, catalog) : null;
       const visible = choice?.catalog ?? catalog;
