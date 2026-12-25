@@ -141,6 +141,8 @@ export interface InspectedObject {
   id: string;
   name: string;
   running: boolean;
+  image: string;
+  mounts: Array<{ Type?: string; Name?: string; Destination?: string; RW?: boolean }>;
 }
 
 export async function inspectContainer(
@@ -161,6 +163,8 @@ export async function inspectContainer(
     Name?: string;
     Config?: { Labels?: Record<string, string> };
     State?: { Running?: boolean };
+    Image?: string;
+    Mounts?: InspectedObject["mounts"];
   };
   try {
     parsed = JSON.parse(response.body.toString("utf8"));
@@ -172,14 +176,23 @@ export async function inspectContainer(
     id: parsed.Id ?? "",
     name: (parsed.Name ?? "").replace(/^\//, ""),
     running: parsed.State?.Running === true,
+    image: parsed.Image ?? "",
+    mounts: parsed.Mounts ?? [],
   };
+}
+
+export interface InspectedVolume {
+  labels: Record<string, string>;
+  name: string;
+  local: boolean;
+  created?: string;
 }
 
 export async function inspectVolume(
   socketPath: string,
   name: string,
   timeoutMs: number,
-): Promise<{ labels: Record<string, string>; name: string } | null> {
+): Promise<InspectedVolume | null> {
   const response = await backendRequest({
     socketPath,
     method: "GET",
@@ -188,11 +201,25 @@ export async function inspectVolume(
   });
   if (response.status === 404) return null;
   if (response.status !== 200) throw new BackendError(`inspect_volume_status_${response.status}`);
-  let parsed: { Name?: string; Labels?: Record<string, string> };
+  let parsed: { Name?: string; Labels?: Record<string, string>; CreatedAt?: string; Driver?: string; Scope?: string; Options?: unknown };
   try {
     parsed = JSON.parse(response.body.toString("utf8"));
   } catch {
     throw new BackendError("inspect_volume_bad_json");
   }
-  return { labels: parsed.Labels ?? {}, name: parsed.Name ?? "" };
+  return {
+    labels: parsed.Labels ?? {}, name: parsed.Name ?? "", created: parsed.CreatedAt,
+    local: parsed.Driver === "local" && parsed.Scope === "local" && parsed.Options == null,
+  };
+}
+
+// Internal-only. Include stopped containers and mounts outside the managed set.
+export async function exclusiveMount(socketPath: string, volume: string, timeoutMs: number, id?: string): Promise<boolean> {
+  const filters = encodeURIComponent(JSON.stringify({ volume: [volume] }));
+  const response = await backendRequest({
+    socketPath, method: "GET", path: "/containers/json?all=1&filters=" + filters, timeoutMs,
+  });
+  if (response.status !== 200) return false;
+  const list = JSON.parse(response.body.toString("utf8"));
+  return Array.isArray(list) && (id ? list.length === 1 && list[0]?.Id === id : list.length === 0);
 }
