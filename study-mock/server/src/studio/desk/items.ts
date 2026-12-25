@@ -1,4 +1,5 @@
-import { frameFor, supportsFit } from './framing.ts';
+import { bannerSpec } from './bannerSpec.ts';
+import { originalFrame, supportsFit } from './framing.ts';
 import { palettes } from './palette.ts';
 import { activityLine, projectFacts, type Facts } from './factBindings.ts';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +8,7 @@ import { defaultSizeIndex, MATERIAL_BY_ID } from '../materials.ts';
 import type { DeskCommands, DeskContext, DeskAsset } from './types.ts';
 
 export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
-export type ElementLayer = 'title' | 'activity' | 'date' | 'logo';
+export type ElementLayer = 'title' | 'subtitle' | 'body' | 'activity' | 'date' | 'logo';
 export interface LayerStyle {
   x: number;
   y: number;
@@ -17,8 +18,11 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  coast?: 0|1|2;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
+  subtitle?: string;
+  body?: string;
   activity?: string;
   date?: string;
   logo?: AssetRef | null;
@@ -42,6 +46,7 @@ export interface DeskItem {
   number: number;
   rowId: string | null;
   materialId: string;
+  badgeRole?: '学生' | '教师' | '工作人员';
   sizeIndex: number;
   quantity: number;
   perStudent?: boolean;
@@ -49,6 +54,14 @@ export interface DeskItem {
   status: 'pending' | 'editing' | 'review' | 'locked';
   versions: DesignVersion[];
   removedAt: number | null;
+}
+// 早期胸牌只有显示名。新稿与副本均保留角色，业务规则不依赖改名。
+export function badgeRole(item:DeskItem):DeskItem['badgeRole'] {
+  if (item.materialId!=='badge') return;
+  if (item.badgeRole) return item.badgeRole;
+  if (item.name==='胸牌母版' || item.name==='学生胸牌母版') return '学生';
+  if (item.name==='教师胸牌母版') return '教师';
+  if (item.name==='工作人员胸牌母版') return '工作人员';
 }
 export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!;
 export const current = (item: DeskItem) => item.versions.at(-1)!;
@@ -124,11 +137,15 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
     if (design.background) design.fit=data.fit;
   }
   if (data.logo !== undefined) design.logo = readRef(data.logo);
-  for (const key of ['date', 'activity'] as const) {
+  for (const key of ['date', 'activity', 'subtitle', 'body'] as const) {
     const value = data[key];
     if (value === undefined) continue;
     if (typeof value !== 'string' || value.length > 200) invalidDesign();
     design[key] = value;
+  }
+  if (data.coast!==undefined) {
+    if (![0,1,2].includes(data.coast) || data.template!=='ridge') invalidDesign();
+    design.coast=data.coast;
   }
   if (data.template !== undefined) {
     if (!['ridge','orbit','folio'].includes(data.template)) invalidDesign();
@@ -142,7 +159,7 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
   if (data.styles !== undefined) {
     if (!data.styles || typeof data.styles !== 'object' || Array.isArray(data.styles)) invalidDesign();
     design.styles = {};
-    for (const layer of ['title','activity','date','logo'] as const) {
+    for (const layer of ['title','subtitle','body','activity','date','logo'] as const) {
       const style = data.styles[layer];
       if (style === undefined) continue;
       if (!style || typeof style !== 'object') invalidDesign();
@@ -166,7 +183,7 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
   }
   if (design.date===latest.activityDate) facts.activityDate=latest.activityDate;
   if (design.fit && (!supportsFit(item.materialId) || (design.fit==='inset' && item.materialId!=='banner'))) invalidDesign();
-  const frame=frameFor(item,design) ?? (design.fit && design.fit!=='cover' ? ctx.measured : undefined);
+  const frame=originalFrame(item,design) ?? ctx.measured;
   if (design.fit && design.fit!=='cover' && item.materialId!=='badge' && !frame)
     throw new HttpError(409,'frame_unavailable','无法测量底图，请重新选择或改用居中铺满');
   const next = {...(frame ? {frame}:{}),facts,quantity:item.quantity,version: current(item).version + 1, authorId: ctx.access.actorId, createdAt: ctx.now, design};
@@ -177,25 +194,42 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
 }
 
 // 副本使用独立编号，不继承原清单行、审批或定稿。旧库按人印制的胸牌从原版人数回填。
-export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,design:Design) {
-  itemCommands.createItem!(ctx,{materialId:item.materialId,sizeIndex:item.sizeIndex});
+export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,design:Design,sizeIndex:unknown=item.sizeIndex) {
+  itemCommands.createItem!(ctx,{materialId:item.materialId,sizeIndex});
   const copy=items(ctx.state).at(-1)!;
   const count=Number(source.facts?.headcount);
+  copy.name=item.name;
+  copy.badgeRole=badgeRole(item);
   copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
   copy.perStudent=item.perStudent;
   current(copy).quantity=copy.quantity;
   if (source.facts) current(copy).facts=source.facts;
-  appendVersion({...ctx,measured:frameFor(item,design) ?? ctx.measured},copy,design);
+  appendVersion({...ctx,measured:originalFrame(item,design) ?? ctx.measured},copy,design);
+  return copy;
 }
 
 export const itemCommands: DeskCommands = {
-  createItem(ctx, { materialId = 'poster', sizeIndex, rowId }) {
+  createItem(ctx, { materialId = 'poster', sizeIndex, rowId, quantity: requested, purpose }) {
     const material = typeof materialId === 'string' && ['poster','banner','badge','handbook'].includes(materialId)
       && MATERIAL_BY_ID.get(materialId);
     if (material && sizeIndex === undefined) sizeIndex = defaultSizeIndex(material);
     if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex] ||
-        ((materialId === 'banner' || materialId === 'handbook') && sizeIndex !== defaultSizeIndex(material))) {
+        (materialId==='handbook' && sizeIndex!==defaultSizeIndex(material)) ||
+        (materialId==='banner' && !bannerSpec(sizeIndex))) {
       throw new HttpError(400, 'invalid_item', '请选择适用的物料和规格');
+    }
+    let name = materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name;
+    let title = '';
+    let role:DeskItem['badgeRole']=materialId==='badge'?'学生':undefined;
+    if (purpose !== undefined) {
+      if (materialId==='badge' && (purpose==='学生' || purpose==='教师' || purpose==='工作人员')) {
+        role = purpose;
+        title = purpose;
+        name = purpose + name;
+      } else if ((materialId==='poster' && (purpose==='活动海报' || purpose==='招生海报')) ||
+                 (materialId==='banner' && purpose==='欢迎条幅')) {
+        name = purpose;
+      } else throw new HttpError(400, 'invalid_purpose', '请选择支持的用途或胸牌角色');
     }
     const all = items(ctx.state);
     // 仅引用获准项目中的原行。独立新增与移除均不改写旧工作台清单或任务。
@@ -205,16 +239,20 @@ export const itemCommands: DeskCommands = {
       throw new HttpError(409, 'duplicate_row', '此行已有设计，请打开原稿');
     }
     const facts = projectFacts(ctx.brief);
-    const perStudent = !row && materialId==='badge' && ctx.brief.fields.headcount.confirmed &&
+    if (requested !== undefined && (typeof requested !== 'number' || !Number.isInteger(requested) ||
+        requested < 1 || requested > 100000 || (row && requested !== row.quantity))) {
+      throw new HttpError(400, 'invalid_quantity', '请核对印刷份数，须为 1 至 100000 的整数且与来源清单一致');
+    }
+    const perStudent = requested === undefined && !row && materialId==='badge' &&
+      role==='学生' && ctx.brief.fields.headcount.confirmed &&
       Number.isSafeInteger(Number(facts.headcount)) && Number(facts.headcount)>0;
     const activity=activityLine(facts);
-    const design = {title:'',background:null,activity:activity.length<=200 ? activity : '',
+    const design = {title,background:null,activity:activity.length<=200 ? activity : '',
       date:facts.activityDate.length<=200 ? facts.activityDate : ''};
-    const quantity=row?.quantity ?? (perStudent ? Number(facts.headcount) : 1);
+    const quantity=row?.quantity ?? requested ?? (perStudent ? Number(facts.headcount) : 1);
     all.push({
       id: randomUUID(), number: all.length + 1,
-      name: materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name,
-      materialId: material.id, sizeIndex,
+      name, materialId: material.id, sizeIndex, badgeRole:role,
       rowId: row?.id ?? null, perStudent, quantity, status: 'pending', removedAt: null,
       versions: [{version: 0, quantity, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
     });

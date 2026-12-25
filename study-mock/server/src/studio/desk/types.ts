@@ -11,6 +11,7 @@ export interface DeskAccess {
 export interface DeskAsset {
   id: string;
   filename: string;
+  source?: string | null;
   width: number;
   height: number;
   ownerId: string;

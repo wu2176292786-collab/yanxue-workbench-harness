@@ -1,7 +1,7 @@
 import { changesFor } from './factReview.ts';
 import { projectFacts } from './factBindings.ts';
 import { HttpError } from '../../errors.ts';
-import { appendVersion, current, getItem, items, type DeskItem } from './items.ts';
+import { copyVersion, current, getItem, items, type DeskItem } from './items.ts';
 import { assertProof, proof } from './proof.ts';
 import { activeReview } from './review.ts';
 import type { DeskCommands, DeskContext } from './types.ts';
@@ -59,10 +59,10 @@ export const finalCommands: DeskCommands = {
     if (item.status!=='locked' || !locks(ctx).some(matches(item)))
       throw new HttpError(409,'not_locked','请核对此件当前终稿');
     const record={...stamp(ctx,item),reason:required(reason)};
-    // 当前状态随新版本变化，原终稿、凭据和锁定操作均留在旧版。
-    item.status='editing';
-    const next=appendVersion(ctx,item,structuredClone(current(item).design));
-    ctx.state.finalReopens=[...(ctx.state.finalReopens ?? []) as Stamp[],{...record,nextVersion:next.version}];
+    const source=current(item);
+    const copy=copyVersion(ctx,item,source,structuredClone(source.design));
+    ctx.state.finalReopens=[...(ctx.state.finalReopens ?? []) as Stamp[],
+      {...record,nextItemId:copy.id,nextVersion:current(copy).version}];
   },
   confirmSchool(ctx,{itemId,version,confirmer,confirmedAt,evidence}) {
     const item=forConfirmation(ctx,itemId,version);

@@ -122,12 +122,14 @@ export const briefCommands: DeskCommands = {
     const choices = (state.briefChoices ??= {}) as Choices;
     choices[id as ItemId] = {include, quantity};
   },
-  saveBrief({brief, state, access, now}, {version, edits, confirm}) {
+  saveBrief({brief, state, access, now}, {version, edits, confirm, onlyDate}) {
     if (version !== brief.version) throw new HttpError(409, 'brief_changed', '项目资料已变化，请重读核对');
     if (!edits || typeof edits !== 'object' || Array.isArray(edits) || typeof confirm !== 'boolean') invalid();
     if (confirm && access.role !== 'owner' && access.role !== 'admin') {
       throw new HttpError(403, 'brief_owner_only', '请由项目负责人核准简报');
     }
+    if (onlyDate!==undefined && (onlyDate!==true || !confirm || Object.keys(edits).join()!=='activityDate' ||
+        typeof (edits as Record<string,unknown>).activityDate!=='string' || !(edits as {activityDate:string}).activityDate.trim())) invalid();
     const reviews = (state.briefReviews ??= {}) as Reviews;
     const record = (key: Field, value: string) => {
       reviews[key] = { value, basis: brief.fields[key].basis, confirmed: confirm && !!value, actorId: access.actorId, updatedAt: now };
@@ -139,7 +141,7 @@ export const briefCommands: DeskCommands = {
           (!/^(0|[1-9]\d{0,5})$/.test(value) || Number(value) > 100000 || (key === 'headcount' && !Number(value)))) invalid();
       record(key as Field, value);
     }
-    if (confirm) {
+    if (confirm && !onlyDate) {
       for (const key of Object.keys(labels) as Field[]) {
         if (!Object.hasOwn(edits,key) && brief.fields[key].value) record(key, brief.fields[key].value);
       }
