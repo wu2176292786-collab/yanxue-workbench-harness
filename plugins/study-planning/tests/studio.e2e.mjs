@@ -114,7 +114,7 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem')
   execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-subj', '/CN=localhost',
     '-days', '1', '-keyout', key, '-out', cert], { stdio: 'ignore' })
-  const proxy = new InstanceProxy({ config: { cookieName: 'fixture' },
+  const proxy = new InstanceProxy({ config: { cookieName: 'fixture', instances: { canary: null } },
     auth: { currentUser: async () => ({ userId: 'owner', tenantId }) },
     repo: { findByHost: async () => ({ id: instanceId, status: 'ready', user_id: 'owner', tenant_id: tenantId }) },
     manager: { touch() {}, beginConnection() {}, endConnection() {}, getRuntimeSession: () => ({
