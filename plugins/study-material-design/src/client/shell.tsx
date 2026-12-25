@@ -1,3 +1,4 @@
+import { deskVisible } from './desk/api.ts'
 /** 研学外壳：左栏、顶栏、右侧项目数据工作区。数据全部来自 /study/api。 */
 import { BRAND_MARK, BRAND_WORDMARK } from './brand-assets.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -130,6 +131,12 @@ export interface SidebarProps {
 
 export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanelInfo, select, openSettings }: SidebarProps) {
   const active = usePanelInfo(info => info.activePanelId)
+  const [showDesk, setShowDesk] = useState(false)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    void deskVisible(ctrl.signal).then(visible => { if (!ctrl.signal.aborted) setShowDesk(visible) })
+    return () => ctrl.abort()
+  }, [])
   const [plugins, setPlugins] = useState<{ name: string; version: string }[] | null>(null)
   const list = useRef<HTMLElement | null>(null)
   useEffect(() => {
@@ -151,7 +158,8 @@ export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanel
     'study-projects': '项目与资源',
     'study-team': '组织与协作',
   }
-  const visible = NAV.filter(item => !('requires' in item) || plugins?.some(pl => pl.name === item.requires))
+  const visible = NAV.filter(item => (item.id !== 'study-material-studio' || showDesk) &&
+    (!('requires' in item) || plugins?.some(pl => pl.name === item.requires)))
   return <aside className="st-side" data-study-shell="" data-rail={collapsed || undefined} aria-label="研学实践宝导航" onKeyDown={event => {
     if (drawer && event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault()

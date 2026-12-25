@@ -52,6 +52,9 @@ export async function verifiedApproval(project:DeskContext['project'], store:Wor
 
 // 本机隔离目录和测试账本，价格缺失时绝不回退到真实计价。
 export function generationView({state,access}: Pick<DeskContext,'state'|'access'>) {
+  if (process.env.NODE_ENV !== 'test' && process.env.NODE_ENV !== 'development') {
+    return {canQuote:false,canApprove:false,balance:0,textPrice:null,models:[]};
+  }
   const canApprove = access.role === 'owner' || access.role === 'admin';
   const canQuote = canApprove || access.role === 'editor';
   const balance = Number(process.env.YX_DESK_TEST_BALANCE ?? 100) - Number(state.testSpent ?? 0) - Number(state.testHeld ?? 0);

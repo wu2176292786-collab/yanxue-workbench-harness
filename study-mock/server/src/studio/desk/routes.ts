@@ -8,7 +8,7 @@ import { registerDeskPress, type Press } from './press.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { effectiveFinalIds } from './final.ts';
-import { generationView, expireChangedQuote, expireRepriced, quotes, verifiedApproval } from './quotes.ts';
+import { quoteCommands, generationView, expireChangedQuote, expireRepriced, quotes, verifiedApproval } from './quotes.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
 import { directions, redactVisuals } from './visual.ts';
 import { studioSpecOf } from '../sheet.ts';
@@ -51,18 +51,35 @@ function facts(project: ProjectRecord) {
 
 export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
   const path = process.env.YX_DESK_DB ?? '';
-  const enabled = ['test', 'development'].includes(process.env.NODE_ENV ?? '') && isAbsolute(path);
-  app.get('/api/studio/desk', async (_, reply) => {
+  const local = ['test', 'development'].includes(process.env.NODE_ENV ?? '');
+  const tenant = process.env.YX_DESK_PILOT_TENANT ?? '';
+  const instance = process.env.YX_DESK_PILOT_INSTANCE ?? '';
+  const pilot = process.env.NODE_ENV === 'production' && config.tenantAuth.mode === 'required' &&
+    /^t_[a-f0-9]{16}$/.test(tenant) && /^inst_[a-f0-9]{16}$/.test(instance) &&
+    /^[a-f0-9]{64,128}$/.test(process.env.YX_BROWSER_PROOF_KEY?.trim() ?? '');
+  const enabled = isAbsolute(path) && (local || pilot);
+  const allowed = (req: FastifyRequest) => enabled && (local || (
+    req.tenant?.sub === tenant && req.tenant.inst === instance && hasScope(req.tenant,'study:read') &&
+    hasScope(req.tenant,'study:write')
+  ));
+  const unavailable = () => new HttpError(404,'desk_unavailable','物料设计台暂未开放');
+  app.get('/api/studio/desk', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    return { enabled };
+    return local ? {enabled} : {enabled:allowed(req), hidden:!allowed(req)};
   });
   if (!enabled) return;
   const store = openDesk(path);
-  startQueue(app,store,ctx);
+  if (local) startQueue(app,store,ctx);
+  else app.addHook('onClose',async () => store.close());
 
-  async function authorize(req: FastifyRequest, id: string) {
+  async function authorize(req: FastifyRequest, id: string, listing = false) {
+    if (!allowed(req)) throw unavailable();
     const {project} = await ctx.loadProject(req, id);
-    const role = req.tenant ? 'tenant' : project.workspaceId
+    // 个人试点仅限指定实例的同租户、非团队项目。目录只列项，不授予负责人权限。
+    // 项目请求还须通过实例所有者的同源浏览器证明，任何客户端自报身份均不生效。
+    if (pilot && (project.workspaceId || project.userId || project.tenantId !== tenant ||
+        (!listing && actorOf(req) !== 'user'))) throw unavailable();
+    const role = pilot && !listing ? 'owner' : req.tenant ? 'tenant' : project.workspaceId
       ? await ctx.roleInWorkspace(req, project.workspaceId)
       : req.user ? 'owner' : 'local';
     if (!role || project.status !== 'active' ||
@@ -81,6 +98,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
 
   app.get('/api/studio/desk/projects', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
+    if (!allowed(req)) throw unavailable();
     if (config.auth.required && !req.user && !req.tenant) throw new HttpError(401, 'auth_required', '请先登录');
     const projectStore = ctx.requireProjectStore();
     const workspaceIds = await ctx.workspaceIdsOf(req);
@@ -91,7 +109,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       });
       for (const item of page.projects) {
         try {
-          const {project} = await authorize(req, item.projectId);
+          const {project} = await authorize(req, item.projectId, true);
           projects.push({...facts(project), deskUpdatedAt: store.updatedAt(project.projectId)});
         } catch (err) {
           if (!(err instanceof HttpError && err.status === 404)) throw err;
@@ -175,6 +193,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
 
   app.get(url + '/results/:resultId', async (req,reply) => {
     reply.header('Cache-Control','private, no-store');
+    if (!local) throw unavailable();
     const {id,resultId}=req.params as {id:string; resultId:string};
     const {access}=await authorize(req,id);
     const {state}=store.load(id);
@@ -213,6 +232,10 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         });
       const details = { projectId, project: facts(project), access, assets, sheetRows };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
+      if (!local && write && typeof command==='string' && (Object.hasOwn(quoteCommands,command) ||
+          ['submitGeneration','submitBatch','cancelBatchJob','reconcileGeneration','adoptGeneration'].includes(command))) {
+        throw new HttpError(403,'generation_disabled','试点期间请使用原图像工作台生成图片');
+      }
       let measured:DeskContext['measured'];
       if (write && (command==='saveDraft' || command==='copyDraft') && access.canWrite) {
         const request=payload as {itemId?:string;design?:Design}|null;
@@ -241,7 +264,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const verifiedQuoteId = submit ? await verifiedApproval(project,ctx.workspaceStore,store.load(projectId).state) : undefined;
       // 先独立提交目录变价事件，之后即使旧版请求被拒绝，也不能回滚失效记录。
       const pricing=store.load(projectId);
-      if (expireRepriced(pricing.state)) store.save(projectId,pricing,Date.now());
+      if (local && expireRepriced(pricing.state)) store.save(projectId,pricing,Date.now());
       return submit ? store.transaction(respond) : respond();
 
       function respond() {
@@ -264,7 +287,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           },
         };
         if (!write) {
-          expireChangedQuote(context);
+          if (local) expireChangedQuote(context);
           redactResults(context);
           redactItems(snapshot.state, assets);
           redactVisuals(snapshot.state, assets);
@@ -288,7 +311,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         let changed = true;
         if (submit) changed = (command==='submitBatch' ? submitBatch : submitGeneration)(context,input,revision===snapshot.revision);
         else handler!(context,input);
-        expireChangedQuote({...context, brief:brief()});
+        if (local) expireChangedQuote({...context, brief:brief()});
         const saved = changed ? store.save(projectId, snapshot, now) : snapshot;
         redactResults({...context,state:saved.state,brief:brief()});
         redactItems(saved.state, assets);

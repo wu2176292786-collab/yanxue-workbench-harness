@@ -5,6 +5,15 @@ import type { Project } from '../pages/api-projects.ts'
 import { ApiError, request } from '../pages/api.ts'
 
 const read = (signal?: AbortSignal): RequestInit => ({ cache: 'no-store', credentials: 'same-origin', signal })
+// 本地关闭编辑功能时保留原工作台入口。未部署接口或未入选试点时隐藏。
+export async function deskVisible(signal: AbortSignal) {
+  try {
+    const flags = await request<{enabled:boolean;hidden?:boolean}>('/api/studio/desk', read(signal))
+    return typeof flags.enabled === 'boolean' && flags.hidden !== true
+  } catch {
+    return false
+  }
+}
 export async function deskEnabled(signal?: AbortSignal) {
   try {
     return (await request<{ enabled: boolean }>('/api/studio/desk', read(signal))).enabled === true
