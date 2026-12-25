@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useDesk } from './context.tsx'
-import { findAsset, itemLabel, items, statuses, type AssetRef } from './items.ts'
+import { findAsset, itemLabel, items, statusLabel, type AssetRef } from './items.ts'
 import { visuals, type Direction, type VisualVersion } from './visual.ts'
 import { VisualArt } from './VisualArt.tsx'
 import { openStyleBatch } from './StyleBatch.tsx'
@@ -74,7 +74,7 @@ function Compare({last,done,preview}:{last?:VisualVersion; done:()=>void; previe
       <small>{doc.assets.length?'仅限本项目获准图片，原图文字无法单独编辑':'暂无获准图片，可直接使用模板方向'}</small>
     </div>
     {last && <p>将保留第 {last.version} 版。现有 {affected.length} 件物料不会自动修改。
-      {affected.map(i=>itemLabel(i)+'（'+statuses[i.status]+'）').join('、')}</p>}
+      {affected.map(i=>itemLabel(i)+'（'+statusLabel(doc,i)+'）').join('、')}</p>}
     <div className="mv-row">
       {owner ? <button className="mv-primary" type="button" disabled={busy} onClick={()=>void confirm()}>
         {last?'确认新版本':'确认主视觉'}</button> : <span>请由项目负责人确认</span>}

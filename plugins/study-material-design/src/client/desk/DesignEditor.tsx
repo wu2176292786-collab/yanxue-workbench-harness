@@ -5,7 +5,7 @@ import {DesignAssistant} from './DesignAssistant.tsx'
 import {useState} from 'react'
 import {AlignCenter, AlignLeft, AlignRight} from 'lucide-react'
 import {useDesk} from './context.tsx'
-import {current, dimensions, itemLabel, designAvailable, statuses, type DeskItem, type Design} from './items.ts'
+import {current, dimensions, itemLabel, designAvailable, statusLabel, type DeskItem, type Design} from './items.ts'
 import type {Draft} from './useDraft.ts'
 import type {Editor} from './useDesignEditor.ts'
 import {alignLayer, changeStyle, layerNames, styleOf, type Layer} from './layout.ts'
@@ -66,7 +66,7 @@ export function DesignEditor({item,draft,editor,remove,copy,busy}:{item:DeskItem
     <Artboard key={item.id} item={item} design={design} disabled={disabled}
       editor={{...editor,select:layer=>{show(false); editor.select(layer)}}}/>
     {editor.right && <section className="md-inspector">
-      <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statuses[item.status]}</small></div>
+      <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statusLabel(doc,item)}</small></div>
       <style>{`
         .md-inspector textarea{box-sizing:border-box;width:100%;font:inherit;resize:vertical;min-height:58px;
           padding:7px 8px;border:1px solid var(--md-line);background:var(--md-paper);color:inherit;border-radius:8px}

@@ -1,15 +1,32 @@
 import {useState} from 'react'
 import {useDesk} from './context.tsx'
-import {current, items, itemLabel, statuses, type DeskItem} from './items.ts'
+import {current, items, itemLabel, itemStage, statusLabel, type DeskItem} from './items.ts'
 import type {Draft} from './useDraft.ts'
 
 export interface FactChange {
-  label:string; from:string; to:string; value:string; after:string
+  layer:'quantity'|'activity'|'date'; label:string; from:string; to:string; value:string; after:string
   conflict:boolean; confirmed:boolean
 }
 interface RecordLine {
   itemId:string; version:number; nextVersion:number; authorId:string; createdAt:number
   action:'sync'|'keep'; changes:FactChange[]
+}
+
+function OtherProgress({all}:{all:DeskItem[]}) {
+  const {doc}=useDesk()
+  const jobs=(doc.state.jobs ?? []) as {status:string}[]
+  const tasks=doc.paid?.history ?? jobs
+  const count=(...states:string[])=>tasks.filter(t=>states.includes(t.status)).length
+  const unknown=count('unknown')
+  const failed=count('failed','invalid','rejected')
+  // 只统计有明确交付记录的当前版本，下载和校方确认都不算交付。
+  const receipts=(doc.state.deliveries ?? []) as {itemId:string;version:number}[]
+  const delivered=all.filter(i=>receipts.some(r=>r.itemId===i.id && r.version===current(i).version))
+  return <>
+    <small>已交付　{receipts.length ? delivered.length+' 件' : '暂无记录'}</small>
+    <small>生成任务　完成 {count('succeeded','ready')} · 进行中 {count('queued','dispatched','processing','sent','checking')}
+      {!!unknown && ' · 待核实 '+unknown}{!!failed && ' · 失败 '+failed}</small>
+  </>
 }
 
 export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):void}) {
@@ -19,7 +36,7 @@ export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):voi
   const all=items(doc)
   if (!all.length) return null
   const affected=all.filter(i=>doc.factChanges?.[i.id]?.length)
-  const pending=affected.filter(i=>i.status==='locked').length
+  const pending=all.filter(i=>itemStage(doc,i)==='recheck').length
   const count=doc.effectiveFinalIds?.length ?? 0
   const records=(doc.state.factReviews ?? []) as RecordLine[]
   const owner=['owner','admin'].includes(doc.access.role)
@@ -45,6 +62,7 @@ export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):voi
       <progress aria-label="定稿进度" value={count} max={all.length}/>
       <b style={{color:pending?'#954800':undefined}}>终稿待复核 {pending}</b>
       <small>印刷共 {all.reduce((n,i)=>n+i.quantity,0)} 份 · 进度按件计算</small>
+      <OtherProgress all={all}/>
       {!!affected.length && <span>资料变更影响 {affected.length} 件</span>}
     </div>
     {affected.map(item=>{
@@ -52,8 +70,9 @@ export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):voi
       const manual=changes.some(c=>c.conflict)
       const disabled=busy || draft.saving
       return <article className="md-tools" key={item.id}>
-        <div><b>{itemLabel(item)} · {statuses[item.status]}</b>
+        <div><b>{itemLabel(item)} · {statusLabel(doc,item)}</b>
           {changes.map(c=><small key={c.label}>{c.label}　{c.from || '未填'} → {c.to || '未填'}
+            {c.layer==='quantity' && <b>　印刷份数　{c.value} 份 → {c.after ? c.after+' 份' : '待核实'}</b>}
             {c.conflict && <b style={{color:'#954800'}}>　手改冲突「{c.value}」→「{c.after}」</b>}</small>)}
         </div>
         {item.status==='locked' ? <span>待复核 · 保留原终稿，暂不计入进度。修改须重开。</span>
