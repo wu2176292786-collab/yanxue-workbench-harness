@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -44,5 +45,35 @@ test('resolved production and canary overlays, with isolation regressions', () =
     const changed=structuredClone(stack)
     mutate(changed.services)
     assert.ok(verify(changed).length)
+  }
+})
+
+test('Docker proxy accepts the exact production pin in both release modes', async () => {
+  const { loadConfig } = await import('../../services/docker-api-proxy/src/config.ts')
+  const { validateContainerCreate } = await import('../../services/docker-api-proxy/src/validate.ts')
+  const captured = file('../../services/docker-api-proxy/test/fixtures/cli-shapes.jsonl')
+    .trim().split('\n').map(line => JSON.parse(line)).find(r => r.head.includes('containers/create'))
+  for (const canary of [true, false]) {
+    const stack = render(canary)
+    const env = stack.services.spawner.environment
+    const proxy = loadConfig({
+      ...stack.services['docker-api-proxy'].environment,
+      YX_PROXY_SECCOMP_FILE:fileURLToPath(new URL('../security/seccomp-bwrap.json', import.meta.url)),
+    })
+    const instance = 'inst_0123456789abcdef'
+    const tenant = 't_1234567890abcdef'
+    const body = JSON.parse(captured.body)
+    body.Labels = {'yx.spawner.managed':'true','yx.tenant-id':tenant,'yx.instance-id':instance}
+    body.HostConfig.NetworkMode = proxy.tenantNetwork
+    body.HostConfig.Runtime = proxy.runtime
+    body.HostConfig.Binds = [`yx-tenant-${tenant}-data:/data`]
+    body.Env = ['YX_STUDY_PRODUCTION=1', 'YX_TENANT_ID='+tenant, 'YX_INSTANCE_ID='+instance]
+    const validate = () => validateContainerCreate(body, 'yx-inst-'+instance, proxy)
+    body.Image = env.YX_INSTANCE_PRODUCTION_IMAGE_ID
+    assert.equal(validate().ok, true)
+    body.Image = 'sha256:'+key()
+    assert.equal(validate().code, 'create_image_not_allowed')
+    env.YX_INSTANCE_PRODUCTION_IMAGE_ID = body.Image
+    assert.ok(verify(stack).includes('image-pins'))
   }
 })
