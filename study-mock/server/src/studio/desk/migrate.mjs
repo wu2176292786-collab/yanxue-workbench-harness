@@ -36,22 +36,32 @@ function checkOwners(log, tenant, ids) {
 
 const readRows = db => db.prepare('SELECT project,revision,updatedAt,state FROM desks ORDER BY project').all();
 const digest = rows => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+const text = value => typeof value === 'string' && value.trim().length > 0;
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 
 // Hash raw task and review records including ordering and a digest of each BLOB.
 // Only the indexed project key changes. The signed business identity stays intact.
 function ledger(db, tenant, scoped) {
   assertPilotLedger(db,tenant,scoped);
   const hash=createHash('sha256');
+  const receipts=new Map();
   let paid=0, reviews=0;
   for (const row of db.prepare('SELECT rowid,* FROM desk_paid ORDER BY rowid').iterate()) {
     const task=JSON.parse(row.task);
-    requireValid(['ready','invalid','rejected','cancelled','closed'].includes(task.status) &&
-      !task.waiting && !(task.status==='closed' && task.lateAt));
+    requireValid(text(row.id) && ['ready','invalid','rejected','cancelled','closed'].includes(task.status) &&
+      task.waiting===undefined && !(task.status==='closed' && task.lateAt!==undefined));
+    requireValid(task.status==='cancelled' ? task.sent===undefined :
+      task.approvedBy===tenant && positiveInteger(task.sent));
     if (['ready','invalid','closed'].includes(task.status)) {
-      requireValid(task.approvedBy===tenant && task.sent && row.receipt && task.evidence?.receipt===row.receipt &&
-        task.actual>0 && task.evidence.charge===task.actual);
+      requireValid(text(row.receipt) && task.evidence?.receipt===row.receipt &&
+        Number.isFinite(task.actual) && task.actual>0 && task.actual<=Number.MAX_SAFE_INTEGER &&
+        task.evidence.charge===task.actual);
+    } else {
+      requireValid(row.receipt===null && row.output===null && task.actual===undefined &&
+        task.evidence===undefined && task.result===undefined);
     }
-    if (task.status==='ready') requireValid(task.result && row.output?.length);
+    if (task.status==='ready') requireValid(text(task.result) && row.output?.length);
+    receipts.set(row.id,row.receipt);
     if (!scoped) row.project=tenantDeskKey(tenant,row.project);
     if (row.output!==null) row.output=createHash('sha256').update(row.output).digest('hex');
     hash.update(JSON.stringify(row));
@@ -59,7 +69,9 @@ function ledger(db, tenant, scoped) {
   }
   for (const row of db.prepare('SELECT * FROM desk_reviews ORDER BY seq').iterate()) {
     const record=JSON.parse(row.record);
-    requireValid(['close','recheck'].includes(row.action) && record.cost?.receipt &&
+    requireValid(positiveInteger(row.at) && ['close','recheck'].includes(row.action) &&
+      text(record.cost?.receipt) && record.cost.receipt===receipts.get(row.task) &&
+      Number.isFinite(record.cost.charge) && record.cost.charge>0 && record.cost.charge<=Number.MAX_SAFE_INTEGER &&
       record.status===(row.action==='close'?'closed':'ready'));
     hash.update(JSON.stringify(row));
     reviews++;
