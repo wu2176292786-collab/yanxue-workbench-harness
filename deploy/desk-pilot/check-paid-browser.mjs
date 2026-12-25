@@ -16,7 +16,7 @@ const bundled=await build({stdin:{contents:`import {createRoot} from 'react-dom/
 import {DeskEntry} from './src/client/desk/DeskEntry.tsx';
 createRoot(document.querySelector('#root')).render(<DeskEntry select={()=>{}}><div>原工作台</div></DeskEntry>)`,
   resolveDir:I,loader:'tsx'},platform:'browser',jsx:'automatic',define:{__COLLAB_DEMO__:'false'},bundle:true,write:false})
-test('隔离浏览器点击真实设计台组件',async t=>{
+async function paidBrowser(t){
   const x=await setup(t)
   const browser=await chromium.launch({channel:'chrome',headless:true})
   t.after(()=>browser.close())
@@ -49,6 +49,53 @@ test('隔离浏览器点击真实设计台组件',async t=>{
     catch(e){console.log(errors,(await p.locator('body').innerText()).slice(-250));throw e}
     return p
   }
+  t.after(()=>assert.deepEqual(errors,[]))
+  return {x,page,origin}
+}
+
+test('排队取消后明确未扣费和重做步骤',async t=>{
+  const {x,page}=await paidBrowser(t)
+  const q=await x.quote('text')
+  const p=await page()
+  const panel=p.locator('.md-quote').filter({hasText:'AI 生成与费用'})
+  await panel.getByRole('checkbox').check()
+  await panel.getByRole('button',{name:/确认发送并生成/}).click()
+  await panel.getByRole('button',{name:'取消排队'}).click()
+  const cancelled=panel.getByRole('article').filter({hasText:'已取消'})
+  await cancelled.waitFor()
+  await x.step()
+  assert.equal((await x.top()).id,q.id)
+  assert.equal((await x.read()).paid.remaining,21)
+  assert.equal(x.records.length,0)
+  assert.equal(x.checks??0,0)
+  assert.match(await cancelled.innerText(),/未扣费.*重新报价.*确认/)
+})
+
+test('断网时后台继续，恢复后自动刷新同一任务，明确失败须重新确认',async t=>{
+  const {x,page}=await paidBrowser(t)
+  const q=await x.quote('text')
+  await x.work('paidConfirm',x.approve(q))
+  const p=await page()
+  const panel=p.locator('.md-quote').filter({hasText:'AI 生成与费用'})
+  await panel.getByRole('button',{name:'取消排队'}).waitFor()
+  await p.context().setOffline(true)
+  const offline=panel.getByText(/暂时无法核对进度/)
+  await offline.waitFor()
+  x.reject=true
+  await x.step()
+  await p.context().setOffline(false)
+  const failed=panel.getByRole('article').filter({hasText:'未受理'})
+  await failed.waitFor()
+  assert.match(await failed.innerText(),/第 1 版.*未受理[\s\S]*额度或模型权限.*再次确认/)
+  await offline.waitFor({state:'hidden'})
+  assert.equal(await panel.getByRole('button',{name:'取消排队'}).count(),0)
+  await x.step()
+  assert.deepEqual((await x.read()).paid.history.map(t=>t.id),[q.id])
+  assert.equal(x.records.length,1)
+})
+
+test('隔离浏览器点击真实设计台组件',async t=>{
+  const {x,page,origin}=await paidBrowser(t)
   let p=await page()
   const click=t=>p.getByRole('button',{name:t,exact:true}).click()
   const records=[]
@@ -135,6 +182,5 @@ test('隔离浏览器点击真实设计台组件',async t=>{
     await p.screenshot({path:U+'/'+mode+'-完成.png'})
   }
   assert.equal(x.records.length,3)
-  assert.deepEqual(errors,[])
   fs.writeFileSync(U+'/浏览器实测.json',JSON.stringify(records,null,2))
 })

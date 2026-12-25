@@ -23,6 +23,9 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
   const [reviewed,setReviewed]=useState('')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
+  const [progressUnavailable,setProgressUnavailable]=useState(false)
+  // 重连或切回页面也会重新读取任务，保留独立的操作错误。
+  useEffect(()=>setProgressUnavailable(false),[view])
   const panel=useRef<HTMLDetailsElement>(null)
   const first=view.history[0]
   const active=first&&['queued','sent','checking'].includes(first.status)
@@ -46,7 +49,7 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
     const timer=window.setInterval(()=>{
       if(reading)return
       reading=true
-      void refresh.current().catch(()=>setError('暂时无法核对进度，请恢复网络后刷新，勿重复提交。')).finally(()=>{reading=false})
+      void refresh.current().catch(()=>setProgressUnavailable(true)).finally(()=>{reading=false})
     },active?2500:15000)
     return ()=>clearInterval(timer)
   },[active,first?.status,view.online,view.accepting,quote?.id])
@@ -63,6 +66,7 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
     {view.accepting&&!view.online&&!active&&<small>暂未连接生成服务，请稍后刷新。</small>}
     <button disabled={busy} onClick={()=>void send()}>刷新任务</button>
     {error&&<p role="alert">{error}</p>}
+    {!error&&progressUnavailable&&<p role="alert">暂时无法核对进度，请恢复网络后刷新，勿重复提交。</p>}
     {quote?<div className="md-tools">
       <strong>{doc.project.name} · {quote.label} · 第 {quote.version} 版 · {names[quote.mode]}</strong>
       {priced?<>
@@ -115,6 +119,7 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
         <strong>{t.label} · {names[t.mode]} · 第 {t.version} 版 · {labels[t.status]}</strong>
         <small>{t.model} · 上限 {t.cap} 积分{t.actual!==undefined?(t.status==='unknown'?' · 账单待核实 ':' · 实扣 ')+t.actual+' 积分':''}</small>
         {t.reason&&<small>{t.reason}</small>}
+        {t.status==='cancelled'&&<small>本次未发出请求，未扣费。如需生成，请重新报价并确认。</small>}
         {t.status==='queued'&&<button disabled={busy} onClick={()=>void send('paidCancel',{id:t.id})}>取消排队</button>}
         {(t.status==='unknown'||t.status==='invalid'||t.status==='closed')&&<p>请保留任务号 {t.id} 联系管理员核账。</p>}
         {t.status==='ready'&&t.result&&<>
