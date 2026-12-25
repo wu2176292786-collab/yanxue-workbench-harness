@@ -4,6 +4,7 @@ import type { DeskDoc } from './api.ts'
 export type DeskIntent = 'overview' | 'brief' | 'single' | 'recent' | 'review' | 'delivery'
 export interface DeskContextValue {
   proposalRowId?: string
+  focus: boolean
   doc: DeskDoc
   run(command: string, payload: Record<string, unknown>, revision?: number): Promise<DeskDoc>
   reload(): Promise<void>

@@ -116,3 +116,35 @@ for (const scenario of ['转出素材','改版','移除成员']) {
     assert.equal(res.headers['content-disposition'],undefined);
   });
 }
+
+test('项目所有者单独登记实际交付的收件方与有效终稿，重开或改期后保留旧记录',async t=>{
+  const {add,post,get,read,send,download,app,projectId,A,B,memberId} = await setup(t);
+  const poster=await add('poster',true);
+  const banner=await add('banner',true);
+  const badge=await add('badge');
+  const {revision,access,state}=read();
+  const payload={expectedActorId:access.actorId,recipient:'校方教务处',lines:[poster,banner]};
+  const register=(extra={},headers=A)=>post(revision,'recordDelivery',{...payload,...extra},headers);
+  assert.equal((await register({expectedActorId:memberId},B)).statusCode,403);
+  assert.equal((await register({expectedActorId:memberId})).statusCode,403);
+  assert.equal((await register({recipient:'  '})).statusCode,400);
+  assert.equal((await register({lines:[poster,badge]})).statusCode,409);
+  assert.equal((await register({lines:[poster,{...banner,version:2}]})).statusCode,409);
+  assert.equal((await register({lines:[poster,poster]})).statusCode,409);
+  assert.deepEqual((await get()).json().state.deliveries??[],[]);
+  await send('recordDelivery',payload);
+  assert.equal((await register()).statusCode,409);
+  const saved=(await get()).json().state;
+  assert.deepEqual(saved.schoolConfirmations,state.schoolConfirmations);
+  assert.deepEqual(saved.items,state.items);
+  assert.deepEqual(saved.deliveries.map(({itemId,version,recipient,quantity})=>[itemId,version,recipient,quantity]),
+    [[poster.itemId,1,'校方教务处',1],[banner.itemId,1,'校方教务处',1]]);
+  const csv=await download([poster,banner],'final');
+  assert.equal(csv.statusCode,200);
+  assert.doesNotMatch(csv.body,/教务处/);
+  await send('reopenFinal',{...banner,reason:'修改条幅'});
+  const patch=await app.inject({method:'PATCH',url:'/api/projects/'+projectId,headers:A,payload:{activityDate:'2027-06-01'}});
+  assert.equal(patch.statusCode,200);
+  assert.equal((await post(read().revision,'recordDelivery',{...payload,lines:[poster]})).statusCode,409);
+  assert.deepEqual((await get()).json().state.deliveries,saved.deliveries);
+});

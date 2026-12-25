@@ -1,6 +1,6 @@
 import type {QuotePreset} from './quotes.ts'
 import type {AssistantIntent} from './assistant.ts'
-import {useRef,useState} from 'react'
+import {useLayoutEffect,useRef,useState} from 'react'
 import {useDesk} from './context.tsx'
 import {current, designAvailable, type Design, type DeskItem} from './items.ts'
 import type {Layer} from './layout.ts'
@@ -23,11 +23,16 @@ export function canonical(design?:Design) {
 
 // 每件独立记录会话。项目切换时由 ProjectDesk 重挂载，外部版本替换后不沿用旧撤销栈。
 export function useDesignEditor(item:DeskItem|undefined,draft:Draft,openQuote:(preset:QuotePreset)=>void) {
-  const {doc} = useDesk()
+  const {doc,focus} = useDesk()
   const positions = useRef(new Map<string,{x:number;y:number}>())
   const [sessions,setSessions] = useState<Record<string,Session>>({})
   const [left,setLeft] = useState(true)
   const [right,setRight] = useState(true)
+  // 只在进入专注时记住原布局，专注期间的开合只影响本次查看。
+  useLayoutEffect(()=>{
+    if (!focus) return
+    return ()=>{setLeft(left); setRight(right)}
+  },[focus])
   const [safe,setSafe] = useState(false)
   const id = item?.id ?? ''
   const session = sessions[id] ?? initial

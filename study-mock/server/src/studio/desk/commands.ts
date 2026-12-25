@@ -1,3 +1,4 @@
+import { recordDelivery } from './bundle.ts';
 import { adoptGeneration, reconcileGeneration } from './results.ts';
 import { cancelBatchJob } from './batch.ts';
 import { factCommands } from './factReview.ts';
@@ -15,6 +16,7 @@ import type { DeskCommands } from './types.ts';
 
 // 只注册服务端定义的操作。校验指定字段后修改本次请求的独立快照。
 export const commands: DeskCommands = {
+  recordDelivery,
   cancelBatchJob,
   reconcileGeneration,
   adoptGeneration,

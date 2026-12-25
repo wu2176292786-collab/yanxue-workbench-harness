@@ -158,7 +158,7 @@ export function DesignSlot() {
     <style>{designCss}</style>
     <div className="md-tools md-actions">
       <strong>{overview ? '整套总览' : ledger ? '物料清单' : '单件设计'} · {all.length} 件</strong>
-      {(overview || ledger) && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
+      {(overview || ledger) && !!all.length && <Delivery activeId={active?.id} filter={filter} change={setFilter} dirty={draft.changes}/>}
       {overview && <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>}
       <StyleBatch direction={overview ? direction : undefined} dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
       <ReviewPanel selectLayer={layer=>{openInspector(false); editor.select(layer)}} active={overview || !visible.includes(active) ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
