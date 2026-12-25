@@ -51,6 +51,13 @@ test('独立试点只读入本轮 28 个项目，核对租户、实例、签名�
   const get = (path, token = issue(), headers = {}, method = 'GET') =>
     fetch(base + path, { method, headers: { authorization: 'Bearer ' + token, ...headers } })
   const projects = '/api/projects'
+  const materials = '/api/materials'
+  assert.equal((await get(materials, issue('inst_aaaaaaaaaaaaaaaa'))).status, 401)
+  const catalog = await get(materials)
+  assert.equal(catalog.status, 200)
+  assert.ok((await catalog.json()).materials.some(m => m.id && m.name))
+  assert.equal((await get(materials, issue(), {}, 'POST')).status, 403)
+  assert.equal((await get('/api/image-capabilities')).status, 403)
   for (const token of [issue('inst_aaaaaaaaaaaaaaaa'), issue(instance, 't_aaaaaaaaaaaaaaaa'), issue(instance, tenant, secret())])
     assert.equal((await get(projects, token)).status, 401)
   const list = await get(projects)

@@ -52,7 +52,7 @@ const app = buildApp({
   storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
   drivers: { storage: 'local', authStore: 'memory' },
 })
-const reads = new Set(['/api/studio/background/pending', '/api/workspace/draft-reminders', '/api/projects'])
+const reads = new Set(['/api/studio/background/pending', '/api/workspace/draft-reminders', '/api/projects', '/api/materials'])
 function allowed(method, path) {
   if (method === 'GET' && reads.has(path)) return true
   const match = /^\/api\/projects\/(p_[A-Za-z0-9]+)(\/.*)?$/.exec(path)
