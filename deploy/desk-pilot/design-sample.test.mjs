@@ -26,9 +26,8 @@ async function review(t,body) {
       date:'2027-05-01',logo,background:null}})
     assert.equal(saved.statusCode,200,saved.body)
   }})
-  await button(page,'单件设计').click()
-  await button(page,'设计助手').click()
-  await button(page,'版本与审稿').click()
+  await button(page,'单件编辑').click()
+  await button(page,'审稿').click()
   return {page,x}
 }
 
@@ -62,8 +61,8 @@ test('交付中心对所选含图件重新确认，取消选中后不沿用旧�
   const {page}=await review(t)
   await page.getByRole('checkbox',{name:/已人工核对标识/}).check()
   await button(page,'关闭审稿').click()
-  await button(page,'返回整套总览').click()
-  await button(page,'打包审稿 / 定稿清单').click()
+  await button(page,'整套总览').click()
+  await button(page,'导出交付').click()
   const delivery=page.getByRole('dialog',{name:'交付中心'})
   const save=button(delivery,'下载审稿包 · 1 件')
   const check=delivery.getByRole('checkbox',{name:/已人工核对标识/})
@@ -116,8 +115,8 @@ test('疑似隐私的文字与标识分别确认后才可下载',async t=>{
 test('看原图回焦同版保留交付选择和确认，素材撤权后须重新选择',async t=>{
   const {page,x}=await review(t)
   await button(page,'关闭审稿').click()
-  await button(page,'返回整套总览').click()
-  await button(page,'打包审稿 / 定稿清单').click()
+  await button(page,'整套总览').click()
+  await button(page,'导出交付').click()
   const dialog=page.getByRole('dialog',{name:'交付中心'})
   const check=dialog.getByRole('checkbox',{name:/已人工核对标识/})
   await check.check()

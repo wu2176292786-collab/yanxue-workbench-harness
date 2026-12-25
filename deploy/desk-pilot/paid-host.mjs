@@ -15,7 +15,7 @@ export async function paidHost(t) {
   const errors=[],commands=[]
   const proxy=createServer(async(req,res)=>{
     const url=new URL(req.url,origin);
-    if(url.pathname==='/'){res.setHeader('content-type','text/html;charset=utf-8');return res.end('<!doctype html><body style="margin:0;height:100vh;font:14px system-ui"><div style="padding:9px 14px;background:#fdf0d9;color:#744a12">物料设计台 0.4.16　·　隔离演练　·　以下为模拟模型和账单，未产生真实费用</div><div id="root" style="height:calc(100vh - 40px);"></div><script src="/desk.js"></script>')}
+    if(url.pathname==='/'){res.setHeader('content-type','text/html;charset=utf-8');return res.end('<!doctype html><body style="margin:0;height:100vh;font:14px system-ui"><div style="padding:9px 14px;background:#fdf0d9;color:#744a12">物料设计台 0.4.17　·　隔离演练　·　以下为模拟模型和账单，未产生真实费用</div><div id="root" style="height:calc(100vh - 40px);"></div><script src="/desk.js"></script>')}
     if(url.pathname==='/desk.js'){
       res.setHeader('content-type','text/javascript;charset=utf-8')
       return res.end(bundled.outputFiles[0].text)

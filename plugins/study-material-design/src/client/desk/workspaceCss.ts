@@ -179,6 +179,10 @@ export const workspaceCss=`
 .dw-cover:before{content:'';position:absolute;inset:0;transform:rotate(-11deg);background:#fff}
 .dw .md-brief,.dw .md-visual{font-size:14px}
 .dw .md-review,.dw .md-delivery,.dw .md-batch{font-size:14px}
+/* The review dialog lives inside the single-line header. Its proof text must wrap independently. */
+.dw .md-review{white-space:normal;overflow-wrap:anywhere}
+.dw .md-review .md-comments,.dw .md-review .md-comments form{grid-template-columns:minmax(0,1fr)}
+.dw .md-review :is(.md-compare,.md-proofs,.md-comments)>*{min-width:0}
 .dw .md-review .md-art,.dw .md-template-preview .md-art,.dw .md-chat-diff .md-art{max-width:100%}
 .dw .md-primary,.dw .dw-quick button{line-height:1.5}
 @container (max-width:1180px){

@@ -26,10 +26,22 @@ test('从项目创建四件初稿，切换模板和画布修改，跨尺寸续�
   await p.setViewportSize({width:1440,height:900})
   await btn('整套总览').click()
   await btn('单件编辑').click()
-  await btn('审稿').click()
-  await p.getByRole('dialog').waitFor()
-  await p.keyboard.press('Escape')
-  await btn('导出交付').click()
-  await p.getByRole('dialog').waitFor()
+  for (const action of ['审稿','预览','导出交付']) {
+    await btn(action).click()
+    const dialog=p.getByRole('dialog')
+    await dialog.waitFor()
+    for (const [width,height] of [[1680,985],[1350,780],[900,720],[390,844],[320,630]]) {
+      await p.setViewportSize({width,height})
+      await p.waitForFunction(w=>document.body.clientWidth===w,width)
+      const overflow=await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)
+      assert.ok(overflow<2,action+' 在 '+width+'px 宽度下溢出 '+overflow+'px')
+      if(action==='审稿') {
+        assert.equal(await dialog.locator('.md-comments').first().evaluate(el=>getComputedStyle(el).whiteSpace),'normal')
+      }
+    }
+    await p.keyboard.press('Escape')
+    await dialog.waitFor({state:'hidden'})
+    await p.setViewportSize({width:1440,height:900})
+  }
   assert.equal((await x.get()).json().state.items[0].versions.at(-1).design.title,'潮池里的秘密')
 })
