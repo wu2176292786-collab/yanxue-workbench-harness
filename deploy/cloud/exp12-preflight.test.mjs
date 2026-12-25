@@ -10,13 +10,15 @@ const pin = () => 'sha256:' + key()
 const pilot = 'u_123456789012'
 const held = 'inst_1234567890abcdef'
 const cwd = new URL('.',import.meta.url)
-function render() {
+function render(overrides = {}) {
   const env = { PATH:process.env.PATH, HOME:process.env.HOME }
   for (const name of readFileSync(new URL('required-vars.txt',cwd),'utf8').split(/\n/).filter(k => /^[A-Z_0-9]+$/.test(k))) {
     env[name] = name.endsWith('_IMAGE') ? 'test:release' : key()
   }
   Object.assign(env,{
     YX_A5_KEYDIR_BIND_SOURCE:'/tmp/unused',
+    YX_EXP12_LEARNING_BETA_OPT_IN:'off',
+    YX_EXP12_LEARNING_REVIEW_LABELS_JSON:JSON.stringify({review:'原有标记',sample:'alpha beta'}),
     YX_EXP12_SPAWNER_IMAGE:pin(), YX_EXP12_BACKEND_IMAGE:pin(), YX_EXP12_PROXY_IMAGE:pin(),
     YX_EXP12_DEFAULT_IMAGE:pin(), YX_EXP12_CANARY_IMAGE:pin(),
     YX_EXP12_RADAR_FILE:'/tmp/radar/new.txt', YX_EXP12_GRANTS_FILE:'/tmp/private/verified.json',
@@ -26,6 +28,7 @@ function render() {
     YX_DESK_PILOT_TENANT:'t_0111111111111111', YX_DESK_PILOT_INSTANCE:'inst_2111111111111111',
     YX_DESK_PILOT_TOKEN:key(), YX_DESK_PILOT_SHA256:key(), YX_STUDENT_A5_BROWSER_PROOF_KEY:key(),
   })
+  Object.assign(env,overrides)
   const paid = {YX_DESK_WORKER_TOKEN:key(), YX_DESK_REVIEW_TOKEN:key(), YX_DESK_BILLING_TOKEN:key(),
     YX_DESK_ROTATING:'on'}
   const old = { services: { 'study-backend': {environment:{ ...paid, YX_DESK_PAID:'on',
@@ -35,9 +38,18 @@ function render() {
   }}}
   const stack = JSON.parse(execFileSync('docker',['compose','--env-file','/dev/null','-f','docker-compose.yml',
     '-f','-','-f','docker-compose.exp12.yml','config','--no-env-resolution','--format','json'],
-    {cwd,env,input:JSON.stringify(old)}))
+    {cwd,env,input:JSON.stringify(old),stdio:'pipe'}))
   return {stack,env}
 }
+
+test('preserves backend learning settings even when supplied only by the old image', () => {
+  const {stack,env} = render()
+  for (const name of ['LEARNING_BETA_OPT_IN','LEARNING_REVIEW_LABELS_JSON']) {
+    const input = 'YX_EXP12_' + name
+    assert.equal(stack.services['study-backend'].environment['YX_' + name],env[input])
+    assert.throws(() => render({[input]:''}), error => error.stderr.toString().includes(input))
+  }
+})
 
 test('resolved scheduler keeps the pilot and default images with an isolated control path', () => {
   const {stack:{services,networks},env} = render()
