@@ -7,11 +7,12 @@ import { current, type DeskItem } from './items.ts'
 type Target = Layer|'spec'|'brief'
 const names = {...layerNames,spec:'成品规格',brief:'项目简报'}
 const labels = {error:'必改',advice:'建议',unknown:'待人工核实'}
-interface Issue {level:keyof typeof labels; code:string; layer:Target; message:string}
+interface Issue {level:keyof typeof labels; code:string; layer:Target; message:string; business?:boolean; required?:boolean}
 export interface ProofResult {
   issues:Issue[]
   version:number
   blocked:boolean
+  externalBlocked:boolean
   decision?:{reason:string;authorId:string;createdAt:number}
 }
 
@@ -58,16 +59,29 @@ export function ProofChecks({item,writable,locate,accept}:Props) {
   if (!result || result.version!==current(item).version) return null
   const {issues,decision} = result
   const errors = issues.filter(i=>i.level==='error').length
+  const fields = doc.brief?.fields
+  const required = issues.some(i=>i.required)
   return <section className="md-comments" aria-label="本版校稿">
-    <b>校稿 · {errors ? errors+' 项必改，可带警示审稿' : '未发现必改项'}</b>
-    {issues.map(({code,layer,level,message})=><div key={code+layer}>
-      <strong style={{color:{error:'#b32424',advice:'#975408',unknown:'#425770'}[level]}}>{labels[level]} · {names[layer]}</strong>
+    <b>校稿 · {result.externalBlocked ? '含禁出信息，禁止下载' :
+      errors ? errors+' 项必改，可带警示审稿' : required ? '定稿前须核准简报' : '未发现必改项'}</b>
+    {fields && <details>
+      <summary>查看本版核对依据</summary>
+      {(['school','name','theme','activityDate','headcount'] as const).map(key=>{
+        const field = fields[key]
+        const sources = field.sources.filter(s=>s.confirmed && s.value===field.value)
+        return <small key={key}>{field.label} · {field.value || '未填写'} · {field.confirmed
+          ? sources.map(s=>s.source).join('、') : '待核实'}</small>
+      })}
+      <small>物料清单 · 本件 {item.quantity} 份</small>
+    </details>}
+    {issues.map(({code,layer,level,message,business},index)=><div key={code+layer+index}>
+      <strong style={{color:{error:'#b32424',advice:'#975408',unknown:'#425770'}[level]}}>{business ? '业务建议 · 不阻断' : labels[level]} · {code==='spelling' || code==='font' ? '全部文字' : names[layer]}</strong>
       <small>{message}</small>
-      {layer!=='spec' && level!=='unknown' &&
+      {layer!=='spec' && code!=='spelling' && code!=='font' &&
         <button type="button" onClick={()=>locate(layer)}>定位{names[layer]}</button>}
     </div>)}
     {decision ? <small>保留理由 · {decision.reason}（{decision.authorId} · {new Date(decision.createdAt).toLocaleString('zh-CN')}）</small>
-      : writable && issues.some(i=>i.level==='advice') && <form onSubmit={e=>{
+      : writable && issues.some(i=>i.level==='advice' && !i.business) && <form onSubmit={e=>{
         e.preventDefault()
         accept(String(new FormData(e.currentTarget).get('reason')))
       }}>

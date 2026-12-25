@@ -30,7 +30,7 @@ export function SampleDownload({item,disabled}:{item:DeskItem;disabled:boolean})
     }
   }
   return <div>
-    <button type="button" disabled={disabled || busy} onClick={()=>void download()}>
+    <button type="button" disabled={disabled || busy || doc.proofs?.[item.id]?.externalBlocked} onClick={()=>void download()}>
       {busy ? '正在核对下载权限…' : '下载第 '+saved.version+' 版审稿 PNG'}
     </button>
     <small>{item.name} · {dimensions(item)} · 带审稿标记，禁止送印</small>

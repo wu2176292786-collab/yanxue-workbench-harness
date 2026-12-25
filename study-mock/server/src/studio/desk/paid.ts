@@ -1,5 +1,5 @@
 import {approveItem,consumeItem,type Batch,type ApprovalInput} from './desk-approval.ts';
-import {createHash, randomUUID, timingSafeEqual} from 'node:crypto';
+import {createHash, createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
 import type {FastifyInstance, FastifyRequest} from 'fastify';
@@ -314,17 +314,24 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       if(JSON.stringify(get(id).task)!==JSON.stringify(t))return deny('任务有变，请重新查看');
       const unique=!!receipt&&(!t.receipt||receipt===t.receipt)&&
         !db.prepare('SELECT 1 FROM desk_paid WHERE receipt=? AND id<>?').get(receipt,id);
-      const evidenced=unique&&typeof amount==='number'&&Number.isFinite(amount)&&amount>0&&
+      const expectedAmount=cost?expectedCharge(t,cost):null;
+      const evidenced=unique&&expectedAmount!==null&&typeof amount==='number'&&Number.isFinite(amount)&&amount>0&&
         (cost?.uncovered??0)===0;
       const output=!!db.prepare('SELECT 1 FROM desk_paid WHERE id=? AND output IS NOT NULL').get(id);
       const canRecheck=!!(evidenced&&cost&&matchesQuote(t,cost)&&output);
       const canClose=t.status==='unknown'&&evidenced&&!canRecheck;
-      const expected=digest(JSON.stringify([actor,t,cost,canClose,canRecheck]));
+      const now=Date.now();
+      const issued=action==='inspect'?now:Number(typeof stamp==='string'?stamp.split('.')[0]:NaN);
+      const signature=createHmac('sha256',reviewKey)
+        .update(JSON.stringify(['desk-review',issued,actor,t,cost,canClose,canRecheck])).digest('hex');
+      const expected=issued+'.'+signature;
       if(action==='inspect')return {id,stamp:expected,model:t.model,cap:t.cap,charge:amount??null,
         recorded:t.actual??null,reason:t.reason,output,canClose,canRecheck,lateAt:t.lateAt,
-        input:cost?.input,outputTokens:cost?.output,expectedCharge:cost?expectedCharge(t,cost):null,
+        input:cost?.input,outputTokens:cost?.output,expectedCharge:expectedAmount,
         uncovered:receipt?(cost?.uncovered??0):null};
-      if(!action||!stamp||expected!==stamp||!ticket||!/^[-A-Za-z0-9_]{4,60}$/.test(ticket)||
+      if(!action||!Number.isSafeInteger(issued)||issued>now||now-issued>=ttl||typeof stamp!=='string'||
+        Buffer.byteLength(stamp)!==expected.length||!timingSafeEqual(Buffer.from(stamp),Buffer.from(expected))||
+        typeof ticket!=='string'||!/^[-A-Za-z0-9_]{4,60}$/.test(ticket)||
         typeof reason!=='string'||reason.trim().length<6||reason.length>180||privateTopic(reason)||
         !(action==='close'?canClose:action==='recheck'&&canRecheck)||!receipt||!cost)return deny('凭据不全或已变化，请重新查账');
       if(t.lateAt&&db.prepare(`SELECT 1 FROM desk_reviews WHERE task=? AND action='close'

@@ -3,6 +3,7 @@ import { useDesk } from './context.tsx'
 import { findAsset, itemLabel, items, statuses, type AssetRef } from './items.ts'
 import { visuals, type Direction, type VisualVersion } from './visual.ts'
 import { VisualArt } from './VisualArt.tsx'
+import { openStyleBatch } from './StyleBatch.tsx'
 import { visualCss } from './visualCss.ts'
 
 function Palette({direction:d}:{direction:Direction}) {
@@ -103,12 +104,14 @@ export function VisualSlot({preview}:{preview?:Preview}) {
       <div className="mv-swatches"><strong>主题配色</strong>
         {preview.direction.palette.map(color=><span style={{background:color}} key={color} title={color}/>)}
       </div>
+      {doc.access.canWrite && !!items(doc).length &&
+        <button type="button" className="mv-primary" onClick={openStyleBatch}>预览整套效果</button>}
     </>}
     <div className="mv-row">
       <strong>项目主视觉</strong>
       <b>{last ? (last.blocked?'待更换':'已确认')+' · 第 '+last.version+' 版':'待确认'}</b>
       <small>仅作风格参考，不计入物料，不可送印</small>
-      {!open && <button type="button" className="mv-primary" onClick={()=>setExpanded(true)}>
+      {!open && <button type="button" className={preview ? undefined : 'mv-primary'} onClick={()=>setExpanded(true)}>
         {last?'更换主视觉':'比较三个方向'}</button>}
       {last && <button type="button" aria-expanded={showHistory} onClick={()=>toggle(!showHistory)}>确认历史（{history.length}）</button>}
     </div>

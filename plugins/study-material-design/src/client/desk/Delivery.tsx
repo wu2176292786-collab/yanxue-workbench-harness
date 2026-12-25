@@ -44,6 +44,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
   const reason = (item:DeskItem) => {
     const saved = current(item)
     if (dirty[item.id]) return '本地修改尚未保存'
+    if (snapshot.proofs?.[item.id]?.externalBlocked) return '含禁出信息，请先清除'
     if (!saved.version) return '请先保存首版'
     if (saved.blocked || !designAvailable(snapshot,saved.design)) return '素材不可用'
     return ''
@@ -108,7 +109,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
             onChange={()=>setIds(checked ? ids.filter(id=>id!==i.id) : [...ids,i.id])}/>
           <span>{itemLabel(i)}<small>{dimensions(i)} · {i.quantity} 份</small></span>
           <span>第 {current(i).version} 版 · <b>{labels[state]}</b>
-            {snapshot.proofs?.[i.id]?.blocked && <small>有必改项</small>}
+            {snapshot.proofs?.[i.id]?.blocked && <small>校稿有待处理项</small>}
           </span>
           <small>{reason(i) || sampleName(i)}</small>
         </label>
