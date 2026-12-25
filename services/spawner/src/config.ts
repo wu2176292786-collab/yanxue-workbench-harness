@@ -12,7 +12,7 @@
  */
 
 import { readPins, type ProductionProfile } from "./platform/production.ts";
-import { readPilot, version as deskVersion, type DeskPilot } from "./platform/desk-pilot.ts";
+import { readPilot, type DeskPilot } from "./platform/desk-pilot.ts";
 import { DEFAULT_RADAR_CONFIG, type RadarConfig } from "./radar/engine.ts";
 
 export const PILOT_ROLES: readonly string[] = Object.freeze([
@@ -609,10 +609,13 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   }
   const deskPilot = readPilot(env, canary, platformToken);
   const hasDeskInput = ["TENANT", "INSTANCE", "TOKEN", "SHA256"].some(k => env["YX_DESK_PILOT_" + k]) ||
-    ["WORKER", "BILLING", "REVIEW"].some(k => env["YX_DESK_" + k + "_TOKEN"]);
-  if (hasDeskInput && (!deskPilot || canary?.pilot ||
-      [sessionSecret, tenantTokenSecret, env.YX_BROWSER_PROOF_KEY?.trim(), env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim()]
-        .includes(deskPilot.token))) {
+    ["WORKER_TOKEN", "BILLING_TOKEN", "REVIEW_TOKEN", "REVIEW_URL", "ROTATING", "GATEWAY_KEY_HASH"]
+      .some(k => env["YX_DESK_" + k]);
+  const deskCredentials = [deskPilot?.token, deskPilot?.paid?.worker, deskPilot?.paid?.billing, deskPilot?.paid?.review];
+  const protectedKeys = [sessionSecret, tenantTokenSecret, env.YX_BROWSER_PROOF_KEY?.trim(),
+    env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim(), env.YX_STUDENT_A5_BROWSER_PROOF_KEY?.trim(),
+    env.YX_BUDGET_TOKEN?.trim(), env.YX_DECK_INTERNAL_SECRET?.trim(), env.YX_LEARNING_ADMIN_KEY?.trim()];
+  if (hasDeskInput && (!deskPilot || canary?.pilot || deskCredentials.some(k => k && protectedKeys.includes(k)))) {
     add("YX_DESK_PILOT 需要完整独立的单实例绑定，不能与专家试点同时启用");
   }
   const webProxyToken = env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim() || platformToken;
@@ -620,15 +623,15 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   // 旧工作台保持原目录与插件版本，但只接收独立的只读凭据。未切换的环境沿用原配置。
   const reader = env.YX_INSTANCE_CATALOG_TOKEN?.trim();
   if ((env.YX_DESK_PILOT_VERSION !== undefined || (reader && deskPilot)) &&
-      (!deskPilot || !reader || env.YX_DESK_PILOT_VERSION !== deskVersion)) {
+      (!deskPilot || !reader || env.YX_DESK_PILOT_VERSION !== deskPilot.version)) {
     add("YX_DESK_PILOT_VERSION 必须与调度器支持的设计台试点版本一致，且保留原绑定和独立目录凭据");
   }
   if (env.YX_INSTANCE_CATALOG_TOKEN !== undefined) {
     const browserKey = env.YX_BROWSER_PROOF_KEY?.trim();
     const keys = [reader, webProxyToken, platformToken, sessionSecret, tenantTokenSecret, browserKey];
-    const scoped = [deskPilot?.token, env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim(),
+    const scoped = [...deskCredentials, env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim(),
       env.YX_INSTANCE_CANARY_BROWSER_PROOF_KEY?.trim(), pilotSecret, env.YX_STUDENT_A5_BROWSER_PROOF_KEY?.trim(),
-      env.YX_DESK_WORKER_TOKEN?.trim(), env.YX_DESK_BILLING_TOKEN?.trim(), env.YX_DESK_REVIEW_TOKEN?.trim()];
+      env.YX_BUDGET_TOKEN?.trim(), env.YX_DECK_INTERNAL_SECRET?.trim(), env.YX_LEARNING_ADMIN_KEY?.trim()];
     const credentials = [...keys, ...scoped.filter(Boolean)];
     if (keys.some(k => !k) || new Set(credentials).size !== credentials.length ||
         !/^[a-f0-9]{64}$/.test(reader ?? "") || !/^[a-f0-9]{64}$/.test(webProxyToken) ||
