@@ -72,3 +72,33 @@ test('账单金额超上限时不标成功，也不释放该笔额度',async t=>
   const q=await x.top();assert.equal(q.status,'unknown');assert(!q.result);
   assert.equal((await x.read()).paid.remaining,10);
 });
+
+test('手选模型不适用于当前用途时拒绝报价，不自动替换模型',async t=>{
+  const x=await setup(t);
+  const request={item:x.item,version:1,mode:'base',topic:'天津城市风景'};
+  await x.work('paidQuote',{...request,model:'MiniMax-M3.1-Flash'},409);
+  assert.equal(await x.top(),undefined);
+  const model='gpt-image-2.6-flare';
+  const quote=await x.work('paidQuote',{...request,model});
+  assert.equal(quote.paid.history[0].model,model);
+  await x.step();
+  assert.equal(x.records.length,0);
+});
+
+test('未查到单价不能报价，改要求不能沿用上次确认',async t=>{
+  const x=await setup(t);
+  const request={item:x.item,version:1,mode:'base',topic:'海河日出'};
+  x.price=null;
+  await x.work('paidQuote',request,409);
+  assert.equal(await x.top(),undefined);
+  x.price=10;
+  const q=await x.quote('base');
+  await x.work('paidConfirm',{...x.approve(q),topic:request.topic},409);
+  await x.work('paidCancel',{id:q.id});
+  await x.work('paidQuote',request);
+  await x.work('paidConfirm',x.approve(q),409);
+  await x.step();
+  assert.equal((await x.top()).status,'quoted');
+  assert.equal(x.records.length,0);
+  assert.equal(x.checks??0,0);
+});
