@@ -228,12 +228,18 @@ test('复核回执必须与任务一致，不接受另一个任务的收费记�
 
 test('采购单价、供应商结算价和毛利不能进入付费设计要求',async t=>{
   const f=await fixture(t);
-  for (const topic of ['采购单价：200元/人','供应商结算价：120元/人','本团毛利：3000元']) {
+  for (const topic of ['采购单价：200元/人','供应商结算价：120元/人','本团毛利：3000元',
+      '供应商结算：120元/人','采购金额：200元','毛利合计：3000元','地接结算每人128','采购共计350',
+      '供应商应付共计￥８８．５０','结算总额：1,500元','净利润为2.5万元','采购（含税）每生九十元',
+      '采购流程体验课','供应商结算规则讲解','毛利分析课']) {
     const r=await f.post(2,'paidQuote',{item:f.item,version:1,mode:'text',topic});
     assert.equal(r.statusCode,400);
     assert(!r.body.includes(topic));
   }
   assert.deepEqual((await f.get()).json().paid.history,[]);
+  const school=await f.post(2,'paidQuote',{item:f.item,version:1,mode:'text',topic:'校方活动费：200元/人，含午餐，师生共120人'});
+  assert.equal(school.statusCode,200);
+  assert.equal(school.json().paid.history[0].status,'quoted');
 });
 
 test('重复的派单、嵌套金额或复核回执字段均使迁移中止，转义拼写也不能绕过',async t=>{

@@ -153,13 +153,16 @@ test('常见中文姓名和成本表述在 PNG 和整份 ZIP 中均禁止外发'
   const {add,download,read,app,url,A} = await setup(t);
   const first=await add('handbook');
   for (const body of ['学生姓名为张三','人均成本为500元','学生姓名是合成甲','每人成本约五百元',
-      '采购单价：200元/人','供应商结算价：120元/人','本团毛利：3000元','采 购单价 ２００ 元']) {
+      '采购单价：200元/人','供应商结算价：120元/人','本团毛利：3000元','采 购单价 ２００ 元',
+      '供应商结算：120元/人','采购金额：200元','毛利合计：3000元','地接结算每人128','采购共计350','供应商结算1,280.50元',
+      '采购费用约为人民币三百元','供应商应付共计￥８８．５０','结算总额：1,500元',
+      '人均毛利约一百元','净利润为2.5万元','采购（含税）每生九十元']) {
     const line=await add('poster',false,{body});
     line.reviewedText={itemId:line.itemId,version:line.version};
     const {access,revision}=read();
     const png=await app.inject({url:url+'/sample',headers:A,method:'POST',payload:{...line,actorId:access.actorId,revision}});
     for (const result of [png,await download([first,line])]) {
-      assert.equal(result.statusCode,409);
+      assert.equal(result.statusCode,409,body);
       assert.equal(result.headers['content-disposition'],undefined);
       assert(!result.body.includes(body));
     }
@@ -189,4 +192,23 @@ test('改期后整套下载要先复核，不能直接交付旧日期',async t=>
   const res=await download([one],'review');
   assert.equal(res.statusCode,409);
   assert.match(res.body,/facts_changed/);
+});
+
+test('仅提及敏感业务主题须核对文字，普通校方收费与人数可直接下载', async t=>{
+  const {add,download,read,app,url,A} = await setup(t);
+  const topics=['采购流程体验课','供应商结算规则讲解','毛利分析课'];
+  const lines=[];
+  for (const body of topics) lines.push(await add('poster',false,{body}));
+  const school=await add('poster',false,{body:'校方活动费：200元/人，含午餐，师生共120人'});
+  const {access,revision,proofs}=read();
+  const sample=line=>app.inject({url:url+'/sample',headers:A,method:'POST',payload:{...line,actorId:access.actorId,revision}});
+  for (const line of lines) {
+    assert.equal((await sample(line)).statusCode,409);
+    assert.ok(proofs[line.itemId].issues.some(i=>i.code==='text-privacy' && i.layer==='body'));
+    assert.equal((await download([school,line])).statusCode,409);
+    line.reviewedText={itemId:line.itemId,version:line.version};
+  }
+  assert.equal((await sample(school)).statusCode,200);
+  assert.equal((await sample(lines[0])).statusCode,200);
+  assert.equal((await download([school,...lines])).statusCode,200);
 });
