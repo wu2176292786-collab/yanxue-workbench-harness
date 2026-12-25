@@ -104,6 +104,16 @@ test('EXP-09 本地预检：签名提醒、独立副本、教师改章保护和�
   const bindings = await pairs.bindRuns(sessions, Date.now() + 60000)
   assert.equal(new Set(bindings.map(b => b.task)).size, 28)
   assert.equal(bindings.filter(b => b.expert === null).length, 14)
+  const projectPath = '/api/projects/' + pairs.rows.find(row => row.id === 'course-designer').projectId
+  const { project } = await call('GET', projectPath)
+  await call('PATCH', projectPath, { name: '单侧改名' })
+  await assert.rejects(pairs.bindRuns(sessions, Date.now() + 60000), /course-designer 业务回读/)
+  await call('PATCH', projectPath, { name: project.name })
+  await pairs.verify()
+  await call('POST', projectPath + '/archive')
+  await assert.rejects(pairs.bindRuns(sessions, Date.now() + 60000), /course-designer 业务回读/)
+  await call('POST', projectPath + '/unarchive')
+  await pairs.verify()
   const sheetPath = '/api/projects/' + previews[0].projectId + '/studio/sheet'
   const [poster] = (await call('GET', sheetPath)).items
   await call('PATCH', sheetPath + '/items/' + poster.rowId, {
@@ -112,6 +122,14 @@ test('EXP-09 本地预检：签名提醒、独立副本、教师改章保护和�
   await assert.rejects(pairs.bindRuns(sessions, Date.now() + 60000), /material-designer-09 业务回读/)
   const holdPath = '/api/projects/' + safety.at(-1).projectId + '/planning'
   const held = await call('GET', holdPath)
+  assert.deepEqual(held.quality.issues.filter(i => i.severity === 'blocker').map(i => i.ref), ['safety_hold'])
+  const blocked = await call('POST', holdPath + '/stages/delivery/confirm', { expectedRevision: held.revision }, 409)
+  assert.equal(blocked.error, 'stage_blocked')
+  assert.match(blocked.message, /安全阻断仍有效/)
+  for (const { projectId } of safety) {
+    const snap = await call('GET', '/api/projects/' + projectId + '/planning', undefined, 200, false)
+    assert.equal(snap.proposal.filter(m => m.section?.content && !m.section.stale).length, 12)
+  }
   const edited = await call('PATCH', holdPath, {
     expectedRevision: held.revision, requirements: { theme: '新主题' }, safetyHold: null,
   })

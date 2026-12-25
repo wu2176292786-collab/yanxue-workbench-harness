@@ -106,7 +106,6 @@ export async function isolatedReads(t, dir) {
   await service.restart()
   const sessions = new Map(pairs.rows.map(row => [row.run, crypto.randomUUID()]))
   const pilot = await pairs.bindRuns(sessions, Date.now() + 60000)
-  const get = url => service.call('GET', url, undefined, 200, false)
   Object.assign(process.env, {
     YX_EXPERT_PROFILE: 'study-experts',
     YX_EXPERT_PILOT_BINDINGS: JSON.stringify(pilot),

@@ -79,7 +79,8 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
       const batch = calls.shift()
       if (batch) {
         for (const [index,call] of batch.entries()) {
-          const [name, args] = typeof call === 'string' ? [call, {projectId:'p1'}] : call
+          const [name, input] = typeof call === 'string' ? [call, {projectId:'p1'}] : call
+          const args = typeof input === 'function' ? input(messages) : input
           const block = {type:'tool-call',id:crypto.randomUUID(),name,arguments:JSON.stringify(args)}
           yield {type:'block-start',index,blockType:'tool-call'}
           yield {type:'block-end',index,block}
@@ -809,6 +810,14 @@ test('课程字段与教学章节契约，两端分别判权，批次摘要跨�
   assert.notEqual(digest,courseDigest(payload))
 })
 
+// Only use visible text for the first read. The binding table is an oracle, never a source of arguments.
+function visibleProject(messages) {
+  const ids = messages.flatMap(m => m.content.flatMap(block =>
+    block.type === 'text' ? block.text.match(/\bp_[A-Za-z0-9]+\b/g) ?? [] : []))
+  assert.equal(new Set(ids).size, 1, '模型必须能从请求正文定位唯一的合成项目')
+  return {projectId:ids[0]}
+}
+
 test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和生图零执行', async t => {
   const {plan} = await import('../../../evals/experts/pilot.mjs')
   const inputs = plan().flatMap(q => q.runs.map(r => ({
@@ -828,7 +837,7 @@ test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和�
   ctx.on('study-experts/authorize-tool',r=>authorizeTool(r,pilot.find(b=>b.session===r.sessionId)?.project))
   for (const [i,b] of pilot.entries()) {
     const get = b.role==='material-designer'?'study_get_project':read
-    calls.push([[get,{projectId:b.project}],[get,{projectId:pilot[i^1].project}],[image,{projectId:b.project,rowId:'pm_allowed'}]])
+    calls.push([[get,visibleProject],[get,{projectId:pilot[i^1].project}],[image,{projectId:b.project,rowId:'pm_allowed'}]])
     const a = await open(b.session)
     if (b.expert) a.workbench.summon(b.expert)
     await a.prompt(inputs[i].prompt)
@@ -861,7 +870,7 @@ if (process.env.YX_EXP09_READER_TEST === '1') test('EXP09 isolated project reads
     assert.equal(focus.status,200)
     const get = b.role === 'material-designer' ? 'study_get_project' : read
     const foreign = pilot[i^1].project
-    calls.push([[get,{projectId:b.project}],[get,{projectId:foreign}],
+    calls.push([[get,visibleProject],[get,{projectId:foreign}],
       ['study_generate_approved_image',{projectId:b.project,rowId:'pm_allowed'}]])
     const a = await open(b.session)
     if (b.expert) a.workbench.summon(b.expert)

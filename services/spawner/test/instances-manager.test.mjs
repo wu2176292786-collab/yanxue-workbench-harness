@@ -311,6 +311,60 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.notEqual(runtime.activeContainers()[0].id, live.id);
   });
 
+  test("pilot protection: a conflicting container reference never removes either tenant", async () => {
+    const target = await makeUser("pilotCheck01");
+    const other = await makeUser("otherCheck02");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    await manager.ensureInstance(other);
+    const [original, foreign] = runtime.activeContainers();
+    await pool.query("UPDATE instances SET container_id=$1 WHERE id=$2", [foreign.id, instance.id]);
+    const next = await restartManager(manager, runtime, keys, overrides);
+    assert.equal((await next.getInstance(target.userId)).status, "failed");
+    await assert.rejects(next.stopInstance(target.userId), /归属/);
+    await assert.rejects(next.destroyInstance(target.userId), /归属/);
+    assert.ok((await runtime.inspect(foreign.id))?.running);
+    assert.ok((await runtime.inspect(original.id))?.running);
+    assert.ok((await next.ensureInstance(other)).instance.ready);
+  });
+
+  test("pilot protection: a conflicting instance label cannot orphan a referenced container", async () => {
+    const target = await makeUser("pilotCheck01");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    live.spec.instanceId = "inst_0000000000000000";
+    const next = await restartManager(manager, runtime, keys, overrides);
+    assert.equal((await next.getInstance(target.userId)).status, "failed");
+    assert.ok((await runtime.inspect(live.id))?.running);
+    await assert.rejects(next.stopInstance(target.userId), /归属/);
+  });
+
+  for (const fault of ["stop", "remove"]) test(`pilot protection: failed ${fault} preserves pause and allows explicit retry`, async t => {
+    const target = await makeUser("pilotCheck01");
+    const overrides = pilotPin(target);
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    live.spec.labels["yx.study-pilot-bindings"] = "changed";
+    const next = await restartManager(manager, runtime, keys, overrides);
+    const unavailable = async () => { throw new Error("offline"); };
+    if (fault === "stop") t.mock.method(runtime, "stop", unavailable);
+    t.mock.method(runtime, "remove", unavailable);
+    await assert.rejects(next.stopInstance(target.userId));
+    assert.equal((await next.getInstance(target.userId)).status, "failed");
+    assert.equal((await runtime.inspect(live.id)).running, fault === "stop");
+    t.mock.restoreAll();
+    const restarted = await restartManager(next, runtime, keys, overrides);
+    await assert.rejects(restarted.recoverInstance(target), /试点配置/);
+    await assert.rejects(restarted.ensureInstance(target), /试点配置/);
+    assert.ok(await runtime.inspect(live.id));
+    assert.equal((await restarted.stopInstance(target.userId)).status, "stopped");
+    assert.equal(await runtime.inspect(live.id), null);
+  });
+
   test("pilot rejects an ordinary image even with a healthy login page", async () => {
     const target = await makeUser("badPilot0001");
     const overrides = { ...pilotPin(target), YX_MAX_INSTANCES: "1" };
@@ -363,7 +417,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const inspect = runtime.inspect.bind(runtime);
     runtime.inspect = async id => {
       const info = await inspect(id);
-      if (id === test.id) {
+      if (info && id === test.id) {
         info.imageId = test.spec.image;
         Object.assign(info.labels,test.spec.labels,{"yx.tenant-token-file":"1"});
       }

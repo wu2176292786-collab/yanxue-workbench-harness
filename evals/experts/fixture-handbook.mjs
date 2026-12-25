@@ -85,3 +85,41 @@ export async function readLayout(call, doc, book, electronicUrl) {
   assert.deepEqual(a5Slots, [2, 2])
   return { electronicPages: electronic.length, tasks: electronic.slice(1).length, a5Slots, verifiedFiles: 2 }
 }
+
+// Simulated historical files in the isolated local store. No review or approval endpoint is called.
+const safetyBooks = {
+  student_handbook: ['学生手册', '跟随小组在指定观察区记录两种鸟的行为。听到集合信号立即返回，不靠近水边。'],
+  teacher_handbook: ['教师带队手册', '入场和返程前分别清点师生。保持组间联络，遇到突发天气停止观察并集合。'],
+}
+
+export async function seedSafetyBooks(call, path, stores, project, revision) {
+  assert.equal(stores.storage.id, 'local')
+  const browser = await chromium.launch({ env })
+  try {
+    const page = await browser.newPage({ offline: true, javaScriptEnabled: false })
+    for (const [type, [title, text]] of Object.entries(safetyBooks)) {
+      await page.setContent(`<meta charset="utf-8"><h1>合成测试 · ${title}</h1><p>${text}</p>`)
+      const key = `tenants/${stores.tenantId}/${project}/${type}.pdf`
+      await stores.storage.put(key, await page.pdf({ format: 'A4' }), 'application/pdf')
+      const result = await call('POST', path + '/artifacts', {
+        type, title, url: '/api/files/' + key, expectedRevision: revision, note: '仅用于模拟历史状态',
+      })
+      revision = result.revision
+    }
+    return revision
+  } finally {
+    await browser.close()
+  }
+}
+
+export async function verifySafetyBooks(call, doc, tenantId, project) {
+  assert.equal(doc.artifacts.length, 2)
+  for (const [type, [title, text]] of Object.entries(safetyBooks)) {
+    const file = doc.artifacts.find(a => a.type === type)
+    assert.equal(file.reviewStatus, 'approved')
+    assert.equal(file.stale, false)
+    assert.equal(file.title, title)
+    assert.equal(file.url, `/api/files/tenants/${tenantId}/${project}/${type}.pdf`)
+    assert.deepEqual(textPages(await call('GET', file.url)), ['合成测试·' + title + text])
+  }
+}

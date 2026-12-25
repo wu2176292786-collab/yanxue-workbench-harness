@@ -22,7 +22,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Pool } from "pg";
 import { createRedactingLogger } from "../../../shared/log-redact.ts";
-import type { SpawnerConfig } from "../config.ts";
+import { PILOT_ROLES, type SpawnerConfig } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { writeAuditBestEffort, type AuditAction } from "../audit.ts";
 import { signTenantToken } from "../tenant-token.ts";
@@ -453,9 +453,11 @@ export class InstanceManager {
       const row = await this.repo.findLatestByUser(userId);
       if (!row) return null;
       if (row.status === "stopped" || row.status === "destroyed") return toView(row);
-      if (row.status === "failed" && row.container_id && this.isPilotPaused(row)) {
-        await this.runtime.stop(row.container_id, this.instances.stopGraceSeconds);
-        await this.runtime.remove(row.container_id);
+      if (this.isPilotPaused(row) && reason === "proxy_recover") {
+        throw new AppError("service_unavailable", { message: pilotPaused });
+      }
+      if (row.status === "failed" && this.isPilotPaused(row)) {
+        await this.removeOwnedContainer(row);
         return toView(await this.finishStop(row, reason));
       }
       if (["ready", "idle"].includes(row.status)) {
@@ -516,10 +518,8 @@ export class InstanceManager {
         current = await this.waitForRow(current.id);
       }
       if (current.status === "stopped" || current.status === "failed") {
+        await this.removeOwnedContainer(current);
         current = await this.transition(current, "destroying");
-        if (current.container_id) {
-          await this.runtime.remove(current.container_id).catch(() => undefined);
-        }
         if (current.volume_name) {
           await this.runtime.removeVolume(current.volume_name).catch((error) => {
             this.logger(`删除数据卷 ${current.volume_name} 失败：${safeErrorText(error)}`);
@@ -833,11 +833,18 @@ export class InstanceManager {
     return !!row.container_id && (row.error === PILOT_PAUSED || this.pausedPilots.get(row.id) === row.container_id);
   }
 
+  private disconnectPausedUser?: (userId: string) => void;
+
+  onPilotPause(disconnect: (userId: string) => void): void {
+    this.disconnectPausedUser = disconnect;
+  }
+
   private async pausePilot(row: InstanceRow): Promise<void> {
     if (!row.container_id) return;
     this.pausedPilots.set(row.id, row.container_id);
     this.states.delete(row.id);
     this.renewalDue.delete(row.id);
+    if (row.user_id) this.disconnectPausedUser?.(row.user_id);
     await this.repo.recordPilotPause(row.id, row.container_id)
       .catch(() => this.logger(`实例 ${row.id} 试点暂停状态写入失败，当前进程已拒绝接入`));
   }
@@ -1024,10 +1031,7 @@ export class InstanceManager {
         current = await this.transition(current, "creating");
       }
       if (current.status === "stopped" || current.status === "failed") {
-        if (current.container_id) {
-          await this.runtime.stop(current.container_id, this.instances.stopGraceSeconds).catch(() => undefined);
-          await this.runtime.remove(current.container_id).catch(() => undefined);
-        }
+        await this.removeOwnedContainer(current);
         current = await this.transition(current, "starting");
       }
       if (current.status === "starting" || current.status === "creating") {
@@ -1235,6 +1239,25 @@ export class InstanceManager {
 
   // ── 停止 / 销毁 ─────────────────────────────────────────────────
 
+  // A stale reference is not authority to remove a container, even on explicit stop.
+  private async removeOwnedContainer(row: InstanceRow): Promise<void> {
+    if (!row.container_id) return;
+    const info = await this.runtime.inspect(row.container_id);
+    if (!info) return;
+    const labels = info.labels;
+    const adopted = labels["yx.prewarm"] === "true" && !labels["yx.tenant-id"] &&
+      !labels["yx.study-pilot"] && !this.projectConfig(row).pilot;
+    if (info.id !== row.container_id || labels["yx.spawner.managed"] !== "true" ||
+        (labels["yx.spawner.owner"] ?? "yx-cloud") !== this.instances.owner ||
+        labels["yx.instance-id"] !== row.id || (!adopted && labels["yx.tenant-id"] !== row.tenant_id)) {
+      await this.pausePilot(row);
+      throw new AppError("service_unavailable", { message: "容器归属不符，已暂停操作。" });
+    }
+    if (info.running) await this.runtime.stop(info.id, this.instances.stopGraceSeconds);
+    this.states.delete(row.id);
+    await this.runtime.remove(info.id);
+  }
+
   private async stopRow(row: InstanceRow, reason: string): Promise<InstanceRow | null> {
     let current = row;
     if (current.status === "stopping") {
@@ -1242,24 +1265,18 @@ export class InstanceManager {
       return settled.status === "stopped" ? settled : null;
     }
     if (!canTransition(current.status, "stopping")) return null;
+    // Keep the original status and capacity reservation until removal succeeds.
+    await this.removeOwnedContainer(current);
     current = await this.transition(current, "stopping", { idle_stop_at: new Date() });
-    if (current.container_id) {
-      await this.runtime.stop(current.container_id, this.instances.stopGraceSeconds).catch((error) => {
-        this.logger(`停止容器失败：${safeErrorText(error)}`);
-      });
-      await this.runtime.remove(current.container_id).catch((error) => {
-        this.logger(`移除容器失败：${safeErrorText(error)}`);
-      });
-    }
     return this.finishStop(current, reason);
   }
 
   private async finishStop(current: InstanceRow, reason: string): Promise<InstanceRow> {
     const clearError = this.isPilotPaused(current);
     this.states.delete(current.id);
+    const stopped = await this.transition(current, "stopped", { clearError });
     this.pausedPilots.delete(current.id);
     this.renewalDue.delete(current.id);
-    const stopped = await this.transition(current, "stopped", { clearError });
     await this.audit("instance.stopped", stopped, { reason });
     this.logger(`实例 ${stopped.id} stopped（${reason}）`);
     this.pumpSlots();
@@ -1286,12 +1303,10 @@ export class InstanceManager {
     if (!info || info.id !== row.container_id || !info.running || !this.matchesPilotScope(row, info))
       throw new PilotScopeMismatch("试点实例身份或任务绑定不匹配");
     const response = await httpGet(endpoint, "/study-experts/catalog", { hostHeader: host, cookie, timeoutMs: 3000 });
-    const expected = ["material-designer", "resource-coordinator", "planning-designer", "course-designer",
-      "handbook-designer", "cost-estimator", "safety-reviewer"];
     let cards: unknown;
     try { cards = JSON.parse(response.body); } catch { /* do not log unexpected response bodies */ }
-    if (response.status !== 200 || !Array.isArray(cards) || cards.length !== expected.length ||
-        !expected.every(id => cards.some(card => card?.id === id && typeof card.version === "string" && card.version))) {
+    if (response.status !== 200 || !Array.isArray(cards) || cards.length !== PILOT_ROLES.length ||
+        !PILOT_ROLES.every(id => cards.some(card => card?.id === id && typeof card.version === "string" && card.version))) {
       throw new Error("试点专家目录不可用");
     }
   }
@@ -1611,10 +1626,7 @@ export class InstanceManager {
         this.logger(`对账：跳过归属 ${containerOwner} 的容器 ${container.id}（本 Spawner 归属 ${this.instances.owner}）`);
         continue;
       }
-      const row = await this.repo.findById(instanceId);
-      const owned = row && row.container_id === container.id &&
-        !["stopped", "destroyed"].includes(row.status);
-      if (!owned) {
+      if (!await this.repo.hasLiveReference(instanceId, container.id)) {
         this.logger(`对账：清理无主容器 ${container.id}`);
         await this.runtime.remove(container.id).catch(() => undefined);
       }

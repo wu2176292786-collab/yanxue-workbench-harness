@@ -68,6 +68,16 @@ export class InstancesRepository {
     return rows[0] ?? null;
   }
 
+  /** The label and the persisted reference may disagree. Either one protects the container. */
+  async hasLiveReference(instanceId: string, containerId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `SELECT 1 FROM instances WHERE (id = $1 OR container_id = $2)
+       AND status NOT IN ('stopped', 'destroyed') LIMIT 1`,
+      [instanceId, containerId],
+    );
+    return result.rows.length > 0;
+  }
+
   /** 续期时以当前关联和账号状态为准。停用账号即使容器还在也不能获得新凭据。 */
   async renewableOwner(instanceId: string, userId: string, containerId: string): Promise<string | null> {
     const { rows } = await this.pool.query<{ tenant_id: string }>(

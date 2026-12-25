@@ -79,6 +79,10 @@ function parseSelection(sessionId: string, rpcId: string) {
   return {id:key, version}
 }
 
+function projectHint(id: string) {
+  return '当前任务关联的项目编号为 ' + JSON.stringify(id) + '，只能使用此编号。'
+}
+
 function roleScope(rpcId?: string) {
   return rpcId?.startsWith('study-expert/') ? rpcId.slice(0, rpcId.lastIndexOf('/')) : undefined
 }
@@ -277,7 +281,17 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     if (pilot) {
       requestTools = role ? requestTools.filter(tool => pilotKind(role, tool.name)) : []
       offered.set(session, new Set(requestTools.map(tool => tool.name)))
-      if (!task) return {messages:history, tools:requestTools}
+      if (!task) {
+        // Project only the verified binding. Do not change the signed prompt, log or role.
+        const current = state.current
+        if (role && current?.projectId) {
+          const hint = {type:'text', text:'\n' + projectHint(current.projectId)}
+          const projected = history.map(m => m.id === current.id && m.source.kind === 'user' &&
+            m.source.rpcId === current.source.rpcId ? {...m, content:[...m.content ?? [], hint]} : m)
+          return {messages:projected, tools:requestTools}
+        }
+        return {messages:history, tools:requestTools}
+      }
     }
     if (!task) return {messages:history}
     const {message, pack} = task
@@ -289,7 +303,7 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     const allowed = new Set(Object.values(manifest.tools).flat())
     const installed = ctx.events.dispatch('bail', ['study-experts/authorize-tool']).length > 0
     const project = moved ? projectChanged : message.projectId
-      ? '当前任务关联的项目编号为 ' + JSON.stringify(message.projectId) + '，只能使用此编号。'
+      ? projectHint(message.projectId)
       : '当前未关联项目，可先咨询。如需保存，请用户在工作台关联项目后重新发送。'
     const tools = installed && !moved ? requestTools.filter(tool => allowed.has(tool.name)) : []
     offered.set(session, new Set(tools.map(tool => tool.name)))

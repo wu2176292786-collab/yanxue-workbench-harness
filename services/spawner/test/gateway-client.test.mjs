@@ -302,8 +302,13 @@ test("pilot keys stay text-only through issue, rotation, catalog sync and failed
   routes.set("POST /key/delete", (_, res) => json(res, 200, {}));
   await issuer.issue("pilot", "pilot-text");
   await issuer.rotate("pilot", HASH_A, "pilot-text");
+  const deleted = () => requests.filter(r => r.path === "/key/delete").length;
+  const before = deleted();
+  // A JS caller without a previous ID must still rotate by alias.
+  await issuer.rotate("pilot", undefined, "pilot-text");
+  assert.equal(deleted(), before + 1);
   const created = requests.filter(r => r.path === "/key/generate");
-  assert.equal(created.length, 2);
+  assert.equal(created.length, 3);
   for (const { body } of created) {
     assert.deepEqual(body.models, allowed);
     assert.equal(body.metadata.yx_exp09_text_only, true);

@@ -102,14 +102,18 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
   }
 
   async issue(userId: string, scope?: "pilot-text"): Promise<IssuedVirtualKey> {
-    return this.mint(userId, scope);
+    return this.mint(userId, scope, { kind: "issue" });
   }
 
   async rotate(userId: string, oldKeyId: string | null, scope?: "pilot-text"): Promise<IssuedVirtualKey> {
-    return this.mint(userId, scope, oldKeyId);
+    return this.mint(userId, scope, { kind: "rotate", oldKeyId });
   }
 
-  private async mint(userId: string, scope?: "pilot-text", oldKeyId?: string | null): Promise<IssuedVirtualKey> {
+  private async mint(
+    userId: string,
+    scope: "pilot-text" | undefined,
+    operation: { kind: "issue" } | { kind: "rotate"; oldKeyId: string | null },
+  ): Promise<IssuedVirtualKey> {
     const { textModels, imageModels } = this.client.config;
     if (scope && (!textModels.length || new Set(textModels).size !== textModels.length ||
         textModels.some(id => !id.trim() || id.includes("*") ||
@@ -120,8 +124,8 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
       ? { userId, models: textModels, metadata: { yx_exp09_text_only: true } }
       : { userId, models: this.models(), metadata: { yx_exp09_text_only: false } };
     const alias = this.alias(userId);
-    const issued = oldKeyId === undefined ? await this.client.createUserKey(params)
-      : (await this.client.rotateUserKey(params, { alias, keyId: oldKeyId ?? undefined })).issued;
+    const issued = operation.kind === "issue" ? await this.client.createUserKey(params)
+      : (await this.client.rotateUserKey(params, { alias, keyId: operation.oldKeyId ?? undefined })).issued;
     if (scope) {
       try {
         const actual = await this.client.getKeyInfo({ keyId: issued.keyId });
