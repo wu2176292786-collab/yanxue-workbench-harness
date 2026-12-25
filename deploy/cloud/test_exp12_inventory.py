@@ -22,6 +22,60 @@ class CutoverEvidence(unittest.TestCase):
                 write_private(target, {}, {})
             self.assertEqual(json.loads((target / "reference.json").read_text()), reference)
 
+    def test_only_the_exact_bound_path_and_verified_global_replacement_are_eligible(self):
+        import hashlib
+        import io
+        import tarfile
+        from exp12_inventory import verify_packages
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent).resolve()
+            (root / "desk-pilot").mkdir()
+            (root / "plugins").mkdir()
+            name = "dsh-study-material-design"
+            buf = io.BytesIO()
+            manifest = json.dumps({"name": name, "version": "0.4.17"}).encode()
+            with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+                member = tarfile.TarInfo("package/package.json")
+                member.size = len(manifest)
+                archive.addfile(member, io.BytesIO(manifest))
+            sha = hashlib.sha256(buf.getvalue()).hexdigest()
+            env = {"YX_INSTANCE_CANARY_USER_ID":"u_123456789012","YX_DESK_PILOT_TENANT":"t_0123456789abcdef",
+                   "YX_DESK_PILOT_INSTANCE":"inst_1123456789abcdef","YX_DESK_PILOT_SHA256":sha,
+                   "YX_PLATFORM_INTERNAL_BASE_URL":"http://scheduler"}
+            expected = root / "desk-pilot" / f"u_123456789012-t_0123456789abcdef-inst_1123456789abcdef-{sha}.tgz"
+            wrong = expected.with_name("another-instance.tgz")
+            wrong.write_bytes(buf.getvalue())
+            package = "pp_0123456789abcdef.tgz"
+            (root / "plugins" / package).write_bytes(b"shared")
+            entry = dict(name=name, version="0.4.10", url="http://scheduler/internal/plugins/" + package)
+            (root / "catalog.json").write_text(json.dumps({"plugins":[entry]}))
+            rows = [[name, "0.4.10", package, name]]
+            pins = [dict(name=name, version="0.4.10", sha256=hashlib.sha256(b"shared").hexdigest())]
+
+            def check():
+                return verify_packages(root, env, rows, pins)
+            with self.assertRaises((ValueError, OSError)):
+                check()
+            expected.symlink_to(wrong)
+            with self.assertRaises(ValueError):
+                check()
+            expected.unlink()
+            expected.write_bytes(wrong.read_bytes())
+            self.assertEqual(check(), "0.4.17")
+            for index, value in [(1,"0.4.17"),(3,None)]:
+                original = rows[0][index]
+                rows[0][index] = value
+                with self.assertRaises(ValueError):
+                    check()
+                rows[0][index] = original
+            (root / "plugins" / package).write_bytes(b"wrong")
+            with self.assertRaises(ValueError):
+                check()
+            (root / "plugins" / package).write_bytes(b"shared")
+            (root / "catalog.json").write_text(json.dumps({"plugins":[entry,entry]}))
+            with self.assertRaises(ValueError):
+                check()
+
     def test_active_user_requires_original_image_pilot_identity_and_separate_catalog(self):
         from exp12_inventory import snapshot
         active = "inst_0123456789abcdef"

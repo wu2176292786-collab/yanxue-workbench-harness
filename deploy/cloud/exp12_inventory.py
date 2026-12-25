@@ -52,9 +52,54 @@ def digest(data):
     return hashlib.sha256(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 
-def collect(host):
+def verify_packages(root, env, rows, pins):
+    import io
+    import re
     import tarfile
 
+    def read(path):
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("unsafe distribution path")
+        return path.read_bytes()
+
+    name = "dsh-study-material-design"
+    replacements = {name, "dsh-study-planning", "dsh-study-context-hub"}
+    expected = {pin["name"]: pin for pin in pins}
+    if (len(rows) != len(expected) or {r[0] for r in rows} != set(expected)
+            or expected[name]["version"] != "0.4.10"):
+        raise ValueError("global catalog mismatch")
+    catalog = json.loads(read(root / "catalog.json"))["plugins"]
+    if len(catalog) != len(rows):
+        raise ValueError("catalog size")
+    for plugin, version, filename, replacement in rows:
+        if (not re.fullmatch(r"pp_[a-f0-9]{16}\.tgz", filename)
+                or version != expected[plugin]["version"]
+                or replacement != (plugin if plugin in replacements else None)):
+            raise ValueError("unexpected global replacement")
+        url = env["YX_PLATFORM_INTERNAL_BASE_URL"].rstrip("/") + "/internal/plugins/" + filename
+        if (sum(entry["name"] == plugin and entry["version"] == version and entry["url"] == url
+                for entry in catalog) != 1 or
+                hashlib.sha256(read(root / "plugins" / filename)).hexdigest() != expected[plugin]["sha256"]):
+            raise ValueError("published plugin mismatch")
+
+    fields = [env[key] for key in ("YX_INSTANCE_CANARY_USER_ID", "YX_DESK_PILOT_TENANT",
+                                    "YX_DESK_PILOT_INSTANCE", "YX_DESK_PILOT_SHA256")]
+    if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", field) for field in fields):
+        raise ValueError("pilot path")
+    data = read(root / "desk-pilot" / ("-".join(fields) + ".tgz"))
+    if hashlib.sha256(data).hexdigest() != fields[-1]:
+        raise ValueError("pilot digest")
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        member, = [m for m in tar if m.name == "package/package.json"]
+        if not member.isfile() or member.size > 1_048_576:
+            raise ValueError("pilot manifest")
+        package = json.loads(tar.extractfile(member).read())
+        if package["name"] != name:
+            raise ValueError("pilot package")
+    return package["version"]
+
+
+def collect(host):
     state = host.inventory()
     classes, stats = host.classify(*state)
     if stats["missing"]:
@@ -73,15 +118,17 @@ def collect(host):
             c = json.loads(host.docker("inspect", g["original"]))[0]
             running[g["original"]] = c["Image"], host.environ(c)
     directory, = [m["Source"] for m in scheduler["Mounts"] if m["Destination"] == s["YX_PLATFORM_DIR"]]
-    files = (Path(directory) / "desk-pilot").glob("*.tgz")
-    pilot, = [f for f in files if not f.is_symlink() and
-              hashlib.sha256(f.read_bytes()).hexdigest() == s["YX_DESK_PILOT_SHA256"]]
-    with tarfile.open(pilot, "r:gz") as tar:
-        package = json.loads(tar.extractfile("package/package.json").read())
-        if package["name"] != "dsh-study-material-design":
-            raise ValueError("pilot package")
+    query = """BEGIN READ ONLY;
+      SELECT json_build_array(package_name,version,tarball_file,replaces_builtin)
+      FROM platform_plugins WHERE enabled ORDER BY created_at; COMMIT;"""
+    db = host.one("spawner-pg")
+    published = [json.loads(line) for line in host.docker(
+        "exec", db["Id"], "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+        "-U", "yx", "-d", "yx_spawner", "-c", query).splitlines()]
+    pins = json.loads(Path(__file__).with_name("exp10-plugins.json").read_bytes())
+    version = verify_packages(Path(directory), s, published, pins)
     default = host.docker("image", "inspect", s["YX_INSTANCE_IMAGE"], "--format", "{{.Id}}")
-    data = snapshot(s, b, grants, users, running, default, package["version"])
+    data = snapshot(s, b, grants, users, running, default, version)
     for key, container in [("spawner", scheduler), ("backend", backend)]:
         ep = container["NetworkSettings"]["Networks"]["yx-tenant-net"]
         data[key] = dict(ipv4_address=ep["IPAddress"], mac_address=ep["MacAddress"])
