@@ -11,6 +11,7 @@
  * 网关密钥托管配置见 src/gateway/config.ts（M2 所有权，本任务不改）。
  */
 
+import { readPilot, type DeskPilot } from "./platform/desk-pilot.ts";
 import { DEFAULT_RADAR_CONFIG, type RadarConfig } from "./radar/engine.ts";
 
 export const PILOT_ROLES: readonly string[] = Object.freeze([
@@ -44,8 +45,9 @@ export interface InstanceConfig {
   /** M1 镜像，默认 yx-harness:m1。 */
   image: string;
   /** 单账号灰度，仅影响新建容器。两项均未配置时关闭。 */
+  deskPilot: DeskPilot | null;
   canary: Readonly<{ userId: string; imageId: string;
-    pilot?: { studyApiBase: string; tenantTokenSecret: string; bindings: string } }> | null;
+    pilot?: { browserProofKey: string; studyApiBase: string; tenantTokenSecret: string; bindings: string } }> | null;
   /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
   network: string;
   /**
@@ -521,12 +523,18 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   const pilotBase = env.YX_INSTANCE_CANARY_STUDY_API_BASE?.trim();
   const pilotSecret = env.YX_INSTANCE_CANARY_TENANT_SECRET?.trim();
   const bindings = env.YX_INSTANCE_CANARY_BINDINGS?.trim() || "[]";
-  if (pilotBase || pilotSecret || bindings !== "[]") {
+  const proofKey = env.YX_INSTANCE_CANARY_BROWSER_PROOF_KEY?.trim();
+  if (pilotBase || pilotSecret || proofKey || bindings !== "[]") {
     if (!canary || pilotBase !== "http://study-pilot:8896" ||
         pilotBase === env.YX_INSTANCE_STUDY_API_BASE?.trim().replace(/\/+$/, "") ||
         !pilotSecret || pilotSecret.length < 32 || pilotSecret === tenantTokenSecret ||
         PLACEHOLDER_SECRETS.has(pilotSecret.toLowerCase()) || /(change-me|replace-me|changeme)/i.test(pilotSecret)) {
       add("YX_INSTANCE_CANARY_STUDY_API_BASE 与独立 YX_INSTANCE_CANARY_TENANT_SECRET 必须和固定镜像一起配置");
+    } else if (!proofKey || !/^[a-f0-9]{64,128}$/.test(proofKey) ||
+        [sessionSecret, tenantTokenSecret, pilotSecret, env.YX_BROWSER_PROOF_KEY?.trim(),
+          env.YX_PLATFORM_CONFIG_TOKEN?.trim(), env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim(),
+          env.YX_LEARNING_ADMIN_KEY?.trim(), env.YX_DECK_INTERNAL_SECRET?.trim()].includes(proofKey)) {
+      add("YX_INSTANCE_CANARY_BROWSER_PROOF_KEY 必须使用独立的浏览器签名密钥");
     } else {
       try {
         const entries = JSON.parse(bindings);
@@ -538,7 +546,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
             ["session","project","task"].some(k => new Set(entries.map(b => b[k])).size !== entries.length)) {
           throw Error();
         }
-        canary = { ...canary, pilot: { studyApiBase: pilotBase, tenantTokenSecret: pilotSecret, bindings } };
+        canary = { ...canary, pilot: { browserProofKey: proofKey, studyApiBase: pilotBase, tenantTokenSecret: pilotSecret, bindings } };
       } catch {
         add("YX_INSTANCE_CANARY_BINDINGS 必须是独立任务绑定列表");
       }
@@ -590,11 +598,19 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   if (!/^https?:\/\//.test(webProxyBaseUrl)) {
     add("YX_INSTANCE_WEB_PROXY_BASE 必须是 http(s):// 开头的地址");
   }
+  const deskPilot = readPilot(env, canary, platformToken);
+  const hasDeskInput = ["TENANT", "INSTANCE", "TOKEN", "SHA256"].some(k => env["YX_DESK_PILOT_" + k]);
+  if (hasDeskInput && (!deskPilot || canary?.pilot ||
+      [sessionSecret, tenantTokenSecret, env.YX_BROWSER_PROOF_KEY?.trim(), env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim()]
+        .includes(deskPilot.token))) {
+    add("YX_DESK_PILOT 需要完整独立的单实例绑定，不能与专家试点同时启用");
+  }
   const webProxyToken = env.YX_INSTANCE_WEB_PROXY_TOKEN?.trim() || platformToken;
 
   const instances: InstanceConfig = {
     image: instanceImage,
     canary,
+    deskPilot,
     network: instanceNetwork,
     owner: instanceOwner,
     runtime,

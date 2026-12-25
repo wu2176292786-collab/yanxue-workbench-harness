@@ -1,0 +1,5 @@
+**
+!study-mock/server/package.json
+!study-mock/server/package-lock.json
+!study-mock/server/src/
+!study-mock/server/src/**

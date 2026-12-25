@@ -7,6 +7,7 @@
  */
 
 import { opportunities, closingSoon, todayOnly } from "./opportunities.ts";
+import { PublicRadarScan } from "./public-scan.ts";
 import { checkContacts } from "./contact-checks.ts";
 import type { ContactProvider } from "./official-contacts.ts";
 import { extractContactsText, isStubDetail } from "./extract-contacts.ts";
@@ -92,6 +93,7 @@ const visibleNotification = `NOT EXISTS (SELECT 1 FROM radar_followups f
   WHERE f.owner_id=$1 AND f.notice_id=radar_notifications.notice_id AND f.hidden_at IS NOT NULL)`;
 
 export class RadarService {
+  readonly publicScan = new PublicRadarScan();
   readonly #pool: Pool;
   readonly #engine: RadarEngine;
 

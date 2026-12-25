@@ -209,3 +209,29 @@ describe("loadConfig", () => {
     assert.throws(() => loadConfig({ ...BASE, YX_SESSION_TTL_HOURS: "0" }), /YX_SESSION_TTL_HOURS/);
   });
 });
+
+test("desk pin requires independent credentials and never overrides an expert image", () => {
+  const desk = {
+    ...BASE, YX_INSTANCE_CANARY_USER_ID: "u_abcdefghij_K",
+    YX_INSTANCE_CANARY_IMAGE_ID: "sha256:" + "a".repeat(64),
+    YX_PLATFORM_CONFIG_TOKEN: "b".repeat(64), YX_DESK_PILOT_TOKEN: "c".repeat(64),
+    YX_DESK_PILOT_SHA256: "d".repeat(64), YX_DESK_PILOT_TENANT: "t_0123456789abcdef",
+    YX_DESK_PILOT_INSTANCE: "inst_0123456789abcdef",
+  };
+  assert.equal(loadConfig(desk).instances.deskPilot?.user, desk.YX_INSTANCE_CANARY_USER_ID);
+  for (const bad of [
+    { YX_DESK_PILOT_TOKEN: desk.YX_PLATFORM_CONFIG_TOKEN },
+    { YX_DESK_PILOT_TENANT: undefined },
+    { YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896", YX_INSTANCE_CANARY_TENANT_SECRET: "e".repeat(48), YX_INSTANCE_CANARY_BROWSER_PROOF_KEY: "f".repeat(64) },
+  ]) assert.throws(() => loadConfig({ ...desk, ...bad }), /YX_DESK_PILOT/);
+});
+
+test("pilot browser proof cannot fall back to a shared key", () => {
+  const env = { ...BASE, YX_INSTANCE_CANARY_USER_ID: "u_abcdefghij_K",
+    YX_INSTANCE_CANARY_IMAGE_ID: "sha256:" + "a".repeat(64),
+    YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+    YX_BROWSER_PROOF_KEY: "b".repeat(64), YX_INSTANCE_CANARY_TENANT_SECRET: "c".repeat(64) };
+  for (const key of [undefined, "short", env.YX_BROWSER_PROOF_KEY, env.YX_INSTANCE_CANARY_TENANT_SECRET]) {
+    assert.throws(() => loadConfig({ ...env, YX_INSTANCE_CANARY_BROWSER_PROOF_KEY: key }), /CANARY_BROWSER_PROOF_KEY/);
+  }
+});

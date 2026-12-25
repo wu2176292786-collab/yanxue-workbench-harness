@@ -37,6 +37,7 @@ import type { InstanceManager } from "../instances/manager.ts";
 import type { InstanceProxy } from "../proxy/instance-proxy.ts";
 import type { AdminService } from "../admin/service.ts";
 import type { PlatformService } from "../platform/service.ts";
+import * as desk from "../platform/desk-pilot.ts";
 import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
 import { ProbeError, listUpstreamModels, testUpstreamModel } from "../platform/probe.ts";
 import { inspectPluginTarball, inspectPluginTarballDetails } from "../platform/plugin-package.ts";
@@ -901,11 +902,11 @@ export function createApp(deps: AppDeps): SpawnerApp {
       const apiBase = (form.get("apiBase") ?? "").trim();
       const modelId = (form.get("modelId") ?? "").trim();
       let apiKey = (form.get("apiKey") ?? "").trim();
-      if (!apiKey && modelId) apiKey = (await service.readStoredKey(modelId)) ?? "";
+      if (!apiKey && modelId && apiBase) apiKey = (await service.readStoredKey(modelId, apiBase)) ?? "";
       const noStore = { "cache-control": "no-store" };
       if (!apiBase || !apiKey) {
         const message = !apiKey && modelId && apiBase
-          ? "服务器上没有找到这个模型原来的密钥，请重新填写渠道密钥。"
+          ? "地址已更改或没有找到这个模型原来的密钥，请重新填写渠道密钥。"
           : "请先填写接口地址和 API Key（渠道密钥）。";
         sendJson(res, 200, { ok: false, message }, noStore);
         return true;
@@ -1221,6 +1222,40 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
 
+    if (path === "/admin/plugins/desk-pilot" && method === "POST") {
+      const user = await adminUser(req);
+      assertSameOrigin(req, config);
+      requirePlatform();
+      const pilot = config.instances.deskPilot;
+      const boundary = boundaryFrom(req.headers["content-type"]);
+      if (!pilot || !boundary || !req.headers.origin) throw new AppError("forbidden");
+      const form = parseMultipart(await readBody(req, 21 * 1024 * 1024), boundary);
+      const action = form.fields.get("action");
+      if (form.fields.get("instance") !== pilot.instance || form.fields.get("sha256") !== pilot.sha) {
+        throw new AppError("invalid_request");
+      }
+      let data: Buffer | null;
+      const file = form.files[0];
+      if (action === "stage" && form.files.length === 1 && file?.name === "pilotPackage") {
+        if (!(await desk.bound(pool, pilot, true))) throw new AppError("forbidden");
+        data = file.data;
+      } else if (action === "remove" && form.files.length === 0) {
+        data = null;
+      } else {
+        throw new AppError("invalid_request");
+      }
+      await desk.stage(config, pilot, data, () => writeAudit(pool, {
+        actorUserId: user.userId,
+        actorIp: requestContext(req, config).ip,
+        action: data ? "plugin.uploaded" : "plugin.disabled",
+        targetType: "desk_pilot",
+        targetId: pilot.instance,
+        metadata: { version: desk.version, sha256: pilot.sha, globalPublish: false },
+      }));
+      sendJson(res, 200, { staged: Boolean(data), instance: pilot.instance, sha256: pilot.sha, globalPublish: false });
+      return true;
+    }
+
     if (path === "/admin/plugins" && method === "POST") {
       const user = await adminUser(req);
       assertSameOrigin(req, config);
@@ -1236,6 +1271,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
         const file = form.files.find((part) => part.name === "package");
         if (!file) throw new AppError("invalid_request", { message: "请选择插件包。" });
         const info = inspectPluginTarball(file.data);
+        if (desk.reserved(info)) throw new AppError("invalid_request");
         const replacesBuiltin = (form.fields.get("replacesBuiltin") ?? "").trim() || null;
         await service.addPlugin({
           packageName: info.packageName,
@@ -1350,6 +1386,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
         const file = form.files.find((part) => part.name === "package");
         if (!file) throw new AppError("invalid_request", { message: "请选择插件包。" });
         const info = inspectPluginTarball(file.data);
+        if (desk.reserved(info)) throw new AppError("invalid_request");
         await service.addPlugin({
           packageName: info.packageName,
           version: info.version,
@@ -1604,7 +1641,12 @@ export function createApp(deps: AppDeps): SpawnerApp {
     // /internal/credits/*（预算 reserve/settle/release）走主路由表，
     // 由 x-yx-budget-token 独立鉴权——与平台分发令牌是两套语义，此处放行。
     if (path.startsWith("/internal/credits/")) return false;
-    if (!distributionAuthorized(req)) {
+    const configured = config.instances.deskPilot;
+    const pilot = configured && desk.scopedToken(req.headers.authorization, configured) ? configured : null;
+    const allowed = pilot
+      ? req.method === "GET" && await desk.bound(pool, pilot)
+      : distributionAuthorized(req);
+    if (!allowed) {
       sendJson(res, 404, errorBody(new AppError("not_found")));
       return true;
     }
@@ -1619,12 +1661,28 @@ export function createApp(deps: AppDeps): SpawnerApp {
       sendJson(res, 200, { imageModels }, { "cache-control": "no-store" });
       return true;
     }
-    if (path === "/internal/instance-config" && method === "GET") {
-      const catalog = platform.readCatalog() ?? (await platform.materialize());
-      sendJson(res, 200, catalog);
-      return true;
-    }
     const pluginMatch = /^\/internal\/plugins\/(pp_[0-9a-f]{16})\.tgz$/.exec(path);
+    const pilotDownload = pilot && (pluginMatch || path === desk.downloadPath(pilot));
+    if (method === "GET" && (path === "/internal/instance-config" || pilotDownload)) {
+      const catalog = platform.readCatalog() ?? (await platform.materialize());
+      const choice = pilot ? desk.candidate(config, pilot, catalog) : null;
+      const visible = choice?.catalog ?? catalog;
+      if (path === "/internal/instance-config") {
+        sendJson(res, 200, visible, { "cache-control": "private, no-store" });
+        return true;
+      }
+      if (choice && path === choice.path) {
+        const headers = { "content-type": "application/gzip", "cache-control": "private, no-store", "content-length": String(choice.bytes.length) };
+        applySecurityHeaders(headers, config);
+        res.writeHead(200, headers);
+        res.end(choice.bytes);
+        return true;
+      }
+      if (!pluginMatch || !visible.plugins.some(plugin => plugin.url === config.platform.internalBaseUrl + path)) {
+        sendJson(res, 404, errorBody(new AppError("not_found")));
+        return true;
+      }
+    }
     if (pluginMatch && method === "GET") {
       const row = await platform.findPlugin(pluginMatch[1]!);
       const file = row ? platform.pluginTarballPath(row.tarball_file) : null;

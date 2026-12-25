@@ -1043,6 +1043,10 @@ export class InstanceManager {
     // 只读服务端配置和已绑定的实例行。切换配置不会触碰仍在运行的实例。
     const pin = this.instances.canary;
     const pinnedImage = pin?.userId === row.user_id ? pin.imageId : null;
+    const desk = pinnedImage ? this.instances.deskPilot : null;
+    if (desk && (desk.user !== row.user_id || desk.tenant !== row.tenant_id || desk.instance !== row.id || pin?.pilot)) {
+      throw new AppError("forbidden");
+    }
     let current = row;
     const volume = current.volume_name ?? tenantVolumeName(user.tenantId);
     try {
@@ -1082,6 +1086,7 @@ export class InstanceManager {
         } }),
         env: {
           ...this.buildTenantEnv(current.id, host, user.tenantId, key.key),
+          ...(desk && { YX_PLATFORM_CONFIG_TOKEN: desk.token }),
           ...(config.pilot ? {
             YX_EXPERT_PILOT_TOKEN: tenantToken,
             YX_STUDY_API_BASE: config.studyApiBase,

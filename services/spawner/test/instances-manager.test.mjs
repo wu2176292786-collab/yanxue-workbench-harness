@@ -162,7 +162,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
 
   const pilotPin = (user, hash) => ({
     ...pin(user, hash), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
-    YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48),
+    YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48), YX_INSTANCE_CANARY_BROWSER_PROOF_KEY: "e".repeat(64),
   });
 
   async function restartManager(previous, runtime, keys, overrides, database = pool) {
@@ -174,6 +174,28 @@ describeDb("instance lifecycle (fake runtime)", () => {
     cleanups.push(() => next.shutdown());
     return next;
   }
+
+  test("desk token survives a pinned restart only on the matching original volume", async () => {
+    const user = await makeUser("deskTest0001");
+    const other = await makeUser("deskTest0002");
+    const common = "b".repeat(64);
+    const { manager, config, runtime } = await makeManager({ ...pin(user), YX_PLATFORM_CONFIG_TOKEN: common });
+    const { instance } = await manager.ensureInstance(user);
+    await manager.stopInstance(user.userId, "manual");
+    const desk = { user: user.userId, tenant: user.tenantId, instance: instance.id,
+      token: "c".repeat(64), sha: "d".repeat(64) };
+    config.instances.deskPilot = desk;
+    await manager.ensureInstance(user);
+    await manager.ensureInstance(other);
+    const [original, restarted] = runtime.createsForTenant(user.tenantId);
+    assert.equal(restarted.spec.volumeName, original.spec.volumeName);
+    assert.equal(restarted.spec.env.YX_PLATFORM_CONFIG_TOKEN, desk.token);
+    assert.equal(runtime.createsForTenant(other.tenantId)[0].spec.env.YX_PLATFORM_CONFIG_TOKEN, common);
+    await manager.stopInstance(user.userId, "manual");
+    desk.instance = "inst_0123456789abcdef";
+    await assert.rejects(manager.ensureInstance(user));
+    assert.equal(runtime.createsForTenant(user.tenantId).length, 2);
+  });
 
   test("canary uses the session owner, never user/image fields supplied by a caller", async () => {
     const target = await makeUser("canaryUser01");
@@ -497,7 +519,8 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const base = "http://study-pilot:8896";
     const secret = "x".repeat(48);
     const overrides = { ...pin(target), YX_STUDIO_BACKGROUND: "on", YX_PLATFORM_CONFIG_TOKEN: "p".repeat(48),
-      YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret };
+      YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret,
+      YX_INSTANCE_CANARY_BROWSER_PROOF_KEY: "e".repeat(64) };
     const { manager, runtime, keys, config } = await makeManager(overrides, { expertImage: true });
     await manager.ensureInstance(target);
     await manager.ensureInstance(other);
@@ -505,6 +528,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const [normal] = runtime.createsForTenant(other.tenantId);
     const scoped = { ...config.instances, tenantTokenSecret: secret };
     assert.equal(test.spec.env.YX_STUDY_API_BASE, base);
+    assert.ok(!JSON.stringify(test.spec.env).includes(overrides.YX_INSTANCE_CANARY_BROWSER_PROOF_KEY));
     assert.equal(test.spec.env.YX_STUDIO_BACKGROUND, "off");
     assert.equal(test.spec.env.YX_TENANT_TOKEN, undefined);
     assert.equal(normal.spec.env.YX_EXPERT_PILOT_TOKEN, undefined);

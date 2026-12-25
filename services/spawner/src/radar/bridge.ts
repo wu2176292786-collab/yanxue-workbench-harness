@@ -93,6 +93,8 @@ export async function serveRadarBridge(
     if (method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
     if (!ctx.originVerified) return writeJson(res, 403, { error: "forbidden", message: "请求来源不被允许。" });
     const body = await readJson(req);
+    if (path === "skill/search") return writeJson(res, 200, await service.publicScan.search(ctx.user.userId, body));
+    if (path === "skill/verify") return writeJson(res, 200, await service.publicScan.verify(ctx.user.userId, body));
     if (path === "rules") return writeJson(res, 200, { rule: await service.createRule(ctx.user, body, ctx.ip) });
     if (path === "followup") return writeJson(res, 200, await service.setFollowup(ctx.user, body));
     if (path === "notifications/read") return writeJson(res, 200, await service.markRead(ctx.user, body));

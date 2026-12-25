@@ -1420,7 +1420,7 @@ function renderModelForm(opts: { mode: "add" | "edit"; modelId?: string; values:
   const idAttr = opts.modelId ? ` data-model-id="${escapeHtml(opts.modelId)}"` : "";
   const action = isEdit ? `/admin/models/${encodeURIComponent(opts.modelId ?? "")}/update` : "/admin/models";
   const keyPlaceholder = isEdit
-    ? "留空表示不改；要换密钥时在这里粘贴新的"
+    ? "原地址可留空，换地址请填写新密钥"
     : "粘贴服务商给你的密钥（通常以 sk- 开头）；保存后不再显示";
   const textPricingHidden = v.kind === "image" ? " hidden" : "";
   return `<form method="post" action="${action}" data-confirm="${escapeHtml(opts.publishConfirm)}">
@@ -1628,7 +1628,7 @@ export function renderAdminModelEditPage(options: {
            <dt>用途</dt><dd>${kind === "image" ? "生图" : "文字对话"}</dd>
            <dt>接口地址</dt><dd>${escapeHtml(row.api_base)}</dd>
            <dt>上游模型</dt><dd>${escapeHtml(row.upstream_model)}</dd>
-           <dt>密钥</dt><dd>已保存（不回显）；留空表示不改</dd>
+           <dt>密钥</dt><dd>已保存（不回显），原地址留空表示不改，更换地址请重新填写</dd>
            <dt>添加时间</dt><dd>${fmtTime(row.created_at instanceof Date ? row.created_at : new Date(row.created_at))}</dd>
          </dl>
          <p class="muted" style="margin-top:14px">保存会重建网关里的模型配置并发布；已经开始的对话不受影响。要删除这个模型，请回到模型管理列表操作。</p>

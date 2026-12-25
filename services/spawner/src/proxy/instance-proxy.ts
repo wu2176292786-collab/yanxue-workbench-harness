@@ -18,7 +18,8 @@ import { currentStudentA5Quote, issueStudentA5BrowserProof, studentA5ProjectId, 
  */
 
 import { Agent as HttpAgent, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join, normalize } from "node:path";
 import type { Duplex } from "node:stream";
@@ -114,7 +115,43 @@ export interface InstanceProxyDeps {
   credits?: CreditsBridgeSource | null;
   /** 商机雷达；未启用时为 null，桥返回 503。 */
   radar?: RadarService | null;
+  radarUpgradeDir?: string;
   logger?: (line: string) => void;
+}
+
+// 只替换已发布的完整旧模块。摘要包含发布文件末尾的 LF，合并后的 JS 可能已去掉它。
+const previousRadar = new Set([
+  "2f789340338d34b68632a172e42d90ff5d9a6fd302d8201fc087fdb959d49ee3",
+  "32ecfa680a52f599fe5498cc441d0e2ca29165fa93e13744c07fc753e3c53024",
+  "f29968b6e1d4a21b4586f69e0db03dc802d949271e3aab1614b2a29c9ecd84da",
+  "d36dadd4bb632f10fa1bd83daa356984c204a24246d9251dfb2f6d96fd9f9141",
+  "0b3fff441e538e69d17c441e2dcfd2faa6bc45a986aad6237adf2a11a3f9f276",
+  "7bfac1e328bf8f6f9d634eb065a14faa95b116f3f8f31b41433043ec6781cffc",
+  "1848d80e17c9db5754fff90d417c317f24f391d85e7201961a40595a13191860",
+]);
+
+function readRadarUpgrade(dir: string): Buffer | null {
+  try {
+    const bytes = readFileSync(join(dir, "new.txt"));
+    if (createHash("sha256").update(bytes).digest("hex") === "3bd163bf04bef86cc9e12f40be1a7103bd4d1e415a77997359c83360465c56a9") {
+      return bytes.subarray(0, -1);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function upgradeRadarBundle(raw: Buffer, current: Buffer): Buffer | null {
+  const start = raw.indexOf('window.__ModuleLoader__.load({\n\tid: "dsh-study-radar",');
+  if (start < 0) return null;
+  const tail = "\n\t\treturn module.exports;\n\t}\n});";
+  const pos = raw.indexOf(tail, start);
+  if (pos < 0) return null;
+  const end = pos + tail.length;
+  const digest = createHash("sha256").update(raw.subarray(start, end)).update("\n").digest("hex");
+  if (!previousRadar.has(digest)) return null;
+  return Buffer.concat([raw.subarray(0, start), current, raw.subarray(end)]);
 }
 
 interface ReadyInstance {
@@ -195,6 +232,7 @@ export class InstanceProxy {
   private readonly repo: InstancesRepository;
   private readonly credits: CreditsBridgeSource | null;
   private readonly radar: RadarService | null;
+  private readonly radarUpgrade: Buffer | null;
   private readonly logger: (line: string) => void;
 
   constructor(deps: InstanceProxyDeps) {
@@ -205,6 +243,7 @@ export class InstanceProxy {
     this.repo = deps.repo ?? new InstancesRepository(deps.pool);
     this.credits = deps.credits ?? null;
     this.radar = deps.radar ?? null;
+    this.radarUpgrade = readRadarUpgrade(deps.radarUpgradeDir ?? join(import.meta.dirname, "../../radar-upgrade"));
     this.logger = deps.logger ?? createRedactingLogger((line) => console.log(`[proxy] ${line}`));
   }
 
@@ -412,7 +451,10 @@ export class InstanceProxy {
           (retryable || (req.headers.origin?.startsWith('https://') && this.sameDocumentOrigin(req)))) {
         const raw = await readBody(req, 21 * 1024 * 1024).catch(() => null);
         if (!raw) return writePlain(res, 413, '请求过大。');
-        const signed = () => signBrowser(process.env.YX_BROWSER_PROOF_KEY?.trim() ?? '',
+        const pin = this.config.instances.canary;
+        const pilot = pin?.userId === row.user_id ? pin?.pilot : undefined;
+        const proofKey = pilot ? pilot.browserProofKey : process.env.YX_BROWSER_PROOF_KEY?.trim();
+        const signed = () => signBrowser(proofKey ?? '',
           user.tenantId!, row.id, req.method!, path, req.headers['content-type'] ?? '', raw);
         const browser = signed();
         if (!browser) return writePlain(res, 503, '工作台浏览器验证未配置。');
@@ -428,19 +470,23 @@ export class InstanceProxy {
         this.stream(first, res, req.url);
         return;
       }
-      const first = await this.forward(req, res, session);
-      if (first.statusCode === 401 && retryable) {
+      const upgrade = this.radarUpgradeFor(req);
+      let upstream = await this.forward(req, res, session);
+      if (upstream.statusCode === 401 && retryable) {
         this.instanceRowCache.delete(hostname);
         this.logger(`实例 ${row.id} 上游 401，重换会话后重试一次`);
         const refreshed = await this.manager.refreshSession(row.id);
         if (refreshed) {
-          first.resume();
-          const second = await this.forward(req, res, refreshed);
-          this.stream(second, res, req.url);
-          return;
+          upstream.resume();
+          upstream = await this.forward(req, res, refreshed);
         }
       }
-      this.stream(first, res, req.url);
+      if (upgrade && upstream.statusCode === 200 && !upstream.headers["content-encoding"] &&
+          /^(application|text)\/javascript(?:;|$)/i.test(upstream.headers["content-type"] ?? "")) {
+        await this.serveRadarBundle(upstream, res, upgrade, req.headers["if-none-match"]);
+        return;
+      }
+      this.stream(upstream, res, req.url);
     } catch (error) {
       this.instanceRowCache.delete(hostname);
       this.logger(`实例 ${row.id} 代理失败 kind=${error instanceof Error ? error.name : "unknown"}`);
@@ -522,6 +568,11 @@ export class InstanceProxy {
 
   // ── 转发 ────────────────────────────────────────────────────────
 
+  private radarUpgradeFor(req: IncomingMessage): Buffer | null {
+    return req.method === "GET" && req.url?.startsWith("/plugins/?") &&
+      req.url.includes("dsh-study-radar") ? this.radarUpgrade : null;
+  }
+
   private forward(
     req: IncomingMessage,
     res: ServerResponse,
@@ -530,6 +581,10 @@ export class InstanceProxy {
   ): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
       const headers = this.requestHeaders(req, session.publicAuthority, session.pageCookie);
+      if (this.radarUpgradeFor(req)) {
+        delete headers["if-none-match"];
+        delete headers["if-modified-since"];
+      }
       if (buffered) {
         delete headers["transfer-encoding"];
         headers["content-length"]=String(buffered.raw.length);
@@ -619,13 +674,45 @@ export class InstanceProxy {
     });
   }
 
-  private stream(upstreamRes: IncomingMessage, res: ServerResponse, reqUrl?: string): void {
+  private async serveRadarBundle(upstream: IncomingMessage, res: ServerResponse, current: Buffer, validator?: string) {
+    const raw = await readBody(upstream, 32 * 1024 * 1024);
+    const body = upgradeRadarBundle(raw, current);
+    const headers = this.responseHeaders(upstream);
+    if (!body) {
+      res.writeHead(200, headers);
+      res.end(raw);
+      return;
+    }
+    for (const name of ["content-length", "content-md5", "digest", "content-digest", "repr-digest", "last-modified", "accept-ranges"]) {
+      delete headers[name];
+    }
+    headers.etag = '"radar-' + createHash("sha256").update(body).digest("hex").slice(0, 24) + '"';
+    headers["cache-control"] = /\bno-store\b/i.test(upstream.headers["cache-control"] ?? "") ? "private, no-store" : "private, no-cache";
+    if (validator === headers.etag) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    res.writeHead(200, {
+      ...headers,
+      "content-length": String(body.length),
+      "x-content-type-options": "nosniff",
+    });
+    res.end(body);
+  }
+
+  private responseHeaders(upstreamRes: IncomingMessage) {
     const headers: Record<string, string | string[]> = {};
     for (const [name, value] of Object.entries(upstreamRes.headers)) {
       if (!value) continue;
       if (RESPONSE_SKIP.has(name.toLowerCase())) continue;
       headers[name] = value;
     }
+    return headers;
+  }
+
+  private stream(upstreamRes: IncomingMessage, res: ServerResponse, reqUrl?: string): void {
+    const headers = this.responseHeaders(upstreamRes);
     // 对内容哈希命名的前端静态分片（如 /assets/index-AbCd1234.js 或 /plugins/.../foo-DZUHiCFg.js）
     // 升级为 1 年不可变私有缓存，二次访问 0ms 零往返；非哈希入口文件保持上游原缓存头不变。
     if (upstreamRes.statusCode === 200 && reqUrl) {
