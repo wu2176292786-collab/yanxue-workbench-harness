@@ -126,3 +126,5 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
     })}
   </details>
 }
+
+export {labels as paidStatusLabels, names as paidModeNames}

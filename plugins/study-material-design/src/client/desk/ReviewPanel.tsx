@@ -1,3 +1,5 @@
+import { jobStatusLabels, type Job, type Charge } from './GenerationJobs.tsx'
+import { paidModeNames, paidStatusLabels } from './PaidPanel.tsx'
 import { SampleDownload } from './SampleDownload.tsx'
 import { BannerPress } from './BannerPress.tsx'
 import { FinalPanel } from './FinalPanel.tsx'
@@ -27,7 +29,7 @@ function by(stamp:Stamp) {
 
 function differences(before:Design, after:Design) {
   const fields:Record<string,string> = {
-    title:'主标题', background:'底图', fit:'底图排法', activity:'活动名', date:'日期', logo:'标识', template:'模板', styles:'图层样式',
+    title:'主标题', background:'底图', fit:'底图排法', activity:'活动名', date:'日期', logo:'标识', template:'模板', palette:'配色', styles:'图层样式',
   }
   const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof Design)[])
   const changed = [...keys].filter(key=>JSON.stringify(before[key])!==JSON.stringify(after[key]))
@@ -40,6 +42,28 @@ function Proof({item, v}: {item:DeskItem; v:DesignVersion}) {
     <small>作者 {by(v)}</small>
     <DesignPreview item={{...item,versions:[v]}} design={v.design}/>
   </div>
+}
+
+function VersionJobs({itemId, version}:{itemId:string; version:number}) {
+  const {doc} = useDesk()
+  const jobs = ((doc.state.jobs ?? []) as Job[]).filter(j=>j.itemId===itemId && j.version===version)
+  const charges = (doc.state.testLedger ?? []) as Charge[]
+  const paid = doc.paid?.history.filter(t=>t.item===itemId && t.version===version && t.status!=='quoted') ?? []
+  if (!jobs.length && !paid.length) return null
+  return <section aria-label="本版生成记录">
+    <b>第 {version} 版生成记录</b>
+    {jobs.map(j=>{
+      const charge = charges.find(c=>c.jobId===j.id)
+      return <p key={j.id}>模拟任务 {j.id} · {jobStatusLabels[j.status]}
+        {charge && ' · 已扣 '+charge.amount+' 测试积分'}
+        {j.candidateReason && <small>{j.candidateReason} · 仅保留原版本候选</small>}
+      </p>
+    })}
+    {paid.map(t=><p key={t.id}>{paidModeNames[t.mode]}任务 {t.id} · {paidStatusLabels[t.status]}
+      {t.actual!==undefined && (t.status==='unknown'?' · 账单待核实 ':' · 实扣 ')+t.actual+' 积分'}
+      {t.stale && t.result && <small>结果只归原版本</small>}
+    </p>)}
+  </section>
 }
 
 interface Props {
@@ -135,6 +159,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
           <Proof item={item} v={v}/>
         </div>
         {other && !other.blocked && !v.blocked && <p>第 {other.version} 版与第 {version} 版 · {differences(other.design,v.design)}</p>}
+        {!v.blocked && <VersionJobs itemId={item.id} version={version}/>}
         {latest && !dirty && !busy && item.materialId==='banner' && item.sizeIndex===7 &&
           doc.access.role==='owner' && doc.effectiveFinalIds?.includes(item.id) && <BannerPress item={item}/>}
       </section>

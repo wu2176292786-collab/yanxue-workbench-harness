@@ -140,3 +140,5 @@ export function GenerationJobs({doc,run,reload,entry,dirty}:Props) {
     {content}
   </details> : <section className="md-jobs" style={{marginTop:12}}>{content}</section>
 }
+
+export {labels as jobStatusLabels, type Job, type Charge}
