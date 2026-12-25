@@ -1,7 +1,8 @@
 """Offline T04 snapshot gate for PostgreSQL 17, 8 KiB pages, 16 MiB segments.
 
-Use successful, unfiltered pg_waldump -s START -e END output from the pinned
-primary. Never log that output. Keep the table locks and other checks in force.
+Pin primary identity, timeline, layout and catalog relations before capture.
+Never log decoder output. Keep locks, activity, dump and file checks in force
+on both the empty and nonempty paths.
 """
 from collections import Counter
 import re
@@ -43,11 +44,28 @@ def _end(pos, size):
     return (pos + 7) & ~7
 
 
-def verify_window(start, end, flushed, records, *, relations):
-    """Return counts or fail closed. Pin allowed spc/db/rel triples before capture."""
+def _bounds(start, end, flushed):
     cursor, stop = _position(start), _position(end)
-    if not cursor or cursor % 8 or stop < cursor or _position(flushed) < stop:
+    if not cursor or cursor % 8 or stop % 8 or stop < cursor or _position(flushed) < stop:
         raise ValueError("invalid or unflushed WAL interval")
+    return cursor, stop
+
+
+def verify_capture(start, end, flushed, *, relations, decode):
+    """decode(start, end) runs unfiltered pg_waldump and returns a text CompletedProcess."""
+    first, stop = _bounds(start, end, flushed)
+    records = ""
+    if first < stop:
+        result = decode(start, end)
+        if result.returncode != 0 or not isinstance(result.stdout, str):
+            raise ValueError("WAL decoder failed")
+        records = result.stdout
+    return verify_window(start, end, flushed, records, relations=relations)
+
+
+def verify_window(start, end, flushed, records, *, relations):
+    """Check already decoded records, using empty text for equal positions."""
+    cursor, stop = _bounds(start, end, flushed)
     counts = Counter()
     previous = None
     for line in records.splitlines():
@@ -68,6 +86,8 @@ def verify_window(start, end, flushed, records, *, relations):
             raise ValueError("unexpected WAL activity")
         previous, cursor = pos, _end(pos, int(size))
         counts[manager + "/" + kind] += 1
-    if cursor != stop:
+    # At a page boundary the insert pointer can already skip the next header.
+    # Require an actual final record and full flush through the sampled END.
+    if cursor != stop and (previous is None or cursor % _PAGE or stop != _skip_header(cursor)):
         raise ValueError("incomplete WAL coverage")
     return dict(counts)
