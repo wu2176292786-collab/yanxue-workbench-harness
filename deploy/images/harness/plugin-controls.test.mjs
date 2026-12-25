@@ -108,3 +108,36 @@ test('普通镜像遇到试点首签、绑定或隔离服务时在凭据初始�
     assert.throws(() => assertExpertCatalog(manifest(), null, { ...ordinary, ...field }), /隔离/)
   }
 })
+
+test('试点目录缺失时拒绝启动，保留原工作台的模型选择和用户设置', async t => {
+  const { spawnSync } = await import('node:child_process')
+  const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'exp09-entry-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const file of ['user-layer.mjs', 'plugin-controls.mjs', 'image-capabilities.mjs'])
+    copyFileSync(new URL(file, import.meta.url), join(dir, file))
+  const source = readFileSync(new URL('entrypoint.mjs', import.meta.url), 'utf8')
+    .replaceAll("'/data", "'./data")
+    .replace("'/opt/harness/deploy/profiles/study-lite'", "'./image'")
+  writeFileSync(join(dir, 'entrypoint.mjs'), source)
+  const original = '    model: "manual-test"\n# user preference\n'
+  const profile = join(dir, 'data/dsh-home/profiles/study-lite')
+  mkdirSync(profile, { recursive: true })
+  writeFileSync(join(profile, 'cordis.patch.yml'), original)
+  mkdirSync(join(dir, 'image'))
+  writeFileSync(join(dir, 'image/package.json'), JSON.stringify({ dsh: { profile: { bundles: ['dsh-study-experts'] } } }))
+  writeFileSync(join(dir, 'image/cordis.patch.yml'), '    model: Flash\n')
+  const result = spawnSync(process.execPath, ['entrypoint.mjs'], {
+    cwd: dir, encoding: 'utf8', timeout: 5000,
+    env: {
+      YX_GATEWAY_BASE_URL: 'http://127.0.0.1:1', YX_IMAGE_GATEWAY_BASE_URL: 'http://127.0.0.1:1',
+      YX_GATEWAY_VIRTUAL_KEY: 'mock', YX_STUDY_API_BASE: 'http://study-pilot:8896',
+      YX_EXPERT_PROFILE: 'study-experts',
+    },
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /无法验证试点插件目录/)
+  assert.equal(readFileSync(join(profile, 'cordis.patch.yml'), 'utf8'), original)
+})

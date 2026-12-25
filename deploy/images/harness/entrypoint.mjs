@@ -116,6 +116,14 @@ try {
 const extractedUserLayer = extractUserLayer(savedProfilePatch, imageProfilePatch)
 let savedUserPatch = extractedUserLayer.userLayer
 
+// 先核验镜像与平台目录。拒绝试点时不能覆盖原卷上的模型选择和用户设置。
+const PLATFORM_CONFIG_URL = (process.env.YX_PLATFORM_CONFIG_URL ?? '').trim()
+const PLATFORM_CONFIG_TOKEN = (process.env.YX_PLATFORM_CONFIG_TOKEN ?? '').trim()
+const profileManifest = JSON.parse(readFileSync(join(IMAGE_PROFILE, 'package.json'), 'utf8'))
+const { assertExpertCatalog } = await import('./plugin-controls.mjs')
+const fetched = await fetchCatalog()
+assertExpertCatalog(profileManifest, fetched)
+
 // profile 由镜像提供，但 dsh 每次启动都会重写 <profile>/cordis.yml（Loader 的
 // include 根），所以 profile 目录本身必须可写，不能整体指向只读 /opt。
 // 另外 dsh 的模块路由按「真实路径在 profile 目录内」判定 profile 作用域；如果把
@@ -126,7 +134,6 @@ let savedUserPatch = extractedUserLayer.userLayer
 try { rmSync(PROFILE_LINK, { recursive: true, force: true }) } catch { /* ignore */ }
 cpSync(IMAGE_PROFILE, PROFILE_LINK, { recursive: true })
 
-const profileManifest = JSON.parse(readFileSync(join(PROFILE_LINK, 'package.json'), 'utf8'))
 for (const [name, spec] of Object.entries(profileManifest.dependencies ?? {})) {
   if (typeof spec !== 'string' || !spec.startsWith('link:')) continue
   const target = resolve(IMAGE_PROFILE, spec.slice('link:'.length))
@@ -141,8 +148,6 @@ for (const [name, spec] of Object.entries(profileManifest.dependencies ?? {})) {
 // 老板在管理台加的模型和插件放在 Spawner 的 catalog 里，实例启动时经内网
 // 拉取（不依赖公网，也不含真实上游密钥）。拉取失败时退回镜像内置配置，
 // 绝不能因为分发服务抖动让用户的工作台起不来。
-const PLATFORM_CONFIG_URL = (process.env.YX_PLATFORM_CONFIG_URL ?? '').trim()
-const PLATFORM_CONFIG_TOKEN = (process.env.YX_PLATFORM_CONFIG_TOKEN ?? '').trim()
 const PLATFORM_DIR = join(DSH_HOME, 'platform')
 // 平台模型配置以「profile bundle」层下发，不能用 `--patch` overlay：
 // overlay 优先级高于 profile 自己的 cordis.patch.yml，用户在主输入栏切换
@@ -412,9 +417,6 @@ async function installPlugins(catalog) {
 }
 
 async function applyPlatformConfig() {
-  const fetched = await fetchCatalog()
-  const { assertExpertCatalog } = await import('./plugin-controls.mjs')
-  assertExpertCatalog(profileManifest, fetched)
   const catalog = fetched ?? FALLBACK_CATALOG
   try {
     mkdirSync(PLATFORM_DIR, { recursive: true, mode: 0o700 })
