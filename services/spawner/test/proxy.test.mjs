@@ -205,7 +205,7 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     if (pilot) {
       config.instances.canary = {
         userId: body.user.id, imageId: "sha256:" + "a".repeat(64),
-        pilot: { studyApiBase: "http://study-pilot:8896", tenantTokenSecret: randomBytes(32).toString("hex"), bindings: "[]" },
+        pilot: { browserProofKey: randomBytes(32).toString("hex"), studyApiBase: "http://study-pilot:8896", tenantTokenSecret: randomBytes(32).toString("hex"), bindings: "[]" },
       };
     }
     const ensured = await fetch(`${baseUrl}/api/instances/ensure`, {
@@ -442,6 +442,34 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     assert.equal((await change('enable')).status, 303);
     await assert.rejects(openWebSocket(port, alice.authority, alice.cookie), /401/);
     assert.equal((await proxyGet(bob, '/')).status, 200);
+  });
+
+  test("pilot reminders use the isolated proof key and reject replays", async t => {
+    const user = await register("proof_pilot", true);
+    const prior = process.env.YX_BROWSER_PROOF_KEY;
+    t.after(() => {
+      config.instances.canary = null;
+      if (prior === undefined) delete process.env.YX_BROWSER_PROOF_KEY;
+      else process.env.YX_BROWSER_PROOF_KEY = prior;
+    });
+    delete process.env.YX_BROWSER_PROOF_KEY;
+    const pilot = config.instances.canary.pilot;
+    const container = runtime.activeContainers().find(c => c.spec.instanceId === user.instanceId);
+    const url = "/study/api/workspace/draft-reminders";
+    const proof = async () => {
+      const response = await proxyGet(user, url, { "sec-fetch-site": "same-origin", "x-yx-browser-proof": "client" });
+      assert.equal(response.status, 200);
+      return container.requests.filter(r => r.url === url).at(-1).headers["x-yx-browser-proof"];
+    };
+    const signed = await proof();
+    assert.match(signed, /^[0-9]{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(container.spec.env).includes(pilot.browserProofKey));
+    if (process.env.YX_EXP09_INTEGRATION === "1") {
+      const { checkReminder } = await import("../../../evals/experts/proxy-reminder.mjs");
+      process.env.YX_BROWSER_PROOF_KEY = randomBytes(32).toString("hex");
+      await checkReminder(t, container.spec.env.YX_EXPERT_PILOT_TOKEN, pilot.tenantTokenSecret,
+        signed, proof, pilot.browserProofKey);
+    }
   });
 
   test("pilot pause closes existing WS and SSE only for the affected user", async t => {

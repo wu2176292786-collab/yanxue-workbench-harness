@@ -285,11 +285,16 @@ describeDb("admin model management: add / adjust / probe", () => {
     assert.equal(metadata.json.code, "blocked_target");
     assert.equal(metadata.json.calledModel, undefined);
 
-    // 调整页：密钥留空 + 带 modelId → 用服务器上保存的那把密钥去探测，仍被安全策略挡住，而不是报「缺密钥」
     const [row] = await service.listModels(true);
     const viaStored = await postForm("/admin/models/test", admin, { apiBase: "http://127.0.0.1:9/v1", apiKey: "", modelId: row.id, upstreamModel: "deepseek-chat", kind: "text" });
     assert.equal(viaStored.json.ok, false);
-    assert.equal(viaStored.json.code, "blocked_target");
+    assert.match(viaStored.json.message, /地址已更改/);
+    assert.equal(await service.readStoredKey(row.id, row.api_base + "/"), OLD_KEY);
+    assert.equal(await service.readStoredKey(row.id, "https://other.example/v1"), null);
+    await assert.rejects(service.updateModel(row.id, {
+      modelName: row.model_name, upstreamModel: row.upstream_model, kind: "text",
+      apiBase: "https://other.example/v1", apiKey: "", displayPriceCny: 3, supportsImage: false,
+    }, admin.userId), /更换渠道地址/);
 
     const unknownId = await postForm("/admin/models/probe", admin, { apiBase: "https://api.example.com/v1", apiKey: "", modelId: "pm_unknown" });
     assert.equal(unknownId.json.ok, false);
@@ -450,7 +455,7 @@ describeDb("admin model management: add / adjust / probe", () => {
       kind: "image",
       upstreamModel: "gpt-image-2.6-flare",
       apiBase: "https://image.example.com/v1",
-      apiKey: "",
+      apiKey: "replacement-image-key",
       displayPrice: "0.5",
       inputPrice: "999",
       outputPrice: "999",

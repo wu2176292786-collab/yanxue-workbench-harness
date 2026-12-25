@@ -162,6 +162,7 @@ async function main(): Promise<void> {
   const { AutoEnricher } = await import("./radar/auto-enrich.ts");
   radarEngine.autoEnricher = new AutoEnricher(pool);
   radarEngine.start();
+  if (process.env.YX_RADAR_PUBLIC_DAILY === "on") radar.publicScan.startDaily();
 
   // 实例子域的 /__yx/credits/* 与 /__yx/radar/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。
   const proxy = new InstanceProxy({ config, pool, auth, manager: instances, credits, radar });
@@ -230,6 +231,7 @@ async function main(): Promise<void> {
     try {
       creditsScheduler?.stop();
       stopLearningWorker?.();
+      radar.publicScan.stopDaily();
       radarEngine.stop();
       await app.close();
       await instances.shutdown();
