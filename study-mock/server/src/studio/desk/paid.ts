@@ -5,22 +5,42 @@ import type {FastifyInstance, FastifyRequest} from 'fastify';
 import {HttpError} from '../../errors.ts';
 import {MATERIAL_BY_ID} from '../materials.ts';
 import {assertAssets,assertEditable,current,getItem,sourceCurrent,items,visible} from './items.ts';
+import {visuals} from './visual.ts';
 import {changesFor} from './factReview.ts';
 import {conflict,type openDesk} from './store.ts';
 import type {DeskContext} from './types.ts';
 
 type Store=ReturnType<typeof openDesk>;
 type Mode='text'|'base'|'edit';
-type Status='quoted'|'queued'|'sent'|'checking'|'ready'|'unknown'|'cancelled';
+type Status='quoted'|'queued'|'sent'|'checking'|'ready'|'invalid'|'rejected'|'unknown'|'cancelled';
 const models={text:'MiniMax-M3.1-Flash',base:'gpt-image-2.6-flare',edit:'gpt-image-2.6-sunburst'};
-const rates={text:[12,48],base:[10],edit:[10]};
+const rates={text:[12,48],base:[10],edit:[10]} as const;
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 type Task={id:string; project:string; item:string; version:number; mode:Mode; model:string; size:string;
   cap:number; status:Status; prompt:string; fingerprint:string; created:number; sent?:number;
+  approvedBy?:string; approvedAt?:number; invalidOutput?:boolean;
+  waiting?:'result'|'receipt'; evidence?:Reply;
   receipt?:string; actual?:number; reason?:string; result?:string; source?:string};
 type Snapshot={ctx:DeskContext; file:(id:string,version:string)=>string;revision:number};
 type Price={available:number;rates:Record<string,number[]>};
-type Reply={charge?:number;receipt?:string};
+type Reply={charge?:number;receipt?:string;input?:number;output?:number;uncovered?:number};
+
+// Ledger amounts use millionths of a credit. A ceiling alone cannot confirm a token price.
+function matchesQuote(t:Task,cost:Reply) {
+  const {charge,input,output}=cost;
+  if(typeof charge!=='number'||!Number.isFinite(charge)||charge<=0||charge>t.cap||
+    (cost.uncovered!==undefined && cost.uncovered!==0))return false;
+  if(t.mode!=='text')return charge===t.cap;
+  if(typeof input!=='number'||!Number.isSafeInteger(input)||input<=0||
+    typeof output!=='number'||!Number.isSafeInteger(output)||output<=0||output>768)return false;
+  return charge===(input*rates.text[0]+output*rates.text[1])/1_000_000;
+}
+
+function privateTopic(topic:string) {
+  const normalized=topic.normalize('NFKC').replace(/[\s\p{Cf}().·—–-]/gu,'');
+  return /[\x00-\x1f]/.test(topic)||/@|\d{7}|https?:|身份证|姓名|名单|手机号|家庭住址|联系电话|学生证/.test(normalized);
+}
+
 const deny=(message:string):never=>{throw new HttpError(409,'desk_paid_unavailable',message)};
 const pending=['queued','sent','checking','unknown'];
 const ttl=10*60_000;
@@ -33,7 +53,7 @@ function calculate(s:Pick<Snapshot,'ctx'>,id:string,version:number,mode:Mode,top
   assertAssets(ctx,design);
   const size=MATERIAL_BY_ID.get(item.materialId)?.sizes[item.sizeIndex];
   if(!size || !Object.hasOwn(models,mode) || typeof topic!=='string' || !topic.trim() || topic.length>100 ||
-      /[\x00-\x1f@]|\d{7}|https?:|身份证|姓名|名单|手机号|家庭住址/.test(topic)) {
+      privateTopic(topic)) {
     throw new HttpError(400,'desk_topic','请填写不含个人资料的简短设计要求，最多 100 字');
   }
   const ref=mode==='edit'?design.background:null;
@@ -44,7 +64,7 @@ function calculate(s:Pick<Snapshot,'ctx'>,id:string,version:number,mode:Mode,top
     (ref?'在提供的底图基础上调整，保留主体与构图。':'绘制研学活动印刷品的无字插画底图。')+
     (item.materialId==='banner'?'只画适合放在长条幅两端的装饰小景，留白，非整幅成品。':'主体避开标题区，保留排版留白。')+
     '不画文字、二维码、商标或真实人物。')+'设计要求：'+topic.trim();
-  const fingerprint=digest(JSON.stringify([ctx.project.projectId,ctx.access.actorId,id,version,design,ctx.brief.fields,mode,spec,prompt,models[mode],rates[mode]]));
+  const fingerprint=digest(JSON.stringify([ctx.project.projectId,ctx.access.actorId,id,version,design,visuals(ctx.state).at(-1),ctx.brief.fields,mode,spec,prompt,models[mode],rates[mode]]));
   return {id,version,mode,model:models[mode],size:spec,prompt,fingerprint,cap:mode==='text'?1:10,source:ref?.id};
 }
 
@@ -52,7 +72,8 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
   load:(project:string)=>Promise<Snapshot>,pilot:boolean) {
   const env=process.env,worker=env.YX_DESK_WORKER_TOKEN??'',token=env.YX_DESK_BILLING_TOKEN??'';
   const base=env.YX_DESK_BILLING_URL??'',limit=Number(env.YX_DESK_SPEND_LIMIT);
-  if(!pilot||env.YX_DESK_PAID!=='on'||!/^https?:\/\/[\w.-]+(:\d+)?$/.test(base)||
+  const accepting=env.YX_DESK_PAID==='on';
+  if(!pilot||!/^https?:\/\/[\w.-]+(:\d+)?$/.test(base)||
     ![worker,token].every(k=>/^[a-f0-9]{64}$/.test(k))||worker===token||
     !Number.isSafeInteger(limit)||limit<=0||limit>500)return;
   const db=store.paidDb();
@@ -61,6 +82,12 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     receipt TEXT UNIQUE,ref TEXT,output BLOB) STRICT`);
   const list=(project?:string)=> (project?db.prepare('SELECT task FROM desk_paid WHERE project=? ORDER BY rowid DESC').all(project):
     db.prepare('SELECT task FROM desk_paid ORDER BY rowid DESC').all()).map(r=>JSON.parse(String(r.task)) as Task);
+  // Turning off new paid work must not strand already dispatched results.
+  if(!accepting)store.transaction(()=>{
+    for(const t of list())if(t.status==='queued'||t.status==='quoted'){
+      t.status='cancelled';t.reason='已暂停生成，未派单';save(t);
+    }
+  });
   function get(id:string) {
     const r=db.prepare('SELECT task,topic FROM desk_paid WHERE id=?').get(id);
     if(!r)throw new HttpError(404,'unknown_job','未找到这项任务');
@@ -70,7 +97,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
     db.prepare('UPDATE desk_paid SET task=?,receipt=? WHERE id=?').run(JSON.stringify(t),t.receipt??null,t.id);
   }
   function available() {
-    return Math.max(0,limit-list().reduce((s,t)=>s+(pending.includes(t.status)?t.cap:t.actual??0),0));
+    return Math.max(0,limit-list().reduce((s,t)=>s+(pending.includes(t.status)?Math.max(t.cap,t.actual??0):t.actual??0),0));
   }
   async function billing<T>(request:object):Promise<T> {
     const r=await fetch(base+'/internal/desk-paid',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
@@ -95,16 +122,17 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       const item=items(s.ctx.state).find(i=>i.id===t.item);
       const v=item?.versions.find(v=>v.version===t.version);
       if(!v||v.blocked||!visible(s.ctx.assets,v.design))return null;
-      const {fingerprint,receipt,project,source,...row}=t;
+      const {fingerprint,receipt,project,source,evidence,approvedBy,waiting,received,invalidOutput,...row}=t;
       return {...row,label:'#'+String(item!.number).padStart(3,'0')+' '+item!.name,stale:item?.removedAt!=null||current(item!).version!==t.version||item?.status!=='editing'
         ||!sourceCurrent(s.ctx,item!)||changesFor(s.ctx,item!).length>0,
         expired:t.status==='quoted'&&!active(t,s)};
     }).filter(Boolean);
-    return {online:Date.now()-heartbeat<30000,remaining:available(),history};
+    return {accepting,online:accepting&&Date.now()-heartbeat<30000,remaining:available(),history};
   }
   async function action(s:Snapshot,cmd:string,payload:Record<string,unknown>) {
     const project=s.ctx.project.projectId;
     if(s.ctx.access.role!=='owner')deny('仅限本项目负责人');
+    if(!accepting&&cmd!=='paidCancel')deny('已暂停新生成，原任务仍会核账');
     if(cmd==='paidQuote') {
       const q=calculate(s,String(payload.item),Number(payload.version),String(payload.mode) as Mode,payload.topic as string);
       await price(q.mode);
@@ -112,7 +140,10 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
         if(s.revision!==store.load(project).revision)conflict();
         if(list().some(t=>pending.includes(t.status)))deny('请先核实上一笔任务');
         if(available()<q.cap)deny('本次试用剩余额度不足');
-        for(const t of list(project))if(t.status==='quoted'){t.status='cancelled';save(t)}
+        for(const t of list(project))if(t.status==='quoted'){
+          if(active(t,s))deny('已有待确认报价，请刷新后先确认或取消原报价');
+          t.status='cancelled';t.reason='原报价已失效';save(t);
+        }
         const t:Task={...q,id:randomUUID(),project,item:q.id,status:'quoted',created:Date.now()};
         db.prepare('INSERT INTO desk_paid(id,project,task,topic) VALUES(?,?,?,?)').run(t.id,project,JSON.stringify(t),String(payload.topic));
       });
@@ -125,7 +156,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       task.status='cancelled';save(task);return;
     }
     if(cmd!=='paidConfirm'||payload.cap!==task.cap||payload.model!==task.model||payload.version!==task.version||
-       payload.item!==task.item||payload.consent!==true)deny('请逐项确认版本、发送内容与费用上限');
+       payload.item!==task.item||payload.consent!==true||payload.privacyChecked!==true)deny('请逐项确认版本、发送内容与费用上限');
     if(task.status==='cancelled')deny('此报价已取消，请重新核价');
     if(task.status!=='quoted')return;
     try{await price(task.mode)}
@@ -141,7 +172,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       if(t.status!=='quoted')return;
       if(s.revision!==store.load(project).revision)conflict();
       if(!active(t,s)||available()<t.cap||Date.now()-heartbeat>=30000||list().some(j=>pending.includes(j.status)))deny('报价、余额或连接已变化，请核实后再提交');
-      t.status='queued';save(t);
+      t.approvedBy=s.ctx.access.actorId;t.approvedAt=Date.now();t.status='queued';save(t);
     });
   }
   function auth(req:FastifyRequest){
@@ -151,13 +182,14 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
   const route='/api/studio/desk-worker';
   app.post(route+'/claim',async(req,reply)=>{
     auth(req);reply.header('Cache-Control','no-store');heartbeat=Date.now();
+    if(!accepting)return {};
     const t=list().find(t=>t.status==='queued');
     if(!t)return {};
     let s:Snapshot,reference:string|undefined;
     try {
       await price(t.mode);
       s=await load(t.project);
-      if(!active(t,s))throw Error('expired');
+      if(!t.approvedAt||t.approvedBy!==s.ctx.access.actorId||!active(t,s))throw Error('expired');
       if(t.source){
         const a=s.ctx.assets.find(a=>a.id===t.source)!;
         const original=await readFile(s.file(a.id,a.version));
@@ -178,53 +210,81 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       return {id:t.id,mode:t.mode,model:t.model,prompt:t.prompt,size:t.size,reference};
     });
   });
+  // A timeout is not a receipt. Keep accepting the first late result, never a replacement.
+  function awaitingResult(t:Task) {
+    return t.status==='sent'||(t.status==='unknown'&&t.waiting==='result');
+  }
   app.post(route+'/result',{bodyLimit:24*1024*1024},async(req)=>{
     auth(req);
-    const input=req.body as {id:string; data?:string;ref?:string};
+    const input=req.body as {id:string;data?:string;ref?:string;rejection?:string};
     const {task:t}=get(input.id);
-    if(t.status!=='sent')return {accepted:false};
+    if(!awaitingResult(t))return {accepted:false};
     let data:Buffer|undefined;
-    try {
-      if(!input.data)throw Error('empty');
+    const rejected=!input.data&&['budget_exhausted','credits_insufficient','global_budget_exhausted',
+      'image_quota_exhausted','model_not_allowed'].includes(input.rejection??'');
+    if(input.data)try {
       if(t.mode==='text'){
-        if(!/^[\w.-]{8,150}$/.test(input.ref??'')||input.data.length>4096)throw Error('text');
+        if(!/^[\w.-]{8,150}$/.test(input.ref??'')||typeof input.data!=='string'||!input.data.trim()||input.data.length>4096)throw Error('text');
         data=Buffer.from(input.data);
       }else{
-        data=await sharp(Buffer.from(input.data,'base64'),{limitInputPixels:33554432}).rotate().png().toBuffer();
+        const image=sharp(Buffer.from(input.data,'base64'),{limitInputPixels:33554432});
+        const meta=await image.metadata();
+        if(!['png','jpeg','webp'].includes(meta.format)||(meta.pages??1)!==1)throw Error('format');
+        const {data:bytes,info}=await image.rotate().png().toBuffer({resolveWithObject:true});
+        if(info.width+'x'+info.height===t.size)data=bytes;
       }
     }catch{data=undefined}
     return store.transaction(()=>{
-      if(get(t.id).task.status!=='sent')return {accepted:false};
-      if(!data){
-        t.status='unknown';t.reason='没有取得可验证的结果，请先核账，禁止重发';save(t);
+      if(!awaitingResult(get(t.id).task))return {accepted:false};
+      delete t.waiting;delete t.reason;
+      if(rejected){
+        t.status='rejected';t.reason='网关拒绝受理，请检查额度或模型权限。重新生成需再次确认。';
+      }else if(!data&&!input.data){
+        t.status='unknown';t.waiting='result';t.reason='没有取得可验证的结果，请先核账，禁止重发';
       }else{
-        t.status='checking';
-        db.prepare('UPDATE desk_paid SET output=?,ref=? WHERE id=?').run(data,t.mode==='text'?input.ref!:null,t.id);
-        save(t);
+        t.status='checking';t.invalidOutput=!data;
+        db.prepare('UPDATE desk_paid SET output=?,ref=? WHERE id=?').run(data??null,t.mode==='text'&&typeof input.ref==='string'?input.ref:null,t.id);
       }
+      save(t);
       return {accepted:true};
     });
   });
+  function settle(t:Task,cost:Reply & {receipt:string}) {
+    const duplicate=db.prepare('SELECT 1 FROM desk_paid WHERE receipt=? AND id<>?').get(cost.receipt,t.id);
+    // Keep anomalous evidence on its own task, never claim a second task's receipt.
+    t.evidence=cost;
+    if(!duplicate)t.receipt=cost.receipt;
+    if(typeof cost.charge==='number'&&Number.isFinite(cost.charge))t.actual=cost.charge;
+    delete t.waiting;
+    if(duplicate||!matchesQuote(t,cost)){
+      t.status='unknown';t.reason='费用、用量或回执不符，请人工核账，不会重新生成';
+    }else if(t.invalidOutput){
+      t.status='invalid';t.reason='账单已核实，结果未达到报价要求。请保留任务号联系核对，不会自动重做。';
+    }else{
+      t.status='ready';delete t.reason;t.result=randomUUID();
+    }
+    save(t);
+  }
   async function check(){
-    const t=list().find(t=>t.status==='checking'||t.status==='sent'||t.status==='queued');
+    const t=list().find(t=>['checking','sent','queued'].includes(t.status)||t.waiting==='receipt');
     if(!t)return;
     if(t.status==='queued'){
       if(Date.now()-t.created>ttl){t.status='cancelled';t.reason='报价过期，未派单';save(t)}
       return;
     }
-    if(t.status==='checking'){
+    if(t.status==='checking'||t.waiting==='receipt'){
       const ref=db.prepare('SELECT ref FROM desk_paid WHERE id=?').get(t.id)?.ref;
       const cost=await billing<Reply>({id:t.id,model:t.model,sent:t.sent,ref}).catch(()=>null);
-      if(get(t.id).task.status!=='checking')return;
-      if(cost?.receipt){
-        if(typeof cost.charge!=='number'||!Number.isFinite(cost.charge)||cost.charge<=0||cost.charge>t.cap||
-          (t.mode!=='text'&&cost.charge!==t.cap)||db.prepare('SELECT 1 FROM desk_paid WHERE receipt=?').get(cost.receipt)){
-          t.status='unknown';t.reason='费用不符或回执重复，请人工核账';save(t);return;
-        }
-        t.status='ready';t.receipt=cost.receipt;t.actual=cost.charge;t.result=randomUUID();save(t);return;
+      const latest=get(t.id).task;
+      if(latest.status!==t.status||latest.waiting!==t.waiting)return;
+      if(typeof cost?.receipt==='string'&&cost.receipt){
+        settle(t,{...cost,receipt:cost.receipt});return;
       }
     }
-    if(Date.now()-(t.sent??t.created)>ttl){t.status='unknown';t.reason='回执超时，请人工核账，不会重试';save(t)}
+    if(t.status!=='unknown'&&Date.now()-(t.sent??t.created)>ttl){
+      t.waiting=t.status==='sent'?'result':'receipt';
+      t.status='unknown';t.reason='回执超时，等待核实。不会重新生成';save(t);
+    }
   }
   let running:Promise<void>|undefined;
   const timer=setInterval(()=>{

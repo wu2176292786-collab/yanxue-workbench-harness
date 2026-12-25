@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: bash test-local.sh /copy/of/spawner /stable.tgz /pilot.tgz
+# Usage: bash test-paid.sh /copy/of/spawner /stable.tgz /pilot.tgz
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,7 +16,7 @@ cp "$here/integration.mjs" test/desk-pilot.test.mjs
 cp "$here/pilot-install.mjs" test/
 sed 's|platform/plugin-package.ts|platform/desk-package.ts|' test/platform.test.mjs > test/desk-package.test.mjs
 cp "$here/check-billing.mjs" test/
-sed -i.bak -e 's/0.4.12/0.4.13/g' -e '/await platform.init();/a\
+sed -i.bak -e 's/0\.4\.12/0.4.14/g' -e '/await platform.init();/a\
     await (await import("./check-billing.mjs")).checkBilling({origin,pool,config,target,other,fresh,calls,privateToken,common});
 ' test/desk-pilot.test.mjs
 export YX_DESK_WORKER_TOKEN="$(openssl rand -hex 32)" YX_DESK_BILLING_TOKEN="$(openssl rand -hex 32)"

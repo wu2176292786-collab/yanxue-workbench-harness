@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -11,7 +12,7 @@ export const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A
 const secret=()=>randomBytes(32).toString('hex');
 export async function setup(t) {
   const records=[],billing=secret(),token=secret(),key=secret();
-  const fixture={price:10,balance:60,records,hold:false,fail:false,amount:null};
+  const fixture={usage:{input:1000,output:50},image:(await sharp({create:{width:1024,height:1536,channels:3,background:'white'}}).png().toBuffer()).toString('base64'),price:10,balance:60,records,hold:false,fail:false,amount:null};
   const http=createServer(async(req,res)=>{
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     const body=Buffer.concat(chunks).toString();
@@ -20,16 +21,18 @@ export async function setup(t) {
       assert.equal(req.headers.authorization,'Bearer '+billing);
       const q=JSON.parse(body);
       if(!q.id)return reply({available:fixture.balance,rates:{[text]:[12,48],[base]:[fixture.price],[edit]:[10]}});
+      fixture.checks=(fixture.checks??0)+1;
       if(fixture.hold)return reply({});
-      return reply({receipt:'fixture-'+q.id,charge:fixture.amount??(q.model===text?0.014:10)});
+      return reply({...(q.model===text?fixture.usage:{}),receipt:'fixture-'+q.id,charge:fixture.amount??(q.model===text?0.0144:10)});
     }
     assert.equal(req.headers.authorization,'Bearer '+key);
     assert(!body.includes('阳光小学')&&!body.includes('学生名单'));
-    assert.equal(req.headers['x-request-id'],req.headers['idempotency-key']);
-    records.push({url:req.url,id:req.headers['x-request-id'],multipart:body.includes('filename="background.png"')});
+    assert(req.headers['idempotency-key']);
+    records.push({url:req.url,id:req.headers['idempotency-key'],multipart:body.includes('filename="background.png"')});
+    if(fixture.reject)return reply({error:{code:'budget_exhausted'}},422);
     if(fixture.fail)return reply({},502);
     if(req.url==='/v1/chat/completions')return reply({id:'test-'+randomUUID(),choices:[{message:{content:'城市里的课堂'}}]});
-    reply({data:[{b64_json:png}]});
+    reply({data:[{b64_json:fixture.image}]});
   });
   http.listen(0,'127.0.0.1');await once(http,'listening');t.after(()=>{http.closeAllConnections();http.close()});
   const gateway='http://127.0.0.1:'+http.address().port;
@@ -37,7 +40,7 @@ export async function setup(t) {
     YX_DESK_WORKER_TOKEN:token,YX_DESK_BILLING_TOKEN:billing,YX_DESK_BILLING_URL:gateway});
   const f=await pilot(t);
   const api=await f.app.listen({host:'127.0.0.1',port:0});
-  const env={api,token,key,gateway,tenant:()=>f.A.authorization.slice(7)};
+  const env={api,token,key,gateway,imageGateway:gateway+'/v1',tenant:()=>f.A.authorization.slice(7)};
   const step=()=>paidStep(env,new AbortController().signal);
   const read=async()=> (await f.get()).json();
   const work=async(command,payload,code=200)=>{
@@ -47,8 +50,8 @@ export async function setup(t) {
   const item=(await work('createItem',{materialId:'poster'})).state.items[0].id;
   await work('saveDraft',{itemId:item,version:0,design:{title:'海河',background:null}});
   const quote=async(mode,version=1)=> (await work('paidQuote',{item,version,mode,topic:'天津海河风景，暖色水彩'})).paid.history[0];
-  const approve=q=>({id:q.id,version:q.version,cap:q.cap,item,model:q.model,consent:true});
+  const approve=q=>({id:q.id,version:q.version,cap:q.cap,item,model:q.model,consent:true,privacyChecked:true});
   const top=async()=> (await read()).paid.history[0];
   await step();
-  return Object.assign(fixture,f,{step,read,work,quote,item,approve,top});
+  return Object.assign(fixture,f,{env,step,read,work,quote,item,approve,top});
 }

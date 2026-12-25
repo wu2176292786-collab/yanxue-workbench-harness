@@ -74,6 +74,8 @@ test('隔离浏览器点击真实设计台组件',async t=>{
     const quoteMs=Date.now()-start
     assert.equal(x.records.length,records.length)
     await p.screenshot({path:U+'/'+mode+'-报价.png'})
+    assert(await p.getByText(confirm,{exact:true}).isDisabled())
+    await panel.getByRole('checkbox').check()
     await click(confirm)
     await p.locator('.md-quote summary').filter({hasText:'已排队'}).waitFor()
     await p.close()
@@ -84,7 +86,10 @@ test('隔离浏览器点击真实设计台组件',async t=>{
     const bytes=fs.readFileSync(await download.path())
     assert(bytes.length>8)
     if(mode==='text')assert.equal(bytes.toString(),'城市里的课堂')
-    else assert.equal(bytes.toString('ascii',1,4),'PNG')
+    else {
+      assert.equal(bytes.toString('ascii',1,4),'PNG')
+      assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[1024,1536])
+    }
     const row=await x.top()
     records.push({mode,quoteMs,ms:Date.now()-start,charge:row.actual,bytes:bytes.length,status:row.status,calls:x.records.length})
     console.log(records.at(-1))

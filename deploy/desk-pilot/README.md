@@ -16,3 +16,17 @@
 管理台新增 POST /admin/plugins/desk-pilot，管理员登录且同源，multipart 字段 action=stage、instance、sha256 和唯一文件 pilotPackage。撤回用 action=remove、相同 instance 和 sha256，不带文件。包存入管理服务专用目录，审计记录写入原审计表，不经过全局发布。常规两个上传入口都拒绝该试点版本。禁止以普通全局上传代替。若原包不再是 0.4.10、包被篡改、身份停用或绑定不符，不提供新版。私有令牌撤下前先撤包，确保目标可用原目录再次启动。
 
 撤包不会热替换运行中的组件。先暂停设计台新操作并排空任务，关闭后端试点，撤下私有包，验证目录恢复，单独让目标重载原包，核对历史与功能。最后清除试点配置与令牌。共享服务回退须另在无活动连接与任务的窗口执行。保留新增稿件与历史制版记录。
+
+## 0.4.14 本地收费候选
+
+见 [单实例收费接口与停止规则](../../docs/deploy/contracts/desk-paid-pilot.md)。上文 0.4.12 保持不变。候选只在隔离副本验证。
+从仓库根运行，BASE 为已冻结的试点前管理服务副本，CURRENT 为 0.4.12 离线副本，DEST 下各输出目录必须尚不存在。
+
+```sh
+python3 deploy/desk-pilot/paid-overlay.py "$CURRENT" "$DEST/manager" "$BASE"
+python3 deploy/desk-pilot/paid-backend.py "$DEST/server"
+bash deploy/desk-pilot/test-paid.sh "$BASE" "$STABLE_TGZ" "$TRIAL_TGZ"
+(cd study-mock/server && node --test test/desk-paid*.test.mjs)
+```
+
+第一行会还原并逐字节核对 0.4.12 覆盖文件。第三行仅用独立临时数据库及本地事件流测试，不能代替线上消费回执检查。

@@ -6,9 +6,9 @@ import {RedisClient} from '../../../image-quota/src/redis.ts';
 import {bound,scopedToken,type DeskPilot} from './desk-pilot.ts';
 
 const ids=['MiniMax-M3.1-Flash','gpt-image-2.6-flare','gpt-image-2.6-sunburst'];
-export function billingAuth(header:string|undefined,p:DeskPilot){
+export function billingAuth(header:string|undefined,p:DeskPilot,common:string){
   const token=process.env.YX_DESK_BILLING_TOKEN??'';
-  return /^[0-9a-f]{64}$/.test(token)&&token!==p.token&&scopedToken(header,{...p,token});
+  return /^[0-9a-f]{64}$/.test(token)&&token!==common&&token!==process.env.YX_DESK_WORKER_TOKEN&&token!==p.token&&scopedToken(header,{...p,token});
 }
 
 export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,input:Record<string,unknown>) {
@@ -27,7 +27,7 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
   }
   const {id,model,sent,ref}=input;
   if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||typeof model!=='string'||!ids.includes(model)||
-    typeof sent!=='number'||!Number.isSafeInteger(sent)||sent>Date.now()+5000||sent<Date.now()-3600000)return {};
+    typeof sent!=='number'||!Number.isSafeInteger(sent)||sent>Date.now()+5000||sent<=0)return {};
   let key:string;
   if(model===ids[0]){
     if(typeof ref!=='string'||!/^[-\w.]{8,150}$/.test(ref))return {};
@@ -49,9 +49,12 @@ export async function readBilling(config:SpawnerConfig,pool:Pool,p:DeskPilot,inp
     if(matches.length!==1)return {};
     key='image:'+matches[0];
   }
-  const r=await pool.query(`SELECT id,price_credits FROM credit_ledger
+  const r=await pool.query(`SELECT id,price_credits,input_tokens,output_tokens,uncovered_credits FROM credit_ledger
     WHERE user_id=$1 AND tenant_id=$2 AND kind='consume' AND source=$3 AND model=$4 AND idempotency_key=$5
-      AND created_at>=to_timestamp($6::float8/1000)-interval '5 seconds' AND uncovered_credits=0
+      AND created_at>=to_timestamp($6::float8/1000)-interval '5 seconds'
       AND (source='text_token' OR image_count=1)`,[p.user,p.tenant,model===ids[0]?'text_token':'image_count',model,key,sent]);
-  return r.rowCount===1?{receipt:String(r.rows[0].id),charge:Number(r.rows[0].price_credits)}:{};
+  if(r.rowCount!==1)return {};
+  const row=r.rows[0];
+  return {receipt:String(row.id),charge:Number(row.price_credits),uncovered:Number(row.uncovered_credits),
+    ...(model===ids[0]?{input:Number(row.input_tokens),output:Number(row.output_tokens)}:{})};
 }

@@ -48,7 +48,7 @@ test('文案走用量账单，底图与改图走单张账单，跨请求累计�
     }
     const q=await x.quote(mode,mode==='edit'?2:1);
     await x.work('paidConfirm',x.approve(q));await x.step();await wait(3200);
-    const r=await x.top();assert.equal(r.status,'ready');assert.equal(r.actual,mode==='text'?0.014:10);
+    const r=await x.top();assert.equal(r.status,'ready');assert.equal(r.actual,mode==='text'?0.0144:10);
     if(mode==='text')assert.equal((await x.signed(x.url+'/results/'+r.result)).body,'城市里的课堂');
   }
   assert.deepEqual(x.records.map(r=>r.url),['/v1/chat/completions','/v1/images/generations','/v1/images/edits']);
@@ -70,5 +70,5 @@ test('账单金额超上限时不标成功，也不释放该笔额度',async t=>
   const x=await setup(t);x.amount=11;
   await x.work('paidConfirm',x.approve(await x.quote('base')));await x.step();await wait(3200);
   const q=await x.top();assert.equal(q.status,'unknown');assert(!q.result);
-  assert.equal((await x.read()).paid.remaining,11);
+  assert.equal((await x.read()).paid.remaining,10);
 });
