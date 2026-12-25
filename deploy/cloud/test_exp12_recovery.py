@@ -8,7 +8,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from exp12_recovery import recover_pilot
+from exp12_recovery import recover_pilot, recover_t04
+from hashlib import sha256
 
 
 class Recovery(unittest.TestCase):
@@ -49,6 +50,7 @@ class Recovery(unittest.TestCase):
             for i, project in enumerate((other[0], projects[-1][0] if extra else self.project), 2):
                 cost = dict(receipt=f"fixture-{i}", charge=0.0144)
                 task = dict(id=f"job-{i}", project=project, status="ready", approvedBy=self.tenant,
+                            created=90, item=f"item-{i}", version=1, mode="text",
                             sent=120, result=f"result-{i}", receipt=cost["receipt"], evidence=cost, actual=0.0144)
                 db.execute("INSERT INTO desk_paid VALUES(?,?,?,'海河',?,NULL,?)",
                            (task["id"], project, json.dumps(task), task["receipt"], f"text-{i}".encode()))
@@ -85,19 +87,52 @@ class Recovery(unittest.TestCase):
         third = ("p_C", 2, 260, '{"layout":"grid","items":[]}')
         other = self.migrate_projects(extra=(third,))
         before = self.before.read_bytes(), self.after.read_bytes()
-        for missing in (self.owners, self.prev, self.saved):
-            for index in range(3):
-                record = missing.pop(index)
-                with self.assertRaises(ValueError):
-                    self.restore_projects()
-                missing.insert(index, record)
-                self.assertFalse(self.out.exists())
-        self.restore_projects()
+        def reads(records):
+            proof = {}
+            for i, project in enumerate((self.project, other[0], third[0]), 1):
+                result = "file" if i == 1 else f"result-{i}"
+                output = b"image" if i == 1 else f"text-{i}".encode()
+                task = dict(id="job" if i == 1 else f"job-{i}", item=f"item-{i}", version=1,
+                            status="ready", mode="base" if i == 1 else "text", result=result,
+                            created=90, sent=100 if i == 1 else 120, actual=10 if i == 1 else 0.0144)
+                owner = dict(projectId=project, tenantId=self.tenant, status="active", name=f"稿件{i}",
+                             userId=None, workspaceId=None)
+                proof[project] = dict(project=owner, downloads={result: sha256(output).hexdigest()},
+                                      desk=dict(next(r for r in records if r["projectId"] == project),
+                                                paid=dict(history=[task])))
+            return list(proof.values())
+
+        previous, current = reads(self.prev), reads(self.saved)
+        def restore():
+            recover_t04(self.before, self.after, self.out, self.tenant, previous, current)
+
+        with self.assertRaisesRegex(ValueError, "recover_t04"):
+            self.restore_projects()
+        for group in (previous, current):
+            for record in group:
+                for obj, field in [(record, "project"), (record, "desk"), (record, "downloads"),
+                                   (record["desk"]["paid"], "history")]:
+                    value = obj.pop(field)
+                    with self.assertRaises(ValueError):
+                        restore()
+                    obj[field] = value
+                    self.assertFalse(self.out.exists())
+        current.reverse()
+        restore()
         with closing(sqlite3.connect(self.out)) as db:
             self.assertEqual(db.execute("SELECT * FROM desks ORDER BY rowid").fetchall(),
                              [self.last, other, third])
             self.assertEqual(db.execute("SELECT rowid,* FROM desk_paid ORDER BY rowid").fetchall(), self.paid)
         self.assertEqual(before, (self.before.read_bytes(), self.after.read_bytes()))
+
+    def test_three_desk_legacy_entry_cannot_bypass_payment_proof(self):
+        self.migrate_projects(extra=(("p_C", 2, 260, '{"layout":"grid","items":[]}'),))
+        for path in (self.before, self.after):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("DELETE FROM desk_paid WHERE id='job-3'")
+        with self.assertRaises(ValueError):
+            self.restore_projects()
+        self.assertFalse(self.out.exists())
 
     def test_two_independent_edits_and_later_revisions_survive(self):
         self.migrate_projects()
@@ -161,6 +196,7 @@ class Recovery(unittest.TestCase):
             """)
             cost = dict(receipt="fixture-1", charge=10)
             task = dict(id="job", project=self.project, status="ready", approvedBy=self.tenant,
+                        created=90, item="item-1", version=1, mode="base",
                         sent=100, result="file", receipt=cost["receipt"], evidence=cost, actual=10)
             db.execute("INSERT INTO desk_paid VALUES(?,?,?,'海河',?,NULL,?)",
                        ("job", key, json.dumps(task), cost["receipt"], b"image"))

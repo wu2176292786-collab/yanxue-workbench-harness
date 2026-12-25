@@ -194,89 +194,132 @@ def recover_pilot(before, after, output, tenant, previous, saved, *, owners=None
                 for p in expected.values()):
             raise ValueError("unexpected owner")
 
+    if len(old) == 3:
+        raise ValueError("three desks require recover_t04 with independent payment and download evidence")
     inputs = (before, after)
     identities = tuple(map(_identity, inputs))
-    if output.resolve() in [p.resolve() for source in inputs for p in _sidecars(source)]:
-        raise ValueError("destination conflicts with a source sidecar")
     with _open(before) as source, _open(after) as current:
-        original, ledger = _snapshot(source, tenant, "", old)
-        latest, changed = _snapshot(current, tenant, tenant + ":", new)
-        if ledger != changed:
-            raise ValueError("paid history changed, keep both snapshots")
-        edits = []
-        for project, (revision, timestamp, raw) in latest.items():
-            prior = original[project]
-            if prior == (revision, timestamp, raw):
-                continue
-            if revision <= prior[0] or timestamp <= prior[1]:
-                raise ValueError("unexpected change to desk history")
-            edits.append((revision, timestamp, raw, project))
-        with tempfile.TemporaryDirectory(dir=output.parent) as work:
-            staged = Path(work) / "desk.sqlite"
-            with closing(sqlite3.connect(staged)) as db:
-                source.backup(db)
-                db.executemany("UPDATE desks SET revision=?, updatedAt=?, state=? WHERE project=?", edits)
-                db.commit()
-            staged.chmod(0o600)
-            _identity(staged)
-            with _open(staged) as db:
-                if _snapshot(db, tenant, "", new) != (latest, ledger):
-                    raise ValueError("failed readback")
-            if identities != tuple(map(_identity, inputs)):
-                raise ValueError("source changed during recovery")
-            if any(map(os.path.lexists, _sidecars(output))):
-                raise FileExistsError("destination has database sidecars")
-            os.link(staged, output)
+        prior = _snapshot(source, tenant, "", old)
+        latest = _snapshot(current, tenant, tenant + ":", new)
+        _publish(source, inputs, identities, output, tenant, prior, latest, new)
+
+
+def _publish(source, inputs, identities, output, tenant, before, after, new):
+    if output.resolve() in [p.resolve() for path in inputs for p in _sidecars(path)]:
+        raise ValueError("destination conflicts with a source sidecar")
+    original, ledger = before
+    latest, changed = after
+    if ledger != changed:
+        raise ValueError("paid history changed, keep both snapshots")
+    edits = []
+    for project, (revision, timestamp, raw) in latest.items():
+        prior = original[project]
+        if prior == (revision, timestamp, raw):
+            continue
+        if revision <= prior[0] or timestamp <= prior[1]:
+            raise ValueError("unexpected change to desk history")
+        edits.append((revision, timestamp, raw, project))
+    with tempfile.TemporaryDirectory(dir=output.parent) as work:
+        staged = Path(work) / "desk.sqlite"
+        with closing(sqlite3.connect(staged)) as db:
+            source.backup(db)
+            db.executemany("UPDATE desks SET revision=?, updatedAt=?, state=? WHERE project=?", edits)
+            db.commit()
+        staged.chmod(0o600)
+        _identity(staged)
+        with _open(staged) as db:
+            if _snapshot(db, tenant, "", new) != (latest, ledger):
+                raise ValueError("failed readback")
+        if identities != tuple(map(_identity, inputs)):
+            raise ValueError("source changed during recovery")
+        if any(map(os.path.lexists, _sidecars(output))):
+            raise FileExistsError("destination has database sidecars")
+        os.link(staged, output)
+
+
+# Mirror paid.ts view(). Only these task fields are private. Label and freshness
+# are derived from the live desk and can change after a legitimate edit.
+_PRIVATE = {"batch", "fingerprint", "receipt", "project", "source", "evidence",
+            "approvedBy", "waiting", "invalidOutput"}
+_DISPLAY = {"label", "stale", "expired"}
+
+
+def _t04_snapshot(db, tenant, prefix, reads):
+    if not isinstance(reads, list) or len(reads) != 3:
+        raise ValueError("expected three independent reads")
+    docs = _evidence([r["desk"] for r in reads], tenant, False)
+    snapshot = _snapshot(db, tenant, prefix, docs)
+    if snapshot[1] is None or db.execute("SELECT 1 FROM desk_reviews LIMIT 1").fetchone():
+        raise ValueError("expected paid schema without reviews")
+    projects, observed, results = {}, {}, set()
+    for read in reads:
+        project, desk = read["project"], read["desk"]
+        pid = desk["projectId"]
+        if (project["projectId"] != pid or project["tenantId"] != tenant or not _text(project["name"])
+                or project["status"] != "active" or project["userId"] is not None
+                or project["workspaceId"] is not None):
+            raise ValueError("unexpected project owner")
+        projects[pid] = _canonical(project)
+        history, downloads = desk["paid"]["history"], read["downloads"]
+        if not isinstance(history, list) or not isinstance(downloads, dict) or len(history) != len(downloads):
+            raise ValueError("missing results")
+        for job in history:
+            key, result = job["id"], job["result"]
+            if (not _text(key) or key in observed or not _text(result) or result in results
+                    or job["status"] != "ready" or not _text(job["item"])
+                    or not _positive_integer(job["version"]) or job["mode"] not in ("text", "base", "edit")
+                    or not _positive_integer(job["created"]) or not _positive_integer(job["sent"])):
+                raise ValueError("unexpected paid history")
+            results.add(result)
+            stable = {k: v for k, v in job.items() if k not in _DISPLAY}
+            observed[key] = (pid, _canonical(stable), downloads[result])
+    if len(observed) != 3:
+        raise ValueError("expected three settled tasks")
+    for raw, output in db.execute("SELECT task,output FROM desk_paid"):
+        task = _object(raw)
+        public = {k: v for k, v in task.items() if k not in _PRIVATE}
+        if (task["status"] != "ready" or observed.pop(task["id"], None) !=
+                (task["project"], _canonical(public), sha256(output).hexdigest())):
+            raise ValueError("settlement or result mismatch")
+    if observed:
+        raise ValueError("extra result")
+    return snapshot, projects, docs
+
+
+def _t04_pair(source, target, tenant, previous, current):
+    if not _text(tenant) or not re.fullmatch(r"t_[0-9a-f]{16}", tenant):
+        raise ValueError("unknown tenant")
+    try:
+        prior, projects, _ = _t04_snapshot(source, tenant, "", previous)
+        latest, owners, saved = _t04_snapshot(target, tenant, tenant + ":", current)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("incomplete T04 evidence") from exc
+    if projects != owners or prior[1] != latest[1]:
+        raise ValueError("project or payment history changed")
+    return prior, latest, saved
 
 
 def verify_stopped_migration(before, after, tenant, previous, current):
-    """Compare two offline copies and independent authenticated server reads.
-
-    Each read contains the project, desk and per-result download SHA-256s.
-    The caller authenticates and checks HTTP status before passing the records.
-    No data is written. This is a migration check, not authorization to reopen.
-    """
-    if not _text(tenant) or not re.fullmatch(r"t_[0-9a-f]{16}", tenant):
-        raise ValueError("unknown tenant")
+    """Caller authenticates both sets of reads and checks all HTTP statuses."""
     paths = (before, after)
     identities = tuple(map(_identity, paths))
-
-    def check(path, prefix, reads):
-        if not isinstance(reads, list) or len(reads) != 3:
-            raise ValueError("expected three independent reads")
-        docs = _evidence([read["desk"] for read in reads], tenant, False)
-        observed = {}
-        for read in reads:
-            project, desk = read["project"], read["desk"]
-            pid = desk["projectId"]
-            if (project["projectId"] != pid or project["tenantId"] != tenant
-                    or project["status"] != "active" or project.get("userId") is not None
-                    or project.get("workspaceId") is not None):
-                raise ValueError("unexpected project owner")
-            history = desk["paid"]["history"]
-            downloads = read["downloads"]
-            if not isinstance(history, list) or not isinstance(downloads, dict) or len(history) != len(downloads):
-                raise ValueError("missing results")
-            for job in history:
-                key = job["id"]
-                if (key in observed or job["status"] != "ready" or type(job["actual"]) not in (int, float)
-                        or not _text(job["result"]) or job["result"] not in downloads):
-                    raise ValueError("unexpected paid history")
-                observed[key] = (pid, job["actual"], job["result"], downloads[job["result"]])
-        with _open(path) as db:
-            snapshot = _snapshot(db, tenant, prefix, docs)
-            if len(observed) != 3 or db.execute("SELECT 1 FROM desk_reviews LIMIT 1").fetchone():
-                raise ValueError("unexpected settlement count")
-            for raw, output in db.execute("SELECT task,output FROM desk_paid"):
-                task = _object(raw)
-                if (task["status"] != "ready" or observed.pop(task["id"], None) !=
-                        (task["project"], task["actual"], task["result"], sha256(output).hexdigest())):
-                    raise ValueError("settlement or result mismatch")
-            if observed:
-                raise ValueError("extra result")
-            return snapshot
-
-    if check(before, "", previous) != check(after, tenant + ":", current):
-        raise ValueError("migration changed a desk or ledger")
+    with _open(before) as source, _open(after) as target:
+        prior, latest, _ = _t04_pair(source, target, tenant, previous, current)
+        if prior != latest:
+            raise ValueError("migration changed a desk or ledger")
     if identities != tuple(map(_identity, paths)):
         raise ValueError("snapshot changed during verification")
+
+
+def recover_t04(before, after, output, tenant, previous, current):
+    """Use the approved pre-cutover snapshot and fresh authenticated reads.
+
+    Each read must contain project, desk and per-result download SHA-256s.
+    The caller verifies HTTP status and identity, then independently reopens
+    the recovered copy and repeats the reads before considering any restart.
+    """
+    paths = (before, after)
+    identities = tuple(map(_identity, paths))
+    with _open(before) as source, _open(after) as target:
+        prior, latest, saved = _t04_pair(source, target, tenant, previous, current)
+        _publish(source, paths, identities, output, tenant, prior, latest, saved)
