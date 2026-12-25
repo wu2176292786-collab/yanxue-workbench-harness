@@ -92,21 +92,27 @@ test('定稿禁止覆盖、退回与删除，恢复独立副本，授权重开�
   await send('reopenFinal',{...target,reason},403,B);
   await send('reopenFinal',{...target,reason:'  '},400);
   const reopened=await send('reopenFinal',{...target,reason});
-  assert.deepEqual(reopened.effectiveFinalIds,[]);
-  const item=reopened.state.items[0];
+  assert.deepEqual(reopened.effectiveFinalIds,[target.itemId]);
+  assert.deepEqual(reopened.state.items.slice(0,2),restored.state.items);
+  const item=reopened.state.items[2];
+  assert.notEqual(item.id,target.itemId);
+  assert.notEqual(item.id,restored.state.items[1].id);
+  assert.equal(item.number,3);
   assert.equal(item.status,'editing');
-  assert.equal(item.versions.at(-1).version,4);
+  assert.deepEqual(item.versions.map(v=>v.version),[0,1]);
   assert.deepEqual(item.versions.at(-1).design,design);
-  assert.deepEqual(item.versions.slice(0,-1),original.state.items[0].versions);
+  assert.deepEqual(reopened.state.items[0],original.state.items[0]);
+  assert.deepEqual(reopened.state.reviews,original.state.reviews);
+  await send('saveDraft',{...target,design},409);
   assert.deepEqual(reopened.state.schoolConfirmations,original.state.schoolConfirmations);
   assert.deepEqual(reopened.state.finalLocks,original.state.finalLocks);
-  assert.deepEqual(reopened.state.finalReopens,[{...target,reason,nextVersion:4,
+  assert.deepEqual(reopened.state.finalReopens,[{...target,reason,nextVersion:1,nextItemId:item.id,
     authorId:reopened.access.actorId,createdAt:reopened.updatedAt}]);
-  const next={...target,version:4};
+  const next={itemId:item.id,version:1};
   await send('submitReview',next);
   await send('lockFinal',next,409);
   await send('confirmSchool',{...next,...receipt()});
   const relocked=await send('lockFinal',next);
   assert.equal(relocked.state.finalLocks.length,2);
-  assert.deepEqual(relocked.effectiveFinalIds,[target.itemId]);
+  assert.deepEqual(relocked.effectiveFinalIds,[target.itemId,item.id]);
 });
