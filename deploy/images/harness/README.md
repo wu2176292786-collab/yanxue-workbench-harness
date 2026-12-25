@@ -44,7 +44,8 @@ docker run --rm -p 127.0.0.1:3181:3180 \
 | `YX_GATEWAY_BASE_URL` | 是 | 文本模型网关基址，不带 `/v1` |
 | `YX_IMAGE_GATEWAY_BASE_URL` | 是 | 生图网关基址，带 `/v1` |
 | `YX_STUDY_API_BASE` | 是 | 研学后端基址 |
-| `YX_TENANT_TOKEN` / `YX_TENANT_TOKEN_FILE` | 否 | 启动时将初始凭据写入 0400 文件。只向业务进程传文件路径，续期无需重启 |
+| `YX_TENANT_TOKEN` / `YX_TENANT_TOKEN_FILE` | 否 | 普通实例使用首签，业务进程读取 0400 文件，续签无需重启 |
+| `YX_EXPERT_PILOT_TOKEN` | 仅试点 | 试点独立首签，禁止同时传入普通首签。调度器在启动前验证镜像自带的 `yx.study-profile=study-experts` 标签。旧试点镜像需重建 |
 | `YX_DEFAULT_LOCALE` | 否 | 首次启动写入的界面语言，默认 `zh` |
 | `YX_WORKSPACE_DIR` | 否 | 首启默认工作区的 Documents 基址；镜像内默认 `/data/workspace`（上游在 Linux 上取不到 XDG Documents 会直接报错，必须显式给） |
 

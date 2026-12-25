@@ -442,6 +442,7 @@ export class FakeRuntime {
       imageId: container.spec.image,
       labels: {
         ...container.spec.labels,
+        "yx.study-profile": this.expertImage && container.spec.labels?.["yx.study-pilot"] ? "study-experts" : "study-lite",
         "yx.spawner.managed": "true",
         // ownerLabel 初值 undefined → 用 runtime owner（创建时的真实行为）；
         // 显式 null → 无 owner 标签（升级前的 legacy 容器）。

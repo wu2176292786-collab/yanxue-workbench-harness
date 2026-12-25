@@ -238,11 +238,72 @@ describeDb("instance lifecycle (fake runtime)", () => {
     assert.equal(runtime.activeContainers()[0].id, live.id);
   });
 
+  test("failed reconciliation cannot let an automatic sweep or refresh replace a withdrawn pilot", async () => {
+    const target = await makeUser("pilotSweep01");
+    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) };
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    await manager.shutdown();
+    let unavailable = true;
+    const recoveringPool = { query: async (...args) => {
+      if (unavailable) throw new Error("database unavailable");
+      return pool.query(...args);
+    } };
+    const next = new InstanceManager({ config: makeConfig(), pool: recoveringPool, runtime, keys,
+      autoReaper: false, logger: () => undefined });
+    await next.start();
+    cleanups.push(() => next.shutdown());
+    unavailable = false;
+    assert.equal(await next.sweepIdle(Date.now() + 86400000), 0);
+    assert.equal((await next.refreshLiveInstances()).deferred, 1);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+  });
+
+  test("renewal mismatch pauses all access until explicit stop, including after a restart", async () => {
+    const target = await makeUser("pilotRenew01");
+    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) };
+    const { manager, runtime, keys } = await makeManager(overrides, { expertImage: true });
+    const { instance } = await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const original = live.spec.labels["yx.study-pilot-bindings"];
+    live.spec.labels["yx.tenant-token-file"] = "1";
+    delete live.spec.labels["yx.study-pilot-bindings"];
+    let writes = 0;
+    runtime.replaceTenantToken = async () => { writes++; };
+    await manager.renewTenantTokens(Date.now() + 365 * 86400000);
+    assert.equal(writes, 0);
+    assert.ok(!manager.getRuntimeSession(instance.id));
+    live.spec.labels["yx.study-pilot-bindings"] = original;
+    assert.equal(await manager.issueApiCookie(instance.id), null);
+    const next = await restartManager(manager, runtime, keys, overrides);
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.equal(await next.refreshSession(instance.id), null);
+    assert.equal((await next.refreshLiveInstances()).deferred, 1);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+    await next.stopInstance(target.userId);
+    await next.ensureInstance(target);
+    assert.notEqual(runtime.activeContainers()[0].id, live.id);
+  });
+
   test("pilot rejects an ordinary image even with a healthy login page", async () => {
     const target = await makeUser("badPilot0001");
-    const { manager } = await makeManager({ ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
-      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) });
+    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) };
+    const { manager, keys, runtime } = await makeManager(overrides);
     await assert.rejects(manager.ensureInstance(target), /工作台启动没有完成/);
+    const [created] = runtime.createsForTenant(target.tenantId);
+    assert.equal((await runtime.inspect(created.id)).running, false);
+    assert.equal(created.spec.env.YX_TENANT_TOKEN, undefined);
+    const next = await restartManager(manager, runtime, keys, overrides);
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.ok(await runtime.inspect(created.id));
+    assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    await next.stopInstance(target.userId);
+    assert.equal(await runtime.inspect(created.id), null);
+    assert.equal((await next.getInstance(target.userId)).status, "stopped");
   });
 
   test("canary uses isolated project service and disjoint credentials, rollback restores the original route", async () => {
@@ -260,15 +321,17 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const scoped = { ...config.instances, tenantTokenSecret: secret };
     assert.equal(test.spec.env.YX_STUDY_API_BASE, base);
     assert.equal(test.spec.env.YX_STUDIO_BACKGROUND, "off");
+    assert.equal(test.spec.env.YX_TENANT_TOKEN, undefined);
+    assert.equal(normal.spec.env.YX_EXPERT_PILOT_TOKEN, undefined);
     assert.equal(test.spec.env.YX_GATEWAY_VIRTUAL_KEY, "");
     assert.notEqual(test.spec.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY, test.spec.env.MINIMAX_CN_API_KEY);
     assert.equal(test.spec.env.YX_IMAGE_GATEWAY_BASE_URL, "http://127.0.0.1:1");
     assert.equal(normal.spec.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY, normal.spec.env.MINIMAX_CN_API_KEY);
     assert.equal(normal.spec.env.YX_STUDIO_BACKGROUND, "on");
     assert.equal(normal.spec.env.YX_STUDY_API_BASE, config.instances.studyApiBase);
-    assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).sub, target.tenantId);
+    assert.equal(verifyTenantToken(test.spec.env.YX_EXPERT_PILOT_TOKEN, scoped).sub, target.tenantId);
     assert.equal(verifyTenantToken(normal.spec.env.YX_TENANT_TOKEN, scoped), null);
-    assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, config.instances), null);
+    assert.equal(verifyTenantToken(test.spec.env.YX_EXPERT_PILOT_TOKEN, config.instances), null);
     assert.ok(!JSON.stringify(test.spec.env).includes(secret));
     const inspect = runtime.inspect.bind(runtime);
     runtime.inspect = async id => {
@@ -281,7 +344,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
     };
     const writes = [];
     runtime.replaceTenantToken = async (id,value,scope) => writes.push({id,value,scope});
-    const expiry = verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).exp;
+    const expiry = verifyTenantToken(test.spec.env.YX_EXPERT_PILOT_TOKEN, scoped).exp;
     await manager.renewTenantTokens(expiry * 1000);
     assert.equal(writes[0].id,test.id);
     assert.equal(writes[0].scope, "pilot");

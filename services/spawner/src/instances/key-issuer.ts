@@ -118,7 +118,7 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
     }
     const params = scope
       ? { userId, models: textModels, metadata: { yx_exp09_text_only: true } }
-      : { userId, models: this.models() };
+      : { userId, models: this.models(), metadata: { yx_exp09_text_only: false } };
     const alias = this.alias(userId);
     const issued = oldKeyId === undefined ? await this.client.createUserKey(params)
       : (await this.client.rotateUserKey(params, { alias, keyId: oldKeyId ?? undefined })).issued;

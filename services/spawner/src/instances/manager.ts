@@ -169,6 +169,7 @@ function keySubject(instanceId: string): string {
 }
 
 // A configuration change is not a container failure or permission to stop an active session.
+const pilotPaused = "试点配置与运行实例不符，请在安全窗口明确停止后重建。";
 class PilotScopeMismatch extends Error {}
 
 function bindingsDigest(bindings: string): string {
@@ -326,6 +327,7 @@ export class InstanceManager {
         await this.withUserLock(userId, async () => {
           if (this.shuttingDown || this.states.get(id)?.containerId !== containerId) return;
           const info = await this.runtime.inspect(containerId);
+          if (info && !this.matchesPilotScope(row, info)) return this.pausePilot(row);
           // 预热实例被原地认领后容器不换：label 里 yx.prewarm=true 且没有 yx.tenant-id。
           // 实例身份由 yx.instance-id 与 renewableOwner 的数据库核对保证，label 的租户比对
           // 对预热出身的实例按「无租户 label」豁免；正常实例仍要求租户 label 完全一致。
@@ -342,7 +344,6 @@ export class InstanceManager {
           const tenantId = await this.repo.renewableOwner(id, userId, containerId);
           if (!tenantId || tenantId !== row.tenant_id || this.shuttingDown) return;
           const config = this.projectConfig(row);
-          if (!this.matchesPilotScope(row, info)) throw new PilotScopeMismatch();
           const { token, claims } = signTenantToken({
             tenantId, instanceId: id, config, nowSeconds: Math.floor(nowMs / 1000),
           });
@@ -424,6 +425,7 @@ export class InstanceManager {
         row = settled;
       }
 
+      if (this.isPilotPaused(row)) throw new AppError("service_unavailable", { message: pilotPaused });
       if (row.status === "stopped" || row.status === "failed") {
         return this.bootOrQueue(row, user, startedAt);
       }
@@ -449,6 +451,14 @@ export class InstanceManager {
       const row = await this.repo.findLatestByUser(userId);
       if (!row) return null;
       if (row.status === "stopped" || row.status === "destroyed") return toView(row);
+      if (row.status === "failed" && row.container_id && this.isPilotPaused(row)) {
+        await this.runtime.stop(row.container_id, this.instances.stopGraceSeconds);
+        await this.runtime.remove(row.container_id);
+        this.pausedPilots.delete(row.id);
+        const stopped = await this.transition(row, "stopped", { clearError: true });
+        await this.audit("instance.stopped", stopped, { reason });
+        return toView(stopped);
+      }
       if (["ready", "idle"].includes(row.status)) {
         const stopped = await this.stopRow(row, reason);
         return stopped ? toView(stopped) : null;
@@ -619,7 +629,7 @@ export class InstanceManager {
           const current = await this.repo.findById(row.id);
           if (!current || current.container_id !== row.container_id || current.user_id !== row.user_id ||
               (current.status !== "ready" && current.status !== "idle") || this.activeConnectionCount(row.id) > 0) return;
-          if (await this.studioBusy(current) || this.activeConnectionCount(current.id)>0) return;
+          if (await this.deferAutomaticStop(current) || this.activeConnectionCount(current.id)>0) return;
           if (nowMs - (current.last_active_at ?? current.created_at).getTime() >= this.instances.idleStopMs) {
             const idle = current.status === "ready" ? await this.transition(current, "idle") : current;
             if (await this.stopRow(idle, "idle_timeout")) stopped += 1;
@@ -777,7 +787,7 @@ export class InstanceManager {
           const latest = await this.repo.findLiveByUser(userId);
           if (!latest || (latest.status !== "ready" && latest.status !== "idle")) return "skipped";
           // 等锁期间用户可能重新连上——锁内复核，宁可再跳一次也不踢人。
-          if (await this.studioBusy(latest) || this.activeConnectionCount(latest.id) > 0) return "deferred";
+          if (await this.deferAutomaticStop(latest) || this.activeConnectionCount(latest.id) > 0) return "deferred";
           await this.stopRow(latest, "platform_refresh");
           await this.bootRow(latest, { userId, tenantId: latest.tenant_id! });
           return "refreshed";
@@ -820,26 +830,47 @@ export class InstanceManager {
     }) };
   }
 
+  private isPilotPaused(row: InstanceRow): boolean {
+    return !!row.container_id && (row.error === pilotPaused || this.pausedPilots.get(row.id) === row.container_id);
+  }
+
+  private async pausePilot(row: InstanceRow): Promise<void> {
+    if (!row.container_id) return;
+    this.pausedPilots.set(row.id, row.container_id);
+    this.states.delete(row.id);
+    this.renewalDue.delete(row.id);
+    await this.repo.recordPilotPause(row.id, row.container_id, pilotPaused)
+      .catch(() => this.logger(`实例 ${row.id} 试点暂停状态写入失败，当前进程已拒绝接入`));
+  }
+
   private matchesPilotScope(row: InstanceRow, info: ContainerInfo): boolean {
     const pilot = this.projectConfig(row).pilot;
     if (!pilot) return info.labels["yx.study-pilot"] !== "1";
-    return info.labels["yx.study-pilot"] === "1" && info.imageId === this.instances.canary?.imageId &&
+    return info.labels["yx.study-profile"] === "study-experts" && info.labels["yx.study-pilot"] === "1" && info.imageId === this.instances.canary?.imageId &&
       info.labels["yx.study-pilot-bindings"] === bindingsDigest(pilot.bindings) &&
       info.labels["yx.instance-id"] === row.id && info.labels["yx.tenant-id"] === row.tenant_id;
   }
 
-  // The last browser socket may close as soon as approval returns. Ask the authoritative
-  // tenant sheet before idle recycling or a rolling refresh, including after a Spawner restart.
+  private async deferAutomaticStop(row: InstanceRow): Promise<boolean> {
+    // A failed startup reconciliation leaves no trusted session, even after pilot config is removed.
+    if (this.started && this.states.get(row.id)?.containerId !== row.container_id) return true;
+    if (this.isPilotPaused(row)) return true;
+    if (this.projectConfig(row).pilot) {
+      const info = row.container_id && await this.runtime.inspect(row.container_id).catch(() => null);
+      if (!info) return true;
+      if (!this.matchesPilotScope(row, info)) {
+        await this.pausePilot(row);
+        return true;
+      }
+    }
+    return this.studioBusy(row);
+  }
+
+  // A browser can disconnect while an approved job still runs.
   private async studioBusy(row: InstanceRow): Promise<boolean> {
-    // A failed handover has no accepted session. Neither a sweep nor a refresh should replace it.
-    if (row.container_id && this.pausedPilots.get(row.id) === row.container_id) return true;
     if (!this.instances.studioBackground || !row.tenant_id) return false;
     const config = this.projectConfig(row);
     try {
-      if (config.pilot) {
-        const info = row.container_id && await this.runtime.inspect(row.container_id);
-        if (!info || !this.matchesPilotScope(row, info)) return true;
-      }
       const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config });
       const response = await fetch(new URL("/api/studio/background/pending", config.studyApiBase), {
         headers: { authorization: `Bearer ${token}`, "x-yx-actor": "agent" },
@@ -1023,15 +1054,16 @@ export class InstanceManager {
           "yx.study-pilot-bindings": bindingsDigest(config.pilot.bindings),
         } }),
         env: {
-          ...this.buildTenantEnv(current.id, host, user.tenantId, tenantToken, key.key),
-          ...(config.pilot && {
+          ...this.buildTenantEnv(current.id, host, user.tenantId, key.key),
+          ...(config.pilot ? {
+            YX_EXPERT_PILOT_TOKEN: tenantToken,
             YX_STUDY_API_BASE: config.studyApiBase,
             YX_EXPERT_PILOT_BINDINGS: config.pilot.bindings,
             YX_STUDIO_BACKGROUND: "off",
             YX_GATEWAY_VIRTUAL_KEY: "",
             DSH_IMAGE_GEN_OPENAI_COMPAT_KEY: "disabled",
             YX_IMAGE_GATEWAY_BASE_URL: "http://127.0.0.1:1",
-          }),
+          } : { YX_TENANT_TOKEN: tenantToken }),
         },
       });
 
@@ -1045,6 +1077,12 @@ export class InstanceManager {
       }) as InstanceRow;
       if (!current) throw new Error("实例行在启动过程中消失");
 
+      if (config.pilot) {
+        const info = await this.runtime.inspect(container.id).catch(() => null);
+        if (!info || info.id !== container.id || !this.matchesPilotScope(current, info)) {
+          throw new PilotScopeMismatch(pilotPaused);
+        }
+      }
       await this.runtime.start(container.id);
       // published 模式（本机 macOS）的随机宿主机端口只有 start 之后才分配。
       const endpoint = await this.resolveStartedEndpoint(container.id, container.endpoint);
@@ -1092,7 +1130,7 @@ export class InstanceManager {
       this.logger(`实例 ${current.id} ready（租户 ${user.tenantId}）`);
       return current;
     } catch (error) {
-      const message = safeErrorText(error);
+      const message = error instanceof PilotScopeMismatch ? pilotPaused : safeErrorText(error);
       this.logger(`实例 ${current.id} 启动失败：${message}`);
       if (canTransition(current.status, "failed")) {
         const failed = await this.repo.updateStatus(current.id, "failed", { error: message });
@@ -1108,7 +1146,6 @@ export class InstanceManager {
     instanceId: string,
     host: string,
     tenantId: string,
-    tenantToken: string,
     virtualKey: string,
   ): Record<string, string> {
     return {
@@ -1116,7 +1153,6 @@ export class InstanceManager {
       YX_INSTANCE_ID: instanceId,
       YX_INSTANCE_HOST: host,
       YX_TENANT_ID: tenantId,
-      YX_TENANT_TOKEN: tenantToken,
       YX_GATEWAY_VIRTUAL_KEY: virtualKey,
       MINIMAX_CN_API_KEY: virtualKey,
       DSH_IMAGE_GEN_OPENAI_COMPAT_KEY: virtualKey,
@@ -1215,7 +1251,7 @@ export class InstanceManager {
     this.states.delete(current.id);
     this.pausedPilots.delete(current.id);
     this.renewalDue.delete(current.id);
-    const stopped = await this.transition(current, "stopped");
+    const stopped = await this.transition(current, "stopped", { clearError: this.isPilotPaused(current) });
     await this.audit("instance.stopped", stopped, { reason });
     this.logger(`实例 ${stopped.id} stopped（${reason}）`);
     this.pumpSlots();
@@ -1253,13 +1289,13 @@ export class InstanceManager {
   }
 
   private async rehydrate(row: InstanceRow): Promise<RuntimeSession> {
+    if (this.isPilotPaused(row)) throw new PilotScopeMismatch(pilotPaused);
     if (!row.container_id || !row.host) throw new Error("实例缺少容器信息");
     const info = await this.runtime.inspect(row.container_id);
     if (!info?.running || !info.endpoint) throw new Error("容器不在运行");
     if (!this.matchesPilotScope(row, info)) {
-      this.pausedPilots.set(row.id, row.container_id);
-      this.states.delete(row.id);
-      throw new PilotScopeMismatch();
+      await this.pausePilot(row);
+      throw new PilotScopeMismatch(pilotPaused);
     }
     const token = await this.runtime.readFile(row.container_id, LAUNCH_TOKEN_PATH);
     if (!token) throw new Error("未读到 launch-token");
@@ -1271,9 +1307,8 @@ export class InstanceManager {
       try {
         await this.checkPilot(row, info.endpoint, authority, pageCookie);
       } catch {
-        this.pausedPilots.set(row.id, row.container_id);
-        this.states.delete(row.id);
-        throw new PilotScopeMismatch();
+        await this.pausePilot(row);
+        throw new PilotScopeMismatch(pilotPaused);
       }
     }
     const session: RuntimeSession = {
@@ -1285,7 +1320,7 @@ export class InstanceManager {
       launchToken: token,
       pageCookie,
     };
-    this.pausedPilots.delete(row.id);
+    if (this.isPilotPaused(row)) throw new PilotScopeMismatch(pilotPaused);
     this.states.set(row.id, session);
     return session;
   }

@@ -909,3 +909,31 @@ test('旧附件拒绝读取时仍保留当前任务的工具调用和结果，�
   assert.match(JSON.stringify(requests.at(-1).messages), /tool-call/)
   assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /旧附件中的报价|past-image|旧图/)
 })
+
+test('同一轮读图后撤权时停止派发，重试不重发附件正文或重复写入，下一轮可纯文字咨询', async t => {
+  const denied = '附件读取权限已变化，请核对已执行的操作后重新发送。'
+  const marker = '附件中的专属观察记录'
+  const { ctx, open, requests } = await harness(t, [denied], 0, {
+    calls: [[[write, { projectId:'p1', audience:'student', chapter:'intro', content:marker, expectedRevision:1 }]]],
+  })
+  ctx.on('study-experts/bound-project', () => 'p1')
+  ctx.on('study-experts/authorize-tool', () => true)
+  let checks = 0
+  ctx.on('study-experts/attachment-access', async () => ++checks === 1)
+  const executed = registerTools(ctx, [write], '章节已更新')
+  const a = await open('withdraw')
+  a.workbench.summon('handbook-designer')
+  a.agent.followup(createUserMessage({
+    source: { kind:'user', rpcId:a.workbench.submission('withdraw') + crypto.randomUUID(), studyExpertProjectId:'p1' },
+    content: [{ type:'text', text:'根据附件改写' }, { type:'image', attachment:{ id:'observations', name:'记录.png' } }],
+  }))
+  await a.agent.whenIdle()
+  assert.match(JSON.stringify(requests[0].messages), /observations/)
+  assert.equal(requests.length, 1)
+  await assert.rejects(a.retry(), /generation continuation is unavailable/)
+  assert.equal(requests.length, 1)
+  await a.prompt('现在仅咨询文字')
+  assert.equal(requests.length, 2)
+  assert.doesNotMatch(JSON.stringify(requests[1].messages), /observations|附件中的专属观察记录|章节已更新/)
+  assert.deepEqual(executed, [[write, 'handbook-designer']])
+})

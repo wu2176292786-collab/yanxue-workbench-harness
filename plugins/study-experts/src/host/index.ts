@@ -157,6 +157,8 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
   // may reuse a signal across turns, so only use it to locate the owning session.
   const sessions = new WeakMap<AbortSignal, Session>()
   const verifiedFiles = new WeakMap<AbortSignal, string>()
+  // Retry uses the same user message. Remember exposure, never attachment contents.
+  const fileTurn = new WeakMap<Session, { id: string; exposed: boolean }>()
   const offered = new WeakMap<Session, Set<string>>()
   ctx.on('agent/pre-step', async ({agent, messages, signal}, next) => {
     const decision = await next()
@@ -256,6 +258,20 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     const role = pilot && session.id === sessionId && pilotRole(session)
     const inaccessible = !!state.current?.projectId && verifiedFiles.get(signal) !== state.current.projectId &&
       hasProjectFiles(messages, state.current.projectId, state.current.source.rpcId)
+    if (!pilot && !moved && state.current?.projectId) {
+      const id = state.current.id
+      const previous = fileTurn.get(session)
+      if (verifiedFiles.get(signal) === state.current.projectId) {
+        fileTurn.set(session, { id, exposed: true })
+      } else if (inaccessible || (previous?.id === id && previous.exposed)) {
+        // After a session reload, existing calls may already contain extracted text.
+        const index = messages.findIndex(m => m.id === id)
+        const exposed = previous?.id === id ? previous.exposed : index < 0 ||
+          messages.slice(index + 1).some(m => m.role === 'assistant' || m.role === 'tool')
+        if (exposed) throw new Error('附件读取权限已变化，请核对已执行的操作后重新发送。')
+        fileTurn.set(session, { id, exposed: false })
+      }
+    }
     const history = projectHistory(messages, state.current, moved || (!!pilot && !role), inaccessible)
     const task = currentTask(session)
     if (pilot) {

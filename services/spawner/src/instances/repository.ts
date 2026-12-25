@@ -252,6 +252,14 @@ export class InstancesRepository {
     );
   }
 
+  /** Persist the stop requirement without overwriting a concurrent stop or replacement. */
+  async recordPilotPause(id: string, containerId: string, reason: string): Promise<void> {
+    await this.pool.query(
+      "UPDATE instances SET error = $3 WHERE id = $1 AND container_id = $2 AND status IN ('ready', 'idle')",
+      [id, containerId, reason],
+    );
+  }
+
   async markActive(id: string): Promise<void> {
     await this.pool.query(
       `UPDATE instances SET last_active_at = now(), idle_stop_at = NULL, updated_at = now() WHERE id = $1`,

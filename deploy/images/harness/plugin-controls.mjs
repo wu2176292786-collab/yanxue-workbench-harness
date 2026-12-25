@@ -29,6 +29,11 @@ export function applyBuiltinPluginControls(profilePackage, catalog) {
 
 // A pilot cannot attest a downloaded override by its name or version alone.
 export function assertExpertCatalog(profile, catalog, env = process.env) {
+  const pilot = env.YX_EXPERT_PROFILE === 'study-experts'
+  const pilotInput = env.YX_EXPERT_PILOT_TOKEN !== undefined || env.YX_EXPERT_PILOT_BINDINGS !== undefined ||
+    env.YX_STUDY_API_BASE === 'http://study-pilot:8896'
+  if ((!pilot && pilotInput) || (pilot && env.YX_TENANT_TOKEN !== undefined))
+    throw new Error('镜像与隔离凭据配置不一致')
   const required = ['experts', 'material-design', 'planning', 'execution-canvas', 'manual'].map(n => 'dsh-study-' + n)
   const bundles = profile.dsh?.profile?.bundles ?? []
   if (!bundles.includes('dsh-study-experts')) {
@@ -43,12 +48,12 @@ export function assertExpertCatalog(profile, catalog, env = process.env) {
       throw new Error('试点插件被替换 ' + name)
   }
   if (env.YX_EXPERT_PROFILE !== 'study-experts' || env.YX_STUDY_API_BASE !== 'http://study-pilot:8896' ||
-      !env.YX_TENANT_TOKEN?.trim()) throw new Error('试点镜像必须使用隔离服务和独立租户凭据')
+      !env.YX_EXPERT_PILOT_TOKEN?.trim()) throw new Error('试点镜像必须使用隔离服务和独立租户凭据')
 }
 
 // This read requires tenant authentication but neither lists projects nor starts a job.
 export async function checkPilotService(env) {
-  const token = env.YX_TENANT_TOKEN?.trim()
+  const token = env.YX_EXPERT_PILOT_TOKEN?.trim()
   if (env.YX_EXPERT_PROFILE !== 'study-experts') return
   const base = 'http://study-pilot:8896'
   if (env.YX_STUDY_API_BASE !== base || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token ?? ''))
@@ -75,7 +80,7 @@ export async function installPilotToken(env, mkdir, write) {
     throw new Error('试点凭据路径不可自定义')
   await checkPilotService(env)
   mkdir(directory, { mode: 0o700 })
-  write(target, env.YX_TENANT_TOKEN.trim())
-  delete env.YX_TENANT_TOKEN
+  write(target, env.YX_EXPERT_PILOT_TOKEN.trim())
+  delete env.YX_EXPERT_PILOT_TOKEN
   env.YX_TENANT_TOKEN_FILE = target
 }

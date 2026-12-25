@@ -251,7 +251,8 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   offset = 6.5 * 86400000
   const checkReminders = async (target, expected) => {
     const response = target.waitForResponse(r => r.url().endsWith('/workspace/draft-reminders'))
-    await target.goto(origin + '/#home')
+    if (target.url() === origin + '/#home') await target.reload()
+    else await target.goto(origin + '/#home')
     const res = await response
     assert.equal(res.status(), 200)
     const channels = await res.json()
@@ -282,6 +283,8 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   }
   const home = await openHome()
   const reminders = await checkReminders(home, 1)
+  assert.equal(home.url(), origin + '/#home')
+  assert.deepEqual(await checkReminders(home, 1), reminders)
   const otherHome = await openHome()
   assert.deepEqual(await checkReminders(otherHome, 1), reminders)
   await otherHome.close()

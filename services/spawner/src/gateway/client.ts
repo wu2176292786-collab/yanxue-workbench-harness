@@ -169,7 +169,8 @@ function modelScope(metadata: unknown): KeyInfo["modelScope"] {
     try { metadata = JSON.parse(metadata); } catch { return "unknown"; }
   }
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return "unknown";
-  if (!("yx_exp09_text_only" in metadata)) return "ordinary";
+  if (!("yx_exp09_text_only" in metadata)) return "unknown";
+  if (metadata.yx_exp09_text_only === false) return "ordinary";
   return metadata.yx_exp09_text_only === true ? "pilot-text" : "unknown";
 }
 

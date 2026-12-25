@@ -308,12 +308,15 @@ test("pilot keys stay text-only through issue, rotation, catalog sync and failed
     assert.deepEqual(body.models, allowed);
     assert.equal(body.metadata.yx_exp09_text_only, true);
   }
+  await issuer.issue("regular");
+  const ordinary = requests.at(-1).body.metadata;
+  assert.equal(ordinary.yx_exp09_text_only, false);
   const metadata = created[0].body.metadata;
   routes.set("GET /key/list", (_, res) => json(res, 200, { keys: [
     { token: HASH_A, models: allowed, metadata },
     { token: "other-pilot", models: allowed, metadata: JSON.stringify(metadata) },
     { token: HASH_A, models: allowed },
-    { token: "ordinary", models: allowed, metadata: {} },
+    { token: "ordinary", models: allowed, metadata: ordinary },
   ] }));
   routes.set("POST /key/update", (_, res) => json(res, 200, {}));
   assert.equal(await gateway.syncKeyModels([...allowed, "catalog-image"]), 1);
@@ -325,15 +328,17 @@ test("pilot keys stay text-only through issue, rotation, catalog sync and failed
 
 test("model changes never widen pilot keys or keys with unresolved scope", async () => {
   requests = [];
-  const rows = ["pilot", "unavailable", "unknown", "wrong-id", "ordinary"];
+  const rows = ["pilot", "unavailable", "unknown", "wrong-id", "empty", "legacy", "ordinary"];
   routes.set("GET /key/list", (_, res) => json(res, 200, {
-    keys: rows.map(token => ({ token, models: ["retired-text"] })),
+    keys: rows.map(token => ({ token, models: ["retired-text"],
+      metadata: token === "pilot" ? {} : token === "empty" ? "{}" : token === "legacy" ? { other: true } : undefined })),
   }));
   routes.set("GET /key/info", (_, res, { query: { key } }) => {
     if (key === "unavailable") return json(res, 503, {});
     return json(res, 200, { info: {
       token: key === "wrong-id" ? "other" : key,
-      metadata: key === "pilot" ? { yx_exp09_text_only: true } : key === "unknown" ? null : {},
+      metadata: key === "pilot" ? { yx_exp09_text_only: true } : key === "unknown" ? null :
+        key === "legacy" || key === "empty" ? {} : { yx_exp09_text_only: false },
     } });
   });
   routes.set("POST /key/update", (_, res) => json(res, 200, {}));
